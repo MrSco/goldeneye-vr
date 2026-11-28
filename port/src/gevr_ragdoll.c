@@ -888,7 +888,8 @@ static int rdJitter(RdBody *b, int piece, unsigned mask, const float step[][3], 
         b->jitflips[piece]=0;
         return 0;
     }
-    if(turn<0 && len>RD_JITTER_STEP*RD_JITTER_STEP)b->jitflips[piece]++;    if((*t+=dt)<RD_JITTER_WINDOW)return 0;
+    if(turn<0 && len>RD_JITTER_STEP*RD_JITTER_STEP)b->jitflips[piece]++;
+    if((*t+=dt)<RD_JITTER_WINDOW)return 0;
     const int flips=b->jitflips[piece];
     *t=0;
     if(flips<RD_JITTER_FLIPS)return 0;
@@ -1031,12 +1032,9 @@ static void rdCrossCheck(RdBody *b, const float before[3], float dt)
 
 /* A body that falls asleep and is woken again and again never stays awake
  * the 8 s rdRest reports: a cut piece jittered on the Quest with no report
- * (user, 2026-11-28). Every third waking within 10 s, what moved and what
- * woke it, for a headset log. */
-/* Every waking now, the first eight of a body and then every tenth: one shook
- * for 30 s and more on the headset (user, 2026-11-28) with no report, each
- * waking further apart than 10 s / 3 would have shown. rewakes counts them
- * all; rewakefrom is the age it last fell asleep (gevrRagdollTick). */
+ * (user, 2026-11-28). Each waking, what moved and what woke it, for a headset
+ * log: the first eight of a body, then every tenth. rewakes counts them all;
+ * rewakefrom is the age it last fell asleep (gevrRagdollTick). */
 static void rdRewakeLog(RdBody *b)
 {
     const int n=++b->rewakes;

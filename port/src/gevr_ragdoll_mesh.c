@@ -431,6 +431,20 @@ int rdBeanBridges(const RdBody *rd,int i,int j,s16 out[][3],int max)
     float apart=0;
     for(int k=0;k<3;k++){const float x=rd->bean[i].hub[k]-rd->bean[j].hub[k];apart+=x*x;}
     if(apart<4.0f)return 0;   /* the one joint: the fans already meet */
+    /* rims apart (a shoulder's and a hip's) share nothing: their boxes first,
+     * this runs for every pair of a body's rims each time it is drawn */
+    s16 lo[2][3],hi[2][3];
+    for(int r=0;r<2;r++) {
+        const int b=r ? j : i;
+        for(int k=0;k<3;k++){lo[r][k]=32767;hi[r][k]=-32768;}
+        for(int e=0;e<rd->bean[b].nedges;e++)for(int s=0;s<2;s++)for(int k=0;k<3;k++) {
+            const s16 x=rd->bean[b].rim[e][s][k];
+            if(x<lo[r][k])lo[r][k]=x;
+            if(x>hi[r][k])hi[r][k]=x;
+        }
+    }
+    for(int k=0;k<3;k++)
+        if(lo[0][k]-hi[1][k]>RD_BRIDGE_NEAR || lo[1][k]-hi[0][k]>RD_BRIDGE_NEAR)return 0;
     int n=0;
     for(int e=0;e<rd->bean[i].nedges && n<max;e++)for(int s=0;s<2 && n<max;s++) {
         const s16 *p=rd->bean[i].rim[e][s];
