@@ -1405,6 +1405,8 @@ int gevrRagdollCutFrom(const Model *model, int piece, int *own)
     }
     return -1;
 }
+/* the body gevrRagdollRender is drawing: its render_pos is this view's */
+static const RdBody *s_capView;
 /* Bean's skin found a hole's rim (gevr_bean_caps.inc.h): drawn after the body */
 void gevrRagdollBeanCap(const Model *model,int matrix,const s16 (*rim)[2][3],int nedges,int piece,int other)
 {
@@ -1465,9 +1467,24 @@ void gevrRagdollBeanCap(const Model *model,int matrix,const s16 (*rim)[2][3],int
          * (open where it runs along the mesh's own edge), and each arc fanned
          * from its own middle left a red ring round an open middle, the body
          * hollow through it (user, 2026-11-28, a torso and an arm blown apart) */
+        /* In the anchor's space as the GPU has it, as the rim is (gevr_bean.h
+         * gevrBeanAnchorAsDrawn): the skin of a limb thrown far from its
+         * pelvis lay still once it was measured so, and its caps went on
+         * changing shape, their middles still off by the anchor's rounding
+         * times the distance, another way each move of the camera (user,
+         * 2026-11-28: "they look like they are recalculating their cut
+         * patches lots of times"). Out of a draw (no view): its exact space. */
         Mtxf local;
-        hashub=rdInverse(&world,&local);
-        if(hashub){memcpy(hub,joint,sizeof(hub));rdTransform(&local,hub,1);}
+        if(s_capView==b && b->model.render_pos) {
+            Mtxf drawn;
+            gevrBeanAnchorAsDrawn(b->model.render_pos[matrix].pos.m,drawn.m);
+            drawn.m[0][3]=drawn.m[1][3]=drawn.m[2][3]=0; drawn.m[3][3]=1;
+            hashub=rdInverse(&drawn,&local);
+            if(hashub){memcpy(hub,joint,sizeof(hub));rdTransform(camGetWorldToScreenMtxf(),hub,1);rdTransform(&local,hub,1);}
+        } else {
+            hashub=rdInverse(&world,&local);
+            if(hashub){memcpy(hub,joint,sizeof(hub));rdTransform(&local,hub,1);}
+        }
     }
     b->bean[b->nbean].matrix=matrix; b->bean[b->nbean].nedges=nedges; b->bean[b->nbean].rim=rim;
     b->bean[b->nbean].cut=cut;
@@ -1535,7 +1552,9 @@ Gfx *gevrRagdollRender(Gfx *gdl)
         render.fogcolour.word=((u32)shade.r<<24)|((u32)shade.g<<16)|((u32)shade.b<<8)|(u32)shade.a;
         /* VR_FADE_DEPTH as chrRenderProp: fading, his solid pixels write depth */
         if(alpha<255)gDPNoOpTag(render.gdl++,0x56620000u|(u8)alpha);
+        s_capView=b;
         subdraw(&render,&b->model);
+        s_capView=NULL;
         if(alpha<255)gDPNoOpTag(render.gdl++,0x56620000u|0xFFu);
         {
             /* the cut caps fade with the body (gevr_ragdoll_mesh.c reads b->alpha) */

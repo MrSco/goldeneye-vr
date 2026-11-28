@@ -58,6 +58,7 @@ void sysLogPrintf(s32 level,const char *fmt,...) { (void)level; (void)fmt; }
 void gevrBeanForgetWounds(Model *model) { (void)model; }
 void gevrBeanCopyWounds(const Model *from, Model *to, size_t bytes) { (void)from; (void)to; (void)bytes; }
 void gevrBeanSetCuts(const GevrBeanCuts *cuts) { (void)cuts; }
+void gevrBeanAnchorAsDrawn(const float (*in)[4], float out[4][4]) { memcpy(out,in,16*sizeof(float)); }
 static int dkMode,paintball;
 bool cheatIsActive(CHEAT_ID cheat) { return (cheat==CHEAT_DK_MODE && dkMode) || (cheat==CHEAT_PAINTBALL && paintball); }
 static int beanDraws;

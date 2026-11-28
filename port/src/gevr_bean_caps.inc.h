@@ -110,12 +110,16 @@ static const int *beanSkinWeld(struct beanSkin *skin)
 struct beanCapLoop { int piece, other, first, nedges; };
 struct beanCapCache {
 	const struct beanSkin *skin;
+	unsigned body; /* whose pieces these are (s_cuts.body): see beanCapLoopsFor */
 	int cuts, nloops;
 	int nverts; /* the skin's size when built: its edges index that many vertices */
 	struct beanCapLoop loops[BEAN_CAP_LOOPS];
 	int (*edges)[2]; /* skin vertex indices on the loop's own side */
 };
-static struct beanCapCache s_capCache[32];
+/* One for every cut skin a full pile shows (BEAN_CUT_KEPT): the entries are
+ * each body's own now, and a slot taken from a body still drawn is made again
+ * the next frame, every frame. */
+static struct beanCapCache s_capCache[128];
 static int s_capNext;
 
 /* Skin addresses can be reused by the next level. Never retain their border
@@ -135,13 +139,27 @@ static int beanCapEdgeCmp(const void *x, const void *y)
 	return a->a != b->a ? (a->a < b->a ? -1 : 1) : a->b != b->b ? (a->b < b->b ? -1 : 1) : 0;
 }
 
-static const struct beanCapCache *beanCapLoops(struct beanSkin *skin, int cuts, const int *tripiece, const int *triother)
+/*
+ * The holes' rims of one body's skin. The piece each triangle goes with is
+ * the body's own (a triangle across a cut takes the side its death pose puts
+ * it on, gevrRagdollCutSide), so the rims are too: kept by skin and cut set
+ * alone, every guard in a level sharing the one coat, a body got the rims of
+ * whichever body with the same limbs off was drawn first, and with more cut
+ * skins in view than slots the entries were made again and again, now from
+ * one body's pieces and now from another's - caps part closed, and red
+ * patches that kept changing shape on bodies lying still (user, 2026-11-28,
+ * Quest: "they look like they are recalculating their cut patches lots of
+ * times").
+ */
+static const struct beanCapCache *beanCapLoopsFor(struct beanSkin *skin, unsigned body, int cuts,
+                                                  const int *tripiece, const int *triother)
 {
 	for (int i = 0; i < (int)(sizeof(s_capCache) / sizeof(*s_capCache)); i++)
 		/* beanCutCaps writes posed[edge] for the skin as it is now: an entry
 		 * for a reused address with another vertex count overran that frame
 		 * buffer into a ragdoll's heap list (crash 72eaa2c0, v0.5.13) */
-		if (s_capCache[i].skin == skin && s_capCache[i].cuts == cuts && s_capCache[i].nverts == skin->nverts)
+		if (s_capCache[i].skin == skin && s_capCache[i].body == body && s_capCache[i].cuts == cuts &&
+		    s_capCache[i].nverts == skin->nverts)
 			return &s_capCache[i];
 	const int *weld = beanSkinWeld(skin);
 	const int ntri = skin->nverts / 3;
@@ -196,6 +214,7 @@ static const struct beanCapCache *beanCapLoops(struct beanSkin *skin, int cuts, 
 	free(cache->edges);
 	memset(cache, 0, sizeof(*cache));
 	cache->skin = skin;
+	cache->body = body;
 	cache->nverts = skin->nverts;
 	cache->cuts = cuts;
 	cache->edges = malloc((size_t)(nborder > 0 ? nborder : 1) * sizeof(*cache->edges));
@@ -254,13 +273,21 @@ static const struct beanCapCache *beanCapLoops(struct beanSkin *skin, int cuts, 
 	return cache;
 }
 
+/* no body: the tests' */
+__attribute__((unused))
+static const struct beanCapCache *beanCapLoops(struct beanSkin *skin, int cuts, const int *tripiece, const int *triother)
+{
+	return beanCapLoopsFor(skin, 0, cuts, tripiece, triother);
+}
+
 /* After a cut skin is posed: its holes' rims, in the anchor matrix's space */
 static void beanSkinCaps(const struct Model *model, struct beanSkin *skin, int anchorIndex, const Vtx *posed,
                          const int *tripiece, const int *triother)
 {
 	if (!s_cuts.cap)
 		return;
-	const struct beanCapCache *cache = beanCapLoops(skin, s_cuts.active(model), tripiece, triother);
+	const struct beanCapCache *cache = beanCapLoopsFor(skin, s_cuts.body ? s_cuts.body(model) : 0, s_cuts.active(model),
+	                                                   tripiece, triother);
 	for (int l = 0; cache && l < cache->nloops; l++) {
 		const struct beanCapLoop *loop = &cache->loops[l];
 		s16 (*rim)[2][3] = beanFrameAllocate((size_t)loop->nedges * sizeof(*rim));

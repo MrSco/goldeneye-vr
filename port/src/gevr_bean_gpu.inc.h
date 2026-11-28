@@ -221,7 +221,7 @@ static void *beanSkinPose(GevrSkinDraw *draw)
  * gevrRagdollRender, which converts straight after the draw.)
  */
 extern f32 D_80032310[2];
-static void beanAnchorAsDrawn(const float (*in)[4], float out[4][4])
+void gevrBeanAnchorAsDrawn(const float (*in)[4], float out[4][4])
 {
     const float *s = &in[0][0];
     float *d = &out[0][0];
@@ -231,6 +231,8 @@ static void beanAnchorAsDrawn(const float (*in)[4], float out[4][4])
         d[n] = scale > 0.0f && fabsf(word) < 2147483000.0f ? (float)(s32)word / scale : s[n];
     }
 }
+
+#define beanAnchorAsDrawn gevrBeanAnchorAsDrawn
 
 static Gfx *beanSkinGpuDraw(struct beanSkin *skin, Model *model, int anchorIndex,
                            int backIndex, ModelNode *neck, const float inverse[9])

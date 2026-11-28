@@ -28,6 +28,11 @@ typedef struct GevrBeanCuts {
     int (*from)(const struct Model *model, int piece, int *own);
 } GevrBeanCuts;
 void gevrBeanSetCuts(const GevrBeanCuts *cuts);
+/* A cut body's anchor matrix (render_pos, floats) as the GPU gets it: the
+ * game's fixed point, the level's scale taken out again. A cut skin's rims
+ * are in this matrix's space (gevr_bean_gpu.inc.h); the ragdoll puts a cap's
+ * middle there too. */
+void gevrBeanAnchorAsDrawn(const float (*in)[4], float out[4][4]);
 struct fontchar;
 void gevrBeanFontRepaint(struct fontchar *glyph, int gothic, int character);
 void gevrBeanFontReset(void);

@@ -352,7 +352,7 @@ static void beanCutCaps(const struct beanCutKept *k, Model *model, struct beanSk
 {
 	if (!s_cuts.cap)
 		return;
-	const struct beanCapCache *cache = beanCapLoops(skin, k->cuts, k->tripiece, k->triother);
+	const struct beanCapCache *cache = beanCapLoopsFor(skin, k->body, k->cuts, k->tripiece, k->triother);
 	if (!cache || !cache->nloops)
 		return;
 	Vtx *posed = beanFrameAllocate((size_t)skin->nverts * sizeof(Vtx));

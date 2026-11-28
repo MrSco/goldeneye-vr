@@ -58,6 +58,16 @@ static void capChecks(void)
         assert(cache->loops[l].other == (cache->loops[l].piece ? 0 : 3));
     }
     assert(beanCapLoops(&skin, 0x4, tripiece, triother) == cache); /* cached */
+    /* Another body with the same skin and the same limbs off has rims of its
+     * own: its pieces are its own (here all one, so no rim at all), and the
+     * first body's stay as they were. Kept by skin and cuts alone, it was
+     * given the first body's (user, 2026-11-28: caps part closed, and red
+     * patches changing shape on bodies lying still). */
+    int onepiece[16] = {0};
+    const struct beanCapCache *second = beanCapLoopsFor(&skin, 7, 0x4, onepiece, triother);
+    assert(second && second != cache && second->nloops == 0);
+    assert(beanCapLoopsFor(&skin, 7, 0x4, onepiece, triother) == second);
+    assert(beanCapLoops(&skin, 0x4, tripiece, triother) == cache && cache->nloops == 2);
     /* One side only, open at the cut: its triangles straddle piece 3 */
     struct beanSkin half = {0};
     half.verts = verts; half.nverts = 24;
