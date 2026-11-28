@@ -200,6 +200,30 @@ static void *beanSkinPose(GevrSkinDraw *draw)
     return out;
 }
 
+/*
+ * The anchor's matrix as the GPU gets it. A skin is drawn on its anchor's
+ * matrix (gSPMatrix of segment 3), which the game hands over in the N64's
+ * fixed point (bondviewTransformManyPosToViewMatrix, matrix_4x4_f32_to_s32:
+ * truncated to 1/65536), while each bone's palette row was measured from the
+ * float matrix. The difference moves a vertex by that rounding times its
+ * distance from the anchor, and the rounding changes with every move of the
+ * camera: next to the body nothing shows, but a limb a grenade launcher threw
+ * far off shook on the headset for as long as it lay there, its physics
+ * asleep (user, 2026-11-28). Measured from the matrix the GPU gets, the
+ * rounding cancels. The same conversion: each even word by D_80032310[0],
+ * each odd one by D_80032310[(n / 2) & 1].
+ */
+extern f32 D_80032310[2];
+static void beanAnchorAsDrawn(const float (*in)[4], float out[4][4])
+{
+    const float *s = &in[0][0];
+    float *d = &out[0][0];
+    for (int n = 0; n < 16; n++) {
+        const float scale = (n & 1) ? D_80032310[(n >> 1) & 1] : D_80032310[0];
+        d[n] = (float)(s32)(s[n] * scale) / 65536.0f;
+    }
+}
+
 static Gfx *beanSkinGpuDraw(struct beanSkin *skin, Model *model, int anchorIndex,
                            int backIndex, ModelNode *neck, const float inverse[9])
 {
@@ -214,7 +238,9 @@ static Gfx *beanSkinGpuDraw(struct beanSkin *skin, Model *model, int anchorIndex
     draw->authoredColor = 1;
     draw->bindVertices = skin->vtx;
     draw->pose = beanSkinPose;
-    const float (*anchor)[4] = model->render_pos[anchorIndex].pos.m;
+    float drawn[4][4];
+    beanAnchorAsDrawn(model->render_pos[anchorIndex].pos.m, drawn);
+    const float (*anchor)[4] = drawn;
     for (int b = 0; b < skin->nbones; b++) {
         int matrix = skin->bones[b], back = matrix == -3;
         if (matrix == -2)
