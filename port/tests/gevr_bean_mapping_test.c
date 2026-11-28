@@ -3,6 +3,7 @@
 #include "../src/gevr_static_mesh_build.inc.h"
 int gevrRomIsVariant(void) { return 0; } /* GoldenEye: no hack campaign */
 int gevrRomCampaign(void) { return GEVR_CAMPAIGN_GE; }
+f32 D_80032310[2] = {65536.0f, 65536.0f}; /* matrixmath.c: the fixed-point scale (gevrBeanAnchorAsDrawn) */
 #include "../src/gevr_mirror.c"
 #include <assert.h>
 #undef assert
