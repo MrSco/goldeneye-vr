@@ -5,7 +5,6 @@
 #include "../src/gevr_static_mesh_build.inc.h"
 int gevrRomIsVariant(void) { return 0; } /* GoldenEye: no hack campaign */
 int gevrRomCampaign(void) { return GEVR_CAMPAIGN_GE; }
-f32 D_80032310[2] = {65536.0f, 65536.0f}; /* matrixmath.c: the fixed-point scale (beanAnchorAsDrawn) */
 #include "../src/gevr_mirror.c"
 #include <assert.h>
 
@@ -69,41 +68,8 @@ void *gevrN64MagGdl(void *node, void *current, int secondary) { (void)node; (voi
 #include "gevr_bean_room_material_test.inc.h"
 #include "gevr_bean_surface_test.inc.h"
 
-/* A skin's palette is measured from its anchor as the GPU gets it, in fixed
- * point (beanAnchorAsDrawn): a bone 30000 model units off (a limb thrown far
- * from its body) lands where it is, which the float anchor missed by more
- * than the rounding times the distance (user, 2026-11-28: thrown limbs shook). */
-static void anchorAsDrawnChecks(void)
-{
-    const float c = cosf(0.7f) * 0.1f, s = sinf(0.7f) * 0.1f;
-    const float a[4][4] = {{c, 0.013f, -s, 0}, {-0.0071f, 0.1f, 0.0093f, 0}, {s, -0.011f, c, 0}, {67.61f, 143.53f, -473.71f, 1}};
-    const float u[3] = {30000.0f, -2000.0f, 15000.0f};
-    float bone[3], drawn[4][4];
-    for (int k = 0; k < 3; k++) bone[k] = a[3][k] + u[0] * a[0][k] + u[1] * a[1][k] + u[2] * a[2][k];
-    beanAnchorAsDrawn(a, drawn);
-    float worst[2] = {0, 0};
-    for (int way = 0; way < 2; way++) {
-        const float (*from)[4] = way ? (const float (*)[4])drawn : a;
-        float linear[9], inverse[9], r[3];
-        for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) linear[i * 3 + j] = from[j][i];
-        assert(beanInverse3(linear, inverse));
-        for (int k = 0; k < 3; k++) {
-            float o[3];
-            for (int j = 0; j < 3; j++) o[j] = bone[j] - from[3][j];
-            r[k] = inverse[k * 3] * o[0] + inverse[k * 3 + 1] * o[1] + inverse[k * 3 + 2] * o[2];
-        }
-        for (int k = 0; k < 3; k++) {
-            const float shown = drawn[3][k] + r[0] * drawn[0][k] + r[1] * drawn[1][k] + r[2] * drawn[2][k];
-            worst[way] = fmaxf(worst[way], fabsf(shown - bone[k]));
-        }
-    }
-    assert(worst[0] > 0.05f);    /* the float anchor's palette, on the fixed-point anchor */
-    assert(worst[1] < 0.01f);    /* the drawn anchor's */
-}
-
 int main(void)
 {
-    anchorAsDrawnChecks();
     surfaceChecks();
     rigidSupportChecks();
     struct gevrBeanMesh mesh = {0};

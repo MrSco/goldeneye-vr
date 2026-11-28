@@ -407,9 +407,7 @@ static Gfx *beanCutGpuDraw(struct beanSkin *skin, Model *model, int cuts, int an
 	draw->twoSided = 1;
 	draw->bindVertices = skin->vtx;
 	draw->pose = beanSkinPose;
-	float drawn[4][4];   /* as the GPU gets it (beanAnchorAsDrawn) */
-	beanAnchorAsDrawn(model->render_pos[anchorIndex].pos.m, drawn);
-	const float (*anchor)[4] = drawn;
+	const float (*anchor)[4] = model->render_pos[anchorIndex].pos.m;
 	for (int b = 0; b < k->nbones; b++) {
 		const float (*m)[4] = model->render_pos[k->bones[b]].pos.m;
 		float origin[3];
@@ -462,10 +460,7 @@ void *gevrBeanRenderGdl(void *node, void *current, Model *model)
 	while (neck && nodeOp(neck) != MODELNODE_OPCODE_GROUP)
 		neck = neck->Parent;
 	int backIndex = neck ? nodeMatrix(neck->Parent) : -1;
-	/* the inverse, and the CPU pose's offsets, from the anchor as drawn */
-	float drawn[4][4];
-	beanAnchorAsDrawn(model->render_pos[anchorIndex].pos.m, drawn);
-	const float (*anchor)[4] = drawn;
+	const float (*anchor)[4] = model->render_pos[anchorIndex].pos.m;
 	float linear[9], inverse[9];
 	for (int i = 0; i < 3; i++)
 		for (int j = 0; j < 3; j++)
