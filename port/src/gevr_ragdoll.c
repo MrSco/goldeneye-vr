@@ -1423,8 +1423,23 @@ void gevrRagdollBeanCap(const Model *model,int matrix,const s16 (*rim)[2][3],int
      * opening after a thigh cut runs from the hip down to the hem, its middle
      * out of reach, and stayed open - a hollow coat, the hip's disc floating
      * inside it (user, 2026-11-28, Quest). */
-    const int childside=piece>0 && rdPiece(b,b->parent[piece-1])==other;
-    const int cut=childside ? piece-1 : other>0 && rdPiece(b,b->parent[other-1])==piece ? other-1 : -1;
+    /* Which cut opened this hole: the one between the two pieces when they
+     * were joined, else the first on the way from this piece to the other. A
+     * coat's skirt goes with the thighs, so with a thigh off as well the
+     * torso's rim runs partly along a thigh's piece, which no cut joins to
+     * it: those arcs had no cut, were fanned from their own middle, and left
+     * a red ring round an open middle again (user, 2026-11-28, a torso's
+     * bottom after a grenade launcher). Up from this piece is its own cut;
+     * down is the cut of the piece below it the other hangs from. */
+    const int direct=(piece>0 && rdPiece(b,b->parent[piece-1])==other)
+        || (other>0 && rdPiece(b,b->parent[other-1])==piece);
+    int childside=piece>0 && other>=0, cut=other>=0 ? piece-1 : -1;   /* no other piece: as it was, its own middle */
+    for(int o=other,steps=0;o>0 && steps<RD_PARTS;steps++) {
+        if(b->parent[o-1]<0)break;
+        const int up=rdPiece(b,b->parent[o-1]);
+        if(up==piece){childside=0;cut=o-1;break;}
+        o=up;
+    }
     int hashub=0;
     float hub[3]={0,0,0};
     if(cut>=0 && b->parent[cut]>=0) {
@@ -1445,7 +1460,7 @@ void gevrRagdollBeanCap(const Model *model,int matrix,const s16 (*rim)[2][3],int
             for(int j=0;j<3;j++){float x=at[j]-joint[j];d+=x*x;}
             nearest=fminf(nearest,d);
         }
-        if(nearest>reach*reach)return;
+        if(direct && nearest>reach*reach)return;   /* an arc along another piece was always closed */
         /* fanned from the joint: a hole's rim often comes as arcs, not one loop
          * (open where it runs along the mesh's own edge), and each arc fanned
          * from its own middle left a red ring round an open middle, the body

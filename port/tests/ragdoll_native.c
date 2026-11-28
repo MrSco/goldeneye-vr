@@ -343,6 +343,15 @@ static void portChecks(void)
             body->nbean=0;
             gevrRagdollBeanCap(&body->model,m,(const s16 (*)[2][3])rim,8,childside?piece:other,childside?other:piece);
             assert(body->nbean==!far);
+            /* near, it is fanned from the cut's joint */
+            if(!far)assert(body->bean[0].cut==cut && body->bean[0].hashub);
+            /* An arc along a piece no cut joins to this one (the thigh's: a
+             * coat's skirt goes with it) is closed wherever it is, and fanned
+             * from this piece's own cut, the way to the other - not from its
+             * own middle, which left a ring round an open middle */
+            body->nbean=0;
+            gevrRagdollBeanCap(&body->model,m,(const s16 (*)[2][3])rim,8,piece,body->body[9]+1);
+            assert(body->nbean==1 && body->bean[0].cut==cut && body->bean[0].hashub);
         }
         body->nbean=0;
     }
