@@ -171,4 +171,5 @@ u32 rdPaintColour(void);
 void rdUnsolid(RdBody *rd, const char *why);
 void rdBuildCaps(RdBody *rd);
 Gfx *rdDrawCaps(RdBody *rd, Gfx *gdl);
+int rdBeanBridges(const RdBody *rd, int i, int j, s16 out[][3], int max);
 #endif

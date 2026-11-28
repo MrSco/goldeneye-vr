@@ -354,6 +354,27 @@ static void portChecks(void)
             gevrRagdollBeanCap(&body->model,m,(const s16 (*)[2][3])rim,8,piece,body->body[9]+1);
             assert(body->nbean==1 && body->bean[0].cut==cut && body->bean[0].hashub);
         }
+        /* One opening of two cuts (the coat's bottom with both thighs off):
+         * its rim's two halves, each fanned from its own joint, meet at two
+         * points, and a triangle from each across the joints closes the
+         * diamond left between them. None when the two fan from one joint. */
+        {
+            static const s16 left[2][2][3]={{{0,0,10},{-10,0,0}},{{-10,0,0},{0,0,-10}}};
+            static const s16 right[2][2][3]={{{1,0,10},{10,0,0}},{{10,0,0},{0,1,-10}}};   /* the shared points a unit off */
+            body->nbean=2;
+            body->bean[0].matrix=body->bean[1].matrix=m; body->bean[0].piece=body->bean[1].piece=0;
+            body->bean[0].hashub=body->bean[1].hashub=1;
+            body->bean[0].rim=left; body->bean[0].nedges=2; body->bean[1].rim=right; body->bean[1].nedges=2;
+            body->bean[0].hub[0]=-4; body->bean[0].hub[1]=body->bean[0].hub[2]=0;
+            body->bean[1].hub[0]=4; body->bean[1].hub[1]=body->bean[1].hub[2]=0;
+            s16 points[8][3];
+            assert(rdBeanBridges(body,0,1,points,8)==2);
+            assert(points[0][2]==10 && points[1][2]==-10);
+            body->bean[1].hub[0]=-4;
+            assert(rdBeanBridges(body,0,1,points,8)==0);
+            body->bean[1].hub[0]=4; body->bean[1].piece=3;
+            assert(rdBeanBridges(body,0,1,points,8)==0);   /* another piece's rim */
+        }
         body->nbean=0;
     }
     /* A shot body bleeds where it was hit: the hit box of that part, the

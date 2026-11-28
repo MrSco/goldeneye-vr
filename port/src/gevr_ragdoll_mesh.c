@@ -414,6 +414,59 @@ static Gfx *rdFan(const RdBody *rd, const RdCap *cap, Gfx *gdl)
     return gdl;
 }
 
+/*
+ * Where two of a piece's Bean rims meet, each fanned from its own cut's joint.
+ * One opening can belong to two cuts: with both thighs off, the bottom of the
+ * coat is one hole, half its rim along each thigh's piece, and the two fans,
+ * one from each hip, left a diamond open between the hips (headset
+ * screenshot, 2026-11-28). The rim points the two share, at most max of them:
+ * a triangle from each across the two joints closes it (rdDrawCaps). The
+ * skin repeats a point per triangle, posed a unit or two apart.
+ */
+#define RD_BRIDGE_NEAR 3   /* model units */
+int rdBeanBridges(const RdBody *rd,int i,int j,s16 out[][3],int max)
+{
+    if(!rd->bean[i].hashub || !rd->bean[j].hashub || rd->bean[i].matrix!=rd->bean[j].matrix
+        || rd->bean[i].piece!=rd->bean[j].piece)return 0;
+    float apart=0;
+    for(int k=0;k<3;k++){const float x=rd->bean[i].hub[k]-rd->bean[j].hub[k];apart+=x*x;}
+    if(apart<4.0f)return 0;   /* the one joint: the fans already meet */
+    int n=0;
+    for(int e=0;e<rd->bean[i].nedges && n<max;e++)for(int s=0;s<2 && n<max;s++) {
+        const s16 *p=rd->bean[i].rim[e][s];
+        int found=0;
+        for(int f=0;f<rd->bean[j].nedges && !found;f++)for(int t=0;t<2 && !found;t++) {
+            const s16 *q=rd->bean[j].rim[f][t];
+            found=abs(p[0]-q[0])<=RD_BRIDGE_NEAR && abs(p[1]-q[1])<=RD_BRIDGE_NEAR && abs(p[2]-q[2])<=RD_BRIDGE_NEAR;
+        }
+        for(int o=0;o<n && found;o++)
+            if(abs(p[0]-out[o][0])<=RD_BRIDGE_NEAR && abs(p[1]-out[o][1])<=RD_BRIDGE_NEAR && abs(p[2]-out[o][2])<=RD_BRIDGE_NEAR)found=0;
+        if(found)memcpy(out[n++],p,sizeof(out[0]));
+    }
+    return n;
+}
+
+/* One triangle of a cap: two fans' middles and a rim point, shaded as rdFan's */
+static Gfx *rdBridge(const RdBody *rd,int i,int j,const s16 point[3],Gfx *gdl)
+{
+    const int cut=rd->bean[i].cut,matrix=rd->bean[i].matrix;
+    const u32 paint=cut>=0 && cut<rd->count ? rd->cutpaint[cut] : 0;
+    Vtx *v=dynAllocate(3*sizeof(Vtx));
+    if(!v)return gdl;
+    memset(v,0,3*sizeof(Vtx));
+    for(int k=0;k<3;k++) {
+        const int middle=k<2;
+        for(int c=0;c<3;c++)v[k].v.ob[c]=middle ? (s16)roundf(rd->bean[k ? j : i].hub[c]) : point[c];
+        if(paint) { for(int c=0;c<3;c++){const u32 x=(paint>>(24-8*c))&255;v[k].v.cn[c]=(u8)(middle ? x*190/255 : x);} }
+        else { v[k].v.cn[0]=middle?120:90; v[k].v.cn[1]=6; v[k].v.cn[2]=6; }
+        v[k].v.cn[3]=(u8)rd->alpha;
+    }
+    gSPMatrix(gdl++,(void *)(uintptr_t)(0x03000000u+matrix*sizeof(Mtx)),G_MTX_MODELVIEW|G_MTX_LOAD|G_MTX_NOPUSH);
+    gSPVertex(gdl++,v,3,0);
+    gSP1Triangle(gdl++,0,1,2,0);
+    return gdl;
+}
+
 /* CE ragdollRenderCaps: rim vertices load with the mesh's own matrices, so
  * the cap stays on the edge however the limb bends */
 Gfx *rdDrawCaps(RdBody *rd,Gfx *gdl)
@@ -442,6 +495,11 @@ Gfx *rdDrawCaps(RdBody *rd,Gfx *gdl)
         }
         for(int j=0;j<3;j++)cap.centre[j]=(s16)roundf(rd->bean[i].hashub ? rd->bean[i].hub[j] : centre[j]/(cap.numedges*2));
         gdl=rdFan(rd,&cap,gdl);
+    }
+    for(int i=0;i<rd->nbean;i++)for(int j=i+1;j<rd->nbean;j++) {
+        s16 points[8][3];
+        const int n=rdBeanBridges(rd,i,j,points,8);
+        for(int k=0;k<n;k++)gdl=rdBridge(rd,i,j,points[k],gdl);
     }
     return gdl;
 }
