@@ -5,6 +5,7 @@
 #include "../src/gevr_static_mesh_build.inc.h"
 int gevrRomIsVariant(void) { return 0; } /* GoldenEye: no hack campaign */
 int gevrRomCampaign(void) { return GEVR_CAMPAIGN_GE; }
+f32 D_80032310[2] = {65536.0f, 65536.0f}; /* matrixmath.c: the fixed-point scale (beanAnchorAsDrawn) */
 #include "../src/gevr_mirror.c"
 #include <assert.h>
 
@@ -68,8 +69,49 @@ void *gevrN64MagGdl(void *node, void *current, int secondary) { (void)node; (voi
 #include "gevr_bean_room_material_test.inc.h"
 #include "gevr_bean_surface_test.inc.h"
 
+/* A cut body's palette is measured from its anchor as the GPU gets it: in
+ * fixed point, at the level's scale (beanAnchorAsDrawn; Dam's 0.2 here). A
+ * bone 30000 model units off (a limb thrown far from its pelvis) lands where
+ * it is; measured from the float anchor it missed by the rounding times the
+ * distance, a miss that changed with the camera (user, 2026-11-28: thrown
+ * limbs shook on the headset). */
+static void anchorAsDrawnChecks(void)
+{
+    const float level = 0.2f;
+    const float c = cosf(0.7f) * 0.1f, s = sinf(0.7f) * 0.1f;
+    const float a[4][4] = {{c, 0.013f, -s, 0}, {-0.0071f, 0.1f, 0.0093f, 0}, {s, -0.011f, c, 0}, {67.61f, 143.53f, -473.71f, 1}};
+    const float u[3] = {30000.0f, -2000.0f, 15000.0f};
+    float bone[3], drawn[4][4], gpu[4][4];
+    for (int k = 0; k < 3; k++) bone[k] = a[3][k] + u[0] * a[0][k] + u[1] * a[1][k] + u[2] * a[2][k];
+    D_80032310[0] = 65536.0f * level;
+    /* what the GPU loads: matrix_4x4_f32_to_s32's words (gfx_pc.cpp gfx_sp_matrix reads them over 65536) */
+    for (int n = 0; n < 16; n++)
+        (&gpu[0][0])[n] = (float)(s32)((&a[0][0])[n] * ((n & 1) ? D_80032310[(n >> 1) & 1] : D_80032310[0])) / 65536.0f;
+    beanAnchorAsDrawn(a, drawn);
+    float worst[2] = {0, 0};
+    for (int way = 0; way < 2; way++) {
+        const float (*from)[4] = way ? (const float (*)[4])drawn : a;
+        float linear[9], inverse[9], r[3];
+        for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) linear[i * 3 + j] = from[j][i];
+        assert(beanInverse3(linear, inverse));
+        for (int k = 0; k < 3; k++) {
+            float o[3];
+            for (int j = 0; j < 3; j++) o[j] = bone[j] - from[3][j];
+            r[k] = inverse[k * 3] * o[0] + inverse[k * 3 + 1] * o[1] + inverse[k * 3 + 2] * o[2];
+        }
+        for (int k = 0; k < 3; k++) {
+            const float shown = gpu[3][k] + r[0] * gpu[0][k] + r[1] * gpu[1][k] + r[2] * gpu[2][k];
+            worst[way] = fmaxf(worst[way], fabsf(shown / level - bone[k]));   /* in the level's own units */
+        }
+    }
+    D_80032310[0] = 65536.0f;
+    assert(worst[0] > 0.25f);    /* the float anchor's palette, on the anchor the GPU has */
+    assert(worst[1] < 0.02f);    /* the drawn anchor's */
+}
+
 int main(void)
 {
+    anchorAsDrawnChecks();
     surfaceChecks();
     rigidSupportChecks();
     struct gevrBeanMesh mesh = {0};
