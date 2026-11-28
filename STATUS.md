@@ -87,8 +87,25 @@ fatal. Dam tower guard: a prop hull's corner list overran on ARM64 (rem[4], GE P
 D490) and a window's phantom edge blocked pad 304; also an unseen patrol
 skips ahead by the N64's rooms (both Codex; Quest check pending). Cut pieces
 rocking in place sleep after 1 s; a body awake past 8 s logs why ("ragdoll:
-body N awake"). Open: a see-through torso seen once on the Quest, not
-reproduced; interpolation on in-between frames not started.
+body N awake"). Later rounds the same day (grenade launcher on bodies, Bodies
+Stay 24): a cut body draws both faces (the see-through torso: the ground
+through a culled inside); pieces sleep together; walls of unjoined rooms
+collide; a door or the truck fades a body for its biggest piece, inside its
+outline only. Caps: fanned from the cut's joint, an arc along an unjoined
+piece from the cut on the way, two fans of one opening bridged across their
+joints, each body its own rims (the cache was by skin and cuts: bodies shared
+them). Thrown pieces shook with physics asleep: a cut skin and its caps are
+now measured from the anchor as the GPU gets it (fixed point at the level's
+scale; gevrBeanAnchorAsDrawn, cut bodies only - for every skin with the scale
+left in it scattered living guards, 5da123ad, reverted). Also: reload-spot
+and weapon-wheel haptics, the pump's ring on hover, the loading screen's
+build on its own thread, the Horde stand crash (#370). Suite at 5ac30193:
+Windows 135/135, WSL 134/135 (test_sync_drive: no libcurl headers there).
+Open: a shimmer of a millimetre or less on caps of pieces far from their
+pelvis (whole model units in the anchor's space; an anchor per piece would
+end it); the shaking-in-place rule (rdJitter) has not fired in a headset log;
+melee blood unchecked in-game on the PC; interpolation on in-between frames
+not started.
 **Unreleased (t3/separate-dual-hat-models):** dual throwing knives with
 Oddjob's hat on a flat screen: each hand eases 10 units out so the brims no
 longer overlap (`flat` in gevr_oddjobhat.txt, docs/oddjob-hat.md); PC-tested
