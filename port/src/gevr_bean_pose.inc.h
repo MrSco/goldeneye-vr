@@ -407,7 +407,9 @@ static Gfx *beanCutGpuDraw(struct beanSkin *skin, Model *model, int cuts, int an
 	draw->twoSided = 1;
 	draw->bindVertices = skin->vtx;
 	draw->pose = beanSkinPose;
-	const float (*anchor)[4] = model->render_pos[anchorIndex].pos.m;
+	float drawn[4][4];   /* as the GPU gets it (beanAnchorAsDrawn) */
+	beanAnchorAsDrawn(model->render_pos[anchorIndex].pos.m, drawn);
+	const float (*anchor)[4] = drawn;
 	for (int b = 0; b < k->nbones; b++) {
 		const float (*m)[4] = model->render_pos[k->bones[b]].pos.m;
 		float origin[3];
@@ -460,14 +462,18 @@ void *gevrBeanRenderGdl(void *node, void *current, Model *model)
 	while (neck && nodeOp(neck) != MODELNODE_OPCODE_GROUP)
 		neck = neck->Parent;
 	int backIndex = neck ? nodeMatrix(neck->Parent) : -1;
-	const float (*anchor)[4] = model->render_pos[anchorIndex].pos.m;
+	const int cut = s_cuts.active && s_cuts.active(model);
+	/* a cut body's inverse, and its CPU pose's offsets, from the anchor as drawn */
+	float drawn[4][4];
+	if (cut)
+		beanAnchorAsDrawn(model->render_pos[anchorIndex].pos.m, drawn);
+	const float (*anchor)[4] = cut ? (const float (*)[4])drawn : model->render_pos[anchorIndex].pos.m;
 	float linear[9], inverse[9];
 	for (int i = 0; i < 3; i++)
 		for (int j = 0; j < 3; j++)
 			linear[i * 3 + j] = anchor[j][i];
 	if (!beanInverse3(linear, inverse))
 		return current;
-	const int cut = s_cuts.active && s_cuts.active(model);
 	Gfx *gpu = cut ? beanCutGpuDraw(skin, model, s_cuts.active(model), anchorIndex, backIndex, neck, inverse)
 	              : beanSkinGpuDraw(skin, model, anchorIndex, backIndex, neck, inverse);
 	if (gpu)
