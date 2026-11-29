@@ -106,6 +106,14 @@ pelvis (whole model units in the anchor's space; an anchor per piece would
 end it); the shaking-in-place rule (rdJitter) has not fired in a headset log;
 melee blood unchecked in-game on the PC; interpolation on in-between frames
 not started.
+
+**Pairs in co-op and Horde (#365, 2026-11-28):** the missions latched the
+deathmatch rule Doubles, so a flat screen's second gun of a kind made a pair
+and took both hands (the original gives ammo; a pair comes from linked guns:
+a setup's link record, a guard's two), and a headset's left hand took only
+the right's gun. Now NET_DUAL_ANY there (a headset's hands as solo's) and
+netActiveCopiesPair() keeps the second-copy pair on a flat screen to
+deathmatch (bondinv.c bondinvAddWeaponByProp). Solo was already so.
 **Unreleased (t3/separate-dual-hat-models):** dual throwing knives with
 Oddjob's hat on a flat screen: each hand eases 10 units out so the brims no
 longer overlap (`flat` in gevr_oddjobhat.txt, docs/oddjob-hat.md); PC-tested
