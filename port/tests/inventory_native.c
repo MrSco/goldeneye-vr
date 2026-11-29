@@ -10,6 +10,7 @@ void *mempAllocBytesInBank(u32 size, u8 bank) {
     (void)bank; allocated=size; block=malloc(size+8192);
     memset(block,0,size); memset(block+size,0xa5,8192); return block;
 }
+void gevrCopyPairsReset(void) {}   /* bondinv.c: the copy pairs' bookkeeping, not under test here */
 /* INSERT_PRODUCTION_REINIT */
 EXPORT int test_inventory_bounds(void) {
     struct player player={0}; g_CurrentPlayer=&player;

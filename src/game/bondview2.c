@@ -289,6 +289,8 @@ extern s32 gevrGexHeld(s32 hand);   /* gun.c: the hand's gun is a GoldenEye X mo
 extern int VrNoKnockback, VrNoHitstun, VrDamageFlash;   /* launcher Comfort: being hit in stereo (#95) */
 
 s32 g_gevrStereo;                       /* this frame is drawn in stereo (fr.c, input.c) */
+s32 g_gevrFlatScreen = 1;               /* the game is played on a flat screen: no headset, or its screen mode
+                                         * (not a pause, a cutscene or a death, which leave stereo for a moment) */
 static s32 s_gevrStereoWas;
 static f32 s_gevrBaseYaw;                /* degrees: stick turns plus game-side turns */
 static f32 s_gevrLastTheta;              /* vv_theta as last written here */
@@ -1769,6 +1771,7 @@ void gevrStereoFrame(s32 inlevel)
 
     s_gevrStereoWas = want;
     g_gevrStereo = want;
+    g_gevrFlatScreen = !(VrPlayMode != 0 && gevrVrReady() && gevrLocalViewCount() == 1);
     gevrVrScreenMode = !want;
 }
 

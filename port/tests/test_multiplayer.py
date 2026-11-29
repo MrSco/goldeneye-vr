@@ -171,7 +171,7 @@ def build_fixture(name, source=None, source_ref=None):
             'static s32 gevrBodyItemKept(','static s32 gevrBodyChoicesFor('))
         fixture=fixture.replace('/* INSERT_BODY_INVENTORY */',bridge)
         inventory=(ROOT/'src/game/bondinv.c').read_text(encoding='utf8')
-        start=inventory.index('int bondinvAddWeaponByProp(')
+        start=inventory.index('#ifdef GEVR /* copy pairs */')   # the copy pairs' bookkeeping, then bondinvAddWeaponByProp
         end=inventory.index('#ifdef GEVR',inventory.index('    return added;',start))
         fixture=fixture.replace('/* INSERT_PICKUP */',inventory[start:end])
         start=panel.index('static s32 gevrMultiplayerCuff(')
