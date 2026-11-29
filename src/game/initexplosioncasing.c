@@ -69,8 +69,11 @@ void alloc_explosion_smoke_casing_scorch_impact_buffers(void)
     }
 
 #ifdef GEVR
-    /* as the glass: one view online keeps four players' share of the debris */
-    max_particles = MAX_FLYING_PARTICLES / MIN(getPlayerCount(), 4);
+    /* as the glass (alloc_window_pieces.c): split screen's views share the debris */
+    {
+        extern int gevrLocalViewCount(void);
+        max_particles = MAX_FLYING_PARTICLES / MIN(MAX(gevrLocalViewCount(), 1), 4);
+    }
 #else
     max_particles = MAX_FLYING_PARTICLES / getPlayerCount();
 #endif

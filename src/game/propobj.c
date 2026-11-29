@@ -12,6 +12,14 @@
 #endif
 #include <math.h>
 #include <PR/libaudio.h>
+#ifdef GEVR
+/* #377: the views this screen draws (net_core.c), not the players in the game: online
+ * every machine has the whole party's slots, so a one-view game took split screen's cuts */
+extern int gevrLocalViewCount(void);
+#define GEVR_SCREEN_VIEWS() gevrLocalViewCount()
+#else
+#define GEVR_SCREEN_VIEWS() getPlayerCount()
+#endif
 #include <assets/oddtextures.h>
 #include <bondgame.h>
 #include <boss.h>
@@ -11241,14 +11249,14 @@ void prepare_ammo_type_collection_text(u8 *finaltext, AMMOTYPE ammotype, u32 qua
     if (j_text_trigger != 0)
     {
         apped_text_ammotype(finaltext,ammotype,quantity);
-        if (getPlayerCount() < 3)
+        if (GEVR_SCREEN_VIEWS() < 3)
         {
             append_text_picked_up(finaltext, ammotype, quantity);
         }
         strcat(finaltext, "\n");
         return;
     }
-    if (getPlayerCount() < 3)
+    if (GEVR_SCREEN_VIEWS() < 3)
     {
         append_text_picked_up(finaltext, ammotype, quantity);
         append_text_ammo_amount_word(finaltext, ammotype, quantity);
@@ -11423,14 +11431,14 @@ void generate_language_specific_text_for_weapon(u8 *finalstring, ITEM_IDS itemty
     if (j_text_trigger != 0)
     {
           strcpy(finalstring,"");
-          if (2 < getPlayerCount())
+          if (2 < GEVR_SCREEN_VIEWS())
           {
               morethan2players = TRUE;
           }
     }
     else
     {
-          if (getPlayerCount() < 3)
+          if (GEVR_SCREEN_VIEWS() < 3)
           {
              //Picked up
             strcpy(finalstring, langGet(getStringID(LPROPOBJ,PROPOBJ_STR_00_PICKEDUP)));
@@ -11806,7 +11814,7 @@ TICKOP propPickupByPlayer(PropRecord *prop, bool showstring)
 
                 if (text == NULL)
                 {
-                    if (getPlayerCount() < 3)
+                    if (GEVR_SCREEN_VIEWS() < 3)
                     {
                         text = langGet(getStringID(LPROPOBJ, PROPOBJ_STR_3D_PICKEDUPSOMEBODEYARMOUR)); // "Picked up some body armor.\n",
                     }

@@ -8532,8 +8532,13 @@ Gfx *generate_ammo_total_microcode(Gfx *gdl)
             weapon_right = getCurrentPlayerWeaponId(rightDisplayHand);
 
 #ifdef GEVR
-            /* co-op (#94): one player's view, laid out as solo's, not a quarter of four */
-            if (getPlayerCount() < 3 || gevrCoopActive())
+            /* the views on this screen, not the players in the game (#377): online every
+             * machine has the whole party's slots, so a deathmatch's one full view took a
+             * quarter's offsets (viewport.c lays the views out the same way) */
+            const s32 ammo_views = gevrLocalViewCount();
+            const s32 ammo_view = gevrLocalViewIndex(get_cur_playernum());
+
+            if (ammo_views < 3 || ammo_view < 0)
 #else
             if (getPlayerCount() < 3)
 #endif
@@ -8541,7 +8546,11 @@ Gfx *generate_ammo_total_microcode(Gfx *gdl)
                 leftx = 59;
                 rightx = 59;
             }
+#ifdef GEVR
+            else if (ammo_view & 1)
+#else
             else if (get_cur_playernum() & 1)
+#endif
             {
                 leftx = 43;
                 rightx = 127;

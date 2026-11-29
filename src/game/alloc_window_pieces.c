@@ -12,8 +12,12 @@ void alloc_shattered_window_pieces(void)
     s32 level = lvlGetCurrentStageToLoad();
 
 #ifdef GEVR
-    /* split screen shares 200 shards out; one view online keeps four players' share */
-    SHATTERED_WINDOW_PIECES_BUFFER_LEN = (200 / MIN(getPlayerCount(), 4));
+    /* split screen shares 200 shards out; one view online has solo's 200 (#377: it
+     * had a quarter, counting the party's slots) */
+    {
+        extern int gevrLocalViewCount(void);
+        SHATTERED_WINDOW_PIECES_BUFFER_LEN = (200 / MIN(MAX(gevrLocalViewCount(), 1), 4));
+    }
 #else
     SHATTERED_WINDOW_PIECES_BUFFER_LEN = (200 / getPlayerCount());
 #endif
