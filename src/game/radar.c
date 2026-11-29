@@ -155,6 +155,16 @@ Gfx *display_red_blue_on_radar(Gfx *DL)
     texSelect(&DL, mpradarimages, 2, 0, 2);
 
     DL = microcode_constructor(DL);
+#ifdef GEVR
+    /*
+     * Issue #377: the disc is a CI8 picture (IMAGE_RUSTYDRUM_END, RGBA16
+     * palette) and microcode_constructor() just turned the TLUT off, so its
+     * alpha was each texel's palette index - 0x0e..0xc4, a faint mottled
+     * smear. Look it up as texSelect() set it: the palette's 1-bit alpha
+     * cuts out a solid disc at the prim colour's 0xA0 (Dab's Mod gehud.c).
+     */
+    gDPSetTextureLUT(DL++, G_TT_RGBA16);
+#endif
 
     gDPSetCombineLERP(DL++, 0, 0, 0, PRIMITIVE, PRIMITIVE, 0, TEXEL0, 0, 0, 0, 0, PRIMITIVE, PRIMITIVE, 0, TEXEL0, 0);
     gDPSetPrimColor(DL++, 0, 0, 0x00, 0x00, 0x00, 0xA0);

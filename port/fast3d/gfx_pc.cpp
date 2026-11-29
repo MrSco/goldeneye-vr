@@ -3459,8 +3459,14 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                     break;
             }
             tex_width[i] = line_size;
-            /* a block-sized picture is uploaded no bigger than its masks (import_texture) */
-            if (rdp.texture_tile[tile].from_block) gevr_cap_to_mask(rdp.texture_tile[tile].masks, rdp.texture_tile[tile].maskt, tex_width[i], tex_height[i]);
+            /* a block-sized picture is uploaded no bigger than its masks (import_texture).
+             * A texture rectangle scales its UVs by this block size, so it needs the same
+             * cap whenever its source was a LoadBlock: the MP radar's disc (issue #377)
+             * loads its 32x32 mip chain as one block, 42 rows of 32 bytes, and drew only
+             * the top 32/42 of the picture stretched over the whole rectangle. */
+            if (rdp.texture_tile[tile].from_block
+                    || (is_rect && !rdp.loaded_texture[rdp.texture_tile[tile].tmem].loaded_by_tile))
+                gevr_cap_to_mask(rdp.texture_tile[tile].masks, rdp.texture_tile[tile].maskt, tex_width[i], tex_height[i]);
 
             tex_width2[i] = (rdp.texture_tile[tile].lrs - rdp.texture_tile[tile].uls + 4) / 4;
             tex_height2[i] = (rdp.texture_tile[tile].lrt - rdp.texture_tile[tile].ult + 4) / 4;
