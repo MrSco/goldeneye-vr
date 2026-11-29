@@ -31,6 +31,10 @@ def main():
     gfx = (ROOT / "port/fast3d/gfx_pc.cpp").read_text(encoding="utf-8")
     cap = re.search(r"if \(rdp\.texture_tile\[tile\]\.from_block\s*\|\|\s*\(is_rect && !rdp\.loaded_texture\[rdp\.texture_tile\[tile\]\.tmem\]\.loaded_by_tile\)\)\s*gevr_cap_to_mask\(", gfx)
     assert cap, "a texture rectangle loaded from a block is capped to its tile's masks"
+    ci4 = gfx[gfx.index("static void import_texture_ci4("):]
+    ci4 = ci4[:ci4.index("gevr_upload_native(")]
+    assert re.search(r"if \(!loaded_texture\.loaded_by_tile\)\s*gevr_cap_to_mask\(", ci4), \
+        "a palette (CI4) rectangle uploads what its UVs are scaled by: the block cut to the masks"
     print("radar disc: palette looked up, the rectangle sized by its tile")
 
 

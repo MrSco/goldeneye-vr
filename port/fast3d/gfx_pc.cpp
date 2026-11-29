@@ -1343,6 +1343,7 @@ static inline void palette_to_rgba32(const uint16_t palentry, uint8_t *rgba32_bu
     }
 }
 
+static void gevr_cap_to_mask(uint8_t masks, uint8_t maskt, uint32_t& w, uint32_t& h);
 static void import_texture_ci4(int tile, const LoadedTexture& loaded_texture, bool is_rect) {
     GevrProfileSection profile(GEVR_TIME_TEX_CONVERT);
     const uint8_t* addr = loaded_texture.addr;
@@ -1353,15 +1354,23 @@ static void import_texture_ci4(int tile, const LoadedTexture& loaded_texture, bo
 	uint32_t height = rdp.texture_tile[tile].height;
 	uint32_t size_bytes = ((width + 1) * height) / 2;
 
+	uint32_t line_size;
 	if (is_rect) {
 		uint32_t result_line_size = rdp.texture_tile[tile].line_size_bytes;
 
 		size_bytes = loaded_texture.size_bytes;
 		width = result_line_size * 2;
 		height = size_bytes / result_line_size;
+		line_size = result_line_size;
+		/* the size gfx_sp_tri1 scales a rectangle's UVs by: a block bigger than its
+		 * masks is cut to them there (the #377 radar disc), so the upload is too, its
+		 * rows still a block line apart */
+		if (!loaded_texture.loaded_by_tile)
+			gevr_cap_to_mask(rdp.texture_tile[tile].masks, rdp.texture_tile[tile].maskt, width, height);
+	} else {
+		line_size = (width + 1) / 2;
 	}
 
-	const uint32_t line_size = (width + 1) / 2;
 	const uint8_t *src = addr;
 	uint8_t *dst = tex_upload_buffer;
 	for (uint32_t y = 0; y < height; ++y) {
