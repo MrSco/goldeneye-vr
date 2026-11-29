@@ -269,10 +269,17 @@ Java_com_gevr_port_MainActivity_nativeStartGame(JNIEnv* env, jobject thiz) {
 
 JNIEXPORT void JNICALL
 Java_com_gevr_port_MainActivity_nativeDestroy(JNIEnv* env, jobject thiz) {
-    extern void audioShutdown(void);
+    extern void audioPause(void);
     vrSettingsSave();
     vrSettingsFlush();
-    audioShutdown();
+    /* Paused, not closed (audio.c audioShutdown): SDL_CloseAudioDevice joins
+     * SDL's audio thread, which sleeps until OpenSL ES hands back a buffer, and
+     * once the activity's pause has stopped the player it never does. onDestroy
+     * hung there until Android's input timeout killed the app (ANR, report
+     * ecbc2428: the phone APK on a Quest 3S, closed from the launcher; the
+     * destroyTimeout before it was the same). MainActivity.onDestroy ends the
+     * process right after this, which lets the device go. */
+    audioPause();
     g_initialized = 0;
 }
 
