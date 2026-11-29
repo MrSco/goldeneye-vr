@@ -26,6 +26,14 @@ int netHordeActive(void) { return horde; }
 int netCoopGuardHostSlot(struct ChrRecord *chr) { (void)chr; return guard_host_slot; }
 static ChrRecord *guard_of_slot;   /* this machine's guard for host slot guard_host_slot */
 struct ChrRecord *netCoopGuardOfHostSlot(int hostslot) { return hostslot == guard_host_slot ? guard_of_slot : NULL; }
+/* the setup's objects, by index (net_core.c netObjectIndex, loadobjectmodel.c) */
+static ObjectRecord *setup_objs[4];
+int netSetupObjectIndex(ObjectRecord *obj) {
+    for (int i = 0; obj && i < 4; i++) if (setup_objs[i] == obj) return 40 + i;
+    return -1;
+}
+ObjectRecord *setupGetPtrToCommandByIndex(s32 index) { return index >= 40 && index < 44 ? setup_objs[index - 40] : NULL; }
+void chrDropItems(ChrRecord *self);
 
 void objDetach(PropRecord *prop);
 void chrpropReparent(PropRecord *prop, PropRecord *parent);
@@ -97,8 +105,8 @@ PropRecord *chrGiveWeapon(ChrRecord *chr, s32 model, ITEM_IDS item, s32 flags) {
 s32 g_GlobalTimer;
 void sysLogPrintf(s32 level, const char *fmt, ...) { (void)level; (void)fmt; }   /* netbuf.c's overrun notes */
 static int is_host, local_slot = 1, places, collisions, projectile_frees;
-static u8 sent[256];
-static unsigned sent_size, sends;
+static u8 sent[256], sent_log[8][256];
+static unsigned sent_size, sends, sent_log_size[8];
 static StandTile below;
 bool netIsHost(void) { return is_host; }
 int netCoopActive(void) { return 1; }
@@ -106,7 +114,8 @@ bool netSlotIsLocalHuman(int slot) { return slot == local_slot; }
 int netGetLocalSlot(void) { return local_slot; }
 void netCoopBroadcast(const unsigned char *data, unsigned int size, int reliable) {
     (void)reliable; if (size > sizeof(sent)) size = sizeof(sent);
-    memcpy(sent, data, size); sent_size = size; sends++;
+    memcpy(sent, data, size); sent_size = size;
+    memcpy(sent_log[sends % 8], data, size); sent_log_size[sends % 8] = size; sends++;
 }
 StandTile *stanFindTileBelowPos(coord3d *pos, u8 *rooms, f32 *y) { (void)pos; (void)rooms; (void)y; return &below; }
 void chrobjCollisionRelated(ObjectRecord *obj) { (void)obj; collisions++; }
@@ -696,5 +705,117 @@ EXPORT int test_coop_live_guard_drop(void) {
     propobjSetDropped(&g_gun.guns[0], DROPTYPE_THROWGRENADE); g_gun.chr.hidden |= CHRHIDDEN_DROP_HELD_ITEMS;
     tickDrops(&g_gun.chr); CHECK(sends == 0 && activeCount() == 1);
     is_host = 0; local_slot = 1; guard_host_slot = -1; guard_of_slot = NULL; g_GlobalTimer = 0;
+    return 0;
+}
+
+/*
+ * #379: a key or a keycard a guard carried never showed on a client. The host's guard
+ * drops what it carries (chrDropItems: its death, its surrender, a script); a client
+ * runs no guard AI, so its guard kept the key, out of sight and out of reach, until its
+ * body went with it. Now the host's drop is said for the setup object (its index, as a
+ * pickup is) and the client's guard lets go of its copy, which flies the host's throw
+ * and lies where the host's does; taking it stays the setup pickup's (NET_OBJECT_PICKUP).
+ */
+typedef struct { WeaponObjRecord obj; PropRecord prop; Model model; Mtxf held; } Carried;
+static Carried carried[2];
+/* the guard's key (setup object 40) and keycard (41), carried, not held */
+static void carry(Guard *g, int onscreen) {
+    memset(carried, 0, sizeof(carried));
+    for (int i = 0; i < 2; i++) {
+        Carried *c = &carried[i];
+        c->obj.type = i ? PROPDEF_COLLECTABLE : PROPDEF_KEY;
+        c->obj.weaponnum = i ? ITEM_KEYCARD : 0;
+        c->obj.prop = &c->prop; c->obj.model = &c->model;
+        c->prop.type = i ? PROP_TYPE_WEAPON : PROP_TYPE_OBJ; c->prop.obj = (ObjectRecord *)&c->obj;
+        c->model.scale = 1; c->model.render_pos = (RenderPosView *)&c->held; c->model.attachedto_objinst = &g->attachment;
+        matrix_4x4_set_identity(&c->held);
+        if (onscreen) {   /* the host sees it: it starts from the guard's body, not its feet */
+            coord3d at = {50.0f + i, 10, 60};
+            matrix_4x4_set_position(&at, &c->held); c->prop.flags = PROPFLAG_ONSCREEN;
+        }
+        chrpropReparent(&c->prop, &g->guard);
+        setup_objs[i] = (ObjectRecord *)&c->obj;
+    }
+}
+/* the logged packet that is op for setup object index (of type), -1 none */
+static int item_sent(int index, int type, int op) {
+    for (unsigned n = 0; n < sends && n < 8; n++) {
+        struct netbuf b = { .data = sent_log[n], .size = sent_log_size[n] };
+        netbufStartRead(&b); b.rp = 8;
+        int o = netbufReadU8(&b), i = netbufReadS16(&b), t = netbufReadU8(&b);
+        if (!b.error && o == (op | NET_COOP_GUN_ITEM) && i == index && t == type) return (int)n;
+    }
+    return -1;
+}
+static void deliverLogged(int n, int from_host) {
+    memcpy(sent, sent_log[n], sent_log_size[n]); sent_size = sent_log_size[n]; deliver(from_host);
+}
+EXPORT int test_coop_guard_key_drop(void) {
+    static const int types[2] = { PROPDEF_KEY, PROPDEF_COLLECTABLE };
+    u8 fly[2][192], rest[2][96]; unsigned fly_size[2], rest_size[2];
+    coord3d start[2], speed[2];
+    /* the host: the guard dies and drops what it carries */
+    is_host = 1; local_slot = 0; coopGunReset(); reset(); g_GlobalTimer = 100;
+    initGuard(&g_gun, 0, 1, ACT_DIE); guard_host_slot = 7; carry(&g_gun, 1); sends = 0;
+    chrDropItems(&g_gun.chr); tickDrops(&g_gun.chr);
+    CHECK(activeCount() == 2 && !g_gun.guard.child && sends == 2);
+    for (int i = 0; i < 2; i++) {
+        int n = item_sent(40 + i, types[i], NET_COOP_GUN_FLY);
+        CHECK(n >= 0);   /* its throw, by its setup index and type */
+        memcpy(fly[i], sent_log[n], sent_log_size[n]); fly_size[i] = sent_log_size[n];
+        start[i] = carried[i].prop.pos; speed[i] = carried[i].obj.projectile->speed;
+    }
+    /* where each comes to rest */
+    sends = 0;
+    for (int i = 0; i < 2; i++) {
+        carried[i].obj.runtime_bitflags &= ~RUNTIMEBITFLAG_HASPROJECTILE;
+        carried[i].prop.pos = (coord3d){300.0f + i, -50, 200};
+    }
+    coopGunHostTick();
+    CHECK(sends == 2);
+    for (int i = 0; i < 2; i++) {
+        int n = item_sent(40 + i, types[i], NET_COOP_GUN_REST);
+        CHECK(n >= 0);
+        memcpy(rest[i], sent_log[n], sent_log_size[n]); rest_size[i] = sent_log_size[n];
+    }
+
+    /* the client: its guard dies too, and still carries both (the report) */
+    is_host = 0; local_slot = 1; coopGunReset(); reset(); g_GlobalTimer = 100;
+    initGuard(&g_gun, 0, 0, ACT_DIE); guard_of_slot = &g_gun.chr; carry(&g_gun, 0);
+    syncHands(&g_gun.chr, 0, 0); tickDrops(&g_gun.chr);
+    CHECK(carried[0].prop.parent == &g_gun.guard && carried[1].prop.parent == &g_gun.guard);
+    for (int i = 0; i < 2; i++) { memcpy(sent, fly[i], fly_size[i]); sent_size = fly_size[i]; deliver(1); }
+    CHECK(g_gun.chr.hidden & CHRHIDDEN_DROP_HELD_ITEMS);
+    tickDrops(&g_gun.chr);
+    for (int i = 0; i < 2; i++) {   /* in the world, from the host's throw */
+        CHECK(start[i].x == 50.0f + i);
+        CHECK(!carried[i].prop.parent && (carried[i].prop.flags & PROPFLAG_ENABLED));
+        CHECK(!memcmp(&carried[i].prop.pos, &start[i], sizeof(coord3d)));
+        CHECK(!memcmp(&carried[i].obj.projectile->speed, &speed[i], sizeof(coord3d)));
+    }
+    /* each lands a little off, then slides to where the host's lies */
+    for (int i = 0; i < 2; i++) {
+        carried[i].obj.runtime_bitflags &= ~RUNTIMEBITFLAG_HASPROJECTILE;
+        carried[i].prop.pos = (coord3d){290, -50, 200};
+        memcpy(sent, rest[i], rest_size[i]); sent_size = rest_size[i]; deliver(1);
+    }
+    coopGunClientTick(); g_GlobalTimer += COOP_GUN_GLIDE_TICKS; coopGunClientTick();
+    for (int i = 0; i < 2; i++) CHECK(carried[i].prop.pos.x == 300.0f + i && carried[i].prop.pos.y == -50);
+    /* taking one is the setup pickup's word (NET_OBJECT_PICKUP by index), not a gun's */
+    sends = 0; CHECK(gevrCoopGuardGunTaken((ObjectRecord *)&carried[1].obj, 1) == 0 && sends == 0);
+    /* where that frees the copy, nothing more moves it */
+    objFreePermanently((ObjectRecord *)&carried[1].obj, 1);
+    carried[1].prop.pos.x = 7;
+    carried[1].prop.flags = 0; carried[1].obj.prop = NULL;   /* objFree's */
+    memcpy(sent, rest[1], rest_size[1]); sent_size = rest_size[1]; deliver(1);
+    g_GlobalTimer += COOP_GUN_GLIDE_TICKS * 2; coopGunClientTick();
+    CHECK(carried[1].prop.pos.x == 7);
+    /* only the host's word; a type that is not the object's drops nothing */
+    coopGunReset(); reset(); initGuard(&g_gun, 0, 0, ACT_DIE); guard_of_slot = &g_gun.chr; carry(&g_gun, 0);
+    memcpy(sent, fly[0], fly_size[0]); sent_size = fly_size[0]; deliver(0);
+    CHECK(!(g_gun.chr.hidden & CHRHIDDEN_DROP_HELD_ITEMS) && carried[0].prop.parent);
+    memcpy(sent, fly[0], fly_size[0]); sent_size = fly_size[0]; sent[11] = PROPDEF_ARMOUR; deliver(1);
+    CHECK(!(g_gun.chr.hidden & CHRHIDDEN_DROP_HELD_ITEMS) && carried[0].prop.parent);
+    memset(setup_objs, 0, sizeof(setup_objs)); guard_host_slot = -1; guard_of_slot = NULL; g_GlobalTimer = 0;
     return 0;
 }

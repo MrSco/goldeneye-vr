@@ -431,6 +431,23 @@ empty keeps its gun for up to 0.5 s waiting for that throw
 (`coopGunLetGo`), so a gun put away or swapped still makes no floor gun.
 Test: `test_coop_live_guard_drop`.
 
+**A guard's key on a client (#379).** v0.5.32, flat co-op: "keycard, keys
+dropped from NPC are totally invisible and unpickable by the client". A guard
+carries its key as a setup object fixed to it, out of sight; the host drops it
+with `chrDropItems` (at its death, its surrender, a script's command). A
+client runs no guard AI, so its copy of the guard kept the key, hidden and out
+of reach, until the body was removed and the key with it. Now `objDrop` names
+a carried setup object by its setup index, the one `NET_MSG_OBJECT_STATE`
+uses, and the host sends its throw and its place as for a gun, with
+`NET_COOP_GUN_ITEM` (0x10) or'd into the op and the object's setup type in
+the hand byte. The client's guard lets go of its copy when the throw comes
+(`coopGunDropHeld`); it flies from the host's throw and slides to the host's
+place. Taking it is still the setup pickup's word (`NET_OBJECT_PICKUP` by
+index), so the other copies go and an objective counts once. An older peer
+drops the new ops (no op of its own; their hand byte is not a hand). Keys a
+script makes at the moment it drops them (`AI_TRYDroppingItem`, a pool object
+with no setup index) are not covered. Test: `test_coop_guard_key_drop`.
+
 ## Known limits (best effort)
 
 - Guard shots show muzzle flash and sound on clients, but no tracers or

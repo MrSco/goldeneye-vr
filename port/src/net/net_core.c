@@ -2152,6 +2152,12 @@ static int netObjectIndex(ObjectRecord *target) {
     return -1;
 }
 
+/* net_coop.c: a setup object's index, the same on every headset; -1 a pool's object */
+int netSetupObjectIndex(ObjectRecord *obj) {
+    int index = netObjectIndex(obj);
+    return index >= 0 && index < 0x8000 ? index : -1;
+}
+
 void netSendAmmoImpulse(ObjectRecord *obj, const coord3d *dir) {
     int slot = netActingSlot();
     if (s_state != NET_STATE_INGAME || slot < 0 || !gevrAmmoNetworked(obj) || netSlotIsSpectator(slot)) return;

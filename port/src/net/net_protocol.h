@@ -380,6 +380,10 @@ enum {
     NET_COOP_GUN_SHOT = 4,      /* the header's slot shot it, on its screen; the host knocks its copy */
     NET_COOP_GUN_KNOCKED = 5,   /* host: a shot knocked its copy so (as FLY); every copy flies from there,
                                  * wherever it lay or flew */
+    NET_COOP_GUN_ITEM = 0x10,   /* or'd into REST, FLY, SHOT, KNOCKED (new after v0.5.32): not a guard's gun but a setup
+                                 * object (a key a guard carried, a pickup a shot knocked); the s16 is its setup
+                                 * index (NET_MSG_OBJECT_STATE's), the u8 its setup type. Taking it stays
+                                 * NET_OBJECT_PICKUP's. An older machine drops these (no op of its own) */
 };
 
 /* The ballots of NET_MSG_VOTE / NET_MSG_VOTES */
