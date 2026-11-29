@@ -234,6 +234,8 @@ enum {
     NET_COOP_EVENT_GADGET = 9,  /* s32 tag: a teammate used a gadget on this tagged object */
     NET_COOP_EVENT_MINE = 10,   /* s32 item, s32 tag: a thrown mine stuck (tag) or landed (-1) */
     NET_COOP_EVENT_ACTIVATE = 11, /* s32 tag: a teammate pressed this tagged object (a console, a switch) */
+    NET_COOP_EVENT_SKIP = 12,   /* no args: a teammate pressed to end the mission's last scene (#379, new after
+                                 * v0.5.32; an older host ignores it) */
 };
 #define NET_COOP_HELD_MAX 8
 enum {

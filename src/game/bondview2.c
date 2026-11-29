@@ -8325,6 +8325,34 @@ void bondviewCalcIntroSwirlCamera(s32 index, f32 time, coord3d *pos, coord3d *lo
 }
 
 
+/*
+ * The mission's last scene, a press: the screen fades to black, and the stage ends
+ * once it is (AI_TriggerFadeAndExitLevelOnButtonPress set stop_time_flag). The current
+ * player's fade. Online co-op (#379), the host runs it for a teammate's press too
+ * (net_coop.c NET_COOP_EVENT_SKIP).
+ */
+void bondviewOutroFadeOut(void)
+{
+    stop_time_flag = 2;
+
+    if (currentPlayerIsFadeComplete())
+    {
+        if (g_CurrentPlayer->colourscreenfrac == 0.0f)
+        {
+            currentPlayerSetFadeColour(0, 0, 0, 0.0f);
+            currentPlayerSetFadeFrac(60.0f, 1.0f);
+        }
+    }
+    else
+    {
+        if (g_CurrentPlayer->colourfadefracnew == 0.0f)
+        {
+            currentPlayerSetFadeFrac(g_CurrentPlayer->colourfadetime60, 1.0f);
+        }
+    }
+}
+
+
 /**
  * US address 7F07B56C.
  * JP address 7F07BB8C.
@@ -8342,6 +8370,13 @@ void bondviewCalcIntroSwirlCamera(s32 index, f32 time, coord3d *pos, coord3d *lo
 s32 g_gevrCameraLookAtBondPadNum = -1;
 static s32 s_gevrCinemaOn[MAX_PLAYER_COUNT];      /* per local seat: following the host's cutscene */
 
+/* the seat whose view is being made now follows the host's cutscene */
+static s32 gevrCinemaFollowing(void)
+{
+    s32 cur = get_cur_playernum();
+    return cur >= 0 && cur < MAX_PLAYER_COUNT && s_gevrCinemaOn[cur];
+}
+
 /* The host: the cutscene its player sees, NET_COOP_CINEMA_* (0 none) */
 int gevrCoopCinemaCollect(float *pos, float *pos2, int *pad, unsigned char *rgb, float *frac)
 {
@@ -8353,6 +8388,15 @@ int gevrCoopCinemaCollect(float *pos, float *pos2, int *pad, unsigned char *rgb,
     if (pl == NULL || !gevrCoopActive())
     {
         return 0;
+    }
+    /* #379 (a teammate's black, unskippable outro): what the host shows, once a second */
+    if ((stop_time_flag != 0 || g_CameraMode == CAMERAMODE_POSEND || !is_timer_active) && g_GlobalTimer % 60 == 0)
+    {
+        sysLogPrintf(LOG_NOTE, "coop: host view: camera mode %d, fade %.2f (rgb %d %d %d), timer %s, stop_time_flag %d, pad %d",
+                     (s32)g_CameraMode, pl->colourscreenfrac, (s32)pl->colourscreenred, (s32)pl->colourscreengreen,
+                     (s32)pl->colourscreenblue, is_timer_active ? "on" : "off", stop_time_flag,
+                     g_CameraLookAtBondPad != NULL ? g_gevrCameraLookAtBondPadNum
+                     : gBondViewCutscene != NULL ? (s32)gBondViewCutscene->pad : (s32)dword_CODE_bss_80079A14);
     }
     if (g_CameraMode == CAMERAMODE_POSEND)
     {
@@ -8408,10 +8452,10 @@ void gevrCoopCinemaReset(void)
 void gevrCoopCinemaTick(void)
 {
     extern int gevrNetSlotIsLocalHuman(int slot);
-    f32 pos[3];
+    f32 pos[3] = { 0, 0, 0 };
     f32 pos2[3];
-    f32 frac;
-    s32 pad;
+    f32 frac = 0.0f;
+    s32 pad = -1;
     u8 rgb[3];
     s32 flags;
     s32 cur = get_cur_playernum();
@@ -8421,6 +8465,16 @@ void gevrCoopCinemaTick(void)
         return;
     }
     flags = netCoopCinemaState(pos, pos2, &pad, rgb, &frac);
+    if ((flags || s_gevrCinemaOn[cur]) && (!flags != !s_gevrCinemaOn[cur] || g_GlobalTimer % 60 == 0))
+    {
+        /* #379 (a black, unskippable outro): what this seat shows while it follows the host */
+        StandTile *gevrTile = g_CurrentPlayer->cameratile;
+        sysLogPrintf(LOG_NOTE, "coop: seat %d cutscene %s: flags %d, camera mode %d, fade %.2f (host's %.2f), "
+                     "eye %.0f %.0f %.0f, pad %d, camera tile room %d",
+                     cur, flags ? (s_gevrCinemaOn[cur] ? "on" : "starts") : "ends", flags, (s32)g_CameraMode,
+                     g_CurrentPlayer->colourscreenfrac, frac, pos[0], pos[1], pos[2], pad,
+                     gevrTile != NULL ? (s32)gevrTile->room : -1);
+    }
     if (flags)
     {
         if (!s_gevrCinemaOn[cur])
@@ -8481,7 +8535,7 @@ int gevrCoopCinemaCamera(float *pos, float *pos2, void **stan, float *arg6)
     u8 rgb[3];
     s32 i;
 
-    if (!s_gevrCinemaOn || !(netCoopCinemaState(eye, target, &pad, rgb, &frac) & NET_COOP_CINEMA_CAMERA))
+    if (!gevrCinemaFollowing() || !(netCoopCinemaState(eye, target, &pad, rgb, &frac) & NET_COOP_CINEMA_CAMERA))
     {
         return FALSE;
     }
@@ -8532,7 +8586,7 @@ int gevrCoopCinemaHides(int player)
     {
         return TRUE;
     }
-    return s_gevrCinemaOn && player != netGetHostSlot();
+    return gevrCinemaFollowing() && player != netGetHostSlot();
 }
 #endif
 
@@ -16602,23 +16656,7 @@ void bondviewMovePlayerUpdateViewport(s8 stick_x, s8 stick_y, u16 buttons)
     {
         if ((lvlGetControlsLockedFlag() == 0) && ((buttons & ~(g_CurrentPlayer->buttons_pressed) & (CONT_A | B_BUTTON | Z_TRIG | START_BUTTON | CONT_R | CONT_L))))
         {
-            stop_time_flag = 2;
-
-            if (currentPlayerIsFadeComplete())
-            {
-                if (g_CurrentPlayer->colourscreenfrac == 0.0f)
-                {
-                    currentPlayerSetFadeColour(0, 0, 0, 0.0f);
-                    currentPlayerSetFadeFrac(60.0f, 1.0f);
-                }
-            }
-            else
-            {
-                if (g_CurrentPlayer->colourfadefracnew == 0.0f)
-                {
-                    currentPlayerSetFadeFrac(g_CurrentPlayer->colourfadetime60, 1.0f);
-                }
-            }
+            bondviewOutroFadeOut();
         }
 
         if ((stop_time_flag == 2) && currentPlayerIsFadeComplete() && (g_CurrentPlayer->colourscreenfrac == 1.0f))
@@ -16626,6 +16664,17 @@ void bondviewMovePlayerUpdateViewport(s8 stick_x, s8 stick_y, u16 buttons)
             bossReturnTitleStage();
         }
     }
+#ifdef GEVR
+    else
+    {
+        /* co-op (#379): only the host's scripts set stop_time_flag, so a teammate's press
+         * at the end of the mission's last scene asks the host (net_coop.c) */
+        s32 gevrCur = get_cur_playernum();
+
+        gevrCoopOutroSkipPress(gevrCur >= 0 && gevrCur < MAX_PLAYER_COUNT && s_gevrCinemaOn[gevrCur],
+                               lvlGetControlsLockedFlag() == 0 ? (buttons & ~(g_CurrentPlayer->buttons_pressed)) : 0);
+    }
+#endif
 
     if (g_CameraAfterCinema
 #ifdef GEVR

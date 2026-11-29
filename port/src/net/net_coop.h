@@ -60,6 +60,8 @@ void netCoopSlotLeft(int slot);             /* the host: a player left; not down
 
 /* Drop-in and a host change (net_core.c) */
 void netCoopSendTo(int slot, const unsigned char *data, unsigned int size);   /* the host: to one player, reliably */
+/* bondview2.c, a teammate's player tick: a press while following the host's cutscene (#379) */
+void gevrCoopOutroSkipPress(int following, unsigned short pressed);
 void netCoopPlayerJoined(int slot, int returning);   /* the host: a player loaded in (STAGE_READY) */
 void netCoopHostLost(int oldhost, int elected);      /* netHostLost */
 void netCoopBecameHost(void);               /* netHostTakeOver: the AI resumes here */

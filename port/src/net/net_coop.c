@@ -3063,6 +3063,41 @@ static void coopSendEvent(u8 kind, s32 a, s32 b2, int nargs)
     coopSendEventFor(netGetLocalSlot(), kind, a, b2, nargs);
 }
 
+/*
+ * The mission's last scene (#379). Its list sets stop_time_flag on the host
+ * (AI_TriggerFadeAndExitLevelOnButtonPress) and a press there fades the screen out
+ * and ends the stage (bondview2.c); a teammate's machine runs no lists, so its press
+ * did nothing and the scene could not be left. A teammate's press, while it follows
+ * the host's scene, asks the host, which runs the fade-out on its own player as its
+ * own press does; the stage's end then reaches everyone as the host's does.
+ */
+void gevrCoopOutroSkipPress(int following, unsigned short pressed)
+{
+    int me = get_cur_playernum();
+    if (!following || !gevrCoopPuppets() || !netSlotIsLocalHuman(me) ||
+        !(pressed & (CONT_A | B_BUTTON | Z_TRIG | START_BUTTON | CONT_R | CONT_L))) return;
+    COOP_LOG("player %d presses to end the host's scene", me);
+    coopSendEventFor(me, NET_COOP_EVENT_SKIP, 0, 0, 0);
+}
+
+/* the host: a teammate's press at the mission's last scene */
+static void coopApplyOutroSkip(int slot)
+{
+    extern s32 stop_time_flag;               /* bondview.c */
+    extern void bondviewOutroFadeOut(void);  /* bondview2.c */
+    s32 prev = get_cur_playernum();
+    s32 me = netGetLocalSlot();
+
+    if (!stop_time_flag || me < 0 || me >= 4 || !g_playerPointers[me]) {
+        COOP_LOG("player %d asks to end the scene: no scene ends on a press now", slot);
+        return;
+    }
+    COOP_LOG("player %d ends the scene: the screen fades out", slot);
+    set_cur_player(me);
+    bondviewOutroFadeOut();
+    set_cur_player(prev);
+}
+
 /* objective_status.c and gunfire.c, on a teammate's machine: any local human player's */
 void gevrCoopReportRoom(int room) { int me = get_cur_playernum(); if (netSlotIsLocalHuman(me)) coopSendEventFor(me, NET_COOP_EVENT_ROOM, room, 0, 1); }
 void gevrCoopReportDeposit(int item, int room) { int me = get_cur_playernum(); coopSendEventFor(netSlotIsLocalHuman(me) ? me : netGetLocalSlot(), NET_COOP_EVENT_DEPOSIT, item, room, 2); }
@@ -3229,6 +3264,9 @@ static void coopReceiveEvent(int slot, struct netbuf *b)
             if (!b->error && !netbufReadLeft(b)) coopApplyMineSettled(slot, item, tag);
             break;
         }
+        case NET_COOP_EVENT_SKIP:
+            if (!b->error && !netbufReadLeft(b)) coopApplyOutroSkip(slot);
+            break;
         default:
             break;
     }

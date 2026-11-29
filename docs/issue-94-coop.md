@@ -481,6 +481,28 @@ its record (marked taken) instead of freeing it. A gun still in flight when
 the roster goes out is told when it lands, as for everyone. An older joiner
 ignores op 6 and keeps its own copies. Test: `test_coop_late_join_guns`.
 
+## v0.5.32 co-op reports (#379, #380)
+
+**Mission outros, on a client: black and could not be skipped.** Skipping:
+the last scene's list sets `stop_time_flag` (`AI_TriggerFadeAndExitLevelOnButtonPress`)
+and only the host runs lists, so only the host's press faded the scene out
+and ended the stage. A teammate's press (A, B, Z, Start, R, L, a new press)
+while its seat follows the host's scene now sends `NET_COOP_EVENT_SKIP` (12)
+to the host, which, if a scene is waiting on a press, runs the same fade-out
+on its own player (`bondviewOutroFadeOut`, the solo press's code moved into
+one function). The stage's end then reaches everyone as the host's does. An
+older host ignores the event. Test: `coop_items_native.c test_outro_skip`.
+Black: not found by reading. Two reads of `s_gevrCinemaOn`, one flag per
+local seat, tested the array itself (always true): the host's cutscene
+camera was used for every seat and every teammate's copy was hidden in any
+`POSEND` view. Both now ask the seat being drawn. That keeps a split-screen
+seat that is not following in its own view, but would not black a lone
+client's screen. Logs that should settle it: the host logs once a second
+during a scene or an outro (`coop: host view: camera mode, fade, timer,
+stop_time_flag, pad`); a client logs each seat's start and end of following
+and once a second while it does (`coop: seat N cutscene ...: camera mode,
+fade (and the host's), eye, pad, camera tile room`).
+
 ## Known limits (best effort)
 
 - Guard shots show muzzle flash and sound on clients, but no tracers or

@@ -12,6 +12,7 @@ void sysLogPrintf(s32 level, const char *fmt, ...) { (void)level; (void)fmt; }
 struct player {
     PropRecord *prop;
     s32 bonddead;
+    f32 colourscreenfrac, colourfadefracnew, colourfadetime60;   /* #379: the outro's fade */
     struct { StandTile *current_tile_ptr; coord3d collision_position; } field_488;
 };
 struct player *g_playerPointers[4];
@@ -143,6 +144,17 @@ void gevrCoopBondRoomPassed(AIRecord *list, int room) { (void)list; room_passed 
 
 /* INSERT_MINE */
 
+/* #379: the mission's last scene, ended by a press (bondview2.c), on this fixture's players */
+s32 stop_time_flag;
+#define g_CurrentPlayer (g_playerPointers[cur_player])
+static int fade_done = 1, fade_calls, fade_player = -1;
+static f32 fade_time, fade_to;
+bool currentPlayerIsFadeComplete(void) { return fade_done; }
+void currentPlayerSetFadeColour(s32 r, s32 g, s32 b, f32 frac) { (void)r; (void)g; (void)b; (void)frac; }
+void currentPlayerSetFadeFrac(f32 maxfadetime, f32 frac) { fade_calls++; fade_player = cur_player; fade_time = maxfadetime; fade_to = frac; }
+/* INSERT_OUTRO */
+#undef g_CurrentPlayer
+
 /* INSERT_TANK */
 
 /* The tank's pose on every headset: the game's helpers it calls */
@@ -195,6 +207,7 @@ static void host_event(int slot, struct netbuf *b)
         /* INSERT_GRANT_CASE */
         /* INSERT_GADGET_CASE */
         /* INSERT_ACTIVATE_CASE */
+        /* INSERT_SKIP_CASE */
         default:
             break;
     }
@@ -386,6 +399,76 @@ static void test_party_and_presses(void)
     cur_player = 0;
     local_slot = 0;
     memset(held, 0, sizeof(held));
+}
+
+/*
+ * #379: the mission's last scene could not be left on a teammate's machine: its list
+ * set stop_time_flag on the host only, so only the host's press faded it out. A
+ * teammate's press while it follows the host's scene now asks the host, which fades
+ * out its own player as for its own press; the stage then ends everywhere.
+ */
+static void test_outro_skip(void)
+{
+    u8 raw[16];
+    struct netbuf packet;
+
+    /* a teammate (slot 2) following the host's scene presses B */
+    is_host = 0; puppets = 1; local_slot = 2; cur_player = 2; broadcasts = 0;
+    gevrCoopOutroSkipPress(1, B_BUTTON);
+    assert(broadcasts == 1);
+    packet = open_last();
+    assert(netbufReadU8(&packet) == NET_MSG_COOP_EVENT);
+    assert(netbufReadU8(&packet) == 2);
+    assert(netbufReadU8(&packet) == NET_COOP_EVENT_SKIP);
+    assert(!netbufReadLeft(&packet));
+    /* not following, no new press, a stick or D-pad press, another seat's copy: nothing */
+    gevrCoopOutroSkipPress(0, B_BUTTON);
+    gevrCoopOutroSkipPress(1, 0);
+    gevrCoopOutroSkipPress(1, U_JPAD | D_JPAD);
+    cur_player = 1; gevrCoopOutroSkipPress(1, CONT_A); cur_player = 2;
+    for (int i = 0; i < 6; i++) {   /* each of the solo skip's buttons */
+        static const u16 buttons[6] = { CONT_A, B_BUTTON, Z_TRIG, START_BUTTON, CONT_R, CONT_L };
+        gevrCoopOutroSkipPress(1, buttons[i]);
+    }
+    assert(broadcasts == 7);
+    /* the host's own machine sends none (its own press is the solo one) */
+    is_host = 1; puppets = 0; local_slot = 0; cur_player = 0; broadcasts = 0;
+    gevrCoopOutroSkipPress(1, CONT_A);
+    assert(broadcasts == 0);
+
+    /* the host, its list waiting on a press: the teammate's ends the scene, on the host's player */
+    stop_time_flag = 1; fade_done = 1; fade_calls = 0;
+    g_playerPointers[0]->colourscreenfrac = 0.0f;
+    cur_player = 3;   /* whichever player the host's tick was on */
+    packet = written(raw, sizeof(raw));
+    netbufWriteU8(&packet, NET_COOP_EVENT_SKIP);
+    rewind_written(&packet);
+    host_event(2, &packet);
+    assert(stop_time_flag == 2 && fade_calls == 1 && fade_player == 0 && fade_time == 60.0f && fade_to == 1.0f);
+    assert(cur_player == 3);
+    /* a fade already under way: it is steered to black, as the solo press does */
+    stop_time_flag = 1; fade_done = 0; fade_calls = 0;
+    g_playerPointers[0]->colourfadefracnew = 0.0f; g_playerPointers[0]->colourfadetime60 = 20.0f;
+    packet = written(raw, sizeof(raw));
+    netbufWriteU8(&packet, NET_COOP_EVENT_SKIP);
+    rewind_written(&packet);
+    host_event(2, &packet);
+    assert(stop_time_flag == 2 && fade_calls == 1 && fade_time == 20.0f && fade_to == 1.0f);
+    /* no scene waiting for a press: nothing; a word with a payload: refused */
+    stop_time_flag = 0; fade_calls = 0; fade_done = 1;
+    packet = written(raw, sizeof(raw));
+    netbufWriteU8(&packet, NET_COOP_EVENT_SKIP);
+    rewind_written(&packet);
+    host_event(2, &packet);
+    assert(stop_time_flag == 0 && fade_calls == 0);
+    stop_time_flag = 1;
+    packet = written(raw, sizeof(raw));
+    netbufWriteU8(&packet, NET_COOP_EVENT_SKIP);
+    netbufWriteS32(&packet, 5);
+    rewind_written(&packet);
+    host_event(2, &packet);
+    assert(stop_time_flag == 1 && fade_calls == 0);
+    stop_time_flag = 0; cur_player = 0; fade_done = 1;
 }
 
 static void run_gadget_check(void)
@@ -922,6 +1005,7 @@ int main(void)
         cur_player = 0;
     }
     test_party_and_presses();
+    test_outro_skip();
 
     /* Player A is this headset. Player B's tick must not take the deck. */
     memset(&tank, 0, sizeof(tank));
