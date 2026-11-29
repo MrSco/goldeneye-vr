@@ -567,6 +567,35 @@ itself. The last use a list took is now kept for that list and object for
 both screens 22 s on (0.95 of the way, both), and shut on both, still locked
 (`keyflags 0x8`), once the host had walked through.
 
+**Played, two hidden PC copies (`tools/gevr_coop_playtest.py --scenario`).**
+New test hooks in `gevr_cheat.txt` make this possible: `surrender<R>`,
+`dropheld<R>`, `carried`, `lists`, `list<ID>`, `tag<N>`, `guns`, `knockidx<N>`
+and `objdone`. Every run passed after the two fixes above:
+- `surrender` (Dam): two guards gave up alive; their guns lay 0.0 from the
+  host's on the client; the client took one and it went from the host.
+- `keydrop` (Facility, Secret Agent): guard 36 carries key 437. It died on the
+  host; the client's guard let go of its key, which lay 0.0 from the host's.
+  The client's shot knocked it, it settled 0.0 from the host's, the client took
+  it (`NET_OBJECT_PICKUP` index 0x01b5) and the host's copy went. No #379 key
+  comes from `AI_TRYDroppingItem`: the probe of all 20 missions found that
+  command only on Cradle, where it drops a grenade. Every guard-carried key
+  (Facility, Surface, Surface 2, Bunker 1 and 2, Silo, Archives, Train,
+  Control, Aztec) is a setup object.
+- `shotpickup` (Facility): armour 314, shot by the host and then the client:
+  the same flight, and it settled 0.0 from the host's both times.
+- `latejoin` (Dam): four guns dropped and two taken before the client joined;
+  the joiner's two copies lie where the host's do, and the taken ones are not there.
+- `pickup` (Dam): the client knocks each gun and steps onto it: taken each
+  time; the only refusal logged near a gun was "out of reach". The hooks react
+  every 0.5 s, so the step landed after the 0.3 s slide each time; the slide
+  itself is covered by `test_coop_shared_gun_pickup`.
+- `door` (Facility): see above.
+- `outro`: on Dam (`--at "pad 330"`, the bungee) both screens are black after
+  the jump, the host's too: Dam's list fades to black and waits for the press,
+  as solo does. On Facility (`pad 309`) both screens showed the same ending
+  scene (shots `outro*_host/client`). The client's B ended it for both. A
+  client's own black was not seen.
+
 ## Known limits (best effort)
 
 - Guard shots show muzzle flash and sound on clients, but no tracers or

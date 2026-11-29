@@ -22,6 +22,29 @@ would do. Then it checks what each player would see:
      of a fast screen (FrameRate=180), 150 frames a second or more;
   e. no crash, and no ERROR or assert line outside a short list of known ones.
 
+--scenario plays one of the co-op cases below instead of b. to d. (a. and e.
+are checked for every run): --level and --difficulty pick the mission.
+
+  probe       the level's guards' carried things, its lists' drop and end
+              commands, and --tags' objects, in the host's log
+  surrender   three armed guards surrender alive: one gun each, the same place
+              on both screens, the client takes one and it is gone on the host
+  keydrop     a guard carrying a setup key or keycard (--guard) dies on the
+              host: it lies where the host's does, the client takes it, gone
+              on the host
+  shotpickup  a setup pickup (--item, nearest the warp) knocked by a shot from
+              the host, then the client: the same flight and rest on both
+  latejoin    guns dropped and one taken before the client joins: on joining
+              its copies lie where the host's do, the taken one is not there
+  door        Facility's decoder door (tag 0x26): the client uses the decoder
+              with the host far off; open on both 20 s on, shut once the host
+              is through
+  outro       a mission's ending scene (--at: the host's warp to where it is set
+              off, "pad N" or "x y z degrees"; the objectives count as done):
+              both screens shot, the client's press ends it for both
+  pickup      the client knocks each of three guns and steps onto it as its copy
+              flies, slides or lies: it takes it (#380), and the refusals
+              logged near a gun are only the expected ones
 The windows stay hidden (--hidden) and nothing goes online (the services'
 URLs point at 127.0.0.1:9). Both run folders are made from scratch in a temp
 folder (kept with --keep, or on a failure). Exit code 1 when a check fails.
@@ -77,12 +100,12 @@ DefaultFullscreen=0
 """
 
 # FrameRate=180: a fast screen's in-between redraws on any monitor (flat_window.cpp)
-VR_INI = f"""[VR]
+VR_INI = """[VR]
 FrameRate=180
 MpMode=1
-MpMission={DAM}
-MpDifficulty=0
-PlayerName={{name}}
+MpMission={level}
+MpDifficulty={difficulty}
+PlayerName={name}
 """
 
 
@@ -296,7 +319,16 @@ def main():
     # some cm; the settled copy must match within 1.5 always.
     ap.add_argument('--max-gap', type=float, default=25.0,
                     help='units the client\'s own flight may land from the host\'s (default 25)')
+    ap.add_argument('--scenario', default='guns',
+                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup'),
+                    help='what to play (guns: the checks b. to d.; see above)')
+    ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
+    ap.add_argument('--difficulty', type=int, default=0, help='0 Agent .. 3 007')
+    ap.add_argument('--tags', default='', help='probe: tagged objects to report, comma separated')
+    ap.add_argument('--dump', default='', help='probe: AI lists to print command by command, e.g. 0x1004')
+    ap.add_argument('--at', default='', help='a scenario\'s spot: "x y z degrees" for the host\'s warp')
     args = ap.parse_args()
+    level = args.level
 
     exe_dir = Path(args.exe_dir)
     if not (exe_dir / EXE).is_file():
@@ -315,7 +347,7 @@ def main():
             shutil.copy2(dll, d / dll.name)
         shutil.copy2(args.rom, d / 'data' / 'ge.z64')
         (d / 'goldeneye.ini').write_text(GOLDENEYE_INI)
-        (d / 'goldeneye-vr.ini').write_text(VR_INI.format(name=player))
+        (d / 'goldeneye-vr.ini').write_text(VR_INI.format(name=player, level=level, difficulty=args.difficulty))
         # an axis at rest: the script's virtual pad is there from the start, as a player's
         (d / 'script.txt').write_text('0 axis leftx 0 1\n')
         copies.append(Copy(name, d))
@@ -341,6 +373,9 @@ def main():
 
     class Stop(Exception):
         pass
+
+    class Done(Exception):
+        """a scenario's end: the checks b. to d. are the guns scenario's"""
 
     def tick():
         for c in copies:
@@ -376,6 +411,387 @@ def main():
         elif c.menu == 5:
             c.press('a', every=2.0)
 
+    def join(c):
+        c.start(env)
+        c.hook('gevr_net.txt', 'join 127.0.0.1')
+        wait(f'{c.name} is in the host\'s match', lambda: c.find(r'net: Connected! Assigned local slot'), 40)
+
+    # --- the scenarios' steps (--scenario) ---
+    scenario_checks = []   # (name, ok, detail): judged with a. and e.
+
+    def scheck(name, ok, detail=''):
+        scenario_checks.append((name, bool(ok), detail))
+        log(f'  {"ok" if ok else "NOT OK"}: {name}{": " + detail if detail else ""}')
+
+    def cheat(c, words, expect, secs=10):
+        """gevr_cheat.txt words on c; the first line matching expect after them"""
+        since = len(c.lines)
+        while not c.hook_free('gevr_cheat.txt'):
+            pause(0.2)
+        c.hook('gevr_cheat.txt', words)
+        wait(f'{c.name}: {words}', lambda: c.find(expect, since), secs)
+        return c.find(expect, since)
+
+    def warp(c, x, y, z, ang):
+        since = len(c.lines)
+        while not c.hook_free('gevr_warp.txt'):
+            pause(0.2)
+        c.hook('gevr_warp.txt', f'at {x:.0f} {y:.0f} {z:.0f} {ang:.1f}')
+        wait(f'{c.name}: warped', lambda: c.find(r'warphook: pad -?\d+ (->|has no)', since), 10)
+        return bool(c.find(r'warphook: pad -?\d+ ->', since))
+
+    def where(c):
+        m = cheat(c, 'where', r'cheathook: where: at (\S+) (\S+) (\S+) (\S+)')
+        return tuple(float(v) for v in m.groups())
+
+    def shot(c, name):
+        since = len(c.lines)
+        c.script(f'0 shot {name}')
+        wait(f'{c.name}: shot {name}', lambda: c.find(rf'input script: wrote shots/{name}\.bmp', since), 15)
+        return c.dir / 'shots' / f'{name}.bmp'
+
+    def since_of(c):
+        return len(c.lines)
+
+    def probe():
+        words = 'carried lists ' + ' '.join(f'tag{int(t, 0)}' for t in args.tags.split(',') if t)
+        words += ' ' + ' '.join(f'list{t}' for t in args.dump.split(',') if t) + ' where'
+        cheat(host, words, r'cheathook: where: ')
+        for line in host.lines:
+            if re.search(r'cheathook: (carried|lists?|tag|where)', line):
+                log('  ' + line[line.index('cheathook'):])
+        scheck('probe: reported', True)
+
+    GUN_RX = r'cheathook: guns: type (\d+) item (-?\d+) setup (-?\d+) at (\S+) (\S+) (\S+)( flying)?'
+
+    def guns(c):
+        """what lies near c's player, as c's screen has it: [(type, item, setup, (x, y, z))]"""
+        since = len(c.lines)
+        cheat(c, 'guns', r'cheathook: guns: \d+$')
+        return [(int(m.group(1)), int(m.group(2)), int(m.group(3)), tuple(float(v) for v in m.groups()[3:6]))
+                for m in c.findall(GUN_RX, since)]
+
+    def same_world(label, a, b, tol=1.5, near=None, radius=1500.0):
+        """every gun on the host's list lies on the client's within tol, and the other way
+        (near: only those within radius of that x, z: the two players stand apart)"""
+        if near is not None:
+            a = [p for p in a if math.dist((p[3][0], p[3][2]), near) <= radius]
+            b = [p for p in b if math.dist((p[3][0], p[3][2]), near) <= radius]
+        def gaps(x, y):
+            return [min((math.dist(p[3], q[3]) for q in y if q[:3] == p[:3]), default=1e9) for p in x]
+        g1, g2 = gaps(a, b), gaps(b, a)
+        ok = len(a) == len(b) and max(g1 + g2, default=0) <= tol
+        scheck(label, ok, f'host {len(a)}, client {len(b)} lying; worst gap {max(g1 + g2, default=0):.1f}')
+        return ok
+
+    def facing(fx, fz, tx, tz):
+        return math.degrees(math.atan2(tx - fx, tz - fz))   # as "where" gives it: ahead = (sin, cos)
+
+    def invincible():
+        for c in copies:
+            if c.proc:
+                cheat(c, 'invincible', r'cheathook: invincible \(\d+\) on')
+
+    def armed_guards():
+        """three armed guards ahead of the host, both players 400 back (the guns scenario's)"""
+        hx, hy, hz, hang = where(host)
+        ahead = (math.sin(math.radians(hang)), math.cos(math.radians(hang)))
+        cheat(host, 'spawn3 arm', r'cheathook: arm: [1-9]')
+        for c, side in ((host, 0.0), (client, 80.0)):
+            if c.proc:
+                warp(c, hx - ahead[0] * 400 + ahead[1] * side, hy, hz - ahead[1] * 400 - ahead[0] * side, hang)
+        return hx, hy, hz, hang
+
+    REST_RX = r"coop: guard (\d+)'s gun \(hand (\d+)\) rests at (\S+) (\S+) (\S+)$"
+    LIES_RX = r"coop: guard (\d+)'s gun \(hand (\d+)\): this copy now lies at (\S+) (\S+) (\S+)"
+
+    def rests(c, since, rx=REST_RX):
+        out = {}
+        for m in c.findall(rx, since):
+            out[(int(m.group(1)), int(m.group(2)))] = tuple(float(v) for v in m.groups()[2:5])
+        return out
+
+    def settled_check(label, since_h, since_c):
+        """each place the host said, the client's copy settled there (within 1.5)"""
+        said, lay = rests(host, since_h), rests(client, since_c, LIES_RX)
+        gaps = [math.dist(said[k], lay[k]) for k in said if k in lay]
+        ok = said and len(gaps) == len(said) and max(gaps) <= 1.5
+        scheck(label, ok, f'{len(said)} rests on the host, {len(gaps)} settled on the client, '
+                          f'gaps {", ".join(f"{g:.1f}" for g in gaps) or "-"}')
+        return said
+
+    def take(c, other, key, at, y, ang, taken_rx, gone_rx):
+        """c walks onto what lies at `at`: it takes it, and the other copy's goes"""
+        since = {k.name: len(k.lines) for k in copies}
+        warp(c, at[0], y, at[2], ang)
+        wait(f'{c.name} takes {key}', lambda: c.find(taken_rx, since[c.name]), 10)
+        wait(f'{other.name} loses it', lambda: other.find(gone_rx, since[other.name]), 10)
+        return since
+
+    def surrender():
+        invincible()
+        hx, hy, hz, hang = armed_guards()
+        mark = {c.name: len(c.lines) for c in copies}
+        n = int(cheat(host, 'surrender900', r'cheathook: surrender 900: (\d+) guards').group(1))
+        wait('the guns at rest on the host', lambda: len(rests(host, mark['host'])) >= n, 25)
+        pause(3.0)
+        letgo = client.findall(r"coop: guard \d+ lets go of item \d+ \(hand \d\), as on the host", mark['client'])
+        scheck('1. living guards drop their guns on the client too', n >= 1 and len(letgo) >= n,
+               f'{n} guards surrendered on the host, {len(letgo)} let go of their gun on the client')
+        said = settled_check('1. each gun lies where the host\'s does', mark['host'], mark['client'])
+        same_world('1. the same guns lying on both screens', guns(host), guns(client))
+        for c in copies:
+            log(f'  shot {shot(c, f"surrender_{c.name}")}')
+        if not said:
+            return
+        (g, h), at = next(iter(said.items()))
+        take(client, host, f"guard {g}'s gun", at, hy, hang, rf"player 1 took guard {g}'s gun \(hand {h}\)",
+             rf"guard {g}'s gun \(hand {h}\) was taken: this copy goes")
+        before = len(host.lines)
+        warp(host, at[0], hy, at[2], hang)
+        pause(3.0)
+        scheck('1. taken once: the host finds nothing there', not host.find(rf"player 0 took guard {g}'s gun", before))
+        same_world('1. after the pickup, the same guns on both screens', guns(host), guns(client))
+
+    def carried_key():
+        """the first guard carrying a key or keycard: (guard index, setup index, type, (x, y, z))"""
+        since = len(host.lines)
+        cheat(host, 'carried', r'cheathook: carried: \d+ things')
+        for m in host.findall(r'cheathook: carried: guard (\d+) \(chrnum \d+\) at (\S+) (\S+) (\S+): setup object (\d+), '
+                              r'type (\d+), item (-?\d+)', since):
+            if int(m.group(6)) == 4 or int(m.group(7)) in (81, 82, 83):   # PROPDEF_KEY, ITEM_KEYCARD/YALE/BOLT
+                return int(m.group(1)), int(m.group(5)), int(m.group(6)), tuple(float(v) for v in m.groups()[1:4])
+        raise Stop('no guard here carries a key or keycard')
+
+    def keydrop():
+        invincible()
+        guard, index, typ, (gx, gy, gz) = carried_key()
+        log(f'  guard {guard} carries setup object {index} (type {typ}) at {gx:.0f} {gy:.0f} {gz:.0f}')
+        warp(host, gx + 150, gy, gz, facing(gx + 150, gz, gx, gz))
+        warp(client, gx + 150, gy, gz + 80, facing(gx + 150, gz + 80, gx, gz))
+        mark = {c.name: len(c.lines) for c in copies}
+        cheat(host, 'kill300', r'cheathook: kill 300: [1-9]')
+        wait('the key at rest on the host', lambda: (index, typ) in rests(host, mark['host']), 25)
+        pause(3.0)
+        scheck('2. the client\'s guard lets go of its copy',
+               client.find(rf'coop: a guard lets go of setup object {index}, as on the host', mark['client']))
+        said = settled_check('2. the key lies where the host\'s does', mark['host'], mark['client'])
+        same_world('2. the same things lying on both screens', guns(host), guns(client))
+        for c in copies:
+            log(f'  shot {shot(c, f"keydrop_{c.name}")}')
+        # 3. a knocked key: the client shoots it, the host knocks it for both
+        mark = {c.name: len(c.lines) for c in copies}
+        cheat(client, f'knockidx{index}', r'cheathook: knock: ')
+        wait('the knock on the host', lambda: host.find(rf"guard {index}'s gun \(hand {typ}\) knocked by a shot", mark['host']), 10)
+        wait('the knock flies on the client', lambda: client.find(r'knocked on the host: flies from', mark['client']), 10)
+        wait('the key at rest again on the host', lambda: (index, typ) in rests(host, mark['host']), 25)
+        pause(3.0)
+        said = settled_check('3. a knocked key lies where the host\'s does', mark['host'], mark['client'])
+        same_world('3. the same things lying after the knock', guns(host), guns(client))
+        if (index, typ) not in said:
+            return
+        at = said[(index, typ)]
+        since = {c.name: len(c.lines) for c in copies}
+        warp(client, at[0], gy, at[2], 0.0)
+        wait('the client takes the key', lambda: client.find(rf'object tx: index 0x{index:04x} type {typ} action 1', since['client']), 10)
+        wait('the host\'s copy goes', lambda: host.find(rf'object rx: slot 1 index 0x{index:04x} action 1', since['host']), 10)
+        pause(1.0)
+        warp(host, at[0], gy, at[2], 0.0)
+        pause(3.0)
+        scheck('2. taken once: the host finds no key there',
+               not host.find(rf'object tx: index 0x{index:04x}', since['host']))
+        same_world('2. after the pickup, the same things on both screens', guns(host), guns(client))
+
+    def shotpickup():
+        invincible()
+        lying = [g for g in guns(host) if g[2] >= 0]
+        if not lying:
+            raise Stop('no setup pickup lying within 30 m of the start')
+        typ, item, index, (px, py, pz) = lying[0]
+        log(f'  setup object {index} (type {typ}, item {item}) at {px:.0f} {py:.0f} {pz:.0f}')
+        for who in (host, client):
+            mark = {c.name: len(c.lines) for c in copies}
+            now = [g for g in guns(host) if g[2] == index]
+            px, py, pz = now[0][3]
+            warp(who, px + 300, py, pz, facing(px + 300, pz, px, pz))
+            cheat(who, f'knockidx{index}', r'cheathook: knock: ')
+            wait(f'{who.name}\'s shot knocks it on the host',
+                 lambda: host.find(rf"guard {index}'s gun \(hand {typ}\) knocked by a shot", mark['host']), 10)
+            wait('the knock flies on the client', lambda: client.find(r'knocked on the host: flies from', mark['client']), 10)
+            wait('at rest again on the host', lambda: (index, typ) in rests(host, mark['host']), 25)
+            pause(3.0)
+            settled_check(f'3. knocked by the {who.name}: it lies where the host\'s does', mark['host'], mark['client'])
+            same_world(f'3. knocked by the {who.name}: the same things lying', guns(host), guns(client))
+
+    def latejoin():
+        invincible()
+        # the guards away from the start: a joiner may come in at a pad there
+        sx, sy, sz, sang = where(host)
+        warp(host, sx - math.sin(math.radians(sang)) * 1100, sy, sz - math.cos(math.radians(sang)) * 1100, sang)
+        hx, hy, hz, hang = armed_guards()
+        mark = len(host.lines)
+        cheat(host, 'kill900', r'cheathook: kill 900: [1-9]')
+        wait('the guns at rest on the host', lambda: len(rests(host, mark)) >= 2, 25)
+        pause(2.0)
+        said = rests(host, mark)
+        (g, h), at = next(iter(said.items()))
+        since = len(host.lines)
+        warp(host, at[0], hy, at[2], hang)
+        wait('the host takes one', lambda: host.find(rf"player 0 took guard {g}'s gun \(hand {h}\)", since), 10)
+        # the host stands well off: the joiner comes in beside it, not onto the guns
+        warp(host, hx - math.sin(math.radians(hang)) * 1200, hy, hz - math.cos(math.radians(hang)) * 1200, hang)
+        pause(2.0)
+        join(client)
+        wait('the client plays', lambda: client.intro == 4, 120,
+             step=lambda: client.press('start') if client.menu == 10 else menus(client))
+        level_at['client'] = 0
+        pause(12.0)   # the roster, twice
+        lies = client.findall(r"coop: guard (\d+): this copy lies where the host's does, (\S+) (\S+) (\S+)")
+        taken = host.findall(r"player 0 took guard \d+'s gun", mark)
+        scheck('4. the joiner is told where the guns lie', len(lies) >= len(said) - len(taken),
+               f'{len(said)} guns dropped, {len(taken)} taken; {len(lies)} put down on the joiner')
+        listed = {c.name: guns(c) for c in copies}
+        centre = (sum(p[0] for p in said.values()) / len(said), sum(p[2] for p in said.values()) / len(said))
+        same_world('4. the joiner\'s guns lie where the host\'s do', listed['host'], listed['client'], near=centre)
+        back = [p for p in listed['client'] if p[2] < 0 and math.dist(p[3][::2], at[::2]) < 30]
+        scheck('4. the taken gun is not on the joiner\'s screen', not back,
+               f'{len(back)} guns within 30 of where it lay')
+        for c in copies:
+            log(f'  shot {shot(c, f"latejoin_{c.name}")}')
+
+    def door():
+        invincible()
+        m = cheat(host, 'tag38', r'cheathook: tag 38: type 1 at (\S+) (\S+) (\S+)')
+        dx, dy, dz = (float(v) for v in m.groups())
+        # the door's two sides: the axis along which a player 150 off is in front, and behind
+        sides = None
+        for ax in ((150, 0), (0, 150)):
+            seen = []
+            for sign in (1, -1):
+                if warp(client, dx + sign * ax[0], dy, dz + sign * ax[1], facing(dx + sign * ax[0], dz + sign * ax[1], dx, dz)):
+                    seen.append(cheat(client, 'tag38', r'cheathook: tag 38: this player is (in front of|behind) it').group(1))
+            if len(seen) == 2 and seen[0] != seen[1]:
+                sides = ax
+                break
+        if not sides:
+            raise Stop('the door\'s sides not found')
+        near = (dx + sides[0] * 0.8, dz + sides[1] * 0.8)
+        far = (dx - sides[0], dz - sides[1])
+        # the host waits on the decoder's side, 8 m off the door
+        warp(host, dx + sides[0] * 5.3, dy, dz + sides[1] * 5.3, facing(dx + sides[0] * 5.3, dz + sides[1] * 5.3, dx, dz))
+        cheat(client, 'hold38', r'cheathook: hold item 38')
+        warp(client, near[0], dy, near[1], facing(near[0], near[1], dx, dz))
+        pause(1.5)
+        mark = {c.name: len(c.lines) for c in copies}
+        client.script('0 axis righttrigger 1 400')
+        wait('the client uses the decoder', lambda: client.find(r'uses a gadget on tagged object 38', mark['client']), 10)
+        wait('the host\'s list opens the door and holds it',
+             lambda: host.find(r'locked door .* held open until the party is through', mark['host']), 20)
+        opened = time.time()
+        pause(2.0)
+        warp(client, far[0], dy, far[1], facing(far[0], far[1], dx, dz))
+        while time.time() - opened < 22.0:
+            pause(0.5)
+        state = {}
+        for c in copies:
+            m = cheat(c, 'tag38', r'cheathook: tag 38: type 1 .* open (\S+) state (\d+)')
+            state[c.name] = (float(m.group(1)), int(m.group(2)))
+            log(f'  shot {shot(c, f"door_open_{c.name}")}')
+        scheck('6. 22 s on, the door is open on both screens', all(v[0] > 0.9 for v in state.values()),
+               ', '.join(f'{k} open {v[0]:.2f} state {v[1]}' for k, v in state.items()))
+        mark = {c.name: len(c.lines) for c in copies}
+        warp(host, far[0] - sides[1] * 0.5, dy, far[1] + sides[0] * 0.5, facing(far[0], far[1], dx, dz))
+        wait('the host is through: the door may shut',
+             lambda: host.find(r'locked door .*: the party is through, it shuts', mark['host']), 10)
+        pause(5.0)
+        state = {}
+        for c in copies:
+            m = cheat(c, 'tag38', r'cheathook: tag 38: type 1 .* keyflags (\S+) open (\S+) state (\d+)')
+            state[c.name] = (m.group(1), float(m.group(2)), int(m.group(3)))
+            log(f'  shot {shot(c, f"door_shut_{c.name}")}')
+        scheck('6. then it shuts on both screens, still locked', all(v[1] < 0.5 and v[0] != '0x0' for v in state.values()),
+               ', '.join(f'{k} keyflags {v[0]} open {v[1]:.2f} state {v[2]}' for k, v in state.items()))
+
+    def outro():
+        # --at: where the mission's end is set off, "x y z degrees" or "pad N" (Dam: pad 330,
+        # the bungee platform's room); the objectives count as complete (the objdone hook)
+        if not args.at:
+            raise Stop('--at: where the mission\'s end is set off')
+        invincible()
+        cheat(host, 'objdone', r'cheathook: objectives count as complete')
+        mark = {c.name: len(c.lines) for c in copies}
+        if args.at.startswith('pad'):
+            host.hook('gevr_warp.txt', args.at.split()[1])
+            wait('host: warped', lambda: host.find(r'warphook: pad -?\d+ (->|has no)', mark['host']), 10)
+        else:
+            x, y, z, ang = (float(v) for v in args.at.split())
+            warp(host, x, y, z, ang)
+        wait('the host\'s ending scene waits on a press', lambda: host.find(r'host view: .*stop_time_flag 1', mark['host']), 60)
+        wait('the client follows it', lambda: client.find(r'seat \d cutscene (starts|on)', mark['client']), 10)
+        for n in range(4):   # the scene as it plays: a shot of each screen every 2 s
+            pause(2.0)
+            for c in copies:
+                log(f'  shot {shot(c, f"outro{n}_{c.name}")}')
+        views = client.findall(r'coop: seat \d cutscene .*', mark['client'])
+        for v in views[-3:]:
+            log('  client: ' + v.group(0))
+        hosts = host.findall(r'coop: host view: .*', mark['host'])
+        for v in hosts[-2:]:
+            log('  host: ' + v.group(0))
+        since = {c.name: len(c.lines) for c in copies}
+        client.press('b', every=0)
+        wait('the client\'s press ends the scene on the host',
+             lambda: host.find(r'player 1 ends the scene: the screen fades out', since['host']), 10)
+        wait('both leave the mission', lambda: all(c.find(r'stage: switching to', since[c.name]) for c in copies), 30)
+        scheck('7. the client\'s press ends the ending scene for both', True)
+
+    def pickup():
+        """#380: the client knocks a gun lying near it, then walks onto it as its copy flies,
+        slides and settles: it takes it. Every pickup refused near a gun is logged with its check."""
+        invincible()
+        hx, hy, hz, hang = armed_guards()
+        mark = {c.name: len(c.lines) for c in copies}
+        n = int(cheat(host, 'surrender900', r'cheathook: surrender 900: (\d+) guards').group(1))
+        wait('the guns at rest on the host', lambda: len(rests(host, mark['host'])) >= n, 25)
+        pause(2.0)
+        took = 0
+        back = (hx - math.sin(math.radians(hang)) * 700, hz - math.cos(math.radians(hang)) * 700)
+        warp(client, back[0], hy, back[1], hang)
+        for k, ((g, h), at) in enumerate(list(rests(host, mark['host']).items())):
+            if host.find(rf"guard {g}'s gun \(hand {h}\) was taken", mark['host']):
+                continue
+            since = {c.name: len(c.lines) for c in copies}
+            warp(client, at[0] + 250, at[1] + 60, at[2], facing(at[0] + 250, at[2], at[0], at[2]))
+            cheat(client, 'knock', r'cheathook: knock: ')
+            wait('the knock on the host', lambda: host.find(r"knocked by a shot at", since['host']), 10)
+            wait('its rest on the host', lambda: host.find(REST_RX, since['host']), 20)
+            m = host.findall(REST_RX, since['host'])[-1]
+            g2, h2 = int(m.group(1)), int(m.group(2))
+            rx, ry, rz = (float(v) for v in m.groups()[2:5])
+            # onto it at once: its copy here may still be flying or sliding
+            warp(client, rx, ry + 60, rz, hang)
+            got = client.find(rf"player 1 took guard {g2}'s gun", since['client'])
+            for _ in range(30):
+                if got:
+                    break
+                pause(0.2)
+                got = client.find(rf"player 1 took guard {g2}'s gun", since['client'])
+            state = 'flying' if not client.find(rf"guard {g2}'s gun \(hand {h2}\) lies \S+ from the host's", since['client']) \
+                else 'settled' if client.find(rf"guard {g2}'s gun \(hand {h2}\): this copy now lies", since['client']) else 'sliding'
+            log(f'  knock {k}: guard {g2}\'s gun rests at {rx:.0f} {ry:.0f} {rz:.0f}; the client stepped on it '
+                f'(its copy then {state}): {"taken" if got else "NOT taken"}')
+            took += bool(got)
+            warp(client, back[0], hy, back[1], hang)   # off the other guns
+            pause(1.0)
+        refused = client.findall(r'coop: player 1 does not pick up item \d+ \((.*?)\): ([^;]*);', mark['client'])
+        why = sorted({m.group(2) for m in refused})
+        scheck('5. the client takes each gun it walks onto after a knock', took == n, f'{took} of {n}')
+        scheck('5. pickups refused near a gun name only expected checks',
+               all(w in ('out of reach', 'still flying') for w in why), ', '.join(why) or 'none refused')
+
+    SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'shotpickup': shotpickup,
+                 'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup}
+
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level
     titles = {}     # each copy's window titles in the level
@@ -387,19 +803,22 @@ def main():
         # into a co-op match: A hosts, B joins (gevr_net.txt, the launcher's Host and Direct IP)
         host.start(env)
         host.hook('gevr_net.txt', 'host coop')
-        host.hook('gevr_level.txt', f'{DAM} 0')
+        host.hook('gevr_level.txt', f'{level} {args.difficulty}')
         wait('the host is hosting', lambda: host.find(r'net: Multiplayer server hosted on port'), 40)
-        client.start(env)
-        client.hook('gevr_net.txt', 'join 127.0.0.1')
-        wait('the client is in the host\'s match', lambda: client.find(r'net: Connected! Assigned local slot'), 40)
-        wait('both at the Dam briefing', lambda: host.find(r'levelhook: ') and host.menu == 10 and client.menu == 10,
-             120, step=lambda: [menus(c) for c in copies])
+        late = args.scenario == 'latejoin'
+        if not late:
+            join(client)
+        wait('at the briefing', lambda: host.find(r'levelhook: ') and host.menu == 10 and (late or client.menu == 10),
+             120, step=lambda: [menus(c) for c in copies if c.proc])
         pause(1.0)
         host.script('0 pad start 120')
-        wait('the host starts Dam', lambda: host.find(r'net: co-op: the host starts'), 20)
-        wait('both play (the intro over)', lambda: host.intro == 4 and client.intro == 4, 60)
+        wait('the host starts the mission', lambda: host.find(r'net: co-op: the host starts'), 20)
+        wait('playing (the intro over)', lambda: host.intro == 4 and (late or client.intro == 4), 90)
         level_at = {c.name: len(c.lines) for c in copies}
         pause(3.0)
+        if args.scenario != 'guns':
+            SCENARIOS[args.scenario]()
+            raise Done()
 
         # c. the radar disc, and d. the frame rate, before anything else happens
         for c in copies:
@@ -459,6 +878,8 @@ def main():
         pause(1.0)
     except Stop as e:
         stopped = str(e)
+    except Done:
+        pass
     finally:
         for c in copies:
             if c.alive():
@@ -477,16 +898,21 @@ def main():
     check('the scenario ran to the end', not stopped, stopped or '')
 
     # a. both reached Dam, the host saw the client join and each has the other on its screen
-    stage = [c.find(rf'stage: switching to {DAM}\b') for c in copies]
-    joined = host.find(r'coop: slot 1 joined')
-    seen = [bool(level_at) and c.find(r'net: remote \d+ at .* (on|off) screen', level_at[c.name]) for c in copies]
-    check('a. both copies reach Dam and see each other', all(stage) and joined and all(seen),
-          f'Dam on host/client {bool(stage[0])}/{bool(stage[1])}, host saw the join {bool(joined)}, '
+    stage = [c.find(rf'stage: switching to {level}\b|net: Starting match on stage {level}!') for c in copies]
+    joined = host.find(r'coop: slot 1 (joined|is back)')
+    seen = [bool(level_at) and c.find(r'net: remote \d+ at .* (on|off) screen', level_at.get(c.name, 0)) for c in copies]
+    check(f'a. both copies reach level {level} and see each other', all(stage) and joined and all(seen),
+          f'level on host/client {bool(stage[0])}/{bool(stage[1])}, host saw the join {bool(joined)}, '
           f'remote player tracked on host/client {bool(seen[0])}/{bool(seen[1])}')
+    if args.scenario != 'guns':
+        for name, ok, detail in scenario_checks:
+            check(name, ok, detail)
 
     # b. the guns: every rest the host said, the client's own flight ends within max_gap of
     # it and its copy then lies there; both knocks flew on the client too
-    if mark:
+    if args.scenario != 'guns':
+        pass
+    elif mark:
         m = host.find(r'cheathook: spawn \d+: (\d+) guards', mark['host'])
         spawned = int(m.group(1)) if m else 0
         m = host.find(r'cheathook: kill 900: (\d+)', mark['host'])
@@ -520,7 +946,7 @@ def main():
         check('b. guard guns lie where the host\'s do', False, 'not reached')
 
     # c. the radar disc
-    for c in copies:
+    for c in copies if args.scenario == 'guns' else ():
         if c.name in shots and shots[c.name].is_file():
             ok, detail = check_radar(shots[c.name])
             check(f'c. radar disc drawn ({c.name})', ok, detail)
@@ -528,7 +954,7 @@ def main():
             check(f'c. radar disc drawn ({c.name})', False, 'no shot')
 
     # d. frame rate online
-    for c in copies:
+    for c in copies if args.scenario == 'guns' else ():
         got = titles.get(c.name, [])
         totals = [int(m.group(1)) + int(m.group(2)) for m in (TITLE_RX.search(t) for t in got) if m]
         median = sorted(totals)[len(totals) // 2] if totals else 0

@@ -371,12 +371,22 @@ OBJECTIVESTATUS get_status_of_objective(s32 objectiveNum) //#MATCH
 
 
 
+#ifdef GEVR
+s32 g_gevrObjectivesDone;   /* bondview2.c gevr_cheat.txt "objdone": a test's way to a mission's end */
+#endif
+
 bool objectiveIsAllComplete(void)
 {
     DIFFICULTY objdiff;
     DIFFICULTY curdiff;
     int objective;
-    
+
+#ifdef GEVR
+    if (g_gevrObjectivesDone)
+    {
+        return TRUE;
+    }
+#endif
     for (objective = 0; objective < objectiveGetCount(); objective++)
     {
         objdiff = get_difficulty_for_objective(objective);

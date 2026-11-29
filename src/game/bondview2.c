@@ -1093,6 +1093,85 @@ static void gevrCheatProbe(s32 inlevel)
             }
             continue;
         }
+        /* "surrender<R>": every standing guard within R units of Bond (600 if none)
+         * surrenders as AI_Surrender has him, dropping his guns alive (co-op #377);
+         * "dropheld<R>": AI_ChrDropAllHeldItems for each of them instead */
+        if (strncasecmp(word, "surrender", 9) == 0 || strncasecmp(word, "dropheld", 8) == 0)
+        {
+            extern s32 gevrDropGuardsGuns(f32 radius, s32 surrender);
+            const s32 surrender = strncasecmp(word, "surrender", 9) == 0;
+            const char *digits = word + (surrender ? 9 : 8);
+            const f32 r = *digits ? (f32) atoi(digits) : 600.0f;
+
+            sysLogPrintf(LOG_NOTE, "cheathook: %s %.0f: %d guards", surrender ? "surrender" : "dropheld", (double) r,
+                         gevrDropGuardsGuns(r, surrender));
+            continue;
+        }
+        /* "carried": each guard's carried things (not in a hand), with their setup
+         * index, and "lists": the level's AI list commands that drop, give or end
+         * (co-op #379: what a guard drops, and how) */
+        if (strcasecmp(word, "carried") == 0 || strcasecmp(word, "lists") == 0)
+        {
+            extern void gevrLogGuardsCarried(void);
+            extern void gevrLogListDrops(void);
+
+            if (word[0] == 'c' || word[0] == 'C') gevrLogGuardsCarried(); else gevrLogListDrops();
+            continue;
+        }
+        /* "guns": every gun or pickup lying in the world within 3000 units of Bond, so a
+         * test compares the two screens (co-op #377/#379); "knockidx<N>": setup object N
+         * is shot by Bond as objHit's bounce knocks it, as "knock" for a guard's gun;
+         * "list<ID>": every command of AI list ID; "objdone": the mission's objectives
+         * count as complete for its lists (a test's way to its ending scene) */
+        if (strcasecmp(word, "guns") == 0)
+        {
+            extern void gevrLogLyingPickups(void);
+
+            gevrLogLyingPickups();
+            continue;
+        }
+        if (strncasecmp(word, "knockidx", 8) == 0)
+        {
+            extern ObjectRecord *setupGetPtrToCommandByIndex(s32 index);
+            ObjectRecord *obj = setupGetPtrToCommandByIndex(atoi(word + 8));
+            coord3d ahead = {0.0f, 0.0f, -1.0f};
+
+            if (obj != NULL && obj->prop != NULL && obj->prop->parent == NULL)
+            {
+                sysLogPrintf(LOG_NOTE, "cheathook: knock: player %d shoots setup object %d (type %d) at %.0f %.0f %.0f",
+                             get_cur_playernum(), atoi(word + 8), obj->type, (double) obj->prop->pos.x,
+                             (double) obj->prop->pos.y, (double) obj->prop->pos.z);
+                objBounce(obj, &ahead);
+            }
+            else
+            {
+                sysLogPrintf(LOG_NOTE, "cheathook: knock: no setup object %d lying", atoi(word + 8));
+            }
+            continue;
+        }
+        if (strncasecmp(word, "list", 4) == 0 && word[4] != '\0' && strcasecmp(word, "lists") != 0)
+        {
+            extern void gevrLogList(s32 id);
+
+            gevrLogList((s32) strtol(word + 4, NULL, 0));
+            continue;
+        }
+        if (strcasecmp(word, "objdone") == 0)
+        {
+            extern s32 g_gevrObjectivesDone;
+
+            g_gevrObjectivesDone = TRUE;
+            sysLogPrintf(LOG_NOTE, "cheathook: objectives count as complete");
+            continue;
+        }
+        /* "tag<N>": where tagged object N is, and its state */
+        if (strncasecmp(word, "tag", 3) == 0 && word[3] >= '0' && word[3] <= '9')
+        {
+            extern void gevrLogTagged(s32 tag);
+
+            gevrLogTagged(atoi(word + 3));
+            continue;
+        }
         /* "kill<R>": every guard within R units of Bond (600 if none) dies as a
          * blast would kill him (chrlvExplosionDamage), to pile up bodies -
          * ragdolls, with BodiesStay - for a test script */
@@ -1315,6 +1394,203 @@ s32 gevrKillGuards(f32 radius)
         n++;
     }
     return n;
+}
+
+/* gevr_cheat.txt surrender<R> / dropheld<R> (co-op #377): standing guards near Bond drop their guns alive */
+s32 gevrDropGuardsGuns(f32 radius, s32 surrender)
+{
+    extern void chrlvActorThrowWeaponSurrender(ChrRecord *self);
+    s32 i, hand, n = 0;
+
+    for (i = 0; i < g_NumChrSlots; i++)
+    {
+        ChrRecord *chr = &g_ChrSlots[i];
+        f32 dx, dz;
+
+        if (chr->model == NULL || chr->prop == NULL || chr->prop->type != PROP_TYPE_CHR ||
+            chr->actiontype == ACT_DIE || chr->actiontype == ACT_DEAD ||
+            (chr->weapons_held[GUNRIGHT] == NULL && chr->weapons_held[GUNLEFT] == NULL))
+        {
+            continue;
+        }
+        dx = chr->prop->pos.x - g_CurrentPlayer->prop->pos.x;
+        dz = chr->prop->pos.z - g_CurrentPlayer->prop->pos.z;
+        if (dx * dx + dz * dz >= radius * radius)
+        {
+            continue;
+        }
+        if (surrender)
+        {
+            chrlvActorThrowWeaponSurrender(chr);   /* chrTrySurrender's action, without its odds */
+        }
+        else
+        {
+            for (hand = GUNRIGHT; hand <= GUNLEFT; hand++)   /* as chrai.c AI_ChrDropAllHeldItems */
+            {
+                if (chr->weapons_held[hand])
+                {
+                    propobjSetDropped(chr->weapons_held[hand], 1);
+                    chr->hidden |= CHRHIDDEN_DROP_HELD_ITEMS;
+                }
+            }
+        }
+        n++;
+    }
+    return n;
+}
+
+/* gevr_cheat.txt carried: what each guard carries out of its hands (co-op #379) */
+void gevrLogGuardsCarried(void)
+{
+    extern int netSetupObjectIndex(ObjectRecord *obj);   /* net_core.c */
+    s32 i, n = 0;
+
+    for (i = 0; i < g_NumChrSlots; i++)
+    {
+        ChrRecord *chr = &g_ChrSlots[i];
+        PropRecord *child;
+
+        if (chr->model == NULL || chr->prop == NULL || chr->prop->type != PROP_TYPE_CHR)
+        {
+            continue;
+        }
+        for (child = chr->prop->child; child != NULL; child = child->prev)
+        {
+            if (child == chr->weapons_held[GUNRIGHT] || child == chr->weapons_held[GUNLEFT] ||
+                child == chr->handle_positiondata_hat || child->obj == NULL)
+            {
+                continue;
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: carried: guard %d (chrnum %d) at %.0f %.0f %.0f: setup object %d, type %d, item %d",
+                         i, chr->chrnum, (double) chr->prop->pos.x, (double) chr->prop->pos.y, (double) chr->prop->pos.z,
+                         netSetupObjectIndex(child->obj), child->obj->type,
+                         child->obj->type == PROPDEF_COLLECTABLE ? ((WeaponObjRecord *) child->obj)->weaponnum : -1);
+            n++;
+        }
+    }
+    sysLogPrintf(LOG_NOTE, "cheathook: carried: %d things", n);
+}
+
+/* gevr_cheat.txt lists: the level's list commands that drop, give, or end a mission on a press (co-op #379) */
+void gevrLogListDrops(void)
+{
+    extern s32 chraiitemsize(u8 *list, s32 offset);
+    s32 i, offset, n = 0;
+
+    for (i = 0; g_CurrentSetup.ailists != NULL && g_CurrentSetup.ailists[i].ailist != NULL; i++)
+    {
+        u8 *list = (u8 *) g_CurrentSetup.ailists[i].ailist;
+
+        for (offset = 0; offset < 0x10000 && list[offset] != AI_EndList; offset += chraiitemsize(list, offset))
+        {
+            const u8 cmd = list[offset];
+
+            if (cmd == AI_TRYDroppingItem)
+            {
+                sysLogPrintf(LOG_NOTE, "cheathook: lists: list 0x%04x +%d: TRYDroppingItem model %d item %d",
+                             g_CurrentSetup.ailists[i].ID, offset, (list[offset + 1] << 8) | list[offset + 2], list[offset + 3]);
+            }
+            else if (cmd == AI_ChrEquipObject || cmd == AI_DropObject || cmd == AI_ChrDropAllConcealedItems ||
+                     cmd == AI_ChrDropAllHeldItems || cmd == AI_TriggerFadeAndExitLevelOnButtonPress ||
+                     cmd == AI_Surrender || cmd == AI_DoorOpen)
+            {
+                sysLogPrintf(LOG_NOTE, "cheathook: lists: list 0x%04x +%d: command %d (%02x %02x %02x)",
+                             g_CurrentSetup.ailists[i].ID, offset, cmd, list[offset + 1], list[offset + 2], list[offset + 3]);
+            }
+            else
+            {
+                continue;
+            }
+            n++;
+        }
+    }
+    sysLogPrintf(LOG_NOTE, "cheathook: lists: %d commands", n);
+}
+
+/* gevr_cheat.txt guns: what lies in the world near Bond, a weapon or a pickup */
+void gevrLogLyingPickups(void)
+{
+    extern int netSetupObjectIndex(ObjectRecord *obj);   /* net_core.c */
+    PropRecord *prop;
+    s32 n = 0;
+
+    for (prop = g_ActivePropsHead; prop != NULL; prop = prop->next)
+    {
+        ObjectRecord *obj = prop->obj;
+        f32 dx, dz;
+
+        if ((prop->type != PROP_TYPE_WEAPON && prop->type != PROP_TYPE_OBJ) || prop->parent != NULL || obj == NULL ||
+            !objIsCollectable((PropDefHeaderRecord *) obj) || !(prop->flags & PROPFLAG_ENABLED))
+        {
+            continue;
+        }
+        dx = prop->pos.x - g_CurrentPlayer->prop->pos.x;
+        dz = prop->pos.z - g_CurrentPlayer->prop->pos.z;
+        if (dx * dx + dz * dz > 3000.0f * 3000.0f)
+        {
+            continue;
+        }
+        sysLogPrintf(LOG_NOTE, "cheathook: guns: type %d item %d setup %d at %.1f %.1f %.1f%s", obj->type,
+                     obj->type == PROPDEF_COLLECTABLE ? ((WeaponObjRecord *) obj)->weaponnum : -1, netSetupObjectIndex(obj),
+                     (double) prop->pos.x, (double) prop->pos.y, (double) prop->pos.z,
+                     (obj->runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE) ? " flying" : "");
+        n++;
+    }
+    sysLogPrintf(LOG_NOTE, "cheathook: guns: %d", n);
+}
+
+/* gevr_cheat.txt list<ID>: AI list ID's commands, with their first bytes */
+void gevrLogList(s32 id)
+{
+    extern s32 chraiitemsize(u8 *list, s32 offset);
+    s32 i, offset, size;
+
+    for (i = 0; g_CurrentSetup.ailists != NULL && g_CurrentSetup.ailists[i].ailist != NULL; i++)
+    {
+        u8 *list = (u8 *) g_CurrentSetup.ailists[i].ailist;
+
+        if (g_CurrentSetup.ailists[i].ID != id)
+        {
+            continue;
+        }
+        for (offset = 0; offset < 0x10000; offset += size)
+        {
+            size = chraiitemsize(list, offset);
+            sysLogPrintf(LOG_NOTE, "cheathook: list 0x%04x +%d: %d [%02x %02x %02x %02x %02x %02x]", id, offset, list[offset],
+                         list[offset + 1], size > 2 ? list[offset + 2] : 0, size > 3 ? list[offset + 3] : 0,
+                         size > 4 ? list[offset + 4] : 0, size > 5 ? list[offset + 5] : 0, size > 6 ? list[offset + 6] : 0);
+            if (list[offset] == AI_EndList)
+            {
+                break;
+            }
+        }
+        return;
+    }
+    sysLogPrintf(LOG_NOTE, "cheathook: list 0x%04x: none", id);
+}
+
+/* gevr_cheat.txt tag<N>: where tagged object N is (a door: its lock and state) */
+void gevrLogTagged(s32 tag)
+{
+    extern s32 posIsInFrontOfDoor(PropRecord *prop, DoorRecord *door);
+    ObjectRecord *obj = objFindByTagId(tag);
+
+    if (obj == NULL || obj->prop == NULL)
+    {
+        sysLogPrintf(LOG_NOTE, "cheathook: tag %d: none", tag);
+        return;
+    }
+    sysLogPrintf(LOG_NOTE, "cheathook: tag %d: type %d at %.0f %.0f %.0f (room %d)%s keyflags 0x%x open %.2f state %d flags 0x%x",
+                 tag, obj->type, (double) obj->prop->pos.x, (double) obj->prop->pos.y, (double) obj->prop->pos.z,
+                 obj->prop->stan != NULL ? (s32) obj->prop->stan->room : -1, obj->type == PROPDEF_DOOR ? ":" : "",
+                 obj->type == PROPDEF_DOOR ? ((DoorRecord *) obj)->keyflags : 0,
+                 obj->type == PROPDEF_DOOR ? (double) ((DoorRecord *) obj)->openPosition : 0.0,
+                 obj->type == PROPDEF_DOOR ? ((DoorRecord *) obj)->openstate : 0, obj->flags);
+    if (obj->type == PROPDEF_DOOR)
+    {
+        sysLogPrintf(LOG_NOTE, "cheathook: tag %d: this player is %s it", tag,
+                     posIsInFrontOfDoor(g_CurrentPlayer->prop, (DoorRecord *) obj) ? "in front of" : "behind");
+    }
 }
 
 s32 gevrSpawnGuards(s32 count)
