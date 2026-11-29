@@ -6443,6 +6443,11 @@ void gunTickHandState(enum GUNHAND hand, s32 triggerOn)
 
                 gevrGexWatchHandsTick();
             }
+            {
+                extern void gevrCopyPairsTick(void);   /* bondinv.c: a flat screen puts the headset's copy pairs away */
+
+                gevrCopyPairsTick();
+            }
         }
         /* GE-X's fist punches with its own clips (gun.c): GoldenEye's keyframed swing stands down */
         if (gevrGexHeld(hand) && gevrGexWeaponForHand(hand)->fireAnimAlt > 0)

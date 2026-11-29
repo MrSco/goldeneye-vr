@@ -114,6 +114,13 @@ a setup's link record, a guard's two), and a headset's left hand took only
 the right's gun. Now NET_DUAL_ANY there (a headset's hands as solo's) and
 netActiveCopiesPair() keeps the second-copy pair on a flat screen to
 deathmatch (bondinv.c bondinvAddWeaponByProp). Solo was already so.
+The owner's rule (2026-11-28): flat or not decides, whatever the mode. A
+headset can go to its screen mode mid-mission with a copy pair made in VR
+(his test: KF7/KF7 on the flat screen): the copy pairs are flagged per
+player and gevrCopyPairsTick (the gun hand's tick) takes them out of the
+inventory, with the left hand's gun, while g_gevrFlatScreen (no headset, or
+the play mode switch; not a pause or a cutscene) and gives them back in VR.
+Linked guns' pairs are the game's own and stay.
 **Unreleased (t3/separate-dual-hat-models):** dual throwing knives with
 Oddjob's hat on a flat screen: each hand eases 10 units out so the brims no
 longer overlap (`flat` in gevr_oddjobhat.txt, docs/oddjob-hat.md); PC-tested
