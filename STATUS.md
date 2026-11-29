@@ -5,27 +5,37 @@ in docs/archive/ (the v0.5.15 batch as it stood before release is
 [status-2026-11-10](docs/archive/status-2026-11-10.md)); features keep their
 own notes. No game data is shipped; building publishes nothing.
 
-**Release:** v0.5.31 (versionCode 144, protocol 30), 2026-11-29, tag on
+**Release:** v0.5.32 (versionCode 145, protocol 30), 2026-11-29, tag on
+971bf4db ([notes](docs/releases/v0.5.32.md)): the four reports of #377 (PR
+#378), from a Windows co-op client. (1) A shot that knocks a guard's dropped
+gun moves it on every screen: the host knocks its copy (`gevrCoopGunKick`,
+objBounce's knock with no owner) and sends the flight (`NET_COOP_GUN_KNOCKED`,
+FLY's payload); every copy flies it, then rests and slides as after the drop; a
+client's own shot asks the host (`NET_COOP_GUN_SHOT`); a replayed teammate's
+shot moves nothing. Both ops additive (older peers drop them). (2) The flat
+game's in-between frames on a fast screen (#274) were gated on one player in
+the game, so every online game stayed at 60; now one view on the screen
+(`gevrLocalViewCount`). (3) The watch speeds up 10% a pause to 1.7 again (the
+gesture boost reset it every frame). (4) The MP radar's disc draws: fast3d caps
+a texture rectangle loaded from a block to its tile's masks (the disc's mip
+chain is one 42-row block), and the disc's CI8 palette is looked up again (Dab's
+Mod's draw). Two PC copies on Dam: host's and client's knocks came to rest 0.0
+apart (test hook `knock`); Frame rate 180 gave 180 fps (60 game + 120 redraw)
+in co-op, was 60; the disc on both screens. Gates on 0460b040: `port/tests`
+140 on Windows (the release suite.py passes an XBLA argument to four Bean tests
+that take none; run alone they pass) and 20/20 in WSL, Java, server gate; Quest
+smoke (Dam at 120 fps, closed at once, eeprom unchanged, ini restored, headset
+asleep). 9 downloads from one commit; TestFlight iOS 155, visionOS 30, tvOS 17.
+Not on a headset: co-op, the radar. Next numbers: versionCode 146, TestFlight
+iOS 156 / visionOS 31 / tvOS 18.
+**Before it:** v0.5.31 (versionCode 144, protocol 30), 2026-11-29, tag on
 c3f6cca8 ([notes](docs/releases/v0.5.31.md)): hotfix for report ecbc2428 (PR
-#376): closing the app on Android hung until Android killed it
-(destroyTimeout / ANR): nativeDestroy's audioShutdown joined SDL's audio
-thread, which waits on an OpenSL buffer a paused player never returns; now it
-only pauses (the process ends right after). Every Android flavor. Gates on
-f6032d36: `port/tests` 137/137 on Windows and in WSL with every ROM (new
-test_android_destroy.py, fails on v0.5.30), Java 147, server gate; on the Quest
-3 the Quest and phone APKs played Dam, paused and resumed with sound on
-sleep/wake, closed in 2-7 ms (v0.5.30's phone APK: destroyTimeout) and
-relaunched; the release APK the same. 9 downloads from one commit; TestFlight
-iOS 154, visionOS 29, tvOS 16. Not tried on a phone, tablet or Steam Frame.
-Next numbers: versionCode 145, TestFlight iOS 155 / visionOS 30 / tvOS 17.
-**Before it:** v0.5.30 (versionCode 143, protocol 30), 2026-11-29, tag on
+#376): closing the app on Android hung until Android killed it (nativeDestroy's
+audioShutdown joined SDL's audio thread, waiting on an OpenSL buffer a paused
+player never returns); now it only pauses. Every Android flavor.
+**Earlier:** v0.5.30 (versionCode 143, protocol 30), 2026-11-29, tag on
 c5886128 ([notes](docs/releases/v0.5.30.md)): the co-op hotfix for #374 (PR
-#375), below. Protocol 30 as v0.5.29: they play together (a v0.5.29 peer keeps
-its own behaviour). 9 downloads from one commit; TestFlight iOS 153, visionOS 28
-and tvOS 15. Gates on 8435d5ea: `port/tests` 136/136 on Windows and in WSL with
-every ROM, Java 147, server gate (17 kills, 6.4% CPU awake); Quest smoke (the
-release in Dam at 120 fps, ini and eeprom unchanged, headset asleep). Not on a
-headset: co-op itself (two PC copies only).
+#375), below.
 **In v0.5.30 (t3/coop-hotfix-374, issue #374, 2026-11-29; details in
 [the co-op notes](docs/issue-94-coop.md)):** five co-op reports from a Windows
 client with an Android host. (1) A guard's dropped gun is one gun for the
@@ -55,24 +65,10 @@ v0.5.29 with this build as host and as client (Jungle, no errors). `port/tests`
 136/136 on Windows and in WSL with every ROM. Not on a headset, and no Android,
 Apple or Linux game build yet. Not done: the reporter's lying-down pose for a
 downed teammate.
-**Earlier:** v0.5.29 (versionCode 142, protocol 30), 2026-11-28, tag on
-44bf9ecc ([notes](docs/releases/v0.5.29.md)): the Blood patch's splats, drips,
-pools and melee blood (PRs #363, #367); dismemberment reworked from a day of
-headset rounds (every cut capped, pieces at rest, doors; PR #367); several
-ROMs or one zip in a single pick (#361); reload and weapon wheel haptics; the
-loading screen's build on its own thread; co-op scripts ask the whole party
-(#359); one game per PC folder and the PC VR exit (#362, #364); version
-mismatch messages (#352); one sync per Apple device; #365's pairing rule
-(PRs #372, #373, below). Protocol 30: plays online only with v0.5.29. 9
-downloads from one commit; TestFlight iOS 152, visionOS 27 and tvOS 14 with
-iCloud. Gates on 44bf9ecc: `port/tests` 135/135 on Windows and in WSL with
-every ROM, Java 147, server gate (19 kills, 7.8% CPU awake); two PC copies in
-co-op Dam from the packaged zip; the pairing rule played on the PC's flat game
-(the old rule against the new, a copy pair put away and back). Not on a
-headset: this build (the owner played 9ee13ecb and a973357f on Quest 3), VR
-co-op's left hand, the screen-mode switch with a pair. The files were built
-three times: 9ee13ecb (bump), a973357f (#372), 44bf9ecc (#373); only the last
-was published.
+**v0.5.29** (versionCode 142, protocol 30), 2026-11-28, tag on 44bf9ecc
+([notes](docs/releases/v0.5.29.md)): Blood patch splats (PRs #363, #367),
+dismemberment rework, multi-ROM pick (#361), co-op scripts ask the whole party
+(#359), #365's pairing rule (PRs #372, #373).
 **Earlier:** v0.5.28 (versionCode 141, protocol 29), 2026-11-26, tag on
 3ebff7ea ([notes](docs/releases/v0.5.28.md)): online match setup in the game
 and the pre-match lobby (PR #343), online split screen (PR #332), couch co-op,
