@@ -33,13 +33,15 @@ Apple hardware, Steam Frame, PC VR, the START save check by hand.
 [the co-op notes](docs/issue-94-coop.md)):** five co-op reports from a Windows
 client with an Android host. (1) A guard's dropped gun is one gun for the
 party, as in Perfect Dark's co-op (user's call, 2026-11-29): each copy is named
-by the guard's host slot and hand; the host's copy comes to rest and every
-client's copy moves to that exact place and rotation (`NET_MSG_COOP_GUN` 67,
-`NET_COOP_GUN_REST`); a pickup anywhere removes every other copy
-(`NET_COOP_GUN_TAKEN`). Keys, documents, gadgets, mines and the Golden Gun keep
+by the guard's host slot and hand; the host sends each copy's throw as it
+drops and every client's copy flies from it through the same physics
+(`NET_MSG_COOP_GUN` 67, `FLY`), then slides the rest of the way to where the
+host's came to rest (`REST`, 0.3 s, never a jump); a pickup anywhere removes
+every other copy (`TAKEN`). Keys, documents, gadgets, mines and the Golden Gun keep
 their own paths. A v0.5.29 peer ignores the message (each copy then lies where
-it fell, as before). Two PC copies on Dam: the client's copy moved to
-20347 -101 16930, the host's spot, and a pickup on either removed the other's.
+it fell, as before). Two PC copies on Dam: each client copy flew the host's
+path and came to rest 0.0 units from the host's; a pickup on either removed the
+other's.
 (2) A setup object destroyed on one machine (a drone gun, a crate, a console)
 is destroyed on all (`NET_OBJECT_DESTROYED`, action 6; protocol 30 stays, a
 v0.5.29 peer relays and ignores it); the host's screen shows the client's drone

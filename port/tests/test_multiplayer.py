@@ -127,7 +127,7 @@ def build_fixture(name, source=None, source_ref=None):
                 "void chrpropActivate(", "void chrpropEnable(")),
             ("src/game/chr.c", ("PropRecord *chrGetEquippedWeaponProp(",)),
             ("src/game/propobj.c", ("void sub_GAME_7F03FDA8(", "void propobjSetDropped(", "void objDetach(", "s32 objDrop(",
-                "void objChangeShading(", "void gevrCoopGunPlace(")),
+                "void objChangeShading(", "void gevrCoopGunPlace(", "void gevrCoopGunFly(")),
             ("port/src/net/net_coop.c", ("s32 gevrCoopGuardDropSeed(", "static u8 coopWeaponOf(", "static void coopSyncHand(",
                 "static void coopHeaderSlot(struct netbuf *b, u8 type, int slot)"+chr(10)+"{",
                 "int gevrCoopSharedGadget(s32 item)"+chr(10)+"{")),

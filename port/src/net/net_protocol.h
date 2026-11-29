@@ -368,10 +368,13 @@ enum {
 };
 
 /* NET_MSG_COOP_GUN: u8 op, s16 the guard's host slot, u8 the hand, then for REST
- * f32 x 3 where it lies and f32 x 9 its rotation (the object's matrix, rows 0-2) */
+ * f32 x 3 where it lies and f32 x 9 its rotation (the object's matrix, rows 0-2);
+ * for FLY f32 x 27 (pos, orientation, speed, acceleration, spin), u32 flags, f32 x 2 */
 enum {
     NET_COOP_GUN_REST = 1,      /* host: its copy came to rest here; every copy goes there */
     NET_COOP_GUN_TAKEN = 2,     /* the header's slot picked it up; every other copy goes */
+    NET_COOP_GUN_FLY = 3,       /* host: its copy was thrown so; every copy flies from there (pos, orientation, speed,
+                                 * acceleration, spin, projectile flags, two projectile floats) */
 };
 
 /* The ballots of NET_MSG_VOTE / NET_MSG_VOTES */

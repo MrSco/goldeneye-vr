@@ -9991,6 +9991,51 @@ ObjectRecord blank_07_object = {
  * host's copy came to rest, turned as it lies there. Its flight here ends; its tile,
  * rooms and light are found for the place as objDrop finds them.
  */
+/*
+ * Co-op (#374, net_coop.c NET_COOP_GUN_FLY): a guard's gun that has just dropped here
+ * flies from the host's throw: where the host's copy started, turned so, as fast and
+ * spinning as it did. The same projectile code then flies it the same way.
+ */
+void gevrCoopGunFly(ObjectRecord *obj, const f32 pos[3], const f32 orient[9], const f32 speed[3],
+                    const f32 accel[3], const f32 spin[9], u32 flags, f32 b0, f32 b4)
+{
+    PropRecord *prop = obj ? obj->prop : NULL;
+    Projectile *projectile = obj ? obj->projectile : NULL;
+    StandTile *tile;
+    coord3d at;
+    s32 r, c;
+
+    if (prop == NULL || projectile == NULL || !(obj->runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE))
+    {
+        return;
+    }
+    for (r = 0; r < 3; r++)
+    {
+        for (c = 0; c < 3; c++)
+        {
+            obj->mtx.m[r][c] = orient[r * 3 + c];
+            projectile->mtx.m[r][c] = spin[r * 3 + c];
+        }
+        projectile->speed.f[r] = speed[r];
+        projectile->unk10.f[r] = accel[r];
+    }
+    projectile->flags = flags;
+    projectile->unkB0 = b0;
+    projectile->unkB4 = b4;
+    at.x = pos[0];
+    at.y = pos[1];
+    at.z = pos[2];
+    tile = stanFindTileBelowPos(&at, NULL, NULL);
+    if (tile != NULL)
+    {
+        prop->stan = tile;
+    }
+    obj->runtime_pos.x = prop->pos.x = at.x;
+    obj->runtime_pos.y = prop->pos.y = at.y;
+    obj->runtime_pos.z = prop->pos.z = at.z;
+    setupUpdateObjectRoomPosition(obj);
+}
+
 void gevrCoopGunPlace(ObjectRecord *obj, const f32 pos[3], const f32 rot[9])
 {
     PropRecord *prop = obj ? obj->prop : NULL;

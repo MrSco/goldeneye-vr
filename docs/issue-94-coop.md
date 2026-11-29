@@ -311,15 +311,22 @@ is one object and whoever touches it takes it, ammo and all (PD has no ammo
 sharing). So `net_coop.c` names each copy by the guard's slot as the host
 numbers it and the hand (`gevrCoopGuardGunDropped`, from `objDrop`):
 
-- Every machine still drops its own copy, thrown from the same seed
-  (`gevrCoopGuardDropSeed`), but where a copy starts is still its machine's own.
-  When the host's copy comes to rest (`gevrCoopGuardGunRested`, from the
+- Every machine still drops its own copy, but it flies as the host's does, the
+  way a guard's grenade's copy does (`NET_MSG_COOP_SHOT`): as the host's copy
+  drops, the host sends its throw (`NET_MSG_COOP_GUN` 67, `NET_COOP_GUN_FLY`:
+  where it starts, its orientation, speed, acceleration and spin, the
+  projectile's flags), and each client's copy starts from that
+  (`propobj.c gevrCoopGunFly`) and flies through the same projectile code. A
+  throw that arrives when the copy has already flown 6 ticks is left alone, so
+  a copy never jumps back to the hand. The shared seed
+  (`gevrCoopGuardDropSeed`) still makes a late copy's own throw like the host's.
+- When the host's copy comes to rest (`gevrCoopGuardGunRested`, from the
   projectile's landing and, for any other end of its flight, `coopGunHostTick`),
-  the host sends its place and rotation (`NET_MSG_COOP_GUN` 67,
-  `NET_COOP_GUN_REST`) and each client puts its copy there
-  (`propobj.c gevrCoopGunPlace`: tile, rooms and light found for the place). If
-  the word comes before the client's guard has fallen, the copy lies there as
-  it drops.
+  the host sends its place and rotation (`NET_COOP_GUN_REST`). Each client's
+  copy, once it lies still, slides the rest of the way there over 0.3 s
+  (`coopGunClientTick`, eased; `propobj.c gevrCoopGunPlace` finds the tile,
+  rooms and light for each step). It never jumps; with the same throw the
+  slide is 0.0 units.
 - A pickup anywhere (`netSendObjectPickup` -> `gevrCoopGuardGunTaken`) sends
   `NET_COOP_GUN_TAKEN`; the host removes its copy and passes it on, and every
   other machine removes its own. The game frees a collected object before it
@@ -331,11 +338,12 @@ numbers it and the hand (`gevrCoopGuardGunDropped`, from `objDrop`):
   Golden Gun keep their own paths, a setup pickup or the special item path.
 - A v0.5.29 peer ignores message 67: its copies lie where they fell.
 
-Two PC copies on Dam (the test hooks `spawn3`, `arm`, `kill600`): the host's
-copy came to rest at 20347 -101 16930 and the client's moved to 20347 -101 16930;
-the client walked onto it and the host's copy went, and a gun the host took went
-from the client's screen. Tests: `coop_drop_native.c` (rest, taken, items, with
-the production tracking and `objDrop`) and `coop_world_native.c`.
+Two PC copies on Dam (the test hooks `spawn3`, `arm`, `kill600`): every client
+copy flew from the host's throw and came to rest 0.0 units from the host's; the
+client walked onto one and the host's copy went, and a gun the host took went
+from the client's screen. Tests: `coop_drop_native.c` (the throw, the slide,
+taken, items, with the production tracking and `objDrop`) and
+`coop_world_native.c`.
 
 **Destroyed objects.** Each machine kept its own health for a drone gun, a
 crate or a console, and saw a teammate's shots only through that teammate's
