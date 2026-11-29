@@ -9012,7 +9012,13 @@ bool currentPlayerGetYAutoAimEnabled(void)
         return FALSE;
     }
 #endif
+#ifdef GEVR
+    /* co-op plays solo's rules (#379): the player's own Auto-aim option, not the
+     * deathmatch aim table (on by default) that every online game took */
+    if (gevrSoloRules())
+#else
     if (getPlayerCount() == 1)
+#endif
     {
         return g_CurrentPlayer->autoyaimenabled;
     }
@@ -9082,7 +9088,13 @@ bool currentPlayerGetXAutoAimEnabled(void)
         return FALSE;
     }
 #endif
+#ifdef GEVR
+    /* co-op plays solo's rules (#379): the player's own Auto-aim option, not the
+     * deathmatch aim table (on by default) that every online game took */
+    if (gevrSoloRules())
+#else
     if (getPlayerCount() == 1)
+#endif
     {
         return g_CurrentPlayer->autoxaimenabled;
     }
@@ -16526,8 +16538,14 @@ void bondviewMovePlayerUpdateViewport(s8 stick_x, s8 stick_y, u16 buttons)
 
     gunSetSightVisible(
         GUNSIGHTREASON_1,
+#ifdef GEVR
+        /* co-op: the player's own Sight on screen option, as the aim's (#379) */
+        (gevrSoloRules() && cur_player_get_sight_onscreen_control())
+            || (gevrMpRules() && g_playerPerm->sight)
+#else
         (getPlayerCount() == 1 && cur_player_get_sight_onscreen_control())
             || (getPlayerCount() >= 2 && g_playerPerm->sight)
+#endif
     );
 
 #if defined(VERSION_EU)
