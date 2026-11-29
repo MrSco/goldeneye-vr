@@ -359,6 +359,9 @@ enum {
     NET_OBJECT_SPECIAL_TAKEN = 3, /* value: the item (the Golden Gun, the flag) the player now holds; index unused */
     NET_OBJECT_DOOR_LOCK = 4,   /* co-op, host -> all: value: the door's keyflags, as a mission script set them */
     NET_OBJECT_GLASS_BREAK = 5, /* co-op, host -> all: a setup glass pane shattered; value unused */
+    NET_OBJECT_DESTROYED = 6,   /* co-op (#374): a setup object reached its destroyed state (a drone gun, a crate,
+                                 * a console); from the attacker's machine and from the host. value: the
+                                 * attacker's slot, -1 the world's (the host only). v0.5.29 relays and ignores it */
 };
 
 /* The ballots of NET_MSG_VOTE / NET_MSG_VOTES */

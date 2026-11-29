@@ -39,7 +39,11 @@ def main():
         'OBJECTS': '\n'.join(block(core, sig) for sig in (
             'static bool netSnapshotObjectType(', 'static ObjectRecord *netObjectByIndex(',
             'static int netObjectIndex(', 'static void netSendObjectEvent(',
+            'static bool netCoopGuardGun(', 'void netSendObjectPickup(',
+            'void netSendObjectDestroyed(',
             'void netSendHostGlassBreak(', 'static void netSendWorldSnapshot(')),
+        'DESTROYED': '\n'.join(block(props, sig) for sig in (
+            'bool check_if_destroyable_object_type(', 'void gevrNetObjectDestroyed(ObjectRecord *obj, s32 playernum)\n{')),
         'RECEIVE_OBJECT': block(core, '        case NET_MSG_OBJECT_STATE:'),
         'RECEIVE_SNAPSHOT': block(core, '        case NET_MSG_WORLD_SNAPSHOT:'),
         'SEND_BLAST': '\n'.join(block(core, sig) for sig in (
@@ -53,6 +57,10 @@ def main():
         fixture = fixture.replace('/* INSERT_' + marker + ' */', code)
     # Verify the exercised handlers are actually wired into the game paths.
     assert 'gevrCoopScriptEffect(AiListp, Offset);' in ai
+    # #374: the destroyed state is set in one place, which tells the party
+    explode = block(props, 'void objExplode(ObjectRecord *obj, coord3d *target_pos, s32 playernum)')
+    assert explode.index('->state |= PROPSTATE_DESTROYED;') < explode.index('netSendObjectDestroyed(obj, playernum);')
+    assert props.count('state |= PROPSTATE_DESTROYED;') == 2   # objExplode, and glass (sub_GAME_7F04DCB4)
     assert 'coopHostClock(now);' in block(coop, 'void netCoopHostTick(')
     assert 'coopClockReset();' in block(coop, 'void netCoopPlayerJoined(')
     assert 'coopSendScriptSnapshot(slot);' in block(coop, 'static void coopSendRoster(')

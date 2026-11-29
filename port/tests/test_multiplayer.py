@@ -127,7 +127,7 @@ def build_fixture(name, source=None, source_ref=None):
                 "void chrpropActivate(", "void chrpropEnable(")),
             ("src/game/chr.c", ("PropRecord *chrGetEquippedWeaponProp(",)),
             ("src/game/propobj.c", ("void sub_GAME_7F03FDA8(", "void propobjSetDropped(", "void objDetach(", "s32 objDrop(")),
-            ("port/src/net/net_coop.c", ("static u8 coopWeaponOf(", "static void coopSyncHand(")),
+            ("port/src/net/net_coop.c", ("s32 gevrCoopGuardDropSeed(", "static u8 coopWeaponOf(", "static void coopSyncHand(")),
         ):
             functions.extend(function(path, signature) for signature in signatures)
         fixture=fixture.replace("/* INSERT_PRODUCTION_DROP_FUNCTIONS */", "\n\n".join(functions))
@@ -344,6 +344,7 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_coop_guard_hand_removal_and_replacement(self): self.assertEqual(self.coop_drops.test_coop_guard_hand_changes(),0)
     def test_coop_guard_pickups_remain_individual(self): self.assertEqual(self.coop_drops.test_coop_guard_pickups_are_local(),0)
     def test_horde_guard_weapons_do_not_accumulate(self): self.assertEqual(self.coop_drops.test_horde_guard_guns_are_bounded(),0)
+    def test_coop_guard_guns_are_thrown_alike(self): self.assertEqual(self.coop_drops.test_coop_guard_drop_throw(),0)   # 374
     def test_solo_warmup_pending_options_restart(self): self.assertEqual(self.core.test_core_solo_restart(),0)
     def test_connected_roster_and_spectator_load_ack(self): self.assertEqual(self.core.test_core_connected_roster(),0)
     def test_first_and_next_round_warmup_timers(self): self.assertEqual(self.core.test_core_warmup_lifecycle(),0)

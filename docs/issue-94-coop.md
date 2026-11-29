@@ -299,6 +299,68 @@ object's tag, or -1 if it landed free). The host parents its copy there,
 and the list sees the same thing solo would. A co-op mission also uses
 the solo fuse on a thrown mine. Protocol 18 is unchanged.
 
+## Five reports from one session (#374, 2026-11-29)
+
+A Windows client with an Android host, v0.5.29.
+
+**Dropped guns.** A mission's own guards are given their guns by the setup,
+each gun an object of its own (`PROPFLAG_ASSIGNEDTOCHR`). Such an object has an
+index every machine shares, so the pickup went out as any setup pickup does and
+the others removed their copy: #114's "a pickup for each player" held only for
+spawned guards, whose guns are pool objects. And each machine threw its copy
+with its own random numbers (up to 3.3 units a frame on each axis), so the
+copies lay metres apart: one player took the gun where they saw it and it
+vanished from somewhere else on a teammate's screen. Now `netCoopGuardGun`
+keeps a guard gun's pickup on the machine that made it (sent, received and in
+the late joiner's snapshot; a gadget a guard carries is still the party's), and
+`gevrCoopGuardDropSeed` gives every machine the same throw: the game's own
+(`sub_GAME_7F057C14`), from a seed of the guard's host slot, the gun and the
+hand. Where a copy starts is still its machine's own (the hand when on screen,
+the guard's feet when not). Two PC copies on Dam: v0.5.29's client pickup
+removed the host's copy; with the fix both players collect "a KF7 Soviet" from
+one guard, and the copies came to rest 36 and 66 units apart in two runs (the
+pickup reach is 100).
+
+**Destroyed objects.** Each machine kept its own health for a drone gun, a
+crate or a console, and saw a teammate's shots only through that teammate's
+copy. A client's drone gun went off on its screen and went on shooting the
+host, whose own gun was still alive (each machine's drone gun aims at and hurts
+its own player). `objExplode` now tells the party (`NET_OBJECT_DESTROYED`,
+action 6 of `NET_MSG_OBJECT_STATE`): the attacker's machine for its own player,
+the host for anyone's. A receiver destroys its copy the way a script does
+(`gevrNetObjectDestroyed`, the damage that is left through `objApplyDamage`)
+as that player's, so the blast is its owner's and shown once. A client may
+speak only for itself; glass and doors keep their own paths. Protocol 30 is
+unchanged: a v0.5.29 host relays the action and a v0.5.29 receiver ignores it.
+Two PC copies on Jungle: the client's destruction of the drone gun on pad 481
+(and ten props beside it) arrived on the host, whose log shows the gun "off".
+A late joiner is not told what was destroyed before it arrived.
+
+**No controls in the next mission.** Reported after the host's End mission
+from the pause window, never after the watch's Abort; both run the same code
+(`netCoopMissionEnded`). Not reproduced: two PC copies of v0.5.29 came through
+End mission, the menus and a second Dam with the client walking. A lockout
+with the same symptoms was found and fixed: `joyCheckStatusThreadSafe` pauses
+the N64's controller thread with two queued requests, which the port's
+`joyPoll` answered on later calls; a second stage load after exactly one poll
+lost its enable request and left `g_ContPollDisableCount` at 1, so no pad, key
+or button was read again (the mouse still turned the view) until a restart.
+The port now runs the check directly, and logs a load that close to the last
+(`joy: a stage load N controller polls after the last one`). What would bring
+two loads that close for a client is not known, so the report is open until a
+client's log says.
+
+**Aim mode on a client.** The mouse's and a finger's crosshair offset was
+kept in player 1's tick only (bondview2.c), while the mouse belongs to the
+local slot online: for any player in another slot, nothing moved while aiming.
+The same slip as the look fix of 2026-11-09.
+
+**Down on a flat screen.** A downed player crouched on the other machines
+only. Their own crouch now reads as a squat while down (`gevrDownedCrouch`,
+flat screens only), so the view drops and returns on the revive, and a couch
+seat's body crouches too. The reporter's suggestion, a lying pose for a downed
+teammate, is not done.
+
 ## Known limits (best effort)
 
 - Guard shots show muzzle flash and sound on clients, but no tracers or

@@ -18,8 +18,11 @@ static Mtxf view;
 static WeaponObjRecord replacement;
 static PropRecord replacement_prop;
 static Model replacement_model;
-static int horde;
+static int horde, guard_host_slot = -1;
+static u64 throw_seed;
+u64 g_randomSeed = 77;
 int netHordeActive(void) { return horde; }
+int netCoopGuardHostSlot(struct ChrRecord *chr) { (void)chr; return guard_host_slot; }
 
 void objDetach(PropRecord *prop);
 void chrpropReparent(PropRecord *prop, PropRecord *parent);
@@ -55,6 +58,7 @@ s32 stanTestVolume(StandTile **tile, f32 x, f32 z, f32 radius, s32 types, f32 a,
     (void)tile; (void)x; (void)z; (void)radius; (void)types; (void)a; (void)b; return -1;
 }
 void sub_GAME_7F057C14(coord3d *speed, Mtxf *rotation) {
+    throw_seed = g_randomSeed;   /* what the throw's random numbers would start from */
     *speed = (coord3d){1, 2, 3}; matrix_4x4_set_identity(rotation);
 }
 void matrix_4x4_set_rotation_around_xyz(coord3d *angles, Mtxf *matrix) {
@@ -185,6 +189,40 @@ EXPORT int test_coop_guard_hand_changes(void) {
         CHECK(freed == 1 && given == 1 && allocations == 0);
         CHECK(coopWeaponOf(&g.chr, hand) == ITEM_TT33 && g.guard.child == &replacement_prop);
         CHECK(last_give_flags == (hand == GUNLEFT ? PROPFLAG_WEAPON_LEFTHANDED : 0));
+    }
+    return 0;
+}
+
+/* #374: every machine throws its copy of a guard's gun the same way */
+EXPORT int test_coop_guard_drop_throw(void) {
+    u64 seeds[2][2] = {{0}};
+    for (int machine = 0; machine < 2; machine++) for (int hand = 0; hand < 2; hand++) {
+        Guard g; reset(); initGuard(&g, 3, machine, ACT_DIE);   /* one sees the guard, the other does not */
+        g_randomSeed = 1000 + machine; guard_host_slot = 5; throw_seed = 0;
+        propobjSetDropped(&g.guns[hand], DROPTYPE_DEFAULT);
+        CHECK(objDrop(&g.guns[hand]));
+        CHECK(throw_seed && throw_seed != 1000u + machine);   /* thrown from the shared seed */
+        CHECK(g_randomSeed == 1000u + machine);               /* the game's own numbers go on where they were */
+        CHECK(g.weapons[hand].projectile->speed.y == 2);
+        seeds[machine][hand] = throw_seed;
+    }
+    CHECK(seeds[0][0] == seeds[1][0] && seeds[0][1] == seeds[1][1] && seeds[0][0] != seeds[0][1]);
+    {   /* another guard, another gun: another throw */
+        Guard g; u64 other;
+        reset(); initGuard(&g, 1, 0, ACT_DIE); guard_host_slot = 6; g_randomSeed = 77;
+        propobjSetDropped(&g.guns[0], DROPTYPE_DEFAULT); CHECK(objDrop(&g.guns[0]));
+        other = throw_seed; CHECK(other != seeds[0][0] && g_randomSeed == 77);
+        reset(); initGuard(&g, 1, 0, ACT_DIE); guard_host_slot = 5; g.weapons[0].weaponnum = ITEM_TT33;
+        propobjSetDropped(&g.guns[0], DROPTYPE_DEFAULT); CHECK(objDrop(&g.guns[0]));
+        CHECK(throw_seed != seeds[0][0] && throw_seed != other);
+        /* solo, a guard this machine cannot name yet, and Horde: the game's own random throw */
+        reset(); initGuard(&g, 1, 0, ACT_DIE); guard_host_slot = -1; g_randomSeed = 77;
+        propobjSetDropped(&g.guns[0], DROPTYPE_DEFAULT); CHECK(objDrop(&g.guns[0]));
+        CHECK(throw_seed == 77);
+        reset(); horde = 1; initGuard(&g, 1, 0, ACT_DIE); guard_host_slot = 5; g_randomSeed = 77;
+        propobjSetDropped(&g.guns[0], DROPTYPE_DEFAULT); CHECK(objDrop(&g.guns[0]));
+        CHECK(throw_seed == 77);
+        horde = 0; guard_host_slot = -1;
     }
     return 0;
 }

@@ -2237,10 +2237,25 @@ static void netSendObjectEvent(int slot, ObjectRecord *obj, uint8_t action, int8
     NET_LOG("object tx: index 0x%04x type %d action %d value %d", index, obj->type, action, value);
 }
 
+/*
+ * Co-op (#374, #114): a guard's own gun. A mission's setup gives each of its
+ * guards a gun as an object of its own (PROPFLAG_ASSIGNEDTOCHR), so unlike a
+ * spawned guard's (a pool slot) it has an index every machine shares, and a
+ * pickup of it went out like any setup pickup's: one player took the gun and it
+ * vanished from where every other player saw their copy lying. Each machine
+ * drops its own copy, and each player's copy is theirs to take. Not a mission
+ * gadget a guard carries: that is the party's (net_coop.c gevrCoopGrantItem).
+ */
+static bool netCoopGuardGun(const ObjectRecord *obj) {
+    extern int gevrCoopSharedGadget(s32 item);   /* net_coop.c */
+    return netCoopActive() && obj && obj->type == PROPDEF_COLLECTABLE && (obj->flags & PROPFLAG_ASSIGNEDTOCHR) &&
+           !gevrCoopSharedGadget(((const WeaponObjRecord *)obj)->weaponnum);
+}
+
 /* chrprop.c propsTickPlayer: the local player collected this (Perfect Dark
  * port-net SVC_PROP_PICKUP carries the tick operation the same way). */
 void netSendObjectPickup(ObjectRecord *obj, s32 tickop) {
-    if (!netIsActive()) return;
+    if (!netIsActive() || netCoopGuardGun(obj)) return;
     netSendObjectEvent(netActingSlot(), obj, NET_OBJECT_PICKUP, (int8_t)tickop);
 }
 
@@ -2263,6 +2278,25 @@ void netSendHostDoorState(ObjectRecord *door, s32 state) {
 void netSendHostDoorLock(ObjectRecord *door) {
     if (!netIsHost() || !netCoopActive() || !netPlayersWereTicked() || !door || door->type != PROPDEF_DOOR) return;
     netSendObjectEvent(s_local_slot, door, NET_OBJECT_DOOR_LOCK, (int8_t)(uint8_t)((DoorRecord *)door)->keyflags);
+}
+
+/*
+ * Co-op (#374): a setup object destroyed on one machine is destroyed on all of
+ * them (propobj.c objExplode). Each machine keeps its own health for a drone gun,
+ * a crate or a console and saw a teammate's shots only through that teammate's
+ * copy, whose aim is a 20 Hz sample of the view's centre: a client's drone gun went
+ * off on its own screen and went on shooting the host. The attacker's machine says
+ * so, and the host for anyone's (its copy's kill, a script's, a guard's rocket), so
+ * whichever copy gets there first settles it. Not while one is being applied.
+ */
+static int s_object_destroyed_rx;
+void netSendObjectDestroyed(ObjectRecord *obj, s32 playernum) {
+    if (s_object_destroyed_rx || !netCoopActive() || !netPlayersWereTicked() || !obj) return;
+    if (netIsHost())
+        netSendObjectEvent(s_local_slot, obj, NET_OBJECT_DESTROYED,
+                           (int8_t)(playernum >= 0 && playernum < GEVR_MAX_PLAYERS ? playernum : -1));
+    else if (netSlotOwned(playernum))
+        netSendObjectEvent(playernum, obj, NET_OBJECT_DESTROYED, (int8_t)playernum);
 }
 
 void netSendHostGlassBreak(ObjectRecord *obj) {
@@ -5429,7 +5463,8 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 ObjectRecord *obj = netObjectByIndex(index, type);
                 if (!obj) continue;
                 if (!has_prop) {
-                    if (obj->prop) objFreePermanently(obj, true);
+                    /* (not a guard's gun the host took: the joiner's copy is its own) */
+                    if (obj->prop && !netCoopGuardGun(obj)) objFreePermanently(obj, true);
                     continue;
                 }
                 if (!obj->prop) continue;
@@ -5573,12 +5608,30 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 netTakeSpecialItem(slot, (uint8_t)value);
                 break;
             }
+            if (action == NET_OBJECT_DESTROYED) {
+                /* the host's word for anyone's, a teammate's for its own (netSendObjectDestroyed) */
+                extern bool check_if_destroyable_object_type(PropDefHeaderRecord *obj);
+                extern void gevrNetObjectDestroyed(ObjectRecord *obj, s32 playernum);
+                if (!netCoopActive() || index >= 0x8000 || type == PROPDEF_DOOR || type == PROPDEF_GLASS ||
+                    type == PROPDEF_TINTED_GLASS) break;
+                if (slot == s_host_slot && !netIsHost() ? (value < -1 || value >= s_max_players) : value != slot) break;
+                /* the type first: an index may name a setup command that is no object */
+                ObjectRecord *wreck = setupGetPtrToCommandByIndex(index);
+                if (!wreck || wreck->type != type || !check_if_destroyable_object_type((PropDefHeaderRecord *)wreck) ||
+                    !wreck->prop) break;
+                NET_LOG("object rx: slot %d index 0x%04x type %d destroyed by %d", slot, index, type, value);
+                s_object_destroyed_rx = 1;
+                gevrNetObjectDestroyed(wreck, value);
+                s_object_destroyed_rx = 0;
+                break;
+            }
             if (index >= 0x8000) break; /* pool slots are not a shared identity (netSendObjectEvent) */
             ObjectRecord *obj = netObjectByIndex(index, type);
             if (!obj || !obj->prop) break;
             NET_LOG("object rx: slot %d index 0x%04x action %d value %d", slot, index, action, value);
             if (action == NET_OBJECT_PICKUP) {
                 if (obj->prop->type != PROP_TYPE_OBJ && obj->prop->type != PROP_TYPE_WEAPON) break;
+                if (netCoopGuardGun(obj)) break;   /* a v0.5.29 teammate took their copy; this player's stays */
                 if (obj->state & PROPSTATE_RESPAWN) {
                     /* Gone here too, and back on the sender's timer. Already
                      * regenerating here (collected a moment earlier on this

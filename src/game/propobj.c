@@ -8968,7 +8968,31 @@ s32 objDrop(PropRecord *prop)
         else
         {
             // DROPTYPE_OWNERREAP ?
+#ifdef GEVR
+            /*
+             * Co-op (#374): every machine drops its own copy of a guard's gun, and each
+             * threw it with its own random numbers, so the copies landed metres apart.
+             * The game's throw, from the seed every machine has for this guard's gun
+             * (net_coop.c); the game's own random numbers go on where they were.
+             */
+            extern s32 gevrCoopGuardDropSeed(ChrRecord *chr, PropRecord *gun, u64 *seed);
+            u64 gevrSeed = 0;
+            u64 gevrSaved = g_randomSeed;
+            s32 gevrShared = parent->type == PROP_TYPE_CHR && parent->chr != NULL
+                && gevrCoopGuardDropSeed(parent->chr, prop, &gevrSeed);
+
+            if (gevrShared)
+            {
+                g_randomSeed = gevrSeed;
+            }
             sub_GAME_7F057C14(&projectile->speed, &projectile->mtx);
+            if (gevrShared)
+            {
+                g_randomSeed = gevrSaved;
+            }
+#else
+            sub_GAME_7F057C14(&projectile->speed, &projectile->mtx);
+#endif
         }
 
         while (root->parent != NULL)
@@ -9186,6 +9210,13 @@ void objExplode(ObjectRecord *obj, coord3d *target_pos, s32 playernum)
     {
         ((PropDefHeaderRecord *)obj)->state |= PROPSTATE_DESTROYED;
         obj->maxdamage = 0.0f;
+#ifdef GEVR
+        {
+            /* co-op (#374): destroyed here is destroyed on every machine (net_core.c) */
+            extern void netSendObjectDestroyed(ObjectRecord *obj, s32 playernum);
+            netSendObjectDestroyed(obj, playernum);
+        }
+#endif
 
         if (stan != NULL)
         {
@@ -9938,6 +9969,34 @@ ObjectRecord blank_07_object = {
     {0xFF, 0xFF, 0xFF, 0x00}, //nextcol
 };
 
+
+#ifdef GEVR
+void objApplyDamage(ObjectRecord *obj, f32 damage, coord3d *pos, ITEM_IDS itemnum, s32 playernum);
+
+/*
+ * Co-op (#374, net_core.c NET_OBJECT_DESTROYED): this setup object was destroyed on
+ * another machine, by that player (-1: the world). Destroyed here the way a script
+ * does it (chrai.c AI_DestroyObject): the damage that is left, through the game's own
+ * path, so a drone gun stops, a monitor goes dark and the lists that ask "is it
+ * destroyed?" get the same answer everywhere. The blast is its owner's: this
+ * machine's own player's is made and sent here, anyone else's arrives from theirs
+ * (explosion.c explosionCreate). An object made invincible here only goes all the
+ * same: it was destroyed where that was decided.
+ */
+void gevrNetObjectDestroyed(ObjectRecord *obj, s32 playernum)
+{
+    u32 invincible;
+
+    if (obj == NULL || obj->prop == NULL || objGetDestroyedLevel(obj) != 0 || (obj->runtime_bitflags & RUNTIMEBITFLAG_REMOVE))
+    {
+        return;
+    }
+    invincible = obj->flags & PROPFLAG_INVINCIBLE;
+    obj->flags &= ~PROPFLAG_INVINCIBLE;
+    objApplyDamage(obj, ((obj->damage - obj->maxdamage) + 1) / 250.0f, &obj->runtime_pos, 0x1D, playernum);
+    obj->flags |= invincible;
+}
+#endif
 
 // Formerly maybe_detonate_object
 void objApplyDamage(ObjectRecord *obj, f32 damage, coord3d *pos, ITEM_IDS itemnum, s32 playernum)

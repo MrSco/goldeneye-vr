@@ -1092,6 +1092,30 @@ static void coopReceiveRemove(struct netbuf *b)
     if (local >= 0 && local < COOP_MAX_SLOTS && s_host_of[local] == hostslot) s_host_of[local] = -1;
 }
 
+/*
+ * propobj.c objDrop, a guard's falling gun (#374). Each machine drops its own copy
+ * (a pickup for each player, #114) and threw it at random: up to 3.3 units a frame
+ * along each axis, so the copies came to rest metres apart and the players could
+ * not agree where a gun lay. The seed for that throw, the same on every machine:
+ * the guard's slot as the host numbers it, the gun and the hand. Where a copy
+ * starts (the hand, or the guard's feet when off screen) is still its machine's own.
+ * 0: the game's own random throw (solo, Horde, a guard this machine cannot name yet).
+ */
+s32 gevrCoopGuardDropSeed(ChrRecord *chr, PropRecord *gun, u64 *seed)
+{
+    s32 slot = netCoopGuardHostSlot(chr);
+    u64 h;
+
+    if (slot < 0 || netHordeActive() || !gun || gun->type != PROP_TYPE_WEAPON || !gun->weapon) return 0;
+    h = ((u64)(u32)(slot + 1) << 32) | ((u64)(u8)gun->weapon->weaponnum << 1) | (gun == chr->weapons_held[GUNLEFT] ? 1u : 0u);
+    /* mixed (splitmix64's finalizer): the game's generator keeps a seed's low 33 bits */
+    h ^= h >> 30; h *= 0xBF58476D1CE4E5B9ULL;
+    h ^= h >> 27; h *= 0x94D049BB133111EBULL;
+    h ^= h >> 31;
+    *seed = h ? h : 1;
+    return 1;
+}
+
 static void coopSyncHand(ChrRecord *chr, s32 hand, u8 want, bool dying)
 {
     u8 have = coopWeaponOf(chr, hand);

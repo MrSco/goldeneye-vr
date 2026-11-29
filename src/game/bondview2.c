@@ -997,6 +997,15 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: blast %.0f: %d objects", (double) r, gevrBlastObjects(r));
             continue;
         }
+        /* "down": co-op, this player goes down as at zero health (net_coop.c), to
+         * test the downed view and the revive from a script (#374) */
+        if (strcasecmp(word, "down") == 0)
+        {
+            extern int gevrCoopGoDown(void);
+
+            sysLogPrintf(LOG_NOTE, "cheathook: down: %d", gevrCoopGoDown());
+            continue;
+        }
         /* "spawn<N>": N guards (6 if none) standing in rows in front of Bond, a
          * guard of the level's body and head, so kill<R> leaves the pile where
          * he looks */
@@ -1164,7 +1173,8 @@ s32 gevrBlastObjects(f32 radius)
     {
         ObjectRecord *obj = (ObjectRecord *) def;
 
-        if (gevrWarpIsObject(def->type) && def->type != PROPDEF_DOOR && obj->prop != NULL)
+        /* and drone guns (#374: a client's kill of one must reach the host) */
+        if (((gevrWarpIsObject(def->type) && def->type != PROPDEF_DOOR) || def->type == PROPDEF_AUTOGUN) && obj->prop != NULL)
         {
             const f32 dx = obj->prop->pos.x - g_CurrentPlayer->prop->pos.x;
             const f32 dz = obj->prop->pos.z - g_CurrentPlayer->prop->pos.z;
@@ -1173,7 +1183,7 @@ s32 gevrBlastObjects(f32 radius)
             {
                 sysLogPrintf(LOG_NOTE, "cheathook: blast object %d at %.0f %.0f", obj->obj, (double) obj->prop->pos.x,
                              (double) obj->prop->pos.z);
-                objApplyDamage(obj, 1000.0f, &obj->prop->pos, ITEM_UNARMED, 0);
+                objApplyDamage(obj, 1000.0f, &obj->prop->pos, ITEM_UNARMED, get_cur_playernum());   /* this player's, online too */
                 n++;
             }
         }
@@ -12289,7 +12299,7 @@ s32 g_portMouseDirect;      /* the mouse drove this tick */
 static f32 g_bondviewMouseSwivelX;   /* aim-mode crosshair offset from the mouse */
 static f32 g_bondviewMouseSwivelY;
 static s32 g_bondviewAimSeeded;      /* the offset was seeded from the gun's sway on aim entry */
-static s32 g_bondviewSwayFromMouse;  /* player 1's last look input was the mouse */
+static s32 g_bondviewSwayFromMouse;  /* the mouse's player's last look input was the mouse */
 static s32 g_bondviewAimMouseMoved;  /* the mouse has moved the crosshair this aim session */
 
 /* crosshair travel per degree of mouse movement in aim mode (Midas) */
@@ -13916,9 +13926,11 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
     /* Aim-mode crosshair from the mouse (Midas): the stick places the
      * crosshair absolutely, a mouse is relative, so its turn accumulates into
      * an offset clamped to the stick's reach and cleared when aiming ends. */
-    if (get_cur_playernum() != 0)
+    if (get_cur_playernum() != (netIsActive() ? netGetLocalSlot() : inputOwnPlayer()))
     {
-        /* the offset is player 1's; other players' ticks leave it alone */
+        /* the offset is the mouse's player's (online this machine's slot, as the sample above;
+         * it was player 1's, so a client's mouse or finger did nothing while aiming, #374);
+         * other players' ticks leave it alone */
     }
     else if (g_CurrentPlayer->controldef != CONTROLLER_CONFIG_KISSY || !moveData.canManualAim)
     {

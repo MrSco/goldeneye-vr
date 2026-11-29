@@ -29,6 +29,24 @@ and the pre-match lobby (PR #343), online split screen (PR #332), couch co-op,
 sync over Google Drive, Vision Pro drawing each eye whole.
 **Help wanted:** couch play with real pads, two headsets with the lobby,
 Apple hardware, Steam Frame, PC VR, the START save check by hand.
+**Unreleased (t3/coop-hotfix-374, issue #374, 2026-11-29; details in
+[the co-op notes](docs/issue-94-coop.md)):** five co-op reports from a Windows
+client with an Android host. (1) A mission's own guards carry setup objects, so
+a pickup of a dropped gun went out and took every teammate's copy, and each
+machine threw its copy at random, metres apart: now a pickup per player
+(`netCoopGuardGun`) and the same throw everywhere (`gevrCoopGuardDropSeed`).
+(2) A setup object destroyed on one machine (a drone gun, a crate, a console)
+is destroyed on all (`NET_OBJECT_DESTROYED`, action 6; protocol 30 stays, a
+v0.5.29 peer relays and ignores it). (3) Clients with no controls in the
+mission after the host's pause-window End mission: **not reproduced** (two PC
+copies of v0.5.29 came through it); a lockout with exactly those symptoms is
+fixed (joy.c: a stage load one controller poll after another left polling off
+until a restart) and such loads are now logged (`joy: a stage load N controller
+polls after the last one`), so the cause is unconfirmed. (4) Aim mode's mouse
+and touch crosshair worked for player 1's slot only: every online player in
+another slot. (5) On a flat screen a downed player's own view crouches. Played
+with two PC copies: 1, 2, 4 and 5, each against v0.5.29 where that applied. Not
+on a headset. Not done: the reporter's lying-down pose for a downed teammate.
 **In v0.5.29 (t3/address-new-issues, PR #359):** co-op background lists ask the whole
 party (#356 Egypt's Golden Gun floor counted one player; #357 Aztec): room,
 near-pad, held-item and height tests pass for anyone, far-from-pad for

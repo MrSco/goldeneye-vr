@@ -221,12 +221,37 @@ void joyInit(void)
     }
 }
 
+#ifdef GEVR
+#include "system.h"
+static s32 s_gevrPollsSinceLoad = 1000;   /* joyPoll calls since the last stage load's status check */
+#endif
+
 void joyCheckStatusThreadSafe(void)
 {
     OSMesg  msg;
 
     if (g_ContQueuesCreated)
     {
+#ifdef GEVR
+        /*
+         * No controller thread here: joyPoll answered the two requests later, one
+         * a call. The queues hold one message, so a second stage load after exactly
+         * one poll queued its disable request and lost its enable request, and
+         * g_ContPollDisableCount stayed at 1: no pad, key or button was read again
+         * until the game was restarted, while the mouse still turned the view (the
+         * symptoms of #374's third report; what brings two loads that close there is
+         * not known, so one is logged). Nothing polls during this call, so the status
+         * check needs no pause.
+         */
+        (void)msg;
+        if (s_gevrPollsSinceLoad < 3)
+        {
+            /* the pattern that lost the enable request, for a report's log: which loads come this close */
+            sysLogPrintf(LOG_NOTE, "joy: a stage load %d controller polls after the last one", s_gevrPollsSinceLoad);
+        }
+        s_gevrPollsSinceLoad = 0;
+        joyCheckStatus();
+#else
         osSendMesg(&g_ContDisablePollSendMessageQueue, &msg, OS_MESG_NOBLOCK);
         osRecvMesg(&g_ContDisablePollReceiveMessageQueue, &msg, OS_MESG_BLOCK);
 
@@ -234,6 +259,7 @@ void joyCheckStatusThreadSafe(void)
 
         osSendMesg(&g_ContEnablePollSendMessageQueue, &msg, OS_MESG_NOBLOCK);
         osRecvMesg(&g_ContEnablePollReceiveMessageQueue, &msg, OS_MESG_BLOCK);
+#endif
     }
 }
 
@@ -507,6 +533,12 @@ void joyPoll(void)
     s32 index;
     s32 padding[2];
 
+#ifdef GEVR
+    if (s_gevrPollsSinceLoad < 1000)
+    {
+        s_gevrPollsSinceLoad++;
+    }
+#endif
     // Check if there are any disable requests
     if (osRecvMesg(&g_ContDisablePollSendMessageQueue, &msg, 0) == 0)
     {

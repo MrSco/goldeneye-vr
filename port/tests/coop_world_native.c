@@ -20,7 +20,7 @@
 
 static int host = 1, active = 1, local = 2;
 static NetState s_state = NET_STATE_INGAME;
-static int s_local_slot = 2, s_host_slot = 2;
+static int s_local_slot = 2, s_host_slot = 2, s_max_players = 4;
 static NetMatchConfig config = {.stage = LEVELID_CONTROL};
 static u32 epoch = 123;
 s32 g_GlobalTimer = 600;
@@ -32,8 +32,12 @@ static int saved_count;
 stagesetup g_CurrentSetup;
 WeaponObjRecord g_WeaponSlots[MAX_WEAPON_SLOTS];
 AmmoCrateRecord g_AmmoCrates[MAX_AMMO_CRATES];
-static struct { ObjectRecord glass, tinted, prop; PropDefHeaderRecord end; } setup;
-static PropRecord glass_prop, tinted_prop, object_prop, monitor_prop;
+static struct { ObjectRecord glass, tinted, prop, autogun; WeaponObjRecord gun; PropDefHeaderRecord end; } setup;
+static PropRecord glass_prop, tinted_prop, object_prop, monitor_prop, autogun_prop, gun_prop;
+int gevrCoopSharedGadget(s32 item) { return item == ITEM_DOORDECODER; }
+static int netActingSlot(void) { return s_local_slot; }
+static int s_object_destroyed_rx, last_damage_owner, damage_invincible;
+void netSendObjectDestroyed(ObjectRecord *obj, s32 playernum);
 static MonitorObjRecord monitor;
 static struct ModelRoData_BoundingBoxRecord bounds;
 static int shards, freed, damage_calls, monitor_calls, audio_calls, music_calls, moves;
@@ -88,8 +92,8 @@ ENetPacket *enet_packet_create(const void *data, size_t size, u32 flags) { (void
 int enet_peer_send(ENetPeer *peer, u8 channel, ENetPacket *p) { (void)peer; (void)channel; (void)p; return 0; }
 static bool netAcceptPlayerEvent(ENetPeer *peer, int slot) { (void)peer; return slot != local; }
 bool netSlotIsSpectator(int slot) { (void)slot; return false; }
-s32 sizepropdef(PropDefHeaderRecord *def) { return def->type == PROPDEF_END ? 1 : sizeof(ObjectRecord) / sizeof(*def); }
-void *setupGetPtrToCommandByIndex(s32 index) { if (index == 0) return &setup.glass; if (index == 1) return &setup.tinted; if (index == 2) return &setup.prop; return NULL; }
+s32 sizepropdef(PropDefHeaderRecord *def) { return def->type == PROPDEF_END ? 1 : (def->type == PROPDEF_COLLECTABLE ? sizeof(WeaponObjRecord) : sizeof(ObjectRecord)) / sizeof(*def); }
+void *setupGetPtrToCommandByIndex(s32 index) { if (index == 0) return &setup.glass; if (index == 1) return &setup.tinted; if (index == 2) return &setup.prop; if (index == 3) return &setup.autogun; if (index == 4) return &setup.gun; if (index == 5) return &setup.end; return NULL; }
 ObjectRecord *objFindByTagId(s32 tag) { return tag == 7 ? &setup.glass : tag == 8 ? &setup.prop : tag == 9 ? (ObjectRecord *)&monitor : NULL; }
 void chrpropEnable(PropRecord *p) { p->flags |= PROPFLAG_ENABLED; }
 void chrpropDisable(PropRecord *p) { p->flags &= ~PROPFLAG_ENABLED; }
@@ -104,7 +108,8 @@ struct ModelRoData_BoundingBoxRecord *chrobjGetBboxFromObjectRecord(ObjectRecord
 void sub_GAME_7F0A1DA0(f32 *a, f32 *b, f32 *c, f32 *d, f32 e, f32 f, f32 g, f32 h, f32 i, f32 j) { (void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)g;(void)h;(void)i;(void)j; shards++; }
 s32 objGetDestroyedLevel(ObjectRecord *obj) { return !!(obj->state & PROPSTATE_DESTROYED); }
 void sub_GAME_7F04DCB4(ObjectRecord *obj);
-void objApplyDamage(ObjectRecord *obj, f32 damage, coord3d *pos, s32 item, s32 owner) { (void)pos;(void)item; assert(owner == -1); damage_calls++; last_damage = damage; if(obj->type == PROPDEF_GLASS) sub_GAME_7F04DCB4(obj); else obj->state |= PROPSTATE_DESTROYED; }
+/* objExplode's part: the destroyed state, then the word to the party (propobj.c) */
+void objApplyDamage(ObjectRecord *obj, f32 damage, coord3d *pos, s32 item, s32 owner) { (void)pos;(void)item; damage_calls++; last_damage = damage; last_damage_owner = owner; damage_invincible = !!(obj->flags & PROPFLAG_INVINCIBLE); if(obj->type == PROPDEF_GLASS) sub_GAME_7F04DCB4(obj); else { obj->state |= PROPSTATE_DESTROYED; netSendObjectDestroyed(obj, owner); } }
 void matrix_4x4_set_basis_and_position_target(Mtxf *m, f32 a, f32 b, f32 c, f32 d, f32 e, f32 f, f32 g, f32 h, f32 i) { (void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)g;(void)h;(void)i; *m = identity; }
 void matrix_scalar_multiply(f32 scale, Mtxf *m) { (void)scale;(void)m; }
 void sub_GAME_7F04088C(ObjectRecord *obj, coord3d *pos, Mtxf *m, StandTile *stan, coord3d *runtime) { obj->prop->pos = *pos; obj->runtime_pos = *runtime; obj->mtx = *m; obj->prop->stan = stan; moves++; }
@@ -144,6 +149,7 @@ void ai(PropDefHeaderRecord *entity, PROP_TYPE type);
 /* INSERT_EFFECTS */
 /* INSERT_OBJECTS */
 /* INSERT_GLASS */
+/* INSERT_DESTROYED */
 /* INSERT_SEND_BLAST */
 
 void explosionCreate(PropRecord *arg0, coord3d *target_pos, StandTile *stan, s16 explosion_type, s32 arg4, s32 player, u8 *rooms, s32 arg7)
@@ -204,6 +210,10 @@ static void init_objects(void)
     setup.glass.type = PROPDEF_GLASS; setup.glass.prop = &glass_prop;
     setup.tinted.type = PROPDEF_TINTED_GLASS; setup.tinted.prop = &tinted_prop;
     setup.prop.type = PROPDEF_PROP; setup.prop.prop = &object_prop;
+    memset(&autogun_prop, 0, sizeof(autogun_prop)); autogun_prop.type = PROP_TYPE_OBJ;
+    setup.autogun.type = PROPDEF_AUTOGUN; setup.autogun.prop = &autogun_prop; setup.autogun.damage = 1000;
+    memset(&gun_prop, 0, sizeof(gun_prop)); gun_prop.type = PROP_TYPE_WEAPON; gun_prop.flags = PROPFLAG_ENABLED;
+    setup.gun.type = PROPDEF_COLLECTABLE; setup.gun.prop = &gun_prop; setup.gun.weaponnum = ITEM_AK47;
     setup.end.type = PROPDEF_END;
     setup.glass.damage = 1000;
     glass_prop.type = tinted_prop.type = object_prop.type = PROP_TYPE_OBJ;
@@ -285,7 +295,7 @@ static void test_scripts(void)
     receive_script(event,len-1); assert(!setup.glass.flags2);
     host=1; gevrCoopScriptEffect((AIRecord *)mission,6); host=0; receive_script(packet,packet_size); assert(!setup.glass.flags2);
     host=1; gevrCoopScriptEffect((AIRecord *)mission,12); host=0; receive_script(packet,packet_size);
-    assert(damage_calls==1 && shards==1 && last_damage>0); receive_script(packet,packet_size); assert(damage_calls==1);
+    assert(damage_calls==1 && shards==1 && last_damage>0 && last_damage_owner==-1); receive_script(packet,packet_size); assert(damage_calls==1);
     pads[0].pos=(coord3d){100,200,300};
     host=1; gevrCoopScriptEffect((AIRecord *)mission,14); host=0; receive_script(packet,packet_size);
     assert(moves==1 && setup.prop.prop->pos.x==100);
@@ -337,9 +347,85 @@ static void test_blasts(void)
     active=0; created=0; g_SurroundBondWithExplosionsTicks=0;
     bondviewPlayerTickExplode(); assert(created==1 && last_owner==0 && sends==before); /* solo */
 }
+/* #374: a setup object destroyed on one machine is destroyed on all of them */
+static void test_destroyed(void)
+{
+    u8 event[64], world[64]; unsigned len, before;
+    /* a client's own kill of a drone gun: announced as its slot's */
+    init_objects(); host=0; local=s_local_slot=1; s_host_slot=2; before=sends;
+    objApplyDamage(&setup.autogun,4,NULL,ITEM_AK47,1);
+    assert(sends==before+1 && packet[6]==NET_MSG_OBJECT_STATE && packet[7]==1 && packet[10]==PROPDEF_AUTOGUN);
+    assert(packet[11]==NET_OBJECT_DESTROYED && (s8)packet[12]==1);
+    len=packet_size; memcpy(event,packet,len);
+    /* a teammate's copy's kill and the world's are the host's to announce */
+    init_objects(); before=sends; objApplyDamage(&setup.autogun,4,NULL,ITEM_AK47,3);
+    objApplyDamage(&setup.prop,4,NULL,ITEM_AK47,-1); assert(sends==before);
+    /* the host takes the client's word once: the game's own damage, as that player's, with no echo */
+    init_objects(); host=1; local=s_local_slot=s_host_slot=2; before=sends; setup.autogun.flags=PROPFLAG_INVINCIBLE;
+    receive_world(event,len,NULL,NULL);
+    assert((setup.autogun.state & PROPSTATE_DESTROYED) && damage_calls==1 && last_damage_owner==1 && last_damage>0);
+    assert(!damage_invincible && (setup.autogun.flags & PROPFLAG_INVINCIBLE) && !s_object_destroyed_rx);
+    assert(sends==before+1);   /* the relay to the other clients only */
+    receive_world(event,len,NULL,NULL); assert(damage_calls==1);
+    /* a client may only speak for itself; the world's and another's are refused by the host */
+    init_objects(); event[12]=3; receive_world(event,len,NULL,NULL); assert(!damage_calls);
+    event[12]=0xFF; receive_world(event,len,NULL,NULL); assert(!damage_calls); event[12]=1;
+    /* the type must be the object's, and never glass or a door, a setup command that is no object, or a pool slot */
+    event[10]=PROPDEF_PROP; receive_world(event,len,NULL,NULL); assert(!damage_calls); event[10]=PROPDEF_AUTOGUN;
+    setup.autogun.type=PROPDEF_DOOR; event[10]=PROPDEF_DOOR; receive_world(event,len,NULL,NULL); assert(!damage_calls);
+    setup.autogun.type=PROPDEF_GLASS; event[10]=PROPDEF_GLASS; receive_world(event,len,NULL,NULL); assert(!damage_calls && !shards);
+    init_objects(); event[10]=PROPDEF_AUTOGUN; setup.autogun.runtime_bitflags|=RUNTIMEBITFLAG_REMOVE;
+    receive_world(event,len,NULL,NULL); assert(!damage_calls);
+    init_objects(); setup.autogun.prop=NULL; receive_world(event,len,NULL,NULL); assert(!damage_calls);
+    init_objects(); active=0; receive_world(event,len,NULL,NULL); assert(!damage_calls);   /* not a co-op mission */
+    before=sends; objApplyDamage(&setup.autogun,4,NULL,ITEM_AK47,2); assert(sends==before); active=1;
+    /* the host announces anyone's: its own, a client's copy's, the world's */
+    init_objects(); before=sends; objApplyDamage(&setup.autogun,4,NULL,ITEM_AK47,1);
+    assert(sends==before+1 && packet[7]==2 && packet[11]==NET_OBJECT_DESTROYED && (s8)packet[12]==1);
+    memcpy(event,packet,packet_size);
+    objApplyDamage(&setup.prop,4,NULL,ITEM_AK47,-1);
+    assert(sends==before+2 && packet[7]==2 && packet[10]==PROPDEF_PROP && (s8)packet[12]==-1);
+    memcpy(world,packet,packet_size);
+    /* the client whose copy the host saw do it: destroyed as its own, so the blast is made and sent from there */
+    init_objects(); host=0; local=s_local_slot=1; before=sends; receive_world(event,len,NULL,NULL);
+    assert((setup.autogun.state & PROPSTATE_DESTROYED) && last_damage_owner==1 && sends==before);
+    receive_world(world,len,NULL,NULL); assert((setup.prop.state & PROPSTATE_DESTROYED) && last_damage_owner==-1 && sends==before);
+    /* a relayed client's word names its own slot; out-of-range slots are refused */
+    init_objects(); event[7]=3; event[12]=3; receive_world(event,len,NULL,NULL); assert(damage_calls==1 && last_damage_owner==3);
+    init_objects(); event[12]=0; receive_world(event,len,NULL,NULL); assert(!damage_calls);
+    event[7]=2; event[12]=4; receive_world(event,len,NULL,NULL); assert(!damage_calls);
+    event[12]=0xFE; receive_world(event,len,NULL,NULL); assert(!damage_calls);
+    host=1; local=s_local_slot=s_host_slot=2;
+}
+/* #374: a setup guard's gun is a pickup for each player; other setup pickups are still everyone's */
+static void test_guard_guns(void)
+{
+    u8 event[64], snap[512]; unsigned len, snap_len, before;
+    init_objects(); host=0; local=s_local_slot=1; s_host_slot=2; before=sends;
+    netSendObjectPickup((ObjectRecord *)&setup.gun, TICKOP_FREE);
+    assert(sends==before+1 && packet[6]==NET_MSG_OBJECT_STATE && packet[10]==PROPDEF_COLLECTABLE && packet[11]==NET_OBJECT_PICKUP);
+    len=packet_size; memcpy(event,packet,len);
+    /* a plain setup gun: the pickup takes it away on every machine */
+    init_objects(); host=1; local=s_local_slot=s_host_slot=2; freed=0;
+    receive_world(event,len,NULL,NULL); assert(freed==1 && !setup.gun.prop);
+    /* a guard's: this machine's copy stays, and its own pickup is not sent */
+    init_objects(); setup.gun.flags=PROPFLAG_ASSIGNEDTOCHR; freed=0;
+    receive_world(event,len,NULL,NULL); assert(freed==0 && setup.gun.prop==&gun_prop);
+    before=sends; netSendObjectPickup((ObjectRecord *)&setup.gun, TICKOP_FREE); assert(sends==before);
+    /* a gadget a guard carries is the party's: sent and taken as before */
+    setup.gun.weaponnum=ITEM_DOORDECODER; netSendObjectPickup((ObjectRecord *)&setup.gun, TICKOP_FREE); assert(sends==before+1);
+    receive_world(event,len,NULL,NULL); assert(freed==1);
+    /* a late joiner keeps its copy of a guard's gun the host took, and loses a plain one */
+    init_objects(); setup.gun.flags=PROPFLAG_ASSIGNEDTOCHR; objFreePermanently((ObjectRecord *)&setup.gun,1);
+    netSendWorldSnapshot(NULL); snap_len=packet_size; memcpy(snap,packet,snap_len);
+    init_objects(); setup.gun.flags=PROPFLAG_ASSIGNEDTOCHR; host=0; local=1; freed=0;
+    receive_world(snap,snap_len,NULL,NULL); assert(setup.gun.prop==&gun_prop && freed==0);
+    init_objects(); receive_world(snap,snap_len,NULL,NULL); assert(!setup.gun.prop && freed==1);
+    host=1; local=s_local_slot=s_host_slot=2;
+}
 int main(void)
 {
-    test_clock(); test_glass(); test_scripts(); test_blasts();
-    puts("PASS: countdown/gas, script validation and drop-in replay, glass events/snapshots, world blast ownership and deduplication");
+    test_clock(); test_glass(); test_scripts(); test_destroyed(); test_guard_guns(); test_blasts();
+    puts("PASS: countdown/gas, script validation and drop-in replay, glass events/snapshots, destroyed objects, guard guns per player, world blast ownership and deduplication");
     return 0;
 }
