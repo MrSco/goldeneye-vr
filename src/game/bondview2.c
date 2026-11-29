@@ -1019,6 +1019,32 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: spawn %d: %d guards (%d slots free)", count, made, chrGetNumFree());
             continue;
         }
+        /* "arm": every guard within 600 units of Bond with nothing in his hand
+         * takes a KF7 Soviet, so a test's spawned guards drop a gun (co-op #374) */
+        if (strcasecmp(word, "arm") == 0)
+        {
+            s32 i, n = 0;
+
+            for (i = 0; i < g_NumChrSlots; i++)
+            {
+                ChrRecord *chr = &g_ChrSlots[i];
+                f32 dx, dz;
+
+                if (chr->model == NULL || chr->prop == NULL || chr->prop->type != PROP_TYPE_CHR ||
+                    chr->weapons_held[0] != NULL || chr->weapons_held[1] != NULL)
+                {
+                    continue;
+                }
+                dx = chr->prop->pos.x - g_CurrentPlayer->prop->pos.x;
+                dz = chr->prop->pos.z - g_CurrentPlayer->prop->pos.z;
+                if (dx * dx + dz * dz < 600.0f * 600.0f && chrGiveWeapon(chr, PROP_CHRKALASH, ITEM_AK47, 0) != NULL)
+                {
+                    n++;
+                }
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: arm: %d guards", n);
+            continue;
+        }
         /* "kill<R>": every guard within R units of Bond (600 if none) dies as a
          * blast would kill him (chrlvExplosionDamage), to pile up bodies -
          * ragdolls, with BodiesStay - for a test script */

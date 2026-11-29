@@ -82,6 +82,33 @@ PropRecord *chrGiveWeapon(ChrRecord *chr, s32 model, ITEM_IDS item, s32 flags) {
     return &replacement_prop;
 }
 
+/* #374: the party's one gun (net_coop.c), its packets and the engine edges it calls */
+#include "net/netbuf.h"
+#include "net_protocol.h"
+#include "net_coop.h"
+#include <math.h>
+#define COOP_LOG(...) ((void)0)
+#define COOP_MAX_SLOTS 512
+s32 g_GlobalTimer;
+void sysLogPrintf(s32 level, const char *fmt, ...) { (void)level; (void)fmt; }   /* netbuf.c's overrun notes */
+static int is_host, local_slot = 1, places, collisions, projectile_frees;
+static u8 sent[96];
+static unsigned sent_size, sends;
+static StandTile below;
+bool netIsHost(void) { return is_host; }
+int netCoopActive(void) { return 1; }
+bool netSlotIsLocalHuman(int slot) { return slot == local_slot; }
+int netGetLocalSlot(void) { return local_slot; }
+void netCoopBroadcast(const unsigned char *data, unsigned int size, int reliable) {
+    (void)reliable; if (size > sizeof(sent)) size = sizeof(sent);
+    memcpy(sent, data, size); sent_size = size; sends++;
+}
+StandTile *stanFindTileBelowPos(coord3d *pos, u8 *rooms, f32 *y) { (void)pos; (void)rooms; (void)y; return &below; }
+void chrobjCollisionRelated(ObjectRecord *obj) { (void)obj; collisions++; }
+void projectileFree(Projectile *projectile) { (void)projectile; projectile_frees++; }
+void objChangeShading(ObjectRecord *obj, coord3d *pos, Mtxf *matrix, StandTile *stan);
+static void coopHeaderSlot(struct netbuf *b, u8 type, int slot);
+
 /* INSERT_PRODUCTION_DROP_FUNCTIONS */
 
 static void tickDrops(ChrRecord *chr) {
@@ -236,19 +263,139 @@ EXPORT int test_horde_guard_guns_are_bounded(void) {
     CHECK(given==1 && (last_give_flags&PROPFLAG_AIUNDROPPABLE));
     horde=0;return 0;
 }
-EXPORT int test_coop_guard_pickups_are_local(void) {
-    Guard host, client; reset();
-    initGuard(&host, 1, 0, ACT_DIE); initGuard(&client, 1, 0, ACT_DIE);
-    propobjSetDropped(&host.guns[GUNRIGHT], DROPTYPE_DEFAULT);
-    host.chr.hidden |= CHRHIDDEN_DROP_HELD_ITEMS; tickDrops(&host.chr);
-    syncHands(&client.chr, 0, 0); tickDrops(&client.chr);
-    CHECK(activeCount() == 2 && !host.guns[0].parent && !client.guns[0].parent);
-    objFreePermanently((ObjectRecord *)&host.weapons[0], 1);
-    syncHands(&client.chr, 0, 0); tickDrops(&client.chr);
-    CHECK(activeCount() == 1 && (client.guns[0].flags & PROPFLAG_ENABLED));
-    CHECK(allocations == 2 && given == 0);
-    objFreePermanently((ObjectRecord *)&client.weapons[0], 1);
-    syncHands(&client.chr, 0, 0); tickDrops(&client.chr);
-    CHECK(activeCount() == 0 && allocations == 2 && given == 0);
+/*
+ * #374: a guard's dropped gun is one gun for the party (Perfect Dark's co-op): on
+ * every screen at the one place the host's came to rest, gone from every screen
+ * when anyone takes it. Each machine is played in turn through the production
+ * tracking, objDrop and the packets it sends; the user's reports were copies
+ * metres apart and a gun one player took still lying on the other's screen.
+ */
+static Guard g_gun;
+
+/* this machine's guard (host slot 7) drops its right-hand KF7, as chrTick does */
+static int dropGun(int onscreen, ITEM_IDS item) {
+    reset(); initGuard(&g_gun, 1, onscreen, ACT_DIE); guard_host_slot = 7;
+    g_gun.weapons[0].weaponnum = item;
+    propobjSetDropped(&g_gun.guns[0], DROPTYPE_DEFAULT);
+    return objDrop(&g_gun.guns[0]);
+}
+/* the packet just sent, as the receiving machine reads it: past the header, from its slot */
+static void deliver(int from_host) {
+    struct netbuf b = { .data = sent, .size = sent_size };
+    netbufStartRead(&b);
+    netbufReadU32(&b); netbufReadU16(&b); netbufReadU8(&b);
+    int slot = netbufReadU8(&b);
+    coopReceiveGun(slot, from_host, &b);
+}
+static int sentOp(void) { return sent_size > 8 ? sent[8] : -1; }
+/* the guard and hand the packet just sent names */
+static int sentGun(int guard, int hand) {
+    struct netbuf b = { .data = sent, .size = sent_size };
+    netbufStartRead(&b); b.rp = 9;
+    int g = netbufReadS16(&b), h = netbufReadU8(&b);
+    return !b.error && g == guard && h == hand;
+}
+
+EXPORT int test_coop_guard_gun_rest(void) {
+    f32 at[3] = {123.5f, -101.25f, 456.75f};
+    /* the host: its copy comes to rest and it says where, once */
+    is_host = 1; local_slot = 0; coopGunReset(); sends = 0;
+    CHECK(dropGun(1, ITEM_AK47));
+    gevrCoopGuardGunRested((ObjectRecord *)&g_gun.weapons[0]);
+    CHECK(sends == 0);   /* still in flight */
+    g_gun.weapons[0].runtime_bitflags &= ~RUNTIMEBITFLAG_HASPROJECTILE;
+    g_gun.guns[0].pos = (coord3d){at[0], at[1], at[2]};
+    g_gun.weapons[0].mtx.m[0][1] = .5f; g_gun.weapons[0].mtx.m[2][0] = -.25f;
+    coopGunHostTick();   /* by whatever path its flight ended */
+    CHECK(sends == 1 && sent[6] == NET_MSG_COOP_GUN && sent[7] == 0 && sentOp() == NET_COOP_GUN_REST);
+    gevrCoopGuardGunRested((ObjectRecord *)&g_gun.weapons[0]); coopGunHostTick();
+    CHECK(sends == 1);
+    u8 rest[96]; unsigned rest_size = sent_size; memcpy(rest, sent, rest_size);
+    /* a client whose copy flew another way: it goes to the host's place, turned as it lies there */
+    is_host = 0; local_slot = 1; coopGunReset(); sends = 0;
+    CHECK(dropGun(0, ITEM_AK47));
+    CHECK(g_gun.guns[0].pos.x == 100 && (g_gun.weapons[0].runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE));
+    memcpy(sent, rest, rest_size); sent_size = rest_size; projectile_frees = room_updates = 0;
+    deliver(1);
+    CHECK(g_gun.guns[0].pos.x == at[0] && g_gun.guns[0].pos.y == at[1] && g_gun.guns[0].pos.z == at[2]);
+    CHECK(!memcmp(&g_gun.weapons[0].runtime_pos, &g_gun.guns[0].pos, sizeof(coord3d)));
+    CHECK(g_gun.weapons[0].mtx.m[0][1] == .5f && g_gun.weapons[0].mtx.m[2][0] == -.25f);
+    CHECK(!(g_gun.weapons[0].runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE) && !g_gun.weapons[0].projectile);
+    CHECK(projectile_frees == 1 && room_updates == 1 && g_gun.guns[0].stan == &below && sends == 0);
+    /* the host's word before the client's guard fell: the copy lies there as it drops */
+    coopGunReset(); memcpy(sent, rest, rest_size); sent_size = rest_size; deliver(1);
+    CHECK(dropGun(0, ITEM_AK47));
+    CHECK(g_gun.guns[0].pos.x == at[0] && g_gun.guns[0].pos.z == at[2] && !g_gun.weapons[0].projectile);
+    /* only the host's word places it: a teammate's is refused, and the host ignores one */
+    coopGunReset(); CHECK(dropGun(0, ITEM_AK47));
+    memcpy(sent, rest, rest_size); sent_size = rest_size; deliver(0);
+    CHECK(g_gun.guns[0].pos.x == 100);
+    is_host = 1; deliver(1); CHECK(g_gun.guns[0].pos.x == 100);
+    /* a mangled place is refused */
+    is_host = 0; memcpy(sent, rest, rest_size); sent_size = rest_size;
+    { f32 nan = NAN; memcpy(&sent[12], &nan, 4); } deliver(1);
+    CHECK(g_gun.guns[0].pos.x == 100);
+    is_host = 0; local_slot = 1; guard_host_slot = -1;
+    return 0;
+}
+
+EXPORT int test_coop_guard_gun_taken(void) {
+    u8 taken[96]; unsigned taken_size;
+    /* the client takes its copy: the game frees it first (propPickupByPlayer), then
+     * the pickup is reported; it is still named, by its guard and hand */
+    is_host = 0; local_slot = 1; coopGunReset(); sends = 0;
+    CHECK(dropGun(1, ITEM_AK47));
+    g_gun.weapons[0].prop = NULL;
+    CHECK(gevrCoopGuardGunTaken((ObjectRecord *)&g_gun.weapons[0], 1) == 1);
+    CHECK(sends == 1 && sent[7] == 1 && sentOp() == NET_COOP_GUN_TAKEN);
+    CHECK(sentGun(7, 0) && sent_size == 12);
+    taken_size = sent_size; memcpy(taken, sent, taken_size);
+    CHECK(gevrCoopGuardGunTaken((ObjectRecord *)&g_gun.weapons[0], 1) == 0);   /* once */
+    /* the host: its copy goes, and the word goes on to the others in the taker's name */
+    is_host = 1; local_slot = 0; coopGunReset(); sends = 0;
+    CHECK(dropGun(1, ITEM_AK47));
+    memcpy(sent, taken, taken_size); sent_size = taken_size; deliver(0);
+    CHECK(freed == 1 && !(g_gun.guns[0].flags & PROPFLAG_ENABLED));
+    CHECK(sends == 1 && sent[7] == 1 && sentOp() == NET_COOP_GUN_TAKEN && sentGun(7, 0));
+    /* a third player: gone from its screen too */
+    is_host = 0; local_slot = 2; coopGunReset(); CHECK(dropGun(0, ITEM_AK47)); deliver(1);
+    CHECK(freed == 1);
+    /* the taker hears its own word back from the host: nothing more happens */
+    local_slot = 1; coopGunReset(); CHECK(dropGun(0, ITEM_AK47)); deliver(1);
+    CHECK(freed == 0 && (g_gun.guns[0].flags & PROPFLAG_ENABLED));
+    /* taken before this machine's guard fell: the copy goes as it drops */
+    local_slot = 2; coopGunReset(); deliver(1); CHECK(dropGun(0, ITEM_AK47)); CHECK(freed == 1);
+    /* the word is about an earlier guard in a reused slot: a later drop stays */
+    coopGunReset(); g_GlobalTimer = 1000; deliver(1);
+    g_GlobalTimer += 6 * 60; CHECK(dropGun(0, ITEM_AK47)); CHECK(freed == 0);
+    /* the host's own pickup takes the client's copies */
+    is_host = 1; local_slot = 0; coopGunReset(); sends = 0; CHECK(dropGun(1, ITEM_AK47));
+    CHECK(gevrCoopGuardGunTaken((ObjectRecord *)&g_gun.weapons[0], 0) == 1 && sends == 1 && sent[7] == 0);
+    is_host = 0; local_slot = 1; coopGunReset(); CHECK(dropGun(0, ITEM_AK47)); deliver(1); CHECK(freed == 1);
+    guard_host_slot = -1; g_GlobalTimer = 0;
+    return 0;
+}
+
+/* keys, documents, gadgets and the Golden Gun keep their own paths; Horde's and
+ * solo's guns are not named at all */
+EXPORT int test_coop_guard_gun_items(void) {
+    static const ITEM_IDS other[] = { ITEM_KEYYALE, ITEM_KEYBOLT, ITEM_KEYCARD, ITEM_DATTAPE, ITEM_DOORDECODER,
+                                      ITEM_BOMBDEFUSER, ITEM_GOLDENGUN, ITEM_REMOTEMINE, ITEM_WATCHLASER };
+    static const ITEM_IDS guns[] = { ITEM_KNIFE, ITEM_WPPK, ITEM_AK47, ITEM_SNIPERRIFLE, ITEM_ROCKETLAUNCH, ITEM_TASER };
+    is_host = 0; local_slot = 1;
+    for (unsigned i = 0; i < sizeof(other) / sizeof(other[0]); i++) {
+        coopGunReset(); sends = 0; CHECK(dropGun(1, other[i]));
+        CHECK(gevrCoopGuardGunTaken((ObjectRecord *)&g_gun.weapons[0], 1) == 0 && sends == 0);
+    }
+    for (unsigned i = 0; i < sizeof(guns) / sizeof(guns[0]); i++) {
+        coopGunReset(); sends = 0; CHECK(dropGun(1, guns[i]));
+        CHECK(gevrCoopGuardGunTaken((ObjectRecord *)&g_gun.weapons[0], 1) == 1 && sends == 1);
+    }
+    coopGunReset(); sends = 0; reset(); horde = 1; initGuard(&g_gun, 1, 1, ACT_DIE); guard_host_slot = 7;
+    propobjSetDropped(&g_gun.guns[0], DROPTYPE_DEFAULT); CHECK(objDrop(&g_gun.guns[0]));
+    CHECK(gevrCoopGuardGunTaken((ObjectRecord *)&g_gun.weapons[0], 1) == 0 && sends == 0); horde = 0;
+    coopGunReset(); sends = 0; reset(); initGuard(&g_gun, 1, 1, ACT_DIE); guard_host_slot = -1;
+    propobjSetDropped(&g_gun.guns[0], DROPTYPE_DEFAULT); CHECK(objDrop(&g_gun.guns[0]));
+    CHECK(gevrCoopGuardGunTaken((ObjectRecord *)&g_gun.weapons[0], 1) == 0 && sends == 0);
     return 0;
 }

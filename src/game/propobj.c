@@ -5597,7 +5597,11 @@ s32 objTick(struct PropRecord *prop)
 #ifdef GEVR
 					if (obj->type == PROPDEF_COLLECTABLE)
 					{
+						extern void gevrCoopGuardGunRested(ObjectRecord *obj);
+
 						gevrCoopReportMineSettled((struct WeaponObjRecord *)obj, NULL);
+						/* co-op: the host's copy of a guard's gun came to rest (net_coop.c) */
+						gevrCoopGuardGunRested(obj);
 					}
 #endif
 					if (prop->flags & PROPFLAG_00000008)
@@ -8988,7 +8992,11 @@ s32 objDrop(PropRecord *prop)
             sub_GAME_7F057C14(&projectile->speed, &projectile->mtx);
             if (gevrShared)
             {
+                extern void gevrCoopGuardGunDropped(ChrRecord *chr, PropRecord *gun, s32 hand);
+
                 g_randomSeed = gevrSaved;
+                /* one gun for the party: named by its guard and hand (net_coop.c) */
+                gevrCoopGuardGunDropped(parent->chr, prop, prop == parent->chr->weapons_held[GUNLEFT] ? 1 : 0);
             }
 #else
             sub_GAME_7F057C14(&projectile->speed, &projectile->mtx);
@@ -9067,6 +9075,13 @@ s32 objDrop(PropRecord *prop)
         obj->shadecol.a = obj->nextcol.a;
 
         setupUpdateObjectRoomPosition(obj);
+#ifdef GEVR
+        {
+            /* co-op: the host may already have said where it lies, or a teammate taken it */
+            extern void gevrCoopGuardGunPlaced(PropRecord *gun);
+            gevrCoopGuardGunPlaced(prop);
+        }
+#endif
 
         return TRUE;
     }
@@ -9971,6 +9986,50 @@ ObjectRecord blank_07_object = {
 
 
 #ifdef GEVR
+/*
+ * Co-op (#374, net_coop.c NET_COOP_GUN_REST): a guard's dropped gun goes where the
+ * host's copy came to rest, turned as it lies there. Its flight here ends; its tile,
+ * rooms and light are found for the place as objDrop finds them.
+ */
+void gevrCoopGunPlace(ObjectRecord *obj, const f32 pos[3], const f32 rot[9])
+{
+    PropRecord *prop = obj ? obj->prop : NULL;
+    StandTile *tile;
+    coord3d at;
+    Mtxf mtx;
+    s32 r, c;
+
+    if (prop == NULL)
+    {
+        return;
+    }
+    if ((obj->runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE) && obj->projectile != NULL)
+    {
+        projectileFree(obj->projectile);
+        obj->projectile = NULL;
+    }
+    obj->runtime_bitflags &= ~RUNTIMEBITFLAG_HASPROJECTILE;
+    matrix_4x4_copy(&obj->mtx, &mtx);
+    for (r = 0; r < 3; r++)
+    {
+        for (c = 0; c < 3; c++)
+        {
+            mtx.m[r][c] = rot[r * 3 + c];
+        }
+    }
+    at.x = pos[0];
+    at.y = pos[1];
+    at.z = pos[2];
+    tile = stanFindTileBelowPos(&at, NULL, NULL);
+    if (tile == NULL)
+    {
+        tile = prop->stan;
+    }
+    objChangeShading(obj, &at, &mtx, tile);
+    chrobjCollisionRelated(obj);
+    setupUpdateObjectRoomPosition(obj);
+}
+
 void objApplyDamage(ObjectRecord *obj, f32 damage, coord3d *pos, ITEM_IDS itemnum, s32 playernum);
 
 /*

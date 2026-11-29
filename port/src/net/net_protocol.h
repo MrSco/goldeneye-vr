@@ -130,6 +130,9 @@ typedef enum {
     NET_MSG_LOCAL_GUEST = 65,   /* Client -> host request, host -> client reply (NET_GUEST_OP_*) */
     /* Protocol 29: a player's own health (front.c MP_handicap_table), NET_HANDICAP_* (net_rules.h) */
     NET_MSG_LOBBY_HANDICAP = 66, /* Client -> host: slot in the header, u8 the slot's own health (NetLobbySlot.handicap, never the host's mark) */
+    /* Co-op (#374): a guard's dropped gun, one for the party, named by the guard's host slot and hand
+     * (net_coop.c). Additive, no bump: a peer without it ignores it and keeps its own copy as before */
+    NET_MSG_COOP_GUN = 67,      /* Host -> all: NET_COOP_GUN_REST; taker -> host -> all: NET_COOP_GUN_TAKEN */
 } NetMsgType;
 
 #define NET_DISCONNECT_KICKED 0x47454b49u
@@ -362,6 +365,13 @@ enum {
     NET_OBJECT_DESTROYED = 6,   /* co-op (#374): a setup object reached its destroyed state (a drone gun, a crate,
                                  * a console); from the attacker's machine and from the host. value: the
                                  * attacker's slot, -1 the world's (the host only). v0.5.29 relays and ignores it */
+};
+
+/* NET_MSG_COOP_GUN: u8 op, s16 the guard's host slot, u8 the hand, then for REST
+ * f32 x 3 where it lies and f32 x 9 its rotation (the object's matrix, rows 0-2) */
+enum {
+    NET_COOP_GUN_REST = 1,      /* host: its copy came to rest here; every copy goes there */
+    NET_COOP_GUN_TAKEN = 2,     /* the header's slot picked it up; every other copy goes */
 };
 
 /* The ballots of NET_MSG_VOTE / NET_MSG_VOTES */

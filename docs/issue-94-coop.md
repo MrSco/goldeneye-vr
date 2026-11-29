@@ -303,23 +303,39 @@ the solo fuse on a thrown mine. Protocol 18 is unchanged.
 
 A Windows client with an Android host, v0.5.29.
 
-**Dropped guns.** A mission's own guards are given their guns by the setup,
-each gun an object of its own (`PROPFLAG_ASSIGNEDTOCHR`). Such an object has an
-index every machine shares, so the pickup went out as any setup pickup does and
-the others removed their copy: #114's "a pickup for each player" held only for
-spawned guards, whose guns are pool objects. And each machine threw its copy
-with its own random numbers (up to 3.3 units a frame on each axis), so the
-copies lay metres apart: one player took the gun where they saw it and it
-vanished from somewhere else on a teammate's screen. Now `netCoopGuardGun`
-keeps a guard gun's pickup on the machine that made it (sent, received and in
-the late joiner's snapshot; a gadget a guard carries is still the party's), and
-`gevrCoopGuardDropSeed` gives every machine the same throw: the game's own
-(`sub_GAME_7F057C14`), from a seed of the guard's host slot, the gun and the
-hand. Where a copy starts is still its machine's own (the hand when on screen,
-the guard's feet when not). Two PC copies on Dam: v0.5.29's client pickup
-removed the host's copy; with the fix both players collect "a KF7 Soviet" from
-one guard, and the copies came to rest 36 and 66 units apart in two runs (the
-pickup reach is 100).
+**Dropped guns.** The copies lay metres apart and one player's pickup did or
+did not take a teammate's depending on the guard (a setup guard's gun has an
+index every machine shares, a spawned guard's is a pool slot that does not).
+The user's call: one gun for the party, as in Perfect Dark's co-op, where a gun
+is one object and whoever touches it takes it, ammo and all (PD has no ammo
+sharing). So `net_coop.c` names each copy by the guard's slot as the host
+numbers it and the hand (`gevrCoopGuardGunDropped`, from `objDrop`):
+
+- Every machine still drops its own copy, thrown from the same seed
+  (`gevrCoopGuardDropSeed`), but where a copy starts is still its machine's own.
+  When the host's copy comes to rest (`gevrCoopGuardGunRested`, from the
+  projectile's landing and, for any other end of its flight, `coopGunHostTick`),
+  the host sends its place and rotation (`NET_MSG_COOP_GUN` 67,
+  `NET_COOP_GUN_REST`) and each client puts its copy there
+  (`propobj.c gevrCoopGunPlace`: tile, rooms and light found for the place). If
+  the word comes before the client's guard has fallen, the copy lies there as
+  it drops.
+- A pickup anywhere (`netSendObjectPickup` -> `gevrCoopGuardGunTaken`) sends
+  `NET_COOP_GUN_TAKEN`; the host removes its copy and passes it on, and every
+  other machine removes its own. The game frees a collected object before it
+  reports the pickup, so the copy is found by the object, not by whether it
+  still lies there (that was the first version's bug: no word went out).
+- A word about a guard whose slot has since been reused (spawned guards reuse
+  slots) is ignored after five seconds.
+- Only guns: keys, documents, gadgets (`gevrCoopSharedGadget`), mines and the
+  Golden Gun keep their own paths, a setup pickup or the special item path.
+- A v0.5.29 peer ignores message 67: its copies lie where they fell.
+
+Two PC copies on Dam (the test hooks `spawn3`, `arm`, `kill600`): the host's
+copy came to rest at 20347 -101 16930 and the client's moved to 20347 -101 16930;
+the client walked onto it and the host's copy went, and a gun the host took went
+from the client's screen. Tests: `coop_drop_native.c` (rest, taken, items, with
+the production tracking and `objDrop`) and `coop_world_native.c`.
 
 **Destroyed objects.** Each machine kept its own health for a drone gun, a
 crate or a console, and saw a teammate's shots only through that teammate's

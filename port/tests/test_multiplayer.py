@@ -126,10 +126,17 @@ def build_fixture(name, source=None, source_ref=None):
             ("src/game/chrprop.c", ("void chrpropReparent(", "void chrpropDetach(", "void chrpropDelist(",
                 "void chrpropActivate(", "void chrpropEnable(")),
             ("src/game/chr.c", ("PropRecord *chrGetEquippedWeaponProp(",)),
-            ("src/game/propobj.c", ("void sub_GAME_7F03FDA8(", "void propobjSetDropped(", "void objDetach(", "s32 objDrop(")),
-            ("port/src/net/net_coop.c", ("s32 gevrCoopGuardDropSeed(", "static u8 coopWeaponOf(", "static void coopSyncHand(")),
+            ("src/game/propobj.c", ("void sub_GAME_7F03FDA8(", "void propobjSetDropped(", "void objDetach(", "s32 objDrop(",
+                "void objChangeShading(", "void gevrCoopGunPlace(")),
+            ("port/src/net/net_coop.c", ("s32 gevrCoopGuardDropSeed(", "static u8 coopWeaponOf(", "static void coopSyncHand(",
+                "static void coopHeaderSlot(struct netbuf *b, u8 type, int slot)"+chr(10)+"{",
+                "int gevrCoopSharedGadget(s32 item)"+chr(10)+"{")),
         ):
             functions.extend(function(path, signature) for signature in signatures)
+        # #374: one gun for the party, the production tracking whole (net_coop.c)
+        coop=(ROOT/"port/src/net/net_coop.c").read_text(encoding="utf-8")
+        start=coop.index("/*\n * A guard's dropped gun is one gun for the party")
+        functions.insert(0, coop[start:coop.index("static void coopSyncHand(", start)])
         fixture=fixture.replace("/* INSERT_PRODUCTION_DROP_FUNCTIONS */", "\n\n".join(functions))
         fixture=fixture.replace("/* INSERT_PRODUCTION_DROP_TICK */", function("src/game/chr.c", "        if (chr->hidden & CHRHIDDEN_DROP_HELD_ITEMS)"))
         puppet=function("port/src/net/net_coop.c", "void netCoopPuppetTick(")
@@ -264,6 +271,8 @@ def build_fixture(name, source=None, source_ref=None):
         args += ["-I"+str(ROOT/"include/PR")]
     if name == "hand_native":
         args += [str(ROOT/'port/src/gevr_bodyslot.c')]
+    if name == "coop_drop_native":
+        args += [str(ROOT/'port/src/net/netbuf.c')]
     args += [str(path),"-o",str(NATIVE/f"{name}{SUFFIX}")]
     result=subprocess.run(args,cwd=ROOT,capture_output=True,text=True)
     if result.returncode: raise RuntimeError(result.stderr)
@@ -342,7 +351,9 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_horde_setup_break_and_host_settings(self): self.assertEqual(self.core.test_core_horde_setup(),0)
     def test_coop_guard_drops_detach_and_activate(self): self.assertEqual(self.coop_drops.test_coop_guard_drops(),0)
     def test_coop_guard_hand_removal_and_replacement(self): self.assertEqual(self.coop_drops.test_coop_guard_hand_changes(),0)
-    def test_coop_guard_pickups_remain_individual(self): self.assertEqual(self.coop_drops.test_coop_guard_pickups_are_local(),0)
+    def test_coop_guard_gun_lies_where_the_hosts_does(self): self.assertEqual(self.coop_drops.test_coop_guard_gun_rest(),0)   # 374
+    def test_coop_guard_gun_is_one_for_the_party(self): self.assertEqual(self.coop_drops.test_coop_guard_gun_taken(),0)   # 374
+    def test_coop_guard_keys_and_gadgets_keep_their_paths(self): self.assertEqual(self.coop_drops.test_coop_guard_gun_items(),0)   # 374
     def test_horde_guard_weapons_do_not_accumulate(self): self.assertEqual(self.coop_drops.test_horde_guard_guns_are_bounded(),0)
     def test_coop_guard_guns_are_thrown_alike(self): self.assertEqual(self.coop_drops.test_coop_guard_drop_throw(),0)   # 374
     def test_solo_warmup_pending_options_restart(self): self.assertEqual(self.core.test_core_solo_restart(),0)

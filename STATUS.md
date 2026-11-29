@@ -31,13 +31,19 @@ sync over Google Drive, Vision Pro drawing each eye whole.
 Apple hardware, Steam Frame, PC VR, the START save check by hand.
 **Unreleased (t3/coop-hotfix-374, issue #374, 2026-11-29; details in
 [the co-op notes](docs/issue-94-coop.md)):** five co-op reports from a Windows
-client with an Android host. (1) A mission's own guards carry setup objects, so
-a pickup of a dropped gun went out and took every teammate's copy, and each
-machine threw its copy at random, metres apart: now a pickup per player
-(`netCoopGuardGun`) and the same throw everywhere (`gevrCoopGuardDropSeed`).
+client with an Android host. (1) A guard's dropped gun is one gun for the
+party, as in Perfect Dark's co-op (user's call, 2026-11-29): each copy is named
+by the guard's host slot and hand; the host's copy comes to rest and every
+client's copy moves to that exact place and rotation (`NET_MSG_COOP_GUN` 67,
+`NET_COOP_GUN_REST`); a pickup anywhere removes every other copy
+(`NET_COOP_GUN_TAKEN`). Keys, documents, gadgets, mines and the Golden Gun keep
+their own paths. A v0.5.29 peer ignores the message (each copy then lies where
+it fell, as before). Two PC copies on Dam: the client's copy moved to
+20347 -101 16930, the host's spot, and a pickup on either removed the other's.
 (2) A setup object destroyed on one machine (a drone gun, a crate, a console)
 is destroyed on all (`NET_OBJECT_DESTROYED`, action 6; protocol 30 stays, a
-v0.5.29 peer relays and ignores it). (3) Clients with no controls in the
+v0.5.29 peer relays and ignores it); the host's screen shows the client's drone
+gun blow up (its explosion arrives from the client). (3) Clients with no controls in the
 mission after the host's pause-window End mission: **not reproduced** (two PC
 copies of v0.5.29 came through it); a lockout with exactly those symptoms is
 fixed (joy.c: a stage load one controller poll after another left polling off

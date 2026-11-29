@@ -85,6 +85,7 @@ void gevrCoopReportAlarm(int on);           /* propobj.c propobjInteract: an ala
 void gevrCoopGrantItem(int item);           /* a shared mission gadget, into every occupied slot */
 void gevrCoopReportGadgetUse(struct ObjectRecord *obj); /* gunfire.c: a client used a gadget on this */
 int gevrCoopThrownMissionItem(int item);    /* a mine or other throw the mission script watches */
+int gevrCoopSharedGadget(int item);   /* a mission gadget the whole party carries (#128) */
 int gevrCoopDeferRemoteMineSettle(struct WeaponObjRecord *wep); /* host: wait for the thrower (#130) */
 void gevrCoopReportMineSettled(struct WeaponObjRecord *wep, struct PropRecord *onto);
 int gevrCoopNearestPlayer(const struct coord3d *pos);   /* background scripts: nearest living player */

@@ -39,7 +39,7 @@ def main():
         'OBJECTS': '\n'.join(block(core, sig) for sig in (
             'static bool netSnapshotObjectType(', 'static ObjectRecord *netObjectByIndex(',
             'static int netObjectIndex(', 'static void netSendObjectEvent(',
-            'static bool netCoopGuardGun(', 'void netSendObjectPickup(',
+            'void netSendObjectPickup(',
             'void netSendObjectDestroyed(',
             'void netSendHostGlassBreak(', 'static void netSendWorldSnapshot(')),
         'DESTROYED': '\n'.join(block(props, sig) for sig in (
@@ -62,6 +62,16 @@ def main():
     assert explode.index('->state |= PROPSTATE_DESTROYED;') < explode.index('netSendObjectDestroyed(obj, playernum);')
     assert props.count('state |= PROPSTATE_DESTROYED;') == 2   # objExplode, and glass (sub_GAME_7F04DCB4)
     assert 'coopHostClock(now);' in block(coop, 'void netCoopHostTick(')
+    # #374: a guard's dropped gun is one for the party, named by guard and hand (net_coop.c)
+    drop = block(props, 's32 objDrop(PropRecord *prop)')
+    assert 'gevrCoopGuardGunDropped(parent->chr, prop,' in drop and 'gevrCoopGuardGunPlaced(prop);' in drop
+    assert 'gevrCoopGuardGunRested(obj);' in props
+    assert 'coopGunHostTick();' in block(coop, 'void netCoopHostTick(')
+    assert 'coopGunReset();' in block(coop, 'void netCoopStageLoaded(')
+    assert 'case NET_MSG_COOP_GUN: coopReceiveGun(slot, from_host, b); break;' in coop
+    assert 'gevrCoopGuardGunTaken(obj, netActingSlot())' in block(core, 'void netSendObjectPickup(')
+    gun_route = core[core.index('        case NET_MSG_COOP_GUN:'):core.index('        case NET_MSG_COOP_HIT:')]
+    assert 'peer == s_server_peer' in gun_route and 'netPeerOwnsSlot(peer, slot_id)' in gun_route
     assert 'coopClockReset();' in block(coop, 'void netCoopPlayerJoined(')
     assert 'coopSendScriptSnapshot(slot);' in block(coop, 'static void coopSendRoster(')
     assert 'coopScriptReset();' in block(coop, 'void netCoopStageLoaded(')

@@ -2237,25 +2237,14 @@ static void netSendObjectEvent(int slot, ObjectRecord *obj, uint8_t action, int8
     NET_LOG("object tx: index 0x%04x type %d action %d value %d", index, obj->type, action, value);
 }
 
-/*
- * Co-op (#374, #114): a guard's own gun. A mission's setup gives each of its
- * guards a gun as an object of its own (PROPFLAG_ASSIGNEDTOCHR), so unlike a
- * spawned guard's (a pool slot) it has an index every machine shares, and a
- * pickup of it went out like any setup pickup's: one player took the gun and it
- * vanished from where every other player saw their copy lying. Each machine
- * drops its own copy, and each player's copy is theirs to take. Not a mission
- * gadget a guard carries: that is the party's (net_coop.c gevrCoopGrantItem).
- */
-static bool netCoopGuardGun(const ObjectRecord *obj) {
-    extern int gevrCoopSharedGadget(s32 item);   /* net_coop.c */
-    return netCoopActive() && obj && obj->type == PROPDEF_COLLECTABLE && (obj->flags & PROPFLAG_ASSIGNEDTOCHR) &&
-           !gevrCoopSharedGadget(((const WeaponObjRecord *)obj)->weaponnum);
-}
-
 /* chrprop.c propsTickPlayer: the local player collected this (Perfect Dark
  * port-net SVC_PROP_PICKUP carries the tick operation the same way). */
 void netSendObjectPickup(ObjectRecord *obj, s32 tickop) {
-    if (!netIsActive() || netCoopGuardGun(obj)) return;
+    extern int gevrCoopGuardGunTaken(ObjectRecord *obj, s32 playernum);   /* net_coop.c */
+    if (!netIsActive()) return;
+    /* co-op: a guard's dropped gun is named by its guard and hand, the same on every
+     * machine, whatever slot its object has here (net_coop.c, #374) */
+    if (gevrCoopGuardGunTaken(obj, netActingSlot())) return;
     netSendObjectEvent(netActingSlot(), obj, NET_OBJECT_PICKUP, (int8_t)tickop);
 }
 
@@ -5310,6 +5299,13 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             if (netIsHost() || peer != s_server_peer || s_state != NET_STATE_INGAME) break;
             netCoopReceive(msg_type, slot_id, 1, &buf);
             break;
+        case NET_MSG_COOP_GUN:
+            /* a guard's dropped gun (net_coop.c): the host's word, or a teammate's pickup to the host */
+            if (s_state != NET_STATE_INGAME) break;
+            if (!netIsHost() && peer == s_server_peer) netCoopReceive(msg_type, slot_id, 1, &buf);
+            else if (netIsHost() && slot_id < GEVR_MAX_PLAYERS && netPeerOwnsSlot(peer, slot_id))
+                netCoopReceive(msg_type, slot_id, 0, &buf);
+            break;
         case NET_MSG_COOP_HIT:
         case NET_MSG_COOP_EVENT:
             if (!netIsHost() || s_state != NET_STATE_INGAME || slot_id >= GEVR_MAX_PLAYERS ||
@@ -5463,8 +5459,7 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 ObjectRecord *obj = netObjectByIndex(index, type);
                 if (!obj) continue;
                 if (!has_prop) {
-                    /* (not a guard's gun the host took: the joiner's copy is its own) */
-                    if (obj->prop && !netCoopGuardGun(obj)) objFreePermanently(obj, true);
+                    if (obj->prop) objFreePermanently(obj, true);
                     continue;
                 }
                 if (!obj->prop) continue;
@@ -5631,7 +5626,6 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             NET_LOG("object rx: slot %d index 0x%04x action %d value %d", slot, index, action, value);
             if (action == NET_OBJECT_PICKUP) {
                 if (obj->prop->type != PROP_TYPE_OBJ && obj->prop->type != PROP_TYPE_WEAPON) break;
-                if (netCoopGuardGun(obj)) break;   /* a v0.5.29 teammate took their copy; this player's stays */
                 if (obj->state & PROPSTATE_RESPAWN) {
                     /* Gone here too, and back on the sender's timer. Already
                      * regenerating here (collected a moment earlier on this

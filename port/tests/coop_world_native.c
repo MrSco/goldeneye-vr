@@ -35,6 +35,9 @@ AmmoCrateRecord g_AmmoCrates[MAX_AMMO_CRATES];
 static struct { ObjectRecord glass, tinted, prop, autogun; WeaponObjRecord gun; PropDefHeaderRecord end; } setup;
 static PropRecord glass_prop, tinted_prop, object_prop, monitor_prop, autogun_prop, gun_prop;
 int gevrCoopSharedGadget(s32 item) { return item == ITEM_DOORDECODER; }
+/* a guard's dropped gun is named by its guard and hand (net_coop.c, coop_drop_native.c): none here */
+static int named_guns;
+int gevrCoopGuardGunTaken(ObjectRecord *obj, s32 playernum) { (void)obj; (void)playernum; return named_guns; }
 static int netActingSlot(void) { return s_local_slot; }
 static int s_object_destroyed_rx, last_damage_owner, damage_invincible;
 void netSendObjectDestroyed(ObjectRecord *obj, s32 playernum);
@@ -397,7 +400,10 @@ static void test_destroyed(void)
     event[12]=0xFE; receive_world(event,len,NULL,NULL); assert(!damage_calls);
     host=1; local=s_local_slot=s_host_slot=2;
 }
-/* #374: a setup guard's gun is a pickup for each player; other setup pickups are still everyone's */
+/* #374: a guard's gun is one gun for the party (PD's co-op): a pickup anywhere takes it
+ * from every screen. One the drop tracking names goes by its guard and hand instead
+ * (net_coop.c NET_MSG_COOP_GUN); a setup one it does not name goes as any setup
+ * pickup, a key or a gadget a guard carries too (gevrCoopSharedGadget grants those) */
 static void test_guard_guns(void)
 {
     u8 event[64], snap[512]; unsigned len, snap_len, before;
@@ -405,27 +411,29 @@ static void test_guard_guns(void)
     netSendObjectPickup((ObjectRecord *)&setup.gun, TICKOP_FREE);
     assert(sends==before+1 && packet[6]==NET_MSG_OBJECT_STATE && packet[10]==PROPDEF_COLLECTABLE && packet[11]==NET_OBJECT_PICKUP);
     len=packet_size; memcpy(event,packet,len);
-    /* a plain setup gun: the pickup takes it away on every machine */
-    init_objects(); host=1; local=s_local_slot=s_host_slot=2; freed=0;
-    receive_world(event,len,NULL,NULL); assert(freed==1 && !setup.gun.prop);
-    /* a guard's: this machine's copy stays, and its own pickup is not sent */
-    init_objects(); setup.gun.flags=PROPFLAG_ASSIGNEDTOCHR; freed=0;
-    receive_world(event,len,NULL,NULL); assert(freed==0 && setup.gun.prop==&gun_prop);
-    before=sends; netSendObjectPickup((ObjectRecord *)&setup.gun, TICKOP_FREE); assert(sends==before);
-    /* a gadget a guard carries is the party's: sent and taken as before */
-    setup.gun.weaponnum=ITEM_DOORDECODER; netSendObjectPickup((ObjectRecord *)&setup.gun, TICKOP_FREE); assert(sends==before+1);
-    receive_world(event,len,NULL,NULL); assert(freed==1);
-    /* a late joiner keeps its copy of a guard's gun the host took, and loses a plain one */
+    /* a guard's setup gun: taken away on every machine, as a plain one is */
+    for (int guard = 0; guard < 2; guard++) {
+        init_objects(); host=1; local=s_local_slot=s_host_slot=2; freed=0;
+        if (guard) setup.gun.flags=PROPFLAG_ASSIGNEDTOCHR;
+        receive_world(event,len,NULL,NULL); assert(freed==1 && !setup.gun.prop);
+    }
+    /* named by its guard: no setup pickup goes out (the drop tracking's message does) */
+    init_objects(); host=0; local=s_local_slot=1; named_guns=1; before=sends;
+    netSendObjectPickup((ObjectRecord *)&setup.gun, TICKOP_FREE); assert(sends==before); named_guns=0;
+    /* a key or a gadget a guard carries: sent and taken as any setup pickup */
+    init_objects(); setup.gun.flags=PROPFLAG_ASSIGNEDTOCHR; setup.gun.weaponnum=ITEM_KEYYALE; before=sends;
+    netSendObjectPickup((ObjectRecord *)&setup.gun, TICKOP_FREE); assert(sends==before+1 && packet[11]==NET_OBJECT_PICKUP);
+    setup.gun.weaponnum=ITEM_DOORDECODER; netSendObjectPickup((ObjectRecord *)&setup.gun, TICKOP_FREE); assert(sends==before+2);
+    /* a late joiner loses a guard's gun the host took, as a plain one */
     init_objects(); setup.gun.flags=PROPFLAG_ASSIGNEDTOCHR; objFreePermanently((ObjectRecord *)&setup.gun,1);
     netSendWorldSnapshot(NULL); snap_len=packet_size; memcpy(snap,packet,snap_len);
     init_objects(); setup.gun.flags=PROPFLAG_ASSIGNEDTOCHR; host=0; local=1; freed=0;
-    receive_world(snap,snap_len,NULL,NULL); assert(setup.gun.prop==&gun_prop && freed==0);
-    init_objects(); receive_world(snap,snap_len,NULL,NULL); assert(!setup.gun.prop && freed==1);
+    receive_world(snap,snap_len,NULL,NULL); assert(!setup.gun.prop && freed==1);
     host=1; local=s_local_slot=s_host_slot=2;
 }
 int main(void)
 {
     test_clock(); test_glass(); test_scripts(); test_destroyed(); test_guard_guns(); test_blasts();
-    puts("PASS: countdown/gas, script validation and drop-in replay, glass events/snapshots, destroyed objects, guard guns per player, world blast ownership and deduplication");
+    puts("PASS: countdown/gas, script validation and drop-in replay, glass events/snapshots, destroyed objects, guard guns one for the party, world blast ownership and deduplication");
     return 0;
 }
