@@ -326,6 +326,9 @@ def main():
     for k in ('GEVR_FRIENDS_URL', 'GEVR_LOBBY_URL', 'GEVR_REPORTS_URL'):
         env[k] = 'http://127.0.0.1:9'
     env['GEVR_UPDATES_URL'] = 'http://127.0.0.1:9/u'
+    # every socket on 127.0.0.1 (net_core.c netTestLoopback): Windows Firewall never filters
+    # the loopback, so a run's new folders raise no firewall prompt and leave no rule
+    env['GEVR_TEST_LOOPBACK'] = '1'
 
     results = []   # (name, ok, detail)
 

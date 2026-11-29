@@ -853,13 +853,28 @@ void netShutdown(void) {
 static bool s_dedicated;
 static bool netDedicatedSeat(int slot) { return s_dedicated && slot == s_local_slot && slot >= 0; }
 
+/*
+ * Test copies (GEVR_TEST_LOOPBACK set, tools/gevr_coop_playtest.py): every socket on
+ * 127.0.0.1. Windows Firewall asks about each new program path that listens on the
+ * network, and a test build's copies run from new folders each time, so every run left
+ * a rule and a prompt; it never filters the loopback, so the tests need neither.
+ */
+bool netTestLoopback(void) {
+    static int s_loopback = -1;
+    if (s_loopback < 0) {
+        const char *v = getenv("GEVR_TEST_LOOPBACK");
+        s_loopback = v && v[0] && strcmp(v, "0") != 0;
+    }
+    return s_loopback != 0;
+}
+
 /* The host listening at ip:port (port 0: any the system picks, a couch party's) */
 static bool netHostStartOn(const char *ip, uint16_t port) {
     if (!s_initialized && !netInit()) return false;
     netDisconnect();
     
     ENetAddress address;
-    enet_address_set_ip(&address, ip);
+    enet_address_set_ip(&address, netTestLoopback() ? "127.0.0.1" : ip);
     address.port = port;
     
     s_host = enet_host_create(&address, NET_HOST_PEERS, NET_CHAN_MAX, 0, 0, 0);
@@ -985,7 +1000,12 @@ bool netConnect(const char *host_addr, uint16_t port) {
         netDisconnect();
     }
 
-    s_host = enet_host_create(NULL, 1, NET_CHAN_MAX, 0, 0, 0);
+    {
+        ENetAddress local;   /* a test copy's client socket stays on the loopback too */
+        enet_address_set_ip(&local, "127.0.0.1");
+        local.port = 0;
+        s_host = enet_host_create(netTestLoopback() ? &local : NULL, 1, NET_CHAN_MAX, 0, 0, 0);
+    }
     if (!s_host) {
         NET_ERR("Failed to create client ENet host!");
         return false;
@@ -6318,7 +6338,7 @@ bool netHostTakeOver(uint16_t port) {
     }
     s_server_peer = NULL;
     ENetAddress address;
-    enet_address_set_ip(&address, "0.0.0.0");
+    enet_address_set_ip(&address, netTestLoopback() ? "127.0.0.1" : "0.0.0.0");
     address.port = port ? port : GEVR_DEFAULT_PORT;
     s_host = enet_host_create(&address, NET_HOST_PEERS, NET_CHAN_MAX, 0, 0, 0);
     if (!s_host) {

@@ -123,7 +123,10 @@ bool netDiscoveryInit(void) {
     memset(&recv_addr, 0, sizeof(recv_addr));
     recv_addr.sin_family = AF_INET;
     recv_addr.sin_port = htons(GEVR_DISCOVERY_PORT);
-    recv_addr.sin_addr.s_addr = INADDR_ANY;
+    {
+        extern bool netTestLoopback(void);   /* net_core.c: a test copy stays on 127.0.0.1 */
+        recv_addr.sin_addr.s_addr = netTestLoopback() ? htonl(INADDR_LOOPBACK) : INADDR_ANY;
+    }
     
     bind(s_disc_socket, (struct sockaddr *)&recv_addr, sizeof(recv_addr));
     
