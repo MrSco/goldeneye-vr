@@ -5,6 +5,7 @@
 #include "game/model.h"
 #include "game/matrixmath.h"
 #include "game/stan.h"
+#include "game/chrai.h"
 #include "random.h"
 #include <string.h>
 #define EXPORT __declspec(dllexport)
@@ -65,7 +66,9 @@ void matrix_4x4_set_rotation_around_xyz(coord3d *angles, Mtxf *matrix) {
     (void)angles; matrix_4x4_set_identity(matrix);
 }
 void objFreePermanently(ObjectRecord *obj, s32 freeprop) {
+    s32 canregen = 0;
     (void)freeprop;
+    /* INSERT_PRODUCTION_FREE_HOOK */
     if (obj->prop->parent) objDetach(obj->prop);
     else if (obj->prop->flags & PROPFLAG_ENABLED) chrpropDelist(obj->prop);
     obj->prop->flags &= ~PROPFLAG_ENABLED;
@@ -108,6 +111,14 @@ void chrobjCollisionRelated(ObjectRecord *obj) { (void)obj; collisions++; }
 void projectileFree(Projectile *projectile) { (void)projectile; projectile_frees++; }
 void objChangeShading(ObjectRecord *obj, coord3d *pos, Mtxf *matrix, StandTile *stan);
 static void coopHeaderSlot(struct netbuf *b, u8 type, int slot);
+/* #377: the weapon pool (propobj.c weaponCreate, loadobjectmodel.c setupFindObjForReuse) */
+WeaponObjRecord g_WeaponSlots[MAX_WEAPON_SLOTS];
+s32 g_NextWeaponSlot;
+stagesetup g_CurrentSetup;
+bool modelmgrCanSlotFitRwdata(Model *modelslot, ModelFileHeader *modeldef) { (void)modelslot; (void)modeldef; return 1; }
+s32 sizepropdef(PropDefHeaderRecord *pdef) { return pdef->type == PROPDEF_END ? 1 : (s32)(sizeof(WeaponObjRecord) / 4); }
+ObjectRecord *setupFindObjForReuse(s32 wanttype, ObjectRecord **offscreenobjptr, ObjectRecord **anyobjptr, bool musthaveprop,
+                                   bool musthavemodel, ModelFileHeader *modeldef);
 
 /* INSERT_PRODUCTION_DROP_FUNCTIONS */
 
@@ -523,5 +534,95 @@ EXPORT int test_coop_guard_gun_items(void) {
     coopGunReset(); sends = 0; reset(); initGuard(&g_gun, 1, 1, ACT_DIE); guard_host_slot = -1;
     propobjSetDropped(&g_gun.guns[0], DROPTYPE_DEFAULT); CHECK(objDrop(&g_gun.guns[0]));
     CHECK(gevrCoopGuardGunTaken((ObjectRecord *)&g_gun.weapons[0], 1) == 0 && sends == 0);
+    return 0;
+}
+
+/*
+ * #377: the weapon pool. A full pool frees a gun lying on the floor, an off-screen one
+ * first, and each machine's pool is its own, so each freed a different one: a gun the
+ * party shares vanished from one screen only, and its record then named whatever gun
+ * the pool put in that slot next (a REST for one guard's gun moved another's).
+ */
+static PropRecord pool_props[MAX_WEAPON_SLOTS], pool_holder, setup_prop;
+static Model pool_models[MAX_WEAPON_SLOTS];
+static struct { WeaponObjRecord pickup; PropDefHeaderRecord end; } setup_defs;
+/* every slot holds a gun; those below held are in a hand */
+static void poolFill(int held) {
+    memset(g_WeaponSlots, 0, sizeof(g_WeaponSlots)); memset(pool_props, 0, sizeof(pool_props));
+    for (int i = 0; i < MAX_WEAPON_SLOTS; i++) {
+        WeaponObjRecord *w = &g_WeaponSlots[i]; PropRecord *p = &pool_props[i];
+        w->prop = p; w->type = PROPDEF_COLLECTABLE; w->weaponnum = ITEM_AK47; w->timer = -1;
+        w->model = &pool_models[i];
+        p->type = PROP_TYPE_WEAPON; p->weapon = w; p->flags = PROPFLAG_ONSCREEN;
+        if (i < held) p->parent = &pool_holder;
+    }
+    g_NextWeaponSlot = 0;
+    memset(&setup_defs, 0, sizeof(setup_defs)); memset(&setup_prop, 0, sizeof(setup_prop));
+    g_CurrentSetup.propDefs = NULL;
+}
+/* slot i: the gun guard 7 dropped from its right hand, lying off screen */
+static void poolShare(int i) {
+    pool_props[i].parent = NULL; pool_props[i].flags = 0; guard_host_slot = 7;
+    gevrCoopGuardGunDropped(&g_gun.chr, &pool_props[i], 0);
+}
+
+EXPORT int test_coop_shared_gun_not_evicted(void) {
+    WeaponObjRecord *got;
+    is_host = 0; local_slot = 1; coopGunReset(); reset(); initGuard(&g_gun, 0, 0, ACT_DIE);
+    /* a hand-held gun everywhere but two: a gun only this machine has, on screen, and
+     * the party's, off screen; and a setup pickup on the floor, off screen */
+    poolFill(MAX_WEAPON_SLOTS - 2); poolShare(MAX_WEAPON_SLOTS - 1);
+    pool_props[MAX_WEAPON_SLOTS - 2].parent = NULL;
+    setup_defs.pickup.type = PROPDEF_COLLECTABLE; setup_defs.pickup.prop = &setup_prop;
+    setup_prop.type = PROP_TYPE_WEAPON; setup_prop.weapon = &setup_defs.pickup;
+    setup_defs.end.type = PROPDEF_END;
+    CHECK((char *)&setup_defs.end - (char *)&setup_defs.pickup == sizeof(WeaponObjRecord));
+    g_CurrentSetup.propDefs = (PropDefHeaderRecord *)&setup_defs;
+    sends = 0; freed = 0;
+    got = weaponCreate(FALSE, FALSE, NULL);
+    CHECK(got == &g_WeaponSlots[MAX_WEAPON_SLOTS - 2]);   /* this machine's own gun goes */
+    CHECK(freed == 1 && sends == 0 && setup_defs.pickup.prop == &setup_prop);
+    CHECK(gevrCoopGuardGunTaken((ObjectRecord *)&g_WeaponSlots[MAX_WEAPON_SLOTS - 1], 1) == 1);   /* still the party's */
+
+    /* nothing else to free: the party's gun goes, from every screen */
+    coopGunReset(); poolFill(MAX_WEAPON_SLOTS - 1); poolShare(MAX_WEAPON_SLOTS - 1);
+    sends = 0; freed = 0;
+    got = weaponCreate(FALSE, FALSE, NULL);
+    CHECK(got == &g_WeaponSlots[MAX_WEAPON_SLOTS - 1] && freed == 1);
+    CHECK(sends == 1 && sent[7] == 1 && sentOp() == NET_COOP_GUN_TAKEN && sentGun(7, 0));
+    CHECK(gevrCoopGuardGunShot((ObjectRecord *)got, (const f32[3]){1, 0, 0}, 1) == 0);   /* no record names the slot now */
+    {   /* the host: its copy goes too, and the word goes on */
+        u8 word[64]; unsigned size = sent_size; memcpy(word, sent, size);
+        is_host = 1; local_slot = 0; coopGunReset(); CHECK(dropGun(1, ITEM_AK47)); sends = 0;
+        memcpy(sent, word, size); sent_size = size; deliver(0);
+        CHECK(freed == 1 && !(g_gun.guns[0].flags & PROPFLAG_ENABLED) && sends == 1);
+    }
+    is_host = 0; local_slot = 1; guard_host_slot = -1; g_CurrentSetup.propDefs = NULL;
+    return 0;
+}
+
+EXPORT int test_coop_freed_gun_forgets_its_record(void) {
+    WeaponObjRecord *w = &g_WeaponSlots[3];
+    CoopGun rest;
+    is_host = 0; local_slot = 1; coopGunReset(); reset(); initGuard(&g_gun, 0, 0, ACT_DIE);
+    poolFill(0); poolShare(3);
+    /* this machine's copy is freed (a pickup, a full pool), and the pool gives its slot to
+     * another KF7, which comes to lie on the floor */
+    objFreePermanently((ObjectRecord *)w, 1);
+    pool_props[3].pos = (coord3d){40, 0, 40}; pool_props[3].flags = PROPFLAG_ENABLED;
+    w->runtime_bitflags = 0;
+    /* the host says where guard 7's gun lies: that other gun stays where it is */
+    memset(&rest, 0, sizeof(rest));
+    rest.slot = 7; rest.pos[0] = 500; rest.rot[0] = rest.rot[4] = rest.rot[8] = 1;
+    coopSendGun(0, NET_COOP_GUN_REST, &rest, NULL); deliver(1);
+    g_GlobalTimer += COOP_GUN_GLIDE_TICKS * 2; coopGunClientTick(); coopGunClientTick();
+    CHECK(pool_props[3].pos.x == 40);
+    CHECK(gevrCoopGuardGunShot((ObjectRecord *)w, (const f32[3]){1, 0, 0}, 1) == 0);
+    /* a pickup frees its copy before it says so: still told as taken, once */
+    coopGunReset(); poolFill(0); poolShare(4); sends = 0;
+    objFreePermanently((ObjectRecord *)&g_WeaponSlots[4], 1);
+    CHECK(gevrCoopGuardGunTaken((ObjectRecord *)&g_WeaponSlots[4], 1) == 1 && sends == 1);
+    CHECK(gevrCoopGuardGunTaken((ObjectRecord *)&g_WeaponSlots[4], 1) == 0);
+    guard_host_slot = -1; g_GlobalTimer = 0;
     return 0;
 }

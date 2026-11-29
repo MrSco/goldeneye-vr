@@ -1217,6 +1217,15 @@ void objFree(ObjectRecord* obj, s32 freeprop, s32 canregen)
 {
     PropRecord *child;
 
+#ifdef GEVR
+    /* co-op (#377): whatever the party named by this object, it is not this one now (net_coop.c) */
+    if (canregen == 0)
+    {
+        extern void gevrCoopObjectFreed(ObjectRecord *obj);
+        gevrCoopObjectFreed(obj);
+    }
+#endif
+
     if (obj->type == PROPDEF_AUTOGUN)
     {
         AutogunRecord* record = (AutogunRecord*)obj;
@@ -12437,6 +12446,13 @@ WeaponObjRecord* weaponCreate(bool musthaveprop, bool musthavemodel, ModelFileHe
     s32 sp44 = -1;
     s32 sp40 = -1;
     s32 sp3c = -1;
+#ifdef GEVR
+    /* co-op (#377): a gun the party shares, freed only when nothing else is (net_coop.c) */
+    extern s32 gevrCoopKeepsWeapon(ObjectRecord *obj);
+    extern void gevrCoopWeaponEvicted(ObjectRecord *obj);
+    s32 gevrSharedOff = -1;
+    s32 gevrSharedAny = -1;
+#endif
 
     for (i = g_NextWeaponSlot; TRUE; )
     {
@@ -12457,6 +12473,21 @@ WeaponObjRecord* weaponCreate(bool musthaveprop, bool musthavemodel, ModelFileHe
             {
                 if (!musthavemodel || modelmgrCanSlotFitRwdata(slot->model, modeldef))
                 {
+#ifdef GEVR
+                    if (gevrCoopKeepsWeapon((ObjectRecord *)slot))
+                    {
+                        if ((slot->prop->flags & PROPFLAG_ONSCREEN) == 0 && gevrSharedOff < 0)
+                        {
+                            gevrSharedOff = i;
+                        }
+                        if (gevrSharedAny < 0)
+                        {
+                            gevrSharedAny = i;
+                        }
+                    }
+                    else
+#endif
+                    {
                     if ((slot->prop->flags & PROPFLAG_ONSCREEN) == 0 && sp40 < 0)
                     {
                         sp40 = i;
@@ -12465,6 +12496,7 @@ WeaponObjRecord* weaponCreate(bool musthaveprop, bool musthavemodel, ModelFileHe
                     if (sp3c < 0)
                     {
                         sp3c = i;
+                    }
                     }
                 }
             }
@@ -12532,6 +12564,18 @@ WeaponObjRecord* weaponCreate(bool musthaveprop, bool musthavemodel, ModelFileHe
 
         return sp48;
     }
+
+#ifdef GEVR
+    /* nothing else: a shared gun goes, from every screen (an off-screen one first) */
+    if (gevrSharedOff >= 0 || gevrSharedAny >= 0)
+    {
+        i = gevrSharedOff >= 0 ? gevrSharedOff : gevrSharedAny;
+        gevrCoopWeaponEvicted((ObjectRecord *)&g_WeaponSlots[i]);
+        objFreePermanently((ObjectRecord *)&g_WeaponSlots[i], TRUE);
+        g_NextWeaponSlot = (i + 1) % MAX_WEAPON_SLOTS;
+        return (g_WeaponSlots + i);
+    }
+#endif
 
     return NULL;
 }

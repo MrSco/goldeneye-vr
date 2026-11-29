@@ -399,6 +399,25 @@ flat screens only), so the view drops and returns on the revive, and a couch
 seat's body crouches too. The reporter's suggestion, a lying pose for a downed
 teammate, is not done.
 
+## The shared gun audit (after #377, 2026-11-29)
+
+**A full weapon pool.** `weaponCreate` has 30 slots; when they are full it frees
+a gun lying on the floor, an off-screen one first. Each machine's pool is its
+own (its teammates' guns in hand, the guards it arms, the spawns), so each
+freed a different gun: a gun the party shares went from one screen only. Its
+record then still named the slot, so a REST or a knock for that guard's gun
+moved whatever gun the pool put there next. Now a shared gun is freed only
+when the pool has nothing else to give, and then from every screen: the
+machine that needs the slot says so as a pickup does (`NET_COOP_GUN_TAKEN`,
+`gevrCoopWeaponEvicted`). Never freeing one would leave a full floor with no
+slot for a spawned guard's gun or a thrown grenade. `objFree` tells the
+records whatever it frees (`gevrCoopObjectFreed`), so a record never names a
+freed object; a pickup, which frees its copy before it reports it, is still
+told once. `setupFindObjForReuse` never frees a setup pickup for a gun (its
+`PROP_TYPE_SMOKE` test is `PROPDEF_COLLECTABLE`'s number), so setup pickups
+are left as they were. Tests: `test_coop_shared_gun_not_evicted`,
+`test_coop_freed_gun_forgets_its_record`.
+
 ## Known limits (best effort)
 
 - Guard shots show muzzle flash and sound on clients, but no tracers or

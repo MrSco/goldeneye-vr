@@ -1159,6 +1159,8 @@ typedef struct {
 } CoopGunThrow;
 typedef struct {
     ObjectRecord *obj;    /* this machine's copy, NULL before its guard dropped it */
+    ObjectRecord *was;    /* the copy freed here last, and when: a pickup frees it before it is told */
+    s32 freed;
     s16 slot;             /* the guard's host slot, -1 free */
     u8 hand, flags, item;
     s32 at;               /* g_GlobalTimer when the last word about it came */
@@ -1169,13 +1171,11 @@ typedef struct {
     CoopGunThrow fly;
 } CoopGun;
 static CoopGun s_guns[COOP_GUNS];
-static u8 s_gun_next;
 
 static void coopGunReset(void)
 {
     memset(s_guns, 0, sizeof(s_guns));
     for (int i = 0; i < COOP_GUNS; i++) s_guns[i].slot = -1;
-    s_gun_next = 0;
 }
 
 /* a gun a guard's drop shares: a firearm or a knife, not a mission's item or a mine */
@@ -1220,9 +1220,15 @@ static CoopGun *coopGunOfObj(const ObjectRecord *obj)
 static CoopGun *coopGunMake(int slot, int hand)
 {
     CoopGun *g = coopGunFind(slot, hand);
+    int best = 4;
     if (g) return g;
-    g = &s_guns[s_gun_next];
-    s_gun_next = (u8)((s_gun_next + 1) % COOP_GUNS);
+    /* a free record, else one with nothing to say, else one whose copy is gone here, the
+     * oldest word first; a gun still lying here keeps its record (gevrCoopKeepsWeapon) */
+    for (int i = 0; i < COOP_GUNS; i++) {
+        CoopGun *c = &s_guns[i];
+        int rank = c->slot < 0 ? 0 : coopGunLive(c) ? 3 : !c->flags ? 1 : 2;
+        if (rank < best || (rank == best && rank && c->at < g->at)) { best = rank; g = c; }
+    }
     memset(g, 0, sizeof(*g));
     g->slot = (s16)slot;
     g->hand = (u8)hand;
@@ -1449,14 +1455,53 @@ int gevrCoopGuardGunTaken(ObjectRecord *obj, s32 playernum)
     if (!netCoopActive() || !obj) return 0;
     /* by the object alone: the pickup has already freed it (propPickupByPlayer) */
     for (g = NULL, i = 0; i < COOP_GUNS && !g; i++)
-        if (s_guns[i].slot >= 0 && s_guns[i].obj == obj) g = &s_guns[i];
+        if (s_guns[i].slot >= 0 && (s_guns[i].obj == obj || (s_guns[i].was == obj && s_guns[i].freed == g_GlobalTimer)))
+            g = &s_guns[i];
     if (!g) return 0;
     copy = *g;
-    g->obj = NULL;
+    g->obj = g->was = NULL;
     g->slot = -1;   /* taken here: forget it, any word that follows is about a gone gun */
     COOP_LOG("player %d took guard %d's gun (hand %d)", playernum, copy.slot, copy.hand);
     coopSendGun(playernum, NET_COOP_GUN_TAKEN, &copy, NULL);
     return 1;
+}
+
+/* propobj.c objFree: this machine's copy of something is gone (a pickup, a pool that
+ * needed its slot, a level's end). Its record no longer names it: a slot the pool gives
+ * to another gun of the same kind is not this guard's (#377) */
+void gevrCoopObjectFreed(ObjectRecord *obj)
+{
+    for (int i = 0; obj && i < COOP_GUNS; i++)
+        if (s_guns[i].slot >= 0 && s_guns[i].obj == obj) {
+            s_guns[i].was = obj;
+            s_guns[i].freed = g_GlobalTimer;
+            s_guns[i].obj = NULL;
+        }
+}
+
+/* propobj.c weaponCreate: a full pool frees a gun lying on the floor, and each machine's
+ * pool is its own (teammates' guns in hand, guards armed here, spawns), so each freed a
+ * different one (#377). A gun the party shares is freed only when nothing else is.
+ * (setupFindObjForReuse frees no setup pickup for a gun: its PROP_TYPE_SMOKE test is
+ * PROPDEF_COLLECTABLE's number, so a pickup the setup placed is never a gun's spare.) */
+s32 gevrCoopKeepsWeapon(ObjectRecord *obj)
+{
+    return netCoopActive() && coopGunOfObj(obj) != NULL;
+}
+
+/* propobj.c weaponCreate, its last resort: this shared gun's slot is needed here. It goes
+ * from every screen, as when it is taken (NET_COOP_GUN_TAKEN, in this machine's name) */
+void gevrCoopWeaponEvicted(ObjectRecord *obj)
+{
+    CoopGun *g = netCoopActive() ? coopGunOfObj(obj) : NULL;
+    CoopGun copy;
+
+    if (!g) return;
+    copy = *g;
+    g->obj = g->was = NULL;
+    g->slot = -1;
+    COOP_LOG("guard %d's gun (hand %d): its slot is needed here, it goes from every screen", copy.slot, copy.hand);
+    coopSendGun(netGetLocalSlot(), NET_COOP_GUN_TAKEN, &copy, NULL);
 }
 
 static int coopGunFinite(const f32 *v, int n)

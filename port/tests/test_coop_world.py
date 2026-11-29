@@ -66,6 +66,14 @@ def main():
     drop = block(props, 's32 objDrop(PropRecord *prop)')
     assert 'gevrCoopGuardGunDropped(parent->chr, prop,' in drop and 'gevrCoopGuardGunPlaced(prop);' in drop
     assert 'gevrCoopGuardGunRested(obj);' in props
+    # #377: a freed object leaves the party's records; a full pool frees a shared gun last,
+    # and then from every screen (net_coop.c gevrCoopWeaponEvicted)
+    free = block(props, 'void objFree(ObjectRecord* obj, s32 freeprop, s32 canregen)')
+    assert free.index('gevrCoopObjectFreed(obj);') < free.index('if (obj->prop != NULL)')
+    create = block(props, 'WeaponObjRecord* weaponCreate(')
+    assert 'if (gevrCoopKeepsWeapon((ObjectRecord *)slot))' in create
+    last = create.rindex('gevrCoopWeaponEvicted(')
+    assert last < create.index('objFreePermanently(', last) < create.rindex('return NULL;')
     assert 'coopGunHostTick();' in block(coop, 'void netCoopHostTick(')
     assert 'coopGunReset();' in block(coop, 'void netCoopStageLoaded(')
     assert 'case NET_MSG_COOP_GUN: coopReceiveGun(slot, from_host, b); break;' in coop

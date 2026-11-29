@@ -127,7 +127,9 @@ def build_fixture(name, source=None, source_ref=None):
                 "void chrpropActivate(", "void chrpropEnable(")),
             ("src/game/chr.c", ("PropRecord *chrGetEquippedWeaponProp(",)),
             ("src/game/propobj.c", ("void sub_GAME_7F03FDA8(", "void propobjSetDropped(", "void objDetach(", "s32 objDrop(",
-                "void objChangeShading(", "void gevrCoopGunPlace(", "void gevrCoopGunFly(", "s32 gevrCoopGunKick(")),
+                "void objChangeShading(", "void gevrCoopGunPlace(", "void gevrCoopGunFly(", "s32 gevrCoopGunKick(",
+                "WeaponObjRecord* weaponCreate(")),
+            ("src/game/loadobjectmodel.c", ("ObjectRecord *setupFindObjForReuse(",)),
             ("port/src/net/net_coop.c", ("s32 gevrCoopGuardDropSeed(", "static u8 coopWeaponOf(", "static void coopSyncHand(",
                 "static void coopHeaderSlot(struct netbuf *b, u8 type, int slot)"+chr(10)+"{",
                 "int gevrCoopSharedGadget(s32 item)"+chr(10)+"{")),
@@ -138,6 +140,8 @@ def build_fixture(name, source=None, source_ref=None):
         start=coop.index("/*\n * A guard's dropped gun is one gun for the party")
         functions.insert(0, coop[start:coop.index("static void coopSyncHand(", start)])
         fixture=fixture.replace("/* INSERT_PRODUCTION_DROP_FUNCTIONS */", "\n\n".join(functions))
+        # #377: objFree's word to the party's records, in the fixture's objFreePermanently
+        fixture=fixture.replace("/* INSERT_PRODUCTION_FREE_HOOK */", function("src/game/propobj.c", "    if (canregen == 0)\n    {\n        extern void gevrCoopObjectFreed"))
         fixture=fixture.replace("/* INSERT_PRODUCTION_DROP_TICK */", function("src/game/chr.c", "        if (chr->hidden & CHRHIDDEN_DROP_HELD_ITEMS)"))
         puppet=function("port/src/net/net_coop.c", "void netCoopPuppetTick(")
         dying=next(line.strip() for line in puppet.splitlines() if "bool dying =" in line)
@@ -357,6 +361,8 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_coop_guard_keys_and_gadgets_keep_their_paths(self): self.assertEqual(self.coop_drops.test_coop_guard_gun_items(),0)   # 374
     def test_horde_guard_weapons_do_not_accumulate(self): self.assertEqual(self.coop_drops.test_horde_guard_guns_are_bounded(),0)
     def test_coop_guard_guns_are_thrown_alike(self): self.assertEqual(self.coop_drops.test_coop_guard_drop_throw(),0)   # 374
+    def test_coop_shared_gun_is_not_evicted_on_one_screen(self): self.assertEqual(self.coop_drops.test_coop_shared_gun_not_evicted(),0)   # 377
+    def test_coop_freed_gun_forgets_its_record(self): self.assertEqual(self.coop_drops.test_coop_freed_gun_forgets_its_record(),0)   # 377
     def test_solo_warmup_pending_options_restart(self): self.assertEqual(self.core.test_core_solo_restart(),0)
     def test_connected_roster_and_spectator_load_ack(self): self.assertEqual(self.core.test_core_connected_roster(),0)
     def test_first_and_next_round_warmup_timers(self): self.assertEqual(self.core.test_core_warmup_lifecycle(),0)
