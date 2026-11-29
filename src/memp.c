@@ -286,6 +286,20 @@ void *mempAllocPackedBytesInBank(u32 sizeandbank) {
 void mempResetBank(u8 bank) {
     g_mempPools[bank].prevpos = 0;
     g_mempPools[bank].pos = g_mempPools[bank].start;
+#ifdef GEVR
+    {
+        /*
+         * #380: what the bank held is gone, and the renderer keeps its uploads
+         * by address and shape (gfx_pc.cpp gfx_texture_cache_delete_range).
+         * The next stage's fonts, among others, land where this one's pictures
+         * were, and a glyph drew the earlier one's of the same size: "Data
+         * bacf up" and "Ms.Blacf" online, Windows v0.5.32.
+         */
+        extern void videoFreeCachedTextureRange(const void *start, const void *end);
+
+        videoFreeCachedTextureRange(g_mempPools[bank].start, g_mempPools[bank].end);
+    }
+#endif
 }
 
 void mempNullNextEntryInBank(u8 bank) {

@@ -80,6 +80,8 @@ s32 videoFramebuffersSupported(void);
 
 void videoResetTextureCache(void);
 void videoFreeCachedTexture(const void *texptr);
+/* Drop the uploads kept for every picture in [start, end): a pool that was reset (memp.c). */
+void videoFreeCachedTextureRange(const void *start, const void *end);
 
 void videoShutdown(void);
 

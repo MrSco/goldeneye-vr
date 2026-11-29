@@ -661,6 +661,11 @@ void videoFreeCachedTexture(const void *texptr)
     gfx_texture_cache_delete(texptr);
 }
 
+void videoFreeCachedTextureRange(const void *start, const void *end)
+{
+    gfx_texture_cache_delete_range((const uint8_t *)start, (const uint8_t *)end);
+}
+
 void videoShutdown(void)
 {
     free(vidModes);

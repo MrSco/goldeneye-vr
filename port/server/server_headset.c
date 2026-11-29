@@ -47,6 +47,7 @@ int gfx_vr_redraw_frame(void) { return 0; }
 void gfx_set_texture_filter(enum FilteringMode mode) { (void)mode; }
 void gfx_texture_cache_clear(void) { }
 void gfx_texture_cache_delete(const uint8_t *orig_addr) { (void)orig_addr; }
+void gfx_texture_cache_delete_range(const uint8_t *lo, const uint8_t *hi) { (void)lo; (void)hi; }
 int gfx_prewarm_bean_textures(void) { return 0; }
 /* port/vr/gevr_loading.cpp: no screen to load behind */
 void gevrLoadingBegin(void) { }
