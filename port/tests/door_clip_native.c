@@ -6,8 +6,14 @@
  * texture coordinates of the line along its own quad, so the picture stays
  * where it is on the door. Its underside shares the front and back faces'
  * bottom corners (same x, y and z) with other texture coordinates.
+ *
+ * With a file argument (test_door_clip.py, from the cartridge's door models):
+ * each "door NAME COUNT YMIN YMAX" and its COUNT "x y z s t" lines clipped at
+ * each open fraction "frac F ..." as doorUpdateBbox moves the box's top,
+ * printed as "clip NAME F CUTOFF" and the vertices the model then draws.
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "bondtypes.h"
 #include "bondconstants.h"
@@ -72,10 +78,71 @@ static void check(const char *name, f32 ymax, const s16 want[12][3])
     }
 }
 
-int main(void)
+/* The clip of every door in the file at every fraction it lists */
+static int clipFile(const char *path)
+{
+    static float fracs[64];
+    char word[64], name[64];
+    int nfracs = 0, count, i, k;
+    float ymin, ymax;
+    FILE *f = fopen(path, "r");
+
+    if (f == NULL) {
+        return 1;
+    }
+    while (fscanf(f, "%63s", word) == 1) {
+        if (!strcmp(word, "frac")) {
+            while (nfracs < 64 && fscanf(f, "%f", &fracs[nfracs]) == 1) {
+                nfracs++;
+            }
+            continue;
+        }
+        if (strcmp(word, "door") || fscanf(f, "%63s %d %f %f", name, &count, &ymin, &ymax) != 4) {
+            break;
+        }
+        Vertex *from = calloc(count, sizeof(Vertex)), *to = calloc(count, sizeof(Vertex));
+        for (i = 0; i < count; i++) {
+            int x, y, z, s, t;
+            if (fscanf(f, "%d %d %d %d %d", &x, &y, &z, &s, &t) != 5) {
+                return 1;
+            }
+            from[i].coord.x = x, from[i].coord.y = y, from[i].coord.z = z, from[i].s = s, from[i].t = t;
+        }
+        dl.Vertices = from;
+        dl.numVertices = count;
+        for (k = 0; k < nfracs; k++) {
+            DoorRecord door;
+
+            memset(&door, 0, sizeof(door));
+            door.doorFlags = DOORFLAG_CLIP_TO_BBOX;
+            door.doorType = DOORTYPE_VERTICAL;
+            door.model = &model;
+            door.openPosition = fracs[k];
+            door.bbox.Bounds.ymin = ymin;
+            door.bbox.Bounds.ymax = ymax + (ymin - ymax) * door.openPosition;   /* doorUpdateBbox */
+            door.unkcc = to;
+            doorBuildClippedVertices(&door);
+            printf("clip %s %g %d\n", name, fracs[k], (s16)(door.bbox.Bounds.ymax + 0.5f));
+            for (i = 0; i < count; i++) {
+                printf("%d %d %d %d %d\n", rw.Vertices[i].coord.x, rw.Vertices[i].coord.y, rw.Vertices[i].coord.z,
+                       rw.Vertices[i].s, rw.Vertices[i].t);
+            }
+        }
+        free(from);
+        free(to);
+    }
+    fclose(f);
+    return 0;
+}
+
+int main(int argc, char **argv)
 {
     s16 want[12][3];
     int i;
+
+    if (argc > 1) {
+        return clipFile(argv[1]);
+    }
 
     for (i = 0; i < 12; i++) {
         src[i].coord.x = damDoor[i][0];
