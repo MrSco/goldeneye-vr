@@ -367,7 +367,7 @@ enum {
                                  * attacker's slot, -1 the world's (the host only). v0.5.29 relays and ignores it */
 };
 
-/* NET_MSG_COOP_GUN: u8 op, s16 the guard's host slot, u8 the hand, then for REST
+/* NET_MSG_COOP_GUN: u8 op, s16 the guard's host slot, u8 the hand, then for REST (and LIES)
  * f32 x 3 where it lies and f32 x 9 its rotation (the object's matrix, rows 0-2);
  * for FLY and KNOCKED f32 x 27 (pos, orientation, speed, acceleration, spin), u32 flags,
  * f32 x 2; for SHOT f32 x 3, the shot's direction in the world. SHOT and KNOCKED are
@@ -380,6 +380,8 @@ enum {
     NET_COOP_GUN_SHOT = 4,      /* the header's slot shot it, on its screen; the host knocks its copy */
     NET_COOP_GUN_KNOCKED = 5,   /* host: a shot knocked its copy so (as FLY); every copy flies from there,
                                  * wherever it lay or flew */
+    NET_COOP_GUN_LIES = 6,      /* host -> a player who joined late (new after v0.5.32): REST, then u8 the
+                                 * item; that player's copy lies there, made if its guard is gone there */
     NET_COOP_GUN_ITEM = 0x10,   /* or'd into REST, FLY, SHOT, KNOCKED (new after v0.5.32): not a guard's gun but a setup
                                  * object (a key a guard carried, a pickup a shot knocked); the s16 is its setup
                                  * index (NET_MSG_OBJECT_STATE's), the u8 its setup type. Taking it stays

@@ -366,6 +366,7 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_coop_living_guard_drop_reaches_every_screen(self): self.assertEqual(self.coop_drops.test_coop_live_guard_drop(),0)   # 377
     def test_coop_guard_key_shows_on_every_screen(self): self.assertEqual(self.coop_drops.test_coop_guard_key_drop(),0)   # 379
     def test_coop_shot_pickup_moves_on_every_screen(self): self.assertEqual(self.coop_drops.test_coop_pickup_shot(),0)   # 377
+    def test_coop_late_joiner_sees_the_partys_guns(self): self.assertEqual(self.coop_drops.test_coop_late_join_guns(),0)   # 377
     def test_solo_warmup_pending_options_restart(self): self.assertEqual(self.core.test_core_solo_restart(),0)
     def test_connected_roster_and_spectator_load_ack(self): self.assertEqual(self.core.test_core_connected_roster(),0)
     def test_first_and_next_round_warmup_timers(self): self.assertEqual(self.core.test_core_warmup_lifecycle(),0)

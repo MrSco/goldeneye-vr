@@ -107,6 +107,7 @@ void sysLogPrintf(s32 level, const char *fmt, ...) { (void)level; (void)fmt; }  
 static int is_host, local_slot = 1, places, collisions, projectile_frees;
 static u8 sent[256], sent_log[8][256];
 static unsigned sent_size, sends, sent_log_size[8];
+static int sent_to[8];   /* the one player a packet went to, -1 everyone */
 static StandTile below;
 bool netIsHost(void) { return is_host; }
 int netCoopActive(void) { return 1; }
@@ -115,7 +116,19 @@ int netGetLocalSlot(void) { return local_slot; }
 void netCoopBroadcast(const unsigned char *data, unsigned int size, int reliable) {
     (void)reliable; if (size > sizeof(sent)) size = sizeof(sent);
     memcpy(sent, data, size); sent_size = size;
-    memcpy(sent_log[sends % 8], data, size); sent_log_size[sends % 8] = size; sends++;
+    memcpy(sent_log[sends % 8], data, size); sent_log_size[sends % 8] = size; sent_to[sends % 8] = -1; sends++;
+}
+void netCoopSendTo(int slot, const unsigned char *data, unsigned int size) {
+    netCoopBroadcast(data, size, 1); sent_to[(sends - 1) % 8] = slot;
+}
+/* a dropped gun made where its guard is gone (propobj.c) */
+static WeaponObjRecord made; static PropRecord made_prop; static Model made_model; static int makes;
+ObjectRecord *create_new_item_instance_of_model(PROP modelnum, s32 weaponid) {
+    (void)modelnum; makes++;
+    memset(&made, 0, sizeof(made)); memset(&made_prop, 0, sizeof(made_prop));
+    made.type = PROPDEF_COLLECTABLE; made.weaponnum = weaponid; made.prop = &made_prop; made.model = &made_model;
+    made_model.scale = 1; made_prop.type = PROP_TYPE_WEAPON; made_prop.weapon = &made;
+    return (ObjectRecord *)&made;
 }
 StandTile *stanFindTileBelowPos(coord3d *pos, u8 *rooms, f32 *y) { (void)pos; (void)rooms; (void)y; return &below; }
 void chrobjCollisionRelated(ObjectRecord *obj) { (void)obj; collisions++; }
@@ -894,5 +907,91 @@ EXPORT int test_coop_pickup_shot(void) {
         CHECK(gevrCoopGuardGunShot((ObjectRecord *)&c->obj, dir, 1) == 0 && sends == 0);
     }
     memset(setup_objs, 0, sizeof(setup_objs)); g_GlobalTimer = 0;
+    return 0;
+}
+
+/*
+ * #377: a player who joins late, or comes back. Its guards' copies were never thrown
+ * from the host's throw, never told where the host's came to rest or who took them:
+ * its copies lay elsewhere, and guns already taken lay there again. The host's roster
+ * now says where each one lies (NET_COOP_GUN_LIES) and which were taken (TAKEN),
+ * to that player only.
+ */
+static int logged(int op, int guard, int hand, int to) {   /* the logged packet, -1 none */
+    for (unsigned n = 0; n < sends && n < 8; n++) {
+        struct netbuf b = { .data = sent_log[n], .size = sent_log_size[n] };
+        netbufStartRead(&b); b.rp = 8;
+        int o = netbufReadU8(&b), g = netbufReadS16(&b), h = netbufReadU8(&b);
+        if (!b.error && o == op && g == guard && h == hand && sent_to[n] == to) return (int)n;
+    }
+    return -1;
+}
+EXPORT int test_coop_late_join_guns(void) {
+    static Guard taken_guard;
+    const f32 dir[3] = {1, 0, 0};
+    u8 roster[8][192]; unsigned roster_size[8], count;
+    int lies, gone, key;
+    /* the host: guard 8's gun was taken, guard 7's lies at 123 -101 456, and a key a shot
+     * knocked lies at 260 */
+    is_host = 1; local_slot = 0; coopGunReset(); reset(); g_GlobalTimer = 100;
+    initGuard(&taken_guard, 1, 1, ACT_DIE); guard_host_slot = 8;
+    propobjSetDropped(&taken_guard.guns[0], DROPTYPE_DEFAULT); CHECK(objDrop(&taken_guard.guns[0]));
+    taken_guard.weapons[0].prop = NULL;
+    CHECK(gevrCoopGuardGunTaken((ObjectRecord *)&taken_guard.weapons[0], 0) == 1);
+    CHECK(dropGun(1, ITEM_AK47)); restHere(123); coopGunHostTick();
+    {
+        Carried *c = lying(0, 200);
+        CHECK(gevrCoopGuardGunShot((ObjectRecord *)&c->obj, dir, 0) == 1);
+        c->obj.runtime_bitflags &= ~RUNTIMEBITFLAG_HASPROJECTILE; c->prop.pos.x = 260; coopGunHostTick();
+    }
+    /* player 2 joins: its roster says so, to it alone */
+    sends = 0; coopGunSendRoster(2);
+    CHECK(sends == 3);
+    lies = logged(NET_COOP_GUN_LIES, 7, 0, 2); gone = logged(NET_COOP_GUN_TAKEN, 8, 0, 2);
+    key = logged(NET_COOP_GUN_LIES | NET_COOP_GUN_ITEM, 40, PROPDEF_KEY, 2);
+    CHECK(lies >= 0 && gone >= 0 && key >= 0 && sent_log[lies][7] == 0);
+    count = sends;
+    for (unsigned n = 0; n < count; n++) { memcpy(roster[n], sent_log[n], sent_log_size[n]); roster_size[n] = sent_log_size[n]; }
+
+    /* the joiner, three ways its guard 7 may be: gone (its body went), still holding the
+     * gun, or the gun on its floor somewhere else. Each way it lies where the host's does */
+    for (int way = 0; way < 3; way++) {
+        is_host = 0; local_slot = 2; coopGunReset(); reset(); g_GlobalTimer = 5000; makes = 0;
+        initGuard(&g_gun, way ? 1 : 0, 0, ACT_DEAD); guard_host_slot = 7;   /* gone: nothing in its hand here */
+        guard_of_slot = way == 0 ? NULL : &g_gun.chr;
+        if (way == 2) {   /* its own drop, its own throw, landed short */
+            propobjSetDropped(&g_gun.guns[0], DROPTYPE_DEFAULT); CHECK(objDrop(&g_gun.guns[0]));
+            restHere(100);
+        }
+        lying(0, 200);
+        memcpy(sent, roster[lies], roster_size[lies]); sent_size = roster_size[lies]; deliver(1);
+        memcpy(sent, roster[key], roster_size[key]); sent_size = roster_size[key]; deliver(1);
+        g_GlobalTimer += COOP_GUN_GLIDE_TICKS; coopGunClientTick(); g_GlobalTimer += COOP_GUN_GLIDE_TICKS; coopGunClientTick();
+        {
+            WeaponObjRecord *copy = way == 0 ? &made : &g_gun.weapons[0];
+            CHECK(makes == (way == 0));
+            CHECK(copy->prop->pos.x == 123 && copy->prop->pos.y == -101.25f && copy->prop->pos.z == 456.75f);
+            CHECK(!copy->prop->parent && (copy->prop->flags & PROPFLAG_ENABLED) && !g_gun.chr.weapons_held[0]);
+            CHECK(carried[0].prop.pos.x == 260);
+            sends = 0; copy->prop = NULL;   /* the joiner takes it: the party's gun */
+            CHECK(gevrCoopGuardGunTaken((ObjectRecord *)copy, 2) == 1 && sends == 1);
+        }
+    }
+    /* guard 8's gun, taken before the join: the joiner's copy goes as it drops, or at once */
+    for (int way = 0; way < 2; way++) {
+        is_host = 0; local_slot = 2; coopGunReset(); reset(); g_GlobalTimer = 5000;
+        initGuard(&g_gun, 1, 0, ACT_DIE); guard_host_slot = 8; guard_of_slot = &g_gun.chr;
+        if (way) { propobjSetDropped(&g_gun.guns[0], DROPTYPE_DEFAULT); CHECK(objDrop(&g_gun.guns[0])); }
+        memcpy(sent, roster[gone], roster_size[gone]); sent_size = roster_size[gone]; deliver(1);
+        if (!way) { syncHands(&g_gun.chr, 0, 0); tickDrops(&g_gun.chr); }
+        CHECK(freed == 1 && !(g_gun.guns[0].flags & PROPFLAG_ENABLED));
+    }
+    /* only the host's word; a gun's item that is no gun makes nothing */
+    is_host = 0; local_slot = 2; coopGunReset(); reset(); makes = 0; guard_host_slot = 7; guard_of_slot = NULL;
+    memcpy(sent, roster[lies], roster_size[lies]); sent_size = roster_size[lies]; deliver(0);
+    CHECK(makes == 0);
+    memcpy(sent, roster[lies], roster_size[lies]); sent_size = roster_size[lies]; sent[sent_size - 1] = ITEM_KEYCARD; deliver(1);
+    CHECK(makes == 0);
+    memset(setup_objs, 0, sizeof(setup_objs)); is_host = 0; local_slot = 1; guard_host_slot = -1; g_GlobalTimer = 0;
     return 0;
 }

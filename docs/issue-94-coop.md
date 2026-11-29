@@ -465,6 +465,22 @@ routes all of `objIsCollectable`'s types. Known gap from that list: an object
 falling because its support was destroyed (`objFall`) falls with each
 machine's own random numbers. Test: `test_coop_pickup_shot`.
 
+**A late joiner.** A player who loads the mission after guns have dropped (a
+late join, a rejoin after a drop) heard none of the throws, places or pickups
+before it. Its copies of dead guards' guns lay where its own copies fell,
+guns already taken lay there again, and where the host had removed a guard
+the joiner's copy went with the guard's body. The host's roster now begins
+with the party's guns, to that player only and reliably
+(`coopGunSendRoster`): `NET_COOP_GUN_TAKEN` for each one taken, and for each
+one lying still `NET_COOP_GUN_LIES` (op 6, new: REST and then the item). The
+joiner's copy slides to that place if it is on the floor; a guard there still
+holding it lets go of it there; where the guard is gone a copy of that item is
+made there. Items (a key, a shot pickup) come the same way with
+`NET_COOP_GUN_ITEM`. To be able to say what was taken, a taken gun now keeps
+its record (marked taken) instead of freeing it. A gun still in flight when
+the roster goes out is told when it lands, as for everyone. An older joiner
+ignores op 6 and keeps its own copies. Test: `test_coop_late_join_guns`.
+
 ## Known limits (best effort)
 
 - Guard shots show muzzle flash and sound on clients, but no tracers or
@@ -493,7 +509,8 @@ machine's own random numbers. Test: `test_coop_pickup_shot`.
   player's copy is out of the shot except the host's, who is Bond. Bond's
   cinema animations reach the others only as the host's moving copy; script
   music is now relayed with the world effects (see [#216](issue-216-coop-world.md)).
-- Pickups from dead guards are per headset (each player can take the gun).
+- A dead guard's gun is one for the party (#374), with the keys it carried (#379);
+  an item a script makes as it drops it (`AI_TRYDroppingItem`) is still per headset.
 - Shooting a gun out of a guard's hand, or its held grenade, does nothing
   (the hit is the host's to apply, and that path skips it).
 - Scripted destruction, movement, flags, monitors, gas and sound now have

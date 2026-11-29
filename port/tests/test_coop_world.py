@@ -168,6 +168,11 @@ def main():
     assert 'else if (coopGunLetGo(chr, hand)) {}' in block(coop, 'static void coopSyncHand(')
     assert 'coopGunDropHeld(g);' in coop and 'coopGunLetGoTick();' in block(coop, 'static void coopGunClientTick(void)\n{')
     assert 'gevrCoopGuardGunRested(obj);' in props
+    # #377 audit: a late joiner is told where the party's guns lie and which were taken,
+    # before the roster removes the guards that dropped them
+    roster = block(coop, 'static void coopSendRoster(int slot)')
+    assert roster.index('coopGunSendRoster(slot);') < roster.index('coopWriteRemove(&buf, s);')
+    assert 'netCoopSendTo(to, buf.data, buf.wp);' in block(coop, 'static void coopSendGunTo(')
     # #377 audit: a new way to give an object a flight fails here until someone decides
     # whether it needs routing (PROJECTILE_SITES above)
     sites = projectile_sites()

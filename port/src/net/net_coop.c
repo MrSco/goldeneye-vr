@@ -1154,6 +1154,8 @@ extern void gevrCoopGunFly(ObjectRecord *obj, const f32 pos[3], const f32 orient
                            const f32 accel[3], const f32 spin[9], u32 flags, f32 b0, f32 b4);   /* propobj.c */
 extern s32 gevrCoopGunKick(ObjectRecord *obj, const f32 dir[3]);   /* propobj.c */
 extern ObjectRecord *setupGetPtrToCommandByIndex(s32 index);        /* loadobjectmodel.c */
+extern void objDetach(PropRecord *prop);                            /* propobj.c */
+extern void chrpropActivate(PropRecord *prop);                      /* chrprop.c */
 extern int netSetupObjectIndex(ObjectRecord *obj);                  /* net_core.c: the setup's index, -1 a pool's */
 
 #define COOP_GUNS 48
@@ -1315,8 +1317,7 @@ static void coopGunSettle(CoopGun *g)
     if (g->flags & COOP_GUN_TAKEN) {
         COOP_LOG("guard %d's gun (hand %d) was taken: this copy goes", g->slot, g->hand);
         objFreePermanently(g->obj, TRUE);
-        g->obj = NULL;
-        g->slot = -1;
+        g->obj = g->was = NULL;   /* the record stays, taken: a player who joins later is told */
         return;
     }
     coopGunStartFlight(g);
@@ -1409,7 +1410,8 @@ static void coopGunDropHeld(const CoopGun *g)
     chr->hidden |= CHRHIDDEN_DROP_HELD_ITEMS;
 }
 
-static void coopSendGun(int slot, u8 op, const CoopGun *g, const f32 *dir)
+/* to: the one player it goes to (the host, reliably), -1 everyone */
+static void coopSendGunTo(int to, int slot, u8 op, const CoopGun *g, const f32 *dir)
 {
     u8 raw[176];
     struct netbuf buf = { .data = raw, .size = sizeof(raw) };
@@ -1418,9 +1420,10 @@ static void coopSendGun(int slot, u8 op, const CoopGun *g, const f32 *dir)
     netbufWriteU8(&buf, (u8)(op | (g->kind == COOP_GUN_ITEM ? NET_COOP_GUN_ITEM : 0)));
     netbufWriteS16(&buf, g->slot);
     netbufWriteU8(&buf, g->hand);
-    if (op == NET_COOP_GUN_REST) {
+    if (op == NET_COOP_GUN_REST || op == NET_COOP_GUN_LIES) {
         for (int i = 0; i < 3; i++) netbufWriteF32(&buf, g->pos[i]);
         for (int i = 0; i < 9; i++) netbufWriteF32(&buf, g->rot[i]);
+        if (op == NET_COOP_GUN_LIES) netbufWriteU8(&buf, g->item);
     } else if (op == NET_COOP_GUN_SHOT) {
         for (int i = 0; i < 3; i++) netbufWriteF32(&buf, dir[i]);
     } else if (op == NET_COOP_GUN_FLY || op == NET_COOP_GUN_KNOCKED) {
@@ -1434,7 +1437,68 @@ static void coopSendGun(int slot, u8 op, const CoopGun *g, const f32 *dir)
         netbufWriteF32(&buf, t->b0);
         netbufWriteF32(&buf, t->b4);
     }
-    netCoopBroadcast(buf.data, buf.wp, true);
+    if (to >= 0) netCoopSendTo(to, buf.data, buf.wp);
+    else netCoopBroadcast(buf.data, buf.wp, true);
+}
+
+static void coopSendGun(int slot, u8 op, const CoopGun *g, const f32 *dir)
+{
+    coopSendGunTo(-1, slot, op, g, dir);
+}
+
+/*
+ * The host, in a player's roster (#377): that player loaded the mission after some
+ * guns had dropped or been taken (a late join, a rejoin). It is told where each one
+ * lies (NET_COOP_GUN_LIES: REST and the item, so a copy can be made where its guard is
+ * gone there) and which were taken (NET_COOP_GUN_TAKEN), before the guards it removes.
+ */
+static void coopGunSendRoster(int to)
+{
+    for (int i = 0; i < COOP_GUNS; i++) {
+        const CoopGun *g = &s_guns[i];
+        if (g->slot < 0) continue;
+        if (g->kind == COOP_GUN_GUN && (g->flags & COOP_GUN_TAKEN))
+            coopSendGunTo(to, netGetLocalSlot(), NET_COOP_GUN_TAKEN, g, NULL);
+        else if ((g->flags & COOP_GUN_SENT) && coopGunLive(g))
+            coopSendGunTo(to, netGetLocalSlot(), NET_COOP_GUN_LIES, g, NULL);
+    }
+}
+
+/* a player who joined late: its own copy, once it is in the world, lies where the
+ * host's does. A guard here still holding it lets go of it there; a gun whose guard
+ * is gone here is made, as a dropped gun of that item */
+static void coopGunPutDown(CoopGun *g)
+{
+    PropRecord *prop = NULL;
+    ObjectRecord *obj;
+
+    if (g->kind == COOP_GUN_ITEM) {
+        obj = setupGetPtrToCommandByIndex(g->slot);
+        if (obj && obj->type == g->item && obj->prop && obj->prop->obj == obj && obj->prop->parent &&
+            obj->prop->parent->type == PROP_TYPE_CHR) prop = obj->prop;
+    } else {
+        ChrRecord *chr = netCoopGuardOfHostSlot(g->slot);
+        PropRecord *held = chr ? chr->weapons_held[g->hand] : NULL;
+        if (held && held->obj && held->type == PROP_TYPE_WEAPON && held->weapon && held->weapon->weaponnum == g->item)
+            prop = held;
+    }
+    if (prop) {
+        coopGunLetGoForget(prop->obj);
+        objDetach(prop);
+    } else if (g->kind == COOP_GUN_GUN) {
+        s32 model = (s32)getPropForHeldItem((ITEM_IDS)g->item);
+        WeaponObjRecord *w = model >= 0 ? (WeaponObjRecord *)create_new_item_instance_of_model((PROP)model, g->item) : NULL;
+        prop = w ? w->prop : NULL;
+    }
+    if (!prop || !prop->obj) return;
+    chrpropActivate(prop);
+    chrpropEnable(prop);
+    g->obj = prop->obj;
+    g->dropped = g_GlobalTimer;
+    gevrCoopGunPlace(g->obj, g->pos, g->rot);
+    g->flags |= COOP_GUN_SETTLED | COOP_GUN_FLOWN;
+    COOP_LOG("%s %d: this copy lies where the host's does, %.0f %.0f %.0f", g->kind == COOP_GUN_ITEM ? "setup object" : "guard",
+             g->slot, g->pos[0], g->pos[1], g->pos[2]);
 }
 
 /* propobj.c objDrop, every drop type, while the guard still holds it: this guard let
@@ -1623,7 +1687,8 @@ int gevrCoopGuardGunTaken(ObjectRecord *obj, s32 playernum)
     if (!g) return 0;
     copy = *g;
     g->obj = g->was = NULL;
-    g->slot = -1;   /* taken here: forget it, any word that follows is about a gone gun */
+    g->flags |= COOP_GUN_TAKEN;   /* taken here: any word that follows is about a gone gun */
+    g->at = g_GlobalTimer;
     COOP_LOG("player %d took guard %d's gun (hand %d)", playernum, copy.slot, copy.hand);
     coopSendGun(playernum, NET_COOP_GUN_TAKEN, &copy, NULL);
     return 1;
@@ -1663,7 +1728,8 @@ void gevrCoopWeaponEvicted(ObjectRecord *obj)
     if (!g || g->kind != COOP_GUN_GUN) return;
     copy = *g;
     g->obj = g->was = NULL;
-    g->slot = -1;
+    g->flags |= COOP_GUN_TAKEN;
+    g->at = g_GlobalTimer;
     COOP_LOG("guard %d's gun (hand %d): its slot is needed here, it goes from every screen", copy.slot, copy.hand);
     coopSendGun(netGetLocalSlot(), NET_COOP_GUN_TAKEN, &copy, NULL);
 }
@@ -1682,14 +1748,16 @@ static void coopReceiveGun(int slot, int from_host, struct netbuf *b)
     u8 hand = netbufReadU8(b);
     const int kind = (op & NET_COOP_GUN_ITEM) ? COOP_GUN_ITEM : COOP_GUN_GUN;
     f32 pos[3] = {0}, rot[9] = {0}, dir[3] = {0};
+    u8 item = 0;
     CoopGunThrow fly;
     CoopGun *g;
 
     memset(&fly, 0, sizeof(fly));
     op &= (u8)~NET_COOP_GUN_ITEM;
-    if (op == NET_COOP_GUN_REST) {
+    if (op == NET_COOP_GUN_REST || op == NET_COOP_GUN_LIES) {
         for (int i = 0; i < 3; i++) pos[i] = netbufReadF32(b);
         for (int i = 0; i < 9; i++) rot[i] = netbufReadF32(b);
+        if (op == NET_COOP_GUN_LIES) item = netbufReadU8(b);
     } else if (op == NET_COOP_GUN_SHOT) {
         for (int i = 0; i < 3; i++) dir[i] = netbufReadF32(b);
     } else if (op == NET_COOP_GUN_FLY || op == NET_COOP_GUN_KNOCKED) {
@@ -1713,6 +1781,21 @@ static void coopReceiveGun(int slot, int from_host, struct netbuf *b)
         g = coopGunFind(kind, guard, hand);
         if (!g && kind == COOP_GUN_ITEM) g = coopGunMake(kind, guard, hand);   /* a pickup no word has named yet */
         if (g && !(g->flags & COOP_GUN_TAKEN) && coopGunBind(g)) coopGunKnock(g, dir);
+        return;
+    }
+    if (op == NET_COOP_GUN_LIES) {
+        /* this machine joined late: where a gun or an item lies on the host */
+        if (!from_host || netIsHost() || !coopGunFinite(pos, 3) || !coopGunFinite(rot, 9)) return;
+        if (kind == COOP_GUN_ITEM ? item != hand : (item >= ITEM_IDS_MAX || !coopSharedDropItem(item))) return;
+        g = coopGunMake(kind, guard, hand);
+        if (g->flags & COOP_GUN_TAKEN) return;
+        if (kind == COOP_GUN_GUN && g->obj && !coopGunLive(g)) g->obj = NULL;
+        g->item = item;
+        g->at = g_GlobalTimer;
+        memcpy(g->pos, pos, sizeof(pos));
+        memcpy(g->rot, rot, sizeof(rot));
+        g->flags = (u8)((g->flags & ~(COOP_GUN_GLIDE | COOP_GUN_SETTLED)) | COOP_GUN_REST);
+        if (!coopGunBind(g)) coopGunPutDown(g);   /* else its copy slides there, as after a REST */
         return;
     }
     if (op == NET_COOP_GUN_REST || op == NET_COOP_GUN_FLY || op == NET_COOP_GUN_KNOCKED) {
@@ -3462,6 +3545,7 @@ static void coopSendRoster(int slot)
     struct netbuf buf = { .data = raw, .size = sizeof(raw) };
     int removes = 0, spawns = 0;
 
+    coopGunSendRoster(slot);
     coopSendScriptSnapshot(slot);
     coopSendPokes(slot, 1);
 
