@@ -12398,9 +12398,11 @@ static void gevrFlatLookRecord(void)
     {
         return;
     }
-    /* one view, the first person camera; while aiming the mouse moves the crosshair,
-     * not the camera directly, so mouse-look projection stays off while redraws continue */
-    l->ok = getPlayerCount() == 1 && portMouseLookPermitted() && !VrThirdPerson;
+    /* one view on this screen, the first person camera; while aiming the mouse moves the
+     * crosshair, not the camera directly, so mouse-look projection stays off while redraws
+     * continue. One view, not one player: online, every machine has the whole party's
+     * players and draws only its own (#377: co-op and deathmatch stayed at 60 fps) */
+    l->ok = gevrLocalViewCount() == 1 && portMouseLookPermitted() && !VrThirdPerson;
     dyaw = g_CurrentPlayer->vv_theta - lastTheta;
     while (dyaw > 180.0f) dyaw -= 360.0f;
     while (dyaw < -180.0f) dyaw += 360.0f;
@@ -16959,7 +16961,7 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
         gevrVrCameraWorld(cam_pos.f, cam_look.f, cam_up.f);
 #if defined(GEVR_FLAT) && !defined(GEVR_HEADLESS)
     if (!g_gevrStereo && !s_gevrCopyTrace &&
-        getPlayerCount() == 1 &&
+        gevrLocalViewCount() == 1 &&   /* one view on this screen (gevrFlatLookRecord) */
         (!netIsActive() || get_cur_playernum() == netGetLocalSlot()))
     {
         extern u32 gevrRetraceClockFrames;
