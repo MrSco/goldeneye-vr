@@ -45,8 +45,11 @@ until a restart) and such loads are now logged (`joy: a stage load N controller
 polls after the last one`), so the cause is unconfirmed. (4) Aim mode's mouse
 and touch crosshair worked for player 1's slot only: every online player in
 another slot. (5) On a flat screen a downed player's own view crouches. Played
-with two PC copies: 1, 2, 4 and 5, each against v0.5.29 where that applied. Not
-on a headset. Not done: the reporter's lying-down pose for a downed teammate.
+with two PC copies: 1, 2, 4 and 5, each against v0.5.29 where that applied, and
+v0.5.29 with this build as host and as client (Jungle, no errors). `port/tests`
+136/136 on Windows and in WSL with every ROM. Not on a headset, and no Android,
+Apple or Linux game build yet. Not done: the reporter's lying-down pose for a
+downed teammate.
 **In v0.5.29 (t3/address-new-issues, PR #359):** co-op background lists ask the whole
 party (#356 Egypt's Golden Gun floor counted one player; #357 Aztec): room,
 near-pad, held-item and height tests pass for anyone, far-from-pad for
