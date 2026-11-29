@@ -69,6 +69,9 @@ void netCoopBecameHost(void);               /* netHostTakeOver: the AI resumes h
 /* Doors the host's guards, scripts and timers move or lock (net_core.c) */
 void netSendHostDoorState(struct ObjectRecord *door, int state);   /* propobj.c doorActivate */
 void netSendHostDoorLock(struct ObjectRecord *door);               /* chrai.c AI_DoorSetLock / UnsetLock */
+void netSendHostDoorHold(struct ObjectRecord *door, int hold);     /* net_coop.c: a list's locked door held open (#379) */
+struct DoorRecord;
+void gevrCoopHoldScriptDoor(struct AIRecord *list, struct DoorRecord *door);   /* chrai.c AI_DoorOpen, the host */
 void netSendHostGlassBreak(struct ObjectRecord *obj);              /* propobj.c: the host shattered a setup pane */
 void gevrCoopScriptEffect(struct AIRecord *list, int offset);      /* chrai.c: a shared effect from a local mission list */
 void gevrCoopBondRoomPassed(struct AIRecord *list, int room);      /* chrai.c AI_IFBondInRoomWithPad passed (NULL: a new run) */

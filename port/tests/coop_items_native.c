@@ -155,6 +155,17 @@ void currentPlayerSetFadeFrac(f32 maxfadetime, f32 frac) { fade_calls++; fade_pl
 /* INSERT_OUTRO */
 #undef g_CurrentPlayer
 
+/* #379: a list's locked door (Facility's decoder door), its timer and its side */
+static int door_moves, door_holds, door_last_hold = -1;
+void doorActivate(DoorRecord *door, DOORSTATE state) { door_moves++; door->openstate = (s8)state; }   /* and netSendHostDoorState */
+void netSendHostDoorHold(ObjectRecord *door, int hold) { (void)door; door_holds++; door_last_hold = hold; }
+s32 posIsInFrontOfDoor(PropRecord *prop, DoorRecord *door) { (void)door; return prop->pos.x < 0.0f; }
+/* INSERT_HELD_DOOR */
+static void door_list_step(DoorRecord *door)   /* the host's door tick: its own timer (propobj.c objTick) */
+{
+    /* INSERT_AUTO_CLOSE */
+}
+
 /* INSERT_TANK */
 
 /* The tank's pose on every headset: the game's helpers it calls */
@@ -469,6 +480,107 @@ static void test_outro_skip(void)
     host_event(2, &packet);
     assert(stop_time_flag == 1 && fade_calls == 0);
     stop_time_flag = 0; cur_player = 0; fade_done = 1;
+}
+
+static void run_gadget_check(void);
+static void run_door_open(void)
+{
+    switch (AI_DoorOpen) {
+        /* INSERT_DOOR_OPEN_CASE */
+        default:
+            assert(0);
+            break;
+    }
+}
+
+/*
+ * #379, Facility: a client used Dr. Doak's decoder on the locked door (lock 0x08,
+ * shuts itself after 900 frames). Its list opened it on the host and the door went
+ * on every screen, then shut itself, still locked, before the teammate got there.
+ * Now it stays open while any standing player is still on the decoder's side.
+ */
+static void test_script_door_hold(void)
+{
+    static DoorRecord door;
+    static PropRecord doorprop;
+    static u8 list[] = { AI_IFBondUsedGadgetOnObject, 7, 9, AI_DoorOpen, 7 };
+    TagObjectRecord tag;
+    u8 raw[16];
+    struct netbuf packet;
+    ObjectRecord *keep_tagged = tagged;
+    u32 *keep_tags = ptr_last_tag_entry_type16;
+
+    memset(&door, 0, sizeof(door)); memset(&doorprop, 0, sizeof(doorprop));
+    door.type = PROPDEF_DOOR; door.prop = &doorprop; doorprop.type = PROP_TYPE_DOOR; doorprop.door = &door;
+    door.keyflags = 0x08; door.autoCloseFrames = 900;
+    tagged = (ObjectRecord *)&door;
+    memset(&tag, 0, sizeof(tag)); tag.ID = 7; tag.TaggedObject = (ObjectRecord *)&door;
+    ptr_last_tag_entry_type16 = (u32 *)&tag;
+    for (int i = 0; i < 4; i++) { occupied[i] = i < 2; spectator[i] = 0; downed[i] = 0; g_playerPointers[i]->bonddead = 0; }
+    g_playerPointers[0]->prop->pos.x = -20.0f;   /* the host's player, outside */
+    g_playerPointers[1]->prop->pos.x = -10.0f;   /* the teammate with the decoder, at the door */
+
+    /* the teammate uses the decoder: its machine tells the host */
+    is_host = 0; puppets = 1; local_slot = 1; cur_player = 1; broadcasts = 0;
+    gevrCoopReportGadgetUse((ObjectRecord *)&door);
+    assert(broadcasts == 1);
+    packet = open_last();
+    assert(netbufReadU8(&packet) == NET_MSG_COOP_EVENT && netbufReadU8(&packet) == 1);
+    assert(netbufReadU8(&packet) == NET_COOP_EVENT_GADGET && netbufReadS32(&packet) == 7);
+
+    /* the host's list takes it (its Bond is player 0) and opens the door: one door message */
+    is_host = 1; puppets = 0; local_slot = 0; cur_player = 0; host_guards = 1; g_GlobalTimer = 1000;
+    packet = written(raw, sizeof(raw));
+    netbufWriteU8(&packet, NET_COOP_EVENT_GADGET);
+    netbufWriteS32(&packet, 7);
+    rewind_written(&packet);
+    host_event(1, &packet);
+    AiListp = (AIRecord *)list; Offset = 0; goto_offset = 3; goto_calls = 0; door_moves = door_holds = 0;
+    run_gadget_check();
+    assert(goto_calls == 1 && Offset == 3);
+    run_door_open();
+    assert(Offset == 3 + (s32)sizeof(AiDoorOpenRecord));
+    assert(door_moves == 1 && door.openstate == DOORSTATE_OPENING);
+    assert(door_holds == 1 && door_last_hold == 1 && (door.flags & PROPFLAG_DOOR_KEEPOPEN));
+    /* it opens; the teammate walks through; its 900 frames pass with the host's player outside */
+    door.openstate = DOORSTATE_STATIONARY; door.openPosition = 1.0f; door.openedTime = g_GlobalTimer;
+    g_playerPointers[1]->prop->pos.x = 30.0f;
+    g_GlobalTimer += 901;
+    coopHeldDoorTick(); door_list_step(&door);
+    assert(door_moves == 1 && door.openstate == DOORSTATE_STATIONARY && door_holds == 1);
+    /* the host's player through too: the door may shut, as solo, still locked */
+    g_playerPointers[0]->prop->pos.x = 25.0f;
+    coopHeldDoorTick();
+    assert(door_holds == 2 && door_last_hold == 0 && !(door.flags & PROPFLAG_DOOR_KEEPOPEN));
+    door_list_step(&door);
+    assert(door_moves == 2 && door.openstate == DOORSTATE_CLOSING && door.keyflags == 0x08);
+    coopHeldDoorTick();
+    assert(door_holds == 2);
+
+    /* a downed teammate left outside holds nothing up */
+    door.flags = 0; door_holds = 0; downed[0] = 1;
+    g_playerPointers[0]->prop->pos.x = -20.0f; g_playerPointers[1]->prop->pos.x = -10.0f;
+    cur_player = 1; Offset = 3; g_GlobalTimer++;
+    run_door_open();
+    assert(door_holds == 1 && (door.flags & PROPFLAG_DOOR_KEEPOPEN));
+    g_playerPointers[1]->prop->pos.x = 30.0f;
+    coopHeldDoorTick();
+    assert(door_holds == 2 && door_last_hold == 0 && !(door.flags & PROPFLAG_DOOR_KEEPOPEN));
+    downed[0] = 0;
+    /* an unlocked door, a list's Bond nowhere near it (a door for guards), a list outside a
+     * co-op host's run: as solo */
+    for (int pass = 1; pass < 4; pass++) {
+        door.flags = 0; door.keyflags = pass == 1 ? 0 : 0x08; door_holds = 0;
+        g_playerPointers[0]->prop->pos.x = -20.0f;
+        g_playerPointers[1]->prop->pos.x = pass == 2 ? -900.0f : -10.0f;
+        host_guards = pass != 3;
+        cur_player = 1; Offset = 3; g_GlobalTimer++;
+        run_door_open();
+        assert(door_holds == 0 && !(door.flags & PROPFLAG_DOOR_KEEPOPEN));
+    }
+    downed[0] = 0; host_guards = 0; cur_player = 0; is_host = 1;
+    coopHeldDoorReset();
+    tagged = keep_tagged; ptr_last_tag_entry_type16 = keep_tags;
 }
 
 static void run_gadget_check(void)
@@ -1006,6 +1118,7 @@ int main(void)
     }
     test_party_and_presses();
     test_outro_skip();
+    test_script_door_hold();
 
     /* Player A is this headset. Player B's tick must not take the deck. */
     memset(&tank, 0, sizeof(tank));

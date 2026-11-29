@@ -2632,6 +2632,10 @@ void                   ai(PropDefHeaderRecord *Entityp, PROP_TYPE EntityType)
                     {
                         // DoorRecord *door = (DoorRecord *)obj;
                         doorActivate(obj, DOORSTATE_OPENING);
+    #ifdef GEVR
+                        /* co-op (#379): a locked door stays open until the whole party is through */
+                        gevrCoopHoldScriptDoor(AiListp, obj);
+    #endif
                     }
                     Offset += sizeof(AiDoorOpenRecord);
                     break;

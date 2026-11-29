@@ -2270,6 +2270,12 @@ void netSendHostDoorState(ObjectRecord *door, s32 state) {
     netSendObjectEvent(s_local_slot, door, NET_OBJECT_DOOR, (int8_t)state);
 }
 
+/* net_coop.c (#379): a list's locked door is held open on every headset, or let go */
+void netSendHostDoorHold(ObjectRecord *door, int hold) {
+    if (!netIsHost() || !netCoopActive() || !netPlayersWereTicked() || !door || door->type != PROPDEF_DOOR) return;
+    netSendObjectEvent(s_local_slot, door, NET_OBJECT_DOOR_HOLD, (int8_t)(hold ? 1 : 0));
+}
+
 void netSendHostDoorLock(ObjectRecord *door) {
     if (!netIsHost() || !netCoopActive() || !netPlayersWereTicked() || !door || door->type != PROPDEF_DOOR) return;
     netSendObjectEvent(s_local_slot, door, NET_OBJECT_DOOR_LOCK, (int8_t)(uint8_t)((DoorRecord *)door)->keyflags);
@@ -5652,6 +5658,16 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 if ((type == PROPDEF_GLASS || type == PROPDEF_TINTED_GLASS) && !(obj->state & PROPSTATE_DESTROYED)) {
                     extern void sub_GAME_7F04DCB4(ObjectRecord *obj);
                     sub_GAME_7F04DCB4(obj);
+                }
+            } else if (action == NET_OBJECT_DOOR_HOLD) {
+                /* co-op (#379): the host holds a list's locked door open; this headset's timer must not shut it */
+                if (!netIsHost() && slot == s_host_slot && obj->type == PROPDEF_DOOR && obj->prop->type == PROP_TYPE_DOOR) {
+                    DoorRecord *door = (DoorRecord *)obj;
+                    if (value) {
+                        door->flags |= PROPFLAG_DOOR_KEEPOPEN;
+                        if (door->openstate == DOORSTATE_CLOSING || (door->openstate == DOORSTATE_STATIONARY && door->openPosition < 0.5f))
+                            gevrNetDoorApply(obj->prop, NULL, DOORSTATE_OPENING);
+                    } else door->flags &= ~PROPFLAG_DOOR_KEEPOPEN;
                 }
             } else if (action == NET_OBJECT_DOOR_LOCK) {
                 /* co-op: the host's script locked or unlocked it */

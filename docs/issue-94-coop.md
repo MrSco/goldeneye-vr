@@ -503,6 +503,26 @@ stop_time_flag, pad`); a client logs each seat's start and end of following
 and once a second while it does (`coop: seat N cutscene ...: camera mode,
 fade (and the host's), eye, pad, camera tile room`).
 
+**Facility's decoder door: open for one player only.** A client used Dr.
+Doak's door decoder on the locked door (tag 0x26, door 102, lock 0x08, shuts
+itself after 900 frames). The host's list took the use and opened the door on
+every screen, but the door then shut itself, still locked (only Agent's
+branch unlocks it), before the teammate arrived, and no player could open it
+again; guards' own `doorActivate` ignores locks, so it only opened again for
+them. The class: a locked door a host list opens for a player. Now
+`AI_DoorOpen` on a locked door, opened for a player within 4 m (the gadget's
+user, else the list's Bond), holds it open (`PROPFLAG_DOOR_KEEPOPEN`) while
+any standing player is still on the side that player stood
+(`gevrCoopHoldScriptDoor`, `coopHeldDoorTick`). Then it shuts itself as solo,
+still locked. Each machine runs the door's own timer, so the host tells the
+others to hold it and to let go (`NET_OBJECT_DOOR_HOLD`, action 7 of
+`NET_MSG_OBJECT_STATE`, new; an older machine ignores it and its door shuts
+on its own timer). A downed player does not hold the door. A door opened for
+guards (no player near it) is as solo. A late joiner is not told of a hold.
+Test: `coop_items_native.c test_script_door_hold` (the client's gadget event,
+the list's bytes, one door message, the timer passing with a player still
+outside).
+
 ## Known limits (best effort)
 
 - Guard shots show muzzle flash and sound on clients, but no tracers or

@@ -95,6 +95,8 @@ static void coopClockReset(void);
 static void coopScriptReset(void);
 static void coopBehindLockTick(void);
 static void coopBehindLockReset(void);
+static void coopHeldDoorTick(void);
+static void coopHeldDoorReset(void);
 static void coopSendScriptSnapshot(int slot);
 static void coopGadgetReset(void);
 static void coopPressReset(void);
@@ -369,6 +371,7 @@ void netCoopHostTick(void)
     coopHostMission(now);
     coopHostClock(now);
     coopBehindLockTick();
+    coopHeldDoorTick();
     coopHostDropIn(now);
     coopCinemaHostTick(now);
     coopHostPokes();
@@ -884,6 +887,7 @@ void netCoopStageLoaded(void)
     coopClockReset();
     coopScriptReset();
     coopBehindLockReset();
+    coopHeldDoorReset();
     coopReviveReset();
     coopDropInReset();
     coopCinemaReset();
@@ -2689,6 +2693,74 @@ void gevrCoopPartyTestEnd(int passed)
     if (s_party_all || !passed) set_cur_player(s_party_prev);
     else s_party_pinned = TRUE;   /* whoever passed is Bond for the rest of the run */
     s_party_prev = -1;
+}
+
+/*
+ * A locked door a host list opens (#379, Facility: Dr. Doak's decoder on door 102,
+ * lock 0x08). Solo, Bond walks through before it shuts itself (900 frames) and
+ * stays locked; a teammate arriving later found it shut and locked, with nothing
+ * that could open it. The list's door still opens when the script says; it stays
+ * open while any standing player is still on the side its opener stood (the gadget's
+ * user, else the list's Bond), and then shuts itself as solo, still locked. Every
+ * machine holds it (NET_OBJECT_DOOR_HOLD), since each runs its own door's timer.
+ */
+#define COOP_HELD_DOORS 8
+#define COOP_HELD_DOOR_REACH 400.0f   /* 4 m: the list's player is at the door */
+typedef struct { DoorRecord *door; s8 side; } CoopHeldDoor;
+static CoopHeldDoor s_held_door[COOP_HELD_DOORS];
+extern s32 posIsInFrontOfDoor(PropRecord *prop, DoorRecord *door);   /* propobj.c (the game's bool is s32) */
+
+/* no standing player is on the side the door was opened from */
+static int coopPartyPastDoor(DoorRecord *door, int side)
+{
+    for (int i = 0; i < 4; i++)
+        if (coopPlayerTargetable(i) && (posIsInFrontOfDoor(g_playerPointers[i]->prop, door) ? 1 : 0) == side) return 0;
+    return 1;
+}
+
+/* chrai.c AI_DoorOpen, the host: a list opened this door, for the run's player */
+void gevrCoopHoldScriptDoor(AIRecord *list, DoorRecord *door)
+{
+    s32 opener = gevrCoopGadgetUser(list);
+    s32 side, free = -1;
+
+    if (opener < 0) opener = get_cur_playernum();
+    if (!gevrCoopHostGuards() || !door || !door->prop || !door->keyflags || (door->flags & PROPFLAG_DOOR_KEEPOPEN) ||
+        !coopPlayerTargetable(opener)) return;
+    {   /* opened for a player at it (a gadget, a press, a room), not for guards across the level */
+        f32 dx = g_playerPointers[opener]->prop->pos.x - door->prop->pos.x;
+        f32 dz = g_playerPointers[opener]->prop->pos.z - door->prop->pos.z;
+        if (dx * dx + dz * dz > COOP_HELD_DOOR_REACH * COOP_HELD_DOOR_REACH) return;
+    }
+    side = posIsInFrontOfDoor(g_playerPointers[opener]->prop, door) ? 1 : 0;
+    if (coopPartyPastDoor(door, side)) return;
+    for (int i = 0; i < COOP_HELD_DOORS; i++) {
+        if (s_held_door[i].door == door) return;
+        if (!s_held_door[i].door && free < 0) free = i;
+    }
+    if (free < 0) return;   /* full: shuts itself as solo */
+    s_held_door[free].door = door;
+    s_held_door[free].side = (s8)side;
+    door->flags |= PROPFLAG_DOOR_KEEPOPEN;
+    netSendHostDoorHold((ObjectRecord *)door, 1);
+    COOP_LOG("locked door %p opened by a list for player %d: held open until the party is through", (void *)door, opener);
+}
+
+static void coopHeldDoorTick(void)
+{
+    for (int i = 0; i < COOP_HELD_DOORS; i++) {
+        DoorRecord *door = s_held_door[i].door;
+        if (!door || !coopPartyPastDoor(door, s_held_door[i].side)) continue;
+        door->flags &= ~PROPFLAG_DOOR_KEEPOPEN;   /* its own timer shuts it now, still locked */
+        netSendHostDoorHold((ObjectRecord *)door, 0);
+        COOP_LOG("locked door %p: the party is through, it shuts", (void *)door);
+        s_held_door[i].door = NULL;
+    }
+}
+
+static void coopHeldDoorReset(void)
+{
+    memset(s_held_door, 0, sizeof(s_held_door));
 }
 
 /* A door a list shuts behind "Bond" (#246). Solo, the script tests Bond's
