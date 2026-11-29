@@ -4,6 +4,7 @@ No ROM, renderer or socket is needed. The fixture provides native AI lists,
 props and engine boundaries; packet parsing and replay use production code.
 """
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -64,7 +65,20 @@ def main():
     assert 'coopHostClock(now);' in block(coop, 'void netCoopHostTick(')
     # #374: a guard's dropped gun is one for the party, named by guard and hand (net_coop.c)
     drop = block(props, 's32 objDrop(PropRecord *prop)')
-    assert 'gevrCoopGuardGunDropped(parent->chr, prop,' in drop and 'gevrCoopGuardGunPlaced(prop);' in drop
+    assert 'gevrCoopGuardGunPlaced(prop);' in drop
+    # #377: every drop type is named (a surrender, a hit, a script's, a death): the seed
+    # comes before the drop type's throw and the hook after it, outside every branch
+    chain = drop.index('if (projectile->droptype == DROPTYPE_SURRENDER')
+    hook = drop.index('gevrCoopGuardDropped(parent->chr, prop, projectile->droptype);')
+    assert drop.index('gevrCoopGuardDropSeed(parent->chr, prop, projectile->droptype, &gevrSeed)') < chain
+    assert chain < drop.index('DROPTYPE_HAT') < drop.index('// DROPTYPE_OWNERREAP') < hook < drop.index('while (root->parent != NULL)')
+    assert 'droptype' not in drop[drop.index('// DROPTYPE_OWNERREAP'):hook]
+    assert drop.count('gevrCoopGuardDropped(parent->chr') == 1
+    # net_coop.c turns away only a guard's grenade (NET_MSG_COOP_SHOT) and its hat
+    assert set(re.findall(r'DROPTYPE_\w+', block(coop, 'void gevrCoopGuardDropped('))) == {'DROPTYPE_THROWGRENADE', 'DROPTYPE_HAT'}
+    # a client keeps a living guard's gun in its hand until the host's throw drops it
+    assert 'else if (coopGunLetGo(chr, hand)) {}' in block(coop, 'static void coopSyncHand(')
+    assert 'coopGunDropHeld(g);' in coop and 'coopGunLetGoTick();' in block(coop, 'static void coopGunClientTick(void)\n{')
     assert 'gevrCoopGuardGunRested(obj);' in props
     # #377: a freed object leaves the party's records; a full pool frees a shared gun last,
     # and then from every screen (net_coop.c gevrCoopWeaponEvicted)

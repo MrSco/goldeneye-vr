@@ -309,7 +309,7 @@ index every machine shares, a spawned guard's is a pool slot that does not).
 The user's call: one gun for the party, as in Perfect Dark's co-op, where a gun
 is one object and whoever touches it takes it, ammo and all (PD has no ammo
 sharing). So `net_coop.c` names each copy by the guard's slot as the host
-numbers it and the hand (`gevrCoopGuardGunDropped`, from `objDrop`):
+numbers it and the hand (`gevrCoopGuardDropped`, from `objDrop`):
 
 - Every machine still drops its own copy, but it flies as the host's does, the
   way a guard's grenade's copy does (`NET_MSG_COOP_SHOT`): as the host's copy
@@ -417,6 +417,19 @@ told once. `setupFindObjForReuse` never frees a setup pickup for a gun (its
 `PROP_TYPE_SMOKE` test is `PROPDEF_COLLECTABLE`'s number), so setup pickups
 are left as they were. Tests: `test_coop_shared_gun_not_evicted`,
 `test_coop_freed_gun_forgets_its_record`.
+
+**A living guard's drop.** A guard that surrenders, is hit hard enough, or is
+told to by its list (`AI_DropObject`, `AI_ChrDropAllHeldItems`) drops its gun
+while standing. Only the host runs guard AI, and `objDrop` named only the
+default drop type's gun, so the host's surrender throw was its own and a
+client, seeing the hand empty, freed its copy: the gun lay on the host's
+floor only. Now `objDrop` names the gun for every drop type (a guard's grenade
+and its hat keep their own paths), seeded as before. On a client the host's
+throw (`NET_COOP_GUN_FLY`) drops the copy from the guard's hand
+(`coopGunDropHeld`) and it flies from there; a hand the host's state shows
+empty keeps its gun for up to 0.5 s waiting for that throw
+(`coopGunLetGo`), so a gun put away or swapped still makes no floor gun.
+Test: `test_coop_live_guard_drop`.
 
 ## Known limits (best effort)
 

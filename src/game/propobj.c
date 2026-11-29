@@ -8926,6 +8926,27 @@ s32 objDrop(PropRecord *prop)
         projectile->flags |= PROJECTILEFLAG_AIRBORNE;
         projectile->ownerprop = parent;
 
+#ifdef GEVR
+        {
+        /*
+         * Co-op (#374): every machine drops its own copy of a guard's gun, and each
+         * threw it with its own random numbers, so the copies landed metres apart.
+         * The game's throw, whatever the drop (a death, a surrender, a script's), from
+         * the seed every machine has for this guard's gun (net_coop.c); the game's own
+         * random numbers go on where they were.
+         */
+        extern s32 gevrCoopGuardDropSeed(ChrRecord *chr, PropRecord *gun, s32 droptype, u64 *seed);
+        extern void gevrCoopGuardDropped(ChrRecord *chr, PropRecord *gun, s32 droptype);
+        u64 gevrSeed = 0;
+        u64 gevrSaved = g_randomSeed;
+        s32 gevrShared = parent->type == PROP_TYPE_CHR && parent->chr != NULL
+            && gevrCoopGuardDropSeed(parent->chr, prop, projectile->droptype, &gevrSeed);
+
+        if (gevrShared)
+        {
+            g_randomSeed = gevrSeed;
+        }
+#endif
         if (projectile->droptype == DROPTYPE_SURRENDER && parent->type == PROP_TYPE_CHR)
         {
             ChrRecord* chr = parent->chr;
@@ -9001,36 +9022,21 @@ s32 objDrop(PropRecord *prop)
         else
         {
             // DROPTYPE_OWNERREAP ?
-#ifdef GEVR
-            /*
-             * Co-op (#374): every machine drops its own copy of a guard's gun, and each
-             * threw it with its own random numbers, so the copies landed metres apart.
-             * The game's throw, from the seed every machine has for this guard's gun
-             * (net_coop.c); the game's own random numbers go on where they were.
-             */
-            extern s32 gevrCoopGuardDropSeed(ChrRecord *chr, PropRecord *gun, u64 *seed);
-            u64 gevrSeed = 0;
-            u64 gevrSaved = g_randomSeed;
-            s32 gevrShared = parent->type == PROP_TYPE_CHR && parent->chr != NULL
-                && gevrCoopGuardDropSeed(parent->chr, prop, &gevrSeed);
-
-            if (gevrShared)
-            {
-                g_randomSeed = gevrSeed;
-            }
             sub_GAME_7F057C14(&projectile->speed, &projectile->mtx);
-            if (gevrShared)
-            {
-                extern void gevrCoopGuardGunDropped(ChrRecord *chr, PropRecord *gun, s32 hand);
-
-                g_randomSeed = gevrSaved;
-                /* one gun for the party: named by its guard and hand (net_coop.c) */
-                gevrCoopGuardGunDropped(parent->chr, prop, prop == parent->chr->weapons_held[GUNLEFT] ? 1 : 0);
-            }
-#else
-            sub_GAME_7F057C14(&projectile->speed, &projectile->mtx);
-#endif
         }
+#ifdef GEVR
+        if (gevrShared)
+        {
+            g_randomSeed = gevrSaved;
+        }
+        /* one gun for the party, every drop type (net_coop.c chooses): named by its
+         * guard and hand, while the guard still holds it */
+        if (parent->type == PROP_TYPE_CHR && parent->chr != NULL)
+        {
+            gevrCoopGuardDropped(parent->chr, prop, projectile->droptype);
+        }
+        }
+#endif
 
         while (root->parent != NULL)
         {

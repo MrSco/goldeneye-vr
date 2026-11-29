@@ -24,6 +24,8 @@ static u64 throw_seed;
 u64 g_randomSeed = 77;
 int netHordeActive(void) { return horde; }
 int netCoopGuardHostSlot(struct ChrRecord *chr) { (void)chr; return guard_host_slot; }
+static ChrRecord *guard_of_slot;   /* this machine's guard for host slot guard_host_slot */
+struct ChrRecord *netCoopGuardOfHostSlot(int hostslot) { return hostslot == guard_host_slot ? guard_of_slot : NULL; }
 
 void objDetach(PropRecord *prop);
 void chrpropReparent(PropRecord *prop, PropRecord *parent);
@@ -563,7 +565,9 @@ static void poolFill(int held) {
 /* slot i: the gun guard 7 dropped from its right hand, lying off screen */
 static void poolShare(int i) {
     pool_props[i].parent = NULL; pool_props[i].flags = 0; guard_host_slot = 7;
-    gevrCoopGuardGunDropped(&g_gun.chr, &pool_props[i], 0);
+    g_gun.chr.weapons_held[GUNRIGHT] = &pool_props[i];   /* objDrop asks while it is still held */
+    gevrCoopGuardDropped(&g_gun.chr, &pool_props[i], DROPTYPE_DEFAULT);
+    g_gun.chr.weapons_held[GUNRIGHT] = NULL;
 }
 
 EXPORT int test_coop_shared_gun_not_evicted(void) {
@@ -624,5 +628,73 @@ EXPORT int test_coop_freed_gun_forgets_its_record(void) {
     CHECK(gevrCoopGuardGunTaken((ObjectRecord *)&g_WeaponSlots[4], 1) == 1 && sends == 1);
     CHECK(gevrCoopGuardGunTaken((ObjectRecord *)&g_WeaponSlots[4], 1) == 0);
     guard_host_slot = -1; g_GlobalTimer = 0;
+    return 0;
+}
+
+/*
+ * #377: a living guard's drop (a surrender, a hit, a script's AI_DropObject or
+ * AI_ChrDropAllHeldItems) ran on the host only: objDrop named only a dying guard's
+ * gun, and a client, seeing the hand empty, freed its copy. Now it drops on every
+ * screen as the same gun; a gun put away makes no floor gun.
+ */
+EXPORT int test_coop_live_guard_drop(void) {
+    static const DROPTYPE types[] = { DROPTYPE_SURRENDER, DROPTYPE_DEFAULT };
+    for (unsigned t = 0; t < sizeof(types) / sizeof(types[0]); t++) {
+        u8 fly[192]; unsigned fly_size;
+        coord3d start, speed;
+        /* the host: a standing guard surrenders, or a script drops its gun */
+        is_host = 1; local_slot = 0; coopGunReset(); reset(); g_GlobalTimer = 100;
+        initGuard(&g_gun, 1, 1, ACT_STAND); guard_host_slot = 7; sends = 0;
+        propobjSetDropped(&g_gun.guns[0], types[t]); g_gun.chr.hidden |= CHRHIDDEN_DROP_HELD_ITEMS;
+        tickDrops(&g_gun.chr);
+        CHECK(!g_gun.chr.weapons_held[0] && activeCount() == 1);
+        CHECK(sends == 1 && sentOp() == NET_COOP_GUN_FLY && sentGun(7, 0));
+        fly_size = sent_size; memcpy(fly, sent, fly_size);
+        start = g_gun.guns[0].pos; speed = g_gun.weapons[0].projectile->speed;
+
+        /* a client hears the hand is empty first: the gun stays in it until the throw */
+        is_host = 0; local_slot = 1; coopGunReset(); reset(); g_GlobalTimer = 100;
+        initGuard(&g_gun, 1, 0, ACT_STAND); guard_of_slot = &g_gun.chr;
+        syncHands(&g_gun.chr, 0, 0);
+        CHECK(g_gun.chr.weapons_held[0] == &g_gun.guns[0] && freed == 0);
+        g_GlobalTimer += 2; coopGunClientTick(); syncHands(&g_gun.chr, 0, 0);
+        CHECK(g_gun.chr.weapons_held[0] == &g_gun.guns[0] && freed == 0);
+        memcpy(sent, fly, fly_size); sent_size = fly_size; deliver(1);
+        CHECK(g_gun.chr.hidden & CHRHIDDEN_DROP_HELD_ITEMS);
+        tickDrops(&g_gun.chr);
+        /* it drops, and flies from the host's throw: the same gun on both screens */
+        CHECK(!g_gun.chr.weapons_held[0] && activeCount() == 1 && freed == 0);
+        CHECK(!memcmp(&g_gun.guns[0].pos, &start, sizeof(start)));
+        CHECK(!memcmp(&g_gun.weapons[0].projectile->speed, &speed, sizeof(speed)));
+        g_GlobalTimer += 60; coopGunClientTick(); CHECK(freed == 0);
+        sends = 0; g_gun.weapons[0].prop = NULL;
+        CHECK(gevrCoopGuardGunTaken((ObjectRecord *)&g_gun.weapons[0], 1) == 1 && sends == 1);   /* the party's */
+
+        /* the throw first: the gun drops at once, and the empty hand changes nothing */
+        coopGunReset(); reset(); g_GlobalTimer = 100;
+        initGuard(&g_gun, 1, 0, ACT_STAND); guard_of_slot = &g_gun.chr;
+        memcpy(sent, fly, fly_size); sent_size = fly_size; deliver(1);
+        tickDrops(&g_gun.chr); syncHands(&g_gun.chr, 0, 0);
+        CHECK(!g_gun.chr.weapons_held[0] && activeCount() == 1 && freed == 0);
+        CHECK(!memcmp(&g_gun.guns[0].pos, &start, sizeof(start)));
+    }
+    /* put away on the host: no throw comes, and the gun goes after half a second; no floor gun */
+    is_host = 0; local_slot = 1; coopGunReset(); reset(); g_GlobalTimer = 100;
+    initGuard(&g_gun, 1, 0, ACT_STAND); guard_host_slot = 7; guard_of_slot = &g_gun.chr;
+    syncHands(&g_gun.chr, 0, 0); coopGunClientTick();
+    CHECK(freed == 0 && g_gun.chr.weapons_held[0]);
+    g_GlobalTimer += COOP_GUN_LETGO_TICKS + 1; coopGunClientTick();
+    CHECK(freed == 1 && !g_gun.chr.weapons_held[0] && allocations == 0 && activeCount() == 0);
+    /* a gun it may not drop, or a key in its hand: gone at once, as before */
+    reset(); initGuard(&g_gun, 1, 0, ACT_STAND); g_gun.weapons[0].flags |= PROPFLAG_AIUNDROPPABLE;
+    syncHands(&g_gun.chr, 0, 0); CHECK(freed == 1 && allocations == 0);
+    reset(); initGuard(&g_gun, 1, 0, ACT_STAND); g_gun.weapons[0].weaponnum = ITEM_KEYCARD;
+    syncHands(&g_gun.chr, 0, 0); CHECK(freed == 1 && allocations == 0);
+    /* a guard's grenade throw is not a gun for the party (NET_MSG_COOP_SHOT is its path) */
+    is_host = 1; local_slot = 0; coopGunReset(); reset(); initGuard(&g_gun, 1, 1, ACT_STAND); sends = 0;
+    g_gun.weapons[0].weaponnum = ITEM_GRENADE;
+    propobjSetDropped(&g_gun.guns[0], DROPTYPE_THROWGRENADE); g_gun.chr.hidden |= CHRHIDDEN_DROP_HELD_ITEMS;
+    tickDrops(&g_gun.chr); CHECK(sends == 0 && activeCount() == 1);
+    is_host = 0; local_slot = 1; guard_host_slot = -1; guard_of_slot = NULL; g_GlobalTimer = 0;
     return 0;
 }

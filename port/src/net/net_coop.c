@@ -1097,6 +1097,8 @@ static void coopReceiveRemove(struct netbuf *b)
     if (local >= 0 && local < COOP_MAX_SLOTS && s_host_of[local] == hostslot) s_host_of[local] = -1;
 }
 
+static s32 coopHeldHand(const ChrRecord *chr, const PropRecord *prop);   /* below */
+
 /*
  * propobj.c objDrop, a guard's falling gun (#374). Each machine drops its own copy
  * (a pickup for each player, #114) and threw it at random: up to 3.3 units a frame
@@ -1104,15 +1106,18 @@ static void coopReceiveRemove(struct netbuf *b)
  * not agree where a gun lay. The seed for that throw, the same on every machine:
  * the guard's slot as the host numbers it, the gun and the hand. Where a copy
  * starts (the hand, or the guard's feet when off screen) is still its machine's own.
- * 0: the game's own random throw (solo, Horde, a guard this machine cannot name yet).
+ * 0: the game's own random throw (solo, Horde, a guard this machine cannot name yet,
+ * a guard's grenade or its hat, which have their own paths).
  */
-s32 gevrCoopGuardDropSeed(ChrRecord *chr, PropRecord *gun, u64 *seed)
+s32 gevrCoopGuardDropSeed(ChrRecord *chr, PropRecord *gun, s32 droptype, u64 *seed)
 {
     s32 slot = netCoopGuardHostSlot(chr);
+    s32 hand = coopHeldHand(chr, gun);
     u64 h;
 
-    if (slot < 0 || netHordeActive() || !gun || gun->type != PROP_TYPE_WEAPON || !gun->weapon) return 0;
-    h = ((u64)(u32)(slot + 1) << 32) | ((u64)(u8)gun->weapon->weaponnum << 1) | (gun == chr->weapons_held[GUNLEFT] ? 1u : 0u);
+    if (slot < 0 || hand < 0 || netHordeActive() || droptype == DROPTYPE_THROWGRENADE || droptype == DROPTYPE_HAT ||
+        !gun || gun->type != PROP_TYPE_WEAPON || !gun->weapon) return 0;
+    h = ((u64)(u32)(slot + 1) << 32) | ((u64)(u8)gun->weapon->weaponnum << 1) | (hand == GUNLEFT ? 1u : 0u);
     /* mixed (splitmix64's finalizer): the game's generator keeps a seed's low 33 bits */
     h ^= h >> 30; h *= 0xBF58476D1CE4E5B9ULL;
     h ^= h >> 27; h *= 0x94D049BB133111EBULL;
@@ -1172,10 +1177,21 @@ typedef struct {
 } CoopGun;
 static CoopGun s_guns[COOP_GUNS];
 
+static void coopGunLetGoReset(void);
 static void coopGunReset(void)
 {
+    coopGunLetGoReset();
     memset(s_guns, 0, sizeof(s_guns));
     for (int i = 0; i < COOP_GUNS; i++) s_guns[i].slot = -1;
+}
+
+/* the hand a guard holds this in, -1 neither (an item it carries, a hat) */
+static s32 coopHeldHand(const ChrRecord *chr, const PropRecord *prop)
+{
+    if (!chr || !prop) return -1;
+    if (prop == chr->weapons_held[GUNRIGHT]) return GUNRIGHT;
+    if (prop == chr->weapons_held[GUNLEFT]) return GUNLEFT;
+    return -1;
 }
 
 /* a gun a guard's drop shares: a firearm or a knife, not a mission's item or a mine */
@@ -1267,6 +1283,79 @@ static void coopGunSettle(CoopGun *g)
     coopGunStartFlight(g);
 }
 
+/*
+ * A client: a living guard's hand emptied on the host (#377). It dropped the gun (it
+ * surrendered, was hit, a script said so) or put it away, and only the host knows which:
+ * a drop's throw (NET_COOP_GUN_FLY) follows it. The gun stays in the hand that long,
+ * and goes if no throw comes; the throw drops it (coopGunDropHeld).
+ */
+#define COOP_GUN_LETGO 8
+#define COOP_GUN_LETGO_TICKS 30   /* 0.5 s */
+static struct { ObjectRecord *obj; ChrRecord *chr; s32 at; u8 hand; } s_gun_letgo[COOP_GUN_LETGO];
+
+static void coopGunLetGoReset(void)
+{
+    memset(s_gun_letgo, 0, sizeof(s_gun_letgo));
+}
+
+static void coopGunLetGoForget(const ObjectRecord *obj)
+{
+    for (int i = 0; obj && i < COOP_GUN_LETGO; i++)
+        if (s_gun_letgo[i].obj == obj) s_gun_letgo[i].obj = NULL;
+}
+
+/* coopSyncHand: 1 when this hand's gun waits for the host's word */
+static int coopGunLetGo(ChrRecord *chr, s32 hand)
+{
+    PropRecord *gun = chr->weapons_held[hand];
+    int free = -1;
+
+    if (netHordeActive() || netIsHost() || netCoopGuardHostSlot(chr) < 0 || !gun || !gun->obj ||
+        (gun->obj->flags & PROPFLAG_AIUNDROPPABLE) || gun->type != PROP_TYPE_WEAPON || !gun->weapon || !coopSharedDropItem(gun->weapon->weaponnum)) return 0;
+    for (int i = 0; i < COOP_GUN_LETGO; i++) {
+        if (s_gun_letgo[i].obj == gun->obj) return 1;
+        if (!s_gun_letgo[i].obj && free < 0) free = i;
+    }
+    if (free < 0) return 0;
+    s_gun_letgo[free].obj = gun->obj;
+    s_gun_letgo[free].chr = chr;
+    s_gun_letgo[free].hand = (u8)hand;
+    s_gun_letgo[free].at = g_GlobalTimer;
+    return 1;
+}
+
+/* a client, each tick: a gun no throw came for was put away on the host */
+static void coopGunLetGoTick(void)
+{
+    for (int i = 0; i < COOP_GUN_LETGO; i++) {
+        ObjectRecord *obj = s_gun_letgo[i].obj;
+        ChrRecord *chr = s_gun_letgo[i].chr;
+        if (!obj) continue;
+        if (!obj->prop || !chr->prop || chr->weapons_held[s_gun_letgo[i].hand] != obj->prop) {
+            s_gun_letgo[i].obj = NULL;   /* dropped, or gone some other way */
+            continue;
+        }
+        if (g_GlobalTimer - s_gun_letgo[i].at <= COOP_GUN_LETGO_TICKS) continue;
+        s_gun_letgo[i].obj = NULL;
+        objFreePermanently(obj, 1);
+    }
+}
+
+/* a client: the host's guard let go of this gun, and this machine's guard still holds
+ * its copy: it drops now (chrTick's objDrop; the copy flies from the host's throw) */
+static void coopGunDropHeld(const CoopGun *g)
+{
+    ChrRecord *chr = netCoopGuardOfHostSlot(g->slot);
+    PropRecord *gun = chr ? chr->weapons_held[g->hand] : NULL;
+
+    if (!gun || !gun->obj || gun->type != PROP_TYPE_WEAPON || !gun->weapon ||
+        !coopSharedDropItem(gun->weapon->weaponnum) || (gun->obj->runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE)) return;
+    COOP_LOG("guard %d lets go of item %d (hand %d), as on the host", g->slot, gun->weapon->weaponnum, g->hand);
+    coopGunLetGoForget(gun->obj);
+    propobjSetDropped(gun, DROPTYPE_DEFAULT);
+    chr->hidden |= CHRHIDDEN_DROP_HELD_ITEMS;
+}
+
 static void coopSendGun(int slot, u8 op, const CoopGun *g, const f32 *dir)
 {
     u8 raw[176];
@@ -1295,14 +1384,18 @@ static void coopSendGun(int slot, u8 op, const CoopGun *g, const f32 *dir)
     netCoopBroadcast(buf.data, buf.wp, true);
 }
 
-/* propobj.c objDrop: this guard let go of this gun (its copy here, thrown from the shared seed) */
-void gevrCoopGuardGunDropped(ChrRecord *chr, PropRecord *gun, s32 hand)
+/* propobj.c objDrop, every drop type, while the guard still holds it: this guard let
+ * go of this gun (its copy here, thrown from the shared seed), as it died, surrendered,
+ * was hit or a script told it to (#377). A guard's grenade and its hat have their own paths */
+void gevrCoopGuardDropped(ChrRecord *chr, PropRecord *gun, s32 droptype)
 {
     s32 slot = netCoopGuardHostSlot(chr);
+    s32 hand = coopHeldHand(chr, gun);
     CoopGun *g;
 
-    if (slot < 0 || netHordeActive() || !gun || gun->type != PROP_TYPE_WEAPON || !gun->weapon ||
-        !coopSharedDropItem(gun->weapon->weaponnum)) return;
+    if (slot < 0 || hand < 0 || netHordeActive() || droptype == DROPTYPE_THROWGRENADE || droptype == DROPTYPE_HAT ||
+        !gun || gun->type != PROP_TYPE_WEAPON || !gun->weapon || !coopSharedDropItem(gun->weapon->weaponnum)) return;
+    coopGunLetGoForget(gun->obj);
     COOP_LOG("guard %d dropped item %d (hand %d)", slot, gun->weapon->weaponnum, hand);
     g = coopGunMake(slot, hand);
     /* the word was about an earlier guard in this slot (spawned guards reuse them):
@@ -1414,6 +1507,7 @@ static void coopGunHostTick(void)
 /* a client, each tick: a copy that has come to rest slides to where the host's lies */
 static void coopGunClientTick(void)
 {
+    coopGunLetGoTick();
     for (int i = 0; i < COOP_GUNS; i++) {
         CoopGun *g = &s_guns[i];
         f32 pos[3], rot[9], d = 0, t;
@@ -1471,6 +1565,7 @@ int gevrCoopGuardGunTaken(ObjectRecord *obj, s32 playernum)
  * to another gun of the same kind is not this guard's (#377) */
 void gevrCoopObjectFreed(ObjectRecord *obj)
 {
+    coopGunLetGoForget(obj);
     for (int i = 0; obj && i < COOP_GUNS; i++)
         if (s_guns[i].slot >= 0 && s_guns[i].obj == obj) {
             s_guns[i].was = obj;
@@ -1573,6 +1668,7 @@ static void coopReceiveGun(int slot, int from_host, struct netbuf *b)
         if (op == NET_COOP_GUN_FLY) {
             g->fly = fly;
             g->flags |= COOP_GUN_FLY;
+            if (!coopGunLive(g)) coopGunDropHeld(g);   /* a living guard's drop: the copy is still in its hand */
             coopGunStartFlight(g);
             return;
         }
@@ -1608,6 +1704,7 @@ static void coopSyncHand(ChrRecord *chr, s32 hand, u8 want, bool dying)
             propobjSetDropped(chr->weapons_held[hand], DROPTYPE_DEFAULT);
             chr->hidden |= CHRHIDDEN_DROP_HELD_ITEMS;
         }
+        else if (coopGunLetGo(chr, hand)) {}   /* dropped or put away: the host's throw says which */
         else if (chr->weapons_held[hand] && chr->weapons_held[hand]->obj) objFreePermanently(chr->weapons_held[hand]->obj, 1);
         return;
     }
