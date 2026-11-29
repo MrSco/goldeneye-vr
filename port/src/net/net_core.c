@@ -5300,7 +5300,7 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             netCoopReceive(msg_type, slot_id, 1, &buf);
             break;
         case NET_MSG_COOP_GUN:
-            /* a guard's dropped gun (net_coop.c): the host's word, or a teammate's pickup to the host */
+            /* a guard's dropped gun (net_coop.c): the host's word, or a teammate's pickup or shot to the host */
             if (s_state != NET_STATE_INGAME) break;
             if (!netIsHost() && peer == s_server_peer) netCoopReceive(msg_type, slot_id, 1, &buf);
             else if (netIsHost() && slot_id < GEVR_MAX_PLAYERS && netPeerOwnsSlot(peer, slot_id))

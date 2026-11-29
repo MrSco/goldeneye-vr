@@ -409,6 +409,99 @@ EXPORT int test_coop_guard_gun_taken(void) {
     return 0;
 }
 
+/*
+ * #377: a guard's gun on the floor, shot. It was knocked away on the shooter's screen
+ * only, and the client's shots then seemed to hit the floor where it had been. The
+ * host knocks its copy (its own shot, or a client's word) and every copy flies that
+ * knock from the same place at the same speed; a teammate's shot played on another
+ * screen moves nothing there.
+ */
+static void restHere(f32 x) {   /* this machine's copy's flight ended at x */
+    g_gun.weapons[0].runtime_bitflags &= ~RUNTIMEBITFLAG_HASPROJECTILE;
+    g_gun.guns[0].pos = (coord3d){x, -101.25f, 456.75f};
+}
+EXPORT int test_coop_guard_gun_shot(void) {
+    const f32 dir[3] = {0.6f, 0.0f, -0.8f}, bad[3] = {0, 0, 0};
+    u8 knocked[256]; unsigned knocked_size;
+    ObjectRecord *obj = (ObjectRecord *)&g_gun.weapons[0];
+    Projectile host_flight;
+    coord3d host_at;
+
+    /* the host shoots the KF7 lying on its floor */
+    is_host = 1; local_slot = 0; coopGunReset(); g_GlobalTimer = 100;
+    CHECK(dropGun(1, ITEM_AK47)); restHere(200); coopGunHostTick(); sends = 0;
+    CHECK(gevrCoopGuardGunShot(obj, dir, 0) == 1);
+    CHECK(sends == 1 && sent[7] == 0 && sentOp() == NET_COOP_GUN_KNOCKED && sentGun(7, 0));
+    CHECK(g_gun.weapons[0].runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE);
+    host_flight = *g_gun.weapons[0].projectile; host_at = g_gun.guns[0].pos;
+    CHECK(host_flight.flags & PROJECTILEFLAG_AIRBORNE);
+    CHECK(fabsf(host_flight.speed.x - 3.3333333f * dir[0]) < 1e-4f && host_flight.speed.y > 3.3f);   /* objBounce's knock */
+    CHECK(fabsf(host_flight.speed.z - 3.3333333f * dir[2]) < 1e-4f && host_flight.ownerprop == NULL && host_flight.unk90 == 1);
+    knocked_size = sent_size; memcpy(knocked, sent, knocked_size);
+    /* where it comes to rest now is said again */
+    restHere(260); coopGunHostTick();
+    CHECK(sends == 2 && sentOp() == NET_COOP_GUN_REST && sentGun(7, 0));
+    /* a teammate's shot played on the host's screen: theirs to tell */
+    sends = 0; CHECK(gevrCoopGuardGunShot(obj, dir, 1) == 1 && sends == 0);
+    CHECK(!(g_gun.weapons[0].runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE) && g_gun.guns[0].pos.x == 260);
+
+    /* the client's copy lies where the host's did: it flies the same knock */
+    is_host = 0; local_slot = 1; coopGunReset(); g_GlobalTimer = 100;
+    CHECK(dropGun(0, ITEM_AK47)); restHere(200);
+    memcpy(sent, knocked, knocked_size); sent_size = knocked_size; sends = 0; deliver(1);
+    CHECK(sends == 0 && (g_gun.weapons[0].runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE));
+    CHECK(!memcmp(&g_gun.guns[0].pos, &host_at, sizeof(host_at)));
+    CHECK(!memcmp(&g_gun.weapons[0].projectile->speed, &host_flight.speed, sizeof(coord3d)));
+    CHECK(!memcmp(&g_gun.weapons[0].projectile->mtx, &host_flight.mtx, sizeof(Mtxf)));
+    CHECK(g_gun.weapons[0].projectile->flags == host_flight.flags);
+    CHECK(g_gun.weapons[0].projectile->ownerprop == NULL && g_gun.weapons[0].projectile->unk90 == 1);
+    /* its flight ends a little off the host's; the host's word of where its own came to
+     * rest after the knock: this one slides there, as after the drop */
+    restHere(250);
+    {
+        CoopGun rest;
+        memset(&rest, 0, sizeof(rest));
+        rest.slot = 7; rest.pos[0] = 260; rest.pos[1] = -101.25f; rest.pos[2] = 456.75f;
+        rest.rot[0] = rest.rot[4] = rest.rot[8] = 1;
+        coopSendGun(0, NET_COOP_GUN_REST, &rest, NULL); deliver(1);
+    }
+    coopGunClientTick(); CHECK(g_gun.guns[0].pos.x == 250);
+    g_GlobalTimer += COOP_GUN_GLIDE_TICKS; coopGunClientTick();
+    CHECK(g_gun.guns[0].pos.x == 260);
+
+    /* the client shoots: it asks the host and its copy waits for the host's knock */
+    coopGunReset(); g_GlobalTimer = 100; CHECK(dropGun(0, ITEM_AK47)); restHere(200); sends = 0;
+    CHECK(gevrCoopGuardGunShot(obj, dir, 1) == 1);
+    CHECK(sends == 1 && sent[7] == 1 && sentOp() == NET_COOP_GUN_SHOT && sentGun(7, 0) && sent_size == 24);
+    CHECK(!(g_gun.weapons[0].runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE) && g_gun.guns[0].pos.x == 200);
+    memcpy(knocked, sent, sent_size); knocked_size = sent_size;
+    /* the host's screen played that shot as a teammate's: nothing; then the word comes */
+    is_host = 1; local_slot = 0; coopGunReset(); CHECK(dropGun(1, ITEM_AK47)); restHere(200); coopGunHostTick();
+    sends = 0; CHECK(gevrCoopGuardGunShot(obj, dir, 1) == 1 && sends == 0);
+    memcpy(sent, knocked, knocked_size); sent_size = knocked_size; deliver(0);
+    CHECK(sends == 1 && sent[7] == 0 && sentOp() == NET_COOP_GUN_KNOCKED && sentGun(7, 0));
+    CHECK(g_gun.weapons[0].runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE);
+    CHECK(fabsf(g_gun.weapons[0].projectile->speed.x - 3.3333333f * dir[0]) < 1e-4f);
+    /* a word with no direction, or from the host's own address, knocks nothing */
+    {
+        struct netbuf b = { .data = sent, .size = sizeof(sent) };
+        restHere(200);
+        coopHeaderSlot(&b, NET_MSG_COOP_GUN, 1);
+        netbufWriteU8(&b, NET_COOP_GUN_SHOT); netbufWriteS16(&b, 7); netbufWriteU8(&b, 0);
+        for (int i = 0; i < 3; i++) netbufWriteF32(&b, bad[i]);
+        sent_size = b.wp; sends = 0; deliver(0);
+        CHECK(sends == 0 && !(g_gun.weapons[0].runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE));
+        memcpy(sent, knocked, knocked_size); sent_size = knocked_size; deliver(1);
+        CHECK(sends == 0 && !(g_gun.weapons[0].runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE));
+    }
+    /* not a gun the party shares (no host slot for its guard): the game's own knock */
+    is_host = 0; local_slot = 1; coopGunReset(); reset(); initGuard(&g_gun, 1, 1, ACT_DIE); guard_host_slot = -1;
+    propobjSetDropped(&g_gun.guns[0], DROPTYPE_DEFAULT); CHECK(objDrop(&g_gun.guns[0]));
+    sends = 0; CHECK(gevrCoopGuardGunShot(obj, dir, 1) == 0 && sends == 0);
+    guard_host_slot = -1; g_GlobalTimer = 0;
+    return 0;
+}
+
 /* keys, documents, gadgets and the Golden Gun keep their own paths; Horde's and
  * solo's guns are not named at all */
 EXPORT int test_coop_guard_gun_items(void) {

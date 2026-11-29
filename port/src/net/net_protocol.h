@@ -132,7 +132,7 @@ typedef enum {
     NET_MSG_LOBBY_HANDICAP = 66, /* Client -> host: slot in the header, u8 the slot's own health (NetLobbySlot.handicap, never the host's mark) */
     /* Co-op (#374): a guard's dropped gun, one for the party, named by the guard's host slot and hand
      * (net_coop.c). Additive, no bump: a peer without it ignores it and keeps its own copy as before */
-    NET_MSG_COOP_GUN = 67,      /* Host -> all: NET_COOP_GUN_REST; taker -> host -> all: NET_COOP_GUN_TAKEN */
+    NET_MSG_COOP_GUN = 67,      /* Host -> all: REST, FLY, KNOCKED; taker -> host -> all: TAKEN; shooter -> host: SHOT */
 } NetMsgType;
 
 #define NET_DISCONNECT_KICKED 0x47454b49u
@@ -369,12 +369,17 @@ enum {
 
 /* NET_MSG_COOP_GUN: u8 op, s16 the guard's host slot, u8 the hand, then for REST
  * f32 x 3 where it lies and f32 x 9 its rotation (the object's matrix, rows 0-2);
- * for FLY f32 x 27 (pos, orientation, speed, acceleration, spin), u32 flags, f32 x 2 */
+ * for FLY and KNOCKED f32 x 27 (pos, orientation, speed, acceleration, spin), u32 flags,
+ * f32 x 2; for SHOT f32 x 3, the shot's direction in the world. SHOT and KNOCKED are
+ * v0.5.32's: an older machine drops them (their size is not its ops') */
 enum {
     NET_COOP_GUN_REST = 1,      /* host: its copy came to rest here; every copy goes there */
     NET_COOP_GUN_TAKEN = 2,     /* the header's slot picked it up; every other copy goes */
     NET_COOP_GUN_FLY = 3,       /* host: its copy was thrown so; every copy flies from there (pos, orientation, speed,
                                  * acceleration, spin, projectile flags, two projectile floats) */
+    NET_COOP_GUN_SHOT = 4,      /* the header's slot shot it, on its screen; the host knocks its copy */
+    NET_COOP_GUN_KNOCKED = 5,   /* host: a shot knocked its copy so (as FLY); every copy flies from there,
+                                 * wherever it lay or flew */
 };
 
 /* The ballots of NET_MSG_VOTE / NET_MSG_VOTES */

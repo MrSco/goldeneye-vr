@@ -337,6 +337,20 @@ numbers it and the hand (`gevrCoopGuardGunDropped`, from `objDrop`):
 - Only guns: keys, documents, gadgets (`gevrCoopSharedGadget`), mines and the
   Golden Gun keep their own paths, a setup pickup or the special item path.
 - A v0.5.29 peer ignores message 67: its copies lie where they fell.
+- A shot that knocks one (#377). `objHit`'s bounce threw only the shooter's
+  copy, so on a client the gun moved away on its own screen while the host's
+  stayed, and its next shots seemed to hit the floor. Now the host knocks its
+  copy (`propobj.c gevrCoopGunKick`, `objBounce`'s knock with no owner, as an
+  ammo crate's) and sends that flight as it sent the throw
+  (`NET_COOP_GUN_KNOCKED`, the FLY payload); every copy flies it from there,
+  wherever it lay or flew, and rests and slides as after the drop (the host
+  says its place again). A client's own shot asks the host
+  (`NET_COOP_GUN_SHOT`, the shot's direction in the world) and its copy moves
+  when the host's word comes; a teammate's shot played on another screen moves
+  nothing there (`gevrCoopGuardGunShot`, from `objBounce`). Both ops are new
+  in v0.5.32; v0.5.30 and v0.5.31 drop them (their sizes are not their ops').
+  With an older host a new client's shot moves nothing, and the host's shots
+  move its own copy only, as before; an older client knocks its own copy only.
 
 Two PC copies on Dam (the test hooks `spawn3`, `arm`, `kill600`): every client
 copy flew from the host's throw and came to rest 0.0 units from the host's; the

@@ -1055,6 +1055,44 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: arm: %d guards", n);
             continue;
         }
+        /* "knock": the gun lying nearest Bond (within 800 units) is shot by him, as
+         * objHit's bounce knocks it, straight ahead of his view: co-op #377's shot
+         * guns, without aiming a test script at the floor */
+        if (strcasecmp(word, "knock") == 0)
+        {
+            PropRecord *prop, *best = NULL;
+            f32 bestd = 800.0f * 800.0f;
+            coord3d ahead = {0.0f, 0.0f, -1.0f};
+
+            for (prop = g_ActivePropsHead; prop != NULL; prop = prop->next)
+            {
+                f32 dx, dz;
+
+                if (prop->type != PROP_TYPE_WEAPON || prop->parent != NULL || prop->obj == NULL)
+                {
+                    continue;
+                }
+                dx = prop->pos.x - g_CurrentPlayer->prop->pos.x;
+                dz = prop->pos.z - g_CurrentPlayer->prop->pos.z;
+                if (dx * dx + dz * dz < bestd)
+                {
+                    bestd = dx * dx + dz * dz;
+                    best = prop;
+                }
+            }
+            if (best != NULL)
+            {
+                sysLogPrintf(LOG_NOTE, "cheathook: knock: player %d shoots item %d at %.0f %.0f %.0f",
+                             get_cur_playernum(), best->weapon->weaponnum,
+                             (double) best->pos.x, (double) best->pos.y, (double) best->pos.z);
+                objBounce(best->obj, &ahead);
+            }
+            else
+            {
+                sysLogPrintf(LOG_NOTE, "cheathook: knock: no gun lying near");
+            }
+            continue;
+        }
         /* "kill<R>": every guard within R units of Bond (600 if none) dies as a
          * blast would kill him (chrlvExplosionDamage), to pile up bodies -
          * ragdolls, with BodiesStay - for a test script */

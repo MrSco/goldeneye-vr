@@ -127,7 +127,7 @@ def build_fixture(name, source=None, source_ref=None):
                 "void chrpropActivate(", "void chrpropEnable(")),
             ("src/game/chr.c", ("PropRecord *chrGetEquippedWeaponProp(",)),
             ("src/game/propobj.c", ("void sub_GAME_7F03FDA8(", "void propobjSetDropped(", "void objDetach(", "s32 objDrop(",
-                "void objChangeShading(", "void gevrCoopGunPlace(", "void gevrCoopGunFly(")),
+                "void objChangeShading(", "void gevrCoopGunPlace(", "void gevrCoopGunFly(", "s32 gevrCoopGunKick(")),
             ("port/src/net/net_coop.c", ("s32 gevrCoopGuardDropSeed(", "static u8 coopWeaponOf(", "static void coopSyncHand(",
                 "static void coopHeaderSlot(struct netbuf *b, u8 type, int slot)"+chr(10)+"{",
                 "int gevrCoopSharedGadget(s32 item)"+chr(10)+"{")),
@@ -353,6 +353,7 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_coop_guard_hand_removal_and_replacement(self): self.assertEqual(self.coop_drops.test_coop_guard_hand_changes(),0)
     def test_coop_guard_gun_lies_where_the_hosts_does(self): self.assertEqual(self.coop_drops.test_coop_guard_gun_rest(),0)   # 374
     def test_coop_guard_gun_is_one_for_the_party(self): self.assertEqual(self.coop_drops.test_coop_guard_gun_taken(),0)   # 374
+    def test_coop_guard_gun_shot_moves_on_every_screen(self): self.assertEqual(self.coop_drops.test_coop_guard_gun_shot(),0)   # 377
     def test_coop_guard_keys_and_gadgets_keep_their_paths(self): self.assertEqual(self.coop_drops.test_coop_guard_gun_items(),0)   # 374
     def test_horde_guard_weapons_do_not_accumulate(self): self.assertEqual(self.coop_drops.test_horde_guard_guns_are_bounded(),0)
     def test_coop_guard_guns_are_thrown_alike(self): self.assertEqual(self.coop_drops.test_coop_guard_drop_throw(),0)   # 374

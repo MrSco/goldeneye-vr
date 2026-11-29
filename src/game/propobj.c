@@ -8763,6 +8763,18 @@ void objBounce(ObjectRecord *obj, coord3d *arg1)
         }
         return;
     }
+    {
+        /* Co-op (#377, net_coop.c NET_COOP_GUN_SHOT): a guard's dropped gun is one gun
+         * for the party; the host knocks it for every screen (gevrCoopGunKick) */
+        extern int gevrCoopGuardGunShot(ObjectRecord *obj, const f32 dir[3], s32 shooter);
+        coord3d world = *arg1;
+
+        mtx4RotateVecInPlace(currentPlayerGetViewToWorldMtxf(), (f32 *)&world);
+        if (gevrCoopGuardGunShot(obj, world.f, get_cur_playernum()))
+        {
+            return;
+        }
+    }
 #endif
     sub_GAME_7F03FDA8(obj->prop);
 
@@ -10018,7 +10030,11 @@ void gevrCoopGunFly(ObjectRecord *obj, const f32 pos[3], const f32 orient[9], co
         }
         projectile->speed.f[r] = speed[r];
         projectile->unk10.f[r] = accel[r];
+        /* the spin's last row and column, as a rotation has them: a pooled projectile's
+         * matrix keeps whatever its last flight left there */
+        projectile->mtx.m[r][3] = projectile->mtx.m[3][r] = 0.0f;
     }
+    projectile->mtx.m[3][3] = 1.0f;
     projectile->flags = flags;
     projectile->unkB0 = b0;
     projectile->unkB4 = b4;
@@ -10034,6 +10050,52 @@ void gevrCoopGunFly(ObjectRecord *obj, const f32 pos[3], const f32 orient[9], co
     obj->runtime_pos.y = prop->pos.y = at.y;
     obj->runtime_pos.z = prop->pos.z = at.z;
     setupUpdateObjectRoomPosition(obj);
+}
+
+/*
+ * Co-op (#377, net_coop.c NET_COOP_GUN_SHOT): a shot knocks a guard's dropped gun, as
+ * objBounce does, the shot's direction (dir) in the world. Its flight is no player's,
+ * as an ammo crate's (net_objects.c gevrAmmoImpulseWorld), so every copy flies alike.
+ * dir NULL: only made ready to fly, for the host's knock (gevrCoopGunFly). FALSE when
+ * no projectile is to be had.
+ */
+s32 gevrCoopGunKick(ObjectRecord *obj, const f32 dir[3])
+{
+    Projectile *projectile;
+    coord3d rot;
+
+    if (obj == NULL || obj->prop == NULL || (obj->runtime_bitflags & RUNTIMEBITFLAG_EMBEDDED))
+    {
+        return FALSE;
+    }
+    sub_GAME_7F03FDA8(obj->prop);
+    if (!(obj->runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE) || obj->projectile == NULL)
+    {
+        return FALSE;
+    }
+    projectile = obj->projectile;
+    if (dir != NULL)
+    {
+        projectile->speed.x = (RANDOMFRAC() * 1.6666666f * 4.0f) - 3.3333333f;
+        projectile->speed.y = (RANDOMFRAC() * 1.6666666f * 2.0f) + 3.3333333f;
+        projectile->speed.z = (RANDOMFRAC() * 1.6666666f * 4.0f) - 3.3333333f;
+#ifdef VERSION_EU
+        rot.x = (RANDOMFRAC() * 7.53982257843f * 0.015625f) - 0.058904863894f;
+        rot.y = (RANDOMFRAC() * 7.53982257843f * 0.015625f) - 0.058904863894f;
+        rot.z = (RANDOMFRAC() * 7.53982257843f * 0.015625f) - 0.058904863894f;
+#else
+        rot.x = (RANDOMFRAC() * M_TAU_F * 0.015625f) - 0.049087387f;
+        rot.y = (RANDOMFRAC() * M_TAU_F * 0.015625f) - 0.049087387f;
+        rot.z = (RANDOMFRAC() * M_TAU_F * 0.015625f) - 0.049087387f;
+#endif
+        matrix_4x4_set_rotation_around_xyz((f32 *)&rot, &projectile->mtx);
+        projectile->flags |= PROJECTILEFLAG_AIRBORNE;
+        projectile->speed.x += 3.3333333f * dir[0];
+        projectile->speed.z += 3.3333333f * dir[2];
+    }
+    projectile->ownerprop = NULL;
+    projectile->unk90 = 1;
+    return TRUE;
 }
 
 void gevrCoopGunPlace(ObjectRecord *obj, const f32 pos[3], const f32 rot[9])
