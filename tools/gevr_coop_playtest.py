@@ -783,6 +783,9 @@ def main():
             took += bool(got)
             warp(client, back[0], hy, back[1], hang)   # off the other guns
             pause(1.0)
+        # every gun the client took, however: a knocked gun can land by another and one step
+        # takes both, so the other is skipped above as taken already
+        took = len({m.group(1) for m in client.findall(r"player 1 took guard (\d+)'s gun", mark['client'])})
         refused = client.findall(r'coop: player 1 does not pick up item \d+ \((.*?)\): ([^;]*);', mark['client'])
         why = sorted({m.group(2) for m in refused})
         scheck('5. the client takes each gun it walks onto after a knock', took == n, f'{took} of {n}')
@@ -870,7 +873,10 @@ def main():
                 raise Stop(f'{label}: no gun lying near')
             wait(f'{label}: the client\'s copy flies', lambda: client.find(r'knocked on the host: flies from',
                                                                             before['client']), 15)
-            wait(f'{label}: at rest again on the host', lambda: host.find(rest_rx, before['host']), 20)
+            # at rest again, or taken: a knock can send the gun into a player, who picks it up
+            # in flight (gone from both screens: the pickup's own check, not a fault)
+            wait(f'{label}: at rest again on the host, or taken', lambda: host.find(rest_rx, before['host'])
+                 or host.find(r"(took|was taken)", before['host']), 20)
             pause(2.5)
 
         knock(host, 'host knock')
