@@ -545,6 +545,17 @@ pull has it, looking down (more than 45 degrees), out of reach (1 m across,
 2 m up), a wall between, the walk ends on another floor tile. Test:
 `test_coop_shared_gun_pickup`.
 
+**Played (2026-11-29): a background list's door never reached the others.** Two
+copies on Facility (Secret Agent): the client's decoder use reached the host,
+whose list 0x1007 opened door 102 (setup index 0x66) 180 ticks later, but no
+door message went out, so the client's door stayed shut. The host's door,
+lock and destroyed words were gated on `netPlayersWereTicked`, which says
+"the players ran since the last netPoll". A background list runs before the
+frame's players, so for it the flag was always clear. The sends now ask
+`netStagePlayersTicked`: the players have run since the stage loaded. That
+still holds a stage that is loading. Receiving keeps the per-poll flag. Test:
+`coop_world_native.c test_list_words`.
+
 ## Known limits (best effort)
 
 - Guard shots show muzzle flash and sound on clients, but no tracers or

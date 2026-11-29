@@ -174,6 +174,7 @@ static int capture_failed;
  * and are stale between levels, so the mixer reads positions only on a tick
  * that ran the players. */
 static int players_ticked;
+static int stage_ticked;   /* netStagePlayersTicked */
 
 static int voiceSession(void) {
     NetState state = netGetState();
@@ -239,13 +240,19 @@ void netVoiceReset(void) {
     capture_retry_at = 0;
     capture_failed = 0;
     players_ticked = 0;
+    stage_ticked = 0;
 }
 
-void netVoicePlayersTick(void) { players_ticked = 1; }
+void netVoicePlayersTick(void) { players_ticked = 1; stage_ticked = 1; }
 /* The level's players ran since the last netPoll, so g_playerPointers are live
  * (not a stage pool freed by a level change): events may touch them. */
 int netPlayersWereTicked(void) { return players_ticked; }
-void netPlayersTickedReset(void) { players_ticked = 0; }
+/* The level's players have run since it loaded: what the level does now (a host
+ * list's door, a script's blast) is this stage's, whatever part of the frame it is
+ * in. A background list runs before the players in a frame, so it never saw
+ * netPlayersWereTicked set (#379: Facility's decoder door was never sent). */
+int netStagePlayersTicked(void) { return stage_ticked; }
+void netPlayersTickedReset(void) { players_ticked = 0; stage_ticked = 0; }
 
 void netVoiceTick(void) {
     players_ticked = 0;

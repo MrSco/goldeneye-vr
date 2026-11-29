@@ -145,7 +145,9 @@ s32 getTileRoom(StandTile *stan) { (void)stan; return 1; }
 u32 randomGetNext(void) { return 1; }
 static s32 gevrIsExplosiveItem(s32 item) { return item == ITEM_GRENADE; }
 s32 chraiitemsize(u8 *list, s32 offset);
-int netPlayersWereTicked(void) { return 1; }
+static int players_ticked_now = 1, stage_ticked = 1;
+int netPlayersWereTicked(void) { return players_ticked_now; }
+int netStagePlayersTicked(void) { return stage_ticked; }
 void ai(PropDefHeaderRecord *entity, PROP_TYPE type);
 
 /* INSERT_HEADER */
@@ -431,9 +433,29 @@ static void test_guard_guns(void)
     receive_world(snap,snap_len,NULL,NULL); assert(!setup.gun.prop && freed==1);
     host=1; local=s_local_slot=s_host_slot=2;
 }
+/* #379, Facility's decoder door: a background list runs before the frame's players, when
+ * netPlayersWereTicked is not set yet, so the host's door, lock, hold and destroyed
+ * words from such a list never went out. They go once the stage's players have run */
+static void test_list_words(void)
+{
+    unsigned before;
+    init_objects(); active=1; host=1; local=s_local_slot=s_host_slot=2; players_ticked_now=0; stage_ticked=1;
+    before=sends; netSendHostDoorState((ObjectRecord *)&setup.prop, DOORSTATE_OPENING);
+    assert(sends==before+1 && packet[11]==NET_OBJECT_DOOR && packet[12]==DOORSTATE_OPENING);
+    setup.prop.type=PROPDEF_DOOR;
+    netSendHostDoorLock((ObjectRecord *)&setup.prop); assert(sends==before+2 && packet[11]==NET_OBJECT_DOOR_LOCK);
+    netSendHostDoorHold((ObjectRecord *)&setup.prop, 1); assert(sends==before+3 && packet[11]==NET_OBJECT_DOOR_HOLD && packet[12]==1);
+    setup.prop.type=PROPDEF_PROP;
+    objApplyDamage(&setup.autogun,4,NULL,ITEM_AK47,2); assert(sends==before+4 && packet[11]==NET_OBJECT_DESTROYED);
+    /* a stage still loading (its players not run yet): nothing */
+    init_objects(); stage_ticked=0; before=sends;
+    netSendHostDoorState((ObjectRecord *)&setup.prop, DOORSTATE_OPENING);
+    objApplyDamage(&setup.autogun,4,NULL,ITEM_AK47,2); assert(sends==before);
+    players_ticked_now=1; stage_ticked=1;
+}
 int main(void)
 {
-    test_clock(); test_glass(); test_scripts(); test_destroyed(); test_guard_guns(); test_blasts();
+    test_clock(); test_glass(); test_scripts(); test_destroyed(); test_guard_guns(); test_blasts(); test_list_words();
     puts("PASS: countdown/gas, script validation and drop-in replay, glass events/snapshots, destroyed objects, guard guns one for the party, world blast ownership and deduplication");
     return 0;
 }

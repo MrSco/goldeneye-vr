@@ -23,6 +23,7 @@ void netVoiceForgetSlot(uint8_t slot);
 void netVoiceTick(void);
 void netVoicePlayersTick(void);
 int netPlayersWereTicked(void);
+int netStagePlayersTicked(void);   /* the players have run since the stage loaded: its events may go out */
 void netPlayersTickedReset(void);
 void netVoiceReceive(uint8_t slot, uint32_t sequence, const uint8_t *packet, uint16_t size);
 void netVoiceMix(int16_t *stereo, size_t frames);

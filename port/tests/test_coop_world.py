@@ -129,7 +129,8 @@ def main():
             'static bool netSnapshotObjectType(', 'static ObjectRecord *netObjectByIndex(',
             'static int netObjectIndex(', 'static void netSendObjectEvent(',
             'void netSendObjectPickup(',
-            'void netSendObjectDestroyed(',
+            'void netSendObjectDestroyed(', 'void netSendHostDoorState(', 'void netSendHostDoorLock(',
+            'void netSendHostDoorHold(',
             'void netSendHostGlassBreak(', 'static void netSendWorldSnapshot(')),
         'DESTROYED': '\n'.join(block(props, sig) for sig in (
             'bool check_if_destroyable_object_type(', 'void gevrNetObjectDestroyed(ObjectRecord *obj, s32 playernum)\n{')),

@@ -2285,19 +2285,19 @@ void netSendDoorState(ObjectRecord *door, s32 state) {
  * script's lock (propobj.c doorActivate, chrai.c AI_DoorSetLock): the same
  * on every headset. A player's own door still goes as netSendDoorState. */
 void netSendHostDoorState(ObjectRecord *door, s32 state) {
-    if (!netIsHost() || !netCoopActive() || !netPlayersWereTicked()) return;
+    if (!netIsHost() || !netCoopActive() || !netStagePlayersTicked()) return;
     if (state != DOORSTATE_OPENING && state != DOORSTATE_CLOSING && state != DOORSTATE_WAITING) return;
     netSendObjectEvent(s_local_slot, door, NET_OBJECT_DOOR, (int8_t)state);
 }
 
 /* net_coop.c (#379): a list's locked door is held open on every headset, or let go */
 void netSendHostDoorHold(ObjectRecord *door, int hold) {
-    if (!netIsHost() || !netCoopActive() || !netPlayersWereTicked() || !door || door->type != PROPDEF_DOOR) return;
+    if (!netIsHost() || !netCoopActive() || !netStagePlayersTicked() || !door || door->type != PROPDEF_DOOR) return;
     netSendObjectEvent(s_local_slot, door, NET_OBJECT_DOOR_HOLD, (int8_t)(hold ? 1 : 0));
 }
 
 void netSendHostDoorLock(ObjectRecord *door) {
-    if (!netIsHost() || !netCoopActive() || !netPlayersWereTicked() || !door || door->type != PROPDEF_DOOR) return;
+    if (!netIsHost() || !netCoopActive() || !netStagePlayersTicked() || !door || door->type != PROPDEF_DOOR) return;
     netSendObjectEvent(s_local_slot, door, NET_OBJECT_DOOR_LOCK, (int8_t)(uint8_t)((DoorRecord *)door)->keyflags);
 }
 
@@ -2312,7 +2312,7 @@ void netSendHostDoorLock(ObjectRecord *door) {
  */
 static int s_object_destroyed_rx;
 void netSendObjectDestroyed(ObjectRecord *obj, s32 playernum) {
-    if (s_object_destroyed_rx || !netCoopActive() || !netPlayersWereTicked() || !obj) return;
+    if (s_object_destroyed_rx || !netCoopActive() || !netStagePlayersTicked() || !obj) return;
     if (netIsHost())
         netSendObjectEvent(s_local_slot, obj, NET_OBJECT_DESTROYED,
                            (int8_t)(playernum >= 0 && playernum < GEVR_MAX_PLAYERS ? playernum : -1));
