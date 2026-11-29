@@ -1098,6 +1098,8 @@ static void coopReceiveRemove(struct netbuf *b)
 }
 
 static s32 coopHeldHand(const ChrRecord *chr, const PropRecord *prop);   /* below */
+static int coopItemType(int type);                                       /* below */
+extern int netSetupObjectIndex(ObjectRecord *obj);   /* net_core.c: the setup's index, -1 a pool's */
 
 /*
  * propobj.c objDrop, a guard's falling gun (#374). Each machine drops its own copy
@@ -1156,7 +1158,6 @@ extern s32 gevrCoopGunKick(ObjectRecord *obj, const f32 dir[3]);   /* propobj.c 
 extern ObjectRecord *setupGetPtrToCommandByIndex(s32 index);        /* loadobjectmodel.c */
 extern void objDetach(PropRecord *prop);                            /* propobj.c */
 extern void chrpropActivate(PropRecord *prop);                      /* chrprop.c */
-extern int netSetupObjectIndex(ObjectRecord *obj);                  /* net_core.c: the setup's index, -1 a pool's */
 
 #define COOP_GUNS 48
 #define COOP_GUN_REST 1     /* the host's place is known (pos, rot) */

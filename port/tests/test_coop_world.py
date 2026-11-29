@@ -184,7 +184,7 @@ def main():
     own = bounce.index('sub_GAME_7F03FDA8(obj->prop);')
     assert bounce.index('if (gevrAmmoNetworked(obj))') < bounce.index('if (gevrCoopGuardGunShot(obj, world.f, get_cur_playernum()))') < own
     collectable = set(re.findall(r'case (PROPDEF_\w+):', block(props, 'bool objIsCollectable(PropDefHeaderRecord *obj)')))
-    routed = set(re.findall(r'(PROPDEF_\w+)', block(coop, 'static int coopItemType(int type)')))
+    routed = set(re.findall(r'(PROPDEF_\w+)', block(coop, 'static int coopItemType(int type)\n{')))
     assert collectable == routed and len(collectable) == 6, (collectable, routed)
     shot = block(coop, 'int gevrCoopGuardGunShot(')
     assert 'coopItemType(obj->type)' in shot and 'netSetupObjectIndex(obj)' in shot
