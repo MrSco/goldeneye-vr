@@ -8782,7 +8782,8 @@ void objBounce(ObjectRecord *obj, coord3d *arg1)
     }
     {
         /* Co-op (#377, net_coop.c NET_COOP_GUN_SHOT): a guard's dropped gun is one gun
-         * for the party; the host knocks it for every screen (gevrCoopGunKick) */
+         * for the party, and a setup pickup (a gun, armour, a magazine, a key) one object
+         * named by its setup index; the host knocks it for every screen (gevrCoopGunKick) */
         extern int gevrCoopGuardGunShot(ObjectRecord *obj, const f32 dir[3], s32 shooter);
         coord3d world = *arg1;
 

@@ -1520,15 +1520,24 @@ static void coopGunKnock(CoopGun *g, const f32 dir[3])
 }
 
 /* propobj.c objBounce: a shot by player shooter knocks obj (dir: the shot's, in the
- * world). 1 when it is a guard's gun the party shares, and the shot is dealt with
- * here: the host knocks it for everyone; a client's own shot asks the host to, its
+ * world). 1 when it is a guard's gun the party shares or a setup pickup on the floor
+ * (a gun, armour, a magazine, a key: #377, by its setup index), and the shot is dealt
+ * with here: the host knocks it for everyone; a client's own shot asks the host to, its
  * copy flying when the host's word comes; a teammate's shot played on this screen
  * does nothing, its shooter's machine asks */
 int gevrCoopGuardGunShot(ObjectRecord *obj, const f32 dir[3], s32 shooter)
 {
     CoopGun *g;
+    s32 index;
 
-    if (!netCoopActive() || !(g = coopGunOfObj(obj))) return 0;
+    if (!netCoopActive() || !obj) return 0;
+    if (!(g = coopGunOfObj(obj))) {
+        if (netHordeActive() || !coopItemType(obj->type) || !obj->prop || obj->prop->obj != obj || obj->prop->parent ||
+            (obj->runtime_bitflags & RUNTIMEBITFLAG_EMBEDDED) || (index = netSetupObjectIndex(obj)) < 0) return 0;
+        if (!netSlotIsLocalHuman(shooter)) return 1;
+        g = coopGunMake(COOP_GUN_ITEM, index, obj->type);
+        g->obj = obj;
+    }
     if (!netSlotIsLocalHuman(shooter)) return 1;
     if (netIsHost()) coopGunKnock(g, dir);
     else coopSendGun(shooter, NET_COOP_GUN_SHOT, g, dir);
@@ -1702,7 +1711,8 @@ static void coopReceiveGun(int slot, int from_host, struct netbuf *b)
         len = dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2];
         if (len < .5f || len > 1.5f) return;
         g = coopGunFind(kind, guard, hand);
-        if (g && !(g->flags & COOP_GUN_TAKEN)) coopGunKnock(g, dir);
+        if (!g && kind == COOP_GUN_ITEM) g = coopGunMake(kind, guard, hand);   /* a pickup no word has named yet */
+        if (g && !(g->flags & COOP_GUN_TAKEN) && coopGunBind(g)) coopGunKnock(g, dir);
         return;
     }
     if (op == NET_COOP_GUN_REST || op == NET_COOP_GUN_FLY || op == NET_COOP_GUN_KNOCKED) {

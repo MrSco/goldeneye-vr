@@ -448,6 +448,23 @@ drops the new ops (no op of its own; their hand byte is not a hand). Keys a
 script makes at the moment it drops them (`AI_TRYDroppingItem`, a pool object
 with no setup index) are not covered. Test: `test_coop_guard_key_drop`.
 
+**A shot setup pickup.** A setup gun, armour, a magazine or a key lying on
+the floor bounced, when shot, on the shooter's screen only and with its own
+random numbers (ammo crates and guards' guns were already routed). Now it has
+the shared gun's treatment by its setup index (`NET_COOP_GUN_ITEM` with SHOT,
+KNOCKED and REST): the host knocks its copy, every copy flies that knock and
+slides to where the host's comes to rest, and a teammate's shot played on
+another screen moves nothing there. The object stays the setup's pickup, so
+taking it (`NET_OBJECT_PICKUP`) and the objectives that ask for it are as
+before. A runtime object with no setup index (a thrown knife, a hat knocked
+off a guard) keeps the game's own knock. `test_coop_world.py` now lists every
+function that gives an object a flight of its own (`PROJECTILE_SITES`, with
+the reason each is the same on every screen): a new one fails the test until
+someone decides whether it needs routing. It also checks that `objBounce`
+routes all of `objIsCollectable`'s types. Known gap from that list: an object
+falling because its support was destroyed (`objFall`) falls with each
+machine's own random numbers. Test: `test_coop_pickup_shot`.
+
 ## Known limits (best effort)
 
 - Guard shots show muzzle flash and sound on clients, but no tracers or

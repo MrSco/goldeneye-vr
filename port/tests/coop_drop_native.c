@@ -819,3 +819,80 @@ EXPORT int test_coop_guard_key_drop(void) {
     memset(setup_objs, 0, sizeof(setup_objs)); guard_host_slot = -1; guard_of_slot = NULL; g_GlobalTimer = 0;
     return 0;
 }
+
+/*
+ * #377: a setup pickup on the floor (a gun, armour, a magazine, a key), shot. objBounce
+ * threw it on the shooter's screen only, with its own random numbers. Now, as a guard's
+ * gun: the host knocks its copy and every copy flies that knock, rests where the host's
+ * does, and a teammate's shot played on another screen moves nothing there. Taking it
+ * is still the setup pickup's word.
+ */
+static Carried *lying(int i, f32 x) {   /* setup object 40 + i lies on the floor at x */
+    Carried *c = &carried[i];
+    memset(c, 0, sizeof(*c));
+    c->obj.type = i ? PROPDEF_ARMOUR : PROPDEF_KEY;
+    c->obj.prop = &c->prop; c->obj.model = &c->model; c->model.scale = 1;
+    c->prop.type = PROP_TYPE_OBJ; c->prop.obj = (ObjectRecord *)&c->obj; c->prop.flags = PROPFLAG_ENABLED;
+    c->prop.pos = (coord3d){x, -50, 200};
+    matrix_4x4_set_identity(&c->obj.mtx);
+    setup_objs[i] = (ObjectRecord *)&c->obj;
+    return c;
+}
+EXPORT int test_coop_pickup_shot(void) {
+    const f32 dir[3] = {0.6f, 0.0f, -0.8f};
+    for (int i = 0; i < 2; i++) {
+        u8 shot[64], knocked[192]; unsigned shot_size, knocked_size;
+        Carried *c; Projectile flight; coord3d at;
+        int type = i ? PROPDEF_ARMOUR : PROPDEF_KEY;
+        /* the client shoots it: it asks the host, and its own copy does not move yet */
+        is_host = 0; local_slot = 1; coopGunReset(); reset(); g_GlobalTimer = 100;
+        c = lying(i, 200); sends = 0;
+        CHECK(gevrCoopGuardGunShot((ObjectRecord *)&c->obj, dir, 1) == 1);
+        CHECK(sends == 1 && sent[7] == 1 && item_sent(40 + i, type, NET_COOP_GUN_SHOT) == 0);
+        CHECK(!(c->obj.runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE) && c->prop.pos.x == 200);
+        shot_size = sent_size; memcpy(shot, sent, shot_size);
+        /* the host: its screen played that shot as a teammate's (nothing), then the word comes */
+        is_host = 1; local_slot = 0; coopGunReset(); reset(); c = lying(i, 200);
+        sends = 0; CHECK(gevrCoopGuardGunShot((ObjectRecord *)&c->obj, dir, 1) == 1 && sends == 0);
+        CHECK(!(c->obj.runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE));
+        memcpy(sent, shot, shot_size); sent_size = shot_size; deliver(0);
+        CHECK(sends == 1 && sent[7] == 0 && item_sent(40 + i, type, NET_COOP_GUN_KNOCKED) == 0);
+        CHECK(c->obj.runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE);
+        CHECK(fabsf(c->obj.projectile->speed.x - 3.3333333f * dir[0]) < 1e-4f && c->obj.projectile->ownerprop == NULL);
+        flight = *c->obj.projectile; at = c->prop.pos;
+        knocked_size = sent_size; memcpy(knocked, sent, knocked_size);
+        /* it lands; the host says where, once */
+        c->obj.runtime_bitflags &= ~RUNTIMEBITFLAG_HASPROJECTILE; c->prop.pos.x = 260;
+        sends = 0; coopGunHostTick(); coopGunHostTick();
+        CHECK(sends == 1 && item_sent(40 + i, type, NET_COOP_GUN_REST) == 0);
+        {
+            u8 rest[96]; unsigned rest_size = sent_size; memcpy(rest, sent, rest_size);
+            /* the client's copy flies the same knock from the same place, then slides there */
+            is_host = 0; local_slot = 1; coopGunReset(); reset(); c = lying(i, 200);
+            memcpy(sent, knocked, knocked_size); sent_size = knocked_size; sends = 0; deliver(1);
+            CHECK(sends == 0 && (c->obj.runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE));
+            CHECK(!memcmp(&c->prop.pos, &at, sizeof(at)));
+            CHECK(!memcmp(&c->obj.projectile->speed, &flight.speed, sizeof(coord3d)));
+            CHECK(!memcmp(&c->obj.projectile->mtx, &flight.mtx, sizeof(Mtxf)));
+            c->obj.runtime_bitflags &= ~RUNTIMEBITFLAG_HASPROJECTILE; c->prop.pos.x = 250;
+            memcpy(sent, rest, rest_size); sent_size = rest_size; deliver(1);
+            coopGunClientTick(); g_GlobalTimer += COOP_GUN_GLIDE_TICKS; coopGunClientTick();
+            CHECK(c->prop.pos.x == 260 && c->prop.pos.y == -50);
+        }
+        /* still the setup's pickup: taking it is NET_OBJECT_PICKUP's word, not the gun path's */
+        sends = 0; CHECK(gevrCoopGuardGunTaken((ObjectRecord *)&c->obj, 1) == 0 && sends == 0);
+        CHECK(c->obj.type == type && c->prop.obj == (ObjectRecord *)&c->obj);
+    }
+    /* not one the setup placed (no index here), or on a guard: the game's own knock */
+    is_host = 0; local_slot = 1; coopGunReset(); reset();
+    {
+        Carried *c = lying(0, 200); setup_objs[0] = NULL; sends = 0;
+        CHECK(gevrCoopGuardGunShot((ObjectRecord *)&c->obj, dir, 1) == 0 && sends == 0);
+        c = lying(0, 200); c->prop.parent = &pool_holder;
+        CHECK(gevrCoopGuardGunShot((ObjectRecord *)&c->obj, dir, 1) == 0 && sends == 0);
+        c->prop.parent = NULL; c->obj.type = PROPDEF_DOOR;
+        CHECK(gevrCoopGuardGunShot((ObjectRecord *)&c->obj, dir, 1) == 0 && sends == 0);
+    }
+    memset(setup_objs, 0, sizeof(setup_objs)); g_GlobalTimer = 0;
+    return 0;
+}
