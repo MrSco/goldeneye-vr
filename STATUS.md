@@ -5,30 +5,37 @@ in docs/archive/ (the v0.5.15 batch as it stood before release is
 [status-2026-11-10](docs/archive/status-2026-11-10.md)); features keep their
 own notes. No game data is shipped; building publishes nothing.
 
-**Release:** v0.5.32 (versionCode 145, protocol 30), 2026-11-29, tag on
-971bf4db ([notes](docs/releases/v0.5.32.md)): the four reports of #377 (PR
-#378), from a Windows co-op client. (1) A shot that knocks a guard's dropped
-gun moves it on every screen: the host knocks its copy (`gevrCoopGunKick`,
-objBounce's knock with no owner) and sends the flight (`NET_COOP_GUN_KNOCKED`,
-FLY's payload); every copy flies it, then rests and slides as after the drop; a
-client's own shot asks the host (`NET_COOP_GUN_SHOT`); a replayed teammate's
-shot moves nothing. Both ops additive (older peers drop them). (2) The flat
-game's in-between frames on a fast screen (#274) were gated on one player in
-the game, so every online game stayed at 60; now one view on the screen
-(`gevrLocalViewCount`). (3) The watch speeds up 10% a pause to 1.7 again (the
-gesture boost reset it every frame). (4) The MP radar's disc draws: fast3d caps
-a texture rectangle loaded from a block to its tile's masks (the disc's mip
-chain is one 42-row block), and the disc's CI8 palette is looked up again (Dab's
-Mod's draw). Two PC copies on Dam: host's and client's knocks came to rest 0.0
-apart (test hook `knock`); Frame rate 180 gave 180 fps (60 game + 120 redraw)
-in co-op, was 60; the disc on both screens. Gates on 0460b040: `port/tests`
-140 on Windows (the release suite.py passes an XBLA argument to four Bean tests
-that take none; run alone they pass) and 20/20 in WSL, Java, server gate; Quest
-smoke (Dam at 120 fps, closed at once, eeprom unchanged, ini restored, headset
-asleep). 9 downloads from one commit; TestFlight iOS 155, visionOS 30, tvOS 17.
-Not on a headset: co-op, the radar. Next numbers: versionCode 146, TestFlight
-iOS 156 / visionOS 31 / tvOS 18.
-**Before it:** v0.5.31 (versionCode 144, protocol 30), 2026-11-29, tag on
+**Release:** v0.5.33 (versionCode 146, protocol 30), 2026-11-29, tag on
+a07fa282 ([notes](docs/releases/v0.5.33.md)): #379, #380, #381 and the #377
+audit's bug classes (PR #383). Reports: rising doors' folded part took another
+face's texture coordinates (05bcf8e6 reverted to the quad walk; ROM census of 8
+models in test_door_clip.py); a lowercase k drew as an f (the texture cache kept
+an earlier stage's pictures by address: mempResetBank drops the pool's); co-op
+used the deathmatch aim table (gevrSoloRules); a host list's door, lock and
+blast never went out (per-poll flag), and a list-opened locked door is held open
+for the gadget's user; guards' keys and living guards' drops on every screen;
+a client skips the ending scene; a sliding gun's floor tile. Audit: views on the
+screen, not players in the game (ammo counter, pickup text, glass/debris; guard
+test_view_count_checks.py); writes to time-varying game values
+(test_game_state_writes.py); radar disc span (Dab's Mod) and CI4 rectangle
+upload; shared guns kept from pool eviction, stale records cleared, shot setup
+pickups host-knocked, late joiners told where guns lie (test_coop_world.py
+guards). Play test tools/gevr_coop_playtest.py (two hidden PC copies; scenarios
+surrender, keydrop, shotpickup, latejoin, door, outro, pickup) is a release gate
+step; test copies bind 127.0.0.1 (GEVR_TEST_LOOPBACK: no firewall prompt per
+run). Gates: suite 146 tests on Windows with every ROM (suite.py's argument table
+fixed: Bean folder/images and the Mario/Mirror checks now run), WSL 20/20, Java,
+server gate; play test 9/9 x3 and all 8 scenarios on the final build; Quest 3 on
+the branch APK (Dam caption, Bunker) and the release APK (Dam at 120 fps, closed
+at once). Not played: an online deathmatch (lobby automation unfinished), the
+rising door opening in VR. 9 downloads from one commit; TestFlight iOS 156,
+visionOS 31, tvOS 18. Next numbers: versionCode 147, TestFlight iOS 157 /
+visionOS 32 / tvOS 19.
+**Before it:** v0.5.32 (versionCode 145, protocol 30), 2026-11-29, tag on
+971bf4db ([notes](docs/releases/v0.5.32.md)): #377's four reports (PR #378):
+shot guard guns sync, the flat game's fast-screen redraws online, the watch's
+per-pause speed-up, the radar disc.
+**Earlier:** v0.5.31 (versionCode 144, protocol 30), 2026-11-29, tag on
 c3f6cca8 ([notes](docs/releases/v0.5.31.md)): hotfix for report ecbc2428 (PR
 #376): closing the app on Android hung until Android killed it (nativeDestroy's
 audioShutdown joined SDL's audio thread, waiting on an OpenSL buffer a paused
