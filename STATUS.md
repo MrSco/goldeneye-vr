@@ -5,26 +5,31 @@ in docs/archive/ (the v0.5.15 batch as it stood before release is
 [status-2026-11-10](docs/archive/status-2026-11-10.md)); features keep their
 own notes. No game data is shipped; building publishes nothing.
 
-**Release:** v0.5.28 (versionCode 141, protocol 29), 2026-11-26, tag on
+**Release:** v0.5.29 (versionCode 142, protocol 30), 2026-11-28, tag on
+44bf9ecc ([notes](docs/releases/v0.5.29.md)): the Blood patch's splats, drips,
+pools and melee blood (PRs #363, #367); dismemberment reworked from a day of
+headset rounds (every cut capped, pieces at rest, doors; PR #367); several
+ROMs or one zip in a single pick (#361); reload and weapon wheel haptics; the
+loading screen's build on its own thread; co-op scripts ask the whole party
+(#359); one game per PC folder and the PC VR exit (#362, #364); version
+mismatch messages (#352); one sync per Apple device; #365's pairing rule
+(PRs #372, #373, below). Protocol 30: plays online only with v0.5.29. 9
+downloads from one commit; TestFlight iOS 152, visionOS 27 and tvOS 14 with
+iCloud. Gates on 44bf9ecc: `port/tests` 135/135 on Windows and in WSL with
+every ROM, Java 147, server gate (19 kills, 7.8% CPU awake); two PC copies in
+co-op Dam from the packaged zip; the pairing rule played on the PC's flat game
+(the old rule against the new, a copy pair put away and back). Not on a
+headset: this build (the owner played 9ee13ecb and a973357f on Quest 3), VR
+co-op's left hand, the screen-mode switch with a pair. The files were built
+three times: 9ee13ecb (bump), a973357f (#372), 44bf9ecc (#373); only the last
+was published.
+**Before it:** v0.5.28 (versionCode 141, protocol 29), 2026-11-26, tag on
 3ebff7ea ([notes](docs/releases/v0.5.28.md)): online match setup in the game
-on the original N64 screens and the pre-match lobby (PR #343,
-[docs/match-lobby.md](docs/match-lobby.md)), online split screen (PR #332),
-couch co-op and couch drop-in, cross-platform sync over Google Drive
-([docs/cloud-sync.md](docs/cloud-sync.md)) with a save check at START, Vision
-Pro drawing each eye whole (simulator 8-10 -> 60 fps), PRs #333 #336 #338 #350,
-ENet datagrams fit a 1280-byte path (co-op over Tailscale dropped the guest at
-a mission's start) and ENet timeouts as disconnects. Protocol 29: plays online
-only with v0.5.28. 9 downloads from one commit; TestFlight iOS 150, visionOS 25
-and tvOS 12 with iCloud. Gates: `port/tests` 128 on Windows + the 4 WSL-only
-20/20 in WSL, Java 49x3, server gate (23 kills, 6.9% CPU awake); Quest
-release smoke (Dam with Bean, saves unchanged); Quest<->PC co-op both ways;
-all-platform dry run (iPhone/Apple TV/Vision Pro simulators in Dam at 60 fps,
-test_icloud, phone APK on the Pixel 8 emulator, Linux zip in WSLg). Release
-scripts fixed on the way: mac_release.sh exports GEVR_ICLOUD=1, the Drive
-checks use Python zipfile (WSL has no unzip; Git Bash's unzip missed the exes).
+and the pre-match lobby (PR #343), online split screen (PR #332), couch co-op,
+sync over Google Drive, Vision Pro drawing each eye whole.
 **Help wanted:** couch play with real pads, two headsets with the lobby,
 Apple hardware, Steam Frame, PC VR, the START save check by hand.
-**Unreleased (t3/address-new-issues):** co-op background lists ask the whole
+**In v0.5.29 (t3/address-new-issues, PR #359):** co-op background lists ask the whole
 party (#356 Egypt's Golden Gun floor counted one player; #357 Aztec): room,
 near-pad, held-item and height tests pass for anyone, far-from-pad for
 everyone, and a client's console press reaches the host's scripts
@@ -41,7 +46,7 @@ gevr_level.txt. Asked the #356 reporter what confused them in the controls.
 **Next:** the mod system (`mod-system`, #292), host rule against teleporting,
 bolts that move on the meshes, the iCloud dev profiles remade (INVALID since
 Push).
-**Unreleased (t3/check-report-duplicate, reports #47 / 33ea72b8):** PC VR
+**In v0.5.29 (t3/check-report-duplicate, PR #364, reports #47 / 33ea72b8):** PC VR
 over Virtual Desktop offered a crash after a launcher-only run: the session
 went VISIBLE (VD's menu or the headset off), then the process was gone with
 no log. The launcher runs before main.c's cleanup is registered, so its
@@ -50,7 +55,7 @@ PC VR exit ends the session (atexit hooked at instance creation, the marker
 cleared first, "exit: ending the XR session" in gevr.log), and the crash
 marker follows the headset's focus as on Quest (onPause) and Klepton. Built
 on Windows; not tried on a headset (needs VD connected).
-**Unreleased (PR #363, #342 blood on the floor):** the
+**In v0.5.29 (PR #363, #342 blood on the floor):** the
 Blood patch also leaves Perfect Dark's splats, ported from Dab's Mod
 (splat.c/wallhit.c): 0-2 per wound on the level within 180 units behind it,
 drips from wounded guards, a six-splat pool under each body (a Ragdolls body
@@ -73,7 +78,7 @@ spawned bodies, so it makes no pools. Also in #363, for the release notes:
 a shot's hit node stays a pointer through chrpropAddBulletHit (64-bit cut it),
 so a CCTV camera's glass takes the N64's 100x damage again and a door
 window's holes clear when it breaks - a gameplay change, protocol 30 covers it.
-**Unreleased (PR #367, t3/melee-blood, headset rounds 2026-11-28):** Bean
+**In v0.5.29 (PR #367, t3/melee-blood, headset rounds 2026-11-28):** Bean
 ragdoll fixes from the user's Quest rounds: no head inside the head (the body
 keeps its own head section collapsed under a head file, Dab's headsecskel); a
 beheading takes it with the head, so the cap fills the collar flat; a coat
@@ -107,7 +112,7 @@ end it); the shaking-in-place rule (rdJitter) has not fired in a headset log;
 melee blood unchecked in-game on the PC; interpolation on in-between frames
 not started.
 
-**Pairs in co-op and Horde (#365, 2026-11-28):** the missions latched the
+**In v0.5.29, pairs from a second gun (#365, PRs #372 #373, 2026-11-28):** the missions latched the
 deathmatch rule Doubles, so a flat screen's second gun of a kind made a pair
 and took both hands (the original gives ammo; a pair comes from linked guns:
 a setup's link record, a guard's two), and a headset's left hand took only
@@ -121,13 +126,13 @@ player and gevrCopyPairsTick (the gun hand's tick) takes them out of the
 inventory, with the left hand's gun, while g_gevrFlatScreen (no headset, or
 the play mode switch; not a pause or a cutscene) and gives them back in VR.
 Linked guns' pairs are the game's own and stay.
-**Unreleased (t3/separate-dual-hat-models):** dual throwing knives with
+**In v0.5.29 (t3/separate-dual-hat-models, PR #360):** dual throwing knives with
 Oddjob's hat on a flat screen: each hand eases 10 units out so the brims no
 longer overlap (`flat` in gevr_oddjobhat.txt, docs/oddjob-hat.md); PC-tested
 with the N64, Bean and GE-X hands at 16:9 and 4:3 (4:3 brims under the ammo
 counters: user OK), not yet on the Quest's 2D screen. GE-X's held hat sits mostly
 below the flat screen's bottom edge (one knife or two): user OK, left as is.
-**Unreleased (t3/bulk-rom-import):** e-ee's request: the main Choose ROM file... takes
+**In v0.5.29 (t3/bulk-rom-import, PR #361):** e-ee's request: the main Choose ROM file... takes
 several files or one zip of everything. gevr_romimport.c reads each in place (seeking,
 zips in zips one level): ROMs sorted by header (GE -> ge.z64, GE-X -> Mods page, hacks
 -> campaign files, no campaign switch); the XBLA copy (any form, incl. the retail zip
@@ -137,7 +142,7 @@ outcome and Bean/CE progress. test_rom_import.py, test_bean_import.py; Windows h
 runs with the real ROM + retail zip + CE zip (one zip, and 3 files): all three land.
 Quest APK builds; not yet tried on the headset. One flaky Windows 'could not finish
 importing' (pc_mods movePath, passed on rerun).
-**Before it:** v0.5.27 (versionCode 140, protocol 27), tag on 37cd0d7a
+**Earlier:** v0.5.27 (versionCode 140, protocol 27), tag on 37cd0d7a
 ([notes](docs/releases/v0.5.27.md)): volumetric explosions (#249), scrolling
 monitors (#309), Steam Frame scope (#321).
 **Earlier:** v0.5.26 (versionCode 139, protocol 27), tag on e8ca03bd
