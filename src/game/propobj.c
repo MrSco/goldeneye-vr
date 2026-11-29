@@ -13747,51 +13747,15 @@ void doorBuildClippedVertices(DoorRecord *inDoor)
             door->unkcc[i] = src->Vertices[i];
         }
 
-        if (door->doorType == DOORTYPE_VERTICAL)
-        {
-            /*
-             * The part risen above the frame folds down to the frame line
-             * (the bounding box's top comes down as the door opens, see
-             * doorUpdateBbox), as the original did; left whole, the panel
-             * shows through the wall it slides into (z-fighting, and its top
-             * face in the room above: two-headset test). The original walked
-             * four-vertex quads, which the wall panels are not; each vertex
-             * here finds its own partner below it (same x and z) for the
-             * texture coordinates. The shards seen before came from the
-             * per-frame vertex arena, fixed above.
-             */
-            Vertex *dst = ((struct ModelRwData_DisplayList_CollisionRecord *)inDoor)->Vertices;
-
-            for (i = 0; i < src->numVertices; i++)
-            {
-                Vertex *below = NULL;
-
-                cur = &src->Vertices[i];
-                if (cur->coord.y < cutoff)
-                {
-                    continue;
-                }
-                for (k = 0; k < src->numVertices; k++)
-                {
-                    Vertex *other = &src->Vertices[k];
-
-                    if (other->coord.x == cur->coord.x && other->coord.z == cur->coord.z
-                        && other->coord.y < cur->coord.y
-                        && (below == NULL || other->coord.y > below->coord.y))
-                    {
-                        below = other;
-                    }
-                }
-                if (below != NULL)
-                {
-                    dst[i].s = ((cur->coord.y - cutoff) * (below->s - cur->s) / (cur->coord.y - below->coord.y)) + cur->s;
-                    dst[i].t = ((cur->coord.y - cutoff) * (below->t - cur->t) / (cur->coord.y - below->coord.y)) + cur->t;
-                }
-                dst[i].coord.y = cutoff;
-            }
-            return;
-        }
-
+        /*
+         * Each quad of four vertices folds what is past the frame line onto
+         * it, its texture coordinates taken along its own edge (#381), as the
+         * original and Dab's Mod (door0f08cb20) do. A rising door's faces
+         * share their corners' x and z with its underside and with the
+         * stripes painted on them, which have other texture coordinates: a
+         * partner looked for among all the vertices was often one of those,
+         * and the picture smeared across the door as it rose.
+         */
         for (i = 0; i < src->numVertices / 4; i++)
         {
             for (j = 0; j < 4; j++)
