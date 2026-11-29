@@ -787,13 +787,19 @@ extern f32 watch_transition_time;
 
 static s32 gevrWatchOpeningByGesture(s32 inlevel)
 {
-    static f32 normalspeed = -1.0f;
+    static f32 boosted = -1.0f;   /* the speed this wrote, while a gesture opens the watch */
+    static f32 own;               /* the game's own speed under it */
     s32 opening = FALSE;
 
-    if (normalspeed < 0.0f)
+    /* the game's own speed: it starts each level at 0.91 and gains 10% with each
+     * pause, up to 1.7 (trigger_solo_watch_menu; #377: resetting it each frame kept
+     * every pause as slow as the first). Only this boost is undone, and only if the
+     * game has not set a speed of its own since. */
+    if (boosted >= 0.0f && watch_transition_time == boosted)
     {
-        normalspeed = watch_transition_time;
+        watch_transition_time = own;
     }
+    boosted = -1.0f;
     if (g_gevrWatchGesturePending)
     {
         g_gevrWatchGesturePending = 0;
@@ -828,7 +834,11 @@ static s32 gevrWatchOpeningByGesture(s32 inlevel)
         s_gevrGestureWait = 0;
     }
 
-    watch_transition_time = opening ? normalspeed * GEVR_WATCH_OPEN_SPEED : normalspeed;
+    if (opening)
+    {
+        own = watch_transition_time;
+        boosted = watch_transition_time = own * GEVR_WATCH_OPEN_SPEED;
+    }
     return opening;
 }
 
