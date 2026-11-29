@@ -2758,16 +2758,22 @@ static int coopPartyPastDoor(DoorRecord *door, int side)
     return 1;
 }
 
+static int coopListGadgetUser(const void *list, const ObjectRecord *obj);   /* below */
+
 /* chrai.c AI_DoorOpen, the host: a list opened this door, for the run's player */
 void gevrCoopHoldScriptDoor(AIRecord *list, DoorRecord *door)
 {
-    s32 opener = gevrCoopGadgetUser(list);
+    /* the gadget's user: Facility's list opens the door 180 ticks after it takes the
+     * decoder's use, so not only in that tick; else the list's Bond, if at the door */
+    s32 opener = coopListGadgetUser(list, (ObjectRecord *)door);
+    s32 used = opener >= 0;
     s32 side, free = -1;
 
-    if (opener < 0) opener = get_cur_playernum();
+    if (!used) opener = get_cur_playernum();
     if (!gevrCoopHostGuards() || !door || !door->prop || !door->keyflags || (door->flags & PROPFLAG_DOOR_KEEPOPEN) ||
         !coopPlayerTargetable(opener)) return;
-    {   /* opened for a player at it (a gadget, a press, a room), not for guards across the level */
+    if (!used)
+    {   /* opened for a player at it (a press, a room), not for guards across the level */
         f32 dx = g_playerPointers[opener]->prop->pos.x - door->prop->pos.x;
         f32 dz = g_playerPointers[opener]->prop->pos.z - door->prop->pos.z;
         if (dx * dx + dz * dz > COOP_HELD_DOOR_REACH * COOP_HELD_DOOR_REACH) return;
@@ -2929,6 +2935,10 @@ static u8 s_gadget_next;
 static s8 s_gadget_user = -1;               /* the use a list just took */
 static const void *s_gadget_list;
 static s32 s_gadget_tick;
+static s8 s_gadget_took_by = -1;            /* the last use a list took: by whom, on what, when */
+static const void *s_gadget_took_list;
+static const ObjectRecord *s_gadget_took_obj;
+static s32 s_gadget_took_at;
 
 static void coopRememberGadgetUser(s32 tag, int slot)
 {
@@ -2947,6 +2957,9 @@ static void coopGadgetReset(void)
     s_gadget_next = 0;
     s_gadget_user = -1;
     s_gadget_list = NULL;
+    s_gadget_took_by = -1;
+    s_gadget_took_list = NULL;
+    s_gadget_took_obj = NULL;
 }
 
 void gevrCoopReportGadgetUse(ObjectRecord *obj)
@@ -2957,6 +2970,7 @@ void gevrCoopReportGadgetUse(ObjectRecord *obj)
     if (!obj || !netCoopActive() || !netSlotIsLocalHuman(me)) return;
     tag = coopTagOf(obj);
     if (tag < 0) return;
+    COOP_LOG("player %d uses a gadget on tagged object %d%s", me, tag, netIsHost() ? "" : ": the host is told");
     if (netIsHost()) coopRememberGadgetUser(tag, me);
     else if (gevrCoopPuppets()) coopSendEventFor(me, NET_COOP_EVENT_GADGET, tag, 0, 1);
 }
@@ -2966,6 +2980,7 @@ static void coopApplyGadgetUse(int slot, s32 tag)
     ObjectRecord *obj = objFindByTagId(tag);
 
     if (!obj) return;
+    COOP_LOG("player %d used a gadget on tagged object %d", slot, tag);
     obj->state |= PROPSTATE_ACTIVATED;
     coopRememberGadgetUser(tag, slot);
 }
@@ -2986,6 +3001,24 @@ void gevrCoopGadgetTaken(ObjectRecord *obj, const void *list)
     }
     s_gadget_list = list;
     s_gadget_tick = g_GlobalTimer;
+    if (s_gadget_user >= 0) {
+        s_gadget_took_list = list;
+        s_gadget_took_obj = obj;
+        s_gadget_took_by = s_gadget_user;
+        s_gadget_took_at = g_GlobalTimer;
+    }
+}
+
+/* net_coop.c gevrCoopHoldScriptDoor: who used a gadget on obj for this list, -1 none;
+ * what a list does after the use (a door it opens, seconds on) is that player's, once */
+#define COOP_GADGET_FOLLOWUP_TICKS (30 * 60)
+static int coopListGadgetUser(const void *list, const ObjectRecord *obj)
+{
+    int by = s_gadget_took_by;
+    if (by < 0 || list != s_gadget_took_list || obj != s_gadget_took_obj ||
+        g_GlobalTimer - s_gadget_took_at > COOP_GADGET_FOLLOWUP_TICKS || !g_playerPointers[by]) return -1;
+    s_gadget_took_by = -1;
+    return by;
 }
 
 /* chrai.c, AI_IFBondHasItemEquipped: whose hands, -1 the list's own player.

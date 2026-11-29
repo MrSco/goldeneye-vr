@@ -115,6 +115,7 @@ parts = {
         block(coop, "static void coopApplyGadgetUse("),
         block(coop, "void gevrCoopGadgetTaken("),
         block(coop, "int gevrCoopGadgetUser("),
+        coop[coop.index("#define COOP_GADGET_FOLLOWUP_TICKS"):coop.index("/*", coop.index("#define COOP_GADGET_FOLLOWUP_TICKS"))],
     )),
     "TANK": bondview[tank_start:tank_end],
     "TANK_SEND": "\n\n".join((

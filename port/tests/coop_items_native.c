@@ -119,6 +119,7 @@ s32 g_BondCanEnterTank;
 
 /* INSERT_GRANT */
 
+#define COOP_LOG(...) ((void)0)
 /* INSERT_GADGET */
 
 /* #356/#357: a background list (one of g_ActiveChrs) and a guard */
@@ -517,7 +518,7 @@ static void test_script_door_hold(void)
     memset(&tag, 0, sizeof(tag)); tag.ID = 7; tag.TaggedObject = (ObjectRecord *)&door;
     ptr_last_tag_entry_type16 = (u32 *)&tag;
     for (int i = 0; i < 4; i++) { occupied[i] = i < 2; spectator[i] = 0; downed[i] = 0; g_playerPointers[i]->bonddead = 0; }
-    g_playerPointers[0]->prop->pos.x = -20.0f;   /* the host's player, outside */
+    g_playerPointers[0]->prop->pos.x = -530.0f;  /* the host's player, outside, 5 m off (the list's Bond) */
     g_playerPointers[1]->prop->pos.x = -10.0f;   /* the teammate with the decoder, at the door */
 
     /* the teammate uses the decoder: its machine tells the host */
@@ -538,6 +539,8 @@ static void test_script_door_hold(void)
     AiListp = (AIRecord *)list; Offset = 0; goto_offset = 3; goto_calls = 0; door_moves = door_holds = 0;
     run_gadget_check();
     assert(goto_calls == 1 && Offset == 3);
+    /* Facility's list: the decoder's sounds and 180 ticks of its timer, then the door */
+    g_GlobalTimer += 181;
     run_door_open();
     assert(Offset == 3 + (s32)sizeof(AiDoorOpenRecord));
     assert(door_moves == 1 && door.openstate == DOORSTATE_OPENING);

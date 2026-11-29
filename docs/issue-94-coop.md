@@ -556,6 +556,17 @@ frame's players, so for it the flag was always clear. The sends now ask
 still holds a stage that is loading. Receiving keeps the per-poll flag. Test:
 `coop_world_native.c test_list_words`.
 
+**Played: the decoder door's hold named the wrong player.** Facility's list
+takes the decoder's use, plays its sounds, waits 180 ticks and then opens the
+door. By then the use's user (`gevrCoopGadgetUser`, that tick only) was gone,
+the list's Bond was the host 8 m off, and the 4 m rule let the door shut
+itself. The last use a list took is now kept for that list and object for
+30 s, once (`coopListGadgetUser`), and the door is held for that player. Logs:
+`coop: player N uses a gadget on tagged object T` (the user's machine) and
+`used a gadget on` (the host). Played after both fixes, the door was open on
+both screens 22 s on (0.95 of the way, both), and shut on both, still locked
+(`keyflags 0x8`), once the host had walked through.
+
 ## Known limits (best effort)
 
 - Guard shots show muzzle flash and sound on clients, but no tracers or
