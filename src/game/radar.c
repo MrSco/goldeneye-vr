@@ -169,6 +169,26 @@ Gfx *display_red_blue_on_radar(Gfx *DL)
     gDPSetCombineLERP(DL++, 0, 0, 0, PRIMITIVE, PRIMITIVE, 0, TEXEL0, 0, 0, 0, 0, PRIMITIVE, PRIMITIVE, 0, TEXEL0, 0);
     gDPSetPrimColor(DL++, 0, 0, 0x00, 0x00, 0x00, 0xA0);
 
+#ifdef GEVR
+    /*
+     * Dab's Mod (gehud.c): less the picture's first row, which is not the disc's (a
+     * few stray opaque texels, a row of grey dashes over the radar at a window's size
+     * that a 240 line screen never resolved), and 31 texels across and 30 down from
+     * centre to centre: stretched over more pixels than the N64's one texel a pixel,
+     * the game's span wraps its last rows round to the first.
+     */
+    gSPTextureRectangle(
+        DL++,
+        (start_left - 0x10 * radar_scale) << 2,
+        (start_top - (RADAR_RECT1_OFFSET - 1) * radar_scale) << 2,
+        (start_left + 0x10 * radar_scale) << 2,
+        (start_top + RADAR_RECT1_OFFSET * radar_scale) << 2,
+        G_TX_RENDERTILE,
+        0x10,
+        0x30,
+        (31 * 0x400) / (0x20 * radar_scale),
+        (30 * 0x400) / ((2 * RADAR_RECT1_OFFSET - 1) * radar_scale));
+#else
     gSPTextureRectangle(
         DL++,
         (start_left - 0x10 * radar_scale) << 2,
@@ -180,6 +200,7 @@ Gfx *display_red_blue_on_radar(Gfx *DL)
         0x10,
         0x400 / radar_scale,
         RADAR_RECT1_D / radar_scale);
+#endif
     
     DL = microcode_constructor_related_to_menus(DL, start_left - 2 * radar_scale, start_top - 2 * radar_scale,
                                                   start_left + 2 * radar_scale, start_top + 2 * radar_scale, 0x40);
