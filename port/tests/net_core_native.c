@@ -388,6 +388,22 @@ EXPORT int test_core_pve_voice_teammates(void) {
     }
     return 0;
 }
+/* The missions leave the host's Dual wield choice behind (#365): a headset's left
+ * hand takes any gun carried, as solo's, and no flat screen pairs a second copy. */
+EXPORT int test_core_pve_hands(void) {
+    fixture(SCENARIO_NORMAL);s_lobby_state.config.dual_wield=NET_DUAL_DOUBLES;
+    netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_IN_PROGRESS;
+    CHECK(netActiveDualWield()==NET_DUAL_DOUBLES && netActiveCopiesPair());
+    s_lobby_state.config.dual_wield=NET_DUAL_OFF;netLatchRoundSettings();
+    CHECK(!netActiveDualWield() && !netActiveCopiesPair());
+    const uint8_t modes[2]={NET_MODE_HORDE,NET_MODE_COOP};
+    for(int m=0;m<2;m++) for(int dual=NET_DUAL_OFF;dual<=NET_DUAL_ANY;dual++) {
+        fixture(SCENARIO_NORMAL);s_lobby_state.config.mode=modes[m];s_lobby_state.config.dual_wield=(uint8_t)dual;
+        netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_IN_PROGRESS;
+        CHECK(netActiveDualWield()==NET_DUAL_ANY && !netActiveCopiesPair());
+    }
+    return 0;
+}
 EXPORT int test_core_live_voice(void) {
     fixture(0);netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_IN_PROGRESS;
     NetMatchConfig c=s_lobby_state.config;c.voice_mode=1;c.stage=31;netLobbySetConfig(&c);

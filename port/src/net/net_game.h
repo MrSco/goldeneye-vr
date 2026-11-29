@@ -80,6 +80,7 @@ int gevrNetSlotLoadout(int slot, int k);
 unsigned char gevrNetItemAt(int idx);
 int netStageEligible(int idx);
 int netActiveDualWield(void);
+int netActiveCopiesPair(void);   /* flat screens: a second gun of a kind makes the pair (deathmatch only) */
 int netActiveFunFlags(void);
 int netActiveLineMode(void);
 int netActiveGunSize(void);

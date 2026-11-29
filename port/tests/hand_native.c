@@ -18,7 +18,7 @@ int gevrVrTriggerDown[2];
 struct player *g_CurrentPlayer;
 static struct player player;
 static InvItem pair;
-static int online, mode, spectator, remote;
+static int online, mode, spectator, remote, pve;
 static int gexHands[2];
 s32 gevrGexHeld(s32 hand) { return gexHands[hand]; }
 int gevrItemAs(int item) { return item; } /* GoldenEye: every item behaves as itself */
@@ -30,6 +30,7 @@ static const char *missionName;
 s32 g_gevrStereo = 1;
 bool netIsActive(void) { return online; }
 int netActiveDualWield(void) { return mode; }
+int netActiveCopiesPair(void) { return mode && !pve; }   /* deathmatch only (net_core.c) */
 int netGetLocalSlot(void) { return 0; }
 s32 get_cur_playernum(void) { return remote; }
 s32 getPlayerCount(void) { return online ? 3 : 1; }
@@ -109,7 +110,7 @@ static void reset(void) {
     memset(owned, 0, sizeof(owned)); memset(reserve, 0, sizeof(reserve));
     gevrVrTriggerDown[0] = gevrVrTriggerDown[1] = 0;
     s_gevrAutoPick[0] = s_gevrAutoPick[1] = -1; VrAutoSwitchKeepMs = 800; nowUs = 1000000;
-    g_CurrentPlayer = &player; g_gevrStereo = 1; online = mode = spectator = remote = 0;
+    g_CurrentPlayer = &player; g_gevrStereo = 1; online = mode = spectator = remote = pve = 0;
     player.ptr_hand_weapon_buffer[GUNLEFT] = (void *) 1;
     inventoryCount = 5;
     missionName = NULL;
@@ -606,6 +607,13 @@ static int pickup(int item) {
     int before=gevrWeaponOwned(item),added=bondinvAddWeaponByProp(&prop);
     reserve[item]+=7;gevrWeaponPickedUp(item,before);return added;
 }
+/* the second gun of a setup's pair, or of a guard's two (propweaponSetDual) */
+static int pickupLinked(int item) {
+    WeaponObjRecord weapon={0};PropRecord prop={0};
+    prop.type=PROP_TYPE_WEAPON;prop.obj=(ObjectRecord*)&weapon;
+    weapon.type=PROPDEF_COLLECTABLE;weapon.weaponnum=item;weapon.LinkedWeaponType=item;
+    return bondinvAddWeaponByProp(&prop);
+}
 EXPORT int test_pickup_ownership(void) {
     reset();CHECK(!gevrHandItemAllowed(GUNLEFT,ITEM_WPPK));
     CHECK(pickup(ITEM_WPPK));CHECK(gevrHandItemAllowed(GUNLEFT,ITEM_WPPK));
@@ -631,6 +639,22 @@ EXPORT int test_pickup_ownership(void) {
     reset();online=1;mode=NET_DUAL_OFF;CHECK(pickup(ITEM_WPPK));CHECK(!gevrLeftPanelAvailable());
     mode=NET_DUAL_DOUBLES;CHECK(gevrHandItemAllowed(GUNLEFT,ITEM_WPPK));CHECK(!gevrHandItemAllowed(GUNLEFT,ITEM_AK47));
     mode=NET_DUAL_ANY;CHECK(gevrHandItemAllowed(GUNLEFT,ITEM_AK47));
+    // A flat screen. Deathmatch's Dual wield rule: a second copy makes the pair, in both hands.
+    reset();g_gevrStereo=0;online=1;mode=NET_DUAL_DOUBLES;CHECK(pickup(ITEM_WPPK));
+    CHECK(pair.type==INV_ITEM_DUAL && gevrHandSelected(GUNLEFT)==ITEM_WPPK);
+    // Co-op and Horde keep the original's (#365): a second copy is ammo, the hands stay,
+    reset();g_gevrStereo=0;online=1;mode=NET_DUAL_ANY;pve=1;CHECK(!pickup(ITEM_WPPK));
+    CHECK(pair.type!=INV_ITEM_DUAL && gevrHandSelected(GUNLEFT)==ITEM_GRENADE);
+    // and linked guns still make their pair.
+    CHECK(pickupLinked(ITEM_WPPK) && pair.type==INV_ITEM_DUAL);
+    // Solo on a flat screen, the same.
+    reset();g_gevrStereo=0;CHECK(!pickup(ITEM_WPPK));CHECK(pair.type!=INV_ITEM_DUAL);
+    CHECK(pickupLinked(ITEM_WPPK) && pair.type==INV_ITEM_DUAL);
+    // A headset in co-op has solo's hands: a second copy pairs, and the left takes any gun carried.
+    reset();online=1;mode=NET_DUAL_ANY;pve=1;CHECK(gevrHandItemAllowed(GUNLEFT,ITEM_AK47));
+    CHECK(!gevrHandItemAllowed(GUNLEFT,ITEM_WPPK));CHECK(pickup(ITEM_WPPK));
+    CHECK(pair.type==INV_ITEM_DUAL && gevrHandItemAllowed(GUNLEFT,ITEM_WPPK));
+    CHECK(!player.hands[GUNLEFT].weapon_animation_trigger);
     CHECK(!gevrWeaponUsesCopies(ITEM_GRENADE));CHECK(!gevrWeaponUsesCopies(ITEM_CAMERA));
     CHECK(gevrWeaponUsesCopies(ITEM_AK47));CHECK(gevrWeaponUsesCopies(ITEM_WPPK));
     reset();player.hands[GUNRIGHT].weaponnum=ITEM_FIST;owned[ITEM_SNIPERRIFLE]=1;

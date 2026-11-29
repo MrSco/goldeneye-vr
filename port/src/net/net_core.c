@@ -542,10 +542,13 @@ static void netLatchRoundSettings(void) {
     s_round.config = s_lobby_state.config;
     if (netModePve(s_round.config.mode)) {
         /* the solo mission's rules, not the host's deathmatch settings riding
-         * along: no spawn kits, a second gun of a kind pairs as in solo (#94) */
+         * along: no spawn kits, and each player's hands as in solo (#94, #365).
+         * In a headset the left hand takes any gun carried, and a second gun of
+         * a kind makes the pair; on a flat screen a pair comes from linked guns
+         * alone, as the original's (netActiveCopiesPair) */
         s_round.config.scenario = SCENARIO_NORMAL;
         s_round.config.loadouts = 0;
-        s_round.config.dual_wield = NET_DUAL_DOUBLES;
+        s_round.config.dual_wield = NET_DUAL_ANY;
         s_round.config.game_length = 0;
     }
     s_round.departed_score[0] = s_round.departed_score[1] = 0;
@@ -612,6 +615,10 @@ static bool netReadRoundSettings(struct netbuf *buf, NetRoundSettings *r) {
 }
 
 int netActiveDualWield(void) { return netIsActive() ? s_round.config.dual_wield : 0; }
+/* Deathmatch's house rule, for a flat screen: picking up a second gun of a kind
+ * makes the pair. Not in the missions (co-op, Horde): the original gives ammo
+ * there, and a pair only from linked guns (bondinv.c bondinvAddWeaponByProp, #365). */
+int netActiveCopiesPair(void) { return netActiveDualWield() && !netModePve(s_round.config.mode); }
 int netActiveLoadoutItem(int slot, int k) {
     return netIsActive() && s_round.config.loadouts && slot >= 0 && slot < GEVR_MAX_PLAYERS &&
            k >= 0 && k < 4 && netItemIndexOf(s_round.loadout[slot][k]) >= 0 ? s_round.loadout[slot][k] : 0;
@@ -3052,7 +3059,7 @@ NetMatchConfig netMatchConfigFromSettings(void) {
         c.horde_start_wave=(uint8_t)(VrHordeStartWave<1?1:VrHordeStartWave>NET_HORDE_MAX_START_WAVE?NET_HORDE_MAX_START_WAVE:VrHordeStartWave);
         c.friendly_fire=VrHordeFriendlyFire!=0;
         c.max_players=NET_COOP_MAX_PLAYERS;c.bot_mode=NET_BOT_OFF;
-        c.scenario=0;c.game_length=0;c.loadouts=0;c.dual_wield=NET_DUAL_DOUBLES;c.handicaps=0;
+        c.scenario=0;c.game_length=0;c.loadouts=0;c.dual_wield=NET_DUAL_ANY;c.handicaps=0;
         c.lobby=0;c.warmup=0;
         return c;
     }

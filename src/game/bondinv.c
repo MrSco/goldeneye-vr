@@ -362,6 +362,10 @@ int bondinvAddDoublesInvItem(ITEM_IDS right, ITEM_IDS left)
             item->type_inv_item.type_dual.weapon_left  = left;
             bondinvInsertItem(item);
         }
+#ifdef GEVR
+        /* which pairs a player came by, for a report (#365) */
+        sysLogPrintf(LOG_NOTE, "inventory: pair %d/%d for player %d%s", right, left, get_cur_playernum(), item ? "" : " (no slot free)");
+#endif
         return TRUE;
     }
     else
@@ -493,7 +497,12 @@ int bondinvAddWeaponByProp(PropRecord *prop)
             s8 weaponnum = weapon->weaponnum;
 #ifdef GEVR
             extern s32 g_gevrStereo;
-            if ((g_gevrStereo || netActiveDualWield()) && bondinvHasInvItem(weaponnum) &&
+            /* Ours, not the original's, which pairs linked guns alone (below): a
+             * second gun of a kind makes the pair. In a headset always, for the
+             * left hand to take; on a flat screen by deathmatch's Dual wield rule
+             * only, where both hands switch to it. A flat screen's missions, solo
+             * and co-op and Horde, keep the original's (#365). */
+            if ((g_gevrStereo || netActiveCopiesPair()) && bondinvHasInvItem(weaponnum) &&
                 (g_gevrStereo ? gevrWeaponUsesCopies(weaponnum) :
                     bondwalkItemCheckBitflags(weaponnum, WEAPONSTATBITFLAG_CAN_DUAL_WIELD)) &&
                 !bondinvHasDualWeapon(weaponnum, weaponnum)) {
