@@ -2482,6 +2482,47 @@ static void gevrMpLaunch(bool &startMatch)
     startMatch = true;
 }
 
+#ifdef GEVR_PC
+/*
+ * PORT test hook (tools/gevr_coop_playtest.py): gevr_net.txt in the game's folder,
+ * as gevr_level.txt and gevr_cheat.txt. "host [coop|deathmatch|horde]" (co-op if no
+ * mode) is the Host button: hosting and into the match, the mission select for
+ * co-op. "join <address>[:port]" joins it as Direct IP does (gevrJoinAddress, then
+ * gevrJoinAddressTick's netConnect). Read once a ROM is chosen, then deleted.
+ */
+static void gevrNetHookProbe(bool &startMatch, bool romReady)
+{
+    static unsigned tick;
+    const char *path = "gevr_net.txt";
+    if ((++tick % 15) != 0 || !romReady) return;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    char word[16] = "", arg[128] = "";
+    const int n = fscanf(f, "%15s %127s", word, arg);
+    fclose(f);
+    unlink(path);
+    if (n < 1) {
+        vr_log("nethook: empty");
+    } else if (netIsActive()) {
+        vr_log("nethook: '%s' ignored: already %s", word, netIsHost() ? "hosting" : "joined");
+    } else if (strcmp(word, "host") == 0) {
+        VrMpMode = strcmp(arg, "deathmatch") == 0 ? NET_MODE_DEATHMATCH
+                 : strcmp(arg, "horde") == 0      ? NET_MODE_HORDE
+                                                  : NET_MODE_COOP;
+        vr_log("nethook: host (mode %d)", VrMpMode);
+        s_hostVisibility = nullptr;
+        gevrMpStartHosting();
+        gevrMpLaunch(startMatch);
+        if (!netIsHost()) vr_log("nethook: host failed: %s", s_mp.onlineMessage.c_str());
+    } else if (strcmp(word, "join") == 0 && n == 2) {
+        vr_log("nethook: join %s", arg);
+        if (!gevrJoinAddress(arg)) vr_log("nethook: join failed: %s", s_mp.onlineMessage.c_str());
+    } else {
+        vr_log("nethook: unknown '%s'", word);
+    }
+}
+#endif
+
 void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady) {
     auto &hostedCode = s_mp.hostedCode;
     auto &onlineMessage = s_mp.onlineMessage;
@@ -2500,6 +2541,9 @@ void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady
     vrEnsurePlayerName(); // here, not at launcher start: the settings load on the first frame
     // the last character chosen in a match: the one a join asks for (the game's Select Character saves it)
     netSetPreferredCharacter((uint8_t)VrMpChr);
+#ifdef GEVR_PC
+    gevrNetHookProbe(startMatch, romReady);
+#endif
     gevrJoinAddressTick();
     for (int i = 0; i < 32; ++i) {
         const std::string raw = gevrJavaString("lobbyEvent");

@@ -326,6 +326,16 @@ or raises its window, so a test runs while someone uses the computer; with
 and a scripted run takes only its own virtual pads, never a real pad someone
 is using in another window.
 
+A test can answer what the game logs: `gevr_script.txt` in the game's folder
+holds script lines whose times count from when it is read (added to the
+running script), and `gevr_net.txt` is the launcher's online buttons:
+`host [coop|deathmatch|horde]` (Host) or `join ADDRESS[:PORT]` (Direct IP).
+Both are read a few times a second and deleted, as `gevr_level.txt`,
+`gevr_cheat.txt` and `gevr_warp.txt` are. `tools/gevr_coop_playtest.py` uses
+them to play online co-op with two hidden copies and check what each player
+sees (#377); `port/tests/test_coop_playtest.py` runs it when `GEVR_PC_EXE_DIR`
+names a build folder.
+
 What it took:
 
 - `port/flat/flat_headset.c`: the server's "no headset" answers, now shared

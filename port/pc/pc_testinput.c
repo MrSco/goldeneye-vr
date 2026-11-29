@@ -45,7 +45,8 @@
  *                            "pick !" opens the real one, outside Windows (the
  *                            Apple TV's upload dialog, port/tvos/tvos_upload.mm).
  *
- * '#' starts a comment.
+ * '#' starts a comment. gevr_script.txt adds lines to a running script
+ * (tiLiveProbe), their times counted from when it is read.
  */
 
 #include <stdio.h>
@@ -145,21 +146,14 @@ static s32 s_pickCount;
 static char s_pickPending[400];
 static s32 s_pickWaiting;
 
-static void tiLoad(void)
+/*
+ * Script lines from f, each at base + its time, into the commands still to
+ * run, in time order: the script, or gevr_script.txt's lines (tiLiveProbe).
+ */
+static void tiReadLines(FILE *f, u32 base)
 {
-	const char *path = sysArgGetString("--input-script");
 	char line[512];
-	FILE *f;
 
-	s_active = 0;
-	if (!path || !*path) {
-		return;
-	}
-	f = fopen(path, "r");
-	if (!f) {
-		sysLogPrintf(LOG_ERROR, "input script: can't open %s", path);
-		return;
-	}
 	while (fgets(line, sizeof(line), f) && s_count < TI_MAX) {
 		struct ticmd *c = &s_cmds[s_count];
 		char word[32] = "", arg[48] = "", extra[32] = "";
@@ -172,7 +166,7 @@ static void tiLoad(void)
 		n = sscanf(line, "%u %31s %47s %31s %d", &at, word, arg, extra, &c->c);
 		c->b = atoi(extra);
 		if (n < 2) continue;
-		c->at = at;
+		c->at = base + at;
 		if (!strcmp(word, "capture")) c->kind = TI_CAPTURE;
 		else if (!strcmp(word, "release")) c->kind = TI_RELEASE;
 		else if (!strcmp(word, "click")) { c->kind = TI_CLICK; c->a = n >= 3 ? atoi(arg) : 100; }
@@ -243,11 +237,53 @@ static void tiLoad(void)
 			sysLogPrintf(LOG_ERROR, "input script: unknown command %s", word);
 			continue;
 		}
-		s_count++;
+		/* after any still to run that is due no later */
+		for (s32 i = s_count++; i > s_next && s_cmds[i - 1].at > s_cmds[i].at; i--) {
+			const struct ticmd t = s_cmds[i];
+			s_cmds[i] = s_cmds[i - 1];
+			s_cmds[i - 1] = t;
+		}
 	}
+}
+
+static void tiLoad(void)
+{
+	const char *path = sysArgGetString("--input-script");
+	FILE *f;
+
+	s_active = 0;
+	if (!path || !*path) {
+		return;
+	}
+	f = fopen(path, "r");
+	if (!f) {
+		sysLogPrintf(LOG_ERROR, "input script: can't open %s", path);
+		return;
+	}
+	tiReadLines(f, 0);
 	fclose(f);
 	s_active = 1;
 	sysLogPrintf(LOG_NOTE, "input script: %d commands from %s", s_count, path);
+}
+
+/*
+ * gevr_script.txt in the game's folder, as gevr_cheat.txt: script lines whose
+ * times count from now, added to the running script (one is needed), for a
+ * test that answers what the game logs (tools/gevr_coop_playtest.py). Read
+ * a few times a second, then deleted.
+ */
+static void tiLiveProbe(u32 now)
+{
+	static u32 tick;
+	const char *path = "gevr_script.txt";
+	const s32 before = s_count;
+	FILE *f;
+
+	if ((++tick % 15) != 0 || (f = fopen(path, "r")) == NULL) return;
+	tiReadLines(f, now);
+	fclose(f);
+	remove(path);
+	sysLogPrintf(LOG_NOTE, "input script: %d commands from %s at %u ms", s_count - before, path, now);
 }
 
 /* A script is running: the game must not grab the real mouse or the focus. */
@@ -284,6 +320,7 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		s_start = SDL_GetTicks64();
 	}
 	now = (u32)(SDL_GetTicks64() - s_start);
+	tiLiveProbe(now);
 
 	while (s_next < s_count && s_cmds[s_next].at <= now) {
 		const struct ticmd *c = &s_cmds[s_next++];
