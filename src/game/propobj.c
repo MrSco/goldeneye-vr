@@ -10023,6 +10023,30 @@ ObjectRecord blank_07_object = {
 
 #ifdef GEVR
 /*
+ * Co-op (#380): the floor tile of a shared gun's copy at a place it is put (a slide
+ * step, the host's throw): the one a walk over the floor from where it was reaches,
+ * as the projectile's own flight and a player's pickup test (objTickPlayer) find it.
+ * A search down from the place alone found none on a slide up a step (the slide's
+ * height is below the step), or a lower one, and the copy kept a tile the pickup's
+ * walk does not end on. Failing a walk (a wall), the floor under it, searched from a
+ * little above; failing that, the tile it had.
+ */
+static StandTile *gevrCoopGunTile(PropRecord *prop, coord3d *at)
+{
+    StandTile *tile = prop->stan;
+    coord3d probe;
+
+    if (tile != NULL && walkTilesBetweenPoints_NoCallback(&tile, prop->pos.x, prop->pos.z, at->x, at->z) && tile != NULL)
+    {
+        return tile;
+    }
+    probe = *at;
+    probe.y += 30.0f;
+    tile = stanFindTileBelowPos(&probe, NULL, NULL);
+    return tile != NULL ? tile : prop->stan;
+}
+
+/*
  * Co-op (#374, net_coop.c NET_COOP_GUN_REST): a guard's dropped gun goes where the
  * host's copy came to rest, turned as it lies there. Its flight here ends; its tile,
  * rooms and light are found for the place as objDrop finds them.
@@ -10065,11 +10089,7 @@ void gevrCoopGunFly(ObjectRecord *obj, const f32 pos[3], const f32 orient[9], co
     at.x = pos[0];
     at.y = pos[1];
     at.z = pos[2];
-    tile = stanFindTileBelowPos(&at, NULL, NULL);
-    if (tile != NULL)
-    {
-        prop->stan = tile;
-    }
+    prop->stan = gevrCoopGunTile(prop, &at);
     obj->runtime_pos.x = prop->pos.x = at.x;
     obj->runtime_pos.y = prop->pos.y = at.y;
     obj->runtime_pos.z = prop->pos.z = at.z;
@@ -10151,11 +10171,7 @@ void gevrCoopGunPlace(ObjectRecord *obj, const f32 pos[3], const f32 rot[9])
     at.x = pos[0];
     at.y = pos[1];
     at.z = pos[2];
-    tile = stanFindTileBelowPos(&at, NULL, NULL);
-    if (tile == NULL)
-    {
-        tile = prop->stan;
-    }
+    tile = gevrCoopGunTile(prop, &at);
     objChangeShading(obj, &at, &mtx, tile);
     chrobjCollisionRelated(obj);
     setupUpdateObjectRoomPosition(obj);
@@ -11940,9 +11956,21 @@ extern s32 get_ammo_count_for_weapon(ITEM_IDS weapon);
 extern bool bondinvHasDualWeapon(ITEM_IDS right, ITEM_IDS left);
 extern s32 check_cur_player_ammo_amount_in_inventory(AMMOTYPE type);
 
+#ifdef GEVR
+/* co-op (#380): which check turned a pickup down, for a gun near the local player (net_coop.c) */
+extern void gevrCoopPickupRefused(PropRecord *prop, const char *why, StandTile *walked);
+#define OBJTICK_REFUSE(why) do { gevrCoopPickupRefused(prop, (why), gevrWalked); return TICKOP_NONE; } while (0)
+#else
+#define OBJTICK_REFUSE(why) return TICKOP_NONE
+#endif
+
 TICKOP objTickPlayer(struct PropRecord* prop)
 {
     struct ObjectRecord* obj;
+#ifdef GEVR
+    const char *gevrWhy = "out of reach";
+    StandTile *gevrWalked = NULL;
+#endif
 
     obj = prop->obj;
 
@@ -11950,33 +11978,33 @@ TICKOP objTickPlayer(struct PropRecord* prop)
     {
         if (obj->flags & PROPFLAG_UNCOLLECTABLE)
         {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("it is marked uncollectable");
         }
     } 
     else 
     {
         if (!(obj->flags & PROPFLAG_00040000))
         {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("not a pickup");
         }
     }
 
     if (obj->flags & PROPFLAG_00080000)
     {
-        return TICKOP_NONE;
+        OBJTICK_REFUSE("flag 0x00080000");
     }
 
     if (obj->runtime_bitflags & 0x80) 
     {
         if (((s32)obj->projectile->refreshrate > 0) && (obj->projectile->unk90 == 0)) 
         {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("still flying");
         }
     }
 
     if (objCanPickupFromSafe(obj) == 0) 
     {
-        return TICKOP_NONE;
+        OBJTICK_REFUSE("in a safe");
     }
 
     if (obj->type == PROPDEF_COLLECTABLE) 
@@ -11990,7 +12018,7 @@ TICKOP objTickPlayer(struct PropRecord* prop)
         if (((weaponObj->weaponnum == ITEM_GRENADE) || (weaponObj->weaponnum == ITEM_GRENADEROUND))
             && ((weaponObj->timer >= 0) || (obj->runtime_bitflags & 4)))
         {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("a live grenade");
         }
 
         if (((weaponObj->weaponnum == ITEM_REMOTEMINE)
@@ -12007,12 +12035,12 @@ TICKOP objTickPlayer(struct PropRecord* prop)
 #endif
             )
         {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("a set mine or gadget");
         }
 
         if ((weaponObj->weaponnum == ITEM_ROCKETROUND) && (obj->runtime_bitflags & 0x80))
         {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("a rocket in flight");
         }
 
         if (bondinvHasInvItem(weaponObj->weaponnum) != 0) 
@@ -12045,12 +12073,12 @@ TICKOP objTickPlayer(struct PropRecord* prop)
 
                         if (bondinvHasDualWeapon(obj_2, var_a1) != 0) 
                         {
-                            return TICKOP_NONE;
+                            OBJTICK_REFUSE("full ammo, both guns held");
                         }
                     } 
                     else 
                     {
-                        return TICKOP_NONE;
+                        OBJTICK_REFUSE("full ammo");
                     }
                 }
             }
@@ -12072,11 +12100,11 @@ TICKOP objTickPlayer(struct PropRecord* prop)
                 || ((ammoCrateObj->ammoType == AMMO_KNIFE) && (!bondinvHasInvItem(ITEM_THROWKNIFE)))
             )
         ) {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("full ammo (magazine)");
         }
 #else
         if (check_cur_player_ammo_amount_in_inventory(ammoCrateObj->ammoType) >= get_max_ammo_for_type(ammoCrateObj->ammoType)) {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("full ammo (magazine)");
         }
 #endif
     } 
@@ -12091,7 +12119,7 @@ TICKOP objTickPlayer(struct PropRecord* prop)
 
         if (objGetDestroyedLevel(obj) != 0)
         {
-            return 0;
+            OBJTICK_REFUSE("a destroyed crate");
         }
 
         for (i = 0; i < AMMOTYPE_GLOBAL_MAX; i++)
@@ -12126,7 +12154,7 @@ TICKOP objTickPlayer(struct PropRecord* prop)
 
         if (sp6C) 
         {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("full ammo (crate)");
         }
     } 
     else if (obj->type == PROPDEF_ARMOUR) 
@@ -12158,7 +12186,7 @@ TICKOP objTickPlayer(struct PropRecord* prop)
 
         if (ignore != 0) 
         {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("armour no better");
         }
     }
 
@@ -12169,7 +12197,7 @@ TICKOP objTickPlayer(struct PropRecord* prop)
 
         if (prop != g_gevrHandGrabProp && gevrPullBlocksWalkOver(prop))
         {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("a force pull has it");
         }
     }
     /* in the hand (chrprop.c gevrHandPickup): the hand is at it, so no reach,
@@ -12182,7 +12210,7 @@ TICKOP objTickPlayer(struct PropRecord* prop)
 
     if ((bondviewGetPlayerPitchRadians() < -0.7853982f) && (g_CurrentPlayer->magnetattracttime < 0))
     {
-        return TICKOP_NONE;
+        OBJTICK_REFUSE("looking down");
     }
 
     {
@@ -12217,24 +12245,36 @@ TICKOP objTickPlayer(struct PropRecord* prop)
                 && (temp_f12 <= 200.0f);
         }
 
-        if ((pickup != 0) && !(obj->flags2 & 0x1000)) 
+        if ((pickup != 0) && !(obj->flags2 & 0x1000))
         {
             struct StandTile* stan = temp_v0_5->stan;
 
+#ifdef GEVR
+            s32 gevrClear = stanTestLineUnobstructed(&stan, temp_v0_5->pos.x, temp_v0_5->pos.z, prop->pos.x, prop->pos.z, 2, 30.0f, 30.0f, 0.0f, 1.0f);
+
+            gevrWalked = stan;
+            if ((gevrClear == 0) || (stan != prop->stan))
+            {
+                pickup = 0;
+                gevrWhy = gevrClear == 0 ? "a wall between" : "the walk to it ends on another floor tile";
+            }
+#else
             if ((stanTestLineUnobstructed(&stan, temp_v0_5->pos.x, temp_v0_5->pos.z, prop->pos.x, prop->pos.z, 2, 30.0f, 30.0f, 0.0f, 1.0f) == 0) || (stan != prop->stan))
             {
                 pickup = 0;
             }
+#endif
         }
 
-        if (pickup != 0) 
+        if (pickup != 0)
         {
             return propPickupByPlayer(prop, TRUE);
         }
 
-        return TICKOP_NONE;
+        OBJTICK_REFUSE(gevrWhy);
     }
 }
+#undef OBJTICK_REFUSE
 
 
 /*

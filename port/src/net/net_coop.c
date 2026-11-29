@@ -1739,6 +1739,46 @@ void gevrCoopWeaponEvicted(ObjectRecord *obj)
     coopSendGun(netGetLocalSlot(), NET_COOP_GUN_TAKEN, &copy, NULL);
 }
 
+/*
+ * propobj.c objTickPlayer, on any co-op machine (#380: "walk over a gun several times
+ * and the client won't pick it up"): the check that turned down a gun the party shares
+ * or a setup gun within 1.5 m of this machine's player, at most every 1.5 s a gun. A
+ * play test's log then names it: reach, the floor tile the walk ends on, full ammo...
+ */
+#define COOP_PICKUP_LOG_NEAR 150.0f
+#define COOP_PICKUP_LOG_TICKS 90
+void gevrCoopPickupRefused(PropRecord *prop, const char *why, StandTile *walked)
+{
+    static const ObjectRecord *s_said[4];
+    static s32 s_said_at[4];
+    static u8 s_said_next;
+    struct player *pl;
+    ObjectRecord *obj = prop ? prop->obj : NULL;
+    CoopGun *g;
+    s32 me = get_cur_playernum(), index = -1;
+    f32 dx, dy, dz;
+
+    if (!netCoopActive() || !obj || !netSlotIsLocalHuman(me) || me < 0 || me >= 4 || !(pl = g_playerPointers[me]) || !pl->prop)
+        return;
+    dx = obj->runtime_pos.x - pl->prop->pos.x;
+    dy = obj->runtime_pos.y - pl->prop->pos.y;
+    dz = obj->runtime_pos.z - pl->prop->pos.z;
+    if (dx * dx + dz * dz > COOP_PICKUP_LOG_NEAR * COOP_PICKUP_LOG_NEAR || prop->type != PROP_TYPE_WEAPON) return;
+    for (int i = 0; i < 4; i++)
+        if (s_said[i] == obj && g_GlobalTimer - s_said_at[i] < COOP_PICKUP_LOG_TICKS) return;
+    g = coopGunOfObj(obj);
+    if (!g && (index = netSetupObjectIndex(obj)) < 0) return;
+    s_said[s_said_next] = obj;
+    s_said_at[s_said_next] = g_GlobalTimer;
+    s_said_next = (u8)((s_said_next + 1) % 4);
+    COOP_LOG("player %d does not pick up item %d (%s %d%s): %s; %.0f across, %.0f up; tiles: the player's %p (room %d), "
+             "the gun's %p (room %d), the walk's %p", me, ((WeaponObjRecord *)obj)->weaponnum,
+             g ? "guard" : "setup object", g ? g->slot : index,
+             g ? ((g->flags & COOP_GUN_GLIDE) ? ", sliding" : (g->flags & COOP_GUN_SETTLED) ? ", settled" : "") : "",
+             why, sqrtf(dx * dx + dz * dz), dy, (void *)pl->prop->stan, pl->prop->stan ? (s32)pl->prop->stan->room : -1,
+             (void *)prop->stan, prop->stan ? (s32)prop->stan->room : -1, (void *)walked);
+}
+
 static int coopGunFinite(const f32 *v, int n)
 {
     for (int i = 0; i < n; i++)

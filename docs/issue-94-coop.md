@@ -523,6 +523,28 @@ Test: `coop_items_native.c test_script_door_hold` (the client's gadget event,
 the list's bytes, one door message, the timer passing with a player still
 outside).
 
+**Client pickups that fail (#380).** "Walk over a gun several times and the
+client won't pick it up." No client-only refusal was found in
+`objTickPlayer` by reading. One was found in the shared gun's copy:
+`objTickPlayer` takes a pickup only if the walk from the player's floor tile
+to the gun ends on the gun's own tile. `gevrCoopGunPlace` (each step of the
+slide to the host's place) and `gevrCoopGunFly` (the host's throw) found the
+copy's tile by searching down from the point. On a slide up a step, the
+point is below the step, so no tile was found and the copy kept the one it
+had left: a player standing at it could not take it. Now the tile is the one
+a walk over the floor from where it lay reaches, as the projectile's own
+flight and the pickup test find it, falling back to a search from 30 units
+above (`gevrCoopGunTile`). A settled copy on a flat floor was already
+pickable; the native test shows both. For what is left, every refusal of a
+shared or setup gun within 1.5 m of a co-op machine's own player is logged,
+at most every 1.5 s a gun, naming the check: `coop: player N does not pick up
+item I (guard G, settled): <check>; distance across and up; the player's,
+the gun's and the walk's floor tiles and rooms`. The checks: marked
+uncollectable, not a pickup, still flying, in a safe, full ammo, a force
+pull has it, looking down (more than 45 degrees), out of reach (1 m across,
+2 m up), a wall between, the walk ends on another floor tile. Test:
+`test_coop_shared_gun_pickup`.
+
 ## Known limits (best effort)
 
 - Guard shots show muzzle flash and sound on clients, but no tracers or

@@ -127,8 +127,8 @@ def build_fixture(name, source=None, source_ref=None):
                 "void chrpropActivate(", "void chrpropEnable(")),
             ("src/game/chr.c", ("PropRecord *chrGetEquippedWeaponProp(", "void chrDropItems(ChrRecord *self)\n{")),
             ("src/game/propobj.c", ("void sub_GAME_7F03FDA8(", "void propobjSetDropped(", "void objDetach(", "s32 objDrop(",
-                "void objChangeShading(", "void gevrCoopGunPlace(", "void gevrCoopGunFly(", "s32 gevrCoopGunKick(",
-                "WeaponObjRecord* weaponCreate(")),
+                "void objChangeShading(", "static StandTile *gevrCoopGunTile(", "void gevrCoopGunPlace(", "void gevrCoopGunFly(",
+                "s32 gevrCoopGunKick(", "WeaponObjRecord* weaponCreate(", "bool objIsCollectable(PropDefHeaderRecord *obj)")),
             ("src/game/loadobjectmodel.c", ("ObjectRecord *setupFindObjForReuse(",)),
             ("port/src/net/net_coop.c", ("s32 gevrCoopGuardDropSeed(", "static u8 coopWeaponOf(", "static void coopSyncHand(",
                 "static void coopHeaderSlot(struct netbuf *b, u8 type, int slot)"+chr(10)+"{",
@@ -139,6 +139,10 @@ def build_fixture(name, source=None, source_ref=None):
         coop=(ROOT/"port/src/net/net_coop.c").read_text(encoding="utf-8")
         start=coop.index("/*\n * A guard's dropped gun is one gun for the party")
         functions.insert(0, coop[start:coop.index("static void coopSyncHand(", start)])
+        # #380: the pickup test whole, with the macro that names its refusals
+        props_text=(ROOT/"src/game/propobj.c").read_text(encoding="utf-8")
+        tick_start=props_text.index("#ifdef GEVR\n/* co-op (#380): which check turned a pickup down")
+        functions.append(props_text[tick_start:props_text.index("#undef OBJTICK_REFUSE", tick_start)+len("#undef OBJTICK_REFUSE")])
         fixture=fixture.replace("/* INSERT_PRODUCTION_DROP_FUNCTIONS */", "\n\n".join(functions))
         # #377: objFree's word to the party's records, in the fixture's objFreePermanently
         fixture=fixture.replace("/* INSERT_PRODUCTION_FREE_HOOK */", function("src/game/propobj.c", "    if (canregen == 0)\n    {\n        extern void gevrCoopObjectFreed"))
@@ -367,6 +371,7 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_coop_guard_key_shows_on_every_screen(self): self.assertEqual(self.coop_drops.test_coop_guard_key_drop(),0)   # 379
     def test_coop_shot_pickup_moves_on_every_screen(self): self.assertEqual(self.coop_drops.test_coop_pickup_shot(),0)   # 377
     def test_coop_late_joiner_sees_the_partys_guns(self): self.assertEqual(self.coop_drops.test_coop_late_join_guns(),0)   # 377
+    def test_coop_shared_gun_can_be_picked_up(self): self.assertEqual(self.coop_drops.test_coop_shared_gun_pickup(),0)   # 380
     def test_solo_warmup_pending_options_restart(self): self.assertEqual(self.core.test_core_solo_restart(),0)
     def test_connected_roster_and_spectator_load_ack(self): self.assertEqual(self.core.test_core_connected_roster(),0)
     def test_first_and_next_round_warmup_timers(self): self.assertEqual(self.core.test_core_warmup_lifecycle(),0)

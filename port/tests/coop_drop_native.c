@@ -6,6 +6,7 @@
 #include "game/matrixmath.h"
 #include "game/stan.h"
 #include "game/chrai.h"
+#include "game/bondview.h"
 #include "random.h"
 #include <string.h>
 #define EXPORT __declspec(dllexport)
@@ -60,10 +61,23 @@ void sub_GAME_7F0402B4(PropRecord *prop, rgba_u8 *color) {
     (void)prop; memset(color, 255, sizeof(*color));
 }
 void setupUpdateObjectRoomPosition(ObjectRecord *obj) { (void)obj; room_updates++; }
+/* #380: a floor of two tiles, when a test asks for it: x < 0 at height 0 (room 1), a step
+ * x >= 0 at height 20 (room 2), with no walls; a walk ends on the tile under its end */
+static StandTile floor_tiles[2];
+static int floor_model;
+static StandTile *floorAt(f32 x) { return &floor_tiles[x < 0 ? 0 : 1]; }
+static f32 floorY(const StandTile *t) { return t == &floor_tiles[1] ? 20.0f : 0.0f; }
 s32 stanTestLineUnobstructed(StandTile **tile, f32 x, f32 z, f32 dx, f32 dz,
                             int types, f32 height, f32 a, f32 b, f32 c) {
-    (void)tile; (void)x; (void)z; (void)dx; (void)dz;
-    (void)types; (void)height; (void)a; (void)b; (void)c; return 1;
+    (void)x; (void)z; (void)dz;
+    (void)types; (void)height; (void)a; (void)b; (void)c;
+    if (floor_model) *tile = floorAt(dx);
+    return 1;
+}
+s32 walkTilesBetweenPoints_NoCallback(StandTile **tile, f32 sx, f32 sz, f32 dx, f32 dz) {
+    (void)sx; (void)sz; (void)dz;
+    if (floor_model) *tile = floorAt(dx);
+    return 1;
 }
 s32 stanTestVolume(StandTile **tile, f32 x, f32 z, f32 radius, s32 types, f32 a, f32 b) {
     (void)tile; (void)x; (void)z; (void)radius; (void)types; (void)a; (void)b; return -1;
@@ -100,7 +114,8 @@ PropRecord *chrGiveWeapon(ChrRecord *chr, s32 model, ITEM_IDS item, s32 flags) {
 #include "net_protocol.h"
 #include "net_coop.h"
 #include <math.h>
-#define COOP_LOG(...) ((void)0)
+static int coop_logs;
+#define COOP_LOG(...) ((void)coop_logs++)
 #define COOP_MAX_SLOTS 512
 s32 g_GlobalTimer;
 void sysLogPrintf(s32 level, const char *fmt, ...) { (void)level; (void)fmt; }   /* netbuf.c's overrun notes */
@@ -130,7 +145,12 @@ ObjectRecord *create_new_item_instance_of_model(PROP modelnum, s32 weaponid) {
     made_model.scale = 1; made_prop.type = PROP_TYPE_WEAPON; made_prop.weapon = &made;
     return (ObjectRecord *)&made;
 }
-StandTile *stanFindTileBelowPos(coord3d *pos, u8 *rooms, f32 *y) { (void)pos; (void)rooms; (void)y; return &below; }
+StandTile *stanFindTileBelowPos(coord3d *pos, u8 *rooms, f32 *y) {
+    (void)rooms; (void)y;
+    if (!floor_model) return &below;
+    /* stan.c: the tile under the point's x and z, if the point is not below it */
+    return pos->y >= floorY(floorAt(pos->x)) ? floorAt(pos->x) : NULL;
+}
 void chrobjCollisionRelated(ObjectRecord *obj) { (void)obj; collisions++; }
 void projectileFree(Projectile *projectile) { (void)projectile; projectile_frees++; }
 void objChangeShading(ObjectRecord *obj, coord3d *pos, Mtxf *matrix, StandTile *stan);
@@ -143,6 +163,31 @@ bool modelmgrCanSlotFitRwdata(Model *modelslot, ModelFileHeader *modeldef) { (vo
 s32 sizepropdef(PropDefHeaderRecord *pdef) { return pdef->type == PROPDEF_END ? 1 : (s32)(sizeof(WeaponObjRecord) / 4); }
 ObjectRecord *setupFindObjForReuse(s32 wanttype, ObjectRecord **offscreenobjptr, ObjectRecord **anyobjptr, bool musthaveprop,
                                    bool musthavemodel, ModelFileHeader *modeldef);
+
+/* #380: what objTickPlayer (propobj.c) asks of the player and inventory */
+struct player *g_CurrentPlayer, *g_playerPointers[4];
+static struct player the_player;
+s32 get_cur_playernum(void) { return local_slot; }
+PropRecord *g_gevrHandGrabProp;
+s32 g_gevrHandGrabMine;
+static int picked;
+bool objCanPickupFromSafe(ObjectRecord *obj) { (void)obj; return 1; }
+int bondinvHasInvItem(ITEM_IDS item) { (void)item; return 0; }
+s32 get_ammo_type_for_weapon(ITEM_IDS weapon) { (void)weapon; return 0; }
+s32 get_ammo_count_for_weapon(ITEM_IDS weapon) { (void)weapon; return 0; }
+s32 get_max_ammo_for_weapon(ITEM_IDS weapon) { (void)weapon; return 1; }
+s32 bondinvHasDualWeapon(s32 a, s32 b) { (void)a; (void)b; return 0; }
+s32 check_cur_player_ammo_amount_in_inventory(s32 type) { (void)type; return 0; }
+s32 get_max_ammo_for_type(s32 type) { (void)type; return 1; }
+s32 objGetDestroyedLevel(ObjectRecord *obj) { (void)obj; return 0; }
+f32 currentPlayerGetArmor(void) { return 0; }
+s32 getPlayerCount(void) { return 2; }
+MPSCENARIOS get_scenario(void) { return 0; }
+s32 bondinvIsAliveWithFlag(void) { return 0; }
+bool bondinvHasGoldenGun(void) { return 0; }
+f32 bondviewGetPlayerPitchRadians(void) { return 0; }
+s32 gevrPullBlocksWalkOver(PropRecord *prop) { (void)prop; return 0; }
+TICKOP propPickupByPlayer(PropRecord *prop, bool showstring) { (void)prop; (void)showstring; picked++; return TICKOP_FREE; }
 
 /* INSERT_PRODUCTION_DROP_FUNCTIONS */
 
@@ -382,7 +427,7 @@ EXPORT int test_coop_guard_gun_rest(void) {
     CHECK(g_gun.guns[0].pos.x == at[0] && g_gun.guns[0].pos.y == at[1] && g_gun.guns[0].pos.z == at[2]);
     CHECK(!memcmp(&g_gun.weapons[0].runtime_pos, &g_gun.guns[0].pos, sizeof(coord3d)));
     CHECK(g_gun.weapons[0].mtx.m[0][1] == .5f && g_gun.weapons[0].mtx.m[2][0] == -.25f);
-    CHECK(g_gun.guns[0].stan == &below && sends == 0);
+    CHECK(g_gun.guns[0].stan == &g_gun.tile && sends == 0);   /* the walk over this flat floor stays on its tile (#380) */
     g_gun.guns[0].pos.x = 0; g_GlobalTimer += 30; coopGunClientTick();
     CHECK(g_gun.guns[0].pos.x == 0);   /* settled: left alone after */
     /* only the host's word counts: a teammate's is refused, and the host ignores one */
@@ -993,5 +1038,65 @@ EXPORT int test_coop_late_join_guns(void) {
     memcpy(sent, roster[lies], roster_size[lies]); sent_size = roster_size[lies]; sent[sent_size - 1] = ITEM_KEYCARD; deliver(1);
     CHECK(makes == 0);
     memset(setup_objs, 0, sizeof(setup_objs)); is_host = 0; local_slot = 1; guard_host_slot = -1; g_GlobalTimer = 0;
+    return 0;
+}
+
+/*
+ * #380: "walk over a gun several times and the client won't pick it up". A client's
+ * copy of a shared gun is put in place by gevrCoopGunPlace (its slide to the host's
+ * place, the host's throw), and objTickPlayer takes a pickup only if the walk from the
+ * player's floor tile to it ends on the gun's own tile. The copy's tile was found by a
+ * search down from the slide's point: sliding up a step, the point is below the step,
+ * no tile was found, and the copy kept the one it left: a player at its feet could not
+ * pick it up. The tile is now the one a walk reaches.
+ */
+static void standAt(f32 x, f32 y) {
+    player.pos = (coord3d){x, y, 0}; player.stan = floorAt(x);
+}
+EXPORT int test_coop_shared_gun_pickup(void) {
+    CoopGun rest;
+    floor_model = 1; floor_tiles[0].room = 1; floor_tiles[1].room = 2;
+    memset(&the_player, 0, sizeof(the_player)); the_player.magnetattracttime = -1;
+    g_CurrentPlayer = &the_player; g_playerPointers[1] = &the_player; the_player.prop = &player;
+    /* the client's copy lands on the low floor, short of the host's, which lies on the step */
+    is_host = 0; local_slot = 1; coopGunReset(); g_GlobalTimer = 100;
+    CHECK(dropGun(0, ITEM_AK47));
+    g_gun.weapons[0].runtime_bitflags &= ~RUNTIMEBITFLAG_HASPROJECTILE;
+    g_gun.guns[0].pos = g_gun.weapons[0].runtime_pos = (coord3d){-30, 4, 0}; g_gun.guns[0].stan = &floor_tiles[0];
+    memset(&rest, 0, sizeof(rest));
+    rest.slot = 7; rest.pos[0] = 40; rest.pos[1] = 24; rest.rot[0] = rest.rot[4] = rest.rot[8] = 1;
+    coopSendGun(0, NET_COOP_GUN_REST, &rest, NULL); deliver(1);
+    coopGunClientTick();                                  /* the slide begins where it lies */
+    CHECK(g_gun.guns[0].stan == &floor_tiles[0]);
+    g_GlobalTimer += COOP_GUN_GLIDE_TICKS / 2; coopGunClientTick();
+    /* half way: over the step's edge, at the player's feet */
+    CHECK(g_gun.guns[0].pos.x > 0 && g_gun.guns[0].pos.x < 40 && g_gun.guns[0].pos.y < 20);
+    CHECK(g_gun.guns[0].stan == &floor_tiles[1]);
+    standAt(g_gun.guns[0].pos.x + 5, 20); picked = 0;
+    CHECK(objTickPlayer(&g_gun.guns[0]) == TICKOP_FREE && picked == 1);
+    /* settled at the host's place */
+    g_GlobalTimer += COOP_GUN_GLIDE_TICKS; coopGunClientTick();
+    CHECK(g_gun.guns[0].pos.x == 40 && g_gun.guns[0].stan == &floor_tiles[1]);
+    standAt(35, 20); picked = 0;
+    CHECK(objTickPlayer(&g_gun.guns[0]) == TICKOP_FREE && picked == 1);
+    /* the host's throw flies a copy from where the host's started, its tile the walk's */
+    coopGunReset(); g_GlobalTimer = 100; CHECK(dropGun(0, ITEM_AK47));
+    g_gun.guns[0].stan = &floor_tiles[0];
+    {
+        f32 at[3] = {12, 10, 0}, zero[9] = {0}, id[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        gevrCoopGunFly((ObjectRecord *)&g_gun.weapons[0], at, id, zero, zero, id, 0, 0, 0);
+        CHECK(g_gun.guns[0].stan == &floor_tiles[1]);
+    }
+    /* a refusal near the player is told once in a while, naming the check: out of reach */
+    coopGunReset(); g_GlobalTimer = 100; CHECK(dropGun(0, ITEM_AK47));
+    g_gun.weapons[0].runtime_bitflags &= ~RUNTIMEBITFLAG_HASPROJECTILE;
+    g_gun.guns[0].pos = g_gun.weapons[0].runtime_pos = (coord3d){30, 24, 0}; g_gun.guns[0].stan = &floor_tiles[1];
+    standAt(-90, 0); coop_logs = 0; picked = 0;   /* 1.2 m away: near, but out of reach */
+    CHECK(objTickPlayer(&g_gun.guns[0]) == TICKOP_NONE && picked == 0 && coop_logs == 1);
+    CHECK(objTickPlayer(&g_gun.guns[0]) == TICKOP_NONE && coop_logs == 1);
+    g_GlobalTimer += COOP_PICKUP_LOG_TICKS; objTickPlayer(&g_gun.guns[0]); CHECK(coop_logs == 2);
+    standAt(-300, 0); g_GlobalTimer += COOP_PICKUP_LOG_TICKS; objTickPlayer(&g_gun.guns[0]); CHECK(coop_logs == 2);
+    floor_model = 0; g_CurrentPlayer = NULL; g_playerPointers[1] = NULL; guard_host_slot = -1; g_GlobalTimer = 0;
+    player.pos = (coord3d){0, 0, 0}; player.stan = NULL;
     return 0;
 }
