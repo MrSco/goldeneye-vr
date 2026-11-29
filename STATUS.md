@@ -5,15 +5,27 @@ in docs/archive/ (the v0.5.15 batch as it stood before release is
 [status-2026-11-10](docs/archive/status-2026-11-10.md)); features keep their
 own notes. No game data is shipped; building publishes nothing.
 
-**Release:** v0.5.30 (versionCode 143, protocol 30), 2026-11-29, tag on
+**Release:** v0.5.31 (versionCode 144, protocol 30), 2026-11-29, tag on
+c3f6cca8 ([notes](docs/releases/v0.5.31.md)): hotfix for report ecbc2428 (PR
+#376): closing the app on Android hung until Android killed it
+(destroyTimeout / ANR): nativeDestroy's audioShutdown joined SDL's audio
+thread, which waits on an OpenSL buffer a paused player never returns; now it
+only pauses (the process ends right after). Every Android flavor. Gates on
+f6032d36: `port/tests` 137/137 on Windows and in WSL with every ROM (new
+test_android_destroy.py, fails on v0.5.30), Java 147, server gate; on the Quest
+3 the Quest and phone APKs played Dam, paused and resumed with sound on
+sleep/wake, closed in 2-7 ms (v0.5.30's phone APK: destroyTimeout) and
+relaunched; the release APK the same. 9 downloads from one commit; TestFlight
+iOS 154, visionOS 29, tvOS 16. Not tried on a phone, tablet or Steam Frame.
+Next numbers: versionCode 145, TestFlight iOS 155 / visionOS 30 / tvOS 17.
+**Before it:** v0.5.30 (versionCode 143, protocol 30), 2026-11-29, tag on
 c5886128 ([notes](docs/releases/v0.5.30.md)): the co-op hotfix for #374 (PR
 #375), below. Protocol 30 as v0.5.29: they play together (a v0.5.29 peer keeps
 its own behaviour). 9 downloads from one commit; TestFlight iOS 153, visionOS 28
 and tvOS 15. Gates on 8435d5ea: `port/tests` 136/136 on Windows and in WSL with
 every ROM, Java 147, server gate (17 kills, 6.4% CPU awake); Quest smoke (the
 release in Dam at 120 fps, ini and eeprom unchanged, headset asleep). Not on a
-headset: co-op itself (two PC copies only). Next numbers: versionCode 144,
-TestFlight iOS 154 / visionOS 29 / tvOS 16.
+headset: co-op itself (two PC copies only).
 **In v0.5.30 (t3/coop-hotfix-374, issue #374, 2026-11-29; details in
 [the co-op notes](docs/issue-94-coop.md)):** five co-op reports from a Windows
 client with an Android host. (1) A guard's dropped gun is one gun for the
@@ -43,7 +55,7 @@ v0.5.29 with this build as host and as client (Jungle, no errors). `port/tests`
 136/136 on Windows and in WSL with every ROM. Not on a headset, and no Android,
 Apple or Linux game build yet. Not done: the reporter's lying-down pose for a
 downed teammate.
-**Before it:** v0.5.29 (versionCode 142, protocol 30), 2026-11-28, tag on
+**Earlier:** v0.5.29 (versionCode 142, protocol 30), 2026-11-28, tag on
 44bf9ecc ([notes](docs/releases/v0.5.29.md)): the Blood patch's splats, drips,
 pools and melee blood (PRs #363, #367); dismemberment reworked from a day of
 headset rounds (every cut capped, pieces at rest, doors; PR #367); several
@@ -61,7 +73,7 @@ headset: this build (the owner played 9ee13ecb and a973357f on Quest 3), VR
 co-op's left hand, the screen-mode switch with a pair. The files were built
 three times: 9ee13ecb (bump), a973357f (#372), 44bf9ecc (#373); only the last
 was published.
-**Before it:** v0.5.28 (versionCode 141, protocol 29), 2026-11-26, tag on
+**Earlier:** v0.5.28 (versionCode 141, protocol 29), 2026-11-26, tag on
 3ebff7ea ([notes](docs/releases/v0.5.28.md)): online match setup in the game
 and the pre-match lobby (PR #343), online split screen (PR #332), couch co-op,
 sync over Google Drive, Vision Pro drawing each eye whole.
