@@ -244,9 +244,10 @@ void joyCheckStatusThreadSafe(void)
          * check needs no pause.
          */
         (void)msg;
-        if (s_gevrPollsSinceLoad < 3)
+        if (s_gevrPollsSinceLoad == 1 || s_gevrPollsSinceLoad == 2)
         {
-            /* the pattern that lost the enable request, for a report's log: which loads come this close */
+            /* the pattern that lost the enable request, for a report's log: which loads come this
+             * close (not the boot's check, which no poll follows before the first load) */
             sysLogPrintf(LOG_NOTE, "joy: a stage load %d controller polls after the last one", s_gevrPollsSinceLoad);
         }
         s_gevrPollsSinceLoad = 0;

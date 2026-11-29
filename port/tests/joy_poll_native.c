@@ -65,7 +65,7 @@ int main(void)
         for (int i = 0; i < gap; i++) joyPoll();
         joyCheckStatusThreadSafe();
         for (int i = 0; i < 10; i++) joyPoll();
-        if (s_closeLoads != (gap < 3)) {   /* loads this close are named in the log */
+        if (s_closeLoads != (gap == 1 || gap == 2)) {   /* loads this close are named in the log */
             printf("FAIL: %d polls between two loads: %d close loads logged\n", gap, s_closeLoads);
             failed = 1;
         }
