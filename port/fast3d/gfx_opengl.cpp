@@ -380,6 +380,9 @@ struct ShaderProgram {
     GLint reprojLocation;      // GoldenEye (issue #53): the in-between frame's redraw
     GLint reprojVPLocation;
     GLint zTintLocation;       // GoldenEye (issue #72): gevr_zdebug.txt's depth-state tint
+    GLint dioramaClipLocation; // Diorama clip-box + Dollhouse ceiling cutoff (flat/WebGL2 spectator)
+    GLint dioramaMatLocation;
+    GLint dioramaBoundsLocation;
 
     // GoldenEye: static meshes (gevr_static_mesh.h). A program's mesh variant
     // (gevr_mesh_program) is the same program with a vertex shader that reads a
@@ -1239,6 +1242,32 @@ void gfx_opengl_vr_hud_full_size(bool full)
     }
 }
 
+/* Tabletop Diorama clip-box + Dollhouse ceiling cutoff state (shared with Web Spectator Mode). */
+static int s_dioramaClipEnabled = 0;
+static float s_dioramaMat[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+static float s_dioramaBounds[4] = { 1e6f, 1e6f, 1e6f, -1e6f };
+
+static void gfx_opengl_apply_diorama_uniforms(struct ShaderProgram *prg)
+{
+    if (!prg || prg->dioramaClipLocation < 0) return;
+    glUniform1i(prg->dioramaClipLocation, s_dioramaClipEnabled ? 1 : 0);
+    if (s_dioramaClipEnabled) {
+        if (prg->dioramaMatLocation >= 0) glUniformMatrix4fv(prg->dioramaMatLocation, 1, GL_FALSE, s_dioramaMat);
+        if (prg->dioramaBoundsLocation >= 0) glUniform4fv(prg->dioramaBoundsLocation, 1, s_dioramaBounds);
+    }
+}
+
+extern "C" void gfx_opengl_set_diorama_clip(int enabled, const float clipMat16[16], float halfX, float halfY, float halfZ, float roofHeight)
+{
+    s_dioramaClipEnabled = enabled ? 1 : 0;
+    if (clipMat16) memcpy(s_dioramaMat, clipMat16, sizeof(s_dioramaMat));
+    s_dioramaBounds[0] = halfX;
+    s_dioramaBounds[1] = halfY;
+    s_dioramaBounds[2] = halfZ;
+    s_dioramaBounds[3] = roofHeight;
+    if (s_curPrg) gfx_opengl_apply_diorama_uniforms(s_curPrg);
+}
+
 static void gfx_opengl_load_shader(struct ShaderProgram* new_prg) {
     gevr_mesh_settle();
     GevrCpuSection timing(GEVR_TIME_SHADER_BIND);
@@ -1247,6 +1276,7 @@ static void gfx_opengl_load_shader(struct ShaderProgram* new_prg) {
     glUseProgram(new_prg->opengl_program_id);
     gfx_opengl_vertex_array_set_attribs(new_prg);
     gfx_opengl_set_uniforms(new_prg);
+    gfx_opengl_apply_diorama_uniforms(new_prg);
     if (new_prg->edge_a2c_location >= 0) {
         // the bound target's samples: the eye images under Anti-aliasing, 1 for the
         // HUD captures and other single-sample targets
@@ -1532,6 +1562,8 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         append_line(vs_buf, &vs_len, "uniform int uReproj;");
         append_line(vs_buf, &vs_len, "uniform mat4 uReprojVP;");
         append_line(vs_buf, &vs_len, "uniform vec2 uHeadP;");
+        append_line(vs_buf, &vs_len, "uniform int uDioramaClip;");
+        append_line(vs_buf, &vs_len, "uniform mat4 uDioramaMat;");
     }
 
 
@@ -1546,6 +1578,9 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     else {
         append_line(vs_buf, &vs_len, "#define INPUT attribute");
         append_line(vs_buf, &vs_len, "#define OUTPUT varying");
+    }
+    if (!use_multiview) {
+        append_line(vs_buf, &vs_len, "OUTPUT vec3 vDioramaPos;");
     }
 
     if (s_buildMesh) {
@@ -1709,6 +1744,7 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         // back to the game frame's camera space (x / P00, y / P11, -w), through the
         // camera's turn since, and the projection; not what is drawn on the screen (w = 1)
         append_line(vs_buf, &vs_len, "    if (uReproj == 1 && aVtxPos.w != 1.0) gl_Position = uReprojVP * vec4(aVtxPos.x / uHeadP.x, aVtxPos.y / uHeadP.y, -aVtxPos.w, 1.0);");
+        append_line(vs_buf, &vs_len, "    vDioramaPos = (uDioramaClip != 0 && aVtxPos.w != 1.0) ? (uDioramaMat * vec4(aVtxPos.x / max(abs(uHeadP.x), 0.0001), aVtxPos.y / max(abs(uHeadP.y), 0.0001), -aVtxPos.w, 1.0)).xyz : vec3(0.0);");
         append_line(vs_buf, &vs_len, "    gl_Position.z += uDecalBias.x / max(gl_Position.w, max(uDecalBias.y, 0.0001));");
     }
 
@@ -1794,6 +1830,10 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     if (use_multiview) {
         // GoldenEye (issue #72): files/gevr_zdebug.txt mode 1 tints draws by depth state
         append_line(fs_buf, &fs_len, "uniform vec4 uZTint;");
+    } else {
+        append_line(fs_buf, &fs_len, "INPUT vec3 vDioramaPos;");
+        append_line(fs_buf, &fs_len, "uniform int uDioramaClip;");
+        append_line(fs_buf, &fs_len, "uniform vec4 uDioramaBounds;");
     }
 
     append_line(fs_buf, &fs_len, "float random(in vec3 value) {");
@@ -1866,6 +1906,12 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     }
 
     append_line(fs_buf, &fs_len, "void main() {");
+    if (!use_multiview) {
+        append_line(fs_buf, &fs_len, "    if (uDioramaClip != 0) {");
+        append_line(fs_buf, &fs_len, "        if (abs(vDioramaPos.x) > uDioramaBounds.x || abs(vDioramaPos.y) > uDioramaBounds.y || abs(vDioramaPos.z) > uDioramaBounds.z) discard;");
+        append_line(fs_buf, &fs_len, "        if (uDioramaBounds.w > -1e5 && vDioramaPos.y > uDioramaBounds.w) discard;");
+        append_line(fs_buf, &fs_len, "    }");
+    }
 
     for (int i = 0; i < 2; i++) {
         if (cc_features.used_textures[i]) {
@@ -2176,10 +2222,14 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     prg->eyeOffsetLeftLocation = prg->eyeOffsetRightLocation = prg->isMenuLocation = -1;
     prg->worldScaleLocation = prg->IsTitleLegal = prg->TanHalfFovRight = prg->TanHalfFovLeft = -1;
     prg->vrFlatLocation = prg->decalBiasLocation = -1;
+    prg->dioramaClipLocation = prg->dioramaMatLocation = prg->dioramaBoundsLocation = -1;
     if (use_multiview) {
         prg->zTintLocation = glGetUniformLocation(shader_program, "uZTint");
         prg->reprojLocation = glGetUniformLocation(shader_program, "uReproj");
         prg->reprojVPLocation = glGetUniformLocation(shader_program, "uReprojVP");
+        prg->dioramaClipLocation = glGetUniformLocation(shader_program, "uDioramaClip");
+        prg->dioramaMatLocation = glGetUniformLocation(shader_program, "uDioramaMat");
+        prg->dioramaBoundsLocation = glGetUniformLocation(shader_program, "uDioramaBounds");
         prg->scopeLocation = glGetUniformLocation(shader_program, "uScope");
         prg->scopeVPLocation = glGetUniformLocation(shader_program, "uScopeVP");
         prg->scopeHeadPLocation = glGetUniformLocation(shader_program, "uHeadP");
@@ -2198,6 +2248,9 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         // a flat game's redraw (gfx_flat_redraw_frame)
         prg->reprojLocation = glGetUniformLocation(shader_program, "uReproj");
         prg->reprojVPLocation = glGetUniformLocation(shader_program, "uReprojVP");
+        prg->dioramaClipLocation = glGetUniformLocation(shader_program, "uDioramaClip");
+        prg->dioramaMatLocation = glGetUniformLocation(shader_program, "uDioramaMat");
+        prg->dioramaBoundsLocation = glGetUniformLocation(shader_program, "uDioramaBounds");
         prg->scopeHeadPLocation = glGetUniformLocation(shader_program, "uHeadP");
     }
 
@@ -5173,8 +5226,8 @@ static void gfx_opengl_init(void) {
 
     // check if we're using ES or core, which have more limited feature sets
     int val = 0;
-#ifdef GEVR_IOS
-    val = SDL_GL_CONTEXT_PROFILE_ES;   // ANGLE's ES 3.0 context, which SDL never made (port/ios/ios_angle.mm)
+#if defined(GEVR_IOS) || defined(GEVR_WEB)
+    val = SDL_GL_CONTEXT_PROFILE_ES;   // ANGLE's ES 3.0 context (iOS) or WebGL2 (Emscripten)
 #else
     SDL_GL_GetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, &val);
 #endif
@@ -5265,7 +5318,7 @@ static void gfx_opengl_init(void) {
 
     // VR (and the flat PC game, which draws through the Quest's screen target: gfx_pc.cpp gfx_run)
     gfx_opengl_init_multiview();
-#if defined(GEVR_PCVR) || defined(GEVR_PC)
+#if (defined(GEVR_PCVR) || defined(GEVR_PC)) && !defined(GEVR_WEB)
     {
         // PC VR: log the first errors the driver reports, with its own message
         // (GEVR_GL_DEBUG=1 asks for a debug context, which reports them all)
@@ -5305,6 +5358,11 @@ static void gfx_opengl_init(void) {
         typedef void (*PFN_BufferStorageEXT)(GLenum, GLsizeiptr, const void *, GLbitfield);
         PFN_BufferStorageEXT bufferStorage = (PFN_BufferStorageEXT)SDL_GL_GetProcAddress("glBufferStorageEXT");
         bool ringOk = gl_es;
+#ifdef GEVR_WEB
+        // WebGL2 does not expose GL_EXT_buffer_storage / glMapBufferRange: use the glBufferData path.
+        ringOk = false;
+        bufferStorage = NULL;
+#else
         if (gl_es) {
             // GLES: the entry point can resolve without the extension (ANGLE on
             // Metal under Klepton), and then storage and map only set errors.
@@ -5324,6 +5382,7 @@ static void gfx_opengl_init(void) {
             ringOk = e && strstr(e, "GL_ARB_buffer_storage") != NULL;
             bufferStorage = ringOk ? (PFN_BufferStorageEXT)SDL_GL_GetProcAddress("glBufferStorage") : NULL;
         }
+#endif
         const GLbitfield flags = GL_MAP_WRITE_BIT | 0x0040 /* PERSISTENT */ | 0x0080 /* COHERENT */;
         const GLsizeiptr segment = (GLsizeiptr)(!gl_es ? 48 : 16) << 20;
         if (ringOk && bufferStorage != NULL && glMapBufferRange != NULL && glFenceSync != NULL) {

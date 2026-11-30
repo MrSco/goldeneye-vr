@@ -191,7 +191,8 @@ enum {
 #define NET_PLATFORM_TVOS 6u
 #define NET_PLATFORM_VISIONOS 7u
 #define NET_PLATFORM_FRAME 8u           /* the Steam Frame APK (GEVR_FRAME) */
-#define NET_PLATFORM_MAX NET_PLATFORM_FRAME
+#define NET_PLATFORM_WEB 9u             /* browser WASM/WebGL2 build (GEVR_WEB) */
+#define NET_PLATFORM_MAX NET_PLATFORM_WEB
 #define NET_DISCONNECT_VR_ONLY 0x47455652u   /* 'GEVR' */
 /*
  * How each player reloads (the roster's Reload, the host's "Hand reload only", the Join

@@ -2,6 +2,9 @@
 #include "gevr_romlayout.h"
 #include "gevr_icloud.h"
 #include "gevr_sync.h"
+#ifdef GEVR_WEB
+#include "web_platform.h"
+#endif
 
 extern "C" int VrICloudSync, VrICloudPacks;   // gevr_settings.c
 #include <stdio.h>
@@ -257,6 +260,9 @@ static void vrSettingsWrite(const std::string &text)
     }
     gevrCloudFileSaved(VR_INI_PATH);   // iCloud on the Apple builds (port/ios/ios_icloud.mm)
     gevrSyncFileSaved(VR_INI_PATH);    // the cross-platform sync (port/pc/gevr_sync.cpp)
+#ifdef GEVR_WEB
+    gevrWebSyncFs();
+#endif
 }
 
 // A multiplayer name for a player who hasn't chosen one. The Meta account name
@@ -265,7 +271,12 @@ static void vrSettingsWrite(const std::string &text)
 extern "C" void vrEnsurePlayerName(void)
 {
     if (VrPlayerName[0] != '\0') return;
+#ifdef GEVR_WEB
+    const unsigned n = (unsigned)((unsigned long)time(NULL) ^ (unsigned long)clock() ^ (uintptr_t)&VrPlayerName) % 9000u;
+    snprintf(VrPlayerName, sizeof(VrPlayerName), "Agent %u", 1000u + n);
+#else
     snprintf(VrPlayerName, sizeof(VrPlayerName), "Agent %u", 1000u + arc4random_uniform(9000u));
+#endif
     vrSettingsSave();
 }
 

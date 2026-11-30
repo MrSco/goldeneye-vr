@@ -1187,9 +1187,9 @@ s32 get_numguards(void)
 }
 
 
-void get_ptr_allocated_block_for_vertices(int param_1)
+struct Vertex *get_ptr_allocated_block_for_vertices(s32 param_1)
 {
-  dynAllocate(param_1 << 4);
+  return (struct Vertex *)dynAllocate(param_1 << 4);
 }
 
 

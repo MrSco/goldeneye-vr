@@ -448,8 +448,11 @@ void lvlStageLoad(s32 stage)
         skySetStageNum(g_CurrentStageToLoad);
 
         // HACK: This method call is wrong. The function takes one argument, but the asm calls it without
-        // any arguments here.
-        init_watch_at_start_of_stage();
+        // any arguments here. Pass stage so WebAssembly call signatures match.
+        {
+            extern void init_watch_at_start_of_stage(int stage);
+            init_watch_at_start_of_stage(stage);
+        }
 
         sub_GAME_7F0C11FC(stage);
 

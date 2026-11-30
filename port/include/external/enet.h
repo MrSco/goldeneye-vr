@@ -2560,7 +2560,7 @@ extern "C" {
 			buffer.dataLength = sizeof(host->packetData[0]);   /* GEVR: a peer's datagrams may be bigger than this host's mtu */
 			receivedLength = host->virtualReceiveCallback != NULL
 				? host->virtualReceiveCallback(&host->receivedAddress, &buffer, host->virtualTransportContext) : 0;
-			if (receivedLength == 0)
+			if (receivedLength == 0 && host->socket != ENET_SOCKET_NULL)
 				receivedLength = enet_socket_receive(host->socket, &host->receivedAddress, &buffer, 1);
 
 			if (receivedLength == -2)
@@ -2898,8 +2898,11 @@ extern "C" {
 				currentPeer->lastSendTime = host->serviceTime;
 				sentLength = host->virtualSendCallback != NULL
 					? host->virtualSendCallback(&currentPeer->address, host->buffers, host->bufferCount, host->virtualTransportContext) : -2;
-				if (sentLength == -2)
-					sentLength = enet_socket_send(host->socket, &currentPeer->address, host->buffers, host->bufferCount);
+				if (sentLength == -2) {
+					sentLength = host->socket != ENET_SOCKET_NULL
+						? enet_socket_send(host->socket, &currentPeer->address, host->buffers, host->bufferCount)
+						: 0;
+				}
 
 				enet_protocol_remove_sent_unreliable_commands(currentPeer);
 
@@ -3846,6 +3849,13 @@ extern "C" {
 
 		memset(host->peers, 0, peerCount * sizeof(ENetPeer));
 
+#ifdef __EMSCRIPTEN__
+		/* Browser builds have no raw UDP sockets; all datagrams travel over
+		 * virtualSendCallback / virtualReceiveCallback (WebRTC DataChannel). */
+		host->socket = ENET_SOCKET_NULL;
+		if (address != NULL)
+			host->address = *address;
+#else
 		host->socket = enet_socket_create(ENET_SOCKET_TYPE_DATAGRAM);
 
 		if (host->socket != ENET_SOCKET_NULL)
@@ -3853,7 +3863,8 @@ extern "C" {
 
 		if (host->socket == ENET_SOCKET_NULL || (address != NULL && enet_socket_bind(host->socket, address) < 0)) {
 			if (host->socket != ENET_SOCKET_NULL)
-				enet_socket_destroy(host->socket);
+				if (host->socket != ENET_SOCKET_NULL)
+			enet_socket_destroy(host->socket);
 
 			enet_free(host->peers);
 			enet_free(host);
@@ -3873,6 +3884,7 @@ extern "C" {
 
 		if (address != NULL && enet_socket_get_address(host->socket, &host->address) < 0)
 			host->address = *address;
+#endif
 
 		if (!channelLimit || channelLimit > ENET_PROTOCOL_MAXIMUM_CHANNEL_COUNT)
 			channelLimit = ENET_PROTOCOL_MAXIMUM_CHANNEL_COUNT;
@@ -3933,7 +3945,8 @@ extern "C" {
 		if (host == NULL)
 			return;
 
-		enet_socket_destroy(host->socket);
+		if (host->socket != ENET_SOCKET_NULL)
+			enet_socket_destroy(host->socket);
 
 		for (currentPeer = host->peers; currentPeer < &host->peers[host->peerCount]; ++currentPeer) {
 			enet_peer_reset(currentPeer);
@@ -4931,6 +4944,10 @@ extern "C" {
 		}
 
 		int enet_socket_wait(ENetSocket socket, uint32_t* condition, uint64_t timeout) {
+			if (socket == ENET_SOCKET_NULL) {
+				*condition = ENET_SOCKET_WAIT_NONE;
+				return 0;
+			}
 			fd_set readSet, writeSet;
 			struct timeval timeVal;
 			int selectCount;

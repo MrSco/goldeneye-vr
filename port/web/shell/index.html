@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+    <title>GoldenEye VR — Play in Browser</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+    <header class="topbar">
+        <div class="brand">
+            <span>GOLDENEYE VR</span>
+            <span class="badge">WEBGL2</span>
+        </div>
+        <div class="controls">
+            <select id="pad-select" title="Controller">
+                <option value="auto">Gamepad: Auto</option>
+            </select>
+            <button id="btn-rom-bar" title="Choose or replace local ge.z64 ROM">ROM</button>
+            <button id="btn-fullscreen" title="Toggle Fullscreen (Alt+Enter)">Fullscreen</button>
+            <button id="btn-log" title="Toggle Engine Log">Log</button>
+        </div>
+    </header>
+
+    <main id="stage">
+        <canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
+
+        <section id="overlay">
+            <div class="card">
+                <h1>GoldenEye VR — Browser Play</h1>
+                <p class="subtitle">
+                    Zero-install WebGL2 port with cross-play across Quest VR, PC, Mobile, Apple, and Web.
+                    Your GoldenEye 007 (USA / NGEE) ROM stays 100% local in browser IndexedDB and is never uploaded.
+                </p>
+
+                <div id="iso-warning" class="warn-banner">
+                    Cross-origin isolation (<code>COOP/COEP</code>) is not active. Serve with
+                    <code>Cross-Origin-Opener-Policy: same-origin</code> and
+                    <code>Cross-Origin-Embedder-Policy: require-corp</code> (or use <code>tools/serve_web.py</code>).
+                </div>
+
+                <div id="rom-drop" class="rom-drop">
+                    <div id="rom-status" class="rom-status">Checking IndexedDB for saved ROM...</div>
+                    <button id="btn-pick-rom" type="button">Choose ge.z64 (.z64 / .v64 / .n64)</button>
+                    <input id="rom-file-input" type="file" accept=".z64,.v64,.n64,.rom,.zip" style="display:none">
+                </div>
+
+                <div class="action-row">
+                    <button id="btn-play" class="primary" disabled>Play (Launcher)</button>
+                    <button id="btn-quickplay" disabled title="Join the most active match or auto-host with warmup bots">Quick Play</button>
+                    <input id="invite-code" type="text" maxlength="8" placeholder="6-DIGIT CODE">
+                    <button id="btn-join-code" disabled>Join Code</button>
+                </div>
+
+                <div class="lobbies-box">
+                    <div class="lobbies-head">
+                        <h2>Public Lobbies (lobbies.goldeneyevr.com)</h2>
+                        <button id="btn-refresh-lobbies" type="button">Refresh</button>
+                    </div>
+                    <div id="lobby-list" class="lobby-list">
+                        <div class="lobby-meta">Loading public lobbies...</div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <pre id="log-panel"></pre>
+    </main>
+</div>
+
+<script src="rtc-transport.js"></script>
+<script src="gevr.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

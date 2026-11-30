@@ -356,6 +356,66 @@ private:
             if (f.size() != 3 || !hosting_) return;
             const std::string body = "{\"sdp\":" + q(decode64(f[2])) + "}";
             http("PUT", base() + "/" + code_ + "/joins/" + f[1] + "/answer", &body, ownerToken_);
+        } else if (c == "quickplay") {
+            // quickplay|version|inputClass[|hideFlat[|campaign]]
+            const int version = atoi(f.size() > 1 ? f[1].c_str() : "0");
+            const std::string inputClassStr = f.size() > 2 ? f[2] : "";
+            const bool hideFlat = f.size() > 3 && f[3] == "1";
+            const int campaign = f.size() > 4 ? atoi(f[4].c_str()) : 0;
+            std::string body = "{\"version\":" + std::to_string(version);
+            if (!inputClassStr.empty()) body += ",\"inputClass\":" + std::to_string(atoi(inputClassStr.c_str()));
+            if (hideFlat) body += ",\"hideFlat\":true";
+            body += ",\"campaign\":" + std::to_string(campaign) + "}";
+            bool matched = false;
+            try {
+                const std::string reply = http("POST", base() + "/quickplay", &body, "");
+                jspan obj;
+                jsonParse(reply, &obj);
+                const std::string action = jsonGetStr(obj, "action");
+                const std::string roomCode = jsonGetStr(obj, "code");
+                const std::string roomName = clean(jsonGetStr(obj, "name"));
+                if (action == "join" && !roomCode.empty()) {
+                    push("QUICKPLAY_JOIN|" + roomCode + "|" + roomName);
+                    matched = true;
+                } else if (action == "host") {
+                    push("QUICKPLAY_HOST");
+                    matched = true;
+                }
+            } catch (const HttpError &) {
+                // Server endpoint not yet deployed or unreachable: fall back to client-side list matching.
+            }
+            if (!matched) {
+                std::string qstr = "?version=" + std::to_string(version);
+                if (!inputClassStr.empty()) qstr += "&inputClass=" + std::to_string(atoi(inputClassStr.c_str()));
+                if (hideFlat) qstr += "&hideFlat=1";
+                const std::string reply = http("GET", base() + qstr, nullptr, "");
+                jspan obj, rows, row;
+                jsonParse(reply, &obj);
+                std::string bestCode, bestName;
+                int bestScore = -1;
+                if (jsonGet(obj, "lobbies", &rows)) {
+                    for (int i = 0; jsonAt(rows, i, &row); i++) {
+                        const int players = jsonGetInt(row, "players", 0);
+                        const int maxP = jsonGetInt(row, "maxPlayers", 0);
+                        const int camp = jsonGetInt(row, "campaign", 0);
+                        const std::string code = jsonGetStr(row, "code");
+                        const std::string phase = jsonGetStr(row, "phase", "waiting");
+                        const bool dedicated = jsonGetBool(row, "dedicated", false);
+                        if (code.empty() || maxP <= 0 || players >= maxP || camp != campaign) continue;
+                        // Prefer populated open rooms, then dedicated servers, then waiting lobbies
+                        int score = players * 100 + (dedicated ? 25 : 0) + (phase == "warmup" || phase == "lobby" ? 10 : 0);
+                        if (score > bestScore) {
+                            bestScore = score;
+                            bestCode = code;
+                            bestName = clean(jsonGetStr(row, "name"));
+                        }
+                    }
+                }
+                if (!bestCode.empty())
+                    push("QUICKPLAY_JOIN|" + bestCode + "|" + bestName);
+                else
+                    push("QUICKPLAY_HOST");
+            }
         }
     }
 

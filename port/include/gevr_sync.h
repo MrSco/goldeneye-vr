@@ -49,7 +49,7 @@ typedef struct GevrSyncSaveCheck {
     char when[32];       /* NEWER: when it was written, "2026-11-25 20:14" */
 } GevrSyncSaveCheck;
 
-#if (defined(GEVR_PC) || defined(GEVR_NATIVE_SERVICES)) && !defined(GEVR_HEADLESS)
+#if (defined(GEVR_PC) || defined(GEVR_NATIVE_SERVICES)) && !defined(GEVR_HEADLESS) && !defined(GEVR_WEB)
 
 /* main: after the save folder is known (and after gevrCloudLaunch), before
  * goldeneye.ini and goldeneye-vr.ini are read. The other devices' settings and

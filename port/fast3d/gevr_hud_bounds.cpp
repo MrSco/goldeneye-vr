@@ -43,12 +43,16 @@ struct State {
     }
 };
 bool supported() {
+#ifdef GEVR_WEB
+    return false;
+#else
     return glGenBuffers && glBindBuffer && glBufferData && glDeleteBuffers &&
         glMapBufferRange && glUnmapBuffer && glFenceSync && glClientWaitSync && glDeleteSync &&
         glGenFramebuffers && glBindFramebuffer && glFramebufferTexture2D && glCheckFramebufferStatus &&
         glDeleteFramebuffers && glGenTextures && glBindTexture && glTexImage2D && glTexParameteri &&
         glDeleteTextures && glReadPixels && glBlitFramebuffer && glGetIntegerv && glIsEnabled &&
         glPixelStorei && glEnable && glDisable;
+#endif
 }
 bool initialize() {
     if (fbo) return true;

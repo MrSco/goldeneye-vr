@@ -1642,6 +1642,8 @@ static uint8_t netLocalPlatform(void) {
     return NET_PLATFORM_IOS;
 #elif defined(GEVR_MOBILE)
     return NET_PLATFORM_ANDROID;
+#elif defined(GEVR_WEB)
+    return NET_PLATFORM_WEB;
 #elif defined(GEVR_PC)
     return NET_PLATFORM_PC;
 #elif defined(GEVR_FRAME)
@@ -1864,6 +1866,7 @@ static const char *netDeviceKey(int platform, int input) {
     case NET_PLATFORM_IOS: return "ios";
     case NET_PLATFORM_TVOS: return "tvos";
     case NET_PLATFORM_VISIONOS: return "visionos";
+    case NET_PLATFORM_WEB: return "web";
     case NET_PLATFORM_SERVER: return "";
     default: break;
     }
@@ -1882,7 +1885,7 @@ const char *netGetSlotDeviceName(int slot) {
     static const char *const names[][2] = {
         {"quest", "Quest"}, {"quest-flat", "Quest (flat)"}, {"frame", "Steam Frame"}, {"frame-flat", "Steam Frame (flat)"},
         {"pcvr", "PC VR"}, {"pc", "PC"}, {"android", "Android"}, {"ios", "iPhone / iPad"}, {"tvos", "Apple TV"},
-        {"visionos", "Vision Pro"}, {"vr", "VR"}, {"flat", "Flat"},
+        {"visionos", "Vision Pro"}, {"web", "Web Browser"}, {"vr", "VR"}, {"flat", "Flat"},
     };
     const char *key = netGetSlotDeviceKey(slot);
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
