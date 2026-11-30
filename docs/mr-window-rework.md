@@ -1,106 +1,126 @@
-# Mixed reality Window: the rework (after 0.5.34)
+# Mixed reality Window: the rework (0.5.34)
 
 Owner, 2026-11-30, after playing the 0.5.34 batch's Window on a Quest 3: the Window
 should feel like a hole in your wall into the level, with the depth of Lucas
 Martinic's Super Mario 64 mixed reality port (characters and objects come a little
-out of the window, and you can reach in), not a picture in a frame.
-
-Already in 0.5.34: no plucking in the Window (the Diorama keeps it), and the Window
-takes the Curve setting.
+out of the window, and you can reach in), not a picture in a frame. First planned for
+the release after, then folded into 0.5.34 the same day ("make this polished and
+good").
 
 ## Decisions
 
 - **First person by default, third person kept.** In first person the Window is VR
-  through a portal: the level sits behind the window at full scale, your tracked
-  hands and guns are in your room (outside the portal mask), and you aim and shoot
-  into the window as in VR mode; the stick moves you through the level behind it.
-  Third person (the stick-aimed crosshair) stays as the 1st/3rd person setting has it.
-- **Pop-out, about a metre.** Only the level's rooms and sky are kept inside the
-  window. Guards, props, pickups, weapons, bullets, blood and effects may come up to
-  ~1 m in front of the frame, fading out at that limit; so a guard rushing the window
-  leans into your room, and your hands can reach in.
+  through a portal: the level is at full scale round you as in Stereo VR, your
+  tracked hands and guns are in your room, and you aim, throw, reload and shoot as in
+  VR. Display > Window view: Third person keeps the stick-aimed camera behind Bond.
+- **Pop-out, about a metre.** Only the level's rooms and sky stay inside the window.
+  Guards, props, pickups, weapons, effects and smoke may come up to 1 m in front of
+  it, fading out at that limit, so a guard rushing the window leans into your room.
 - **Every flat screen shows in the window.** Cutscenes and mission intros play in 3D
-  through the window from their own cameras. The flat screens (folders, briefings,
-  the watch and pause pages, the launcher) show as a picture filling the window frame,
-  curved with Curve. The flat virtual screen never appears in Window mode.
+  through it from their own cameras. The flat screens (folders, briefings, the watch
+  and pause pages, the launcher) show as a picture on the Window, curved with Curve.
+  The virtual screen never shows anywhere else in Window mode.
+- **Billboards face your head** in stereo (all modes): explosion flames, smoke and the
+  muzzle flash's star (owner: the volumetric smoke doesn't cover the muzzle flash
+  sprites).
 
-## Pieces (port/vr/vr_mr.cpp, fast3d)
+## How it works
 
-1. Mask: the portal stencil (GEVR_STENCIL_PORTAL_BIT) applies to room geometry and
-   the sky only (isRoomGeom draws, the sky pass); prop and character draws skip it
-   and are clipped instead against a plane ~1 m in front of the window, with a soft
-   fade over the last 20 cm (a shader uniform, like the diorama's clip box).
-2. First person: the eye views come from the head as in Stereo VR, the level placed
-   so the player's spawn stands behind the window; the hands and held guns drawn in
-   the room pass (VR_MR_ROOM_PASS, 0x5667), unmasked.
-3. Cutscenes: while an intro or cutscene camera drives the view, render it through
-   the window (the camera's pose anchored at the window) instead of handing the frame
-   to the virtual screen (vr_openxr.cpp's screen layer).
-4. Flat screens: draw the screen texture (vr_screen_target_tex) on the window's
-   surface (mr_emit_window_rect, so it curves), and point the laser at it there.
-5. Tests: test_mixed_reality for the mask rules and pop-out depth; a headset check
-   of Dam (guards at the window), an intro and the watch.
+- **The portal** (gfx_opengl.cpp `s_mrWinGlsl` `gevrMrWin`, vr_mr.cpp
+  `vr_mr_window_shader`). No stencil mask any more: every draw's fragment knows its
+  point in the Window's frame (game camera space through `uMrWinMat`, built each eye
+  pass from the head the game frame was drawn from, `vr_world_scale` units to the
+  metre) and the eye's. The line from the eye through the point is crossed with the
+  Window's surface (a plane, or the Curve setting's arc, axis toward you):
+  - the level (room geometry, `gevrRoomDl`; and anything behind the window) shows only
+    where that crossing is inside the window, feathered over its last few centimetres
+    (the feather the old post-pass drew, now per fragment);
+  - the rest (guards, props, effects, the volumetric smoke) also shows in front of it,
+    up to `VR_MR_WINDOW_POP_OUT_M` (1 m) out and `VR_MR_WINDOW_SIDE_M` (35 cm) past
+    its sides, fading over 20 cm;
+  - your own hands, guns and body (the hand tag, `gfx_vr_eye_hand` 0..2) anywhere in
+    front of it.
+  Each draw's part (`gevr_mr_win_kind`) is set on the live draws, the replayed
+  in-between frames, the GPU meshes and the smoke. Menus, the HUD and the room pass
+  are never tested. Head through the window: the test is off (all VR), and the
+  frame behind you still shows your room.
+- **First person** (`vr_mr_wants_third_person`, `VrMrWindowThirdPerson`): the game's
+  MR gates (touch controls, motion throw, hand reload, body slots, force pull, the
+  scope, the sight, locomotion, the speedrun's third-person flag) mean a third-person
+  MR view now, so a first-person Window is Stereo VR's own play.
+- **Cutscenes** (bondview2.c `gevrStereoFrame` `cine`, vr_mr.cpp
+  `vr_mr_window_cutscene_camera`): with the Window placed, a cutscene camera
+  (`cameramode == 1`: intros, the mission end) is drawn in stereo. The camera stands
+  where you stood when the Window was placed (its distance in front, at its centre's
+  height); your head's offset and turn from there move and turn the view, so the scene
+  stays put behind the window as you lean. The head never turns Bond in one.
+- **Flat screens** (vr_openxr.cpp `vr_screen_follow_window`, vr_mr.cpp
+  `vr_mr_window_screen`): each XR frame the virtual screen takes the Window's place,
+  turn and curve, the picture fitted inside it; the laser's hit test reads the same
+  values. The recenters, the screen grab and a resize leave it there. The Window is
+  placed in the menus too.
+- **Billboards** (explosion.c `gevrBillboardFacing`, gunfire.c
+  `gevrMuzzleStarFaceEye`): square to the line from the sprite to the eye, level.
 
-## What to take from Mario 64 MR
+Tests: port/tests/mixed_reality_native.cpp `test_window_portal_popout_cutscene_screen`
+(the shader's test transliterated to C++, the matrix, flat and curved, the cutscene
+camera's lean and turn, the screen on the Window, the Diorama keeping its own).
+
+## The cartridge (plan, after 0.5.34)
+
+Owner, 2026-11-30: "I think we want this too. Or at least a plan for it." Mario 64
+MR's Window starts as a cartridge in your room that you stretch open.
+
+- **What it is.** A GoldenEye cartridge in your room, an object: grey N64 cartridge
+  shape (a mesh made in code: the body, the grip ridges, the label recess), its label
+  the title screen's GoldenEye 007 logo taken from the player's ROM at run time, as
+  every other picture is (no Rare art in the repo). About 11.5 x 7.5 x 2 cm.
+- **Where it starts.** Choosing Window (the launcher, the pause panel) puts the
+  cartridge 45 cm in front of you at chest height, or on the nearest table from the
+  scene surfaces (`vr_mr_scene_support_y`, Space Setup), lying flat.
+- **Opening.** Grip it with both hands (either end) and pull apart: past 20 cm it
+  stretches into the Window, its width your hands' spread (the existing two-grip
+  resize, `vr_mr_grab`, from the cartridge's size), facing you; let go to leave it
+  there. One grip picks it up and moves it; letting go mid-swing throws it (it lands
+  on the scene surfaces).
+- **Closing.** Squeeze the Window's frame with both hands below 20 cm and it folds
+  back into the cartridge; or Window > Close in the pause panel.
+- **States.** `s_winState`: cartridge (no portal, no screens on it: the virtual screen
+  as normal), opening (width follows the hands), open (today's Window). The game is
+  paused while the cartridge is closed. Saved: the last open width (as now).
+- **Pieces.** vr_mr.cpp: the state, the grab rules, the cartridge's pose; the mesh
+  drawn in the room pass like the plucked figures (its own GL program in
+  `vr_mr_end_eye_pass`), the label texture from gevr_rarelogo.c's way of reading a
+  ROM picture. Haptics on grab and on the snap open. Tests: the state machine and the
+  grab thresholds in mixed_reality_native.cpp; a headset check of open, move, throw,
+  close.
+
+## What we took from Mario 64 MR
 
 Reference: github.com/lucas-martinic/mario64mr (cloned read-only at
 other_projects/mario64mr, HEAD 8b99dce). Only the game side is public
-(native/fullgame: unity_bridge.c, unity_mr.c, unity_hands.inc.h,
-unity_room.inc.h, patch_sm64ex.py). The Unity renderer, including its portal mask,
-is not, so the mask and pop-out above stay ours to build.
+(native/fullgame: unity_bridge.c, unity_mr.c, unity_hands.inc.h, unity_room.inc.h,
+patch_sm64ex.py); its Unity renderer, with its portal mask, is not. Its depth comes
+from drawing the game's triangles in room space from the head's two eyes, as ours
+does; what it adds is in what the game stops leaving out.
 
-Where its depth comes from: the bridge hands Unity every batch with that batch's
-projection and the game camera's matrix (sm64unity_batches / _projections /
-_camera). Unity undoes the game camera and draws the triangles in room space from
-the head's two eyes. So the level is real geometry behind the window, not a picture
-of it. Our Window already works this way. The difference you see is in what the
-game leaves out when it thinks only its own camera is looking:
+1. **No culling for the game camera** (patch_sm64ex.py ~195-226). Still to audit for
+   us: GoldenEye's room visibility from Bond's eye covers what Stereo VR sees, which
+   is what a first-person Window shows; a third-person Window or a head through it
+   may show missing rooms at the edges. Check on the headset; a test can count drawn
+   rooms.
+2. **The sky round the game** (skybox.c). Ours: the Window keeps GoldenEye's sky
+   (`vr_mr_skip_sky` is the Diorama's), drawn as Stereo VR draws it, so leaning in
+   shows sky all round.
+3. **Billboards face your head** (unity_billboard). Done, see above.
+4. **The camera holds while a hand reaches in** (sm64unity_hold_camera). Third person
+   only; not done.
+5. **Zoom further out** (unity_zoom_further). Third person only; not done (the flat
+   third person's distance rows could show for the Window).
+6. **Hands touch pickups** (unity_hands.inc.h). Not done: in a first-person Window
+   your hands are Bond's, so pickups are walked over as in VR.
+7. **Tagged draws** (unityTag). Ours: the room tag and the hand tag sort each draw for
+   the portal.
 
-1. **No culling for the game camera in MR** (patch_sm64ex.py around lines 195-226).
-   With mr_geometry on, it skips the triangle clip rejection, back-face culling and
-   the object frustum test (geo_process_object returns TRUE). Seen from the side of
-   the window or with your head through it, nothing is missing.
-   For us: audit GoldenEye's per-camera culling while the Window is on: the room
-   portal visibility (bg/room selection), prop and chr on-screen tests, fast3d clip
-   rejection, and back-face culls that assume the game camera. Draw at least the
-   rooms next to the current one. A test can count drawn rooms with the Window on
-   and off.
-2. **The sky drawn around the game, not only behind it** (skybox.c patch, lines
-   ~425-445). It adds three extra rings of sky tiles round the usual 3x3 so the
-   window can be looked into from the side, and Unity draws the whole panorama as a
-   dome (sm64unity_sky / _sky_tile). With your head through the window, the sky is
-   all around you and your room shows through a hole behind you.
-   For us: the Window keeps the sky (vr_mr_skip_sky is Diorama-only already). Make
-   it a full sphere centred on the eye, inside the portal mask, so leaning in or
-   looking from the side never shows the room through the sky.
-3. **Billboards face your head, not the game camera** (unity_mr.c
-   unity_billboard). Trees, coins and particles turn about the game's up toward the
-   head position the host passes in each tick. From an angle they no longer look
-   like cards.
-   For us: GoldenEye's billboarded sprites (explosions, smoke, sparks, muzzle
-   flashes, glow halos, some tree props) take the head in game space while the
-   Window is on, in both 1P and 3P.
-4. **The game holds still while a hand is in the window**
-   (sm64unity_hold_camera, unity_camera_frozen). Only the camera holds. It starts
-   again from where Mario is now if he was moved.
-   For us, third person only: freeze the 3P camera while a tracked hand is past
-   the window plane. In 1P the camera is your head, so there is nothing to do.
-5. **Zoom further out in MR** (unity_zoom_further, lines 212-236). Up to three more
-   C-down steps, each 40 % further from the focus. It only changes the drawing,
-   not collisions.
-   For us: a 3P distance setting for the Window.
-6. **Hands as surfaces in the game** (unity_room.inc.h sm64unity_game_hands,
-   unity_hands.inc.h). The hand meshes are loaded as moving collision surfaces each
-   frame. Mario can stand on a palm. A coin or 1-up the hand touches is put on
-   Mario's collided list, and the game collects it its own way.
-   For us, with 1P hands reaching in: a hand touching a pickup (ammo, a gun, body
-   armour) collects it through the game's own pickup path. That is a ported idea,
-   not a new mechanic. Standing on hands has no GoldenEye use.
-7. **Tagged draws** (the 0xD2 command, unityTag). Mario's draws and his shadow are
-   tagged so the renderer can treat them apart, the way our display-list tags
-   already do (0x5667 room pass). The pop-out rule in Pieces 1 needs the same split:
-   tag room and sky draws, not props and chrs.
-
-Not taken: carrying Mario out into the room (the Diorama's plucking already does
-this for us, and the Window no longer plucks), and the cartridge that stretches
-into a window (our Window placement stays).
+Not taken: carrying Mario out into the room (the Diorama's plucking does this for us;
+the Window no longer plucks).
