@@ -118,8 +118,16 @@ static void lobbyCreate(void)
 {
 	char line[160];
 
-	snprintf(line, sizeof(line), "create|%s|%s|%d|%d|%d|%d|%d", s_public ? "public" : "private", s_name,
-			GEVR_NET_VERSION, netGetLobbyStage(), netGetLobbyWeaponSet(), netGetMaxPlayers(), VrMpVrOnly ? 1 : 0);
+	/* the last two: campaign (the main game's) and what the server speaks, "both" when it
+	 * answers a browser's WebRTC offer too (net_ice.cpp), so browser players see it */
+	snprintf(line, sizeof(line), "create|%s|%s|%d|%d|%d|%d|%d|0|%s", s_public ? "public" : "private", s_name,
+			GEVR_NET_VERSION, netGetLobbyStage(), netGetLobbyWeaponSet(), netGetMaxPlayers(), VrMpVrOnly ? 1 : 0,
+#ifdef GEVR_WEBRTC
+			"both"
+#else
+			"juice"
+#endif
+			);
 	lobbyCommand(line);
 	s_nextRefreshMs = 0;
 	s_lastPhase = -1;

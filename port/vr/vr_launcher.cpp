@@ -1666,6 +1666,22 @@ extern "C" const char *gevrHostedLobbyVisibility(void)
  * join (net_protocol.h NET_INPUT_*), so a flat player is not offered the game. */
 extern "C" int gevrNetLocalInputClass(void);   // net_core.c
 static std::string gevrInputClassField(void) { return "|" + std::to_string(gevrNetLocalInputClass()); }
+/* What this build's internet link speaks, for the lobby service (docs/web-platform.md):
+ * "both" with WebRTC (net_ice.cpp answers a browser's offer and joins a browser host),
+ * so browser players see its games and it sees theirs; empty: juice only, as before. */
+#if defined(GEVR_WEBRTC) || defined(GEVR_WEB)
+static const char *gevrLobbyTransport(void) { return "both"; }
+#else
+static const char *gevrLobbyTransport(void) { return ""; }
+#endif
+/* Start the internet link to a game's host: WebRTC to a browser host ("webrtc", from
+ * JOINED's last field), juice to a native one as every build did before. */
+static bool gevrIceStartClientFor(const std::vector<std::string> &f)
+{
+    if (f.size() >= 5 && f[4] == "webrtc")
+        return netIceStartWebRtcClient(f[1].c_str(), f[2].c_str(), f[3].c_str());
+    return netIceStartClient(f[1].c_str(), f[2].c_str(), f[3].c_str());
+}
 static const char *gevrVrOnlyField(void) { return VrMpVrOnly ? "|1" : "|0"; }
 
 /* The host's heartbeat: refresh|players|open|maxPlayers|vrOnly|flatPlayers. The
@@ -1712,13 +1728,13 @@ static bool gevrLocalPlaysVr(void) { return gevrNetLocalInputClass() == 0; }   /
 static std::string gevrLobbyListCommand(void)
 {
     return "list|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField() +
-           (gevrLocalPlaysVr() && VrMpHideFlat ? "|1" : "");
+           (gevrLocalPlaysVr() && VrMpHideFlat ? "|1|" : "|0|") + gevrLobbyTransport();
 }
 
 static std::string gevrLobbyQuickPlayCommand(void)
 {
     return "quickplay|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField() +
-           (gevrLocalPlaysVr() && VrMpHideFlat ? "|1|" : "|0|") + std::to_string(VrCampaign);
+           (gevrLocalPlaysVr() && VrMpHideFlat ? "|1|" : "|0|") + std::to_string(VrCampaign) + "|" + gevrLobbyTransport();
 }
 
 /* The same rules for a LAN game, which the lobby service never sees: a flat
@@ -1798,7 +1814,8 @@ static std::string gevrLobbyCreateCommand(const std::string &name, int stage, in
 {
     return std::string("create|") + (s_hostVisibility ? s_hostVisibility : gevrVisibilityName(VrMpVisibility)) + "|" + name + "|" +
         std::to_string(GEVR_NET_VERSION) + "|" + std::to_string(stage) + "|" +
-        std::to_string(set) + "|" + std::to_string(max) + gevrVrOnlyField() + "|" + std::to_string(VrCampaign);
+        std::to_string(set) + "|" + std::to_string(max) + gevrVrOnlyField() + "|" + std::to_string(VrCampaign) +
+        "|" + gevrLobbyTransport();
 }
 
 // The multiplayer page's shared widgets. net_match.c is the one list of the
@@ -2639,7 +2656,7 @@ void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady
         } else if (f[0] == "JOINED" && f.size() >= 4) {
             clientJoinId = f[1];
             g_joinedViaInternet = true;
-            if (!netIceStartClient(f[1].c_str(), f[2].c_str(), f[3].c_str()))
+            if (!gevrIceStartClientFor(f))
                 onlineMessage = "Could not start internet connection";
             else
                 onlineMessage = "Finding a connection to host...";
@@ -3469,7 +3486,7 @@ extern "C" void gevrLobbyGameTick(void)
                 const auto f = gevrSplitLobbyEvent(event);
                 if (f[0] == "JOINED" && f.size() >= 4) {
                     rejoinId = f[1];
-                    if (!netIceStartClient(f[1].c_str(), f[2].c_str(), f[3].c_str())) rejoinId.clear();
+                    if (!gevrIceStartClientFor(f)) rejoinId.clear();
                 } else if (f[0] == "ANSWER" && f.size() >= 3 && !rejoinId.empty()) {
                     netIceApplyAnswer(f[1].c_str(), gevrDecodeUrl64(f[2]).c_str());
                 } else if (f[0] == "ERROR" && f.size() >= 2) {

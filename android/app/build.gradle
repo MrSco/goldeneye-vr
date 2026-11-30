@@ -44,6 +44,9 @@ android {
                         "-DANDROID_PLATFORM=android-24",
                         "-DTARGET_OS=android",
                         "-DGEVR_DISCORD=" + (withDiscord ? "ON" : "OFF")
+                // the game and what it links (SDL2, the OpenXR loader): not every library
+                // target its dependencies define (libdatachannel's shared one, libjuice's)
+                targets "gevr"
             }
         }
     }

@@ -5,6 +5,7 @@ Browser-playable Emscripten (`wasm64` + WebGL2 + pthreads/SharedArrayBuffer) tar
 ## Architecture Overview
 
 - **Target**: `GEVR_PLATFORM=web` (`GEVR_WEB=1`, `GEVR_PC=1`, `GEVR_PC_FLAT=1`, `GEVR_FLAT=1`, `GEVR_GLES=1`, `wasm64` via `-sMEMORY64=1` so N64-to-host 64-bit struct layouts match native platforms identically).
+- **Browser support**: desktop Chrome, Edge and Firefox. The build needs 64-bit WebAssembly (Memory64), SharedArrayBuffer on a cross-origin-isolated page, and WebGL2. Safari (and so every iPhone and iPad browser, all WebKit) lacks Memory64 until Apple ships it; there the page names what is missing and points to the apps instead of starting the module (`browserSupport` in `port/web/shell/app.js`, a feature check, not a user-agent one, so a browser that gains Memory64 works on its next load).
 - **Graphics**: WebGL2 (OpenGL ES 3.0) via Fast3D (`port/fast3d/gfx_opengl.cpp`) with single-view `!use_multiview` shaders, standard `glBufferData` uploads, and shared Tabletop Diorama / Dollhouse clip uniforms (`gfx_opengl_set_diorama_clip`).
 - **Audio**: Dedicated `AudioWorkletProcessor` (`port/web/shell/audio-worklet.js`) reading lock-free from a 22,050 Hz stereo `Int16` ring in WASM SharedArrayBuffer (`port/src/audio.c`).
 - **BYO-ROM & Persistence**: Strictly client-side. No copyrighted ROM data is ever bundled or uploaded. Users drop or pick their own `ge.z64` (NTSC 1.0, `.z64`/`.v64`/`.n64`), which is validated and persisted locally in browser IndexedDB (`IDBFS` mounted at `/data`) alongside `goldeneye-vr.ini` and save data.
@@ -12,7 +13,7 @@ Browser-playable Emscripten (`wasm64` + WebGL2 + pthreads/SharedArrayBuffer) tar
 - **Multiplayer (`NET_PLATFORM_WEB = 9`)**:
   - ENet runs in virtual-only socket mode (`port/include/external/enet.h`, no raw UDP syscalls).
   - Browser peers connect via `RTCDataChannel` (`ordered: false, maxRetransmits: 0`, label `"gevr-enet"`) in `port/web/shell/rtc-transport.js` + `port/web/web_net_rtc.cpp`.
-  - Native hosts and `gevr-server` built with `-DGEVR_WEBRTC=ON` link `libdatachannel` (`port/src/net/net_ice.cpp`), auto-detecting WebRTC offers (`a=fingerprint:`) while continuing to answer legacy native Quest/PC/Mobile/Apple clients over raw `libjuice`.
+  - Every native build links `libdatachannel` (`port/src/net/net_ice.cpp`): hosts answer WebRTC offers (`a=fingerprint:`) and native juice ones alike, and native clients join browser hosts over WebRTC (see Crossplay below).
 - **Quick Play & Invite Links**:
   - One-click **Quick Play** is available across **all platforms** (`Online > Join > Public` in `port/vr/vr_launcher.cpp`, plus the pre-launch web card). It queries `POST /v1/lobbies/quickplay` (with automatic fallback to `GET /v1/lobbies` client-side matching) and either joins the best open room or auto-hosts a public Deathmatch room with `NET_BOT_FILL` warmup bots.
   - Hosting any room shows a **Copy Invite Link** button copying `https://play.goldeneyevr.com/?join=CODE`. Opening that URL in a browser auto-joins the room as soon as the local ROM is ready.
@@ -44,14 +45,14 @@ python tools/serve_web.py build-web 8080
 ```
 Then open `http://localhost:8080/` (or `http://localhost:8080/?join=CODE`).
 
-### Building Native / Dedicated Server with Browser Crossplay (`-DGEVR_WEBRTC=ON`)
-```bash
-cmake -B build-server -DGEVR_PLATFORM=server -DGEVR_WEBRTC=ON
-cmake --build build-server -j
-```
-Requires OpenSSL development headers on the build host for `libdatachannel` DTLS. Legacy native-to-native peers continue using raw `libjuice` automatically.
+### Crossplay: browsers and native builds, both ways
 
-The lobby service lists a game for browsers only when its host says it takes WebRTC. A native host built with `GEVR_WEBRTC` sends `"transport":"both"` on `POST /v1/lobbies` (`port/pc/pc_lobby.cpp`); a dedicated server's lobby bridge does so with `GEVR_LOBBY_TRANSPORT=both` in its environment (`tools/gevr_lobby_bridge.py`). Native list and Quick Play requests send no transport, so native players never see browser-hosted games: no native client joins over WebRTC yet (`netIceStartWebRtcClient` has no caller).
+Every native build (Quest, Android, PC, Linux, iOS/tvOS/visionOS, dedicated server) links WebRTC: `GEVR_BROWSER_CROSSPLAY` is on by default (it defines `GEVR_WEBRTC` for the code) and builds `libdatachannel` with Mbed TLS from source (no OpenSSL), sharing the game's libjuice (`CMakeLists.txt`). Turn it off with `-DGEVR_BROWSER_CROSSPLAY=OFF` for a juice-only build.
+
+- **Hosting:** a native host answers a browser's WebRTC offer (`a=fingerprint:`) as well as a native juice one (`port/src/net/net_ice.cpp`) and registers its lobby as `"transport":"both"`; the launcher adds the field to `create` (`port/vr/vr_launcher.cpp` → `port/pc/pc_lobby.cpp`, `LobbyClient.java`), and a dedicated server's `create` line carries it to `tools/gevr_lobby_bridge.py`.
+- **Joining:** native `list` and `quickplay` say `transport=both`, so browser-hosted games show. Before a join, the lobby client looks the game up (`GET /v1/lobbies/:code`) and ends `JOINED` with the host's transport; the launcher then starts a WebRTC client for a browser host (`netIceStartWebRtcClient`) and a juice client otherwise, so native-to-native play is unchanged.
+- **Older hosts** (before 0.5.34) are juice only: the service hides them from browsers, and a browser opening an invite to one is told why.
+- Offline builds: `-DFETCHCONTENT_SOURCE_DIR_LIBDATACHANNEL=<clone>` and `-DFETCHCONTENT_SOURCE_DIR_MBEDTLS=<clone>` (each with its submodules).
 
 ---
 

@@ -148,7 +148,12 @@ if(APPLE)
 endif()
 
 set_target_properties(juice PROPERTIES EXPORT_NAME LibJuice)
-add_library(LibJuice::LibJuice ALIAS juice)
+if(LIBJUICE_ALIAS_STATIC)
+	# GoldenEye VR: libdatachannel (USE_SYSTEM_JUICE) links the game's static libjuice
+	add_library(LibJuice::LibJuice ALIAS juice-static)
+else()
+	add_library(LibJuice::LibJuice ALIAS juice)
+endif()
 
 set_target_properties(juice-static PROPERTIES EXPORT_NAME LibJuiceStatic)
 add_library(LibJuice::LibJuiceStatic ALIAS juice-static)

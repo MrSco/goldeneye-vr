@@ -585,6 +585,15 @@
             } else if (cmd === 'join') {
                 closeLobbySocket();
                 const code = (f[1] || '').trim().toUpperCase();
+                // A host on a build without WebRTC (before 0.5.34) can't take a browser player:
+                // say so, rather than time out finding a connection. A failed look-up joins anyway.
+                try {
+                    const info = await lobbyFetch('GET', `/${encodeURIComponent(code)}?version=${Number(f[2]) || NET_VERSION}`);
+                    if (info && info.transport === 'juice') {
+                        pushLobbyEvent('ERROR|This game\'s host is on an older version that browser players can\'t join');
+                        return;
+                    }
+                } catch (_e) {}
                 const data = await lobbyFetch('POST', `/${encodeURIComponent(code)}/joins`, {
                     version: Number(f[2]) || NET_VERSION,
                     inputClass: f[3] ? Number(f[3]) : 1,
@@ -766,9 +775,55 @@
         }
     });
 
+    // ---- Browser support -----------------------------------------------------
+    // The build is wasm64 (MEMORY64) with pthreads: it needs Memory64, SharedArrayBuffer and a
+    // cross-origin-isolated page. The module below declares one 64-bit memory (limits flag 0x04);
+    // an engine without Memory64 rejects it, which is Safari's "Memory64 is not enabled" (every
+    // iPhone and iPad browser is WebKit). By feature, not user agent: a browser that gains them
+    // works on its next load.
+    function browserSupport() {
+        const missing = [];
+        const m64 = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x05, 0x03, 0x01, 0x04, 0x00]);
+        try { if (!WebAssembly.validate(m64)) missing.push('64-bit WebAssembly (Memory64)'); }
+        catch (_e) { missing.push('WebAssembly'); }
+        if (typeof SharedArrayBuffer === 'undefined' || !self.crossOriginIsolated) missing.push('SharedArrayBuffer (cross-origin isolation)');
+        if (!document.createElement('canvas').getContext('webgl2')) missing.push('WebGL2');
+        return missing;
+    }
+
+    // In place of the ROM picker and the buttons: what is missing and where to play instead.
+    // The public lobbies stay, to see who is playing.
+    function showUnsupported(missing) {
+        romDrop.style.display = 'none';
+        isoWarning.style.display = 'none';
+        const actions = btnPlay.closest('.action-row');
+        if (actions) actions.style.display = 'none';
+        const note = document.createElement('div');
+        note.className = 'warn-banner';
+        note.style.display = 'block';
+        const lead = document.createElement('p');
+        lead.textContent = `This browser can't run GoldenEye VR yet (missing: ${missing.join(', ')}).`;
+        const where = document.createElement('p');
+        where.append('Play in desktop Chrome, Edge or Firefox. On iPhone, iPad and Apple TV, use the app: ');
+        const link = document.createElement('a');
+        link.href = 'https://goldeneyevr.com/#platforms';
+        link.textContent = 'goldeneyevr.com/#platforms';
+        where.append(link, '.');
+        const later = document.createElement('p');
+        later.textContent = 'Safari will work once Apple ships 64-bit WebAssembly; this page checks again each time it loads.';
+        note.append(lead, where, later);
+        romDrop.parentNode.insertBefore(note, romDrop);
+        appendLog('[web] unsupported browser, missing: ' + missing.join(', '));
+    }
+
     // ---- Bootstrap Emscripten module + IDBFS ---------------------------------
     async function boot() {
         refreshPublicLobbies();
+        const missing = browserSupport();
+        if (missing.length) {
+            showUnsupported(missing);
+            return;   // never start the module: it would fail with a raw compile error
+        }
         if (typeof createGevrModule !== 'function') {
             romStatus.className = 'rom-status err';
             romStatus.textContent = 'gevr.js failed to load.';

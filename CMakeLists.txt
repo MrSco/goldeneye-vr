@@ -702,27 +702,80 @@ target_compile_options(opus PRIVATE $<$<CONFIG:Debug>:-O2>)
 if(NOT GEVR_WEB)
   set(NO_SERVER ON CACHE BOOL "Build only the libjuice ICE client" FORCE)
   set(NO_TESTS ON CACHE BOOL "Do not build libjuice tests" FORCE)
+  set(LIBJUICE_ALIAS_STATIC ON)   # LibJuice::LibJuice = juice-static: libdatachannel shares it
   add_subdirectory(port/external/libjuice)
 endif()
 
-option(GEVR_WEBRTC "Enable WebRTC DataChannel support via libdatachannel for browser play interop" OFF)
+# WebRTC DataChannels (libdatachannel), so browser players and native players meet
+# (docs/web-platform.md): a host answers a browser's WebRTC offer as well as a native
+# juice one, and a native client joins a browser-hosted game over WebRTC. On in every
+# native build; the browser build has the browser's own WebRTC. TLS for DTLS is Mbed TLS
+# (built from source on every platform), and libdatachannel links the game's libjuice.
+# Offline or behind a slow mirror: -DFETCHCONTENT_SOURCE_DIR_LIBDATACHANNEL=<clone> and
+# -DFETCHCONTENT_SOURCE_DIR_MBEDTLS=<clone> (with their submodules).
+# (a new name, not GEVR_WEBRTC: build folders cached that one OFF, its old default)
+option(GEVR_BROWSER_CROSSPLAY "WebRTC DataChannels (libdatachannel) for browser crossplay" ON)
 set(GEVR_WEBRTC_LIB "")
-if(GEVR_WEBRTC AND NOT GEVR_WEB)
-  set(NO_MEDIA ON CACHE BOOL "Disable libdatachannel SRTP/media" FORCE)
-  set(NO_WEBSOCKET ON CACHE BOOL "Disable libdatachannel WebSocket" FORCE)
-  set(NO_EXAMPLES ON CACHE BOOL "Disable libdatachannel examples" FORCE)
-  set(NO_TESTS ON CACHE BOOL "Disable libdatachannel tests" FORCE)
-  set(USE_NICE OFF CACHE BOOL "Use libdatachannel bundled libjuice" FORCE)
-  set(PREFER_SYSTEM_LIB OFF CACHE BOOL "" FORCE)
+set(GEVR_WEBRTC_ARCHIVES "")
+set(GEVR_WEBRTC_ARCHIVE_FILES "")
+if(GEVR_BROWSER_CROSSPLAY AND NOT GEVR_WEB)
+  # nothing is installed from here: no install rules, no export sets (libdatachannel's
+  # would want the game's libjuice exported)
+  set(CMAKE_SKIP_INSTALL_RULES ON)
+  # static libraries, inside the game (Android builds shared by default: no stray .so in the APK)
+  set(GEVR_SHARED_BEFORE_RTC ${BUILD_SHARED_LIBS})
+  set(BUILD_SHARED_LIBS OFF)
+  set(ENABLE_PROGRAMS OFF CACHE BOOL "No Mbed TLS programs" FORCE)
+  set(ENABLE_TESTING OFF CACHE BOOL "No Mbed TLS tests" FORCE)
+  set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "Mbed TLS warnings are not errors here" FORCE)
+  set(USE_SHARED_MBEDTLS_LIBRARY OFF CACHE BOOL "" FORCE)
+  set(USE_STATIC_MBEDTLS_LIBRARY ON CACHE BOOL "" FORCE)
+  set(MBEDTLS_USER_CONFIG_FILE "${CMAKE_SOURCE_DIR}/port/external/mbedtls_gevr_config.h" CACHE FILEPATH "DTLS-SRTP for libdatachannel" FORCE)
+  # the same release the Quest's curl uses below (one declaration wins: keep them equal)
+  FetchContent_Declare(mbedtls
+    URL https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.7/mbedtls-3.6.7.tar.bz2
+    URL_HASH SHA256=a7e8bcbec0e6f761b4af24f25677626b35f762f68eef79c08677a363212d11f6)
+  FetchContent_MakeAvailable(mbedtls)
+  add_library(MbedTLS::MbedTLS INTERFACE IMPORTED GLOBAL)
+  set_target_properties(MbedTLS::MbedTLS PROPERTIES INTERFACE_LINK_LIBRARIES "mbedtls;mbedx509;mbedcrypto")
+
+  set(USE_MBEDTLS ON CACHE BOOL "libdatachannel: Mbed TLS" FORCE)
+  set(USE_GNUTLS OFF CACHE BOOL "" FORCE)
+  set(USE_NICE OFF CACHE BOOL "libdatachannel: libjuice" FORCE)
+  set(USE_SYSTEM_JUICE ON CACHE BOOL "libdatachannel: the game's libjuice" FORCE)
+  set(LibJuice_FOUND TRUE)   # FindLibJuice.cmake finds the target and sets nothing
+  set(NO_MEDIA ON CACHE BOOL "libdatachannel: no SRTP/media" FORCE)
+  set(NO_WEBSOCKET ON CACHE BOOL "libdatachannel: no WebSocket" FORCE)
+  set(NO_EXAMPLES ON CACHE BOOL "libdatachannel: no examples" FORCE)
+  set(NO_TESTS ON CACHE BOOL "libdatachannel: no tests" FORCE)
   FetchContent_Declare(libdatachannel
     GIT_REPOSITORY https://github.com/paullouisageneau/libdatachannel.git
     GIT_TAG v0.22.6
     GIT_SHALLOW TRUE
-  )
+    GIT_SUBMODULES deps/plog deps/usrsctp)   # not deps/json: only the examples use it (and its long file names break Windows checkouts)
   FetchContent_MakeAvailable(libdatachannel)
+  # only the static library: the shared one would want a shared libjuice
+  set_target_properties(datachannel PROPERTIES EXCLUDE_FROM_ALL ON)
+  # v0.22.6 uses std::transform without <algorithm>, which libc++ does not bring in by itself
+  target_compile_options(datachannel-static PRIVATE "SHELL:-include algorithm")
+  if(WIN32)
+    # usrsctp uses windows.h's min/max macros, which the PC build's NOMINMAX takes away
+    target_compile_options(usrsctp PRIVATE -UNOMINMAX)
+  endif()
   add_compile_definitions(GEVR_WEBRTC=1)
   set(GEVR_WEBRTC_LIB LibDataChannel::LibDataChannelStatic)
-  message(STATUS "WebRTC DataChannel interop (libdatachannel): ON")
+  # what an Apple archive (libtool) folds in beside the game
+  set(GEVR_WEBRTC_ARCHIVES datachannel-static usrsctp mbedtls mbedx509 mbedcrypto)
+  foreach(extra everest p256m)
+    if(TARGET ${extra})
+      list(APPEND GEVR_WEBRTC_ARCHIVES ${extra})
+    endif()
+  endforeach()
+  foreach(lib ${GEVR_WEBRTC_ARCHIVES})
+    list(APPEND GEVR_WEBRTC_ARCHIVE_FILES "$<TARGET_FILE:${lib}>")
+  endforeach()
+  set(BUILD_SHARED_LIBS ${GEVR_SHARED_BEFORE_RTC})
+  message(STATUS "WebRTC DataChannels (libdatachannel + Mbed TLS): ON")
 endif()
 
 set(SRC
@@ -836,7 +889,7 @@ if(GEVR_PC)
     add_library(gevr_visionos STATIC ${SRC_VOS})
     add_dependencies(gevr_visionos gevr_buildid)
     target_include_directories(gevr_visionos PRIVATE ${GEVR_INCLUDES} "${ANGLE_DIR}/include")
-    target_link_libraries(gevr_visionos PRIVATE ${LIBS} juice-static opus gevr_physics)
+    target_link_libraries(gevr_visionos PRIVATE ${LIBS} juice-static ${GEVR_WEBRTC_LIB} opus gevr_physics)
     target_compile_options(gevr_visionos PRIVATE
       "SHELL:-include \"${CMAKE_BINARY_DIR}/port/include/versioninfo.h\""
       "SHELL:-include \"${CMAKE_SOURCE_DIR}/port/ios/ios_gl.h\"")
@@ -844,11 +897,11 @@ if(GEVR_PC)
     list(FILTER SRC_VOS_OBJC INCLUDE REGEX "\\.mm?$")
     set_source_files_properties(${SRC_VOS_OBJC} PROPERTIES COMPILE_OPTIONS "-fobjc-arc"
       COMPILE_DEFINITIONS GEVR_IOS_NO_GL_SHIM=1)
-    set(GEVR_VOS_DEPS SDL2-static juice-static opus gevr_physics Jolt zlibstatic)
+    set(GEVR_VOS_DEPS SDL2-static juice-static opus gevr_physics Jolt zlibstatic ${GEVR_WEBRTC_ARCHIVES})
     add_custom_command(TARGET gevr_visionos POST_BUILD
       COMMAND libtool -static -o "${CMAKE_BINARY_DIR}/libgevr_visionos_all.a" "$<TARGET_FILE:gevr_visionos>"
         $<TARGET_FILE:SDL2-static> $<TARGET_FILE:juice-static> $<TARGET_FILE:opus>
-        $<TARGET_FILE:gevr_physics> $<TARGET_FILE:Jolt> $<TARGET_FILE:zlibstatic>
+        $<TARGET_FILE:gevr_physics> $<TARGET_FILE:Jolt> $<TARGET_FILE:zlibstatic> ${GEVR_WEBRTC_ARCHIVE_FILES}
       COMMENT "libgevr_visionos_all.a: the game and its libraries in one archive")
     add_dependencies(gevr_visionos ${GEVR_VOS_DEPS})
     return()
@@ -868,7 +921,7 @@ if(GEVR_PC)
     add_library(gevr_ios STATIC ${SRC} ${SRC_IOS})
     add_dependencies(gevr_ios gevr_buildid)
     target_include_directories(gevr_ios PRIVATE ${GEVR_INCLUDES} "${ANGLE_DIR}/include")
-    target_link_libraries(gevr_ios PRIVATE ${LIBS} juice-static opus gevr_physics)
+    target_link_libraries(gevr_ios PRIVATE ${LIBS} juice-static ${GEVR_WEBRTC_LIB} opus gevr_physics)
     target_compile_definitions(gevr_ios PRIVATE GEVR_PC_FLAT=1 GEVR_FLAT=1)
     target_compile_options(gevr_ios PRIVATE
       "SHELL:-include \"${CMAKE_BINARY_DIR}/port/include/versioninfo.h\""
@@ -877,11 +930,11 @@ if(GEVR_PC)
     set_source_files_properties(${SRC_IOS} PROPERTIES COMPILE_OPTIONS "-fobjc-arc"
       COMPILE_DEFINITIONS GEVR_IOS_NO_GL_SHIM=1)
     # one archive for Xcode: the dependencies' objects merged in (libtool)
-    set(GEVR_IOS_DEPS SDL2-static juice-static opus gevr_physics Jolt zlibstatic)
+    set(GEVR_IOS_DEPS SDL2-static juice-static opus gevr_physics Jolt zlibstatic ${GEVR_WEBRTC_ARCHIVES})
     add_custom_command(TARGET gevr_ios POST_BUILD
       COMMAND libtool -static -o "${CMAKE_BINARY_DIR}/libgevr_ios_all.a" "$<TARGET_FILE:gevr_ios>"
         $<TARGET_FILE:SDL2-static> $<TARGET_FILE:juice-static> $<TARGET_FILE:opus>
-        $<TARGET_FILE:gevr_physics> $<TARGET_FILE:Jolt> $<TARGET_FILE:zlibstatic>
+        $<TARGET_FILE:gevr_physics> $<TARGET_FILE:Jolt> $<TARGET_FILE:zlibstatic> ${GEVR_WEBRTC_ARCHIVE_FILES}
       COMMENT "libgevr_ios_all.a: the game and its libraries in one archive")
     add_dependencies(gevr_ios ${GEVR_IOS_DEPS})
     return()
@@ -996,11 +1049,11 @@ set_target_properties(steamaudio PROPERTIES IMPORTED_LOCATION "${CMAKE_SOURCE_DI
 target_include_directories(gevr PRIVATE "${CMAKE_SOURCE_DIR}/port/external/steamaudio/include")
 target_compile_definitions(gevr PRIVATE GEVR_STEAMAUDIO=1)
 if(GEVR_MOBILE)
-  target_link_libraries(gevr ${LIBS} juice-static opus steamaudio gevr_physics)
+  target_link_libraries(gevr ${LIBS} juice-static ${GEVR_WEBRTC_LIB} opus steamaudio gevr_physics)
   # Play's 16 KB pages (Android 15+); harmless when sideloaded
   target_link_options(gevr PRIVATE -Wl,-z,max-page-size=16384)
 else()
-  target_link_libraries(gevr ${LIBS} openxr_loader juice-static opus steamaudio gevr_physics)
+  target_link_libraries(gevr ${LIBS} openxr_loader juice-static ${GEVR_WEBRTC_LIB} opus steamaudio gevr_physics)
 endif()
 
 # Vision Pro (docs/mobile-platforms.md): Klepton runs this APK without
