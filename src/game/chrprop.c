@@ -974,6 +974,10 @@ static void gevrViewToWorldPos(coord3d *p)
 
 static s32 s_gevrAimValid[GUNHANDS];
 static coord3d s_gevrAimPoint[GUNHANDS];
+static s32 s_gevrGazeValid;
+static coord3d s_gevrGazePoint;
+#define GEVR_GAZE_RANGE 6000.0f   /* world units (cm): 60 m, past any throw */
+static s32 gevrStereoAimTrace(s32 hand, PropRecord *tankprop, const coord3d *vorigin, const coord3d *vdir, coord3d *out);
 
 s32 gevrStereoAimPoint(s32 hand, coord3d *out);
 
@@ -990,6 +994,41 @@ void gevrStereoAimUpdate(void)
     s_gevrAimValid[GUNRIGHT] = gevrStereoAimPoint(GUNRIGHT, &s_gevrAimPoint[GUNRIGHT]);
     /* issue #37: the left gun's sight (and its scope's), traced only while its grip asks for it */
     s_gevrAimValid[GUNLEFT] = vr_button_L_grip && gevrStereoAimPoint(GUNLEFT, &s_gevrAimPoint[GUNLEFT]);
+
+    /*
+     * #384: the point the head looks at, for the throw aim help (bondview2.c
+     * gevrMotionThrowAssist; the XR Interaction Toolkit's gaze ray end), traced
+     * here where traces are safe, only while a motion throw winds up. The
+     * view's centre: no headset here tracks the eyes for it. Nothing within
+     * GEVR_GAZE_RANGE (the sky, a far end) is no point.
+     */
+    {
+        extern s32 gevrIsMotionThrowGripping(s32 hand);   /* bondview2.c */
+        extern float VrMotionThrowGazeAssist;
+        extern f32 D_800364CC;
+        coord3d o = { 0.0f, 0.0f, 0.0f }, d = { 0.0f, 0.0f, -1.0f }, p;
+
+        s_gevrGazeValid = FALSE;
+        if (VrMotionThrowGazeAssist > 0.0f && (gevrIsMotionThrowGripping(GUNRIGHT) || gevrIsMotionThrowGripping(GUNLEFT))
+            && gevrStereoAimTrace(GUNRIGHT, NULL, &o, &d, &p)
+            && -p.z < 1999.0f   /* the trace's "nothing hit" point is 2000 out */
+            && -p.z < GEVR_GAZE_RANGE * (D_800364CC > 1e-6f ? D_800364CC : 1.0f))
+        {
+            gevrViewToWorldPos(&p);
+            s_gevrGazePoint = p;
+            s_gevrGazeValid = TRUE;
+        }
+    }
+}
+
+/* the point the head looked at, world, while a motion throw wound up (above) */
+s32 gevrStereoGazeCached(coord3d *out)
+{
+    if (s_gevrGazeValid)
+    {
+        *out = s_gevrGazePoint;
+    }
+    return s_gevrGazeValid;
 }
 
 s32 gevrStereoAimCached(s32 hand, coord3d *out)
@@ -1287,15 +1326,95 @@ static s32 gevrStereoAimTrace(s32 hand, PropRecord *tankprop, const coord3d *vor
     return TRUE;
 }
 
+/*
+ * Where something launched at vel (world units a tick) from o (view space;
+ * mw the same point in the world) first meets the world, falling as
+ * propobj.c's projectiles fall (0.278 a tick squared, trapezoid-integrated, so
+ * exact for this). The trace is straight, so it's aimed at the arc: trace,
+ * find where the arc is at that distance, aim there and trace again (issue
+ * #38's tank sight; #384's trigger throws).
+ */
+static s32 gevrStereoArcTrace(s32 hand, PropRecord *tankprop, const coord3d *o, const coord3d *mw, const coord3d *vel, coord3d *out)
+{
+    coord3d d, aimw;
+    f32 vh = sqrtf(vel->x * vel->x + vel->z * vel->z), len;
+    s32 iter;
+
+    aimw.x = mw->x + vel->x * 30.0f;
+    aimw.y = mw->y + vel->y * 30.0f;
+    aimw.z = mw->z + vel->z * 30.0f;
+
+    for (iter = 0; iter < 3; iter++)
+    {
+        coord3d hw;
+        f32 dh, tt;
+
+        d.x = aimw.x - mw->x;
+        d.y = aimw.y - mw->y;
+        d.z = aimw.z - mw->z;
+        mtx4RotateVecInPlace(camGetWorldToScreenMtxf(), &d);
+        len = sqrtf(d.x * d.x + d.y * d.y + d.z * d.z);
+        if (len < 0.0001f)
+        {
+            return FALSE;
+        }
+        d.x /= len;
+        d.y /= len;
+        d.z /= len;
+        if (!gevrStereoAimTrace(hand, tankprop, o, &d, out))
+        {
+            return FALSE;
+        }
+        if (vh < 0.001f)
+        {
+            break;
+        }
+        /* the arc at the hit's distance */
+        hw = *out;
+        gevrViewToWorldPos(&hw);
+        dh = sqrtf((hw.x - mw->x) * (hw.x - mw->x) + (hw.z - mw->z) * (hw.z - mw->z));
+        tt = dh / vh;
+        aimw.x = mw->x + vel->x * tt;
+        aimw.y = mw->y + vel->y * tt - 0.5f * 0.27777779f * tt * tt;
+        aimw.z = mw->z + vel->z * tt;
+    }
+    return TRUE;
+}
+
+/*
+ * #384: a trigger throw's speed along the barrel, units a tick (gun.c
+ * generate_player_thrown_*: each adds 5 up and Bond's own movement), or 0 for
+ * an item the trigger does not throw.
+ */
+f32 gevrTriggerThrowSpeed(s32 item)
+{
+    switch (item)
+    {
+        case ITEM_THROWKNIFE:
+            return 25.0f;
+        case ITEM_GOLDENEYEKEY:
+            return 6.6666665f;
+        case ITEM_GRENADE:
+        case ITEM_REMOTEMINE:
+        case ITEM_PROXIMITYMINE:
+        case ITEM_TIMEDMINE:
+        case ITEM_BOMBCASE:
+        case ITEM_BUG:
+        case ITEM_MICROCAMERA:
+        case ITEM_PLASTIQUE:
+            return 16.666666f;
+    }
+    return 0.0f;
+}
+
 s32 gevrStereoAimPoint(s32 hand, coord3d *out)
 {
     extern s32 gevrStereoShotFromEye(s32 handnum, coord2d *spreadpos, coord3d *origin, coord3d *dir);
     extern f32 g_TankShellSpeed;
     PropRecord *tankprop = NULL;
     ObjectRecord *tankobj;
-    coord3d o, d, mw, vel, aimw;
-    f32 yaw, pitch, vh, len;
-    s32 iter;
+    coord3d o, d, mw, vel;
+    f32 yaw, pitch;
 
     if (hand == GUNRIGHT && getCurrentPlayerWeaponId(GUNRIGHT) == ITEM_TANKSHELLS)
     {
@@ -1307,9 +1426,54 @@ s32 gevrStereoAimPoint(s32 hand, coord3d *out)
     }
     if (tankprop == NULL)
     {
+        extern int VrAimSight;
+        extern s32 gevrThrowSightWanted(s32 hand);   /* bondview2.c */
+        extern f32 D_800364CC;
+        extern s32 g_gevrStereo;
+        f32 speed = gevrTriggerThrowSpeed(getCurrentPlayerWeaponId(hand));
+
         if (!gevrStereoShotFromEye(hand, NULL, &o, &d))
         {
             return FALSE;
+        }
+        /* the arc's three traces only while its sight shows */
+        if (speed > 0.0f && VrAimSight && gevrThrowSightWanted(hand))
+        {
+            /*
+             * #384: a trigger throw's sight shows where the throw lands: it
+             * leaves the hand along the barrel at its speed, 5 up (gun.c
+             * generate_player_thrown_*, GoldenEye's own throw, unchanged), with
+             * Bond's movement, and falls. A sight on the barrel's straight line
+             * had knives landing ~45 cm above it at 5 m.
+             */
+            PropRecord *pp = getCurrentPlayerProp();
+            coord3d *prev = getCurrentPlayerPrevPos();
+            coord3d wd = d;
+
+            /* from the hand, where the throw leaves (gunfire.c keeps it each
+             * frame), not the barrel's start at the eye's plane, ~40 cm back */
+            mw.x = g_CurrentPlayer->hands[hand].throw_item_pos_related.m[3][0];
+            mw.y = g_CurrentPlayer->hands[hand].throw_item_pos_related.m[3][1];
+            mw.z = g_CurrentPlayer->hands[hand].throw_item_pos_related.m[3][2];
+            o = mw;
+            mtx4TransformVecInPlace(camGetWorldToScreenMtxf(), &o);
+            if (g_gevrStereo && D_800364CC > 1e-6f)
+            {
+                o.x *= D_800364CC;
+                o.y *= D_800364CC;
+                o.z *= D_800364CC;
+            }
+            mtx4RotateVecInPlace(currentPlayerGetViewToWorldMtxf(), &wd);
+            vel.x = wd.x * speed;
+            vel.y = wd.y * speed + 5.0f;
+            vel.z = wd.z * speed;
+            if (g_ClockTimer > 0 && pp != NULL && prev != NULL && g_GlobalTimerDelta > 0.0f)
+            {
+                vel.x += (pp->pos.x - prev->x) / g_GlobalTimerDelta;
+                vel.y += (pp->pos.y - prev->y) / g_GlobalTimerDelta;
+                vel.z += (pp->pos.z - prev->z) / g_GlobalTimerDelta;
+            }
+            return gevrStereoArcTrace(hand, NULL, &o, &mw, &vel, out);
         }
         return gevrStereoAimTrace(hand, NULL, &o, &d, out);
     }
@@ -1318,11 +1482,9 @@ s32 gevrStereoAimPoint(s32 hand, coord3d *out)
      * Issue #38: in the tank the sight shows where the shell lands. It leaves
      * the turret's muzzle (gunfire.c gunFireTankShell: render_pos[4], view
      * space) along the turret (bondview2.c bondviewSet3dCoord7F07CEB0) at
-     * g_TankShellSpeed a tick, and falls (propobj.c: 0.278 a tick squared,
-     * trapezoid-integrated, so exact for this). The trace is straight, so it's
-     * aimed at the arc: trace, find where the arc is at that distance, aim
-     * there and trace again. A sight on the N64's line 10 degrees under the
-     * barrel had the shells landing above it (user).
+     * g_TankShellSpeed a tick, and falls (gevrStereoArcTrace). A sight on the
+     * N64's line 10 degrees under the barrel had the shells landing above it
+     * (user).
      */
     tankobj = tankprop->obj;
     yaw = g_TankOrientationAngle + g_TankTurretOrientationAngleRad;
@@ -1335,46 +1497,7 @@ s32 gevrStereoAimPoint(s32 hand, coord3d *out)
     vel.x = -sinf(yaw) * cosf(pitch) * g_TankShellSpeed;
     vel.y = sinf(pitch) * g_TankShellSpeed;
     vel.z = cosf(yaw) * cosf(pitch) * g_TankShellSpeed;
-    vh = sqrtf(vel.x * vel.x + vel.z * vel.z);
-    aimw.x = mw.x + vel.x * 30.0f;
-    aimw.y = mw.y + vel.y * 30.0f;
-    aimw.z = mw.z + vel.z * 30.0f;
-
-    for (iter = 0; iter < 3; iter++)
-    {
-        coord3d hw;
-        f32 dh, tt;
-
-        d.x = aimw.x - mw.x;
-        d.y = aimw.y - mw.y;
-        d.z = aimw.z - mw.z;
-        mtx4RotateVecInPlace(camGetWorldToScreenMtxf(), &d);
-        len = sqrtf(d.x * d.x + d.y * d.y + d.z * d.z);
-        if (len < 0.0001f)
-        {
-            return FALSE;
-        }
-        d.x /= len;
-        d.y /= len;
-        d.z /= len;
-        if (!gevrStereoAimTrace(hand, tankprop, &o, &d, out))
-        {
-            return FALSE;
-        }
-        if (vh < 0.001f)
-        {
-            break;
-        }
-        /* the arc at the hit's distance */
-        hw = *out;
-        gevrViewToWorldPos(&hw);
-        dh = sqrtf((hw.x - mw.x) * (hw.x - mw.x) + (hw.z - mw.z) * (hw.z - mw.z));
-        tt = dh / vh;
-        aimw.x = mw.x + vel.x * tt;
-        aimw.y = mw.y + vel.y * tt - 0.5f * 0.27777779f * tt * tt;
-        aimw.z = mw.z + vel.z * tt;
-    }
-    return TRUE;
+    return gevrStereoArcTrace(hand, tankprop, &o, &mw, &vel, out);
 }
 #endif
 

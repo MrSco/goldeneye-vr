@@ -27,7 +27,6 @@ typedef float f32;
 #define BS_SETTLE_SPEED 0.35f
 #define BT_DWELL 0
 #define GEVR_GRIP_PEND_POLLS 30
-#define GEVR_THROW_BUFFER_SIZE 6
 typedef struct coord3d { union { struct { float x, y, z; }; float f[3]; }; } coord3d;
 #define GEVR_UNITS_PER_METRE 100.0f
 #define GEVR_GESTURE_FINGERS_CM 6.0f
@@ -60,8 +59,10 @@ int g_gevrMotionThrowActive[2];
 struct coord3d g_gevrMotionThrowVel[2];
 static int s_gevrThrowWindup[2], s_gevrGripArmed[2], s_gevrThrowSpent[2], s_gevrTrackingLostFrames[2];
 static float s_gevrGripPeak[2];
-static int s_gevrThrowVelHead[2], s_gevrThrowVelCount[2];
-static struct coord3d s_gevrThrowVelBuffer[2][GEVR_THROW_BUFFER_SIZE];
+#include "gevr_throw.h"
+static GevrThrowHistory s_gevrThrowHist[2];
+static unsigned long long s_gevrThrowT0[2];
+static unsigned long long sysGetMicroseconds(void) { return 0; }
 static int changes, throws, steps, pressDecisions, lastChoice;
 static float squeeze[2];
 static int online, localSlot, currentSlot;

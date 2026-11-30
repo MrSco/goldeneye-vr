@@ -62,5 +62,5 @@ with tempfile.TemporaryDirectory(prefix="gevr-slot-interactions-") as temp:
         subprocess.run([shutil.which("gcc") or "gcc", "-std=c11", "-O2", "-Wall", "-Werror",
                         "-Wno-unused-variable", "-Wno-unused-but-set-variable", "-Wno-unused-parameter",
                         "-I" + str(ROOT / "port/include"), "-I" + str(ROOT / "src/game"), str(source),
-                        str(ROOT / "port/src/gevr_bodyslot.c"), "-lm", "-o", str(exe)], check=True)
+                        str(ROOT / "port/src/gevr_bodyslot.c"), str(ROOT / "port/src/gevr_throw.c"), "-lm", "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)

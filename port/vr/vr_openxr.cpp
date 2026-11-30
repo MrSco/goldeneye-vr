@@ -2563,6 +2563,48 @@ static void vr_screen_head(float out[3])
     out[2] = (l.position.z + r.position.z) * 0.5f;
 }
 
+/*
+ * The watch (#385): the screen it opens on is world-locked where it was last
+ * placed (the level start, a cutscene, a recenter), so a player who has turned
+ * round in the room since found the watch beside or behind them. Opening it
+ * places the screen in front of the head once, then it stays put (a screen
+ * that follows the head is nauseating, user 2026-10-04). A screen already
+ * within maxDeg of where the head looks, at about the usual distance and
+ * height, is left where it is, so the watch does not jump for nothing.
+ */
+static void vr_screen_face_head(void);
+extern "C" void vr_screen_recenter_unless_in_view(float maxDeg)
+{
+    if (!g_screenPlaced || g_screenProvisional) {
+        vr_screen_recenter();
+        return;
+    }
+    const XrQuaternionf& q = g_frameViews[0].pose.orientation;
+    float fx = -2.0f * (q.x * q.z + q.w * q.y);
+    float fz = -(1.0f - 2.0f * (q.x * q.x + q.y * q.y));
+    float flen = sqrtf(fx * fx + fz * fz);
+    float h[3];
+    vr_screen_head(h);
+    const float dx = g_screenPose.position.x - h[0];
+    const float dy = g_screenPose.position.y - h[1];
+    const float dz = g_screenPose.position.z - h[2];
+    const float dlen = sqrtf(dx * dx + dz * dz);
+    bool keep = flen >= 0.05f && dlen >= 0.5f * VrScreenDistance && dlen <= 2.0f * VrScreenDistance
+             && fabsf(dy - VrScreenHeight) <= 0.4f;
+    float deg = 180.0f;
+    if (keep) {
+        float c = (fx * dx + fz * dz) / (flen * dlen);
+        if (c > 1.0f) c = 1.0f;
+        if (c < -1.0f) c = -1.0f;
+        deg = (float)(acos((double)c) * (180.0 / 3.14159265358979));
+        keep = deg <= maxDeg;
+    }
+    LOGI("screen: watch opens, screen %.0f deg off the view, %.2f m away -> %s",
+         deg, dlen, keep ? "left there" : "placed in front");
+    if (!keep) vr_screen_recenter();
+    else vr_screen_face_head();   // a step aside since: still square to the eye
+}
+
 // Face the screen back at the head from where it is now (level: yaw only).
 static void vr_screen_face_head(void)
 {
@@ -3685,6 +3727,27 @@ extern "C" void gevrVrSnapshotCameraPose(void)
                       (g_frameViews[0].pose.position.y + g_frameViews[1].pose.position.y) * 0.5f,
                       (g_frameViews[0].pose.position.z + g_frameViews[1].pose.position.z) * 0.5f };
     gevrVrSnapshotControllers(&head, g_sessionFocused ? 1 : 0);
+}
+
+// A play-space direction (a controller's velocity) in the game frame's camera
+// space: turned by the head the camera was taken from, as gevrPlayPoseToView
+// turns a pose (vr_input.cpp). The motion throw (bondview2.c, #384) used to go
+// through the controller's own turn (view = R_ctrl_cam R_ctrl_play^T v), which
+// mixed a steadied, game-frame turn with the raw newest one; during a flick the
+// wrist turns hundreds of degrees a second, and the difference turned the throw.
+extern "C" int gevrVrPlayDirToCamera(const float in[3], float out[3])
+{
+    if (!g_haveCameraViews) return 0;
+    const XrQuaternionf& h = g_cameraViews[0].pose.orientation;
+    if (h.x == 0.0f && h.y == 0.0f && h.z == 0.0f && h.w == 0.0f) return 0;
+    const float qx = -h.x, qy = -h.y, qz = -h.z, qw = h.w;
+    const float tx = 2.0f * (qy * in[2] - qz * in[1]);
+    const float ty = 2.0f * (qz * in[0] - qx * in[2]);
+    const float tz = 2.0f * (qx * in[1] - qy * in[0]);
+    out[0] = in[0] + qw * tx + (qy * tz - qz * ty);
+    out[1] = in[1] + qw * ty + (qz * tx - qx * tz);
+    out[2] = in[2] + qw * tz + (qx * ty - qy * tx);
+    return 1;
 }
 
 extern "C" int gevrVrFrameHeadPose(XrPosef *out)

@@ -20,6 +20,7 @@ static int s_gevrHordeBHeld;
 #include "gevr_camera_collision.h"
 #include "gevr_romlayout.h"
 #include "gevr_dam_boat.h"
+#include "gevr_throw.h"
 #endif
 #include <ultra64.h>
 #ifdef GEVR
@@ -266,6 +267,7 @@ extern void gevrVrHeadQuat(float out[4]);
 extern void gevrVrSetWorldScale(float unitsPerMetre);
 extern void vr_align_with_game_angle(float target_game_angle);
 extern void vr_screen_recenter(void);
+extern void vr_screen_recenter_unless_in_view(float maxDeg); /* vr_openxr.cpp: the watch opens (#385) */
 extern float gevrVrTurnAxis(void);       /* input.c: right stick X, dead-zoned */
 extern s32 gevrVrTakeRecenter(void);     /* input.c: both stick clicks */
 extern void gevrVrSnapshotCameraPose(void); /* vr_openxr.cpp */
@@ -2027,12 +2029,18 @@ void gevrStereoFrame(s32 inlevel)
     }
     else if (!want && s_gevrStereoWas)
     {
-        /* Back to the screen: hang it where the player is looking now - but
-         * not for the watch, which glides to the screen's usual place when
-         * the player looks there (vr_openxr.cpp, the pinned screen). */
+        /* Back to the screen: hang it where the player is looking now. The
+         * watch too, once (#385: it opened where the screen was last placed,
+         * beside or behind a player who had turned round since), but not when
+         * the screen is already about in view, so it does not jump for nothing.
+         * It stays put after that: no head-following (user, 2026-10-04). */
         if (pl == NULL || pl->watch_animation_state == 0)
         {
             vr_screen_recenter();
+        }
+        else
+        {
+            vr_screen_recenter_unless_in_view(30.0f);
         }
         sysLogPrintf(LOG_NOTE, "stereo: off");
     }
@@ -4984,12 +4992,11 @@ s32 gevrHandChopSwinging(s32 ctrl)
     return ctrl >= 0 && ctrl < 2 && s_gevrChopSwing[ctrl] > 0;
 }
 
-#define GEVR_THROW_BUFFER_SIZE 6
 #define GEVR_MOTION_THROW_MIN_SPEED 0.8f
 
-static struct coord3d s_gevrThrowVelBuffer[2][GEVR_THROW_BUFFER_SIZE];
-static s32 s_gevrThrowVelHead[2] = { 0, 0 };
-static s32 s_gevrThrowVelCount[2] = { 0, 0 };
+/* the hand's world velocity while winding up, for the release (port/src/gevr_throw.c, #384) */
+static GevrThrowHistory s_gevrThrowHist[2];
+static u64 s_gevrThrowT0[2];   /* the wind-up's start: samples are timed from it (a float of the uptime loses the milliseconds) */
 static s32 s_gevrThrowWindup[2] = { 0, 0 };
 /* a motion throw has just been made: GoldenEye's recovery and the next item's
  * raise stay off the tracked hand until it is idle again */
@@ -5094,14 +5101,8 @@ void gevrMotionThrowTick(s32 hand)
             s_gevrThrowWindup[hand] = 1;
             s_gevrGripPeak[hand] = grip_val;
             s_gevrTrackingLostFrames[hand] = 0;
-            s_gevrThrowVelHead[hand] = 0;
-            s_gevrThrowVelCount[hand] = 0;
-            for (s32 i = 0; i < GEVR_THROW_BUFFER_SIZE; i++)
-            {
-                s_gevrThrowVelBuffer[hand][i].x = 0.0f;
-                s_gevrThrowVelBuffer[hand][i].y = 0.0f;
-                s_gevrThrowVelBuffer[hand][i].z = 0.0f;
-            }
+            gevrThrowReset(&s_gevrThrowHist[hand]);
+            s_gevrThrowT0[hand] = sysGetMicroseconds();
             if (vr_haptics_ready())
             {
                 trigger_haptic_vibration_c(ctrl, 0.25f, 0.04f);
@@ -5158,34 +5159,41 @@ void gevrMotionThrowTick(s32 hand)
     world_vel.y = 0.0f;
     world_vel.z = 0.0f;
 
+    /*
+     * The hand's velocity in the room, as the runtime gives it, turned into the
+     * game's view by the head the camera was taken from and from there into the
+     * world: Perfect Dark VR's throw (bondgun.c vr_record_throw_sample: the
+     * play-space velocity by the body's turn alone), not through the
+     * controller's own turn, which mixed a steadied game-frame turn with the
+     * raw newest one (vr_openxr.cpp gevrVrPlayDirToCamera). Less the head's
+     * level velocity: the head's walk in the room walks Bond (gevrStereoHeadWalk
+     * above), and gun.c adds Bond's own movement to every throw, so a step or
+     * a lean into the throw would count twice. Its height moves no body.
+     */
     if (has_axes)
     {
-        f32 rel[3], loc[3], vel[3];
-        for (s32 i = 0; i < 3; i++)
+        extern int gevrVrPlayDirToCamera(const float in[3], float out[3]);   /* vr_openxr.cpp */
+        f32 rel[3], vel[3];
+
+        rel[0] = vr_ctrl_velocity_play[ctrl][0] - vr_head_velocity_play[0];
+        rel[1] = vr_ctrl_velocity_play[ctrl][1];
+        rel[2] = vr_ctrl_velocity_play[ctrl][2] - vr_head_velocity_play[2];
+        if (gevrVrPlayDirToCamera(rel, vel))
         {
-            rel[i] = vr_ctrl_velocity_play[ctrl][i] - vr_head_velocity_play[i];
-        }
-        gevrWorldToLocal(vr_ctrl_quat_play[ctrl], rel, loc);
-
-        for (s32 i = 0; i < 3; i++)
-        {
-            vel[i] = loc[0] * right[i] + loc[1] * back[i] - loc[2] * up[i];
+            world_vel.x = vel[0];
+            world_vel.y = vel[1];
+            world_vel.z = vel[2];
+            mtx4RotateVecInPlace(currentPlayerGetViewToWorldMtxf(), (f32 *)&world_vel);
         }
 
-        world_vel.x = vel[0];
-        world_vel.y = vel[1];
-        world_vel.z = vel[2];
-        mtx4RotateVecInPlace(currentPlayerGetViewToWorldMtxf(), (f32 *)&world_vel);
-
-        /* While grip is held: store sample in rolling buffer */
+        /* While grip is held: keep the sample for the release */
         if (s_gevrThrowWindup[hand] && s_gevrGripArmed[hand])
         {
-            s32 head = s_gevrThrowVelHead[hand];
-            s_gevrThrowVelBuffer[hand][head] = world_vel;
-            s_gevrThrowVelHead[hand] = (head + 1) % GEVR_THROW_BUFFER_SIZE;
-            if (s_gevrThrowVelCount[hand] < GEVR_THROW_BUFFER_SIZE)
+            /* the runtime's velocity was not valid (vr_input.cpp zeroes it): no sample */
+            if (world_vel.x != 0.0f || world_vel.y != 0.0f || world_vel.z != 0.0f)
             {
-                s_gevrThrowVelCount[hand]++;
+                gevrThrowPush(&s_gevrThrowHist[hand], (f32 *)&world_vel,
+                              (f32)((sysGetMicroseconds() - s_gevrThrowT0[hand]) * 1e-6));
             }
         }
     }
@@ -5200,119 +5208,40 @@ void gevrMotionThrowTick(s32 hand)
             return;
         }
 
-        f32 peak_speed = 0.0f;
-        s32 peak_idx = -1;
-        for (s32 i = 0; i < s_gevrThrowVelCount[hand]; i++)
-        {
-            struct coord3d *v = &s_gevrThrowVelBuffer[hand][i];
-            f32 spd = sqrtf(v->x * v->x + v->y * v->y + v->z * v->z);
-            if (spd > peak_speed)
-            {
-                peak_speed = spd;
-                peak_idx = i;
-            }
-        }
-
-        if (has_axes)
-        {
-            f32 cur_speed = sqrtf(world_vel.x * world_vel.x + world_vel.y * world_vel.y + world_vel.z * world_vel.z);
-            if (cur_speed > peak_speed)
-            {
-                peak_speed = cur_speed;
-                peak_idx = -2;
-            }
-        }
+        /*
+         * The release velocity: the fastest sample of the wind-up's last
+         * quarter second, steadied by its neighbours (port/src/gevr_throw.c:
+         * Perfect Dark VR's peak, Half-Life: Alyx's and SteamVR's average
+         * round it), not the release frame, when the hand is already slowing
+         * and curving down (#384: "it doesn't go where I'm pointing"; the
+         * old direction was 60% the release frame's). The throw aim help is
+         * applied where the throw is made, from where it leaves (gun.c,
+         * gevrMotionThrowAssist).
+         */
+        f32 dir[3], peak_age;
+        f32 peak_speed = gevrThrowRelease(&s_gevrThrowHist[hand],
+                                          (f32)((sysGetMicroseconds() - s_gevrThrowT0[hand]) * 1e-6),
+                                          GEVR_THROW_WINDOW_S, GEVR_THROW_RADIUS_S, dir, &peak_age);
 
         if (peak_speed >= GEVR_MOTION_THROW_MIN_SPEED)
         {
-            /* Throw direction: prioritize release motion (blend of release frame and previous sample) */
-            struct coord3d dir_vec = world_vel;
-            if (s_gevrThrowVelCount[hand] > 0)
-            {
-                s32 prev_idx = (s_gevrThrowVelHead[hand] - 1 + GEVR_THROW_BUFFER_SIZE) % GEVR_THROW_BUFFER_SIZE;
-                if (!has_axes)
-                {
-                    /* If current frame had a tracking dropout, use the latest buffered sample */
-                    dir_vec = s_gevrThrowVelBuffer[hand][prev_idx];
-                }
-                else
-                {
-                    dir_vec.x = world_vel.x * 0.6f + s_gevrThrowVelBuffer[hand][prev_idx].x * 0.4f;
-                    dir_vec.y = world_vel.y * 0.6f + s_gevrThrowVelBuffer[hand][prev_idx].y * 0.4f;
-                    dir_vec.z = world_vel.z * 0.6f + s_gevrThrowVelBuffer[hand][prev_idx].z * 0.4f;
-                }
-            }
-
-            f32 dir_speed = sqrtf(dir_vec.x * dir_vec.x + dir_vec.y * dir_vec.y + dir_vec.z * dir_vec.z);
-            if (dir_speed < 0.2f && peak_idx >= 0)
-            {
-                dir_vec = s_gevrThrowVelBuffer[hand][peak_idx];
-                dir_speed = sqrtf(dir_vec.x * dir_vec.x + dir_vec.y * dir_vec.y + dir_vec.z * dir_vec.z);
-            }
+            f32 dir_speed = 1.0f;
 
             if (dir_speed > 0.001f)
             {
-                f32 dir_x = dir_vec.x / dir_speed;
-                f32 dir_y = dir_vec.y / dir_speed;
-                f32 dir_z = dir_vec.z / dir_speed;
+                f32 dir_x = dir[0];
+                f32 dir_y = dir[1];
+                f32 dir_z = dir[2];
 
-                /* Gaze assist: blend trajectory toward center-of-POV gaze for overhand throws matching view direction */
-                f32 cam_pos[3], cam_quat[4];
-                s32 has_cam_pose = gevrVrGripPoseCamera(ctrl, cam_pos, cam_quat);
-                s32 is_overhand = (has_cam_pose && cam_pos[1] >= -0.30f);
-
-                f32 dot = dir_x * s_gevrCamLook.x + dir_y * s_gevrCamLook.y + dir_z * s_gevrCamLook.z;
-
-                f32 assist_weight = 0.0f;
-                if (is_overhand && dot > 0.5f && VrMotionThrowGazeAssist > 0.0f)
-                {
-                    f32 t = (dot - 0.5f) / (0.94f - 0.5f);
-                    if (t > 1.0f) t = 1.0f;
-                    f32 cone_factor = t * t * (3.0f - 2.0f * t);
-                    assist_weight = VrMotionThrowGazeAssist * cone_factor;
-
-                    f32 hand_h = sqrtf(dir_x * dir_x + dir_z * dir_z);
-                    f32 gaze_h = sqrtf(s_gevrCamLook.x * s_gevrCamLook.x + s_gevrCamLook.z * s_gevrCamLook.z);
-                    if (hand_h > 0.0001f && gaze_h > 0.0001f)
-                    {
-                        f32 hand_yaw = atan2f(dir_x, dir_z);
-                        f32 gaze_yaw = atan2f(s_gevrCamLook.x, s_gevrCamLook.z);
-                        f32 diff_yaw = gaze_yaw - hand_yaw;
-                        while (diff_yaw > M_PI_F) diff_yaw -= 2.0f * M_PI_F;
-                        while (diff_yaw < -M_PI_F) diff_yaw += 2.0f * M_PI_F;
-                        f32 new_yaw = hand_yaw + diff_yaw * (assist_weight * 0.55f);
-
-                        f32 hand_pitch = atan2f(dir_y, hand_h);
-                        f32 gaze_pitch = atan2f(s_gevrCamLook.y, gaze_h);
-                        f32 pitch_rate = 0.50f;
-                        if (item == ITEM_GRENADE)
-                        {
-                            if (hand_pitch > gaze_pitch)
-                            {
-                                /* Upward lob: preserve upward arc while gently guiding toward gaze */
-                                pitch_rate = 0.20f;
-                            }
-                            else
-                            {
-                                pitch_rate = 0.40f;
-                            }
-                        }
-                        f32 new_pitch = hand_pitch + (gaze_pitch - hand_pitch) * (assist_weight * pitch_rate);
-
-                        f32 cos_p = cosf(new_pitch);
-                        dir_x = sinf(new_yaw) * cos_p;
-                        dir_y = sinf(new_pitch);
-                        dir_z = cosf(new_yaw) * cos_p;
-                    }
-                }
-
-                /* Adjust pitch angle by VrMotionThrowPitch (in degrees) */
+                /* Throw pitch (degrees): turned about the level axis across the
+                 * throw. Not through the game's atan2f (0..2pi), which read a
+                 * throw going down as nearly a full turn up. */
                 if (VrMotionThrowPitch != 0.0f)
                 {
                     f32 horiz = sqrtf(dir_x * dir_x + dir_z * dir_z);
                     if (horiz > 0.0001f)
                     {
-                        f32 elev = atan2f(dir_y, horiz);
+                        f32 elev = (f32)atan2((double)dir_y, (double)horiz);
                         elev += VrMotionThrowPitch * (M_PI_F / 180.0f);
                         if (elev > 1.4f) elev = 1.4f;
                         if (elev < -1.4f) elev = -1.4f;
@@ -5337,12 +5266,31 @@ void gevrMotionThrowTick(s32 hand)
                 final_vel.y = dir_y * throw_mag;
                 final_vel.z = dir_z * throw_mag;
 
-                if (assist_weight > 0.0f)
+                /* the log for #384: how late the hand opened, and how far the
+                 * throw left from where the hand pointed and the head looked */
                 {
-                    f32 look_boost = throw_mag * 0.12f * assist_weight;
-                    final_vel.x += s_gevrCamLook.x * look_boost;
-                    final_vel.y += s_gevrCamLook.y * look_boost;
-                    final_vel.z += s_gevrCamLook.z * look_boost;
+                    f32 barrel[3];
+                    f32 look = dir_x * s_gevrCamLook.x + dir_y * s_gevrCamLook.y + dir_z * s_gevrCamLook.z;
+                    f32 point = 0.0f;
+                    if (has_axes)
+                    {
+                        barrel[0] = -back[0];
+                        barrel[1] = -back[1];
+                        barrel[2] = -back[2];
+                        mtx4RotateVecInPlace(currentPlayerGetViewToWorldMtxf(), (struct coord3d *)barrel);
+                        f32 bl = sqrtf(barrel[0] * barrel[0] + barrel[1] * barrel[1] + barrel[2] * barrel[2]);
+                        point = bl > 1e-6f ? (dir_x * barrel[0] + dir_y * barrel[1] + dir_z * barrel[2]) / bl : 0.0f;
+                    }
+                    if (look > 1.0f) look = 1.0f;
+                    if (look < -1.0f) look = -1.0f;
+                    if (point > 1.0f) point = 1.0f;
+                    if (point < -1.0f) point = -1.0f;
+                    sysLogPrintf(LOG_NOTE, "stereo: throw release: peak %.0f ms before the grip opened, %d samples, "
+                                 "%.0f deg off the view, %.0f deg off the barrel%s, pitch %+.0f deg",
+                                 peak_age * 1000.0f, s_gevrThrowHist[hand].count,
+                                 acos((double)look) * 57.2957795, acos((double)point) * 57.2957795,
+                                 has_axes ? "" : " (untracked)",
+                                 atan2((double)dir_y, (double)sqrtf(dir_x * dir_x + dir_z * dir_z)) * 57.2957795);
                 }
 
                 g_gevrMotionThrowActive[hand] = 1;
@@ -5445,6 +5393,71 @@ s32 gevrIsMotionThrowGripping(s32 hand)
     /* the local player's grip; another player's copy is never winding up here */
     if (netIsActive() && get_cur_playernum() != netGetLocalSlot()) return 0;
     return s_gevrThrowWindup[hand];
+}
+
+/*
+ * gunfire.c gunDrawSight (#384): a hand holding something the trigger throws
+ * shows the sight where that throw lands (chrprop.c gevrStereoAimPoint), with
+ * no grip held to aim, as the original showed it for an aimed throw. Not while
+ * the grip winds up a motion throw: that throw goes with the arm, and a sight
+ * on the swinging hand would only wander (owner: no crosshair for gestures).
+ */
+s32 gevrThrowSightWanted(s32 hand)
+{
+    extern f32 gevrTriggerThrowSpeed(s32 item);   /* chrprop.c */
+
+    if (!g_gevrStereo || hand < 0 || hand > 1 || g_CurrentPlayer == NULL)
+    {
+        return FALSE;
+    }
+    return gevrTriggerThrowSpeed(getCurrentPlayerWeaponId(hand)) > 0.0f && !gevrIsMotionThrowGripping(hand);
+}
+
+/*
+ * gun.c generate_player_thrown_*: the throw aim help (#384) on a motion
+ * throw's velocity vel (units a tick), leaving from src (world), with Bond's
+ * own movement carry (units a tick) that gun.c adds after: the Unity XR
+ * Interaction Toolkit's gaze assistance (port/src/gevr_throw.c
+ * gevrThrowAssist) toward the point the head looks at, traced while the throw
+ * wound up (chrprop.c gevrStereoGazeCached). Solo and co-op only: a versus
+ * match is a contest of throws ("Throw aim help" is each player's own).
+ */
+void gevrMotionThrowAssist(s32 hand, struct coord3d *vel, const struct coord3d *src, const struct coord3d *carry)
+{
+    extern float VrMotionThrowGazeAssist;
+    extern s32 gevrStereoGazeCached(struct coord3d *out);   /* chrprop.c */
+    extern s32 gevrSoloRules(void);                         /* player.c */
+    struct coord3d target;
+    f32 v[3], before[3];
+    s32 i;
+
+    /* not a cooked grenade let go at the feet (0, -1, 0): a drop, not a throw */
+    if (!g_gevrStereo || !(VrMotionThrowGazeAssist > 0.0f) || !gevrSoloRules()
+        || vel->x * vel->x + vel->y * vel->y + vel->z * vel->z < 2.0f * 2.0f || !gevrStereoGazeCached(&target))
+    {
+        return;
+    }
+    v[0] = vel->x + carry->x;
+    v[1] = vel->y + carry->y;
+    v[2] = vel->z + carry->z;
+    for (i = 0; i < 3; i++)
+    {
+        before[i] = v[i];
+    }
+    if (gevrThrowAssist(v, src->f, target.f, 0.27777779f /* propobj.c PROP_PROJECTILE_GRAVITY_MODIFIER */,
+                        VrMotionThrowGazeAssist))
+    {
+        f32 c = (before[0] * v[0] + before[1] * v[1] + before[2] * v[2])
+              / (sqrtf(before[0] * before[0] + before[1] * before[1] + before[2] * before[2])
+                 * sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]));
+        if (c > 1.0f) c = 1.0f;
+        vel->x = v[0] - carry->x;
+        vel->y = v[1] - carry->y;
+        vel->z = v[2] - carry->z;
+        sysLogPrintf(LOG_NOTE, "stereo: throw aim help %.0f%%: turned %.1f deg toward the point looked at",
+                     VrMotionThrowGazeAssist * 100.0f, acos((double)c) * 57.2957795);
+    }
+    (void)hand;
 }
 
 void gevrGrenadeCookHapticTick(s32 hand, s32 cook_tick)

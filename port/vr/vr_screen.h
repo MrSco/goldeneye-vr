@@ -22,6 +22,8 @@ unsigned int vr_screen_target_tex(void);
 bool vr_screen_present(unsigned int srcArrayTex, int w, int h);
 bool vr_screen_present_tex2d(unsigned int srcTex, int w, int h);
 void vr_screen_recenter(void);
+/* The watch opens (#385): the screen in front of the head, unless it is already within maxDeg of the view. */
+void vr_screen_recenter_unless_in_view(float maxDeg);
 /* false while the game renders true stereo gameplay: the quad is not submitted. */
 void vr_screen_set_visible(int visible);
 /* In-game pause: place this quad over the stereo scene, not behind it. */
