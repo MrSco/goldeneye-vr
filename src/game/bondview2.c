@@ -5269,11 +5269,14 @@ void gevrMotionThrowTick(s32 hand)
                 /* the log for #384: how late the hand opened, and how far the
                  * throw left from where the hand pointed and the head looked */
                 {
-                    f32 barrel[3] = { -back[0], -back[1], -back[2] };
+                    f32 barrel[3];
                     f32 look = dir_x * s_gevrCamLook.x + dir_y * s_gevrCamLook.y + dir_z * s_gevrCamLook.z;
                     f32 point = 0.0f;
                     if (has_axes)
                     {
+                        barrel[0] = -back[0];
+                        barrel[1] = -back[1];
+                        barrel[2] = -back[2];
                         mtx4RotateVecInPlace(currentPlayerGetViewToWorldMtxf(), (struct coord3d *)barrel);
                         f32 bl = sqrtf(barrel[0] * barrel[0] + barrel[1] * barrel[1] + barrel[2] * barrel[2]);
                         point = bl > 1e-6f ? (dir_x * barrel[0] + dir_y * barrel[1] + dir_z * barrel[2]) / bl : 0.0f;
@@ -5428,7 +5431,9 @@ void gevrMotionThrowAssist(s32 hand, struct coord3d *vel, const struct coord3d *
     f32 v[3], before[3];
     s32 i;
 
-    if (!g_gevrStereo || !(VrMotionThrowGazeAssist > 0.0f) || !gevrSoloRules() || !gevrStereoGazeCached(&target))
+    /* not a cooked grenade let go at the feet (0, -1, 0): a drop, not a throw */
+    if (!g_gevrStereo || !(VrMotionThrowGazeAssist > 0.0f) || !gevrSoloRules()
+        || vel->x * vel->x + vel->y * vel->y + vel->z * vel->z < 2.0f * 2.0f || !gevrStereoGazeCached(&target))
     {
         return;
     }

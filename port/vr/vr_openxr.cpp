@@ -2572,6 +2572,7 @@ static void vr_screen_head(float out[3])
  * within maxDeg of where the head looks, at about the usual distance and
  * height, is left where it is, so the watch does not jump for nothing.
  */
+static void vr_screen_face_head(void);
 extern "C" void vr_screen_recenter_unless_in_view(float maxDeg)
 {
     if (!g_screenPlaced || g_screenProvisional) {
@@ -2601,6 +2602,7 @@ extern "C" void vr_screen_recenter_unless_in_view(float maxDeg)
     LOGI("screen: watch opens, screen %.0f deg off the view, %.2f m away -> %s",
          deg, dlen, keep ? "left there" : "placed in front");
     if (!keep) vr_screen_recenter();
+    else vr_screen_face_head();   // a step aside since: still square to the eye
 }
 
 // Face the screen back at the head from where it is now (level: yaw only).

@@ -1011,6 +1011,7 @@ void gevrStereoAimUpdate(void)
         s_gevrGazeValid = FALSE;
         if (VrMotionThrowGazeAssist > 0.0f && (gevrIsMotionThrowGripping(GUNRIGHT) || gevrIsMotionThrowGripping(GUNLEFT))
             && gevrStereoAimTrace(GUNRIGHT, NULL, &o, &d, &p)
+            && -p.z < 1999.0f   /* the trace's "nothing hit" point is 2000 out */
             && -p.z < GEVR_GAZE_RANGE * (D_800364CC > 1e-6f ? D_800364CC : 1.0f))
         {
             gevrViewToWorldPos(&p);
@@ -1425,13 +1426,18 @@ s32 gevrStereoAimPoint(s32 hand, coord3d *out)
     }
     if (tankprop == NULL)
     {
+        extern int VrAimSight;
+        extern s32 gevrThrowSightWanted(s32 hand);   /* bondview2.c */
+        extern f32 D_800364CC;
+        extern s32 g_gevrStereo;
         f32 speed = gevrTriggerThrowSpeed(getCurrentPlayerWeaponId(hand));
 
         if (!gevrStereoShotFromEye(hand, NULL, &o, &d))
         {
             return FALSE;
         }
-        if (speed > 0.0f)
+        /* the arc's three traces only while its sight shows */
+        if (speed > 0.0f && VrAimSight && gevrThrowSightWanted(hand))
         {
             /*
              * #384: a trigger throw's sight shows where the throw lands: it
@@ -1444,8 +1450,19 @@ s32 gevrStereoAimPoint(s32 hand, coord3d *out)
             coord3d *prev = getCurrentPlayerPrevPos();
             coord3d wd = d;
 
-            mw = o;
-            gevrViewToWorldPos(&mw);
+            /* from the hand, where the throw leaves (gunfire.c keeps it each
+             * frame), not the barrel's start at the eye's plane, ~40 cm back */
+            mw.x = g_CurrentPlayer->hands[hand].throw_item_pos_related.m[3][0];
+            mw.y = g_CurrentPlayer->hands[hand].throw_item_pos_related.m[3][1];
+            mw.z = g_CurrentPlayer->hands[hand].throw_item_pos_related.m[3][2];
+            o = mw;
+            mtx4TransformVecInPlace(camGetWorldToScreenMtxf(), &o);
+            if (g_gevrStereo && D_800364CC > 1e-6f)
+            {
+                o.x *= D_800364CC;
+                o.y *= D_800364CC;
+                o.z *= D_800364CC;
+            }
             mtx4RotateVecInPlace(currentPlayerGetViewToWorldMtxf(), &wd);
             vel.x = wd.x * speed;
             vel.y = wd.y * speed + 5.0f;

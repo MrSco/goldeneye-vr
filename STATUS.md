@@ -31,6 +31,27 @@ at once). Not played: an online deathmatch (lobby automation unfinished), the
 rising door opening in VR. 9 downloads from one commit; TestFlight iOS 156,
 visionOS 31, tvOS 18. Next numbers: versionCode 147, TestFlight iOS 157 /
 visionOS 32 / tvOS 19.
+**Unreleased, branch t3/improve-throwing-and-watch-pause (2026-11-30):** #385
+the watch opens on a screen placed in front of the head (once; left alone
+within 30 degrees of the view); Index controllers' left trackpad click is Menu
+(the Index profile bound none, its system button is SteamVR's). #384 throwing,
+designed from Perfect Dark VR's vr_throw, SteamVR/Half-Life: Alyx's peak
+estimate and the XR Interaction Toolkit's gaze assistance, then put through a
+five-advisor review: release from the wind-up's fastest 0.25 s sample averaged
+with its neighbours (port/src/gevr_throw.c), room velocity turned by the
+camera's head (not the controller's steadied turn), head's level velocity off
+(Bond's walk is added by gun.c); Throw aim help 35% (ini ThrowAimHelp, solo and
+co-op only, gaze point traced while winding up); Throw pitch off the game's
+atan2f (ini ThrowPitch); a held trigger-throwable shows the sight where its
+arc lands (tank sight's arc trace, from the hand), hidden while a grip winds
+up. An independent review's seven points fixed (sky gaze, Index has
+trackpad/force not click, arc start, cooked drop, kept screen faced, traces only
+while the sight shows). Gates: suite 147 on Windows (0 failed), Java, Quest,
+phone and Frame APKs, both PC exes; Quest 3 driven:
+the sight on a held knife, a trigger throw, the watch log. Not tested: gesture
+throws by a real arm (need the owner: 20 knives at 3 m and 8 m, overhand and
+sidearm, read the "throw release" log lines), the watch after turning round,
+Index hardware.
 **Before it:** v0.5.32 (versionCode 145, protocol 30), 2026-11-29, tag on
 971bf4db ([notes](docs/releases/v0.5.32.md)): #377's four reports (PR #378):
 shot guard guns sync, the flat game's fast-screen redraws online, the watch's

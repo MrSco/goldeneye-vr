@@ -319,12 +319,15 @@ XrResult create_vr_controllers_complete() {
             // Trackpad
             {gTrackpadAction, "/user/hand/left/input/trackpad"},
             {gTrackpadAction, "/user/hand/right/input/trackpad"},
-            {gTrackpadClickAction, "/user/hand/left/input/trackpad/click"},
-            {gTrackpadClickAction, "/user/hand/right/input/trackpad/click"},
+            // The Index profile has no trackpad/click, only trackpad/force (a press;
+            // the runtime thresholds it for a boolean action), and one path it lacks
+            // can fail the whole suggestion on a strict runtime.
+            {gTrackpadClickAction, "/user/hand/left/input/trackpad/force"},
+            {gTrackpadClickAction, "/user/hand/right/input/trackpad/force"},
             // Menu (START, the watch): the Index has no menu button for the app (its
-            // system button opens the SteamVR dashboard), so the left trackpad's click
-            // is it, as the Touch's left Menu. SteamVR's binding page can move it.
-            {gMenuAction, "/user/hand/left/input/trackpad/click"},
+            // system button opens the SteamVR dashboard), so a press on the left
+            // trackpad is it, as the Touch's left Menu. SteamVR's binding page can move it.
+            {gMenuAction, "/user/hand/left/input/trackpad/force"},
             {gTrackpadTouchAction, "/user/hand/left/input/trackpad/touch"},
             {gTrackpadTouchAction, "/user/hand/right/input/trackpad/touch"},
 
