@@ -1783,6 +1783,8 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     if (cc_features.opt_fog) {
         if (!s_buildMesh) append_line(vs_buf, &vs_len, "INPUT vec4 aFog;");
         append_line(vs_buf, &vs_len, "OUTPUT vec4 vFog;");
+        // the w the factor came times (SHADER_OPT_FOG_VERTEX: GoldenEye's fog, flat)
+        if (cc_features.opt_fog_vertex) append_line(vs_buf, &vs_len, "OUTPUT float vFogW;");
         num_floats += 4;
     }
 
@@ -1853,7 +1855,7 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         if (cc_features.opt_fog) {
             append_line(vs_buf, &vs_len, "    float fw = abs(aVtxPos.w) < 0.001 ? 0.001 : aVtxPos.w;");
             append_line(vs_buf, &vs_len, "    float wi = fw < 0.0 ? 32767.0 : 1.0 / fw;");
-            append_line(vs_buf, &vs_len, "    vec4 aFog = vec4(uMeshFog.rgb, uMeshFogParams.z != 0.0 ? clamp((uMeshFogParams.w != 0.0 ? (uMeshFogEye.w > 0.0 ? length(vec3(aVtxPos.x * uMeshFogEye.x, aVtxPos.y * uMeshFogEye.y, aVtxPos.w)) : aVtxPos.w) : aVtxPos.z * wi) * uMeshFogParams.x + uMeshFogParams.y, 0.0, 255.0) / 255.0 : uMeshFog.a);");
+            append_line(vs_buf, &vs_len, "    vec4 aFog = vec4(uMeshFog.rgb, uMeshFogParams.z != 0.0 ? clamp((uMeshFogParams.w != 0.0 ? (uMeshFogEye.w > 0.0 ? length(vec3(aVtxPos.x * uMeshFogEye.x, aVtxPos.y * uMeshFogEye.y, aVtxPos.w)) : aVtxPos.w) : aVtxPos.z * wi) * uMeshFogParams.x + uMeshFogParams.y, uMeshFogEye.z != 0.0 ? -1.0e6 : 0.0, uMeshFogEye.z != 0.0 ? 1.0e6 : 255.0) / 255.0 : uMeshFog.a);");
         }
         if (s_meshClipDistance) {
             // gfx_sp_tri1 drops a triangle past the squashed far plane at all three
@@ -1885,6 +1887,7 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     }
     if (cc_features.opt_fog) {
         append_line(vs_buf, &vs_len, "    vFog = aFog;");
+        if (cc_features.opt_fog_vertex) append_line(vs_buf, &vs_len, "    vFogW = aVtxPos.w;");
     }
     if (cc_features.opt_grayscale) {
         append_line(vs_buf, &vs_len, "    vGrayscaleColor = aGrayscaleColor;");
@@ -1974,6 +1977,7 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     }
     if (cc_features.opt_fog) {
         append_line(fs_buf, &fs_len, "INPUT vec4 vFog;");
+        if (cc_features.opt_fog_vertex) append_line(fs_buf, &fs_len, "INPUT float vFogW;");
     }
     if (cc_features.opt_grayscale) {
         append_line(fs_buf, &fs_len, "INPUT vec4 vGrayscaleColor;");
@@ -2241,12 +2245,24 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     }
     // TODO discard if alpha is 0?
     if (cc_features.opt_fog) {
+        /*
+         * SHADER_OPT_FOG_VERTEX: the factor came times its corner's w, and
+         * over the w interpolated the same way it is carried linearly on the
+         * screen, as the RDP carries shade alpha (DAB EMIT_SLOT_FOG_LINE).
+         * Otherwise clamped here: Bean's line comes unclamped on the flat
+         * screen (gfx_sp_vertex).
+         */
+        if (cc_features.opt_fog_vertex) {
+            append_line(fs_buf, &fs_len, "    float fogA = clamp(vFog.a / max(vFogW, 0.0001), 0.0, 1.0);");
+        } else {
+            append_line(fs_buf, &fs_len, "    float fogA = clamp(vFog.a, 0.0, 1.0);");
+        }
         if (cc_features.opt_alpha) {
             append_line(fs_buf, &fs_len,
-                        "    texel = vec4(mix(texel.rgb, vFog.rgb, vFog.a), texel.a);");
+                        "    texel = vec4(mix(texel.rgb, vFog.rgb, fogA), texel.a);");
         }
         else {
-            append_line(fs_buf, &fs_len, "    texel = mix(texel, vFog.rgb, vFog.a);");
+            append_line(fs_buf, &fs_len, "    texel = mix(texel, vFog.rgb, fogA);");
         }
     }
 

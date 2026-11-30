@@ -181,6 +181,7 @@ static unsigned gevr_head_hud_depth;
  */
 int gevrVrScreenMode = 1;
 static bool gevr_screen_pass = false;
+extern "C" int VrFog;   // Graphics -> Fog: 1 Original (default), 0 Off (vr_settings)
 /* The flat PC game (docs/pc-platforms.md): a window and no headset session.
  * PCVR (P2) answers false while its session runs. */
 #ifdef GEVR_FLAT
@@ -318,7 +319,7 @@ struct LoadedVertex {
     float x, y, z, w;
     float u, v;
     struct RGBA color;
-    uint8_t fog;
+    float fog;   // 0..255; Bean's linear fog on the flat screen may run past either end (the fragment clamps)
     uint8_t clip_rej;
     float normal_uv[2];
 };
@@ -3027,7 +3028,15 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
             }
             float fog_z = s_beanRoomFogLinear ? fogDepth * s_beanRoomFogLine[0] + s_beanRoomFogLine[1] :
                 z * winv * rsp.fog_mul + rsp.fog_offset;
-            d->fog = clampf(fog_z, 0.f, 255.f);
+            /*
+             * The flat screen: Bean's fog line is linear in w, so carried
+             * unclamped it is exact at every pixel and the fragment clamps it
+             * (DAB SHADER_OPT_FOG_LINEAR, worked out per fragment). Clamped
+             * here, a big floor triangle whose far corner lies past the full
+             * fog lost fog all along it. GoldenEye's own fog is redone per
+             * triangle in gfx_sp_tri1 (gevr_n64_fog_tri). Fog Off: none.
+             */
+            d->fog = !VrFog ? 0.0f : (s_beanRoomFogLinear && gevr_screen_pass) ? fog_z : clampf(fog_z, 0.f, 255.f);
         } else {
             d->fog = rdp.fog_color.a;
         }
@@ -3262,6 +3271,103 @@ static int gevr_input_source(int mux, int k, float out[3])
     return GEVR_INPUT_CONST;
 }
 
+/*
+ * GoldenEye's fog as the cartridge works it out, on the flat screen (DAB
+ * gfx_emit_tri3(), G_FOG_VERTEX_EXT): each corner's own factor from its own
+ * z/w, clamped there, carried linearly across the screen as the RDP carries
+ * shade alpha; and a triangle crossing the RSP's clip volume (behind the eye,
+ * or past its guard band of twice the screen) first cut where the RSP cuts
+ * it, so its new corners take the fog of where they stand. GoldenEye's floors
+ * and cliffs are a few big triangles: carried with perspective, from corners
+ * behind the camera given none (gfx_sp_vertex's 1/w clamp), the snow at
+ * Bond's feet on Surface 2's pad 245 had 35 of fog where it now has 85. DAB
+ * measured its model on the cartridge there: fog 76, 97, 123, 142 up the
+ * screen; the model 81, 101, 122, 142.
+ */
+#define GEVR_RSP_CLIP_W 0.01f
+
+static inline float gevr_rsp_clip_dist(const LoadedVertex* v, int k) {
+    switch (k) {
+        case 0: return v->w - GEVR_RSP_CLIP_W;   // the eye's plane
+        case 1: return 2.0f * v->w + v->x;       // the guard band: left, right, bottom, top
+        case 2: return 2.0f * v->w - v->x;
+        case 3: return 2.0f * v->w + v->y;
+        default: return 2.0f * v->w - v->y;
+    }
+}
+
+static inline float gevr_n64_fog(const LoadedVertex* v) {
+    const float w = v->w > GEVR_RSP_CLIP_W ? v->w : GEVR_RSP_CLIP_W;
+    return clampf(v->z / w * rsp.fog_mul + rsp.fog_offset, 0.0f, 255.0f);
+}
+
+static void gevr_lerp_vertex(LoadedVertex* o, const LoadedVertex* p, const LoadedVertex* q, float t) {
+    *o = *p;
+    o->x = p->x + (q->x - p->x) * t;
+    o->y = p->y + (q->y - p->y) * t;
+    o->z = p->z + (q->z - p->z) * t;
+    o->w = p->w + (q->w - p->w) * t;
+    o->u = p->u + (q->u - p->u) * t;
+    o->v = p->v + (q->v - p->v) * t;
+    o->normal_uv[0] = p->normal_uv[0] + (q->normal_uv[0] - p->normal_uv[0]) * t;
+    o->normal_uv[1] = p->normal_uv[1] + (q->normal_uv[1] - p->normal_uv[1]) * t;
+    o->color.r = (uint8_t)(p->color.r + (q->color.r - p->color.r) * t + 0.5f);
+    o->color.g = (uint8_t)(p->color.g + (q->color.g - p->color.g) * t + 0.5f);
+    o->color.b = (uint8_t)(p->color.b + (q->color.b - p->color.b) * t + 0.5f);
+    o->color.a = (uint8_t)(p->color.a + (q->color.a - p->color.a) * t + 0.5f);
+    o->clip_rej = 0;
+}
+
+/* The triangle's pieces as a fan in out[], their count (under 3: nothing left) */
+static int gevr_n64_fog_tri(LoadedVertex* const in3[3], LoadedVertex out[8]) {
+    int outside = 0;
+    for (int k = 0; k < 5; k++) {
+        for (int i = 0; i < 3; i++) {
+            if (gevr_rsp_clip_dist(in3[i], k) < 0.0f) {
+                outside |= 1 << k;
+            }
+        }
+    }
+    LoadedVertex buf[8];
+    LoadedVertex* poly = outside ? buf : out;
+    poly[0] = *in3[0];
+    poly[1] = *in3[1];
+    poly[2] = *in3[2];
+    if (!outside) {
+        return 3;
+    }
+    // Sutherland-Hodgman, a plane at a time: three corners and five planes make at most eight
+    LoadedVertex* src = buf;
+    LoadedVertex* dst = out;
+    int n = 3;
+    for (int k = 0; k < 5 && n >= 3; k++) {
+        if (!(outside & (1 << k))) {
+            continue;
+        }
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            const LoadedVertex* p = &src[i];
+            const LoadedVertex* q = &src[(i + 1) % n];
+            const float dp = gevr_rsp_clip_dist(p, k);
+            const float dq = gevr_rsp_clip_dist(q, k);
+            if (dp >= 0.0f && m < 8) {
+                dst[m++] = *p;
+            }
+            if ((dp >= 0.0f) != (dq >= 0.0f) && m < 8) {
+                gevr_lerp_vertex(&dst[m++], p, q, dp / (dp - dq));
+            }
+        }
+        n = m;
+        LoadedVertex* t = src;
+        src = dst;
+        dst = t;
+    }
+    if (src != out) {
+        for (int i = 0; i < n; i++) out[i] = src[i];
+    }
+    return n;
+}
+
 static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bool is_rect) {
     GevrProfileSection profile(GEVR_TIME_CLIP);
     if (gevrMenuTrace) ++gevrMenuTriangles;
@@ -3462,6 +3568,16 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     }
     if (use_fog) {
         cc_options |= (uint64_t)SHADER_OPT_FOG;
+    }
+    /*
+     * GoldenEye's own fog (G_FOG, not Bean's line) on the flat screen, as the
+     * cartridge has it: DAB's G_FOG_VERTEX_EXT, which its GoldenEye levels set
+     * (env.c envStartFog). A static mesh run works its fog out in its shader.
+     */
+    const bool n64Fog = use_fog && VrFog && gevr_screen_pass && (rsp.geometry_mode & G_FOG) && !s_beanRoomFogLinear &&
+                        !is_rect && !s_gevrMeshProbe;
+    if (n64Fog) {
+        cc_options |= (uint64_t)SHADER_OPT_FOG_VERTEX;
     }
     if (texture_edge) {
         cc_options |= (uint64_t)SHADER_OPT_TEXTURE_EDGE;
@@ -3687,6 +3803,21 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     if (s_beanBackPush && (rsp.geometry_mode & G_CULL_BOTH) == G_CULL_FRONT) {
         gevrBackFace = true;
     }
+    // GoldenEye's fog on the flat screen: the triangle as the RSP cuts it (gevr_n64_fog_tri)
+    LoadedVertex n64Poly[8];
+    const int n64Count = n64Fog ? gevr_n64_fog_tri(v_arr, n64Poly) : 3;
+    if (n64Count < 3) {
+        return;
+    }
+    for (int fan = 0; fan + 2 < n64Count; fan++) {
+    if (n64Fog) {
+        v_arr[0] = &n64Poly[0];
+        v_arr[1] = &n64Poly[fan + 1];
+        v_arr[2] = &n64Poly[fan + 2];
+    }
+    if (fan > 0 && ++buf_vbo_num_tris == MAX_BUFFERED) {   // the piece before this one
+        GEVR_FLUSH_BECAUSE(GEVR_FLUSH_FULL);
+    }
     for (int i = 0; i < 3; i++) {
         float x = v_arr[i]->x, y = v_arr[i]->y, z = v_arr[i]->z, w = v_arr[i]->w;
         if (gevrBackFace) {
@@ -3736,7 +3867,10 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
             buf_vbo[buf_vbo_len++] = fogRgb[0];
             buf_vbo[buf_vbo_len++] = fogRgb[1];
             buf_vbo[buf_vbo_len++] = fogRgb[2];
-            buf_vbo[buf_vbo_len++] = s_by255[v_arr[i]->fog]; // fog factor
+            // fog factor; under GoldenEye's fog on the flat screen, its own and times
+            // w, so the fragment's divide by w carries it linearly (gevr_n64_fog_tri)
+            buf_vbo[buf_vbo_len++] = n64Fog ? gevr_n64_fog(v_arr[i]) * (1.0f / 255.0f) * w
+                                            : v_arr[i]->fog * (1.0f / 255.0f);
         }
 
         if (use_grayscale) {
@@ -3851,6 +3985,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
             }
         }
     }
+    }   // the RSP's pieces (n64Fog)
 
     if (gevrRoomDl) {
         ++gevr_perf_room_tris;
@@ -5279,6 +5414,15 @@ static bool gevr_mesh_draw_run(GevrStaticMesh* m, const GevrStaticMeshRun* run, 
         if (params.fog_linear) { params.fog_mul = s_beanRoomFogLine[0]; params.fog_offset = s_beanRoomFogLine[1]; }
         memset(params.fog_radial, 0, sizeof(params.fog_radial));
         if (params.fog_linear && s_beanRoomFogRadial) { gevr_fog_radial_scale(params.fog_radial); params.fog_radial[3] = 1.0f; }
+        // Bean's line unclamped at the corners on the flat screen (the fragment clamps, see gfx_sp_vertex)
+        // (uMeshFogEye.z, gfx_opengl.cpp)
+        params.fog_radial[2] = params.fog_linear && gevr_screen_pass ? 1.0f : 0.0f;
+        if (!VrFog && params.fog_enabled) {   // Fog Off: a line of nothing
+            params.fog_linear = true;
+            params.fog_mul = 0.0f;
+            params.fog_offset = 0.0f;
+            memset(params.fog_radial, 0, sizeof(params.fog_radial));
+        }
     }
     if (!skin) {
         // an HD room seen from outside the level (G_GEVR_ROOM_STATE): its backs culled

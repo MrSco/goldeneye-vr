@@ -52,6 +52,7 @@ extern float VrRenderScale;          /* Resolution: 0 = the game config's, else 
 extern int VrTextureAniso;           /* anisotropic filtering of HD pack and Bean pictures */
 extern int VrVolumetricExplosions;   /* 1 = 3D volumetric smoke/explosions, 0 = classic sprites (#249) */
 extern int VrDynamicLights;          /* #386: 0 off, 1 explosions, 2 all (gevr_dlight.h) */
+extern int VrFog;                    /* 1 the levels' own fog, 0 none */
 extern float vr_render_scale(void);  /* the eye images' scale this session */
 extern int VrPlayMode, VrBodySlotShow, VrCampaign;
 extern int VrAlly, VrAllyWeapon, VrAllyAggression, VrAllyHealth, VrAllyDamage, VrAllyInvincible;
@@ -1173,6 +1174,10 @@ static const Row s_rows[] = {
                  "Explosions lights only blasts. Changes right away; costs some GPU time.",
       .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_GRAPHICS, .lsection = L(GEVR_LSEC_GRAPHICS), .where = GEVR_SET_BOTH,
       .ivar = &VrDynamicLights, .ivalues = s_three, .names = s_dynLightNames, .count = 3, .def = NAN },
+    { .label = "Fog", .tooltip = "Original keeps each level's fog; on a flat screen it is drawn as the N64 drew it. "
+                 "Off clears it in every mode. Changes right away.",
+      .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_GRAPHICS, .lsection = L(GEVR_LSEC_GRAPHICS), .where = GEVR_SET_BOTH,
+      .ivar = &VrFog, .off = "Off", .on = "Original", .def = NAN },
     { .label = "Frame rate", .flatgame = 1,
       .tooltip = "Auto matches your display's refresh rate and steps down to a steady lower rate if this device can't hold it. "
                  "Or choose a fixed cap or Uncapped.",
