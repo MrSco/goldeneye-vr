@@ -884,7 +884,6 @@ static inline uint32_t gevr_dl_live_gen(void)
     const GevrDlightSet* set = gevrDlMask ? gevrDlightGetSet(gevrDlSetId) : NULL;
     return set ? set->gen : 0;
 }
-uint8_t gevrFadeDepthAlpha = 255;
 /* Mixed Reality state pushed by vr_mr.cpp / bondview2.c (self-contained so
  * standalone shader/replay tests never need extra link stubs). */
 static bool  s_mrPortalStencil = false;

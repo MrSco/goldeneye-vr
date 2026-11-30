@@ -3240,6 +3240,7 @@ void explosionFeedDynamicLights(void)
         gevrDlightSetSteady(GEVR_DL_KIND_EXPLOSION, 0x4000u + (u32)i, pos, room, radius, gain, color);
     }
 }
+#endif
 
 #ifdef GEVR
 /* ============================================================================
