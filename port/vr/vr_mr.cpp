@@ -439,6 +439,7 @@ extern "C" void vr_mr_update_head(const float leftPos[3], const float leftQuat[4
         if (m == GEVR_MR_WINDOW) {
             s_winPlaced = false;
             s_winInside = false;
+            vr_mr_room_clear();   /* the Diorama's plucked figures go back: no plucking here */
         } else if (m == GEVR_MR_DIORAMA) {
             s_dioPlaced = false;
             s_dioStageYawSet = false;
@@ -1565,7 +1566,7 @@ extern "C" void vr_mr_pluck_begin_frame(void) {
 extern "C" void vr_mr_pluck_add_candidate(int entityId, int isBond,
                                           const float worldPos[3], const float viewPos[3],
                                           float visScale) {
-    if (s_mrReadOnly || !vr_mr_active() || s_candCount >= MR_MAX_CANDIDATES) return;
+    if (s_mrReadOnly || !vr_mr_active() || vr_mr_mode() != GEVR_MR_DIORAMA || s_candCount >= MR_MAX_CANDIDATES) return;
     if (vr_mr_room_is_plucked(entityId)) return;
 
     MrPluckCandidate &c = s_cands[s_candCount];
@@ -1684,7 +1685,9 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
         if (s_tracers[i].ttl > 0.0f) s_tracers[i].ttl -= dt;
     }
 
-    if (s_mrReadOnly || !vr_mr_active()) {
+    /* Plucking is the Diorama's: the Window is a view into the level, not a table
+     * of figures (owner, 2026-11-30; the Window's own rework is docs/mr-window-rework.md) */
+    if (s_mrReadOnly || !vr_mr_active() || vr_mr_mode() != GEVR_MR_DIORAMA) {
         s_prevGrip[0] = s_prevGrip[1] = 0;
         s_hoverKind[0] = s_hoverKind[1] = 0;
         return;

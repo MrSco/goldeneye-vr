@@ -557,7 +557,7 @@ static void test_pluck_room_diorama_and_window() {
     vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
     check(vr_mr_room_bond_active() == 0, "Dropping Bond back inside Diorama returns him to level");
 
-    /* Now verify plucking directly through the Window portal with off-hand + quick scene reset! */
+    /* The Window plucks nothing (owner, 2026-11-30: plucking is the Diorama's) */
     VrMixedReality = GEVR_MR_WINDOW;
     VrMrWindowDist = 1.20f;
     VrMrWindowWidth = 1.10f;
@@ -579,7 +579,7 @@ static void test_pluck_room_diorama_and_window() {
         vr_mr_pluck_add_candidate(0, 1, nullptr, viewCenter, 1.0f);
         vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
     }
-    check(vr_mr_room_bond_active() == 1, "Pointing through Window + off-hand grip plucks Bond out into room");
+    check(vr_mr_room_bond_active() == 0, "Pointing through the Window with the off-hand grip plucks nothing");
     vr_mr_reset_scene();
     check(vr_mr_room_actor_count() == 0, "vr_mr_reset_scene returns all plucked characters at once");
 
