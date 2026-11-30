@@ -266,6 +266,7 @@ extern void gevrVrHeadQuat(float out[4]);
 extern void gevrVrSetWorldScale(float unitsPerMetre);
 extern void vr_align_with_game_angle(float target_game_angle);
 extern void vr_screen_recenter(void);
+extern void vr_screen_recenter_unless_in_view(float maxDeg); /* vr_openxr.cpp: the watch opens (#385) */
 extern float gevrVrTurnAxis(void);       /* input.c: right stick X, dead-zoned */
 extern s32 gevrVrTakeRecenter(void);     /* input.c: both stick clicks */
 extern void gevrVrSnapshotCameraPose(void); /* vr_openxr.cpp */
@@ -2027,12 +2028,18 @@ void gevrStereoFrame(s32 inlevel)
     }
     else if (!want && s_gevrStereoWas)
     {
-        /* Back to the screen: hang it where the player is looking now - but
-         * not for the watch, which glides to the screen's usual place when
-         * the player looks there (vr_openxr.cpp, the pinned screen). */
+        /* Back to the screen: hang it where the player is looking now. The
+         * watch too, once (#385: it opened where the screen was last placed,
+         * beside or behind a player who had turned round since), but not when
+         * the screen is already about in view, so it does not jump for nothing.
+         * It stays put after that: no head-following (user, 2026-10-04). */
         if (pl == NULL || pl->watch_animation_state == 0)
         {
             vr_screen_recenter();
+        }
+        else
+        {
+            vr_screen_recenter_unless_in_view(30.0f);
         }
         sysLogPrintf(LOG_NOTE, "stereo: off");
     }

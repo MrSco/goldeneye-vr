@@ -2563,6 +2563,46 @@ static void vr_screen_head(float out[3])
     out[2] = (l.position.z + r.position.z) * 0.5f;
 }
 
+/*
+ * The watch (#385): the screen it opens on is world-locked where it was last
+ * placed (the level start, a cutscene, a recenter), so a player who has turned
+ * round in the room since found the watch beside or behind them. Opening it
+ * places the screen in front of the head once, then it stays put (a screen
+ * that follows the head is nauseating, user 2026-10-04). A screen already
+ * within maxDeg of where the head looks, at about the usual distance and
+ * height, is left where it is, so the watch does not jump for nothing.
+ */
+extern "C" void vr_screen_recenter_unless_in_view(float maxDeg)
+{
+    if (!g_screenPlaced || g_screenProvisional) {
+        vr_screen_recenter();
+        return;
+    }
+    const XrQuaternionf& q = g_frameViews[0].pose.orientation;
+    float fx = -2.0f * (q.x * q.z + q.w * q.y);
+    float fz = -(1.0f - 2.0f * (q.x * q.x + q.y * q.y));
+    float flen = sqrtf(fx * fx + fz * fz);
+    float h[3];
+    vr_screen_head(h);
+    const float dx = g_screenPose.position.x - h[0];
+    const float dy = g_screenPose.position.y - h[1];
+    const float dz = g_screenPose.position.z - h[2];
+    const float dlen = sqrtf(dx * dx + dz * dz);
+    bool keep = flen >= 0.05f && dlen >= 0.5f * VrScreenDistance && dlen <= 2.0f * VrScreenDistance
+             && fabsf(dy - VrScreenHeight) <= 0.4f;
+    float deg = 180.0f;
+    if (keep) {
+        float c = (fx * dx + fz * dz) / (flen * dlen);
+        if (c > 1.0f) c = 1.0f;
+        if (c < -1.0f) c = -1.0f;
+        deg = (float)(acos((double)c) * (180.0 / 3.14159265358979));
+        keep = deg <= maxDeg;
+    }
+    LOGI("screen: watch opens, screen %.0f deg off the view, %.2f m away -> %s",
+         deg, dlen, keep ? "left there" : "placed in front");
+    if (!keep) vr_screen_recenter();
+}
+
 // Face the screen back at the head from where it is now (level: yaw only).
 static void vr_screen_face_head(void)
 {
