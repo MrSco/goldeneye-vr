@@ -41,7 +41,7 @@ int VrPauseHub = false;
 #endif
 uint32_t VrRecommendedH = 0;
 uint32_t VrRecommendedW = 0;
-int VrScreenCurved = 0;
+float VrScreenCurve = 0.0f;
 float VrScreenDistance = 2.5f;
 float VrScreenFov = 60.0f;
 float VrScreenHeight = 0.0f;

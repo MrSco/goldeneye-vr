@@ -48,7 +48,7 @@ inline KeyScope iniKeyScope(const std::string &k)
     if (keyHasPrefix(k, "CloudSync")) return KEY_DEVICE;   // the cross-platform sync's rows
     static const char *const kind[] = {
         "FrameRate", "DisplayHz", "SpaceWarp", "EyeMsaa", "CpuLevel", "ShowStats",
-        "ScreenDistance", "ScreenFov", "ScreenCurved", "ScreenPassthrough", "ScreenShape", "ScreenHeight",
+        "ScreenDistance", "ScreenFov", "ScreenCurved", "ScreenCurve", "ScreenPassthrough", "ScreenShape", "ScreenHeight",
         "MixedReality", "MrWindowDist", "MrWindowWidth", "MrWindowHeight",
         "MrDioramaScale", "MrDioramaRadius", "MrDioramaRoofCut", "MrDioramaRoofHeight",
         "TouchControls", "TouchLayout", "TouchHaptics", "PlayMode", "SeatedMode", "PlayerHeight",

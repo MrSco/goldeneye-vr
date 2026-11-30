@@ -548,8 +548,10 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "; Hold both grips and use the right stick while the screen is up to change them.\n");
     iniPrintf(f, "ScreenDistance=%.2f\n", VrScreenDistance);
     iniPrintf(f, "ScreenFov=%.1f\n", VrScreenFov);
-    iniPrintf(f, "; 1 = a curved screen (a section of a cylinder around you), 0 = flat.\n");
-    iniPrintf(f, "ScreenCurved=%d\n", VrScreenCurved);
+    iniPrintf(f, "; How curved the screen and the mixed reality Window are: 0 = flat .. 1 = wrapped around you.\n");
+    iniPrintf(f, "ScreenCurve=%.2f\n", VrScreenCurve);
+    iniPrintf(f, "; (older builds read this one: curved or not)\n");
+    iniPrintf(f, "ScreenCurved=%d\n", VrScreenCurve >= 0.02f ? 1 : 0);
     iniPrintf(f, "; 1 = passthrough background behind the 2D screen, 0 = black void.\n");
     iniPrintf(f, "ScreenPassthrough=%d\n", VrScreenPassthrough);
     iniPrintf(f, "; Mixed Reality mode (Quest 3 / 3S): 0 = off, 1 = Window, 2 = Diorama.\n");
@@ -1209,7 +1211,9 @@ extern "C" void vrSettingsLoad(void)
                     VrGuestLoadout[g][rest[7] - '1'] = ival;
                 }
             }
-            else if (strcmp(key, "ScreenCurved") == 0) VrScreenCurved = ival != 0;
+            /* the old toggle: curved was the full curve. ScreenCurve, written after it, wins */
+            else if (strcmp(key, "ScreenCurved") == 0) VrScreenCurve = ival != 0 ? 1.0f : 0.0f;
+            else if (strcmp(key, "ScreenCurve") == 0) VrScreenCurve = fval < 0.0f ? 0.0f : fval > 1.0f ? 1.0f : fval;
             else if (strcmp(key, "ScreenPassthrough") == 0) VrScreenPassthrough = ival != 0;
             else if (strcmp(key, "MixedReality") == 0) VrMixedReality = (ival >= 0 && ival < GEVR_MR_COUNT) ? ival : 0;
             else if (strcmp(key, "MrDioramaRoofCut") == 0) VrMrDioramaRoofCut = (ival < 0 || ival > 2) ? 1 : ival;

@@ -82,7 +82,7 @@ int main(void)
     VrUseSnapTurn = 0;
     id = find("Screen size");
     gevrSettingSet(id, gevrSettingPositions(id) - 1);
-    check(VrScreenFov == 110 && VrScreenDistance == 3, "screen size resizes the screen, keeping its distance");
+    check(VrScreenFov == 180 && VrScreenDistance == 3, "screen size resizes the screen, keeping its distance (up to 180 for a curved one)");
     id = find("Refresh");
     check(gevrSettingPositions(id) == 4, "refresh: Auto and the headset's three rates");
     gevrSettingSet(id, 3); text(id, t);

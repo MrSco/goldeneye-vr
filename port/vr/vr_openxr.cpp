@@ -475,7 +475,7 @@ enum class XrRuntimeType {
 static XrRuntimeType gActiveRuntime = XrRuntimeType::Unknown;
 
 bool is_meta_runtime = false;
-// GoldenEye: the curved virtual screen is a cylinder layer (VrScreenCurved).
+// GoldenEye: the curved virtual screen is a cylinder layer (VrScreenCurve).
 static bool g_cylinderSupported = false;
 // GoldenEye: the room's passthrough feed behind the virtual screen
 // (VrScreenPassthrough). Cleared again if creating it fails.
@@ -2689,7 +2689,7 @@ static void vr_update_scope_swapchain(int hand, GLuint srcTex)
 // ============================================================================
 float VrScreenDistance = 2.5f;  // metres in front of the eyes when (re)centred
 float VrScreenFov      = 60.0f; // degrees of horizontal view the screen spans at that distance
-int   VrScreenCurved   = 0;     // 1 = a cylinder section around the viewer instead of a flat quad
+float VrScreenCurve    = 0.0f;  // 0 flat quad .. 1 a cylinder centred on the viewer (vr_screen_arc)
 int   VrScreenPassthrough = 0;  // 1 = room passthrough feed behind the 2D screen, 0 = black void
 float VrScreenHeight   = 0.0f;  // metres above (+) or below eye level when (re)centred
 
@@ -2868,7 +2868,8 @@ extern "C" void vr_screen_recenter(void)
 // angle as an arc), from the distance and the degrees of view it spans.
 static float vr_screen_width(void)
 {
-    return 2.0f * VrScreenDistance * tanf(VrScreenFov * 0.5f * 3.14159265f / 180.0f);
+    const float fov = VrScreenFov < VR_SCREEN_FOV_FLAT_MAX ? VrScreenFov : VR_SCREEN_FOV_FLAT_MAX;
+    return 2.0f * VrScreenDistance * tanf(fov * 0.5f * 3.14159265f / 180.0f);
 }
 
 // The launcher's sidebar (vr_screen_set_width_scale): the quad shown and pointed
@@ -2877,6 +2878,32 @@ static float vr_screen_width(void)
 static float g_screenWidthScale = 1.0f;
 static float vr_screen_shown_width(void) { return vr_screen_width() * g_screenWidthScale; }
 static float vr_screen_shown_angle(void) { return VrScreenFov * g_screenWidthScale * 3.14159265f / 180.0f; }
+
+// The curved screen (VrScreenCurve): a cylinder of radius distance / curve, its axis
+// that far back from the screen's centre toward the viewer (behind them when the curve
+// is under 1), its arc as wide as the screen's angle of view from the viewer. At 1 the
+// viewer is on the axis and the arc is the angle itself (the cylinder this always was).
+static float vr_screen_curve_amount(void)
+{
+    if (!g_cylinderSupported) return 0.0f;
+    return VrScreenCurve < 0.0f ? 0.0f : VrScreenCurve > 1.0f ? 1.0f : VrScreenCurve;
+}
+static bool vr_screen_curved(void) { return vr_screen_curve_amount() >= 0.02f; }
+static void vr_screen_arc(float* radius, float* angle)
+{
+    const float d = VrScreenDistance;
+    const float r = d / vr_screen_curve_amount();
+    const float half = 0.5f * vr_screen_shown_angle();            // from the viewer
+    // the arc's half angle phi whose edge the viewer sees at `half`: the edge
+    // (r sin phi, r cos phi) about the axis, the viewer r - d in front of it
+    float lo = 0.0f, hi = 3.14159265f;
+    for (int i = 0; i < 40; i++) {
+        const float phi = 0.5f * (lo + hi);
+        if (atan2f(r * sinf(phi), r * cosf(phi) - (r - d)) < half) lo = phi; else hi = phi;
+    }
+    *radius = r;
+    *angle = lo + hi;   // twice the half angle
+}
 extern "C" void vr_screen_set_width_scale(float scale)
 {
     g_screenWidthScale = scale < 1.0f ? 1.0f : scale > 2.0f ? 2.0f : scale;
@@ -3061,16 +3088,18 @@ static bool vr_screen_hit(int hand, float *u, float *v, float o[3])
     const float cy = cosf(g_screenYaw), sy = sinf(g_screenYaw);
     const float aspect = (float)g_screenW / (float)g_screenH;
 
-    if (VrScreenCurved && g_cylinderSupported) {
+    if (vr_screen_curved()) {
+        float arcR, arcAngle;
+        vr_screen_arc(&arcR, &arcAngle);
         // cylinder centre: back from the screen centre toward the viewer
-        const float c[3] = { g_screenPose.position.x + sy * VrScreenDistance,
+        const float c[3] = { g_screenPose.position.x + sy * arcR,
                              g_screenPose.position.y,
-                             g_screenPose.position.z + cy * VrScreenDistance };
+                             g_screenPose.position.z + cy * arcR };
         // into the cylinder's frame (rotate by -yaw about Y)
         const float rx = o[0] - c[0], ry = o[1] - c[1], rz = o[2] - c[2];
         const float lo[3] = { cy * rx - sy * rz, ry, sy * rx + cy * rz };
         const float ld[3] = { cy * dir[0] - sy * dir[2], dir[1], sy * dir[0] + cy * dir[2] };
-        const float r = VrScreenDistance;
+        const float r = arcR;
         const float A = ld[0] * ld[0] + ld[2] * ld[2];
         const float B = 2.0f * (lo[0] * ld[0] + lo[2] * ld[2]);
         const float C = lo[0] * lo[0] + lo[2] * lo[2] - r * r;
@@ -3079,7 +3108,7 @@ static bool vr_screen_hit(int hand, float *u, float *v, float o[3])
         const float t = (-B + sqrtf(disc)) / (2.0f * A);
         if (t <= 0.0f) { g_ptrMissReason[hand] = 3; return false; }
         const float hx = lo[0] + ld[0] * t, hy = lo[1] + ld[1] * t, hz = lo[2] + ld[2] * t;
-        const float angle = vr_screen_shown_angle();
+        const float angle = arcAngle;
         const float height = r * angle / aspect;
         *u = 0.5f + vr_atan2f(hx, -hz) / angle;
         *v = 0.5f - hy / height;
@@ -3113,9 +3142,9 @@ static void vr_screen_uv_to_world(float u, float v, float out[3])
     const float aspect = (float)g_screenW / (float)g_screenH;
     float lx, ly, lz;           // in the screen's own frame, origin at its centre point's axis
     float bx, by, bz;           // origin of that frame
-    if (VrScreenCurved && g_cylinderSupported) {
-        const float r = VrScreenDistance;
-        const float angle = vr_screen_shown_angle();
+    if (vr_screen_curved()) {
+        float r, angle;
+        vr_screen_arc(&r, &angle);
         const float th = (u - 0.5f) * angle;
         lx = r * sinf(th);
         ly = (0.5f - v) * r * angle / aspect;
@@ -6322,7 +6351,7 @@ static void vr_submit_frame(XrFrameState& frameState, const std::array<XrView, 2
     g_screenPending = false;
     XrCompositionLayerQuad screenLayer = {XR_TYPE_COMPOSITION_LAYER_QUAD};
     XrCompositionLayerCylinderKHR screenCyl = {XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
-    const bool screenCurved = VrScreenCurved && g_cylinderSupported;
+    const bool screenCurved = vr_screen_curved();
     if (submitScreen) {
         screenLayer.layerFlags    = 0; // opaque
         screenLayer.space         = g_vrState.playSpace;
@@ -6347,16 +6376,18 @@ static void vr_submit_frame(XrFrameState& frameState, const std::array<XrView, 2
             // the arc's centre: VrScreenDistance behind the quad's pose along
             // its +Z (for the room screen, sin/cos of its yaw)
             screenCyl.pose = screenLayer.pose;
+            float arcR, arcAngle;
+            vr_screen_arc(&arcR, &arcAngle);
             {
-                float cx = 0.0f, cyy = 0.0f, cz = VrScreenDistance;
+                float cx = 0.0f, cyy = 0.0f, cz = arcR;
                 const XrQuaternionf& sq = screenLayer.pose.orientation;
                 rotvec(&cx, &cyy, &cz, sq.w, sq.x, sq.y, sq.z);
                 screenCyl.pose.position.x += cx;
                 screenCyl.pose.position.y += cyy;
                 screenCyl.pose.position.z += cz;
             }
-            screenCyl.radius       = VrScreenDistance;
-            screenCyl.centralAngle = vr_screen_shown_angle();
+            screenCyl.radius       = arcR;
+            screenCyl.centralAngle = arcAngle;
             screenCyl.aspectRatio  = (float)g_screenW / (float)g_screenH;
         }
     }

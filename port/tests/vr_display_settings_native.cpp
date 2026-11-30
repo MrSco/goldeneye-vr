@@ -18,7 +18,7 @@ extern "C" {
 int gevrGexCampaignOff = 0; // gevr_romlayout.c: a hack campaign's GE-X switch-off
 int VrICloudSync = 1, VrICloudPacks = 0;   // gevr_settings.c: iCloud sync (#279), saved by vr_settings.cpp
 float VrScreenDistance = 2, VrScreenFov = 70, VrScreenHeight = 0;
-int VrScreenCurved = 1;
+float VrScreenCurve = 1.0f;
 int VrScreenPassthrough = 0;
 int VrMixedReality = 0, VrMrDioramaRoofCut = 1, VrMrSpectatorOverview = 1, VrMrSpectatorCleanHud = 0;
 float VrMrWindowDist = 1.20f, VrMrWindowWidth = 1.10f, VrMrWindowHeight = 0.0f;

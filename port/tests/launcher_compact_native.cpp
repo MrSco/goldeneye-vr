@@ -105,7 +105,8 @@ template <typename Mask> static bool favoriteRow(const char*,int,const char*(*)(
 static void gevrMatchLiveOptions();
 /* the Screen tab: the virtual screen, the display rate, SpaceWarp, anti-aliasing and resolution */
 static ImVec4 bad(1, .4f, .4f, 1);
-static int VrScreenCurved, VrScreenPassthrough, VrSpaceWarp, VrRefreshRate=120, VrEyeMsaa=1;
+static float VrScreenCurve;
+static int VrScreenPassthrough, VrSpaceWarp, VrRefreshRate=120, VrEyeMsaa=1;
 static int VrMixedReality, VrMrDioramaRoofCut=1, VrMrSpectatorOverview=1, VrMrSpectatorCleanHud=0;
 static float VrMrDioramaScale=30.0f, VrMrDioramaRadius=1.15f, VrMrDioramaRoofHeight=2.5f;
 static float VrScreenFov=60, VrScreenDistance=3;
@@ -113,7 +114,7 @@ static bool beanOn;
 #define VR_SCREEN_DISTANCE_MIN 1.0f
 #define VR_SCREEN_DISTANCE_MAX 10.0f
 #define VR_SCREEN_FOV_MIN 25.0f
-#define VR_SCREEN_FOV_MAX 120.0f
+#define VR_SCREEN_FOV_MAX 180.0f
 static int vr_screen_curve_supported(){return 1;}
 static int vr_passthrough_supported(){return 1;}
 static int vr_mr_supported(){return 1;}

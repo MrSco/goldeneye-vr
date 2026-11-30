@@ -67,6 +67,8 @@ static inline float mr_atan2(float y, float x) {
     return (float)std::atan2((double)y, (double)x);
 }
 
+static void mr_window_curve_update(void);    /* the Window's curve (VrScreenCurve), below */
+static float mr_window_surface_z(float lx);
 static inline float mr_clamp(float v, float lo, float hi) {
     return v < lo ? lo : (v > hi ? hi : v);
 }
@@ -142,6 +144,29 @@ static bool  s_winPlaced = false;
 static float s_winPos[3] = { 0.0f, 1.45f, -1.20f };
 static float s_winYaw    = 0.0f; /* radians: quad +Z faces viewer */
 static bool  s_winInside = false;
+
+/* The Window's curve (VrScreenCurve, the virtual screen's): its width bent round an
+ * arc of up to half a circle, its edges toward the viewer, so it wraps around them
+ * like a panoramic screen. The radius for a width, or 0 flat. */
+static constexpr int MR_WIN_COLUMNS = 24;   /* a curved Window's surface: this many flat strips */
+static float mr_window_curve_radius(float halfW) {
+    extern float VrScreenCurve;
+    const float c = VrScreenCurve < 0.0f ? 0.0f : VrScreenCurve > 1.0f ? 1.0f : VrScreenCurve;
+    if (c < 0.02f || halfW <= 0.0f) return 0.0f;
+    return (2.0f * halfW) / (c * 3.14159265f);   /* the arc: c x 180 degrees across */
+}
+static float s_winCurveR = 0.0f;   /* this frame's radius (mr_window_curve_update) */
+static void mr_window_curve_update(void) {
+    const float halfW = 0.5f * mr_clamp(VrMrWindowWidth, VR_MR_WINDOW_WIDTH_MIN, VR_MR_WINDOW_WIDTH_MAX);
+    s_winCurveR = mr_window_curve_radius(halfW);
+}
+/* How far toward the viewer the curved surface is at lx (0 flat): the planar tests
+ * (head through the portal, a point inside it) measure lz from there. */
+static float mr_window_surface_z(float lx) {
+    if (s_winCurveR <= 0.0f) return 0.0f;
+    return s_winCurveR * (1.0f - std::cos(lx / s_winCurveR));
+}
+
 
 /* Tabletop Diorama state in OpenXR play space + GoldenEye world */
 static bool  s_dioPlaced      = false;
@@ -367,7 +392,7 @@ static void mr_update_window_crossing(void) {
     const float dz = s_headPos[2] - s_winPos[2];
     const float lx =  dx * c - dz * s;
     const float ly =  dy;
-    const float lz =  dx * s + dz * c;
+    const float lz =  dx * s + dz * c - mr_window_surface_z(dx * c - dz * s);   /* from the (curved) surface */
 
     const float halfW = 0.5f * mr_clamp(VrMrWindowWidth, VR_MR_WINDOW_WIDTH_MIN, VR_MR_WINDOW_WIDTH_MAX);
     const float halfH = halfW * MR_WIN_ASPECT;
@@ -406,6 +431,7 @@ extern "C" void vr_mr_update_head(const float leftPos[3], const float leftQuat[4
     s_headQuat[2] = leftQuat[2];
     s_headQuat[3] = leftQuat[3];
     s_headValid = true;
+    mr_window_curve_update();   /* the Window's curve for this frame's width */
 
     const int m = vr_mr_mode();
     if (m != s_lastMode) {
@@ -1526,7 +1552,7 @@ static bool mr_point_in_return_zone(const float p[3]) {
         const float dy = p[1] - s_winPos[1];
         const float dz = p[2] - s_winPos[2];
         const float lx =  dx * c - dz * s;
-        const float lz =  dx * s + dz * c;
+        const float lz =  dx * s + dz * c - mr_window_surface_z(lx);   /* from the (curved) surface */
         return std::fabs(lx) <= halfW + 0.05f && std::fabs(dy) <= halfH + 0.05f && lz <= 0.14f && lz >= -0.45f;
     }
     return false;
@@ -2768,9 +2794,37 @@ static bool mr_ensure_gl(void) {
 static void mr_window_point(float lx, float ly, float lz, float out[3]) {
     const float c = std::cos(s_winYaw);
     const float s = std::sin(s_winYaw);
+    if (s_winCurveR > 0.0f) {
+        /* on the arc at lx along it, then lz along its normal (toward its axis) */
+        const float th = lx / s_winCurveR;
+        const float sn = std::sin(th), cs = std::cos(th);
+        const float bx = s_winCurveR * sn - lz * sn;
+        const float bz = s_winCurveR * (1.0f - cs) + lz * cs;
+        lx = bx;
+        lz = bz;
+    }
     out[0] = s_winPos[0] + lx * c + lz * s;
     out[1] = s_winPos[1] + ly;
     out[2] = s_winPos[2] - lx * s + lz * c;
+}
+
+/* A rectangle of the Window's surface, [x0..x1] x [y0..y1] at depth lz: one quad flat,
+ * a strip of quads curved (each a column). Returns the vertices emitted. */
+static int mr_emit_window_rect(float *&dst, float x0, float y0, float x1, float y1, float lz) {
+    const int n = s_winCurveR > 0.0f ? MR_WIN_COLUMNS : 1;
+    float p0[3], p1[3], p2[3], p3[3];
+    auto push = [&](const float p[3]) { *dst++ = p[0]; *dst++ = p[1]; *dst++ = p[2]; };
+    for (int i = 0; i < n; i++) {
+        const float xa = x0 + (x1 - x0) * (float)i / (float)n;
+        const float xb = x0 + (x1 - x0) * (float)(i + 1) / (float)n;
+        mr_window_point(xa, y0, lz, p0);
+        mr_window_point(xb, y0, lz, p1);
+        mr_window_point(xb, y1, lz, p2);
+        mr_window_point(xa, y1, lz, p3);
+        push(p0); push(p1); push(p2);
+        push(p0); push(p2); push(p3);
+    }
+    return n * 6;
 }
 
 static void mr_diorama_point(float tx, float ty, float tz, float out[3]) {
@@ -2817,15 +2871,10 @@ extern "C" void vr_mr_begin_eye_pass(const float vp0[16], const float vp1[16]) {
     const float halfW = 0.5f * mr_clamp(VrMrWindowWidth, VR_MR_WINDOW_WIDTH_MIN, VR_MR_WINDOW_WIDTH_MAX);
     const float halfH = halfW * MR_WIN_ASPECT;
 
-    float p0[3], p1[3], p2[3], p3[3];
-    mr_window_point(-halfW, -halfH, 0.0f, p0);
-    mr_window_point( halfW, -halfH, 0.0f, p1);
-    mr_window_point( halfW,  halfH, 0.0f, p2);
-    mr_window_point(-halfW,  halfH, 0.0f, p3);
-
-    float verts[6 * 3];
+    mr_window_curve_update();
+    float verts[MR_WIN_COLUMNS * 6 * 3];
     float *dst = verts;
-    mr_emit_quad(dst, p0, p1, p2, p3);
+    const int maskVerts = mr_emit_window_rect(dst, -halfW, -halfH, halfW, halfH, 0.0f);
 
     GLint prevProg = 0, prevVao = 0, prevBuf = 0;
     glGetIntegerv(GL_CURRENT_PROGRAM, &prevProg);
@@ -2851,7 +2900,7 @@ extern "C" void vr_mr_begin_eye_pass(const float vp0[16], const float vp1[16]) {
     glStencilFunc(GL_ALWAYS, GEVR_STENCIL_PORTAL_BIT, GEVR_STENCIL_PORTAL_BIT);
     glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
 
-    mr_draw_tris(vp0, vp1, verts, 6, 0.0f, 0.0f, 0.0f, 0.0f);
+    mr_draw_tris(vp0, vp1, verts, maskVerts, 0.0f, 0.0f, 0.0f, 0.0f);
 
     /* Leave stencil test ENABLED so the entire GoldenEye scene & replay draw
      * strictly inside the portal mask while bit 0x01 stays free for decals. */
@@ -2876,23 +2925,14 @@ static void mr_draw_window_frame(const float vp0[16], const float vp1[16],
     /* 4 border strips around [-halfW..+halfW] x [-halfH..+halfH] */
     const float ow = halfW + border;
     const float oh = halfH + border;
-    float verts[4 * 6 * 3];
+    float verts[(2 * MR_WIN_COLUMNS + 2) * 6 * 3];
     float *dst = verts;
     float p0[3], p1[3], p2[3], p3[3];
+    int count = 0;
 
-    /* Top */
-    mr_window_point(-ow, halfH, 0.0f, p0);
-    mr_window_point( ow, halfH, 0.0f, p1);
-    mr_window_point( ow, oh,    0.0f, p2);
-    mr_window_point(-ow, oh,    0.0f, p3);
-    mr_emit_quad(dst, p0, p1, p2, p3);
-
-    /* Bottom */
-    mr_window_point(-ow, -oh,    0.0f, p0);
-    mr_window_point( ow, -oh,    0.0f, p1);
-    mr_window_point( ow, -halfH, 0.0f, p2);
-    mr_window_point(-ow, -halfH, 0.0f, p3);
-    mr_emit_quad(dst, p0, p1, p2, p3);
+    /* Top and bottom: a strip of columns when curved */
+    count += mr_emit_window_rect(dst, -ow, halfH, ow, oh, 0.0f);
+    count += mr_emit_window_rect(dst, -ow, -oh, ow, -halfH, 0.0f);
 
     /* Left */
     mr_window_point(-ow,    -halfH, 0.0f, p0);
@@ -2907,8 +2947,9 @@ static void mr_draw_window_frame(const float vp0[16], const float vp1[16],
     mr_window_point(ow,     halfH, 0.0f, p2);
     mr_window_point(halfW,  halfH, 0.0f, p3);
     mr_emit_quad(dst, p0, p1, p2, p3);
+    count += 12;
 
-    mr_draw_tris(vp0, vp1, verts, 24, r, g, b, a);
+    mr_draw_tris(vp0, vp1, verts, count, r, g, b, a);
 }
 
 static void mr_draw_window_feather(const float vp0[16], const float vp1[16],
@@ -2934,7 +2975,7 @@ static void mr_draw_window_feather(const float vp0[16], const float vp1[16],
     mr_window_point( iw,     ih,    0.0f, iTR);
     mr_window_point(-iw,     ih,    0.0f, iTL);
 
-    float verts[4 * 6 * 4];
+    float verts[(2 * MR_WIN_COLUMNS + 2) * 6 * 4];
     float *d = verts;
     auto pushV = [&](const float p[3], float a) {
         *d++ = p[0]; *d++ = p[1]; *d++ = p[2]; *d++ = a;
@@ -2944,11 +2985,24 @@ static void mr_draw_window_feather(const float vp0[16], const float vp1[16],
         pushV(a, aa); pushV(b, ab); pushV(c, ac);
         pushV(a, aa); pushV(c, ac); pushV(e, ae);
     };
-    /* Bottom, Top, Left, Right mitered strips */
-    emitTrap(oBL, 0.0f, oBR, 0.0f, iBR, 1.0f, iBL, 1.0f);
-    emitTrap(iTL, 1.0f, iTR, 1.0f, oTR, 0.0f, oTL, 0.0f);
+    /* Bottom and Top mitered strips, a column at a time when curved (the outer edge
+     * runs -halfW..halfW, the inner -iw..iw), then Left and Right */
+    const int cols = s_winCurveR > 0.0f ? MR_WIN_COLUMNS : 1;
+    for (int i = 0; i < cols; i++) {
+        const float t0 = (float)i / (float)cols, t1 = (float)(i + 1) / (float)cols;
+        const float ox0 = -halfW + 2.0f * halfW * t0, ox1 = -halfW + 2.0f * halfW * t1;
+        const float ix0 = -iw + 2.0f * iw * t0, ix1 = -iw + 2.0f * iw * t1;
+        float a0[3], a1[3], b0[3], b1[3];
+        mr_window_point(ox0, -halfH, 0.0f, a0); mr_window_point(ox1, -halfH, 0.0f, a1);
+        mr_window_point(ix0, -ih, 0.0f, b0);    mr_window_point(ix1, -ih, 0.0f, b1);
+        emitTrap(a0, 0.0f, a1, 0.0f, b1, 1.0f, b0, 1.0f);
+        mr_window_point(ix0, ih, 0.0f, b0);     mr_window_point(ix1, ih, 0.0f, b1);
+        mr_window_point(ox0, halfH, 0.0f, a0);  mr_window_point(ox1, halfH, 0.0f, a1);
+        emitTrap(b0, 1.0f, b1, 1.0f, a1, 0.0f, a0, 0.0f);
+    }
     emitTrap(oBL, 0.0f, iBL, 1.0f, iTL, 1.0f, oTL, 0.0f);
     emitTrap(iBR, 1.0f, oBR, 0.0f, oTR, 0.0f, iTR, 1.0f);
+    const int featherVerts = (int)((d - verts) / 4);
 
     glEnable(GL_BLEND);
     glBlendFunc(GL_ZERO, GL_SRC_ALPHA);
@@ -2958,7 +3012,7 @@ static void mr_draw_window_feather(const float vp0[16], const float vp1[16],
     glBindVertexArray(s_mrFeatherVao);
     glBindBuffer(GL_ARRAY_BUFFER, s_mrFeatherVbo);
     glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_STREAM_DRAW);
-    glDrawArrays(GL_TRIANGLES, 0, 24);
+    glDrawArrays(GL_TRIANGLES, 0, featherVerts);
 }
 
 extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
@@ -3003,16 +3057,11 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
         if (s_winInside) {
             /* Reverse portal: looking back at the window frame punches alpha=0
              * so your real room stays visible behind you like a doorway home. */
-            float p0[3], p1[3], p2[3], p3[3];
-            mr_window_point(-halfW, -halfH, 0.0f, p0);
-            mr_window_point( halfW, -halfH, 0.0f, p1);
-            mr_window_point( halfW,  halfH, 0.0f, p2);
-            mr_window_point(-halfW,  halfH, 0.0f, p3);
-            float verts[6 * 3];
+            float verts[MR_WIN_COLUMNS * 6 * 3];
             float *dst = verts;
-            mr_emit_quad(dst, p0, p1, p2, p3);
+            const int n = mr_emit_window_rect(dst, -halfW, -halfH, halfW, halfH, 0.0f);
             glDisable(GL_BLEND);
-            mr_draw_tris(vp0, vp1, verts, 6, 0.0f, 0.0f, 0.0f, 0.0f);
+            mr_draw_tris(vp0, vp1, verts, n, 0.0f, 0.0f, 0.0f, 0.0f);
         } else {
             /* Smooth Mario-MR style feathered vignette around all 4 edges of the portal */
             mr_draw_window_feather(vp0, vp1, halfW, halfH);

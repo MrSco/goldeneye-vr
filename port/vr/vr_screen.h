@@ -42,7 +42,7 @@ int gevrVrScreenPointer(float *u, float *v);
 void gevrVrScreenPointerOwnCursor(void);
 /* The laser beam and spot, into the bound eye buffers while the screen is up. */
 void vr_pointer_draw(void);
-/* Whether the runtime offers the cylinder layer VrScreenCurved needs. */
+/* Whether the runtime offers the cylinder layer a curved screen (VrScreenCurve) needs. */
 int vr_screen_curve_supported(void);
 /* Whether Meta passthrough is available (Quest). */
 int vr_passthrough_supported(void);
@@ -56,7 +56,9 @@ int vr_headset_class(void);         /* vr_openxr.cpp: gevr_settings.h GEVR_HMD_*
 /* Tunables, metres and degrees; saved in goldeneye-vr.ini. */
 extern float VrScreenDistance;
 extern float VrScreenFov;
-extern int VrScreenCurved;
+/* How curved the virtual screen and the mixed reality Window are: 0 flat, 1 a full
+ * curve (the screen an arc around the viewer; the Window half a cylinder). */
+extern float VrScreenCurve;
 extern int VrScreenPassthrough;
 extern float VrScreenHeight;
 /* Every flat mode's 2D screen (a phone, a PC window, the headset's virtual
@@ -66,7 +68,8 @@ extern int VrScreenShape;
 #define VR_SCREEN_DISTANCE_MIN 1.0f
 #define VR_SCREEN_DISTANCE_MAX 8.0f
 #define VR_SCREEN_FOV_MIN 25.0f
-#define VR_SCREEN_FOV_MAX 110.0f
+#define VR_SCREEN_FOV_MAX 180.0f        /* curved: up to a half-circle wrapped around you */
+#define VR_SCREEN_FOV_FLAT_MAX 110.0f   /* a flat screen wider than this only stretches its edges */
 
 #ifdef __cplusplus
 }

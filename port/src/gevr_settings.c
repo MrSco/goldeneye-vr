@@ -71,7 +71,8 @@ extern int gevrBeanIsAvailable(void), gevrBeanIsEnabled(void);
 extern void gevrBeanSetEnabled(int on);
 extern int gevrTexpackFillAvailable(void);
 extern float VrScreenDistance, VrScreenFov;
-extern int VrScreenCurved, VrScreenPassthrough;
+extern int VrScreenPassthrough;
+extern float VrScreenCurve;
 extern int VrMixedReality, VrMrDioramaRoofCut, VrMrSpectatorOverview, VrMrSpectatorCleanHud;
 extern float VrMrDioramaScale, VrMrDioramaRadius, VrMrDioramaRoofHeight;
 extern int vr_mr_supported(void);
@@ -104,7 +105,7 @@ extern void vrSettingsSave(void);
 #define SMOOTHTURN_MAX 240
 #define SMOOTHTURN_STEP 15
 #define SCREEN_FOV_MIN 25.0f
-#define SCREEN_FOV_MAX 110.0f
+#define SCREEN_FOV_MAX 180.0f   /* a flat screen stops at 110 (vr_screen.h VR_SCREEN_FOV_FLAT_MAX) */
 #define SCREEN_DIST_MIN 1.0f
 #define SCREEN_DIST_MAX 8.0f
 #define THIRDPERSON_DIST_MIN 60
@@ -1148,8 +1149,10 @@ static const Row s_rows[] = {
     { .label = "Screen dist", .headset = 1, .tooltip = "How far away the flat screen is.", .kind = GEVR_SET_RANGE,
       .section = GEVR_SEC_DISPLAY, .where = GEVR_SET_BOTH, .fvar = &VrScreenDistance,
       .lo = SCREEN_DIST_MIN, .hi = SCREEN_DIST_MAX, .step = 0.25f, .scale = 1, .fmt = "%.2f m", .def = NAN, .fset = setScreenDist },
-    { .label = "Curved", .headset = 1, .tooltip = "Curves the flat screen around you.", .kind = GEVR_SET_TOGGLE,
-      .section = GEVR_SEC_DISPLAY, .where = GEVR_SET_BOTH, .ivar = &VrScreenCurved, .def = NAN, .blocked = blockedCurved },
+    { .label = "Curve", .headset = 1,
+      .tooltip = "Curves the flat screen, cutscenes and the mixed reality Window: 0 flat, 100% wrapped around you (Screen size up to 180).",
+      .kind = GEVR_SET_RANGE, .section = GEVR_SEC_DISPLAY, .where = GEVR_SET_BOTH, .fvar = &VrScreenCurve,
+      .lo = 0.0f, .hi = 1.0f, .step = 0.05f, .scale = 100, .fmt = "%.0f%%", .zero = "Flat", .def = NAN, .blocked = blockedCurved },
     { .label = "Passthrough", .headset = 1,
       .tooltip = "Your room behind Flat screen, Window and Diorama (off = black void).", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_DISPLAY, .where = GEVR_SET_BOTH, .ivar = &VrScreenPassthrough, .def = NAN, .blocked = blockedPassthrough },

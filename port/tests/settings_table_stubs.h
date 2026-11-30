@@ -59,7 +59,8 @@ int gevrTexpackState(void) { return s_texpack; }
 int gevrTexpackToggle(void) { if (s_texpack < 0) return -1; s_texpack ^= 1; return s_texpack; }
 int vr_headset_class(void) { return s_hmdClass; }
 float g_gevrDisplayHz;     /* vr_settings_defaults.c: the display's rate as it runs */
-int VrScreenCurved, VrScreenPassthrough, VrRefreshRate, VrSpaceWarp = -1;
+int VrScreenPassthrough, VrRefreshRate, VrSpaceWarp = -1;
+float VrScreenCurve;
 int VrMixedReality, VrMrDioramaRoofCut = 1, VrMrSpectatorOverview = 1, VrMrSpectatorCleanHud = 0;
 float VrMrDioramaScale = 30.0f, VrMrDioramaRadius = 1.15f, VrMrDioramaRoofHeight = 2.5f;
 int VrPlayMode = 1, VrCampaign;

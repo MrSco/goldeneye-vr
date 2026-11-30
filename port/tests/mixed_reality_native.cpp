@@ -21,6 +21,7 @@ int g_gevrStereo        = 1;
 int VrPlayMode          = 1;
 int VrThirdPerson       = 0;
 int VrScreenPassthrough = 1;
+float VrScreenCurve = 0.0f;   /* the Window flat, as these checks expect */
 
 int vr_passthrough_supported(void) { return s_passthrough; }
 int vr_headset_class(void) { return s_hmdClass; }
