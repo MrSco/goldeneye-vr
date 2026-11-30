@@ -72,6 +72,11 @@ extern void gevrBeanSetEnabled(int on);
 extern int gevrTexpackFillAvailable(void);
 extern float VrScreenDistance, VrScreenFov;
 extern int VrScreenCurved, VrScreenPassthrough;
+extern int VrMixedReality, VrMrDioramaRoofCut;
+extern float VrMrDioramaScale, VrMrDioramaRadius, VrMrDioramaRoofHeight;
+extern int vr_mr_supported(void);
+extern const char *vr_mr_blocked_reason(void);
+extern void gevrNotifyModeChange(const char *label);
 extern int VrScreenShape;   /* vr_settings.cpp: every flat mode's 2D screen, 4:3 or 16:9 */
 extern int VrTouchHaptics, VrGyroAim;   /* vr_settings.cpp: a phone's touch controls */
 extern int VrTriggerFeedback;            /* vr_settings.cpp: a pad's triggers */
@@ -154,6 +159,46 @@ typedef struct Row {
 
 static const char *blockedCurved(void) { return vr_screen_curve_supported() ? NULL : "Not on this headset"; }
 static const char *blockedPassthrough(void) { return vr_passthrough_supported() ? NULL : "Not on this headset"; }
+/* Unified Play mode: 0 Flat screen, 1 Stereo VR, 2 Window, 3 Diorama.
+ * Window & Diorama are solo-only so online/multiplayer never allows ceiling X-ray
+ * or third-person wall peeking. */
+static const char *const s_playModeNames[] = { "Flat screen", "Stereo VR", "Window", "Diorama" };
+static int playModePositions(void) { return netIsActive() ? 2 : 4; }
+static int playModeGet(void) {
+    if (!VrPlayMode) return 0;
+    if (netIsActive()) return 1;
+    if (VrMixedReality == 1) return 2;
+    if (VrMixedReality == 2) return 3;
+    return 1;
+}
+static void playModeSet(int i) {
+    const int prev = playModeGet();
+    if (netIsActive() && i > 1) i = 1;
+    if (i <= 0) {
+        VrPlayMode = 0;
+        VrMixedReality = 0;
+    } else if (i == 2) {
+        VrPlayMode = 1;
+        VrMixedReality = 1;
+    } else if (i == 3) {
+        VrPlayMode = 1;
+        VrMixedReality = 2;
+    } else {
+        VrPlayMode = 1;
+        VrMixedReality = 0;
+    }
+    if (playModeGet() != prev) {
+        static const char *const toast[4] = {
+            "View: Flat screen", "View: Stereo VR", "View: Window", "View: Diorama"
+        };
+        int cur = playModeGet();
+        if (cur >= 0 && cur < 4) gevrNotifyModeChange(toast[cur]);
+    }
+}
+static void playModeText(int i, char *b, int n) {
+    if (i < 0 || i >= 4) i = 1;
+    snprintf(b, n, "%s", s_playModeNames[i]);
+}
 /* GoldenEye X's guns, Bean's, or GoldenEye's own (gevr_n64mag.h): not a ROM hack's own guns */
 static const char *blockedReload(void) { return VrGexGuns || gevrBeanIsEnabled() || gevrRomRetailArt() ? NULL : "Not with this ROM's guns"; }
 /* GoldenEye X's guns are never on in a hack campaign (owner, 2026-11-21: "Golden Eye X guns shouldn't work
@@ -174,7 +219,9 @@ static const char *blockedSpaceWarp(void) { return vr_spacewarp_supported() ? NU
 static const char *blockedSlots(void) { return VrBodySlots ? NULL : "Needs body slots"; }
 static const char *blockedThrow(void) { return VrMotionThrowing ? NULL : "Needs motion throw"; }
 static const char *blockedTurnSpeed(void) { return VrUseSnapTurn > 0.0f ? "Smooth turning only" : NULL; }
-static const char *blockedThirdPerson(void) { return VrPlayMode ? "Flat screen only" : NULL; }
+static const char *blockedThirdPerson(void) {
+    return VrPlayMode ? "Flat screen only" : NULL;
+}
 /* the speedrun timer (src/game/gevr_speedrun.c): a mission's clock, solo or co-op */
 static const char *blockedSpeedrun(void) { return netIsActive() && !gevrNetConfigCoop() ? "Solo and co-op only" : NULL; }
 /* the ghost race (src/game/gevr_ghost.c): solo missions */
@@ -199,6 +246,10 @@ static const char *blockedAllyHealth(void)
 }
 
 static int shownThirdPerson(void) { return VrThirdPerson != 0 && !VrPlayMode; }
+static int shownMrDiorama(void) { return !netIsActive() && VrPlayMode != 0 && VrMixedReality == 2; }
+static int shownMrDioramaDollhouse(void) { return shownMrDiorama() && VrMrDioramaRoofCut == 1; }
+static const int s_mrRoofCutVals[] = { 0, 1, 2 };
+static const char *const s_mrRoofCutNames[] = { "Off", "Dollhouse", "View" };
 static int shownDismember(void) { return VrRagdolls && VrDismemberment; }
 
 static void setScreenFov(float v) { vr_screen_resize(VrScreenDistance, v); }
@@ -537,7 +588,14 @@ static void texpackText(int i, char *b, int n) { snprintf(b, n, "%s", i ? "On" :
 /* Project Bean */
 static int beanPositions(void) { return 2; }
 static int beanGet(void) { return gevrBeanIsEnabled() != 0; }
-static void beanSet(int i) { if (gevrBeanIsAvailable()) gevrBeanSetEnabled(i); }
+static void beanSet(int i) {
+    if (!gevrBeanIsAvailable()) return;
+    const int prev = gevrBeanIsEnabled() != 0;
+    gevrBeanSetEnabled(i);
+    if ((gevrBeanIsEnabled() != 0) != prev) {
+        gevrNotifyModeChange(gevrBeanIsEnabled() ? "Bean models on" : "Bean models off");
+    }
+}
 static void beanText(int i, char *b, int n) { snprintf(b, n, "%s", i ? "On" : "Off"); }
 
 static const int s_bodies[] = { 0, 12, 24 };
@@ -807,7 +865,6 @@ static const char *warnFlatMsaa(void)
 static const int s_two[] = { 0, 1 };
 static const char *const s_moveNames[] = { "Smooth", "Teleport" };
 static const char *const s_shapeNames[] = { "4:3", "16:9" };
-static const char *const s_playNames[] = { "Flat screen", "Stereo VR" };
 static const int s_ten[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
 static const char *const s_allyGunNames[] = { "PP7", "Silenced PP7", "DD44", "KF7 Soviet", "D5K Deutsche",
                                               "ZMG", "AR33", "RC-P90", "Shotgun", "Automatic shotgun" };
@@ -1002,9 +1059,35 @@ static const Row s_rows[] = {
       .lo = 0, .hi = 1, .step = 0.05f, .scale = 100, .fmt = "%.0f%%", .def = 0.35f, .blocked = blockedThrow },
 
     /* Display */
-    { .label = "Play mode", .headset = 1, .tooltip = "Stereo VR: you are Bond. Flat screen: the game on a big screen.", .kind = GEVR_SET_CHOICE,
-      .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_PLAY), .where = GEVR_SET_LAUNCHER, .ivar = &VrPlayMode,
-      .ivalues = s_two, .names = s_playNames, .count = 2, .def = NAN },
+    { .label = "Play mode", .headset = 1,
+      .tooltip = "Stereo VR: you are Bond. Flat screen: 2D screen. Window & Diorama (solo only): "
+                 "hold both grips to move/spin/scale, R-stick = table size, L-stick = ceiling height, L-grip+Y = reset.",
+      .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_PLAY), .where = GEVR_SET_BOTH,
+      .cpositions = playModePositions, .cget = playModeGet, .cset = playModeSet, .ctext = playModeText,
+      .cdefault = 1, .def = NAN },
+    /* Diorama tuning rows: in-game right under Play mode (Display), and in the launcher's
+     * Comfort & display > Mixed reality sub-tab so neither Play > General nor Graphics ever scrolls. */
+    { .label = "Diorama scale", .headset = 1,
+      .tooltip = "Diorama miniature scale (higher is smaller on your table).",
+      .kind = GEVR_SET_RANGE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_BOTH,
+      .fvar = &VrMrDioramaScale, .lo = 10.0f, .hi = 80.0f, .step = 2.0f, .scale = 1.0f, .fmt = "1:%.0f", .def = 30.0f,
+      .shown = shownMrDiorama },
+    { .label = "Diorama table", .headset = 1,
+      .tooltip = "Diorama cutaway radius on your table, metres.",
+      .kind = GEVR_SET_RANGE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_BOTH,
+      .fvar = &VrMrDioramaRadius, .lo = 0.25f, .hi = 2.50f, .step = 0.10f, .scale = 1.0f, .fmt = "%.2f m", .def = 1.15f,
+      .shown = shownMrDiorama },
+    { .label = "Diorama roofs", .headset = 1,
+      .tooltip = "Dollhouse slices ceilings and tunnel roofs across the whole diorama so enemies inside are visible. "
+                 "View only clears walls/roofs between your eyes and Bond. Off keeps all roofs intact.",
+      .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_BOTH,
+      .ivar = &VrMrDioramaRoofCut, .ivalues = s_mrRoofCutVals, .names = s_mrRoofCutNames,
+      .count = 3, .def = 1, .shown = shownMrDiorama },
+    { .label = "  Roof height", .headset = 1,
+      .tooltip = "Dollhouse ceiling cutoff height above Bond (metres). Raise to keep taller mountains, towers, or upper floors. Also adjustable live with Both Grips + Left Stick Up/Down.",
+      .kind = GEVR_SET_RANGE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_BOTH,
+      .fvar = &VrMrDioramaRoofHeight, .lo = 1.8f, .hi = 12.0f, .step = 0.2f, .scale = 1.0f, .fmt = "%.1f m", .def = 2.5f,
+      .shown = shownMrDioramaDollhouse },
     /* Refresh and SpaceWarp: the launcher's with the other graphics rows (Comfort & display >
      * Graphics), General having run out of room */
     { .label = "Refresh", .tooltip = "The headset's display rate. Auto leaves it to the headset.", .kind = GEVR_SET_CHOICE,
@@ -1056,7 +1139,8 @@ static const Row s_rows[] = {
       .lo = SCREEN_DIST_MIN, .hi = SCREEN_DIST_MAX, .step = 0.25f, .scale = 1, .fmt = "%.2f m", .def = NAN, .fset = setScreenDist },
     { .label = "Curved", .headset = 1, .tooltip = "Curves the flat screen around you.", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_DISPLAY, .where = GEVR_SET_BOTH, .ivar = &VrScreenCurved, .def = NAN, .blocked = blockedCurved },
-    { .label = "Passthrough", .headset = 1, .tooltip = "Your room around the flat screen.", .kind = GEVR_SET_TOGGLE,
+    { .label = "Passthrough", .headset = 1,
+      .tooltip = "Your room behind Flat screen, Window and Diorama (off = black void).", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_DISPLAY, .where = GEVR_SET_BOTH, .ivar = &VrScreenPassthrough, .def = NAN, .blocked = blockedPassthrough },
     { .label = "Fullscreen", .pcflat = 1,
       .tooltip = "Fill the monitor (Alt+Enter also toggles fullscreen at any time).",

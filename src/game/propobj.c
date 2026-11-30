@@ -10590,23 +10590,39 @@ dummy_label_995911:
 
             mtx4TransformVecInPlace(mtx, &pos);
 
-            if ((-pos.z) <= hitinfo->maxdist)
             {
-                penetrates = TRUE;
-
-                if ((obj->flags & PROPFLAG2_00020000) == FALSE)
+#ifdef GEVR
+                extern int vr_mr_diorama_active(void);
+                f32 hitd = -pos.z;
+                if (vr_mr_diorama_active())
                 {
-                    if ((obj->type == PROPDEF_GLASS) || (obj->type == PROPDEF_TINTED_GLASS))
-                    {
-                        penetrates = FALSE;
-                    }
-                    else if ((obj->model->obj->Skeleton == (&skeleton_door)) && (hitnode == obj->model->obj->Switches[3]))
-                    {
-                        penetrates = FALSE;
-                    }
+                    f32 dx = pos.x - hitinfo->viewOrigin.x;
+                    f32 dy = pos.y - hitinfo->viewOrigin.y;
+                    f32 dz = pos.z - hitinfo->viewOrigin.z;
+                    hitd = sqrtf(dx * dx + dy * dy + dz * dz);
                 }
+                if (hitd <= hitinfo->maxdist)
+#else
+                f32 hitd = -pos.z;
+                if (hitd <= hitinfo->maxdist)
+#endif
+                {
+                    penetrates = TRUE;
 
-                chrpropAddBulletHit(hitinfo, prop, -pos.z, hitpart, node, &hit, mtxindex, hitnode, model, penetrates, (obj->flags2 & PROPFLAG2_00100000) != FALSE);
+                    if ((obj->flags & PROPFLAG2_00020000) == FALSE)
+                    {
+                        if ((obj->type == PROPDEF_GLASS) || (obj->type == PROPDEF_TINTED_GLASS))
+                        {
+                            penetrates = FALSE;
+                        }
+                        else if ((obj->model->obj->Skeleton == (&skeleton_door)) && (hitnode == obj->model->obj->Switches[3]))
+                        {
+                            penetrates = FALSE;
+                        }
+                    }
+
+                    chrpropAddBulletHit(hitinfo, prop, hitd, hitpart, node, &hit, mtxindex, hitnode, model, penetrates, (obj->flags2 & PROPFLAG2_00100000) != FALSE);
+                }
             }
         }
     }
@@ -10630,9 +10646,18 @@ void sub_GAME_7F04E9BC(PropRecord* prop, struct ShotData* shotdata)
             && (obj->flags2 & PROPFLAG2_SHOOTTHROUGH) == 0) {
         tmp = -(model->render_pos->pos.m[3][2] + chrpropSumMatrixNegZ(bbox, (Mtxf*)model->render_pos));
 
+#ifdef GEVR
+        {
+            extern int vr_mr_diorama_active(void);
+            if (vr_mr_diorama_active() || tmp <= shotdata->maxdist) {
+                sub_GAME_7F04E720(prop, (void*)shotdata);
+            }
+        }
+#else
         if (tmp <= shotdata->maxdist) {
             sub_GAME_7F04E720(prop, (void*)shotdata);
         }
+#endif
     }
 }
 
@@ -10655,9 +10680,27 @@ void objHit(ShotData *shotdata, BulletHit *hit)
 
     obj = hit->prop->obj;
 
+#ifdef GEVR
+    {
+        extern int vr_mr_diorama_active(void);
+        if (vr_mr_diorama_active())
+        {
+            pos.x = shotdata->viewOrigin.x + (hit->dist * shotdata->viewDir.x);
+            pos.y = shotdata->viewOrigin.y + (hit->dist * shotdata->viewDir.y);
+            pos.z = shotdata->viewOrigin.z + (hit->dist * shotdata->viewDir.z);
+        }
+        else
+        {
+            pos.x = shotdata->viewOrigin.x - ((hit->dist * shotdata->viewDir.x) / shotdata->viewDir.z);
+            pos.y = shotdata->viewOrigin.y - ((hit->dist * shotdata->viewDir.y) / shotdata->viewDir.z);
+            pos.z = shotdata->viewOrigin.z - hit->dist;
+        }
+    }
+#else
     pos.x = shotdata->viewOrigin.x - ((hit->dist * shotdata->viewDir.x) / shotdata->viewDir.z);
     pos.y = shotdata->viewOrigin.y - ((hit->dist * shotdata->viewDir.y) / shotdata->viewDir.z);
     pos.z = shotdata->viewOrigin.z - hit->dist;
+#endif
 
     pos.x -= 26.0f * shotdata->viewDir.x;
     pos.y -= 26.0f * shotdata->viewDir.y;
@@ -14782,6 +14825,17 @@ f32 chrobjFogVisRangeRelated(PropRecord *prop, f32 size)
     f32 temp_f12;
 
     ret = 1.0f;
+#ifdef GEVR
+    /* Diorama camera sits far above the miniature tabletop; never fade out guards
+     * or props by overhead camera depth. */
+    {
+        extern int vr_mr_diorama_active(void);
+        if (vr_mr_diorama_active())
+        {
+            return 1.0f;
+        }
+    }
+#endif
     nfd = fogGetNearFogValuesP();
 
     if ((nfd != NULL) && (nfd->MaxObfuscationRange < prop->zDepth))

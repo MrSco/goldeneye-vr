@@ -386,6 +386,11 @@ struct ShaderProgram {
     GLint dlMaskLocation, dlPosLocation, dlColLocation, dlHeadPLocation;
     uint32_t dlGen;
     int dlMaskSet;
+    GLint mrClipOnLocation;    // Mixed Reality Diorama cutaway box enable
+    GLint mrClipMatLocation;   // Mixed Reality Diorama view-space -> cutaway [-1,1]^3 matrix
+    GLint mrOccCamLocation;    // Mixed Reality Diorama sightline cutaway camera + Y ratio
+    GLint mrOccBondLocation;   // Mixed Reality Diorama sightline cutaway Bond chest + cone radius
+    GLint mrRoofHeightLocation;// Mixed Reality Diorama dollhouse ceiling cut height in game metres
 
     // GoldenEye: static meshes (gevr_static_mesh.h). A program's mesh variant
     // (gevr_mesh_program) is the same program with a vertex shader that reads a
@@ -879,6 +884,85 @@ static inline uint32_t gevr_dl_live_gen(void)
     const GevrDlightSet* set = gevrDlMask ? gevrDlightGetSet(gevrDlSetId) : NULL;
     return set ? set->gen : 0;
 }
+uint8_t gevrFadeDepthAlpha = 255;
+/* Mixed Reality state pushed by vr_mr.cpp / bondview2.c (self-contained so
+ * standalone shader/replay tests never need extra link stubs). */
+static bool  s_mrPortalStencil = false;
+static bool  s_mrClipOn = false;
+static float s_mrClipMat[16] = {
+    1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1
+};
+extern "C" void gfx_opengl_set_mr_portal_stencil(int active) {
+    s_mrPortalStencil = (active != 0);
+}
+static int   s_mrOccOn = 0; /* 0 = off, 1 = view-facing cutaway, 2 = dollhouse ceiling slice + cutaway */
+static float s_mrOccCam[4]  = { 0.0f, 0.0f, 0.0f, 0.0f };
+static float s_mrOccBond[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+static float s_mrRoofHeight = 2.5f;
+extern "C" void gfx_opengl_set_mr_roof_height(float metres) {
+    if (metres < 0.35f) metres = 0.35f;
+    if (metres > 12.0f) metres = 12.0f;
+    if (metres != s_mrRoofHeight) {
+        s_mrRoofHeight = metres;
+        s_meshUniforms.clear();
+        s_uniCacheValid = false;
+    }
+}
+extern "C" void gfx_opengl_set_mr_clip(int active, const float mat[16]) {
+    const bool want = (active != 0 && mat != NULL);
+    if (want || s_mrClipOn) {
+        s_meshUniforms.clear();
+        s_uniCacheValid = false;
+    }
+    s_mrClipOn = want;
+    if (s_mrClipOn) memcpy(s_mrClipMat, mat, sizeof(s_mrClipMat));
+}
+static bool  s_mrRoomPass = false;
+static size_t current_framebuffer;
+extern "C" void gfx_opengl_set_mr_occlusion(int active, const float cam[4], const float bond[4]) {
+    const int want = (active != 0 && cam != NULL && bond != NULL) ? active : 0;
+    if (want || s_mrOccOn) {
+        s_meshUniforms.clear();
+        s_uniCacheValid = false;
+    }
+    s_mrOccOn = want;
+    if (s_mrOccOn) {
+        memcpy(s_mrOccCam, cam, sizeof(s_mrOccCam));
+        /* Encode dollhouse roof-cut mode in the sign of uMrOccCam.w (negative = dollhouse) */
+        if (s_mrOccOn == 2 && s_mrOccCam[3] > 0.0f) {
+            s_mrOccCam[3] = -s_mrOccCam[3];
+        }
+        memcpy(s_mrOccBond, bond, sizeof(s_mrOccBond));
+    } else {
+        s_mrOccCam[3] = 0.0f;
+    }
+}
+extern "C" void gfx_opengl_set_mr_room_pass(int active) {
+    gevr_mesh_settle();
+    const bool want = (active != 0);
+    if (want == s_mrRoomPass) return;
+    s_mrRoomPass = want;
+    s_uniCacheValid = false;
+    s_meshUniforms.clear();
+    if (s_mrPortalStencil && current_framebuffer == 0) {
+        if (s_mrRoomPass) {
+            glDisable(GL_STENCIL_TEST);
+            GLboolean prevSc = glIsEnabled(GL_SCISSOR_TEST);
+            GLboolean prevDm = GL_TRUE;
+            glGetBooleanv(GL_DEPTH_WRITEMASK, &prevDm);
+            if (prevSc) glDisable(GL_SCISSOR_TEST);
+            glDepthMask(GL_TRUE);
+            glClear(GL_DEPTH_BUFFER_BIT);
+            glDepthMask(prevDm);
+            if (prevSc) glEnable(GL_SCISSOR_TEST);
+        } else {
+            glEnable(GL_STENCIL_TEST);
+            glStencilMask(0x00);
+            glStencilFunc(GL_EQUAL, 0x02, 0x02);
+            glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+        }
+    }
+}
 // ... and for the in-between frame's redraw (issue #53, gfx_vr_eye_replay)
 static GLint s_curViewport[4], s_curScissor[4];
 static bool s_eyeRec, s_eyeReady, s_eyeSpilled, s_eyeClearDepth;   // recording the eye pass / a frame to redraw / spilled / pending depth clear
@@ -900,7 +984,6 @@ static void gevr_issue_draw(GLint first, GLsizei count, bool decalZ, bool decalD
 static void gevr_opaque_depth_after_blend(GLint first, GLsizei count);
 
 static std::vector<Framebuffer> framebuffers;
-static size_t current_framebuffer;
 static float current_noise_scale;
 static FilteringMode current_filter_mode = FILTER_LINEAR;
 static bool current_textures_linear_filter[2] = { false, false };
@@ -1252,7 +1335,24 @@ static void gfx_opengl_set_uniforms(struct ShaderProgram* prg) {
         if (prg->TanHalfFovRight >= 0)
             glUniform1f(prg->TanHalfFovRight, g_eyeTanHalfFov[1]);
 
-
+        const int mrClipActive = (s_mrClipOn && !s_mrRoomPass && !gVrFlatPass && !vr_dl_is_pause_or_menu && current_framebuffer == 0) ? 1 : 0;
+        const int mrOccActive = (mrClipActive && s_mrOccOn && gevrRoomDl) ? 1 : 0;
+        if (prg->mrClipOnLocation >= 0)
+            glUniform1i(prg->mrClipOnLocation, mrClipActive);
+        if (mrClipActive) {
+            if (prg->mrClipMatLocation >= 0)
+                glUniformMatrix4fv(prg->mrClipMatLocation, 1, GL_FALSE, s_mrClipMat);
+            if (prg->scopeHeadPLocation >= 0 && (s_eyeHeadP[0] != 0.0f || s_eyeHeadP[1] != 0.0f))
+                glUniform2f(prg->scopeHeadPLocation, s_eyeHeadP[0], s_eyeHeadP[1]);
+        }
+        if (prg->mrOccCamLocation >= 0) {
+            if (mrOccActive) glUniform4fv(prg->mrOccCamLocation, 1, s_mrOccCam);
+            else glUniform4f(prg->mrOccCamLocation, 0.0f, 0.0f, 0.0f, 0.0f);
+        }
+        if (mrOccActive && prg->mrOccBondLocation >= 0)
+            glUniform4fv(prg->mrOccBondLocation, 1, s_mrOccBond);
+        if (mrOccActive && prg->mrRoofHeightLocation >= 0)
+            glUniform1f(prg->mrRoofHeightLocation, s_mrRoofHeight);
     }
 
 }
@@ -1568,6 +1668,9 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         // GoldenEye (issue #53): the in-between frame's redraw (gfx_vr_eye_replay)
         append_line(vs_buf, &vs_len, "uniform int uReproj;");
         append_line(vs_buf, &vs_len, "uniform mat4 uReprojVP;");
+        // Mixed Reality Diorama cutaway box (view-space -> [-1,1]^3, VS-only uniforms)
+        append_line(vs_buf, &vs_len, "uniform int uMrClipOn;");
+        append_line(vs_buf, &vs_len, "uniform mat4 uMrClipMat;");
 
     } else {
         // The decal band's nudge (gevr_set_decal_bias) on a flat game too (#269):
@@ -1596,6 +1699,9 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     else {
         append_line(vs_buf, &vs_len, "#define INPUT attribute");
         append_line(vs_buf, &vs_len, "#define OUTPUT varying");
+    }
+    if (use_multiview) {
+        append_line(vs_buf, &vs_len, "OUTPUT vec3 vMrClipPos;");
     }
 
     if (s_buildMesh) {
@@ -1761,6 +1867,14 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     // VR
     if (use_multiview) {
         append_line(vs_buf, &vs_len, vr_shader);
+        append_line(vs_buf, &vs_len, "vMrClipPos = vec3(0.0);");
+        append_line(vs_buf, &vs_len, "if (uMrClipOn != 0 && uIsMenu == 0 && uVrFlat == 0 && uScope == 0 && abs(uHeadP.x) > 0.0001 && abs(uHeadP.y) > 0.0001) {");
+        append_line(vs_buf, &vs_len, "    float mr_wm1 = abs(aVtxPos.w - 1.0);");
+        append_line(vs_buf, &vs_len, "    if (mr_wm1 != 0.0 && mr_wm1 != 7.0 && mr_wm1 != 8.0 && mr_wm1 != 9.0) {");
+        append_line(vs_buf, &vs_len, "        vec3 mrCam = vec3(aVtxPos.x / uHeadP.x, aVtxPos.y / uHeadP.y, -aVtxPos.w);");
+        append_line(vs_buf, &vs_len, "        vMrClipPos = (uMrClipMat * vec4(mrCam, 1.0)).xyz;");
+        append_line(vs_buf, &vs_len, "    }");
+        append_line(vs_buf, &vs_len, "}");
         // GoldenEye decal band (gfx_opengl_draw_triangles): a view-space nudge
         append_line(vs_buf, &vs_len, "gl_Position.z += uDecalBias.x / max(gl_Position.w, max(uDecalBias.y, 0.0001));");
     } else {
@@ -1856,6 +1970,11 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     if (use_multiview) {
         // GoldenEye (issue #72): files/gevr_zdebug.txt mode 1 tints draws by depth state
         append_line(fs_buf, &fs_len, "uniform vec4 uZTint;");
+        // Mixed Reality Diorama cutaway box + sightline occlusion dissolve (FS-only uniforms)
+        append_line(fs_buf, &fs_len, "INPUT vec3 vMrClipPos;");
+        append_line(fs_buf, &fs_len, "uniform vec4 uMrOccCam;");
+        append_line(fs_buf, &fs_len, "uniform vec4 uMrOccBond;");
+        append_line(fs_buf, &fs_len, "uniform float uMrRoofHeight;");
     }
 
     append_line(fs_buf, &fs_len, "float random(in vec3 value) {");
@@ -1935,6 +2054,69 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     }
 
     append_line(fs_buf, &fs_len, "void main() {");
+    if (use_multiview) {
+        append_line(fs_buf, &fs_len, "    if (abs(vMrClipPos.x) > 1.0 || abs(vMrClipPos.z) > 1.0 || vMrClipPos.y < -1.0 || vMrClipPos.y > 1.0) discard;");
+        append_line(fs_buf, &fs_len, "    if (uMrOccCam.w != 0.0 && (vMrClipPos.x != 0.0 || vMrClipPos.y != 0.0 || vMrClipPos.z != 0.0)) {");
+        append_line(fs_buf, &fs_len, "        bool mrDollhouse = (uMrOccCam.w < 0.0);");
+        append_line(fs_buf, &fs_len, "        float mrYRatio = abs(uMrOccCam.w);");
+        append_line(fs_buf, &fs_len, "        vec3 mrP = vec3(vMrClipPos.x, vMrClipPos.y * mrYRatio, vMrClipPos.z);");
+        append_line(fs_buf, &fs_len, "        vec3 mrC = vec3(uMrOccCam.x, uMrOccCam.y * mrYRatio, uMrOccCam.z);");
+        append_line(fs_buf, &fs_len, "        vec3 mrB = vec3(uMrOccBond.x, uMrOccBond.y * mrYRatio, uMrOccBond.z);");
+        append_line(fs_buf, &fs_len, "        float mrM = uMrOccBond.w;");
+        append_line(fs_buf, &fs_len, "        float mrH = mrP.y - mrB.y;");
+        append_line(fs_buf, &fs_len, "        if (mrH > mrM * 0.85) {");
+        append_line(fs_buf, &fs_len, "            float mrFade = 1.0;");
+        /* 0. Dollhouse ceiling cutoff (gevrRoomDl only — never clips Bond, guards, or props):
+         * slices off ALL ceilings, tunnel roofs, guardhouse roofs, and overhead overhangs
+         * above head height (~2.45m) across the whole diorama so every enemy inside tunnels
+         * and indoor rooms is visible when zoomed out. */
+        append_line(fs_buf, &fs_len, "            if (mrDollhouse) {");
+        append_line(fs_buf, &fs_len, "                float mrRoofH = mrM * max(uMrRoofHeight, 1.8);");
+        append_line(fs_buf, &fs_len, "                if (mrH > mrRoofH) mrFade = 0.0;");
+        append_line(fs_buf, &fs_len, "                else if (mrH > mrRoofH - mrM * 0.30) mrFade = min(mrFade, clamp((mrRoofH - mrH) / (mrM * 0.30), 0.0, 1.0));");
+        append_line(fs_buf, &fs_len, "            }");
+        /* 1. Balanced dynamic view-facing cutaway ramp: rotates & shifts live with
+         * your headset, map move, and map rotation. Keeps everything around and behind
+         * Bond full-height while smoothly clearing foreground cliffs, walls, and roofs
+         * between your eyes and Bond. */
+        append_line(fs_buf, &fs_len, "            float mrViewS = mrDollhouse ? 1.0 : clamp(uMrRoofHeight, 0.35, 2.5);");
+        append_line(fs_buf, &fs_len, "            vec2 mrToCam = mrC.xz - mrB.xz;");
+        append_line(fs_buf, &fs_len, "            float mrCamXZ = length(mrToCam);");
+        append_line(fs_buf, &fs_len, "            if (mrFade > 0.0 && mrCamXZ > 0.01) {");
+        append_line(fs_buf, &fs_len, "                vec2 mrFwd = mrToCam / mrCamXZ;");
+        append_line(fs_buf, &fs_len, "                float mrNear = dot(mrP.xz - mrB.xz, mrFwd);");
+        append_line(fs_buf, &fs_len, "                float mrFrontT = clamp((mrNear - (0.08 / mrViewS)) / (0.72 / mrViewS), 0.0, 1.0);");
+        append_line(fs_buf, &fs_len, "                float mrInvT = 1.0 - mrFrontT;");
+        append_line(fs_buf, &fs_len, "                float mrCutH = mrM * (1.45 + 20.0 * mrInvT * mrInvT);");
+        append_line(fs_buf, &fs_len, "                if (mrH > mrCutH) mrFade = 0.0;");
+        append_line(fs_buf, &fs_len, "                else if (mrH > mrCutH - mrM * 1.8) mrFade = min(mrFade, clamp((mrCutH - mrH) / (mrM * 1.8), 0.0, 1.0));");
+        append_line(fs_buf, &fs_len, "            }");
+        /* 2. Direct eye-to-Bond sightline window: dissolves arches, ceilings, and
+         * walls directly blocking your view of Bond from any viewing angle. */
+        append_line(fs_buf, &fs_len, "            vec3 mrBChest = mrB + vec3(0.0, mrM * 1.15, 0.0);");
+        append_line(fs_buf, &fs_len, "            vec3 mrSeg = mrBChest - mrC;");
+        append_line(fs_buf, &fs_len, "            float mrLen2 = dot(mrSeg, mrSeg);");
+        append_line(fs_buf, &fs_len, "            if (mrFade > 0.0 && mrLen2 > 0.0001) {");
+        append_line(fs_buf, &fs_len, "                float mrLen = sqrt(mrLen2);");
+        append_line(fs_buf, &fs_len, "                float mrT = dot(mrP - mrC, mrSeg) / mrLen2;");
+        append_line(fs_buf, &fs_len, "                float mrMargin = min(0.30, (mrM * 2.3) / mrLen);");
+        append_line(fs_buf, &fs_len, "                if (mrT > 0.0 && mrT < (1.0 - mrMargin)) {");
+        append_line(fs_buf, &fs_len, "                    float mrD = length((mrP - mrC) - mrSeg * mrT);");
+        append_line(fs_buf, &fs_len, "                    float mrRad = mrM * (6.2 - 3.0 * mrT) * mrViewS;");
+        append_line(fs_buf, &fs_len, "                    if (mrD < mrRad) mrFade = min(mrFade, clamp((mrD - mrRad * 0.45) / (mrRad * 0.55), 0.0, 1.0));");
+        append_line(fs_buf, &fs_len, "                }");
+        append_line(fs_buf, &fs_len, "            }");
+        append_line(fs_buf, &fs_len, "            if (mrFade < 0.999) {");
+        append_line(fs_buf, &fs_len, "                if (mrFade <= 0.001) discard;");
+        append_line(fs_buf, &fs_len, "                vec2 mrBp = floor(mod(gl_FragCoord.xy, 4.0));");
+        append_line(fs_buf, &fs_len, "                float mrB0 = mod(mrBp.x, 2.0); float mrB1 = mod(mrBp.y, 2.0);");
+        append_line(fs_buf, &fs_len, "                float mrB2 = floor(mrBp.x * 0.5); float mrB3 = floor(mrBp.y * 0.5);");
+        append_line(fs_buf, &fs_len, "                float mrBayer = ((mod(mrB0 + mrB1, 2.0) * 8.0 + mrB1 * 4.0 + mod(mrB2 + mrB3, 2.0) * 2.0 + mrB3) + 0.5) / 16.0;");
+        append_line(fs_buf, &fs_len, "                if (mrFade < mrBayer) discard;");
+        append_line(fs_buf, &fs_len, "            }");
+        append_line(fs_buf, &fs_len, "        }");
+        append_line(fs_buf, &fs_len, "    }");
+    }
 
     for (int i = 0; i < 2; i++) {
         if (cc_features.used_textures[i]) {
@@ -2071,6 +2253,14 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     }
     if (use_multiview) {
         append_line(fs_buf, &fs_len, "    if (uZTint.a > 0.0) OUTPUT_COLOR = vec4(mix(OUTPUT_COLOR.rgb, uZTint.rgb, uZTint.a), OUTPUT_COLOR.a);");
+        /* Smooth tabletop perimeter & bottom edge feather in Diorama mode (premultiplied
+         * alpha into Quest passthrough so clipped roads/cliffs soften gently instead of
+         * showing a razor-sharp geometric border). */
+        append_line(fs_buf, &fs_len, "    if (vMrClipPos.x != 0.0 || vMrClipPos.y != 0.0 || vMrClipPos.z != 0.0) {");
+        append_line(fs_buf, &fs_len, "        float mrEdge = max(abs(vMrClipPos.x), abs(vMrClipPos.z));");
+        append_line(fs_buf, &fs_len, "        float mrEdgeFade = smoothstep(1.0, 0.91, mrEdge) * smoothstep(-1.0, -0.92, vMrClipPos.y);");
+        append_line(fs_buf, &fs_len, "        OUTPUT_COLOR *= mrEdgeFade;");
+        append_line(fs_buf, &fs_len, "    }");
     }
 
     append_line(fs_buf, &fs_len, "}");
@@ -2136,6 +2326,14 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         }
     }
     glLinkProgram(shader_program);
+    glGetProgramiv(shader_program, GL_LINK_STATUS, &success);
+    if (!success) {
+        GLint max_length = 1024;
+        glGetProgramiv(shader_program, GL_INFO_LOG_LENGTH, &max_length);
+        char error_log[1024];
+        glGetProgramInfoLog(shader_program, max_length < (GLint)sizeof(error_log) ? max_length : (GLint)sizeof(error_log) - 1, &max_length, error_log);
+        sysLogPrintf(LOG_ERROR, "Shader link failed (ID %llx, %x): %s", shader_id0, shader_id1, error_log);
+    }
 
     glDetachShader(shader_program, vertex_shader);
     glDetachShader(shader_program, fragment_shader);
@@ -2270,12 +2468,18 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     // location 0, and every draw of a single-view game (the flat game, the
     // phone APK) failed on GL_INVALID_OPERATION and drew nothing.
     prg->zTintLocation = prg->reprojLocation = prg->reprojVPLocation = -1;
+    prg->mrClipOnLocation = prg->mrClipMatLocation = prg->mrOccCamLocation = prg->mrOccBondLocation = prg->mrRoofHeightLocation = -1;
     prg->scopeLocation = prg->scopeVPLocation = prg->scopeHeadPLocation = -1;
     prg->eyeOffsetLeftLocation = prg->eyeOffsetRightLocation = prg->isMenuLocation = -1;
     prg->worldScaleLocation = prg->IsTitleLegal = prg->TanHalfFovRight = prg->TanHalfFovLeft = -1;
     prg->vrFlatLocation = prg->decalBiasLocation = -1;
     if (use_multiview) {
         prg->zTintLocation = glGetUniformLocation(shader_program, "uZTint");
+        prg->mrClipOnLocation = glGetUniformLocation(shader_program, "uMrClipOn");
+        prg->mrClipMatLocation = glGetUniformLocation(shader_program, "uMrClipMat");
+        prg->mrOccCamLocation = glGetUniformLocation(shader_program, "uMrOccCam");
+        prg->mrOccBondLocation = glGetUniformLocation(shader_program, "uMrOccBond");
+        prg->mrRoofHeightLocation = glGetUniformLocation(shader_program, "uMrRoofHeight");
         prg->reprojLocation = glGetUniformLocation(shader_program, "uReproj");
         prg->reprojVPLocation = glGetUniformLocation(shader_program, "uReprojVP");
         prg->scopeLocation = glGetUniformLocation(shader_program, "uScope");
@@ -3004,6 +3208,8 @@ void gfx_vr_scope_render(void)
     const GLboolean depthOn = glIsEnabled(GL_DEPTH_TEST);
     const GLboolean blendOn = glIsEnabled(GL_BLEND);
     const GLboolean offsetOn = glIsEnabled(GL_POLYGON_OFFSET_FILL);
+    const GLboolean stencilOn = glIsEnabled(GL_STENCIL_TEST);
+    if (stencilOn) glDisable(GL_STENCIL_TEST);
     struct ShaderProgram* const prevPrg = s_curPrg;
     bool savedDepth[4], savedAlpha[2];
     memcpy(savedDepth, s_depthArgs, sizeof(savedDepth));
@@ -3201,6 +3407,7 @@ void gfx_vr_scope_render(void)
     glViewport(vp[0], vp[1], vp[2], vp[3]);
     glScissor(sc[0], sc[1], sc[2], sc[3]);
     if (scissorOn) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
+    if (stencilOn) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST);
     s_uniCacheValid = false;
 
     static uint32_t logged;
@@ -3339,6 +3546,30 @@ static void gfx_opengl_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_
         if (!s_uniCacheValid || isMenu != s_uniMenu) {
             if (gCurIsMenuLoc >= 0) glUniform1i(gCurIsMenuLoc, isMenu);
             s_uniMenu = isMenu;
+        }
+        if (s_curPrg != NULL) {
+            static int s_uniMrOcc = -1;
+            const int mrClip = (s_mrClipOn && !s_mrRoomPass && !gVrFlatPass && !vr_dl_is_pause_or_menu && !gForceFlatShaderForMenu && current_framebuffer == 0) ? 1 : 0;
+            const int mrOcc = (mrClip && s_mrOccOn && gevrRoomDl) ? 1 : 0;
+            if (!s_uniCacheValid) {
+                if (s_curPrg->mrClipOnLocation >= 0) glUniform1i(s_curPrg->mrClipOnLocation, mrClip);
+                if (mrClip) {
+                    if (s_curPrg->mrClipMatLocation >= 0) glUniformMatrix4fv(s_curPrg->mrClipMatLocation, 1, GL_FALSE, s_mrClipMat);
+                    if (s_curPrg->scopeHeadPLocation >= 0 && (s_eyeHeadP[0] != 0.0f || s_eyeHeadP[1] != 0.0f))
+                        glUniform2f(s_curPrg->scopeHeadPLocation, s_eyeHeadP[0], s_eyeHeadP[1]);
+                }
+            }
+            if (!s_uniCacheValid || mrOcc != s_uniMrOcc) {
+                if (s_curPrg->mrOccCamLocation >= 0) {
+                    if (mrOcc) glUniform4fv(s_curPrg->mrOccCamLocation, 1, s_mrOccCam);
+                    else glUniform4f(s_curPrg->mrOccCamLocation, 0.0f, 0.0f, 0.0f, 0.0f);
+                }
+                if (mrOcc && s_curPrg->mrOccBondLocation >= 0)
+                    glUniform4fv(s_curPrg->mrOccBondLocation, 1, s_mrOccBond);
+                if (mrOcc && s_curPrg->mrRoofHeightLocation >= 0)
+                    glUniform1f(s_curPrg->mrRoofHeightLocation, s_mrRoofHeight);
+                s_uniMrOcc = mrOcc;
+            }
         }
     }
 
@@ -3500,21 +3731,23 @@ static void gevr_issue_draw(GLint first, GLsizei count, bool decalZ, bool decalD
         const float bandD = (s_decalMode == 3 && s_decalA > 0.0f) ? s_decalA
                           : s_issueGunDecal ? GEVR_GUN_DECAL_CM * D_800364CC : 3.0f;
         GLboolean prevDepthMask = current_depth_mask ? GL_TRUE : GL_FALSE;
+        const bool mrPortal = s_mrPortalStencil && !s_mrRoomPass && current_framebuffer == 0;
+        const GLuint portalBit = mrPortal ? 0x02u : 0x00u;
         glEnable(GL_STENCIL_TEST);
-        glStencilMask(0xff);
+        glStencilMask(0x01);
 
         glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
         glDepthMask(GL_FALSE);
         glDepthFunc(GL_GEQUAL);
         glPolygonOffset(0.0f, 0.0f);
         gevr_set_decal_bias(-gfx_decal_proj_z * bandD);   // pushed away
-        glStencilFunc(GL_ALWAYS, 1, 0xff);
+        glStencilFunc(GL_ALWAYS, 1, 0x01);
         glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
         gevr_draw_range(first, count);
 
         glDepthFunc(GL_LEQUAL);
         gevr_set_decal_bias(gfx_decal_proj_z * bandD);   // pulled near
-        glStencilFunc(GL_EQUAL, 1, 0xff);
+        glStencilFunc(GL_EQUAL, 1 | portalBit, 0x01 | portalBit);
         /* Colour: marks are kept, so every primitive of the draw can land on
          * a marked pixel and the last one submitted wins. */
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
@@ -3530,7 +3763,7 @@ static void gevr_issue_draw(GLint first, GLsizei count, bool decalZ, bool decalD
         glDepthFunc(GL_ALWAYS);
         glPolygonOffset(0.0f, 0.0f);
         gevr_set_decal_bias(-gfx_decal_proj_z * bandD);
-        glStencilFunc(GL_ALWAYS, 0, 0xff);
+        glStencilFunc(GL_ALWAYS, 0, 0x01);
         glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
         gevr_draw_range(first, count);
         glDepthFunc(GL_LEQUAL);
@@ -3539,7 +3772,13 @@ static void gevr_issue_draw(GLint first, GLsizei count, bool decalZ, bool decalD
         glPolygonOffset(-2.0f, -2.0f);
 
         glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
-        glDisable(GL_STENCIL_TEST);
+        if (mrPortal) {
+            glStencilMask(0x00);
+            glStencilFunc(GL_EQUAL, 0x02, 0x02);
+        } else {
+            glStencilMask(0xff);
+            glDisable(GL_STENCIL_TEST);
+        }
         gevr_set_decal_bias(0.0f);
         s_uniCacheValid = false;   /* the band wrote the bias */
         return;
@@ -3652,6 +3891,8 @@ struct GevrEyeDraw {
     bool decalDepth;
     float decalPull;
     bool isMenu;
+    bool mrRoom;
+    bool isRoomGeom;
     int8_t hand;       // the controller it follows (gunfire.c gevrHandTag), 2 the body, or -1: the world
     GLint viewport[4];
     GLint scissor[4];
@@ -3812,7 +4053,7 @@ static bool gevr_eye_draw_joins(const GevrEyeDraw& a, const GevrEyeDraw& b)
         || a.prg->opaque_depth_pass_location >= 0
         || a.decalZ || b.decalZ || a.decalDepth || b.decalDepth
         || a.gunDecal != b.gunDecal || a.decalPull != b.decalPull
-        || a.isMenu != b.isMenu || a.hand != b.hand || a.zmode != b.zmode
+        || a.isMenu != b.isMenu || a.mrRoom != b.mrRoom || a.isRoomGeom != b.isRoomGeom || a.hand != b.hand || a.zmode != b.zmode
         || a.dlMask != b.dlMask || a.dlGen != b.dlGen
         || a.tex[0] != b.tex[0] || a.tex[1] != b.tex[1]
         || a.linear[0] != b.linear[0] || a.linear[1] != b.linear[1]
@@ -3873,6 +4114,8 @@ static void gevr_eye_keep(GLint first, GLsizei count, bool lineMode)
     d.decalDepth = gevrRoomDl && s_isDecal;
     d.decalPull = 0.0f;
     d.isMenu = vr_dl_is_pause_or_menu;
+    d.mrRoom = s_mrRoomPass;
+    d.isRoomGeom = gevrRoomDl;
     d.hand = (int8_t)s_eyeHand;
     memcpy(d.viewport, s_curViewport, sizeof(d.viewport));
     memcpy(d.scissor, s_curScissor, sizeof(d.scissor));
@@ -4125,6 +4368,8 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
     struct ShaderProgram* bound = prevPrg;
     const GevrEyeDraw* last = NULL;
     int lastMenu = -1;
+    int lastMrRoom = -1;
+    int lastMrOcc = -1;
     int lastMove = -2;
     GLuint replayTex[2] = {};
     bool haveTexture[2] = {};
@@ -4218,10 +4463,13 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
             if (last != NULL || d.prg != bound) {
                 gfx_opengl_unload_shader(bound);
             }
+            s_mrRoomPass = d.mrRoom;
             gfx_opengl_load_shader(d.prg);   // the eye offsets, as the eye pass had them
             bindings.attribs = 0;
             bound = d.prg;
             lastMenu = -1;
+            lastMrRoom = -1;
+            lastMrOcc = -1;
             if (std::find(touched.begin(), touched.end(), d.prg) == touched.end()) {
                 touched.push_back(d.prg);
             }
@@ -4246,6 +4494,51 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
             lastMenu = d.isMenu ? 1 : 0;
         }
         gevr_dl_apply(d.prg, d.dlMask ? gevr_dl_set(d.dlSet, d.dlGen) : NULL, d.dlMask);   // #386
+        if ((int)d.mrRoom != lastMrRoom) {
+            s_mrRoomPass = d.mrRoom;
+            lastMrRoom = d.mrRoom ? 1 : 0;
+            if (s_mrPortalStencil && current_framebuffer == 0) {
+                if (d.mrRoom) {
+                    glDisable(GL_STENCIL_TEST);
+                    GLboolean prevSc = glIsEnabled(GL_SCISSOR_TEST);
+                    GLboolean prevDm = GL_TRUE;
+                    glGetBooleanv(GL_DEPTH_WRITEMASK, &prevDm);
+                    if (prevSc) glDisable(GL_SCISSOR_TEST);
+                    glDepthMask(GL_TRUE);
+                    glClear(GL_DEPTH_BUFFER_BIT);
+                    glDepthMask(prevDm);
+                    if (prevSc) glEnable(GL_SCISSOR_TEST);
+                }
+                else {
+                    glEnable(GL_STENCIL_TEST);
+                    glStencilMask(0x00);
+                    glStencilFunc(GL_EQUAL, 0x02, 0x02);
+                    glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+                }
+            }
+            if (d.prg) {
+                const int mrClip = (s_mrClipOn && !d.mrRoom && !gVrFlatPass && !d.isMenu && current_framebuffer == 0) ? 1 : 0;
+                if (d.prg->mrClipOnLocation >= 0) glUniform1i(d.prg->mrClipOnLocation, mrClip);
+            }
+        }
+        {
+            const int wantOcc = (s_mrClipOn && s_mrOccOn && d.isRoomGeom && !d.mrRoom && !gVrFlatPass && !d.isMenu && current_framebuffer == 0) ? 1 : 0;
+            if (wantOcc != lastMrOcc) {
+                if (d.prg) {
+                    if (d.prg->mrOccCamLocation >= 0) {
+                        if (wantOcc) glUniform4fv(d.prg->mrOccCamLocation, 1, s_mrOccCam);
+                        else glUniform4f(d.prg->mrOccCamLocation, 0.0f, 0.0f, 0.0f, 0.0f);
+                    }
+                    if (wantOcc && d.prg->mrOccBondLocation >= 0) {
+                        glUniform4fv(d.prg->mrOccBondLocation, 1, s_mrOccBond);
+                    }
+                    if (wantOcc && d.prg->mrRoofHeightLocation >= 0) {
+                        glUniform1f(d.prg->mrRoofHeightLocation, s_mrRoofHeight);
+                    }
+                }
+                lastMrOcc = wantOcc;
+            }
+        }
         for (int t = 0; t < 2; t++) {
             if (d.prg->used_textures[t]) {
                 if (!haveTexture[t] || replayTex[t] != d.tex[t]) {
@@ -4283,6 +4576,15 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
     }
     gevr_replay_vao(bindings, opengl_vao, false);
 
+    if (s_mrRoomPass) {
+        s_mrRoomPass = false;
+        if (s_mrPortalStencil && current_framebuffer == 0) {
+            glEnable(GL_STENCIL_TEST);
+            glStencilMask(0x00);
+            glStencilFunc(GL_EQUAL, 0x02, 0x02);
+            glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+        }
+    }
     // the programs back to the eye pass, and the state as fast3d left it
     for (struct ShaderProgram* p : touched) {
         if (p->reprojLocation >= 0) {
@@ -5706,6 +6008,16 @@ bool gfx_opengl_start_draw_to_framebuffer(int fbid, float noisescale) {
         // framebuffer still holds the image the compositor was handed.
         glBindFramebuffer(GL_FRAMEBUFFER, fbid == 0 && s_eyeRecordOnly ? 0 : fb.fbo);
         current_framebuffer = fbid;
+        if (s_mrPortalStencil) {
+            if (fbid == 0) {
+                glEnable(GL_STENCIL_TEST);
+                glStencilMask(0x00);
+                glStencilFunc(GL_EQUAL, 0x02, 0x02);
+                glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+            } else {
+                glDisable(GL_STENCIL_TEST);
+            }
+        }
 
         //        LOGI("GL start_draw_to_fb: fbid=%d w=%u h=%u is_mv=%d",
         //                     fbid, fb.width, fb.height, fb.is_multiview);

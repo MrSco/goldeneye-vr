@@ -675,9 +675,14 @@ static void gevrOrderSecondaryPass(void)
         s_gevrSecondaryOrder[i] = i;
     }
 
-    if ((levelentry_index != LEVEL_INDEX_CRAD && levelentry_index != LEVEL_INDEX_STATUE) && (g_BgPortals->offset_portal != NULL))
     {
-        return;
+        extern int vr_mr_diorama_active(void);
+        if (!vr_mr_diorama_active() &&
+            (levelentry_index != LEVEL_INDEX_CRAD && levelentry_index != LEVEL_INDEX_STATUE) &&
+            (g_BgPortals->offset_portal != NULL))
+        {
+            return;
+        }
     }
 
     for (i = 0; i < n; i++)
@@ -5095,7 +5100,83 @@ void bgDetermineVisibleRooms(void)
 #else
     const s32 gevrCrad = LEVEL_INDEX_CRAD;
 #endif
-    if ((levelentry_index == gevrCrad) || (levelentry_index == LEVEL_INDEX_STATUE) || (g_BgPortals->offset_portal == NULL)) 
+    {
+        extern int vr_mr_diorama_bounds(float minWorld[3], float maxWorld[3]);
+        float dioMin[3], dioMax[3];
+        if (vr_mr_diorama_bounds(dioMin, dioMax))
+        {
+            /* Generously pad room-visibility AABB well past the visual cutaway box so
+             * distant terrain, buildings, and towers stay loaded with zero pop-in as
+             * Bond moves or the diorama is resized/rotated. Sort by distance to Bond
+             * so nearest rooms always get priority within the 112-room render table. */
+            const f32 padXZ = 6500.0f;
+            const f32 bX = 0.5f * (dioMin[0] + dioMax[0]);
+            const f32 bZ = 0.5f * (dioMin[2] + dioMax[2]);
+            s32 candRoom[MAXROOMCOUNT];
+            f32 candDist[MAXROOMCOUNT];
+            s32 candCount = 0;
+            s32 added = 0;
+            s32 ci, cj;
+            const s32 bondRoom = bondviewGetCurrentPlayersRoom();
+            dioMin[0] -= padXZ; dioMax[0] += padXZ;
+            dioMin[1] -= 1200.0f; dioMax[1] += 3500.0f;
+            dioMin[2] -= padXZ; dioMax[2] += padXZ;
+
+            if (bondRoom > 0 && bondRoom < g_MaxNumRooms && g_BgRoomInfo[bondRoom].room_loaded_mask == 0)
+            {
+                sub_GAME_7F0B39BC(bondRoom, 0, &g_CurrentPlayer->screensize, 1);
+                added++;
+            }
+            for (var_s0 = 1; var_s0 < g_MaxNumRooms && candCount < MAXROOMCOUNT; var_s0++)
+            {
+                s_room_info *ri;
+                f32 rminx, rminy, rminz, rmaxx, rmaxy, rmaxz, cx, cz, dx, dz;
+                if (g_BgRoomInfo[var_s0].room_loaded_mask != 0 || g_BgRoomInfo[var_s0].room_rendered != 0)
+                {
+                    continue;
+                }
+                ri = &g_BgRoomInfo[var_s0];
+                rminx = ri->minbounds.x * room_data_float2;
+                rminy = ri->minbounds.y * room_data_float2;
+                rminz = ri->minbounds.z * room_data_float2;
+                rmaxx = ri->maxbounds.x * room_data_float2;
+                rmaxy = ri->maxbounds.y * room_data_float2;
+                rmaxz = ri->maxbounds.z * room_data_float2;
+                if (rmaxx < dioMin[0] || rminx > dioMax[0] ||
+                    rmaxy < dioMin[1] || rminy > dioMax[1] ||
+                    rmaxz < dioMin[2] || rminz > dioMax[2])
+                {
+                    continue;
+                }
+                cx = 0.5f * (rminx + rmaxx);
+                cz = 0.5f * (rminz + rmaxz);
+                dx = cx - bX;
+                dz = cz - bZ;
+                candRoom[candCount] = var_s0;
+                candDist[candCount] = dx * dx + dz * dz;
+                candCount++;
+            }
+            for (ci = 1; ci < candCount; ci++)
+            {
+                s32 rKey = candRoom[ci];
+                f32 dKey = candDist[ci];
+                cj = ci - 1;
+                while (cj >= 0 && candDist[cj] > dKey)
+                {
+                    candRoom[cj + 1] = candRoom[cj];
+                    candDist[cj + 1] = candDist[cj];
+                    cj--;
+                }
+                candRoom[cj + 1] = rKey;
+                candDist[cj + 1] = dKey;
+            }
+            for (ci = 0; ci < candCount && added < 128; ci++)
+            {
+                sub_GAME_7F0B39BC(candRoom[ci], 0, &g_CurrentPlayer->screensize, 1);
+                added++;
+            }
+        }
+        else if ((levelentry_index == gevrCrad) || (levelentry_index == LEVEL_INDEX_STATUE) || (g_BgPortals->offset_portal == NULL)) 
     {
         if (levelentry_index == gevrCrad) 
         {
@@ -5155,6 +5236,7 @@ void bgDetermineVisibleRooms(void)
             // empty
         }
 #endif
+    }
     }
 
     for (var_s0 = 0; g_BgPortals[var_s0].offset_portal != NULL; var_s0++) 
@@ -6432,3 +6514,47 @@ next_portal:
     }
     *count = cur_count;
 }
+
+
+#ifdef GEVR
+int bgGetStageBoundsXZ(float *minX, float *maxX, float *minZ, float *maxZ)
+{
+    s32 r;
+    s32 found = 0;
+    f32 loX = 1e30f, hiX = -1e30f, loZ = 1e30f, hiZ = -1e30f;
+    if (g_MaxNumRooms <= 1)
+    {
+        return 0;
+    }
+    for (r = 1; r < g_MaxNumRooms; r++)
+    {
+        s_room_info *ri = &g_BgRoomInfo[r];
+        f32 x0 = ri->minbounds.x * room_data_float2;
+        f32 x1 = ri->maxbounds.x * room_data_float2;
+        f32 z0 = ri->minbounds.z * room_data_float2;
+        f32 z1 = ri->maxbounds.z * room_data_float2;
+        if (!isfinite(x0) || !isfinite(x1) || !isfinite(z0) || !isfinite(z1))
+        {
+            continue;
+        }
+        if (x1 <= x0 && z1 <= z0)
+        {
+            continue;
+        }
+        if (x0 < loX) loX = x0;
+        if (x1 > hiX) hiX = x1;
+        if (z0 < loZ) loZ = z0;
+        if (z1 > hiZ) hiZ = z1;
+        found = 1;
+    }
+    if (!found || (hiX - loX) < 100.0f || (hiZ - loZ) < 100.0f)
+    {
+        return 0;
+    }
+    if (minX) *minX = loX;
+    if (maxX) *maxX = hiX;
+    if (minZ) *minZ = loZ;
+    if (maxZ) *maxZ = hiZ;
+    return 1;
+}
+#endif

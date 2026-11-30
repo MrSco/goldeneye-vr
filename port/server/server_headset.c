@@ -49,6 +49,10 @@ void gfx_texture_cache_clear(void) { }
 void gfx_texture_cache_delete(const uint8_t *orig_addr) { (void)orig_addr; }
 void gfx_texture_cache_delete_range(const uint8_t *lo, const uint8_t *hi) { (void)lo; (void)hi; }
 int gfx_prewarm_bean_textures(void) { return 0; }
+void gfx_opengl_set_mr_clip(int active, const float mat[16]) { (void)active; (void)mat; }
+void gfx_opengl_set_mr_occlusion(int active, const float cam[4], const float bond[4]) { (void)active; (void)cam; (void)bond; }
+void gfx_opengl_set_mr_roof_height(float metres) { (void)metres; }
+void gfx_opengl_set_mr_room_pass(int active) { (void)active; }
 /* port/vr/gevr_loading.cpp: no screen to load behind */
 void gevrLoadingBegin(void) { }
 void gevrLoadingProgress(float progress) { (void)progress; }

@@ -33,6 +33,7 @@ extern "C" int VrICloudSync, VrICloudPacks;   // gevr_settings.c
 #include "vr_settings.h"
 #include "gevr_scope.h"
 #include "vr_screen.h"
+#include "vr_mr.h"
 #include "vr_haptics.h"
 #include "gevr_settings.h"
 #include "../src/net/net_match.h"
@@ -540,6 +541,12 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "ScreenCurved=%d\n", VrScreenCurved);
     iniPrintf(f, "; 1 = passthrough background behind the 2D screen, 0 = black void.\n");
     iniPrintf(f, "ScreenPassthrough=%d\n", VrScreenPassthrough);
+    iniPrintf(f, "; Mixed Reality mode (Quest 3 / 3S): 0 = off, 1 = Window, 2 = Diorama.\n");
+    iniPrintf(f, "MixedReality=%d\n", VrMixedReality);
+    iniPrintf(f, "MrWindowDist=%.2f\nMrWindowWidth=%.2f\nMrWindowHeight=%.2f\n",
+              VrMrWindowDist, VrMrWindowWidth, VrMrWindowHeight);
+    iniPrintf(f, "MrDioramaScale=%.1f\nMrDioramaRadius=%.2f\nMrDioramaRoofCut=%d\nMrDioramaRoofHeight=%.1f\n",
+              VrMrDioramaScale, VrMrDioramaRadius, VrMrDioramaRoofCut, VrMrDioramaRoofHeight);
     iniPrintf(f, "; The 2D screen's shape (a phone, a PC window, the virtual screen): 0 = 4:3, 1 = 16:9.\n");
     iniPrintf(f, "ScreenShape=%d\n", VrScreenShape);
     iniPrintf(f, "; A phone or tablet: 1 = a buzz on an on-screen button; 1 = turn the device to look and aim.\n");
@@ -1190,6 +1197,8 @@ extern "C" void vrSettingsLoad(void)
             }
             else if (strcmp(key, "ScreenCurved") == 0) VrScreenCurved = ival != 0;
             else if (strcmp(key, "ScreenPassthrough") == 0) VrScreenPassthrough = ival != 0;
+            else if (strcmp(key, "MixedReality") == 0) VrMixedReality = (ival >= 0 && ival < GEVR_MR_COUNT) ? ival : 0;
+            else if (strcmp(key, "MrDioramaRoofCut") == 0) VrMrDioramaRoofCut = (ival < 0 || ival > 2) ? 1 : ival;
             else if (strcmp(key, "ScreenShape") == 0) VrScreenShape = ival == 1 ? 1 : 0;
             else if (strcmp(key, "TouchHaptics") == 0) VrTouchHaptics = ival != 0;
             else if (strcmp(key, "TouchControls") == 0) VrTouchControls = ival != 0;
@@ -1293,6 +1302,36 @@ extern "C" void vrSettingsLoad(void)
                 if (fval < VR_SCREEN_FOV_MIN) fval = VR_SCREEN_FOV_MIN;
                 if (fval > VR_SCREEN_FOV_MAX) fval = VR_SCREEN_FOV_MAX;
                 VrScreenFov = fval;
+            }
+            else if (strcmp(key, "MrWindowDist") == 0) {
+                if (fval < VR_MR_WINDOW_DIST_MIN) fval = VR_MR_WINDOW_DIST_MIN;
+                if (fval > VR_MR_WINDOW_DIST_MAX) fval = VR_MR_WINDOW_DIST_MAX;
+                VrMrWindowDist = fval;
+            }
+            else if (strcmp(key, "MrWindowWidth") == 0) {
+                if (fval < VR_MR_WINDOW_WIDTH_MIN) fval = VR_MR_WINDOW_WIDTH_MIN;
+                if (fval > VR_MR_WINDOW_WIDTH_MAX) fval = VR_MR_WINDOW_WIDTH_MAX;
+                VrMrWindowWidth = fval;
+            }
+            else if (strcmp(key, "MrWindowHeight") == 0) {
+                if (fval < -VR_MR_WINDOW_HEIGHT_MAX) fval = -VR_MR_WINDOW_HEIGHT_MAX;
+                if (fval > VR_MR_WINDOW_HEIGHT_MAX) fval = VR_MR_WINDOW_HEIGHT_MAX;
+                VrMrWindowHeight = fval;
+            }
+            else if (strcmp(key, "MrDioramaScale") == 0) {
+                if (fval < VR_MR_DIORAMA_SCALE_MIN) fval = VR_MR_DIORAMA_SCALE_MIN;
+                if (fval > VR_MR_DIORAMA_SCALE_MAX) fval = VR_MR_DIORAMA_SCALE_MAX;
+                VrMrDioramaScale = fval;
+            }
+            else if (strcmp(key, "MrDioramaRadius") == 0) {
+                if (fval < VR_MR_DIORAMA_RADIUS_MIN) fval = VR_MR_DIORAMA_RADIUS_MIN;
+                if (fval > VR_MR_DIORAMA_RADIUS_MAX) fval = VR_MR_DIORAMA_RADIUS_MAX;
+                VrMrDioramaRadius = fval;
+            }
+            else if (strcmp(key, "MrDioramaRoofHeight") == 0) {
+                if (fval < VR_MR_DIORAMA_ROOF_MIN) fval = VR_MR_DIORAMA_ROOF_MIN;
+                if (fval > VR_MR_DIORAMA_ROOF_MAX) fval = VR_MR_DIORAMA_ROOF_MAX;
+                VrMrDioramaRoofHeight = fval;
             }
             else if (strcmp(key, "MasterVolume") == 0) {
                 if (fval < 0.0f) fval = 0.0f;

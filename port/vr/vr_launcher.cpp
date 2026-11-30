@@ -4379,6 +4379,18 @@ extern "C" void gevrLauncherRun(void)
 #endif
                 break;
             case GEVR_LTAB_COMFORT_DISPLAY:
+                if (sub == GEVR_LSUB_MR) {
+                    int mrIds[8];
+                    note("Window & Diorama (solo): hold both grips to move, rotate and scale; "
+                         "right stick = table size; left stick = ceiling/view cut; A/X = cycle roof mode; B/Y = reset.");
+                    if (!settings.sectionRows(GEVR_LSEC_MR, GEVR_SET_LAUNCHER, mrIds, 8)) {
+                        ImGui::Spacing();
+                        note("Select Play mode: Diorama on Play > General to tune tabletop scale, table size and ceiling cutoff.");
+                    } else {
+                        gevrSettingsSection(settings, GEVR_LSEC_MR, GEVR_SET_LAUNCHER);
+                    }
+                    break;
+                }
                 if (sub == GEVR_LSUB_GRAPHICS) {
                     // Refresh, SpaceWarp, Resolution, Anti-aliasing, Anisotropic and Texture
                     // filtering, and a flat game's window (gevr_settings.c): a warned value reads

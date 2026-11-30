@@ -43,6 +43,7 @@
 #include "glad/glad.h"
 
 #include <atomic>
+extern "C" void gfx_opengl_set_mr_room_pass(int active);
 #include <menuimage.h>
 
 #include "../vr/vr_log.h"
@@ -5693,6 +5694,14 @@ static void gfx_run_dl(Gfx* cmd) {
                         gfx_flush();
                         gfx_vr_scope_record(false, false);
                         break;
+
+                    case 0x56650000: /* VR_MR_ROOM_PASS_BEGIN */
+                    case 0x56650001: /* VR_MR_ROOM_PASS_END */ {
+                        /* declared at file scope */
+                        gfx_flush();
+                        gfx_opengl_set_mr_room_pass(tag_w1 == 0x56650000 ? 1 : 0);
+                        break;
+                    }
 
                     case VR_SCOPE_ONLY_BEGIN:   // gunfire.c gunDrawSight: the scope's sight
                     case VR_SCOPE_ONLY_BEGIN_L:

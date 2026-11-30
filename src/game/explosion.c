@@ -3240,4 +3240,290 @@ void explosionFeedDynamicLights(void)
         gevrDlightSetSteady(GEVR_DL_KIND_EXPLOSION, 0x4000u + (u32)i, pos, room, radius, gain, color);
     }
 }
+
+#ifdef GEVR
+/* ============================================================================
+ * Mixed Reality Room-Space Blood Impact Puffs & Blood Patch Floor/Desk Splats
+ * Reuses GoldenEye's authentic Paintball/Blood splat texture (impactimages[16])
+ * and gBloodColour inside VR_MR_ROOM_PASS with proper depth testing.
+ * ============================================================================ */
+extern int VrBloodPatch;
+extern rgba_u8 gBloodColour;
+extern int vr_mr_room_space_to_view_mtx(float unitsPerPlayM, float outMtx[16]);
+extern float vr_mr_scene_support_y(float x, float z, float footY, float maxStepUp);
+
+#define MR_BLOOD_MAX_SPLATS 48
+#define MR_BLOOD_MAX_PUFFS  24
+#ifndef HIT_HEAD
+#define HIT_HEAD 8
+#endif
+
+typedef struct MrBloodSplat {
+    f32 x, y, z;
+    f32 curRad, maxRad;
+    f32 angle;
+    f32 age, growTime;
+    u8  active;
+} MrBloodSplat;
+
+typedef struct MrBloodPuff {
+    f32 x, y, z;
+    f32 vx, vy, vz;
+    f32 rad0, rad1;
+    f32 angle;
+    f32 age, maxAge;
+    u8  active;
+} MrBloodPuff;
+
+static MrBloodSplat s_mrBloodSplats[MR_BLOOD_MAX_SPLATS];
+static MrBloodPuff  s_mrBloodPuffs[MR_BLOOD_MAX_PUFFS];
+static s32          s_mrSplatNext = 0;
+static s32          s_mrPuffNext  = 0;
+static u32          s_mrBloodRng  = 0x7a2b491du;
+
+static u32 mrBloodRand(void)
+{
+    s_mrBloodRng = s_mrBloodRng * 1664525u + 1013904223u;
+    return s_mrBloodRng >> 8;
+}
+
+static f32 mrBloodFrac(void)
+{
+    return (f32)(mrBloodRand() & 0xffffu) / 65536.0f;
+}
+
+void gevrMrBloodReset(void)
+{
+    s32 i;
+    for (i = 0; i < MR_BLOOD_MAX_SPLATS; i++) s_mrBloodSplats[i].active = 0;
+    for (i = 0; i < MR_BLOOD_MAX_PUFFS;  i++) s_mrBloodPuffs[i].active  = 0;
+    s_mrSplatNext = 0;
+    s_mrPuffNext  = 0;
+}
+
+static void mrAddBloodSplat(f32 x, f32 footY, f32 z, f32 maxRad, f32 growTime)
+{
+    f32 supY = vr_mr_scene_support_y(x, z, footY + 0.12f, 0.12f);
+    MrBloodSplat *s = &s_mrBloodSplats[s_mrSplatNext];
+    s_mrSplatNext = (s_mrSplatNext + 1) % MR_BLOOD_MAX_SPLATS;
+    s->x = x;
+    s->y = supY + 0.0018f;
+    s->z = z;
+    s->curRad = maxRad * 0.18f;
+    s->maxRad = maxRad;
+    s->angle = mrBloodFrac() * 6.2831853f;
+    s->age = 0.0f;
+    s->growTime = growTime;
+    s->active = 1;
+}
+
+void gevrMrBloodSpawnHit(const f32 woundPlay[3], const f32 shotDirPlay[3], s32 hitpart)
+{
+    s32 k, numPuffs;
+    f32 dx, dy, dz;
+    if (woundPlay == NULL) return;
+    dx = (shotDirPlay != NULL) ? shotDirPlay[0] : 0.0f;
+    dy = (shotDirPlay != NULL) ? shotDirPlay[1] : 0.0f;
+    dz = (shotDirPlay != NULL) ? shotDirPlay[2] : 1.0f;
+
+    /* Real GoldenEye impact blood puffs bursting from the wound */
+    numPuffs = VrBloodPatch ? 3 : 2;
+    for (k = 0; k < numPuffs; k++)
+    {
+        MrBloodPuff *p = &s_mrBloodPuffs[s_mrPuffNext];
+        f32 spreadX = (mrBloodFrac() - 0.5f) * 0.45f;
+        f32 spreadY = (mrBloodFrac() - 0.25f) * 0.40f;
+        f32 spreadZ = (mrBloodFrac() - 0.5f) * 0.45f;
+        f32 dirSign = (k == 0) ? -0.35f : 0.65f; /* entry mist + exit spray */
+        s_mrPuffNext = (s_mrPuffNext + 1) % MR_BLOOD_MAX_PUFFS;
+        p->x = woundPlay[0] + dx * 0.015f;
+        p->y = woundPlay[1] + dy * 0.015f;
+        p->z = woundPlay[2] + dz * 0.015f;
+        p->vx = dx * dirSign + spreadX;
+        p->vy = dy * dirSign + 0.18f + spreadY;
+        p->vz = dz * dirSign + spreadZ;
+        p->rad0 = (hitpart == HIT_HEAD) ? 0.018f : 0.014f;
+        p->rad1 = (hitpart == HIT_HEAD) ? 0.058f : 0.045f;
+        p->angle = mrBloodFrac() * 6.2831853f;
+        p->age = 0.0f;
+        p->maxAge = 0.26f + mrBloodFrac() * 0.12f;
+        p->active = 1;
+    }
+
+    /* Mods: Blood Patch splats spraying onto your scanned desk/floor behind the wound */
+    if (VrBloodPatch)
+    {
+        s32 nSplats = (hitpart == HIT_HEAD) ? 2 : 1;
+        for (k = 0; k < nSplats; k++)
+        {
+            f32 dist = 0.06f + mrBloodFrac() * 0.24f;
+            f32 side = (mrBloodFrac() - 0.5f) * 0.12f;
+            f32 sx = woundPlay[0] + dx * dist - dz * side;
+            f32 sz = woundPlay[2] + dz * dist + dx * side;
+            f32 rad = (hitpart == HIT_HEAD ? 0.042f : 0.030f) + mrBloodFrac() * 0.025f;
+            mrAddBloodSplat(sx, woundPlay[1] - 0.15f, sz, rad, 0.35f + mrBloodFrac() * 0.25f);
+        }
+    }
+}
+
+void gevrMrBloodSpawnPool(const f32 bodyPlay[3])
+{
+    f32 ox, oz, rad;
+    if (!VrBloodPatch || bodyPlay == NULL) return;
+    ox = (mrBloodFrac() - 0.5f) * 0.06f;
+    oz = (mrBloodFrac() - 0.5f) * 0.06f;
+    rad = 0.065f + mrBloodFrac() * 0.045f;
+    mrAddBloodSplat(bodyPlay[0] + ox, bodyPlay[1], bodyPlay[2] + oz, rad, 1.35f);
+}
+
+void gevrMrBloodTick(f32 dt)
+{
+    s32 i;
+    if (dt <= 0.0f) return;
+    for (i = 0; i < MR_BLOOD_MAX_SPLATS; i++)
+    {
+        MrBloodSplat *s = &s_mrBloodSplats[i];
+        if (!s->active) continue;
+        s->age += dt;
+        if (s->growTime > 0.01f)
+        {
+            f32 t = s->age / s->growTime;
+            if (t > 1.0f) t = 1.0f;
+            s->curRad = s->maxRad * (0.18f + 0.82f * t);
+        }
+        else
+        {
+            s->curRad = s->maxRad;
+        }
+    }
+    for (i = 0; i < MR_BLOOD_MAX_PUFFS; i++)
+    {
+        MrBloodPuff *p = &s_mrBloodPuffs[i];
+        if (!p->active) continue;
+        p->age += dt;
+        if (p->age >= p->maxAge)
+        {
+            p->active = 0;
+            continue;
+        }
+        p->vy -= 1.8f * dt;
+        p->x += p->vx * dt;
+        p->y += p->vy * dt;
+        p->z += p->vz * dt;
+    }
+}
+
+Gfx *gevrMrBloodRender(Gfx *gdl)
+{
+    Mtxf mrToView;
+    Mtx *mtx;
+    s32 i, any = 0;
+    const f32 U = 1000.0f; /* 1000 s16 units per real metre -> 1mm resolution */
+    s16 tcW, tcH;
+    u8 colR, colG, colB;
+
+    for (i = 0; i < MR_BLOOD_MAX_SPLATS; i++) if (s_mrBloodSplats[i].active) { any = 1; break; }
+    if (!any) { for (i = 0; i < MR_BLOOD_MAX_PUFFS; i++) if (s_mrBloodPuffs[i].active) { any = 1; break; } }
+    if (!any) return gdl;
+
+    if (!vr_mr_room_space_to_view_mtx(U, &mrToView.m[0][0])) return gdl;
+    mtx = (Mtx *)dynAllocate(sizeof(Mtx));
+    if (mtx == NULL) return gdl;
+    matrix_4x4_f32_to_s32((f32 (*)[4])&mrToView, (s32 (*)[4])mtx);
+
+    tcW = (s16)(impactimages[GEVR_BLOOD_IMPACT_TYPE].width  << 5);
+    tcH = (s16)(impactimages[GEVR_BLOOD_IMPACT_TYPE].height << 5);
+    colR = gBloodColour.r > 40 ? gBloodColour.r : 0x6a;
+    colG = gBloodColour.g;
+    colB = gBloodColour.b;
+
+    gSPMatrix(gdl++, osVirtualToPhysical(mtx), G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+    gSPClearGeometryMode(gdl++, G_CULL_BOTH | G_LIGHTING | G_FOG);
+    gSPSetGeometryMode(gdl++, G_ZBUFFER | G_SHADE);
+    gDPSetColorDither(gdl++, G_CD_NOISE);
+    texSelect(&gdl, &impactimages[GEVR_BLOOD_IMPACT_TYPE],
+              g_ImpactTypes[GEVR_BLOOD_IMPACT_TYPE].unk1,
+              g_ImpactTypes[GEVR_BLOOD_IMPACT_TYPE].unk2, 2U);
+
+    /* 1. Floor / desk blood splats & death pools */
+    for (i = 0; i < MR_BLOOD_MAX_SPLATS; i++)
+    {
+        MrBloodSplat *s = &s_mrBloodSplats[i];
+        Vtx *v;
+        f32 c, sn, r;
+        s16 cy;
+        if (!s->active) continue;
+        v = (Vtx *)dynAllocate(4 * sizeof(Vtx));
+        if (v == NULL) break;
+        r = s->curRad * U;
+        c = cosf(s->angle) * r;
+        sn = sinf(s->angle) * r;
+        cy = (s16)(s->y * U);
+        {
+            const f32 cx = s->x * U, cz = s->z * U;
+            const s16 xs[4] = { (s16)(cx - c - sn), (s16)(cx + c - sn), (s16)(cx + c + sn), (s16)(cx - c + sn) };
+            const s16 zs[4] = { (s16)(cz - sn + c), (s16)(cz + sn + c), (s16)(cz + sn - c), (s16)(cz - sn - c) };
+            const s16 us[4] = { 0, tcW, tcW, 0 };
+            const s16 vs[4] = { tcH, tcH, 0, 0 };
+            s32 j;
+            for (j = 0; j < 4; j++)
+            {
+                v[j].v.ob[0] = xs[j]; v[j].v.ob[1] = cy; v[j].v.ob[2] = zs[j];
+                v[j].v.flag  = 0;
+                v[j].v.tc[0] = us[j]; v[j].v.tc[1] = vs[j];
+                v[j].v.cn[0] = colR;  v[j].v.cn[1] = colG; v[j].v.cn[2] = colB; v[j].v.cn[3] = 215;
+            }
+        }
+        gSPVertex(gdl++, osVirtualToPhysical(v), 4, 0);
+        gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
+    }
+
+    /* 2. Animated 3D wound impact blood puffs (crossed quads so visible from any VR angle) */
+    for (i = 0; i < MR_BLOOD_MAX_PUFFS; i++)
+    {
+        MrBloodPuff *p = &s_mrBloodPuffs[i];
+        Vtx *v;
+        f32 t, r, cx, cy, cz, c, sn;
+        u8 a, pr, pg, pb;
+        s32 j;
+        if (!p->active) continue;
+        v = (Vtx *)dynAllocate(8 * sizeof(Vtx));
+        if (v == NULL) break;
+        t = p->age / p->maxAge;
+        r = (p->rad0 + (p->rad1 - p->rad0) * t) * U;
+        a = (u8)((1.0f - t) * (VrBloodPatch ? 225.0f : 165.0f));
+        pr = VrBloodPatch ? 0x98 : 0x7c;
+        pg = VrBloodPatch ? 0x06 : 0x24;
+        pb = VrBloodPatch ? 0x06 : 0x24;
+        cx = p->x * U; cy = p->y * U; cz = p->z * U;
+        c = cosf(p->angle) * r;
+        sn = sinf(p->angle) * r;
+
+        /* Quad 1: vertical plane along (cos, 0, sin) x (0, 1, 0) */
+        v[0].v.ob[0] = (s16)(cx - c); v[0].v.ob[1] = (s16)(cy - r); v[0].v.ob[2] = (s16)(cz - sn);
+        v[1].v.ob[0] = (s16)(cx + c); v[1].v.ob[1] = (s16)(cy - r); v[1].v.ob[2] = (s16)(cz + sn);
+        v[2].v.ob[0] = (s16)(cx + c); v[2].v.ob[1] = (s16)(cy + r); v[2].v.ob[2] = (s16)(cz + sn);
+        v[3].v.ob[0] = (s16)(cx - c); v[3].v.ob[1] = (s16)(cy + r); v[3].v.ob[2] = (s16)(cz - sn);
+        /* Quad 2: perpendicular vertical plane along (-sin, 0, cos) x (0, 1, 0) */
+        v[4].v.ob[0] = (s16)(cx + sn); v[4].v.ob[1] = (s16)(cy - r); v[4].v.ob[2] = (s16)(cz - c);
+        v[5].v.ob[0] = (s16)(cx - sn); v[5].v.ob[1] = (s16)(cy - r); v[5].v.ob[2] = (s16)(cz + c);
+        v[6].v.ob[0] = (s16)(cx - sn); v[6].v.ob[1] = (s16)(cy + r); v[6].v.ob[2] = (s16)(cz + c);
+        v[7].v.ob[0] = (s16)(cx + sn); v[7].v.ob[1] = (s16)(cy + r); v[7].v.ob[2] = (s16)(cz - c);
+
+        for (j = 0; j < 8; j++)
+        {
+            const s32 q = j & 3;
+            v[j].v.flag  = 0;
+            v[j].v.tc[0] = (q == 1 || q == 2) ? tcW : 0;
+            v[j].v.tc[1] = (q == 0 || q == 1) ? tcH : 0;
+            v[j].v.cn[0] = pr; v[j].v.cn[1] = pg; v[j].v.cn[2] = pb; v[j].v.cn[3] = a;
+        }
+        gSPVertex(gdl++, osVirtualToPhysical(v), 8, 0);
+        gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
+        gSP2Triangles(gdl++, 4, 5, 6, 0, 4, 6, 7, 0);
+    }
+
+    gDPSetColorDither(gdl++, G_CD_BAYER);
+    return gdl;
+}
 #endif

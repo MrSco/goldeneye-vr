@@ -159,6 +159,7 @@ bool vr_create_view_space() { g_vrState.viewSpace = allocate<XrSpace>(); return 
 void vr_setup_color_space() {}
 void vr_passthrough_create() {}
 void vr_passthrough_destroy() {}
+void vr_mr_gl_shutdown(void) {}
 bool vr_init_controllers() { return !controllerFailure; }
 bool vr_create_menu_swapchain() {
     if (menuFailure) {

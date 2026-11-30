@@ -177,3 +177,8 @@ with tempfile.TemporaryDirectory(prefix="gevr-vr-display-") as temp:
         print("PASS: gun fit, GoldenEye X's own and the scopes' trims round trip")
         print("PASS: watch defaults On, all status/gesture round trips, invalid settings and load-once")
         print("PASS: solo/co-op Fast reinforcements default off and round trip independently of every body count")
+        subprocess.run([str(exe), "mr_write", "2", "1.65", "1.40", "-0.15", "34.0", "0.75", "0"], cwd=temp, check=True)
+        subprocess.run([str(exe), "mr_read",  "2", "1.65", "1.40", "-0.15", "34.0", "0.75", "0"], cwd=temp, check=True)
+        ini.write_text("MixedReality=99\nMrWindowDist=0.05\nMrWindowWidth=9.0\nMrWindowHeight=-5.0\nMrDioramaScale=2.0\nMrDioramaRadius=4.0\n", encoding="utf-8")
+        subprocess.run([str(exe), "mr_read",  "0", "0.50", "2.80", "-0.85", "10.0", "2.50", "1"], cwd=temp, check=True)
+        print("PASS: Mixed Reality settings persist and clamp cleanly")

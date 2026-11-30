@@ -382,8 +382,14 @@ Gfx *skyRender(Gfx *gdl)
     env = fogGetCurrentEnvironmentp();
 
 #ifdef GEVR
+    extern int vr_mr_skip_sky(void);
+    const int mrSkipSky = vr_mr_skip_sky();
     int beanSky = 0;
-    gdl = gevrBeanSkyAppend(gdl, &beanSky);
+    if (!mrSkipSky) {
+        gdl = gevrBeanSkyAppend(gdl, &beanSky);
+    }
+    /* Mixed Reality Diorama has no skybox or infinite horizon water plane over passthrough. */
+    if (mrSkipSky) return gdl;
     /* The sky renderer also owns the water plane. Keep that pass when a
      * Bean dome replaces the clouds; indoor and non-water skies are done. */
     if (beanSky && (!env->Clouds || !env->IsWater)) return gdl;
@@ -1080,7 +1086,7 @@ Gfx *skyRender(Gfx *gdl)
     }
 
 #ifdef GEVR
-    if (beanSky) return gdl;
+    if (beanSky || mrSkipSky) return gdl;
 #endif
     switch ((sp538 << 3) | (sp534 << 2) | (sp530 << 1) | sp52c)
     {

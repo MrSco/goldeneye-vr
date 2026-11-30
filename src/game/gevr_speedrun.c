@@ -157,7 +157,10 @@ static void gevrSpeedrunCapture(void)
 
     s_run.valid = TRUE;
     s_run.stereo = g_gevrStereo != 0;
-    s_run.third |= VrThirdPerson && !g_gevrStereo;
+    {
+        extern int vr_mr_active(void);
+        s_run.third |= (VrThirdPerson && !g_gevrStereo) || vr_mr_active();
+    }
     s_run.bean |= VrBeanModels && gevrBeanIsAvailable();
     s_run.gex |= VrGexGuns != 0;
     s_run.snap = (s32)VrUseSnapTurn;

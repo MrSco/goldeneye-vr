@@ -72,6 +72,8 @@
     <!-- OpenXR permissions (Meta Quest) -->
     <uses-permission android:name="org.khronos.openxr.permission.OPENXR" />
     <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM" />
+    <!-- Optional Meta Quest Space Setup / Scene access for MR furniture & wall collision -->
+    <uses-permission android:name="com.oculus.permission.USE_SCENE" />
 
     <!-- Queries block for OpenXR runtime broker -->
     <queries>
