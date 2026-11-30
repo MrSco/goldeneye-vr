@@ -46,6 +46,7 @@ extern int VrThirdPerson;
 extern int VrScreenPassthrough;
 #if !defined(GEVR_HEADLESS) && !defined(GEVR_MR_NO_GL)
 extern void gfx_opengl_set_mr_portal_stencil(int active);
+extern void gfx_opengl_set_mr_window(int on, const float mat[16], const float eyes[6], const float rect[4], const float fx[4]);
 #endif
 }
 
@@ -123,6 +124,7 @@ int   VrMrDioramaRoofCut    = 1;
 float VrMrDioramaRoofHeight = 2.5f;
 int   VrMrSpectatorOverview = 1;
 int   VrMrSpectatorCleanHud = 0;
+int   VrMrWindowThirdPerson = 0;   /* owner, 2026-11-30: first person by default, third person kept */
 
 /* ============================================================================
  * Runtime MR State
@@ -135,6 +137,7 @@ static int   s_mrReadOnly          = 0; /* 1 online: disables character plucking
 static bool  s_headValid = false;
 static float s_headPos[3]  = { 0.0f, 1.5f, 0.0f };
 static float s_headQuat[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+static float s_eyePos[2][3] = { { -0.032f, 1.5f, 0.0f }, { 0.032f, 1.5f, 0.0f } };   /* this frame's eyes */
 static bool  s_camHeadValid = false;
 static float s_camHeadPos[3]  = { 0.0f, 1.5f, 0.0f };
 static float s_camHeadQuat[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
@@ -290,14 +293,17 @@ extern "C" int vr_mr_diorama_active(void) {
 
 extern "C" int vr_mr_suppress_head_walk(void) {
     if (vr_mr_diorama_active()) return 1;
-    if (vr_mr_window_active() && !s_winInside) return 1;
+    /* a first-person Window is Stereo VR through a portal: you walk as in VR */
+    if (vr_mr_window_active() && VrMrWindowThirdPerson && !s_winInside) return 1;
     return 0;
 }
 
 extern "C" int vr_mr_wants_third_person(void) {
-    /* Both Window and Diorama force third-person Bond so he's always visible
-     * in the portal/tabletop (and ready to pluck into room space). */
-    return vr_mr_active();
+    /* The Diorama is always seen from outside (Bond on the table, ready to pluck).
+     * The Window is first person by default: your hands and guns in your room, the
+     * level through the portal (docs/mr-window-rework.md); third person on its setting. */
+    if (vr_mr_diorama_active()) return 1;
+    return (vr_mr_window_active() && VrMrWindowThirdPerson) ? 1 : 0;
 }
 
 extern "C" int vr_mr_stencil_mask_active(void) {
@@ -423,6 +429,10 @@ extern "C" void vr_mr_set_camera_head_pose(const float pos[3], const float quat[
 extern "C" void vr_mr_update_head(const float leftPos[3], const float leftQuat[4],
                                   const float rightPos[3], const float rightQuat[4]) {
     (void)rightQuat;
+    for (int i = 0; i < 3; i++) {
+        s_eyePos[0][i] = leftPos[i];
+        s_eyePos[1][i] = rightPos[i];
+    }
     s_headPos[0] = 0.5f * (leftPos[0] + rightPos[0]);
     s_headPos[1] = 0.5f * (leftPos[1] + rightPos[1]);
     s_headPos[2] = 0.5f * (leftPos[2] + rightPos[2]);
@@ -446,7 +456,8 @@ extern "C" void vr_mr_update_head(const float leftPos[3], const float leftQuat[4
         }
     }
 
-    if (vr_mr_window_active()) {
+    if (m == GEVR_MR_WINDOW) {
+        /* placed in the menus too: the flat screens show on it (vr_mr_window_screen) */
         if (!s_winPlaced) mr_place_window();
         mr_update_window_crossing();
     } else if (vr_mr_diorama_active()) {
@@ -2655,6 +2666,124 @@ extern "C" int vr_mr_view_to_play(const float viewPos[3], float outPlay[3]) {
     return 1;
 }
 
+/* The Window's portal, as the renderer tests it (gfx_opengl.cpp gevr_mr_win_kind): the level
+ * shows where the line from the eye through a point crosses the Window's surface; what is in
+ * front of it may come out (docs/mr-window-rework.md). */
+static float mr_window_feather(float halfW, float halfH) {
+    const float minHalf = (halfW < halfH) ? halfW : halfH;
+    return mr_clamp(minHalf * 0.14f, 0.025f, 0.080f);
+}
+
+extern "C" int vr_mr_window_shader(float unitsPerM, float mat[16], float eyes[6], float rect[4], float fx[4]) {
+    if (!vr_mr_stencil_mask_active() || unitsPerM <= 1e-3f || !mat || !eyes || !rect || !fx) return 0;
+    const float *hp = s_camHeadValid ? s_camHeadPos  : s_headPos;
+    const float *hq = s_camHeadValid ? s_camHeadQuat : s_headQuat;
+    mr_window_curve_update();
+    const float c = std::cos(s_winYaw);
+    const float s = std::sin(s_winYaw);
+    /* the Window's axes in play space (mr_window_point): right, up, front (toward the viewer) */
+    const float axes[3][3] = { { c, 0.0f, -s }, { 0.0f, 1.0f, 0.0f }, { s, 0.0f, c } };
+    const float rel[3] = { hp[0] - s_winPos[0], hp[1] - s_winPos[1], hp[2] - s_winPos[2] };
+    for (int i = 0; i < 3; i++) {
+        /* local_i = axis_i . (head + R cam / units - window) = (R^T axis_i) . cam / units + axis_i . (head - window) */
+        float r[3];
+        mr_quat_inv_rotate(hq, axes[i], r);
+        mat[0 * 4 + i] = r[0] / unitsPerM;
+        mat[1 * 4 + i] = r[1] / unitsPerM;
+        mat[2 * 4 + i] = r[2] / unitsPerM;
+        mat[3 * 4 + i] = axes[i][0] * rel[0] + axes[i][1] * rel[1] + axes[i][2] * rel[2];
+        for (int e = 0; e < 2; e++) {
+            eyes[e * 3 + i] = axes[i][0] * (s_eyePos[e][0] - s_winPos[0])
+                            + axes[i][1] * (s_eyePos[e][1] - s_winPos[1])
+                            + axes[i][2] * (s_eyePos[e][2] - s_winPos[2]);
+        }
+    }
+    mat[3] = mat[7] = mat[11] = 0.0f;
+    mat[15] = 1.0f;
+    const float halfW = 0.5f * mr_clamp(VrMrWindowWidth, VR_MR_WINDOW_WIDTH_MIN, VR_MR_WINDOW_WIDTH_MAX);
+    const float halfH = halfW * MR_WIN_ASPECT;
+    rect[0] = halfW;
+    rect[1] = halfH;
+    rect[2] = s_winCurveR;
+    rect[3] = VR_MR_WINDOW_POP_OUT_M;
+    fx[0] = mr_window_feather(halfW, halfH);
+    fx[1] = VR_MR_WINDOW_POP_FADE_M;
+    fx[2] = VR_MR_WINDOW_SIDE_M;
+    fx[3] = 0.0f;
+    return 1;
+}
+
+extern "C" int vr_mr_window_cutscene_wanted(void) {
+    return (vr_mr_mode() == GEVR_MR_WINDOW && s_winPlaced) ? 1 : 0;
+}
+
+/* The cutscene's camera stands where you stood when the Window was placed (its distance in
+ * front of it, at its centre's height, looking through it); your head's offset and turn from
+ * there move and turn the view, so the scene stays put behind the window as you lean. The
+ * world is a turn of play space (bondview2.c gevrStereoLook), so a camera's right is
+ * look x up in both. */
+extern "C" int vr_mr_window_cutscene_camera(float pos[3], float look[3], float up[3], float unitsPerM) {
+    if (!vr_mr_window_cutscene_wanted() || !pos || !look || !up || unitsPerM <= 1e-3f) return 0;
+    const float *hp = s_camHeadValid ? s_camHeadPos  : s_headPos;
+    const float *hq = s_camHeadValid ? s_camHeadQuat : s_headQuat;
+    /* the cutscene camera's frame in the world */
+    float f[3] = { look[0], look[1], look[2] };
+    const float lookLen = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+    if (lookLen < 1e-5f) return 0;
+    for (float &v : f) v /= lookLen;
+    float u[3] = { up[0], up[1], up[2] };
+    const float along = u[0] * f[0] + u[1] * f[1] + u[2] * f[2];
+    for (int i = 0; i < 3; i++) u[i] -= along * f[i];
+    const float uLen = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+    if (uLen < 1e-5f) return 0;
+    for (float &v : u) v /= uLen;
+    const float r[3] = { f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0] };
+    /* the spot it stands for: the Window's axes (right, up, front toward you) */
+    const float c = std::cos(s_winYaw), s = std::sin(s_winYaw);
+    const float ax[3][3] = { { c, 0.0f, -s }, { 0.0f, 1.0f, 0.0f }, { s, 0.0f, c } };
+    const float dist = mr_clamp(VrMrWindowDist, VR_MR_WINDOW_DIST_MIN, VR_MR_WINDOW_DIST_MAX);
+    const float spot[3] = { s_winPos[0] + ax[2][0] * dist, s_winPos[1], s_winPos[2] + ax[2][2] * dist };
+    auto toSpot = [&](const float v[3], float out[3]) {
+        for (int i = 0; i < 3; i++) out[i] = ax[i][0] * v[0] + ax[i][1] * v[1] + ax[i][2] * v[2];
+    };
+    /* ... and from the spot's frame (x right, y up, z back) to the camera's in the world */
+    auto toWorld = [&](const float v[3], float out[3]) {
+        for (int i = 0; i < 3; i++) out[i] = r[i] * v[0] + u[i] * v[1] - f[i] * v[2];
+    };
+    const float d[3] = { hp[0] - spot[0], hp[1] - spot[1], hp[2] - spot[2] };
+    float rel[3], move[3];
+    toSpot(d, rel);
+    toWorld(rel, move);
+    const float fwdLocal[3] = { 0.0f, 0.0f, -1.0f }, upLocal[3] = { 0.0f, 1.0f, 0.0f };
+    float hf[3], hu[3], hfS[3], huS[3];
+    mr_quat_rotate(hq, fwdLocal, hf);
+    mr_quat_rotate(hq, upLocal, hu);
+    toSpot(hf, hfS);
+    toSpot(hu, huS);
+    /* the view's forward in the spot's frame is -z: the head's forward hfS there is (x, y, z) */
+    float nl[3], nu[3];
+    toWorld(hfS, nl);
+    toWorld(huS, nu);
+    for (int i = 0; i < 3; i++) {
+        pos[i] += move[i] * unitsPerM;
+        look[i] = nl[i] * lookLen;
+        up[i] = nu[i];
+    }
+    return 1;
+}
+
+extern "C" int vr_mr_window_screen(float pos[3], float *yaw, float *width, float *height, float *curveR) {
+    if (vr_mr_mode() != GEVR_MR_WINDOW || !s_winPlaced) return 0;
+    mr_window_curve_update();
+    const float halfW = 0.5f * mr_clamp(VrMrWindowWidth, VR_MR_WINDOW_WIDTH_MIN, VR_MR_WINDOW_WIDTH_MAX);
+    if (pos) { pos[0] = s_winPos[0]; pos[1] = s_winPos[1]; pos[2] = s_winPos[2]; }
+    if (yaw) *yaw = s_winYaw;
+    if (width) *width = 2.0f * halfW;
+    if (height) *height = 2.0f * halfW * MR_WIN_ASPECT;
+    if (curveR) *curveR = s_winCurveR;
+    return 1;
+}
+
 /* ============================================================================
  * OpenGL ES / Desktop Multiview Portal Mask, 3D Frame & Tabletop Rim Renderer
  * ============================================================================ */
@@ -2666,11 +2795,6 @@ static GLuint s_mrVbo         = 0;
 static GLint  s_mrVp0Loc      = -1;
 static GLint  s_mrVp1Loc      = -1;
 static GLint  s_mrColLoc      = -1;
-static GLuint s_mrFeatherProg = 0;
-static GLuint s_mrFeatherVao  = 0;
-static GLuint s_mrFeatherVbo  = 0;
-static GLint  s_mrFVp0Loc     = -1;
-static GLint  s_mrFVp1Loc     = -1;
 
 static bool mr_ensure_gl(void) {
     if (s_mrProg == 0xffffffffu) return false;
@@ -2732,62 +2856,6 @@ static bool mr_ensure_gl(void) {
     glBindBuffer(GL_ARRAY_BUFFER, s_mrVbo);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void *)0);
-
-    /* Smooth feathered edge shader for Window portal vignette (multiplies rendered
-     * portal pixels smoothly from 1.0 inner -> 0.0 outer into Quest passthrough). */
-    {
-        const char *fvs =
-            "#version 300 es\n"
-            "#extension GL_OVR_multiview2 : require\n"
-            "layout(num_views = 2) in;\n"
-            "uniform mat4 uVP0;\n"
-            "uniform mat4 uVP1;\n"
-            "layout(location = 0) in vec3 aPos;\n"
-            "layout(location = 1) in float aAlpha;\n"
-            "out float vAlpha;\n"
-            "void main() {\n"
-            "    vAlpha = aAlpha;\n"
-            "    gl_Position = ((gl_ViewID_OVR == 0u) ? uVP0 : uVP1) * vec4(aPos, 1.0);\n"
-            "}\n";
-        const char *ffs =
-            "#version 300 es\n"
-            "precision mediump float;\n"
-            "in float vAlpha;\n"
-            "out vec4 outColor;\n"
-            "void main() {\n"
-            "    float f = smoothstep(0.0, 1.0, vAlpha);\n"
-            "    outColor = vec4(0.0, 0.0, 0.0, f);\n"
-            "}\n";
-        GLuint fv = glCreateShader(GL_VERTEX_SHADER);
-        glShaderSource(fv, 1, &fvs, nullptr);
-        glCompileShader(fv);
-        GLuint ff = glCreateShader(GL_FRAGMENT_SHADER);
-        glShaderSource(ff, 1, &ffs, nullptr);
-        glCompileShader(ff);
-        s_mrFeatherProg = glCreateProgram();
-        glAttachShader(s_mrFeatherProg, fv);
-        glAttachShader(s_mrFeatherProg, ff);
-        glLinkProgram(s_mrFeatherProg);
-        glDeleteShader(fv);
-        glDeleteShader(ff);
-        GLint fok = 0;
-        glGetProgramiv(s_mrFeatherProg, GL_LINK_STATUS, &fok);
-        if (fok) {
-            s_mrFVp0Loc = glGetUniformLocation(s_mrFeatherProg, "uVP0");
-            s_mrFVp1Loc = glGetUniformLocation(s_mrFeatherProg, "uVP1");
-            glGenVertexArrays(1, &s_mrFeatherVao);
-            glGenBuffers(1, &s_mrFeatherVbo);
-            glBindVertexArray(s_mrFeatherVao);
-            glBindBuffer(GL_ARRAY_BUFFER, s_mrFeatherVbo);
-            glEnableVertexAttribArray(0);
-            glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)0);
-            glEnableVertexAttribArray(1);
-            glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)(3 * sizeof(float)));
-        } else {
-            glDeleteProgram(s_mrFeatherProg);
-            s_mrFeatherProg = 0;
-        }
-    }
 
     glBindVertexArray((GLuint)prevVao);
     glBindBuffer(GL_ARRAY_BUFFER, (GLuint)prevBuf);
@@ -2861,65 +2929,18 @@ static void mr_draw_tris(const float vp0[16], const float vp1[16],
 }
 
 extern "C" void vr_mr_begin_eye_pass(const float vp0[16], const float vp1[16]) {
-    if (!vr_mr_stencil_mask_active()) {
-        gfx_opengl_set_mr_portal_stencil(0);
-        return;
+    (void)vp0; (void)vp1;
+    /* The Window's portal is a test in the renderer's fragment shader (gfx_opengl_set_mr_window),
+     * no longer a stencil mask: the level only through it, and guards, props and your hands
+     * free to come out in front of it (docs/mr-window-rework.md). */
+    gfx_opengl_set_mr_portal_stencil(0);
+    extern float vr_world_scale;
+    float mat[16], eyes[6], rect[4], fx[4];
+    if (vr_mr_window_shader(vr_world_scale, mat, eyes, rect, fx)) {
+        gfx_opengl_set_mr_window(1, mat, eyes, rect, fx);
+    } else {
+        gfx_opengl_set_mr_window(0, nullptr, nullptr, nullptr, nullptr);
     }
-    if (!mr_ensure_gl()) {
-        gfx_opengl_set_mr_portal_stencil(0);
-        return;
-    }
-    gfx_opengl_set_mr_portal_stencil(1);
-
-    const float halfW = 0.5f * mr_clamp(VrMrWindowWidth, VR_MR_WINDOW_WIDTH_MIN, VR_MR_WINDOW_WIDTH_MAX);
-    const float halfH = halfW * MR_WIN_ASPECT;
-
-    mr_window_curve_update();
-    float verts[MR_WIN_COLUMNS * 6 * 3];
-    float *dst = verts;
-    const int maskVerts = mr_emit_window_rect(dst, -halfW, -halfH, halfW, halfH, 0.0f);
-
-    GLint prevProg = 0, prevVao = 0, prevBuf = 0;
-    glGetIntegerv(GL_CURRENT_PROGRAM, &prevProg);
-    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prevVao);
-    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prevBuf);
-    const GLboolean depthOn   = glIsEnabled(GL_DEPTH_TEST);
-    const GLboolean cullOn    = glIsEnabled(GL_CULL_FACE);
-    const GLboolean blendOn   = glIsEnabled(GL_BLEND);
-    const GLboolean scissorOn = glIsEnabled(GL_SCISSOR_TEST);
-    GLboolean depthMask = GL_TRUE;
-    glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMask);
-
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_CULL_FACE);
-    glDisable(GL_BLEND);
-    glDisable(GL_SCISSOR_TEST);
-    glDepthMask(GL_FALSE);
-    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-
-    /* Write portal mask bit (0x02) exclusively inside the window quad */
-    glEnable(GL_STENCIL_TEST);
-    glStencilMask(GEVR_STENCIL_PORTAL_BIT);
-    glStencilFunc(GL_ALWAYS, GEVR_STENCIL_PORTAL_BIT, GEVR_STENCIL_PORTAL_BIT);
-    glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
-
-    mr_draw_tris(vp0, vp1, verts, maskVerts, 0.0f, 0.0f, 0.0f, 0.0f);
-
-    /* Leave stencil test ENABLED so the entire GoldenEye scene & replay draw
-     * strictly inside the portal mask while bit 0x01 stays free for decals. */
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glDepthMask(depthMask);
-    glStencilMask(0x00);
-    glStencilFunc(GL_EQUAL, GEVR_STENCIL_PORTAL_BIT, GEVR_STENCIL_PORTAL_BIT);
-    glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
-
-    glBindVertexArray((GLuint)prevVao);
-    glBindBuffer(GL_ARRAY_BUFFER, (GLuint)prevBuf);
-    glUseProgram((GLuint)prevProg);
-    if (depthOn)   glEnable(GL_DEPTH_TEST);
-    if (cullOn)    glEnable(GL_CULL_FACE);
-    if (blendOn)   glEnable(GL_BLEND);
-    if (scissorOn) glEnable(GL_SCISSOR_TEST);
 }
 
 static void mr_draw_window_frame(const float vp0[16], const float vp1[16],
@@ -2953,69 +2974,6 @@ static void mr_draw_window_frame(const float vp0[16], const float vp1[16],
     count += 12;
 
     mr_draw_tris(vp0, vp1, verts, count, r, g, b, a);
-}
-
-static void mr_draw_window_feather(const float vp0[16], const float vp1[16],
-                                   float halfW, float halfH) {
-    if (!s_mrFeatherProg || !s_mrFeatherVao) return;
-    const float minHalf = (halfW < halfH) ? halfW : halfH;
-    const float feather = mr_clamp(minHalf * 0.14f, 0.025f, 0.080f);
-    const float iw = halfW - feather;
-    const float ih = halfH - feather;
-    if (iw <= 0.02f || ih <= 0.02f) return;
-
-    /* 4 non-overlapping mitered trapezoidal strips around the inner perimeter:
-     * inner vertices carry alpha=1.0 (keep full scene), outer vertices carry alpha=0.0
-     * (fade cleanly to transparent Quest passthrough with zero corner overlap!). */
-    float oBL[3], oBR[3], oTR[3], oTL[3];
-    float iBL[3], iBR[3], iTR[3], iTL[3];
-    mr_window_point(-halfW, -halfH, 0.0f, oBL);
-    mr_window_point( halfW, -halfH, 0.0f, oBR);
-    mr_window_point( halfW,  halfH, 0.0f, oTR);
-    mr_window_point(-halfW,  halfH, 0.0f, oTL);
-    mr_window_point(-iw,    -ih,    0.0f, iBL);
-    mr_window_point( iw,    -ih,    0.0f, iBR);
-    mr_window_point( iw,     ih,    0.0f, iTR);
-    mr_window_point(-iw,     ih,    0.0f, iTL);
-
-    float verts[(2 * MR_WIN_COLUMNS + 2) * 6 * 4];
-    float *d = verts;
-    auto pushV = [&](const float p[3], float a) {
-        *d++ = p[0]; *d++ = p[1]; *d++ = p[2]; *d++ = a;
-    };
-    auto emitTrap = [&](const float a[3], float aa, const float b[3], float ab,
-                        const float c[3], float ac, const float e[3], float ae) {
-        pushV(a, aa); pushV(b, ab); pushV(c, ac);
-        pushV(a, aa); pushV(c, ac); pushV(e, ae);
-    };
-    /* Bottom and Top mitered strips, a column at a time when curved (the outer edge
-     * runs -halfW..halfW, the inner -iw..iw), then Left and Right */
-    const int cols = s_winCurveR > 0.0f ? MR_WIN_COLUMNS : 1;
-    for (int i = 0; i < cols; i++) {
-        const float t0 = (float)i / (float)cols, t1 = (float)(i + 1) / (float)cols;
-        const float ox0 = -halfW + 2.0f * halfW * t0, ox1 = -halfW + 2.0f * halfW * t1;
-        const float ix0 = -iw + 2.0f * iw * t0, ix1 = -iw + 2.0f * iw * t1;
-        float a0[3], a1[3], b0[3], b1[3];
-        mr_window_point(ox0, -halfH, 0.0f, a0); mr_window_point(ox1, -halfH, 0.0f, a1);
-        mr_window_point(ix0, -ih, 0.0f, b0);    mr_window_point(ix1, -ih, 0.0f, b1);
-        emitTrap(a0, 0.0f, a1, 0.0f, b1, 1.0f, b0, 1.0f);
-        mr_window_point(ix0, ih, 0.0f, b0);     mr_window_point(ix1, ih, 0.0f, b1);
-        mr_window_point(ox0, halfH, 0.0f, a0);  mr_window_point(ox1, halfH, 0.0f, a1);
-        emitTrap(b0, 1.0f, b1, 1.0f, a1, 0.0f, a0, 0.0f);
-    }
-    emitTrap(oBL, 0.0f, iBL, 1.0f, iTL, 1.0f, oTL, 0.0f);
-    emitTrap(iBR, 1.0f, oBR, 0.0f, oTR, 0.0f, iTR, 1.0f);
-    const int featherVerts = (int)((d - verts) / 4);
-
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_ZERO, GL_SRC_ALPHA);
-    glUseProgram(s_mrFeatherProg);
-    glUniformMatrix4fv(s_mrFVp0Loc, 1, GL_FALSE, vp0);
-    glUniformMatrix4fv(s_mrFVp1Loc, 1, GL_FALSE, vp1);
-    glBindVertexArray(s_mrFeatherVao);
-    glBindBuffer(GL_ARRAY_BUFFER, s_mrFeatherVbo);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_STREAM_DRAW);
-    glDrawArrays(GL_TRIANGLES, 0, featherVerts);
 }
 
 extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
@@ -3065,10 +3023,8 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
             const int n = mr_emit_window_rect(dst, -halfW, -halfH, halfW, halfH, 0.0f);
             glDisable(GL_BLEND);
             mr_draw_tris(vp0, vp1, verts, n, 0.0f, 0.0f, 0.0f, 0.0f);
-        } else {
-            /* Smooth Mario-MR style feathered vignette around all 4 edges of the portal */
-            mr_draw_window_feather(vp0, vp1, halfW, halfH);
         }
+        /* (outside, the portal's feather is the renderer's: gfx_opengl.cpp gevr_mr_win_kind) */
 
         /* Only show the golden frame guide while gripping to move/resize the Window */
         if (s_grabbing) {
@@ -3268,11 +3224,7 @@ extern "C" void vr_mr_gl_shutdown(void) {
     if (s_mrProg && s_mrProg != 0xffffffffu) glDeleteProgram(s_mrProg);
     if (s_mrVao) glDeleteVertexArrays(1, &s_mrVao);
     if (s_mrVbo) glDeleteBuffers(1, &s_mrVbo);
-    if (s_mrFeatherProg) glDeleteProgram(s_mrFeatherProg);
-    if (s_mrFeatherVao)  glDeleteVertexArrays(1, &s_mrFeatherVao);
-    if (s_mrFeatherVbo)  glDeleteBuffers(1, &s_mrFeatherVbo);
     s_mrProg = s_mrVao = s_mrVbo = 0;
-    s_mrFeatherProg = s_mrFeatherVao = s_mrFeatherVbo = 0;
 }
 
 #else /* GEVR_HEADLESS || GEVR_MR_NO_GL */

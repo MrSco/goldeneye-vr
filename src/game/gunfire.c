@@ -514,6 +514,36 @@ static void gevrWatchHandTickHiddenFinger(GUNHAND handnum, s32 item, s32 visible
 }
 #endif
 
+#ifdef GEVR
+/*
+ * The muzzle flash's star in stereo (owner, 2026-11-30): turned square to the line from it
+ * to the eye, as the held copy's is (gevr_heldgun.c), whatever the hand's turn. The flash's
+ * matrices are in the camera's space, the eye at its origin; the star keeps its place and
+ * size, takes a fresh roll, and drops the barrel's stretch (a flat star seen face on).
+ */
+static void gevrMuzzleStarFaceEye(Mtxf *m)
+{
+    coord3d p;
+    f32 s;
+
+    if (!g_gevrStereo)
+    {
+        return;
+    }
+    p.x = m->m[3][0];
+    p.y = m->m[3][1];
+    p.z = m->m[3][2];
+    s = sqrtf(m->m[0][0] * m->m[0][0] + m->m[0][1] * m->m[0][1] + m->m[0][2] * m->m[0][2]);
+    if (s <= 0.0f || p.x * p.x + p.y * p.y + p.z * p.z < 1e-6f)
+    {
+        return;
+    }
+    matrix_4x4_align(m, (randomGetNext() * (1.0f / M_U32_MAX_VALUE_F)) * M_TAU_F, -p.x, -p.y, -p.z);
+    matrix_scalar_multiply(s, m->m[0]);
+    matrix_4x4_set_position(&p, m);
+}
+#endif
+
 void gunUpdateAndFire(GUNHAND handnum)
 {
     Mtxf *rwmtx;
@@ -1356,6 +1386,9 @@ void gunUpdateAndFire(GUNHAND handnum)
                     matrix_4x4_multiply_in_place(&rotmtx, &flash2mtx);
                     matrix_4x4_set_position(&flashpos, &flash2mtx);
                     matrix_4x4_copy(&flash2mtx, &rwmtx[2]);
+#ifdef GEVR
+                    gevrMuzzleStarFaceEye(&rwmtx[2]);
+#endif
                 }
 
                 if (mdlhdr->Skeleton == (&skeleton_gun_kf7))
@@ -1389,6 +1422,9 @@ void gunUpdateAndFire(GUNHAND handnum)
                         matrix_4x4_multiply_in_place(&rotmtx, &flash2mtx);
                         matrix_4x4_set_position(&flashpos, &flash2mtx);
                         matrix_4x4_copy(&flash2mtx, &rwmtx[3]);
+#ifdef GEVR
+                        gevrMuzzleStarFaceEye(&rwmtx[3]);
+#endif
                     }
                 }
             }
@@ -9432,7 +9468,8 @@ void gunDrawSight(Gfx **gdl) {
                 extern int vr_mr_diorama_active(void);
                 extern int vr_mr_room_bond_active(void);
                 extern int gevrMrDioramaShowSight(void);
-                const int mrActive = vr_mr_active();
+                extern int vr_mr_wants_third_person(void);
+                const int mrActive = vr_mr_wants_third_person();   /* a third-person MR view; a first-person Window aims as VR */
                 const int mrDiorama = vr_mr_diorama_active();
                 const int showMainSight = (g_CurrentPlayer->mpmenuon == FALSE) &&
                     ((g_CurrentPlayer->gunsightmode == 0)

@@ -74,7 +74,7 @@ extern int gevrTexpackFillAvailable(void);
 extern float VrScreenDistance, VrScreenFov;
 extern int VrScreenPassthrough;
 extern float VrScreenCurve;
-extern int VrMixedReality, VrMrDioramaRoofCut, VrMrSpectatorOverview, VrMrSpectatorCleanHud;
+extern int VrMixedReality, VrMrDioramaRoofCut, VrMrSpectatorOverview, VrMrSpectatorCleanHud, VrMrWindowThirdPerson;
 extern float VrMrDioramaScale, VrMrDioramaRadius, VrMrDioramaRoofHeight;
 extern int vr_mr_supported(void);
 extern const char *vr_mr_blocked_reason(void);
@@ -250,6 +250,7 @@ static const char *blockedAllyHealth(void)
 
 static int shownThirdPerson(void) { return VrThirdPerson != 0 && !VrPlayMode; }
 static int shownMrDiorama(void) { return mrAllowedNow() && VrPlayMode != 0 && VrMixedReality == 2; }
+static int shownMrWindow(void) { return mrAllowedNow() && VrPlayMode != 0 && VrMixedReality == 1; }
 static int shownMrDioramaDollhouse(void) { return shownMrDiorama() && VrMrDioramaRoofCut == 1; }
 static int shownMrSpectator(void) { return netIsActive() ? netLocalIsPermanentSpectator() : shownMrDiorama(); }
 static const int s_mrRoofCutVals[] = { 0, 1, 2 };
@@ -1069,6 +1070,11 @@ static const Row s_rows[] = {
       .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_PLAY), .where = GEVR_SET_BOTH,
       .cpositions = playModePositions, .cget = playModeGet, .cset = playModeSet, .ctext = playModeText,
       .cdefault = 1, .def = NAN },
+    { .label = "Window view", .headset = 1,
+      .tooltip = "First person: you are Bond, your hands and guns in your room, the level through the window. "
+                 "Third person: the camera follows behind Bond, aimed with the stick.",
+      .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_BOTH,
+      .ivar = &VrMrWindowThirdPerson, .off = "First person", .on = "Third person", .def = 0, .shown = shownMrWindow },
     /* Diorama tuning rows: in-game right under Play mode (Display), and in the launcher's
      * Comfort & display > Mixed reality sub-tab so neither Play > General nor Graphics ever scrolls. */
     { .label = "Diorama scale", .headset = 1,

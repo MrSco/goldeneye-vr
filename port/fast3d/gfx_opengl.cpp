@@ -391,6 +391,10 @@ struct ShaderProgram {
     GLint mrOccCamLocation;    // Mixed Reality Diorama sightline cutaway camera + Y ratio
     GLint mrOccBondLocation;   // Mixed Reality Diorama sightline cutaway Bond chest + cone radius
     GLint mrRoofHeightLocation;// Mixed Reality Diorama dollhouse ceiling cut height in game metres
+    // the mixed reality Window (gevr_mr_win_apply): the draw's part, and the frame's Window
+    GLint mrWinKindLocation, mrWinMatLocation, mrWinEyeLLocation, mrWinEyeRLocation, mrWinRectLocation, mrWinFxLocation;
+    int mrWinKindSet;
+    uint32_t mrWinGen;
     GLint dioramaClipLocation; // Diorama clip-box + Dollhouse ceiling cutoff (flat/WebGL2 spectator)
     GLint dioramaMatLocation;
     GLint dioramaBoundsLocation;
@@ -983,6 +987,105 @@ static std::vector<struct ShaderProgram*> s_eyePresentationPrograms;
 static void gevr_eye_keep(GLint first, GLsizei count, bool lineMode);
 static bool s_flatRec;   // a flat game's frame is being kept (gfx_flat_record)
 static void gevr_issue_draw(GLint first, GLsizei count, bool decalZ, bool decalDepth, float decalPull, bool lineMode);
+
+/* The mixed reality Window's portal (docs/mr-window-rework.md), for a point P and an eye E in
+ * the Window's frame (metres; +z toward the viewer): the draw's share there, 0 not shown.
+ * The level (kind 1) shows where the line from the eye through the point crosses the Window's
+ * surface (flat, or the arc of the Curve setting: its axis at z = rect.z), feathered at its
+ * edges (fx.x). Guards, props and effects (2) in front of it also show, up to rect.w out of it
+ * and fx.z past its sides, fading over fx.y; your own hands, guns and body (3) anywhere in front. */
+static const char* const s_mrWinGlsl =
+    "highp float gevrMrWin(int kind, highp vec3 P, highp vec3 E, highp vec4 rect, highp vec4 fx) {\n"
+    "    highp vec3 D = P - E;\n"
+    "    highp float R = rect.z;\n"
+    "    highp float edge = -1.0;\n"
+    "    bool front;\n"
+    "    if (R <= 0.0) {\n"
+    "        front = P.z > 0.0;\n"
+    "        if (abs(D.z) > 1e-6) {\n"
+    "            highp float t = -E.z / D.z;\n"
+    "            if (t > 0.0) {\n"
+    "                highp vec2 x = E.xy + D.xy * t;\n"
+    "                edge = min(rect.x - abs(x.x), rect.y - abs(x.y));\n"
+    "            }\n"
+    "        }\n"
+    "    } else {\n"
+    "        highp vec2 o = vec2(E.x, E.z - R);\n"
+    "        highp vec2 d = D.xz;\n"
+    "        highp vec2 pc = vec2(P.x, P.z - R);\n"
+    "        front = P.z > R || dot(pc, pc) < R * R;\n"
+    "        highp float a = dot(d, d);\n"
+    "        highp float b = dot(o, d);\n"
+    "        highp float disc = b * b - a * (dot(o, o) - R * R);\n"
+    "        if (a > 1e-10 && disc >= 0.0) {\n"
+    "            highp float s = sqrt(disc);\n"
+    "            for (int k = 0; k < 2; k++) {\n"
+    "                highp float t = (-b + (k == 0 ? -s : s)) / a;\n"
+    "                highp vec2 q = o + d * t;\n"
+    "                if (t > 0.0 && q.y < 0.0) {\n"
+    "                    highp float ax = abs(atan(q.x, -q.y)) * R;\n"
+    "                    edge = max(edge, min(rect.x - ax, rect.y - abs(E.y + D.y * t)));\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "    if (kind == 1 || !front) return edge > 0.0 ? smoothstep(0.0, fx.x, edge) : 0.0;\n"
+    "    if (kind == 3) return 1.0;\n"
+    "    highp float side = max(abs(P.x) - rect.x, abs(P.y) - rect.y);\n"
+    "    highp float f = (1.0 - smoothstep(rect.w - fx.y, rect.w, P.z)) * (1.0 - smoothstep(fx.z - fx.y, fx.z, side));\n"
+    "    return edge > 0.0 ? max(f, smoothstep(0.0, fx.x, edge)) : f;\n"
+    "}\n";
+
+/* The mixed reality Window (vr_mr.cpp vr_mr_begin_eye_pass, docs/mr-window-rework.md): the
+ * level seen through a portal in your room, tested in the fragment shader rather than by a
+ * stencil mask, so that what is in front of the window can come out of it. */
+static bool  s_mrWinOn = false;
+static float s_mrWinMat[16];   // game camera space -> the Window's frame, metres (column-major)
+static float s_mrWinEye[6];    // the two eyes in the Window's frame
+static float s_mrWinRect[4];   // half width, half height, curve radius (0 flat), pop-out limit
+static float s_mrWinFx[4];     // feather, pop-out fade, how far past its sides, 0
+static uint32_t s_mrWinGen = 1;
+extern "C" void gfx_opengl_set_mr_window(int on, const float mat[16], const float eyes[6], const float rect[4], const float fx[4]) {
+    const bool want = on != 0 && mat != NULL && eyes != NULL && rect != NULL && fx != NULL;
+    if (!want && !s_mrWinOn) return;
+    s_mrWinOn = want;
+    if (want) {
+        memcpy(s_mrWinMat, mat, sizeof(s_mrWinMat));
+        memcpy(s_mrWinEye, eyes, sizeof(s_mrWinEye));
+        memcpy(s_mrWinRect, rect, sizeof(s_mrWinRect));
+        memcpy(s_mrWinFx, fx, sizeof(s_mrWinFx));
+    }
+    ++s_mrWinGen;
+    s_uniCacheValid = false;
+}
+/* What the Window does with a draw: 0 nothing (off, menus and the HUD, the room pass, other
+ * framebuffers), 1 the level's rooms and sky (only through the window), 2 the rest (through it,
+ * or in front of it up to the pop-out limit), 3 your own hands, guns and body (gfx_vr_eye_hand
+ * 0..2: anywhere in front of it) */
+static int gevr_mr_win_kind(bool roomGeom, int hand, bool mrRoom, bool menu) {
+    if (!s_mrWinOn || mrRoom || menu || gVrFlatPass || gForceFlatShaderForMenu || current_framebuffer != 0) return 0;
+    if (roomGeom) return 1;
+    if (hand >= 0 && hand <= 2) return 3;
+    return 2;
+}
+/* on the bound program prg */
+static void gevr_mr_win_apply(struct ShaderProgram* prg, int kind) {
+    if (prg == NULL || prg->mrWinKindLocation < 0) return;
+    if (prg->mrWinKindSet != kind) {
+        glUniform1i(prg->mrWinKindLocation, kind);
+        prg->mrWinKindSet = kind;
+    }
+    if (kind != 0 && prg->mrWinGen != s_mrWinGen) {
+        if (prg->mrWinMatLocation >= 0) glUniformMatrix4fv(prg->mrWinMatLocation, 1, GL_FALSE, s_mrWinMat);
+        if (prg->mrWinEyeLLocation >= 0) glUniform3fv(prg->mrWinEyeLLocation, 1, s_mrWinEye);
+        if (prg->mrWinEyeRLocation >= 0) glUniform3fv(prg->mrWinEyeRLocation, 1, s_mrWinEye + 3);
+        if (prg->mrWinRectLocation >= 0) glUniform4fv(prg->mrWinRectLocation, 1, s_mrWinRect);
+        if (prg->mrWinFxLocation >= 0) glUniform4fv(prg->mrWinFxLocation, 1, s_mrWinFx);
+        if (prg->scopeHeadPLocation >= 0 && (s_eyeHeadP[0] != 0.0f || s_eyeHeadP[1] != 0.0f))
+            glUniform2f(prg->scopeHeadPLocation, s_eyeHeadP[0], s_eyeHeadP[1]);
+        prg->mrWinGen = s_mrWinGen;
+    }
+}
 static void gevr_opaque_depth_after_blend(GLint first, GLsizei count);
 
 static std::vector<Framebuffer> framebuffers;
@@ -1355,6 +1458,8 @@ static void gfx_opengl_set_uniforms(struct ShaderProgram* prg) {
             glUniform4fv(prg->mrOccBondLocation, 1, s_mrOccBond);
         if (mrOccActive && prg->mrRoofHeightLocation >= 0)
             glUniform1f(prg->mrRoofHeightLocation, s_mrRoofHeight);
+        prg->mrWinGen = 0;   // written again below for this program
+        gevr_mr_win_apply(prg, gevr_mr_win_kind(gevrRoomDl, s_eyeHand, s_mrRoomPass, vr_dl_is_pause_or_menu));
     }
 
 }
@@ -1700,6 +1805,12 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         // Mixed Reality Diorama cutaway box (view-space -> [-1,1]^3, VS-only uniforms)
         append_line(vs_buf, &vs_len, "uniform int uMrClipOn;");
         append_line(vs_buf, &vs_len, "uniform mat4 uMrClipMat;");
+        // The mixed reality Window (docs/mr-window-rework.md): game camera space to the
+        // Window's frame (metres) and the two eyes there; uMrWinKind is the draw's part
+        append_line(vs_buf, &vs_len, "uniform highp int uMrWinKind;");
+        append_line(vs_buf, &vs_len, "uniform mat4 uMrWinMat;");
+        append_line(vs_buf, &vs_len, "uniform vec3 uMrWinEyeL;");
+        append_line(vs_buf, &vs_len, "uniform vec3 uMrWinEyeR;");
 
     } else {
         // The decal band's nudge (gevr_set_decal_bias) on a flat game too (#269):
@@ -1733,6 +1844,9 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     }
     if (use_multiview) {
         append_line(vs_buf, &vs_len, "OUTPUT vec3 vMrClipPos;");
+        append_line(vs_buf, &vs_len, "OUTPUT highp vec3 vMrWinPos;");
+        append_line(vs_buf, &vs_len, "OUTPUT highp vec3 vMrWinEye;");
+        append_line(vs_buf, &vs_len, "OUTPUT highp float vMrWinOk;");
     }
     if (!use_multiview) {
         append_line(vs_buf, &vs_len, "OUTPUT vec3 vDioramaPos;");
@@ -1912,6 +2026,17 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         append_line(vs_buf, &vs_len, "        vMrClipPos = (uMrClipMat * vec4(mrCam, 1.0)).xyz;");
         append_line(vs_buf, &vs_len, "    }");
         append_line(vs_buf, &vs_len, "}");
+        append_line(vs_buf, &vs_len, "vMrWinOk = 0.0;");
+        append_line(vs_buf, &vs_len, "vMrWinPos = vec3(0.0);");
+        append_line(vs_buf, &vs_len, "vMrWinEye = vec3(0.0);");
+        append_line(vs_buf, &vs_len, "if (uMrWinKind != 0 && uIsMenu == 0 && uVrFlat == 0 && uScope == 0 && abs(uHeadP.x) > 0.0001 && abs(uHeadP.y) > 0.0001) {");
+        append_line(vs_buf, &vs_len, "    float mw_wm1 = abs(aVtxPos.w - 1.0);");
+        append_line(vs_buf, &vs_len, "    if (mw_wm1 != 0.0 && mw_wm1 != 7.0 && mw_wm1 != 8.0 && mw_wm1 != 9.0) {");
+        append_line(vs_buf, &vs_len, "        vMrWinPos = (uMrWinMat * vec4(aVtxPos.x / uHeadP.x, aVtxPos.y / uHeadP.y, -aVtxPos.w, 1.0)).xyz;");
+        append_line(vs_buf, &vs_len, "        vMrWinEye = (gl_ViewID_OVR == 0u) ? uMrWinEyeL : uMrWinEyeR;");
+        append_line(vs_buf, &vs_len, "        vMrWinOk = 1.0;");
+        append_line(vs_buf, &vs_len, "    }");
+        append_line(vs_buf, &vs_len, "}");
         // GoldenEye decal band (gfx_opengl_draw_triangles): a view-space nudge
         append_line(vs_buf, &vs_len, "gl_Position.z += uDecalBias.x / max(gl_Position.w, max(uDecalBias.y, 0.0001));");
     } else {
@@ -2014,6 +2139,13 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         append_line(fs_buf, &fs_len, "uniform vec4 uMrOccCam;");
         append_line(fs_buf, &fs_len, "uniform vec4 uMrOccBond;");
         append_line(fs_buf, &fs_len, "uniform float uMrRoofHeight;");
+        append_line(fs_buf, &fs_len, "uniform highp int uMrWinKind;");
+        append_line(fs_buf, &fs_len, "uniform highp vec4 uMrWinRect;");
+        append_line(fs_buf, &fs_len, "uniform highp vec4 uMrWinFx;");
+        append_line(fs_buf, &fs_len, "INPUT highp vec3 vMrWinPos;");
+        append_line(fs_buf, &fs_len, "INPUT highp vec3 vMrWinEye;");
+        append_line(fs_buf, &fs_len, "INPUT highp float vMrWinOk;");
+        append_line(fs_buf, &fs_len, s_mrWinGlsl);
     } else {
         append_line(fs_buf, &fs_len, "INPUT vec3 vDioramaPos;");
         // highp in both stages: GLSL ES gives an int highp in a vertex shader and mediump in a
@@ -2100,6 +2232,11 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
 
     append_line(fs_buf, &fs_len, "void main() {");
     if (use_multiview) {
+        append_line(fs_buf, &fs_len, "    highp float mrWinF = 1.0;");
+        append_line(fs_buf, &fs_len, "    if (uMrWinKind != 0 && vMrWinOk > 0.5) {");
+        append_line(fs_buf, &fs_len, "        mrWinF = gevrMrWin(uMrWinKind, vMrWinPos, vMrWinEye, uMrWinRect, uMrWinFx);");
+        append_line(fs_buf, &fs_len, "        if (mrWinF <= 0.003) discard;");
+        append_line(fs_buf, &fs_len, "    }");
         append_line(fs_buf, &fs_len, "    if (abs(vMrClipPos.x) > 1.0 || abs(vMrClipPos.z) > 1.0 || vMrClipPos.y < -1.0 || vMrClipPos.y > 1.0) discard;");
         append_line(fs_buf, &fs_len, "    if (uMrOccCam.w != 0.0 && (vMrClipPos.x != 0.0 || vMrClipPos.y != 0.0 || vMrClipPos.z != 0.0)) {");
         append_line(fs_buf, &fs_len, "        bool mrDollhouse = (uMrOccCam.w < 0.0);");
@@ -2324,6 +2461,7 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         append_line(fs_buf, &fs_len, "        float mrEdgeFade = smoothstep(1.0, 0.91, mrEdge) * smoothstep(-1.0, -0.92, vMrClipPos.y);");
         append_line(fs_buf, &fs_len, "        OUTPUT_COLOR *= mrEdgeFade;");
         append_line(fs_buf, &fs_len, "    }");
+        append_line(fs_buf, &fs_len, "    if (mrWinF < 1.0) OUTPUT_COLOR *= mrWinF;");
     }
 
     append_line(fs_buf, &fs_len, "}");
@@ -2532,6 +2670,10 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     // phone APK) failed on GL_INVALID_OPERATION and drew nothing.
     prg->zTintLocation = prg->reprojLocation = prg->reprojVPLocation = -1;
     prg->mrClipOnLocation = prg->mrClipMatLocation = prg->mrOccCamLocation = prg->mrOccBondLocation = prg->mrRoofHeightLocation = -1;
+    prg->mrWinKindLocation = prg->mrWinMatLocation = prg->mrWinEyeLLocation = prg->mrWinEyeRLocation = -1;
+    prg->mrWinRectLocation = prg->mrWinFxLocation = -1;
+    prg->mrWinKindSet = -1;
+    prg->mrWinGen = 0;
     prg->scopeLocation = prg->scopeVPLocation = prg->scopeHeadPLocation = -1;
     prg->eyeOffsetLeftLocation = prg->eyeOffsetRightLocation = prg->isMenuLocation = -1;
     prg->worldScaleLocation = prg->IsTitleLegal = prg->TanHalfFovRight = prg->TanHalfFovLeft = -1;
@@ -2544,6 +2686,12 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         prg->mrOccCamLocation = glGetUniformLocation(shader_program, "uMrOccCam");
         prg->mrOccBondLocation = glGetUniformLocation(shader_program, "uMrOccBond");
         prg->mrRoofHeightLocation = glGetUniformLocation(shader_program, "uMrRoofHeight");
+        prg->mrWinKindLocation = glGetUniformLocation(shader_program, "uMrWinKind");
+        prg->mrWinMatLocation = glGetUniformLocation(shader_program, "uMrWinMat");
+        prg->mrWinEyeLLocation = glGetUniformLocation(shader_program, "uMrWinEyeL");
+        prg->mrWinEyeRLocation = glGetUniformLocation(shader_program, "uMrWinEyeR");
+        prg->mrWinRectLocation = glGetUniformLocation(shader_program, "uMrWinRect");
+        prg->mrWinFxLocation = glGetUniformLocation(shader_program, "uMrWinFx");
         prg->reprojLocation = glGetUniformLocation(shader_program, "uReproj");
         prg->reprojVPLocation = glGetUniformLocation(shader_program, "uReprojVP");
         prg->dioramaClipLocation = glGetUniformLocation(shader_program, "uDioramaClip");
@@ -3618,6 +3766,7 @@ static void gfx_opengl_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_
             s_uniMenu = isMenu;
         }
         if (s_curPrg != NULL) {
+            gevr_mr_win_apply(s_curPrg, gevr_mr_win_kind(gevrRoomDl, s_eyeHand, s_mrRoomPass, vr_dl_is_pause_or_menu));
             static int s_uniMrOcc = -1;
             const int mrClip = (s_mrClipOn && !s_mrRoomPass && !gVrFlatPass && !vr_dl_is_pause_or_menu && !gForceFlatShaderForMenu && current_framebuffer == 0) ? 1 : 0;
             const int mrOcc = (mrClip && s_mrOccOn && gevrRoomDl) ? 1 : 0;
@@ -4609,6 +4758,7 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
                 lastMrOcc = wantOcc;
             }
         }
+        gevr_mr_win_apply(d.prg, gevr_mr_win_kind(d.isRoomGeom, d.hand, d.mrRoom, d.isMenu));   // the mixed reality Window
         for (int t = 0; t < 2; t++) {
             if (d.prg->used_textures[t]) {
                 if (!haveTexture[t] || replayTex[t] != d.tex[t]) {
@@ -5317,6 +5467,7 @@ static void gevr_mesh_refresh(struct ShaderProgram* mp)
         gfx_opengl_set_uniforms(mp);
         s_meshUniforms[mp] = now;
     }
+    gevr_mr_win_apply(mp, gevr_mr_win_kind(gevrRoomDl, s_eyeHand, s_mrRoomPass, vr_dl_is_pause_or_menu));   // the mixed reality Window
 }
 
 /* the frontend's program again, with the uniforms it had (they are its own) */
@@ -7262,6 +7413,8 @@ static GLint s_volEyeOffRLoc = -1;
 static GLint s_volNoiseLoc = -1;
 static GLint s_volViewToWorldLoc = -1;
 static GLint s_volTimeLoc = -1;
+static GLint s_volMrWinKindLoc = -1, s_volMrWinMatLoc = -1, s_volMrWinEyeLLoc = -1, s_volMrWinEyeRLoc = -1;
+static GLint s_volMrWinRectLoc = -1, s_volMrWinFxLoc = -1;
 
 static GLuint gevr_vol_compile_shader(GLenum type, const char* src, const char* label)
 {
@@ -7314,6 +7467,12 @@ static bool gevr_vol_ensure_resources(void)
         "uniform int uDepthSquash;\n"
         "uniform vec4 uEyeOffsetLeft;\n"
         "uniform vec4 uEyeOffsetRight;\n"
+        "uniform highp int uMrWinKind;\n"
+        "uniform mat4 uMrWinMat;\n"
+        "uniform vec3 uMrWinEyeL;\n"
+        "uniform vec3 uMrWinEyeR;\n"
+        "out highp vec3 vMrWinPos;\n"
+        "flat out highp vec3 vMrWinEye;\n"
         "out vec3 vRayVec;\n"
         "flat out vec3 vCenterRel;\n"
         "flat out float vRadius;\n"
@@ -7344,6 +7503,12 @@ static bool gevr_vol_ensure_resources(void)
         "        clip.z *= 0.3;\n"
         "    }\n"
         "    gl_Position = clip;\n"
+        "    vMrWinPos = (uMrWinMat * vec4(aInstPosRad.xyz + aUnitPos * (r * 1.08), 1.0)).xyz;\n"
+        "    vMrWinEye = uMrWinEyeL;\n";
+    if (use_multiview) {
+        vs += "    if (gl_ViewID_OVR != 0u) vMrWinEye = uMrWinEyeR;\n";
+    }
+    vs +=
         "    vRayVec = pView - eyePos;\n"
         "    vCenterRel = cView - eyePos;\n"
         "    vRadius = r;\n"
@@ -7374,7 +7539,14 @@ static bool gevr_vol_ensure_resources(void)
         "flat in vec4 vParams;\n"
         "flat in vec4 vFlags;\n"
         "flat in vec3 vSwirlInvR;\n"
-        "out vec4 outColor;\n"
+        "uniform highp int uMrWinKind;\n"
+        "uniform highp vec4 uMrWinRect;\n"
+        "uniform highp vec4 uMrWinFx;\n"
+        "in highp vec3 vMrWinPos;\n"
+        "flat in highp vec3 vMrWinEye;\n"
+        "out vec4 outColor;\n";
+    fs += s_mrWinGlsl;
+    fs +=
         "vec4 samplePuffNoise(vec3 uvw, float cs, float sn, float seed, float riseFrac, float isFire) {\n"
         "    vec3 rp = vec3(uvw.x * cs - uvw.z * sn, uvw.y, uvw.x * sn + uvw.z * cs);\n"
         "    float freq = (isFire > 0.5) ? 0.58 : 0.52;\n"
@@ -7382,7 +7554,12 @@ static bool gevr_vol_ensure_resources(void)
         "    vec3 tc = rp * freq + off;\n"
         "    return texture(uNoiseTex, tc);\n"
         "}\n"
-        "void main() {\n";
+        "void main() {\n"
+        "    highp float mrWinF = 1.0;\n"
+        "    if (uMrWinKind != 0) {\n"
+        "        mrWinF = gevrMrWin(uMrWinKind, vMrWinPos, vMrWinEye, uMrWinRect, uMrWinFx);\n"
+        "        if (mrWinF <= 0.003) discard;\n"
+        "    }\n";
     fs += std::string("    ") + hp + "vec3 rd = normalize(vRayVec);\n";
     fs += std::string("    ") + hp + "float b = dot(vCenterRel, rd);\n";
     fs += std::string("    ") + hp + "vec3 perp = vCenterRel - rd * b;\n";
@@ -7496,6 +7673,7 @@ static bool gevr_vol_ensure_resources(void)
         "        if (alpha <= 0.004) discard;\n"
         "        outColor = vec4(col * alpha, alpha);\n"
         "    }\n"
+        "    outColor *= mrWinF;\n"
         "}\n";
 
     GLuint v = gevr_vol_compile_shader(GL_VERTEX_SHADER, vs.c_str(), "vertex");
@@ -7532,6 +7710,12 @@ static bool gevr_vol_ensure_resources(void)
     s_volNoiseLoc       = glGetUniformLocation(prg, "uNoiseTex");
     s_volViewToWorldLoc = glGetUniformLocation(prg, "uViewToWorld");
     s_volTimeLoc        = glGetUniformLocation(prg, "uTime");
+    s_volMrWinKindLoc   = glGetUniformLocation(prg, "uMrWinKind");
+    s_volMrWinMatLoc    = glGetUniformLocation(prg, "uMrWinMat");
+    s_volMrWinEyeLLoc   = glGetUniformLocation(prg, "uMrWinEyeL");
+    s_volMrWinEyeRLoc   = glGetUniformLocation(prg, "uMrWinEyeR");
+    s_volMrWinRectLoc   = glGetUniformLocation(prg, "uMrWinRect");
+    s_volMrWinFxLoc     = glGetUniformLocation(prg, "uMrWinFx");
 
     GLint prevVao = 0, prevBuf = 0, prevActiveTex = GL_TEXTURE0;
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prevVao);
@@ -7722,6 +7906,17 @@ static void gevr_vol_draw_recorded(const GevrVolRecordedBatch* batch, const floa
     glUniformMatrix3fv(s_volViewToWorldLoc, 1, GL_FALSE, v2w);
     glUniform1f(s_volTimeLoc, batch->meta.timeSec);
     glUniform1i(s_volNoiseLoc, 2);
+    {   /* the mixed reality Window: smoke and fire are of the level's effects (kind 2) */
+        const int mrWin = gevr_mr_win_kind(false, -1, false, !applyStereo);
+        if (s_volMrWinKindLoc >= 0) glUniform1i(s_volMrWinKindLoc, mrWin);
+        if (mrWin != 0) {
+            if (s_volMrWinMatLoc >= 0) glUniformMatrix4fv(s_volMrWinMatLoc, 1, GL_FALSE, s_mrWinMat);
+            if (s_volMrWinEyeLLoc >= 0) glUniform3fv(s_volMrWinEyeLLoc, 1, s_mrWinEye);
+            if (s_volMrWinEyeRLoc >= 0) glUniform3fv(s_volMrWinEyeRLoc, 1, s_mrWinEye + 3);
+            if (s_volMrWinRectLoc >= 0) glUniform4fv(s_volMrWinRectLoc, 1, s_mrWinRect);
+            if (s_volMrWinFxLoc >= 0) glUniform4fv(s_volMrWinFxLoc, 1, s_mrWinFx);
+        }
+    }
 
     glActiveTexture(GL_TEXTURE0 + 2);
     glBindTexture(GL_TEXTURE_3D, s_volNoiseTex);

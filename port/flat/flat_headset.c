@@ -390,6 +390,7 @@ int VrMrDioramaRoofCut = 1;
 float VrMrDioramaRoofHeight = 2.5f;
 int VrMrSpectatorOverview = 1;
 int VrMrSpectatorCleanHud = 0;
+int VrMrWindowThirdPerson = 0;
 void vr_mr_set_multiplayer(int isMp) { (void)isMp; }
 void vr_mr_set_read_only(int readOnly) { (void)readOnly; }
 int vr_mr_is_read_only(void) { return 0; }
@@ -407,6 +408,8 @@ int vr_mr_diorama_active(void) { return 0; }
 int vr_mr_suppress_head_walk(void) { return 0; }
 int vr_mr_wants_third_person(void) { return 0; }
 int vr_mr_stencil_mask_active(void) { return 0; }
+int vr_mr_window_cutscene_wanted(void) { return 0; }
+int vr_mr_window_cutscene_camera(float pos[3], float look[3], float up[3], float unitsPerM) { (void)pos; (void)look; (void)up; (void)unitsPerM; return 0; }
 void vr_mr_recenter(void) { }
 void vr_mr_grab(int active, float stickX, float stickY, float dt) { (void)active; (void)stickX; (void)stickY; (void)dt; }
 void vr_mr_grab_roof_height(float stickY, float dt) { (void)stickY; (void)dt; }

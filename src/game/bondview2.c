@@ -2064,6 +2064,13 @@ void gevrStereoFrame(s32 inlevel)
         && pl->cameramode != 1
         && (pl->pause_state == 0 || opening)
         && !pl->bonddead;
+    /* A cutscene in the mixed reality Window plays in 3D through it (docs/mr-window-rework.md):
+     * stereo from the cutscene's own camera, moved by the head (vr_mr_window_cutscene_camera). */
+    extern int vr_mr_window_cutscene_wanted(void);
+    const s32 cine = !want && inlevel && VrPlayMode != 0 && gevrVrReady() && pl != NULL
+        && gevrLocalViewCount() == 1 && !netIsActive() && pl->cameramode == 1
+        && pl->pause_state == 0 && !pl->bonddead && vr_mr_window_cutscene_wanted();
+    want = want || cine;
 
     if (want && !s_gevrStereoWas)
     {
@@ -2088,7 +2095,14 @@ void gevrStereoFrame(s32 inlevel)
         sysLogPrintf(LOG_NOTE, "stereo: off");
     }
 
-    if (want)
+    if (cine)
+    {
+        /* the cutscene drives the body: only the camera's pose and scale */
+        gevrVrSetWorldScale(GEVR_UNITS_PER_METRE * D_800364CC);
+        gevrVrSnapshotCameraPose();
+        gevrVrLocomotionResetReason(GEVR_LOCO_RESET_CONTEXT);
+    }
+    else if (want)
     {
         f32 x = pl->watch_animation_state != 0 || pl->mpmenuon ? 0.0f : gevrVrTurnAxis();
 
@@ -2278,7 +2292,8 @@ void gevrStereoFrame(s32 inlevel)
             {
                 extern int vr_mr_active(void);
 extern int vr_mr_room_bond_active(void);
-                if (gevrSpectating() || gevrCoopLocalDowned() || vr_mr_active()) gevrVrLocomotionResetReason(GEVR_LOCO_RESET_CONTEXT);
+                extern int vr_mr_wants_third_person(void);
+                if (gevrSpectating() || gevrCoopLocalDowned() || vr_mr_wants_third_person()) gevrVrLocomotionResetReason(GEVR_LOCO_RESET_CONTEXT);
                 else gevrVrLocomotionSnapshot(pl->field_488.pos.f, tracking, s_gevrBaseYaw,
                                              (u32)currentFrameCounter);
             }
@@ -5342,9 +5357,9 @@ void gevrMotionThrowTick(s32 hand)
         return;
     }
 
-    extern int vr_mr_active(void);
+    extern int vr_mr_wants_third_person(void);
 extern int vr_mr_room_bond_active(void);
-    if (!g_gevrStereo || !VrMotionThrowing || vr_mr_active() || g_CurrentPlayer == NULL || g_CurrentPlayer->bonddead
+    if (!g_gevrStereo || !VrMotionThrowing || vr_mr_wants_third_person() || g_CurrentPlayer == NULL || g_CurrentPlayer->bonddead
         || g_CurrentPlayer->watch_animation_state != 0 || g_PlayerIsInTank == 1)
     {
         s_gevrThrowWindup[hand] = 0;
@@ -7544,8 +7559,8 @@ static s32 gevrScopeBeginHand(s32 hand)
     /* not while the weapon wheel is up (user, 2026-11-18, headset: the scope's view
      * showed on top of it): the lens is a layer of its own, over the game's picture */
     extern s32 gevrWeaponPanelOpen;
-    extern int vr_mr_active(void);
-    if (g_gevrStereo && g_CurrentPlayer != NULL && !gevrVrScreenMode && !vr_mr_active() && g_PlayerIsInTank != 1
+    extern int vr_mr_wants_third_person(void);
+    if (g_gevrStereo && g_CurrentPlayer != NULL && !gevrVrScreenMode && !vr_mr_wants_third_person() && g_PlayerIsInTank != 1
         && sc != NULL && !gevrWeaponPanelOpen
         && vu > 1e-6f && gevrGripAxes(ctrl, pos, right, up, back) && gevrStereoShot(hand, NULL, &o, &d))
     {
@@ -7763,6 +7778,12 @@ static void gevrStereoApplyHead(void)
 
     if (!g_gevrStereo)
     {
+        return;
+    }
+    /* a cutscene in the mixed reality Window: the head moves its camera, never Bond */
+    if (g_CurrentPlayer->cameramode == 1)
+    {
+        s_gevrLastTheta = g_CurrentPlayer->vv_theta;
         return;
     }
 
@@ -17826,6 +17847,14 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
         cam_up.x = g_CurrentPlayer->offset.x;
         cam_up.y = g_CurrentPlayer->offset.y;
         cam_up.z = g_CurrentPlayer->offset.z;
+#ifdef GEVR
+        /* a cutscene in the mixed reality Window: in 3D through it, from where the head is */
+        if (g_gevrStereo)
+        {
+            extern int vr_mr_window_cutscene_camera(float pos[3], float look[3], float up[3], float unitsPerM);
+            vr_mr_window_cutscene_camera(cam_pos.f, cam_look.f, cam_up.f, GEVR_UNITS_PER_METRE * D_800364CC);
+        }
+#endif
     } else {
         collision = &g_CurrentPlayer->field_488;
 
@@ -20721,7 +20750,8 @@ s32 gevrPullInPlay(void)
 {
     extern int vr_mr_active(void);
 extern int vr_mr_room_bond_active(void);
-    return g_gevrStereo && !vr_mr_active() && g_CurrentPlayer != NULL && !g_CurrentPlayer->bonddead
+    extern int vr_mr_wants_third_person(void);
+    return g_gevrStereo && !vr_mr_wants_third_person() && g_CurrentPlayer != NULL && !g_CurrentPlayer->bonddead
         && g_CurrentPlayer->watch_animation_state == 0 && !g_CurrentPlayer->mpmenuon
         && g_PlayerIsInTank != 1 && !gevrSpectating() && !gevrCoopLocalDowned()
         && !(netIsActive() && get_cur_playernum() != netGetLocalSlot());
@@ -20864,9 +20894,10 @@ extern int gevrBeanIsEnabled(void);
 extern s32 gevrBeanMagHeld(s32 hand);   /* gun.c: the hand's Bean gun has a magazine to take out */
 extern s32 gevrBeanMagPoints(f32 centre[3], f32 well[3], f32 held[3]);
 extern int vr_mr_active(void);
+extern int vr_mr_wants_third_person(void);
 extern int vr_mr_room_bond_active(void);
 #define gevrReloadModelsOn() (VrGexGuns || gevrBeanIsEnabled() || gevrRomRetailArt())
-#define gevrHandReloadEnabled() (VrManualReloading && !vr_mr_active() && gevrReloadModelsOn())
+#define gevrHandReloadEnabled() (VrManualReloading && !vr_mr_wants_third_person() && gevrReloadModelsOn())
 
 static s32 gevrReloadGun(s32 item)
 {

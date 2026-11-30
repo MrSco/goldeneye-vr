@@ -3440,10 +3440,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         // hand") and PD VR's. It used to press R there, which aimed and lit the
         // gun hand's crosshair (user, 2026-10-10: confusing beside the gun
         // hand's grip, which aims/zooms).
-        extern int vr_mr_active(void);
-        /* Window & Diorama are third-person spatial views: flip Touch controls on the fly
-         * to flat-VR gamepad controls (no 1P body slots, hand reload, motion throw or wrist watch). */
-        const bool mrFlatCtrl = vr_mr_active() != 0;
+        extern int vr_mr_wants_third_person(void);
+        /* The Diorama and a third-person Window are spatial views: flip Touch controls on the fly
+         * to flat-VR gamepad controls (no 1P body slots, hand reload, motion throw or wrist watch).
+         * A first-person Window is Stereo VR through a portal: VR's own controls. */
+        const bool mrFlatCtrl = vr_mr_wants_third_person() != 0;
         const bool stereoplay = g_gevrStereo && !menu && !mrFlatCtrl;
         // Dual-wielding (issue #15): GoldenEye's R only aims - both guns take
         // turns on Z - so the left trigger fires the left gun instead, as in
@@ -4196,8 +4197,8 @@ s32 inputReadController(s32 idx, OSContPad *npad)
 #endif
         /* Menu + physical B belongs to the microphone, in either handedness. */
         if (s_menuHeld) allowed &= ~(VrLeftHandedMode ? 2u : 1u);
-        extern int vr_mr_active(void);
-        const bool mrFlatCtrlReload = vr_mr_active() != 0;
+        extern int vr_mr_wants_third_person(void);
+        const bool mrFlatCtrlReload = vr_mr_wants_third_person() != 0;
         const unsigned context = 1u + (unsigned)bossGetStageNum() * 32u
             + (unsigned)localSlot * 4u + (VrLeftHandedMode ? 2u : 0u) + (VrPlayMode ? 1u : 0u)
             + ((VrManualReloading && !mrFlatCtrlReload && (VrGexGuns || gevrBeanIsEnabled())) ? 0x10000u : 0u);

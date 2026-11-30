@@ -2714,6 +2714,9 @@ static std::vector<XrTime> g_screenRecenterTimes;
 static bool g_screenProvisional;
 static XrPosef  g_screenPose    = { {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f} };
 static float    g_screenYaw     = 0.0f;   // radians; the quad's +Z (its face) points back along it
+// On the mixed reality Window (vr_screen_follow_window): placed there each frame, so the
+// recenters, the grab and a resize leave it alone
+static bool     g_screenOnWindow = false;
 // Cleared while the game draws true stereo into the eye buffers (bondview2.c
 // gevrStereoFrame): the screen must not hang in front of the stereo view.
 static bool     g_screenVisible = true;
@@ -2811,6 +2814,7 @@ static bool vr_screen_ensure_swapchain(uint32_t w, uint32_t h)
 // level, facing the viewer. Play space, so it stays put while the head moves.
 extern "C" void vr_screen_recenter(void)
 {
+    if (g_screenOnWindow) return;   // the Window's (vr_screen_follow_window)
     const XrPosef& l = g_frameViews[0].pose;
     const XrPosef& r = g_frameViews[1].pose;
     const XrQuaternionf& q = l.orientation;
@@ -2876,7 +2880,22 @@ static float vr_screen_width(void)
 // at is this much wider than the settings say, around the same centre. The
 // grab keeps working in the settings' own width.
 static float g_screenWidthScale = 1.0f;
-static float vr_screen_shown_width(void) { return vr_screen_width() * g_screenWidthScale; }
+
+/* The mixed reality Window (docs/mr-window-rework.md): every flat screen (menus, folders, the
+ * watch, the launcher, a cutscene's picture) shows on it, never as a screen of its own. Set
+ * each frame (vr_screen_follow_window): the picture fitted in the Window, on its curve. */
+static float g_screenWinW = 0.0f, g_screenWinH = 0.0f, g_screenWinR = 0.0f;
+static float vr_screen_window_width(void)
+{
+    const float aspect = (g_screenW && g_screenH) ? (float)g_screenW / (float)g_screenH : 4.0f / 3.0f;
+    const float w = g_screenWinH * aspect;
+    return w < g_screenWinW ? w : g_screenWinW;
+}
+static float vr_screen_shown_width(void)
+{
+    if (g_screenOnWindow) return vr_screen_window_width();
+    return vr_screen_width() * g_screenWidthScale;
+}
 static float vr_screen_shown_angle(void) { return VrScreenFov * g_screenWidthScale * 3.14159265f / 180.0f; }
 
 // The curved screen (VrScreenCurve): a cylinder of radius distance / curve, its axis
@@ -2888,9 +2907,19 @@ static float vr_screen_curve_amount(void)
     if (!g_cylinderSupported) return 0.0f;
     return VrScreenCurve < 0.0f ? 0.0f : VrScreenCurve > 1.0f ? 1.0f : VrScreenCurve;
 }
-static bool vr_screen_curved(void) { return vr_screen_curve_amount() >= 0.02f; }
+static bool vr_screen_curved(void)
+{
+    if (g_screenOnWindow) return g_cylinderSupported && g_screenWinR > 0.0f;
+    return vr_screen_curve_amount() >= 0.02f;
+}
 static void vr_screen_arc(float* radius, float* angle)
 {
+    if (g_screenOnWindow && g_screenWinR > 0.0f) {
+        // the Window's own arc (vr_mr.cpp mr_window_point): the picture's width along it
+        *radius = g_screenWinR;
+        *angle = vr_screen_window_width() / g_screenWinR;
+        return;
+    }
     const float d = VrScreenDistance;
     const float r = d / vr_screen_curve_amount();
     const float half = 0.5f * vr_screen_shown_angle();            // from the viewer
@@ -2907,6 +2936,26 @@ static void vr_screen_arc(float* radius, float* angle)
 extern "C" void vr_screen_set_width_scale(float scale)
 {
     g_screenWidthScale = scale < 1.0f ? 1.0f : scale > 2.0f ? 2.0f : scale;
+}
+
+// Each frame: on the Window while it is the play mode, back in front of the head after.
+static void vr_screen_follow_window(void)
+{
+    float p[3], yaw, w, h, r;
+    const bool on = vr_mr_window_screen(p, &yaw, &w, &h, &r) != 0;
+    if (on) {
+        g_screenPose.position = { p[0], p[1], p[2] };
+        g_screenYaw = yaw;
+        g_screenPose.orientation = { 0.0f, sinf(yaw * 0.5f), 0.0f, cosf(yaw * 0.5f) };
+        g_screenPlaced = true;
+        g_screenProvisional = false;
+        g_screenWinW = w;
+        g_screenWinH = h;
+        g_screenWinR = r;
+    } else if (g_screenOnWindow) {
+        g_screenPlaced = false;   // vr_screen_recenter places it in front of the head again
+    }
+    g_screenOnWindow = on;
 }
 
 static void vr_screen_head(float out[3])
@@ -2930,6 +2979,7 @@ static void vr_screen_head(float out[3])
 static void vr_screen_face_head(void);
 extern "C" void vr_screen_recenter_unless_in_view(float maxDeg)
 {
+    if (g_screenOnWindow) return;
     if (!g_screenPlaced || g_screenProvisional) {
         vr_screen_recenter();
         return;
@@ -2963,6 +3013,7 @@ extern "C" void vr_screen_recenter_unless_in_view(float maxDeg)
 // Face the screen back at the head from where it is now (level: yaw only).
 static void vr_screen_face_head(void)
 {
+    if (g_screenOnWindow) return;
     float h[3];
     vr_screen_head(h);
     const float dx = g_screenPose.position.x - h[0];
@@ -2990,6 +3041,10 @@ extern "C" void vr_screen_grab(int active)
     static float mid0[3], pos0[3];
     float a[3], b[3], q[4];
 
+    if (g_screenOnWindow) {   // the Window's grab moves it (vr_mr_grab)
+        grabbing = false;
+        return;
+    }
     if (!g_screenPlaced || !active || !gevrVrGripPosePlay(0, a, q) || !gevrVrGripPosePlay(1, b, q)) {
         if (grabbing) {
             float h[3];
@@ -3040,7 +3095,7 @@ extern "C" void vr_screen_grab(int active)
 // the direction it is in (not snapped back in front of the head).
 extern "C" void vr_screen_resize(float dist, float fov)
 {
-    if (!g_screenPlaced) {
+    if (!g_screenPlaced || g_screenOnWindow) {
         VrScreenDistance = dist;
         VrScreenFov = fov;
         return;
@@ -7152,6 +7207,7 @@ static bool vr_locate_frame_poses(XrTime t, bool outside)
         const float rp[3] = { g_frameViews[1].pose.position.x, g_frameViews[1].pose.position.y, g_frameViews[1].pose.position.z };
         const float rq[4] = { g_frameViews[1].pose.orientation.x, g_frameViews[1].pose.orientation.y, g_frameViews[1].pose.orientation.z, g_frameViews[1].pose.orientation.w };
         vr_mr_update_head(lp, lq, rp, rq);
+        vr_screen_follow_window();
         vr_scene_tick(g_frameState.predictedDisplayTime);
     }
 
@@ -7379,7 +7435,7 @@ bool vr_begin_eye_render()
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);   // stencil: fast3d decals (0x01) + MR portal (0x02)
     glClearColor(clearCol[0], clearCol[1], clearCol[2], clearCol[3]);
     glDepthMask(depthMask);
-    if (vr_mr_stencil_mask_active()) {
+    {   // every eye pass: it turns the mixed reality Window's portal test on or off
         float vp[32];
         for (int eye = 0; eye < 2; ++eye) {
             float pose[16], view[16], proj[16];

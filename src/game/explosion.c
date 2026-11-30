@@ -295,11 +295,10 @@ static void gevrWorldToGameView(const Mtxf *w2s, f32 wx, f32 wy, f32 wz, f32 vie
  * view's axis), up is square to both, each pointing the way the view's own
  * does and as long; looking straight up or down keeps the view's.
  */
-static Mtxf *gevrBillboardMtx(Mtxf *v2w)
+static Mtxf *gevrBillboardAxis(Mtxf *v2w, f32 bx, f32 by, f32 bz)
 {
     extern s32 g_gevrStereo;
     static Mtxf m;
-    f32 bx = v2w->m[2][0], by = v2w->m[2][1], bz = v2w->m[2][2];
     f32 b = sqrtf(bx * bx + by * by + bz * bz);
     f32 rx = bz, rz = -bx;   /* (0,1,0) x the view's axis */
     f32 r = sqrtf(rx * rx + rz * rz);
@@ -335,6 +334,25 @@ static Mtxf *gevrBillboardMtx(Mtxf *v2w)
     m.m[1][1] = uy / u * ulen;
     m.m[1][2] = uz / u * ulen;
     return &m;
+}
+static Mtxf *gevrBillboardMtx(Mtxf *v2w)
+{
+    return gevrBillboardAxis(v2w, v2w->m[2][0], v2w->m[2][1], v2w->m[2][2]);
+}
+/*
+ * ...and facing the eye from where the sprite is (owner, 2026-11-30, after Mario 64 MR's
+ * unity_billboard): square to the line from the sprite to the head, not to the view, so a
+ * flame, a puff or a spark stays turned toward you as you look round it or past it, and
+ * does not swing with the head's turn. Off stereo, the view's (the N64's).
+ */
+static Mtxf *gevrBillboardFacing(Mtxf *v2w, const coord3d *eye, f32 x, f32 y, f32 z)
+{
+    f32 bx = eye->f[0] - x, by = eye->f[1] - y, bz = eye->f[2] - z;
+    if (bx * bx + by * by + bz * bz < 1.0f)
+    {
+        return gevrBillboardMtx(v2w);
+    }
+    return gevrBillboardAxis(v2w, bx, by, bz);
 }
 #endif
 
@@ -1465,6 +1483,9 @@ Gfx *explosionRenderPart(struct ExplosionPart *arg0, Gfx *gdl, struct coord3d *c
     sp4c = sp98->f[0] + (sp64 * f2);
     sp48 = sp98->f[1] + (sp60 * f2);
     sp44 = sp98->f[2] + (sp5C * f2);
+#ifdef GEVR
+    sp9C = gevrBillboardFacing(currentPlayerGetViewToWorldMtxf(), sp98, sp4c, sp48, sp44);
+#endif
 
     vertices = dynAllocateVertices(4);
 
@@ -1631,6 +1652,9 @@ Gfx *explosionSmokeRenderPart(struct Smoke *smoke, struct SmokePart *smoke_part,
 	sp80 = sp70->f[0] + sp6C * mult;
 	sp7C = sp70->f[1] + sp68 * mult;
 	sp78 = sp70->f[2] + sp64 * mult;
+#ifdef GEVR
+	mtx = gevrBillboardFacing(currentPlayerGetViewToWorldMtxf(), sp70, sp80, sp7C, sp78);
+#endif
 
 	spB0.f[0] = mtx->m[0][0] * sp88;
 	spB0.f[1] = mtx->m[0][1] * sp88;

@@ -107,7 +107,7 @@ static void gevrMatchLiveOptions();
 static ImVec4 bad(1, .4f, .4f, 1);
 static float VrScreenCurve;
 static int VrScreenPassthrough, VrSpaceWarp, VrRefreshRate=120, VrEyeMsaa=1;
-static int VrMixedReality, VrMrDioramaRoofCut=1, VrMrSpectatorOverview=1, VrMrSpectatorCleanHud=0;
+static int VrMixedReality, VrMrDioramaRoofCut=1, VrMrSpectatorOverview=1, VrMrSpectatorCleanHud=0, VrMrWindowThirdPerson=0;
 static float VrMrDioramaScale=30.0f, VrMrDioramaRadius=1.15f, VrMrDioramaRoofHeight=2.5f;
 static float VrScreenFov=60, VrScreenDistance=3;
 static bool beanOn;

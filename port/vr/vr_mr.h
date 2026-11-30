@@ -70,6 +70,7 @@ extern int   VrMrDioramaRoofCut;    /* 0 = Off, 1 = Dollhouse (all ceilings), 2 
 extern float VrMrDioramaRoofHeight; /* Dollhouse ceiling slice height above Bond's floor, game metres */
 extern int   VrMrSpectatorOverview; /* 1 = Full-Arena Overview (default), 0 = Follow Player */
 extern int   VrMrSpectatorCleanHud; /* 1 = Hide spectator labels/HUD clutter for clean recording */
+extern int   VrMrWindowThirdPerson; /* the Window's view: 0 = first person (Stereo VR through the portal), 1 = third person */
 
 /* Capability & backend state */
 void vr_mr_set_alpha_blend_supported(int supported);
@@ -91,7 +92,23 @@ int  vr_mr_window_inside(void);
 int  vr_mr_diorama_active(void);
 int  vr_mr_suppress_head_walk(void);
 int  vr_mr_wants_third_person(void);
-int  vr_mr_stencil_mask_active(void);
+int  vr_mr_stencil_mask_active(void);   /* the Window's portal test is on (placed, head outside) */
+/* The Window's portal test for the renderer (gfx_opengl.cpp gfx_opengl_set_mr_window): game
+ * camera space (unitsPerM to the metre) to the Window's frame in metres (column-major), the
+ * two eyes there, its half width, half height, curve radius (0 flat) and pop-out limit, and
+ * its feather, pop-out fade and side margin. 0 when the Window has no portal this frame. */
+int  vr_mr_window_shader(float unitsPerM, float mat[16], float eyes[6], float rect[4], float fx[4]);
+/* Cutscenes in the Window play in 3D through it (bondview2.c gevrStereoFrame): wanted while the
+ * Window is the play mode and placed; the cutscene's camera (world units, unitsPerM to the metre)
+ * moved by your head's place and turn relative to where you stood when it was placed. */
+int  vr_mr_window_cutscene_wanted(void);
+int  vr_mr_window_cutscene_camera(float pos[3], float look[3], float up[3], float unitsPerM);
+/* Flat screens (menus, folders, the watch, a cutscene's picture) on the Window (vr_openxr.cpp):
+ * its centre, yaw, width (an arc's length when curved), height and curve radius (0 flat). */
+int  vr_mr_window_screen(float pos[3], float *yaw, float *width, float *height, float *curveR);
+#define VR_MR_WINDOW_POP_OUT_M   1.00f   /* owner, 2026-11-30: things come about a metre out of it */
+#define VR_MR_WINDOW_POP_FADE_M  0.20f
+#define VR_MR_WINDOW_SIDE_M      0.35f   /* and this far past its sides */
 
 /* Placement, grabbing and recenter */
 void vr_mr_recenter(void);

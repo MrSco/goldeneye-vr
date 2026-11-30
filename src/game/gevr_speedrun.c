@@ -158,8 +158,8 @@ static void gevrSpeedrunCapture(void)
     s_run.valid = TRUE;
     s_run.stereo = g_gevrStereo != 0;
     {
-        extern int vr_mr_active(void);
-        s_run.third |= (VrThirdPerson && !g_gevrStereo) || vr_mr_active();
+        extern int vr_mr_wants_third_person(void);
+        s_run.third |= (VrThirdPerson && !g_gevrStereo) || vr_mr_wants_third_person();
     }
     s_run.bean |= VrBeanModels && gevrBeanIsAvailable();
     s_run.gex |= VrGexGuns != 0;
