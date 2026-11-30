@@ -5143,7 +5143,7 @@ Gfx *gevrMrRoomRender(Gfx *gdl)
 
     actorCount = vr_mr_room_actor_count();
 
-    gDPNoOpTag(gdl++, 0x56650000); /* VR_MR_ROOM_PASS_BEGIN */
+    gDPNoOpTag(gdl++, 0x56670000); /* VR_MR_ROOM_PASS_BEGIN (0x5665 is the dynamic lights' masks) */
     gSPMatrix(gdl++, osVirtualToPhysical((void *)currentPlayerGetProjectionMatrix()), (G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION));
     gdl = fogRenderClearFogMode(gdl);
     g_gevrMrRoomRendering = 1;
@@ -5622,7 +5622,7 @@ Gfx *gevrMrRoomRender(Gfx *gdl)
     g_gevrMrRoomRendering = 0;
     /* Render James Bond's real 3D left hand at the user's physical off-hand pose */
     gdl = gevrMrRenderOffHand(gdl);
-    gDPNoOpTag(gdl++, 0x56650001); /* VR_MR_ROOM_PASS_END */
+    gDPNoOpTag(gdl++, 0x56670001); /* VR_MR_ROOM_PASS_END */
     return gdl;
 }
 #endif

@@ -5696,11 +5696,11 @@ static void gfx_run_dl(Gfx* cmd) {
                         gfx_vr_scope_record(false, false);
                         break;
 
-                    case 0x56650000: /* VR_MR_ROOM_PASS_BEGIN */
-                    case 0x56650001: /* VR_MR_ROOM_PASS_END */ {
+                    case 0x56670000: /* VR_MR_ROOM_PASS_BEGIN (not 0x5665: the dynamic lights' masks, test_dl_tags.py) */
+                    case 0x56670001: /* VR_MR_ROOM_PASS_END */ {
                         /* declared at file scope */
                         gfx_flush();
-                        gfx_opengl_set_mr_room_pass(tag_w1 == 0x56650000 ? 1 : 0);
+                        gfx_opengl_set_mr_room_pass(tag_w1 == 0x56670000 ? 1 : 0);
                         break;
                     }
 

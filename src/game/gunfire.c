@@ -9445,9 +9445,9 @@ void gunDrawSight(Gfx **gdl) {
                         if (!mrActive) *gdl = gevrHandTag(*gdl, 1);   /* issue #53: follows the gun in 1P VR, world-locked in MR */
                         /* In Diorama mode, bypass the cutaway clip box so the 3D red sight is never
                          * sliced off near the tabletop edge or foreground cutaway plane. */
-                        if (mrDiorama) gDPNoOpTag((*gdl)++, 0x56650000); /* VR_MR_ROOM_PASS_BEGIN */
+                        if (mrDiorama) gDPNoOpTag((*gdl)++, 0x56670000); /* VR_MR_ROOM_PASS_BEGIN */
                         *gdl = gevrDrawSight3D(*gdl, GUNRIGHT, FALSE);
-                        if (mrDiorama) gDPNoOpTag((*gdl)++, 0x56650001); /* VR_MR_ROOM_PASS_END */
+                        if (mrDiorama) gDPNoOpTag((*gdl)++, 0x56670001); /* VR_MR_ROOM_PASS_END */
                         if (!mrActive) *gdl = gevrHandTag(*gdl, -1);
                     }
                     /* issue #40: the same sight in the sniper scope, for the scope only */
