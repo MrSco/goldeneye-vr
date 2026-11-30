@@ -576,12 +576,80 @@ static void test_pluck_room_diorama_and_window() {
     vr_mr_scene_clear();
 }
 
+static void test_spectator_read_only_and_overview() {
+    g_gevrStereo = 1;
+    VrPlayMode = 1;
+    VrMixedReality = GEVR_MR_DIORAMA;
+    VrMrDioramaRadius = 1.00f;
+    VrMrDioramaScale = 30.0f;
+    VrMrDioramaRoofCut = 1;
+    vr_mr_set_multiplayer(0);
+    vr_mr_set_read_only(0);
+    updateHeadAt(0.0f, 1.6f, 0.0f);
+    vr_mr_recenter();
+
+    /* Scale cap raised to 180 for large multiplayer arenas */
+    check(nearf(VR_MR_DIORAMA_SCALE_MAX, 180.0f, 1e-3f), "VR_MR_DIORAMA_SCALE_MAX raised to 180");
+
+    /* Full-Arena Overview centers on stage bounds midpoint and auto-fits scale */
+    vr_mr_diorama_set_stage_bounds(-9000.0f, 9000.0f, -6000.0f, 6000.0f); /* 180 m wide arena */
+    vr_mr_diorama_set_spectator_overview(1);
+    check(vr_mr_diorama_spectator_overview() == 1, "Spectator overview flag enabled");
+    const float cornerBond[3] = { -7500.0f, 165.0f, -5000.0f };
+    vr_mr_diorama_set_focus(cornerBond, 0.0f, 1, 0.0f);
+    check(VrMrDioramaScale >= 90.0f && VrMrDioramaScale <= VR_MR_DIORAMA_SCALE_MAX,
+          "Full-Arena Overview auto-fits large multiplayer arena scale (above old 80 cap)");
+
+    float minW[3], maxW[3];
+    check(vr_mr_diorama_bounds(minW, maxW) == 1, "Overview diorama bounds available");
+    const float centerX = 0.5f * (minW[0] + maxW[0]);
+    const float centerZ = 0.5f * (minW[2] + maxW[2]);
+    check(nearf(centerX, 0.0f, 5.0f) && nearf(centerZ, 0.0f, 5.0f),
+          "Full-Arena Overview centers on stage bounds midpoint instead of corner player");
+
+    /* Left Stick pans tabletop focus; Right Stick X orbits; Right Stick Y scales */
+    const float scaleBefore = VrMrDioramaScale;
+    float camBefore[3], lookBefore[3], upBefore[3];
+    check(vr_mr_diorama_camera(camBefore, lookBefore, upBefore, nullptr) == 1, "Overview camera before stick input");
+    for (int f = 0; f < 15; f++) {
+        vr_mr_diorama_spectator_input(1.0f, 0.0f, 1.0f, 1.0f, 0.016f);
+        vr_mr_diorama_set_focus(cornerBond, 0.0f, 1, 0.0f);
+    }
+    check(VrMrDioramaScale < scaleBefore - 5.0f, "Right stick up zooms in (reduces diorama scale divisor)");
+    float camAfter[3], lookAfter[3], upAfter[3];
+    check(vr_mr_diorama_camera(camAfter, lookAfter, upAfter, nullptr) == 1, "Overview camera after stick input");
+    check(std::fabs(lookAfter[0] - lookBefore[0]) > 0.05f, "Right stick X orbits diorama smoothly");
+    check(vr_mr_diorama_bounds(minW, maxW) == 1, "Overview bounds after pan");
+    check(std::fabs(0.5f * (minW[0] + maxW[0])) > 100.0f || std::fabs(0.5f * (minW[2] + maxW[2])) > 100.0f,
+          "Left stick pans tabletop focus across the arena");
+
+    /* Online read-only enforcement: clears actors and disables all plucking */
+    vr_mr_diorama_set_spectator_overview(0);
+    vr_mr_set_read_only(1);
+    check(vr_mr_is_read_only() == 1, "Read-only mode active online");
+    const float bondW[3] = { 0.0f, 0.0f, 0.0f };
+    vr_mr_diorama_set_focus(bondW, 0.0f, 0, 0.0f);
+    s_gripPos[0][0] = 0.0f; s_gripPos[0][1] = 1.00f; s_gripPos[0][2] = -0.80f;
+    for (int f = 0; f < 6; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
+        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    check(vr_mr_room_actor_count() == 0 && vr_mr_room_bond_active() == 0,
+          "Read-only online mode completely disables Diorama character plucking");
+
+    vr_mr_set_read_only(0);
+    vr_mr_diorama_set_stage_bounds(0.0f, 0.0f, 0.0f, 0.0f);
+    vr_mr_room_clear();
+}
+
 int main() {
     test_gating_and_backends();
     test_window_and_lean_through();
     test_diorama_camera_and_cutaway();
     test_scene_surfaces();
     test_pluck_room_diorama_and_window();
-    std::printf("PASS: Mixed Reality (Quest 3 gating, Window + Diorama, Space Setup surfaces, Pluck & Room Combat)\n");
+    test_spectator_read_only_and_overview();
+    std::printf("PASS: Mixed Reality (Quest 3 gating, Window + Diorama, Space Setup surfaces, Pluck & Room Combat, Spectator Read-Only & Overview)\n");
     return 0;
 }

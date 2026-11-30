@@ -152,8 +152,12 @@ void netSpectatorFrame(void) {
         pl->cheatBondInvincible = true;
         s_spectator_entered[seat] = true;
     }
-    bool a = (seat == 0) ? get_button_state(1, "a") : false;
-    bool b = (seat == 0) ? get_button_state(1, "b") : false;
+    extern int vr_mr_diorama_active(void);
+    extern int VrMrSpectatorOverview;
+    extern int VrMrSpectatorCleanHud;
+    const bool dioOverview = (seat == 0) && netLocalIsPermanentSpectator() && vr_mr_diorama_active() && VrMrSpectatorOverview;
+    bool a = (seat == 0 && !dioOverview) ? get_button_state(1, "a") : false;
+    bool b = (seat == 0 && !dioOverview) ? get_button_state(1, "b") : false;
     int direction = !pl->mpmenuon ? (a && !s_follow_a[seat] ? 1 : b && !s_follow_b[seat] ? -1 : 0) : 0;
     if (direction) netTouchLocalActivity();
     s_follow_a[seat] = a; s_follow_b[seat] = b;
@@ -181,9 +185,11 @@ void netSpectatorFrame(void) {
         char label[64];
         if (seat == 0) gevrSpectatorAim(target->vv_theta);
         else pl->vv_theta = target->vv_theta;
-        snprintf(label, sizeof(label), "SPECTATING %s", netGetSlotName(s_follow_slot[seat]));
-        if (seat == 0) hudmsgTopShow(label);
-        else hudmsgBottomShow(label);
+        if (!dioOverview && !(seat == 0 && VrMrSpectatorCleanHud)) {
+            snprintf(label, sizeof(label), "SPECTATING %s", netGetSlotName(s_follow_slot[seat]));
+            if (seat == 0) hudmsgTopShow(label);
+            else hudmsgBottomShow(label);
+        }
         sysLogPrintf(LOG_NOTE, "spectator (seat %d slot %d): following slot %d", seat, cur, s_follow_slot[seat]);
     }
 }

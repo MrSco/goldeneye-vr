@@ -54,6 +54,7 @@ int VrMpVrOnly = 0;   /* host: "VR players only" (net_core.c turns flat joiners 
 int VrMpHideFlat = 0; /* a VR player's public list: hide games with flat players in them */
 int VrMpHandReloadOnly = 0;   /* host: "Hand reload only" (net_core.c turns button-reload joiners away) */
 int VrMpHideButton = 0;       /* the Join list: hide games where someone reloads with the button */
+int VrMpAllowSpectators = 1;  /* host: "Allow spectators" (default on; net_core.c refuses permanent spectators when off) */
 int VrMpServerFilter = 0;      /* the public list: 0 all games, 1 dedicated servers, 2 player-hosted, 3 a custom server */
 char VrMpCustomServers[512] = "";   /* custom dedicated servers, "host[:port]" joined by ';', newest first */
 int VrFriendsShowDetail = 1, VrFriendsAppearOffline = 0, VrFriendsRestoreNoted = 0, VrFriendsSidebar = 1, VrFriendsSearchable = 1;

@@ -59,6 +59,8 @@ static const char *netGetSlotFriendCode(int slot){return slot%3==2?"":"ABC123";}
 #define NET_RELOAD_BUTTON 1u
 #define NET_RELOAD_HAND 2u
 static int VrMpHandReloadOnly=1;
+static int VrMpAllowSpectators=1;
+static int netGetSpectatorCount(){return 1;}
 static int netGetSlotReloadMode(int slot){return slot%3==0?NET_RELOAD_HAND:slot%3==1?NET_RELOAD_BUTTON:NET_RELOAD_UNKNOWN;}
 static GevrFriendsModel s_friendsModel;
 const GevrFriendsModel &gevrFriends(void){return s_friendsModel;}
@@ -104,7 +106,7 @@ static void gevrMatchLiveOptions();
 /* the Screen tab: the virtual screen, the display rate, SpaceWarp, anti-aliasing and resolution */
 static ImVec4 bad(1, .4f, .4f, 1);
 static int VrScreenCurved, VrScreenPassthrough, VrSpaceWarp, VrRefreshRate=120, VrEyeMsaa=1;
-static int VrMixedReality, VrMrDioramaRoofCut=1;
+static int VrMixedReality, VrMrDioramaRoofCut=1, VrMrSpectatorOverview=1, VrMrSpectatorCleanHud=0;
 static float VrMrDioramaScale=30.0f, VrMrDioramaRadius=1.15f, VrMrDioramaRoofHeight=2.5f;
 static float VrScreenFov=60, VrScreenDistance=3;
 static bool beanOn;

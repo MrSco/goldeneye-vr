@@ -9337,6 +9337,10 @@ Gfx *gevrDrawNameTags(Gfx *gdl)
     extern s32 fogGetPropDistColor(PropRecord *prop, rgba_f32 *color);
     s32 i;
 
+    extern int vr_mr_diorama_active(void);
+    extern int VrMrSpectatorCleanHud;
+    if (gevrSpectating() && VrMrSpectatorCleanHud)
+        return gdl;
     for (i = 0; i < getPlayerCount(); i++)
     {
         struct player *pl = g_playerPointers[i];
@@ -9345,7 +9349,7 @@ Gfx *gevrDrawNameTags(Gfx *gdl)
         rgba_f32 fog;
         s32 fogged;
 
-        if (i == get_cur_playernum() || netPlayerIsSpectator(i) || i == netSpectatorTarget() || pl == NULL || pl->prop == NULL || pl->bonddead
+        if (i == get_cur_playernum() || netPlayerIsSpectator(i) || (i == netSpectatorTarget() && !vr_mr_diorama_active()) || pl == NULL || pl->prop == NULL || pl->bonddead
             || !(pl->prop->flags & PROPFLAG_ONSCREEN))
         {
             continue;

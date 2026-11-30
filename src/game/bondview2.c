@@ -17535,10 +17535,13 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
             f32 clipMat[16];
             f32 occCam[4], occBond[4];
             f32 sMinX = 0.0f, sMaxX = 0.0f, sMinZ = 0.0f, sMaxZ = 0.0f;
+            extern void vr_mr_diorama_set_spectator_overview(int active);
+            extern int VrMrSpectatorOverview;
             if (bgGetStageBoundsXZ(&sMinX, &sMaxX, &sMinZ, &sMaxZ))
             {
                 vr_mr_diorama_set_stage_bounds(sMinX, sMaxX, sMinZ, sMaxZ);
             }
+            vr_mr_diorama_set_spectator_overview(gevrLocalIsPermanentSpectator() && VrMrSpectatorOverview);
             vr_mr_diorama_set_focus(g_CurrentPlayer->field_488.pos.f, floorY, isIndoor, s_gevrBaseYaw);
             if (vr_mr_diorama_camera(cam_pos.f, cam_look.f, cam_up.f, &dioramaUnitsPerM))
             {
@@ -18875,7 +18878,9 @@ static Gfx *gevrDrawStats(Gfx *gdl)
     char buf[1024];
     s32 x, y, w = 0, h = 0;
 
-    if (!VrShowStats || (getPlayerCount() != 1 && (!netIsActive() || get_cur_playernum() != netGetLocalSlot())))
+    extern int VrMrSpectatorCleanHud;
+    if (!VrShowStats || (gevrSpectating() && VrMrSpectatorCleanHud)
+        || (getPlayerCount() != 1 && (!netIsActive() || get_cur_playernum() != netGetLocalSlot())))
     {
         return gdl;
     }
@@ -18954,12 +18959,35 @@ s32 gevrMuzzleFitAvailable(void)
 
 static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
 {
-    char label[80];
+    extern int VrMrSpectatorOverview;
+    extern int VrMrSpectatorCleanHud;
+    extern int vr_mr_diorama_active(void);
+    char label[128];
     s32 x, y, w, h;
-    if (!gevrSpectating()) return gdl;
+    if (!gevrSpectating() || VrMrSpectatorCleanHud) return gdl;
     const char *name = netGetSlotName(netSpectatorTarget());
-    snprintf(label, sizeof(label), name ? "SPECTATING %s\nYOU PLAY NEXT ROUND   A:NEXT B:PREV"
-                                        : "SPECTATING - WAITING FOR A PLAYER\nYOU PLAY NEXT ROUND", name ? name : "");
+    if (gevrLocalIsPermanentSpectator())
+    {
+        if (vr_mr_diorama_active())
+        {
+            if (VrMrSpectatorOverview)
+                snprintf(label, sizeof(label), "DIORAMA OVERVIEW\nX:FOLLOW  Y:CLEAN HUD  STICKS:PAN/ORBIT/ZOOM");
+            else if (name)
+                snprintf(label, sizeof(label), "DIORAMA FOLLOW: %s\nA/B:PLAYER  X:OVERVIEW  Y:CLEAN HUD", name);
+            else
+                snprintf(label, sizeof(label), "DIORAMA SPECTATOR - WAITING FOR PLAYERS\nX:OVERVIEW  Y:CLEAN HUD");
+        }
+        else
+        {
+            snprintf(label, sizeof(label), name ? "SPECTATING %s\nA:NEXT  B:PREV  Y:CLEAN HUD"
+                                                : "SPECTATING - WAITING FOR A PLAYER\nY:CLEAN HUD", name ? name : "");
+        }
+    }
+    else
+    {
+        snprintf(label, sizeof(label), name ? "SPECTATING %s\nYOU PLAY NEXT ROUND   A:NEXT B:PREV"
+                                            : "SPECTATING - WAITING FOR A PLAYER\nYOU PLAY NEXT ROUND", name ? name : "");
+    }
     gdl = microcode_constructor(gdl);
     textMeasure(&h, &w, label, ptrFontBankGothicChars, ptrFontBankGothic, 0);
     x = viGetViewLeft() + (viGetViewWidth() - w) / 2;
@@ -23896,22 +23924,33 @@ Gfx *maybe_mp_interface(Gfx *gdl)
 
     bondviewIntroCameraTextTick();
 #ifdef GEVR
-    PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_CENTER);
-#endif
+    {
+        extern int VrMrSpectatorCleanHud;
+        const s32 cleanHud = gevrSpectating() && VrMrSpectatorCleanHud;
+        PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_CENTER);
+        if (!cleanHud)
+        {
+            gdl = hudmsgBottomRender(gdl);
+            bondviewUpperTextWindowTimerTick();
+            gdl = sub_GAME_7F08AAE8(gdl);
+        }
+        PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
+        PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_LEFT);   /* the stats in the top-left corner keep their shape */
+        gdl = gevrDrawStats(gdl);
+        PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
+        gdl = gevrDrawGunFit(gdl);
+        gdl = gevrDrawSpectatorLabel(gdl);
+        if (!cleanHud)
+        {
+            gunDrawSight(&gdl);
+        }
+    }
+#else
     gdl = hudmsgBottomRender(gdl);
     bondviewUpperTextWindowTimerTick();
     gdl = sub_GAME_7F08AAE8(gdl);
-#ifdef GEVR
-    PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
-#endif
-#ifdef GEVR
-    PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_LEFT);   /* the stats in the top-left corner keep their shape */
-    gdl = gevrDrawStats(gdl);
-    PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
-    gdl = gevrDrawGunFit(gdl);
-    gdl = gevrDrawSpectatorLabel(gdl);
-#endif
     gunDrawSight(&gdl);
+#endif
 #ifdef GEVR
     if (!gevrTpHidesGun())
     {
@@ -26193,9 +26232,12 @@ s32 playerTick(PropRecord *prop)
     }
 
 #ifdef GEVR
-    if (netPlayerIsSpectator(index) || (gevrSpectating() && index == netSpectatorTarget() && !g_gevrExtraPass)
-        || gevrCoopCinemaHides(index))   /* co-op (#94): out of a scripted cutscene's shot */
-        goto clear_and_return;
+    {
+        extern int vr_mr_diorama_active(void);
+        if (netPlayerIsSpectator(index) || (gevrSpectating() && index == netSpectatorTarget() && !g_gevrExtraPass && !vr_mr_diorama_active())
+            || gevrCoopCinemaHides(index))   /* co-op (#94): out of a scripted cutscene's shot */
+            goto clear_and_return;
+    }
     /* When Bond is plucked out into MR room space, gevrMrRoomRender owns his body
      * animation, firing state, and model ticking; don't let playerTick clobber them. */
     if (g_playerPointers[index] == g_CurrentPlayer && vr_mr_active() && vr_mr_room_bond_active())

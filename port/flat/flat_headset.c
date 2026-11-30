@@ -384,7 +384,11 @@ float VrMrDioramaScale = 30.0f;
 float VrMrDioramaRadius = 1.15f;
 int VrMrDioramaRoofCut = 1;
 float VrMrDioramaRoofHeight = 2.5f;
+int VrMrSpectatorOverview = 1;
+int VrMrSpectatorCleanHud = 0;
 void vr_mr_set_multiplayer(int isMp) { (void)isMp; }
+void vr_mr_set_read_only(int readOnly) { (void)readOnly; }
+int vr_mr_is_read_only(void) { return 0; }
 int vr_mr_backend(void) { return 0; }
 int vr_mr_supported(void) { return 0; }
 const char *vr_mr_blocked_reason(void) { return "Not on this headset"; }
@@ -429,6 +433,11 @@ int vr_mr_diorama_occlusion(const float camPos[3], const float bondPos[3],
 }
 int vr_mr_diorama_viewer_yaw(float *yawDegOut) { (void)yawDegOut; return 0; }
 void vr_mr_diorama_orbit(float deltaRad) { (void)deltaRad; }
+void vr_mr_diorama_set_spectator_overview(int active) { (void)active; }
+int vr_mr_diorama_spectator_overview(void) { return 0; }
+void vr_mr_diorama_spectator_input(float leftX, float leftY, float rightX, float rightY, float dt) {
+    (void)leftX; (void)leftY; (void)rightX; (void)rightY; (void)dt;
+}
 void vr_mr_set_camera_head_pose(const float pos[3], const float quat[4]) { (void)pos; (void)quat; }
 void vr_mr_scene_clear(void) { }
 void vr_mr_scene_set_floor_y(float floorY) { (void)floorY; }

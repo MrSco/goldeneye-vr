@@ -119,12 +119,15 @@ float VrMrDioramaScale      = 30.0f;
 float VrMrDioramaRadius     = 1.15f;
 int   VrMrDioramaRoofCut    = 1;
 float VrMrDioramaRoofHeight = 2.5f;
+int   VrMrSpectatorOverview = 1;
+int   VrMrSpectatorCleanHud = 0;
 
 /* ============================================================================
  * Runtime MR State
  * ============================================================================ */
 static int   s_alphaBlendSupported = 0;
-static int   s_mrBlockedMp         = 0; /* 1 while in online or splitscreen multiplayer */
+static int   s_mrBlockedMp         = 0; /* 1 while in online or splitscreen multiplayer (non-spectator) */
+static int   s_mrReadOnly          = 0; /* 1 online: disables character plucking & room combat */
 
 /* Live head pose in OpenXR play space (metres, +Y up, -Z forward) */
 static bool  s_headValid = false;
@@ -155,6 +158,10 @@ static float s_dioUserYaw     = 0.0f; /* extra tabletop spin from grab */
 static bool  s_dioStageBoundsValid = false;
 static float s_dioStageMinX = 0.0f, s_dioStageMaxX = 0.0f;
 static float s_dioStageMinZ = 0.0f, s_dioStageMaxZ = 0.0f;
+static int   s_dioSpecOverview    = 0;
+static bool  s_dioSpecAutoFitDone = false;
+static float s_dioSpecPanX        = 0.0f;
+static float s_dioSpecPanZ        = 0.0f;
 
 /* Grab state */
 static bool  s_grabbing = false;
@@ -174,6 +181,18 @@ extern "C" void vr_mr_set_multiplayer(int isMp) {
         s_grabbing = false;
     }
     s_mrBlockedMp = blocked;
+}
+
+extern "C" void vr_mr_set_read_only(int readOnly) {
+    const int ro = readOnly ? 1 : 0;
+    if (ro && !s_mrReadOnly) {
+        vr_mr_room_clear();
+    }
+    s_mrReadOnly = ro;
+}
+
+extern "C" int vr_mr_is_read_only(void) {
+    return s_mrReadOnly;
 }
 
 extern "C" int vr_mr_backend(void) {
@@ -316,6 +335,9 @@ extern "C" void vr_mr_recenter(void) {
     s_dioUserYaw = 0.0f;
     s_dioStageYawSet = false;
     s_dioFocusValid = false;
+    s_dioSpecPanX = 0.0f;
+    s_dioSpecPanZ = 0.0f;
+    s_dioSpecAutoFitDone = false;
     if (!s_headValid) {
         s_winPlaced = false;
         s_dioPlaced = false;
@@ -552,13 +574,93 @@ static void mr_diorama_world_basis(float wRight[3], float wBack[3]);
 
 extern "C" void vr_mr_diorama_set_stage_bounds(float minX, float maxX, float minZ, float maxZ) {
     if (maxX > minX + 10.0f && maxZ > minZ + 10.0f) {
+        const bool changed = !s_dioStageBoundsValid
+            || std::fabs(minX - s_dioStageMinX) > 20.0f || std::fabs(maxX - s_dioStageMaxX) > 20.0f
+            || std::fabs(minZ - s_dioStageMinZ) > 20.0f || std::fabs(maxZ - s_dioStageMaxZ) > 20.0f;
         s_dioStageMinX = minX;
         s_dioStageMaxX = maxX;
         s_dioStageMinZ = minZ;
         s_dioStageMaxZ = maxZ;
         s_dioStageBoundsValid = true;
+        if (changed) {
+            s_dioSpecPanX = 0.0f;
+            s_dioSpecPanZ = 0.0f;
+            s_dioSpecAutoFitDone = false;
+        }
     } else {
         s_dioStageBoundsValid = false;
+    }
+}
+
+extern "C" void vr_mr_diorama_set_spectator_overview(int active) {
+    const int on = active ? 1 : 0;
+    if (on != s_dioSpecOverview) {
+        s_dioSpecOverview = on;
+        if (on) {
+            s_dioSpecPanX = 0.0f;
+            s_dioSpecPanZ = 0.0f;
+            s_dioSpecAutoFitDone = false;
+        }
+    }
+}
+
+extern "C" int vr_mr_diorama_spectator_overview(void) {
+    return s_dioSpecOverview;
+}
+
+extern "C" void vr_mr_diorama_spectator_input(float leftX, float leftY, float rightX, float rightY, float dt) {
+    if (!vr_mr_diorama_active() || s_grabbing || dt <= 0.0f) return;
+    if (dt > 0.1f) dt = 0.1f;
+    const float dz = 0.16f;
+    auto shape = [dz](float v) -> float {
+        const float a = std::fabs(v);
+        if (a <= dz) return 0.0f;
+        const float s = (a - dz) / (1.0f - dz);
+        return v < 0.0f ? -s : s;
+    };
+    const float rx = shape(rightX);
+    const float ry = shape(rightY);
+    if (rx != 0.0f) {
+        vr_mr_diorama_orbit(rx * 1.9f * dt);
+    }
+    if (ry != 0.0f) {
+        const float cur = mr_clamp(VrMrDioramaScale, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+        VrMrDioramaScale = mr_clamp(cur * std::exp(-ry * 1.15f * dt),
+                                    VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+    }
+    if (s_dioSpecOverview != 0) {
+        const float lx = shape(leftX);
+        const float ly = shape(leftY);
+        if (lx != 0.0f || ly != 0.0f) {
+            float wRight[3], wBack[3];
+            mr_diorama_world_basis(wRight, wBack);
+            /* Viewer-aligned horizontal basis across the tabletop */
+            float fwdX = -wBack[0], fwdZ = -wBack[2];
+            float rightVx = wRight[0], rightVz = wRight[2];
+            float yawDeg = 0.0f;
+            if (vr_mr_diorama_viewer_yaw(&yawDeg)) {
+                const float rad = yawDeg * (MR_PI / 180.0f);
+                fwdX = -std::sin(rad);
+                fwdZ =  std::cos(rad);
+                /* Right vector = fwd x up(-Y? no, fwd x +Y in RH coords: (fwdZ, 0, -fwdX)) ->
+                 * GoldenEye bondFwd=(-sin,0,cos), wRight=bondFwd x up=(-cos,0,-sin). */
+                rightVx = -std::cos(rad);
+                rightVz = -std::sin(rad);
+            }
+            const float scale = mr_clamp(VrMrDioramaScale, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+            const float speed = scale * MR_UNITS_PER_METRE * 1.4f;
+            s_dioSpecPanX += (rightVx * lx + fwdX * ly) * speed * dt;
+            s_dioSpecPanZ += (rightVz * lx + fwdZ * ly) * speed * dt;
+            if (s_dioStageBoundsValid) {
+                const float midX = 0.5f * (s_dioStageMinX + s_dioStageMaxX);
+                const float midZ = 0.5f * (s_dioStageMinZ + s_dioStageMaxZ);
+                const float halfX = 0.5f * (s_dioStageMaxX - s_dioStageMinX);
+                const float halfZ = 0.5f * (s_dioStageMaxZ - s_dioStageMinZ);
+                s_dioSpecPanX = mr_clamp(s_dioSpecPanX, -halfX, halfX);
+                s_dioSpecPanZ = mr_clamp(s_dioSpecPanZ, -halfZ, halfZ);
+                (void)midX; (void)midZ;
+            }
+        }
     }
 }
 
@@ -587,7 +689,26 @@ extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
 
     float targetX = bondPos[0];
     float targetZ = bondPos[2];
-    if (s_dioStageBoundsValid) {
+    if (s_dioSpecOverview != 0 && s_dioStageBoundsValid) {
+        const float midX = 0.5f * (s_dioStageMinX + s_dioStageMaxX);
+        const float midZ = 0.5f * (s_dioStageMinZ + s_dioStageMaxZ);
+        if (!s_dioSpecAutoFitDone) {
+            const float radM = mr_clamp(VrMrDioramaRadius, VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
+            const float spanX = s_dioStageMaxX - s_dioStageMinX;
+            const float spanZ = s_dioStageMaxZ - s_dioStageMinZ;
+            const float maxSpan = std::max(spanX, spanZ);
+            const float denom = 2.0f * radM * 0.90f * MR_UNITS_PER_METRE;
+            if (denom > 1.0f && maxSpan > 10.0f) {
+                VrMrDioramaScale = mr_clamp(maxSpan / denom, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+            }
+            s_dioSpecPanX = 0.0f;
+            s_dioSpecPanZ = 0.0f;
+            s_dioSpecAutoFitDone = true;
+            snapped = true;
+        }
+        targetX = midX + s_dioSpecPanX;
+        targetZ = midZ + s_dioSpecPanZ;
+    } else if (s_dioStageBoundsValid) {
         float wRight[3], wBack[3];
         mr_diorama_world_basis(wRight, wBack);
         const float scale  = mr_clamp(VrMrDioramaScale, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
@@ -1296,6 +1417,9 @@ extern "C" void vr_mr_reset_scene(void) {
     vr_mr_room_clear();
     s_dioUserYaw = 0.0f;
     s_dioStageYawSet = false;
+    s_dioSpecPanX = 0.0f;
+    s_dioSpecPanZ = 0.0f;
+    s_dioSpecAutoFitDone = false;
     mr_queue_haptic(0, 0.45f, 0.05f);
     MR_LOGI("mr_room: scene reset (all plucked characters returned & diorama spin cleared)");
 }
@@ -1391,7 +1515,7 @@ extern "C" void vr_mr_pluck_begin_frame(void) {
 extern "C" void vr_mr_pluck_add_candidate(int entityId, int isBond,
                                           const float worldPos[3], const float viewPos[3],
                                           float visScale) {
-    if (!vr_mr_active() || s_candCount >= MR_MAX_CANDIDATES) return;
+    if (s_mrReadOnly || !vr_mr_active() || s_candCount >= MR_MAX_CANDIDATES) return;
     if (vr_mr_room_is_plucked(entityId)) return;
 
     MrPluckCandidate &c = s_cands[s_candCount];
@@ -1506,7 +1630,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
         if (s_tracers[i].ttl > 0.0f) s_tracers[i].ttl -= dt;
     }
 
-    if (!vr_mr_active()) {
+    if (s_mrReadOnly || !vr_mr_active()) {
         s_prevGrip[0] = s_prevGrip[1] = 0;
         s_hoverKind[0] = s_hoverKind[1] = 0;
         return;

@@ -71,7 +71,7 @@ extern void gevrBeanSetEnabled(int on);
 extern int gevrTexpackFillAvailable(void);
 extern float VrScreenDistance, VrScreenFov;
 extern int VrScreenCurved, VrScreenPassthrough;
-extern int VrMixedReality, VrMrDioramaRoofCut;
+extern int VrMixedReality, VrMrDioramaRoofCut, VrMrSpectatorOverview, VrMrSpectatorCleanHud;
 extern float VrMrDioramaScale, VrMrDioramaRadius, VrMrDioramaRoofHeight;
 extern int vr_mr_supported(void);
 extern const char *vr_mr_blocked_reason(void);
@@ -158,20 +158,21 @@ typedef struct Row {
 static const char *blockedCurved(void) { return vr_screen_curve_supported() ? NULL : "Not on this headset"; }
 static const char *blockedPassthrough(void) { return vr_passthrough_supported() ? NULL : "Not on this headset"; }
 /* Unified Play mode: 0 Flat screen, 1 Stereo VR, 2 Window, 3 Diorama.
- * Window & Diorama are solo-only so online/multiplayer never allows ceiling X-ray
- * or third-person wall peeking. */
+ * Window & Diorama are strictly solo or permanent voluntary spectator only
+ * (never active, eliminated, or late-join online combatants). */
 static const char *const s_playModeNames[] = { "Flat screen", "Stereo VR", "Window", "Diorama" };
-static int playModePositions(void) { return netIsActive() ? 2 : 4; }
+static int mrAllowedNow(void) { return !netIsActive() || netLocalIsPermanentSpectator(); }
+static int playModePositions(void) { return mrAllowedNow() ? 4 : 2; }
 static int playModeGet(void) {
     if (!VrPlayMode) return 0;
-    if (netIsActive()) return 1;
+    if (!mrAllowedNow()) return 1;
     if (VrMixedReality == 1) return 2;
     if (VrMixedReality == 2) return 3;
     return 1;
 }
 static void playModeSet(int i) {
     const int prev = playModeGet();
-    if (netIsActive() && i > 1) i = 1;
+    if (!mrAllowedNow() && i > 1) i = 1;
     if (i <= 0) {
         VrPlayMode = 0;
         VrMixedReality = 0;
@@ -244,8 +245,9 @@ static const char *blockedAllyHealth(void)
 }
 
 static int shownThirdPerson(void) { return VrThirdPerson != 0 && !VrPlayMode; }
-static int shownMrDiorama(void) { return !netIsActive() && VrPlayMode != 0 && VrMixedReality == 2; }
+static int shownMrDiorama(void) { return mrAllowedNow() && VrPlayMode != 0 && VrMixedReality == 2; }
 static int shownMrDioramaDollhouse(void) { return shownMrDiorama() && VrMrDioramaRoofCut == 1; }
+static int shownMrSpectator(void) { return netIsActive() ? netLocalIsPermanentSpectator() : shownMrDiorama(); }
 static const int s_mrRoofCutVals[] = { 0, 1, 2 };
 static const char *const s_mrRoofCutNames[] = { "Off", "Dollhouse", "View" };
 static int shownDismember(void) { return VrRagdolls && VrDismemberment; }
@@ -1058,7 +1060,7 @@ static const Row s_rows[] = {
 
     /* Display */
     { .label = "Play mode", .headset = 1,
-      .tooltip = "Stereo VR: you are Bond. Flat screen: 2D screen. Window & Diorama (solo only): "
+      .tooltip = "Stereo VR: you are Bond. Flat screen: 2D screen. Window & Diorama (solo & spectators): "
                  "hold both grips to move/spin/scale, R-stick = table size, L-stick = ceiling height, L-grip+Y = reset.",
       .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_PLAY), .where = GEVR_SET_BOTH,
       .cpositions = playModePositions, .cget = playModeGet, .cset = playModeSet, .ctext = playModeText,
@@ -1066,9 +1068,9 @@ static const Row s_rows[] = {
     /* Diorama tuning rows: in-game right under Play mode (Display), and in the launcher's
      * Comfort & display > Mixed reality sub-tab so neither Play > General nor Graphics ever scrolls. */
     { .label = "Diorama scale", .headset = 1,
-      .tooltip = "Diorama miniature scale (higher is smaller on your table).",
+      .tooltip = "Diorama miniature scale (higher is smaller on your table; up to 1:180 for large multiplayer arenas).",
       .kind = GEVR_SET_RANGE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_BOTH,
-      .fvar = &VrMrDioramaScale, .lo = 10.0f, .hi = 80.0f, .step = 2.0f, .scale = 1.0f, .fmt = "1:%.0f", .def = 30.0f,
+      .fvar = &VrMrDioramaScale, .lo = 10.0f, .hi = 180.0f, .step = 5.0f, .scale = 1.0f, .fmt = "1:%.0f", .def = 30.0f,
       .shown = shownMrDiorama },
     { .label = "Diorama table", .headset = 1,
       .tooltip = "Diorama cutaway radius on your table, metres.",
@@ -1086,6 +1088,15 @@ static const Row s_rows[] = {
       .kind = GEVR_SET_RANGE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_BOTH,
       .fvar = &VrMrDioramaRoofHeight, .lo = 1.8f, .hi = 12.0f, .step = 0.2f, .scale = 1.0f, .fmt = "%.1f m", .def = 2.5f,
       .shown = shownMrDioramaDollhouse },
+    { .label = "Spectator view", .headset = 1,
+      .tooltip = "Diorama spectator camera: Overview centers the full arena (L-stick pan, R-stick orbit/zoom); "
+                 "Follow tracks one player (A/B cycle). Toggle live with X.",
+      .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_BOTH,
+      .ivar = &VrMrSpectatorOverview, .off = "Follow", .on = "Overview", .def = 1, .shown = shownMrDiorama },
+    { .label = "Clean HUD", .headset = 1,
+      .tooltip = "Hides spectator labels, HUD notices, stats, crosshair and nameplates for clean recording. Toggle live with Y.",
+      .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_BOTH,
+      .ivar = &VrMrSpectatorCleanHud, .def = 0, .shown = shownMrSpectator },
     /* Refresh and SpaceWarp: the launcher's with the other graphics rows (Comfort & display >
      * Graphics), General having run out of room */
     { .label = "Refresh", .tooltip = "The headset's display rate. Auto leaves it to the headset.", .kind = GEVR_SET_CHOICE,
