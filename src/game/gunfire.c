@@ -1326,6 +1326,14 @@ void gunUpdateAndFire(GUNHAND handnum)
 
             if (hand->field_87D != 0)
             {
+#ifdef GEVR
+                {
+                    /* #386: the flash lights the room round the muzzle (field_B58, world) */
+                    extern void gevrDlightPlayerGunFlash(s32 handnum, const coord3d *muzzle, s32 item);
+
+                    gevrDlightPlayerGunFlash(handnum, &hand->field_B58, item);
+                }
+#endif
                 if (flashvisptr != NULL)
                 {
                     *flashvisptr = 1;

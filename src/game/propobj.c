@@ -7131,6 +7131,9 @@ s32 objTick(struct PropRecord *prop)
 						if (sp10C != NULL)
 						{
 							bullet_spark_create(&sp110, 1, 26.0f, (s16) sp10C->room);
+#ifdef GEVR
+							{ extern void gevrDlightSpark(f32 x, f32 y, f32 z, s32 room); gevrDlightSpark((&sp110)->x, (&sp110)->y, (&sp110)->z, sp10C->room); }   /* #386 */
+#endif
 						}
 
 						recall_joy2_hits_edit_flag(14, &sp110, -1);
@@ -10668,6 +10671,9 @@ void objHit(ShotData *shotdata, BulletHit *hit)
     }
 
     bullet_spark_create(&pos, 1, 26.0f, rootprop->stan->room);
+#ifdef GEVR
+    { extern void gevrDlightSpark(f32 x, f32 y, f32 z, s32 room); gevrDlightSpark((&pos)->x, (&pos)->y, (&pos)->z, rootprop->stan->room); }   /* #386 */
+#endif
 
     if ((objIsHealthy(obj) && objIsMortal(obj)) && (hit->countsAsPenetration != 0))
     {
@@ -13458,6 +13464,13 @@ void chrRenderHeldWeapon(void *renderContext, GUNHAND hand, Gfx **gdl)
                     extern void gevrPullNoteHeldGun(PropRecord *gun, const Mtxf *m, s32 drawn);
 
                     gevrPullNoteHeldGun(prop, renderData.basemtx, gdl != NULL);
+                }
+                if (gdl != NULL && weaponIsGunfireVisible(prop))
+                {
+                    /* #386: the flash lights the room round the hand that holds it */
+                    extern void gevrDlightChrGunFlash(ChrRecord *chr, s32 hand, const Mtxf *handmtx, s32 item);
+
+                    gevrDlightChrGunFlash(chr, hand, renderData.basemtx, ((WeaponObjRecord *)weaponObj)->weaponnum);
                 }
 #endif
 

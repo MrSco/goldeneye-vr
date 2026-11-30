@@ -71,6 +71,8 @@ static const void *s_depthPullFirstPicture;
  * it: shade alpha scaled, blended without depth writes, on the CPU path. */
 static uint8_t s_beanFadeAlpha = 255;
 extern uint8_t gevrFadeDepthAlpha;   /* gfx_opengl.cpp: VR_FADE_DEPTH, the fading prop's fade */
+extern int gevrDlSetId;              /* gfx_opengl.cpp: dynamic lights (#386), the view's staged set */
+extern uint8_t gevrDlMask;           /* ... and the lights the room being drawn lets in */
 /* G_GEVR_NODE_STATE: a Bean model list under the state the game set for the
  * node it replaces (DAB xblaMeshApplyNodeMode, xblaMeshSetSpanMode). ON while
  * the game asks; a list SAVEs that state at its start, APPLYs it per batch
@@ -5544,6 +5546,22 @@ static void gfx_run_dl(Gfx* cmd) {
                     gfx_opengl_draw_volumetric((int)(tag_w1 & 0xFFFFu));
                     break;
                 }
+                if ((tag_w1 & 0xFFFF0000u) == 0x56650000u) {
+                    // GEVR_DL_TAG_MASK_PREFIX (#386, bg.c): the lights of the view's set
+                    // that reach the room drawn next (gevr_dlight.h)
+                    if (gevrDlMask != (uint8_t)(tag_w1 & 0xFF)) {
+                        gfx_flush();
+                        gevrDlMask = (uint8_t)(tag_w1 & 0xFF);
+                    }
+                    break;
+                }
+                if ((tag_w1 & 0xFFFF0000u) == 0x56660000u) {
+                    // GEVR_DL_TAG_SET_PREFIX (#386, lv.c): this view's staged lights
+                    gfx_flush();
+                    gevrDlSetId = (int)(tag_w1 & 0xFFFF);
+                    gevrDlMask = 0;
+                    break;
+                }
                 if ((tag_w1 & 0xFFFF0000u) == 0x56630000u) {
                     // VR_DEPTH_PULL_NEXT (model.c): the render mode set next is a held
                     // model's first list (1) or second (2) (s_depthPull)
@@ -6101,6 +6119,8 @@ static void gfx_run_dl(Gfx* cmd) {
 static void gfx_sp_reset() {
     s_beanFadeAlpha = 255;
     gevrFadeDepthAlpha = 255;
+    gevrDlSetId = -1;   // #386: no lights until a view stages its set
+    gevrDlMask = 0;
     s_beanNodeOn = s_beanNodeSaved = s_beanNodePrimTouched = s_beanModelCull = false;
     s_beanPass = 0;
     s_beanBatchXlu = s_beanPassSkip = false;

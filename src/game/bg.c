@@ -1,6 +1,7 @@
 #include <ultra64.h>
 #ifdef GEVR
 #include "gevr_ragdoll.h"
+#include "gevr_dlights.h"
 #endif
 #include <PR/os.h>
 #include <PR/gbi.h>
@@ -768,6 +769,9 @@ Gfx *sub_GAME_7F0B3C8C(Gfx *gdl)
         {
             if (i == dword_CODE_bss_8007FFA0[j].unk1)
             {
+#ifdef GEVR
+                gdl = gevrDlightRoomTag(gdl, dword_CODE_bss_8007FFA0[j].roomid);   /* #386: the lights reaching it */
+#endif
                 gSPMatrix(gdl++, osVirtualToPhysical((void*)currentPlayerGetProjectionMatrix()), (G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION));
                 gdl = fogRenderClearFogMode(gdl);
  
@@ -834,6 +838,8 @@ Gfx *sub_GAME_7F0B3C8C(Gfx *gdl)
         /* scorches and bullet holes are coloured by their vertices: no lighting or generated
          * texture coordinates left on by the last model drawn (a lit Bean prop's list did) */
         gSPClearGeometryMode(gdl++, G_LIGHTING | G_TEXTURE_GEN | G_TEXTURE_GEN_LINEAR);
+        /* #386: scorches, holes and ragdolls lie across rooms: every light of the view */
+        gdl = gevrDlightRoomTag(gdl, -1);
 #endif
         gdl = explosionRenderScorchBuffer(gdl);
         gdl = explosionCallRenderBulletImpactOnProp(gdl);
@@ -883,6 +889,9 @@ Gfx *sub_GAME_7F0B3C8C(Gfx *gdl)
 #endif
             if (i == dword_CODE_bss_8007FFA0[k].unk1)
             {
+#ifdef GEVR
+                gdl = gevrDlightRoomTag(gdl, dword_CODE_bss_8007FFA0[k].roomid);   /* #386 */
+#endif
                 gSPMatrix(gdl++, osVirtualToPhysical((void*)get_BONDdata_field_10E0()), (G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION));
                 gdl = fogSetRenderFogColor(
                     bgScissorCurrentPlayerViewF(

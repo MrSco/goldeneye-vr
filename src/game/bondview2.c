@@ -962,6 +962,14 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: volumetric explosions %s", VrVolumetricExplosions ? "on" : "off");
             continue;
         }
+        /* "dl0" / "dl1" / "dl2": dynamic lights (#386) off / explosions / all, for A/B profiling */
+        if (strcasecmp(word, "dl0") == 0 || strcasecmp(word, "dl1") == 0 || strcasecmp(word, "dl2") == 0)
+        {
+            extern void gevrDlightSetMode(int mode);
+            gevrDlightSetMode(word[2] - '0');
+            sysLogPrintf(LOG_NOTE, "cheathook: dynamic lights %c", word[2]);
+            continue;
+        }
         /* "boom<N>": spawn N grenade explosions (type 0xD, default 1, max 6) directly
          * ahead of Bond for repeatable A/B smoke & fireball performance benchmarks */
         if (strncasecmp(word, "boom", 4) == 0)

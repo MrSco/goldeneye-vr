@@ -55,7 +55,7 @@ inline KeyScope iniKeyScope(const std::string &k)
         "MasterVolume",   // a phone's speaker and a living room's TV want their own
         // what the device's chip and screen can carry: a PC's eye resolution on a Quest
         // would cost it its frame rate
-        "EyeResolution", "TextureAniso", "VolumetricExplosions",
+        "EyeResolution", "TextureAniso", "VolumetricExplosions", "DynamicLights",
         "GyroAim", "GyroSpeed",   // a phone's or tablet's gyroscope
     };
     for (const char *d : kind) {

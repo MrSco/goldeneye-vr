@@ -929,6 +929,10 @@ Gfx* lvlRender(Gfx* DL)
         extern bool netIsActive(void);
         extern int netGetLocalSlot(void);
         gevrVolumetricBeginFrame();
+        {
+            extern void gevrDlightFrame(s32 clockTicks);
+            gevrDlightFrame(g_ClockTimer);   /* #386: the lights' envelopes, explosions report in */
+        }
         if (g_ClockTimer > 0) {
             f32 dt = (g_ClockTimer < 15 ? (f32)g_ClockTimer : 15.0f) * (1.0f / 60.0f);
             g_gevrVolumetricTimeSec += dt;
@@ -1198,7 +1202,19 @@ Gfx* lvlRender(Gfx* DL)
             }
 
             propsTickPlayer();
+#ifdef GEVR
+            {
+                extern Gfx *gevrDlightBeginView(Gfx *gdl);
+                DL = gevrDlightBeginView(DL);   /* #386: this view's lights, before its rooms */
+            }
+#endif
             DL = bgLevelRender(DL);
+#ifdef GEVR
+            {
+                extern Gfx *gevrDlightEndView(Gfx *gdl);
+                DL = gevrDlightEndView(DL);
+            }
+#endif
 
             if (get_debug_portal_flag())
             {

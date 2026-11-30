@@ -1773,6 +1773,9 @@ void chraiDefaultWeaponFireHandler(s32 hand)
             if (createSpark)
             {
                 bullet_spark_create(finalpos, 1, 26.0f, bestroom);
+#ifdef GEVR
+                { extern void gevrDlightSpark(f32 x, f32 y, f32 z, s32 room); gevrDlightSpark((finalpos)->x, (finalpos)->y, (finalpos)->z, bestroom); }   /* #386 */
+#endif
             }
         }
     }

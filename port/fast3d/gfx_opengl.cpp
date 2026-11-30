@@ -29,6 +29,7 @@
 #include "gevr_hud_bounds.h"
 #include "gevr_vertex_ownership.h"
 #include "gevr_volumetric.h"
+#include "gevr_dlight.h"
 /* Inclusive CPU timings, only with Show stats. RAII balances early returns;
  * draw_issue is nested in draw_batch, shader_bind may nest in shader_compile. */
 class GevrCpuSection {
@@ -380,6 +381,11 @@ struct ShaderProgram {
     GLint reprojLocation;      // GoldenEye (issue #53): the in-between frame's redraw
     GLint reprojVPLocation;
     GLint zTintLocation;       // GoldenEye (issue #72): gevr_zdebug.txt's depth-state tint
+    // Dynamic lights (#386, gevr_dlight.h): the room's mask, the view's lights, the
+    // projection that makes camera space of aVtxPos; what was last set on this program
+    GLint dlMaskLocation, dlPosLocation, dlColLocation, dlHeadPLocation;
+    uint32_t dlGen;
+    int dlMaskSet;
 
     // GoldenEye: static meshes (gevr_static_mesh.h). A program's mesh variant
     // (gevr_mesh_program) is the same program with a vertex shader that reads a
@@ -829,6 +835,50 @@ static bool s_opaqueDepthWrite;
  * user 2026-10-30). Its depth-only draw keeps the pixels as solid as the fade.
  */
 uint8_t gevrFadeDepthAlpha = 255;
+/*
+ * Dynamic lights (#386, gfx_pc.cpp GEVR_DL_TAG_*): the view's staged light set
+ * (gevrDlightGetSet, -1 none) and the mask of its lights the room being drawn
+ * lets in. A draw keeps both (GevrEyeDraw, GevrScopeDraw) for its redraws.
+ */
+int gevrDlSetId = -1;
+uint8_t gevrDlMask;
+
+/* the set a draw was made with: none when its ring slot has been reused since */
+static const GevrDlightSet* gevr_dl_set(int id, uint32_t gen)
+{
+    const GevrDlightSet* set = gevrDlightGetSet(id);
+    return (set && set->gen == gen && set->count) ? set : NULL;
+}
+
+/* the bound program's lights for a draw: its set, and the mask of the set's lights it takes */
+static void gevr_dl_apply(struct ShaderProgram* prg, const GevrDlightSet* set, uint8_t mask)
+{
+    if (prg == NULL || prg->dlMaskLocation < 0) return;
+    if (set) mask &= (uint8_t)((1u << set->count) - 1u);
+    else mask = 0;
+    if (mask && prg->dlGen != set->gen) {
+        glUniform4fv(prg->dlPosLocation, (GLsizei)set->count, &set->posInvR[0][0]);
+        glUniform4fv(prg->dlColLocation, (GLsizei)set->count, &set->color[0][0]);
+        glUniform2f(prg->dlHeadPLocation, set->headP[0], set->headP[1]);
+        prg->dlGen = set->gen;
+    }
+    if (prg->dlMaskSet != (int)mask) {
+        glUniform1i(prg->dlMaskLocation, (GLint)mask);
+        prg->dlMaskSet = mask;
+    }
+}
+
+/* the draw being made now (gfx_pc.cpp's current tags) */
+static inline void gevr_dl_apply_live(struct ShaderProgram* prg)
+{
+    const GevrDlightSet* set = gevrDlMask ? gevrDlightGetSet(gevrDlSetId) : NULL;
+    gevr_dl_apply(prg, set && set->count ? set : NULL, gevrDlMask);
+}
+static inline uint32_t gevr_dl_live_gen(void)
+{
+    const GevrDlightSet* set = gevrDlMask ? gevrDlightGetSet(gevrDlSetId) : NULL;
+    return set ? set->gen : 0;
+}
 // ... and for the in-between frame's redraw (issue #53, gfx_vr_eye_replay)
 static GLint s_curViewport[4], s_curScissor[4];
 static bool s_eyeRec, s_eyeReady, s_eyeSpilled, s_eyeClearDepth;   // recording the eye pass / a frame to redraw / spilled / pending depth clear
@@ -1610,6 +1660,14 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         num_floats += cc_features.opt_alpha ? 4 : 3;
     }
 
+    // Dynamic lights (#386): the vertex in the game camera's space, as the redraw rebuilds it
+    // (x / P00, y / P11, -w); every program carries it, a draw with no lights skips it
+    const bool dlShader = gl_glsl_version >= 130;
+    if (dlShader) {
+        append_line(vs_buf, &vs_len, "uniform vec2 uDlHeadP;");
+        append_line(vs_buf, &vs_len, "OUTPUT vec3 vDlView;");
+    }
+
     append_line(vs_buf, &vs_len, "void main() {");
     if (s_buildMesh && s_buildStatic) {
         /*
@@ -1695,6 +1753,10 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         vs_len += sprintf(vs_buf + vs_len, "    vInput%d = aInput%d;\n", i + 1, i + 1);
     }
 
+
+    if (dlShader) {
+        append_line(vs_buf, &vs_len, "    vDlView = vec3(aVtxPos.x / uDlHeadP.x, aVtxPos.y / uDlHeadP.y, -aVtxPos.w);");
+    }
 
     // VR
     if (use_multiview) {
@@ -1865,6 +1927,13 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         append_line(fs_buf, &fs_len, "out vec4 outColor;");
     }
 
+    if (dlShader) {
+        append_line(fs_buf, &fs_len, "uniform int uDlMask;");
+        append_line(fs_buf, &fs_len, "uniform vec4 uDlPos[8];");
+        append_line(fs_buf, &fs_len, "uniform vec4 uDlCol[8];");
+        append_line(fs_buf, &fs_len, "INPUT vec3 vDlView;");
+    }
+
     append_line(fs_buf, &fs_len, "void main() {");
 
     for (int i = 0; i < 2; i++) {
@@ -1912,6 +1981,35 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
 
     append_line(fs_buf, &fs_len, "    texel = WRAP(texel, -0.51, 1.51);");
     append_line(fs_buf, &fs_len, "    texel = clamp(texel, 0.0, 1.0);");
+    if (dlShader) {
+        /*
+         * Dynamic lights (#386, gevr_dlight.h): each light the room's mask lets in
+         * brightens the surface by a smooth falloff to its radius, before fog. The
+         * rooms carry no normals: the face's own, from the screen derivatives, dims
+         * what faces away (a pillar's far side) without a hard terminator. Added in
+         * proportion to the surface's colour, with a little white so a dark wall
+         * still catches the flash, and the sum capped (GEVR_DL_PIXEL_CAP).
+         */
+        append_line(fs_buf, &fs_len, "    if (uDlMask != 0) {");
+        append_line(fs_buf, &fs_len, "        vec3 dlP = vDlView;");
+        append_line(fs_buf, &fs_len, "        vec3 dlN = cross(dFdx(dlP), dFdy(dlP));");
+        append_line(fs_buf, &fs_len, "        float dlNN = dot(dlN, dlN);");
+        append_line(fs_buf, &fs_len, "        dlN = dlNN > 1e-12 ? dlN * inversesqrt(dlNN) : vec3(0.0);");
+        append_line(fs_buf, &fs_len, "        if (dot(dlN, dlP) > 0.0) dlN = -dlN;");
+        append_line(fs_buf, &fs_len, "        vec3 dlSum = vec3(0.0);");
+        append_line(fs_buf, &fs_len, "        for (int i = 0; i < 8; i++) {");
+        append_line(fs_buf, &fs_len, "            if ((uDlMask & (1 << i)) == 0) continue;");
+        append_line(fs_buf, &fs_len, "            vec3 d = (uDlPos[i].xyz - dlP) * uDlPos[i].w;");
+        append_line(fs_buf, &fs_len, "            float dd = dot(d, d);");
+        append_line(fs_buf, &fs_len, "            if (dd >= 1.0) continue;");
+        append_line(fs_buf, &fs_len, "            float a = 1.0 - dd; a *= a;");
+        append_line(fs_buf, &fs_len, "            float f = (dlNN > 1e-12 && dd > 1e-8) ? 0.4 + 0.6 * max(dot(dlN, d * inversesqrt(dd)), 0.0) : 1.0;");
+        append_line(fs_buf, &fs_len, "            dlSum += uDlCol[i].rgb * (a * f);");
+        append_line(fs_buf, &fs_len, "        }");
+        append_line(fs_buf, &fs_len, "        dlSum = min(dlSum, vec3(1.2));");
+        append_line(fs_buf, &fs_len, "        texel.rgb = min(texel.rgb + dlSum * (texel.rgb * 0.85 + 0.15), vec3(1.0));");
+        append_line(fs_buf, &fs_len, "    }");
+    }
     // TODO discard if alpha is 0?
     if (cc_features.opt_fog) {
         if (cc_features.opt_alpha) {
@@ -2201,7 +2299,16 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         prg->scopeHeadPLocation = glGetUniformLocation(shader_program, "uHeadP");
     }
 
+    // Dynamic lights (#386): none set yet (a new program's uniforms are 0: no mask)
+    prg->dlMaskLocation = glGetUniformLocation(shader_program, "uDlMask");
+    prg->dlPosLocation = glGetUniformLocation(shader_program, "uDlPos");
+    prg->dlColLocation = glGetUniformLocation(shader_program, "uDlCol");
+    prg->dlHeadPLocation = glGetUniformLocation(shader_program, "uDlHeadP");
+    prg->dlGen = 0;
+    prg->dlMaskSet = 0;
+
     gfx_opengl_load_shader(prg);
+    if (prg->dlHeadPLocation >= 0) glUniform2f(prg->dlHeadPLocation, 1.0f, 1.0f);   // no division by 0 unlit
 
     return prg;
 }
@@ -2545,6 +2652,9 @@ struct GevrScopeDraw {
     uint32_t mesh; // 1 + scope mesh record, zero for the vertex ring
     uint32_t volumetric; // 1 + s_scopeVolBatches entry, zero for regular draws
     uint8_t mask;   // which scopes see it: bit (1 << hand)
+    uint8_t dlMask; // dynamic lights (#386): the room's mask, its set (gevrDlightGetSet) and that set's gen
+    int8_t dlSet;
+    uint32_t dlGen;
 };
 
 #define GEVR_SCOPE_RES 512
@@ -2695,6 +2805,9 @@ static GevrScopeDraw gevr_scope_draw_state(uint8_t mask, GLint first, GLsizei co
     d.decalDepth = gevr_decal_writes_depth();
     d.decalPull = s_drawDecalPull;
     d.faded = (uint8_t)(255 - gevrFadeDepthAlpha);
+    d.dlGen = gevr_dl_live_gen();
+    d.dlMask = d.dlGen ? gevrDlMask : 0;
+    d.dlSet = (int8_t)gevrDlSetId;
     return d;
 }
 
@@ -2978,6 +3091,7 @@ void gfx_vr_scope_render(void)
                 gfx_opengl_set_depth_mode(d.depth[0], d.depth[1], d.depth[2], d.depth[3], d.zmode);
             }
             if (gevrZDebugMode == 1) gevr_zdebug_apply(d.prg, true);
+            gevr_dl_apply(d.prg, d.dlMask ? gevr_dl_set(d.dlSet, d.dlGen) : NULL, d.dlMask);   // #386
             if (last == NULL || d.alpha[0] != last->alpha[0] || d.alpha[1] != last->alpha[1]) {
                 gfx_opengl_set_use_alpha(d.alpha[0], d.alpha[1]);
             }
@@ -3251,6 +3365,7 @@ static void gfx_opengl_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_
         }
     }
     gevr_eye_present_draw();
+    gevr_dl_apply_live(s_curPrg);   // #386
     s_uniCacheValid = use_multiview;   /* without multiview the eye uniforms are never cached */
 
     s_issueGunDecal = gevrGunDl;
@@ -3544,6 +3659,9 @@ struct GevrEyeDraw {
     uint32_t volumetric; // a volumetric smoke/explosion batch: 1 + s_eyeVolBatches entry
     uint8_t faded;     // 255 minus gevrFadeDepthAlpha: 0 a draw that does not fade
     bool clearDepthBefore;   // G_CLEAR_DEPTH_EXT before this draw (flat viewmodels on their own depth)
+    uint8_t dlMask;    // dynamic lights (#386): the room's mask, its set (gevrDlightGetSet) and that set's gen
+    int8_t dlSet;
+    uint32_t dlGen;
 };
 
 static std::vector<GevrEyeDraw> s_eyeDraws;
@@ -3695,6 +3813,7 @@ static bool gevr_eye_draw_joins(const GevrEyeDraw& a, const GevrEyeDraw& b)
         || a.decalZ || b.decalZ || a.decalDepth || b.decalDepth
         || a.gunDecal != b.gunDecal || a.decalPull != b.decalPull
         || a.isMenu != b.isMenu || a.hand != b.hand || a.zmode != b.zmode
+        || a.dlMask != b.dlMask || a.dlGen != b.dlGen
         || a.tex[0] != b.tex[0] || a.tex[1] != b.tex[1]
         || a.linear[0] != b.linear[0] || a.linear[1] != b.linear[1]
         || a.alpha[0] != b.alpha[0] || a.alpha[1] != b.alpha[1]
@@ -3761,6 +3880,9 @@ static void gevr_eye_keep(GLint first, GLsizei count, bool lineMode)
     d.volumetric = 0;
     d.faded = (uint8_t)(255 - gevrFadeDepthAlpha);
     d.clearDepthBefore = s_eyeClearDepth;
+    d.dlGen = gevr_dl_live_gen();
+    d.dlMask = d.dlGen ? gevrDlMask : 0;
+    d.dlSet = (int8_t)gevrDlSetId;
     s_eyeClearDepth = false;
     ++s_eyeKept;
     if (!s_eyeDraws.empty() && gevr_eye_draw_joins(s_eyeDraws.back(), d)) {
@@ -4123,6 +4245,7 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
             if (gCurIsMenuLoc >= 0) glUniform1i(gCurIsMenuLoc, d.isMenu ? 1 : 0);
             lastMenu = d.isMenu ? 1 : 0;
         }
+        gevr_dl_apply(d.prg, d.dlMask ? gevr_dl_set(d.dlSet, d.dlGen) : NULL, d.dlMask);   // #386
         for (int t = 0; t < 2; t++) {
             if (d.prg->used_textures[t]) {
                 if (!haveTexture[t] || replayTex[t] != d.tex[t]) {
@@ -4928,6 +5051,7 @@ static bool gfx_opengl_draw_mesh(void** gpu, const void* vertices, uint32_t num_
         glUniform4fv(mp->zTintLocation, 1, s_zDebugTints[gevrZDebugMode == 1 ? s_zDebugClass : 5]);
     }
     gevr_eye_present_draw();
+    gevr_dl_apply_live(mp);   // #386
     if (!kept || made != s_meshGpuMade || s_meshLazyVao != g->vao) glBindVertexArray(g->vao);
     if (!kept) gevr_mesh_clip(true);
     if (!kept || s_meshLazyCull != p->cull) gevr_mesh_cull(p->cull);
