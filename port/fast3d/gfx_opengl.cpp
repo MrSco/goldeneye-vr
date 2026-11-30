@@ -849,7 +849,7 @@ static float s_mrOccCam[4]  = { 0.0f, 0.0f, 0.0f, 0.0f };
 static float s_mrOccBond[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 static float s_mrRoofHeight = 2.5f;
 extern "C" void gfx_opengl_set_mr_roof_height(float metres) {
-    if (metres < 1.8f) metres = 1.8f;
+    if (metres < 0.35f) metres = 0.35f;
     if (metres > 12.0f) metres = 12.0f;
     if (metres != s_mrRoofHeight) {
         s_mrRoofHeight = metres;
@@ -2009,12 +2009,13 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
          * your headset, map move, and map rotation. Keeps everything around and behind
          * Bond full-height while smoothly clearing foreground cliffs, walls, and roofs
          * between your eyes and Bond. */
+        append_line(fs_buf, &fs_len, "            float mrViewS = mrDollhouse ? 1.0 : clamp(uMrRoofHeight, 0.35, 2.5);");
         append_line(fs_buf, &fs_len, "            vec2 mrToCam = mrC.xz - mrB.xz;");
         append_line(fs_buf, &fs_len, "            float mrCamXZ = length(mrToCam);");
         append_line(fs_buf, &fs_len, "            if (mrFade > 0.0 && mrCamXZ > 0.01) {");
         append_line(fs_buf, &fs_len, "                vec2 mrFwd = mrToCam / mrCamXZ;");
         append_line(fs_buf, &fs_len, "                float mrNear = dot(mrP.xz - mrB.xz, mrFwd);");
-        append_line(fs_buf, &fs_len, "                float mrFrontT = clamp((mrNear - 0.08) / 0.72, 0.0, 1.0);");
+        append_line(fs_buf, &fs_len, "                float mrFrontT = clamp((mrNear - (0.08 / mrViewS)) / (0.72 / mrViewS), 0.0, 1.0);");
         append_line(fs_buf, &fs_len, "                float mrInvT = 1.0 - mrFrontT;");
         append_line(fs_buf, &fs_len, "                float mrCutH = mrM * (1.45 + 20.0 * mrInvT * mrInvT);");
         append_line(fs_buf, &fs_len, "                if (mrH > mrCutH) mrFade = 0.0;");
@@ -2031,7 +2032,7 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         append_line(fs_buf, &fs_len, "                float mrMargin = min(0.30, (mrM * 2.3) / mrLen);");
         append_line(fs_buf, &fs_len, "                if (mrT > 0.0 && mrT < (1.0 - mrMargin)) {");
         append_line(fs_buf, &fs_len, "                    float mrD = length((mrP - mrC) - mrSeg * mrT);");
-        append_line(fs_buf, &fs_len, "                    float mrRad = mrM * (6.2 - 3.0 * mrT);");
+        append_line(fs_buf, &fs_len, "                    float mrRad = mrM * (6.2 - 3.0 * mrT) * mrViewS;");
         append_line(fs_buf, &fs_len, "                    if (mrD < mrRad) mrFade = min(mrFade, clamp((mrD - mrRad * 0.45) / (mrRad * 0.55), 0.0, 1.0));");
         append_line(fs_buf, &fs_len, "                }");
         append_line(fs_buf, &fs_len, "            }");

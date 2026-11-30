@@ -3562,6 +3562,24 @@ Gfx *gevrMrRenderWatchArm(Gfx *gdl, s32 *drawnOut)
     {
         gevrMtxMul(&matrices[i], &corr, &matrices[i]);
     }
+    /* Pin Bond's actual 3D hand PALM center (not the watch/wrist!) directly onto `pos`
+     * (= vr_mr.cpp's holdTip / gpos), so plucked Bond is held in your hand rather than
+     * on your wrist regardless of VrGunOffZ / BeanGunOff! */
+    {
+        f32 palm[3];
+        if (gevrWatchHandDl() != NULL && gevrWatchArmPalm(matrices, palm))
+        {
+            const f32 dx = pos[0] - palm[0];
+            const f32 dy = pos[1] - palm[1];
+            const f32 dz = pos[2] - palm[2];
+            for (i = 0; i < n; i++)
+            {
+                matrices[i].m[3][0] += dx;
+                matrices[i].m[3][1] += dy;
+                matrices[i].m[3][2] += dz;
+            }
+        }
+    }
 
     gevrWatchArmHands(matrices, mirror);
     {
@@ -17515,6 +17533,7 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
         extern void gfx_opengl_set_mr_clip(int active, const float mat[16]);
         extern void gfx_opengl_set_mr_occlusion(int active, const float cam[4], const float bond[4]);
         extern void gfx_opengl_set_mr_roof_height(float metres);
+        extern float vr_mr_diorama_view_scale(void);
         extern float VrMrDioramaRoofHeight;
         if (g_gevrStereo && g_CurrentPlayer->cameramode != 1 && vr_mr_diorama_active())
         {
@@ -17550,7 +17569,7 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
                     occMode = vr_mr_diorama_occlusion(cam_pos.f, g_CurrentPlayer->field_488.pos.f, occCam, occBond);
                     if (occMode > 0)
                     {
-                        gfx_opengl_set_mr_roof_height(VrMrDioramaRoofHeight);
+                        gfx_opengl_set_mr_roof_height(occMode == 2 ? VrMrDioramaRoofHeight : vr_mr_diorama_view_scale());
                         gfx_opengl_set_mr_occlusion(occMode, occCam, occBond);
                     }
                     else

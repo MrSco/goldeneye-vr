@@ -3950,6 +3950,14 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 vr_mr_grab(mrAdjusting ? 1 : 0, right.x, right.y, dt);
                 if (mrAdjusting) {
                     vr_mr_grab_roof_height(left.y, dt);
+                    static bool roofBtnWas = false;
+                    const bool roofBtn = vr_mr_diorama_active() && (get_button_state(0, "a") || get_button_state(1, "a"));
+                    if (roofBtn && !roofBtnWas) {
+                        extern int vr_mr_cycle_roof_cut(void);
+                        const int rc = vr_mr_cycle_roof_cut();
+                        gevrNotifyModeChange(rc == 1 ? "Diorama roofs: Dollhouse" : rc == 2 ? "Diorama roofs: View" : "Diorama roofs: Off");
+                    }
+                    roofBtnWas = roofBtn;
                     static bool resetBtnWas = false;
                     const bool resetBtn = get_button_state(0, "b") || get_button_state(1, "b");
                     if (resetBtn && !resetBtnWas) {
@@ -3960,7 +3968,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                     resetBtnWas = resetBtn;
                     adjusting = true;
                     mrChanged = true;
-                    npad->button &= ~(L_TRIG | R_TRIG | B_BUTTON);
+                    npad->button &= ~(L_TRIG | R_TRIG | A_BUTTON | B_BUTTON);
                 } else if (mrChanged) {
                     vrSettingsSave();
                     mrChanged = false;

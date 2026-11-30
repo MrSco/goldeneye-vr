@@ -4338,7 +4338,7 @@ extern "C" void gevrLauncherRun(void)
                 if (sub == GEVR_LSUB_MR) {
                     int mrIds[8];
                     note("Window & Diorama (solo): hold both grips to move, rotate and scale; "
-                         "right stick = table size; left stick = ceiling height; left grip + Y = reset.");
+                         "right stick = table size; left stick = ceiling/view cut; A/X = cycle roof mode; B/Y = reset.");
                     if (!settings.sectionRows(GEVR_LSEC_MR, GEVR_SET_LAUNCHER, mrIds, 8)) {
                         ImGui::Spacing();
                         note("Select Play mode: Diorama on Play > General to tune tabletop scale, table size and ceiling cutoff.");

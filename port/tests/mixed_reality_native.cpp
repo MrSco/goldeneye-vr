@@ -279,6 +279,16 @@ static void test_diorama_camera_and_cutaway() {
     vr_mr_grab_roof_height(-1.0f, 3.0f); /* lower down to min clamp */
     check(nearf(VrMrDioramaRoofHeight, VR_MR_DIORAMA_ROOF_MIN, 1e-3f), "Dollhouse ceiling height clamps cleanly at min");
     VrMrDioramaRoofHeight = 2.5f;
+    /* Quick roof-mode cycle (Dollhouse -> View -> Off -> Dollhouse) and non-hijacking View tunnel scale */
+    check(vr_mr_cycle_roof_cut() == 2 && VrMrDioramaRoofCut == 2, "vr_mr_cycle_roof_cut switches Dollhouse -> View");
+    const float viewScale0 = vr_mr_diorama_view_scale();
+    vr_mr_grab_roof_height(1.0f, 0.50f);
+    check(VrMrDioramaRoofCut == 2 && vr_mr_diorama_view_scale() > viewScale0 + 0.3f,
+          "L-stick in View mode widens view cutaway without hijacking back to Dollhouse");
+    check(vr_mr_cycle_roof_cut() == 0 && VrMrDioramaRoofCut == 0, "vr_mr_cycle_roof_cut switches View -> Off");
+    vr_mr_grab_roof_height(1.0f, 0.50f);
+    check(VrMrDioramaRoofCut == 0, "L-stick in Off mode keeps roofs Off");
+    check(vr_mr_cycle_roof_cut() == 1 && VrMrDioramaRoofCut == 1, "vr_mr_cycle_roof_cut cycles Off -> Dollhouse");
     vr_mr_grab(0, 0.0f, 0.0f, 0.016f);
 
     /* Online / multiplayer lockout: disables Window & Diorama immediately while preserving saved pref */

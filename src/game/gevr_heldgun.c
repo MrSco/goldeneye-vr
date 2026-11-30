@@ -752,9 +752,10 @@ s32 gevrHeldGunCompute(ChrRecord *chr, PropRecord *weapon, GUNHAND hand, Mtxf *b
     gevrHeldGunMatrices(h, &root, mtx);
 
     /* the muzzle flash while the copy fires, at the muzzle (gunfire.c's first-person flash).
-     * Pose BOTH mtx[1] (Switches[3], muzzle flash) AND mtx[2] (Switches[2], flash star) — plus
-     * mtx[3] (Switches[4]) on skeleton_gun_kf7 — relative to mtx[1] so the star sits at the
-     * barrel tip instead of back at root (the character's hand) on the AK-47 and other guns. */
+     * Pose mtx[1] (Switches[3]) right at the barrel tip with random barrel-axis roll, and
+     * billboard mtx[2] (Switches[2], the star) facing the viewer AT THE EXACT SAME MUZZLE POINT
+     * (mtx[1].m[3]) rather than offset forward along Z — so side-on views in Diorama/hand-held
+     * mode show ONE unified 3D flash instead of two separated parallel sprites. */
     if (h->Switches[1] != NULL && (rw = modelGetNodeRwData(&inst->model, h->Switches[1])) != NULL)
     {
         rw->Raw.unk00 = weaponIsGunfireVisible(weapon) && h->Switches[3] != NULL && h->numMatrices > 1;
@@ -763,8 +764,10 @@ s32 gevrHeldGunCompute(ChrRecord *chr, PropRecord *weapon, GUNHAND hand, Mtxf *b
         {
             Mtxf flash;
             WeaponStats *stats = get_ptr_item_statistics((ITEM_IDS)item);
+            f32 spin = (randomGetNext() * (1.0f / M_U32_MAX_VALUE_F)) * M_TAU_F;
 
-            matrix_4x4_set_identity_and_position((coord3d *)h->Switches[3]->Data, &flash);
+            matrix_4x4_set_rotation_around_z(spin, &flash);
+            matrix_4x4_set_position((coord3d *)h->Switches[3]->Data, &flash);
             if (stats != NULL)
             {
                 matrix_column_3_scalar_multiply(stats->MuzzleFlashExtension, flash.m[0]);
@@ -774,18 +777,22 @@ s32 gevrHeldGunCompute(ChrRecord *chr, PropRecord *weapon, GUNHAND hand, Mtxf *b
             if (h->numSwitches > 2 && h->Switches[2] != NULL && h->numMatrices > 2)
             {
                 Mtxf star;
-                f32 spin = (randomGetNext() * (1.0f / M_U32_MAX_VALUE_F)) * M_TAU_F;
-                matrix_4x4_set_rotation_around_z(spin, &star);
-                matrix_4x4_set_position((coord3d *)h->Switches[2]->Data, &star);
-                matrix_4x4_multiply(&mtx[1], &star, &mtx[2]);
+                f32 rootScale = sqrtf(root.m[0][0] * root.m[0][0]
+                                    + root.m[0][1] * root.m[0][1]
+                                    + root.m[0][2] * root.m[0][2]);
+                f32 starSpin = (randomGetNext() * (1.0f / M_U32_MAX_VALUE_F)) * M_TAU_F;
+                coord3d mpos = { mtx[1].m[3][0], mtx[1].m[3][1], mtx[1].m[3][2] };
+
+                matrix_4x4_align(&star, starSpin, -mpos.x, -mpos.y, -mpos.z);
+                matrix_scalar_multiply(rootScale * 0.85f, star.m[0]);
+                matrix_4x4_set_position(&mpos, &star);
+                matrix_4x4_copy(&star, &mtx[2]);
             }
             if (h->Skeleton == &skeleton_gun_kf7 && h->numSwitches > 4 && h->Switches[4] != NULL && h->numMatrices > 3)
             {
-                Mtxf star2;
-                f32 spin = (randomGetNext() * (1.0f / M_U32_MAX_VALUE_F)) * M_TAU_F;
-                matrix_4x4_set_rotation_around_z(spin, &star2);
-                matrix_4x4_set_position((coord3d *)h->Switches[4]->Data, &star2);
-                matrix_4x4_multiply(&mtx[1], &star2, &mtx[3]);
+                /* Collapse the secondary KF7/ZMG star onto the same muzzle point so no detached
+                 * extra sprite floats ahead of the barrel or back at the character's hand. */
+                matrix_4x4_copy(&mtx[2], &mtx[3]);
             }
         }
     }

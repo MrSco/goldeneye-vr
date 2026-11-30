@@ -402,6 +402,8 @@ int vr_mr_stencil_mask_active(void) { return 0; }
 void vr_mr_recenter(void) { }
 void vr_mr_grab(int active, float stickX, float stickY, float dt) { (void)active; (void)stickX; (void)stickY; (void)dt; }
 void vr_mr_grab_roof_height(float stickY, float dt) { (void)stickY; (void)dt; }
+int vr_mr_cycle_roof_cut(void) { return 1; }
+float vr_mr_diorama_view_scale(void) { return 1.0f; }
 int vr_mr_is_grabbing(void) { return 0; }
 void vr_mr_diorama_set_stage_bounds(float minX, float maxX, float minZ, float maxZ) {
     (void)minX; (void)maxX; (void)minZ; (void)maxZ;

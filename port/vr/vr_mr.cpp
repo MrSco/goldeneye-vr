@@ -526,22 +526,45 @@ extern "C" void vr_mr_grab(int active, float stickX, float stickY, float dt) {
 }
 
 static void mr_queue_haptic(int hand, float amp, float dur);
+static float s_dioViewScale = 1.0f; /* View-mode sightline tunnel scale [0.4, 2.2] */
+
+extern "C" float vr_mr_diorama_view_scale(void) {
+    return s_dioViewScale;
+}
+
+extern "C" int vr_mr_cycle_roof_cut(void) {
+    /* Cycle Dollhouse (1) -> View (2) -> Off (0) -> Dollhouse (1) */
+    if (VrMrDioramaRoofCut == 1) VrMrDioramaRoofCut = 2;
+    else if (VrMrDioramaRoofCut == 2) VrMrDioramaRoofCut = 0;
+    else VrMrDioramaRoofCut = 1;
+    mr_queue_haptic(0, 0.30f, 0.03f);
+    return VrMrDioramaRoofCut;
+}
 
 extern "C" void vr_mr_grab_roof_height(float stickY, float dt) {
     if (!s_grabbing || !vr_mr_diorama_active() || dt <= 0.0f) return;
     if (std::fabs(stickY) <= 0.22f) return;
-    if (VrMrDioramaRoofCut != 1) {
-        VrMrDioramaRoofCut = 1; /* activate Dollhouse slice immediately when adjusting height */
-    }
-    const float prev = mr_clamp(VrMrDioramaRoofHeight, VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX);
-    const float next = mr_clamp(prev + stickY * 3.4f * dt, VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX);
-    VrMrDioramaRoofHeight = next;
-    /* Crisp haptic tick when crossing the 2.5m default detent or hitting min/max bounds */
-    const bool hitDefault = (prev < 2.5f && next >= 2.5f) || (prev > 2.5f && next <= 2.5f);
-    const bool hitBound   = (next <= VR_MR_DIORAMA_ROOF_MIN && prev > VR_MR_DIORAMA_ROOF_MIN)
-                         || (next >= VR_MR_DIORAMA_ROOF_MAX && prev < VR_MR_DIORAMA_ROOF_MAX);
-    if (hitDefault || hitBound) {
-        mr_queue_haptic(0, 0.28f, 0.025f);
+    if (VrMrDioramaRoofCut == 1) {
+        /* Dollhouse mode: adjust global ceiling slice height (metres above Bond) */
+        const float prev = mr_clamp(VrMrDioramaRoofHeight, VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX);
+        const float next = mr_clamp(prev + stickY * 3.4f * dt, VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX);
+        VrMrDioramaRoofHeight = next;
+        const bool hitDefault = (prev < 2.5f && next >= 2.5f) || (prev > 2.5f && next <= 2.5f);
+        const bool hitBound   = (next <= VR_MR_DIORAMA_ROOF_MIN && prev > VR_MR_DIORAMA_ROOF_MIN)
+                             || (next >= VR_MR_DIORAMA_ROOF_MAX && prev < VR_MR_DIORAMA_ROOF_MAX);
+        if (hitDefault || hitBound) {
+            mr_queue_haptic(0, 0.28f, 0.025f);
+        }
+    } else if (VrMrDioramaRoofCut == 2) {
+        /* View mode: adjust headset sightline tunnel cutaway scale without hijacking back to Dollhouse */
+        const float prev = s_dioViewScale;
+        const float next = mr_clamp(prev + stickY * 0.90f * dt, 0.40f, 2.20f);
+        s_dioViewScale = next;
+        const bool hitDefault = (prev < 1.0f && next >= 1.0f) || (prev > 1.0f && next <= 1.0f);
+        const bool hitBound   = (next <= 0.40f && prev > 0.40f) || (next >= 2.20f && prev < 2.20f);
+        if (hitDefault || hitBound) {
+            mr_queue_haptic(0, 0.28f, 0.025f);
+        }
     }
 }
 
@@ -1165,6 +1188,7 @@ struct MrPluckCandidate {
     int   entityId;
     int   isBond;
     float playPos[3];
+    float heightM;   /* full body height in play-space metres for full-body capsule targeting */
     float winDir[3]; /* unit ray direction in play space from head (Window mode) */
     int   hasPlayPos;
     int   hasWinDir;
@@ -1410,6 +1434,8 @@ extern "C" void vr_mr_pluck_add_candidate(int entityId, int isBond,
             const float lx =  dx * cd - dz * sd;
             const float lz =  dx * sd + dz * cd;
             if (std::fabs(lx) <= r + 0.05f && std::fabs(lz) <= r + 0.05f) {
+                const float scale = mr_clamp(VrMrDioramaScale, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+                c.heightM = mr_clamp(1.90f / scale, 0.05f, 0.45f);
                 c.hasPlayPos = 1;
                 s_candCount++;
             }
@@ -1442,9 +1468,11 @@ extern "C" void vr_mr_pluck_add_candidate(int entityId, int isBond,
         const float halfW = 0.5f * mr_clamp(VrMrWindowWidth, VR_MR_WINDOW_WIDTH_MIN, VR_MR_WINDOW_WIDTH_MAX);
         const float halfH = halfW * MR_WIN_ASPECT;
         if (std::fabs(lx) <= halfW + 0.06f && std::fabs(dy) <= halfH + 0.06f) {
+            const float depthM = std::max(0.5f, vlen / (MR_UNITS_PER_METRE * visScale));
             c.playPos[0] = hit[0];
             c.playPos[1] = hit[1];
             c.playPos[2] = hit[2];
+            c.heightM = mr_clamp(1.90f * (t / depthM), 0.14f, 0.70f);
             c.hasPlayPos = 1;
             s_candCount++;
         }
@@ -1640,48 +1668,72 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
             s_gripHoldTime[h] += dt;
         }
 
-        /* Find best hoverable target: already-plucked room actors OR un-plucked Diorama/Window candidates */
+        /* Find best hoverable target: already-plucked room actors OR un-plucked Diorama/Window candidates.
+         * Test against each character's FULL vertical body capsule (boots to head) with a generous
+         * grab/pointer cone + sticky hysteresis so aiming anywhere on their body locks on effortlessly! */
         float bestScore = 1e9f;
         int bestKind = 0;
         int bestIdx = -1;
         float bestPt[3] = {};
         bool bestUsedRay = false;
 
-        auto scorePoint = [&](const float pt[3], float directRad, float rayRad, float maxRayDist,
-                              int kind, int idx) {
-            const float dx = pt[0] - tip[0];
-            const float dy = pt[1] - tip[1];
-            const float dz = pt[2] - tip[2];
-            const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-            if (dist <= directRad) {
-                const float sc = dist;
+        auto scoreCapsule = [&](const float pBot[3], float heightM, const float centerPt[3],
+                                float directRad, float rayRad, float maxRayDist,
+                                int kind, int idx, int uniqueId) {
+            const float L = std::max(0.04f, heightM);
+            const float stickyMul = (uniqueId == s_lastHoverId[h]) ? 1.25f : 1.0f;
+            const float stickyBias = (uniqueId == s_lastHoverId[h]) ? -0.03f : 0.0f;
+
+            /* 1. Direct proximity grab against the full vertical segment [pBot, pBot + (0, L, 0)] */
+            const float sDirect = mr_clamp(tip[1] - pBot[1], 0.0f, L);
+            const float ddx = pBot[0] - tip[0];
+            const float ddy = (pBot[1] + sDirect) - tip[1];
+            const float ddz = pBot[2] - tip[2];
+            const float dist = std::sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
+            if (dist <= directRad * stickyMul) {
+                const float sc = dist + stickyBias;
                 if (sc < bestScore) {
                     bestScore = sc; bestKind = kind; bestIdx = idx;
-                    bestPt[0] = pt[0]; bestPt[1] = pt[1]; bestPt[2] = pt[2];
-                    bestUsedRay = (dist > 0.15f);
+                    bestPt[0] = centerPt[0]; bestPt[1] = centerPt[1]; bestPt[2] = centerPt[2];
+                    bestUsedRay = (dist > 0.16f);
                 }
                 return;
             }
-            /* Pointer ray check along controller -Y laser */
-            const float proj = dx * fwd[0] + dy * fwd[1] + dz * fwd[2];
-            if (proj > 0.04f && proj < maxRayDist) {
-                const float rx = dx - fwd[0] * proj;
-                const float ry = dy - fwd[1] * proj;
-                const float rz = dz - fwd[2] * proj;
-                const float perp = std::sqrt(rx * rx + ry * ry + rz * rz);
-                const float coneR = rayRad + proj * 0.05f;
-                if (perp <= coneR) {
-                    const float sc = 0.30f + perp + proj * 0.05f;
-                    if (sc < bestScore) {
-                        bestScore = sc; bestKind = kind; bestIdx = idx;
-                        bestPt[0] = pt[0]; bestPt[1] = pt[1]; bestPt[2] = pt[2];
-                        bestUsedRay = true;
-                    }
+
+            /* 2. Pointer ray closest distance to full vertical body segment [pBot, pBot + (0, L, 0)] */
+            const float wx = tip[0] - pBot[0];
+            const float wy = tip[1] - pBot[1];
+            const float wz = tip[2] - pBot[2];
+            const float b = fwd[1];
+            const float d = fwd[0] * wx + fwd[1] * wy + fwd[2] * wz;
+            const float e = wy;
+            const float denom = 1.0f - b * b;
+            float s = 0.0f;
+            float t = 0.0f;
+            if (denom > 1e-4f) {
+                s = mr_clamp((e - b * d) / denom, 0.0f, L);
+                t = mr_clamp(b * s - d, 0.04f, maxRayDist);
+                s = mr_clamp(e + b * t, 0.0f, L);
+            } else {
+                t = mr_clamp(-d, 0.04f, maxRayDist);
+                s = mr_clamp(e + b * t, 0.0f, L);
+            }
+            const float rx = (tip[0] + fwd[0] * t) - pBot[0];
+            const float ry = (tip[1] + fwd[1] * t) - (pBot[1] + s);
+            const float rz = (tip[2] + fwd[2] * t) - pBot[2];
+            const float perp = std::sqrt(rx * rx + ry * ry + rz * rz);
+            const float coneR = (rayRad + t * 0.085f) * stickyMul;
+            if (perp <= coneR) {
+                const float sc = 0.30f + perp + t * 0.04f + stickyBias;
+                if (sc < bestScore) {
+                    bestScore = sc; bestKind = kind; bestIdx = idx;
+                    bestPt[0] = centerPt[0]; bestPt[1] = centerPt[1]; bestPt[2] = centerPt[2];
+                    bestUsedRay = true;
                 }
             }
         };
 
-        /* Already-plucked actors in the room */
+        /* Already-plucked actors in the room (full standing/crouching figurine capsule) */
         for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
             if (!s_roomActors[i].active || s_roomActors[i].state == VR_MR_ROOM_ACTOR_HELD) continue;
             const float mid[3] = {
@@ -1689,15 +1741,21 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
                 s_roomActors[i].pos[1] + s_roomActors[i].heightM * 0.5f,
                 s_roomActors[i].pos[2]
             };
-            scorePoint(mid, 0.22f, 0.11f, 3.2f, 2, i);
+            scoreCapsule(s_roomActors[i].pos, s_roomActors[i].heightM, mid, 0.25f, 0.16f, 3.5f, 2, i, 2000 + i);
         }
 
-        /* Un-plucked Diorama/Window candidates */
+        /* Un-plucked Diorama/Window candidates (full boots-to-head vertical capsule) */
         for (int i = 0; i < s_candCount; i++) {
             if (!s_cands[i].hasPlayPos) continue;
-            const float directR = vr_mr_diorama_active() ? 0.20f : 0.22f;
-            const float rayR    = vr_mr_diorama_active() ? 0.10f : 0.13f;
-            scorePoint(s_cands[i].playPos, directR, rayR, 3.5f, 1, i);
+            const float hM = s_cands[i].heightM > 0.02f ? s_cands[i].heightM : 0.10f;
+            const float bot[3] = {
+                s_cands[i].playPos[0],
+                s_cands[i].playPos[1] - hM * 0.5f,
+                s_cands[i].playPos[2]
+            };
+            const float directR = vr_mr_diorama_active() ? 0.23f : 0.25f;
+            const float rayR    = vr_mr_diorama_active() ? 0.15f : 0.18f;
+            scoreCapsule(bot, hM, s_cands[i].playPos, directR, rayR, 3.8f, 1, i, 1000 + s_cands[i].entityId);
         }
 
         if (bestKind != 0) {
@@ -2985,13 +3043,25 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
             mr_draw_tris(vp0, vp1, v, SEG * 6, r * a, g * a, b * a, a);
         };
 
-        /* Return-to-map indicator when holding a character back over the Diorama/Window */
+        /* Return-to-map indicator when holding a character back over the Diorama/Window.
+         * Use the held actor's rotated up axis (matching ac.pos = holdTip - upPlay * pivotH)
+         * so the ring stays rock-solid centered on Bond's waist when twisting your wrist. */
         for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
             const GevrMrRoomActor &ac = s_roomActors[i];
             if (!ac.active) continue;
             if (ac.state == VR_MR_ROOM_ACTOR_HELD && ac.heldHand >= 0 && ac.heldHand <= 1 && s_heldOverReturn[ac.heldHand]) {
-                const float mid[3] = { ac.pos[0], ac.pos[1] + ac.heightM * 0.5f, ac.pos[2] };
-                drawRingFace(mid, 0.065f, 0.082f, 0.25f, 0.95f, 0.72f, 0.85f);
+                float upPlay[3] = { 0.0f, 1.0f, 0.0f };
+                if (s_actorUseQuat[i]) {
+                    const float upLocal[3] = { 0.0f, 1.0f, 0.0f };
+                    mr_quat_rotate(s_actorHoldQuat[i], upLocal, upPlay);
+                }
+                const float pivotH = ac.heightM * 0.50f;
+                const float mid[3] = {
+                    ac.pos[0] + upPlay[0] * pivotH,
+                    ac.pos[1] + upPlay[1] * pivotH,
+                    ac.pos[2] + upPlay[2] * pivotH
+                };
+                drawRingFace(mid, 0.044f, 0.055f, 0.25f, 0.95f, 0.72f, 0.72f);
             }
         }
 

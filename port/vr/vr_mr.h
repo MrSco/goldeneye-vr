@@ -93,6 +93,8 @@ int  vr_mr_stencil_mask_active(void);
 void vr_mr_recenter(void);
 void vr_mr_grab(int active, float stickX, float stickY, float dt);
 void vr_mr_grab_roof_height(float stickY, float dt);
+int  vr_mr_cycle_roof_cut(void);
+float vr_mr_diorama_view_scale(void);
 int  vr_mr_is_grabbing(void);
 
 /* Diorama camera, room bounds, and GPU cutaway clip matrix */
