@@ -209,6 +209,15 @@ int main(void)
     check(VrVolumetricExplosions == 1 && !strcmp(t, "Volumetric"), "explosions switch live to Volumetric");
     gevrSettingSet(id, 0);
     check(VrVolumetricExplosions == 0, "explosions switch back to Classic");
+    /* Dynamic lights (#386): live, Off by default, three choices */
+    id = find("Dynamic lights");
+    check(gevrSettingIndex(id) == 0 && VrDynamicLights == 0, "dynamic lights default to Off");
+    gevrSettingSet(id, 1); text(id, t);
+    check(VrDynamicLights == 1 && !strcmp(t, "Explosions"), "dynamic lights: explosions only");
+    gevrSettingSet(id, 2); text(id, t);
+    check(VrDynamicLights == 2 && !strcmp(t, "On"), "dynamic lights: every source");
+    gevrSettingSet(id, 0);
+    check(VrDynamicLights == 0, "dynamic lights back Off");
     id = find("Movement speed");
     gevrSettingSet(id, 2); text(id, t);
     check(!strcmp(t, "100% (default)") && VrMovementSpeed == 0, "movement speed 100% is the normal mode");

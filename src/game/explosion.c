@@ -24,6 +24,8 @@
 #include "net_coop.h"
 #include "gevr_ragdoll.h"
 #include "gevr_volumetric.h"
+#include "gevr_dlight.h"
+#include "gevr_dlights.h"
 #include "gevr_blood.h"
 #endif
 #include "random.h"
@@ -1223,6 +1225,9 @@ Gfx *explosionRenderPropExplosion(PropRecord *prop, Gfx *gdl, s32 withalpha)
     }
     else
     {
+#ifdef GEVR
+        gdl = gevrDlightSuspend(gdl);   /* #386: the fire gives off light, it takes none */
+#endif
         if (getPropCombinedRoomsBBox2D(prop, &sp70) > 0)
         {
             gdl = bgScissorCurrentPlayerViewF(gdl, sp70.min.f[0], sp70.min.f[1], sp70.max.f[0], sp70.max.f[1]);
@@ -1359,6 +1364,9 @@ Gfx *explosionRenderPropExplosion(PropRecord *prop, Gfx *gdl, s32 withalpha)
         }
     }
 
+#ifdef GEVR
+    gdl = gevrDlightResume(gdl);
+#endif
     return gdl;
 }
 
@@ -3142,3 +3150,94 @@ Gfx * explosionCallRenderBulletImpactOnProp(Gfx *arg0)
 }
 
 
+
+#ifdef GEVR
+/*
+ * Dynamic lights (#386, gevr_dlights.c): each burning explosion lights the
+ * rooms round it, once a game frame. Brightest as it goes off, then cooling
+ * from white-hot through orange as the fireball the volumetric pass draws
+ * (gfx_opengl.cpp's fire ramp) burns out; its reach follows the blast's size.
+ */
+void explosionFeedDynamicLights(void)
+{
+    s32 i;
+
+    if (g_ExplosionBuffer == NULL)
+    {
+        return;
+    }
+    for (i = 0; i < EXPLOSION_BUFFER_LEN; i++)
+    {
+        struct Explosion *exp = &g_ExplosionBuffer[i];
+        const s_explosiontype *type;
+        f32 total, t, gain, radius, pos[3], color[3], sum[3];
+        s32 j, parts = 0, room;
+
+        if (exp->prop == NULL || exp->explosion_type <= 1 || exp->explosion_type >= (s32)(sizeof(g_ExplosionTypes) / sizeof(g_ExplosionTypes[0])))
+        {
+            continue;   /* none, or a bullet's puff (sparks light those) */
+        }
+        type = &g_ExplosionTypes[exp->explosion_type];
+        if (type->explosion_size < 10.0f)
+        {
+            continue;
+        }
+        /* where the flames are: their centre, else the blast's own point */
+        sum[0] = sum[1] = sum[2] = 0.0f;
+        for (j = 0; j < EXPLOSION_PARTS_LEN; j++)
+        {
+            if (exp->parts[j].frame > 0)
+            {
+                sum[0] += exp->parts[j].pos.f[0];
+                sum[1] += exp->parts[j].pos.f[1];
+                sum[2] += exp->parts[j].pos.f[2];
+                parts++;
+            }
+        }
+        if (parts > 0)
+        {
+            pos[0] = sum[0] / parts;
+            pos[1] = sum[1] / parts;
+            pos[2] = sum[2] / parts;
+        }
+        else
+        {
+            pos[0] = exp->prop->pos.f[0];
+            pos[1] = exp->prop->pos.f[1];
+            pos[2] = exp->prop->pos.f[2];
+        }
+        room = (exp->pos.f[0] < 999999.0f) ? exp->room : (exp->prop->rooms[0] != 0xFF ? exp->prop->rooms[0] : -1);
+
+        total = (f32)type->duration + 16.0f * type->flareanimspeed;
+        if (total < 1.0f)
+        {
+            total = 1.0f;
+        }
+        t = (f32)exp->age / total;
+        if (t < 0.0f) t = 0.0f;
+        if (t >= 1.0f) continue;
+        /* a hard flash for the first eighth, then down to nothing */
+        gain = (t < 0.12f) ? 1.0f : powf((1.0f - t) / 0.88f, 1.6f);
+        gain *= gevrDlightStyle(GEVR_DL_KIND_EXPLOSION)->peak;
+        radius = type->explosion_size * 4.0f;
+        if (radius < 250.0f) radius = 250.0f;
+        if (radius > 1400.0f) radius = 1400.0f;
+        /* white-hot -> orange -> deep red-orange */
+        if (t < 0.35f)
+        {
+            f32 k = t / 0.35f;
+            color[0] = 1.0f;
+            color[1] = 0.92f + (0.55f - 0.92f) * k;
+            color[2] = 0.62f + (0.16f - 0.62f) * k;
+        }
+        else
+        {
+            f32 k = (t - 0.35f) / 0.65f;
+            color[0] = 1.0f + (0.85f - 1.0f) * k;
+            color[1] = 0.55f + (0.22f - 0.55f) * k;
+            color[2] = 0.16f + (0.04f - 0.16f) * k;
+        }
+        gevrDlightSetSteady(GEVR_DL_KIND_EXPLOSION, 0x4000u + (u32)i, pos, room, radius, gain, color);
+    }
+}
+#endif

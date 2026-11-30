@@ -223,6 +223,9 @@ int VrTextureAniso = 0;
 /* Issue #249: 1 = world-anchored 3D volumetric smoke and explosions in all modes,
  * 0 = classic camera-facing flat sprites (default). Live-toggleable. */
 int VrVolumetricExplosions = 0;
+/* Issue #386: gunfire, explosions, sparks and lasers light the world round them
+ * (gevr_dlight.h GEVR_DL_MODE_*): 0 off (default), 1 explosions only, 2 all. Live. */
+int VrDynamicLights = 0;
 /* The CPU performance level asked of the headset as each session begins
  * (XR_EXT_performance_settings): -1 none, 0 power savings, 1 sustained low,
  * 2 sustained high. Unplugged, Quest caps the CPU at the level its governor

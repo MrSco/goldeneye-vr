@@ -7309,6 +7309,9 @@ void chrlvFireWeaponRelated(ChrRecord *self, s32 hand)
                             if (sp254 != 0)
                             {
                                 bullet_spark_create(&sp258, 1, 26.0f, (s16) sp254->room);
+#ifdef GEVR
+                                { extern void gevrDlightSpark(f32 x, f32 y, f32 z, s32 room); gevrDlightSpark((&sp258)->x, (&sp258)->y, (&sp258)->z, sp254->room); }   /* #386 */
+#endif
                             }
 
                             if (stanSavedColl_posData != NULL)
