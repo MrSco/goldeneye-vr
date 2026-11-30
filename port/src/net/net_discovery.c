@@ -84,6 +84,9 @@ static int s_server_count = 0;
 static uint32_t s_self_id = 0;
 
 bool netDiscoveryInit(void) {
+#ifdef GEVR_WEB
+    return false;
+#endif
     if (s_disc_socket != INVALID_SOCKET) return true;
 
     while (s_self_id == 0) {

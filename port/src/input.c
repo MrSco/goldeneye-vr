@@ -4493,6 +4493,11 @@ s32 inputRumbleSupported(s32 idx) {
  * no vibration at all (#260) and the log said nothing either way. */
 static void inputPadRumble(s32 idx, f32 amp, f32 seconds)
 {
+#ifdef GEVR_WEB
+    extern void gevrWebPadRumble(int idx, float amp, unsigned int durationMs);
+    gevrWebPadRumble((int)idx, (float)amp, (unsigned int)(seconds * 1000.f));
+    return;
+#endif
     static SDL_GameController *refused[INPUT_MAX_CONTROLLERS];
     static u32 told;   // the first few pulses in the log: sent, or never asked for
     const u16 level = (u16)(amp * 65535.f);
@@ -5655,6 +5660,12 @@ void inputLockMouse(s32 lock)
 {
     mouseLocked = !!lock;
     SDL_SetRelativeMouseMode(mouseLocked);
+#ifdef GEVR_WEB
+    {
+        extern void gevrWebSetPointerLockWant(int want);
+        gevrWebSetPointerLockWant(mouseLocked ? 1 : 0);
+    }
+#endif
 }
 
 s32 inputMouseIsLocked(void)

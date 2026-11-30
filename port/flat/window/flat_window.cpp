@@ -166,6 +166,9 @@ extern "C" unsigned flatTakeTitleRedraws(void);   // flat_headset.c
 
 static void flatUpdateTitleBarStats(void)
 {
+#ifdef GEVR_WEB
+    return;
+#endif
     if (!wnd) return;
     static Uint64 s_since = 0;
     static Uint64 s_last = 0;
@@ -582,8 +585,8 @@ static void gfx_sdl_init(const struct GfxWindowInitSettings *set) {
     // if that doesn't work, try 3.2 core in case we're on mac, 2.1 compat as a last resort
     static u32 glver[][3] = {
         { 0, 0, 0                                    }, // for command line override
-#if defined(ANDROID) || defined(GEVR_IOS)
-        { 3, 0, SDL_GL_CONTEXT_PROFILE_ES            }, // Android (the mobile APK): GLES 3, as the Quest's; iOS: ANGLE's
+#if defined(ANDROID) || defined(GEVR_IOS) || defined(GEVR_WEB)
+        { 3, 0, SDL_GL_CONTEXT_PROFILE_ES            }, // Android: GLES 3; iOS: ANGLE; Web: WebGL2
 #endif
         { 3, 0, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY }, // 3.0: default, has all the features required
         { 4, 1, SDL_GL_CONTEXT_PROFILE_CORE          }, // 4.1core: macs only have core profile and this is the latest

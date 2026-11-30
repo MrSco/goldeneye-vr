@@ -80,7 +80,11 @@ long long gevrFlatNowNs(void)
  * late; a high-resolution waitable timer wakes within a fraction of 1 ms. */
 static void flatSleepUntil(long long t)
 {
-#ifdef _WIN32
+#ifdef GEVR_WEB
+	/* Browser main thread is paced by requestAnimationFrame; never block-sleep. */
+	(void)t;
+	return;
+#elif defined(_WIN32)
 	static HANDLE timer;
 	const long long now = gevrFlatNowNs();
 	if (t <= now) return;
@@ -508,6 +512,8 @@ int gevrVrReady(void) { return 0; }
 int gevrVrSessionFocused(void) { return 1; }
 #ifdef GEVR_HEADLESS
 const char *gevrHmdName(void) { return "server"; }
+#elif defined(GEVR_WEB)
+const char *gevrHmdName(void) { return "web"; }
 #else
 const char *gevrHmdName(void) { return "desktop"; }
 #endif

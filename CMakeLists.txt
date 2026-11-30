@@ -29,6 +29,8 @@ endif()
 option(GEVR_HEADLESS "Build the dedicated server (Linux, no headset)" OFF)
 if(GEVR_HEADLESS)
   set(GEVR_PLATFORM "server")
+elseif(EMSCRIPTEN)
+  set(GEVR_PLATFORM "web")
 elseif(ANDROID)
   set(GEVR_PLATFORM "quest")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
@@ -48,6 +50,9 @@ option(GEVR_MOBILE "Android phone/tablet: flat, no OpenXR" OFF)
 option(GEVR_FRAME "Android OpenXR on any runtime (Steam Frame): Khronos's loader" OFF)
 if(GEVR_PLATFORM STREQUAL "server")
   set(GEVR_HEADLESS ON)
+elseif(GEVR_PLATFORM STREQUAL "web")
+  set(GEVR_WEB ON)
+  set(GEVR_PC ON)
 elseif(GEVR_PLATFORM STREQUAL "pc")
   set(GEVR_PC ON)
 elseif(GEVR_PLATFORM STREQUAL "ios" OR GEVR_PLATFORM STREQUAL "visionos" OR GEVR_PLATFORM STREQUAL "tvos")
@@ -96,6 +101,10 @@ add_subdirectory(port/external/pdphysics)
 # Options
 set(ROMID "ntsc-final" CACHE STRING "Which ROM to build for: ntsc-final")
 
+if(GEVR_WEB)
+  set(TARGET_ARCH "wasm64")
+  set(TARGET_IS_64BIT TRUE)
+else()
 target_architecture(TARGET_ARCH)
 if(TARGET_ARCH STREQUAL "i386")
   set(TARGET_ARCH "i686")
@@ -112,11 +121,14 @@ elseif(TARGET_ARCH MATCHES "64")
 else()
   set(TARGET_IS_64BIT FALSE)
 endif()
+endif()
 
 message(STATUS "Target arch: ${TARGET_ARCH}")
 
 if(GEVR_HEADLESS)
   set(TARGET_OS "linux")
+elseif(GEVR_WEB)
+  set(TARGET_OS "web")
 elseif(GEVR_VISIONOS)
   set(TARGET_OS "visionos")
 elseif(GEVR_TVOS)
@@ -193,6 +205,12 @@ if(GEVR_HEADLESS OR GEVR_PC)
   if(GEVR_HEADLESS)
     # _GNU_SOURCE: glibc hides the POSIX and BSD names bionic always shows
     add_definitions(-DGEVR_HEADLESS=1 -D_GNU_SOURCE)
+  elseif(GEVR_WEB)
+    # Emscripten + WebGL2 + pthreads (SharedArrayBuffer): reuses the flat
+    # desktop game with GLES 3 / WebGL2 shaders and browser JS/WebRTC services.
+    add_definitions(-DGEVR_PC=1 -DGEVR_PC_FLAT=1 -DGEVR_FLAT=1 -DGEVR_WEB=1
+      -DGEVR_GLES=1 -D_GNU_SOURCE -DSDL_MAIN_HANDLED -DIMGUI_IMPL_OPENGL_ES3)
+    add_compile_options(-pthread -msimd128 -sMEMORY64=1 -sUSE_SDL=2 -sUSE_ZLIB=1)
   elseif(WIN32)
     # LLVM-MinGW (UCRT): winpthreads gives the POSIX threads and clocks, and
     # _USE_MATH_DEFINES the M_PI the NDK and glibc define by default
@@ -317,7 +335,9 @@ set(GEVR_INCLUDES
 set(LIBS )
 
 # SDL2 & ZLib
-if(GEVR_HEADLESS OR GEVR_PC)
+if(GEVR_WEB)
+  # Emscripten ports provide SDL2 and zlib directly via -sUSE_SDL=2 -sUSE_ZLIB=1
+elseif(GEVR_HEADLESS OR GEVR_PC)
   # A static SDL. The server runs its dummy video and audio drivers: the
   # game's own input, audio and system layers compile unchanged and see no
   # devices. The PC build uses the real ones.
@@ -455,9 +475,10 @@ list(FILTER SRC_PORT_CXX EXCLUDE REGEX "port/server/.*")
 list(FILTER SRC_PORT EXCLUDE REGEX "port/visionos/.*")
 list(FILTER SRC_PORT_CXX EXCLUDE REGEX "port/visionos/.*")
 # port/flat: the headset's answers when there isn't one (server and PC);
-# port/pc: the Windows game's window, host and launcher stand-ins (PC only).
-list(FILTER SRC_PORT EXCLUDE REGEX "port/(flat|pc)/.*")
-list(FILTER SRC_PORT_CXX EXCLUDE REGEX "port/(flat|pc)/.*")
+# port/pc: the Windows game's window, host and launcher stand-ins (PC only);
+# port/web: the Emscripten/WebGL2 browser shell, WebRTC and IndexedDB glue.
+list(FILTER SRC_PORT EXCLUDE REGEX "port/(flat|pc|web)/.*")
+list(FILTER SRC_PORT_CXX EXCLUDE REGEX "port/(flat|pc|web)/.*")
 file(GLOB SRC_FLAT CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/port/flat/*.c" "${CMAKE_SOURCE_DIR}/port/flat/*.cpp")
 # a flat game's window, renderer hand-off and launcher input (PC flat, Android mobile)
 file(GLOB SRC_FLAT_WINDOW CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/port/flat/window/*.cpp")
@@ -516,7 +537,13 @@ if(GEVR_PC)
   # window is port/pc/pc_window.cpp, from Dab's Mod
   list(FILTER SRC_PORT_CXX EXCLUDE REGEX "port/fast3d/gfx_(android|sdl2)\\.cpp$")
   file(GLOB SRC_PC CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/port/pc/*.c" "${CMAKE_SOURCE_DIR}/port/pc/*.cpp")
-  list(APPEND SRC_PORT ${SRC_FLAT} ${SRC_FLAT_WINDOW} ${SRC_PC})
+  if(GEVR_WEB)
+    list(FILTER SRC_PORT_CXX EXCLUDE REGEX "port/src/net/net_ice\\.cpp$")
+    file(GLOB SRC_WEB CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/port/web/*.c" "${CMAKE_SOURCE_DIR}/port/web/*.cpp")
+    list(APPEND SRC_PORT ${SRC_FLAT} ${SRC_FLAT_WINDOW} ${SRC_WEB})
+  else()
+    list(APPEND SRC_PORT ${SRC_FLAT} ${SRC_FLAT_WINDOW} ${SRC_PC})
+  endif()
 endif()
 if(GEVR_HEADLESS)
   # Kept from port/vr: the settings (goldeneye-vr.ini), the log and miniz.
@@ -619,8 +646,10 @@ set(SRC_NET
   "${CMAKE_SOURCE_DIR}/port/src/net/net_spatial.c"
   "${CMAKE_SOURCE_DIR}/port/src/net/net_discovery.c"
   "${CMAKE_SOURCE_DIR}/port/src/net/net_player_sync.c"
-  "${CMAKE_SOURCE_DIR}/port/src/net/net_ice.cpp"
 )
+if(NOT GEVR_WEB)
+  list(APPEND SRC_NET "${CMAKE_SOURCE_DIR}/port/src/net/net_ice.cpp")
+endif()
 
 # Igor Pavlov's LZMA SDK (public domain), Dab's Mod's cut-down copy: reads the
 # player's own GoldenEye XBLA .7z (port/src/gevr_bean_import.c)
@@ -670,9 +699,31 @@ FetchContent_Declare(opus
 FetchContent_MakeAvailable(opus)
 target_compile_options(opus PRIVATE $<$<CONFIG:Debug>:-O2>)
 
-set(NO_SERVER ON CACHE BOOL "Build only the libjuice ICE client" FORCE)
-set(NO_TESTS ON CACHE BOOL "Do not build libjuice tests" FORCE)
-add_subdirectory(port/external/libjuice)
+if(NOT GEVR_WEB)
+  set(NO_SERVER ON CACHE BOOL "Build only the libjuice ICE client" FORCE)
+  set(NO_TESTS ON CACHE BOOL "Do not build libjuice tests" FORCE)
+  add_subdirectory(port/external/libjuice)
+endif()
+
+option(GEVR_WEBRTC "Enable WebRTC DataChannel support via libdatachannel for browser play interop" OFF)
+set(GEVR_WEBRTC_LIB "")
+if(GEVR_WEBRTC AND NOT GEVR_WEB)
+  set(NO_MEDIA ON CACHE BOOL "Disable libdatachannel SRTP/media" FORCE)
+  set(NO_WEBSOCKET ON CACHE BOOL "Disable libdatachannel WebSocket" FORCE)
+  set(NO_EXAMPLES ON CACHE BOOL "Disable libdatachannel examples" FORCE)
+  set(NO_TESTS ON CACHE BOOL "Disable libdatachannel tests" FORCE)
+  set(USE_NICE OFF CACHE BOOL "Use libdatachannel bundled libjuice" FORCE)
+  set(PREFER_SYSTEM_LIB OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(libdatachannel
+    GIT_REPOSITORY https://github.com/paullouisageneau/libdatachannel.git
+    GIT_TAG v0.22.6
+    GIT_SHALLOW TRUE
+  )
+  FetchContent_MakeAvailable(libdatachannel)
+  add_compile_definitions(GEVR_WEBRTC=1)
+  set(GEVR_WEBRTC_LIB LibDataChannel::LibDataChannelStatic)
+  message(STATUS "WebRTC DataChannel interop (libdatachannel): ON")
+endif()
 
 set(SRC
   ${SRC_PORT}
@@ -706,11 +757,54 @@ if(GEVR_HEADLESS)
   add_dependencies(gevr-server gevr_buildid)
   target_include_directories(gevr-server PRIVATE ${GEVR_INCLUDES})
   target_compile_options(gevr-server PRIVATE -include "${CMAKE_BINARY_DIR}/port/include/versioninfo.h")
-  target_link_libraries(gevr-server ${LIBS} juice-static opus gevr_physics m pthread dl)
+  target_link_libraries(gevr-server ${LIBS} juice-static ${GEVR_WEBRTC_LIB} opus gevr_physics m pthread dl)
   return()
 endif()
 
 if(GEVR_PC)
+  if(GEVR_WEB)
+    # Emscripten + WebGL2 + pthreads (SharedArrayBuffer) browser build.
+    # Produces gevr.js + gevr.wasm + gevr.data alongside port/web/shell/*.
+    add_executable(gevr ${SRC})
+    add_dependencies(gevr gevr_buildid)
+    set_target_properties(gevr PROPERTIES SUFFIX ".js")
+    target_include_directories(gevr PRIVATE ${GEVR_INCLUDES} "${CMAKE_SOURCE_DIR}/port/web")
+    target_compile_options(gevr PRIVATE
+      "SHELL:-include \"${CMAKE_BINARY_DIR}/port/include/versioninfo.h\"")
+    target_link_libraries(gevr PRIVATE opus gevr_physics)
+    target_link_options(gevr PRIVATE
+      -pthread
+      -msimd128
+      -sMEMORY64=1
+      -sUSE_SDL=2
+      -sUSE_ZLIB=1
+      -sUSE_WEBGL2=1
+      -sFULL_ES3=1
+      -sMIN_WEBGL_VERSION=2
+      -sMAX_WEBGL_VERSION=2
+      -sALLOW_MEMORY_GROWTH=1
+      -sINITIAL_MEMORY=268435456
+      -sMAXIMUM_MEMORY=1073741824
+      -sSTACK_SIZE=4194304
+      -sPTHREAD_POOL_SIZE=6
+      -sFORCE_FILESYSTEM=1
+      -lidbfs.js
+      -sNO_EXIT_RUNTIME=1
+      -sMODULARIZE=1
+      -sEXPORT_NAME=createGevrModule
+      "-sEXPORTED_RUNTIME_METHODS=['FS','IDBFS','ccall','cwrap','UTF8ToString','stringToUTF8','lengthBytesUTF8','HEAPU8','HEAPU32','HEAP16']"
+      "-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_gevrWebAudioInfo','_gevrWebMenuMode','_gevrWebOnRomReady','_gevrWebSetJoinCode','_gevrWebSetWatchCode','_gevrWebNetPush','_gevrWebNetState','_gevrWebNetSdp','_gevrWebLobbyPushEvent','_gevrWebSpecPush']"
+      "SHELL:--preload-file \"${CMAKE_SOURCE_DIR}/port/pc/package/gevr_logo.rgba@/gevr_logo.rgba\""
+      "SHELL:--preload-file \"${CMAKE_SOURCE_DIR}/port/pc/package/gevr_icon.rgba@/gevr_icon.rgba\""
+    )
+    file(GLOB GEVR_WEB_SHELL CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/port/web/shell/*")
+    foreach(shell_file ${GEVR_WEB_SHELL})
+      get_filename_component(shell_name "${shell_file}" NAME)
+      add_custom_command(TARGET gevr POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${shell_file}" "$<TARGET_FILE_DIR:gevr>/${shell_name}")
+    endforeach()
+    return()
+  endif()
   # The Windows game (docs/pc-platforms.md), two exes from the same sources:
   #   GoldenEyeVR      the flat game: a window, keyboard, mouse and pads,
   #                    port/flat's headset that isn't there (GEVR_PC_FLAT)
@@ -816,14 +910,14 @@ if(GEVR_PC)
       # SHELL: keeps each -include with its file (CMake drops a repeated option)
       target_compile_options(${name} PRIVATE "SHELL:-include \"${CMAKE_BINARY_DIR}/port/include/versioninfo.h\""
         "SHELL:-include \"${CMAKE_SOURCE_DIR}/port/pc/pc_compat.h\"")
-      target_link_libraries(${name} ${LIBS} juice-static opus gevr_physics
+      target_link_libraries(${name} ${LIBS} juice-static ${GEVR_WEBRTC_LIB} opus gevr_physics
         opengl32 ws2_32 iphlpapi winmm bcrypt imm32 version setupapi psapi winhttp comdlg32 dbghelp)
       # -mwindows: a Windows program, no console window to close the game with
       # (port/pc/pc_console.c; the log is gevr.log)
       target_link_options(${name} PRIVATE -static -mwindows -Wl,--error-limit=0)
     else()
       target_compile_options(${name} PRIVATE "SHELL:-include \"${CMAKE_BINARY_DIR}/port/include/versioninfo.h\"")
-      target_link_libraries(${name} ${LIBS} juice-static opus gevr_physics
+      target_link_libraries(${name} ${LIBS} juice-static ${GEVR_WEBRTC_LIB} opus gevr_physics
         CURL::libcurl OpenGL::GL Threads::Threads ${CMAKE_DL_LIBS} m)
       # libphonon.so and the rest found beside the binary, as on Windows
       set_target_properties(${name} PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")

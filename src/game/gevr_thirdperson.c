@@ -54,6 +54,7 @@ extern void sub_GAME_7F03D058(PropRecord *prop, bool unset);
 extern void sub_GAME_7F09B398(enum GUNHAND hand);
 extern f32 bondviewGetPlayerYawRadians(void);
 extern void bondviewUpdatePlayerRoom(struct player *player);
+extern void setsubroty(Model *model, f32 angle);
 
 /* bondview2.c solo_char_load: build the body the multiplayer way */
 s32 g_gevrTpBodyBuild;

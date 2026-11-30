@@ -35,6 +35,14 @@
 #include "system.h"
 #include "gevr_livesplit.h"
 
+#ifdef GEVR_WEB
+void gevrLiveSplitFrame(int running, int time60) { (void)running; (void)time60; }
+void gevrLiveSplitMissionComplete(int time60) { (void)time60; }
+void gevrLiveSplitStageReset(void) {}
+const char *gevrLiveSplitStatus(void) { return ""; }
+int gevrLiveSplitConnected(void) { return 0; }
+#else
+
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -564,3 +572,4 @@ static int lsWorker(void *arg)
     }
     return 0;
 }
+#endif /* !GEVR_WEB */

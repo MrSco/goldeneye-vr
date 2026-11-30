@@ -9,6 +9,9 @@
 #include "gevr_sync_ui.h"
 #include "gevr_bean_ce.h"
 #include "gevr_oddjobhat.h"
+#ifdef GEVR_WEB
+#include "web_platform.h"
+#endif
 /*
  * GoldenEye VR launcher, inside VR.
  *
@@ -73,7 +76,11 @@ int pcModsApplyCeWhenReady(const std::string &path);   // 0 started, 1 no Bean, 
 #else
 /* The PC game (docs/pc-platforms.md): desktop GL, and port/pc for what
  * Android's Java does here (pc_launcher.cpp, pc_services.cpp). */
+#ifdef GEVR_GLES
+#include <GLES3/gl3.h>
+#else
 #include "../fast3d/glad/glad.h"
+#endif
 std::string pcServiceString(const char *method);
 void pcServiceCommand(const char *method, const char *arg);
 bool pcOpenPicker(const char *method);
@@ -151,7 +158,13 @@ extern int player_handicap[];
 #include "net_voice.h"
 #include "net_discovery.h"
 #include "net_ice.h"
+#ifdef GEVR_WEB
+#ifndef JUICE_MAX_SDP_STRING_LEN
+#define JUICE_MAX_SDP_STRING_LEN 8192
+#endif
+#else
 #include "juice/juice.h"
+#endif
 #ifdef GEVR_FLAT
 #include "gevr_keybinds_ui.h"
 #endif
@@ -1702,6 +1715,12 @@ static std::string gevrLobbyListCommand(void)
            (gevrLocalPlaysVr() && VrMpHideFlat ? "|1" : "");
 }
 
+static std::string gevrLobbyQuickPlayCommand(void)
+{
+    return "quickplay|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField() +
+           (gevrLocalPlaysVr() && VrMpHideFlat ? "|1|" : "|0|") + std::to_string(VrCampaign);
+}
+
 /* The same rules for a LAN game, which the lobby service never sees: a flat
  * player is not shown a "VR players only" game, and a VR player who chose to
  * is not shown one with flat players (flat 0xFF: an older host did not say). */
@@ -2137,6 +2156,20 @@ static void gevrHostLobbyOptions(const ImVec4 &gold, bool hosting, const std::st
             if (!code.empty()) {
                 const char *shown=visibility?visibility:VrMpVisibility==2?"friends":VrMpVisibility?"private":"public";
                 ImGui::TextColored(gold,"%s: %s",!strcmp(shown,"friends")?"FRIENDS":!strcmp(shown,"private")?"PRIVATE":"PUBLIC",code.c_str());
+                ImGui::SameLine();
+                static double s_inviteCopiedUntil = 0.0;
+                const double nowSec = ImGui::GetTime();
+                if (ImGui::SmallButton(nowSec < s_inviteCopiedUntil ? "Copied!##invlink" : "Copy Invite Link##invlink")) {
+                    const std::string link = "https://play.goldeneyevr.com/?join=" + code;
+#ifdef GEVR_WEB
+                    gevrWebCopyText(link.c_str());
+#else
+                    ImGui::SetClipboardText(link.c_str());
+#endif
+                    s_inviteCopiedUntil = nowSec + 2.5;
+                }
+                if (ImGui::IsItemHovered())
+                    gevrTooltip("Copy https://play.goldeneyevr.com/?join=%s so friends can join with one click.", code.c_str());
                 ImGui::SameLine();
             }
             const int specCount = netGetSpectatorCount();
@@ -2617,11 +2650,60 @@ void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady
         } else if (f[0] == "ANSWER" && f.size() >= 3) {
             if (!netIceApplyAnswer(f[1].c_str(), gevrDecodeUrl64(f[2]).c_str()))
                 onlineMessage = "Internet connection failed";
+        } else if (f[0] == "QUICKPLAY_JOIN" && f.size() >= 2) {
+            listLoading = false;
+            if (!netIsActive() && romReady) {
+                gevrJavaCommand("requestVoicePermission", "");
+                netDisconnect();
+                netIceStop();
+                clientJoinId.clear();
+                onlineMessage = f.size() >= 3 && !f[2].empty()
+                    ? "Quick Play: joining " + f[2] + "..."
+                    : "Quick Play: joining room " + f[1] + "...";
+                gevrJavaCommand(
+                    "lobbyCommand",
+                    ("join|" + f[1] + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
+                tabs.open(GEVR_LTAB_ONLINE, GEVR_LSUB_JOIN);
+            }
+        } else if (f[0] == "QUICKPLAY_HOST") {
+            listLoading = false;
+            if (!netIsActive() && romReady) {
+                VrMpVisibility = 0; // Public so the next Quick Play player joins right in
+                VrMpMode = (VrCampaign == GEVR_CAMPAIGN_GE) ? NET_MODE_DEATHMATCH : NET_MODE_COOP;
+                if (VrMpMode == NET_MODE_DEATHMATCH && VrMpBotMode == NET_BOT_OFF) {
+                    VrMpBotMode = NET_BOT_FILL; // Warmup bots while waiting for other humans
+                }
+                vrSettingsSave();
+                s_hostVisibility = "public";
+                onlineMessage = "Quick Play: no open rooms found, hosting a public room with bots...";
+                gevrMpStartHosting();
+                tabs.open(GEVR_LTAB_ONLINE, GEVR_LSUB_HOST);
+                gevrMpLaunch(startMatch);
+            }
         } else if (f[0] == "ERROR" && f.size() >= 2) {
             listLoading = false;
             onlineMessage = f[1];
         }
     }
+#ifdef GEVR_WEB
+    // Auto-join ?join=CODE once the browser ROM is ready in /data
+    if (romReady && !netIsActive() && clientJoinId.empty()) {
+        const char *urlCode = gevrWebGetJoinCode();
+        if (urlCode && urlCode[0]) {
+            std::string code(urlCode);
+            gevrWebClearJoinCode();
+            gevrJavaCommand("requestVoicePermission", "");
+            netDisconnect();
+            netIceStop();
+            clientJoinId.clear();
+            onlineMessage = "Joining room " + code + " from invite link...";
+            gevrJavaCommand(
+                "lobbyCommand",
+                ("join|" + code + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
+            tabs.open(GEVR_LTAB_ONLINE, GEVR_LSUB_JOIN);
+        }
+    }
+#endif
     // From the Friends page: a friend's lobby or an invite's, joined by its code
     // as the Private tab does; or a private lobby to invite friends into. Either
     // brings up its Multiplayer page.
@@ -2947,6 +3029,21 @@ void gevrMultiplayerPage(int sub, bool &startMatch, bool romReady, const ImVec4 
                             listLoading = true;
                             gevrJavaCommand("lobbyCommand", gevrLobbyListCommand().c_str());
                         }
+                        ImGui::SameLine();
+                        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.42f, 0.14f, 0.90f));
+                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.72f, 0.56f, 0.20f, 0.95f));
+                        if (ImGui::SmallButton("Quick Play##quickplay")) {
+                            gevrJavaCommand("requestVoicePermission", "");
+                            netDisconnect();
+                            netIceStop();
+                            clientJoinId.clear();
+                            listLoading = true;
+                            onlineMessage = "Quick Play: finding an open match...";
+                            gevrJavaCommand("lobbyCommand", gevrLobbyQuickPlayCommand().c_str());
+                        }
+                        ImGui::PopStyleColor(2);
+                        if (ImGui::IsItemHovered())
+                            gevrTooltip("Jump into the best open room right away, or auto-host a public warmup room with bots so the next player matches with you.");
                         // MpServerFilter: 1 dedicated servers only, 2 player-hosted games only
                         auto listed = [](const GevrOnlineLobby &game) {
                             if (!gevrReloadListed(game.handOnly, game.buttonPlayers)) return false;
@@ -3718,108 +3815,36 @@ static std::string gevrBeanImportLine(Uint32 now)
     return line;
 }
 
-extern "C" void gevrLauncherRun(void)
-{
-#ifdef GEVR_PC
-    /* --boot-stage (straight into a level) and --no-launcher, for tests:
-     * the ini as the launcher's first frame would load it, and no launcher */
-    if (sysArgCheck("--no-launcher") || sysArgCheck("--boot-stage")) {
-        gevrVrPumpBegin();
-        gevrVrPumpEnd();
-        vr_log("launcher: skipped (command line)");
-        return;
-    }
-#endif
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImGuiIO &io = ImGui::GetIO();
-    io.IniFilename = nullptr;
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
-    io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
-    io.DisplaySize = ImVec2((float)kTexW, (float)kTexH);
-    io.FontGlobalScale = 2.2f;
-    io.MouseDrawCursor = false;  // the pointer's own spot is drawn in 3D (vr_pointer_draw)
-    s_kbdLock = SDL_CreateMutex();
-    SDL_StopTextInput();         // no keyboard until a text box asks for it
-    SDL_AddEventWatch(keyboardWatch, nullptr);
-    ImGui::StyleColorsDark();
-    ImGuiStyle &style = ImGui::GetStyle();
-    style.ScaleAllSizes(2.2f);
-    style.WindowRounding = 0.0f;
-#if defined(ANDROID) || defined(GEVR_GLES)
-    ImGui_ImplOpenGL3_Init("#version 300 es");
-#else
-    ImGui_ImplOpenGL3_Init("#version 330");
-#endif
-#ifdef GEVR_FLAT
-    flatLauncherInit(io);   // mouse, keyboard and pad in the window (PC, Android phone/tablet)
-#endif
-
-    // The header's logo: the "GoldenEye VR" reticle wordmark, 384 x 128 raw
-    // RGBA (android assets / beside the PC exe; tools/make_icons.py).
-    GLuint iconTex = 0;
-    {
-        SDL_RWops *rw = SDL_RWFromFile("gevr_logo.rgba", "rb");
-        if (rw) {
-            std::vector<unsigned char> px(384 * 128 * 4);
-            if (SDL_RWread(rw, px.data(), 1, px.size()) == px.size()) {
-                glGenTextures(1, &iconTex);
-                glBindTexture(GL_TEXTURE_2D, iconTex);
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 384, 128, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            }
-            SDL_RWclose(rw);
-        }
-    }
-
-    GLuint tex = 0, fbo = 0;
-    glGenTextures(1, &tex);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kTexW + kGevrSidebarW, kTexH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glGenFramebuffers(1, &fbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
+struct GevrLauncherRunState {
+    struct ImportResult { std::string summary; int filed = 0; int gotGe = 0; };
+    ImGuiIO *ioPtr = nullptr;
+    GLuint iconTex = 0, tex = 0, fbo = 0;
     std::string active, message, gfNote, tndNote, mirrorNote, marioNote, campaignFail;
-    std::string footerNote;    // the line under START (gevrLauncherStartRow), this frame
+    std::string footerNote;
     bool footerBad = false;
-    bool gfGood = false, tndGood = false, mirrorGood = false, marioGood = false;   // the hack ROMs' header checks, refreshed about once a second
+    bool gfGood = false, tndGood = false, mirrorGood = false, marioGood = false;
     Uint32 hackCheckMs = 0;
-    {
-        // gevr_romload.c leaves this when a chosen campaign did not load
-        const std::string failed = dataDir() + "/" + GEVR_CAMPAIGN_FAILED_FILE;
-        FILE *f = fopen(failed.c_str(), "rb");
-        if (f) {
-            char text[160] = {};
-            fread(text, 1, sizeof(text) - 1, f);
-            fclose(f);
-            remove(failed.c_str());
-            campaignFail = text;
-        }
-    }
     RomInfo activeInfo;
     std::vector<RomInfo> others;
     bool pickerPending = false;
     bool romError = false;
     GevrLauncherSession launcherSession;
-
-    // Find the ROM. A good dump copied into the data folder under any name
-    // ("GoldenEye 007 (USA).z64") is renamed to ge.z64, the name the loader
-    // looks for, so nobody has to rename files on a headset.
-    // Several ROMs from one pick, or a .zip of them (gevr_romimport.c), sorted
-    // off the frame: a large zip takes a few seconds on a headset.
-    struct ImportResult { std::string summary; int filed = 0; int gotGe = 0; };
     std::future<ImportResult> importJob;
     bool importSummaryShown = false;
-    // The last pick's outcome, shown under the ROM section when it is folded
-    // (a good ROM folds it after a pick): what the sort added, or what a pick
-    // of only Bean or the CE updater led to. A new pick clears it.
     std::string pickOutcome;
-    auto scan = [&]() {
+    bool settingsRead = false;
+    bool focusStart = true;
+    bool start = false;
+    Uint32 last = 0;
+    std::string appVersion;
+    UpdateStatus upd;
+    Uint32 lastUpdPoll = 0;
+    bool reportPage = false;
+    bool reportCrash = false;
+    GevrLauncherTabs launcherTabs;
+    Uint32 lastReportPoll = 0;
+
+    void scan() {
         importSummaryShown = false;
         if (importJob.valid()) {
             if (importJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
@@ -3827,8 +3852,6 @@ extern "C" void gevrLauncherRun(void)
             vr_log("launcher: ROM import sorted %d (%s)", r.filed, r.summary.c_str());
             if (!r.summary.empty()) {
                 message = r.summary;
-                // an error only when ROMs were the point: a pick of notes alone (the CE
-                // updater without Bean) is said without opening the ROM section
                 romError = r.filed == 0 && r.summary.compare(0, 18, "No ROM this knows ") == 0;
                 importSummaryShown = true;
                 pickOutcome = r.summary;
@@ -3838,15 +3861,10 @@ extern "C" void gevrLauncherRun(void)
                 pickerPending = false;
             }
         }
-        // A ROM the file picker copied in (MainActivity.onActivityResult)
-        // replaces the one in use if it checks out. Its message first: taking
-        // it finishes a Vision Pro pick, which may hand the XBLA copy on before
-        // the sort below would see it.
         if (pickerPending) {
             const std::string r = gevrTakePickResult();
             if (!r.empty()) {
                 message = importSummaryShown ? message + " " + r : r;
-                // the Bean line below says how an import or apply goes
                 if (r.compare(0, 14, "Importing Bean") != 0 && r.compare(0, 22, "Applying the Community") != 0) {
                     pickOutcome = importSummaryShown ? pickOutcome + " " + r : r;
                 }
@@ -3866,7 +3884,7 @@ extern "C" void gevrLauncherRun(void)
                 r.summary = summary;
                 return r;
             });
-            pickerPending = true;   // keeps the once-a-second scan going until it is done
+            pickerPending = true;
             return;
         }
         {
@@ -3875,12 +3893,11 @@ extern "C" void gevrLauncherRun(void)
             if (stat(picked.c_str(), &st) == 0) {
                 RomInfo r = probeRom(picked);
                 launcherSession.romSelectionFinished();
-                // replaces it on Windows too, where rename() would not and remove-first could lose both
                 if (r.good && gevrRomImportReplace(picked.c_str(), (dataDir() + "/ge.z64").c_str())) {
                     if (!importSummaryShown) message = "ROM chosen.";
                     romError = false;
-                    gevrCloudKick();   // to the player's other Apple devices
-                    gevrSyncKick();    // and to the others (Google Drive)
+                    gevrCloudKick();
+                    gevrSyncKick();
                     vr_log("launcher: picked ROM adopted");
                 } else {
                     message = (importSummaryShown ? message + " " : std::string())
@@ -3912,36 +3929,101 @@ extern "C" void gevrLauncherRun(void)
             }
         }
         activeInfo = active.empty() ? RomInfo() : probeRom(active);
-    };
-    scan();
-
-    bool settingsRead = false;
-    bool focusStart = true;
-    bool start = false;
-    Uint32 last = SDL_GetTicks();
-
-    // The app's versionName (android build.gradle), for the header beside the build.
-    const std::string appVersion = gevrUpdaterStatus().installed;
-    {
-        char localVerStr[32];
-        snprintf(localVerStr, sizeof(localVerStr), "v%s (%.7s)", appVersion.c_str(), gevrBuildId);
-        netSetLocalAppVersion(localVerStr);
     }
 
-    vr_log("launcher: open, v%s build %s (rom %s)", appVersion.c_str(), gevrBuildId,
-           active.empty() ? "none" : active.c_str());
+    bool init() {
+#ifdef GEVR_PC
+        /* --boot-stage (straight into a level) and --no-launcher, for tests:
+         * the ini as the launcher's first frame would load it, and no launcher */
+        if (sysArgCheck("--no-launcher") || sysArgCheck("--boot-stage")) {
+            gevrVrPumpBegin();
+            gevrVrPumpEnd();
+            vr_log("launcher: skipped (command line)");
+            return false;
+        }
+#endif
+        IMGUI_CHECKVERSION();
+        ImGui::CreateContext();
+        ImGuiIO &io = ImGui::GetIO();
+        ioPtr = &io;
+        io.IniFilename = nullptr;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+        io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+        io.DisplaySize = ImVec2((float)kTexW, (float)kTexH);
+        io.FontGlobalScale = 2.2f;
+        io.MouseDrawCursor = false;  // the pointer's own spot is drawn in 3D (vr_pointer_draw)
+        s_kbdLock = SDL_CreateMutex();
+        SDL_StopTextInput();         // no keyboard until a text box asks for it
+        SDL_AddEventWatch(keyboardWatch, nullptr);
+        ImGui::StyleColorsDark();
+        ImGuiStyle &style = ImGui::GetStyle();
+        style.ScaleAllSizes(2.2f);
+        style.WindowRounding = 0.0f;
+#if defined(ANDROID) || defined(GEVR_GLES)
+        ImGui_ImplOpenGL3_Init("#version 300 es");
+#else
+        ImGui_ImplOpenGL3_Init("#version 330");
+#endif
+#ifdef GEVR_FLAT
+        flatLauncherInit(io);   // mouse, keyboard and pad in the window (PC, Android phone/tablet)
+#endif
 
-    // One look at the GitHub releases per launch (the answer arrives in the
-    // background; the line under the ROM shows it). Polled a few times a
-    // second rather than every frame: it crosses into Java.
-    gevrUpdaterCommand("check");
-    UpdateStatus upd;
-    Uint32 lastUpdPoll = 0;
-    bool reportPage = false;
-    bool reportCrash = false;
-    GevrLauncherTabs launcherTabs;   // Play, Multiplayer, Controls...: gevr_launcher_ui.h
-    Uint32 lastReportPoll = 0;
-    while (!start) {
+        {
+            SDL_RWops *rw = SDL_RWFromFile("gevr_logo.rgba", "rb");
+            if (rw) {
+                std::vector<unsigned char> px(384 * 128 * 4);
+                if (SDL_RWread(rw, px.data(), 1, px.size()) == px.size()) {
+                    glGenTextures(1, &iconTex);
+                    glBindTexture(GL_TEXTURE_2D, iconTex);
+                    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 384, 128, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                }
+                SDL_RWclose(rw);
+            }
+        }
+
+        glGenTextures(1, &tex);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kTexW + kGevrSidebarW, kTexH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glGenFramebuffers(1, &fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+        {
+            const std::string failed = dataDir() + "/" + GEVR_CAMPAIGN_FAILED_FILE;
+            FILE *f = fopen(failed.c_str(), "rb");
+            if (f) {
+                char text[160] = {};
+                fread(text, 1, sizeof(text) - 1, f);
+                fclose(f);
+                remove(failed.c_str());
+                campaignFail = text;
+            }
+        }
+        scan();
+
+        last = SDL_GetTicks();
+        appVersion = gevrUpdaterStatus().installed;
+        {
+            char localVerStr[32];
+            snprintf(localVerStr, sizeof(localVerStr), "v%s (%.7s)", appVersion.c_str(), gevrBuildId);
+            netSetLocalAppVersion(localVerStr);
+        }
+
+        vr_log("launcher: open, v%s build %s (rom %s)", appVersion.c_str(), gevrBuildId,
+               active.empty() ? "none" : active.c_str());
+
+        gevrUpdaterCommand("check");
+        return true;
+    }
+
+    bool step() {
+        if (start) return false;
+        ImGuiIO &io = *ioPtr;
         // SDL's native thread may reach the launcher before MainActivity has
         // finished constructing the reporter. Poll after startup too.
         Uint32 reportNow = SDL_GetTicks();
@@ -3973,7 +4055,7 @@ extern "C" void gevrLauncherRun(void)
                 gevrJavaCommand("lobbyCommand", gevrLobbyRefreshCommand(netGetHumanPlayerCount()).c_str());
             }
             SDL_Delay(5);
-            continue;
+            return true;
         }
 
         // The pump's first begin loads goldeneye-vr.ini; take the choices then.
@@ -4811,29 +4893,72 @@ extern "C" void gevrLauncherRun(void)
         gfx_pc_mirror_frame();   // the desktop mirror shows the launcher too
 #endif
         gevrVrPumpEnd();
+        return !start;
     }
 
-    vr_screen_set_width_scale(1.0f);   // the game's screen and the pause are 4:3 again
-    vrSettingsSave();
-    vr_apply_refresh_rate();
-    vr_log("launcher: start (%s, snap %.0f, vignette %.2f)", VrPlayMode ? "stereo" : "screen",
-           VrUseSnapTurn, VrComfortVignette);
-    gevrTexpackStartEarly();   // index the chosen pack while the game boots
+    void shutdown() {
+        vr_screen_set_width_scale(1.0f);   // the game's screen and the pause are 4:3 again
+        vrSettingsSave();
+        vr_apply_refresh_rate();
+        vr_log("launcher: start (%s, snap %.0f, vignette %.2f)", VrPlayMode ? "stereo" : "screen",
+               VrUseSnapTurn, VrComfortVignette);
+        gevrTexpackStartEarly();   // index the chosen pack while the game boots
 
 #ifdef GEVR_FLAT
-    flatLauncherShutdown();
+        flatLauncherShutdown();
 #endif
-    SDL_StopTextInput();
-    SDL_DelEventWatch(keyboardWatch, nullptr);
-    SDL_DestroyMutex(s_kbdLock);
-    s_kbdLock = nullptr;
-    s_kbdQueue.clear();
-    ImGui_ImplOpenGL3_Shutdown();
-    ImGui::DestroyContext();
-    if (iconTex) glDeleteTextures(1, &iconTex);
-    glDeleteFramebuffers(1, &fbo);
-    glDeleteTextures(1, &tex);
+        SDL_StopTextInput();
+        SDL_DelEventWatch(keyboardWatch, nullptr);
+        SDL_DestroyMutex(s_kbdLock);
+        s_kbdLock = nullptr;
+        s_kbdQueue.clear();
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui::DestroyContext();
+        if (iconTex) glDeleteTextures(1, &iconTex);
+        glDeleteFramebuffers(1, &fbo);
+        glDeleteTextures(1, &tex);
+    }
+};
+
+extern "C" void gevrLauncherRun(void)
+{
+    GevrLauncherRunState state;
+    if (!state.init()) return;
+    while (state.step()) {}
+    state.shutdown();
 }
+
+#ifdef GEVR_WEB
+static GevrLauncherRunState *s_webLauncherState = nullptr;
+
+extern "C" void gevrLauncherWebInit(void)
+{
+    delete s_webLauncherState;
+    s_webLauncherState = new GevrLauncherRunState();
+    if (!s_webLauncherState->init()) {
+        delete s_webLauncherState;
+        s_webLauncherState = nullptr;
+    }
+}
+
+extern "C" int gevrLauncherWebStep(void)
+{
+    if (!s_webLauncherState) return 0;
+    if (s_webLauncherState->step()) return 1;
+    s_webLauncherState->shutdown();
+    delete s_webLauncherState;
+    s_webLauncherState = nullptr;
+    return 0;
+}
+
+extern "C" void gevrLauncherWebRescanRom(void)
+{
+    if (s_webLauncherState) {
+        s_webLauncherState->pickerPending = true;
+        s_webLauncherState->scan();
+    }
+}
+#endif
 
 #if (defined(ANDROID) && !defined(GEVR_MOBILE)) || defined(GEVR_PCVR)
 // The same ownership rules and ray coordinates as the boot launcher, with
