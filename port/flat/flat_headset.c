@@ -384,6 +384,7 @@ int vr_screen_curve_supported(void) { return 0; }
 void vr_screen_grab(int active) { (void)active; }
 void vr_screen_recenter(void) { }
 void vr_screen_recenter_unless_in_view(float maxDeg) { (void)maxDeg; }
+int gevrVrPlayDirToCamera(const float in[3], float out[3]) { (void)in; (void)out; return 0; }
 void vr_screen_resize(float dist, float fov) { (void)dist; (void)fov; }
 int vr_spacewarp_setting_on(void) { return 0; }
 int vr_spacewarp_supported(void) { return 0; }

@@ -9237,7 +9237,11 @@ void gunDrawSight(Gfx **gdl) {
             {
                 return;   /* neither hand's sight, nor the scopes' */
             }
-            if ((g_CurrentPlayer->gunsightmode == 0) && (g_CurrentPlayer->mpmenuon == FALSE))
+            extern s32 gevrThrowSightWanted(s32 hand);   /* bondview2.c: #384, a trigger throw's sight */
+
+            if (((g_CurrentPlayer->gunsightmode == 0)
+                 || (gevrThrowSightWanted(GUNRIGHT) && (g_CurrentPlayer->gunsightmode & ~GUNSIGHTREASON_NOTAIMING) == 0))
+                && (g_CurrentPlayer->mpmenuon == FALSE))
             {
                 *gdl = gevrHandTag(*gdl, 1);   /* issue #53: it follows the gun */
                 *gdl = gevrDrawSight3D(*gdl, GUNRIGHT, FALSE);

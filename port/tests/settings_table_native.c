@@ -65,9 +65,10 @@ int main(void)
     check(gevrSettingDefault(id) == 5 && gevrSettingPositions(id) == 14, "turn speed: 45..240 by 15, default 120");
     gevrSettingSet(id, gevrSettingDefault(id));
     check(VrSmoothTurnSpeed == 120, "turn speed's Reset is 120");
-    id = find("Throw gaze");
-    gevrSettingSet(id, 3); text(id, t);
-    check(!strcmp(t, "30%"), "throw gaze reads as a percentage");
+    id = find("Throw aim help");
+    gevrSettingSet(id, 6); text(id, t);
+    check(!strcmp(t, "30%"), "throw aim help reads as a percentage, by 5%");
+    check(gevrSettingDefault(id) == 7, "throw aim help's default is 35% (#384)");
     id = find("Vignette");
     gevrSettingSet(id, 0); text(id, t);
     check(!strcmp(t, "Off (default)"), "vignette's zero reads Off, its default");

@@ -3727,6 +3727,27 @@ extern "C" void gevrVrSnapshotCameraPose(void)
     gevrVrSnapshotControllers(&head, g_sessionFocused ? 1 : 0);
 }
 
+// A play-space direction (a controller's velocity) in the game frame's camera
+// space: turned by the head the camera was taken from, as gevrPlayPoseToView
+// turns a pose (vr_input.cpp). The motion throw (bondview2.c, #384) used to go
+// through the controller's own turn (view = R_ctrl_cam R_ctrl_play^T v), which
+// mixed a steadied, game-frame turn with the raw newest one; during a flick the
+// wrist turns hundreds of degrees a second, and the difference turned the throw.
+extern "C" int gevrVrPlayDirToCamera(const float in[3], float out[3])
+{
+    if (!g_haveCameraViews) return 0;
+    const XrQuaternionf& h = g_cameraViews[0].pose.orientation;
+    if (h.x == 0.0f && h.y == 0.0f && h.z == 0.0f && h.w == 0.0f) return 0;
+    const float qx = -h.x, qy = -h.y, qz = -h.z, qw = h.w;
+    const float tx = 2.0f * (qy * in[2] - qz * in[1]);
+    const float ty = 2.0f * (qz * in[0] - qx * in[2]);
+    const float tz = 2.0f * (qx * in[1] - qy * in[0]);
+    out[0] = in[0] + qw * tx + (qy * tz - qz * ty);
+    out[1] = in[1] + qw * ty + (qz * tx - qx * tz);
+    out[2] = in[2] + qw * tz + (qx * ty - qy * tx);
+    return 1;
+}
+
 extern "C" int gevrVrFrameHeadPose(XrPosef *out)
 {
     const XrQuaternionf& q = g_frameViews[0].pose.orientation;

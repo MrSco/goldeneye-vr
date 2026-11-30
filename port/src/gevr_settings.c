@@ -995,9 +995,9 @@ static const Row s_rows[] = {
     { .label = "Throw pitch", .headset = 1, .tooltip = "Tilts every throw up or down, degrees.", .kind = GEVR_SET_RANGE,
       .section = GEVR_SEC_WEAPONS, .where = GEVR_SET_BOTH, .fvar = &VrMotionThrowPitch,
       .lo = -20, .hi = 20, .step = 2, .scale = 1, .fmt = "%+.0f", .def = 0, .blocked = blockedThrow },
-    { .label = "Throw gaze", .headset = 1, .tooltip = "How much throws bend toward where you look.", .kind = GEVR_SET_RANGE,
+    { .label = "Throw aim help", .headset = 1, .tooltip = "Bends a throw toward where you look. Not in versus.", .kind = GEVR_SET_RANGE,
       .section = GEVR_SEC_WEAPONS, .where = GEVR_SET_BOTH, .fvar = &VrMotionThrowGazeAssist,
-      .lo = 0, .hi = 1, .step = 0.1f, .scale = 100, .fmt = "%.0f%%", .def = 0.5f, .blocked = blockedThrow },
+      .lo = 0, .hi = 1, .step = 0.05f, .scale = 100, .fmt = "%.0f%%", .def = 0.35f, .blocked = blockedThrow },
 
     /* Display */
     { .label = "Play mode", .headset = 1, .tooltip = "Stereo VR: you are Bond. Flat screen: the game on a big screen.", .kind = GEVR_SET_CHOICE,

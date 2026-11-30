@@ -338,8 +338,8 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "LaserDotForAll=%d\n", VrlaserDotForALL ? 1 : 0);
     iniPrintf(f, "SeatedMode=%d\n", VrSeatedMode ? 1 : 0);
     iniPrintf(f, "MotionThrowing=%d\n", VrMotionThrowing ? 1 : 0);
-    iniPrintf(f, "MotionThrowPitch=%.1f\n", VrMotionThrowPitch);
-    iniPrintf(f, "MotionThrowGazeAssist=%.2f\n", VrMotionThrowGazeAssist);
+    iniPrintf(f, "ThrowPitch=%.1f\n", VrMotionThrowPitch);   /* #384: was MotionThrowPitch, tuned around the old low release */
+    iniPrintf(f, "ThrowAimHelp=%.2f\n", VrMotionThrowGazeAssist);   /* #384: was MotionThrowGazeAssist, another help */
     iniPrintf(f, "MotionThrowStrength=%.2f\n", VrMotionThrowStrength);
     iniPrintf(f, "Vibration=%.4f\n", inputRumbleGetStrength(g_ExtMenuPlayer));
     iniPrintf(f, "PadDefaults=2\n");   // #269: Vibration's default is 30%; an older ini's 0.5 was the old default
@@ -1265,12 +1265,12 @@ extern "C" void vrSettingsLoad(void)
                 if (fval > 1.0f) fval = 1.0f;
                 VrComfortVignette = fval;
             }
-            else if (strcmp(key, "MotionThrowPitch") == 0) {
+            else if (strcmp(key, "ThrowPitch") == 0) {
                 if (fval < -45.0f) fval = -45.0f;
                 if (fval > 45.0f) fval = 45.0f;
                 VrMotionThrowPitch = fval;
             }
-            else if (strcmp(key, "MotionThrowGazeAssist") == 0) {
+            else if (strcmp(key, "ThrowAimHelp") == 0) {
                 if (fval < 0.0f) fval = 0.0f;
                 if (fval > 1.0f) fval = 1.0f;
                 VrMotionThrowGazeAssist = fval;
