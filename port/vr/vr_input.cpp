@@ -321,6 +321,10 @@ XrResult create_vr_controllers_complete() {
             {gTrackpadAction, "/user/hand/right/input/trackpad"},
             {gTrackpadClickAction, "/user/hand/left/input/trackpad/click"},
             {gTrackpadClickAction, "/user/hand/right/input/trackpad/click"},
+            // Menu (START, the watch): the Index has no menu button for the app (its
+            // system button opens the SteamVR dashboard), so the left trackpad's click
+            // is it, as the Touch's left Menu. SteamVR's binding page can move it.
+            {gMenuAction, "/user/hand/left/input/trackpad/click"},
             {gTrackpadTouchAction, "/user/hand/left/input/trackpad/touch"},
             {gTrackpadTouchAction, "/user/hand/right/input/trackpad/touch"},
 
