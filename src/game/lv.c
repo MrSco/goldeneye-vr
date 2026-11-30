@@ -240,8 +240,27 @@ Gfx * lvlPortalDebug7F0BDF10(Gfx * arg0);
 
 // end forward declarations
 
+#ifdef GEVR
+/* The guard-tick test hook (GEVR_TEST_TICKS=1, tools/gevr_split_playtest.py): chr.c counts
+ * the guard ticks and the ones that advanced a guard, lvlManageMpGame logs them every 600. */
+s32 g_gevrTestGuardTicks, g_gevrTestGuardAdvances;
+/* chr.c chrTick: this view repeats a frame another view has ticked (split screen) */
+s32 g_gevrRepeatView = FALSE;
+#endif
+
 s32 sub_GAME_7F0BD8F0(void)
 {
+#ifdef GEVR
+    /* Split screen (#391): whether this view draws the level's rooms. The watch clears
+     * the global while it is up (options.c draw_watch_current_page), which on a single
+     * screen hides nothing; split, the global is whichever view drew a watch last, and
+     * one player's watch emptied every other player's world. Each view asks after its
+     * own player's watch. */
+    if (getPlayerCount() > 1 && g_CurrentPlayer != NULL)
+    {
+        return D_800483C0 || g_CurrentPlayer->outside_watch_menu;
+    }
+#endif
     return D_800483C0;
 }
 
@@ -982,6 +1001,7 @@ Gfx* lvlRender(Gfx* DL)
         s32 pcount;
 #ifdef GEVR
         s32 gevrScopeRec;
+        s32 gevrPropsTicked = FALSE;   /* a view this frame has advanced the guards */
 #endif
 
         pcount = getPlayerCount();
@@ -1137,7 +1157,21 @@ Gfx* lvlRender(Gfx* DL)
             DL = viSetupScreensForNumPlayers(DL);
             DL = skyRender(DL);
             bgRoomVisibilityRelated();
+#ifdef GEVR
+            /* Split screen (#391): every view ticks the props for its camera, as the
+             * N64's multiplayer did; but its split screen never had guards, and each
+             * view advanced every guard again (two views, guards at double speed).
+             * Views after the first only place them for their camera (chr.c). */
+            {
+                extern s32 g_gevrRepeatView;
+                g_gevrRepeatView = gevrPropsTicked;
+                propsTick();
+                g_gevrRepeatView = FALSE;
+                gevrPropsTicked = TRUE;
+            }
+#else
             propsTick();
+#endif
             chraiUpdateOnscreenPropCount();
             chrpropUpdateAutoaimTarget();
 #ifdef GEVR
@@ -1572,6 +1606,20 @@ void lvlManageMpGame(void)
 #endif
     g_GlobalTimer += g_ClockTimer;
 #ifdef GEVR
+    {
+        /* the split-screen play test's guard ticks: a guard advances once a game tick
+         * however many views draw it (#391: two views, guards at double speed) */
+        extern char *getenv(const char *);
+        static s32 testTicks = -1, testNext;
+        if (testTicks < 0) { const char *e = getenv("GEVR_TEST_TICKS"); testTicks = e && e[0] == '1'; }
+        if (testTicks && g_GlobalTimer >= testNext)
+        {
+            sysLogPrintf(LOG_NOTE, "test-ticks: game %d views %d guard ticks %d advanced %d", g_GlobalTimer, getPlayerCount(),
+                         g_gevrTestGuardTicks, g_gevrTestGuardAdvances);
+            g_gevrTestGuardTicks = g_gevrTestGuardAdvances = 0;
+            testNext = g_GlobalTimer + 600;
+        }
+    }
     gevrVrStatsSimulation((unsigned)g_ClockTimer);
     gevrRagdollTick(g_ClockTimer);
     if (g_CurrentStageToLoad != LEVELID_TITLE) gevrBloodTick(g_ClockTimer);

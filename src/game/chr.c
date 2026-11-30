@@ -2479,9 +2479,14 @@ s32 chrTick(PropRecord *prop)
      * tick: that resets prevpos, which the AI's arrival tests read (#94).
      */
     extern s32 g_gevrExtraPass;
+    extern s32 g_gevrRepeatView;   /* lv.c: a split screen's second, third or fourth view */
     const s32 gevrMrEid = vr_mr_active() ? gevrMrPropEntityId(prop) : -1;
     const s32 gevrMrPlucked = (gevrMrEid >= 0 && vr_mr_room_is_plucked(gevrMrEid));
-    const s32 gevrStill = (g_gevrExtraPass && prop->type == PROP_TYPE_CHR) || gevrMrPlucked;
+    const s32 gevrStill = ((g_gevrExtraPass || g_gevrRepeatView) && prop->type == PROP_TYPE_CHR) || gevrMrPlucked;
+    {
+        extern s32 g_gevrTestGuardTicks, g_gevrTestGuardAdvances;   /* lv.c: the split-screen play test */
+        if (prop->type == PROP_TYPE_CHR) { g_gevrTestGuardTicks++; if (!gevrStill) g_gevrTestGuardAdvances++; }
+    }
     /*
      * Co-op (#94): on a client a guard is the host's puppet (net_coop.c),
      * which stands, moves, animates, aims and fires as the host's does, in

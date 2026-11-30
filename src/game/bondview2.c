@@ -18220,10 +18220,23 @@ Gfx *bondviewRenderWatch(Gfx *gdl)
     nodepos = (f32 *) objheader->Switches[3];
     rwdata = modelGetNodeRwData((Model *) (&g_CurrentPlayer->something_with_watch_object_instance), (ModelNode *) nodepos);
     perspmtx = dynAllocateMatrix();
+#ifdef GEVR
+    {
+        /* split screen (#391): the watch keeps its single screen's shape in a half or
+         * quarter view (options.c gevrWatchViewShape: 1 on a single screen) */
+        extern f32 gevrWatchViewShape(void);
+#if defined(VERSION_EU)
+        guPerspective(perspmtx, &perspNorm, g_CurrentPlayer->zoominfovy, 1.4005603f * gevrWatchViewShape(), 10.0f, 300.0f, 1.0f);
+#else
+        guPerspective(perspmtx, &perspNorm, g_CurrentPlayer->zoominfovy, 1.4545455f * gevrWatchViewShape(), 10.0f, 300.0f, 1.0f);
+#endif
+    }
+#else
 #if defined(VERSION_EU)
     guPerspective(perspmtx, &perspNorm, g_CurrentPlayer->zoominfovy, 1.4005603f, 10.0f, 300.0f, 1.0f);
 #else
     guPerspective(perspmtx, &perspNorm, g_CurrentPlayer->zoominfovy, 1.4545455f, 10.0f, 300.0f, 1.0f);
+#endif
 #endif
  
     gSPMatrix(gdl++, OS_PHYSICAL_TO_K0(perspmtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);

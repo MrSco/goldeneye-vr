@@ -67,6 +67,22 @@ static Gfx *gevrDrawMicOption(Gfx *gdl, s32 y);
 #else
 #define WATCH_PERSPECTIVE_FOVY    50.5f
 #define WATCH_PERSPECTIVE_ASPECT  1.3333334f
+#ifdef GEVR
+/* Split screen (#391): the watch is drawn for a whole 320x240 screen; in a half or
+ * quarter view that stretched it. Its projections take the view's own shape: 1 on a
+ * single screen, so the solo watch is as ever. */
+f32 gevrWatchViewShape(void)   /* bondview2.c: the raised watch too */
+{
+    if (getPlayerCount() > 1 && g_CurrentPlayer != NULL && g_CurrentPlayer->viewx > 0 && g_CurrentPlayer->viewy > 0)
+    {
+        return ((f32)g_CurrentPlayer->viewx / (f32)g_CurrentPlayer->viewy) / (320.0f / 240.0f);
+    }
+    return 1.0f;
+}
+#define WATCH_VIEW_SHAPE gevrWatchViewShape()
+#else
+#define WATCH_VIEW_SHAPE 1.0f
+#endif
 #endif
 
 #if defined(VERSION_EU)
@@ -2262,9 +2278,9 @@ Gfx* draw_current_hand_item_and_ammo(Gfx* gdl) {
 
 
 #if defined(LEFTOVERDEBUG)
-    guPerspective(sp114, &perspNorm, sp60, 1.33333337f, 10.0f, 10000.0f, 1.0f);
+    guPerspective(sp114, &perspNorm, sp60, 1.33333337f * WATCH_VIEW_SHAPE, 10.0f, 10000.0f, 1.0f);
 #else
-    guPerspective(sp114, &perspNorm, sp60, 1.2838470f, 10.0f, 10000.0f, 1.0f);
+    guPerspective(sp114, &perspNorm, sp60, 1.2838470f * WATCH_VIEW_SHAPE, 10.0f, 10000.0f, 1.0f);
 #endif
 
     gSPMatrix(gdl++, osVirtualToPhysical(sp114), G_MTX_PROJECTION | G_MTX_LOAD | G_MTX_NOPUSH);
@@ -2448,7 +2464,7 @@ Gfx *draw_watch_inventory_page(Gfx *gdl, Mtx *param_2)
 #endif
         }
 
-        guPerspective(sp924, &perspNorm, sp894, WATCH_PERSPECTIVE_ASPECT, 10.0f, 10000.0f, 1.0f);
+        guPerspective(sp924, &perspNorm, sp894, WATCH_PERSPECTIVE_ASPECT * WATCH_VIEW_SHAPE, 10.0f, 10000.0f, 1.0f);
 
 #undef WATCH_INV_ASPECT_RATIO
 
@@ -3533,7 +3549,7 @@ Gfx *draw_watch_controller(Gfx *gdl)
      */
     matrix_4x4_set_lookat_target(&lookat1, -5.0f, 2000.0f, -168.0f, -5.0f, 0.0f, -168.0f, 0.0f, 0.0f, -1.0f);
     matrix_4x4_multiply(&lookat1, &modelmtx, &finalmtx);
-    guPerspective(perspmtx, &perspNorm, WATCH_PERSPECTIVE_FOVY, WATCH_PERSPECTIVE_ASPECT, 1000.0f, 3000.0f, 1.0f);
+    guPerspective(perspmtx, &perspNorm, WATCH_PERSPECTIVE_FOVY, WATCH_PERSPECTIVE_ASPECT * WATCH_VIEW_SHAPE, 1000.0f, 3000.0f, 1.0f);
     gSPMatrix(gdl++, osVirtualToPhysical(perspmtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
     gdl = sub_GAME_7F0A6EE8(gdl);
     /* The watch overlays the world. Its controllers have their own projection:
@@ -3563,7 +3579,7 @@ Gfx *draw_watch_controller(Gfx *gdl)
 
     matrix_4x4_multiply(&lookat1, &modelmtx, &finalmtx);
 
-    guPerspective(perspmtx, &perspNorm, WATCH_PERSPECTIVE_FOVY, WATCH_PERSPECTIVE_ASPECT, 1000.0f, 3000.0f, 1.0f);
+    guPerspective(perspmtx, &perspNorm, WATCH_PERSPECTIVE_FOVY, WATCH_PERSPECTIVE_ASPECT * WATCH_VIEW_SHAPE, 1000.0f, 3000.0f, 1.0f);
 
     cmd0 = gdl++; \
     gSPMatrix(cmd0, osVirtualToPhysical(perspmtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
@@ -3607,7 +3623,7 @@ Gfx *draw_watch_controller(Gfx *gdl)
         matrix_4x4_set_lookat_target(&lookat2, -505.0f, 2500.0f, 32.0f, -505.0f, 0.0f, 32.0f, 0.0f, 0.0f, -1.0f);
         matrix_4x4_multiply(&lookat2, &modelmtx, &finalmtx);
 
-        guPerspective(perspmtx, &perspNorm, WATCH_PERSPECTIVE_FOVY, WATCH_PERSPECTIVE_ASPECT, 1000.0f, 3000.0f, 1.0f);
+        guPerspective(perspmtx, &perspNorm, WATCH_PERSPECTIVE_FOVY, WATCH_PERSPECTIVE_ASPECT * WATCH_VIEW_SHAPE, 1000.0f, 3000.0f, 1.0f);
 
         /**
          * This should be something like:
