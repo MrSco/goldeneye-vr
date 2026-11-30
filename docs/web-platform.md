@@ -51,16 +51,18 @@ cmake --build build-server -j
 ```
 Requires OpenSSL development headers on the build host for `libdatachannel` DTLS. Legacy native-to-native peers continue using raw `libjuice` automatically.
 
+The lobby service lists a game for browsers only when its host says it takes WebRTC. A native host built with `GEVR_WEBRTC` sends `"transport":"both"` on `POST /v1/lobbies` (`port/pc/pc_lobby.cpp`); a dedicated server's lobby bridge does so with `GEVR_LOBBY_TRANSPORT=both` in its environment (`tools/gevr_lobby_bridge.py`). Native list and Quick Play requests send no transport, so native players never see browser-hosted games: no native client joins over WebRTC yet (`netIceStartWebRtcClient` has no caller).
+
 ---
 
-## Deploying to Cloudflare Pages (`play.goldeneyevr.com`)
+## Deploying `play.goldeneyevr.com`
 
-1. Run a `Release` web build (`tools/build_web.ps1 -BuildType Release -Clean`).
-2. Upload the `build-web/` directory (containing `index.html`, `style.css`, `app.js`, `audio-worklet.js`, `rtc-transport.js`, `gevr.js`, `gevr.wasm`, `gevr.data`, and `_headers`) to Cloudflare Pages bound to `play.goldeneyevr.com`.
-3. Cloudflare Pages automatically applies `port/web/shell/_headers`:
-   - `Cross-Origin-Opener-Policy: same-origin`
-   - `Cross-Origin-Embedder-Policy: require-corp`
-   - `Cross-Origin-Resource-Policy: cross-origin`
+The page is a Workers static-assets Worker in the `goldeneyevr.com` repository (not Pages). Deploying, like any deploy, needs the owner's OK.
+
+1. Run a `Release` web build: `powershell -ExecutionPolicy Bypass -File tools/build_web.ps1 -BuildType Release -Clean` (the Release `gevr.wasm` is about 5.7 MiB; RelWithDebInfo's is too big for static assets).
+2. In the `goldeneyevr.com` repository: `node play/stage.mjs <build-web dir>`, then `npx wrangler deploy -c play/wrangler.jsonc`.
+3. `port/web/shell/_headers` sets `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`, the cross-origin isolation SharedArrayBuffer needs.
+4. Quick Play and the lobby list match by exact network protocol: after a protocol bump, rebuild and redeploy the page with the bumped build.
 
 ---
 
@@ -71,8 +73,8 @@ The lobby Worker (`lobbies.goldeneyevr.com`) lives in the separate `goldeneyevr.
 1. **CORS headers** on `/v1/lobbies*`:
    - Allow `Origin: https://play.goldeneyevr.com` (and `http://localhost:*` for local testing).
    - Allow methods `GET, POST, PUT, PATCH, DELETE, OPTIONS` and headers `Content-Type, Authorization`.
-2. **WebSocket query token fallback** on `/v1/lobbies/:code/socket`:
-   - Browser `new WebSocket(url)` cannot send custom `Authorization: Bearer ...` headers. Accept `?token=<ownerToken|joinToken>` in addition to the existing `Authorization` header. (The browser client also polls `GET /joins` and `GET /joins/:id/answer` automatically as a fallback.)
+2. **Socket tickets** for `/v1/lobbies/:code/socket` (deployed):
+   - Browser `new WebSocket(url)` cannot send an `Authorization` header, and request logs keep URLs, so no token goes in the URL. `POST /v1/lobbies/:code/socket-ticket` (owner token in `Authorization`; a joiner adds body `{id}` with its join token) returns `{ticket, expiresIn: 60}`; the page opens `…/socket?ticket=` (or `?join=<id>&ticket=`) with a fresh ticket per connect. On an older Worker the ticket call 404s and the page keeps polling `GET /joins` and `GET /joins/:id/answer`. The Worker still accepts `?token=` until no build sends it.
 3. **Optional `transport` metadata** (`"webrtc"` vs omitted/`"juice"`):
    - Store optional `transport` on lobby creation (`POST /v1/lobbies`) and return it in `GET /v1/lobbies` listings so native clients know when to use `netIceStartWebRtcClient()`.
 4. **Atomic Quick Play endpoint** `POST /v1/lobbies/quickplay`:

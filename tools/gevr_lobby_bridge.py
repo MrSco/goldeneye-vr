@@ -45,6 +45,9 @@ import urllib.parse
 import urllib.request
 
 BASE = os.environ.get("GEVR_LOBBY_URL", "https://lobbies.goldeneyevr.com/v1/lobbies")
+# A server built with -DGEVR_WEBRTC=ON answers browser players too: set GEVR_LOBBY_TRANSPORT=both
+# so its lobby is listed for them (the lobby service hides juice-only games from browsers).
+TRANSPORT = os.environ.get("GEVR_LOBBY_TRANSPORT", "").strip().lower()
 AGENT = "GEVR-Server/1"
 # Push signaling (the Worker's /socket): join requests arrive at once and the heartbeat
 # rides the socket, so a server waiting for players makes no HTTP requests. Polling is
@@ -297,6 +300,8 @@ class Lobby:
                             "weapons": int(f[5]), "maxPlayers": int(f[6])}
             if self.vr_only is not None:
                 self.pending["vrOnly"] = self.vr_only
+            if TRANSPORT in ("both", "webrtc"):
+                self.pending["transport"] = TRANSPORT
             self.register()
         elif f[0] == "stop":
             self.stop()

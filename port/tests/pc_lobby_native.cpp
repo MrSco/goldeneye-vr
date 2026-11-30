@@ -107,6 +107,11 @@ int main()
         Call created = waitCall([](const Call &x) { return x.method == "POST" && x.url == base(); });
         CHECK(created.body.find("\"vrOnly\":true") != std::string::npos);
         CHECK(created.body.find("\"campaign\":1") != std::string::npos);
+#ifdef GEVR_WEBRTC
+        CHECK(created.body.find("\"transport\":\"both\"") != std::string::npos);   // browsers see it
+#else
+        CHECK(created.body.find("\"transport\"") == std::string::npos);   // juice only: hidden from browsers
+#endif
         clearCalls();
         c.command("refresh|1|1|4|0");   // switched off in the lobby: the next heartbeat says so
         Call beat = waitCall([](const Call &x) { return x.method == "PUT"; });

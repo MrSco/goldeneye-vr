@@ -1,7 +1,10 @@
 // GoldenEye VR — Browser Shell (Emscripten + WebGL2 + IndexedDB BYO-ROM +
 // AudioWorklet SAB Ring + Hardened Pointer Lock/Gamepad + lobbies.goldeneyevr.com)
 (function () {
-    const LOBBY_API = new URLSearchParams(location.search).get('lobby') || 'https://lobbies.goldeneyevr.com/v1/lobbies';
+    // ?lobby=<url> points the lobby client at a test server, on a local page only: on the
+    // live page a crafted link would hand that server the owner and join tokens.
+    const LOCAL_PAGE = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+    const LOBBY_API = (LOCAL_PAGE && new URLSearchParams(location.search).get('lobby')) || 'https://lobbies.goldeneyevr.com/v1/lobbies';
     const LOBBY_WS = LOBBY_API.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:');
     const NET_VERSION = 30;
     const NOTPAD_RE = /headset|microphone|audio|dac|dongle|receiver|keyboard|mouse|corsair|steelseries|razer\s+(kraken|blackshark|barracuda)|1b1c/i;
@@ -447,11 +450,19 @@
         }, 1500);
     }
 
-    function openHostSocket(code, token) {
+    // The socket opens with a one-use ticket (POST /socket-ticket, 60 s), never the owner
+    // token in the URL: request logs keep URLs. A fresh ticket for every connect.
+    async function openHostSocket(code, token) {
         closeLobbySocket();
         startHostPolling(code, token);
+        let ticket = '';
         try {
-            const ws = new WebSocket(`${LOBBY_WS}/${encodeURIComponent(code)}/socket?token=${encodeURIComponent(token)}`);
+            ticket = (await lobbyFetch('POST', `/${encodeURIComponent(code)}/socket-ticket`, {}, token)).ticket || '';
+        } catch (_e) {}
+        // No ticket (an older Worker), or the lobby changed meanwhile: polling carries on.
+        if (!ticket || lobbyState.code !== code || lobbyState.ownerToken !== token) return;
+        try {
+            const ws = new WebSocket(`${LOBBY_WS}/${encodeURIComponent(code)}/socket?ticket=${encodeURIComponent(ticket)}`);
             lobbyState.ws = ws;
             ws.onopen = () => {
                 lobbyState.pingTimer = setInterval(() => {

@@ -1,10 +1,15 @@
 param(
     [string]$BuildDir = "build-web",
     [string]$BuildType = "RelWithDebInfo",
-    [string]$EmsdkDir = $(if ($env:EMSDK) { $env:EMSDK } else { Join-Path $env:USERPROFILE "emsdk" })
+    [string]$EmsdkDir = $(if ($env:EMSDK) { $env:EMSDK } else { Join-Path $env:USERPROFILE "emsdk" }),
+    [switch]$Clean   # wipe the build dir first (a fresh configure, e.g. when switching build types)
 )
 
 $ErrorActionPreference = "Stop"
+
+if ($Clean -and (Test-Path $BuildDir)) {
+    Remove-Item -Recurse -Force $BuildDir
+}
 
 if (-not (Test-Path (Join-Path $EmsdkDir "emsdk_env.ps1")) -and -not (Test-Path (Join-Path $EmsdkDir "emsdk_env.bat"))) {
     throw "Emscripten SDK not found at $EmsdkDir. Set -EmsdkDir or install emsdk."

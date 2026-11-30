@@ -226,6 +226,11 @@ private:
             if (vrOnly_ >= 0) pendingCreate_ += std::string(",\"vrOnly\":") + (vrOnly_ ? "true" : "false");
             // the game's campaign (gevr_romlayout.h GEVR_CAMPAIGN_*): a ROM hack's co-op game says which
             if (f.size() == 9) pendingCreate_ += ",\"campaign\":" + std::to_string(atoi(f[8].c_str()));
+#ifdef GEVR_WEBRTC
+            // a host that answers WebRTC offers too (net_ice.cpp): browser players see the game.
+            // List and Quick Play send no transport: no native client joins over WebRTC yet.
+            pendingCreate_ += ",\"transport\":\"both\"";
+#endif
             pendingCreate_ += "}";
             registerPending();
         } else if (c == "stop") {
