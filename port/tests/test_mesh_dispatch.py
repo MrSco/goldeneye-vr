@@ -28,6 +28,7 @@ static struct {
 static struct {struct {unsigned char r,g,b,a;} fog_color;} rdp;
 static bool s_gevrMeshOn=true, s_gevrSkinOn=true, gevrCullOff, gevrCullMirror; static uint8_t s_beanFadeAlpha=255;
 static bool fbActive=true, s_gevrMeshProbe, s_beanRoomFogLinear, s_beanRoomFogRadial, gevrRoomDl;
+static bool gevr_screen_pass; static int VrFog=1;   /* the flat screen's fog, Graphics -> Fog */
 static void gevr_fog_radial_scale(float k[2]){k[0]=k[1]=0;}   /* GEVR_ROOM_RADIAL: not in these draws */
 static float s_beanRoomFogLine[2];
 static unsigned s_gevrMeshCulled, s_gevrMeshCulledTris, s_gevrMeshFallbacks;

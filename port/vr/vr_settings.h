@@ -173,6 +173,7 @@ extern float VrRenderScale;     // Resolution: eye images over the headset's siz
 extern int VrTextureAniso;      // anisotropic filtering of HD pack and Bean pictures: 1 off, 2..16 (live)
 extern int VrVolumetricExplosions; // 1 = analytical 3D volumetric smoke and explosions, 0 = classic flat sprites (live)
 extern int VrDynamicLights;     // #386: 0 off, 1 explosions light the world, 2 all light sources (live)
+extern int VrFog;               // 1 the levels' own fog (default), 0 none (live)
 extern int VrCpuLevel;          // CPU performance level asked at session start: -1 none, 0..2
 extern int VrBatTwoHand;        // the glove-held rifle bat with both hands: 0 wrist together/line apart, 1 the line
 extern unsigned long long VrCheatMask; // launcher cheats: bit n = CHEAT_IDS n

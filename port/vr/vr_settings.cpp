@@ -447,6 +447,8 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "VolumetricExplosions=%d\n", VrVolumetricExplosions ? 1 : 0);
     iniPrintf(f, "; Dynamic lights from gunfire and explosions: 0 = off, 1 = explosions only, 2 = all.\n");
     iniPrintf(f, "DynamicLights=%d\n", VrDynamicLights);
+    iniPrintf(f, "; Fog: 1 = each level's own (the original), 0 = off.\n");
+    iniPrintf(f, "Fog=%d\n", VrFog ? 1 : 0);
     iniPrintf(f, "; CPU performance level asked of the headset at start: -1 = none, 0 = power savings,\n");
     iniPrintf(f, "; 1 = sustained low, 2 = sustained high (lifts the CPU cap on battery).\n");
     iniPrintf(f, "CpuLevel=%d\n", VrCpuLevel);
@@ -1130,6 +1132,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "TextureAniso") == 0) VrTextureAniso = ival <= 0 ? 0 : ival >= 16 ? 16 : ival >= 8 ? 8 : ival >= 4 ? 4 : ival >= 2 ? 2 : 1;
             else if (strcmp(key, "VolumetricExplosions") == 0) VrVolumetricExplosions = ival != 0;
             else if (strcmp(key, "DynamicLights") == 0) VrDynamicLights = ival <= 0 ? 0 : ival >= 2 ? 2 : 1;
+            else if (strcmp(key, "Fog") == 0) VrFog = ival != 0;
             else if (strcmp(key, "CpuLevel") == 0) VrCpuLevel = ival < 0 ? -1 : ival > 2 ? 2 : ival;
             else if (strcmp(key, "BatTwoHand") == 0) VrBatTwoHand = ival ? 1 : 0;
             else if (strcmp(key, "RenderScale") == 0) VrResetRenderScale = 1;

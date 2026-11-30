@@ -218,6 +218,14 @@ int main(void)
     check(VrDynamicLights == 2 && !strcmp(t, "On"), "dynamic lights: every source");
     gevrSettingSet(id, 0);
     check(VrDynamicLights == 0, "dynamic lights back Off");
+    /* Fog: live, the levels' own (Original) by default, Off in every mode */
+    id = find("Fog");
+    text(id, t);
+    check(gevrSettingIndex(id) == 1 && VrFog == 1 && !strcmp(t, "Original"), "fog defaults to Original");
+    gevrSettingSet(id, 0); text(id, t);
+    check(VrFog == 0 && !strcmp(t, "Off"), "fog switches live to Off");
+    gevrSettingSet(id, 1);
+    check(VrFog == 1, "fog back to Original");
     id = find("Movement speed");
     gevrSettingSet(id, 2); text(id, t);
     check(!strcmp(t, "100% (default)") && VrMovementSpeed == 0, "movement speed 100% is the normal mode");
