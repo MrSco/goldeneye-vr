@@ -753,7 +753,10 @@ if(GEVR_BROWSER_CROSSPLAY AND NOT GEVR_WEB)
     GIT_TAG v0.22.6
     GIT_SHALLOW TRUE
     GIT_SUBMODULES deps/plog deps/usrsctp)   # not deps/json: only the examples use it (and its long file names break Windows checkouts)
+  # CMake 4 (the Mac's) refuses plog's and usrsctp's old cmake_minimum_required; older CMake ignores this
+  set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
   FetchContent_MakeAvailable(libdatachannel)
+  unset(CMAKE_POLICY_VERSION_MINIMUM)
   # only the static library: the shared one would want a shared libjuice
   set_target_properties(datachannel PROPERTIES EXCLUDE_FROM_ALL ON)
   # v0.22.6 uses std::transform without <algorithm>, which libc++ does not bring in by itself
