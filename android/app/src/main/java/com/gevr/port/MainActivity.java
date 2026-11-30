@@ -84,6 +84,19 @@ public class MainActivity extends SDLActivity {
         }
         reporter = new LogReporter(this);
 
+        // Request Quest Space Setup scene permission when present on the headset so
+        // Mixed Reality room characters can stand on scanned tables/couches and hit walls.
+        try {
+            final String scenePerm = "com.oculus.permission.USE_SCENE";
+            getPackageManager().getPermissionInfo(scenePerm, 0);
+            if (checkSelfPermission(scenePerm) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[] { scenePerm }, 0x71);
+                Log.i(TAG, "Requested Quest USE_SCENE permission");
+            }
+        } catch (Exception e) {
+            // Non-Quest Android device or older OS without USE_SCENE: fall back to floor plane
+        }
+
         Log.i(TAG, "Starting GEVR VR mode");
         initializeGame();
     }

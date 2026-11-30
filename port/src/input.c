@@ -355,6 +355,16 @@ extern int gevrTexpackToggle(void);        /* gfx_pc.cpp: 1 on now, 0 off now, -
 extern int gevrTexpackState(void);         /* gfx_pc.cpp: 1 on, 0 off, -1 no pack */
 s32 gevrTexpackToggleMsg;                  /* bondview2.c says it in a level: 2 off, 3 on */
 s32 gevrMicToggleMsg;                      /* bondview2.c says it in a level: 1 muted, 2 on */
+char gevrModeToastText[48];                /* bondview2.c shows temporary HUD toast + chime */
+s32 gevrModeToastPending;
+void gevrNotifyModeChange(const char *label) {
+    if (label && label[0]) {
+        snprintf(gevrModeToastText, sizeof(gevrModeToastText), "%s", label);
+        gevrModeToastPending = 1;
+    }
+    trigger_haptic_vibration_c(0, 0.35f, 0.035f);
+    trigger_haptic_vibration_c(1, 0.35f, 0.035f);
+}
 static bool s_menuHeld;                    /* the Menu button is down (the microphone chord's other half) */
 extern int VrLeftHandedMode;               /* vr_settings.h: the physical controllers swap roles */
 extern int netVoiceIsMuted(void);
@@ -368,6 +378,8 @@ extern f32 gevrWeaponPanelStickX, gevrWeaponPanelStickY;
  * buttons walk) and is the look stick on the 2D screen, so the Dam speedboat
  * drives from this in both (gevr_dam_boat.c). */
 f32 gevrMoveStickX, gevrMoveStickY;
+f32 gevrMrAimStickX, gevrMrAimStickY;
+int gevrMrDioramaPitchHold;
 extern s32 gevrWeaponPanelStep;            /* bondview2.c: trigger steps through the wheel's category */
 extern s32 gevrWeaponPanelLeft;            /* bondview2.c, issue #56: the left hand's panel */
 extern s32 gevrLeftPanelAvailable(void);
@@ -3428,7 +3440,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         // hand") and PD VR's. It used to press R there, which aimed and lit the
         // gun hand's crosshair (user, 2026-10-10: confusing beside the gun
         // hand's grip, which aims/zooms).
-        const bool stereoplay = g_gevrStereo && !menu;
+        extern int vr_mr_active(void);
+        /* Window & Diorama are third-person spatial views: flip Touch controls on the fly
+         * to flat-VR gamepad controls (no 1P body slots, hand reload, motion throw or wrist watch). */
+        const bool mrFlatCtrl = vr_mr_active() != 0;
+        const bool stereoplay = g_gevrStereo && !menu && !mrFlatCtrl;
         // Dual-wielding (issue #15): GoldenEye's R only aims - both guns take
         // turns on Z - so the left trigger fires the left gun instead, as in
         // Perfect Dark VR: it presses Z too, and gunfire.c gunTickGameplay
@@ -3538,8 +3554,8 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         }
         const bool rightGrip = get_button_state(1, "grip");
         const bool leftGrip = get_button_state(0, "grip");
-        const bool rightThrowable = g_CurrentPlayer && VrMotionThrowing && gevrIsThrowable(getCurrentPlayerWeaponId(GUNRIGHT));
-        const bool leftThrowable = g_CurrentPlayer && VrMotionThrowing && gevrIsThrowable(getCurrentPlayerWeaponId(GUNLEFT));
+        const bool rightThrowable = !mrFlatCtrl && g_CurrentPlayer && VrMotionThrowing && gevrIsThrowable(getCurrentPlayerWeaponId(GUNRIGHT));
+        const bool leftThrowable = !mrFlatCtrl && g_CurrentPlayer && VrMotionThrowing && gevrIsThrowable(getCurrentPlayerWeaponId(GUNLEFT));
         // GEVR PC's grip gestures (bondview2.c gevrGripGestureTry): a fresh
         // press waits one game tick while it decides whether the hand is at
         // the hip, a mine, a pickup or a door; one it takes neither aims nor
@@ -3559,8 +3575,9 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         }
         if (!menu && ((rightGrip && !rightThrowable && !gripTaken[1]
                       && !(stereoplay && gevrStereoTwoHandGrip() && gevrStereoTwoHandSupportCtrl() == 1))
-                     || (!stereoplay && leftGrip && !leftThrowable)))
+                     || (!stereoplay && !mrFlatCtrl && leftGrip && !leftThrowable))) {
             npad->button |= R_TRIG;
+        }
         // Issue #37: dual-wielding, the left grip shows the left gun's sight,
         // as Perfect Dark VR's (sight.c sightDrawLeftHand, on vr_button_L_grip).
         // Not R as well: here R aims and zooms.
@@ -3728,8 +3745,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         {
             static bool both = false;
             if (lclick && rclick && !both) {
+                extern int vr_mr_active(void);
+                extern void vr_mr_recenter(void);
                 gevrRecenterPending = 1;
                 if (gevrVrScreenMode || nativePause) vr_screen_recenter();
+                if (vr_mr_active()) vr_mr_recenter();
             }
             both = lclick && rclick;
         }
@@ -3742,7 +3762,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             // watch laser or the detonator - aiming them raises the wrist too.
             // It re-arms only once the arm comes down, as after a press.
             const bool reading = gevrVrWatchGesture() != 0;
-            const bool blocked = menu || !g_gevrStereo || gevrStereoWatchGrip() || gevrStereoTwoHandGrip();
+            const bool blocked = menu || !g_gevrStereo || mrFlatCtrl || gevrStereoWatchGrip() || gevrStereoTwoHandGrip();
             if (!VrWatchGesturePause) g_gevrWatchGesturePending = 0;
             if (gevrWatchGestureTick(&gesture, now, VrWatchGesturePause, reading, blocked)) {
                 LOGI("input: watch gesture -> pause\n");
@@ -3764,10 +3784,43 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 /* One grip plus this click is the Bean mesh switch, below. */
                 if (get_button_state(0, "grip") || get_button_state(1, "grip")) spoilt = true;
                 if (!fired && !spoilt && now - downat >= 1000) {
-                    VrPlayMode = VrPlayMode ? 0 : 1; /* VR_PLAYMODE_SCREEN : VR_PLAYMODE_STEREO */
+                    extern int VrMixedReality;
+                    extern void vr_mr_recenter(void);
+                    const bool mpBlocked = netIsActive() || getPlayerCount() > 1;
+                    const char *modeName;
+                    const char *toastLabel;
+                    if (mpBlocked) {
+                        /* Online & multiplayer: toggle only between Stereo VR and Flat screen */
+                        VrPlayMode = VrPlayMode ? 0 : 1;
+                        modeName = VrPlayMode ? "stereo" : "screen";
+                        toastLabel = VrPlayMode ? "View: Stereo VR" : "View: Flat screen";
+                    } else if (!VrPlayMode) {
+                        VrPlayMode = 1;
+                        VrMixedReality = 0;
+                        modeName = "stereo";
+                        toastLabel = "View: Stereo VR";
+                    } else if (VrMixedReality == 0) {
+                        VrPlayMode = 1;
+                        VrMixedReality = 1;
+                        vr_mr_recenter();
+                        modeName = "window";
+                        toastLabel = "View: Window";
+                    } else if (VrMixedReality == 1) {
+                        VrPlayMode = 1;
+                        VrMixedReality = 2;
+                        vr_mr_recenter();
+                        modeName = "diorama";
+                        toastLabel = "View: Diorama";
+                    } else {
+                        VrPlayMode = 0;
+                        VrMixedReality = 0;
+                        modeName = "screen";
+                        toastLabel = "View: Flat screen";
+                    }
                     vrSettingsSave();
+                    gevrNotifyModeChange(toastLabel);
                     fired = true;
-                    LOGI("input: play mode -> %s\n", VrPlayMode ? "stereo" : "screen");
+                    LOGI("input: play mode -> %s\n", modeName);
                 }
             } else {
                 downat = 0;
@@ -3788,6 +3841,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 if (!fired && now - downat >= 1000) {
                     gevrBeanToggle();
                     vrSettingsSave();
+                    gevrNotifyModeChange(gevrBeanIsEnabled() ? "Bean models on" : "Bean models off");
                     fired = true;
                     LOGI("input: bean models -> %s\n", gevrBeanIsEnabled() ? "on" : "off");
                 }
@@ -3879,6 +3933,39 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 vrSettingsSave();
                 changed = false;
             }
+            /* Mixed Reality Window / Diorama grab & resize during stereo play:
+             * hold both grips (without stick clicks) to reposition/spin/scale in your room,
+             * R-stick Y = table size, L-stick Y = dollhouse ceiling cut height. */
+            {
+                extern void vr_mr_set_multiplayer(int isMp);
+                extern int vr_mr_window_active(void);
+                extern int vr_mr_diorama_active(void);
+                extern void vr_mr_grab(int active, float stickX, float stickY, float dt);
+                extern void vr_mr_grab_roof_height(float stickY, float dt);
+                static bool mrChanged = false;
+                vr_mr_set_multiplayer((netIsActive() || getPlayerCount() > 1) ? 1 : 0);
+                const bool mrMovable = g_gevrStereo && !menu && !nativePause && !fitting && !lclick && !rclick
+                    && (vr_mr_window_active() || vr_mr_diorama_active());
+                const bool mrAdjusting = mrMovable && get_button_state(0, "grip") && get_button_state(1, "grip");
+                vr_mr_grab(mrAdjusting ? 1 : 0, right.x, right.y, dt);
+                if (mrAdjusting) {
+                    vr_mr_grab_roof_height(left.y, dt);
+                    static bool resetBtnWas = false;
+                    const bool resetBtn = get_button_state(0, "b") || get_button_state(1, "b");
+                    if (resetBtn && !resetBtnWas) {
+                        extern void vr_mr_reset_scene(void);
+                        vr_mr_reset_scene();
+                        gevrNotifyModeChange(vr_mr_diorama_active() ? "Diorama reset" : "Scene reset");
+                    }
+                    resetBtnWas = resetBtn;
+                    adjusting = true;
+                    mrChanged = true;
+                    npad->button &= ~(L_TRIG | R_TRIG | B_BUTTON);
+                } else if (mrChanged) {
+                    vrSettingsSave();
+                    mrChanged = false;
+                }
+            }
         }
         // Body slots: with a looked-at slot's wheel up, the hand's own stick
         // points round it. Browsing captures both sticks until leaving/centring.
@@ -3913,8 +4000,21 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 cfg->deadzone[cfg->axisMap[0][1]], cfg->sens[cfg->axisMap[0][1]]) / 256;
         // Stereo: the head looks and the right stick turns the body (bondview2.c), so
         // the game's own stick turn and look stay idle. Dead zone as PD's joy_for_vr.
+        // Exception: in MR Window while holding Right Grip (R_TRIG) to aim, route the
+        // right stick into GoldenEye's crosshair aim. In MR Diorama, twin-stick controls
+        // handle 360-deg aiming directly without locking Bond in place.
+        extern int vr_mr_diorama_active(void);
+        const bool mrDioramaCtrl = g_gevrStereo && vr_mr_diorama_active() && !menu && !adjusting;
+        const bool mrAiming = mrFlatCtrl && !mrDioramaCtrl && !menu && !adjusting && ((npad->button & R_TRIG) != 0);
+        if (mrDioramaCtrl) {
+            /* Never enter legacy stationary N64 R-aim lock in twin-stick Diorama mode */
+            npad->button &= ~R_TRIG;
+        }
         gevrTurnAxis = 0.0f;
-        if (adjusting || (g_gevrStereo && !menu)) {
+        gevrMrAimStickX = 0.0f;
+        gevrMrAimStickY = 0.0f;
+        gevrMrDioramaPitchHold = 0;
+        if (adjusting || (g_gevrStereo && !menu && !mrAiming)) {
             npad->stick_x = 0;
             npad->stick_y = 0;
         }
@@ -3931,7 +4031,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         }
         gevrWeaponPanelStickX = panelOnMoveStick ? left.x : panelOnTurnStick ? right.x : 0.0f;
         gevrWeaponPanelStickY = panelOnMoveStick ? left.y : panelOnTurnStick ? right.y : 0.0f;
-        if (g_gevrStereo && !menu && !adjusting && !panelOnTurnStick) {
+        if (mrDioramaCtrl && !panelOnTurnStick) {
+            gevrMrAimStickX = right.x;
+            gevrMrAimStickY = right.y;
+            gevrMrDioramaPitchHold = (rightGrip && !leftGrip && !fitting) ? 1 : 0;
+        } else if (g_gevrStereo && !menu && !adjusting && !panelOnTurnStick && !mrAiming) {
             const float dz = 0.15f;
             float x = right.x;
             if (fabsf(x) < dz) x = 0.0f;
@@ -3945,12 +4049,55 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             const bool zoomStick = gevrScopeZoomStick() != 0;
             // Teleport (Comfort > Movement, gevr_teleport.c): the stick aims the
             // jump and walks nobody; the sniper's zoom keeps its up and down.
-            const bool teleport = g_gevrStereo && !zoomStick && gevrTeleportTakesStick() != 0;
-            if (!teleport) {
+            const bool teleport = g_gevrStereo && !mrFlatCtrl && !zoomStick && gevrTeleportTakesStick() != 0;
+            if (!teleport && !mrDioramaCtrl) {
                 if (!zoomStick && left.x < -0.25f) npad->button |= L_CBUTTONS;
                 if (!zoomStick && left.x >  0.25f) npad->button |= R_CBUTTONS;
                 if (left.y < -0.25f) npad->button |= D_CBUTTONS;
                 if (left.y >  0.25f) npad->button |= U_CBUTTONS;
+            }
+        }
+        /* Mixed Reality room-pluck raw controls (chr.c gevrMrRoomTick): when Bond is
+         * plucked out into the user's real room, route sticks & trigger to room-Bond
+         * and freeze level-Bond so he doesn't walk off a ledge inside the level. */
+        {
+            extern int vr_mr_room_bond_active(void);
+            extern int g_gevrMrRawGrips[2];
+            extern float g_gevrMrRawMove[2];
+            extern float g_gevrMrRawAim[2];
+            extern float g_gevrMrRawTurn;
+            extern int g_gevrMrRawFire;
+            /* Only off-hand (hand 0, left by default) plucks characters; main-hand grip
+             * stays 100% free for aiming/crosshairs (R_TRIG). Off-hand Grip + Y quick-resets
+             * plucked characters & Diorama spin without moving the tabletop. */
+            g_gevrMrRawGrips[0] = (!menu && !fitting && !adjusting && leftGrip) ? 1 : 0;
+            g_gevrMrRawGrips[1] = 0;
+            {
+                static bool offResetWas = false;
+                const bool offReset = mrFlatCtrl && !menu && !fitting && !adjusting
+                    && leftGrip && get_button_state(0, "b");
+                if (offReset && !offResetWas) {
+                    extern void vr_mr_reset_scene(void);
+                    extern int vr_mr_diorama_active(void);
+                    vr_mr_reset_scene();
+                    gevrNotifyModeChange(vr_mr_diorama_active() ? "Diorama reset" : "Scene reset");
+                }
+                offResetWas = offReset;
+            }
+            g_gevrMrRawMove[0]  = (!menu && !adjusting) ? left.x : 0.0f;
+            g_gevrMrRawMove[1]  = (!menu && !adjusting) ? left.y : 0.0f;
+            g_gevrMrRawAim[0]   = (!menu && !adjusting && !panelOnTurnStick) ? right.x : 0.0f;
+            g_gevrMrRawAim[1]   = (!menu && !adjusting && !panelOnTurnStick) ? right.y : 0.0f;
+            g_gevrMrRawTurn     = (!menu && !adjusting) ? gevrTurnAxis : 0.0f;
+            g_gevrMrRawFire     = (!menu && !adjusting && (get_button_state(1, "trigger") || get_button_state(0, "trigger"))) ? 1 : 0;
+            if (mrFlatCtrl && !menu && vr_mr_room_bond_active()) {
+                /* Freeze level-Bond movement while plucked into room space, but keep Z_TRIG
+                 * and weapon switching/reloading live so GoldenEye's REAL gun system drives
+                 * ammo, reloads, fire rate, SFX, and barrel muzzle flashes! */
+                npad->button &= ~(L_CBUTTONS | R_CBUTTONS | U_CBUTTONS | D_CBUTTONS);
+                gevrTurnAxis = 0.0f;
+                gevrMoveStickX = gevrMoveStickY = 0.0f;
+                gevrMrAimStickX = gevrMrAimStickY = 0.0f;
             }
         }
     }
@@ -4007,9 +4154,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
 #endif
         /* Menu + physical B belongs to the microphone, in either handedness. */
         if (s_menuHeld) allowed &= ~(VrLeftHandedMode ? 2u : 1u);
+        extern int vr_mr_active(void);
+        const bool mrFlatCtrlReload = vr_mr_active() != 0;
         const unsigned context = 1u + (unsigned)bossGetStageNum() * 32u
             + (unsigned)localSlot * 4u + (VrLeftHandedMode ? 2u : 0u) + (VrPlayMode ? 1u : 0u)
-            + ((VrManualReloading && (VrGexGuns || gevrBeanIsEnabled())) ? 0x10000u : 0u);
+            + ((VrManualReloading && !mrFlatCtrlReload && (VrGexGuns || gevrBeanIsEnabled())) ? 0x10000u : 0u);
         gevrReloadInputUpdate(&s_gevrReloadInput, held, allowed, context);
     }
     return 0;

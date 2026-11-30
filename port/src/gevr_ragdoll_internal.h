@@ -117,6 +117,8 @@ typedef struct RdBody {
     coord3d origin;
     u8 rooms[16];
     rgba_u8 shade;
+    int mrRoom;           /* 1 = Mixed Reality room-space ragdoll (collides with RD_MR_ROOM) */
+    float mrUnitsPerPlayM;/* scale converting OpenXR play metres to full-size human Jolt units */
 } RdBody;
 
 /* Row-vector affine convention used by GE and the CE C interface. */

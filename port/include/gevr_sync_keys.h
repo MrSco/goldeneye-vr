@@ -49,6 +49,8 @@ inline KeyScope iniKeyScope(const std::string &k)
     static const char *const kind[] = {
         "FrameRate", "DisplayHz", "SpaceWarp", "EyeMsaa", "CpuLevel", "ShowStats",
         "ScreenDistance", "ScreenFov", "ScreenCurved", "ScreenPassthrough", "ScreenShape", "ScreenHeight",
+        "MixedReality", "MrWindowDist", "MrWindowWidth", "MrWindowHeight",
+        "MrDioramaScale", "MrDioramaRadius", "MrDioramaRoofCut", "MrDioramaRoofHeight",
         "TouchControls", "TouchLayout", "TouchHaptics", "PlayMode", "SeatedMode", "PlayerHeight",
         "MatchCharacterHeight", "WorldScale", "HudDistance", "StereoCrosshair", "PadDefaults",
         "LookUprightFolders", "MicMuted", "LiveSplit", "LiveSplitHost",

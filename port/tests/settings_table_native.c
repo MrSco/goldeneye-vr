@@ -227,6 +227,8 @@ int main(void)
     /* The launcher's places: Play holds the play mode, third person, stats, the speedrun timer, the ghost race and the volumes;
      * the watch face is on Hands; the ally has its own sub-tab; gun size is a cheat. */
     {
+        VrPlayMode = 0;
+        VrMixedReality = 0;
         static const char *const play[] = { "Play mode", "Third person", "  Distance", "  Height", "  Shoulder", "Show stats",
                                             "Speedrun timer", "Ghost race", "Master volume", "Music", "Sound effects" };
         int ids[48], n = gevrSettingSectionRows(GEVR_LSEC_PLAY, GEVR_SET_LAUNCHER, ids, 48);
@@ -236,6 +238,23 @@ int main(void)
             gevrSettingInfo(ids[i], &info);
             check(!strcmp(info.label, play[i]), "Play's rows in order");
         }
+        /* Unified Play mode cycles Flat screen, Stereo VR, Window, Diorama */
+        int pm = find("Play mode");
+        check(gevrSettingPositions(pm) == 4, "Play mode has 4 views: Flat screen, Stereo VR, Window, Diorama");
+        gevrSettingSet(pm, 2);
+        check(VrPlayMode == 1 && VrMixedReality == 1, "Play mode 2 selects Window");
+        check(gevrSettingBlocked(find("Third person")) != NULL, "Window forces 3P automatically (row is flat-screen only)");
+        gevrSettingSet(pm, 3);
+        check(VrPlayMode == 1 && VrMixedReality == 2, "Play mode 3 selects Diorama");
+        check(gevrSettingShown(find("Diorama scale")) == 1, "Diorama sub-rows show in Diorama mode");
+        {
+            GevrSettingInfo dinfo;
+            gevrSettingInfo(find("Diorama scale"), &dinfo);
+            check(dinfo.launcherSection == GEVR_LSEC_MR && dinfo.section == GEVR_SEC_DISPLAY,
+                  "Diorama tuning rows live in Comfort & display > Mixed reality in launcher, keeping General uncrowded");
+        }
+        gevrSettingSet(pm, 0);
+        check(VrPlayMode == 0 && VrMixedReality == 0, "Play mode 0 returns to Flat screen");
         GevrSettingInfo info;
         gevrSettingInfo(find("Watch face"), &info);
         check(info.launcherSection == GEVR_LSEC_HANDS && info.section == GEVR_SEC_DISPLAY, "watch face: Hands, in game Display");

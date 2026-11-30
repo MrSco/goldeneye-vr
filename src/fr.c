@@ -769,6 +769,19 @@ Gfx *viSetupScreensForNumPlayers(Gfx *gdl)
     gDPSetScissor(gdl++, G_SC_NON_INTERLACE, 0, 0, viGetX(), viGetY());
     gDPSetFillColor(gdl++, ((GPACK_RGBA5551(0,0,0,1) << 16) | GPACK_RGBA5551(0,0,0,1)));
 
+#ifdef GEVR
+    /* Mixed Reality (Window / Diorama): the eye buffer is cleared transparent
+     * (0,0,0,0) over passthrough. Never paint N64 top/bottom black letterbox bars
+     * into the eye view (which otherwise float as a black frame in Diorama mode). */
+    {
+        extern int vr_mr_needs_transparent_eye(void);
+        if (vr_mr_needs_transparent_eye())
+        {
+            return gdl;
+        }
+    }
+#endif
+
     if (viGetViewTop() > 0)
     {
         if (get_player_position_in_shuffled(get_cur_playernum()) == 0)

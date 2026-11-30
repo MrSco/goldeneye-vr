@@ -112,6 +112,7 @@
 #include "vr_log.h"
 #include "vr_hub.h"
 #include "vr_screen.h"
+#include "vr_mr.h"
 #include "gevr_render_size.h"
 #include "gevr_locomotion.h"
 #include "gevr_camera_collision.h"
@@ -479,6 +480,7 @@ static bool g_cylinderSupported = false;
 // GoldenEye: the room's passthrough feed behind the virtual screen
 // (VrScreenPassthrough). Cleared again if creating it fails.
 static bool g_passthroughSupported = false;
+static bool g_sceneSupported = false;
 // Application SpaceWarp (XR_FB_space_warp): the runtime synthesizes every
 // other displayed frame from the app's motion vectors and depth, so the app
 // renders at half the display rate (vr_spacewarp_*, below).
@@ -766,6 +768,23 @@ static std::vector<const char*> vr_enumerate_extensions()
             enabledExts.push_back(XR_FB_PASSTHROUGH_EXTENSION_NAME);
             g_passthroughSupported = true;
             LOGI("Extension enabled: %s", XR_FB_PASSTHROUGH_EXTENSION_NAME);
+        }
+    }
+    {
+        bool hasSpEnt = false, hasSpQuery = false, hasSpCont = false, hasScene = false;
+        for (const auto& ext : extensionProperties) {
+            if (std::strcmp(ext.extensionName, XR_FB_SPATIAL_ENTITY_EXTENSION_NAME) == 0) hasSpEnt = true;
+            if (std::strcmp(ext.extensionName, XR_FB_SPATIAL_ENTITY_QUERY_EXTENSION_NAME) == 0) hasSpQuery = true;
+            if (std::strcmp(ext.extensionName, XR_FB_SPATIAL_ENTITY_CONTAINER_EXTENSION_NAME) == 0) hasSpCont = true;
+            if (std::strcmp(ext.extensionName, XR_FB_SCENE_EXTENSION_NAME) == 0) hasScene = true;
+        }
+        if (hasSpEnt && hasSpQuery && hasSpCont && hasScene) {
+            enabledExts.push_back(XR_FB_SPATIAL_ENTITY_EXTENSION_NAME);
+            enabledExts.push_back(XR_FB_SPATIAL_ENTITY_QUERY_EXTENSION_NAME);
+            enabledExts.push_back(XR_FB_SPATIAL_ENTITY_CONTAINER_EXTENSION_NAME);
+            enabledExts.push_back(XR_FB_SCENE_EXTENSION_NAME);
+            g_sceneSupported = true;
+            LOGI("Extensions enabled: XR_FB_scene + spatial entity query/container");
         }
     }
 
@@ -1299,6 +1318,29 @@ static PFN_xrPassthroughLayerResumeFB pfnPassthroughLayerResumeFB = nullptr;
 
 static void vr_passthrough_create()
 {
+    /* Query ALPHA_BLEND environment support for future non-Meta MR headsets
+     * (Steam Frame, PICO, PCVR passthrough runtimes). */
+    {
+        uint32_t modeCount = 0;
+        bool hasAlpha = false;
+        if (XR_SUCCEEDED(xrEnumerateEnvironmentBlendModes(
+                g_vrState.instance, g_vrState.systemId,
+                XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 0, &modeCount, nullptr)) && modeCount > 0) {
+            std::vector<XrEnvironmentBlendMode> modes(modeCount);
+            if (XR_SUCCEEDED(xrEnumerateEnvironmentBlendModes(
+                    g_vrState.instance, g_vrState.systemId,
+                    XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, modeCount, &modeCount, modes.data()))) {
+                for (uint32_t i = 0; i < modeCount; ++i) {
+                    if (modes[i] == XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND) {
+                        hasAlpha = true;
+                        break;
+                    }
+                }
+            }
+        }
+        vr_mr_set_alpha_blend_supported(hasAlpha ? 1 : 0);
+    }
+
     if (!g_passthroughSupported) return;
 
     auto load = [](const char* name) -> PFN_xrVoidFunction {
@@ -1352,8 +1394,11 @@ static void vr_passthrough_create()
     LOGI("passthrough: initialized successfully (idle)");
 }
 
+static void vr_scene_destroy();
+
 static void vr_passthrough_destroy()
 {
+    vr_scene_destroy();
     if (g_passthroughLayer != XR_NULL_HANDLE) {
         if (pfnDestroyPassthroughLayerFB) pfnDestroyPassthroughLayerFB(g_passthroughLayer);
         g_passthroughLayer = XR_NULL_HANDLE;
@@ -1381,6 +1426,287 @@ static void vr_passthrough_set_active(bool active)
         if (pfnPassthroughPauseFB) pfnPassthroughPauseFB(g_passthrough);
         g_passthroughRunning = false;
         LOGI("passthrough: paused");
+    }
+}
+
+// ============================================================================
+// META QUEST SCENE API (XR_FB_scene) - Real Furniture, Tables & Walls
+// ============================================================================
+static PFN_xrQuerySpacesFB                 pfnQuerySpacesFB                 = nullptr;
+static PFN_xrRetrieveSpaceQueryResultsFB   pfnRetrieveSpaceQueryResultsFB   = nullptr;
+static PFN_xrSetSpaceComponentStatusFB     pfnSetSpaceComponentStatusFB     = nullptr;
+static PFN_xrGetSpaceComponentStatusFB     pfnGetSpaceComponentStatusFB     = nullptr;
+static PFN_xrGetSpaceContainerFB           pfnGetSpaceContainerFB           = nullptr;
+static PFN_xrGetSpaceBoundingBox2DFB       pfnGetSpaceBoundingBox2DFB       = nullptr;
+static PFN_xrGetSpaceBoundingBox3DFB       pfnGetSpaceBoundingBox3DFB       = nullptr;
+static PFN_xrGetSpaceSemanticLabelsFB      pfnGetSpaceSemanticLabelsFB      = nullptr;
+
+enum VrSceneState { SCENE_IDLE, SCENE_QUERY_ROOM, SCENE_QUERY_CHILDREN, SCENE_LOCATE, SCENE_DONE };
+static VrSceneState         g_sceneState = SCENE_IDLE;
+static XrAsyncRequestIdFB   g_sceneReqId = 0;
+static std::vector<XrSpace> g_sceneRoomSpaces;
+static std::vector<XrSpace> g_sceneChildSpaces;
+static int                  g_sceneRetryFrames = 0;
+static int                  g_sceneLocateFrames = 0;
+
+static void vr_scene_clear_spaces()
+{
+    for (XrSpace sp : g_sceneRoomSpaces)  if (sp != XR_NULL_HANDLE) xrDestroySpace(sp);
+    for (XrSpace sp : g_sceneChildSpaces) if (sp != XR_NULL_HANDLE) xrDestroySpace(sp);
+    g_sceneRoomSpaces.clear();
+    g_sceneChildSpaces.clear();
+}
+
+static void vr_scene_destroy()
+{
+    vr_scene_clear_spaces();
+    vr_mr_scene_clear();
+    g_sceneState = SCENE_IDLE;
+    g_sceneReqId = 0;
+    g_sceneRetryFrames = 0;
+    g_sceneLocateFrames = 0;
+}
+
+static void vr_scene_init_procs()
+{
+    if (!g_sceneSupported || g_vrState.instance == XR_NULL_HANDLE || pfnQuerySpacesFB != nullptr) return;
+    auto load = [](const char* name) -> PFN_xrVoidFunction {
+        PFN_xrVoidFunction fn = nullptr;
+        xrGetInstanceProcAddr(g_vrState.instance, name, &fn);
+        return fn;
+    };
+    pfnQuerySpacesFB               = (PFN_xrQuerySpacesFB)load("xrQuerySpacesFB");
+    pfnRetrieveSpaceQueryResultsFB = (PFN_xrRetrieveSpaceQueryResultsFB)load("xrRetrieveSpaceQueryResultsFB");
+    pfnSetSpaceComponentStatusFB   = (PFN_xrSetSpaceComponentStatusFB)load("xrSetSpaceComponentStatusFB");
+    pfnGetSpaceComponentStatusFB   = (PFN_xrGetSpaceComponentStatusFB)load("xrGetSpaceComponentStatusFB");
+    pfnGetSpaceContainerFB         = (PFN_xrGetSpaceContainerFB)load("xrGetSpaceContainerFB");
+    pfnGetSpaceBoundingBox2DFB     = (PFN_xrGetSpaceBoundingBox2DFB)load("xrGetSpaceBoundingBox2DFB");
+    pfnGetSpaceBoundingBox3DFB     = (PFN_xrGetSpaceBoundingBox3DFB)load("xrGetSpaceBoundingBox3DFB");
+    pfnGetSpaceSemanticLabelsFB    = (PFN_xrGetSpaceSemanticLabelsFB)load("xrGetSpaceSemanticLabelsFB");
+    if (!pfnQuerySpacesFB || !pfnRetrieveSpaceQueryResultsFB || !pfnGetSpaceSemanticLabelsFB) {
+        g_sceneSupported = false;
+    }
+}
+
+static void vr_scene_start_query()
+{
+    if (!g_sceneSupported || !g_vrState.sessionRunning || g_vrState.session == XR_NULL_HANDLE) return;
+    vr_scene_init_procs();
+    if (!g_sceneSupported || !pfnQuerySpacesFB) return;
+    vr_scene_clear_spaces();
+
+    XrSpaceComponentFilterInfoFB filter{ XR_TYPE_SPACE_COMPONENT_FILTER_INFO_FB };
+    filter.componentType = XR_SPACE_COMPONENT_TYPE_ROOM_LAYOUT_FB;
+    XrSpaceQueryInfoFB query{ XR_TYPE_SPACE_QUERY_INFO_FB };
+    query.queryAction = XR_SPACE_QUERY_ACTION_LOAD_FB;
+    query.maxResultCount = 16;
+    query.timeout = 0;
+    query.filter = reinterpret_cast<const XrSpaceFilterInfoBaseHeaderFB*>(&filter);
+    XrResult r = pfnQuerySpacesFB(g_vrState.session, reinterpret_cast<const XrSpaceQueryInfoBaseHeaderFB*>(&query), &g_sceneReqId);
+    if (XR_SUCCEEDED(r)) {
+        g_sceneState = SCENE_QUERY_ROOM;
+        LOGI("scene: started room layout query");
+    } else {
+        LOGI("scene: room query unavailable (%d); using floor fallback", (int)r);
+        g_sceneState = SCENE_IDLE;
+        g_sceneRetryFrames = 360;
+    }
+}
+
+static void vr_scene_query_children_or_volumes(const std::vector<XrUuidEXT>& uuids)
+{
+    if (!g_sceneSupported || !pfnQuerySpacesFB || g_vrState.session == XR_NULL_HANDLE) return;
+    XrSpaceQueryInfoFB query{ XR_TYPE_SPACE_QUERY_INFO_FB };
+    query.queryAction = XR_SPACE_QUERY_ACTION_LOAD_FB;
+    query.maxResultCount = 64;
+    query.timeout = 0;
+    XrSpaceUuidFilterInfoFB uuidFilter{ XR_TYPE_SPACE_UUID_FILTER_INFO_FB };
+    XrSpaceComponentFilterInfoFB compFilter{ XR_TYPE_SPACE_COMPONENT_FILTER_INFO_FB };
+    if (!uuids.empty()) {
+        uuidFilter.uuidCount = (uint32_t)uuids.size();
+        uuidFilter.uuids = const_cast<XrUuidEXT*>(uuids.data());
+        query.filter = reinterpret_cast<const XrSpaceFilterInfoBaseHeaderFB*>(&uuidFilter);
+    } else {
+        compFilter.componentType = XR_SPACE_COMPONENT_TYPE_BOUNDED_3D_FB;
+        query.filter = reinterpret_cast<const XrSpaceFilterInfoBaseHeaderFB*>(&compFilter);
+    }
+    XrResult r = pfnQuerySpacesFB(g_vrState.session, reinterpret_cast<const XrSpaceQueryInfoBaseHeaderFB*>(&query), &g_sceneReqId);
+    if (XR_SUCCEEDED(r)) {
+        g_sceneState = SCENE_QUERY_CHILDREN;
+    } else {
+        g_sceneState = SCENE_DONE;
+    }
+}
+
+static void vr_scene_enable_locatable(XrSpace sp)
+{
+    if (!pfnGetSpaceComponentStatusFB || !pfnSetSpaceComponentStatusFB) return;
+    XrSpaceComponentStatusFB st{ XR_TYPE_SPACE_COMPONENT_STATUS_FB };
+    if (XR_SUCCEEDED(pfnGetSpaceComponentStatusFB(sp, XR_SPACE_COMPONENT_TYPE_LOCATABLE_FB, &st)) && !st.enabled) {
+        XrSpaceComponentStatusSetInfoFB info{ XR_TYPE_SPACE_COMPONENT_STATUS_SET_INFO_FB };
+        info.componentType = XR_SPACE_COMPONENT_TYPE_LOCATABLE_FB;
+        info.enabled = XR_TRUE;
+        info.timeout = 0;
+        XrAsyncRequestIdFB req = 0;
+        pfnSetSpaceComponentStatusFB(sp, &info, &req);
+    }
+}
+
+static void vr_scene_on_event(const XrEventDataBaseHeader* baseEvent)
+{
+    if (!g_sceneSupported || !baseEvent) return;
+    if (baseEvent->type == XR_TYPE_EVENT_DATA_SPACE_QUERY_RESULTS_AVAILABLE_FB) {
+        const auto* ev = reinterpret_cast<const XrEventDataSpaceQueryResultsAvailableFB*>(baseEvent);
+        if (ev->requestId != g_sceneReqId || !pfnRetrieveSpaceQueryResultsFB) return;
+        XrSpaceQueryResultsFB res{ XR_TYPE_SPACE_QUERY_RESULTS_FB };
+        if (XR_FAILED(pfnRetrieveSpaceQueryResultsFB(g_vrState.session, ev->requestId, &res)) || res.resultCountOutput == 0) return;
+        std::vector<XrSpaceQueryResultFB> items(res.resultCountOutput);
+        res.resultCapacityInput = (uint32_t)items.size();
+        res.results = items.data();
+        if (XR_FAILED(pfnRetrieveSpaceQueryResultsFB(g_vrState.session, ev->requestId, &res))) return;
+        for (uint32_t i = 0; i < res.resultCountOutput; i++) {
+            if (g_sceneState == SCENE_QUERY_ROOM) g_sceneRoomSpaces.push_back(items[i].space);
+            else if (g_sceneState == SCENE_QUERY_CHILDREN) {
+                vr_scene_enable_locatable(items[i].space);
+                g_sceneChildSpaces.push_back(items[i].space);
+            }
+        }
+    } else if (baseEvent->type == XR_TYPE_EVENT_DATA_SPACE_QUERY_COMPLETE_FB) {
+        const auto* ev = reinterpret_cast<const XrEventDataSpaceQueryCompleteFB*>(baseEvent);
+        if (ev->requestId != g_sceneReqId) return;
+        if (g_sceneState == SCENE_QUERY_ROOM) {
+            std::vector<XrUuidEXT> childUuids;
+            if (pfnGetSpaceContainerFB) {
+                for (XrSpace sp : g_sceneRoomSpaces) {
+                    XrSpaceContainerFB cont{ XR_TYPE_SPACE_CONTAINER_FB };
+                    if (XR_SUCCEEDED(pfnGetSpaceContainerFB(g_vrState.session, sp, &cont)) && cont.uuidCountOutput > 0) {
+                        const size_t base = childUuids.size();
+                        childUuids.resize(base + cont.uuidCountOutput);
+                        cont.uuidCapacityInput = cont.uuidCountOutput;
+                        cont.uuids = childUuids.data() + base;
+                        if (XR_FAILED(pfnGetSpaceContainerFB(g_vrState.session, sp, &cont))) childUuids.resize(base);
+                    }
+                }
+            }
+            vr_scene_query_children_or_volumes(childUuids);
+        } else if (g_sceneState == SCENE_QUERY_CHILDREN) {
+            g_sceneState = SCENE_LOCATE;
+            g_sceneLocateFrames = 0;
+            LOGI("scene: retrieved %zu room entities", g_sceneChildSpaces.size());
+        }
+    }
+}
+
+static void vr_scene_extract_surfaces(XrTime time)
+{
+    if (g_vrState.playSpace == XR_NULL_HANDLE || g_sceneChildSpaces.empty()) { g_sceneState = SCENE_DONE; return; }
+    vr_mr_scene_clear();
+    int located = 0;
+    auto xformPt = [](const XrPosef& pose, float lx, float ly, float lz, float out[3]) {
+        const float x = pose.orientation.x, y = pose.orientation.y, z = pose.orientation.z, w = pose.orientation.w;
+        const float tx = 2.0f * (y * lz - z * ly);
+        const float ty = 2.0f * (z * lx - x * lz);
+        const float tz = 2.0f * (x * ly - y * lx);
+        out[0] = pose.position.x + lx + w * tx + (y * tz - z * ty);
+        out[1] = pose.position.y + ly + w * ty + (z * tx - x * tz);
+        out[2] = pose.position.z + lz + w * tz + (x * ty - y * tx);
+    };
+    for (XrSpace sp : g_sceneChildSpaces) {
+        XrSpaceLocation loc{ XR_TYPE_SPACE_LOCATION };
+        if (XR_FAILED(xrLocateSpace(sp, g_vrState.playSpace, time, &loc))) continue;
+        const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+        if ((loc.locationFlags & need) != need) continue;
+        located++;
+
+        char labelBuf[128] = "";
+        if (pfnGetSpaceSemanticLabelsFB) {
+            XrSemanticLabelsFB sem{ XR_TYPE_SEMANTIC_LABELS_FB };
+            sem.bufferCapacityInput = sizeof(labelBuf) - 1;
+            sem.buffer = labelBuf;
+            if (XR_SUCCEEDED(pfnGetSpaceSemanticLabelsFB(g_vrState.session, sp, &sem)) && sem.bufferCountOutput < sizeof(labelBuf)) {
+                labelBuf[sem.bufferCountOutput] = '\0';
+            }
+        }
+        const bool isWall = std::strstr(labelBuf, "WALL") != nullptr || std::strstr(labelBuf, "DOOR") != nullptr || std::strstr(labelBuf, "WINDOW") != nullptr;
+        const bool isFloor = std::strstr(labelBuf, "FLOOR") != nullptr;
+        const bool isCeiling = std::strstr(labelBuf, "CEILING") != nullptr;
+        if (isCeiling) continue;
+
+        /* Try 3D furniture volume first (tables, desks, couches, beds, storage, etc.) */
+        XrRect3DfFB box3{};
+        if (!isWall && !isFloor && pfnGetSpaceBoundingBox3DFB && XR_SUCCEEDED(pfnGetSpaceBoundingBox3DFB(g_vrState.session, sp, &box3)) && box3.extent.width > 0.05f && box3.extent.height > 0.05f) {
+            float corners[8][3];
+            int ci = 0;
+            for (int ix = 0; ix < 2; ix++) for (int iy = 0; iy < 2; iy++) for (int iz = 0; iz < 2; iz++) {
+                xformPt(loc.pose, box3.offset.x + ix * box3.extent.width, box3.offset.y + iy * box3.extent.height, box3.offset.z + iz * box3.extent.depth, corners[ci++]);
+            }
+            float minY = 1e9f, maxY = -1e9f, cx = 0.0f, cz = 0.0f;
+            for (int k = 0; k < 8; k++) { minY = std::min(minY, corners[k][1]); maxY = std::max(maxY, corners[k][1]); cx += corners[k][0]; cz += corners[k][2]; }
+            cx *= 0.125f; cz *= 0.125f;
+            float ex[3], ez[3];
+            xformPt(loc.pose, 1.0f, 0.0f, 0.0f, ex); ex[0] -= loc.pose.position.x; ex[2] -= loc.pose.position.z;
+            const float yaw = (ex[0] * ex[0] + ex[2] * ex[2] > 1e-4f) ? (float)std::atan2((double)ex[2], (double)ex[0]) : 0.0f;
+            const float c = std::cos(yaw), sn = std::sin(yaw);
+            float hx = 0.0f, hz = 0.0f;
+            for (int k = 0; k < 8; k++) {
+                const float dx = corners[k][0] - cx, dz = corners[k][2] - cz;
+                hx = std::max(hx, std::fabs( dx * c + dz * sn));
+                hz = std::max(hz, std::fabs(-dx * sn + dz * c));
+            }
+            (void)ez;
+            vr_mr_scene_add_platform(cx, maxY, cz, hx, hz, yaw, maxY - minY, 0);
+            continue;
+        }
+
+        /* 2D plane (floor, tabletop surface, or wall face) */
+        XrRect2Df box2{};
+        if (pfnGetSpaceBoundingBox2DFB && XR_SUCCEEDED(pfnGetSpaceBoundingBox2DFB(g_vrState.session, sp, &box2)) && box2.extent.width > 0.05f && box2.extent.height > 0.05f) {
+            float c0[3], c1[3], c2[3], c3[3];
+            xformPt(loc.pose, box2.offset.x,                    box2.offset.y,                     0.0f, c0);
+            xformPt(loc.pose, box2.offset.x + box2.extent.width, box2.offset.y,                    0.0f, c1);
+            xformPt(loc.pose, box2.offset.x + box2.extent.width, box2.offset.y + box2.extent.height, 0.0f, c2);
+            xformPt(loc.pose, box2.offset.x,                    box2.offset.y + box2.extent.height, 0.0f, c3);
+            const float minY = std::min({ c0[1], c1[1], c2[1], c3[1] });
+            const float maxY = std::max({ c0[1], c1[1], c2[1], c3[1] });
+            if (isWall || (maxY - minY) > 0.35f) {
+                const float dx01 = c1[0] - c0[0], dz01 = c1[2] - c0[2];
+                const float dx03 = c3[0] - c0[0], dz03 = c3[2] - c0[2];
+                if (dx01 * dx01 + dz01 * dz01 >= dx03 * dx03 + dz03 * dz03) {
+                    vr_mr_scene_add_wall(c0[0], c0[2], c1[0], c1[2], minY, maxY);
+                } else {
+                    vr_mr_scene_add_wall(c0[0], c0[2], c3[0], c3[2], minY, maxY);
+                }
+            } else {
+                const float cx = 0.25f * (c0[0] + c1[0] + c2[0] + c3[0]);
+                const float cz = 0.25f * (c0[2] + c1[2] + c2[2] + c3[2]);
+                const float yaw = (float)std::atan2((double)(c1[2] - c0[2]), (double)(c1[0] - c0[0]));
+                const float c = std::cos(yaw), sn = std::sin(yaw);
+                float hx = 0.0f, hz = 0.0f;
+                const float* pts[4] = { c0, c1, c2, c3 };
+                for (int k = 0; k < 4; k++) {
+                    const float dx = pts[k][0] - cx, dz = pts[k][2] - cz;
+                    hx = std::max(hx, std::fabs( dx * c + dz * sn));
+                    hz = std::max(hz, std::fabs(-dx * sn + dz * c));
+                }
+                if (isFloor) vr_mr_scene_set_floor_y(maxY);
+                vr_mr_scene_add_platform(cx, maxY, cz, hx, hz, yaw, 0.06f, isFloor ? 1 : 0);
+            }
+        }
+    }
+    if (located > 0 || ++g_sceneLocateFrames > 30) {
+        LOGI("scene: located %d entities -> %d platforms, %d walls", located, vr_mr_scene_platform_count(), vr_mr_scene_wall_count());
+        g_sceneState = SCENE_DONE;
+    }
+}
+
+static void vr_scene_tick(XrTime time)
+{
+    if (!g_sceneSupported || !g_vrState.sessionRunning) return;
+    if (g_sceneState == SCENE_IDLE) {
+        if (g_sceneRetryFrames > 0) { g_sceneRetryFrames--; return; }
+        if (vr_mr_mode() != GEVR_MR_OFF) vr_scene_start_query();
+    } else if (g_sceneState == SCENE_LOCATE) {
+        vr_scene_extract_surfaces(time);
     }
 }
 
@@ -1748,6 +2074,7 @@ extern "C" int vr_spacewarp_setting_on(void)
 
 static bool vr_spacewarp_wanted(void)
 {
+    if (vr_mr_active()) return false;
     return g_swOverride >= 0 ? g_swOverride != 0 : vr_spacewarp_setting_on() != 0;
 }
 
@@ -2367,7 +2694,8 @@ int   VrScreenPassthrough = 0;  // 1 = room passthrough feed behind the 2D scree
 float VrScreenHeight   = 0.0f;  // metres above (+) or below eye level when (re)centred
 
 extern "C" int vr_passthrough_supported(void) {
-    return (g_passthroughSupported && g_passthroughLayer != XR_NULL_HANDLE) ? 1 : 0;
+    if (g_passthroughSupported && g_passthroughLayer != XR_NULL_HANDLE) return 1;
+    return vr_mr_backend() == GEVR_MR_BACKEND_ALPHA_BLEND ? 1 : 0;
 }
 
 static XrSwapchain g_screenSwapchain = XR_NULL_HANDLE;
@@ -3684,6 +4012,9 @@ extern "C" void gevrVrSnapshotCameraPose(void)
     head.position = { (g_frameViews[0].pose.position.x + g_frameViews[1].pose.position.x) * 0.5f,
                       (g_frameViews[0].pose.position.y + g_frameViews[1].pose.position.y) * 0.5f,
                       (g_frameViews[0].pose.position.z + g_frameViews[1].pose.position.z) * 0.5f };
+    const float hp[3] = { head.position.x, head.position.y, head.position.z };
+    const float hq[4] = { head.orientation.x, head.orientation.y, head.orientation.z, head.orientation.w };
+    vr_mr_set_camera_head_pose(hp, hq);
     gevrVrSnapshotControllers(&head, g_sessionFocused ? 1 : 0);
 }
 
@@ -6018,7 +6349,11 @@ static void vr_submit_frame(XrFrameState& frameState, const std::array<XrView, 2
     const XrCompositionLayerBaseHeader* layers[20];   // passthrough, screen, eyes, five menus, two scopes, overlay, pointer, beam, spot, hud, room to spare
 
     const bool isScreenOnVoid = vr_screen_on_void();
-    const bool usePassthrough = VrScreenPassthrough && g_passthroughSupported && isScreenOnVoid && (g_passthroughLayer != XR_NULL_HANDLE);
+    const bool mrPassthrough = vr_mr_wants_passthrough() != 0;
+    const bool usePassthrough = (mrPassthrough || (VrScreenPassthrough && isScreenOnVoid))
+                                && g_passthroughSupported && (g_passthroughLayer != XR_NULL_HANDLE);
+    const bool useAlphaBlendEnv = (mrPassthrough || (VrScreenPassthrough && isScreenOnVoid)) && !usePassthrough
+                                  && vr_mr_backend() == GEVR_MR_BACKEND_ALPHA_BLEND;
     vr_passthrough_set_active(usePassthrough);
 
     XrCompositionLayerPassthroughFB passLayer{XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB};
@@ -6092,7 +6427,8 @@ static void vr_submit_frame(XrFrameState& frameState, const std::array<XrView, 2
         layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
     } else {
         quadSlot(SLOT_SCREEN, false, nullptr, nullptr);
-        if (isScreenOnVoid) layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        if (isScreenOnVoid || vr_mr_needs_transparent_eye())
+            layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
     }
     layers[numLayers++] = reinterpret_cast<const XrCompositionLayerBaseHeader *>(&layer);
 
@@ -6119,7 +6455,9 @@ static void vr_submit_frame(XrFrameState& frameState, const std::array<XrView, 2
 
     XrFrameEndInfo endInfo = {XR_TYPE_FRAME_END_INFO};
     endInfo.displayTime          = frameState.predictedDisplayTime;
-    endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    endInfo.environmentBlendMode = useAlphaBlendEnv
+        ? XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND
+        : XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
     if (screenAsOverlay) {
         layers[numLayers++] = screenCurved
             ? reinterpret_cast<const XrCompositionLayerBaseHeader*>(&screenCyl)
@@ -6270,7 +6608,9 @@ extern "C" void vr_poll_events(void)
                 }
                 break;
             }
-            default: break;
+            default:
+                vr_scene_on_event(baseEvent);
+                break;
         }
     }
 }
@@ -6712,6 +7052,15 @@ static bool vr_locate_frame_poses(XrTime t, bool outside)
         return false;
     }
 
+    {
+        const float lp[3] = { g_frameViews[0].pose.position.x, g_frameViews[0].pose.position.y, g_frameViews[0].pose.position.z };
+        const float lq[4] = { g_frameViews[0].pose.orientation.x, g_frameViews[0].pose.orientation.y, g_frameViews[0].pose.orientation.z, g_frameViews[0].pose.orientation.w };
+        const float rp[3] = { g_frameViews[1].pose.position.x, g_frameViews[1].pose.position.y, g_frameViews[1].pose.position.z };
+        const float rq[4] = { g_frameViews[1].pose.orientation.x, g_frameViews[1].pose.orientation.y, g_frameViews[1].pose.orientation.z, g_frameViews[1].pose.orientation.w };
+        vr_mr_update_head(lp, lq, rp, rq);
+        vr_scene_tick(g_frameState.predictedDisplayTime);
+    }
+
     if (g_screenProvisional && g_screenPlaced &&
         (g_frameViews[0].pose.position.y + g_frameViews[1].pose.position.y) * 0.5f >= 0.3f) {
         g_screenProvisional = false;
@@ -6722,6 +7071,7 @@ static bool vr_locate_frame_poses(XrTime t, bool outside)
         if (t >= *it) {
             g_screenProvisional = false;
             g_screenPlaced = false;
+            if (vr_mr_active()) vr_mr_recenter();
             gevrVrLocomotionResetReason(GEVR_LOCO_RESET_RECENTER);
             it = g_screenRecenterTimes.erase(it);
         } else {
@@ -6926,16 +7276,29 @@ bool vr_begin_eye_render()
     glDepthMask(GL_TRUE);
     GLfloat clearCol[4];
     glGetFloatv(GL_COLOR_CLEAR_VALUE, clearCol);
-    if (vr_screen_on_void()) {
-        // The eye buffers go over the virtual screen (vr_end_frame's layer
-        // order) and carry only the pointer: clear to transparent.
+    if (vr_screen_on_void() || vr_mr_needs_transparent_eye()) {
+        // Transparent clear for virtual-screen overlay or stereo Mixed Reality passthrough.
         glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     }
     glStencilMask(0xff);
     glClearStencil(0);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);   // stencil: fast3d's decal test
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);   // stencil: fast3d decals (0x01) + MR portal (0x02)
     glClearColor(clearCol[0], clearCol[1], clearCol[2], clearCol[3]);
     glDepthMask(depthMask);
+    if (vr_mr_stencil_mask_active()) {
+        float vp[32];
+        for (int eye = 0; eye < 2; ++eye) {
+            float pose[16], view[16], proj[16];
+            QuatToMat4(g_frameViews[eye].pose.orientation, pose);
+            pose[12] = g_frameViews[eye].pose.position.x;
+            pose[13] = g_frameViews[eye].pose.position.y;
+            pose[14] = g_frameViews[eye].pose.position.z;
+            InvertRigidMat4(pose, view);
+            ProjectionFromFov(g_frameViews[eye].fov, 0.05f, 100.0f, proj);
+            Mat4Mul(proj, view, vp + eye * 16);
+        }
+        vr_mr_begin_eye_pass(vp, vp + 16);
+    }
     gevrFrameTimingAdd(GEVR_TIME_EYE_SETUP, timingStart);
     return true;
 }
@@ -6950,6 +7313,21 @@ void vr_end_eye_render()
     if (!gfx_get_current_rendering_api()->is_multiview()) return;
     if (!g_swapchainImageAcquired) return;
     uint64_t timingStart = gevrFrameTimingNow();
+    if (vr_mr_active()) {
+        float vp[32];
+        for (int eye = 0; eye < 2; ++eye) {
+            float pose[16], view[16], proj[16];
+            QuatToMat4(g_frameViews[eye].pose.orientation, pose);
+            pose[12] = g_frameViews[eye].pose.position.x;
+            pose[13] = g_frameViews[eye].pose.position.y;
+            pose[14] = g_frameViews[eye].pose.position.z;
+            InvertRigidMat4(pose, view);
+            ProjectionFromFov(g_frameViews[eye].fov, 0.05f, 100.0f, proj);
+            Mat4Mul(proj, view, vp + eye * 16);
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, g_multiviewFBO);
+        vr_mr_end_eye_pass(vp, vp + 16);
+    }
 #if defined(ANDROID) || defined(GEVR_PCVR)   /* the in-game panel (hold Menu) */
     gevrNativePauseRender();
 #endif
@@ -7220,6 +7598,7 @@ extern "C" void vr_shutdown()
     vr_beam_quad_destroy();
     vr_hud_layer_destroy();
     g_screenRecenterTimes.clear();
+    vr_mr_gl_shutdown();
     vr_passthrough_destroy();
 
     // 4. Reference spaces

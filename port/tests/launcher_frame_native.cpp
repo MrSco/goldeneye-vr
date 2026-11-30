@@ -235,6 +235,7 @@ static int sweep(const char *state) {
             else if (tab == GEVR_LTAB_CONTROLS && sub == GEVR_LSUB_THROWING) section = GEVR_LSEC_THROWING;
             else if (tab == GEVR_LTAB_CONTROLS && sub == GEVR_LSUB_LOOK) section = GEVR_LSEC_LOOK;
             else if (tab == GEVR_LTAB_COMFORT_DISPLAY && sub == GEVR_LSUB_GRAPHICS) section = GEVR_LSEC_GRAPHICS;
+            else if (tab == GEVR_LTAB_COMFORT_DISPLAY && sub == GEVR_LSUB_MR) section = GEVR_LSEC_MR;
             else if (tab == GEVR_LTAB_COMFORT_DISPLAY) section = GEVR_LSEC_COMFORT_DISPLAY;
             else if (tab == GEVR_LTAB_GAME && sub == GEVR_LSUB_GAME_RULES) section = GEVR_LSEC_RULES;
             else if (tab == GEVR_LTAB_GAME && sub == GEVR_LSUB_ALLY) section = GEVR_LSEC_ALLY;
@@ -259,11 +260,15 @@ int main() {
     upd.state = "available"; upd.offered = "0.5.15-test.99";
     upd.message = "Notes: a long line about what the update brings, longer than the row it shares with Update.";
     int pages = 0;
-    // flat screen with third person's camera; stereo (third person greyed: "Flat screen only")
-    VrPlayMode = 0; VrThirdPerson = 1;
+    // flat screen with third person's camera; stereo (third person greyed: "Flat screen only");
+    // diorama with dollhouse ceiling cutoff (all Diorama sub-rows visible)
+    VrPlayMode = 0; VrThirdPerson = 1; VrMixedReality = 0;
     pages += sweep("flat, third person");
-    VrPlayMode = 1;
+    VrPlayMode = 1; VrMixedReality = 0;
     pages += sweep("stereo");
+    VrPlayMode = 1; VrMixedReality = 2; VrMrDioramaRoofCut = 1;
+    pages += sweep("diorama, dollhouse");
+    VrMixedReality = 0;
     // online: a co-op host (the live rules), a deathmatch joiner (the host's, greyed with their reason)
     VrPlayMode = 0; s_net = 1; s_host = 1; s_coop = 1; s_config.mode = 1; s_phase = NET_PHASE_IN_PROGRESS;
     pages += sweep("co-op host");
@@ -274,9 +279,9 @@ int main() {
     pages += sweep("Apple, iCloud or Google Drive");
     s_testDriveWaiting = 1;
     pages += sweep("Apple, signing in to Google Drive");
-    // 14 a state: Comfort & display > Graphics joined General (the graphics rows had run General out of room),
+    // 15 a state: Comfort & display > Graphics and Mixed reality keep General and Graphics uncrowded,
     // Play > Sync (Google Drive) joined Play's sub-tabs
-    check(pages == 6 * 14, "every settings page, Ghosts, Sync, and Multiplayer's Fun and Audio, in six states");
+    check(pages == 7 * 15, "every settings page, Ghosts, Sync, and Multiplayer's Fun and Audio, in seven states");
     // both tab rows fit without shrinking
     ImGuiContext &g = *ImGui::GetCurrentContext();
     int bars = 0;

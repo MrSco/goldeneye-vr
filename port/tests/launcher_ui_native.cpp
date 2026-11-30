@@ -187,8 +187,9 @@ static void settingsChecks() {
     check(gevrLauncherSubCount(GEVR_LTAB_CONTROLS, GEVR_CTX_PC_VR) == 5, "PC VR matches Quest Controls sub-tabs");
     check(gevrLauncherSubCount(GEVR_LTAB_PLAY, GEVR_CTX_PC_FLAT) == 3, "Play has General, Ghosts and Sync sub-tabs");
     check(gevrLauncherSubCount(GEVR_LTAB_COMFORT_DISPLAY, GEVR_CTX_PC_FLAT) == 2 &&
-          gevrLauncherSubCount(GEVR_LTAB_COMFORT_DISPLAY, GEVR_CTX_QUEST) == 2 &&
-          gevrLauncherSubId(GEVR_LTAB_COMFORT_DISPLAY, 1, GEVR_CTX_QUEST) == GEVR_LSUB_GRAPHICS,
+          gevrLauncherSubCount(GEVR_LTAB_COMFORT_DISPLAY, GEVR_CTX_QUEST) == 3 &&
+          gevrLauncherSubId(GEVR_LTAB_COMFORT_DISPLAY, 1, GEVR_CTX_QUEST) == GEVR_LSUB_GRAPHICS &&
+          gevrLauncherSubId(GEVR_LTAB_COMFORT_DISPLAY, 2, GEVR_CTX_QUEST) == GEVR_LSUB_MR,
           "Comfort & display has General and Graphics in both flat and VR");
     session = GevrLauncherSession{};
     session.updateDebugCombo(true, true);

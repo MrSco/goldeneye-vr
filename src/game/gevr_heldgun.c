@@ -50,6 +50,8 @@ extern s32 modelLoad(s32 modelid);
 extern int VrDetailedGuns;             /* goldeneye-vr.ini DetailedGuns */
 extern s32 g_gevrHandPatchSkip;        /* gevr_handpatch.c: the hands are hidden here */
 extern s32 g_gevrExtraPass;            /* lv.c: an extra view pass (the copies' own views) */
+extern u32 randomGetNext(void);
+extern struct ModelSkeleton skeleton_gun_kf7;
 
 #define HG_FILES      32               /* the stage's guns, and what the body slots show */
 #define HG_BUFSIZE    0x23000          /* the game's per-hand gun buffer (gun.c size_item_buffer) */
@@ -363,11 +365,35 @@ static void hgBoxAdd(HgBox *b, f32 x, f32 y, f32 z)
     b->n++;
 }
 
-/* The display lists the posed tree draws (relations applied), skipping the subtrees in skip[] */
-static void hgBoxModel(ModelFileHeader *h, ModelNode **skip, s32 nskip, f32 ox, f32 oy, f32 oz, HgBox *b)
+/* Match gevrHeldGunMatrices(): switches whose GROUP origin is applied at render time
+ * (slide/trigger on PP7/PP7 Silenced/DD44/Golden Gun, cylinder/hammer on Cougar Magnum). */
+static s32 hgIsPosedSwitch(ModelFileHeader *h, ModelNode *node)
 {
-    ModelNode *node = h->RootNode;
+    s32 i;
 
+    if (h->Skeleton == &skeleton_gun_revolver)
+    {
+        for (i = 4; i <= 5 && i < h->numSwitches; i++)
+        {
+            if (h->Switches[i] == node)
+            {
+                return TRUE;
+            }
+        }
+    }
+    for (i = 6; i <= 7 && i < h->numSwitches; i++)
+    {
+        if (h->Switches[i] == node)
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static void hgBoxWalk(ModelFileHeader *h, ModelNode *node, ModelNode **skip, s32 nskip,
+                      f32 ox, f32 oy, f32 oz, HgBox *b)
+{
     while (node != NULL)
     {
         s32 descend = TRUE;
@@ -378,35 +404,47 @@ static void hgBoxModel(ModelFileHeader *h, ModelNode **skip, s32 nskip, f32 ox, 
             if (skip[i] != NULL && node == skip[i])
             {
                 descend = FALSE;
-            }
-        }
-
-        if (descend && (node->Opcode & 0xff) == MODELNODE_OPCODE_DL && node->Data != NULL)
-        {
-            ModelRoData_DisplayListRecord *dl = &node->Data->DisplayList;
-
-            for (i = 0; dl->Vertices != NULL && i < dl->numVertices; i++)
-            {
-                hgBoxAdd(b, dl->Vertices[i].coord.x + ox, dl->Vertices[i].coord.y + oy, dl->Vertices[i].coord.z + oz);
-            }
-        }
-
-        if (descend && node->Child != NULL)
-        {
-            node = node->Child;
-            continue;
-        }
-
-        while (node != NULL)
-        {
-            if (node->Next != NULL)
-            {
-                node = node->Next;
                 break;
             }
-            node = node->Parent;
         }
+
+        if (descend)
+        {
+            f32 nx = ox, ny = oy, nz = oz;
+            s32 op = node->Opcode & 0xff;
+
+            if (op == MODELNODE_OPCODE_GROUP && node->Data != NULL && hgIsPosedSwitch(h, node))
+            {
+                nx = ox + node->Data->Group.Origin.x;
+                ny = oy + node->Data->Group.Origin.y;
+                nz = oz + node->Data->Group.Origin.z;
+            }
+
+            if (op == MODELNODE_OPCODE_DL && node->Data != NULL)
+            {
+                ModelRoData_DisplayListRecord *dl = &node->Data->DisplayList;
+
+                for (i = 0; dl->Vertices != NULL && i < dl->numVertices; i++)
+                {
+                    hgBoxAdd(b, dl->Vertices[i].coord.x + nx, dl->Vertices[i].coord.y + ny,
+                             dl->Vertices[i].coord.z + nz);
+                }
+            }
+
+            if (node->Child != NULL)
+            {
+                hgBoxWalk(h, node->Child, skip, nskip, nx, ny, nz, b);
+            }
+        }
+
+        node = node->Next;
     }
+}
+
+/* The display lists the posed tree draws (relations applied), skipping the subtrees in skip[] */
+static void hgBoxModel(ModelFileHeader *h, ModelNode **skip, s32 nskip, f32 ox, f32 oy, f32 oz, HgBox *b)
+{
+    hgBoxWalk(h, h->RootNode, skip, nskip, ox, oy, oz, b);
 }
 
 /* The middle of what the static pose draws (gevrHeldGunStaticPose's hidden
@@ -586,7 +624,7 @@ static HeldGunInst *gevrHeldGunInstFor(ChrRecord *chr, GUNHAND hand, s32 create)
         return &s_guardinst[slot][hand];
     }
 
-    if (!netIsActive() || chr == NULL || chr->prop == NULL || chr->prop->type != PROP_TYPE_VIEWER
+    if (chr == NULL || chr->prop == NULL || chr->prop->type != PROP_TYPE_VIEWER
         || hand < 0 || hand > 1)
     {
         return NULL;
@@ -594,9 +632,29 @@ static HeldGunInst *gevrHeldGunInstFor(ChrRecord *chr, GUNHAND hand, s32 create)
 
     slot = getPlayerPointerIndex(chr->prop);
 
-    if (slot < 0 || slot >= MAX_PLAYER_COUNT || slot == netGetLocalSlot())
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT)
     {
         return NULL;
+    }
+
+    if (netIsActive())
+    {
+        if (slot == netGetLocalSlot())
+        {
+            extern s32 gevrTpOwnsBody(s32 playernum);
+            if (!gevrTpOwnsBody(slot))
+            {
+                return NULL;
+            }
+        }
+    }
+    else
+    {
+        extern s32 gevrTpOwnsBody(s32 playernum);
+        if (!gevrTpOwnsBody(slot))
+        {
+            return NULL;
+        }
     }
 
     return &s_inst[slot][hand];
@@ -637,10 +695,14 @@ s32 gevrHeldGunCompute(ChrRecord *chr, PropRecord *weapon, GUNHAND hand, Mtxf *b
      */
     if (chr != NULL && chr->prop != NULL && chr->model != NULL && !(chr->chrflags & CHRFLAG_04000000))
     {
-        extern f32 chrobjFogVisRangeRelated(PropRecord *prop, f32 size);
-        extern f32 getinstsize(Model *model);
+        extern s32 g_gevrMrRoomRendering;
+        if (!g_gevrMrRoomRendering)
+        {
+            extern f32 chrobjFogVisRangeRelated(PropRecord *prop, f32 size);
+            extern f32 getinstsize(Model *model);
 
-        fade = (s32) (chrobjFogVisRangeRelated(chr->prop, getinstsize(chr->model)) * (f32) fade);
+            fade = (s32) (chrobjFogVisRangeRelated(chr->prop, getinstsize(chr->model)) * (f32) fade);
+        }
     }
     if (inst == NULL || !VrDetailedGuns || weapon == NULL || weapon->weapon == NULL || pchr == NULL
         || fade < 0xff || g_gevrExtraPass)
@@ -689,7 +751,10 @@ s32 gevrHeldGunCompute(ChrRecord *chr, PropRecord *weapon, GUNHAND hand, Mtxf *b
     mtx = dynAllocate(h->numMatrices * sizeof(Mtxf));
     gevrHeldGunMatrices(h, &root, mtx);
 
-    /* the muzzle flash while the copy fires, at the muzzle (gunfire.c's first-person flash) */
+    /* the muzzle flash while the copy fires, at the muzzle (gunfire.c's first-person flash).
+     * Pose BOTH mtx[1] (Switches[3], muzzle flash) AND mtx[2] (Switches[2], flash star) — plus
+     * mtx[3] (Switches[4]) on skeleton_gun_kf7 — relative to mtx[1] so the star sits at the
+     * barrel tip instead of back at root (the character's hand) on the AK-47 and other guns. */
     if (h->Switches[1] != NULL && (rw = modelGetNodeRwData(&inst->model, h->Switches[1])) != NULL)
     {
         rw->Raw.unk00 = weaponIsGunfireVisible(weapon) && h->Switches[3] != NULL && h->numMatrices > 1;
@@ -705,6 +770,23 @@ s32 gevrHeldGunCompute(ChrRecord *chr, PropRecord *weapon, GUNHAND hand, Mtxf *b
                 matrix_column_3_scalar_multiply(stats->MuzzleFlashExtension, flash.m[0]);
             }
             matrix_4x4_multiply(&root, &flash, &mtx[1]);
+
+            if (h->numSwitches > 2 && h->Switches[2] != NULL && h->numMatrices > 2)
+            {
+                Mtxf star;
+                f32 spin = (randomGetNext() * (1.0f / M_U32_MAX_VALUE_F)) * M_TAU_F;
+                matrix_4x4_set_rotation_around_z(spin, &star);
+                matrix_4x4_set_position((coord3d *)h->Switches[2]->Data, &star);
+                matrix_4x4_multiply(&mtx[1], &star, &mtx[2]);
+            }
+            if (h->Skeleton == &skeleton_gun_kf7 && h->numSwitches > 4 && h->Switches[4] != NULL && h->numMatrices > 3)
+            {
+                Mtxf star2;
+                f32 spin = (randomGetNext() * (1.0f / M_U32_MAX_VALUE_F)) * M_TAU_F;
+                matrix_4x4_set_rotation_around_z(spin, &star2);
+                matrix_4x4_set_position((coord3d *)h->Switches[4]->Data, &star2);
+                matrix_4x4_multiply(&mtx[1], &star2, &mtx[3]);
+            }
         }
     }
 

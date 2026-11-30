@@ -1058,8 +1058,28 @@ Gfx* lvlRender(Gfx* DL)
 
                 if (g_gevrStereo)
                 {
+                    extern int vr_mr_diorama_active(void);
+                    static f32 s_mrSavedZFar = 0.0f;
+                    f32 zr[2];
                     viSetFovY(gevrVrFov());
                     viSetAspect(gevrVrAspect());
+                    viGetZRange(zr);
+                    if (vr_mr_diorama_active())
+                    {
+                        if (s_mrSavedZFar <= 0.0f && zr[1] < 30000.0f)
+                        {
+                            s_mrSavedZFar = zr[1];
+                        }
+                        if (zr[1] < 35000.0f)
+                        {
+                            viSetZRange(zr[0], 35000.0f);
+                        }
+                    }
+                    else if (s_mrSavedZFar > 0.0f)
+                    {
+                        viSetZRange(zr[0], s_mrSavedZFar);
+                        s_mrSavedZFar = 0.0f;
+                    }
                 }
             }
             /* a hand firing well off the head's view gets its own pass first */
@@ -1151,6 +1171,7 @@ Gfx* lvlRender(Gfx* DL)
              * the same frame's matrices (bondview2.c gevrGripGestureTry) */
             { extern void gevrGripGestureTick(void); gevrGripGestureTick(); }
             { extern void gevrHandReloadTick(void); gevrHandReloadTick(); }
+            { extern void gevrMrRoomTick(void); gevrMrRoomTick(); }
 #endif
 
 #ifdef GEVR
@@ -1291,8 +1312,10 @@ Gfx* lvlRender(Gfx* DL)
                  * out of the scope's copy, which is drawn from another camera.
                  */
                 extern Gfx *gevrDrawNameTags(Gfx *gdl);
+                extern Gfx *gevrMrRoomRender(Gfx *gdl);
 
                 DL = gevrDrawNameTags(DL);
+                DL = gevrMrRoomRender(DL);
             }
 #endif
             if (get_debug_render_raster() == DEB_BOND_VIEW)

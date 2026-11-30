@@ -2596,6 +2596,180 @@ static Gfx *gevrRenderLeftArm(Gfx *gdl, ModelRenderData *templ)
     return gdl;
 }
 
+/*
+ * Mixed Reality (Window / Diorama): render James Bond's authentic 3D off-hand
+ * (s_gevrFistModel while open/reaching, s_gevrTaserHandModel while gripping or
+ * holding a plucked character — complete with Bond's mission tuxedo/suit cuff)
+ * at the user's real 1:1 physical hand pose inside VR_MR_ROOM_PASS.
+ */
+Gfx *gevrMrRenderOffHand(Gfx *gdl)
+{
+    extern Gfx *gevrMrRenderWatchArm(Gfx *gdl, s32 *drawnOut);
+    extern int vr_mr_offhand_state(float *scaleOut, int *grippingOut);
+    extern int vr_mr_diorama_active(void);
+    extern int gevrVrGripPoseCamera(int ctrl, float pos[3], float quat[4]);
+    extern int VrLeftHandedMode;
+    s32 watchDrawn = FALSE;
+    float mrScale = 1.0f;
+    int gripping = 0;
+    float pos[3], q[4];
+    float right[3], up[3], back[3];
+    float x, y, z, w;
+    f32 cm, k;
+    Mtxf armmtx;
+    Mtxf *rwmtx;
+    ModelRenderData renderdata;
+    Model *mdl = &s_gevrFistModel;
+    ModelFileHeader *hdr = &s_gevrFistHeader;
+    u32 *rw = s_gevrFistRw;
+    s32 mirror = !VrLeftHandedMode;
+    s32 i, j;
+    u8 er, eg, eb;
+
+    if (!g_gevrStereo || g_CurrentPlayer == NULL || !vr_mr_offhand_state(&mrScale, &gripping))
+    {
+        return gdl;
+    }
+
+    /* Prefer Bond's authentic left watch arm (sleeve + cuff + ticking Omega watch + Bean HD upgrade) */
+    if (!vr_mr_diorama_active())
+    {
+        gdl = gevrHandTag(gdl, 0);
+    }
+    gdl = gevrMrRenderWatchArm(gdl, &watchDrawn);
+    if (!vr_mr_diorama_active())
+    {
+        gdl = gevrHandTag(gdl, -1);
+    }
+    if (watchDrawn)
+    {
+        return gdl;
+    }
+
+    if (!gevrVrGripPoseCamera(0, pos, q))
+    {
+        return gdl;
+    }
+
+    if (gripping && gevrTaserHandLoad())
+    {
+        mdl = &s_gevrTaserHandModel;
+        hdr = &s_gevrTaserHandHeader;
+        rw = s_gevrTaserHandRw;
+    }
+    else if (!gevrLeftFistLoad())
+    {
+        return gdl;
+    }
+
+    x = q[0]; y = q[1]; z = q[2]; w = q[3];
+    right[0] = 1.0f - 2.0f * (y * y + z * z);
+    right[1] = 2.0f * (x * y + w * z);
+    right[2] = 2.0f * (x * z - w * y);
+    up[0]    = -(2.0f * (x * z + w * y));
+    up[1]    = -(2.0f * (y * z - w * x));
+    up[2]    = -(1.0f - 2.0f * (x * x + y * y));
+    back[0]  = 2.0f * (x * y - w * z);
+    back[1]  = 1.0f - 2.0f * (x * x + z * z);
+    back[2]  = 2.0f * (y * z + w * x);
+
+    /* Exact 1:1 physical hand scale in view space (matches gevrStereoGunMatrix * mrScale) */
+    cm = mrScale * D_800364CC;
+    k  = 0.85f * cm;
+    for (i = 0; i < 3; i++)
+    {
+        pos[i] *= 100.0f * cm;
+        armmtx.m[0][i] = (VrLeftHandedMode ? right[i] : -right[i]) * k;
+        armmtx.m[1][i] = up[i] * k;
+        armmtx.m[2][i] = -back[i] * k;
+        armmtx.m[3][i] = pos[i];
+    }
+    armmtx.m[0][3] = armmtx.m[1][3] = armmtx.m[2][3] = 0.0f;
+    armmtx.m[3][3] = 1.0f;
+
+    /* Mirror into a physical off-hand and apply the viewmodel 0.1 scale (same as gevrRenderLeftArm) */
+    matrix_column_1_scalar_multiply(-1.0f, armmtx.m[0]);
+    matrix_scalar_multiply(IDO_POINT_ONE, armmtx.m[0]);
+
+    /* Pin Bond's measured 3D palm centre ({1.0, 79.5, 57.5} from s_gevrTwoHandPalm)
+     * directly onto the controller grip center `pos`, matching vr_mr.cpp holdTip 1:1. */
+    {
+        static const f32 mrPalm[3] = { 1.0f, 79.5f, 57.5f };
+        for (i = 0; i < 3; i++)
+        {
+            f32 palmOff = mrPalm[0] * armmtx.m[0][i]
+                        + mrPalm[1] * armmtx.m[1][i]
+                        + mrPalm[2] * armmtx.m[2][i];
+            armmtx.m[3][i] = pos[i] - palmOff;
+        }
+        armmtx.m[3][3] = 1.0f;
+    }
+
+    rwmtx = (Mtxf *) dynAllocate(hdr->numMatrices * ((s32) sizeof(Mtxf)));
+    for (j = 0; j < hdr->numMatrices; j++)
+    {
+        matrix_4x4_set_identity(&rwmtx[j]);
+    }
+    matrix_4x4_copy(&armmtx, &rwmtx[0]);
+
+    modelInit(mdl, hdr, (s32 *) rw);
+    sub_GAME_7F05E978(mdl, 1);
+    sub_GAME_7F05EA94(mdl, g_CurrentPlayer->hands[GUNRIGHT].field_87E);
+    if (hdr->numSwitches >= 0x1E)
+    {
+        bondviewSelectCuff(mdl, hdr, 0x1D);
+    }
+    if (mdl == &s_gevrTaserHandModel && hdr->numSwitches > 16 && hdr->Switches[16] != NULL
+        && (hdr->Switches[16]->Opcode & 0xFF) == MODELNODE_OPCODE_DLCOLLISION)
+    {
+        modelGetNodeRwData(mdl, hdr->Switches[16])->DisplayListCollisions.gdl = NULL;
+    }
+    mdl->render_pos = (RenderPosView *) rwmtx;
+
+    er = g_CurrentPlayer->tileColor.r < 190 ? 190 : g_CurrentPlayer->tileColor.r;
+    eg = g_CurrentPlayer->tileColor.g < 190 ? 190 : g_CurrentPlayer->tileColor.g;
+    eb = g_CurrentPlayer->tileColor.b < 190 ? 190 : g_CurrentPlayer->tileColor.b;
+
+    renderdata = (ModelRenderData){0};
+    renderdata.gdl = gdl;
+    renderdata.PropType = 4;
+    renderdata.flags = 3;
+    renderdata.zbufferenabled = TRUE;
+    renderdata.cullmode = CULLMODE_NONE;
+    /* Force envcolour alpha = 0x00 and clear G_FOG so foggy stages never put white haze on the hand */
+    renderdata.envcolour.word = ((u32)er << 24)
+                              | ((u32)eg << 16)
+                              | ((u32)eb << 8)
+                              | 0x00u;
+
+    if (!vr_mr_diorama_active())
+    {
+        renderdata.gdl = gevrHandTag(renderdata.gdl, 0);
+    }
+    gDPNoOpTag(renderdata.gdl++, 0x565B0000); /* VR_CULL_OFF_BEGIN */
+    matrix_4x4_7F058C64();
+    if (mirror)
+    {
+        gDPNoOpTag(renderdata.gdl++, 0x56580000); /* VR_CULL_MIRROR_BEGIN */
+    }
+    gSPClearGeometryMode(renderdata.gdl++, G_CULL_BOTH | G_FOG);
+    subdraw(&renderdata, mdl);
+    gdl = renderdata.gdl;
+    gSPClearGeometryMode(gdl++, G_CULL_BOTH);
+    if (mirror)
+    {
+        gDPNoOpTag(gdl++, 0x56580001); /* VR_CULL_MIRROR_END */
+    }
+    bondviewTransformManyPosToViewMatrix(mdl->render_pos, hdr->numMatrices);
+    matrix_4x4_7F058C88();
+    gDPNoOpTag(gdl++, 0x565B0001); /* VR_CULL_OFF_END */
+    if (!vr_mr_diorama_active())
+    {
+        gdl = gevrHandTag(gdl, -1);
+    }
+    return gdl;
+}
+
 /* #60: retain the original primary watch hand and pose, with its left side hidden. */
 #define GEVR_WATCHHAND_BUFSIZE 0x48000
 #define GEVR_WATCHHAND_MODELSIZE 0x18000
@@ -8835,9 +9009,11 @@ static Gfx *gevrDrawSight3D(Gfx *gdl, s32 hand, s32 scope)
     }
     else
     {
+        extern int vr_mr_diorama_active(void);
         dist = sqrtf(p.x * p.x + p.y * p.y + p.z * p.z);
-        /* the flat sight is 32 of 320 pixels across a 60 degree view: ~3 degrees */
-        half = dist * tanf(DegToRad(1.5f));   /* the view never zooms in stereo (lv.c, issue #40) */
+        /* the flat sight is 32 of 320 pixels across a 60 degree view: ~3 degrees;
+         * tighten slightly in Diorama so it sits crisply on miniature guards */
+        half = dist * tanf(DegToRad(vr_mr_diorama_active() ? 1.05f : 1.5f));
     }
     k = half / 16.0f;
 
@@ -9228,17 +9404,34 @@ void gunDrawSight(Gfx **gdl) {
             {
                 return;   /* neither hand's sight, nor the scopes' */
             }
-            if ((g_CurrentPlayer->gunsightmode == 0) && (g_CurrentPlayer->mpmenuon == FALSE))
             {
-                *gdl = gevrHandTag(*gdl, 1);   /* issue #53: it follows the gun */
-                *gdl = gevrDrawSight3D(*gdl, GUNRIGHT, FALSE);
-                *gdl = gevrHandTag(*gdl, -1);
-                /* issue #40: the same sight in the sniper scope, for the scope only */
-                if (gevrScopeOn & (1 << GUNRIGHT))
+                extern int vr_mr_active(void);
+                extern int vr_mr_diorama_active(void);
+                extern int vr_mr_room_bond_active(void);
+                extern int gevrMrDioramaShowSight(void);
+                const int mrActive = vr_mr_active();
+                const int mrDiorama = vr_mr_diorama_active();
+                const int showMainSight = (g_CurrentPlayer->mpmenuon == FALSE) &&
+                    ((g_CurrentPlayer->gunsightmode == 0) || (mrDiorama && gevrMrDioramaShowSight()));
+                if (showMainSight)
                 {
-                    gDPNoOpTag((*gdl)++, 0x565E0000); /* VR_SCOPE_ONLY_BEGIN */
-                    *gdl = gevrDrawSight3D(*gdl, GUNRIGHT, TRUE);
-                    gDPNoOpTag((*gdl)++, 0x565E0001); /* VR_SCOPE_ONLY_END */
+                    if (!mrActive || !vr_mr_room_bond_active())
+                    {
+                        if (!mrActive) *gdl = gevrHandTag(*gdl, 1);   /* issue #53: follows the gun in 1P VR, world-locked in MR */
+                        /* In Diorama mode, bypass the cutaway clip box so the 3D red sight is never
+                         * sliced off near the tabletop edge or foreground cutaway plane. */
+                        if (mrDiorama) gDPNoOpTag((*gdl)++, 0x56650000); /* VR_MR_ROOM_PASS_BEGIN */
+                        *gdl = gevrDrawSight3D(*gdl, GUNRIGHT, FALSE);
+                        if (mrDiorama) gDPNoOpTag((*gdl)++, 0x56650001); /* VR_MR_ROOM_PASS_END */
+                        if (!mrActive) *gdl = gevrHandTag(*gdl, -1);
+                    }
+                    /* issue #40: the same sight in the sniper scope, for the scope only */
+                    if (!mrActive && (gevrScopeOn & (1 << GUNRIGHT)))
+                    {
+                        gDPNoOpTag((*gdl)++, 0x565E0000); /* VR_SCOPE_ONLY_BEGIN */
+                        *gdl = gevrDrawSight3D(*gdl, GUNRIGHT, TRUE);
+                        gDPNoOpTag((*gdl)++, 0x565E0001); /* VR_SCOPE_ONLY_END */
+                    }
                 }
             }
             /*

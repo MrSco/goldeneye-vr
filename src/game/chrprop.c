@@ -986,10 +986,13 @@ s32 gevrStereoAimPoint(s32 hand, coord3d *out);
 void gevrStereoAimUpdate(void)
 {
     extern int vr_button_L_grip;   /* port/src/input.c: dual-wielding, the left grip */
+    extern int vr_mr_wants_third_person(void);
+    extern int vr_mr_diorama_active(void);
 
     s_gevrAimValid[GUNRIGHT] = gevrStereoAimPoint(GUNRIGHT, &s_gevrAimPoint[GUNRIGHT]);
     /* issue #37: the left gun's sight (and its scope's), traced only while its grip asks for it */
-    s_gevrAimValid[GUNLEFT] = vr_button_L_grip && gevrStereoAimPoint(GUNLEFT, &s_gevrAimPoint[GUNLEFT]);
+    s_gevrAimValid[GUNLEFT] = !vr_mr_wants_third_person() && !vr_mr_diorama_active()
+        && vr_button_L_grip && gevrStereoAimPoint(GUNLEFT, &s_gevrAimPoint[GUNLEFT]);
 }
 
 s32 gevrStereoAimCached(s32 hand, coord3d *out)
@@ -1004,6 +1007,8 @@ s32 gevrStereoAimCached(s32 hand, coord3d *out)
 /* chrTestHit records a joint's depth for damage, not the body's front face. */
 static f32 gevrStereoAimChrDepth(ShotData *shot, BulletHit *hit)
 {
+    extern int vr_mr_diorama_active(void);
+    const int diorama = vr_mr_diorama_active();
     HitThing surface;
     ModelNode *node;
     Mtxf *mtx;
@@ -1021,6 +1026,13 @@ static f32 gevrStereoAimChrDepth(ShotData *shot, BulletHit *hit)
     {
         pos = surface.hitpos;
         mtx4TransformVecInPlace(&hit->model->render_pos[mtxindex].pos, &pos);
+        if (diorama)
+        {
+            f32 dx = pos.x - shot->viewOrigin.x;
+            f32 dy = pos.y - shot->viewOrigin.y;
+            f32 dz = pos.z - shot->viewOrigin.z;
+            return sqrtf(dx * dx + dy * dy + dz * dz);
+        }
         return -pos.z;
     }
     /* Models without hittable triangles still have the game's body hitbox. */
@@ -1062,6 +1074,10 @@ static f32 gevrStereoAimChrDepth(ShotData *shot, BulletHit *hit)
         {
             return hit->dist;
         }
+    }
+    if (diorama)
+    {
+        return enter > 0.0f ? enter : hit->dist;
     }
     return -(shot->viewOrigin.z + shot->viewDir.z * enter);
 }
@@ -1207,9 +1223,20 @@ static s32 gevrStereoAimTrace(s32 hand, PropRecord *tankprop, const coord3d *vor
 
         if (bestroom > 0)
         {
+            extern int vr_mr_diorama_active(void);
             besthitpos = bghit.hitpos;
-            mtx4TransformVecInPlace(camGetWorldToScreenMtxf(), &besthitpos);
-            shotdata.maxdist = -besthitpos.f[2];
+            if (vr_mr_diorama_active())
+            {
+                f32 dx = besthitpos.x - shotdata.gunpos.x;
+                f32 dy = besthitpos.y - shotdata.gunpos.y;
+                f32 dz = besthitpos.z - shotdata.gunpos.z;
+                shotdata.maxdist = sqrtf(dx * dx + dy * dy + dz * dz);
+            }
+            else
+            {
+                mtx4TransformVecInPlace(camGetWorldToScreenMtxf(), &besthitpos);
+                shotdata.maxdist = -besthitpos.f[2];
+            }
         }
     }
 
@@ -1249,35 +1276,43 @@ static s32 gevrStereoAimTrace(s32 hand, PropRecord *tankprop, const coord3d *vor
     }
 
     /* The nearest surface, rather than the joint used to register damage. */
-    for (k = 0; k < 10; k++)
     {
-        BulletHit *hit = &shotdata.hits[k];
-        if (hit->prop != NULL)
+        extern int vr_mr_diorama_active(void);
+        const int diorama = vr_mr_diorama_active();
+        for (k = 0; k < 10; k++)
         {
-            f32 hitdepth = hit->dist;
-            if (hit->prop->type == PROP_TYPE_CHR || hit->prop->type == PROP_TYPE_VIEWER)
+            BulletHit *hit = &shotdata.hits[k];
+            if (hit->prop != NULL)
             {
-                hitdepth = gevrStereoAimChrDepth(&shotdata, hit);
-            }
-            if (hitdepth > 0.0f && hitdepth < depth)
-            {
-                depth = hitdepth;
+                f32 hitdepth = hit->dist;
+                if (hit->prop->type == PROP_TYPE_CHR || hit->prop->type == PROP_TYPE_VIEWER)
+                {
+                    hitdepth = gevrStereoAimChrDepth(&shotdata, hit);
+                }
+                if (hitdepth > 0.0f && hitdepth < depth)
+                {
+                    depth = hitdepth;
+                }
             }
         }
-    }
 
-    depth *= viewscale;
-    /* nothing hit: a point well out along the barrel */
-    if (depth > 20000.0f || shotdata.viewDir.z > -0.001f)
-    {
-        t = 2000.0f;
-    }
-    else
-    {
-        t = (-depth - vorigin->z) / vdir->z;
-        if (t < 0.0f)
+        depth *= viewscale;
+        /* nothing hit: a point well out along the aim line (kept inside diorama bounds) */
+        if (diorama)
         {
-            t = 0.0f;
+            t = (depth > 20000.0f) ? (550.0f * viewscale) : depth;
+        }
+        else if (depth > 20000.0f || shotdata.viewDir.z > -0.001f)
+        {
+            t = 2000.0f;
+        }
+        else
+        {
+            t = (-depth - vorigin->z) / vdir->z;
+            if (t < 0.0f)
+            {
+                t = 0.0f;
+            }
         }
     }
 
@@ -1307,6 +1342,17 @@ s32 gevrStereoAimPoint(s32 hand, coord3d *out)
     }
     if (tankprop == NULL)
     {
+        extern int vr_mr_wants_third_person(void);
+        extern int vr_mr_diorama_active(void);
+        if (vr_mr_wants_third_person() && !vr_mr_diorama_active())
+        {
+            /* MR Window 3P mode: trace straight through GoldenEye's stick-steered
+             * crosshair_angle so the 3D red sight sits at exact stereo depth on the target. */
+            if (g_CurrentPlayer == NULL) return FALSE;
+            o.x = 0.0f; o.y = 0.0f; o.z = 0.0f;
+            transformAndNormalizeByLength2Dto3D(&g_CurrentPlayer->crosshair_angle, &d, 1.0f);
+            return gevrStereoAimTrace(hand, NULL, &o, &d, out);
+        }
         if (!gevrStereoShotFromEye(hand, NULL, &o, &d))
         {
             return FALSE;
@@ -1416,6 +1462,22 @@ void chraiDefaultWeaponFireHandler(s32 hand)
     hittile = 0;
     gotbghit = 0;
     bestroom = 0;
+#ifdef GEVR
+    /* When Bond is plucked out into MR room space, route GoldenEye's real gun shots
+     * (after real ammo, reload, fire-rate, SFX, and muzzle flash) into room combat! */
+    {
+        extern int vr_mr_room_bond_active(void);
+        extern void vr_mr_room_bond_fire_shot(float damage);
+        if (vr_mr_room_bond_active())
+        {
+            ITEM_IDS wep = getCurrentPlayerWeaponId(hand);
+            f32 dmg = gunItemGetDestructionAmount(wep) * 28.0f;
+            if (dmg < 18.0f) dmg = 18.0f;
+            vr_mr_room_bond_fire_shot(dmg);
+            return;
+        }
+    }
+#endif
     playerprop = getCurrentPlayerProp();
     fromtile = playerprop->stan;
     numhits = 0;
@@ -1575,9 +1637,22 @@ void chraiDefaultWeaponFireHandler(s32 hand)
 
         if (hitbgstan || gotbghit)
         {
-            mtx4TransformVecInPlace(camGetWorldToScreenMtxf(), &besthitpos);
-            negz = -besthitpos.f[2];
-            shotdata.maxdist = negz;
+#ifdef GEVR
+            extern int vr_mr_diorama_active(void);
+            if (vr_mr_diorama_active())
+            {
+                f32 dx = besthitpos.x - shotdata.gunpos.x;
+                f32 dy = besthitpos.y - shotdata.gunpos.y;
+                f32 dz = besthitpos.z - shotdata.gunpos.z;
+                shotdata.maxdist = sqrtf(dx * dx + dy * dy + dz * dz);
+            }
+            else
+#endif
+            {
+                mtx4TransformVecInPlace(camGetWorldToScreenMtxf(), &besthitpos);
+                negz = -besthitpos.f[2];
+                shotdata.maxdist = negz;
+            }
         }
     }
 

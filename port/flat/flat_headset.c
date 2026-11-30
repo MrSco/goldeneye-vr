@@ -376,6 +376,110 @@ int vr_get_internal_render_width(void) { return g_internalRenderWidth; }
 int vr_get_internal_render_height(void) { return g_internalRenderHeight; }
 void vr_align_with_game_angle(float target_game_angle) { (void)target_game_angle; }
 int vr_passthrough_supported(void) { return 0; }
+int VrMixedReality = 0;
+float VrMrWindowDist = 1.20f;
+float VrMrWindowWidth = 1.10f;
+float VrMrWindowHeight = 0.00f;
+float VrMrDioramaScale = 30.0f;
+float VrMrDioramaRadius = 1.15f;
+int VrMrDioramaRoofCut = 1;
+float VrMrDioramaRoofHeight = 2.5f;
+void vr_mr_set_multiplayer(int isMp) { (void)isMp; }
+int vr_mr_backend(void) { return 0; }
+int vr_mr_supported(void) { return 0; }
+const char *vr_mr_blocked_reason(void) { return "Not on this headset"; }
+int vr_mr_mode(void) { return 0; }
+int vr_mr_active(void) { return 0; }
+int vr_mr_wants_passthrough(void) { return 0; }
+int vr_mr_needs_transparent_eye(void) { return 0; }
+int vr_mr_skip_sky(void) { return 0; }
+int vr_mr_window_active(void) { return 0; }
+int vr_mr_window_inside(void) { return 0; }
+int vr_mr_diorama_active(void) { return 0; }
+int vr_mr_suppress_head_walk(void) { return 0; }
+int vr_mr_wants_third_person(void) { return 0; }
+int vr_mr_stencil_mask_active(void) { return 0; }
+void vr_mr_recenter(void) { }
+void vr_mr_grab(int active, float stickX, float stickY, float dt) { (void)active; (void)stickX; (void)stickY; (void)dt; }
+void vr_mr_grab_roof_height(float stickY, float dt) { (void)stickY; (void)dt; }
+int vr_mr_is_grabbing(void) { return 0; }
+void vr_mr_diorama_set_stage_bounds(float minX, float maxX, float minZ, float maxZ) {
+    (void)minX; (void)maxX; (void)minZ; (void)maxZ;
+}
+void vr_mr_diorama_set_focus(const float bondPos[3], float floorY, int isIndoor, float worldYawDeg) {
+    (void)bondPos; (void)floorY; (void)isIndoor; (void)worldYawDeg;
+}
+int vr_mr_diorama_camera(float camPos[3], float camLook[3], float camUp[3], float *worldScaleOut) {
+    (void)camPos; (void)camLook; (void)camUp; (void)worldScaleOut;
+    return 0;
+}
+int vr_mr_diorama_bounds(float minWorld[3], float maxWorld[3]) {
+    (void)minWorld; (void)maxWorld;
+    return 0;
+}
+int vr_mr_clip_matrix(const float camPos[3], const float camLook[3], const float camUp[3],
+                      float visScale, float outMat[16]) {
+    (void)camPos; (void)camLook; (void)camUp; (void)visScale; (void)outMat;
+    return 0;
+}
+int vr_mr_diorama_occlusion(const float camPos[3], const float bondPos[3],
+                            float outCam[4], float outBond[4]) {
+    (void)camPos; (void)bondPos; (void)outCam; (void)outBond;
+    return 0;
+}
+int vr_mr_diorama_viewer_yaw(float *yawDegOut) { (void)yawDegOut; return 0; }
+void vr_mr_diorama_orbit(float deltaRad) { (void)deltaRad; }
+void vr_mr_set_camera_head_pose(const float pos[3], const float quat[4]) { (void)pos; (void)quat; }
+void vr_mr_scene_clear(void) { }
+void vr_mr_scene_set_floor_y(float floorY) { (void)floorY; }
+void vr_mr_scene_add_platform(float cx, float topY, float cz, float halfX, float halfZ, float yawRad, float height, int isFloor) {
+    (void)cx; (void)topY; (void)cz; (void)halfX; (void)halfZ; (void)yawRad; (void)height; (void)isFloor;
+}
+void vr_mr_scene_add_wall(float x0, float z0, float x1, float z1, float minY, float maxY) {
+    (void)x0; (void)z0; (void)x1; (void)z1; (void)minY; (void)maxY;
+}
+int vr_mr_scene_platform_count(void) { return 0; }
+int vr_mr_scene_wall_count(void) { return 0; }
+unsigned int vr_mr_scene_version(void) { return 0; }
+int vr_mr_scene_export_mesh(float unitsPerPlayM, float *outVerts, int maxVerts, int *outIndices, int maxTris, int *outVertCount, int *outTriCount) {
+    (void)unitsPerPlayM; (void)outVerts; (void)maxVerts; (void)outIndices; (void)maxTris; (void)outVertCount; (void)outTriCount;
+    return 0;
+}
+float vr_mr_scene_support_y(float x, float z, float footY, float maxStepUp) { (void)x; (void)z; (void)footY; (void)maxStepUp; return 0.0f; }
+void vr_mr_scene_resolve_walls(float pos[3], float radius, float maxStepUp) { (void)pos; (void)radius; (void)maxStepUp; }
+void vr_mr_room_clear(void) { }
+unsigned int vr_mr_room_clear_count(void) { return 0; }
+void vr_mr_reset_scene(void) { }
+void vr_mr_pluck_begin_frame(void) { }
+void vr_mr_pluck_add_candidate(int entityId, int isBond, const float worldPos[3], const float viewPos[3], float visScale) {
+    (void)entityId; (void)isBond; (void)worldPos; (void)viewPos; (void)visScale;
+}
+void vr_mr_pluck_set_aim(float aimX, float aimY) { (void)aimX; (void)aimY; }
+void vr_mr_pluck_input(int leftGrip, int rightGrip, float moveX, float moveY, float turnX, int fireBtn, float dt) {
+    (void)leftGrip; (void)rightGrip; (void)moveX; (void)moveY; (void)turnX; (void)fireBtn; (void)dt;
+}
+void vr_mr_room_bond_fire_shot(float damage) { (void)damage; }
+void vr_mr_room_kill_bond(void) { }
+void vr_mr_room_set_guard_weapon(int slot, int isAuto, float shotIntervalSec,
+                                 int burstMin, int burstMax, float burstPauseSec,
+                                 int magSize) {
+    (void)slot; (void)isAuto; (void)shotIntervalSec; (void)burstMin; (void)burstMax; (void)burstPauseSec; (void)magSize;
+}
+int vr_mr_room_actor_count(void) { return 0; }
+int vr_mr_room_bond_active(void) { return 0; }
+int vr_mr_room_is_plucked(int entityId) { (void)entityId; return 0; }
+int vr_mr_room_get_actor(int slot, void *out) { (void)slot; (void)out; return 0; }
+void vr_mr_room_set_muzzle(int slot, const float muzzlePlay[3]) { (void)slot; (void)muzzlePlay; }
+int vr_mr_room_actor_view_mtx(int slot, float outMtx[16]) {
+    (void)slot; (void)outMtx;
+    return 0;
+}
+int vr_mr_room_space_to_view_mtx(float unitsPerPlayM, float outMtx[16]) { (void)unitsPerPlayM; (void)outMtx; return 0; }
+int vr_mr_view_to_play(const float viewPos[3], float outPlay[3]) { (void)viewPos; (void)outPlay; return 0; }
+int vr_mr_world_to_play(const float worldPos[3], float outPlay[3]) { (void)worldPos; (void)outPlay; return 0; }
+int vr_mr_pluck_take_haptic(int hand, float *ampOut, float *durOut) { (void)hand; (void)ampOut; (void)durOut; return 0; }
+int vr_mr_pluck_grip_busy(void) { return 0; }
+int vr_mr_offhand_state(float *scaleOut, int *grippingOut) { (void)scaleOut; (void)grippingOut; return 0; }
 int vr_eye_msaa_supported(void) { return 0; }   /* the settings table's anti-aliasing row (gevr_settings.c) */
 float vr_render_scale(void) { return RENDER_SCALE; }   /* its Resolution row, a headset's only */
 float vr_render_scale_max(void) { return 2.0f; }

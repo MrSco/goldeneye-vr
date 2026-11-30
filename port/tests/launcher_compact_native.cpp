@@ -104,6 +104,8 @@ static void gevrMatchLiveOptions();
 /* the Screen tab: the virtual screen, the display rate, SpaceWarp, anti-aliasing and resolution */
 static ImVec4 bad(1, .4f, .4f, 1);
 static int VrScreenCurved, VrScreenPassthrough, VrSpaceWarp, VrRefreshRate=120, VrEyeMsaa=1;
+static int VrMixedReality, VrMrDioramaRoofCut=1;
+static float VrMrDioramaScale=30.0f, VrMrDioramaRadius=1.15f, VrMrDioramaRoofHeight=2.5f;
 static float VrScreenFov=60, VrScreenDistance=3;
 static bool beanOn;
 #define VR_SCREEN_DISTANCE_MIN 1.0f
@@ -112,6 +114,8 @@ static bool beanOn;
 #define VR_SCREEN_FOV_MAX 120.0f
 static int vr_screen_curve_supported(){return 1;}
 static int vr_passthrough_supported(){return 1;}
+static int vr_mr_supported(){return 1;}
+static const char *vr_mr_blocked_reason(){return nullptr;}
 static int vr_spacewarp_supported(){return 1;}
 static int vr_spacewarp_setting_on(){return VrSpaceWarp>=0?VrSpaceWarp!=0:beanOn;}
 static int vr_eye_msaa_supported(){return 1;}
