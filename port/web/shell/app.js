@@ -6,7 +6,7 @@
     const LOCAL_PAGE = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
     const LOBBY_API = (LOCAL_PAGE && new URLSearchParams(location.search).get('lobby')) || 'https://lobbies.goldeneyevr.com/v1/lobbies';
     const LOBBY_WS = LOBBY_API.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:');
-    const NET_VERSION = 30;
+    const NET_VERSION = 31;
     const NOTPAD_RE = /headset|microphone|audio|dac|dongle|receiver|keyboard|mouse|corsair|steelseries|razer\s+(kraken|blackshark|barracuda)|1b1c/i;
 
     const canvas = document.getElementById('canvas');
