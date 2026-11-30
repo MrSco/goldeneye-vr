@@ -2126,16 +2126,34 @@ static void gevrHostLobbyOptions(const ImVec4 &gold, bool hosting, const std::st
             bool handOnly = VrMpHandReloadOnly != 0;
             if (ImGui::Checkbox("Hand reload only", &handOnly)) { VrMpHandReloadOnly = handOnly ? 1 : 0; vrSettingsSave(); }
             if (ImGui::IsItemHovered()) gevrTooltip("Only players who reload by hand can join (Hand reload, in VR).");
+            ImGui::SameLine();
+            const float needSpec = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x +
+                                   ImGui::CalcTextSize("Allow spectators").x;
+            if (ImGui::GetContentRegionAvail().x < needSpec) ImGui::NewLine();
+            bool allowSpec = VrMpAllowSpectators != 0;
+            if (ImGui::Checkbox("Allow spectators", &allowSpec)) { VrMpAllowSpectators = allowSpec ? 1 : 0; vrSettingsSave(); }
+            if (ImGui::IsItemHovered()) gevrTooltip("Allow players to join as permanent spectators (supports VR Diorama tabletop viewing).");
         } else {
             if (!code.empty()) {
                 const char *shown=visibility?visibility:VrMpVisibility==2?"friends":VrMpVisibility?"private":"public";
                 ImGui::TextColored(gold,"%s: %s",!strcmp(shown,"friends")?"FRIENDS":!strcmp(shown,"private")?"PRIVATE":"PUBLIC",code.c_str());
                 ImGui::SameLine();
             }
-            ImGui::TextColored(gold,"PLAYERS (%d/%d)",netGetConnectedPlayerCount(),netGetMaxPlayers());
-            if (VrMpVrOnly || VrMpHandReloadOnly) {
-                ImGui::TextDisabled("%s%s%s", VrMpVrOnly ? "VR players only" : "", VrMpVrOnly && VrMpHandReloadOnly ? ", " : "",
-                                    VrMpHandReloadOnly ? "hand reload only" : "");
+            const int specCount = netGetSpectatorCount();
+            if (specCount > 0)
+                ImGui::TextColored(gold,"PLAYERS (%d/%d)  SPEC: %d",netGetConnectedPlayerCount(),netGetMaxPlayers(),specCount);
+            else
+                ImGui::TextColored(gold,"PLAYERS (%d/%d)",netGetConnectedPlayerCount(),netGetMaxPlayers());
+            if (VrMpVrOnly || VrMpHandReloadOnly || !VrMpAllowSpectators) {
+                char rules[96] = "";
+                auto addRule = [&](const char *s) {
+                    if (rules[0]) strncat(rules, ", ", sizeof(rules) - strlen(rules) - 1);
+                    strncat(rules, s, sizeof(rules) - strlen(rules) - 1);
+                };
+                if (VrMpVrOnly) addRule("VR players only");
+                if (VrMpHandReloadOnly) addRule("hand reload only");
+                if (!VrMpAllowSpectators) addRule("no spectators");
+                ImGui::TextDisabled("%s", rules);
                 if (ImGui::IsItemHovered()) gevrTooltip("Stop hosting to change it.");
             }
         }
@@ -2374,7 +2392,7 @@ static void gevrRememberCustomServer(const std::string &address)
  * remembered). The name is looked up off the frame thread;
  * gevrMultiplayerTick connects when it has the IP. Returns false when the
  * address does not parse. */
-static bool gevrJoinAddress(const std::string &text, bool remember = false)
+static bool gevrJoinAddress(const std::string &text, bool remember = false, bool spectate = false)
 {
     std::string host, address = text;
     uint16_t port = 0;
@@ -2392,6 +2410,7 @@ static bool gevrJoinAddress(const std::string &text, bool remember = false)
     netIceStop();
     s_mp.clientJoinId.clear();
     g_joinedViaInternet = false;
+    netSetJoinAsSpectator(spectate);
     if (!netInit()) {
         s_mp.onlineMessage = "Could not start networking";
         return true;
@@ -2616,6 +2635,7 @@ void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady
             gevrJavaCommand("requestVoicePermission", "");
             netIceStop();
             clientJoinId.clear();
+            netSetJoinAsSpectator(false);
             onlineMessage = "Joining your friend's game...";
             gevrJavaCommand("lobbyCommand", ("join|" + code + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
             tabs.open(GEVR_LTAB_ONLINE, GEVR_LSUB_JOIN);
@@ -2877,8 +2897,15 @@ void gevrMultiplayerPage(int sub, bool &startMatch, bool romReady, const ImVec4 
                         ImGui::SetNextItemWidth(-1);
                         const bool enter = ImGui::InputText("##customserver", customServer, sizeof(customServer),
                                                             ImGuiInputTextFlags_EnterReturnsTrue);
-                        if (ImGui::Button("Join server", ImVec2(-1, 0)) || enter)
-                            gevrJoinAddress(customServer, true);
+                        const float specW = ImGui::CalcTextSize("Spectate").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+                        const float joinW = ImGui::GetContentRegionAvail().x - specW - ImGui::GetStyle().ItemSpacing.x;
+                        if (ImGui::Button("Join server", ImVec2(joinW, 0)) || enter)
+                            gevrJoinAddress(customServer, true, false);
+                        ImGui::SameLine();
+                        if (ImGui::Button("Spectate##customspec", ImVec2(specW, 0)))
+                            gevrJoinAddress(customServer, true, true);
+                        if (ImGui::IsItemHovered())
+                            gevrTooltip("Join as a permanent spectator (supports VR Diorama tabletop viewing).");
                         const std::vector<std::string> saved = gevrCustomServers();
                         if (!saved.empty()) {
                             ImGui::Spacing();
@@ -2964,27 +2991,12 @@ void gevrMultiplayerPage(int sub, bool &startMatch, bool romReady, const ImVec4 
                             const int localNeed = 1;
 #endif
                             const bool noRoom = (game.maxPlayers - game.players) < localNeed;
+                            const bool noSpecRoom = (game.maxPlayers - game.players) < 1;
+                            const float specW = ImGui::CalcTextSize("Spectate").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+                            const float joinW = ImGui::GetContentRegionAvail().x - specW - ImGui::GetStyle().ItemSpacing.x;
                             ImGui::BeginDisabled((otherCampaign && !canSwitch) || noRoom);
-                            const bool join = ImGui::Button(label, ImVec2(-1, 0));
+                            const bool join = ImGui::Button(label, ImVec2(joinW, 0));
                             ImGui::EndDisabled();
-                            if (join) {
-                                if (otherCampaign) {
-                                    // the join check compares campaign and ROM (net_core.c): play the party's
-                                    VrCampaign = game.campaign;
-                                    gevrRomCampaignSet(VrCampaign);
-                                    vrSettingsSave();
-                                }
-                                gevrJavaCommand("requestVoicePermission", "");
-                                netDisconnect();
-                                netIceStop();
-                                clientJoinId.clear();
-                                onlineMessage = otherCampaign ? "Switched to " + std::string(gevrCampaignTitle(game.campaign)) +
-                                                                    ". Joining " + game.name + "..."
-                                                              : "Joining " + game.name + "...";
-                                gevrJavaCommand(
-                                    "lobbyCommand",
-                                    ("join|" + game.code + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
-                            }
                             if (noRoom && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                                 gevrTooltip("Needs %d open slots for %d local players.", localNeed, localNeed);
                             } else if (otherCampaign && !canSwitch && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
@@ -3001,6 +3013,36 @@ void gevrMultiplayerPage(int sub, bool &startMatch, bool romReady, const ImVec4 
                                                            : "",
                                     GEVR_NET_VERSION);
                             }
+                            ImGui::SameLine();
+                            char specLabel[64];
+                            snprintf(specLabel, sizeof(specLabel), "Spectate##spec_%s", game.code.c_str());
+                            ImGui::BeginDisabled((otherCampaign && !canSwitch) || noSpecRoom);
+                            const bool spectate = ImGui::Button(specLabel, ImVec2(specW, 0));
+                            ImGui::EndDisabled();
+                            if (noSpecRoom && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                                gevrTooltip("No open slot available to spectate.");
+                            } else if (ImGui::IsItemHovered()) {
+                                gevrTooltip("Join as a permanent spectator (supports VR Diorama tabletop viewing; never joins combat).");
+                            }
+                            if (join || spectate) {
+                                if (otherCampaign) {
+                                    // the join check compares campaign and ROM (net_core.c): play the party's
+                                    VrCampaign = game.campaign;
+                                    gevrRomCampaignSet(VrCampaign);
+                                    vrSettingsSave();
+                                }
+                                gevrJavaCommand("requestVoicePermission", "");
+                                netDisconnect();
+                                netIceStop();
+                                clientJoinId.clear();
+                                netSetJoinAsSpectator(spectate);
+                                onlineMessage = otherCampaign ? "Switched to " + std::string(gevrCampaignTitle(game.campaign)) +
+                                                                    (spectate ? ". Spectating " : ". Joining ") + game.name + "..."
+                                                              : std::string(spectate ? "Spectating " : "Joining ") + game.name + "...";
+                                gevrJavaCommand(
+                                    "lobbyCommand",
+                                    ("join|" + game.code + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
+                            }
                         }
                     }
 
@@ -3009,12 +3051,20 @@ void gevrMultiplayerPage(int sub, bool &startMatch, bool romReady, const ImVec4 
                         ImGui::Text("Enter host's private code:");
                         ImGui::SetNextItemWidth(-1);
                         ImGui::InputText("##privatecode", privateCode, sizeof(privateCode));
-                        if (ImGui::Button("Join by code", ImVec2(-1, 0))) {
+                        const float specW = ImGui::CalcTextSize("Spectate").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+                        const float joinW = ImGui::GetContentRegionAvail().x - specW - ImGui::GetStyle().ItemSpacing.x;
+                        const bool joinCode = ImGui::Button("Join by code", ImVec2(joinW, 0));
+                        ImGui::SameLine();
+                        const bool specCode = ImGui::Button("Spectate##privspec", ImVec2(specW, 0));
+                        if (ImGui::IsItemHovered())
+                            gevrTooltip("Join as a permanent spectator (supports VR Diorama tabletop viewing).");
+                        if (joinCode || specCode) {
                             gevrJavaCommand("requestVoicePermission", "");
                             netDisconnect();
                             netIceStop();
                             clientJoinId.clear();
-                            onlineMessage = "Looking up private game...";
+                            netSetJoinAsSpectator(specCode);
+                            onlineMessage = specCode ? "Looking up private game to spectate..." : "Looking up private game...";
                             gevrJavaCommand("lobbyCommand", ("join|" + std::string(privateCode) + "|" +
                                                              std::to_string(GEVR_NET_VERSION) + gevrInputClassField())
                                                                 .c_str());
@@ -3050,7 +3100,9 @@ void gevrMultiplayerPage(int sub, bool &startMatch, bool romReady, const ImVec4 
                                 const int localNeed = 1;
 #endif
                                 const bool noRoom = (cap - srv->player_count) < localNeed;
+                                const bool noSpecRoom = (cap - srv->player_count) < 1;
                                 const bool full = !srv->joinable || noRoom;
+                                const bool specFull = !srv->joinable || noSpecRoom;
                                 char label[260], flat[72];
                                 gevrFlatNote(flat, sizeof(flat), srv->vr_only, srv->flat_players, srv->hand_only, srv->button_players);
                                 snprintf(label, sizeof(label), "%s  -  %s  -  %d/%d players%s%s##srv%d",
@@ -3062,20 +3114,34 @@ void gevrMultiplayerPage(int sub, bool &startMatch, bool romReady, const ImVec4 
                                          : srv->phase == NET_PHASE_IN_PROGRESS ? " (in progress)"
                                                                                : "",
                                          i);
+                                const float specW = ImGui::CalcTextSize("Spectate").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+                                const float joinW = ImGui::GetContentRegionAvail().x - specW - ImGui::GetStyle().ItemSpacing.x;
                                 if (full)
                                     ImGui::BeginDisabled();
-                                if (ImGui::Button(label, ImVec2(-1, 0))) {
+                                const bool joinLan = ImGui::Button(label, ImVec2(joinW, 0));
+                                if (full) {
+                                    ImGui::EndDisabled();
+                                    if (noRoom && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                                        gevrTooltip("Needs %d open slots for %d local players.", localNeed, localNeed);
+                                }
+                                ImGui::SameLine();
+                                char specLanLabel[32];
+                                snprintf(specLanLabel, sizeof(specLanLabel), "Spectate##lanspec%d", i);
+                                ImGui::BeginDisabled(specFull);
+                                const bool specLan = ImGui::Button(specLanLabel, ImVec2(specW, 0));
+                                ImGui::EndDisabled();
+                                if (specFull && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                                    gevrTooltip("No open slot available to spectate.");
+                                else if (ImGui::IsItemHovered())
+                                    gevrTooltip("Join as a permanent spectator (supports VR Diorama tabletop viewing).");
+                                if (joinLan || specLan) {
                                     gevrJavaCommand("requestVoicePermission", "");
                                     gevrJavaCommand("lobbyCommand", "stop");
                                     netIceStop();
                                     clientJoinId.clear();
                                     g_joinedViaInternet = false;
+                                    netSetJoinAsSpectator(specLan);
                                     netConnect(srv->host_ip, srv->port);
-                                }
-                                if (full) {
-                                    ImGui::EndDisabled();
-                                    if (noRoom && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                                        gevrTooltip("Needs %d open slots for %d local players.", localNeed, localNeed);
                                 }
                             }
                         }
@@ -3086,8 +3152,15 @@ void gevrMultiplayerPage(int sub, bool &startMatch, bool romReady, const ImVec4 
                         ImGui::Text("Enter host IP address (or name, :port optional):");
                         ImGui::SetNextItemWidth(-1);
                         ImGui::InputText("##directip", directIp, sizeof(directIp));
-                        if (ImGui::Button("Connect", ImVec2(-1, 0)))
-                            gevrJoinAddress(directIp);
+                        const float specW = ImGui::CalcTextSize("Spectate").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+                        const float joinW = ImGui::GetContentRegionAvail().x - specW - ImGui::GetStyle().ItemSpacing.x;
+                        if (ImGui::Button("Connect", ImVec2(joinW, 0)))
+                            gevrJoinAddress(directIp, false, false);
+                        ImGui::SameLine();
+                        if (ImGui::Button("Spectate##ipspec", ImVec2(specW, 0)))
+                            gevrJoinAddress(directIp, false, true);
+                        if (ImGui::IsItemHovered())
+                            gevrTooltip("Join as a permanent spectator (supports VR Diorama tabletop viewing).");
                     }
                     if (joiningOnline)
                         ImGui::EndDisabled();
@@ -4381,7 +4454,7 @@ extern "C" void gevrLauncherRun(void)
             case GEVR_LTAB_COMFORT_DISPLAY:
                 if (sub == GEVR_LSUB_MR) {
                     int mrIds[8];
-                    note("Window & Diorama (solo): hold both grips to move, rotate and scale; "
+                    note("Window & Diorama (solo & spectators): hold both grips to move, rotate and scale; "
                          "right stick = table size; left stick = ceiling/view cut; A/X = cycle roof mode; B/Y = reset.");
                     if (!settings.sectionRows(GEVR_LSEC_MR, GEVR_SET_LAUNCHER, mrIds, 8)) {
                         ImGui::Spacing();

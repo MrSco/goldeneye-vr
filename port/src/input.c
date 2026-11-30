@@ -3786,7 +3786,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 if (!fired && !spoilt && now - downat >= 1000) {
                     extern int VrMixedReality;
                     extern void vr_mr_recenter(void);
-                    const bool mpBlocked = netIsActive() || getPlayerCount() > 1;
+                    const bool mpBlocked = netIsActive() ? !netLocalIsPermanentSpectator() : (getPlayerCount() > 1);
                     const char *modeName;
                     const char *toastLabel;
                     if (mpBlocked) {
@@ -3938,12 +3938,23 @@ s32 inputReadController(s32 idx, OSContPad *npad)
              * R-stick Y = table size, L-stick Y = dollhouse ceiling cut height. */
             {
                 extern void vr_mr_set_multiplayer(int isMp);
+                extern void vr_mr_set_read_only(int readOnly);
                 extern int vr_mr_window_active(void);
                 extern int vr_mr_diorama_active(void);
                 extern void vr_mr_grab(int active, float stickX, float stickY, float dt);
                 extern void vr_mr_grab_roof_height(float stickY, float dt);
+                extern void vr_mr_diorama_set_spectator_overview(int active);
+                extern void vr_mr_diorama_spectator_input(float leftX, float leftY, float rightX, float rightY, float dt);
+                extern int VrMrSpectatorOverview;
+                extern int VrMrSpectatorCleanHud;
                 static bool mrChanged = false;
-                vr_mr_set_multiplayer((netIsActive() || getPlayerCount() > 1) ? 1 : 0);
+                static bool specToggleOverviewWas = false;
+                static bool specToggleCleanWas = false;
+                const bool permSpec = netIsActive() && netLocalIsPermanentSpectator();
+                const bool mrAllowed = netIsActive() ? permSpec : (getPlayerCount() <= 1);
+                vr_mr_set_multiplayer(mrAllowed ? 0 : 1);
+                vr_mr_set_read_only(netIsActive() ? 1 : 0);
+                vr_mr_diorama_set_spectator_overview((permSpec && VrMrSpectatorOverview) ? 1 : 0);
                 const bool mrMovable = g_gevrStereo && !menu && !nativePause && !fitting && !lclick && !rclick
                     && (vr_mr_window_active() || vr_mr_diorama_active());
                 const bool mrAdjusting = mrMovable && get_button_state(0, "grip") && get_button_state(1, "grip");
@@ -3972,6 +3983,29 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 } else if (mrChanged) {
                     vrSettingsSave();
                     mrChanged = false;
+                }
+                if (permSpec && g_gevrStereo && !menu && !nativePause && !fitting && !adjusting) {
+                    const bool xDown = get_button_state(0, "x") && !leftGrip && !rightGrip;
+                    const bool yDown = get_button_state(0, "y") && !leftGrip && !rightGrip && !s_menuHeld;
+                    if (vr_mr_diorama_active()) {
+                        vr_mr_diorama_spectator_input(left.x, left.y, right.x, right.y, dt);
+                        if (xDown && !specToggleOverviewWas) {
+                            VrMrSpectatorOverview = VrMrSpectatorOverview ? 0 : 1;
+                            vr_mr_diorama_set_spectator_overview(VrMrSpectatorOverview);
+                            vrSettingsSave();
+                            gevrNotifyModeChange(VrMrSpectatorOverview ? "Spectator: Full arena" : "Spectator: Follow player");
+                        }
+                    }
+                    if (yDown && !specToggleCleanWas) {
+                        VrMrSpectatorCleanHud = VrMrSpectatorCleanHud ? 0 : 1;
+                        vrSettingsSave();
+                        gevrNotifyModeChange(VrMrSpectatorCleanHud ? "Clean HUD: On" : "Clean HUD: Off");
+                    }
+                    specToggleOverviewWas = xDown;
+                    specToggleCleanWas = yDown;
+                } else {
+                    specToggleOverviewWas = false;
+                    specToggleCleanWas = false;
                 }
             }
         }
@@ -4078,12 +4112,12 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             /* Only off-hand (hand 0, left by default) plucks characters; main-hand grip
              * stays 100% free for aiming/crosshairs (R_TRIG). Off-hand Grip + Y quick-resets
              * plucked characters & Diorama spin without moving the tabletop. */
-            g_gevrMrRawGrips[0] = (!menu && !fitting && !adjusting && leftGrip) ? 1 : 0;
+            g_gevrMrRawGrips[0] = (!menu && !fitting && !adjusting && !netIsActive() && leftGrip) ? 1 : 0;
             g_gevrMrRawGrips[1] = 0;
             {
                 static bool offResetWas = false;
                 const bool offReset = mrFlatCtrl && !menu && !fitting && !adjusting
-                    && leftGrip && get_button_state(0, "b");
+                    && leftGrip && (get_button_state(0, "b") || get_button_state(0, "y"));
                 if (offReset && !offResetWas) {
                     extern void vr_mr_reset_scene(void);
                     extern int vr_mr_diorama_active(void);

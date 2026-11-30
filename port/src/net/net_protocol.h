@@ -137,10 +137,23 @@ typedef enum {
 
 #define NET_DISCONNECT_KICKED 0x47454b49u
 #define NET_DISCONNECT_NO_ROOM 0x47454e52u  /* 'GENR': not enough open slots for all local players */
+#define NET_DISCONNECT_NO_SPECTATORS 0x47454e53u  /* 'GENS': host has "Allow spectators" off */
 /* 'GEP' | the turner-away's GEVR_NET_VERSION (its low byte): a peer on another
  * protocol (a different release). Additive, no bump: a build without it shows
  * nothing, as before; one with it tells its player whose game needs the update. */
 #define NET_DISCONNECT_VERSION 0x47455000u
+
+/* NetLobbySlot.spectator roles:
+ *   0 = active player
+ *   1 = late-join spectator (auto-promoted into next round / Horde break)
+ *   2 = permanent voluntary spectator (never auto-promoted; 1st permanent spectator is Lead Director) */
+#define NET_SPECTATOR_NONE      0u
+#define NET_SPECTATOR_LATE_JOIN 1u
+#define NET_SPECTATOR_PERMANENT 2u
+
+/* Additive tail byte in NET_MSG_HELLO after split-screen guests (no protocol bump:
+ * older joiners omit it -> 0; older hosts ignore trailing bytes). */
+#define NET_HELLO_FLAG_SPECTATOR 1u
 
 /* NET_MSG_LOCAL_GUEST ops & results (protocol 28) */
 enum {
@@ -699,7 +712,7 @@ typedef struct {
     uint8_t   ready;        /* consent to pending lobby choices */
     uint8_t   loaded;       /* active-stage acknowledgement, independent of consent */
     uint8_t   chr_id;       /* mp_chr_setup index, 0..63 */
-    uint8_t   spectator;    /* joined a live round: watching until the next one */
+    uint8_t   spectator;    /* NET_SPECTATOR_NONE (0), NET_SPECTATOR_LATE_JOIN (1), NET_SPECTATOR_PERMANENT (2) */
     uint8_t   loadout[4];   /* the player's four spawn guns (config.loadouts) */
     uint8_t   team;         /* pending team, NET_TEAM_NONE until chosen */
     uint8_t   eliminated;   /* cannot respawn until the next match */

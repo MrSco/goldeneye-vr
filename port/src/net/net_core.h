@@ -135,6 +135,13 @@ void netCoopMissionEnded(int result);       /* boss.c bossReturnTitleStage: the 
 int netMpPlayerCount(int fallback);         /* the game's player_count online: the humans in the round */
 bool netSlotIsSpectator(int slot);
 bool netLocalIsSpectator(void);
+bool netSlotIsPermanentSpectator(int slot);
+bool netLocalIsPermanentSpectator(void);
+int  netGetSpectatorCount(void);
+int  netGetLeadSpectatorSlot(void);
+bool netLocalIsLeadSpectator(void);
+void netSetJoinAsSpectator(bool spectator);
+bool netGetJoinAsSpectator(void);
 int netVoiceSameGroup(int a, int b);
 int netVoiceModeForPair(int a, int b);
 void netSendSpecialTaken(s32 item);         /* the local player took the flag or the Golden Gun */

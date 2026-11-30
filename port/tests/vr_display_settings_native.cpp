@@ -20,7 +20,7 @@ int VrICloudSync = 1, VrICloudPacks = 0;   // gevr_settings.c: iCloud sync (#279
 float VrScreenDistance = 2, VrScreenFov = 70, VrScreenHeight = 0;
 int VrScreenCurved = 1;
 int VrScreenPassthrough = 0;
-int VrMixedReality = 0, VrMrDioramaRoofCut = 1;
+int VrMixedReality = 0, VrMrDioramaRoofCut = 1, VrMrSpectatorOverview = 1, VrMrSpectatorCleanHud = 0;
 float VrMrWindowDist = 1.20f, VrMrWindowWidth = 1.10f, VrMrWindowHeight = 0.0f;
 float VrMrDioramaScale = 30.0f, VrMrDioramaRadius = 1.15f, VrMrDioramaRoofHeight = 2.5f;
 int vr_passthrough_supported(void) { return 1; }

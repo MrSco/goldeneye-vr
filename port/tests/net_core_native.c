@@ -37,7 +37,7 @@ int VrMpBotMode,VrMpBotCount=3,VrMpBotDifficulty=2;
 int VrHostEqualization=1,VrHostLatencyCapMs=50;
 int VrCoopFastReinforcements;
 int VrHordeFriendlyFire, VrHordeStage, VrHordeStartWave;
-int VrMpVrOnly,VrMpHandReloadOnly;
+int VrMpVrOnly,VrMpHandReloadOnly,VrMpAllowSpectators=1;
 unsigned long long VrMpFavStages;
 unsigned VrMpFavSets;
 char VrPlayerName[16]="Test";
@@ -85,6 +85,8 @@ void enet_peer_disconnect(ENetPeer *peer,uint32_t reason) { disconnected_peer=pe
 void netCoopSlotLeft(int slot) { (void)slot; }
 void netIceForgetPeer(const char *ip) { (void)ip; }
 void enet_peer_reset(ENetPeer *peer) { (void)peer; }
+void enet_peer_disconnect_now(ENetPeer *peer, uint32_t data) { (void)peer; (void)data; }
+void enet_host_destroy(ENetHost *host) { (void)host; }
 void netCoopMenuReset(void) {}
 static HordeState fixture_horde;
 static int coop_joins, horde_snapshots;
@@ -1946,6 +1948,127 @@ EXPORT int test_core_online_splitscreen(void) {
     CHECK(netClientContentRefused(&peerB, NET_DISCONNECT_NO_ROOM));
     const char *why = netTakeJoinRefusal();
     CHECK(why != NULL && strstr(why, "open slots") != NULL);
+
+    s_host = NULL; s_server_peer = NULL; s_local_slot = 0; s_local_count = 1;
+    s_local_slots[0] = 0; for (int k = 1; k < GEVR_MAX_LOCAL_PLAYERS; k++) s_local_slots[k] = -1;
+    s_state = NET_STATE_HOSTING_LOBBY;
+    return 0;
+}
+
+__declspec(dllexport) int test_core_permanent_spectator(void) {
+    /* 1. Role queries: only spectator == 2 (or dedicated seat) is a permanent spectator. */
+    fixture(1);
+    s_state = NET_STATE_INGAME; s_phase = NET_PHASE_IN_PROGRESS;
+    s_lobby_state.slots[0].connected = 1; s_lobby_state.slots[0].spectator = NET_SPECTATOR_NONE;
+    s_lobby_state.slots[1].connected = 1; s_lobby_state.slots[1].spectator = NET_SPECTATOR_LATE_JOIN;
+    s_lobby_state.slots[2].connected = 1; s_lobby_state.slots[2].spectator = NET_SPECTATOR_PERMANENT;
+    s_lobby_state.slots[3].connected = 1; s_lobby_state.slots[3].spectator = NET_SPECTATOR_PERMANENT;
+    s_lobby_state.slots[0].eliminated = 1; /* eliminated active player is NOT a permanent spectator */
+
+    CHECK(!netSlotIsPermanentSpectator(0) && !netSlotIsPermanentSpectator(1));
+    CHECK(netSlotIsPermanentSpectator(2) && netSlotIsPermanentSpectator(3));
+    CHECK(netSlotIsSpectator(1) && netSlotIsSpectator(2) && !netSlotIsSpectator(0));
+    CHECK(netGetSpectatorCount() == 2);
+    CHECK(netGetLeadSpectatorSlot() == 2); /* 1st permanent spectator is Lead Director */
+
+    s_local_slot = 0; CHECK(!netLocalIsPermanentSpectator() && !netLocalIsLeadSpectator());
+    s_local_slot = 1; CHECK(!netLocalIsPermanentSpectator() && !netLocalIsLeadSpectator());
+    s_local_slot = 2; CHECK(netLocalIsPermanentSpectator() && netLocalIsLeadSpectator());
+    s_local_slot = 3; CHECK(netLocalIsPermanentSpectator() && !netLocalIsLeadSpectator());
+    s_local_slot = 0;
+
+    /* 2. Round reset & Horde admission never auto-promote permanent spectators, while promoting late-joiners. */
+    s_lobby_state.slots[1].loaded = s_lobby_state.slots[2].loaded = s_lobby_state.slots[3].loaded = 1;
+    netBeginRoundReset(true);
+    CHECK(s_lobby_state.slots[0].spectator == NET_SPECTATOR_NONE);
+    CHECK(s_lobby_state.slots[1].spectator == NET_SPECTATOR_NONE); /* late-join promoted */
+    CHECK(s_lobby_state.slots[2].spectator == NET_SPECTATOR_PERMANENT); /* permanent preserved */
+    CHECK(s_lobby_state.slots[3].spectator == NET_SPECTATOR_PERMANENT); /* permanent preserved */
+
+    s_round.config.mode = NET_MODE_HORDE;
+    s_lobby_state.config.mode = NET_MODE_HORDE;
+    s_lobby_state.slots[1].spectator = NET_SPECTATOR_LATE_JOIN;
+    s_lobby_state.slots[1].loaded = s_lobby_state.slots[2].loaded = 1;
+    netHordeAdmitPlayers();
+    CHECK(s_lobby_state.slots[1].spectator == NET_SPECTATOR_NONE);
+    CHECK(s_lobby_state.slots[2].spectator == NET_SPECTATOR_PERMANENT);
+
+    /* 3. Permanent spectators never block ready, launch, team roster, all-loaded, or warmup settings. */
+    fixture(1);
+    s_state = NET_STATE_HOSTING_LOBBY; s_max_players = 6;
+    s_lobby_state.config.mode = NET_MODE_DEATHMATCH;
+    s_lobby_state.config.scenario = 5; /* 2v2 */
+    for (int i = 0; i < 4; i++) {
+        s_lobby_state.slots[i].connected = 1;
+        s_lobby_state.slots[i].ready = 1;
+        s_lobby_state.slots[i].loaded = 1;
+        s_lobby_state.slots[i].spectator = NET_SPECTATOR_NONE;
+        s_lobby_state.slots[i].team = (uint8_t)(i < 2 ? NET_TEAM_RED : NET_TEAM_BLUE);
+    }
+    /* Slot 4: permanent spectator, unready, unloaded, NET_TEAM_NONE */
+    s_lobby_state.slots[4].connected = 1;
+    s_lobby_state.slots[4].ready = 0;
+    s_lobby_state.slots[4].loaded = 0;
+    s_lobby_state.slots[4].spectator = NET_SPECTATOR_PERMANENT;
+    s_lobby_state.slots[4].team = NET_TEAM_NONE;
+
+    int humans = 0;
+    int ready = netLobbyReadyCount(&humans);
+    CHECK(humans == 4 && ready == 4);
+    CHECK(netLobbyCanLaunch());
+    CHECK(netTeamRosterReady());
+    CHECK(netAllLoaded());
+    CHECK(!netSetSlotTeam(4, NET_TEAM_RED)); /* permanent spectator cannot claim a team */
+
+    netLatchRoundSettings();
+    s_state = NET_STATE_INGAME; s_phase = NET_PHASE_WARMUP;
+    CHECK(!netWarmupSettingsChanged()); /* permanent spectator does not dirty warmup */
+
+    /* Permanent spectator is not prompted to ready up / choose team in round notice */
+    s_start_requested = true;
+    s_local_slot = 4;
+    char notice[128];
+    netRoundNoticeTextFit(notice, sizeof(notice), 0);
+    CHECK(notice[0] == '\0');
+    s_local_slot = 0; s_start_requested = false;
+
+    /* 4. Voice isolation: permanent spectator isolated from combatants during active round, hears other spectators. */
+    s_phase = NET_PHASE_IN_PROGRESS; s_match_ended = false;
+    s_lobby_state.slots[5].connected = 1; s_lobby_state.slots[5].spectator = NET_SPECTATOR_LATE_JOIN;
+    CHECK(!netVoiceSameGroup(4, 0));
+    CHECK(netVoiceSameGroup(4, 5));
+
+    /* 5. Host migration NEVER elects a permanent spectator. */
+    ENetPeer hostPeer = {0};
+    fixture(0);
+    s_state = NET_STATE_INGAME; s_max_players = 4; s_host_slot = 0; s_server_peer = &hostPeer;
+    s_local_slot = 1;
+    s_lobby_state.slots[0].connected = 1; s_lobby_state.slots[0].owner_slot = 0; s_lobby_state.slots[0].spectator = 0;
+    s_lobby_state.slots[1].connected = 1; s_lobby_state.slots[1].owner_slot = 1; s_lobby_state.slots[1].spectator = NET_SPECTATOR_PERMANENT;
+    s_lobby_state.slots[2].connected = 1; s_lobby_state.slots[2].owner_slot = 2; s_lobby_state.slots[2].spectator = NET_SPECTATOR_NONE;
+    s_lobby_state.slots[3].connected = 0;
+    netHostLost(&hostPeer);
+    CHECK(s_host_slot == 2 && !s_takeover_pending && s_rejoining); /* slot 2 elected, NOT spectator slot 1 */
+
+    /* When ONLY permanent spectator remains after host leaves: give up migration, never elect spectator! */
+    fixture(0);
+    s_state = NET_STATE_INGAME; s_max_players = 4; s_host_slot = 0; s_server_peer = &hostPeer;
+    s_local_slot = 1;
+    s_lobby_state.slots[0].connected = 1; s_lobby_state.slots[0].owner_slot = 0; s_lobby_state.slots[0].spectator = 0;
+    s_lobby_state.slots[1].connected = 1; s_lobby_state.slots[1].owner_slot = 1; s_lobby_state.slots[1].spectator = NET_SPECTATOR_PERMANENT;
+    s_lobby_state.slots[2].connected = 0; s_lobby_state.slots[3].connected = 0;
+    netHostLost(&hostPeer);
+    CHECK(s_state == NET_STATE_OFFLINE && !s_takeover_pending);
+
+    /* 6. Refusal text when host disables spectators (NET_DISCONNECT_NO_SPECTATORS). */
+    s_state = NET_STATE_CONNECTING; s_local_slot = -1; s_server_peer = &hostPeer;
+    CHECK(netClientContentRefused(&hostPeer, NET_DISCONNECT_NO_SPECTATORS));
+    const char *why = netTakeJoinRefusal();
+    CHECK(why != NULL && strstr(why, "spectators") != NULL);
+
+    /* 7. Join-as-spectator flag toggle. */
+    netSetJoinAsSpectator(true);  CHECK(netGetJoinAsSpectator());
+    netSetJoinAsSpectator(false); CHECK(!netGetJoinAsSpectator());
 
     s_host = NULL; s_server_peer = NULL; s_local_slot = 0; s_local_count = 1;
     s_local_slots[0] = 0; for (int k = 1; k < GEVR_MAX_LOCAL_PLAYERS; k++) s_local_slots[k] = -1;

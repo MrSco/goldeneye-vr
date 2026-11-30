@@ -262,7 +262,26 @@ int main(void)
             gevrSettingInfo(find("Diorama scale"), &dinfo);
             check(dinfo.launcherSection == GEVR_LSEC_MR && dinfo.section == GEVR_SEC_DISPLAY,
                   "Diorama tuning rows live in Comfort & display > Mixed reality in launcher, keeping General uncrowded");
+            /* Verify Diorama scale reaches 1:180 for large multiplayer arenas */
+            int ds = find("Diorama scale");
+            gevrSettingSet(ds, gevrSettingPositions(ds) - 1);
+            check(VrMrDioramaScale == 180.0f, "Diorama scale reaches 1:180 max");
+            gevrSettingSet(ds, gevrSettingDefault(ds));
         }
+        /* Strict online anti-cheat gating: active/late-join players locked out; ONLY permanent spectators unlocked */
+        s_net = 1; s_permSpec = 0;
+        check(gevrSettingPositions(pm) == 2 && gevrSettingIndex(pm) == 1, "Online combatant/late-join locked to Flat/Stereo VR");
+        check(gevrSettingShown(find("Diorama scale")) == 0 && gevrSettingShown(find("Spectator view")) == 0 && gevrSettingShown(find("Clean HUD")) == 0,
+              "Online combatant/late-join hides Diorama & spectator controls");
+        gevrSettingSet(pm, 3);
+        check(VrMixedReality == 0, "Online combatant/late-join cannot force Diorama via Play mode");
+        s_permSpec = 1;
+        check(gevrSettingPositions(pm) == 4, "Permanent spectator unlocks Window & Diorama");
+        gevrSettingSet(pm, 3);
+        check(VrPlayMode == 1 && VrMixedReality == 2, "Permanent spectator can enter Diorama");
+        check(gevrSettingShown(find("Diorama scale")) == 1 && gevrSettingShown(find("Spectator view")) == 1 && gevrSettingShown(find("Clean HUD")) == 1,
+              "Permanent spectator sees Diorama scale, Spectator view, and Clean HUD");
+        s_net = 0; s_permSpec = 0;
         gevrSettingSet(pm, 0);
         check(VrPlayMode == 0 && VrMixedReality == 0, "Play mode 0 returns to Flat screen");
         GevrSettingInfo info;

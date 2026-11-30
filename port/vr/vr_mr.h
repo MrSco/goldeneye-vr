@@ -53,7 +53,7 @@ typedef enum GevrMrBackend {
 #define VR_MR_WINDOW_WIDTH_MAX    2.80f
 #define VR_MR_WINDOW_HEIGHT_MAX   0.85f
 #define VR_MR_DIORAMA_SCALE_MIN   10.0f
-#define VR_MR_DIORAMA_SCALE_MAX   80.0f
+#define VR_MR_DIORAMA_SCALE_MAX  180.0f
 #define VR_MR_DIORAMA_RADIUS_MIN  0.25f
 #define VR_MR_DIORAMA_RADIUS_MAX  2.50f
 #define VR_MR_DIORAMA_ROOF_MIN    1.80f
@@ -68,10 +68,14 @@ extern float VrMrDioramaScale;      /* World metres per real metre (e.g. 30 = 1:
 extern float VrMrDioramaRadius;     /* Tabletop cutaway half-width in real metres */
 extern int   VrMrDioramaRoofCut;    /* 0 = Off, 1 = Dollhouse (all ceilings), 2 = View cutaway only */
 extern float VrMrDioramaRoofHeight; /* Dollhouse ceiling slice height above Bond's floor, game metres */
+extern int   VrMrSpectatorOverview; /* 1 = Full-Arena Overview (default), 0 = Follow Player */
+extern int   VrMrSpectatorCleanHud; /* 1 = Hide spectator labels/HUD clutter for clean recording */
 
 /* Capability & backend state */
 void vr_mr_set_alpha_blend_supported(int supported);
 void vr_mr_set_multiplayer(int isMp);
+void vr_mr_set_read_only(int readOnly);
+int  vr_mr_is_read_only(void);
 int  vr_mr_backend(void);
 int  vr_mr_supported(void);
 const char *vr_mr_blocked_reason(void);
@@ -108,6 +112,9 @@ int  vr_mr_diorama_occlusion(const float camPos[3], const float bondPos[3],
                              float outCam[4], float outBond[4]);
 int  vr_mr_diorama_viewer_yaw(float *yawDegOut);
 void vr_mr_diorama_orbit(float deltaRad);
+void vr_mr_diorama_set_spectator_overview(int active);
+int  vr_mr_diorama_spectator_overview(void);
+void vr_mr_diorama_spectator_input(float leftX, float leftY, float rightX, float rightY, float dt);
 
 /* Per-XR-frame head update & GL pass hooks (called from vr_openxr.cpp) */
 void vr_mr_update_head(const float leftPos[3], const float leftQuat[4],

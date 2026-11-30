@@ -4807,7 +4807,8 @@ void gevrMrRoomTick(void)
         }
     }
 
-    if (!g_gevrStereo || !vr_mr_active() || g_CurrentPlayer == NULL || g_CurrentPlayer->bonddead)
+    extern _Bool netIsActive(void);
+    if (!g_gevrStereo || !vr_mr_active() || netIsActive() || vr_mr_is_read_only() || g_CurrentPlayer == NULL || g_CurrentPlayer->bonddead)
     {
         if (vr_mr_room_actor_count() > 0)
         {

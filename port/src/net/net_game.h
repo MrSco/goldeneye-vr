@@ -107,6 +107,10 @@ int netHostCanKickPlayer(int slot);
 int netLobbySlotConnected(int slot);
 int gevrSpectating(void);
 int netPlayerIsSpectator(int slot);
+int netPlayerIsPermanentSpectator(int slot);
+int gevrLocalIsPermanentSpectator(void);
+int netGetSpectatorCount(void);
+int netGetLeadSpectatorSlot(void);
 /*
  * A connected slot's name, or NULL. Declared here because bondview2.c called
  * it with no prototype: C's implicit int return truncated the 64-bit pointer

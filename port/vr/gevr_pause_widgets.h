@@ -14,7 +14,7 @@
 struct GevrPausePlayerView {
     char name[64], character[64], device[32]="";   // device: "Quest", "PC VR"... (net_core.c netGetSlotDeviceName)
     int slot=-1,points=0,kills=0,losses=0,ping=0;
-    bool host=false,ready=false,down=false,loaded=true,spectator=false,canKick=false,bot=false;
+    bool host=false,ready=false,down=false,loaded=true,spectator=false,permanentSpectator=false,director=false,canKick=false,bot=false;
     char friendCode[32]="";   /* the code their build sent (net_core.c NET_MSG_FRIEND_CODE) */
     int friendRelation=GEVR_RELATION_UNKNOWN;   /* what the friends list says of it (gevr_add_friend_ui.h) */
 };
@@ -27,7 +27,7 @@ struct GevrPauseView {
     bool coop=false,host=false,canStart=false,canReturn=false,localReady=false,soloWarmup=false;
     bool friendsReady=false;   /* Friends has signed in: Add friend can send */
     bool startRequested=false,rosterReady=false,voting=false,warmup=true;
-    int count=0,capacity=8,countdown=0;
+    int count=0,capacity=8,spectators=0,countdown=0;
     GevrPauseGaugeVertex gauges[92]{};
     GevrPauseRadarView radar{};
     GevrPausePlayerView players[8];
@@ -344,7 +344,11 @@ inline int gevrDrawPauseWindow(const GevrPauseView& model,GevrPauseUi& ui,ImText
                     model.host?"Map, weapon and scenario changes apply next round: press the button beside Resume.":"The host's map, weapon and scenario changes apply next round, once players ready up.");
             }
         }
-        ImGui::SetCursorPos(ImVec2(18,276));ImGui::TextColored(gold,"%s  (%d / %d)",model.coop?"PARTY":model.lobby?"PLAYERS":"PLAYERS & SCORES",model.count,model.capacity);
+        ImGui::SetCursorPos(ImVec2(18,276));
+        if(model.spectators>0)
+            ImGui::TextColored(gold,"%s  (%d / %d, %d %s)",model.coop?"PARTY":model.lobby?"PLAYERS":"PLAYERS & SCORES",model.count,model.capacity,model.spectators,model.spectators==1?"spectator":"spectators");
+        else
+            ImGui::TextColored(gold,"%s  (%d / %d)",model.coop?"PARTY":model.lobby?"PLAYERS":"PLAYERS & SCORES",model.count,model.capacity);
         ImGui::SetCursorPos(ImVec2(18,320));
         const bool kicks=model.host && !model.coop;
         const bool scores=!model.coop && !model.lobby;   /* the lobby: no match played yet */
@@ -387,7 +391,7 @@ inline int gevrDrawPauseWindow(const GevrPauseView& model,GevrPauseUi& ui,ImText
                         ImGui::TableNextColumn();ImGui::Text("%d",p.losses);
                     }
                     ImGui::TableNextColumn();if(p.bot)ImGui::TextUnformatted("—");else ImGui::Text("%d",p.ping);
-                    ImGui::TableNextColumn();ImGui::TextColored(p.ready?good:ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled),"%s",!p.loaded?"Loading":p.host?"Host":p.bot?"Bot":p.ready?(p.spectator?"Ready (S)":"Ready"):(p.spectator?"Spectator":"Waiting"));
+                    ImGui::TableNextColumn();ImGui::TextColored(p.ready?good:ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled),"%s",!p.loaded?"Loading":p.host?"Host":p.bot?"Bot":p.director?"Director":p.permanentSpectator?"Spectator":p.ready?(p.spectator?"Ready (S)":"Ready"):(p.spectator?"Spectator":"Waiting"));
                 }
                 if(kicks) {
                     ImGui::TableNextColumn();ImGui::PushID(p.slot);

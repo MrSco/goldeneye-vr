@@ -60,13 +60,13 @@ int gevrTexpackToggle(void) { if (s_texpack < 0) return -1; s_texpack ^= 1; retu
 int vr_headset_class(void) { return s_hmdClass; }
 float g_gevrDisplayHz;     /* vr_settings_defaults.c: the display's rate as it runs */
 int VrScreenCurved, VrScreenPassthrough, VrRefreshRate, VrSpaceWarp = -1;
-int VrMixedReality, VrMrDioramaRoofCut = 1;
+int VrMixedReality, VrMrDioramaRoofCut = 1, VrMrSpectatorOverview = 1, VrMrSpectatorCleanHud = 0;
 float VrMrDioramaScale = 30.0f, VrMrDioramaRadius = 1.15f, VrMrDioramaRoofHeight = 2.5f;
 int VrPlayMode = 1, VrCampaign;
 int VrAlly, VrAllyWeapon, VrAllyAggression = 1, VrAllyHealth = 100, VrAllyDamage = 100, VrAllyInvincible;
 int VrMpFunFlags, VrMpGunSize, VrMpVoiceMode;
 float VrMasterVolume = 1, VrMusicVolume = 1, VrSfxVolume = 1, VrVoiceVolume = 1;
-static int s_bean, s_saves, s_net, s_host, s_coop, s_horde, s_netSpeed, s_netFast, s_applied;
+static int s_bean, s_saves, s_net, s_host, s_permSpec, s_coop, s_horde, s_netSpeed, s_netFast, s_applied;
 static int s_cfg[64], s_muted, s_sfxApplied;
 static unsigned short s_music = 32767;
 int gevrHatAvailable(void) { return 1; }
@@ -95,6 +95,7 @@ int vr_eye_msaa_supported(void) { return 0; }
 void vrSettingsSave(void) { s_saves++; }
 bool netIsActive(void) { return s_net; }
 bool netIsHost(void) { return s_host; }
+bool netLocalIsPermanentSpectator(void) { return s_net && s_permSpec; }
 int netActiveMovementSpeed(void) { return s_netSpeed; }
 int gevrNetConfigGet(int field) { return field >= 0 && field < 64 ? s_cfg[field] : 0; }
 int netVoiceIsMuted(void) { return s_muted; }

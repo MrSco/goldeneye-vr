@@ -255,10 +255,14 @@ extern "C" void gevrNativePauseRender(void) {
     }
     gevrPauseLocalGauges(view.gauges);
     gevrPauseLocalRadar(&view.radar);
+    view.spectators=netGetSpectatorCount();
+    const int leadSpec=netGetLeadSpectatorSlot();
     const NetMsgLobbyState*lobby=netGetLobbyState();
     for(int slot=0;slot<(view.coop?4:8);slot++)if(netLobbySlotConnected(slot)) {
         auto&p=view.players[view.count++];snprintf(p.name,sizeof(p.name),"%s",netGetSlotName(slot)?netGetSlotName(slot):"Player");
-        p.slot=slot;p.loaded=lobby->slots[slot].loaded!=0;p.spectator=lobby->slots[slot].spectator!=0;p.canKick=netHostCanKickPlayer(slot)!=0;p.bot=lobby->slots[slot].is_bot!=0;
+        p.slot=slot;p.loaded=lobby->slots[slot].loaded!=0;p.spectator=lobby->slots[slot].spectator!=0;
+        p.permanentSpectator=netSlotIsPermanentSpectator(slot);p.director=(slot==leadSpec);
+        p.canKick=netHostCanKickPlayer(slot)!=0;p.bot=lobby->slots[slot].is_bot!=0;
         snprintf(p.character,sizeof(p.character),"%s",netCharacterName(gevrNetSlotChr(slot)));p.host=slot==netGetHostSlot();
         snprintf(p.device,sizeof(p.device),"%s",netGetSlotDeviceName(slot));
         {   /* their friend code and what the friends list says of it: the name's menu (Add friend) */

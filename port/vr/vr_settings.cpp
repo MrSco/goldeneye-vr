@@ -500,7 +500,7 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "; item ids; the favorites are bitmasks over the stage and weapon-set lists.\n");
     iniPrintf(f, "MpStage=%d\nMpWeaponSet=%d\nMpChr=%d\nMpVisibility=%d\nMpVrOnly=%d\nMpHideFlat=%d\n", VrMpStage, VrMpWeaponSet, VrMpChr, VrMpVisibility, VrMpVrOnly, VrMpHideFlat);
     iniPrintf(f, "; The host's \"Hand reload only\", and the Join list's \"Hide games with button reload\".\n");
-    iniPrintf(f, "MpHandReloadOnly=%d\nMpHideButton=%d\n", VrMpHandReloadOnly ? 1 : 0, VrMpHideButton ? 1 : 0);
+    iniPrintf(f, "MpHandReloadOnly=%d\nMpHideButton=%d\nMpAllowSpectators=%d\n", VrMpHandReloadOnly ? 1 : 0, VrMpHideButton ? 1 : 0, VrMpAllowSpectators ? 1 : 0);
     iniPrintf(f, "MpServerFilter=%d\nMpCustomServers=%s\n", VrMpServerFilter, VrMpCustomServers);
     iniPrintf(f, "MpScenario=%d\nMpLength=%d\nMpHealth=%d\nMpDual=%d\nMpLoadouts=%d\nMpNextRound=%d\n",
             VrMpScenario, VrMpLength, VrMpHealth, VrMpDual, VrMpLoadouts, VrMpNextRound);
@@ -547,6 +547,8 @@ extern "C" void vrSettingsSave(void)
               VrMrWindowDist, VrMrWindowWidth, VrMrWindowHeight);
     iniPrintf(f, "MrDioramaScale=%.1f\nMrDioramaRadius=%.2f\nMrDioramaRoofCut=%d\nMrDioramaRoofHeight=%.1f\n",
               VrMrDioramaScale, VrMrDioramaRadius, VrMrDioramaRoofCut, VrMrDioramaRoofHeight);
+    iniPrintf(f, "MrSpectatorOverview=%d\nMrSpectatorCleanHud=%d\n",
+              VrMrSpectatorOverview ? 1 : 0, VrMrSpectatorCleanHud ? 1 : 0);
     iniPrintf(f, "; The 2D screen's shape (a phone, a PC window, the virtual screen): 0 = 4:3, 1 = 16:9.\n");
     iniPrintf(f, "ScreenShape=%d\n", VrScreenShape);
     iniPrintf(f, "; A phone or tablet: 1 = a buzz on an on-screen button; 1 = turn the device to look and aim.\n");
@@ -1143,6 +1145,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "MpHideFlat") == 0) VrMpHideFlat = ival != 0;
             else if (strcmp(key, "MpHandReloadOnly") == 0) VrMpHandReloadOnly = ival != 0;
             else if (strcmp(key, "MpHideButton") == 0) VrMpHideButton = ival != 0;
+            else if (strcmp(key, "MpAllowSpectators") == 0) VrMpAllowSpectators = ival != 0;
             else if (strcmp(key, "MpServerFilter") == 0) VrMpServerFilter = ival < 0 || ival > 3 ? 0 : ival;
             else if (strcmp(key, "FriendsShowDetail") == 0) VrFriendsShowDetail = ival != 0;
             else if (strcmp(key, "FriendsAppearOffline") == 0) VrFriendsAppearOffline = ival != 0;
@@ -1199,6 +1202,8 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "ScreenPassthrough") == 0) VrScreenPassthrough = ival != 0;
             else if (strcmp(key, "MixedReality") == 0) VrMixedReality = (ival >= 0 && ival < GEVR_MR_COUNT) ? ival : 0;
             else if (strcmp(key, "MrDioramaRoofCut") == 0) VrMrDioramaRoofCut = (ival < 0 || ival > 2) ? 1 : ival;
+            else if (strcmp(key, "MrSpectatorOverview") == 0) VrMrSpectatorOverview = ival != 0;
+            else if (strcmp(key, "MrSpectatorCleanHud") == 0) VrMrSpectatorCleanHud = ival != 0;
             else if (strcmp(key, "ScreenShape") == 0) VrScreenShape = ival == 1 ? 1 : 0;
             else if (strcmp(key, "TouchHaptics") == 0) VrTouchHaptics = ival != 0;
             else if (strcmp(key, "TouchControls") == 0) VrTouchControls = ival != 0;

@@ -11,7 +11,7 @@ def make(temp, root):
     net.mkdir(exist_ok=True)
     (net / 'net_core.h').write_text('#pragma once\n#include <stdbool.h>\n'
                                     '#ifdef __cplusplus\nextern "C" {\n#endif\n'
-                                    'bool netIsActive(void);\nbool netIsHost(void);\n'
+                                    'bool netIsActive(void);\nbool netIsHost(void);\nbool netLocalIsPermanentSpectator(void);\n'
                                     '#ifdef __cplusplus\n}\n#endif\n')
     game = (root / 'port/src/net/net_game.h').read_text(encoding='utf8')
     cfg = game[game.index('enum { CFG_'):]
