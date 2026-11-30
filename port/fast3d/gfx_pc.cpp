@@ -4894,11 +4894,12 @@ static inline void *seg_addr(uintptr_t w1) {
     // significant bit as a tag. GoldenEye also hands over untagged ones: its
     // model records keep display lists and vertices as raw 0x0Nxxxxxx segment
     // offsets that the game itself masks with 0xffffff, so they cannot be
-    // tagged in the data. A host pointer never fits in 32 bits on the targets
-    // this runs on, so a word with an empty high half and a segment byte is
-    // treated as segmented too.
+    // tagged in the data. A segment offset is below 0x10000000; no host pointer
+    // is: native 64-bit hosts place them above 4 GB, and the browser build
+    // starts its memory at 0x10000000 (CMakeLists.txt GLOBAL_BASE, wasm64 lives
+    // below 4 GB). So a word under 0x10000000 with a segment byte is segmented.
     const bool tagged = (w1 & 1) != 0;
-    const bool untagged32 = sizeof(uintptr_t) == 4 ? false : ((w1 >> 32) == 0 && (w1 & 0x0f000000) != 0);
+    const bool untagged32 = sizeof(uintptr_t) == 4 ? false : ((w1 >> 28) == 0 && (w1 & 0x0f000000) != 0);
     if (tagged || untagged32) {
         // seg 0 is reserved and doesn't count here
         const uintptr_t seg = (w1 & 0x0f000000) >> 24;

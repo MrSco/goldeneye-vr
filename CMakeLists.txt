@@ -839,8 +839,12 @@ if(GEVR_PC)
       -sMIN_WEBGL_VERSION=2
       -sMAX_WEBGL_VERSION=2
       -sALLOW_MEMORY_GROWTH=1
-      -sINITIAL_MEMORY=268435456
-      -sMAXIMUM_MEMORY=1073741824
+      # Everything above 0x10000000: below it a display-list word is an N64 segment
+      # offset (gfx_pc.cpp seg_addr), and wasm64's addresses are all under 4 GB.
+      # The first 256 MB are reserved, not touched; the sizes below add them.
+      -sGLOBAL_BASE=268435456
+      -sINITIAL_MEMORY=536870912
+      -sMAXIMUM_MEMORY=1342177280
       -sSTACK_SIZE=4194304
       -sPTHREAD_POOL_SIZE=6
       -sFORCE_FILESYSTEM=1
@@ -848,7 +852,7 @@ if(GEVR_PC)
       -sNO_EXIT_RUNTIME=1
       -sMODULARIZE=1
       -sEXPORT_NAME=createGevrModule
-      "-sEXPORTED_RUNTIME_METHODS=['FS','IDBFS','ccall','cwrap','UTF8ToString','stringToUTF8','lengthBytesUTF8','HEAPU8','HEAPU32','HEAP16']"
+      "-sEXPORTED_RUNTIME_METHODS=['callMain','FS','IDBFS','ccall','cwrap','UTF8ToString','stringToUTF8','lengthBytesUTF8','HEAPU8','HEAPU32','HEAP16']"
       "-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_gevrWebAudioInfo','_gevrWebMenuMode','_gevrWebOnRomReady','_gevrWebSetJoinCode','_gevrWebSetWatchCode','_gevrWebNetPush','_gevrWebNetState','_gevrWebNetSdp','_gevrWebLobbyPushEvent','_gevrWebSpecPush']"
       "SHELL:--preload-file \"${CMAKE_SOURCE_DIR}/port/pc/package/gevr_logo.rgba@/gevr_logo.rgba\""
       "SHELL:--preload-file \"${CMAKE_SOURCE_DIR}/port/pc/package/gevr_icon.rgba@/gevr_icon.rgba\""

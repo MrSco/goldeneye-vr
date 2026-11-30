@@ -1,5 +1,6 @@
 #include <ultra64.h>
 #include "joy.h"
+#include "deb.h"   /* debTryAdd: void, not the implicit int (the browser build traps on that) */
 #include <PR/os.h>
 #ifdef GEVR
 #include <bondconstants.h>

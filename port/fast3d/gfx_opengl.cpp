@@ -1714,7 +1714,7 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         append_line(vs_buf, &vs_len, "uniform int uReproj;");
         append_line(vs_buf, &vs_len, "uniform mat4 uReprojVP;");
         append_line(vs_buf, &vs_len, "uniform vec2 uHeadP;");
-        append_line(vs_buf, &vs_len, "uniform int uDioramaClip;");
+        append_line(vs_buf, &vs_len, "uniform highp int uDioramaClip;");
         append_line(vs_buf, &vs_len, "uniform mat4 uDioramaMat;");
     }
 
@@ -2012,7 +2012,9 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         append_line(fs_buf, &fs_len, "uniform float uMrRoofHeight;");
     } else {
         append_line(fs_buf, &fs_len, "INPUT vec3 vDioramaPos;");
-        append_line(fs_buf, &fs_len, "uniform int uDioramaClip;");
+        // highp in both stages: GLSL ES gives an int highp in a vertex shader and mediump in a
+        // fragment one, and WebGL2 refuses to link a uniform whose precisions differ
+        append_line(fs_buf, &fs_len, "uniform highp int uDioramaClip;");
         append_line(fs_buf, &fs_len, "uniform vec4 uDioramaBounds;");
     }
 

@@ -1002,6 +1002,11 @@ extern void		osAckRamromWrite(void);
 extern void     bcopy(const void *, void *, int);
 extern int      bcmp(const void *, const void *, int);
 extern void     bzero(void *, int);
+#elif defined(__EMSCRIPTEN__)
+/* the browser build: GEVR_PC, but pc_compat.h is not force-included there; as port/src/libultra.c */
+#include <stddef.h>
+extern void     bcopy(const void *, void *, size_t);
+extern void     bzero(void *, size_t);
 #endif
 
 /* Miscellaneous operations */
