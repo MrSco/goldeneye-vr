@@ -1208,6 +1208,76 @@ static void gevrCheatProbe(s32 inlevel)
                          objGetDestroyedLevel(obj) != 0 ? "destroyed" : "still whole", hits);
             continue;
         }
+        /* "nearslot<N>": the guards within 30 m of player N, as this machine runs them:
+         * action, on screen, animation frame, a patrol's or go-to's magic mode (#393:
+         * on the co-op host, guards by a far client) */
+        if (strncasecmp(word, "nearslot", 8) == 0)
+        {
+            const s32 slot = atoi(word + 8);
+            s32 i, n = 0;
+
+            for (i = 0; slot >= 0 && slot < 4 && g_playerPointers[slot] && g_playerPointers[slot]->prop && i < g_NumChrSlots; i++)
+            {
+                ChrRecord *chr = &g_ChrSlots[i];
+                PropRecord *me = g_playerPointers[slot]->prop;
+                f32 dx, dz;
+                s32 magic;
+
+                if (chr->prop == NULL || chr->model == NULL || chr->prop->type != PROP_TYPE_CHR || chr->actiontype == ACT_DEAD)
+                {
+                    continue;
+                }
+                dx = chr->prop->pos.x - me->pos.x;
+                dz = chr->prop->pos.z - me->pos.z;
+                if (dx * dx + dz * dz > 3000.0f * 3000.0f)
+                {
+                    continue;
+                }
+                magic = (chr->actiontype == ACT_PATROL && chr->act_patrol.waydata.mode == WAYMODE_MAGIC)
+                     || (chr->actiontype == ACT_GOPOS && chr->act_gopos.waydata.mode == WAYMODE_MAGIC);
+                sysLogPrintf(LOG_NOTE, "cheathook: near %d: guard %d act %d onscreen %d frame %.2f magic %d at %.0f %.0f",
+                             slot, i, chr->actiontype, (chr->prop->flags & PROPFLAG_ONSCREEN) != 0,
+                             (double) modelGetAnimFrame(chr->model), magic, (double) chr->prop->pos.x, (double) chr->prop->pos.z);
+                n++;
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: near %d: %d guards", slot, n);
+            continue;
+        }
+        /* "chasenear<N>": the guards within 30 m of player N take a gun and the
+         * persistent chase (global list 0x000D), so they run at the nearest player */
+        if (strncasecmp(word, "chasenear", 9) == 0)
+        {
+            extern AIRecord *ailistFindById(s32 ID);
+            const s32 slot = atoi(word + 9);
+            s32 i, n = 0;
+
+            for (i = 0; slot >= 0 && slot < 4 && g_playerPointers[slot] && g_playerPointers[slot]->prop && i < g_NumChrSlots; i++)
+            {
+                ChrRecord *chr = &g_ChrSlots[i];
+                PropRecord *me = g_playerPointers[slot]->prop;
+                f32 dx, dz;
+
+                if (chr->prop == NULL || chr->model == NULL || chr->prop->type != PROP_TYPE_CHR || chr->actiontype == ACT_DEAD)
+                {
+                    continue;
+                }
+                dx = chr->prop->pos.x - me->pos.x;
+                dz = chr->prop->pos.z - me->pos.z;
+                if (dx * dx + dz * dz > 3000.0f * 3000.0f)
+                {
+                    continue;
+                }
+                if (chr->weapons_held[0] == NULL && chr->weapons_held[1] == NULL)
+                {
+                    chrGiveWeapon(chr, PROP_CHRKALASH, ITEM_AK47, 0);
+                }
+                chr->ailist = ailistFindById(0x000D);   /* GAILIST_PERSISTENTLY_CHASE_AND_ATTACK_BOND */
+                chr->aioffset = 0;
+                n++;
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: chase %d: %d guards", slot, n);
+            continue;
+        }
         if (strncasecmp(word, "objidx", 6) == 0)
         {
             extern ObjectRecord *setupGetPtrToCommandByIndex(s32 index);

@@ -49,6 +49,8 @@ are checked for every run): --level and --difficulty pick the mission.
               the watch laser; the bolts go and the panel falls on both screens (#393)
   chaselist   Horde's chase (global list 0x0012) is XBLA's list 0x000D byte for byte
               (--xbla: a Footsteps cartridge, e.g. mario.z64), the campaigns' the retail one
+  faraway     six armed guards chase the client 25-40 m behind the host: on the host
+              they attack, animate and count as on screen, none sliding (#393)
   leave       the client quits mid-mission: the host's screen says it disconnected (#393)
   toptext     this level's text slot --text as the top message beside the co-op
               radar, both screens shot (#392: --level 22 --text 13 --width 1612
@@ -331,7 +333,7 @@ def main():
     ap.add_argument('--max-gap', type=float, default=25.0,
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
-                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'chaselist'),
+                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'chaselist', 'faraway'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--difficulty', type=int, default=0, help='0 Agent .. 3 007')
@@ -768,6 +770,62 @@ def main():
         rx = host.findall(r'object rx: slot \d+ index 0x\w+ type \d+ destroyed by \d+', mark['host'])
         log(f'  host received {len(rx)} destroyed bolts')
 
+    def faraway():
+        # #393 ("AI becomes braindead when players are far from each other"): six armed
+        # guards chase the client 25-40 m behind the host, who faces away. On the host,
+        # which runs them, they animate, attack and count as on screen by the client's
+        # view pass (lv.c gevrViewPass), none sliding in magic mode. Passed on the 0.5.34
+        # batch: the rig did not reproduce the report this way (2026-12-01).
+        invincible()
+        hx, hy, hz, hang = where(host)
+        fx, fz = math.sin(math.radians(hang)), math.cos(math.radians(hang))
+        # a spot behind the host where the host has the client's copy on a floor tile
+        # (its view pass needs one, lv.c gevrViewPass)
+        spot = None
+        for back in (4000, 3000, 2500, 2000, 1500):
+            bx, bz = hx - fx * back, hz - fz * back
+            if not warp(client, bx, hy, bz, hang):
+                continue
+            mark = len(host.lines)
+            wait('the host places the client', lambda: host.find(r'net: remote 1 at .* tile room', mark), 8)
+            if host.find(r'net: remote 1 at .* tile room (\d+)', mark):
+                spot = (bx, bz, back)
+                break
+        if not spot:
+            raise Stop('no floor behind the host where the host tracks the client')
+        warp(host, spot[0], hy, spot[1], hang)
+        cheat(host, 'spawn6', r'cheathook: spawn 6: (\d+) guards')
+        warp(host, hx, hy, hz, hang)
+        log(f'  guards and the client {spot[2] / 100:.0f} m behind the host, who faces away')
+        pause(2.0)
+        # they chase the client (the nearest player), who turns slowly on the spot; the
+        # host samples them as it goes
+        cheat(host, 'chasenear1', r'cheathook: chase 1: (\d+) guards')
+        client.script('0 axis rightx 0.35 9000')
+        samples = []
+        for _ in range(12):
+            m = cheat(host, 'nearslot1', r'cheathook: near 1: (\d+) guards')
+            n = int(m.group(1))
+            rows = host.findall(r'cheathook: near 1: guard (\d+) act (\d+) onscreen (\d) frame (\S+) magic (\d)')
+            samples.append({int(r.group(1)): (int(r.group(2)), int(r.group(3)), float(r.group(4)), int(r.group(5)))
+                            for r in (rows[-n:] if n else [])})
+            pause(0.5)
+        guards = set().union(*samples) if samples else set()
+        rows = [s[g] for s in samples for g in s]
+        onscreen = sum(1 for r in rows if r[1])
+        attacking = {g for s in samples for g in s if s[g][0] in (8, 9, 10, 11, 13, 15)}   # ACT_ATTACK..SIDESTEP, RUNPOS, GOPOS
+        frames = {g: {s[g][2] for s in samples if g in s} for g in guards}
+        moving = [g for g in guards if len(frames[g]) > 1]
+        magic = {g for s in samples for g in s if s[g][3]}
+        detail = (f'{len(guards)} guards by the client: {len(attacking)} attacking or chasing, {len(moving)} animating, '
+                  f'{len(magic)} sliding; on screen in {onscreen} of {len(rows)} samples')
+        log('  ' + detail)
+        for c in copies:
+            log(f'  shot {shot(c, f"faraway_{c.name}")}')
+        scheck('12. the guards by the far client attack or chase it, on the host', len(guards) >= 3 and len(attacking) >= 3, detail)
+        scheck('12. and animate there, none sliding in magic mode', moving and len(moving) == len(guards) and not magic, detail)
+        scheck('12. and count as on screen by its view most of the time', rows and onscreen >= 0.5 * len(rows), detail)
+
     def chaselist():
         # #393: Horde's chase (global list 0x0012) is the cancelled XBLA release's list 0x000D,
         # byte for byte, as a Footsteps cartridge carries it (--xbla, e.g. mario.z64); the
@@ -899,7 +957,7 @@ def main():
 
     SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'shotpickup': shotpickup,
                  'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup,
-                 'toptext': toptext, 'hatch': hatch, 'leave': leave, 'chaselist': chaselist}
+                 'toptext': toptext, 'hatch': hatch, 'leave': leave, 'chaselist': chaselist, 'faraway': faraway}
 
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level
