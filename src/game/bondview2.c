@@ -19516,10 +19516,11 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
         const char *followed = netGetSlotName(netSpectatorFollowing());
         if (gevrSpecView() == 0 /* GEVR_SPEC_DIORAMA */)
         {
+            /* short lines: the headset's HUD panel is narrower than a screen (2026-12-01) */
             if (gevrSpecArena() || !followed)
-                snprintf(label, sizeof(label), "THE WHOLE ARENA\nPOINT + TRIGGER: FOLLOW   GRAB A PLAYER TO YOUR FACE: THEIR VIEW\nA/B: PLAYERS   X: THEIR VIEW   Y: CLEAN HUD");
+                snprintf(label, sizeof(label), "THE WHOLE ARENA\nPOINT + TRIGGER: FOLLOW\nGRAB ONE TO YOUR FACE: EYES\nA/B: PLAYERS  X: EYES  Y: HUD");
             else
-                snprintf(label, sizeof(label), "FOLLOWING %s\nGRAB TO YOUR FACE OR X: THEIR VIEW   A/B: PLAYERS\nTRIGGER OFF THE PLAYERS OR LEFT STICK: THE ARENA", followed);
+                snprintf(label, sizeof(label), "FOLLOWING %s\nGRAB TO YOUR FACE, X: EYES\nA/B: PLAYERS  STICK: ARENA", followed);
             {
                 extern void gevrPausePlayerStats(int slot, int *points, int *kills, int *losses);
                 s32 order[MAX_PLAYER_COUNT], pts[MAX_PLAYER_COUNT], n = 0, i, j;
@@ -19544,8 +19545,8 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
         }
         else
         {
-            snprintf(label, sizeof(label), followed ? "WATCHING %s\nA/B: PLAYERS   X: DIORAMA   Y: CLEAN HUD"
-                                                    : "SPECTATING - WAITING FOR A PLAYER\nX: DIORAMA   Y: CLEAN HUD", followed ? followed : "");
+            snprintf(label, sizeof(label), followed ? "WATCHING %s\nA/B: PLAYERS  X: DIORAMA\nY: CLEAN HUD"
+                                                    : "WAITING FOR A PLAYER\nX: DIORAMA  Y: CLEAN HUD", followed ? followed : "");
         }
     }
     else
@@ -19560,6 +19561,14 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
     }
     gdl = microcode_constructor(gdl);
     textMeasure(&h, &w, label, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+    {
+        /* the box as tall as its lines (as the stats panel's): with the standings under
+         * it, textMeasure's came up a line short (headset, 2026-12-01) */
+        const s32 lineheight = ptrFontBankGothicChars['['].height + ptrFontBankGothicChars['['].baseline;
+        s32 lines = 1;
+        for (const char *c = label; *c; c++) lines += *c == '\n';
+        if (lines * lineheight > h) h = lines * lineheight;
+    }
     x = viGetViewLeft() + (viGetViewWidth() - w) / 2;
     if (g_gevrStereo)
     {

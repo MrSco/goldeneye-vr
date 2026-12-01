@@ -2552,19 +2552,25 @@ static void gevrMpLaunch(bool &startMatch)
     startMatch = true;
 }
 
-#ifdef GEVR_PC
 /*
- * PORT test hook (tools/gevr_coop_playtest.py): gevr_net.txt in the game's folder,
+ * PORT test hook (tools/gevr_coop_playtest.py): gevr_net.txt in the game's folder
+ * (a headset's or phone's: its files folder, as gevr_warp.txt),
  * as gevr_level.txt and gevr_cheat.txt. "host [coop|deathmatch|horde]" (co-op if no
  * mode) is the Host button: hosting and into the match, the mission select for
  * co-op. "join <address>[:port]" joins it as Direct IP does (gevrJoinAddress, then
  * gevrJoinAddressTick's netConnect); "spectate <address>[:port]" the same as a
- * permanent spectator (Direct IP's Spectate). Read once a ROM is chosen, then deleted.
+ * permanent spectator (Direct IP's Spectate). "join <CODE>" and "spectate <CODE>"
+ * (no dot or colon: a lobby's code) go through the internet lobby, as the Join
+ * page's buttons. Read once a ROM is chosen, then deleted.
  */
 static void gevrNetHookProbe(bool &startMatch, bool romReady)
 {
     static unsigned tick;
+#ifdef GEVR_PC
     const char *path = "gevr_net.txt";
+#else
+    const char *path = "/sdcard/Android/data/com.gevr.port/files/gevr_net.txt";
+#endif
     if ((++tick % 15) != 0 || !romReady) return;
     FILE *f = fopen(path, "r");
     if (!f) return;
@@ -2585,6 +2591,18 @@ static void gevrNetHookProbe(bool &startMatch, bool romReady)
         gevrMpStartHosting();
         gevrMpLaunch(startMatch);
         if (!netIsHost()) vr_log("nethook: host failed: %s", s_mp.onlineMessage.c_str());
+    } else if ((strcmp(word, "join") == 0 || strcmp(word, "spectate") == 0) && n == 2 && !strchr(arg, '.') && !strchr(arg, ':')) {
+        /* a lobby's code: through the internet lobby, as the Join page's Join and Spectate
+         * (a headset on another network than the host, 2026-12-01) */
+        const bool spectate = strcmp(word, "spectate") == 0;
+        std::string code(arg);
+        for (char &c : code) c = (char)toupper((unsigned char)c);
+        vr_log("nethook: %s lobby %s", word, code.c_str());
+        netDisconnect();
+        netIceStop();
+        s_mp.clientJoinId.clear();
+        netSetJoinAsSpectator(spectate);
+        gevrJavaCommand("lobbyCommand", ("join|" + code + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
     } else if ((strcmp(word, "join") == 0 || strcmp(word, "spectate") == 0) && n == 2) {
         const bool spectate = strcmp(word, "spectate") == 0;
         vr_log("nethook: %s %s", word, arg);
@@ -2593,7 +2611,6 @@ static void gevrNetHookProbe(bool &startMatch, bool romReady)
         vr_log("nethook: unknown '%s'", word);
     }
 }
-#endif
 
 void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady) {
     auto &hostedCode = s_mp.hostedCode;
@@ -2613,9 +2630,7 @@ void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady
     vrEnsurePlayerName(); // here, not at launcher start: the settings load on the first frame
     // the last character chosen in a match: the one a join asks for (the game's Select Character saves it)
     netSetPreferredCharacter((uint8_t)VrMpChr);
-#ifdef GEVR_PC
     gevrNetHookProbe(startMatch, romReady);
-#endif
     gevrJoinAddressTick();
     for (int i = 0; i < 32; ++i) {
         const std::string raw = gevrJavaString("lobbyEvent");
