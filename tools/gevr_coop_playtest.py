@@ -96,6 +96,7 @@ def default_rom():
 
 
 EXE = 'GoldenEyeVR.exe'
+HOST_ONLY = ('padjoin',)   # scenarios played on the host alone
 # the run folders' copy: GEVR_PLAYTEST_EXE names it otherwise, so a script that
 # kills every GoldenEyeVR process (another test's cleanup) leaves this run alone
 RUN_EXE = os.environ.get('GEVR_PLAYTEST_EXE') or EXE
@@ -372,7 +373,7 @@ def main():
     ap.add_argument('--max-gap', type=float, default=25.0,
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
-                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'chaselist', 'faraway'),
+                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'chaselist', 'faraway', 'padjoin'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--difficulty', type=int, default=0, help='0 Agent .. 3 007')
@@ -865,6 +866,86 @@ def main():
         scheck('12. and animate there, none sliding in magic mode', moving and len(moving) == len(guards) and not magic, detail)
         scheck('12. and count as on screen by its view most of the time', rows and onscreen >= 0.5 * len(rows), detail)
 
+    def padjoin():
+        # #393 split screen: the host plays alone on the keyboard (its menus took pad 1);
+        # pad 1 presses START to join, pad 2 too, then pad 2 is unplugged and plugged in
+        # again. Each pad must move its own player, one player a pad, however it reconnects.
+        def players():
+            mark = len(host.lines)
+            cheat(host, 'players', r'cheathook: players listed')
+            got = {}
+            for m in host.findall(r'cheathook: player (\d) at (\S+) (\S+) facing (\S+) local (\d)', mark):
+                got[int(m.group(1))] = (float(m.group(2)), float(m.group(3)), float(m.group(4)), int(m.group(5)))
+            return got
+
+        def local_count(p):
+            return sum(1 for v in p.values() if v[3])
+
+        def moved_by(drive, secs=1.5):
+            # no guards about: a hit knocks a player back (guests are not invincible)
+            cheat(host, 'kill20000', r'cheathook: kill 20000: \d+ guards')
+            pause(1.5)   # the last push's coasting over: a baseline at rest
+            before = players()
+            drive()
+            pause(secs + 2.5)   # the live script is read up to 1.25 s late (pc_testinput tiLiveProbe)
+            after = players()
+            d = {i: math.dist(after[i][:2], before[i][:2]) for i in after if i in before}
+            log('    moved: ' + ', '.join(f'player {i} {v:.0f}' for i, v in d.items()))
+            return [i for i, v in d.items() if v > 40]
+
+        invincible()
+        host.script('0 key W 400')   # player 1 on the keyboard this stage
+        pause(1.5)
+        log(f'  alone: {local_count(players())} local players')
+        mark = len(host.lines)
+        host.script('0 pad start 150')
+        wait('pad 1 asks to join', lambda: host.find(r"input: '.*' asks to join as player 2", mark), 10)
+        pause(4.0)
+        log(f'  shot {shot(host, "padjoin_p2_joined")}')
+        host.script('0 pad a 150')   # its Select Character: the character on show
+        pause(3.0)
+        p = players()
+        log(f'  after pad 1 joined: {local_count(p)} local players; seats: '
+            + '; '.join(m.group(0) for m in host.findall(r'input: seat: player \d is .*', mark)))
+        two = local_count(p)
+        pad1 = moved_by(lambda: host.script('0 axis lefty -1 1500'))
+        keys = moved_by(lambda: host.script('0 key S 1500'))   # back: player 2 stands in front
+        log(f'  pad 1 moved players {pad1}; the keyboard moved players {keys}')
+        log(f'  shot {shot(host, "padjoin_two")}')
+        scheck('13. pad 1 joining makes two local players', two == 2, f'{two}')
+        scheck('13. pad 1 moves player 2 only, the keyboard player 1 only', pad1 == [1] and keys == [0],
+               f'pad 1 moved {pad1}, the keyboard {keys}')
+
+        mark = len(host.lines)
+        host.script('0 pad2 start 150')
+        wait('pad 2 asks to join', lambda: host.find(r"input: '.*' asks to join as player 3", mark), 10)
+        pause(4.0)
+        host.script('0 pad2 a 150')
+        pause(3.0)
+        three = local_count(players())
+        pad2 = moved_by(lambda: host.script('0 axis2 lefty -1 1500'))
+        log(f'  after pad 2 joined: {three} local players; pad 2 moved {pad2}')
+        scheck('13. pad 2 joining makes three local players', three == 3, f'{three}')
+        scheck('13. pad 2 moves player 3 only', pad2 == [2], f'{pad2}')
+
+        mark = len(host.lines)
+        host.script('0 unplug 2')
+        pause(3.0)
+        pause(1.5)
+        idle = moved_by(lambda: None)                             # settled first: no one moves
+        gone = moved_by(lambda: host.script('0 key D 1500'))   # its seat must not follow the keyboard
+        host.script('0 pad2 start 150')   # plugged in again, START as a returning player would
+        pause(3.0)
+        again = local_count(players())
+        pad2b = moved_by(lambda: host.script('0 axis2 lefty -1 1500'))
+        log(f'  after pad 2 came back: {again} local players; it moved {pad2b}; '
+            + '; '.join(m.group(0) for m in host.findall(r"input: .*(asks to join|seat:|seats cleared|unplugged).*", mark)))
+        log(f'  shot {shot(host, "padjoin_back")}')
+        scheck('13. a seat whose pad is unplugged is not driven by the keyboard', gone == [0],
+               f'the keyboard moved {gone} (idle: {idle} moved)')
+        scheck('13. a pad plugged in again is the same player, not a new one', again == 3 and pad2b == [2],
+               f'{again} local players, it moved {pad2b}')
+
     def chaselist():
         # #393: Horde's chase (global list 0x0012) is the cancelled XBLA release's list 0x000D,
         # byte for byte, as a Footsteps cartridge carries it (--xbla, e.g. mario.z64); the
@@ -996,7 +1077,7 @@ def main():
 
     SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'shotpickup': shotpickup,
                  'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup,
-                 'toptext': toptext, 'hatch': hatch, 'leave': leave, 'chaselist': chaselist, 'faraway': faraway}
+                 'toptext': toptext, 'hatch': hatch, 'leave': leave, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin}
 
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level
@@ -1011,7 +1092,8 @@ def main():
         host.hook('gevr_net.txt', 'host coop')
         host.hook('gevr_level.txt', f'{level} {args.difficulty}')
         wait('the host is hosting', lambda: host.find(r'net: Multiplayer server hosted on port'), 40)
-        late = args.scenario == 'latejoin'
+        # padjoin: the host alone, its own pads joining (no second copy)
+        late = args.scenario in ('latejoin', 'padjoin')
         if not late:
             join(client)
         wait('at the briefing', lambda: host.find(r'levelhook: ') and host.menu == 10 and (late or client.menu == 10),
@@ -1110,9 +1192,12 @@ def main():
     stage = [c.find(rf'stage: switching to {level}\b|net: Starting match on stage {level}!') for c in copies]
     joined = host.find(r'coop: slot 1 (joined|is back)')
     seen = [bool(level_at) and c.find(r'net: remote \d+ at .* (on|off) screen', level_at.get(c.name, 0)) for c in copies]
-    check(f'a. both copies reach level {level} and see each other', all(stage) and joined and all(seen),
-          f'level on host/client {bool(stage[0])}/{bool(stage[1])}, host saw the join {bool(joined)}, '
-          f'remote player tracked on host/client {bool(seen[0])}/{bool(seen[1])}')
+    if args.scenario in HOST_ONLY:
+        check(f'a. the host reaches level {level}', bool(stage[0]), '')
+    else:
+        check(f'a. both copies reach level {level} and see each other', all(stage) and joined and all(seen),
+              f'level on host/client {bool(stage[0])}/{bool(stage[1])}, host saw the join {bool(joined)}, '
+              f'remote player tracked on host/client {bool(seen[0])}/{bool(seen[1])}')
     if args.scenario != 'guns':
         for name, ok, detail in scenario_checks:
             check(name, ok, detail)
@@ -1175,6 +1260,8 @@ def main():
 
     # e. no crash, no unexpected errors
     for c in copies:
+        if c.proc is None and args.scenario in HOST_ONLY:
+            continue   # never started
         bad = []
         for line in c.lines:
             if not re.search(r'ERROR|assert|Assert|crash|FATAL|fatal error', line):
