@@ -65,35 +65,35 @@ Peer *findPeerLocked(const char *id) {
 
 EM_JS(int, gevr_js_rtc_start_client, (const char *id, const char *turnUser, const char *turnPass), {
     if (typeof window !== 'undefined' && window.GevrRtc) {
-        return window.GevrRtc.startClient(UTF8ToString(id), UTF8ToString(turnUser), UTF8ToString(turnPass)) ? 1 : 0;
+        return window.GevrRtc.startClient(UTF8ToString(Number(id)), UTF8ToString(Number(turnUser)), UTF8ToString(Number(turnPass))) ? 1 : 0;
     }
     return 0;
 });
 
 EM_JS(int, gevr_js_rtc_add_host_peer, (const char *id, const char *offer, const char *turnUser, const char *turnPass), {
     if (typeof window !== 'undefined' && window.GevrRtc) {
-        return window.GevrRtc.addHostPeer(UTF8ToString(id), UTF8ToString(offer), UTF8ToString(turnUser), UTF8ToString(turnPass)) ? 1 : 0;
+        return window.GevrRtc.addHostPeer(UTF8ToString(Number(id)), UTF8ToString(Number(offer)), UTF8ToString(Number(turnUser)), UTF8ToString(Number(turnPass))) ? 1 : 0;
     }
     return 0;
 });
 
 EM_JS(int, gevr_js_rtc_apply_answer, (const char *id, const char *answer), {
     if (typeof window !== 'undefined' && window.GevrRtc) {
-        return window.GevrRtc.applyAnswer(UTF8ToString(id), UTF8ToString(answer)) ? 1 : 0;
+        return window.GevrRtc.applyAnswer(UTF8ToString(Number(id)), UTF8ToString(Number(answer))) ? 1 : 0;
     }
     return 0;
 });
 
 EM_JS(int, gevr_js_rtc_send, (const char *id, const uint8_t *ptr, int len), {
     if (typeof window !== 'undefined' && window.GevrRtc) {
-        return window.GevrRtc.send(UTF8ToString(id), ptr, len) ? len : -1;
+        return window.GevrRtc.send(UTF8ToString(Number(id)), ptr, len) ? len : -1;
     }
     return -1;
 });
 
 EM_JS(void, gevr_js_rtc_close, (const char *id), {
     if (typeof window !== 'undefined' && window.GevrRtc) {
-        window.GevrRtc.closePeer(UTF8ToString(id));
+        window.GevrRtc.closePeer(UTF8ToString(Number(id)));
     }
 });
 

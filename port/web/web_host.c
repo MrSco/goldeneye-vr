@@ -36,9 +36,9 @@ void gevrWebSyncFs(void)
 
 EM_JS(void, gevr_js_copy_text, (const char *text), {
     if (typeof window !== 'undefined' && typeof window.gevrCopyText === 'function') {
-        window.gevrCopyText(UTF8ToString(text));
+        window.gevrCopyText(UTF8ToString(Number(text)));
     } else if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(UTF8ToString(text)).catch(function() {});
+        navigator.clipboard.writeText(UTF8ToString(Number(text))).catch(function() {});
     }
 });
 

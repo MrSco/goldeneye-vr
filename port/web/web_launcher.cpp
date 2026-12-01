@@ -18,7 +18,7 @@ static std::string s_pickNote;
 
 EM_JS(int, gevr_js_open_picker, (const char *destName), {
     if (typeof window !== 'undefined' && typeof window.gevrOpenRomPicker === 'function') {
-        window.gevrOpenRomPicker(UTF8ToString(destName));
+        window.gevrOpenRomPicker(UTF8ToString(Number(destName)));
         return 1;
     }
     return 0;

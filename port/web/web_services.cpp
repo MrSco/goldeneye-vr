@@ -32,7 +32,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void gevrWebLobbyPushEvent(const char *line)
 
 EM_JS(void, gevr_js_lobby_command, (const char *cmd), {
     if (typeof window !== 'undefined' && typeof window.gevrLobbyCommand === 'function') {
-        window.gevrLobbyCommand(UTF8ToString(cmd));
+        window.gevrLobbyCommand(UTF8ToString(Number(cmd)));
     }
 });
 
