@@ -6627,6 +6627,35 @@ static bool netClientKickDisconnected(ENetPeer *peer, uint32_t reason) {
     return true;
 }
 
+/*
+ * A peer still loading the round gets a long ENet timeout; a loaded one the six
+ * seconds that notice a vanished headset (enet_peer_timeout at the connect). A
+ * stage load blocks the game's thread, and a browser's runs many seconds on a
+ * single thread with no network service: a spectator joining a match in
+ * progress from play.goldeneyevr.com was timed out by the PC host six seconds
+ * after it connected, and its own side timed the host out when the load ended
+ * (2026-12-01). Set every poll, so it is in place before the load starts: on
+ * the host for each joined player or spectator not yet loaded, on a client for
+ * its host while it loads.
+ */
+#define NET_LOADING_TIMEOUT_MS 45000
+static void netApplyLoadingTimeouts(void) {
+    if (netIsHost()) {
+        for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
+            ENetPeer *peer = s_client_peers[i];
+            if (!peer) continue;
+            const bool loading = s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].loaded;
+            if (loading) enet_peer_timeout(peer, 32, NET_LOADING_TIMEOUT_MS, NET_LOADING_TIMEOUT_MS);
+            else enet_peer_timeout(peer, 32, 3000, 6000);
+        }
+    } else if (s_server_peer) {
+        const bool loading = s_state == NET_STATE_INGAME &&
+            (s_local_slot < 0 || !s_lobby_state.slots[s_local_slot].loaded);
+        if (loading) enet_peer_timeout(s_server_peer, 32, NET_LOADING_TIMEOUT_MS, NET_LOADING_TIMEOUT_MS);
+        else enet_peer_timeout(s_server_peer, 32, 3000, 6000);
+    }
+}
+
 void netPoll(void) {
     netHordeTick();
     static uint64_t last_ammo_us;
@@ -6811,5 +6840,6 @@ void netPoll(void) {
         NET_LOG("Still waiting for in-progress snapshot; repeating stage-ready request");
         netStageLoaded();
     }
+    netApplyLoadingTimeouts();
     netVoiceTick();
 }

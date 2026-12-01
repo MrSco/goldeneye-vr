@@ -85,6 +85,9 @@ void enet_peer_disconnect(ENetPeer *peer,uint32_t reason) { disconnected_peer=pe
 void netCoopSlotLeft(int slot) { (void)slot; }
 void netIceForgetPeer(const char *ip) { (void)ip; }
 void enet_peer_reset(ENetPeer *peer) { (void)peer; }
+void enet_peer_timeout(ENetPeer *peer, uint32_t limit, uint32_t minimum, uint32_t maximum) {
+    peer->timeoutLimit=limit; peer->timeoutMinimum=minimum; peer->timeoutMaximum=maximum;
+}
 void enet_peer_disconnect_now(ENetPeer *peer, uint32_t data) { (void)peer; (void)data; }
 void enet_host_destroy(ENetHost *host) { (void)host; }
 void netCoopMenuReset(void) {}
@@ -120,6 +123,35 @@ static void fixture(int scenario) {
     netClearVotes(-1); /* match the real session start: no ballots cast yet */
     memset(g_playerPointers,0,sizeof(g_playerPointers));memset(s_client_peers,0,sizeof(s_client_peers));
     for(int i=0;i<4;i++) {s_lobby_state.slots[i].connected=1;s_lobby_state.slots[i].ready=1;s_lobby_state.slots[i].loaded=1;}
+}
+/* A peer still loading the round keeps a long ENet timeout, a loaded one six
+ * seconds: a browser spectator joining a match in progress was timed out by the
+ * PC host during its blocking stage load, and timed the host out after it
+ * (2026-12-01). Both ends: the host's peer for the joiner, the joiner's for the host. */
+EXPORT int test_core_loading_timeouts(void) {
+    fixture(NET_SCENARIO_4V4);
+    ENetPeer player={0},joiner={0},host={0};
+    s_state=NET_STATE_INGAME;s_phase=NET_PHASE_IN_PROGRESS;
+    s_client_peers[1]=&player;s_client_peers[2]=&joiner;
+    s_lobby_state.slots[2].loaded=0;   /* joined the match in progress: loading */
+    netApplyLoadingTimeouts();
+    CHECK(joiner.timeoutMinimum==NET_LOADING_TIMEOUT_MS && joiner.timeoutMaximum==NET_LOADING_TIMEOUT_MS);
+    CHECK(player.timeoutMinimum==3000 && player.timeoutMaximum==6000);
+    s_lobby_state.slots[2].loaded=1;   /* its stage-ready came in */
+    netApplyLoadingTimeouts();
+    CHECK(joiner.timeoutMaximum==6000);
+    /* the joiner's own side: its host, while it loads, then six seconds */
+    memset(s_client_peers,0,sizeof(s_client_peers));
+    s_local_slot=2;s_host_slot=0;s_server_peer=&host;
+    CHECK(!netIsHost());
+    s_lobby_state.slots[2].loaded=0;
+    netApplyLoadingTimeouts();
+    CHECK(host.timeoutMaximum==NET_LOADING_TIMEOUT_MS);
+    s_lobby_state.slots[2].loaded=1;
+    netApplyLoadingTimeouts();
+    CHECK(host.timeoutMinimum==3000 && host.timeoutMaximum==6000);
+    s_server_peer=NULL;s_local_slot=s_host_slot=0;
+    return 0;
 }
 EXPORT int test_core_horde_lobby(void) {
     fixture(NET_SCENARIO_4V4);
