@@ -45,7 +45,9 @@ float VrMrDioramaScale = 30.0f;
 int VrMrSpectatorOverview = 1, VrMrSpectatorCleanHud;
 
 bool netIsActive(void) { return true; }
-bool netLocalIsPermanentSpectator(void) { return true; }
+static int s_permanent = 1;
+bool netLocalIsPermanentSpectator(void) { return s_permanent; }
+int gevrSpectating(void) { return 1; }
 s32 bossGetStageNum(void) { return 27; }
 int gevrSpecLocalReady(void) { return 1; }
 int gevrNativePauseOpen(void) { return 0; }
@@ -229,6 +231,22 @@ int main(void) {
         gevrSpecVrHands(0, 0, 1, 1);
         CHECK(gevrSpecHandHover(1) == 1 && gevrSpecView() == GEVR_SPEC_DIORAMA, "both grips take no figure");
         g_gevrStereo = 0;
+    }
+
+    /* 9. a late joiner waiting for the next round, on a flat screen: no Diorama,
+     * but the next and previous players with the same keys */
+    {
+        s_permanent = 0;
+        s_step = 0;
+        press(CK_SPEC_NEXT);
+        CHECK(s_step == 1, "a waiting late joiner steps to the next player");
+        press(CK_SPEC_PREV);
+        CHECK(s_step == -1, "and back");
+        CHECK(!gevrSpecActive() && s_mrFlat == 0, "a waiting late joiner has no Diorama");
+        char keys[48];
+        gevrSpecWaitingKeys(keys, sizeof(keys));
+        CHECK(strstr(keys, "NEXT") && strstr(keys, "KEY"), "its label names its own keys");
+        s_permanent = 1;
     }
 
     if (fails) { printf("%d failed\n", fails); return 1; }

@@ -19550,8 +19550,13 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
     }
     else
     {
-        snprintf(label, sizeof(label), name ? "SPECTATING %s\nYOU PLAY NEXT ROUND   A:NEXT B:PREV"
-                                            : "SPECTATING - WAITING FOR A PLAYER\nYOU PLAY NEXT ROUND", name ? name : "");
+        /* a late joiner, waiting: a headset's A and B, a flat screen's own keys */
+        extern void gevrSpecWaitingKeys(char *out, int size);
+        char keys[48];
+        if (g_gevrStereo) snprintf(keys, sizeof(keys), "A:NEXT B:PREV");
+        else gevrSpecWaitingKeys(keys, sizeof(keys));
+        snprintf(label, sizeof(label), name ? "SPECTATING %s\nYOU PLAY NEXT ROUND   %s"
+                                            : "SPECTATING - WAITING FOR A PLAYER\nYOU PLAY NEXT ROUND", name ? name : "", keys);
     }
     gdl = microcode_constructor(gdl);
     textMeasure(&h, &w, label, ptrFontBankGothicChars, ptrFontBankGothic, 0);

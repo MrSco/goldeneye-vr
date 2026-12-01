@@ -529,11 +529,29 @@ static void specTrackPlayers(void) {
     }
 }
 
+/* a late joiner waiting for the next round on a flat screen: the next and previous
+ * players with the spectator's keys and pad (a headset's A and B: net_player_sync.c) */
+extern int gevrSpectating(void);
+static void specWaitingInput(void) {
+    GevrSpecInput in;
+    if (g_gevrStereo || gevrNativePauseOpen() || !netIsActive() || netLocalIsPermanentSpectator() || !gevrSpectating()) return;
+    inputSpecRead(&in);
+    if (SPEC_PRESSED(&in, CK_SPEC_NEXT) || SPEC_PRESSED(&in, CK_SPEC_SELECT)) netSpectatorStep(1);
+    if (SPEC_PRESSED(&in, CK_SPEC_PREV)) netSpectatorStep(-1);
+}
+
+/* the waiting spectator's label (bondview2.c): the device in hand's keys */
+void gevrSpecWaitingKeys(char *out, int size) {
+    snprintf(out, size, "%s:NEXT  %s:PREV", inputPromptName(CK_SPEC_NEXT), inputPromptName(CK_SPEC_PREV));
+    for (char *c = out; *c; c++) if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 'a' + 'A');   /* the HUD font's capitals */
+}
+
 void gevrSpecFrame(void) {
     const u64 now = sysGetMicroseconds();
     float dt = s_lastUs ? (float)(now - s_lastUs) * 1e-6f : 1.0f / 60.0f;
     if (dt > 0.1f) dt = 0.1f;
     s_lastUs = now;
+    specWaitingInput();
     if (!specLive()) {
         if (s_was) {
             s_was = 0;

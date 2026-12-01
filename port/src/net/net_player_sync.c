@@ -193,9 +193,15 @@ void netSpectatorFrame(void) {
     if (seat == 0) {
         direction = !pl->mpmenuon ? s_follow_step : 0;
         s_follow_step = 0;
+        /* a late joiner waiting for the next round, in a headset: A and B, as before
+         * (the permanent spectator's are input.c's, a flat screen's gevr_spectator.c's) */
+        if (!netLocalIsPermanentSpectator()) {
+            const bool a = get_button_state(1, "a"), b = get_button_state(1, "b");
+            if (!pl->mpmenuon && !direction) direction = a && !s_follow_a[0] ? 1 : b && !s_follow_b[0] ? -1 : 0;
+            s_follow_a[0] = a; s_follow_b[0] = b;
+        }
     }
     if (direction) netTouchLocalActivity();
-    (void)s_follow_a; (void)s_follow_b;
     int old = s_follow_slot[seat];
     if (!netCanFollow(cur, s_follow_slot[seat]) || direction) {
         int start = s_follow_slot[seat] < 0 ? cur : s_follow_slot[seat];

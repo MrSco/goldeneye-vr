@@ -24,7 +24,8 @@ int  gevrSpecView(void);            /* GEVR_SPEC_* */
 int  gevrSpecArena(void);           /* the Diorama shows the whole arena, not the player followed */
 int  gevrSpecDioramaWanted(void);   /* the stereo decision's: the Diorama, whatever the Play mode */
 int  gevrSpecWantsPointer(void);    /* a flat screen's mouse is a pointer for picking players */
-int  gevrSpecArenaFloor(float *y);  /* the floor the arena is cut at: the one most players stand on (bondview2.c) */
+int  gevrSpecArenaFloor(float *y);
+void gevrSpecWaitingKeys(char *out, int size);   /* a waiting late joiner's keys, for its label */  /* the floor the arena is cut at: the one most players stand on (bondview2.c) */
 void gevrSpecFrame(void);           /* once a frame, after the stereo decision (lv.c) */
 
 /* the moves, from any device: a flat screen's input (gevr_spectator.c), a headset's (input.c) */
