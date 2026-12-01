@@ -20,6 +20,7 @@
     const btnPlay = document.getElementById('btn-play');
     const btnQuickPlay = document.getElementById('btn-quickplay');
     const btnJoinCode = document.getElementById('btn-join-code');
+    const btnWatchCode = document.getElementById('btn-watch-code');
     const inviteCodeInput = document.getElementById('invite-code');
     const btnRefreshLobbies = document.getElementById('btn-refresh-lobbies');
     const lobbyListEl = document.getElementById('lobby-list');
@@ -41,6 +42,7 @@
     const initialJoinCode = (urlParams.get('join') || '').trim().toUpperCase();
     const initialWatchCode = (urlParams.get('watch') || '').trim().toUpperCase();
     if (initialJoinCode) inviteCodeInput.value = initialJoinCode;
+    else if (initialWatchCode) inviteCodeInput.value = initialWatchCode;
     if (urlParams.has('log')) logPanel.classList.add('open');
 
     function appendLog(line) {
@@ -260,6 +262,7 @@
             btnPlay.disabled = false;
             btnQuickPlay.disabled = false;
             btnJoinCode.disabled = false;
+            btnWatchCode.disabled = false;
         } else {
             romDrop.classList.remove('ready');
             romStatus.className = 'rom-status';
@@ -267,6 +270,7 @@
             btnPlay.disabled = true;
             btnQuickPlay.disabled = true;
             btnJoinCode.disabled = true;
+            btnWatchCode.disabled = true;
         }
     }
 
@@ -504,40 +508,6 @@
         }
     };
 
-    // ---- Milestone 3: Read-only Web Spectator relay (?watch=CODE) ------------
-    let specWs = null;
-    function openSpectatorSocket(code) {
-        if (!code || !mod) return;
-        if (specWs) { try { specWs.close(); } catch (_e) {} specWs = null; }
-        const wsUrl = `${LOBBY_WS}/${encodeURIComponent(code.toUpperCase())}/spectate`;
-        appendLog('[spec] connecting ' + wsUrl);
-        try {
-            const ws = new WebSocket(wsUrl);
-            ws.binaryType = 'arraybuffer';
-            specWs = ws;
-            ws.onmessage = (ev) => {
-                if (!mod || !(ev.data instanceof ArrayBuffer)) return;
-                const bytes = new Uint8Array(ev.data);
-                if (!bytes.length || !mod._malloc || !mod._gevrWebSpecPush) return;
-                const ptr = mod._malloc(bytes.length);   // (its wrapper takes and returns Numbers)
-                const idx = Number(ptr);
-                if (!idx) return;
-                mod.HEAPU8.set(bytes, idx);
-                // the export has no wrapper: its pointer goes as a BigInt, via ccall's 'pointer'
-                mod.ccall('gevrWebSpecPush', null, ['pointer', 'number'], [ptr, bytes.length]);
-                mod._free(ptr);
-            };
-            ws.onclose = () => {
-                if (specWs === ws) {
-                    appendLog('[spec] relay socket closed');
-                    specWs = null;
-                }
-            };
-        } catch (e) {
-            appendLog('[spec] failed: ' + e.message);
-        }
-    }
-
     window.gevrLobbyCommand = async (raw) => {
         const f = String(raw || '').split('|');
         const cmd = f[0];
@@ -711,18 +681,29 @@
                 const left = document.createElement('div');
                 left.innerHTML = `<strong>${cleanField(l.name || l.code)}</strong> <span class="lobby-meta">(${cleanField(l.code)} · ${l.players || 0}/${l.maxPlayers || 8} · ${cleanField(l.phase || 'open')})</span>`;
                 row.appendChild(left);
+                const actions = document.createElement('div');
+                actions.className = 'lobby-actions';
                 if (l.vrOnly) {
                     const badge = document.createElement('span');
                     badge.className = 'tag-vr';
                     badge.textContent = 'VR Only';
-                    row.appendChild(badge);
+                    actions.appendChild(badge);
                 } else {
                     const btn = document.createElement('button');
                     btn.textContent = 'Join';
                     btn.disabled = !romReady;
                     btn.addEventListener('click', () => launchGame({ joinCode: l.code }));
-                    row.appendChild(btn);
+                    actions.appendChild(btn);
                 }
+                // a permanent spectator: watches, never plays, so a VR-only game takes
+                // one too (net_core.c); it takes a seat, so not in a full game
+                const spec = document.createElement('button');
+                spec.textContent = 'Spectate';
+                spec.disabled = !romReady || (l.players || 0) >= (l.maxPlayers || 8);
+                spec.title = 'Watch this game without playing';
+                spec.addEventListener('click', () => launchGame({ watchCode: l.code }));
+                actions.appendChild(spec);
+                row.appendChild(actions);
                 lobbyListEl.appendChild(row);
             }
         } catch (e) {
@@ -754,9 +735,6 @@
         if (opts && opts.quickPlay) {
             window.gevrLobbyCommand(`quickplay|${NET_VERSION}|1|0|0`);
         }
-        if (opts && opts.watchCode) {
-            openSpectatorSocket(opts.watchCode.trim().toUpperCase());
-        }
         canvas.focus();
     }
 
@@ -765,6 +743,10 @@
     btnJoinCode.addEventListener('click', () => {
         const code = inviteCodeInput.value.trim().toUpperCase();
         if (code) launchGame({ joinCode: code });
+    });
+    btnWatchCode.addEventListener('click', () => {
+        const code = inviteCodeInput.value.trim().toUpperCase();
+        if (code) launchGame({ watchCode: code });
     });
     btnRefreshLobbies.addEventListener('click', refreshPublicLobbies);
     btnLog.addEventListener('click', () => logPanel.classList.toggle('open'));
@@ -854,7 +836,7 @@
         if (romReady && initialJoinCode) {
             appendLog(`[web] invite link detected (?join=${initialJoinCode}) — click Join Code to enter.`);
         } else if (romReady && initialWatchCode) {
-            appendLog(`[web] spectator link detected (?watch=${initialWatchCode}).`);
+            appendLog(`[web] spectator link detected (?watch=${initialWatchCode}) — click Spectate to watch.`);
         }
     }
 

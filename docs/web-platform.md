@@ -17,8 +17,10 @@ Browser-playable Emscripten (`wasm64` + WebGL2 + pthreads/SharedArrayBuffer) tar
 - **Quick Play & Invite Links**:
   - One-click **Quick Play** is available across **all platforms** (`Online > Join > Public` in `port/vr/vr_launcher.cpp`, plus the pre-launch web card). It queries `POST /v1/lobbies/quickplay` (with automatic fallback to `GET /v1/lobbies` client-side matching) and either joins the best open room or auto-hosts a public Deathmatch room with `NET_BOT_FILL` warmup bots.
   - Hosting any room shows a **Copy Invite Link** button copying `https://play.goldeneyevr.com/?join=CODE`. Opening that URL in a browser auto-joins the room as soon as the local ROM is ready.
-- **Shared Web Spectator Mode Foundation (`?watch=CODE`)**:
-  - Opening `https://play.goldeneyevr.com/?watch=CODE` connects a read-only binary WebSocket to `wss://lobbies.goldeneyevr.com/v1/lobbies/<CODE>/spectate` and forwards frames into `gevrWebSpecPush` (`port/web/web_net_ws.cpp`).
+- **Spectating from the browser (`?watch=CODE`)**:
+  - The page's front card has **Spectate** on every public lobby and beside the code box; `https://play.goldeneyevr.com/?watch=CODE` fills the box. Each joins the game as a **permanent spectator**, exactly as the launcher's own Spectate buttons do (`Online > Join`): `netSetJoinAsSpectator(true)`, then the lobby's `join` and the same WebRTC connection a player gets (`port/vr/vr_launcher.cpp`, the `GEVR_WEB` block after `?join=`).
+  - A spectator never plays, so a **VR-only** game takes one too (the host's VR-only check is for players, `net_core.c`); it does take a seat, so a full game shows Spectate disabled.
+  - The earlier plan, a read-only relay socket on the lobby service (`/v1/lobbies/<CODE>/spectate` into `gevrWebSpecPush`, `port/web/web_net_ws.cpp`), was never built on the service side; the page no longer opens it (2026-12-01).
   - `gfx_opengl_set_diorama_clip()` (`port/fast3d/gfx_opengl.cpp`) exposes Tabletop Diorama box clipping and Dollhouse ceiling cutoff on `!use_multiview` (WebGL2, PC Flat, Mobile).
 
 ---

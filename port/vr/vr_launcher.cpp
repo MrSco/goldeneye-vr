@@ -2713,7 +2713,24 @@ void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady
             netDisconnect();
             netIceStop();
             clientJoinId.clear();
+            netSetJoinAsSpectator(false);
             onlineMessage = "Joining room " + code + " from invite link...";
+            gevrJavaCommand(
+                "lobbyCommand",
+                ("join|" + code + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
+            tabs.open(GEVR_LTAB_ONLINE, GEVR_LSUB_JOIN);
+        }
+        // ?watch=CODE, or the page's Spectate: the same join as a permanent
+        // spectator, as the Join page's Spectate button does
+        const char *urlWatch = gevrWebGetWatchCode();
+        if (clientJoinId.empty() && urlWatch && urlWatch[0]) {
+            std::string code(urlWatch);
+            gevrWebClearWatchCode();
+            netDisconnect();
+            netIceStop();
+            clientJoinId.clear();
+            netSetJoinAsSpectator(true);
+            onlineMessage = "Spectating room " + code + "...";
             gevrJavaCommand(
                 "lobbyCommand",
                 ("join|" + code + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
