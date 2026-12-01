@@ -1205,6 +1205,115 @@ static void gevrCheatProbe(s32 inlevel)
             gevrLogLyingPickups();
             continue;
         }
+        /* "laseridx<N>": setup object N takes this player's watch laser as objHit deals it
+         * (chrobjMaybeDetonateObjectIfFlags, the player's own number) until it is destroyed;
+         * "objidx<N>": its type, destroyed level and, for a door, how open (#393: Train's
+         * floor panel, door 371, falls when its 20 bolts 372..410 are gone) */
+        if (strncasecmp(word, "laseridx", 8) == 0)
+        {
+            extern ObjectRecord *setupGetPtrToCommandByIndex(s32 index);
+            extern void chrobjMaybeDetonateObjectIfFlags(ObjectRecord *obj, f32 damage, coord3d *pos, ITEM_IDS item, s32 owner);
+            ObjectRecord *obj = setupGetPtrToCommandByIndex(atoi(word + 8));
+            s32 hits = 0;
+
+            while (obj != NULL && obj->prop != NULL && objGetDestroyedLevel(obj) == 0 && hits < 200)
+            {
+                coord3d at = obj->prop->pos;
+                chrobjMaybeDetonateObjectIfFlags(obj, gunItemGetDestructionAmount(ITEM_WATCHLASER), &at, ITEM_WATCHLASER,
+                                                 get_cur_playernum());
+                hits++;
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: laser: player %d, setup object %d: %s after %d hits", get_cur_playernum(),
+                         atoi(word + 8), obj == NULL || obj->prop == NULL ? "none" :
+                         objGetDestroyedLevel(obj) != 0 ? "destroyed" : "still whole", hits);
+            continue;
+        }
+        /* "nearslot<N>": the guards within 30 m of player N, as this machine runs them:
+         * action, on screen, animation frame, a patrol's or go-to's magic mode (#393:
+         * on the co-op host, guards by a far client) */
+        if (strncasecmp(word, "nearslot", 8) == 0)
+        {
+            const s32 slot = atoi(word + 8);
+            s32 i, n = 0;
+
+            for (i = 0; slot >= 0 && slot < 4 && g_playerPointers[slot] && g_playerPointers[slot]->prop && i < g_NumChrSlots; i++)
+            {
+                ChrRecord *chr = &g_ChrSlots[i];
+                PropRecord *me = g_playerPointers[slot]->prop;
+                f32 dx, dz;
+                s32 magic;
+
+                if (chr->prop == NULL || chr->model == NULL || chr->prop->type != PROP_TYPE_CHR || chr->actiontype == ACT_DEAD)
+                {
+                    continue;
+                }
+                dx = chr->prop->pos.x - me->pos.x;
+                dz = chr->prop->pos.z - me->pos.z;
+                if (dx * dx + dz * dz > 3000.0f * 3000.0f)
+                {
+                    continue;
+                }
+                magic = (chr->actiontype == ACT_PATROL && chr->act_patrol.waydata.mode == WAYMODE_MAGIC)
+                     || (chr->actiontype == ACT_GOPOS && chr->act_gopos.waydata.mode == WAYMODE_MAGIC);
+                sysLogPrintf(LOG_NOTE, "cheathook: near %d: guard %d act %d onscreen %d frame %.2f magic %d at %.0f %.0f",
+                             slot, i, chr->actiontype, (chr->prop->flags & PROPFLAG_ONSCREEN) != 0,
+                             (double) modelGetAnimFrame(chr->model), magic, (double) chr->prop->pos.x, (double) chr->prop->pos.z);
+                n++;
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: near %d: %d guards", slot, n);
+            continue;
+        }
+        /* "chasenear<N>": the guards within 30 m of player N take a gun and the
+         * persistent chase (global list 0x000D), so they run at the nearest player */
+        if (strncasecmp(word, "chasenear", 9) == 0)
+        {
+            extern AIRecord *ailistFindById(s32 ID);
+            const s32 slot = atoi(word + 9);
+            s32 i, n = 0;
+
+            for (i = 0; slot >= 0 && slot < 4 && g_playerPointers[slot] && g_playerPointers[slot]->prop && i < g_NumChrSlots; i++)
+            {
+                ChrRecord *chr = &g_ChrSlots[i];
+                PropRecord *me = g_playerPointers[slot]->prop;
+                f32 dx, dz;
+
+                if (chr->prop == NULL || chr->model == NULL || chr->prop->type != PROP_TYPE_CHR || chr->actiontype == ACT_DEAD)
+                {
+                    continue;
+                }
+                dx = chr->prop->pos.x - me->pos.x;
+                dz = chr->prop->pos.z - me->pos.z;
+                if (dx * dx + dz * dz > 3000.0f * 3000.0f)
+                {
+                    continue;
+                }
+                if (chr->weapons_held[0] == NULL && chr->weapons_held[1] == NULL)
+                {
+                    chrGiveWeapon(chr, PROP_CHRKALASH, ITEM_AK47, 0);
+                }
+                chr->ailist = ailistFindById(0x000D);   /* GAILIST_PERSISTENTLY_CHASE_AND_ATTACK_BOND */
+                chr->aioffset = 0;
+                n++;
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: chase %d: %d guards", slot, n);
+            continue;
+        }
+        if (strncasecmp(word, "objidx", 6) == 0)
+        {
+            extern ObjectRecord *setupGetPtrToCommandByIndex(s32 index);
+            ObjectRecord *obj = setupGetPtrToCommandByIndex(atoi(word + 6));
+
+            if (obj == NULL || obj->prop == NULL)
+                sysLogPrintf(LOG_NOTE, "cheathook: obj %d: none", atoi(word + 6));
+            else
+                sysLogPrintf(LOG_NOTE, "cheathook: obj %d: type %d destroyed %d open %.2f state %d at %.0f %.0f %.0f opened %d flags 0x%x",
+                             atoi(word + 6), obj->type, objGetDestroyedLevel(obj),
+                             obj->type == PROPDEF_DOOR ? (double) ((DoorRecord *) obj)->openPosition : 0.0,
+                             obj->type == PROPDEF_DOOR ? ((DoorRecord *) obj)->openstate : 0,
+                             (double) obj->prop->pos.x, (double) obj->prop->pos.y, (double) obj->prop->pos.z,
+                             (obj->runtime_bitflags & RUNTIMEBITFLAG_BEENOPENED) != 0, obj->flags);
+            continue;
+        }
         if (strncasecmp(word, "knockidx", 8) == 0)
         {
             extern ObjectRecord *setupGetPtrToCommandByIndex(s32 index);
@@ -1620,6 +1729,31 @@ void gevrLogList(s32 id)
     extern s32 chraiitemsize(u8 *list, s32 offset);
     s32 i, offset, size;
 
+    if (id < 0x400)
+    {
+        /* a global list (chraidata.c): its bytes on one line, a PRINT one byte (its
+         * string is not kept, chrai.c d310ItemSize), so a test compares them (#393) */
+        extern AIRecord *ailistFindById(s32 ID);
+        u8 *list = (u8 *) ailistFindById(id);
+        static char hex[2 * 1600 + 1];
+        s32 n = 0;
+
+        for (offset = 0; list != NULL && offset < 1600 && n + 2 * 16 < (s32) sizeof(hex); offset += size)
+        {
+            size = list[offset] == AI_PRINT ? 1 : chraiitemsize(list, offset);
+            for (i = 0; i < size && offset + i < 1600; i++)
+            {
+                n += sprintf(hex + n, "%02x", list[offset + i]);
+            }
+            if (list[offset] == AI_EndList)
+            {
+                break;
+            }
+        }
+        hex[n] = '\0';
+        sysLogPrintf(LOG_NOTE, "cheathook: glist 0x%04x: %s", id, list != NULL ? hex : "none");
+        return;
+    }
     for (i = 0; g_CurrentSetup.ailists != NULL && g_CurrentSetup.ailists[i].ailist != NULL; i++)
     {
         u8 *list = (u8 *) g_CurrentSetup.ailists[i].ailist;

@@ -45,6 +45,13 @@ are checked for every run): --level and --difficulty pick the mission.
   pickup      the client knocks each of three guns and steps onto it as its copy
               flies, slides or lies: it takes it (#380), and the refusals
               logged near a gun are only the expected ones
+  hatch       Train (--level 25): the client cuts the floor panel's 20 bolts with
+              the watch laser; the bolts go and the panel falls on both screens (#393)
+  chaselist   Horde's chase (global list 0x0012) is XBLA's list 0x000D byte for byte
+              (--xbla: a Footsteps cartridge, e.g. mario.z64), the campaigns' the retail one
+  faraway     six armed guards chase the client 25-40 m behind the host: on the host
+              they attack, animate and count as on screen, none sliding (#393)
+  leave       the client quits mid-mission: the host's screen says it disconnected (#393)
   toptext     this level's text slot --text as the top message beside the co-op
               radar, both screens shot (#392: --level 22 --text 13 --width 1612
               is Valentin's "Now I must leave - the guards ..." on a phone)
@@ -87,6 +94,9 @@ def default_rom():
 
 
 EXE = 'GoldenEyeVR.exe'
+# the run folders' copy: GEVR_PLAYTEST_EXE names it otherwise, so a script that
+# kills every GoldenEyeVR process (another test's cleanup) leaves this run alone
+RUN_EXE = os.environ.get('GEVR_PLAYTEST_EXE') or EXE
 WIDTH, HEIGHT = 1280, 720
 DAM = 33
 
@@ -132,7 +142,7 @@ class Copy:
     def start(self, env):
         out = open(self.dir / 'out.txt', 'wb')
         flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-        self.proc = subprocess.Popen([str(self.dir / EXE), '--portable', '--hidden', '--input-script', 'script.txt'],
+        self.proc = subprocess.Popen([str(self.dir / RUN_EXE), '--portable', '--hidden', '--input-script', 'script.txt'],
                                      cwd=self.dir, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
 
     def alive(self):
@@ -323,10 +333,12 @@ def main():
     ap.add_argument('--max-gap', type=float, default=25.0,
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
-                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext'),
+                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'chaselist', 'faraway'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--difficulty', type=int, default=0, help='0 Agent .. 3 007')
+    ap.add_argument('--xbla', default=os.environ.get('GEVR_XBLA_ROM', ''),
+                    help="chaselist: a Footsteps cartridge (mario.z64), whose list 0x000D is XBLA's")
     ap.add_argument('--tags', default='', help='probe: tagged objects to report, comma separated')
     ap.add_argument('--dump', default='', help='probe: AI lists to print command by command, e.g. 0x1004')
     ap.add_argument('--at', default='', help='a scenario\'s spot: "x y z degrees" for the host\'s warp')
@@ -348,7 +360,7 @@ def main():
         if d.exists():
             shutil.rmtree(d)
         (d / 'data').mkdir(parents=True)
-        shutil.copy2(exe_dir / EXE, d / EXE)
+        shutil.copy2(exe_dir / EXE, d / RUN_EXE)
         for dll in exe_dir.glob('*.dll'):
             shutil.copy2(dll, d / dll.name)
         shutil.copy2(args.rom, d / 'data' / 'ge.z64')
@@ -386,7 +398,7 @@ def main():
     def tick():
         for c in copies:
             c.poll()
-            if c.proc is not None and not c.alive():
+            if c.proc is not None and not c.alive() and not getattr(c, 'leaving', False):
                 raise Stop(f'{c.name} exited early (code {c.proc.returncode})')
         if time.time() > deadline:
             raise Stop('out of time')
@@ -718,6 +730,144 @@ def main():
         scheck('6. then it shuts on both screens, still locked', all(v[1] < 0.5 and v[0] != '0x0' for v in state.values()),
                ', '.join(f'{k} keyflags {v[0]} open {v[1]:.2f} state {v[2]}' for k, v in state.items()))
 
+    def hatch():
+        # #393: Train's floor panel (door 371) falls once its 20 bolts (372..410) are gone.
+        # The client cuts them with the watch laser (the laseridx hook: objHit's damage, the
+        # client's own player number): the bolts go and the panel falls on both screens.
+        invincible()
+        m = cheat(host, 'objidx371', r'cheathook: obj 371: type (\d+) destroyed \d+ open (\S+) state (\d+) at (\S+) (\S+) (\S+)')
+        if int(m.group(1)) != 1:
+            raise Stop(f'setup object 371 is type {m.group(1)}, not Train\'s floor panel (a door)')
+        px, py, pz = (float(v) for v in m.groups()[3:])
+        # the host stays at the start, carriages away (as in the report); the client cuts
+        hx, hy, hz, hang = where(host)
+        log(f'  the host waits {math.dist((hx, hz), (px, pz)) / 100:.0f} m off the panel')
+        warp(client, px - 250, py, pz, facing(px - 250, pz, px, pz))
+        pause(1.0)
+        bolts = list(range(372, 411, 2))
+        mark = {c.name: len(c.lines) for c in copies}
+        cut = 0
+        for b in bolts:
+            r = cheat(client, f'laseridx{b}', rf'cheathook: laser: player \d+, setup object {b}: (\w+)')
+            cut += r.group(1) == 'destroyed'
+        scheck('8. the client\'s laser cuts every bolt on its own screen', cut == len(bolts), f'{cut} of {len(bolts)}')
+        pause(4.0)
+        d = cheat(host, 'objidx371', r'cheathook: obj 371: .* opened (\d)')
+        log(f'  far off, the host panel has {"" if d.group(1) == "1" else "not "}fallen')
+        warp(host, px + 250, py, pz, facing(px + 250, pz, px, pz))
+        pause(3.0)
+        state = {}
+        for c in copies:
+            # a cut bolt is removed (its flags2 0x2000): "none", or still there destroyed
+            gone = sum(cheat(c, f'objidx{b}', rf'cheathook: obj {b}: (none|type \d+ destroyed [1-9])|cheathook: obj {b}: type')
+                       .group(1) is not None for b in bolts)
+            d = cheat(c, 'objidx371', r'cheathook: obj 371: type \d+ destroyed \d+ open (\S+) state (\d+) .* opened (\d)')
+            state[c.name] = (gone, float(d.group(1)), int(d.group(2)), int(d.group(3)))
+            log(f'  shot {shot(c, f"hatch_{c.name}")}')
+        detail = ', '.join(f'{k}: {v[0]} bolts gone, panel open {v[1]:.2f} state {v[2]} fallen {v[3]}' for k, v in state.items())
+        scheck('8. the bolts the client cut are gone on the host too', state['host'][0] == len(bolts), detail)
+        scheck('8. the panel has fallen on both screens', all(v[3] for v in state.values()), detail)
+        rx = host.findall(r'object rx: slot \d+ index 0x\w+ type \d+ destroyed by \d+', mark['host'])
+        log(f'  host received {len(rx)} destroyed bolts')
+
+    def faraway():
+        # #393 ("AI becomes braindead when players are far from each other"): six armed
+        # guards chase the client 25-40 m behind the host, who faces away. On the host,
+        # which runs them, they animate, attack and count as on screen by the client's
+        # view pass (lv.c gevrViewPass), none sliding in magic mode. Passed on the 0.5.34
+        # batch: the rig did not reproduce the report this way (2026-12-01).
+        invincible()
+        hx, hy, hz, hang = where(host)
+        fx, fz = math.sin(math.radians(hang)), math.cos(math.radians(hang))
+        # a spot behind the host where the host has the client's copy on a floor tile
+        # (its view pass needs one, lv.c gevrViewPass)
+        spot = None
+        for back in (4000, 3000, 2500, 2000, 1500):
+            bx, bz = hx - fx * back, hz - fz * back
+            if not warp(client, bx, hy, bz, hang):
+                continue
+            mark = len(host.lines)
+            wait('the host places the client', lambda: host.find(r'net: remote 1 at .* tile room', mark), 8)
+            if host.find(r'net: remote 1 at .* tile room (\d+)', mark):
+                spot = (bx, bz, back)
+                break
+        if not spot:
+            raise Stop('no floor behind the host where the host tracks the client')
+        warp(host, spot[0], hy, spot[1], hang)
+        cheat(host, 'spawn6', r'cheathook: spawn 6: (\d+) guards')
+        warp(host, hx, hy, hz, hang)
+        log(f'  guards and the client {spot[2] / 100:.0f} m behind the host, who faces away')
+        pause(2.0)
+        # they chase the client (the nearest player), who turns slowly on the spot; the
+        # host samples them as it goes
+        cheat(host, 'chasenear1', r'cheathook: chase 1: (\d+) guards')
+        client.script('0 axis rightx 0.35 9000')
+        samples = []
+        for _ in range(12):
+            m = cheat(host, 'nearslot1', r'cheathook: near 1: (\d+) guards')
+            n = int(m.group(1))
+            rows = host.findall(r'cheathook: near 1: guard (\d+) act (\d+) onscreen (\d) frame (\S+) magic (\d)')
+            samples.append({int(r.group(1)): (int(r.group(2)), int(r.group(3)), float(r.group(4)), int(r.group(5)))
+                            for r in (rows[-n:] if n else [])})
+            pause(0.5)
+        guards = set().union(*samples) if samples else set()
+        rows = [s[g] for s in samples for g in s]
+        onscreen = sum(1 for r in rows if r[1])
+        attacking = {g for s in samples for g in s if s[g][0] in (8, 9, 10, 11, 13, 15)}   # ACT_ATTACK..SIDESTEP, RUNPOS, GOPOS
+        frames = {g: {s[g][2] for s in samples if g in s} for g in guards}
+        moving = [g for g in guards if len(frames[g]) > 1]
+        magic = {g for s in samples for g in s if s[g][3]}
+        detail = (f'{len(guards)} guards by the client: {len(attacking)} attacking or chasing, {len(moving)} animating, '
+                  f'{len(magic)} sliding; on screen in {onscreen} of {len(rows)} samples')
+        log('  ' + detail)
+        for c in copies:
+            log(f'  shot {shot(c, f"faraway_{c.name}")}')
+        scheck('12. the guards by the far client attack or chase it, on the host', len(guards) >= 3 and len(attacking) >= 3, detail)
+        scheck('12. and animate there, none sliding in magic mode', moving and len(moving) == len(guards) and not magic, detail)
+        scheck('12. and count as on screen by its view most of the time', rows and onscreen >= 0.5 * len(rows), detail)
+
+    def chaselist():
+        # #393: Horde's chase (global list 0x0012) is the cancelled XBLA release's list 0x000D,
+        # byte for byte, as a Footsteps cartridge carries it (--xbla, e.g. mario.z64); the
+        # campaigns' 0x000D stays the retail cartridge's (--rom). PRINT strings are not kept
+        # in the game's global lists (chrai.c d310ItemSize), so they are left out here.
+        import zlib
+
+        def cartridge_0d(path):
+            rom = Path(path).read_bytes()
+            seg = zlib.decompressobj(-15).decompress(rom[0x21990 + 2:])
+            return seg[0x800372E0 - 0x80020D90:][:1600]
+
+        def without_prints(b, n):
+            out, i = bytearray(), 0
+            while len(out) < n and i < len(b):
+                out.append(b[i])
+                i = b.index(0, i + 1) + 1 if b[i] == 0xAD else i + 1
+            return bytes(out)
+
+        game = {}
+        for lid in (0x12, 0x0D):
+            m = cheat(host, f'list{lid}', rf'cheathook: glist 0x{lid:04x}: (\w+)')
+            game[lid] = bytes.fromhex(m.group(1))
+        retail = without_prints(cartridge_0d(args.rom), len(game[0x0D]))
+        scheck('11. the campaigns\' chase is the retail cartridge\'s', game[0x0D] == retail, f'{len(game[0x0D])} bytes')
+        if not args.xbla or not Path(args.xbla).is_file():
+            scheck('11. Horde\'s chase is XBLA\'s (--xbla: a Footsteps cartridge)', False, 'no --xbla ROM')
+            return
+        xbla = without_prints(cartridge_0d(args.xbla), len(game[0x12]))
+        scheck('11. Horde\'s chase is the XBLA release\'s, byte for byte', game[0x12] == xbla, f'{len(game[0x12])} bytes')
+
+    def leave():
+        # #393: the client quits mid-mission; the host's screen names who went
+        mark = len(host.lines)
+        client.leaving = True
+        client.script('0 quit')
+        wait('the host notices the client is gone',
+             lambda: host.find(r'notice: Client Agent DISCONNECTED', mark), 20)
+        pause(0.5)
+        log(f'  shot {shot(host, "leave_host")}')
+        scheck('10. the host is told the client left', True)
+
     def toptext():
         cheat(host, f'toptext{args.text}', r'cheathook: top text ')
         pause(1.0)
@@ -807,7 +957,7 @@ def main():
 
     SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'shotpickup': shotpickup,
                  'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup,
-                 'toptext': toptext}
+                 'toptext': toptext, 'hatch': hatch, 'leave': leave, 'chaselist': chaselist, 'faraway': faraway}
 
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level

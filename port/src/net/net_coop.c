@@ -3471,6 +3471,12 @@ static void coopShowLocal(int top, const char *text)
     }
 }
 
+/* #393: a player leaving the match, said on this machine's screens (net_core.c netAnnounceSlotLeft) */
+void netShowLocalNotice(const char *text)
+{
+    coopShowLocal(0, text);
+}
+
 static void coopAnnounceDowned(int slot, bool down)
 {
     if (!down && netIsHost()) gevrHordeRevived();

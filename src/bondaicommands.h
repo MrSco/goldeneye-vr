@@ -413,7 +413,12 @@ typedef enum GAILISTID
       Remove Calling chr and set AI to nothing
       @return No Return - AI is dead
      */
-    GAILIST_REMOVE_CHR
+    GAILIST_REMOVE_CHR,
+
+    /**
+      GEVR: Horde's chase, the persistent chase without its 20 m loop (#393, chraidata.c)
+     */
+    GAILIST_GEVR_HORDE_CHASE
 } GAILISTID;
 
 #ifdef AIPARSE
@@ -435,7 +440,8 @@ char *GAILIST_ToString[] = {
     "GAILIST_WAIT_ONE_SECOND",
     "GAILIST_END_LEVEL",
     "GAILIST_DRAW_TT33_AND_ATTCK_BOND",
-    "GAILIST_REMOVE_CHR"};
+    "GAILIST_REMOVE_CHR",
+    "GAILIST_GEVR_HORDE_CHASE"};
 
 #endif
 

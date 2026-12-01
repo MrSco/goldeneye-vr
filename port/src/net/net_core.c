@@ -728,6 +728,7 @@ extern s32 D_800483A8;
 static void netBroadcastBuf(struct netbuf *buf, uint8_t channel, uint32_t flags, ENetPeer *except);
 static void netHostDropSlot(int slot, ENetPeer *stale);
 static void netHostLost(ENetPeer *peer);
+static void netAnnounceSlotLeft(int slot, const char *what);
 
 /*
  * A player leaves: the kills against them go to their killers' score bank
@@ -858,7 +859,7 @@ bool netSlotIsPermanentSpectator(int slot) {
     return slot >= 0 && slot < GEVR_MAX_PLAYERS &&
            (netDedicatedSeat(slot) || s_lobby_state.slots[slot].spectator == NET_SPECTATOR_PERMANENT);
 }
-void netSetJoinAsSpectator(bool spectator) { s_join_as_spectator = spectator; }
+void netSetJoinAsSpectator(int spectator) { s_join_as_spectator = spectator != 0; }
 bool netGetJoinAsSpectator(void) { return s_join_as_spectator; }
 
 /*
@@ -1112,7 +1113,7 @@ bool netIsHost(void) {
     return s_state == NET_STATE_HOSTING_LOBBY || (s_state == NET_STATE_INGAME && s_local_slot == s_host_slot);
 }
 
-void netSetDedicated(bool dedicated) { s_dedicated = dedicated; }
+void netSetDedicated(int dedicated) { s_dedicated = dedicated != 0; }
 bool netIsDedicated(void) { return s_dedicated; }
 
 int netGetLocalSlot(void) {
@@ -2978,7 +2979,8 @@ void netStageLoaded(void) {
     }
 }
 
-void netLobbySetReadySlot(int slot, bool ready) {
+void netLobbySetReadySlot(int slot, int ready) {
+    ready = ready != 0;
     if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
     if (slot != s_local_slot && !netSlotIsLocalHuman(slot)) return;
     if (ready && s_lobby_state.config.mode == NET_MODE_DEATHMATCH && netScenarioHasTeams(s_lobby_state.config.scenario) &&
@@ -3003,7 +3005,7 @@ void netLobbySetReadySlot(int slot, bool ready) {
     }
 }
 
-void netLobbySetReady(bool ready) {
+void netLobbySetReady(int ready) {
     netLobbySetReadySlot(s_local_slot, ready);
 }
 
@@ -5163,6 +5165,7 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 if (s_lobby_state.slots[i].spectator != next.slots[i].spectator ||
                     (s_lobby_state.slots[i].connected && !next.slots[i].connected)) netVoiceForgetSlot((uint8_t)i);
                 if (s_lobby_state.slots[i].connected && !next.slots[i].connected) {
+                    netAnnounceSlotLeft(i, "DISCONNECTED");
                     netForgetPlayerScore(i);
                     s_slot_app_version[i][0] = 0;
                     s_slot_friend_code[i][0] = 0;
@@ -6336,6 +6339,7 @@ static void netHostLost(ENetPeer *peer) {
     int elected = -1;
     enet_address_get_ip(&peer->address, s_old_host_ip, sizeof(s_old_host_ip));
     s_server_peer = NULL;
+    netAnnounceSlotLeft(old, "(HOST) DISCONNECTED");   /* #393: said before its slot goes */
     if (old >= 0 && old < GEVR_MAX_PLAYERS) {
         /* Drop the departing host and all local guests sharing its machine. */
         for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
@@ -6376,6 +6380,16 @@ static void netHostLost(ENetPeer *peer) {
         elected = s_local_slot;
     }
     netCoopHostLost(old, elected == s_local_slot);
+    if ((s_state == NET_STATE_INGAME) && !netInMatchLobby() && netStagePlayersTicked()) {
+        /* #393: who carries the match on (a lone player plays on alone, #94) */
+        extern void netShowLocalNotice(const char *text);
+        char msg[64];
+        const char *name = elected != s_local_slot ? netGetSlotName(elected) : NULL;
+        if (elected == s_local_slot) snprintf(msg, sizeof(msg), "YOU ARE THE HOST NOW");
+        else snprintf(msg, sizeof(msg), "%s IS THE HOST NOW", name && name[0] ? name : "A TEAMMATE");
+        NET_LOG("notice: %s", msg);
+        netShowLocalNotice(msg);
+    }
     s_host_slot = elected;
     s_state = NET_STATE_MIGRATING;
     s_last_latency_us = 0;
@@ -6477,8 +6491,28 @@ bool netMigrationConnecting(void) {
  * Free a single slot on the host (used for single local-guest departure/kick
  * and as the building block for full peer drop).
  */
+/*
+ * #393: a player who drops out of a match (left, timed out, kicked) is named on
+ * the screens of everyone still in it, in every mode: before, co-op went on with
+ * no word that a teammate had gone. The host says it as it frees the slot, a
+ * client as the host's lobby state shows the slot empty (NET_MSG_LOBBY_STATE).
+ * Not for bots, spectators or this machine's own players.
+ */
+static void netAnnounceSlotLeft(int slot, const char *what) {
+    if (slot < 0 || slot >= GEVR_MAX_PLAYERS || slot == s_local_slot || netSlotIsLocalHuman(slot)) return;
+    const NetLobbySlot *left = &s_lobby_state.slots[slot];
+    if (!left->connected || left->is_bot || left->spectator) return;
+    if ((s_state != NET_STATE_INGAME && s_state != NET_STATE_MIGRATING) || netInMatchLobby() || !netStagePlayersTicked()) return;
+    char msg[64];
+    snprintf(msg, sizeof(msg), "%s %s", left->name[0] ? left->name : "A PLAYER", what);
+    NET_LOG("notice: %s (slot %d)", msg, slot);
+    extern void netShowLocalNotice(const char *text);
+    netShowLocalNotice(msg);
+}
+
 static void netHostDropSingleSlot(int slot, bool broadcast) {
     if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
+    netAnnounceSlotLeft(slot, "DISCONNECTED");
     netPeerDetachSlot(s_client_peers[slot], slot);
     s_client_can_be_kicked[slot] = false;
     s_client_caps[slot] = 0;
