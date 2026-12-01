@@ -45,6 +45,9 @@ are checked for every run): --level and --difficulty pick the mission.
   pickup      the client knocks each of three guns and steps onto it as its copy
               flies, slides or lies: it takes it (#380), and the refusals
               logged near a gun are only the expected ones
+  toptext     this level's text slot --text as the top message beside the co-op
+              radar, both screens shot (#392: --level 22 --text 14 is
+              Valentin's "Now I must leave - the guards ...")
 The windows stay hidden (--hidden) and nothing goes online (the services'
 URLs point at 127.0.0.1:9). Both run folders are made from scratch in a temp
 folder (kept with --keep, or on a failure). Exit code 1 when a check fails.
@@ -320,13 +323,14 @@ def main():
     ap.add_argument('--max-gap', type=float, default=25.0,
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
-                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup'),
+                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--difficulty', type=int, default=0, help='0 Agent .. 3 007')
     ap.add_argument('--tags', default='', help='probe: tagged objects to report, comma separated')
     ap.add_argument('--dump', default='', help='probe: AI lists to print command by command, e.g. 0x1004')
     ap.add_argument('--at', default='', help='a scenario\'s spot: "x y z degrees" for the host\'s warp')
+    ap.add_argument('--text', type=int, default=14, help="toptext: the level's text slot")
     args = ap.parse_args()
     level = args.level
 
@@ -712,6 +716,13 @@ def main():
         scheck('6. then it shuts on both screens, still locked', all(v[1] < 0.5 and v[0] != '0x0' for v in state.values()),
                ', '.join(f'{k} keyflags {v[0]} open {v[1]:.2f} state {v[2]}' for k, v in state.items()))
 
+    def toptext():
+        cheat(host, f'toptext{args.text}', r'cheathook: top text ')
+        pause(1.0)
+        for c in copies:
+            log(f'  shot {shot(c, f"toptext_{c.name}")}')
+        scheck('toptext: shown', True)
+
     def outro():
         # --at: where the mission's end is set off, "x y z degrees" or "pad N" (Dam: pad 330,
         # the bungee platform's room); the objectives count as complete (the objdone hook)
@@ -793,7 +804,8 @@ def main():
                all(w in ('out of reach', 'still flying') for w in why), ', '.join(why) or 'none refused')
 
     SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'shotpickup': shotpickup,
-                 'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup}
+                 'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup,
+                 'toptext': toptext}
 
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level

@@ -41,6 +41,7 @@ extern s32 gevrCrouchToggled(void); // port/src/input.c
 #include <options.h>
 #ifdef GEVR
 #include "hudaspect.h"   /* Screen shape 16:9: HUD anchors (gepc-ref D335) */
+#include "gevr_textflow.h"   /* the top message's hanging-indent wrap (#392) */
 #endif
 #include "bg.h"
 #include "bgfog.h"
@@ -960,6 +961,17 @@ static void gevrCheatProbe(s32 inlevel)
         {
             id = atoi(word + 4);
             sysLogPrintf(LOG_NOTE, "cheathook: give item %d -> %d", id, bondinvAddInvItem((ITEM_IDS) id));
+            continue;
+        }
+        /* "toptext<N>": this level's text slot N as the top message, as a level's
+         * AI shows its dialogue (chrai.c AI_TextPrintTop), to see it laid out
+         * beside a co-op radar (#392: Statue's toptext14 is Valentin's "Now I
+         * must leave") */
+        if (strncasecmp(word, "toptext", 7) == 0)
+        {
+            const u16 sid = (u16) getStringID(langGetLangBankIndexFromStagenum((LEVELID) bossGetStageNum()), atoi(word + 7));
+            hudmsgTopShow(langGet(sid));
+            sysLogPrintf(LOG_NOTE, "cheathook: top text 0x%04x", sid);
             continue;
         }
         /* "timer": a running two-minute countdown on screen, as a level's AI
@@ -25844,6 +25856,14 @@ void bondviewUpperTextWindowTimerTick(void)
  */
 extern s32 gevrRadarClearX(void);   /* radar.c */
 extern int gevrLocalViewCount(void);   /* net_core.c */
+static int gevrTopMessageWidth(const char *line, void *ctx)
+{
+    s32 h = 0;
+    s32 w = 0;
+    (void)ctx;
+    textMeasure(&h, &w, (char *)line, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+    return w;
+}
 static s32 gevrTopMessageLayout(TopMessageLocals *msg, char **text, char *wrapped)
 {
     const f32 nat = portNativeAspect();
@@ -25867,13 +25887,17 @@ static s32 gevrTopMessageLayout(TopMessageLocals *msg, char **text, char *wrappe
     }
     if ((f32)msg->textwidth > avail)
     {
-        /* a " - " is where it breaks first ("WARMUP 1:45" / "HOST CAN START EARLY") */
+        /* a one-line status breaks first at a " - " ("WARMUP 1:45" / "HOST CAN START
+         * EARLY"); the cartridge's own lines ("Valentin: Now I must leave - the
+         * guards\n           are out...") keep theirs and are reflowed under the
+         * speaker's name (#392) */
         char split[BONDVIEW_HUD_MSG_TOP_BUFFER_LENGTH];
         const char *in = *text;
+        const s32 oneline = strchr(in, '\n') == NULL || strchr(in, '\n')[1] == '\0';
         s32 n = 0;
         while (*in != '\0' && n < (s32)sizeof(split) - 1)
         {
-            if (in[0] == ' ' && in[1] == '-' && in[2] == ' ')
+            if (oneline && in[0] == ' ' && in[1] == '-' && in[2] == ' ')
             {
                 split[n++] = '\n';
                 in += 3;
@@ -25884,7 +25908,7 @@ static s32 gevrTopMessageLayout(TopMessageLocals *msg, char **text, char *wrappe
             }
         }
         split[n] = '\0';
-        textWrap((s32)avail, split, wrapped, ptrFontZurichBoldChars, ptrFontZurichBold);
+        gevrTextFlow(split, wrapped, BONDVIEW_HUD_MSG_TOP_BUFFER_LENGTH * 2, (s32)avail, gevrTopMessageWidth, NULL);
         *text = wrapped;
         textMeasure(&msg->textheight, &msg->textwidth, wrapped, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
     }

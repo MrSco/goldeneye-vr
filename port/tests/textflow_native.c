@@ -1,0 +1,123 @@
+/* The top message's hanging-indent wrap (src/game/gevr_textflow.c, #392). */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "gevr_textflow.h"
+
+/* a stand-in for Zurich: 5 per space as textMeasure counts it, 7 per glyph */
+static int fakeWidth(const char *line, void *ctx)
+{
+    int w = 0, best = 0;
+    (void)ctx;
+    for (; *line; line++)
+    {
+        if (*line == '\n') { if (w > best) best = w; w = 0; }
+        else w += *line == ' ' ? 5 : 7;
+    }
+    return w > best ? w : best;
+}
+
+static int failures;
+#define CHECK(c, ...) do { if (!(c)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+/* The words of s, in order, joined by one space. */
+static void words(const char *s, char *out)
+{
+    int n = 0;
+    while (*s)
+    {
+        while (*s == ' ' || *s == '\n') s++;
+        if (!*s) break;
+        if (n) out[n++] = ' ';
+        while (*s && *s != ' ' && *s != '\n') out[n++] = *s++;
+    }
+    out[n] = '\0';
+}
+
+static int lead(const char *s)
+{
+    int n = 0;
+    while (s[n] == ' ') n++;
+    return n;
+}
+
+/*
+ * The class: any cartridge-style message (first line flush left, later lines
+ * hanging under the speaker's name) wrapped into any width keeps its words in
+ * order, never leaves a line at the margin after the first, and fits.
+ */
+static void checkHanging(const char *src, int width, int hang)
+{
+    char out[1024], a[1024], b[1024], line[256];
+    const char *p;
+    int lineno = 0;
+
+    gevrTextFlow(src, out, sizeof out, width, fakeWidth, NULL);
+    words(src, a);
+    words(out, b);
+    CHECK(strcmp(a, b) == 0, "width %d: words changed\n  in:  %s\n  out: %s", width, a, b);
+    CHECK(out[strlen(out) - 1] == '\n', "width %d: the closing newline was lost", width);
+
+    for (p = out; *p; lineno++)
+    {
+        const char *e = strchr(p, '\n');
+        int n = e ? (int)(e - p) : (int)strlen(p);
+        memcpy(line, p, n);
+        line[n] = '\0';
+        if (lineno == 0)
+            CHECK(lead(line) == 0, "width %d: the first line moved", width);
+        else
+            CHECK(lead(line) == hang, "width %d: line %d hangs %d, not %d: \"%s\"\n%s", width, lineno, lead(line), hang, line, out);
+        if (strchr(line + lead(line), ' ') != NULL)   /* more than one word */
+            CHECK(fakeWidth(line, NULL) <= width, "width %d: line %d is %d wide: \"%s\"", width, lineno, fakeWidth(line, NULL), line);
+        p += n + (e ? 1 : 0);
+    }
+}
+
+int main(void)
+{
+    /* the cartridge's own lines (Statue LstatE.c, Bond in the same file) */
+    static const char *dialogue[] = {
+        "Valentin: Now I must leave - the guards\n           are out in force and I fear they\n           may mistake me for a spy!\n",
+        "Valentin: Janus will meet you by Lenin's\n           statue. Beware him, he's a Lienz\n           Cossack traitor.\n",
+        "Bond: With an ex-KGB agent meeting\n        an MI6 operative in the middle\n        of St. Petersburg?\n",
+        "Valentin: Good evening, Mr. Bond.\n           These are strange times...\n",
+    };
+    static const int hang[] = { 11, 11, 8, 11 };
+    char out[1024];
+    unsigned i;
+    int w;
+
+    for (i = 0; i < sizeof dialogue / sizeof *dialogue; i++)
+        for (w = 120; w <= 400; w += 7)
+            checkHanging(dialogue[i], w, hang[i]);
+
+    /* #392's screen: the dash stays, "they" is not left alone at the margin */
+    gevrTextFlow(dialogue[0], out, sizeof out, 240, fakeWidth, NULL);
+    CHECK(strstr(out, "leave - the") != NULL, "the dialogue was split at its dash:\n%s", out);
+    CHECK(strstr(out, "\nthey") == NULL, "\"they\" went back to the margin:\n%s", out);
+
+    /* wide enough: the cartridge's layout, untouched */
+    gevrTextFlow(dialogue[0], out, sizeof out, 1000, fakeWidth, NULL);
+    CHECK(strcmp(out, dialogue[0]) == 0, "a message that fits was changed:\n%s", out);
+
+    /* flush-left lines are separate paragraphs (the status split: "WARMUP 1:45" / "HOST CAN START EARLY") */
+    gevrTextFlow("WARMUP 1:45\nHOST CAN START EARLY", out, sizeof out, 100, fakeWidth, NULL);
+    CHECK(strcmp(out, "WARMUP 1:45\nHOST CAN START\nEARLY") == 0, "status lines: \"%s\"", out);
+
+    /* a blank line stays a blank line */
+    gevrTextFlow("A B\n\nC D\n", out, sizeof out, 1000, fakeWidth, NULL);
+    CHECK(strcmp(out, "A B\n\nC D\n") == 0, "blank line: \"%s\"", out);
+
+    /* a word wider than the width gets a line of its own and nothing overruns dst */
+    gevrTextFlow("Valentin: Supercalifragilisticexpialidocious yes\n           no\n", out, 40, 60, fakeWidth, NULL);
+    CHECK(strlen(out) == 39, "dst overrun or short: %u \"%s\"", (unsigned)strlen(out), out);
+
+    if (failures)
+    {
+        printf("%d failure(s)\n", failures);
+        return 1;
+    }
+    printf("textflow: ok\n");
+    return 0;
+}
