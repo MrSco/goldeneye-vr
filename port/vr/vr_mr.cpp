@@ -286,6 +286,21 @@ static float mr_base_ring_radius(void) {
     return mr_clamp(r * 0.5f, 0.15f, 0.45f);
 }
 
+/* how near the off hand is to the base ring: 1 on it (where a grip slides it), fading
+ * to 0 at 20 cm; 0 when the Diorama is not on a table */
+static float mr_base_ring_nearness(void) {
+    float gp[3], gq[4];
+    if (!s_dioOnTable || !s_dioPlaced || !gevrVrGripPosePlay(0, gp, gq)) return 0.0f;
+    const float rx = gp[0] - s_dioPos[0], rz = gp[2] - s_dioPos[2];
+    const float off = std::fabs(std::sqrt(rx * rx + rz * rz) - mr_base_ring_radius());
+    const float dy = gp[1] - s_dioPos[1];
+    const float d = std::sqrt(off * off + (dy > 0.03f ? (dy - 0.03f) * (dy - 0.03f) : 0.0f));
+    if (d <= 0.08f) return 1.0f;
+    return d >= 0.20f ? 0.0f : 1.0f - (d - 0.08f) / 0.12f;
+}
+
+extern "C" float vr_mr_base_ring_nearness(void) { return mr_base_ring_nearness(); }
+
 /* while the Diorama moves: is there a table to set it on? */
 static void mr_dio_find_snap(void) {
     float ty;
@@ -3305,8 +3320,9 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
             }
         }
 
-        /* The Diorama on a table: a glowing ring on the top under it while it moves, the
-         * base ring (faint) once it sits there */
+        /* The Diorama on a table: a glowing ring on the top under it while it moves; the
+         * base ring only while the off hand comes near it, to slide it (owner, 2026-12-01:
+         * a ring always round it was clutter) */
         {
             auto drawRingFlat = [&](float cx, float cy, float cz, float rIn, float rOut, float r, float g, float b, float a) {
                 constexpr int SEG = 48;
@@ -3331,8 +3347,11 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
                 drawRingFlat(s_dioPos[0], y, s_dioPos[2], rr - 0.035f, rr + 0.035f, 0.35f, 0.88f, 0.95f, 0.22f);
                 drawRingFlat(s_dioPos[0], y, s_dioPos[2], rr - 0.008f, rr + 0.008f, 0.55f, 0.95f, 1.00f, 0.85f);
             } else if (s_dioOnTable && s_dioPlaced && !s_grabbing) {
-                drawRingFlat(s_dioPos[0], s_dioPos[1] + 0.002f, s_dioPos[2], rr - 0.006f, rr + 0.006f,
-                             0.55f, 0.95f, 1.00f, s_dioSliding ? 0.60f : 0.22f);
+                const float near = mr_base_ring_nearness();
+                if (s_dioSliding || near > 0.0f) {
+                    drawRingFlat(s_dioPos[0], s_dioPos[1] + 0.002f, s_dioPos[2], rr - 0.006f, rr + 0.006f,
+                                 0.55f, 0.95f, 1.00f, s_dioSliding ? 0.60f : 0.45f * near);
+                }
             }
         }
 

@@ -733,10 +733,14 @@ static void test_table_snap() {
     check(vr_mr_diorama_base(base, &onTable) == 1 && onTable == 1 && nearf(base[1], 0.72f, 1e-3f),
           "Let go over the table: it settles on the top"); 
 
-    /* one hand on the base ring slides it along the table */
+    /* one hand on the base ring slides it along the table; the ring shows only near it */
     const float rr = 0.45f;   /* the ring for a 1.15 m Diorama */
     float start[3];
     vr_mr_diorama_base(start, nullptr);
+    s_gripPos[0][0] = start[0]; s_gripPos[0][1] = start[1] + 0.40f; s_gripPos[0][2] = start[2];
+    check(vr_mr_base_ring_nearness() == 0.0f, "The base ring hides while the hand is away");
+    s_gripPos[0][0] = start[0] + rr + 0.14f; s_gripPos[0][1] = start[1] + 0.03f;
+    check(vr_mr_base_ring_nearness() > 0.0f && vr_mr_base_ring_nearness() < 1.0f, "...fades in as it comes near");
     s_gripPos[0][0] = start[0] + rr; s_gripPos[0][1] = start[1] + 0.03f; s_gripPos[0][2] = start[2];
     s_gripPos[1][0] = 1.5f; s_gripPos[1][1] = 1.0f; s_gripPos[1][2] = 0.5f;
     vr_mr_pluck_begin_frame();

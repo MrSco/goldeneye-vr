@@ -13508,6 +13508,24 @@ void chrRenderHeldWeapon(void *renderContext, GUNHAND hand, Gfx **gdl)
 
                     gevrPullNoteHeldGun(prop, renderData.basemtx, gdl != NULL);
                 }
+                {
+                    /* the Diorama's aim line leaves Bond's own gun hand (bondview2.c), not
+                     * his eye: the hand's matrix (always written here, gevrPullNoteHeldGun),
+                     * from view space back to world */
+                    extern int vr_mr_diorama_active(void);
+                    extern void gevrMrDioramaSetMuzzle(const coord3d *world);
+
+                    if (hand == GUNRIGHT && gdl != NULL && g_CurrentPlayer != NULL && chr->prop != NULL
+                        && chr->prop == g_CurrentPlayer->prop && vr_mr_diorama_active())
+                    {
+                        coord3d hw;
+                        hw.x = renderData.basemtx->m[3][0];
+                        hw.y = renderData.basemtx->m[3][1];
+                        hw.z = renderData.basemtx->m[3][2];
+                        mtx4TransformVecInPlace(currentPlayerGetViewToWorldMtxf(), &hw);
+                        gevrMrDioramaSetMuzzle(&hw);
+                    }
+                }
                 if (gdl != NULL && weaponIsGunfireVisible(prop))
                 {
                     /* #386: the flash lights the room round the hand that holds it */

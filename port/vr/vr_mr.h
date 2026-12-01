@@ -141,6 +141,9 @@ float vr_mr_scene_support_y(float x, float z, float footY, float maxStepUp);
 void  vr_mr_scene_resolve_walls(float pos[3], float radius, float maxStepUp);
 /* where the Diorama stands (Bond's floor), and whether a table holds it */
 int   vr_mr_diorama_base(float pos[3], int *onTable);
+/* the off hand near the base ring: 1 on it (its grip slides the Diorama), 0 from 20 cm;
+ * the ring shows only then */
+float vr_mr_base_ring_nearness(void);
 
 /* ============================================================================
  * Plucked Room-Space Characters (Bond + Enemies running & fighting in room)

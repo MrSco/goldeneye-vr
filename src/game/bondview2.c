@@ -316,6 +316,16 @@ int gevrMrDioramaShowSight(void)
     return (s_gevrMrSightTimer > 0.0f) ? 1 : 0;
 }
 
+/* Bond's gun in the Diorama, world units, from his body's last draw (chr.c) */
+static coord3d s_gevrDioMuzzle;
+static s32 s_gevrDioMuzzleFrames = 0;   /* frames since it was drawn; stale past 2 */
+
+void gevrMrDioramaSetMuzzle(const coord3d *world)
+{
+    s_gevrDioMuzzle = *world;
+    s_gevrDioMuzzleFrames = 0;
+}
+
 /* Perfect Dark's vr_rotate_vector_by_quaternion (bondwalk.c): q * v * q^-1. */
 static void gevrRotateByQuat(struct coord3d *v, const f32 q[4])
 {
@@ -2142,17 +2152,29 @@ void gevrStereoFrame(s32 inlevel)
                 if (s_gevrMrSightTimer < 0.0f) s_gevrMrSightTimer = 0.0f;
             }
             {
-                /* the aim line (vr_mr_set_aim_line): from Bond's eye, where the shot leaves
-                 * (gevrMrDioramaShot), to where the right gun's trace lands (the 3D sight) */
+                /* The aim line (vr_mr_set_aim_line) is part of the crosshair (owner,
+                 * 2026-12-01): it shows only while the sight does (the right stick aiming,
+                 * or firing: gevrMrDioramaShowSight, gunfire.c), from Bond's gun to the
+                 * sight's point, where the shot lands. The sight's cache is view space:
+                 * its world copy is the one that goes into the room. */
                 extern void vr_mr_set_aim_line(int on, const float from[3], const float to[3]);
                 extern int vr_mr_world_to_play(const float worldPos[3], float outPlay[3]);
-                extern s32 gevrStereoAimCached(s32 hand, coord3d *out);
+                extern s32 gevrStereoAimCachedWorld(s32 hand, coord3d *out);
+                extern int VrAimSight;
                 coord3d aimAt;
                 float from[3], to[3];
                 const s32 armed = pl->hands[GUNRIGHT].weaponnum > ITEM_FIST;
-                const int line = armed && !vr_mr_room_bond_active() && pl->watch_animation_state == 0 && !pl->mpmenuon
-                    && !pl->bonddead && gevrStereoAimCached(GUNRIGHT, &aimAt)
-                    && vr_mr_world_to_play(pl->field_488.pos.f, from) && vr_mr_world_to_play(aimAt.f, to);
+                const f32 mdx = s_gevrDioMuzzle.x - pl->field_488.pos.x;
+                const f32 mdy = s_gevrDioMuzzle.y - pl->field_488.pos.y;
+                const f32 mdz = s_gevrDioMuzzle.z - pl->field_488.pos.z;
+                /* (a gun more than 1.5 m from his eye is no reading of it: the eye then) */
+                const coord3d *start = (s_gevrDioMuzzleFrames <= 2 && mdx * mdx + mdy * mdy + mdz * mdz < 150.0f * 150.0f)
+                    ? &s_gevrDioMuzzle : &pl->field_488.pos;
+                const int line = armed && VrAimSight && gevrMrDioramaShowSight() && !vr_mr_room_bond_active()
+                    && pl->watch_animation_state == 0 && !pl->mpmenuon && !pl->bonddead
+                    && gevrStereoAimCachedWorld(GUNRIGHT, &aimAt)
+                    && vr_mr_world_to_play(start->f, from) && vr_mr_world_to_play(aimAt.f, to);
+                if (s_gevrDioMuzzleFrames < 1000) s_gevrDioMuzzleFrames++;
                 vr_mr_set_aim_line(line, from, to);
             }
             if (!vr_mr_room_bond_active() && pl->watch_animation_state == 0 && !pl->mpmenuon)

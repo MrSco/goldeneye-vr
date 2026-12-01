@@ -974,6 +974,7 @@ static void gevrViewToWorldPos(coord3d *p)
 
 static s32 s_gevrAimValid[GUNHANDS];
 static coord3d s_gevrAimPoint[GUNHANDS];
+static coord3d s_gevrAimWorld[GUNHANDS];   /* the same point in world units (the Diorama's aim line) */
 static s32 s_gevrGazeValid;
 static coord3d s_gevrGazePoint;
 #define GEVR_GAZE_RANGE 6000.0f   /* world units (cm): 60 m, past any throw */
@@ -994,6 +995,13 @@ void gevrStereoAimUpdate(void)
     extern int vr_mr_diorama_active(void);
 
     s_gevrAimValid[GUNRIGHT] = gevrStereoAimPoint(GUNRIGHT, &s_gevrAimPoint[GUNRIGHT]);
+    if (s_gevrAimValid[GUNRIGHT])
+    {
+        /* the cache is view space (view units in stereo); the world point goes with
+         * this frame's view, which the next frame's camera no longer is */
+        s_gevrAimWorld[GUNRIGHT] = s_gevrAimPoint[GUNRIGHT];
+        gevrViewToWorldPos(&s_gevrAimWorld[GUNRIGHT]);
+    }
     /* issue #37: the left gun's sight (and its scope's), traced only while its grip asks for it */
     s_gevrAimValid[GUNLEFT] = !vr_mr_wants_third_person() && !vr_mr_diorama_active()
         && vr_button_L_grip && gevrStereoAimPoint(GUNLEFT, &s_gevrAimPoint[GUNLEFT]);
@@ -1032,6 +1040,17 @@ s32 gevrStereoGazeCached(coord3d *out)
         *out = s_gevrGazePoint;
     }
     return s_gevrGazeValid;
+}
+
+/* the right gun's aim point (the sight's) in world units: the Diorama's aim line ends there */
+s32 gevrStereoAimCachedWorld(s32 hand, coord3d *out)
+{
+    if (hand != GUNRIGHT || !s_gevrAimValid[hand])
+    {
+        return FALSE;
+    }
+    *out = s_gevrAimWorld[hand];
+    return TRUE;
 }
 
 s32 gevrStereoAimCached(s32 hand, coord3d *out)
