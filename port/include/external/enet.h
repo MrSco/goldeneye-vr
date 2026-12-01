@@ -1227,7 +1227,12 @@ extern "C" {
 
 		struct timespec ts;
 
-		#ifdef CLOCK_MONOTONIC_RAW
+		/* GEVR: Emscripten defines CLOCK_MONOTONIC_RAW but has no such clock: the call
+		 * fails and leaves ts as stack garbage, so ENet's time in the browser jumped
+		 * about, round trips read as tens of seconds and peers timed out at random
+		 * (a play.goldeneyevr.com spectator dropped seconds into a match, 2026-12-01).
+		 * Its CLOCK_MONOTONIC is performance.now(). */
+		#if defined(CLOCK_MONOTONIC_RAW) && !defined(__EMSCRIPTEN__)
 			clock_gettime(CLOCK_MONOTONIC_RAW, &ts);
 		#else
 			clock_gettime(CLOCK_MONOTONIC, &ts);
