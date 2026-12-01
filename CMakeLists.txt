@@ -363,7 +363,9 @@ elseif(GEVR_HEADLESS OR GEVR_PC)
   FetchContent_Declare(SDL2
     GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
     GIT_TAG release-2.32.8
-    GIT_SHALLOW TRUE)
+    GIT_SHALLOW TRUE
+    # a lost or changed microphone crashed the voice capture thread on Windows
+    PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/sdl2_wasapi_capture_fix.cmake)
   FetchContent_MakeAvailable(SDL2)
   if(GEVR_VISIONOS)
     # SDL_sysurl.m's iOS 9 fallback (openURL:) is gated on this, and visionOS has none

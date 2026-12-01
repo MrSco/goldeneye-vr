@@ -283,6 +283,13 @@ void netVoiceTick(void) {
             /* The codec runs on the game thread, which holds 90 Hz. */
             opus_encoder_ctl(encoder, OPUS_SET_COMPLEXITY(5));
         }
+        /* a microphone SDL gave up on (unplugged, or lost and not recovered) is
+         * stopped for good: reopen the default one rather than stay silent */
+        if (capture && SDL_GetAudioDeviceStatus(capture) == SDL_AUDIO_STOPPED) {
+            sysLogPrintf(LOG_WARNING, "voice: the microphone stopped (%s); reopening", SDL_GetError());
+            voiceCloseCapture();   /* (the encoder too: it is remade next tick) */
+            capture_retry_at = SDL_GetTicks() + 1000;
+        }
         if (!capture && (!capture_retry_at || (int32_t)(SDL_GetTicks() - capture_retry_at) >= 0)) {
             SDL_AudioSpec want, have;
             SDL_zero(want);
