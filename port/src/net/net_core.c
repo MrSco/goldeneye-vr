@@ -192,6 +192,7 @@ static uint64_t s_migrate_deadline_us = 0;   /* a client gives up on the new hos
 static char s_old_host_ip[64] = "";          /* the old host's LAN beacon may linger: skipped */
 static uint64_t s_slot_grace_us[GEVR_MAX_PLAYERS];   /* new host: a slot kept for its player until this time */
 static uint64_t s_slot_heard_us[GEVR_MAX_PLAYERS];   /* last application packet from this remote slot */
+static uint64_t s_slot_loaded_us[GEVR_MAX_PLAYERS];  /* when the slot last finished a load (netApplyLoadingTimeouts) */
 static uint64_t s_host_heard_us;                     /* client: last application packet from the host */
 #define NET_SILENCE_TIMEOUT_US (30ull * 1000000ull)
 /* co-op/Horde (#245): a teammate still not loaded this long after the host is dropped */
@@ -2946,6 +2947,7 @@ void netStageLoaded(void) {
     s_loaded_map = s_round.config.stage;
     s_stage_fade_in = true;
     s_lobby_state.slots[s_local_slot].loaded = 1;
+    s_slot_loaded_us[s_local_slot] = sysGetMicroseconds();
     for (int seat = 1; seat < s_local_count && seat < GEVR_MAX_LOCAL_PLAYERS; seat++) {
         int gs = s_local_slots[seat];
         if (gs >= 0 && gs < GEVR_MAX_PLAYERS && s_lobby_state.slots[gs].connected)
@@ -4471,6 +4473,7 @@ static void netReceiveStageReady(ENetPeer *peer, struct netbuf *buf, size_t size
             sent_snapshots = true;
         }
         s_lobby_state.slots[slot].loaded = 1;
+        s_slot_loaded_us[slot] = sysGetMicroseconds();   /* the timeout grace after its load (netApplyLoadingTimeouts) */
         /* co-op: its guards and where to start (a mission under way), or the new host's slots */
         if (!was_ready || returning) { netCoopPlayerJoined(slot, returning); netHordeSend(slot); }
     }
@@ -6628,32 +6631,55 @@ static bool netClientKickDisconnected(ENetPeer *peer, uint32_t reason) {
 }
 
 /*
- * A peer still loading the round gets a long ENet timeout; a loaded one the six
- * seconds that notice a vanished headset (enet_peer_timeout at the connect). A
- * stage load blocks the game's thread, and a browser's runs many seconds on a
- * single thread with no network service: a spectator joining a match in
- * progress from play.goldeneyevr.com was timed out by the PC host six seconds
- * after it connected, and its own side timed the host out when the load ended
- * (2026-12-01). Set every poll, so it is in place before the load starts: on
- * the host for each joined player or spectator not yet loaded, on a client for
- * its host while it loads.
+ * A peer still loading the round gets a long ENet timeout, and keeps it for a while
+ * after; a loaded one the six seconds that notice a vanished headset (enet_peer_timeout
+ * at the connect). A stage load blocks the game's thread, and a browser's runs many
+ * seconds on its only thread with no network service: a spectator joining a match in
+ * progress from play.goldeneyevr.com was timed out by the PC host (2026-12-01).
+ *
+ * The grace after the load matters as much: ENet's timeout check (in enet_host_service)
+ * runs before it reads what came in, and with the loopback-fast round trip a browser's
+ * WebRTC link measures, a packet unacknowledged for timeoutMinimum is a timeout. The
+ * packets sent across the stall were, so the six seconds, applied the moment the load
+ * ended, timed the peer out at once, on both ends. Hence NET_LOAD_GRACE_US after a
+ * slot's load (s_slot_loaded_us) and after any stall of this game's own thread over a
+ * second (s_stall_grace_until_us); set at the start of each poll too, before its service.
  */
 #define NET_LOADING_TIMEOUT_MS 45000
+#define NET_LOAD_GRACE_US (10ull * 1000000ull)
+static uint64_t s_stall_grace_until_us;               /* this game's thread stalled: long timeouts until */
+static uint64_t s_last_poll_us;
+
+static bool netSlotLoading(int slot, uint64_t now) {
+    return !s_lobby_state.slots[slot].loaded || now - s_slot_loaded_us[slot] < NET_LOAD_GRACE_US;
+}
+
+static void netPeerTimeouts(ENetPeer *peer, bool loading) {
+    if (loading) enet_peer_timeout(peer, 32, NET_LOADING_TIMEOUT_MS, NET_LOADING_TIMEOUT_MS);
+    else enet_peer_timeout(peer, 32, 3000, 6000);
+}
+
 static void netApplyLoadingTimeouts(void) {
+    const uint64_t now = sysGetMicroseconds();
+    const bool stalled = now < s_stall_grace_until_us;
     if (netIsHost()) {
         for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
             ENetPeer *peer = s_client_peers[i];
             if (!peer) continue;
-            const bool loading = s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].loaded;
-            if (loading) enet_peer_timeout(peer, 32, NET_LOADING_TIMEOUT_MS, NET_LOADING_TIMEOUT_MS);
-            else enet_peer_timeout(peer, 32, 3000, 6000);
+            netPeerTimeouts(peer, stalled || (s_lobby_state.slots[i].connected && netSlotLoading(i, now)));
         }
     } else if (s_server_peer) {
         const bool loading = s_state == NET_STATE_INGAME &&
-            (s_local_slot < 0 || !s_lobby_state.slots[s_local_slot].loaded);
-        if (loading) enet_peer_timeout(s_server_peer, 32, NET_LOADING_TIMEOUT_MS, NET_LOADING_TIMEOUT_MS);
-        else enet_peer_timeout(s_server_peer, 32, 3000, 6000);
+            (s_local_slot < 0 || netSlotLoading(s_local_slot, now));
+        netPeerTimeouts(s_server_peer, stalled || loading);
     }
+}
+
+/* each poll, before the service: a gap since the last one was a stall of this thread */
+static void netNoteStall(void) {
+    const uint64_t now = sysGetMicroseconds();
+    if (s_last_poll_us && now - s_last_poll_us > 1000000ull) s_stall_grace_until_us = now + NET_LOAD_GRACE_US;
+    s_last_poll_us = now;
 }
 
 void netPoll(void) {
@@ -6688,7 +6714,19 @@ void netPoll(void) {
     netHostInputTableTick();
     
     ENetEvent event;
-    while (enet_host_service(s_host, &event, 0) > 0) {
+    /*
+     * A handler can end the host this loop services: a permanent spectator whose
+     * host left gives the match up (netHostLost -> netMigrationGiveUpNow), a new
+     * host takes over (netHostTakeOver), a kick disconnects (netDisconnect), each
+     * destroying it. Serviced again, the freed host spun forever in ENet's
+     * dispatch on a browser (address 0 is readable memory there: a spectator's
+     * page froze when its host timed out, 2026-12-01) and would crash a native
+     * build. So: only while it is still the host, and its peers only then.
+     */
+    netNoteStall();
+    netApplyLoadingTimeouts();
+    ENetHost *const serviced = s_host;
+    while (s_host == serviced && enet_host_service(serviced, &event, 0) > 0) {
         switch (event.type) {
             case ENET_EVENT_TYPE_CONNECT: {
                 char ip_buf[64] = "unknown";
@@ -6777,7 +6815,16 @@ void netPoll(void) {
              * that peer had its HELLO ignored. */
             case ENET_EVENT_TYPE_DISCONNECT_TIMEOUT:
             case ENET_EVENT_TYPE_DISCONNECT: {
-                NET_LOG("Peer %s.", event.type == ENET_EVENT_TYPE_DISCONNECT_TIMEOUT ? "timed out" : "disconnected");
+                if (event.type == ENET_EVENT_TYPE_DISCONNECT_TIMEOUT) {
+                    /* (ENet resets the peer before it says so: its own clocks are gone) */
+                    const int ps = netPeerPrimarySlot(event.peer);
+                    const uint64_t heard = netIsHost() ? (ps >= 0 ? s_slot_heard_us[ps] : 0) : s_host_heard_us;
+                    NET_LOG("Peer timed out (slot %d, last heard %d ms ago%s).", netIsHost() ? ps : s_host_slot,
+                            heard ? (int)((sysGetMicroseconds() - heard) / 1000) : -1,
+                            sysGetMicroseconds() < s_stall_grace_until_us ? ", after a stall here" : "");
+                } else {
+                    NET_LOG("Peer disconnected.");
+                }
                 char departed_ip[64] = "";
                 enet_address_get_ip(&event.peer->address, departed_ip, sizeof(departed_ip));
                 netIceForgetPeer(departed_ip);
@@ -6800,7 +6847,7 @@ void netPoll(void) {
                     s_state = NET_STATE_OFFLINE;
                     netVoiceReset();
                 }
-                event.peer->data = NULL;
+                if (s_host == serviced) event.peer->data = NULL;   /* (its peers go with a destroyed host) */
                 break;
             }
             case ENET_EVENT_TYPE_NONE:

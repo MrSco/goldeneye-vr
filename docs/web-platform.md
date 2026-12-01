@@ -58,6 +58,14 @@ Every native build (Quest, Android, PC, Linux, iOS/tvOS/visionOS, dedicated serv
 
 ---
 
+### Traps the browser build hit (2026-12-01)
+
+- **wasm64 pointers.** A pointer reaches JavaScript as a BigInt: an EM_JS body wraps it in `Number()` before `UTF8ToString` or a `HEAP*` view, and the page passes a pointer into a C export through `ccall` typed `'pointer'` (`_malloc`'s wrapper returns a Number; the game's exports are raw). `port/tests/test_web_pointers.py`.
+- **Clocks.** Emscripten defines `CLOCK_MONOTONIC_RAW` but has only `CLOCK_REALTIME` and `CLOCK_MONOTONIC`: ENet read the other, got stack garbage for its time, and dropped peers at random (a spectator left seconds into a match). `port/tests/test_web_clocks.py`.
+- **Address 0 is readable.** A use of a freed or NULL object does not crash in WebAssembly: ENet serviced a destroyed host and spun forever, freezing the page (`netPoll` now services only the host it started with).
+- **One thread, long stalls.** A stage load blocks the page for seconds with no network service; `netApplyLoadingTimeouts` keeps a long ENet timeout while a peer loads and for 10 s after it, and after any stall of the game's own thread.
+- **Testing it.** A hidden PC host plus headless Chrome (`?debuglog=1` sends every engine line to the console at once); Chrome needs a granted microphone (`--use-fake-ui-for-media-stream`) to offer its local addresses to a PC host.
+
 ## Deploying `play.goldeneyevr.com`
 
 The page is a Workers static-assets Worker in the `goldeneyevr.com` repository (not Pages). Deploying, like any deploy, needs the owner's OK.

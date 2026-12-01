@@ -131,23 +131,40 @@ static void fixture(int scenario) {
 EXPORT int test_core_loading_timeouts(void) {
     fixture(NET_SCENARIO_4V4);
     ENetPeer player={0},joiner={0},host={0};
+    clock_us=100000000ull;s_stall_grace_until_us=0;s_last_poll_us=0;
+    memset(s_slot_loaded_us,0,sizeof(s_slot_loaded_us));
     s_state=NET_STATE_INGAME;s_phase=NET_PHASE_IN_PROGRESS;
     s_client_peers[1]=&player;s_client_peers[2]=&joiner;
     s_lobby_state.slots[2].loaded=0;   /* joined the match in progress: loading */
     netApplyLoadingTimeouts();
     CHECK(joiner.timeoutMinimum==NET_LOADING_TIMEOUT_MS && joiner.timeoutMaximum==NET_LOADING_TIMEOUT_MS);
     CHECK(player.timeoutMinimum==3000 && player.timeoutMaximum==6000);
-    s_lobby_state.slots[2].loaded=1;   /* its stage-ready came in */
+    /* its stage-ready came in: the long timeout a while yet (what was sent across its
+     * load is still unacknowledged), then six seconds */
+    s_lobby_state.slots[2].loaded=1;s_slot_loaded_us[2]=clock_us;
     netApplyLoadingTimeouts();
-    CHECK(joiner.timeoutMaximum==6000);
-    /* the joiner's own side: its host, while it loads, then six seconds */
+    CHECK(joiner.timeoutMaximum==NET_LOADING_TIMEOUT_MS);
+    clock_us+=NET_LOAD_GRACE_US+1;
+    netApplyLoadingTimeouts();
+    CHECK(joiner.timeoutMinimum==3000 && joiner.timeoutMaximum==6000);
+    /* this game's own thread stalled (a hitch, a load): every peer gets the grace */
+    s_last_poll_us=clock_us;clock_us+=2000000;netNoteStall();
+    netApplyLoadingTimeouts();
+    CHECK(joiner.timeoutMaximum==NET_LOADING_TIMEOUT_MS && player.timeoutMaximum==NET_LOADING_TIMEOUT_MS);
+    clock_us+=NET_LOAD_GRACE_US+1;s_last_poll_us=clock_us;
+    netApplyLoadingTimeouts();
+    CHECK(player.timeoutMaximum==6000);
+    /* the joiner's own side: its host, while it loads and a while after, then six seconds */
     memset(s_client_peers,0,sizeof(s_client_peers));
     s_local_slot=2;s_host_slot=0;s_server_peer=&host;
     CHECK(!netIsHost());
     s_lobby_state.slots[2].loaded=0;
     netApplyLoadingTimeouts();
     CHECK(host.timeoutMaximum==NET_LOADING_TIMEOUT_MS);
-    s_lobby_state.slots[2].loaded=1;
+    s_lobby_state.slots[2].loaded=1;s_slot_loaded_us[2]=clock_us;
+    netApplyLoadingTimeouts();
+    CHECK(host.timeoutMaximum==NET_LOADING_TIMEOUT_MS);
+    clock_us+=NET_LOAD_GRACE_US+1;
     netApplyLoadingTimeouts();
     CHECK(host.timeoutMinimum==3000 && host.timeoutMaximum==6000);
     s_server_peer=NULL;s_local_slot=s_host_slot=0;
