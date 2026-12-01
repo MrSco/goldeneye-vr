@@ -516,6 +516,8 @@ static SDL_JoystickID s_promptPad = -1;
  * between two polls (a quick tap, a browser's synthetic click) is still held for
  * one (inputUpdateMouse) */
 static u32 s_mousePressLatch;
+/* the same for keys: pressed since the last poll (events), and this poll's set */
+static u8 s_keyPressLatch[SDL_NUM_SCANCODES], s_keyPressSeen[SDL_NUM_SCANCODES];
 
 static s32 mouseLocked = 0;
 #ifdef GEVR_IOS
@@ -2058,6 +2060,7 @@ static int inputEventFilter(void *data, SDL_Event *event)
                 lastKey = VK_KEYBOARD_BEGIN + event->key.keysym.scancode;
             }
             s_promptDevice = INPUT_DEVICE_KBM;
+            if ((u32)event->key.keysym.scancode < SDL_NUM_SCANCODES) s_keyPressLatch[event->key.keysym.scancode] = 1;
 #ifdef GEVR_FLAT
             s_lastDevice = JOIN_OWN;   /* the join page's player 1, if it chose Multiplayer */
             if (!event->key.repeat) s_ownPresses++;
@@ -4422,6 +4425,10 @@ void inputUpdate(void)
 {
     SDL_GameControllerUpdate();
     inputTriggerTick();
+    /* the keys pressed since the last poll count as held for this one, however
+     * short the tap (a browser running at 20 frames a second missed them) */
+    memcpy(s_keyPressSeen, s_keyPressLatch, sizeof(s_keyPressSeen));
+    memset(s_keyPressLatch, 0, sizeof(s_keyPressLatch));
 
 
     if (mouseEnabled) {
@@ -5640,7 +5647,8 @@ s32 inputKeyPressed(u32 vk)
         }
 #endif
         const u8 *state = SDL_GetKeyboardState(NULL);
-        return state[vk - VK_KEYBOARD_BEGIN];
+        const u32 sc = vk - VK_KEYBOARD_BEGIN;
+        return state[sc] || (sc < SDL_NUM_SCANCODES && s_keyPressSeen[sc]);
     }
 
     if (vk >= VK_MOUSE_BEGIN && vk < VK_JOY_BEGIN) {
