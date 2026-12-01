@@ -47,6 +47,8 @@ are checked for every run): --level and --difficulty pick the mission.
               logged near a gun are only the expected ones
   hatch       Train (--level 25): the client cuts the floor panel's 20 bolts with
               the watch laser; the bolts go and the panel falls on both screens (#393)
+  chaselist   Horde's chase (global list 0x0012) is XBLA's list 0x000D byte for byte
+              (--xbla: a Footsteps cartridge, e.g. mario.z64), the campaigns' the retail one
   leave       the client quits mid-mission: the host's screen says it disconnected (#393)
   toptext     this level's text slot --text as the top message beside the co-op
               radar, both screens shot (#392: --level 22 --text 13 --width 1612
@@ -329,10 +331,12 @@ def main():
     ap.add_argument('--max-gap', type=float, default=25.0,
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
-                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave'),
+                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'chaselist'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--difficulty', type=int, default=0, help='0 Agent .. 3 007')
+    ap.add_argument('--xbla', default=os.environ.get('GEVR_XBLA_ROM', ''),
+                    help="chaselist: a Footsteps cartridge (mario.z64), whose list 0x000D is XBLA's")
     ap.add_argument('--tags', default='', help='probe: tagged objects to report, comma separated')
     ap.add_argument('--dump', default='', help='probe: AI lists to print command by command, e.g. 0x1004')
     ap.add_argument('--at', default='', help='a scenario\'s spot: "x y z degrees" for the host\'s warp')
@@ -764,6 +768,37 @@ def main():
         rx = host.findall(r'object rx: slot \d+ index 0x\w+ type \d+ destroyed by \d+', mark['host'])
         log(f'  host received {len(rx)} destroyed bolts')
 
+    def chaselist():
+        # #393: Horde's chase (global list 0x0012) is the cancelled XBLA release's list 0x000D,
+        # byte for byte, as a Footsteps cartridge carries it (--xbla, e.g. mario.z64); the
+        # campaigns' 0x000D stays the retail cartridge's (--rom). PRINT strings are not kept
+        # in the game's global lists (chrai.c d310ItemSize), so they are left out here.
+        import zlib
+
+        def cartridge_0d(path):
+            rom = Path(path).read_bytes()
+            seg = zlib.decompressobj(-15).decompress(rom[0x21990 + 2:])
+            return seg[0x800372E0 - 0x80020D90:][:1600]
+
+        def without_prints(b, n):
+            out, i = bytearray(), 0
+            while len(out) < n and i < len(b):
+                out.append(b[i])
+                i = b.index(0, i + 1) + 1 if b[i] == 0xAD else i + 1
+            return bytes(out)
+
+        game = {}
+        for lid in (0x12, 0x0D):
+            m = cheat(host, f'list{lid}', rf'cheathook: glist 0x{lid:04x}: (\w+)')
+            game[lid] = bytes.fromhex(m.group(1))
+        retail = without_prints(cartridge_0d(args.rom), len(game[0x0D]))
+        scheck('11. the campaigns\' chase is the retail cartridge\'s', game[0x0D] == retail, f'{len(game[0x0D])} bytes')
+        if not args.xbla or not Path(args.xbla).is_file():
+            scheck('11. Horde\'s chase is XBLA\'s (--xbla: a Footsteps cartridge)', False, 'no --xbla ROM')
+            return
+        xbla = without_prints(cartridge_0d(args.xbla), len(game[0x12]))
+        scheck('11. Horde\'s chase is the XBLA release\'s, byte for byte', game[0x12] == xbla, f'{len(game[0x12])} bytes')
+
     def leave():
         # #393: the client quits mid-mission; the host's screen names who went
         mark = len(host.lines)
@@ -864,7 +899,7 @@ def main():
 
     SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'shotpickup': shotpickup,
                  'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup,
-                 'toptext': toptext, 'hatch': hatch, 'leave': leave}
+                 'toptext': toptext, 'hatch': hatch, 'leave': leave, 'chaselist': chaselist}
 
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level

@@ -950,7 +950,7 @@ static s32 hordeSpawn(void)
             if (from && to && (from==to || waypointFindRoute(from,to,route,MAX_CHRWAYPOINTS)>=2)) reachable=TRUE;
         }
         if (!safe || !reachable) continue;
-        AIRecord *ai=ailistFindById(GAILIST_PERSISTENTLY_CHASE_AND_ATTACK_BOND);
+        AIRecord *ai=ailistFindById(GAILIST_GEVR_HORDE_CHASE);
         if (!ai) return FALSE;
         unsigned players=s_state.players?s_state.players:1;
         unsigned kind=hordeEnemyKind(s_state.wave,s_state.next_id,hordeWaveSpawned(&s_state),players);
@@ -980,7 +980,7 @@ static s32 hordeSpawn(void)
         f32 base_dmg=chr->maxdamage>0.0f?chr->maxdamage:4.0f;
         chr->maxdamage=base_dmg*((f32)hordeEnemyHealthPercent(s_state.wave)*0.01f)
             *((f32)hordeEnemyKindHealthPercent(kind,players)*0.01f);
-        chr->alertness=255;chr->grenadeprob=0;chr->aireturnlist=GAILIST_PERSISTENTLY_CHASE_AND_ATTACK_BOND;
+        chr->alertness=255;chr->grenadeprob=0;chr->aireturnlist=GAILIST_GEVR_HORDE_CHASE;
         gevrHordeSetGuardId(chr,s_state.next_id++);
         gevrHordeDecorateGuard(chr,body);
         if (!s_state.next_id || s_state.next_id==GEVR_ALLY_HORDE_ID) s_state.next_id=1;
@@ -1033,7 +1033,7 @@ static void hordeRecoverGuard(s32 slot,s32 ticks)
     if (s_stall_ticks[slot]<18*60) {
         if (s_stall_ticks[slot]-ticks<6*60) {
             chrlvMergeKneelToStand(chr,16.0f);
-            chr->ailist=ailistFindById(GAILIST_PERSISTENTLY_CHASE_AND_ATTACK_BOND);chr->aioffset=0;
+            chr->ailist=ailistFindById(GAILIST_GEVR_HORDE_CHASE);chr->aioffset=0;
         }
     } else chr->hidden|=CHRHIDDEN_REMOVE;
 }

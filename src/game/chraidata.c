@@ -709,6 +709,140 @@ u8 m_RunToBondPersistent[] = {
     EndList()
 };
 
+#ifdef GEVR
+/**
+    Horde's chase (#393): m_RunToBondPersistent with the cancelled XBLA
+    release's fix, ported byte for byte. The retail list, on seeing Bond,
+    starts an attack and on its next pass finds him over 20 m off and
+    replaces the attack with a run, before the gun's fire frame: in Horde,
+    where every guard runs this list, a guard across a big map crouched and
+    shuffled at its target forever, never firing (the decomp's note above).
+    XBLA's running loop holds fire until Bond is within 15 m (the same list
+    0x000D as the Footsteps patch carries, gevr_footsteps.c: its cartridge
+    bytes differ from retail's only there and in the PRINT text). The
+    campaigns keep the retail list (original behaviour).
+ */
+u8 m_HordeRunToBondPersistent[] = {
+
+    /*DO*/
+    Label(lblRun)
+        TRYRunToBond(lblRunning)                                               /* goto loop if bond position is reachable */
+        PRINT("no go!\n")                                                      /* guard can't reach bond */
+
+        DO(lblRunning)                                                         /* XBLA: */
+            IFImOnPatrolOrStopped(lblDone)
+            IFMyDistanceToBondGreaterThanMeter(15, lblRunning)                 /* over 15 m: keep running */
+            IFICouldSeeBond(lblStoppedMoving)
+            Label(lblRunning)
+        LOOP(lblRunning)
+
+        DO(lblLoop)                                                            /*Check Hits and Stopped/Patrol State*/
+            IFMyNumArghsLessThan(6, lblCheckDistance2)
+            /*ELSE*/IFMychrflagsHas(CHRFLAG_INVINCIBLE, lblInvincibleCheck) /*BREAK*/
+
+            Label(lblCheckDistance2)
+            IFImOnPatrolOrStopped(lblStoppedMoving)
+            IFMyDistanceToBondGreaterThanMeter(20, lblNext)                    /* if guard is further than 20 meters away from bond, break */
+        LOOP(lblLoop)
+
+        Label(lblNext)
+            CONTINUE(lblRun)
+
+        Label(lblStoppedMoving)
+            IFICouldSeeBond(lblNext)                                           /*If Not invincible, do Attack loop*/
+            GotoNext(lblDone)                                                  /*Goto end of Attack Switch*/
+
+        Label(lblCheckDistance)
+            Yield()
+            IFMyDistanceToBondLessThanMeter(5, lblNext) /*BREAK*/
+            /* OR */ IFImOnPatrolOrStopped(lblNext)     /*BREAK*/
+    LOOP(lblRun)
+
+    Label(lblNext)
+        IFMychrflagsHas(CHRFLAG_INVINCIBLE, lblInvincibleCheck)                /*Check Hits, Unset flags and Loop Attack Options*/
+
+    /*DO*/
+    Label(lblMaybeThrowGrenade)
+            SWITCH(SetNewRandom(),
+                IFRandomGreaterThan,200,
+                    TRYFireAtBondKneeling,
+                IFRandomGreaterThan, 150,
+                    TRYFireAtBond,
+                IFRandomGreaterThan, 100,
+                    TRYFiringRun,
+                IFRandomGreaterThan,80,
+                    TRYFiringWalk,
+                IFRandomGreaterThan,60,
+                    TRYFiringRoll,
+                IFRandomGreaterThan,50,
+                    TRYFiringRoll,
+                IFRandomGreaterThan,10,
+                    TRYSidestepping,
+                /*DEFAULT*/,,
+                    TRYThrowingGrenade,
+            ,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+            /* SWITCH takes VAR plus 16 fixed CASE triples; the unused trailing
+               cases are spelled out here because a macro cannot supply them. */
+            )/*lblDone*/
+            IFICouldSeeBond(lblNext)
+            GotoNext(lblRunning)
+
+        Label(lblRunning)
+            Yield()
+            IFNewRandomGreaterThan(160, lblNext)
+            GotoNext(lblResetAndRunAgain)
+
+        Label(lblNext)
+            Yield()
+            GotoFirst(lblLoop)                                                 /*Check Hits and Stopped/Patrol State*/
+
+        Label(lblResetAndRunAgain)
+            MyTimerStart()
+            TRYRunToBond(lblAbleToRun)
+
+        DO(lblAbleToRun)
+            IFImOnPatrolOrStopped(lblNext)
+            IFMyTimerGreaterThanSeconds(1, lblNext)
+        LOOP(lblAbleToRun)
+
+        Label(lblNext)
+            Stop()
+            PRINT("wait\n")
+            UnsetMyFlags2(FLAGS2_04)
+            IFNewRandomGreaterThan(160, lblNext)
+            SetMyFlags2(FLAGS2_04)
+
+        Label(lblNext)
+            MyTimerStart()
+
+        DO(lblSitRep)
+            IFICouldSeeBond(lblNext)/*BREAK*/
+            IFBondMissedMe(lblNext) /*BREAK*/
+            Yield()
+            IFMyTimerLessThanSeconds(10, lblWaiting)
+            IFMyFlags2Has(FLAGS2_04, lblAlarmActivated)
+            GotoFirst(lblRun)
+
+            Label(lblAlarmActivated)
+                GotoFirst(lblResetAndRunAgain)
+
+            Label(lblWaiting)
+        LOOP(lblSitRep)
+
+        Label(lblNext)
+            GotoFirst(lblLoop)                                                 /*Check Hits and Stopped/Patrol State*/
+
+
+        Label(lblInvincibleCheck)                                              /*Check Hits, Unset flags and Loop Attack Options*/
+            IFMyNumArghsLessThan(6, lblNext)
+            UnsetMychrflags(CHRFLAG_INVINCIBLE)
+
+        Label(lblNext)
+    LOOP(lblMaybeThrowGrenade)
+    EndList()
+};
+#endif
+
 /*D : 800373D0 */
 /**
     Wait for one second then return
@@ -820,6 +954,9 @@ AIListRecord g_GlobalAILists[] = {
     {m_EndLevel                , GAILIST_END_LEVEL},
     {m_DrawPistolAndAttackBond , GAILIST_DRAW_TT33_AND_ATTCK_BOND},
     {m_RemoveSelf              , GAILIST_REMOVE_CHR},
+#ifdef GEVR
+    {m_HordeRunToBondPersistent, GAILIST_GEVR_HORDE_CHASE},   /* #393 */
+#endif
     {NULL, 0}
 };
 

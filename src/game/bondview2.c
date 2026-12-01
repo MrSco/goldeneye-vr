@@ -1639,6 +1639,31 @@ void gevrLogList(s32 id)
     extern s32 chraiitemsize(u8 *list, s32 offset);
     s32 i, offset, size;
 
+    if (id < 0x400)
+    {
+        /* a global list (chraidata.c): its bytes on one line, a PRINT one byte (its
+         * string is not kept, chrai.c d310ItemSize), so a test compares them (#393) */
+        extern AIRecord *ailistFindById(s32 ID);
+        u8 *list = (u8 *) ailistFindById(id);
+        static char hex[2 * 1600 + 1];
+        s32 n = 0;
+
+        for (offset = 0; list != NULL && offset < 1600 && n + 2 * 16 < (s32) sizeof(hex); offset += size)
+        {
+            size = list[offset] == AI_PRINT ? 1 : chraiitemsize(list, offset);
+            for (i = 0; i < size && offset + i < 1600; i++)
+            {
+                n += sprintf(hex + n, "%02x", list[offset + i]);
+            }
+            if (list[offset] == AI_EndList)
+            {
+                break;
+            }
+        }
+        hex[n] = '\0';
+        sysLogPrintf(LOG_NOTE, "cheathook: glist 0x%04x: %s", id, list != NULL ? hex : "none");
+        return;
+    }
     for (i = 0; g_CurrentSetup.ailists != NULL && g_CurrentSetup.ailists[i].ailist != NULL; i++)
     {
         u8 *list = (u8 *) g_CurrentSetup.ailists[i].ailist;
