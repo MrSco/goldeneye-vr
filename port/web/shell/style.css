@@ -50,6 +50,23 @@ html, body {
     color: var(--gold);
 }
 
+.brand-home {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: inherit;
+    text-decoration: none;
+}
+
+.brand-home:hover span,
+.brand-home:focus-visible span {
+    text-decoration: underline;
+}
+
+.brand-home img {
+    border-radius: 5px;
+}
+
 .brand span.badge {
     font-size: 11px;
     padding: 2px 7px;

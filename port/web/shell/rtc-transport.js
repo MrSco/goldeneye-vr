@@ -56,7 +56,8 @@
             if (!off) return;
             try {
                 wasmMod.HEAPU8.set(bytes, off);
-                wasmMod.ccall('gevrWebNetPush', null, ['string', 'number', 'number'], [id, off, bytes.length]);
+                // the C side takes a wasm64 pointer: the BigInt _malloc gave, not the Number offset
+                wasmMod.ccall('gevrWebNetPush', null, ['string', 'number', 'number'], [id, ptr, bytes.length]);
             } finally {
                 wasmMod._free(ptr);
             }

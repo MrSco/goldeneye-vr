@@ -3,14 +3,41 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-    <title>GoldenEye VR — Play in Browser</title>
+    <title>GoldenEye VR · Play in your browser</title>
+    <meta name="description" content="GoldenEye VR in your browser: play online with Quest, PC, mobile and Apple players. No install. Bring your own ROM; it stays on your device.">
+    <link rel="canonical" href="https://play.goldeneyevr.com/">
+    <meta name="theme-color" content="#0b0a08">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="GoldenEye VR">
+    <meta property="og:url" content="https://play.goldeneyevr.com/">
+    <meta property="og:title" content="GoldenEye VR: play in your browser">
+    <meta property="og:description" content="Play GoldenEye VR online in your browser with Quest, PC, mobile and Apple players. No install. Bring your own ROM.">
+    <meta property="og:image" content="https://goldeneyevr.com/img/og-dam.jpg">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="GoldenEye VR's gold and red logo over a snowy alpine dam at night.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:image" content="https://goldeneyevr.com/img/og-dam.jpg">
+    <meta name="twitter:image:alt" content="GoldenEye VR's gold and red logo over a snowy alpine dam at night.">
+    <!-- the icons and the install manifest come from the site repo's play/static
+         (goldeneyevr.com play/stage.mjs); a local tools/serve_web.py run has none -->
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" href="/favicon-64.png" type="image/png">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="GoldenEye VR">
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="app">
     <header class="topbar">
         <div class="brand">
-            <span>GOLDENEYE VR</span>
+            <a class="brand-home" href="https://goldeneyevr.com/" title="GoldenEye VR's site: downloads for Quest, PC and more">
+                <img src="/favicon-64.png" alt="" width="24" height="24">
+                <span>GOLDENEYE VR</span>
+            </a>
             <span class="badge">WEBGL2</span>
         </div>
         <div class="controls">
