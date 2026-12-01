@@ -124,7 +124,10 @@ int   VrMrDioramaRoofCut    = 1;
 float VrMrDioramaRoofHeight = 2.5f;
 int   VrMrSpectatorOverview = 1;
 int   VrMrSpectatorCleanHud = 0;
-int   VrMrWindowThirdPerson = 0;   /* owner, 2026-11-30: first person by default, third person kept */
+int   VrMrWindowThirdPerson = 0;
+int   VrMrDioramaAimLine = 1;      /* owner, 2026-12-01: a faint line shows the aim and the fire path */
+static bool  s_aimLineOn = false;
+static float s_aimLine[2][3];   /* owner, 2026-11-30: first person by default, third person kept */
 
 /* ============================================================================
  * Runtime MR State
@@ -2719,6 +2722,13 @@ extern "C" int vr_mr_window_cutscene_wanted(void) {
     return (vr_mr_mode() == GEVR_MR_WINDOW && s_winPlaced) ? 1 : 0;
 }
 
+extern "C" void vr_mr_set_aim_line(int on, const float from[3], const float to[3]) {
+    s_aimLineOn = on && from && to && VrMrDioramaAimLine;
+    if (s_aimLineOn) {
+        for (int i = 0; i < 3; i++) { s_aimLine[0][i] = from[i]; s_aimLine[1][i] = to[i]; }
+    }
+}
+
 extern "C" int vr_mr_window_portal(void) {
     return (vr_mr_window_active() && s_winPlaced) ? 1 : 0;
 }
@@ -3263,6 +3273,12 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
                 };
                 drawRingFace(mid, 0.044f, 0.055f, 0.25f, 0.95f, 0.72f, 0.72f);
             }
+        }
+
+        /* The Diorama's aim line: faint, from Bond along his aim to where the shot lands */
+        if (m == GEVR_MR_DIORAMA && s_aimLineOn) {
+            drawBeam(s_aimLine[0], s_aimLine[1], 0.0016f, 1.0f, 0.30f, 0.22f, 0.32f);
+            drawRingFace(s_aimLine[1], 0.0f, 0.007f, 1.0f, 0.30f, 0.22f, 0.55f);
         }
 
         /* Pluck hover highlight ring & subtle pointer beam (James Bond's real 3D hand

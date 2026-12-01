@@ -70,6 +70,7 @@ extern int   VrMrDioramaRoofCut;    /* 0 = Off, 1 = Dollhouse (all ceilings), 2 
 extern float VrMrDioramaRoofHeight; /* Dollhouse ceiling slice height above Bond's floor, game metres */
 extern int   VrMrSpectatorOverview; /* 1 = Full-Arena Overview (default), 0 = Follow Player */
 extern int   VrMrSpectatorCleanHud; /* 1 = Hide spectator labels/HUD clutter for clean recording */
+extern int   VrMrDioramaAimLine;    /* 1 = a faint line from Bond along his aim to where his shot lands */
 extern int   VrMrWindowThirdPerson; /* the Window's view: 0 = first person (Stereo VR through the portal), 1 = third person */
 
 /* Capability & backend state */
@@ -108,6 +109,8 @@ int  vr_mr_window_cutscene_camera(float pos[3], float look[3], float up[3], floa
  * the spot in front of the window and the head only moves and turns the view from there,
  * as vr_mr_window_cutscene_camera; the stick turns Bond. */
 int  vr_mr_window_portal(void);
+/* The Diorama's aim line (bondview2.c, each frame): play-space ends, or off */
+void vr_mr_set_aim_line(int on, const float from[3], const float to[3]);
 /* Flat screens (menus, folders, the watch, a cutscene's picture) on the Window (vr_openxr.cpp):
  * its centre, yaw, width (an arc's length when curved), height and curve radius (0 flat). */
 int  vr_mr_window_screen(float pos[3], float *yaw, float *width, float *height, float *curveR);

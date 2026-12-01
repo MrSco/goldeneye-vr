@@ -566,6 +566,8 @@ extern "C" void vrSettingsSave(void)
               VrMrSpectatorOverview ? 1 : 0, VrMrSpectatorCleanHud ? 1 : 0);
     iniPrintf(f, "; The Window's view: 0 = first person, 1 = third person.\n");
     iniPrintf(f, "MrWindowThirdPerson=%d\n", VrMrWindowThirdPerson ? 1 : 0);
+    iniPrintf(f, "; The Diorama's aim line: 1 = a faint line along Bond's aim to where the shot lands.\n");
+    iniPrintf(f, "MrDioramaAimLine=%d\n", VrMrDioramaAimLine ? 1 : 0);
     iniPrintf(f, "; The 2D screen's shape (a phone, a PC window, the virtual screen): 0 = 4:3, 1 = 16:9.\n");
     iniPrintf(f, "ScreenShape=%d\n", VrScreenShape);
     iniPrintf(f, "; A phone or tablet: 1 = a buzz on an on-screen button; 1 = turn the device to look and aim.\n");
@@ -1225,6 +1227,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "MrSpectatorOverview") == 0) VrMrSpectatorOverview = ival != 0;
             else if (strcmp(key, "MrSpectatorCleanHud") == 0) VrMrSpectatorCleanHud = ival != 0;
             else if (strcmp(key, "MrWindowThirdPerson") == 0) VrMrWindowThirdPerson = ival != 0;
+            else if (strcmp(key, "MrDioramaAimLine") == 0) VrMrDioramaAimLine = ival != 0;
             else if (strcmp(key, "ScreenShape") == 0) VrScreenShape = ival == 1 ? 1 : 0;
             else if (strcmp(key, "TouchHaptics") == 0) VrTouchHaptics = ival != 0;
             else if (strcmp(key, "TouchControls") == 0) VrTouchControls = ival != 0;

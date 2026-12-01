@@ -74,7 +74,7 @@ extern int gevrTexpackFillAvailable(void);
 extern float VrScreenDistance, VrScreenFov;
 extern int VrScreenPassthrough;
 extern float VrScreenCurve;
-extern int VrMixedReality, VrMrDioramaRoofCut, VrMrSpectatorOverview, VrMrSpectatorCleanHud, VrMrWindowThirdPerson;
+extern int VrMixedReality, VrMrDioramaRoofCut, VrMrSpectatorOverview, VrMrSpectatorCleanHud, VrMrWindowThirdPerson, VrMrDioramaAimLine;
 extern float VrMrDioramaScale, VrMrDioramaRadius, VrMrDioramaRoofHeight;
 extern int vr_mr_supported(void);
 extern const char *vr_mr_blocked_reason(void);
@@ -1098,6 +1098,10 @@ static const Row s_rows[] = {
       .kind = GEVR_SET_RANGE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_BOTH,
       .fvar = &VrMrDioramaRoofHeight, .lo = 1.8f, .hi = 12.0f, .step = 0.2f, .scale = 1.0f, .fmt = "%.1f m", .def = 2.5f,
       .shown = shownMrDioramaDollhouse },
+    { .label = "Aim line", .headset = 1,
+      .tooltip = "Diorama: a faint line from Bond along his aim to where his shot lands.",
+      .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_BOTH,
+      .ivar = &VrMrDioramaAimLine, .def = 1, .shown = shownMrDiorama },
     { .label = "Spectator view", .headset = 1,
       .tooltip = "Diorama spectator camera: Overview centers the full arena (L-stick pan, R-stick orbit/zoom); "
                  "Follow tracks one player (A/B cycle). Toggle live with X.",

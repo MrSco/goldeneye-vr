@@ -304,6 +304,11 @@ static s32 s_gevrSnapVignetteHold;       /* game frames the comfort ring stays s
 static struct coord3d s_gevrCamLook;
 static struct coord3d s_gevrCamUp;
 static f32 s_gevrMrDioramaPitch = 0.0f;
+/* The Diorama's twin stick this tick (owner, 2026-12-01: aiming against the run slowed it):
+ * Bond runs where the left stick points at his full forward speed, whatever way the right
+ * stick turns him; GoldenEye's own walk is slower backwards (no sprint) and half speed to
+ * the side. The body still plays its backpedal and strafe animations. */
+static s32 s_gevrDioTwinMove = FALSE;
 static f32 s_gevrMrSightTimer   = 0.0f;
 
 int gevrMrDioramaShowSight(void)
@@ -2149,6 +2154,20 @@ void gevrStereoFrame(s32 inlevel)
             {
                 s_gevrMrSightTimer -= dt;
                 if (s_gevrMrSightTimer < 0.0f) s_gevrMrSightTimer = 0.0f;
+            }
+            {
+                /* the aim line (vr_mr_set_aim_line): from Bond's eye, where the shot leaves
+                 * (gevrMrDioramaShot), to where the right gun's trace lands (the 3D sight) */
+                extern void vr_mr_set_aim_line(int on, const float from[3], const float to[3]);
+                extern int vr_mr_world_to_play(const float worldPos[3], float outPlay[3]);
+                extern s32 gevrStereoAimCached(s32 hand, coord3d *out);
+                coord3d aimAt;
+                float from[3], to[3];
+                const s32 armed = pl->hands[GUNRIGHT].weaponnum > ITEM_FIST;
+                const int line = armed && !vr_mr_room_bond_active() && pl->watch_animation_state == 0 && !pl->mpmenuon
+                    && !pl->bonddead && gevrStereoAimCached(GUNRIGHT, &aimAt)
+                    && vr_mr_world_to_play(pl->field_488.pos.f, from) && vr_mr_world_to_play(aimAt.f, to);
+                vr_mr_set_aim_line(line, from, to);
             }
             if (!vr_mr_room_bond_active() && pl->watch_animation_state == 0 && !pl->mpmenuon)
             {
@@ -14449,6 +14468,7 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
             extern int vr_mr_diorama_viewer_yaw(float *yawDegOut);
             extern int vr_mr_room_bond_active(void);
             extern f32 gevrMoveStickX, gevrMoveStickY;
+            s_gevrDioTwinMove = FALSE;
             if (g_gevrStereo && vr_mr_diorama_active() && !vr_mr_room_bond_active() &&
                 g_CurrentPlayer->mpmenuon == FALSE && g_CurrentPlayer->watch_animation_state == 0)
             {
@@ -14468,6 +14488,10 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
                     f32 bRightX = -cosf(bRad), bRightZ = -sinf(bRad);
                     g_CurrentPlayer->speedforwards = wx * bFwdX   + wz * bFwdZ;
                     g_CurrentPlayer->speedsideways = wx * bRightX + wz * bRightZ;
+                    s_gevrDioTwinMove = TRUE;
+                    /* the sprint builds running any way, as running forward does */
+                    if (mag * norm > 0.85f) g_CurrentPlayer->speedmaxtime60 += g_ClockTimer;
+                    else g_CurrentPlayer->speedmaxtime60 = 0;
                 }
                 else
                 {
@@ -14501,7 +14525,11 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
         g_CurrentPlayer->speedforwards *= 1.08f;
         g_CurrentPlayer->speedforwards *= g_CurrentPlayer->speedboost;
 
+#ifdef GEVR
+        if (!s_gevrDioTwinMove && (moveData.canLookAhead == 0) && (moveData.digitalStepForward == 0))
+#else
         if ((moveData.canLookAhead == 0) && (moveData.digitalStepForward == 0))
+#endif
         {
             g_CurrentPlayer->speedmaxtime60 = 0;
         }
@@ -16564,12 +16592,35 @@ void MoveBond(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
         }
 
         // perfect dark call: bmove0f0cc654
+#ifdef GEVR
+        if (s_gevrDioTwinMove)
+        {
+            /* the Diorama's twin stick: the walk as a forward run at the stick's whole speed,
+             * turned below to where the stick points (s_gevrDioTwinMove) */
+            const f32 f = g_CurrentPlayer->speedforwards, s = g_CurrentPlayer->speedsideways;
+            const f32 m = sqrtf(f * f + s * s);
+            bondviewMoveAnimationTick(m, m, 0.0f);
+        }
+        else
+#endif
         bondviewMoveAnimationTick(maxspeed, g_CurrentPlayer->speedforwards, sp3A0);
 
         headpos_x = g_CurrentPlayer->headpos.f[0];
         headpos_z = g_CurrentPlayer->headpos.f[2];
 #ifdef GEVR
         gevrScalePlayerWalk(&headpos_x, &headpos_z);
+        if (s_gevrDioTwinMove)
+        {
+            /* the forward run, turned from Bond's facing to the stick's direction */
+            const f32 f = g_CurrentPlayer->speedforwards, s = g_CurrentPlayer->speedsideways;
+            const f32 m = sqrtf(f * f + s * s);
+            if (m > 1e-4f)
+            {
+                const f32 run = headpos_z;
+                headpos_x = run * (s / m);
+                headpos_z = run * (f / m);
+            }
+        }
 #endif
 
         move_offset.f[0] +=

@@ -50,7 +50,7 @@ inline KeyScope iniKeyScope(const std::string &k)
         "FrameRate", "DisplayHz", "SpaceWarp", "EyeMsaa", "CpuLevel", "ShowStats",
         "ScreenDistance", "ScreenFov", "ScreenCurved", "ScreenCurve", "ScreenPassthrough", "ScreenShape", "ScreenHeight",
         "MixedReality", "MrWindowDist", "MrWindowWidth", "MrWindowHeight", "MrWindowThirdPerson",
-        "MrDioramaScale", "MrDioramaRadius", "MrDioramaRoofCut", "MrDioramaRoofHeight",
+        "MrDioramaScale", "MrDioramaRadius", "MrDioramaRoofCut", "MrDioramaRoofHeight", "MrDioramaAimLine",
         "TouchControls", "TouchLayout", "TouchHaptics", "PlayMode", "SeatedMode", "PlayerHeight",
         "MatchCharacterHeight", "WorldScale", "HudDistance", "StereoCrosshair", "PadDefaults",
         "LookUprightFolders", "MicMuted", "LiveSplit", "LiveSplitHost",
