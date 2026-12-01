@@ -190,8 +190,39 @@ int main(int argc, char **argv)
 	printf("fs cheats %04x %x %04x %x %04x %x %04x %x\n", g_CheatInfo[7].text_bank_id, g_CheatInfo[7].maskfield,
 			g_CheatInfo[8].text_bank_id, g_CheatInfo[8].maskfield, g_CheatInfo[12].text_bank_id, g_CheatInfo[12].maskfield,
 			g_CheatInfo[15].text_bank_id, g_CheatInfo[15].maskfield);
-	printf("fs list0d %d\n", g_GlobalAILists[0].ailist != (AIRecord *)s_retail0D
-			&& g_GlobalAILists[0].ailist == (AIRecord *)gevrRomWindowBytes(0x800372e0u, 1));
+	{
+		/*
+		 * The bound list read as chrai.c reads a global list (d310ItemSize: a PRINT
+		 * is its one byte) gives the cartridge's commands, its PRINTs' strings left
+		 * out (report 90f1cb48: the cartridge's own bytes read that way took "no go!"
+		 * for commands and the game spun in the list without a yield).
+		 */
+		const u8 *bound = (const u8 *)g_GlobalAILists[0].ailist;
+		const u8 *cart = gevrRomWindowBytes(0x800372e0u, 2048);
+		u32 b = 0, c = 0, prints = 0, same = bound != s_retail0D && cart != NULL;
+
+		while (same) {
+			const u32 nb = bound[b] == AI_PRINT ? 1 : gevrRomAiCommandLength(bound, 4096, b);
+			const u32 nc = gevrRomAiCommandLength(cart, 2048, c);
+
+			if (!nb || !nc || bound[b] != cart[c]) {
+				same = 0;
+				break;
+			}
+			if (cart[c] == AI_PRINT) {
+				prints++;
+			} else if (nb != nc || memcmp(bound + b, cart + c, nb) != 0) {
+				same = 0;
+				break;
+			}
+			if (cart[c] == AI_EndList) {
+				break;
+			}
+			b += nb;
+			c += nc;
+		}
+		printf("fs list0d %d\n", same && prints > 0);
+	}
 	printf("fs effects %d %d %d %d %d %d %d\n", gevrFootstepsCheatEffect(1), gevrFootstepsCheatEffect(5),
 			gevrFootstepsCheatEffect(6), gevrFootstepsCheatEffect(8), gevrFootstepsCheatEffect(9),
 			gevrFootstepsCheatEffect(13), gevrFootstepsCheatEffect(16));
