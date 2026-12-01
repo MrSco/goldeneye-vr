@@ -15,6 +15,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -49,7 +50,41 @@ struct Peer {
     bool relayAvailable = false;
     bool reflexiveAvailable = false;
     std::chrono::steady_clock::time_point created = std::chrono::steady_clock::now();
+    /* candidates as they come (netIceTakeDescription publishes before gathering ends) */
+    bool sawRelay = false, sawReflexive = false;
+    std::chrono::steady_clock::time_point firstRelay{};
 };
+
+/*
+ * When a description can go out (no trickle ICE: it carries the candidates gathered
+ * so far, and none after). Gathering's end can be long coming: a relay server that
+ * never answers on one of its ports is retried until it times out, and a browser
+ * joining a PC host waited ~30 s for the answer (2026-12-01). A relay candidate is a
+ * sure path, so a short grace after the first; past kGatherCapMs a server-reflexive
+ * one will do. The browser caps its own gathering the same way (rtc-transport.js).
+ */
+constexpr auto kRelayGrace = std::chrono::milliseconds(300);
+constexpr auto kGatherCap = std::chrono::milliseconds(3000);
+bool gatherReady(const Peer *peer, std::chrono::steady_clock::time_point now) {
+    if (peer->gathered) return true;
+    if (peer->sawRelay && now - peer->firstRelay >= kRelayGrace) return true;
+    return now - peer->created >= kGatherCap && (peer->sawRelay || peer->sawReflexive);
+}
+
+/* one candidate line (an SDP attribute) gathered */
+void noteCandidate(Peer *peer, const char *line) {
+    if (!line) return;
+    if (std::strstr(line, " typ relay")) {
+        if (!peer->sawRelay) peer->firstRelay = std::chrono::steady_clock::now();
+        peer->sawRelay = true;
+    } else if (std::strstr(line, " typ srflx")) {
+        peer->sawReflexive = true;
+    }
+}
+
+long long msSince(std::chrono::steady_clock::time_point t) {
+    return (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t).count();
+}
 
 std::mutex g_mutex;
 std::array<std::unique_ptr<Peer>, kMaxInternetPeers> g_peers;
@@ -73,6 +108,13 @@ void onGathered(juice_agent_t *, void *user) {
     auto *peer = static_cast<Peer *>(user);
     std::lock_guard<std::mutex> lock(g_mutex);
     peer->gathered = true;
+    sysLogPrintf(LOG_NOTE, "net: ice %s: gathering done after %lld ms", peer->id.c_str(), msSince(peer->created));
+}
+
+void onCandidate(juice_agent_t *, const char *sdp, void *user) {
+    auto *peer = static_cast<Peer *>(user);
+    std::lock_guard<std::mutex> lock(g_mutex);
+    noteCandidate(peer, sdp);
 }
 
 void onReceive(juice_agent_t *, const char *data, size_t size, void *user) {
@@ -153,6 +195,7 @@ bool createPeer(Peer *peer, const char *offer) {
     config.turn_servers_count = haveTurn ? 2 : 0;
     config.cb_state_changed = onState;
     config.cb_gathering_done = onGathered;
+    config.cb_candidate = onCandidate;
     config.cb_recv = onReceive;
     config.user_ptr = peer;
     config.local_port_range_begin = g_portFirst;
@@ -213,13 +256,19 @@ bool createWebRtcPeer(Peer *peer, const char *offer) {
             if (st == rtc::PeerConnection::State::Failed || st == rtc::PeerConnection::State::Closed)
                 peer->failed = true;
         });
+        peer->pc->onLocalCandidate([peer](rtc::Candidate candidate) {
+            const std::string line = std::string(candidate);
+            std::lock_guard<std::mutex> lock(g_mutex);
+            noteCandidate(peer, line.c_str());
+        });
         peer->pc->onGatheringStateChange([peer](rtc::PeerConnection::GatheringState st) {
             if (st == rtc::PeerConnection::GatheringState::Complete) {
                 auto desc = peer->pc ? peer->pc->localDescription() : std::nullopt;
                 if (desc) {
                     std::lock_guard<std::mutex> lock(g_mutex);
-                    peer->localSdp = std::string(*desc);
+                    if (!peer->descriptionTaken) peer->localSdp = std::string(*desc);
                     peer->gathered = true;
+                    sysLogPrintf(LOG_NOTE, "net: ice %s: gathering done after %lld ms", peer->id.c_str(), msSince(peer->created));
                 }
             }
         });
@@ -367,14 +416,28 @@ extern "C" bool netIceApplyAnswer(const char *id, const char *answer) {
 extern "C" bool netIceTakeDescription(const char *id, char *out, size_t capacity) {
     Peer *peer = id ? findPeer(id) : nullptr;
     if (!peer || !out || capacity < JUICE_MAX_SDP_STRING_LEN) return false;
+    bool early = false;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
-        if (!peer->gathered || peer->descriptionTaken) return false;
+        if (peer->descriptionTaken || !gatherReady(peer, std::chrono::steady_clock::now())) return false;
+        early = !peer->gathered;
         peer->descriptionTaken = true;
     }
     bool got = false;
 #ifdef GEVR_WEBRTC
     if (peer->isWebRtc) {
+        if (early) {
+            // what is gathered so far (the callback holds g_mutex only after it reads this)
+            std::shared_ptr<rtc::PeerConnection> pc;
+            {
+                std::lock_guard<std::mutex> lock(g_mutex);
+                pc = peer->pc;
+            }
+            std::optional<rtc::Description> desc;
+            try { if (pc) desc = pc->localDescription(); } catch (...) {}
+            std::lock_guard<std::mutex> lock(g_mutex);
+            if (desc) peer->localSdp = std::string(*desc);
+        }
         std::lock_guard<std::mutex> lock(g_mutex);
         if (!peer->localSdp.empty() && peer->localSdp.size() < capacity) {
             std::memcpy(out, peer->localSdp.c_str(), peer->localSdp.size() + 1);
@@ -398,6 +461,8 @@ extern "C" bool netIceTakeDescription(const char *id, char *out, size_t capacity
             peer->relayAvailable = relay;
             peer->reflexiveAvailable = reflexive;
         }
+        sysLogPrintf(LOG_NOTE, "net: ice %s: description after %lld ms%s", peer->id.c_str(), msSince(peer->created),
+                     early ? ", gathering still running" : "");
         if (!relay)
             sysLogPrintf(LOG_NOTE, "net: ice %s: no relay candidate, %s", peer->id.c_str(),
                          reflexive ? "direct path only" : "no internet path");

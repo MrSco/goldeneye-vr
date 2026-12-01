@@ -81,10 +81,16 @@
         pc.onicegatheringstatechange = () => {
             if (pc.iceGatheringState === 'complete') finish();
         };
+        // No trickle ICE: the description carries what is gathered, so gathering's end
+        // is waited for, but not at any price (a relay port that never answers is
+        // retried for a long time). A relay is a sure path: a short grace after the
+        // first one, as the native side does (net_ice.cpp gatherReady).
+        let relayTimer = 0;
         pc.onicecandidate = (ev) => {
-            if (!ev.candidate) finish();
+            if (!ev.candidate) { finish(); return; }
+            if (!relayTimer && / typ relay/.test(ev.candidate.candidate || '')) relayTimer = setTimeout(finish, 300);
         };
-        entry.gatherTimer = setTimeout(finish, 3500);
+        entry.gatherTimer = setTimeout(finish, 3000);
     }
 
     function createPeerEntry(id, turnUser, turnPass) {

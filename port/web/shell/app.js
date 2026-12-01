@@ -455,7 +455,7 @@
                     pushLobbyEvent(`ANSWER|${cleanField(joinId)}|${encodeUrl64(data.answer)}`);
                 }
             } catch (_e) {}
-        }, 1500);
+        }, 1000);
     }
 
     // The socket opens with a one-use ticket (POST /socket-ticket, 60 s), never the owner
