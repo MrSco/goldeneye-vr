@@ -1263,8 +1263,6 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: near %d: %d guards", slot, n);
             continue;
         }
-        /* "chasenear<N>": the guards within 30 m of player N take a gun and the
-         * persistent chase (global list 0x000D), so they run at the nearest player */
         /* "players": every player's place and facing, and whether this machine seats it
          * (#393: which player a pad that joined actually moves) */
         if (strcasecmp(word, "players") == 0)
@@ -1285,6 +1283,8 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: players listed");
             continue;
         }
+        /* "chasenear<N>": the guards within 30 m of player N take a gun and the
+         * persistent chase (global list 0x000D), so they run at the nearest player */
         if (strncasecmp(word, "chasenear", 9) == 0)
         {
             extern AIRecord *ailistFindById(s32 ID);
