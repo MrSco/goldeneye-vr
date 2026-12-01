@@ -14,7 +14,9 @@ pads join, Dam on Agent, then each player opens the watch, and checks:
      single screen (a solo run on the same build), within 30 % (stretched, 170 % off);
   d. guards: each game tick advances every guard once, however many views draw
      it (the GEVR_TEST_TICKS hook: lv.c, chr.c);
-  e. no crash.
+  e. no crash;
+  f. radar: in each half view the health and armour arcs are as wide for their
+     height as the ring the game logs (#393: a third wider, as on a single screen).
 The window stays hidden, nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK), and the
 run folders are made in a temp folder (kept with --keep or on a failure).
 """
@@ -29,6 +31,8 @@ import time
 from pathlib import Path
 
 EXE = 'GoldenEyeVR.exe'
+# the run folder's copy: GEVR_PLAYTEST_EXE names it otherwise (a kill-by-name cleanup elsewhere)
+RUN_EXE = os.environ.get('GEVR_PLAYTEST_EXE') or EXE
 W, H = 1280, 720
 
 # the menus to a couch co-op match of two on Dam (Agent): five STARTs past the intros,
@@ -92,7 +96,7 @@ def run_copy(exe_dir, rom, folder, script, timeout):
     if folder.exists():
         shutil.rmtree(folder)
     (folder / 'data').mkdir(parents=True)
-    shutil.copy2(exe_dir / EXE, folder / EXE)
+    shutil.copy2(exe_dir / EXE, folder / RUN_EXE)
     for dll in exe_dir.glob('*.dll'):
         shutil.copy2(dll, folder / dll.name)
     shutil.copy2(rom, folder / 'data' / 'ge.z64')
@@ -106,7 +110,7 @@ def run_copy(exe_dir, rom, folder, script, timeout):
     env['GEVR_TEST_TICKS'] = '1'
     flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
     with open(folder / 'out.txt', 'wb') as out:
-        p = subprocess.Popen([str(folder / EXE), '--portable', '--hidden', '--no-launcher', '--input-script', 'script.txt'],
+        p = subprocess.Popen([str(folder / RUN_EXE), '--portable', '--hidden', '--no-launcher', '--input-script', 'script.txt'],
                              cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
         try:
             code = p.wait(timeout=timeout)
@@ -234,6 +238,31 @@ def main():
         last = inmatch[-2:]
         ok = all(t[3] < t[2] and t[2] % t[3] == 0 and t[2] // t[3] >= 2 for t in last)
         check('d. guards advance once a tick', ok, ', '.join(f'{t[2]} ticks, {t[3]} advanced' for t in last))
+
+    # f. the radar in a half view (#393): the health and armour arcs as wide for their height
+    # as the ring the game logs, in both views (a third wider before, as on a single screen)
+    ring = [m for m in (re.search(r'radar gauges: ring (\S+) x (\S+) canvas units', l) for l in lines) if m]
+    if not ring or s.get('both_playing') is None:
+        check('f. the radar keeps its shape in a half view', False, f'ring logged {bool(ring)}')
+    else:
+        want = float(ring[-1].group(1)) / float(ring[-1].group(2))
+        for which in (1, 2):
+            view = pane(s['both_playing'], which)
+            w, h = view.size
+            corner = view.crop((int(w * 0.77), 0, int(w * 0.975), int(h * 0.45)))   # the radar, clear of the scene's stripes
+            xs, ys = [], []
+            for y in range(corner.size[1]):
+                for x in range(corner.size[0]):
+                    r, g, b = corner.getpixel((x, y))
+                    if (r > 150 and b < 90 and r - b > 90) or (b > r + 25 and b > g + 10 and b > 45):
+                        xs.append(x)
+                        ys.append(y)
+            if not xs:
+                check(f'f. the radar keeps its shape in a half view (player {which})', False, 'arcs not found')
+                continue
+            got = (max(xs) - min(xs) + 1) / (max(ys) - min(ys) + 1)
+            check(f'f. the radar keeps its shape in a half view (player {which})', abs(got / want - 1.0) < 0.08,
+                  f'arcs {got:.3f} wide for 1 high, the ring {want:.3f}')
 
     failed = [n for n, ok in results if not ok]
     if failed or args.keep:

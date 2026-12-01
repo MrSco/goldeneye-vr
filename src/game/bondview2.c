@@ -1265,6 +1265,26 @@ static void gevrCheatProbe(s32 inlevel)
         }
         /* "chasenear<N>": the guards within 30 m of player N take a gun and the
          * persistent chase (global list 0x000D), so they run at the nearest player */
+        /* "players": every player's place and facing, and whether this machine seats it
+         * (#393: which player a pad that joined actually moves) */
+        if (strcasecmp(word, "players") == 0)
+        {
+            extern int gevrNetSlotIsLocalHuman(int slot);
+            s32 i;
+
+            for (i = 0; i < 4; i++)
+            {
+                if (g_playerPointers[i] == NULL || g_playerPointers[i]->prop == NULL)
+                {
+                    continue;
+                }
+                sysLogPrintf(LOG_NOTE, "cheathook: player %d at %.0f %.0f facing %.1f local %d", i,
+                             (double) g_playerPointers[i]->prop->pos.x, (double) g_playerPointers[i]->prop->pos.z,
+                             (double) g_playerPointers[i]->vv_theta, gevrNetSlotIsLocalHuman(i));
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: players listed");
+            continue;
+        }
         if (strncasecmp(word, "chasenear", 9) == 0)
         {
             extern AIRecord *ailistFindById(s32 ID);
@@ -18760,17 +18780,42 @@ Gfx *gevrRenderRadarGauges(Gfx *gdl, s32 x, s32 y, s32 radius)
     hudMakeDamageSegments(v, 46, -1, g_CurrentPlayer->bondhealth);
     hudMakeDamageSegments(v+46, 46, 1, g_CurrentPlayer->bondarmour);
     const f32 healthRotation = 17.5f, armorRotation = -17.5f;
+    /*
+     * #393 ("the radar's health and shield look distorted"): the ring is the radar's,
+     * squeezed across as the disc is (radar.c gevrRadarSqueeze: the 4:3 canvas is
+     * stretched over a wider screen), and its points kept in quarter canvas pixels:
+     * rounded to whole ones on a ring 16 across, each segment's corners jumped by up to
+     * a third of its size, fat and slanted at the top, thin at the bottom.
+     */
+    extern f32 gevrRadarSqueeze(void);
+    const f32 sq = gevrRadarSqueeze();
+    const f32 sub = 4.0f;
+    f32 minx = 1e9f, maxx = -1e9f, miny = 1e9f, maxy = -1e9f;
     for (s32 i=0;i<92;i++) {
         f32 px, py;
         gevrRadarGaugePoint(v[i].pos.x, v[i].pos.z, radius,
             i < 46 ? healthRotation : armorRotation, &px, &py);
-        v[i].pos.x = (s16)lroundf(x + px);
-        v[i].pos.y = (s16)lroundf(y + py);
+        if (px < minx) minx = px;
+        if (px > maxx) maxx = px;
+        if (py < miny) miny = py;
+        if (py > maxy) maxy = py;
+        v[i].pos.x = (s16)lroundf((x + px * sq) * sub);
+        v[i].pos.y = (s16)lroundf((y + py) * sub);
         v[i].pos.z = 0;
+    }
+    {
+        /* the ring's true shape, once, for the playtest's radar check (radar.c) */
+        static s32 logged;
+        if (!logged)
+        {
+            logged = 1;
+            sysLogPrintf(LOG_NOTE, "radar gauges: ring %.2f x %.2f canvas units, squeeze %.3f", (double) (maxx - minx),
+                         (double) (maxy - miny), (double) sq);
+        }
     }
     buildGaugeBarDL(health, osVirtualToPhysical(v), 46);
     buildGaugeBarDL(armor, osVirtualToPhysical(v+46), 46);
-    guOrtho(projection, 0, viGetX(), viGetY(), 0, -100, 100, 1);
+    guOrtho(projection, 0, viGetX() * sub, viGetY() * sub, 0, -100, 100, 1);
     matrix_4x4_set_identity(&mtx);
     /*
      * The level's world scale off (matrixmath.c, as the watch's pages do): the

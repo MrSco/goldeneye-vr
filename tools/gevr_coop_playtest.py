@@ -17,6 +17,8 @@ would do. Then it checks what each player would see:
      client's own flight of it lands within --max-gap and its copy settles
      there, and each knock flies on the client too;
   c. the radar's dark disc: inside it under a third as bright as just outside,
+     and the health and armour arcs round it as wide for their height as the ring
+     the game logs (#393: a third wider before),
      and no grey dashes (the picture's stray first row) over its top edge;
   d. the frame rate online: each window's title shows the in-between redraws
      of a fast screen (FrameRate=180), 150 frames a second or more;
@@ -94,6 +96,7 @@ def default_rom():
 
 
 EXE = 'GoldenEyeVR.exe'
+HOST_ONLY = ('padjoin',)   # scenarios played on the host alone
 # the run folders' copy: GEVR_PLAYTEST_EXE names it otherwise, so a script that
 # kills every GoldenEyeVR process (another test's cleanup) leaves this run alone
 RUN_EXE = os.environ.get('GEVR_PLAYTEST_EXE') or EXE
@@ -261,11 +264,43 @@ def radar_geometry(w, h):
     src/game/radar.c display_red_blue_on_radar, one flat view: the centre at
     (view left + width - 0x29, view top + 0x1a) on the game's 320 x 240 canvas,
     the disc 0x10 either way of it. A single view is 320 x 220 from 10 down
-    (viGetView*: the letterbox's bars), and the canvas fills the window."""
+    (viGetView*: the letterbox's bars), and the canvas fills the window. Across, the
+    radar's sizes are squeezed by 4:3 over the screen's shape (radar.c gevrRadarSqueeze,
+    #393), so it is round on a wide screen."""
     sx, sy = w / 320.0, h / 240.0
+    sq = (4.0 / 3.0) / (w / h) if w / h > 1.3334 else 1.0
     left, top, width = 0, 10, 320
-    cx, cy = (left + width - 0x29) * sx, (top + 0x1a) * sy
-    return cx, cy, 0x10 * sx, 0x10 * sy
+    cx, cy = (left + width - 0x29 * sq) * sx, (top + 0x1a) * sy
+    return cx, cy, 0x10 * sq * sx, 0x10 * sy
+
+
+def radar_ring(path):
+    """(width, height) in pixels of the health and armour arcs round the radar, or None."""
+    w, h, px = read_bmp(path)
+    cx, cy, rx, ry = radar_geometry(w, h)
+    xs, ys = [], []
+    for y in range(max(0, int(cy - ry * 1.8)), min(h, int(cy + ry * 1.8))):
+        for x in range(max(0, int(cx - rx * 2.0)), min(w, int(cx + rx * 2.0))):
+            r, g, b = px(x, y)[:3]
+            # health: red to yellow; armour: blue, dim when spent
+            if (r > 150 and b < 90 and r - b > 90) or (b > r + 25 and b > g + 10 and b > 45):
+                xs.append(x)
+                ys.append(y)
+    return (max(xs) - min(xs) + 1, max(ys) - min(ys) + 1) if xs else None
+
+
+def check_radar_ring(path, log_lines):
+    """(ok, detail): the arcs' width over height on screen is the ring's own (#393: a
+    third wider, and its segments lumpy, before the radar kept the screen's shape)."""
+    m = None
+    for line in log_lines:
+        m = re.search(r'radar gauges: ring (\S+) x (\S+) canvas units', line) or m
+    ring = radar_ring(path)
+    if not m or not ring:
+        return False, f'ring logged {bool(m)}, arcs found {bool(ring)}'
+    want = float(m.group(1)) / float(m.group(2))
+    got = ring[0] / ring[1]
+    return abs(got / want - 1.0) < 0.08, f'arcs {ring[0]} x {ring[1]} px: {got:.3f} wide for 1 high, the ring {want:.3f}'
 
 
 def check_radar(path):
@@ -305,13 +340,18 @@ def check_radar(path):
             continue
         if all(lum(p) < 0.6 * above[2] for p in cells):
             dashes += 1
-    detail = f'disc median {din:.0f}, ring median {dring:.0f}, dark dash columns over its top edge {dashes}'
-    if dring < 15:
+    detail = (f'disc median {din:.0f}, ring median {dring:.0f}, dark dash columns over its top edge {dashes} '
+              f'of {int(cx + rx * 0.75) - int(cx - rx * 0.75) + 1}')
+    if dring < 12:   # (12: the client's spot at Dam's start reads 14-15 round the narrower disc, #393)
         return False, detail + ' (the ring is too dark to judge: face somewhere lit)'
     # Black at alpha 0xA0 leaves under 0.37 of what is behind (0.17 to 0.25 of the ring
     # measured at Dam's start); the TLUT left off (#377) made each texel's alpha its
     # palette index, a faint smear (0.41 to 0.46).
-    return din < 0.33 * dring and dashes < 12, detail
+    # under a quarter of the columns: the stray row darkened most of them; dark rock's
+    # texture alone reads as a few (12 of the stretched disc's ~96 columns before #393's
+    # round radar, ~72 now)
+    columns = int(cx + rx * 0.75) - int(cx - rx * 0.75) + 1
+    return din < 0.33 * dring and dashes < 0.25 * columns, detail
 
 
 TITLE_RX = re.compile(r'\((\d+) game \+ (\d+) redraw\)')
@@ -333,7 +373,7 @@ def main():
     ap.add_argument('--max-gap', type=float, default=25.0,
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
-                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'chaselist', 'faraway'),
+                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'chaselist', 'faraway', 'padjoin'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--difficulty', type=int, default=0, help='0 Agent .. 3 007')
@@ -826,6 +866,98 @@ def main():
         scheck('12. and animate there, none sliding in magic mode', moving and len(moving) == len(guards) and not magic, detail)
         scheck('12. and count as on screen by its view most of the time', rows and onscreen >= 0.5 * len(rows), detail)
 
+    def padjoin():
+        # #393 split screen: the host plays alone on the keyboard (its menus took pad 1);
+        # pad 1 presses START to join, pad 2 too, then pad 2 is unplugged and plugged in
+        # again. Each pad must move its own player, one player a pad, however it reconnects.
+        def players():
+            mark = len(host.lines)
+            cheat(host, 'players', r'cheathook: players listed')
+            got = {}
+            for m in host.findall(r'cheathook: player (\d) at (\S+) (\S+) facing (\S+) local (\d)', mark):
+                got[int(m.group(1))] = (float(m.group(2)), float(m.group(3)), float(m.group(4)), int(m.group(5)))
+            return got
+
+        def local_count(p):
+            return sum(1 for v in p.values() if v[3])
+
+        def moved_by(drive, secs=1.5):
+            # no guards about: a hit knocks a player back (guests are not invincible)
+            cheat(host, 'kill20000', r'cheathook: kill 20000: \d+ guards')
+            pause(1.5)   # the last push's coasting over: a baseline at rest
+            before = players()
+            drive()
+            pause(secs + 2.5)   # the live script is read up to 1.25 s late (pc_testinput tiLiveProbe)
+            after = players()
+            d = {i: math.dist(after[i][:2], before[i][:2]) for i in after if i in before}
+            log('    moved: ' + ', '.join(f'player {i} {v:.0f}' for i, v in d.items()))
+            return [i for i, v in d.items() if v > 40]
+
+        invincible()
+        host.script('0 key W 400')   # player 1 on the keyboard this stage
+        pause(1.5)
+        log(f'  alone: {local_count(players())} local players')
+        mark = len(host.lines)
+        host.script('0 pad start 150')
+        wait('pad 1 asks to join', lambda: host.find(r"input: '.*' asks to join as player 2", mark), 10)
+        pause(4.0)
+        log(f'  shot {shot(host, "padjoin_p2_joined")}')
+        host.script('0 pad a 150')   # its Select Character: the character on show
+        pause(3.0)
+        p = players()
+        log(f'  after pad 1 joined: {local_count(p)} local players; seats: '
+            + '; '.join(m.group(0) for m in host.findall(r'input: seat: player \d is .*', mark)))
+        two = local_count(p)
+        pad1 = moved_by(lambda: host.script('0 axis lefty -1 1500'))
+        keys = moved_by(lambda: host.script('0 key S 1500'))   # back: player 2 stands in front
+        log(f'  pad 1 moved players {pad1}; the keyboard moved players {keys}')
+        log(f'  shot {shot(host, "padjoin_two")}')
+        scheck('13. pad 1 joining makes two local players', two == 2, f'{two}')
+        scheck('13. pad 1 moves player 2 only, the keyboard player 1 only', pad1 == [1] and keys == [0],
+               f'pad 1 moved {pad1}, the keyboard {keys}')
+
+        mark = len(host.lines)
+        host.script('0 pad2 start 150')
+        wait('pad 2 asks to join', lambda: host.find(r"input: '.*' asks to join as player 3", mark), 10)
+        pause(4.0)
+        host.script('0 pad2 a 150')
+        pause(3.0)
+        three = local_count(players())
+        pad2 = moved_by(lambda: host.script('0 axis2 lefty -1 1500'))
+        log(f'  after pad 2 joined: {three} local players; pad 2 moved {pad2}')
+        scheck('13. pad 2 joining makes three local players', three == 3, f'{three}')
+        scheck('13. pad 2 moves player 3 only', pad2 == [2], f'{pad2}')
+
+        mark = len(host.lines)
+        host.script('0 unplug 2')
+        pause(3.0)
+        pause(1.5)
+        idle = moved_by(lambda: None)                             # settled first: no one moves
+        gone = moved_by(lambda: host.script('0 key D 1500'))   # its seat must not follow the keyboard
+        host.script('0 pad2 start 150')   # plugged in again, START as a returning player would
+        pause(3.0)
+        again = local_count(players())
+        pad2b = moved_by(lambda: host.script('0 axis2 lefty -1 1500'))
+        log(f'  after pad 2 came back: {again} local players; it moved {pad2b}; '
+            + '; '.join(m.group(0) for m in host.findall(r"input: .*(asks to join|seat:|seats cleared|unplugged).*", mark)))
+        log(f'  shot {shot(host, "padjoin_back")}')
+        # a fourth: pad 3 joins as player 4 and moves it alone
+        mark = len(host.lines)
+        host.script('0 pad3 start 150')
+        wait('pad 3 asks to join', lambda: host.find(r"input: '.*' asks to join as player 4", mark), 10)
+        pause(4.0)
+        host.script('0 pad3 a 150')
+        pause(3.0)
+        four = local_count(players())
+        pad3 = moved_by(lambda: host.script('0 axis3 lefty -1 1500'))
+        log(f'  shot {shot(host, "padjoin_four")}')
+        scheck('13. pad 3 joining makes four local players and moves player 4 only', four == 4 and pad3 == [3],
+               f'{four} local players, pad 3 moved {pad3}')
+        scheck('13. a seat whose pad is unplugged is not driven by the keyboard', gone == [0],
+               f'the keyboard moved {gone} (idle: {idle} moved)')
+        scheck('13. a pad plugged in again is the same player, not a new one', again == 3 and pad2b == [2],
+               f'{again} local players, it moved {pad2b}')
+
     def chaselist():
         # #393: Horde's chase (global list 0x0012) is the cancelled XBLA release's list 0x000D,
         # byte for byte, as a Footsteps cartridge carries it (--xbla, e.g. mario.z64); the
@@ -957,7 +1089,7 @@ def main():
 
     SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'shotpickup': shotpickup,
                  'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup,
-                 'toptext': toptext, 'hatch': hatch, 'leave': leave, 'chaselist': chaselist, 'faraway': faraway}
+                 'toptext': toptext, 'hatch': hatch, 'leave': leave, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin}
 
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level
@@ -972,7 +1104,8 @@ def main():
         host.hook('gevr_net.txt', 'host coop')
         host.hook('gevr_level.txt', f'{level} {args.difficulty}')
         wait('the host is hosting', lambda: host.find(r'net: Multiplayer server hosted on port'), 40)
-        late = args.scenario == 'latejoin'
+        # padjoin: the host alone, its own pads joining (no second copy)
+        late = args.scenario in ('latejoin', 'padjoin')
         if not late:
             join(client)
         wait('at the briefing', lambda: host.find(r'levelhook: ') and host.menu == 10 and (late or client.menu == 10),
@@ -1071,9 +1204,12 @@ def main():
     stage = [c.find(rf'stage: switching to {level}\b|net: Starting match on stage {level}!') for c in copies]
     joined = host.find(r'coop: slot 1 (joined|is back)')
     seen = [bool(level_at) and c.find(r'net: remote \d+ at .* (on|off) screen', level_at.get(c.name, 0)) for c in copies]
-    check(f'a. both copies reach level {level} and see each other', all(stage) and joined and all(seen),
-          f'level on host/client {bool(stage[0])}/{bool(stage[1])}, host saw the join {bool(joined)}, '
-          f'remote player tracked on host/client {bool(seen[0])}/{bool(seen[1])}')
+    if args.scenario in HOST_ONLY:
+        check(f'a. the host reaches level {level}', bool(stage[0]), '')
+    else:
+        check(f'a. both copies reach level {level} and see each other', all(stage) and joined and all(seen),
+              f'level on host/client {bool(stage[0])}/{bool(stage[1])}, host saw the join {bool(joined)}, '
+              f'remote player tracked on host/client {bool(seen[0])}/{bool(seen[1])}')
     if args.scenario != 'guns':
         for name, ok, detail in scenario_checks:
             check(name, ok, detail)
@@ -1120,6 +1256,8 @@ def main():
         if c.name in shots and shots[c.name].is_file():
             ok, detail = check_radar(shots[c.name])
             check(f'c. radar disc drawn ({c.name})', ok, detail)
+            ok, detail = check_radar_ring(shots[c.name], c.lines)
+            check(f'c. radar arcs keep their shape ({c.name})', ok, detail)
         else:
             check(f'c. radar disc drawn ({c.name})', False, 'no shot')
 
@@ -1134,6 +1272,8 @@ def main():
 
     # e. no crash, no unexpected errors
     for c in copies:
+        if c.proc is None and args.scenario in HOST_ONLY:
+            continue   # never started
         bad = []
         for line in c.lines:
             if not re.search(r'ERROR|assert|Assert|crash|FATAL|fatal error', line):

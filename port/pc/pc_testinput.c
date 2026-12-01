@@ -33,6 +33,9 @@
  *   34000 axis leftx 0.8 900 a virtual gamepad's axis (leftx, lefty, rightx,
  *                            righty, lefttrigger, righttrigger), -1..1 with
  *                            y down positive as SDL has it, for 900 ms
+ *   36000 unplug 2           virtual gamepad 2 unplugged (SDL's detach: input.c sees
+ *                            it removed); its next pad2/axis2 line plugs it in again,
+ *                            a new device as a real pad's reconnect is (#393)
  *   40000 quit
  *   40000 crash              a deliberate access violation (the crash report test)
  *   40000 restart            the launcher's restart (gevrRestartToLauncher), once:
@@ -101,7 +104,7 @@ static void windowDump(const char *name)
 
 #define TI_MAX 512
 
-enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART };
+enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART, TI_UNPLUG };
 
 struct ticmd {
 	u32 at;
@@ -121,6 +124,7 @@ static s32 s_started;
 static u32 s_leftUntil, s_rightUntil;
 static s32 s_moveDx, s_moveDy, s_moveFrames;
 static u32 s_keyUntil[SDL_NUM_SCANCODES];
+static u32 s_ownPresses;                     /* key and click commands run (pcTestInputOwnPresses) */
 static char s_shotPending[48];
 static s32 s_pointX = -1, s_pointY = -1;   /* the launcher's scripted pointer, canvas units */
 static s32 s_mouseX = -1, s_mouseY = -1;   /* the game's scripted mouse, thousandths of the window */
@@ -192,6 +196,14 @@ static void tiReadLines(FILE *f, u32 base)
 		else if (!strcmp(word, "windowdump")) { c->kind = TI_WINDOWDUMP; snprintf(c->name, sizeof(c->name), "%s", n >= 3 ? arg : "window"); }
 		else if (!strcmp(word, "crash")) c->kind = TI_CRASH;
 		else if (!strcmp(word, "restart")) c->kind = TI_RESTART;
+		else if (!strcmp(word, "unplug")) {
+			c->kind = TI_UNPLUG;
+			c->pad = atoi(arg) - 1;
+			if (c->pad < 0 || c->pad >= TI_PADS) {
+				sysLogPrintf(LOG_ERROR, "input script: unplug needs a pad 1 to %d", TI_PADS);
+				continue;
+			}
+		}
 		else if (!strcmp(word, "text")) { c->kind = TI_TEXT; snprintf(c->name, sizeof(c->name), "%s", arg); }
 		else if (!strcmp(word, "pick")) {
 			/* the rest of the line, spaces and all */
@@ -327,10 +339,10 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		switch (c->kind) {
 		case TI_CAPTURE: *lock = 1; break;
 		case TI_RELEASE: *lock = 0; break;
-		case TI_CLICK: s_leftUntil = now + (u32)c->a; break;
+		case TI_CLICK: s_leftUntil = now + (u32)c->a; s_ownPresses++; break;
 		case TI_RCLICK: s_rightUntil = now + (u32)c->a; break;
 		case TI_MOVE: s_moveDx = c->a; s_moveDy = c->b; s_moveFrames = c->c; break;
-		case TI_KEY: if (c->a > 0 && c->a < SDL_NUM_SCANCODES) s_keyUntil[c->a] = now + (u32)(c->b > 0 ? c->b : 100); break;
+		case TI_KEY: if (c->a > 0 && c->a < SDL_NUM_SCANCODES) s_keyUntil[c->a] = now + (u32)(c->b > 0 ? c->b : 100); s_ownPresses++; break;
 		case TI_SHOT: memcpy(s_shotPending, c->name, sizeof(s_shotPending)); break;
 		case TI_WINDOWDUMP: windowDump(c->name); break;
 		case TI_PAD: s_padUntil[c->pad][c->a] = now + (u32)c->b; break;
@@ -347,6 +359,25 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 			break;
 		}
 		case TI_AXIS: s_axisUntil[c->pad][c->a] = now + (u32)c->b; s_axisValue[c->pad][c->a] = c->value; break;
+		case TI_UNPLUG: {
+			SDL_Joystick *js = s_pad[c->pad];
+			s_wantPads &= ~(1 << c->pad);
+			if (js) {
+				const SDL_JoystickID id = SDL_JoystickInstanceID(js);
+				SDL_JoystickClose(js);
+				s_pad[c->pad] = NULL;
+				for (s32 i = 0; i < SDL_NumJoysticks(); i++) {
+					if (SDL_JoystickGetDeviceInstanceID(i) == id) {
+						SDL_JoystickDetachVirtual(i);
+						break;
+					}
+				}
+				for (s32 i = 0; i < SDL_CONTROLLER_BUTTON_MAX; i++) s_padUntil[c->pad][i] = 0;
+				for (s32 i = 0; i < SDL_CONTROLLER_AXIS_MAX; i++) s_axisUntil[c->pad][i] = 0;
+			}
+			sysLogPrintf(LOG_NOTE, "input script: virtual gamepad %d unplugged", c->pad + 1);
+			break;
+		}
 		case TI_QUIT:
 			sysLogPrintf(LOG_NOTE, "input script: quit");
 			exit(0);
@@ -409,6 +440,16 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 	*buttons = 0;
 	if (now < s_leftUntil) *buttons |= SDL_BUTTON_LMASK;
 	if (now < s_rightUntil) *buttons |= SDL_BUTTON_RMASK;
+}
+
+/*
+ * The script's key and click presses so far: they set the keyboard's and mouse's
+ * state, not SDL events, so input.c counts them as the own controls' presses by
+ * this (#393: player 1 on the keyboard, then a pad joining a split screen).
+ */
+u32 pcTestInputOwnPresses(void)
+{
+	return s_ownPresses;
 }
 
 /* A key the script holds (an SDL scancode). */

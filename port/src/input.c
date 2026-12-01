@@ -1287,11 +1287,17 @@ static void inputSeatsCommit(void)
     s32 placed[INPUT_MAX_CONTROLLERS] = { 0 };
     const s32 ownAt = inputJoinFind(JOIN_OWN);
     s32 slot = ownAt >= 0 ? 1 : 0;
+    s32 gone[INPUT_MAX_CONTROLLERS];
+    s32 ngone = 0;
 
     for (s32 p = 0; p < s_joinCount; ++p) {
         const s32 k = inputJoinSlotOf(s_joinDev[p]);
-        if (s_joinDev[p] == JOIN_OWN || k < 0) {
+        if (s_joinDev[p] == JOIN_OWN) {
             s_seatSlot[p] = 0;
+            continue;
+        }
+        if (k < 0) {
+            gone[ngone++] = p;   /* its pad unplugged: an empty slot, below */
             continue;
         }
         order[slot] = pads[k];
@@ -1300,11 +1306,20 @@ static void inputSeatsCommit(void)
         placed[k] = 1;
         s_seatSlot[p] = slot++;
     }
+    /*
+     * #393: a seat whose pad was unplugged reads one of the last slots, kept empty, until
+     * its pad (or another) takes it back. It read slot 0, the own controls', so the
+     * keyboard and mouse drove it too, and its player stood in player 1's way.
+     */
+    const s32 limit = INPUT_MAX_CONTROLLERS - ngone;
+    for (s32 g = 0; g < ngone; ++g) {
+        s_seatSlot[gone[g]] = limit + g;
+    }
     for (s32 k = 0; k < INPUT_MAX_CONTROLLERS; ++k) {
         if (!pads[k] || placed[k]) {
             continue;
         }
-        if (slot < INPUT_MAX_CONTROLLERS) {
+        if (slot < limit) {
             order[slot] = pads[k];
             rumble[slot] = padsCfg[k].rumbleOn;
             device[slot] = padsCfg[k].deviceIndex;
@@ -1522,11 +1537,13 @@ s32 inputPlayerSlot(s32 player)
  * players 3 and 4 join.)
  */
 static s32 s_onlineSlotDev[MAX_PLAYER_COUNT];   /* a local seat's device, by match slot: JOIN_OWN, a pad's id, JOIN_NONE */
+static s32 s_onlineSlotDevSet;                    /* the table filled (inputOnlineReset, inputCouchCoopAdopt) */
 static s32 s_onlinePending = JOIN_NONE;           /* a pad that asked to join, until the match answers */
 static u32 s_onlinePendingUntil;
 static s32 s_onlineLate = JOIN_NONE;                /* a pad whose drop-in timed out here: the host may yet seat it */
 static u32 s_onlineLateUntil;
 static s32 s_onlineSeats;                          /* the seats this set up (s_seated is then theirs) */
+static s32 s_onlineHoldStart[MAX_PLAYER_COUNT];     /* a seat taken back: its START that did it is not a pause */
 static s32 s_onlineP1Dev = JOIN_NONE;              /* player 1's device while alone: JOIN_OWN or slot 0's pad */
 static u32 s_onlineOwnBase;                        /* s_ownPresses when the stage began */
 static s32 s_onlineStage = -1;
@@ -1559,6 +1576,7 @@ static void inputOnlineReset(void)
         s_onlineSeats = 0;
     }
     for (s32 i = 0; i < MAX_PLAYER_COUNT; ++i) s_onlineSlotDev[i] = JOIN_NONE;
+    s_onlineSlotDevSet = 1;
     for (s32 k = 0; k < INPUT_MAX_CONTROLLERS; ++k) s_onlinePadHeld[k] = 0;
     s_onlinePending = JOIN_NONE;
     s_onlineLate = JOIN_NONE;
@@ -1647,7 +1665,30 @@ static void inputOnlineTickDropIn(void)
         }
         return;
     }
+    if (!s_onlineSlotDevSet) {
+        /*
+         * #393: from "no device" until a session fills it (a couch match's join page does,
+         * inputCouchCoopAdopt). The table began zeroed, and 0 is a pad's id (the first one
+         * SDL opened this run), so that pad was player 1's from the start: its START paused
+         * player 1 instead of joining (inputOnlineDevSeated).
+         */
+        inputOnlineReset();
+    }
     s_onlineWasActive = 1;
+#ifdef GEVR_PC
+    if (pcTestInputActive()) {
+        /* a test script's keys and clicks set state, not events: counted here as a
+         * real key's event is below (the own controls pressed something) */
+        extern u32 pcTestInputOwnPresses(void);
+        static u32 seen;
+        const u32 n = pcTestInputOwnPresses();
+        if (n != seen) {
+            seen = n;
+            s_lastDevice = JOIN_OWN;
+            s_ownPresses++;
+        }
+    }
+#endif
     const s32 stage = bossGetStageNum();
     if (stage != s_onlineStage) {
         s_onlineStage = stage;
@@ -1672,6 +1713,30 @@ static void inputOnlineTickDropIn(void)
             const s32 fresh = pressed && !s_onlinePadHeld[k];
             s_onlinePadHeld[k] = pressed ? 1 : 0;
             if (!fresh || joined || s_onlinePending != JOIN_NONE || inputOnlineDevSeated(id)) continue;
+            {
+                /*
+                 * #393: a pad plugged in again is a new device to SDL (a new id): its START
+                 * takes back the seat a pad left, rather than asking for one more player.
+                 */
+                extern int gevrNetSlotIsLocalHuman(int slot);
+                s32 back = -1;
+                for (s32 i = 0; i < MAX_PLAYER_COUNT && back < 0; ++i) {
+                    const s32 d = s_onlineSlotDev[i];
+                    if (i != netGetLocalSlot() && gevrNetSlotIsLocalHuman(i) && d != JOIN_NONE && d != JOIN_OWN
+                        && inputJoinSlotOf(d) < 0) {
+                        back = i;
+                    }
+                }
+                if (back >= 0) {
+                    s_onlineSlotDev[back] = id;
+                    s_onlineHoldStart[back] = 1;
+                    joined = 1;
+                    sysLogPrintf(LOG_NOTE, "input: '%s' takes back match slot %d's seat (its pad was unplugged)",
+                                 SDL_GameControllerName(pad), back);
+                    inputOnlineSeatsSync();
+                    continue;
+                }
+            }
             s32 p1 = JOIN_NONE;
             if (count <= 1) {
                 const s32 p1own = s_onlineP1Dev == JOIN_OWN && ownUsed;
@@ -1783,6 +1848,7 @@ void inputCouchCoopAdopt(void)
     extern int netSlotOfLocalSeat(int seat);
 
     for (s32 i = 0; i < MAX_PLAYER_COUNT; ++i) s_onlineSlotDev[i] = JOIN_NONE;
+    s_onlineSlotDevSet = 1;
     for (s32 p = 0; p < s_joinCount; ++p) {
         const s32 slot = netSlotOfLocalSeat(p);
         if (slot >= 0 && slot < MAX_PLAYER_COUNT) s_onlineSlotDev[slot] = s_joinDev[p];
@@ -1974,8 +2040,12 @@ static int inputEventFilter(void *data, SDL_Event *event)
 
         case SDL_CONTROLLERDEVICEADDED:
             // inputInitAllControllers() may have opened it already (MFi pads connect
-            // asynchronously); a second slot for it would outlive its removal
-            if (inputControllerGetIndexById(event->cdevice.which) >= 0 || inputPadIgnored(event->cdevice.which)) {
+            // asynchronously); a second slot for it would outlive its removal. The event
+            // names a device index, the open pads are known by instance id (#393: once a
+            // pad was plugged in again its new id could equal a later pad's index, and
+            // that pad was taken for one already open and never opened)
+            if (inputControllerGetIndexById(SDL_JoystickGetDeviceInstanceID(event->cdevice.which)) >= 0
+                || inputPadIgnored(event->cdevice.which)) {
                 break;
             }
             for (s32 i = firstController; i < INPUT_MAX_CONTROLLERS; ++i) {
@@ -2934,6 +3004,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         if (!netIsActive() && player >= 0 && player < INPUT_MAX_CONTROLLERS && s_couchHoldStart[player]) {
             if (npad->button & START_BUTTON) npad->button &= ~START_BUTTON;
             else s_couchHoldStart[player] = 0;
+        }
+        /* an online seat taken back by a pad plugged in again: the START that did it (#393) */
+        if (isLocalOnline && player >= 0 && player < MAX_PLAYER_COUNT && s_onlineHoldStart[player]) {
+            if (npad->button & START_BUTTON) npad->button &= ~START_BUTTON;
+            else s_onlineHoldStart[player] = 0;
         }
         /* Horde online: a split screen's guest's START is their own folder, as the first player's */
         if (isLocalOnline && me != NULL) inputHordeStart(player, npad);
