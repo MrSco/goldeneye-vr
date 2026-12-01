@@ -168,6 +168,7 @@ extern int player_handicap[];
 #ifdef GEVR_FLAT
 #include "gevr_keybinds_ui.h"
 #endif
+static void gevrSpectateControlsPage(const ImVec4 &gold);   // Controls > Spectating (below)
 bool vr_begin_eye_render();           // vr_openxr.cpp
 void vr_end_eye_render();
 
@@ -4529,6 +4530,10 @@ struct GevrLauncherRunState {
                 break;
             }
             case GEVR_LTAB_CONTROLS:
+                if (sub == GEVR_LSUB_SPECTATE) {
+                    gevrSpectateControlsPage(gold);
+                    break;
+                }
 #ifdef GEVR_FLAT
                 {
                     static GevrKeybindUiState s_kbUi;
@@ -4962,6 +4967,83 @@ extern "C" void gevrLauncherRun(void)
     if (!state.init()) return;
     while (state.step()) {}
     state.shutdown();
+}
+
+/*
+ * Controls > Spectating (docs/spectator.md): how a match is watched with what is in
+ * hand here. A flat game lists its keys and pad buttons as bound now (the Keyboard &
+ * mouse and Gamepad pages rebind them, under "Watching a match"); a headset its Touch
+ * controllers' gestures.
+ */
+/* a row of the table: what, then how at the table and how in a player's eyes */
+static void gevrSpectateRow(const char *what, const char *table, const char *eyes)
+{
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted(what);
+    ImGui::TableNextColumn();
+    ImGui::TextWrapped("%s", table);
+    ImGui::TableNextColumn();
+    ImGui::TextWrapped("%s", eyes);
+}
+
+static void gevrSpectateControlsPage(const ImVec4 &gold)
+{
+    ImGui::TextWrapped("Spectate a game from Online > Join or a play.goldeneyevr.com/?watch= link. You start "
+                       "at the Diorama: the whole arena, roofs cut away.");
+    ImGui::Spacing();
+#ifdef GEVR_FLAT
+    auto bound = [](unsigned ck, int pad) -> std::string {
+        std::string s;
+        for (int slot = 0; slot < 2; slot++) {
+            const unsigned vk = inputGetClassBind(0, ck, pad, slot);
+            if (!vk) continue;
+            if (!s.empty()) s += ", ";
+            s += inputGetKeyDisplayName((int)vk);
+        }
+        return s.empty() ? std::string("-") : s;
+    };
+    const std::string kNext = bound(GEVR_CK_SPEC_NEXT, 0) + " / " + bound(GEVR_CK_SPEC_PREV, 0);
+    const std::string pNext = bound(GEVR_CK_SPEC_NEXT, 1) + " / " + bound(GEVR_CK_SPEC_PREV, 1);
+    const std::string kFollow = "click them (or their row), " + kNext;
+    const std::string pFollow = pNext + ", then " + bound(GEVR_CK_SPEC_SELECT, 1);
+    const std::string kEyes = "click them again, " + bound(GEVR_CK_SPEC_VIEW, 0);
+    const std::string pEyes = bound(GEVR_CK_SPEC_SELECT, 1) + " on the one followed, " + bound(GEVR_CK_SPEC_VIEW, 1);
+    const std::string kBack = "right click, " + bound(GEVR_CK_SPEC_BACK, 0);
+    const std::string pBack = bound(GEVR_CK_SPEC_BACK, 1) + ", " + bound(GEVR_CK_SPEC_VIEW, 1);
+    gevrSectionHeader(gold, "WATCHING A MATCH");
+    if (ImGui::BeginTable("##spec-flat", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch, 0.30f);
+        ImGui::TableSetupColumn("Keyboard & mouse", ImGuiTableColumnFlags_WidthStretch, 0.38f);
+        ImGui::TableSetupColumn("Gamepad", ImGuiTableColumnFlags_WidthStretch, 0.32f);
+        ImGui::TableHeadersRow();
+        gevrSpectateRow("Follow a player", kFollow.c_str(), pFollow.c_str());
+        gevrSpectateRow("Into their eyes", kEyes.c_str(), pEyes.c_str());
+        gevrSpectateRow("Next / previous", (kNext + "; in their eyes, a click").c_str(), pNext.c_str());
+        gevrSpectateRow("Back out a step", kBack.c_str(), pBack.c_str());
+        gevrSpectateRow("Orbit, tilt, pan", "right drag, look keys; walk keys", "right stick; left stick");
+        gevrSpectateRow("Zoom", "mouse wheel", "triggers");
+        gevrSpectateRow("Clean HUD", bound(GEVR_CK_SPEC_HUD, 0).c_str(), bound(GEVR_CK_SPEC_HUD, 1).c_str());
+        ImGui::EndTable();
+    }
+    ImGui::TextDisabled("Rebind them on Keyboard & mouse and Gamepad, under \"Watching a match\".");
+#else
+    gevrSectionHeader(gold, "WATCHING A MATCH");
+    if (ImGui::BeginTable("##spec-vr", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch, 0.30f);
+        ImGui::TableSetupColumn("At the table", ImGuiTableColumnFlags_WidthStretch, 0.44f);
+        ImGui::TableSetupColumn("In their eyes", ImGuiTableColumnFlags_WidthStretch, 0.26f);
+        ImGui::TableHeadersRow();
+        gevrSpectateRow("Follow a player", "point at them, trigger", "");
+        gevrSpectateRow("Into their eyes", "grab one, bring it to your face; X", "");
+        gevrSpectateRow("Next / previous", "A / B", "A / B");
+        gevrSpectateRow("The arena again", "trigger off the players, left stick", "X: the Diorama");
+        gevrSpectateRow("Orbit, size, pan", "right stick; left stick", "");
+        gevrSpectateRow("Move the table", "both grips", "");
+        gevrSpectateRow("Clean HUD", "Y", "Y");
+        ImGui::EndTable();
+    }
+#endif
 }
 
 #ifdef GEVR_WEB

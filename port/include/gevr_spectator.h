@@ -1,0 +1,88 @@
+#ifndef GEVR_SPECTATOR_H
+#define GEVR_SPECTATOR_H
+
+/*
+ * Watching a match (docs/spectator.md): port/src/gevr_spectator.c.
+ *
+ * A permanent spectator starts at the Diorama, the whole arena seen from above
+ * with its roofs cut away, on every platform: over a table in a headset, on a
+ * flat screen from a virtual head that orbits it. A player picked there (a
+ * click, a pad's shoulder buttons, a headset's pointing hand) is followed and
+ * named on a card with their score; picked again (or pulled to the face from
+ * the table in a headset) the view goes into their eyes, exactly what they
+ * see. Back out to the Diorama at any time.
+ */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum { GEVR_SPEC_DIORAMA = 0, GEVR_SPEC_PLAYER = 1 };
+
+int  gevrSpecActive(void);          /* this machine's permanent spectator, in a level */
+int  gevrSpecView(void);            /* GEVR_SPEC_* */
+int  gevrSpecArena(void);           /* the Diorama shows the whole arena, not the player followed */
+int  gevrSpecDioramaWanted(void);   /* the stereo decision's: the Diorama, whatever the Play mode */
+int  gevrSpecWantsPointer(void);    /* a flat screen's mouse is a pointer for picking players */
+int  gevrSpecArenaFloor(float *y);  /* the floor the arena is cut at: the one most players stand on (bondview2.c) */
+void gevrSpecFrame(void);           /* once a frame, after the stereo decision (lv.c) */
+
+/* the moves, from any device: a flat screen's input (gevr_spectator.c), a headset's (input.c) */
+void gevrSpecFocus(int slot);       /* the Diorama follows that player (-1: the whole arena) */
+void gevrSpecJumpIn(int slot);      /* into that player's eyes (-1: the player followed) */
+void gevrSpecBack(void);            /* a player's eyes to the Diorama; a followed player to the arena */
+void gevrSpecStep(int direction);   /* the next (+1) or previous (-1) player, in either view */
+void gevrSpecToggleCleanHud(void);
+/* a headset's hands at the table: point (or touch) and trigger to follow, grip a
+ * figure and bring it to the face to watch from its eyes */
+void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR);
+int  gevrSpecHandHover(int hand);   /* the figure a hand points at or holds, -1 */
+
+/* the Diorama camera this frame (bondview2.c), for picking and labels */
+void gevrSpecNoteCamera(const float pos[3], const float look[3], const float up[3], float fovyDeg, float aspect);
+/* where a world point shows on the picture: u, v 0..1 (v down); 0 behind the camera */
+int  gevrSpecProject(const float world[3], float *u, float *v);
+/* the player whose body is under the picture's u, v, or -1 */
+int  gevrSpecPick(float u, float v);
+
+/* What a flat screen's overlay draws (port/flat/window/flat_spectator.cpp) */
+#define GEVR_SPEC_ROWS 8
+#define GEVR_SPEC_PROMPTS 8
+typedef struct GevrSpecRow {
+    int slot;
+    char name[24];
+    int points, kills, losses;
+    int team;          /* NET_TEAM_RED/BLUE, or -1 */
+    int alive;
+    int followed;      /* the player followed (the card's, the eyes') */
+    int hovered;       /* under the pointer */
+    int shown;         /* on the picture at u, v (the label's place, over the head) */
+    float u, v;
+    int platform;      /* NET_PLATFORM_* */
+    int ping;          /* ms, -1 unknown */
+} GevrSpecRow;
+typedef struct GevrSpecPrompt { char key[24]; char label[24]; } GevrSpecPrompt;
+typedef struct GevrSpecHud {
+    int active;        /* draw at all (a flat screen's spectator, no pause up) */
+    int view;          /* GEVR_SPEC_* */
+    int arena;
+    int clean;         /* the clean HUD: names and prompts away, for recording */
+    int pad;           /* the prompts are a pad's */
+    int rows;          /* by points, best first */
+    GevrSpecRow row[GEVR_SPEC_ROWS];
+    int prompts;
+    GevrSpecPrompt prompt[GEVR_SPEC_PROMPTS];
+    char clock[16];    /* the match clock, "" none */
+    char stage[32];
+    char toast[48];    /* a moment's note ("Clean HUD on") */
+    float toastAlpha;
+} GevrSpecHud;
+void gevrSpecHudGet(GevrSpecHud *out);
+/* the scoreboard's rows as the overlay laid them out last frame: picture u, v rects */
+void gevrSpecSetRowRects(int count, const int slots[], const float rects[][4]);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

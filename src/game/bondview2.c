@@ -294,6 +294,26 @@ extern s32 gevrGexHeld(s32 hand);   /* gun.c: the hand's gun is a GoldenEye X mo
 extern int VrNoKnockback, VrNoHitstun, VrDamageFlash;   /* launcher Comfort: being hit in stereo (#95) */
 
 s32 g_gevrStereo;                       /* this frame is drawn in stereo (fr.c, input.c) */
+
+/* gevr_spectator.c (docs/spectator.md): a player's eye and feet, for picking them on
+ * the Diorama and naming them there; and whether this machine's own player is up */
+int gevrSpecPlayerPos(int slot, float eye[3], float *feetY, int *alive)
+{
+    struct player *pl;
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT || slot >= getPlayerCount()) return 0;
+    pl = g_playerPointers[slot];
+    if (pl == NULL || pl->prop == NULL) return 0;
+    eye[0] = pl->prop->pos.x;
+    eye[1] = pl->prop->pos.y;
+    eye[2] = pl->prop->pos.z;
+    *feetY = pl->prop->pos.y - pl->eyeheight;
+    *alive = !pl->bonddead;
+    return 1;
+}
+int gevrSpecLocalReady(void)
+{
+    return g_CurrentPlayer != NULL && g_CurrentPlayer->prop != NULL;
+}
 s32 g_gevrFlatScreen = 1;               /* the game is played on a flat screen: no headset, or its screen mode
                                          * (not a pause, a cutscene or a death, which leave stereo for a moment) */
 static s32 s_gevrStereoWas;
@@ -2079,8 +2099,9 @@ void gevrStereoFrame(s32 inlevel)
     extern int netGetLocalSlot(void);
     extern int gevrLocalViewCount(void);
     struct player *pl = (netIsActive() && netGetLocalSlot() >= 0 && g_playerPointers[netGetLocalSlot()]) ? g_playerPointers[netGetLocalSlot()] : g_CurrentPlayer;
+    extern int gevrSpecDioramaWanted(void);   /* gevr_spectator.c: a spectator starts at the Diorama */
     s32 want = inlevel
-        && VrPlayMode != 0
+        && (VrPlayMode != 0 || gevrSpecDioramaWanted())
         && gevrVrReady()
         && pl != NULL
         && (gevrLocalViewCount() == 1)
@@ -13285,6 +13306,7 @@ static s32 g_bondviewAimMouseMoved;  /* the mouse has moved the crosshair this a
 static s32 portMouseLookPermitted(void)
 {
     if (lvlGetControlsLockedFlag() != 0) return 0;
+    if (gevrSpectating()) return 0;                            /* the watched player's view (docs/spectator.md) */
     if (g_CurrentPlayer->cameramode != 0) return 0;           /* swirl, death cam, cutscene */
     if (get_is_ramrom_flag() != 0) return 0;                  /* demo playback replays a pad */
     if (checkGamePaused() != 0) return 0;                     /* MP pause */
@@ -17981,7 +18003,15 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
         extern void gfx_opengl_set_mr_roof_height(float metres);
         extern float vr_mr_diorama_view_scale(void);
         extern float VrMrDioramaRoofHeight;
-        if (g_gevrStereo && g_CurrentPlayer->cameramode != 1 && vr_mr_diorama_active())
+        extern int vr_mr_flat_diorama_active(void);
+        extern void gfx_opengl_set_diorama_clip(int enabled, const float clipMat16[16], float halfX, float halfY, float halfZ, float roofHeight, float p00, float p11);
+        extern f32 g_viProjectionMatrixF[4][4];
+        const s32 gevrFlatDio = !g_gevrStereo && vr_mr_flat_diorama_active();
+        {
+            extern void gfx_set_fog_suppressed(int on);   /* gfx_pc.cpp: the level's fog from that far greys it all */
+            gfx_set_fog_suppressed(gevrFlatDio && g_CurrentPlayer->cameramode != 1);
+        }
+        if ((g_gevrStereo || gevrFlatDio) && g_CurrentPlayer->cameramode != 1 && vr_mr_diorama_active())
         {
             f32 floorY = g_CurrentPlayer->field_488.pos.y - 165.0f;
             if (g_CurrentPlayer->field_488.current_tile_ptr != NULL)
@@ -17993,6 +18023,13 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
                 {
                     floorY = tileY;
                 }
+            }
+            {
+                /* a spectator's arena is cut at the floor most players are on, held
+                 * steady, not the floor of whoever it rides along with (gevr_spectator.c) */
+                extern int gevrSpecArenaFloor(float *y);
+                float specFloor;
+                if (gevrSpecArenaFloor(&specFloor)) floorY = specFloor;
             }
             const struct CurrentEnvironmentRecord *env = fogGetCurrentEnvironmentp();
             const int isIndoor = (env != NULL && env->Clouds == 0) ? 1 : 0;
@@ -18010,6 +18047,24 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
             vr_mr_diorama_set_focus(g_CurrentPlayer->field_488.pos.f, floorY, isIndoor, s_gevrBaseYaw);
             if (vr_mr_diorama_camera(cam_pos.f, cam_look.f, cam_up.f, &dioramaUnitsPerM))
             {
+                extern void gevrSpecNoteCamera(const float pos[3], const float look[3], const float up[3], float fovyDeg, float aspect);
+                /* the projection the frame is drawn with (fr.c), not the settings it came from */
+                const f32 p00 = g_viProjectionMatrixF[0][0], p11 = g_viProjectionMatrixF[1][1];
+                if (p00 > 1e-4f && p11 > 1e-4f)
+                    gevrSpecNoteCamera(cam_pos.f, cam_look.f, cam_up.f, 2.0f * atanf(1.0f / p11) * (180.0f / M_PI_F), p11 / p00);
+                if (gevrFlatDio)
+                {
+                    /* a flat screen sees the table at the world's own size from far off:
+                     * the single-view shaders' cutaway box (gfx_opengl.cpp uDioramaClip)
+                     * rebuilds each vertex's view position from this projection */
+                    if (vr_mr_clip_matrix(cam_pos.f, cam_look.f, cam_up.f, D_800364CC, clipMat))
+                        gfx_opengl_set_diorama_clip(1, clipMat, 1.0f, 1.0f, 1.0f, -1e6f,
+                                                    g_viProjectionMatrixF[0][0], g_viProjectionMatrixF[1][1]);
+                    else
+                        gfx_opengl_set_diorama_clip(0, NULL, 1e6f, 1e6f, 1e6f, -1e6f, 0.0f, 0.0f);
+                }
+                else
+                {
                 gevrVrSetWorldScale(dioramaUnitsPerM * D_800364CC);
                 if (vr_mr_clip_matrix(cam_pos.f, cam_look.f, cam_up.f, D_800364CC, clipMat))
                 {
@@ -18031,17 +18086,20 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
                     gfx_opengl_set_mr_clip(0, NULL);
                     gfx_opengl_set_mr_occlusion(0, NULL, NULL);
                 }
+                }
             }
             else
             {
                 gfx_opengl_set_mr_clip(0, NULL);
                 gfx_opengl_set_mr_occlusion(0, NULL, NULL);
+                gfx_opengl_set_diorama_clip(0, NULL, 1e6f, 1e6f, 1e6f, -1e6f, 0.0f, 0.0f);
             }
         }
         else
         {
             gfx_opengl_set_mr_clip(0, NULL);
             gfx_opengl_set_mr_occlusion(0, NULL, NULL);
+            gfx_opengl_set_diorama_clip(0, NULL, 1e6f, 1e6f, 1e6f, -1e6f, 0.0f, 0.0f);
         }
     }
     if (g_gevrStereo && !s_gevrCopyTrace &&
@@ -19440,25 +19498,54 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
     extern int VrMrSpectatorOverview;
     extern int VrMrSpectatorCleanHud;
     extern int vr_mr_diorama_active(void);
-    char label[128];
+    extern int gevrSpecActive(void);
+    extern int gevrSpecView(void);
+    extern int gevrSpecArena(void);
+    extern int netSpectatorFollowing(void);
+    char label[512];
     s32 x, y, w, h;
     if (!gevrSpectating() || VrMrSpectatorCleanHud) return gdl;
+    /* a flat screen's permanent spectator has its own overlay (flat_spectator.cpp) */
+    if (gevrSpecActive() && !g_gevrStereo) return gdl;
+    extern bool netSlotOccupied(int slot);
     const char *name = netGetSlotName(netSpectatorTarget());
     if (gevrLocalIsPermanentSpectator())
     {
-        if (vr_mr_diorama_active())
+        /* a headset (docs/spectator.md): the controls of the view it is in, and at the
+         * table the standings, best first */
+        const char *followed = netGetSlotName(netSpectatorFollowing());
+        if (gevrSpecView() == 0 /* GEVR_SPEC_DIORAMA */)
         {
-            if (VrMrSpectatorOverview)
-                snprintf(label, sizeof(label), "DIORAMA OVERVIEW\nX:FOLLOW  Y:CLEAN HUD  STICKS:PAN/ORBIT/ZOOM");
-            else if (name)
-                snprintf(label, sizeof(label), "DIORAMA FOLLOW: %s\nA/B:PLAYER  X:OVERVIEW  Y:CLEAN HUD", name);
+            if (gevrSpecArena() || !followed)
+                snprintf(label, sizeof(label), "THE WHOLE ARENA\nPOINT + TRIGGER: FOLLOW   GRAB A PLAYER TO YOUR FACE: THEIR VIEW\nA/B: PLAYERS   X: THEIR VIEW   Y: CLEAN HUD");
             else
-                snprintf(label, sizeof(label), "DIORAMA SPECTATOR - WAITING FOR PLAYERS\nX:OVERVIEW  Y:CLEAN HUD");
+                snprintf(label, sizeof(label), "FOLLOWING %s\nGRAB TO YOUR FACE OR X: THEIR VIEW   A/B: PLAYERS\nTRIGGER OFF THE PLAYERS OR LEFT STICK: THE ARENA", followed);
+            {
+                extern void gevrPausePlayerStats(int slot, int *points, int *kills, int *losses);
+                s32 order[MAX_PLAYER_COUNT], pts[MAX_PLAYER_COUNT], n = 0, i, j;
+                for (i = 0; i < getPlayerCount() && i < MAX_PLAYER_COUNT; i++)
+                {
+                    s32 k, l;
+                    if (!netSlotOccupied(i) || netPlayerIsSpectator(i)) continue;
+                    gevrPausePlayerStats(i, &pts[i], &k, &l);
+                    for (j = n; j > 0 && pts[order[j - 1]] < pts[i]; j--) order[j] = order[j - 1];
+                    order[j] = i;
+                    n++;
+                }
+                for (i = 0; i < n && i < 6; i++)
+                {
+                    char line[64];
+                    const char *nm = netGetSlotName(order[i]);
+                    snprintf(line, sizeof(line), "\n%s%d  %s  %d", order[i] == netSpectatorFollowing() && !gevrSpecArena() ? ">" : " ",
+                             (int)(i + 1), nm ? nm : "?", (int)pts[order[i]]);
+                    strncat(label, line, sizeof(label) - strlen(label) - 1);
+                }
+            }
         }
         else
         {
-            snprintf(label, sizeof(label), name ? "SPECTATING %s\nA:NEXT  B:PREV  Y:CLEAN HUD"
-                                                : "SPECTATING - WAITING FOR A PLAYER\nY:CLEAN HUD", name ? name : "");
+            snprintf(label, sizeof(label), followed ? "WATCHING %s\nA/B: PLAYERS   X: DIORAMA   Y: CLEAN HUD"
+                                                    : "SPECTATING - WAITING FOR A PLAYER\nX: DIORAMA   Y: CLEAN HUD", followed ? followed : "");
         }
     }
     else
@@ -24485,7 +24572,13 @@ Gfx *maybe_mp_interface(Gfx *gdl)
         gDPNoOpTag(gdl++, 0x56570000); /* VR_HUD_CAPTURE_BEGIN_H */
     }
 #endif
-    gdl = display_red_blue_on_radar(gdl);
+    {
+        /* a spectator's radar and health arcs would be its own, not the player's it
+         * watches (docs/spectator.md): none */
+        extern int gevrSpecActive(void);
+        if (!gevrSpecActive())
+            gdl = display_red_blue_on_radar(gdl);
+    }
 #ifdef GEVR
     if (g_gevrStereo)
     {

@@ -14,6 +14,12 @@
 #include "vr_mr.h"
 #include "gevr_settings.h"
 
+/* A flat game (PC flat, a phone, the browser, Apple TV) has the Diorama for its
+ * spectators (docs/spectator.md) but none of its headset drawing: no GL here. */
+#if defined(GEVR_FLAT) && !defined(GEVR_MR_NO_GL)
+#define GEVR_MR_NO_GL 1
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -123,6 +129,8 @@ static float s_aimLine[2][3];
 static int   s_alphaBlendSupported = 0;
 static int   s_mrBlockedMp         = 0; /* 1 while in online or splitscreen multiplayer (non-spectator) */
 static int   s_mrReadOnly          = 0; /* 1 online: disables character plucking & room combat */
+static int   s_specStereo          = 0; /* a spectator's Diorama in the headset (vr_mr_spectator_diorama) */
+static int   s_specFlat            = 0; /* a spectator's Diorama on a flat screen */
 
 /* Live head pose in OpenXR play space (metres, +Y up, -Z forward) */
 static bool  s_headValid = false;
@@ -151,6 +159,7 @@ static int   s_dioSpecOverview    = 0;
 static bool  s_dioSpecAutoFitDone = false;
 static float s_dioSpecPanX        = 0.0f;
 static float s_dioSpecPanZ        = 0.0f;
+static float s_dioSpecFitScale    = 0.0f;   /* the scale the whole stage fitted the table at */
 
 /* Grab state */
 static bool  s_grabbing = false;
@@ -210,6 +219,7 @@ extern "C" const char *vr_mr_blocked_reason(void) {
 }
 
 extern "C" int vr_mr_mode(void) {
+    if (s_specStereo || s_specFlat) return GEVR_MR_DIORAMA;
     /* Never allow the Diorama in online or splitscreen multiplayer: prevents
      * dollhouse ceiling X-ray / third-person wall peeking in PvP and keeps
      * multiplayer cameras & bodies 100% synced. Saved preference stays intact for Solo. */
@@ -220,14 +230,14 @@ extern "C" int vr_mr_mode(void) {
 }
 
 extern "C" int vr_mr_active(void) {
-    return (g_gevrStereo != 0 && vr_mr_mode() != GEVR_MR_OFF) ? 1 : 0;
+    return ((g_gevrStereo != 0 || s_specFlat) && vr_mr_mode() != GEVR_MR_OFF) ? 1 : 0;
 }
 
 extern "C" int vr_mr_wants_passthrough(void) {
     /* Respect the user's Passthrough toggle (VrScreenPassthrough): when on,
      * keep passthrough live in the Diorama and on pause panels; when off,
      * render over a clean black void. */
-    return (VrPlayMode != 0 && vr_mr_mode() != GEVR_MR_OFF && VrScreenPassthrough != 0) ? 1 : 0;
+    return ((VrPlayMode != 0 || s_specStereo) && !s_specFlat && vr_mr_mode() != GEVR_MR_OFF && VrScreenPassthrough != 0) ? 1 : 0;
 }
 
 extern "C" int vr_mr_needs_transparent_eye(void) {
@@ -385,6 +395,61 @@ extern "C" void vr_mr_recenter(void) {
     if (vr_mr_mode() == GEVR_MR_DIORAMA) {
         mr_place_diorama();
     }
+}
+
+/* ============================================================================
+ * A spectator's Diorama (docs/spectator.md)
+ *
+ * Anyone watching a match starts at the Diorama, whatever their Play mode: in a
+ * headset over the table (s_specStereo), on a flat screen (s_specFlat) seen by a
+ * virtual head that orbits the table (vr_mr_flat_view). Both are set each frame by
+ * the spectator's own code (port/src/gevr_spectator.c).
+ * ============================================================================ */
+extern "C" void vr_mr_spectator_diorama(int stereo, int flat) {
+    const int st = stereo ? 1 : 0;
+    const int fl = (flat && !st) ? 1 : 0;
+    if (fl != s_specFlat || st != s_specStereo) {
+        /* a new view of the table: placed, framed and fitted again */
+        s_dioPlaced = false;
+        s_dioStageYawSet = false;
+        s_dioFocusValid = false;
+        s_dioSpecAutoFitDone = false;
+        s_dioUserYaw = 0.0f;
+    }
+    s_specStereo = st;
+    s_specFlat = fl;
+}
+
+extern "C" int vr_mr_flat_diorama_active(void) { return s_specFlat; }
+
+/* the head in the play space (metres), as the Diorama last saw it: a spectator's
+ * hand brings a figure to the face (gevr_spectator.c) */
+extern "C" int vr_mr_head_play(float out[3]) {
+    if (!s_headValid || !out) return 0;
+    out[0] = s_headPos[0]; out[1] = s_headPos[1]; out[2] = s_headPos[2];
+    return 1;
+}
+
+/* The flat screen's virtual head: pitched down onto the table from distM metres. The
+ * table stands at the play space's origin, its yaw 0, so the head looks along -Z as a
+ * headset's does in front of a Diorama it placed (mr_place_diorama). */
+extern "C" void vr_mr_flat_view(float pitchRad, float distM) {
+    const float p = mr_clamp(pitchRad, 0.05f, 1.50f);
+    const float d = mr_clamp(distM, 0.15f, 8.0f);
+    s_dioPos[0] = 0.0f; s_dioPos[1] = 0.0f; s_dioPos[2] = 0.0f;
+    s_dioYaw = 0.0f;
+    s_dioPlaced = true;
+    s_dioOnTable = false;
+    s_dioAutoPlaced = false;
+    s_headPos[0] = 0.0f;
+    s_headPos[1] = d * std::sin(p);
+    s_headPos[2] = d * std::cos(p);
+    /* about +X by -p: -Z forward tips down by p */
+    s_headQuat[0] = std::sin(-0.5f * p);
+    s_headQuat[1] = 0.0f;
+    s_headQuat[2] = 0.0f;
+    s_headQuat[3] = std::cos(-0.5f * p);
+    s_headValid = true;
 }
 
 extern "C" void vr_mr_set_camera_head_pose(const float pos[3], const float quat[4]) {
@@ -578,6 +643,23 @@ extern "C" void vr_mr_diorama_set_spectator_overview(int active) {
     }
 }
 
+/* A spectator's framing (gevr_spectator.c): the arena's middle moved to a world
+ * point (the player followed, where the players are), clamped to the stage */
+extern "C" void vr_mr_diorama_spectator_pan_to(float worldX, float worldZ) {
+    if (!s_dioStageBoundsValid) return;
+    const float midX = 0.5f * (s_dioStageMinX + s_dioStageMaxX);
+    const float midZ = 0.5f * (s_dioStageMinZ + s_dioStageMaxZ);
+    const float halfX = 0.5f * (s_dioStageMaxX - s_dioStageMinX);
+    const float halfZ = 0.5f * (s_dioStageMaxZ - s_dioStageMinZ);
+    s_dioSpecPanX = mr_clamp(worldX - midX, -halfX, halfX);
+    s_dioSpecPanZ = mr_clamp(worldZ - midZ, -halfZ, halfZ);
+}
+
+/* the scale the whole stage fits the table at (0 before the first fit) */
+extern "C" float vr_mr_diorama_spectator_fit_scale(void) {
+    return s_dioSpecAutoFitDone ? s_dioSpecFitScale : 0.0f;
+}
+
 extern "C" int vr_mr_diorama_spectator_overview(void) {
     return s_dioSpecOverview;
 }
@@ -674,6 +756,7 @@ extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
             const float denom = 2.0f * radM * 0.90f * MR_UNITS_PER_METRE;
             if (denom > 1.0f && maxSpan > 10.0f) {
                 VrMrDioramaScale = mr_clamp(maxSpan / denom, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+                s_dioSpecFitScale = VrMrDioramaScale;
             }
             s_dioSpecPanX = 0.0f;
             s_dioSpecPanZ = 0.0f;

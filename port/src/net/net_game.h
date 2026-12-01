@@ -122,6 +122,11 @@ int netPlayerInRound(int slot);
 void gevrSpectatorAim(float yaw);
 int netSpectatorTarget(void);
 void netSpectatorFrame(void);
+/* the first seat's watched player, picked by gevr_spectator.c (docs/spectator.md) */
+int netSpectatorCanWatch(int slot);
+int netSpectatorFollowing(void);
+void netSpectatorFollow(int slot);
+void netSpectatorStep(int direction);
 void netSpectatorReset(void);
 void gevrGiveOnlineLoadout(void);
 void gevrEquipOnlineLoadout(void);

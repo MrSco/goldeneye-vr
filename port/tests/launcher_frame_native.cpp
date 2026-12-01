@@ -68,6 +68,7 @@ static unsigned long long VrCheatMask = ~0ULL;   // every cheat ticked
 static int VrUnlockAll = 1;
 static int customPages;
 static void gevrHapticsPage(const ImVec4 &, const ImVec4 &, const ImVec4 &) { customPages++; }
+/* SPECTATE */   // Controls > Spectating: the real page, from vr_launcher.cpp
 static void gevrModsPage(unsigned, const ImVec4 &, const ImVec4 &, const ImVec4 &) { customPages++; }
 // Play's LiveSplit row at its fullest: on, the longest address, the longest status
 int VrLiveSplit = 1;
@@ -279,9 +280,9 @@ int main() {
     pages += sweep("Apple, iCloud or Google Drive");
     s_testDriveWaiting = 1;
     pages += sweep("Apple, signing in to Google Drive");
-    // 15 a state: Comfort & display > Graphics and Mixed reality keep General and Graphics uncrowded,
-    // Play > Sync (Google Drive) joined Play's sub-tabs
-    check(pages == 7 * 15, "every settings page, Ghosts, Sync, and Multiplayer's Fun and Audio, in seven states");
+    // 16 a state: Comfort & display > Graphics and Mixed reality keep General and Graphics uncrowded,
+    // Play > Sync (Google Drive) joined Play's sub-tabs, Controls > Spectating (docs/spectator.md)
+    check(pages == 7 * 16, "every settings page, Ghosts, Sync, and Multiplayer's Fun and Audio, in seven states");
     // both tab rows fit without shrinking
     ImGuiContext &g = *ImGui::GetCurrentContext();
     int bars = 0;

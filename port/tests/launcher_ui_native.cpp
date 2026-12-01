@@ -171,20 +171,24 @@ static void settingsChecks() {
     check(activeTab == GEVR_LTAB_PLAY && activeSub == GEVR_LSUB_PLAY_GHOSTS, "deep link lands on Play > Ghosts");
 
     // Visibility table checks across all contexts: PC flat, PC VR, Quest, Mobile, iOS, tvOS
-    check(gevrLauncherSubCount(GEVR_LTAB_CONTROLS, GEVR_CTX_PC_FLAT) == 3 &&
+    /* Spectating (docs/spectator.md) is last on every platform's Controls: watching is everyone's */
+    check(gevrLauncherSubCount(GEVR_LTAB_CONTROLS, GEVR_CTX_PC_FLAT) == 4 &&
           gevrLauncherSubId(GEVR_LTAB_CONTROLS, 0, GEVR_CTX_PC_FLAT) == GEVR_LSUB_KBM &&
           gevrLauncherSubId(GEVR_LTAB_CONTROLS, 1, GEVR_CTX_PC_FLAT) == GEVR_LSUB_GAMEPAD &&
-          gevrLauncherSubId(GEVR_LTAB_CONTROLS, 2, GEVR_CTX_PC_FLAT) == GEVR_LSUB_LOOK,
-          "PC flat Controls shows Keyboard & mouse, Gamepad, Look");
-    check(gevrLauncherSubCount(GEVR_LTAB_CONTROLS, GEVR_CTX_APPLE_TV) == 2 &&
+          gevrLauncherSubId(GEVR_LTAB_CONTROLS, 2, GEVR_CTX_PC_FLAT) == GEVR_LSUB_LOOK &&
+          gevrLauncherSubId(GEVR_LTAB_CONTROLS, 3, GEVR_CTX_PC_FLAT) == GEVR_LSUB_SPECTATE,
+          "PC flat Controls shows Keyboard & mouse, Gamepad, Look, Spectating");
+    check(gevrLauncherSubCount(GEVR_LTAB_CONTROLS, GEVR_CTX_APPLE_TV) == 3 &&
           gevrLauncherSubId(GEVR_LTAB_CONTROLS, 0, GEVR_CTX_APPLE_TV) == GEVR_LSUB_GAMEPAD &&
-          gevrLauncherSubId(GEVR_LTAB_CONTROLS, 1, GEVR_CTX_APPLE_TV) == GEVR_LSUB_LOOK,
+          gevrLauncherSubId(GEVR_LTAB_CONTROLS, 1, GEVR_CTX_APPLE_TV) == GEVR_LSUB_LOOK &&
+          gevrLauncherSubId(GEVR_LTAB_CONTROLS, 2, GEVR_CTX_APPLE_TV) == GEVR_LSUB_SPECTATE,
           "Apple TV Controls hides Keyboard & mouse");
-    check(gevrLauncherSubCount(GEVR_LTAB_CONTROLS, GEVR_CTX_QUEST) == 5 &&
+    check(gevrLauncherSubCount(GEVR_LTAB_CONTROLS, GEVR_CTX_QUEST) == 6 &&
           gevrLauncherSubId(GEVR_LTAB_CONTROLS, 0, GEVR_CTX_QUEST) == GEVR_LSUB_HANDS &&
-          gevrLauncherSubId(GEVR_LTAB_CONTROLS, 4, GEVR_CTX_QUEST) == GEVR_LSUB_LOOK,
-          "Quest/PC VR Controls shows Hands, Gestures, Throwing, Haptics, Look");
-    check(gevrLauncherSubCount(GEVR_LTAB_CONTROLS, GEVR_CTX_PC_VR) == 5, "PC VR matches Quest Controls sub-tabs");
+          gevrLauncherSubId(GEVR_LTAB_CONTROLS, 4, GEVR_CTX_QUEST) == GEVR_LSUB_LOOK &&
+          gevrLauncherSubId(GEVR_LTAB_CONTROLS, 5, GEVR_CTX_QUEST) == GEVR_LSUB_SPECTATE,
+          "Quest/PC VR Controls shows Hands, Gestures, Throwing, Haptics, Look, Spectating");
+    check(gevrLauncherSubCount(GEVR_LTAB_CONTROLS, GEVR_CTX_PC_VR) == 6, "PC VR matches Quest Controls sub-tabs");
     check(gevrLauncherSubCount(GEVR_LTAB_PLAY, GEVR_CTX_PC_FLAT) == 3, "Play has General, Ghosts and Sync sub-tabs");
     check(gevrLauncherSubCount(GEVR_LTAB_COMFORT_DISPLAY, GEVR_CTX_PC_FLAT) == 2 &&
           gevrLauncherSubCount(GEVR_LTAB_COMFORT_DISPLAY, GEVR_CTX_QUEST) == 3 &&

@@ -106,6 +106,14 @@ void vr_mr_diorama_orbit(float deltaRad);
 void vr_mr_diorama_set_spectator_overview(int active);
 int  vr_mr_diorama_spectator_overview(void);
 void vr_mr_diorama_spectator_input(float leftX, float leftY, float rightX, float rightY, float dt);
+/* A spectator's Diorama, whatever the Play mode (docs/spectator.md): in the headset
+ * (stereo) or on a flat screen, where a virtual head looks on from vr_mr_flat_view */
+void vr_mr_spectator_diorama(int stereo, int flat);
+void vr_mr_diorama_spectator_pan_to(float worldX, float worldZ);
+float vr_mr_diorama_spectator_fit_scale(void);
+int  vr_mr_flat_diorama_active(void);
+int  vr_mr_head_play(float out[3]);
+void vr_mr_flat_view(float pitchRad, float distM);
 
 /* Per-XR-frame head update & GL pass hooks (called from vr_openxr.cpp) */
 void vr_mr_update_head(const float leftPos[3], const float leftQuat[4],

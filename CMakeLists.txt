@@ -498,6 +498,7 @@ if(GEVR_MOBILE)
     "${CMAKE_SOURCE_DIR}/port/vr/vr_pause_menu.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/gevr_loading.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_haptics.cpp"
+    "${CMAKE_SOURCE_DIR}/port/vr/vr_mr.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_android_jni.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/imgui/imgui.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/imgui/imgui_draw.cpp"
@@ -515,6 +516,8 @@ if(GEVR_PC)
   list(APPEND SRC_PORT_CXX "${CMAKE_SOURCE_DIR}/port/vr/vr_settings.cpp")
   # the per-gun vibration table: a pad's rumble reads it (input.c gevrRumbleGunfire)
   list(APPEND SRC_PORT_CXX "${CMAKE_SOURCE_DIR}/port/vr/vr_haptics.cpp")
+  # the Diorama, without its GL: a flat screen's spectator watches it (docs/spectator.md)
+  list(APPEND SRC_PORT_CXX "${CMAKE_SOURCE_DIR}/port/vr/vr_mr.cpp")
   # the Quest's virtual-screen target: the flat frame is drawn as on the headset
   list(APPEND SRC_PORT_CXX "${CMAKE_SOURCE_DIR}/port/vr/vr_screen.cpp")
   # the Quest's launcher and friends list in the window (port/pc/pc_launcher.cpp)
@@ -554,7 +557,7 @@ if(GEVR_HEADLESS)
   list(FILTER SRC_PORT EXCLUDE REGEX "port/fast3d/.*")
   list(FILTER SRC_PORT_CXX EXCLUDE REGEX "port/fast3d/.*")
   list(FILTER SRC_PORT_CXX EXCLUDE REGEX "port/vr/.*")
-  list(APPEND SRC_PORT_CXX "${CMAKE_SOURCE_DIR}/port/vr/vr_settings.cpp")
+  list(APPEND SRC_PORT_CXX "${CMAKE_SOURCE_DIR}/port/vr/vr_settings.cpp" "${CMAKE_SOURCE_DIR}/port/vr/vr_mr.cpp")
   file(GLOB SRC_SERVER CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/port/server/*.c" "${CMAKE_SOURCE_DIR}/port/server/*.cpp")
   list(APPEND SRC_PORT ${SRC_SERVER} ${SRC_FLAT})
 endif()

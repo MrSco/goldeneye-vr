@@ -129,6 +129,37 @@ static bool netCanFollow(int self_slot, int slot) {
            netSlotOccupied(slot) && !netSlotIsSpectator(slot) && g_playerPointers[slot] &&
            g_playerPointers[slot]->prop && !g_playerPointers[slot]->bonddead;
 }
+
+/*
+ * The first seat's choice of player is the spectator's own (gevr_spectator.c,
+ * docs/spectator.md): it picks one in the Diorama, steps through them, or jumps
+ * into their eyes. Who can be watched: in the round, not watching, alive.
+ */
+static int s_follow_step;   /* seat 0: the next frame's step through the players */
+int netSpectatorCanWatch(int slot) {
+    int self = netSlotOfLocalSeat(0);
+    return netCanFollow(self >= 0 ? self : netGetLocalSlot(), slot) ? 1 : 0;
+}
+int netSpectatorFollowing(void) { return s_follow_slot[0]; }
+void netSpectatorFollow(int slot) {
+    if (netSpectatorCanWatch(slot)) s_follow_slot[0] = slot;
+}
+void netSpectatorStep(int direction) { s_follow_step = direction < 0 ? -1 : direction > 0 ? 1 : 0; }
+
+/* The watched player's view, exactly: where they look, as their copy has it
+ * (netSyncCopyOrientation). A flat screen's spectator sees what they see. */
+static void netSpectatorTakeView(struct player *pl, const struct player *target) {
+    pl->vv_theta = target->vv_theta;
+    pl->vv_verta = target->vv_verta;
+    pl->vv_verta360 = target->vv_verta360;
+    pl->vv_costheta = target->vv_costheta;
+    pl->vv_sintheta = target->vv_sintheta;
+    pl->vv_cosverta = target->vv_cosverta;
+    pl->vv_sinverta = target->vv_sinverta;
+    pl->field_488.theta_transform = target->field_488.theta_transform;
+    pl->field_488.applied_view = target->field_488.applied_view;
+    pl->field_488.applied_view2 = target->field_488.applied_view2;
+}
 void netSpectatorFrame(void) {
     int cur = get_cur_playernum();
     int seat = netLocalSeatOfSlot(cur);
@@ -156,11 +187,15 @@ void netSpectatorFrame(void) {
     extern int VrMrSpectatorOverview;
     extern int VrMrSpectatorCleanHud;
     const bool dioOverview = (seat == 0) && netLocalIsPermanentSpectator() && vr_mr_diorama_active() && VrMrSpectatorOverview;
-    bool a = (seat == 0 && !dioOverview) ? get_button_state(1, "a") : false;
-    bool b = (seat == 0 && !dioOverview) ? get_button_state(1, "b") : false;
-    int direction = !pl->mpmenuon ? (a && !s_follow_a[seat] ? 1 : b && !s_follow_b[seat] ? -1 : 0) : 0;
+    /* the first seat steps when gevr_spectator.c says (its keys, pad and Touch
+     * buttons); a split screen's other spectators have no buttons for it */
+    int direction = 0;
+    if (seat == 0) {
+        direction = !pl->mpmenuon ? s_follow_step : 0;
+        s_follow_step = 0;
+    }
     if (direction) netTouchLocalActivity();
-    s_follow_a[seat] = a; s_follow_b[seat] = b;
+    (void)s_follow_a; (void)s_follow_b;
     int old = s_follow_slot[seat];
     if (!netCanFollow(cur, s_follow_slot[seat]) || direction) {
         int start = s_follow_slot[seat] < 0 ? cur : s_follow_slot[seat];
@@ -181,11 +216,17 @@ void netSpectatorFrame(void) {
         netSyncRemoteTile(pl, old != s_follow_slot[seat], &floory);
     }
     bondviewUpdatePlayerRoom(pl);
+    /* a flat screen's eyes are the player's own, every frame (a headset's are the
+     * spectator's head, turned to face their way once, below) */
+    extern s32 g_gevrStereo;
+    const bool flatEyes = seat != 0 || !g_gevrStereo;
+    if (flatEyes) netSpectatorTakeView(pl, target);
     if (old != s_follow_slot[seat]) {
         char label[64];
-        if (seat == 0) gevrSpectatorAim(target->vv_theta);
+        if (seat == 0 && !flatEyes) gevrSpectatorAim(target->vv_theta);
         else pl->vv_theta = target->vv_theta;
-        if (!dioOverview && !(seat == 0 && VrMrSpectatorCleanHud)) {
+        /* the flat screen's first seat names them in its own overlay (flat_spectator.cpp) */
+        if (!dioOverview && !(seat == 0 && VrMrSpectatorCleanHud) && !(seat == 0 && flatEyes)) {
             snprintf(label, sizeof(label), "SPECTATING %s", netGetSlotName(s_follow_slot[seat]));
             if (seat == 0) hudmsgTopShow(label);
             else hudmsgBottomShow(label);

@@ -225,7 +225,8 @@ static GevrKeybindApi makeApi() {
     return a;
 }
 
-static void checkLayout(const char *label, float winW, float winH, float scale, float boxW, float boxH, bool separateXY) {
+static void checkLayout(const char *label, float winW, float winH, float scale, float boxW, float boxH, bool separateXY,
+                        int tables = GEVR_KEYBIND_TABLES_BOTH) {
     ImGui::CreateContext();
     auto &io = ImGui::GetIO();
     io.IniFilename = nullptr;
@@ -242,6 +243,7 @@ static void checkLayout(const char *label, float winW, float winH, float scale, 
     GevrKeybindUiState ui;
     ui.separateXY = separateXY;
     ui.separateInit = true;
+    ui.tables = tables;
 
     for (int page = 0; page < 2; page++) {
         ImGuiWindow *box = nullptr;
@@ -386,10 +388,13 @@ int main() {
     checkLayout("PC window (1280x720)",     1280.0f, 720.0f, 1.5f, 1244.0f, 540.0f, true);
     checkLayout("VR panel (1280x960)",      1280.0f, 960.0f, 2.2f, 1244.0f, 670.0f, false);
     checkLayout("VR panel (1280x960)",      1280.0f, 960.0f, 2.2f, 1244.0f, 670.0f, true);
-    checkLayout("Pause overlay (1244x560)", 1280.0f, 960.0f, 2.2f, 1244.0f, 560.0f, false);
-    checkLayout("Pause overlay (1244x560)", 1280.0f, 960.0f, 2.2f, 1244.0f, 560.0f, true);
-    checkLayout("Pause Controls sub-tab (1244x510)", 1280.0f, 960.0f, 2.2f, 1244.0f, 510.0f, false);
-    checkLayout("Pause Controls sub-tab (1244x510)", 1280.0f, 960.0f, 2.2f, 1244.0f, 510.0f, true);
+    /* the in-game pause has room for one table: play's, or the spectator's while watching (vr_pause_menu.cpp) */
+    for (int tables = GEVR_KEYBIND_TABLES_PLAY; tables <= GEVR_KEYBIND_TABLES_SPECTATOR; tables++) {
+        checkLayout("Pause overlay (1244x560)", 1280.0f, 960.0f, 2.2f, 1244.0f, 560.0f, false, tables);
+        checkLayout("Pause overlay (1244x560)", 1280.0f, 960.0f, 2.2f, 1244.0f, 560.0f, true, tables);
+        checkLayout("Pause Controls sub-tab (1244x510)", 1280.0f, 960.0f, 2.2f, 1244.0f, 510.0f, false, tables);
+        checkLayout("Pause Controls sub-tab (1244x510)", 1280.0f, 960.0f, 2.2f, 1244.0f, 510.0f, true, tables);
+    }
 
     std::printf("PASS: PC keybinds (capture, Esc cancel, Del clear, duplicates, wheel up/down defaults, "
                 "save/load round-trip, 5 campaign labels, and no-scroll layout at PC/VR/pause sizes)\n");

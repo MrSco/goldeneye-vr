@@ -67,6 +67,7 @@ static s32 menuActingSlot(void)
 }
 extern void netHostRoundEnded(void);
 extern bool netSlotOccupied(int slot);
+extern bool netSlotIsPermanentSpectator(int slot);
 extern const char *netGetSlotName(int slot);
 extern int netVoiceSlotSpeaking(unsigned char slot);
 extern void gevrLobbySessionStopped(void);
@@ -2456,6 +2457,8 @@ static void gevrMpOptionsAutoTick(s32 slot)
         }
     }
     if (slot < 0 || slot >= MAX_PLAYER_COUNT || !s_setupOwed[slot]) return;
+    /* someone only watching arrives at the Diorama, not the match's folder (docs/spectator.md) */
+    if (netSlotIsPermanentSpectator(slot)) { s_setupOwed[slot] = 0; return; }
     pl = g_playerPointers[slot];
     /* the first frame of a warmup past that load, the player alive (a round in progress: still owed) */
     if (pl == NULL || netStageLoadCount() == s_setupLoads || netGetPhase() != 1 || pl->bonddead || g_gameOverFlag) return;

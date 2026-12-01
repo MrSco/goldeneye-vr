@@ -27,6 +27,7 @@ int interactionCount;
 int bossGetStageNum() { return stage; }
 int gevrNativePauseOpen() { return pauseOpen; }
 int gevrSpectating() { return spectator; }
+int vr_mr_active() { return 0; }   /* the Diorama's flat controls (vr_mr.cpp): off */
 int gevrCoopLocalDowned() { return downed; }
 bool netIsActive() { return connected; }
 int netGetLocalSlot() { return localSlot; }

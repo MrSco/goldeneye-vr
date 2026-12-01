@@ -37,6 +37,7 @@
 extern SDL_Window *wnd;   // flat_window.cpp
 #ifdef GEVR_FLAT
 extern "C" void flatTouchDraw(int winW, int winH);   // flat_touch.cpp: the on-screen controls
+extern "C" void flatSpectatorDraw(int winW, int winH);   // flat_spectator.cpp: a spectator's overlay
 extern "C" int gevrNativePauseOpen(void);            // input.c: the in-game panel or the online pause
 extern "C" void gevrNativePauseRender(void);         // vr_pause_menu.cpp
 extern "C" int flatTouchEditing(void);               // flat_touch.cpp: the layout editor is up
@@ -227,6 +228,7 @@ bool vr_screen_present(unsigned int srcArrayTex, int w, int h)
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 #ifdef GEVR_FLAT
+    flatSpectatorDraw(winW, winH);
     flatTouchDraw(winW, winH);
 #endif
 #ifdef GEVR_PC

@@ -59,8 +59,16 @@ GevrPanelUi panelUi;
 GevrFriendsUiState friendsUi;
 #ifdef GEVR_FLAT
 GevrKeybindUiState keybindUi;
-void drawPauseKbm() { gevrDrawKbmPage(gevrKeybindLive(), keybindUi, VrCampaign); }
-void drawPauseGamepad() { gevrDrawGamepadPage(gevrKeybindLive(), keybindUi, VrCampaign); }
+/* the pause has room for one binds table: the spectator's while watching a match (docs/spectator.md) */
+extern "C" int gevrSpecActive(void);
+void drawPauseKbm() {
+    keybindUi.tables = gevrSpecActive() ? GEVR_KEYBIND_TABLES_SPECTATOR : GEVR_KEYBIND_TABLES_PLAY;
+    gevrDrawKbmPage(gevrKeybindLive(), keybindUi, VrCampaign);
+}
+void drawPauseGamepad() {
+    keybindUi.tables = gevrSpecActive() ? GEVR_KEYBIND_TABLES_SPECTATOR : GEVR_KEYBIND_TABLES_PLAY;
+    gevrDrawGamepadPage(gevrKeybindLive(), keybindUi, VrCampaign);
+}
 #endif
 // The Friends side panel here: joining leaves the mission (the launcher joins),
 // and inviting needs this match's lobby to be open.

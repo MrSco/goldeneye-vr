@@ -9,6 +9,7 @@
 #include "gevr_gexweapon.h"
 #include "gevr_bodyslot.h"
 #endif
+#include "gevr_spectator.h"
 #include <string.h>
 #include <stddef.h>
 #include <ctype.h>
@@ -507,6 +508,10 @@ static s32 mouseX, mouseY;
 static s32 mouseDX, mouseDY;
 static u32 mouseButtons;
 static s32 mouseWheel = 0;
+/* the prompts' device (inputLastDevice): INPUT_DEVICE_*, and the pad that last
+ * pressed (inputPadFamily names its buttons) */
+static s32 s_promptDevice = INPUT_DEVICE_KBM;
+static SDL_JoystickID s_promptPad = -1;
 
 static s32 mouseLocked = 0;
 #ifdef GEVR_IOS
@@ -573,7 +578,13 @@ static const char *ckNames[CK_TOTAL_COUNT] = {
         "CK_4000",
         "CK_8000",
         "RESTART_MISSION",
-        "CROUCH"
+        "CROUCH",
+        "SPEC_SELECT",
+        "SPEC_VIEW",
+        "SPEC_NEXT",
+        "SPEC_PREV",
+        "SPEC_BACK",
+        "SPEC_HUD"
 };
 
 static const char *vkPunctNames[] = {
@@ -680,6 +691,13 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
             { CK_STICK_YPOS,    SDL_SCANCODE_UP,     0                   },
             { CK_RESTART,       SDL_SCANCODE_BACKSPACE, 0                },
             { CK_CROUCH,        SDL_SCANCODE_C,      SDL_SCANCODE_LCTRL  },
+            /* watching (docs/spectator.md): read only then, so play's keys are free to share */
+            { CK_SPEC_SELECT,   VK_MOUSE_LEFT,       0                   },
+            { CK_SPEC_VIEW,     SDL_SCANCODE_SPACE,  SDL_SCANCODE_V      },
+            { CK_SPEC_NEXT,     SDL_SCANCODE_E,      0                   },
+            { CK_SPEC_PREV,     SDL_SCANCODE_Q,      0                   },
+            { CK_SPEC_BACK,     SDL_SCANCODE_BACKSPACE, VK_MOUSE_X1      },
+            { CK_SPEC_HUD,      SDL_SCANCODE_H,      0                   },
     };
 
     static const u32 pcjoybinds[][2] = {
@@ -698,6 +716,12 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
             { CK_C_L,    SDL_CONTROLLER_BUTTON_DPAD_LEFT     },
             { CK_ACCEPT, SDL_CONTROLLER_BUTTON_A             },
             { CK_CANCEL, SDL_CONTROLLER_BUTTON_B             },
+            { CK_SPEC_SELECT, SDL_CONTROLLER_BUTTON_A        },
+            { CK_SPEC_VIEW,   SDL_CONTROLLER_BUTTON_Y        },
+            { CK_SPEC_NEXT,   SDL_CONTROLLER_BUTTON_RIGHTSHOULDER },
+            { CK_SPEC_PREV,   SDL_CONTROLLER_BUTTON_LEFTSHOULDER },
+            { CK_SPEC_BACK,   SDL_CONTROLLER_BUTTON_B        },
+            { CK_SPEC_HUD,    SDL_CONTROLLER_BUTTON_BACK     },
     };
 #else
     static const u32 pckbbinds[][3] = {
@@ -2012,6 +2036,7 @@ static int inputEventFilter(void *data, SDL_Event *event)
             if (!lastKey) {
                 lastKey = VK_MOUSE_BEGIN - 1 + event->button.button;
             }
+            s_promptDevice = INPUT_DEVICE_KBM;
 #ifdef GEVR_FLAT
             s_lastDevice = JOIN_OWN;
             s_ownPresses++;
@@ -2027,6 +2052,7 @@ static int inputEventFilter(void *data, SDL_Event *event)
             if (!lastKey && !event->key.repeat) {
                 lastKey = VK_KEYBOARD_BEGIN + event->key.keysym.scancode;
             }
+            s_promptDevice = INPUT_DEVICE_KBM;
 #ifdef GEVR_FLAT
             s_lastDevice = JOIN_OWN;   /* the join page's player 1, if it chose Multiplayer */
             if (!event->key.repeat) s_ownPresses++;
@@ -2038,6 +2064,7 @@ static int inputEventFilter(void *data, SDL_Event *event)
             s_lastDevice = JOIN_OWN;
             s_ownPresses++;
             s_ownTap = 1;
+            s_promptDevice = INPUT_DEVICE_TOUCH;
             break;
 #endif
 
@@ -2045,6 +2072,8 @@ static int inputEventFilter(void *data, SDL_Event *event)
 #ifdef GEVR_FLAT
             s_lastDevice = event->cbutton.which;
 #endif
+            s_promptDevice = INPUT_DEVICE_PAD;
+            s_promptPad = event->cbutton.which;
             if (!lastKey) {
                 lastKey = VK_JOY1_BEGIN + event->cbutton.button;
                 SDL_GameController *ctrl = SDL_GameControllerFromInstanceID(event->cdevice.which);
@@ -2056,6 +2085,11 @@ static int inputEventFilter(void *data, SDL_Event *event)
             break;
 
         case SDL_CONTROLLERAXISMOTION:
+            /* a stick or trigger pushed well past its rest: the pad is in hand */
+            if (event->caxis.value > 16000 || event->caxis.value < -16000) {
+                s_promptDevice = INPUT_DEVICE_PAD;
+                s_promptPad = event->caxis.which;
+            }
             if (event->caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || event->caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
                 static u8 trigDown[INPUT_MAX_CONTROLLERS][2];
                 SDL_GameController *ctrl = SDL_GameControllerFromInstanceID(event->cdevice.which);
@@ -3977,26 +4011,54 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                     vrSettingsSave();
                     mrChanged = false;
                 }
-                if (permSpec && g_gevrStereo && !menu && !nativePause && !fitting && !adjusting) {
+                /*
+                 * Watching (docs/spectator.md, gevr_spectator.c): A and B step through
+                 * the players, X goes into the one followed's eyes or back over the table,
+                 * Y the clean HUD. At the table the right stick turns and sizes it and the
+                 * left pans the arena (off a player followed: the arena again); a hand
+                 * points at a figure and the trigger follows it, or the grip takes it and
+                 * brought to the face goes into that player's eyes.
+                 */
+                if (permSpec && !menu && !nativePause && !fitting && !adjusting) {
+                    static bool specAWas = false, specBWas = false;
+                    const bool aDown = get_button_state(1, "a") && !leftGrip && !rightGrip;
+                    const bool bDown = get_button_state(1, "b") && !leftGrip && !rightGrip;
                     const bool xDown = get_button_state(0, "x") && !leftGrip && !rightGrip;
                     const bool yDown = get_button_state(0, "y") && !leftGrip && !rightGrip && !s_menuHeld;
-                    if (vr_mr_diorama_active()) {
+                    const bool atTable = vr_mr_diorama_active() && gevrSpecView() == GEVR_SPEC_DIORAMA;
+                    (void)vr_mr_diorama_set_spectator_overview;
+                    if (atTable) {
+                        const bool pan = fabsf(left.x) > 0.3f || fabsf(left.y) > 0.3f;
+                        if (pan && !gevrSpecArena()) gevrSpecFocus(-1);
                         vr_mr_diorama_spectator_input(left.x, left.y, right.x, right.y, dt);
-                        if (xDown && !specToggleOverviewWas) {
-                            VrMrSpectatorOverview = VrMrSpectatorOverview ? 0 : 1;
-                            vr_mr_diorama_set_spectator_overview(VrMrSpectatorOverview);
-                            vrSettingsSave();
-                            gevrNotifyModeChange(VrMrSpectatorOverview ? "Spectator: Full arena" : "Spectator: Follow player");
+                    }
+                    gevrSpecVrHands(get_button_state(0, "trigger"), get_button_state(1, "trigger"),
+                                    get_button_state(0, "grip"), get_button_state(1, "grip"));
+                    if (aDown && !specAWas) gevrSpecStep(1);
+                    if (bDown && !specBWas) gevrSpecStep(-1);
+                    if (xDown && !specToggleOverviewWas) {
+                        if (gevrSpecView() == GEVR_SPEC_DIORAMA) {
+                            gevrSpecJumpIn(-1);
+                            const char *name = netGetSlotName(netSpectatorFollowing());
+                            char note[48];
+                            snprintf(note, sizeof(note), "Watching %s", name ? name : "player");
+                            gevrNotifyModeChange(note);
+                        } else {
+                            gevrSpecBack();
+                            gevrNotifyModeChange("Diorama");
                         }
                     }
                     if (yDown && !specToggleCleanWas) {
-                        VrMrSpectatorCleanHud = VrMrSpectatorCleanHud ? 0 : 1;
+                        gevrSpecToggleCleanHud();
                         vrSettingsSave();
                         gevrNotifyModeChange(VrMrSpectatorCleanHud ? "Clean HUD: On" : "Clean HUD: Off");
                     }
+                    specAWas = aDown;
+                    specBWas = bDown;
                     specToggleOverviewWas = xDown;
                     specToggleCleanWas = yDown;
                 } else {
+                    gevrSpecVrHands(0, 0, 0, 0);
                     specToggleOverviewWas = false;
                     specToggleCleanWas = false;
                 }
@@ -4171,6 +4233,10 @@ s32 inputReadController(s32 idx, OSContPad *npad)
     if ((gevrSpectating() || gevrCoopLocalDowned()) && g_CurrentPlayer && !g_CurrentPlayer->mpmenuon) {
         npad->stick_x = npad->stick_y = npad->rstick_x = npad->rstick_y = 0;
         npad->button &= ~(Z_TRIG | A_BUTTON | B_BUTTON | L_CBUTTONS | R_CBUTTONS | U_CBUTTONS | D_CBUTTONS);
+        /* a spectator sees what the player watched sees (docs/spectator.md): no aim
+         * of its own, so no crosshair on a right click (owner, 2026-12-01); the
+         * watching keys are gevr_spectator.c's. START still opens the pause. */
+        if (gevrSpectating()) npad->button &= START_BUTTON;
         gevrTurnAxis = 0;
         if (gevrCoopLocalDowned()) gevrVrTriggerDown[0] = gevrVrTriggerDown[1] = 0;
     }
@@ -4396,7 +4462,9 @@ void inputUpdate(void)
                 sysLogPrintf(LOG_NOTE, "input: mouse taken for looking in play (Escape gives it back)");
             }
         }
-        const s32 hold = mouseLockMode != MLOCK_OFF && mouseCaptureArmed && focused && !frontEnd && !panel;
+        extern int gevrSpecWantsPointer(void);   /* gevr_spectator.c: a spectator points at players */
+        const s32 hold = mouseLockMode != MLOCK_OFF && mouseCaptureArmed && focused && !frontEnd && !panel
+            && !gevrSpecWantsPointer();
         if (hold != mouseLocked) {
             if (scripted) {
                 mouseLocked = hold;
@@ -6012,6 +6080,38 @@ const char *inputGetKeyDisplayName(s32 vk)
     }
     if (vk >= VK_JOY_BEGIN && vk < VK_VR_BEGIN) {
         const u32 btn = (u32)(vk - VK_JOY_BEGIN) % INPUT_MAX_CONTROLLER_BUTTONS;
+        /* the pad in hand's own names (a PlayStation's shapes, a Nintendo's
+         * shoulders): the Controls pages and every prompt say what is printed on it */
+        const s32 family = inputPadFamily();
+        if (family == INPUT_PAD_PLAYSTATION) {
+            switch (btn) {
+                case SDL_CONTROLLER_BUTTON_A:             return "Cross";
+                case SDL_CONTROLLER_BUTTON_B:             return "Circle";
+                case SDL_CONTROLLER_BUTTON_X:             return "Square";
+                case SDL_CONTROLLER_BUTTON_Y:             return "Triangle";
+                case SDL_CONTROLLER_BUTTON_BACK:          return "Create";
+                case SDL_CONTROLLER_BUTTON_GUIDE:         return "PS";
+                case SDL_CONTROLLER_BUTTON_START:         return "Options";
+                case SDL_CONTROLLER_BUTTON_LEFTSTICK:     return "L3";
+                case SDL_CONTROLLER_BUTTON_RIGHTSTICK:    return "R3";
+                case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:  return "L1";
+                case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return "R1";
+                case 30:                                  return "L2";
+                case 31:                                  return "R2";
+                default: break;
+            }
+        } else if (family == INPUT_PAD_NINTENDO) {
+            switch (btn) {
+                case SDL_CONTROLLER_BUTTON_BACK:          return "-";
+                case SDL_CONTROLLER_BUTTON_GUIDE:         return "Home";
+                case SDL_CONTROLLER_BUTTON_START:         return "+";
+                case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:  return "L";
+                case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return "R";
+                case 30:                                  return "ZL";
+                case 31:                                  return "ZR";
+                default: break;
+            }
+        }
         switch (btn) {
             case SDL_CONTROLLER_BUTTON_A:             return "Pad A";
             case SDL_CONTROLLER_BUTTON_B:             return "Pad B";
@@ -6034,6 +6134,101 @@ const char *inputGetKeyDisplayName(s32 vk)
         }
     }
     return inputGetKeyName(vk);
+}
+
+/* ---- The device in hand, for prompts (docs/spectator.md) ---- */
+
+s32 inputLastDevice(void)
+{
+    return s_promptDevice;
+}
+
+/* the pad that pressed last, else player 1's: whose names the prompts use */
+s32 inputPadFamily(void)
+{
+    SDL_GameController *pad = s_promptPad >= 0 ? SDL_GameControllerFromInstanceID(s_promptPad) : NULL;
+    if (!pad) pad = pads[0];
+    if (!pad) return INPUT_PAD_XBOX;
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+    switch (SDL_GameControllerGetType(pad)) {
+        case SDL_CONTROLLER_TYPE_PS3:
+        case SDL_CONTROLLER_TYPE_PS4:
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+        case SDL_CONTROLLER_TYPE_PS5:
+#endif
+            return INPUT_PAD_PLAYSTATION;
+        case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO:
+#if SDL_VERSION_ATLEAST(2, 24, 0)
+        case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+        case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+        case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+#endif
+            return INPUT_PAD_NINTENDO;
+        default:
+            break;
+    }
+#endif
+    return INPUT_PAD_XBOX;
+}
+
+/* the first of player 1's binds for ck on the device last used, as printed on
+ * it: "Pad A" is "A" here, the device already being a pad */
+const char *inputPromptName(u32 ck)
+{
+    if (ck >= CK_TOTAL_COUNT) return "";
+    const s32 wantPad = s_promptDevice == INPUT_DEVICE_PAD;
+    for (s32 i = 0; i < INPUT_MAX_BINDS; ++i) {
+        const u32 vk = binds[0][ck][i];
+        if (!vk) continue;
+        const s32 isPad = vk >= VK_JOY_BEGIN && vk < VK_VR_BEGIN;
+        if (isPad != wantPad) continue;
+        const char *name = inputGetKeyDisplayName((s32)vk);
+        if (isPad && !strncmp(name, "Pad ", 4)) name += 4;
+        return name;
+    }
+    return "";
+}
+
+/* a spectator's input this frame (gevr_spectator.c): player 1's devices */
+void inputSpecRead(GevrSpecInput *in)
+{
+    static u32 prevHeld;
+    u32 held = 0;
+    memset(in, 0, sizeof(*in));
+    if (inputIsBindingCapture() || inputIsTextInputActive()) {
+        prevHeld = 0;
+        return;
+    }
+    for (u32 a = 0; a <= CK_SPEC_HUD - CK_SPEC_SELECT; a++) {
+        if (inputBindPressed(0, CK_SPEC_SELECT + a)) held |= 1u << a;
+    }
+    in->held = held;
+    in->pressed = held & ~prevHeld;
+    prevHeld = held;
+#ifdef GEVR_PC_FLAT
+    in->pointer = inputMenuPointer(&in->u, &in->v) != 0;
+    in->mouseL = (mouseButtons & SDL_BUTTON_LMASK) != 0;
+    in->mouseR = (mouseButtons & SDL_BUTTON_RMASK) != 0;
+    in->mouseM = (mouseButtons & SDL_BUTTON_MMASK) != 0;
+    in->mouseDX = mouseDX;
+    in->mouseDY = mouseDY;
+    in->wheel = (mouseButtons & WHEEL_UP_MASK) ? 1 : (mouseButtons & WHEEL_DN_MASK) ? -1 : 0;
+#endif
+    in->pan[0] = (f32)(inputBindPressed(0, CK_C_R) - inputBindPressed(0, CK_C_L));
+    in->pan[1] = (f32)(inputBindPressed(0, CK_C_U) - inputBindPressed(0, CK_C_D));
+    in->orbit[0] = (f32)(inputBindPressed(0, CK_STICK_XPOS) - inputBindPressed(0, CK_STICK_XNEG));
+    in->orbit[1] = (f32)(inputBindPressed(0, CK_STICK_YPOS) - inputBindPressed(0, CK_STICK_YNEG));
+    {
+        float st[4], tr[2];
+        unsigned int b = 0;
+        if (inputPadVrState(st, tr, &b)) {
+            for (s32 i = 0; i < 2; i++) {
+                if (fabsf(st[i]) > fabsf(in->pan[i])) in->pan[i] = st[i];
+                if (fabsf(st[2 + i]) > fabsf(in->orbit[i])) in->orbit[i] = st[2 + i];
+            }
+            in->zoom = (tr[1] > 0.1f ? tr[1] : 0.f) - (tr[0] > 0.1f ? tr[0] : 0.f);
+        }
+    }
 }
 
 const char *inputGetContKeyName(u32 ck)

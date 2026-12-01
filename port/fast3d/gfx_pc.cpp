@@ -182,6 +182,12 @@ static unsigned gevr_head_hud_depth;
 int gevrVrScreenMode = 1;
 static bool gevr_screen_pass = false;
 extern "C" int VrFog;   // Graphics -> Fog: 1 Original (default), 0 Off (vr_settings)
+/* A flat screen's spectator Diorama (docs/spectator.md) sees the arena from far off at
+ * its own size: the level's fog, measured from that eye, would grey all of it. Fog Off
+ * for those frames, the setting left alone (bondview2.c sets it each frame). */
+static bool s_gevrFogSuppressed;
+extern "C" void gfx_set_fog_suppressed(int on) { s_gevrFogSuppressed = on != 0; }
+static inline bool gevr_fog_on(void) { return VrFog && !s_gevrFogSuppressed; }
 /* The flat PC game (docs/pc-platforms.md): a window and no headset session.
  * PCVR (P2) answers false while its session runs. */
 #ifdef GEVR_FLAT
@@ -3036,7 +3042,7 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
              * fog lost fog all along it. GoldenEye's own fog is redone per
              * triangle in gfx_sp_tri1 (gevr_n64_fog_tri). Fog Off: none.
              */
-            d->fog = !VrFog ? 0.0f : (s_beanRoomFogLinear && gevr_screen_pass) ? fog_z : clampf(fog_z, 0.f, 255.f);
+            d->fog = !gevr_fog_on() ? 0.0f : (s_beanRoomFogLinear && gevr_screen_pass) ? fog_z : clampf(fog_z, 0.f, 255.f);
         } else {
             d->fog = rdp.fog_color.a;
         }
@@ -3574,7 +3580,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
      * cartridge has it: DAB's G_FOG_VERTEX_EXT, which its GoldenEye levels set
      * (env.c envStartFog). A static mesh run works its fog out in its shader.
      */
-    const bool n64Fog = use_fog && VrFog && gevr_screen_pass && (rsp.geometry_mode & G_FOG) && !s_beanRoomFogLinear &&
+    const bool n64Fog = use_fog && gevr_fog_on() && gevr_screen_pass && (rsp.geometry_mode & G_FOG) && !s_beanRoomFogLinear &&
                         !is_rect && !s_gevrMeshProbe;
     if (n64Fog) {
         cc_options |= (uint64_t)SHADER_OPT_FOG_VERTEX;
@@ -5417,7 +5423,7 @@ static bool gevr_mesh_draw_run(GevrStaticMesh* m, const GevrStaticMeshRun* run, 
         // Bean's line unclamped at the corners on the flat screen (the fragment clamps, see gfx_sp_vertex)
         // (uMeshFogEye.z, gfx_opengl.cpp)
         params.fog_radial[2] = params.fog_linear && gevr_screen_pass ? 1.0f : 0.0f;
-        if (!VrFog && params.fog_enabled) {   // Fog Off: a line of nothing
+        if (!gevr_fog_on() && params.fog_enabled) {   // Fog Off: a line of nothing
             params.fog_linear = true;
             params.fog_mul = 0.0f;
             params.fog_offset = 0.0f;

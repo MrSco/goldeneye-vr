@@ -980,6 +980,12 @@ Gfx* lvlRender(Gfx* DL)
             set_cur_player(0);
         }
         gevrStereoFrame(g_CurrentStageToLoad != LEVELID_TITLE);
+        {
+            /* a spectator's view, controls and Diorama (docs/spectator.md), once the
+             * frame's stereo is decided */
+            extern void gevrSpecFrame(void);
+            gevrSpecFrame();
+        }
     }
 #endif
     gSPSegment(DL++, SPSEGMENT_PHYSICAL, NULL);
@@ -1083,13 +1089,19 @@ Gfx* lvlRender(Gfx* DL)
                 extern float gevrVrFov(void);
                 extern float gevrVrAspect(void);
 
-                if (g_gevrStereo)
+                /* the Diorama, in a headset or a flat screen's spectator's (docs/spectator.md):
+                 * the far plane past the whole table. A flat screen sees the arena at its own
+                 * size from metres off the table times the scale, so further still. */
                 {
                     extern int vr_mr_diorama_active(void);
                     static f32 s_mrSavedZFar = 0.0f;
+                    const f32 dioFar = g_gevrStereo ? 35000.0f : 90000.0f;
                     f32 zr[2];
-                    viSetFovY(gevrVrFov());
-                    viSetAspect(gevrVrAspect());
+                    if (g_gevrStereo)
+                    {
+                        viSetFovY(gevrVrFov());
+                        viSetAspect(gevrVrAspect());
+                    }
                     viGetZRange(zr);
                     if (vr_mr_diorama_active())
                     {
@@ -1097,9 +1109,9 @@ Gfx* lvlRender(Gfx* DL)
                         {
                             s_mrSavedZFar = zr[1];
                         }
-                        if (zr[1] < 35000.0f)
+                        if (zr[1] < dioFar)
                         {
-                            viSetZRange(zr[0], 35000.0f);
+                            viSetZRange(zr[0], dioFar);
                         }
                     }
                     else if (s_mrSavedZFar > 0.0f)

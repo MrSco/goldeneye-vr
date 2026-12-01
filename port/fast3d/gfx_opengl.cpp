@@ -1369,10 +1369,13 @@ void gfx_opengl_vr_hud_full_size(bool full)
     }
 }
 
-/* Tabletop Diorama clip-box + Dollhouse ceiling cutoff state (shared with Web Spectator Mode). */
+/* The Diorama's cutaway box on a single-view game: a flat screen's spectator
+ * (docs/spectator.md, bondview2.c). The vertex shader rebuilds each vertex's view
+ * position from its clip position with the projection's x and y scales (uHeadP). */
 static int s_dioramaClipEnabled = 0;
 static float s_dioramaMat[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
 static float s_dioramaBounds[4] = { 1e6f, 1e6f, 1e6f, -1e6f };
+static float s_dioramaHeadP[2] = { 1.0f, 1.0f };
 
 static void gfx_opengl_apply_diorama_uniforms(struct ShaderProgram *prg)
 {
@@ -1381,12 +1384,18 @@ static void gfx_opengl_apply_diorama_uniforms(struct ShaderProgram *prg)
     if (s_dioramaClipEnabled) {
         if (prg->dioramaMatLocation >= 0) glUniformMatrix4fv(prg->dioramaMatLocation, 1, GL_FALSE, s_dioramaMat);
         if (prg->dioramaBoundsLocation >= 0) glUniform4fv(prg->dioramaBoundsLocation, 1, s_dioramaBounds);
+        if (!use_multiview && prg->scopeHeadPLocation >= 0) glUniform2f(prg->scopeHeadPLocation, s_dioramaHeadP[0], s_dioramaHeadP[1]);
     }
 }
 
-extern "C" void gfx_opengl_set_diorama_clip(int enabled, const float clipMat16[16], float halfX, float halfY, float halfZ, float roofHeight)
+extern "C" void gfx_opengl_set_diorama_clip(int enabled, const float clipMat16[16], float halfX, float halfY, float halfZ, float roofHeight,
+                                            float p00, float p11)
 {
     s_dioramaClipEnabled = enabled ? 1 : 0;
+    if (p00 > 1e-6f && p11 > 1e-6f) {
+        s_dioramaHeadP[0] = p00;
+        s_dioramaHeadP[1] = p11;
+    }
     if (clipMat16) memcpy(s_dioramaMat, clipMat16, sizeof(s_dioramaMat));
     s_dioramaBounds[0] = halfX;
     s_dioramaBounds[1] = halfY;

@@ -1,0 +1,239 @@
+/*
+ * Watching a match (docs/spectator.md): port/src/gevr_spectator.c, the real file,
+ * over stand-ins for the net, the game, the input and the Diorama. What the owner
+ * asked for on 2026-12-01, as behaviour:
+ *   - a spectator starts at the Diorama, on a flat screen too, the whole arena in view;
+ *   - it never steers a camera of its own in a player's eyes (net_player_sync.c takes
+ *     the player's view) and a click picks a player, a second their eyes;
+ *   - back out a step at a time: eyes -> Diorama following them -> the arena;
+ *     one right click is one step, not two (the release used to step again);
+ *   - the picture's projection is GoldenEye's handedness (a player to the right of
+ *     the view shows right of the middle) and a body under the pointer is picked;
+ *   - a headset's hand grabs a figure off the table, and at the face goes into its eyes;
+ *   - the arena is cut at the floor most players stand on, taken only once held;
+ *   - the prompts are the device in hand's buttons.
+ */
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdbool.h>
+#include <PR/ultratypes.h>
+#include "gevr_spectator.h"
+#include "input.h"
+
+static int fails;
+#define CHECK(c, m) do { if (!(c)) { printf("FAIL: %s\n", m); fails++; } } while (0)
+
+/* ---- the world: four slots, 0..2 players, 3 this spectator ---- */
+static float s_pos[4][3];
+static float s_feet[4];
+static int s_alive[4] = { 1, 1, 1, 0 };
+static int s_following = 0, s_step;
+static u64 s_now = 1000000;
+static GevrSpecInput s_in;
+static int s_device = INPUT_DEVICE_KBM, s_family = INPUT_PAD_XBOX;
+static int s_mrStereo = -1, s_mrFlat = -1, s_jumpLogged;
+static float s_hand[2][3], s_head[3] = { 0, 1.5f, 0 };
+static int s_handOk;
+static float s_panTo[2];
+static int s_panned;
+
+s32 g_gevrStereo;
+void *g_CurrentPlayer;
+float VrMrDioramaScale = 30.0f;
+int VrMrSpectatorOverview = 1, VrMrSpectatorCleanHud;
+
+bool netIsActive(void) { return true; }
+bool netLocalIsPermanentSpectator(void) { return true; }
+s32 bossGetStageNum(void) { return 27; }
+int gevrSpecLocalReady(void) { return 1; }
+int gevrNativePauseOpen(void) { return 0; }
+int gevrSpecPlayerPos(int slot, float eye[3], float *feetY, int *alive) {
+    if (slot < 0 || slot > 2) return 0;
+    memcpy(eye, s_pos[slot], sizeof(float) * 3);
+    *feetY = s_feet[slot];
+    *alive = s_alive[slot];
+    return 1;
+}
+void gevrPausePlayerStats(int slot, int *p, int *k, int *l) { *p = 3 - slot; *k = 3 - slot; *l = slot; }
+int gevrPauseMatchClock(char *t, unsigned n) { snprintf(t, n, "9:00 left"); return 1; }
+int netLocalSeatOfSlot(int slot) { return slot == 3 ? 0 : -1; }
+void vr_mr_spectator_diorama(int stereo, int flat) { s_mrStereo = stereo; s_mrFlat = flat; }
+void vr_mr_flat_view(float p, float d) { (void)p; (void)d; }
+void vr_mr_diorama_orbit(float d) { (void)d; }
+void vr_mr_diorama_spectator_input(float a, float b, float c, float d, float e) { (void)a; (void)b; (void)c; (void)d; (void)e; }
+void vr_mr_diorama_spectator_pan_to(float x, float z) { s_panTo[0] = x; s_panTo[1] = z; s_panned = 1; }
+float vr_mr_diorama_spectator_fit_scale(void) { return 60.0f; }
+int netSpectatorCanWatch(int slot) { return slot >= 0 && slot <= 2 && s_alive[slot]; }
+void netSpectatorFollow(int slot) { if (netSpectatorCanWatch(slot)) s_following = slot; }
+int netSpectatorFollowing(void) { return s_following; }
+void netSpectatorStep(int d) { s_step = d; if (d) s_following = (s_following + d + 3) % 3; }
+bool netSlotOccupied(int slot) { return slot >= 0 && slot <= 3; }
+bool netSlotIsSpectator(int slot) { return slot == 3; }
+const char *netGetSlotName(int slot) { static const char *n[] = { "Alpha", "Bravo", "Charlie", "Watcher" }; return slot >= 0 && slot < 4 ? n[slot] : NULL; }
+int netGetActiveSlotTeam(int slot) { (void)slot; return 2; }
+int netGetSlotPlatform(int slot) { (void)slot; return 2; }
+int netGetSlotPing(int slot) { (void)slot; return 30; }
+int netStageIndexOf(uint8_t id) { (void)id; return 0; }
+const char *netStageName(int idx) { (void)idx; return "Bunker II"; }
+void inputSpecRead(GevrSpecInput *in) { *in = s_in; }
+s32 inputLastDevice(void) { return s_device; }
+s32 inputPadFamily(void) { return s_family; }
+const char *inputPromptName(u32 ck) {
+    if (s_device == INPUT_DEVICE_PAD) {
+        if (ck == CK_SPEC_SELECT) return s_family == INPUT_PAD_PLAYSTATION ? "Cross" : "A";
+        if (ck == CK_SPEC_BACK) return s_family == INPUT_PAD_PLAYSTATION ? "Circle" : "B";
+        return "RB";
+    }
+    return ck == CK_SPEC_SELECT ? "L-Click" : "Key";
+}
+void sysLogPrintf(s32 l, const char *f, ...) { (void)l; if (strstr(f, "eyes")) s_jumpLogged++; }
+u64 sysGetMicroseconds(void) { return s_now; }
+int gevrVrGripPosePlay(int hand, float pos[3], float quat[4]) {
+    if (!s_handOk) return 0;
+    memcpy(pos, s_hand[hand], sizeof(float) * 3);
+    quat[0] = quat[1] = quat[2] = 0; quat[3] = 1;   /* pointing along -Z */
+    return 1;
+}
+/* the table: a world unit is a hundredth of a metre (1:1 for the test) */
+int vr_mr_world_to_play(const float w[3], float out[3]) { out[0] = w[0] / 100.0f; out[1] = w[1] / 100.0f; out[2] = w[2] / 100.0f; return 1; }
+int vr_mr_head_play(float out[3]) { memcpy(out, s_head, sizeof(s_head)); return 1; }
+int vr_mr_diorama_active(void) { return s_mrStereo == 1 || s_mrFlat == 1; }
+int trigger_haptic_vibration_c(int h, float a, float d) { (void)h; (void)a; (void)d; return 0; }
+void gevrNotifyModeChange(const char *t) { (void)t; }
+
+#define SPEC(ck) (1u << ((ck) - CK_SPEC_SELECT))
+
+static void frame(void) { s_now += 16667; gevrSpecFrame(); memset(&s_in, 0, sizeof(s_in)); }
+static void press(u32 ck) { s_in.pressed = s_in.held = SPEC(ck); frame(); }
+static void pointAt(float u, float v) { s_in.pointer = 1; s_in.u = u; s_in.v = v; }
+
+int main(void) {
+    /* three players on one floor, one a storey up */
+    float pos[3][3] = { { 0, 60, 0 }, { 300, 60, 0 }, { -300, 360, 400 } };
+    memcpy(s_pos, pos, sizeof(pos));
+    s_feet[0] = s_feet[1] = 0; s_feet[2] = 300;
+
+    /* 1. a flat screen's spectator starts at the Diorama, the whole arena */
+    frame();
+    CHECK(gevrSpecActive() && gevrSpecView() == GEVR_SPEC_DIORAMA && gevrSpecArena(), "a spectator starts at the Diorama, the arena");
+    CHECK(s_mrFlat == 1 && s_mrStereo == 0, "a flat screen's Diorama, not a headset's");
+    CHECK(gevrSpecWantsPointer(), "the mouse stays a pointer for picking players");
+
+    /* 2. GoldenEye's handedness: look down -Y from above, up the screen = +Z */
+    {
+        const float cam[3] = { 0, 1000, 0 }, look[3] = { 0, -1, 0 }, up[3] = { 0, 0, 1 };
+        gevrSpecNoteCamera(cam, look, up, 60.0f, 1.0f);
+        float u, v;
+        const float mid[3] = { 0, 0, 0 }, ahead[3] = { 0, 0, 200 }, side[3] = { -200, 0, 0 };
+        CHECK(gevrSpecProject(mid, &u, &v) && fabsf(u - 0.5f) < 1e-3f && fabsf(v - 0.5f) < 1e-3f, "the point looked at is the picture's middle");
+        CHECK(gevrSpecProject(ahead, &u, &v) && v < 0.5f, "up the screen is the up vector's way");
+        /* look x up = (0,-1,0) x (0,0,1) = (-1,0,0): GoldenEye's right is -X here */
+        CHECK(gevrSpecProject(side, &u, &v) && u > 0.5f, "a point to the right shows right of the middle");
+        const float behind[3] = { 0, 2000, 0 };
+        CHECK(!gevrSpecProject(behind, &u, &v), "nothing behind the camera projects");
+    }
+
+    /* 3. a click on a body follows them; again, into their eyes */
+    {
+        const float cam[3] = { 0, 1500, -1500 }, look[3] = { 0, -1, 1 }, up[3] = { 0, 1, 1 };
+        gevrSpecNoteCamera(cam, look, up, 60.0f, 1.333f);
+        float u, v;
+        const float chest[3] = { 300, 30, 0 };
+        gevrSpecProject(chest, &u, &v);
+        CHECK(gevrSpecPick(u, v) == 1, "the body under the pointer is picked");
+        CHECK(gevrSpecPick(0.02f, 0.98f) == -1, "nothing picked away from every body");
+        pointAt(u, v);
+        press(CK_SPEC_SELECT);
+        CHECK(gevrSpecView() == GEVR_SPEC_DIORAMA && !gevrSpecArena() && netSpectatorFollowing() == 1, "a click follows the player");
+        frame();
+        CHECK(s_panned && fabsf(s_panTo[0] - 300) < 1e-3f, "the table moves to the player followed");
+        pointAt(u, v);
+        press(CK_SPEC_SELECT);
+        CHECK(gevrSpecView() == GEVR_SPEC_PLAYER && netSpectatorFollowing() == 1, "a second click goes into their eyes");
+        CHECK(s_mrFlat == 0, "in their eyes the Diorama is off");
+    }
+
+    /* 4. one right click is one step back */
+    s_in.mouseR = 1;
+    frame();
+    CHECK(gevrSpecView() == GEVR_SPEC_DIORAMA && !gevrSpecArena(), "a right click in their eyes: the Diorama, still following them");
+    s_in.mouseR = 0;
+    frame();
+    CHECK(gevrSpecView() == GEVR_SPEC_DIORAMA && !gevrSpecArena(), "its release does not step again");
+    s_in.mouseR = 1; frame();
+    s_in.mouseR = 0; frame();
+    CHECK(gevrSpecArena(), "a second right click: the whole arena");
+
+    /* 5. the keys: next, the view, back */
+    press(CK_SPEC_NEXT);
+    CHECK(!gevrSpecArena() && s_step == 1, "next follows the next player");
+    press(CK_SPEC_VIEW);
+    CHECK(gevrSpecView() == GEVR_SPEC_PLAYER, "the view key goes into their eyes");
+    press(CK_SPEC_BACK);
+    CHECK(gevrSpecView() == GEVR_SPEC_DIORAMA && !gevrSpecArena(), "back: the Diorama, following");
+    press(CK_SPEC_BACK);
+    CHECK(gevrSpecArena(), "back again: the arena");
+
+    /* 6. the prompts are the device in hand's */
+    {
+        GevrSpecHud h;
+        gevrSpecHudGet(&h);
+        CHECK(!h.pad && h.prompts > 0 && !strcmp(h.prompt[0].key, "L-Click"), "a mouse's prompts");
+        s_device = INPUT_DEVICE_PAD; s_family = INPUT_PAD_PLAYSTATION;
+        gevrSpecHudGet(&h);
+        int cross = 0;
+        for (int i = 0; i < h.prompts; i++) if (!strcmp(h.prompt[i].key, "Cross")) cross = 1;
+        CHECK(h.pad && cross, "a PlayStation pad's prompts name Cross");
+        CHECK(h.rows == 3 && h.row[0].points >= h.row[1].points && h.row[1].points >= h.row[2].points, "the scoreboard: players only, best first");
+        s_device = INPUT_DEVICE_KBM;
+    }
+
+    /* 7. the arena is cut at the floor most players stand on, once it has held */
+    {
+        float y = -1;
+        for (int i = 0; i < 10; i++) frame();
+        CHECK(gevrSpecArenaFloor(&y) && fabsf(y) < 1.0f, "two of three on the ground floor: cut there");
+        s_feet[0] = s_feet[1] = 300; s_pos[0][1] = s_pos[1][1] = 360;
+        for (int i = 0; i < 30; i++) frame();
+        gevrSpecArenaFloor(&y);
+        CHECK(fabsf(y) < 1.0f, "a new floor is not taken at once");
+        for (int i = 0; i < 240; i++) frame();
+        gevrSpecArenaFloor(&y);
+        CHECK(fabsf(y - 300) < 5.0f, "held two seconds, the new floor is taken");
+    }
+
+    /* 8. a headset: the Diorama whatever the Play mode, a figure brought to the face */
+    {
+        g_gevrStereo = 1;
+        frame();
+        CHECK(s_mrStereo == 1 && s_mrFlat == 0 && gevrSpecDioramaWanted(), "a headset's spectator gets the table");
+        CHECK(!gevrSpecWantsPointer(), "no mouse pointer in a headset");
+        /* the right hand on Bravo's chest (play metres: world / 100) */
+        s_handOk = 1;
+        s_hand[1][0] = 3.0f; s_hand[1][1] = (360 + 300) * 0.5f / 100.0f + 0.2f; s_hand[1][2] = 0.0f;
+        s_hand[0][0] = 10; s_hand[0][1] = 10; s_hand[0][2] = 10;
+        gevrSpecVrHands(0, 0, 0, 0);
+        CHECK(gevrSpecHandHover(1) == 1, "the hand touching a figure has it");
+        gevrSpecVrHands(0, 0, 0, 1);
+        const int jumped = s_jumpLogged;
+        s_hand[1][0] = s_head[0]; s_hand[1][1] = s_head[1]; s_hand[1][2] = s_head[2] - 0.1f;
+        gevrSpecVrHands(0, 0, 0, 1);
+        CHECK(gevrSpecView() == GEVR_SPEC_PLAYER && netSpectatorFollowing() == 1 && s_jumpLogged > jumped,
+              "brought to the face, into that player's eyes");
+        gevrSpecBack();
+        CHECK(gevrSpecView() == GEVR_SPEC_DIORAMA, "and back to the table");
+        /* both grips are the table's own move: no figure taken */
+        s_hand[1][0] = 3.0f; s_hand[1][1] = 3.5f; s_hand[1][2] = 0.0f;
+        gevrSpecVrHands(0, 0, 1, 1);
+        CHECK(gevrSpecHandHover(1) == 1 && gevrSpecView() == GEVR_SPEC_DIORAMA, "both grips take no figure");
+        g_gevrStereo = 0;
+    }
+
+    if (fails) { printf("%d failed\n", fails); return 1; }
+    printf("PASS: spectator (starts at the Diorama on every screen, a click follows and a second goes into "
+           "their eyes, one right click one step, GoldenEye's handedness and picking, prompts by device, "
+           "the arena's floor, a headset's grab to the face)\n");
+    return 0;
+}

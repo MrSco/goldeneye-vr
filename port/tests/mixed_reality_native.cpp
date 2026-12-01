@@ -873,6 +873,70 @@ static void test_palm() {
     vr_mr_room_clear();
 }
 
+/*
+ * A spectator's Diorama (docs/spectator.md): whatever the Play mode and the
+ * multiplayer block, in a headset or on a flat screen, where a virtual head looks
+ * down onto the table from vr_mr_flat_view; and when it ends, back as it was.
+ */
+static void test_spectator_any_screen() {
+    VrMixedReality = GEVR_MR_OFF;
+    VrPlayMode = 0;
+    vr_mr_set_multiplayer(1);   /* online: no Diorama for a player */
+    vr_mr_set_read_only(1);
+    g_gevrStereo = 0;
+    check(vr_mr_mode() == GEVR_MR_OFF && !vr_mr_active(), "a player online has no Diorama");
+
+    /* a flat screen's spectator */
+    vr_mr_spectator_diorama(0, 1);
+    check(vr_mr_mode() == GEVR_MR_DIORAMA && vr_mr_active() && vr_mr_diorama_active() && vr_mr_flat_diorama_active(),
+          "a flat screen's spectator has the Diorama, the Play mode and the multiplayer block notwithstanding");
+    check(!vr_mr_wants_passthrough(), "a flat screen has no passthrough");
+    vr_mr_diorama_set_stage_bounds(-4000.0f, 4000.0f, -3000.0f, 3000.0f);
+    vr_mr_diorama_set_spectator_overview(1);
+    vr_mr_flat_view(0.86f, 2.5f);
+    const float bond[3] = { 1000.0f, 165.0f, 500.0f };
+    vr_mr_diorama_set_focus(bond, 0.0f, 1, 0.0f);
+    float cam[3], look[3], up[3], unitsPerM = 0.0f;
+    check(vr_mr_diorama_camera(cam, look, up, &unitsPerM) == 1, "the flat view has a camera");
+    /* from the camera toward the table's middle (the stage's, the overview) */
+    float minW[3], maxW[3];
+    check(vr_mr_diorama_bounds(minW, maxW) == 1, "the flat view has a cutaway box");
+    const float mid[3] = { 0.5f * (minW[0] + maxW[0]), 0.0f, 0.5f * (minW[2] + maxW[2]) };
+    const float to[3] = { mid[0] - cam[0], mid[1] - cam[1], mid[2] - cam[2] };
+    const float len = std::sqrt(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);
+    const float lookLen = std::sqrt(look[0] * look[0] + look[1] * look[1] + look[2] * look[2]);
+    const float cosAng = (to[0] * look[0] + to[1] * look[1] + to[2] * look[2]) / (len * lookLen);
+    check(cosAng > 0.99f, "the virtual head looks at the middle of the table");
+    check(cam[1] > mid[1] + 1000.0f && look[1] < -0.5f, "from above, looking down onto it");
+    /* nearer the table, nearer the arena */
+    vr_mr_flat_view(0.86f, 1.0f);
+    float cam2[3], look2[3], up2[3];
+    vr_mr_diorama_camera(cam2, look2, up2, nullptr);
+    const float d1 = std::sqrt((cam[0] - mid[0]) * (cam[0] - mid[0]) + (cam[1] - mid[1]) * (cam[1] - mid[1]) + (cam[2] - mid[2]) * (cam[2] - mid[2]));
+    const float d2 = std::sqrt((cam2[0] - mid[0]) * (cam2[0] - mid[0]) + (cam2[1] - mid[1]) * (cam2[1] - mid[1]) + (cam2[2] - mid[2]) * (cam2[2] - mid[2]));
+    check(d2 < d1 * 0.5f, "a nearer virtual head is nearer the arena");
+    /* the table follows a point (the player followed) */
+    vr_mr_diorama_spectator_pan_to(2500.0f, -1000.0f);
+    for (int i = 0; i < 60; i++) vr_mr_diorama_set_focus(bond, 0.0f, 1, 0.0f);
+    vr_mr_diorama_bounds(minW, maxW);
+    check(nearf(0.5f * (minW[0] + maxW[0]), 2500.0f, 25.0f) && nearf(0.5f * (minW[2] + maxW[2]), -1000.0f, 25.0f),
+          "pan_to moves the table's middle to the point");
+    check(vr_mr_diorama_spectator_fit_scale() > 0.0f, "the whole stage's fit is known");
+
+    /* a headset's spectator: stereo, passthrough as its setting says */
+    g_gevrStereo = 1;
+    vr_mr_spectator_diorama(1, 0);
+    check(vr_mr_active() && !vr_mr_flat_diorama_active() && vr_mr_wants_passthrough() == (VrScreenPassthrough != 0),
+          "a headset's spectator has the table over the room");
+
+    /* watching ends: as before */
+    vr_mr_spectator_diorama(0, 0);
+    check(vr_mr_mode() == GEVR_MR_OFF && !vr_mr_active(), "after watching, a player online has no Diorama again");
+    vr_mr_set_multiplayer(0);
+    vr_mr_set_read_only(0);
+    VrPlayMode = 1;
+}
+
 int main() {
     test_gating_and_backends();
     test_window_scrapped();
@@ -883,6 +947,7 @@ int main() {
     test_table_snap();
     test_palm();
     test_spectator_read_only_and_overview();
-    std::printf("PASS: Mixed Reality (Quest 3 gating, Diorama, the Window scrapped, Space Setup surfaces, the room mesh, the table snap, the palm, Pluck & Room Combat, Spectator Read-Only & Overview)\n");
+    test_spectator_any_screen();
+    std::printf("PASS: Mixed Reality (Quest 3 gating, Diorama, the Window scrapped, Space Setup surfaces, the room mesh, the table snap, the palm, Pluck & Room Combat, Spectator Read-Only & Overview, a spectator's Diorama on any screen)\n");
     return 0;
 }
