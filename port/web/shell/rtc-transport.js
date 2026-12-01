@@ -51,13 +51,14 @@
             if (!wasmMod || !(ev.data instanceof ArrayBuffer)) return;
             const bytes = new Uint8Array(ev.data);
             if (!bytes.length) return;
-            const ptr = wasmMod._malloc ? wasmMod._malloc(BigInt(bytes.length)) : 0n;
+            const ptr = wasmMod._malloc ? wasmMod._malloc(bytes.length) : 0;   // (its wrapper takes and returns Numbers)
             const off = Number(ptr);
             if (!off) return;
             try {
                 wasmMod.HEAPU8.set(bytes, off);
-                // the C side takes a wasm64 pointer: the BigInt _malloc gave, not the Number offset
-                wasmMod.ccall('gevrWebNetPush', null, ['string', 'number', 'number'], [id, ptr, bytes.length]);
+                // wasm64: _malloc's wrapper returns a Number; the export has no wrapper and
+                // takes its pointer as a BigInt, which ccall makes only for a 'pointer' type
+                wasmMod.ccall('gevrWebNetPush', null, ['string', 'pointer', 'number'], [id, ptr, bytes.length]);
             } finally {
                 wasmMod._free(ptr);
             }

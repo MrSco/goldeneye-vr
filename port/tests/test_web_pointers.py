@@ -6,16 +6,19 @@ findStringEnd ("Cannot mix BigInt and other types"), so a bridge that passes its
 pointer straight through throws on first use. Joining a PC-hosted game from the
 browser died that way in gevr_js_lobby_command (release 0.5.34 batch, 2026-12-01).
 
-The other way the same: a C export taking a pointer must get a BigInt. The page
-turned _malloc's BigInt into a Number for HEAPU8 and passed that to gevrWebNetPush
+The other way the same: a C export taking a pointer must get a BigInt. Emscripten
+wraps only its own exports (_malloc takes and returns Numbers); the game's
+EMSCRIPTEN_KEEPALIVE functions are raw, and ccall turns a Number into a BigInt
+only for an argument typed 'pointer'. gevrWebNetPush got its buffer as a 'number'
 ("Cannot convert 549002312 to a BigInt" in rtc-transport.js, the next step of the
-same join).
+same join, twice).
 
 Checked here, from the sources under port/web:
   - every UTF8ToString, HEAPU8 and HEAP* read of a value in an EM_JS / EM_ASM body
     converts it with Number() first;
-  - every call from the page (port/web/shell/*.js) to an exported C function hands
-    each non-string pointer parameter the value _malloc returned, not a Number.
+  - every call from the page (port/web/shell/*.js) to an exported C function with a
+    non-string pointer parameter goes through ccall with that argument typed
+    'pointer' (a direct Module._name(...) call is refused).
 """
 import re
 import sys
@@ -27,7 +30,6 @@ BAD = [
     re.compile(r"HEAP(?:U?8|U?16|U?32|F32|F64)\s*\.\s*(?:subarray|slice)\(\s*(?!Number\(|off\b|idx\b)"),
 ]
 EXPORT = re.compile(r"EMSCRIPTEN_KEEPALIVE\s+[\w\s\*]*?\b(gevr\w+)\s*\(([^)]*)\)")
-MALLOCED = re.compile(r"(?:const|let|var)\s+(\w+)\s*=\s*[^;\n]*_malloc\(")
 
 
 def bodies(text):
@@ -44,6 +46,10 @@ def bodies(text):
                     break
             i += 1
         yield text.count("\n", 0, m.start()) + 1, text[m.start():i + 1]
+
+
+def line_of(text, pos):
+    return text.count("\n", 0, pos) + 1
 
 
 def main():
@@ -68,16 +74,15 @@ def main():
     calls = 0
     for js in sorted((ROOT / "port" / "web" / "shell").glob("*.js")):
         text = js.read_text(encoding="utf-8", errors="replace")
-        malloced = set(MALLOCED.findall(text))
         for name, ptrs in exports.items():
-            call = re.compile(r"ccall\(\s*'%s'[^\[]*\[[^\]]*\]\s*,\s*\[([^\]]*)\]|\._%s\(([^)]*)\)" % (name, name))
-            for m in call.finditer(text):
-                args = [a.strip() for a in (m.group(1) if m.group(1) is not None else m.group(2)).split(",")]
+            for m in re.finditer(r"ccall\(\s*'%s'\s*,\s*[^,]+,\s*\[([^\]]*)\]" % name, text):
+                types = [t.strip().strip("'\"") for t in m.group(1).split(",")]
                 calls += 1
                 for i in ptrs:
-                    if i >= len(args) or args[i] not in malloced:
-                        at = text.count("\n", 0, m.start()) + 1
-                        problems.append(f"{js.relative_to(ROOT)}:{at}: {name} argument {i + 1} is a pointer: pass the BigInt _malloc returned")
+                    if i >= len(types) or types[i] != "pointer":
+                        problems.append(f"{js.relative_to(ROOT)}:{line_of(text, m.start())}: {name} argument {i + 1} is a pointer: type it 'pointer' in ccall")
+            for m in re.finditer(r"\._%s\(" % name, text):
+                problems.append(f"{js.relative_to(ROOT)}:{line_of(text, m.start())}: {name} takes a pointer: call it through ccall with a 'pointer' type, not directly")
 
     if count == 0:
         problems.append("no EM_JS / EM_ASM bodies found under port/web: the scan is broken")
@@ -87,7 +92,7 @@ def main():
         print("\n".join(problems))
         return 1
     print(f"PASS: {count} JavaScript bridges under port/web take pointers as Numbers, and the page's "
-          f"{calls} calls into C pass BigInt pointers (wasm64)")
+          f"{calls} calls into C type their pointers 'pointer' (wasm64)")
     return 0
 
 

@@ -519,11 +519,12 @@
                 if (!mod || !(ev.data instanceof ArrayBuffer)) return;
                 const bytes = new Uint8Array(ev.data);
                 if (!bytes.length || !mod._malloc || !mod._gevrWebSpecPush) return;
-                const ptr = mod._malloc(typeof BigInt !== 'undefined' && typeof mod._gevrWebAudioInfo === 'function' ? BigInt(bytes.length) : bytes.length);
+                const ptr = mod._malloc(bytes.length);   // (its wrapper takes and returns Numbers)
                 const idx = Number(ptr);
                 if (!idx) return;
                 mod.HEAPU8.set(bytes, idx);
-                mod._gevrWebSpecPush(ptr, bytes.length);
+                // the export has no wrapper: its pointer goes as a BigInt, via ccall's 'pointer'
+                mod.ccall('gevrWebSpecPush', null, ['pointer', 'number'], [ptr, bytes.length]);
                 mod._free(ptr);
             };
             ws.onclose = () => {
