@@ -24245,7 +24245,8 @@ Gfx *maybe_mp_interface(Gfx *gdl)
 #ifdef GEVR
     /* A spectator is a camera on someone else: no hands, guns or watch arm of
      * its own (a late joiner saw its own watch arm, and no right hand, 2026-10-29) */
-    if (!(netIsActive() && g_CurrentPlayer->mpmenuon) && !gevrSpectating())
+    extern int gevrSpecShowsGun(void);   /* gevr_spectator.c: in a player's eyes, their gun (flat screen) */
+    if (!(netIsActive() && g_CurrentPlayer->mpmenuon) && (!gevrSpectating() || gevrSpecShowsGun()))
     {
         Gfx *beforegun = gdl;
 

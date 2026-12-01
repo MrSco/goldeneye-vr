@@ -219,8 +219,28 @@ void netSpectatorFrame(void) {
     /* a flat screen's eyes are the player's own, every frame (a headset's are the
      * spectator's head, turned to face their way once, below) */
     extern s32 g_gevrStereo;
+    extern int gevrSpecView(void);
     const bool flatEyes = seat != 0 || !g_gevrStereo;
     if (flatEyes) netSpectatorTakeView(pl, target);
+    /* in their eyes on a flat screen, their gun in hand too (docs/spectator.md):
+     * the spectator's own hands take it up, never fire (input.c strips the trigger),
+     * and their magazines stay full so nothing switches it for want of ammo */
+    {
+        const bool eyes = flatEyes && (seat != 0 || gevrSpecView() == 1 /* GEVR_SPEC_PLAYER */);
+        for (int hand = 0; hand < 2; hand++) {
+            const int want = eyes ? target->hands[hand].weaponnum : ITEM_UNARMED;
+            if (pl->hands[hand].weaponnum != want && pl->hands[hand].weapon_next_weapon != want)
+                currentPlayerEquipWeaponWrapper((GUNHAND)hand, want);
+            if (want > ITEM_UNARMED && want < ITEM_IDS_MAX) {
+                WeaponStats *stats = get_ptr_item_statistics((ITEM_IDS)want);
+                if (stats && stats->AmmoType > 0 && stats->AmmoType < (s32)(sizeof(pl->ammoheldarr) / sizeof(pl->ammoheldarr[0]))) {
+                    const s32 mag = stats->MagSize > 0 ? stats->MagSize : 1;
+                    if (pl->ammoheldarr[stats->AmmoType] < mag) pl->ammoheldarr[stats->AmmoType] = mag;
+                    if (pl->hands[hand].weapon_ammo_in_magazine <= 0) pl->hands[hand].weapon_ammo_in_magazine = mag;
+                }
+            }
+        }
+    }
     if (old != s_follow_slot[seat]) {
         char label[64];
         if (seat == 0 && !flatEyes) gevrSpectatorAim(target->vv_theta);

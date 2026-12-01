@@ -127,6 +127,8 @@ int gevrSpecView(void) { return s_view; }
 int gevrSpecArena(void) { return s_arena; }
 int gevrSpecDioramaWanted(void) { return specLive() && s_view == GEVR_SPEC_DIORAMA; }
 int gevrSpecWantsPointer(void) { return s_was && !g_gevrStereo; }
+/* a flat screen in a player's eyes shows their gun (net_player_sync.c puts it in hand) */
+int gevrSpecShowsGun(void) { return s_was && !g_gevrStereo && s_view == GEVR_SPEC_PLAYER; }
 
 /* ---- The moves ---- */
 
