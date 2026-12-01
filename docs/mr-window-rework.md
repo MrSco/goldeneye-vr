@@ -66,7 +66,13 @@ Tests: port/tests/mixed_reality_native.cpp `test_window_portal_popout_cutscene_s
 (the shader's test transliterated to C++, the matrix, flat and curved, the cutscene
 camera's lean and turn, the screen on the Window, the Diorama keeping its own).
 
-## The cartridge (plan, after 0.5.34)
+## Phase 2 (next release): the cartridge and the room
+
+Owner, 2026-11-30: the cartridge, and everything Mario 64 MR does with your room that
+ours does not yet, go in the next release as one phase: the cartridge, the room's
+scanned mesh, the Diorama snapping onto a table, and standing on your palm.
+
+### The cartridge
 
 Owner, 2026-11-30: "I think we want this too. Or at least a plan for it." Mario 64
 MR's Window starts as a cartridge in your room that you stretch open.
@@ -94,6 +100,55 @@ MR's Window starts as a cartridge in your room that you stretch open.
   ROM picture. Haptics on grab and on the snap open. Tests: the state machine and the
   grab thresholds in mixed_reality_native.cpp; a headset check of open, move, throw,
   close.
+
+### The room's shape: the scanned mesh
+
+Today plucked figures, dropped items and debris stand on Space Setup's labelled boxes
+and planes (vr_openxr.cpp's scene pass, `vr_mr_scene_add_platform` / `_add_wall`,
+`vr_mr_scene_support_y`): a couch is a flat-topped box, and anything unlabelled is not
+there. Mario 64 MR walks on the room's scanned triangle mesh (unity_room.inc.h
+`sm64unity_room_mesh`, loaded as the game's own surfaces), so any surface works:
+slopes, cushions, clutter.
+
+- **The mesh.** On a Quest 3 / 3S, the scene's global mesh (the `GLOBAL_MESH` anchor,
+  `XR_META_spatial_entity_mesh`, under the USE_SCENE permission we already ask for);
+  on other headsets with a room mesh (PICO 4 Ultra), theirs. No mesh: today's boxes
+  and planes, then the floor only.
+- **Use.** Room-space triangles in a grid of cells (play space, metres), queried by
+  `vr_mr_scene_support_y` (the highest triangle under a point within the step-up) and
+  `vr_mr_scene_resolve_walls` (push out of steep triangles), so every user of those
+  calls (plucked figures, chr.c drops, explosion.c debris) gets the mesh at once.
+- **Tests.** A mixed_reality_native.cpp fixture mesh (a sloped cushion, a table with a
+  lamp): a figure stands on the slope, steps onto the lamp's base, is stopped by the
+  lamp; the boxes still answer when no mesh is loaded.
+
+### The Diorama snaps onto a table
+
+Mario's window, held by its lower part and brought down near a table, desk or the
+floor, shows a glowing circle on the surface below; let go over it and the level rises
+out of it, the circle staying as its base. Ours appears 65 cm below eye level in front
+of you and moves with both grips.
+
+- **Placing.** Holding the Diorama (or the cartridge) low, the surface under it (the
+  mesh, else Space Setup's tops) gets a glowing ring; letting go over it sets
+  `s_dioPos` on that surface. First placement: the nearest table top in front of you,
+  else today's spot.
+- **The ring stays** as the base: grab it to slide, two hands to turn and scale (our
+  two-grip grab, moved onto the ring). Lifting the base up off the surface by 25 cm
+  folds the Diorama back into the cartridge.
+
+### Standing on your palm
+
+Mario stands on a flat palm held under him and falls off when it tilts (unity_room.inc.h
+`sm64unity_room_hands`: the hands' meshes as moving surfaces, `sm64unity_displace`
+carrying him with them).
+
+- **Ours.** Each tracked hand (or controller) is a moving platform for plucked figures:
+  a palm-sized disc at the hand, its normal the palm's; a figure on it moves with it and
+  slides off past 35 degrees of tilt. `vr_mr_scene_support_y` takes the hands as
+  platforms after the room, so drops land on a palm too.
+- **Tests.** A figure on a level palm follows it; a tilted palm drops it to the table
+  below; a closed fist (grip) is not a platform.
 
 ## What we took from Mario 64 MR
 
