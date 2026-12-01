@@ -150,7 +150,7 @@ table snap above feels good on its own.
   - the sprint builds running any way.
 - **The aim line** (Display > Aim line, Diorama, on by default) is part of the crosshair:
   it shows only while the sight does (the right stick aiming, or firing), from Bond's gun
-  hand to the sight's point, where the shot lands, with a dot there. Its first version
+  hand to the sight's point, where the shot lands (no dot: the crosshair is there). Its first version
   came out of his eye and pointed one way whatever the aim: it read the sight's cached
   point, which is view space, as a world position (fixed in 4d96e971).
 

@@ -3355,10 +3355,10 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
             }
         }
 
-        /* The Diorama's aim line: faint, from Bond along his aim to where the shot lands */
+        /* The Diorama's aim line: faint, from Bond's gun to where the shot lands; no dot
+         * at the end, the crosshair is there (owner, 2026-12-01) */
         if (m == GEVR_MR_DIORAMA && s_aimLineOn) {
-            drawBeam(s_aimLine[0], s_aimLine[1], 0.0016f, 1.0f, 0.30f, 0.22f, 0.32f);
-            drawRingFace(s_aimLine[1], 0.0f, 0.007f, 1.0f, 0.30f, 0.22f, 0.55f);
+            drawBeam(s_aimLine[0], s_aimLine[1], 0.0013f, 1.0f, 0.30f, 0.22f, 0.20f);
         }
 
         /* Pluck hover highlight ring & subtle pointer beam (James Bond's real 3D hand
