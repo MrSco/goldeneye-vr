@@ -1185,6 +1185,45 @@ static void gevrCheatProbe(s32 inlevel)
             gevrLogLyingPickups();
             continue;
         }
+        /* "laseridx<N>": setup object N takes this player's watch laser as objHit deals it
+         * (chrobjMaybeDetonateObjectIfFlags, the player's own number) until it is destroyed;
+         * "objidx<N>": its type, destroyed level and, for a door, how open (#393: Train's
+         * floor panel, door 371, falls when its 20 bolts 372..410 are gone) */
+        if (strncasecmp(word, "laseridx", 8) == 0)
+        {
+            extern ObjectRecord *setupGetPtrToCommandByIndex(s32 index);
+            extern void chrobjMaybeDetonateObjectIfFlags(ObjectRecord *obj, f32 damage, coord3d *pos, ITEM_IDS item, s32 owner);
+            ObjectRecord *obj = setupGetPtrToCommandByIndex(atoi(word + 8));
+            s32 hits = 0;
+
+            while (obj != NULL && obj->prop != NULL && objGetDestroyedLevel(obj) == 0 && hits < 200)
+            {
+                coord3d at = obj->prop->pos;
+                chrobjMaybeDetonateObjectIfFlags(obj, gunItemGetDestructionAmount(ITEM_WATCHLASER), &at, ITEM_WATCHLASER,
+                                                 get_cur_playernum());
+                hits++;
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: laser: player %d, setup object %d: %s after %d hits", get_cur_playernum(),
+                         atoi(word + 8), obj == NULL || obj->prop == NULL ? "none" :
+                         objGetDestroyedLevel(obj) != 0 ? "destroyed" : "still whole", hits);
+            continue;
+        }
+        if (strncasecmp(word, "objidx", 6) == 0)
+        {
+            extern ObjectRecord *setupGetPtrToCommandByIndex(s32 index);
+            ObjectRecord *obj = setupGetPtrToCommandByIndex(atoi(word + 6));
+
+            if (obj == NULL || obj->prop == NULL)
+                sysLogPrintf(LOG_NOTE, "cheathook: obj %d: none", atoi(word + 6));
+            else
+                sysLogPrintf(LOG_NOTE, "cheathook: obj %d: type %d destroyed %d open %.2f state %d at %.0f %.0f %.0f opened %d flags 0x%x",
+                             atoi(word + 6), obj->type, objGetDestroyedLevel(obj),
+                             obj->type == PROPDEF_DOOR ? (double) ((DoorRecord *) obj)->openPosition : 0.0,
+                             obj->type == PROPDEF_DOOR ? ((DoorRecord *) obj)->openstate : 0,
+                             (double) obj->prop->pos.x, (double) obj->prop->pos.y, (double) obj->prop->pos.z,
+                             (obj->runtime_bitflags & RUNTIMEBITFLAG_BEENOPENED) != 0, obj->flags);
+            continue;
+        }
         if (strncasecmp(word, "knockidx", 8) == 0)
         {
             extern ObjectRecord *setupGetPtrToCommandByIndex(s32 index);
