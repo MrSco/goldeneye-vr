@@ -46,7 +46,7 @@ extern int VrThirdPerson;
 extern int VrScreenPassthrough;
 #if !defined(GEVR_HEADLESS) && !defined(GEVR_MR_NO_GL)
 extern void gfx_opengl_set_mr_portal_stencil(int active);
-extern void gfx_opengl_set_mr_window(int on, const float mat[16], const float eyes[6], const float rect[4], const float fx[4]);
+extern void gfx_opengl_set_mr_window(int on, const float mat[16], const float eyes[6], const float rect[4], const float fx[4], const float scr[32]);
 #endif
 }
 
@@ -478,7 +478,9 @@ extern "C" void vr_mr_grab(int active, float stickX, float stickY, float dt) {
     static float s_val0 = 0.0f;
 
     const int m = vr_mr_mode();
-    const bool usable = vr_mr_active() && (m == GEVR_MR_WINDOW || m == GEVR_MR_DIORAMA);
+    /* the Window also in the menus, the launcher and cutscenes: the screens are on it
+     * (vr_mr_window_screen), so its grab is theirs; the Diorama only in stereo play */
+    const bool usable = m == GEVR_MR_WINDOW || (vr_mr_active() && m == GEVR_MR_DIORAMA);
     float a[3], b[3], qa[4], qb[4];
 
     if (!usable || !active || !gevrVrGripPosePlay(0, a, qa) || !gevrVrGripPosePlay(1, b, qb)) {
@@ -2772,6 +2774,68 @@ extern "C" int vr_mr_window_cutscene_camera(float pos[3], float look[3], float u
     return 1;
 }
 
+extern "C" void vr_mr_window_resize(float dist, float fovDeg) {
+    if (vr_mr_mode() != GEVR_MR_WINDOW) return;
+    dist = mr_clamp(dist, VR_MR_WINDOW_DIST_MIN, VR_MR_WINDOW_DIST_MAX);
+    const float fov = mr_clamp(fovDeg, 10.0f, 170.0f) * MR_PI / 180.0f;
+    VrMrWindowWidth = mr_clamp(2.0f * dist * std::tan(0.5f * fov), VR_MR_WINDOW_WIDTH_MIN, VR_MR_WINDOW_WIDTH_MAX);
+    VrMrWindowDist = dist;
+    if (s_winPlaced && s_headValid) {
+        /* the same facing, at the new distance from the head */
+        s_winPos[0] = s_headPos[0] - std::sin(s_winYaw) * dist;
+        s_winPos[2] = s_headPos[2] - std::cos(s_winYaw) * dist;
+    }
+    mr_window_curve_update();
+}
+
+static bool mr_mat4_invert(const float m[16], float inv[16]) {
+    float t[16];
+    t[0] = m[5]*m[10]*m[15] - m[5]*m[11]*m[14] - m[9]*m[6]*m[15] + m[9]*m[7]*m[14] + m[13]*m[6]*m[11] - m[13]*m[7]*m[10];
+    t[4] = -m[4]*m[10]*m[15] + m[4]*m[11]*m[14] + m[8]*m[6]*m[15] - m[8]*m[7]*m[14] - m[12]*m[6]*m[11] + m[12]*m[7]*m[10];
+    t[8] = m[4]*m[9]*m[15] - m[4]*m[11]*m[13] - m[8]*m[5]*m[15] + m[8]*m[7]*m[13] + m[12]*m[5]*m[11] - m[12]*m[7]*m[9];
+    t[12] = -m[4]*m[9]*m[14] + m[4]*m[10]*m[13] + m[8]*m[5]*m[14] - m[8]*m[6]*m[13] - m[12]*m[5]*m[10] + m[12]*m[6]*m[9];
+    t[1] = -m[1]*m[10]*m[15] + m[1]*m[11]*m[14] + m[9]*m[2]*m[15] - m[9]*m[3]*m[14] - m[13]*m[2]*m[11] + m[13]*m[3]*m[10];
+    t[5] = m[0]*m[10]*m[15] - m[0]*m[11]*m[14] - m[8]*m[2]*m[15] + m[8]*m[3]*m[14] + m[12]*m[2]*m[11] - m[12]*m[3]*m[10];
+    t[9] = -m[0]*m[9]*m[15] + m[0]*m[11]*m[13] + m[8]*m[1]*m[15] - m[8]*m[3]*m[13] - m[12]*m[1]*m[11] + m[12]*m[3]*m[9];
+    t[13] = m[0]*m[9]*m[14] - m[0]*m[10]*m[13] - m[8]*m[1]*m[14] + m[8]*m[2]*m[13] + m[12]*m[1]*m[10] - m[12]*m[2]*m[9];
+    t[2] = m[1]*m[6]*m[15] - m[1]*m[7]*m[14] - m[5]*m[2]*m[15] + m[5]*m[3]*m[14] + m[13]*m[2]*m[7] - m[13]*m[3]*m[6];
+    t[6] = -m[0]*m[6]*m[15] + m[0]*m[7]*m[14] + m[4]*m[2]*m[15] - m[4]*m[3]*m[14] - m[12]*m[2]*m[7] + m[12]*m[3]*m[6];
+    t[10] = m[0]*m[5]*m[15] - m[0]*m[7]*m[13] - m[4]*m[1]*m[15] + m[4]*m[3]*m[13] + m[12]*m[1]*m[7] - m[12]*m[3]*m[5];
+    t[14] = -m[0]*m[5]*m[14] + m[0]*m[6]*m[13] + m[4]*m[1]*m[14] - m[4]*m[2]*m[13] - m[12]*m[1]*m[6] + m[12]*m[2]*m[5];
+    t[3] = -m[1]*m[6]*m[11] + m[1]*m[7]*m[10] + m[5]*m[2]*m[11] - m[5]*m[3]*m[10] - m[9]*m[2]*m[7] + m[9]*m[3]*m[6];
+    t[7] = m[0]*m[6]*m[11] - m[0]*m[7]*m[10] - m[4]*m[2]*m[11] + m[4]*m[3]*m[10] + m[8]*m[2]*m[7] - m[8]*m[3]*m[6];
+    t[11] = -m[0]*m[5]*m[11] + m[0]*m[7]*m[9] + m[4]*m[1]*m[11] - m[4]*m[3]*m[9] - m[8]*m[1]*m[7] + m[8]*m[3]*m[5];
+    t[15] = m[0]*m[5]*m[10] - m[0]*m[6]*m[9] - m[4]*m[1]*m[10] + m[4]*m[2]*m[9] + m[8]*m[1]*m[6] - m[8]*m[2]*m[5];
+    const float det = m[0] * t[0] + m[1] * t[4] + m[2] * t[8] + m[3] * t[12];
+    if (std::fabs(det) < 1e-12f) return false;
+    for (int i = 0; i < 16; i++) inv[i] = t[i] / det;
+    return true;
+}
+
+extern "C" int vr_mr_window_screen_mats(const float vp0[16], const float vp1[16], float out[32]) {
+    if (!vr_mr_stencil_mask_active() || !vp0 || !vp1 || !out) return 0;
+    const float c = std::cos(s_winYaw), s = std::sin(s_winYaw);
+    const float ax[3][3] = { { c, 0.0f, -s }, { 0.0f, 1.0f, 0.0f }, { s, 0.0f, c } };
+    float w[16] = { 0 };   /* play space to the Window's frame, column-major */
+    for (int i = 0; i < 3; i++) {
+        for (int k = 0; k < 3; k++) w[k * 4 + i] = ax[i][k];
+        w[12 + i] = -(ax[i][0] * s_winPos[0] + ax[i][1] * s_winPos[1] + ax[i][2] * s_winPos[2]);
+    }
+    w[15] = 1.0f;
+    for (int e = 0; e < 2; e++) {
+        float inv[16];
+        if (!mr_mat4_invert(e ? vp1 : vp0, inv)) return 0;
+        float *o = out + e * 16;
+        for (int col = 0; col < 4; col++)
+            for (int row = 0; row < 4; row++) {
+                float sum = 0.0f;
+                for (int k = 0; k < 4; k++) sum += w[k * 4 + row] * inv[col * 4 + k];
+                o[col * 4 + row] = sum;
+            }
+    }
+    return 1;
+}
+
 extern "C" int vr_mr_window_screen(float pos[3], float *yaw, float *width, float *height, float *curveR) {
     if (vr_mr_mode() != GEVR_MR_WINDOW || !s_winPlaced) return 0;
     mr_window_curve_update();
@@ -2929,17 +2993,16 @@ static void mr_draw_tris(const float vp0[16], const float vp1[16],
 }
 
 extern "C" void vr_mr_begin_eye_pass(const float vp0[16], const float vp1[16]) {
-    (void)vp0; (void)vp1;
     /* The Window's portal is a test in the renderer's fragment shader (gfx_opengl_set_mr_window),
      * no longer a stencil mask: the level only through it, and guards, props and your hands
      * free to come out in front of it (docs/mr-window-rework.md). */
     gfx_opengl_set_mr_portal_stencil(0);
     extern float vr_world_scale;
-    float mat[16], eyes[6], rect[4], fx[4];
-    if (vr_mr_window_shader(vr_world_scale, mat, eyes, rect, fx)) {
-        gfx_opengl_set_mr_window(1, mat, eyes, rect, fx);
+    float mat[16], eyes[6], rect[4], fx[4], scr[32];
+    if (vr_mr_window_shader(vr_world_scale, mat, eyes, rect, fx) && vr_mr_window_screen_mats(vp0, vp1, scr)) {
+        gfx_opengl_set_mr_window(1, mat, eyes, rect, fx, scr);
     } else {
-        gfx_opengl_set_mr_window(0, nullptr, nullptr, nullptr, nullptr);
+        gfx_opengl_set_mr_window(0, nullptr, nullptr, nullptr, nullptr, nullptr);
     }
 }
 

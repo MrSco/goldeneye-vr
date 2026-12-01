@@ -106,6 +106,13 @@ int  vr_mr_window_cutscene_camera(float pos[3], float look[3], float up[3], floa
 /* Flat screens (menus, folders, the watch, a cutscene's picture) on the Window (vr_openxr.cpp):
  * its centre, yaw, width (an arc's length when curved), height and curve radius (0 flat). */
 int  vr_mr_window_screen(float pos[3], float *yaw, float *width, float *height, float *curveR);
+/* The screen's Screen size / Screen distance rows (and its stick) while the screen is on the
+ * Window: the Window's width (the angle fov degrees at dist) and distance. */
+void vr_mr_window_resize(float dist, float fovDeg);
+/* For each eye, its clip space (from vp0 / vp1, play space) to the Window's frame: the
+ * renderer takes a screen-space draw (the background fill, the HUD) as seen at infinity
+ * along that pixel's line of sight. 0 when the Window has no portal. */
+int  vr_mr_window_screen_mats(const float vp0[16], const float vp1[16], float out[32]);
 #define VR_MR_WINDOW_POP_OUT_M   1.00f   /* owner, 2026-11-30: things come about a metre out of it */
 #define VR_MR_WINDOW_POP_FADE_M  0.20f
 #define VR_MR_WINDOW_SIDE_M      0.35f   /* and this far past its sides */

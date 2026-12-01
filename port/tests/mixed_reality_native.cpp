@@ -305,6 +305,43 @@ static void test_window_portal_popout_cutscene_screen() {
     check(nearf(look3[0], 1.0f) && nearf(look3[2], 0.0f), "Turning the head turns the cutscene's view");
     vr_mr_set_camera_head_pose(hp, hq);
 
+    /* screen-space draws (the background fill, the HUD) at infinity: kept inside the window
+     * (owner, 2026-11-30: the level's fill colour covered the whole view, blue all round) */
+    {
+        /* an eye at the head looking -Z: a symmetric 90-degree projection, 0.05..100 m */
+        const float n = 0.05f, f = 100.0f;
+        float proj[16] = { 1,0,0,0, 0,1,0,0, 0,0,-(f + n) / (f - n),-1, 0,0,-2.0f * f * n / (f - n),0 };
+        float view[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,-1.6f,0,1 };   /* the eye at (0, 1.6, 0) */
+        float vp[16];
+        for (int c = 0; c < 4; c++) for (int r = 0; r < 4; r++) {
+            float s = 0; for (int k = 0; k < 4; k++) s += proj[k * 4 + r] * view[c * 4 + k]; vp[c * 4 + r] = s;
+        }
+        float scr[32];
+        check(vr_mr_window_screen_mats(vp, vp, scr) == 1, "Screen-space draws get the portal too");
+        auto farPoint = [&](float ndcX, float ndcY, float out[3]) {
+            const float v[4] = { ndcX, ndcY, 1.0f, 1.0f };
+            float h[4];
+            for (int r = 0; r < 4; r++) { h[r] = 0; for (int k = 0; k < 4; k++) h[r] += scr[k * 4 + r] * v[k]; }
+            for (int i = 0; i < 3; i++) out[i] = h[i] / h[3];
+        };
+        const float Ec[3] = { 0.0f, 0.0f, 1.2f };
+        float p[3];
+        farPoint(0.0f, 0.0f, p);
+        check(p[2] < -50.0f && std::fabs(p[0]) < 0.5f, "The middle of the view is far behind the window");
+        check(mr_win_share(1, p, Ec, rect, fx) > 0.99f, "The fill shows through the window");
+        farPoint(0.95f, 0.0f, p);   /* about 43 degrees right: past the window's edge */
+        check(mr_win_share(1, p, Ec, rect, fx) == 0.0f, "The fill is cut outside the window (passthrough there)");
+    }
+
+    /* the screen's size and distance rows size the Window while the screens are on it */
+    vr_mr_window_resize(1.5f, 40.0f);
+    check(nearf(VrMrWindowDist, 1.5f) && nearf(VrMrWindowWidth, 2.0f * 1.5f * std::tan(20.0f * 3.14159265f / 180.0f)),
+          "Screen size and distance set the Window's width and distance");
+    float rp[3], ry, rw, rh, rr;
+    vr_mr_window_screen(rp, &ry, &rw, &rh, &rr);
+    check(nearf(rp[2], -1.5f) && nearf(rp[0], 0.0f), "...and move it to that distance, facing the same way");
+    vr_mr_window_resize(1.20f, 49.0f);
+
     /* third person keeps every one of these */
     VrMrWindowThirdPerson = 1;
     check(vr_mr_window_shader(100.0f, mat, eyes, rect, fx) == 1, "Third person: the same portal");

@@ -3095,7 +3095,13 @@ extern "C" void vr_screen_grab(int active)
 // the direction it is in (not snapped back in front of the head).
 extern "C" void vr_screen_resize(float dist, float fov)
 {
-    if (!g_screenPlaced || g_screenOnWindow) {
+    if (g_screenOnWindow) {   // the screen is the Window's: its rows size the Window
+        VrScreenDistance = dist;
+        VrScreenFov = fov;
+        vr_mr_window_resize(dist, fov);
+        return;
+    }
+    if (!g_screenPlaced) {
         VrScreenDistance = dist;
         VrScreenFov = fov;
         return;

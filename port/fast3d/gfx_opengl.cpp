@@ -393,6 +393,7 @@ struct ShaderProgram {
     GLint mrRoofHeightLocation;// Mixed Reality Diorama dollhouse ceiling cut height in game metres
     // the mixed reality Window (gevr_mr_win_apply): the draw's part, and the frame's Window
     GLint mrWinKindLocation, mrWinMatLocation, mrWinEyeLLocation, mrWinEyeRLocation, mrWinRectLocation, mrWinFxLocation;
+    GLint mrWinScrLLocation, mrWinScrRLocation;
     int mrWinKindSet;
     uint32_t mrWinGen;
     GLint dioramaClipLocation; // Diorama clip-box + Dollhouse ceiling cutoff (flat/WebGL2 spectator)
@@ -1044,9 +1045,10 @@ static float s_mrWinMat[16];   // game camera space -> the Window's frame, metre
 static float s_mrWinEye[6];    // the two eyes in the Window's frame
 static float s_mrWinRect[4];   // half width, half height, curve radius (0 flat), pop-out limit
 static float s_mrWinFx[4];     // feather, pop-out fade, how far past its sides, 0
+static float s_mrWinScr[32];   // each eye's clip space to the Window's frame (screen-space draws at infinity)
 static uint32_t s_mrWinGen = 1;
-extern "C" void gfx_opengl_set_mr_window(int on, const float mat[16], const float eyes[6], const float rect[4], const float fx[4]) {
-    const bool want = on != 0 && mat != NULL && eyes != NULL && rect != NULL && fx != NULL;
+extern "C" void gfx_opengl_set_mr_window(int on, const float mat[16], const float eyes[6], const float rect[4], const float fx[4], const float scr[32]) {
+    const bool want = on != 0 && mat != NULL && eyes != NULL && rect != NULL && fx != NULL && scr != NULL;
     if (!want && !s_mrWinOn) return;
     s_mrWinOn = want;
     if (want) {
@@ -1054,6 +1056,7 @@ extern "C" void gfx_opengl_set_mr_window(int on, const float mat[16], const floa
         memcpy(s_mrWinEye, eyes, sizeof(s_mrWinEye));
         memcpy(s_mrWinRect, rect, sizeof(s_mrWinRect));
         memcpy(s_mrWinFx, fx, sizeof(s_mrWinFx));
+        memcpy(s_mrWinScr, scr, sizeof(s_mrWinScr));
     }
     ++s_mrWinGen;
     s_uniCacheValid = false;
@@ -1081,6 +1084,8 @@ static void gevr_mr_win_apply(struct ShaderProgram* prg, int kind) {
         if (prg->mrWinEyeRLocation >= 0) glUniform3fv(prg->mrWinEyeRLocation, 1, s_mrWinEye + 3);
         if (prg->mrWinRectLocation >= 0) glUniform4fv(prg->mrWinRectLocation, 1, s_mrWinRect);
         if (prg->mrWinFxLocation >= 0) glUniform4fv(prg->mrWinFxLocation, 1, s_mrWinFx);
+        if (prg->mrWinScrLLocation >= 0) glUniformMatrix4fv(prg->mrWinScrLLocation, 1, GL_FALSE, s_mrWinScr);
+        if (prg->mrWinScrRLocation >= 0) glUniformMatrix4fv(prg->mrWinScrRLocation, 1, GL_FALSE, s_mrWinScr + 16);
         if (prg->scopeHeadPLocation >= 0 && (s_eyeHeadP[0] != 0.0f || s_eyeHeadP[1] != 0.0f))
             glUniform2f(prg->scopeHeadPLocation, s_eyeHeadP[0], s_eyeHeadP[1]);
         prg->mrWinGen = s_mrWinGen;
@@ -1811,6 +1816,8 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         append_line(vs_buf, &vs_len, "uniform mat4 uMrWinMat;");
         append_line(vs_buf, &vs_len, "uniform vec3 uMrWinEyeL;");
         append_line(vs_buf, &vs_len, "uniform vec3 uMrWinEyeR;");
+        append_line(vs_buf, &vs_len, "uniform mat4 uMrWinScrL;");
+        append_line(vs_buf, &vs_len, "uniform mat4 uMrWinScrR;");
 
     } else {
         // The decal band's nudge (gevr_set_decal_bias) on a flat game too (#269):
@@ -1847,6 +1854,7 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         append_line(vs_buf, &vs_len, "OUTPUT highp vec3 vMrWinPos;");
         append_line(vs_buf, &vs_len, "OUTPUT highp vec3 vMrWinEye;");
         append_line(vs_buf, &vs_len, "OUTPUT highp float vMrWinOk;");
+        append_line(vs_buf, &vs_len, "OUTPUT highp vec4 vMrWinFar;");
     }
     if (!use_multiview) {
         append_line(vs_buf, &vs_len, "OUTPUT vec3 vDioramaPos;");
@@ -2029,12 +2037,19 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         append_line(vs_buf, &vs_len, "vMrWinOk = 0.0;");
         append_line(vs_buf, &vs_len, "vMrWinPos = vec3(0.0);");
         append_line(vs_buf, &vs_len, "vMrWinEye = vec3(0.0);");
+        append_line(vs_buf, &vs_len, "vMrWinFar = vec4(0.0, 0.0, 0.0, 1.0);");
         append_line(vs_buf, &vs_len, "if (uMrWinKind != 0 && uIsMenu == 0 && uVrFlat == 0 && uScope == 0 && abs(uHeadP.x) > 0.0001 && abs(uHeadP.y) > 0.0001) {");
         append_line(vs_buf, &vs_len, "    float mw_wm1 = abs(aVtxPos.w - 1.0);");
         append_line(vs_buf, &vs_len, "    if (mw_wm1 != 0.0 && mw_wm1 != 7.0 && mw_wm1 != 8.0 && mw_wm1 != 9.0) {");
         append_line(vs_buf, &vs_len, "        vMrWinPos = (uMrWinMat * vec4(aVtxPos.x / uHeadP.x, aVtxPos.y / uHeadP.y, -aVtxPos.w, 1.0)).xyz;");
         append_line(vs_buf, &vs_len, "        vMrWinEye = (gl_ViewID_OVR == 0u) ? uMrWinEyeL : uMrWinEyeR;");
         append_line(vs_buf, &vs_len, "        vMrWinOk = 1.0;");
+        append_line(vs_buf, &vs_len, "    } else {");
+        // a screen-space draw (the background fill, the HUD): at infinity along the pixel's line of sight,
+        // so it stays inside the window as the stencil mask kept it (owner, 2026-11-30: the blue all round)
+        append_line(vs_buf, &vs_len, "        vMrWinFar = ((gl_ViewID_OVR == 0u) ? uMrWinScrL : uMrWinScrR) * vec4(gl_Position.xy / gl_Position.w, 1.0, 1.0);");
+        append_line(vs_buf, &vs_len, "        vMrWinEye = (gl_ViewID_OVR == 0u) ? uMrWinEyeL : uMrWinEyeR;");
+        append_line(vs_buf, &vs_len, "        vMrWinOk = 2.0;");
         append_line(vs_buf, &vs_len, "    }");
         append_line(vs_buf, &vs_len, "}");
         // GoldenEye decal band (gfx_opengl_draw_triangles): a view-space nudge
@@ -2145,6 +2160,7 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         append_line(fs_buf, &fs_len, "INPUT highp vec3 vMrWinPos;");
         append_line(fs_buf, &fs_len, "INPUT highp vec3 vMrWinEye;");
         append_line(fs_buf, &fs_len, "INPUT highp float vMrWinOk;");
+        append_line(fs_buf, &fs_len, "INPUT highp vec4 vMrWinFar;");
         append_line(fs_buf, &fs_len, s_mrWinGlsl);
     } else {
         append_line(fs_buf, &fs_len, "INPUT vec3 vDioramaPos;");
@@ -2234,7 +2250,8 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     if (use_multiview) {
         append_line(fs_buf, &fs_len, "    highp float mrWinF = 1.0;");
         append_line(fs_buf, &fs_len, "    if (uMrWinKind != 0 && vMrWinOk > 0.5) {");
-        append_line(fs_buf, &fs_len, "        mrWinF = gevrMrWin(uMrWinKind, vMrWinPos, vMrWinEye, uMrWinRect, uMrWinFx);");
+        append_line(fs_buf, &fs_len, "        mrWinF = vMrWinOk > 1.5 ? gevrMrWin(1, vMrWinFar.xyz / vMrWinFar.w, vMrWinEye, uMrWinRect, uMrWinFx)");
+        append_line(fs_buf, &fs_len, "                                : gevrMrWin(uMrWinKind, vMrWinPos, vMrWinEye, uMrWinRect, uMrWinFx);");
         append_line(fs_buf, &fs_len, "        if (mrWinF <= 0.003) discard;");
         append_line(fs_buf, &fs_len, "    }");
         append_line(fs_buf, &fs_len, "    if (abs(vMrClipPos.x) > 1.0 || abs(vMrClipPos.z) > 1.0 || vMrClipPos.y < -1.0 || vMrClipPos.y > 1.0) discard;");
@@ -2672,6 +2689,7 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     prg->mrClipOnLocation = prg->mrClipMatLocation = prg->mrOccCamLocation = prg->mrOccBondLocation = prg->mrRoofHeightLocation = -1;
     prg->mrWinKindLocation = prg->mrWinMatLocation = prg->mrWinEyeLLocation = prg->mrWinEyeRLocation = -1;
     prg->mrWinRectLocation = prg->mrWinFxLocation = -1;
+    prg->mrWinScrLLocation = prg->mrWinScrRLocation = -1;
     prg->mrWinKindSet = -1;
     prg->mrWinGen = 0;
     prg->scopeLocation = prg->scopeVPLocation = prg->scopeHeadPLocation = -1;
@@ -2692,6 +2710,8 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         prg->mrWinEyeRLocation = glGetUniformLocation(shader_program, "uMrWinEyeR");
         prg->mrWinRectLocation = glGetUniformLocation(shader_program, "uMrWinRect");
         prg->mrWinFxLocation = glGetUniformLocation(shader_program, "uMrWinFx");
+        prg->mrWinScrLLocation = glGetUniformLocation(shader_program, "uMrWinScrL");
+        prg->mrWinScrRLocation = glGetUniformLocation(shader_program, "uMrWinScrR");
         prg->reprojLocation = glGetUniformLocation(shader_program, "uReproj");
         prg->reprojVPLocation = glGetUniformLocation(shader_program, "uReprojVP");
         prg->dioramaClipLocation = glGetUniformLocation(shader_program, "uDioramaClip");
