@@ -965,7 +965,7 @@ static void gevrCheatProbe(s32 inlevel)
         }
         /* "toptext<N>": this level's text slot N as the top message, as a level's
          * AI shows its dialogue (chrai.c AI_TextPrintTop), to see it laid out
-         * beside a co-op radar (#392: Statue's toptext14 is Valentin's "Now I
+         * beside a co-op radar (#392: Statue's toptext13 is Valentin's "Now I
          * must leave") */
         if (strncasecmp(word, "toptext", 7) == 0)
         {

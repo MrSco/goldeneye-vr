@@ -46,8 +46,8 @@ are checked for every run): --level and --difficulty pick the mission.
               flies, slides or lies: it takes it (#380), and the refusals
               logged near a gun are only the expected ones
   toptext     this level's text slot --text as the top message beside the co-op
-              radar, both screens shot (#392: --level 22 --text 14 is
-              Valentin's "Now I must leave - the guards ...")
+              radar, both screens shot (#392: --level 22 --text 13 --width 1612
+              is Valentin's "Now I must leave - the guards ..." on a phone)
 The windows stay hidden (--hidden) and nothing goes online (the services'
 URLs point at 127.0.0.1:9). Both run folders are made from scratch in a temp
 folder (kept with --keep, or on a failure). Exit code 1 when a check fails.
@@ -330,7 +330,9 @@ def main():
     ap.add_argument('--tags', default='', help='probe: tagged objects to report, comma separated')
     ap.add_argument('--dump', default='', help='probe: AI lists to print command by command, e.g. 0x1004')
     ap.add_argument('--at', default='', help='a scenario\'s spot: "x y z degrees" for the host\'s warp')
-    ap.add_argument('--text', type=int, default=14, help="toptext: the level's text slot")
+    ap.add_argument('--width', type=int, default=WIDTH,
+                    help="the windows' width at 720 high (1612: a 2.24:1 phone, #392)")
+    ap.add_argument('--text', type=int, default=13, help="toptext: the level's text slot")
     args = ap.parse_args()
     level = args.level
 
@@ -350,7 +352,7 @@ def main():
         for dll in exe_dir.glob('*.dll'):
             shutil.copy2(dll, d / dll.name)
         shutil.copy2(args.rom, d / 'data' / 'ge.z64')
-        (d / 'goldeneye.ini').write_text(GOLDENEYE_INI)
+        (d / 'goldeneye.ini').write_text(GOLDENEYE_INI.replace(f'DefaultWidth={WIDTH}', f'DefaultWidth={args.width}'))
         (d / 'goldeneye-vr.ini').write_text(VR_INI.format(name=player, level=level, difficulty=args.difficulty))
         # an axis at rest: the script's virtual pad is there from the start, as a player's
         (d / 'script.txt').write_text('0 axis leftx 0 1\n')
