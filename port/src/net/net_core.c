@@ -858,7 +858,7 @@ bool netSlotIsPermanentSpectator(int slot) {
     return slot >= 0 && slot < GEVR_MAX_PLAYERS &&
            (netDedicatedSeat(slot) || s_lobby_state.slots[slot].spectator == NET_SPECTATOR_PERMANENT);
 }
-void netSetJoinAsSpectator(bool spectator) { s_join_as_spectator = spectator; }
+void netSetJoinAsSpectator(int spectator) { s_join_as_spectator = spectator != 0; }
 bool netGetJoinAsSpectator(void) { return s_join_as_spectator; }
 
 /*
@@ -1112,7 +1112,7 @@ bool netIsHost(void) {
     return s_state == NET_STATE_HOSTING_LOBBY || (s_state == NET_STATE_INGAME && s_local_slot == s_host_slot);
 }
 
-void netSetDedicated(bool dedicated) { s_dedicated = dedicated; }
+void netSetDedicated(int dedicated) { s_dedicated = dedicated != 0; }
 bool netIsDedicated(void) { return s_dedicated; }
 
 int netGetLocalSlot(void) {
@@ -2978,7 +2978,8 @@ void netStageLoaded(void) {
     }
 }
 
-void netLobbySetReadySlot(int slot, bool ready) {
+void netLobbySetReadySlot(int slot, int ready) {
+    ready = ready != 0;
     if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
     if (slot != s_local_slot && !netSlotIsLocalHuman(slot)) return;
     if (ready && s_lobby_state.config.mode == NET_MODE_DEATHMATCH && netScenarioHasTeams(s_lobby_state.config.scenario) &&
@@ -3003,7 +3004,7 @@ void netLobbySetReadySlot(int slot, bool ready) {
     }
 }
 
-void netLobbySetReady(bool ready) {
+void netLobbySetReady(int ready) {
     netLobbySetReadySlot(s_local_slot, ready);
 }
 

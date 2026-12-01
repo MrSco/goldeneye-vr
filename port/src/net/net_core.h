@@ -11,6 +11,15 @@
 extern "C" {
 #endif
 
+/*
+ * No bool parameters here (#393). net_core.c sees the game's 4-byte bool
+ * (netenet.h undoes <stdbool.h>, bondtypes.h then typedefs s32), every C++
+ * and most C callers a 1-byte one. On Windows x64 a caller sets only the
+ * argument's low byte, so netSetJoinAsSpectator(false) from the launcher
+ * stored the register's other bytes and every PC client joined as a
+ * spectator. Flags in are int; port/tests/test_net_bool_abi.py checks.
+ */
+
 typedef enum {
     NET_STATE_OFFLINE = 0,
     NET_STATE_HOSTING_LOBBY,
@@ -51,7 +60,7 @@ NetState netGetState(void);
 bool netIsActive(void);
 bool netIsHost(void);
 bool netIsDedicated(void);              /* a dedicated server: nobody plays here */
-void netSetDedicated(bool dedicated);   /* port/server, at start */
+void netSetDedicated(int dedicated);   /* port/server, at start */
 int netGetLocalSlot(void);
 int netLocalSlotCount(void);        /* local human players on this machine (0 dedicated, 1..4) */
 bool netSlotIsLocalHuman(int slot); /* true if slot is controlled by a human at this machine */
@@ -110,8 +119,8 @@ uint32_t netGetRandomSeed(void);
 uint32_t netGetWorldEpoch(void);
 
 /* Lobby Operations */
-void netLobbySetReady(bool ready);
-void netLobbySetReadySlot(int slot, bool ready);
+void netLobbySetReady(int ready);
+void netLobbySetReadySlot(int slot, int ready);
 int netSlotReady(int slot);
 void netLobbySetCharacter(uint8_t chr_id);
 void netLobbySetCharacterSlot(int slot, uint8_t chr_id);
@@ -140,7 +149,7 @@ bool netLocalIsPermanentSpectator(void);
 int  netGetSpectatorCount(void);
 int  netGetLeadSpectatorSlot(void);
 bool netLocalIsLeadSpectator(void);
-void netSetJoinAsSpectator(bool spectator);
+void netSetJoinAsSpectator(int spectator);
 bool netGetJoinAsSpectator(void);
 int netVoiceSameGroup(int a, int b);
 int netVoiceModeForPair(int a, int b);
