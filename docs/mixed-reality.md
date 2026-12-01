@@ -105,9 +105,10 @@ settles there when let go. Ours:
 - **Moving it** (both grips): when a table top is within 30 cm under (or over) it, a
   glowing ring shows on the top. Let go and it settles there; elsewhere it stays where
   you left it.
-- **The base ring.** On a table a faint ring stays under Bond (half the Diorama's size,
-  15 to 45 cm). Grip the ring with the off hand, with nothing to pluck under the hand,
-  and it slides along the table top; two grips turn and scale it as before.
+- **The base ring.** On a table a ring under Bond (half the Diorama's size, 15 to 45 cm)
+  shows only as the off hand comes within 20 cm of it (owner: a ring always round it was
+  clutter). Grip it, with nothing to pluck under the hand, and it slides along the table
+  top; two grips turn and scale it as before.
 - **Tests** (`test_table_snap`): no table, 65 cm below the eyes; the scene arrives and the
   untouched Diorama moves onto the table, straight ahead, past a floor lamp too small to
   hold it; let go over the floor it stays in the air, let go 12 cm over the table it
@@ -147,9 +148,11 @@ table snap above feels good on its own.
     where the stick points;
   - the body still plays its backpedal and strafe animations;
   - the sprint builds running any way.
-- **The aim line** (Display > Aim line, Diorama, on by default). A faint line from Bond's
-  eye, where the Diorama's shot leaves, to where the right gun's trace lands (the 3D
-  sight), with a dot there.
+- **The aim line** (Display > Aim line, Diorama, on by default) is part of the crosshair:
+  it shows only while the sight does (the right stick aiming, or firing), from Bond's gun
+  hand to the sight's point, where the shot lands, with a dot there. Its first version
+  came out of his eye and pointed one way whatever the aim: it read the sight's cached
+  point, which is view space, as a world position (fixed in 4d96e971).
 
 ## What we took from Mario 64 MR
 
