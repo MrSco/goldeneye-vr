@@ -3,11 +3,12 @@
  *
  * Handles:
  *  - Quest 3 / 3S capability gating + future-proof passthrough backend abstraction
- *  - Stereo Portal Window (room-anchored stencil mask, 3D frame bezel,
- *    head-through-window transition with hysteresis, and reverse room-hole)
  *  - Tabletop Diorama (miniature stereo world camera, cutaway bounding box,
  *    indoor roof slice, camera-to-Bond occlusion cutaway, and glowing tabletop rim)
- *  - Two-grip grab, move, resize, and rotate for Window and Diorama poses
+ *  - Two-grip grab, move, resize, and rotate for the Diorama
+ *
+ * The Window mode (a portal in your room) was scrapped on 2026-12-01 (owner: nauseating,
+ * "Stereo VR with a permanent vignette"); a saved Window opens as Stereo VR (vr_mr_mode).
  */
 
 #include "vr_mr.h"
@@ -44,20 +45,11 @@ extern int g_gevrStereo;
 extern int VrPlayMode;
 extern int VrThirdPerson;
 extern int VrScreenPassthrough;
-#if !defined(GEVR_HEADLESS) && !defined(GEVR_MR_NO_GL)
-extern void gfx_opengl_set_mr_portal_stencil(int active);
-extern void gfx_opengl_set_mr_window(int on, const float mat[16], const float eyes[6], const float rect[4], const float fx[4], const float scr[32]);
-#endif
 }
 
 static constexpr float MR_PI = 3.14159265358979323846f;
 static constexpr float MR_UNITS_PER_METRE = 100.0f;
 
-/* Window aspect ratio (height / width) */
-static constexpr float MR_WIN_ASPECT = 0.68f;
-/* Hysteresis thresholds (metres along window +Z normal, where +Z faces viewer) */
-static constexpr float MR_WIN_ENTER_Z = -0.04f;
-static constexpr float MR_WIN_EXIT_Z  =  0.06f;
 /* Diorama vertical cutaway heights above Bond's floor (world units) */
 static constexpr float MR_INDOOR_ROOF_SLICE_UNITS  = 255.0f; /* ~2.55 m: cleanly slices indoor ceilings */
 static constexpr float MR_OUTDOOR_TOP_UNITS        = 3500.0f; /* outdoor scenery stays full height; sightline dissolves foreground */
@@ -68,8 +60,6 @@ static inline float mr_atan2(float y, float x) {
     return (float)std::atan2((double)y, (double)x);
 }
 
-static void mr_window_curve_update(void);    /* the Window's curve (VrScreenCurve), below */
-static float mr_window_surface_z(float lx);
 static inline float mr_clamp(float v, float lo, float hi) {
     return v < lo ? lo : (v > hi ? hi : v);
 }
@@ -115,19 +105,15 @@ static inline void mr_quat_from_yaw(float yaw, float out[4]) {
  * Persisted Settings
  * ============================================================================ */
 int   VrMixedReality     = GEVR_MR_OFF;
-float VrMrWindowDist     = 1.20f;
-float VrMrWindowWidth    = 1.10f;
-float VrMrWindowHeight   = 0.00f;
 float VrMrDioramaScale      = 30.0f;
 float VrMrDioramaRadius     = 1.15f;
 int   VrMrDioramaRoofCut    = 1;
 float VrMrDioramaRoofHeight = 2.5f;
 int   VrMrSpectatorOverview = 1;
 int   VrMrSpectatorCleanHud = 0;
-int   VrMrWindowThirdPerson = 0;
 int   VrMrDioramaAimLine = 1;      /* owner, 2026-12-01: a faint line shows the aim and the fire path */
 static bool  s_aimLineOn = false;
-static float s_aimLine[2][3];   /* owner, 2026-11-30: first person by default, third person kept */
+static float s_aimLine[2][3];
 
 /* ============================================================================
  * Runtime MR State
@@ -140,39 +126,9 @@ static int   s_mrReadOnly          = 0; /* 1 online: disables character plucking
 static bool  s_headValid = false;
 static float s_headPos[3]  = { 0.0f, 1.5f, 0.0f };
 static float s_headQuat[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-static float s_eyePos[2][3] = { { -0.032f, 1.5f, 0.0f }, { 0.032f, 1.5f, 0.0f } };   /* this frame's eyes */
 static bool  s_camHeadValid = false;
 static float s_camHeadPos[3]  = { 0.0f, 1.5f, 0.0f };
 static float s_camHeadQuat[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-
-/* Portal Window state in OpenXR play space */
-static bool  s_winPlaced = false;
-static float s_winPos[3] = { 0.0f, 1.45f, -1.20f };
-static float s_winYaw    = 0.0f; /* radians: quad +Z faces viewer */
-static bool  s_winInside = false;
-
-/* The Window's curve (VrScreenCurve, the virtual screen's): its width bent round an
- * arc of up to half a circle, its edges toward the viewer, so it wraps around them
- * like a panoramic screen. The radius for a width, or 0 flat. */
-static constexpr int MR_WIN_COLUMNS = 24;   /* a curved Window's surface: this many flat strips */
-static float mr_window_curve_radius(float halfW) {
-    extern float VrScreenCurve;
-    const float c = VrScreenCurve < 0.0f ? 0.0f : VrScreenCurve > 1.0f ? 1.0f : VrScreenCurve;
-    if (c < 0.02f || halfW <= 0.0f) return 0.0f;
-    return (2.0f * halfW) / (c * 3.14159265f);   /* the arc: c x 180 degrees across */
-}
-static float s_winCurveR = 0.0f;   /* this frame's radius (mr_window_curve_update) */
-static void mr_window_curve_update(void) {
-    const float halfW = 0.5f * mr_clamp(VrMrWindowWidth, VR_MR_WINDOW_WIDTH_MIN, VR_MR_WINDOW_WIDTH_MAX);
-    s_winCurveR = mr_window_curve_radius(halfW);
-}
-/* How far toward the viewer the curved surface is at lx (0 flat): the planar tests
- * (head through the portal, a point inside it) measure lz from there. */
-static float mr_window_surface_z(float lx) {
-    if (s_winCurveR <= 0.0f) return 0.0f;
-    return s_winCurveR * (1.0f - std::cos(lx / s_winCurveR));
-}
-
 
 /* Tabletop Diorama state in OpenXR play space + GoldenEye world */
 static bool  s_dioPlaced      = false;
@@ -241,7 +197,7 @@ extern "C" int vr_mr_backend(void) {
 }
 
 extern "C" int vr_mr_supported(void) {
-    /* Window and Diorama are pure stereo view modes: they work on every VR
+    /* The Diorama is a pure stereo view mode: it works on every VR
      * headset (over live passthrough when VrScreenPassthrough is on and the
      * headset supports it, or floating in a clean black void otherwise). */
     return 1;
@@ -252,15 +208,13 @@ extern "C" const char *vr_mr_blocked_reason(void) {
 }
 
 extern "C" int vr_mr_mode(void) {
-    /* Never allow Window/Diorama in online or splitscreen multiplayer: prevents
+    /* Never allow the Diorama in online or splitscreen multiplayer: prevents
      * dollhouse ceiling X-ray / third-person wall peeking in PvP and keeps
      * multiplayer cameras & bodies 100% synced. Saved preference stays intact for Solo. */
     if (s_mrBlockedMp != 0) return GEVR_MR_OFF;
     if (VrPlayMode == 0) return GEVR_MR_OFF;
-    if (VrMixedReality <= GEVR_MR_OFF || VrMixedReality >= GEVR_MR_COUNT) {
-        return GEVR_MR_OFF;
-    }
-    return VrMixedReality;
+    /* the Diorama only: a saved Window (scrapped 2026-12-01) plays as Stereo VR */
+    return VrMixedReality == GEVR_MR_DIORAMA ? GEVR_MR_DIORAMA : GEVR_MR_OFF;
 }
 
 extern "C" int vr_mr_active(void) {
@@ -269,7 +223,7 @@ extern "C" int vr_mr_active(void) {
 
 extern "C" int vr_mr_wants_passthrough(void) {
     /* Respect the user's Passthrough toggle (VrScreenPassthrough): when on,
-     * keep passthrough live in Window/Diorama and on pause panels; when off,
+     * keep passthrough live in the Diorama and on pause panels; when off,
      * render over a clean black void. */
     return (VrPlayMode != 0 && vr_mr_mode() != GEVR_MR_OFF && VrScreenPassthrough != 0) ? 1 : 0;
 }
@@ -282,39 +236,21 @@ extern "C" int vr_mr_skip_sky(void) {
     return vr_mr_diorama_active();
 }
 
-extern "C" int vr_mr_window_active(void) {
-    return (vr_mr_active() && vr_mr_mode() == GEVR_MR_WINDOW) ? 1 : 0;
-}
-
-extern "C" int vr_mr_window_inside(void) {
-    return (vr_mr_window_active() && s_winInside) ? 1 : 0;
-}
-
 extern "C" int vr_mr_diorama_active(void) {
     return (vr_mr_active() && vr_mr_mode() == GEVR_MR_DIORAMA) ? 1 : 0;
 }
 
 extern "C" int vr_mr_suppress_head_walk(void) {
-    if (vr_mr_diorama_active()) return 1;
-    /* the Window is a fixed portal: the head looks through it, the stick walks Bond */
-    if (vr_mr_window_active()) return 1;
-    return 0;
+    return vr_mr_diorama_active();
 }
 
 extern "C" int vr_mr_wants_third_person(void) {
-    /* The Diorama is always seen from outside (Bond on the table, ready to pluck).
-     * The Window is first person by default: your hands and guns in your room, the
-     * level through the portal (docs/mr-window-rework.md); third person on its setting. */
-    if (vr_mr_diorama_active()) return 1;
-    return (vr_mr_window_active() && VrMrWindowThirdPerson) ? 1 : 0;
-}
-
-extern "C" int vr_mr_stencil_mask_active(void) {
-    return (vr_mr_window_active() && !s_winInside && s_winPlaced) ? 1 : 0;
+    /* The Diorama is always seen from outside (Bond on the table, ready to pluck) */
+    return vr_mr_diorama_active();
 }
 
 /* ============================================================================
- * Placement, Head-In-Window Hysteresis & Two-Grip Grab
+ * Placement & Two-Grip Grab
  * ============================================================================ */
 static void mr_head_forward_xz(float &fx, float &fz) {
     const float fwdLocal[3] = { 0.0f, 0.0f, -1.0f };
@@ -328,21 +264,6 @@ static void mr_head_forward_xz(float &fx, float &fz) {
         fx = fwd[0] / len;
         fz = fwd[2] / len;
     }
-}
-
-static void mr_place_window(void) {
-    float fx, fz;
-    mr_head_forward_xz(fx, fz);
-    const float dist = mr_clamp(VrMrWindowDist, VR_MR_WINDOW_DIST_MIN, VR_MR_WINDOW_DIST_MAX);
-    const float hOff = mr_clamp(VrMrWindowHeight, -VR_MR_WINDOW_HEIGHT_MAX, VR_MR_WINDOW_HEIGHT_MAX);
-    s_winPos[0] = s_headPos[0] + fx * dist;
-    s_winPos[1] = s_headPos[1] + hOff;
-    s_winPos[2] = s_headPos[2] + fz * dist;
-    s_winYaw    = mr_atan2(-fx, -fz);
-    s_winPlaced = true;
-    s_winInside = false;
-    MR_LOGI("window placed at (%.2f, %.2f, %.2f) yaw=%.1f deg w=%.2f m",
-            s_winPos[0], s_winPos[1], s_winPos[2], s_winYaw * 180.0f / MR_PI, VrMrWindowWidth);
 }
 
 static void mr_place_diorama(void) {
@@ -373,51 +294,11 @@ extern "C" void vr_mr_recenter(void) {
     s_dioSpecPanZ = 0.0f;
     s_dioSpecAutoFitDone = false;
     if (!s_headValid) {
-        s_winPlaced = false;
         s_dioPlaced = false;
         return;
     }
-    const int m = vr_mr_mode();
-    if (m == GEVR_MR_WINDOW) {
-        mr_place_window();
-    } else if (m == GEVR_MR_DIORAMA) {
+    if (vr_mr_mode() == GEVR_MR_DIORAMA) {
         mr_place_diorama();
-    }
-}
-
-static void mr_update_window_crossing(void) {
-    if (!s_winPlaced || !s_headValid) {
-        s_winInside = false;
-        return;
-    }
-    const float c = std::cos(s_winYaw);
-    const float s = std::sin(s_winYaw);
-    /* Window basis in play space:
-     *   right = ( c, 0, -s)
-     *   up    = ( 0, 1,  0)
-     *   front = ( s, 0,  c)  (+Z facing viewer on the room side) */
-    const float dx = s_headPos[0] - s_winPos[0];
-    const float dy = s_headPos[1] - s_winPos[1];
-    const float dz = s_headPos[2] - s_winPos[2];
-    const float lx =  dx * c - dz * s;
-    const float ly =  dy;
-    const float lz =  dx * s + dz * c - mr_window_surface_z(dx * c - dz * s);   /* from the (curved) surface */
-
-    const float halfW = 0.5f * mr_clamp(VrMrWindowWidth, VR_MR_WINDOW_WIDTH_MIN, VR_MR_WINDOW_WIDTH_MAX);
-    const float halfH = halfW * MR_WIN_ASPECT;
-
-    if (!s_winInside) {
-        const bool inOpening = (std::fabs(lx) <= halfW + 0.04f) && (std::fabs(ly) <= halfH + 0.04f);
-        if (inOpening && lz < MR_WIN_ENTER_Z) {
-            s_winInside = true;
-            MR_LOGI("window: head entered portal (lz=%.3f)", lz);
-        }
-    } else {
-        const bool inExitOpening = (std::fabs(lx) <= halfW + 0.18f) && (std::fabs(ly) <= halfH + 0.18f);
-        if (inExitOpening && lz > MR_WIN_EXIT_Z) {
-            s_winInside = false;
-            MR_LOGI("window: head exited portal (lz=%.3f)", lz);
-        }
     }
 }
 
@@ -432,10 +313,6 @@ extern "C" void vr_mr_set_camera_head_pose(const float pos[3], const float quat[
 extern "C" void vr_mr_update_head(const float leftPos[3], const float leftQuat[4],
                                   const float rightPos[3], const float rightQuat[4]) {
     (void)rightQuat;
-    for (int i = 0; i < 3; i++) {
-        s_eyePos[0][i] = leftPos[i];
-        s_eyePos[1][i] = rightPos[i];
-    }
     s_headPos[0] = 0.5f * (leftPos[0] + rightPos[0]);
     s_headPos[1] = 0.5f * (leftPos[1] + rightPos[1]);
     s_headPos[2] = 0.5f * (leftPos[2] + rightPos[2]);
@@ -444,26 +321,17 @@ extern "C" void vr_mr_update_head(const float leftPos[3], const float leftQuat[4
     s_headQuat[2] = leftQuat[2];
     s_headQuat[3] = leftQuat[3];
     s_headValid = true;
-    mr_window_curve_update();   /* the Window's curve for this frame's width */
 
     const int m = vr_mr_mode();
     if (m != s_lastMode) {
         s_lastMode = m;
-        if (m == GEVR_MR_WINDOW) {
-            s_winPlaced = false;
-            s_winInside = false;
-            vr_mr_room_clear();   /* the Diorama's plucked figures go back: no plucking here */
-        } else if (m == GEVR_MR_DIORAMA) {
+        if (m == GEVR_MR_DIORAMA) {
             s_dioPlaced = false;
             s_dioStageYawSet = false;
         }
     }
 
-    if (m == GEVR_MR_WINDOW) {
-        /* placed in the menus too: the flat screens show on it (vr_mr_window_screen) */
-        if (!s_winPlaced) mr_place_window();
-        mr_update_window_crossing();
-    } else if (vr_mr_diorama_active()) {
+    if (vr_mr_diorama_active()) {
         if (!s_dioPlaced) mr_place_diorama();
     }
 }
@@ -480,21 +348,13 @@ extern "C" void vr_mr_grab(int active, float stickX, float stickY, float dt) {
     static float s_dioYaw0 = 0.0f;
     static float s_val0 = 0.0f;
 
+    (void)stickX;   /* (the Window's width; the Diorama's stick is stickY) */
     const int m = vr_mr_mode();
-    /* the Window also in the menus, the launcher and cutscenes: the screens are on it
-     * (vr_mr_window_screen), so its grab is theirs; the Diorama only in stereo play */
-    const bool usable = m == GEVR_MR_WINDOW || (vr_mr_active() && m == GEVR_MR_DIORAMA);
+    const bool usable = vr_mr_active() && m == GEVR_MR_DIORAMA;
     float a[3], b[3], qa[4], qb[4];
 
     if (!usable || !active || !gevrVrGripPosePlay(0, a, qa) || !gevrVrGripPosePlay(1, b, qb)) {
         if (s_grabbing) {
-            if (m == GEVR_MR_WINDOW && s_headValid) {
-                VrMrWindowHeight = mr_clamp(s_winPos[1] - s_headPos[1], -VR_MR_WINDOW_HEIGHT_MAX, VR_MR_WINDOW_HEIGHT_MAX);
-                const float dx = s_winPos[0] - s_headPos[0];
-                const float dz = s_winPos[2] - s_headPos[2];
-                const float horiz = std::sqrt(dx * dx + dz * dz);
-                VrMrWindowDist = mr_clamp(horiz, VR_MR_WINDOW_DIST_MIN, VR_MR_WINDOW_DIST_MAX);
-            }
             s_grabbing = false;
         }
         return;
@@ -511,58 +371,15 @@ extern "C" void vr_mr_grab(int active, float stickX, float stickY, float dt) {
         s_mid0[0] = mid[0]; s_mid0[1] = mid[1]; s_mid0[2] = mid[2];
         s_handSpan0 = span > 0.08f ? span : 0.08f;
         s_handAngle0 = handAngle;
-        if (m == GEVR_MR_WINDOW) {
-            if (!s_winPlaced) mr_place_window();
-            s_pos0[0] = s_winPos[0]; s_pos0[1] = s_winPos[1]; s_pos0[2] = s_winPos[2];
-            s_val0 = VrMrWindowWidth;
-        } else {
-            if (!s_dioPlaced) mr_place_diorama();
-            s_pos0[0] = s_dioPos[0]; s_pos0[1] = s_dioPos[1]; s_pos0[2] = s_dioPos[2];
-            s_dioYaw0 = s_dioYaw;
-            s_val0 = VrMrDioramaScale;
-        }
+        if (!s_dioPlaced) mr_place_diorama();
+        s_pos0[0] = s_dioPos[0]; s_pos0[1] = s_dioPos[1]; s_pos0[2] = s_dioPos[2];
+        s_dioYaw0 = s_dioYaw;
+        s_val0 = VrMrDioramaScale;
         return;
     }
 
-    const float gain = (m == GEVR_MR_WINDOW) ? 1.8f : 1.2f;
-    if (m == GEVR_MR_WINDOW) {
-        s_winPos[0] = s_pos0[0] + (mid[0] - s_mid0[0]) * gain;
-        s_winPos[1] = s_pos0[1] + (mid[1] - s_mid0[1]) * gain;
-        s_winPos[2] = s_pos0[2] + (mid[2] - s_mid0[2]) * gain;
-
-        /* Face back toward the viewer (level yaw) */
-        const float dx = s_winPos[0] - s_headPos[0];
-        const float dz = s_winPos[2] - s_headPos[2];
-        if (dx * dx + dz * dz > 0.02f) {
-            s_winYaw = mr_atan2(-dx, -dz);
-        }
-
-        /* Two-hand spread scales width; right stick also adjusts distance & width */
-        if (span > 0.08f && std::fabs(span - s_handSpan0) > 0.03f) {
-            const float ratio = span / s_handSpan0;
-            VrMrWindowWidth = mr_clamp(s_val0 * ratio, VR_MR_WINDOW_WIDTH_MIN, VR_MR_WINDOW_WIDTH_MAX);
-        }
-        if (dt > 0.0f) {
-            if (std::fabs(stickX) > 0.2f) {
-                VrMrWindowWidth = mr_clamp(VrMrWindowWidth + stickX * 0.9f * dt,
-                                           VR_MR_WINDOW_WIDTH_MIN, VR_MR_WINDOW_WIDTH_MAX);
-            }
-            if (std::fabs(stickY) > 0.2f) {
-                const float len = std::sqrt(dx * dx + dz * dz);
-                if (len > 0.05f) {
-                    const float newDist = mr_clamp(len + stickY * 1.4f * dt,
-                                                   VR_MR_WINDOW_DIST_MIN, VR_MR_WINDOW_DIST_MAX);
-                    const float scaleD = newDist / len;
-                    s_winPos[0] = s_headPos[0] + dx * scaleD;
-                    s_winPos[2] = s_headPos[2] + dz * scaleD;
-                    s_pos0[0] = s_winPos[0];
-                    s_pos0[2] = s_winPos[2];
-                    s_mid0[0] = mid[0];
-                    s_mid0[2] = mid[2];
-                }
-            }
-        }
-    } else if (m == GEVR_MR_DIORAMA) {
+    const float gain = 1.2f;
+    if (m == GEVR_MR_DIORAMA) {
         s_dioPos[0] = s_pos0[0] + (mid[0] - s_mid0[0]) * gain;
         s_dioPos[1] = s_pos0[1] + (mid[1] - s_mid0[1]) * gain;
         s_dioPos[2] = s_pos0[2] + (mid[2] - s_mid0[2]) * gain;
@@ -1353,9 +1170,7 @@ struct MrPluckCandidate {
     int   isBond;
     float playPos[3];
     float heightM;   /* full body height in play-space metres for full-body capsule targeting */
-    float winDir[3]; /* unit ray direction in play space from head (Window mode) */
     int   hasPlayPos;
-    int   hasWinDir;
 };
 
 struct MrRoomTracer {
@@ -1560,18 +1375,6 @@ static bool mr_point_in_return_zone(const float p[3]) {
         const float lz =  dx * sd + dz * cd;
         return std::fabs(lx) <= r + 0.04f && std::fabs(lz) <= r + 0.04f && dy >= -0.10f && dy <= 0.45f;
     }
-    if (m == GEVR_MR_WINDOW && s_winPlaced) {
-        const float halfW = 0.5f * mr_clamp(VrMrWindowWidth, VR_MR_WINDOW_WIDTH_MIN, VR_MR_WINDOW_WIDTH_MAX);
-        const float halfH = halfW * MR_WIN_ASPECT;
-        const float c = std::cos(s_winYaw);
-        const float s = std::sin(s_winYaw);
-        const float dx = p[0] - s_winPos[0];
-        const float dy = p[1] - s_winPos[1];
-        const float dz = p[2] - s_winPos[2];
-        const float lx =  dx * c - dz * s;
-        const float lz =  dx * s + dz * c - mr_window_surface_z(lx);   /* from the (curved) surface */
-        return std::fabs(lx) <= halfW + 0.05f && std::fabs(dy) <= halfH + 0.05f && lz <= 0.14f && lz >= -0.45f;
-    }
     return false;
 }
 
@@ -1607,43 +1410,9 @@ extern "C" void vr_mr_pluck_add_candidate(int entityId, int isBond,
                 s_candCount++;
             }
         }
-    } else if (vr_mr_window_active() && s_winPlaced && viewPos && visScale > 1e-6f) {
-        /* Map view-space character position to an apparent ray in OpenXR play space,
-         * intersecting the Window plane so pointing through the Window grabs them. */
-        if (viewPos[2] >= -1.0f) return;
-        const float vlen = std::sqrt(viewPos[0] * viewPos[0] + viewPos[1] * viewPos[1] + viewPos[2] * viewPos[2]);
-        if (vlen < 1e-4f) return;
-        const float dirHead[3] = { viewPos[0] / vlen, viewPos[1] / vlen, viewPos[2] / vlen };
-        const float *hq = s_camHeadValid ? s_camHeadQuat : s_headQuat;
-        const float *hp = s_camHeadValid ? s_camHeadPos  : s_headPos;
-        mr_quat_rotate(hq, dirHead, c.winDir);
-        c.hasWinDir = 1;
-
-        /* Intersect ray (hp, c.winDir) with the Window plane */
-        const float cw = std::cos(s_winYaw);
-        const float sw = std::sin(s_winYaw);
-        const float n[3] = { sw, 0.0f, cw };
-        const float denom = c.winDir[0] * n[0] + c.winDir[2] * n[2];
-        if (std::fabs(denom) < 0.05f) return;
-        const float t = ((s_winPos[0] - hp[0]) * n[0] + (s_winPos[2] - hp[2]) * n[2]) / denom;
-        if (t <= 0.05f || t > 5.0f) return;
-        const float hit[3] = { hp[0] + c.winDir[0] * t, hp[1] + c.winDir[1] * t, hp[2] + c.winDir[2] * t };
-        const float dx = hit[0] - s_winPos[0];
-        const float dy = hit[1] - s_winPos[1];
-        const float dz = hit[2] - s_winPos[2];
-        const float lx = dx * cw - dz * sw;
-        const float halfW = 0.5f * mr_clamp(VrMrWindowWidth, VR_MR_WINDOW_WIDTH_MIN, VR_MR_WINDOW_WIDTH_MAX);
-        const float halfH = halfW * MR_WIN_ASPECT;
-        if (std::fabs(lx) <= halfW + 0.06f && std::fabs(dy) <= halfH + 0.06f) {
-            const float depthM = std::max(0.5f, vlen / (MR_UNITS_PER_METRE * visScale));
-            c.playPos[0] = hit[0];
-            c.playPos[1] = hit[1];
-            c.playPos[2] = hit[2];
-            c.heightM = mr_clamp(1.90f * (t / depthM), 0.14f, 0.70f);
-            c.hasPlayPos = 1;
-            s_candCount++;
-        }
     }
+    (void)viewPos;
+    (void)visScale;
 }
 
 static int mr_alloc_room_actor(int entityId, int isBond, int hand, const float pos[3]) {
@@ -1701,8 +1470,6 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
         if (s_tracers[i].ttl > 0.0f) s_tracers[i].ttl -= dt;
     }
 
-    /* Plucking is the Diorama's: the Window is a view into the level, not a table
-     * of figures (owner, 2026-11-30; the Window's own rework is docs/mr-window-rework.md) */
     if (s_mrReadOnly || !vr_mr_active() || vr_mr_mode() != GEVR_MR_DIORAMA) {
         s_prevGrip[0] = s_prevGrip[1] = 0;
         s_hoverKind[0] = s_hoverKind[1] = 0;
@@ -2671,196 +2438,11 @@ extern "C" int vr_mr_view_to_play(const float viewPos[3], float outPlay[3]) {
     return 1;
 }
 
-/* The Window's portal, as the renderer tests it (gfx_opengl.cpp gevr_mr_win_kind): the level
- * shows where the line from the eye through a point crosses the Window's surface; what is in
- * front of it may come out (docs/mr-window-rework.md). */
-static float mr_window_feather(float halfW, float halfH) {
-    const float minHalf = (halfW < halfH) ? halfW : halfH;
-    return mr_clamp(minHalf * 0.14f, 0.025f, 0.080f);
-}
-
-extern "C" int vr_mr_window_shader(float unitsPerM, float mat[16], float eyes[6], float rect[4], float fx[4]) {
-    if (!vr_mr_stencil_mask_active() || unitsPerM <= 1e-3f || !mat || !eyes || !rect || !fx) return 0;
-    const float *hp = s_camHeadValid ? s_camHeadPos  : s_headPos;
-    const float *hq = s_camHeadValid ? s_camHeadQuat : s_headQuat;
-    mr_window_curve_update();
-    const float c = std::cos(s_winYaw);
-    const float s = std::sin(s_winYaw);
-    /* the Window's axes in play space (mr_window_point): right, up, front (toward the viewer) */
-    const float axes[3][3] = { { c, 0.0f, -s }, { 0.0f, 1.0f, 0.0f }, { s, 0.0f, c } };
-    const float rel[3] = { hp[0] - s_winPos[0], hp[1] - s_winPos[1], hp[2] - s_winPos[2] };
-    for (int i = 0; i < 3; i++) {
-        /* local_i = axis_i . (head + R cam / units - window) = (R^T axis_i) . cam / units + axis_i . (head - window) */
-        float r[3];
-        mr_quat_inv_rotate(hq, axes[i], r);
-        mat[0 * 4 + i] = r[0] / unitsPerM;
-        mat[1 * 4 + i] = r[1] / unitsPerM;
-        mat[2 * 4 + i] = r[2] / unitsPerM;
-        mat[3 * 4 + i] = axes[i][0] * rel[0] + axes[i][1] * rel[1] + axes[i][2] * rel[2];
-        for (int e = 0; e < 2; e++) {
-            eyes[e * 3 + i] = axes[i][0] * (s_eyePos[e][0] - s_winPos[0])
-                            + axes[i][1] * (s_eyePos[e][1] - s_winPos[1])
-                            + axes[i][2] * (s_eyePos[e][2] - s_winPos[2]);
-        }
-    }
-    mat[3] = mat[7] = mat[11] = 0.0f;
-    mat[15] = 1.0f;
-    const float halfW = 0.5f * mr_clamp(VrMrWindowWidth, VR_MR_WINDOW_WIDTH_MIN, VR_MR_WINDOW_WIDTH_MAX);
-    const float halfH = halfW * MR_WIN_ASPECT;
-    rect[0] = halfW;
-    rect[1] = halfH;
-    rect[2] = s_winCurveR;
-    rect[3] = VR_MR_WINDOW_POP_OUT_M;
-    fx[0] = mr_window_feather(halfW, halfH);
-    fx[1] = VR_MR_WINDOW_POP_FADE_M;
-    fx[2] = VR_MR_WINDOW_SIDE_M;
-    fx[3] = 0.0f;
-    return 1;
-}
-
-extern "C" int vr_mr_window_cutscene_wanted(void) {
-    return (vr_mr_mode() == GEVR_MR_WINDOW && s_winPlaced) ? 1 : 0;
-}
-
 extern "C" void vr_mr_set_aim_line(int on, const float from[3], const float to[3]) {
     s_aimLineOn = on && from && to && VrMrDioramaAimLine;
     if (s_aimLineOn) {
         for (int i = 0; i < 3; i++) { s_aimLine[0][i] = from[i]; s_aimLine[1][i] = to[i]; }
     }
-}
-
-extern "C" int vr_mr_window_portal(void) {
-    return (vr_mr_window_active() && s_winPlaced) ? 1 : 0;
-}
-
-/* The cutscene's camera stands where you stood when the Window was placed (its distance in
- * front of it, at its centre's height, looking through it); your head's offset and turn from
- * there move and turn the view, so the scene stays put behind the window as you lean. The
- * world is a turn of play space (bondview2.c gevrStereoLook), so a camera's right is
- * look x up in both. */
-extern "C" int vr_mr_window_cutscene_camera(float pos[3], float look[3], float up[3], float unitsPerM) {
-    if (!vr_mr_window_cutscene_wanted() || !pos || !look || !up || unitsPerM <= 1e-3f) return 0;
-    const float *hp = s_camHeadValid ? s_camHeadPos  : s_headPos;
-    const float *hq = s_camHeadValid ? s_camHeadQuat : s_headQuat;
-    /* the cutscene camera's frame in the world */
-    float f[3] = { look[0], look[1], look[2] };
-    const float lookLen = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
-    if (lookLen < 1e-5f) return 0;
-    for (float &v : f) v /= lookLen;
-    float u[3] = { up[0], up[1], up[2] };
-    const float along = u[0] * f[0] + u[1] * f[1] + u[2] * f[2];
-    for (int i = 0; i < 3; i++) u[i] -= along * f[i];
-    const float uLen = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
-    if (uLen < 1e-5f) return 0;
-    for (float &v : u) v /= uLen;
-    const float r[3] = { f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0] };
-    /* the spot it stands for: the Window's axes (right, up, front toward you) */
-    const float c = std::cos(s_winYaw), s = std::sin(s_winYaw);
-    const float ax[3][3] = { { c, 0.0f, -s }, { 0.0f, 1.0f, 0.0f }, { s, 0.0f, c } };
-    const float dist = mr_clamp(VrMrWindowDist, VR_MR_WINDOW_DIST_MIN, VR_MR_WINDOW_DIST_MAX);
-    const float hOff = mr_clamp(VrMrWindowHeight, -VR_MR_WINDOW_HEIGHT_MAX, VR_MR_WINDOW_HEIGHT_MAX);
-    const float spot[3] = { s_winPos[0] + ax[2][0] * dist, s_winPos[1] - hOff, s_winPos[2] + ax[2][2] * dist };
-    auto toSpot = [&](const float v[3], float out[3]) {
-        for (int i = 0; i < 3; i++) out[i] = ax[i][0] * v[0] + ax[i][1] * v[1] + ax[i][2] * v[2];
-    };
-    /* ... and from the spot's frame (x right, y up, z back) to the camera's in the world */
-    auto toWorld = [&](const float v[3], float out[3]) {
-        for (int i = 0; i < 3; i++) out[i] = r[i] * v[0] + u[i] * v[1] - f[i] * v[2];
-    };
-    const float d[3] = { hp[0] - spot[0], hp[1] - spot[1], hp[2] - spot[2] };
-    float rel[3], move[3];
-    toSpot(d, rel);
-    toWorld(rel, move);
-    const float fwdLocal[3] = { 0.0f, 0.0f, -1.0f }, upLocal[3] = { 0.0f, 1.0f, 0.0f };
-    float hf[3], hu[3], hfS[3], huS[3];
-    mr_quat_rotate(hq, fwdLocal, hf);
-    mr_quat_rotate(hq, upLocal, hu);
-    toSpot(hf, hfS);
-    toSpot(hu, huS);
-    /* the view's forward in the spot's frame is -z: the head's forward hfS there is (x, y, z) */
-    float nl[3], nu[3];
-    toWorld(hfS, nl);
-    toWorld(huS, nu);
-    for (int i = 0; i < 3; i++) {
-        pos[i] += move[i] * unitsPerM;
-        look[i] = nl[i] * lookLen;
-        up[i] = nu[i];
-    }
-    return 1;
-}
-
-extern "C" void vr_mr_window_resize(float dist, float fovDeg) {
-    if (vr_mr_mode() != GEVR_MR_WINDOW) return;
-    dist = mr_clamp(dist, VR_MR_WINDOW_DIST_MIN, VR_MR_WINDOW_DIST_MAX);
-    const float fov = mr_clamp(fovDeg, 10.0f, 170.0f) * MR_PI / 180.0f;
-    VrMrWindowWidth = mr_clamp(2.0f * dist * std::tan(0.5f * fov), VR_MR_WINDOW_WIDTH_MIN, VR_MR_WINDOW_WIDTH_MAX);
-    VrMrWindowDist = dist;
-    if (s_winPlaced && s_headValid) {
-        /* the same facing, at the new distance from the head */
-        s_winPos[0] = s_headPos[0] - std::sin(s_winYaw) * dist;
-        s_winPos[2] = s_headPos[2] - std::cos(s_winYaw) * dist;
-    }
-    mr_window_curve_update();
-}
-
-static bool mr_mat4_invert(const float m[16], float inv[16]) {
-    float t[16];
-    t[0] = m[5]*m[10]*m[15] - m[5]*m[11]*m[14] - m[9]*m[6]*m[15] + m[9]*m[7]*m[14] + m[13]*m[6]*m[11] - m[13]*m[7]*m[10];
-    t[4] = -m[4]*m[10]*m[15] + m[4]*m[11]*m[14] + m[8]*m[6]*m[15] - m[8]*m[7]*m[14] - m[12]*m[6]*m[11] + m[12]*m[7]*m[10];
-    t[8] = m[4]*m[9]*m[15] - m[4]*m[11]*m[13] - m[8]*m[5]*m[15] + m[8]*m[7]*m[13] + m[12]*m[5]*m[11] - m[12]*m[7]*m[9];
-    t[12] = -m[4]*m[9]*m[14] + m[4]*m[10]*m[13] + m[8]*m[5]*m[14] - m[8]*m[6]*m[13] - m[12]*m[5]*m[10] + m[12]*m[6]*m[9];
-    t[1] = -m[1]*m[10]*m[15] + m[1]*m[11]*m[14] + m[9]*m[2]*m[15] - m[9]*m[3]*m[14] - m[13]*m[2]*m[11] + m[13]*m[3]*m[10];
-    t[5] = m[0]*m[10]*m[15] - m[0]*m[11]*m[14] - m[8]*m[2]*m[15] + m[8]*m[3]*m[14] + m[12]*m[2]*m[11] - m[12]*m[3]*m[10];
-    t[9] = -m[0]*m[9]*m[15] + m[0]*m[11]*m[13] + m[8]*m[1]*m[15] - m[8]*m[3]*m[13] - m[12]*m[1]*m[11] + m[12]*m[3]*m[9];
-    t[13] = m[0]*m[9]*m[14] - m[0]*m[10]*m[13] - m[8]*m[1]*m[14] + m[8]*m[2]*m[13] + m[12]*m[1]*m[10] - m[12]*m[2]*m[9];
-    t[2] = m[1]*m[6]*m[15] - m[1]*m[7]*m[14] - m[5]*m[2]*m[15] + m[5]*m[3]*m[14] + m[13]*m[2]*m[7] - m[13]*m[3]*m[6];
-    t[6] = -m[0]*m[6]*m[15] + m[0]*m[7]*m[14] + m[4]*m[2]*m[15] - m[4]*m[3]*m[14] - m[12]*m[2]*m[7] + m[12]*m[3]*m[6];
-    t[10] = m[0]*m[5]*m[15] - m[0]*m[7]*m[13] - m[4]*m[1]*m[15] + m[4]*m[3]*m[13] + m[12]*m[1]*m[7] - m[12]*m[3]*m[5];
-    t[14] = -m[0]*m[5]*m[14] + m[0]*m[6]*m[13] + m[4]*m[1]*m[14] - m[4]*m[2]*m[13] - m[12]*m[1]*m[6] + m[12]*m[2]*m[5];
-    t[3] = -m[1]*m[6]*m[11] + m[1]*m[7]*m[10] + m[5]*m[2]*m[11] - m[5]*m[3]*m[10] - m[9]*m[2]*m[7] + m[9]*m[3]*m[6];
-    t[7] = m[0]*m[6]*m[11] - m[0]*m[7]*m[10] - m[4]*m[2]*m[11] + m[4]*m[3]*m[10] + m[8]*m[2]*m[7] - m[8]*m[3]*m[6];
-    t[11] = -m[0]*m[5]*m[11] + m[0]*m[7]*m[9] + m[4]*m[1]*m[11] - m[4]*m[3]*m[9] - m[8]*m[1]*m[7] + m[8]*m[3]*m[5];
-    t[15] = m[0]*m[5]*m[10] - m[0]*m[6]*m[9] - m[4]*m[1]*m[10] + m[4]*m[2]*m[9] + m[8]*m[1]*m[6] - m[8]*m[2]*m[5];
-    const float det = m[0] * t[0] + m[1] * t[4] + m[2] * t[8] + m[3] * t[12];
-    if (std::fabs(det) < 1e-12f) return false;
-    for (int i = 0; i < 16; i++) inv[i] = t[i] / det;
-    return true;
-}
-
-extern "C" int vr_mr_window_screen_mats(const float vp0[16], const float vp1[16], float out[32]) {
-    if (!vr_mr_stencil_mask_active() || !vp0 || !vp1 || !out) return 0;
-    const float c = std::cos(s_winYaw), s = std::sin(s_winYaw);
-    const float ax[3][3] = { { c, 0.0f, -s }, { 0.0f, 1.0f, 0.0f }, { s, 0.0f, c } };
-    float w[16] = { 0 };   /* play space to the Window's frame, column-major */
-    for (int i = 0; i < 3; i++) {
-        for (int k = 0; k < 3; k++) w[k * 4 + i] = ax[i][k];
-        w[12 + i] = -(ax[i][0] * s_winPos[0] + ax[i][1] * s_winPos[1] + ax[i][2] * s_winPos[2]);
-    }
-    w[15] = 1.0f;
-    for (int e = 0; e < 2; e++) {
-        float inv[16];
-        if (!mr_mat4_invert(e ? vp1 : vp0, inv)) return 0;
-        float *o = out + e * 16;
-        for (int col = 0; col < 4; col++)
-            for (int row = 0; row < 4; row++) {
-                float sum = 0.0f;
-                for (int k = 0; k < 4; k++) sum += w[k * 4 + row] * inv[col * 4 + k];
-                o[col * 4 + row] = sum;
-            }
-    }
-    return 1;
-}
-
-extern "C" int vr_mr_window_screen(float pos[3], float *yaw, float *width, float *height, float *curveR) {
-    if (vr_mr_mode() != GEVR_MR_WINDOW || !s_winPlaced) return 0;
-    mr_window_curve_update();
-    const float halfW = 0.5f * mr_clamp(VrMrWindowWidth, VR_MR_WINDOW_WIDTH_MIN, VR_MR_WINDOW_WIDTH_MAX);
-    if (pos) { pos[0] = s_winPos[0]; pos[1] = s_winPos[1]; pos[2] = s_winPos[2]; }
-    if (yaw) *yaw = s_winYaw;
-    if (width) *width = 2.0f * halfW;
-    if (height) *height = 2.0f * halfW * MR_WIN_ASPECT;
-    if (curveR) *curveR = s_winCurveR;
-    return 1;
 }
 
 /* ============================================================================
@@ -2941,42 +2523,6 @@ static bool mr_ensure_gl(void) {
     return true;
 }
 
-static void mr_window_point(float lx, float ly, float lz, float out[3]) {
-    const float c = std::cos(s_winYaw);
-    const float s = std::sin(s_winYaw);
-    if (s_winCurveR > 0.0f) {
-        /* on the arc at lx along it, then lz along its normal (toward its axis) */
-        const float th = lx / s_winCurveR;
-        const float sn = std::sin(th), cs = std::cos(th);
-        const float bx = s_winCurveR * sn - lz * sn;
-        const float bz = s_winCurveR * (1.0f - cs) + lz * cs;
-        lx = bx;
-        lz = bz;
-    }
-    out[0] = s_winPos[0] + lx * c + lz * s;
-    out[1] = s_winPos[1] + ly;
-    out[2] = s_winPos[2] - lx * s + lz * c;
-}
-
-/* A rectangle of the Window's surface, [x0..x1] x [y0..y1] at depth lz: one quad flat,
- * a strip of quads curved (each a column). Returns the vertices emitted. */
-static int mr_emit_window_rect(float *&dst, float x0, float y0, float x1, float y1, float lz) {
-    const int n = s_winCurveR > 0.0f ? MR_WIN_COLUMNS : 1;
-    float p0[3], p1[3], p2[3], p3[3];
-    auto push = [&](const float p[3]) { *dst++ = p[0]; *dst++ = p[1]; *dst++ = p[2]; };
-    for (int i = 0; i < n; i++) {
-        const float xa = x0 + (x1 - x0) * (float)i / (float)n;
-        const float xb = x0 + (x1 - x0) * (float)(i + 1) / (float)n;
-        mr_window_point(xa, y0, lz, p0);
-        mr_window_point(xb, y0, lz, p1);
-        mr_window_point(xb, y1, lz, p2);
-        mr_window_point(xa, y1, lz, p3);
-        push(p0); push(p1); push(p2);
-        push(p0); push(p2); push(p3);
-    }
-    return n * 6;
-}
-
 static void mr_diorama_point(float tx, float ty, float tz, float out[3]) {
     const float c = std::cos(s_dioYaw);
     const float s = std::sin(s_dioYaw);
@@ -3007,65 +2553,11 @@ static void mr_draw_tris(const float vp0[16], const float vp1[16],
     glDrawArrays(GL_TRIANGLES, 0, numVerts);
 }
 
-extern "C" void vr_mr_begin_eye_pass(const float vp0[16], const float vp1[16]) {
-    /* The Window's portal is a test in the renderer's fragment shader (gfx_opengl_set_mr_window),
-     * no longer a stencil mask: the level only through it, and guards, props and your hands
-     * free to come out in front of it (docs/mr-window-rework.md). */
-    gfx_opengl_set_mr_portal_stencil(0);
-    extern float vr_world_scale;
-    float mat[16], eyes[6], rect[4], fx[4], scr[32];
-    if (vr_mr_window_shader(vr_world_scale, mat, eyes, rect, fx) && vr_mr_window_screen_mats(vp0, vp1, scr)) {
-        gfx_opengl_set_mr_window(1, mat, eyes, rect, fx, scr);
-    } else {
-        gfx_opengl_set_mr_window(0, nullptr, nullptr, nullptr, nullptr, nullptr);
-    }
-}
-
-static void mr_draw_window_frame(const float vp0[16], const float vp1[16],
-                                 float halfW, float halfH, float border,
-                                 float r, float g, float b, float a) {
-    /* 4 border strips around [-halfW..+halfW] x [-halfH..+halfH] */
-    const float ow = halfW + border;
-    const float oh = halfH + border;
-    float verts[(2 * MR_WIN_COLUMNS + 2) * 6 * 3];
-    float *dst = verts;
-    float p0[3], p1[3], p2[3], p3[3];
-    int count = 0;
-
-    /* Top and bottom: a strip of columns when curved */
-    count += mr_emit_window_rect(dst, -ow, halfH, ow, oh, 0.0f);
-    count += mr_emit_window_rect(dst, -ow, -oh, ow, -halfH, 0.0f);
-
-    /* Left */
-    mr_window_point(-ow,    -halfH, 0.0f, p0);
-    mr_window_point(-halfW, -halfH, 0.0f, p1);
-    mr_window_point(-halfW,  halfH, 0.0f, p2);
-    mr_window_point(-ow,     halfH, 0.0f, p3);
-    mr_emit_quad(dst, p0, p1, p2, p3);
-
-    /* Right */
-    mr_window_point(halfW, -halfH, 0.0f, p0);
-    mr_window_point(ow,    -halfH, 0.0f, p1);
-    mr_window_point(ow,     halfH, 0.0f, p2);
-    mr_window_point(halfW,  halfH, 0.0f, p3);
-    mr_emit_quad(dst, p0, p1, p2, p3);
-    count += 12;
-
-    mr_draw_tris(vp0, vp1, verts, count, r, g, b, a);
-}
-
 extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
-    gfx_opengl_set_mr_portal_stencil(0);
     if (!vr_mr_active()) return;
 
-    /* Always turn off portal stencil masking before pause panel / borders */
-    if (vr_mr_stencil_mask_active()) {
-        glDisable(GL_STENCIL_TEST);
-        glStencilMask(0xff);
-    }
-
     const int m = vr_mr_mode();
-    if (m != GEVR_MR_WINDOW && m != GEVR_MR_DIORAMA) return;
+    if (m != GEVR_MR_DIORAMA) return;
     if (!mr_ensure_gl()) return;
 
     GLint prevProg = 0, prevVao = 0, prevBuf = 0;
@@ -3089,29 +2581,7 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
     glDisable(GL_SCISSOR_TEST);
     glDepthMask(GL_FALSE);
 
-    if (m == GEVR_MR_WINDOW && s_winPlaced) {
-        const float halfW = 0.5f * mr_clamp(VrMrWindowWidth, VR_MR_WINDOW_WIDTH_MIN, VR_MR_WINDOW_WIDTH_MAX);
-        const float halfH = halfW * MR_WIN_ASPECT;
-
-        if (s_winInside) {
-            /* Reverse portal: looking back at the window frame punches alpha=0
-             * so your real room stays visible behind you like a doorway home. */
-            float verts[MR_WIN_COLUMNS * 6 * 3];
-            float *dst = verts;
-            const int n = mr_emit_window_rect(dst, -halfW, -halfH, halfW, halfH, 0.0f);
-            glDisable(GL_BLEND);
-            mr_draw_tris(vp0, vp1, verts, n, 0.0f, 0.0f, 0.0f, 0.0f);
-        }
-        /* (outside, the portal's feather is the renderer's: gfx_opengl.cpp gevr_mr_win_kind) */
-
-        /* Only show the golden frame guide while gripping to move/resize the Window */
-        if (s_grabbing) {
-            glEnable(GL_BLEND);
-            glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-            const float outerB = 0.020f;
-            mr_draw_window_frame(vp0, vp1, halfW, halfH, outerB, 0.85f * 0.9f, 0.68f * 0.9f, 0.22f * 0.9f, 0.9f);
-        }
-    } else if (m == GEVR_MR_DIORAMA && s_dioPlaced && s_grabbing) {
+    if (m == GEVR_MR_DIORAMA && s_dioPlaced && s_grabbing) {
         /* Only show the golden tabletop rim while gripping to move/resize/rotate the Diorama */
         const float r = mr_clamp(VrMrDioramaRadius, VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
         const float w = 0.012f;
@@ -3313,9 +2783,6 @@ extern "C" void vr_mr_gl_shutdown(void) {
 
 #else /* GEVR_HEADLESS || GEVR_MR_NO_GL */
 
-extern "C" void vr_mr_begin_eye_pass(const float vp0[16], const float vp1[16]) {
-    (void)vp0; (void)vp1;
-}
 extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
     (void)vp0; (void)vp1;
 }

@@ -129,8 +129,6 @@ const char *fsFullPath(const char *relPath);  // port/src/fs.c
 int fsFileSize(const char *name);             // port/src/fs.c: -1 when absent
 extern const char gevrBuildId[];              // generated, port/cmake/buildid.cmake
 void vrSettingsSave(void);            // vr_settings.cpp
-extern "C" int vr_mr_window_screen(float pos[3], float *yaw, float *width, float *height, float *curveR);   // vr_mr.cpp
-extern "C" void vr_mr_grab(int active, float stickX, float stickY, float dt);
 #if defined(GEVR_IOS) && !defined(GEVR_HEADLESS)
 extern int VrICloudSync, VrICloudPacks;   // gevr_settings.c: iCloud, chosen on Play > Sync
 #endif
@@ -4107,20 +4105,8 @@ struct GevrLauncherRunState {
         // it follows them, and the right stick moves it nearer/farther
         // (up/down) and makes it bigger/smaller (left/right).
         const bool grabbing = get_button_state(0, "grip") && get_button_state(1, "grip");
-        // the mixed reality Window: the launcher is on it, so both grips move and size the Window
-        if (vr_mr_window_screen(nullptr, nullptr, nullptr, nullptr, nullptr)) {
-            static bool windowGrabbed = false;
-            XrVector2f r = {0, 0};
-            if (grabbing) get_2d_input(1, "thumbstick", &r);
-            const float dt = io.DeltaTime > 0.1f ? 0.1f : io.DeltaTime;
-            vr_screen_grab(0);
-            vr_mr_grab(grabbing ? 1 : 0, r.x, r.y, dt);
-            if (windowGrabbed && !grabbing) vrSettingsSave();
-            windowGrabbed = grabbing;
-        } else {
         vr_screen_grab(grabbing ? 1 : 0);
-        }
-        if (grabbing && !vr_mr_window_screen(nullptr, nullptr, nullptr, nullptr, nullptr)) {
+        if (grabbing) {
             XrVector2f r = {0, 0};
             get_2d_input(1, "thumbstick", &r);
             const float dt = io.DeltaTime > 0.1f ? 0.1f : io.DeltaTime;

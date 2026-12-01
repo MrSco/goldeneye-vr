@@ -1,19 +1,18 @@
 /*
  * Mixed Reality (MR) mode for GoldenEye VR (port/vr/vr_mr.cpp).
  *
- * Two stereo spatial view modes, with optional room passthrough (black void
- * when Passthrough is off or unavailable on the headset):
- *   1. Window (GEVR_MR_WINDOW): a grab-placeable, resizable stereo portal in
- *      your space. Lean or step your head through the frame to enter full 360 VR,
- *      with the back of the frame remaining behind you as a doorway back out.
- *      Respects your active 1st/3rd person view.
- *   2. Diorama (GEVR_MR_DIORAMA): shrinks the area around Bond into a tabletop
+ * A stereo spatial view mode, with optional room passthrough (black void when
+ * Passthrough is off or unavailable on the headset):
+ *   Diorama (GEVR_MR_DIORAMA): shrinks the area around Bond into a tabletop
  *      miniature floating in front of you, clipped to a bounded cutaway box with
  *      an indoor ceiling slice and camera sightline cutaway so you can look
  *      cleanly at Bond from any angle.
  *
+ * The Window (a portal in your room, GEVR_MR_WINDOW) was scrapped on 2026-12-01; its
+ * saved value plays as Stereo VR (vr_mr_mode).
+ *
  * Platform strategy:
- *   Window and Diorama render purely via alpha-blended stereo eye swapchains
+ *   The Diorama renders purely via alpha-blended stereo eye swapchains
  *   (alpha 0 = passthrough room when VrScreenPassthrough is on, else black void;
  *   alpha 1 = game world). Passthrough backends are isolated behind vr_mr_backend()
  *   so Meta Quest (XR_FB_passthrough), OpenXR ALPHA_BLEND headsets, and Vision Pro
@@ -28,7 +27,7 @@ extern "C" {
 
 typedef enum GevrMrMode {
     GEVR_MR_OFF      = 0,
-    GEVR_MR_WINDOW   = 1,
+    GEVR_MR_WINDOW   = 1,   /* scrapped 2026-12-01: kept so a saved 2 stays the Diorama */
     GEVR_MR_DIORAMA  = 2,
     GEVR_MR_COUNT    = 3
 } GevrMrMode;
@@ -41,17 +40,10 @@ typedef enum GevrMrBackend {
 } GevrMrBackend;
 
 /* Stencil bit allocation in the multiview GL_DEPTH24_STENCIL8 attachment:
- *   bit 0 (0x01): Fast3D decal band (gfx_opengl.cpp gevr_band_decal)
- *   bit 1 (0x02): MR Window portal mask (vr_mr.cpp) */
+ *   bit 0 (0x01): Fast3D decal band (gfx_opengl.cpp gevr_band_decal) */
 #define GEVR_STENCIL_DECAL_BIT  0x01u
-#define GEVR_STENCIL_PORTAL_BIT 0x02u
 
 /* Clamped ranges for persisted MR settings */
-#define VR_MR_WINDOW_DIST_MIN     0.50f
-#define VR_MR_WINDOW_DIST_MAX     3.50f
-#define VR_MR_WINDOW_WIDTH_MIN    0.50f
-#define VR_MR_WINDOW_WIDTH_MAX    2.80f
-#define VR_MR_WINDOW_HEIGHT_MAX   0.85f
 #define VR_MR_DIORAMA_SCALE_MIN   10.0f
 #define VR_MR_DIORAMA_SCALE_MAX  180.0f
 #define VR_MR_DIORAMA_RADIUS_MIN  0.25f
@@ -60,10 +52,7 @@ typedef enum GevrMrBackend {
 #define VR_MR_DIORAMA_ROOF_MAX   12.00f
 
 /* Persisted settings (defined in vr_mr.cpp, stubbed in flat_headset.c) */
-extern int   VrMixedReality;        /* GevrMrMode: 0 Off, 1 Window, 2 Diorama */
-extern float VrMrWindowDist;        /* Window placement distance from head, metres */
-extern float VrMrWindowWidth;       /* Window physical width, metres */
-extern float VrMrWindowHeight;      /* Window vertical offset from eye level, metres */
+extern int   VrMixedReality;        /* GevrMrMode: 0 Off, 2 Diorama (1, the Window, plays as Off) */
 extern float VrMrDioramaScale;      /* World metres per real metre (e.g. 30 = 1:30 miniature) */
 extern float VrMrDioramaRadius;     /* Tabletop cutaway half-width in real metres */
 extern int   VrMrDioramaRoofCut;    /* 0 = Off, 1 = Dollhouse (all ceilings), 2 = View cutaway only */
@@ -71,7 +60,6 @@ extern float VrMrDioramaRoofHeight; /* Dollhouse ceiling slice height above Bond
 extern int   VrMrSpectatorOverview; /* 1 = Full-Arena Overview (default), 0 = Follow Player */
 extern int   VrMrSpectatorCleanHud; /* 1 = Hide spectator labels/HUD clutter for clean recording */
 extern int   VrMrDioramaAimLine;    /* 1 = a faint line from Bond along his aim to where his shot lands */
-extern int   VrMrWindowThirdPerson; /* the Window's view: 0 = first person (Stereo VR through the portal), 1 = third person */
 
 /* Capability & backend state */
 void vr_mr_set_alpha_blend_supported(int supported);
@@ -88,42 +76,11 @@ int  vr_mr_active(void);
 int  vr_mr_wants_passthrough(void);
 int  vr_mr_needs_transparent_eye(void);
 int  vr_mr_skip_sky(void);
-int  vr_mr_window_active(void);
-int  vr_mr_window_inside(void);
 int  vr_mr_diorama_active(void);
 int  vr_mr_suppress_head_walk(void);
 int  vr_mr_wants_third_person(void);
-int  vr_mr_stencil_mask_active(void);   /* the Window's portal test is on (placed, head outside) */
-/* The Window's portal test for the renderer (gfx_opengl.cpp gfx_opengl_set_mr_window): game
- * camera space (unitsPerM to the metre) to the Window's frame in metres (column-major), the
- * two eyes there, its half width, half height, curve radius (0 flat) and pop-out limit, and
- * its feather, pop-out fade and side margin. 0 when the Window has no portal this frame. */
-int  vr_mr_window_shader(float unitsPerM, float mat[16], float eyes[6], float rect[4], float fx[4]);
-/* Cutscenes in the Window play in 3D through it (bondview2.c gevrStereoFrame): wanted while the
- * Window is the play mode and placed; the cutscene's camera (world units, unitsPerM to the metre)
- * moved by your head's place and turn relative to where you stood when it was placed. */
-int  vr_mr_window_cutscene_wanted(void);
-int  vr_mr_window_cutscene_camera(float pos[3], float look[3], float up[3], float unitsPerM);
-/* The Window is a fixed portal in play too (owner, 2026-11-30: first person felt like Stereo
- * VR with a vignette): the game's camera (Bond's eye, or the third-person camera) stands at
- * the spot in front of the window and the head only moves and turns the view from there,
- * as vr_mr_window_cutscene_camera; the stick turns Bond. */
-int  vr_mr_window_portal(void);
 /* The Diorama's aim line (bondview2.c, each frame): play-space ends, or off */
 void vr_mr_set_aim_line(int on, const float from[3], const float to[3]);
-/* Flat screens (menus, folders, the watch, a cutscene's picture) on the Window (vr_openxr.cpp):
- * its centre, yaw, width (an arc's length when curved), height and curve radius (0 flat). */
-int  vr_mr_window_screen(float pos[3], float *yaw, float *width, float *height, float *curveR);
-/* The screen's Screen size / Screen distance rows (and its stick) while the screen is on the
- * Window: the Window's width (the angle fov degrees at dist) and distance. */
-void vr_mr_window_resize(float dist, float fovDeg);
-/* For each eye, its clip space (from vp0 / vp1, play space) to the Window's frame: the
- * renderer takes a screen-space draw (the background fill, the HUD) as seen at infinity
- * along that pixel's line of sight. 0 when the Window has no portal. */
-int  vr_mr_window_screen_mats(const float vp0[16], const float vp1[16], float out[32]);
-#define VR_MR_WINDOW_POP_OUT_M   1.00f   /* owner, 2026-11-30: things come about a metre out of it */
-#define VR_MR_WINDOW_POP_FADE_M  0.20f
-#define VR_MR_WINDOW_SIDE_M      0.35f   /* and this far past its sides */
 
 /* Placement, grabbing and recenter */
 void vr_mr_recenter(void);
@@ -152,7 +109,6 @@ void vr_mr_diorama_spectator_input(float leftX, float leftY, float rightX, float
 void vr_mr_update_head(const float leftPos[3], const float leftQuat[4],
                        const float rightPos[3], const float rightQuat[4]);
 void vr_mr_set_camera_head_pose(const float pos[3], const float quat[4]);
-void vr_mr_begin_eye_pass(const float vp0[16], const float vp1[16]);
 void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]);
 void vr_mr_gl_shutdown(void);
 

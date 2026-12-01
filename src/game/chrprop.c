@@ -1467,17 +1467,6 @@ s32 gevrStereoAimPoint(s32 hand, coord3d *out)
         extern s32 g_gevrStereo;
         f32 speed = gevrTriggerThrowSpeed(getCurrentPlayerWeaponId(hand));
 
-        extern int vr_mr_wants_third_person(void);
-        extern int vr_mr_diorama_active(void);
-        if (vr_mr_wants_third_person() && !vr_mr_diorama_active())
-        {
-            /* MR Window 3P mode: trace straight through GoldenEye's stick-steered
-             * crosshair_angle so the 3D red sight sits at exact stereo depth on the target. */
-            if (g_CurrentPlayer == NULL) return FALSE;
-            o.x = 0.0f; o.y = 0.0f; o.z = 0.0f;
-            transformAndNormalizeByLength2Dto3D(&g_CurrentPlayer->crosshair_angle, &d, 1.0f);
-            return gevrStereoAimTrace(hand, NULL, &o, &d, out);
-        }
         if (!gevrStereoShotFromEye(hand, NULL, &o, &d))
         {
             return FALSE;

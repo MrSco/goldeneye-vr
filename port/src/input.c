@@ -3440,11 +3440,10 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         // hand") and PD VR's. It used to press R there, which aimed and lit the
         // gun hand's crosshair (user, 2026-10-10: confusing beside the gun
         // hand's grip, which aims/zooms).
-        extern int vr_mr_wants_third_person(void);
-        /* The Diorama and a third-person Window are spatial views: flip Touch controls on the fly
-         * to flat-VR gamepad controls (no 1P body slots, hand reload, motion throw or wrist watch).
-         * A first-person Window is Stereo VR through a portal: VR's own controls. */
-        const bool mrFlatCtrl = vr_mr_wants_third_person() != 0;
+        extern int vr_mr_active(void);
+        /* Window & Diorama are third-person spatial views: flip Touch controls on the fly
+         * to flat-VR gamepad controls (no 1P body slots, hand reload, motion throw or wrist watch). */
+        const bool mrFlatCtrl = vr_mr_active() != 0;
         const bool stereoplay = g_gevrStereo && !menu && !mrFlatCtrl;
         // Dual-wielding (issue #15): GoldenEye's R only aims - both guns take
         // turns on Z - so the left trigger fires the left gun instead, as in
@@ -3802,12 +3801,6 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                         toastLabel = "View: Stereo VR";
                     } else if (VrMixedReality == 0) {
                         VrPlayMode = 1;
-                        VrMixedReality = 1;
-                        vr_mr_recenter();
-                        modeName = "window";
-                        toastLabel = "View: Window";
-                    } else if (VrMixedReality == 1) {
-                        VrPlayMode = 1;
                         VrMixedReality = 2;
                         vr_mr_recenter();
                         modeName = "diorama";
@@ -3905,7 +3898,6 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         // stick moves it away/nearer at the same physical size and makes it bigger/smaller
         // with left/right. Saved on release.
         bool adjusting = false;
-        bool screenOnWindowGrab = false;
         {
             static bool changed = false;
             static u32 last = 0;
@@ -3913,11 +3905,8 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             if (dt > 0.1f) dt = 0.1f;
             last = now;
             adjusting = (gevrVrScreenMode || nativePause) && get_button_state(0, "grip") && get_button_state(1, "grip");
-            /* the mixed reality Window: the screens are on it, so its grab is theirs (vr_mr_grab, below) */
-            extern int vr_mr_window_screen(float pos[3], float *yaw, float *width, float *height, float *curveR);
-            screenOnWindowGrab = adjusting && vr_mr_window_screen(NULL, NULL, NULL, NULL, NULL);
-            vr_screen_grab(adjusting && !screenOnWindowGrab);
-            if (adjusting && !screenOnWindowGrab) {
+            vr_screen_grab(adjusting);
+            if (adjusting) {
                 changed = true;
                 const float dy = fabsf(right.y) > 0.2f ? right.y : 0.0f;
                 const float dx = fabsf(right.x) > 0.2f ? right.x : 0.0f;
@@ -3934,20 +3923,16 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                     vr_screen_resize(dist, fov);
                 }
                 npad->button &= ~(L_TRIG | R_TRIG);
-            } else if (adjusting) {
-                changed = true;   /* the Window's grab: saved on release, as the screen's */
-                npad->button &= ~(L_TRIG | R_TRIG);
             } else if (changed) {
                 vrSettingsSave();
                 changed = false;
             }
-            /* Mixed Reality Window / Diorama grab & resize during stereo play:
+            /* Mixed Reality Diorama grab & resize during stereo play:
              * hold both grips (without stick clicks) to reposition/spin/scale in your room,
              * R-stick Y = table size, L-stick Y = dollhouse ceiling cut height. */
             {
                 extern void vr_mr_set_multiplayer(int isMp);
                 extern void vr_mr_set_read_only(int readOnly);
-                extern int vr_mr_window_active(void);
                 extern int vr_mr_diorama_active(void);
                 extern void vr_mr_grab(int active, float stickX, float stickY, float dt);
                 extern void vr_mr_grab_roof_height(float stickY, float dt);
@@ -3964,9 +3949,9 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 vr_mr_set_read_only(netIsActive() ? 1 : 0);
                 vr_mr_diorama_set_spectator_overview((permSpec && VrMrSpectatorOverview) ? 1 : 0);
                 const bool mrMovable = g_gevrStereo && !menu && !nativePause && !fitting && !lclick && !rclick
-                    && (vr_mr_window_active() || vr_mr_diorama_active());
+                    && vr_mr_diorama_active();
                 const bool mrAdjusting = mrMovable && get_button_state(0, "grip") && get_button_state(1, "grip");
-                vr_mr_grab((mrAdjusting || screenOnWindowGrab) ? 1 : 0, right.x, right.y, dt);
+                vr_mr_grab(mrAdjusting ? 1 : 0, right.x, right.y, dt);
                 if (mrAdjusting) {
                     vr_mr_grab_roof_height(left.y, dt);
                     static bool roofBtnWas = false;
@@ -4050,9 +4035,8 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 cfg->deadzone[cfg->axisMap[0][1]], cfg->sens[cfg->axisMap[0][1]]) / 256;
         // Stereo: the head looks and the right stick turns the body (bondview2.c), so
         // the game's own stick turn and look stay idle. Dead zone as PD's joy_for_vr.
-        // Exception: in MR Window while holding Right Grip (R_TRIG) to aim, route the
-        // right stick into GoldenEye's crosshair aim. In MR Diorama, twin-stick controls
-        // handle 360-deg aiming directly without locking Bond in place.
+        // In MR Diorama, twin-stick controls handle 360-deg aiming directly without
+        // locking Bond in place.
         extern int vr_mr_diorama_active(void);
         const bool mrDioramaCtrl = g_gevrStereo && vr_mr_diorama_active() && !menu && !adjusting;
         const bool mrAiming = mrFlatCtrl && !mrDioramaCtrl && !menu && !adjusting && ((npad->button & R_TRIG) != 0);
@@ -4204,8 +4188,8 @@ s32 inputReadController(s32 idx, OSContPad *npad)
 #endif
         /* Menu + physical B belongs to the microphone, in either handedness. */
         if (s_menuHeld) allowed &= ~(VrLeftHandedMode ? 2u : 1u);
-        extern int vr_mr_wants_third_person(void);
-        const bool mrFlatCtrlReload = vr_mr_wants_third_person() != 0;
+        extern int vr_mr_active(void);
+        const bool mrFlatCtrlReload = vr_mr_active() != 0;
         const unsigned context = 1u + (unsigned)bossGetStageNum() * 32u
             + (unsigned)localSlot * 4u + (VrLeftHandedMode ? 2u : 0u) + (VrPlayMode ? 1u : 0u)
             + ((VrManualReloading && !mrFlatCtrlReload && (VrGexGuns || gevrBeanIsEnabled())) ? 0x10000u : 0u);

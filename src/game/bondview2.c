@@ -266,7 +266,6 @@ extern int VrSmoothTurnSpeed;            /* vr_settings: smooth turning, degrees
 extern int gevrVrReady(void);            /* vr_openxr.cpp */
 extern void gevrVrHeadQuat(float out[4]);
 extern void gevrVrSetWorldScale(float unitsPerMetre);
-extern int vr_mr_window_portal(void);   /* vr_mr.cpp: the mixed reality Window as a fixed portal */
 extern void vr_align_with_game_angle(float target_game_angle);
 extern void vr_screen_recenter(void);
 extern void vr_screen_recenter_unless_in_view(float maxDeg); /* vr_openxr.cpp: the watch opens (#385) */
@@ -2070,13 +2069,6 @@ void gevrStereoFrame(s32 inlevel)
         && pl->cameramode != 1
         && (pl->pause_state == 0 || opening)
         && !pl->bonddead;
-    /* A cutscene in the mixed reality Window plays in 3D through it (docs/mr-window-rework.md):
-     * stereo from the cutscene's own camera, moved by the head (vr_mr_window_cutscene_camera). */
-    extern int vr_mr_window_cutscene_wanted(void);
-    const s32 cine = !want && inlevel && VrPlayMode != 0 && gevrVrReady() && pl != NULL
-        && gevrLocalViewCount() == 1 && !netIsActive() && pl->cameramode == 1
-        && pl->pause_state == 0 && !pl->bonddead && vr_mr_window_cutscene_wanted();
-    want = want || cine;
 
     if (want && !s_gevrStereoWas)
     {
@@ -2101,14 +2093,7 @@ void gevrStereoFrame(s32 inlevel)
         sysLogPrintf(LOG_NOTE, "stereo: off");
     }
 
-    if (cine)
-    {
-        /* the cutscene drives the body: only the camera's pose and scale */
-        gevrVrSetWorldScale(GEVR_UNITS_PER_METRE * D_800364CC);
-        gevrVrSnapshotCameraPose();
-        gevrVrLocomotionResetReason(GEVR_LOCO_RESET_CONTEXT);
-    }
-    else if (want)
+    if (want)
     {
         f32 x = pl->watch_animation_state != 0 || pl->mpmenuon ? 0.0f : gevrVrTurnAxis();
 
@@ -7039,11 +7024,6 @@ s32 gevrStereoShot(s32 handnum, coord2d *spreadpos, struct coord3d *origin, stru
         {
             return gevrMrDioramaShot(handnum, spreadpos, origin, dir);
         }
-        /* In third-person MR Window, shoot from the camera crosshair instead of 6DoF grip */
-        if (g_gevrStereo && vr_mr_wants_third_person())
-        {
-            return FALSE;
-        }
     }
 
     ctrl = gevrShotCtrl(handnum);
@@ -7800,12 +7780,6 @@ static void gevrStereoApplyHead(void)
     {
         return;
     }
-    /* a cutscene in the mixed reality Window: the head moves its camera, never Bond */
-    if (g_CurrentPlayer->cameramode == 1)
-    {
-        s_gevrLastTheta = g_CurrentPlayer->vv_theta;
-        return;
-    }
 
     extern bool netIsActive(void);
     extern int netGetLocalSlot(void);
@@ -7833,23 +7807,6 @@ static void gevrStereoApplyHead(void)
         s_gevrCamLook = look;
         s_gevrCamUp = up;
         return;
-    }
-
-    /* The mixed reality Window, a fixed portal (vr_mr_window_portal): the head looks
-     * through it and never turns Bond; the stick turns him, and the camera is level
-     * along his heading before the portal moves it to where the head is. */
-    {
-        extern int vr_mr_window_portal(void);
-        if (vr_mr_window_portal())
-        {
-            const f32 th = s_gevrBaseYaw * (M_PI_F / 180.0f);
-            g_CurrentPlayer->vv_theta = gevrWrapDegrees(s_gevrBaseYaw);
-            g_CurrentPlayer->vv_verta = 0.0f;
-            s_gevrLastTheta = g_CurrentPlayer->vv_theta;
-            s_gevrCamLook.x = -sinf(th); s_gevrCamLook.y = 0.0f; s_gevrCamLook.z = cosf(th);
-            s_gevrCamUp.x = 0.0f; s_gevrCamUp.y = 1.0f; s_gevrCamUp.z = 0.0f;
-            return;
-        }
     }
 
     /* Tabletop Diorama: looking down/around the tabletop must not spin Bond or
@@ -17916,14 +17873,6 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
         cam_up.x = g_CurrentPlayer->offset.x;
         cam_up.y = g_CurrentPlayer->offset.y;
         cam_up.z = g_CurrentPlayer->offset.z;
-#ifdef GEVR
-        /* a cutscene in the mixed reality Window: in 3D through it, from where the head is */
-        if (g_gevrStereo)
-        {
-            extern int vr_mr_window_cutscene_camera(float pos[3], float look[3], float up[3], float unitsPerM);
-            vr_mr_window_cutscene_camera(cam_pos.f, cam_look.f, cam_up.f, GEVR_UNITS_PER_METRE);   /* world units are cm (the view space is scaled by D_800364CC, the world is not) */
-        }
-#endif
     } else {
         collision = &g_CurrentPlayer->field_488;
 
@@ -17966,7 +17915,7 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
                     cam_pos.x += s_gevrMenuOffset.x;
                     cam_pos.z += s_gevrMenuOffset.z;
                     cam_pos.y += (openedRise > 0 ? openedRise : 0) + s_gevrMenuOffset.y;
-                } else if (rise > 0.0f && !vr_mr_window_portal()) {   /* the portal takes the whole head */
+                } else if (rise > 0.0f) {
                     cam_pos.y += rise;
                 }
             }
@@ -17978,17 +17927,10 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
     /* Apply after crouch/rise/menu offsets, in both flat and stereo play. */
     gevrGameCameraCeiling(&cam_pos);
     s_gevrEyeWorld = cam_pos;   /* gevrEyePosition: where the frame is seen from */
-    /* Third person (flat screen or MR Window/Diorama, gevr_thirdperson.c): the
+    /* Third person (flat screen or the MR Diorama, gevr_thirdperson.c): the
      * camera moves back while Bond's eye stays where walk/aim measure from. */
     if (g_CurrentPlayer->cameramode != 1)
         gevrTpCamera(&cam_pos, &cam_look, &cam_up);
-    /* the mixed reality Window as a fixed portal: Bond's eye, or the third-person camera,
-     * stands at the spot in front of the window; the head moves and turns the view from there */
-    if (g_gevrStereo && g_CurrentPlayer->cameramode != 1 && vr_mr_window_portal())
-    {
-        extern int vr_mr_window_cutscene_camera(float pos[3], float look[3], float up[3], float unitsPerM);
-        vr_mr_window_cutscene_camera(cam_pos.f, cam_look.f, cam_up.f, GEVR_UNITS_PER_METRE);   /* world units are cm (the view space is scaled by D_800364CC, the world is not) */
-    }
     {
         extern int vr_mr_diorama_active(void);
         extern int bgGetStageBoundsXZ(float *minX, float *maxX, float *minZ, float *maxZ);

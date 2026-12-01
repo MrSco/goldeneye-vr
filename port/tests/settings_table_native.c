@@ -256,14 +256,15 @@ int main(void)
             gevrSettingInfo(ids[i], &info);
             check(!strcmp(info.label, play[i]), "Play's rows in order");
         }
-        /* Unified Play mode cycles Flat screen, Stereo VR, Window, Diorama */
+        /* Unified Play mode: Flat screen, Stereo VR, Diorama (the Window was scrapped 2026-12-01) */
         int pm = find("Play mode");
-        check(gevrSettingPositions(pm) == 4, "Play mode has 4 views: Flat screen, Stereo VR, Window, Diorama");
+        check(gevrSettingPositions(pm) == 3, "Play mode has 3 views: Flat screen, Stereo VR, Diorama");
         gevrSettingSet(pm, 2);
-        check(VrPlayMode == 1 && VrMixedReality == 1, "Play mode 2 selects Window");
-        check(gevrSettingBlocked(find("Third person")) != NULL, "Window forces 3P automatically (row is flat-screen only)");
-        gevrSettingSet(pm, 3);
-        check(VrPlayMode == 1 && VrMixedReality == 2, "Play mode 3 selects Diorama");
+        check(VrPlayMode == 1 && VrMixedReality == 2, "Play mode 2 selects Diorama");
+        check(gevrSettingBlocked(find("Third person")) != NULL, "Diorama is third person by itself (the row is flat-screen only)");
+        VrMixedReality = 1;
+        check(gevrSettingIndex(pm) == 1, "A saved Window shows as Stereo VR");
+        gevrSettingSet(pm, 2);
         check(gevrSettingShown(find("Diorama scale")) == 1, "Diorama sub-rows show in Diorama mode");
         {
             GevrSettingInfo dinfo;
@@ -281,11 +282,11 @@ int main(void)
         check(gevrSettingPositions(pm) == 2 && gevrSettingIndex(pm) == 1, "Online combatant/late-join locked to Flat/Stereo VR");
         check(gevrSettingShown(find("Diorama scale")) == 0 && gevrSettingShown(find("Spectator view")) == 0 && gevrSettingShown(find("Clean HUD")) == 0,
               "Online combatant/late-join hides Diorama & spectator controls");
-        gevrSettingSet(pm, 3);
+        gevrSettingSet(pm, 2);
         check(VrMixedReality == 0, "Online combatant/late-join cannot force Diorama via Play mode");
         s_permSpec = 1;
-        check(gevrSettingPositions(pm) == 4, "Permanent spectator unlocks Window & Diorama");
-        gevrSettingSet(pm, 3);
+        check(gevrSettingPositions(pm) == 3, "Permanent spectator unlocks the Diorama");
+        gevrSettingSet(pm, 2);
         check(VrPlayMode == 1 && VrMixedReality == 2, "Permanent spectator can enter Diorama");
         check(gevrSettingShown(find("Diorama scale")) == 1 && gevrSettingShown(find("Spectator view")) == 1 && gevrSettingShown(find("Clean HUD")) == 1,
               "Permanent spectator sees Diorama scale, Spectator view, and Clean HUD");

@@ -74,7 +74,7 @@ extern int gevrTexpackFillAvailable(void);
 extern float VrScreenDistance, VrScreenFov;
 extern int VrScreenPassthrough;
 extern float VrScreenCurve;
-extern int VrMixedReality, VrMrDioramaRoofCut, VrMrSpectatorOverview, VrMrSpectatorCleanHud, VrMrWindowThirdPerson, VrMrDioramaAimLine;
+extern int VrMixedReality, VrMrDioramaRoofCut, VrMrSpectatorOverview, VrMrSpectatorCleanHud, VrMrDioramaAimLine;
 extern float VrMrDioramaScale, VrMrDioramaRadius, VrMrDioramaRoofHeight;
 extern int vr_mr_supported(void);
 extern const char *vr_mr_blocked_reason(void);
@@ -161,17 +161,16 @@ typedef struct Row {
 
 static const char *blockedCurved(void) { return vr_screen_curve_supported() ? NULL : "Not on this headset"; }
 static const char *blockedPassthrough(void) { return vr_passthrough_supported() ? NULL : "Not on this headset"; }
-/* Unified Play mode: 0 Flat screen, 1 Stereo VR, 2 Window, 3 Diorama.
- * Window & Diorama are strictly solo or permanent voluntary spectator only
+/* Unified Play mode: 0 Flat screen, 1 Stereo VR, 2 Diorama (the mixed reality Window was
+ * scrapped 2026-12-01). The Diorama is strictly solo or permanent voluntary spectator only
  * (never active, eliminated, or late-join online combatants). */
-static const char *const s_playModeNames[] = { "Flat screen", "Stereo VR", "Window", "Diorama" };
+static const char *const s_playModeNames[] = { "Flat screen", "Stereo VR", "Diorama" };
 static int mrAllowedNow(void) { return !netIsActive() || netLocalIsPermanentSpectator(); }
-static int playModePositions(void) { return mrAllowedNow() ? 4 : 2; }
+static int playModePositions(void) { return mrAllowedNow() ? 3 : 2; }
 static int playModeGet(void) {
     if (!VrPlayMode) return 0;
     if (!mrAllowedNow()) return 1;
-    if (VrMixedReality == 1) return 2;
-    if (VrMixedReality == 2) return 3;
+    if (VrMixedReality == 2) return 2;
     return 1;
 }
 static void playModeSet(int i) {
@@ -182,24 +181,19 @@ static void playModeSet(int i) {
         VrMixedReality = 0;
     } else if (i == 2) {
         VrPlayMode = 1;
-        VrMixedReality = 1;
-    } else if (i == 3) {
-        VrPlayMode = 1;
         VrMixedReality = 2;
     } else {
         VrPlayMode = 1;
         VrMixedReality = 0;
     }
     if (playModeGet() != prev) {
-        static const char *const toast[4] = {
-            "View: Flat screen", "View: Stereo VR", "View: Window", "View: Diorama"
-        };
+        static const char *const toast[3] = { "View: Flat screen", "View: Stereo VR", "View: Diorama" };
         int cur = playModeGet();
-        if (cur >= 0 && cur < 4) gevrNotifyModeChange(toast[cur]);
+        if (cur >= 0 && cur < 3) gevrNotifyModeChange(toast[cur]);
     }
 }
 static void playModeText(int i, char *b, int n) {
-    if (i < 0 || i >= 4) i = 1;
+    if (i < 0 || i >= 3) i = 1;
     snprintf(b, n, "%s", s_playModeNames[i]);
 }
 /* GoldenEye X's guns, Bean's, or GoldenEye's own (gevr_n64mag.h): not a ROM hack's own guns */
@@ -250,7 +244,6 @@ static const char *blockedAllyHealth(void)
 
 static int shownThirdPerson(void) { return VrThirdPerson != 0 && !VrPlayMode; }
 static int shownMrDiorama(void) { return mrAllowedNow() && VrPlayMode != 0 && VrMixedReality == 2; }
-static int shownMrWindow(void) { return mrAllowedNow() && VrPlayMode != 0 && VrMixedReality == 1; }
 static int shownMrDioramaDollhouse(void) { return shownMrDiorama() && VrMrDioramaRoofCut == 1; }
 static int shownMrSpectator(void) { return netIsActive() ? netLocalIsPermanentSpectator() : shownMrDiorama(); }
 static const int s_mrRoofCutVals[] = { 0, 1, 2 };
@@ -1065,16 +1058,11 @@ static const Row s_rows[] = {
 
     /* Display */
     { .label = "Play mode", .headset = 1,
-      .tooltip = "Stereo VR: you are Bond. Flat screen: 2D screen. Window & Diorama (solo & spectators): "
+      .tooltip = "Stereo VR: you are Bond. Flat screen: 2D screen. Diorama (solo & spectators): "
                  "hold both grips to move/spin/scale, R-stick = table size, L-stick = ceiling height, L-grip+Y = reset.",
       .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_PLAY), .where = GEVR_SET_BOTH,
       .cpositions = playModePositions, .cget = playModeGet, .cset = playModeSet, .ctext = playModeText,
       .cdefault = 1, .def = NAN },
-    { .label = "Window view", .headset = 1,
-      .tooltip = "First person: you are Bond, your hands and guns in your room, the level through the window. "
-                 "Third person: the camera follows behind Bond, aimed with the stick.",
-      .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_BOTH,
-      .ivar = &VrMrWindowThirdPerson, .off = "First person", .on = "Third person", .def = 0, .shown = shownMrWindow },
     /* Diorama tuning rows: in-game right under Play mode (Display), and in the launcher's
      * Comfort & display > Mixed reality sub-tab so neither Play > General nor Graphics ever scrolls. */
     { .label = "Diorama scale", .headset = 1,
@@ -1161,11 +1149,11 @@ static const Row s_rows[] = {
       .section = GEVR_SEC_DISPLAY, .where = GEVR_SET_BOTH, .fvar = &VrScreenDistance,
       .lo = SCREEN_DIST_MIN, .hi = SCREEN_DIST_MAX, .step = 0.25f, .scale = 1, .fmt = "%.2f m", .def = NAN, .fset = setScreenDist },
     { .label = "Curve", .headset = 1,
-      .tooltip = "Curves the flat screen, cutscenes and the mixed reality Window: 0 flat, 100% wrapped around you (Screen size up to 180).",
+      .tooltip = "Curves the flat screen and its cutscenes: 0 flat, 100% wrapped around you (Screen size up to 180).",
       .kind = GEVR_SET_RANGE, .section = GEVR_SEC_DISPLAY, .where = GEVR_SET_BOTH, .fvar = &VrScreenCurve,
       .lo = 0.0f, .hi = 1.0f, .step = 0.05f, .scale = 100, .fmt = "%.0f%%", .zero = "Flat", .def = NAN, .blocked = blockedCurved },
     { .label = "Passthrough", .headset = 1,
-      .tooltip = "Your room behind Flat screen, Window and Diorama (off = black void).", .kind = GEVR_SET_TOGGLE,
+      .tooltip = "Your room behind Flat screen and Diorama (off = black void).", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_DISPLAY, .where = GEVR_SET_BOTH, .ivar = &VrScreenPassthrough, .def = NAN, .blocked = blockedPassthrough },
     { .label = "Fullscreen", .pcflat = 1,
       .tooltip = "Fill the monitor (Alt+Enter also toggles fullscreen at any time).",

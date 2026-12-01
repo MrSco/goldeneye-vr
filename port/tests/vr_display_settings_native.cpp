@@ -20,8 +20,7 @@ int VrICloudSync = 1, VrICloudPacks = 0;   // gevr_settings.c: iCloud sync (#279
 float VrScreenDistance = 2, VrScreenFov = 70, VrScreenHeight = 0;
 float VrScreenCurve = 1.0f;
 int VrScreenPassthrough = 0;
-int VrMixedReality = 0, VrMrDioramaRoofCut = 1, VrMrSpectatorOverview = 1, VrMrSpectatorCleanHud = 0, VrMrWindowThirdPerson = 0, VrMrDioramaAimLine = 1;
-float VrMrWindowDist = 1.20f, VrMrWindowWidth = 1.10f, VrMrWindowHeight = 0.0f;
+int VrMixedReality = 0, VrMrDioramaRoofCut = 1, VrMrSpectatorOverview = 1, VrMrSpectatorCleanHud = 0, VrMrDioramaAimLine = 1;
 float VrMrDioramaScale = 30.0f, VrMrDioramaRadius = 1.15f, VrMrDioramaRoofHeight = 2.5f;
 int vr_passthrough_supported(void) { return 1; }
 float inputRumbleGetStrength(int) { return 1; }
@@ -285,24 +284,18 @@ int main(int argc, char **argv) {
     }
     if (argc > 1 && std::strcmp(argv[1], "mr_write") == 0) {
         VrMixedReality = std::atoi(argv[2]);
-        VrMrWindowDist = (float)std::atof(argv[3]);
-        VrMrWindowWidth = (float)std::atof(argv[4]);
-        VrMrWindowHeight = (float)std::atof(argv[5]);
-        VrMrDioramaScale = (float)std::atof(argv[6]);
-        VrMrDioramaRadius = (float)std::atof(argv[7]);
-        VrMrDioramaRoofCut = std::atoi(argv[8]);
+        VrMrDioramaScale = (float)std::atof(argv[3]);
+        VrMrDioramaRadius = (float)std::atof(argv[4]);
+        VrMrDioramaRoofCut = std::atoi(argv[5]);
         vrSettingsSave();
         return 0;
     }
     if (argc > 1 && std::strcmp(argv[1], "mr_read") == 0) {
         auto close = [](float a, float b, float eps) { float d = a - b; return d < eps && d > -eps; };
         assert(VrMixedReality == std::atoi(argv[2]));
-        assert(close(VrMrWindowDist, (float)std::atof(argv[3]), 0.02f));
-        assert(close(VrMrWindowWidth, (float)std::atof(argv[4]), 0.02f));
-        assert(close(VrMrWindowHeight, (float)std::atof(argv[5]), 0.02f));
-        assert(close(VrMrDioramaScale, (float)std::atof(argv[6]), 0.2f));
-        assert(close(VrMrDioramaRadius, (float)std::atof(argv[7]), 0.02f));
-        assert(VrMrDioramaRoofCut == std::atoi(argv[8]));
+        assert(close(VrMrDioramaScale, (float)std::atof(argv[3]), 0.2f));
+        assert(close(VrMrDioramaRadius, (float)std::atof(argv[4]), 0.02f));
+        assert(VrMrDioramaRoofCut == std::atoi(argv[5]));
         return 0;
     }
     if (argc == 1) {

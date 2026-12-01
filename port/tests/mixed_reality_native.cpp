@@ -21,7 +21,6 @@ int g_gevrStereo        = 1;
 int VrPlayMode          = 1;
 int VrThirdPerson       = 0;
 int VrScreenPassthrough = 1;
-float VrScreenCurve = 0.0f;   /* the Window flat, as these checks expect */
 
 int vr_passthrough_supported(void) { return s_passthrough; }
 int vr_headset_class(void) { return s_hmdClass; }
@@ -56,17 +55,17 @@ static void test_gating_and_backends() {
     s_hmdClass = GEVR_HMD_QUEST3;
     vr_mr_set_alpha_blend_supported(0);
     check(vr_mr_backend() == GEVR_MR_BACKEND_FB_PASSTHROUGH, "Quest 3 uses FB passthrough backend");
-    check(vr_mr_supported() == 1, "Window/Diorama supported on Quest 3");
+    check(vr_mr_supported() == 1, "Diorama supported on Quest 3");
     check(vr_mr_blocked_reason() == nullptr, "No blocked reason");
 
     s_hmdClass = GEVR_HMD_QUEST2;
-    check(vr_mr_supported() == 1, "Window/Diorama work on Quest 2 too (void or passthrough)");
+    check(vr_mr_supported() == 1, "Diorama works on Quest 2 too (void or passthrough)");
 
     s_passthrough = 0;
     s_hmdClass = GEVR_HMD_PC;
     vr_mr_set_alpha_blend_supported(1);
     check(vr_mr_backend() == GEVR_MR_BACKEND_ALPHA_BLEND, "ALPHA_BLEND backend detected when runtime supports it");
-    check(vr_mr_supported() == 1, "Window/Diorama work on PCVR headsets too");
+    check(vr_mr_supported() == 1, "Diorama works on PCVR headsets too");
 
     /* Optional passthrough toggle: off -> black void, on -> room passthrough */
     VrPlayMode = 1;
@@ -85,276 +84,25 @@ static void test_gating_and_backends() {
     vr_mr_set_alpha_blend_supported(0);
 }
 
-static void test_window_and_lean_through() {
-    g_gevrStereo = 1;
-    VrMixedReality = GEVR_MR_WINDOW;
-    VrMrWindowDist = 1.20f;
-    VrMrWindowWidth = 1.10f;
-    VrMrWindowHeight = 0.0f;
-    VrThirdPerson = 0;
-
-    /* Standing at origin facing -Z -> window placed at (0, 1.6, -1.2) */
-    updateHeadAt(0.0f, 1.6f, 0.0f);
-    vr_mr_recenter();
-    check(vr_mr_window_active() == 1, "Window mode active");
-    check(vr_mr_wants_passthrough() == 1, "Window wants passthrough");
-    check(vr_mr_needs_transparent_eye() == 1, "Window clears eye alpha=0");
-    check(vr_mr_skip_sky() == 0, "Window keeps GoldenEye sky inside portal");
-    check(vr_mr_window_inside() == 0, "Starts outside window");
-    check(vr_mr_stencil_mask_active() == 1, "Portal test active when outside window");
-    /* First person by default (owner, 2026-11-30): Stereo VR through the portal */
-    /* a fixed portal in both views: the head looks through it, the stick walks Bond */
-    VrMrWindowThirdPerson = 0;
-    check(vr_mr_suppress_head_walk() == 1, "First-person Window: the head never walks Bond");
-    check(vr_mr_window_portal() == 1, "The Window is a fixed portal in play");
-    VrMrWindowThirdPerson = 1;
-    check(vr_mr_suppress_head_walk() == 1, "Third-person Window: the same");
-    VrMrWindowThirdPerson = 0;
-
-    /* On virtual screen (g_gevrStereo = 0), passthrough stays alive while MR is on */
-    g_gevrStereo = 0;
-    check(vr_mr_active() == 0, "MR stereo inactive on virtual screen");
-    check(vr_mr_wants_passthrough() == 1, "Passthrough stays on behind virtual screen while MR enabled");
-    g_gevrStereo = 1;
-
-    /* The Window's own view setting decides, never the flat screen's VrThirdPerson */
-    VrThirdPerson = 1;
-    VrMrWindowThirdPerson = 0;
-    check(vr_mr_wants_third_person() == 0, "Window is first person by default, even with flat 3P on");
-    VrThirdPerson = 0;
-    VrMrWindowThirdPerson = 1;
-    check(vr_mr_wants_third_person() == 1, "Window view: Third person");
-    VrMrWindowThirdPerson = 0;
-
-    /* Lean right up to glass (lz = +0.01): still outside (no flicker) */
-    updateHeadAt(0.0f, 1.6f, -1.19f);
-    check(vr_mr_window_inside() == 0, "Hysteresis keeps outside right at glass");
-
-    /* Lean 6 cm past the window plane (z = -1.26 -> lz = -0.06 < -0.04): enters full VR */
-    updateHeadAt(0.0f, 1.6f, -1.26f);
-    check(vr_mr_window_inside() == 1, "Leaning past plane enters portal");
-    check(vr_mr_stencil_mask_active() == 0, "Portal test off once inside portal");
-    check(vr_mr_suppress_head_walk() == 1, "Head through the window: still the portal's view, no walking");
-
-    /* Pull back to lz = +0.02 (z = -1.18): stays inside due to +0.06 exit hysteresis */
-    updateHeadAt(0.0f, 1.6f, -1.18f);
-    check(vr_mr_window_inside() == 1, "Hysteresis keeps inside until +6cm past plane");
-
-    /* Pull back to z = -1.10 (lz = +0.10 > +0.06): exits back to room */
-    updateHeadAt(0.0f, 1.6f, -1.10f);
-    check(vr_mr_window_inside() == 0, "Pulling back exits portal back into room");
-
-    /* Two-grip grab & stick resize */
-    updateHeadAt(0.0f, 1.6f, 0.0f);
-    vr_mr_recenter();
-    s_gripPos[0][0] = -0.20f; s_gripPos[1][0] = 0.20f;
-    vr_mr_grab(1, 0.0f, 0.0f, 0.016f);
-    check(vr_mr_is_grabbing() == 1, "Grab starts");
-    /* Spread hands 1.5x wider */
-    s_gripPos[0][0] = -0.30f; s_gripPos[1][0] = 0.30f;
-    vr_mr_grab(1, 0.0f, 0.0f, 0.016f);
-    check(VrMrWindowWidth > 1.5f && VrMrWindowWidth <= VR_MR_WINDOW_WIDTH_MAX, "Two-hand spread widens window");
-    vr_mr_grab(0, 0.0f, 0.0f, 0.016f);
-    check(vr_mr_is_grabbing() == 0, "Grab releases cleanly");
-}
-
-/* The shader's portal test (gfx_opengl.cpp s_mrWinGlsl gevrMrWin), line for line in C++:
- * the draw's share at P seen from E, 0 hidden. kind 1 the level, 2 the rest, 3 your own. */
-static float mr_win_share(int kind, const float P[3], const float E[3], const float rect[4], const float fx[4]) {
-    auto smooth = [](float a, float b, float x) {
-        float t = (x - a) / (b - a);
-        t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
-        return t * t * (3.0f - 2.0f * t);
-    };
-    const float D[3] = { P[0] - E[0], P[1] - E[1], P[2] - E[2] };
-    const float R = rect[2];
-    float edge = -1.0f;
-    bool front;
-    if (R <= 0.0f) {
-        front = P[2] > 0.0f;
-        if (std::fabs(D[2]) > 1e-6f) {
-            const float t = -E[2] / D[2];
-            if (t > 0.0f) {
-                const float x = E[0] + D[0] * t, y = E[1] + D[1] * t;
-                edge = std::fmin(rect[0] - std::fabs(x), rect[1] - std::fabs(y));
-            }
-        }
-    } else {
-        const float o[2] = { E[0], E[2] - R }, d[2] = { D[0], D[2] }, pc[2] = { P[0], P[2] - R };
-        front = P[2] > R || pc[0] * pc[0] + pc[1] * pc[1] < R * R;
-        const float a = d[0] * d[0] + d[1] * d[1], b = o[0] * d[0] + o[1] * d[1];
-        const float disc = b * b - a * (o[0] * o[0] + o[1] * o[1] - R * R);
-        if (a > 1e-10f && disc >= 0.0f) {
-            const float s = std::sqrt(disc);
-            for (int k = 0; k < 2; k++) {
-                const float t = (-b + (k == 0 ? -s : s)) / a;
-                const float q[2] = { o[0] + d[0] * t, o[1] + d[1] * t };
-                if (t > 0.0f && q[1] < 0.0f) {
-                    const float ax = std::fabs(std::atan2(q[0], -q[1])) * R;
-                    edge = std::fmax(edge, std::fmin(rect[0] - ax, rect[1] - std::fabs(E[1] + D[1] * t)));
-                }
-            }
-        }
-    }
-    if (kind == 1 || !front) return edge > 0.0f ? smooth(0.0f, fx[0], edge) : 0.0f;
-    if (kind == 3) return 1.0f;
-    const float side = std::fmax(std::fabs(P[0]) - rect[0], std::fabs(P[1]) - rect[1]);
-    const float f = (1.0f - smooth(rect[3] - fx[1], rect[3], P[2])) * (1.0f - smooth(fx[2] - fx[1], fx[2], side));
-    return edge > 0.0f ? std::fmax(f, smooth(0.0f, fx[0], edge)) : f;
-}
-
-static void mul_point(const float m[16], const float v[3], float out[3]) {
-    for (int i = 0; i < 3; i++) out[i] = m[0 * 4 + i] * v[0] + m[1 * 4 + i] * v[1] + m[2 * 4 + i] * v[2] + m[3 * 4 + i];
-}
-
-/* The Window rework (docs/mr-window-rework.md): the portal the renderer tests, what may come
- * out of it, cutscenes through it and the flat screens on it */
-static void test_window_portal_popout_cutscene_screen() {
+/* The Window (a portal in your room) was scrapped on 2026-12-01: a saved Window plays as
+ * Stereo VR, with nothing of mixed reality on */
+static void test_window_scrapped() {
     g_gevrStereo = 1;
     VrPlayMode = 1;
     VrMixedReality = GEVR_MR_WINDOW;
-    VrMrWindowThirdPerson = 0;
-    VrMrWindowDist = 1.20f;
-    VrMrWindowWidth = 1.10f;
-    VrMrWindowHeight = 0.0f;
-    VrScreenCurve = 0.0f;
     updateHeadAt(0.0f, 1.6f, 0.0f);
     vr_mr_recenter();
-    const float hp[3] = { 0.0f, 1.6f, 0.0f }, hq[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-    vr_mr_set_camera_head_pose(hp, hq);
-
-    float mat[16], eyes[6], rect[4], fx[4];
-    check(vr_mr_window_shader(100.0f, mat, eyes, rect, fx) == 1, "Portal parameters while outside the Window");
-    check(nearf(rect[0], 0.55f) && nearf(rect[1], 0.55f * 0.68f) && rect[2] == 0.0f, "Portal is the Window's half size, flat");
-    check(nearf(rect[3], VR_MR_WINDOW_POP_OUT_M), "Pop-out limit is about a metre");
-    check(nearf(eyes[0], -0.032f) && nearf(eyes[2], 1.2f) && nearf(eyes[3], 0.032f) && nearf(eyes[5], 1.2f),
-          "Eyes 1.2 m in front of the Window");
-    /* a point 2 m straight ahead of the camera (game units, 100 to the metre) is 0.8 m behind the Window */
-    const float ahead[3] = { 0.0f, 0.0f, -200.0f };
-    float w[3];
-    mul_point(mat, ahead, w);
-    check(nearf(w[0], 0.0f) && nearf(w[1], 0.0f) && nearf(w[2], -0.8f), "Camera space to the Window's frame");
-    const float right[3] = { 50.0f, 0.0f, 0.0f };
-    mul_point(mat, right, w);
-    check(nearf(w[0], 0.5f) && nearf(w[2], 1.2f), "The camera's right is the Window's right");
-
-    const float E[3] = { 0.0f, 0.0f, 1.2f };
-    const float behindIn[3] = { 0.0f, 0.0f, -3.0f };     /* the level through the window */
-    const float behindOut[3] = { 4.0f, 0.0f, -3.0f };    /* off to the side, behind the wall */
-    const float frontNear[3] = { 0.0f, -0.1f, 0.5f };    /* a guard leaning out 0.5 m */
-    const float frontFar[3] = { 0.0f, 0.0f, 1.15f };     /* past the 1 m limit, beside your face */
-    const float frontSide[3] = { 1.5f, 0.0f, 0.5f };     /* in front, but well past the window's side */
-    const float hand[3] = { 0.9f, -0.5f, 1.0f };         /* your gun hand, off to the side */
-    check(mr_win_share(1, behindIn, E, rect, fx) > 0.99f, "The level shows through the window");
-    check(mr_win_share(1, behindOut, E, rect, fx) == 0.0f, "The level is hidden outside the window");
-    check(mr_win_share(1, frontNear, E, rect, fx) > 0.99f, "The level in front shows only where seen through it");
-    check(mr_win_share(2, behindOut, E, rect, fx) == 0.0f, "A guard behind the wall stays hidden");
-    check(mr_win_share(2, frontNear, E, rect, fx) > 0.99f, "A guard comes out of the window");
-    check(mr_win_share(2, frontSide, E, rect, fx) == 0.0f, "...but not far past its sides");
-    const float frontNearSide[3] = { 1.0f, 0.0f, 0.5f };
-    check(mr_win_share(2, frontNearSide, E, rect, fx) == 0.0f, "Nothing pops beside the frame (outside the side margin)");
-    const float frontOutLimit[3] = { 0.62f, 0.0f, 1.1f };
-    check(mr_win_share(2, frontOutLimit, E, rect, fx) == 0.0f, "Nothing past the pop-out limit outside the window's view");
-    (void)frontFar;
-    check(mr_win_share(3, hand, E, rect, fx) == 1.0f, "Your own hand shows anywhere in front");
-    check(mr_win_share(3, behindOut, E, rect, fx) == 0.0f, "...but not behind the wall");
-    /* feathered at the edge */
-    const float edgeIn[3] = { 0.54f * 4.0f / 1.2f * 0.3f, 0.0f, -3.0f };
-    const float share = mr_win_share(1, edgeIn, E, rect, fx);
-    check(share >= 0.0f && share <= 1.0f, "Edge feather stays within 0..1");
-
-    /* curved: the arc's axis toward the viewer; straight through stays in, far side stays out */
-    VrScreenCurve = 1.0f;
-    updateHeadAt(0.0f, 1.6f, 0.0f);
-    check(vr_mr_window_shader(100.0f, mat, eyes, rect, fx) == 1 && rect[2] > 0.3f, "Curved portal has its radius");
-    check(mr_win_share(1, behindIn, E, rect, fx) > 0.99f, "Curved: the level through it");
-    check(mr_win_share(1, behindOut, E, rect, fx) == 0.0f, "Curved: hidden past its edge");
-    check(mr_win_share(2, frontNear, E, rect, fx) > 0.99f, "Curved: a guard comes out");
-    VrScreenCurve = 0.0f;
-    updateHeadAt(0.0f, 1.6f, 0.0f);
-
-    /* the flat screens on the Window */
-    float sp[3], syaw, sw, sh, sr;
-    check(vr_mr_window_screen(sp, &syaw, &sw, &sh, &sr) == 1, "Flat screens go on the Window");
-    check(nearf(sp[0], 0.0f) && nearf(sp[1], 1.6f) && nearf(sp[2], -1.2f) && nearf(sw, 1.1f) && nearf(sh, 1.1f * 0.68f),
-          "Screen at the Window's centre and size");
-    g_gevrStereo = 0;   /* menus: not stereo, still on the Window */
-    check(vr_mr_window_screen(sp, &syaw, &sw, &sh, &sr) == 1, "...in the menus too");
-    check(vr_mr_window_cutscene_wanted() == 1, "Cutscenes play through the Window");
-    g_gevrStereo = 1;
-
-    /* a cutscene's camera from the head: at the spot, unchanged */
-    float pos[3] = { 1000.0f, 50.0f, -400.0f }, look[3] = { 0.0f, 0.0f, 300.0f }, up[3] = { 0.0f, 1.0f, 0.0f };
-    const float spot[3] = { 0.0f, 1.6f, 0.0f };
-    vr_mr_set_camera_head_pose(spot, hq);
-    check(vr_mr_window_cutscene_camera(pos, look, up, 100.0f) == 1, "Cutscene camera through the Window");
-    check(nearf(pos[0], 1000.0f) && nearf(pos[1], 50.0f) && nearf(pos[2], -400.0f), "At the spot the camera stays");
-    check(nearf(look[2], 300.0f) && nearf(up[1], 1.0f), "...and looks where it looked");
-    /* lean 10 cm left and 20 cm up: the camera moves the same in its own frame */
-    float pos2[3] = { 1000.0f, 50.0f, -400.0f }, look2[3] = { 0.0f, 0.0f, 300.0f }, up2[3] = { 0.0f, 1.0f, 0.0f };
-    const float lean[3] = { -0.10f, 1.8f, 0.0f };
-    vr_mr_set_camera_head_pose(lean, hq);
-    vr_mr_window_cutscene_camera(pos2, look2, up2, 100.0f);
-    /* the camera looks +Z with +Y up: its right is look x up = -X, so a lean left is +X */
-    check(nearf(pos2[0], 1010.0f) && nearf(pos2[1], 70.0f) && nearf(pos2[2], -400.0f), "Leaning moves the cutscene camera");
-    /* turn the head 90 degrees left: the camera looks along its own left (+X here) */
-    const float turned[4] = { 0.0f, 0.70710678f, 0.0f, 0.70710678f };
-    float pos3[3] = { 0.0f, 0.0f, 0.0f }, look3[3] = { 0.0f, 0.0f, 1.0f }, up3[3] = { 0.0f, 1.0f, 0.0f };
-    vr_mr_set_camera_head_pose(spot, turned);
-    vr_mr_window_cutscene_camera(pos3, look3, up3, 100.0f);
-    check(nearf(look3[0], 1.0f) && nearf(look3[2], 0.0f), "Turning the head turns the cutscene's view");
-    vr_mr_set_camera_head_pose(hp, hq);
-
-    /* screen-space draws (the background fill, the HUD) at infinity: kept inside the window
-     * (owner, 2026-11-30: the level's fill colour covered the whole view, blue all round) */
-    {
-        /* an eye at the head looking -Z: a symmetric 90-degree projection, 0.05..100 m */
-        const float n = 0.05f, f = 100.0f;
-        float proj[16] = { 1,0,0,0, 0,1,0,0, 0,0,-(f + n) / (f - n),-1, 0,0,-2.0f * f * n / (f - n),0 };
-        float view[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,-1.6f,0,1 };   /* the eye at (0, 1.6, 0) */
-        float vp[16];
-        for (int c = 0; c < 4; c++) for (int r = 0; r < 4; r++) {
-            float s = 0; for (int k = 0; k < 4; k++) s += proj[k * 4 + r] * view[c * 4 + k]; vp[c * 4 + r] = s;
-        }
-        float scr[32];
-        check(vr_mr_window_screen_mats(vp, vp, scr) == 1, "Screen-space draws get the portal too");
-        auto farPoint = [&](float ndcX, float ndcY, float out[3]) {
-            const float v[4] = { ndcX, ndcY, 1.0f, 1.0f };
-            float h[4];
-            for (int r = 0; r < 4; r++) { h[r] = 0; for (int k = 0; k < 4; k++) h[r] += scr[k * 4 + r] * v[k]; }
-            for (int i = 0; i < 3; i++) out[i] = h[i] / h[3];
-        };
-        const float Ec[3] = { 0.0f, 0.0f, 1.2f };
-        float p[3];
-        farPoint(0.0f, 0.0f, p);
-        check(p[2] < -50.0f && std::fabs(p[0]) < 0.5f, "The middle of the view is far behind the window");
-        check(mr_win_share(1, p, Ec, rect, fx) > 0.99f, "The fill shows through the window");
-        farPoint(0.95f, 0.0f, p);   /* about 43 degrees right: past the window's edge */
-        check(mr_win_share(1, p, Ec, rect, fx) == 0.0f, "The fill is cut outside the window (passthrough there)");
-    }
-
-    /* the screen's size and distance rows size the Window while the screens are on it */
-    vr_mr_window_resize(1.5f, 40.0f);
-    check(nearf(VrMrWindowDist, 1.5f) && nearf(VrMrWindowWidth, 2.0f * 1.5f * std::tan(20.0f * 3.14159265f / 180.0f)),
-          "Screen size and distance set the Window's width and distance");
-    float rp[3], ry, rw, rh, rr;
-    vr_mr_window_screen(rp, &ry, &rw, &rh, &rr);
-    check(nearf(rp[2], -1.5f) && nearf(rp[0], 0.0f), "...and move it to that distance, facing the same way");
-    vr_mr_window_resize(1.20f, 49.0f);
-
-    /* third person keeps every one of these */
-    VrMrWindowThirdPerson = 1;
-    check(vr_mr_window_shader(100.0f, mat, eyes, rect, fx) == 1, "Third person: the same portal");
-    VrMrWindowThirdPerson = 0;
-
-    /* not in the Diorama */
+    check(vr_mr_mode() == GEVR_MR_OFF, "A saved Window is not a mixed reality mode");
+    check(vr_mr_active() == 0, "...so nothing of mixed reality runs");
+    check(vr_mr_wants_passthrough() == 0 && vr_mr_needs_transparent_eye() == 0, "...no passthrough, an opaque eye");
+    check(vr_mr_wants_third_person() == 0 && vr_mr_suppress_head_walk() == 0, "...first person, walking with the head");
+    s_gripPos[0][0] = -0.20f; s_gripPos[1][0] = 0.20f;
+    vr_mr_grab(1, 0.0f, 0.0f, 0.016f);
+    check(vr_mr_is_grabbing() == 0, "...and both grips grab nothing");
+    vr_mr_grab(0, 0.0f, 0.0f, 0.016f);
     VrMixedReality = GEVR_MR_DIORAMA;
-    updateHeadAt(0.0f, 1.6f, 0.0f);
-    check(vr_mr_window_shader(100.0f, mat, eyes, rect, fx) == 0, "No portal in the Diorama");
-    check(vr_mr_window_screen(sp, &syaw, &sw, &sh, &sr) == 0, "Diorama keeps its own screen");
-    check(vr_mr_window_cutscene_wanted() == 0, "Diorama cutscenes stay on the screen");
-    VrMixedReality = GEVR_MR_WINDOW;
-    updateHeadAt(0.0f, 1.6f, 0.0f);
+    check(vr_mr_mode() == GEVR_MR_DIORAMA && vr_mr_active() == 1, "The Diorama is unchanged");
+    VrMixedReality = GEVR_MR_OFF;
 }
 
 static void test_diorama_camera_and_cutaway() {
@@ -546,7 +294,7 @@ static void test_scene_surfaces() {
     check(nv >= 28 && nt >= 14, "Exported floor + desk box + wall triangles for Jolt ragdolls");
 }
 
-static void test_pluck_room_diorama_and_window() {
+static void test_pluck_room_diorama() {
     g_gevrStereo = 1;
     VrMixedReality = GEVR_MR_DIORAMA;
     VrMrDioramaScale = 10.0f;
@@ -765,29 +513,6 @@ static void test_pluck_room_diorama_and_window() {
     vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
     check(vr_mr_room_bond_active() == 0, "Dropping Bond back inside Diorama returns him to level");
 
-    /* The Window plucks nothing (owner, 2026-11-30: plucking is the Diorama's) */
-    VrMixedReality = GEVR_MR_WINDOW;
-    VrMrWindowDist = 1.20f;
-    VrMrWindowWidth = 1.10f;
-    vr_mr_room_clear();
-    updateHeadAt(0.0f, 1.6f, 0.0f);
-    vr_mr_set_camera_head_pose(camHp, camHq);
-    vr_mr_recenter(); /* window plane at z = -1.20, y = 1.60 */
-
-    /* Point off-hand controller straight at the center of the Window where Bond is in view space */
-    s_gripPos[0][0] = 0.0f;
-    s_gripPos[0][1] = 1.60f;
-    s_gripPos[0][2] = -0.40f;
-    const float viewCenter[3] = { 0.0f, 0.0f, -200.0f };
-    vr_mr_pluck_begin_frame();
-    vr_mr_pluck_add_candidate(0, 1, nullptr, viewCenter, 1.0f);
-    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
-    for (int f = 0; f < 5; f++) {
-        vr_mr_pluck_begin_frame();
-        vr_mr_pluck_add_candidate(0, 1, nullptr, viewCenter, 1.0f);
-        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
-    }
-    check(vr_mr_room_bond_active() == 0, "Pointing through the Window with the off-hand grip plucks nothing");
     vr_mr_reset_scene();
     check(vr_mr_room_actor_count() == 0, "vr_mr_reset_scene returns all plucked characters at once");
 
@@ -864,12 +589,11 @@ static void test_spectator_read_only_and_overview() {
 
 int main() {
     test_gating_and_backends();
-    test_window_and_lean_through();
-    test_window_portal_popout_cutscene_screen();
+    test_window_scrapped();
     test_diorama_camera_and_cutaway();
     test_scene_surfaces();
-    test_pluck_room_diorama_and_window();
+    test_pluck_room_diorama();
     test_spectator_read_only_and_overview();
-    std::printf("PASS: Mixed Reality (Quest 3 gating, Window + Diorama, Space Setup surfaces, Pluck & Room Combat, Spectator Read-Only & Overview)\n");
+    std::printf("PASS: Mixed Reality (Quest 3 gating, Diorama, the Window scrapped, Space Setup surfaces, Pluck & Room Combat, Spectator Read-Only & Overview)\n");
     return 0;
 }

@@ -556,16 +556,12 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "ScreenCurved=%d\n", VrScreenCurve >= 0.02f ? 1 : 0);
     iniPrintf(f, "; 1 = passthrough background behind the 2D screen, 0 = black void.\n");
     iniPrintf(f, "ScreenPassthrough=%d\n", VrScreenPassthrough);
-    iniPrintf(f, "; Mixed Reality mode (Quest 3 / 3S): 0 = off, 1 = Window, 2 = Diorama.\n");
+    iniPrintf(f, "; Mixed Reality mode: 0 = off, 2 = Diorama (1, the scrapped Window, plays as off).\n");
     iniPrintf(f, "MixedReality=%d\n", VrMixedReality);
-    iniPrintf(f, "MrWindowDist=%.2f\nMrWindowWidth=%.2f\nMrWindowHeight=%.2f\n",
-              VrMrWindowDist, VrMrWindowWidth, VrMrWindowHeight);
     iniPrintf(f, "MrDioramaScale=%.1f\nMrDioramaRadius=%.2f\nMrDioramaRoofCut=%d\nMrDioramaRoofHeight=%.1f\n",
               VrMrDioramaScale, VrMrDioramaRadius, VrMrDioramaRoofCut, VrMrDioramaRoofHeight);
     iniPrintf(f, "MrSpectatorOverview=%d\nMrSpectatorCleanHud=%d\n",
               VrMrSpectatorOverview ? 1 : 0, VrMrSpectatorCleanHud ? 1 : 0);
-    iniPrintf(f, "; The Window's view: 0 = first person, 1 = third person.\n");
-    iniPrintf(f, "MrWindowThirdPerson=%d\n", VrMrWindowThirdPerson ? 1 : 0);
     iniPrintf(f, "; The Diorama's aim line: 1 = a faint line along Bond's aim to where the shot lands.\n");
     iniPrintf(f, "MrDioramaAimLine=%d\n", VrMrDioramaAimLine ? 1 : 0);
     iniPrintf(f, "; The 2D screen's shape (a phone, a PC window, the virtual screen): 0 = 4:3, 1 = 16:9.\n");
@@ -1222,11 +1218,10 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "ScreenCurved") == 0) VrScreenCurve = ival != 0 ? 1.0f : 0.0f;
             else if (strcmp(key, "ScreenCurve") == 0) VrScreenCurve = fval < 0.0f ? 0.0f : fval > 1.0f ? 1.0f : fval;
             else if (strcmp(key, "ScreenPassthrough") == 0) VrScreenPassthrough = ival != 0;
-            else if (strcmp(key, "MixedReality") == 0) VrMixedReality = (ival >= 0 && ival < GEVR_MR_COUNT) ? ival : 0;
+            else if (strcmp(key, "MixedReality") == 0) VrMixedReality = ival == GEVR_MR_DIORAMA ? GEVR_MR_DIORAMA : 0;   /* a saved Window (1, scrapped) is Stereo VR */
             else if (strcmp(key, "MrDioramaRoofCut") == 0) VrMrDioramaRoofCut = (ival < 0 || ival > 2) ? 1 : ival;
             else if (strcmp(key, "MrSpectatorOverview") == 0) VrMrSpectatorOverview = ival != 0;
             else if (strcmp(key, "MrSpectatorCleanHud") == 0) VrMrSpectatorCleanHud = ival != 0;
-            else if (strcmp(key, "MrWindowThirdPerson") == 0) VrMrWindowThirdPerson = ival != 0;
             else if (strcmp(key, "MrDioramaAimLine") == 0) VrMrDioramaAimLine = ival != 0;
             else if (strcmp(key, "ScreenShape") == 0) VrScreenShape = ival == 1 ? 1 : 0;
             else if (strcmp(key, "TouchHaptics") == 0) VrTouchHaptics = ival != 0;
@@ -1331,21 +1326,6 @@ extern "C" void vrSettingsLoad(void)
                 if (fval < VR_SCREEN_FOV_MIN) fval = VR_SCREEN_FOV_MIN;
                 if (fval > VR_SCREEN_FOV_MAX) fval = VR_SCREEN_FOV_MAX;
                 VrScreenFov = fval;
-            }
-            else if (strcmp(key, "MrWindowDist") == 0) {
-                if (fval < VR_MR_WINDOW_DIST_MIN) fval = VR_MR_WINDOW_DIST_MIN;
-                if (fval > VR_MR_WINDOW_DIST_MAX) fval = VR_MR_WINDOW_DIST_MAX;
-                VrMrWindowDist = fval;
-            }
-            else if (strcmp(key, "MrWindowWidth") == 0) {
-                if (fval < VR_MR_WINDOW_WIDTH_MIN) fval = VR_MR_WINDOW_WIDTH_MIN;
-                if (fval > VR_MR_WINDOW_WIDTH_MAX) fval = VR_MR_WINDOW_WIDTH_MAX;
-                VrMrWindowWidth = fval;
-            }
-            else if (strcmp(key, "MrWindowHeight") == 0) {
-                if (fval < -VR_MR_WINDOW_HEIGHT_MAX) fval = -VR_MR_WINDOW_HEIGHT_MAX;
-                if (fval > VR_MR_WINDOW_HEIGHT_MAX) fval = VR_MR_WINDOW_HEIGHT_MAX;
-                VrMrWindowHeight = fval;
             }
             else if (strcmp(key, "MrDioramaScale") == 0) {
                 if (fval < VR_MR_DIORAMA_SCALE_MIN) fval = VR_MR_DIORAMA_SCALE_MIN;

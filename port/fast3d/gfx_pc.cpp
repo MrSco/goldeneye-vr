@@ -4816,21 +4816,12 @@ static void gfx_dp_image_rectangle(int32_t tile, int32_t w, int32_t h,
     rdp.combine_mode = saved_combine_mode;
 }
 
-extern "C" int vr_mr_stencil_mask_active(void);   // vr_mr.cpp: the mixed reality Window's portal is on
 static void gfx_dp_fill_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry) {
     if (rdp.color_image_address == rdp.z_buf_address) {
         // Don't clear Z buffer here since we already did it with glClear
         return;
     }
     uint32_t mode = (rdp.other_mode_h & (3U << G_MDSFT_CYCLETYPE));
-    // The mixed reality Window: the level's background colour (the frame's opening fill)
-    // is your room, so where the level draws nothing you see through it, not a blue box
-    // (owner, 2026-11-30). Fades and damage flashes are not fill-mode draws and stay.
-    if (mode == G_CYC_FILL && vr_is_initialized() && !gevr_screen_pass && gevrVrScreenMode == 0
-            && vr_mr_stencil_mask_active() && ulx <= 4 && uly <= 11 * 4
-            && lrx >= (SCREEN_WIDTH - 1) * 4 && lry >= (SCREEN_HEIGHT - 11) * 4) {
-        return;
-    }
 
     // A fill rect covering the whole viewport is a screen-wide effect -- a fade,
     // a damage flash, a wash -- so widen it well past the viewport. Widescreen

@@ -381,16 +381,12 @@ int vr_get_internal_render_height(void) { return g_internalRenderHeight; }
 void vr_align_with_game_angle(float target_game_angle) { (void)target_game_angle; }
 int vr_passthrough_supported(void) { return 0; }
 int VrMixedReality = 0;
-float VrMrWindowDist = 1.20f;
-float VrMrWindowWidth = 1.10f;
-float VrMrWindowHeight = 0.00f;
 float VrMrDioramaScale = 30.0f;
 float VrMrDioramaRadius = 1.15f;
 int VrMrDioramaRoofCut = 1;
 float VrMrDioramaRoofHeight = 2.5f;
 int VrMrSpectatorOverview = 1;
 int VrMrSpectatorCleanHud = 0;
-int VrMrWindowThirdPerson = 0;
 int VrMrDioramaAimLine = 1;
 void vr_mr_set_multiplayer(int isMp) { (void)isMp; }
 void vr_mr_set_read_only(int readOnly) { (void)readOnly; }
@@ -403,18 +399,10 @@ int vr_mr_active(void) { return 0; }
 int vr_mr_wants_passthrough(void) { return 0; }
 int vr_mr_needs_transparent_eye(void) { return 0; }
 int vr_mr_skip_sky(void) { return 0; }
-int vr_mr_window_active(void) { return 0; }
-int vr_mr_window_inside(void) { return 0; }
 int vr_mr_diorama_active(void) { return 0; }
 int vr_mr_suppress_head_walk(void) { return 0; }
 int vr_mr_wants_third_person(void) { return 0; }
-int vr_mr_stencil_mask_active(void) { return 0; }
-int vr_mr_window_cutscene_wanted(void) { return 0; }
-int vr_mr_window_portal(void) { return 0; }
 void vr_mr_set_aim_line(int on, const float from[3], const float to[3]) { (void)on; (void)from; (void)to; }
-int vr_mr_window_screen(float pos[3], float *yaw, float *width, float *height, float *curveR) { (void)pos; (void)yaw; (void)width; (void)height; (void)curveR; return 0; }
-void vr_mr_window_resize(float dist, float fovDeg) { (void)dist; (void)fovDeg; }
-int vr_mr_window_cutscene_camera(float pos[3], float look[3], float up[3], float unitsPerM) { (void)pos; (void)look; (void)up; (void)unitsPerM; return 0; }
 void vr_mr_recenter(void) { }
 void vr_mr_grab(int active, float stickX, float stickY, float dt) { (void)active; (void)stickX; (void)stickY; (void)dt; }
 void vr_mr_grab_roof_height(float stickY, float dt) { (void)stickY; (void)dt; }
