@@ -1537,6 +1537,7 @@ s32 inputPlayerSlot(s32 player)
  * players 3 and 4 join.)
  */
 static s32 s_onlineSlotDev[MAX_PLAYER_COUNT];   /* a local seat's device, by match slot: JOIN_OWN, a pad's id, JOIN_NONE */
+static s32 s_onlineSlotDevSet;                    /* the table filled (inputOnlineReset, inputCouchCoopAdopt) */
 static s32 s_onlinePending = JOIN_NONE;           /* a pad that asked to join, until the match answers */
 static u32 s_onlinePendingUntil;
 static s32 s_onlineLate = JOIN_NONE;                /* a pad whose drop-in timed out here: the host may yet seat it */
@@ -1575,6 +1576,7 @@ static void inputOnlineReset(void)
         s_onlineSeats = 0;
     }
     for (s32 i = 0; i < MAX_PLAYER_COUNT; ++i) s_onlineSlotDev[i] = JOIN_NONE;
+    s_onlineSlotDevSet = 1;
     for (s32 k = 0; k < INPUT_MAX_CONTROLLERS; ++k) s_onlinePadHeld[k] = 0;
     s_onlinePending = JOIN_NONE;
     s_onlineLate = JOIN_NONE;
@@ -1663,12 +1665,12 @@ static void inputOnlineTickDropIn(void)
         }
         return;
     }
-    if (!s_onlineWasActive) {
+    if (!s_onlineSlotDevSet) {
         /*
-         * #393: from "no device" at the session's start. The table began zeroed, and 0 is
-         * a pad's id (the first one SDL opened this run), so that pad was player 1's from
-         * the start: its START paused player 1 instead of joining, and once a pad had
-         * joined, the seats could hand it player 1's view (inputOnlineDevSeated).
+         * #393: from "no device" until a session fills it (a couch match's join page does,
+         * inputCouchCoopAdopt). The table began zeroed, and 0 is a pad's id (the first one
+         * SDL opened this run), so that pad was player 1's from the start: its START paused
+         * player 1 instead of joining (inputOnlineDevSeated).
          */
         inputOnlineReset();
     }
@@ -1846,6 +1848,7 @@ void inputCouchCoopAdopt(void)
     extern int netSlotOfLocalSeat(int seat);
 
     for (s32 i = 0; i < MAX_PLAYER_COUNT; ++i) s_onlineSlotDev[i] = JOIN_NONE;
+    s_onlineSlotDevSet = 1;
     for (s32 p = 0; p < s_joinCount; ++p) {
         const s32 slot = netSlotOfLocalSeat(p);
         if (slot >= 0 && slot < MAX_PLAYER_COUNT) s_onlineSlotDev[slot] = s_joinDev[p];
