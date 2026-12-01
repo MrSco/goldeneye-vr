@@ -512,6 +512,10 @@ static s32 mouseWheel = 0;
  * pressed (inputPadFamily names its buttons) */
 static s32 s_promptDevice = INPUT_DEVICE_KBM;
 static SDL_JoystickID s_promptPad = -1;
+/* buttons pressed since the last poll: a click whose press and release fall
+ * between two polls (a quick tap, a browser's synthetic click) is still held for
+ * one (inputUpdateMouse) */
+static u32 s_mousePressLatch;
 
 static s32 mouseLocked = 0;
 #ifdef GEVR_IOS
@@ -2037,6 +2041,7 @@ static int inputEventFilter(void *data, SDL_Event *event)
                 lastKey = VK_MOUSE_BEGIN - 1 + event->button.button;
             }
             s_promptDevice = INPUT_DEVICE_KBM;
+            s_mousePressLatch |= SDL_BUTTON(event->button.button);
 #ifdef GEVR_FLAT
             s_lastDevice = JOIN_OWN;
             s_ownPresses++;
@@ -4269,7 +4274,8 @@ static s32 s_mousePeekDX, s_mousePeekDY;
 static inline void inputUpdateMouse(void)
 {
     s32 mx, my;
-    mouseButtons = SDL_GetMouseState(&mx, &my);
+    mouseButtons = SDL_GetMouseState(&mx, &my) | s_mousePressLatch;
+    s_mousePressLatch = 0;
 
     if (mouseWheel > 0) {
         mouseButtons |= WHEEL_UP_MASK;
