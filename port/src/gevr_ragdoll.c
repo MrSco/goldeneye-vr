@@ -1607,7 +1607,8 @@ static void rdSyncMrRoomMesh(float unitsPerPlayM)
     }
     pdphysLevelRemoveRoomGroup(RD_MR_ROOM, 0);
     {
-        enum { MAX_V = 1024, MAX_T = 1024 };
+        /* room boxes, or the scanned room mesh near the player (3 vertices a triangle) */
+        enum { MAX_T = 8192, MAX_V = MAX_T * 3 };
         float *verts = (float *)malloc((size_t)MAX_V * 3 * sizeof(float));
         int *indices = (int *)malloc((size_t)MAX_T * 3 * sizeof(int));
         int nv = 0, nt = 0;

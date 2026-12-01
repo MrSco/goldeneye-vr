@@ -21,6 +21,8 @@
 #ifndef GEVR_VR_MR_H
 #define GEVR_VR_MR_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -129,8 +131,16 @@ int   vr_mr_scene_export_mesh(float unitsPerPlayM,
                               float *outVerts, int maxVerts,
                               int *outIndices, int maxTris,
                               int *outVertCount, int *outTriCount);
+/* The scanned room mesh (Quest 3 global mesh), play-space metres, 3 indices a triangle;
+ * replaces the boxes for support, walls and the ragdolls' room. NULL clears it. */
+void  vr_mr_scene_set_mesh(const float *verts, int numVerts, const uint32_t *indices, int numIndices);
+int   vr_mr_scene_mesh_tri_count(void);
+/* the highest ground under (x, z) within the step-up: the room (mesh, else boxes), then
+ * open level palms (a figure dropped on your hand lands there) */
 float vr_mr_scene_support_y(float x, float z, float footY, float maxStepUp);
 void  vr_mr_scene_resolve_walls(float pos[3], float radius, float maxStepUp);
+/* where the Diorama stands (Bond's floor), and whether a table holds it */
+int   vr_mr_diorama_base(float pos[3], int *onTable);
 
 /* ============================================================================
  * Plucked Room-Space Characters (Bond + Enemies running & fighting in room)

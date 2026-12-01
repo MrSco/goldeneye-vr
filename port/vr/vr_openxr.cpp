@@ -44,6 +44,7 @@
 #include <cstring>
 #include <cmath>
 #include <vector>
+#include <string>
 #include <array>
 #include <algorithm>
 #include <chrono>
@@ -481,6 +482,8 @@ static bool g_cylinderSupported = false;
 // (VrScreenPassthrough). Cleared again if creating it fails.
 static bool g_passthroughSupported = false;
 static bool g_sceneSupported = false;
+static bool g_sceneStorageSupported = false;   // XR_FB_spatial_entity_storage: queries name where the room is kept (local)
+static bool g_sceneMeshSupported = false;   // XR_META_spatial_entity_mesh: the room's scanned mesh (Quest 3)
 // Application SpaceWarp (XR_FB_space_warp): the runtime synthesizes every
 // other displayed frame from the app's motion vectors and depth, so the app
 // renders at half the display rate (vr_spacewarp_*, below).
@@ -717,6 +720,7 @@ static std::vector<const char*> vr_enumerate_extensions()
     extensionProperties.resize(extensionCount);
 
     LOGI("Found %u OpenXR extensions", extensionCount);
+    for (const auto& ext : extensionProperties) LOGI("  available: %s v%u", ext.extensionName, ext.extensionVersion);
 
     std::vector<const char*> enabledExts;
 
@@ -771,8 +775,10 @@ static std::vector<const char*> vr_enumerate_extensions()
         }
     }
     {
-        bool hasSpEnt = false, hasSpQuery = false, hasSpCont = false, hasScene = false;
+        bool hasSpEnt = false, hasSpQuery = false, hasSpCont = false, hasScene = false, hasMesh = false, hasStorage = false;
         for (const auto& ext : extensionProperties) {
+            if (std::strcmp(ext.extensionName, XR_FB_SPATIAL_ENTITY_STORAGE_EXTENSION_NAME) == 0) hasStorage = true;
+            if (std::strcmp(ext.extensionName, XR_META_SPATIAL_ENTITY_MESH_EXTENSION_NAME) == 0) hasMesh = true;
             if (std::strcmp(ext.extensionName, XR_FB_SPATIAL_ENTITY_EXTENSION_NAME) == 0) hasSpEnt = true;
             if (std::strcmp(ext.extensionName, XR_FB_SPATIAL_ENTITY_QUERY_EXTENSION_NAME) == 0) hasSpQuery = true;
             if (std::strcmp(ext.extensionName, XR_FB_SPATIAL_ENTITY_CONTAINER_EXTENSION_NAME) == 0) hasSpCont = true;
@@ -785,6 +791,16 @@ static std::vector<const char*> vr_enumerate_extensions()
             enabledExts.push_back(XR_FB_SCENE_EXTENSION_NAME);
             g_sceneSupported = true;
             LOGI("Extensions enabled: XR_FB_scene + spatial entity query/container");
+            if (hasStorage) {
+                enabledExts.push_back(XR_FB_SPATIAL_ENTITY_STORAGE_EXTENSION_NAME);
+                g_sceneStorageSupported = true;
+                LOGI("Extension enabled: %s", XR_FB_SPATIAL_ENTITY_STORAGE_EXTENSION_NAME);
+            }
+            if (hasMesh) {
+                enabledExts.push_back(XR_META_SPATIAL_ENTITY_MESH_EXTENSION_NAME);
+                g_sceneMeshSupported = true;
+                LOGI("Extension enabled: %s", XR_META_SPATIAL_ENTITY_MESH_EXTENSION_NAME);
+            }
         }
     }
 
@@ -1440,6 +1456,7 @@ static PFN_xrGetSpaceContainerFB           pfnGetSpaceContainerFB           = nu
 static PFN_xrGetSpaceBoundingBox2DFB       pfnGetSpaceBoundingBox2DFB       = nullptr;
 static PFN_xrGetSpaceBoundingBox3DFB       pfnGetSpaceBoundingBox3DFB       = nullptr;
 static PFN_xrGetSpaceSemanticLabelsFB      pfnGetSpaceSemanticLabelsFB      = nullptr;
+static PFN_xrGetSpaceTriangleMeshMETA      pfnGetSpaceTriangleMeshMETA      = nullptr;
 
 enum VrSceneState { SCENE_IDLE, SCENE_QUERY_ROOM, SCENE_QUERY_CHILDREN, SCENE_LOCATE, SCENE_DONE };
 static VrSceneState         g_sceneState = SCENE_IDLE;
@@ -1483,6 +1500,9 @@ static void vr_scene_init_procs()
     pfnGetSpaceBoundingBox2DFB     = (PFN_xrGetSpaceBoundingBox2DFB)load("xrGetSpaceBoundingBox2DFB");
     pfnGetSpaceBoundingBox3DFB     = (PFN_xrGetSpaceBoundingBox3DFB)load("xrGetSpaceBoundingBox3DFB");
     pfnGetSpaceSemanticLabelsFB    = (PFN_xrGetSpaceSemanticLabelsFB)load("xrGetSpaceSemanticLabelsFB");
+    if (g_sceneMeshSupported) {
+        pfnGetSpaceTriangleMeshMETA = (PFN_xrGetSpaceTriangleMeshMETA)load("xrGetSpaceTriangleMeshMETA");
+    }
     if (!pfnQuerySpacesFB || !pfnRetrieveSpaceQueryResultsFB || !pfnGetSpaceSemanticLabelsFB) {
         g_sceneSupported = false;
     }
@@ -1495,7 +1515,12 @@ static void vr_scene_start_query()
     if (!g_sceneSupported || !pfnQuerySpacesFB) return;
     vr_scene_clear_spaces();
 
+    // the room is kept on the headset: Horizon OS fails a query without saying where
+    // (XR_ERROR_VALIDATION_FAILURE), as Meta's XrSceneModel sample chains it
+    XrSpaceStorageLocationFilterInfoFB local{ XR_TYPE_SPACE_STORAGE_LOCATION_FILTER_INFO_FB };
+    local.location = XR_SPACE_STORAGE_LOCATION_LOCAL_FB;
     XrSpaceComponentFilterInfoFB filter{ XR_TYPE_SPACE_COMPONENT_FILTER_INFO_FB };
+    filter.next = g_sceneStorageSupported ? &local : nullptr;
     filter.componentType = XR_SPACE_COMPONENT_TYPE_ROOM_LAYOUT_FB;
     XrSpaceQueryInfoFB query{ XR_TYPE_SPACE_QUERY_INFO_FB };
     query.queryAction = XR_SPACE_QUERY_ACTION_LOAD_FB;
@@ -1520,8 +1545,12 @@ static void vr_scene_query_children_or_volumes(const std::vector<XrUuidEXT>& uui
     query.queryAction = XR_SPACE_QUERY_ACTION_LOAD_FB;
     query.maxResultCount = 64;
     query.timeout = 0;
+    XrSpaceStorageLocationFilterInfoFB local{ XR_TYPE_SPACE_STORAGE_LOCATION_FILTER_INFO_FB };
+    local.location = XR_SPACE_STORAGE_LOCATION_LOCAL_FB;
     XrSpaceUuidFilterInfoFB uuidFilter{ XR_TYPE_SPACE_UUID_FILTER_INFO_FB };
     XrSpaceComponentFilterInfoFB compFilter{ XR_TYPE_SPACE_COMPONENT_FILTER_INFO_FB };
+    uuidFilter.next = g_sceneStorageSupported ? &local : nullptr;
+    compFilter.next = g_sceneStorageSupported ? &local : nullptr;
     if (!uuids.empty()) {
         uuidFilter.uuidCount = (uint32_t)uuids.size();
         uuidFilter.uuids = const_cast<XrUuidEXT*>(uuids.data());
@@ -1597,11 +1626,74 @@ static void vr_scene_on_event(const XrEventDataBaseHeader* baseEvent)
     }
 }
 
+// The room's scanned mesh (the GLOBAL_MESH entity) into play space, for the Diorama's
+// figures (docs/mixed-reality.md): 1 loaded, 0 not ready yet (its component is being
+// switched on), -1 none.
+static int vr_scene_load_mesh(XrSpace sp, const XrPosef& pose)
+{
+    if (!pfnGetSpaceTriangleMeshMETA) return -1;
+    if (pfnGetSpaceComponentStatusFB) {
+        XrSpaceComponentStatusFB st{ XR_TYPE_SPACE_COMPONENT_STATUS_FB };
+        const XrResult rs = pfnGetSpaceComponentStatusFB(sp, XR_SPACE_COMPONENT_TYPE_TRIANGLE_MESH_META, &st);
+        if (XR_FAILED(rs)) { LOGI("scene: room mesh component status %d", (int)rs); return -1; }
+        if (!st.enabled) {
+            if (!st.changePending && pfnSetSpaceComponentStatusFB) {
+                XrSpaceComponentStatusSetInfoFB info{ XR_TYPE_SPACE_COMPONENT_STATUS_SET_INFO_FB };
+                info.componentType = XR_SPACE_COMPONENT_TYPE_TRIANGLE_MESH_META;
+                info.enabled = XR_TRUE;
+                info.timeout = 0;
+                XrAsyncRequestIdFB req = 0;
+                if (XR_FAILED(pfnSetSpaceComponentStatusFB(sp, &info, &req))) return -1;
+            }
+            return 0;
+        }
+    }
+    XrSpaceTriangleMeshGetInfoMETA info{ XR_TYPE_SPACE_TRIANGLE_MESH_GET_INFO_META };
+    XrSpaceTriangleMeshMETA mesh{ XR_TYPE_SPACE_TRIANGLE_MESH_META };
+    if (XR_FAILED(pfnGetSpaceTriangleMeshMETA(sp, &info, &mesh)) || mesh.vertexCountOutput < 3 || mesh.indexCountOutput < 3) return -1;
+    std::vector<XrVector3f> verts(mesh.vertexCountOutput);
+    std::vector<uint32_t> indices(mesh.indexCountOutput);
+    mesh.vertexCapacityInput = (uint32_t)verts.size();
+    mesh.vertices = verts.data();
+    mesh.indexCapacityInput = (uint32_t)indices.size();
+    mesh.indices = indices.data();
+    if (XR_FAILED(pfnGetSpaceTriangleMeshMETA(sp, &info, &mesh))) return -1;
+    std::vector<float> play((size_t)mesh.vertexCountOutput * 3);
+    const float x = pose.orientation.x, y = pose.orientation.y, z = pose.orientation.z, w = pose.orientation.w;
+    for (uint32_t i = 0; i < mesh.vertexCountOutput; i++) {
+        const float lx = verts[i].x, ly = verts[i].y, lz = verts[i].z;
+        const float tx = 2.0f * (y * lz - z * ly);
+        const float ty = 2.0f * (z * lx - x * lz);
+        const float tz = 2.0f * (x * ly - y * lx);
+        play[i * 3 + 0] = pose.position.x + lx + w * tx + (y * tz - z * ty);
+        play[i * 3 + 1] = pose.position.y + ly + w * ty + (z * tx - x * tz);
+        play[i * 3 + 2] = pose.position.z + lz + w * tz + (x * ty - y * tx);
+    }
+    vr_mr_scene_set_mesh(play.data(), (int)mesh.vertexCountOutput, indices.data(), (int)mesh.indexCountOutput);
+    LOGI("scene: room mesh, %u vertices, %u triangles", mesh.vertexCountOutput, mesh.indexCountOutput / 3);
+    return 1;
+}
+
 static void vr_scene_extract_surfaces(XrTime time)
 {
     if (g_vrState.playSpace == XR_NULL_HANDLE || g_sceneChildSpaces.empty()) { g_sceneState = SCENE_DONE; return; }
+    // Wait for every entity to locate first: their locatable components switch on a
+    // moment after the query (vr_scene_enable_locatable), and taking the room at the
+    // first one found left out the rest (1 of 114 on a Quest 3). Up to 2 s.
+    ++g_sceneLocateFrames;
+    {
+        int ready = 0;
+        for (XrSpace sp : g_sceneChildSpaces) {
+            XrSpaceLocation loc{ XR_TYPE_SPACE_LOCATION };
+            if (XR_SUCCEEDED(xrLocateSpace(sp, g_vrState.playSpace, time, &loc))
+                && (loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) ready++;
+        }
+        if (ready < (int)g_sceneChildSpaces.size() && g_sceneLocateFrames < 240) return;
+    }
     vr_mr_scene_clear();
     int located = 0;
+    bool meshPending = false;
+    std::string labelTally;   // for the log: each kind of thing once, in the order found
     auto xformPt = [](const XrPosef& pose, float lx, float ly, float lz, float out[3]) {
         const float x = pose.orientation.x, y = pose.orientation.y, z = pose.orientation.z, w = pose.orientation.w;
         const float tx = 2.0f * (y * lz - z * ly);
@@ -1631,6 +1723,16 @@ static void vr_scene_extract_surfaces(XrTime time)
         const bool isFloor = std::strstr(labelBuf, "FLOOR") != nullptr;
         const bool isCeiling = std::strstr(labelBuf, "CEILING") != nullptr;
         if (isCeiling) continue;
+        if (labelBuf[0] && labelTally.find(labelBuf) == std::string::npos && labelTally.size() < 400) {
+            labelTally += labelTally.empty() ? "" : " ";
+            labelTally += labelBuf;
+        }
+        if (std::strstr(labelBuf, "GLOBAL_MESH") != nullptr) {
+            const int got = vr_scene_load_mesh(sp, loc.pose);
+            if (got == 0) meshPending = true;
+            if (got < 0 && g_sceneLocateFrames % 60 == 0) LOGI("scene: the room mesh could not be read");
+            continue;
+        }
 
         /* Try 3D furniture volume first (tables, desks, couches, beds, storage, etc.) */
         XrRect3DfFB box3{};
@@ -1655,6 +1757,8 @@ static void vr_scene_extract_surfaces(XrTime time)
             }
             (void)ez;
             vr_mr_scene_add_platform(cx, maxY, cz, hx, hz, yaw, maxY - minY, 0);
+            if (g_sceneLocateFrames < 1000)   // (once a scene) what the Diorama's tables are
+                LOGI("scene:   %s top %.2f m at (%.2f, %.2f), %.2f x %.2f m", labelBuf[0] ? labelBuf : "?", maxY, cx, cz, 2.0f * hx, 2.0f * hz);
             continue;
         }
 
@@ -1693,8 +1797,10 @@ static void vr_scene_extract_surfaces(XrTime time)
             }
         }
     }
-    if (located > 0 || ++g_sceneLocateFrames > 30) {
-        LOGI("scene: located %d entities -> %d platforms, %d walls", located, vr_mr_scene_platform_count(), vr_mr_scene_wall_count());
+    // (the mesh's component may take a moment to switch on: up to 1 s more)
+    if (!meshPending || g_sceneLocateFrames > 360) {
+        LOGI("scene: located %d entities -> %d platforms, %d walls, %d mesh triangles (%s)", located,
+             vr_mr_scene_platform_count(), vr_mr_scene_wall_count(), vr_mr_scene_mesh_tri_count(), labelTally.c_str());
         g_sceneState = SCENE_DONE;
     }
 }

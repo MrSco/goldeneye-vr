@@ -39,68 +39,98 @@ Lessons, for any future portal idea:
 - **Window-anchored game camera with head parallax:** nauseating in first person. It
   suits a game whose camera is already outside the hero (Mario's Lakitu), not an FPS.
 
-## The Diorama: phase 2 (next release)
+## The Diorama in your room (0.5.34)
 
-Owner, 2026-11-30 and 2026-12-01: Mario 64 MR's room features, for the Diorama.
+Owner, 2026-11-30 and 2026-12-01: Mario 64 MR's room features, for the Diorama, first
+planned for the next release and then taken into this batch.
+
+### Space Setup was never read on a Quest (fixed)
+
+Plucked figures, dropped items and debris were meant to stand on Space Setup's furniture
+from the start (vr_openxr.cpp's scene pass), but on a Quest 3 they never did:
+1. **The extensions were hidden.** Horizon OS lists `XR_FB_spatial_entity`, `_query`,
+   `_container` and `XR_FB_scene` only to an app that declares
+   `com.oculus.permission.USE_ANCHOR_API`; USE_SCENE alone isn't enough. The manifest
+   now declares it.
+2. **The room query failed** with XR_ERROR_VALIDATION_FAILURE: the runtime wants to be
+   told where the room is kept. Each query now chains `XrSpaceStorageLocationFilterInfoFB`
+   (local), as Meta's XrSceneModel sample does, with `XR_FB_spatial_entity_storage`.
+3. **The room was read too early**, at the first entity that located (1 of 114). The
+   pass now waits until all of them locate, up to 2 s.
+4. **Several rooms.** Space Setup can hold two rooms a floor apart (the owner's: one
+   3.4 m below). The last floor read won, so figures could fall to the room downstairs.
+   The floor is now the one nearest the play space's own (y = 0).
+
+On the owner's Quest 3: 114 entities, 43 platforms (their desk is a DESK top at 0.79 m,
+1.65 x 0.85 m), 58 walls. The log lists the furniture once (`scene:   DESK top ...`).
 
 ### The room's shape: the scanned mesh
 
-Today plucked figures, dropped items and debris stand on Space Setup's labelled boxes
-and planes. These come from vr_openxr.cpp's scene pass and are used through:
-- `vr_mr_scene_add_platform` and `vr_mr_scene_add_wall`;
-- `vr_mr_scene_support_y`.
+Space Setup's boxes make a couch a flat-topped box, and anything unlabelled is not there.
+Mario 64 MR walks on the room's scanned triangle mesh (unity_room.inc.h
+`sm64unity_room_mesh`). Ours:
+- **The mesh.** The room's `GLOBAL_MESH` entity, read with `XR_META_spatial_entity_mesh`
+  (vr_openxr.cpp `vr_scene_load_mesh`; its component is switched on if it isn't), into
+  play space, then `vr_mr_scene_set_mesh`.
+- **Use.** Up to 60,000 triangles in a grid of 25 cm cells (vr_mr.cpp). With a mesh:
+  - `vr_mr_scene_support_y`: the highest gently sloped triangle (under ~56 degrees) under
+    the feet (the middle and four points 2 cm round it), within the step-up;
+  - `vr_mr_scene_resolve_walls`: pushes a figure out of steep triangles between its knees
+    and its head; anything lower is a step;
+  - `vr_mr_scene_export_mesh`: the ragdolls' room is the mesh within 3 m (up to 8,192
+    triangles, gevr_ragdoll.c).
 
-So a couch is a flat-topped box, and anything unlabelled is not there. Mario 64 MR walks
-on the room's scanned triangle mesh (unity_room.inc.h `sm64unity_room_mesh`, loaded as
-the game's own surfaces).
+  Every user of those calls gets it: plucked figures, chr.c drops, explosion.c debris.
+  With no mesh, the boxes and planes answer as before.
+- **On the owner's Quest 3 there is no `GLOBAL_MESH`** in Space Setup's room (its labels:
+  WALL_FACE, DOOR_FRAME, WINDOW_FRAME, FLOOR, DESK, COUCH, OTHER), so it plays on the
+  boxes. Re-running Space Setup with a scan should add the mesh; untested on a headset.
+  `XR_META_spatial_entity_room_mesh`, also offered, is only the room's shell (walls,
+  floor, ceiling), not the furniture.
+- **Tests** (mixed_reality_native.cpp `test_room_mesh`): a fixture room with a sloped
+  cushion and a table with a lamp. A figure stands on the slope and walks up it, steps
+  onto the lamp's 3 cm base, is stopped by its stem and by the table's side, is not
+  pushed off the table top by its own sides; the ragdolls get the mesh; two rooms a
+  floor apart keep our floor; with no mesh the boxes answer.
 
-- **The mesh.**
-  - On a Quest 3 or 3S, the scene's global mesh: the `GLOBAL_MESH` anchor,
-    `XR_META_spatial_entity_mesh`, under the USE_SCENE permission we already ask for.
-  - On other headsets with a room mesh (PICO 4 Ultra), theirs.
-  - With no mesh, today's boxes and planes, then the floor only.
-- **Use.** Room-space triangles go into a grid of cells (play space, metres). Two calls
-  query them:
-  - `vr_mr_scene_support_y`: the highest triangle under a point, within the step-up;
-  - `vr_mr_scene_resolve_walls`: pushes a figure out of steep triangles.
+### The Diorama sits on a table
 
-  So every user of those calls gets the mesh at once: plucked figures, chr.c drops and
-  explosion.c debris.
-- **Tests.** A fixture mesh in mixed_reality_native.cpp (a sloped cushion, a table with a
-  lamp):
-  - a figure stands on the slope;
-  - it steps onto the lamp's base, and the lamp stops it;
-  - the boxes still answer when no mesh is loaded.
-
-### The Diorama snaps onto a table
-
-Mario's level, held by its lower part and brought down near a table, desk or the floor,
-shows a glowing circle on the surface below. Let go over it and the level rises out of
-it, the circle staying as its base. Ours appears 65 cm below eye level in front of you
-and moves with both grips.
-
-- **Placing.** Holding the Diorama low, the surface under it gets a glowing ring: the
-  mesh, else Space Setup's tops. Letting go over it sets `s_dioPos` on that surface.
-  The first placement goes to the nearest table top in front of you, else today's spot.
-- **The ring stays** as the base. Grab it to slide; use two hands to turn and scale (our
-  two-grip grab, moved onto the ring).
+Mario's level, brought down near a table, shows a glowing circle on the surface below and
+settles there when let go. Ours:
+- **First placement**: along your view, the first stretch of one flat top (25 cm over the
+  floor at least, 30 cm under your eyes at least, flat 8 cm round the point, so not a lamp
+  or a bottle); the usual distance if the top reaches it. Else 65 cm below your eyes as
+  before. The room's scene arrives a moment after the Diorama appears, so an untouched
+  Diorama moves onto the table it finds then.
+- **Moving it** (both grips): when a table top is within 30 cm under (or over) it, a
+  glowing ring shows on the top. Let go and it settles there; elsewhere it stays where
+  you left it.
+- **The base ring.** On a table a faint ring stays under Bond (half the Diorama's size,
+  15 to 45 cm). Grip the ring with the off hand, with nothing to pluck under the hand,
+  and it slides along the table top; two grips turn and scale it as before.
+- **Tests** (`test_table_snap`): no table, 65 cm below the eyes; the scene arrives and the
+  untouched Diorama moves onto the table, straight ahead, past a floor lamp too small to
+  hold it; let go over the floor it stays in the air, let go 12 cm over the table it
+  settles; a grip on the ring slides it 20 cm along the top and plucks nobody.
 
 ### Standing on your palm
 
 Mario stands on a flat palm held under him and falls off when it tilts
-(unity_room.inc.h `sm64unity_room_hands` and `sm64unity_displace`).
+(unity_room.inc.h `sm64unity_room_hands` and `sm64unity_displace`). Ours:
+- Each hand is a palm-sized disc (7.5 cm) 3.5 cm off the controller's grip on the palm
+  side: +X on a left hand, -X on a right one (vr_input.cpp's watch raise), by the
+  physical hand in left-handed mode.
+- It holds figures while it is open and level: not gripped (a fist), not holding a
+  figure, and tilted under 35 degrees.
+- A figure on it moves and turns with the hand. Tilt past 35 degrees or close the hand
+  and it slides off downhill with the hand's motion.
+- `vr_mr_scene_support_y` takes the palms after the room, so a figure dropped on your
+  hand lands there, and so do dead ones.
+- **Tests** (`test_palm`): a fist is not ground and an open palm is, palm-sized; Bond
+  dropped on the palm lands on it, rides it 10 cm across and 5 cm up, turns 90 degrees
+  with it, and a 45 degree tilt drops him to the table below.
 
-- **Ours.** Each tracked hand (or controller) is a moving platform for plucked figures.
-  - It's a palm-sized disc at the hand, its normal the palm's.
-  - A figure on it moves with it and slides off past 35 degrees of tilt.
-  - `vr_mr_scene_support_y` takes the hands as platforms after the room, so drops land
-    on a palm too.
-- **Tests.**
-  - A figure on a level palm follows it.
-  - A tilted palm drops it to the table below.
-  - A closed fist (grip) is not a platform.
-
-### The cartridge (optional)
+### The cartridge (optional, next release)
 
 Mario's cartridge stretched into a window. With the Window gone, a cartridge could hold
 the Diorama instead: a GoldenEye cartridge in your room (the label from the player's
@@ -128,5 +158,5 @@ other_projects/mario64mr (HEAD 8b99dce).
 - Only the game side is public (native/fullgame: unity_bridge.c, unity_mr.c,
   unity_hands.inc.h, unity_room.inc.h, patch_sm64ex.py).
 - Billboards facing the head (unity_billboard) are in, for stereo.
-- Its room mesh, its table placement and standing on a palm are phase 2 above.
+- Its room mesh, its table placement and standing on a palm are in (above).
 - Carrying Mario out into the room is our Diorama's plucking.

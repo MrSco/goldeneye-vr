@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 #if !defined(GEVR_HEADLESS) && !defined(GEVR_MR_NO_GL)
 #ifdef ANDROID
@@ -45,6 +46,7 @@ extern int g_gevrStereo;
 extern int VrPlayMode;
 extern int VrThirdPerson;
 extern int VrScreenPassthrough;
+extern int VrLeftHandedMode;   /* vr_settings.h: the physical controllers swap roles */
 }
 
 static constexpr float MR_PI = 3.14159265358979323846f;
@@ -266,6 +268,46 @@ static void mr_head_forward_xz(float &fx, float &fz) {
     }
 }
 
+/* The Diorama on a table (docs/mixed-reality.md "The Diorama snaps onto a table") */
+static bool     mr_table_at(float x, float z, float maxY, float &outY);
+static void     mr_queue_haptic(int hand, float amp, float dur);
+static bool     s_dioOnTable    = false;   /* seated on a table top: the base ring shows */
+static bool     s_dioAutoPlaced = false;   /* placed by us, not moved since: a late scene re-places it */
+static unsigned s_dioSceneVer   = 0u;
+static bool     s_dioSnapValid  = false;   /* while it moves: a table top close under it */
+static float    s_dioSnapY      = 0.0f;
+static bool     s_dioSliding    = false;   /* one hand on the base ring slides it along the table */
+static float    s_dioSlideLast[3] = {};
+static constexpr float MR_DIO_SNAP_RANGE = 0.30f;   /* a table this close under (or over) it takes it */
+
+/* the base ring: under Bond, its size from the Diorama's */
+static float mr_base_ring_radius(void) {
+    const float r = mr_clamp(VrMrDioramaRadius, VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
+    return mr_clamp(r * 0.5f, 0.15f, 0.45f);
+}
+
+/* while the Diorama moves: is there a table to set it on? */
+static void mr_dio_find_snap(void) {
+    float ty;
+    s_dioSnapValid = mr_table_at(s_dioPos[0], s_dioPos[2], s_dioPos[1] + MR_DIO_SNAP_RANGE, ty)
+                  && s_dioPos[1] - ty <= MR_DIO_SNAP_RANGE;
+    if (s_dioSnapValid) s_dioSnapY = ty;
+}
+
+/* let go: onto the table under it, or left where it is */
+static void mr_dio_settle(void) {
+    if (s_dioSnapValid) {
+        s_dioPos[1] = s_dioSnapY;
+        s_dioOnTable = true;
+        mr_queue_haptic(0, 0.35f, 0.04f);
+        mr_queue_haptic(1, 0.35f, 0.04f);
+        MR_LOGI("diorama set on a table at y=%.2f", s_dioSnapY);
+    } else {
+        s_dioOnTable = false;
+    }
+    s_dioSnapValid = false;
+}
+
 static void mr_place_diorama(void) {
     float fx, fz;
     mr_head_forward_xz(fx, fz);
@@ -280,9 +322,37 @@ static void mr_place_diorama(void) {
     s_dioPos[2] = s_headPos[2] + fz * dist;
     s_dioYaw    = mr_atan2(-fx, -fz);
     s_dioUserYaw = 0.0f;
+
+    /* the nearest table top in front of you, if the room has one: along the view, the
+     * first stretch of one flat top below your eyes; the usual distance if it reaches */
+    s_dioOnTable = false;
+    {
+        const float maxTop = s_headPos[1] - 0.30f;
+        float firstD = -1.0f, lastD = -1.0f, topY = 0.0f;
+        for (int k = 0; k <= 24; k++) {
+            const float d = 0.40f + 0.05f * (float)k;
+            float y;
+            const bool hit = mr_table_at(s_headPos[0] + fx * d, s_headPos[2] + fz * d, maxTop, y);
+            if (hit && firstD < 0.0f) { firstD = lastD = d; topY = y; }
+            else if (hit && std::fabs(y - topY) < 0.03f) lastD = d;
+            else if (firstD >= 0.0f) break;
+        }
+        if (firstD >= 0.0f) {
+            const float d = mr_clamp(dist, firstD, lastD);
+            s_dioPos[0] = s_headPos[0] + fx * d;
+            s_dioPos[1] = topY;
+            s_dioPos[2] = s_headPos[2] + fz * d;
+            s_dioOnTable = true;
+        }
+    }
+    s_dioAutoPlaced = true;
+    s_dioSceneVer = vr_mr_scene_version();
+    s_dioSnapValid = false;
+    s_dioSliding = false;
     s_dioPlaced = true;
-    MR_LOGI("diorama placed at (%.2f, %.2f, %.2f) dist=%.2f scale=1:%.0f r=%.2f m",
-            s_dioPos[0], s_dioPos[1], s_dioPos[2], dist, VrMrDioramaScale, VrMrDioramaRadius);
+    MR_LOGI("diorama placed at (%.2f, %.2f, %.2f)%s scale=1:%.0f r=%.2f m",
+            s_dioPos[0], s_dioPos[1], s_dioPos[2], s_dioOnTable ? " on a table" : "",
+            VrMrDioramaScale, VrMrDioramaRadius);
 }
 
 extern "C" void vr_mr_recenter(void) {
@@ -333,6 +403,9 @@ extern "C" void vr_mr_update_head(const float leftPos[3], const float leftQuat[4
 
     if (vr_mr_diorama_active()) {
         if (!s_dioPlaced) mr_place_diorama();
+        /* the room's scene arrives a moment after the Diorama appears: an untouched
+         * Diorama moves onto the table it finds */
+        else if (s_dioAutoPlaced && !s_grabbing && !s_dioSliding && s_dioSceneVer != vr_mr_scene_version()) mr_place_diorama();
     }
 }
 
@@ -356,6 +429,7 @@ extern "C" void vr_mr_grab(int active, float stickX, float stickY, float dt) {
     if (!usable || !active || !gevrVrGripPosePlay(0, a, qa) || !gevrVrGripPosePlay(1, b, qb)) {
         if (s_grabbing) {
             s_grabbing = false;
+            if (usable) mr_dio_settle();
         }
         return;
     }
@@ -372,6 +446,8 @@ extern "C" void vr_mr_grab(int active, float stickX, float stickY, float dt) {
         s_handSpan0 = span > 0.08f ? span : 0.08f;
         s_handAngle0 = handAngle;
         if (!s_dioPlaced) mr_place_diorama();
+        s_dioAutoPlaced = false;
+        s_dioSliding = false;
         s_pos0[0] = s_dioPos[0]; s_pos0[1] = s_dioPos[1]; s_pos0[2] = s_dioPos[2];
         s_dioYaw0 = s_dioYaw;
         s_val0 = VrMrDioramaScale;
@@ -383,6 +459,7 @@ extern "C" void vr_mr_grab(int active, float stickX, float stickY, float dt) {
         s_dioPos[0] = s_pos0[0] + (mid[0] - s_mid0[0]) * gain;
         s_dioPos[1] = s_pos0[1] + (mid[1] - s_mid0[1]) * gain;
         s_dioPos[2] = s_pos0[2] + (mid[2] - s_mid0[2]) * gain;
+        mr_dio_find_snap();
 
         /* Two-hand twist rotates the diorama tabletop directly like a board game! */
         const float horizSpan = std::sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[2] - a[2]) * (b[2] - a[2]));
@@ -407,7 +484,6 @@ extern "C" void vr_mr_grab(int active, float stickX, float stickY, float dt) {
     }
 }
 
-static void mr_queue_haptic(int hand, float amp, float dur);
 static float s_dioViewScale = 1.0f; /* View-mode sightline tunnel scale [0.4, 2.2] */
 
 extern "C" float vr_mr_diorama_view_scale(void) {
@@ -945,17 +1021,218 @@ static float           s_sceneFloorY = 0.0f;
 static bool            s_sceneHasFloor = false;
 static unsigned int    s_sceneVersion = 1u;
 
+/* The room's scanned mesh (Quest 3 Space Setup, XR_META_spatial_entity_mesh), in play
+ * space: what figures stand on and bump into when there is one, the Space Setup boxes
+ * when there is not. Gently sloped triangles are ground (a cushion, a pile of books),
+ * steep ones are sides (a table edge, a lamp, a wall). Kept in a coarse XZ grid. */
+struct MrMeshTri {
+    float v[3][3];
+    float n[3];        /* unit normal, turned to face up (n[1] >= 0) */
+    float minX, maxX, minY, maxY, minZ, maxZ;
+};
+static constexpr int   MR_MESH_MAX_TRIS    = 60000;
+static constexpr float MR_MESH_WALKABLE_NY = 0.55f;   /* up to ~56 degrees is ground */
+static std::vector<MrMeshTri> s_meshTris;
+static std::vector<int>       s_meshCellStart;          /* CSR grid: cell -> [start, end) */
+static std::vector<int>       s_meshCellItems;
+static std::vector<unsigned>  s_meshStamp;              /* one visit per tri per query */
+static unsigned               s_meshStampNow = 0u;
+static float                  s_meshCell = 0.25f;
+static float                  s_meshGridX0 = 0.0f, s_meshGridZ0 = 0.0f;
+static int                    s_meshGridW = 0, s_meshGridH = 0;
+
+static void mr_mesh_reset(void) {
+    s_meshTris.clear();
+    s_meshCellStart.clear();
+    s_meshCellItems.clear();
+    s_meshStamp.clear();
+    s_meshGridW = s_meshGridH = 0;
+}
+
+static inline bool mr_mesh_present(void) { return !s_meshTris.empty() && s_meshGridW > 0; }
+
+static inline int mr_mesh_cell_x(float x) { return (int)std::floor((x - s_meshGridX0) / s_meshCell); }
+static inline int mr_mesh_cell_z(float z) { return (int)std::floor((z - s_meshGridZ0) / s_meshCell); }
+
+/* calls fn(tri index) once for every triangle whose box meets [x0,x1] x [z0,z1] */
+template <typename Fn>
+static void mr_mesh_visit(float x0, float z0, float x1, float z1, Fn fn) {
+    if (!mr_mesh_present()) return;
+    int cx0 = mr_mesh_cell_x(x0), cx1 = mr_mesh_cell_x(x1);
+    int cz0 = mr_mesh_cell_z(z0), cz1 = mr_mesh_cell_z(z1);
+    if (cx1 < 0 || cz1 < 0 || cx0 >= s_meshGridW || cz0 >= s_meshGridH) return;
+    cx0 = std::max(cx0, 0); cz0 = std::max(cz0, 0);
+    cx1 = std::min(cx1, s_meshGridW - 1); cz1 = std::min(cz1, s_meshGridH - 1);
+    if (++s_meshStampNow == 0u) {
+        std::fill(s_meshStamp.begin(), s_meshStamp.end(), 0u);
+        s_meshStampNow = 1u;
+    }
+    for (int cz = cz0; cz <= cz1; cz++) {
+        for (int cx = cx0; cx <= cx1; cx++) {
+            const int c = cz * s_meshGridW + cx;
+            for (int k = s_meshCellStart[c]; k < s_meshCellStart[c + 1]; k++) {
+                const int t = s_meshCellItems[k];
+                if (s_meshStamp[t] == s_meshStampNow) continue;
+                s_meshStamp[t] = s_meshStampNow;
+                const MrMeshTri &tr = s_meshTris[t];
+                if (tr.maxX < x0 || tr.minX > x1 || tr.maxZ < z0 || tr.minZ > z1) continue;
+                fn(t);
+            }
+        }
+    }
+}
+
+/* height of a ground triangle under (x, z), or false when (x, z) is outside it */
+static bool mr_mesh_tri_height(const MrMeshTri &t, float x, float z, float &y) {
+    if (t.n[1] < MR_MESH_WALKABLE_NY) return false;
+    const float *a = t.v[0], *b = t.v[1], *c = t.v[2];
+    const float d1 = (x - b[0]) * (a[2] - b[2]) - (a[0] - b[0]) * (z - b[2]);
+    const float d2 = (x - c[0]) * (b[2] - c[2]) - (b[0] - c[0]) * (z - c[2]);
+    const float d3 = (x - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (z - a[2]);
+    const float eps = 1e-7f;
+    const bool hasNeg = (d1 < -eps) || (d2 < -eps) || (d3 < -eps);
+    const bool hasPos = (d1 >  eps) || (d2 >  eps) || (d3 >  eps);
+    if (hasNeg && hasPos) return false;
+    y = a[1] - (t.n[0] * (x - a[0]) + t.n[2] * (z - a[2])) / t.n[1];
+    return true;
+}
+
+/* the highest ground of the mesh under (x, z) between minY and maxY */
+static bool mr_mesh_ground_at(float x, float z, float minY, float maxY, float &outY) {
+    bool found = false;
+    float best = minY;
+    mr_mesh_visit(x, z, x, z, [&](int ti) {
+        float y;
+        if (mr_mesh_tri_height(s_meshTris[ti], x, z, y) && y <= maxY && y >= best) {
+            best = y;
+            found = true;
+        }
+    });
+    if (found) outY = best;
+    return found;
+}
+
+/* closest point on triangle abc to p (Ericson, Real-Time Collision Detection 5.1.5) */
+static void mr_closest_on_tri(const float p[3], const float a[3], const float b[3], const float c[3], float out[3]) {
+    float ab[3], ac[3], ap[3];
+    for (int k = 0; k < 3; k++) { ab[k] = b[k] - a[k]; ac[k] = c[k] - a[k]; ap[k] = p[k] - a[k]; }
+    auto dot = [](const float u[3], const float v[3]) { return u[0] * v[0] + u[1] * v[1] + u[2] * v[2]; };
+    const float d1 = dot(ab, ap), d2 = dot(ac, ap);
+    if (d1 <= 0.0f && d2 <= 0.0f) { for (int k = 0; k < 3; k++) out[k] = a[k]; return; }
+    float bp[3];
+    for (int k = 0; k < 3; k++) bp[k] = p[k] - b[k];
+    const float d3 = dot(ab, bp), d4 = dot(ac, bp);
+    if (d3 >= 0.0f && d4 <= d3) { for (int k = 0; k < 3; k++) out[k] = b[k]; return; }
+    const float vc = d1 * d4 - d3 * d2;
+    if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f) {
+        const float v = d1 / (d1 - d3);
+        for (int k = 0; k < 3; k++) out[k] = a[k] + ab[k] * v;
+        return;
+    }
+    float cp[3];
+    for (int k = 0; k < 3; k++) cp[k] = p[k] - c[k];
+    const float d5 = dot(ab, cp), d6 = dot(ac, cp);
+    if (d6 >= 0.0f && d5 <= d6) { for (int k = 0; k < 3; k++) out[k] = c[k]; return; }
+    const float vb = d5 * d2 - d1 * d6;
+    if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f) {
+        const float w = d2 / (d2 - d6);
+        for (int k = 0; k < 3; k++) out[k] = a[k] + ac[k] * w;
+        return;
+    }
+    const float va = d3 * d6 - d5 * d4;
+    if (va <= 0.0f && (d4 - d3) >= 0.0f && (d5 - d6) >= 0.0f) {
+        const float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        for (int k = 0; k < 3; k++) out[k] = b[k] + (c[k] - b[k]) * w;
+        return;
+    }
+    const float denom = 1.0f / (va + vb + vc);
+    const float v = vb * denom, w = vc * denom;
+    for (int k = 0; k < 3; k++) out[k] = a[k] + ab[k] * v + ac[k] * w;
+}
+
+extern "C" void vr_mr_scene_set_mesh(const float *verts, int numVerts,
+                                     const uint32_t *indices, int numIndices) {
+    mr_mesh_reset();
+    s_sceneVersion++;
+    if (!verts || !indices || numVerts < 3 || numIndices < 3) return;
+    const int numTris = numIndices / 3;
+    s_meshTris.reserve((size_t)std::min(numTris, MR_MESH_MAX_TRIS));
+    float bx0 = 1e9f, bz0 = 1e9f, bx1 = -1e9f, bz1 = -1e9f;
+    for (int i = 0; i < numTris && (int)s_meshTris.size() < MR_MESH_MAX_TRIS; i++) {
+        const uint32_t ia = indices[i * 3 + 0], ib = indices[i * 3 + 1], ic = indices[i * 3 + 2];
+        if (ia >= (uint32_t)numVerts || ib >= (uint32_t)numVerts || ic >= (uint32_t)numVerts) continue;
+        MrMeshTri t;
+        for (int k = 0; k < 3; k++) {
+            t.v[0][k] = verts[ia * 3 + k];
+            t.v[1][k] = verts[ib * 3 + k];
+            t.v[2][k] = verts[ic * 3 + k];
+        }
+        const float e1[3] = { t.v[1][0] - t.v[0][0], t.v[1][1] - t.v[0][1], t.v[1][2] - t.v[0][2] };
+        const float e2[3] = { t.v[2][0] - t.v[0][0], t.v[2][1] - t.v[0][1], t.v[2][2] - t.v[0][2] };
+        float n[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+        const float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (len < 1e-7f) continue;   /* degenerate */
+        const float sgn = n[1] < 0.0f ? -1.0f : 1.0f;
+        t.n[0] = n[0] / len * sgn; t.n[1] = n[1] / len * sgn; t.n[2] = n[2] / len * sgn;
+        t.minX = std::min({ t.v[0][0], t.v[1][0], t.v[2][0] }); t.maxX = std::max({ t.v[0][0], t.v[1][0], t.v[2][0] });
+        t.minY = std::min({ t.v[0][1], t.v[1][1], t.v[2][1] }); t.maxY = std::max({ t.v[0][1], t.v[1][1], t.v[2][1] });
+        t.minZ = std::min({ t.v[0][2], t.v[1][2], t.v[2][2] }); t.maxZ = std::max({ t.v[0][2], t.v[1][2], t.v[2][2] });
+        bx0 = std::min(bx0, t.minX); bx1 = std::max(bx1, t.maxX);
+        bz0 = std::min(bz0, t.minZ); bz1 = std::max(bz1, t.maxZ);
+        s_meshTris.push_back(t);
+    }
+    if (s_meshTris.empty()) return;
+    if (numTris > MR_MESH_MAX_TRIS) {
+        MR_LOGI("room mesh: %d triangles, kept the first %d", numTris, MR_MESH_MAX_TRIS);
+    }
+
+    /* the grid: 25 cm cells, coarser for a big space so it stays within 256 x 256 */
+    s_meshCell = 0.25f;
+    while ((bx1 - bx0) / s_meshCell > 255.0f || (bz1 - bz0) / s_meshCell > 255.0f) s_meshCell *= 2.0f;
+    s_meshGridX0 = bx0; s_meshGridZ0 = bz0;
+    s_meshGridW = (int)((bx1 - bx0) / s_meshCell) + 1;
+    s_meshGridH = (int)((bz1 - bz0) / s_meshCell) + 1;
+    const int cells = s_meshGridW * s_meshGridH;
+    s_meshCellStart.assign((size_t)cells + 1, 0);
+    for (const MrMeshTri &t : s_meshTris) {
+        for (int cz = mr_mesh_cell_z(t.minZ); cz <= mr_mesh_cell_z(t.maxZ); cz++)
+            for (int cx = mr_mesh_cell_x(t.minX); cx <= mr_mesh_cell_x(t.maxX); cx++)
+                s_meshCellStart[(size_t)cz * s_meshGridW + cx + 1]++;
+    }
+    for (int c = 0; c < cells; c++) s_meshCellStart[c + 1] += s_meshCellStart[c];
+    s_meshCellItems.assign((size_t)s_meshCellStart[cells], 0);
+    std::vector<int> fill(s_meshCellStart.begin(), s_meshCellStart.end() - 1);
+    for (int i = 0; i < (int)s_meshTris.size(); i++) {
+        const MrMeshTri &t = s_meshTris[i];
+        for (int cz = mr_mesh_cell_z(t.minZ); cz <= mr_mesh_cell_z(t.maxZ); cz++)
+            for (int cx = mr_mesh_cell_x(t.minX); cx <= mr_mesh_cell_x(t.maxX); cx++)
+                s_meshCellItems[(size_t)fill[(size_t)cz * s_meshGridW + cx]++] = i;
+    }
+    s_meshStamp.assign(s_meshTris.size(), 0u);
+    s_meshStampNow = 0u;
+    MR_LOGI("room mesh: %d triangles, grid %dx%d of %.2f m", (int)s_meshTris.size(), s_meshGridW, s_meshGridH, s_meshCell);
+}
+
+extern "C" int vr_mr_scene_mesh_tri_count(void) { return (int)s_meshTris.size(); }
+
 extern "C" void vr_mr_scene_clear(void) {
     s_platformCount = 0;
     s_wallCount = 0;
     s_sceneHasFloor = false;
     s_sceneFloorY = 0.0f;
+    mr_mesh_reset();
     s_sceneVersion++;
 }
 
-extern "C" void vr_mr_scene_set_floor_y(float floorY) {
-    s_sceneFloorY = floorY;
+/* Space Setup can hold several rooms, a floor apart (one seen 3.4 m below on a Quest 3):
+ * the floor is the one nearest the play space's own, y = 0 */
+static void mr_scene_take_floor(float floorY) {
+    if (!s_sceneHasFloor || std::fabs(floorY) < std::fabs(s_sceneFloorY)) s_sceneFloorY = floorY;
     s_sceneHasFloor = true;
+}
+
+extern "C" void vr_mr_scene_set_floor_y(float floorY) {
+    mr_scene_take_floor(floorY);
     s_sceneVersion++;
 }
 
@@ -963,10 +1240,7 @@ extern "C" void vr_mr_scene_add_platform(float cx, float topY, float cz,
                                          float halfX, float halfZ, float yawRad,
                                          float height, int isFloor) {
     if (halfX < 0.04f || halfZ < 0.04f) return;
-    if (isFloor && !s_sceneHasFloor) {
-        s_sceneFloorY = topY;
-        s_sceneHasFloor = true;
-    }
+    if (isFloor) mr_scene_take_floor(topY);
     if (s_platformCount >= MR_SCENE_MAX_PLATFORMS) return;
     MrScenePlatform &p = s_platforms[s_platformCount++];
     p.cx = cx; p.topY = topY; p.cz = cz;
@@ -1031,6 +1305,26 @@ extern "C" int vr_mr_scene_export_mesh(float unitsPerPlayM,
     const float fd[3] = { fx + fExt, s_sceneFloorY, fz - fExt };
     pushQuad(fa, fb, fc, fd);
 
+    /* The scanned room mesh within 3 m of the player, in place of the boxes and walls */
+    if (mr_mesh_present()) {
+        const float range = 3.0f;
+        for (const MrMeshTri &t : s_meshTris) {
+            if (nv + 3 > maxVerts || nt + 1 > maxTris) break;
+            if (t.maxX < fx - range || t.minX > fx + range || t.maxZ < fz - range || t.minZ > fz + range) continue;
+            for (int k = 0; k < 3; k++) {
+                outVerts[(nv + k) * 3 + 0] = t.v[k][0] * unitsPerPlayM;
+                outVerts[(nv + k) * 3 + 1] = t.v[k][1] * unitsPerPlayM;
+                outVerts[(nv + k) * 3 + 2] = t.v[k][2] * unitsPerPlayM;
+                outIndices[nt * 3 + k] = nv + k;
+            }
+            nv += 3;
+            nt++;
+        }
+        *outVertCount = nv;
+        *outTriCount  = nt;
+        return nt > 0 ? 1 : 0;
+    }
+
     /* Export Quest Space Setup furniture boxes (desks, tables, couches, beds) */
     for (int i = 0; i < s_platformCount; i++) {
         const MrScenePlatform &p = s_platforms[i];
@@ -1078,9 +1372,88 @@ extern "C" int vr_mr_scene_export_mesh(float unitsPerPlayM,
     return nt > 0 ? 1 : 0;
 }
 
+static float mr_scene_support_room(float x, float z, float footY, float maxStepUp);
+
+/* Open, level palms are platforms (docs/mixed-reality.md "Standing on your palm"): a
+ * palm-sized disc at each hand, its normal the palm's. A fist (the grip) is not one,
+ * nor a hand holding a figure, nor one tilted past 35 degrees. */
+struct MrPalm {
+    bool  has, prevHas, valid;
+    float c[3], n[3], q[4];
+    float prevC[3], prevQ[4];
+    float vel[3];
+};
+static MrPalm s_palm[2];
+static constexpr float MR_PALM_RADIUS   = 0.075f;
+static constexpr float MR_PALM_OFFSET   = 0.035f;   /* palm skin from the grip's centre */
+static constexpr float MR_PALM_LEVEL_NY = 0.819f;   /* cos 35 degrees */
+
+/* the highest open palm under (x, z) no higher than footY + maxStepUp: the hand, or -1 */
+static int mr_palm_support(float x, float z, float footY, float maxStepUp, float &outY) {
+    int best = -1;
+    for (int h = 0; h < 2; h++) {
+        const MrPalm &p = s_palm[h];
+        if (!p.valid) continue;
+        const float y = p.c[1] - (p.n[0] * (x - p.c[0]) + p.n[2] * (z - p.c[2])) / p.n[1];
+        const float dx = x - p.c[0], dy = y - p.c[1], dz = z - p.c[2];
+        if (dx * dx + dy * dy + dz * dz > MR_PALM_RADIUS * MR_PALM_RADIUS) continue;
+        if (y > footY + maxStepUp) continue;
+        if (best < 0 || y > outY) { best = h; outY = y; }
+    }
+    return best;
+}
+
+/* the highest table-like top under (x, z) no higher than maxY: the scanned mesh, else
+ * Space Setup's boxes; 25 cm over the floor at least, and flat round the point */
+static bool mr_table_at(float x, float z, float maxY, float &outY) {
+    const float minY = s_sceneFloorY + 0.25f;
+    auto topAt = [&](float px, float pz, float &y) -> bool {
+        if (mr_mesh_present()) return mr_mesh_ground_at(px, pz, minY, maxY, y);
+        bool found = false;
+        for (int i = 0; i < s_platformCount; i++) {
+            const MrScenePlatform &p = s_platforms[i];
+            if (p.isFloor || p.topY > maxY || p.topY < minY || (found && p.topY <= y)) continue;
+            const float dx = px - p.cx, dz = pz - p.cz;
+            const float lx =  dx * p.cosY + dz * p.sinY;
+            const float lz = -dx * p.sinY + dz * p.cosY;
+            if (std::fabs(lx) <= p.halfX && std::fabs(lz) <= p.halfZ) { y = p.topY; found = true; }
+        }
+        return found;
+    };
+    float y0;
+    if (!topAt(x, z, y0)) return false;
+    /* not a lamp or a bottle: three of four points 8 cm round it are the same top */
+    static const float off[4][2] = { { 0.08f, 0.0f }, { -0.08f, 0.0f }, { 0.0f, 0.08f }, { 0.0f, -0.08f } };
+    int flat = 0;
+    for (int k = 0; k < 4; k++) {
+        float y;
+        if (topAt(x + off[k][0], z + off[k][1], y) && std::fabs(y - y0) < 0.03f) flat++;
+    }
+    if (flat < 3) return false;
+    outY = y0;
+    return true;
+}
+
 extern "C" float vr_mr_scene_support_y(float x, float z, float footY, float maxStepUp) {
+    float best = mr_scene_support_room(x, z, footY, maxStepUp);
+    float py;
+    if (mr_palm_support(x, z, footY, maxStepUp, py) >= 0 && py > best) best = py;
+    return best;
+}
+
+static float mr_scene_support_room(float x, float z, float footY, float maxStepUp) {
     float best = s_sceneFloorY;
     const float ceiling = footY + maxStepUp;
+    if (mr_mesh_present()) {
+        /* the feet: the middle and four points 2 cm round it, so a figure on an edge
+         * or over a crack in the scan keeps its footing */
+        static const float off[5][2] = { { 0.0f, 0.0f }, { 0.02f, 0.0f }, { -0.02f, 0.0f }, { 0.0f, 0.02f }, { 0.0f, -0.02f } };
+        for (int k = 0; k < 5; k++) {
+            float y;
+            if (mr_mesh_ground_at(x + off[k][0], z + off[k][1], best, ceiling, y)) best = y;
+        }
+        return best;
+    }
     for (int i = 0; i < s_platformCount; i++) {
         const MrScenePlatform &p = s_platforms[i];
         if (p.topY > ceiling || p.topY < best) continue;
@@ -1122,8 +1495,44 @@ extern "C" void vr_mr_scene_resolve_walls(float pos[3], float radius, float maxS
         }
     }
 
+    /* The scanned mesh: push out of steep triangles (furniture sides, lamps, walls)
+     * between the knees and the head; anything lower is a step the figure walks up */
+    if (mr_mesh_present()) {
+        const float kneeY = pos[1] + maxStepUp;
+        const float sampleY[2] = { kneeY + 0.02f, pos[1] + std::max(maxStepUp + 0.04f, r * 3.0f) };
+        for (int iter = 0; iter < 2; iter++) {
+            mr_mesh_visit(pos[0] - r, pos[2] - r, pos[0] + r, pos[2] + r, [&](int ti) {
+                const MrMeshTri &t = s_meshTris[ti];
+                if (t.n[1] >= MR_MESH_WALKABLE_NY || t.maxY <= kneeY || t.minY > sampleY[1] + r) return;
+                for (int s = 0; s < 2; s++) {
+                    const float p[3] = { pos[0], sampleY[s], pos[2] };
+                    float q[3];
+                    mr_closest_on_tri(p, t.v[0], t.v[1], t.v[2], q);
+                    if (q[1] <= kneeY) continue;
+                    float dx = p[0] - q[0], dz = p[2] - q[2];
+                    const float dy = p[1] - q[1];
+                    const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+                    if (d >= r) continue;
+                    float hl = std::sqrt(dx * dx + dz * dz);
+                    if (hl < 1e-4f) {
+                        /* right on the surface: out along the side's own facing */
+                        const float nl = std::sqrt(t.n[0] * t.n[0] + t.n[2] * t.n[2]);
+                        if (nl < 1e-4f) continue;
+                        dx = t.n[0] / nl; dz = t.n[2] / nl; hl = 1.0f;
+                    } else {
+                        dx /= hl; dz /= hl;
+                    }
+                    const float push = r - d;
+                    pos[0] += dx * push;
+                    pos[2] += dz * push;
+                    break;
+                }
+            });
+        }
+    }
+
     /* Push out of sides of solid furniture boxes taller than step-up height */
-    for (int i = 0; i < s_platformCount; i++) {
+    for (int i = 0; !mr_mesh_present() && i < s_platformCount; i++) {
         const MrScenePlatform &p = s_platforms[i];
         if (p.isFloor) continue;
         const float botY = p.topY - p.height;
@@ -1235,6 +1644,82 @@ static inline void mr_quat_inv_rotate(const float q[4], const float v[3], float 
     mr_quat_rotate(qi, v, out);
 }
 
+static int s_actorOnPalm[VR_MR_ROOM_MAX_ACTORS] = {};   /* 0 none, else the hand + 1 */
+
+/* each frame: where the palms are, and which can carry a figure */
+static void mr_update_palms(const int grips[2], float dt) {
+    for (int h = 0; h < 2; h++) {
+        MrPalm &p = s_palm[h];
+        p.prevHas = p.has;
+        for (int k = 0; k < 3; k++) p.prevC[k] = p.c[k];
+        for (int k = 0; k < 4; k++) p.prevQ[k] = p.q[k];
+        p.valid = false;
+        float gpos[3], gq[4];
+        if (!gevrVrGripPosePlay(h, gpos, gq)) {
+            p.has = false;
+            continue;
+        }
+        /* the palm is the controller's +X side on a left hand, -X on a right one
+         * (vr_input.cpp, the watch raise); h is a role, so ask which hand plays it */
+        const int phys = VrLeftHandedMode ? 1 - h : h;
+        const float nLocal[3] = { phys == 0 ? 1.0f : -1.0f, 0.0f, 0.0f };
+        mr_quat_rotate(gq, nLocal, p.n);
+        const float c[3] = { gpos[0] + p.n[0] * MR_PALM_OFFSET, gpos[1] + p.n[1] * MR_PALM_OFFSET, gpos[2] + p.n[2] * MR_PALM_OFFSET };
+        for (int k = 0; k < 3; k++) {
+            const float v = (p.has && dt > 0.0f) ? (c[k] - p.c[k]) / dt : 0.0f;
+            p.vel[k] = p.vel[k] * 0.5f + v * 0.5f;
+            p.c[k] = c[k];
+        }
+        for (int k = 0; k < 4; k++) p.q[k] = gq[k];
+        p.has = true;
+        bool holding = false;
+        for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
+            if (s_roomActors[i].active && s_roomActors[i].state == VR_MR_ROOM_ACTOR_HELD && s_roomActors[i].heldHand == h) holding = true;
+        }
+        p.valid = !grips[h] && !holding && !s_grabbing && p.n[1] >= MR_PALM_LEVEL_NY;
+    }
+}
+
+/* a figure on a palm moves and turns with the hand */
+static void mr_carry_on_palm(int i, GevrMrRoomActor &a) {
+    const int h = s_actorOnPalm[i] - 1;
+    if (h < 0 || h > 1) return;
+    const MrPalm &p = s_palm[h];
+    if (!p.has || !p.prevHas) return;
+    const float rel[3] = { a.pos[0] - p.prevC[0], a.pos[1] - p.prevC[1], a.pos[2] - p.prevC[2] };
+    float loc[3], now[3];
+    mr_quat_inv_rotate(p.prevQ, rel, loc);
+    mr_quat_rotate(p.q, loc, now);
+    a.pos[0] = p.c[0] + now[0];
+    a.pos[1] = p.c[1] + now[1];
+    a.pos[2] = p.c[2] + now[2];
+    /* the turn about the vertical: the controller's pointing axis, or its +Z when that
+     * points up or down */
+    auto heading = [](const float q[4], float &yaw) -> bool {
+        const float axes[2][3] = { { 0.0f, -1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } };
+        for (int k = 0; k < 2; k++) {
+            float v[3];
+            mr_quat_rotate(q, axes[k], v);
+            if (v[0] * v[0] + v[2] * v[2] > 0.09f) { yaw = mr_atan2(-v[0], v[2]); return true; }
+        }
+        return false;
+    };
+    float y0, y1;
+    if (heading(p.prevQ, y0) && heading(p.q, y1)) {
+        float d = y1 - y0;
+        while (d >  MR_PI) d -= 2.0f * MR_PI;
+        while (d < -MR_PI) d += 2.0f * MR_PI;
+        a.yaw += d;
+    }
+}
+
+/* after a figure settles: is it standing on a palm? */
+static void mr_note_palm(int i, const GevrMrRoomActor &a, float stepUp) {
+    float py = 0.0f;
+    const int ph = mr_palm_support(a.pos[0], a.pos[2], a.pos[1], stepUp, py);
+    s_actorOnPalm[i] = (ph >= 0 && std::fabs(py - a.pos[1]) < 0.01f) ? ph + 1 : 0;
+}
+
 static void mr_queue_haptic(int hand, float amp, float dur) {
     if (hand < 0 || hand > 1) return;
     if (amp > s_hapticAmp[hand]) {
@@ -1288,6 +1773,10 @@ extern "C" void vr_mr_room_clear(void) {
         s_actorGrabRelQuat[i][3] = 1.0f;
     }
     s_offHandCurl = 0.0f;
+    std::memset(s_actorOnPalm, 0, sizeof(s_actorOnPalm));
+    s_palm[0].has = s_palm[0].prevHas = s_palm[0].valid = false;
+    s_palm[1].has = s_palm[1].prevHas = s_palm[1].valid = false;
+    s_dioSliding = false;
     s_roomClearCount++;
 }
 
@@ -1473,6 +1962,9 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
     if (s_mrReadOnly || !vr_mr_active() || vr_mr_mode() != GEVR_MR_DIORAMA) {
         s_prevGrip[0] = s_prevGrip[1] = 0;
         s_hoverKind[0] = s_hoverKind[1] = 0;
+        s_palm[0].valid = s_palm[1].valid = false;
+        s_palm[0].has = s_palm[1].has = false;
+        s_dioSliding = false;
         return;
     }
 
@@ -1591,6 +2083,25 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
             continue;
         }
 
+        /* one hand on the base ring slides the Diorama along the table */
+        if (s_dioSliding) {
+            if (bothGrips) {
+                s_dioSliding = false;   /* the two-grip grab takes over */
+            } else if (!grips[h]) {
+                s_dioSliding = false;
+                mr_dio_settle();
+            } else {
+                s_dioPos[0] += holdTip[0] - s_dioSlideLast[0];
+                s_dioPos[2] += holdTip[2] - s_dioSlideLast[2];
+                mr_dio_find_snap();
+                if (s_dioSnapValid) s_dioPos[1] = s_dioSnapY;   /* it rides the top */
+            }
+            for (int k = 0; k < 3; k++) s_dioSlideLast[k] = holdTip[k];
+            s_gripPluckDone[h] = true;
+            s_prevGrip[h] = grips[h];
+            continue;
+        }
+
         if (bothGrips) {
             s_gripHoldTime[h] = 0.0f;
             s_gripPluckDone[h] = true;
@@ -1694,6 +2205,23 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
             scoreCapsule(bot, hM, s_cands[i].playPos, directR, rayR, 3.8f, 1, i, 1000 + s_cands[i].entityId);
         }
 
+        /* a fresh grip on the base ring, nothing under the hand itself: slide it */
+        if (grips[h] && !s_prevGrip[h] && s_dioOnTable && s_dioPlaced && (bestKind == 0 || bestUsedRay)) {
+            const float rx = holdTip[0] - s_dioPos[0], rz = holdTip[2] - s_dioPos[2];
+            const float rdist = std::sqrt(rx * rx + rz * rz);
+            const float dy = holdTip[1] - s_dioPos[1];
+            if (std::fabs(rdist - mr_base_ring_radius()) < 0.08f && dy > -0.06f && dy < 0.12f) {
+                s_dioSliding = true;
+                s_dioAutoPlaced = false;
+                for (int k = 0; k < 3; k++) s_dioSlideLast[k] = holdTip[k];
+                s_gripPluckDone[h] = true;
+                s_lastHoverId[h] = -1;
+                mr_queue_haptic(h, 0.30f, 0.03f);
+                s_prevGrip[h] = grips[h];
+                continue;
+            }
+        }
+
         if (bestKind != 0) {
             s_hoverKind[h] = bestKind;
             s_hoverIdx[h]  = bestIdx;
@@ -1765,6 +2293,8 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
         s_offHandCurl += (targetCurl - s_offHandCurl) * rate;
     }
 
+    mr_update_palms(grips, dt);
+
     /* 2. Simulate all plucked actors in room space (physics, Bond controls, guard AI, combat) */
     int bondSlot = -1;
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
@@ -1792,11 +2322,15 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
         if (a.fireCooldown > 0.0f) a.fireCooldown = std::max(0.0f, a.fireCooldown - dt);
         if (a.fireAnim > 0.0f) a.fireAnim = std::max(0.0f, a.fireAnim - dt);
 
-        if (a.state == VR_MR_ROOM_ACTOR_HELD) continue;
+        if (a.state == VR_MR_ROOM_ACTOR_HELD) {
+            s_actorOnPalm[i] = 0;
+            continue;
+        }
 
         if (a.state == VR_MR_ROOM_ACTOR_DEAD) {
             a.deadTimer += dt;
-            /* Settle body on floor/furniture */
+            /* Settle body on floor/furniture, or on the palm carrying it */
+            mr_carry_on_palm(i, a);
             const float supY = vr_mr_scene_support_y(a.pos[0], a.pos[2], a.pos[1], 0.04f);
             if (a.pos[1] > supY) {
                 a.vel[1] -= 9.8f * dt;
@@ -1807,7 +2341,10 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
                     a.pos[1] = supY;
                     a.vel[0] = a.vel[1] = a.vel[2] = 0.0f;
                 }
+            } else if (s_actorOnPalm[i]) {
+                a.pos[1] = supY;
             }
+            mr_note_palm(i, a, 0.04f);
             if (a.deadTimer > 10.0f) {
                 a.active = 0;
             }
@@ -1842,6 +2379,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
                 a.vel[0] = a.vel[1] = a.vel[2] = 0.0f;
                 a.state = VR_MR_ROOM_ACTOR_GROUND;
                 s_actorUseQuat[i] = false;
+                mr_note_palm(i, a, stepUp);
             }
             continue;
         }
@@ -2136,14 +2674,28 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
             }
         }
 
-        /* Keep actor on scanned furniture/floor or let them step off a desk edge and fall! */
+        /* Keep actor on scanned furniture/floor or let them step off a desk edge and fall!
+         * On a palm, the hand carries it first; a palm tilted past 35 degrees, or closed,
+         * holds nothing, and the figure slides off downhill. */
+        mr_carry_on_palm(i, a);
         vr_mr_scene_resolve_walls(a.pos, actorRad, stepUp);
         const float supY = vr_mr_scene_support_y(a.pos[0], a.pos[2], a.pos[1], stepUp);
         if (a.pos[1] > supY + 0.06f) {
             a.state = VR_MR_ROOM_ACTOR_FALLING;
             a.vel[0] = a.vel[1] = a.vel[2] = 0.0f;
+            const int ph = s_actorOnPalm[i] - 1;
+            if (ph >= 0 && s_palm[ph].has) {
+                const MrPalm &p = s_palm[ph];
+                const float hl = std::sqrt(p.n[0] * p.n[0] + p.n[2] * p.n[2]);
+                const float slide = hl > 1e-3f ? 0.6f / hl : 0.0f;
+                a.vel[0] = p.vel[0] + p.n[0] * slide;
+                a.vel[1] = std::max(0.0f, p.vel[1]);
+                a.vel[2] = p.vel[2] + p.n[2] * slide;
+            }
+            s_actorOnPalm[i] = 0;
         } else {
             a.pos[1] = supY;
+            mr_note_palm(i, a, stepUp);
         }
     }
 }
@@ -2315,7 +2867,15 @@ extern "C" int vr_mr_room_get_actor(int slot, GevrMrRoomActor *out) {
     return 1;
 }
 
+extern "C" int vr_mr_diorama_base(float pos[3], int *onTable) {
+    if (!s_dioPlaced) return 0;
+    if (pos) { pos[0] = s_dioPos[0]; pos[1] = s_dioPos[1]; pos[2] = s_dioPos[2]; }
+    if (onTable) *onTable = s_dioOnTable ? 1 : 0;
+    return 1;
+}
+
 extern "C" int vr_mr_pluck_grip_busy(void) {
+    if (s_dioSliding) return 1;
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
         if (s_roomActors[i].active && s_roomActors[i].state == VR_MR_ROOM_ACTOR_HELD) return 1;
     }
@@ -2742,6 +3302,37 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
                     ac.pos[2] + upPlay[2] * pivotH
                 };
                 drawRingFace(mid, 0.044f, 0.055f, 0.25f, 0.95f, 0.72f, 0.72f);
+            }
+        }
+
+        /* The Diorama on a table: a glowing ring on the top under it while it moves, the
+         * base ring (faint) once it sits there */
+        {
+            auto drawRingFlat = [&](float cx, float cy, float cz, float rIn, float rOut, float r, float g, float b, float a) {
+                constexpr int SEG = 48;
+                float v[SEG * 6 * 3];
+                float *d = v;
+                for (int k = 0; k < SEG; k++) {
+                    const float a0 = (2.0f * MR_PI * k) / SEG;
+                    const float a1 = (2.0f * MR_PI * (k + 1)) / SEG;
+                    const float c0 = std::cos(a0), s0 = std::sin(a0);
+                    const float c1 = std::cos(a1), s1 = std::sin(a1);
+                    const float p0[3] = { cx + c0 * rIn,  cy, cz + s0 * rIn };
+                    const float p1[3] = { cx + c0 * rOut, cy, cz + s0 * rOut };
+                    const float p2[3] = { cx + c1 * rOut, cy, cz + s1 * rOut };
+                    const float p3[3] = { cx + c1 * rIn,  cy, cz + s1 * rIn };
+                    mr_emit_quad(d, p0, p1, p2, p3);
+                }
+                mr_draw_tris(vp0, vp1, v, SEG * 6, r * a, g * a, b * a, a);
+            };
+            const float rr = mr_base_ring_radius();
+            if ((s_grabbing || s_dioSliding) && s_dioSnapValid) {
+                const float y = s_dioSnapY + 0.003f;
+                drawRingFlat(s_dioPos[0], y, s_dioPos[2], rr - 0.035f, rr + 0.035f, 0.35f, 0.88f, 0.95f, 0.22f);
+                drawRingFlat(s_dioPos[0], y, s_dioPos[2], rr - 0.008f, rr + 0.008f, 0.55f, 0.95f, 1.00f, 0.85f);
+            } else if (s_dioOnTable && s_dioPlaced && !s_grabbing) {
+                drawRingFlat(s_dioPos[0], s_dioPos[1] + 0.002f, s_dioPos[2], rr - 0.006f, rr + 0.006f,
+                             0.55f, 0.95f, 1.00f, s_dioSliding ? 0.60f : 0.22f);
             }
         }
 

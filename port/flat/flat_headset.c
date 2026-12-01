@@ -490,6 +490,9 @@ int vr_mr_view_to_play(const float viewPos[3], float outPlay[3]) { (void)viewPos
 int vr_mr_world_to_play(const float worldPos[3], float outPlay[3]) { (void)worldPos; (void)outPlay; return 0; }
 int vr_mr_pluck_take_haptic(int hand, float *ampOut, float *durOut) { (void)hand; (void)ampOut; (void)durOut; return 0; }
 int vr_mr_pluck_grip_busy(void) { return 0; }
+void vr_mr_scene_set_mesh(const float *verts, int numVerts, const uint32_t *indices, int numIndices) { (void)verts; (void)numVerts; (void)indices; (void)numIndices; }
+int vr_mr_scene_mesh_tri_count(void) { return 0; }
+int vr_mr_diorama_base(float pos[3], int *onTable) { (void)pos; (void)onTable; return 0; }
 int vr_mr_offhand_state(float *scaleOut, int *grippingOut) { (void)scaleOut; (void)grippingOut; return 0; }
 int vr_eye_msaa_supported(void) { return 0; }   /* the settings table's anti-aliasing row (gevr_settings.c) */
 float vr_render_scale(void) { return RENDER_SCALE; }   /* its Resolution row, a headset's only */

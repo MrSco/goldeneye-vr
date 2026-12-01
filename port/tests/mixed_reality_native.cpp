@@ -19,6 +19,7 @@ static float s_gripQuat[2][4] = {
 extern "C" {
 int g_gevrStereo        = 1;
 int VrPlayMode          = 1;
+int VrLeftHandedMode    = 0;
 int VrThirdPerson       = 0;
 int VrScreenPassthrough = 1;
 
@@ -587,13 +588,297 @@ static void test_spectator_read_only_and_overview() {
     vr_mr_room_clear();
 }
 
+/* ---- The room's scanned mesh, the table snap and the palm (docs/mixed-reality.md) ---- */
+#include <vector>
+
+struct FixtureMesh {
+    std::vector<float> v;
+    std::vector<uint32_t> idx;
+    void quad(const float a[3], const float b[3], const float c[3], const float d[3]) {
+        const uint32_t base = (uint32_t)(v.size() / 3);
+        const float *p[4] = { a, b, c, d };
+        for (int k = 0; k < 4; k++) { v.push_back(p[k][0]); v.push_back(p[k][1]); v.push_back(p[k][2]); }
+        const uint32_t t[6] = { 0, 1, 2, 0, 2, 3 };
+        for (int k = 0; k < 6; k++) idx.push_back(base + t[k]);
+    }
+    /* a closed box's top and four sides */
+    void box(float x0, float x1, float y0, float y1, float z0, float z1) {
+        const float t0[3] = { x0, y1, z0 }, t1[3] = { x1, y1, z0 }, t2[3] = { x1, y1, z1 }, t3[3] = { x0, y1, z1 };
+        const float b0[3] = { x0, y0, z0 }, b1[3] = { x1, y0, z0 }, b2[3] = { x1, y0, z1 }, b3[3] = { x0, y0, z1 };
+        quad(t0, t1, t2, t3);
+        quad(b0, b1, t1, t0);
+        quad(b1, b2, t2, t1);
+        quad(b2, b3, t3, t2);
+        quad(b3, b0, t0, t3);
+    }
+    void load() { vr_mr_scene_set_mesh(v.data(), (int)(v.size() / 3), idx.data(), (int)idx.size()); }
+};
+
+/* a floor, a sloped cushion (a ramp up 20 cm), a table with a lamp on it */
+static void build_room(FixtureMesh &m) {
+    const float f0[3] = { -2.0f, 0.0f, -2.0f }, f1[3] = { 2.0f, 0.0f, -2.0f }, f2[3] = { 2.0f, 0.0f, 2.0f }, f3[3] = { -2.0f, 0.0f, 2.0f };
+    m.quad(f0, f1, f2, f3);
+    const float r0[3] = { 0.5f, 0.0f, -0.5f }, r1[3] = { 1.0f, 0.2f, -0.5f }, r2[3] = { 1.0f, 0.2f, 0.0f }, r3[3] = { 0.5f, 0.0f, 0.0f };
+    m.quad(r0, r1, r2, r3);
+    m.box(-1.0f, -0.4f, 0.0f, 0.75f, -1.0f, -0.4f);      /* the table */
+    m.box(-0.75f, -0.65f, 0.75f, 0.78f, -0.75f, -0.65f); /* the lamp's base, 3 cm */
+    m.box(-0.72f, -0.68f, 0.78f, 1.10f, -0.72f, -0.68f); /* its stem */
+}
+
+static void test_room_mesh() {
+    vr_mr_scene_clear();
+    vr_mr_scene_set_floor_y(0.0f);
+    FixtureMesh m;
+    build_room(m);
+    m.load();
+    check(vr_mr_scene_mesh_tri_count() == 2 + 2 + 3 * 10, "The fixture room loads as a mesh");
+
+    /* the cushion's slope */
+    check(nearf(vr_mr_scene_support_y(0.75f, -0.25f, 0.05f, 0.08f), 0.10f, 0.01f), "A figure stands on the sloped cushion");
+    float y = 0.0f;
+    for (float x = 0.45f; x <= 0.95f; x += 0.02f) y = vr_mr_scene_support_y(x, -0.25f, y, 0.08f);
+    check(nearf(y, 0.18f, 0.02f), "...and walks up it");
+
+    /* the table, the lamp's base, its stem */
+    check(nearf(vr_mr_scene_support_y(-0.90f, -0.90f, 0.76f, 0.08f), 0.75f, 1e-3f), "A figure stands on the table");
+    check(nearf(vr_mr_scene_support_y(-0.74f, -0.74f, 0.75f, 0.08f), 0.78f, 1e-3f), "It steps onto the lamp's 3 cm base");
+    check(nearf(vr_mr_scene_support_y(-0.70f, -0.70f, 0.78f, 0.08f), 0.78f, 1e-3f), "The stem's top is out of reach");
+    float atStem[3] = { -0.66f, 0.78f, -0.70f };
+    vr_mr_scene_resolve_walls(atStem, 0.066f, 0.08f);
+    check(atStem[0] > -0.62f, "The lamp's stem stops it");
+    float onBase[3] = { -0.60f, 0.75f, -0.70f };
+    vr_mr_scene_resolve_walls(onBase, 0.066f, 0.08f);
+    check(nearf(onBase[0], -0.60f, 1e-4f), "The 3 cm base is a step, not a wall");
+    float bySide[3] = { -0.37f, 0.0f, -0.70f };
+    vr_mr_scene_resolve_walls(bySide, 0.066f, 0.08f);
+    check(bySide[0] > -0.34f, "The table's side stops a figure on the floor");
+    check(nearf(vr_mr_scene_support_y(-0.70f, -0.90f, 0.0f, 0.08f), 0.0f, 1e-3f), "Under the table is the floor");
+    float onTop[3] = { -0.45f, 0.75f, -0.70f };
+    vr_mr_scene_resolve_walls(onTop, 0.066f, 0.08f);
+    check(nearf(onTop[0], -0.45f, 1e-4f), "The table's own sides leave a figure on its top alone");
+
+    /* the ragdolls' room is the mesh */
+    static float verts[4096 * 3];
+    static int indices[4096 * 3];
+    int nv = 0, nt = 0;
+    check(vr_mr_scene_export_mesh(600.0f, verts, 4096, indices, 4096, &nv, &nt) == 1, "The mesh exports for the ragdolls");
+    check(nt == 2 + vr_mr_scene_mesh_tri_count(), "...the floor and every triangle near the player");
+
+    /* two rooms a floor apart: the floor is ours, not the one downstairs */
+    vr_mr_scene_clear();
+    vr_mr_scene_set_floor_y(0.02f);
+    vr_mr_scene_add_platform(0.0f, 0.02f, 0.0f, 3.0f, 3.0f, 0.0f, 0.06f, 1);
+    vr_mr_scene_set_floor_y(-3.40f);
+    vr_mr_scene_add_platform(0.0f, -3.40f, -6.0f, 3.0f, 3.0f, 0.0f, 0.06f, 1);
+    vr_mr_scene_add_platform(1.0f, -2.60f, 0.0f, 0.5f, 0.5f, 0.0f, 0.8f, 0);   /* a desk downstairs */
+    check(nearf(vr_mr_scene_support_y(1.0f, 0.0f, 0.5f, 0.08f), 0.02f, 1e-3f), "Two rooms a floor apart: figures stand on our floor");
+    check(nearf(vr_mr_scene_support_y(0.0f, -6.0f, 0.5f, 0.08f), 0.02f, 1e-3f), "...not the one downstairs");
+
+    /* no mesh: the Space Setup boxes answer again */
+    vr_mr_scene_clear();
+    vr_mr_scene_set_floor_y(0.0f);
+    check(vr_mr_scene_mesh_tri_count() == 0, "Clearing the scene drops the mesh");
+    vr_mr_scene_add_platform(-0.70f, 0.75f, -0.70f, 0.30f, 0.30f, 0.0f, 0.75f, 0);
+    check(nearf(vr_mr_scene_support_y(-0.70f, -0.70f, 0.80f, 0.08f), 0.75f, 1e-3f), "Without a mesh the boxes still answer");
+    vr_mr_scene_clear();
+}
+
+static void test_table_snap() {
+    g_gevrStereo = 1;
+    VrPlayMode = 1;
+    VrMixedReality = GEVR_MR_DIORAMA;
+    VrMrDioramaRadius = 1.15f;
+    vr_mr_room_clear();
+    vr_mr_scene_clear();
+    vr_mr_scene_set_floor_y(0.0f);
+    updateHeadAt(0.0f, 1.6f, 0.0f);
+    vr_mr_recenter();
+    float base[3];
+    int onTable = 1;
+    check(vr_mr_diorama_base(base, &onTable) == 1 && onTable == 0, "No table: the Diorama floats in front");
+    check(nearf(base[1], 1.6f - 0.65f, 1e-3f), "...65 cm below the eyes");
+
+    /* the scene arrives: a table ahead, 72 cm high, from 0.6 m to 1.3 m away */
+    FixtureMesh m;
+    const float f0[3] = { -2.0f, 0.0f, -2.0f }, f1[3] = { 2.0f, 0.0f, -2.0f }, f2[3] = { 2.0f, 0.0f, 2.0f }, f3[3] = { -2.0f, 0.0f, 2.0f };
+    m.quad(f0, f1, f2, f3);
+    m.box(-0.5f, 0.5f, 0.0f, 0.72f, -1.3f, -0.6f);
+    m.box(0.30f, 0.34f, 0.72f, 1.00f, -0.70f, -0.66f);   /* a bottle on it */
+    m.box(-0.02f, 0.02f, 0.0f, 1.00f, -0.42f, -0.38f);   /* a floor lamp before it: too small to hold it */
+    m.load();
+    updateHeadAt(0.0f, 1.6f, 0.0f);
+    check(vr_mr_diorama_base(base, &onTable) == 1 && onTable == 1, "The untouched Diorama moves onto the table when the scene arrives");
+    check(nearf(base[1], 0.72f, 1e-3f) && base[2] < -0.6f && base[2] > -1.3f, "...on its top, in front of you");
+    check(nearf(base[0], 0.0f, 1e-3f), "...straight ahead");
+
+    /* two grips lift it off and carry it over the floor: no ring, it stays in the air */
+    s_gripPos[0][0] = -0.25f; s_gripPos[0][1] = 1.0f; s_gripPos[0][2] = -0.9f;
+    s_gripPos[1][0] =  0.25f; s_gripPos[1][1] = 1.0f; s_gripPos[1][2] = -0.9f;
+    vr_mr_grab(1, 0.0f, 0.0f, 0.016f);
+    s_gripPos[0][0] = -1.25f; s_gripPos[1][0] = -0.75f;
+    s_gripPos[0][1] = s_gripPos[1][1] = 1.2f;
+    vr_mr_grab(1, 0.0f, 0.0f, 0.016f);
+    vr_mr_grab(0, 0.0f, 0.0f, 0.016f);
+    check(vr_mr_diorama_base(base, &onTable) == 1 && onTable == 0, "Let go over the floor: it stays where it is");
+    check(base[1] > 0.9f, "...in the air");
+
+    /* back over the table, a little above it: let go and it settles on the top */
+    vr_mr_grab(1, 0.0f, 0.0f, 0.016f);
+    s_gripPos[0][0] = -0.05f; s_gripPos[1][0] = 0.45f;
+    s_gripPos[0][1] = s_gripPos[1][1] = 1.1f;   /* 12 cm over the top */
+    vr_mr_grab(1, 0.0f, 0.0f, 0.016f);
+    vr_mr_diorama_base(base, nullptr);
+    check(base[1] > 0.80f, "Held over the table, it is above the top");
+    vr_mr_grab(0, 0.0f, 0.0f, 0.016f);
+    check(vr_mr_diorama_base(base, &onTable) == 1 && onTable == 1 && nearf(base[1], 0.72f, 1e-3f),
+          "Let go over the table: it settles on the top"); 
+
+    /* one hand on the base ring slides it along the table */
+    const float rr = 0.45f;   /* the ring for a 1.15 m Diorama */
+    float start[3];
+    vr_mr_diorama_base(start, nullptr);
+    s_gripPos[0][0] = start[0] + rr; s_gripPos[0][1] = start[1] + 0.03f; s_gripPos[0][2] = start[2];
+    s_gripPos[1][0] = 1.5f; s_gripPos[1][1] = 1.0f; s_gripPos[1][2] = 0.5f;
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    for (int f = 0; f <= 10; f++) {
+        s_gripPos[0][0] = start[0] + rr - 0.02f * (float)f;
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    check(vr_mr_pluck_grip_busy() == 1, "A grip on the base ring holds it");
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    vr_mr_diorama_base(base, &onTable);
+    check(nearf(base[0], start[0] - 0.20f, 0.01f) && nearf(base[2], start[2], 0.01f), "...and slides it with the hand");
+    check(onTable == 1 && nearf(base[1], 0.72f, 1e-3f), "...along the top");
+    check(vr_mr_room_actor_count() == 0, "...plucking nobody");
+
+    VrMixedReality = GEVR_MR_OFF;
+    vr_mr_scene_clear();
+    vr_mr_room_clear();
+}
+
+/* the right hand, palm up: -X up (a -90 degree turn about Z), and more quats from it */
+static void quat_mul(const float a[4], const float b[4], float out[4]) {
+    out[0] = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
+    out[1] = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
+    out[2] = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
+    out[3] = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+}
+
+static void test_palm() {
+    g_gevrStereo = 1;
+    VrPlayMode = 1;
+    VrMixedReality = GEVR_MR_DIORAMA;
+    VrMrDioramaScale = 10.0f;
+    VrMrDioramaRadius = 0.50f;
+    VrLeftHandedMode = 0;
+    vr_mr_room_clear();
+    vr_mr_scene_clear();
+    vr_mr_scene_set_floor_y(0.0f);
+    vr_mr_scene_add_platform(0.30f, 0.72f, -0.50f, 0.60f, 0.60f, 0.0f, 0.72f, 0);   /* a big table under it all */
+    updateHeadAt(0.0f, 1.6f, 0.0f);
+    vr_mr_recenter();
+
+    const float level[4] = { 0.0f, 0.0f, -0.70710678f, 0.70710678f };
+    for (int k = 0; k < 4; k++) s_gripQuat[1][k] = level[k];
+    s_gripPos[1][0] = 0.30f; s_gripPos[1][1] = 1.00f; s_gripPos[1][2] = -0.50f;
+    const float palmY = 1.00f + 0.035f;
+
+    /* a fist is not a platform; an open level palm is, and drops land on it */
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(0, 1, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    check(nearf(vr_mr_scene_support_y(0.30f, -0.50f, 1.10f, 0.08f), 0.72f, 1e-3f), "A closed fist (grip) is not a platform");
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    check(nearf(vr_mr_scene_support_y(0.30f, -0.50f, 1.10f, 0.08f), palmY, 1e-3f), "An open level palm is ground");
+    check(nearf(vr_mr_scene_support_y(0.42f, -0.50f, 1.10f, 0.08f), 0.72f, 1e-3f), "...palm-sized");
+
+    /* pluck Bond with the off hand and drop him over the palm */
+    const float bondW[3] = { 100.0f, 100.0f, 200.0f };
+    vr_mr_diorama_set_focus(bondW, 0.0f, 0, 0.0f);
+    float bondPlay[3];
+    check(vr_mr_world_to_play(bondW, bondPlay) == 1, "Bond on the Diorama");
+    s_gripQuat[0][0] = 0.70710678f; s_gripQuat[0][1] = 0.0f; s_gripQuat[0][2] = 0.0f; s_gripQuat[0][3] = 0.70710678f;
+    s_gripPos[0][0] = bondPlay[0]; s_gripPos[0][1] = bondPlay[1]; s_gripPos[0][2] = bondPlay[2] + 0.04f;
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
+    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    for (int f = 0; f < 5; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
+        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    check(vr_mr_room_bond_active() == 1, "Bond plucked");
+    s_gripPos[0][0] = 0.30f; s_gripPos[0][1] = 1.30f; s_gripPos[0][2] = -0.50f;
+    for (int f = 0; f < 10; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);   /* the off hand lets go */
+    s_gripPos[0][0] = -0.60f; s_gripPos[0][1] = 1.30f; s_gripPos[0][2] = 0.40f;   /* and moves away */
+    for (int f = 0; f < 60; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    GevrMrRoomActor b;
+    check(vr_mr_room_get_actor(0, &b) == 1 && b.state == VR_MR_ROOM_ACTOR_GROUND, "Bond lands");
+    check(nearf(b.pos[1], palmY, 0.01f), "...on the palm");
+
+    /* the palm moves and turns: he goes with it */
+    const float x0 = b.pos[0], yaw0 = b.yaw;
+    for (int f = 1; f <= 10; f++) {
+        s_gripPos[1][0] = 0.30f + 0.01f * (float)f;
+        s_gripPos[1][1] = 1.00f + 0.005f * (float)f;
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    check(vr_mr_room_get_actor(0, &b) == 1 && b.state == VR_MR_ROOM_ACTOR_GROUND, "Bond rides the moving palm");
+    check(nearf(b.pos[0], x0 + 0.10f, 0.01f) && nearf(b.pos[1], palmY + 0.05f, 0.01f), "...moved with it");
+    for (int f = 1; f <= 9; f++) {
+        const float ang = (float)f * (3.14159265f / 2.0f) / 9.0f;   /* 90 degrees about the vertical */
+        const float qy[4] = { 0.0f, std::sin(ang * 0.5f), 0.0f, std::cos(ang * 0.5f) };
+        quat_mul(qy, level, s_gripQuat[1]);
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    vr_mr_room_get_actor(0, &b);
+    float dyaw = b.yaw - yaw0;
+    while (dyaw > 3.14159265f) dyaw -= 6.2831853f;
+    while (dyaw < -3.14159265f) dyaw += 6.2831853f;
+    check(std::fabs(std::fabs(dyaw) - 3.14159265f / 2.0f) < 0.1f, "...and turned with it");
+    check(b.state == VR_MR_ROOM_ACTOR_GROUND && nearf(b.pos[1], palmY + 0.05f, 0.01f), "...still on it");
+
+    /* tilt it 45 degrees: he slides off onto the table below */
+    const float tilt[4] = { 0.0f, 0.0f, -0.38268343f, 0.92387953f };
+    for (int k = 0; k < 4; k++) s_gripQuat[1][k] = tilt[k];
+    for (int f = 0; f < 90; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    check(vr_mr_room_get_actor(0, &b) == 1 && b.state == VR_MR_ROOM_ACTOR_GROUND, "A tilted palm drops him");
+    check(nearf(b.pos[1], 0.72f, 1e-3f), "...to the table below");
+
+    for (int k = 0; k < 4; k++) s_gripQuat[1][k] = (k == 0 || k == 3) ? 0.70710678f : 0.0f;
+    s_gripPos[0][0] = -0.2f; s_gripPos[0][1] = 1.3f; s_gripPos[0][2] = -0.4f;
+    s_gripPos[1][0] =  0.2f; s_gripPos[1][1] = 1.3f; s_gripPos[1][2] = -0.4f;
+    VrMixedReality = GEVR_MR_OFF;
+    vr_mr_scene_clear();
+    vr_mr_room_clear();
+}
+
 int main() {
     test_gating_and_backends();
     test_window_scrapped();
     test_diorama_camera_and_cutaway();
     test_scene_surfaces();
     test_pluck_room_diorama();
+    test_room_mesh();
+    test_table_snap();
+    test_palm();
     test_spectator_read_only_and_overview();
-    std::printf("PASS: Mixed Reality (Quest 3 gating, Diorama, the Window scrapped, Space Setup surfaces, Pluck & Room Combat, Spectator Read-Only & Overview)\n");
+    std::printf("PASS: Mixed Reality (Quest 3 gating, Diorama, the Window scrapped, Space Setup surfaces, the room mesh, the table snap, the palm, Pluck & Room Combat, Spectator Read-Only & Overview)\n");
     return 0;
 }

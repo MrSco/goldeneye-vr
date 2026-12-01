@@ -271,6 +271,7 @@ extern void vr_screen_recenter(void);
 extern void vr_screen_recenter_unless_in_view(float maxDeg); /* vr_openxr.cpp: the watch opens (#385) */
 extern float gevrVrTurnAxis(void);       /* input.c: right stick X, dead-zoned */
 extern s32 gevrVrTakeRecenter(void);     /* input.c: both stick clicks */
+extern int vr_mr_diorama_active(void);   /* vr_mr.cpp: the mixed reality Diorama is on */
 extern void gevrVrSnapshotCameraPose(void); /* vr_openxr.cpp */
 /* gevr_thirdperson.c: third person in the flat-screen mode (#230) */
 extern void gevrTpCamera(coord3d *campos, const coord3d *look, const coord3d *up);
