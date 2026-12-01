@@ -266,6 +266,7 @@ extern int VrSmoothTurnSpeed;            /* vr_settings: smooth turning, degrees
 extern int gevrVrReady(void);            /* vr_openxr.cpp */
 extern void gevrVrHeadQuat(float out[4]);
 extern void gevrVrSetWorldScale(float unitsPerMetre);
+extern int vr_mr_window_portal(void);   /* vr_mr.cpp: the mixed reality Window as a fixed portal */
 extern void vr_align_with_game_angle(float target_game_angle);
 extern void vr_screen_recenter(void);
 extern void vr_screen_recenter_unless_in_view(float maxDeg); /* vr_openxr.cpp: the watch opens (#385) */
@@ -7813,6 +7814,23 @@ static void gevrStereoApplyHead(void)
         s_gevrCamLook = look;
         s_gevrCamUp = up;
         return;
+    }
+
+    /* The mixed reality Window, a fixed portal (vr_mr_window_portal): the head looks
+     * through it and never turns Bond; the stick turns him, and the camera is level
+     * along his heading before the portal moves it to where the head is. */
+    {
+        extern int vr_mr_window_portal(void);
+        if (vr_mr_window_portal())
+        {
+            const f32 th = s_gevrBaseYaw * (M_PI_F / 180.0f);
+            g_CurrentPlayer->vv_theta = gevrWrapDegrees(s_gevrBaseYaw);
+            g_CurrentPlayer->vv_verta = 0.0f;
+            s_gevrLastTheta = g_CurrentPlayer->vv_theta;
+            s_gevrCamLook.x = -sinf(th); s_gevrCamLook.y = 0.0f; s_gevrCamLook.z = cosf(th);
+            s_gevrCamUp.x = 0.0f; s_gevrCamUp.y = 1.0f; s_gevrCamUp.z = 0.0f;
+            return;
+        }
     }
 
     /* Tabletop Diorama: looking down/around the tabletop must not spin Bond or
@@ -17852,7 +17870,7 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
         if (g_gevrStereo)
         {
             extern int vr_mr_window_cutscene_camera(float pos[3], float look[3], float up[3], float unitsPerM);
-            vr_mr_window_cutscene_camera(cam_pos.f, cam_look.f, cam_up.f, GEVR_UNITS_PER_METRE * D_800364CC);
+            vr_mr_window_cutscene_camera(cam_pos.f, cam_look.f, cam_up.f, GEVR_UNITS_PER_METRE);   /* world units are cm (the view space is scaled by D_800364CC, the world is not) */
         }
 #endif
     } else {
@@ -17897,7 +17915,7 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
                     cam_pos.x += s_gevrMenuOffset.x;
                     cam_pos.z += s_gevrMenuOffset.z;
                     cam_pos.y += (openedRise > 0 ? openedRise : 0) + s_gevrMenuOffset.y;
-                } else if (rise > 0.0f) {
+                } else if (rise > 0.0f && !vr_mr_window_portal()) {   /* the portal takes the whole head */
                     cam_pos.y += rise;
                 }
             }
@@ -17913,6 +17931,13 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
      * camera moves back while Bond's eye stays where walk/aim measure from. */
     if (g_CurrentPlayer->cameramode != 1)
         gevrTpCamera(&cam_pos, &cam_look, &cam_up);
+    /* the mixed reality Window as a fixed portal: Bond's eye, or the third-person camera,
+     * stands at the spot in front of the window; the head moves and turns the view from there */
+    if (g_gevrStereo && g_CurrentPlayer->cameramode != 1 && vr_mr_window_portal())
+    {
+        extern int vr_mr_window_cutscene_camera(float pos[3], float look[3], float up[3], float unitsPerM);
+        vr_mr_window_cutscene_camera(cam_pos.f, cam_look.f, cam_up.f, GEVR_UNITS_PER_METRE);   /* world units are cm (the view space is scaled by D_800364CC, the world is not) */
+    }
     {
         extern int vr_mr_diorama_active(void);
         extern int bgGetStageBoundsXZ(float *minX, float *maxX, float *minZ, float *maxZ);

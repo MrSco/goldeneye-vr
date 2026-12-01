@@ -293,8 +293,8 @@ extern "C" int vr_mr_diorama_active(void) {
 
 extern "C" int vr_mr_suppress_head_walk(void) {
     if (vr_mr_diorama_active()) return 1;
-    /* a first-person Window is Stereo VR through a portal: you walk as in VR */
-    if (vr_mr_window_active() && VrMrWindowThirdPerson && !s_winInside) return 1;
+    /* the Window is a fixed portal: the head looks through it, the stick walks Bond */
+    if (vr_mr_window_active()) return 1;
     return 0;
 }
 
@@ -2719,6 +2719,10 @@ extern "C" int vr_mr_window_cutscene_wanted(void) {
     return (vr_mr_mode() == GEVR_MR_WINDOW && s_winPlaced) ? 1 : 0;
 }
 
+extern "C" int vr_mr_window_portal(void) {
+    return (vr_mr_window_active() && s_winPlaced) ? 1 : 0;
+}
+
 /* The cutscene's camera stands where you stood when the Window was placed (its distance in
  * front of it, at its centre's height, looking through it); your head's offset and turn from
  * there move and turn the view, so the scene stays put behind the window as you lean. The
@@ -2744,7 +2748,8 @@ extern "C" int vr_mr_window_cutscene_camera(float pos[3], float look[3], float u
     const float c = std::cos(s_winYaw), s = std::sin(s_winYaw);
     const float ax[3][3] = { { c, 0.0f, -s }, { 0.0f, 1.0f, 0.0f }, { s, 0.0f, c } };
     const float dist = mr_clamp(VrMrWindowDist, VR_MR_WINDOW_DIST_MIN, VR_MR_WINDOW_DIST_MAX);
-    const float spot[3] = { s_winPos[0] + ax[2][0] * dist, s_winPos[1], s_winPos[2] + ax[2][2] * dist };
+    const float hOff = mr_clamp(VrMrWindowHeight, -VR_MR_WINDOW_HEIGHT_MAX, VR_MR_WINDOW_HEIGHT_MAX);
+    const float spot[3] = { s_winPos[0] + ax[2][0] * dist, s_winPos[1] - hOff, s_winPos[2] + ax[2][2] * dist };
     auto toSpot = [&](const float v[3], float out[3]) {
         for (int i = 0; i < 3; i++) out[i] = ax[i][0] * v[0] + ax[i][1] * v[1] + ax[i][2] * v[2];
     };

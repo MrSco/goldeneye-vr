@@ -103,6 +103,11 @@ int  vr_mr_window_shader(float unitsPerM, float mat[16], float eyes[6], float re
  * moved by your head's place and turn relative to where you stood when it was placed. */
 int  vr_mr_window_cutscene_wanted(void);
 int  vr_mr_window_cutscene_camera(float pos[3], float look[3], float up[3], float unitsPerM);
+/* The Window is a fixed portal in play too (owner, 2026-11-30: first person felt like Stereo
+ * VR with a vignette): the game's camera (Bond's eye, or the third-person camera) stands at
+ * the spot in front of the window and the head only moves and turns the view from there,
+ * as vr_mr_window_cutscene_camera; the stick turns Bond. */
+int  vr_mr_window_portal(void);
 /* Flat screens (menus, folders, the watch, a cutscene's picture) on the Window (vr_openxr.cpp):
  * its centre, yaw, width (an arc's length when curved), height and curve radius (0 flat). */
 int  vr_mr_window_screen(float pos[3], float *yaw, float *width, float *height, float *curveR);

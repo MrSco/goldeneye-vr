@@ -103,10 +103,12 @@ static void test_window_and_lean_through() {
     check(vr_mr_window_inside() == 0, "Starts outside window");
     check(vr_mr_stencil_mask_active() == 1, "Portal test active when outside window");
     /* First person by default (owner, 2026-11-30): Stereo VR through the portal */
+    /* a fixed portal in both views: the head looks through it, the stick walks Bond */
     VrMrWindowThirdPerson = 0;
-    check(vr_mr_suppress_head_walk() == 0, "First-person Window walks with the head, as VR");
+    check(vr_mr_suppress_head_walk() == 1, "First-person Window: the head never walks Bond");
+    check(vr_mr_window_portal() == 1, "The Window is a fixed portal in play");
     VrMrWindowThirdPerson = 1;
-    check(vr_mr_suppress_head_walk() == 1, "Third-person Window suppresses head walk outside it");
+    check(vr_mr_suppress_head_walk() == 1, "Third-person Window: the same");
     VrMrWindowThirdPerson = 0;
 
     /* On virtual screen (g_gevrStereo = 0), passthrough stays alive while MR is on */
@@ -132,9 +134,7 @@ static void test_window_and_lean_through() {
     updateHeadAt(0.0f, 1.6f, -1.26f);
     check(vr_mr_window_inside() == 1, "Leaning past plane enters portal");
     check(vr_mr_stencil_mask_active() == 0, "Portal test off once inside portal");
-    VrMrWindowThirdPerson = 1;
-    check(vr_mr_suppress_head_walk() == 0, "Normal VR head walk restored inside portal (3P too)");
-    VrMrWindowThirdPerson = 0;
+    check(vr_mr_suppress_head_walk() == 1, "Head through the window: still the portal's view, no walking");
 
     /* Pull back to lz = +0.02 (z = -1.18): stays inside due to +0.06 exit hysteresis */
     updateHeadAt(0.0f, 1.6f, -1.18f);

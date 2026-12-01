@@ -9,10 +9,15 @@ good").
 
 ## Decisions
 
-- **First person by default, third person kept.** In first person the Window is VR
-  through a portal: the level is at full scale round you as in Stereo VR, your
-  tracked hands and guns are in your room, and you aim, throw, reload and shoot as in
-  VR. Display > Window view: Third person keeps the stick-aimed camera behind Bond.
+- **A fixed portal, first or third person (revised the same day).** The first build put
+  Stereo VR behind the window (your head was Bond's head), and the owner found it "the
+  regular stereo VR mode, but with a permanent vignette". Now the Window is anchored as
+  Mario 64 MR's is: the game's camera (Bond's eye in first person, the stick-steered
+  camera behind him in third) stands at the spot in front of the window you placed it
+  from, and your head only moves and turns the view from there (parallax, a real
+  window); the stick turns and walks Bond, the head never does. Look away and you see
+  your room. Display > Window view picks first or third person (first by default).
+  In first person your hands and guns are in your room and aim through the glass.
 - **Pop-out, about a metre.** Only the level's rooms and sky stay inside the window.
   Guards, props, pickups, weapons, effects and smoke may come up to 1 m in front of
   it, fading out at that limit, so a guard rushing the window leans into your room.
@@ -44,6 +49,13 @@ good").
   in-between frames, the GPU meshes and the smoke. Menus, the HUD and the room pass
   are never tested. Head through the window: the test is off (all VR), and the
   frame behind you still shows your room.
+- **The portal camera** (bondview2.c `gevrStereoApplyHead` and the camera setup,
+  `vr_mr_window_portal`, `vr_mr_window_cutscene_camera`): Bond's heading is the stick's
+  (`s_gevrBaseYaw`), the camera level along it, then moved to the head's place and turn
+  relative to the spot (world centimetres; the spot at the eye height the Window was
+  placed from). Head walk is off in the Window. The level's background fill is skipped
+  in the Window (gfx_pc.cpp `gfx_dp_fill_rectangle`), so where the level draws nothing
+  you see your room.
 - **First person** (`vr_mr_wants_third_person`, `VrMrWindowThirdPerson`): the game's
   MR gates (touch controls, motion throw, hand reload, body slots, force pull, the
   scope, the sight, locomotion, the speedrun's third-person flag) mean a third-person
@@ -61,6 +73,10 @@ good").
   placed in the menus too.
 - **Billboards** (explosion.c `gevrBillboardFacing`, gunfire.c
   `gevrMuzzleStarFaceEye`): square to the line from the sprite to the eye, level.
+
+Cost (Quest 3, 120 Hz, Bean, Dam start, same spot): the Window 113.6 fps average
+(app 5.8 ms, GPU about 90 %), Stereo VR 115.3 (3.9 ms, about 80 %); the curve costs
+nothing (flat 112.5).
 
 Tests: port/tests/mixed_reality_native.cpp `test_window_portal_popout_cutscene_screen`
 (the shader's test transliterated to C++, the matrix, flat and curved, the cutscene
