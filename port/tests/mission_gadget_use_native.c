@@ -23,13 +23,13 @@ static int gevrRomGadgetUse(int which) { return which ? ITEM_DATATHIEF : ITEM_BO
 static int gevrRomCaseAmmo(void) { return AMMO_KNIFE; }   /* the weapon case's first ammo */
 static void gevrCoopReportKeyCopy(void) { keyReports++; }
 ALSoundState *sndPlaySfx(struct ALBankAlt_s *bank,s16 id,ALSoundState *p) { (void)bank;(void)id;(void)p;return NULL; }
-static void sub_GAME_7F05D690(void) {}
+void sub_GAME_7F05D690(void) {}
 static void currentPlayerEquipWeaponWrapper(GUNHAND hand,s32 item) { switches[hand]++;player.hands[hand].weapon_next_weapon=item; }
-static void add_ammo_to_inventory(int type,int count,int a,int b) { (void)a;(void)b;ammo[type]+=count; }
+void add_ammo_to_inventory(AMMOTYPE type,int count,int a,int b) { (void)a;(void)b;ammo[type]+=count; }
 static void bondinvAddInvItem(int item) { granted=item; }
 static void bondinvRemoveItemByID(int item) { removed=item; }
-static void set_sound_effect_for_weapontype_collection(int item) { (void)item; }
-static void display_text_for_weapon_in_lower_left_corner(int item) { (void)item; }
+void set_sound_effect_for_weapontype_collection(ITEM_IDS item) { (void)item; }
+void display_text_for_weapon_in_lower_left_corner(ITEM_IDS item) { (void)item; }
 static int check_cur_player_ammo_amount_in_inventory(int type) { return ammo[type]; }
 static void give_cur_player_ammo(int type,int count) { ammo[type]=count; }
 static int finds;

@@ -256,7 +256,8 @@ s32 sub_GAME_7F0BD8F0(void)
      * screen hides nothing; split, the global is whichever view drew a watch last, and
      * one player's watch emptied every other player's world. Each view asks after its
      * own player's watch. */
-    if (getPlayerCount() > 1 && g_CurrentPlayer != NULL)
+    extern int gevrLocalViewCount(void);   /* views on this screen, not players in the game (#377) */
+    if (gevrLocalViewCount() > 1 && g_CurrentPlayer != NULL)
     {
         return D_800483C0 || g_CurrentPlayer->outside_watch_menu;
     }

@@ -24,6 +24,7 @@ fixture=r'''
 #define WATCH_ROTATION_FRAMES 1
 #define WATCH_PERSPECTIVE_FOVY 50.5f
 #define WATCH_PERSPECTIVE_ASPECT 1.2838470f
+#define WATCH_VIEW_SHAPE 1.0f   /* options.c: a split view's shape (#391), 1 on one screen */
 static struct player player;
 struct player *g_CurrentPlayer=&player;
 static f32 g_WatchControllerSpinAngle,g_WatchControllerSpinSpeed,g_WatchControllerPitch;

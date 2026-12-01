@@ -73,7 +73,8 @@ static Gfx *gevrDrawMicOption(Gfx *gdl, s32 y);
  * single screen, so the solo watch is as ever. */
 f32 gevrWatchViewShape(void)   /* bondview2.c: the raised watch too */
 {
-    if (getPlayerCount() > 1 && g_CurrentPlayer != NULL && g_CurrentPlayer->viewx > 0 && g_CurrentPlayer->viewy > 0)
+    extern int gevrLocalViewCount(void);   /* views on this screen: online, every machine loads the whole party (#377) */
+    if (gevrLocalViewCount() > 1 && g_CurrentPlayer != NULL && g_CurrentPlayer->viewx > 0 && g_CurrentPlayer->viewy > 0)
     {
         return ((f32)g_CurrentPlayer->viewx / (f32)g_CurrentPlayer->viewy) / (320.0f / 240.0f);
     }
