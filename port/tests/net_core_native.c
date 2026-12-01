@@ -108,6 +108,11 @@ void gevrLobbySessionStopped(void) { launcher_stops++; }
 void gevrRestartToLauncher(void) { launcher_restarts++; }
 static int hud_messages;
 void hudmsgTopShow(char *mess) { (void)mess; hud_messages++; }
+/* #393: what the screens are told when a player drops (net_coop.c netShowLocalNotice) */
+static int stage_ticked, notices;
+static char notice_text[4][64];
+int netStagePlayersTicked(void) { return stage_ticked; }
+void netShowLocalNotice(const char *text) { if(notices<4) snprintf(notice_text[notices],sizeof(notice_text[0]),"%s",text); notices++; }
 static void fixture(int scenario) {
     memset(&s_round,0,sizeof(s_round)); memset(g_playerPlayerData,0,sizeof(g_playerPlayerData));
     s_state=NET_STATE_HOSTING_LOBBY;s_local_slot=s_host_slot=0;s_local_count=1;s_local_desired_count=1;
@@ -128,6 +133,38 @@ static void fixture(int scenario) {
  * seconds: a browser spectator joining a match in progress was timed out by the
  * PC host during its blocking stage load, and timed the host out after it
  * (2026-12-01). Both ends: the host's peer for the joiner, the joiner's for the host. */
+/* #393: a player who drops out of a match is named on the screens still in it,
+ * and a client that lost the host is told who carries the match on */
+static void noticeFixture(void) {
+    fixture(0); s_state=NET_STATE_INGAME; s_phase=NET_PHASE_IN_PROGRESS; s_round.config.mode=NET_MODE_COOP;
+    for(int i=0;i<3;i++){ s_lobby_state.slots[i].connected=1; s_lobby_state.slots[i].owner_slot=(uint8_t)i; }
+    snprintf(s_lobby_state.slots[0].name,sizeof(s_lobby_state.slots[0].name),"Boris");
+    snprintf(s_lobby_state.slots[1].name,sizeof(s_lobby_state.slots[1].name),"Natalya");
+    snprintf(s_lobby_state.slots[2].name,sizeof(s_lobby_state.slots[2].name),"Jack");
+    notices=0; memset(notice_text,0,sizeof(notice_text)); stage_ticked=1; s_host=NULL;
+}
+EXPORT int test_core_left_notice(void) {
+    /* the host frees a client's slot: its name, once */
+    noticeFixture(); s_local_slot=s_host_slot=0;
+    netHostDropSlot(1,NULL);
+    CHECK(notices==1 && strcmp(notice_text[0],"Natalya DISCONNECTED")==0);
+    /* nothing while the level is still loading, nor for a bot */
+    noticeFixture(); s_local_slot=s_host_slot=0; stage_ticked=0;
+    netHostDropSlot(1,NULL); CHECK(notices==0);
+    noticeFixture(); s_local_slot=s_host_slot=0; s_lobby_state.slots[2].is_bot=1;
+    netHostDropSlot(2,NULL); CHECK(notices==0);
+    /* a client loses the host and is elected: told the host went and that it hosts now */
+    noticeFixture(); s_local_slot=1; s_local_slots[0]=1; s_host_slot=0;
+    { ENetPeer host={0}; s_server_peer=&host; netHostLost(&host); }
+    CHECK(notices==2 && strcmp(notice_text[0],"Boris (HOST) DISCONNECTED")==0 && strcmp(notice_text[1],"YOU ARE THE HOST NOW")==0);
+    /* another client is elected: named as the new host */
+    noticeFixture(); s_local_slot=2; s_local_slots[0]=2; s_host_slot=0;
+    { ENetPeer host={0}; s_server_peer=&host; netHostLost(&host); }
+    CHECK(notices==2 && strcmp(notice_text[1],"Natalya IS THE HOST NOW")==0);
+    s_server_peer=NULL; stage_ticked=0; s_host=NULL;
+    return 0;
+}
+
 EXPORT int test_core_loading_timeouts(void) {
     fixture(NET_SCENARIO_4V4);
     ENetPeer player={0},joiner={0},host={0};
