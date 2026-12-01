@@ -2040,8 +2040,12 @@ static int inputEventFilter(void *data, SDL_Event *event)
 
         case SDL_CONTROLLERDEVICEADDED:
             // inputInitAllControllers() may have opened it already (MFi pads connect
-            // asynchronously); a second slot for it would outlive its removal
-            if (inputControllerGetIndexById(event->cdevice.which) >= 0 || inputPadIgnored(event->cdevice.which)) {
+            // asynchronously); a second slot for it would outlive its removal. The event
+            // names a device index, the open pads are known by instance id (#393: once a
+            // pad was plugged in again its new id could equal a later pad's index, and
+            // that pad was taken for one already open and never opened)
+            if (inputControllerGetIndexById(SDL_JoystickGetDeviceInstanceID(event->cdevice.which)) >= 0
+                || inputPadIgnored(event->cdevice.which)) {
                 break;
             }
             for (s32 i = firstController; i < INPUT_MAX_CONTROLLERS; ++i) {

@@ -941,6 +941,18 @@ def main():
         log(f'  after pad 2 came back: {again} local players; it moved {pad2b}; '
             + '; '.join(m.group(0) for m in host.findall(r"input: .*(asks to join|seat:|seats cleared|unplugged).*", mark)))
         log(f'  shot {shot(host, "padjoin_back")}')
+        # a fourth: pad 3 joins as player 4 and moves it alone
+        mark = len(host.lines)
+        host.script('0 pad3 start 150')
+        wait('pad 3 asks to join', lambda: host.find(r"input: '.*' asks to join as player 4", mark), 10)
+        pause(4.0)
+        host.script('0 pad3 a 150')
+        pause(3.0)
+        four = local_count(players())
+        pad3 = moved_by(lambda: host.script('0 axis3 lefty -1 1500'))
+        log(f'  shot {shot(host, "padjoin_four")}')
+        scheck('13. pad 3 joining makes four local players and moves player 4 only', four == 4 and pad3 == [3],
+               f'{four} local players, pad 3 moved {pad3}')
         scheck('13. a seat whose pad is unplugged is not driven by the keyboard', gone == [0],
                f'the keyboard moved {gone} (idle: {idle} moved)')
         scheck('13. a pad plugged in again is the same player, not a new one', again == 3 and pad2b == [2],
