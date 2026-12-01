@@ -17,6 +17,8 @@ would do. Then it checks what each player would see:
      client's own flight of it lands within --max-gap and its copy settles
      there, and each knock flies on the client too;
   c. the radar's dark disc: inside it under a third as bright as just outside,
+     and the health and armour arcs round it as wide for their height as the ring
+     the game logs (#393: a third wider before),
      and no grey dashes (the picture's stray first row) over its top edge;
   d. the frame rate online: each window's title shows the in-between redraws
      of a fast screen (FrameRate=180), 150 frames a second or more;
@@ -261,11 +263,43 @@ def radar_geometry(w, h):
     src/game/radar.c display_red_blue_on_radar, one flat view: the centre at
     (view left + width - 0x29, view top + 0x1a) on the game's 320 x 240 canvas,
     the disc 0x10 either way of it. A single view is 320 x 220 from 10 down
-    (viGetView*: the letterbox's bars), and the canvas fills the window."""
+    (viGetView*: the letterbox's bars), and the canvas fills the window. Across, the
+    radar's sizes are squeezed by 4:3 over the screen's shape (radar.c gevrRadarSqueeze,
+    #393), so it is round on a wide screen."""
     sx, sy = w / 320.0, h / 240.0
+    sq = (4.0 / 3.0) / (w / h) if w / h > 1.3334 else 1.0
     left, top, width = 0, 10, 320
-    cx, cy = (left + width - 0x29) * sx, (top + 0x1a) * sy
-    return cx, cy, 0x10 * sx, 0x10 * sy
+    cx, cy = (left + width - 0x29 * sq) * sx, (top + 0x1a) * sy
+    return cx, cy, 0x10 * sq * sx, 0x10 * sy
+
+
+def radar_ring(path):
+    """(width, height) in pixels of the health and armour arcs round the radar, or None."""
+    w, h, px = read_bmp(path)
+    cx, cy, rx, ry = radar_geometry(w, h)
+    xs, ys = [], []
+    for y in range(max(0, int(cy - ry * 1.8)), min(h, int(cy + ry * 1.8))):
+        for x in range(max(0, int(cx - rx * 2.0)), min(w, int(cx + rx * 2.0))):
+            r, g, b = px(x, y)[:3]
+            # health: red to yellow; armour: blue, dim when spent
+            if (r > 150 and b < 90 and r - b > 90) or (b > r + 25 and b > g + 10 and b > 45):
+                xs.append(x)
+                ys.append(y)
+    return (max(xs) - min(xs) + 1, max(ys) - min(ys) + 1) if xs else None
+
+
+def check_radar_ring(path, log_lines):
+    """(ok, detail): the arcs' width over height on screen is the ring's own (#393: a
+    third wider, and its segments lumpy, before the radar kept the screen's shape)."""
+    m = None
+    for line in log_lines:
+        m = re.search(r'radar gauges: ring (\S+) x (\S+) canvas units', line) or m
+    ring = radar_ring(path)
+    if not m or not ring:
+        return False, f'ring logged {bool(m)}, arcs found {bool(ring)}'
+    want = float(m.group(1)) / float(m.group(2))
+    got = ring[0] / ring[1]
+    return abs(got / want - 1.0) < 0.08, f'arcs {ring[0]} x {ring[1]} px: {got:.3f} wide for 1 high, the ring {want:.3f}'
 
 
 def check_radar(path):
@@ -305,13 +339,18 @@ def check_radar(path):
             continue
         if all(lum(p) < 0.6 * above[2] for p in cells):
             dashes += 1
-    detail = f'disc median {din:.0f}, ring median {dring:.0f}, dark dash columns over its top edge {dashes}'
-    if dring < 15:
+    detail = (f'disc median {din:.0f}, ring median {dring:.0f}, dark dash columns over its top edge {dashes} '
+              f'of {int(cx + rx * 0.75) - int(cx - rx * 0.75) + 1}')
+    if dring < 12:   # (12: the client's spot at Dam's start reads 14-15 round the narrower disc, #393)
         return False, detail + ' (the ring is too dark to judge: face somewhere lit)'
     # Black at alpha 0xA0 leaves under 0.37 of what is behind (0.17 to 0.25 of the ring
     # measured at Dam's start); the TLUT left off (#377) made each texel's alpha its
     # palette index, a faint smear (0.41 to 0.46).
-    return din < 0.33 * dring and dashes < 12, detail
+    # under a quarter of the columns: the stray row darkened most of them; dark rock's
+    # texture alone reads as a few (12 of the stretched disc's ~96 columns before #393's
+    # round radar, ~72 now)
+    columns = int(cx + rx * 0.75) - int(cx - rx * 0.75) + 1
+    return din < 0.33 * dring and dashes < 0.25 * columns, detail
 
 
 TITLE_RX = re.compile(r'\((\d+) game \+ (\d+) redraw\)')
@@ -1120,6 +1159,8 @@ def main():
         if c.name in shots and shots[c.name].is_file():
             ok, detail = check_radar(shots[c.name])
             check(f'c. radar disc drawn ({c.name})', ok, detail)
+            ok, detail = check_radar_ring(shots[c.name], c.lines)
+            check(f'c. radar arcs keep their shape ({c.name})', ok, detail)
         else:
             check(f'c. radar disc drawn ({c.name})', False, 'no shot')
 

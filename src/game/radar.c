@@ -23,6 +23,25 @@ extern bool netIsActive(void);
 
 #ifdef GEVR
 /*
+ * #393: the radar's canvas units across, for one unit down. The HUD is laid out
+ * on the game's 4:3 canvas, which fast3d stretches across a wider screen: the
+ * radar's disc, blips and the health and armour arcs round it came out a third
+ * wider than tall (the arcs' segments also snapped to whole canvas pixels,
+ * bondview2.c gevrRenderRadarGauges). Dab's Mod lays the radar out in a square
+ * frame (gehud.c hudFrame, geHudRadarBegin: 41 in from the view's right edge in
+ * it); here its sizes across are multiplied by this. The aspect modes the
+ * single-screen HUD uses (hudaspect.h) leave a split screen out, so the radar
+ * keeps its own: 1 on a 4:3 screen and in stereo (portNativeAspect 0).
+ */
+f32 gevrRadarSqueeze(void)
+{
+    extern float portNativeAspect(void);   /* fast3d gfx_pc.cpp: 0 in stereo */
+    const f32 aspect = portNativeAspect();
+
+    return aspect > 1.3334f ? (4.0f / 3.0f) / aspect : 1.0f;
+}
+
+/*
  * Where the top message (bondview2.c gevrTopMessageLayout) stops: the canvas x
  * left of this view's radar and the health and armour arcs drawn round it,
  * or -1 when no radar shows. The radar's own tests and place, below.
@@ -43,13 +62,13 @@ s32 gevrRadarClearX(void)
     {
         return -1;
     }
-    left = (viGetViewLeft() + viGetViewWidth()) - 0x29;
+    left = (viGetViewLeft() + viGetViewWidth()) - (s32) (0x29 * gevrRadarSqueeze() + 0.5f);
     vidx = gevrLocalViewIndex(get_cur_playernum());
     if (gevrLocalViewCount() >= 3 && vidx >= 0 && !(vidx & 1))
     {
-        left += 0xF;
+        left += (s32) (0xF * gevrRadarSqueeze() + 0.5f);
     }
-    return left - 30;   /* the arcs reach about 24 left of the radar's centre */
+    return left - (s32) (30 * gevrRadarSqueeze() + 0.5f);   /* the arcs reach about 24 left of the radar's centre */
 }
 #endif
 
@@ -119,7 +138,12 @@ Gfx *display_red_blue_on_radar(Gfx *DL)
         return DL;
     }
 
+#ifdef GEVR
+    const f32 sq = gevrRadarSqueeze();   /* #393: across, for one down */
+    start_left = (viGetViewLeft() + viGetViewWidth()) - (s32) (0x29 * sq + 0.5f);
+#else
     start_left = (viGetViewLeft() + viGetViewWidth()) - 0x29;
+#endif
     start_top = viGetViewTop() + RADAR_TOP_OFFSET;
 #ifdef GEVR
     {
@@ -142,7 +166,7 @@ Gfx *display_red_blue_on_radar(Gfx *DL)
         s32 vidx = gevrLocalViewIndex(cur_playernum);
         if (!g_gevrStereo && (vcount >= 3) && (vidx >= 0) && !(vidx & 1))
         {
-            start_left += 0xF;
+            start_left += (s32) (0xF * sq + 0.5f);
         }
     }
 #else
@@ -177,17 +201,22 @@ Gfx *display_red_blue_on_radar(Gfx *DL)
      * centre to centre: stretched over more pixels than the N64's one texel a pixel,
      * the game's span wraps its last rows round to the first.
      */
-    gSPTextureRectangle(
-        DL++,
-        (start_left - 0x10 * radar_scale) << 2,
-        (start_top - (RADAR_RECT1_OFFSET - 1) * radar_scale) << 2,
-        (start_left + 0x10 * radar_scale) << 2,
-        (start_top + RADAR_RECT1_OFFSET * radar_scale) << 2,
-        G_TX_RENDERTILE,
-        0x10,
-        0x30,
-        (31 * 0x400) / (0x20 * radar_scale),
-        (30 * 0x400) / ((2 * RADAR_RECT1_OFFSET - 1) * radar_scale));
+    {
+        /* in quarter pixels: 16 across at the squeeze is a fraction of a canvas pixel */
+        const s32 half4 = (s32) (0x10 * radar_scale * sq * 4.0f + 0.5f);
+
+        gSPTextureRectangle(
+            DL++,
+            (start_left << 2) - half4,
+            (start_top - (RADAR_RECT1_OFFSET - 1) * radar_scale) << 2,
+            (start_left << 2) + half4,
+            (start_top + RADAR_RECT1_OFFSET * radar_scale) << 2,
+            G_TX_RENDERTILE,
+            0x10,
+            0x30,
+            (s32) ((31 * 0x400 * 4) / (f32) (2 * half4)),
+            (30 * 0x400) / ((2 * RADAR_RECT1_OFFSET - 1) * radar_scale));
+    }
 #else
     gSPTextureRectangle(
         DL++,
@@ -314,7 +343,11 @@ Gfx *display_red_blue_on_radar(Gfx *DL)
                 }
 
                 // 0.017453292f = DegToRad(1)
+#ifdef GEVR
+                loop_start_left = (s32) (sinf(temp_f28 * 0.017453292f) * temp_f2 * sq) + start_left;
+#else
                 loop_start_left = (s32) (sinf(temp_f28 * 0.017453292f) * temp_f2) + start_left;
+#endif
                 loop_start_top = (s32) (cosf(temp_f28 * 0.017453292f) * temp_f2 * RADAR_VERT_SCALE) + start_top;
                 
                 DL = microcode_constructor_related_to_menus(DL, loop_start_left - 2 * radar_scale,
