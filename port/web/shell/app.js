@@ -45,8 +45,12 @@
     else if (initialWatchCode) inviteCodeInput.value = initialWatchCode;
     if (urlParams.has('log')) logPanel.classList.add('open');
 
+    // ?debuglog=1: every engine line to the console as it is written, so a page that
+    // hangs mid-frame still shows its last lines (the panel shows them only after)
+    const debugLog = new URLSearchParams(location.search).get('debuglog') === '1';
     function appendLog(line) {
         if (!line) return;
+        if (debugLog) console.log('LOG|' + line);
         const text = logPanel.textContent;
         const lines = text ? text.split('\n') : [];
         lines.push(line);

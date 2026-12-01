@@ -2557,7 +2557,8 @@ static void gevrMpLaunch(bool &startMatch)
  * as gevr_level.txt and gevr_cheat.txt. "host [coop|deathmatch|horde]" (co-op if no
  * mode) is the Host button: hosting and into the match, the mission select for
  * co-op. "join <address>[:port]" joins it as Direct IP does (gevrJoinAddress, then
- * gevrJoinAddressTick's netConnect). Read once a ROM is chosen, then deleted.
+ * gevrJoinAddressTick's netConnect); "spectate <address>[:port]" the same as a
+ * permanent spectator (Direct IP's Spectate). Read once a ROM is chosen, then deleted.
  */
 static void gevrNetHookProbe(bool &startMatch, bool romReady)
 {
@@ -2583,9 +2584,10 @@ static void gevrNetHookProbe(bool &startMatch, bool romReady)
         gevrMpStartHosting();
         gevrMpLaunch(startMatch);
         if (!netIsHost()) vr_log("nethook: host failed: %s", s_mp.onlineMessage.c_str());
-    } else if (strcmp(word, "join") == 0 && n == 2) {
-        vr_log("nethook: join %s", arg);
-        if (!gevrJoinAddress(arg)) vr_log("nethook: join failed: %s", s_mp.onlineMessage.c_str());
+    } else if ((strcmp(word, "join") == 0 || strcmp(word, "spectate") == 0) && n == 2) {
+        const bool spectate = strcmp(word, "spectate") == 0;
+        vr_log("nethook: %s %s", word, arg);
+        if (!gevrJoinAddress(arg, false, spectate)) vr_log("nethook: %s failed: %s", word, s_mp.onlineMessage.c_str());
     } else {
         vr_log("nethook: unknown '%s'", word);
     }
