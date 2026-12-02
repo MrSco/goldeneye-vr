@@ -6928,6 +6928,9 @@ extern "C" void gfx_run(Gfx* commands) {
                 gevr_screen_pass = true;
                 gVrFlatPass = true;
                 gfx_rapi->start_draw_to_framebuffer(0, 1.0f);
+                // a flat image, never redrawn between ticks: the interpolator off, so
+                // nothing left on by the last stereo frame keeps or moves its matrices
+                gevrInterpFrameBegin(0, 0, 0);
                 run_display_list();
                 gfx_flush();
                 vr_screen_target_end();
