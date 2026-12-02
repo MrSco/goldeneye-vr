@@ -69,7 +69,6 @@ extern float *vr_mr_diorama_scale_ref(void);    /* the watch's own table size (v
 extern float *vr_mr_diorama_radius_ref(void);
 extern void vr_mr_spectator_session(int on);
 #define SPEC_SCALE (*vr_mr_diorama_scale_ref())
-extern int VrMrSpectatorOverview;
 extern int VrMrSpectatorCleanHud;
 
 #define LEVELID_TITLE_STAGE 0x5A   /* LEVELID_TITLE: the menus */
@@ -810,9 +809,8 @@ void gevrSpecFrame(void) {
     /* in their eyes: never the viewer's own Diorama (a Quest with it on saw a table at
      * its own size round the player, 2026-12-02) */
     vr_mr_spectator_eyes(!dio);
-    /* the Diorama's own overview framing for both: the table's middle is moved to
-     * the player followed, or (a flat screen's arena) to where the players have been */
-    VrMrSpectatorOverview = 1;
+    /* the Diorama's own overview framing for both (input.c): the table's middle is
+     * moved to the player followed, or (a flat screen's arena) to where the players have been */
     specTrackPlayers();
     specTrackFloor(dt);
     if (dio) {

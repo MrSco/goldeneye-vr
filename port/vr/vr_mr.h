@@ -59,7 +59,6 @@ extern float VrMrDioramaScale;      /* World metres per real metre (e.g. 30 = 1:
 extern float VrMrDioramaRadius;     /* Tabletop cutaway half-width in real metres */
 extern int   VrMrDioramaRoofCut;    /* 0 = Off, 1 = Dollhouse (all ceilings), 2 = View cutaway only */
 extern float VrMrDioramaRoofHeight; /* Dollhouse ceiling slice height above Bond's floor, game metres */
-extern int   VrMrSpectatorOverview; /* 1 = Full-Arena Overview (default), 0 = Follow Player */
 extern int   VrMrSpectatorCleanHud; /* 1 = Hide spectator labels/HUD clutter for clean recording */
 extern int   VrMrDioramaAimLine;    /* 1 = a faint line from Bond along his aim to where his shot lands */
 

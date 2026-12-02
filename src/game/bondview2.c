@@ -18195,12 +18195,11 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
             f32 occCam[4], occBond[4];
             f32 sMinX = 0.0f, sMaxX = 0.0f, sMinZ = 0.0f, sMaxZ = 0.0f;
             extern void vr_mr_diorama_set_spectator_overview(int active);
-            extern int VrMrSpectatorOverview;
             if (bgGetStageBoundsXZ(&sMinX, &sMaxX, &sMinZ, &sMaxZ))
             {
                 vr_mr_diorama_set_stage_bounds(sMinX, sMaxX, sMinZ, sMaxZ);
             }
-            vr_mr_diorama_set_spectator_overview(gevrLocalIsPermanentSpectator() && VrMrSpectatorOverview);
+            vr_mr_diorama_set_spectator_overview(gevrLocalIsPermanentSpectator());
             vr_mr_diorama_set_focus(g_CurrentPlayer->field_488.pos.f, floorY, isIndoor, s_gevrBaseYaw);
             if (vr_mr_diorama_camera(cam_pos.f, cam_look.f, cam_up.f, &dioramaUnitsPerM))
             {
@@ -19697,7 +19696,6 @@ s32 gevrMuzzleFitAvailable(void)
 
 static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
 {
-    extern int VrMrSpectatorOverview;
     extern int VrMrSpectatorCleanHud;
     extern int vr_mr_diorama_active(void);
     extern int gevrSpecActive(void);

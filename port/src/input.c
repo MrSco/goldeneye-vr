@@ -4055,16 +4055,15 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 extern void vr_mr_grab_roof_height(float stickY, float dt);
                 extern void vr_mr_diorama_set_spectator_overview(int active);
                 extern void vr_mr_diorama_spectator_input(float leftX, float leftY, float rightX, float rightY, float dt);
-                extern int VrMrSpectatorOverview;
                 extern int VrMrSpectatorCleanHud;
                 static bool mrChanged = false;
-                static bool specToggleOverviewWas = false;
+                static bool specViewKeyWas = false;
                 static bool specToggleCleanWas = false;
                 const bool permSpec = netIsActive() && netLocalIsPermanentSpectator();
                 const bool mrAllowed = netIsActive() ? permSpec : (getPlayerCount() <= 1);
                 vr_mr_set_multiplayer(mrAllowed ? 0 : 1);
                 vr_mr_set_read_only(netIsActive() ? 1 : 0);
-                vr_mr_diorama_set_spectator_overview((permSpec && VrMrSpectatorOverview) ? 1 : 0);
+                vr_mr_diorama_set_spectator_overview(permSpec ? 1 : 0);   /* the overview framing; X goes into a player's eyes */
                 const bool mrMovable = g_gevrStereo && !menu && !nativePause && !fitting && !lclick && !rclick
                     && vr_mr_diorama_active();
                 const bool mrAdjusting = mrMovable && get_button_state(0, "grip") && get_button_state(1, "grip");
@@ -4123,7 +4122,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                                     get_button_state(0, "grip"), get_button_state(1, "grip"));
                     if (aDown && !specAWas) gevrSpecStep(1);
                     if (bDown && !specBWas) gevrSpecStep(-1);
-                    if (xDown && !specToggleOverviewWas) {
+                    if (xDown && !specViewKeyWas) {
                         if (gevrSpecView() == GEVR_SPEC_DIORAMA) {
                             gevrSpecJumpIn(-1);
                             const char *name = netGetSlotName(netSpectatorFollowing());
@@ -4142,11 +4141,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                     }
                     specAWas = aDown;
                     specBWas = bDown;
-                    specToggleOverviewWas = xDown;
+                    specViewKeyWas = xDown;
                     specToggleCleanWas = yDown;
                 } else {
                     gevrSpecVrHands(0, 0, 0, 0);
-                    specToggleOverviewWas = false;
+                    specViewKeyWas = false;
                     specToggleCleanWas = false;
                 }
             }

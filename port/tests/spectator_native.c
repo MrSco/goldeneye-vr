@@ -49,7 +49,7 @@ s32 g_gevrStereo;
 void *g_CurrentPlayer;
 float VrMrDioramaScale = 30.0f;
 float VrMrDioramaRadius = 0.57f;
-int VrMrSpectatorOverview = 1, VrMrSpectatorCleanHud;
+int VrMrSpectatorCleanHud;
 
 bool netIsActive(void) { return true; }
 static int s_permanent = 1;

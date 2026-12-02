@@ -117,7 +117,6 @@ float VrMrDioramaScale      = 30.0f;
 float VrMrDioramaRadius     = 1.15f;
 int   VrMrDioramaRoofCut    = 1;
 float VrMrDioramaRoofHeight = 2.5f;
-int   VrMrSpectatorOverview = 1;
 int   VrMrSpectatorCleanHud = 0;
 int   VrMrDioramaAimLine = 1;      /* owner, 2026-12-01: a faint line shows the aim and the fire path */
 static bool  s_aimLineOn = false;

@@ -560,8 +560,7 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "MixedReality=%d\n", VrMixedReality);
     iniPrintf(f, "MrDioramaScale=%.1f\nMrDioramaRadius=%.2f\nMrDioramaRoofCut=%d\nMrDioramaRoofHeight=%.1f\n",
               VrMrDioramaScale, VrMrDioramaRadius, VrMrDioramaRoofCut, VrMrDioramaRoofHeight);
-    iniPrintf(f, "MrSpectatorOverview=%d\nMrSpectatorCleanHud=%d\n",
-              VrMrSpectatorOverview ? 1 : 0, VrMrSpectatorCleanHud ? 1 : 0);
+    iniPrintf(f, "MrSpectatorCleanHud=%d\n", VrMrSpectatorCleanHud ? 1 : 0);
     iniPrintf(f, "; The Diorama's aim line: 1 = a faint line along Bond's aim to where the shot lands.\n");
     iniPrintf(f, "MrDioramaAimLine=%d\n", VrMrDioramaAimLine ? 1 : 0);
     iniPrintf(f, "; The 2D screen's shape (a phone, a PC window, the virtual screen): 0 = 4:3, 1 = 16:9.\n");
@@ -1220,7 +1219,6 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "ScreenPassthrough") == 0) VrScreenPassthrough = ival != 0;
             else if (strcmp(key, "MixedReality") == 0) VrMixedReality = ival == GEVR_MR_DIORAMA ? GEVR_MR_DIORAMA : 0;   /* a saved Window (1, scrapped) is Stereo VR */
             else if (strcmp(key, "MrDioramaRoofCut") == 0) VrMrDioramaRoofCut = (ival < 0 || ival > 2) ? 1 : ival;
-            else if (strcmp(key, "MrSpectatorOverview") == 0) VrMrSpectatorOverview = ival != 0;
             else if (strcmp(key, "MrSpectatorCleanHud") == 0) VrMrSpectatorCleanHud = ival != 0;
             else if (strcmp(key, "MrDioramaAimLine") == 0) VrMrDioramaAimLine = ival != 0;
             else if (strcmp(key, "ScreenShape") == 0) VrScreenShape = ival == 1 ? 1 : 0;

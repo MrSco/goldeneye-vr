@@ -62,7 +62,7 @@ int vr_headset_class(void) { return s_hmdClass; }
 float g_gevrDisplayHz;     /* vr_settings_defaults.c: the display's rate as it runs */
 int VrScreenPassthrough, VrRefreshRate, VrSpaceWarp = -1;
 float VrScreenCurve;
-int VrMixedReality, VrMrDioramaRoofCut = 1, VrMrSpectatorOverview = 1, VrMrSpectatorCleanHud = 0, VrMrDioramaAimLine = 1;
+int VrMixedReality, VrMrDioramaRoofCut = 1, VrMrSpectatorCleanHud = 0, VrMrDioramaAimLine = 1;
 float VrMrDioramaScale = 30.0f, VrMrDioramaRadius = 1.15f, VrMrDioramaRoofHeight = 2.5f;
 int VrPlayMode = 1, VrCampaign;
 int VrAlly, VrAllyWeapon, VrAllyAggression = 1, VrAllyHealth = 100, VrAllyDamage = 100, VrAllyInvincible;

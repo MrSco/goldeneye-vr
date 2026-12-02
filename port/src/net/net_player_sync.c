@@ -184,9 +184,8 @@ void netSpectatorFrame(void) {
         s_spectator_entered[seat] = true;
     }
     extern int vr_mr_diorama_active(void);
-    extern int VrMrSpectatorOverview;
     extern int VrMrSpectatorCleanHud;
-    const bool dioOverview = (seat == 0) && netLocalIsPermanentSpectator() && vr_mr_diorama_active() && VrMrSpectatorOverview;
+    const bool dioOverview = (seat == 0) && netLocalIsPermanentSpectator() && vr_mr_diorama_active();
     /* the first seat steps when gevr_spectator.c says (its keys, pad and Touch
      * buttons); a split screen's other spectators have no buttons for it */
     int direction = 0;
