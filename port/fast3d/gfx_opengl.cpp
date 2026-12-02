@@ -4116,6 +4116,14 @@ bool gfx_vr_eye_replay_ready(void)
  * draws as before 0.5.35 (glBufferData per draw, nothing kept, no ring
  * memory). gfx_pc.cpp calls it before a frame's first draw.
  */
+/* The draws the last recording kept, after joining (gevr_eye_keep): what each
+ * replay of it issues. A test's burst logs it (flat_render.cpp), and the capture
+ * holds it to the control's: interpolating must not split draws (#394). */
+extern "C" unsigned gfx_opengl_kept_draws(void)
+{
+    return (unsigned)s_eyeDraws.size();
+}
+
 extern "C" void gfx_opengl_staged_ring_want(bool want)
 {
     if (s_stageAlways || s_stageSegment == 0 || want == s_stageRing) return;

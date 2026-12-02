@@ -171,6 +171,7 @@ void pc_write_shot(const char *name, int w, int h)
  * (docs/high-refresh.md, tools/gevr_interp_capture.py).
  */
 extern "C" int g_gevrFlatPresentRedraw;   // gfx_pc.cpp: the frame being shown is a redraw
+extern "C" unsigned gfx_opengl_kept_draws(void);   // gfx_opengl.cpp: the draws a replay issues
 static struct {
     char name[48];
     int want, have, w, h, stride;
@@ -210,10 +211,10 @@ static void pc_burst_frame(int w, int h)
         // microseconds, split so the count times a million cannot overflow (21 days at 10 MHz)
         const uint64_t count = SDL_GetPerformanceCounter(), hz = SDL_GetPerformanceFrequency();
         const uint64_t us = count / hz * 1000000ull + count % hz * 1000000ull / hz;
-        snprintf(s_burst.lines + 128 * s_burst.have, 128, "%d %llu %d %.4f %u %u %u %lld\n", s_burst.have,
+        snprintf(s_burst.lines + 128 * s_burst.have, 128, "%d %llu %d %.4f %u %u %u %lld %u\n", s_burst.have,
                  (unsigned long long)us,
                  redraw, redraw ? gevrInterpRedrawAlpha() : gevrInterpTickAlpha(), slots, matched, moving,
-                 (long long)(gevrInterpShownTime() / 1000));
+                 (long long)(gevrInterpShownTime() / 1000), gfx_opengl_kept_draws());
     }
     if (++s_burst.have < s_burst.want) return;
 
@@ -225,7 +226,7 @@ static void pc_burst_frame(int w, int h)
     char path[96];
     snprintf(path, sizeof(path), "shots/%s.txt", s_burst.name);
     if (FILE *f = fopen(path, "w")) {
-        fputs("# frame present_us redraw alpha slots matched moving shown_us\n", f);
+        fputs("# frame present_us redraw alpha slots matched moving shown_us draws\n", f);
         for (int i = 0; i < s_burst.have; i++) fputs(s_burst.lines + 128 * i, f);
         fclose(f);
     }

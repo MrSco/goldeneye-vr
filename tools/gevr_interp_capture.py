@@ -21,7 +21,12 @@ control. Checks, on the pixels that move during the burst:
      would snap there;
   d. the timeline climbs between game frames and stays in [-1, 1] (below 0: between
      the two frames before last, as the delay is longer than a tick at 144 Hz);
-  e. no crash.
+  e. no crash;
+  f. no more draws: the draws each frame keeps (after joining; each replay issues
+     them) average no more than the control's over the burst, within 5 % and 2 (the
+     two copies' frames differ a little): interpolating must not keep draws apart
+     (review of PR #394; the headset's count, Show stats, says the same per replay).
+     Not in --split, whose control never replays and so keeps no whole frame.
 The window stays hidden and nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK);
 the run folders are made in a temp folder (kept with --keep or on a failure).
 
@@ -213,7 +218,8 @@ def burst(folder, name):
             continue
         f = line.split()
         rows.append({'frame': int(f[0]), 'us': int(f[1]), 'redraw': int(f[2]), 'alpha': float(f[3]),
-                     'slots': int(f[4]), 'matched': int(f[5]), 'moving': int(f[6]), 'shown': int(f[7])})
+                     'slots': int(f[4]), 'matched': int(f[5]), 'moving': int(f[6]), 'shown': int(f[7]),
+                     'draws': int(f[8]) if len(f) > 8 else None})
     frames = [np.asarray(Image.open(shots / f'{name}_{r["frame"]:03d}.bmp').convert('L'), dtype=np.float32) for r in rows]
     return frames, rows
 
@@ -351,6 +357,21 @@ def main():
         if frames is None or cframes is None:
             check(f'{name}: bursts', False, 'missing (the menus did not reach Dam?)')
             continue
+        # f. the draws each frame keeps (what every replay of it issues), against the
+        # control's over the same burst: tags must not keep apart draws the control joins
+        draws = [r['draws'] for r in rows if r['draws'] is not None]
+        cdraws = [r['draws'] for r in crows if r['draws'] is not None]
+        if not draws or not cdraws:
+            check(f'f. {name}: draws logged', False, 'no draws column (a build before it?)')
+        elif args.split:
+            # the split control never replays, so it keeps one view's draws on some
+            # frames and both on others: no baseline (the join rule is the same per view)
+            log(f'f. {name}: {sum(draws) / len(draws):.1f} draws a frame (both views); '
+                f'the control keeps {min(cdraws)}..{max(cdraws)}, not judged')
+        else:
+            mean, cmean = sum(draws) / len(draws), sum(cdraws) / len(cdraws)
+            check(f'f. {name}: no more draws than the control', mean <= cmean * 1.05 + 2,
+                  f'{mean:.1f} a frame, control {cmean:.1f}')
         for label, part, parts in views:
             h = frames[0].shape[0]
             vf = [f[h * part // parts: h * (part + 1) // parts] for f in frames]
