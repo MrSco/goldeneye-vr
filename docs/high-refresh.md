@@ -289,6 +289,10 @@ mouse look at zero added latency.
 - Co-op play test with two hidden PC copies: both screens' worlds match on
   every present (sync motion, slide never snap).
 - Quest: by hand on the headset (lock files), then purge media and sleep it.
+  The game's log says `interp: VR frames between ticks on (display period
+  11.11 ms)` at 90 Hz, and every 30 s how many slots a frame keeps and how many
+  paired. 2026-12-01: tried, but the headset lost tracking in the dark room
+  and the game's log cannot be pulled over adb; still to do, in the headset.
 
 ## Status
 
