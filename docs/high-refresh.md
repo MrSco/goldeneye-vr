@@ -1,0 +1,218 @@
+# High refresh: real frames above 60 Hz
+
+Status: design agreed on the evidence (2026-12-01), branch `t3/high-refresh`,
+stacked on the 0.5.34 batch. Target release 0.5.35.
+
+## The problem
+
+GoldenEye's world steps in whole 1/60 s ticks. Since #274 a faster screen has
+drawn the frames between ticks again with only the local camera turned
+(`g_gevrFlatLook`, `flatRedrawFrame` in `port/flat/flat_headset.c`), and the
+local player's walk presented on a one-tick-delayed timeline
+(`port/src/gevr_locomotion.c`). Everything else (guards, doors, other players,
+thrown things, the second to fourth split-screen views) still moves at 60, and
+split screen gets no frames between ticks at all. The owner called that hacky;
+the goal is that everything that moves moves on every refresh, on every screen
+and mode: flat PC and mobile at 90 to 240 Hz, every split-screen view, co-op,
+spectators and VR at 72/90/120 Hz.
+
+## Two ways, and the evidence
+
+**A. A real variable timestep (Perfect Dark's way).** PD counts time in 1/240 s
+(`g_Vars.lvupdate240`) where GoldenEye counts 1/60 s (`g_ClockTimer`,
+`speedgraphframes`). Dab's Mod's "Uncap Tickrate" (Game.TickRateDivisor 0)
+simulates every displayed frame by letting `lvupdate240` take 1-3 per frame.
+What we found in `other_projects/dabs-mod`:
+
+- PD was built on the 1/240 unit, and the PC port still needed about 950
+  references in 62 files plus gates to keep 60 Hz-only logic on whole 60ths:
+  AI lists (`chraction.c:15916`), the background prop round robin
+  (`prop.c:2231`), guard bursts, autoguns, explosions, weather, the gun's
+  frame counts, outro timers. Its patch notes list the bugs that took: outros
+  stuck on black, autoguns firing four times as fast, off-screen AI too often,
+  arm twitch at 73 fps. Known ones remain (the robot's burst plays in a
+  quarter of the time at 240 fps).
+- **Netplay does not use it.** Inside a stage Dab's Mod runs a fixed integer
+  60 Hz tick (`pdmain.c:658`, `mainNetFrame`, `timing.c:96-184`) and draws the
+  frames between as present-only passes, with remote players interpolated
+  between snapshots by an alpha (`netpuppets.c`, `frametimeNetAlpha()`).
+- Uncapped runs are not repeatable (`--fixed-fps` exists for that).
+
+For GoldenEye this would mean converting ~220 `g_ClockTimer` /
+`g_GlobalTimerDelta` uses in 26 game files and all our own per-tick code
+(co-op sync, bots, body slots, force pull, throwing, ghosts, the speedrun
+timer), every ROM-data timer counted in 60ths, and then still falling back to
+a fixed tick online, which is where our co-op lives. Every per-tick random roll
+and integer timer would change behaviour at a new rate, across 20 missions and
+the ROM hack campaigns.
+
+**B. Interpolation (upstream GEVR's RT64 way, and the GoldenEye PC port's).**
+The game keeps its 60 Hz tick; the renderer shows each refresh between the last
+two game frames.
+
+- Upstream GEVR (`no6969el/GEVR`, `docs/04-interpolation.md`) tags matrices
+  with stable ids: rooms by room id, props by PropRecord with the pass folded
+  in, bullet impacts in their own id band; untagged world geometry is drawn as
+  is; HUD and short-lived effects step. Its hard-won rules: content matching
+  pairs unrelated objects (ghosts, swimming), a tag leaks onto everything drawn
+  after it unless closed, and each kind of thing needs its own id space.
+- The GoldenEye PC port (`jkdansereau/goldeneye-pc-port`, MIT; D578, D583,
+  D1216, D1217, from f1zz1ec0ke's PR #137) re-runs each game display list
+  per refresh with every `G_MTX` blended against the previous frame's,
+  matched by the geometry it transforms. Matching by content drew stall doors
+  and sinks between two instances, so its shipped version blends only the
+  camera and the gun: guards and doors still step at 60. The lesson is the
+  same as upstream's: identity has to come from the game.
+- Cost: up to one tick (16.7 ms) of extra latency on what is blended. We
+  already pay exactly that for the local walk (the locomotion timeline), and
+  mouse and head look stay latest-input.
+
+**Decision: B, with explicit identity tags from the game.** It leaves game
+logic, co-op, ghosts, the speedrun timer and determinism alone by
+construction; it works the same for every view and platform because it lives
+in the one renderer they share; and the engine's own author (Dab's Mod) uses
+the same idea for its online play. A is not ruled out for ever, but it is a
+rewrite of the game's timing with a long bug tail and still needs B online.
+
+## Design
+
+### Timeline
+
+One timeline for everything presented: the locomotion history's delayed
+target (`now - delay`, delay = one tick rounded up to the display period,
+`gevrLocomotionDelay`). The camera position already uses it. Objects use the
+same target and the same clock (`gevrInterpAlign` hands the flat camera's
+history anchor over each frame). The camera's rotation stays the latest input
+(mouse peek, pad rate, head pose), as today.
+
+The delay is longer than a tick wherever the period does not divide it: three
+refreshes, 20.8 ms, at 144 Hz. The tick's own frame then shows a moment before
+the frame before last, so the last **three** game frames are kept (N-2, N-1,
+N), as the camera's history keeps eight. A slot is placed between N-1 and N, or
+between N-2 and N-1 through its previous match, and held at the oldest it was
+seen at, never extrapolated. The timeline position each frame shows is logged
+from -1 (N-2) through 0 (N-1) to 1 (N).
+
+The clock maps a game frame's retrace sequence to a time from an anchor. A
+tick runs at most the pump's 2 ms slack early, so a frame arriving earlier than
+that shows the anchor was seeded by a late frame (the first after a teleport
+or a load): the anchor and what it has timed move back to it
+(`gevrLocomotionSnapshot`, and the same rule for the interpolator's own clock).
+Found by the capture test: seeded late after a warp, every frame showed the
+world up to a tick further back, the objects held at N-2 and then jumped.
+
+### Identity tags (game side)
+
+`G_NOOP` tags with prefix `0x5668` (`port/include/gevr_interp.h`):
+
+- `GEVR_INTERP_PROP(index, withalpha)` before a prop's draw in
+  `chrpropRender` (`src/game/chrprop.c`), the one dispatch every prop type
+  passes through (guards, objects, doors, weapons, explosions, smoke), and
+  `GEVR_INTERP_NONE` after it. The pass is in the id (a prop draws in the
+  opaque and the alpha pass).
+- `GEVR_INTERP_VIEW(n)` at the start of each player's view (split screen,
+  spectators), so each draw knows whose camera it was seen from.
+- Untagged draws are world-still: they move only with the camera. That is
+  exactly right for rooms, bullet holes, scorch and splats, and a safe default
+  (one tick of 60 Hz stepping) for short-lived effects.
+
+### Slots (fast3d, `port/fast3d/gfx_pc.cpp`)
+
+While a prop tag is open, every modelview `G_MTX` opens a slot keyed by
+(prop, pass, joint). The joint is the matrix's index in the model's segment 3
+block (`mdl->render_pos`), so a node hidden this frame cannot shift the keys
+of the others; matrices outside that block take their order within the tag.
+A pop restores the slot with the matrix. Each loaded vertex carries its slot,
+so a triangle across two joints (GoldenEye skins characters with matrices per
+joint) gets each corner's own joint. A GPU mesh draw carries the slot that was
+current.
+
+Each slot stores its model-to-eye transform for this frame, E = C * MP (MP the
+model-to-clip matrix, C the eye-from-clip map the replay already uses:
+x / P00, y / P11, -w). With the view's camera-to-world transform (from the
+game, per view, per tick) that gives the slot's world placement W.
+
+### Blend (replay, `port/fast3d/gfx_opengl.cpp`)
+
+For each slot with a match in the previous frame, the placement at the target
+is the matched W blended (translation lerp; each basis axis lerped and
+rescaled to its lerped length, the PC port's fix for the cos(theta/2) shrink).
+A pair that cannot be one object one tick apart (a respawn, a teleport, a prop
+index reused by a new prop: over about 35 degrees of turn, a change of size,
+or 8 m a tick) is drawn as it is.
+
+- The tick's own frame is drawn live, as today, with each slot's correction
+  (blended W, in this frame's eye space) x W^-1 folded into fast3d's
+  model-to-clip matrix (`gevr_interp_fix_mp`), so the vertices it keeps are
+  already where the tick frame showed them.
+- Each refresh after it replays the kept frame; a slot's correction is then
+  W(target now) x W(target of the tick frame)^-1.
+
+- Ring draws with any moving slot: their vertices are kept on the CPU at the
+  record (with their slots) and each refresh writes corrected copies into
+  fresh space in the same ring segment (fenced with it), then draws those.
+- GPU mesh draws: the draw's model-to-clip matrix is corrected (one matrix).
+- The camera's own move (turn, delayed walk, head pose) stays the per-draw
+  `uReprojVP` it is today.
+
+### Views
+
+Each recorded draw has its view (the `GEVR_INTERP_VIEW` tag; one view on a
+single screen). Each view has its own camera (prev/cur) and projection scale,
+so split screen and spectators interpolate like the single view.
+
+### What steps at 60 on purpose
+
+HUD and menus (screen-locked), the flat first-person gun (screen-fixed, moved
+by the game each tick), and untagged short-lived effects. Gun animation and
+the aim sight can be added later the way the PC port did (D1216, D1217).
+The N64 dither noise also changes only with a game frame (it is seeded per
+game frame); the capture test leaves it out by measuring only what the frames
+between ticks move.
+
+## Retiring #274
+
+`flatRedrawFrame` and `g_gevrFlatLook` become the generic present: the replay
+with alpha and the look delta. The look delta code (mouse peek, pad rate,
+7 degree clamp to what the game drew past the edges) is kept: it is what keeps
+mouse look at zero added latency.
+
+## Tests
+
+- `port/tests/interp_native.c` (+ `test_interp.py`): tag encoding (and its
+  neighbours' prefixes), the blend (no shrink, 0 and 1 exact), plausibility,
+  a guard walking seen from an origin camera and from a turned, scaled, wide
+  one (tick frame and refreshes land where the timeline says), still things
+  and cuts and gaps and reused indices and stalls, joints keyed by their place
+  in segment 3 (a hidden joint shifts nothing), barrel-pass views kept out,
+  two split-screen views with their own cameras and projections, the anchor
+  handed over, and the three-frame reach at 144 Hz.
+- `port/tests/locomotion_native.cpp`: a clock seeded by a late frame moves
+  back past the slack, and stays within it.
+- Hidden PC frame capture (`tools/gevr_interp_capture.py`): Dam at 144 Hz,
+  armed guards spawned in front of Bond, shot at (one reacts, the others
+  stand), then thrown by the kill hook (their guns fly). Every frame shown is
+  kept by the input script's `burst` (in memory, written after) with its kind,
+  timeline position and the timeline time it shows. A control copy runs with
+  `GEVR_INTERP_OFF`. While something moves: every frame between ticks changes
+  (the control repeats every one exactly: the test sees the difference), no
+  step is out of proportion to the time it shows passing, and the timeline
+  climbs between ticks. A hidden window's swap does not wait for the screen,
+  so the copies run `VSync=0` with `FrameRate=144` (Auto measured ~70 fps and
+  stepped down to 60, drawing nothing between ticks).
+- Co-op play test with two hidden PC copies: both screens' worlds match on
+  every present (sync motion, slide never snap).
+- Quest: by hand on the headset (lock files), then purge media and sleep it.
+
+## Status
+
+- [x] Study (Dab's Mod, upstream GEVR, GoldenEye PC port) and decision
+- [x] Slice 1: tags, slots, CPU vertex blend, flat single view, tests
+  (2026-12-01: unit tests, locomotion tests, and the 144 Hz capture pass on
+  the PC build; Quest build checked; the headset round is next)
+- [ ] Slice 2: views (split screen, spectators). The tags, per-view cameras
+  and the unit test are in; the flat redraw still waits on `g_gevrFlatLook.ok`
+  (one view, first person camera: no frames between ticks in split screen,
+  cutscenes, the watch or third person yet)
+- [ ] Slice 3: VR (Quest, PC VR, visionOS), web and mobile parity
+- [ ] Slice 4: GPU skinned meshes (Bean) blend their palettes
