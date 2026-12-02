@@ -266,6 +266,7 @@ f32 g_gevrVolumetricTimeSec = 0.0f;     /* advanced once per lvlRender from g_Cl
  */
 #define GEVR_FX_RADIUS 4096.0f
 static u32 s_gevrPartTag;
+static s32 s_gevrQuadOpen;   /* gevrEffectQuadBegin moved the quad under a matrix of its own */
 /* the flecks drawn since each slot was filled (gevrInterpFirstShow) */
 static u16 s_gevrFleckShown[MAX_FLYING_PARTICLES];
 typedef char gevr_flares_fit[(EXPLOSION_BUFFER_LEN * EXPLOSION_PARTS_LEN
@@ -283,7 +284,10 @@ Gfx *gevrEffectQuadBegin(Gfx *gdl, Vtx *vertices, u32 tagIndex, s32 fresh)
     f32 radius = 0.0f, k1;
     s32 k, v;
 
-    if (tagIndex == 0)
+    /* not interpolating (high refresh off, 60 Hz, a server): the quad as the game
+     * built it, and no matrix taken from the frame's pool */
+    s_gevrQuadOpen = tagIndex != 0 && gevrInterpEnabled();
+    if (!s_gevrQuadOpen)
     {
         return gdl;
     }
@@ -338,8 +342,9 @@ Gfx *gevrEffectQuadBegin(Gfx *gdl, Vtx *vertices, u32 tagIndex, s32 fresh)
 
 Gfx *gevrEffectQuadEnd(Gfx *gdl, u32 tagIndex)
 {
-    if (tagIndex != 0)
+    if (tagIndex != 0 && s_gevrQuadOpen)
     {
+        s_gevrQuadOpen = 0;
         gSPPopMatrix(gdl++, G_MTX_MODELVIEW);
         gDPNoOpTag(gdl++, GEVR_INTERP_TAG_NONE);
     }
