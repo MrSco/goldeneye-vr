@@ -132,6 +132,12 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 }
 s32 pcTestInputKey(s32 scancode) { (void)scancode; return 0; }
 const char *pcTestInputTakeShot(void) { return NULL; }
+s32 pcTestInputTakeBurst(char *name, s32 len)
+{
+    if (name && len > 0) name[0] = '\0';
+    return 0;
+}
+u32 pcTestInputOwnPresses(void) { return 0; }
 s32 pcTestInputPointer(s32 *x, s32 *y) { (void)x; (void)y; return 0; }
 s32 pcTestInputMouse(f32 *fx, f32 *fy) { (void)fx; (void)fy; return 0; }
 s32 pcTestInputLeftDown(void) { return 0; }
