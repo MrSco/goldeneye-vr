@@ -4112,9 +4112,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                     const bool atTable = vr_mr_diorama_active() && gevrSpecView() == GEVR_SPEC_DIORAMA;
                     (void)vr_mr_diorama_set_spectator_overview;
                     if (atTable) {
-                        const bool pan = fabsf(left.x) > 0.3f || fabsf(left.y) > 0.3f;
+                        /* from the deadzone the table moves at (vr_mr_diorama_spectator_input,
+                         * 0.16): a light push was undone by the arena's own framing */
+                        const bool pan = fabsf(left.x) > 0.16f || fabsf(left.y) > 0.16f;
                         if (pan && !gevrSpecArena()) gevrSpecFocus(-1);
-                        gevrSpecVrMoved(pan, fabsf(right.y) > 0.3f);   /* the arena stays where the sticks put it */
+                        gevrSpecVrMoved(pan, fabsf(right.y) > 0.16f);   /* the arena stays where the sticks put it */
                         vr_mr_diorama_spectator_input(left.x, left.y, right.x, right.y, dt);
                     }
                     gevrSpecVrHands(get_button_state(0, "trigger"), get_button_state(1, "trigger"),
