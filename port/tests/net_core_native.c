@@ -2131,6 +2131,24 @@ EXPORT int test_core_watcher_joins(void) {
     netBeginRoundReset(false);
     CHECK(s_lobby_state.slots[4].spectator == NET_SPECTATOR_NONE);   /* and plays the round it loads */
 
+    /* PLAY NEXT ROUND pressed during a match: the match's end keeps it (a player's
+     * READY is cleared as before), and the next round's latch takes them */
+    fixture(0);
+    s_state = NET_STATE_INGAME; s_phase = NET_PHASE_IN_PROGRESS; s_match_ended = false;
+    s_lobby_state.config.mode = NET_MODE_DEATHMATCH;
+    s_lobby_state.config.max_players = 6;
+    s_lobby_state.config.bot_mode = NET_BOT_OFF;
+    s_lobby_state.slots[4].connected = 1;
+    s_lobby_state.slots[4].spectator = NET_SPECTATOR_PERMANENT;
+    s_lobby_state.slots[4].team = NET_TEAM_NONE;
+    s_lobby_state.slots[4].ready = 1;
+    s_lobby_state.slots[1].ready = 1;
+    netHostRoundEnded();
+    CHECK(s_match_ended && s_lobby_state.slots[4].ready == 1 && s_lobby_state.slots[1].ready == 0);
+    netLatchRoundSettings();
+    CHECK(!netSlotIsPermanentSpectator(4));
+    s_match_ended = false;
+
     /* a full 2v2 of people: no place, they keep watching */
     fixture(5);
     s_state = NET_STATE_INGAME; s_phase = NET_PHASE_WARMUP;

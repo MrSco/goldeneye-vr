@@ -2716,8 +2716,12 @@ void netHostRoundEnded(void) {
     netbufWriteU8(&buf, NET_MSG_MATCH_END);
     netbufWriteU8(&buf, (uint8_t)s_host_slot);
     netBroadcastBuf(&buf, NET_CHAN_RELIABLE, ENET_PACKET_FLAG_RELIABLE, NULL);
-    /* Readiness belongs to the next match, including connected spectators. */
-    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) s_lobby_state.slots[i].ready = 0;
+    /* Readiness belongs to the next match; a permanent spectator's READY is its PLAY
+     * NEXT ROUND, taken at the next round's latch (netAdmitWatchers), so it stays
+     * (review, 2026-12-02: pressed during a match, the end wiped it and they kept
+     * watching; it counts for no one's countdown, netLobbyReadyCount) */
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
+        if (s_lobby_state.slots[i].spectator != NET_SPECTATOR_PERMANENT) s_lobby_state.slots[i].ready = 0;
     s_start_requested = true;
     s_vote_requested = s_lobby_state.config.next_round == NET_NEXT_VOTE;
     netBroadcastLobbyState();

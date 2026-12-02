@@ -26,8 +26,9 @@ its NEXT ROUND READY row) asks to play the next round. When that round's roster 
 taken (`netAdmitWatchers`, where `netLatchRoundSettings` freezes it) they play if there
 is room, or take a bot's place and side, as a joiner does; with neither they keep
 watching. A warmup's START reloads for them (`netWarmupSettingsChanged`). The READY
-travels as everyone's (`NET_MSG_LOBBY_READY`, no new message) and a match's end clears
-it as everyone's; a spectator changing their mind stops no one's countdown. Owner,
+travels as everyone's (`NET_MSG_LOBBY_READY`, no new message); a match's end clears
+everyone's READY but a spectator's, which is its PLAY NEXT ROUND for the round after
+(`netHostRoundEnded`); a spectator changing their mind stops no one's countdown. Owner,
 2026-12-02: "I hit ready up, but when the next round started, I was still a spectator".
 
 **Watching instead**: a player's WATCH NEXT ROUND (a row of the match folder and of the
