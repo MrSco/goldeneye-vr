@@ -51,6 +51,11 @@ static void gfx_sp_tri1(int,int,int,bool){
     s_gevrMeshState.clip.invert_y=invert;
 }
 static bool gevr_mesh_params(GfxMeshDrawParams*p){*p={};return true;}
+/* frames between ticks (gevr_interp.h): no slot here, the pose as given */
+#define GEVR_INTERP_BONES 64
+static uint16_t s_interpSlot; static int s_interpSkin;
+static int gevrInterpSkin(uint16_t,const float*,const uint32_t*,const float **shown){*shown=nullptr;return 0;}
+static void gfx_opengl_interp_mesh_slot(uint16_t,int){}
 static void calculate_normal_dir(const Light*,float*){}
 static void gfx_flush(){flushes++;}
 static bool draw(void**gpu,const void*,uint32_t,const uint32_t*,uint32_t,uint32_t,uint32_t,const GfxMeshDrawParams*p){

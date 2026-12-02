@@ -44,6 +44,7 @@ bool camIsPosInScreen(coord3d *pos,f32 margin) { (void)pos;(void)margin; return 
 s32 fogPositionIsVisibleThroughFog(coord3d *pos,f32 range) { (void)pos;(void)range; return 1; }
 f32 getinstsize(Model *model) { (void)model; return 100; }
 s32 g_GlobalTimer,g_gevrExtraPass;
+uint32_t g_gevrInterpDrawView;   /* lv.c: the view drawn (gevr_interp.h gevrInterpFirstShow) */
 stagesetup g_CurrentSetup;
 static PropRecord *activeProps;
 PropRecord *chrpropGetActiveTail(void) { return activeProps; }
