@@ -124,6 +124,16 @@ world up to a tick further back, the objects held at N-2 and then jumped.
   sparks (`explosion.c`, `glass2.c`), glass shards and ragdoll bodies.
 - Untagged draws are world-still: they move only with the camera. That is
   exactly right for rooms, bullet holes, scorch and splats.
+- `GEVR_INTERP_TAG_FRESH` straight after a prop's or an effect's tag: this
+  index was handed to a new thing since it was last drawn in this view and
+  pass (a recycled flare, spark, fleck, shard, prop slot or ragdoll body), so
+  its slots are kept but not paired with the previous frame. Each pool keeps a
+  mask of the (view, pass) pairs that have drawn its slot since it was filled
+  (`gevrInterpFirstShow`, the view from `g_gevrInterpDrawView`) and clears it
+  when it fills the slot. Without it a recycled slot whose old and new places
+  were within the plausibility limits streaked from one to the other.
+- Prop index 0 is a prop like any other (the tag keeps the `0x4000` bit, so
+  index 0 is not "no prop").
 - A matrix is keyed as a joint (its place in segment 3) only once the open tag
   has set a model's matrices: an effect's matrix from the frame's pool can lie
   in the window past a stale segment 3, and was keyed by where the pool put
@@ -139,6 +149,16 @@ A pop restores the slot with the matrix. Each loaded vertex carries its slot,
 so a triangle across two joints (GoldenEye skins characters with matrices per
 joint) gets each corner's own joint. A GPU mesh draw carries the slot that was
 current.
+
+A frame has 4096 slots (`GEVR_INTERP_SLOTS`). A prop is opened only while 256
+are left (`GEVR_INTERP_PROP_RESERVE`, more than the joints of any one model),
+so a prop is interpolated whole or drawn as it is whole, never torn at the
+cap. The game log says how many slots a frame peaked at (`interp: up to N
+slots a frame`, at each 512 passed) and how many props were refused (at powers
+of two). Measured 2026-12-02 on the PC: one view on Dam with six guards spawned
+in front and two grenade blasts peaked at 551; four local views on Dam (the
+co-op play test's `padjoin`, pads joining to four players) stayed under 512.
+Four views each as busy as that blast would need about 2200.
 
 Each slot stores its model-to-eye transform for this frame, E = C * MP (MP the
 model-to-clip matrix, C the eye-from-clip map the replay already uses:
@@ -164,6 +184,11 @@ or 8 m a tick) is drawn as it is.
 - Ring draws with any moving slot: their vertices are kept on the CPU at the
   record (with their slots) and each refresh writes corrected copies into
   fresh space in the same ring segment (fenced with it), then draws those.
+  The rewrite runs once per refresh (keyed by `gevrInterpRedrawSerial` and the
+  recording; both eyes of a stereo replay share it), not at all when nothing
+  moved (`gevrInterpRedrawMoving`), and all or nothing: if the segment cannot
+  hold every moved draw's copy, the refresh draws the kept frame as it is and
+  the log says so, rather than moving some props and not others.
 - GPU mesh draws: the draw's model-to-clip matrix is corrected (one matrix).
 - GPU skinned meshes (Bean's bodies): the body is a slot like any other, and
   its pose, 64 bones relative to it, is kept with the slot
@@ -195,8 +220,17 @@ Two ways to move the camera between ticks:
   (`gfx_flat_view_moves`; the tick's frame and every refresh, the portal
   scissors and the smoke batches too). A camera that jumps (a spectator
   switching whom it follows, a respawn: past 35 degrees or 8 m a tick) or a
-  cut is shown where the game put it. The frame pump asks for frames between
-  ticks whenever a view's camera moved on (`flatRedrawable`).
+  cut is shown where the game put it. A cut is kept until a frame consumes
+  it, so a tick drawn without a frame cannot lose it. The frame pump asks for
+  frames between ticks whenever a view's camera moved on (`flatRedrawable`).
+  The flat clock is aligned to the walk history only when its newest pose is
+  this tick's (`gevrInterpAlignFresh`): split screen and spectators do not
+  feed the walk history, and aligning to its frozen anchor held their views a
+  tick behind.
+
+The screen pass of VR (the virtual screen's menus and HUD) begins the
+interpolator with no view like any other pass, so it never pairs against the
+eye pass's frame.
 
 In VR the head's own history (`vr_openxr.cpp`, counted in game frames) is the
 timeline: the interpolator is aligned to its newest pose's time
@@ -217,7 +251,9 @@ offsets at a fixed radius (within 1/8192 of the size). Tagged with the part
 refresh. Flying debris flecks already had a matrix each and are tagged by
 index (`_FLECK_`); so are ragdoll bodies (`gevr_ragdoll.c`, joint by joint,
 cut caps included) and the shards of broken glass (`glass.c`). The
-volumetric explosions (off by default) keep their own batch.
+volumetric explosions (off by default) keep their own batch. With high
+refresh off a quad is built as before, under the room's matrix, with no matrix
+of its own from the frame's pool.
 
 ### What steps at 60 on purpose
 
@@ -235,8 +271,14 @@ A frame between ticks replays the game frame's kept draws, which needs their
 vertices kept. Without `GL_EXT_buffer_storage` / `ARB_buffer_storage` (WebGL2,
 ANGLE on Metal) there was no mapped ring and nothing was kept, so these drew
 nothing between ticks. The staged ring written for the Vision Pro (three
-segments in memory, each uploaded whole once for a replay) now serves every
-GL without a mapped ring. `GEVR_GL_STAGED=1` forces it on a PC for tests.
+segments in memory) now serves every GL without a mapped ring, but only while
+a flat frame wants frames between ticks (`gfx_opengl_staged_ring_want`): with
+high refresh off or a 60 Hz screen these GLs draw with `glBufferData` per draw
+as before and the ring is freed. The Vision Pro keeps it always. Each
+segment's buffer grows by half again when it must and a replay uploads only
+what was written since the last upload (`glBufferSubData`), so neither the
+refreshes nor the second eye send the segment again. `GEVR_GL_STAGED=1`
+forces it on a PC for tests.
 
 ## Retiring #274
 
@@ -265,6 +307,33 @@ mouse look at zero added latency.
   spectator's jump and a cut not blended, the views a frame pairs, the
   headset's alignment by its newest pose, and skins (two at one slot, another
   run of one, each bone at the tick and a refresh).
+- `interp_native.c`, from the PR #394 review (each fails without its fix):
+  prop 0's opaque pass pairs (`test_prop_zero`); a FRESH slot is kept but not
+  paired, its next frame pairs, per view and pass (`test_fresh`); a prop past
+  the reserve is refused whole and counted, the peak is kept
+  (`test_slot_cap`); a cut sent on a tick with no frame survives to the next;
+  a stale walk anchor is not aligned to.
+- `test_interp_passes.py`: every display-list run in `gfx_pc.cpp` begins the
+  interpolator first (the VR screen pass did not).
+- `test_staged_ring.py`: against a counting GL, a replay uploads its segment
+  once a game frame and then only what each refresh appends, the buffer grows
+  within the segment, and the ring exists (and holds memory) only while
+  wanted; the Vision Pro keeps it always and only it allocates at init.
+- `test_interp_rewrite.py`: the production rewrite against stand-ins: a
+  second eye at the same refresh writes nothing again, a new refresh or a new
+  recording writes anew, a refresh where nothing moved writes nothing, and a
+  segment that holds one of two moved draws moves neither (and logs).
+- `test_effect_quads.py`: with high refresh off an effect quad takes no
+  matrix and draws under the room's as before; interpolating it is tagged,
+  FRESH when asked, its corners at a fixed radius.
+- `test_interp_fresh_pools.py` (the class guard): every object tag the game
+  sends (props, effects, shards, bodies, any kind added later) is followed by
+  a FRESH send gated on a shown mask, each mask is cleared where its pool
+  fills a slot, and an effect quad passing 0 says why (flares and smoke are
+  never drawn on the tick their slot is filled). On the code before the fix
+  it names all nine sites.
+- `test_bean_joint_draw.py` and `test_locomotion.py` know the interpolator's
+  tags and clock (they were broken by it).
 - Hidden PC frame capture (`tools/gevr_interp_capture.py`): Dam at 144 Hz,
   armed guards spawned in front of Bond, shot at (one reacts, the others
   stand), then thrown by the kill hook (their guns fly). Every frame shown is
@@ -283,7 +352,11 @@ mouse look at zero added latency.
   steps are logged, not judged, as new flames appear on ticks. `--split`:
   couch co-op of two on Dam, both players turning, then backing away and
   turning the other way; each half of the screen is checked on its own, and
-  the control draws nothing between ticks. `--bean DIR`: the XBLA art (GPU
+  the control draws nothing between ticks. A fourth burst (`firing`) holds
+  the trigger for a second with the view pitched at the floor: sparks and
+  flecks recycle their slots while it is captured. Boom and firing are judged
+  on frames between ticks (no step over 4x the median); a repeat counts only
+  among frames where something else moved. `--bean DIR`: the XBLA art (GPU
   skinned guards). `--staged`: the staged vertex ring the web and ANGLE builds
   draw with. Each run also logs how many slots paired on each tick.
 - Co-op play test with two hidden PC copies: both screens' worlds match on
@@ -291,8 +364,16 @@ mouse look at zero added latency.
 - Quest: by hand on the headset (lock files), then purge media and sleep it.
   The game's log says `interp: VR frames between ticks on (display period
   11.11 ms)` at 90 Hz, and every 30 s how many slots a frame keeps and how many
-  paired. 2026-12-01: tried, but the headset lost tracking in the dark room
-  and the game's log cannot be pulled over adb; still to do, in the headset.
+  paired; these lines are in logcat (tag `GoldenEye`), though `files/gevr.log`
+  cannot be pulled. 2026-12-02 (Quest 3, plugged in, `DisplayHz=120`, Dam, the
+  same two turns each run, VrApi's lines): it turns on (8.33 ms) and pairs
+  99.9-100% of 121-129 slots, but in the Diorama (`MixedReality=2`) it costs
+  the frame rate: 94-102 of 120 fps, App (GPU) 7.2-7.9 ms, about 20 stale
+  frames a second. The same build with VR interpolation forced off: 120/120,
+  6.26 ms (the 0.5.33 release: 120/120, 6.3 ms). With MR off both hold 120
+  (4.06 vs 4.07 ms), but that view kept only 7 slots. **Open, blocks VR:** find
+  what the GPU pays per moving slot (suspect: rewritten draws no longer merge
+  with their neighbours, so more draw calls) and profile a busy non-MR scene.
 
 ## Status
 
@@ -305,7 +386,8 @@ mouse look at zero added latency.
   `--split` capture passes at 144 Hz on the PC build)
 - [ ] Slice 3: VR (Quest, PC VR, visionOS) wired (the eye pass begins the
   interpolator on the XR clock, refreshes prepare at their display time);
-  headset round pending. Web and mobile share the flat code; the staged ring
+  2026-12-02 headset round: it draws between ticks and pairs, but costs about
+  1.3 ms of GPU in the Diorama at 120 Hz and drops to ~98 fps (see Tests). Web and mobile share the flat code; the staged ring
   now serves the web, iPhone and Apple TV (the `--staged` capture passes on
   the PC; not yet run in a browser or on the devices)
 - [x] Slice 4: GPU skinned meshes (Bean) blend their bones (unit test, and

@@ -65,8 +65,18 @@ tools/gevr_interp_capture.py (two hidden copies at 144 Hz on Dam: single,
 `--split`, `--bean`, `--staged`, with a grenade-blast burst; pairing 99.7%+ per
 tick) and the two-copy co-op play test (11/11) all pass; the Quest build
 compiles. VR is wired (XR display clock) but not yet checked on the headset.
-Still open: the headset round, a browser and device run of the staged ring,
-retiring the #274 camera-only names.
+2026-12-02: the PR #394 review's ten findings fixed, one commit each, each with
+a test that fails without it (prop 0, the split-screen clock, the staged ring
+uploading only what is new and only while wanted, recycled pool slots sent
+FRESH with a class guard, the two broken tests, the VR screen pass, sticky
+cuts, props whole at the slot cap, the old path when off, effect quads taking
+no matrix when off); rebased onto t3/release-0.5.34 1740509b; all captures
+(now with a sustained-fire burst) and co-op pass again. Headset round
+(Quest 3, 120 Hz, plugged in): VR draws between ticks and pairs 99.9%, but
+in the Diorama it drops to 94-102 of 120 fps (GPU 7.2-7.9 ms; the same build
+with VR interpolation off holds 120 at 6.26 ms). That blocks VR.
+Still open: the VR GPU cost, a browser and device run of the staged ring,
+retiring the #274 camera-only names, a per-prop teleport epoch (review nit).
 **Before it:** v0.5.32 (versionCode 145, protocol 30), 2026-11-29, tag on
 971bf4db ([notes](docs/releases/v0.5.32.md)): #377's four reports (PR #378):
 shot guard guns sync, the flat game's fast-screen redraws online, the watch's
