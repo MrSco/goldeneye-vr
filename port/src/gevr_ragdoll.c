@@ -2,6 +2,7 @@
  * presentation snapshots, not actors: all modes use the same local settings,
  * and respawns, AI removal and network authority never depend on physics. */
 #include "gevr_ragdoll_internal.h"
+#include "gevr_interp.h"
 #include <string.h>
 #include "model.h"
 #include "chr.h"
@@ -1580,6 +1581,9 @@ Gfx *gevrRagdollRender(Gfx *gdl)
         render.fogcolour.word=((u32)shade.r<<24)|((u32)shade.g<<16)|((u32)shade.b<<8)|(u32)shade.a;
         /* VR_FADE_DEPTH as chrRenderProp: fading, his solid pixels write depth */
         if(alpha<255)gDPNoOpTag(render.gdl++,0x56620000u|(u8)alpha);
+        /* frames between ticks (docs/high-refresh.md): a falling body is this body,
+         * paired with itself a tick earlier, joint by joint */
+        gDPNoOpTag(render.gdl++,GEVR_INTERP_TAG_BODY(i));
         s_capView=b;
         subdraw(&render,&b->model);
         s_capView=NULL;
@@ -1591,6 +1595,7 @@ Gfx *gevrRagdollRender(Gfx *gdl)
             gdl=rdDrawCaps(b,render.gdl);
             b->alpha=own;
         }
+        gDPNoOpTag(gdl++,GEVR_INTERP_TAG_NONE);
         bondviewTransformManyPosToViewMatrix(b->model.render_pos,b->matrices);
     }
     return gdl;
@@ -1812,10 +1817,12 @@ Gfx *gevrRagdollRenderMrRoom(Gfx *gdl)
         render.fogcolour.word = ((u32)b->shade.r << 24) | ((u32)b->shade.g << 16) | ((u32)b->shade.b << 8) | (u32)b->shade.a;
 
         if (alpha < 255) gDPNoOpTag(render.gdl++, 0x56620000u | (u8)alpha);
+        gDPNoOpTag(render.gdl++, GEVR_INTERP_TAG_BODY(i));   /* frames between ticks */
         s_capView = NULL; /* local world-space hub for MR cut caps */
         subdraw(&render, &b->model);
         if (alpha < 255) gDPNoOpTag(render.gdl++, 0x56620000u | 0xFFu);
         gdl = rdDrawCaps(b, render.gdl);
+        gDPNoOpTag(gdl++, GEVR_INTERP_TAG_NONE);
         bondviewTransformManyPosToViewMatrix(b->model.render_pos, b->matrices);
     }
     return gdl;

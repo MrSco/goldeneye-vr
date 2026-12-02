@@ -2,6 +2,9 @@
 #include <limits.h>
 #include <music.h>
 #include "glass.h"
+#ifdef GEVR
+#include "gevr_interp.h"
+#endif
 #include "image_bank.h"
 #include "lv.h"
 #include "math_atan2f.h"
@@ -292,12 +295,19 @@ Gfx *glassRenderShards(Gfx *gdl)
 
             matrix_4x4_f32_to_s32(&mtxf, (Mtxf *)mtx);
 
+#ifdef GEVR
+            /* frames between ticks (docs/high-refresh.md): a falling shard is this shard */
+            gDPNoOpTag(gdl++, GEVR_INTERP_TAG_SHARD(i));
+#endif
             gSPMatrix(gdl++, osVirtualToPhysical(mtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
             gSPVertex(gdl++, osVirtualToPhysical(&WINDOW_PIECE(i)->v1x), 3, 0);
             gSP1Triangle(gdl++, 0, 1, 2, 0);
         }
     }
     #undef WINDOW_PIECE
+#ifdef GEVR
+    gDPNoOpTag(gdl++, GEVR_INTERP_TAG_NONE);
+#endif
 
     gSPClearGeometryMode(gdl++, G_LIGHTING | G_TEXTURE_GEN);
     /* (u32) truncated these matrix pointers into the display list. Use the
