@@ -56,6 +56,11 @@ static bool s_eyePresent, s_eyeRec, s_flatRec, s_eyeReady, s_eyeSpilled, s_eyeCl
 static int s_eyeHand=-1, boundProgram=1, current_framebuffer=0;
 static float s_eyeProj[16], s_eyeHeadP[2], s_eyePresentationVP[16], s_eyePresentDelta[16];
 static std::vector<ShaderProgram*> s_eyePresentationPrograms;
+/* gfx_opengl.cpp's views frame (split screen, spectators: docs/high-refresh.md): off here */
+#define GEVR_VIEW_NONE 8
+static bool s_viewMode;
+static float s_viewProj[GEVR_VIEW_NONE + 1][16], s_viewVP[GEVR_VIEW_NONE + 1][16];
+static inline int gevr_cur_view(void) { return GEVR_VIEW_NONE; }
 static std::vector<int> s_eyeDraws, s_eyeVolBatches;
 static std::vector<float> s_interpFloats;      // frames between ticks (gevr_interp.c): the recording clears them
 static std::vector<uint16_t> s_interpSlots;

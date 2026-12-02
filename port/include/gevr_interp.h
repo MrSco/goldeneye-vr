@@ -52,6 +52,13 @@ extern "C" {
  * this frame leaves out (a muzzle flash, a dropped gun). Untagged models are
  * counted in drawing order. */
 #define GEVR_INTERP_TAG_MODEL(id) (0x56680000u | 0x2000u | (((uint32_t)(id)) & 0x1FFFu))
+/* a model's id for its tag: from the model instance, the same every frame while
+ * it lives (objecthandler.c drawjointlist). Two of one prop's models sharing an
+ * id (1 in 8192 a pair) are told apart by drawing order, as untagged ones are. */
+static inline uint32_t gevrInterpModelId(const void *model)
+{
+    return (uint32_t)((((uintptr_t)model >> 4) * 2654435761u) >> 19) & 0x1FFFu;
+}
 
 #define GEVR_INTERP_VIEWS 8
 #define GEVR_INTERP_SLOTS 4096

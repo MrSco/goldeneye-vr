@@ -42,6 +42,7 @@ runtime = [
     'extern "C" void gevrVrMarkRedrawn(void)',
 ]
 backend = [
+    'static void gevr_proj_times(const float* P, const float* delta, float M[16])',
     'static void gevr_eye_proj_times(const float* delta, float M[16])',
     'void gfx_vr_eye_record(bool on, const float* proj, bool invert_y, const float* presentation)',
     'void gfx_vr_eye_hand(int ctrl)',

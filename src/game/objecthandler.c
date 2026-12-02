@@ -6,12 +6,6 @@
 #ifdef GEVR
 #include "gevr_bean.h"
 #include "gevr_interp.h"
-/* frames between ticks (gevr_interp.h GEVR_INTERP_TAG_MODEL): a model's own id,
- * the same every frame while the model lives */
-static u32 gevrInterpModelId(const void *model)
-{
-    return (u32)((((uintptr_t)model >> 4) * 2654435761u) >> 19) & 0x1FFFu;
-}
 #endif
 #include "model.h"
 
