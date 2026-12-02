@@ -118,6 +118,17 @@ int gevrLocomotionSnapshot(GevrLocomotionHistory *h, const float position[3],
             gevrLocomotionReset(h);
             h->resetReason = GEVR_LOCO_RESET_CLOCK;
             reset = 1;
+        } else if (now + 2000000 < expected) {
+            /* The pump runs a tick at most its 2 ms slack before the tick is
+             * due, so a frame earlier than that shows the clock was seeded by
+             * a late frame (the first after a teleport or a load, a hitch):
+             * the clock and what it has timed move back to it. Seeded late,
+             * every frame showed the world up to a tick further back than the
+             * delay, and the objects' blend (gevr_interp.c) ran out of frames
+             * and held (docs/high-refresh.md). */
+            const int64_t early = expected - 2000000 - now;
+            h->anchorTime -= early;
+            for (unsigned i = 0; i < h->count; i++) h->poses[i].time -= early;
         }
     }
     if (!h->count) {
