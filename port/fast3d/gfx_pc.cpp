@@ -252,7 +252,25 @@ static void gevr_vr_interp_begin(void) {
     int64_t now = 0, period = 0, pose = 0;
     const bool clock = gevrVrInterpClock(&now, &period, &pose) != 0;
     if (clock && pose) gevrInterpAlignLatest(pose);
-    gevrInterpFrameBegin(now, period, clock && !off && period < GEVR_INTERP_TICK_NS * 95 / 100);
+    // the game frame before this one: how many of its slots paired (read before the reset)
+    static unsigned frames, slots, matched;
+    unsigned s = 0, m = 0, moving = 0;
+    gevrInterpStats(&s, &m, &moving);
+    slots += s;
+    matched += m;
+    const bool on = clock && !off && period < GEVR_INTERP_TICK_NS * 95 / 100;
+    static int was = -1;
+    if ((int)on != was) {   // the headset's rate decides: 72 Hz and up draw between ticks
+        was = on;
+        sysLogPrintf(LOG_NOTE, "interp: VR frames between ticks %s (display period %.2f ms)",
+                     on ? "on" : "off", (double)period / 1e6);
+    }
+    if (++frames >= 1800) {   // every 30 s of game frames
+        sysLogPrintf(LOG_NOTE, "interp: VR %u slots a frame, %.1f%% paired", slots / frames,
+                     slots ? 100.0 * matched / slots : 0.0);
+        frames = slots = matched = 0;
+    }
+    gevrInterpFrameBegin(now, period, on);
 }
 extern "C" int gevrVrRedrawHandDelta(int hand, float out[16]);
 extern "C" int gevrVrRedrawBodyDelta(float out[16]);
