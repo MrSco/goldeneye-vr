@@ -27,20 +27,28 @@ extern "C" {
 /* ...g_Props[index], in its opaque (0) or alpha (1) pass */
 #define GEVR_INTERP_TAG_PROP(index, pass) \
     (0x56680000u | 0x4000u | ((((uint32_t)(index)) & 0x1FFFu) << 1) | (((uint32_t)(pass)) & 1u))
+/* ...a shard of broken glass (glass.c, 200 at most): past g_Props' indices */
+#define GEVR_INTERP_SHARD_BASE 7680u
+#define GEVR_INTERP_TAG_SHARD(piece) GEVR_INTERP_TAG_PROP(GEVR_INTERP_SHARD_BASE + (uint32_t)(piece), 0)
+/* ...a body that is no prop (a ragdoll, gevr_ragdoll.c): past g_Props' indices */
+#define GEVR_INTERP_BODY_BASE 7936u
+#define GEVR_INTERP_TAG_BODY(body) GEVR_INTERP_TAG_PROP(GEVR_INTERP_BODY_BASE + (uint32_t)(body), 0)
 /* ...the view of player n (split screen, spectators): set at each view's start */
 #define GEVR_INTERP_TAG_VIEW(view) (0x56680000u | 0x8000u | (((uint32_t)(view)) & 0xFFu))
 
 #define GEVR_INTERP_VIEWS 8
 #define GEVR_INTERP_SLOTS 4096
+#define GEVR_INTERP_SKINS 64   /* skinned meshes a frame keeps the bones of */
+#define GEVR_INTERP_BONES 64   /* gevr_skin_mesh.h GEVR_SKIN_BONES */
 #define GEVR_INTERP_TICK_NS 16666667LL
 
 /* The game, each tick, for every view this screen draws: where its camera is
  * (world units, as bondviewUpdateCameraMatrices takes it), the world scale
- * the matrices carry (D_800364CC), the view's projection scales (P00, P11)
- * and the retrace sequence of the tick. cut: a jump (a level start, a
- * teleport, a respawn, a camera switch): nothing blends across it. */
+ * the matrices carry (D_800364CC), the view's projection (g_viProjectionMatrixF,
+ * row vectors) and the retrace sequence of the tick. cut: a jump (a level
+ * start, a teleport, a respawn, a camera switch): nothing blends across it. */
 void gevrInterpCamera(int view, const float position[3], const float look[3], const float up[3],
-                      float scale, float p00, float p11, uint32_t sequence, int cut);
+                      float scale, const float proj[16], uint32_t sequence, int cut);
 
 /* fast3d, building a game frame's picture. now: the renderer's present clock,
  * period: the display's refresh period (ns). enabled: frames between ticks are
@@ -50,6 +58,10 @@ void gevrInterpFrameBegin(int64_t now, int64_t period, int enabled);
  * (its locomotion history's anchor), so what walks beside the player and the
  * player's own walk are shown at the same moment. */
 void gevrInterpAlign(int64_t anchorTime, uint32_t anchorSequence);
+/* The same, from the walk's newest pose: the tick of the newest camera handed
+ * over (gevrInterpCamera) was at time. For a history that counts its own ticks
+ * (the headset's, by game frame). */
+void gevrInterpAlignLatest(int64_t time);
 int gevrInterpEnabled(void);
 void gevrInterpTag(uint32_t tag);
 /* segment 3 (a model's matrices) was set: the next model of the tagged prop */
@@ -63,9 +75,36 @@ uint16_t gevrInterpMatrix(const float mp[4][4], int joint);
 const float *gevrInterpTickFix(uint16_t slot);
 /* Its view's projection scales (P00, P11) */
 void gevrInterpSlotProjection(uint16_t slot, float *p00, float *p11);
+
+/* Views (split screen, spectators, third person, cutscenes): the view whose
+ * draws the renderer is taking now (the last view tag; 0 before any, 8 and up
+ * a pass that is not shown), its projection as the game gave it (row vectors;
+ * 0 when the view has no camera this frame), and which views' cameras moved
+ * on from the frame before (a bit each), so the frames between ticks can move
+ * each view's camera as well as what it sees. */
+int gevrInterpView(void);
+int gevrInterpViewProjection(int view, float out[16]);
+unsigned gevrInterpViewsPaired(void);
+/* A view's camera move from the game frame's to where the delayed timeline has
+ * it, in the game frame's eye space (column-major 4x4: a point as that frame's
+ * camera saw it, as the shown camera sees it). redraw 0: the frame drawn now
+ * (gevrInterpFrameBegin's target), 1: the refresh gevrInterpRedrawPrepare set
+ * up. 0 when the view's camera did not move on (a cut, no camera). */
+int gevrInterpViewDelta(int view, int redraw, float out[16]);
 /* Where the frame drawn now shows things: 0 the frame before last, 1 the last,
  * below 0 further back (-1 the one before that) */
 float gevrInterpTickAlpha(void);
+
+/* A skinned mesh drawn at a slot (Bean's GPU skins): its bones, GEVR_INTERP_BONES
+ * rows of a 3x4 affine (row-major) relative to the slot's placement, and which are
+ * valid (a bit each). The bones are blended on the same timeline as the slot, so
+ * a body's pose moves between ticks as well as the body. Returns 1 + the skin's
+ * entry (0: not kept) and sets *shown to the rows the frame drawn now shows, or to
+ * NULL when they are drawn as given. The same rows again at a slot are the same
+ * skin (another run of its mesh). */
+int gevrInterpSkin(uint16_t slot, const float *rows, const uint32_t valid[2], const float **shown);
+/* the rows for the refresh gevrInterpRedrawPrepare set up, or NULL as kept */
+const float *gevrInterpRedrawSkin(int skin);
 
 /* A refresh redrawing the last game frame: each slot's move from how that frame
  * drew it to where it is now. Returns the number of slots that move. */

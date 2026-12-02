@@ -954,7 +954,8 @@ static std::vector<float> s_interpFloats;
 static std::vector<uint16_t> s_interpSlots;
 static uint32_t s_keepInterp, s_keepInterpFloat;   // gevr_eye_keep: the draw's, 0 none
 extern "C" void gfx_opengl_interp_batch(const uint16_t* slots) { s_interpBatch = slots; }
-extern "C" void gfx_opengl_interp_mesh_slot(uint16_t slot) { s_interpMeshSlot = slot; }
+static int s_interpMeshSkin;             // ... and its skin's bones (gevrInterpSkin), 0 none
+extern "C" void gfx_opengl_interp_mesh_slot(uint16_t slot, int skin) { s_interpMeshSlot = slot; s_interpMeshSkin = skin; }
 
 /* The early tick's eye pass (gfx_pc.cpp): kept for the replay that draws it once its
  * XR frame has begun, not drawn (nothing may touch the eye image before then). */
@@ -965,6 +966,23 @@ static inline bool gevr_eye_draw_deferred(void)
 }
 static float s_eyeProj[16], s_eyeHeadP[2], s_eyePresentationVP[16];
 static int s_eyeHand = -1;
+/*
+ * Views (docs/high-refresh.md): split screen, a spectator, third person, a cutscene.
+ * When no one mouse-turned view is moved by the look (flat_headset.c), the frames
+ * between ticks move each view's camera as the interpolator has it (gevr_interp.h
+ * gevrInterpViewDelta), with that view's own projection. [8]: draws of no view.
+ */
+#define GEVR_VIEW_NONE 8
+static bool s_viewMode, s_viewModeWanted;
+static float s_viewProj[GEVR_VIEW_NONE + 1][16];   // as s_eyeProj: GL columns, y as the target holds it
+static float s_viewMove[GEVR_VIEW_NONE + 1][16];   // the camera's move (column-major), identity without one
+static float s_viewVP[GEVR_VIEW_NONE + 1][16];     // projection x move
+static void gevr_proj_times(const float* P, const float* delta, float M[16]);
+static inline int gevr_cur_view(void)
+{
+    const int v = gevrInterpView();
+    return s_viewMode && v >= 0 && v < GEVR_VIEW_NONE ? v : GEVR_VIEW_NONE;
+}
 static bool s_eyePresent;
 static std::vector<struct ShaderProgram*> s_eyePresentationPrograms;
 static void gevr_eye_keep(GLint first, GLsizei count, bool lineMode);
@@ -3496,14 +3514,17 @@ static void gevr_eye_present_draw(void) {
     /* Presentation-only correction on fresh eye and flat high-refresh draws.
      * Scope captures and held/screen-locked gun geometry keep camera-relative poses. */
     if ((use_multiview || s_flatRec) && s_curPrg && s_curPrg->reprojLocation >= 0) {
-        static int s_uniPresentation = -1;
+        static int s_uniPresentation = -1, s_uniPresentView = -1;
         const bool present = s_eyePresent && s_eyeHand < 0 && !gForceFlatShaderForMenu
                           && (use_multiview ? !gVrFlatPass : current_framebuffer == 0);
-        if (!s_uniCacheValid || s_uniPresentation != (int)present) {
+        const int view = s_viewMode ? gevr_cur_view() : -1;   // a views frame: each view's own camera
+        if (!s_uniCacheValid || s_uniPresentation != (int)present || (present && view != s_uniPresentView)) {
             glUniform1i(s_curPrg->reprojLocation, present ? 1 : 0);
+            s_uniPresentView = view;
             if (present) {
-                glUniformMatrix4fv(s_curPrg->reprojVPLocation, 1, GL_FALSE, s_eyePresentationVP);
-                glUniform2f(s_curPrg->scopeHeadPLocation, s_eyeHeadP[0], s_eyeHeadP[1]);
+                glUniformMatrix4fv(s_curPrg->reprojVPLocation, 1, GL_FALSE, view >= 0 ? s_viewVP[view] : s_eyePresentationVP);
+                glUniform2f(s_curPrg->scopeHeadPLocation, view >= 0 ? s_viewProj[view][0] : s_eyeHeadP[0],
+                            view >= 0 ? s_viewProj[view][5] : s_eyeHeadP[1]);
                 if (std::find(s_eyePresentationPrograms.begin(), s_eyePresentationPrograms.end(), s_curPrg) == s_eyePresentationPrograms.end())
                     s_eyePresentationPrograms.push_back(s_curPrg);
             }
@@ -3975,6 +3996,8 @@ struct GevrEyeDraw {
     uint32_t interp;       // what moves on its own (gevr_interp.h): 1 + its first vertex's slot in s_interpSlots, 0 none
     uint32_t interpFloat;  // its first vertex's floats in s_interpFloats
     uint16_t meshSlot;     // a static mesh's slot (its whole matrix), 0 none
+    int16_t meshSkin;      // a skinned mesh's bones (gevrInterpSkin), 0 none
+    uint8_t view;          // its view (gevr_cur_view), GEVR_VIEW_NONE outside a views frame
 };
 
 static std::vector<GevrEyeDraw> s_eyeDraws;
@@ -4012,6 +4035,7 @@ void gfx_vr_eye_record(bool on, const float* proj, bool invert_y, const float* p
         s_eyePresentationPrograms.clear();
         s_uniCacheValid = false;
         s_eyePresent = presentation && proj && !invert_y && fabsf(proj[0]) > 1e-6f && fabsf(proj[5]) > 1e-6f;
+        s_viewMode = false;
         // needs the mapped ring (each draw's vertices stay put) and the plain y
         s_eyeRec = proj != NULL && s_pmPtr != NULL && !invert_y
                 && fabsf(proj[0]) > 1e-6f && fabsf(proj[5]) > 1e-6f;
@@ -4079,7 +4103,8 @@ void gfx_flat_record(bool on, const float* proj, bool invert_y, const float* pre
         s_eyePresentationPrograms.clear();
         s_uniCacheValid = false;
         s_flatRec = s_eyeRec = proj != NULL && s_pmPtr != NULL && fabsf(proj[0]) > 1e-6f && fabsf(proj[5]) > 1e-6f;
-        s_eyePresent = s_eyeRec && presentation != NULL;
+        s_viewMode = s_eyeRec && presentation == NULL && s_viewModeWanted;
+        s_eyePresent = s_eyeRec && (presentation != NULL || s_viewMode);
         if (s_eyeRec) {
             memcpy(s_eyeProj, proj, sizeof(s_eyeProj));
             if (invert_y) {
@@ -4087,9 +4112,20 @@ void gfx_flat_record(bool on, const float* proj, bool invert_y, const float* pre
             }
             s_eyeHeadP[0] = s_eyeProj[0];
             s_eyeHeadP[1] = s_eyeProj[5];
-            if (s_eyePresent) {
+            if (presentation != NULL) {
                 memcpy(s_eyePresentDelta, presentation, sizeof(s_eyePresentDelta));
                 gevr_eye_proj_times(presentation, s_eyePresentationVP);
+            }
+            // each view's own projection, as the game gave it (gevr_interp.h)
+            for (int v = 0; v <= GEVR_VIEW_NONE; v++) {
+                float* P = s_viewProj[v];
+                if (v == GEVR_VIEW_NONE || !gevrInterpViewProjection(v, P) || fabsf(P[0]) < 1e-6f || fabsf(P[5]) < 1e-6f) {
+                    memcpy(P, proj, sizeof(s_viewProj[v]));
+                }
+                if (invert_y) {
+                    for (int c = 0; c < 4; c++) P[c * 4 + 1] = -P[c * 4 + 1];
+                }
+                gevr_proj_times(P, s_viewMove[v], s_viewVP[v]);
             }
         }
     } else {
@@ -4103,6 +4139,29 @@ void gfx_flat_record(bool on, const float* proj, bool invert_y, const float* pre
         if (s_curPrg) glUseProgram(s_curPrg->opengl_program_id);
         s_uniCacheValid = false;
     }
+}
+
+/*
+ * flat_headset.c: each view's camera move for the frame about to be kept (the tick's,
+ * before gfx_flat_record) or redrawn (before gfx_flat_redraw_frame): moves[v] when
+ * bit v of mask is set, else the view stays as the game frame drew it. NULL: no
+ * views frame (one mouse-turned view, or nothing between ticks).
+ */
+void gfx_flat_view_moves(const float* moves, unsigned mask)
+{
+    static const float kId[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+    s_viewModeWanted = moves != NULL;
+    for (int v = 0; v <= GEVR_VIEW_NONE; v++) {
+        const bool have = moves != NULL && v < GEVR_VIEW_NONE && ((mask >> v) & 1u);
+        memcpy(s_viewMove[v], have ? moves + v * 16 : kId, sizeof(s_viewMove[v]));
+        gevr_proj_times(s_viewProj[v], s_viewMove[v], s_viewVP[v]);
+    }
+}
+
+// whether the frame kept last is moved per view (gfx_pc.cpp, the redraw)
+bool gfx_flat_view_mode(void)
+{
+    return s_viewMode;
 }
 
 // gfx_pc.cpp: whether gfx_vr_eye_record would keep this pass (s_eyeRec's test)
@@ -4143,7 +4202,7 @@ static bool gevr_eye_draw_joins(const GevrEyeDraw& a, const GevrEyeDraw& b)
         || memcmp(a.depth, b.depth, sizeof(a.depth)) != 0
         || memcmp(a.viewport, b.viewport, sizeof(a.viewport)) != 0
         || memcmp(a.scissor, b.scissor, sizeof(a.scissor)) != 0
-        || (a.interp != 0) != (b.interp != 0) || a.meshSlot != b.meshSlot
+        || (a.interp != 0) != (b.interp != 0) || a.meshSlot != b.meshSlot || a.view != b.view
         || (a.interp && (b.interp != a.interp + (uint32_t)a.count ||
                          b.interpFloat != a.interpFloat + (uint32_t)a.count * (uint32_t)a.prg->num_floats))) {
         return false;
@@ -4214,6 +4273,8 @@ static void gevr_eye_keep(GLint first, GLsizei count, bool lineMode)
     d.interp = s_keepInterp;
     d.interpFloat = s_keepInterpFloat;
     d.meshSlot = d.mesh ? s_interpMeshSlot : 0;
+    d.meshSkin = d.mesh ? (int16_t)s_interpMeshSkin : 0;
+    d.view = (uint8_t)gevr_cur_view();
     s_eyeClearDepth = false;
     ++s_eyeKept;
     if (!s_eyeDraws.empty() && gevr_eye_draw_joins(s_eyeDraws.back(), d)) {
@@ -4242,17 +4303,22 @@ static void gevr_eye_capture_restored(const GLint vp[4], const GLint scissor[4])
 }
 
 /* projection x a move in the game frame's camera space */
-static void gevr_eye_proj_times(const float* delta, float M[16])
+static void gevr_proj_times(const float* P, const float* delta, float M[16])
 {
     for (int c = 0; c < 4; c++) {
         for (int r = 0; r < 4; r++) {
             float v = 0.0f;
             for (int k = 0; k < 4; k++) {
-                v += s_eyeProj[k * 4 + r] * delta[c * 4 + k];
+                v += P[k * 4 + r] * delta[c * 4 + k];
             }
             M[c * 4 + r] = v;
         }
     }
+}
+
+static void gevr_eye_proj_times(const float* delta, float M[16])
+{
+    gevr_proj_times(s_eyeProj, delta, M);
 }
 
 /*
@@ -4417,13 +4483,14 @@ static GLsizeiptr gevr_interp_rewrite(void)
     s_interpFirst.assign(s_eyeDraws.size(), -1);
     GLsizeiptr need = s_eyeNeed;
     if (s_interpSlots.empty() || s_pmPtr == NULL || s_eyeSeg < 0 || s_pmSeg != s_eyeSeg) return need;
-    const float p00 = s_eyeHeadP[0], p11 = s_eyeHeadP[1];   // as the kept draws hold y (gfx_flat_record)
-    const float p22 = s_eyeProj[10], p32 = s_eyeProj[14];
-    if (fabsf(p00) < 1e-6f || fabsf(p11) < 1e-6f) return need;
     const GLsizeiptr base = gevr_pm_base(), end = (GLsizeiptr)(s_pmSeg + 1) * s_pmSegSize;
     for (size_t i = 0; i < s_eyeDraws.size(); i++) {
         const GevrEyeDraw& d = s_eyeDraws[i];
         if (!d.interp || d.mesh || d.volumetric || d.prg == NULL) continue;
+        // its view's projection, as the kept draws hold y (gfx_flat_record)
+        const float* P = s_viewMode ? s_viewProj[d.view] : s_eyeProj;
+        const float p00 = P[0], p11 = P[5], p22 = P[10], p32 = P[14];
+        if (fabsf(p00) < 1e-6f || fabsf(p11) < 1e-6f) continue;
         const uint16_t* slots = &s_interpSlots[d.interp - 1];
         bool any = false;
         for (GLsizei v = 0; v < d.count && !any; v++) any = gevrInterpRedrawFix(slots[v]) != NULL;
@@ -4457,12 +4524,13 @@ static GLsizeiptr gevr_interp_rewrite(void)
 }
 
 /* A static mesh's matrix (model x projection, row vectors) moved by a slot's eye-space fix */
-static void gevr_interp_fix_mesh(GfxMeshDrawParams* p, uint16_t slot, const float* f)
+static void gevr_interp_fix_mesh(GfxMeshDrawParams* p, uint16_t slot, const float* f, int view)
 {
     float p00, p11;
     gevrInterpSlotProjection(slot, &p00, &p11);
     if (p->invert_y) p11 = -p11;   // mp holds y as the target does
-    const float p22 = s_eyeProj[10], p32 = s_eyeProj[14];
+    const float* P = s_viewMode ? s_viewProj[view] : s_eyeProj;
+    const float p22 = P[10], p32 = P[14];
     float e[3][4], m[3][4];
     for (int k = 0; k < 4; k++) {
         e[0][k] = p->mp[k * 4 + 0] / p00;
@@ -4541,6 +4609,7 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
     int lastMrRoom = -1;
     int lastMrOcc = -1;
     int lastMove = -2;
+    int lastView = -1;
     GLuint replayTex[2] = {};
     bool haveTexture[2] = {};
     int replayFilter[2] = { -1, -1 };
@@ -4551,19 +4620,24 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
     auto applyReplayScissor = [&](const GevrEyeDraw& d) {
         GLint sc[4] = { d.scissor[0], d.scissor[1], d.scissor[2], d.scissor[3] };
         const GLint vx = d.viewport[0], vy = d.viewport[1], vw = d.viewport[2], vh = d.viewport[3];
+        // a views frame: the draw's own view's camera move and projection
+        const float* const M0 = s_viewMode ? s_viewVP[d.view] : Ms[0];
+        const float* const headP = s_viewMode ? s_viewProj[d.view] : s_eyeHeadP;
+        const float* const move = s_viewMode ? s_viewMove[d.view] : delta;
+        const float hp0 = headP[0], hp1 = s_viewMode ? headP[5] : headP[1];
         /* Flat high-refresh redraws (#274) rotate world draws by delta while keeping
          * GL_SCISSOR_TEST on (#337); shift sub-viewport portal scissors by the same
          * rotation so doorways and tunnels stay aligned as the camera turns. */
         if (!use_multiview && d.hand != 3 && !d.isMenu && vw > 0 && vh > 0 &&
-            (s_eyeHeadP[0] > 1e-6f || s_eyeHeadP[0] < -1e-6f) &&
-            (s_eyeHeadP[1] > 1e-6f || s_eyeHeadP[1] < -1e-6f) &&
+            (hp0 > 1e-6f || hp0 < -1e-6f) &&
+            (hp1 > 1e-6f || hp1 < -1e-6f) &&
             (sc[0] > vx || sc[1] > vy || sc[0] + sc[2] < vx + vw || sc[1] + sc[3] < vy + vh)) {
             /* The delta can also carry the walk (flat_headset.c flatApplyLocomotion):
              * a corner can't be moved with it without its depth, so a frame that
              * moves takes the whole view, as before #337, instead of a stale doorway
              * scissor cutting strips off a near room. Turning alone reprojects. */
-            const bool walked = delta != NULL && (delta[12] > 1e-4f || delta[12] < -1e-4f || delta[13] > 1e-4f ||
-                                                  delta[13] < -1e-4f || delta[14] > 1e-4f || delta[14] < -1e-4f);
+            const bool walked = move != NULL && (move[12] > 1e-4f || move[12] < -1e-4f || move[13] > 1e-4f ||
+                                                 move[13] < -1e-4f || move[14] > 1e-4f || move[14] < -1e-4f);
             const float xs[2] = { (float)sc[0], (float)(sc[0] + sc[2]) };
             const float ys[2] = { (float)sc[1], (float)(sc[1] + sc[3]) };
             float minX = (float)(vx + vw), minY = (float)(vy + vh), maxX = (float)vx, maxY = (float)vy;
@@ -4572,15 +4646,15 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
                 for (int iy = 0; iy < 2 && ok; iy++) {
                     const float nx = ((xs[ix] - (float)vx) / (float)vw) * 2.0f - 1.0f;
                     const float ny = ((ys[iy] - (float)vy) / (float)vh) * 2.0f - 1.0f;
-                    const float cx = nx / s_eyeHeadP[0];
-                    const float cy = ny / s_eyeHeadP[1];
-                    const float cw = Ms[0][3] * cx + Ms[0][7] * cy - Ms[0][11];
+                    const float cx = nx / hp0;
+                    const float cy = ny / hp1;
+                    const float cw = M0[3] * cx + M0[7] * cy - M0[11];
                     if (cw <= 1e-4f) {
                         ok = false;
                         break;
                     }
-                    const float rx = (Ms[0][0] * cx + Ms[0][4] * cy - Ms[0][8]) / cw;
-                    const float ry = (Ms[0][1] * cx + Ms[0][5] * cy - Ms[0][9]) / cw;
+                    const float rx = (M0[0] * cx + M0[4] * cy - M0[8]) / cw;
+                    const float ry = (M0[1] * cx + M0[5] * cy - M0[9]) / cw;
                     const float px = (float)vx + (rx * 0.5f + 0.5f) * (float)vw;
                     const float py = (float)vy + (ry * 0.5f + 0.5f) * (float)vh;
                     if (px < minX) minX = px;
@@ -4622,8 +4696,8 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
             if (d.clearDepthBefore) gevr_replay_clear_depth();
             const bool stereo = !s_flatRec && use_multiview && !gVrFlatPass && !d.isMenu;
             const bool invertY = framebuffers[current_framebuffer].invert_y;
-            gevr_vol_draw_recorded(&s_eyeVolBatches[d.volumetric - 1], delta, s_eyeProj,
-                                   stereo, true, NULL, false, invertY);
+            gevr_vol_draw_recorded(&s_eyeVolBatches[d.volumetric - 1], s_viewMode ? s_viewMove[d.view] : delta,
+                                   s_viewMode ? s_viewProj[d.view] : s_eyeProj, stereo, true, NULL, false, invertY);
             last = NULL;
             haveScissor = false;
             continue;
@@ -4646,18 +4720,24 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
             if (d.prg->reprojLocation >= 0) glUniform1i(d.prg->reprojLocation, 1);
             if (d.prg->scopeHeadPLocation >= 0) glUniform2f(d.prg->scopeHeadPLocation, s_eyeHeadP[0], s_eyeHeadP[1]);
             lastMove = -2;
+            lastView = -1;
             // Filtering uniforms belong to the program; texture bindings do not.
             replayFilter[0] = replayFilter[1] = -1;
         }
-        if (d.hand != lastMove) {
+        if (d.hand != lastMove || (s_viewMode && d.view != lastView)) {
             if (d.hand == 3) {
                 // fixed to the screen (a flat game's gun): as the game frame drew it
                 if (d.prg->reprojLocation >= 0) glUniform1i(d.prg->reprojLocation, 0);
             } else {
                 if (lastMove == 3 && d.prg->reprojLocation >= 0) glUniform1i(d.prg->reprojLocation, 1);
-                if (d.prg->reprojVPLocation >= 0) glUniformMatrix4fv(d.prg->reprojVPLocation, 1, GL_FALSE, Ms[d.hand + 1]);
+                // a views frame: the draw's own view's camera move and projection
+                const float* const M = s_viewMode && d.hand < 0 ? s_viewVP[d.view] : Ms[d.hand + 1];
+                if (d.prg->reprojVPLocation >= 0) glUniformMatrix4fv(d.prg->reprojVPLocation, 1, GL_FALSE, M);
+                if (s_viewMode && d.prg->scopeHeadPLocation >= 0)
+                    glUniform2f(d.prg->scopeHeadPLocation, s_viewProj[d.view][0], s_viewProj[d.view][5]);
             }
             lastMove = d.hand;
+            lastView = d.view;
         }
         if ((int)d.isMenu != lastMenu) {
             if (gCurIsMenuLoc >= 0) glUniform1i(gCurIsMenuLoc, d.isMenu ? 1 : 0);
@@ -4718,10 +4798,12 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
         if (d.mesh) {
             const GfxMeshDrawParams* params = &s_eyeMeshes[d.mesh - 1].params;
             const float* fix = d.meshSlot ? gevrInterpRedrawFix(d.meshSlot) : NULL;
-            static GfxMeshDrawParams moved;   // gevr_interp.h: where its slot is now
-            if (fix != NULL) {
+            const float* bones = d.meshSkin ? gevrInterpRedrawSkin(d.meshSkin) : NULL;
+            static GfxMeshDrawParams moved;   // gevr_interp.h: where its slot is now, and its pose
+            if (fix != NULL || bones != NULL) {
                 moved = *params;
-                gevr_interp_fix_mesh(&moved, d.meshSlot, fix);
+                if (fix != NULL) gevr_interp_fix_mesh(&moved, d.meshSlot, fix, d.view);
+                if (bones != NULL) memcpy(moved.palette.rows, bones, sizeof(moved.palette.rows));
                 params = &moved;
             }
             gevr_replay_mesh(bindings, d.prg, params, params->cull);
@@ -7873,6 +7955,7 @@ void gfx_opengl_draw_volumetric(int batchId)
         memcpy(d.scissor, s_curScissor, sizeof(d.scissor));
         d.volumetric = (uint32_t)s_eyeVolBatches.size();
         d.clearDepthBefore = s_eyeClearDepth;
+        d.view = (uint8_t)gevr_cur_view();
         s_eyeClearDepth = false;
         s_eyeDraws.push_back(d);
     }
@@ -7893,7 +7976,7 @@ void gfx_opengl_draw_volumetric(int batchId)
     }
 
     static const float kId[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
-    const float* delta = s_eyePresent ? s_eyePresentDelta : kId;
+    const float* delta = !s_eyePresent ? kId : s_viewMode ? s_viewMove[gevr_cur_view()] : s_eyePresentDelta;
     const bool applyStereo = use_multiview && !gVrFlatPass && !gForceFlatShaderForMenu && !vr_dl_is_pause_or_menu;
     const bool invertY = framebuffers[current_framebuffer].invert_y;
     gevr_vol_draw_recorded(&rec, delta, batch->proj, applyStereo, true, NULL, invertY, invertY);

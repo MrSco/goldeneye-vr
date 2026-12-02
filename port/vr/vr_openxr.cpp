@@ -4585,6 +4585,17 @@ static bool vr_locomotion_camera(const GevrPresentationCamera& source, float cei
     return true;
 }
 
+/* Frames between ticks (gevr_interp.h, docs/high-refresh.md): the XR frame's display
+ * time and period, and when the walk's newest pose is shown (0: no walk history), so
+ * what moves on its own is shown on the head's own delayed timeline. */
+extern "C" int gevrVrInterpClock(int64_t* now, int64_t* period, int64_t* latestPose)
+{
+    *now = (int64_t)g_frameState.predictedDisplayTime;
+    *period = (int64_t)g_frameState.predictedDisplayPeriod;
+    *latestPose = s_locomotion.count ? s_locomotion.poses[s_locomotion.count - 1].time : 0;
+    return *now > 0 && *period > 0;
+}
+
 extern "C" int gevrVrPresentationDelta(float out[16])
 {
     if (!s_haveSourceCamera || !g_haveCameraViews || !s_locomotion.count) return 0;

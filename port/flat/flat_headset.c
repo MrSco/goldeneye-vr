@@ -142,6 +142,8 @@ extern struct GevrFlatLook g_gevrFlatLook;                   /* bondview2.c: the
 extern int flatHighRefreshWanted(void);                      /* flat_window.cpp */
 extern int flatScreenHz(void);                               /* flat_window.cpp */
 extern int gfx_flat_redraw_frame(const float *delta);        /* gfx_pc.cpp */
+extern int gfx_flat_redraw_views(const float *moves, unsigned mask);   /* gfx_pc.cpp */
+extern int gfx_flat_views_kept(void);                        /* gfx_pc.cpp */
 extern void inputMousePeekLookDeg(f32 *dxdeg, f32 *dydeg);   /* input.c */
 extern u64 sysGetMicroseconds(void);
 void flatLookDelta(float yaw, float pitch, float out[16]);
@@ -316,13 +318,44 @@ void flatInterpFrameBegin(int keep)
 	gevrInterpFrameBegin(now, period, keep && !off && flatHighRefreshWanted());
 }
 
+/* A views frame (docs/high-refresh.md): no one view the mouse turns, so split screen's
+ * views, a spectator's, third person's and a cutscene's: each view's camera as the
+ * interpolator has it on the delayed timeline, as what it sees. redraw 0: the game
+ * frame about to be drawn, 1: a refresh (after gevrInterpRedrawPrepare). Returns the
+ * views whose camera moves (a bit each), or -1 when it is not a views frame. */
+int flatInterpViewMoves(int redraw, float out[GEVR_INTERP_VIEWS * 16])
+{
+	unsigned mask = 0;
+	if (g_gevrFlatLook.ok || !gevrInterpEnabled()) return -1;
+	for (int v = 0; v < GEVR_INTERP_VIEWS; v++) {
+		if (gevrInterpViewDelta(v, redraw, out + v * 16)) mask |= 1u << v;
+	}
+	return (int)mask;
+}
+
+/* whether the frame pump can ask for frames between ticks */
+static int flatRedrawable(void)
+{
+	return g_gevrFlatLook.ok || (gfx_flat_views_kept() && gevrInterpViewsPaired() != 0);
+}
+
 /* the frame pump's frame between game frames (gfx_pc.cpp gfx_vr_redraw_frame) */
 int flatRedrawFrame(void)
 {
 	const struct GevrFlatLook *l = &g_gevrFlatLook;
 	float mx = 0.0f, my = 0.0f, delta[16];
 
-	if (l->ok && flatHighRefreshWanted()) {
+	if (!l->ok && flatHighRefreshWanted() && gfx_flat_views_kept()) {
+		static float moves[GEVR_INTERP_VIEWS * 16];
+		gevrInterpRedrawPrepare(s_flatFrameTimeNs ? s_flatFrameTimeNs : (int64_t)gevrFlatNowNs());
+		const int mask = flatInterpViewMoves(1, moves);
+		if (mask > 0 && gfx_flat_redraw_views(moves, (unsigned)mask)) {
+			s_flatStatRedraw++;
+			s_flatTitleRedraw++;
+			flatStatsNotePresent(gevrFlatNowNs());
+			return 1;
+		}
+	} else if (l->ok && flatHighRefreshWanted()) {
 		gevrInterpRedrawPrepare(s_flatFrameTimeNs ? s_flatFrameTimeNs : (int64_t)gevrFlatNowNs());
 		float t = (float)(sysGetMicroseconds() - l->stampUs) / 16667.0f;   /* sixtieths since the tick */
 		if (t < 0.0f) t = 0.0f;
@@ -361,7 +394,7 @@ bool vr_begin_frame_and_update_poses(void)
 
 #ifndef GEVR_HEADLESS
 	s_flatFrameTimeNs = (int64_t)now;
-	if (!s_flatRedrawFailed && g_gevrFlatLook.ok && flatHighRefreshWanted() && !gevrServerIdle()) {
+	if (!s_flatRedrawFailed && flatRedrawable() && flatHighRefreshWanted() && !gevrServerIdle()) {
 		return true;   /* a frame to draw: a game frame if one is due, else flatRedrawFrame */
 	}
 	s_flatRedrawFailed = 0;

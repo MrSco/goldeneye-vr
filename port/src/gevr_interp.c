@@ -21,6 +21,7 @@ typedef struct InterpCam {
     double c[3];       /* the eye in the world (scaled units) */
     double scale;
     float p00, p11;
+    float proj[16];    /* the game's projection (row vectors, g_viProjectionMatrixF) */
     uint32_t seq;
     int valid, cut;
 } InterpCam;
@@ -30,10 +31,20 @@ typedef struct InterpSlot {
     uint8_t view;
     int16_t match;      /* the previous frame's slot, or -1 */
     uint8_t tickMoving, redrawMoving;
+    int16_t skin;       /* its first skinned mesh's entry, or -1 */
     double w[12];       /* its placement in the world this frame */
     double wTick[12];   /* where the frame drawn now shows it */
     float tickFix[16], redrawFix[16];
 } InterpSlot;
+
+/* a skinned mesh's bones at a slot (gevrInterpSkin): the slot's ordinal-th skin */
+typedef struct InterpSkin {
+    float rows[GEVR_INTERP_BONES * 12];
+    uint32_t valid[2];
+    uint16_t slot;      /* 1 + its slot */
+    uint8_t ordinal;
+    int16_t next;       /* the slot's next skin, or -1 */
+} InterpSkin;
 
 #define HASH_SIZE 8192   /* power of two, twice the slots */
 typedef struct InterpFrame {
@@ -41,6 +52,8 @@ typedef struct InterpFrame {
     uint16_t hash[HASH_SIZE];   /* 1 + slot index, 0 empty */
     unsigned count;
     InterpCam cams[GEVR_INTERP_VIEWS];
+    InterpSkin skins[GEVR_INTERP_SKINS];
+    unsigned skinCount;
     uint32_t seq;
     int valid;
 } InterpFrame;
@@ -59,6 +72,10 @@ static int s_anchored;
 static double s_tickAlpha = 1.0, s_redrawAlpha = 1.0;
 static int64_t s_tickTarget, s_shownTarget;
 static unsigned s_matched, s_moving;
+/* the newest frame's skins as shown: the frame drawn now's and the refresh's */
+static float s_skinTick[GEVR_INTERP_SKINS][GEVR_INTERP_BONES * 12];
+static float s_skinRedraw[GEVR_INTERP_SKINS][GEVR_INTERP_BONES * 12];
+static uint8_t s_skinTickOn[GEVR_INTERP_SKINS], s_skinRedrawOn[GEVR_INTERP_SKINS];
 
 /* the open tag */
 static uint32_t s_tagProp;   /* 0: none */
@@ -186,8 +203,9 @@ static void eye_fix(const InterpCam *cam, const double m[12], float out[16])
 /* ---------------------------------------------------------------- camera */
 
 void gevrInterpCamera(int view, const float position[3], const float look[3], const float up[3],
-                      float scale, float p00, float p11, uint32_t sequence, int cut)
+                      float scale, const float proj[16], uint32_t sequence, int cut)
 {
+    const float p00 = proj[0], p11 = proj[5];
     if (view < 0 || view >= GEVR_INTERP_VIEWS) return;
     InterpCam *cam = &s_viewCam[view];
     double back[3], right[3], upc[3];
@@ -216,6 +234,7 @@ void gevrInterpCamera(int view, const float position[3], const float look[3], co
     cam->scale = scale;
     cam->p00 = p00;
     cam->p11 = p11;
+    memcpy(cam->proj, proj, sizeof(cam->proj));
     cam->seq = sequence;
     cam->cut = cut || prevCut;
     cam->valid = 1;
@@ -267,11 +286,35 @@ static void placement(const InterpSlot *s, int64_t target, double out[12])
                     gevrInterpAlphaAt(target, seq_time(s_prev2->seq), tp), out);
 }
 
+static int cams_pair(const InterpCam *a, const InterpCam *b)
+{
+    const int32_t ticks = (int32_t)(b->seq - a->seq);
+    return a->valid && b->valid && !b->cut && ticks >= 1 && ticks <= 6;
+}
+
 static int view_pairs(unsigned v)
 {
-    const InterpCam *a = &s_prev->cams[v], *b = &s_cur->cams[v];
-    const int32_t ticks = (int32_t)(b->seq - a->seq);
-    return s_prev->valid && a->valid && b->valid && !b->cut && ticks >= 1 && ticks <= 6;
+    return s_prev->valid && cams_pair(&s_prev->cams[v], &s_cur->cams[v]);
+}
+
+/* a camera as a placement: eye to world, the eye's axes and where it is */
+static void cam_w(const InterpCam *c, double w[12])
+{
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) w[i * 4 + j] = c->r[i * 3 + j];
+        w[i * 4 + 3] = c->c[i];
+    }
+}
+
+/* the camera of a view a tick earlier, close enough to be the same one moving
+ * (a spectator switching whom it follows, a respawn: not blended) */
+static int cams_follow(const InterpCam *a, const InterpCam *b)
+{
+    double wa[12], wb[12];
+    if (!cams_pair(a, b)) return 0;
+    cam_w(a, wa);
+    cam_w(b, wb);
+    return gevrInterpPlausible(wa, wb, 800.0 * b->scale * (double)(int32_t)(b->seq - a->seq));
 }
 
 void gevrInterpFrameBegin(int64_t now, int64_t period, int enabled)
@@ -294,6 +337,7 @@ void gevrInterpFrameBegin(int64_t now, int64_t period, int enabled)
         s_cur = t;
     }
     s_cur->count = 0;
+    s_cur->skinCount = 0;
     memset(s_cur->hash, 0, sizeof(s_cur->hash));
     memcpy(s_cur->cams, s_viewCam, sizeof(s_cur->cams));
     for (unsigned v = 0; v < GEVR_INTERP_VIEWS; v++) s_viewCam[v].cut = 0;
@@ -323,6 +367,11 @@ void gevrInterpAlign(int64_t anchorTime, uint32_t anchorSequence)
     s_anchorTime = anchorTime;
     s_anchorSeq = anchorSequence;
     s_anchored = 1;
+}
+
+void gevrInterpAlignLatest(int64_t time)
+{
+    gevrInterpAlign(time, s_lastSeq);
 }
 
 int gevrInterpEnabled(void)
@@ -408,6 +457,7 @@ uint16_t gevrInterpMatrix(const float mp[4][4], int joint)
     s->key = key;
     s->view = (uint8_t)view;
     s->match = -1;
+    s->skin = -1;
     s->tickMoving = s->redrawMoving = 0;
     frame_put(s_cur, key, index);
 
@@ -441,6 +491,150 @@ uint16_t gevrInterpMatrix(const float mp[4][4], int joint)
     s_matched++;
     slot_tick(s, cam);
     return (uint16_t)(index + 1);
+}
+
+int gevrInterpView(void)
+{
+    return (int)s_view;
+}
+
+int gevrInterpViewProjection(int view, float out[16])
+{
+    if (view < 0 || view >= GEVR_INTERP_VIEWS || !s_enabled || !s_cur->cams[view].valid) return 0;
+    memcpy(out, s_cur->cams[view].proj, sizeof(s_cur->cams[view].proj));
+    return 1;
+}
+
+unsigned gevrInterpViewsPaired(void)
+{
+    unsigned mask = 0;
+    if (!s_enabled || !s_cur->valid || !s_prev->valid) return 0;
+    for (unsigned v = 0; v < GEVR_INTERP_VIEWS; v++) {
+        if (cams_follow(&s_prev->cams[v], &s_cur->cams[v])) mask |= 1u << v;
+    }
+    return mask;
+}
+
+int gevrInterpViewDelta(int view, int redraw, float out[16])
+{
+    if (view < 0 || view >= GEVR_INTERP_VIEWS || !s_enabled || !s_cur->valid || !s_prev->valid) return 0;
+    const InterpCam *c = &s_cur->cams[view], *p = &s_prev->cams[view], *q = &s_prev2->cams[view];
+    if (!cams_follow(p, c)) return 0;
+    const int64_t target = redraw ? s_shownTarget : s_tickTarget;
+    const int64_t tp = seq_time(s_prev->seq), tc = seq_time(s_cur->seq);
+    double wc[12], wp[12], b[12], inv[12], m[12];
+    cam_w(c, wc);
+    cam_w(p, wp);
+    if (target >= tp) {
+        gevrInterpBlend(wp, wc, gevrInterpAlphaAt(target, tp, tc), b);
+    } else if (s_prev2->valid && cams_follow(q, p)) {
+        double wq[12];
+        cam_w(q, wq);
+        gevrInterpBlend(wq, wp, gevrInterpAlphaAt(target, seq_time(s_prev2->seq), tp), b);
+    } else {
+        memcpy(b, wp, sizeof(b));
+    }
+    /* the game frame's eye to the shown camera's: B^-1 C */
+    if (!gevrInterpInvert(b, inv)) return 0;
+    gevrInterpMultiply(inv, wc, m);
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 4; j++) out[j * 4 + i] = (float)m[i * 4 + j];
+        out[i * 4 + 3] = 0.0f;
+    }
+    out[15] = 1.0f;
+    return 1;
+}
+
+/* ------------------------------------------------------------------ skins */
+
+static const InterpSkin *skin_find(const InterpFrame *f, const InterpSlot *s, unsigned ordinal)
+{
+    for (int k = s->skin; k >= 0; k = f->skins[k].next) {
+        if (f->skins[k].ordinal == ordinal) return &f->skins[k];
+    }
+    return NULL;
+}
+
+static int bone_valid(const uint32_t valid[2], unsigned b)
+{
+    return (valid[b >> 5] >> (b & 31)) & 1u;
+}
+
+/* a skin's bones blended between a and b (each bone valid in both) at t, into out
+ * (which holds b's) */
+static void bones_blend(const InterpSkin *a, const InterpSkin *b, double t, float *out)
+{
+    for (unsigned bone = 0; bone < GEVR_INTERP_BONES; bone++) {
+        if (!bone_valid(a->valid, bone) || !bone_valid(b->valid, bone)) continue;
+        double x[12], y[12], r[12];
+        for (int k = 0; k < 12; k++) {
+            x[k] = a->rows[bone * 12 + k];
+            y[k] = b->rows[bone * 12 + k];
+        }
+        gevrInterpBlend(x, y, t, r);
+        for (int k = 0; k < 12; k++) out[bone * 12 + k] = (float)r[k];
+    }
+}
+
+/* a skin's bones at a target time, as placement() places its slot; 0 when they
+ * are drawn as given (no earlier frame of it) */
+static int skin_at(const InterpSlot *s, const InterpSkin *sk, int64_t target, float *out)
+{
+    if (s->match < 0) return 0;
+    const InterpSlot *p = &s_prev->slots[s->match];
+    const InterpSkin *pk = skin_find(s_prev, p, sk->ordinal);
+    if (pk == NULL) return 0;
+    memcpy(out, sk->rows, sizeof(sk->rows));
+    const int64_t tp = seq_time(s_prev->seq), tc = seq_time(s_cur->seq);
+    if (target >= tp) {
+        bones_blend(pk, sk, gevrInterpAlphaAt(target, tp, tc), out);
+        return 1;
+    }
+    /* further back: the frame before last's pose, blended from the one before */
+    for (unsigned bone = 0; bone < GEVR_INTERP_BONES; bone++) {
+        if (bone_valid(pk->valid, bone)) memcpy(out + bone * 12, pk->rows + bone * 12, 12 * sizeof(float));
+    }
+    if (p->match < 0 || !s_prev2->valid) return 1;
+    const InterpSkin *qk = skin_find(s_prev2, &s_prev2->slots[p->match], sk->ordinal);
+    if (qk != NULL) bones_blend(qk, pk, gevrInterpAlphaAt(target, seq_time(s_prev2->seq), tp), out);
+    return 1;
+}
+
+int gevrInterpSkin(uint16_t slot, const float *rows, const uint32_t valid[2], const float **shown)
+{
+    *shown = NULL;
+    if (!s_enabled || !slot || slot > s_cur->count) return 0;
+    InterpSlot *s = &s_cur->slots[slot - 1];
+    int last = -1;
+    unsigned ordinal = 0;
+    for (int k = s->skin; k >= 0; k = s_cur->skins[k].next, ordinal++) {
+        if (memcmp(s_cur->skins[k].rows, rows, sizeof(s_cur->skins[k].rows)) == 0
+            && memcmp(s_cur->skins[k].valid, valid, sizeof(s_cur->skins[k].valid)) == 0) {
+            *shown = s_skinTickOn[k] ? s_skinTick[k] : NULL;   /* another run of the same skin */
+            return k + 1;
+        }
+        last = k;
+    }
+    if (s_cur->skinCount >= GEVR_INTERP_SKINS || ordinal > 255) return 0;
+    const int index = (int)s_cur->skinCount++;
+    InterpSkin *sk = &s_cur->skins[index];
+    memcpy(sk->rows, rows, sizeof(sk->rows));
+    memcpy(sk->valid, valid, sizeof(sk->valid));
+    sk->slot = slot;
+    sk->ordinal = (uint8_t)ordinal;
+    sk->next = -1;
+    if (last >= 0) s_cur->skins[last].next = (int16_t)index;
+    else s->skin = (int16_t)index;
+    s_skinRedrawOn[index] = 0;
+    s_skinTickOn[index] = (uint8_t)skin_at(s, sk, s_tickTarget, s_skinTick[index]);
+    *shown = s_skinTickOn[index] ? s_skinTick[index] : NULL;
+    return index + 1;
+}
+
+const float *gevrInterpRedrawSkin(int skin)
+{
+    if (skin <= 0 || (unsigned)skin > s_cur->skinCount) return NULL;
+    return s_skinRedrawOn[skin - 1] ? s_skinRedraw[skin - 1] : NULL;
 }
 
 const float *gevrInterpTickFix(uint16_t slot)
@@ -480,6 +674,11 @@ int gevrInterpRedrawPrepare(int64_t now)
         eye_fix(&s_cur->cams[s->view], m, s->redrawFix);
         s->redrawMoving = 1;
         moving++;
+    }
+    for (unsigned k = 0; k < s_cur->skinCount; k++) {
+        const InterpSkin *sk = &s_cur->skins[k];
+        s_skinRedrawOn[k] = (uint8_t)skin_at(&s_cur->slots[sk->slot - 1], sk, target, s_skinRedraw[k]);
+        moving += s_skinRedrawOn[k];
     }
     s_moving = (unsigned)moving;   /* the stats: what the frame shown now moved */
     return moving;

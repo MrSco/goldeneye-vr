@@ -88,6 +88,7 @@ int gevrVrRedrawDelta(float out[16]) { (void)out; return 0; }
 int gevrVrRedrawHandDelta(int hand, float out[16]) { (void)hand; (void)out; return 0; }
 int gevrVrRedrawBodyDelta(float out[16]) { (void)out; return 0; }
 int gevrVrPresentationDelta(float out[16]) { (void)out; return 0; }
+int gevrVrInterpClock(int64_t* now, int64_t* period, int64_t* latestPose) { *now = *period = *latestPose = 0; return 0; }
 void gevrVrMotionRemember(void) { }
 int gevrVrMotionPrevDelta(float out[16]) { (void)out; return 0; }
 int gevrVrMotionPrevHandDelta(int hand, float out[16]) { (void)hand; (void)out; return 0; }

@@ -235,10 +235,25 @@ extern "C" void flatInterpFrameBegin(int keep);                     // flat_head
 extern "C" { int g_gevrFlatPresentRedraw; }                         // flat_render.cpp's test burst
 extern "C" void flatLookDelta(float yaw, float pitch, float out[16]);
 extern "C" int flatPresentationDelta(float out[16]);                // flat_headset.c
+extern "C" int flatInterpViewMoves(int redraw, float out[8 * 16]);  // flat_headset.c: a views frame's camera moves
+void gfx_flat_view_moves(const float* moves, unsigned mask);        // gfx_opengl.cpp
+bool gfx_flat_view_mode(void);                                      // gfx_opengl.cpp
 static bool gfx_flat_redraw_draw(const float* delta);
 static uint32_t s_flatRedrawW, s_flatRedrawH;
 #endif
 extern "C" int gevrVrRedrawDelta(float out[16]);   // vr_openxr.cpp
+extern "C" int gevrVrInterpClock(int64_t* now, int64_t* period, int64_t* latestPose);   // vr_openxr.cpp
+
+/* A stereo game frame's picture begins: what moves on its own is shown on the head's
+ * delayed timeline (gevr_interp.h), when the headset shows frames between ticks */
+static void gevr_vr_interp_begin(void) {
+    static int off = -1;   // GEVR_INTERP_OFF: only the head moves between ticks
+    if (off < 0) off = getenv("GEVR_INTERP_OFF") != NULL;
+    int64_t now = 0, period = 0, pose = 0;
+    const bool clock = gevrVrInterpClock(&now, &period, &pose) != 0;
+    if (clock && pose) gevrInterpAlignLatest(pose);
+    gevrInterpFrameBegin(now, period, clock && !off && period < GEVR_INTERP_TICK_NS * 95 / 100);
+}
 extern "C" int gevrVrRedrawHandDelta(int hand, float out[16]);
 extern "C" int gevrVrRedrawBodyDelta(float out[16]);
 extern "C" int vr_spacewarp_begin(void);            // vr_openxr.cpp: SpaceWarp's images bound, or 0
@@ -526,7 +541,8 @@ static uint16_t s_interpSlotStack[11];
 static uint16_t s_interpBufSlot[MAX_BUFFERED * 3];
 static bool s_interpBufAny;
 extern "C" void gfx_opengl_interp_batch(const uint16_t* slots);   // gfx_opengl.cpp
-extern "C" void gfx_opengl_interp_mesh_slot(uint16_t slot);
+extern "C" void gfx_opengl_interp_mesh_slot(uint16_t slot, int skin);
+static int s_interpSkin;   // the skinned mesh being drawn: 1 + its bones' entry (gevrInterpSkin)
 
 static struct GfxWindowManagerAPI* gfx_wapi;
 static struct GfxRenderingAPI* gfx_rapi;
@@ -2578,9 +2594,11 @@ static void gevr_interp_fix_mp(void) {
     if (f == nullptr) {
         return;
     }
-    float p00, p11;
+    float p00, p11, proj[16];
     gevrInterpSlotProjection(s_interpSlot, &p00, &p11);
-    const float p22 = g_viProjectionMatrixF[2][2], p32 = g_viProjectionMatrixF[3][2];
+    // the slot's view's projection: split screen's views each have their own
+    const bool own = gevrInterpViewProjection(gevrInterpView(), proj) != 0;
+    const float p22 = own ? proj[10] : g_viProjectionMatrixF[2][2], p32 = own ? proj[14] : g_viProjectionMatrixF[3][2];
     float e[3][4], d[3][4];   // model to eye, then to where it is shown
     for (int k = 0; k < 4; k++) {
         e[0][k] = rsp.MP_matrix[k][0] / p00;
@@ -2621,6 +2639,9 @@ static void gevr_interp_matrix(uint8_t parameters, const int32_t* addr) {
 
 /* a tag opened or closed: nothing loaded before it belongs to what follows */
 static void gevr_interp_tag(uint32_t tag) {
+    if ((tag & 0x8000u) != 0 && (int)(tag & 0xFFu) != gevrInterpView()) {
+        gfx_flush();   // a view's draws are kept with its own camera (gfx_opengl.cpp gevr_cur_view)
+    }
     gevrInterpTag(tag);
     memset(s_interpSlotStack, 0, sizeof(s_interpSlotStack));
     if (s_interpSlot != 0) {
@@ -5479,6 +5500,13 @@ static bool gevr_mesh_draw_run(GevrStaticMesh* m, const GevrStaticMeshRun* run, 
     if (skin) {
         params.skinned = true;
         params.palette = skin->palette;
+        {
+            // the pose on the delayed timeline too, not only the body (gevr_interp.h)
+            const float* shown = nullptr;
+            static_assert(sizeof(params.palette.rows) == sizeof(float) * GEVR_INTERP_BONES * 12, "bones");
+            s_interpSkin = gevrInterpSkin(s_interpSlot, &skin->palette.rows[0][0], skin->palette.valid, &shown);
+            if (shown != nullptr) memcpy(params.palette.rows, shown, sizeof(params.palette.rows));
+        }
         params.num_wounds = skin->numWounds < 0 ? 0 : skin->numWounds > GEVR_SKIN_WOUNDS ? GEVR_SKIN_WOUNDS : skin->numWounds;
         memcpy(params.wounds, skin->wounds, sizeof(params.wounds));
         params.cull = (geometry & G_CULL_BACK) ? 1 : (geometry & G_CULL_FRONT) ? 2 : 0;
@@ -5535,7 +5563,8 @@ static bool gevr_mesh_draw_run(GevrStaticMesh* m, const GevrStaticMeshRun* run, 
     gfx_flush();   // what came before draws first
     const bool made = m->gpu == nullptr;
     const bool shared = m->gpuVertices != nullptr;   // each distinct vertex once (Bean skins)
-    gfx_opengl_interp_mesh_slot(s_interpSlot);   // its matrix is the slot's (gevr_interp_fix_mp)
+    gfx_opengl_interp_mesh_slot(s_interpSlot, skin ? s_interpSkin : 0);   // its matrix is the slot's (gevr_interp_fix_mp)
+    s_interpSkin = 0;
     if (!gfx_rapi->draw_mesh(&m->gpu, shared ? m->gpuVertices : m->vertices,
                              shared ? m->numGpuVertices : m->numVertices,
                              shared ? m->gpuIndices : m->indices, m->numIndices,
@@ -6933,6 +6962,7 @@ extern "C" void gfx_run(Gfx* commands) {
             gevr_presentation_prepare(s_gevrPresentationOn);
             ++gevr_perf_passes;
             gevr_perf_present_passes += s_gevrPresentationOn ? 1 : 0;
+            gevr_vr_interp_begin();
             gfx_vr_eye_record(true, eyeProj, eyeInvertY, s_gevrPresentationOn ? s_gevrPresentationDelta : nullptr);
             run_display_list();
             gfx_flush();
@@ -6989,6 +7019,7 @@ extern "C" void gfx_run(Gfx* commands) {
                 gevr_presentation_prepare(s_gevrPresentationOn);
                 ++gevr_perf_passes;
                 gevr_perf_present_passes += s_gevrPresentationOn ? 1 : 0;
+                gevr_vr_interp_begin();
                 gfx_vr_eye_record(true, &g_viProjectionMatrixF[0][0], gfx_rapi->get_clip_parameters().invert_y,
                                   s_gevrPresentationOn ? s_gevrPresentationDelta : nullptr);
                 run_display_list();
@@ -7110,6 +7141,13 @@ extern "C" void gfx_run(Gfx* commands) {
         float flatPresent[16];
         const bool havePresent = keep && flatPresentationDelta(flatPresent) != 0;
         flatInterpFrameBegin(keep ? 1 : 0);   // what moves on its own, on the delayed timeline (gevr_interp.h)
+        {
+            // no one mouse-turned view (split screen, a spectator, third person, a cutscene):
+            // each view's camera as the delayed timeline has it (flat_headset.c)
+            static float viewMoves[8 * 16];
+            const int viewMask = keep && !havePresent ? flatInterpViewMoves(0, viewMoves) : -1;
+            gfx_flat_view_moves(viewMask >= 0 ? viewMoves : nullptr, viewMask >= 0 ? (unsigned)viewMask : 0u);
+        }
         gfx_flat_record(true, keep ? &g_viProjectionMatrixF[0][0] : nullptr, gfx_rapi->get_clip_parameters().invert_y, havePresent ? flatPresent : nullptr);
         gfx_run_dl(commands);
         gfx_flush();
@@ -7179,6 +7217,21 @@ static bool gfx_flat_redraw_draw(const float* delta) {
     return true;
 }
 
+/* flat_headset.c: a views frame's refresh, each view's camera moved (gfx_flat_view_moves) */
+extern "C" int gfx_flat_redraw_views(const float* moves, unsigned mask) {
+    static const float kId[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+    if (!gfx_flat_view_mode()) return 0;
+    gfx_flat_view_moves(moves, mask);
+    if (!gfx_flat_redraw_draw(kId)) return 0;
+    gfx_rapi->end_frame();
+    gfx_wapi->swap_buffers_begin();
+    return 1;
+}
+
+extern "C" int gfx_flat_views_kept(void) {
+    return gfx_flat_view_mode() && gfx_vr_eye_replay_ready() ? 1 : 0;
+}
+
 extern "C" int gfx_flat_redraw_frame(const float* delta) {
     static const char* const fake = getenv("GEVR_FLAT_REDRAW_FAKE");   // the test's turn in place of the look's
     float fakeDelta[16], fakeYaw = 0.0f, fakePitch = 0.0f;
@@ -7204,6 +7257,11 @@ static int gevr_vr_replay_frame(bool fresh) {
         return 0;
     }
     const bool recorded = gevrVrRedrawDelta(delta) != 0;
+    if (!fresh) {
+        // what moves on its own, where the delayed timeline has it at this XR frame
+        int64_t now = 0, period = 0, pose = 0;
+        if (gevrVrInterpClock(&now, &period, &pose)) gevrInterpRedrawPrepare(now);
+    }
     if (!recorded) {
         if (!fresh) return 0;
         static const float identity[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };

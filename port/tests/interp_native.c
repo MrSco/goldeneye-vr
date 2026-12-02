@@ -37,7 +37,13 @@ static void cam_basis(Cam *c)
 
 static void send_cam(int view, const Cam *c, uint32_t seq, int cut)
 {
-    gevrInterpCamera(view, c->pos, c->look, c->up, c->scale, c->p00, c->p11, seq, cut);
+    float proj[16] = { 0 };   /* only the scales matter here; the rest as guPerspective's */
+    proj[0] = c->p00;
+    proj[5] = c->p11;
+    proj[10] = -1.0f;
+    proj[11] = -1.0f;
+    proj[14] = -2.0f;
+    gevrInterpCamera(view, c->pos, c->look, c->up, c->scale, proj, seq, cut);
 }
 
 /* world point (game units) to the eye space fast3d's replay works in (scaled) */
@@ -89,6 +95,11 @@ static void test_tags(void)
     assert(GEVR_INTERP_TAG_PROP(0, 0) != GEVR_INTERP_TAG_NONE);
     assert(GEVR_INTERP_TAG_PROP(5, 0) != GEVR_INTERP_TAG_PROP(5, 1));
     assert(GEVR_INTERP_TAG_PROP(5, 1) != GEVR_INTERP_TAG_PROP(6, 0));
+    /* glass shards (200 at most) past every prop index and below the bodies */
+    assert(GEVR_INTERP_SHARD_BASE >= 1600 && GEVR_INTERP_SHARD_BASE + 200 <= GEVR_INTERP_BODY_BASE);
+    /* ragdoll bodies (24 at most) past every prop index, within the tag's 13 bits */
+    assert(GEVR_INTERP_TAG_BODY(0) != GEVR_INTERP_TAG_PROP(1599, 0) && GEVR_INTERP_BODY_BASE > 1600);
+    assert(GEVR_INTERP_BODY_BASE + 23 <= 0x1FFF && GEVR_INTERP_TAG_BODY(23) == GEVR_INTERP_TAG_PROP(GEVR_INTERP_BODY_BASE + 23, 0));
     assert(GEVR_INTERP_TAG_VIEW(0) != GEVR_INTERP_TAG_NONE);
     /* the other port tags around it stay out (0x5667: the MR room pass) */
     assert((0x56670000u & GEVR_INTERP_TAG_MASK) != GEVR_INTERP_TAG_PREFIX);
@@ -365,6 +376,154 @@ static void test_three_frames(void)
     expect_eye(got, want, 1e-3, "between the last two");
 }
 
+/* A view's own camera moves between ticks too (split screen, a spectator, third
+ * person): a point the game frame's camera saw is put where the camera the
+ * delayed timeline has would see it, for each view on its own. */
+static Cam cam_at(double x, double z, double deg, float scale)
+{
+    const double a = deg * M_PI / 180.0;
+    Cam c = { {(float)x, 30, (float)z}, {(float)sin(a), 0, (float)-cos(a)}, {0, 1, 0}, scale, 1.2f, 1.6f, {0} };
+    cam_basis(&c);
+    return c;
+}
+
+static void test_camera_moves(void)
+{
+    const int64_t t0 = 40000000000LL;
+    const double still[3] = { 50, 0, -400 };
+    const double pts[3][3] = { { 0, 0, -300 }, { 120, 60, -500 }, { -80, -20, -150 } };
+    /* view 0 walks and turns, view 1 turns the other way, three ticks */
+    Cam a[3], b[3];
+    for (int f = 0; f < 3; f++) {
+        a[f] = cam_at(10.0 * f, -4.0 * f, 2.0 * f, 0.13f);
+        b[f] = cam_at(900, 300, 90.0 - 3.0 * f, 0.13f);
+    }
+    float mp[4][4], d[16];
+    gevrInterpFrameBegin(0, P144, 0);
+    for (int f = 0; f < 3; f++) {
+        send_cam(0, &a[f], 400 + f, !f);
+        send_cam(1, &b[f], 400 + f, !f);
+        gevrInterpFrameBegin(t0 + f * TICK, P144, 1);
+        gevrInterpTag(GEVR_INTERP_TAG_VIEW(0));
+        gevrInterpTag(GEVR_INTERP_TAG_PROP(4, 0));
+        make_mp(&a[f], still, mp);
+        gevrInterpMatrix(mp, 0);
+        gevrInterpTag(GEVR_INTERP_TAG_NONE);
+        if (f == 0) assert(gevrInterpViewsPaired() == 0 && !gevrInterpViewDelta(0, 0, d));
+    }
+    assert(gevrInterpViewsPaired() == 3u);
+    float proj[16];
+    assert(gevrInterpViewProjection(1, proj) && proj[0] == b[2].p00 && proj[5] == b[2].p11);
+    assert(!gevrInterpViewProjection(5, proj));
+    /* the tick's frame: a quarter tick before the middle frame (three refreshes back) */
+    const double back = (double)(2 * TICK - 3 * P144) / (double)TICK;
+    for (int v = 0; v < 2; v++) {
+        const Cam *c = v ? b : a;
+        const Cam shown = v ? cam_at(900, 300, 90.0 - 3.0 * back, 0.13f)
+                            : cam_at(10.0 * back, -4.0 * back, 2.0 * back, 0.13f);
+        assert(gevrInterpViewDelta(v, 0, d));
+        for (int k = 0; k < 3; k++) {
+            double eye[3], got[3], want[3];
+            to_eye(&c[2], pts[k], eye);
+            apply(d, eye, got);
+            to_eye(&shown, pts[k], want);
+            expect_eye(got, want, 1e-3, v ? "view 1's camera, tick" : "view 0's camera, tick");
+        }
+    }
+    /* a refresh later: between the last two frames */
+    const int64_t later = t0 + 2 * TICK + 9000000;
+    const double at = (double)(later - 3 * P144 - (t0 + TICK)) / (double)TICK;
+    gevrInterpRedrawPrepare(later);
+    for (int v = 0; v < 2; v++) {
+        const Cam *c = v ? b : a;
+        const Cam shown = v ? cam_at(900, 300, 90.0 - 3.0 * (1.0 + at), 0.13f)
+                            : cam_at(10.0 * (1.0 + at), -4.0 * (1.0 + at), 2.0 * (1.0 + at), 0.13f);
+        assert(gevrInterpViewDelta(v, 1, d));
+        for (int k = 0; k < 3; k++) {
+            double eye[3], got[3], want[3];
+            to_eye(&c[2], pts[k], eye);
+            apply(d, eye, got);
+            to_eye(&shown, pts[k], want);
+            expect_eye(got, want, 1e-3, v ? "view 1's camera, refresh" : "view 0's camera, refresh");
+        }
+    }
+    /* a spectator switching whom it follows (no cut flag): a jump, not a swoop */
+    Cam far = cam_at(5000, 3000, 0, 0.13f);
+    send_cam(0, &far, 403, 0);
+    send_cam(1, &b[2], 403, 0);
+    gevrInterpFrameBegin(t0 + 3 * TICK, P144, 1);
+    assert(gevrInterpViewsPaired() == 2u && !gevrInterpViewDelta(0, 0, d) && gevrInterpViewDelta(1, 0, d));
+    /* a cut */
+    send_cam(0, &far, 404, 0);
+    send_cam(1, &b[2], 404, 1);
+    gevrInterpFrameBegin(t0 + 4 * TICK, P144, 1);
+    assert(gevrInterpViewsPaired() == 1u && !gevrInterpViewDelta(1, 0, d));
+    /* views the renderer takes draws for */
+    gevrInterpTag(GEVR_INTERP_TAG_VIEW(1));
+    assert(gevrInterpView() == 1);
+    gevrInterpTag(GEVR_INTERP_TAG_VIEW(0xFF));
+    assert(gevrInterpView() == 0xFF);
+}
+
+/* A skinned body (Bean's GPU skins): its pose is blended with its placement, each
+ * bone on the same timeline; a second skin at the same slot is told apart by
+ * order, and another run of the same skin shares its entry. */
+static void test_skins(void)
+{
+    const int64_t t0 = 50000000000LL;
+    Cam cam = { {0, 0, 0}, {0, 0, -1}, {0, 1, 0}, 1, 1, 1, {0} };
+    const double at[3] = { 0, 0, -200 };
+    static float rows[3][2][GEVR_INTERP_BONES * 12];
+    const uint32_t valid[2] = { 0x3u, 0 }, head[2] = { 0x1u, 0 };
+    float mp[4][4];
+    const float *shown = NULL;
+    int skin[3][2];
+    cam_basis(&cam);
+    /* bone 0 lifts 9 units a frame, bone 1 slides 3; the second skin's bone 0 drops 6 */
+    for (int f = 0; f < 3; f++) {
+        memset(rows[f], 0, sizeof(rows[f]));
+        for (int s = 0; s < 2; s++) {
+            for (int b = 0; b < 2; b++) {
+                float *r = &rows[f][s][b * 12];
+                r[0] = r[5] = r[10] = 1.0f;
+            }
+        }
+        rows[f][0][7] = 9.0f * f;
+        rows[f][0][12 + 3] = 3.0f * f;
+        rows[f][1][7] = -6.0f * f;
+    }
+    gevrInterpFrameBegin(0, P144, 0);
+    for (int f = 0; f < 3; f++) {
+        send_cam(0, &cam, 500 + f, !f);
+        gevrInterpFrameBegin(t0 + f * TICK, P144, 1);
+        gevrInterpTag(GEVR_INTERP_TAG_VIEW(0));
+        gevrInterpTag(GEVR_INTERP_TAG_PROP(7, 0));
+        make_mp(&cam, at, mp);
+        const uint16_t slot = gevrInterpMatrix(mp, 0);
+        skin[f][0] = gevrInterpSkin(slot, rows[f][0], valid, &shown);
+        assert(skin[f][0] > 0 && (f == 0) == (shown == NULL));
+        assert(gevrInterpSkin(slot, rows[f][0], valid, &shown) == skin[f][0]);   /* another run */
+        skin[f][1] = gevrInterpSkin(slot, rows[f][1], head, &shown);
+        assert(skin[f][1] > 0 && skin[f][1] != skin[f][0]);
+        if (f == 2) {
+            /* the tick's frame: 0.75 of the way from the first frame to the middle one */
+            const double back = (double)(2 * TICK - 3 * P144) / (double)TICK;
+            assert(shown != NULL && near(shown[7], -6.0 * back, 1e-4));
+            assert(gevrInterpSkin(slot, rows[f][0], valid, &shown) == skin[f][0]);
+            assert(shown != NULL && near(shown[7], 9.0 * back, 1e-4) && near(shown[12 + 3], 3.0 * back, 1e-4));
+        }
+        gevrInterpTag(GEVR_INTERP_TAG_NONE);
+    }
+    const int64_t later = t0 + 2 * TICK + 9000000;
+    const double a = (double)(later - 3 * P144 - (t0 + TICK)) / (double)TICK;
+    gevrInterpRedrawPrepare(later);
+    const float *r0 = gevrInterpRedrawSkin(skin[2][0]), *r1 = gevrInterpRedrawSkin(skin[2][1]);
+    assert(r0 != NULL && r1 != NULL);
+    assert(near(r0[7], 9.0 * (1.0 + a), 1e-4) && near(r0[12 + 3], 3.0 * (1.0 + a), 1e-4));
+    assert(near(r1[7], -6.0 * (1.0 + a), 1e-4));
+    assert(gevrInterpRedrawSkin(0) == NULL && gevrInterpRedrawSkin(99) == NULL);
+}
+
 /* the timeline is the local walk's: an anchor handed over is used as it is */
 static void test_align(void)
 {
@@ -379,6 +538,12 @@ static void test_align(void)
     frame(t0 + TICK, &cam, 201, 0, 1, b);
     /* target t0 + tick - 20.8 ms against ticks at t0 - 5 ms and t0 + 11.7 ms */
     const double alpha = (double)(TICK - 3 * P144 + 5000000) / (double)TICK;
+    assert(near(gevrInterpTickAlpha(), alpha, 1e-5));
+    /* the headset's walk counts game frames, not ticks: aligned by its newest pose
+     * (tick 202 at t0 + 2 ticks - 5 ms), whatever its own count */
+    send_cam(0, &cam, 202, 0);
+    gevrInterpAlignLatest(t0 + 2 * TICK - 5000000);
+    gevrInterpFrameBegin(t0 + 2 * TICK, P144, 1);
     assert(near(gevrInterpTickAlpha(), alpha, 1e-5));
 }
 
@@ -398,6 +563,8 @@ int main(void)
     test_views();
     test_align();
     test_three_frames();
+    test_camera_moves();
+    test_skins();
     printf("interp_native: ok\n");
     return 0;
 }

@@ -18291,8 +18291,7 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
             s_interpStage[view] = bossGetStageNum() + 1;
             s_interpEpoch[view] = g_gevrTeleportEpoch;
             gevrInterpCamera(view, cam_pos.f, cam_look.f, cam_up.f, D_800364CC,
-                             g_viProjectionMatrixF[0][0], g_viProjectionMatrixF[1][1],
-                             gevrRetraceClockFrames, cut);
+                             &g_viProjectionMatrixF[0][0], gevrRetraceClockFrames, cut);
         }
     }
 #endif
