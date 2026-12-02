@@ -90,6 +90,7 @@ void gevrBodySlotsTick(void) {} /* Test positions and settled times are supplied
 float get_analog_value(int ctrl, const char *name) { (void)name; return squeeze[ctrl]; }
 int gevrDualWielding(void) { return 1; }
 int vr_haptics_ready(void) { return 0; }
+int vr_mr_wants_third_person(void) { return 0; }   /* Mixed Reality's diorama: not in these tests */
 int trigger_haptic_vibration_c(int ctrl, float a, float d) { (void)ctrl; (void)a; (void)d; return 0; }
 void generate_player_thrown_grenade(int hand) { (void)hand; }
 void generate_player_thrown_knife(int hand) { (void)hand; }

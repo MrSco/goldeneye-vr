@@ -176,6 +176,7 @@ s32 trigger_haptic_vibration_c(int hand_index, float amplitude, float duration)
     return 1;
 }
 int vr_haptics_ready(void) { return 1; }
+int vr_mr_wants_third_person(void) { return 0; }   /* Mixed Reality's diorama: not in these tests */
 /* the reload spots' pulse (gevrReloadHoverBuzz): counted apart from the grips' */
 static int hoverBuzzes;
 void vrHapticsGetRumble(int id, float *amp, float *dur, float *freq) { (void)id; *amp = 0.5f; *dur = 0.04f; *freq = 160.0f; }
