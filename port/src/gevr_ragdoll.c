@@ -54,6 +54,20 @@ static unsigned s_mrSceneVersion;
 static float s_mrSceneScale;
 
 static RdBody s_bodies[RD_BODIES];
+/* frames between ticks: the body each slot was last drawn as (its serial), and the
+ * views it has been drawn in since (gevrInterpFirstShow) */
+static uint32_t s_interpSerial[RD_BODIES];
+static uint16_t s_interpShown[RD_BODIES];
+static Gfx *rdInterpTag(Gfx *gdl, int i)
+{
+    gDPNoOpTag(gdl++, GEVR_INTERP_TAG_BODY(i));
+    if (s_interpSerial[i] != (uint32_t)s_bodies[i].serial) {
+        s_interpSerial[i] = (uint32_t)s_bodies[i].serial;
+        s_interpShown[i] = 0;   /* a new body in the slot */
+    }
+    if (gevrInterpFirstShow(&s_interpShown[i], g_gevrInterpDrawView, 0)) gDPNoOpTag(gdl++, GEVR_INTERP_TAG_FRESH);
+    return gdl;
+}
 static RdMemory *s_garbage;
 static unsigned s_frame, s_serial;
 static int s_failed, s_warned;
@@ -1583,7 +1597,7 @@ Gfx *gevrRagdollRender(Gfx *gdl)
         if(alpha<255)gDPNoOpTag(render.gdl++,0x56620000u|(u8)alpha);
         /* frames between ticks (docs/high-refresh.md): a falling body is this body,
          * paired with itself a tick earlier, joint by joint */
-        gDPNoOpTag(render.gdl++,GEVR_INTERP_TAG_BODY(i));
+        render.gdl=rdInterpTag(render.gdl,i);
         s_capView=b;
         subdraw(&render,&b->model);
         s_capView=NULL;
@@ -1817,7 +1831,7 @@ Gfx *gevrRagdollRenderMrRoom(Gfx *gdl)
         render.fogcolour.word = ((u32)b->shade.r << 24) | ((u32)b->shade.g << 16) | ((u32)b->shade.b << 8) | (u32)b->shade.a;
 
         if (alpha < 255) gDPNoOpTag(render.gdl++, 0x56620000u | (u8)alpha);
-        gDPNoOpTag(render.gdl++, GEVR_INTERP_TAG_BODY(i));   /* frames between ticks */
+        render.gdl = rdInterpTag(render.gdl, i);   /* frames between ticks */
         s_capView = NULL; /* local world-space hub for MR cut caps */
         subdraw(&render, &b->model);
         if (alpha < 255) gDPNoOpTag(render.gdl++, 0x56620000u | 0xFFu);

@@ -258,18 +258,23 @@ f32 g_gevrVolumetricTimeSec = 0.0f;     /* advanced once per lvlRender from g_Cl
  * refresh. The corners become their offsets from that centre at a fixed
  * radius (GEVR_FX_RADIUS units: the shape within 1/8192 of its size). Its
  * flipbook frame and fade still change on ticks.
- * tagIndex: the part's (GEVR_INTERP_FLARE_BASE..), 0 for none.
+ * tagIndex: the part's (GEVR_INTERP_FLARE_BASE..), 0 for none. fresh: the
+ * part's slot was filled again since it was last drawn here (GEVR_INTERP_TAG_FRESH).
+ * An explosion's flares and a smoke's puffs are never drawn on the tick their
+ * slot is filled, so they pass 0.
  * s_gevrPartTag: the part explosionRenderPart and explosionSmokeRenderPart draw.
  */
 #define GEVR_FX_RADIUS 4096.0f
 static u32 s_gevrPartTag;
+/* the flecks drawn since each slot was filled (gevrInterpFirstShow) */
+static u16 s_gevrFleckShown[MAX_FLYING_PARTICLES];
 typedef char gevr_flares_fit[(EXPLOSION_BUFFER_LEN * EXPLOSION_PARTS_LEN
                               <= GEVR_INTERP_PUFF_BASE - GEVR_INTERP_FLARE_BASE) ? 1 : -1];
 typedef char gevr_puffs_fit[(SMOKE_BUFFER_LEN * SMOKE_PARTS_LEN
                              <= GEVR_INTERP_FLECK_BASE - GEVR_INTERP_PUFF_BASE) ? 1 : -1];
 typedef char gevr_flecks_fit[(MAX_FLYING_PARTICLES <= GEVR_INTERP_FLECK_END - GEVR_INTERP_FLECK_BASE) ? 1 : -1];
 
-Gfx *gevrEffectQuadBegin(Gfx *gdl, Vtx *vertices, u32 tagIndex)
+Gfx *gevrEffectQuadBegin(Gfx *gdl, Vtx *vertices, u32 tagIndex, s32 fresh)
 {
     Mtxf mf;
     Mtx *m;
@@ -323,6 +328,10 @@ Gfx *gevrEffectQuadBegin(Gfx *gdl, Vtx *vertices, u32 tagIndex)
     matrix_4x4_f32_to_s32(mf.m, (s32 (*)[4])m);
     matrix_4x4_7F058C88();
     gDPNoOpTag(gdl++, GEVR_INTERP_TAG_EFFECT(tagIndex));
+    if (fresh)
+    {
+        gDPNoOpTag(gdl++, GEVR_INTERP_TAG_FRESH);
+    }
     gSPMatrix(gdl++, osVirtualToPhysical((void*)m), G_MTX_PUSH | G_MTX_MUL | G_MTX_MODELVIEW);
     return gdl;
 }
@@ -1634,7 +1643,7 @@ Gfx *explosionRenderPart(struct ExplosionPart *arg0, Gfx *gdl, struct coord3d *c
 	vertices[3].v.tc[1] = 1760;
 
 #ifdef GEVR
-    gdl = gevrEffectQuadBegin(gdl, vertices, s_gevrPartTag);
+    gdl = gevrEffectQuadBegin(gdl, vertices, s_gevrPartTag, 0);   /* never drawn on the tick its slot is filled */
 #endif
     gSPVertex(gdl++, osVirtualToPhysical(vertices), 4, 0);
 
@@ -1825,7 +1834,7 @@ Gfx *explosionSmokeRenderPart(struct Smoke *smoke, struct SmokePart *smoke_part,
     vertices[3].v.cn[3] = sp77;
 
 #ifdef GEVR
-    gdl = gevrEffectQuadBegin(gdl, vertices, s_gevrPartTag);
+    gdl = gevrEffectQuadBegin(gdl, vertices, s_gevrPartTag, 0);   /* never drawn on the tick its slot is filled */
 #endif
     gSPVertex(gdl++, osVirtualToPhysical(vertices), 4, 0);
 
@@ -2269,6 +2278,9 @@ void explosionInitFlyingParticles(coord3d *spawnpos, f32 spawn_rand_scale, f32 s
     rand3 = (2.0f * (((f32) randomGetNext()) * (1.0f / (f32)UINT_MAX))) - 1.0f;
 
     g_FlyingParticlesBuffer[g_NumParticleEntries].unk00 = 1;
+#ifdef GEVR
+    s_gevrFleckShown[g_NumParticleEntries] = 0;   /* a new fleck in the slot (GEVR_INTERP_TAG_FRESH) */
+#endif
 
     g_FlyingParticlesBuffer[g_NumParticleEntries].position.f[0] = spawnpos->f[0] + (spawn_rand_scale * rand1);
     g_FlyingParticlesBuffer[g_NumParticleEntries].position.f[1] = spawnpos->f[1] + (spawn_rand_scale * rand2);
@@ -2470,6 +2482,10 @@ Gfx *explosionRenderFlyingParticles(Gfx *gdl)
 #ifdef GEVR
                 /* frames between ticks: this fleck, paired with itself a tick earlier */
                 gDPNoOpTag(gdl++, GEVR_INTERP_TAG_EFFECT(GEVR_INTERP_FLECK_BASE + (u32)i));
+                if (gevrInterpFirstShow(&s_gevrFleckShown[i], g_gevrInterpDrawView, 0))
+                {
+                    gDPNoOpTag(gdl++, GEVR_INTERP_TAG_FRESH);   /* the ring took the slot again */
+                }
 #endif
                 gSPMatrix(gdl++, osVirtualToPhysical((void*)temp_v0_2), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
                 gSPVertex(gdl++, osVirtualToPhysical((void*)g_FlyingParticlesBuffer[i].vertex_list), 4, 0)

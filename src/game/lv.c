@@ -765,6 +765,7 @@ Gfx *lvlPortalDebug7F0BDF10(Gfx *gdl)
  * head's view (gevrLocalBarrelPlan): in stereo the gun is not the head, and
  * the head pass's on-screen list holds nothing beside or behind the player.
  */
+u32 g_gevrInterpDrawView;               /* gevr_interp.h: the view drawn now (its tag below) */
 static s32 s_gevrBarrelHand[2];         /* the local hands a pass traces this frame */
 static coord3d s_gevrBarrelOrigin[2];   /* and their barrels, world space */
 static coord3d s_gevrBarrelDir[2];
@@ -1013,6 +1014,9 @@ Gfx* lvlRender(Gfx* DL)
 #endif
 
         pcount = getPlayerCount();
+#ifdef GEVR
+        g_gevrInterpDrawView = 0;
+#endif
 
         gSPClipRatio(DL++, FRUSTRATIO_2);
 
@@ -1139,6 +1143,7 @@ Gfx* lvlRender(Gfx* DL)
             /* frames between ticks: what follows is seen by this player's camera
              * (docs/high-refresh.md; gevrInterpCamera names it, bondview2.c) */
             gDPNoOpTag(DL++, GEVR_INTERP_TAG_VIEW(playernum));
+            g_gevrInterpDrawView = (u32)playernum;   /* the pools' first draws (gevrInterpFirstShow) */
 #endif
 
             DL = viClearZBufCurrentPlayer(DL);

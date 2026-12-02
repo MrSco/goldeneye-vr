@@ -293,6 +293,13 @@ PropRecord *chrpropGetActiveTail(void)
 }
 
 
+#ifdef GEVR
+/* the views and passes each prop slot's prop has been drawn in since it was taken
+ * (gevrInterpFirstShow): a prop slot freed and taken again within a tick (a dropped
+ * gun where a spent grenade was) is another thing */
+static u16 s_gevrPropShown[MAX_PROPS];
+#endif
+
 PropRecord* chrpropAllocate(void)
 {
     PropRecord* prop;
@@ -301,6 +308,12 @@ PropRecord* chrpropAllocate(void)
     {
         prop = g_FreeProps;
         g_FreeProps = prop->prev;
+#ifdef GEVR
+        if (prop >= g_Props && prop < g_Props + MAX_PROPS)
+        {
+            s_gevrPropShown[prop - g_Props] = 0;
+        }
+#endif
 
         prop->prev = NULL;
         prop->next = NULL;
@@ -457,6 +470,10 @@ Gfx *chrpropRender(Gfx * gdl, PropRecord *prop, s32 withalpha)
         || type == PROP_TYPE_DOOR || type == PROP_TYPE_VIEWER)
     {
         gDPNoOpTag(gdl++, GEVR_INTERP_TAG_PROP(prop - g_Props, withalpha != 0));
+        if (gevrInterpFirstShow(&s_gevrPropShown[prop - g_Props], g_gevrInterpDrawView, withalpha != 0))
+        {
+            gDPNoOpTag(gdl++, GEVR_INTERP_TAG_FRESH);   /* the slot taken by a new prop */
+        }
         gevrTagged = 1;
     }
 #endif

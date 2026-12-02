@@ -27,7 +27,7 @@
 void explosionClearBulletImpactRoomByFlag(PropRecord *prop, s8 flag);
 #ifdef GEVR
 /* frames between ticks (explosion.c): a camera-facing quad drawn as a part of its own */
-Gfx *gevrEffectQuadBegin(Gfx *gdl, Vtx *vertices, u32 tagIndex);
+Gfx *gevrEffectQuadBegin(Gfx *gdl, Vtx *vertices, u32 tagIndex, s32 fresh);
 Gfx *gevrEffectQuadEnd(Gfx *gdl, u32 tagIndex);
 #endif
 #define MAX_FLYING_PARTICLES 200

@@ -107,6 +107,8 @@ static void test_tags(void)
     assert(GEVR_INTERP_TAG_BODY(0) != GEVR_INTERP_TAG_PROP(1599, 0) && GEVR_INTERP_BODY_BASE > 1600);
     assert(GEVR_INTERP_BODY_BASE + 23 <= 0x1FFF && GEVR_INTERP_TAG_BODY(23) == GEVR_INTERP_TAG_PROP(GEVR_INTERP_BODY_BASE + 23, 0));
     assert(GEVR_INTERP_TAG_VIEW(0) != GEVR_INTERP_TAG_NONE);
+    /* the fresh mark is no prop's, view's, model's or the closing tag */
+    assert((GEVR_INTERP_TAG_FRESH & 0xE000u) == 0 && GEVR_INTERP_TAG_FRESH != GEVR_INTERP_TAG_NONE);
     /* a model tag is neither a prop's, a view's nor the closing one */
     assert((GEVR_INTERP_TAG_MODEL(0x1FFF) & 0xC000u) == 0 && GEVR_INTERP_TAG_MODEL(0) != GEVR_INTERP_TAG_NONE);
     /* the other port tags around it stay out (0x5667: the MR room pass) */
@@ -281,6 +283,48 @@ static void test_prop_zero(void)
     unsigned slots, matched, moving;
     gevrInterpStats(&slots, &matched, &moving);
     assert(slots == 1 && matched == 1);
+}
+
+/* A pooled spark's slot freed and filled again by the next hit, close by: the new
+ * spark is drawn where it is (not slid from the old one's hole), and pairs with
+ * itself from the frame after. The pools mark a slot's first draw in each view
+ * and pass (gevrInterpFirstShow). */
+static uint16_t frame_fresh(int64_t now, const Cam *c, uint32_t seq, uint32_t index, int fresh, const double t[3])
+{
+    float mp[4][4];
+    send_cam(0, c, seq, 0);
+    gevrInterpFrameBegin(now, P144, 1);
+    gevrInterpTag(GEVR_INTERP_TAG_VIEW(0));
+    gevrInterpTag(GEVR_INTERP_TAG_EFFECT(index));
+    if (fresh) gevrInterpTag(GEVR_INTERP_TAG_FRESH);
+    make_mp(c, t, mp);
+    const uint16_t slot = gevrInterpMatrix(mp, -1);
+    gevrInterpTag(GEVR_INTERP_TAG_NONE);
+    return slot;
+}
+
+static void test_fresh(void)
+{
+    const int64_t t0 = 11000000000LL;
+    const uint32_t spark = GEVR_INTERP_SPARK_BASE + 4;
+    Cam cam = { {0, 0, 0}, {0, 0, -1}, {0, 1, 0}, 1, 1, 1, {0} };
+    const double old[3] = { 0, 0, -100 }, hit[3] = { 30, 5, -100 }, on[3] = { 32, 6, -100 };
+    cam_basis(&cam);
+    gevrInterpFrameBegin(0, P144, 0);
+    send_cam(0, &cam, 1, 1);
+    frame_fresh(t0, &cam, 1, spark, 1, old);
+    uint16_t s = frame_fresh(t0 + TICK, &cam, 2, spark, 1, hit);   /* the slot filled again */
+    assert(s && !gevrInterpTickFix(s));
+    assert(gevrInterpRedrawPrepare(t0 + TICK + 9000000) == 0 && !gevrInterpRedrawFix(s));
+    s = frame_fresh(t0 + 2 * TICK, &cam, 3, spark, 0, on);           /* then itself */
+    assert(s && gevrInterpTickFix(s));
+
+    /* the marks: each view and pass's first draw since the slot was filled */
+    uint16_t shown = 0;
+    assert(gevrInterpFirstShow(&shown, 0, 0) && !gevrInterpFirstShow(&shown, 0, 0));
+    assert(gevrInterpFirstShow(&shown, 0, 1) && gevrInterpFirstShow(&shown, 3, 0));
+    assert(!gevrInterpFirstShow(&shown, 3, 0) && !gevrInterpFirstShow(&shown, 0xFF, 0));
+    assert(gevrInterpFirstShow(&shown, 7, 1) && shown == (1u | 2u | (1u << 6) | (1u << 15)));
 }
 
 /* a skinned guard: one matrix per joint, keyed by the joint's place in the model's
@@ -660,6 +704,7 @@ int main(void)
     }
     test_pairs();
     test_prop_zero();
+    test_fresh();
     test_joints();
     test_views();
     test_align();

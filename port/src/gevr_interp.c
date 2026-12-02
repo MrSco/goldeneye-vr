@@ -83,6 +83,7 @@ static unsigned s_model, s_order, s_view;
 static unsigned s_modelId;        /* 0x2000 | the tagged model's id, or 0: counted */
 static int s_modelPending;        /* a model tag waits for its segment 3 */
 static int s_modelSeen;           /* this prop has set a model's matrices */
+static int s_tagFresh;            /* GEVR_INTERP_TAG_FRESH: the open tag's slot was filled again */
 
 /* ------------------------------------------------------------------ math */
 
@@ -326,6 +327,7 @@ static int cams_follow(const InterpCam *a, const InterpCam *b)
 void gevrInterpFrameBegin(int64_t now, int64_t period, int enabled)
 {
     s_tagProp = 0;
+    s_tagFresh = 0;
     s_view = 0;
     if (!enabled) {
         s_enabled = 0;
@@ -396,17 +398,22 @@ void gevrInterpTag(uint32_t tag)
     if (tag & 0x8000u) {
         s_view = tag & 0xFFu;   /* past the views: a pass not shown (a barrel's own), nothing kept */
         s_tagProp = 0;
+        s_tagFresh = 0;
     } else if (tag & 0x4000u) {
         s_tagProp = tag & 0x7FFFu;   /* the 0x4000 kept: prop 0's opaque pass is a tag too */
         s_model = s_order = s_modelId = 0;
         s_modelPending = s_modelSeen = 0;
+        s_tagFresh = 0;
     } else if (tag & 0x2000u) {
         if (s_tagProp) {
             s_modelId = tag & 0x3FFFu;
             s_modelPending = 1;
         }
+    } else if (tag & 0x1000u) {
+        s_tagFresh = s_tagProp != 0;
     } else {
         s_tagProp = 0;
+        s_tagFresh = 0;
     }
 }
 
@@ -509,7 +516,8 @@ uint16_t gevrInterpMatrix(const float mp[4][4], int joint)
     }
     memcpy(s->wTick, s->w, sizeof(s->wTick));
 
-    if (!view_pairs(view)) return (uint16_t)(index + 1);
+    /* a slot filled again since the frame before: whatever held it is another thing */
+    if (s_tagFresh || !view_pairs(view)) return (uint16_t)(index + 1);
     const int m = frame_find(s_prev, key);
     if (m < 0) return (uint16_t)(index + 1);
     const InterpSlot *p = &s_prev->slots[m];

@@ -60,11 +60,35 @@ static inline uint32_t gevrInterpModelId(const void *model)
     return (uint32_t)((((uintptr_t)model >> 4) * 2654435761u) >> 19) & 0x1FFFu;
 }
 
+/* ...the open tag's matrices drawn for the first time since its slot was filled
+ * (a pooled spark, fleck, shard or body taken again, a prop slot taken by a new
+ * prop): kept, so the frame after pairs with them, but never paired with what
+ * held the slot a tick before, even close by. Sent after the tag it marks. */
+#define GEVR_INTERP_TAG_FRESH 0x56681000u
+
 #define GEVR_INTERP_VIEWS 8
 #define GEVR_INTERP_SLOTS 4096
 #define GEVR_INTERP_SKINS 64   /* skinned meshes a frame keeps the bones of */
 #define GEVR_INTERP_BONES 64   /* gevr_skin_mesh.h GEVR_SKIN_BONES */
 #define GEVR_INTERP_TICK_NS 16666667LL
+
+/* For the game's pools: the views (and passes) a slot's thing has been drawn in
+ * since the slot was filled; the pool clears *shown when it fills the slot.
+ * Returns 1 on its first draw in this view and pass: send GEVR_INTERP_TAG_FRESH.
+ * view: the view the game draws now (g_gevrInterpDrawView, lv.c); one past the
+ * screen's neither counts nor marks. */
+static inline int gevrInterpFirstShow(uint16_t *shown, uint32_t view, uint32_t pass)
+{
+    uint16_t bit;
+    int fresh;
+    if (view >= GEVR_INTERP_VIEWS) return 0;
+    bit = (uint16_t)(1u << (view * 2u + (pass & 1u)));
+    fresh = !(*shown & bit);
+    *shown |= bit;
+    return fresh;
+}
+/* lv.c: the player whose view the game is drawing (GEVR_INTERP_TAG_VIEW's) */
+extern uint32_t g_gevrInterpDrawView;
 
 /* The game, each tick, for every view this screen draws: where its camera is
  * (world units, as bondviewUpdateCameraMatrices takes it), the world scale

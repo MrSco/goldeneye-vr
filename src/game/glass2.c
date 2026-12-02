@@ -45,6 +45,30 @@ s_moving_bullet_spark g_MovingBulletSparkArray[BULLET_MOVING_SPARKS_MAX];
 
 #endif
 
+#ifdef GEVR
+/* frames between ticks (explosion.c gevrEffectQuadBegin): a spark's part index,
+ * 0 for none, and the views each slot's spark has been drawn in since the slot
+ * was filled (gevrInterpFirstShow) */
+static u16 s_gevrSparkShown[GEVR_INTERP_SPARK_END - GEVR_INTERP_SPARK_BASE];
+static u32 gevrSparkTagIndex(s_bullet_spark *thing)
+{
+    u32 tagIndex = 0;
+    if (thing >= g_BulletSparkArray && thing < g_BulletSparkArray + BULLET_SPARKS_MAX)
+    {
+        tagIndex = GEVR_INTERP_SPARK_BASE + (u32)(thing - g_BulletSparkArray);
+    }
+#ifndef VERSION_EU
+    else if ((u8 *)thing >= (u8 *)g_MovingBulletSparkArray
+             && (u8 *)thing < (u8 *)(g_MovingBulletSparkArray + BULLET_MOVING_SPARKS_MAX))
+    {
+        tagIndex = GEVR_INTERP_SPARK_BASE + BULLET_SPARKS_MAX
+                 + (u32)(((u8 *)thing - (u8 *)g_MovingBulletSparkArray) / sizeof(s_moving_bullet_spark));
+    }
+#endif
+    return tagIndex < GEVR_INTERP_SPARK_END ? tagIndex : 0;
+}
+#endif
+
 
 #if defined(LEFTOVERDEBUG)
 /*
@@ -508,6 +532,16 @@ void bullet_sparks_init(s_bullet_spark *spark, coord3d *arg1, s32 arg2, f32 arg3
     angle *= (1.0f / M_U32_MAX_VALUE_F);
     angle *= M_TAU_F;
 
+#ifdef GEVR
+    {
+        /* a new spark in the slot: not the one that left it (GEVR_INTERP_TAG_FRESH) */
+        const u32 tagIndex = gevrSparkTagIndex(spark);
+        if (tagIndex != 0)
+        {
+            s_gevrSparkShown[tagIndex - GEVR_INTERP_SPARK_BASE] = 0;
+        }
+    }
+#endif
     spark->age = 0;
     spark->unk06 = arg4;
 
@@ -706,24 +740,10 @@ void bullet_spark_render(s_bullet_spark *thing, Gfx *gdlarg, s32 zbufferMode)
     /* frames between ticks (explosion.c gevrEffectQuadBegin): this spark, paired
      * with itself a tick earlier (one that flies moves on every refresh) */
     {
-        u32 tagIndex = 0;
-        if (thing >= g_BulletSparkArray && thing < g_BulletSparkArray + BULLET_SPARKS_MAX)
-        {
-            tagIndex = GEVR_INTERP_SPARK_BASE + (u32)(thing - g_BulletSparkArray);
-        }
-#ifndef VERSION_EU
-        else if ((u8 *)thing >= (u8 *)g_MovingBulletSparkArray
-                 && (u8 *)thing < (u8 *)(g_MovingBulletSparkArray + BULLET_MOVING_SPARKS_MAX))
-        {
-            tagIndex = GEVR_INTERP_SPARK_BASE + BULLET_SPARKS_MAX
-                     + (u32)(((u8 *)thing - (u8 *)g_MovingBulletSparkArray) / sizeof(s_moving_bullet_spark));
-        }
-#endif
-        if (tagIndex >= GEVR_INTERP_SPARK_END)
-        {
-            tagIndex = 0;
-        }
-        gdl = gevrEffectQuadBegin(gdl, vertices, tagIndex);
+        const u32 tagIndex = gevrSparkTagIndex(thing);
+        const s32 fresh = tagIndex != 0
+            && gevrInterpFirstShow(&s_gevrSparkShown[tagIndex - GEVR_INTERP_SPARK_BASE], g_gevrInterpDrawView, 0);
+        gdl = gevrEffectQuadBegin(gdl, vertices, tagIndex, fresh);
         gSPVertex(gdl++, osVirtualToPhysical(vertices), 4, 0);
         gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
         gdl = gevrEffectQuadEnd(gdl, tagIndex);
