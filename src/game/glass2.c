@@ -7,6 +7,10 @@
 #include "math_atan2f.h"
 #include "gbi_extension.h"
 #include "glass.h"
+#ifdef GEVR
+#include "explosion.h"
+#include "gevr_interp.h"
+#endif
 #include "image_bank.h"
 #include "lv.h"
 #include "objective_status.h"
@@ -698,8 +702,36 @@ void bullet_spark_render(s_bullet_spark *thing, Gfx *gdlarg, s32 zbufferMode)
     gSPMatrix(gdl++, osVirtualToPhysical((void *) get_BONDdata_field_10E0()), G_MTX_PROJECTION | G_MTX_LOAD | G_MTX_NOPUSH);
     gdl = applyRoomMatrixToDisplayList(gdl, room);
     texSelect(&gdl, frameimage, 4, zbufferMode, 2);
+#ifdef GEVR
+    /* frames between ticks (explosion.c gevrEffectQuadBegin): this spark, paired
+     * with itself a tick earlier (one that flies moves on every refresh) */
+    {
+        u32 tagIndex = 0;
+        if (thing >= g_BulletSparkArray && thing < g_BulletSparkArray + BULLET_SPARKS_MAX)
+        {
+            tagIndex = GEVR_INTERP_SPARK_BASE + (u32)(thing - g_BulletSparkArray);
+        }
+#ifndef VERSION_EU
+        else if ((u8 *)thing >= (u8 *)g_MovingBulletSparkArray
+                 && (u8 *)thing < (u8 *)(g_MovingBulletSparkArray + BULLET_MOVING_SPARKS_MAX))
+        {
+            tagIndex = GEVR_INTERP_SPARK_BASE + BULLET_SPARKS_MAX
+                     + (u32)(((u8 *)thing - (u8 *)g_MovingBulletSparkArray) / sizeof(s_moving_bullet_spark));
+        }
+#endif
+        if (tagIndex >= GEVR_INTERP_SPARK_END)
+        {
+            tagIndex = 0;
+        }
+        gdl = gevrEffectQuadBegin(gdl, vertices, tagIndex);
+        gSPVertex(gdl++, osVirtualToPhysical(vertices), 4, 0);
+        gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
+        gdl = gevrEffectQuadEnd(gdl, tagIndex);
+    }
+#else
     gSPVertex(gdl++, osVirtualToPhysical(vertices), 4, 0);
     gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
+#endif
     gSPMatrix(gdl++, osVirtualToPhysical(currentPlayerGetProjectionMatrix()), G_MTX_PROJECTION | G_MTX_LOAD | G_MTX_NOPUSH);
     *((Gfx **) gdlarg) = gdl;
 }

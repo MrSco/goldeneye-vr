@@ -249,8 +249,8 @@ static s32 s_gevrPartExplosionType;
 f32 g_gevrVolumetricTimeSec = 0.0f;     /* advanced once per lvlRender from g_ClockTimer */
 
 /*
- * Frames between game ticks (docs/high-refresh.md). A flare or a puff is a quad
- * the game builds around the part's place each tick, under the room's matrix,
+ * Frames between game ticks (docs/high-refresh.md). A flare, a puff or a spark
+ * (glass2.c) is a quad the game builds around its place each tick, under the room's matrix,
  * so nothing but its corners says where it is and a faster screen showed it
  * still between ticks. Each quad is drawn instead under a matrix of its own,
  * the room's moved to the quad's centre and scaled to its size, tagged with
@@ -258,7 +258,8 @@ f32 g_gevrVolumetricTimeSec = 0.0f;     /* advanced once per lvlRender from g_Cl
  * refresh. The corners become their offsets from that centre at a fixed
  * radius (GEVR_FX_RADIUS units: the shape within 1/8192 of its size). Its
  * flipbook frame and fade still change on ticks.
- * s_gevrPartTag: the part's tag index (GEVR_INTERP_FLARE_BASE..), 0 for none.
+ * tagIndex: the part's (GEVR_INTERP_FLARE_BASE..), 0 for none.
+ * s_gevrPartTag: the part explosionRenderPart and explosionSmokeRenderPart draw.
  */
 #define GEVR_FX_RADIUS 4096.0f
 static u32 s_gevrPartTag;
@@ -268,7 +269,7 @@ typedef char gevr_puffs_fit[(SMOKE_BUFFER_LEN * SMOKE_PARTS_LEN
                              <= GEVR_INTERP_FLECK_BASE - GEVR_INTERP_PUFF_BASE) ? 1 : -1];
 typedef char gevr_flecks_fit[(MAX_FLYING_PARTICLES <= GEVR_INTERP_FLECK_END - GEVR_INTERP_FLECK_BASE) ? 1 : -1];
 
-static Gfx *gevrEffectQuadBegin(Gfx *gdl, Vtx *vertices)
+Gfx *gevrEffectQuadBegin(Gfx *gdl, Vtx *vertices, u32 tagIndex)
 {
     Mtxf mf;
     Mtx *m;
@@ -277,7 +278,7 @@ static Gfx *gevrEffectQuadBegin(Gfx *gdl, Vtx *vertices)
     f32 radius = 0.0f, k1;
     s32 k, v;
 
-    if (s_gevrPartTag == 0)
+    if (tagIndex == 0)
     {
         return gdl;
     }
@@ -321,14 +322,14 @@ static Gfx *gevrEffectQuadBegin(Gfx *gdl, Vtx *vertices)
     matrix_4x4_7F058C64();   /* the quad's own: not scaled by the level (matrix_4x4_f32_to_s32) */
     matrix_4x4_f32_to_s32(mf.m, (s32 (*)[4])m);
     matrix_4x4_7F058C88();
-    gDPNoOpTag(gdl++, GEVR_INTERP_TAG_EFFECT(s_gevrPartTag));
+    gDPNoOpTag(gdl++, GEVR_INTERP_TAG_EFFECT(tagIndex));
     gSPMatrix(gdl++, osVirtualToPhysical((void*)m), G_MTX_PUSH | G_MTX_MUL | G_MTX_MODELVIEW);
     return gdl;
 }
 
-static Gfx *gevrEffectQuadEnd(Gfx *gdl)
+Gfx *gevrEffectQuadEnd(Gfx *gdl, u32 tagIndex)
 {
-    if (s_gevrPartTag != 0)
+    if (tagIndex != 0)
     {
         gSPPopMatrix(gdl++, G_MTX_MODELVIEW);
         gDPNoOpTag(gdl++, GEVR_INTERP_TAG_NONE);
@@ -1633,13 +1634,13 @@ Gfx *explosionRenderPart(struct ExplosionPart *arg0, Gfx *gdl, struct coord3d *c
 	vertices[3].v.tc[1] = 1760;
 
 #ifdef GEVR
-    gdl = gevrEffectQuadBegin(gdl, vertices);
+    gdl = gevrEffectQuadBegin(gdl, vertices, s_gevrPartTag);
 #endif
     gSPVertex(gdl++, osVirtualToPhysical(vertices), 4, 0);
 
 	gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
 #ifdef GEVR
-    gdl = gevrEffectQuadEnd(gdl);
+    gdl = gevrEffectQuadEnd(gdl, s_gevrPartTag);
 #endif
 
 	return gdl;
@@ -1824,13 +1825,13 @@ Gfx *explosionSmokeRenderPart(struct Smoke *smoke, struct SmokePart *smoke_part,
     vertices[3].v.cn[3] = sp77;
 
 #ifdef GEVR
-    gdl = gevrEffectQuadBegin(gdl, vertices);
+    gdl = gevrEffectQuadBegin(gdl, vertices, s_gevrPartTag);
 #endif
     gSPVertex(gdl++, osVirtualToPhysical(vertices), 4, 0);
 
 	gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
 #ifdef GEVR
-    gdl = gevrEffectQuadEnd(gdl);
+    gdl = gevrEffectQuadEnd(gdl, s_gevrPartTag);
 #endif
 
 	return gdl;
