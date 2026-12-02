@@ -49,8 +49,9 @@ are checked for every run): --level and --difficulty pick the mission.
               logged near a gun are only the expected ones
   hatch       Train (--level 25): the client cuts the floor panel's 20 bolts with
               the watch laser; the bolts go and the panel falls on both screens (#393)
-  chaselist   Horde's chase (global list 0x0012) is XBLA's list 0x000D byte for byte
-              (--xbla: a Footsteps cartridge, e.g. mario.z64), the campaigns' the retail one
+  chaselist   the campaigns' chase (global list 0x000D) and Horde's (0x0012) are XBLA's
+              list 0x000D byte for byte (--xbla: a Footsteps cartridge, e.g. mario.z64),
+              not the retail cartridge's (#393)
   faraway     six armed guards chase the client 25-40 m behind the host: on the host
               they attack, animate and count as on screen, none sliding (#393)
   leave       the client quits mid-mission: the host's screen says it disconnected (#393)
@@ -959,9 +960,9 @@ def main():
                f'{again} local players, it moved {pad2b}')
 
     def chaselist():
-        # #393: Horde's chase (global list 0x0012) is the cancelled XBLA release's list 0x000D,
-        # byte for byte, as a Footsteps cartridge carries it (--xbla, e.g. mario.z64); the
-        # campaigns' 0x000D stays the retail cartridge's (--rom). PRINT strings are not kept
+        # #393: the campaigns' chase (global list 0x000D) and Horde's (0x0012) are the cancelled
+        # XBLA release's list 0x000D, byte for byte, as a Footsteps cartridge carries it (--xbla,
+        # e.g. mario.z64), not the retail cartridge's (--rom). PRINT strings are not kept
         # in the game's global lists (chrai.c d310ItemSize), so they are left out here.
         import zlib
 
@@ -982,12 +983,15 @@ def main():
             m = cheat(host, f'list{lid}', rf'cheathook: glist 0x{lid:04x}: (\w+)')
             game[lid] = bytes.fromhex(m.group(1))
         retail = without_prints(cartridge_0d(args.rom), len(game[0x0D]))
-        scheck('11. the campaigns\' chase is the retail cartridge\'s', game[0x0D] == retail, f'{len(game[0x0D])} bytes')
+        scheck('11. the campaigns\' chase is no longer the retail cartridge\'s', game[0x0D] != retail,
+               f'{len(game[0x0D])} bytes')
         if not args.xbla or not Path(args.xbla).is_file():
-            scheck('11. Horde\'s chase is XBLA\'s (--xbla: a Footsteps cartridge)', False, 'no --xbla ROM')
+            scheck('11. the chase is XBLA\'s (--xbla: a Footsteps cartridge)', False, 'no --xbla ROM')
             return
         xbla = without_prints(cartridge_0d(args.xbla), len(game[0x12]))
         scheck('11. Horde\'s chase is the XBLA release\'s, byte for byte', game[0x12] == xbla, f'{len(game[0x12])} bytes')
+        scheck('11. the campaigns\' chase is the XBLA release\'s, byte for byte', game[0x0D] == xbla,
+               f'{len(game[0x0D])} bytes')
 
     def leave():
         # #393: the client quits mid-mission; the host's screen names who went

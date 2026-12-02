@@ -711,18 +711,18 @@ u8 m_RunToBondPersistent[] = {
 
 #ifdef GEVR
 /**
-    Horde's chase (#393): m_RunToBondPersistent with the cancelled XBLA
-    release's fix, ported byte for byte. The retail list, on seeing Bond,
-    starts an attack and on its next pass finds him over 20 m off and
-    replaces the attack with a run, before the gun's fire frame: in Horde,
-    where every guard runs this list, a guard across a big map crouched and
-    shuffled at its target forever, never firing (the decomp's note above).
-    XBLA's running loop holds fire until Bond is within 15 m (the same list
-    0x000D as the Footsteps patch carries, gevr_footsteps.c: its cartridge
-    bytes differ from retail's only there and in the PRINT text). The
-    campaigns keep the retail list (original behaviour).
+    The persistent chase with the cancelled XBLA release's fix (#393),
+    ported byte for byte: GoldenEye VR's list 0x000D in every campaign, and
+    Horde's (0x0012). The retail list above, on seeing Bond, starts an attack
+    and on its next pass finds him over 20 m off and replaces the attack with
+    a run, before the gun's fire frame: a guard at range crouched and
+    shuffled at Bond, turning, and never fired (the decomp's note above; the
+    #393 video on Statue, and every guard in Horde, which all run it). XBLA's
+    running loop holds fire until Bond is within 15 m. A Footsteps cartridge
+    (Mario Characters) carries the same list as its 0x000D: its bytes differ
+    from retail's only there and in the PRINT text (gevr_footsteps.c).
  */
-u8 m_HordeRunToBondPersistent[] = {
+u8 m_XblaRunToBondPersistent[] = {
 
     /*DO*/
     Label(lblRun)
@@ -949,13 +949,17 @@ AIListRecord g_GlobalAILists[] = {
     {m_StartleAndRunToBond     , GAILIST_STARTLE_AND_RUN_TO_BOND},
     {m_TryCloneSendOrRunToBond , GAILIST_TRY_CLONE_SEND_OR_RUN_TO_BOND},
     {m_StandardClone           , GAILIST_STANDARD_CLONE},
+#ifdef GEVR
+    {m_XblaRunToBondPersistent , GAILIST_PERSISTENTLY_CHASE_AND_ATTACK_BOND},   /* #393: XBLA's */
+#else
     {m_RunToBondPersistent     , GAILIST_PERSISTENTLY_CHASE_AND_ATTACK_BOND},
+#endif
     {m_WaitOneSecond           , GAILIST_WAIT_ONE_SECOND},
     {m_EndLevel                , GAILIST_END_LEVEL},
     {m_DrawPistolAndAttackBond , GAILIST_DRAW_TT33_AND_ATTCK_BOND},
     {m_RemoveSelf              , GAILIST_REMOVE_CHR},
 #ifdef GEVR
-    {m_HordeRunToBondPersistent, GAILIST_GEVR_HORDE_CHASE},   /* #393 */
+    {m_XblaRunToBondPersistent , GAILIST_GEVR_HORDE_CHASE},   /* #393: the same list */
 #endif
     {NULL, 0}
 };
