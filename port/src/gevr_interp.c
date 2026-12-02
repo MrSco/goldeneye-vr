@@ -78,7 +78,7 @@ static float s_skinRedraw[GEVR_INTERP_SKINS][GEVR_INTERP_BONES * 12];
 static uint8_t s_skinTickOn[GEVR_INTERP_SKINS], s_skinRedrawOn[GEVR_INTERP_SKINS];
 
 /* the open tag */
-static uint32_t s_tagProp;   /* 0: none */
+static uint32_t s_tagProp;   /* 0x4000 | the prop's tag bits (g_Props[0]'s opaque pass is 0x4000); 0: none */
 static unsigned s_model, s_order, s_view;
 static unsigned s_modelId;        /* 0x2000 | the tagged model's id, or 0: counted */
 static int s_modelPending;        /* a model tag waits for its segment 3 */
@@ -389,7 +389,7 @@ void gevrInterpTag(uint32_t tag)
         s_view = tag & 0xFFu;   /* past the views: a pass not shown (a barrel's own), nothing kept */
         s_tagProp = 0;
     } else if (tag & 0x4000u) {
-        s_tagProp = tag & 0x3FFFu;
+        s_tagProp = tag & 0x7FFFu;   /* the 0x4000 kept: prop 0's opaque pass is a tag too */
         s_model = s_order = s_modelId = 0;
         s_modelPending = s_modelSeen = 0;
     } else if (tag & 0x2000u) {

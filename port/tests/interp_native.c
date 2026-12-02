@@ -266,6 +266,23 @@ static void test_pairs(void)
     assert(gevrInterpMatrix(mp, 0) == 0);
 }
 
+/* g_Props[0], the first prop on every level (initobjects.c g_FreeProps), in its
+ * opaque pass: its tag is a tag like any other, kept and paired */
+static void test_prop_zero(void)
+{
+    const int64_t t0 = 10000000000LL;
+    Cam cam = { {0, 0, 0}, {0, 0, -1}, {0, 1, 0}, 1, 1, 1, {0} };
+    const double a[3] = { 0, 0, -100 }, b[3] = { 5, 0, -100 };
+    cam_basis(&cam);
+    gevrInterpFrameBegin(0, P144, 0);
+    assert(frame(t0, &cam, 1, 1, 0, a));
+    const uint16_t s = frame(t0 + TICK, &cam, 2, 0, 0, b);
+    assert(s && gevrInterpTickFix(s));
+    unsigned slots, matched, moving;
+    gevrInterpStats(&slots, &matched, &moving);
+    assert(slots == 1 && matched == 1);
+}
+
 /* a skinned guard: one matrix per joint, keyed by the joint's place in the model's
  * block; a joint hidden this frame must not shift the others */
 static void test_joints(void)
@@ -617,6 +634,7 @@ int main(void)
         test_guard_walks(turned, "turned camera");
     }
     test_pairs();
+    test_prop_zero();
     test_joints();
     test_views();
     test_align();
