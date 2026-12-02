@@ -52,6 +52,17 @@ the sight on a held knife, a trigger throw, the watch log. Not tested: gesture
 throws by a real arm (need the owner: 20 knives at 3 m and 8 m, overhand and
 sidearm, read the "throw release" log lines), the watch after turning round,
 Index hardware.
+**Unreleased, branch t3/high-refresh (2026-12-01, for 0.5.35, on top of
+t3/release-0.5.34):** real frames above 60 Hz
+([docs/high-refresh.md](docs/high-refresh.md)). The game still ticks at 60. The
+renderer keeps the last three game frames and blends each prop and joint
+between them, matched by tags the game writes (chrprop.c props, lv.c views,
+bondview2.c cameras). Slice 1, flat single view, works on the PC: interp_native,
+locomotion_native and tools/gevr_interp_capture.py (two hidden copies at 144 Hz,
+spawned guards on Dam, frame bursts) all pass. The Quest build compiles. Still
+open: split screen and spectators (redraws still wait on g_gevrFlatLook.ok),
+VR, web/no-buffer-storage, Bean skin palettes, untagged effects, retiring the
+#274 camera-only names, a headset round and the two-copy co-op play test.
 **Before it:** v0.5.32 (versionCode 145, protocol 30), 2026-11-29, tag on
 971bf4db ([notes](docs/releases/v0.5.32.md)): #377's four reports (PR #378):
 shot guard guns sync, the flat game's fast-screen redraws online, the watch's
