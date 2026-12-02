@@ -67,6 +67,9 @@ static bool s_viewMode;
 static float s_viewProj[GEVR_VIEW_NONE + 1][16], s_viewVP[GEVR_VIEW_NONE + 1][16], s_viewMove[GEVR_VIEW_NONE + 1][16];
 static std::vector<GLint> s_interpFirst;
 static GLsizeiptr gevr_interp_rewrite(void) { s_interpFirst.assign(s_eyeDraws.size(), -1); return s_eyeNeed; }
+static int VrShowStats;   /* the replay's per-replay counts (Show stats) */
+static int gevrFrameTimingTracing(void) { return 0; }
+static void vr_log(const char*, ...) {}
 static const float* gevrInterpRedrawFix(uint16_t) { return nullptr; }
 static const float* gevrInterpRedrawSkin(int) { return nullptr; }
 static void gevr_interp_fix_mesh(GfxMeshDrawParams*, uint16_t, const float*, int) {}

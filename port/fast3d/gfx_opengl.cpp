@@ -4028,6 +4028,7 @@ static std::vector<GevrEyeDraw> s_eyeDraws;
  */
 static float s_eyePresentDelta[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
 static uint32_t s_eyeKept, s_eyeMerged;   // gevr_eye_keep: per second, Show stats / profile traces
+static uint32_t s_eyeApart, s_eyeApartMesh;   // ... kept apart only by the interpolator's slots (meshes)
 extern "C" int VrShowStats;                 // vr_input.cpp: the stats readout is on
 struct GevrEyeMesh {
     GLuint vao;
@@ -4073,8 +4074,9 @@ void gfx_vr_eye_record(bool on, const float* proj, bool invert_y, const float* p
         static uint32_t records;
         if (++records >= 72) {
             if (VrShowStats || gevrFrameTimingTracing())
-                vr_log("eye-merge: %u draws kept, %u joined to the one before", s_eyeKept, s_eyeMerged);
-            records = s_eyeKept = s_eyeMerged = 0;
+                vr_log("eye-merge: %u draws kept, %u joined to the one before, %u apart only by slot (%u meshes) in %u records",
+                       s_eyeKept, s_eyeMerged, s_eyeApart, s_eyeApartMesh, records);
+            records = s_eyeKept = s_eyeMerged = s_eyeApart = s_eyeApartMesh = 0;
         }
         s_eyeRec = false;
         s_eyePresent = false;
@@ -4248,7 +4250,7 @@ void gfx_vr_eye_record_only(bool on)
  * passes (stencil bands, per draw), a cutout program's opaque-depth pass
  * (colour then depth, per draw), skinned meshes or lines.
  */
-static bool gevr_eye_draw_joins(const GevrEyeDraw& a, const GevrEyeDraw& b)
+static bool gevr_eye_draw_joins(const GevrEyeDraw& a, const GevrEyeDraw& b, bool slots = true)
 {
     if (a.volumetric || b.volumetric || a.lineMode || b.lineMode || b.clearDepthBefore || a.first + a.count != b.first || a.prg != b.prg
         || a.prg->opaque_depth_pass_location >= 0
@@ -4262,8 +4264,9 @@ static bool gevr_eye_draw_joins(const GevrEyeDraw& a, const GevrEyeDraw& b)
         || memcmp(a.depth, b.depth, sizeof(a.depth)) != 0
         || memcmp(a.viewport, b.viewport, sizeof(a.viewport)) != 0
         || memcmp(a.scissor, b.scissor, sizeof(a.scissor)) != 0
-        || (a.interp != 0) != (b.interp != 0) || a.meshSlot != b.meshSlot || a.view != b.view
-        || (a.interp && (b.interp != a.interp + (uint32_t)a.count ||
+        || a.view != b.view
+        || (slots && ((a.interp != 0) != (b.interp != 0) || a.meshSlot != b.meshSlot))
+        || (slots && a.interp && (b.interp != a.interp + (uint32_t)a.count ||
                          b.interpFloat != a.interpFloat + (uint32_t)a.count * (uint32_t)a.prg->num_floats))) {
         return false;
     }
@@ -4351,6 +4354,11 @@ static void gevr_eye_keep(GLint first, GLsizei count, bool lineMode)
         }
         ++s_eyeMerged;
         return;
+    }
+    if ((VrShowStats || gevrFrameTimingTracing()) && !s_eyeDraws.empty()
+        && gevr_eye_draw_joins(s_eyeDraws.back(), d, false)) {   // what the slots alone keep apart
+        ++s_eyeApart;
+        if (d.mesh) ++s_eyeApartMesh;
     }
     s_eyeDraws.push_back(d);
 }
@@ -4712,6 +4720,7 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
     GevrReplayBindings bindings;
     bindings.ring = ringVbo;
     GLint curScissor[4] = {};
+    uint32_t nDraws = 0, nMeshes = 0, nMoved = 0, nPrograms = 0, nTextures = 0;   // Show stats
     bool haveScissor = false;
     auto applyReplayScissor = [&](const GevrEyeDraw& d) {
         GLint sc[4] = { d.scissor[0], d.scissor[1], d.scissor[2], d.scissor[3] };
@@ -4805,6 +4814,7 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
             }
             s_mrRoomPass = d.mrRoom;
             gfx_opengl_load_shader(d.prg);   // the eye offsets, as the eye pass had them
+            ++nPrograms;
             bindings.attribs = 0;
             bound = d.prg;
             lastMenu = -1;
@@ -4871,6 +4881,7 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
                 if (!haveTexture[t] || replayTex[t] != d.tex[t]) {
                     glActiveTexture(GL_TEXTURE0 + t);
                     glBindTexture(GL_TEXTURE_2D, d.tex[t]);
+                    ++nTextures;
                     replayTex[t] = d.tex[t];
                     haveTexture[t] = true;
                 }
@@ -4910,9 +4921,22 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
         const size_t drawIndex = (size_t)(&d - s_eyeDraws.data());
         const GLint first = drawIndex < s_interpFirst.size() && s_interpFirst[drawIndex] >= 0 ? s_interpFirst[drawIndex] : d.first;
         gevr_issue_draw(first, d.count, d.decalZ, d.decalDepth, d.decalPull, d.lineMode);
+        ++nDraws;
+        nMeshes += d.mesh != 0;
+        nMoved += first != d.first;
         last = &d;
     }
     gevr_replay_vao(bindings, opengl_vao, false);
+    {
+        static uint32_t replays, sDraws, sMeshes, sMoved, sPrograms, sTextures;
+        replays++; sDraws += nDraws; sMeshes += nMeshes; sMoved += nMoved; sPrograms += nPrograms; sTextures += nTextures;
+        if (replays >= 120) {
+            if (VrShowStats || gevrFrameTimingTracing())
+                vr_log("eye-replay: per replay %u draws (%u meshes, %u rewritten), %u program binds, %u texture binds",
+                       sDraws / replays, sMeshes / replays, sMoved / replays, sPrograms / replays, sTextures / replays);
+            replays = sDraws = sMeshes = sMoved = sPrograms = sTextures = 0;
+        }
+    }
 
     s_mrRoomPass = false;
     // the programs back to the eye pass, and the state as fast3d left it
