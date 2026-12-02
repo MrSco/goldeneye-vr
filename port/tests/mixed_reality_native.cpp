@@ -878,8 +878,13 @@ static void test_palm() {
  * multiplayer block, in a headset or on a flat screen, where a virtual head looks
  * down onto the table from vr_mr_flat_view; and when it ends, back as it was.
  */
+extern "C" float vr_mr_diorama_roof_height(void);
 static void test_spectator_any_screen() {
     VrMixedReality = GEVR_MR_OFF;
+    /* the viewer's own Diorama roofs: Off, and a high Dollhouse cut (the Quest that
+     * watched on 2026-12-02 had View at 6.6 m, and its spectator table kept roofs on) */
+    VrMrDioramaRoofCut = 0;
+    VrMrDioramaRoofHeight = 6.6f;
     VrPlayMode = 0;
     vr_mr_set_multiplayer(1);   /* online: no Diorama for a player */
     vr_mr_set_read_only(1);
@@ -928,10 +933,23 @@ static void test_spectator_any_screen() {
     vr_mr_spectator_diorama(1, 0);
     check(vr_mr_active() && !vr_mr_flat_diorama_active() && vr_mr_wants_passthrough() == (VrScreenPassthrough != 0),
           "a headset's spectator has the table over the room");
+    {
+        /* a spectator's roofs are the browser's, whatever the viewer's own are */
+        float oc[4], ob[4], mn[3], mx[3];
+        const float camP[3] = { 1000.0f, 3000.0f, 3000.0f };
+        vr_mr_diorama_set_focus(bond, 0.0f, 1, 0.0f);
+        check(vr_mr_diorama_occlusion(camP, bond, oc, ob) == 2 && nearf(vr_mr_diorama_roof_height(), 2.5f, 1e-4f),
+              "watching: every ceiling cut, Dollhouse at the default height");
+        check(vr_mr_diorama_bounds(mn, mx) == 1 && nearf(mx[1], 275.0f, 1.0f), "the cutaway box tops out at it too");
+        check(vr_mr_cycle_roof_cut() == 2 && VrMrDioramaRoofCut == 0, "the roof control while watching leaves the viewer's own alone");
+    }
 
     /* watching ends: as before */
     vr_mr_spectator_diorama(0, 0);
     check(vr_mr_mode() == GEVR_MR_OFF && !vr_mr_active(), "after watching, a player online has no Diorama again");
+    check(VrMrDioramaRoofCut == 0 && nearf(vr_mr_diorama_roof_height(), 6.6f, 1e-4f), "and their own roofs are theirs again");
+    VrMrDioramaRoofCut = 1;
+    VrMrDioramaRoofHeight = 2.5f;
     vr_mr_set_multiplayer(0);
     vr_mr_set_read_only(0);
     VrPlayMode = 1;

@@ -36,12 +36,19 @@ static int s_device = INPUT_DEVICE_KBM, s_family = INPUT_PAD_XBOX;
 static int s_mrStereo = -1, s_mrFlat = -1, s_jumpLogged;
 static float s_hand[2][3], s_head[3] = { 0, 1.5f, 0 };
 static int s_handOk;
+/* a hand held level, pointing ahead (-Z in the play space): a grip pose's pointing
+ * axis is its -Y (the gun's barrel), so that is +90 degrees about X */
+#define LEVEL_Q { 0.70710678f, 0.0f, 0.0f, 0.70710678f }
+static float s_quat[2][4] = { LEVEL_Q, LEVEL_Q };
+static int s_ptrMode[2];
+static float s_ptrEnd[2][3];
 static float s_panTo[2];
 static int s_panned;
 
 s32 g_gevrStereo;
 void *g_CurrentPlayer;
 float VrMrDioramaScale = 30.0f;
+float VrMrDioramaRadius = 0.57f;
 int VrMrSpectatorOverview = 1, VrMrSpectatorCleanHud;
 
 bool netIsActive(void) { return true; }
@@ -95,8 +102,13 @@ u64 sysGetMicroseconds(void) { return s_now; }
 int gevrVrGripPosePlay(int hand, float pos[3], float quat[4]) {
     if (!s_handOk) return 0;
     memcpy(pos, s_hand[hand], sizeof(float) * 3);
-    quat[0] = quat[1] = quat[2] = 0; quat[3] = 1;   /* pointing along -Z */
+    memcpy(quat, s_quat[hand], sizeof(float) * 4);
     return 1;
+}
+void vr_mr_spectator_pointer(int hand, int mode, const float from[3], const float to[3]) {
+    (void)from;
+    s_ptrMode[hand] = mode;
+    if (to) memcpy(s_ptrEnd[hand], to, sizeof(float) * 3);
 }
 /* the table: a world unit is a hundredth of a metre (1:1 for the test) */
 int vr_mr_world_to_play(const float w[3], float out[3]) { out[0] = w[0] / 100.0f; out[1] = w[1] / 100.0f; out[2] = w[2] / 100.0f; return 1; }
@@ -230,6 +242,80 @@ int main(void) {
         s_hand[1][0] = 3.0f; s_hand[1][1] = 3.5f; s_hand[1][2] = 0.0f;
         gevrSpecVrHands(0, 0, 1, 1);
         CHECK(gevrSpecHandHover(1) == 1 && gevrSpecView() == GEVR_SPEC_DIORAMA, "both grips take no figure");
+        gevrSpecVrHands(0, 0, 0, 0);
+        g_gevrStereo = 0;
+    }
+
+    /* 8b. a headset's pointer, as the browser's mouse (owner, 2026-12-02): the hand
+     * points along its grip's -Y; the trigger follows (and the card has their stats),
+     * the grip plucks and a pull toward the face goes into their eyes */
+    {
+        static const float level[4] = LEVEL_Q, flat[4] = { 0, 0, 0, 1 };
+        g_gevrStereo = 1;
+        gevrSpecFocus(-1);
+        frame();
+        s_handOk = 1;
+        s_hand[0][0] = 10; s_hand[0][1] = 10; s_hand[0][2] = 10;
+        /* 80 cm in front of Bravo's chest (feet 3.0 m up, head 3.85), held level */
+        s_hand[1][0] = 3.0f; s_hand[1][1] = 3.5f; s_hand[1][2] = 0.8f;
+        memcpy(s_quat[1], level, sizeof(level));
+        gevrSpecVrHands(0, 0, 0, 0);
+        CHECK(gevrSpecHandHover(1) == 1, "a hand pointing at a figure across the table has it");
+        CHECK(s_ptrMode[1] == 2 && fabsf(s_ptrEnd[1][2]) < 0.02f && fabsf(s_ptrEnd[1][1] - 3.5f) < 0.02f,
+              "its line is drawn to the figure");
+        CHECK(gevrSpecVrPointed() == 1, "the HUD names the figure pointed at");
+        /* the same hand laid flat (its -Y now straight down): -Z, the old axis, would
+         * still have pointed at Bravo; the real pointing axis does not */
+        memcpy(s_quat[1], flat, sizeof(flat));
+        gevrSpecVrHands(0, 0, 0, 0);
+        CHECK(gevrSpecHandHover(1) == -1 && s_ptrMode[1] == 1, "pointing down at the floor points at no one");
+        memcpy(s_quat[1], level, sizeof(level));
+        gevrSpecVrHands(0, 0, 0, 0);
+        /* the trigger follows, and the card has their numbers */
+        gevrSpecVrHands(0, 1, 0, 0);
+        CHECK(!gevrSpecArena() && netSpectatorFollowing() == 1, "the trigger on a figure follows that player");
+        {
+            char card[128];
+            CHECK(gevrSpecCardText(1, card, sizeof(card)) && strstr(card, "PTS") && strstr(card, "KILLS")
+                  && strstr(card, "PC") && strstr(card, "30 MS"), "their card: place, points, kills, device and ping");
+        }
+        gevrSpecVrHands(0, 0, 0, 0);
+        /* the trigger off the players: the whole arena again */
+        s_hand[1][1] = 10.0f;
+        gevrSpecVrHands(0, 0, 0, 0);
+        gevrSpecVrHands(0, 1, 0, 0);
+        CHECK(gevrSpecArena(), "the trigger off the players: the whole arena");
+        gevrSpecVrHands(0, 0, 0, 0);
+        /* grip, then pull a hand's length toward the face: their eyes */
+        s_hand[1][1] = 3.5f;
+        gevrSpecVrHands(0, 0, 0, 0);
+        gevrSpecVrHands(0, 0, 0, 1);
+        CHECK(s_ptrMode[1] == 3 && gevrSpecView() == GEVR_SPEC_DIORAMA, "the grip takes hold, still at the table");
+        {
+            float d[3] = { s_head[0] - s_hand[1][0], s_head[1] - s_hand[1][1], s_head[2] - s_hand[1][2] };
+            const float l = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            for (int i = 0; i < 3; i++) s_hand[1][i] += d[i] / l * 0.10f;
+            gevrSpecVrHands(0, 0, 0, 1);
+            CHECK(gevrSpecView() == GEVR_SPEC_DIORAMA, "a little nearer: still holding");
+            for (int i = 0; i < 3; i++) s_hand[1][i] += d[i] / l * 0.10f;
+            gevrSpecVrHands(0, 0, 0, 1);
+        }
+        CHECK(gevrSpecView() == GEVR_SPEC_PLAYER && netSpectatorFollowing() == 1 && s_ptrMode[1] == 0,
+              "pulled toward the face, into that player's eyes");
+        gevrSpecBack();
+        gevrSpecVrHands(0, 0, 0, 0);
+        /* the arena framed as the browser frames it: the players' ground, not the stage */
+        gevrSpecFocus(-1);
+        VrMrDioramaScale = 60.0f;
+        s_panned = 0;
+        for (int i = 0; i < 120; i++) frame();
+        CHECK(s_panned && VrMrDioramaScale < 40.0f, "a headset's arena closes in on the players' ground");
+        const float framed = VrMrDioramaScale;
+        gevrSpecVrMoved(0, 1);
+        VrMrDioramaScale = framed * 1.5f;
+        for (int i = 0; i < 30; i++) frame();
+        CHECK(fabsf(VrMrDioramaScale - framed * 1.5f) < 0.01f, "zoomed by hand, it stays as the spectator put it");
+        s_handOk = 0;
         g_gevrStereo = 0;
     }
 
@@ -252,6 +338,6 @@ int main(void) {
     if (fails) { printf("%d failed\n", fails); return 1; }
     printf("PASS: spectator (starts at the Diorama on every screen, a click follows and a second goes into "
            "their eyes, one right click one step, GoldenEye's handedness and picking, prompts by device, "
-           "the arena's floor, a headset's grab to the face)\n");
+           "the arena's floor, a headset's grab to the face, its pointer, trigger, pluck and framing)\n");
     return 0;
 }

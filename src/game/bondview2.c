@@ -18157,7 +18157,7 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
         extern void gfx_opengl_set_mr_occlusion(int active, const float cam[4], const float bond[4]);
         extern void gfx_opengl_set_mr_roof_height(float metres);
         extern float vr_mr_diorama_view_scale(void);
-        extern float VrMrDioramaRoofHeight;
+        extern float vr_mr_diorama_roof_height(void);   /* vr_mr.cpp: a spectator's own while watching */
         extern int vr_mr_flat_diorama_active(void);
         extern void gfx_opengl_set_diorama_clip(int enabled, const float clipMat16[16], float halfX, float halfY, float halfZ, float roofHeight, float p00, float p11);
         extern f32 g_viProjectionMatrixF[4][4];
@@ -18228,7 +18228,7 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
                     occMode = vr_mr_diorama_occlusion(cam_pos.f, g_CurrentPlayer->field_488.pos.f, occCam, occBond);
                     if (occMode > 0)
                     {
-                        gfx_opengl_set_mr_roof_height(occMode == 2 ? VrMrDioramaRoofHeight : vr_mr_diorama_view_scale());
+                        gfx_opengl_set_mr_roof_height(occMode == 2 ? vr_mr_diorama_roof_height() : vr_mr_diorama_view_scale());
                         gfx_opengl_set_mr_occlusion(occMode, occCam, occBond);
                     }
                     else
@@ -19717,10 +19717,30 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
         if (gevrSpecView() == 0 /* GEVR_SPEC_DIORAMA */)
         {
             /* short lines: the headset's HUD panel is narrower than a screen (2026-12-01) */
+            extern int gevrSpecCardText(int slot, char *out, int size);
+            extern int gevrSpecVrPointed(void);
             if (gevrSpecArena() || !followed)
-                snprintf(label, sizeof(label), "THE WHOLE ARENA\nPOINT + TRIGGER: FOLLOW\nGRAB ONE TO YOUR FACE: EYES\nA/B: PLAYERS  X: EYES  Y: HUD");
+                snprintf(label, sizeof(label), "THE WHOLE ARENA\nPOINT + TRIGGER: FOLLOW\nPOINT + GRIP, PULL: EYES\nA/B: PLAYERS  X: EYES  Y: HUD");
             else
-                snprintf(label, sizeof(label), "FOLLOWING %s\nGRAB TO YOUR FACE, X: EYES\nA/B: PLAYERS  STICK: ARENA", followed);
+            {
+                /* their card, as a flat screen's (owner, 2026-12-02: the trigger "to get
+                 * stats or follow") */
+                char card[128];
+                gevrSpecCardText(netSpectatorFollowing(), card, sizeof(card));
+                snprintf(label, sizeof(label), "FOLLOWING %s\n%s%sGRIP + PULL, X: EYES\nA/B: PLAYERS  STICK: ARENA",
+                         followed, card, card[0] ? "\n" : "");
+            }
+            {
+                /* the figure a hand points at, named (the browser names them over their heads) */
+                const int pointed = gevrSpecVrPointed();
+                if (pointed >= 0 && (gevrSpecArena() || pointed != netSpectatorFollowing()))
+                {
+                    char line[48];
+                    const char *pn = netGetSlotName(pointed);
+                    snprintf(line, sizeof(line), "\nPOINTING AT %s", pn ? pn : "?");
+                    strncat(label, line, sizeof(label) - strlen(label) - 1);
+                }
+            }
             {
                 extern void gevrPausePlayerStats(int slot, int *points, int *kills, int *losses);
                 s32 order[MAX_PLAYER_COUNT], pts[MAX_PLAYER_COUNT], n = 0, i, j;

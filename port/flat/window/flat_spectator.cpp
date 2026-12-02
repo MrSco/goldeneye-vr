@@ -66,21 +66,7 @@ void textShadow(ImDrawList *dl, float size, ImVec2 at, ImU32 col, const char *s)
     text(dl, size, at, col, s);
 }
 
-const char *platformName(int p)
-{
-    switch (p) {
-        case 1: return "Quest";
-        case 2: return "PC";
-        case 3: return "Android";
-        case 4: return "iPhone / iPad";
-        case 5: return "Server";
-        case 6: return "Apple TV";
-        case 7: return "Vision Pro";
-        case 8: return "Steam Frame";
-        case 9: return "Browser";
-        default: return "";
-    }
-}
+const char *platformName(int p) { return gevrSpecPlatformName(p); }   /* the headset's card names them too */
 
 ImU32 teamColour(int team) { return team == 0 ? kRed : team == 1 ? kBlue : kGold; }
 

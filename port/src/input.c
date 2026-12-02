@@ -4087,6 +4087,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                         gevrNotifyModeChange(vr_mr_diorama_active() ? "Diorama reset" : "Scene reset");
                     }
                     resetBtnWas = resetBtn;
+                    if (permSpec) gevrSpecVrMoved(1, 1);   /* the table moved by hand: the arena keeps it */
                     adjusting = true;
                     mrChanged = true;
                     npad->button &= ~(L_TRIG | R_TRIG | A_BUTTON | B_BUTTON);
@@ -4113,6 +4114,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                     if (atTable) {
                         const bool pan = fabsf(left.x) > 0.3f || fabsf(left.y) > 0.3f;
                         if (pan && !gevrSpecArena()) gevrSpecFocus(-1);
+                        gevrSpecVrMoved(pan, fabsf(right.y) > 0.3f);   /* the arena stays where the sticks put it */
                         vr_mr_diorama_spectator_input(left.x, left.y, right.x, right.y, dt);
                     }
                     gevrSpecVrHands(get_button_state(0, "trigger"), get_button_state(1, "trigger"),

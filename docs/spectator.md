@@ -24,7 +24,7 @@ players in first person, as before; the Diorama is for the permanent spectator.
 | | Keyboard & mouse | Gamepad | Headset (Touch) |
 |---|---|---|---|
 | Follow a player | click them, or their scoreboard row | LB / RB, then A | point at them (or touch them), trigger |
-| Into their eyes | click them again; Space or V | A on the one followed; Y | grab the figure with the grip and bring it to your face; X |
+| Into their eyes | click them again; Space or V | A on the one followed; Y | point (or touch), grip, and pull toward your face; X |
 | Next / previous | E / Q; in their eyes a left click too | RB / LB | A / B |
 | Back out a step | right click; Backspace, Mouse 4 | B | X (eyes to the table); trigger off the players, or the left stick (the arena) |
 | Orbit, tilt | right drag; look keys | right stick | right stick (and table size) |
@@ -68,8 +68,22 @@ show a pad's binds in its own names too.
   no aim, no crosshair or radar of its own (`input.c` keeps only START).
 - **Picking**: the Diorama camera is noted each frame (`gevrSpecNoteCamera`); a
   body is picked along its feet-to-head stretch on the picture, widened to a
-  finger's reach. The scoreboard's rows pick too (`gevrSpecSetRowRects`). In a
-  headset a hand's ray (or touch) picks a figure on the table.
+  finger's reach. The scoreboard's rows pick too (`gevrSpecSetRowRects`).
+- **A headset's pointer** (owner, 2026-12-02: "laser point like i can with mouse on
+  web"): each hand points along its grip's -Y, as the gun's barrel and the menu laser
+  (`gevrSpecGripPointing`; until then it used -Z, up out of the fist, and never hit a
+  figure). A faint line comes out of each hand, gold to the figure it points at with a
+  ring round it (`vr_mr_spectator_pointer`, drawn in `vr_mr_end_eye_pass`); the HUD
+  names it. The trigger follows that player and the HUD shows their card (place,
+  points, kills, deaths, device, ping: `gevrSpecCardText`); off the players it backs
+  out to the arena, and there frames it afresh. The grip plucks the figure: pulled
+  15 cm toward the face, or up to it, the view goes into that player's eyes.
+- **Roofs**: a spectator's Diorama cuts every ceiling at the arena's floor plus the
+  default 2.5 m, on every screen, whatever the viewer's own Diorama roofs are (a Quest
+  with View at 6.6 m kept its roofs on; `mr_roof_cut` in vr_mr.cpp). The two-grip roof
+  controls change it for that match only.
+- **A headset's arena** is framed as the browser's: the players' ground across the
+  table (never more than the whole stage), until the sticks or both grips move it.
 - **The overlay** (`port/flat/window/flat_spectator.cpp`): ImGui draw lists over the
   game's frame in the window, as the touch controls'.
 - **Arriving**: a permanent spectator skips the match folder that opens for a

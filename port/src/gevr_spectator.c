@@ -277,6 +277,8 @@ extern int vr_mr_head_play(float out[3]);
 extern int vr_mr_diorama_active(void);
 extern int trigger_haptic_vibration_c(int hand, float amplitude, float duration);
 extern void gevrNotifyModeChange(const char *text);
+extern void vr_mr_spectator_pointer(int hand, int mode, const float from[3], const float to[3]);
+extern float VrMrDioramaRadius;
 
 static int s_vrHover[2] = { -1, -1 };   /* the figure each hand points at or touches */
 static int s_vrHeld[2] = { -1, -1 };    /* the figure each hand has hold of */
@@ -284,84 +286,231 @@ static int s_vrTrigWas[2], s_vrGripWas[2];
 
 int gevrSpecHandHover(int hand) { return hand >= 0 && hand < 2 ? (s_vrHeld[hand] >= 0 ? s_vrHeld[hand] : s_vrHover[hand]) : -1; }
 
-/* the figure a hand reaches: one it touches (its chest within a few centimetres),
- * else the one its pointing ray passes closest to, a narrow cone out from the hand */
-static int specVrReach(const float hp[3], const float hq[4]) {
-    /* -Z of the grip's pose: where the hand points */
-    const float x = hq[0], y = hq[1], z = hq[2], w = hq[3];
-    const float f[3] = { -(2.0f * (x * z + w * y)), -(2.0f * (y * z - w * x)), -(1.0f - 2.0f * (x * x + y * y)) };
+/* where a grip points: its -Y, the gun barrel's and the menu laser's (bondview2.c
+ * gevrGripAxes, vr_openxr.cpp vr_screen_hit). Its -Z is the thumb's side: until
+ * 2026-12-02 the spectator pointed with -Z, up out of the fist, so no figure on the
+ * table was ever pointed at (owner: "the grab and pluck isn't working"). */
+void gevrSpecGripPointing(const float q[4], float f[3]) {
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    f[0] = -2.0f * (x * y - w * z);
+    f[1] = -(1.0f - 2.0f * (x * x + z * z));
+    f[2] = -2.0f * (y * z + w * x);
+}
+
+/* a figure on the table, feet to head, in the play space (metres) */
+static int specVrFigure(int slot, float feet[3], float head[3]) {
+    float eye[3], feetY;
+    int alive;
+    if (!netSpectatorCanWatch(slot) || !gevrSpecPlayerPos(slot, eye, &feetY, &alive)) return 0;
+    const float f[3] = { eye[0], feetY, eye[2] }, h[3] = { eye[0], eye[1] + 25.0f, eye[2] };
+    return vr_mr_world_to_play(f, feet) && vr_mr_world_to_play(h, head);
+}
+
+/* the point of the segment a..b nearest the ray p + t*f (t >= 0, f unit length):
+ * returns how far the ray passes from it, with that point and t */
+static float specRaySegment(const float p[3], const float f[3], const float a[3], const float b[3], float on[3], float *tOut) {
+    const float ab[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
+    const float pa[3] = { a[0] - p[0], a[1] - p[1], a[2] - p[2] };
+    const float abab = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+    const float abf = ab[0] * f[0] + ab[1] * f[1] + ab[2] * f[2];
+    const float paf = pa[0] * f[0] + pa[1] * f[1] + pa[2] * f[2];
+    const float paab = pa[0] * ab[0] + pa[1] * ab[1] + pa[2] * ab[2];
+    const float den = abab - abf * abf;
+    float s = den > 1e-9f ? (abf * paf - paab) / den : 0.0f;
+    if (s < 0.0f) s = 0.0f;
+    if (s > 1.0f) s = 1.0f;
+    for (int i = 0; i < 3; i++) on[i] = a[i] + ab[i] * s;
+    float t = (on[0] - p[0]) * f[0] + (on[1] - p[1]) * f[1] + (on[2] - p[2]) * f[2];
+    if (t < 0.0f) t = 0.0f;
+    *tOut = t;
+    const float d[3] = { on[0] - p[0] - f[0] * t, on[1] - p[1] - f[1] * t, on[2] - p[2] - f[2] * t };
+    return sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+}
+
+#define SPEC_RAY_REACH 3.0f    /* metres: how far the pointer picks */
+#define SPEC_RAY_IDLE  0.45f   /* the faint line pointing at nothing */
+
+/* the figure a hand reaches (-1 none) and where its pointer ends on it: one it
+ * touches (its feet-to-head line within a few centimetres of the hand), else the one
+ * its pointer passes closest to, within a figure's width and a couple of degrees */
+static int specVrReach(const float hp[3], const float f[3], float at[3]) {
     int best = -1;
     float bestScore = 1e9f;
     for (int slot = 0; slot < GEVR_MAX_PLAYERS; slot++) {
-        float eye[3], feetY, chest[3], play[3];
-        int alive;
-        if (!netSpectatorCanWatch(slot) || !gevrSpecPlayerPos(slot, eye, &feetY, &alive)) continue;
-        chest[0] = eye[0]; chest[1] = 0.5f * (eye[1] + feetY) + 20.0f; chest[2] = eye[2];
-        if (!vr_mr_world_to_play(chest, play)) continue;
-        const float d[3] = { play[0] - hp[0], play[1] - hp[1], play[2] - hp[2] };
-        const float dist = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-        if (dist < 0.06f) {   /* touching it */
-            if (dist < bestScore) { bestScore = dist; best = slot; }
-            continue;
+        float feet[3], head[3], on[3], t;
+        if (!specVrFigure(slot, feet, head)) continue;
+        {
+            /* the hand on it: the figure's line within a few centimetres of the hand */
+            const float ab[3] = { head[0] - feet[0], head[1] - feet[1], head[2] - feet[2] };
+            const float abab = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+            float s = abab > 1e-9f ? ((hp[0] - feet[0]) * ab[0] + (hp[1] - feet[1]) * ab[1] + (hp[2] - feet[2]) * ab[2]) / abab : 0.0f;
+            if (s < 0.0f) s = 0.0f;
+            if (s > 1.0f) s = 1.0f;
+            const float near[3] = { feet[0] + ab[0] * s, feet[1] + ab[1] * s, feet[2] + ab[2] * s };
+            const float d[3] = { near[0] - hp[0], near[1] - hp[1], near[2] - hp[2] };
+            const float touch = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if (touch < 0.05f) {
+                if (touch < bestScore) { bestScore = touch; best = slot; for (int i = 0; i < 3; i++) at[i] = near[i]; }
+                continue;
+            }
         }
-        const float t = d[0] * f[0] + d[1] * f[1] + d[2] * f[2];
-        if (t <= 0.02f || t > 3.0f) continue;
-        const float off[3] = { d[0] - f[0] * t, d[1] - f[1] * t, d[2] - f[2] * t };
-        const float miss = sqrtf(off[0] * off[0] + off[1] * off[1] + off[2] * off[2]);
-        if (miss > 0.025f + 0.045f * t) continue;   /* about 2.5 degrees, and a figure's width */
-        const float score = 0.06f + miss / (0.025f + 0.045f * t);
-        if (score < bestScore) { bestScore = score; best = slot; }
+        const float miss = specRaySegment(hp, f, feet, head, on, &t);
+        if (t <= 0.02f || t > SPEC_RAY_REACH) continue;
+        const float reach = 0.015f + 0.035f * t;
+        if (miss > reach) continue;
+        const float score = 0.05f + miss / reach;
+        if (score < bestScore) { bestScore = score; best = slot; for (int i = 0; i < 3; i++) at[i] = on[i]; }
     }
     return best;
 }
 
+/* the middle of a figure on the table (where a held one's line ends) */
+static int specVrChest(int slot, float out[3]) {
+    float feet[3], head[3];
+    if (!specVrFigure(slot, feet, head)) return 0;
+    for (int i = 0; i < 3; i++) out[i] = 0.5f * (feet[i] + head[i]);
+    return 1;
+}
+
+static float s_vrGrabFrom[2];   /* how far from the head the hand took hold */
+
+static void specVrNote(const char *what, int slot) {
+    char note[48];
+    const char *name = slot >= 0 ? netGetSlotName(slot) : NULL;
+    snprintf(note, sizeof(note), "%s %s", what, name ? name : "player");
+    gevrNotifyModeChange(note);
+}
+
 /*
- * A headset's spectator at the table (owner, 2026-12-01: "grab players and pull them
- * to your face as a fun way to jump to their perspective"): a hand points at a
- * figure, or touches it; the trigger follows that player (anywhere else, the whole
- * arena again); the grip takes hold of it, and brought to the face (within a hand's
- * width of the eyes) the view goes into that player's eyes.
+ * A headset's spectator at the table (owner, 2026-12-02: "there should be a way to
+ * laser point like i can with mouse on web version to click on players... the same
+ * pluck mechanic but with a trigger pull to get stats or follow... then grab
+ * mechanic to jump to their view"). Each hand points like a mouse: a line out of it,
+ * gold to the figure it points at (or touches). The trigger follows that player
+ * (the HUD shows their card); off the players it backs out to the whole arena, and
+ * there frames the arena afresh. The grip plucks the figure: pulled toward the face
+ * (a hand's length nearer, or up to it) the view goes into that player's eyes.
  */
 void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
     const int trig[2] = { trigL, trigR }, grip[2] = { gripL, gripR };
     float head[3];
     const int ok = specLive() && s_view == GEVR_SPEC_DIORAMA && vr_mr_diorama_active() && vr_mr_head_play(head);
     for (int h = 0; h < 2; h++) {
-        float hp[3], hq[4];
+        float hp[3], hq[4], f[3] = { 0.0f, 0.0f, -1.0f }, at[3] = { 0.0f, 0.0f, 0.0f };
         const int hand = ok && gevrVrGripPosePlay(h, hp, hq);
         const int was = s_vrHover[h];
-        s_vrHover[h] = hand ? specVrReach(hp, hq) : -1;
+        if (hand) gevrSpecGripPointing(hq, f);
+        s_vrHover[h] = hand ? specVrReach(hp, f, at) : -1;
         if (s_vrHover[h] >= 0 && s_vrHover[h] != was && s_vrHeld[h] < 0) trigger_haptic_vibration_c(h, 0.12f, 0.02f);
         if (!hand || (gripL && gripR)) {   /* both grips: the table itself moves (input.c) */
             s_vrHeld[h] = -1;
         } else if (grip[h] && !s_vrGripWas[h] && s_vrHover[h] >= 0) {
+            const float d[3] = { hp[0] - head[0], hp[1] - head[1], hp[2] - head[2] };
             s_vrHeld[h] = s_vrHover[h];
+            s_vrGrabFrom[h] = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
             trigger_haptic_vibration_c(h, 0.45f, 0.05f);
         } else if (!grip[h]) {
             s_vrHeld[h] = -1;
         }
         if (s_vrHeld[h] >= 0) {
             const float d[3] = { hp[0] - head[0], hp[1] - head[1], hp[2] - head[2] };
-            if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 0.24f * 0.24f) {
+            const float dist = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if (dist < 0.30f || s_vrGrabFrom[h] - dist > 0.15f) {
                 const int slot = s_vrHeld[h];
                 s_vrHeld[0] = s_vrHeld[1] = -1;
+                s_vrGripWas[h] = grip[h];
                 trigger_haptic_vibration_c(h, 0.8f, 0.12f);
+                vr_mr_spectator_pointer(0, 0, NULL, NULL);
+                vr_mr_spectator_pointer(1, 0, NULL, NULL);
                 gevrSpecJumpIn(slot);
-                {
-                    char note[48];
-                    const char *name = netGetSlotName(slot);
-                    snprintf(note, sizeof(note), "Watching %s", name ? name : "player");
-                    gevrNotifyModeChange(note);
-                }
+                specVrNote("Watching", slot);
+                return;
             }
         }
         if (ok && trig[h] && !s_vrTrigWas[h] && s_vrHeld[h] < 0) {
-            gevrSpecFocus(s_vrHover[h]);
+            const int pointed = s_vrHover[h];
+            if (pointed < 0 && s_arena) {
+                /* the arena already: framed afresh, as it was at the start */
+                s_userFramed = s_userZoomed = 0;
+                gevrNotifyModeChange("Whole arena");
+            } else {
+                gevrSpecFocus(pointed);
+                if (pointed >= 0) specVrNote("Following", pointed);
+                else gevrNotifyModeChange("Whole arena");
+            }
             trigger_haptic_vibration_c(h, 0.25f, 0.03f);
         }
         s_vrTrigWas[h] = trig[h];
         s_vrGripWas[h] = grip[h];
+        /* the pointer drawn (vr_mr.cpp), from the hand's tip */
+        if (!hand) {
+            vr_mr_spectator_pointer(h, 0, NULL, NULL);
+        } else {
+            const float tip[3] = { hp[0] + f[0] * 0.03f, hp[1] + f[1] * 0.03f, hp[2] + f[2] * 0.03f };
+            float end[3];
+            int mode = 1;
+            if (s_vrHeld[h] >= 0 && specVrChest(s_vrHeld[h], end)) {
+                mode = 3;
+            } else if (s_vrHover[h] >= 0) {
+                mode = 2;
+                for (int i = 0; i < 3; i++) end[i] = at[i];
+            } else {
+                for (int i = 0; i < 3; i++) end[i] = hp[i] + f[i] * SPEC_RAY_IDLE;
+            }
+            vr_mr_spectator_pointer(h, mode, tip, end);
+        }
     }
+}
+
+/* the figure either hand holds or points at (the headset's HUD names it), -1 */
+int gevrSpecVrPointed(void) {
+    for (int h = 0; h < 2; h++) if (s_vrHeld[h] >= 0) return s_vrHeld[h];
+    for (int h = 1; h >= 0; h--) if (s_vrHover[h] >= 0) return s_vrHover[h];
+    return -1;
+}
+
+/* a headset's sticks at the table moved the view: the arena stays where they put it */
+void gevrSpecVrMoved(int panned, int zoomed) {
+    if (panned) s_userFramed = 1;
+    if (zoomed) s_userZoomed = 1;
+}
+
+/* a device's name on the card (NET_PLATFORM_*), "" if none */
+const char *gevrSpecPlatformName(int p) {
+    switch (p) {
+        case 1: return "Quest";
+        case 2: return "PC";
+        case 3: return "Android";
+        case 4: return "iPhone / iPad";
+        case 5: return "Server";
+        case 6: return "Apple TV";
+        case 7: return "Vision Pro";
+        case 8: return "Steam Frame";
+        case 9: return "Browser";
+        default: return "";
+    }
+}
+
+/* a player's card as lines for a headset's HUD panel (bondview2.c): their place,
+ * points, kills and deaths, device and ping, as the flat overlay's card */
+int gevrSpecCardText(int slot, char *out, int size) {
+    GevrSpecHud hud;
+    if (!out || size <= 0) return 0;
+    out[0] = '\0';
+    gevrSpecHudGet(&hud);
+    for (int i = 0; i < hud.rows; i++) {
+        const GevrSpecRow *r = &hud.row[i];
+        if (r->slot != slot) continue;
+        const char *plat = gevrSpecPlatformName(r->platform);
+        char dev[40];
+        if (r->ping >= 0) snprintf(dev, sizeof(dev), "%s%s%d MS", plat, plat[0] ? "  " : "", r->ping);
+        else snprintf(dev, sizeof(dev), "%s", plat);
+        snprintf(out, size, "#%d OF %d  %d PTS%s\n%d KILLS  %d DEATHS%s%s", i + 1, hud.rows, r->points,
+                 r->alive ? "" : "  DOWN", r->kills, r->losses, dev[0] ? "\n" : "", dev);
+        for (char *c = out; *c; c++) if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 'a' + 'A');   /* the HUD font's capitals */
+        return 1;
+    }
+    return 0;
 }
 
 /* ---- A flat screen's keys, mouse and pad ---- */
@@ -596,8 +745,22 @@ void gevrSpecFrame(void) {
         const int following = netSpectatorFollowing();
         if (!s_arena && following >= 0 && gevrSpecPlayerPos(following, eye, &feetY, &alive)) {
             vr_mr_diorama_spectator_pan_to(eye[0], eye[2]);
-        } else if (s_arena && !stereo && s_boxValid && !s_userFramed) {
+        } else if (s_arena && s_boxValid && !s_userFramed) {
             vr_mr_diorama_spectator_pan_to(0.5f * (s_boxMin[0] + s_boxMax[0]), 0.5f * (s_boxMin[1] + s_boxMax[1]));
+        }
+        if (s_arena && stereo && s_boxValid && !s_userZoomed) {
+            /* a headset's table as the browser frames it (owner, 2026-12-02): the
+             * players' ground across the table, never more than the whole stage */
+            const float fit = vr_mr_diorama_spectator_fit_scale();
+            if (fit > 0.0f) {
+                float span = s_boxMax[0] - s_boxMin[0];
+                if (s_boxMax[1] - s_boxMin[1] > span) span = s_boxMax[1] - s_boxMin[1];
+                float radM = VrMrDioramaRadius;
+                if (radM < 0.25f) radM = 0.25f;
+                float goal = span * 1.25f / (2.0f * radM * 100.0f);
+                if (goal > fit) goal = fit;
+                if (fabsf(goal - VrMrDioramaScale) > goal * 0.01f) s_vrScaleGoal = goal;
+            }
         }
         if (s_arena && !stereo && s_boxValid && !s_userZoomed) {
             /* the players' ground in view: its span on the table, over the view's height */

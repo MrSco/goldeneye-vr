@@ -131,6 +131,19 @@ static int   s_mrBlockedMp         = 0; /* 1 while in online or splitscreen mult
 static int   s_mrReadOnly          = 0; /* 1 online: disables character plucking & room combat */
 static int   s_specStereo          = 0; /* a spectator's Diorama in the headset (vr_mr_spectator_diorama) */
 static int   s_specFlat            = 0; /* a spectator's Diorama on a flat screen */
+/* A spectator's roofs (owner, 2026-12-02: the headset's spectator Diorama should look
+ * like the browser's, "just cut off ceilings so it's easy to see everything"): every
+ * ceiling cut at the arena's floor plus the default height, whatever the viewer's own
+ * Diorama roofs are (the Quest that watched had View at 6.6 m, so roofs stayed on).
+ * The two-grip roof controls change these while watching, for that match only. */
+static int   s_specRoofCut         = 1;
+static float s_specRoofHeight      = 2.5f;
+static inline int &mr_roof_cut(void) { return (s_specStereo || s_specFlat) ? s_specRoofCut : VrMrDioramaRoofCut; }
+static inline float &mr_roof_height(void) { return (s_specStereo || s_specFlat) ? s_specRoofHeight : VrMrDioramaRoofHeight; }
+/* A headset spectator's pointer (gevr_spectator.c gevrSpecVrHands): per hand 0 off,
+ * 1 pointing at nothing, 2 at a figure, 3 holding one; from the hand to where it ends */
+static int   s_specPtrMode[2];
+static float s_specPtrA[2][3], s_specPtrB[2][3];
 
 /* Live head pose in OpenXR play space (metres, +Y up, -Z forward) */
 static bool  s_headValid = false;
@@ -408,6 +421,12 @@ extern "C" void vr_mr_recenter(void) {
 extern "C" void vr_mr_spectator_diorama(int stereo, int flat) {
     const int st = stereo ? 1 : 0;
     const int fl = (flat && !st) ? 1 : 0;
+    if ((fl || st) && !s_specFlat && !s_specStereo) {
+        /* starting to watch: the roofs cut as everywhere else (see mr_roof_cut) */
+        s_specRoofCut = 1;
+        s_specRoofHeight = 2.5f;
+    }
+    if (!st) s_specPtrMode[0] = s_specPtrMode[1] = 0;
     if (fl != s_specFlat || st != s_specStereo) {
         /* a new view of the table: placed, framed and fitted again */
         s_dioPlaced = false;
@@ -421,6 +440,17 @@ extern "C" void vr_mr_spectator_diorama(int stereo, int flat) {
 }
 
 extern "C" int vr_mr_flat_diorama_active(void) { return s_specFlat; }
+
+/* the Dollhouse cut's height in game metres, the spectator's own while watching
+ * (bondview2.c hands it to the shaders) */
+extern "C" float vr_mr_diorama_roof_height(void) { return mr_roof_height(); }
+
+extern "C" void vr_mr_spectator_pointer(int hand, int mode, const float from[3], const float to[3]) {
+    if (hand < 0 || hand > 1) return;
+    s_specPtrMode[hand] = (s_specStereo && mode > 0 && from && to) ? mode : 0;
+    if (!s_specPtrMode[hand]) return;
+    for (int i = 0; i < 3; i++) { s_specPtrA[hand][i] = from[i]; s_specPtrB[hand][i] = to[i]; }
+}
 
 /* the head in the play space (metres), as the Diorama last saw it: a spectator's
  * hand brings a figure to the face (gevr_spectator.c) */
@@ -572,28 +602,28 @@ extern "C" float vr_mr_diorama_view_scale(void) {
 
 extern "C" int vr_mr_cycle_roof_cut(void) {
     /* Cycle Dollhouse (1) -> View (2) -> Off (0) -> Dollhouse (1) */
-    if (VrMrDioramaRoofCut == 1) VrMrDioramaRoofCut = 2;
-    else if (VrMrDioramaRoofCut == 2) VrMrDioramaRoofCut = 0;
-    else VrMrDioramaRoofCut = 1;
+    if (mr_roof_cut() == 1) mr_roof_cut() = 2;
+    else if (mr_roof_cut() == 2) mr_roof_cut() = 0;
+    else mr_roof_cut() = 1;
     mr_queue_haptic(0, 0.30f, 0.03f);
-    return VrMrDioramaRoofCut;
+    return mr_roof_cut();
 }
 
 extern "C" void vr_mr_grab_roof_height(float stickY, float dt) {
     if (!s_grabbing || !vr_mr_diorama_active() || dt <= 0.0f) return;
     if (std::fabs(stickY) <= 0.22f) return;
-    if (VrMrDioramaRoofCut == 1) {
+    if (mr_roof_cut() == 1) {
         /* Dollhouse mode: adjust global ceiling slice height (metres above Bond) */
-        const float prev = mr_clamp(VrMrDioramaRoofHeight, VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX);
+        const float prev = mr_clamp(mr_roof_height(), VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX);
         const float next = mr_clamp(prev + stickY * 3.4f * dt, VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX);
-        VrMrDioramaRoofHeight = next;
+        mr_roof_height() = next;
         const bool hitDefault = (prev < 2.5f && next >= 2.5f) || (prev > 2.5f && next <= 2.5f);
         const bool hitBound   = (next <= VR_MR_DIORAMA_ROOF_MIN && prev > VR_MR_DIORAMA_ROOF_MIN)
                              || (next >= VR_MR_DIORAMA_ROOF_MAX && prev < VR_MR_DIORAMA_ROOF_MAX);
         if (hitDefault || hitBound) {
             mr_queue_haptic(0, 0.28f, 0.025f);
         }
-    } else if (VrMrDioramaRoofCut == 2) {
+    } else if (mr_roof_cut() == 2) {
         /* View mode: adjust headset sightline tunnel cutaway scale without hijacking back to Dollhouse */
         const float prev = s_dioViewScale;
         const float next = mr_clamp(prev + stickY * 0.90f * dt, 0.40f, 2.20f);
@@ -952,8 +982,8 @@ extern "C" int vr_mr_diorama_bounds(float minWorld[3], float maxWorld[3]) {
     /* Rotated square half-extent expanded by sqrt(2) for conservative world AABB */
     const float halfXZ = radM * scale * MR_UNITS_PER_METRE * 1.42f;
     const float roofTopU = std::max(MR_INDOOR_ROOF_SLICE_UNITS,
-                                    mr_clamp(VrMrDioramaRoofHeight, VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX) * MR_UNITS_PER_METRE + 25.0f);
-    const float topY   = (s_dioIndoor && VrMrDioramaRoofCut == 1)
+                                    mr_clamp(mr_roof_height(), VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX) * MR_UNITS_PER_METRE + 25.0f);
+    const float topY   = (s_dioIndoor && mr_roof_cut() == 1)
         ? roofTopU
         : MR_OUTDOOR_TOP_UNITS;
 
@@ -1006,8 +1036,8 @@ extern "C" int vr_mr_clip_matrix(const float camPos[3], const float camLook[3], 
     const float halfXZ  = radM * scale * MR_UNITS_PER_METRE;
     const float yMin    = s_dioFloorY - MR_DIORAMA_BELOW_FLOOR;
     const float roofTopU = std::max(MR_INDOOR_ROOF_SLICE_UNITS,
-                                    mr_clamp(VrMrDioramaRoofHeight, VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX) * MR_UNITS_PER_METRE + 25.0f);
-    const float yMax    = s_dioFloorY + ((s_dioIndoor && VrMrDioramaRoofCut == 1)
+                                    mr_clamp(mr_roof_height(), VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX) * MR_UNITS_PER_METRE + 25.0f);
+    const float yMax    = s_dioFloorY + ((s_dioIndoor && mr_roof_cut() == 1)
         ? roofTopU
         : MR_OUTDOOR_TOP_UNITS);
     const float yMid    = 0.5f * (yMin + yMax);
@@ -1055,7 +1085,7 @@ extern "C" int vr_mr_diorama_occlusion(const float camPos[3], const float bondPo
     if (!vr_mr_diorama_active() || !s_dioFocusValid || !camPos || !bondPos || !outCam || !outBond) {
         return 0;
     }
-    if (VrMrDioramaRoofCut == 0) {
+    if (mr_roof_cut() == 0) {
         return 0;
     }
     float wRight[3], wBack[3];
@@ -1066,8 +1096,8 @@ extern "C" int vr_mr_diorama_occlusion(const float camPos[3], const float bondPo
     const float halfXZ = radM * scale * MR_UNITS_PER_METRE;
     const float yMin   = s_dioFloorY - MR_DIORAMA_BELOW_FLOOR;
     const float roofTopU = std::max(MR_INDOOR_ROOF_SLICE_UNITS,
-                                    mr_clamp(VrMrDioramaRoofHeight, VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX) * MR_UNITS_PER_METRE + 25.0f);
-    const float yMax   = s_dioFloorY + ((s_dioIndoor && VrMrDioramaRoofCut == 1) ? roofTopU : MR_OUTDOOR_TOP_UNITS);
+                                    mr_clamp(mr_roof_height(), VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX) * MR_UNITS_PER_METRE + 25.0f);
+    const float yMax   = s_dioFloorY + ((s_dioIndoor && mr_roof_cut() == 1) ? roofTopU : MR_OUTDOOR_TOP_UNITS);
     const float yMid   = 0.5f * (yMin + yMax);
     const float yHalf  = 0.5f * (yMax - yMin);
     if (halfXZ < 1.0f || yHalf < 1.0f) return 0;
@@ -1090,7 +1120,7 @@ extern "C" int vr_mr_diorama_occlusion(const float camPos[3], const float bondPo
     outBond[2] = (bx * wBack[0]  + bz * wBack[2])  / halfXZ;
     outBond[3] = MR_UNITS_PER_METRE / halfXZ;
     /* 2 = Dollhouse (global ceiling cutoff + view cutaway), 1 = View-facing cutaway only */
-    return (VrMrDioramaRoofCut == 1) ? 2 : 1;
+    return (mr_roof_cut() == 1) ? 2 : 1;
 }
 
 /* ============================================================================
@@ -3283,9 +3313,9 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
 
         /* Subtle upper ceiling-slice plane guide while gripping in Dollhouse mode so you
          * can see the exact cut height rise and fall over tunnels & mountains in real time. */
-        if (VrMrDioramaRoofCut == 1) {
+        if (mr_roof_cut() == 1) {
             const float scale = mr_clamp(VrMrDioramaScale, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
-            const float sliceY = mr_clamp(VrMrDioramaRoofHeight, VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX) / scale;
+            const float sliceY = mr_clamp(mr_roof_height(), VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX) / scale;
             const float rw = 0.005f;
             const float rro = r + rw;
             float rverts[4 * 6 * 3];
@@ -3448,6 +3478,20 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
          * is rendered in gevrMrRenderOffHand via Fast3D in gunfire.c — no custom box hand).
          * Gunfire muzzle flashes use GoldenEye's real 3D barrel flash (gevr_heldgun.c)
          * rather than fake GL circles or laser lines! */
+        /* A spectator's pointer, a mouse pointer for each hand: a faint line out of the
+         * hand, gold to the figure it points at with a ring round its chest, brighter
+         * held (gevr_spectator.c: trigger follows, grip plucks into their eyes) */
+        for (int h = 0; h < 2; h++) {
+            const int pm = s_specPtrMode[h];
+            if (pm == 1) {
+                drawBeam(s_specPtrA[h], s_specPtrB[h], 0.0012f, 0.75f, 0.92f, 1.00f, 0.28f);
+            } else if (pm >= 2) {
+                const bool held = pm == 3;
+                drawBeam(s_specPtrA[h], s_specPtrB[h], held ? 0.0022f : 0.0016f, 0.98f, 0.82f, 0.25f, held ? 0.75f : 0.55f);
+                drawRingFace(s_specPtrB[h], 0.016f, 0.023f, 0.98f, 0.82f, 0.25f, held ? 1.0f : 0.85f);
+            }
+        }
+
         if (s_hoverKind[0] != 0) {
             drawRingFace(s_hoverPos[0], 0.042f, 0.056f, 0.95f, 0.78f, 0.22f, 0.88f);
             if (s_hoverDrawRay[0]) {

@@ -34,10 +34,18 @@ void gevrSpecJumpIn(int slot);      /* into that player's eyes (-1: the player f
 void gevrSpecBack(void);            /* a player's eyes to the Diorama; a followed player to the arena */
 void gevrSpecStep(int direction);   /* the next (+1) or previous (-1) player, in either view */
 void gevrSpecToggleCleanHud(void);
-/* a headset's hands at the table: point (or touch) and trigger to follow, grip a
- * figure and bring it to the face to watch from its eyes */
+/* a headset's hands at the table: each points like a mouse (a line drawn out of it,
+ * vr_mr.cpp); the trigger follows the figure pointed at, the grip plucks it and
+ * pulled toward the face watches from its eyes */
 void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR);
 int  gevrSpecHandHover(int hand);   /* the figure a hand points at or holds, -1 */
+int  gevrSpecVrPointed(void);       /* either hand's, held first, -1 */
+void gevrSpecVrMoved(int panned, int zoomed);   /* the sticks moved the table: the arena keeps it */
+/* where a grip pose points (its -Y, as the gun's barrel and the menu laser) */
+void gevrSpecGripPointing(const float q[4], float f[3]);
+/* a device's name (NET_PLATFORM_*), and a player's card as HUD lines */
+const char *gevrSpecPlatformName(int platform);
+int  gevrSpecCardText(int slot, char *out, int size);
 
 /* the Diorama camera this frame (bondview2.c), for picking and labels */
 void gevrSpecNoteCamera(const float pos[3], const float look[3], const float up[3], float fovyDeg, float aspect);
