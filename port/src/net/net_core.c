@@ -2101,7 +2101,7 @@ static void netBroadcastLobbyState(void) {
 static void netTakeSpecialItem(int slot, int item);
 
 static void netSendMatchSnapshot(ENetPeer *peer) {
-    u8 raw[1024];   /* 88 + 50N + 4N^2 bytes: 744 at eight players */
+    u8 raw[1024];   /* 90 + 50N + 4N^2 bytes: 746 at eight players */
     struct netbuf buf = { .data = raw, .size = sizeof(raw) };
     netbufStartWrite(&buf);
     netbufWriteU32(&buf, GEVR_NET_MAGIC);
@@ -3133,6 +3133,10 @@ NetMatchConfig netMatchConfigFromSettings(void) {
     c.game_length = (uint8_t)netClampChoice(VrMpLength, 7, 2);
     c.health = (uint8_t)netClampChoice(VrMpHealth, netHealthCount(), 5);
     c.handicaps = VrMpHandicaps ? 1 : 0;
+    {
+        extern int VrMpAllowSpectators;
+        c.spectators = VrMpAllowSpectators ? 1 : 0;
+    }
     c.lobby = VrMpLobby ? 1 : 0;
     c.warmup = (uint8_t)netClampChoice(VrMpWarmup, NET_WARMUP_RULE_COUNT, NET_WARMUP_RULE_OFF);
     c.dual_wield = (uint8_t)netClampChoice(VrMpDual, 3, 0);
@@ -4493,7 +4497,9 @@ int netSlotMayWatch(int slot) {
     if (s->owner_slot != 0xFF && s->owner_slot != slot) return false;   /* a split screen's guest */
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
         if (i != slot && s_lobby_state.slots[i].connected && s_lobby_state.slots[i].owner_slot == slot) return false;
-    return !netIsHost() || VrMpAllowSpectators;
+    /* a client knows the host's rule from the match config (review, 2026-12-02: the
+     * row showed under a host that refuses spectators, and did nothing) */
+    return netIsHost() ? VrMpAllowSpectators != 0 : s_lobby_state.config.spectators != 0;
 }
 int netSlotWantsToWatch(int slot) {
     return slot >= 0 && slot < GEVR_MAX_PLAYERS && s_lobby_state.slots[slot].watch_next;

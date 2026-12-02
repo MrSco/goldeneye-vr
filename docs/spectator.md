@@ -39,8 +39,10 @@ the roster is latched (`netRetireWatchers`, before `netAdmitWatchers`); a warmup
 reloads without them. The place stays theirs: a spectator holds its slot, so no bot
 takes it. Never the host's own seat, a split screen's (a spectator brings no guests, as
 at the join), a bot's or a dedicated server's; deathmatch only, and only while the host
-allows spectators (`netSlotMayWatch`). Owner, 2026-12-02: "anyway for a player to become
-a spectator?" (before, only the join's Spectate made one).
+allows spectators (`netSlotMayWatch`; a client knows the host's rule from the match
+config's `spectators` byte, so the row is hidden under a host that refuses them).
+Owner, 2026-12-02: "anyway for a player to become a spectator?" (before, only the
+join's Spectate made one).
 
 **The viewer's own settings**: a watch has its own table size, width and roofs
 (`vr_mr_spectator_session`), starting from the viewer's own; the arena's framing,

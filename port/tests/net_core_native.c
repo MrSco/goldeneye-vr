@@ -1567,11 +1567,11 @@ EXPORT int test_core_eight_slots(void) {
     g_playerPlayerData[7].kill_counts[0]=2;g_playerPlayerData[4].kill_counts[5]=1;
     CHECK(netTeamScore(NET_TEAM_BLUE)==1 && netTeamScore(NET_TEAM_RED)==0);
 
-    /* the late-join snapshot: 88 + 50N + 4N^2 bytes (two match configs with co-op's mode and difficulty, the bots, Horde's start wave, the Handicaps rule and the lobby's two rules; each player's handicap; the round's lobby byte), past the old 512 */
+    /* the late-join snapshot: 90 + 50N + 4N^2 bytes (two match configs with co-op's mode and difficulty, the bots, Horde's start wave, the Handicaps rule, the lobby's two rules and Allow spectators; each player's handicap; the round's lobby byte), past the old 512 */
     s_lobby_state.slots[7].eliminated=1;s_lobby_state.slots[7].ping_ms=77;g_playerPlayerData[7].order_out_in_yolt=GEVR_MAX_PLAYERS;
     g_playerPlayerData[6].kill_counts[7]=5;g_playerPlayerData[7].gevr_score_bank=9;
     sent_size=0;netSendMatchSnapshot(NULL);
-    CHECK(sent_size==88+50*GEVR_MAX_PLAYERS+4*GEVR_MAX_PLAYERS*GEVR_MAX_PLAYERS && sent_size>512);
+    CHECK(sent_size==90+50*GEVR_MAX_PLAYERS+4*GEVR_MAX_PLAYERS*GEVR_MAX_PLAYERS && sent_size>512);
     struct netbuf b;NetRoundSettings r;NetMatchConfig pending;
     netbufStartReadData(&b,sent_data,sent_size);
     netbufReadU32(&b);netbufReadU16(&b);netbufReadU8(&b);netbufReadU8(&b);netbufReadU8(&b);netbufReadU32(&b);
@@ -2088,6 +2088,19 @@ EXPORT int test_core_player_watches(void) {
     netLatchRoundSettings();
     CHECK(!netSlotIsPermanentSpectator(1) && !netSlotWantsToWatch(1));
     VrMpAllowSpectators = 1;
+    /* a client knows the rule from the match config: no WATCH NEXT ROUND row under a
+     * host that refuses spectators (review, 2026-12-02) */
+    {
+        const int host_local = s_local_slot;
+        s_local_slot = 1;
+        CHECK(!netIsHost());
+        s_lobby_state.config.spectators = 0;
+        CHECK(!netSlotMayWatch(1));
+        s_lobby_state.config.spectators = 1;
+        CHECK(netSlotMayWatch(1));
+        s_local_slot = host_local;
+        CHECK(netIsHost());
+    }
 
     /* a split screen's seats never (a spectator brings no guests, as at the join) */
     s_lobby_state.slots[1].owner_slot = s_lobby_state.slots[3].owner_slot = 1;
