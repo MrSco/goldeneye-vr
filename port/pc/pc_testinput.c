@@ -26,6 +26,11 @@
  *   32000 key Up 1200        hold a key (an SDL scancode name, spaces written
  *                            as '_': Left_Ctrl) 1200 ms
  *   33000 shot dam_turned    the window to shots/dam_turned.bmp
+ *   33000 burst dam 48       the next 48 frames shown, every refresh (game
+ *                            frames and the frames between them), kept in
+ *                            memory and then written to shots/dam_000.bmp...
+ *                            with shots/dam.txt (time, kind, alpha a frame;
+ *                            docs/high-refresh.md, tools/gevr_interp_capture.py)
  *   34000 pad a 200          a virtual gamepad's button (SDL's names: a, b,
  *                            x, y, start, leftshoulder, dpup...) for 200 ms
  *   34000 pad2 a 200         pad2 to pad4 (axis2 to axis4): a second to fourth
@@ -104,7 +109,7 @@ static void windowDump(const char *name)
 
 #define TI_MAX 512
 
-enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART, TI_UNPLUG };
+enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART, TI_UNPLUG, TI_BURST };
 
 struct ticmd {
 	u32 at;
@@ -126,6 +131,8 @@ static s32 s_moveDx, s_moveDy, s_moveFrames;
 static u32 s_keyUntil[SDL_NUM_SCANCODES];
 static u32 s_ownPresses;                     /* key and click commands run (pcTestInputOwnPresses) */
 static char s_shotPending[48];
+static char s_burstPending[48];
+static s32 s_burstCount;
 static s32 s_pointX = -1, s_pointY = -1;   /* the launcher's scripted pointer, canvas units */
 static s32 s_mouseX = -1, s_mouseY = -1;   /* the game's scripted mouse, thousandths of the window */
 #define TI_PADS 4
@@ -192,6 +199,7 @@ static void tiReadLines(FILE *f, u32 base)
 			}
 		}
 		else if (!strcmp(word, "shot")) { c->kind = TI_SHOT; snprintf(c->name, sizeof(c->name), "%s", n >= 3 ? arg : "shot"); }
+		else if (!strcmp(word, "burst")) { c->kind = TI_BURST; snprintf(c->name, sizeof(c->name), "%s", n >= 3 ? arg : "burst"); if (c->b <= 0) c->b = 48; }
 		else if (!strcmp(word, "quit")) c->kind = TI_QUIT;
 		else if (!strcmp(word, "windowdump")) { c->kind = TI_WINDOWDUMP; snprintf(c->name, sizeof(c->name), "%s", n >= 3 ? arg : "window"); }
 		else if (!strcmp(word, "crash")) c->kind = TI_CRASH;
@@ -344,6 +352,7 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		case TI_MOVE: s_moveDx = c->a; s_moveDy = c->b; s_moveFrames = c->c; break;
 		case TI_KEY: if (c->a > 0 && c->a < SDL_NUM_SCANCODES) s_keyUntil[c->a] = now + (u32)(c->b > 0 ? c->b : 100); s_ownPresses++; break;
 		case TI_SHOT: memcpy(s_shotPending, c->name, sizeof(s_shotPending)); break;
+		case TI_BURST: memcpy(s_burstPending, c->name, sizeof(s_burstPending)); s_burstCount = c->b; break;
 		case TI_WINDOWDUMP: windowDump(c->name); break;
 		case TI_PAD: s_padUntil[c->pad][c->a] = now + (u32)c->b; break;
 		case TI_POINT: s_pointX = c->a; s_pointY = c->b; break;
@@ -468,6 +477,18 @@ const char *pcTestInputTakeShot(void)
 	memcpy(name, s_shotPending, sizeof(name));
 	s_shotPending[0] = '\0';
 	return name;
+}
+
+/* The burst the script asked for, once: its frame count with its name in name, or 0. */
+s32 pcTestInputTakeBurst(char *name, s32 len)
+{
+	const s32 count = s_burstCount;
+
+	if (!s_burstPending[0] || count <= 0 || len <= 0) return 0;
+	snprintf(name, (size_t)len, "%s", s_burstPending);
+	s_burstPending[0] = '\0';
+	s_burstCount = 0;
+	return count;
 }
 
 /* The launcher's scripted pointer (canvas units), 1 once a point command ran. */

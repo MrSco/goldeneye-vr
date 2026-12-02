@@ -32,7 +32,9 @@
 #include "../../pc/pc_testinput.h"
 #endif
 #include <PR/ultratypes.h>
+#include <string.h>
 #include "system.h"
+#include "gevr_interp.h"
 
 extern SDL_Window *wnd;   // flat_window.cpp
 #ifdef GEVR_FLAT
@@ -99,21 +101,9 @@ int vrGetMenuMirrorMVPList(int eyeIndex, struct VrMirrorMenuEntry *outEntries) {
 /* --- vr_screen.cpp / vr_hub.cpp: the virtual screen and the hub room ------- */
 
 #ifdef GEVR_PC
-/* A test script's shot (pc_testinput.c): the window's back buffer as a 24-bit BMP in shots/. */
-void pc_write_shot(const char *name, int w, int h)
+/* the window's back buffer, bottom-up BGR rows as BMP stores them */
+static void pc_read_back(unsigned char *px, int w, int h, int stride)
 {
-    const int stride = (w * 3 + 3) & ~3;
-    unsigned char *px = (unsigned char *)malloc((size_t)stride * h);
-    char path[96];
-    FILE *f;
-
-    if (!px) return;
-#ifdef _WIN32
-    _mkdir("shots");
-#else
-    mkdir("shots", 0755);
-#endif
-    snprintf(path, sizeof(path), "shots/%s.bmp", name);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     glReadBuffer(GL_BACK);
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
@@ -131,7 +121,11 @@ void pc_write_shot(const char *name, int w, int h)
 #else
     glReadPixels(0, 0, w, h, GL_BGR, GL_UNSIGNED_BYTE, px);   // bottom-up rows, as BMP stores them
 #endif
-    f = fopen(path, "wb");
+}
+
+static int pc_write_bmp(const char *path, const unsigned char *px, int w, int h, int stride)
+{
+    FILE *f = fopen(path, "wb");
     if (f) {
         const unsigned int size = 54u + (unsigned)stride * (unsigned)h;
         unsigned char hdr[54] = { 'B', 'M' };
@@ -143,9 +137,102 @@ void pc_write_shot(const char *name, int w, int h)
         fwrite(hdr, 1, sizeof(hdr), f);
         fwrite(px, 1, (size_t)stride * h, f);
         fclose(f);
-        sysLogPrintf(LOG_NOTE, "input script: wrote %s", path);
+        return 1;
     }
+    return 0;
+}
+
+/* A test script's shot (pc_testinput.c): the window's back buffer as a 24-bit BMP in shots/. */
+void pc_write_shot(const char *name, int w, int h)
+{
+    const int stride = (w * 3 + 3) & ~3;
+    unsigned char *px = (unsigned char *)malloc((size_t)stride * h);
+    char path[96];
+
+    if (!px) return;
+#ifdef _WIN32
+    _mkdir("shots");
+#else
+    mkdir("shots", 0755);
+#endif
+    snprintf(path, sizeof(path), "shots/%s.bmp", name);
+    pc_read_back(px, w, h, stride);
+    if (pc_write_bmp(path, px, w, h, stride)) sysLogPrintf(LOG_NOTE, "input script: wrote %s", path);
     free(px);
+}
+
+/*
+ * A test script's burst (pc_testinput.c "burst"): every frame shown, game
+ * frames and the frames between them alike, read back into memory as it is
+ * presented (writing files then would slow the frames it is measuring), then
+ * written out with a line a frame: its present time, whether it was a frame
+ * between game frames, the alpha it showed and how many things it moved
+ * (docs/high-refresh.md, tools/gevr_interp_capture.py).
+ */
+extern "C" int g_gevrFlatPresentRedraw;   // gfx_pc.cpp: the frame being shown is a redraw
+static struct {
+    char name[48];
+    int want, have, w, h, stride;
+    unsigned char *px;
+    char *lines;
+} s_burst;
+
+static void pc_burst_frame(int w, int h)
+{
+    if (!s_burst.want) {
+        char name[48];
+        const s32 count = pcTestInputTakeBurst(name, (s32)sizeof(name));
+        if (count <= 0) return;
+        s_burst.stride = (w * 3 + 3) & ~3;
+        s_burst.px = (unsigned char *)malloc((size_t)s_burst.stride * h * count);
+        s_burst.lines = (char *)calloc((size_t)count, 128);
+        if (!s_burst.px || !s_burst.lines) {
+            free(s_burst.px);
+            free(s_burst.lines);
+            s_burst.px = NULL;
+            s_burst.lines = NULL;
+            sysLogPrintf(LOG_ERROR, "input script: no memory for a burst of %d", (int)count);
+            return;
+        }
+        snprintf(s_burst.name, sizeof(s_burst.name), "%s", name);
+        s_burst.want = count;
+        s_burst.have = 0;
+        s_burst.w = w;
+        s_burst.h = h;
+    }
+    if (w != s_burst.w || h != s_burst.h) return;   // a resize mid-burst: those frames are left out
+    pc_read_back(s_burst.px + (size_t)s_burst.stride * h * s_burst.have, w, h, s_burst.stride);
+    {
+        unsigned slots = 0, matched = 0, moving = 0;
+        const int redraw = g_gevrFlatPresentRedraw;
+        gevrInterpStats(&slots, &matched, &moving);
+        snprintf(s_burst.lines + 128 * s_burst.have, 128, "%d %llu %d %.4f %u %u %u %lld\n", s_burst.have,
+                 (unsigned long long)(SDL_GetPerformanceCounter() * 1000000ull / SDL_GetPerformanceFrequency()),
+                 redraw, redraw ? gevrInterpRedrawAlpha() : gevrInterpTickAlpha(), slots, matched, moving,
+                 (long long)(gevrInterpShownTime() / 1000));
+    }
+    if (++s_burst.have < s_burst.want) return;
+
+#ifdef _WIN32
+    _mkdir("shots");
+#else
+    mkdir("shots", 0755);
+#endif
+    char path[96];
+    snprintf(path, sizeof(path), "shots/%s.txt", s_burst.name);
+    if (FILE *f = fopen(path, "w")) {
+        fputs("# frame present_us redraw alpha slots matched moving shown_us\n", f);
+        for (int i = 0; i < s_burst.have; i++) fputs(s_burst.lines + 128 * i, f);
+        fclose(f);
+    }
+    for (int i = 0; i < s_burst.have; i++) {
+        snprintf(path, sizeof(path), "shots/%s_%03d.bmp", s_burst.name, i);
+        pc_write_bmp(path, s_burst.px + (size_t)s_burst.stride * h * i, w, h, s_burst.stride);
+    }
+    sysLogPrintf(LOG_NOTE, "input script: wrote the burst %s, %d frames", s_burst.name, s_burst.have);
+    free(s_burst.px);
+    free(s_burst.lines);
+    memset(&s_burst, 0, sizeof(s_burst));
 }
 #endif   /* GEVR_PC */
 
@@ -235,6 +322,7 @@ bool vr_screen_present(unsigned int srcArrayTex, int w, int h)
     if (const char *shot = pcTestInputTakeShot()) {
         pc_write_shot(shot, winW, winH);
     }
+    pc_burst_frame(winW, winH);
 #endif
     if (scissor) glEnable(GL_SCISSOR_TEST);
     return true;
