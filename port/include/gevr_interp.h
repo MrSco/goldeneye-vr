@@ -75,6 +75,11 @@ void gevrInterpFrameBegin(int64_t now, int64_t period, int enabled);
  * (its locomotion history's anchor), so what walks beside the player and the
  * player's own walk are shown at the same moment. */
 void gevrInterpAlign(int64_t anchorTime, uint32_t anchorSequence);
+/* The same, only from a history that took this tick's camera: newestSequence,
+ * its newest pose's, is the newest camera handed over (gevrInterpCamera). A
+ * history left from an earlier view (one player's walk, then split screen)
+ * would hold the clock to an anchor nothing updates any more. */
+void gevrInterpAlignFresh(int64_t anchorTime, uint32_t anchorSequence, uint32_t newestSequence);
 /* The same, from the walk's newest pose: the tick of the newest camera handed
  * over (gevrInterpCamera) was at time. For a history that counts its own ticks
  * (the headset's, by game frame). */

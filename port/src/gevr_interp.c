@@ -375,6 +375,11 @@ void gevrInterpAlign(int64_t anchorTime, uint32_t anchorSequence)
     s_anchored = 1;
 }
 
+void gevrInterpAlignFresh(int64_t anchorTime, uint32_t anchorSequence, uint32_t newestSequence)
+{
+    if (newestSequence == s_lastSeq) gevrInterpAlign(anchorTime, anchorSequence);
+}
+
 void gevrInterpAlignLatest(int64_t time)
 {
     gevrInterpAlign(time, s_lastSeq);

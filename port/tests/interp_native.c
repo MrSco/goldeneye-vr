@@ -632,6 +632,19 @@ static void test_align(void)
     gevrInterpAlignLatest(t0 + 2 * TICK - 5000000);
     gevrInterpFrameBegin(t0 + 2 * TICK, P144, 1);
     assert(near(gevrInterpTickAlpha(), alpha, 1e-5));
+
+    /* a walk that took this tick's camera aligns; one left from an earlier view
+     * (a second player dropped in: split screen updates no single walk) does not,
+     * however far off its anchor: the frames keep their own clock */
+    send_cam(0, &cam, 203, 0);
+    gevrInterpAlignFresh(t0 + 3 * TICK - 5000000, 203, 203);
+    gevrInterpFrameBegin(t0 + 3 * TICK, P144, 1);
+    assert(near(gevrInterpTickAlpha(), alpha, 1e-5));
+    send_cam(0, &cam, 204, 0);
+    /* stale (newest pose 203, camera 204), 15 ms off: inside the re-seed rule's reach */
+    gevrInterpAlignFresh(t0 - 20000000, 200, 203);
+    gevrInterpFrameBegin(t0 + 4 * TICK, P144, 1);
+    assert(near(gevrInterpTickAlpha(), alpha, 1e-5));
 }
 
 int main(void)

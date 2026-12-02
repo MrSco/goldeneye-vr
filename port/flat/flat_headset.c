@@ -314,7 +314,12 @@ void flatInterpFrameBegin(int keep)
 	const int64_t now = s_flatFrameTimeNs ? s_flatFrameTimeNs : (int64_t)gevrFlatNowNs();
 	static int off = -1;   /* a test's control run: GEVR_INTERP_OFF, only the camera moves between ticks */
 	if (off < 0) off = getenv("GEVR_INTERP_OFF") != NULL;
-	if (s_flatLoco.count > 0) gevrInterpAlign(s_flatLoco.anchorTime, (uint32_t)s_flatLoco.anchorSequence);
+	/* the walk's clock, when the walk took this tick's camera (one view: flatCameraWorld);
+	 * split screen leaves its history as the last single view had it */
+	if (s_flatLoco.count > 0) {
+		gevrInterpAlignFresh(s_flatLoco.anchorTime, (uint32_t)s_flatLoco.anchorSequence,
+		                     (uint32_t)s_flatLoco.poses[s_flatLoco.count - 1].sequence);
+	}
 	gevrInterpFrameBegin(now, period, keep && !off && flatHighRefreshWanted());
 }
 
