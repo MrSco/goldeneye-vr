@@ -100,12 +100,15 @@ static void test_tags(void)
     /* effect parts (explosion.c): past the props, in order, before the shards */
     assert(GEVR_INTERP_FLARE_BASE >= 1600 && GEVR_INTERP_FLARE_BASE + 100 * 40 <= GEVR_INTERP_PUFF_BASE);
     assert(GEVR_INTERP_PUFF_BASE + 100 * 10 <= GEVR_INTERP_FLECK_BASE);
-    assert(GEVR_INTERP_FLECK_BASE + 200 <= GEVR_INTERP_FLECK_END && GEVR_INTERP_FLECK_END <= GEVR_INTERP_SHARD_BASE);
+    assert(GEVR_INTERP_FLECK_BASE + 200 <= GEVR_INTERP_FLECK_END && GEVR_INTERP_FLECK_END <= GEVR_INTERP_SPARK_BASE);
+    assert(GEVR_INTERP_SPARK_BASE + 100 + 50 <= GEVR_INTERP_SPARK_END && GEVR_INTERP_SPARK_END <= GEVR_INTERP_SHARD_BASE);
     assert(GEVR_INTERP_TAG_EFFECT(GEVR_INTERP_FLARE_BASE) != GEVR_INTERP_TAG_PROP(1599, 0));
     /* ragdoll bodies (24 at most) past every prop index, within the tag's 13 bits */
     assert(GEVR_INTERP_TAG_BODY(0) != GEVR_INTERP_TAG_PROP(1599, 0) && GEVR_INTERP_BODY_BASE > 1600);
     assert(GEVR_INTERP_BODY_BASE + 23 <= 0x1FFF && GEVR_INTERP_TAG_BODY(23) == GEVR_INTERP_TAG_PROP(GEVR_INTERP_BODY_BASE + 23, 0));
     assert(GEVR_INTERP_TAG_VIEW(0) != GEVR_INTERP_TAG_NONE);
+    /* a model tag is neither a prop's, a view's nor the closing one */
+    assert((GEVR_INTERP_TAG_MODEL(0x1FFF) & 0xC000u) == 0 && GEVR_INTERP_TAG_MODEL(0) != GEVR_INTERP_TAG_NONE);
     /* the other port tags around it stay out (0x5667: the MR room pass) */
     assert((0x56670000u & GEVR_INTERP_TAG_MASK) != GEVR_INTERP_TAG_PREFIX);
     assert((0x56690000u & GEVR_INTERP_TAG_MASK) != GEVR_INTERP_TAG_PREFIX);
@@ -321,6 +324,35 @@ static void test_joints(void)
     apply(gevrInterpTickFix(fleck), eye, got);
     to_eye(&cam, j0, want);
     expect_eye(got, want, 1e-3, "a fleck pairs with itself, wherever the pool put its matrix");
+
+    /* a guard's models drawn in another order, one of them left out (a muzzle
+     * flash): each tagged model's joints pair with its own */
+    send_cam(0, &cam, 54, 0);
+    gevrInterpFrameBegin(t0 + 4 * TICK, P144, 1);
+    gevrInterpTag(GEVR_INTERP_TAG_VIEW(0));
+    gevrInterpTag(GEVR_INTERP_TAG_PROP(9, 0));
+    gevrInterpTag(GEVR_INTERP_TAG_MODEL(77));  gevrInterpModelSegment();
+    make_mp(&cam, j0, mp); gevrInterpMatrix(mp, 0);
+    gevrInterpTag(GEVR_INTERP_TAG_MODEL(500)); gevrInterpModelSegment();
+    make_mp(&cam, j2, mp); gevrInterpMatrix(mp, 0);
+    gevrInterpTag(GEVR_INTERP_TAG_MODEL(31));  gevrInterpModelSegment();
+    make_mp(&cam, j1, mp); gevrInterpMatrix(mp, 0);
+    gevrInterpTag(GEVR_INTERP_TAG_NONE);
+    send_cam(0, &cam, 55, 0);
+    gevrInterpFrameBegin(t0 + 5 * TICK, P144, 1);
+    gevrInterpTag(GEVR_INTERP_TAG_VIEW(0));
+    gevrInterpTag(GEVR_INTERP_TAG_PROP(9, 0));
+    gevrInterpTag(GEVR_INTERP_TAG_MODEL(31));  gevrInterpModelSegment();
+    make_mp(&cam, j1, mp); const uint16_t m31 = gevrInterpMatrix(mp, 0);
+    gevrInterpTag(GEVR_INTERP_TAG_MODEL(77));  gevrInterpModelSegment();
+    make_mp(&cam, j2b, mp); const uint16_t m77 = gevrInterpMatrix(mp, 0);
+    gevrInterpTag(GEVR_INTERP_TAG_NONE);
+    assert(m31 && m77);
+    assert(!gevrInterpTickFix(m31));   /* model 31 stood still: paired with itself */
+    to_eye(&cam, j2b, eye);
+    apply(gevrInterpTickFix(m77), eye, got);
+    to_eye(&cam, j0, want);
+    expect_eye(got, want, 1e-3, "a model pairs with its own id, drawn in another order");
 
     /* a matrix after the tag is closed belongs to nothing */
     make_mp(&cam, j0, mp);

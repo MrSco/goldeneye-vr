@@ -34,6 +34,9 @@ extern "C" {
 #define GEVR_INTERP_PUFF_BASE 5600u
 #define GEVR_INTERP_FLECK_BASE 6600u
 #define GEVR_INTERP_FLECK_END 6800u
+/* ...a bullet spark (glass2.c: 100 where they hit, then 50 that fly) */
+#define GEVR_INTERP_SPARK_BASE 6800u
+#define GEVR_INTERP_SPARK_END 6950u
 #define GEVR_INTERP_TAG_EFFECT(index) GEVR_INTERP_TAG_PROP((uint32_t)(index), 0)
 /* ...a shard of broken glass (glass.c, 200 at most): past g_Props' indices */
 #define GEVR_INTERP_SHARD_BASE 7680u
@@ -43,6 +46,12 @@ extern "C" {
 #define GEVR_INTERP_TAG_BODY(body) GEVR_INTERP_TAG_PROP(GEVR_INTERP_BODY_BASE + (uint32_t)(body), 0)
 /* ...the view of player n (split screen, spectators): set at each view's start */
 #define GEVR_INTERP_TAG_VIEW(view) (0x56680000u | 0x8000u | (((uint32_t)(view)) & 0xFFu))
+/* ...within the open prop, the model whose matrices (segment 3) are set next:
+ * an id of its own (objecthandler.c, from the model instance), so its joints
+ * pair whatever order the prop's models are drawn in, and whichever of them
+ * this frame leaves out (a muzzle flash, a dropped gun). Untagged models are
+ * counted in drawing order. */
+#define GEVR_INTERP_TAG_MODEL(id) (0x56680000u | 0x2000u | (((uint32_t)(id)) & 0x1FFFu))
 
 #define GEVR_INTERP_VIEWS 8
 #define GEVR_INTERP_SLOTS 4096

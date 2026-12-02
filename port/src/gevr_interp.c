@@ -80,6 +80,9 @@ static uint8_t s_skinTickOn[GEVR_INTERP_SKINS], s_skinRedrawOn[GEVR_INTERP_SKINS
 /* the open tag */
 static uint32_t s_tagProp;   /* 0: none */
 static unsigned s_model, s_order, s_view;
+static unsigned s_modelId;        /* 0x2000 | the tagged model's id, or 0: counted */
+static int s_modelPending;        /* a model tag waits for its segment 3 */
+static int s_modelSeen;           /* this prop has set a model's matrices */
 
 /* ------------------------------------------------------------------ math */
 
@@ -387,7 +390,13 @@ void gevrInterpTag(uint32_t tag)
         s_tagProp = 0;
     } else if (tag & 0x4000u) {
         s_tagProp = tag & 0x3FFFu;
-        s_model = s_order = 0;
+        s_model = s_order = s_modelId = 0;
+        s_modelPending = s_modelSeen = 0;
+    } else if (tag & 0x2000u) {
+        if (s_tagProp) {
+            s_modelId = tag & 0x3FFFu;
+            s_modelPending = 1;
+        }
     } else {
         s_tagProp = 0;
     }
@@ -395,7 +404,14 @@ void gevrInterpTag(uint32_t tag)
 
 void gevrInterpModelSegment(void)
 {
-    if (s_tagProp) s_model++;
+    if (!s_tagProp) return;
+    s_modelSeen = 1;
+    if (s_modelPending) {
+        s_modelPending = 0;   /* the tagged model's */
+    } else {
+        s_modelId = 0;
+        s_model++;
+    }
 }
 
 static unsigned hash_of(uint64_t key)
@@ -450,12 +466,15 @@ uint16_t gevrInterpMatrix(const float mp[4][4], int joint)
      * model's: an effect's or a shard's matrix (dynAllocateMatrix) can lie in
      * the window past a stale segment 3 and would be keyed by where the pool
      * put it this frame, never pairing (flying debris, 2026-12-01). */
-    if (s_model == 0) joint = -1;
+    if (!s_modelSeen) joint = -1;
     if (view >= GEVR_INTERP_VIEWS || !s_cur->cams[view].valid) return 0;
     const InterpCam *cam = &s_cur->cams[view];
-    uint64_t key = ((uint64_t)view << 56) | ((uint64_t)s_tagProp << 40) | ((uint64_t)(s_model & 0xFF) << 32)
-                 | ((uint64_t)(joint >= 0 ? 0x8000u | ((unsigned)joint & 0x7FFFu) : order & 0x7FFFu) << 16);
-    while (frame_find(s_cur, key) >= 0) key++;   /* the same matrix again: its next occurrence */
+    /* the model: its tag's id (14 bits, split round the joint), else its count */
+    const unsigned model = s_modelId ? s_modelId : (s_model & 0xFFu);
+    uint64_t key = ((uint64_t)view << 56) | ((uint64_t)s_tagProp << 40) | ((uint64_t)(model & 0xFFu) << 32)
+                 | ((uint64_t)(joint >= 0 ? 0x8000u | ((unsigned)joint & 0x7FFFu) : order & 0x7FFFu) << 16)
+                 | ((uint64_t)((model >> 8) & 0x3Fu) << 8);
+    while (frame_find(s_cur, key) >= 0) key++;   /* the same matrix again: its next occurrence (low 8 bits) */
 
     const unsigned index = s_cur->count++;
     InterpSlot *s = &s_cur->slots[index];
