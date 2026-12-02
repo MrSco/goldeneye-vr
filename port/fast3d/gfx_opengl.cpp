@@ -701,7 +701,8 @@ static uint32_t s_pmFrame = 0xffffffffu;
 static GLsync s_pmFence[GEVR_PM_SEGMENTS];
 static unsigned s_pmFallbacks;
 /*
- * Vision Pro: ANGLE on Metal has no GL_EXT_buffer_storage, and with
+ * Every GL without a mapped ring (since 0.5.35; first written for the Vision
+ * Pro). Vision Pro: ANGLE on Metal has no GL_EXT_buffer_storage, and with
  * glBufferData per draw nothing kept a draw's vertices, so the eye pass could
  * not be kept: no redraw between game frames (issue #53), no early tick's
  * deferred eye pass, no SpaceWarp motion pass. The frame stood still for a
@@ -5989,6 +5990,9 @@ static void gfx_opengl_init(void) {
             ringOk = e && strstr(e, "GL_ARB_buffer_storage") != NULL;
             bufferStorage = ringOk ? (PFN_BufferStorageEXT)SDL_GL_GetProcAddress("glBufferStorage") : NULL;
         }
+        // tests: the staged ring the web and ANGLE builds draw with, on a PC
+        // (tools/gevr_interp_capture.py --staged)
+        if (getenv("GEVR_GL_STAGED") != NULL) ringOk = false;
 #endif
         const GLbitfield flags = GL_MAP_WRITE_BIT | 0x0040 /* PERSISTENT */ | 0x0080 /* COHERENT */;
         const GLsizeiptr segment = (GLsizeiptr)(!gl_es ? 48 : 16) << 20;
@@ -6010,14 +6014,14 @@ static void gfx_opengl_init(void) {
                 glBindBuffer(GL_ARRAY_BUFFER, opengl_vbo);
             }
         }
-#ifdef GEVR_VISIONOS
-        // Vision Pro: the staged ring (see s_stageRing)
+        // No mapped ring (Vision Pro, iPhone and Apple TV on ANGLE, WebGL2, a
+        // driver without buffer storage): the staged ring (see s_stageRing), so
+        // frames between game ticks can still be drawn (docs/high-refresh.md)
         if (!s_pmPtr) {
             s_pmPtr = (uint8_t *)malloc((size_t)segment * GEVR_PM_SEGMENTS);
             s_stageRing = s_pmPtr != NULL;
             if (s_stageRing) s_pmSegSize = segment;
         }
-#endif
         if (s_stageRing) {
             sysLogPrintf(LOG_NOTE, "GL: persistent vertex buffer staged (3 x %d MB in memory, a segment a replay)",
                          (int)(s_pmSegSize >> 20));

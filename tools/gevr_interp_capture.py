@@ -1,5 +1,5 @@
 """Frames between game ticks, captured: a hidden copy of the PC game on a fast screen (docs/high-refresh.md).
-    python tools/gevr_interp_capture.py <folder with GoldenEyeVR.exe> [--rom ROM.z64] [--split] [--bean DIR] [--keep]
+    python tools/gevr_interp_capture.py <folder with GoldenEyeVR.exe> [--rom ROM.z64] [--split] [--bean DIR] [--staged] [--keep]
 
 The game ticks at 60 Hz; on a faster screen each refresh must show the world between
 its last two game frames, guards and doors included, not only the camera. A copy
@@ -23,6 +23,9 @@ the run folders are made in a temp folder (kept with --keep or on a failure).
 mouse's, so each view's camera moves between ticks as the interpolator has it: both
 players turn, then walk, and every check above is made on each view on its own. The
 control (GEVR_INTERP_OFF) draws nothing between ticks in split screen.
+
+--staged: both copies draw through the staged vertex ring (GEVR_GL_STAGED=1), as
+the web build and the ANGLE builds (iPhone, Apple TV, Vision Pro) do.
 
 --bean DIR: the XBLA art (Project Bean: GPU-skinned guards, whose bones are blended with
 their bodies) from DIR, the extracted XBLA files (the main checkout's build/xbla-files),
@@ -289,6 +292,7 @@ def main():
     ap.add_argument('--rom', default=str(Path(__file__).resolve().parents[1] / '007 - GoldenEye.z64'))
     ap.add_argument('--split', action='store_true', help='couch co-op, two views')
     ap.add_argument('--bean', help='the extracted XBLA files (build/xbla-files): Bean art')
+    ap.add_argument('--staged', action='store_true', help='the staged vertex ring (web, ANGLE)')
     ap.add_argument('--keep', action='store_true')
     args = ap.parse_args()
     exe_dir = Path(args.exe_dir)
@@ -307,8 +311,9 @@ def main():
     on, off = work / 'on', work / 'off'
     if args.bean and not (Path(args.bean) / 'original').is_dir():
         sys.exit(f'no XBLA files in {args.bean}')
-    code_on = run_copy(exe_dir, args.rom, on, {}, split=args.split, bean=args.bean)
-    code_off = run_copy(exe_dir, args.rom, off, {'GEVR_INTERP_OFF': '1'}, split=args.split, bean=args.bean)
+    ring = {'GEVR_GL_STAGED': '1'} if args.staged else {}
+    code_on = run_copy(exe_dir, args.rom, on, dict(ring), split=args.split, bean=args.bean)
+    code_off = run_copy(exe_dir, args.rom, off, {'GEVR_INTERP_OFF': '1', **ring}, split=args.split, bean=args.bean)
     check('e. no crash', code_on == 0 and code_off == 0, f'exit {code_on} / control {code_off}')
 
     # each view on its own (split screen: player 1 above, player 2 below)
