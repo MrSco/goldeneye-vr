@@ -327,6 +327,40 @@ static void test_fresh(void)
     assert(gevrInterpFirstShow(&shown, 7, 1) && shown == (1u | 2u | (1u << 6) | (1u << 15)));
 }
 
+/* The slot cap: a prop opened with fewer than GEVR_INTERP_PROP_RESERVE slots left is
+ * kept not at all (drawn as the game placed it, counted), never cut in two; the
+ * props before it are kept whole. A refresh's serial moves on with each prepare. */
+static void test_slot_cap(void)
+{
+    const int64_t t0 = 13000000000LL;
+    Cam cam = { {0, 0, 0}, {0, 0, -1}, {0, 1, 0}, 1, 1, 1, {0} };
+    const double at[3] = { 0, 0, -100 };
+    float mp[4][4];
+    cam_basis(&cam);
+    make_mp(&cam, at, mp);
+    gevrInterpFrameBegin(0, P144, 0);
+    const unsigned before = gevrInterpOverflows();
+    send_cam(0, &cam, 900, 1);
+    gevrInterpFrameBegin(t0, P144, 1);
+    gevrInterpTag(GEVR_INTERP_TAG_VIEW(0));
+    const unsigned props = GEVR_INTERP_SLOTS / 200;
+    unsigned kept = 0, refused = 0;
+    for (unsigned p = 0; p < props + 2; p++) {
+        gevrInterpTag(GEVR_INTERP_TAG_PROP(p, 0));
+        unsigned got = 0;
+        for (int j = 0; j < 200; j++) got += gevrInterpMatrix(mp, j) != 0;
+        assert(got == 0 || got == 200);   /* all of a prop, or none of it */
+        if (got) kept++; else refused++;
+    }
+    gevrInterpTag(GEVR_INTERP_TAG_NONE);
+    assert(kept == (GEVR_INTERP_SLOTS - GEVR_INTERP_PROP_RESERVE) / 200 + 1 && refused == props + 2 - kept);
+    assert(gevrInterpOverflows() == before + refused);
+    assert(gevrInterpPeakSlots() >= kept * 200);
+    const uint32_t serial = gevrInterpRedrawSerial();
+    gevrInterpRedrawPrepare(t0 + 5000000);
+    assert(gevrInterpRedrawSerial() != serial && gevrInterpRedrawMoving() == 0);
+}
+
 /* a skinned guard: one matrix per joint, keyed by the joint's place in the model's
  * block; a joint hidden this frame must not shift the others */
 static void test_joints(void)
@@ -705,6 +739,7 @@ int main(void)
     test_pairs();
     test_prop_zero();
     test_fresh();
+    test_slot_cap();
     test_joints();
     test_views();
     test_align();

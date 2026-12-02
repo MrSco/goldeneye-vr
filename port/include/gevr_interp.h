@@ -68,6 +68,10 @@ static inline uint32_t gevrInterpModelId(const void *model)
 
 #define GEVR_INTERP_VIEWS 8
 #define GEVR_INTERP_SLOTS 4096
+/* A prop is kept whole or not at all: one opened with fewer slots left than this
+ * is drawn as the game placed it (gevrInterpOverflows), never some parts moved
+ * and the rest not. Past every prop's matrices measured (docs/high-refresh.md). */
+#define GEVR_INTERP_PROP_RESERVE 256
 #define GEVR_INTERP_SKINS 64   /* skinned meshes a frame keeps the bones of */
 #define GEVR_INTERP_BONES 64   /* gevr_skin_mesh.h GEVR_SKIN_BONES */
 #define GEVR_INTERP_TICK_NS 16666667LL
@@ -163,12 +167,22 @@ const float *gevrInterpRedrawSkin(int skin);
  * drew it to where it is now. Returns the number of slots that move. */
 int gevrInterpRedrawPrepare(int64_t now);
 const float *gevrInterpRedrawFix(uint16_t slot);
+/* how many slots and skins the last gevrInterpRedrawPrepare moved (0 after a new
+ * game frame begins), and a number that changes with each prepare and each frame
+ * begun, so a renderer writes a refresh's moved vertices once however many passes
+ * draw it (an emulated multiview's two eyes) */
+int gevrInterpRedrawMoving(void);
+uint32_t gevrInterpRedrawSerial(void);
 float gevrInterpRedrawAlpha(void);
 
 /* the time on the timeline the frame drawn last shows (the present clock, ns) */
 int64_t gevrInterpShownTime(void);
 /* stats for Show stats / logs: slots this frame, matched, blended */
 void gevrInterpStats(unsigned *slots, unsigned *matched, unsigned *moving);
+/* props refused for want of slots since the start (GEVR_INTERP_PROP_RESERVE), and
+ * the most slots a frame has kept */
+unsigned gevrInterpOverflows(void);
+unsigned gevrInterpPeakSlots(void);
 
 /* The arithmetic, for the tests. W: an affine placement, 3 rows of 4
  * (x' = A x + t, row-major). */

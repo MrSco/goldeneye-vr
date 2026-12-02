@@ -72,6 +72,9 @@ static int s_anchored;
 static double s_tickAlpha = 1.0, s_redrawAlpha = 1.0;
 static int64_t s_tickTarget, s_shownTarget;
 static unsigned s_matched, s_moving;
+static int s_redrawMoving;
+static uint32_t s_redrawSerial;
+static unsigned s_overflows, s_peakSlots;
 /* the newest frame's skins as shown: the frame drawn now's and the refresh's */
 static float s_skinTick[GEVR_INTERP_SKINS][GEVR_INTERP_BONES * 12];
 static float s_skinRedraw[GEVR_INTERP_SKINS][GEVR_INTERP_BONES * 12];
@@ -338,6 +341,9 @@ void gevrInterpFrameBegin(int64_t now, int64_t period, int enabled)
         return;
     }
     s_enabled = 1;
+    s_redrawSerial++;
+    s_redrawMoving = 0;
+    if (s_cur->count > s_peakSlots) s_peakSlots = s_cur->count;
     if (!(s_cur->valid && s_cur->seq == s_lastSeq)) {   /* a new game frame (else the same one drawn again) */
         InterpFrame *t = s_prev2;
         s_prev2 = s_prev;
@@ -401,6 +407,10 @@ void gevrInterpTag(uint32_t tag)
         s_tagFresh = 0;
     } else if (tag & 0x4000u) {
         s_tagProp = tag & 0x7FFFu;   /* the 0x4000 kept: prop 0's opaque pass is a tag too */
+        if (s_enabled && s_cur->count + GEVR_INTERP_PROP_RESERVE > GEVR_INTERP_SLOTS) {
+            s_tagProp = 0;   /* no room for all of it: the whole prop as the game placed it */
+            s_overflows++;
+        }
         s_model = s_order = s_modelId = 0;
         s_modelPending = s_modelSeen = 0;
         s_tagFresh = 0;
@@ -721,6 +731,8 @@ int gevrInterpRedrawPrepare(int64_t now)
         moving += s_skinRedrawOn[k];
     }
     s_moving = (unsigned)moving;   /* the stats: what the frame shown now moved */
+    s_redrawMoving = moving;
+    s_redrawSerial++;
     return moving;
 }
 
@@ -739,6 +751,26 @@ float gevrInterpRedrawAlpha(void)
 int64_t gevrInterpShownTime(void)
 {
     return s_shownTarget;
+}
+
+int gevrInterpRedrawMoving(void)
+{
+    return s_redrawMoving;
+}
+
+uint32_t gevrInterpRedrawSerial(void)
+{
+    return s_redrawSerial;
+}
+
+unsigned gevrInterpOverflows(void)
+{
+    return s_overflows;
+}
+
+unsigned gevrInterpPeakSlots(void)
+{
+    return s_peakSlots > s_cur->count ? s_peakSlots : s_cur->count;
 }
 
 void gevrInterpStats(unsigned *slots, unsigned *matched, unsigned *moving)
