@@ -31,16 +31,18 @@ are checked for every run): --level and --difficulty pick the mission.
               commands, and --tags' objects, in the host's log
   surrender   three armed guards surrender alive: one gun each, the same place
               on both screens, the client takes one and it is gone on the host
-  keydrop     a guard carrying a setup key or keycard (--guard) dies on the
-              host: it lies where the host's does, the client takes it, gone
-              on the host
-  shotpickup  a setup pickup (--item, nearest the warp) knocked by a shot from
-              the host, then the client: the same flight and rest on both
+  keydrop     a guard carrying a setup key or keycard dies on the host (--level
+              34: Dam has none): it lies where the host's does, the client
+              takes it, gone on the host
+  shotpickup  a setup pickup (nearest the warp; --level 34: none lies near Dam's
+              start) knocked by a shot from the host, then the client: the same
+              flight and rest on both
   latejoin    guns dropped and one taken before the client joins: on joining
               its copies lie where the host's do, the taken one is not there
-  door        Facility's decoder door (tag 0x26): the client uses the decoder
-              with the host far off; open on both 20 s on, shut once the host
-              is through
+  door        Facility's decoder door (tag 0x26, --level 34 --difficulty 1: on
+              Agent the level unlocks it at the start): the client uses the
+              decoder with the host far off; open on both 20 s on, shut once
+              the host is through
   outro       a mission's ending scene (--at: the host's warp to where it is set
               off, "pad N" or "x y z degrees"; the objectives count as done):
               both screens shot, the client's press ends it for both
@@ -758,6 +760,10 @@ def main():
             log(f'  shot {shot(c, f"door_open_{c.name}")}')
         scheck('6. 22 s on, the door is open on both screens', all(v[0] > 0.9 for v in state.values()),
                ', '.join(f'{k} open {v[0]:.2f} state {v[1]}' for k, v in state.items()))
+        # no guard in the doorway when it may shut: a door never shuts on one, and since
+        # #393 the level's guards chase the invincible pair to it (one stood in it at
+        # Secret Agent, 2026-12-02, and the door rightly stayed open)
+        cheat(host, 'kill2500', r'cheathook: kill 2500: \d+ guards')
         mark = {c.name: len(c.lines) for c in copies}
         warp(host, far[0] - sides[1] * 0.5, dy, far[1] + sides[0] * 0.5, facing(far[0], far[1], dx, dz))
         wait('the host is through: the door may shut',
