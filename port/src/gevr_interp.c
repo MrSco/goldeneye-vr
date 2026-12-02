@@ -213,7 +213,10 @@ void gevrInterpCamera(int view, const float position[3], const float look[3], co
     InterpCam *cam = &s_viewCam[view];
     double back[3], right[3], upc[3];
     double len = sqrt((double)look[0] * look[0] + (double)look[1] * look[1] + (double)look[2] * look[2]);
-    const int prevCut = cam->seq == sequence ? cam->cut : 0;
+    /* a cut stays until a frame takes it (gevrInterpFrameBegin): a tick whose
+     * picture was never begun (a dropped frame, a screen-pass frame) must not
+     * let the frames either side of its cut pair */
+    const int prevCut = cam->cut;
     cam->valid = 0;
     if (!isfinite(len) || len < 1e-9 || !(scale > 0.0f) || !isfinite(scale) || fabsf(p00) < 1e-6f || fabsf(p11) < 1e-6f) {
         return;
@@ -343,7 +346,7 @@ void gevrInterpFrameBegin(int64_t now, int64_t period, int enabled)
     s_cur->skinCount = 0;
     memset(s_cur->hash, 0, sizeof(s_cur->hash));
     memcpy(s_cur->cams, s_viewCam, sizeof(s_cur->cams));
-    for (unsigned v = 0; v < GEVR_INTERP_VIEWS; v++) s_viewCam[v].cut = 0;
+    for (unsigned v = 0; v < GEVR_INTERP_VIEWS; v++) s_viewCam[v].cut = 0;   /* taken */
     s_cur->seq = s_lastSeq;
     s_cur->valid = 1;
     s_matched = s_moving = 0;

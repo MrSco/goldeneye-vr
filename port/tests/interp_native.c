@@ -533,6 +533,18 @@ static void test_camera_moves(void)
     send_cam(1, &b[2], 404, 1);
     gevrInterpFrameBegin(t0 + 4 * TICK, P144, 1);
     assert(gevrInterpViewsPaired() == 1u && !gevrInterpViewDelta(1, 0, d));
+    /* a cut on a tick whose picture is never begun (a dropped frame, a VR
+     * screen-pass frame): the next frame still does not pair across it */
+    send_cam(1, &b[1], 405, 0);
+    gevrInterpFrameBegin(t0 + 5 * TICK, P144, 1);
+    assert(gevrInterpViewsPaired() & 2u);
+    send_cam(1, &b[2], 406, 1);        /* the cut: no frame begun for it */
+    send_cam(1, &b[2], 407, 0);
+    gevrInterpFrameBegin(t0 + 7 * TICK, P144, 1);
+    assert(!(gevrInterpViewsPaired() & 2u) && !gevrInterpViewDelta(1, 0, d));
+    send_cam(1, &b[1], 408, 0);        /* taken: the frame after pairs again */
+    gevrInterpFrameBegin(t0 + 8 * TICK, P144, 1);
+    assert(gevrInterpViewsPaired() & 2u);
     /* views the renderer takes draws for */
     gevrInterpTag(GEVR_INTERP_TAG_VIEW(1));
     assert(gevrInterpView() == 1);
