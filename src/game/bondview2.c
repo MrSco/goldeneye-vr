@@ -15,6 +15,7 @@ static int s_gevrHordeBHeld;
 #include "gevr_surface_probe.h"
 #include "gevr_surface_math.h"
 #include "gevr_locomotion.h"
+#include "gevr_interp.h"
 #include "gevr_frame_timing.h"
 #include "gevr_collision_slide.h"
 #include "gevr_camera_collision.h"
@@ -18273,6 +18274,27 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
                         bossGetStageNum(), g_PlayerIsInTank, g_gevrTeleportEpoch, gevrRetraceClockFrames);
     }
 #endif
+    if (!s_gevrCopyTrace)
+    {
+        /* frames between ticks (docs/high-refresh.md): every drawn view's camera,
+         * so the renderer can place what it saw in the world. A stage change or a
+         * teleport is a cut: nothing blends across it. */
+        extern u32 gevrRetraceClockFrames;
+        extern f32 g_viProjectionMatrixF[4][4];
+        static s32 s_interpStage[GEVR_INTERP_VIEWS];
+        static u32 s_interpEpoch[GEVR_INTERP_VIEWS];
+        const s32 view = get_cur_playernum();
+        s32 cut = 0;
+        if (view >= 0 && view < GEVR_INTERP_VIEWS)
+        {
+            cut = s_interpStage[view] != bossGetStageNum() + 1 || s_interpEpoch[view] != g_gevrTeleportEpoch;
+            s_interpStage[view] = bossGetStageNum() + 1;
+            s_interpEpoch[view] = g_gevrTeleportEpoch;
+            gevrInterpCamera(view, cam_pos.f, cam_look.f, cam_up.f, D_800364CC,
+                             g_viProjectionMatrixF[0][0], g_viProjectionMatrixF[1][1],
+                             gevrRetraceClockFrames, cut);
+        }
+    }
 #endif
     bondviewUpdateCameraMatrices(&cam_pos, &cam_look, &cam_up);
     sub_GAME_7F068190(&zeropos, &vec);

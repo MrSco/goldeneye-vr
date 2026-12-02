@@ -12,6 +12,7 @@
 #ifdef GEVR
 #include "gevr_ragdoll.h"
 #include "gevr_blood.h"
+#include "gevr_interp.h"
 #endif
 #include <assert.h>
 #include <bondgame.h>
@@ -442,8 +443,23 @@ void chrpropDetach(PropRecord* prop) {
 Gfx *chrpropRender(Gfx * gdl, PropRecord *prop, s32 withalpha)
 {
     u8 type;
+#ifdef GEVR
+    s32 gevrTagged = 0;
+#endif
 
     type = prop->type;
+
+#ifdef GEVR
+    /* Frames between ticks (docs/high-refresh.md): what this prop draws is
+     * this prop, so a faster screen pairs it with itself one tick earlier.
+     * Explosions and smoke are short-lived and stay untagged (world-still). */
+    if (type == PROP_TYPE_CHR || type == PROP_TYPE_OBJ || type == PROP_TYPE_WEAPON
+        || type == PROP_TYPE_DOOR || type == PROP_TYPE_VIEWER)
+    {
+        gDPNoOpTag(gdl++, GEVR_INTERP_TAG_PROP(prop - g_Props, withalpha != 0));
+        gevrTagged = 1;
+    }
+#endif
 
     if (type == PROP_TYPE_CHR)
     {
@@ -465,6 +481,13 @@ Gfx *chrpropRender(Gfx * gdl, PropRecord *prop, s32 withalpha)
     {
         gdl = bondviewRenderProp(prop, gdl, withalpha);
     }
+
+#ifdef GEVR
+    if (gevrTagged)
+    {
+        gDPNoOpTag(gdl++, GEVR_INTERP_TAG_NONE);
+    }
+#endif
 
     return gdl;
 }

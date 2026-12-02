@@ -3,6 +3,7 @@
 #include "gevr_reload_input.h"
 #include "gevr_hand_reload.h"
 #include "gevr_locomotion.h"
+#include "gevr_interp.h"
 #endif
 #include "system.h"
 #include <ultra64.h>
@@ -1135,6 +1136,9 @@ Gfx* lvlRender(Gfx* DL)
                     }
                 }
             }
+            /* frames between ticks: what follows is seen by this player's camera
+             * (docs/high-refresh.md; gevrInterpCamera names it, bondview2.c) */
+            gDPNoOpTag(DL++, GEVR_INTERP_TAG_VIEW(playernum));
 #endif
 
             DL = viClearZBufCurrentPlayer(DL);

@@ -30,6 +30,7 @@
 #include "gevr_vertex_ownership.h"
 #include "gevr_volumetric.h"
 #include "gevr_dlight.h"
+#include "gevr_interp.h"
 /* Inclusive CPU timings, only with Show stats. RAII balances early returns;
  * draw_issue is nested in draw_batch, shader_bind may nest in shader_compile. */
 class GevrCpuSection {
@@ -946,6 +947,14 @@ extern "C" void gfx_opengl_set_mr_room_pass(int active) {
 // ... and for the in-between frame's redraw (issue #53, gfx_vr_eye_replay)
 static GLint s_curViewport[4], s_curScissor[4];
 static bool s_eyeRec, s_eyeReady, s_eyeSpilled, s_eyeClearDepth;   // recording the eye pass / a frame to redraw / spilled / pending depth clear
+// frames between game ticks: see s_eyeDraws (gevr_interp_rewrite)
+static const uint16_t* s_interpBatch;   // gfx_pc.cpp gfx_flush: this batch's vertices' slots, or NULL
+static uint16_t s_interpMeshSlot;       // gfx_pc.cpp: the static mesh drawn next's slot
+static std::vector<float> s_interpFloats;
+static std::vector<uint16_t> s_interpSlots;
+static uint32_t s_keepInterp, s_keepInterpFloat;   // gevr_eye_keep: the draw's, 0 none
+extern "C" void gfx_opengl_interp_batch(const uint16_t* slots) { s_interpBatch = slots; }
+extern "C" void gfx_opengl_interp_mesh_slot(uint16_t slot) { s_interpMeshSlot = slot; }
 
 /* The early tick's eye pass (gfx_pc.cpp): kept for the replay that draws it once its
  * XR frame has begun, not drawn (nothing may touch the eye image before then). */
@@ -3550,7 +3559,17 @@ static void gfx_opengl_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_
         }
     }
     if (s_eyeRec) {
+        s_keepInterp = 0;
+        if (s_interpBatch != NULL && s_curPrg != NULL) {
+            // something moving is in it: its vertices as drawn, for the redraws (gevr_interp_rewrite)
+            const size_t n = 3 * buf_vbo_num_tris;
+            s_keepInterp = 1 + (uint32_t)s_interpSlots.size();
+            s_keepInterpFloat = (uint32_t)s_interpFloats.size();
+            s_interpSlots.insert(s_interpSlots.end(), s_interpBatch, s_interpBatch + n);
+            s_interpFloats.insert(s_interpFloats.end(), buf_vbo, buf_vbo + buf_vbo_len);
+        }
         gevr_eye_keep(first, (GLsizei)(3 * buf_vbo_num_tris), lineMode);   // issue #53
+        s_keepInterp = 0;
     }
     if (gevr_eye_draw_deferred()) {
         return;   // the replay draws it in its XR frame
@@ -3953,9 +3972,18 @@ struct GevrEyeDraw {
     uint8_t dlMask;    // dynamic lights (#386): the room's mask, its set (gevrDlightGetSet) and that set's gen
     int8_t dlSet;
     uint32_t dlGen;
+    uint32_t interp;       // what moves on its own (gevr_interp.h): 1 + its first vertex's slot in s_interpSlots, 0 none
+    uint32_t interpFloat;  // its first vertex's floats in s_interpFloats
+    uint16_t meshSlot;     // a static mesh's slot (its whole matrix), 0 none
 };
 
 static std::vector<GevrEyeDraw> s_eyeDraws;
+/*
+ * Frames between game ticks (gevr_interp.h, docs/high-refresh.md): the kept
+ * draws' vertices that belong to something moving, as the game frame drew them,
+ * and each one's slot. A redraw writes them again where the slot has moved to
+ * since (gevr_interp_rewrite), into fresh space in the frame's ring segment.
+ */
 static float s_eyePresentDelta[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
 static uint32_t s_eyeKept, s_eyeMerged;   // gevr_eye_keep: per second, Show stats / profile traces
 extern "C" int VrShowStats;                 // vr_input.cpp: the stats readout is on
@@ -3975,6 +4003,8 @@ void gfx_vr_eye_record(bool on, const float* proj, bool invert_y, const float* p
         s_eyeDraws.clear();
         s_eyeMeshes.clear();
         s_eyeVolBatches.clear();
+        s_interpFloats.clear();
+        s_interpSlots.clear();
         s_eyeReady = false;
         s_eyeSpilled = false;
         s_eyeClearDepth = false;
@@ -4040,6 +4070,8 @@ void gfx_flat_record(bool on, const float* proj, bool invert_y, const float* pre
         s_eyeDraws.clear();
         s_eyeMeshes.clear();
         s_eyeVolBatches.clear();
+        s_interpFloats.clear();
+        s_interpSlots.clear();
         s_eyeReady = false;
         s_eyeSpilled = false;
         s_eyeClearDepth = false;
@@ -4110,7 +4142,10 @@ static bool gevr_eye_draw_joins(const GevrEyeDraw& a, const GevrEyeDraw& b)
         || a.alpha[0] != b.alpha[0] || a.alpha[1] != b.alpha[1]
         || memcmp(a.depth, b.depth, sizeof(a.depth)) != 0
         || memcmp(a.viewport, b.viewport, sizeof(a.viewport)) != 0
-        || memcmp(a.scissor, b.scissor, sizeof(a.scissor)) != 0) {
+        || memcmp(a.scissor, b.scissor, sizeof(a.scissor)) != 0
+        || (a.interp != 0) != (b.interp != 0) || a.meshSlot != b.meshSlot
+        || (a.interp && (b.interp != a.interp + (uint32_t)a.count ||
+                         b.interpFloat != a.interpFloat + (uint32_t)a.count * (uint32_t)a.prg->num_floats))) {
         return false;
     }
     if (!a.mesh && !b.mesh) {
@@ -4176,6 +4211,9 @@ static void gevr_eye_keep(GLint first, GLsizei count, bool lineMode)
     d.dlGen = gevr_dl_live_gen();
     d.dlMask = d.dlGen ? gevrDlMask : 0;
     d.dlSet = (int8_t)gevrDlSetId;
+    d.interp = s_keepInterp;
+    d.interpFloat = s_keepInterpFloat;
+    d.meshSlot = d.mesh ? s_interpMeshSlot : 0;
     s_eyeClearDepth = false;
     ++s_eyeKept;
     if (!s_eyeDraws.empty() && gevr_eye_draw_joins(s_eyeDraws.back(), d)) {
@@ -4365,6 +4403,87 @@ static void gevr_replay_clear_depth(void)
     if (scissorWasOn) glEnable(GL_SCISSOR_TEST);
 }
 
+/*
+ * Frames between game ticks (gevr_interp.h): each kept draw of something that has
+ * moved since the game frame drew it, written again where it is now
+ * (gevrInterpRedrawFix, in the frame's eye space), into the frame's ring segment
+ * after what the frame wrote, so the GPU never reads a vertex being rewritten and
+ * the segment's fence covers it. s_interpFirst[i]: draw i's new first, -1 as kept.
+ * Returns the bytes of the segment the replay reads.
+ */
+static std::vector<GLint> s_interpFirst;
+static GLsizeiptr gevr_interp_rewrite(void)
+{
+    s_interpFirst.assign(s_eyeDraws.size(), -1);
+    GLsizeiptr need = s_eyeNeed;
+    if (s_interpSlots.empty() || s_pmPtr == NULL || s_eyeSeg < 0 || s_pmSeg != s_eyeSeg) return need;
+    const float p00 = s_eyeHeadP[0], p11 = s_eyeHeadP[1];   // as the kept draws hold y (gfx_flat_record)
+    const float p22 = s_eyeProj[10], p32 = s_eyeProj[14];
+    if (fabsf(p00) < 1e-6f || fabsf(p11) < 1e-6f) return need;
+    const GLsizeiptr base = gevr_pm_base(), end = (GLsizeiptr)(s_pmSeg + 1) * s_pmSegSize;
+    for (size_t i = 0; i < s_eyeDraws.size(); i++) {
+        const GevrEyeDraw& d = s_eyeDraws[i];
+        if (!d.interp || d.mesh || d.volumetric || d.prg == NULL) continue;
+        const uint16_t* slots = &s_interpSlots[d.interp - 1];
+        bool any = false;
+        for (GLsizei v = 0; v < d.count && !any; v++) any = gevrInterpRedrawFix(slots[v]) != NULL;
+        if (!any) continue;
+        const size_t nf = (size_t)d.prg->num_floats;
+        const GLsizeiptr stride = (GLsizeiptr)(nf * sizeof(float));
+        const GLsizeiptr bytes = stride * d.count;
+        const GLsizeiptr off = base + (s_pmOff - base + stride - 1) / stride * stride;
+        if (off + bytes > end) break;   // the segment is full: the rest as the frame drew them
+        float* out = (float*)(s_pmPtr + off);   // written, never read (write-combined memory)
+        const float* in = &s_interpFloats[d.interpFloat];
+        memcpy(out, in, (size_t)bytes);
+        for (GLsizei v = 0; v < d.count; v++) {
+            const float* f = gevrInterpRedrawFix(slots[v]);
+            const float* q = in + (size_t)v * nf;
+            const float wm1 = fabsf(q[3] - 1.0f);
+            if (f == NULL || wm1 == 0.0f || wm1 == 7.0f || wm1 == 8.0f || wm1 == 9.0f) continue;   // HUD markers
+            const float ex = q[0] / p00, ey = q[1] / p11, ez = -q[3];
+            const float x = f[0] * ex + f[4] * ey + f[8] * ez + f[12];
+            const float y = f[1] * ex + f[5] * ey + f[9] * ez + f[13];
+            const float z = f[2] * ex + f[6] * ey + f[10] * ez + f[14];
+            const float moved[4] = { p00 * x, p11 * y, p22 * z + p32, -z };
+            memcpy(out + (size_t)v * nf, moved, sizeof(moved));
+        }
+        s_pmOff = off + bytes;
+        if (s_stageRing) s_stageUsed[s_pmSeg] = s_pmOff - base;
+        s_interpFirst[i] = (GLint)((off - base) / stride);
+        need = s_pmOff - base;
+    }
+    return need;
+}
+
+/* A static mesh's matrix (model x projection, row vectors) moved by a slot's eye-space fix */
+static void gevr_interp_fix_mesh(GfxMeshDrawParams* p, uint16_t slot, const float* f)
+{
+    float p00, p11;
+    gevrInterpSlotProjection(slot, &p00, &p11);
+    if (p->invert_y) p11 = -p11;   // mp holds y as the target does
+    const float p22 = s_eyeProj[10], p32 = s_eyeProj[14];
+    float e[3][4], m[3][4];
+    for (int k = 0; k < 4; k++) {
+        e[0][k] = p->mp[k * 4 + 0] / p00;
+        e[1][k] = p->mp[k * 4 + 1] / p11;
+        e[2][k] = -p->mp[k * 4 + 3];
+    }
+    for (int i = 0; i < 3; i++) {
+        for (int k = 0; k < 4; k++) {
+            float v = k == 3 ? f[12 + i] : 0.0f;
+            for (int j = 0; j < 3; j++) v += f[j * 4 + i] * e[j][k];
+            m[i][k] = v;
+        }
+    }
+    for (int k = 0; k < 4; k++) {
+        p->mp[k * 4 + 0] = p00 * m[0][k];
+        p->mp[k * 4 + 1] = p11 * m[1][k];
+        p->mp[k * 4 + 2] = p22 * m[2][k] + (k == 3 ? p32 : 0.0f);
+        p->mp[k * 4 + 3] = -m[2][k];
+    }
+}
+
 void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand1, const float* body)
 {
     gevr_mesh_settle();
@@ -4410,7 +4529,8 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
     if (opengl_vao) {
         glBindVertexArray(opengl_vao);
     }
-    const GLuint ringVbo = gevr_ring_replay_vbo(s_eyeSeg, s_eyeNeed);
+    const GLsizeiptr ringNeed = gevr_interp_rewrite();   // what moves on its own, where it is now
+    const GLuint ringVbo = gevr_ring_replay_vbo(s_eyeSeg, ringNeed);
     glBindBuffer(GL_ARRAY_BUFFER, ringVbo);
 
     static std::vector<struct ShaderProgram*> touched;
@@ -4597,12 +4717,21 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
         applyReplayScissor(d);
         if (d.mesh) {
             const GfxMeshDrawParams* params = &s_eyeMeshes[d.mesh - 1].params;
+            const float* fix = d.meshSlot ? gevrInterpRedrawFix(d.meshSlot) : NULL;
+            static GfxMeshDrawParams moved;   // gevr_interp.h: where its slot is now
+            if (fix != NULL) {
+                moved = *params;
+                gevr_interp_fix_mesh(&moved, d.meshSlot, fix);
+                params = &moved;
+            }
             gevr_replay_mesh(bindings, d.prg, params, params->cull);
         }
         s_issueGunDecal = d.gunDecal;
         gevrFadeDepthAlpha = (uint8_t)(255 - d.faded);
         if (d.clearDepthBefore) gevr_replay_clear_depth();
-        gevr_issue_draw(d.first, d.count, d.decalZ, d.decalDepth, d.decalPull, d.lineMode);
+        const size_t drawIndex = (size_t)(&d - s_eyeDraws.data());
+        const GLint first = drawIndex < s_interpFirst.size() && s_interpFirst[drawIndex] >= 0 ? s_interpFirst[drawIndex] : d.first;
+        gevr_issue_draw(first, d.count, d.decalZ, d.decalDepth, d.decalPull, d.lineMode);
         last = &d;
     }
     gevr_replay_vao(bindings, opengl_vao, false);

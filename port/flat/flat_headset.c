@@ -14,6 +14,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #ifdef _WIN32
@@ -25,6 +26,7 @@
 
 #include "gevr_locomotion.h"
 #include "gevr_static_mesh.h"
+#include "gevr_interp.h"
 
 /* --- Settings and state the VR layer defines (vr_openxr.cpp, vr_input.cpp,
  * vr_screen.cpp, vr_launcher.cpp), at their defaults ------------------- */
@@ -300,6 +302,20 @@ void flatLookDelta(float yaw, float pitch, float out[16])
 	}
 }
 
+/* A game frame's picture begins (gfx_pc.cpp, the flat pass): what moves on its own is
+ * shown where the delayed timeline has it (gevr_interp.h), when frames between game
+ * frames are drawn at all. */
+void flatInterpFrameBegin(int keep)
+{
+	const int hz = flatScreenHz();
+	const int64_t period = (hz > 61) ? (1000000000LL / hz) : FLAT_FRAME_NS;
+	const int64_t now = s_flatFrameTimeNs ? s_flatFrameTimeNs : (int64_t)gevrFlatNowNs();
+	static int off = -1;   /* a test's control run: GEVR_INTERP_OFF, only the camera moves between ticks */
+	if (off < 0) off = getenv("GEVR_INTERP_OFF") != NULL;
+	if (s_flatLoco.count > 0) gevrInterpAlign(s_flatLoco.anchorTime, (uint32_t)s_flatLoco.anchorSequence);
+	gevrInterpFrameBegin(now, period, keep && !off && flatHighRefreshWanted());
+}
+
 /* the frame pump's frame between game frames (gfx_pc.cpp gfx_vr_redraw_frame) */
 int flatRedrawFrame(void)
 {
@@ -307,6 +323,7 @@ int flatRedrawFrame(void)
 	float mx = 0.0f, my = 0.0f, delta[16];
 
 	if (l->ok && flatHighRefreshWanted()) {
+		gevrInterpRedrawPrepare(s_flatFrameTimeNs ? s_flatFrameTimeNs : (int64_t)gevrFlatNowNs());
 		float t = (float)(sysGetMicroseconds() - l->stampUs) / 16667.0f;   /* sixtieths since the tick */
 		if (t < 0.0f) t = 0.0f;
 		if (t > 2.0f) t = 2.0f;

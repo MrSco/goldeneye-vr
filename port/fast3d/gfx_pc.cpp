@@ -56,6 +56,7 @@ extern "C" {
 #include "gevr_surface_math.h"
 #include "gevr_static_mesh.h"
 #include "gevr_mesh_visibility.h"
+#include "gevr_interp.h"
 #include "gevr_bean_room_state.h"
 extern "C" int32_t g_GlobalTimer;
 static bool s_beanNormalTex1, s_beanReflectDiffuse;
@@ -230,6 +231,8 @@ static int gevr_vr_replay_frame(bool fresh);
 void gfx_flat_record(bool on, const float* proj, bool invert_y, const float* presentation);   // gfx_opengl.cpp
 extern "C" int flatHighRefreshWanted(void);                         // flat_window.cpp
 extern "C" int flatRedrawFrame(void);                               // flat_headset.c
+extern "C" void flatInterpFrameBegin(int keep);                     // flat_headset.c
+extern "C" { int g_gevrFlatPresentRedraw; }                         // flat_render.cpp's test burst
 extern "C" void flatLookDelta(float yaw, float pitch, float out[16]);
 extern "C" int flatPresentationDelta(float out[16]);                // flat_headset.c
 static bool gfx_flat_redraw_draw(const float* delta);
@@ -328,6 +331,7 @@ struct LoadedVertex {
     float fog;   // 0..255; Bean's linear fog on the flat screen may run past either end (the fragment clamps)
     uint8_t clip_rej;
     float normal_uv[2];
+    uint16_t slot;   // what moves on its own that it belongs to (gevr_interp.h), 0 nothing
 };
 
 static struct {
@@ -515,6 +519,14 @@ static uint64_t s_surfaceSampleUs;
 static float buf_vbo[MAX_BUFFERED * (32 * 3)]; // 3 vertices in a triangle and 32 floats per vtx
 static size_t buf_vbo_len;
 static size_t buf_vbo_num_tris;
+// frames between game ticks (gevr_interp_matrix): the current modelview's slot,
+// each stack level's, and each buffered vertex's
+static uint16_t s_interpSlot;
+static uint16_t s_interpSlotStack[11];
+static uint16_t s_interpBufSlot[MAX_BUFFERED * 3];
+static bool s_interpBufAny;
+extern "C" void gfx_opengl_interp_batch(const uint16_t* slots);   // gfx_opengl.cpp
+extern "C" void gfx_opengl_interp_mesh_slot(uint16_t slot);
 
 static struct GfxWindowManagerAPI* gfx_wapi;
 static struct GfxRenderingAPI* gfx_rapi;
@@ -565,7 +577,10 @@ void gfx_flush(void) {
             s_gevrFlushTris[cause] += buf_vbo_num_tris;
         }
         gevr_perf_draws++;
+        gfx_opengl_interp_batch(s_interpBufAny ? s_interpBufSlot : nullptr);
         gfx_rapi->draw_triangles(buf_vbo, buf_vbo_len, buf_vbo_num_tris);
+        gfx_opengl_interp_batch(nullptr);
+        s_interpBufAny = false;
         buf_vbo_len = 0;
         buf_vbo_num_tris = 0;
     }
@@ -2549,6 +2564,71 @@ static bool gevrMenuTrace;
 static uint32_t gevrMenuSeen;
 static unsigned gevrMenuVertices, gevrMenuTriangles, gevrMenuClipped, gevrMenuCulled;
 
+/*
+ * Frames between game ticks (gevr_interp.h, docs/high-refresh.md). While the
+ * game names a prop (G_NOOP GEVR_INTERP_TAG_PROP), each modelview matrix is a
+ * slot: the prop's placement, paired with its own a tick earlier. The slot of
+ * each level of the modelview stack follows the stack; a vertex keeps the slot
+ * it was loaded under, so a redraw moves each corner with its own joint. The
+ * frame drawn now shows each slot where the delayed timeline has it: its
+ * model x projection is corrected in the view's eye space.
+ */
+static void gevr_interp_fix_mp(void) {
+    const float* f = gevrInterpTickFix(s_interpSlot);
+    if (f == nullptr) {
+        return;
+    }
+    float p00, p11;
+    gevrInterpSlotProjection(s_interpSlot, &p00, &p11);
+    const float p22 = g_viProjectionMatrixF[2][2], p32 = g_viProjectionMatrixF[3][2];
+    float e[3][4], d[3][4];   // model to eye, then to where it is shown
+    for (int k = 0; k < 4; k++) {
+        e[0][k] = rsp.MP_matrix[k][0] / p00;
+        e[1][k] = rsp.MP_matrix[k][1] / p11;
+        e[2][k] = -rsp.MP_matrix[k][3];
+    }
+    for (int i = 0; i < 3; i++) {
+        for (int k = 0; k < 4; k++) {
+            float v = k == 3 ? f[12 + i] : 0.0f;
+            for (int j = 0; j < 3; j++) {
+                v += f[j * 4 + i] * e[j][k];
+            }
+            d[i][k] = v;
+        }
+    }
+    for (int k = 0; k < 4; k++) {
+        rsp.MP_matrix[k][0] = p00 * d[0][k];
+        rsp.MP_matrix[k][1] = p11 * d[1][k];
+        rsp.MP_matrix[k][2] = p22 * d[2][k] + (k == 3 ? p32 : 0.0f);
+        rsp.MP_matrix[k][3] = -d[2][k];
+    }
+}
+
+/* after gfx_sp_matrix has set the matrix: the slot of the stack's top */
+static void gevr_interp_matrix(uint8_t parameters, const int32_t* addr) {
+    const int top = rsp.modelview_matrix_stack_size - 1;
+    if (!(parameters & G_MTX_PROJECTION)) {
+        int joint = -1;   // its place in the model's matrices (segment 3), whatever else the model hides
+        const uintptr_t seg3 = segmentPointers[3], a = (uintptr_t)addr;
+        if (seg3 != 0 && a >= seg3 && a < seg3 + 64 * 4096 && (a - seg3) % 64 == 0) {
+            joint = (int)((a - seg3) / 64);
+        }
+        s_interpSlotStack[top] = gevrInterpMatrix(rsp.MP_matrix, joint);
+    }
+    s_interpSlot = s_interpSlotStack[top];
+    gevr_interp_fix_mp();
+}
+
+/* a tag opened or closed: nothing loaded before it belongs to what follows */
+static void gevr_interp_tag(uint32_t tag) {
+    gevrInterpTag(tag);
+    memset(s_interpSlotStack, 0, sizeof(s_interpSlotStack));
+    if (s_interpSlot != 0) {
+        s_interpSlot = 0;
+        gfx_matrix_mul(rsp.MP_matrix, rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1], rsp.P_matrix);
+    }
+}
+
 static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
     float matrix[4][4];
 
@@ -2587,6 +2667,7 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
 
             // Copy the hidden state from the previous floor
             rsp.modelview_hidden_stack[rsp.modelview_matrix_stack_size - 1] = rsp.modelview_hidden_stack[rsp.modelview_matrix_stack_size - 2];
+            s_interpSlotStack[rsp.modelview_matrix_stack_size - 1] = s_interpSlotStack[rsp.modelview_matrix_stack_size - 2];
         }
         if (parameters & G_MTX_LOAD) {
             memcpy(rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1], matrix, sizeof(matrix));
@@ -2604,6 +2685,7 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
     }
 
     gfx_matrix_mul(rsp.MP_matrix, rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1], rsp.P_matrix);
+    gevr_interp_matrix(parameters, addr);
     {
         /*
          * gfx_opengl.cpp's decal band scales a view-space distance by the
@@ -2667,6 +2749,8 @@ static void gfx_sp_pop_matrix(uint32_t count) {
                 gfx_matrix_mul(rsp.MP_matrix,
                                rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1],
                                rsp.P_matrix);
+                s_interpSlot = s_interpSlotStack[rsp.modelview_matrix_stack_size - 1];
+                gevr_interp_fix_mp();
             }
         } else {
             static bool reported = false;
@@ -2826,6 +2910,7 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
                                   world ? world[i].p[1] : (float)v->v[1],
                                   world ? world[i].p[2] : (float)v->v[2]};
         struct LoadedVertex* d = &rsp.loaded_vertices[dest_index];
+        d->slot = s_interpSlot;
 
         float x = position[0] * rsp.MP_matrix[0][0] + position[1] * rsp.MP_matrix[1][0] + position[2] * rsp.MP_matrix[2][0] + rsp.MP_matrix[3][0];
         float y = position[0] * rsp.MP_matrix[0][1] + position[1] * rsp.MP_matrix[1][1] + position[2] * rsp.MP_matrix[2][1] + rsp.MP_matrix[3][1];
@@ -3825,6 +3910,8 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
         GEVR_FLUSH_BECAUSE(GEVR_FLUSH_FULL);
     }
     for (int i = 0; i < 3; i++) {
+        s_interpBufSlot[buf_vbo_num_tris * 3 + i] = v_arr[i]->slot;
+        s_interpBufAny |= v_arr[i]->slot != 0;
         float x = v_arr[i]->x, y = v_arr[i]->y, z = v_arr[i]->z, w = v_arr[i]->w;
         if (gevrBackFace) {
             // 1e-4 of NDC depth farther (the point moved out along its ray,
@@ -4209,6 +4296,9 @@ static void gfx_sp_moveword(uint8_t index, uint16_t offset, uintptr_t data) {
             break;
         case G_MW_SEGMENT:
             segmentPointers[(offset >> 2) & 0xff] = data;
+            if (((offset >> 2) & 0xff) == 3) {
+                gevrInterpModelSegment();   // a model's matrices: the tagged prop's next model
+            }
             break;
     }
 }
@@ -4649,6 +4739,7 @@ static void gfx_draw_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lr
     struct LoadedVertex* ll = &rsp.loaded_vertices[MAX_VERTICES + 1];
     struct LoadedVertex* lr = &rsp.loaded_vertices[MAX_VERTICES + 2];
     struct LoadedVertex* ur = &rsp.loaded_vertices[MAX_VERTICES + 3];
+    ul->slot = ll->slot = lr->slot = ur->slot = 0;   // screen rectangles never move with a prop
 
 
     ul->x = ulxf; ul->y = ulyf; ul->z = -1.0f; ul->w = 1.0f;
@@ -4735,6 +4826,7 @@ static void gfx_dp_texture_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int3
     struct LoadedVertex* ll = &rsp.loaded_vertices[MAX_VERTICES + 1];
     struct LoadedVertex* lr = &rsp.loaded_vertices[MAX_VERTICES + 2];
     struct LoadedVertex* ur = &rsp.loaded_vertices[MAX_VERTICES + 3];
+    ul->slot = ll->slot = lr->slot = ur->slot = 0;   // screen rectangles never move with a prop
     ul->u = uls;
     ul->v = ult;
     lr->u = lrs;
@@ -4784,6 +4876,7 @@ static void gfx_dp_image_rectangle(int32_t tile, int32_t w, int32_t h,
     struct LoadedVertex* ll = &rsp.loaded_vertices[MAX_VERTICES + 1];
     struct LoadedVertex* lr = &rsp.loaded_vertices[MAX_VERTICES + 2];
     struct LoadedVertex* ur = &rsp.loaded_vertices[MAX_VERTICES + 3];
+    ul->slot = ll->slot = lr->slot = ur->slot = 0;   // screen rectangles never move with a prop
     ul->u = uls * 32;
     ul->v = ult * 32;
     lr->u = lrs * 32;
@@ -5442,6 +5535,7 @@ static bool gevr_mesh_draw_run(GevrStaticMesh* m, const GevrStaticMeshRun* run, 
     gfx_flush();   // what came before draws first
     const bool made = m->gpu == nullptr;
     const bool shared = m->gpuVertices != nullptr;   // each distinct vertex once (Bean skins)
+    gfx_opengl_interp_mesh_slot(s_interpSlot);   // its matrix is the slot's (gevr_interp_fix_mp)
     if (!gfx_rapi->draw_mesh(&m->gpu, shared ? m->gpuVertices : m->vertices,
                              shared ? m->numGpuVertices : m->numVertices,
                              shared ? m->gpuIndices : m->indices, m->numIndices,
@@ -5696,6 +5790,11 @@ static void gfx_run_dl(Gfx* cmd) {
                         rdp.viewport_or_scissor_changed = false;
                     }
                     gfx_opengl_draw_volumetric((int)(tag_w1 & 0xFFFFu));
+                    break;
+                }
+                if ((tag_w1 & GEVR_INTERP_TAG_MASK) == GEVR_INTERP_TAG_PREFIX) {
+                    // gevr_interp.h: a prop's draws begin or end, or a player's view
+                    gevr_interp_tag(tag_w1);
                     break;
                 }
                 if ((tag_w1 & 0xFFFF0000u) == 0x56650000u) {
@@ -6286,6 +6385,8 @@ static void gfx_sp_reset() {
     s_beanBatchXlu = s_beanPassSkip = false;
     rsp.modelview_matrix_stack_size = 1;
     rsp.modelview_hidden_stack[0] = false; //VR
+    s_interpSlot = 0;
+    memset(s_interpSlotStack, 0, sizeof(s_interpSlotStack));
     rsp.current_num_lights = 2;
     rsp.lights_changed = true;
 }
@@ -7008,6 +7109,7 @@ extern "C" void gfx_run(Gfx* commands) {
         rdp.viewport_or_scissor_changed = true;
         float flatPresent[16];
         const bool havePresent = keep && flatPresentationDelta(flatPresent) != 0;
+        flatInterpFrameBegin(keep ? 1 : 0);   // what moves on its own, on the delayed timeline (gevr_interp.h)
         gfx_flat_record(true, keep ? &g_viProjectionMatrixF[0][0] : nullptr, gfx_rapi->get_clip_parameters().invert_y, havePresent ? flatPresent : nullptr);
         gfx_run_dl(commands);
         gfx_flush();
@@ -7069,7 +7171,9 @@ static bool gfx_flat_redraw_draw(const float* delta) {
     gfx_rapi->start_draw_to_framebuffer(0, 1.0f);
     gfx_vr_eye_replay(delta, nullptr, nullptr, nullptr);
     vr_screen_target_end();
+    g_gevrFlatPresentRedraw = 1;   // a test's burst (flat_render.cpp) tells the frames apart
     vr_screen_present(vr_screen_target_tex(), (int)s_flatRedrawW, (int)s_flatRedrawH);
+    g_gevrFlatPresentRedraw = 0;
     gVrFlatPass = false;
     gevr_screen_pass = false;
     return true;
