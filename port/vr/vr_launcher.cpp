@@ -5050,7 +5050,7 @@ static void gevrSpectateControlsPage(const ImVec4 &gold)
         ImGui::TableSetupColumn("In their eyes", ImGuiTableColumnFlags_WidthStretch, 0.26f);
         ImGui::TableHeadersRow();
         gevrSpectateRow("Follow a player", "point at them, trigger: their card", "");
-        gevrSpectateRow("Into their eyes", "point, grip, pull toward you; X", "");
+        gevrSpectateRow("Into their eyes", "point, grip, pull toward you; X", "hold R-stick: screen / around you");
         gevrSpectateRow("Next / previous", "A / B", "A / B");
         gevrSpectateRow("The arena again", "trigger off the players, left stick", "X: the Diorama");
         gevrSpectateRow("Orbit, size, pan", "right stick; left stick", "");

@@ -131,6 +131,7 @@ static int   s_mrBlockedMp         = 0; /* 1 while in online or splitscreen mult
 static int   s_mrReadOnly          = 0; /* 1 online: disables character plucking & room combat */
 static int   s_specStereo          = 0; /* a spectator's Diorama in the headset (vr_mr_spectator_diorama) */
 static int   s_specFlat            = 0; /* a spectator's Diorama on a flat screen */
+static int   s_specEyes            = 0; /* a spectator in a player's eyes: no Diorama at all */
 /* A spectator's roofs (owner, 2026-12-02: the headset's spectator Diorama should look
  * like the browser's, "just cut off ceilings so it's easy to see everything"): every
  * ceiling cut at the arena's floor plus the default height, whatever the viewer's own
@@ -233,6 +234,9 @@ extern "C" const char *vr_mr_blocked_reason(void) {
 
 extern "C" int vr_mr_mode(void) {
     if (s_specStereo || s_specFlat) return GEVR_MR_DIORAMA;
+    /* a spectator in a player's eyes sees what they see, never the viewer's own
+     * Diorama round them (vr_mr_spectator_eyes) */
+    if (s_specEyes) return GEVR_MR_OFF;
     /* Never allow the Diorama in online or splitscreen multiplayer: prevents
      * dollhouse ceiling X-ray / third-person wall peeking in PvP and keeps
      * multiplayer cameras & bodies 100% synced. Saved preference stays intact for Solo. */
@@ -440,6 +444,9 @@ extern "C" void vr_mr_spectator_diorama(int stereo, int flat) {
 }
 
 extern "C" int vr_mr_flat_diorama_active(void) { return s_specFlat; }
+
+/* a permanent spectator in a player's eyes (gevr_spectator.c, each frame) */
+extern "C" void vr_mr_spectator_eyes(int on) { s_specEyes = on ? 1 : 0; }
 
 /* the Dollhouse cut's height in game metres, the spectator's own while watching
  * (bondview2.c hands it to the shaders) */
@@ -3478,14 +3485,13 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
          * is rendered in gevrMrRenderOffHand via Fast3D in gunfire.c — no custom box hand).
          * Gunfire muzzle flashes use GoldenEye's real 3D barrel flash (gevr_heldgun.c)
          * rather than fake GL circles or laser lines! */
-        /* A spectator's pointer, a mouse pointer for each hand: a faint line out of the
-         * hand, gold to the figure it points at with a ring round its chest, brighter
-         * held (gevr_spectator.c: trigger follows, grip plucks into their eyes) */
+        /* A spectator's pointer, a mouse pointer for each hand: a gold line to the
+         * figure it points at with a ring round its chest, brighter held, and nothing
+         * when it points at no one (owner, 2026-12-02: the lines "come out of hands all
+         * the time"; gevr_spectator.c: trigger follows, grip plucks into their eyes) */
         for (int h = 0; h < 2; h++) {
             const int pm = s_specPtrMode[h];
-            if (pm == 1) {
-                drawBeam(s_specPtrA[h], s_specPtrB[h], 0.0012f, 0.75f, 0.92f, 1.00f, 0.28f);
-            } else if (pm >= 2) {
+            if (pm >= 2) {
                 const bool held = pm == 3;
                 drawBeam(s_specPtrA[h], s_specPtrB[h], held ? 0.0022f : 0.0016f, 0.98f, 0.82f, 0.25f, held ? 0.75f : 0.55f);
                 drawRingFace(s_specPtrB[h], 0.016f, 0.023f, 0.98f, 0.82f, 0.25f, held ? 1.0f : 0.85f);

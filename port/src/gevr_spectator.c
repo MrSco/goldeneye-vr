@@ -57,6 +57,8 @@ extern int gevrPauseMatchClock(char *text, unsigned size);                      
 extern int netLocalSeatOfSlot(int slot);
 /* the Diorama (vr_mr.cpp) */
 extern void vr_mr_spectator_diorama(int stereo, int flat);
+extern void vr_mr_spectator_eyes(int on);
+extern int gevrVrReady(void);   /* vr_openxr.cpp, flat_headset.c */
 extern void vr_mr_flat_view(float pitchRad, float distM);
 extern void vr_mr_diorama_orbit(float deltaRad);
 extern void vr_mr_diorama_spectator_input(float leftX, float leftY, float rightX, float rightY, float dt);
@@ -80,6 +82,7 @@ extern int VrMrSpectatorCleanHud;
 
 static int s_was;                 /* spectating last frame */
 static int s_view = GEVR_SPEC_DIORAMA;
+static int s_vrEyesScreen = 1;    /* a headset in their eyes: the screen (1) or around them */
 static int s_arena = 1;           /* the Diorama shows the whole arena (else the player followed) */
 static int s_hover = -1;          /* under the pointer */
 static float s_pitch = SPEC_PITCH;
@@ -126,7 +129,16 @@ int gevrSpecActive(void) { return s_was; }
 int gevrSpecView(void) { return s_view; }
 int gevrSpecArena(void) { return s_arena; }
 int gevrSpecDioramaWanted(void) { return specLive() && s_view == GEVR_SPEC_DIORAMA; }
-int gevrSpecWantsPointer(void) { return s_was && !g_gevrStereo; }
+/* a headset, also while it shows a player's eyes on its virtual screen */
+static int specHeadset(void) { return g_gevrStereo || gevrVrReady(); }
+int gevrSpecWantsPointer(void) { return s_was && !specHeadset(); }
+int gevrSpecEyesOnScreen(void) { return specLive() && s_view == GEVR_SPEC_PLAYER && s_vrEyesScreen; }
+int gevrSpecEyesScreenMode(void) { return s_vrEyesScreen; }
+int gevrSpecToggleEyesScreen(void) {
+    s_vrEyesScreen = !s_vrEyesScreen;
+    sysLogPrintf(LOG_NOTE, "spectator: their eyes %s", s_vrEyesScreen ? "on the screen" : "around the headset");
+    return s_vrEyesScreen;
+}
 /* a flat screen in a player's eyes shows their gun (net_player_sync.c puts it in hand) */
 int gevrSpecShowsGun(void) { return s_was && !g_gevrStereo && s_view == GEVR_SPEC_PLAYER; }
 
@@ -328,7 +340,6 @@ static float specRaySegment(const float p[3], const float f[3], const float a[3]
 }
 
 #define SPEC_RAY_REACH 3.0f    /* metres: how far the pointer picks */
-#define SPEC_RAY_IDLE  0.45f   /* the faint line pointing at nothing */
 
 /* the figure a hand reaches (-1 none) and where its pointer ends on it: one it
  * touches (its feet-to-head line within a few centimetres of the hand), else the one
@@ -385,8 +396,8 @@ static void specVrNote(const char *what, int slot) {
  * A headset's spectator at the table (owner, 2026-12-02: "there should be a way to
  * laser point like i can with mouse on web version to click on players... the same
  * pluck mechanic but with a trigger pull to get stats or follow... then grab
- * mechanic to jump to their view"). Each hand points like a mouse: a line out of it,
- * gold to the figure it points at (or touches). The trigger follows that player
+ * mechanic to jump to their view"). Each hand points like a mouse: a gold line to the
+ * figure it points at (or touches), none at no one. The trigger follows that player
  * (the HUD shows their card); off the players it backs out to the whole arena, and
  * there frames the arena afresh. The grip plucks the figure: pulled toward the face
  * (a hand's length nearer, or up to it) the view goes into that player's eyes.
@@ -442,22 +453,20 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
         }
         s_vrTrigWas[h] = trig[h];
         s_vrGripWas[h] = grip[h];
-        /* the pointer drawn (vr_mr.cpp), from the hand's tip */
-        if (!hand) {
-            vr_mr_spectator_pointer(h, 0, NULL, NULL);
-        } else {
+        /* the pointer drawn (vr_mr.cpp), from the hand's tip to a figure: none when it
+         * points at no one (owner, 2026-12-02: the gold line and ring "is enough") */
+        {
             const float tip[3] = { hp[0] + f[0] * 0.03f, hp[1] + f[1] * 0.03f, hp[2] + f[2] * 0.03f };
             float end[3];
-            int mode = 1;
-            if (s_vrHeld[h] >= 0 && specVrChest(s_vrHeld[h], end)) {
+            int mode = 0;
+            if (hand && s_vrHeld[h] >= 0 && specVrChest(s_vrHeld[h], end)) {
                 mode = 3;
-            } else if (s_vrHover[h] >= 0) {
+            } else if (hand && s_vrHover[h] >= 0) {
                 mode = 2;
                 for (int i = 0; i < 3; i++) end[i] = at[i];
-            } else {
-                for (int i = 0; i < 3; i++) end[i] = hp[i] + f[i] * SPEC_RAY_IDLE;
             }
-            vr_mr_spectator_pointer(h, mode, tip, end);
+            if (mode) vr_mr_spectator_pointer(h, mode, tip, end);
+            else vr_mr_spectator_pointer(h, 0, NULL, NULL);
         }
     }
 }
@@ -708,6 +717,7 @@ void gevrSpecFrame(void) {
             s_rowCount = 0;
             s_camOk = 0;
             vr_mr_spectator_diorama(0, 0);
+            vr_mr_spectator_eyes(0);
             sysLogPrintf(LOG_NOTE, "spectator: left the match");
         }
         return;
@@ -728,12 +738,17 @@ void gevrSpecFrame(void) {
         s_rightConsumed = 0;
         sysLogPrintf(LOG_NOTE, "spectator: watching, from the Diorama (%s)", g_gevrStereo ? "headset" : "flat screen");
     }
-    const int stereo = g_gevrStereo != 0;
+    /* a headset's, also while its virtual screen shows a player's eyes: back at the
+     * table it is the stereo table again, not a frame of the flat one */
+    const int stereo = specHeadset() != 0;
     if (!stereo) specFlatInput(dt);
     /* the player followed went (left, died): the arena */
     if (!s_arena && netSpectatorFollowing() < 0) gevrSpecFocus(-1);
     const int dio = s_view == GEVR_SPEC_DIORAMA;
     vr_mr_spectator_diorama(dio && stereo, dio && !stereo);
+    /* in their eyes: never the viewer's own Diorama (a Quest with it on saw a table at
+     * its own size round the player, 2026-12-02) */
+    vr_mr_spectator_eyes(!dio);
     /* the Diorama's own overview framing for both: the table's middle is moved to
      * the player followed, or (a flat screen's arena) to where the players have been */
     VrMrSpectatorOverview = 1;

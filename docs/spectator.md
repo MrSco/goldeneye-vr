@@ -12,7 +12,9 @@ Spectate, or `play.goldeneyevr.com/?watch=CODE`) has two views, on every platfor
   away, the players named over their heads, a scoreboard beside it. Pick a player
   to follow them (the table moves to them and closes in, their card shows their
   place, points, kills, deaths, device and ping).
-- **A player's eyes**: exactly what they see, their gun in hand on a flat screen.
+- **A player's eyes**: exactly what they see, their gun in hand on a flat screen. A
+  headset shows it on its virtual screen too; held right stick click, it stands you
+  where they stand instead, in stereo, your head free.
   Back out a step at a time: their eyes, then the Diorama following them, then the
   whole arena.
 
@@ -25,6 +27,7 @@ players in first person, as before; the Diorama is for the permanent spectator.
 |---|---|---|---|
 | Follow a player | click them, or their scoreboard row | LB / RB, then A | point at them (or touch them), trigger |
 | Into their eyes | click them again; Space or V | A on the one followed; Y | point (or touch), grip, and pull toward your face; X |
+| Their eyes on a screen / around you | | | hold the right stick click a second |
 | Next / previous | E / Q; in their eyes a left click too | RB / LB | A / B |
 | Back out a step | right click; Backspace, Mouse 4 | B | X (eyes to the table); trigger off the players, or the left stick (the arena) |
 | Orbit, tilt | right drag; look keys | right stick | right stick (and table size) |
@@ -72,8 +75,9 @@ show a pad's binds in its own names too.
 - **A headset's pointer** (owner, 2026-12-02: "laser point like i can with mouse on
   web"): each hand points along its grip's -Y, as the gun's barrel and the menu laser
   (`gevrSpecGripPointing`; until then it used -Z, up out of the fist, and never hit a
-  figure). A faint line comes out of each hand, gold to the figure it points at with a
-  ring round it (`vr_mr_spectator_pointer`, drawn in `vr_mr_end_eye_pass`); the HUD
+  figure). A gold line runs to the figure it points at with a ring round it, and
+  nothing is drawn when it points at no one (owner: lines out of the hands all the time
+  were too much; `vr_mr_spectator_pointer`, drawn in `vr_mr_end_eye_pass`); the HUD
   names it. The trigger follows that player and the HUD shows their card (place,
   points, kills, deaths, device, ping: `gevrSpecCardText`); off the players it backs
   out to the arena, and there frames it afresh. The grip plucks the figure: pulled
@@ -82,6 +86,14 @@ show a pad's binds in its own names too.
   default 2.5 m, on every screen, whatever the viewer's own Diorama roofs are (a Quest
   with View at 6.6 m kept its roofs on; `mr_roof_cut` in vr_mr.cpp). The two-grip roof
   controls change it for that match only.
+- **A headset in a player's eyes** (owner, 2026-12-02: "should be like their
+  first-person view"): their view on the virtual screen, their gun in hand, as a flat
+  screen's (`gevrSpecEyesOnScreen` turns the stereo decision off, `bondview2.c`); the
+  right stick click held a second (the Play mode's own gesture) switches to standing
+  where they stand in stereo and back, for that spectator only. Either way the viewer's
+  own Diorama stays off (`vr_mr_spectator_eyes`): a spectator is not under the
+  multiplayer block, and a Quest with Diorama as its Play mode saw a table at its own
+  size round the player instead of their view.
 - **A headset's arena** is framed as the browser's: the players' ground across the
   table (never more than the whole stage), until the sticks or both grips move it.
 - **The overlay** (`port/flat/window/flat_spectator.cpp`): ImGui draw lists over the

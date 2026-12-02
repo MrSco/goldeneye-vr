@@ -24,6 +24,7 @@ int  gevrSpecView(void);            /* GEVR_SPEC_* */
 int  gevrSpecArena(void);           /* the Diorama shows the whole arena, not the player followed */
 int  gevrSpecDioramaWanted(void);   /* the stereo decision's: the Diorama, whatever the Play mode */
 int  gevrSpecWantsPointer(void);    /* a flat screen's mouse is a pointer for picking players */
+int  gevrSpecShowsGun(void);        /* a screen showing a player's eyes has their gun in hand */
 int  gevrSpecArenaFloor(float *y);
 void gevrSpecWaitingKeys(char *out, int size);   /* a waiting late joiner's keys, for its label */  /* the floor the arena is cut at: the one most players stand on (bondview2.c) */
 void gevrSpecFrame(void);           /* once a frame, after the stereo decision (lv.c) */
@@ -34,6 +35,12 @@ void gevrSpecJumpIn(int slot);      /* into that player's eyes (-1: the player f
 void gevrSpecBack(void);            /* a player's eyes to the Diorama; a followed player to the arena */
 void gevrSpecStep(int direction);   /* the next (+1) or previous (-1) player, in either view */
 void gevrSpecToggleCleanHud(void);
+/* a headset in a player's eyes (owner, 2026-12-02: "like their first-person view"):
+ * their view on the virtual screen, their gun in hand (the default), or standing where
+ * they stand in stereo; the right stick click held a second switches (input.c) */
+int  gevrSpecEyesOnScreen(void);    /* the stereo decision's (bondview2.c): the screen now */
+int  gevrSpecEyesScreenMode(void);  /* 1 the screen, 0 around them */
+int  gevrSpecToggleEyesScreen(void);
 /* a headset's hands at the table: each points like a mouse (a line drawn out of it,
  * vr_mr.cpp); the trigger follows the figure pointed at, the grip plucks it and
  * pulled toward the face watches from its eyes */

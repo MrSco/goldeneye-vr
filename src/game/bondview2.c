@@ -2255,8 +2255,10 @@ void gevrStereoFrame(s32 inlevel)
     extern int gevrLocalViewCount(void);
     struct player *pl = (netIsActive() && netGetLocalSlot() >= 0 && g_playerPointers[netGetLocalSlot()]) ? g_playerPointers[netGetLocalSlot()] : g_CurrentPlayer;
     extern int gevrSpecDioramaWanted(void);   /* gevr_spectator.c: a spectator starts at the Diorama */
+    extern int gevrSpecEyesOnScreen(void);    /* and sees a player's eyes on the screen */
     s32 want = inlevel
         && (VrPlayMode != 0 || gevrSpecDioramaWanted())
+        && !gevrSpecEyesOnScreen()
         && gevrVrReady()
         && pl != NULL
         && (gevrLocalViewCount() == 1)
@@ -19705,8 +19707,9 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
     char label[512];
     s32 x, y, w, h;
     if (!gevrSpectating() || VrMrSpectatorCleanHud) return gdl;
-    /* a flat screen's permanent spectator has its own overlay (flat_spectator.cpp) */
-    if (gevrSpecActive() && !g_gevrStereo) return gdl;
+    /* a flat screen's permanent spectator has its own overlay (flat_spectator.cpp); a
+     * headset's virtual screen has this label */
+    if (gevrSpecActive() && !g_gevrStereo && !gevrVrReady()) return gdl;
     extern bool netSlotOccupied(int slot);
     const char *name = netGetSlotName(netSpectatorTarget());
     if (gevrLocalIsPermanentSpectator())
@@ -19765,8 +19768,13 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
         }
         else
         {
-            snprintf(label, sizeof(label), followed ? "WATCHING %s\nA/B: PLAYERS  X: DIORAMA\nY: CLEAN HUD"
-                                                    : "WAITING FOR A PLAYER\nX: DIORAMA  Y: CLEAN HUD", followed ? followed : "");
+            /* the right stick click held: their view on the screen, or around you */
+            extern int gevrSpecEyesScreenMode(void);
+            const char *other = gevrSpecEyesScreenMode() ? "HOLD R-STICK: AROUND YOU" : "HOLD R-STICK: ON A SCREEN";
+            if (followed)
+                snprintf(label, sizeof(label), "WATCHING %s\nA/B: PLAYERS  X: DIORAMA\n%s  Y: HUD", followed, other);
+            else
+                snprintf(label, sizeof(label), "WAITING FOR A PLAYER\nX: DIORAMA  Y: CLEAN HUD");
         }
     }
     else

@@ -69,6 +69,9 @@ void gevrPausePlayerStats(int slot, int *p, int *k, int *l) { *p = 3 - slot; *k 
 int gevrPauseMatchClock(char *t, unsigned n) { snprintf(t, n, "9:00 left"); return 1; }
 int netLocalSeatOfSlot(int slot) { return slot == 3 ? 0 : -1; }
 void vr_mr_spectator_diorama(int stereo, int flat) { s_mrStereo = stereo; s_mrFlat = flat; }
+static int s_mrEyes, s_vrReady;
+void vr_mr_spectator_eyes(int on) { s_mrEyes = on; }
+int gevrVrReady(void) { return s_vrReady; }
 void vr_mr_flat_view(float p, float d) { (void)p; (void)d; }
 void vr_mr_diorama_orbit(float d) { (void)d; }
 void vr_mr_diorama_spectator_input(float a, float b, float c, float d, float e) { (void)a; (void)b; (void)c; (void)d; (void)e; }
@@ -268,7 +271,7 @@ int main(void) {
          * still have pointed at Bravo; the real pointing axis does not */
         memcpy(s_quat[1], flat, sizeof(flat));
         gevrSpecVrHands(0, 0, 0, 0);
-        CHECK(gevrSpecHandHover(1) == -1 && s_ptrMode[1] == 1, "pointing down at the floor points at no one");
+        CHECK(gevrSpecHandHover(1) == -1 && s_ptrMode[1] == 0, "pointing down at the floor points at no one, and draws no line");
         memcpy(s_quat[1], level, sizeof(level));
         gevrSpecVrHands(0, 0, 0, 0);
         /* the trigger follows, and the card has their numbers */
@@ -302,7 +305,24 @@ int main(void) {
         }
         CHECK(gevrSpecView() == GEVR_SPEC_PLAYER && netSpectatorFollowing() == 1 && s_ptrMode[1] == 0,
               "pulled toward the face, into that player's eyes");
+        /* their eyes in a headset (owner, 2026-12-02: "like their first-person view"):
+         * on the virtual screen by default, never the viewer's own Diorama round them */
+        s_vrReady = 1;
+        frame();
+        CHECK(gevrSpecEyesOnScreen() && s_mrEyes == 1 && s_mrStereo == 0 && s_mrFlat == 0,
+              "in their eyes: the screen, and no Diorama of the viewer's own");
+        g_gevrStereo = 0;   /* the stereo decision put the virtual screen up */
+        frame();
+        CHECK(s_mrFlat == 0 && !gevrSpecWantsPointer() && gevrSpecShowsGun(),
+              "the headset's screen is no flat Diorama nor a mouse pointer, and has their gun");
+        CHECK(gevrSpecToggleEyesScreen() == 0 && !gevrSpecEyesOnScreen(), "the stick hold: around you in stereo");
+        CHECK(gevrSpecToggleEyesScreen() == 1 && gevrSpecEyesOnScreen(), "and on the screen again");
         gevrSpecBack();
+        frame();
+        CHECK(s_mrStereo == 1 && s_mrFlat == 0 && s_mrEyes == 0 && !gevrSpecEyesOnScreen(),
+              "back from the screen: the headset's table straight away");
+        g_gevrStereo = 1;
+        s_vrReady = 0;
         gevrSpecVrHands(0, 0, 0, 0);
         /* the arena framed as the browser frames it: the players' ground, not the stage */
         gevrSpecFocus(-1);
@@ -338,6 +358,6 @@ int main(void) {
     if (fails) { printf("%d failed\n", fails); return 1; }
     printf("PASS: spectator (starts at the Diorama on every screen, a click follows and a second goes into "
            "their eyes, one right click one step, GoldenEye's handedness and picking, prompts by device, "
-           "the arena's floor, a headset's grab to the face, its pointer, trigger, pluck and framing)\n");
+           "the arena's floor, a headset's grab to the face, its pointer, trigger, pluck and framing, its eyes on a screen)\n");
     return 0;
 }

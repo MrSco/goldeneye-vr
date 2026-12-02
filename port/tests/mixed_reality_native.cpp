@@ -879,6 +879,7 @@ static void test_palm() {
  * down onto the table from vr_mr_flat_view; and when it ends, back as it was.
  */
 extern "C" float vr_mr_diorama_roof_height(void);
+extern "C" void vr_mr_spectator_eyes(int on);
 static void test_spectator_any_screen() {
     VrMixedReality = GEVR_MR_OFF;
     /* the viewer's own Diorama roofs: Off, and a high Dollhouse cut (the Quest that
@@ -942,6 +943,23 @@ static void test_spectator_any_screen() {
               "watching: every ceiling cut, Dollhouse at the default height");
         check(vr_mr_diorama_bounds(mn, mx) == 1 && nearf(mx[1], 275.0f, 1.0f), "the cutaway box tops out at it too");
         check(vr_mr_cycle_roof_cut() == 2 && VrMrDioramaRoofCut == 0, "the roof control while watching leaves the viewer's own alone");
+    }
+
+    {
+        /* in a player's eyes: never the viewer's own Diorama (a Quest with it on saw a
+         * table at its own size round the player, 2026-12-02). A spectator is not under
+         * the multiplayer block (input.c), so the viewer's Diorama would play. */
+        vr_mr_set_multiplayer(0);
+        VrPlayMode = 1;
+        VrMixedReality = GEVR_MR_DIORAMA;
+        vr_mr_spectator_diorama(0, 0);
+        vr_mr_spectator_eyes(1);
+        check(vr_mr_mode() == GEVR_MR_OFF && !vr_mr_active(), "a spectator in a player's eyes has no Diorama of its own");
+        vr_mr_spectator_eyes(0);
+        check(vr_mr_mode() == GEVR_MR_DIORAMA, "after watching, the viewer's own Diorama is theirs again (solo)");
+        VrMixedReality = GEVR_MR_OFF;
+        VrPlayMode = 0;
+        vr_mr_set_multiplayer(1);
     }
 
     /* watching ends: as before */
