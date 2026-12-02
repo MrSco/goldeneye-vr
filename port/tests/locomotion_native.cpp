@@ -65,6 +65,7 @@ static std::vector<int> s_eyeDraws, s_eyeVolBatches;
 static std::vector<float> s_interpFloats;      // frames between ticks (gevr_interp.c): the recording clears them
 static std::vector<uint16_t> s_interpSlots;
 static uint32_t s_eyeKept, s_eyeMerged;
+static uint32_t s_eyeRecGen;   // gevr_interp_rewrite: each recording's rewrites are written anew
 static int VrShowStats;
 static void vr_log(const char*, ...) {}
 struct GevrEyeMesh { int vao; };   /* gfx_opengl.cpp: a static mesh draw kept for the redraw */
