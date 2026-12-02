@@ -446,6 +446,11 @@ uint16_t gevrInterpMatrix(const float mp[4][4], int joint)
     if (!s_enabled || !s_tagProp || s_cur->count >= GEVR_INTERP_SLOTS - 1) return 0;
     const unsigned view = s_view;
     const unsigned order = s_order++;
+    /* A joint is a model's matrix (segment 3) only once this tag has set a
+     * model's: an effect's or a shard's matrix (dynAllocateMatrix) can lie in
+     * the window past a stale segment 3 and would be keyed by where the pool
+     * put it this frame, never pairing (flying debris, 2026-12-01). */
+    if (s_model == 0) joint = -1;
     if (view >= GEVR_INTERP_VIEWS || !s_cur->cams[view].valid) return 0;
     const InterpCam *cam = &s_cur->cams[view];
     uint64_t key = ((uint64_t)view << 56) | ((uint64_t)s_tagProp << 40) | ((uint64_t)(s_model & 0xFF) << 32)
