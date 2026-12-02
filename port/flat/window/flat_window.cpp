@@ -146,6 +146,7 @@ static bool s_uncappedNow;        // Uncapped active in a level
 static int s_capTimerFps;         // timer-paced cap (half rate or non-divisor high-refresh cap)
 static int s_autoTier[2];         // Auto's verdict this session: [0] N64, [1] XBLA / Bean (0=hz, 1=60, 2=half)
 static int s_screenHz;
+extern "C" int vidDisplay;   // video.c Video.Display: the display the window opens on
 
 static int halfRateScreenHz(void)
 {
@@ -526,19 +527,28 @@ static void gfx_sdl_init(const struct GfxWindowInitSettings *set) {
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_DEBUG_FLAG);
     }
 
-    int posX = set->x;
-    int posY = set->y;
-    int display_in_use = SDL_GetWindowDisplayIndex(wnd);
-    if (display_in_use < 0) { // Fallback to default if out of bounds
-        posX = SDL_WINDOWPOS_UNDEFINED;
-        posY = SDL_WINDOWPOS_UNDEFINED;
+    /*
+     * The display the window was last on (video.c Video.Display, kept as it moves,
+     * below): the window opens there again, and full screen takes that display
+     * (#393 item 8: a laptop's game opened on its 60 Hz screen, not the 180 Hz
+     * monitor it had been moved to, and ran at 60). The first display keeps the
+     * system's placement, as before: the old check asked the window, not yet
+     * made, for its display (-1 always), so set->x/y were never used.
+     */
+    const int display = vidDisplay > 0 && vidDisplay < SDL_GetNumVideoDisplays() ? vidDisplay : 0;
+    int posX = SDL_WINDOWPOS_UNDEFINED;
+    int posY = SDL_WINDOWPOS_UNDEFINED;
+    (void)set->x;
+    if (display > 0) {
+        posX = posY = SDL_WINDOWPOS_CENTERED_DISPLAY(display);
     }
 
     if (set->centered) {
-        SDL_DisplayMode mode = {};
-        SDL_GetCurrentDisplayMode(0, &mode);
-        posX = mode.w / 2 - window_width / 2;
-        posY = mode.h / 2 - window_height / 2;
+        SDL_Rect bounds = {};
+        if (SDL_GetDisplayBounds(display, &bounds) == 0) {
+            posX = bounds.x + bounds.w / 2 - window_width / 2;
+            posY = bounds.y + bounds.h / 2 - window_height / 2;
+        }
     }
 
     if (set->fullscreen_is_exclusive) {
@@ -627,6 +637,10 @@ static void gfx_sdl_init(const struct GfxWindowInitSettings *set) {
 #ifdef GEVR_PC
         if (wnd) gevrSetWindowIcon(wnd);
 #endif
+        if (wnd) {
+            sysLogPrintf(LOG_NOTE, "window: on display %d of %d (Video.Display %d), %d Hz", SDL_GetWindowDisplayIndex(wnd),
+                         SDL_GetNumVideoDisplays(), vidDisplay, halfRateScreenHz());
+        }
         if (!wnd) {
             sysLogPrintf(LOG_WARNING, "SDL: could not open SDL window for GL%d.%d%s:\n%s", vmaj, vmin, vprofstr, SDL_GetError());
             continue;
@@ -793,6 +807,9 @@ static void gfx_sdl_handle_events(void) {
 #endif
                 ) {
                     s_screenHz = halfRateScreenHz();
+                    /* the display it opens on next time (video.c Video.Display, above) */
+                    const int display = SDL_GetWindowDisplayIndex(wnd);
+                    if (display >= 0) vidDisplay = display;
                 } else if (event.window.event == SDL_WINDOWEVENT_CLOSE &&
                            event.window.windowID == SDL_GetWindowID(wnd)) {
                     // We listen specifically for main window close because closing main window
