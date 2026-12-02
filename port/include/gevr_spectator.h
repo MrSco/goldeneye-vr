@@ -26,6 +26,9 @@ int  gevrSpecDioramaWanted(void);   /* the stereo decision's: the Diorama, whate
 int  gevrSpecWantsPointer(void);    /* a flat screen's mouse is a pointer for picking players */
 int  gevrSpecShowsGun(void);        /* a screen showing a player's eyes has their gun in hand */
 int  gevrSpecArenaFloor(float *y);
+/* where the game's sounds are heard from while watching at the Diorama (gevr_sndpath.c):
+ * 2 the arena (pos, scale), 1 following, 0 their eyes or not watching */
+int  gevrSpecListener(float pos[3], float fwd[3], float up[3], float *scale);
 void gevrSpecWaitingKeys(char *out, int size);   /* a waiting late joiner's keys, for its label */  /* the floor the arena is cut at: the one most players stand on (bondview2.c) */
 void gevrSpecFrame(void);           /* once a frame, after the stereo decision (lv.c) */
 

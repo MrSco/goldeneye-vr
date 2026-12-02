@@ -64,6 +64,7 @@ extern void vr_mr_diorama_orbit(float deltaRad);
 extern void vr_mr_diorama_spectator_input(float leftX, float leftY, float rightX, float rightY, float dt);
 extern void vr_mr_diorama_spectator_pan_to(float worldX, float worldZ);
 extern float vr_mr_diorama_spectator_fit_scale(void);
+extern int vr_mr_diorama_focus(float out[3]);
 extern float VrMrDioramaScale;
 extern int VrMrSpectatorOverview;
 extern int VrMrSpectatorCleanHud;
@@ -79,6 +80,8 @@ extern int VrMrSpectatorCleanHud;
 #define SPEC_FOLLOW_SCALE 0.42f   /* a headset's table, following a player: this much of the whole stage's scale */
 #define SPEC_DIST_MIN     0.30f
 #define SPEC_DIST_MAX     5.50f
+/* the whole arena's sounds: the view's edge is heard as from this far (world units, cm) */
+#define SPEC_HEAR_REACH   1200.0f
 
 static int s_was;                 /* spectating last frame */
 static int s_view = GEVR_SPEC_DIORAMA;
@@ -216,6 +219,31 @@ void gevrSpecNoteCamera(const float pos[3], const float look[3], const float up[
     s_tanY = tanf(fovyDeg * 0.5f * 3.14159265f / 180.0f);
     s_aspect = aspect;
     s_camOk = 1;
+}
+
+/*
+ * The game's sounds while watching at the Diorama (src/game/gevr_sndpath.c; owner,
+ * 2026-12-02: the arena was heard from whichever player it last followed, so fights
+ * in view across the map were quiet). Returns:
+ *   2  the whole arena: heard from the table's middle (pos), by straight lines (the
+ *      roofs are cut away), every distance times scale so the view's edge sounds
+ *      SPEC_HEAR_REACH away; turned with the camera or the head (fwd, up);
+ *   1  following a player: from where they stand (the spectator's body is there,
+ *      net_player_sync.c), turned with the camera or the head;
+ *   0  their eyes, or not watching: the player's own hearing.
+ */
+int gevrSpecListener(float pos[3], float fwd[3], float up[3], float *scale) {
+    if (!s_was || s_view != GEVR_SPEC_DIORAMA || !s_camOk) return 0;
+    for (int i = 0; i < 3; i++) { fwd[i] = s_fwd[i]; up[i] = s_upv[i]; }
+    float mid[3];
+    if (!s_arena || !vr_mr_diorama_focus(mid)) return 1;
+    const float d[3] = { s_cam[0] - mid[0], s_cam[1] - mid[1], s_cam[2] - mid[2] };
+    /* half the ground in view across the picture's wider side */
+    float reach = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) * s_tanY * (s_aspect > 1.0f ? s_aspect : 1.0f);
+    if (!(reach > SPEC_HEAR_REACH)) reach = SPEC_HEAR_REACH;
+    for (int i = 0; i < 3; i++) pos[i] = mid[i];
+    *scale = SPEC_HEAR_REACH / reach;
+    return 2;
 }
 
 int gevrSpecProject(const float world[3], float *u, float *v) {

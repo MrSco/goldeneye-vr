@@ -22,6 +22,17 @@ int netSpatialInit(void) { return ++s_spatialInits; }
 void netSpatialResetSlot(unsigned slot) { (void)slot; }
 /* looking down -z, as the head does at no turn */
 void gevrVoiceListenerBasis(float forward[3], float up[3]) { forward[0] = 0; forward[1] = 0; forward[2] = -1; up[0] = 0; up[1] = 1; up[2] = 0; }
+/* a spectator at the Diorama (gevr_spectator.c): 0 none, 1 following, 2 the whole arena */
+static int s_specMode;
+static float s_specAt[3], s_specFwd[3] = { 0, 0, -1 }, s_specUp[3] = { 0, 1, 0 }, s_specScale = 1.0f;
+int gevrSpecListener(float pos[3], float fwd[3], float up[3], float *scale)
+{
+    if (s_specMode == 0) return 0;
+    memcpy(fwd, s_specFwd, sizeof(s_specFwd));
+    memcpy(up, s_specUp, sizeof(s_specUp));
+    if (s_specMode == 2) { memcpy(pos, s_specAt, sizeof(s_specAt)); *scale = s_specScale; }
+    return s_specMode;
+}
 
 /*
  * Rooms 1, 2, 3 in a row along x, 1000 wide, each joined to the next by a
@@ -87,6 +98,31 @@ EXPORT int test_sndpath(void)
         gevrSndSpatialVoice(&shot.voice);
         CHECK(g_gevrSndSpatialSlot == NET_SPATIAL_SFX_FIRST && g_gevrSndSpatialPositioned);
         CHECK(g_gevrSndSpatialDir[0] < -0.99f && g_gevrSndSpatialDir[2] > -0.01f && g_gevrSndSpatialDir[2] < 0.01f);
+        /* a spectator's whole arena: heard from the table's middle, straight (the
+         * roofs are cut), the distance times the view's scale, never round by the doors */
+        s_specMode = 2;
+        s_specAt[0] = 2500; s_specAt[1] = 100; s_specAt[2] = 500;
+        s_specScale = 0.5f;
+        CHECK(gevrSndPathVolume(&there, -1, 5000.0f, 6000.0f) == (s32)(500.0f * 0.5f));
+        {
+            coord3d mid = { { 2500, 100, 500 } };
+            CHECK(gevrSndPathVolume(&here, 1, 5000.0f, 6000.0f) == (s32)(spDist(&mid, &here) * 0.5f));
+        }
+        /* ... from its direction off the table's middle, turned with the camera: looking
+         * down +x, the sound (far to -x of the table) is behind */
+        s_specFwd[0] = 1; s_specFwd[1] = 0; s_specFwd[2] = 0;
+        gevrSndSpatialVoice(&shot.voice);
+        CHECK(g_gevrSndSpatialPositioned && g_gevrSndSpatialDir[2] > 0.9f);
+        /* following a player: from where the body stands (here), turned with the camera */
+        s_specMode = 1;
+        CHECK(gevrSndPathVolume(&there, -1, 5000.0f, 6000.0f) == (s32)gevrSndPathDistance(1, &here, 3, &there));
+        gevrSndSpatialVoice(&shot.voice);
+        CHECK(g_gevrSndSpatialPositioned && g_gevrSndSpatialDir[2] > 0.99f);   /* 3 m to -x: behind */
+        /* their eyes: the player's own hearing again (left, as the head looks down -z) */
+        s_specMode = 0;
+        gevrSndSpatialVoice(&shot.voice);
+        CHECK(g_gevrSndSpatialDir[0] < -0.99f);
+        s_specFwd[0] = 0; s_specFwd[2] = -1;
         /* freed: the next sound in that state is not placed */
         gevrSndSpatialForget(&shot);
         gevrSndSpatialVoice(&shot.voice);

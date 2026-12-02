@@ -83,6 +83,9 @@ void vr_mr_diorama_orbit(float d) { (void)d; }
 void vr_mr_diorama_spectator_input(float a, float b, float c, float d, float e) { (void)a; (void)b; (void)c; (void)d; (void)e; }
 void vr_mr_diorama_spectator_pan_to(float x, float z) { s_panTo[0] = x; s_panTo[1] = z; s_panned = 1; }
 float vr_mr_diorama_spectator_fit_scale(void) { return 60.0f; }
+/* the table's middle (vr_mr.cpp): where the arena's sounds are heard from */
+static float s_focus[3] = { 100, 0, 50 };
+int vr_mr_diorama_focus(float out[3]) { if (s_mrStereo != 1 && s_mrFlat != 1) return 0; memcpy(out, s_focus, sizeof(s_focus)); return 1; }
 int netSpectatorCanWatch(int slot) { return slot >= 0 && slot <= 2 && s_alive[slot]; }
 void netSpectatorFollow(int slot) { if (netSpectatorCanWatch(slot)) s_following = slot; }
 int netSpectatorFollowing(void) { return s_following; }
@@ -156,6 +159,22 @@ int main(void) {
         CHECK(gevrSpecProject(side, &u, &v) && u > 0.5f, "a point to the right shows right of the middle");
         const float behind[3] = { 0, 2000, 0 };
         CHECK(!gevrSpecProject(behind, &u, &v), "nothing behind the camera projects");
+    }
+
+    /* 2b. the arena's sounds (gevr_sndpath.c): from the table's middle, turned with the
+     * camera, every distance scaled so the view's edge is SPEC_HEAR_REACH away */
+    {
+        const float cam[3] = { 100, 3000, 50 }, look[3] = { 0, -1, 0 }, up[3] = { 0, 0, 1 };
+        gevrSpecNoteCamera(cam, look, up, 60.0f, 1.0f);
+        float at[3], fwd[3], upv[3], scale = 0.0f;
+        CHECK(gevrSpecListener(at, fwd, upv, &scale) == 2, "the arena: heard from the table");
+        CHECK(at[0] == 100 && at[2] == 50 && fwd[1] < -0.99f && upv[2] > 0.99f, "the table's middle, turned with the camera");
+        const float reach = 3000.0f * tanf(30.0f * 3.14159265f / 180.0f);
+        CHECK(fabsf(scale - 1200.0f / reach) < 1e-3f, "the view's edge sounds 12 m off");
+        const float close[3] = { 100, 500, 50 };
+        gevrSpecNoteCamera(close, look, up, 60.0f, 1.0f);
+        gevrSpecListener(at, fwd, upv, &scale);
+        CHECK(scale == 1.0f, "zoomed in close, distances are the world's own");
     }
 
     /* 3. a click on a body follows them; again, into their eyes */

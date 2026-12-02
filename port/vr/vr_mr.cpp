@@ -714,6 +714,16 @@ extern "C" int vr_mr_diorama_spectator_overview(void) {
     return s_dioSpecOverview;
 }
 
+/* the table's middle in the world, the floor it stands on (gevr_spectator.c: where a
+ * spectator hears the whole arena from) */
+extern "C" int vr_mr_diorama_focus(float out[3]) {
+    if (!vr_mr_diorama_active() || !s_dioFocusValid) return 0;
+    out[0] = s_dioFocus[0];
+    out[1] = s_dioFocus[1];
+    out[2] = s_dioFocus[2];
+    return 1;
+}
+
 extern "C" void vr_mr_diorama_spectator_input(float leftX, float leftY, float rightX, float rightY, float dt) {
     if (!vr_mr_diorama_active() || s_grabbing || dt <= 0.0f) return;
     if (dt > 0.1f) dt = 0.1f;

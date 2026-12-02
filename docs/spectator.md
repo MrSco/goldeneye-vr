@@ -41,6 +41,15 @@ at the join), a bot's or a dedicated server's; deathmatch only, and only while t
 allows spectators (`netSlotMayWatch`). Owner, 2026-12-02: "anyway for a player to become
 a spectator?" (before, only the join's Spectate made one).
 
+**Hearing it**: the level's music plays as for everyone. The game's sounds
+(`src/game/gevr_sndpath.c`, through `gevrSpecListener`): at the whole arena they
+are heard from the table's middle, by straight lines (the roofs are cut away),
+every distance scaled so the edge of the view sounds 12 m off, turned with the
+camera or the head; following a player at the Diorama, from where they stand,
+turned the same way; in their eyes, as they hear it. Owner, 2026-12-02: the arena
+was heard from whichever player it last followed, so a fight in view across the
+map was quiet. Voice chat stays at full volume for a spectator, with direction.
+
 ## Controls
 
 | | Keyboard & mouse | Gamepad | Headset (Touch) |
