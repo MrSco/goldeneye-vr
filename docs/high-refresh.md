@@ -112,9 +112,22 @@ world up to a tick further back, the objects held at N-2 and then jumped.
   opaque and the alpha pass).
 - `GEVR_INTERP_VIEW(n)` at the start of each player's view (split screen,
   spectators), so each draw knows whose camera it was seen from.
+- `GEVR_INTERP_TAG_MODEL(id)` before each model of a prop's joint list
+  (`objecthandler.c`): an id from the model instance, so a model's joints pair
+  with its own whatever order the sorted list draws the models in, and
+  whichever model a frame leaves out (a muzzle flash). Keyed by a count
+  instead, every model after a missing one took another's number, and its
+  joints jumped a tick and a third ahead on that tick (88% of slots paired on
+  those ticks; 99.7% or more with ids).
+- Effects that are no prop, each part with a tag of its own past the props'
+  1600 indices: explosion flares, smoke puffs, flying debris flecks, bullet
+  sparks (`explosion.c`, `glass2.c`), glass shards and ragdoll bodies.
 - Untagged draws are world-still: they move only with the camera. That is
-  exactly right for rooms, bullet holes, scorch and splats, and a safe default
-  (one tick of 60 Hz stepping) for short-lived effects.
+  exactly right for rooms, bullet holes, scorch and splats.
+- A matrix is keyed as a joint (its place in segment 3) only once the open tag
+  has set a model's matrices: an effect's matrix from the frame's pool can lie
+  in the window past a stale segment 3, and was keyed by where the pool put
+  it, so it never paired.
 
 ### Slots (fast3d, `port/fast3d/gfx_pc.cpp`)
 
@@ -152,23 +165,78 @@ or 8 m a tick) is drawn as it is.
   record (with their slots) and each refresh writes corrected copies into
   fresh space in the same ring segment (fenced with it), then draws those.
 - GPU mesh draws: the draw's model-to-clip matrix is corrected (one matrix).
+- GPU skinned meshes (Bean's bodies): the body is a slot like any other, and
+  its pose, 64 bones relative to it, is kept with the slot
+  (`gevrInterpSkin`) and blended bone by bone on the same timeline, for the
+  tick's frame (the palette it draws with) and each refresh (the kept draw's
+  palette replaced). Several skins at one slot are told apart by order; the
+  same rows again are another run of the same skin. A body the CPU poses (a
+  fading one) still steps its pose at 60.
 - The camera's own move (turn, delayed walk, head pose) stays the per-draw
   `uReprojVP` it is today.
 
 ### Views
 
 Each recorded draw has its view (the `GEVR_INTERP_VIEW` tag; one view on a
-single screen). Each view has its own camera (prev/cur) and projection scale,
-so split screen and spectators interpolate like the single view.
+single screen; fast3d flushes its batch when the view changes). Each view has
+its own camera and projection (`gevrInterpCamera` takes the whole
+`g_viProjectionMatrixF`), so split screen and spectators interpolate like the
+single view.
+
+Two ways to move the camera between ticks:
+
+- **The mouse's view** (one view, first person, `g_gevrFlatLook.ok`): as #274
+  did, the look since the tick (mouse peek, stick rate, the 7 degree clamp)
+  and the delayed walk. No added latency on the mouse.
+- **A views frame** (everything else: split screen, a spectator, third
+  person, a cutscene): each view's camera is blended on the delayed timeline
+  like a prop (`gevrInterpViewDelta`, prev2/prev/cur, never extrapolated), and
+  its draws are reprojected with that view's move and its own projection
+  (`gfx_flat_view_moves`; the tick's frame and every refresh, the portal
+  scissors and the smoke batches too). A camera that jumps (a spectator
+  switching whom it follows, a respawn: past 35 degrees or 8 m a tick) or a
+  cut is shown where the game put it. The frame pump asks for frames between
+  ticks whenever a view's camera moved on (`flatRedrawable`).
+
+In VR the head's own history (`vr_openxr.cpp`, counted in game frames) is the
+timeline: the interpolator is aligned to its newest pose's time
+(`gevrInterpAlignLatest`) on the XR frame's display clock, the stereo eye pass
+begins it (`gevr_vr_interp_begin`, when the display is faster than 60), and
+each XR frame between ticks prepares the refresh at its predicted display
+time before the replay.
+
+### Effects
+
+Explosion flares, smoke puffs and bullet sparks are camera-facing quads the
+game builds around each part's place every tick, under the room's matrix, so
+nothing but their corners said where they were. `gevrEffectQuadBegin`
+(`explosion.c`) draws each under a matrix of its own instead: the room's,
+moved to the quad's centre and scaled to its size, the corners rewritten as
+offsets at a fixed radius (within 1/8192 of the size). Tagged with the part
+(`GEVR_INTERP_FLARE_BASE`, `_PUFF_`, `_SPARK_`), each moves and grows on every
+refresh. Flying debris flecks already had a matrix each and are tagged by
+index (`_FLECK_`); so are ragdoll bodies (`gevr_ragdoll.c`, joint by joint,
+cut caps included) and the shards of broken glass (`glass.c`). The
+volumetric explosions (off by default) keep their own batch.
 
 ### What steps at 60 on purpose
 
 HUD and menus (screen-locked), the flat first-person gun (screen-fixed, moved
-by the game each tick), and untagged short-lived effects. Gun animation and
-the aim sight can be added later the way the PC port did (D1216, D1217).
-The N64 dither noise also changes only with a game frame (it is seeded per
-game frame); the capture test leaves it out by measuring only what the frames
-between ticks move.
+by the game each tick), an effect's flipbook frame and fade (a flame's new
+frame is a new picture, not a place), and new flames, which appear whole on
+their tick. Gun animation and the aim sight can be added later the way the PC
+port did (D1216, D1217). The N64 dither noise also changes only with a game
+frame (it is seeded per game frame); the capture test leaves it out by
+measuring only what the frames between ticks move.
+
+### Web, iPhone, Apple TV: the staged ring
+
+A frame between ticks replays the game frame's kept draws, which needs their
+vertices kept. Without `GL_EXT_buffer_storage` / `ARB_buffer_storage` (WebGL2,
+ANGLE on Metal) there was no mapped ring and nothing was kept, so these drew
+nothing between ticks. The staged ring written for the Vision Pro (three
+segments in memory, each uploaded whole once for a replay) now serves every
+GL without a mapped ring. `GEVR_GL_STAGED=1` forces it on a PC for tests.
 
 ## Retiring #274
 
@@ -186,9 +254,17 @@ mouse look at zero added latency.
   and cuts and gaps and reused indices and stalls, joints keyed by their place
   in segment 3 (a hidden joint shifts nothing), barrel-pass views kept out,
   two split-screen views with their own cameras and projections, the anchor
-  handed over, and the three-frame reach at 144 Hz.
+  handed over, and the three-frame reach at 144 Hz; a debris fleck whose
+  pool matrix looks like a different joint each frame still pairs; a guard's
+  models drawn in another order with one left out pair by their ids; the
+  effect tag ranges sit between the props and the shards.
 - `port/tests/locomotion_native.cpp`: a clock seeded by a late frame moves
   back past the slack, and stays within it.
+- `interp_native.c` also: each view's camera blended (a view walking and
+  turning, another turning the other way, at the tick and a refresh), a
+  spectator's jump and a cut not blended, the views a frame pairs, the
+  headset's alignment by its newest pose, and skins (two at one slot, another
+  run of one, each bone at the tick and a refresh).
 - Hidden PC frame capture (`tools/gevr_interp_capture.py`): Dam at 144 Hz,
   armed guards spawned in front of Bond, shot at (one reacts, the others
   stand), then thrown by the kill hook (their guns fly). Every frame shown is
@@ -199,7 +275,17 @@ mouse look at zero added latency.
   step is out of proportion to the time it shows passing, and the timeline
   climbs between ticks. A hidden window's swap does not wait for the screen,
   so the copies run `VSync=0` with `FrameRate=144` (Auto measured ~70 fps and
-  stepped down to 60, drawing nothing between ticks).
+  stepped down to 60, drawing nothing between ticks). A snap is judged
+  against the steps around it (what moves speeds up and slows down over a
+  burst) and against the step before it (motion that stops after speeding
+  up). A third burst sets off two grenade blasts (`boom2`): fire, smoke and
+  debris move on every refresh (before, 15 of 96 frames stood still); its
+  steps are logged, not judged, as new flames appear on ticks. `--split`:
+  couch co-op of two on Dam, both players turning, then backing away and
+  turning the other way; each half of the screen is checked on its own, and
+  the control draws nothing between ticks. `--bean DIR`: the XBLA art (GPU
+  skinned guards). `--staged`: the staged vertex ring the web and ANGLE builds
+  draw with. Each run also logs how many slots paired on each tick.
 - Co-op play test with two hidden PC copies: both screens' worlds match on
   every present (sync motion, slide never snap).
 - Quest: by hand on the headset (lock files), then purge media and sleep it.
@@ -210,9 +296,19 @@ mouse look at zero added latency.
 - [x] Slice 1: tags, slots, CPU vertex blend, flat single view, tests
   (2026-12-01: unit tests, locomotion tests, and the 144 Hz capture pass on
   the PC build; Quest build checked; the headset round is next)
-- [ ] Slice 2: views (split screen, spectators). The tags, per-view cameras
-  and the unit test are in; the flat redraw still waits on `g_gevrFlatLook.ok`
-  (one view, first person camera: no frames between ticks in split screen,
-  cutscenes, the watch or third person yet)
-- [ ] Slice 3: VR (Quest, PC VR, visionOS), web and mobile parity
-- [ ] Slice 4: GPU skinned meshes (Bean) blend their palettes
+- [x] Slice 2: views (split screen, spectators, third person, cutscenes): each
+  view's camera blended on the timeline (2026-12-01: unit test, and the
+  `--split` capture passes at 144 Hz on the PC build)
+- [ ] Slice 3: VR (Quest, PC VR, visionOS) wired (the eye pass begins the
+  interpolator on the XR clock, refreshes prepare at their display time);
+  headset round pending. Web and mobile share the flat code; the staged ring
+  now serves the web, iPhone and Apple TV (the `--staged` capture passes on
+  the PC; not yet run in a browser or on the devices)
+- [x] Slice 4: GPU skinned meshes (Bean) blend their bones (unit test, and
+  the `--bean` capture passes at 144 Hz)
+- [x] Ragdoll bodies and glass shards tagged; the two-copy co-op play test
+  (tools/gevr_coop_playtest.py) passes 11/11 with redraws on
+- [x] Effects (flares, smoke, debris, sparks) move between ticks; models
+  pair by id (2026-12-01: unit tests; single, `--split`, `--bean` and
+  `--staged` captures pass at 144 Hz)
+- [ ] Retire the #274 names
