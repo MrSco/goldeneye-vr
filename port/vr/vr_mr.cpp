@@ -139,8 +139,18 @@ static int   s_specEyes            = 0; /* a spectator in a player's eyes: no Di
  * The two-grip roof controls change these while watching, for that match only. */
 static int   s_specRoofCut         = 1;
 static float s_specRoofHeight      = 2.5f;
-static inline int &mr_roof_cut(void) { return (s_specStereo || s_specFlat) ? s_specRoofCut : VrMrDioramaRoofCut; }
-static inline float &mr_roof_height(void) { return (s_specStereo || s_specFlat) ? s_specRoofHeight : VrMrDioramaRoofHeight; }
+/* A spectator's table size and width (review, 2026-12-02): the arena's framing, the
+ * sticks and the stage fit changed the viewer's own MrDioramaScale/MrDioramaRadius,
+ * which the ini (and the cloud sync) then kept for their next solo Diorama. A watch
+ * starts from the viewer's own and changes only these copies (vr_mr_spectator_session),
+ * kept through trips into a player's eyes. */
+static int   s_specSession         = 0;
+static float s_specScale           = 30.0f;
+static float s_specRadius          = 1.15f;
+static inline int &mr_roof_cut(void) { return s_specSession ? s_specRoofCut : VrMrDioramaRoofCut; }
+static inline float &mr_roof_height(void) { return s_specSession ? s_specRoofHeight : VrMrDioramaRoofHeight; }
+static inline float &mr_scale(void) { return s_specSession ? s_specScale : VrMrDioramaScale; }
+static inline float &mr_radius(void) { return s_specSession ? s_specRadius : VrMrDioramaRadius; }
 /* A headset spectator's pointer (gevr_spectator.c gevrSpecVrHands): per hand 0 off,
  * 1 pointing at nothing, 2 at a figure, 3 holding one; from the hand to where it ends */
 static int   s_specPtrMode[2];
@@ -310,7 +320,7 @@ static constexpr float MR_DIO_SNAP_RANGE = 0.30f;   /* a table this close under 
 
 /* the base ring: under Bond, its size from the Diorama's */
 static float mr_base_ring_radius(void) {
-    const float r = mr_clamp(VrMrDioramaRadius, VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
+    const float r = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
     return mr_clamp(r * 0.5f, 0.15f, 0.45f);
 }
 
@@ -354,7 +364,7 @@ static void mr_dio_settle(void) {
 static void mr_place_diorama(void) {
     float fx, fz;
     mr_head_forward_xz(fx, fz);
-    const float radM = mr_clamp(VrMrDioramaRadius, VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
+    const float radM = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
     /* Place the tabletop ahead and below eye level (~35-42 deg downward vantage) so
      * you start comfortably outside the near rim looking down across the whole level
      * instead of buried inside near-edge cliffs/mountains. */
@@ -423,23 +433,43 @@ extern "C" void vr_mr_recenter(void) {
  * virtual head that orbits the table (vr_mr_flat_view). Both are set each frame by
  * the spectator's own code (port/src/gevr_spectator.c).
  * ============================================================================ */
+static void mr_spectator_replace(void) {
+    s_dioPlaced = false;
+    s_dioStageYawSet = false;
+    s_dioFocusValid = false;
+    s_dioSpecAutoFitDone = false;
+    s_dioUserYaw = 0.0f;
+}
+
+/* A watch begins (1) or ends (0) (gevr_spectator.c): the roofs cut as everywhere else
+ * (see mr_roof_cut), the table's size and width the viewer's own to start with, and
+ * the table placed and fitted again; at the end the viewer's own Diorama is again */
+extern "C" void vr_mr_spectator_session(int on) {
+    on = on ? 1 : 0;
+    if (on == s_specSession) return;
+    if (on) {
+        s_specRoofCut = 1;
+        s_specRoofHeight = 2.5f;
+        s_specScale = mr_clamp(VrMrDioramaScale, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+        s_specRadius = mr_clamp(VrMrDioramaRadius, VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
+    }
+    s_specSession = on;
+    mr_spectator_replace();
+}
+
+/* the size the table is drawn at: the watch's own while watching (gevr_spectator.c) */
+extern "C" float *vr_mr_diorama_scale_ref(void) { return &mr_scale(); }
+extern "C" float *vr_mr_diorama_radius_ref(void) { return &mr_radius(); }
+
 extern "C" void vr_mr_spectator_diorama(int stereo, int flat) {
     const int st = stereo ? 1 : 0;
     const int fl = (flat && !st) ? 1 : 0;
-    if ((fl || st) && !s_specFlat && !s_specStereo) {
-        /* starting to watch: the roofs cut as everywhere else (see mr_roof_cut) */
-        s_specRoofCut = 1;
-        s_specRoofHeight = 2.5f;
-    }
     if (!st) s_specPtrMode[0] = s_specPtrMode[1] = s_specTagOn = 0;
-    if (fl != s_specFlat || st != s_specStereo) {
-        /* a new view of the table: placed, framed and fitted again */
-        s_dioPlaced = false;
-        s_dioStageYawSet = false;
-        s_dioFocusValid = false;
-        s_dioSpecAutoFitDone = false;
-        s_dioUserYaw = 0.0f;
-    }
+    /* the headset's table and the flat one are placed differently: a switch between
+     * them places and fits it again; a trip into a player's eyes (both off) and back
+     * keeps the table as the spectator left it */
+    if ((fl || st) && (s_specFlat || s_specStereo) && (fl != s_specFlat || st != s_specStereo))
+        mr_spectator_replace();
     s_specStereo = st;
     s_specFlat = fl;
 }
@@ -580,7 +610,7 @@ extern "C" void vr_mr_grab(int active, float stickX, float stickY, float dt) {
         s_dioSliding = false;
         s_pos0[0] = s_dioPos[0]; s_pos0[1] = s_dioPos[1]; s_pos0[2] = s_dioPos[2];
         s_dioYaw0 = s_dioYaw;
-        s_val0 = VrMrDioramaScale;
+        s_val0 = mr_scale();
         return;
     }
 
@@ -603,11 +633,11 @@ extern "C" void vr_mr_grab(int active, float stickX, float stickY, float dt) {
         /* Spread hands apart to zoom IN (smaller scale divisor), pinch to zoom OUT */
         if (span > 0.08f && std::fabs(span - s_handSpan0) > 0.03f) {
             const float ratio = s_handSpan0 / span;
-            VrMrDioramaScale = mr_clamp(s_val0 * ratio, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+            mr_scale() = mr_clamp(s_val0 * ratio, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
         }
         if (dt > 0.0f) {
             if (std::fabs(stickY) > 0.2f) {
-                VrMrDioramaRadius = mr_clamp(VrMrDioramaRadius + stickY * 0.85f * dt,
+                mr_radius() = mr_clamp(mr_radius() + stickY * 0.85f * dt,
                                              VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
             }
         }
@@ -740,8 +770,8 @@ extern "C" void vr_mr_diorama_spectator_input(float leftX, float leftY, float ri
         vr_mr_diorama_orbit(rx * 1.9f * dt);
     }
     if (ry != 0.0f) {
-        const float cur = mr_clamp(VrMrDioramaScale, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
-        VrMrDioramaScale = mr_clamp(cur * std::exp(-ry * 1.15f * dt),
+        const float cur = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+        mr_scale() = mr_clamp(cur * std::exp(-ry * 1.15f * dt),
                                     VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
     }
     if (s_dioSpecOverview != 0) {
@@ -763,7 +793,7 @@ extern "C" void vr_mr_diorama_spectator_input(float leftX, float leftY, float ri
                 rightVx = -std::cos(rad);
                 rightVz = -std::sin(rad);
             }
-            const float scale = mr_clamp(VrMrDioramaScale, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+            const float scale = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
             const float speed = scale * MR_UNITS_PER_METRE * 1.4f;
             s_dioSpecPanX += (rightVx * lx + fwdX * ly) * speed * dt;
             s_dioSpecPanZ += (rightVz * lx + fwdZ * ly) * speed * dt;
@@ -809,14 +839,14 @@ extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
         const float midX = 0.5f * (s_dioStageMinX + s_dioStageMaxX);
         const float midZ = 0.5f * (s_dioStageMinZ + s_dioStageMaxZ);
         if (!s_dioSpecAutoFitDone) {
-            const float radM = mr_clamp(VrMrDioramaRadius, VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
+            const float radM = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
             const float spanX = s_dioStageMaxX - s_dioStageMinX;
             const float spanZ = s_dioStageMaxZ - s_dioStageMinZ;
             const float maxSpan = std::max(spanX, spanZ);
             const float denom = 2.0f * radM * 0.90f * MR_UNITS_PER_METRE;
             if (denom > 1.0f && maxSpan > 10.0f) {
-                VrMrDioramaScale = mr_clamp(maxSpan / denom, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
-                s_dioSpecFitScale = VrMrDioramaScale;
+                mr_scale() = mr_clamp(maxSpan / denom, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+                s_dioSpecFitScale = mr_scale();
             }
             s_dioSpecPanX = 0.0f;
             s_dioSpecPanZ = 0.0f;
@@ -828,8 +858,8 @@ extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
     } else if (s_dioStageBoundsValid) {
         float wRight[3], wBack[3];
         mr_diorama_world_basis(wRight, wBack);
-        const float scale  = mr_clamp(VrMrDioramaScale, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
-        const float radM   = mr_clamp(VrMrDioramaRadius, VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
+        const float scale  = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+        const float radM   = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
         const float halfXZ = radM * scale * MR_UNITS_PER_METRE;
 
         /* Project the 4 stage XZ corners onto diorama Right and Back axes so clamping
@@ -953,7 +983,7 @@ extern "C" int vr_mr_diorama_camera(float camPos[3], float camLook[3], float cam
     }
     if (!s_dioPlaced) mr_place_diorama();
 
-    const float scale = mr_clamp(VrMrDioramaScale, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+    const float scale = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
     const float unitsPerRealMetre = scale * MR_UNITS_PER_METRE;
 
     /* Tabletop basis in OpenXR play space */
@@ -1007,8 +1037,8 @@ extern "C" int vr_mr_diorama_bounds(float minWorld[3], float maxWorld[3]) {
     if (!vr_mr_diorama_active() || !s_dioFocusValid) {
         return 0;
     }
-    const float scale = mr_clamp(VrMrDioramaScale, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
-    const float radM  = mr_clamp(VrMrDioramaRadius, VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
+    const float scale = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+    const float radM  = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
     /* Rotated square half-extent expanded by sqrt(2) for conservative world AABB */
     const float halfXZ = radM * scale * MR_UNITS_PER_METRE * 1.42f;
     const float roofTopU = std::max(MR_INDOOR_ROOF_SLICE_UNITS,
@@ -1061,8 +1091,8 @@ extern "C" int vr_mr_clip_matrix(const float camPos[3], const float camLook[3], 
     float wRight[3], wBack[3];
     mr_diorama_world_basis(wRight, wBack);
 
-    const float scale   = mr_clamp(VrMrDioramaScale, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
-    const float radM    = mr_clamp(VrMrDioramaRadius, VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
+    const float scale   = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+    const float radM    = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
     const float halfXZ  = radM * scale * MR_UNITS_PER_METRE;
     const float yMin    = s_dioFloorY - MR_DIORAMA_BELOW_FLOOR;
     const float roofTopU = std::max(MR_INDOOR_ROOF_SLICE_UNITS,
@@ -1121,8 +1151,8 @@ extern "C" int vr_mr_diorama_occlusion(const float camPos[3], const float bondPo
     float wRight[3], wBack[3];
     mr_diorama_world_basis(wRight, wBack);
 
-    const float scale  = mr_clamp(VrMrDioramaScale, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
-    const float radM   = mr_clamp(VrMrDioramaRadius, VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
+    const float scale  = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+    const float radM   = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
     const float halfXZ = radM * scale * MR_UNITS_PER_METRE;
     const float yMin   = s_dioFloorY - MR_DIORAMA_BELOW_FLOOR;
     const float roofTopU = std::max(MR_INDOOR_ROOF_SLICE_UNITS,
@@ -1987,7 +2017,7 @@ extern "C" int vr_mr_world_to_play(const float worldPos[3], float outPlay[3]) {
     if (!vr_mr_diorama_active() || !s_dioPlaced || !s_dioFocusValid || !worldPos || !outPlay) {
         return 0;
     }
-    const float scale = mr_clamp(VrMrDioramaScale, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+    const float scale = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
     const float invUnitsPerM = 1.0f / (scale * MR_UNITS_PER_METRE);
 
     float wRight[3], wBack[3];
@@ -2012,7 +2042,7 @@ extern "C" int vr_mr_world_to_play(const float worldPos[3], float outPlay[3]) {
 static bool mr_point_in_return_zone(const float p[3]) {
     const int m = vr_mr_mode();
     if (m == GEVR_MR_DIORAMA && s_dioPlaced) {
-        const float r = mr_clamp(VrMrDioramaRadius, VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
+        const float r = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
         const float cd = std::cos(s_dioYaw);
         const float sd = std::sin(s_dioYaw);
         const float dx = p[0] - s_dioPos[0];
@@ -2043,7 +2073,7 @@ extern "C" void vr_mr_pluck_add_candidate(int entityId, int isBond,
     if (vr_mr_diorama_active() && worldPos) {
         if (vr_mr_world_to_play(worldPos, c.playPos)) {
             /* Keep only candidates inside the visible diorama tabletop */
-            const float r = mr_clamp(VrMrDioramaRadius, VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
+            const float r = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
             const float cd = std::cos(s_dioYaw);
             const float sd = std::sin(s_dioYaw);
             const float dx = c.playPos[0] - s_dioPos[0];
@@ -2051,7 +2081,7 @@ extern "C" void vr_mr_pluck_add_candidate(int entityId, int isBond,
             const float lx =  dx * cd - dz * sd;
             const float lz =  dx * sd + dz * cd;
             if (std::fabs(lx) <= r + 0.05f && std::fabs(lz) <= r + 0.05f) {
-                const float scale = mr_clamp(VrMrDioramaScale, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+                const float scale = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
                 c.heightM = mr_clamp(1.90f / scale, 0.05f, 0.45f);
                 c.hasPlayPos = 1;
                 s_candCount++;
@@ -3053,7 +3083,7 @@ extern "C" int vr_mr_offhand_state(float *scaleOut, int *grippingOut) {
     }
     if (scaleOut) {
         *scaleOut = vr_mr_diorama_active()
-            ? mr_clamp(VrMrDioramaScale, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX)
+            ? mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX)
             : 1.0f;
     }
     if (grippingOut) {
@@ -3071,7 +3101,7 @@ extern "C" int vr_mr_room_actor_view_mtx(int slot, float outMtx[16]) {
     const float *hq = s_camHeadValid ? s_camHeadQuat : s_headQuat;
 
     const float unscaledPerM = vr_mr_diorama_active()
-        ? (mr_clamp(VrMrDioramaScale, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX) * MR_UNITS_PER_METRE)
+        ? (mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX) * MR_UNITS_PER_METRE)
         : MR_UNITS_PER_METRE;
     const float s = (a.heightM / 1.80f) * (unscaledPerM / 100.0f);
 
@@ -3115,7 +3145,7 @@ extern "C" int vr_mr_room_space_to_view_mtx(float unitsPerPlayM, float outMtx[16
     const float *hp = s_camHeadValid ? s_camHeadPos  : s_headPos;
     const float *hq = s_camHeadValid ? s_camHeadQuat : s_headQuat;
     const float unscaledPerM = vr_mr_diorama_active()
-        ? (mr_clamp(VrMrDioramaScale, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX) * MR_UNITS_PER_METRE)
+        ? (mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX) * MR_UNITS_PER_METRE)
         : MR_UNITS_PER_METRE;
     const float s = unscaledPerM / unitsPerPlayM;
 
@@ -3144,7 +3174,7 @@ extern "C" int vr_mr_view_to_play(const float viewPos[3], float outPlay[3]) {
     const float *hp = s_camHeadValid ? s_camHeadPos  : s_headPos;
     const float *hq = s_camHeadValid ? s_camHeadQuat : s_headQuat;
     const float unscaledPerM = vr_mr_diorama_active()
-        ? (mr_clamp(VrMrDioramaScale, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX) * MR_UNITS_PER_METRE)
+        ? (mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX) * MR_UNITS_PER_METRE)
         : MR_UNITS_PER_METRE;
     if (unscaledPerM <= 1e-3f) return 0;
     const float vM[3] = { viewPos[0] / unscaledPerM, viewPos[1] / unscaledPerM, viewPos[2] / unscaledPerM };
@@ -3413,7 +3443,7 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
 
     if (m == GEVR_MR_DIORAMA && s_dioPlaced && s_grabbing) {
         /* Only show the golden tabletop rim while gripping to move/resize/rotate the Diorama */
-        const float r = mr_clamp(VrMrDioramaRadius, VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
+        const float r = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
         const float w = 0.012f;
         const float ro = r + w;
         float verts[4 * 6 * 3];
@@ -3456,7 +3486,7 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
         /* Subtle upper ceiling-slice plane guide while gripping in Dollhouse mode so you
          * can see the exact cut height rise and fall over tunnels & mountains in real time. */
         if (mr_roof_cut() == 1) {
-            const float scale = mr_clamp(VrMrDioramaScale, VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
+            const float scale = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX);
             const float sliceY = mr_clamp(mr_roof_height(), VR_MR_DIORAMA_ROOF_MIN, VR_MR_DIORAMA_ROOF_MAX) / scale;
             const float rw = 0.005f;
             const float rro = r + rw;

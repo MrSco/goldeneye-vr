@@ -109,6 +109,8 @@ void vr_mr_diorama_spectator_input(float leftX, float leftY, float rightX, float
 /* A spectator's Diorama, whatever the Play mode (docs/spectator.md): in the headset
  * (stereo) or on a flat screen, where a virtual head looks on from vr_mr_flat_view */
 void vr_mr_spectator_diorama(int stereo, int flat);
+/* a watch begins (1) or ends (0): its own table size, width and roofs, the viewer's kept */
+void vr_mr_spectator_session(int on);
 void vr_mr_diorama_spectator_pan_to(float worldX, float worldZ);
 float vr_mr_diorama_spectator_fit_scale(void);
 int  vr_mr_flat_diorama_active(void);

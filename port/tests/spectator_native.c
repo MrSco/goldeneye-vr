@@ -69,6 +69,11 @@ void gevrPausePlayerStats(int slot, int *p, int *k, int *l) { *p = 3 - slot; *k 
 int gevrPauseMatchClock(char *t, unsigned n) { snprintf(t, n, "9:00 left"); return 1; }
 int netLocalSeatOfSlot(int slot) { return slot == 3 ? 0 : -1; }
 void vr_mr_spectator_diorama(int stereo, int flat) { s_mrStereo = stereo; s_mrFlat = flat; }
+/* the watch's own table size (vr_mr.cpp keeps a copy while watching; here the one value) */
+static int s_session = -1, s_sessionStarts;
+void vr_mr_spectator_session(int on) { if (on && s_session != 1) s_sessionStarts++; s_session = on; }
+float *vr_mr_diorama_scale_ref(void) { return &VrMrDioramaScale; }
+float *vr_mr_diorama_radius_ref(void) { return &VrMrDioramaRadius; }
 static int s_mrEyes, s_vrReady, s_ptrHand = 1, s_tagOn;
 static char s_tagText[32];
 void vr_mr_spectator_eyes(int on) { s_mrEyes = on; }
@@ -146,6 +151,7 @@ int main(void) {
     CHECK(gevrSpecActive() && gevrSpecView() == GEVR_SPEC_DIORAMA && gevrSpecArena(), "a spectator starts at the Diorama, the arena");
     CHECK(s_mrFlat == 1 && s_mrStereo == 0, "a flat screen's Diorama, not a headset's");
     CHECK(gevrSpecWantsPointer(), "the mouse stays a pointer for picking players");
+    CHECK(s_session == 1 && s_sessionStarts == 1, "a watch has its own table size from its first frame");
 
     /* 2. GoldenEye's handedness: look down -Y from above, up the screen = +Z */
     {

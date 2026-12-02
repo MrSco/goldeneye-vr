@@ -893,6 +893,8 @@ static void test_spectator_any_screen() {
     check(vr_mr_mode() == GEVR_MR_OFF && !vr_mr_active(), "a player online has no Diorama");
 
     /* a flat screen's spectator */
+    const float ownScale = VrMrDioramaScale, ownRadius = VrMrDioramaRadius;
+    vr_mr_spectator_session(1);
     vr_mr_spectator_diorama(0, 1);
     check(vr_mr_mode() == GEVR_MR_DIORAMA && vr_mr_active() && vr_mr_diorama_active() && vr_mr_flat_diorama_active(),
           "a flat screen's spectator has the Diorama, the Play mode and the multiplayer block notwithstanding");
@@ -928,6 +930,8 @@ static void test_spectator_any_screen() {
     check(nearf(0.5f * (minW[0] + maxW[0]), 2500.0f, 25.0f) && nearf(0.5f * (minW[2] + maxW[2]), -1000.0f, 25.0f),
           "pan_to moves the table's middle to the point");
     check(vr_mr_diorama_spectator_fit_scale() > 0.0f, "the whole stage's fit is known");
+    check(VrMrDioramaScale == ownScale && VrMrDioramaRadius == ownRadius,
+          "the stage fit while watching leaves the viewer's own table size alone (the ini keeps it)");
 
     /* a headset's spectator: stereo, passthrough as its setting says */
     g_gevrStereo = 1;
@@ -964,6 +968,8 @@ static void test_spectator_any_screen() {
 
     /* watching ends: as before */
     vr_mr_spectator_diorama(0, 0);
+    vr_mr_spectator_session(0);
+    check(VrMrDioramaScale == ownScale && VrMrDioramaRadius == ownRadius, "and their own table size is as it was");
     check(vr_mr_mode() == GEVR_MR_OFF && !vr_mr_active(), "after watching, a player online has no Diorama again");
     check(VrMrDioramaRoofCut == 0 && nearf(vr_mr_diorama_roof_height(), 6.6f, 1e-4f), "and their own roofs are theirs again");
     VrMrDioramaRoofCut = 1;

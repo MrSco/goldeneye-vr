@@ -42,6 +42,12 @@ at the join), a bot's or a dedicated server's; deathmatch only, and only while t
 allows spectators (`netSlotMayWatch`). Owner, 2026-12-02: "anyway for a player to become
 a spectator?" (before, only the join's Spectate made one).
 
+**The viewer's own settings**: a watch has its own table size, width and roofs
+(`vr_mr_spectator_session`), starting from the viewer's own; the arena's framing,
+the sticks and the stage fit change only those, so the viewer's saved Diorama
+(MrDioramaScale, MrDioramaRadius, also cloud-synced) is as they left it, and a trip
+into a player's eyes and back keeps the table as the spectator had it.
+
 **Hearing it**: the level's music plays as for everyone. The game's sounds
 (`src/game/gevr_sndpath.c`, through `gevrSpecListener`): at the whole arena they
 are heard from the table's middle, by straight lines (the roofs are cut away),

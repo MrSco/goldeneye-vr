@@ -65,7 +65,10 @@ extern void vr_mr_diorama_spectator_input(float leftX, float leftY, float rightX
 extern void vr_mr_diorama_spectator_pan_to(float worldX, float worldZ);
 extern float vr_mr_diorama_spectator_fit_scale(void);
 extern int vr_mr_diorama_focus(float out[3]);
-extern float VrMrDioramaScale;
+extern float *vr_mr_diorama_scale_ref(void);    /* the watch's own table size (vr_mr_spectator_session) */
+extern float *vr_mr_diorama_radius_ref(void);
+extern void vr_mr_spectator_session(int on);
+#define SPEC_SCALE (*vr_mr_diorama_scale_ref())
 extern int VrMrSpectatorOverview;
 extern int VrMrSpectatorCleanHud;
 
@@ -312,7 +315,6 @@ extern int trigger_haptic_vibration_c(int hand, float amplitude, float duration)
 extern void gevrNotifyModeChange(const char *text);
 extern void vr_mr_spectator_pointer(int hand, int mode, const float from[3], const float to[3]);
 extern void vr_mr_spectator_tag(const float at[3], const char *text);
-extern float VrMrDioramaRadius;
 
 static int s_vrHover[2] = { -1, -1 };   /* the figure each hand points at or touches */
 static int s_vrHeld[2] = { -1, -1 };    /* the figure each hand has hold of */
@@ -775,6 +777,7 @@ void gevrSpecFrame(void) {
             s_camOk = 0;
             vr_mr_spectator_diorama(0, 0);
             vr_mr_spectator_eyes(0);
+            vr_mr_spectator_session(0);
             sysLogPrintf(LOG_NOTE, "spectator: left the match");
         }
         return;
@@ -793,6 +796,7 @@ void gevrSpecFrame(void) {
         s_vrScaleGoal = 0.0f;
         s_floorValid = 0;
         s_rightConsumed = 0;
+        vr_mr_spectator_session(1);   /* its own table size, roofs and placement */
         sysLogPrintf(LOG_NOTE, "spectator: watching, from the Diorama (%s)", g_gevrStereo ? "headset" : "flat screen");
     }
     /* a headset's, also while its virtual screen shows a player's eyes: back at the
@@ -827,11 +831,11 @@ void gevrSpecFrame(void) {
             if (fit > 0.0f) {
                 float span = s_boxMax[0] - s_boxMin[0];
                 if (s_boxMax[1] - s_boxMin[1] > span) span = s_boxMax[1] - s_boxMin[1];
-                float radM = VrMrDioramaRadius;
+                float radM = *vr_mr_diorama_radius_ref();
                 if (radM < 0.25f) radM = 0.25f;
                 float goal = span * 1.25f / (2.0f * radM * 100.0f);
                 if (goal > fit) goal = fit;
-                if (fabsf(goal - VrMrDioramaScale) > goal * 0.01f) s_vrScaleGoal = goal;
+                if (fabsf(goal - SPEC_SCALE) > goal * 0.01f) s_vrScaleGoal = goal;
             }
         }
         if (s_arena && !stereo && s_boxValid && !s_userZoomed) {
@@ -855,9 +859,9 @@ void gevrSpecFrame(void) {
     }
     if (dio && stereo && s_vrScaleGoal > 0.0f) {
         const float k = 1.0f - expf(-dt * 5.0f);
-        VrMrDioramaScale += (s_vrScaleGoal - VrMrDioramaScale) * k;
-        if (fabsf(VrMrDioramaScale - s_vrScaleGoal) < s_vrScaleGoal * 0.01f) {
-            VrMrDioramaScale = s_vrScaleGoal;
+        SPEC_SCALE += (s_vrScaleGoal - SPEC_SCALE) * k;
+        if (fabsf(SPEC_SCALE - s_vrScaleGoal) < s_vrScaleGoal * 0.01f) {
+            SPEC_SCALE = s_vrScaleGoal;
             s_vrScaleGoal = 0.0f;
         }
     }
