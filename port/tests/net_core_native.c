@@ -1660,7 +1660,8 @@ EXPORT int test_core_bot_roster(void) {
     gevrNetConfigSet(CFG_MAX_PLAYERS,8);CHECK(botsIn()==7);
     for(int i=0;i<GEVR_MAX_PLAYERS;i++) memset(s_lobby_state.slots[i].name,'W',GEVR_MAX_NAME_LEN-1);
     s_client_peers[1]=&hit_peers[1];
-    sent_size=0;netBroadcastLobbyState();CHECK(sent_size>400 && sent_size<=512);
+    /* netBroadcastLobbyState's buffer (640 since split screen's owner_slot; 512 before), inside one datagram (NET_ENET_MTU) */
+    sent_size=0;netBroadcastLobbyState();CHECK(sent_size>400 && sent_size<=640 && sent_size<NET_ENET_MTU);
     s_host=NULL;s_client_peers[1]=NULL;
     /* the round in progress keeps its players: the rows stop and the roster stays */
     netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_IN_PROGRESS;
@@ -2037,6 +2038,71 @@ EXPORT int test_core_online_splitscreen(void) {
 
     s_host = NULL; s_server_peer = NULL; s_local_slot = 0; s_local_count = 1;
     s_local_slots[0] = 0; for (int k = 1; k < GEVR_MAX_LOCAL_PLAYERS; k++) s_local_slots[k] = -1;
+    s_state = NET_STATE_HOSTING_LOBBY;
+    return 0;
+}
+
+/* A player's WATCH NEXT ROUND (owner, 2026-12-02: "anyway for a player to become a
+ * spectator?"): a spectator from the next round, the place kept, and a READY plays
+ * again; never the host's seat, a split screen's, a bot's, co-op, or against the
+ * host's Allow spectators */
+EXPORT int test_core_player_watches(void) {
+    fixture(0);
+    s_state = NET_STATE_INGAME; s_phase = NET_PHASE_WARMUP;
+    s_lobby_state.config.mode = NET_MODE_DEATHMATCH;
+    s_lobby_state.config.max_players = 4;
+    s_lobby_state.config.bot_mode = NET_BOT_OFF;
+    netLatchRoundSettings();
+    CHECK(!netWarmupSettingsChanged());
+    CHECK(!netSlotMayWatch(0));                                      /* the host's own seat plays */
+    CHECK(netSlotMayWatch(2));
+    netSetSlotWatch(2, 1);                                           /* a client's ask, as the host takes it */
+    CHECK(netSlotWantsToWatch(2) && !netSlotIsPermanentSpectator(2)); /* the round in progress keeps them */
+    CHECK(netWarmupSettingsChanged());                               /* the warmup's START reloads without them */
+    s_lobby_state.slots[2].ready = 0;
+    int humans = 0;
+    CHECK(netLobbyCanLaunch() && netLobbyReadyCount(&humans) == 3 && humans == 3);   /* no READY to wait for */
+    netSetSlotWatch(2, 0);
+    CHECK(!netSlotWantsToWatch(2) && !netWarmupSettingsChanged());   /* withdrawn */
+    CHECK(!netLobbyCanLaunch());                                     /* and their READY counts again */
+    s_lobby_state.slots[2].ready = 1;
+    netSetSlotWatch(2, 1);
+    netLatchRoundSettings();
+    CHECK(netSlotIsPermanentSpectator(2) && !netSlotWantsToWatch(2));
+    CHECK(s_lobby_state.slots[2].ready == 0 && s_lobby_state.slots[2].team == NET_TEAM_NONE && s_round.team[2] == NET_TEAM_NONE);
+    netBeginRoundReset(false);
+    CHECK(netSlotIsPermanentSpectator(2) && s_lobby_state.slots[2].connected);   /* watches the round it loads, the place theirs */
+    CHECK(!netSlotMayWatch(2));                                      /* already watching */
+    s_lobby_state.slots[2].ready = 1;                                /* their READY: play again */
+    netLatchRoundSettings();
+    CHECK(!netSlotIsPermanentSpectator(2));
+
+    /* the host's Allow spectators: off, no ask; an ask it then refuses drops at the latch */
+    VrMpAllowSpectators = 0;
+    netSetSlotWatch(1, 1);
+    CHECK(!netSlotMayWatch(1) && !netSlotWantsToWatch(1));
+    VrMpAllowSpectators = 1;
+    netSetSlotWatch(1, 1);
+    CHECK(netSlotWantsToWatch(1));
+    VrMpAllowSpectators = 0;
+    netLatchRoundSettings();
+    CHECK(!netSlotIsPermanentSpectator(1) && !netSlotWantsToWatch(1));
+    VrMpAllowSpectators = 1;
+
+    /* a split screen's seats never (a spectator brings no guests, as at the join) */
+    s_lobby_state.slots[1].owner_slot = s_lobby_state.slots[3].owner_slot = 1;
+    CHECK(!netSlotMayWatch(1) && !netSlotMayWatch(3));
+    s_lobby_state.slots[1].owner_slot = s_lobby_state.slots[3].owner_slot = 0xFF;
+    /* nor a bot, nor co-op or Horde */
+    s_lobby_state.slots[3].is_bot = 1;
+    CHECK(!netSlotMayWatch(3));
+    s_lobby_state.slots[3].is_bot = 0;
+    s_lobby_state.config.mode = NET_MODE_COOP;
+    CHECK(!netSlotMayWatch(1));
+    s_lobby_state.config.mode = NET_MODE_HORDE;
+    CHECK(!netSlotMayWatch(1));
+    s_lobby_state.config.mode = NET_MODE_DEATHMATCH;
+    CHECK(netSlotMayWatch(1));
     s_state = NET_STATE_HOSTING_LOBBY;
     return 0;
 }

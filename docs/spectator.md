@@ -30,6 +30,17 @@ travels as everyone's (`NET_MSG_LOBBY_READY`, no new message) and a match's end 
 it as everyone's; a spectator changing their mind stops no one's countdown. Owner,
 2026-12-02: "I hit ready up, but when the next round started, I was still a spectator".
 
+**Watching instead**: a player's WATCH NEXT ROUND (a row of the match folder and of the
+pause window's Player tab) asks the reverse: from the next round they are a permanent
+spectator, and their READY then asks to play again. The host keeps the ask in the slot
+(`NetLobbySlot.watch_next`; a client's comes as `NET_MSG_LOBBY_WATCH`) and takes it where
+the roster is latched (`netRetireWatchers`, before `netAdmitWatchers`); a warmup's START
+reloads without them. The place stays theirs: a spectator holds its slot, so no bot
+takes it. Never the host's own seat, a split screen's (a spectator brings no guests, as
+at the join), a bot's or a dedicated server's; deathmatch only, and only while the host
+allows spectators (`netSlotMayWatch`). Owner, 2026-12-02: "anyway for a player to become
+a spectator?" (before, only the join's Spectate made one).
+
 ## Controls
 
 | | Keyboard & mouse | Gamepad | Headset (Touch) |
@@ -37,6 +48,7 @@ it as everyone's; a spectator changing their mind stops no one's countdown. Owne
 | Follow a player | click them, or their scoreboard row | LB / RB, then A | point at them (or touch them), trigger |
 | Into their eyes | click them again; Space or V | A on the one followed; Y | point (or touch), grip, and pull toward your face; X |
 | Play the next round | the pause: PLAY NEXT ROUND | the pause: PLAY NEXT ROUND | Menu: PLAY NEXT ROUND |
+| Watch from the next round (a player) | the pause: WATCH NEXT ROUND | the pause: WATCH NEXT ROUND | Menu: WATCH NEXT ROUND |
 | Next / previous | E / Q; in their eyes a left click too | RB / LB | A / B |
 | Back out a step | right click; Backspace, Mouse 4 | B | X (eyes to the table); trigger off the players, or the left stick (the arena) |
 | Orbit, tilt | right drag; look keys | right stick | right stick (and table size) |
@@ -120,7 +132,10 @@ show a pad's binds in its own names too.
   GoldenEye's handedness and picking; prompts by device; the arena's floor; a
   headset's grab to the face, and both grips take no figure.
 - `port/tests/test_multiplayer.py` (`test_core_watcher_joins`): a spectator's READY
-  plays the next round with room or a bot's place, keeps watching without.
+  plays the next round with room or a bot's place, keeps watching without;
+  `test_core_player_watches`: a player's WATCH NEXT ROUND makes a spectator at the
+  latch, the place kept, and a READY plays again; never the host's seat, a split
+  screen's, a bot's, co-op or Horde, or against the host's Allow spectators.
 - `port/tests/test_mixed_reality.py`: a spectator's Diorama on any screen (the
   virtual head looks at the table from above, nearer is nearer, pan_to, back off).
 - `port/tests/test_pc_keybinds.py`: the pause's binds pages fit with either table.

@@ -539,7 +539,9 @@ int netSlotHandicapIndex(int slot) {
     return netHandicapResolve(s_lobby_state.slots[slot].handicap, c->handicaps, c->health, netHealthCount());
 }
 static void netAdmitWatchers(void);
+static void netRetireWatchers(void);
 static void netLatchRoundSettings(void) {
+    netRetireWatchers();   /* a player who asked to watch does from the next round */
     netAdmitWatchers();    /* a watcher who readied plays the next round, room allowing */
     netUpdateBots(true);   /* the next round's bots, before its roster is frozen */
     s_round.config = s_lobby_state.config;
@@ -2088,6 +2090,7 @@ static void netBroadcastLobbyState(void) {
         netbufWriteU8(&buf, s_lobby_state.slots[i].is_bot);
         netbufWriteU8(&buf, s_lobby_state.slots[i].owner_slot);
         netbufWriteU8(&buf, s_lobby_state.slots[i].handicap);
+        netbufWriteU8(&buf, s_lobby_state.slots[i].watch_next);
         netbufWriteU16(&buf, s_lobby_state.slots[i].ping_ms);
         for (int k = 0; k < 4; k++) netbufWriteU8(&buf, s_lobby_state.slots[i].loadout[k]);
         netbufWriteStr(&buf, s_lobby_state.slots[i].name);
@@ -2662,6 +2665,7 @@ bool netTakeStageFadeIn(void) {
 static void netResolveVotes(void);
 static bool netWatcherWantsIn(int slot);
 static bool netWatcherRoom(int *bot);
+static bool netPlayerWantsOut(int slot);
 static bool s_rotate_next;   /* the next round follows a finished match: rotate (see netResolveVotes) */
 
 static void netBeginRoundReset(bool start) {
@@ -2842,6 +2846,7 @@ static bool netWarmupSettingsChanged(void) {
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
         int bot;
         if (netWatcherWantsIn(i) && netWatcherRoom(&bot)) return true;
+        if (netPlayerWantsOut(i)) return true;   /* and one who asked to watch leaves it */
     }
     /* a dedicated server's seat or permanent spectator spectates every round: no change to load for */
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++) if (netLobbySlotConnected(i) && !netSlotIsPermanentSpectator(i)) {
@@ -3854,6 +3859,7 @@ int netLobbyCanLaunch(void) {
     int connected = 0;
     for (int i=0;i<GEVR_MAX_PLAYERS;i++) if (s_lobby_state.slots[i].connected) {
         if (s_lobby_state.slots[i].spectator == NET_SPECTATOR_PERMANENT) continue;
+        if (netPlayerWantsOut(i)) continue;   /* watches the next round: no READY to wait for */
         /* a dedicated server has no host to wait for players' Ready: in its
          * warmup they are playing already, and the round starts by itself */
         if (i >= s_max_players || (i != s_host_slot && !s_lobby_state.slots[i].ready && !s_lobby_state.slots[i].is_bot && !s_dedicated)) return 0;
@@ -3865,7 +3871,7 @@ int netLobbyReadyCount(int *humans) {
     int ready = 0, count = 0;
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
         const NetLobbySlot *s = &s_lobby_state.slots[i];
-        if (!s->connected || s->is_bot || netSlotIsPermanentSpectator(i)) continue;
+        if (!s->connected || s->is_bot || netSlotIsPermanentSpectator(i) || netPlayerWantsOut(i)) continue;
         count++;
         /* the host's START is its READY */
         if (s->ready || (i == s_host_slot && !s_dedicated)) ready++;
@@ -4462,6 +4468,75 @@ static void netAdmitWatchers(void) {
     }
 }
 
+/*
+ * A player's WATCH NEXT ROUND, the reverse of a watcher's READY (owner, 2026-12-02:
+ * "anyway for a player to become a spectator?"; before, only the join's Spectate
+ * made one). The host keeps the request in the slot (watch_next, broadcast with
+ * the lobby; NET_MSG_LOBBY_WATCH from a client) and takes it where the next
+ * round's roster is latched, as a watcher's READY: from that round the player is
+ * a permanent spectator. The place stays theirs (a spectator holds its slot, so no
+ * bot takes it), and their READY then asks to play again. Never the host's own
+ * seat, a split screen's (a spectator brings no guests, as at the join), a bot's
+ * or a dedicated server's; deathmatch only, and only while the host allows
+ * spectators.
+ */
+int netSlotMayWatch(int slot) {
+    extern int VrMpAllowSpectators;
+    if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return false;
+    const NetLobbySlot *s = &s_lobby_state.slots[slot];
+    if (!s->connected || s->is_bot || netDedicatedSeat(slot) || s->spectator == NET_SPECTATOR_PERMANENT ||
+        slot == s_host_slot || s_lobby_state.config.mode != NET_MODE_DEATHMATCH) return false;
+    if (s->owner_slot != 0xFF && s->owner_slot != slot) return false;   /* a split screen's guest */
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
+        if (i != slot && s_lobby_state.slots[i].connected && s_lobby_state.slots[i].owner_slot == slot) return false;
+    return !netIsHost() || VrMpAllowSpectators;
+}
+int netSlotWantsToWatch(int slot) {
+    return slot >= 0 && slot < GEVR_MAX_PLAYERS && s_lobby_state.slots[slot].watch_next;
+}
+static bool netPlayerWantsOut(int slot) {
+    return netIsHost() && netSlotWantsToWatch(slot) && netSlotMayWatch(slot);
+}
+/* the host takes (or drops) a slot's request */
+static void netSetSlotWatch(int slot, int want) {
+    if (!netIsHost() || slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
+    want = want && netSlotMayWatch(slot);
+    if (s_lobby_state.slots[slot].watch_next == want) return;
+    s_lobby_state.slots[slot].watch_next = (uint8_t)want;
+    NET_LOG("%s %s", s_lobby_state.slots[slot].name, want ? "asks to watch from the next round" : "plays on");
+    netBroadcastLobbyState();
+}
+void netLobbySetWatchSlot(int slot, int want) {
+    want = want != 0;
+    if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
+    if (slot != s_local_slot && !netSlotIsLocalHuman(slot)) return;
+    if (netIsHost()) { netSetSlotWatch(slot, want); return; }
+    if (!s_server_peer || (want && !netSlotMayWatch(slot))) return;
+    u8 raw[16];
+    struct netbuf buf = { .data = raw, .size = sizeof(raw) };
+    netbufStartWrite(&buf);
+    netbufWriteU32(&buf, GEVR_NET_MAGIC);
+    netbufWriteU16(&buf, GEVR_NET_VERSION);
+    netbufWriteU8(&buf, NET_MSG_LOBBY_WATCH);
+    netbufWriteU8(&buf, (uint8_t)slot);
+    netbufWriteU8(&buf, (uint8_t)want);
+    netBroadcastBuf(&buf, NET_CHAN_RELIABLE, ENET_PACKET_FLAG_RELIABLE, NULL);
+}
+static void netRetireWatchers(void) {
+    if (!netIsHost()) return;
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
+        if (!s_lobby_state.slots[i].watch_next) continue;
+        const bool may = netSlotMayWatch(i);   /* the host's rule may have changed, or the match's mode */
+        s_lobby_state.slots[i].watch_next = 0;
+        if (!may) continue;
+        s_lobby_state.slots[i].spectator = NET_SPECTATOR_PERMANENT;
+        s_lobby_state.slots[i].team = NET_TEAM_NONE;
+        s_lobby_state.slots[i].ready = 0;   /* a watcher's READY asks to play again */
+        s_lobby_state.slots[i].eliminated = 0;
+        NET_LOG("%s watches from the next round (slot %d)", s_lobby_state.slots[i].name, i);
+    }
+}
+
 /* side: the joiner's side for the next round (the lobby's), bot_team the round's */
 static int netJoinSlot(int previous, const char *clean, bool *replacing_bot, uint8_t *bot_team, uint8_t *side) {
     int assigned = -1;
@@ -5021,6 +5096,7 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 s_lobby_state.slots[slot].connected = 1;
                 s_lobby_state.slots[slot].ready = 0;
                 s_lobby_state.slots[slot].loaded = 0;
+                s_lobby_state.slots[slot].watch_next = 0;   /* not the seat's last player's */
                 s_lobby_state.slots[slot].chr_id = seat_chrs[s];
                 s_lobby_state.slots[slot].owner_slot = (uint8_t)assigned_slots[0];
                 if (!s_slot_grace_us[slot]) {
@@ -5215,8 +5291,9 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 slot->is_bot = netbufReadU8(&buf);
                 slot->owner_slot = netbufReadU8(&buf);
                 slot->handicap = netbufReadU8(&buf);
+                slot->watch_next = netbufReadU8(&buf);
                 slot->ping_ms = netbufReadU16(&buf);
-                if (!netHandicapValid(slot->handicap, netHealthCount())) valid = false;
+                if (!netHandicapValid(slot->handicap, netHealthCount()) || slot->watch_next > 1) valid = false;
                 if (slot->connected > 1 || slot->ready > 1 || slot->loaded > 1 || slot->spectator > NET_SPECTATOR_PERMANENT || slot->eliminated > 1 || slot->is_bot > 1 || slot->team > NET_TEAM_NONE || slot->chr_id >= netCharacterCount() || (slot->owner_slot >= GEVR_MAX_PLAYERS && slot->owner_slot != 0xFF)) valid = false;
                 for (int k = 0; k < 4; k++) {
                     slot->loadout[k] = netbufReadU8(&buf);
@@ -5275,6 +5352,12 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             uint8_t team = netbufReadU8(&buf);
             if (netIsHost() && !buf.error && size == 9 && netPeerOwnsSlot(peer, slot_id))
                 netSetSlotTeam(slot_id, team);
+            break;
+        }
+        case NET_MSG_LOBBY_WATCH: {
+            uint8_t want = netbufReadU8(&buf);
+            if (netIsHost() && !buf.error && size == 9 && want <= 1 && netPeerOwnsSlot(peer, slot_id))
+                netSetSlotWatch(slot_id, want);
             break;
         }
         case NET_MSG_LOBBY_HANDICAP: {
