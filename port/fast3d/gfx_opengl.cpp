@@ -800,21 +800,38 @@ static struct ShaderProgram* s_curPrg;
 /* The staged ring's buffers (see s_stageRing), and where the kept passes'
  * ring draws are: the segment, and how much of it they use. */
 static GLuint s_stageVbo[GEVR_PM_SEGMENTS];
+/* Vision Pro: the staged ring always (its VR needs it). Every other GL without a
+ * mapped ring keeps glBufferData per draw, as before 0.5.35, and has the staged
+ * ring (s_stageSegment a segment) only while a flat frame wants frames between
+ * ticks (gfx_opengl_staged_ring_want). */
+static bool s_stageAlways;
+static GLsizeiptr s_stageSegment;
+static GLsizeiptr s_stageCap[GEVR_PM_SEGMENTS];   // each segment's GL buffer's size
 static int s_eyeSeg = -1, s_scopeSeg = -1, s_replaySeg = -1;
 static GLsizeiptr s_eyeNeed, s_scopeNeed;
 static inline GLsizeiptr gevr_pm_base(void) { return s_stageRing ? (GLsizeiptr)s_pmSeg * s_pmSegSize : 0; }
 /* The buffer a replay's ring draws come from: the mapped ring itself, or a
- * staged segment, uploaded whole when it has grown past what was sent. */
+ * staged segment's own buffer. A segment goes up once a game frame, then only
+ * what each refresh appends (gevr_interp_rewrite): nothing below an offset
+ * already sent changes before the segment's next turn. The buffer grows by half
+ * again when a frame outgrows it, which sends the segment whole once. */
 static GLuint gevr_ring_replay_vbo(int seg, GLsizeiptr need)
 {
     s_replaySeg = seg;
     if (!s_stageRing || seg < 0 || seg >= GEVR_PM_SEGMENTS) return opengl_vbo;
     if (!s_stageVbo[seg]) glGenBuffers(1, &s_stageVbo[seg]);
     glBindBuffer(GL_ARRAY_BUFFER, s_stageVbo[seg]);
+    need = std::min(need, s_pmSegSize);
+    const uint8_t* const data = s_pmPtr + (size_t)seg * (size_t)s_pmSegSize;
+    if (need > s_stageCap[seg]) {
+        const GLsizeiptr cap = std::min(s_pmSegSize, std::max(need + need / 2, (GLsizeiptr)1 << 20));
+        glBufferData(GL_ARRAY_BUFFER, cap, NULL, GL_STREAM_DRAW);
+        s_stageCap[seg] = cap;
+        s_stageUploaded[seg] = 0;
+    }
     if (s_stageUploaded[seg] < need) {
-        const GLsizeiptr used = std::max(s_stageUsed[seg], need);
-        glBufferData(GL_ARRAY_BUFFER, used, s_pmPtr + (size_t)seg * (size_t)s_pmSegSize, GL_STREAM_DRAW);
-        s_stageUploaded[seg] = used;
+        glBufferSubData(GL_ARRAY_BUFFER, s_stageUploaded[seg], need - s_stageUploaded[seg], data + s_stageUploaded[seg]);
+        s_stageUploaded[seg] = need;
     }
     return s_stageVbo[seg];
 }
@@ -954,6 +971,7 @@ static uint16_t s_interpMeshSlot;       // gfx_pc.cpp: the static mesh drawn nex
 static std::vector<float> s_interpFloats;
 static std::vector<uint16_t> s_interpSlots;
 static uint32_t s_keepInterp, s_keepInterpFloat;   // gevr_eye_keep: the draw's, 0 none
+static uint32_t s_eyeRecGen;            // each recording of the eye or flat pass (gevr_interp_rewrite)
 extern "C" void gfx_opengl_interp_batch(const uint16_t* slots) { s_interpBatch = slots; }
 static int s_interpMeshSkin;             // ... and its skin's bones (gevrInterpSkin), 0 none
 extern "C" void gfx_opengl_interp_mesh_slot(uint16_t slot, int skin) { s_interpMeshSlot = slot; s_interpMeshSkin = skin; }
@@ -4029,6 +4047,7 @@ void gfx_vr_eye_record(bool on, const float* proj, bool invert_y, const float* p
         s_eyeVolBatches.clear();
         s_interpFloats.clear();
         s_interpSlots.clear();
+        ++s_eyeRecGen;   // a new recording: its rewrites are written anew (gevr_interp_rewrite)
         s_eyeReady = false;
         s_eyeSpilled = false;
         s_eyeClearDepth = false;
@@ -4088,6 +4107,45 @@ bool gfx_vr_eye_replay_ready(void)
  * upside down holds -y, which is the projection with its y row negated: the redraw's
  * rebuilding (y / P11) and its projecting again then both come out that way up.
  */
+/*
+ * The staged ring on a GL without a mapped one, other than the Vision Pro's
+ * (s_stageAlways): made when a flat frame wants frames between ticks and let go
+ * when it no longer does, so with high refresh off or at 60 Hz such a build
+ * draws as before 0.5.35 (glBufferData per draw, nothing kept, no ring
+ * memory). gfx_pc.cpp calls it before a frame's first draw.
+ */
+extern "C" void gfx_opengl_staged_ring_want(bool want)
+{
+    if (s_stageAlways || s_stageSegment == 0 || want == s_stageRing) return;
+    if (want) {
+        s_pmPtr = (uint8_t *)malloc((size_t)s_stageSegment * GEVR_PM_SEGMENTS);
+        if (s_pmPtr == NULL) {
+            s_stageSegment = 0;   // no memory for it: as before, for good
+            sysLogPrintf(LOG_WARNING, "GL: no memory for the staged vertex ring: frames between ticks off");
+            return;
+        }
+        s_stageRing = true;
+        s_pmSegSize = s_stageSegment;
+    } else {
+        free(s_pmPtr);
+        s_pmPtr = NULL;
+        s_stageRing = false;
+        s_pmSegSize = 0;
+        for (int i = 0; i < GEVR_PM_SEGMENTS; i++) {
+            if (s_stageVbo[i]) glDeleteBuffers(1, &s_stageVbo[i]);
+            s_stageVbo[i] = 0;
+        }
+        glBindBuffer(GL_ARRAY_BUFFER, opengl_vbo);
+    }
+    for (int i = 0; i < GEVR_PM_SEGMENTS; i++) s_stageUsed[i] = s_stageUploaded[i] = s_stageCap[i] = 0;
+    s_pmSeg = -1;
+    s_pmOff = 0;
+    s_pmFrame = 0xffffffffu;
+    s_eyeSeg = s_scopeSeg = s_replaySeg = -1;
+    s_eyeReady = false;   // nothing kept from the other way
+    sysLogPrintf(LOG_NOTE, "GL: staged vertex ring %s", want ? "on (frames between ticks)" : "off");
+}
+
 void gfx_flat_record(bool on, const float* proj, bool invert_y, const float* presentation)
 {
     gevr_mesh_settle();
@@ -4097,6 +4155,7 @@ void gfx_flat_record(bool on, const float* proj, bool invert_y, const float* pre
         s_eyeVolBatches.clear();
         s_interpFloats.clear();
         s_interpSlots.clear();
+        ++s_eyeRecGen;   // a new recording: its rewrites are written anew (gevr_interp_rewrite)
         s_eyeReady = false;
         s_eyeSpilled = false;
         s_eyeClearDepth = false;
@@ -4479,28 +4538,63 @@ static void gevr_replay_clear_depth(void)
  * Returns the bytes of the segment the replay reads.
  */
 static std::vector<GLint> s_interpFirst;
+static std::vector<uint8_t> s_interpMoved;
+static uint32_t s_interpRewritten = 0xffffffffu, s_interpRewrittenGen;
+static GLsizeiptr s_interpRewriteNeed;
 static GLsizeiptr gevr_interp_rewrite(void)
 {
+    // Once a refresh: the second eye of an emulated multiview replay (Vision Pro), or
+    // any pass drawing the same refresh again, reads the same rewrite.
+    const uint32_t serial = gevrInterpRedrawSerial();
+    if (serial == s_interpRewritten && s_interpRewrittenGen == s_eyeRecGen && s_interpFirst.size() == s_eyeDraws.size()) {
+        return s_interpRewriteNeed;
+    }
+    s_interpRewritten = serial;
+    s_interpRewrittenGen = s_eyeRecGen;
     s_interpFirst.assign(s_eyeDraws.size(), -1);
     GLsizeiptr need = s_eyeNeed;
-    if (s_interpSlots.empty() || s_pmPtr == NULL || s_eyeSeg < 0 || s_pmSeg != s_eyeSeg) return need;
+    s_interpRewriteNeed = need;
+    if (s_interpSlots.empty() || s_pmPtr == NULL || s_eyeSeg < 0 || s_pmSeg != s_eyeSeg || gevrInterpRedrawMoving() == 0) {
+        return need;
+    }
     const GLsizeiptr base = gevr_pm_base(), end = (GLsizeiptr)(s_pmSeg + 1) * s_pmSegSize;
+    // what moves, and room for all of it: a segment that cannot hold every moved draw
+    // leaves them all as the frame drew them (the refresh as a still), never a prop
+    // half moved and half not
+    s_interpMoved.assign(s_eyeDraws.size(), 0);
+    GLsizeiptr total = 0;
     for (size_t i = 0; i < s_eyeDraws.size(); i++) {
         const GevrEyeDraw& d = s_eyeDraws[i];
         if (!d.interp || d.mesh || d.volumetric || d.prg == NULL) continue;
+        const uint16_t* slots = &s_interpSlots[d.interp - 1];
+        bool any = false;
+        for (GLsizei v = 0; v < d.count && !any; v++) any = gevrInterpRedrawFix(slots[v]) != NULL;
+        if (!any) continue;
+        s_interpMoved[i] = 1;
+        const GLsizeiptr stride = (GLsizeiptr)((size_t)d.prg->num_floats * sizeof(float));
+        total += stride * (d.count + 1);   // its vertices and its alignment at most
+    }
+    if (total == 0) return need;
+    if (s_pmOff + total > end) {
+        static unsigned s_full;
+        ++s_full;
+        if (!(s_full & (s_full - 1)))   // the 1st, 2nd, 4th...
+            sysLogPrintf(LOG_WARNING, "interp: a refresh's moved vertices outgrew the %d MB segment (%u so far): "
+                         "drawn as the game frame placed them", (int)(s_pmSegSize >> 20), s_full);
+        return need;
+    }
+    for (size_t i = 0; i < s_eyeDraws.size(); i++) {
+        if (!s_interpMoved[i]) continue;
+        const GevrEyeDraw& d = s_eyeDraws[i];
         // its view's projection, as the kept draws hold y (gfx_flat_record)
         const float* P = s_viewMode ? s_viewProj[d.view] : s_eyeProj;
         const float p00 = P[0], p11 = P[5], p22 = P[10], p32 = P[14];
         if (fabsf(p00) < 1e-6f || fabsf(p11) < 1e-6f) continue;
         const uint16_t* slots = &s_interpSlots[d.interp - 1];
-        bool any = false;
-        for (GLsizei v = 0; v < d.count && !any; v++) any = gevrInterpRedrawFix(slots[v]) != NULL;
-        if (!any) continue;
         const size_t nf = (size_t)d.prg->num_floats;
         const GLsizeiptr stride = (GLsizeiptr)(nf * sizeof(float));
         const GLsizeiptr bytes = stride * d.count;
         const GLsizeiptr off = base + (s_pmOff - base + stride - 1) / stride * stride;
-        if (off + bytes > end) break;   // the segment is full: the rest as the frame drew them
         float* out = (float*)(s_pmPtr + off);   // written, never read (write-combined memory)
         const float* in = &s_interpFloats[d.interpFloat];
         memcpy(out, in, (size_t)bytes);
@@ -4521,6 +4615,7 @@ static GLsizeiptr gevr_interp_rewrite(void)
         s_interpFirst[i] = (GLint)((off - base) / stride);
         need = s_pmOff - base;
     }
+    s_interpRewriteNeed = need;
     return need;
 }
 
@@ -6016,13 +6111,22 @@ static void gfx_opengl_init(void) {
         }
         // No mapped ring (Vision Pro, iPhone and Apple TV on ANGLE, WebGL2, a
         // driver without buffer storage): the staged ring (see s_stageRing), so
-        // frames between game ticks can still be drawn (docs/high-refresh.md)
+        // frames between game ticks can still be drawn (docs/high-refresh.md).
+        // The Vision Pro's always; the others' only while they are wanted.
         if (!s_pmPtr) {
+#ifdef GEVR_VISIONOS
             s_pmPtr = (uint8_t *)malloc((size_t)segment * GEVR_PM_SEGMENTS);
-            s_stageRing = s_pmPtr != NULL;
+            s_stageRing = s_stageAlways = s_pmPtr != NULL;
             if (s_stageRing) s_pmSegSize = segment;
+#else
+            s_stageSegment = segment;
+#endif
         }
-        if (s_stageRing) {
+        if (s_stageSegment) {
+            sysLogPrintf(LOG_NOTE, "GL: persistent vertex buffer off (glBufferData per draw); "
+                         "staged (3 x %d MB in memory) while frames between ticks are wanted",
+                         (int)(s_stageSegment >> 20));
+        } else if (s_stageRing) {
             sysLogPrintf(LOG_NOTE, "GL: persistent vertex buffer staged (3 x %d MB in memory, a segment a replay)",
                          (int)(s_pmSegSize >> 20));
         } else if (s_pmPtr) {

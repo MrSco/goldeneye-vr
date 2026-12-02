@@ -232,6 +232,7 @@ void gfx_flat_record(bool on, const float* proj, bool invert_y, const float* pre
 extern "C" int flatHighRefreshWanted(void);                         // flat_window.cpp
 extern "C" int flatRedrawFrame(void);                               // flat_headset.c
 extern "C" void flatInterpFrameBegin(int keep);                     // flat_headset.c
+extern "C" void gfx_opengl_staged_ring_want(bool want);               // gfx_opengl.cpp
 extern "C" { int g_gevrFlatPresentRedraw; }                         // flat_render.cpp's test burst
 extern "C" void flatLookDelta(float yaw, float pitch, float out[16]);
 extern "C" int flatPresentationDelta(float out[16]);                // flat_headset.c
@@ -2657,6 +2658,7 @@ static void gevr_interp_matrix(uint8_t parameters, const int32_t* addr) {
 
 /* a tag opened or closed: nothing loaded before it belongs to what follows */
 static void gevr_interp_tag(uint32_t tag) {
+    if (!gevrInterpEnabled()) return;   // off: nothing kept, nothing to split
     if ((tag & 0x8000u) != 0 && (int)(tag & 0xFFu) != gevrInterpView()) {
         gfx_flush();   // a view's draws are kept with its own camera (gfx_opengl.cpp gevr_cur_view)
     }
@@ -6804,6 +6806,27 @@ extern "C" void gfx_run(Gfx* commands) {
     rdp.viewport_or_scissor_changed = true;
     rendering_state.viewport = {};
     rendering_state.scissor = {};
+#ifdef GEVR_FLAT
+    // a GL without a mapped ring (the web, iPhone, Apple TV) keeps the staged one only
+    // while a flat frame wants frames between ticks; a stereo frame never takes it
+    gfx_opengl_staged_ring_want(!(vr_is_initialized() && gfx_rapi->is_multiview() && !gevr_pc_flat())
+                                && flatHighRefreshWanted() != 0);
+#endif
+    {
+        // frames between ticks: the most slots a game frame kept, and props refused for
+        // want of them (GEVR_INTERP_PROP_RESERVE), each time either grows past a mark
+        static unsigned s_peakLogged, s_overflowLogged;
+        const unsigned peak = gevrInterpPeakSlots(), overflows = gevrInterpOverflows();
+        if (peak >= s_peakLogged + 512) {
+            s_peakLogged = peak / 512 * 512;
+            sysLogPrintf(LOG_NOTE, "interp: up to %u slots a frame (of %u)", peak, (unsigned)GEVR_INTERP_SLOTS);
+        }
+        if (overflows > s_overflowLogged && !(overflows & (overflows - 1))) {
+            sysLogPrintf(LOG_WARNING, "interp: %u props past the %u slots drawn as the game placed them",
+                         overflows, (unsigned)GEVR_INTERP_SLOTS);
+        }
+        s_overflowLogged = overflows;
+    }
 
     if (vr_is_initialized() && gfx_rapi->is_multiview() && !gevr_pc_flat()) {
         // --- PATH VR + MULTIVIEW ---

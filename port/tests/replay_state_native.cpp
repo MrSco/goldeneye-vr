@@ -7,7 +7,7 @@
 #include <map>
 #include "gfx_rendering_api.h"
 using GLint=int; using GLuint=unsigned; using GLenum=unsigned;
-using GLsizei=int; using GLboolean=bool; using GLfloat=float;
+using GLsizei=int; using GLboolean=bool; using GLfloat=float; using GLsizeiptr=long;
 enum { GL_FALSE=0, GL_TRUE=1, GL_LEQUAL=2, GL_ONE=3, GL_ZERO=4,
     GL_VERTEX_ARRAY_BINDING=5, GL_DEPTH_FUNC, GL_BLEND_SRC_RGB, GL_BLEND_DST_RGB,
     GL_BLEND_SRC_ALPHA, GL_BLEND_DST_ALPHA, GL_POLYGON_OFFSET_FACTOR,
@@ -61,6 +61,15 @@ static GLuint opengl_vao=7,opengl_vbo=9,s_boundTex[2]={777,888};
 static int s_eyeSeg=-1; static long s_eyeNeed;
 static GLuint gevr_ring_replay_vbo(int,long) { return opengl_vbo; }
 static void gevr_ring_replay_done(void) {}
+/* gfx_opengl.cpp, frames between ticks (gevr_interp.h): one view, nothing moving here */
+#define GEVR_VIEW_NONE 8
+static bool s_viewMode;
+static float s_viewProj[GEVR_VIEW_NONE + 1][16], s_viewVP[GEVR_VIEW_NONE + 1][16], s_viewMove[GEVR_VIEW_NONE + 1][16];
+static std::vector<GLint> s_interpFirst;
+static GLsizeiptr gevr_interp_rewrite(void) { s_interpFirst.assign(s_eyeDraws.size(), -1); return s_eyeNeed; }
+static const float* gevrInterpRedrawFix(uint16_t) { return nullptr; }
+static const float* gevrInterpRedrawSkin(int) { return nullptr; }
+static void gevr_interp_fix_mesh(GfxMeshDrawParams*, uint16_t, const float*, int) {}
 static int gCurIsMenuLoc=23,gevrZDebugMode=0,s_activeTexUnit=1;
 static GLuint boundTex[2]={777,888},boundProgram;
 static int activeTexture=1,textureCalls,filterCalls,issued,depthClears;
