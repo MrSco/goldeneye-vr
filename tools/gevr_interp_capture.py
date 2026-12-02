@@ -3,7 +3,8 @@
 
 The game ticks at 60 Hz; on a faster screen each refresh must show the world between
 its last two game frames, guards and doors included, not only the camera. A copy
-plays into Dam (Agent), stands still, wakes the guards with a shot, and keeps every
+plays into Dam (Agent), stands still, wakes the guards with a shot (then throws them
+down, then sets off two grenade blasts: fire, smoke and debris), and keeps every
 frame shown for a while (the input script's "burst": game frames and the frames
 between them, with the alpha each showed). A second copy does the same with
 GEVR_INTERP_OFF (only the camera moves between ticks, the #274 behaviour): the
@@ -65,6 +66,7 @@ SCRIPT = """0 axis leftx 0 1
 46700 axis righttrigger 1 150
 47000 burst stirred {frames}
 50500 burst falling {long}
+54000 burst boom {frames}
 58000 shot end
 59000 quit
 """
@@ -79,6 +81,7 @@ FILES = [
     (43.0, 'gevr_cheat.txt', 'invincible spawn3 arm'),
     (44.5, 'gevr_warp.txt', 'at 20167 60 16893 90'),
     (50.6, 'gevr_cheat.txt', 'kill'),   # the guards still standing are thrown down (the second burst's mover)
+    (53.6, 'gevr_cheat.txt', 'boom2'),  # two grenade blasts ahead: fire, smoke, debris (the third burst's)
 ]
 
 
@@ -318,7 +321,7 @@ def main():
 
     # each view on its own (split screen: player 1 above, player 2 below)
     views = [('top', 0, 2), ('bottom', 1, 2)] if args.split else [('', 0, 1)]
-    for name in (('turning', 'walking') if args.split else ('stirred', 'falling')):
+    for name in (('turning', 'walking') if args.split else ('stirred', 'falling', 'boom')):
         frames, rows = burst(on, name)
         cframes, crows = burst(off, name)
         if frames is None or cframes is None:
@@ -346,7 +349,11 @@ def main():
                 continue
             check(f'b. {name_v}: moves on every refresh', r['repeats'] <= len(rows) // 24 and r['exact'] <= len(rows) // 24,
                   f'{r["repeats"]} still frames, {r["exact"]} exact repeats')
-            check(f'c. {name_v}: no snap', r['biggest'] < 4.0, f'largest step {r["biggest"]:.1f}x the steps around it')
+            if name == 'boom':
+                # a blast's new flames appear on its ticks, whole: a step there is the game's
+                log(f'c. {name_v}: largest step {r["biggest"]:.1f}x the steps around it (flames appear on ticks)')
+            else:
+                check(f'c. {name_v}: no snap', r['biggest'] < 4.0, f'largest step {r["biggest"]:.1f}x the steps around it')
             check(f'd. {name_v}: alpha climbs', r['bad_alpha'] == 0, f'{r["bad_alpha"]} out of order')
 
     failed = [n for n, ok in results if not ok]

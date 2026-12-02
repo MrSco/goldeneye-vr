@@ -97,6 +97,11 @@ static void test_tags(void)
     assert(GEVR_INTERP_TAG_PROP(5, 1) != GEVR_INTERP_TAG_PROP(6, 0));
     /* glass shards (200 at most) past every prop index and below the bodies */
     assert(GEVR_INTERP_SHARD_BASE >= 1600 && GEVR_INTERP_SHARD_BASE + 200 <= GEVR_INTERP_BODY_BASE);
+    /* effect parts (explosion.c): past the props, in order, before the shards */
+    assert(GEVR_INTERP_FLARE_BASE >= 1600 && GEVR_INTERP_FLARE_BASE + 100 * 40 <= GEVR_INTERP_PUFF_BASE);
+    assert(GEVR_INTERP_PUFF_BASE + 100 * 10 <= GEVR_INTERP_FLECK_BASE);
+    assert(GEVR_INTERP_FLECK_BASE + 200 <= GEVR_INTERP_FLECK_END && GEVR_INTERP_FLECK_END <= GEVR_INTERP_SHARD_BASE);
+    assert(GEVR_INTERP_TAG_EFFECT(GEVR_INTERP_FLARE_BASE) != GEVR_INTERP_TAG_PROP(1599, 0));
     /* ragdoll bodies (24 at most) past every prop index, within the tag's 13 bits */
     assert(GEVR_INTERP_TAG_BODY(0) != GEVR_INTERP_TAG_PROP(1599, 0) && GEVR_INTERP_BODY_BASE > 1600);
     assert(GEVR_INTERP_BODY_BASE + 23 <= 0x1FFF && GEVR_INTERP_TAG_BODY(23) == GEVR_INTERP_TAG_PROP(GEVR_INTERP_BODY_BASE + 23, 0));
@@ -295,6 +300,27 @@ static void test_joints(void)
     apply(gevrInterpTickFix(s2), eye, got);
     to_eye(&cam, j2, want);
     expect_eye(got, want, 1e-3, "joint 2 pairs with joint 2");
+
+    /* an effect (a fleck of debris, explosion.c): no model's matrices, its own from
+     * the frame's pool, which looks like a different joint each frame; it is the
+     * same fleck, and pairs */
+    send_cam(0, &cam, 52, 0);
+    gevrInterpFrameBegin(t0 + 2 * TICK, P144, 1);
+    gevrInterpTag(GEVR_INTERP_TAG_VIEW(0));
+    gevrInterpTag(GEVR_INTERP_TAG_EFFECT(GEVR_INTERP_FLECK_BASE + 3));
+    make_mp(&cam, j0, mp); gevrInterpMatrix(mp, 37);
+    gevrInterpTag(GEVR_INTERP_TAG_NONE);
+    send_cam(0, &cam, 53, 0);
+    gevrInterpFrameBegin(t0 + 3 * TICK, P144, 1);
+    gevrInterpTag(GEVR_INTERP_TAG_VIEW(0));
+    gevrInterpTag(GEVR_INTERP_TAG_EFFECT(GEVR_INTERP_FLECK_BASE + 3));
+    make_mp(&cam, j1, mp); const uint16_t fleck = gevrInterpMatrix(mp, 52);
+    gevrInterpTag(GEVR_INTERP_TAG_NONE);
+    assert(fleck && gevrInterpTickFix(fleck));
+    to_eye(&cam, j1, eye);
+    apply(gevrInterpTickFix(fleck), eye, got);
+    to_eye(&cam, j0, want);
+    expect_eye(got, want, 1e-3, "a fleck pairs with itself, wherever the pool put its matrix");
 
     /* a matrix after the tag is closed belongs to nothing */
     make_mp(&cam, j0, mp);

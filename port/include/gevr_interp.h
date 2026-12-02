@@ -27,6 +27,14 @@ extern "C" {
 /* ...g_Props[index], in its opaque (0) or alpha (1) pass */
 #define GEVR_INTERP_TAG_PROP(index, pass) \
     (0x56680000u | 0x4000u | ((((uint32_t)(index)) & 0x1FFFu) << 1) | (((uint32_t)(pass)) & 1u))
+/* ...a part of an effect that is no prop of its own, past g_Props' 1600
+ * indices (explosion.c): a flare of explosion e (40 parts each, 100 explosions),
+ * a puff of smoke s (10 parts each, 100 smokes), a flying fleck of debris (200) */
+#define GEVR_INTERP_FLARE_BASE 1600u
+#define GEVR_INTERP_PUFF_BASE 5600u
+#define GEVR_INTERP_FLECK_BASE 6600u
+#define GEVR_INTERP_FLECK_END 6800u
+#define GEVR_INTERP_TAG_EFFECT(index) GEVR_INTERP_TAG_PROP((uint32_t)(index), 0)
 /* ...a shard of broken glass (glass.c, 200 at most): past g_Props' indices */
 #define GEVR_INTERP_SHARD_BASE 7680u
 #define GEVR_INTERP_TAG_SHARD(piece) GEVR_INTERP_TAG_PROP(GEVR_INTERP_SHARD_BASE + (uint32_t)(piece), 0)

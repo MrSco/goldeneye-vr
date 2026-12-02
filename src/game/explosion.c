@@ -27,6 +27,7 @@
 #include "gevr_dlight.h"
 #include "gevr_dlights.h"
 #include "gevr_blood.h"
+#include "gevr_interp.h"
 #endif
 #include "random.h"
 #include "snd.h"
@@ -246,6 +247,94 @@ Gfx *explosionRenderPart(struct ExplosionPart *arg0, Gfx *gdl, struct coord3d *c
 #define GEVR_HIT_SMOKE_PULL 16.0f       /* ... and its smoke, which grows: at 4 it cut into the wall (user) */
 static s32 s_gevrPartExplosionType;
 f32 g_gevrVolumetricTimeSec = 0.0f;     /* advanced once per lvlRender from g_ClockTimer */
+
+/*
+ * Frames between game ticks (docs/high-refresh.md). A flare or a puff is a quad
+ * the game builds around the part's place each tick, under the room's matrix,
+ * so nothing but its corners says where it is and a faster screen showed it
+ * still between ticks. Each quad is drawn instead under a matrix of its own,
+ * the room's moved to the quad's centre and scaled to its size, tagged with
+ * the part: paired with itself a tick earlier, it moves and grows on every
+ * refresh. The corners become their offsets from that centre at a fixed
+ * radius (GEVR_FX_RADIUS units: the shape within 1/8192 of its size). Its
+ * flipbook frame and fade still change on ticks.
+ * s_gevrPartTag: the part's tag index (GEVR_INTERP_FLARE_BASE..), 0 for none.
+ */
+#define GEVR_FX_RADIUS 4096.0f
+static u32 s_gevrPartTag;
+typedef char gevr_flares_fit[(EXPLOSION_BUFFER_LEN * EXPLOSION_PARTS_LEN
+                              <= GEVR_INTERP_PUFF_BASE - GEVR_INTERP_FLARE_BASE) ? 1 : -1];
+typedef char gevr_puffs_fit[(SMOKE_BUFFER_LEN * SMOKE_PARTS_LEN
+                             <= GEVR_INTERP_FLECK_BASE - GEVR_INTERP_PUFF_BASE) ? 1 : -1];
+typedef char gevr_flecks_fit[(MAX_FLYING_PARTICLES <= GEVR_INTERP_FLECK_END - GEVR_INTERP_FLECK_BASE) ? 1 : -1];
+
+static Gfx *gevrEffectQuadBegin(Gfx *gdl, Vtx *vertices)
+{
+    Mtxf mf;
+    Mtx *m;
+    s32 centre[3];
+    f32 off[4][3];
+    f32 radius = 0.0f, k1;
+    s32 k, v;
+
+    if (s_gevrPartTag == 0)
+    {
+        return gdl;
+    }
+    for (k = 0; k < 3; k++)
+    {
+        s32 sum = 0;
+        for (v = 0; v < 4; v++)
+        {
+            sum += vertices[v].v.ob[k];
+        }
+        centre[k] = sum / 4;
+        for (v = 0; v < 4; v++)
+        {
+            off[v][k] = (f32)(vertices[v].v.ob[k] - centre[k]);
+        }
+    }
+    for (v = 0; v < 4; v++)
+    {
+        const f32 r = sqrtf(off[v][0] * off[v][0] + off[v][1] * off[v][1] + off[v][2] * off[v][2]);
+        if (r > radius) radius = r;
+    }
+    if (radius < 1.0f)
+    {
+        radius = 1.0f;   /* a point: drawn as the game had it */
+    }
+    k1 = GEVR_FX_RADIUS / radius;
+    for (v = 0; v < 4; v++)
+    {
+        for (k = 0; k < 3; k++)
+        {
+            const f32 x = off[v][k] * k1;
+            vertices[v].v.ob[k] = (s16)(x >= 0.0f ? x + 0.5f : x - 0.5f);
+        }
+    }
+    matrix_4x4_set_identity(&mf);
+    mf.m[0][0] = mf.m[1][1] = mf.m[2][2] = radius / GEVR_FX_RADIUS;
+    mf.m[3][0] = (f32)centre[0];
+    mf.m[3][1] = (f32)centre[1];
+    mf.m[3][2] = (f32)centre[2];
+    m = dynAllocateMatrix();
+    matrix_4x4_7F058C64();   /* the quad's own: not scaled by the level (matrix_4x4_f32_to_s32) */
+    matrix_4x4_f32_to_s32(mf.m, (s32 (*)[4])m);
+    matrix_4x4_7F058C88();
+    gDPNoOpTag(gdl++, GEVR_INTERP_TAG_EFFECT(s_gevrPartTag));
+    gSPMatrix(gdl++, osVirtualToPhysical((void*)m), G_MTX_PUSH | G_MTX_MUL | G_MTX_MODELVIEW);
+    return gdl;
+}
+
+static Gfx *gevrEffectQuadEnd(Gfx *gdl)
+{
+    if (s_gevrPartTag != 0)
+    {
+        gSPPopMatrix(gdl++, G_MTX_MODELVIEW);
+        gDPNoOpTag(gdl++, GEVR_INTERP_TAG_NONE);
+    }
+    return gdl;
+}
 
 /*
  * Extract an orthonormal column-major 3x3 view->world rotation matrix from
@@ -1363,8 +1452,13 @@ Gfx *explosionRenderPropExplosion(PropRecord *prop, Gfx *gdl, s32 withalpha)
                 {
 #ifdef GEVR
                     s_gevrPartExplosionType = temp_s5->explosion_type;
+                    s_gevrPartTag = GEVR_INTERP_FLARE_BASE
+                                  + (u32)(temp_s5 - g_ExplosionBuffer) * EXPLOSION_PARTS_LEN + (u32)i;
 #endif
                     gdl = explosionRenderPart(&temp_s5->parts[i], gdl, temp_s6);
+#ifdef GEVR
+                    s_gevrPartTag = 0;
+#endif
                 }
             }
         }
@@ -1538,9 +1632,15 @@ Gfx *explosionRenderPart(struct ExplosionPart *arg0, Gfx *gdl, struct coord3d *c
 	vertices[3].v.tc[0] = 1760;
 	vertices[3].v.tc[1] = 1760;
 
+#ifdef GEVR
+    gdl = gevrEffectQuadBegin(gdl, vertices);
+#endif
     gSPVertex(gdl++, osVirtualToPhysical(vertices), 4, 0);
 
 	gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
+#ifdef GEVR
+    gdl = gevrEffectQuadEnd(gdl);
+#endif
 
 	return gdl;
 }
@@ -1723,9 +1823,15 @@ Gfx *explosionSmokeRenderPart(struct Smoke *smoke, struct SmokePart *smoke_part,
     vertices[3].v.cn[2] = g_SmokeTypes[smoke->smoke_type].b;
     vertices[3].v.cn[3] = sp77;
 
+#ifdef GEVR
+    gdl = gevrEffectQuadBegin(gdl, vertices);
+#endif
     gSPVertex(gdl++, osVirtualToPhysical(vertices), 4, 0);
 
 	gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
+#ifdef GEVR
+    gdl = gevrEffectQuadEnd(gdl);
+#endif
 
 	return gdl;
 }
@@ -2122,7 +2228,13 @@ Gfx *explosionRenderPropSmoke(PropRecord *arg0, Gfx *gdl, s32 withalpha)
     {
         if (smoke->parts[i].size > 0.0f)
         {
+#ifdef GEVR
+            s_gevrPartTag = GEVR_INTERP_PUFF_BASE + (u32)(smoke - g_SmokeBuffer) * SMOKE_PARTS_LEN + (u32)i;
+#endif
             gdl = explosionSmokeRenderPart(smoke, &smoke->parts[i], gdl, temp_s5);
+#ifdef GEVR
+            s_gevrPartTag = 0;
+#endif
         }
         else
         {
@@ -2354,12 +2466,19 @@ Gfx *explosionRenderFlyingParticles(Gfx *gdl)
                 temp_v0_2 = dynAllocateMatrix();
                 matrix_4x4_f32_to_s32(&sp80, (Mtxf *)temp_v0_2);
 
+#ifdef GEVR
+                /* frames between ticks: this fleck, paired with itself a tick earlier */
+                gDPNoOpTag(gdl++, GEVR_INTERP_TAG_EFFECT(GEVR_INTERP_FLECK_BASE + (u32)i));
+#endif
                 gSPMatrix(gdl++, osVirtualToPhysical((void*)temp_v0_2), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
                 gSPVertex(gdl++, osVirtualToPhysical((void*)g_FlyingParticlesBuffer[i].vertex_list), 4, 0)
                 gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
             }
         }
     }
+#ifdef GEVR
+    gDPNoOpTag(gdl++, GEVR_INTERP_TAG_NONE);
+#endif
 
     return gdl;
 }
