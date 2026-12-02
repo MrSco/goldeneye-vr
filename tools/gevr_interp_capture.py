@@ -268,12 +268,15 @@ def analyse(frames, rows):
     # millisecond of the timeline each frame shows (the presents come unevenly here, and a
     # game frame takes longer to draw than a frame between, so not per present), against
     # the frames around it: what moves speeds up and slows down over a burst (guards
-    # stirring, then standing), a snap is a step its neighbours do not take
+    # stirring, then standing), a snap is a step its neighbours do not take, nor the
+    # step before it (motion that stops after speeding up leaves still frames around
+    # its last step: the median alone took that for a snap)
     rates = {i: steps[i - 1] / max((rows[i]['shown'] - rows[i - 1]['shown']) / 1000.0, 0.5) for i in judged}
     biggest = 0.0
     for i, rate in rates.items():
         near = [v for j, v in rates.items() if j != i and abs(j - i) <= 6]
         local = float(np.median(near)) if near else rate
+        local = max(local, rates.get(i - 1, 0.0))
         if local > 0:
             biggest = max(biggest, rate / local)
     out['biggest'] = biggest
