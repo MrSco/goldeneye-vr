@@ -1,5 +1,5 @@
 """Frames between game ticks, captured: a hidden copy of the PC game on a fast screen (docs/high-refresh.md).
-    python tools/gevr_interp_capture.py <folder with GoldenEyeVR.exe> [--rom ROM.z64] [--keep]
+    python tools/gevr_interp_capture.py <folder with GoldenEyeVR.exe> [--rom ROM.z64] [--split] [--bean DIR] [--keep]
 
 The game ticks at 60 Hz; on a faster screen each refresh must show the world between
 its last two game frames, guards and doors included, not only the camera. A copy
@@ -11,13 +11,22 @@ control. Checks, on the pixels that move during the burst:
   a. frames between ticks are drawn (the screen runs faster than the game);
   b. what moves, moves on every refresh: no shown frame equals the one before it
      while something is moving (the control shows the repeats it would have);
-  c. no snap: no step between two refreshes is far larger than the typical step
+  c. no snap: no step between two refreshes is far larger than the steps around it
      (a pair blended wrong, or a frame shown out of order, jumps);
   d. the timeline climbs between game frames and stays in [-1, 1] (below 0: between
      the two frames before last, as the delay is longer than a tick at 144 Hz);
   e. no crash.
 The window stays hidden and nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK);
 the run folders are made in a temp folder (kept with --keep or on a failure).
+
+--split: couch co-op on Dam, two pads, two views (one above the other). No view is the
+mouse's, so each view's camera moves between ticks as the interpolator has it: both
+players turn, then walk, and every check above is made on each view on its own. The
+control (GEVR_INTERP_OFF) draws nothing between ticks in split screen.
+
+--bean DIR: the XBLA art (Project Bean: GPU-skinned guards, whose bones are blended with
+their bodies) from DIR, the extracted XBLA files (the main checkout's build/xbla-files),
+linked into each run folder for the run only.
 """
 import argparse
 import os
@@ -70,13 +79,62 @@ FILES = [
 ]
 
 
+# couch co-op of two on Dam (Agent), as tools/gevr_split_playtest.py plays it; then both
+# players turn (player 1 right, player 2 left), then back away (from the walls they
+# face) turning the other way
+SPLIT_SCRIPT = """0 axis leftx 0 1
+0 axis2 leftx 0 1
+6000 pad start 100
+8000 pad start 100
+10000 pad start 100
+12000 pad start 100
+14000 pad start 100
+16000 pad dpdown 60
+17000 pad a 100
+20000 pad dpdown 60
+22000 pad a 100
+25000 pad2 a 100
+27000 pad start 100
+30000 pad a 100
+33000 pad a 100
+36000 pad a 100
+39000 pad start 100
+51000 pad start 100
+58000 shot both_playing
+60000 axis rightx 0.45 3500
+60000 axis2 rightx -0.45 3500
+61000 burst turning {frames}
+64500 axis lefty 1 4000
+64500 axis2 lefty 1 4000
+64500 axis rightx -0.3 4000
+64500 axis2 rightx 0.3 4000
+65500 burst walking {frames}
+70000 quit
+"""
+
+
 def log(msg):
     print(msg, flush=True)
 
 
-def run_copy(exe_dir, rom, folder, env_extra, timeout=120):
+def bean_link(folder):
+    return Path(folder) / 'texture-packs' / 'ge007-bean' / 'files'
+
+
+def bean_unlink(folder):
+    """the XBLA files' link out of a run folder (never followed into the files)"""
+    link = bean_link(folder)
+    if os.path.lexists(link) or link.is_dir():
+        if os.name == 'nt':
+            subprocess.run(['cmd', '/c', 'rmdir', str(link)], check=True)
+        else:
+            os.unlink(link)
+
+
+def run_copy(exe_dir, rom, folder, env_extra, timeout=120, split=False, bean=None):
     folder = Path(folder)
     if folder.exists():
+        bean_unlink(folder)
         shutil.rmtree(folder)
     (folder / 'data').mkdir(parents=True)
     shutil.copy2(exe_dir / EXE, folder / EXE)
@@ -86,8 +144,15 @@ def run_copy(exe_dir, rom, folder, env_extra, timeout=120):
     # a hidden window's swap does not wait for the screen (Auto measures ~70 fps and steps
     # down to 60): the frame timer paces it at the screen's rate instead
     (folder / 'goldeneye.ini').write_text(f'[Video]\nDefaultWidth={W}\nDefaultHeight={H}\nDefaultFullscreen=0\nVSync=0\n')
-    (folder / 'goldeneye-vr.ini').write_text(f'[VR]\nFrameRate={HZ}\n')
-    (folder / 'script.txt').write_text(SCRIPT.format(frames=FRAMES, long=FRAMES * 2))
+    (folder / 'goldeneye-vr.ini').write_text(f'[VR]\nFrameRate={HZ}\n' + ('XblaVisualsMode=1\n' if bean else ''))
+    if bean:
+        bean_link(folder).parent.mkdir(parents=True)
+        if os.name == 'nt':
+            subprocess.run(['cmd', '/c', 'mklink', '/J', str(bean_link(folder)), str(Path(bean).resolve())],
+                           check=True, stdout=subprocess.DEVNULL)
+        else:
+            os.symlink(Path(bean).resolve(), bean_link(folder))
+    (folder / 'script.txt').write_text((SPLIT_SCRIPT if split else SCRIPT).format(frames=FRAMES, long=FRAMES * 2))
     env = dict(os.environ)
     for k in ('GEVR_FRIENDS_URL', 'GEVR_LOBBY_URL', 'GEVR_REPORTS_URL'):
         env[k] = 'http://127.0.0.1:9'
@@ -98,7 +163,8 @@ def run_copy(exe_dir, rom, folder, env_extra, timeout=120):
     with open(folder / 'out.txt', 'wb') as out:
         p = subprocess.Popen([str(folder / EXE), '--portable', '--hidden', '--no-launcher', '--input-script', 'script.txt'],
                              cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
-        timers = [threading.Timer(at, lambda n=name, t=text: (folder / n).write_text(t + '\n')) for at, name, text in FILES]
+        timers = [threading.Timer(at, lambda n=name, t=text: (folder / n).write_text(t + '\n'))
+                  for at, name, text in ([] if split else FILES)]
         for t in timers:
             t.start()
         try:
@@ -108,6 +174,7 @@ def run_copy(exe_dir, rom, folder, env_extra, timeout=120):
             code = 'timeout'
         for t in timers:
             t.cancel()
+    bean_unlink(folder)
     return code
 
 
@@ -193,10 +260,17 @@ def analyse(frames, rows):
     out['repeats'] = sum(1 for i in judged if steps[i - 1] < 0.05 * max(typical, 1e-6))
     # a snap is a step far larger than the time it shows passing allows: the steps per
     # millisecond of the timeline each frame shows (the presents come unevenly here, and a
-    # game frame takes longer to draw than a frame between, so not per present)
+    # game frame takes longer to draw than a frame between, so not per present), against
+    # the frames around it: what moves speeds up and slows down over a burst (guards
+    # stirring, then standing), a snap is a step its neighbours do not take
     rates = {i: steps[i - 1] / max((rows[i]['shown'] - rows[i - 1]['shown']) / 1000.0, 0.5) for i in judged}
-    typical_rate = float(np.median(list(rates.values())))
-    out['biggest'] = max(rates.values()) / typical_rate if typical_rate > 0 else 0.0
+    biggest = 0.0
+    for i, rate in rates.items():
+        near = [v for j, v in rates.items() if j != i and abs(j - i) <= 6]
+        local = float(np.median(near)) if near else rate
+        if local > 0:
+            biggest = max(biggest, rate / local)
+    out['biggest'] = biggest
     out['steps'] = steps
     # alpha climbs between game frames
     bad_alpha = 0
@@ -213,6 +287,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('exe_dir')
     ap.add_argument('--rom', default=str(Path(__file__).resolve().parents[1] / '007 - GoldenEye.z64'))
+    ap.add_argument('--split', action='store_true', help='couch co-op, two views')
+    ap.add_argument('--bean', help='the extracted XBLA files (build/xbla-files): Bean art')
     ap.add_argument('--keep', action='store_true')
     args = ap.parse_args()
     exe_dir = Path(args.exe_dir)
@@ -229,31 +305,44 @@ def main():
         log(f'{"PASS" if ok else "FAIL"} {name}{": " + detail if detail else ""}')
 
     on, off = work / 'on', work / 'off'
-    code_on = run_copy(exe_dir, args.rom, on, {})
-    code_off = run_copy(exe_dir, args.rom, off, {'GEVR_INTERP_OFF': '1'})
+    if args.bean and not (Path(args.bean) / 'original').is_dir():
+        sys.exit(f'no XBLA files in {args.bean}')
+    code_on = run_copy(exe_dir, args.rom, on, {}, split=args.split, bean=args.bean)
+    code_off = run_copy(exe_dir, args.rom, off, {'GEVR_INTERP_OFF': '1'}, split=args.split, bean=args.bean)
     check('e. no crash', code_on == 0 and code_off == 0, f'exit {code_on} / control {code_off}')
 
-    for name in ('stirred', 'falling'):
+    # each view on its own (split screen: player 1 above, player 2 below)
+    views = [('top', 0, 2), ('bottom', 1, 2)] if args.split else [('', 0, 1)]
+    for name in (('turning', 'walking') if args.split else ('stirred', 'falling')):
         frames, rows = burst(on, name)
         cframes, crows = burst(off, name)
         if frames is None or cframes is None:
             check(f'{name}: bursts', False, 'missing (the menus did not reach Dam?)')
             continue
-        r, c = analyse(frames, rows), analyse(cframes, crows)
-        log(f'{name}: {r.get("frames")} frames, {r["redraws"]} between ticks, blended area {r["area"]} px, '
-            f'{r.get("active", 0)} frames while something moves; '
-            f'control {c["redraws"]} between ticks, {c["exact"]} of them repeats')
-        check(f'a. {name}: frames between ticks drawn', r['redraws'] >= r['frames'] // 3,
-              f'{r["redraws"]} of {r["frames"]}')
-        check(f'b. {name}: the control repeats (only the camera moves between its ticks)',
-              c['exact'] >= c['redraws'] * 4 // 5, f'{c["exact"]} of {c["redraws"]}')
-        if r.get('still'):
-            check(f'{name}: something moves', False, f'the frames between ticks moved {r["area"]} px')
-            continue
-        check(f'b. {name}: moves on every refresh', r['repeats'] <= len(rows) // 24 and r['exact'] <= len(rows) // 24,
-              f'{r["repeats"]} still frames, {r["exact"]} exact repeats')
-        check(f'c. {name}: no snap', r['biggest'] < 4.0, f'largest step {r["biggest"]:.1f}x the typical')
-        check(f'd. {name}: alpha climbs', r['bad_alpha'] == 0, f'{r["bad_alpha"]} out of order')
+        for label, part, parts in views:
+            h = frames[0].shape[0]
+            vf = [f[h * part // parts: h * (part + 1) // parts] for f in frames]
+            cf = [f[h * part // parts: h * (part + 1) // parts] for f in cframes]
+            name_v = f'{name} {label}'.strip()
+            r, c = analyse(vf, rows), analyse(cf, crows)
+            log(f'{name_v}: {r.get("frames")} frames, {r["redraws"]} between ticks, blended area {r["area"]} px, '
+                f'{r.get("active", 0)} frames while something moves; '
+                f'control {c["redraws"]} between ticks, {c["exact"]} of them repeats')
+            check(f'a. {name_v}: frames between ticks drawn', r['redraws'] >= r['frames'] // 3,
+                  f'{r["redraws"]} of {r["frames"]}')
+            if args.split:
+                check(f'b. {name_v}: the control draws nothing between ticks (split screen stays at 60)',
+                      c['redraws'] == 0 or c['exact'] >= c['redraws'] * 4 // 5, f'{c["redraws"]} between ticks')
+            else:
+                check(f'b. {name_v}: the control repeats (only the camera moves between its ticks)',
+                      c['exact'] >= c['redraws'] * 4 // 5, f'{c["exact"]} of {c["redraws"]}')
+            if r.get('still'):
+                check(f'{name_v}: something moves', False, f'the frames between ticks moved {r["area"]} px')
+                continue
+            check(f'b. {name_v}: moves on every refresh', r['repeats'] <= len(rows) // 24 and r['exact'] <= len(rows) // 24,
+                  f'{r["repeats"]} still frames, {r["exact"]} exact repeats')
+            check(f'c. {name_v}: no snap', r['biggest'] < 4.0, f'largest step {r["biggest"]:.1f}x the steps around it')
+            check(f'd. {name_v}: alpha climbs', r['bad_alpha'] == 0, f'{r["bad_alpha"]} out of order')
 
     failed = [n for n, ok in results if not ok]
     if failed or args.keep:
