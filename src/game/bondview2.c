@@ -19722,8 +19722,11 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
             /* short lines: the headset's HUD panel is narrower than a screen (2026-12-01) */
             extern int gevrSpecCardText(int slot, char *out, int size);
             extern int gevrSpecVrPointed(void);
+            extern int netSlotReady(int slot);
+            extern int netGetLocalSlot(void);
+            const char *join = netSlotReady(netGetLocalSlot()) ? "PLAYING THE NEXT ROUND" : "MENU: PLAY NEXT ROUND";
             if (gevrSpecArena() || !followed)
-                snprintf(label, sizeof(label), "THE WHOLE ARENA\nPOINT + TRIGGER: FOLLOW\nPOINT + GRIP, PULL: EYES\nA/B: PLAYERS  X: EYES  Y: HUD");
+                snprintf(label, sizeof(label), "THE WHOLE ARENA\nPOINT + TRIGGER: FOLLOW\nPOINT + GRIP, PULL: EYES\nA/B: PLAYERS  X: EYES  Y: HUD\n%s", join);
             else
             {
                 /* their card, as a flat screen's (owner, 2026-12-02: the trigger "to get
@@ -19733,17 +19736,8 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
                 snprintf(label, sizeof(label), "FOLLOWING %s\n%s%sGRIP + PULL, X: EYES\nA/B: PLAYERS  STICK: ARENA",
                          followed, card, card[0] ? "\n" : "");
             }
-            {
-                /* the figure a hand points at, named (the browser names them over their heads) */
-                const int pointed = gevrSpecVrPointed();
-                if (pointed >= 0 && (gevrSpecArena() || pointed != netSpectatorFollowing()))
-                {
-                    char line[48];
-                    const char *pn = netGetSlotName(pointed);
-                    snprintf(line, sizeof(line), "\nPOINTING AT %s", pn ? pn : "?");
-                    strncat(label, line, sizeof(label) - strlen(label) - 1);
-                }
-            }
+            /* the figure a hand points at is named over its head (vr_mr.cpp
+             * vr_mr_spectator_tag), not here: a line here moved the others (owner) */
             {
                 extern void gevrPausePlayerStats(int slot, int *points, int *kills, int *losses);
                 s32 order[MAX_PLAYER_COUNT], pts[MAX_PLAYER_COUNT], n = 0, i, j;
@@ -19768,11 +19762,8 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
         }
         else
         {
-            /* the right stick click held: their view on the screen, or around you */
-            extern int gevrSpecEyesScreenMode(void);
-            const char *other = gevrSpecEyesScreenMode() ? "HOLD R-STICK: AROUND YOU" : "HOLD R-STICK: ON A SCREEN";
             if (followed)
-                snprintf(label, sizeof(label), "WATCHING %s\nA/B: PLAYERS  X: DIORAMA\n%s  Y: HUD", followed, other);
+                snprintf(label, sizeof(label), "WATCHING %s\nA/B: PLAYERS  X: DIORAMA\nY: CLEAN HUD", followed);
             else
                 snprintf(label, sizeof(label), "WAITING FOR A PLAYER\nX: DIORAMA  Y: CLEAN HUD");
         }

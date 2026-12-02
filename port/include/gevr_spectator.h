@@ -36,11 +36,12 @@ void gevrSpecBack(void);            /* a player's eyes to the Diorama; a followe
 void gevrSpecStep(int direction);   /* the next (+1) or previous (-1) player, in either view */
 void gevrSpecToggleCleanHud(void);
 /* a headset in a player's eyes (owner, 2026-12-02: "like their first-person view"):
- * their view on the virtual screen, their gun in hand (the default), or standing where
- * they stand in stereo; the right stick click held a second switches (input.c) */
+ * their view on the virtual screen, their gun in hand. Never stereo where they stand:
+ * the world moving under a still body sickens (owner, the same day) */
 int  gevrSpecEyesOnScreen(void);    /* the stereo decision's (bondview2.c): the screen now */
-int  gevrSpecEyesScreenMode(void);  /* 1 the screen, 0 around them */
-int  gevrSpecToggleEyesScreen(void);
+/* the hand whose pointer shows (vr_openxr.cpp: the menu laser's, the controller whose
+ * button was pressed last; flat_headset.c: the right) */
+int  gevrVrPointerHand(void);
 /* a headset's hands at the table: each points like a mouse (a line drawn out of it,
  * vr_mr.cpp); the trigger follows the figure pointed at, the grip plucks it and
  * pulled toward the face watches from its eyes */

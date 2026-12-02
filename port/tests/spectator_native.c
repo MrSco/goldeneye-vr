@@ -69,9 +69,15 @@ void gevrPausePlayerStats(int slot, int *p, int *k, int *l) { *p = 3 - slot; *k 
 int gevrPauseMatchClock(char *t, unsigned n) { snprintf(t, n, "9:00 left"); return 1; }
 int netLocalSeatOfSlot(int slot) { return slot == 3 ? 0 : -1; }
 void vr_mr_spectator_diorama(int stereo, int flat) { s_mrStereo = stereo; s_mrFlat = flat; }
-static int s_mrEyes, s_vrReady;
+static int s_mrEyes, s_vrReady, s_ptrHand = 1, s_tagOn;
+static char s_tagText[32];
 void vr_mr_spectator_eyes(int on) { s_mrEyes = on; }
 int gevrVrReady(void) { return s_vrReady; }
+int gevrVrPointerHand(void) { return s_ptrHand; }
+void vr_mr_spectator_tag(const float at[3], const char *text) {
+    s_tagOn = at && text && text[0];
+    snprintf(s_tagText, sizeof(s_tagText), "%s", s_tagOn ? text : "");
+}
 void vr_mr_flat_view(float p, float d) { (void)p; (void)d; }
 void vr_mr_diorama_orbit(float d) { (void)d; }
 void vr_mr_diorama_spectator_input(float a, float b, float c, float d, float e) { (void)a; (void)b; (void)c; (void)d; (void)e; }
@@ -266,12 +272,20 @@ int main(void) {
         CHECK(gevrSpecHandHover(1) == 1, "a hand pointing at a figure across the table has it");
         CHECK(s_ptrMode[1] == 2 && fabsf(s_ptrEnd[1][2]) < 0.02f && fabsf(s_ptrEnd[1][1] - 3.5f) < 0.02f,
               "its line is drawn to the figure");
-        CHECK(gevrSpecVrPointed() == 1, "the HUD names the figure pointed at");
+        CHECK(gevrSpecVrPointed() == 1 && s_tagOn && !strcmp(s_tagText, netGetSlotName(1)),
+              "the figure pointed at is named over its head");
+        CHECK(s_ptrMode[0] == 0, "the other hand, pointing at no one, draws nothing");
         /* the same hand laid flat (its -Y now straight down): -Z, the old axis, would
          * still have pointed at Bravo; the real pointing axis does not */
         memcpy(s_quat[1], flat, sizeof(flat));
         gevrSpecVrHands(0, 0, 0, 0);
-        CHECK(gevrSpecHandHover(1) == -1 && s_ptrMode[1] == 0, "pointing down at the floor points at no one, and draws no line");
+        CHECK(gevrSpecHandHover(1) == -1 && (s_ptrMode[1] == 1 || s_ptrMode[1] == 4) && !s_tagOn,
+              "pointing down at the floor points at no one: the active hand's faint laser, no name");
+        /* the other controller pressed last: its laser instead (the menu laser's rule) */
+        s_ptrHand = 0;
+        gevrSpecVrHands(0, 0, 0, 0);
+        CHECK(s_ptrMode[1] == 0 && (s_ptrMode[0] == 1 || s_ptrMode[0] == 4), "the laser follows the active hand");
+        s_ptrHand = 1;
         memcpy(s_quat[1], level, sizeof(level));
         gevrSpecVrHands(0, 0, 0, 0);
         /* the trigger follows, and the card has their numbers */
@@ -315,8 +329,6 @@ int main(void) {
         frame();
         CHECK(s_mrFlat == 0 && !gevrSpecWantsPointer() && gevrSpecShowsGun(),
               "the headset's screen is no flat Diorama nor a mouse pointer, and has their gun");
-        CHECK(gevrSpecToggleEyesScreen() == 0 && !gevrSpecEyesOnScreen(), "the stick hold: around you in stereo");
-        CHECK(gevrSpecToggleEyesScreen() == 1 && gevrSpecEyesOnScreen(), "and on the screen again");
         gevrSpecBack();
         frame();
         CHECK(s_mrStereo == 1 && s_mrFlat == 0 && s_mrEyes == 0 && !gevrSpecEyesOnScreen(),
@@ -358,6 +370,6 @@ int main(void) {
     if (fails) { printf("%d failed\n", fails); return 1; }
     printf("PASS: spectator (starts at the Diorama on every screen, a click follows and a second goes into "
            "their eyes, one right click one step, GoldenEye's handedness and picking, prompts by device, "
-           "the arena's floor, a headset's grab to the face, its pointer, trigger, pluck and framing, its eyes on a screen)\n");
+           "the arena's floor, a headset's grab to the face, its pointer, active hand's laser, name tag, trigger, pluck and framing, its eyes on a screen)\n");
     return 0;
 }

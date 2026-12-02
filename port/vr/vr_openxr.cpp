@@ -3339,6 +3339,10 @@ static void vr_pointer_update(void)
     }
 }
 
+/* the hand whose pointer shows: the controller pressed last (a spectator's laser
+ * over the Diorama follows the menu laser's, gevr_spectator.c) */
+extern "C" int gevrVrPointerHand(void) { return g_ptrActive; }
+
 /*
  * The pointer for the front end's cursor (front.c) and the launcher: 0 = no
  * controller points at the screen, 1 = one does, 2 = and it moved since the

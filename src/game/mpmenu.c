@@ -496,7 +496,13 @@ static void rowMyHealthStep(s32 dir)
     netLobbySetHandicapSlot(me, netHandicapPick(netSlotHandicapIndex(me) + dir, gevrNetConfigGet(CFG_HEALTH), netHealthCount()));
 }
 static s32 lobbyClient(void) { return !netIsHost(); }
-static void rowReadyValue(char *b,s32 n) { snprintf(b,n,"%s",netSlotReady(menuActingSlot()) ? "READY" : "WAITING"); }
+/* a watcher's READY is a request to play the next round (net_core.c netAdmitWatchers) */
+extern int netPlayerIsPermanentSpectator(int slot);
+static void rowReadyValue(char *b,s32 n) {
+    const s32 me = menuActingSlot();
+    if (netPlayerIsPermanentSpectator(me)) snprintf(b,n,"%s",netSlotReady(me) ? "PLAY: YES" : "WATCH");
+    else snprintf(b,n,"%s",netSlotReady(me) ? "READY" : "WAITING");
+}
 static void rowReadyStep(s32 dir) { s32 me = menuActingSlot(); (void)dir; netLobbySetReadySlot(me, !netSlotReady(me)); }
 static s32 lobbySplitPrimary(void) { return netLocalSlotCount() > 1 && menuActingSlot() == netGetLocalSlot(); }
 static s32 lobbySplitGuest(void) { return netLocalSlotCount() > 1 && netLocalSeatOfSlot(menuActingSlot()) > 0; }
@@ -1952,6 +1958,12 @@ static const char *gevrSetupStartTab(s32 slot, s32 *usable)
         *usable = lobbyCanStart();
         return (const char *)langGet(getStringID(LTITLE, TITLE_STR_04_START));
     }
+    /* a watcher's READY: play the next round, a place permitting (net_core.c netAdmitWatchers) */
+    if (netPlayerIsPermanentSpectator(slot))
+    {
+        *usable = 1;
+        return netSlotReady(slot) ? "KEEP WATCHING|WATCH" : "PLAY NEXT ROUND|PLAY";
+    }
     /* a team scenario's player readies once on a team (net_core.c netLobbySetReadySlot) */
     *usable = netSlotReady(slot) || !lobbyTeams() || netGetSlotTeam(slot) != NET_TEAM_NONE;
     return "READY";
@@ -2028,6 +2040,12 @@ static void gevrSetupInfo(s32 slot, char *b, s32 n, s32 narrow)
 
         if (what != NULL) snprintf(state, sizeof(state), "%s%s", go, what);
         else snprintf(state, sizeof(state), "%s", netGetPhase() == 2 ? (narrow ? "NEXT ROUND" : "CHANGES APPLY NEXT ROUND") : "WAITING FOR READY");
+    }
+    else if (netPlayerIsPermanentSpectator(slot))
+    {
+        /* a watcher: whether they play the next round */
+        snprintf(state, sizeof(state), "%s", netSlotReady(slot) ? (narrow ? "PLAYING NEXT" : "YOU PLAY THE NEXT ROUND IF THERE IS A PLACE")
+                                                                : (narrow ? "WATCHING" : "WATCHING - PLAY NEXT ROUND TO JOIN IN"));
     }
     else if (netSlotReady(slot))
     {

@@ -82,7 +82,6 @@ extern int VrMrSpectatorCleanHud;
 
 static int s_was;                 /* spectating last frame */
 static int s_view = GEVR_SPEC_DIORAMA;
-static int s_vrEyesScreen = 1;    /* a headset in their eyes: the screen (1) or around them */
 static int s_arena = 1;           /* the Diorama shows the whole arena (else the player followed) */
 static int s_hover = -1;          /* under the pointer */
 static float s_pitch = SPEC_PITCH;
@@ -132,13 +131,7 @@ int gevrSpecDioramaWanted(void) { return specLive() && s_view == GEVR_SPEC_DIORA
 /* a headset, also while it shows a player's eyes on its virtual screen */
 static int specHeadset(void) { return g_gevrStereo || gevrVrReady(); }
 int gevrSpecWantsPointer(void) { return s_was && !specHeadset(); }
-int gevrSpecEyesOnScreen(void) { return specLive() && s_view == GEVR_SPEC_PLAYER && s_vrEyesScreen; }
-int gevrSpecEyesScreenMode(void) { return s_vrEyesScreen; }
-int gevrSpecToggleEyesScreen(void) {
-    s_vrEyesScreen = !s_vrEyesScreen;
-    sysLogPrintf(LOG_NOTE, "spectator: their eyes %s", s_vrEyesScreen ? "on the screen" : "around the headset");
-    return s_vrEyesScreen;
-}
+int gevrSpecEyesOnScreen(void) { return specLive() && s_view == GEVR_SPEC_PLAYER; }
 /* a flat screen in a player's eyes shows their gun (net_player_sync.c puts it in hand) */
 int gevrSpecShowsGun(void) { return s_was && !g_gevrStereo && s_view == GEVR_SPEC_PLAYER; }
 
@@ -290,6 +283,7 @@ extern int vr_mr_diorama_active(void);
 extern int trigger_haptic_vibration_c(int hand, float amplitude, float duration);
 extern void gevrNotifyModeChange(const char *text);
 extern void vr_mr_spectator_pointer(int hand, int mode, const float from[3], const float to[3]);
+extern void vr_mr_spectator_tag(const float at[3], const char *text);
 extern float VrMrDioramaRadius;
 
 static int s_vrHover[2] = { -1, -1 };   /* the figure each hand points at or touches */
@@ -385,6 +379,22 @@ static int specVrChest(int slot, float out[3]) {
 
 static float s_vrGrabFrom[2];   /* how far from the head the hand took hold */
 
+/* where a ray from the hand meets the arena's floor on the table (the floor the cutaway
+ * is taken at); else a point SPEC_RAY_IDLE along it. 1 when it met the floor. */
+#define SPEC_RAY_IDLE 1.2f
+static int specVrFloorHit(const float from[3], const float f[3], float out[3]) {
+    float floorY, w[3] = { 0.0f, 0.0f, 0.0f }, p[3];
+    for (int i = 0; i < 3; i++) out[i] = from[i] + f[i] * SPEC_RAY_IDLE;
+    if (!gevrSpecArenaFloor(&floorY)) return 0;
+    /* the table turns only about the vertical: a level in the world is a level over it */
+    w[1] = floorY;
+    if (!vr_mr_world_to_play(w, p) || f[1] > -0.02f) return 0;
+    const float t = (p[1] - from[1]) / f[1];
+    if (t <= 0.0f || t > SPEC_RAY_REACH) return 0;
+    for (int i = 0; i < 3; i++) out[i] = from[i] + f[i] * t;
+    return 1;
+}
+
 static void specVrNote(const char *what, int slot) {
     char note[48];
     const char *name = slot >= 0 ? netGetSlotName(slot) : NULL;
@@ -433,6 +443,7 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
                 trigger_haptic_vibration_c(h, 0.8f, 0.12f);
                 vr_mr_spectator_pointer(0, 0, NULL, NULL);
                 vr_mr_spectator_pointer(1, 0, NULL, NULL);
+                vr_mr_spectator_tag(NULL, NULL);
                 gevrSpecJumpIn(slot);
                 specVrNote("Watching", slot);
                 return;
@@ -453,8 +464,12 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
         }
         s_vrTrigWas[h] = trig[h];
         s_vrGripWas[h] = grip[h];
-        /* the pointer drawn (vr_mr.cpp), from the hand's tip to a figure: none when it
-         * points at no one (owner, 2026-12-02: the gold line and ring "is enough") */
+        /* the pointer drawn (vr_mr.cpp), from the hand's tip: gold to a figure, from
+         * either hand; pointing at no one, a faint laser from the active hand alone (the
+         * menu laser's, the controller pressed last) to the arena's floor, a dot where it
+         * lands (owner, 2026-12-02: lines out of both hands all the time were too much,
+         * but "we need a pointer laser on whatever is the active pointing controller...
+         * it was hard to aim at players") */
         {
             const float tip[3] = { hp[0] + f[0] * 0.03f, hp[1] + f[1] * 0.03f, hp[2] + f[2] * 0.03f };
             float end[3];
@@ -464,9 +479,23 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
             } else if (hand && s_vrHover[h] >= 0) {
                 mode = 2;
                 for (int i = 0; i < 3; i++) end[i] = at[i];
+            } else if (hand && h == gevrVrPointerHand()) {
+                mode = specVrFloorHit(tip, f, end) ? 4 : 1;
             }
             if (mode) vr_mr_spectator_pointer(h, mode, tip, end);
             else vr_mr_spectator_pointer(h, 0, NULL, NULL);
+        }
+    }
+    /* the name of the figure pointed at, over its head (owner, 2026-12-02: not a HUD
+     * line that moves the rest) */
+    {
+        const int pointed = ok ? gevrSpecVrPointed() : -1;
+        float feet[3], top[3];
+        if (pointed >= 0 && specVrFigure(pointed, feet, top)) {
+            top[1] += 0.02f;
+            vr_mr_spectator_tag(top, netGetSlotName(pointed));
+        } else {
+            vr_mr_spectator_tag(NULL, NULL);
         }
     }
 }

@@ -3900,13 +3900,6 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 if (lclick) spoilt = true;
                 /* One grip plus this click is the Bean mesh switch, below. */
                 if (get_button_state(0, "grip") || get_button_state(1, "grip")) spoilt = true;
-                /* watching a player's eyes: their view on the screen or around you (owner,
-                 * 2026-12-02), the spectator's own; the Play mode stays as it was */
-                if (!fired && !spoilt && now - downat >= 1000 && netIsActive() && netLocalIsPermanentSpectator()
-                    && gevrSpecView() == GEVR_SPEC_PLAYER) {
-                    gevrNotifyModeChange(gevrSpecToggleEyesScreen() ? "Their view: on a screen" : "Their view: around you");
-                    fired = true;
-                }
                 if (!fired && !spoilt && now - downat >= 1000) {
                     extern int VrMixedReality;
                     extern void vr_mr_recenter(void);

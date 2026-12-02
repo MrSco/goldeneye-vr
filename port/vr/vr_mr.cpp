@@ -144,6 +144,7 @@ static inline float &mr_roof_height(void) { return (s_specStereo || s_specFlat) 
 /* A headset spectator's pointer (gevr_spectator.c gevrSpecVrHands): per hand 0 off,
  * 1 pointing at nothing, 2 at a figure, 3 holding one; from the hand to where it ends */
 static int   s_specPtrMode[2];
+static int   s_specTagOn;          /* the name tag over a pointed figure (vr_mr_spectator_tag) */
 static float s_specPtrA[2][3], s_specPtrB[2][3];
 
 /* Live head pose in OpenXR play space (metres, +Y up, -Z forward) */
@@ -430,7 +431,7 @@ extern "C" void vr_mr_spectator_diorama(int stereo, int flat) {
         s_specRoofCut = 1;
         s_specRoofHeight = 2.5f;
     }
-    if (!st) s_specPtrMode[0] = s_specPtrMode[1] = 0;
+    if (!st) s_specPtrMode[0] = s_specPtrMode[1] = s_specTagOn = 0;
     if (fl != s_specFlat || st != s_specStereo) {
         /* a new view of the table: placed, framed and fitted again */
         s_dioPlaced = false;
@@ -457,6 +458,18 @@ extern "C" void vr_mr_spectator_pointer(int hand, int mode, const float from[3],
     s_specPtrMode[hand] = (s_specStereo && mode > 0 && from && to) ? mode : 0;
     if (!s_specPtrMode[hand]) return;
     for (int i = 0; i < 3; i++) { s_specPtrA[hand][i] = from[i]; s_specPtrB[hand][i] = to[i]; }
+}
+
+/* The name over the head of the figure a spectator's hand points at (owner, 2026-12-02:
+ * "a little panel that shows their name... above their head", not a HUD line that moves
+ * the rest): a dark panel, facing the head, its foot at `at` (play space). NULL: none. */
+static float s_specTagAt[3];
+static char  s_specTag[24];
+extern "C" void vr_mr_spectator_tag(const float at[3], const char *text) {
+    s_specTagOn = s_specStereo && at && text && text[0];
+    if (!s_specTagOn) return;
+    for (int i = 0; i < 3; i++) s_specTagAt[i] = at[i];
+    snprintf(s_specTag, sizeof(s_specTag), "%s", text);
 }
 
 /* the head in the play space (metres), as the Diorama last saw it: a spectator's
@@ -3248,6 +3261,118 @@ static void mr_draw_tris(const float vp0[16], const float vp1[16],
     glDrawArrays(GL_TRIANGLES, 0, numVerts);
 }
 
+/* A 5x7 font for the name tag: each row's five bits, the high bit on the left.
+ * Letters (either case), digits, the space and a few marks; anything else is '?'. */
+static const char s_mrFontChars[] = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-_.!?'():/#";
+static const unsigned char s_mrFont[][7] = {
+    {0x00,0x00,0x00,0x00,0x00,0x00,0x00}, /*   */
+    {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}, /* 0 */
+    {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}, /* 1 */
+    {0x0E,0x11,0x01,0x02,0x04,0x08,0x1F}, /* 2 */
+    {0x1F,0x02,0x04,0x02,0x01,0x11,0x0E}, /* 3 */
+    {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}, /* 4 */
+    {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}, /* 5 */
+    {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E}, /* 6 */
+    {0x1F,0x01,0x02,0x04,0x08,0x08,0x08}, /* 7 */
+    {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}, /* 8 */
+    {0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C}, /* 9 */
+    {0x0E,0x11,0x11,0x11,0x1F,0x11,0x11}, /* A */
+    {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}, /* B */
+    {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}, /* C */
+    {0x1C,0x12,0x11,0x11,0x11,0x12,0x1C}, /* D */
+    {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}, /* E */
+    {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10}, /* F */
+    {0x0E,0x11,0x10,0x17,0x11,0x11,0x0F}, /* G */
+    {0x11,0x11,0x11,0x1F,0x11,0x11,0x11}, /* H */
+    {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}, /* I */
+    {0x07,0x02,0x02,0x02,0x02,0x12,0x0C}, /* J */
+    {0x11,0x12,0x14,0x18,0x14,0x12,0x11}, /* K */
+    {0x10,0x10,0x10,0x10,0x10,0x10,0x1F}, /* L */
+    {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}, /* M */
+    {0x11,0x11,0x19,0x15,0x13,0x11,0x11}, /* N */
+    {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}, /* O */
+    {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}, /* P */
+    {0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}, /* Q */
+    {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}, /* R */
+    {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}, /* S */
+    {0x1F,0x04,0x04,0x04,0x04,0x04,0x04}, /* T */
+    {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}, /* U */
+    {0x11,0x11,0x11,0x11,0x11,0x0A,0x04}, /* V */
+    {0x11,0x11,0x11,0x15,0x15,0x15,0x0A}, /* W */
+    {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}, /* X */
+    {0x11,0x11,0x11,0x0A,0x04,0x04,0x04}, /* Y */
+    {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F}, /* Z */
+    {0x00,0x00,0x00,0x1F,0x00,0x00,0x00}, /* - */
+    {0x00,0x00,0x00,0x00,0x00,0x00,0x1F}, /* _ */
+    {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C}, /* . */
+    {0x04,0x04,0x04,0x04,0x04,0x00,0x04}, /* ! */
+    {0x0E,0x11,0x01,0x02,0x04,0x00,0x04}, /* ? */
+    {0x0C,0x04,0x08,0x00,0x00,0x00,0x00}, /* ' */
+    {0x02,0x04,0x08,0x08,0x08,0x04,0x02}, /* ( */
+    {0x08,0x04,0x02,0x02,0x02,0x04,0x08}, /* ) */
+    {0x00,0x0C,0x0C,0x00,0x0C,0x0C,0x00}, /* : */
+    {0x00,0x01,0x02,0x04,0x08,0x10,0x00}, /* / */
+    {0x0A,0x0A,0x1F,0x0A,0x1F,0x0A,0x0A}, /* # */
+};
+static_assert(sizeof(s_mrFont) / sizeof(s_mrFont[0]) == sizeof(s_mrFontChars) - 1, "a glyph for each character");
+
+static const unsigned char *mr_font_glyph(char c) {
+    if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+    const char *at = strchr(s_mrFontChars, c);
+    if (!at || !c) at = strchr(s_mrFontChars, '?');
+    return s_mrFont[at - s_mrFontChars];
+}
+
+/* the name tag (vr_mr_spectator_tag): a dark panel and its letters, two draws for both
+ * eyes, facing the head and turned upright */
+static void mr_draw_spectator_tag(const float vp0[16], const float vp1[16]) {
+    if (!s_specTagOn || !s_headValid) return;
+    const float *c = s_specTagAt;
+    float toH[3] = { s_headPos[0] - c[0], s_headPos[1] - c[1], s_headPos[2] - c[2] };
+    const float tl = std::sqrt(toH[0] * toH[0] + toH[1] * toH[1] + toH[2] * toH[2]);
+    if (tl < 1e-3f) return;
+    for (int i = 0; i < 3; i++) toH[i] /= tl;
+    /* right: up x toward the head; up: toward x right */
+    float rt[3] = { toH[2], 0.0f, -toH[0] };
+    const float rl = std::sqrt(rt[0] * rt[0] + rt[2] * rt[2]);
+    if (rl < 1e-3f) { rt[0] = 1.0f; rt[2] = 0.0f; } else { rt[0] /= rl; rt[2] /= rl; }
+    const float up[3] = { toH[1] * rt[2] - toH[2] * rt[1], toH[2] * rt[0] - toH[0] * rt[2], toH[0] * rt[1] - toH[1] * rt[0] };
+    const int n = (int)strlen(s_specTag);
+    /* a letter is about 1.2 cm tall at arm's length, larger further off */
+    const float px = 0.0017f * (tl > 0.6f ? tl / 0.6f : 1.0f);
+    const float w = (float)(n * 6 - 1) * px, h = 7.0f * px, pad = 2.0f * px;
+    auto at = [&](float x, float y, float lift, float out[3]) {
+        for (int i = 0; i < 3; i++) out[i] = c[i] + rt[i] * x + up[i] * y + toH[i] * lift;
+    };
+    float p0[3], p1[3], p2[3], p3[3];
+    {
+        float v[6 * 3];
+        float *d = v;
+        at(-w * 0.5f - pad, 0.0f, 0.0f, p0); at(w * 0.5f + pad, 0.0f, 0.0f, p1);
+        at(w * 0.5f + pad, h + 2.0f * pad, 0.0f, p2); at(-w * 0.5f - pad, h + 2.0f * pad, 0.0f, p3);
+        mr_emit_quad(d, p0, p1, p2, p3);
+        const float a = 0.72f;
+        mr_draw_tris(vp0, vp1, v, 6, 0.04f * a, 0.05f * a, 0.06f * a, a);
+    }
+    static float v[24 * 35 * 6 * 3];
+    float *d = v;
+    int quads = 0;
+    for (int k = 0; k < n; k++) {
+        const unsigned char *g = mr_font_glyph(s_specTag[k]);
+        for (int row = 0; row < 7; row++) {
+            for (int col = 0; col < 5; col++) {
+                if (!(g[row] & (0x10 >> col))) continue;
+                const float x0 = -w * 0.5f + (float)(k * 6 + col) * px, y0 = pad + (float)(6 - row) * px;
+                at(x0, y0, 0.001f, p0); at(x0 + px, y0, 0.001f, p1);
+                at(x0 + px, y0 + px, 0.001f, p2); at(x0, y0 + px, 0.001f, p3);
+                mr_emit_quad(d, p0, p1, p2, p3);
+                quads++;
+            }
+        }
+    }
+    if (quads) mr_draw_tris(vp0, vp1, v, quads * 6, 0.98f, 0.82f, 0.25f, 1.0f);
+}
+
 extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
     if (!vr_mr_active()) return;
 
@@ -3486,17 +3611,21 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
          * Gunfire muzzle flashes use GoldenEye's real 3D barrel flash (gevr_heldgun.c)
          * rather than fake GL circles or laser lines! */
         /* A spectator's pointer, a mouse pointer for each hand: a gold line to the
-         * figure it points at with a ring round its chest, brighter held, and nothing
-         * when it points at no one (owner, 2026-12-02: the lines "come out of hands all
-         * the time"; gevr_spectator.c: trigger follows, grip plucks into their eyes) */
+         * figure it points at with a ring round its chest, brighter held; pointing at no
+         * one, a faint laser from the active hand only, with a dot where it meets the
+         * arena's floor (owner, 2026-12-02; gevr_spectator.c: modes 1 and 4) */
         for (int h = 0; h < 2; h++) {
             const int pm = s_specPtrMode[h];
-            if (pm >= 2) {
+            if (pm == 1 || pm == 4) {
+                drawBeam(s_specPtrA[h], s_specPtrB[h], 0.0014f, 0.75f, 0.92f, 1.00f, 0.50f);
+                if (pm == 4) drawRingFace(s_specPtrB[h], 0.0f, 0.007f, 0.80f, 0.94f, 1.00f, 0.90f);
+            } else if (pm == 2 || pm == 3) {
                 const bool held = pm == 3;
                 drawBeam(s_specPtrA[h], s_specPtrB[h], held ? 0.0022f : 0.0016f, 0.98f, 0.82f, 0.25f, held ? 0.75f : 0.55f);
                 drawRingFace(s_specPtrB[h], 0.016f, 0.023f, 0.98f, 0.82f, 0.25f, held ? 1.0f : 0.85f);
             }
         }
+        mr_draw_spectator_tag(vp0, vp1);
 
         if (s_hoverKind[0] != 0) {
             drawRingFace(s_hoverPos[0], 0.042f, 0.056f, 0.95f, 0.78f, 0.22f, 0.88f);

@@ -538,7 +538,9 @@ int netSlotHandicapIndex(int slot) {
         return netHandicapResolve(NET_HANDICAP_MATCH, 0, c->health, netHealthCount());
     return netHandicapResolve(s_lobby_state.slots[slot].handicap, c->handicaps, c->health, netHealthCount());
 }
+static void netAdmitWatchers(void);
 static void netLatchRoundSettings(void) {
+    netAdmitWatchers();    /* a watcher who readied plays the next round, room allowing */
     netUpdateBots(true);   /* the next round's bots, before its roster is frozen */
     s_round.config = s_lobby_state.config;
     if (netModePve(s_round.config.mode)) {
@@ -2658,6 +2660,8 @@ bool netTakeStageFadeIn(void) {
 }
 
 static void netResolveVotes(void);
+static bool netWatcherWantsIn(int slot);
+static bool netWatcherRoom(int *bot);
 static bool s_rotate_next;   /* the next round follows a finished match: rotate (see netResolveVotes) */
 
 static void netBeginRoundReset(bool start) {
@@ -2834,6 +2838,11 @@ static bool netWarmupSettingsChanged(void) {
     active.voice_mode = pending.voice_mode = 0;
     active.friendly_fire = pending.friendly_fire = 0;
     if (memcmp(&active, &pending, sizeof(active))) return true;
+    /* a watcher who readied and has room comes in: the warmup reloads with them */
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
+        int bot;
+        if (netWatcherWantsIn(i) && netWatcherRoom(&bot)) return true;
+    }
     /* a dedicated server's seat or permanent spectator spectates every round: no change to load for */
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++) if (netLobbySlotConnected(i) && !netSlotIsPermanentSpectator(i)) {
         if (s_lobby_state.slots[i].spectator || s_round.team[i] != s_lobby_state.slots[i].team ||
@@ -2983,8 +2992,9 @@ void netLobbySetReadySlot(int slot, int ready) {
     ready = ready != 0;
     if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
     if (slot != s_local_slot && !netSlotIsLocalHuman(slot)) return;
+    /* a watcher's READY asks to play the next round: no team yet (netAdmitWatchers) */
     if (ready && s_lobby_state.config.mode == NET_MODE_DEATHMATCH && netScenarioHasTeams(s_lobby_state.config.scenario) &&
-        s_lobby_state.slots[slot].team == NET_TEAM_NONE &&
+        s_lobby_state.slots[slot].team == NET_TEAM_NONE && !netSlotIsPermanentSpectator(slot) &&
         !(netIsHost() && netGetConnectedPlayerCount() == 1)) return;
     s_lobby_state.slots[slot].ready = ready ? 1 : 0;
     
@@ -2998,7 +3008,7 @@ void netLobbySetReadySlot(int slot, int ready) {
     netbufWriteU8(&buf, ready ? 1 : 0);
     
     if (netIsHost()) {
-        if (!ready) netCancelRound();
+        if (!ready && !netSlotIsPermanentSpectator(slot)) netCancelRound();
         netBroadcastLobbyState();
     } else if (s_server_peer) {
         netBroadcastBuf(&buf, NET_CHAN_RELIABLE, ENET_PACKET_FLAG_RELIABLE, NULL);
@@ -3016,10 +3026,11 @@ static void netReceiveLobbyReady(ENetPeer *peer, int slot_id, struct netbuf *buf
     if (slot_id < 0 || slot_id >= s_max_players || !netPeerOwnsSlot(peer, slot_id)
         || !s_lobby_state.slots[slot_id].connected || buf->error || netbufReadLeft(buf)
         || size != 9 || ready > 1) return;
-    if (ready && s_lobby_state.config.mode == NET_MODE_DEATHMATCH
+    if (ready && s_lobby_state.config.mode == NET_MODE_DEATHMATCH && !netSlotIsPermanentSpectator(slot_id)
         && netScenarioHasTeams(s_lobby_state.config.scenario) && s_lobby_state.slots[slot_id].team >= 2) return;
     s_lobby_state.slots[slot_id].ready = ready;
-    if (!ready) netCancelRound();
+    /* a watcher changing its mind about the next round stops no one's countdown */
+    if (!ready && !netSlotIsPermanentSpectator(slot_id)) netCancelRound();
     netBroadcastLobbyState();
 }
 
@@ -4395,6 +4406,60 @@ static uint8_t netJoinerSide(uint8_t bot_team) {
     if (netTeamHumans(bot_team) < netTeamCapacity(scenario, bot_team)) return bot_team;
     if (netTeamHumans(1 - bot_team) < netTeamCapacity(scenario, 1 - bot_team)) return (uint8_t)(1 - bot_team);
     return NET_TEAM_NONE;
+}
+
+/*
+ * A watcher's READY (owner, 2026-12-02: "how do you transition from being a spectator
+ * to joining in on the game when there's an open spot... I hit ready up, but when the
+ * next round started, I was still a spectator"): a permanent spectator who readied
+ * plays the next round when it has room, or takes a bot's place, as a joiner does
+ * (netJoinSlot). The roster is decided where the next round's settings are latched
+ * (netLatchRoundSettings), so it loads with them as a player; the READY travels as
+ * every READY does (NET_MSG_LOBBY_READY), and a match's end clears it as everyone's.
+ */
+static bool netWatcherWantsIn(int slot) {
+    return slot >= 0 && slot < GEVR_MAX_PLAYERS && slot < netConfigSlots(&s_lobby_state.config) &&
+           s_lobby_state.slots[slot].connected && !s_lobby_state.slots[slot].is_bot && !netDedicatedSeat(slot) &&
+           s_lobby_state.slots[slot].spectator == NET_SPECTATOR_PERMANENT && s_lobby_state.slots[slot].ready;
+}
+/* room for one more player in the next round, or the bot (*bot) whose place they take */
+static bool netWatcherRoom(int *bot) {
+    int playing = 0;
+    *bot = -1;
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
+        if (s_lobby_state.slots[i].connected && !netSlotIsPermanentSpectator(i)) playing++;
+    if (playing < netConfigMaxPlayers(&s_lobby_state.config)) return true;
+    *bot = netBotToReplace();
+    return *bot >= 0;
+}
+static void netAdmitWatchers(void) {
+    if (!netIsHost()) return;
+    const NetMatchConfig *c = &s_lobby_state.config;
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
+        int bot;
+        if (!netWatcherWantsIn(i)) continue;
+        if (!netWatcherRoom(&bot)) {
+            NET_LOG("%s asked to play: no room in the next round", s_lobby_state.slots[i].name);
+            continue;
+        }
+        uint8_t side = NET_TEAM_NONE;
+        if (bot >= 0) {
+            side = s_lobby_state.slots[bot].team;
+            NET_LOG("%s takes the place of %s (slot %d) for the next round", s_lobby_state.slots[i].name,
+                    s_lobby_state.slots[bot].name, bot);
+            netReleaseBotSlot(bot);
+        }
+        if (c->mode == NET_MODE_DEATHMATCH && netScenarioHasTeams(c->scenario)) {
+            if (side > 1) side = netTeamHumans(0) <= netTeamHumans(1) ? 0 : 1;
+            side = netJoinerSide(side);
+        } else {
+            side = NET_TEAM_NONE;
+        }
+        s_lobby_state.slots[i].spectator = NET_SPECTATOR_NONE;
+        s_lobby_state.slots[i].team = side;
+        s_lobby_state.slots[i].eliminated = 0;
+        NET_LOG("%s stops watching and plays the next round (slot %d)", s_lobby_state.slots[i].name, i);
+    }
 }
 
 /* side: the joiner's side for the next round (the lobby's), bot_team the round's */

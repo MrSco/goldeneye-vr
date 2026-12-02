@@ -451,6 +451,7 @@ int vr_spacewarp_setting_on(void) { return 0; }
 int vr_spacewarp_supported(void) { return 0; }
 
 int gevrVrReady(void) { return 0; }
+int gevrVrPointerHand(void) { return 1; }
 int gevrVrSessionFocused(void) { return 1; }
 #ifdef GEVR_HEADLESS
 const char *gevrHmdName(void) { return "server"; }

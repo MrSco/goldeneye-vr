@@ -2041,6 +2041,78 @@ EXPORT int test_core_online_splitscreen(void) {
     return 0;
 }
 
+/* A watcher's READY (owner, 2026-12-02: "I hit ready up, but when the next round
+ * started, I was still a spectator"): the next round's roster takes them when it has
+ * room or a bot's place; with neither they keep watching */
+EXPORT int test_core_watcher_joins(void) {
+    /* room: four players of six, a watcher in slot 4 */
+    fixture(0);
+    s_state = NET_STATE_INGAME; s_phase = NET_PHASE_WARMUP;
+    s_lobby_state.config.mode = NET_MODE_DEATHMATCH;
+    s_lobby_state.config.max_players = 6;
+    s_lobby_state.config.bot_mode = NET_BOT_OFF;
+    s_lobby_state.slots[4].connected = 1;
+    s_lobby_state.slots[4].spectator = NET_SPECTATOR_PERMANENT;
+    s_lobby_state.slots[4].team = NET_TEAM_NONE;
+    s_lobby_state.slots[4].ready = 0;
+    netLatchRoundSettings();
+    CHECK(netSlotIsPermanentSpectator(4));                   /* no READY: still watching */
+    CHECK(!netWarmupSettingsChanged());
+    s_lobby_state.slots[4].ready = 1;
+    CHECK(netWarmupSettingsChanged());                      /* the warmup's START reloads with them */
+    netLatchRoundSettings();
+    CHECK(!netSlotIsPermanentSpectator(4) && s_lobby_state.slots[4].spectator == NET_SPECTATOR_NONE);
+    netBeginRoundReset(false);
+    CHECK(s_lobby_state.slots[4].spectator == NET_SPECTATOR_NONE);   /* and plays the round it loads */
+
+    /* a full 2v2 of people: no place, they keep watching */
+    fixture(5);
+    s_state = NET_STATE_INGAME; s_phase = NET_PHASE_WARMUP;
+    s_lobby_state.config.mode = NET_MODE_DEATHMATCH;
+    s_lobby_state.config.max_players = 6;
+    s_lobby_state.config.bot_mode = NET_BOT_OFF;
+    for (int i = 0; i < 4; i++) s_lobby_state.slots[i].team = (uint8_t)(i < 2 ? NET_TEAM_RED : NET_TEAM_BLUE);
+    s_lobby_state.slots[4].connected = 1;
+    s_lobby_state.slots[4].spectator = NET_SPECTATOR_PERMANENT;
+    s_lobby_state.slots[4].team = NET_TEAM_NONE;
+    s_lobby_state.slots[4].ready = 1;
+    netLatchRoundSettings();
+    CHECK(netSlotIsPermanentSpectator(4));
+    CHECK(!netWarmupSettingsChanged());   /* and no reload for them */
+
+    /* a 2v2 with a bot: the watcher takes the bot's place and side */
+    fixture(5);
+    s_state = NET_STATE_INGAME; s_phase = NET_PHASE_WARMUP;
+    s_lobby_state.config.mode = NET_MODE_DEATHMATCH;
+    s_lobby_state.config.max_players = 6;
+    s_lobby_state.config.bot_mode = NET_BOT_FILL;
+    for (int i = 0; i < 4; i++) s_lobby_state.slots[i].team = (uint8_t)(i < 2 ? NET_TEAM_RED : NET_TEAM_BLUE);
+    s_lobby_state.slots[3].is_bot = 1;
+    s_round.team[3] = NET_TEAM_BLUE;
+    s_lobby_state.slots[4].connected = 1;
+    s_lobby_state.slots[4].spectator = NET_SPECTATOR_PERMANENT;
+    s_lobby_state.slots[4].team = NET_TEAM_NONE;
+    s_lobby_state.slots[4].ready = 1;
+    CHECK(netWarmupSettingsChanged());
+    netLatchRoundSettings();
+    CHECK(!netSlotIsPermanentSpectator(4) && s_lobby_state.slots[4].team == NET_TEAM_BLUE);
+    CHECK(!netSlotIsBot(3));
+
+    /* a watcher's READY in a team scenario needs no side first */
+    fixture(5);
+    s_lobby_state.config.mode = NET_MODE_DEATHMATCH;
+    s_lobby_state.slots[4].connected = 1;
+    s_lobby_state.slots[4].spectator = NET_SPECTATOR_PERMANENT;
+    s_lobby_state.slots[4].team = NET_TEAM_NONE;
+    s_lobby_state.slots[4].ready = 0;
+    s_local_slot = 4;
+    netLobbySetReadySlot(4, 1);
+    CHECK(s_lobby_state.slots[4].ready == 1);
+    s_local_slot = 0;
+    s_state = NET_STATE_HOSTING_LOBBY;
+    return 0;
+}
+
 __declspec(dllexport) int test_core_permanent_spectator(void) {
     /* 1. Role queries: only spectator == 2 (or dedicated seat) is a permanent spectator. */
     fixture(1);
