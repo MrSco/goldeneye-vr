@@ -356,7 +356,14 @@ mouse look at zero added latency.
   the trigger for a second with the view pitched at the floor: sparks and
   flecks recycle their slots while it is captured. Boom and firing are judged
   on frames between ticks (no step over 4x the median); a repeat counts only
-  among frames where something else moved. `--bean DIR`: the XBLA art (GPU
+  among frames where something else moved. Check f: each burst's frames keep
+  no more draws (the joined list every replay issues, a `draws` column in the
+  burst's lines) than the control's, within 5% and 2; with joins between
+  tagged draws broken on purpose, `--bean` failed it (212 a frame against the
+  control's 191), while the N64 art's tagged draws rarely join at all. Not
+  judged in `--split`: its control never replays and keeps one view's draws on
+  some frames, both on others (210 or 412; the interpolated copy 414).
+  `--bean DIR`: the XBLA art (GPU
   skinned guards). `--staged`: the staged vertex ring the web and ANGLE builds
   draw with. Each run also logs how many slots paired on each tick.
 - Co-op play test with two hidden PC copies: both screens' worlds match on
@@ -365,15 +372,25 @@ mouse look at zero added latency.
   The game's log says `interp: VR frames between ticks on (display period
   11.11 ms)` at 90 Hz, and every 30 s how many slots a frame keeps and how many
   paired; these lines are in logcat (tag `GoldenEye`), though `files/gevr.log`
-  cannot be pulled. 2026-12-02 (Quest 3, plugged in, `DisplayHz=120`, Dam, the
-  same two turns each run, VrApi's lines): it turns on (8.33 ms) and pairs
-  99.9-100% of 121-129 slots, but in the Diorama (`MixedReality=2`) it costs
-  the frame rate: 94-102 of 120 fps, App (GPU) 7.2-7.9 ms, about 20 stale
-  frames a second. The same build with VR interpolation forced off: 120/120,
-  6.26 ms (the 0.5.33 release: 120/120, 6.3 ms). With MR off both hold 120
-  (4.06 vs 4.07 ms), but that view kept only 7 slots. **Open, blocks VR:** find
-  what the GPU pays per moving slot (suspect: rewritten draws no longer merge
-  with their neighbours, so more draw calls) and profile a busy non-MR scene.
+  cannot be pulled. 2026-12-02 (Quest 3, plugged in, `DisplayHz=120`, Dam):
+  it turns on (8.33 ms) and pairs 99.9-100% of 94-129 slots a frame. Its cost,
+  each pair the same build with VR interpolation on and forced off (a local
+  patch), the same scene, VrApi's FPS and App (GPU) over ~30 s:
+
+  | Scene | on | off | 0.5.33 |
+  |---|---|---|---|
+  | Diorama (`MixedReality=2`), level start | 120.4 fps, 6.22 ms | 120.5, 6.26 | 120, 6.3 |
+  | Diorama, Bond warped beside a guard | 97.3 fps, 7.57 ms | 96.8, 7.56 | 95.9, 7.64 |
+  | MR off, six armed guards, ten grenade blasts | 72.5 fps, 12.42 ms | 68.8, 12.55 | |
+
+  None. A first round had compared an interpolated run that warped beside a
+  guard with unwarped runs and read the scene's cost as interpolation's; that
+  view drops below 120 in 0.5.33 too. With `ShowStats=1` the renderer logs
+  each replay's draws and binds (`eye-replay`) and how many joins only the
+  slots refused (`eye-merge`): on and off issue the same, 283 vs 284 draws a
+  replay in the Diorama (115 vs 116 program binds, 342 vs 344 texture binds),
+  171 vs 173 in the blasts, and the slots refused no join. (The stats readout
+  itself costs about 1 ms of GPU: time with it off.)
 
 ## Status
 
@@ -386,8 +403,9 @@ mouse look at zero added latency.
   `--split` capture passes at 144 Hz on the PC build)
 - [ ] Slice 3: VR (Quest, PC VR, visionOS) wired (the eye pass begins the
   interpolator on the XR clock, refreshes prepare at their display time);
-  2026-12-02 headset round: it draws between ticks and pairs, but costs about
-  1.3 ms of GPU in the Diorama at 120 Hz and drops to ~98 fps (see Tests). Web and mobile share the flat code; the staged ring
+  2026-12-02 headset rounds: it draws between ticks, pairs 99.9%, and costs
+  no GPU time or draws against the same build with it off (see Tests). Web
+  and mobile share the flat code; the staged ring
   now serves the web, iPhone and Apple TV (the `--staged` capture passes on
   the PC; not yet run in a browser or on the devices)
 - [x] Slice 4: GPU skinned meshes (Bean) blend their bones (unit test, and
