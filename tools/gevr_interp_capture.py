@@ -4,7 +4,8 @@
 The game ticks at 60 Hz; on a faster screen each refresh must show the world between
 its last two game frames, guards and doors included, not only the camera. A copy
 plays into Dam (Agent), stands still, wakes the guards with a shot (then throws them
-down, then sets off two grenade blasts: fire, smoke and debris), and keeps every
+down, then sets off two grenade blasts: fire, smoke and debris, then looks down and
+fires at the road: sparks and debris shot after shot), and keeps every
 frame shown for a while (the input script's "burst": game frames and the frames
 between them, with the alpha each showed). A second copy does the same with
 GEVR_INTERP_OFF (only the camera moves between ticks, the #274 behaviour): the
@@ -13,7 +14,11 @@ control. Checks, on the pixels that move during the burst:
   b. what moves, moves on every refresh: no shown frame equals the one before it
      while something is moving (the control shows the repeats it would have);
   c. no snap: no step between two refreshes is far larger than the steps around it
-     (a pair blended wrong, or a frame shown out of order, jumps);
+     (a pair blended wrong, or a frame shown out of order, jumps). In the blasts and
+     the sustained fire (sparks and debris whose pool slots are taken again shot after
+     shot) new flames and sparks appear whole on game frames, so there only the
+     refreshes between ticks are judged: a new spark slid from the last one's hole
+     would snap there;
   d. the timeline climbs between game frames and stays in [-1, 1] (below 0: between
      the two frames before last, as the delay is longer than a tick at 144 Hz);
   e. no crash.
@@ -67,8 +72,17 @@ SCRIPT = """0 axis leftx 0 1
 47000 burst stirred {frames}
 50500 burst falling {long}
 54000 burst boom {frames}
-58000 shot end
-59000 quit
+55600 axis righty 1 450
+56300 axis righttrigger 1 80
+56500 axis righttrigger 1 80
+56600 burst firing {frames}
+56700 axis righttrigger 1 80
+56900 axis righttrigger 1 80
+57100 axis righttrigger 1 80
+57300 axis righttrigger 1 80
+57500 axis righttrigger 1 80
+58500 shot end
+59500 quit
 """
 
 
@@ -230,13 +244,14 @@ def motion(frames, rows):
     return steps, int(mask.sum())
 
 
-def exact_repeats(frames, rows):
+def exact_repeats(frames, rows, among=None):
     """frames between ticks identical to the frame before (the control's: only the camera,
-    which stands still, moves between ticks)"""
+    which stands still, moves between ticks); among: only these frames"""
     import numpy as np
     keep = keep_box(frames[0].shape)
     return sum(1 for i in range(1, len(frames))
-               if rows[i]['redraw'] and np.array_equal(frames[i][keep], frames[i - 1][keep]))
+               if rows[i]['redraw'] and (among is None or i in among)
+               and np.array_equal(frames[i][keep], frames[i - 1][keep]))
 
 
 def analyse(frames, rows):
@@ -264,6 +279,9 @@ def analyse(frames, rows):
     typical = float(np.median([steps[i - 1] for i in judged]))
     out['typical'] = typical
     out['repeats'] = sum(1 for i in judged if steps[i - 1] < 0.05 * max(typical, 1e-6))
+    # exact repeats while something moves (a burst whose motion ends early stands still
+    # after it, rightly)
+    out['exact_active'] = exact_repeats(frames, rows, active)
     # a snap is a step far larger than the time it shows passing allows: the steps per
     # millisecond of the timeline each frame shows (the presents come unevenly here, and a
     # game frame takes longer to draw than a frame between, so not per present), against
@@ -272,14 +290,17 @@ def analyse(frames, rows):
     # step before it (motion that stops after speeding up leaves still frames around
     # its last step: the median alone took that for a snap)
     rates = {i: steps[i - 1] / max((rows[i]['shown'] - rows[i - 1]['shown']) / 1000.0, 0.5) for i in judged}
-    biggest = 0.0
+    biggest = biggest_between = 0.0
     for i, rate in rates.items():
         near = [v for j, v in rates.items() if j != i and abs(j - i) <= 6]
         local = float(np.median(near)) if near else rate
         local = max(local, rates.get(i - 1, 0.0))
         if local > 0:
             biggest = max(biggest, rate / local)
+            if rows[i]['redraw']:
+                biggest_between = max(biggest_between, rate / local)
     out['biggest'] = biggest
+    out['biggest_between'] = biggest_between
     out['steps'] = steps
     # alpha climbs between game frames
     bad_alpha = 0
@@ -324,7 +345,7 @@ def main():
 
     # each view on its own (split screen: player 1 above, player 2 below)
     views = [('top', 0, 2), ('bottom', 1, 2)] if args.split else [('', 0, 1)]
-    for name in (('turning', 'walking') if args.split else ('stirred', 'falling', 'boom')):
+    for name in (('turning', 'walking') if args.split else ('stirred', 'falling', 'boom', 'firing')):
         frames, rows = burst(on, name)
         cframes, crows = burst(off, name)
         if frames is None or cframes is None:
@@ -350,11 +371,13 @@ def main():
             if r.get('still'):
                 check(f'{name_v}: something moves', False, f'the frames between ticks moved {r["area"]} px')
                 continue
-            check(f'b. {name_v}: moves on every refresh', r['repeats'] <= len(rows) // 24 and r['exact'] <= len(rows) // 24,
-                  f'{r["repeats"]} still frames, {r["exact"]} exact repeats')
-            if name == 'boom':
-                # a blast's new flames appear on its ticks, whole: a step there is the game's
-                log(f'c. {name_v}: largest step {r["biggest"]:.1f}x the steps around it (flames appear on ticks)')
+            check(f'b. {name_v}: moves on every refresh', r['repeats'] <= len(rows) // 24 and r['exact_active'] <= len(rows) // 24,
+                  f'{r["repeats"]} still frames, {r["exact_active"]} exact repeats while moving')
+            if name in ('boom', 'firing'):
+                # new flames and sparks appear on game frames, whole: judged between ticks
+                log(f'c. {name_v}: largest step {r["biggest"]:.1f}x the steps around it, at any frame')
+                check(f'c. {name_v}: no snap between ticks', r['biggest_between'] < 4.0,
+                      f'largest step between ticks {r["biggest_between"]:.1f}x the steps around it')
             else:
                 check(f'c. {name_v}: no snap', r['biggest'] < 4.0, f'largest step {r["biggest"]:.1f}x the steps around it')
             check(f'd. {name_v}: alpha climbs', r['bad_alpha'] == 0, f'{r["bad_alpha"]} out of order')

@@ -207,8 +207,11 @@ static void pc_burst_frame(int w, int h)
         unsigned slots = 0, matched = 0, moving = 0;
         const int redraw = g_gevrFlatPresentRedraw;
         gevrInterpStats(&slots, &matched, &moving);
+        // microseconds, split so the count times a million cannot overflow (21 days at 10 MHz)
+        const uint64_t count = SDL_GetPerformanceCounter(), hz = SDL_GetPerformanceFrequency();
+        const uint64_t us = count / hz * 1000000ull + count % hz * 1000000ull / hz;
         snprintf(s_burst.lines + 128 * s_burst.have, 128, "%d %llu %d %.4f %u %u %u %lld\n", s_burst.have,
-                 (unsigned long long)(SDL_GetPerformanceCounter() * 1000000ull / SDL_GetPerformanceFrequency()),
+                 (unsigned long long)us,
                  redraw, redraw ? gevrInterpRedrawAlpha() : gevrInterpTickAlpha(), slots, matched, moving,
                  (long long)(gevrInterpShownTime() / 1000));
     }
