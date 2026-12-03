@@ -3878,11 +3878,16 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         if (fitting) npad->button &= ~(A_BUTTON | B_BUTTON | R_TRIG);   /* gun fit keeps them (the right grip rolls the grip hand) */
         reloadGameplay = !menu && !fitting && !gevrWeaponPanelOpen
             && !lvlGetControlsLockedFlag();
-        const bool adjusting = (gevrVrScreenMode || nativePause)
+        // Both grips on the virtual screen (below) hold it; on the Diorama's table
+        // (below too) they hold the table, and that grab sets adjusting as well.
+        bool adjusting = (gevrVrScreenMode || nativePause)
+            && get_button_state(0, "grip") && get_button_state(1, "grip");
+        extern int vr_mr_diorama_active(void);
+        const bool dioramaGrips = g_gevrStereo && !menu && !nativePause && !fitting && vr_mr_diorama_active()
             && get_button_state(0, "grip") && get_button_state(1, "grip");
         // The body-slot wheel gets both sticks first and keeps them until centred.
         bool slotSticksCaptured = false;
-        if (stereoplay && !fitting && !adjusting) {
+        if (stereoplay && !fitting && !adjusting && !dioramaGrips) {
             float slotSticks[2][2] = {{left.x, left.y}, {right.x, right.y}};
             slotSticksCaptured = gevrBodySlotSticks(VrSwapJoysticks, slotSticks);
             if (slotSticksCaptured)
@@ -3892,7 +3897,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         }
         const bool lclick = get_button_state(0, "thumbstick_click");
         const bool rclickRaw = get_button_state(1, "thumbstick_click");
-        const bool opticControl = gevrModOpticInput(reloadGameplay && !adjusting
+        const bool opticControl = gevrModOpticInput(reloadGameplay && !adjusting && !dioramaGrips
             && !slotSticksCaptured && !lclick, rclickRaw, right.y);
         if (opticControl) right.y = 0.0f;
         const bool rclick = rclickRaw && !opticControl;
