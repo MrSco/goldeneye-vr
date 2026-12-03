@@ -857,8 +857,13 @@ void gevrSpecFloorNext(void) {
         snprintf(note, sizeof(note), "One floor");
     } else {
         if (!specCutFloor(&base)) base = s_floors[0] - SPEC_STOREY;
-        int next = 0;
-        for (int i = 0; i < s_floorCount; i++) if (s_floors[i] > base + SPEC_STOREY * 0.66f) { next = i; break; }
+        /* the one after the floor the HUD names (specFloorIndex: the cut height is the
+         * arena's settled one, not a floor's own, and two floors a little over a storey
+         * apart put the next inside a margin over it: Bunker II stepped 1, 3, 1) */
+        const int at = specFloorIndex(base);
+        int next = at > 0 ? at % s_floorCount : 0;
+        if (at <= 0)
+            for (int i = 0; i < s_floorCount; i++) if (s_floors[i] > base) { next = i; break; }
         s_floorPicked = 1;
         s_floorPick = s_floors[next];
         if (!s_arena) gevrSpecFocus(-1);

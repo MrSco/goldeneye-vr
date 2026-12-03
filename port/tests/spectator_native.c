@@ -334,6 +334,30 @@ int main(void) {
         frame();
     }
 
+    /* 7c. floors a little over a storey apart, the arena's cut settled between two
+     * (PC rig, Bunker II, 2026-12-02: the floor key went 1, 3, 1): the next floor is
+     * the one after the floor the HUD names */
+    {
+        float y = -1;
+        char t[32];
+        for (int i = 0; i < 3; i++) { s_feet[i] = 0; s_pos[i][1] = 60; }   /* all down on the ground */
+        for (int i = 0; i < 300; i++) frame();
+        /* then Alpha up a floor, Bravo on a ledge over it, Charlie a storey and a little
+         * over Alpha: a third floor, and the arena settles at Bravo's ledge between */
+        s_feet[0] = 300; s_pos[0][1] = 360;
+        s_feet[1] = 360; s_pos[1][1] = 420;
+        s_feet[2] = 455; s_pos[2][1] = 515;
+        for (int i = 0; i < 420; i++) frame();
+        CHECK(gevrSpecArenaFloor(&y) && y > 330.0f && y < 400.0f && gevrSpecFloorText(t, sizeof(t)) && !strcmp(t, "FLOOR 2 OF 3"),
+              "three floors; the arena cut on the second, above its own height");
+        press(CK_SPEC_FLOOR);
+        CHECK(gevrSpecFloorText(t, sizeof(t)) && !strcmp(t, "FLOOR 3 OF 3") && gevrSpecArenaFloor(&y) && fabsf(y - 455) < 1.0f,
+              "the floor key from the second: the third, not round to the first");
+        gevrSpecBack();
+        s_feet[1] = s_feet[2] = 300; s_pos[1][1] = s_pos[2][1] = 360;
+        for (int i = 0; i < 240; i++) frame();
+    }
+
     /* 8. a headset: the Diorama whatever the Play mode, a figure brought to the face */
     {
         g_gevrStereo = 1;
