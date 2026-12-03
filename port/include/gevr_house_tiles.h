@@ -42,6 +42,9 @@ int  gevrHouseTilesBuild(GevrHouseTiles *t, const GevrHouse *h, float floorY);
 void gevrHouseTilesFree(GevrHouseTiles *t);
 /* the triangle under (x, z), or -1 */
 int  gevrHouseTileAt(const GevrHouseTiles *t, float x, float z);
+/* The walk from (ax, az) in triangle from to (bx, bz) across links, as GoldenEye's tile
+ * walk goes: the triangle it ends in, or -1 (a wall in the way). */
+int  gevrHouseTilesWalk(const GevrHouseTiles *t, int from, float ax, float az, float bx, float bz);
 /* the triangles reachable from one across links (count), marks in seen[count] when given */
 int  gevrHouseTilesReach(const GevrHouseTiles *t, int from, unsigned char *seen);
 

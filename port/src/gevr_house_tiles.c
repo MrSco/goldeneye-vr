@@ -316,6 +316,47 @@ int gevrHouseTileAt(const GevrHouseTiles *t, float x, float z)
     return -1;
 }
 
+static int tilesHas(const GevrHouseTri *t, float x, float z, float eps)
+{
+    int j;
+    for (j = 0; j < 3; j++) {
+        const float *a = t->p[j], *b = t->p[(j + 1) % 3];
+        if ((b[0] - a[0]) * (z - a[2]) - (b[2] - a[2]) * (x - a[0]) < -eps) return 0;
+    }
+    return 1;
+}
+
+int gevrHouseTilesWalk(const GevrHouseTiles *t, int from, float ax, float az, float bx, float bz)
+{
+    const float dx = bx - ax, dz = bz - az;
+    int cur = from, prev = -1, steps;
+    if (from < 0 || from >= t->count) return -1;
+    for (steps = 0; steps < t->count + 8; steps++) {
+        const GevrHouseTri *tri = &t->tris[cur];
+        int j, next = -2;
+        float bestT = -1.0f;
+        if (tilesHas(tri, bx, bz, 1e-6f)) return cur;
+        /* the edge the line leaves through: b outside it, the line crossing it furthest on */
+        for (j = 0; j < 3; j++) {
+            const float *p = tri->p[j], *q = tri->p[(j + 1) % 3];
+            const float ex = q[0] - p[0], ez = q[2] - p[2];
+            const float den = dx * ez - dz * ex;
+            float tt, s;
+            if (ex * (bz - p[2]) - ez * (bx - p[0]) >= 0.0f) continue;   /* b inside this edge */
+            if (tri->link[j] >= 0 && tri->link[j] == prev) continue;
+            if (fabsf(den) < 1e-12f) continue;
+            tt = ((p[0] - ax) * ez - (p[2] - az) * ex) / den;            /* along a -> b */
+            s = ((p[0] - ax) * dz - (p[2] - az) * dx) / den;             /* along the edge */
+            if (s < -1e-4f || s > 1.0f + 1e-4f) continue;
+            if (tt > bestT || (tt == bestT && tri->link[j] >= 0)) { bestT = tt; next = tri->link[j]; }
+        }
+        if (next == -2 || next < 0) return -1;
+        prev = cur;
+        cur = next;
+    }
+    return -1;
+}
+
 int gevrHouseTilesReach(const GevrHouseTiles *t, int from, unsigned char *seen)
 {
     int *stack, top = 0, count = 0, i;

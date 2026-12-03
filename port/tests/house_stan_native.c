@@ -92,6 +92,25 @@ static int walk(const GevrHouseStanPlace *pl, float ax, float az, float bx, floa
     return ok;
 }
 
+/* the line a -> b passes within d of a triangle corner (a door jamb: rounding to stan
+ * units, or a hair's breadth, decides whether it goes through) */
+static int nearCorner(const GevrHouseTiles *t, float ax, float az, float bx, float bz, float d)
+{
+    const float dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+    int i, j;
+    for (i = 0; i < t->count; i++)
+        for (j = 0; j < 3; j++) {
+            const float px = t->tris[i].p[j][0], pz = t->tris[i].p[j][2];
+            float u = l2 > 0.0f ? ((px - ax) * dx + (pz - az) * dz) / l2 : 0.0f, ex, ez;
+            if (u < 0.0f) u = 0.0f;
+            if (u > 1.0f) u = 1.0f;
+            ex = ax + u * dx - px;
+            ez = az + u * dz - pz;
+            if (ex * ex + ez * ez < d * d) return 1;
+        }
+    return 0;
+}
+
 static size_t addHouse(u8 *buf, size_t size, size_t capacity, const GevrHouse *h, float scale, int bgRooms,
                        GevrHouseStanPlace *pl, GevrHouseTiles *floors, int *floorCount)
 {
@@ -167,6 +186,25 @@ static void test_fixture(float scale)
     CHECK(walk(&pl, 1.45f, 1.0f, 1.45f, -0.4f, 0.0f, &end) == 1 && end->room == 4);
     CHECK(walk(&pl, 3.0f, 1.0f, 3.0f, -0.4f, 0.0f, NULL) == 0);
     CHECK(walk(&pl, 6.5f, 3.0f, 6.5f, 4.3f, 0.0f, NULL) == 0);  /* not out of the window */
+
+    /* gevrHouseTilesWalk (what the waypoint links are checked with) agrees with
+     * GoldenEye's walk, on a grid of starts and ends across the ground floor */
+    {
+        int pairs = 0, agree = 0, ax, az, bx, bz;
+        for (ax = 0; ax < 9; ax++) for (az = 0; az < 5; az++) for (bx = 0; bx < 9; bx++) for (bz = 0; bz < 5; bz++) {
+            const float x0 = 0.37f + 0.93f * (float)ax, z0 = -0.23f + 0.97f * (float)az;
+            const float x1 = 0.41f + 0.91f * (float)bx, z1 = -0.31f + 0.99f * (float)bz;
+            const int from = gevrHouseTileAt(&floors[0], x0, z0);
+            int mine, theirs;
+            if (from < 0 || nearCorner(&floors[0], x0, z0, x1, z1, 0.03f + 1.0f / (100.0f * scale))) continue;
+            mine = gevrHouseTilesWalk(&floors[0], from, x0, z0, x1, z1) >= 0;
+            theirs = walk(&pl, x0, z0, x1, z1, 0.0f, NULL) == 1;
+            pairs++;
+            if (mine == theirs) agree++;
+            else fprintf(stderr, "  scale %.4f: %.2f %.2f -> %.2f %.2f: tiles %d, GoldenEye %d\n", scale, x0, z0, x1, z1, mine, theirs);
+        }
+        CHECK(pairs > 500 && agree == pairs);
+    }
 
     /* too little room: nothing written */
     memcpy(buf, before, sizeof(buf));

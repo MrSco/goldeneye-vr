@@ -97,6 +97,14 @@ static void test_ground_floor(void)
     CHECK(gevrHouseTileAt(&t, 6.6f, 4.3f) < 0);                   /* nothing out of the window */
     CHECK(gevrHouseTileAt(&t, 1.5f, 3.4f) >= 0);                  /* the couch stands on the floor (a prop) */
     for (i = 0; i < t.count; i++) CHECK(t.tris[i].p[0][1] == 0.0f && t.tris[i].p[2][1] == 0.0f);
+    /* walks: through the door, not the wall or the window; out of the front door */
+    CHECK(gevrHouseTilesWalk(&t, living, 2.5f, 1.0f, 6.5f, 2.0f) == kitchen);
+    CHECK(gevrHouseTilesWalk(&t, living, 2.5f, 1.0f, 6.5f, 0.5f) < 0);
+    CHECK(gevrHouseTilesWalk(&t, kitchen, 6.5f, 2.0f, 6.6f, 4.3f) < 0);
+    i = gevrHouseTilesWalk(&t, living, 2.5f, 1.0f, 1.45f, -0.4f);
+    CHECK(i >= 0 && t.tris[i].kind == GEVR_TRI_STUB);
+    CHECK(gevrHouseTilesWalk(&t, living, 2.5f, 1.0f, 3.0f, -0.4f) < 0);
+    CHECK(gevrHouseTilesWalk(&t, living, 2.5f, 1.0f, 2.5f, 1.0f) == living);
     free(seen);
     gevrHouseTilesFree(&t);
     gevrHouseFree(&h);
