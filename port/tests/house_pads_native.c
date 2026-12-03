@@ -1,0 +1,265 @@
+/* port/src/gevr_house_pads.c: guards' pads and waypoint links in the scanned home
+ * (docs/house-mixed-reality.md) */
+#include "gevr_house_pads.h"
+#include "gevr_house_nav.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int s_failed;
+#define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); s_failed++; } } while (0)
+
+#include "house_fixture.inc.h"
+
+typedef struct Built {
+    GevrHouse h;
+    GevrHouseTiles floors[GEVR_HOUSE_MAX_ROOMS];
+    float levels[GEVR_HOUSE_MAX_ROOMS];
+    int nf;
+    GevrHousePads p;
+} Built;
+
+static int make(Built *b)
+{
+    int l;
+    b->nf = gevrHouseFloorLevels(&b->h, b->levels, GEVR_HOUSE_MAX_ROOMS);
+    for (l = 0; l < b->nf; l++) if (gevrHouseTilesBuild(&b->floors[l], &b->h, b->levels[l]) != 0) return -1;
+    return gevrHousePadsBuild(&b->p, &b->h, b->floors, b->levels, b->nf);
+}
+
+static void unmake(Built *b)
+{
+    int l;
+    gevrHousePadsFree(&b->p);
+    for (l = 0; l < b->nf; l++) gevrHouseTilesFree(&b->floors[l]);
+    gevrHouseFree(&b->h);
+}
+
+/* the pads reachable from one over links: their component number in comp[] */
+static int components(const GevrHousePads *p, int *comp)
+{
+    int *stack = (int *)malloc(sizeof(int) * (size_t)(p->count + 1)), n = 0, i;
+    for (i = 0; i < p->count; i++) comp[i] = -1;
+    for (i = 0; i < p->count; i++) {
+        int top = 0;
+        if (comp[i] >= 0) continue;
+        comp[i] = n;
+        stack[top++] = i;
+        while (top) {
+            const int c = stack[--top];
+            int k;
+            for (k = 0; k < p->pads[c].count; k++) {
+                const int m = p->links[p->pads[c].first + k];
+                if (comp[m] < 0) { comp[m] = n; stack[top++] = m; }
+            }
+        }
+        n++;
+    }
+    free(stack);
+    return n;
+}
+
+/* the class of rules every house's pads keep */
+static void checkPads(const Built *b)
+{
+    const GevrHousePads *p = &b->p;
+    int i, k;
+    for (i = 0; i < p->count; i++) {
+        const GevrHousePad *a = &p->pads[i];
+        const GevrHouseTiles *t = &b->floors[a->floor];
+        int box;
+        CHECK(a->tri >= 0 && a->tri < t->count);
+        CHECK(gevrHouseTileAt(t, a->x, a->z) >= 0);
+        CHECK(fabsf(a->y - b->levels[a->floor]) < 0.5f);
+        CHECK(a->room == t->tris[a->tri].room);
+        CHECK((a->kind == GEVR_PAD_FLOOR) == (a->opening < 0));
+        /* never in furniture a guard can't stand in */
+        for (box = 0; box < b->h.boxCount; box++) {
+            const GevrHouseBox *x = &b->h.boxes[box];
+            const float c = cosf(x->yaw), s = sinf(x->yaw), dx = a->x - x->cx, dz = a->z - x->cz;
+            const float lx = dx * c + dz * s, lz = -dx * s + dz * c;
+            if (x->y1 <= a->y + 0.25f || x->y0 >= a->y + 1.6f) continue;   /* a rug, a shelf up the wall */
+            CHECK(!(fabsf(lx) <= x->hx && fabsf(lz) <= x->hz));
+        }
+        for (k = 0; k < a->count; k++) {
+            const int m = p->links[a->first + k];
+            CHECK(m >= 0 && m < p->count && m != i);
+            CHECK(gevrHousePadsLinked(p, m, i));                         /* both ways */
+            CHECK(p->pads[m].floor == a->floor);
+        }
+    }
+}
+
+static void checkJoined(const Built *b, const int *comp, const char *what);
+
+static void test_ground_floor(void)
+{
+    Built b;
+    int *comp, i, k, door = -1, entrance = -1, living = -1, kitchen = -1, upstairs = 0;
+    build(&b.h, 1);
+    CHECK(make(&b) == 0);
+    checkPads(&b);
+    for (i = 0; i < b.p.count; i++) {
+        const GevrHousePad *a = &b.p.pads[i];
+        if (a->kind == GEVR_PAD_DOOR) { CHECK(door < 0); door = i; }
+        if (a->kind == GEVR_PAD_ENTRANCE) { CHECK(entrance < 0); entrance = i; CHECK(a->opening == 3); }
+        if (a->kind == GEVR_PAD_FLOOR && a->room == 0 && living < 0) living = i;
+        if (a->kind == GEVR_PAD_FLOOR && a->room == 1 && kitchen < 0) kitchen = i;
+        if (a->room == 2) upstairs++;
+        CHECK(!(a->x > 5.0f && a->x < 8.0f && a->z > 4.0f));                /* nothing out of the window */
+    }
+    CHECK(door >= 0 && entrance >= 0 && living >= 0 && kitchen >= 0 && upstairs > 0);
+    CHECK(b.p.pads[door].x > 4.9f && b.p.pads[door].x < 5.2f && b.p.pads[door].z > 1.5f && b.p.pads[door].z < 2.4f);
+    printf("  fixture: %d pads, %d links\n", b.p.count, b.p.linkCount / 2);
+
+    /* the ground floor is one walk; the bedroom upstairs is its own */
+    comp = (int *)malloc(sizeof(int) * (size_t)b.p.count);
+    components(&b.p, comp);
+    checkJoined(&b, comp, "fixture");
+    CHECK(comp[living] == comp[kitchen] && comp[living] == comp[entrance] && comp[door] == comp[living]);
+    for (i = 0; i < b.p.count; i++) if (b.p.pads[i].room == 2) CHECK(comp[i] != comp[living]);
+
+    /* no link through the wall but at the door, none over the couch */
+    for (i = 0; i < b.p.count; i++)
+        for (k = 0; k < b.p.pads[i].count; k++) {
+            const GevrHousePad *a = &b.p.pads[i], *c = &b.p.pads[b.p.links[a->first + k]];
+            if (a->y > 1.0f) continue;                                   /* the bedroom, over the living room */
+            if ((a->x - 5.06f) * (c->x - 5.06f) < 0.0f) {
+                const float z = a->z + (c->z - a->z) * (5.06f - a->x) / (c->x - a->x);
+                CHECK(z > 1.5f + 0.1f && z < 2.4f - 0.1f);
+            }
+            {
+                int s;
+                for (s = 0; s <= 20; s++) {
+                    const float x = a->x + (c->x - a->x) * (float)s / 20.0f, z = a->z + (c->z - a->z) * (float)s / 20.0f;
+                    CHECK(!(fabsf(x - 1.5f) < 1.0f && fabsf(z - 3.4f) < 0.45f));
+                }
+            }
+        }
+    free(comp);
+    unmake(&b);
+}
+
+static void test_no_door(void)
+{
+    Built b;
+    int *comp, i, j;
+    build(&b.h, 0);
+    CHECK(make(&b) == 0);
+    checkPads(&b);
+    comp = (int *)malloc(sizeof(int) * (size_t)b.p.count);
+    components(&b.p, comp);
+    for (i = 0; i < b.p.count; i++)
+        for (j = 0; j < b.p.count; j++)
+            if (b.p.pads[i].room == 0 && b.p.pads[j].room == 1) CHECK(comp[i] != comp[j]);
+    free(comp);
+    unmake(&b);
+}
+
+/* furniture across a door: no entrance there */
+static void test_blocked_door(void)
+{
+    Built b;
+    int i;
+    build(&b.h, 1);
+    gevrHouseAddBox(&b.h, 0, "OTHER", 1.45f, 0.1f, 0.0f, 0.6f, 0.3f, 0.0f, 1.0f);
+    CHECK(make(&b) == 0);
+    checkPads(&b);
+    for (i = 0; i < b.p.count; i++) CHECK(b.p.pads[i].kind != GEVR_PAD_ENTRANCE);
+    unmake(&b);
+}
+
+/* a long table leaves a squeeze along the wall too tight for a pad of its own: pads go
+ * along it, and the two ends of the room join */
+static void test_squeeze(void)
+{
+    static const float hall[] = { 0, 0, 7, 0, 7, 2.2f, 0, 2.2f };
+    Built b;
+    int *comp, i, left = -1, right = -1;
+    gevrHouseInit(&b.h);
+    gevrHouseAddRoom(&b.h, 0.0f, 2.5f, hall, 4);
+    gevrHouseAddBox(&b.h, 0, "TABLE", 3.5f, 1.4f, 0.0f, 2.5f, 0.8f, 0.0f, 0.75f);   /* x 1..6, z 0.6..2.2 */
+    CHECK(make(&b) == 0);
+    checkPads(&b);
+    comp = (int *)malloc(sizeof(int) * (size_t)b.p.count);
+    components(&b.p, comp);
+    checkJoined(&b, comp, "squeeze");
+    for (i = 0; i < b.p.count; i++) {
+        if (b.p.pads[i].x < 0.9f) left = i;
+        if (b.p.pads[i].x > 6.1f) right = i;
+    }
+    CHECK(left >= 0 && right >= 0 && comp[left] == comp[right]);
+    free(comp);
+    unmake(&b);
+}
+
+/* every two pads the walkable grid joins, the links join */
+static void checkJoined(const Built *b, const int *comp, const char *what)
+{
+    int f, i, j;
+    for (f = 0; f < b->nf; f++) {
+        GevrNavGrid g;
+        int *dist;
+        if (gevrNavBuild(&g, &b->h, b->levels[f], 0.25f) != 0) continue;
+        dist = (int *)malloc(sizeof(int) * (size_t)(g.nx * g.nz));
+        for (i = 0; i < b->p.count; i++) {
+            const int ci = gevrNavCellAt(&g, b->p.pads[i].x, b->p.pads[i].z);
+            if (b->p.pads[i].floor != f || ci < 0 || !gevrNavWalkable(&g, ci)) continue;
+            gevrNavReach(&g, ci, dist);
+            for (j = 0; j < b->p.count; j++) {
+                const int cj = gevrNavCellAt(&g, b->p.pads[j].x, b->p.pads[j].z);
+                if (j == i || b->p.pads[j].floor != f || cj < 0 || dist[cj] < 0 || comp[j] == comp[i]) continue;
+                fprintf(stderr, "  %s floor %.2f: pads %d (%.2f %.2f) and %d (%.2f %.2f) walkable between, not linked\n",
+                        what, b->levels[f], i, b->p.pads[i].x, b->p.pads[i].z, j, b->p.pads[j].x, b->p.pads[j].z);
+                s_failed++;
+                break;
+            }
+        }
+        free(dist);
+        gevrNavFree(&g);
+    }
+}
+
+/* a real scan: whatever its floor joins, its pads join */
+static void test_private_house(const char *path)
+{
+    Built b;
+    int *comp, i, f, nc;
+    gevrHouseInit(&b.h);
+    if (gevrHouseLoad(&b.h, path) != 0) { fprintf(stderr, "FAIL could not read %s\n", path); s_failed++; return; }
+    CHECK(make(&b) == 0);
+    checkPads(&b);
+    comp = (int *)malloc(sizeof(int) * (size_t)b.p.count);
+    nc = components(&b.p, comp);
+    checkJoined(&b, comp, "owner");
+    for (f = 0; f < b.nf; f++) {
+        int pads = 0, doors = 0, entrances = 0;
+        for (i = 0; i < b.p.count; i++) {
+            if (b.p.pads[i].floor != f) continue;
+            pads++;
+            doors += b.p.pads[i].kind == GEVR_PAD_DOOR;
+            entrances += b.p.pads[i].kind == GEVR_PAD_ENTRANCE;
+        }
+        printf("  floor %.2f m: %d pads (%d doorway, %d entrance)\n", b.levels[f], pads, doors, entrances);
+    }
+    printf("  %d pads, %d links, %d separate walks\n", b.p.count, b.p.linkCount / 2, nc);
+    free(comp);
+    unmake(&b);
+}
+
+int main(int argc, char **argv)
+{
+    test_ground_floor();
+    test_no_door();
+    test_blocked_door();
+    test_squeeze();
+    if (argc > 1) test_private_house(argv[1]);
+    if (s_failed) {
+        fprintf(stderr, "house pads: %d checks failed\n", s_failed);
+        return 1;
+    }
+    printf("house pads: all checks passed\n");
+    return 0;
+}

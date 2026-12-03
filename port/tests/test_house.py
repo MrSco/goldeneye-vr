@@ -27,6 +27,9 @@ with tempfile.TemporaryDirectory(prefix="gevr-house-") as temp:
         ("house_tiles_native", ["port/src/gevr_house.c", "port/src/gevr_house_nav.c", "port/src/gevr_house_tiles.c",
                                 "port/tests/house_tiles_native.c"],
          [os.environ["GEVR_HOUSE_PRIVATE"]] if os.environ.get("GEVR_HOUSE_PRIVATE") else []),
+        ("house_pads_native", ["port/src/gevr_house.c", "port/src/gevr_house_nav.c", "port/src/gevr_house_tiles.c",
+                               "port/src/gevr_house_pads.c", "port/tests/house_pads_native.c"],
+         [os.environ["GEVR_HOUSE_PRIVATE"]] if os.environ.get("GEVR_HOUSE_PRIVATE") else []),
     ):
         exe = Path(temp) / name
         subprocess.run([cc, *flags, *[str(ROOT / s) for s in sources], "-lm", "-o", str(exe)], check=True)

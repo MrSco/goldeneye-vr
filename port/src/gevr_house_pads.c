@@ -1,0 +1,455 @@
+/*
+ * Where guards stand and walk between in the scanned home: see port/include/gevr_house_pads.h.
+ */
+#include "gevr_house_pads.h"
+#include "gevr_house_nav.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define PADS_CELL     0.25f   /* the walkable grid's cell */
+#define PADS_SPACING  1.20f   /* floor pads at least this far apart */
+#define PADS_REACH    2.60f   /* the longest link */
+#define PADS_BODY     0.12f   /* the side lines of a link: a guard's half width */
+#define PADS_CLEAR    2       /* a floor pad is at least this many cells from a wall or furniture */
+
+void gevrHousePadsFree(GevrHousePads *p)
+{
+    free(p->pads);
+    free(p->links);
+    memset(p, 0, sizeof(*p));
+}
+
+int gevrHousePadsLinked(const GevrHousePads *p, int a, int b)
+{
+    int i;
+    if (a < 0 || a >= p->count) return 0;
+    for (i = 0; i < p->pads[a].count; i++) if (p->links[p->pads[a].first + i] == b) return 1;
+    return 0;
+}
+
+static int padsPush(GevrHousePads *p, int *cap, const GevrHousePad *pad)
+{
+    if (p->count == *cap) {
+        const int n = *cap ? *cap * 2 : 64;
+        GevrHousePad *m = (GevrHousePad *)realloc(p->pads, sizeof(*m) * (size_t)n);
+        if (!m) return -1;
+        p->pads = m;
+        *cap = n;
+    }
+    p->pads[p->count++] = *pad;
+    return 0;
+}
+
+/* each walkable cell's distance in cells to a wall, furniture or the grid's edge */
+static int *padsClearance(const GevrNavGrid *g)
+{
+    const int n = g->nx * g->nz;
+    int *dist = (int *)malloc(sizeof(int) * (size_t)n), *queue = (int *)malloc(sizeof(int) * (size_t)n);
+    int head = 0, tail = 0, c, k;
+    static const int dx[4] = { 1, -1, 0, 0 }, dz[4] = { 0, 0, 1, -1 };
+    if (!dist || !queue) { free(dist); free(queue); return NULL; }
+    for (c = 0; c < n; c++) {
+        const int ix = c % g->nx, iz = c / g->nx;
+        dist[c] = -1;
+        if (!gevrNavWalkable(g, c)) { dist[c] = 0; continue; }
+        for (k = 0; k < 4; k++) {
+            const int x = ix + dx[k], z = iz + dz[k];
+            if (x < 0 || z < 0 || x >= g->nx || z >= g->nz || !gevrNavLinked(g, c, z * g->nx + x)) { dist[c] = 1; break; }
+        }
+        if (dist[c] == 1) queue[tail++] = c;
+    }
+    while (head < tail) {
+        const int cur = queue[head++], ix = cur % g->nx, iz = cur / g->nx;
+        for (k = 0; k < 4; k++) {
+            const int x = ix + dx[k], z = iz + dz[k], m = z * g->nx + x;
+            if (x < 0 || z < 0 || x >= g->nx || z >= g->nz || dist[m] >= 0) continue;
+            if (!gevrNavLinked(g, cur, m)) continue;
+            dist[m] = dist[cur] + 1;
+            queue[tail++] = m;
+        }
+    }
+    free(queue);
+    return dist;
+}
+
+/* the grid lets a guard walk the line a -> b cell to cell */
+static int padsGridLine(const GevrNavGrid *g, float ax, float az, float bx, float bz)
+{
+    const float len = sqrtf((bx - ax) * (bx - ax) + (bz - az) * (bz - az));
+    const int steps = (int)(len / (g->cell * 0.3f)) + 1;
+    int prev = gevrNavCellAt(g, ax, az), i;
+    if (prev < 0 || !gevrNavWalkable(g, prev)) return 0;
+    for (i = 1; i <= steps; i++) {
+        const float t = (float)i / (float)steps;
+        const int c = gevrNavCellAt(g, ax + t * (bx - ax), az + t * (bz - az));
+        int px, pz, cx, cz;
+        if (c == prev) continue;
+        if (c < 0 || !gevrNavWalkable(g, c)) return 0;
+        px = prev % g->nx; pz = prev / g->nx; cx = c % g->nx; cz = c / g->nx;
+        if (abs(px - cx) + abs(pz - cz) == 1) {
+            if (!gevrNavLinked(g, prev, c)) return 0;
+        } else if (abs(px - cx) == 1 && abs(pz - cz) == 1) {
+            const int n1 = pz * g->nx + cx, n2 = cz * g->nx + px;   /* round either corner */
+            if (!(gevrNavLinked(g, prev, n1) && gevrNavLinked(g, n1, c))
+                && !(gevrNavLinked(g, prev, n2) && gevrNavLinked(g, n2, c))) return 0;
+        } else {
+            return 0;
+        }
+        prev = c;
+    }
+    return 1;
+}
+
+/* the floor's triangles carry a guard's body along a -> b: the line and one each side */
+static int padsTileLine(const GevrHouseTiles *t, float ax, float az, float bx, float bz)
+{
+    const float dx = bx - ax, dz = bz - az, len = sqrtf(dx * dx + dz * dz);
+    const float nx = len > 1e-4f ? -dz / len : 0.0f, nz = len > 1e-4f ? dx / len : 0.0f;
+    int s;
+    for (s = -1; s <= 1; s++) {
+        const float ox = nx * PADS_BODY * (float)s, oz = nz * PADS_BODY * (float)s;
+        const int from = gevrHouseTileAt(t, ax + ox, az + oz);
+        if (from < 0 || gevrHouseTilesWalk(t, from, ax + ox, az + oz, bx + ox, bz + oz) < 0) return 0;
+    }
+    return 1;
+}
+
+typedef struct PadsEdges { int (*e)[2]; int count, cap; } PadsEdges;
+
+static int padsEdge(PadsEdges *e, int a, int b)
+{
+    if (e->count == e->cap) {
+        const int n = e->cap ? e->cap * 2 : 128;
+        int (*m)[2] = (int (*)[2])realloc(e->e, sizeof(*m) * (size_t)n);
+        if (!m) return -1;
+        e->e = m;
+        e->cap = n;
+    }
+    e->e[e->count][0] = a;
+    e->e[e->count][1] = b;
+    e->count++;
+    return 0;
+}
+
+/* a guard walks a <-> b: in reach, clear on the grid, on the floor's triangles (strict:
+ * with his body's width each side; else the line alone, for a squeeze past furniture) */
+static int padsLinkable(const GevrNavGrid *g, const GevrHouseTiles *t, const GevrHousePad *a,
+                        const GevrHousePad *b, int strict)
+{
+    const float dx = b->x - a->x, dz = b->z - a->z;
+    if (dx * dx + dz * dz > PADS_REACH * PADS_REACH) return 0;
+    if (!padsGridLine(g, a->x, a->z, b->x, b->z) || !padsGridLine(g, b->x, b->z, a->x, a->z)) return 0;
+    if (strict) return padsTileLine(t, a->x, a->z, b->x, b->z) && padsTileLine(t, b->x, b->z, a->x, a->z);
+    {
+        const int fa = gevrHouseTileAt(t, a->x, a->z), fb = gevrHouseTileAt(t, b->x, b->z);
+        return fa >= 0 && fb >= 0 && gevrHouseTilesWalk(t, fa, a->x, a->z, b->x, b->z) >= 0
+            && gevrHouseTilesWalk(t, fb, b->x, b->z, a->x, a->z) >= 0;
+    }
+}
+
+static int padsRoot(int *parent, int i)
+{
+    while (parent[i] != i) i = parent[i] = parent[parent[i]];
+    return i;
+}
+
+/* Where the grid joins two groups of pads the links don't (a squeeze between furniture and
+ * a wall, too tight for a pad of its own), pads go along the grid's shortest way between
+ * them. */
+static int padsRepair(GevrHousePads *p, int *cap, const GevrNavGrid *g, const GevrHouseTiles *t,
+                      int start, PadsEdges *e)
+{
+    const int n = g->nx * g->nz;
+    int *gridComp = (int *)malloc(sizeof(int) * (size_t)n), *queue = (int *)malloc(sizeof(int) * (size_t)n);
+    int *from = (int *)malloc(sizeof(int) * (size_t)n), *padAt = (int *)malloc(sizeof(int) * (size_t)n);
+    int *failed = NULL, nFailed = 0, rounds, c, rc = 0;
+    static const int dx[4] = { 1, -1, 0, 0 }, dz[4] = { 0, 0, 1, -1 };
+    if (!gridComp || !queue || !from || !padAt) { rc = -1; goto done; }
+
+    /* the grid's separate walks */
+    for (c = 0; c < n; c++) gridComp[c] = -1;
+    for (c = 0; c < n; c++) {
+        int head = 0, tail = 0;
+        if (gridComp[c] >= 0 || !gevrNavWalkable(g, c)) continue;
+        gridComp[c] = c;
+        queue[tail++] = c;
+        while (head < tail) {
+            const int cur = queue[head++], ix = cur % g->nx, iz = cur / g->nx;
+            int k;
+            for (k = 0; k < 4; k++) {
+                const int x = ix + dx[k], z = iz + dz[k], m = z * g->nx + x;
+                if (x < 0 || z < 0 || x >= g->nx || z >= g->nz || gridComp[m] >= 0 || !gevrNavLinked(g, cur, m)) continue;
+                gridComp[m] = c;
+                queue[tail++] = m;
+            }
+        }
+    }
+
+    for (rounds = 0; rounds < 256; rounds++) {
+        const int np = p->count - start;
+        int *parent = (int *)malloc(sizeof(int) * (size_t)(np + 1)), i, src = -1, dst = -1, head = 0, tail = 0, hit = -1;
+        if (!parent) { rc = -1; goto done; }
+        for (i = 0; i < np; i++) parent[i] = i;
+        for (i = 0; i < e->count; i++) parent[padsRoot(parent, e->e[i][0])] = padsRoot(parent, e->e[i][1]);
+        for (c = 0; c < n; c++) padAt[c] = -1;
+        for (i = 0; i < np; i++) {
+            const int cell = gevrNavCellAt(g, p->pads[start + i].x, p->pads[start + i].z);
+            if (cell >= 0 && gridComp[cell] >= 0) padAt[cell] = i;
+        }
+        /* two pad groups on one grid walk, not given up on */
+        for (i = 0; i < np && src < 0; i++) {
+            const int ci = gevrNavCellAt(g, p->pads[start + i].x, p->pads[start + i].z);
+            int j, f, skip;
+            if (ci < 0 || gridComp[ci] < 0) continue;
+            for (j = 0; j < np; j++) {
+                const int cj = gevrNavCellAt(g, p->pads[start + j].x, p->pads[start + j].z);
+                if (cj < 0 || gridComp[cj] != gridComp[ci] || padsRoot(parent, i) == padsRoot(parent, j)) continue;
+                for (f = 0, skip = 0; f < nFailed; f++)
+                    if (failed[f] == padsRoot(parent, i)) skip = 1;
+                if (!skip) { src = padsRoot(parent, i); dst = j; }
+                break;
+            }
+        }
+        if (src < 0) { free(parent); break; }
+
+        /* the grid's shortest way from any pad of src's group to a pad of another group */
+        for (c = 0; c < n; c++) from[c] = -2;
+        for (i = 0; i < np; i++) {
+            const int cell = gevrNavCellAt(g, p->pads[start + i].x, p->pads[start + i].z);
+            if (padsRoot(parent, i) != src || cell < 0 || from[cell] != -2) continue;
+            from[cell] = -1;
+            queue[tail++] = cell;
+        }
+        while (head < tail && hit < 0) {
+            const int cur = queue[head++], ix = cur % g->nx, iz = cur / g->nx;
+            int k;
+            for (k = 0; k < 4 && hit < 0; k++) {
+                const int x = ix + dx[k], z = iz + dz[k], m = z * g->nx + x;
+                if (x < 0 || z < 0 || x >= g->nx || z >= g->nz || from[m] != -2 || !gevrNavLinked(g, cur, m)) continue;
+                from[m] = cur;
+                queue[tail++] = m;
+                if (padAt[m] >= 0 && padsRoot(parent, padAt[m]) != src) hit = m;
+            }
+        }
+        (void)dst;
+        if (hit < 0) {
+            int *f = (int *)realloc(failed, sizeof(int) * (size_t)(nFailed + 1));
+            free(parent);
+            if (!f) { rc = -1; goto done; }
+            failed = f;
+            failed[nFailed++] = src;
+            continue;
+        }
+        {
+            /* the way, source first */
+            int len = 0, k, cur, prevPad, ok = 1;
+            for (cur = hit; cur >= 0; cur = from[cur]) queue[len++] = cur;
+            for (k = 0; k < len / 2; k++) { const int s = queue[k]; queue[k] = queue[len - 1 - k]; queue[len - 1 - k] = s; }
+            prevPad = padAt[queue[0]];
+            k = 0;
+            while (ok) {
+                const int target = padAt[hit];
+                int m, best = -1, strict;
+                if (padsLinkable(g, t, &p->pads[start + prevPad], &p->pads[start + target], 1)
+                    || padsLinkable(g, t, &p->pads[start + prevPad], &p->pads[start + target], 0)) {
+                    if (padsEdge(e, prevPad, target) < 0) { free(parent); rc = -1; goto done; }
+                    break;
+                }
+                /* the furthest cell on the way a link reaches: a new pad there */
+                for (strict = 1; strict >= 0 && best < 0; strict--)
+                    for (m = len - 2; m > k && best < 0; m--) {
+                        GevrHousePad pad;
+                        memset(&pad, 0, sizeof(pad));
+                        gevrNavCellCentre(g, queue[m], &pad.x, &pad.z);
+                        pad.tri = gevrHouseTileAt(t, pad.x, pad.z);
+                        if (pad.tri < 0) continue;
+                        if (padsLinkable(g, t, &p->pads[start + prevPad], &pad, strict)) best = m;
+                    }
+                if (best < 0) { ok = 0; break; }
+                {
+                    GevrHousePad pad = p->pads[start + prevPad];
+                    gevrNavCellCentre(g, queue[best], &pad.x, &pad.z);
+                    pad.tri = gevrHouseTileAt(t, pad.x, pad.z);
+                    pad.y = t->tris[pad.tri].p[0][1];
+                    pad.room = t->tris[pad.tri].room;
+                    pad.kind = GEVR_PAD_FLOOR;
+                    pad.opening = -1;
+                    if (padsPush(p, cap, &pad) < 0 || padsEdge(e, prevPad, p->count - 1 - start) < 0) {
+                        free(parent); rc = -1; goto done;
+                    }
+                    prevPad = p->count - 1 - start;
+                    k = best;
+                }
+            }
+            if (!ok) {
+                int *f = (int *)realloc(failed, sizeof(int) * (size_t)(nFailed + 1));
+                if (!f) { free(parent); rc = -1; goto done; }
+                failed = f;
+                failed[nFailed++] = src;
+            }
+        }
+        free(parent);
+    }
+done:
+    free(gridComp); free(queue); free(from); free(padAt); free(failed);
+    return rc;
+}
+
+/* a door or entrance no link reaches (furniture in the way) leads nowhere: gone */
+static int padsDropDeadDoors(GevrHousePads *p, int start, PadsEdges *e)
+{
+    const int np = p->count - start;
+    int *degree = (int *)calloc((size_t)np + 1, sizeof(int)), *map = (int *)malloc(sizeof(int) * ((size_t)np + 1));
+    int i, kept = 0;
+    if (!degree || !map) { free(degree); free(map); return -1; }
+    for (i = 0; i < e->count; i++) { degree[e->e[i][0]]++; degree[e->e[i][1]]++; }
+    for (i = 0; i < np; i++) {
+        if (p->pads[start + i].kind != GEVR_PAD_FLOOR && degree[i] == 0) { map[i] = -1; continue; }
+        map[i] = kept;
+        p->pads[start + kept++] = p->pads[start + i];
+    }
+    p->count = start + kept;
+    for (i = 0; i < e->count; i++) {   /* a dead pad has no edges, so every edge keeps both ends */
+        e->e[i][0] = map[e->e[i][0]];
+        e->e[i][1] = map[e->e[i][1]];
+    }
+    free(degree);
+    free(map);
+    return 0;
+}
+
+/* the floor's edges into each pad's list of links (each link at both ends) */
+static int padsFlatten(GevrHousePads *p, int start, const PadsEdges *e)
+{
+    int *links = (int *)realloc(p->links, sizeof(int) * (size_t)(p->linkCount + 2 * e->count + 1)), i, k;
+    if (!links) return -1;
+    p->links = links;
+    for (i = start; i < p->count; i++) {
+        GevrHousePad *a = &p->pads[i];
+        a->first = p->linkCount;
+        a->count = 0;
+        for (k = 0; k < e->count; k++) {
+            int other = -1;
+            if (e->e[k][0] == i - start) other = e->e[k][1];
+            else if (e->e[k][1] == i - start) other = e->e[k][0];
+            if (other >= 0 && !gevrHousePadsLinked(p, i, start + other)) { p->links[p->linkCount++] = start + other; a->count++; }
+        }
+    }
+    return 0;
+}
+
+static int padsFloor(GevrHousePads *p, int *cap, const GevrHouse *h, const GevrHouseTiles *t,
+                     float floorY, int floor)
+{
+    GevrNavGrid g;
+    int *clear, *order, n, i, j, c, start = p->count;
+    if (gevrNavBuild(&g, h, floorY, PADS_CELL) != 0) return 0;   /* nothing walkable here */
+    n = g.nx * g.nz;
+    clear = padsClearance(&g);
+    order = (int *)malloc(sizeof(int) * (size_t)n);
+    if (!clear || !order) { free(clear); free(order); gevrNavFree(&g); return -1; }
+
+    /* a pad in each doorway and entrance: the middle of its two triangles */
+    for (i = 0; i < t->count; i++) {
+        const GevrHouseTri *tri = &t->tris[i];
+        GevrHousePad pad;
+        float sx = 0.0f, sz = 0.0f;
+        int k, m, seen = 0, dup;
+        if (tri->kind == GEVR_TRI_ROOM) continue;
+        for (j = start; j < p->count && !seen; j++) seen = p->pads[j].opening == tri->opening;
+        if (seen) continue;
+        /* the quad's four corners: its two triangles' points, each once */
+        {
+            float pts[6][2];
+            int np = 0;
+            for (m = 0; m < t->count; m++) {
+                if (t->tris[m].opening != tri->opening || t->tris[m].kind != tri->kind) continue;
+                for (k = 0; k < 3; k++) {
+                    int q;
+                    for (q = 0, dup = 0; q < np; q++)
+                        if (pts[q][0] == t->tris[m].p[k][0] && pts[q][1] == t->tris[m].p[k][2]) dup = 1;
+                    if (!dup && np < 6) { pts[np][0] = t->tris[m].p[k][0]; pts[np][1] = t->tris[m].p[k][2]; np++; }
+                }
+            }
+            for (k = 0; k < np; k++) { sx += pts[k][0]; sz += pts[k][1]; }
+            sx /= (float)np;
+            sz /= (float)np;
+        }
+        if (gevrNavFurnitureAt(h, floorY, sx, sz, 0.0f) >= 0) continue;   /* a door blocked by furniture */
+        memset(&pad, 0, sizeof(pad));
+        pad.x = sx; pad.z = sz;
+        pad.tri = gevrHouseTileAt(t, sx, sz);
+        if (pad.tri < 0) continue;
+        pad.y = t->tris[pad.tri].p[0][1];
+        pad.floor = floor;
+        pad.room = t->tris[pad.tri].room;
+        pad.kind = tri->kind == GEVR_TRI_DOORWAY ? GEVR_PAD_DOOR : GEVR_PAD_ENTRANCE;
+        pad.opening = tri->opening;
+        if (padsPush(p, cap, &pad) < 0) { free(clear); free(order); gevrNavFree(&g); return -1; }
+    }
+
+    /* floor pads: the most open cells first, a stride from every pad so far */
+    for (c = 0, j = 0; c < n; c++) if (clear[c] >= PADS_CLEAR) order[j++] = c;
+    {
+        const int m = j;
+        int a, b;
+        /* insertion by clearance, most first (stable: the grid's order breaks ties) */
+        for (a = 1; a < m; a++) {
+            const int v = order[a];
+            for (b = a - 1; b >= 0 && clear[order[b]] < clear[v]; b--) order[b + 1] = order[b];
+            order[b + 1] = v;
+        }
+        for (a = 0; a < m; a++) {
+            GevrHousePad pad;
+            float x, z;
+            int near = 0;
+            gevrNavCellCentre(&g, order[a], &x, &z);
+            for (b = start; b < p->count && !near; b++) {
+                const float ddx = p->pads[b].x - x, ddz = p->pads[b].z - z;
+                near = ddx * ddx + ddz * ddz < PADS_SPACING * PADS_SPACING;
+            }
+            if (near) continue;
+            memset(&pad, 0, sizeof(pad));
+            pad.x = x; pad.z = z;
+            pad.tri = gevrHouseTileAt(t, x, z);
+            if (pad.tri < 0 || t->tris[pad.tri].kind != GEVR_TRI_ROOM) continue;
+            pad.y = t->tris[pad.tri].p[0][1];
+            pad.floor = floor;
+            pad.room = t->tris[pad.tri].room;
+            pad.kind = GEVR_PAD_FLOOR;
+            pad.opening = -1;
+            if (padsPush(p, cap, &pad) < 0) { free(clear); free(order); gevrNavFree(&g); return -1; }
+        }
+    }
+    free(clear);
+    free(order);
+
+    /* links between every two pads a guard walks between */
+    {
+        PadsEdges e = { NULL, 0, 0 };
+        const int np = p->count - start;
+        for (i = 0; i < np; i++)
+            for (j = i + 1; j < np; j++)
+                if (padsLinkable(&g, t, &p->pads[start + i], &p->pads[start + j], 1) && padsEdge(&e, i, j) < 0) {
+                    free(e.e); gevrNavFree(&g); return -1;
+                }
+        if (padsRepair(p, cap, &g, t, start, &e) < 0) { free(e.e); gevrNavFree(&g); return -1; }
+        if (padsDropDeadDoors(p, start, &e) < 0) { free(e.e); gevrNavFree(&g); return -1; }
+        if (padsFlatten(p, start, &e) < 0) { free(e.e); gevrNavFree(&g); return -1; }
+        free(e.e);
+    }
+    gevrNavFree(&g);
+    return 0;
+}
+
+int gevrHousePadsBuild(GevrHousePads *p, const GevrHouse *h, const GevrHouseTiles *floors,
+                       const float *floorY, int floorCount)
+{
+    int cap = 0, f;
+    memset(p, 0, sizeof(*p));
+    for (f = 0; f < floorCount; f++)
+        if (padsFloor(p, &cap, h, &floors[f], floorY[f], f) < 0) { gevrHousePadsFree(p); return -1; }
+    return 0;
+}

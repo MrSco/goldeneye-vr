@@ -159,6 +159,18 @@ static int navWallBetween(const GevrHouse *h, float floorY, float ax, float az, 
     return 0;
 }
 
+int gevrNavFurnitureAt(const GevrHouse *h, float floorY, float x, float z, float grow)
+{
+    int i;
+    for (i = 0; i < h->boxCount; i++) {
+        const GevrHouseBox *b = &h->boxes[i];
+        if (b->y1 < floorY + NAV_LOW || b->y0 > floorY + NAV_HIGH) continue;
+        if (b->room >= 0 && !navOnFloor(h, b->room, floorY)) continue;
+        if (navInBox(b, x, z, grow)) return i;
+    }
+    return -1;
+}
+
 int gevrNavBuild(GevrNavGrid *g, const GevrHouse *h, float floorY, float cell)
 {
     float minX = 1e9f, minZ = 1e9f, maxX = -1e9f, maxZ = -1e9f;
@@ -211,12 +223,7 @@ int gevrNavBuild(GevrNavGrid *g, const GevrHouse *h, float floorY, float cell)
         for (i = 0; i < h->openingCount && !door; i++)
             if (quadKind[i] && navInQuad((const float (*)[2])quads[i], x, z)) door = 1;
         if (inRoom < 0 && !door) continue;
-        for (i = 0; i < h->boxCount && !blocked; i++) {
-            const GevrHouseBox *b = &h->boxes[i];
-            if (b->y1 < floorY + NAV_LOW || b->y0 > floorY + NAV_HIGH) continue;
-            if (b->room >= 0 && !navOnFloor(h, b->room, floorY)) continue;
-            if (navInBox(b, x, z, NAV_BODY)) blocked = 1;
-        }
+        blocked = gevrNavFurnitureAt(h, floorY, x, z, NAV_BODY) >= 0;
         if (blocked) continue;
         g->flags[c] = GEVR_NAV_WALK | (door ? GEVR_NAV_DOOR : 0);
         g->room[c] = (signed char)inRoom;
