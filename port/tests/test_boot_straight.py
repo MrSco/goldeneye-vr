@@ -34,7 +34,8 @@ TO_OPTIONS = '\n'.join(['6000 pad start 100', '8000 pad start 100', '10000 pad s
                         '15000 mouse 764 85', '15500 mouse 765 86', '16500 click 80', '18000 quit']) + '\n'
 
 
-def run(build, rom, folder, script, files=None):
+def prepare(build, rom, folder, script, files=None):
+    """a copy of the game in folder, set to play script: its command line, env and flags"""
     folder = Path(folder)
     (folder / 'data').mkdir(parents=True)
     shutil.copy2(build / EXE, folder / EXE)
@@ -52,18 +53,28 @@ def run(build, rom, folder, script, files=None):
         env[k] = 'http://127.0.0.1:9'
     env['GEVR_UPDATES_URL'] = 'http://127.0.0.1:9/u'
     flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-    with open(folder / 'out.txt', 'wb') as out:
-        try:
-            code = subprocess.run([str(folder / EXE), '--portable', '--hidden', '--input-script', 'script.txt'], cwd=folder,
-                                  env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags, timeout=120).returncode
-        except subprocess.TimeoutExpired:
-            code = 'timeout'
+    return [str(folder / EXE), '--portable', '--hidden', '--input-script', 'script.txt'], env, flags
+
+
+def logs(folder):
+    """vr_debug.txt, gevr.log and out.txt, in one"""
     text = ''
     for name in ('vr_debug.txt', 'gevr.log', 'out.txt'):
-        p = folder / name
+        p = Path(folder) / name
         if p.exists():
             text += p.read_text(errors='replace')
-    return code, text
+    return text
+
+
+def run(build, rom, folder, script, files=None):
+    cmd, env, flags = prepare(build, rom, folder, script, files)
+    with open(Path(folder) / 'out.txt', 'wb') as out:
+        try:
+            code = subprocess.run(cmd, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags,
+                                  timeout=120).returncode
+        except subprocess.TimeoutExpired:
+            code = 'timeout'
+    return code, logs(folder)
 
 
 def main():

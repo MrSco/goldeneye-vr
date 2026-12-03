@@ -51,6 +51,18 @@ int gevrOnlineShowPending(void);
 int gevrOnlineInSession(void);
 /* whether this build can go online at all (the campaign plays co-op, a ROM) */
 int gevrOnlineAvailable(void);
+/* the LAN games heard on this network (their hosts' beacons; none on the web), to play or watch */
+int gevrOnlineLanCount(void);
+int gevrOnlineLanGet(int i, GevrOnlineGame *out);
+void gevrOnlineLanJoin(int i, int spectate);
+/* a server by its address ("host", "host:port", "[IPv6]:port"; a dedicated server, a
+ * game on the network), remembered among the recent ones. 0 when it does not parse
+ * (gevrOnlineMessage says how to write it) */
+int gevrOnlineJoinAddress(const char *address, int spectate);
+/* the servers joined by address, newest first (MpCustomServers) */
+int gevrOnlineRecentCount(void);
+int gevrOnlineRecentGet(int i, char *out, int size);
+void gevrOnlineRecentForget(int i);
 
 #ifdef __cplusplus
 }

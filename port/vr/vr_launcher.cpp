@@ -1781,6 +1781,19 @@ static bool gevrLanGameListed(bool vrOnly, int flat, bool handOnly = false, int 
     return gevrReloadListed(handOnly, button);
 }
 
+/* the LAN games heard (netDiscovery's beacons) that the rules above show */
+static std::vector<const NetDiscoveredServer *> gevrLanListed(void)
+{
+    std::vector<const NetDiscoveredServer *> out;
+    netDiscoveryInit();
+    for (int i = 0, n = netDiscoveryGetServerCount(); i < n; i++) {
+        const NetDiscoveredServer *srv = netDiscoveryGetServer(i);
+        if (srv && gevrLanGameListed(srv->vr_only, srv->flat_players, srv->hand_only, srv->button_players))
+            out.push_back(srv);
+    }
+    return out;
+}
+
 /* ", VR only", ", 2 flat", ", hand reload only", ", 3 button reload" or nothing, after a
  * listed game's players (flat and button 0xFF or below 0: not said). */
 static void gevrFlatNote(char *out, size_t cap, bool vrOnly, int flat, bool handOnly = false, int button = -1)
@@ -2151,6 +2164,17 @@ static void gevrLocalSplitScreenStrip(const ImVec4 &gold, const char *idSuffix) 
 }
 #endif
 
+/* the open slots a join needs: one per player on this screen (online split screen
+ * joins one and drops the others in, gevrLocalSplitScreenStrip) */
+static int gevrLocalNeed(void)
+{
+#ifdef GEVR_FLAT
+    return s_localDesired > 1 ? s_localDesired : 1;
+#else
+    return 1;
+#endif
+}
+
 /*
  * The Host page's Game tab (docs/in-game-match-setup.md): who may join and
  * the mode. Host goes straight into the match, and the game sets up the rest:
@@ -2460,6 +2484,29 @@ static void gevrRememberCustomServer(const std::string &address)
     gevrSaveCustomServers(servers);
 }
 
+/* A join with no lobby service (an address, a LAN game): the internet lobby and
+ * its ICE put down, play or watch, networking up. False when it cannot start. */
+static bool gevrMpDirectPrepare(bool spectate)
+{
+    gevrJavaCommand("requestVoicePermission", "");
+    gevrJavaCommand("lobbyCommand", "stop");
+    netIceStop();
+    s_mp.clientJoinId.clear();
+    g_joinedViaInternet = false;
+    netSetJoinAsSpectator(spectate);
+    if (netInit()) return true;
+    s_mp.onlineMessage = "Could not start networking";
+    return false;
+}
+
+/* A LAN game heard (its beacon), to play or to watch */
+static void gevrMpJoinLan(const NetDiscoveredServer *srv, bool spectate)
+{
+    if (!gevrMpDirectPrepare(spectate)) return;
+    vr_log("online: %s LAN game '%s' at %s:%u", spectate ? "watch" : "join", srv->server_name, srv->host_ip, srv->port);
+    netConnect(srv->host_ip, srv->port);
+}
+
 /* Joins a server by its address (Direct IP, or a custom server, which is
  * remembered). The name is looked up off the frame thread;
  * gevrMultiplayerTick connects when it has the IP. Returns false when the
@@ -2477,16 +2524,7 @@ static bool gevrJoinAddress(const std::string &text, bool remember = false, bool
     }
     if (s_mp.resolving.valid()) return true;   // one lookup at a time
     if (remember) gevrRememberCustomServer(address);
-    gevrJavaCommand("requestVoicePermission", "");
-    gevrJavaCommand("lobbyCommand", "stop");
-    netIceStop();
-    s_mp.clientJoinId.clear();
-    g_joinedViaInternet = false;
-    netSetJoinAsSpectator(spectate);
-    if (!netInit()) {
-        s_mp.onlineMessage = "Could not start networking";
-        return true;
-    }
+    if (!gevrMpDirectPrepare(spectate)) return true;
     s_mp.resolvingName = host;
     s_mp.resolvingPort = port;
     s_mp.onlineMessage = "Looking up " + host + "...";
@@ -3210,11 +3248,7 @@ void gevrMultiplayerPage(int sub, bool &startMatch, bool romReady, const ImVec4 
                                      : game.phase == "in_progress" ? " (in progress)"
                                                                    : "",
                                      game.code.c_str());
-#ifdef GEVR_FLAT
-                            const int localNeed = s_localDesired > 1 ? s_localDesired : 1;
-#else
-                            const int localNeed = 1;
-#endif
+                            const int localNeed = gevrLocalNeed();
                             const bool noRoom = (game.maxPlayers - game.players) < localNeed;
                             const bool noSpecRoom = (game.maxPlayers - game.players) < 1;
                             const float specW = ImGui::CalcTextSize("Spectate").x + ImGui::GetStyle().FramePadding.x * 2.0f;
@@ -3304,11 +3338,7 @@ void gevrMultiplayerPage(int sub, bool &startMatch, bool romReady, const ImVec4 
                                 if (!gevrLanGameListed(srv->vr_only, srv->flat_players, srv->hand_only, srv->button_players))
                                     continue;
                                 const int cap = srv->max_players;
-#ifdef GEVR_FLAT
-                                const int localNeed = s_localDesired > 1 ? s_localDesired : 1;
-#else
-                                const int localNeed = 1;
-#endif
+                                const int localNeed = gevrLocalNeed();
                                 const bool noRoom = (cap - srv->player_count) < localNeed;
                                 const bool noSpecRoom = (cap - srv->player_count) < 1;
                                 const bool full = !srv->joinable || noRoom;
@@ -3344,15 +3374,8 @@ void gevrMultiplayerPage(int sub, bool &startMatch, bool romReady, const ImVec4 
                                     gevrTooltip("No open slot available to spectate.");
                                 else if (ImGui::IsItemHovered())
                                     gevrTooltip("Join as a permanent spectator (supports VR Diorama tabletop viewing).");
-                                if (joinLan || specLan) {
-                                    gevrJavaCommand("requestVoicePermission", "");
-                                    gevrJavaCommand("lobbyCommand", "stop");
-                                    netIceStop();
-                                    clientJoinId.clear();
-                                    g_joinedViaInternet = false;
-                                    netSetJoinAsSpectator(specLan);
-                                    netConnect(srv->host_ip, srv->port);
-                                }
+                                if (joinLan || specLan)
+                                    gevrMpJoinLan(srv, specLan);
                             }
                         }
                     }
@@ -3489,11 +3512,7 @@ extern "C" int gevrOnlineGameGet(int i, GevrOnlineGame *out)
     out->players = game.players;
     out->maxPlayers = game.maxPlayers;
     out->dedicated = game.dedicated;
-#ifdef GEVR_FLAT
-    const int localNeed = s_localDesired > 1 ? s_localDesired : 1;
-#else
-    const int localNeed = 1;
-#endif
+    const int localNeed = gevrLocalNeed();
     // another campaign's party: the game plays the campaign it booted (Restart Game to change it)
     const bool same = game.campaign == VrCampaign;
     out->otherCampaign = same ? -1 : game.campaign;
@@ -3557,6 +3576,60 @@ extern "C" int gevrOnlineInSession(void)
 }
 
 extern "C" int gevrOnlineAvailable(void) { return gevrCampaignCoop(VrCampaign) ? 1 : 0; }
+
+extern "C" int gevrOnlineLanCount(void) { return (int)gevrLanListed().size(); }
+
+extern "C" int gevrOnlineLanGet(int i, GevrOnlineGame *out)
+{
+    const std::vector<const NetDiscoveredServer *> listed = gevrLanListed();
+    if (!out || i < 0 || i >= (int)listed.size()) return 0;
+    const NetDiscoveredServer &srv = *listed[i];
+    char flat[72];
+    memset(out, 0, sizeof(*out));
+    snprintf(out->code, sizeof(out->code), "%s", "");
+    snprintf(out->name, sizeof(out->name), "%s", srv.server_name);
+    snprintf(out->where, sizeof(out->where), "%s", listedGameLabel(srv.stage_num, srv.weapon_set).c_str());
+    gevrFlatNote(flat, sizeof(flat), srv.vr_only, srv.flat_players, srv.hand_only, srv.button_players);
+    snprintf(out->note, sizeof(out->note), "%s%s",
+             srv.phase == NET_PHASE_WARMUP ? "Warmup" : srv.phase == NET_PHASE_IN_PROGRESS ? "In progress" : "", flat);
+    out->players = srv.player_count;
+    out->maxPlayers = srv.max_players;
+    out->otherCampaign = -1;   // a beacon does not say: a join of another campaign's game is turned away by the host
+    out->canJoin = srv.joinable && srv.max_players - srv.player_count >= gevrLocalNeed();
+    out->canWatch = srv.joinable && srv.max_players - srv.player_count >= 1;
+    return 1;
+}
+
+extern "C" void gevrOnlineLanJoin(int i, int spectate)
+{
+    const std::vector<const NetDiscoveredServer *> listed = gevrLanListed();
+    if (i >= 0 && i < (int)listed.size()) gevrMpJoinLan(listed[i], spectate != 0);
+}
+
+extern "C" int gevrOnlineJoinAddress(const char *address, int spectate)
+{
+    vr_log("online: %s address %s", spectate ? "watch" : "join", address ? address : "");
+    return gevrJoinAddress(address ? address : "", true, spectate != 0) ? 1 : 0;
+}
+
+extern "C" int gevrOnlineRecentCount(void) { return (int)gevrCustomServers().size(); }
+
+extern "C" int gevrOnlineRecentGet(int i, char *out, int size)
+{
+    const std::vector<std::string> saved = gevrCustomServers();
+    if (!out || size <= 0 || i < 0 || i >= (int)saved.size()) return 0;
+    snprintf(out, (size_t)size, "%s", saved[i].c_str());
+    return 1;
+}
+
+extern "C" void gevrOnlineRecentForget(int i)
+{
+    std::vector<std::string> saved = gevrCustomServers();
+    if (i < 0 || i >= (int)saved.size()) return;
+    vr_log("online: forgot server %s", saved[i].c_str());
+    saved.erase(saved.begin() + i);
+    gevrSaveCustomServers(saved);
+}
 
 /* a match the engine joined or hosted from the front end: the engine applied its
  * config and loaded its stage (gevrMpLoadMatchStage) */

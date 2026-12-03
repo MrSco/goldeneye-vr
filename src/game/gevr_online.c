@@ -3,7 +3,8 @@
  * (front.c's mode pick), the launcher's Online pages as the game's own
  * folder, on the sheet the in-match Multiplayer Options uses (front.c
  * frontMpOptionsDraw): Quick Play, Host, the open games, a lobby's code, the
- * player's name and voice. It drives the one online engine
+ * games on the network and a server's address (not on the web: a browser
+ * reaches neither), the player's name and voice. It drives the one online engine
  * (port/include/gevr_online.h); a match it joins or hosts loads as the
  * launcher's START booted one.
  *
@@ -31,8 +32,8 @@ extern char VrPlayerName[16];
 extern int VrMpMode, VrMpVisibility, VrMpLobby, VrMpVrOnly, VrMpHandReloadOnly, VrMpAllowSpectators, VrMpServerFilter;
 extern int VrCampaign;
 
-enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_SHEETS };
-enum { TYPE_NONE, TYPE_CODE, TYPE_NAME };
+enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_LAN, ONLINE_ADDRESS, ONLINE_SHEETS };
+enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS };
 #define ONLINE_ROWS 24
 
 typedef struct {
@@ -48,7 +49,10 @@ enum {
     ROW_QUICKPLAY = 1000, ROW_HOST, ROW_LIST, ROW_CODE, ROW_NAME, ROW_VOICE, ROW_CANCEL,
     ROW_MODE, ROW_WHO, ROW_LOBBY, ROW_VRONLY, ROW_HANDONLY, ROW_SPECTATORS,
     ROW_SERVERS, ROW_REFRESH, ROW_CODEVALUE, ROW_JOIN, ROW_WATCH,
-    ROW_SETTING = 2000   /* + a settings table row (Voice) */
+    ROW_LAN, ROW_ADDRESS, ROW_ADDRVALUE, ROW_ADDRJOIN, ROW_ADDRWATCH,
+    ROW_SETTING = 2000,  /* + a settings table row (Voice) */
+    ROW_LANGAME = 3000,  /* + a LAN game's index */
+    ROW_RECENT = 4000    /* + a recent server's index */
 };
 
 static s32 s_open;
@@ -59,6 +63,8 @@ static s32 s_typingLen;
 static char s_code[16];
 static s32 s_codeLen;
 static char s_name[16];
+static char s_address[64];
+static s32 s_addressLen;
 static s32 s_pointerRow = -1;
 
 static const char *const s_modeNames[3] = { "Deathmatch", "Co-op", "Horde" };   /* NET_MODE_* */
@@ -137,6 +143,10 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             add(rows, &n, ROW_HOST, "Host a Game", NULL, joining, 1);
             add(rows, &n, ROW_LIST, "Open Games", NULL, joining, 1);
             add(rows, &n, ROW_CODE, "Join with a Code", NULL, joining, 1);
+#ifndef GEVR_WEB
+            add(rows, &n, ROW_LAN, "LAN Games", NULL, joining, 1);
+            add(rows, &n, ROW_ADDRESS, "Join by Address", NULL, joining, 1);
+#endif
             snprintf(text, sizeof(text), "%s%s", s_typing == TYPE_NAME ? s_name : VrPlayerName, s_typing == TYPE_NAME ? "_" : "");
             add(rows, &n, ROW_NAME, "Your Name:", text, joining, 0);
             add(rows, &n, ROW_VOICE, "Voice", NULL, 0, 1);
@@ -188,6 +198,45 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             if (joining) add(rows, &n, ROW_CANCEL, "Cancel", NULL, 0, 0);
             snprintf(info, infosize, "%s", msg[0] ? msg : "The code the host's pause menu shows.");
             break;
+        case ONLINE_LAN:
+        {
+            const s32 games = gevrOnlineLanCount();
+
+            for (i = 0; i < games && n < ONLINE_ROWS; i++)
+            {
+                GevrOnlineGame g;
+                char value[48];
+
+                if (!gevrOnlineLanGet(i, &g)) continue;
+                snprintf(value, sizeof(value), "%d/%d %s", g.players, g.maxPlayers, g.where);
+                add(rows, &n, ROW_LANGAME + i, g.name, value, !g.canJoin && !g.canWatch, 0);
+            }
+            *start = "WATCH";
+            if (msg[0]) snprintf(info, infosize, "%s", msg);
+            else if (games == 0) snprintf(info, infosize, "Looking for games on your network...");
+            else snprintf(info, infosize, "A: Join  START: Watch");
+            break;
+        }
+        case ONLINE_ADDRESS:
+        {
+            const s32 recent = gevrOnlineRecentCount();
+
+            snprintf(text, sizeof(text), "%s%s", s_address, s_typing == TYPE_ADDRESS ? "_" : "");
+            add(rows, &n, ROW_ADDRVALUE, "Address:", text[0] ? text : "(choose to type)", joining, 0);
+            add(rows, &n, ROW_ADDRJOIN, "Join", NULL, joining || s_address[0] == '\0', 0);
+            add(rows, &n, ROW_ADDRWATCH, "Watch", NULL, joining || s_address[0] == '\0', 0);
+            if (joining) add(rows, &n, ROW_CANCEL, "Cancel", NULL, 0, 0);
+            for (i = 0; i < recent && n < ONLINE_ROWS; i++)
+            {
+                char server[64];
+
+                if (gevrOnlineRecentGet(i, server, sizeof(server)))
+                    add(rows, &n, ROW_RECENT + i, server, i == 0 ? "Recent" : "", joining, 0);
+            }
+            if (recent > 0) *start = "FORGET";
+            snprintf(info, infosize, "%s", msg[0] ? msg : "A server's name or IP address (:port optional).");
+            break;
+        }
         case ONLINE_VOICE:
         {
             s32 ids[16];
@@ -241,7 +290,7 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
             VrMpServerFilter = onlineCycle(VrMpServerFilter >= 0 && VrMpServerFilter < 3 ? VrMpServerFilter : 0, dir, 3);
             break;
         default:
-            if (r->id >= ROW_SETTING)
+            if (r->id >= ROW_SETTING && r->id < ROW_LANGAME)
             {
                 gevrSettingStep(r->id - ROW_SETTING, dir);
                 return 1;
@@ -258,6 +307,8 @@ static void onlineOpenSheet(s32 sheet)
     s_cursor[sheet] = 0;
     s_pointerRow = -1;
     if (sheet == ONLINE_LIST) gevrOnlineListRefresh();
+    if (sheet == ONLINE_ADDRESS && s_address[0] == '\0' && gevrOnlineRecentGet(0, s_address, sizeof(s_address)))
+        s_addressLen = (s32)strlen(s_address);   /* the last server joined, to join again */
 }
 
 static void onlineBeginTyping(s32 what)
@@ -270,7 +321,7 @@ static void onlineBeginTyping(s32 what)
     }
     else
     {
-        s_typingLen = s_codeLen;
+        s_typingLen = what == TYPE_ADDRESS ? s_addressLen : s_codeLen;
     }
     inputStartTextInput();
 }
@@ -293,6 +344,13 @@ static void onlineChoose(const OnlineRow *r)
         case ROW_VOICE: onlineOpenSheet(ONLINE_VOICE); break;
         case ROW_NAME: onlineBeginTyping(TYPE_NAME); break;
         case ROW_CODEVALUE: onlineBeginTyping(TYPE_CODE); break;
+        case ROW_LAN: onlineOpenSheet(ONLINE_LAN); break;
+        case ROW_ADDRESS: onlineOpenSheet(ONLINE_ADDRESS); break;
+        case ROW_ADDRVALUE: onlineBeginTyping(TYPE_ADDRESS); break;
+        case ROW_ADDRJOIN:
+        case ROW_ADDRWATCH:
+            gevrOnlineJoinAddress(s_address, r->id == ROW_ADDRWATCH);
+            break;
         case ROW_CANCEL: gevrOnlineCancel(); break;
         case ROW_REFRESH: gevrOnlineListRefresh(); break;
         case ROW_JOIN:
@@ -307,6 +365,24 @@ static void onlineChoose(const OnlineRow *r)
                 if (gevrOnlineGameGet(r->id, &g) && g.canJoin) gevrOnlineJoinCode(g.code, 0);
                 else mpwatchPlayBeep();
             }
+            else if (r->id >= ROW_RECENT)
+            {
+                char server[64];
+
+                if (gevrOnlineRecentGet(r->id - ROW_RECENT, server, sizeof(server)))
+                {
+                    snprintf(s_address, sizeof(s_address), "%s", server);
+                    s_addressLen = (s32)strlen(s_address);
+                    gevrOnlineJoinAddress(s_address, 0);
+                }
+            }
+            else if (r->id >= ROW_LANGAME)
+            {
+                GevrOnlineGame g;
+
+                if (gevrOnlineLanGet(r->id - ROW_LANGAME, &g) && g.canJoin) gevrOnlineLanJoin(r->id - ROW_LANGAME, 0);
+                else mpwatchPlayBeep();
+            }
             else
             {
                 onlineStep(r, 1);   /* A on a value steps it, as the original folder's A */
@@ -315,7 +391,8 @@ static void onlineChoose(const OnlineRow *r)
     }
 }
 
-/* the START tab: the sheet's own action (Host; Watch the game the cursor is on) */
+/* the START tab: the sheet's own action (Host; Watch the game the cursor is on; Forget
+ * the recent server it is on) */
 static void onlineStart(const OnlineRow *rows, s32 count, s32 cursor)
 {
     if (s_sheet == ONLINE_HOST && !gevrOnlineJoining())
@@ -335,6 +412,23 @@ static void onlineStart(const OnlineRow *rows, s32 count, s32 cursor)
             gevrOnlineJoinCode(g.code, 1);
             return;
         }
+    }
+    if (s_sheet == ONLINE_LAN && cursor < count && rows[cursor].id >= ROW_LANGAME && !gevrOnlineJoining())
+    {
+        GevrOnlineGame g;
+
+        if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.canWatch)
+        {
+            frontPanelChosenSound();
+            gevrOnlineLanJoin(rows[cursor].id - ROW_LANGAME, 1);
+            return;
+        }
+    }
+    if (s_sheet == ONLINE_ADDRESS && cursor < count && rows[cursor].id >= ROW_RECENT)
+    {
+        frontPanelChosenSound();
+        gevrOnlineRecentForget(rows[cursor].id - ROW_RECENT);
+        return;
     }
     mpwatchPlayBeep();
 }
@@ -370,9 +464,10 @@ s32 gevrOnlineFolderTick(void)
     if (s_sheet == ONLINE_LIST) gevrOnlineListTick();
     if (s_typing != TYPE_NONE)
     {
-        char *buf = s_typing == TYPE_CODE ? s_code : s_name;
-        const u32 size = s_typing == TYPE_CODE ? 13 : sizeof(s_name);
-        s32 r = inputTextHandler(buf, size, &s_typingLen, 1);
+        char *buf = s_typing == TYPE_CODE ? s_code : s_typing == TYPE_ADDRESS ? s_address : s_name;
+        const u32 size = s_typing == TYPE_CODE ? 13 : s_typing == TYPE_ADDRESS ? sizeof(s_address) : sizeof(s_name);
+        /* an address takes ':' '[' ']' '-' too: any printable character */
+        s32 r = inputTextHandler(buf, size, &s_typingLen, s_typing != TYPE_ADDRESS);
 
         if (s_typing == TYPE_CODE)
         {
@@ -384,13 +479,15 @@ s32 gevrOnlineFolderTick(void)
             }
             s_codeLen = s_typingLen;
         }
+        if (s_typing == TYPE_ADDRESS) s_addressLen = s_typingLen;
         if (r != 0)
         {
             const s32 was = s_typing;
 
             onlineStopTyping();
-            /* Return on the code: Join */
+            /* Return on the code or the address: Join */
             if (r > 0 && was == TYPE_CODE && s_code[0]) gevrOnlineJoinCode(s_code, 0);
+            if (r > 0 && was == TYPE_ADDRESS && s_address[0]) gevrOnlineJoinAddress(s_address, 0);
         }
         return 0;
     }
@@ -468,7 +565,8 @@ s32 gevrOnlineFolderTick(void)
 
 Gfx *gevrOnlineFolderDraw(Gfx *DL, s32 vx, s32 vy, s32 vw, s32 vh)
 {
-    static const char *const titles[ONLINE_SHEETS] = { "Online", "Host a Game", "Open Games", "Join with a Code", "Voice" };
+    static const char *const titles[ONLINE_SHEETS] = { "Online", "Host a Game", "Open Games", "Join with a Code", "Voice",
+                                                       "LAN Games", "Join by Address" };
     OnlineRow rows[ONLINE_ROWS];
     FrontOptionRow shown[ONLINE_ROWS];
     const char *start;
@@ -495,6 +593,13 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL, s32 vx, s32 vy, s32 vw, s32 vh)
             else snprintf(info, sizeof(info), "%s%s%s  A: Join  START: Watch", g.dedicated ? "Server. " : "", g.note,
                           g.note[0] ? "." : "");
         }
+    }
+    if (s_sheet == ONLINE_LAN && cursor < count && rows[cursor].id >= ROW_LANGAME)
+    {
+        GevrOnlineGame g;
+
+        if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.note[0])
+            snprintf(info, sizeof(info), "%s.  A: Join  START: Watch", g.note[0] == ',' ? g.note + 2 : g.note);
     }
     return frontMpOptionsDraw(DL, 0, titles[s_sheet], shown, count, cursor, start,
                               s_sheet == ONLINE_HOST && gevrOnlineJoining(), info, vx, vy, vw, vh);

@@ -8,19 +8,23 @@ hidden PC build with a player's pad and pointer:
      in one go as a phone's keyboard commits it), Return joins it, upper case;
   d. B (PREVIOUS) leaves the folder for Multiplayer's first screen;
   e. a match left restarts the game to the folder (gevr_resume.txt "online",
-     gevrLeaveMatch): Multiplayer's page, the folder open, no press.
+     gevrLeaveMatch): Multiplayer's page, the folder open, no press;
+  f. Join by Address: another copy hosting, its address typed, Return: in its
+     match, and the address kept among the recent servers;
+  g. LAN Games: that copy's game listed (its beacon), A on it: in its match.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them; without
 them it skips. Nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK): the code's
 lookup fails, which is not what is checked.
 """
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 
-from test_boot_straight import run
+from test_boot_straight import logs, prepare, run
 from test_split_playtest import find_build, find_rom
 
 # the title's START presses to Multiplayer (the mode select's second row), then Online
@@ -35,6 +39,26 @@ CODE = TO_FOLDER + [f'21000 mouse 300 {ROW["code"]}', f'21300 mouse 301 {ROW["co
                     '23500 mouse 300 330', '23800 mouse 301 331', '24500 pad a 100', '25500 text abcd', '25700 text 2345',
                     '26500 key Return 100', '28000 quit']
 BACK = TO_FOLDER + ['21500 pad b 100', '23000 quit']
+# the main sheet's rows by the pad: Join by Address is the sixth, LAN Games the fifth
+DOWN = ['21000 pad dpdown 100', '21500 pad dpdown 100', '22000 pad dpdown 100', '22500 pad dpdown 100']
+ADDRESS = TO_FOLDER + DOWN + ['23000 pad dpdown 100', '23800 pad a 100', '25000 pad a 100', '26000 text 127.0.0.1',
+                              '26500 key Return 100', '40000 quit']
+LAN = TO_FOLDER + DOWN + ['23800 pad a 100', '30000 shot lan', '30500 pad a 100', '42000 quit']
+JOINED = 'net: Connected! Assigned local slot'
+
+
+def with_host(build, rom, folder, client):
+    """client's run while another copy hosts a deathmatch (the net hook, as the Host button)"""
+    cmd, env, flags = prepare(build, rom, folder / 'host', '0 axis leftx 0 1\n70000 quit\n',
+                              {'gevr_net.txt': 'host deathmatch\n'})
+    with open(folder / 'host' / 'out.txt', 'wb') as out:
+        host = subprocess.Popen(cmd, cwd=folder / 'host', env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
+        try:
+            code, log = run(build, rom, folder / 'client', script(client))
+        finally:
+            host.kill()
+            host.wait()
+    return code, log, logs(folder / 'host')
 
 
 def script(lines):
@@ -71,11 +95,19 @@ def main():
     check('e. a restart to "online": the folder on Multiplayer\'s page',
           'resume: restarted to online' in log and 'online: folder open' in log and 'after menu=14' in log
           and 'after menu=6' not in log and 'launcher: open' not in log, f'exit {code}')
+    code, log, hostlog = with_host(build, rom, temp / 'address', ADDRESS)
+    check('f. Join by Address: in the hosting copy\'s match',
+          'nethook: host' in hostlog and 'online: join address 127.0.0.1' in log and JOINED in log, f'exit {code}')
+    ini = temp / 'address' / 'client' / 'goldeneye-vr.ini'
+    check('f. the address is a recent server', 'MpCustomServers=127.0.0.1' in (ini.read_text() if ini.exists() else ''))
+    code, log, hostlog = with_host(build, rom, temp / 'lan', LAN)
+    check('g. LAN Games: the hosting copy listed, A joins it', 'online: join LAN game' in log and JOINED in log, f'exit {code}')
     if failed:
         print(f'run folders kept: {temp}')
     else:
         shutil.rmtree(temp, ignore_errors=True)
-    print('FAIL' if failed else 'PASS: the Online folder hosts into the lobby, joins a typed code, and a match left comes back to it')
+    print('FAIL' if failed else 'PASS: the Online folder hosts into the lobby, joins a typed code, an address and a LAN game, '
+          'and a match left comes back to it')
     return 1 if failed else 0
 
 
