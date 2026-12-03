@@ -168,6 +168,10 @@ struct MrSpecBoardRow { char name[20]; int kills, losses, points, style, team; }
 static MrSpecBoardRow s_specBoard[8];
 static int   s_specBoardRows = -1;   /* -1: no board */
 static char  s_specBoardTitle[24], s_specBoardClock[16];
+/* the player a headset spectator's hand has plucked (vr_mr_spectator_held): a copy of
+ * them stands in the hand, as they move in the match (chr.c gevrSpecHeldRender) */
+static int   s_specHeldSlot = -1;
+static float s_specHeldFeet[3], s_specHeldYaw, s_specHeldHeightM = 0.2f;
 static float s_specPtrA[2][3], s_specPtrB[2][3];
 
 /* Live head pose in OpenXR play space (metres, +Y up, -Z forward) */
@@ -477,7 +481,7 @@ extern "C" float *vr_mr_diorama_radius_ref(void) { return &mr_radius(); }
 extern "C" void vr_mr_spectator_diorama(int stereo, int flat) {
     const int st = stereo ? 1 : 0;
     const int fl = (flat && !st) ? 1 : 0;
-    if (!st) { s_specPtrMode[0] = s_specPtrMode[1] = s_specTagCount = 0; s_specBoardRows = -1; }
+    if (!st) { s_specPtrMode[0] = s_specPtrMode[1] = s_specTagCount = 0; s_specBoardRows = -1; s_specHeldSlot = -1; }
     /* the headset's table and the flat one are placed differently: a switch between
      * them places and fits it again; a trip into a player's eyes (both off) and back
      * keeps the table as the spectator left it */
@@ -539,6 +543,49 @@ extern "C" void vr_mr_spectator_board_row(const char *name, int kills, int losse
     r.kills = kills; r.losses = losses; r.points = points; r.style = style; r.team = team;
 }
 extern "C" int vr_mr_spectator_board_rows(void) { return s_specBoardRows; }
+
+/* A plucked player in the spectator's hand (owner, 2026-12-02: "it should just leave a
+ * copy playing as is but also show you a copy in your hand that is just animating the
+ * same way they are in the game at the time with their stats next to them on a panel"):
+ * slot -1 none; else their feet in the play space, the way they face (radians, the room
+ * actors' yaw) and how tall the copy stands (metres). */
+extern "C" void vr_mr_spectator_held(int slot, const float feet[3], float yaw, float heightM) {
+    s_specHeldSlot = (s_specStereo && slot >= 0 && feet) ? slot : -1;
+    if (s_specHeldSlot < 0) return;
+    for (int i = 0; i < 3; i++) s_specHeldFeet[i] = feet[i];
+    s_specHeldYaw = yaw;
+    s_specHeldHeightM = heightM > 0.02f ? heightM : 0.2f;
+}
+
+static inline void mr_quat_inv_rotate(const float q[4], const float v[3], float out[3]);
+
+/* the held copy's model-to-view matrix (row-major, GoldenEye's), as a room actor's
+ * (vr_mr_room_actor_view_mtx): the model's feet at s_specHeldFeet. 0 with none held. */
+extern "C" int vr_mr_spectator_held_view_mtx(int *slot, float outMtx[16]) {
+    if (s_specHeldSlot < 0 || !s_specStereo || !outMtx) return 0;
+    const float *hp = s_camHeadValid ? s_camHeadPos  : s_headPos;
+    const float *hq = s_camHeadValid ? s_camHeadQuat : s_headQuat;
+    const float unscaledPerM = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX) * MR_UNITS_PER_METRE;
+    const float s = (s_specHeldHeightM / 1.80f) * (unscaledPerM / 100.0f);
+    const float cy = std::cos(s_specHeldYaw), sy = std::sin(s_specHeldYaw);
+    /* GoldenEye character local axes: +X left, +Y up, +Z forward (-sin(yaw), 0, cos(yaw)) */
+    const float mxP[3] = { cy, 0.0f, sy }, myP[3] = { 0.0f, 1.0f, 0.0f }, mzP[3] = { -sy, 0.0f, cy };
+    const float dP[3] = { s_specHeldFeet[0] - hp[0], s_specHeldFeet[1] - hp[1], s_specHeldFeet[2] - hp[2] };
+    float ax[3], ay[3], az[3], t[3];
+    mr_quat_inv_rotate(hq, mxP, ax);
+    mr_quat_inv_rotate(hq, myP, ay);
+    mr_quat_inv_rotate(hq, mzP, az);
+    mr_quat_inv_rotate(hq, dP,  t);
+    outMtx[0]  = ax[0] * s; outMtx[1]  = ax[1] * s; outMtx[2]  = ax[2] * s; outMtx[3]  = 0.0f;
+    outMtx[4]  = ay[0] * s; outMtx[5]  = ay[1] * s; outMtx[6]  = ay[2] * s; outMtx[7]  = 0.0f;
+    outMtx[8]  = az[0] * s; outMtx[9]  = az[1] * s; outMtx[10] = az[2] * s; outMtx[11] = 0.0f;
+    outMtx[12] = t[0] * unscaledPerM;
+    outMtx[13] = t[1] * unscaledPerM;
+    outMtx[14] = t[2] * unscaledPerM;
+    outMtx[15] = 1.0f;
+    if (slot) *slot = s_specHeldSlot;
+    return 1;
+}
 
 /* the head in the play space (metres), as the Diorama last saw it: a spectator's
  * hand brings a figure to the face (gevr_spectator.c) */
@@ -3565,7 +3612,8 @@ static void mr_draw_spectator_tags(const float vp0[16], const float vp1[16]) {
     int order[8], n = 0;
     for (int pass = 0; pass < 2; pass++)
         for (int i = 0; i < s_specTagCount; i++)
-            if ((s_specTags[i].style == VR_MR_TAG_POINTED || s_specTags[i].style == VR_MR_TAG_FOLLOWED) == (pass == 0)) order[n++] = i;
+            if ((s_specTags[i].style == VR_MR_TAG_POINTED || s_specTags[i].style == VR_MR_TAG_FOLLOWED
+                 || s_specTags[i].style == VR_MR_TAG_HELD) == (pass == 0)) order[n++] = i;
     /* the head's own frame for the stacking: angles across and up */
     float placedA[8][2], placedB[8][2];
     int placed = 0;
@@ -3573,7 +3621,7 @@ static void mr_draw_spectator_tags(const float vp0[16], const float vp1[16]) {
         const MrSpecTag &t = s_specTags[order[oi]];
         float c[3] = { t.at[0], t.at[1], t.at[2] }, rt[3], up[3], toH[3], tl;
         if (!mr_face_head(c, rt, up, toH, &tl)) continue;
-        const bool big = t.style == VR_MR_TAG_POINTED || t.style == VR_MR_TAG_FOLLOWED;
+        const bool big = t.style == VR_MR_TAG_POINTED || t.style == VR_MR_TAG_FOLLOWED || t.style == VR_MR_TAG_HELD;
         const float px = 0.0017f * (tl > 0.6f ? tl / 0.6f : 1.0f) * (big ? 1.15f : 1.0f);
         const float spx = px * 0.8f;
         const int nn = (int)strlen(t.name), ns = big ? (int)strlen(t.stats) : 0;
@@ -3601,13 +3649,13 @@ static void mr_draw_spectator_tags(const float vp0[16], const float vp1[16]) {
         for (int i = 0; i < 3; i++) c[i] += up[i] * liftM;
         /* the panel, its edge, the name, the stats */
         mr_emit_rect(big ? panelHi : panel, c, rt, up, -w * 0.5f - pad, 0.0f, w * 0.5f + pad, h);
-        std::vector<float> *edge = t.style == VR_MR_TAG_FOLLOWED ? &edgeGold : t.style == VR_MR_TAG_POINTED ? &edgeWhite
+        std::vector<float> *edge = t.style == VR_MR_TAG_FOLLOWED ? &edgeGold : (t.style == VR_MR_TAG_POINTED || t.style == VR_MR_TAG_HELD) ? &edgeWhite
                                  : t.team == 0 ? &edgeRed : t.team == 1 ? &edgeBlue : nullptr;
         if (edge) mr_emit_frame(*edge, c, rt, up, -w * 0.5f - pad, 0.0f, w * 0.5f + pad, h, big ? 0.6f * px : 0.45f * px);
         float o[3];
         const float nameY = h - pad - 7.0f * px;
         for (int i = 0; i < 3; i++) o[i] = c[i] + rt[i] * (-nameW * 0.5f) + up[i] * nameY;
-        mr_emit_text(t.style == VR_MR_TAG_FOLLOWED || t.style == VR_MR_TAG_POINTED ? txtGold
+        mr_emit_text(big ? txtGold
                      : t.style == VR_MR_TAG_OFF_FLOOR ? txtDim : txtWhite, t.name, o, rt, up, toH, px);
         if (ns) {
             for (int i = 0; i < 3; i++) o[i] = c[i] + rt[i] * (-statW * 0.5f) + up[i] * pad;

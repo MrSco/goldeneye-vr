@@ -948,6 +948,27 @@ static void test_spectator_any_screen() {
         check(vr_mr_diorama_bounds(mn, mx) == 1 && nearf(mx[1], 275.0f, 1.0f), "the cutaway box tops out at it too");
         check(vr_mr_cycle_roof_cut() == 2 && VrMrDioramaRoofCut == 0, "the roof control while watching leaves the viewer's own alone");
     }
+    {
+        /* a plucked player's live copy in the hand (chr.c gevrSpecHeldRender): a matrix
+         * only while one is held, sized by the height asked, gone with the table */
+        float m[16], m2[16];
+        int slot = -1;
+        const float feet[3] = { 0.1f, 1.0f, -0.4f };
+        check(!vr_mr_spectator_held_view_mtx(&slot, m), "no copy in the hand until a player is plucked");
+        vr_mr_spectator_held(2, feet, 0.0f, 0.22f);
+        check(vr_mr_spectator_held_view_mtx(&slot, m) && slot == 2, "the plucked player's copy has its matrix");
+        vr_mr_spectator_held(2, feet, 0.0f, 0.44f);
+        vr_mr_spectator_held_view_mtx(&slot, m2);
+        const float a = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+        const float b = std::sqrt(m2[0] * m2[0] + m2[1] * m2[1] + m2[2] * m2[2]);
+        check(a > 0.0f && nearf(b / a, 2.0f, 1e-3f) && nearf(m[12], m2[12], 1e-3f), "twice as tall, twice the size, the feet where they were");
+        vr_mr_spectator_held(-1, NULL, 0.0f, 0.0f);
+        check(!vr_mr_spectator_held_view_mtx(&slot, m), "let go, no copy");
+        vr_mr_spectator_held(2, feet, 0.0f, 0.22f);
+        vr_mr_spectator_diorama(0, 0);
+        check(!vr_mr_spectator_held_view_mtx(&slot, m), "off the table (a player's eyes), no copy");
+        vr_mr_spectator_diorama(1, 0);
+    }
 
     {
         /* in a player's eyes: never the viewer's own Diorama (a Quest with it on saw a

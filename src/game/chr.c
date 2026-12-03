@@ -5630,4 +5630,158 @@ Gfx *gevrMrRoomRender(Gfx *gdl)
     gDPNoOpTag(gdl++, 0x56670001); /* VR_MR_ROOM_PASS_END */
     return gdl;
 }
+
+/*
+ * A headset spectator's plucked player (owner, 2026-12-02: the pluck "should just leave
+ * a copy playing as is but also show you a copy in your hand that is just animating the
+ * same way they are in the game at the time"): a copy of them stands in the hand
+ * (vr_mr_spectator_held), the one on the table playing on. Their pose is this frame's,
+ * as drawn on the table: no animation tick of its own (gevrMrRoomRender's plucked actors
+ * animate themselves; this one is the match's), only the joint matrices again from the
+ * hand's matrix, drawn in the room pass (no cutaway, no roofs, no fog, no room scissor),
+ * and everything put back. Not gevrAvatarApply: a VR player's tracked arms would set
+ * their hit boxes from the copy.
+ */
+Gfx *gevrSpecHeldRender(Gfx *gdl)
+{
+    extern s32 g_gevrStereo;
+    s32 slot = -1;
+    Mtxf base;
+    struct player *pl;
+    PropRecord *prop;
+    ChrRecord *chr;
+    Model *model;
+    ModelRenderData renderdata;
+    coord3d origOff, heldOff;
+    f32 origRotY, feetOffset;
+    RenderPosView *origRenderPos;
+    RenderPosView *origRightRP = NULL, *origLeftRP = NULL, *origHatRP = NULL;
+    void *origField20;
+    u8 origFade;
+    u32 origChrFlags;
+    rgba_u8 origShade;
+
+    if (!g_gevrStereo || !vr_mr_spectator_held_view_mtx(&slot, &base.m[0][0]))
+    {
+        return gdl;
+    }
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT || slot >= getPlayerCount())
+    {
+        return gdl;
+    }
+    pl = g_playerPointers[slot];
+    if (pl == NULL || pl->bonddead || pl->prop == NULL || pl->prop->chr == NULL
+        || pl->prop->chr->model == NULL || pl->prop->chr->model->obj == NULL)
+    {
+        return gdl;
+    }
+    prop = pl->prop;
+    chr = prop->chr;
+    model = chr->model;
+
+    getsuboffset(model, &origOff);
+    origRotY      = getsubroty(model);
+    origRenderPos = model->render_pos;
+    origField20   = chr->field_20;
+    origFade      = chr->fadealpha;
+    origChrFlags  = chr->chrflags;
+    origShade     = chr->shadecol;
+    if (chr->weapons_held[GUNRIGHT] != NULL && chr->weapons_held[GUNRIGHT]->obj != NULL
+        && chr->weapons_held[GUNRIGHT]->obj->model != NULL)
+    {
+        origRightRP = chr->weapons_held[GUNRIGHT]->obj->model->render_pos;
+    }
+    if (chr->weapons_held[GUNLEFT] != NULL && chr->weapons_held[GUNLEFT]->obj != NULL
+        && chr->weapons_held[GUNLEFT]->obj->model != NULL)
+    {
+        origLeftRP = chr->weapons_held[GUNLEFT]->obj->model->render_pos;
+    }
+    if (chr->handle_positiondata_hat != NULL && chr->handle_positiondata_hat->obj != NULL
+        && chr->handle_positiondata_hat->obj->model != NULL)
+    {
+        origHatRP = chr->handle_positiondata_hat->obj->model->render_pos;
+    }
+
+    gDPNoOpTag(gdl++, 0x56670000); /* VR_MR_ROOM_PASS_BEGIN: the Diorama's cutaway off */
+    gSPMatrix(gdl++, osVirtualToPhysical((void *)currentPlayerGetProjectionMatrix()), (G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION));
+    gdl = fogRenderClearFogMode(gdl);
+    g_gevrMrRoomRendering = 1;
+
+    /* the feet at the matrix's origin, facing its way (the yaw is in the matrix) */
+    feetOffset = origOff.y - chr->ground;
+    if (feetOffset < 55.0f || feetOffset > 130.0f)
+    {
+        feetOffset = 98.0f;
+    }
+    heldOff.x = 0.0f;
+    heldOff.y = feetOffset;
+    heldOff.z = 0.0f;
+    setsuboffset(model, &heldOff);
+    setsubroty(model, 0.0f);
+
+    renderdata = D_8002CC6C;
+    renderdata.basemtx = &base;
+    renderdata.mtxlist = dynAllocate(model->obj->numMatrices * sizeof(Mtxf));
+    g_ModelJointPositionedFunc = chrHandleJointPositioned;
+    g_CurModelChr = chr;
+    subcalcmatrices(&renderdata, model);
+    g_ModelJointPositionedFunc = NULL;
+
+    chr->shadecol.r = 230;
+    chr->shadecol.g = 230;
+    chr->shadecol.b = 230;
+    chr->shadecol.a = 0;
+    chr->fadealpha = 0xFF;
+    chr->chrflags &= ~CHRFLAG_HIDDEN;
+    chr->chrflags |= CHRFLAG_NO_SHADOW;
+
+    chr->field_20 = sub_GAME_7F06B120(NULL, model);
+    chrRenderHeldWeapon(prop, GUNRIGHT, (Gfx **)(&chr->field_20));
+    chrRenderHeldWeapon(prop, GUNLEFT,  (Gfx **)(&chr->field_20));
+    if (chr->handle_positiondata_hat != NULL && chr->handle_positiondata_hat->obj != NULL
+        && chr->handle_positiondata_hat->obj->model != NULL)
+    {
+        Model *hatmodel = chr->handle_positiondata_hat->obj->model;
+        Mtxf *headMtx = modelFindNodeMtx(model, hatmodel->attachedto_objinst, 0);
+        if (headMtx != NULL)
+        {
+            renderdata.basemtx = headMtx;
+            renderdata.mtxlist = dynAllocate(hatmodel->obj->numMatrices * sizeof(Mtxf));
+            instcalcmatrices(&renderdata, hatmodel);
+            chr->field_20 = sub_GAME_7F06B120(chr->field_20, hatmodel);
+        }
+    }
+    sub_GAME_7F06B29C(chr->field_20);
+    chr->field_20 = sub_GAME_7F06BB28(chr->field_20);
+
+    gdl = chrRenderProp(prop, gdl, 0);
+    gdl = chrRenderProp(prop, gdl, 1);
+
+    setsuboffset(model, &origOff);
+    setsubroty(model, origRotY);
+    model->render_pos = origRenderPos;
+    chr->field_20     = origField20;
+    chr->fadealpha    = origFade;
+    chr->chrflags     = origChrFlags;
+    chr->shadecol     = origShade;
+    if (chr->weapons_held[GUNRIGHT] != NULL && chr->weapons_held[GUNRIGHT]->obj != NULL
+        && chr->weapons_held[GUNRIGHT]->obj->model != NULL)
+    {
+        chr->weapons_held[GUNRIGHT]->obj->model->render_pos = origRightRP;
+    }
+    if (chr->weapons_held[GUNLEFT] != NULL && chr->weapons_held[GUNLEFT]->obj != NULL
+        && chr->weapons_held[GUNLEFT]->obj->model != NULL)
+    {
+        chr->weapons_held[GUNLEFT]->obj->model->render_pos = origLeftRP;
+    }
+    if (chr->handle_positiondata_hat != NULL && chr->handle_positiondata_hat->obj != NULL
+        && chr->handle_positiondata_hat->obj->model != NULL)
+    {
+        chr->handle_positiondata_hat->obj->model->render_pos = origHatRP;
+    }
+
+    g_gevrMrRoomRendering = 0;
+    gDPNoOpTag(gdl++, 0x56670001); /* VR_MR_ROOM_PASS_END */
+    return gdl;
+}
 #endif

@@ -1388,9 +1388,11 @@ Gfx* lvlRender(Gfx* DL)
                  */
                 extern Gfx *gevrDrawNameTags(Gfx *gdl);
                 extern Gfx *gevrMrRoomRender(Gfx *gdl);
+                extern Gfx *gevrSpecHeldRender(Gfx *gdl);
 
                 DL = gevrDrawNameTags(DL);
                 DL = gevrMrRoomRender(DL);
+                DL = gevrSpecHeldRender(DL);   /* a spectator's plucked player, in the hand */
             }
 #endif
             if (get_debug_render_raster() == DEB_BOND_VIEW)

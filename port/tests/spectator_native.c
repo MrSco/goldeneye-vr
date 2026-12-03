@@ -101,6 +101,14 @@ void vr_mr_spectator_board_row(const char *name, int k, int l, int p, int style,
     snprintf(s_boardName[s_boardRows], sizeof(s_boardName[0]), "%s", name);
     s_boardStyle[s_boardRows++] = style;
 }
+/* the plucked player's copy in the hand (vr_mr_spectator_held) */
+static int s_heldSlot = -1;
+static float s_heldFeet[3];
+void vr_mr_spectator_held(int slot, const float feet[3], float yaw, float h) {
+    (void)yaw; (void)h;
+    s_heldSlot = feet ? slot : -1;
+    if (feet) memcpy(s_heldFeet, feet, sizeof(s_heldFeet));
+}
 /* the tag over a player's head this frame, or NULL */
 static int tagOf(const char *name) {
     for (int i = 0; i < s_tagCount; i++) if (!strcmp(s_tags[i].name, name)) return i;
@@ -339,17 +347,30 @@ int main(void) {
         gevrSpecVrHands(0, 0, 0, 0);
         CHECK(gevrSpecHandHover(1) == 1, "the hand touching a figure has it");
         gevrSpecVrHands(0, 0, 0, 1);
+        {
+            /* owner, 2026-12-02: the plucked player shows in the hand, live, their stats
+             * beside them; the one on the table plays on */
+            int held = -1;
+            for (int i = 0; i < s_tagCount; i++) if (s_tags[i].style == 4 /* VR_MR_TAG_HELD */) held = i;
+            CHECK(s_heldSlot == 1 && fabsf(s_heldFeet[0] - s_hand[1][0]) < 0.02f && fabsf(s_heldFeet[2] - s_hand[1][2]) < 0.02f,
+                  "the grip on a figure puts their copy in that hand");
+            CHECK(held >= 0 && !strcmp(s_tags[held].name, "Bravo") && strstr(s_tags[held].stats, "PTS")
+                  && strstr(s_tags[held].stats, " K ") && s_tags[held].stats[0] == '#',
+                  "beside it a panel: their place, points, kills and deaths");
+            CHECK(tagOf("Alpha") >= 0, "the table's names stay");
+        }
         const int jumped = s_jumpLogged;
         s_hand[1][0] = s_head[0]; s_hand[1][1] = s_head[1]; s_hand[1][2] = s_head[2] - 0.1f;
         gevrSpecVrHands(0, 0, 0, 1);
         CHECK(gevrSpecView() == GEVR_SPEC_PLAYER && netSpectatorFollowing() == 1 && s_jumpLogged > jumped,
               "brought to the face, into that player's eyes");
+        CHECK(s_heldSlot == -1, "and the copy in the hand is gone");
         gevrSpecBack();
         CHECK(gevrSpecView() == GEVR_SPEC_DIORAMA, "and back to the table");
         /* both grips are the table's own move: no figure taken */
         s_hand[1][0] = 3.0f; s_hand[1][1] = 3.5f; s_hand[1][2] = 0.0f;
         gevrSpecVrHands(0, 0, 1, 1);
-        CHECK(gevrSpecHandHover(1) == 1 && gevrSpecView() == GEVR_SPEC_DIORAMA, "both grips take no figure");
+        CHECK(gevrSpecHandHover(1) == 1 && gevrSpecView() == GEVR_SPEC_DIORAMA && s_heldSlot == -1, "both grips take no figure");
         gevrSpecVrHands(0, 0, 0, 0);
         g_gevrStereo = 0;
     }

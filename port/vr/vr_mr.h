@@ -117,10 +117,18 @@ int  vr_mr_head_play(float out[3]);
 void vr_mr_flat_view(float pitchRad, float distM);
 /* a headset spectator's names over the figures, each frame (gevr_spectator.c): cleared,
  * then one a player; the pointed and followed ones with a stats line */
-enum { VR_MR_TAG_PLAIN = 0, VR_MR_TAG_POINTED = 1, VR_MR_TAG_FOLLOWED = 2, VR_MR_TAG_OFF_FLOOR = 3 };
+enum { VR_MR_TAG_PLAIN = 0, VR_MR_TAG_POINTED = 1, VR_MR_TAG_FOLLOWED = 2, VR_MR_TAG_OFF_FLOOR = 3, VR_MR_TAG_HELD = 4 };
 void vr_mr_spectator_tags_clear(void);
 void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team);
 int  vr_mr_spectator_tag_count(void);
+/* the standings' board beside the table, each frame: hidden, or a title and its rows */
+void vr_mr_spectator_board_hide(void);
+void vr_mr_spectator_board_title(const char *title, const char *clock);
+void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team);
+int  vr_mr_spectator_board_rows(void);
+/* a plucked player's live copy in the spectator's hand (chr.c gevrSpecHeldRender) */
+void vr_mr_spectator_held(int slot, const float feet[3], float yaw, float heightM);
+int  vr_mr_spectator_held_view_mtx(int *slot, float outMtx[16]);
 
 /* Per-XR-frame head update & GL pass hooks (called from vr_openxr.cpp) */
 void vr_mr_update_head(const float leftPos[3], const float leftQuat[4],

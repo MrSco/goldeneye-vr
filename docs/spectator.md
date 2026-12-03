@@ -131,8 +131,14 @@ show a pad's binds in its own names too.
   both hands all the time were too much, none at all made aiming hard (owner). The
   trigger follows that player and the HUD shows their card (place,
   points, kills, deaths, device, ping: `gevrSpecCardText`); off the players it backs
-  out to the arena, and there frames it afresh. The grip plucks the figure: pulled
-  15 cm toward the face, or up to it, the view goes into that player's eyes.
+  out to the arena, and there frames it afresh. The grip plucks the figure: a live copy
+  of that player, 22 cm tall, stands on the hand facing the head, moving as they move in
+  the match, with a panel beside it (place, points, kills, deaths); the one on the table
+  plays on (owner, 2026-12-02: "leave a copy playing as is but also show you a copy in
+  your hand"). The copy is their model drawn a second time from the hand's matrix in the
+  room pass, as the Mixed Reality pluck's actors (chr.c `gevrSpecHeldRender`,
+  `vr_mr_spectator_held_view_mtx`), with this frame's pose and no animation of its own.
+  Pulled 15 cm toward the face, or up to it, the view goes into that player's eyes.
 - **Names and standings in a headset** (owner, 2026-12-02: "i really like the UI of the
   web spectator mode can we use the same for in vr... its nice seeing the player names
   all the time"): every figure is named in a small panel over its head

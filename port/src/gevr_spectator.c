@@ -336,11 +336,14 @@ extern void vr_mr_spectator_tag_add(const float at[3], const char *name, const c
 extern void vr_mr_spectator_board_hide(void);
 extern void vr_mr_spectator_board_title(const char *title, const char *clock);
 extern void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team);
-enum { SPEC_TAG_PLAIN = 0, SPEC_TAG_POINTED = 1, SPEC_TAG_FOLLOWED = 2, SPEC_TAG_OFF_FLOOR = 3 };   /* vr_mr.h VR_MR_TAG_* */
+extern void vr_mr_spectator_held(int slot, const float feet[3], float yaw, float heightM);
+enum { SPEC_TAG_PLAIN = 0, SPEC_TAG_POINTED = 1, SPEC_TAG_FOLLOWED = 2, SPEC_TAG_OFF_FLOOR = 3, SPEC_TAG_HELD = 4 };   /* vr_mr.h VR_MR_TAG_* */
+#define SPEC_HELD_HEIGHT 0.22f   /* metres: the plucked player's copy in the hand */
 
 static int s_vrHover[2] = { -1, -1 };   /* the figure each hand points at or touches */
 static int s_vrHeld[2] = { -1, -1 };    /* the figure each hand has hold of */
 static int s_vrTrigWas[2], s_vrGripWas[2];
+static float s_vrHandAt[2][3];          /* each hand's grip, play space, this frame */
 
 int gevrSpecHandHover(int hand) { return hand >= 0 && hand < 2 ? (s_vrHeld[hand] >= 0 ? s_vrHeld[hand] : s_vrHover[hand]) : -1; }
 
@@ -459,9 +462,50 @@ static void specStatsLine(int slot, char *out, int size) {
  * named). The one pointed at or followed is gold with their kills, deaths and points
  * under it ("show some stats like kills when you hover/select a player"). The clean HUD
  * keeps only the one pointed at. */
+/* The player plucked, in the hand that holds them: a live copy standing on it, facing
+ * the head (chr.c gevrSpecHeldRender), and a panel beside it with their place, points,
+ * kills and deaths. The one on the table plays on. Pulled to the face, their eyes. */
+static void specVrHeld(int ok, float head[3]) {
+    int hand = -1;
+    for (int h = 0; h < 2 && hand < 0; h++) if (s_vrHeld[h] >= 0) hand = h;
+    float eye[3], feetY;
+    int alive = 0;
+    if (!ok || hand < 0 || !gevrSpecPlayerPos(s_vrHeld[hand], eye, &feetY, &alive) || !alive) {
+        vr_mr_spectator_held(-1, NULL, 0.0f, 0.0f);
+        return;
+    }
+    const int slot = s_vrHeld[hand];
+    const float feet[3] = { s_vrHandAt[hand][0], s_vrHandAt[hand][1] + 0.01f, s_vrHandAt[hand][2] };
+    float d[2] = { head[0] - feet[0], head[2] - feet[2] };
+    float len = sqrtf(d[0] * d[0] + d[1] * d[1]);
+    if (len < 1e-3f) { d[0] = 0.0f; d[1] = 1.0f; len = 1.0f; }
+    d[0] /= len; d[1] /= len;
+    /* the copy's forward (-sin yaw, 0, cos yaw) toward the head */
+    vr_mr_spectator_held(slot, feet, atan2f(-d[0], d[1]), SPEC_HELD_HEIGHT);
+    /* the panel to the copy's right as the head sees it, at its middle */
+    {
+        GevrSpecHud hud;
+        char stats[28] = "";
+        gevrSpecHudGet(&hud);
+        for (int i = 0; i < hud.rows; i++) {
+            const GevrSpecRow *r = &hud.row[i];
+            if (r->slot == slot)
+                snprintf(stats, sizeof(stats), "#%d  %d PTS  %d K  %d D", i + 1, r->points, r->kills, r->losses);
+        }
+        const float right[3] = { d[1], 0.0f, -d[0] };   /* the head looks along -d: its right */
+        const float at[3] = { feet[0] + right[0] * 0.13f, feet[1] + SPEC_HELD_HEIGHT * 0.45f, feet[2] + right[2] * 0.13f };
+        const char *name = netGetSlotName(slot);
+        vr_mr_spectator_tag_add(at, name ? name : "Player", stats, SPEC_TAG_HELD, -1);
+    }
+}
+
 static void specVrTags(int ok) {
     vr_mr_spectator_tags_clear();
     vr_mr_spectator_board_hide();
+    {
+        float head[3];
+        specVrHeld(ok && vr_mr_head_play(head), head);
+    }
     if (!ok) return;
     const int pointed = gevrSpecVrPointed();
     /* the standings on their board beside the table (vr_mr.cpp), the browser's
@@ -524,7 +568,10 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
         float hp[3], hq[4], f[3] = { 0.0f, 0.0f, -1.0f }, at[3] = { 0.0f, 0.0f, 0.0f };
         const int hand = ok && gevrVrGripPosePlay(h, hp, hq);
         const int was = s_vrHover[h];
-        if (hand) gevrSpecGripPointing(hq, f);
+        if (hand) {
+            gevrSpecGripPointing(hq, f);
+            for (int i = 0; i < 3; i++) s_vrHandAt[h][i] = hp[i];
+        }
         s_vrHover[h] = hand ? specVrReach(hp, f, at) : -1;
         if (s_vrHover[h] >= 0 && s_vrHover[h] != was && s_vrHeld[h] < 0) trigger_haptic_vibration_c(h, 0.12f, 0.02f);
         if (!hand || (gripL && gripR)) {   /* both grips: the table itself moves (input.c) */
@@ -548,6 +595,7 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
                 vr_mr_spectator_pointer(0, 0, NULL, NULL);
                 vr_mr_spectator_pointer(1, 0, NULL, NULL);
                 vr_mr_spectator_tags_clear();
+                vr_mr_spectator_held(-1, NULL, 0.0f, 0.0f);
                 gevrSpecJumpIn(slot);
                 specVrNote("Watching", slot);
                 return;
