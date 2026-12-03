@@ -51,6 +51,9 @@
 #include "objective_status.h"
 #include "stan.h"
 #include "tex.h"
+#ifdef GEVR
+#include "gevr_house_level.h"
+#endif
 
 
 // bss
@@ -4819,7 +4822,11 @@ void propsDefragRoomProps(void)
 	s32 k;
 
 	// Iterate rooms
+#ifdef GEVR
+	for (i = 0; i < gevrHouseRoomTableSize(g_MaxNumRooms); i++)   /* the house's rooms too */
+#else
 	for (i = 0; i < g_MaxNumRooms; i++)
+#endif
     {
 		s32 previndex = RoomPropListBlockIndices[i];
 

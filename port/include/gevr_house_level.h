@@ -1,0 +1,60 @@
+/*
+ * The house in the level being loaded (docs/house-mixed-reality.md, step 2): chosen
+ * before a stage loads, its collision tiles added while the stan loads, its floor
+ * triangles and pads kept for the setup step and the game.
+ *
+ * Load order: gevrHouseLevelChoose (the menu: the house, or none) -> bg.c
+ * gevrHouseLevelPrepare (the level's scale and BG room count, before its stan) -> ob.c
+ * gevrHouseLevelStan (after gevrConvertStan, while the bank is free) -> the setup step
+ * reads the pads (gevrHouseLevelPads) and tiles (gevrHouseLevelTile).
+ */
+#ifndef GEVR_HOUSE_LEVEL_H
+#define GEVR_HOUSE_LEVEL_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "gevr_house.h"
+#include "gevr_house_pads.h"
+#include "gevr_house_stan.h"
+#include "gevr_house_tiles.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* the house for the stage loads to come (copied), or NULL for none */
+void gevrHouseLevelChoose(const GevrHouse *h);
+/* a house is chosen (the next load adds it) */
+int  gevrHouseLevelChosen(void);
+
+/* bg.c, before the level's stan loads: its scale and BG room count (g_MaxNumRooms) */
+void gevrHouseLevelPrepare(float levelScale, int bgRooms);
+/* the converted BG's room count, as bg.c counts g_MaxNumRooms (rooms from 1 with a
+ * display list), for a BG gevrConvertBg has converted */
+int  gevrHouseBgRoomCount(const uint8_t *bg);
+
+/* ob.c, after gevrConvertStan: adds the house's tiles to the level's stan in data
+ * (size bytes used, capacity free). The new size; size when no house is chosen, or
+ * it could not be added (then the level loads without the house, said in the log). */
+size_t gevrHouseLevelStan(uint8_t *data, size_t size, size_t capacity);
+
+/* the room count per-room tables need: the level's own (g_MaxNumRooms), or up to the
+ * house's room ids when the house is in this level */
+int  gevrHouseRoomTableSize(int levelRooms);
+
+/* the house went into this level's stan */
+int  gevrHouseLevelLoaded(void);
+const GevrHouse *gevrHouseLevelHouse(void);
+const GevrHouseStanPlace *gevrHouseLevelPlace(void);
+int  gevrHouseLevelFloors(void);
+const GevrHouseTiles *gevrHouseLevelFloor(int floor);
+/* triangle tri of floor's tiles in the loaded stan, or NULL */
+void *gevrHouseLevelTile(int floor, int tri);
+const GevrHousePads *gevrHouseLevelPads(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

@@ -35,6 +35,19 @@ with tempfile.TemporaryDirectory(prefix="gevr-house-") as temp:
         subprocess.run([cc, *flags, *[str(ROOT / s) for s in sources], "-lm", "-o", str(exe)], check=True)
         subprocess.run([str(exe), *args], check=True, timeout=120)
 
+    # port/tests/house_fixture.txt (the PC build's --house test house) is the fixture's text form
+    maker = Path(temp) / "house_fixture_save.c"
+    maker.write_text('#include "gevr_house.h"\n#include <stdio.h>\n#include "house_fixture.inc.h"\n'
+                     'int main(int c, char **v) { GevrHouse h; (void)c; build(&h, 1); return gevrHouseSave(&h, v[1]); }\n',
+                     encoding="utf-8")
+    exe = Path(temp) / "house_fixture_save"
+    subprocess.run([cc, "-std=c11", "-I" + str(ROOT / "port/include"), "-I" + str(ROOT / "port/tests"), str(maker),
+                    str(ROOT / "port/src/gevr_house.c"), "-lm", "-o", str(exe)], check=True)
+    saved = Path(temp) / "house_fixture.txt"
+    subprocess.run([str(exe), str(saved)], check=True)
+    assert saved.read_bytes().replace(b"\r\n", b"\n") == (ROOT / "port/tests/house_fixture.txt").read_bytes().replace(b"\r\n", b"\n"), \
+        "port/tests/house_fixture.txt differs from house_fixture.inc.h's house: write it again"
+
     # the stan: GoldenEye's own functions, as they are in src/game/stan.c
     stan = (ROOT / "src/game/stan.c").read_text(encoding="utf-8")
     production = "\n\n".join(block(stan, s) for s in (

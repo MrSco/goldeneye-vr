@@ -1,0 +1,146 @@
+/*
+ * The house in the level being loaded: see port/include/gevr_house_level.h.
+ */
+#include "gevr_house_level.h"
+#include "gevr_stage.h"
+#include "system.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+static GevrHouse s_chosen;
+static int s_isChosen;
+
+/* this load's */
+static float s_levelScale;
+static int s_bgRooms = -1;
+static int s_loaded;
+static GevrHouseStanPlace s_place;
+static GevrHouseTiles s_floors[GEVR_HOUSE_MAX_ROOMS];
+static float s_levels[GEVR_HOUSE_MAX_ROOMS];
+static int s_floorCount;
+static size_t *s_tileOffsets;
+static uint8_t *s_stan;
+static GevrHousePads s_pads;
+
+void gevrHouseLevelChoose(const GevrHouse *h)
+{
+    gevrHouseFree(&s_chosen);
+    s_isChosen = 0;
+    if (h && h->roomCount > 0 && gevrHouseCopy(&s_chosen, h) == 0) s_isChosen = 1;
+}
+
+int gevrHouseLevelChosen(void) { return s_isChosen; }
+
+static void levelForget(void)
+{
+    int f;
+    for (f = 0; f < s_floorCount; f++) gevrHouseTilesFree(&s_floors[f]);
+    s_floorCount = 0;
+    free(s_tileOffsets);
+    s_tileOffsets = NULL;
+    gevrHousePadsFree(&s_pads);
+    s_stan = NULL;
+    s_loaded = 0;
+}
+
+void gevrHouseLevelPrepare(float levelScale, int bgRooms)
+{
+    static int argsRead;
+    if (!argsRead) {
+        /* tests and the PC build: --house <a gevr_house.txt> plays every stage in that house */
+        const char *path = sysArgGetString("--house");
+        argsRead = 1;
+        if (path) {
+            GevrHouse h;
+            gevrHouseInit(&h);
+            if (gevrHouseLoad(&h, path) == 0) {
+                char line[256];
+                gevrHouseDescribe(&h, line, sizeof(line));
+                gevrHouseLevelChoose(&h);
+                sysLogPrintf(LOG_NOTE, "house: chosen from %s: %s", path, line);
+            } else {
+                sysLogPrintf(LOG_WARNING, "house: could not read %s", path);
+            }
+            gevrHouseFree(&h);
+        }
+    }
+    levelForget();
+    s_levelScale = levelScale;
+    s_bgRooms = bgRooms;
+}
+
+int gevrHouseBgRoomCount(const uint8_t *bg)
+{
+    const struct gevrBgRoom *rooms;
+    uint32_t at;
+    int n = 0, i;
+    memcpy(&at, bg + 4, 4);
+    rooms = (const struct gevrBgRoom *)(const void *)(bg + (at & 0xFFFFFF));
+    for (i = 1; rooms[i].primary != NULL; i++) n++;
+    return n;
+}
+
+size_t gevrHouseLevelStan(uint8_t *data, size_t size, size_t capacity)
+{
+    GevrStanInfo info;
+    size_t grown;
+    int f, total = 0;
+    if (!s_isChosen || s_bgRooms < 0 || s_levelScale <= 0.0f) return size;
+    levelForget();
+    if (gevrStanInfo(data, size, &info) != 0) {
+        sysLogPrintf(LOG_WARNING, "house: the level's stan is not one we know; no house");
+        return size;
+    }
+    if (gevrHouseStanPlan(&s_chosen, &info, s_levelScale, s_bgRooms, &s_place) != 0) {
+        sysLogPrintf(LOG_WARNING, "house: no room ids or space left beside this level (rooms %d, stan max %d); no house",
+                     s_bgRooms, info.maxRoom);
+        return size;
+    }
+    s_floorCount = gevrHouseFloorLevels(&s_chosen, s_levels, GEVR_HOUSE_MAX_ROOMS);
+    for (f = 0; f < s_floorCount; f++) {
+        if (gevrHouseTilesBuild(&s_floors[f], &s_chosen, s_levels[f]) != 0) memset(&s_floors[f], 0, sizeof(s_floors[f]));
+        total += s_floors[f].count;
+    }
+    s_tileOffsets = (size_t *)malloc(sizeof(size_t) * (size_t)(total + 1));
+    if (!s_tileOffsets) { levelForget(); return size; }
+    grown = gevrHouseStanAppend(data, size, capacity, s_floors, s_floorCount, &s_place, s_tileOffsets);
+    if (!grown) {
+        sysLogPrintf(LOG_WARNING, "house: %d tiles did not fit the level's stan (%u of %u bytes used); no house",
+                     total, (unsigned)size, (unsigned)capacity);
+        levelForget();
+        return size;
+    }
+    if (gevrHousePadsBuild(&s_pads, &s_chosen, s_floors, s_levels, s_floorCount) != 0)
+        memset(&s_pads, 0, sizeof(s_pads));
+    s_stan = data;
+    s_loaded = 1;
+    sysLogPrintf(LOG_NOTE, "house: %d tiles on %d floors added to the stan at %.0f %.0f %.0f cm, rooms %d..%d, scale %.4f; %d pads, %d links",
+                 total, s_floorCount, s_place.origin[0], s_place.origin[1], s_place.origin[2], s_place.firstRoom,
+                 s_place.firstRoom + s_place.rooms - 1, s_levelScale, s_pads.count, s_pads.linkCount / 2);
+    return grown;
+}
+
+int gevrHouseRoomTableSize(int levelRooms)
+{
+    const int house = s_loaded ? s_place.firstRoom + s_place.rooms : 0;
+    return house > levelRooms ? house : levelRooms;
+}
+
+int gevrHouseLevelLoaded(void) { return s_loaded; }
+const GevrHouse *gevrHouseLevelHouse(void) { return s_loaded ? &s_chosen : NULL; }
+const GevrHouseStanPlace *gevrHouseLevelPlace(void) { return s_loaded ? &s_place : NULL; }
+int gevrHouseLevelFloors(void) { return s_loaded ? s_floorCount : 0; }
+const GevrHouseTiles *gevrHouseLevelFloor(int floor)
+{
+    return s_loaded && floor >= 0 && floor < s_floorCount ? &s_floors[floor] : NULL;
+}
+const GevrHousePads *gevrHouseLevelPads(void) { return s_loaded ? &s_pads : NULL; }
+
+void *gevrHouseLevelTile(int floor, int tri)
+{
+    int f, base = 0;
+    if (!s_loaded || floor < 0 || floor >= s_floorCount || tri < 0 || tri >= s_floors[floor].count) return NULL;
+    for (f = 0; f < floor; f++) base += s_floors[f].count;
+    return s_stan + s_tileOffsets[base + tri];
+}

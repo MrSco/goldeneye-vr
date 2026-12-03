@@ -32,6 +32,7 @@
 #include "explosion.h"
 #include "bgroomtrans.h"
 #include "gevr_stage.h"
+#include "gevr_house_level.h"
 #include "gevr_bean.h"
 #include "system.h"
 #include "platform.h"
@@ -1043,6 +1044,9 @@ void load_bg_file(LEVEL_INDEX levelid)
     sysLogPrintf(LOG_NOTE, "stage: converted BG metadata %s (%d cartridge bytes)",
             levelinfotable[levelentry_index].bg_seg_filename, size);
  
+    /* the scanned home's tiles go in while the stan loads (ob.c): they need the level's
+     * scale and its room count first (docs/house-mixed-reality.md) */
+    gevrHouseLevelPrepare(levelinfotable[levelentry_index].levelscale, gevrHouseBgRoomCount((u8 *)ptr_bg_data));
     gptr_stan = (uintptr_t) _fileNameLoadToBank(levelinfotable[levelentry_index].bg_stan_filename, 2, 0, 4);
  
     stanDetermineEOF((struct StanPrefixRecord *) gptr_stan, 0, (u8 *) gptr_stan);

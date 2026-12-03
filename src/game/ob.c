@@ -18,6 +18,7 @@
 #include "gevr_romcheck.h"
 #include "gevr_romswap.h"
 #include "gevr_stage.h"
+#include "gevr_house_level.h"
 #include "system.h"
 extern void gevrRomBindFileTable(void);
 extern void gevrReportUnboundFile(fileentry *entry, s32 index);
@@ -151,6 +152,8 @@ void load_resource(u8 *ptrdata, s32 bytes,  fileentry *srcfile,  resource_lookup
         {
             size_t converted = gevrConvertStan(ptrdata, lookupdata->poolRemaining, bytes);
             if (!converted) sysFatalError("stage: collision conversion failed for %s", srcfile->filename);
+            /* the player's scanned home, when the house is chosen (docs/house-mixed-reality.md) */
+            converted = gevrHouseLevelStan(ptrdata, converted, bytes);
             lookupdata->poolRemaining = converted;
             sysLogPrintf(LOG_NOTE, "stage: converted collision %s (%u host bytes)", srcfile->filename, (u32)converted);
         }

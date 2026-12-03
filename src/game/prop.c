@@ -34,6 +34,7 @@
 #ifdef GEVR
 #include "gevr_dam_boat.h"
 #include "gevr_arena.h"
+#include "gevr_house_setup.h"
 #endif
 #include "token.h"
 
@@ -1526,6 +1527,7 @@ void proplvreset2(enum LEVELID stageId)
 
 #ifdef GEVR
         gevrArenaPrepareSetup(stageId);
+        gevrHouseSetupLevel();   /* the scanned home's pads (docs/house-mixed-reality.md) */
         gevrHordePrepareSetup();
 #endif
         // PD rejoins here

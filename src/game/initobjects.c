@@ -4,6 +4,9 @@
 #include "initobjects.h"
 #include "chrai.h"
 #include "propobj.h"
+#ifdef GEVR
+#include "gevr_house_level.h"
+#endif
 //this file may very well be a few different sub files
 
 MonitorRecord g_InitialMonitorAnimController = {&monAnim00Bond, 0, 0xFFFF, 0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.5, 0.0, 0.0, 0.5, 0.5, 0.5, 0.0, 0.0, 0.5, 0.5, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1.0, 0.0};
@@ -69,12 +72,22 @@ void alloc_lookup_buffers(void)
     s32 i;
 
     ptr_list_object_lookup_indices = (s16 *)mempAllocBytesInBank(PTR_LIST_OBJECT_LOOKUP_INDICES_LEN * sizeof(s16), MEMPOOL_STAGE);
+#ifdef GEVR
+    /* the scanned home's rooms come after the level's (docs/house-mixed-reality.md) */
+    const s32 roomTable = gevrHouseRoomTableSize(g_MaxNumRooms);
+    RoomPropListBlockIndices       = (s16 *)mempAllocBytesInBank((((roomTable * 4) + 0xF) | 0xF) ^ 0xF, MEMPOOL_STAGE);
+#else
     RoomPropListBlockIndices       = (s16 *)mempAllocBytesInBank((((g_MaxNumRooms * 4) + 0xF) | 0xF) ^ 0xF, MEMPOOL_STAGE);
+#endif
     RoomPropListBlocks             = (s16 *)mempAllocBytesInBank(BSS_8007161C_LEN * sizeof(struct roomproplistblock), MEMPOOL_STAGE);
 
     ptr_list_object_lookup_indices[0] = -1;
 
+#ifdef GEVR
+    for (i=0; i<roomTable; i++)
+#else
     for (i=0; i<g_MaxNumRooms; i++)
+#endif
     {
         RoomPropListBlockIndices[i] = -1;
     }
