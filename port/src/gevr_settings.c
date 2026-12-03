@@ -17,6 +17,7 @@
 #include <math.h>
 #include "gevr_settings.h"
 #include "gevr_romlayout.h"   /* gevrRomRetailArt: hand reload's own-model magazines */
+#include "gevr_modpack.h"     /* a mod held to its play modes (Play mode) */
 #include "net/net_core.h"
 #include "net/net_game.h"
 #include "net/net_rules.h"
@@ -32,6 +33,7 @@ extern int VrTouchModel;
 extern int VrAimNoLean, VrAimSight;
 extern int VrMotionThrowing;
 extern float VrMotionThrowStrength, VrMotionThrowPitch, VrMotionThrowGazeAssist;
+extern int VrThrowGuide;
 extern int VrGestureGripUse, VrGestureMineGrab;
 extern int VrForcePull;
 extern int VrBodySlots, VrBodySlotSize;
@@ -176,6 +178,13 @@ static int playModeGet(void) {
 static void playModeSet(int i) {
     const int prev = playModeGet();
     if (!mrAllowedNow() && i > 1) i = 1;
+    /* a mod made for one play mode stays in it while it runs (docs/mod-system.md, Play modes) */
+    const gevrModInfo *mod = gevrModActive();
+    const char *held = mod ? gevrModPlayModeRefusal(mod->m.playModes, i > 0 ? GEVR_MOD_PLAY_VR : GEVR_MOD_PLAY_FLAT) : NULL;
+    if (held) {
+        gevrNotifyModeChange(held);
+        return;
+    }
     if (i <= 0) {
         VrPlayMode = 0;
         VrMixedReality = 0;
@@ -1055,6 +1064,7 @@ static const Row s_rows[] = {
     { .label = "Throw aim help", .headset = 1, .tooltip = "Bends a throw toward where you look. Not in versus.", .kind = GEVR_SET_RANGE,
       .section = GEVR_SEC_WEAPONS, .where = GEVR_SET_BOTH, .fvar = &VrMotionThrowGazeAssist,
       .lo = 0, .hi = 1, .step = 0.05f, .scale = 100, .fmt = "%.0f%%", .def = 0.35f, .blocked = blockedThrow },
+    TOGGLE(GEVR_SEC_WEAPONS, "Throw guide", VrThrowGuide, "A short line shows where a trigger throw leaves your hand."),
 
     /* Display */
     { .label = "Play mode", .headset = 1,

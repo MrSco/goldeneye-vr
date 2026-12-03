@@ -27,7 +27,7 @@ REVIEWED = {
     "port/src/net/net_objects.c": 1,     # ammo crates are networked when the match has players
     "src/game/bondinv.c": 5,             # All Guns' doubling: multiplayer rules
     "src/game/bondview.c": 2,
-    "src/game/bondview2.c": 55,          # rules, loops, VR HUD (net-paired); the redraw gates use views
+    "src/game/bondview2.c": 56,          # rules, loops, VR HUD (net-paired); the redraw gates use views; a mod page waits for the solo intro (net-paired)
     "src/game/bondview_r.c": 3,
     "src/game/cheat.c": 1,
     "src/game/chraction.c": 5,

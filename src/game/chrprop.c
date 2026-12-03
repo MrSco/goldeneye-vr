@@ -1522,6 +1522,7 @@ s32 gevrStereoAimPoint(s32 hand, coord3d *out)
     {
         extern int VrAimSight;
         extern s32 gevrThrowSightWanted(s32 hand);   /* bondview2.c */
+        extern void gevrThrowTrigger(s32 hand, f32 speed, const coord3d *aim, coord3d *out);   /* gun.c */
         extern f32 D_800364CC;
         extern s32 g_gevrStereo;
         f32 speed = gevrTriggerThrowSpeed(getCurrentPlayerWeaponId(hand));
@@ -1558,9 +1559,9 @@ s32 gevrStereoAimPoint(s32 hand, coord3d *out)
                 o.z *= D_800364CC;
             }
             mtx4RotateVecInPlace(currentPlayerGetViewToWorldMtxf(), &wd);
-            vel.x = wd.x * speed;
-            vel.y = wd.y * speed + 5.0f;
-            vel.z = wd.z * speed;
+            /* the throw's own speed and lift: a mod's (setStats throwSpeed,
+             * throwLift) when it gave them, else the game's */
+            gevrThrowTrigger(hand, speed, &wd, &vel);
             if (g_ClockTimer > 0 && pp != NULL && prev != NULL && g_GlobalTimerDelta > 0.0f)
             {
                 vel.x += (pp->pos.x - prev->x) / g_GlobalTimerDelta;

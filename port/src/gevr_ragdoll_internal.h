@@ -79,6 +79,7 @@ typedef struct RdBody {
     unsigned lastpush;
     float colroompos[3];
     int asleep, onscreen, crossed;
+    int hiddenHead;
     /* each part's place last tick, and how long each cut piece has lain still (rdRest) */
     float restpos[RD_PARTS][3];
     float still[RD_PARTS];

@@ -6,6 +6,7 @@
 #define GEVR_SETTINGS_TABLE_STUBS_H
 #include "net/net_core.h"
 #include "net/net_game.h"
+#include "gevr_modpack.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -13,8 +14,9 @@ extern "C" {
 
 float VrUseSnapTurn, VrComfortVignette, VrMotionThrowStrength = 1, VrMotionThrowPitch, VrMotionThrowGazeAssist = .35f;
 float VrDismemberDamage = 1, VrScreenDistance = 3, VrScreenFov = 60;
+const gevrModInfo *gevrModActive(void) { return NULL; }   /* no mod runs: Play mode moves freely */
 int VrMovementSpeed, VrSmoothTurnSpeed = 120, VrWatchFaceStatus, VrAimSteady, VrTouchModel, VrAimNoLean, VrAimSight;
-int VrMotionThrowing, VrGestureGripUse, VrGestureMineGrab;
+int VrMotionThrowing, VrGestureGripUse, VrGestureMineGrab, VrThrowGuide;
 int VrForcePull, VrBodySlots, VrBodySlotSize, VrBodySlotShow = 1;
 int VrTeleport;
 int VrWatchGesturePause, VrManualReloading, VrPerWeaponRecoil, VrNoKnockback, VrNoHitstun, VrDamageFlash;

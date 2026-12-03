@@ -5727,6 +5727,276 @@ Gfx *gevrGexArmOnWatch(Gfx *gdl, ModelRenderData *templ, const Mtxf *w)
 }
 #endif
 
+#ifdef GEVR
+/*
+ * A mod's model for a hand's gun (mod.weapon.model, gevr_modgame.c): when the
+ * local player's hand draws item, assets/models/<name> from the run's mod in
+ * place of the item's cartridge model, built over the item's header (its
+ * switches, textures and skeleton), as assets/models' replacements are; in
+ * place of GoldenEye X's and Bean's for that hand. A file that doesn't load
+ * leaves the cartridge's (ob.c logs why). The choices are only a table:
+ * each tick, a hand showing another model than its gun's choice loads its gun
+ * again (gevrModGunReconcile), so setting one, clearing one and the reset (a
+ * new mission, a mod stopped) never touch a player that may be gone.
+ */
+#include "gevr_modaction.h"
+#include "gevr_modassets.h"
+#include "gevr_modmesh.h"
+#define GEVR_MODGUN_NAME 64
+static char s_gevrModGun[2][ITEM_IDS_MAX][GEVR_MODGUN_NAME];
+static Mtxf s_gevrModGunFit[2][ITEM_IDS_MAX];
+static u8 s_gevrModGunHasFit[2][ITEM_IDS_MAX];
+static f32 s_gevrModGunMuzzle[2][ITEM_IDS_MAX][3];
+static u8 s_gevrModGunHasMuzzle[2][ITEM_IDS_MAX];
+static f32 s_gevrModGunSupport[2][ITEM_IDS_MAX][3];
+static u8 s_gevrModGunHasSupport[2][ITEM_IDS_MAX];
+static GevrModGunParts s_gevrModGunPartsFor[2][ITEM_IDS_MAX];
+static u8 s_gevrModGunHasParts[2][ITEM_IDS_MAX];
+static struct
+{
+    const void *owner;           /* the player it was loaded for: another stage's is stale */
+    char name[GEVR_MODGUN_NAME]; /* the mod's model tried at the hand's last load, "" none */
+    s32 in;                      /* and loaded */
+    const GevrModMesh *mesh;      /* self-contained model (the stock skeleton still poses the hand) */
+} s_gevrModGunShown[MAX_PLAYER_COUNT][2];
+
+static const char *gevrModGunModelFor(s32 hand, s32 item)
+{
+    if (hand < 0 || hand > 1 || item <= ITEM_UNARMED || item >= ITEM_IDS_MAX || !s_gevrModGun[hand][item][0]
+        || (netIsActive() && get_cur_playernum() != netGetLocalSlot()))
+    {
+        return NULL;   /* the local human's hands only */
+    }
+    return s_gevrModGun[hand][item];
+}
+
+static s32 gevrModGunShownOk(s32 p, s32 hand)
+{
+    return g_CurrentPlayer != NULL && p >= 0 && p < MAX_PLAYER_COUNT && hand >= 0 && hand <= 1
+        && s_gevrModGunShown[p][hand].owner == g_CurrentPlayer;
+}
+
+/* the hand's gun is drawn with a mod's model now (bondview2.c gevrFitLook, gevr_modgame.c) */
+s32 gevrModGunHeld(s32 hand)
+{
+    const s32 p = get_cur_playernum();
+
+    return gevrModGunShownOk(p, hand) && s_gevrModGunShown[p][hand].in;
+}
+
+const GevrModMesh *gevrModGunMesh(s32 hand)
+{
+    const s32 p = get_cur_playernum();
+    return gevrModGunShownOk(p, hand) ? s_gevrModGunShown[p][hand].mesh : NULL;
+}
+
+/* A new fit for the same file takes effect at the next draw. A different
+ * file or item still loading must not borrow a fit from the pending choice. */
+static s32 gevrModGunFittedItem(s32 hand)
+{
+    const s32 p = get_cur_playernum();
+    if (!gevrModGunShownOk(p, hand) || s_gevrModGunShown[p][hand].mesh == NULL) return -1;
+    const s32 item = g_CurrentPlayer->hand_item[hand];
+    const char *name = gevrModGunModelFor(hand, item);
+    return name != NULL && strcmp(name, s_gevrModGunShown[p][hand].name) == 0 ? item : -1;
+}
+
+const Mtxf *gevrModGunFrame(s32 hand)
+{
+    const s32 item = gevrModGunFittedItem(hand);
+    return item >= 0 && s_gevrModGunHasFit[hand][item] ? &s_gevrModGunFit[hand][item] : NULL;
+}
+
+s32 gevrModGunMuzzle(s32 hand, coord3d *out)
+{
+    const s32 item = gevrModGunFittedItem(hand);
+    if (item < 0 || !s_gevrModGunHasMuzzle[hand][item]) return FALSE;
+    const Mtxf *fit = s_gevrModGunHasFit[hand][item] ? &s_gevrModGunFit[hand][item] : NULL;
+    gevrModMeshPoint(fit, s_gevrModGunMuzzle[hand][item], out->f);
+    return TRUE;
+}
+
+s32 gevrModGunSupport(s32 hand, coord3d *out)
+{
+    const s32 item = gevrModGunFittedItem(hand);
+    if (item < 0 || !s_gevrModGunHasSupport[hand][item]) return FALSE;
+    const Mtxf *fit = s_gevrModGunHasFit[hand][item] ? &s_gevrModGunFit[hand][item] : NULL;
+    gevrModMeshPoint(fit, s_gevrModGunSupport[hand][item], out->f);
+    return TRUE;
+}
+
+/*
+ * A pack gun's moving parts (gevr_modaction.h): each hand's action, opened by
+ * the same shot that opens GoldenEye's slide (sub_GAME_7F05E808) and stepped
+ * by its rule each tick, with the hand rack's pull (bondview2.c).
+ */
+static GevrModAction s_gevrModAction[MAX_PLAYER_COUNT][2];
+static u8 s_gevrModShot[MAX_PLAYER_COUNT][2];   /* a shot this tick, for gun parts with their own timing */
+extern f32 gevrRackPullShare(s32 hand);   /* bondview2.c */
+extern s32 gevrModGameShotInterval(s32 item);   /* gevr_modgame.c */
+
+static GevrModAction *gevrModGunAction(s32 hand)
+{
+    const s32 p = get_cur_playernum();
+    return p >= 0 && p < MAX_PLAYER_COUNT && hand >= 0 && hand <= 1 ? &s_gevrModAction[p][hand] : NULL;
+}
+
+/* the body's own timing, NULL for GoldenEye's */
+static const GevrModActionTiming *gevrModGunTiming(s32 hand)
+{
+    const s32 item = gevrModGunFittedItem(hand);
+    return item >= 0 && s_gevrModGunHasParts[hand][item] ? &s_gevrModGunPartsFor[hand][item].timing : NULL;
+}
+
+void gevrModGunActionShot(s32 hand)
+{
+    GevrModAction *a = gevrModGunAction(hand);
+    if (a != NULL)
+    {
+        gevrModActionShot(a, g_CurrentPlayer->hand_item[hand]);
+        s_gevrModShot[get_cur_playernum()][hand] = TRUE;
+    }
+}
+
+static void gevrModGunActionTick(s32 hand)
+{
+    GevrModAction *a = gevrModGunAction(hand);
+    const s32 item = gevrModGunFittedItem(hand);
+    const s32 holdOpen = item < 0 || !s_gevrModGunHasParts[hand][item] || s_gevrModGunPartsFor[hand][item].holdOpen;
+    const s32 held = g_CurrentPlayer->hand_item[hand];
+    const s32 interval = gevrModGameShotInterval(held);
+    const s32 loaded = g_CurrentPlayer->hands[hand].weapon_ammo_in_magazine;
+    int open, close;
+    if (a == NULL || (netIsActive() && get_cur_playernum() != netGetLocalSlot())) return;   /* a copy: below */
+    gevrModActionTicks(gevrModGunTiming(hand), interval, &open, &close);
+    gevrModActionStep(a, held, g_GlobalTimerDelta, loaded, holdOpen, open, close);
+    /* gun parts with timing of their own step beside it (gevr_modattach.c) */
+    gevrModAttachActionTick(hand, held, s_gevrModShot[get_cur_playernum()][hand], g_GlobalTimerDelta, loaded, holdOpen, interval);
+    s_gevrModShot[get_cur_playernum()][hand] = FALSE;
+}
+
+/* another player's copy (#335), each tick: its pack parts move with the
+ * shots its own gun fires here (gunfire.c fires it as the owner's trigger
+ * says, at the gun's own rate), by that player's timing as it was told
+ * (gevr_modattach.c); asked before the hand's buffer is, as a low-memory
+ * copy's left hand has none */
+static void gevrModGunCopyActionTick(s32 hand)
+{
+    const s32 p = get_cur_playernum();
+    s32 held;
+    if (!netIsActive() || p == netGetLocalSlot() || p < 0 || p >= MAX_PLAYER_COUNT || hand < 0 || hand > 1) return;
+    held = g_CurrentPlayer->hands[hand].weaponnum;   /* its owner's, as net_player_sync.c gives it */
+    gevrModAttachRemoteActionTick(p, hand, held, s_gevrModShot[p][hand], g_GlobalTimerDelta, gevrModGameShotInterval(held));
+    s_gevrModShot[p][hand] = FALSE;
+}
+
+f32 gevrModGunActionShare(s32 hand, s32 handle)
+{
+    const GevrModAction *a = gevrModGunAction(hand);
+    if (a == NULL || a->item != g_CurrentPlayer->hand_item[hand]) a = NULL;
+    return gevrModActionShare(a, gevrRackPullShare(hand), handle, gevrModGunTiming(hand));
+}
+
+const GevrModGunParts *gevrModGunParts(s32 hand, f32 offset[GEVR_MODPART_GROUPS][3])
+{
+    const s32 item = gevrModGunFittedItem(hand);
+    const GevrModGunParts *parts;
+    s32 group, axis;
+    if (item < 0 || !s_gevrModGunHasParts[hand][item]) return NULL;
+    parts = &s_gevrModGunPartsFor[hand][item];
+    for (group = 0; group < GEVR_MODPART_GROUPS; ++group) {
+        const f32 share = gevrModGunActionShare(hand, group == GEVR_MODPART_HANDLE);
+        for (axis = 0; axis < 3; ++axis) offset[group][axis] = share * parts->travel[group][axis];
+    }
+    return parts;
+}
+
+/* each tick: a hand showing another model than its gun's choice loads it
+ * again, as gevrUnarmedModelUpdate queues the club's replacement */
+static void gevrModGunReconcile(s32 hand)
+{
+    const s32 p = get_cur_playernum();
+    const char *want, *shown;
+    s32 item;
+
+    if (g_CurrentPlayer->lock_hand_model[hand] || g_CurrentPlayer->hand_invisible[hand] < 0)
+    {
+        return;   /* already loading, or held as it is */
+    }
+    item = g_CurrentPlayer->hand_item[hand];
+    want = gevrModGunModelFor(hand, item);
+    shown = gevrModGunShownOk(p, hand) ? s_gevrModGunShown[p][hand].name : "";
+    if (strcmp(want != NULL ? want : "", shown) != 0)
+    {
+        g_CurrentPlayer->field_2A44[hand] = item;
+        g_CurrentPlayer->hand_invisible[hand] = -3;
+    }
+}
+
+/* the pack gun body the current player's hand draws now (#335: the others
+ * draw it on this player's copy): its file, the item, its fit, its authored
+ * muzzle and its moving parts; FALSE when the hand draws a cartridge model */
+s32 gevrModGunBodyNow(s32 hand, char *name, s32 cap, s32 *item, f32 fit[4][4], s32 *fitted, f32 muzzle[3], s32 *muzzled,
+                      GevrModGunParts *parts, s32 *hasParts)
+{
+    const s32 p = get_cur_playernum();
+    const s32 at = gevrModGunFittedItem(hand);
+
+    if (at < 0 || cap <= 0) return FALSE;
+    snprintf(name, (size_t)cap, "%s", s_gevrModGunShown[p][hand].name);
+    *item = at;
+    *fitted = s_gevrModGunHasFit[hand][at];
+    if (*fitted) memcpy(fit, s_gevrModGunFit[hand][at].m, sizeof(s_gevrModGunFit[hand][at].m));
+    *muzzled = s_gevrModGunHasMuzzle[hand][at];
+    if (*muzzled) memcpy(muzzle, s_gevrModGunMuzzle[hand][at], sizeof(s_gevrModGunMuzzle[hand][at]));
+    *hasParts = s_gevrModGunHasParts[hand][at];
+    if (*hasParts) *parts = s_gevrModGunPartsFor[hand][at];
+    return TRUE;
+}
+
+void gevrModGunModelSet(s32 hand, s32 item, const char *name, const float frame[4][4], const float muzzle[3], const float support[3],
+                        const GevrModGunParts *parts)
+{
+    if (hand >= 0 && hand <= 1 && item > ITEM_UNARMED && item < ITEM_IDS_MAX)
+    {
+        snprintf(s_gevrModGun[hand][item], GEVR_MODGUN_NAME, "%s", name != NULL ? name : "");
+        s_gevrModGunHasFit[hand][item] = name != NULL && frame != NULL;
+        if (s_gevrModGunHasFit[hand][item]) {
+            memcpy(s_gevrModGunFit[hand][item].m, frame, sizeof(s_gevrModGunFit[hand][item].m));
+        }
+        s_gevrModGunHasMuzzle[hand][item] = name != NULL && muzzle != NULL;
+        if (s_gevrModGunHasMuzzle[hand][item]) {
+            memcpy(s_gevrModGunMuzzle[hand][item], muzzle, sizeof(s_gevrModGunMuzzle[hand][item]));
+        }
+        s_gevrModGunHasSupport[hand][item] = name != NULL && support != NULL;
+        if (s_gevrModGunHasSupport[hand][item]) {
+            memcpy(s_gevrModGunSupport[hand][item], support, sizeof(s_gevrModGunSupport[hand][item]));
+        }
+        s_gevrModGunHasParts[hand][item] = name != NULL && parts != NULL;
+        if (s_gevrModGunHasParts[hand][item]) {
+            s_gevrModGunPartsFor[hand][item] = *parts;
+        }
+    }
+}
+
+void gevrModGunModelReset(void)
+{
+    s32 p, hand;
+    memset(s_gevrModGun, 0, sizeof(s_gevrModGun));
+    memset(s_gevrModGunHasFit, 0, sizeof(s_gevrModGunHasFit));
+    memset(s_gevrModGunHasMuzzle, 0, sizeof(s_gevrModGunHasMuzzle));
+    memset(s_gevrModGunHasSupport, 0, sizeof(s_gevrModGunHasSupport));
+    memset(s_gevrModGunHasParts, 0, sizeof(s_gevrModGunHasParts));
+    for (p = 0; p < MAX_PLAYER_COUNT; ++p) {
+        for (hand = 0; hand < 2; ++hand) {
+            if (s_gevrModGunShown[p][hand].mesh != NULL) s_gevrModGunShown[p][hand].in = FALSE;
+            s_gevrModGunShown[p][hand].mesh = NULL;
+        }
+    }
+    gevrModMeshReset();
+}
+#endif
+
 void used_to_load_1st_person_model_on_demand(GUNHAND hand)
 {
     u32              size_buffer_weapon;
@@ -5734,8 +6004,20 @@ void used_to_load_1st_person_model_on_demand(GUNHAND hand)
     ModelFileHeader *ptr_weapon_model;
     u8              *buffer_weapon;
     enum ITEM_IDS    item;
+#ifdef GEVR
+    const char      *gevrModTried = NULL;   /* a mod's model tried at this load (mod.weapon.model) */
+    const GevrModMesh *gevrMesh = NULL;
+    s32              gevrModUsed = FALSE;
+#endif
 
+#ifdef GEVR
+    gevrModGunCopyActionTick(hand);   /* another player's copy, even a hand without a buffer */
+#endif
     if (!g_CurrentPlayer->ptr_hand_weapon_buffer[hand]) return;
+#ifdef GEVR
+    gevrModGunActionTick(hand);
+    gevrModGunReconcile(hand);
+#endif
 
     if ((g_CurrentPlayer->hand_invisible[hand] < 0) && (g_CurrentPlayer->lock_hand_model[hand] == 0))
     {
@@ -5799,10 +6081,20 @@ void used_to_load_1st_person_model_on_demand(GUNHAND hand)
                 {
                     texInitPool(&g_CurrentPlayer->item_related[hand], &buffer_weapon[D_80032464[hand]], size_buffer_weapon - D_80032464[hand]);
 #ifdef GEVR
-                    gevrGexGunPrepare(hand, item, &g_CurrentPlayer->copy_of_body_obj_header[hand]);
+                    /* a mod's model for this hand's gun (mod.weapon.model), in GoldenEye X's place */
+                    gevrModTried = gevrModGunModelFor(hand, item);
+                    const int packModel = gevrModMeshLoad(gevrModTried, &gevrMesh);
+                    gevrModAssetPendingName = packModel == 0 ? gevrModTried : NULL;
+                    gevrModAssetPendingUsed = FALSE;
+                    if (gevrModTried == NULL)
+                    {
+                        gevrGexGunPrepare(hand, item, &g_CurrentPlayer->copy_of_body_obj_header[hand]);
+                    }
 #endif
                     load_object_fill_header(&g_CurrentPlayer->copy_of_body_obj_header[hand], (u8 *)ptr_item_text, buffer_weapon, D_80032464[hand], &g_CurrentPlayer->item_related[hand]);
 #ifdef GEVR
+                    gevrModUsed = gevrMesh != NULL || (gevrModTried != NULL && gevrModAssetPendingUsed);
+                    gevrModAssetPendingName = NULL;
                     gevrGexGunDone();
                     /* the new gun's empty off hand now, not at its first draw after the switch */
                     if (hand == GUNRIGHT && gevrGexHeld(GUNRIGHT)
@@ -5824,6 +6116,21 @@ void used_to_load_1st_person_model_on_demand(GUNHAND hand)
             g_CurrentPlayer->hand_invisible[hand] = 1;
             g_CurrentPlayer->hand_item[hand]      = item;
             g_CurrentPlayer->field_2A44[hand]     = -1;
+#ifdef GEVR
+            {
+                /* what this hand shows now: tried, even when its file fell back to the cartridge's, so a
+                 * broken one isn't tried every tick (gevrModGunReconcile) */
+                const s32 p = get_cur_playernum();
+
+                if (p >= 0 && p < MAX_PLAYER_COUNT)
+                {
+                    s_gevrModGunShown[p][hand].owner = g_CurrentPlayer;
+                    snprintf(s_gevrModGunShown[p][hand].name, GEVR_MODGUN_NAME, "%s", gevrModTried != NULL ? gevrModTried : "");
+                    s_gevrModGunShown[p][hand].in = gevrModUsed;
+                    s_gevrModGunShown[p][hand].mesh = gevrMesh;
+                }
+            }
+#endif
         }
         else
         {
@@ -6529,6 +6836,9 @@ void sub_GAME_7F05E6B4(enum GUNHAND hand, s32 arg1)
 
 void sub_GAME_7F05E808(GUNHAND hand) {
 	g_CurrentPlayer->hands[hand].field_A8C = 1;
+#ifdef GEVR
+	gevrModGunActionShot(hand);   /* and a pack gun's moving parts (gevr_modaction.h) */
+#endif
 }
 
 
@@ -6776,6 +7086,55 @@ void gunInitProjectileFromPlayer(ObjectRecord *obj, coord3d *targetpos, Mtxf *ar
 }
 
 
+#ifdef GEVR
+/*
+ * The trigger throw (one the motion throw didn't make), as the game launches
+ * it: along the aim (world), at the item's speed with a lift upward, then the
+ * player's own motion added. The speed and lift are a mod's for that item if
+ * set (setStats' throwSpeed and throwLift), else the game's own. The thrown
+ * grenades, knives and objects below launch with these, and the throw guide
+ * (gunfire.c gevrThrowGuideDraw) is drawn from the same.
+ */
+extern void gevrModThrowStats(s32 item, f32 *speed, f32 *lift);   /* gevr_modgame.c */
+
+/* the game's own speed for an item's trigger throw (base_velocity below) */
+f32 gevrThrowBaseSpeed(s32 item)
+{
+    if (item == ITEM_THROWKNIFE)
+    {
+        return 25.0f;   /* generate_player_thrown_knife */
+    }
+    if (item == ITEM_GOLDENEYEKEY)
+    {
+        return 6.6666665f;   /* generate_player_thrown_object's key */
+    }
+    return 16.666666f;
+}
+
+void gevrThrowTrigger(s32 hand, f32 speed, const struct coord3d *aim, struct coord3d *out)
+{
+    f32 lift = 5.0f;
+
+    gevrModThrowStats(getCurrentPlayerWeaponId(hand), &speed, &lift);
+    out->f[0] = (aim->f[0] * speed);
+    out->f[1] = (aim->f[1] * speed) + lift;
+    out->f[2] = (aim->f[2] * speed);
+}
+
+void gevrThrowAddMotion(struct coord3d *v)
+{
+    struct PropRecord *me = getCurrentPlayerProp();
+    struct coord3d *prev = getCurrentPlayerPrevPos();
+
+    if (g_ClockTimer > 0)
+    {
+        v->f[0] = ((me->pos.f[0] - prev->f[0]) / g_GlobalTimerDelta) + v->f[0];
+        v->f[1] = ((me->pos.f[1] - prev->f[1]) / g_GlobalTimerDelta) + v->f[1];
+        v->f[2] = ((me->pos.f[2] - prev->f[2]) / g_GlobalTimerDelta) + v->f[2];
+    }
+}
+#endif
+
 /**
  * Address 0x7F05EE24 (NTSC)
  * Address 0x7F05F2DC (PAL)
@@ -6822,17 +7181,26 @@ void generate_player_thrown_grenade(s32 hand)
     else
 #endif
     {
+#ifdef GEVR
+        /* the trigger throw: the item's speed and lift, a mod's if set (the guide's own calculation) */
+        gevrThrowTrigger(hand, base_velocity, &base_speed_vec, &throw_speed_vec);
+#else
         throw_speed_vec.f[0] = (base_speed_vec.f[0] * base_velocity);
         throw_speed_vec.f[1] = (base_speed_vec.f[1] * base_velocity) + 5.0f;
         throw_speed_vec.f[2] = (base_speed_vec.f[2] * base_velocity);
+#endif
     }
 
+#ifdef GEVR
+    gevrThrowAddMotion(&throw_speed_vec);   /* the player's own motion */
+#else
     if (g_ClockTimer > 0)
     {
         throw_speed_vec.f[0] = ((player_prop->pos.f[0] - bondprevpos->f[0]) / g_GlobalTimerDelta) + throw_speed_vec.f[0];
         throw_speed_vec.f[1] = ((player_prop->pos.f[1] - bondprevpos->f[1]) / g_GlobalTimerDelta) + throw_speed_vec.f[1];
         throw_speed_vec.f[2] = ((player_prop->pos.f[2] - bondprevpos->f[2]) / g_GlobalTimerDelta) + throw_speed_vec.f[2];
     }
+#endif
 
     spE0.f[0] = g_CurrentPlayer->hands[hand].throw_item_pos_related.m[3][0];
     spE0.f[1] = g_CurrentPlayer->hands[hand].throw_item_pos_related.m[3][1];
@@ -6926,17 +7294,26 @@ void generate_player_thrown_knife(s32 hand)
     else
 #endif
     {
+#ifdef GEVR
+        /* the trigger throw: the item's speed and lift, a mod's if set (the guide's own calculation) */
+        gevrThrowTrigger(hand, base_velocity, &base_speed_vec, &throw_speed_vec);
+#else
         throw_speed_vec.f[0] = (base_speed_vec.f[0] * base_velocity);
         throw_speed_vec.f[1] = (base_speed_vec.f[1] * base_velocity) + 5.0f;
         throw_speed_vec.f[2] = (base_speed_vec.f[2] * base_velocity);
+#endif
     }
 
+#ifdef GEVR
+    gevrThrowAddMotion(&throw_speed_vec);   /* the player's own motion */
+#else
     if (g_ClockTimer > 0)
     {
         throw_speed_vec.f[0] = ((player_prop->pos.f[0] - bondprevpos->f[0]) / g_GlobalTimerDelta) + throw_speed_vec.f[0];
         throw_speed_vec.f[1] = ((player_prop->pos.f[1] - bondprevpos->f[1]) / g_GlobalTimerDelta) + throw_speed_vec.f[1];
         throw_speed_vec.f[2] = ((player_prop->pos.f[2] - bondprevpos->f[2]) / g_GlobalTimerDelta) + throw_speed_vec.f[2];
     }
+#endif
 
     spE0.f[0] = g_CurrentPlayer->hands[hand].throw_item_pos_related.m[3][0];
     spE0.f[1] = g_CurrentPlayer->hands[hand].throw_item_pos_related.m[3][1];
@@ -7046,17 +7423,26 @@ void generate_player_thrown_object(s32 hand)
     else
 #endif
     {
+#ifdef GEVR
+        /* the trigger throw: the item's speed and lift, a mod's if set (the guide's own calculation) */
+        gevrThrowTrigger(hand, base_velocity, &base_speed_vec, &throw_speed_vec);
+#else
         throw_speed_vec.f[0] = (base_speed_vec.f[0] * base_velocity);
         throw_speed_vec.f[1] = (base_speed_vec.f[1] * base_velocity) + 5.0f;
         throw_speed_vec.f[2] = (base_speed_vec.f[2] * base_velocity);
+#endif
     }
 
+#ifdef GEVR
+    gevrThrowAddMotion(&throw_speed_vec);   /* the player's own motion */
+#else
     if (g_ClockTimer > 0)
     {
         throw_speed_vec.f[0] = ((player_prop->pos.f[0] - bondprevpos->f[0]) / g_GlobalTimerDelta) + throw_speed_vec.f[0];
         throw_speed_vec.f[1] = ((player_prop->pos.f[1] - bondprevpos->f[1]) / g_GlobalTimerDelta) + throw_speed_vec.f[1];
         throw_speed_vec.f[2] = ((player_prop->pos.f[2] - bondprevpos->f[2]) / g_GlobalTimerDelta) + throw_speed_vec.f[2];
     }
+#endif
 
     spE0.f[0] = g_CurrentPlayer->hands[hand].throw_item_pos_related.m[3][0];
     spE0.f[1] = g_CurrentPlayer->hands[hand].throw_item_pos_related.m[3][1];
