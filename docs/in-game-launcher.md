@@ -106,9 +106,23 @@ and options live in the game's menus. One release at the end.
      join link and ?join/?watch are the engine's at the title, which opens
      the folder for them. `port/tests/test_online_folder.py` plays the
      folder, a host, a typed code, PREVIOUS and the restart.
-   - Next in the folders: LAN games and Direct IP, other campaigns' games
-     (a restart into the campaign), the soft keyboard on visionOS and the
-     mobile web, and the Coop and Local folders.
+   - **Done: LAN Games and Join by Address** (not on the web, which reaches
+     neither): the beacons heard, A joins, START watches; a typed name or
+     IP (:port optional), Join, Watch, the recent servers (START forgets
+     one). One direct join and one LAN list with the launcher's pages.
+   - **Done: review fixes (2026-12-03, a second model's review).** The
+     server links (the folder's stand-ins, no online engine there); a web
+     restart reloads only once IndexedDB has its files; a campaign chosen
+     in a running game waits for Restart Game (`VrCampaignNext`); a
+     cancelled join, Quick Play or address lookup stays cancelled; a text
+     box is left by a pad's B, a headset's B, Return on nothing or a
+     click; every way a session ends lets go of the engine's join
+     (`gevrMpForgetSession`). Open: a test that clicks the lobby's
+     Leave match (the rig's mouse does not reach the in-game ImGui window
+     yet); the resume restarts are tested by writing the marker.
+   - Next in the folders: other campaigns' games (a restart into the
+     campaign), the soft keyboard on visionOS (`vosKeyboardOpen` for the
+     game's text boxes) and the mobile web, and the Coop and Local folders.
    - Then delete the launcher frame (what remains: Add your ROM and the
      save check's question), rename the rest of `vr_launcher.cpp`.
    - Not yet in the game: the unranked warning at START (ghost race, the
