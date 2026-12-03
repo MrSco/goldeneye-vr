@@ -141,9 +141,16 @@ void drawLabels(ImDrawList *dl, const GevrSpecHud &h, const Pic &pic, float s)
         const bool big = r.followed || r.hovered;
         const float fs = (big ? 19.0f : 15.0f) * s;
         const ImVec2 at = toWin(pic, r.u, r.v);
-        const float tw = textW(fs, r.name);
+        /* the one under the pointer or followed: their kills, deaths and points under the
+         * name (owner, 2026-12-02: "show some stats like kills when you hover/select") */
+        char stats[48] = "";
+        if (big) snprintf(stats, sizeof(stats), "%d K  %d D  %d PTS", r.kills, r.losses, r.points);
+        const float sfs = 13.0f * s;
+        const float sh = stats[0] ? sfs + 2.0f * s : 0.0f;
+        const float nameW = textW(fs, r.name), statW = stats[0] ? textW(sfs, stats) : 0.0f;
+        const float tw = nameW > statW ? nameW : statW;
         const float px = 7.0f * s, py = 3.0f * s;
-        ImVec2 a(at.x - tw * 0.5f - px, at.y - fs - py * 2.0f), b(at.x + tw * 0.5f + px, at.y);
+        ImVec2 a(at.x - tw * 0.5f - px, at.y - fs - sh - py * 2.0f), b(at.x + tw * 0.5f + px, at.y);
         for (int tries = 0; tries < GEVR_SPEC_ROWS; tries++) {
             bool moved = false;
             for (int k = 0; k < placed; k++) {
@@ -160,7 +167,8 @@ void drawLabels(ImDrawList *dl, const GevrSpecHud &h, const Pic &pic, float s)
         dl->AddRectFilled(a, b, r.followed ? IM_COL32(40, 32, 6, 215) : IM_COL32(8, 10, 14, 185), 6.0f * s);
         dl->AddRect(a, b, r.hovered ? kWhite : r.followed ? kGold : alpha(teamColour(r.team), 0.75f), 6.0f * s, 0,
                     (r.hovered ? 2.0f : 1.3f) * s);
-        text(dl, fs, ImVec2(a.x + px, a.y + py), r.followed ? kGold : kWhite, r.name);
+        text(dl, fs, ImVec2(at.x - textW(fs, r.name) * 0.5f, a.y + py), r.followed ? kGold : kWhite, r.name);
+        if (stats[0]) text(dl, sfs, ImVec2(at.x - textW(sfs, stats) * 0.5f, a.y + py + fs + 2.0f * s), alpha(kWhite, 0.85f), stats);
         // a stem down to the head
         dl->AddLine(ImVec2(at.x, b.y), ImVec2(at.x, at.y + 6.0f * s), r.followed ? kGold : alpha(kWhite, 0.6f), 1.5f * s);
     }
