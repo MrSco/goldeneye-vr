@@ -66,6 +66,7 @@ static UpdateStatus upd;
 static void gevrUpdaterCommand(const char *) {}
 static UpdateStatus gevrUpdaterStatus() { return upd; }   // the pages' own poll (gevrOptionsPage)
 typedef unsigned Uint32;   // SDL's, in the pages' signature
+static void gevrCampaignRow(Uint32, const ImVec4 &, const ImVec4 &) {}   // Options' Mods tab: the campaign
 static unsigned long long VrCheatMask = ~0ULL;   // every cheat ticked
 static int VrUnlockAll = 1;
 static int customPages;

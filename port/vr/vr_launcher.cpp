@@ -1227,20 +1227,16 @@ enum {
     GEVR_START_ROW_PICK_MARIO,
 };
 
-static int gevrLauncherStartRow(int *campaign, bool gfGood, bool tndGood, bool mirrorGood, bool marioGood, bool ready,
-                                bool focus, const char *startLabel = "START", bool online = false)
+// The campaign combo: GoldenEye or an installed hack campaign, and "Add ... ROM..."
+// for each (the START row, Options' Mods tab). Returns a GEVR_START_ROW_ action.
+static int gevrCampaignCombo(int *campaign, const bool installed[GEVR_CAMPAIGN_COUNT], bool online, float width)
 {
     static const char *const names[] = { "GoldenEye", "Goldfinger 64", "Tomorrow Never Dies", "Mirror Mode (Wreck)",
                                          "Mario Characters" };
-    const bool installed[] = { true, gfGood, tndGood, mirrorGood, marioGood };
     static_assert(sizeof(names) / sizeof(names[0]) == GEVR_CAMPAIGN_COUNT, "a name for every campaign");
-    const float startH = ImGui::GetFrameHeight() * 1.6f;
-    const float rowY = ImGui::GetCursorPosY();
     int action = GEVR_START_ROW_NONE;
     const int shown = *campaign >= 0 && *campaign < GEVR_CAMPAIGN_COUNT ? *campaign : 0;
-
-    ImGui::SetCursorPosY(rowY + (startH - ImGui::GetFrameHeight()) * 0.5f);
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.38f);
+    ImGui::SetNextItemWidth(width);
     // online the party plays one campaign (net_core.c's join check): not changed mid-session
     ImGui::BeginDisabled(online);
     if (ImGui::BeginCombo("##campaign", names[shown])) {
@@ -1266,6 +1262,18 @@ static int gevrLauncherStartRow(int *campaign, bool gfGood, bool tndGood, bool m
     if (online && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) gevrTooltip("Leave the online game to change campaign.");
     if (ImGui::IsItemHovered())
         gevrTooltip("Choose GoldenEye, Goldfinger 64, Tomorrow Never Dies, Wreck's Mirror Mode or Mario Characters. Add a patched ROM with this menu.");
+    return action;
+}
+
+static int gevrLauncherStartRow(int *campaign, bool gfGood, bool tndGood, bool mirrorGood, bool marioGood, bool ready,
+                                bool focus, const char *startLabel = "START", bool online = false)
+{
+    const float startH = ImGui::GetFrameHeight() * 1.6f;
+    const float rowY = ImGui::GetCursorPosY();
+
+    ImGui::SetCursorPosY(rowY + (startH - ImGui::GetFrameHeight()) * 0.5f);
+    const bool installed[] = { true, gfGood, tndGood, mirrorGood, marioGood };
+    int action = gevrCampaignCombo(campaign, installed, online, ImGui::GetContentRegionAvail().x * 0.38f);
     ImGui::SameLine();
     ImGui::SetCursorPosY(rowY);
     ImGui::BeginDisabled(!ready);
@@ -3874,6 +3882,141 @@ static std::string gevrBeanImportLine(Uint32 now)
 }
 
 /*
+ * The campaigns beside GoldenEye (Goldfinger 64, Tomorrow Never Dies, Mirror Mode,
+ * Mario Characters): which hack ROMs are installed, a picked one adopted (a pick
+ * lands as data/picked-*.z64), and what to say. The launcher's START row and
+ * Options' Mods tab share it (docs/in-game-launcher.md).
+ */
+struct GevrCampaigns {
+    bool gfGood = false, tndGood = false, mirrorGood = false, marioGood = false;
+    std::string gfNote, tndNote, mirrorNote, marioNote;
+    Uint32 checkMs = 0;
+};
+static GevrCampaigns s_campaigns;
+
+// About once a second, not every frame: each check opens a 16-24 MB file on the
+// headset's shared storage.
+static void gevrCampaignsTick(Uint32 nowMs)
+{
+    GevrCampaigns &c = s_campaigns;
+    if (c.checkMs == 0 || nowMs - c.checkMs > 1000) {
+        c.checkMs = nowMs ? nowMs : 1;
+        if (adoptHackFile("picked-goldfinger.z64", GEVR_ROM_GF_FILE, "gf64",
+                          "Goldfinger 64 ROM chosen.",
+                          "That is not Goldfinger 64 1.0 (24 MB, title GOLDFINGER).",
+                          c.gfNote)) {
+            VrCampaign = GEVR_CAMPAIGN_GF64;
+            gevrRomCampaignSet(VrCampaign);
+            vrSettingsSave();
+        }
+        if (adoptHackFile("picked-tnd.z64", GEVR_ROM_TND_FILE, "tnd64",
+                          "Tomorrow Never Dies ROM chosen.",
+                          "That is not Tomorrow Never Dies 64 Expanded 06-22.",
+                          c.tndNote)) {
+            VrCampaign = GEVR_CAMPAIGN_TND64;
+            gevrRomCampaignSet(VrCampaign);
+            vrSettingsSave();
+        }
+        if (adoptHackFile("picked-mirror.z64", GEVR_ROM_MIRROR_FILE, "mirror",
+                          "Mirror Mode ROM chosen (by Wreck).",
+                          "That is not Wreck's Mirror Mode (August 2017).",
+                          c.mirrorNote)) {
+            VrCampaign = GEVR_CAMPAIGN_MIRROR;
+            gevrRomCampaignSet(VrCampaign);
+            vrSettingsSave();
+        }
+        if (adoptHackFile("picked-mario.z64", GEVR_ROM_MARIO_FILE, "mario",
+                          "Mario Characters ROM chosen.",
+                          "That is not GoldenEye with Mario Characters V3.17.",
+                          c.marioNote)) {
+            VrCampaign = GEVR_CAMPAIGN_MARIO;
+            gevrRomCampaignSet(VrCampaign);
+            vrSettingsSave();
+        }
+        c.mirrorGood = hackHeaderOk(dataDir() + "/" + GEVR_ROM_MIRROR_FILE, "mirror");
+        c.marioGood = hackHeaderOk(dataDir() + "/" + GEVR_ROM_MARIO_FILE, "mario");
+        c.gfGood = hackHeaderOk(dataDir() + "/" + GEVR_ROM_GF_FILE, "gf64");
+        c.tndGood = hackHeaderOk(dataDir() + "/" + GEVR_ROM_TND_FILE, "tnd64");
+        s_campaignInstalled[GEVR_CAMPAIGN_GF64] = c.gfGood;
+        s_campaignInstalled[GEVR_CAMPAIGN_TND64] = c.tndGood;
+        s_campaignInstalled[GEVR_CAMPAIGN_MIRROR] = c.mirrorGood;
+        s_campaignInstalled[GEVR_CAMPAIGN_MARIO] = c.marioGood;
+        if (VrCampaign == GEVR_CAMPAIGN_GF64 && !c.gfGood) {
+            VrCampaign = GEVR_CAMPAIGN_GE;
+            gevrRomCampaignSet(VrCampaign);
+            vrSettingsSave();
+            if (c.gfNote.empty()) c.gfNote = "Goldfinger 64 is not installed. This start uses GoldenEye.";
+        } else if (VrCampaign == GEVR_CAMPAIGN_TND64 && !c.tndGood) {
+            VrCampaign = GEVR_CAMPAIGN_GE;
+            gevrRomCampaignSet(VrCampaign);
+            vrSettingsSave();
+            if (c.tndNote.empty()) c.tndNote = "Tomorrow Never Dies is not installed. This start uses GoldenEye.";
+        } else if (VrCampaign == GEVR_CAMPAIGN_MIRROR && !c.mirrorGood) {
+            VrCampaign = GEVR_CAMPAIGN_GE;
+            gevrRomCampaignSet(VrCampaign);
+            vrSettingsSave();
+            if (c.mirrorNote.empty()) c.mirrorNote = "Mirror Mode is not installed. This start uses GoldenEye.";
+        } else if (VrCampaign == GEVR_CAMPAIGN_MARIO && !c.marioGood) {
+            VrCampaign = GEVR_CAMPAIGN_GE;
+            gevrRomCampaignSet(VrCampaign);
+            vrSettingsSave();
+            if (c.marioNote.empty()) c.marioNote = "Mario Characters is not installed. This start uses GoldenEye.";
+        }
+    }
+}
+
+// The campaign combo's choice (gevrCampaignCombo): a campaign, or a hack ROM to add.
+static void gevrCampaignAction(int action)
+{
+    GevrCampaigns &c = s_campaigns;
+    switch (action) {
+    case GEVR_START_ROW_CAMPAIGN:
+        gevrRomCampaignSet(VrCampaign);
+        vrSettingsSave();
+        c.gfNote.clear();
+        c.tndNote.clear();
+        c.mirrorNote.clear();
+        c.marioNote.clear();
+        break;
+    case GEVR_START_ROW_PICK_GF:
+        c.gfNote = gevrOpenPicker("openGoldfingerPicker") ? "Pick the Goldfinger 64 ROM in the window that opened."
+                                                          : "Could not open the file picker.";
+        break;
+    case GEVR_START_ROW_PICK_TND:
+        c.tndNote = gevrOpenPicker("openTndPicker") ? "Pick the Tomorrow Never Dies ROM in the window that opened."
+                                                    : "Could not open the file picker.";
+        break;
+    case GEVR_START_ROW_PICK_MIRROR:
+        c.mirrorNote = gevrOpenPicker("openMirrorPicker") ? "Pick Wreck's Mirror Mode ROM in the window that opened."
+                                                          : "Could not open the file picker.";
+        break;
+    case GEVR_START_ROW_PICK_MARIO:
+        c.marioNote = gevrOpenPicker("openMarioPicker") ? "Pick the Mario Characters ROM in the window that opened."
+                                                        : "Could not open the file picker.";
+        break;
+    }
+}
+
+// Options > Mods: the campaign and its hack ROMs, as the launcher's START row has them
+static void gevrCampaignRow(Uint32 now, const ImVec4 &gold, const ImVec4 &bad)
+{
+    GevrCampaigns &c = s_campaigns;
+    gevrCampaignsTick(now ? now : 1);
+    const bool installed[] = { true, c.gfGood, c.tndGood, c.mirrorGood, c.marioGood };
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(gold, "CAMPAIGN");
+    ImGui::SameLine();
+    gevrCampaignAction(gevrCampaignCombo(&VrCampaign, installed, netIsActive(), ImGui::GetFontSize() * 16.0f));
+    const std::string &news = !c.gfNote.empty() ? c.gfNote : !c.tndNote.empty() ? c.tndNote
+                            : !c.mirrorNote.empty() ? c.mirrorNote : c.marioNote;
+    if (!news.empty()) {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(news.find("not ") != std::string::npos ? bad : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), "%s", news.c_str());
+    }
+}
+
+/*
  * Restart Game (docs/in-game-launcher.md): what only a fresh boot applies,
  * as this run booted with it. Bean and the GE-X guns switch live (the
  * in-game rows); the texture pack, the campaign and Bean's Community
@@ -4109,6 +4252,7 @@ static void gevrOptionsPage(int tab, int sub, Uint32 now, const ImVec4 &gold, co
         }
         break;
     case GEVR_LTAB_MODS:
+        gevrCampaignRow(now, gold, bad);   // the campaign and its hack ROMs (docs/in-game-launcher.md)
         gevrModsPage(now, gold, good, bad);
         break;
     }
@@ -4118,11 +4262,14 @@ struct GevrLauncherRunState {
     struct ImportResult { std::string summary; int filed = 0; int gotGe = 0; };
     ImGuiIO *ioPtr = nullptr;
     GLuint iconTex = 0, tex = 0, fbo = 0;
-    std::string active, message, gfNote, tndNote, mirrorNote, marioNote, campaignFail;
+    std::string active, message, campaignFail;
     std::string footerNote;
     bool footerBad = false;
-    bool gfGood = false, tndGood = false, mirrorGood = false, marioGood = false;
-    Uint32 hackCheckMs = 0;
+    // the campaigns, shared with Options' Mods tab (gevrCampaignsTick)
+    bool &gfGood = s_campaigns.gfGood, &tndGood = s_campaigns.tndGood;
+    bool &mirrorGood = s_campaigns.mirrorGood, &marioGood = s_campaigns.marioGood;
+    std::string &gfNote = s_campaigns.gfNote, &tndNote = s_campaigns.tndNote;
+    std::string &mirrorNote = s_campaigns.mirrorNote, &marioNote = s_campaigns.marioNote;
     RomInfo activeInfo;
     std::vector<RomInfo> others;
     bool pickerPending = false;
@@ -4661,70 +4808,7 @@ struct GevrLauncherRunState {
             // file on the headset's shared storage. A pick lands as
             // data/picked-*.z64 and is adopted here.
             const Uint32 nowMs = SDL_GetTicks();
-            if (hackCheckMs == 0 || nowMs - hackCheckMs > 1000) {
-                hackCheckMs = nowMs ? nowMs : 1;
-                if (adoptHackFile("picked-goldfinger.z64", GEVR_ROM_GF_FILE, "gf64",
-                                  "Goldfinger 64 ROM chosen.",
-                                  "That is not Goldfinger 64 1.0 (24 MB, title GOLDFINGER).",
-                                  gfNote)) {
-                    VrCampaign = GEVR_CAMPAIGN_GF64;
-                    gevrRomCampaignSet(VrCampaign);
-                    vrSettingsSave();
-                }
-                if (adoptHackFile("picked-tnd.z64", GEVR_ROM_TND_FILE, "tnd64",
-                                  "Tomorrow Never Dies ROM chosen.",
-                                  "That is not Tomorrow Never Dies 64 Expanded 06-22.",
-                                  tndNote)) {
-                    VrCampaign = GEVR_CAMPAIGN_TND64;
-                    gevrRomCampaignSet(VrCampaign);
-                    vrSettingsSave();
-                }
-                if (adoptHackFile("picked-mirror.z64", GEVR_ROM_MIRROR_FILE, "mirror",
-                                  "Mirror Mode ROM chosen (by Wreck).",
-                                  "That is not Wreck's Mirror Mode (August 2017).",
-                                  mirrorNote)) {
-                    VrCampaign = GEVR_CAMPAIGN_MIRROR;
-                    gevrRomCampaignSet(VrCampaign);
-                    vrSettingsSave();
-                }
-                if (adoptHackFile("picked-mario.z64", GEVR_ROM_MARIO_FILE, "mario",
-                                  "Mario Characters ROM chosen.",
-                                  "That is not GoldenEye with Mario Characters V3.17.",
-                                  marioNote)) {
-                    VrCampaign = GEVR_CAMPAIGN_MARIO;
-                    gevrRomCampaignSet(VrCampaign);
-                    vrSettingsSave();
-                }
-                mirrorGood = hackHeaderOk(dataDir() + "/" + GEVR_ROM_MIRROR_FILE, "mirror");
-                marioGood = hackHeaderOk(dataDir() + "/" + GEVR_ROM_MARIO_FILE, "mario");
-                gfGood = hackHeaderOk(dataDir() + "/" + GEVR_ROM_GF_FILE, "gf64");
-                tndGood = hackHeaderOk(dataDir() + "/" + GEVR_ROM_TND_FILE, "tnd64");
-                s_campaignInstalled[GEVR_CAMPAIGN_GF64] = gfGood;
-                s_campaignInstalled[GEVR_CAMPAIGN_TND64] = tndGood;
-                s_campaignInstalled[GEVR_CAMPAIGN_MIRROR] = mirrorGood;
-                s_campaignInstalled[GEVR_CAMPAIGN_MARIO] = marioGood;
-                if (VrCampaign == GEVR_CAMPAIGN_GF64 && !gfGood) {
-                    VrCampaign = GEVR_CAMPAIGN_GE;
-                    gevrRomCampaignSet(VrCampaign);
-                    vrSettingsSave();
-                    if (gfNote.empty()) gfNote = "Goldfinger 64 is not installed. This start uses GoldenEye.";
-                } else if (VrCampaign == GEVR_CAMPAIGN_TND64 && !tndGood) {
-                    VrCampaign = GEVR_CAMPAIGN_GE;
-                    gevrRomCampaignSet(VrCampaign);
-                    vrSettingsSave();
-                    if (tndNote.empty()) tndNote = "Tomorrow Never Dies is not installed. This start uses GoldenEye.";
-                } else if (VrCampaign == GEVR_CAMPAIGN_MIRROR && !mirrorGood) {
-                    VrCampaign = GEVR_CAMPAIGN_GE;
-                    gevrRomCampaignSet(VrCampaign);
-                    vrSettingsSave();
-                    if (mirrorNote.empty()) mirrorNote = "Mirror Mode is not installed. This start uses GoldenEye.";
-                } else if (VrCampaign == GEVR_CAMPAIGN_MARIO && !marioGood) {
-                    VrCampaign = GEVR_CAMPAIGN_GE;
-                    gevrRomCampaignSet(VrCampaign);
-                    vrSettingsSave();
-                    if (marioNote.empty()) marioNote = "Mario Characters is not installed. This start uses GoldenEye.";
-                }
-            }
+            gevrCampaignsTick(nowMs);
         }
         float footerTop = -1.0f;   // where the START footer starts, measured to the hint's end
         if (reportPage) {
@@ -4814,9 +4898,10 @@ struct GevrLauncherRunState {
             || (VrCampaign == GEVR_CAMPAIGN_MARIO && marioGood);
         char startLabel[160];
         gevrLauncherLoadout(startLabel, sizeof(startLabel));   /* "START  (Bean, GE-X, 3 cheats)" */
-        switch (gevrLauncherStartRow(&VrCampaign, gfGood, tndGood, mirrorGood, marioGood,
-                                     !active.empty() && activeInfo.good && campaignReady, focusStart, startLabel,
-                                     netIsActive())) {
+        const int action = gevrLauncherStartRow(&VrCampaign, gfGood, tndGood, mirrorGood, marioGood,
+                                                !active.empty() && activeInfo.good && campaignReady, focusStart, startLabel,
+                                                netIsActive());
+        switch (action) {
         case GEVR_START_ROW_START:
             /* a ghost-race or speedrun-timer run that would not count: say so first */
             if ((VrGhostRace || VrSpeedrunTimer) && !netIsActive() && !gevrUnrankedOn().empty())
@@ -4825,29 +4910,11 @@ struct GevrLauncherRunState {
                 start = true;
             break;
         case GEVR_START_ROW_CAMPAIGN:
-            gevrRomCampaignSet(VrCampaign);
-            vrSettingsSave();
-            gfNote.clear();
-            tndNote.clear();
-            mirrorNote.clear();
-            marioNote.clear();
             campaignFail.clear();
+            gevrCampaignAction(GEVR_START_ROW_CAMPAIGN);
             break;
-        case GEVR_START_ROW_PICK_GF:
-            gfNote = gevrOpenPicker("openGoldfingerPicker") ? "Pick the Goldfinger 64 ROM in the window that opened."
-                                                            : "Could not open the file picker.";
-            break;
-        case GEVR_START_ROW_PICK_TND:
-            tndNote = gevrOpenPicker("openTndPicker") ? "Pick the Tomorrow Never Dies ROM in the window that opened."
-                                                      : "Could not open the file picker.";
-            break;
-        case GEVR_START_ROW_PICK_MIRROR:
-            mirrorNote = gevrOpenPicker("openMirrorPicker") ? "Pick Wreck's Mirror Mode ROM in the window that opened."
-                                                            : "Could not open the file picker.";
-            break;
-        case GEVR_START_ROW_PICK_MARIO:
-            marioNote = gevrOpenPicker("openMarioPicker") ? "Pick the Mario Characters ROM in the window that opened."
-                                                          : "Could not open the file picker.";
+        default:
+            gevrCampaignAction(action);   // a hack ROM to add
             break;
         }
         /*
