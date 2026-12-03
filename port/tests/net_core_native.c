@@ -2120,6 +2120,33 @@ EXPORT int test_core_player_watches(void) {
     return 0;
 }
 
+/* Someone watching is no one to play (owner, 2026-12-02, spectating on Quest): a host
+ * alone with a spectator stays in the warmup when its clock runs out, rather than
+ * counting down and reloading everyone; the watcher's READY makes two; and a round left
+ * to one player and a spectator goes back to the warmup as a lone player's does */
+EXPORT int test_core_spectator_not_a_player(void) {
+    fixture(0);netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_WARMUP;
+    s_lobby_state.config.mode=NET_MODE_DEATHMATCH;
+    s_lobby_state.slots[2].connected=s_lobby_state.slots[3].connected=0;
+    s_lobby_state.slots[1].spectator=NET_SPECTATOR_PERMANENT;s_lobby_state.slots[1].ready=0;
+    CHECK(netGetConnectedPlayerCount()==2 && netGetContenderCount()==1);
+    netHostRoundTick(clock_us);
+    clock_us=s_warmup_end_us ? s_warmup_end_us : clock_us+200000000ull;
+    netHostRoundTick(clock_us);netHostRoundTick(clock_us+1);
+    CHECK(!s_start_requested && !s_next_round_at_us && !s_round_reset_loading && s_phase==NET_PHASE_WARMUP);
+    s_lobby_state.slots[1].ready=1;
+    CHECK(netGetContenderCount()==2);   /* PLAY NEXT ROUND: a player to come */
+    /* two in a round and a spectator; one leaves */
+    fixture(0);netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_IN_PROGRESS;
+    s_lobby_state.config.mode=NET_MODE_DEATHMATCH;s_round.config.mode=NET_MODE_DEATHMATCH;
+    s_lobby_state.slots[3].connected=0;
+    s_lobby_state.slots[2].spectator=NET_SPECTATOR_PERMANENT;s_lobby_state.slots[2].ready=0;
+    netHostDropSlot(1,NULL);
+    CHECK(!s_lobby_state.slots[1].connected && netGetConnectedPlayerCount()==2);
+    CHECK(s_round_reset_loading);   /* back to the warmup, as a lone player's round */
+    return 0;
+}
+
 /* A watcher's READY (owner, 2026-12-02: "I hit ready up, but when the next round
  * started, I was still a spectator"): the next round's roster takes them when it has
  * room or a bot's place; with neither they keep watching */

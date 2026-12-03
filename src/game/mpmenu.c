@@ -95,6 +95,7 @@ void mpwatchPlayBeep(void);
 s32 mpwatchIsPlayerPressingRight(s32 player);
 extern int netMpPlayerCount(int fallback);
 extern int netGetConnectedPlayerCount(void);
+extern int netGetContenderCount(void);   /* a host alone with spectators is alone */
 /* The online score and kill tables' row pitch: the original 15 pixels up to
  * four players, closer past four so eight rows fit the watch's panel. */
 static s32 gevrScoreRowStep(void)
@@ -423,7 +424,7 @@ static void rowStartValue(char *b, s32 n)
 {
     s32 secs = netCountdownSecondsLeft();
     if (secs > 0) snprintf(b, n, "- STARTING IN %d", secs);
-    else snprintf(b,n,"%s",netGetConnectedPlayerCount() == 1 ? "- RESTART WARMUP" : netHostStartRequested() ? "- WAITING FOR READY" : netRoundRosterReady() ? "" : "- REQUEST READY");
+    else snprintf(b,n,"%s",netGetContenderCount() == 1 ? "- RESTART WARMUP" : netHostStartRequested() ? "- WAITING FOR READY" : netRoundRosterReady() ? "" : "- REQUEST READY");
 }
 static void rowReturnValue(char *b, s32 n)
 {
@@ -2038,8 +2039,8 @@ static void gevrSetupInfo(s32 slot, char *b, s32 n, s32 narrow)
     else if (gevrSetupHostSeat(slot))
     {
         const char *what = netGetPhase() == 2 ? NULL
-                           : netGetConnectedPlayerCount() == 1 && gevrInMatchLobby() ? (narrow ? "PRACTICE" : "PRACTICE ON THE MAP")
-                           : netGetConnectedPlayerCount() == 1 ? (narrow ? "RESTART" : "RESTART WARMUP WITH CHANGES")
+                           : netGetContenderCount() == 1 && gevrInMatchLobby() ? (narrow ? "PRACTICE" : "PRACTICE ON THE MAP")
+                           : netGetContenderCount() == 1 ? (narrow ? "RESTART" : "RESTART WARMUP WITH CHANGES")
                            : netHostStartRequested() ? NULL
                            /* a START with changes reloads the warmup first (net_core.c netTryHostStartRequest) */
                            : netWarmupSettingsPending() ? (narrow ? "LOAD" : "LOAD THE CHANGES INTO THE WARMUP")

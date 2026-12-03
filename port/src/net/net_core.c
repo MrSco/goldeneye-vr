@@ -1302,6 +1302,22 @@ static int netActingSlot(void) {
     return netSlotOwned(slot) ? slot : -1;
 }
 
+/* The slots the start and stop gates count: humans and bots, not someone who joined
+ * to watch (NET_SPECTATOR_PERMANENT) unless their READY asks to play the next round
+ * (netAdmitWatchers). A late joiner watching until the next round counts
+ * (netGetPlayingCount leaves them out). A host alone with someone watching is
+ * alone, and stays in the warmup rather than counting down and reloading everyone
+ * (owner, 2026-12-02, spectating on Quest). A dedicated server's own seat still counts
+ * as before: server_host.c starts a lone human's round with netHostStartRoundNow, which
+ * would restart the warmup instead for a count of one. */
+int netGetContenderCount(void) {
+    int count = 0;
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
+        if (s_lobby_state.slots[i].connected &&
+            (s_lobby_state.slots[i].spectator != NET_SPECTATOR_PERMANENT || s_lobby_state.slots[i].ready)) count++;
+    return count;
+}
+
 int netGetHumanPlayerCount(void) {
     int count = 0;
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
@@ -2816,7 +2832,7 @@ void netHostRestartWarmup(void) {
 
 void netHostStartRoundNow(void) {
     if (!netHostCanStartRound()) return;
-    if (netGetConnectedPlayerCount() == 1) {
+    if (netGetContenderCount() == 1) {
         netHostRestartWarmup();
         return;
     }
@@ -2864,7 +2880,7 @@ static bool netWarmupSettingsChanged(void) {
 
 static void netTryHostStartRequest(void) {
     if (!netIsHost() || !s_start_requested || s_next_round_at_us || s_round_reset_loading ||
-        netModePve(s_round.config.mode) || netModePve(s_lobby_state.config.mode) || netGetConnectedPlayerCount() < 2 ||
+        netModePve(s_round.config.mode) || netModePve(s_lobby_state.config.mode) || netGetContenderCount() < 2 ||
         !netRoundRosterReady() || !netAllLoaded() || !netCombatClocksReady()) return;
     s_rotate_next = s_match_ended;
     netResolveVotes();
@@ -2938,7 +2954,7 @@ static void netReadyProgress(void) {
     }
     if (s_round_reset_loading) {
         s_round_reset_loading = false;
-        if (s_start_after_load && netGetConnectedPlayerCount() >= 2 && netRoundRosterReady()) {
+        if (s_start_after_load && netGetContenderCount() >= 2 && netRoundRosterReady()) {
             s_start_after_load = false;
             s_lobby_open = false;
             netBroadcastRoundPhase(NET_PHASE_IN_PROGRESS);
@@ -3004,7 +3020,7 @@ void netLobbySetReadySlot(int slot, int ready) {
     /* a watcher's READY asks to play the next round: no team yet (netAdmitWatchers) */
     if (ready && s_lobby_state.config.mode == NET_MODE_DEATHMATCH && netScenarioHasTeams(s_lobby_state.config.scenario) &&
         s_lobby_state.slots[slot].team == NET_TEAM_NONE && !netSlotIsPermanentSpectator(slot) &&
-        !(netIsHost() && netGetConnectedPlayerCount() == 1)) return;
+        !(netIsHost() && netGetContenderCount() == 1)) return;
     s_lobby_state.slots[slot].ready = ready ? 1 : 0;
     
     u8 raw[64];
@@ -6311,13 +6327,13 @@ static void netHostRoundTick(uint64_t now) {
     /* the warmup clock runs out into a round: never for a dedicated server
      * with only bots on it (it reloaded the map into empty rounds) */
     if (s_phase == NET_PHASE_WARMUP && s_warmup_end_us && now >= s_warmup_end_us &&
-        !s_next_round_at_us && netGetConnectedPlayerCount() >= 2 && (!s_dedicated || netGetHumanPlayerCount() > 0)) {
+        !s_next_round_at_us && netGetContenderCount() >= 2 && (!s_dedicated || netGetHumanPlayerCount() > 0)) {
         s_start_requested = true;
         s_vote_requested = s_lobby_state.config.next_round == NET_NEXT_VOTE;
     }
     if (!s_results_deadline_us) netTryHostStartRequest();
     if (s_next_round_at_us && now >= s_next_round_at_us &&
-        netGetConnectedPlayerCount() >= 2 && netRoundRosterReady() && netAllLoaded()) {
+        netGetContenderCount() >= 2 && netRoundRosterReady() && netAllLoaded()) {
         /* Reload once at the countdown boundary to clear practice scores,
          * deaths, pickups and clocks before the actual match. From the lobby:
          * the map, into the Warmup rule's practice when it asks for one. */
@@ -6698,12 +6714,12 @@ static void netHostDropSingleSlot(int slot, bool broadcast) {
     netBroadcastAllVotes();
     if (netModePve(s_round.config.mode)) {
         /* co-op: the mission goes on for whoever is left, alone too (#94) */
-    } else if (s_state == NET_STATE_INGAME && netGetConnectedPlayerCount() == 1 &&
+    } else if (s_state == NET_STATE_INGAME && netGetContenderCount() == 1 &&
         s_phase == NET_PHASE_IN_PROGRESS) {
         s_start_after_load = false;
         s_next_round_at_us = 0;
         netBeginRoundReset(false);
-    } else if (s_state == NET_STATE_INGAME && netGetConnectedPlayerCount() < 2) {
+    } else if (s_state == NET_STATE_INGAME && netGetContenderCount() < 2) {
         netCancelRound(); /* the countdown was for the player who left */
     }
 }
@@ -6736,12 +6752,12 @@ static void netHostDropSlot(int slot, ENetPeer *stale) {
     netBroadcastAllVotes();
     if (netModePve(s_round.config.mode)) {
         /* co-op: the mission goes on for whoever is left, alone too (#94) */
-    } else if (s_state == NET_STATE_INGAME && netGetConnectedPlayerCount() == 1 &&
+    } else if (s_state == NET_STATE_INGAME && netGetContenderCount() == 1 &&
         s_phase == NET_PHASE_IN_PROGRESS) {
         s_start_after_load = false;
         s_next_round_at_us = 0;
         netBeginRoundReset(false);
-    } else if (s_state == NET_STATE_INGAME && netGetConnectedPlayerCount() < 2) {
+    } else if (s_state == NET_STATE_INGAME && netGetContenderCount() < 2) {
         netCancelRound();
     }
 }
@@ -6795,11 +6811,11 @@ int netHostKickPlayer(int slot) {
     netBroadcastLobbyState();
     netBroadcastAllVotes();
     if (!netModePve(s_round.config.mode) && s_state == NET_STATE_INGAME) {
-        if (netGetConnectedPlayerCount() == 1 && s_phase == NET_PHASE_IN_PROGRESS) {
+        if (netGetContenderCount() == 1 && s_phase == NET_PHASE_IN_PROGRESS) {
             s_start_after_load = false;
             s_next_round_at_us = 0;
             netBeginRoundReset(false);
-        } else if (netGetConnectedPlayerCount() < 2) {
+        } else if (netGetContenderCount() < 2) {
             netCancelRound();
         }
     }

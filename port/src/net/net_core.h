@@ -75,6 +75,7 @@ const char *netTakeLocalGuestNotice(void);
 int netGetHostSlot(void);
 int netGetConnectedPlayerCount(void);
 int netGetHumanPlayerCount(void);   /* connected slots that are not bots */
+int netGetContenderCount(void);     /* connected slots but those who joined to watch */
 bool netSlotIsBot(int slot);        /* a slot the host runs with AI input (gevr_bot.c) */
 bool netSlotOwned(int slot);        /* this headset decides the slot's life: its own, the host's bots */
 void netSendOwnedMove(int slot, const struct netplayermove *input);
