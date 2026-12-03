@@ -2626,7 +2626,16 @@ static void gevrNetHookProbe(bool &startMatch, bool romReady)
     }
 }
 
-void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady) {
+/*
+ * The online engine: the lobby service's events, a join by code, address,
+ * invite or link, Quick Play, and the ICE offers and answers until a match is
+ * joined. The launcher's Online pages tick it (gevrMultiplayerTick), as does
+ * the game's front end before a session (gevrLobbyGameTick). Returns the page
+ * a join or a Quick Play host brings up; startMatch: the match is ready.
+ */
+enum GevrOnlineShow { GEVR_ONLINE_SHOW_NONE, GEVR_ONLINE_SHOW_JOIN, GEVR_ONLINE_SHOW_HOST };
+
+static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
     auto &hostedCode = s_mp.hostedCode;
     auto &onlineMessage = s_mp.onlineMessage;
     auto &clientJoinId = s_mp.clientJoinId;
@@ -2634,9 +2643,10 @@ void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady
     auto &onlineLobbies = s_mp.onlineLobbies;
     auto &listLoading = s_mp.listLoading;
     auto &lastHeartbeatMs = s_mp.lastHeartbeatMs;
+    GevrOnlineShow show = GEVR_ONLINE_SHOW_NONE;
     if (!gevrCampaignCoop(VrCampaign) && !netIsActive()) {
         // the tab says why in a hack campaign without co-op
-        return;
+        return show;
     }
     // A hack campaign plays co-op only: deathmatch, Horde and bots use GoldenEye's
     // multiplayer maps and tables, which a hack's levels do not fit.
@@ -2712,7 +2722,7 @@ void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady
                 gevrJavaCommand(
                     "lobbyCommand",
                     ("join|" + f[1] + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
-                tabs.open(GEVR_LTAB_ONLINE, GEVR_LSUB_JOIN);
+                show = GEVR_ONLINE_SHOW_JOIN;
             }
         } else if (f[0] == "QUICKPLAY_HOST") {
             listLoading = false;
@@ -2726,7 +2736,7 @@ void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady
                 s_hostVisibility = "public";
                 onlineMessage = "Quick Play: no open rooms found, hosting a public room with bots...";
                 gevrMpStartHosting();
-                tabs.open(GEVR_LTAB_ONLINE, GEVR_LSUB_HOST);
+                show = GEVR_ONLINE_SHOW_HOST;
                 gevrMpLaunch(startMatch);
             }
         } else if (f[0] == "ERROR" && f.size() >= 2) {
@@ -2750,7 +2760,7 @@ void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady
             gevrJavaCommand(
                 "lobbyCommand",
                 ("join|" + code + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
-            tabs.open(GEVR_LTAB_ONLINE, GEVR_LSUB_JOIN);
+            show = GEVR_ONLINE_SHOW_JOIN;
         }
         // ?watch=CODE, or the page's Spectate: the same join as a permanent
         // spectator, as the Join page's Spectate button does
@@ -2766,7 +2776,7 @@ void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady
             gevrJavaCommand(
                 "lobbyCommand",
                 ("join|" + code + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
-            tabs.open(GEVR_LTAB_ONLINE, GEVR_LSUB_JOIN);
+            show = GEVR_ONLINE_SHOW_JOIN;
         }
     }
 #endif
@@ -2786,7 +2796,7 @@ void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady
             netSetJoinAsSpectator(false);
             onlineMessage = "Joining your friend's game...";
             gevrJavaCommand("lobbyCommand", ("join|" + code + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
-            tabs.open(GEVR_LTAB_ONLINE, GEVR_LSUB_JOIN);
+            show = GEVR_ONLINE_SHOW_JOIN;
         }
     }
     if (gevrFriendsTakeHostRequest() && !netIsActive() && clientJoinId.empty()) {
@@ -2794,7 +2804,7 @@ void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady
         // into the match, as Host does (the invites go from the pause menu's Friends)
         s_hostVisibility = VrMpVisibility == 0 ? "private" : nullptr;
         gevrMpStartHosting();
-        tabs.open(GEVR_LTAB_ONLINE, GEVR_LSUB_HOST);
+        show = GEVR_ONLINE_SHOW_HOST;
         if (romReady) gevrMpLaunch(startMatch);
     }
     char iceSdp[JUICE_MAX_SDP_STRING_LEN];
@@ -2814,6 +2824,49 @@ void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady
     }
     netIcePoll();
 
+    auto disconnect = [] { gevrMpDisconnect(); };
+    if (const char *refusal = netTakeJoinRefusal()) {
+        onlineMessage = refusal;   // a different ROM from the host's (net_core.c NET_CONTENT_*)
+        disconnect();
+    }
+    if (netIsActive() && !netIsHost() && netGetState() == NET_STATE_INGAME) {
+        if (!romReady) {
+            onlineMessage = "Cannot join match: no valid GoldenEye ROM loaded.";
+            disconnect();
+        } else {
+            netApplyMatchConfig();
+            // the boot loads g_StageNum (main.c); a co-op party's menus loaded twice so,
+            // and the Rare logo and folder music played twice over (#94)
+            if (netGetMatchConfig()->mode != NET_MODE_COOP)
+                bossSetLoadedStage(g_StageNum);
+            startMatch = true;
+        }
+    }
+    int &sentSlot = s_mp.sentSlot;
+    if (!netIsActive())
+        sentSlot = -1;
+    if (netIsActive() && !netIsHost() && netGetLocalSlot() >= 0) {
+        if (sentSlot != netGetLocalSlot()) {
+            sentSlot = netGetLocalSlot();
+            gevrSendLoadout();
+        }
+    }
+    return show;
+}
+
+/* The launcher's Online pages: the engine, the page it brings up, and a host's
+ * idle stop and lobby heartbeat while it waits in the launcher */
+void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady) {
+    auto &hostedCode = s_mp.hostedCode;
+    auto &onlineMessage = s_mp.onlineMessage;
+    auto &hostJoinIds = s_mp.hostJoinIds;
+    auto &lastHeartbeatMs = s_mp.lastHeartbeatMs;
+    switch (gevrOnlineTick(startMatch, romReady)) {
+    case GEVR_ONLINE_SHOW_JOIN: tabs.open(GEVR_LTAB_ONLINE, GEVR_LSUB_JOIN); break;
+    case GEVR_ONLINE_SHOW_HOST: tabs.open(GEVR_LTAB_ONLINE, GEVR_LSUB_HOST); break;
+    default: break;
+    }
+    if (!gevrCampaignCoop(VrCampaign) && !netIsActive()) return;
     // Launcher idle kick: if host is inactive for 10 minutes, stop hosting.
     // Wall clock: SDL_GetTicks stops while the headset sleeps, so a host who slept
     // or left the headset kept the lobby listed forever. A sleep counts as idle.
@@ -2850,33 +2903,6 @@ void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady
             gevrJavaCommand("lobbyCommand", gevrLobbyDevicesCommand().c_str());
             gevrJavaCommand("lobbyCommand", gevrLobbyReloadCommand(pCount).c_str());
             gevrJavaCommand("lobbyCommand", gevrLobbyRefreshCommand(pCount).c_str());
-        }
-    }
-    auto disconnect = [] { gevrMpDisconnect(); };
-    if (const char *refusal = netTakeJoinRefusal()) {
-        onlineMessage = refusal;   // a different ROM from the host's (net_core.c NET_CONTENT_*)
-        disconnect();
-    }
-    if (netIsActive() && !netIsHost() && netGetState() == NET_STATE_INGAME) {
-        if (!romReady) {
-            onlineMessage = "Cannot join match: no valid GoldenEye ROM loaded.";
-            disconnect();
-        } else {
-            netApplyMatchConfig();
-            // the boot loads g_StageNum (main.c); a co-op party's menus loaded twice so,
-            // and the Rare logo and folder music played twice over (#94)
-            if (netGetMatchConfig()->mode != NET_MODE_COOP)
-                bossSetLoadedStage(g_StageNum);
-            startMatch = true;
-        }
-    }
-    int &sentSlot = s_mp.sentSlot;
-    if (!netIsActive())
-        sentSlot = -1;
-    if (netIsActive() && !netIsHost() && netGetLocalSlot() >= 0) {
-        if (sentSlot != netGetLocalSlot()) {
-            sentSlot = netGetLocalSlot();
-            gevrSendLoadout();
         }
     }
 }

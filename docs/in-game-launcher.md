@@ -71,6 +71,23 @@ and options live in the game's menus. One release at the end.
      match), a join waiting, a crash report to offer, a newer save on
      another device (the START save check, run at boot, asks only then), or
      `--launcher`. `port/tests/test_boot_straight.py` plays each.
+   - **Done: Options.** The file select's top right (`front.c`,
+     gevrOnOptions) opens the in-game panel, which at the title draws the
+     launcher's tabs but Online (`vr_launcher.cpp` gevrOptionsDraw, the one
+     page dispatch gevrOptionsPage both call). Options > Mods has the
+     campaign and its hack ROMs (gevrCampaignCombo, gevrCampaignsTick,
+     shared with the START row).
+   - **Done: Restart Game.** The texture pack, the campaign and Bean's
+     Community Edition apply at a fresh boot (Bean and GE-X switch live).
+     When one differs from the boot's, Options offers Restart now
+     (`gevrRestartTo(GEVR_RESUME_OPTIONS)`); the new run opens at the file
+     select with Options open.
+   - Next: **the Online, Coop and Local folders** (mode select), on one
+     online engine moved out of the launcher (its s_mp state, lobby
+     commands, host, join, list, Quick Play, LAN, voice permission), then
+     ?join/?watch and pending joins into the game.
+   - Then delete the launcher frame (what remains: Add your ROM and the
+     save check's question), rename the rest of `vr_launcher.cpp`.
    - Not yet in the game: the unranked warning at START (ghost race, the
      speedrun timer), the failed-campaign note, the crash report offer.
 6. Custom characters and photos.
