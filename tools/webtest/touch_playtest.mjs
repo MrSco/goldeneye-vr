@@ -103,9 +103,9 @@ try {
   await gameTap(0.290, 0.578);   // Online
   check(await waitFor(() => lines.some((l) => l.includes('online: folder open')), 8000), 'taps open the Online folder');
   await sleep(1000);
-  await gameTap(0.300, 0.513);   // Join with a Code
+  await gameTap(0.300, 0.491);   // Join with a Code
   await sleep(1500);
-  await gameTap(0.300, 0.330);   // its box
+  await gameTap(0.300, 0.388);   // its box
   await sleep(1500);
   await shot('5-typing');
   check(await page.evaluate(() => window.gevrKeyboardShown && window.gevrKeyboardShown()),

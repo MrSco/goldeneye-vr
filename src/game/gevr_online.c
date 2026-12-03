@@ -1,8 +1,8 @@
 /*
  * The Online folder (docs/in-game-launcher.md, step 5): Multiplayer's Online
  * (front.c's mode pick), the launcher's Online pages as the game's own
- * folder, on the sheet the in-match Multiplayer Options uses (front.c
- * frontMpOptionsDraw): Quick Play, Host, the open games, a lobby's code, the
+ * folder, its pages written on the folder's paper as the game's own are
+ * (front.c frontFolderOptionsDraw): Quick Play, Host, the open games, a lobby's code, the
  * games on the network and a server's address (not on the web: a browser
  * reaches neither), the player's name and voice. It drives the one online engine
  * (port/include/gevr_online.h); a match it joins or hosts loads as the
@@ -620,7 +620,7 @@ s32 gevrOnlineFolderTick(void)
     return 0;
 }
 
-Gfx *gevrOnlineFolderDraw(Gfx *DL, s32 vx, s32 vy, s32 vw, s32 vh)
+Gfx *gevrOnlineFolderDraw(Gfx *DL)
 {
     static const char *const titles[ONLINE_SHEETS] = { "Online", "Host a Game", "Open Games", "Join with a Code", "Voice",
                                                        "LAN Games", "Join by Address" };
@@ -660,7 +660,8 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL, s32 vx, s32 vy, s32 vw, s32 vh)
         if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.note[0])
             snprintf(info, sizeof(info), "%s.  A: Join  START: Watch", g.note[0] == ',' ? g.note + 2 : g.note);
     }
-    return frontMpOptionsDraw(DL, 0, titles[s_sheet], shown, count, cursor, start,
-                              s_sheet == ONLINE_HOST && gevrOnlineJoining(), info, vx, vy, vw, vh);
+    /* the first page is the folder's own (Multiplayer's Online), a sub-page has its title */
+    return frontFolderOptionsDraw(DL, s_sheet == ONLINE_MAIN ? NULL : titles[s_sheet], shown, count, cursor, start,
+                                  s_sheet == ONLINE_HOST && gevrOnlineJoining(), info);
 }
 #endif

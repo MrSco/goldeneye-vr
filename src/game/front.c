@@ -1186,7 +1186,7 @@ extern s32 gevrOnlineFolderIsOpen(void);
 extern void gevrOnlineFolderOpen(void);
 extern void gevrOnlineFolderClose(void);
 extern s32 gevrOnlineFolderTick(void);
-extern Gfx *gevrOnlineFolderDraw(Gfx *DL, s32 vx, s32 vy, s32 vw, s32 vh);
+extern Gfx *gevrOnlineFolderDraw(Gfx *DL);
 extern int gevrOnlineAvailable(void);
 extern int gevrOnlineInSession(void);
 extern int gevrOnlineShowPending(void);
@@ -1609,7 +1609,9 @@ Gfx *frontDrawCursor(Gfx *DL)
 // TABS
 //********************************************************************************************************
 
-Gfx* frontAddStartTabText(Gfx* DL)
+/* word down a tab of the folder, between its text's top and bottom; lit: on the
+ * tab's band (the cursor on it); alpha: 0xFF, or 0x70 for a tab not open now */
+static Gfx *frontTabWord(Gfx *DL, char *word, s32 top, s32 bottom, s32 lit, s32 alpha)
 {
     s32 v;
     s32 h;
@@ -1617,27 +1619,31 @@ Gfx* frontAddStartTabText(Gfx* DL)
     s32 textWidth;
     s32 textHeight;
 
-    g_textPtrTAB1 = langGet(getStringID(LTITLE, TITLE_STR_04_START));
     setTextSpacingInverted(TRUE);
     textHeight = 0;
     textWidth = 0;
     //text is sideways so textWidth and textHeight are flipped
-    textMeasure(&textWidth, &textHeight, g_textPtrTAB1, ptrFontBankGothicChars, ptrFontBankGothic, 0);
-    v = STARTTAB_TEXT_TOP;
+    textMeasure(&textWidth, &textHeight, word, ptrFontBankGothicChars, ptrFontBankGothic, 0);
     h = TABS_RIGHT_EDGE - (textWidth / 2);
 
-    if (tab_start_highlight)
+    if (lit)
     {
-        DL = microcode_constructor_related_to_menus(DL, (h - textWidth) + 1, STARTTAB_TEXT_TOP, h, STARTTAB_TEXT_BOTTOM, 50);
+        DL = microcode_constructor_related_to_menus(DL, (h - textWidth) + 1, top, h, bottom, 50);
     }
 
     setTextOrientation(ROT_90CW);
 
-    v = STARTTAB_TEXT_HALF - (textHeight / 2);
-    DL = textRender(DL, &v, &h, g_textPtrTAB1, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetY(), viGetX(), 0, 0);
+    v = top + (bottom - top) / 2 - (textHeight / 2);
+    DL = textRender(DL, &v, &h, word, ptrFontBankGothicChars, ptrFontBankGothic, alpha, viGetY(), viGetX(), 0, 0);
     setTextOrientation(ROT_NORMAL);
     setTextSpacingInverted(FALSE);
     return DL;
+}
+
+Gfx* frontAddStartTabText(Gfx* DL)
+{
+    g_textPtrTAB1 = langGet(getStringID(LTITLE, TITLE_STR_04_START));
+    return frontTabWord(DL, (char *)g_textPtrTAB1, STARTTAB_TEXT_TOP, STARTTAB_TEXT_BOTTOM, tab_start_highlight, 0xFF);
 }
 
 
@@ -1654,34 +1660,8 @@ s32 frontCheckCursorOnStartTab(void)
 
 Gfx* frontAddPreviousTabText(Gfx* DL)
 {
-    s32 v;
-    s32 h;
-
-    s32 textWidth;
-    s32 textHeight;
-
     g_textPtrTAB3 = langGet(getStringID(LTITLE, TITLE_STR_06_PREVIOUS));
-    setTextSpacingInverted(TRUE);
-    textHeight = 0;
-    textWidth = 0;
-    //text is sideways so textWidth and textHeight are flipped
-    textMeasure(&textWidth, &textHeight, g_textPtrTAB3, ptrFontBankGothicChars, ptrFontBankGothic, 0);
-    v = PREVTAB_TEXT_TOP;
-    h = TABS_RIGHT_EDGE - (textWidth / 2);
-
-    if (tab_prev_highlight != 0)
-    {
-        DL = microcode_constructor_related_to_menus(DL, (h - textWidth) + 1, PREVTAB_TEXT_TOP, h, PREVTAB_TEXT_BOTTOM, 50);
-    }
-
-    setTextOrientation(ROT_90CW);
-
-    v = PREVTAB_TEXT_HALF - (textHeight / 2);
-    DL = textRender(DL, &v, &h, g_textPtrTAB3, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetY(), viGetX(), 0, 0);
-    setTextOrientation(ROT_NORMAL);
-    setTextSpacingInverted(FALSE);
-
-    return DL;
+    return frontTabWord(DL, (char *)g_textPtrTAB3, PREVTAB_TEXT_TOP, PREVTAB_TEXT_BOTTOM, tab_prev_highlight != 0, 0xFF);
 }
 
 
@@ -5433,8 +5413,8 @@ Gfx * constructor_menu0E_mpoptions(Gfx *DL)
   DL = microcode_constructor(DL);
 #ifdef GEVR
   if (gevrOnlineFolderIsOpen() || gevrOnlineEntering) {
-    /* the sheet over the folder's paper (gevr_online.c) */
-    return gevrOnlineFolderDraw(DL, 0x30, 0x50, viGetX() - 0x60, viGetY() - 0x50 - 0x1c);
+    /* its pages on the folder's paper (gevr_online.c) */
+    return gevrOnlineFolderDraw(DL);
   }
 #endif
 #ifdef GEVR_FLAT
@@ -5807,6 +5787,8 @@ static FrontPanelHit s_panelHits[MAX_PLAYER_COUNT][FRONT_PANEL_HITS];
 static s32 s_panelHitCount[MAX_PLAYER_COUNT];
 static s32 s_panelHitSlot = -1;
 static s32 s_panelPointing[MAX_PLAYER_COUNT];
+static f32 s_panelPointX[MAX_PLAYER_COUNT];   /* where it points, frame pixels (frontFolderOptionsDraw's crosshair) */
+static f32 s_panelPointY[MAX_PLAYER_COUNT];
 
 /* slot's screen is being drawn: what it notes now replaces the last frame's */
 static void frontPanelHitsBegin(s32 slot)
@@ -5897,6 +5879,8 @@ s32 frontPanelPointer(s32 slot, s32 *id, s32 *click)
      * pointer or not (they did nothing while it pointed) */
     if (joyGetButtonsPressedThisFrame(slot, B_BUTTON | START_BUTTON)) return 0;
     frontPointerToFrame(u, v, &px, &py);
+    s_panelPointX[slot] = px;
+    s_panelPointY[slot] = py;
     for (i = s_panelHitCount[slot] - 1; i >= 0; i--)   /* the last drawn is on top */
     {
         const FrontPanelHit *h = &s_panelHits[slot][i];
@@ -8688,6 +8672,152 @@ Gfx *frontScenarioSelectDraw(Gfx *DL, s32 slot, const char *const *names, const 
     }
     return frontMpOptionsDraw(DL, slot, (char *)langGet(getStringID(LTITLE, TITLE_STR_87_SCENARIO2)), rows, count,
                               cursor, NULL, 0, info, vx, vy, vw, vh);
+}
+
+/*
+ * The same rows on the title's folder (the Online folder, gevr_online.c),
+ * written on its paper as the folder's own pages are (constructor_menu0E_
+ * mpoptions: Zurich, black, a row not open now at 0x70, the values in a
+ * column) and numbered as GE32's online folder is; no sheet of its own over
+ * the paper. A sub-page has its title where menu0E has "Multiplayer Options".
+ * The cursor's row has the folder's faint band (alpha 50, as its tabs'); the
+ * START (start's word, none for a list) and PREVIOUS tabs are the folder's
+ * own; the pointer is its red crosshair (frontDrawCursor). The info line runs
+ * along the paper's foot. Slot 0's: the title stage is one player's.
+ */
+#define FOLDER_LEFT 0x37
+#define FOLDER_RIGHT 0x172      /* the paper's edge before the tabs */
+#define FOLDER_TITLE_Y 0x5f     /* menu0E's title */
+#define FOLDER_ROWS_Y 0x79      /* menu0E's first row */
+#define FOLDER_PITCH 0x14       /* menu0E's row pitch */
+#define FOLDER_FOOT_Y 0x128     /* the info line */
+#define FOLDER_VALUE_X 0xa0     /* menu0E's value column */
+
+Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *rows, s32 count, s32 cursor,
+                            const char *start, s32 startdim, const char *info)
+{
+    char text[96];
+    char value[64];
+    char num[8];
+    const s32 top = title != NULL ? FOLDER_ROWS_Y : FOLDER_TITLE_Y;
+    const s32 shown = (FOLDER_FOOT_Y - 2 - top) / FOLDER_PITCH;
+    s32 numw;
+    s32 labelx;
+    s32 valuex;
+    s32 scroll;
+    s32 th;
+    s32 tw;
+    s32 x;
+    s32 y;
+    s32 i;
+
+    if (cursor < 0 || cursor > count) cursor = 0;
+    scroll = frontMpOptionsScroll(s_mpOptScroll[0], cursor, count, shown);
+    s_mpOptScroll[0] = scroll;
+    frontPanelHitsBegin(0);
+
+    if (title != NULL)
+    {
+        x = FOLDER_LEFT;
+        y = FOLDER_TITLE_Y;
+        DL = frontPrintText(DL, &x, &y, (s8 *)title, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+    }
+
+    /* the numbers' column, the labels', and the values' past the longest label */
+    textMeasure(&th, &numw, count >= 10 ? "88." : "8.", ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+    labelx = FOLDER_LEFT + 2 + numw + 8;
+    valuex = FOLDER_VALUE_X;
+    for (i = scroll; i < scroll + shown && i < count; i++)
+    {
+        if (rows[i].value == NULL || !rows[i].value[0]) continue;
+        textMeasure(&th, &tw, (char *)rows[i].label, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+        if (labelx + tw + 12 > valuex) valuex = labelx + tw + 12;
+    }
+    if (valuex > (FOLDER_LEFT + FOLDER_RIGHT) / 2) valuex = (FOLDER_LEFT + FOLDER_RIGHT) / 2;
+
+    for (i = scroll; i < scroll + shown && i < count; i++)
+    {
+        const FrontOptionRow *r = &rows[i];
+        const s32 alpha = r->dim ? 0x70 : 0xFF;
+        const s32 ty = top + (i - scroll) * FOLDER_PITCH;
+        const s32 hasValue = r->value != NULL && r->value[0];
+
+        frontPanelHit(FRONT_HIT_ROW + i, FOLDER_LEFT, ty - 3, FOLDER_RIGHT, ty + FOLDER_PITCH - 3);
+        frontPanelFit(text, sizeof(text), r->label, (hasValue ? valuex - 8 : FOLDER_RIGHT) - labelx,
+                      ptrFontZurichBoldChars, ptrFontZurichBold);
+        value[0] = '\0';
+        if (hasValue) frontPanelFit(value, sizeof(value), r->value, FOLDER_RIGHT - valuex, ptrFontZurichBoldChars, ptrFontZurichBold);
+        if (i == cursor)
+        {
+            /* menu0E's band: around what the row says, not the whole line */
+            textMeasure(&th, &tw, hasValue ? value : text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+            DL = microcode_constructor_related_to_menus(DL, FOLDER_LEFT, ty - 1, (hasValue ? valuex : labelx) + tw + 3, ty + 0xe, 50);
+        }
+        snprintf(num, sizeof(num), "%d.", i + 1);
+        x = FOLDER_LEFT + 2;
+        y = ty;
+        DL = frontPrintText(DL, &x, &y, (s8 *)num, ptrFontZurichBoldChars, ptrFontZurichBold, alpha, viGetX(), viGetY(), 0, 0);
+        x = labelx;
+        y = ty;
+        DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, alpha, viGetX(), viGetY(), 0, 0);
+        if (hasValue)
+        {
+            x = valuex;
+            y = ty;
+            DL = frontPrintText(DL, &x, &y, (s8 *)value, ptrFontZurichBoldChars, ptrFontZurichBold, alpha, viGetX(), viGetY(), 0, 0);
+        }
+    }
+    /* rows out of view above or below */
+    if (scroll > 0)
+    {
+        x = FOLDER_RIGHT - 10;
+        y = top - 9;
+        DL = frontPrintText(DL, &x, &y, (s8 *)"^", ptrFontBankGothicChars, ptrFontBankGothic, 0xC0, viGetX(), viGetY(), 0, 0);
+    }
+    if (scroll + shown < count)
+    {
+        x = FOLDER_RIGHT - 10;
+        y = top + shown * FOLDER_PITCH - 6;
+        DL = frontPrintText(DL, &x, &y, (s8 *)"v", ptrFontBankGothicChars, ptrFontBankGothic, 0xC0, viGetX(), viGetY(), 0, 0);
+    }
+
+    /* the info line */
+    if (info != NULL && info[0])
+    {
+        frontPanelFit(text, sizeof(text), info, FOLDER_RIGHT - FOLDER_LEFT - 4, ptrFontBankGothicChars, ptrFontBankGothic);
+        textMeasure(&th, &tw, text, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+        x = FOLDER_LEFT + (FOLDER_RIGHT - FOLDER_LEFT - tw) / 2;
+        y = FOLDER_FOOT_Y;
+        DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetX(), viGetY(), 0, 0);
+    }
+
+    /* the folder's tabs, then the pointer's crosshair on top */
+    if (start != NULL)
+    {
+        frontPanelHit(FRONT_HIT_OK, (s32)TABS_LEFT_EDGE, (s32)STARTTAB_TAB_TOP, viGetX(), (s32)STARTTAB_TAB_BOTTOM);
+        DL = frontTabWord(DL, (char *)start, STARTTAB_TEXT_TOP, STARTTAB_TEXT_BOTTOM,
+                          cursor == count || (s_panelPointing[0] && s_panelPointX[0] > TABS_LEFT_EDGE && s_panelPointY[0] <= STARTTAB_TAB_BOTTOM),
+                          startdim ? 0x70 : 0xFF);
+    }
+    frontPanelHit(FRONT_HIT_BACK, (s32)TABS_LEFT_EDGE, (s32)PREVTAB_TAB_TOP, viGetX(), viGetY());
+    DL = frontTabWord(DL, (char *)langGet(getStringID(LTITLE, TITLE_STR_06_PREVIOUS)), PREVTAB_TEXT_TOP, PREVTAB_TEXT_BOTTOM,
+                      s_panelPointing[0] && s_panelPointX[0] > TABS_LEFT_EDGE && s_panelPointY[0] > PREVTAB_TAB_TOP, 0xFF);
+    s_panelHitSlot = -1;   /* the screen's places are noted */
+    if (s_panelPointing[0])
+    {
+        const f32 h = cursor_h_pos;
+        const f32 v = cursor_v_pos;
+        const s32 icon = folder_selection_screen_option_icon;
+
+        cursor_h_pos = s_panelPointX[0];
+        cursor_v_pos = s_panelPointY[0];
+        folder_selection_screen_option_icon = 0;
+        DL = frontDrawCursor(DL);
+        cursor_h_pos = h;
+        cursor_v_pos = v;
+        folder_selection_screen_option_icon = icon;
+    }
+    return DL;
 }
 #endif
 

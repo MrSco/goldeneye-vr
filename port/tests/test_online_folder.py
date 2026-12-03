@@ -45,11 +45,14 @@ from test_split_playtest import find_build, find_rom
 TO_FOLDER = ['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12000 pad start 100',
              '14000 pad start 100', '16000 mouse 490 780', '16300 mouse 491 781', '17000 pad a 100',
              '18500 mouse 290 578', '18800 mouse 291 579', '19500 pad a 100']
-ROW = {'host': 392, 'code': 513}   # the folder's rows, y in thousandths
+# the folder's rows, y in thousandths: menu0E's places (front.c frontFolderOptionsDraw), the
+# first page's from 0x5f, a sub-page's under its title from 0x79, 0x14 apart, of 330
+ROW = {'host': 370, 'code': 491, 'box': 388}
+PREVIOUS = (797, 848)   # the folder's own PREVIOUS tab, bottom right
 HOST = TO_FOLDER + [f'21000 mouse 300 {ROW["host"]}', f'21300 mouse 301 {ROW["host"] + 1}', '22000 pad a 100',
                     '23500 pad start 100', '30000 quit']
 CODE = TO_FOLDER + [f'21000 mouse 300 {ROW["code"]}', f'21300 mouse 301 {ROW["code"] + 1}', '22000 pad a 100',
-                    '23500 mouse 300 330', '23800 mouse 301 331', '24500 pad a 100', '25500 text abcd', '25700 text 2345',
+                    f'23500 mouse 300 {ROW["box"]}', f'23800 mouse 301 {ROW["box"] + 1}', '24500 pad a 100', '25500 text abcd', '25700 text 2345',
                     '26500 key Return 100', '28000 quit']
 BACK = TO_FOLDER + ['21500 pad b 100', '23000 quit']
 # the main sheet's rows by the pad: Join by Address is the sixth, LAN Games the fifth
@@ -62,7 +65,7 @@ JOINED = 'net: Connected! Assigned local slot'
 # twice (the code's sheet, then Cancel on the main one)
 TYPING = CODE[:CODE.index('25500 text abcd') + 1]
 TYPED_B = TYPING + ['26500 pad b 100', '27500 pad b 100', '28500 pad b 100', '30000 quit']
-TYPED_CLICK = TYPING + ['26300 mouse 773 590', '26600 mouse 774 591', '27000 click 100', '28500 pad b 100', '30000 quit']
+TYPED_CLICK = TYPING + [f'26300 mouse {PREVIOUS[0]} {PREVIOUS[1]}', f'26600 mouse {PREVIOUS[0] + 1} {PREVIOUS[1] + 1}', '27000 click 100', '28500 pad b 100', '30000 quit']
 QUICK_CANCEL = TO_FOLDER + ['21000 pad a 100', '22000 pad b 100', '32000 quit']
 CODE_CANCEL = CODE[:-1] + ['27500 pad b 100', '28200 pad b 100', '36000 quit']
 # the hosted lobby's Leave match... clicked, then the question's Leave: the pause window's

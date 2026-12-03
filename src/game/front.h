@@ -440,6 +440,10 @@ Gfx *frontMpOptionsDraw(Gfx *DL, s32 slot, const char *title, const FrontOptionR
                         const char *start, s32 startdim, const char *info, s32 vx, s32 vy, s32 vw, s32 vh);
 Gfx *frontScenarioSelectDraw(Gfx *DL, s32 slot, const char *const *names, const u8 *eligible, s32 count, s32 cursor,
                              s32 current, const char *info, s32 vx, s32 vy, s32 vw, s32 vh);
+/* the rows on the title's folder, written as its own pages are (the Online folder);
+ * title NULL: the folder's first page */
+Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *rows, s32 count, s32 cursor,
+                            const char *start, s32 startdim, const char *info);
 #endif
 
 #endif
