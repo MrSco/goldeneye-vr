@@ -9394,6 +9394,15 @@ Gfx *gevrDrawNameTags(Gfx *gdl)
     extern int VrMrSpectatorCleanHud;
     if (gevrSpectating() && VrMrSpectatorCleanHud)
         return gdl;
+    {
+        /* a permanent spectator's Diorama names every player itself (flat_spectator.cpp,
+         * vr_mr.cpp): this tag came out under its label once the view was close enough,
+         * the name twice (owner, 2026-12-02). A player's eyes keep theirs. */
+        extern int gevrSpecActive(void);
+        extern int gevrSpecView(void);
+        if (gevrSpecActive() && gevrSpecView() == 0 /* GEVR_SPEC_DIORAMA */)
+            return gdl;
+    }
     for (i = 0; i < getPlayerCount(); i++)
     {
         struct player *pl = g_playerPointers[i];
