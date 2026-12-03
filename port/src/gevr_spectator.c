@@ -130,6 +130,10 @@ static float s_cam[3], s_fwd[3], s_right[3], s_upv[3], s_tanY = 0.577f, s_aspect
 static int s_rowCount;
 static int s_rowSlot[GEVR_SPEC_ROWS];
 static float s_rowRect[GEVR_SPEC_ROWS][4];
+/* and its name labels over the heads (gevrSpecSetLabelRects) */
+static int s_labelCount;
+static int s_labelSlot[GEVR_SPEC_ROWS];
+static float s_labelRect[GEVR_SPEC_ROWS][4];
 
 static int specAboveCut(float feetY);
 
@@ -306,9 +310,15 @@ int gevrSpecPick(float pu, float pv) {
     return best;
 }
 
+/* a scoreboard row or a name label under the pointer (PC rig, 2026-12-02: the pointer
+ * on a name over a head picked no one, the body under it was the only target) */
 static int specRowAt(float u, float v) {
     for (int i = 0; i < s_rowCount; i++) {
         if (u >= s_rowRect[i][0] && u <= s_rowRect[i][2] && v >= s_rowRect[i][1] && v <= s_rowRect[i][3]) return s_rowSlot[i];
+    }
+    /* the labels drawn last are on top */
+    for (int i = s_labelCount - 1; i >= 0; i--) {
+        if (u >= s_labelRect[i][0] && u <= s_labelRect[i][2] && v >= s_labelRect[i][1] && v <= s_labelRect[i][3]) return s_labelSlot[i];
     }
     return -1;
 }
@@ -319,6 +329,15 @@ void gevrSpecSetRowRects(int count, const int slots[], const float rects[][4]) {
     for (int i = 0; i < s_rowCount; i++) {
         s_rowSlot[i] = slots[i];
         for (int k = 0; k < 4; k++) s_rowRect[i][k] = rects[i][k];
+    }
+}
+
+void gevrSpecSetLabelRects(int count, const int slots[], const float rects[][4]) {
+    if (count > GEVR_SPEC_ROWS) count = GEVR_SPEC_ROWS;
+    s_labelCount = count < 0 ? 0 : count;
+    for (int i = 0; i < s_labelCount; i++) {
+        s_labelSlot[i] = slots[i];
+        for (int k = 0; k < 4; k++) s_labelRect[i][k] = rects[i][k];
     }
 }
 
@@ -971,6 +990,7 @@ void gevrSpecFrame(void) {
             s_was = 0;
             s_hover = -1;
             s_rowCount = 0;
+            s_labelCount = 0;
             s_camOk = 0;
             vr_mr_spectator_diorama(0, 0);
             vr_mr_spectator_eyes(0);

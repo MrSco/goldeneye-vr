@@ -107,6 +107,8 @@ typedef struct GevrSpecHud {
 void gevrSpecHudGet(GevrSpecHud *out);
 /* the scoreboard's rows as the overlay laid them out last frame: picture u, v rects */
 void gevrSpecSetRowRects(int count, const int slots[], const float rects[][4]);
+/* and the name labels over the players' heads: the pointer on one hovers that player */
+void gevrSpecSetLabelRects(int count, const int slots[], const float rects[][4]);
 
 #ifdef __cplusplus
 }

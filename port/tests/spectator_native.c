@@ -219,6 +219,30 @@ int main(void) {
         CHECK(scale == 1.0f, "zoomed in close, distances are the world's own");
     }
 
+    /* 2b. the pointer on a name label over a head hovers that player (PC rig,
+     * 2026-12-02: only the body under the label was a target, so a label pointed at
+     * showed no stats) */
+    {
+        const int slots[1] = { 2 };
+        const float rects[1][4] = { { 0.40f, 0.02f, 0.50f, 0.06f } };
+        GevrSpecHud h;
+        int hovered = -1;
+        gevrSpecSetLabelRects(1, slots, rects);
+        pointAt(0.45f, 0.04f);
+        frame();
+        gevrSpecHudGet(&h);
+        for (int i = 0; i < h.rows; i++) if (h.row[i].hovered) hovered = h.row[i].slot;
+        CHECK(hovered == 2, "the pointer on Charlie's name label hovers Charlie");
+        gevrSpecSetLabelRects(0, NULL, NULL);
+        frame();
+        gevrSpecHudGet(&h);
+        hovered = -1;
+        for (int i = 0; i < h.rows; i++) if (h.row[i].hovered) hovered = h.row[i].slot;
+        CHECK(hovered != 2, "no label there, no hover");
+        s_in.pointer = 0;
+        frame();
+    }
+
     /* 3. a click on a body follows them; again, into their eyes */
     {
         const float cam[3] = { 0, 1500, -1500 }, look[3] = { 0, -1, 1 }, up[3] = { 0, 1, 1 };

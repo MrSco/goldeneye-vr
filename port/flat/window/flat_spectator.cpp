@@ -135,6 +135,8 @@ void drawLabels(ImDrawList *dl, const GevrSpecHud &h, const Pic &pic, float s)
 {
     ImVec2 placedA[GEVR_SPEC_ROWS], placedB[GEVR_SPEC_ROWS];
     int placed = 0;
+    int slots[GEVR_SPEC_ROWS];   /* each label's player, for the pointer (gevrSpecSetLabelRects) */
+    float rects[GEVR_SPEC_ROWS][4];
     for (int i = 0; i < h.rows; i++) {
         const GevrSpecRow &r = h.row[i];
         if (!r.shown) continue;
@@ -166,7 +168,15 @@ void drawLabels(ImDrawList *dl, const GevrSpecHud &h, const Pic &pic, float s)
             }
             if (!moved) break;
         }
-        if (placed < GEVR_SPEC_ROWS) { placedA[placed] = a; placedB[placed] = b; placed++; }
+        if (placed < GEVR_SPEC_ROWS) {
+            placedA[placed] = a; placedB[placed] = b;
+            slots[placed] = r.slot;
+            rects[placed][0] = (a.x - pic.x) / pic.w;
+            rects[placed][1] = (a.y - pic.y) / pic.h;
+            rects[placed][2] = (b.x - pic.x) / pic.w;
+            rects[placed][3] = (b.y - pic.y) / pic.h;
+            placed++;
+        }
         dl->AddRectFilled(a, b, r.followed ? IM_COL32(40, 32, 6, 215) : IM_COL32(8, 10, 14, 185), 6.0f * s);
         dl->AddRect(a, b, r.hovered ? kWhite : r.followed ? kGold : alpha(teamColour(r.team), 0.75f), 6.0f * s, 0,
                     (r.hovered ? 2.0f : 1.3f) * s);
@@ -175,6 +185,7 @@ void drawLabels(ImDrawList *dl, const GevrSpecHud &h, const Pic &pic, float s)
         // a stem down to the head
         dl->AddLine(ImVec2(at.x, b.y), ImVec2(at.x, at.y + 6.0f * s), r.followed ? kGold : alpha(kWhite, 0.6f), 1.5f * s);
     }
+    gevrSpecSetLabelRects(placed, slots, rects);
 }
 
 /* The player followed: name, place, score, where they play from */
@@ -245,7 +256,7 @@ extern "C" void flatSpectatorDraw(int winW, int winH)
     GevrSpecHud h;
     gevrSpecHudGet(&h);
     if (!h.active || winW <= 0 || winH <= 0) {
-        if (!h.active) gevrSpecSetRowRects(0, nullptr, nullptr);
+        if (!h.active) { gevrSpecSetRowRects(0, nullptr, nullptr); gevrSpecSetLabelRects(0, nullptr, nullptr); }
         return;
     }
     ImGuiContext *prev = ImGui::GetCurrentContext();
@@ -278,6 +289,7 @@ extern "C" void flatSpectatorDraw(int winW, int winH)
     const float s = pic.h / 720.0f;
     if (!h.clean) {
         if (h.view == GEVR_SPEC_DIORAMA) drawLabels(dl, h, pic, s);
+        else gevrSpecSetLabelRects(0, nullptr, nullptr);
         drawScoreboard(dl, h, pic, s, h.view == GEVR_SPEC_PLAYER);
         drawCard(dl, h, pic, s);
         if (h.view == GEVR_SPEC_DIORAMA && h.arena) {
@@ -290,6 +302,7 @@ extern "C" void flatSpectatorDraw(int winW, int winH)
         drawPrompts(dl, h, pic, s);
     } else {
         gevrSpecSetRowRects(0, nullptr, nullptr);
+        gevrSpecSetLabelRects(0, nullptr, nullptr);
     }
     if (h.toast[0] && h.toastAlpha > 0.0f) {
         const float fs = 22.0f * s;
