@@ -849,7 +849,7 @@ if(GEVR_PC)
     target_include_directories(gevr PRIVATE ${GEVR_INCLUDES} "${CMAKE_SOURCE_DIR}/port/web")
     target_compile_options(gevr PRIVATE
       "SHELL:-include \"${CMAKE_BINARY_DIR}/port/include/versioninfo.h\"")
-    target_link_libraries(gevr PRIVATE opus gevr_physics)
+    target_link_libraries(gevr PRIVATE opus gevr_physics gevr_lua)   # gevr_lua: mods' scripts (the other targets take it in ${LIBS})
     target_link_options(gevr PRIVATE
       -pthread
       -msimd128

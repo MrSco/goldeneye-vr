@@ -445,6 +445,10 @@ extern void gevrGripGestureInput(int ctrl, int pressed, int held);
 /* src/game/gevr_bodyslots.c: a hand in a body slot steps through it */
 extern int gevrBodySlotButton(int ctrl);
 extern int gevrBodySlotSticks(int swap, float sticks[2][2]);
+/* src/game/gevr_modoptic.c: a pack optic takes the right stick while it changes mode.
+ * Declared: called undeclared, the float went as a double (an implicit call
+ * promotes it) and the lens read garbage for the stick. */
+extern int gevrModOpticInput(int enabled, int click, float y);
 extern int gevrGripGestureTaken(int ctrl);
 extern ITEM_IDS getCurrentPlayerWeaponId(GUNHAND hand);
 
