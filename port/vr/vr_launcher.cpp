@@ -2396,22 +2396,32 @@ static struct {
     std::future<std::string> resolving;
     std::string resolvingName;
     uint16_t resolvingPort = 0;
+    bool resolveWanted = false;   // that lookup's join still wanted (a cancel lets it finish unused)
 } s_mp;
 /* a request to the lobby service is out (a code's join, Quick Play): its reply is
  * wanted. Cancel and a disconnect clear it, and a reply that comes after (the
  * service's queue answers the request before the stop) is dropped. */
 static bool s_onlineLookingUp;
 
-static void gevrMpDisconnect()
+/* The engine's hold on a session let go: the requests out, the lobby's codes and joins,
+ * an address being looked up. Everything gevrOnlineJoining reads; a disconnect, Cancel
+ * and a session stopped (a match left, a host migration given up) all come here. */
+static void gevrMpForgetSession()
 {
     s_onlineLookingUp = false;
+    s_mp.resolveWanted = false;
+    s_mp.hostedCode.clear();
+    s_mp.hostJoinIds.clear();
+    s_mp.clientJoinId.clear();
+}
+
+static void gevrMpDisconnect()
+{
     gevrJavaCommand("lobbyCommand", "stop");
     netDiscoveryStopBroadcasting();
     netDisconnect();
     netIceStop();
-    s_mp.hostedCode.clear();
-    s_mp.hostJoinIds.clear();
-    s_mp.clientJoinId.clear();
+    gevrMpForgetSession();
 }
 
 /* A server's address as the player typed it (Direct IP, a custom dedicated
@@ -2527,11 +2537,15 @@ static bool gevrJoinAddress(const std::string &text, bool remember = false, bool
                              std::to_string(GEVR_DEFAULT_PORT) + ".";
         return false;
     }
-    if (s_mp.resolving.valid()) return true;   // one lookup at a time
+    if (s_mp.resolving.valid()) {   // one lookup at a time
+        if (!s_mp.resolveWanted) s_mp.onlineMessage = "Still finishing the last lookup. Try again in a moment.";
+        return true;
+    }
     if (remember) gevrRememberCustomServer(address);
     if (!gevrMpDirectPrepare(spectate)) return true;
     s_mp.resolvingName = host;
     s_mp.resolvingPort = port;
+    s_mp.resolveWanted = true;
     s_mp.onlineMessage = "Looking up " + host + "...";
     s_mp.resolving = std::async(std::launch::async, [host]() {
         char ip[64] = "";
@@ -2545,6 +2559,11 @@ static void gevrJoinAddressTick()
     if (!s_mp.resolving.valid() || s_mp.resolving.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
         return;
     const std::string ip = s_mp.resolving.get();
+    if (!s_mp.resolveWanted) {
+        vr_log("online: the lookup of %s finished after a cancel: not joined", s_mp.resolvingName.c_str());
+        return;
+    }
+    s_mp.resolveWanted = false;
     if (ip.empty()) {
         s_mp.onlineMessage = "Could not find " + s_mp.resolvingName + ". Check the name and your connection.";
     } else if (netIsActive()) {
@@ -3113,7 +3132,7 @@ void gevrMultiplayerPage(int sub, bool &startMatch, bool romReady, const ImVec4 
                     // the host is in the match: a join goes straight in (gevrMultiplayerTick)
                     ImGui::TextDisabled("Joining the match. It is set up there, on Multiplayer Options.");
                 } else {
-                    const bool joiningOnline = !clientJoinId.empty() || s_mp.resolving.valid();
+                    const bool joiningOnline = !clientJoinId.empty() || (s_mp.resolving.valid() && s_mp.resolveWanted);
                     if (!clientJoinId.empty()) {
                         if (ImGui::SmallButton("Cancel internet join")) {
                             gevrJavaCommand("lobbyCommand", "stop");
@@ -3559,7 +3578,7 @@ extern "C" void gevrOnlineJoinCode(const char *code, int spectate)
 
 extern "C" int gevrOnlineJoining(void)
 {
-    return s_onlineLookingUp || !s_mp.clientJoinId.empty() || s_mp.resolving.valid() ||
+    return s_onlineLookingUp || !s_mp.clientJoinId.empty() || (s_mp.resolving.valid() && s_mp.resolveWanted) ||
            (netIsActive() && !netIsHost() && netGetState() == NET_STATE_CONNECTING);
 }
 
@@ -3567,7 +3586,6 @@ extern "C" void gevrOnlineCancel(void)
 {
     gevrMpDisconnect();
     s_mp.onlineMessage.clear();
-    s_onlineLookingUp = false;
 }
 
 extern "C" int gevrOnlineTakeShow(void)
@@ -3863,6 +3881,7 @@ extern "C" void gevrLobbySessionStopped(void)
     netIceStop();
     netDiscoveryShutdown();
     gevrJavaCommand("lobbyCommand", handover ? "leave" : "stop");
+    gevrMpForgetSession();   // the folder then shows no join under way (a migration given up left one)
 }
 
 // Laser pointer (vr_openxr.cpp gevrVrScreenPointer): a controller pointed at
