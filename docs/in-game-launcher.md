@@ -125,9 +125,15 @@ and options live in the game's menus. One release at the end.
      code on the resume marker (`gevrResumeSetArg`, "join:CODE"); the new
      run joins at the title, the folder open. Without the ROM the info line
      says to add it in Options > Mods.
-   - Next in the folders: the soft keyboard on visionOS (`vosKeyboardOpen`
-     for the game's text boxes) and the mobile web, and the Coop and Local
-     folders.
+   - **Done: the soft keyboard.** One call opens the platform's keyboard
+     for every text box, the game's and the panels' (`input.c`
+     inputKeyboardShow): SDL's on Android, iPhone and the Quest; Vision
+     Pro's window (`vosKeyboardOpen`, whose whole text replaces the box's,
+     inputTextReplace); in a phone's browser a hidden field the touch
+     focuses (`app.js` gevrKeyboard), its edits sent as SDL key and text
+     events (`web_host.c` gevrWebType). `tools/webtest/touch_playtest.mjs`
+     taps into Join with a Code and types one.
+   - Next in the folders: the Coop and Local folders.
    - Then delete the launcher frame (what remains: Add your ROM and the
      save check's question), rename the rest of `vr_launcher.cpp`.
    - Not yet in the game: the unranked warning at START (ghost race, the
