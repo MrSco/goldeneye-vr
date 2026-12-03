@@ -388,9 +388,10 @@ class MultiplayerNativeTests(unittest.TestCase):
         # the HELLO turns the joiner (and each guest seat) away by its class, after naming the mod
         source=(ROOT/"port/src/net/net_core.c").read_text(encoding="utf-8")
         hello=source[source.index("const uint32_t differs = netContentDiffers(&buf);"):source.index("/* The same name back on a new connection")]
-        self.assertIn("const uint32_t modPlay = netModPlayRefusal(input);",hello)
+        # every seat, a watcher's too, after "VR players only" and the hand reload rule
+        self.assertIn("for (; ms < total_req && !modPlay; ms++) modPlay = netModPlayRefusal(seat_input[ms]);",hello)
         self.assertIn("netSendModRequired(peer);\n                    enet_peer_disconnect_later(peer, modPlay);",hello)
-        self.assertIn("netModPlayRefusal(seat_input[1 + e])",hello)
+        self.assertLess(hello.index("NET_DISCONNECT_HAND_RELOAD"),hello.index("netModPlayRefusal(seat_input[ms])"))
     def test_mod_messages_routed_and_checked(self): self.assertEqual(self.core.test_core_mod_messages(),0)
     def test_mod_shared_pickups_routed(self): self.assertEqual(self.core.test_core_mod_pickups(),0)
     def test_mod_attachments_routed(self): self.assertEqual(self.core.test_core_mod_attach(),0)
