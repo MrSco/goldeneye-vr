@@ -11,6 +11,12 @@ that does, before a merge and before a release.
 
 Each test's output goes to --logs (a temporary folder by default); a failure
 prints the end of its log. The exit code is the number of failures (capped).
+
+The tests get what they need here (test_env): the owner's test assets (the ROMs,
+hack ROMs and XBLA: GEVR_TEST_ASSETS, by default OneDrive/GoldenEyeVR), the main
+checkout's extracted XBLA files, and this checkout's PC and web builds, built first
+(--no-build uses them as they are). A test that says SKIP is a gap, not a pass: it
+fails the run unless --allow-skips (a machine without the assets).
 """
 import argparse
 import os
@@ -22,6 +28,60 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# the asset files, by the variable each test reads (port/tests)
+ASSETS = {
+    "GEVR_GE_ROM": "007 - GoldenEye.z64",
+    "GEVR_GF64_ROM": "goldfinger64.z64",
+    "GEVR_GF_ROM": "goldfinger64.z64",
+    "GEVR_TND64_ROM": "tnd64.z64",
+    "GEVR_MARIO_ROM": "mario.z64",
+    "GEVR_MIRROR_ROM": "mirror.z64",
+}
+
+
+def main_checkout():
+    common = subprocess.check_output(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                     cwd=ROOT, text=True).strip()
+    return Path(common).parent
+
+
+def test_env(build, problems):
+    """The variables the tests read, set where this machine has the thing (one given
+    already stays); what is missing goes in problems"""
+    env = dict(os.environ, GEVR_TEST_LOOPBACK="1")   # a test that opens a port: no firewall prompt
+    assets = Path(os.environ.get("GEVR_TEST_ASSETS") or Path.home() / "OneDrive" / "GoldenEyeVR")
+    for var, name in ASSETS.items():
+        if not env.get(var) and (assets / name).is_file():
+            env[var] = str(assets / name)
+        if not env.get(var):
+            problems.append(f"{var}: no {name} in {assets} (GEVR_TEST_ASSETS)")
+    if not env.get("GEVR_BEAN_FILES"):
+        xbla = main_checkout() / "build" / "xbla-files"   # a short path: the files' names are long
+        if xbla.is_dir():
+            env["GEVR_BEAN_FILES"] = str(xbla)
+        else:
+            problems.append(f"GEVR_BEAN_FILES: no extracted XBLA files at {xbla}")
+    if build:
+        sys.path.insert(0, str(ROOT / "tools"))
+        import build_pc
+        print("building the PC game (tools/build_pc.py)...", flush=True)
+        if subprocess.run([sys.executable, str(ROOT / "tools" / "build_pc.py")], cwd=ROOT,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT).returncode != 0:
+            problems.append("the PC build failed (python tools/build_pc.py)")
+        print("building the web game (tools/build_web.ps1)...", flush=True)
+        if subprocess.run(["pwsh", "-NoProfile", "-File", str(ROOT / "tools" / "build_web.ps1")], cwd=ROOT,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT).returncode != 0:
+            problems.append("the web build failed (pwsh tools/build_web.ps1)")
+        env.setdefault("GEVR_PC_BUILD", build_pc.default_build_dir())
+        env.setdefault("GEVR_PC_EXE_DIR", build_pc.default_build_dir())
+        env.setdefault("GEVR_WEB_BUILD_DIR", str(ROOT / "build-web"))
+    return env
+
+
+def skipped(log):
+    """the lines where a test said it left something out"""
+    text = log.read_bytes().decode("utf-8", "replace").splitlines()
+    return [l.strip() for l in text if l.lstrip().startswith("SKIP")]
 
 
 def main():
@@ -30,6 +90,8 @@ def main():
     ap.add_argument("-j", "--jobs", type=int, default=max(1, min(6, (os.cpu_count() or 2) // 2)))
     ap.add_argument("--timeout", type=int, default=900, help="seconds per test")
     ap.add_argument("--logs", type=Path, help="folder for each test's output")
+    ap.add_argument("--no-build", action="store_true", help="use the PC and web builds as they are")
+    ap.add_argument("--allow-skips", action="store_true", help="a test's SKIP passes (a machine without the assets)")
     args = ap.parse_args()
 
     tests = sorted((ROOT / "port/tests").glob("test_*.py"))
@@ -40,7 +102,13 @@ def main():
         return 1
     logs = args.logs or Path(tempfile.mkdtemp(prefix="gevr-tests-"))
     logs.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, GEVR_TEST_LOOPBACK="1")   # no firewall prompt from a test that opens a port
+    problems = []
+    env = test_env(not args.no_build, problems)
+    for p in problems:
+        print("  missing: " + p)
+    if problems and not args.allow_skips:
+        print("the tests need these (or --allow-skips)")
+        return 1
 
     def run(test):
         log = logs / (test.stem + ".log")
@@ -57,8 +125,14 @@ def main():
     print(f"{len(tests)} tests, {args.jobs} at a time; logs in {logs}")
     with ThreadPoolExecutor(args.jobs) as pool:
         for name, rc, secs, log in pool.map(run, tests):
-            if rc == 0:
+            skips = skipped(log) if rc == 0 else []
+            if rc == 0 and not skips:
                 print(f"  ok    {name} ({secs:.0f} s)")
+                continue
+            if rc == 0:
+                print(f"  {'skip' if args.allow_skips else 'SKIP'}  {name} ({secs:.0f} s): " + "; ".join(skips)[:300])
+                if not args.allow_skips:
+                    failed.append(name)
                 continue
             failed.append(name)
             print(f"  FAIL  {name} ({rc}, {secs:.0f} s)")
