@@ -5737,6 +5737,10 @@ static s32 s_charSelOffX;
 static s32 s_charSelOffY;
 static s32 s_charSelAnyone;
 static s32 s_charSelPointerAte;
+/* whose character the slot's screen chooses, when not its own (a host's bot, #397;
+ * frontCharSelectSetWhose), and whether ^ and v step to the next one */
+static char s_charSelWhose[MAX_PLAYER_COUNT][32];
+static s32 s_charSelSteps[MAX_PLAYER_COUNT];
 #define CHARSEL_X(x) (s_charSelOffX + (s32)((x) * s_charSelScale))
 #define CHARSEL_Y(y) (s_charSelOffY + (s32)((y) * s_charSelScale))
 #else
@@ -6286,11 +6290,33 @@ static Gfx *frontCharSelectPanel(Gfx *DL, s32 playernum, s32 panel_left, s32 pan
     if ((player_has_selected_char[playernum] == 0) && (size_mp_select_image_player[playernum] == 0))
     {
         text = langGet(getStringID(LTITLE, TITLE_STR_85_SELECTCHARACTER));
+#ifdef GEVR
+        if (s_charSelAnyone && s_charSelWhose[playernum][0]) text = (u8 *)s_charSelWhose[playernum];
+#endif
         textMeasure(&select_char_height, &select_char_width, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
         select_char_x = CHARSEL_X(panel_center_x) - (select_char_width >> 1);
         select_char_y = CHARSEL_Y(panel_top + 5);
         DL = microcode_constructor(DL);
         DL = frontPrintText(DL, &select_char_x, &select_char_y, (s8 *) text, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+#ifdef GEVR
+        if (s_charSelAnyone && s_charSelSteps[playernum])
+        {
+            /* the host's seat: ^ and v (up and down, or the pointer) to its bots' */
+            static const char *const marks[2] = { "^", "v" };
+            s32 k;
+
+            for (k = 0; k < 2; k++)
+            {
+                s32 x = k == 0 ? panel_left + 10 : panel_left + panel_width - 18;
+                s32 sx = CHARSEL_X(x);
+                s32 sy = CHARSEL_Y(panel_top + 6);
+
+                frontPanelHit(k == 0 ? FRONT_HIT_UP : FRONT_HIT_DOWN, CHARSEL_X(x - 6), CHARSEL_Y(panel_top + 2),
+                              CHARSEL_X(x + 14), CHARSEL_Y(panel_top + 22));
+                DL = frontPrintText(DL, &sx, &sy, (s8 *)marks[k], ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetX(), viGetY(), 0, 0);
+            }
+        }
+#endif
     }
 
     text = langGet(mp_chr_setup[mp_char_cur_select_player[playernum]].text_preset);
@@ -6445,6 +6471,17 @@ void frontCharSelectBegin(s32 slot, s32 chr, s32 count)
     mp_char_select_scroll_offset[slot] = 0;
     player_has_selected_char[slot] = 0;
     size_mp_select_image_player[slot] = 0;
+    s_charSelWhose[slot][0] = '\0';
+    s_charSelSteps[slot] = 0;
+}
+
+/* The screen's header: whose character it chooses (NULL: its own player's,
+ * "Select Character"), and whether ^ and v show to step to another (mpmenu.c) */
+void frontCharSelectSetWhose(s32 slot, const char *whose, s32 steps)
+{
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT) return;
+    snprintf(s_charSelWhose[slot], sizeof(s_charSelWhose[slot]), "%s", whose != NULL ? whose : "");
+    s_charSelSteps[slot] = steps;
 }
 
 /* A frame of the slot's panel: 1 chosen (frontCharSelectShown has it), -1 B
@@ -6486,6 +6523,12 @@ s32 frontCharSelectTick(s32 slot, s32 count)
     s_charSelAnyone = 0;
     s_charSelPointerAte = 0;
     return done ? 1 : 0;
+}
+
+/* the slot's screen is still choosing: no portrait taken yet */
+s32 frontCharSelectChoosing(s32 slot)
+{
+    return slot >= 0 && slot < MAX_PLAYER_COUNT && !player_has_selected_char[slot] && size_mp_select_image_player[slot] == 0;
 }
 
 s32 frontCharSelectShown(s32 slot)

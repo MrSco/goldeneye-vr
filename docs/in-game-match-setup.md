@@ -211,6 +211,26 @@ bot's side and change at the next round (starred on Teams). Before, four
 split-screen players on a 2v2 could put three on one side after the host's
 own pick had moved the bots ("TOO MANY ON A TEAM", one of them not shown).
 
+## Bots' characters (#397)
+
+The host chooses each bot's character on the game's own Select Character
+screen, so players can tell friend from foe without radar and avoid two of the
+same. On the host's own Select Character, up and down (the D-pad, the C
+buttons, the stick, or the pointer on the header's ^ and v) step from the
+host's character to each bot's, and the header names the bot. A on a portrait
+gives the bot that character and its name ("Xenia (Bot)").
+
+The place keeps the pick: when the place's next bot arrives (the player count
+or a leaver), it takes the same character. The other bots take the leads no
+one plays. A new session forgets the picks. Nothing new goes on the wire,
+because the lobby state carries the slot's character and name. A bot already
+in the stage changes body the same way a player does
+(`bondview2.c gevrNetBodyFollowsCharacter`). The host's split-screen guests
+and the clients see only their own.
+
+Before this, a host never could choose a bot's character: the old launcher's
+popup for a bot offered only Health and Kick.
+
 ## Files
 
 - `src/game/front.c` / `front.h`: `frontMpOptionsLayout`, `frontMpOptionsScroll`,
@@ -224,7 +244,10 @@ own pick had moved the bots ("TOO MANY ON A TEAM", one of them not shown).
 - `port/src/net/net_core.c`: `gevrNetScenarioAccepted`, `netSessionCount`,
   `netStageLoadCount`, `netLobbyReturnCount` (the notice's `NET_NOTICE_LOBBY`),
   `netVoteRequested`, `netWarmupSettingsPending`; the notices;
-  `netBotToReplace`, `netJoinerSide`.
+  `netBotToReplace`, `netJoinerSide`; `netHostSetBotCharacter` and the place's
+  pick in `netAddBot` (#397).
+- `src/game/mpmenu.c` `gevrCharSelShowFor`, `gevrCharSelStepFor`, and `front.c`
+  `frontCharSelectSetWhose`: the bots on the host's Select Character.
 - `port/src/input.c`: the drop-in, the headset's Menu, Horde's START
   (`inputHordeStart`).
 - `port/vr/gevr_pause_widgets.h`, `vr_pause_menu.cpp`: `GEVR_PAUSE_SETUP`;
@@ -244,7 +267,12 @@ own pick had moved the bots ("TOO MANY ON A TEAM", one of them not shown).
 - `net_core_native.c`: `gevrNetScenarioAccepted`; `test_core_lobby_returns`
   (the return's notice carries the lobby flag, a client counts flagged
   notices only); `test_core_round_prompts` (unknown flags refused);
-  `test_core_bot_join_teams`.
+  `test_core_bot_join_teams`; `test_core_bot_character` (#397: the host's pick,
+  the place keeps it, a player's slot and a client refused, a new session
+  forgets it).
+- `port/tests/test_bot_character_play.py`: a hidden PC host with bots opens
+  Select Character from the lobby window, steps down to the first bot and
+  chooses: only that bot changes, and the host's own character stays.
 - `port/tests/test_panel_names.py`: names cut alike.
 - `test_launcher_ui`, `test_launcher_frame`: the Host page's Game and
   Advanced tabs fit at Quest size; the removed pages stay gone.

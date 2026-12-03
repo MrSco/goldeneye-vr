@@ -33,6 +33,8 @@ extern int netLocalSlotCount(void);
 extern int netLocalSeatOfSlot(int slot);
 extern int gevrNetSlotIsLocalHuman(int slot);
 extern void netLobbySetCharacterSlot(int slot, u8 chr_id);
+extern int netHostSetBotCharacter(int slot, int chr_id);
+extern int gevrNetSlotIsBot(int slot);
 void gevrCharSelOpen(s32 slot, s32 dropin);
 void gevrStageSelOpen(s32 slot, s32 vote);
 void gevrMpOptionsOpen(s32 slot, s32 from);
@@ -959,6 +961,8 @@ static void gevrSeatHide(s32 slot)
 
 static s32 s_charSelDropIn[MAX_PLAYER_COUNT];
 static s32 s_charSelArmed[MAX_PLAYER_COUNT];
+static s32 s_charSelFor[MAX_PLAYER_COUNT];     /* whose character: the seat's own, or a bot's (the host's seat, #397) */
+static s32 s_charSelStick[MAX_PLAYER_COUNT];   /* the stick was off centre: up or down steps once a push */
 /* a game screen opened from the Multiplayer Options folder (MENU_SETUP) goes back to it, else to the LOBBY page */
 static s32 s_panelToSetup[MAX_PLAYER_COUNT];
 static s32 s_setupArmed[MAX_PLAYER_COUNT];
@@ -982,11 +986,76 @@ s32 gevrMenuRowsOpen(s32 slot)
     return pl != NULL && pl->mpmenuon && gevrMenuPageIdx(pl->mpmenumode) >= 0;
 }
 
+/*
+ * The host's seat chooses its bots' characters on the same screen (#397: telling
+ * them from players, no two the same): up and down, or the pointer on the
+ * header's ^ and v, step from its own to each bot's; the header names the bot.
+ */
+static s32 gevrCharSelHostSeat(s32 slot) { return netIsHost() && slot == netGetLocalSlot(); }
+
+/* the screen on whose character: the strip at theirs, the header naming a bot */
+static void gevrCharSelShowFor(s32 slot, s32 whose)
+{
+    s32 bots = 0;
+    s32 i;
+
+    for (i = 0; gevrCharSelHostSeat(slot) && i < MAX_PLAYER_COUNT; i++)
+        if (gevrNetSlotIsBot(i)) bots++;
+    s_charSelFor[slot] = whose;
+    frontCharSelectBegin(slot, gevrNetSlotChr(whose), netCharacterCount());
+    frontCharSelectSetWhose(slot, whose == slot ? NULL : netGetSlotName(whose), bots > 0);
+}
+
+/* the seat's own or a bot's, the next one dir (1 down, -1 up) round the slots */
+static s32 gevrCharSelNext(s32 slot, s32 dir)
+{
+    s32 at = s_charSelFor[slot];
+    s32 k;
+
+    for (k = 0; k < MAX_PLAYER_COUNT; k++)
+    {
+        at = (at + dir + MAX_PLAYER_COUNT) % MAX_PLAYER_COUNT;
+        if (at == slot || gevrNetSlotIsBot(at)) return at;
+    }
+    return slot;
+}
+
+/* up, down or the header's ^ and v: the host's seat's next one */
+static void gevrCharSelStepFor(s32 slot)
+{
+    const u16 up = U_JPAD | U_CBUTTONS;
+    const u16 down = D_JPAD | D_CBUTTONS;
+    s32 sy = joyGetStickY(slot);
+    s32 dir = 0;
+    s32 id;
+    s32 click;
+
+    if (!gevrCharSelHostSeat(slot) || !frontCharSelectChoosing(slot)) return;
+    if (joyGetButtonsPressedThisFrame(slot, up)) dir = -1;
+    else if (joyGetButtonsPressedThisFrame(slot, down)) dir = 1;
+    else if (frontPanelPointer(slot, &id, &click) && click && (id == FRONT_HIT_UP || id == FRONT_HIT_DOWN))
+        dir = id == FRONT_HIT_UP ? -1 : 1;
+    else if (!s_charSelStick[slot] && (sy > 50 || sy < -50) && !joyGetButtons(slot, up | down))
+        dir = sy > 0 ? -1 : 1;   /* the stick's up is positive */
+    s_charSelStick[slot] = sy > 30 || sy < -30;
+    if (dir != 0)
+    {
+        s32 next = gevrCharSelNext(slot, dir);
+
+        if (next != s_charSelFor[slot])
+        {
+            gevrCharSelShowFor(slot, next);
+            mpwatchPlayBeep();
+        }
+    }
+}
+
 void gevrCharSelOpen(s32 slot, s32 dropin)
 {
     if (!netIsActive() || slot < 0 || slot >= MAX_PLAYER_COUNT || !gevrNetSlotIsLocalHuman(slot)) return;
     if (!gevrSeatShow(slot, MENU_CHARSEL)) return;
-    frontCharSelectBegin(slot, gevrNetSlotChr(slot), netCharacterCount());
+    gevrCharSelShowFor(slot, slot);
+    s_charSelStick[slot] = 1;   /* a stick already pushed (the row's) is not a step */
     s_panelToSetup[slot] = 0;
     s_charSelDropIn[slot] = dropin;
     s_charSelArmed[slot] = 0;
@@ -1028,10 +1097,14 @@ static s32 gevrCharSelTick(s32 player_num)
         if (joyGetButtons(player_num, opener) || joyGetButtonsPressedThisFrame(player_num, opener)) return 1;
         s_charSelArmed[player_num] = 1;
     }
+    gevrCharSelStepFor(player_num);
     result = frontCharSelectTick(player_num, netCharacterCount());
     if (result > 0)
     {
-        netLobbySetCharacterSlot(player_num, (u8)frontCharSelectShown(player_num));
+        s32 chr = frontCharSelectShown(player_num);
+
+        if (s_charSelFor[player_num] != player_num) netHostSetBotCharacter(s_charSelFor[player_num], chr);
+        else netLobbySetCharacterSlot(player_num, (u8)chr);
         gevrCharSelClose(player_num);
     }
     else if (result < 0)

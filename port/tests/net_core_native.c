@@ -1728,6 +1728,31 @@ EXPORT int test_core_bot_roster(void) {
     s_lobby_state.config.mode=NET_MODE_DEATHMATCH;VrMpBotMode=0;
     return 0;
 }
+/* #397: the host sets a bot's character and its name with it; the place's next bot
+ * keeps the pick; a player's slot, a character off the list and a client are refused;
+ * a new session forgets it */
+EXPORT int test_core_bot_character(void) {
+    char want[GEVR_MAX_NAME_LEN];
+    botFixture(0);gevrNetConfigSet(CFG_BOT_MODE,NET_BOT_FILL);CHECK(botsIn()==3);
+    CHECK(!netHostSetBotCharacter(0,5) && s_lobby_state.slots[0].chr_id==0);   /* the host's own seat */
+    CHECK(!netHostSetBotCharacter(2,netCharacterCount()) && !netHostSetBotCharacter(2,-1) && !netHostSetBotCharacter(GEVR_MAX_PLAYERS,7));
+    CHECK(netHostSetBotCharacter(2,7) && s_lobby_state.slots[2].chr_id==7);
+    snprintf(want,sizeof(want),"%s (Bot)",netCharacterName(7));
+    CHECK(!strcmp(s_lobby_state.slots[2].name,want));
+    /* the place's next bot is the host's pick, the others take the leads no one has */
+    gevrNetConfigSet(CFG_MAX_PLAYERS,2);CHECK(!s_lobby_state.slots[2].connected);
+    gevrNetConfigSet(CFG_MAX_PLAYERS,4);CHECK(netSlotIsBot(2) && s_lobby_state.slots[2].chr_id==7 && !strcmp(s_lobby_state.slots[2].name,want));
+    CHECK(s_lobby_state.slots[3].chr_id==2);   /* the lead the pick left free: no two the same */
+    /* the next round loads it */
+    netLatchRoundSettings();CHECK(s_round.character[2]==7);
+    /* a client is not the host */
+    s_state=NET_STATE_CLIENT_LOBBY;CHECK(!netHostSetBotCharacter(3,9) && s_lobby_state.slots[3].chr_id==2);
+    s_state=NET_STATE_HOSTING_LOBBY;
+    /* a new session forgets the picks */
+    botFixture(0);gevrNetConfigSet(CFG_BOT_MODE,NET_BOT_FILL);CHECK(s_lobby_state.slots[2].chr_id==2);
+    return 0;
+}
+
 /* Joins: a bot gives its place up (the lowest score), a leaver's comes back to the bots between rounds */
 EXPORT int test_core_bot_join(void) {
     bool rb;uint8_t team,side;

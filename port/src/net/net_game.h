@@ -58,6 +58,7 @@ int netVoteRequested(void);          /* the host asked for the next round's vote
 int netWarmupSettingsPending(void);  /* the host's changes wait for a reload into the warmup (START) */   /* the host's setter would take it (the folder's Scenario list) */
 void netLobbySetHandicapSlot(int slot, int value);   /* a local seat's own (the host's seat: the host's) */
 void netHostSetSlotHandicap(int slot, int value);    /* the host: anyone's */
+int netHostSetBotCharacter(int slot, int chr_id);    /* the host: a bot's character (#397) */
 /* a player's WATCH NEXT ROUND (docs/spectator.md): whether the slot may ask, whether
  * it has (the host's answer, with the lobby), and a local seat's ask */
 int netSlotMayWatch(int slot);

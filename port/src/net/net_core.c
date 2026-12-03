@@ -765,8 +765,12 @@ static void netForgetPlayerScore(int slot) {
     g_playerPlayerData[slot].kill_count = 0;
 }
 
+/* The host's character for each place's bot (#397), + 1; 0: none, the leads' order */
+static uint8_t s_bot_chr_pick[GEVR_MAX_PLAYERS];
+
 static void netResetLobbyState(void) {
     s_sessions++;
+    memset(s_bot_chr_pick, 0, sizeof(s_bot_chr_pick));
     netClearHostHits();
     if(netIsHost())netResetCombatEpoch();
     else {s_combat_epoch=0;memset(s_hit_life,0,sizeof(s_hit_life));memset(s_clock_sync,0,sizeof(s_clock_sync));}
@@ -1334,12 +1338,14 @@ static void netReleaseBotSlot(int slot) {
     s_lobby_state.slots[slot].ping_ms = NET_PING_UNKNOWN;
 }
 
-/* A bot takes an empty slot: one of the eight leads no one plays, or the
- * body the loaded stage already has for the slot (a warmup refill) */
+/* A bot takes an empty slot: the body the loaded stage already has for the
+ * slot (a warmup refill), the host's pick for the place, or one of the eight
+ * leads no one plays */
 static void netAddBot(int slot, bool in_level) {
     NetLobbySlot *s = &s_lobby_state.slots[slot];
     bool taken[64] = { false };
     int chr = in_level ? s_round.character[slot] : -1;
+    if (chr < 0 && s_bot_chr_pick[slot] && s_bot_chr_pick[slot] - 1 < netCharacterCount()) chr = s_bot_chr_pick[slot] - 1;
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
         if (s_lobby_state.slots[i].connected && s_lobby_state.slots[i].chr_id < 64) taken[s_lobby_state.slots[i].chr_id] = true;
     for (int n = 0; chr < 0 && netBotCharacter(n) >= 0; n++)
@@ -1363,6 +1369,26 @@ static void netAddBot(int slot, bool in_level) {
     s_slot_app_version[slot][0] = '\0';
     s_slot_friend_code[slot][0] = '\0';
     s_slot_reload[slot] = NET_RELOAD_UNKNOWN;
+}
+
+/*
+ * The host: a bot's character (#397: the Select Character screen on a bot), and
+ * its name with it. The place keeps the pick for its next bots (netAddBot). A
+ * body in the stage takes it as a player's change does (bondview2.c
+ * gevrNetBodyFollowsCharacter); the lobby state carries it, so nothing new on
+ * the wire.
+ */
+static void netBroadcastLobbyState(void);
+int netHostSetBotCharacter(int slot, int chr_id) {
+    if (!netIsHost() || !netSlotIsBot(slot) || chr_id < 0 || chr_id >= netCharacterCount()) return 0;
+    NetLobbySlot *s = &s_lobby_state.slots[slot];
+    s_bot_chr_pick[slot] = (uint8_t)(chr_id + 1);
+    if (s->chr_id == chr_id) return 1;
+    s->chr_id = (uint8_t)chr_id;
+    snprintf(s->name, sizeof(s->name), "%s (Bot)", netCharacterName(chr_id));
+    NET_LOG("bot %d: the host chose %s", slot, netCharacterName(chr_id));
+    netBroadcastLobbyState();
+    return 1;
 }
 
 /*
