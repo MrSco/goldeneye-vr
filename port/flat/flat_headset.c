@@ -477,6 +477,10 @@ int gevrVrWatchGesture(void) { return 0; }
  * front.c's folder cursor follows it (port/src/input.c) */
 extern s32 inputMenuPointer(f32 *u, f32 *v);
 int gevrVrScreenPointer(float *u, float *v) { return inputMenuPointer(u, v); }
+#elif defined(GEVR_FLAT)
+/* Android phones: no mouse, a finger on a menu (flat_touch.cpp) */
+extern s32 inputTouchMenuPointer(f32 *u, f32 *v);
+int gevrVrScreenPointer(float *u, float *v) { return inputTouchMenuPointer(u, v); }
 #else
 int gevrVrScreenPointer(float *u, float *v) { (void)u; (void)v; return 0; }
 #endif

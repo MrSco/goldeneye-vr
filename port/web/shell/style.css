@@ -302,3 +302,21 @@ button:disabled {
     margin-bottom: 14px;
     display: none;
 }
+
+/* ---- phones and tablets (body.touch, app.js) ---- */
+html, body { height: 100dvh; }
+body.touch { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
+body.touch.playing .topbar { display: none; }
+body.touch.playing #stage { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+#turn-sideways, #home-screen-hint { display: none; }
+@media (orientation: portrait) {
+    body.touch.playing #turn-sideways {
+        display: flex; position: absolute; inset: 0; z-index: 30; align-items: center; justify-content: center;
+        padding: 24px; text-align: center; font-size: 20px; background: rgba(0, 0, 0, 0.88); color: var(--text);
+    }
+}
+#home-screen-hint.on {
+    display: block; position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 25;
+    max-width: min(92vw, 520px); padding: 10px 14px; border-radius: 8px; font-size: 14px; line-height: 1.4;
+    background: rgba(15, 19, 28, 0.94); border: 1px solid var(--panel-border); color: var(--text); pointer-events: none;
+}

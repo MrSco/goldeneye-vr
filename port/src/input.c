@@ -58,7 +58,7 @@ int gevrReloadOnlyHeld(void) { return gevrReloadOnly; }
 /* port/flat/window/flat_touch.cpp: the on-screen controls */
 enum { TOUCH_FIRE = 1, TOUCH_AIM = 2, TOUCH_USE = 4, TOUCH_RELOAD = 8, TOUCH_CROUCH = 16,
        TOUCH_WEAPON = 32, TOUCH_START = 64 };
-extern unsigned flatTouchPoll(int menu, float *sx, float *sy);
+extern unsigned flatTouchPoll(int menu, int pointMenu, float *sx, float *sy);
 extern int flatTouchTakeCrouch(void);
 extern int flatTouchTakePanel(void);
 extern int flatTouchTakeLookDeg(float *yaw, float *pitch);
@@ -520,12 +520,16 @@ static u32 s_mousePressLatch;
 static u8 s_keyPressLatch[SDL_NUM_SCANCODES], s_keyPressSeen[SDL_NUM_SCANCODES];
 
 static s32 mouseLocked = 0;
-#ifdef GEVR_IOS
-/* iOS: SDL makes a mouse of every touch (the launcher and the panel read
- * those); in the game a finger is the touch controls' (flat_touch.cpp), so a
- * touch's mouse neither fires nor takes the pointer. An iPad's real mouse
- * still does both. */
+#ifdef GEVR_FLAT
+/* SDL makes a mouse of every touch (the launcher and the panel read those);
+ * in the game a finger is the touch controls' (flat_touch.cpp: the stick,
+ * the buttons, the menus' pointer), so a touch's mouse neither fires nor
+ * takes the pointer. A real mouse still does both. Every flat screen with
+ * touch: phones, iPads, the browser on a phone, a PC's touch screen. With
+ * TouchControls=0 a touch is the mouse again. */
 static s32 mouseFromTouch = 0;
+extern int VrTouchControls;   /* vr_settings.cpp */
+#define MOUSE_IS_FINGER() (mouseFromTouch && VrTouchControls)
 #endif
 static s32 mouseLockMode = MLOCK_AUTO;
 static u64 mouseCursorTime = 0;
@@ -2097,7 +2101,7 @@ static int inputEventFilter(void *data, SDL_Event *event)
             }
             break;
 
-#ifdef GEVR_IOS
+#ifdef GEVR_FLAT
         case SDL_MOUSEMOTION:
             mouseFromTouch = event->motion.which == SDL_TOUCH_MOUSEID;
             break;
@@ -2108,9 +2112,9 @@ static int inputEventFilter(void *data, SDL_Event *event)
 #endif
 
         case SDL_MOUSEBUTTONDOWN:
-#ifdef GEVR_IOS
+#ifdef GEVR_FLAT
             mouseFromTouch = event->button.which == SDL_TOUCH_MOUSEID;
-            if (mouseFromTouch) break;
+            if (MOUSE_IS_FINGER()) break;
 #endif
             if (!lastKey) {
                 lastKey = VK_MOUSE_BEGIN - 1 + event->button.button;
@@ -2887,7 +2891,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
          * except in menus, where it moves GoldenEye's cursor and FIRE selects. */
         {
             f32 tx, ty;
-            const unsigned touch = flatTouchPoll(menu, &tx, &ty);
+            /* the screens that take a pointer (the front end's folders, the
+             * match lobby and the online menus, front.c): a finger points
+             * and a tap chooses there, as the mouse and the VR laser do */
+            const bool pointMenu = bossGetStageNum() == LEVELID_TITLE || (netIsActive() && me && me->mpmenuon);
+            const unsigned touch = flatTouchPoll(menu, pointMenu, &tx, &ty);
             if (touch & TOUCH_FIRE) npad->button |= menu ? A_BUTTON : Z_TRIG;
             if (touch & TOUCH_AIM) npad->button |= R_TRIG;
             if (touch & (TOUCH_USE | TOUCH_RELOAD)) npad->button |= B_BUTTON;
@@ -4400,13 +4408,52 @@ static inline void inputUpdateMouse(void)
 
     mouseX = mx;
     mouseY = my;
-#ifdef GEVR_IOS
-    if (mouseFromTouch) {
+#ifdef GEVR_FLAT
+    if (MOUSE_IS_FINGER()) {
         mouseButtons &= ~(SDL_BUTTON_LMASK | SDL_BUTTON_MMASK | SDL_BUTTON_RMASK);
         mouseDX = mouseDY = 0;
     }
 #endif
 }
+
+#ifdef GEVR_FLAT
+/*
+ * A finger on a menu that takes a pointer (flat_touch.cpp): where it is on
+ * the game's picture, as inputMenuPointer's mouse (u, v 0..1, v down), and a
+ * move when it lands, so a tap takes the cursor at once (GE32's touch
+ * controls: the crosshair goes where the finger is). 0 when no finger points.
+ * The mouse's own setting doesn't matter: a phone has none. Android's phones
+ * ask here directly (flat_headset.c), the other flat builds through
+ * inputMenuPointer.
+ */
+s32 inputTouchMenuPointer(f32 *u, f32 *v)
+{
+    extern void flatPictureRect(f32 *x, f32 *y, f32 *w, f32 *h);
+    extern int flatTouchMenuPointer(float *fx, float *fy);
+    static s32 had = 0;
+    static f32 lastU, lastV;
+    f32 fx, fy, px, py, pw, ph;
+
+    if (gevrNativePauseOpen() || !flatTouchMenuPointer(&fx, &fy)) {
+        had = 0;
+        return 0;
+    }
+    flatPictureRect(&px, &py, &pw, &ph);
+    if (pw > 0.0f && ph > 0.0f) {
+        fx = (fx - px) / pw;
+        fy = (fy - py) / ph;
+    }
+    *u = fx < 0.0f ? 0.0f : fx > 1.0f ? 1.0f : fx;
+    *v = fy < 0.0f ? 0.0f : fy > 1.0f ? 1.0f : fy;
+    if (!had || *u != lastU || *v != lastV) {
+        had = 1;
+        lastU = *u;
+        lastV = *v;
+        return 2;
+    }
+    return 1;
+}
+#endif
 
 #ifdef GEVR_PC_FLAT
 /*
@@ -4455,6 +4502,16 @@ s32 inputMenuPointer(f32 *u, f32 *v)
     static f32 lastU, lastV;
     f32 fx, fy, px, py, pw, ph;
 
+#ifdef GEVR_FLAT
+    {
+        const s32 touch = inputTouchMenuPointer(u, v);
+
+        if (touch) {
+            had = 0;   /* the mouse, when it moves next, is a new arrival */
+            return touch;
+        }
+    }
+#endif
     if (!mouseEnabled || mouseLocked || gevrNativePauseOpen()) {
         had = 0;
         return 0;
@@ -4467,8 +4524,8 @@ s32 inputMenuPointer(f32 *u, f32 *v)
     } else {
         SDL_Window *w = SDL_GetMouseFocus();
         s32 mx = 0, my = 0, ww = 0, wh = 0;
-#ifdef GEVR_IOS
-        if (mouseFromTouch) {   /* a finger is the touch controls' */
+#ifdef GEVR_FLAT
+        if (MOUSE_IS_FINGER()) {   /* a finger is the touch controls' */
             had = 0;
             return 0;
         }

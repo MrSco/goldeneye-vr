@@ -715,11 +715,53 @@
         }
     }
 
+    // ---- Phones and tablets -------------------------------------------------
+    // The game draws its own touch controls (port/flat/window/flat_touch.cpp, the phone
+    // apps' overlay) and asks the same question itself. Here: the page around it. A
+    // finger never reaches the canvas as a click (SDL takes the touch), so the audio
+    // wakes on any touch; iOS pauses it for a call or another app and wants a touch to
+    // bring it back. ?touch=1 makes a desktop browser act as a phone's page (tests).
+    const touchDevice = urlParams.get('touch') === '1'
+        || (window.matchMedia && matchMedia('(pointer: coarse)').matches && 'ontouchstart' in window);
+    const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const homeScreenApp = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+    if (touchDevice) document.body.classList.add('touch');
+    for (const ev of ['pointerdown', 'touchend', 'keydown']) {
+        document.addEventListener(ev, () => {
+            if (audioCtx && audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
+        }, true);
+    }
+    if (touchDevice) {
+        // no page scroll, pull-to-refresh or pinch zoom under the game
+        document.addEventListener('touchmove', (e) => { if (gameStarted) e.preventDefault(); }, { passive: false });
+        document.addEventListener('gesturestart', (e) => e.preventDefault());
+    }
+    // Full screen where the browser has it for a page (Android); iOS Safari has none, but
+    // the page added to the Home Screen opens full screen, so say how once.
+    function phoneFullScreen() {
+        if (!touchDevice) return;
+        const el = document.documentElement;
+        if (el.requestFullscreen && !iOS) {
+            el.requestFullscreen({ navigationUI: 'hide' }).then(() => {
+                if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
+            }).catch(() => {});
+        } else if (iOS && !homeScreenApp) {
+            appendLog('[web] iOS: Share > Add to Home Screen opens GoldenEye VR full screen');
+            const hint = document.getElementById('home-screen-hint');
+            if (hint) {
+                hint.classList.add('on');
+                setTimeout(() => hint.classList.remove('on'), 9000);
+            }
+        }
+    }
+
     // ---- Launch game ---------------------------------------------------------
     async function launchGame(opts) {
         if (gameStarted || !mod || !romReady) return;
         unlockAudioSync();
+        phoneFullScreen();
         gameStarted = true;
+        document.body.classList.add('playing');
         overlay.classList.add('hidden');
 
         if (opts && opts.joinCode) {

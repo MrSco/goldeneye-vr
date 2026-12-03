@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <title>GoldenEye VR · Play in your browser</title>
     <meta name="description" content="GoldenEye VR in your browser: play online with Quest, PC, mobile and Apple players. No install. Bring your own ROM; it stays on your device.">
     <link rel="canonical" href="https://play.goldeneyevr.com/">
@@ -28,6 +28,8 @@
     <link rel="manifest" href="/manifest.webmanifest">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="GoldenEye VR">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -94,6 +96,9 @@
         </section>
 
         <pre id="log-panel"></pre>
+        <!-- phones: the game is played sideways (the apps lock it); iOS has no full screen for a page -->
+        <div id="turn-sideways">Turn your phone sideways to play</div>
+        <div id="home-screen-hint">Full screen on iPhone and iPad: tap <b>Share</b>, then <b>Add to Home Screen</b>, and open GoldenEye VR from there.</div>
     </main>
 </div>
 

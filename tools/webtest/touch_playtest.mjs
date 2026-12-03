@@ -1,0 +1,98 @@
+// The browser build on a phone, played by touch (docs/in-game-launcher.md, step 2).
+//
+//   node tools/webtest/touch_playtest.mjs <build-web dir> <ROM.z64> [--wasm64] [--shots DIR]
+//
+// Serves the build with COOP/COEP (tools/serve_web.py), opens it in headless Chrome as a
+// phone held sideways (touch, a coarse pointer, an iPhone's user agent) and, unless
+// --wasm64, with ?compat=1: the 32-bit-memory build Safari gets. Then, by touch alone
+// after the launcher's Return:
+//   - the game's own touch controls show from the start (flat_touch.cpp asks the page);
+//   - taps get through the intro to the file select (menu 5);
+//   - a drag over a folder only moves the crosshair: still the file select;
+//   - a tap on a folder opens it: the mode select (menu 6).
+// The front end's menu comes from the engine's menu-pump log lines (?debuglog=1).
+// Exit 0 when every step held.
+import { spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import puppeteer, { KnownDevices } from 'puppeteer-core';
+
+const args = process.argv.slice(2);
+const [buildDir, rom] = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--shots');
+const wasm64 = args.includes('--wasm64');
+const shots = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : null;
+if (!buildDir || !rom) { console.error('usage: touch_playtest.mjs <build-web dir> <ROM.z64> [--wasm64] [--shots DIR]'); process.exit(2); }
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const CHROME = process.env.GEVR_CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const W = 844, H = 390;   // an iPhone 13 sideways, CSS pixels
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const freePort = () => new Promise((ok) => { const s = createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => ok(p)); }); });
+
+let failed = 0;
+const check = (ok, what) => { console.log((ok ? 'PASS ' : 'FAIL ') + what); if (!ok) failed++; };
+
+const port = await freePort();
+const server = spawn(process.env.PYTHON || 'python', [join(ROOT, 'tools', 'serve_web.py'), buildDir, String(port)], { stdio: 'ignore' });
+await sleep(1500);
+const browser = await puppeteer.launch({
+  executablePath: CHROME, headless: 'new',
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'],
+});
+let menu = -1;
+const lines = [];
+try {
+  const page = await browser.newPage();
+  await page.emulate({ viewport: { width: W, height: H, deviceScaleFactor: 1, isMobile: true, hasTouch: true, isLandscape: true },
+    userAgent: KnownDevices['iPhone 13 landscape'].userAgent });
+  page.on('console', (m) => {
+    const t = m.text();
+    lines.push(t);
+    const mm = /menu-pump: after menu=(-?\d+)/.exec(t);
+    if (mm) menu = +mm[1];
+  });
+  const shot = async (name) => { if (shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: join(shots, name + '.png') }); } };
+  const waitFor = async (pred, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (pred()) return true; await sleep(250); } return pred(); };
+  const tap = (fx, fy) => page.touchscreen.tap(Math.round(fx * W), Math.round(fy * H));
+
+  await page.goto(`http://localhost:${port}/?debuglog=1${wasm64 ? '' : '&compat=1'}`, { waitUntil: 'load' });
+  const script = wasm64 ? 'gevr.js' : 'gevr-compat.js';
+  check(await waitFor(() => lines.some((l) => l.includes('[web] loading ' + script)), 20000), 'the page loads ' + script);
+  await page.waitForFunction(() => !!document.querySelector('#rom-file-input'), { timeout: 30000 });
+  await sleep(3000);   // the module and IndexedDB
+  await (await page.$('#rom-file-input')).uploadFile(rom);
+  await page.waitForFunction(() => !document.getElementById('btn-play').disabled, { timeout: 60000 });
+  const play = await page.$('#btn-play');
+  const box = await play.boundingBox();
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  check(await waitFor(() => lines.some((l) => /calling main/.test(l)), 30000), 'PLAY starts the game');
+  await sleep(15000);   // the launcher
+  await shot('1-launcher');
+  await page.keyboard.press('Enter');   // the launcher's START (it goes once the launcher is in the game: step 5)
+  check(await waitFor(() => lines.some((l) => l.includes("touch: a touch screen's browser, controls shown")), 30000),
+    'the touch controls show without a finger first');
+  // the intro: a tap anywhere is A
+  for (let i = 0; i < 40 && menu !== 5; i++) { await tap(0.5, 0.5); await sleep(1500); }
+  await shot('2-file-select');
+  check(menu === 5, 'taps reach the file select');
+  // a drag across the first folder: the crosshair follows, nothing is chosen
+  await page.touchscreen.touchStart(Math.round(0.36 * W), Math.round(0.85 * H));
+  for (let i = 1; i <= 10; i++) { await page.touchscreen.touchMove(Math.round((0.36 - 0.05 * i / 10) * W), Math.round((0.85 - 0.26 * i / 10) * H)); await sleep(40); }
+  await page.touchscreen.touchEnd();
+  await sleep(2500);
+  await shot('3-after-drag');
+  check(menu === 5, 'a drag only moves the crosshair (still the file select)');
+  // a tap on the first folder opens it
+  await tap(0.31, 0.59);
+  check(await waitFor(() => menu === 6, 8000), 'a tap on a folder opens it (the mode select)');
+  await shot('4-folder');
+} catch (e) {
+  check(false, 'no error: ' + e.message);
+} finally {
+  await browser.close();
+  server.kill();
+}
+console.log(failed ? `${failed} step(s) failed` : 'all steps passed');
+process.exit(failed ? 1 : 0);

@@ -52,6 +52,16 @@ extern SDL_Window *wnd;   // flat_window.cpp
 extern "C" int gevrNativePauseOpen(void);   // port/src/input.c: the in-game panel or the online pause is up
 extern "C" int VrTouchHaptics, VrGyroAim, VrTouchControls;   // vr_settings.cpp
 extern "C" float VrGyroSpeed;
+#ifdef GEVR_WEB
+#include <emscripten.h>
+/* A phone or tablet's browser (a coarse pointer and touch events), as
+ * GE32's page asks: the controls show from the start, as in the phone apps,
+ * where a desktop browser waits for a finger. */
+EM_JS(int, gevr_js_touch_device, (void), {
+    if (typeof window === 'undefined') return 0;
+    return (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && 'ontouchstart' in window) ? 1 : 0;
+});
+#endif
 #ifdef GEVR_IOS
 extern "C" void gevrIosHaptic(void);   // port/ios/ios_app.m: the Taptic Engine's light tap
 extern "C" int gevrIosTouchIsLive(long long fingerId);   // ios_app.m: UIKit still has it down
@@ -105,7 +115,7 @@ static const float kHitSlop = 1.25f;          // fingers land short of what they
 static const float kOpacity = 0.28f;
 static const float kPi = 3.14159265f;
 
-enum Role { R_NONE, R_STICK, R_LOOK, R_BUTTON };
+enum Role { R_NONE, R_STICK, R_LOOK, R_BUTTON, R_POINT };
 
 struct Finger {
     SDL_TouchID touch;
@@ -134,6 +144,20 @@ static unsigned s_tapped;
 static const Uint32 kPanelHoldMs = 700;
 static bool s_panelRequest;
 static bool s_menu;                  // the game's last word: a menu is up
+static bool s_pointMenu;             // and it takes a pointer (the front end, the online menus)
+/*
+ * The menus' pointer (GE32's touch controls): in a menu that takes one, a
+ * finger anywhere but on a button is the mouse. The crosshair goes where it
+ * lands and follows it; lifted where it landed (a tap, not a drag), it
+ * chooses there: A a moment later, after the game has moved its crosshair.
+ * port/src/input.c inputTouchMenuPointer reads it as the mouse's spot.
+ */
+static int s_pointFinger = -1;
+static float s_pointX, s_pointY, s_pointOX, s_pointOY;   // pixels; where it landed
+static Uint32 s_pointTapAt;          // when the tap's A goes in (0: none due)
+static Uint32 s_pointHoldUntil;      // the spot is still reported until then
+static const Uint32 kPointTapDelayMs = 120;   // GE32 waits 250; two of our ticks are plenty
+static const float kPointTapSlop = 18.0f;     // points: further is a drag, not a tap
 #if (defined(GEVR_MOBILE) || defined(GEVR_IOS)) && !defined(GEVR_TVOS)
 static bool s_shown = true;          // drawn and taking touches: from the start on a phone
 #else
@@ -362,6 +386,9 @@ static void releaseAll(void)
 {
     memset(s_fingers, 0, sizeof(s_fingers));
     s_stickFinger = -1;
+    s_pointFinger = -1;
+    s_pointTapAt = 0;
+    s_pointHoldUntil = 0;
 }
 
 static void fingerUp(const SDL_TouchFingerEvent &e);
@@ -391,7 +418,8 @@ static void sweepLostFingers(void)
         if (!down) {
             sysLogPrintf(LOG_NOTE, "touch: let go of a finger the system lost (%s)",
                          f.role == R_STICK ? "the stick" : f.role == R_LOOK ? "a look"
-                         : f.role == R_BUTTON ? kButtons[f.button == kLeftFire ? 0 : f.button].name : "none");
+                         : f.role == R_BUTTON ? kButtons[f.button == kLeftFire ? 0 : f.button].name
+                         : f.role == R_POINT ? "the menu pointer" : "none");
             SDL_TouchFingerEvent up = {};
             up.touchId = f.touch;
             up.fingerId = f.id;
@@ -405,7 +433,7 @@ static void dropFinger(int k, const char *why)
 {
     const Finger &f = s_fingers[k];
     sysLogPrintf(LOG_NOTE, "touch: let go of %s (%s)", f.role == R_STICK ? "the stick" : f.role == R_LOOK ? "a look"
-                 : f.role == R_BUTTON ? kButtons[f.button == kLeftFire ? 0 : f.button].name : "a finger", why);
+                 : f.role == R_BUTTON ? kButtons[f.button == kLeftFire ? 0 : f.button].name : f.role == R_POINT ? "the menu pointer" : "a finger", why);
     SDL_TouchFingerEvent up = {};
     up.touchId = f.touch;
     up.fingerId = f.id;
@@ -459,6 +487,17 @@ static void fingerDown(const SDL_TouchFingerEvent &e)
         touchBuzz();
         return;
     }
+    if (s_menu && s_pointMenu) {
+        // a menu that takes a pointer: the finger is its mouse, wherever it
+        // lands (no stick: the crosshair goes straight to the finger)
+        if (s_pointFinger >= 0 && s_pointFinger != idx) dropFinger(s_pointFinger, "a new finger on the menu");
+        f.role = R_POINT;
+        s_pointFinger = idx;
+        s_pointX = s_pointOX = f.x;
+        s_pointY = s_pointOY = f.y;
+        s_pointTapAt = 0;
+        return;
+    }
     if (s_stickFinger >= 0 && s_stickFinger != idx && e.x < kStickRegionFrac) {
         dropFinger(s_stickFinger, "a new thumb on the stick");
     }
@@ -485,6 +524,11 @@ static void fingerMotion(const SDL_TouchFingerEvent &e)
         s_stickY = f.y;
         return;
     }
+    if (idx == s_pointFinger) {
+        s_pointX = f.x;
+        s_pointY = f.y;
+        return;
+    }
     // A finger that slides off its button keeps holding it, as a real button
     // does; AIM and FIRE turn the view meanwhile.
     if (f.role == R_LOOK || (f.role == R_BUTTON && f.dragsLook)) {
@@ -504,6 +548,16 @@ static void fingerUp(const SDL_TouchFingerEvent &e)
     const int idx = findFinger(e.touchId, e.fingerId);
     if (idx < 0) return;
     if (idx == s_stickFinger) s_stickFinger = -1;
+    if (idx == s_pointFinger) {
+        s_pointFinger = -1;
+        const float dx = (s_pointX - s_pointOX) / s_ptPx, dy = (s_pointY - s_pointOY) / s_ptPx;
+        const Uint32 now = SDL_GetTicks();
+        if (dx * dx + dy * dy <= kPointTapSlop * kPointTapSlop) {
+            s_pointTapAt = now + kPointTapDelayMs;
+            if (!s_pointTapAt) s_pointTapAt = 1;
+        }
+        s_pointHoldUntil = now + kPointTapDelayMs + 250;
+    }
     {
         const Finger &f = s_fingers[idx];
         if (f.role == R_BUTTON && f.button != kLeftFire && kButtons[f.button].action == TOUCH_START && !f.fired) {
@@ -755,11 +809,22 @@ extern "C" void flatTouchEvent(const SDL_Event *e)
  * stage, the watch, a multiplayer menu), so only FIRE, USE and START are up
  * and the stick moves the cursor. Nothing while hidden.
  */
-extern "C" unsigned flatTouchPoll(int menu, float *sx, float *sy)
+extern "C" unsigned flatTouchPoll(int menu, int pointMenu, float *sx, float *sy)
 {
     if (!s_editing) sweepLostFingers();
-    if (s_menu != (menu != 0)) {
+#ifdef GEVR_WEB
+    static bool asked;
+    if (!asked) {
+        asked = true;
+        if (gevr_js_touch_device()) {
+            s_shown = true;
+            sysLogPrintf(LOG_NOTE, "touch: a touch screen's browser, controls shown");
+        }
+    }
+#endif
+    if (s_menu != (menu != 0) || s_pointMenu != (menu && pointMenu)) {
         s_menu = menu != 0;
+        s_pointMenu = menu && pointMenu;
         releaseAll();   // the buttons under the fingers changed
         s_tapped = 0;
     }
@@ -778,6 +843,11 @@ extern "C" unsigned flatTouchPoll(int menu, float *sx, float *sy)
     unsigned held = s_tapped;
     s_tapped = 0;
     const Uint32 now = SDL_GetTicks();
+    // the menus' pointer: a tap chooses where it landed (FIRE is A in a menu)
+    if (s_pointTapAt && (Sint32)(now - s_pointTapAt) >= 0) {
+        s_pointTapAt = 0;
+        held |= TOUCH_FIRE;
+    }
     for (Finger &f : s_fingers) {
         if (!f.active || f.role != R_BUTTON) continue;
         const unsigned act = kButtons[f.button == kLeftFire ? 0 : f.button].action;
@@ -798,6 +868,19 @@ extern "C" unsigned flatTouchPoll(int menu, float *sx, float *sy)
     if ((Sint32)(startUntil - now) > 0) held |= TOUCH_START;
     stickResponse(sx, sy);
     return held;
+}
+
+/*
+ * The menus' pointer: 1 with where the finger is (or a tap was, until its A
+ * has gone in) as fractions of the window, 0 when no finger points.
+ */
+extern "C" int flatTouchMenuPointer(float *fx, float *fy)
+{
+    if (!shown() || !s_menu || !s_pointMenu || s_winW <= 0 || s_winH <= 0) return 0;
+    if (s_pointFinger < 0 && !s_pointTapAt && (Sint32)(SDL_GetTicks() - s_pointHoldUntil) >= 0) return 0;
+    *fx = s_pointX / (float)s_winW;
+    *fy = s_pointY / (float)s_winH;
+    return 1;
 }
 
 /* START held down long enough: open the in-game panel (once a press). */
