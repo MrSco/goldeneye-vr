@@ -1060,11 +1060,13 @@ Gfx* lvlRender(Gfx* DL)
                 s16 vh = bondviewGetCurrentPlayerViewportHeight();
                 s16 vl = get_curplayer_viewport_ulx();
                 s16 vt = bondviewGetCurrentPlayerViewportUly();
+                f32 nat = portNativeAspect();
+                f32 asp = nat > 0.0f ? ((f32)vw / (f32)vh) * 0.75f * nat : ((f32)vw / (f32)vh);
+                /* the aspect too: Fit window follows a resized window or a turned phone */
                 if (g_CurrentPlayer->viewx != vw || g_CurrentPlayer->viewy != vh ||
-                    g_CurrentPlayer->viewleft != vl || g_CurrentPlayer->viewtop != vt)
+                    g_CurrentPlayer->viewleft != vl || g_CurrentPlayer->viewtop != vt ||
+                    g_CurrentPlayer->aspect != asp)
                 {
-                    f32 nat = portNativeAspect();
-                    f32 asp = nat > 0.0f ? ((f32)vw / (f32)vh) * 0.75f * nat : ((f32)vw / (f32)vh);
                     set_cur_player_screen_size(vw, vh);
                     set_cur_player_viewport_size(vl, vt);
                     set_cur_player_aspect(asp);

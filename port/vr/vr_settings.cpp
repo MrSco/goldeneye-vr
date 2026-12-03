@@ -86,6 +86,11 @@ int VrScreenShape = 1;   // a phone or a PC window: 16:9
 #else
 int VrScreenShape = 0;   // the headset's virtual screen: 4:3 until its cost is measured
 #endif
+/* Fit window (Screen shape's third choice on a flat screen): the picture takes
+ * a window wider than 16:9's shape, up to a cap (fast3d gfx_pc.cpp
+ * gevr_screen_shape_aspect). Its own key, with ScreenShape left at 16:9, so a
+ * build without it reads 16:9. Never in a headset: it has no window. */
+int VrScreenFit = 0;
 
 extern "C" float inputRumbleGetStrength(int playernum);
 extern "C" void inputRumbleSetStrength(int playernum, float strength);   // input.c takes an f32
@@ -565,6 +570,8 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "MrDioramaAimLine=%d\n", VrMrDioramaAimLine ? 1 : 0);
     iniPrintf(f, "; The 2D screen's shape (a phone, a PC window, the virtual screen): 0 = 4:3, 1 = 16:9.\n");
     iniPrintf(f, "ScreenShape=%d\n", VrScreenShape);
+    iniPrintf(f, "; A flat screen: 1 = Fit window, the picture as wide as a window wider than 16:9 (up to 64:27).\n");
+    iniPrintf(f, "ScreenFit=%d\n", VrScreenFit ? 1 : 0);
     iniPrintf(f, "; A phone or tablet: 1 = a buzz on an on-screen button; 1 = turn the device to look and aim.\n");
     iniPrintf(f, "TouchHaptics=%d\nGyroAim=%d\nGyroSpeed=%.2f\n", VrTouchHaptics, VrGyroAim, VrGyroSpeed);
     iniPrintf(f, "; 0 = no on-screen touch controls, for a mouse and keyboard whose clicks arrive\n");
@@ -1222,6 +1229,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "MrSpectatorCleanHud") == 0) VrMrSpectatorCleanHud = ival != 0;
             else if (strcmp(key, "MrDioramaAimLine") == 0) VrMrDioramaAimLine = ival != 0;
             else if (strcmp(key, "ScreenShape") == 0) VrScreenShape = ival == 1 ? 1 : 0;
+            else if (strcmp(key, "ScreenFit") == 0) VrScreenFit = ival != 0;
             else if (strcmp(key, "TouchHaptics") == 0) VrTouchHaptics = ival != 0;
             else if (strcmp(key, "TouchControls") == 0) VrTouchControls = ival != 0;
             else if (strcmp(key, "TriggerFeedback") == 0) VrTriggerFeedback = ival == 1 ? 100 : ival < 0 ? 0 : ival > 100 ? 100 : ival;

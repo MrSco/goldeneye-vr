@@ -58,7 +58,12 @@ and options live in the game's menus. One release at the end.
    unlock, a home-screen web app for full screen, real viewport size,
    portrait.
 3. The private code bug.
-4. Fit window.
+4. **Fit window (done):** Screen shape's third choice on a flat game
+   (`port/include/gevr_screen_fit.h`, `ScreenFit`). The cap is 64:27, a 21:9
+   monitor, under the 2.4 where the fork saw the game cull in view. On Dam at
+   64:27 nothing is culled at the edges and the HUD keeps to the edges.
+   Online it is just a wider view, as 16:9 already is.
+   `tools/gevr_fit_playtest.py` plays it.
 5. Boot into the game, then delete the launcher.
 6. Custom characters and photos.
 

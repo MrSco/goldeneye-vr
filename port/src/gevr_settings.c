@@ -80,6 +80,7 @@ extern int vr_mr_supported(void);
 extern const char *vr_mr_blocked_reason(void);
 extern void gevrNotifyModeChange(const char *label);
 extern int VrScreenShape;   /* vr_settings.cpp: every flat mode's 2D screen, 4:3 or 16:9 */
+extern int VrScreenFit;     /* vr_settings.cpp: a flat window's Fit window */
 extern int VrTouchHaptics, VrGyroAim;   /* vr_settings.cpp: a phone's touch controls */
 extern int VrTriggerFeedback;            /* vr_settings.cpp: a pad's triggers */
 extern int VrAdaptiveTriggers;           /* vr_settings.cpp: a DualSense's trigger feel */
@@ -862,7 +863,27 @@ static const char *warnFlatMsaa(void)
 }
 static const int s_two[] = { 0, 1 };
 static const char *const s_moveNames[] = { "Smooth", "Teleport" };
-static const char *const s_shapeNames[] = { "4:3", "16:9" };
+static const char *const s_shapeNames[] = { "4:3", "16:9", "Fit window" };
+/*
+ * Screen shape. A flat game's window also offers Fit window (vr_settings.cpp
+ * VrScreenFit): ScreenShape stays 16:9 under it, so a build without it reads
+ * 16:9. A headset has no window, so only 4:3 and 16:9.
+ */
+static int shapePositions(void)
+{
+#ifdef GEVR_FLAT
+    return 3;
+#else
+    return 2;
+#endif
+}
+static int shapeGet(void) { return VrScreenFit && shapePositions() > 2 ? 2 : VrScreenShape == 1; }
+static void shapeSet(int i)
+{
+    VrScreenFit = i == 2 && shapePositions() > 2;
+    VrScreenShape = i >= 1;
+}
+static void shapeText(int i, char *b, int n) { snprintf(b, n, "%s", s_shapeNames[i < 0 ? 0 : i > 2 ? 2 : i]); }
 static const int s_ten[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
 static const char *const s_allyGunNames[] = { "PP7", "Silenced PP7", "DD44", "KF7 Soviet", "D5K Deutsche",
                                               "ZMG", "AR33", "RC-P90", "Shotgun", "Automatic shotgun" };
@@ -1155,9 +1176,11 @@ static const Row s_rows[] = {
       .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_GRAPHICS, .lsection = L(GEVR_LSEC_GRAPHICS), .where = GEVR_SET_BOTH,
       .def = NAN, .cpositions = fullscreenPositions, .cget = fullscreenGet, .cset = fullscreenSet, .ctext = fullscreenText,
       .cdefault = 0 },
-    { .label = "Screen shape", .tooltip = "The flat game's shape: 4:3 as the N64 drew it, or 16:9 with a wider view and the HUD at the edges.",
+    { .label = "Screen shape", .tooltip = "The flat game's shape: 4:3 as the N64 drew it, or 16:9 with a wider view and the HUD at the edges. "
+                                          "Fit window (not in a headset): a window wider than 16:9, an ultrawide monitor or a phone held sideways, "
+                                          "is filled edge to edge, up to 21:9.",
       .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_GRAPHICS, .lsection = L(GEVR_LSEC_GRAPHICS), .where = GEVR_SET_BOTH,
-      .ivar = &VrScreenShape, .ivalues = s_two, .names = s_shapeNames, .count = 2, .def = NAN },
+      .def = NAN, .cpositions = shapePositions, .cget = shapeGet, .cset = shapeSet, .ctext = shapeText, .cdefault = 1 },
     { .label = "Anti-aliasing", .flatgame = 1,
       .tooltip = "Smooths jagged edges. Changes right away; higher costs GPU time.",
       .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_GRAPHICS, .lsection = L(GEVR_LSEC_GRAPHICS), .where = GEVR_SET_BOTH,

@@ -8,6 +8,7 @@
 #include <string.h>
 #include "settings_table_stubs.h"
 #include "net/net_rules.h"
+#include "gevr_screen_fit.h"
 
 static void check(int ok, const char *message) { if (!ok) { fprintf(stderr, "FAIL: %s\n", message); exit(1); } }
 
@@ -23,9 +24,50 @@ static int find(const char *label)
 
 static void text(int id, char *buf) { gevrSettingText(id, -1, buf, 64); }
 
+/* Screen shape: 4:3, 16:9 and, in a flat game's window, Fit window, its own key
+ * (ScreenFit) with ScreenShape kept at 16:9, so an older build reads 16:9. The
+ * flat build (test_settings_table.py) runs only this. */
+static void screenShape(void)
+{
+    const int shape = find("Screen shape");
+    VrScreenShape = 1; VrScreenFit = 0;
+#ifdef GEVR_FLAT
+    char t[64];
+    check(gevrSettingPositions(shape) == 3 && gevrSettingDefault(shape) == 1, "a flat game's screen shape: 4:3, 16:9 (default), Fit window");
+    gevrSettingSet(shape, 2); text(shape, t);
+    check(VrScreenFit == 1 && VrScreenShape == 1 && gevrSettingIndex(shape) == 2 && strstr(t, "Fit window"),
+          "Fit window keeps ScreenShape at 16:9 for older builds");
+    gevrSettingSet(shape, 0);
+    check(VrScreenFit == 0 && VrScreenShape == 0, "4:3 turns Fit window off");
+    gevrSettingSet(shape, 2); gevrSettingSet(shape, 1);
+    check(VrScreenFit == 0 && VrScreenShape == 1, "16:9 turns Fit window off");
+#else
+    check(gevrSettingPositions(shape) == 2, "a headset's screen shape: 4:3 or 16:9, no Fit window");
+    VrScreenFit = 1;
+    check(gevrSettingIndex(shape) == 1, "a headset reads a saved Fit window as 16:9");
+    gevrSettingSet(shape, 0);
+    check(VrScreenFit == 0 && VrScreenShape == 0, "a headset's 4:3 clears a saved Fit window");
+#endif
+    /* the shape a window gets: 16:9 or narrower draws 16:9; wider up to 64:27 */
+    check(gevrScreenFitAspect(4.0f / 3.0f) == 16.0f / 9.0f && gevrScreenFitAspect(16.0f / 9.0f) == 16.0f / 9.0f,
+          "Fit window: a 4:3 or 16:9 window draws 16:9");
+    check(gevrScreenFitAspect(20.0f / 9.0f) == 20.0f / 9.0f && gevrScreenFitAspect(2560.0f / 1080.0f) == 2560.0f / 1080.0f,
+          "Fit window: a phone's 20:9 and a 21:9 monitor fill the window");
+    check(gevrScreenFitAspect(32.0f / 9.0f) == GEVR_SCREEN_FIT_MAX && GEVR_SCREEN_FIT_MAX < 2.4f,
+          "Fit window: a 32:9 window stops at the cap, under the fork's 2.4");
+    check(gevrScreenFitAspect(0.0f / 0.0f) == 16.0f / 9.0f, "Fit window: no window draws 16:9");
+    VrScreenShape = 0; VrScreenFit = 0;
+}
+
 int main(void)
 {
     char t[64];
+#ifdef GEVR_FLAT
+    screenShape();
+    (void)t;
+    puts("PASS: settings table, a flat game's: Screen shape and Fit window");
+    return 0;
+#endif
     /* every row shown and open: flat screen, third person, the ally, the switches others need */
     VrRagdolls = VrDismemberment = VrThirdPerson = 1;
     VrPlayMode = 0;
@@ -488,6 +530,7 @@ int main(void)
     }
     for (int s = 0; s < GEVR_LSEC_COUNT; s++)
         check(gevrSettingSectionRows(s, GEVR_SET_LAUNCHER, ids, 48) <= 16, "a launcher place fills at most two columns of eight");
+    screenShape();
     puts("PASS: settings table: every row round-trips, Reset, hidden and blocked rows, the host's online rules, "
          "the launcher's places and the ally, each section fits two columns, Reset all settings");
     return 0;

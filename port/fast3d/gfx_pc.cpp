@@ -34,6 +34,7 @@
 
 #include "gfx_pc.h"
 #include "gevr_frame_timing.h"
+#include "gevr_screen_fit.h"
 #include "gfx_cc.h"
 #include "gfx_window_manager_api.h"
 #include "gfx_rendering_api.h"
@@ -2809,14 +2810,23 @@ static void gfx_sp_pop_matrix(uint32_t count) {
 /*
  * Screen shape (VrScreenShape, vr_settings.cpp): every flat mode's 2D screen
  * (a phone, a PC window, the headset's virtual screen) at 4:3 or 16:9.
+ * Fit window (VrScreenFit, a flat game's window only): a window wider than
+ * 16:9 gets its own shape, up to GEVR_SCREEN_FIT_MAX; any other draws as
+ * 16:9 does (port/include/gevr_screen_fit.h). It follows the window as it
+ * is resized or the phone turns.
  * gevr_screen_shape_width: the target's width for a height, even.
  * portNativeAspect (port/include/hudaspect.h, gepc-ref D334): what the game
  * projects and lays its HUD out for while it builds this frame, the screen's
  * aspect when the frame goes to the 2D screen, else 0 (stereo).
  */
 extern "C" int VrScreenShape;
+extern "C" int VrScreenFit;
 static float gevr_screen_shape_aspect(void)
 {
+#ifdef GEVR_FLAT
+    if (VrScreenFit && gfx_current_window_dimensions.width > 0 && gfx_current_window_dimensions.height > 0)
+        return gevrScreenFitAspect((float)gfx_current_window_dimensions.width / (float)gfx_current_window_dimensions.height);
+#endif
     return VrScreenShape == 1 ? 16.0f / 9.0f : 4.0f / 3.0f;
 }
 static uint32_t gevr_screen_shape_width(uint32_t h)

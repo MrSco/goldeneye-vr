@@ -27,6 +27,11 @@ launcher.
     edges and the front end is pillarboxed.
   - Flat builds default to 16:9; the headset's virtual screen stays 4:3 until
     its cost is measured.
+  - **Fit window** (flat games only, opt-in): a window wider than 16:9, a
+    phone held sideways or an ultrawide monitor, is filled edge to edge, up
+    to 64:27 (`port/include/gevr_screen_fit.h`). It is saved as its own key,
+    `ScreenFit`, with `ScreenShape` kept at 16:9, so an older build reads
+    16:9. Tested by `tools/gevr_fit_playtest.py` (Dam at 21:9 and 32:9).
 - **In-game panel:** hold the on-screen START (a tap is still START), or on a
   PC F10 or a pad's Back, for the headset's panel (settings, Friends, back to
   the launcher); a solo mission pauses under it.

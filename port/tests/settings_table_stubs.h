@@ -20,7 +20,10 @@ int VrTeleport;
 int VrWatchGesturePause, VrManualReloading, VrPerWeaponRecoil, VrNoKnockback, VrNoHitstun, VrDamageFlash;
 int VrThirdPerson, VrThirdPersonDist = 150, VrThirdPersonHeight = 20, VrThirdPersonSide = 35;
 int VrLeftHandedMode, VrSwapJoysticks, VrGunFitArmed, VrShowStats, VrGunSizeCheat, VrSpeedrunTimer, VrGhostRace;
-int VrScreenShape, VrTouchHaptics = 1, VrGyroAim, VrTriggerFeedback = 100, VrAdaptiveTriggers = 1, VrHeadBob = 1, VrFrameRate;   /* flat games: the screen, a phone's touch controls */
+#ifdef GEVR_FLAT
+int flatScreenHz(void) { return 60; }   /* the flat table's build: a 60 Hz display */
+#endif
+int VrScreenShape, VrScreenFit, VrTouchHaptics = 1, VrGyroAim, VrTriggerFeedback = 100, VrAdaptiveTriggers = 1, VrHeadBob = 1, VrFrameRate;   /* flat games: the screen, a phone's touch controls */
 static float s_padRumble = 0.3f;   /* input.c's pad rumble scale (Pad vibration) */
 float inputRumbleGetStrength(int cidx) { (void)cidx; return s_padRumble; }
 void inputRumbleSetStrength(int cidx, float val) { (void)cidx; s_padRumble = val; }
