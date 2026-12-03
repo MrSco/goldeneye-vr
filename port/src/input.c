@@ -6545,6 +6545,7 @@ s32 inputTextHandler(char *out, const u32 outSize, s32 *curCol, s32 oskCharsOnly
         if (out[0] && *curCol) {
             return 1;
         }
+        return -1;   /* nothing typed: done all the same (a phone keyboard's Done) */
     } else if (key == VK_ESCAPE) {
         return -1;
     }
@@ -6586,6 +6587,34 @@ void inputStopTextInput(void)
 s32 inputIsTextInputActive(void)
 {
     return textInput;
+}
+
+s32 inputTextPadDone(void)
+{
+    static u32 held;
+    u32 now = 0;
+    u32 pressed;
+    s32 i;
+
+    for (i = 0; i < INPUT_MAX_CONTROLLERS; i++) {
+        if (pads[i] && (SDL_GameControllerGetButton(pads[i], SDL_CONTROLLER_BUTTON_B) ||
+                        SDL_GameControllerGetButton(pads[i], SDL_CONTROLLER_BUTTON_BACK))) {
+            now |= 1U << i;
+        }
+    }
+    pressed = now & ~held;
+    held = now;
+    return pressed != 0;
+}
+
+s32 inputTextClick(void)
+{
+    static s32 held;
+    const s32 now = !mouseLocked && (mouseButtons & SDL_BUTTON_LMASK) != 0;
+    const s32 pressed = now && !held;
+
+    held = now;
+    return pressed;
 }
 
 u32 inputGetKeyModState(void)

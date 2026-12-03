@@ -373,6 +373,12 @@ void inputMouseShowCursor(s32 show);
 void inputStartTextInput(void);
 void inputStopTextInput(void);
 s32 inputIsTextInputActive(void);
+// a gamepad's B or Back pressed since the last call (the pads themselves: while a box
+// takes text their buttons reach nothing else), a text box's way out
+s32 inputTextPadDone(void);
+// the mouse's left button (a tap, the test rig's click) pressed since the last call:
+// a menu's pointer still chooses while a box takes text, which mutes its buttons
+s32 inputTextClick(void);
 
 void inputClearLastTextChar(void);
 char inputGetLastTextChar(void);

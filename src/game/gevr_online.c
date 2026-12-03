@@ -37,6 +37,8 @@ extern void vrSettingsSave(void);
 extern void vr_log(const char *fmt, ...);
 extern void inputStartTextInput(void);
 extern void inputStopTextInput(void);
+extern s32 inputTextPadDone(void);
+extern s32 inputTextClick(void);
 extern s32 inputTextHandler(char *out, const u32 outSize, s32 *curCol, s32 oskCharsOnly);
 extern char VrPlayerName[16];
 extern int VrMpMode, VrMpVisibility, VrMpLobby, VrMpVrOnly, VrMpHandReloadOnly, VrMpAllowSpectators, VrMpServerFilter;
@@ -334,6 +336,8 @@ static void onlineBeginTyping(s32 what)
         s_typingLen = what == TYPE_ADDRESS ? s_addressLen : s_codeLen;
     }
     inputStartTextInput();
+    inputTextPadDone();   /* the pads' B and the mouse as they are now: a press from here counts */
+    inputTextClick();
 }
 
 /* A on a row (or a click on it) */
@@ -443,6 +447,34 @@ static void onlineStart(const OnlineRow *rows, s32 count, s32 cursor)
     mpwatchPlayBeep();
 }
 
+/* B or PREVIOUS: the main sheet from another, a join under way cancelled, else out of
+ * the folder (-1) */
+static s32 onlineBack(void)
+{
+    mpwatchPlayBeep();
+    if (s_sheet != ONLINE_MAIN) s_sheet = ONLINE_MAIN;
+    else if (gevrOnlineJoining()) gevrOnlineCancel();
+    else
+    {
+        gevrOnlineFolderClose();
+        return -1;
+    }
+    return 0;
+}
+
+/* the row being typed into, on the sheet's rows (-1: none shown) */
+static s32 onlineTypingRow(const OnlineRow *rows, s32 count)
+{
+    const s32 id = s_typing == TYPE_NAME ? ROW_NAME : s_typing == TYPE_CODE ? ROW_CODEVALUE : ROW_ADDRVALUE;
+    s32 i;
+
+    for (i = 0; i < count; i++)
+    {
+        if (rows[i].id == id) return i;
+    }
+    return -1;
+}
+
 /* Every frame while the folder is open (front.c interface_menu0E_mpoptions):
  * 0 stays, -1 PREVIOUS out of the folder, 1 into a match (the folder closed) */
 s32 gevrOnlineFolderTick(void)
@@ -490,6 +522,26 @@ s32 gevrOnlineFolderTick(void)
             s_codeLen = s_typingLen;
         }
         if (s_typing == TYPE_ADDRESS) s_addressLen = s_typingLen;
+        /* a pad's B or Back ends the typing (what is typed stays): an SDL pad's buttons
+         * reach nothing else while a box takes text, and a headset or a pad alone has
+         * no Escape. The mouse's click is read the same way (the menu pointer's is A) */
+        const s32 padDone = inputTextPadDone();
+        const s32 mouseClick = inputTextClick();
+
+        if (r == 0 && (padDone || joyGetButtonsPressedThisFrame(PLAYER_1, B_BUTTON))) r = -1;   /* a headset's B */
+        if (r == 0 && frontPanelPointer(0, &id, &click) && (click || mouseClick))
+        {
+            /* the pointer: on the row typed into, the keyboard up again; PREVIOUS ends
+             * the typing and goes back; anywhere else ends it */
+            count = onlineRows(s_sheet, rows, &start, info, sizeof(info));
+            if (id >= 0 && id == FRONT_HIT_ROW + onlineTypingRow(rows, count))
+            {
+                inputStartTextInput();
+                return 0;
+            }
+            onlineStopTyping();
+            return id == FRONT_HIT_BACK ? onlineBack() : 0;
+        }
         if (r != 0)
         {
             const s32 was = s_typing;
@@ -543,18 +595,7 @@ s32 gevrOnlineFolderTick(void)
         }
         result = frontPanelPad(0, &dx, &dy);
     }
-    if (result < 0)
-    {
-        mpwatchPlayBeep();
-        if (s_sheet != ONLINE_MAIN) s_sheet = ONLINE_MAIN;
-        else if (gevrOnlineJoining()) gevrOnlineCancel();
-        else
-        {
-            gevrOnlineFolderClose();
-            return -1;
-        }
-        return 0;
-    }
+    if (result < 0) return onlineBack();
     if (dy != 0 && total > 0)
     {
         cursor = onlineCycle(cursor, dy, total);

@@ -15,7 +15,10 @@ hidden PC build with a player's pad and pointer:
   h. Quick Play, then B (Cancel) before the lobby service answers: its late
      answer (host one) is dropped, nothing hosted;
   i. a code's join cancelled the same way: the late JOINED is dropped, no
-     connection begun. A fake lobby service here answers 4 s late.
+     connection begun. A fake lobby service here answers 4 s late;
+  j. typing a code, a pad's B ends the typing (the pads reach nothing else while
+     a box takes text): B again to the main sheet, again out of the folder;
+  k. typing a code, PREVIOUS clicked: the typing ends and the sheet goes back.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them; without
 them it skips. Nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK): the code's
 lookup fails, which is not what is checked.
@@ -53,6 +56,9 @@ LAN = TO_FOLDER + DOWN + ['23800 pad a 100', '30000 shot lan', '30500 pad a 100'
 JOINED = 'net: Connected! Assigned local slot'
 # Quick Play (the main sheet's first row) and B at once: Cancel; a code's Return, then B
 # twice (the code's sheet, then Cancel on the main one)
+TYPING = CODE[:CODE.index('25500 text abcd') + 1]
+TYPED_B = TYPING + ['26500 pad b 100', '27500 pad b 100', '28500 pad b 100', '30000 quit']
+TYPED_CLICK = TYPING + ['26300 mouse 773 590', '26600 mouse 774 591', '27000 click 100', '28500 pad b 100', '30000 quit']
 QUICK_CANCEL = TO_FOLDER + ['21000 pad a 100', '22000 pad b 100', '32000 quit']
 CODE_CANCEL = CODE[:-1] + ['27500 pad b 100', '28200 pad b 100', '36000 quit']
 
@@ -151,6 +157,10 @@ def main():
     check('f. the address is a recent server', 'MpCustomServers=127.0.0.1' in (ini.read_text() if ini.exists() else ''))
     code, log, hostlog = with_host(build, rom, temp / 'lan', LAN)
     check('g. LAN Games: the hosting copy listed, A joins it', 'online: join LAN game' in log and JOINED in log, f'exit {code}')
+    for name, lines in (("j. typing, a pad's B: out of the box, then the sheet, then the folder", TYPED_B),
+                        ('k. typing, PREVIOUS clicked: out of the box and back a sheet; B out of the folder', TYPED_CLICK)):
+        code, log = run(build, rom, temp / name[0], script(lines))
+        check(name, 'online: folder closed' in log and 'online: join' not in log, f'exit {code}')
     server, lobby = slow_lobby()
     try:
         code, log = run(build, rom, temp / 'quickcancel', script(QUICK_CANCEL), env_extra=lobby)
