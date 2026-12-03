@@ -419,6 +419,27 @@ static void gevrStageFrontLoad(void)
 }
 #endif
 
+#ifdef GEVR
+/*
+ * The launcher (joining or hosting a match) and the dedicated server name the match's
+ * stage before the boot (bossSetLoadedStage), and the boot loads g_StageNum, which
+ * netApplyMatchConfig already made that stage. The boot's load was then thrown away and
+ * the same stage loaded again: a third loading screen on a headset (the boot's, the
+ * stage's, the stage's again) and netStageLoaded twice, for every online deathmatch,
+ * Horde and lobby launch (owner, 2026-12-02, spectating on Quest). One load does.
+ * Here rather than at those callers: co-op had dropped its call for the same reason
+ * (#94), and a caller added later is covered too.
+ */
+static void gevrBootStageOnce(void)
+{
+    if (g_MainStageNum >= 0 && g_MainStageNum == g_StageNum)
+    {
+        sysLogPrintf(LOG_NOTE, "stage: the boot loads %d, the match's stage: no second load", g_StageNum);
+        g_MainStageNum = LEVELID_NONE;
+    }
+}
+#endif
+
 void bossMainloop(void)
 {
     // declarations
@@ -502,6 +523,9 @@ void bossMainloop(void)
     }
 #else
     randomSetSeed(nowCount);
+#endif
+#ifdef GEVR
+    gevrBootStageOnce();
 #endif
 
     // 'done' value never changes, and control never breaks -- infinite loop
@@ -1006,6 +1030,7 @@ void bossWebInit(void)
     } else {
         randomSetSeed(nowCount);
     }
+    gevrBootStageOnce();
     s_webStageLoaded = 0;
     s_webToggleFlag = 0;
     s_webPendingGfx = 0;
