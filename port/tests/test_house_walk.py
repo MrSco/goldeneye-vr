@@ -1,7 +1,7 @@
 """A guard walks the house (docs/house-mixed-reality.md, step 2), played on the hidden PC build.
 
 The fixture house (port/tests/house_fixture.txt) goes into Facility with --house, Bond is
-warped onto its first pad, and GEVR_HOUSE_WALK=auto (src/game/gevr_house_setup.c) spawns
+warped into it off the guard's way, START skips the intro, and GEVR_HOUSE_WALK=auto (src/game/gevr_house_setup.c) spawns
 a guard on the house pad farthest from another room's pad that links to it, and sends him
 there with the game's own chrGoToPad. He must take the order, reach the pad, cross into the
 other house room, and never stand on a tile of the level's own rooms.
@@ -22,7 +22,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def walk(build, rom, folder, stage):
-    cmd, env, flags = prepare(build, rom, folder, '90000 quit\n')
+    # START twice skips the intro (the guard waits for Bond's own view)
+    cmd, env, flags = prepare(build, rom, folder, '5000 pad start 100\n6500 pad start 100\n90000 quit\n')
     cmd += ['--no-launcher', '--boot-stage', str(stage), '--house', str(ROOT / 'port/tests/house_fixture.txt')]
     env['GEVR_HOUSE_WALK'] = 'auto'
     warp = Path(folder) / 'gevr_warp.txt'
@@ -32,12 +33,11 @@ def walk(build, rom, folder, stage):
         try:
             while game.poll() is None and time.time() - start < 100:
                 text = logs(folder)
-                first = re.search(r'house: \d+ pads \(from (\d+)\)', text)
-                # Bond onto the first house pad (the guard draws near him), once
-                if first and not warped and not warp.exists():
-                    warp.write_bytes(first.group(1).encode() + b'\n')
-                if 'warphook: pad' in text and warp.exists():
-                    warp.unlink()
+                # Bond where he sees the walk, off its way (gevr_house_setup.c "watch"), once;
+                # the game deletes the file when it reads it
+                watch = re.search(r'house walk: watch (at -?\d+ -?\d+ -?\d+ -?\d+)', text)
+                if watch and not warped:
+                    warp.write_bytes(watch.group(1).encode() + b'\n')
                     warped = True
                 if re.search(r'house walk: (arrived|not there|the guard is gone|no guard|chrGoToPad\(\d+\) refused)', text):
                     break

@@ -15,6 +15,7 @@
 #include "gevr_house_level.h"
 #include "gevr_house_setup.h"
 #include "chrai.h"
+#include "bondview.h"
 #include "system.h"
 
 static s32 s_firstPad = -1, s_firstWay = -1, s_count;
@@ -161,6 +162,31 @@ void gevrHouseTestTick(s32 ticks)
         free(depth);
         free(queue);
         if (to < 0) from = to = -1;
+        if (to >= 0) {
+            /* where Bond can watch: the floor pad of that floor farthest off the walk, facing its
+             * middle, as a gevr_warp.txt "at" line (Bond in a doorway blocks the guard) */
+            const coord3d *a = &g_CurrentSetup.pads[s_firstPad + from].pos, *b = &g_CurrentSetup.pads[s_firstPad + to].pos;
+            const f32 mx = 0.5f * (a->x + b->x), mz = 0.5f * (a->z + b->z);
+            const f32 ux = b->x - a->x, uz = b->z - a->z, len2 = ux * ux + uz * uz;
+            s32 watch = -1;
+            f32 best = -1.0f;
+            for (i = 0; i < hp->count; i++) {
+                const coord3d *p = &g_CurrentSetup.pads[s_firstPad + i].pos;
+                f32 t, px, pz, off;
+                if (hp->pads[i].kind != GEVR_PAD_FLOOR || hp->pads[i].floor != hp->pads[from].floor) continue;
+                t = len2 > 0.0f ? ((p->x - a->x) * ux + (p->z - a->z) * uz) / len2 : 0.0f;
+                t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+                px = a->x + t * ux - p->x;
+                pz = a->z + t * uz - p->z;
+                off = px * px + pz * pz;
+                if (off > best) { best = off; watch = i; }
+            }
+            if (watch >= 0) {
+                const coord3d *p = &g_CurrentSetup.pads[s_firstPad + watch].pos;
+                sysLogPrintf(LOG_NOTE, "house walk: watch at %.0f %.0f %.0f %.0f", p->x, p->y, p->z,
+                             atan2f(-(mx - p->x), mz - p->z) * (180.0f / M_PI_F));
+            }
+        }
     }
     if (from < 0 || s_count <= 0 || !pl || from >= s_count || to >= s_count || s_walk.done) return;
     s_walk.ticks += ticks;
@@ -168,8 +194,11 @@ void gevrHouseTestTick(s32 ticks)
         PadRecord *pad = &g_CurrentSetup.pads[s_firstPad + from];
         AIRecord *ai = ailistFindById(GAILIST_DEAD_AI);
         PropRecord *prop;
-        if (s_walk.ticks < 240) return;
-        prop = ai ? chrSpawnAtCoord(BODY_Russian_Soldier, -1, &pad->pos, pad->stan, 0.0f, ai, 0) : NULL;
+        /* Bond in play (not the intro's cameras), then a moment */
+        if (g_CameraMode != CAMERAMODE_FP) { s_walk.ticks = 0; return; }
+        if (s_walk.ticks < 120) return;
+        /* 0x10: the house rooms draw, so the pad may be on screen */
+        prop = ai ? chrSpawnAtCoord(BODY_Russian_Soldier, -1, &pad->pos, pad->stan, 0.0f, ai, 0x10) : NULL;
         if (!prop || !prop->chr) {
             sysLogPrintf(LOG_WARNING, "house walk: no guard spawned on house pad %d", from);
             s_walk.done = 1;
@@ -213,7 +242,7 @@ void gevrHouseTestTick(s32 ticks)
         sysLogPrintf(LOG_NOTE, "house walk: arrived at house pad %d at tick %d, %d steps off the house",
                      to, s_walk.ticks, s_walk.offHouse);
         s_walk.done = 1;
-    } else if (s_walk.ticks > 240 + 60 * 60) {
+    } else if (s_walk.ticks > 120 + 60 * 60) {
         sysLogPrintf(LOG_WARNING, "house walk: not there after 60 s: %.0f %.0f %.0f, %.0f cm short, action %d",
                      chr->prop->pos.x, chr->prop->pos.y, chr->prop->pos.z, sqrtf(dx * dx + dz * dz), chr->actiontype);
         s_walk.done = 1;

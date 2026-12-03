@@ -5321,6 +5321,18 @@ void bgDetermineVisibleRooms(void)
     }
 
     gevrAddBeanRooms();
+    {
+        /* the scanned home's rooms have no BG to draw; their guards and props draw (and
+         * animate) every frame, and the scan and depth hide them behind real walls */
+        const GevrHouseStanPlace *house = gevrHouseLevelPlace();
+        if (house)
+        {
+            for (i = house->firstRoom; i < house->firstRoom + house->rooms && i < MAXROOMCOUNT; i++)
+            {
+                g_BgRoomInfo[i].room_rendered = 1;
+            }
+        }
+    }
 #endif
 }
 
