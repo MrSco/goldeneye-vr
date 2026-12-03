@@ -355,9 +355,8 @@ extern void vr_mr_spectator_tag_add(const float at[3], const char *name, const c
 extern void vr_mr_spectator_board_hide(void);
 extern void vr_mr_spectator_board_title(const char *title, const char *clock);
 extern void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team);
-extern void vr_mr_spectator_held(int slot, const float feet[3], float yaw, float heightM);
+extern void vr_mr_spectator_held(int slot, int hand);
 enum { SPEC_TAG_PLAIN = 0, SPEC_TAG_POINTED = 1, SPEC_TAG_FOLLOWED = 2, SPEC_TAG_OFF_FLOOR = 3, SPEC_TAG_HELD = 4 };   /* vr_mr.h VR_MR_TAG_* */
-#define SPEC_HELD_HEIGHT 0.22f   /* metres: the plucked player's copy in the hand */
 
 static int s_vrHover[2] = { -1, -1 };   /* the figure each hand points at or touches */
 static int s_vrHeld[2] = { -1, -1 };    /* the figure each hand has hold of */
@@ -481,27 +480,27 @@ static void specStatsLine(int slot, char *out, int size) {
  * named). The one pointed at or followed is gold with their kills, deaths and points
  * under it ("show some stats like kills when you hover/select a player"). The clean HUD
  * keeps only the one pointed at. */
-/* The player plucked, in the hand that holds them: a live copy standing on it, facing
- * the head (chr.c gevrSpecHeldRender), and a panel beside it with their place, points,
- * kills and deaths. The one on the table plays on. Pulled to the face, their eyes. */
+/* The player plucked, in the hand that holds them: a live copy held as solo's plucked
+ * characters are, a statue in the hand that turns with it (vr_mr.cpp mr_statue_pose; chr.c
+ * gevrSpecHeldRender), and a panel beside it with their place, points, kills and deaths.
+ * The one on the table plays on. Pulled to the face, their eyes. */
 static void specVrHeld(int ok, float head[3]) {
     int hand = -1;
     for (int h = 0; h < 2 && hand < 0; h++) if (s_vrHeld[h] >= 0) hand = h;
     float eye[3], feetY;
     int alive = 0;
     if (!ok || hand < 0 || !gevrSpecPlayerPos(s_vrHeld[hand], eye, &feetY, &alive) || !alive) {
-        vr_mr_spectator_held(-1, NULL, 0.0f, 0.0f);
+        vr_mr_spectator_held(-1, -1);
         return;
     }
     const int slot = s_vrHeld[hand];
-    const float feet[3] = { s_vrHandAt[hand][0], s_vrHandAt[hand][1] + 0.01f, s_vrHandAt[hand][2] };
-    float d[2] = { head[0] - feet[0], head[2] - feet[2] };
+    const float *grip = s_vrHandAt[hand];   /* the copy's waist */
+    float d[2] = { head[0] - grip[0], head[2] - grip[2] };
     float len = sqrtf(d[0] * d[0] + d[1] * d[1]);
     if (len < 1e-3f) { d[0] = 0.0f; d[1] = 1.0f; len = 1.0f; }
     d[0] /= len; d[1] /= len;
-    /* the copy's forward (-sin yaw, 0, cos yaw) toward the head */
-    vr_mr_spectator_held(slot, feet, atan2f(-d[0], d[1]), SPEC_HELD_HEIGHT);
-    /* the panel to the copy's right as the head sees it, at its middle */
+    vr_mr_spectator_held(slot, hand);
+    /* the panel to the copy's right as the head sees it, level with the hand */
     {
         GevrSpecHud hud;
         char stats[28] = "";
@@ -512,7 +511,7 @@ static void specVrHeld(int ok, float head[3]) {
                 snprintf(stats, sizeof(stats), "#%d  %d PTS  %d K  %d D", i + 1, r->points, r->kills, r->losses);
         }
         const float right[3] = { d[1], 0.0f, -d[0] };   /* the head looks along -d: its right */
-        const float at[3] = { feet[0] + right[0] * 0.13f, feet[1] + SPEC_HELD_HEIGHT * 0.45f, feet[2] + right[2] * 0.13f };
+        const float at[3] = { grip[0] + right[0] * 0.16f, grip[1] - 0.03f, grip[2] + right[2] * 0.16f };
         const char *name = netGetSlotName(slot);
         vr_mr_spectator_tag_add(at, name ? name : "Player", stats, SPEC_TAG_HELD, -1);
     }
@@ -614,7 +613,7 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
                 vr_mr_spectator_pointer(0, 0, NULL, NULL);
                 vr_mr_spectator_pointer(1, 0, NULL, NULL);
                 vr_mr_spectator_tags_clear();
-                vr_mr_spectator_held(-1, NULL, 0.0f, 0.0f);
+                vr_mr_spectator_held(-1, -1);
                 gevrSpecJumpIn(slot);
                 specVrNote("Watching", slot);
                 return;

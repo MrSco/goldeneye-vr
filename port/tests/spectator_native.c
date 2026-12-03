@@ -102,12 +102,10 @@ void vr_mr_spectator_board_row(const char *name, int k, int l, int p, int style,
     s_boardStyle[s_boardRows++] = style;
 }
 /* the plucked player's copy in the hand (vr_mr_spectator_held) */
-static int s_heldSlot = -1;
-static float s_heldFeet[3];
-void vr_mr_spectator_held(int slot, const float feet[3], float yaw, float h) {
-    (void)yaw; (void)h;
-    s_heldSlot = feet ? slot : -1;
-    if (feet) memcpy(s_heldFeet, feet, sizeof(s_heldFeet));
+static int s_heldSlot = -1, s_heldHand = -1;
+void vr_mr_spectator_held(int slot, int hand) {
+    s_heldSlot = hand >= 0 ? slot : -1;
+    s_heldHand = slot >= 0 ? hand : -1;
 }
 /* the tag over a player's head this frame, or NULL */
 static int tagOf(const char *name) {
@@ -400,8 +398,7 @@ int main(void) {
              * beside them; the one on the table plays on */
             int held = -1;
             for (int i = 0; i < s_tagCount; i++) if (s_tags[i].style == 4 /* VR_MR_TAG_HELD */) held = i;
-            CHECK(s_heldSlot == 1 && fabsf(s_heldFeet[0] - s_hand[1][0]) < 0.02f && fabsf(s_heldFeet[2] - s_hand[1][2]) < 0.02f,
-                  "the grip on a figure puts their copy in that hand");
+            CHECK(s_heldSlot == 1 && s_heldHand == 1, "the grip on a figure puts their copy in that hand");
             CHECK(held >= 0 && !strcmp(s_tags[held].name, "Bravo") && strstr(s_tags[held].stats, "PTS")
                   && strstr(s_tags[held].stats, " K ") && s_tags[held].stats[0] == '#',
                   "beside it a panel: their place, points, kills and deaths");

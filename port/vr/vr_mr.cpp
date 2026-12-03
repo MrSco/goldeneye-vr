@@ -169,9 +169,12 @@ static MrSpecBoardRow s_specBoard[8];
 static int   s_specBoardRows = -1;   /* -1: no board */
 static char  s_specBoardTitle[24], s_specBoardClock[16];
 /* the player a headset spectator's hand has plucked (vr_mr_spectator_held): a copy of
- * them stands in the hand, as they move in the match (chr.c gevrSpecHeldRender) */
-static int   s_specHeldSlot = -1;
-static float s_specHeldFeet[3], s_specHeldYaw, s_specHeldHeightM = 0.2f;
+ * them in that hand, as they move in the match (chr.c gevrSpecHeldRender), held as a
+ * statue (mr_statue_pose): its turn against the hand from the grab, its waist in the palm */
+static int   s_specHeldSlot = -1, s_specHeldHand = -1;
+static float s_specHeldRel[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+static float s_specHeldQuat[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+static float s_specHeldFeet[3];
 static float s_specPtrA[2][3], s_specPtrB[2][3];
 
 /* Live head pose in OpenXR play space (metres, +Y up, -Z forward) */
@@ -481,7 +484,7 @@ extern "C" float *vr_mr_diorama_radius_ref(void) { return &mr_radius(); }
 extern "C" void vr_mr_spectator_diorama(int stereo, int flat) {
     const int st = stereo ? 1 : 0;
     const int fl = (flat && !st) ? 1 : 0;
-    if (!st) { s_specPtrMode[0] = s_specPtrMode[1] = s_specTagCount = 0; s_specBoardRows = -1; s_specHeldSlot = -1; }
+    if (!st) { s_specPtrMode[0] = s_specPtrMode[1] = s_specTagCount = 0; s_specBoardRows = -1; s_specHeldSlot = s_specHeldHand = -1; }
     /* the headset's table and the flat one are placed differently: a switch between
      * them places and fits it again; a trip into a player's eyes (both off) and back
      * keeps the table as the spectator left it */
@@ -544,33 +547,59 @@ extern "C" void vr_mr_spectator_board_row(const char *name, int kills, int losse
 }
 extern "C" int vr_mr_spectator_board_rows(void) { return s_specBoardRows; }
 
-/* A plucked player in the spectator's hand (owner, 2026-12-02: "it should just leave a
- * copy playing as is but also show you a copy in your hand that is just animating the
- * same way they are in the game at the time with their stats next to them on a panel"):
- * slot -1 none; else their feet in the play space, the way they face (radians, the room
- * actors' yaw) and how tall the copy stands (metres). */
-extern "C" void vr_mr_spectator_held(int slot, const float feet[3], float yaw, float heightM) {
-    s_specHeldSlot = (s_specStereo && slot >= 0 && feet) ? slot : -1;
-    if (s_specHeldSlot < 0) return;
-    for (int i = 0; i < 3; i++) s_specHeldFeet[i] = feet[i];
-    s_specHeldYaw = yaw;
-    s_specHeldHeightM = heightM > 0.02f ? heightM : 0.2f;
-}
-
 static inline void mr_quat_inv_rotate(const float q[4], const float v[3], float out[3]);
 
-/* the held copy's model-to-view matrix (row-major, GoldenEye's), as a room actor's
- * (vr_mr_room_actor_view_mtx): the model's feet at s_specHeldFeet. 0 with none held. */
-extern "C" int vr_mr_spectator_held_view_mtx(int *slot, float outMtx[16]) {
-    if (s_specHeldSlot < 0 || !s_specStereo || !outMtx) return 0;
+/*
+ * A figure held like a statue (owner, 2026-12-03, of the spectator's plucked player: "it
+ * should be like an animated statue that I hold, so I should be able to twist and turn it
+ * around, just like we do in diorama mode in single player... the same system used
+ * everywhere"): solo's plucked characters (vr_mr_pluck_input) and a spectator's plucked
+ * player (vr_mr_spectator_held). At the grab, the figure's turn against the hand is kept
+ * (mr_statue_grab); after it, the figure turns with the hand 1:1 and its waist stays at the
+ * grip's centre (mr_statue_pose), where the arm's palm is pinned (bondview2.c
+ * gevrMrRenderWatchArm): in the hand. Until then a spectator's copy stood upright on the
+ * grip, so on the back of the hand, and only followed it about.
+ */
+static void mr_statue_grab(const float gquat[4], const float figureQuat[4], float rel[4]) {
+    const float gInv[4] = { -gquat[0], -gquat[1], -gquat[2], gquat[3] };
+    mr_quat_mul(gInv, figureQuat, rel);
+    mr_quat_norm(rel);
+}
+
+static void mr_statue_pose(const float grip[3], const float gquat[4], const float rel[4], float heightM,
+                           float quat[4], float feet[3]) {
+    mr_quat_mul(gquat, rel, quat);
+    mr_quat_norm(quat);
+    const float upLocal[3] = { 0.0f, 1.0f, 0.0f };
+    float up[3];
+    mr_quat_rotate(quat, upLocal, up);
+    for (int k = 0; k < 3; k++) feet[k] = grip[k] - up[k] * heightM * 0.5f;
+}
+
+/* a figure's model-to-view matrix (row-major, GoldenEye's: v' = v * M): its feet in the play
+ * space, turned by quat (GoldenEye's character axes), or upright facing yaw when quat is
+ * NULL, heightM tall. Solo's room actors and a spectator's held copy. */
+static void mr_figure_view_mtx(const float feet[3], const float *quat, float yaw, float heightM, float outMtx[16]) {
     const float *hp = s_camHeadValid ? s_camHeadPos  : s_headPos;
     const float *hq = s_camHeadValid ? s_camHeadQuat : s_headQuat;
-    const float unscaledPerM = mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX) * MR_UNITS_PER_METRE;
-    const float s = (s_specHeldHeightM / 1.80f) * (unscaledPerM / 100.0f);
-    const float cy = std::cos(s_specHeldYaw), sy = std::sin(s_specHeldYaw);
-    /* GoldenEye character local axes: +X left, +Y up, +Z forward (-sin(yaw), 0, cos(yaw)) */
-    const float mxP[3] = { cy, 0.0f, sy }, myP[3] = { 0.0f, 1.0f, 0.0f }, mzP[3] = { -sy, 0.0f, cy };
-    const float dP[3] = { s_specHeldFeet[0] - hp[0], s_specHeldFeet[1] - hp[1], s_specHeldFeet[2] - hp[2] };
+    const float unscaledPerM = vr_mr_diorama_active()
+        ? (mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX) * MR_UNITS_PER_METRE)
+        : MR_UNITS_PER_METRE;
+    const float s = (heightM / 1.80f) * (unscaledPerM / 100.0f);
+    float mxP[3], myP[3], mzP[3];
+    if (quat) {
+        const float lx[3] = { 1.0f, 0.0f, 0.0f }, ly[3] = { 0.0f, 1.0f, 0.0f }, lz[3] = { 0.0f, 0.0f, 1.0f };
+        mr_quat_rotate(quat, lx, mxP);
+        mr_quat_rotate(quat, ly, myP);
+        mr_quat_rotate(quat, lz, mzP);
+    } else {
+        /* GoldenEye character local axes: +X left, +Y up, +Z forward (-sin(yaw), 0, cos(yaw)) */
+        const float cy = std::cos(yaw), sy = std::sin(yaw);
+        mxP[0] =  cy;  mxP[1] = 0.0f; mxP[2] = sy;
+        myP[0] = 0.0f; myP[1] = 1.0f; myP[2] = 0.0f;
+        mzP[0] = -sy;  mzP[1] = 0.0f; mzP[2] = cy;
+    }
+    const float dP[3] = { feet[0] - hp[0], feet[1] - hp[1], feet[2] - hp[2] };
     float ax[3], ay[3], az[3], t[3];
     mr_quat_inv_rotate(hq, mxP, ax);
     mr_quat_inv_rotate(hq, myP, ay);
@@ -583,6 +612,36 @@ extern "C" int vr_mr_spectator_held_view_mtx(int *slot, float outMtx[16]) {
     outMtx[13] = t[1] * unscaledPerM;
     outMtx[14] = t[2] * unscaledPerM;
     outMtx[15] = 1.0f;
+}
+
+/* A plucked player in the spectator's hand (owner, 2026-12-02: "it should just leave a
+ * copy playing as is but also show you a copy in your hand that is just animating the
+ * same way they are in the game at the time with their stats next to them on a panel"):
+ * slot -1 none; else the hand holding them, each tick. A new grab (another player or
+ * hand) takes them upright, facing the head, as a solo pluck does (mr_alloc_room_actor);
+ * then they turn with the hand. */
+extern "C" void vr_mr_spectator_held(int slot, int hand) {
+    float gpos[3], gq[4];
+    if (!s_specStereo || slot < 0 || hand < 0 || hand > 1 || !gevrVrGripPosePlay(hand, gpos, gq)) {
+        s_specHeldSlot = s_specHeldHand = -1;
+        return;
+    }
+    if (slot != s_specHeldSlot || hand != s_specHeldHand) {
+        float yaw = 0.0f, q[4];
+        if (s_headValid) yaw = mr_atan2(-(s_headPos[0] - gpos[0]), s_headPos[2] - gpos[2]);
+        mr_quat_from_yaw(yaw, q);
+        mr_statue_grab(gq, q, s_specHeldRel);
+        s_specHeldSlot = slot;
+        s_specHeldHand = hand;
+    }
+    mr_statue_pose(gpos, gq, s_specHeldRel, VR_MR_HELD_FIGURE_M, s_specHeldQuat, s_specHeldFeet);
+}
+
+/* the held copy's model-to-view matrix, as a room actor's (vr_mr_room_actor_view_mtx).
+ * 0 with none held. */
+extern "C" int vr_mr_spectator_held_view_mtx(int *slot, float outMtx[16]) {
+    if (s_specHeldSlot < 0 || !s_specStereo || !outMtx) return 0;
+    mr_figure_view_mtx(s_specHeldFeet, s_specHeldQuat, 0.0f, VR_MR_HELD_FIGURE_M, outMtx);
     if (slot) *slot = s_specHeldSlot;
     return 1;
 }
@@ -2204,7 +2263,7 @@ static int mr_alloc_room_actor(int entityId, int isBond, int hand, const float p
     a.entityId = entityId;
     a.state = VR_MR_ROOM_ACTOR_HELD;
     a.heldHand = hand;
-    a.heightM = 0.30f; /* 30 cm action-figure height in real room */
+    a.heightM = VR_MR_HELD_FIGURE_M; /* 30 cm action-figure height in real room */
     a.pos[0] = pos[0];
     a.pos[1] = pos[1] - a.heightM * 0.65f;
     a.pos[2] = pos[2];
@@ -2304,19 +2363,12 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
             GevrMrRoomActor &a = s_roomActors[heldSlot];
             s_actorHoldAge[heldSlot] += dt;
             /* Rotate held figurine 1:1 with the player's hand around his waist inside the palm */
-            mr_quat_mul(gquat, s_actorGrabRelQuat[heldSlot], s_actorHoldQuat[heldSlot]);
-            mr_quat_norm(s_actorHoldQuat[heldSlot]);
+            mr_statue_pose(holdTip, gquat, s_actorGrabRelQuat[heldSlot], a.heightM, s_actorHoldQuat[heldSlot], a.pos);
             s_actorUseQuat[heldSlot] = true;
 
-            const float upLocal[3]  = { 0.0f, 1.0f, 0.0f };
             const float fwdLocalZ[3] = { 0.0f, 0.0f, 1.0f };
-            float upPlay[3], fwdPlay[3];
-            mr_quat_rotate(s_actorHoldQuat[heldSlot], upLocal, upPlay);
+            float fwdPlay[3];
             mr_quat_rotate(s_actorHoldQuat[heldSlot], fwdLocalZ, fwdPlay);
-            const float pivotH = a.heightM * 0.50f;
-            a.pos[0] = holdTip[0] - upPlay[0] * pivotH;
-            a.pos[1] = holdTip[1] - upPlay[1] * pivotH;
-            a.pos[2] = holdTip[2] - upPlay[2] * pivotH;
             if (fwdPlay[0] * fwdPlay[0] + fwdPlay[2] * fwdPlay[2] > 0.04f) {
                 a.yaw = mr_atan2(-fwdPlay[0], fwdPlay[2]);
             }
@@ -2539,9 +2591,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
                     } else {
                         mr_quat_from_yaw(s_roomActors[grabbedSlot].yaw, actorQ);
                     }
-                    const float gInv[4] = { -gquat[0], -gquat[1], -gquat[2], gquat[3] };
-                    mr_quat_mul(gInv, actorQ, s_actorGrabRelQuat[grabbedSlot]);
-                    mr_quat_norm(s_actorGrabRelQuat[grabbedSlot]);
+                    mr_statue_grab(gquat, actorQ, s_actorGrabRelQuat[grabbedSlot]);
                     for (int k = 0; k < 4; k++) s_actorHoldQuat[grabbedSlot][k] = actorQ[k];
                     s_actorUseQuat[grabbedSlot] = true;
                 }
@@ -3155,15 +3205,28 @@ extern "C" int vr_mr_pluck_grip_busy(void) {
     return (s_hoverKind[0] != 0 || s_hoverKind[1] != 0) ? 1 : 0;
 }
 
-extern "C" int vr_mr_offhand_state(float *scaleOut, int *grippingOut) {
-    if (!vr_mr_active()) {
+/*
+ * Which hands draw an arm in the Diorama (gunfire.c gevrMrRenderOffHand). Bond's left watch
+ * arm on the off hand (0) ONLY while it is inside the MR game world (the Diorama's
+ * tabletop), hidden outside in real passthrough so the real hand is unobstructed. A
+ * spectator plucks with either hand (owner, 2026-12-03: "whichever hand I have it activated
+ * on, that one should have the arm model showing the gripping... the same R model, just
+ * flipped and mirrored without the watch"): each of its hands also while it points (its
+ * laser) or holds a player. Solo's main hand holds the gun: no arm of this kind.
+ */
+extern "C" int vr_mr_hand_state(int hand, float *scaleOut, int *grippingOut) {
+    if (!vr_mr_active() || hand < 0 || hand > 1) {
         return 0;
     }
-    /* Show Bond's virtual left watch arm ONLY while the tracked off-hand is inside the
-     * MR game world (Diorama tabletop or Window portal); hide it outside in real passthrough
-     * so your real hand is unobstructed. */
     float gpos[3], gquat[4];
-    if (!gevrVrGripPosePlay(0, gpos, gquat) || !mr_point_in_return_zone(gpos)) {
+    if (!gevrVrGripPosePlay(hand, gpos, gquat)) {
+        return 0;
+    }
+    const bool working = s_specStereo && (s_specPtrMode[hand] != 0 || s_specHeldHand == hand);
+    if (hand == 1 && !s_specStereo) {
+        return 0;
+    }
+    if (!working && !mr_point_in_return_zone(gpos)) {
         return 0;
     }
     if (scaleOut) {
@@ -3172,9 +3235,14 @@ extern "C" int vr_mr_offhand_state(float *scaleOut, int *grippingOut) {
             : 1.0f;
     }
     if (grippingOut) {
-        *grippingOut = (s_offHandCurl > 0.55f) ? 1 : 0;
+        *grippingOut = (s_specStereo && s_specHeldSlot >= 0 && s_specHeldHand == hand)
+                    || (hand == 0 && s_offHandCurl > 0.55f) ? 1 : 0;
     }
     return 1;
+}
+
+extern "C" int vr_mr_offhand_state(float *scaleOut, int *grippingOut) {
+    return vr_mr_hand_state(0, scaleOut, grippingOut);
 }
 
 extern "C" int vr_mr_room_actor_view_mtx(int slot, float outMtx[16]) {
@@ -3182,46 +3250,7 @@ extern "C" int vr_mr_room_actor_view_mtx(int slot, float outMtx[16]) {
         return 0;
     }
     const GevrMrRoomActor &a = s_roomActors[slot];
-    const float *hp = s_camHeadValid ? s_camHeadPos  : s_headPos;
-    const float *hq = s_camHeadValid ? s_camHeadQuat : s_headQuat;
-
-    const float unscaledPerM = vr_mr_diorama_active()
-        ? (mr_clamp(mr_scale(), VR_MR_DIORAMA_SCALE_MIN, VR_MR_DIORAMA_SCALE_MAX) * MR_UNITS_PER_METRE)
-        : MR_UNITS_PER_METRE;
-    const float s = (a.heightM / 1.80f) * (unscaledPerM / 100.0f);
-
-    float mxP[3], myP[3], mzP[3];
-    if (s_actorUseQuat[slot]) {
-        const float lx[3] = { 1.0f, 0.0f, 0.0f };
-        const float ly[3] = { 0.0f, 1.0f, 0.0f };
-        const float lz[3] = { 0.0f, 0.0f, 1.0f };
-        mr_quat_rotate(s_actorHoldQuat[slot], lx, mxP);
-        mr_quat_rotate(s_actorHoldQuat[slot], ly, myP);
-        mr_quat_rotate(s_actorHoldQuat[slot], lz, mzP);
-    } else {
-        const float cy = std::cos(a.yaw);
-        const float sy = std::sin(a.yaw);
-        /* GoldenEye character local axes: +X left, +Y up, +Z forward (-sin(yaw), 0, cos(yaw)) */
-        mxP[0] =  cy; mxP[1] = 0.0f; mxP[2] = sy;
-        myP[0] = 0.0f; myP[1] = 1.0f; myP[2] = 0.0f;
-        mzP[0] = -sy; mzP[1] = 0.0f; mzP[2] = cy;
-    }
-    const float dP[3]  = { a.pos[0] - hp[0], a.pos[1] - hp[1], a.pos[2] - hp[2] };
-
-    float ax[3], ay[3], az[3], t[3];
-    mr_quat_inv_rotate(hq, mxP, ax);
-    mr_quat_inv_rotate(hq, myP, ay);
-    mr_quat_inv_rotate(hq, mzP, az);
-    mr_quat_inv_rotate(hq, dP,  t);
-
-    /* GoldenEye Mtxf is row-major (v' = v * M): rows 0..2 are basis, row 3 is translation */
-    outMtx[0]  = ax[0] * s; outMtx[1]  = ax[1] * s; outMtx[2]  = ax[2] * s; outMtx[3]  = 0.0f;
-    outMtx[4]  = ay[0] * s; outMtx[5]  = ay[1] * s; outMtx[6]  = ay[2] * s; outMtx[7]  = 0.0f;
-    outMtx[8]  = az[0] * s; outMtx[9]  = az[1] * s; outMtx[10] = az[2] * s; outMtx[11] = 0.0f;
-    outMtx[12] = t[0] * unscaledPerM;
-    outMtx[13] = t[1] * unscaledPerM;
-    outMtx[14] = t[2] * unscaledPerM;
-    outMtx[15] = 1.0f;
+    mr_figure_view_mtx(a.pos, s_actorUseQuat[slot] ? s_actorHoldQuat[slot] : nullptr, a.yaw, a.heightM, outMtx);
     return 1;
 }
 

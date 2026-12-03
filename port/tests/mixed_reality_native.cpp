@@ -949,24 +949,63 @@ static void test_spectator_any_screen() {
         check(vr_mr_cycle_roof_cut() == 2 && VrMrDioramaRoofCut == 0, "the roof control while watching leaves the viewer's own alone");
     }
     {
-        /* a plucked player's live copy in the hand (chr.c gevrSpecHeldRender): a matrix
-         * only while one is held, sized by the height asked, gone with the table */
-        float m[16], m2[16];
+        /* a plucked player's live copy in the hand (chr.c gevrSpecHeldRender), held as
+         * solo's plucked characters are (owner, 2026-12-03: "an animated statue that I hold,
+         * so I should be able to twist and turn it around"): its waist in the palm, turning
+         * with the hand; gone when let go or off the table */
+        float m[16], m1[16], m2[16];
         int slot = -1;
-        const float feet[3] = { 0.1f, 1.0f, -0.4f };
+        const float gripPos[3] = { s_gripPos[1][0], s_gripPos[1][1], s_gripPos[1][2] };
+        const float gripQuat[4] = { s_gripQuat[1][0], s_gripQuat[1][1], s_gripQuat[1][2], s_gripQuat[1][3] };
         check(!vr_mr_spectator_held_view_mtx(&slot, m), "no copy in the hand until a player is plucked");
-        vr_mr_spectator_held(2, feet, 0.0f, 0.22f);
+        vr_mr_spectator_held(2, 1);
         check(vr_mr_spectator_held_view_mtx(&slot, m) && slot == 2, "the plucked player's copy has its matrix");
-        vr_mr_spectator_held(2, feet, 0.0f, 0.44f);
+        /* the model is 180 units tall, its waist at 90: where it is in the view */
+        auto waist = [](const float *mt, float out[3]) { for (int k = 0; k < 3; k++) out[k] = mt[12 + k] + 90.0f * mt[4 + k]; };
+        auto len3 = [](const float *v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); };
+        const float unitsPerM = len3(m) * 100.0f * 1.80f / VR_MR_HELD_FIGURE_M;
+        float w0[3], w1[3], w2[3];
+        waist(m, w0);
+        /* the hand turned over (half a turn about the world's X): the copy turns with it */
+        s_gripQuat[1][0] = 0.70710678f; s_gripQuat[1][1] = 0.0f; s_gripQuat[1][2] = 0.0f; s_gripQuat[1][3] = -0.70710678f;
+        vr_mr_spectator_held(2, 1);
+        vr_mr_spectator_held_view_mtx(&slot, m1);
+        waist(m1, w1);
+        const float upDot = (m[4] * m1[4] + m[5] * m1[5] + m[6] * m1[6]) / (len3(m + 4) * len3(m1 + 4));
+        check(upDot < -0.9f, "the hand turned over turns the copy over: it turns with the hand");
+        const float dw[3] = { w1[0] - w0[0], w1[1] - w0[1], w1[2] - w0[2] };
+        check(len3(dw) < 0.005f * unitsPerM, "turning the hand keeps the copy's waist in the palm");
+        /* the hand moved 10 cm: the copy with it */
+        s_gripPos[1][0] += 0.10f;
+        vr_mr_spectator_held(2, 1);
         vr_mr_spectator_held_view_mtx(&slot, m2);
-        const float a = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
-        const float b = std::sqrt(m2[0] * m2[0] + m2[1] * m2[1] + m2[2] * m2[2]);
-        check(a > 0.0f && nearf(b / a, 2.0f, 1e-3f) && nearf(m[12], m2[12], 1e-3f), "twice as tall, twice the size, the feet where they were");
-        vr_mr_spectator_held(-1, NULL, 0.0f, 0.0f);
+        waist(m2, w2);
+        const float dm[3] = { w2[0] - w1[0], w2[1] - w1[1], w2[2] - w1[2] };
+        check(std::fabs(len3(dm) - 0.10f * unitsPerM) < 0.005f * unitsPerM, "the copy goes where the hand goes");
+        check(nearf(len3(m2 + 4), len3(m + 4), 1e-4f), "a figure in the hand: solo's 30 cm");
+        std::memcpy(s_gripPos[1], gripPos, sizeof(gripPos));
+        std::memcpy(s_gripQuat[1], gripQuat, sizeof(gripQuat));
+        /* the arm on the hand that works (gunfire.c gevrMrRenderOffHand): the pointing one,
+         * the holding one, either hand */
+        {
+            float sc = 0.0f;
+            int gripping = 0;
+            const float far[3] = { 9.0f, 9.0f, 9.0f };
+            std::memcpy(s_gripPos[1], far, sizeof(far));
+            check(vr_mr_hand_state(1, &sc, &gripping) == 1 && gripping == 1, "the hand holding a player has its arm, gripping");
+            vr_mr_spectator_held(-1, -1);
+            check(vr_mr_hand_state(1, &sc, &gripping) == 0, "let go, away from the table and pointing at nothing: no arm");
+            const float a[3] = { 9.0f, 9.0f, 9.0f }, b[3] = { 9.0f, 8.0f, 9.0f };
+            vr_mr_spectator_pointer(1, 1, a, b);
+            check(vr_mr_hand_state(1, &sc, &gripping) == 1 && gripping == 0, "the pointing hand (its laser) has its arm");
+            vr_mr_spectator_pointer(1, 0, nullptr, nullptr);
+            std::memcpy(s_gripPos[1], gripPos, sizeof(gripPos));
+        }
         check(!vr_mr_spectator_held_view_mtx(&slot, m), "let go, no copy");
-        vr_mr_spectator_held(2, feet, 0.0f, 0.22f);
+        vr_mr_spectator_held(2, 1);
         vr_mr_spectator_diorama(0, 0);
         check(!vr_mr_spectator_held_view_mtx(&slot, m), "off the table (a player's eyes), no copy");
+        check(vr_mr_hand_state(1, nullptr, nullptr) == 0, "not watching: the main hand has no such arm (solo's holds the gun)");
         vr_mr_spectator_diorama(1, 0);
     }
 

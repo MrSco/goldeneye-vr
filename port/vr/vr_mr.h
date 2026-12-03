@@ -126,9 +126,13 @@ void vr_mr_spectator_board_hide(void);
 void vr_mr_spectator_board_title(const char *title, const char *clock);
 void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team);
 int  vr_mr_spectator_board_rows(void);
-/* a plucked player's live copy in the spectator's hand (chr.c gevrSpecHeldRender) */
-void vr_mr_spectator_held(int slot, const float feet[3], float yaw, float heightM);
+/* a plucked player's live copy in the spectator's hand (chr.c gevrSpecHeldRender), held as
+ * solo's plucked characters are (a statue turning with the hand): slot -1 none, each tick */
+void vr_mr_spectator_held(int slot, int hand);
 int  vr_mr_spectator_held_view_mtx(int *slot, float outMtx[16]);
+/* a hand's pointer, each frame: mode 0 off, 1 at nothing, 2 at a figure, 3 holding one,
+ * 4 at the arena's floor; from the hand to where it ends (play space) */
+void vr_mr_spectator_pointer(int hand, int mode, const float from[3], const float to[3]);
 
 /* Per-XR-frame head update & GL pass hooks (called from vr_openxr.cpp) */
 void vr_mr_update_head(const float leftPos[3], const float leftQuat[4],
@@ -172,6 +176,7 @@ float vr_mr_base_ring_nearness(void);
  * Plucked Room-Space Characters (Bond + Enemies running & fighting in room)
  * ============================================================================ */
 #define VR_MR_ROOM_MAX_ACTORS    8
+#define VR_MR_HELD_FIGURE_M      0.30f   /* a figure in the hand: solo's plucked ones, a spectator's */
 #define VR_MR_ROOM_ACTOR_HELD    0
 #define VR_MR_ROOM_ACTOR_FALLING 1
 #define VR_MR_ROOM_ACTOR_GROUND  2
@@ -247,6 +252,10 @@ int  vr_mr_world_to_play(const float worldPos[3], float outPlay[3]);
 int  vr_mr_pluck_take_haptic(int hand, float *ampOut, float *durOut);
 int  vr_mr_pluck_grip_busy(void);
 int  vr_mr_offhand_state(float *scaleOut, int *grippingOut);
+/* either hand's arm in the Diorama (gunfire.c gevrMrRenderOffHand): 1 drawn, its scale and
+ * whether it grips. The off hand (0, the watch arm) inside the game world; a spectator's
+ * either hand also while it points or holds a player. Solo's hand 1 holds the gun: none. */
+int  vr_mr_hand_state(int hand, float *scaleOut, int *grippingOut);
 
 #ifdef __cplusplus
 }
