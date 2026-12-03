@@ -2489,7 +2489,9 @@ static void netSendWorldSnapshot(ENetPeer *peer) {
 static bool netCombatClocksReady(void) {
     uint64_t now=sysGetMicroseconds();
     for(int i=0;i<GEVR_MAX_PLAYERS;i++) {
-        if(!netSlotIsLocalHuman(i) && i!=s_local_slot && netSlotOccupied(i) && s_client_peers[i]
+        /* a permanent spectator fires no shot to time: its clock holds no START (a
+         * browser tab in the background answers late, and the host waited on it) */
+        if(!netSlotIsLocalHuman(i) && i!=s_local_slot && netSlotOccupied(i) && !netSlotIsPermanentSpectator(i) && s_client_peers[i]
             && s_client_peers[i]->state==ENET_PEER_STATE_CONNECTED) {
             int sync = netSlotSyncIndex(i);
             if (sync < 0 || !netClockBest(&s_clock_sync[sync],now)) return false;
@@ -2634,6 +2636,8 @@ void netRoundNoticeTextFit(char *text, unsigned size, int narrow) {
     else if (need_ready && need_vote) snprintf(text,size,"%s",narrow ? "START: READY, VOTE" : "HOST REQUESTS READY / VOTES - START: MULTIPLAYER OPTIONS");
     else if (need_ready) snprintf(text,size,"%s",narrow ? "START: READY UP" : "HOST REQUESTS READY - START: READY UP");
     else if (need_vote) snprintf(text,size,"%s",narrow ? "START: VOTE" : "HOST REQUESTS VOTES - START: NEXT MAP / WEAPONS");
+    else if (s_start_requested && netHostStartWaitReason() == NET_START_WAIT_TEAMS)
+        snprintf(text,size,"%s",narrow ? "WAITING FOR TEAMS" : "WAITING FOR TEAMS - A SIDE IS OVER OR SHORT");
     else if (s_start_requested) snprintf(text,size,"%s",narrow ? "WAITING FOR READY" : "WAITING FOR PLAYERS TO READY UP / LOAD");
     else if (s_phase == NET_PHASE_WARMUP) {
         int seconds = netWarmupSecondsLeft();
@@ -2876,6 +2880,16 @@ static bool netWarmupSettingsChanged(void) {
             (pending.loadouts && memcmp(s_round.loadout[i], s_lobby_state.slots[i].loadout, 4))) return true;
     }
     return false;
+}
+
+/* What the host's requested START waits on, first gate first (netTryHostStartRequest's) */
+int netHostStartWaitReason(void) {
+    if (!netIsHost() || !s_start_requested) return NET_START_WAIT_NONE;
+    if (!netLobbyCanLaunch()) return NET_START_WAIT_READY;
+    if (!netTeamRosterReady()) return NET_START_WAIT_TEAMS;
+    if (!netAllLoaded()) return NET_START_WAIT_LOADING;
+    if (!netCombatClocksReady()) return NET_START_WAIT_CLOCKS;
+    return NET_START_WAIT_NONE;
 }
 
 static void netTryHostStartRequest(void) {
@@ -3569,12 +3583,44 @@ int gevrSpectating(void) {
     int cur = get_cur_playernum();
     return netSlotIsLocalHuman(cur) && netSlotIsSpectator(cur);
 }
+static int netBotsAtLatch(void);
 int netTeamRosterReady(void) {
     if (netModePve(s_lobby_state.config.mode)) return 1;
     uint8_t connected[GEVR_MAX_PLAYERS], team[GEVR_MAX_PLAYERS];
     /* a dedicated server's seat and permanent spectators play on no team */
-    for (int i=0;i<GEVR_MAX_PLAYERS;i++) { connected[i]=s_lobby_state.slots[i].connected && !netSlotIsPermanentSpectator(i); team[i]=s_lobby_state.slots[i].team; }
-    return netTeamRosterComplete(s_lobby_state.config.scenario, GEVR_MAX_PLAYERS, connected, team);
+    /* The humans' sides, and the bots the next round's latch gives them
+     * (netUpdateBots(true)): during a match the bots stand still, so a player
+     * who left one made a side short at the results, and the START that waited
+     * for the sides was the latch that would have filled them (2026-12-03 report,
+     * Team 4v4 after a player left). */
+    for (int i=0;i<GEVR_MAX_PLAYERS;i++) { connected[i]=s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && !netSlotIsPermanentSpectator(i); team[i]=s_lobby_state.slots[i].team; }
+    return netTeamRosterComplete(s_lobby_state.config.scenario, GEVR_MAX_PLAYERS, connected, team, netTeamPlacesHeld(), netBotsAtLatch());
+}
+/* The bots netUpdateBots(true) keeps or adds for the next round: its target,
+ * inside the places no human holds */
+static int netBotsAtLatch(void) {
+    const NetMatchConfig *c = &s_lobby_state.config;
+    if (c->mode != NET_MODE_DEATHMATCH || c->bot_mode == NET_BOT_OFF) return 0;
+    int slots = netConfigSlots(c), free_places = 0;
+    if (slots > GEVR_MAX_PLAYERS) slots = GEVR_MAX_PLAYERS;
+    for (int i = 0; i < slots; i++)
+        if (i != s_host_slot && (!s_lobby_state.slots[i].connected || s_lobby_state.slots[i].is_bot)) free_places++;
+    const int room = netConfigMaxPlayers(c) - netGetHumanPlayerCount();
+    int target = c->bot_mode == NET_BOT_FILL || c->bot_count > room ? room : c->bot_count;
+    if (target > free_places) target = free_places;
+    return target > 0 ? target : 0;
+}
+/* The places the sides need that watchers hold: each connection takes one of
+ * the match's slots, so with every slot needed a watcher leaves a side short */
+int netTeamPlacesHeld(void) {
+    const NetMatchConfig *c = &s_lobby_state.config;
+    if (!netScenarioHasTeams(c->scenario)) return 0;
+    int slots = netConfigSlots(c), watchers = 0;
+    if (slots > GEVR_MAX_PLAYERS) slots = GEVR_MAX_PLAYERS;
+    for (int i = 0; i < slots; i++)
+        if (s_lobby_state.slots[i].connected && netSlotIsPermanentSpectator(i)) watchers++;
+    const int held = netTeamRequiredPlayers(c->scenario) - (slots - watchers);
+    return held > 0 ? held : 0;
 }
 int netGetSlotTeam(int slot) { return slot >= 0 && slot < GEVR_MAX_PLAYERS ? s_lobby_state.slots[slot].team : NET_TEAM_NONE; }
 /* the team the slot plays on in the round loaded (its lobby team is the next round's) */

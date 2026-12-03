@@ -8,7 +8,8 @@
 void sysLogPrintf(s32 level, const char *fmt, ...) { (void)level; (void)fmt; }
 EXPORT float test_gain(int mode,float distance) { return netVoiceDistanceGain(mode,distance); }
 EXPORT int test_group(int running,int mode,int a_spec,int b_spec,int a_team,int b_team) { return netVoiceGroupsMatch(running,mode,a_spec,b_spec,a_team,b_team); }
-EXPORT int test_roster(int mode,const uint8_t *connected,const uint8_t *teams) { return netTeamRosterComplete(mode,GEVR_MAX_PLAYERS,connected,teams); }
+EXPORT int test_roster(int mode,const uint8_t *connected,const uint8_t *teams) { return netTeamRosterComplete(mode,GEVR_MAX_PLAYERS,connected,teams,0,0); }
+EXPORT int test_roster_held(int mode,const uint8_t *connected,const uint8_t *teams,int held,int fill) { return netTeamRosterComplete(mode,GEVR_MAX_PLAYERS,connected,teams,held,fill); }
 EXPORT int test_max_players(void) { return GEVR_MAX_PLAYERS; }
 EXPORT int test_game_scenario(int mode) { return netGameScenario(mode); }
 EXPORT int test_capacity(int mode,int team) { return netTeamCapacity(mode,team); }

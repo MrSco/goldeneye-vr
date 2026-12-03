@@ -77,14 +77,32 @@ static inline int netTeamCapacity(int scenario, int team) {
 static inline int netTeamRequiredPlayers(int scenario) {
     return netTeamCapacity(scenario, 0) + netTeamCapacity(scenario, 1);
 }
-static inline int netTeamRosterComplete(int scenario, int slots, const uint8_t *connected, const uint8_t *team) {
+/*
+ * The sides are full: each holds its scenario's count. held: the places a
+ * watcher (permanent spectator, a dedicated server's seat) takes out of the
+ * ones the players need, as every connection holds one of the eight. That
+ * many may stay empty, on either side, so 4v4 with a spectator plays 4 v 3;
+ * the exact rule had the host's START wait for an eighth player who could
+ * never come (2026-12-03 report: Quest host, browser spectator, "Waiting for
+ * ready" with everyone ready).
+ */
+/* fill: bots still to come (the next round's latch, net_core.c netUpdateBots),
+ * each to the side with more room, as netUpdateBots places them */
+static inline int netTeamRosterComplete(int scenario, int slots, const uint8_t *connected, const uint8_t *team, int held, int fill) {
     int counts[2] = {0,0};
     if (!netScenarioHasTeams(scenario)) return 1;
     for (int i=0;i<slots;i++) if (connected[i]) {
         if (team[i] > 1) return 0;
         counts[team[i]]++;
     }
-    return counts[0] == netTeamCapacity(scenario,0) && counts[1] == netTeamCapacity(scenario,1);
+    const int cap0 = netTeamCapacity(scenario,0), cap1 = netTeamCapacity(scenario,1);
+    if (counts[0] > cap0 || counts[1] > cap1) return 0;
+    for (; fill > 0 && counts[0] + counts[1] < cap0 + cap1; fill--) {
+        if (cap0 - counts[0] >= cap1 - counts[1]) counts[0]++;
+        else counts[1]++;
+    }
+    if (held <= 0) return counts[0] == cap0 && counts[1] == cap1;
+    return counts[0] > 0 && counts[1] > 0 && (cap0 - counts[0]) + (cap1 - counts[1]) <= held;
 }
 /* Proximity: full volume to 8 m, a cubic fade to silence at 25 m (world units are cm).
  * The old 30 m / 60 m curve with a 10% floor carried voices across whole MP maps. */

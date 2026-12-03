@@ -79,7 +79,7 @@ def build_core():
                  "netGetLocalDeviceKey","netGetSlotDeviceName","netBuildOf","netGetSlotBuild","netGetLocalBuild","netGetSlotAppVersion"})
     keep.update({"netSlotOwned","gevrNetOwnsSlot","netActingSlot","netSendHitReportAs","netSendOwnedMove","netIsRemotePlayerActive","netRemoteTrigger","netSlotIsBot","netGetHumanPlayerCount","netReleaseBotSlot","netAddBot","netUpdateBots","netBotPoints","netBotToReplace","netTeamHumans","netJoinerSide","netJoinSlot","gevrNetSlotIsBot","gevrNetBotRowsEditable"})
     keep.update({"netMapShotTime","netResetCombatEpoch","netWriteCombatIdentity","netReadCombatIdentity","netImportCombatIdentity","netSendClockTo","netClockTick","netReceiveClock","netExplosiveWeapon","netAcceptHit","netReceiveHitReport","netBeginLocalShot","netEndLocalShot","netMakeLocalHit","netNextLife","netAcceptRespawn","netSendRespawnEvent","netSendLocalPlayerMove","netLocalIsSpectator","netReceiveDamageEvent","netReceiveRespawn","netCombatClocksReady","netPveLoadGraceOver"})
-    keep.update({"netLobbyRule","netInMatchLobby","netLobbyRuleOn","netHostEnterLobby","netHostCanEnterLobby","netHostIdleReset","netLobbyReadyCount","netWarmupClockSeconds"})
+    keep.update({"netLobbyRule","netTeamPlacesHeld","netBotsAtLatch","netHostStartWaitReason","netInMatchLobby","netLobbyRuleOn","netHostEnterLobby","netHostCanEnterLobby","netHostIdleReset","netLobbyReadyCount","netWarmupClockSeconds"})
     keep.update({"netSlotHandicapIndex","netSetSlotHandicap","netGetSlotHandicap","netRoundHandicapIndex","netSlotHandicapEditable","netLobbySetHandicapSlot","netHostSetSlotHandicap","netSyncRoundHandicaps","netSlotHandicapJoined","netGetActiveSlotTeam"})
     keep.update({"netPeerSlotMask","netPeerOwnsSlot","netPeerAttachSlot","netPeerDetachSlot","netPeerPrimarySlot","netPeerSeenBefore","netSlotSyncIndex","netPeerVoiceSameGroup","netLocalSlotCount","netSlotIsLocalHuman","gevrNetSlotIsLocalHuman","netLocalSeatOfSlot","netSlotOfLocalSeat","netGetSlotOwner","gevrLocalViewCount","gevrLocalViewIndex","netSetLocalDesiredCount","netSetLocalSeatConfig","netTakeLocalGuestNotice","netLobbySetReadySlot","netLobbySetCharacterSlot","netLobbySetLoadoutSlot","netLobbySetTeamSlot","netSetVoteSlot","netRemoveLocalSlotEntry","netLocalGuestStartsSpectating","netHostDropSingleSlot","netSendLocalGuestReply","netRequestAddLocalGuest","netRequestRemoveLocalGuest","netReceiveLocalGuest","netCleanName","netSetJoinerName"})
     replacements=[]
@@ -409,6 +409,7 @@ class MultiplayerNativeTests(unittest.TestCase):
                 self.assertEqual(self.lib.test_damage(scenario,0,0,0,1),1)
     def test_late_join_snapshot(self): self.assertEqual(self.core.test_core_late_join_snapshot(),0)
     def test_eight_slots_packets_teams_and_pads(self): self.assertEqual(self.core.test_core_eight_slots(),0)
+    def test_team_spectator_place(self): self.assertEqual(self.core.test_core_team_spectator_place(),0)
     def test_bot_roster(self): self.assertEqual(self.core.test_core_bot_roster(),0)
     def test_bot_join_and_election(self): self.assertEqual(self.core.test_core_bot_join(),0)
     def test_bot_join_keeps_teams_within_capacity(self): self.assertEqual(self.core.test_core_bot_join_teams(),0)
@@ -468,6 +469,20 @@ class MultiplayerNativeTests(unittest.TestCase):
             self.assertEqual(self.lib.test_roster(mode,connected,chosen),1)
             chosen[0]=2; self.assertEqual(self.lib.test_roster(mode,connected,chosen),0)
             chosen[0]=1; self.assertEqual(self.lib.test_roster(mode,connected,chosen),0)
+    def test_rosters_short_by_watchers(self):
+        slots = self.lib.test_max_players()
+        # a watcher holds a place the sides need: that many may stay empty, on either side, none over
+        for teams,held,want in (([0,0,0,0,1,1,1],1,1),([0,0,0,1,1,1,1],1,1),([0,0,0,0,1,1],1,0),([0,0,0,0,1,1],2,1),([0,0,0,0,0,1,1],1,0),([0,0,0,0],4,0)):
+            connected = (C.c_uint8*slots)(*([1]*len(teams)+[0]*(slots-len(teams))))
+            chosen = (C.c_uint8*slots)(*(teams+[2]*(slots-len(teams))))
+            self.assertEqual(self.lib.test_roster_held(9,connected,chosen,held,0),want,(teams,held))
+    def test_rosters_filled_by_the_latchs_bots(self):
+        slots = self.lib.test_max_players()
+        # bots still to come go to the side with more room; a side over stays refused
+        for mode,teams,held,fill,want in ((9,[0,1],0,6,1),(9,[0,1],0,5,0),(9,[0,1],1,5,1),(9,[0,0,0,0,0],0,3,0),(6,[1],0,3,1),(6,[1,1],0,2,0),(5,[],0,4,1)):
+            connected = (C.c_uint8*slots)(*([1]*len(teams)+[0]*(slots-len(teams))))
+            chosen = (C.c_uint8*slots)(*(teams+[2]*(slots-len(teams))))
+            self.assertEqual(self.lib.test_roster_held(mode,connected,chosen,held,fill),want,(mode,teams,held,fill))
     def test_team_capacity_and_friendly_fire(self):
         for mode,red,blue in ((5,2,2),(6,3,1),(7,2,1),(8,3,3),(9,4,4)):
             self.assertEqual(self.lib.test_capacity(mode,0),red); self.assertEqual(self.lib.test_capacity(mode,1),blue)

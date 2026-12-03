@@ -270,7 +270,13 @@ extern "C" void gevrNativePauseRender(void) {
         snprintf(view.status,sizeof(view.status),"%s",view.host?"Lobby: set up, then start":"Lobby: ready up");
     if(!view.coop && !view.countdown) {
         int seconds=netWarmupSecondsLeft();
-        if(view.startRequested)snprintf(view.status,sizeof(view.status),"Waiting for ready / loading players");
+        if(view.startRequested) {
+            /* the gate the START waits on: a side short or over is no one's READY */
+            const int wait=netHostStartWaitReason();
+            snprintf(view.status,sizeof(view.status),"%s",wait==NET_START_WAIT_TEAMS?"Waiting for teams: a side is over or short":
+                     wait==NET_START_WAIT_LOADING?"Waiting for players to load":
+                     wait==NET_START_WAIT_CLOCKS?"Waiting for players' connections":"Waiting for ready / loading players");
+        }
         else if(seconds>0)snprintf(view.status,sizeof(view.status),"Warmup %d:%02d - host can start early",seconds/60,seconds%60);
     }
     gevrPauseLocalGauges(view.gauges);

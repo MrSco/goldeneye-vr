@@ -73,6 +73,9 @@ void netBeginLocalShot(void);
 void netEndLocalShot(void);
 int netVoiceSlotSpectating(int slot);
 int netTeamRosterReady(void);
+enum { NET_START_WAIT_NONE, NET_START_WAIT_READY, NET_START_WAIT_TEAMS, NET_START_WAIT_LOADING, NET_START_WAIT_CLOCKS };
+int netHostStartWaitReason(void);   /* what the host's requested START waits on */
+int netTeamPlacesHeld(void);   /* the places a team match needs that its watchers hold (net_core.c) */
 void netLobbySetTeam(unsigned char team);
 int netTeamScore(int team);
 int netDamageAllowed(int attacker, int target);

@@ -1551,6 +1551,57 @@ EXPORT int test_core_player_count(void) {
     return 0;
 }
 
+/* 2026-12-03 report: a Quest host's Team 4v4 with a browser spectator. Every
+ * connection holds one of the eight slots, so the sides could fill to 4 v 3 at
+ * most, and the exact roster rule held START at "Waiting for ready" for good. */
+EXPORT int test_core_team_spectator_place(void) {
+    fixture(NET_SCENARIO_4V4);
+    for(int i=4;i<GEVR_MAX_PLAYERS;i++) {s_lobby_state.slots[i].connected=1;s_lobby_state.slots[i].ready=1;s_lobby_state.slots[i].loaded=1;}
+    s_max_players=GEVR_MAX_PLAYERS;   /* the match's eight places */
+    s_lobby_state.slots[7].spectator=NET_SPECTATOR_PERMANENT;s_lobby_state.slots[7].ready=0;
+    CHECK(netTeamPlacesHeld()==1);
+    for(int i=0;i<4;i++) CHECK(netSetSlotTeam(i,NET_TEAM_RED));
+    for(int i=4;i<7;i++) CHECK(netSetSlotTeam(i,NET_TEAM_BLUE));
+    for(int i=1;i<7;i++) s_lobby_state.slots[i].ready=1;   /* a team pick takes READY back */
+    CHECK(netTeamRosterReady() && netRoundRosterReady());
+    /* the watcher's place is the only one that may stay empty */
+    CHECK(netSetSlotTeam(6,NET_TEAM_RED)==0 || !netTeamRosterReady());
+    CHECK(netSetSlotTeam(6,NET_TEAM_BLUE) && netTeamRosterReady());
+    s_lobby_state.slots[6].ready=1;s_lobby_state.slots[6].connected=0;
+    CHECK(!netTeamRosterReady());
+    /* the host is told which gate holds START */
+    s_start_requested=true;
+    CHECK(netHostStartWaitReason()==NET_START_WAIT_TEAMS);
+    s_lobby_state.slots[6].connected=1;
+    CHECK(netHostStartWaitReason()==NET_START_WAIT_NONE);
+    s_lobby_state.slots[5].ready=0;
+    CHECK(netHostStartWaitReason()==NET_START_WAIT_READY);
+    s_start_requested=false;
+    /* no watcher: the exact rule stands */
+    s_lobby_state.slots[7].spectator=NET_SPECTATOR_NONE;s_lobby_state.slots[5].ready=1;
+    CHECK(netTeamPlacesHeld()==0 && !netTeamRosterReady());
+    /* a 2v2 in eight places has room for its four around a watcher */
+    fixture(5);s_lobby_state.config.max_players=8;
+    s_lobby_state.slots[4].connected=1;s_lobby_state.slots[4].spectator=NET_SPECTATOR_PERMANENT;
+    CHECK(netTeamPlacesHeld()==0);
+    /* the same report's other wait: a player left a Team 4v4 during the match.
+     * The bots stand still in a match, so the results found blue a place short,
+     * and the bot that fills it comes with the START's latch, which waited for it. */
+    fixture(NET_SCENARIO_4V4);s_max_players=GEVR_MAX_PLAYERS;s_lobby_state.config.bot_mode=NET_BOT_FILL;
+    s_lobby_state.slots[0].team=NET_TEAM_RED;s_lobby_state.slots[1].team=NET_TEAM_BLUE;
+    for(int i=2;i<7;i++) {NetLobbySlot *b=&s_lobby_state.slots[i];b->connected=b->ready=b->loaded=b->is_bot=1;b->team=i<5?NET_TEAM_RED:NET_TEAM_BLUE;}
+    s_lobby_state.slots[2].connected=1;s_lobby_state.slots[3].connected=1;
+    s_lobby_state.slots[7].connected=0;   /* the leaver's place */
+    s_state=NET_STATE_INGAME;s_phase=NET_PHASE_IN_PROGRESS;s_match_ended=true;
+    CHECK(netBotsAtLatch()==6 && netTeamRosterReady() && netRoundRosterReady());
+    s_start_requested=true;CHECK(netHostStartWaitReason()==NET_START_WAIT_NONE);s_start_requested=false;
+    /* no bots: the place stays empty, and START waits for the sides */
+    s_lobby_state.config.bot_mode=NET_BOT_OFF;
+    CHECK(netBotsAtLatch()==0 && !netTeamRosterReady());
+    s_match_ended=false;
+    return 0;
+}
+
 static ENetHost eight_host;
 EXPORT int test_core_eight_slots(void) {
     fixture(NET_SCENARIO_4V4);
