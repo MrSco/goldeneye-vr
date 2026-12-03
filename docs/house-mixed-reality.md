@@ -229,6 +229,67 @@ The runtime's extension list (`available:` lines in the log) shows:
 - **The owner's scan stays private:** it isn't committed to this repo. Fixtures in
   the repo are hand-made houses.
 
+### Step 2 design: the house as GoldenEye collision tiles, pads and props
+
+From a map of the engine (2026-12-03):
+
+**Collision tiles (stan).** The house is added to the theme level's own stan while
+it loads: `ob.c` `gevrConvertStan`, while the whole bank is still free.
+- **Placement:** in an unused corner of the level's coordinates.
+- **Room ids:** one contiguous run per house room id, each id between
+  `g_MaxNumRooms` and 139.
+- **Tiles are triangles.** The inside test, height and midpoint all use a tile's
+  first three points.
+- **Shading:** `mid.half` 0x0FFF, or guards are drawn dark.
+- **Winding:** the interior is left of every edge.
+- **Links:** stay within 512 KB of `standTileStart`.
+- **The level keeps its own tiles and pads,** so its doors and glass stay valid.
+- **The triangles** come from each room's outline, triangulated. Doorways join two
+  rooms' outlines with a quad (the two rooms' frames of one door). A door into
+  unscanned space gets a short stub out of its room.
+
+**Tile edges are walls of infinite height** for line of sight and shots. So the
+furniture is not cut out of the floor tiles: a couch would block shots up to the
+ceiling. Instead, each piece of furniture becomes an invisible obstacle prop with its
+real height, as GoldenEye's crates are. Then:
+- guards walk round it (`stanTestVolume` tests props);
+- shots and sight pass over a low couch and not through a tall shelf
+  (`stanTestLineUnobstructed` tests props' heights).
+
+**Pads and waypoints** come from the walkable grid (`gevr_house_nav.c`):
+- rooms on one floor are walkable;
+- furniture, grown by a guard's body, is not;
+- rugs and wall shelves don't block;
+- walls block steps except at door and gap frames;
+- windows never link;
+- a door to nowhere scanned is walkable 0.6 m out of it.
+
+`gevr_arena.c`'s per-tile graph is not used: it would put waypoints inside
+furniture, and a pad per tile and per edge would be thousands.
+
+**Rooms and drawing.** Characters are drawn only in rooms the portal walk marks as
+rendered, so each house room is forced onto the draw list. Hearing
+(`bgRoomsSharePortal`) and sound paths (`gevrSndPathDistance`) need the house's own
+room connections. `RoomPropListBlockIndices` must be sized to `MAXROOMCOUNT`.
+
+**Unscanned space between rooms** (the owner's upstairs hallway is not a Space Setup
+room) is handled the way GoldenEye handles unseen guards:
+- doors into unscanned space are linked by off-stage waypoint links, and guards
+  cross them only by "magic" travel, out of sight;
+- the same doors are where guards come in out of sight.
+
+The scan screen asks for hallways to be scanned as rooms, for guards walking in
+view.
+
+**Bullets.** The player's shots test BG triangles first and the stan edge after, and
+guards' shots test stan only. With no BG, house walls (unlinked edges) stop shots.
+Decals on house surfaces need their own path, since there are no BG triangles.
+
+On the owner's scan, the grid (25 cm) gives:
+- **downstairs:** room 4 mostly connected (301 of 388 cells; furniture cuts off
+  small pockets);
+- **upstairs:** rooms 0 and 3 connected; room 1 has no scanned way in.
+
 ## Open questions and risks
 
 - Tracking over a whole house: how far Quest keeps one play space stable when

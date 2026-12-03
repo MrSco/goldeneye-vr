@@ -1,0 +1,59 @@
+/*
+ * Where a guard can stand and walk in the scanned home (docs/house-mixed-reality.md).
+ *
+ * One floor of the house as a grid of square cells: a cell is walkable when it is
+ * inside a room on that floor (or in a doorway between two) and not under
+ * furniture, and two neighbouring cells link when no wall stands between their
+ * centres, except where a door or an open gap is. Windows never link.
+ *
+ * GoldenEye's collision tiles and pads for the house are made from this grid.
+ */
+#ifndef GEVR_HOUSE_NAV_H
+#define GEVR_HOUSE_NAV_H
+
+#include "gevr_house.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define GEVR_NAV_MAX_CELLS  65536
+
+/* a cell's flags */
+enum {
+    GEVR_NAV_WALK  = 1,   /* a guard can stand here */
+    GEVR_NAV_LINKX = 2,   /* walks to the +x neighbour */
+    GEVR_NAV_LINKZ = 4,   /* walks to the +z neighbour */
+    GEVR_NAV_DOOR  = 8    /* in a doorway (between rooms, or into one) */
+};
+
+typedef struct GevrNavGrid {
+    float cell;           /* metres per side */
+    float minX, minZ;     /* the corner of cell (0, 0) */
+    int   nx, nz;
+    float floorY;         /* this floor's height */
+    unsigned char *flags; /* nx * nz, row by row (index = iz * nx + ix) */
+    signed char   *room;  /* the room each cell is in, -1 none (a doorway between two) */
+} GevrNavGrid;
+
+/* the grid of the floor at floorY (rooms within 0.5 m of it): 0, or -1 (no room on
+ * that floor, too big, out of memory) and an empty grid */
+int  gevrNavBuild(GevrNavGrid *g, const GevrHouse *h, float floorY, float cell);
+void gevrNavFree(GevrNavGrid *g);
+
+/* the cell at a point, or -1 outside the grid */
+int  gevrNavCellAt(const GevrNavGrid *g, float x, float z);
+void gevrNavCellCentre(const GevrNavGrid *g, int cell, float *x, float *z);
+int  gevrNavWalkable(const GevrNavGrid *g, int cell);
+/* a and b are side by side and linked */
+int  gevrNavLinked(const GevrNavGrid *g, int a, int b);
+/* the walkable cells reachable from cell (a breadth-first walk): their count, and
+ * each one's distance in steps in dist (nx * nz ints, -1 unreachable) when given */
+int  gevrNavReach(const GevrNavGrid *g, int cell, int *dist);
+int  gevrNavWalkableCount(const GevrNavGrid *g);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
