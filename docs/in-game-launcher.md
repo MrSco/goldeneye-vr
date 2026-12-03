@@ -120,9 +120,14 @@ and options live in the game's menus. One release at the end.
      (`gevrMpForgetSession`). Open: a test that clicks the lobby's
      Leave match (the rig's mouse does not reach the in-game ImGui window
      yet); the resume restarts are tested by writing the marker.
-   - Next in the folders: other campaigns' games (a restart into the
-     campaign), the soft keyboard on visionOS (`vosKeyboardOpen` for the
-     game's text boxes) and the mobile web, and the Coop and Local folders.
+   - **Done: other campaigns' games.** With that campaign's ROM installed,
+     A (START: watch) chooses it for the next start and restarts with the
+     code on the resume marker (`gevrResumeSetArg`, "join:CODE"); the new
+     run joins at the title, the folder open. Without the ROM the info line
+     says to add it in Options > Mods.
+   - Next in the folders: the soft keyboard on visionOS (`vosKeyboardOpen`
+     for the game's text boxes) and the mobile web, and the Coop and Local
+     folders.
    - Then delete the launcher frame (what remains: Add your ROM and the
      save check's question), rename the rest of `vr_launcher.cpp`.
    - Not yet in the game: the unranked warning at START (ghost race, the
