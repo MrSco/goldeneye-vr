@@ -174,6 +174,10 @@ static void gevrSpectateControlsPage(const ImVec4 &gold);   // Controls > Specta
 bool vr_begin_eye_render();           // vr_openxr.cpp
 void vr_end_eye_render();
 
+// Options > Mods' campaign state (defined after this namespace), for the online engine in it
+static void gevrCampaignsTick(Uint32 nowMs);
+static void gevrCampaignChoose(int campaign);
+
 namespace {
 
 const int kTexW = 1280;
@@ -3544,8 +3548,10 @@ extern "C" int gevrOnlineGameGet(int i, GevrOnlineGame *out)
     // another campaign's party: the game plays the campaign it booted (Restart Game to change it)
     const bool same = game.campaign == VrCampaign;
     out->otherCampaign = same ? -1 : game.campaign;
-    out->canJoin = same && game.maxPlayers - game.players >= localNeed;
-    out->canWatch = same && game.maxPlayers - game.players >= 1;
+    out->canSwitch = !same && game.campaign >= 0 && game.campaign < GEVR_CAMPAIGN_COUNT &&
+                     s_campaignInstalled[game.campaign] && gevrCampaignCoop(game.campaign);
+    out->canJoin = (same || out->canSwitch) && game.maxPlayers - game.players >= localNeed;
+    out->canWatch = (same || out->canSwitch) && game.maxPlayers - game.players >= 1;
     return 1;
 }
 
@@ -3560,6 +3566,7 @@ extern "C" void gevrOnlineListRefresh(void)
 
 extern "C" void gevrOnlineListTick(void)
 {
+    gevrCampaignsTick(SDL_GetTicks());   // which other campaigns' games a join can restart into
     if (s_mp.lastListMs == 0 || SDL_GetTicks() - s_mp.lastListMs > 8000) gevrOnlineListRefresh();
 }
 
@@ -3574,6 +3581,22 @@ extern "C" void gevrOnlineJoinCode(const char *code, int spectate)
     if (c.empty()) return;
     vr_log("online: %s %s", spectate ? "watch" : "join", c.c_str());
     gevrMpJoinCode(c, spectate != 0, spectate ? "Looking up the game to watch..." : "Looking up the game...");
+}
+
+extern "C" void gevrOnlineJoinGame(int i, int spectate)
+{
+    GevrOnlineGame g;
+    if (!gevrOnlineGameGet(i, &g) || !(spectate ? g.canWatch : g.canJoin)) return;
+    if (g.otherCampaign < 0) {
+        gevrOnlineJoinCode(g.code, spectate);
+        return;
+    }
+    // the party's campaign, which only a fresh boot loads: chosen for the next start, and
+    // the new run joins the game from the Online folder (gevrOnlineFrontTick)
+    vr_log("online: %s %s in %s: restarting into it", spectate ? "watch" : "join", g.code, gevrCampaignTitle(g.otherCampaign));
+    gevrCampaignChoose(g.otherCampaign);
+    gevrResumeSetArg((std::string(spectate ? "watch:" : "join:") + g.code).c_str());
+    gevrRestartTo(GEVR_RESUME_ONLINE);
 }
 
 extern "C" int gevrOnlineJoining(void)
@@ -3683,6 +3706,17 @@ static bool gevrOnlineFrontTick()
     if (netIsActive() && (netIsHost() || s_frontJoined || netGetState() == NET_STATE_MIGRATING)) return false;
     if (gevrFriendsJoinPending() && !gevrOnlineAvailable())
         vr_log("online: friend's lobby %s not joined: this campaign has no online play", gevrFriendsTakeJoin().c_str());
+    static bool resumeTaken;   // a restart into another campaign to join its game (gevrOnlineJoinGame)
+    if (!resumeTaken && gevrResumeIs(GEVR_RESUME_ONLINE)) {
+        resumeTaken = true;
+        const std::string arg = gevrResumeArg();
+        const bool watch = arg.rfind("watch:", 0) == 0;
+        if ((watch || arg.rfind("join:", 0) == 0) && gevrOnlineAvailable() && !netIsActive()) {
+            const std::string code = arg.substr(arg.find(':') + 1);
+            gevrOnlineJoinCode(code.c_str(), watch);
+            s_onlineShow = GEVR_ONLINE_SHOW_JOIN;
+        }
+    }
     s_engineInGame = true;
     const GevrOnlineShow show = gevrOnlineTick(s_onlineStart, true);
     if (show != GEVR_ONLINE_SHOW_NONE) s_onlineShow = show;

@@ -13,7 +13,14 @@
 #define RESUME_STALE_SECONDS 300
 
 static char s_where[32];
+static char s_arg[32];       /* what the place is to do there (gevrResumeSetArg), this run's */
+static char s_nextArg[32];   /* for the next run, written with the place */
 static int s_read;
+
+void gevrResumeSetArg(const char *arg)
+{
+	snprintf(s_nextArg, sizeof(s_nextArg), "%s", arg ? arg : "");
+}
 
 void gevrResumeSet(const char *where)
 {
@@ -23,28 +30,32 @@ void gevrResumeSet(const char *where)
 		sysLogPrintf(LOG_WARNING, "resume: could not write %s", RESUME_FILE);
 		return;
 	}
-	fprintf(f, "%s %lld\n", where && where[0] ? where : "-", (long long)time(NULL));
+	fprintf(f, "%s %lld%s%s\n", where && where[0] ? where : "-", (long long)time(NULL), s_nextArg[0] ? " " : "", s_nextArg);
 	fclose(f);
-	sysLogPrintf(LOG_NOTE, "resume: the next run opens %s", where && where[0] ? where : "the title");
+	sysLogPrintf(LOG_NOTE, "resume: the next run opens %s%s%s", where && where[0] ? where : "the title",
+	             s_nextArg[0] ? ", to " : "", s_nextArg);
+	s_nextArg[0] = '\0';
 }
 
 const char *gevrResumeWhere(void)
 {
 	if (!s_read) {
 		char where[32] = "";
+		char arg[32] = "";
 		long long written = 0;
 		const char *path = fsFullPath(RESUME_FILE);
 		FILE *f = fopen(path, "r");
 
 		s_read = 1;
 		if (f) {
-			const int n = fscanf(f, "%31s %lld", where, &written);
+			const int n = fscanf(f, "%31s %lld %31s", where, &written, arg);
 
 			fclose(f);
 			remove(path);
-			if (n == 2 && strcmp(where, "-") != 0 && (long long)time(NULL) - written < RESUME_STALE_SECONDS) {
+			if (n >= 2 && strcmp(where, "-") != 0 && (long long)time(NULL) - written < RESUME_STALE_SECONDS) {
 				snprintf(s_where, sizeof(s_where), "%s", where);
-				sysLogPrintf(LOG_NOTE, "resume: restarted to %s", s_where);
+				snprintf(s_arg, sizeof(s_arg), "%s", n == 3 ? arg : "");
+				sysLogPrintf(LOG_NOTE, "resume: restarted to %s%s%s", s_where, s_arg[0] ? ", to " : "", s_arg);
 			}
 		}
 	}
@@ -54,4 +65,10 @@ const char *gevrResumeWhere(void)
 int gevrResumeIs(const char *where)
 {
 	return where && strcmp(gevrResumeWhere(), where) == 0;
+}
+
+const char *gevrResumeArg(void)
+{
+	gevrResumeWhere();
+	return s_arg;
 }

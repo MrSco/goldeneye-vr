@@ -376,7 +376,7 @@ static void onlineChoose(const OnlineRow *r)
             {
                 GevrOnlineGame g;
 
-                if (gevrOnlineGameGet(r->id, &g) && g.canJoin) gevrOnlineJoinCode(g.code, 0);
+                if (gevrOnlineGameGet(r->id, &g) && g.canJoin) gevrOnlineJoinGame(r->id, 0);
                 else mpwatchPlayBeep();
             }
             else if (r->id >= ROW_RECENT)
@@ -423,7 +423,7 @@ static void onlineStart(const OnlineRow *rows, s32 count, s32 cursor)
         if (gevrOnlineGameGet(rows[cursor].id, &g) && g.canWatch)
         {
             frontPanelChosenSound();
-            gevrOnlineJoinCode(g.code, 1);
+            gevrOnlineJoinGame(rows[cursor].id, 1);
             return;
         }
     }
@@ -640,7 +640,9 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL, s32 vx, s32 vy, s32 vw, s32 vh)
 
         if (gevrOnlineGameGet(rows[cursor].id, &g))
         {
-            if (g.otherCampaign >= 0) snprintf(info, sizeof(info), "Another campaign: restart into it to join");
+            if (g.otherCampaign >= 0)
+                snprintf(info, sizeof(info), "%s", g.canSwitch ? "Another campaign's: A restarts into it and joins"
+                                                               : "Another campaign's: add its ROM in Options > Mods");
             else snprintf(info, sizeof(info), "%s%s%s  A: Join  START: Watch", g.dedicated ? "Server. " : "", g.note,
                           g.note[0] ? "." : "");
         }

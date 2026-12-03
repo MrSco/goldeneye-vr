@@ -21,6 +21,9 @@ extern "C" {
 #endif
 
 void gevrResumeSet(const char *where);
+/* what the next run is to do there, one word ("join:CODE": the Online folder joins
+ * that game), written with the place by the next gevrResumeSet */
+void gevrResumeSetArg(const char *arg);
 /* restart the app (vr_launcher.cpp: Android's activity, the PC's process, the
  * web page; iOS closes), the new run opening there */
 void gevrRestartTo(const char *where);
@@ -32,6 +35,8 @@ void gevrLeaveMatch(void);
 const char *gevrResumeWhere(void);
 /* whether this run was restarted to that place */
 int gevrResumeIs(const char *where);
+/* that place's word (gevrResumeSetArg), "" when none */
+const char *gevrResumeArg(void);
 
 #ifdef __cplusplus
 }

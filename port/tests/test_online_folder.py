@@ -18,12 +18,17 @@ hidden PC build with a player's pad and pointer:
      connection begun. A fake lobby service here answers 4 s late;
   j. typing a code, a pad's B ends the typing (the pads reach nothing else while
      a box takes text): B again to the main sheet, again out of the folder;
-  k. typing a code, PREVIOUS clicked: the typing ends and the sheet goes back.
+  k. typing a code, PREVIOUS clicked: the typing ends and the sheet goes back;
+  l. a restart for a game (gevr_resume.txt "online ... join:CODE"): the new run
+     joins it at the title, the folder open;
+  m. another campaign's game in Open Games (Goldfinger 64's, its ROM installed):
+     A chooses that campaign and restarts, and the new run joins the game.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them; without
 them it skips. Nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK): the code's
 lookup fails, which is not what is checked.
 """
 import http.server
+import os
 import shutil
 import subprocess
 import sys
@@ -74,9 +79,11 @@ class SlowLobby(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    LOBBIES = '[]'   # the open games the list gets (JSON)
+
     def do_GET(self):
         SlowLobby.seen.append(f'{self.command} {self.path}')
-        self.reply('{"lobbies":[]}')
+        self.reply('{"lobbies":%s}' % SlowLobby.LOBBIES)
 
     seen = []   # "METHOD path", every request
 
@@ -126,6 +133,50 @@ def with_host(build, rom, folder, client):
 
 def script(lines):
     return '\n'.join(lines) + '\n'
+
+
+def find_gf():
+    for p in (os.environ.get('GEVR_GF_ROM'),
+              Path(os.environ.get('USERPROFILE', '~')) / 'Documents/other_projects/goldfinger64/goldfinger64.z64'):
+        if p and Path(p).is_file():
+            return Path(p)
+    return None
+
+
+# Open Games (the main sheet's third row), then the first game (below Servers) and A
+OTHER = TO_FOLDER + ['21000 pad dpdown 100', '21500 pad dpdown 100', '22300 pad a 100', '25000 pad dpdown 100',
+                     '26000 pad a 100', '45000 quit']
+
+
+def kill_copies(folder):
+    """a restarted copy outlives the run that started it: ended here"""
+    subprocess.run(['powershell', '-NoProfile', '-Command',
+                    f"Get-CimInstance Win32_Process | Where-Object {{ $_.ExecutablePath -like '{folder}\\*' }} | "
+                    "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"], capture_output=True)
+
+
+def other_campaign(build, rom, gf, folder, lobby):
+    """m. Goldfinger 64's party in GoldenEye's Open Games, its ROM installed: A chooses that
+    campaign and restarts; the new run (the PC's own restart) boots it and joins the party"""
+    SlowLobby.LOBBIES = ('[{"code":"GFPARTY1","name":"Gold Party","stage":0,"weapons":0,"players":1,'
+                         '"maxPlayers":4,"phase":"waiting","campaign":1}]')
+    SlowLobby.seen.clear()
+    folder.mkdir(parents=True)
+    shutil.copy2(gf, folder / 'goldfinger64.z64')   # where the launcher's picker puts it (dataDir, the base)
+    try:
+        code, first = run(build, rom, folder, script(OTHER), env_extra=lobby)
+        assert 'online: join GFPARTY1 in Goldfinger 64: restarting into it' in first, f'no restart (exit {code})'
+        end = time.time() + 90
+        while time.time() < end and 'POST /v1/lobbies/GFPARTY1/joins' not in SlowLobby.seen:
+            time.sleep(1)
+        later = logs(folder)
+        assert 'resume: restarted to online, to join:GFPARTY1' in later, 'the new run did not take the join'
+        assert 'POST /v1/lobbies/GFPARTY1/joins' in SlowLobby.seen, 'the new run asked no join'
+        assert 'Campaign=1' in (folder / 'goldeneye-vr.ini').read_text(), 'the campaign was not chosen'
+    finally:
+        kill_copies(folder)
+        SlowLobby.LOBBIES = '[]'
+    return "another campaign's game: A restarts into it, the new run joins it"
 
 
 def main():
@@ -184,6 +235,20 @@ def main():
         check("i. a code's join cancelled: the late JOINED dropped",
               'online: join ABCD2345' in log and 'the join was cancelled' in log and 'into the match' not in log,
               f'exit {code}')
+        # l. a restart that was for a game: the new run joins it at the title, the folder open
+        SlowLobby.seen.clear()
+        code, log = run(build, rom, temp / 'resumejoin', '12000 quit\n', {'gevr_resume.txt': f'online {int(time.time())} join:ABCD2345\n'},
+                        env_extra=lobby)
+        check('l. a restart to "online, join:CODE": the game joined at the title',
+              'resume: restarted to online, to join:ABCD2345' in log and 'online: join ABCD2345' in log
+              and 'POST /v1/lobbies/ABCD2345/joins' in SlowLobby.seen and 'online: folder open' in log, f'exit {code}')
+        gf = find_gf()
+        if gf:
+            check('m. ' + other_campaign(build, rom, gf, temp / 'othercampaign', lobby), True)
+        else:
+            print('SKIP m. no Goldfinger 64 ROM (GEVR_GF_ROM)')
+    except AssertionError as e:
+        check(f'm. {e}', False)
     finally:
         server.shutdown()
     if failed:

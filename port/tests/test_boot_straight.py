@@ -37,7 +37,7 @@ TO_OPTIONS = '\n'.join(['6000 pad start 100', '8000 pad start 100', '10000 pad s
 def prepare(build, rom, folder, script, files=None, env_extra=None):
     """a copy of the game in folder, set to play script: its command line, env and flags"""
     folder = Path(folder)
-    (folder / 'data').mkdir(parents=True)
+    (folder / 'data').mkdir(parents=True, exist_ok=True)   # a test's own data (a hack ROM) may be there
     shutil.copy2(build / EXE, folder / EXE)
     for dll in build.glob('*.dll'):
         shutil.copy2(dll, folder / dll.name)

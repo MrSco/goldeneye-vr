@@ -24,6 +24,7 @@ typedef struct {
     int canJoin;         /* room for this screen's players, and this campaign */
     int canWatch;        /* room for a spectator, and this campaign */
     int otherCampaign;   /* another campaign's party: its GEVR_CAMPAIGN_* (Restart Game into it); -1 this one's */
+    int canSwitch;       /* that campaign installed and online: a join restarts into it (gevrOnlineJoinGame) */
 } GevrOnlineGame;
 
 /* the last word from the service or a join ("Lobby online", "Finding a connection to host...") */
@@ -40,6 +41,10 @@ void gevrOnlineQuickPlay(void);
 void gevrOnlineHost(void);
 /* a lobby's code, to play or to watch */
 void gevrOnlineJoinCode(const char *code, int spectate);
+/* a listed game (gevrOnlineGameGet), to play or to watch: its code joined, or for another
+ * campaign's party (canSwitch) that campaign chosen and the game restarted into it, the new
+ * run joining it at the title (gevr_resume.h "join:CODE") */
+void gevrOnlineJoinGame(int i, int spectate);
 /* a join under way (looking the code up, the connection); Cancel ends it */
 int gevrOnlineJoining(void);
 void gevrOnlineCancel(void);
