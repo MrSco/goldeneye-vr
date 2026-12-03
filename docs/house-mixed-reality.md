@@ -326,12 +326,42 @@ the stairwell's tiles, and the two rooms' tiles don't link there. Fixing this ne
 rooms on one floor cut against each other (a planar overlay of the outlines). It
 belongs with step 6 (stairs and several floors), since it's the stairwell.
 
-**Next:** the game side. A loader hook in ob.c after `gevrConvertStan` adds the
-house stan when the house is chosen; `bg.c` gives it the level's scale and BG room
-count first. A setup step appends the house pads and one waypoint per group, as
-`gevr_arena.c arenaBuildGuardPaths` does, so the router runs unchanged. Then
-furniture as invisible obstacle props, the rooms forced onto the draw list, and the
-step 2 play test on the hidden PC build with the fixture house.
+**In the game (done, 2026-12-03).** `--house <file>` (PC build, tests) picks the
+house for every stage until the menu exists (step 3).
+- **Loading:** `bg.c` gives `gevr_house_level.c` the level's scale and BG room
+  count before its stan loads; `ob.c` adds the house tiles after `gevrConvertStan`.
+  The per-room prop tables (`initobjects.c`, `chrprop.c`) grow to the house's ids.
+- **Setup** (`src/game/gevr_house_setup.c`, from `prop.c` after
+  `gevrArenaPrepareSetup`): the house pads, one waypoint per group, appended.
+- **Furniture:** each box is a bound pad and a standard object filling it on each
+  axis (flags 0x20/0x40/0x80; 0x10 alone fits uniformly), collisions forced,
+  invincible. The game stands such an object on the floor, so wall shelves (over
+  0.5 m up) and rugs (under 0.2 m) are left out. The objects are drawn as
+  cardboard boxes for now (useful flat and for spectators); step 4 stops drawing
+  them in passthrough. The prop stream is copied whole, so arena's pointer to its
+  own props moves with it (`gevrArenaPropsMoved`).
+- **Drawing:** the house rooms have no BG, so the portal walk never marked them
+  drawn, and their guards stayed off screen (not drawn, not animated). `bg.c` marks
+  them drawn after the visibility pass. A spawn there is then on screen, so it
+  needs spawn flag 0x10 or a spot out of view, as the game's own rule says.
+- **Sound:** `gevr_sndpath.c` measured sound between rooms along portals; the house
+  has none, so a shot in the next house room was silent. House rooms now use
+  straight distance, as GoldenEye did. Guards' hearing was straight already.
+- **Test** (`port/tests/test_house_walk.py`, hidden PC build, fixture house in
+  Facility): `GEVR_HOUSE_WALK=auto` sends an idle guard 7.5 m between two rooms
+  with `chrGoToPad`; he arrives without leaving the house tiles. Bond watches from
+  the pad farthest off the way (standing in a doorway he blocks the guard).
+  `GEVR_HOUSE_LINES` runs the game's line test: the wall blocks, the door is clear,
+  the couch blocks at 40 cm and not at 150 cm, and only because of its object.
+  Dam, Facility and Runway agree; so does the owner's scan (5 rooms, 70 tiles, 39
+  pads, 28 of 38 furniture boxes solid).
+
+**Not done in step 2:** the planar overlay for overlapping rooms (step 6). Crouching
+behind a couch does not hide the player yet: guards' sight is one line at their eye
+height (`chrCanSeeBond`), so it passes over anything lower. That is the "3D cover"
+research item.
+
+**Next: step 3,** "Your House" in Horde.
 
 ## Open questions and risks
 
