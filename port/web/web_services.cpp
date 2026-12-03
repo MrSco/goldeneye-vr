@@ -17,6 +17,12 @@ void sysLogPrintf(int level, const char *fmt, ...);
 void netVoicePermissionResult(int granted);
 }
 
+/* The PC's friends client (port/pc/pc_friends.cpp), unchanged: friends,
+ * presence, invites, search and the speedrun ghost boards, over the browser's
+ * HTTP (web_http.cpp). Its player is /data/gevr_player.json, in IndexedDB. */
+std::string pcFriendsEvent(void);
+void pcFriendsCommand(const char *cmd);
+
 namespace {
 std::mutex g_lobbyLock;
 std::deque<std::string> g_lobbyEvents;
@@ -55,15 +61,7 @@ std::string pcServiceString(const char *method)
     }
     if (!strcmp(method, "modsStatus")) return "idle|";
     if (!strcmp(method, "reportStatus")) return "idle";
-    if (!strcmp(method, "friendsEvent")) {
-        /* No friends service in the browser yet (pc_friends.cpp's FriendsClient is not
-         * ported): say so once, so the Friends panel stops waiting for a friend code
-         * (gevr_friends_ui.h, status "unavailable"). */
-        static bool told;
-        if (told) return std::string();
-        told = true;
-        return "ME|unavailable|||0|0|0";
-    }
+    if (!strcmp(method, "friendsEvent")) return pcFriendsEvent();
     return std::string();
 }
 
@@ -79,8 +77,11 @@ void pcServiceCommand(const char *method, const char *arg)
         netVoicePermissionResult(0);
         return;
     }
-    if (!strcmp(method, "updaterCommand") || !strcmp(method, "modsCommand")
-        || !strcmp(method, "friendsCommand") || !strcmp(method, "reportCommand")) {
+    if (!strcmp(method, "friendsCommand")) {
+        pcFriendsCommand(arg ? arg : "");
+        return;
+    }
+    if (!strcmp(method, "updaterCommand") || !strcmp(method, "modsCommand") || !strcmp(method, "reportCommand")) {
         return;
     }
     sysLogPrintf(0, "web services: unhandled %s (%s)", method, arg ? arg : "");

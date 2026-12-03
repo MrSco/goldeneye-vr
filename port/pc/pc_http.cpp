@@ -17,7 +17,7 @@
 #include <windows.h>
 #include <winhttp.h>
 #include <bcrypt.h>
-#elif !defined(GEVR_IOS)
+#elif !defined(GEVR_IOS) && !defined(GEVR_WEB)
 #include <curl/curl.h>   // Linux: libcurl in WinHTTP's place (and Android's, over mbedTLS)
 #include <strings.h>     // strncasecmp: the Location header
 #include <cerrno>
@@ -382,12 +382,16 @@ static std::string winhttpReason(DWORD err)
 
 #ifdef GEVR_IOS
 HttpReply httpSendApple(const HttpRequest &r);   // NSURLSession (port/ios/ios_http.mm)
+#elif defined(GEVR_WEB)
+HttpReply httpSendWeb(const HttpRequest &r);     // the browser's XMLHttpRequest (port/web/web_http.cpp)
 #endif
 
 HttpReply httpSend(const HttpRequest &r)
 {
 #ifdef GEVR_IOS
     return httpSendApple(r);
+#elif defined(GEVR_WEB)
+    return httpSendWeb(r);
 #else
     HttpReply reply;
 #ifdef _WIN32

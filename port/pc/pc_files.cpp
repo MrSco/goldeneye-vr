@@ -22,6 +22,9 @@
 #endif
 
 #include "../vr/miniz/miniz.h"
+#ifdef GEVR_WEB
+#include <emscripten/em_asm.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -80,8 +83,8 @@ long long fileTimeMs(const std::string &path)
     std::error_code ec;
     const auto t = fs::last_write_time(P(path), ec);
     if (ec) return 0;
-#if defined(__APPLE__) || defined(ANDROID)
-    // Apple's and the NDK's libc++ have no clock_cast: the same instant through both clocks' now
+#if defined(__APPLE__) || defined(ANDROID) || defined(__EMSCRIPTEN__)
+    // Apple's, the NDK's and Emscripten's libc++ have no clock_cast: the same instant through both clocks' now
     const auto sys = std::chrono::system_clock::now() +
         std::chrono::duration_cast<std::chrono::system_clock::duration>(t - fs::file_time_type::clock::now());
     return std::chrono::duration_cast<std::chrono::milliseconds>(sys.time_since_epoch()).count();
@@ -202,6 +205,14 @@ bool writeFileAtomic(const std::string &path, const std::string &data)
         removeFile(tmp);
         return false;
     }
+#ifdef GEVR_WEB
+    /* the browser keeps /data (the game's folder) in IndexedDB only once it syncs,
+     * and FS.syncfs runs on the page's thread (port/web/shell/app.js gevrSyncFs):
+     * the friends worker's gevr_player.json was lost with the tab otherwise */
+    MAIN_THREAD_ASYNC_EM_ASM({
+        if (typeof window !== 'undefined' && typeof window.gevrSyncFs === 'function') window.gevrSyncFs();
+    });
+#endif
     return true;
 }
 

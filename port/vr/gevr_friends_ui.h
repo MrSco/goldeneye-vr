@@ -161,9 +161,6 @@ inline void gevrFriendsSidebar(GevrFriendsUiState &ui, const GevrFriendsUiContex
             VrFriendsRestoreNoted = 0;
             vrSettingsSave();
         }
-    } else if (m.status == "unavailable") {
-        // a build without the friends service (the browser's, web_services.cpp)
-        ImGui::TextWrapped("Friends and invites aren't in the browser version yet. Others join your game from the Online list or by its code.");
     } else if (m.status != "ready") {
         ImGui::TextDisabled("Getting your friend code...");
     }
@@ -182,10 +179,6 @@ inline void gevrFriendsSidebar(GevrFriendsUiState &ui, const GevrFriendsUiContex
     if (ctx.lobby[0]) ImGui::TextDisabled("Share: goldeneyevr.com/join?c=%s", ctx.lobby);
     if (ctx.message[0]) ImGui::TextWrapped("%s", ctx.message);
     ImGui::Separator();
-    if (m.status == "unavailable") {   // no list, search or requests to wait on
-        ImGui::EndChild();
-        return;
-    }
 
     for (const GevrFriendInvite &invite : m.invites) gevrFriendsInviteCard(invite, ctx, gold);
     // invites from Discord friends (vr_discord.cpp): Join asks Discord for the lobby

@@ -546,6 +546,12 @@ if(GEVR_PC)
   if(GEVR_WEB)
     list(FILTER SRC_PORT_CXX EXCLUDE REGEX "port/src/net/net_ice\\.cpp$")
     file(GLOB SRC_WEB CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/port/web/*.c" "${CMAKE_SOURCE_DIR}/port/web/*.cpp")
+    # the PC's friends client, as is (friends, invites, search, ghost boards):
+    # its HTTP is the browser's (port/web/web_http.cpp), its files /data's IndexedDB
+    list(APPEND SRC_WEB
+      "${CMAKE_SOURCE_DIR}/port/pc/pc_http.cpp"
+      "${CMAKE_SOURCE_DIR}/port/pc/pc_files.cpp"
+      "${CMAKE_SOURCE_DIR}/port/pc/pc_friends.cpp")
     list(APPEND SRC_PORT ${SRC_FLAT} ${SRC_FLAT_WINDOW} ${SRC_WEB})
   else()
     list(APPEND SRC_PORT ${SRC_FLAT} ${SRC_FLAT_WINDOW} ${SRC_PC})
