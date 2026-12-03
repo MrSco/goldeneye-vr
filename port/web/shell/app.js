@@ -37,6 +37,8 @@
     let audioWorkletReady = false;
     let pointerLockWanted = false;
     let syncingFs = false;
+    let syncFsAgain = false;   // a sync asked for while one ran: the files written since need another pass
+    let syncFsWaiters = [];    // called once the files are in IndexedDB (a restart's reload)
 
     const urlParams = new URLSearchParams(location.search);
     const initialJoinCode = (urlParams.get('join') || '').trim().toUpperCase();
@@ -148,15 +150,29 @@
 
     // ---- IDBFS sync helpers --------------------------------------------------
     function syncFs(cb) {
-        if (!mod || !mod.FS || syncingFs) {
+        if (!mod || !mod.FS) {
             if (cb) cb();
             return;
         }
+        if (cb) syncFsWaiters.push(cb);
+        if (syncingFs) {
+            // never answered before the files are stored: a reload then lost the resume
+            // marker and the settings a Restart Game wrote after that sync began
+            syncFsAgain = true;
+            return;
+        }
         syncingFs = true;
+        syncFsAgain = false;
         mod.FS.syncfs(false, (err) => {
             syncingFs = false;
             if (err) appendLog('[idbfs] sync error: ' + err);
-            if (cb) cb(err);
+            if (syncFsAgain) {
+                syncFs();
+                return;
+            }
+            const waiters = syncFsWaiters;
+            syncFsWaiters = [];
+            waiters.forEach((w) => w(err));
         });
     }
     window.gevrSyncFs = syncFs;

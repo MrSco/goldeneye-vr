@@ -68,12 +68,10 @@ bool pcOpenPicker(const char *method)
 
 void pcRestartSelf(void)
 {
-    gevrWebSyncFs();
-    gevr_js_restart_page();
+    gevr_js_restart_page();   /* the files stored first, then the reload */
 }
 
 void pcQuitApp(void)
 {
-    gevrWebSyncFs();
-    gevr_js_restart_page();
+    gevr_js_restart_page();   /* the files stored first, then the reload */
 }
