@@ -65,6 +65,11 @@ TYPED_B = TYPING + ['26500 pad b 100', '27500 pad b 100', '28500 pad b 100', '30
 TYPED_CLICK = TYPING + ['26300 mouse 773 590', '26600 mouse 774 591', '27000 click 100', '28500 pad b 100', '30000 quit']
 QUICK_CANCEL = TO_FOLDER + ['21000 pad a 100', '22000 pad b 100', '32000 quit']
 CODE_CANCEL = CODE[:-1] + ['27500 pad b 100', '28200 pad b 100', '36000 quit']
+# the hosted lobby's Leave match... clicked, then the question's Leave: the pause window's
+# canvas units (1707 x 960 in the 640 x 360 window, the Friends panel open), the pointer
+# moved there first as a hand would; the button is at 397,335 of the window's shot
+LEAVE = HOST[:-1] + ['26000 point 1000 850', '26500 point 1059 893', '27000 click 80', '28500 shot asked',
+                     '29000 point 960 515', '29400 point 966 520', '30000 click 80', '45000 quit']
 
 
 class SlowLobby(http.server.BaseHTTPRequestHandler):
@@ -155,6 +160,24 @@ def kill_copies(folder):
                     "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"], capture_output=True)
 
 
+def leave_clicked(build, rom, folder):
+    """n. the lobby's Leave match... and Leave, clicked: the goodbye, then the restart that
+    opens the folder again (gevrLeaveMatch)"""
+    try:
+        code, first = run(build, rom, folder, script(LEAVE))
+        assert 'online: host' in first, f'not hosting (exit {code})'
+        assert 'resume: the next run opens online' in first, 'Leave match was not clicked through'
+        end = time.time() + 60
+        while time.time() < end and logs(folder).count('online: folder open') < 2:
+            time.sleep(1)
+        later = logs(folder)
+        assert 'resume: restarted to online' in later, 'no restart to the folder'
+        assert later.count('online: folder open') >= 2, 'the new run did not open the folder'
+    finally:
+        kill_copies(folder)
+    return "the lobby's Leave match, clicked: the match left, the folder again"
+
+
 def other_campaign(build, rom, gf, folder, lobby):
     """m. Goldfinger 64's party in GoldenEye's Open Games, its ROM installed: A chooses that
     campaign and restarts; the new run (the PC's own restart) boots it and joins the party"""
@@ -203,6 +226,10 @@ def main():
     check('b. Host a Game, START: hosting', hosted is not None and 'online: host' in log)
     check('b. the lobby loads once', switches == ['90'], f'switches after hosting: {", ".join(switches) or "none"}')
     check('b. the lobby\'s screen is up', 'after menu=26' in log)
+    try:
+        check('n. ' + leave_clicked(build, rom, temp / 'leave'), True)
+    except AssertionError as e:
+        check(f'n. {e}', False)
     server, lobby = slow_lobby()
     try:
         code, log = run(build, rom, temp / 'code', script(CODE), env_extra=lobby)

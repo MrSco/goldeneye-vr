@@ -117,9 +117,9 @@ and options live in the game's menus. One release at the end.
      cancelled join, Quick Play or address lookup stays cancelled; a text
      box is left by a pad's B, a headset's B, Return on nothing or a
      click; every way a session ends lets go of the engine's join
-     (`gevrMpForgetSession`). Open: a test that clicks the lobby's
-     Leave match (the rig's mouse does not reach the in-game ImGui window
-     yet); the resume restarts are tested by writing the marker.
+     (`gevrMpForgetSession`). test_online_folder clicks the hosted
+     lobby's Leave match and its Leave (the rig's `point`, in the panel's
+     canvas units) through to the folder again.
    - **Done: other campaigns' games.** With that campaign's ROM installed,
      A (START: watch) chooses it for the next start and restarts with the
      code on the resume marker (`gevrResumeSetArg`, "join:CODE"); the new

@@ -16,7 +16,10 @@
  *
  *   30000 capture            take the mouse for looking, as a click would
  *   30500 click 120          left button held 120 ms (fires)
- *   30400 point 640 360      the launcher's pointer at that spot of its canvas
+ *   30400 point 640 360      the launcher's pointer at that spot of its canvas,
+ *                            or the in-game panel's (the pause window, the
+ *                            match lobby: its canvas, 960 high, the Friends
+ *                            panel's width added; flat_launcher.cpp)
  *   30400 mouse 500 250      the free mouse over the game's window, in
  *                            thousandths of its width and height (the front
  *                            end's pointer, input.c inputMenuPointer)
