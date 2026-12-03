@@ -27,6 +27,7 @@ Needs a PC build and the ROM, found as test_split_playtest.py finds them; withou
 them it skips. Nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK): the code's
 lookup fails, which is not what is checked.
 """
+# gevr_run_tests: hosts on the game's port
 import http.server
 import os
 import shutil

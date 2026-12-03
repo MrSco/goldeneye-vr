@@ -17,17 +17,23 @@ hack ROMs and XBLA: GEVR_TEST_ASSETS, by default OneDrive/GoldenEyeVR), the main
 checkout's extracted XBLA files, and this checkout's PC and web builds, built first
 (--no-build uses them as they are). A test that says SKIP is a gap, not a pass: it
 fails the run unless --allow-skips (a machine without the assets).
+
+A test whose source has the line GAME_PORT_MARK hosts on the game's one port (27007,
+net_protocol.h GEVR_DEFAULT_PORT): those run one at a time, else two hosting at once
+fail by chance ("Failed to create ENet host").
 """
 import argparse
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+GAME_PORT_MARK = "# gevr_run_tests: hosts on the game's port"
 # the asset files, by the variable each test reads (port/tests)
 ASSETS = {
     "GEVR_GE_ROM": "007 - GoldenEye.z64",
@@ -61,9 +67,9 @@ def test_env(build, problems):
             env["GEVR_BEAN_FILES"] = str(xbla)
         else:
             problems.append(f"GEVR_BEAN_FILES: no extracted XBLA files at {xbla}")
+    sys.path.insert(0, str(ROOT / "tools"))
+    import build_pc
     if build:
-        sys.path.insert(0, str(ROOT / "tools"))
-        import build_pc
         print("building the PC game (tools/build_pc.py)...", flush=True)
         if subprocess.run([sys.executable, str(ROOT / "tools" / "build_pc.py")], cwd=ROOT,
                           stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT).returncode != 0:
@@ -72,9 +78,10 @@ def test_env(build, problems):
         if subprocess.run(["pwsh", "-NoProfile", "-File", str(ROOT / "tools" / "build_web.ps1")], cwd=ROOT,
                           stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT).returncode != 0:
             problems.append("the web build failed (pwsh tools/build_web.ps1)")
-        env.setdefault("GEVR_PC_BUILD", build_pc.default_build_dir())
-        env.setdefault("GEVR_PC_EXE_DIR", build_pc.default_build_dir())
-        env.setdefault("GEVR_WEB_BUILD_DIR", str(ROOT / "build-web"))
+    # built now or before (--no-build: as they are), the tests find them here
+    env.setdefault("GEVR_PC_BUILD", build_pc.default_build_dir())
+    env.setdefault("GEVR_PC_EXE_DIR", build_pc.default_build_dir())
+    env.setdefault("GEVR_WEB_BUILD_DIR", str(ROOT / "build-web"))
     return env
 
 
@@ -110,9 +117,21 @@ def main():
         print("the tests need these (or --allow-skips)")
         return 1
 
+    port = threading.Lock()   # the game's port: one hosting test at a time
+
     def run(test):
         log = logs / (test.stem + ".log")
+        hosts = GAME_PORT_MARK in test.read_text(encoding="utf-8", errors="replace")
+        if hosts:
+            port.acquire()
         start = time.monotonic()
+        try:
+            return run_one(test, log, start)
+        finally:
+            if hosts:
+                port.release()
+
+    def run_one(test, log, start):
         with open(log, "wb") as out:
             try:
                 rc = subprocess.run([sys.executable, str(test)], cwd=ROOT, env=env, stdout=out,
