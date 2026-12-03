@@ -2096,8 +2096,8 @@ EXPORT int test_core_online_splitscreen(void) {
 
 /* A player's WATCH NEXT ROUND (owner, 2026-12-02: "anyway for a player to become a
  * spectator?"): a spectator from the next round, the place kept, and a READY plays
- * again; never the host's seat, a split screen's, a bot's, co-op, or against the
- * host's Allow spectators */
+ * again; the host's seat too (#396); never a split screen's, a bot's, co-op, or
+ * against the host's Allow spectators */
 EXPORT int test_core_player_watches(void) {
     fixture(0);
     s_state = NET_STATE_INGAME; s_phase = NET_PHASE_WARMUP;
@@ -2106,7 +2106,25 @@ EXPORT int test_core_player_watches(void) {
     s_lobby_state.config.bot_mode = NET_BOT_OFF;
     netLatchRoundSettings();
     CHECK(!netWarmupSettingsChanged());
-    CHECK(!netSlotMayWatch(0));                                      /* the host's own seat plays */
+    /* the host's own seat too (#396): it watches from the next round and still runs the
+     * match and its START; its READY (NEXT ROUND READY: PLAY) brings it back; its own
+     * Allow spectators is for the others */
+    VrMpAllowSpectators = 0;
+    CHECK(netSlotMayWatch(0));
+    VrMpAllowSpectators = 1;
+    netLobbySetWatchSlot(0, 1);
+    CHECK(netSlotWantsToWatch(0) && netWarmupSettingsChanged());
+    netLatchRoundSettings();
+    CHECK(netSlotIsPermanentSpectator(0) && netLocalIsPermanentSpectator() && netIsHost() && netHostCanStartRound());
+    {
+        int watching_humans = 0;
+        CHECK(netLobbyReadyCount(&watching_humans) == 3 && watching_humans == 3 && netLobbyCanLaunch());
+    }
+    CHECK(!netSlotMayWatch(0));                                      /* already watching */
+    netLobbySetReadySlot(0, 1);                                      /* PLAY */
+    CHECK(netWarmupSettingsChanged());                               /* the warmup's START reloads with the host in it */
+    netLatchRoundSettings();
+    CHECK(!netSlotIsPermanentSpectator(0) && !netLocalIsPermanentSpectator());
     CHECK(netSlotMayWatch(2));
     netSetSlotWatch(2, 1);                                           /* a client's ask, as the host takes it */
     CHECK(netSlotWantsToWatch(2) && !netSlotIsPermanentSpectator(2)); /* the round in progress keeps them */

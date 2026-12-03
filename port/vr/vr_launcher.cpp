@@ -2663,17 +2663,19 @@ static void gevrMpLaunch(bool &startMatch)
  * gevrJoinAddressTick's netConnect); "spectate <address>[:port]" the same as a
  * permanent spectator (Direct IP's Spectate). "join <CODE>" and "spectate <CODE>"
  * (no dot or colon: a lobby's code) go through the internet lobby, as the Join
- * page's buttons. Read once a ROM is chosen, then deleted.
+ * page's buttons. Read once a ROM is chosen, then deleted. In a match the game's
+ * tick reads it instead (gevrNetHookGameProbe).
  */
+#ifdef GEVR_PC
+static const char *const s_netHookPath = "gevr_net.txt";
+#else
+static const char *const s_netHookPath = "/sdcard/Android/data/com.gevr.port/files/gevr_net.txt";
+#endif
 static void gevrMpJoinCode(const std::string &code, bool spectate, const std::string &message);
 static void gevrNetHookProbe(bool &startMatch, bool romReady)
 {
     static unsigned tick;
-#ifdef GEVR_PC
-    const char *path = "gevr_net.txt";
-#else
-    const char *path = "/sdcard/Android/data/com.gevr.port/files/gevr_net.txt";
-#endif
+    const char *path = s_netHookPath;
     if ((++tick % 15) != 0 || !romReady) return;
     FILE *f = fopen(path, "r");
     if (!f) return;
@@ -2709,6 +2711,36 @@ static void gevrNetHookProbe(bool &startMatch, bool romReady)
     } else {
         vr_log("nethook: unknown '%s'", word);
     }
+}
+
+/*
+ * The test hook's words in a match (gevrLobbyGameTick), the Player tab's rows
+ * (tools/gevr_spectate_playtest.py --host-watches plays #396 with them):
+ * "watch" the local player's WATCH NEXT ROUND, "play" its READY (a watcher's
+ * PLAY NEXT ROUND), "start" the host's START. Any other word stays for the
+ * launcher's probe.
+ */
+static void gevrNetHookGameProbe(void)
+{
+    if (!netIsActive()) return;
+    FILE *f = fopen(s_netHookPath, "r");
+    if (!f) return;
+    char word[16] = "";
+    const int n = fscanf(f, "%15s", word);
+    fclose(f);
+    if (n == 1 && strcmp(word, "watch") == 0) {
+        vr_log("nethook: watch next round");
+        netLobbySetWatchSlot(netGetLocalSlot(), 1);
+    } else if (n == 1 && strcmp(word, "play") == 0) {
+        vr_log("nethook: ready (play next round)");
+        netLobbySetReady(1);
+    } else if (n == 1 && strcmp(word, "start") == 0) {
+        vr_log("nethook: start%s", netIsHost() ? "" : " ignored: not the host");
+        if (netIsHost()) netHostStartRoundNow();
+    } else {
+        return;
+    }
+    unlink(s_netHookPath);
 }
 
 static bool s_onlineStart;      // the engine's startMatch, in the game
@@ -3740,6 +3772,7 @@ extern "C" void gevrLobbyGameTick(void)
         gevrFriendsLoadPendingJoin();
         return;
     }
+    gevrNetHookGameProbe();
 
     // Host migration (net_core.c netHostLost): elected, this headset serves
     // the same match. The ICE transport first when there is an internet lobby

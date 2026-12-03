@@ -4545,20 +4545,26 @@ static void netAdmitWatchers(void) {
  * the lobby; NET_MSG_LOBBY_WATCH from a client) and takes it where the next
  * round's roster is latched, as a watcher's READY: from that round the player is
  * a permanent spectator. The place stays theirs (a spectator holds its slot, so no
- * bot takes it), and their READY then asks to play again. Never the host's own
- * seat, a split screen's (a spectator brings no guests, as at the join), a bot's
- * or a dedicated server's; deathmatch only, and only while the host allows
- * spectators.
+ * bot takes it), and their READY then asks to play again. Never a split screen's
+ * (a spectator brings no guests, as at the join), a bot's or a dedicated server's
+ * seat; deathmatch only, and only while the host allows spectators.
+ *
+ * The host's own seat too (#396, owner 2026-12-03: "host on device x, enter
+ * spectator mode, capture overall gameplay, play on VR as an active participant"):
+ * it still runs the match and its START, as a dedicated server's seat watches, and
+ * its READY (the Player tab's NEXT ROUND READY, PLAY) brings it back. Its own
+ * Allow spectators rule is for others.
  */
 int netSlotMayWatch(int slot) {
     extern int VrMpAllowSpectators;
     if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return false;
     const NetLobbySlot *s = &s_lobby_state.slots[slot];
     if (!s->connected || s->is_bot || netDedicatedSeat(slot) || s->spectator == NET_SPECTATOR_PERMANENT ||
-        slot == s_host_slot || s_lobby_state.config.mode != NET_MODE_DEATHMATCH) return false;
+        s_lobby_state.config.mode != NET_MODE_DEATHMATCH) return false;
     if (s->owner_slot != 0xFF && s->owner_slot != slot) return false;   /* a split screen's guest */
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
         if (i != slot && s_lobby_state.slots[i].connected && s_lobby_state.slots[i].owner_slot == slot) return false;
+    if (slot == s_host_slot) return netIsHost();   /* the host's own seat (#396): its rule is for others */
     /* a client knows the host's rule from the match config (review, 2026-12-02: the
      * row showed under a host that refuses spectators, and did nothing) */
     return netIsHost() ? VrMpAllowSpectators != 0 : s_lobby_state.config.spectators != 0;

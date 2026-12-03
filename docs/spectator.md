@@ -37,10 +37,17 @@ spectator, and their READY then asks to play again. The host keeps the ask in th
 (`NetLobbySlot.watch_next`; a client's comes as `NET_MSG_LOBBY_WATCH`) and takes it where
 the roster is latched (`netRetireWatchers`, before `netAdmitWatchers`); a warmup's START
 reloads without them. The place stays theirs: a spectator holds its slot, so no bot
-takes it. Never the host's own seat, a split screen's (a spectator brings no guests, as
-at the join), a bot's or a dedicated server's; deathmatch only, and only while the host
-allows spectators (`netSlotMayWatch`; a client knows the host's rule from the match
-config's `spectators` byte, so the row is hidden under a host that refuses them).
+takes it. Never a split screen's seat (a spectator brings no guests, as at the join), a
+bot's or a dedicated server's; deathmatch only, and only while the host allows
+spectators (`netSlotMayWatch`; a client knows the host's rule from the match config's
+`spectators` byte, so the row is hidden under a host that refuses them).
+
+**The host watching** (#396, owner 2026-12-03: "host on device x, enter spectator mode,
+capture overall gameplay, play on VR as an active participant"): the host's own seat
+has WATCH NEXT ROUND too. It still runs the match and keeps its START and the match
+settings, as a dedicated server's seat watches; its Allow spectators rule is for the
+others. Its way back is the READY every watcher has: the Player tab's NEXT ROUND READY
+(PLAY), shown to the host only while it watches, since its START is its READY.
 Owner, 2026-12-02: "anyway for a player to become a spectator?" (before, only the
 join's Spectate made one).
 
@@ -189,10 +196,16 @@ show a pad's binds in its own names too.
 - `port/tests/test_multiplayer.py` (`test_core_watcher_joins`): a spectator's READY
   plays the next round with room or a bot's place, keeps watching without;
   `test_core_player_watches`: a player's WATCH NEXT ROUND makes a spectator at the
-  latch, the place kept, and a READY plays again; never the host's seat, a split
+  latch, the place kept, and a READY plays again; the host's seat too (#396); never a split
   screen's, a bot's, co-op or Horde, or against the host's Allow spectators.
 - `port/tests/test_mixed_reality.py`: a spectator's Diorama on any screen (the
   virtual head looks at the table from above, nearer is nearer, pan_to, back off).
+- `port/tests/test_mp_options_rows.py`: the Multiplayer Options folder's Watch Next
+  Round row, the host's seat included (#396).
+- `tools/gevr_spectate_playtest.py --host-watches` (two hidden PC copies, played): the
+  host asks to watch and STARTs, watches the round from the Diorama while it runs the
+  match, then its READY and START bring it back into play; screenshots of both kept
+  with `--keep`.
 - `port/tests/test_pc_keybinds.py`: the pause's binds pages fit with either table.
 - `port/tests/test_launcher_frame.py`: Controls > Spectating fits without scrolling.
 - Live: two hidden PC copies on the loopback (a bot deathmatch host and a

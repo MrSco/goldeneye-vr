@@ -16,6 +16,15 @@ test hook) and starts it from the pre-match lobby; copy B joins it to watch
      (the title stage, the pre-match lobby's), not the same stage twice;
   d. both copies still running.
 
+--host-watches plays #396 instead, the host's own seat watching: A hosts with
+bots, B joins as a player, A asks to watch (gevr_net.txt "watch", the Player
+tab's WATCH NEXT ROUND) and STARTs:
+
+  e. the latch makes A a permanent spectator and A watches from the Diorama,
+     while it still runs the match;
+  f. A's READY ("play", the Player tab's PLAY NEXT ROUND) and its START bring
+     it back: it plays the next round and leaves the Diorama.
+
 The windows stay hidden (--hidden) and nothing goes online (the services' URLs
 point at 127.0.0.1:9; GEVR_TEST_LOOPBACK=1 keeps every socket on 127.0.0.1, so
 no firewall prompt). The run folders are made in a temp folder, kept with
@@ -81,7 +90,13 @@ class Copy:
         return any(text in l for l in self.lines())
 
     def hook(self, filename, text):
-        (self.folder / filename).write_text(text)
+        """A test-hook file once the last is taken (the game deletes it when read), written aside and renamed in."""
+        end = time.time() + 10
+        while (self.folder / filename).exists() and time.time() < end:
+            time.sleep(0.1)
+        tmp = self.folder / (filename + '.tmp')
+        tmp.write_text(text)
+        os.replace(tmp, self.folder / filename)
 
     def stop(self):
         if self.alive():
@@ -100,6 +115,68 @@ def wait(cond, secs, copies):
     return False
 
 
+class _Done(Exception):
+    pass
+
+
+def host_watches(host, player, env, check):
+    """#396: the host watches a round from the Diorama, then plays again (e. and f.)"""
+    both = [host, player]
+    host.start(env)
+    wait(lambda: host.has('vr: session driven'), 90, [host])
+    time.sleep(3)
+    def net(c, words):   # gevr_net.txt, the launcher's buttons and the Player tab's rows
+        c.hook('gevr_net.txt', words + '\n')
+
+    net(host, 'host deathmatch')
+    in_lobby = wait(lambda: host.has('stage: switching to 90'), 90, [host])
+    check('the host hosts a deathmatch and opens the lobby', in_lobby)
+    if not in_lobby:
+        return
+    player.start(env)
+    wait(lambda: player.has('vr: session driven'), 90, both)
+    time.sleep(3)
+    net(player, 'join 127.0.0.1')
+    joined = wait(lambda: player.has('Connected! Assigned local slot'), 60, both)
+    check('B joins as a player', joined)
+    if not joined:
+        return
+    time.sleep(8)   # B loads the lobby
+
+    net(host, 'watch')
+    asked = wait(lambda: host.has('Host Agent asks to watch from the next round'), 20, both)
+    check("the host's WATCH NEXT ROUND is taken", asked)
+    net(player, 'play')
+    time.sleep(2)
+    net(host, 'start')
+    watches = wait(lambda: host.has('Host Agent watches from the next round'), 30, both)
+    diorama = watches and wait(lambda: host.has('spectator: watching'), 60, both)
+    check('e. the host is a permanent spectator and watches from the Diorama', watches and diorama)
+    if not diorama:
+        return
+    time.sleep(10)   # a stretch of the round, watched
+    host.hook('gevr_script.txt', '0 shot host_watching\n')   # host/shots/, kept with --keep
+    check('e. the round runs on with the host watching', host.alive() and player.alive() and
+          not host.has('spectator: left the match'))
+
+    net(host, 'play')
+    time.sleep(2)
+    net(player, 'play')
+    time.sleep(2)
+    net(host, 'start')
+    back = wait(lambda: host.has('Host Agent stops watching and plays the next round'), 60, both)
+    check("f. the host's READY and START bring it back to play", back)
+    time.sleep(10)
+    host.hook('gevr_script.txt', '0 shot host_playing\n')
+    time.sleep(2)
+    lines = host.lines()
+    at = next((i for i, l in enumerate(lines) if 'Host Agent stops watching' in l), len(lines))
+    watching_after = [l for l in lines[at:] if 'spectator: watching' in l]
+    check('f. the host plays the next round (no Diorama after it)', back and not watching_after,
+          f'{len(watching_after)} "spectator: watching" after it')
+    check('both copies still running', host.alive() and player.alive())
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('exe_dir', help='the folder with GoldenEyeVR.exe and its DLLs (a build folder)')
@@ -107,6 +184,7 @@ def main():
                     help='the GoldenEye ROM (default: the main checkout\'s "007 - GoldenEye.z64")')
     ap.add_argument('--keep', action='store_true', help='keep the run folders (always kept on a failure)')
     ap.add_argument('--work', help='make the run folders here instead of a new temp folder')
+    ap.add_argument('--host-watches', action='store_true', help="#396: the host's own seat watches, then plays (e. and f.)")
     args = ap.parse_args()
 
     exe_dir = Path(args.exe_dir)
@@ -117,7 +195,8 @@ def main():
     work = Path(args.work) if args.work else Path(tempfile.mkdtemp(prefix='gevr-spectate-playtest-'))
 
     copies = []
-    for name, player, script in (('host', 'Host Agent', HOST_SCRIPT), ('spec', 'Spec Agent', '0 axis leftx 0 1\n')):
+    for name, player, script in (('host', 'Host Agent', '0 axis leftx 0 1\n' if args.host_watches else HOST_SCRIPT),
+                                 ('spec', 'Spec Agent', '0 axis leftx 0 1\n')):
         d = work / name
         if d.exists():
             shutil.rmtree(d)
@@ -127,7 +206,9 @@ def main():
             shutil.copy2(dll, d / dll.name)
         shutil.copy2(args.rom, d / 'data' / 'ge.z64')
         # MpBotMode=2: bots fill the match, so there is a match to watch
-        (d / 'goldeneye-vr.ini').write_text(f'[VR]\nFrameRate=60\nMpMode=0\nPlayerName={player}\nMpBotMode=2\n')
+        # --host-watches: no warmup, the lobby's START goes straight into the match
+        warmup = 'MpWarmup=0\n' if args.host_watches else ''
+        (d / 'goldeneye-vr.ini').write_text(f'[VR]\nFrameRate=60\nMpMode=0\nPlayerName={player}\nMpBotMode=2\n{warmup}')
         (d / 'script.txt').write_text(script)
         copies.append(Copy(name, d))
     host, spec = copies
@@ -146,6 +227,9 @@ def main():
         log(f'  {"PASS" if ok else "FAIL"}  {name}{"  (" + detail + ")" if detail else ""}')
 
     try:
+        if args.host_watches:
+            host_watches(host, spec, env, check)
+            raise _Done
         host.start(env)
         wait(lambda: host.has('vr: session driven'), 90, [host])
         time.sleep(3)
@@ -180,6 +264,8 @@ def main():
             check('c. the host loads the lobby once',
                   switches == ['90'], f'switches between hosting and START: {", ".join(switches) or "none"}')
         check('d. both copies still running', host.alive() and (spec.alive() or not in_match))
+    except _Done:
+        pass
     finally:
         for c in copies:
             c.stop()

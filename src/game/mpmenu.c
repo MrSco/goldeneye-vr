@@ -494,9 +494,10 @@ static void rowMyHealthStep(s32 dir)
     if (!netSlotHandicapEditable(me)) return;
     netLobbySetHandicapSlot(me, netHandicapPick(netSlotHandicapIndex(me) + dir, gevrNetConfigGet(CFG_HEALTH), netHealthCount()));
 }
-static s32 lobbyClient(void) { return !netIsHost(); }
 /* a watcher's READY is a request to play the next round (net_core.c netAdmitWatchers) */
 extern int netPlayerIsPermanentSpectator(int slot);
+/* READY: a client's; the host's START is its READY, but a host watching (#396) asks to play by it */
+static s32 lobbyReadyShown(void) { return !netIsHost() || netPlayerIsPermanentSpectator(menuActingSlot()); }
 static void rowReadyValue(char *b,s32 n) {
     const s32 me = menuActingSlot();
     if (netPlayerIsPermanentSpectator(me)) snprintf(b,n,"%s",netSlotReady(me) ? "PLAY: YES" : "WATCH");
@@ -504,7 +505,7 @@ static void rowReadyValue(char *b,s32 n) {
 }
 static void rowReadyStep(s32 dir) { s32 me = menuActingSlot(); (void)dir; netLobbySetReadySlot(me, !netSlotReady(me)); }
 /* a player's WATCH NEXT ROUND: a spectator from the next round, the place kept (net_core.c netRetireWatchers);
- * one player at the machine, never the host's seat */
+ * one player at the machine, the host's seat too (#396) */
 static s32 lobbyMayWatch(void) { return netIsActive() && netLocalSlotCount() <= 1 && (netSlotMayWatch(menuActingSlot()) || netSlotWantsToWatch(menuActingSlot())); }
 static void rowWatchValue(char *b,s32 n) { snprintf(b,n,"%s",netSlotWantsToWatch(menuActingSlot()) ? "ON" : "OFF"); }
 static void rowWatchStep(s32 dir) { s32 me = menuActingSlot(); (void)dir; netLobbySetWatchSlot(me, !netSlotWantsToWatch(me)); }
@@ -573,7 +574,7 @@ static const GevrMenuRow s_lobbyRows[] = {
     { "MULTIPLAYER OPTIONS", GEVR_ROW_ACTION, 0, lobbySetup,       rowSetupValue,      rowSetupStep,       "A:OPEN" },
     { "FULL MENU / SETTINGS", GEVR_ROW_ACTION, 0, lobbySplitPrimary, rowFullMenuValue, rowFullMenuStep, "A:OPEN" },
     { "DROP OUT",        GEVR_ROW_ACTION, 0, lobbySplitGuest,   rowDropOutValue,    rowDropOutStep,     "A:LEAVE MATCH" },
-    { "NEXT ROUND READY", GEVR_ROW_VALUE, 0, lobbyClient, rowReadyValue, rowReadyStep, "R-STICK:ON/OFF" },
+    { "NEXT ROUND READY", GEVR_ROW_VALUE, 0, lobbyReadyShown, rowReadyValue, rowReadyStep, "R-STICK:ON/OFF" },
     { "WATCH NEXT ROUND", GEVR_ROW_VALUE, 0, lobbyMayWatch, rowWatchValue, rowWatchStep, "R-STICK:ON/OFF" },
     { "FRIENDLY FIRE", GEVR_ROW_VALUE, 1, lobbyFriendlyFire, rowFriendlyFireValue, rowFriendlyFireStep, "R-STICK:ON/OFF" },
     { "START WAVE",      GEVR_ROW_ACTION, 1, lobbyHordeCanStart, rowHordeStartValue, rowHordeStartStep, "A:START" },
