@@ -55,7 +55,15 @@ std::string pcServiceString(const char *method)
     }
     if (!strcmp(method, "modsStatus")) return "idle|";
     if (!strcmp(method, "reportStatus")) return "idle";
-    if (!strcmp(method, "friendsEvent")) return std::string();
+    if (!strcmp(method, "friendsEvent")) {
+        /* No friends service in the browser yet (pc_friends.cpp's FriendsClient is not
+         * ported): say so once, so the Friends panel stops waiting for a friend code
+         * (gevr_friends_ui.h, status "unavailable"). */
+        static bool told;
+        if (told) return std::string();
+        told = true;
+        return "ME|unavailable|||0|0|0";
+    }
     return std::string();
 }
 
