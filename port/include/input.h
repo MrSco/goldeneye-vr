@@ -377,6 +377,7 @@ void inputStopTextInput(void);
  * or the Quest's; a desktop has its own), Vision Pro's window (no SDL video there), and on a
  * phone's browser the page's (port/web/shell/app.js). text: the box's text now. */
 void inputKeyboardShow(s32 on, const char *text, s32 multiline);
+s32 inputKeyboardShown(void);   /* the last inputKeyboardShow opened one */
 /* a keyboard that sends the whole text (Vision Pro's field) for the game's box: it replaces
  * the box's; submit is its Return */
 void inputTextReplace(const char *utf8, s32 submit);

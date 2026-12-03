@@ -4671,6 +4671,15 @@ void inputUpdate(void)
 #endif
         // inputUpdateMouse(); Removed for VR
     }
+#if defined(GEVR_PC) && !defined(GEVR_PC_FLAT)
+    /* a headset build (PC VR, Vision Pro) has no flat window's mouse to give
+     * a test script: its clock, keys, pads and text run here */
+    if (pcTestInputActive()) {
+        s32 dx = 0, dy = 0, lock = -1;
+        u32 b = 0;
+        pcTestInputFrame(&dx, &dy, &b, &lock);
+    }
+#endif
 }
 
 s32 inputControllerConnected(s32 idx)
@@ -6484,8 +6493,16 @@ extern void vosKeyboardClose(void);
 extern void gevrWebKeyboard(int on, const char *text);   /* port/web/web_host.c */
 #endif
 
+static s32 s_keyboardShown;
+
+s32 inputKeyboardShown(void)
+{
+    return s_keyboardShown;
+}
+
 void inputKeyboardShow(s32 on, const char *text, s32 multiline)
 {
+    s_keyboardShown = on;
 #ifdef GEVR_VISIONOS
     if (on) vosKeyboardOpen(text ? text : "", multiline);
     else vosKeyboardClose();
