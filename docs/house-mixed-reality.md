@@ -290,6 +290,49 @@ On the owner's scan, the grid (25 cm) gives:
   small pockets);
 - **upstairs:** rooms 0 and 3 connected; room 1 has no scanned way in.
 
+### Step 2 progress (2026-12-03)
+
+Built and tested off the game (`python port/tests/test_house.py`; with
+`GEVR_HOUSE_PRIVATE=<scan>` it also runs the owner's scan, kept in the private tools
+repo):
+- **Floor triangles** (`gevr_house_tiles.c`): each room's outline ear-clipped, the
+  door frame ends put in by splitting triangles afterwards (ear clipping drops points
+  on a straight edge); doorway quads between rooms, 0.6 m stubs out of doors to
+  unscanned space; links by exact shared edges. `gevrHouseTilesWalk` walks them as
+  stan.c's tile walk does.
+- **Collision tiles** (`gevr_house_stan.c`): the triangles go into the level's
+  converted stan before its end marker: clockwise, links in 8-byte steps from 128
+  bytes before the first tile, one run per room id. Room ids follow the level's
+  (`max(stan rooms, BG rooms) + 1`); house rooms past 139 share the last id. The
+  house sits beside the level's tiles, 20 m off. From the ROM, every level has 200+ m
+  spare on one side; Dam (137 BG rooms) leaves one room id, the rest 40+. A stan unit
+  is 0.8 cm on Facility and 11 cm on Runway.
+- The test runs **GoldenEye's own stan code** (stanBuildRoomData,
+  stanFindTileBelowPos, the tile walk, pasted from `src/game/stan.c`) on a level stan
+  with the house added, at Facility's, Bunker's and Runway's scales. Our walk and
+  GoldenEye's agree on every line that doesn't pass within a stan unit of a door
+  jamb.
+- **Pads and links** (`gevr_house_pads.c`): a pad per doorway and entrance, floor
+  pads about 1.2 m apart, most open spots first, never in furniture. Links must be
+  clear on the grid and walkable on the triangles along the line and 12 cm each side.
+  Squeezes too tight for a pad get pads along the grid's shortest way. A door no link
+  reaches (furniture in the way) is dropped. Rule: what the grid joins, the pads join.
+  The owner's house: 39 pads, 60 links, 5 separate walks (room 1 has no scanned way
+  in, and furniture closes off pockets).
+
+**Overlapping rooms.** The owner's stairwell (room 2) is scanned over the downstairs
+room (room 4). Its floor is 2 cm higher, so in the overlap GoldenEye stands guards on
+the stairwell's tiles, and the two rooms' tiles don't link there. Fixing this needs the
+rooms on one floor cut against each other (a planar overlay of the outlines). It
+belongs with step 6 (stairs and several floors), since it's the stairwell.
+
+**Next:** the game side. A loader hook in ob.c after `gevrConvertStan` adds the
+house stan when the house is chosen; `bg.c` gives it the level's scale and BG room
+count first. A setup step appends the house pads and one waypoint per group, as
+`gevr_arena.c arenaBuildGuardPaths` does, so the router runs unchanged. Then
+furniture as invisible obstacle props, the rooms forced onto the draw list, and the
+step 2 play test on the hidden PC build with the fixture house.
+
 ## Open questions and risks
 
 - Tracking over a whole house: how far Quest keeps one play space stable when
