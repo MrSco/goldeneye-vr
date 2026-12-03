@@ -6,14 +6,22 @@
 #include <ultra64.h>
 #include <bondtypes.h>
 #include <bondconstants.h>
+#include <bondaicommands.h>
 #include <memp.h>
 #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
 #include "gevr_house_level.h"
 #include "gevr_house_setup.h"
 #include "chrai.h"
 #include "system.h"
 
 static s32 s_firstPad = -1, s_firstWay = -1, s_count;
+static struct {
+    s32 armed, from, to, ticks, next, sent, done, lastRoom, offHouse;
+    ChrRecord *chr;
+} s_walk;
 
 static void *houseAlloc(size_t size)
 {
@@ -33,6 +41,7 @@ void gevrHouseSetupLevel(void)
     s32 oldPads = 0, oldWays = 0, oldGroups = 0, n, i, k, at = 0;
     s_firstPad = s_firstWay = -1;
     s_count = 0;
+    memset(&s_walk, 0, sizeof(s_walk));
     if (!hp || !pl || hp->count <= 0) return;
     n = hp->count;
     if (g_CurrentSetup.pads) while (g_CurrentSetup.pads[oldPads].plink) oldPads++;
@@ -90,6 +99,125 @@ void gevrHouseSetupLevel(void)
     s_count = n;
     sysLogPrintf(LOG_NOTE, "house: %d pads (from %d) and %d links in the setup, %d level waypoints kept",
                  n, oldPads, hp->linkCount / 2, oldWays);
+}
+
+/* Test hook (PC build, port/tests/test_house_walk.py): GEVR_HOUSE_WALK="<from> <to>" (house
+ * pad indices) spawns an idle guard on the first and sends him to the second with the game's
+ * own chrGoToPad, logging the tiles and house rooms he crosses and whether he gets there. */
+extern PropRecord *chrSpawnAtCoord(s32 body, s32 head, coord3d *pos, StandTile *stan, f32 angle, AIRecord *ai, s32 flags);
+extern bool chrGoToPad(ChrRecord *self, s32 padid, SPEED speed);
+
+
+static f32 padDist2(const GevrHousePad *a, const GevrHousePad *b)
+{
+    const f32 dx = a->x - b->x, dz = a->z - b->z;
+    return dx * dx + dz * dz;
+}
+
+void gevrHouseTestTick(s32 ticks)
+{
+    static s32 envRead, from = -1, to = -1;
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    ChrRecord *chr;
+    PadRecord *target;
+    f32 dx, dz;
+    s32 room;
+    if (!envRead) {
+        const char *e = getenv("GEVR_HOUSE_WALK");
+        envRead = 1;
+        if (!e || sscanf(e, "%d %d", &from, &to) != 2) from = to = -1;
+        if (e && strcmp(e, "auto") == 0) from = -2;
+    }
+    if (from == -2 && s_count > 0) {
+        /* "auto": the farthest apart pads in different rooms of one floor that link up */
+        const GevrHousePads *hp = gevrHouseLevelPads();
+        s32 *depth = malloc(sizeof(s32) * (size_t)hp->count), *queue = malloc(sizeof(s32) * (size_t)hp->count);
+        s32 head = 0, tail = 0, i, k;
+        from = to = -1;
+        for (i = 0; i < hp->count; i++) {
+            s32 a;
+            for (a = 0; a < hp->count; a++) depth[a] = -1;
+            depth[i] = 0;
+            head = tail = 0;
+            queue[tail++] = i;
+            while (head < tail) {
+                const s32 at = queue[head++];
+                const GevrHousePad *p = &hp->pads[at];
+                for (k = 0; k < p->count; k++) {
+                    const s32 n = hp->links[p->first + k];
+                    if (depth[n] < 0) { depth[n] = depth[at] + 1; queue[tail++] = n; }
+                }
+            }
+            for (a = 0; a < hp->count; a++)
+                if (depth[a] > 0 && hp->pads[a].room != hp->pads[i].room && hp->pads[a].floor == hp->pads[i].floor
+                    && (to < 0 || padDist2(&hp->pads[a], &hp->pads[i]) > padDist2(&hp->pads[to], &hp->pads[from]))) {
+                    from = i;
+                    to = a;
+                }
+        }
+        sysLogPrintf(LOG_NOTE, "house walk: auto picks house pad %d (room %d) to %d (room %d), %.1f m apart",
+                     from, from >= 0 ? hp->pads[from].room : -1, to, to >= 0 ? hp->pads[to].room : -1,
+                     to >= 0 ? sqrtf(padDist2(&hp->pads[to], &hp->pads[from])) : 0.0f);
+        free(depth);
+        free(queue);
+        if (to < 0) from = to = -1;
+    }
+    if (from < 0 || s_count <= 0 || !pl || from >= s_count || to >= s_count || s_walk.done) return;
+    s_walk.ticks += ticks;
+    if (!s_walk.chr) {
+        PadRecord *pad = &g_CurrentSetup.pads[s_firstPad + from];
+        AIRecord *ai = ailistFindById(GAILIST_DEAD_AI);
+        PropRecord *prop;
+        if (s_walk.ticks < 240) return;
+        prop = ai ? chrSpawnAtCoord(BODY_Russian_Soldier, -1, &pad->pos, pad->stan, 0.0f, ai, 0) : NULL;
+        if (!prop || !prop->chr) {
+            sysLogPrintf(LOG_WARNING, "house walk: no guard spawned on house pad %d", from);
+            s_walk.done = 1;
+            return;
+        }
+        s_walk.chr = prop->chr;
+        s_walk.lastRoom = -1;
+        s_walk.next = s_walk.ticks + 30;
+        sysLogPrintf(LOG_NOTE, "house walk: guard on house pad %d (pad %d) at %.0f %.0f %.0f, to house pad %d",
+                     from, s_firstPad + from, pad->pos.x, pad->pos.y, pad->pos.z, to);
+        return;
+    }
+    chr = s_walk.chr;
+    if (!chr->prop) {
+        sysLogPrintf(LOG_WARNING, "house walk: the guard is gone");
+        s_walk.done = 1;
+        return;
+    }
+    if (!s_walk.sent && s_walk.ticks >= s_walk.next) {
+        s_walk.sent = chrGoToPad(chr, s_firstPad + to, SPEED_RUN) ? 1 : 0;
+        sysLogPrintf(LOG_NOTE, "house walk: chrGoToPad(%d) %s, action %d", s_firstPad + to,
+                     s_walk.sent ? "took it" : "refused", chr->actiontype);
+        if (!s_walk.sent) { s_walk.done = 1; return; }
+    }
+    room = chr->prop->stan ? chr->prop->stan->room : -1;
+    if (room != s_walk.lastRoom) {
+        sysLogPrintf(LOG_NOTE, "house walk: room %d (house room %d) at %.0f %.0f %.0f, tick %d", room,
+                     room - pl->firstRoom, chr->prop->pos.x, chr->prop->pos.y, chr->prop->pos.z, s_walk.ticks);
+        if (room < pl->firstRoom) s_walk.offHouse++;
+        s_walk.lastRoom = room;
+    }
+    target = &g_CurrentSetup.pads[s_firstPad + to];
+    dx = chr->prop->pos.x - target->pos.x;
+    dz = chr->prop->pos.z - target->pos.z;
+    if (s_walk.sent && s_walk.ticks >= s_walk.next) {
+        s_walk.next = s_walk.ticks + 30;
+        sysLogPrintf(LOG_NOTE, "house walk: at %.0f %.0f %.0f (ground %.0f), %.0f cm to go, action %d", chr->prop->pos.x,
+                     chr->prop->pos.y, chr->prop->pos.z, chr->ground, sqrtf(dx * dx + dz * dz), chr->actiontype);
+    }
+    if (s_walk.sent && dx * dx + dz * dz < 60.0f * 60.0f) {
+        sysLogPrintf(LOG_NOTE, "house walk: arrived at house pad %d at tick %d, %d steps off the house",
+                     to, s_walk.ticks, s_walk.offHouse);
+        s_walk.done = 1;
+    } else if (s_walk.ticks > 240 + 60 * 60) {
+        sysLogPrintf(LOG_WARNING, "house walk: not there after 60 s: %.0f %.0f %.0f, %.0f cm short, action %d",
+                     chr->prop->pos.x, chr->prop->pos.y, chr->prop->pos.z, sqrtf(dx * dx + dz * dz), chr->actiontype);
+        s_walk.done = 1;
+    }
 }
 
 s32 gevrHouseSetupFirstPad(void) { return s_firstPad; }

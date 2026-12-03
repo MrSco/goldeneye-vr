@@ -11,5 +11,7 @@ void gevrHouseSetupLevel(void);
 s32 gevrHouseSetupFirstPad(void);
 s32 gevrHouseSetupPadCount(void);
 s32 gevrHouseSetupFirstWaypoint(void);
+/* lv.c, every game tick: the GEVR_HOUSE_WALK test (a guard sent across the house) */
+void gevrHouseTestTick(s32 ticks);
 
 #endif
