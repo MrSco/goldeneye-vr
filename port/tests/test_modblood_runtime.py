@@ -115,7 +115,9 @@ def main():
             if on:
                 # Dam's start, facing the rock wall; three guards spawn between
                 (root / "gevr_warp.txt").write_text("at 20167 60 16893 180\n", encoding="ascii")
-                time.sleep(1.0)
+                # the guards spawn ahead of where Bond stands: only once he's there
+                # (both files read in one frame spawned them at the old spot)
+                wait_for(log_path, r"warphook: ", time.time() + 20)
                 (root / "gevr_cheat.txt").write_text("invincible infammo spawn3\n", encoding="ascii")
             proc.wait(timeout=240)
         finally:
