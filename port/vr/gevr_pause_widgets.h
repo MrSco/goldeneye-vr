@@ -34,6 +34,7 @@ struct GevrPauseView {
     GevrPausePlayerView players[8];
     char session[160]="", status[128]="", hordeStats[160]="";
     char clock[32]="";   /* time left or played, while a round runs; empty otherwise */
+    char code[24]="";    /* the internet lobby's code, to tell others (private games have no list to be found in) */
     bool clockEnding=false;   /* the last minute of a timed match */
     GevrSettingsApi settings;   /* the Settings tab: the settings table (gevr_settings.c), or a test's rows */
     bool portraits=false;   /* the Player tab offers the game's Select Character screen, Match its Select Stage grid (in stereo on the HUD) */
@@ -51,6 +52,7 @@ struct GevrPauseUi {
     char kickName[64]="";
     int playerMenuSlot=-1;   /* the player whose menu (friend code, Add friend) is open */
     bool openPlayerMenu=false;
+    ImVec2 codeMin{},codeMax{};   /* where the header drew the lobby code (the layout tests); zero when none */
 };
 /* HD textures is the Mods/Fun section's row now, and Reset sound gone with #229 (owner, 2026-11-23) */
 enum { GEVR_PAUSE_NONE,GEVR_PAUSE_RESUME,GEVR_PAUSE_LEAVE,GEVR_PAUSE_ABORT,GEVR_PAUSE_REQUEST_VOTES,GEVR_PAUSE_HORDE_RETRY,
@@ -215,8 +217,15 @@ inline void gevrPauseRowAt(const GevrSettingsApi &api,int id,float x,float y,flo
 // The header both in-game windows share (the online pause, the hold-Menu
 // panel): icon and name, radar, health and armour arcs, where you are, a
 // clock, a status line, then the divider at y 98.
+/*
+ * code: the internet lobby's code, beside the logo, on every
+ * tab, in the lobby and in the match, so whoever hosts a private game can tell
+ * others what to join (the launcher, which showed it, no longer stays open).
+ * Its rectangle goes to *codeMin..*codeMax when asked.
+ */
 inline void gevrPauseHeader(ImTextureID icon,const GevrPauseRadarView& radar,const GevrPauseGaugeVertex* gauges,
-                            const char* session,const char* status,const char* clock="",bool clockEnding=false) {
+                            const char* session,const char* status,const char* clock="",bool clockEnding=false,
+                            const char* code="",ImVec2* codeMin=nullptr,ImVec2* codeMax=nullptr) {
     const ImVec4 gold(.88f,.69f,.25f,1),bad(.95f,.5f,.4f,1);
     /* the logo (3:1), or the title in text without it */
     if(icon){ImGui::SetCursorPos(ImVec2(18,18));ImGui::Image(icon,ImVec2(192,64));}
@@ -233,6 +242,15 @@ inline void gevrPauseHeader(ImTextureID icon,const GevrPauseRadarView& radar,con
         ImGui::TextColored(clockEnding?bad:ImVec4(1,1,1,1),"%s",clock);
     }
     ImGui::SetCursorPos(ImVec2(742,60));ImGui::TextDisabled("%s",status);
+    if(codeMin)*codeMin=ImVec2(0,0);
+    if(codeMax)*codeMax=ImVec2(0,0);
+    if(code && code[0]) {
+        char text[40];snprintf(text,sizeof(text),"CODE %s",code);
+        /* beside the logo, before the health arc: the status and session lines are long */
+        ImGui::SetCursorPos(ImVec2(226,40));ImGui::TextColored(gold,"%s",text);
+        if(codeMin)*codeMin=ImGui::GetItemRectMin();
+        if(codeMax)*codeMax=ImGui::GetItemRectMax();
+    }
     ImGui::SetCursorPos(ImVec2(18,98));ImGui::Separator();
 }
 inline int gevrDrawPauseWindow(const GevrPauseView& model,GevrPauseUi& ui,ImTextureID icon=0) {
@@ -241,7 +259,8 @@ inline int gevrDrawPauseWindow(const GevrPauseView& model,GevrPauseUi& ui,ImText
     ImGui::SetNextWindowPos(ImVec2(0,0));ImGui::SetNextWindowSize(ImVec2(1280,960));
     ImGui::SetNextWindowBgAlpha(1.0f);
     ImGui::Begin("##match-window",nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoCollapse|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoScrollbar);
-    gevrPauseHeader(icon,model.radar,model.lobby?nullptr:model.gauges,model.session,model.status,model.clock,model.clockEnding);
+    gevrPauseHeader(icon,model.radar,model.lobby?nullptr:model.gauges,model.session,model.status,model.clock,model.clockEnding,
+                    model.code,&ui.codeMin,&ui.codeMax);
     /* the tab row, as the launcher's and the panel's (Settings: the panel's sections, online) */
     const char*names[]={"Match","Rules","Player","Audio","Settings"};
     const GevrSettingsApi rows=gevrPauseRowsApi(model.settings);

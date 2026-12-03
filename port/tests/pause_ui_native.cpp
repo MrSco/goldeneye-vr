@@ -104,6 +104,16 @@ int main(){
     for(int i=0;i<8;i++){snprintf(view.players[i].name,64,"Player %d",i+1);snprintf(view.players[i].character,64,"James Bond");view.players[i].slot=i;view.players[i].host=i==0;view.players[i].canKick=i!=0;}
     view.players[6].spectator=true;view.players[7].loaded=false;
     frame();frame();
+    check(ui.codeMax.x==0,"no internet lobby: no code in the header");
+    /* a private game has no list to be found in: its code shows on every tab, lobby and match (the batch after 0.5.34) */
+    snprintf(view.code,sizeof(view.code),"ABCDEFGH");
+    for(int tab=0;tab<5;tab++)for(bool lobby:{false,true}) {
+        ui.tab=tab;view.lobby=lobby;frame();frame();
+        check(ui.codeMax.x>ui.codeMin.x && ui.codeMax.y>ui.codeMin.y,"the lobby code shows in the header");
+        check(ui.codeMin.x>=210 && ui.codeMax.x<=440 && ui.codeMin.y>=8 && ui.codeMax.y<=98,
+              "the code fits between the logo and the health arc, above the divider");
+    }
+    ui.tab=0;view.lobby=false;frame();frame();
     auto*window=ImGui::FindWindowByName("##match-window");auto*table=ImGui::GetCurrentContext()->Tables.GetByKey(window->GetID("players"));
     check(table && table->CurrentRow==8 && table->ColumnsCount==9,"host sees eight connected rows, including spectators/loading, plus device and kick columns");
     check(table->RowPosY2<=table->InnerClipRect.Max.y,"last player fits without scrolling");

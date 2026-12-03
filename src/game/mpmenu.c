@@ -2083,7 +2083,10 @@ static void gevrSetupInfo(s32 slot, char *b, s32 n, s32 narrow)
         snprintf(tally, sizeof(tally), "%s %d/%d", state, (int)ready, (int)humans);
         snprintf(state, sizeof(state), "%s", tally);
     }
+    /* a narrow folder (a quarter of a split screen) has room for the code alone:
+     * there when nothing else is to say (a private game is found by it alone) */
     if (!narrow && code != NULL && code[0]) snprintf(b, n, state[0] ? "%s   CODE %s" : "%sCODE %s", state, code);
+    else if (narrow && code != NULL && code[0] && !state[0]) snprintf(b, n, "CODE %s", code);
     else snprintf(b, n, "%s", state);
 }
 
