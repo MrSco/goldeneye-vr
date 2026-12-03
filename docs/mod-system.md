@@ -1066,7 +1066,12 @@ in-game screen). We maintain the adapters, not the mods.
     smokes are all in use.
   - `mod.effect.blood({ headBurst = 10, bodies = { 2, 3 } })` opts a
     solo campaign into pack blood on guard gunshot impacts. It draws
-    animated spray, droplets, surface stains and pools. The optional
+    animated spray and droplets. The stains are the Blood patch's own
+    splats: where a droplet lands it leaves one, a shot the pack sprays
+    makes none of its own, and every splat (the wounded guards' drips and
+    the bodies' pools too) draws in the pack's `blood-splat` sheet on walls
+    and `blood-pool` sheet on floors. So there's one set of stains, kept
+    and faded as the Blood patch keeps them. The optional
     `headBurst` percentage applies to fatal head hits on the listed guard
     body rows. It defaults to zero. Head bursts also require Ragdolls and
     Dismemberment, while all pack blood requires the player's Blood patch
@@ -1078,7 +1083,8 @@ in-game screen). We maintain the adapters, not the mods.
     `blood-drop.png`. Each is at most 1 MiB compressed. A missing or
     invalid sheet leaves stock effects in place and the call returns
     false. A successful setup lasts for the mission. `mod.effect.blood(false)`
-    restores stock effects and clears the pack effects immediately.
+    restores stock effects and clears the pack's spray and droplets
+    immediately. The splats stay and go back to the Blood patch's look.
   - Not built: bullet impacts. `explosionCreateBulletImpact()` marks a
     surface a shot hit, with its normal and room; a mod has no shot's hit
     to give it.

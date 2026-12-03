@@ -1,6 +1,8 @@
 /* gevr_modblood.c against a stub game: the seven effect sheets either all
  * load or the call is refused and stock effects stay; Blood patch off and
- * co-op keep stock effects; blood(false) clears what's on screen.
+ * co-op keep stock effects; blood(false) clears what's on screen; a drop that
+ * lands leaves the Blood patch's splat (gevrBloodStamp), not a stain of the
+ * pack's own, and that splat draws in the pack's sheets.
  *
  *   modblood_native <sheet folder> ok|refused
  *
@@ -84,7 +86,26 @@ Vtx *dynAllocateVertices(s32 count)
 void guMtxF2L(float mf[4][4], Mtx *m) { (void)mf; (void)m; }
 uintptr_t osVirtualToPhysical(void *address) { return (uintptr_t)address; }
 
-/* No world, no ragdolls, no Bean: drops fly without landing */
+/* The Blood patch's splats (game/gevr_blood.c): what the drops hand it */
+typedef struct Stamp { float pos[3], normal[3], radius; int room; } Stamp;
+static Stamp s_stamps[64];
+static int s_stampCount;
+void gevrBloodStamp(const float pos[3], const float normal[3], int room, float radius)
+{
+    if (s_stampCount < 64) {
+        Stamp *s = &s_stamps[s_stampCount];
+        memcpy(s->pos, pos, sizeof(s->pos));
+        memcpy(s->normal, normal, sizeof(s->normal));
+        s->radius = radius;
+        s->room = room;
+    }
+    ++s_stampCount;
+}
+
+/* No ragdolls, no Bean. The world: none, or with s_floor set a floor in
+ * room 1 at y = s_floorY whose normal is the level's, not unit length */
+static int s_floor;
+static const float s_floorY = -100.f;
 void bgFindRoomsAlongSegment(coord3d *pos1, coord3d *pos2, u8 *initialRooms, u8 *outRoomSet, s32 *outRoomNums,
     s32 *outRoomNumsCount, s32 outRoomNumsMax)
 {
@@ -93,8 +114,13 @@ void bgFindRoomsAlongSegment(coord3d *pos1, coord3d *pos2, u8 *initialRooms, u8 
 }
 s32 bgTestBulletHitBackground(coord3d *from, coord3d *to, s32 roomnum, struct HitThing *hit)   /* bg.h's bool */
 {
-    (void)from, (void)to, (void)roomnum, (void)hit;
-    return FALSE;
+    if (!s_floor || roomnum != 1 || from->y < s_floorY || to->y > s_floorY || from->y == to->y) return FALSE;
+    const float t = (from->y - s_floorY) / (from->y - to->y);
+    memset(hit, 0, sizeof(*hit));
+    hit->hitpos = (coord3d){.f = {from->x + (to->x - from->x) * t, s_floorY, from->z + (to->z - from->z) * t}};
+    hit->normal = (coord3d){.f = {0, 3000.f, 0}};
+    hit->texturenum = -1;
+    return TRUE;
 }
 s32 getTileRoom(StandTile *tile) { (void)tile; return -1; }
 f32 get_room_data_float1(void) { return 1.f; }
@@ -193,6 +219,41 @@ static void loaded(void)
     expect(drawn() == 0, "blood(false) clears what was on screen");
     expect(gevrModGameBlood(&c), "a later call enables again from the kept sheets");
     expect(drawn() == 0, "and nothing from before comes back");
+
+    /* The Blood patch's splats in the pack's sheets: the load only while the
+     * pack's blood runs, each frame its own part of the sheet */
+    expect(gevrModBloodSplatArt(s_list, 0) > s_list && gevrModBloodSplatArt(s_list, 1) > s_list,
+           "the splat and pool sheets load while the pack's blood runs");
+    for (int frame = 0; frame < GEVR_MOD_BLOOD_FRAMES; ++frame) {
+        short s0, t0, s1, t1, next;
+        gevrModBloodSplatUV(frame, 0, 0, &s0, &t0);
+        gevrModBloodSplatUV(frame, 1, 1, &s1, &t1);
+        gevrModBloodSplatUV(frame + 1, 0, 0, &next, &t0);
+        expect(s1 > s0 && t1 > t0, "a frame's corners span it");
+        expect(frame == GEVR_MOD_BLOOD_FRAMES - 1 ? next < s0 : next > s1, "frames don't overlap; the last wraps");
+    }
+
+    /* A drop that lands: one Blood patch splat where it met the floor, the
+     * floor's normal unit length and facing the drop, in the floor's room */
+    s_floor = 1;
+    s_stampCount = 0;
+    const f32 at[3] = {0, 0, -500};
+    expect(gevrModBloodImpact(1, at, s_shot), "an impact over the floor takes the hit");
+    for (int tick = 0; tick < FX_BLOOD_FLIGHT_LIFE + 10; ++tick) {
+        ++g_GlobalTimer;
+        gevrModBloodTick();
+    }
+    expect(s_stampCount >= 3, "the drops landed as Blood patch splats");
+    for (int i = 0; i < s_stampCount && i < 64; ++i) {
+        const Stamp *s = &s_stamps[i];
+        expect(s->room == 1, "the splat is in the floor's room");
+        expect(fabsf(s->pos[1] - s_floorY) < .01f, "the splat lies on the floor");
+        expect(fabsf(s->normal[0]) < 1e-4f && fabsf(s->normal[1] - 1.f) < 1e-4f && fabsf(s->normal[2]) < 1e-4f,
+               "the normal is unit length, facing up");
+        expect(s->radius >= 9.f && s->radius <= 9.f + 7.f * 2.5f, "a floor drop's size");
+    }
+    expect(gevrModGameBlood(NULL), "blood(false) after the landing");
+    expect(gevrModBloodSplatArt(s_list, 0) == s_list, "blood(false): the splats draw in the stock look again");
 }
 
 int main(int argc, char **argv)
