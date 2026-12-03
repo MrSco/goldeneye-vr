@@ -5,7 +5,7 @@ Browser-playable Emscripten (`wasm64` + WebGL2 + pthreads/SharedArrayBuffer) tar
 ## Architecture Overview
 
 - **Target**: `GEVR_PLATFORM=web` (`GEVR_WEB=1`, `GEVR_PC=1`, `GEVR_PC_FLAT=1`, `GEVR_FLAT=1`, `GEVR_GLES=1`, `wasm64` via `-sMEMORY64=1` so N64-to-host 64-bit struct layouts match native platforms identically).
-- **Browser support**: desktop Chrome, Edge and Firefox. The build needs 64-bit WebAssembly (Memory64), SharedArrayBuffer on a cross-origin-isolated page, and WebGL2. Safari (and so every iPhone and iPad browser, all WebKit) lacks Memory64 until Apple ships it; there the page names what is missing and points to the apps instead of starting the module (`browserSupport` in `port/web/shell/app.js`, a feature check, not a user-agent one, so a browser that gains Memory64 works on its next load).
+- **Browser support**: Chrome, Edge, Firefox and Safari (so every iPhone and iPad browser), desktop and mobile. The build needs SharedArrayBuffer on a cross-origin-isolated page and WebGL2. It's linked twice from the same objects (`GEVR_WEB_COMPAT`, on by default): `gevr.js`/`gevr.wasm` is wasm64 with 64-bit memory, and `gevr-compat.js`/`gevr-compat.wasm` is the same wasm64 code lowered to 32-bit memory by Binaryen (`-sMEMORY64=2`) for engines without Memory64 (Safari). Pointers stay 64-bit inside both, so the structs are laid out as on every native build. The page picks one by feature (`hasMemory64` in `port/web/shell/app.js`, a one-memory module with the 64-bit flag), and `?compat=1` forces the compat build for tests in Chrome. play.ge32.net ships its game the same way (`ge007.wasm64` / `ge007.compat`).
 - **Graphics**: WebGL2 (OpenGL ES 3.0) via Fast3D (`port/fast3d/gfx_opengl.cpp`) with single-view `!use_multiview` shaders, standard `glBufferData` uploads, and shared Tabletop Diorama / Dollhouse clip uniforms (`gfx_opengl_set_diorama_clip`).
 - **Audio**: Dedicated `AudioWorkletProcessor` (`port/web/shell/audio-worklet.js`) reading lock-free from a 22,050 Hz stereo `Int16` ring in WASM SharedArrayBuffer (`port/src/audio.c`).
 - **BYO-ROM & Persistence**: Strictly client-side. No copyrighted ROM data is ever bundled or uploaded. Users drop or pick their own `ge.z64` (NTSC 1.0, `.z64`/`.v64`/`.n64`), which is validated and persisted locally in browser IndexedDB (`IDBFS` mounted at `/data`) alongside `goldeneye-vr.ini` and save data.
@@ -70,8 +70,8 @@ Every native build (Quest, Android, PC, Linux, iOS/tvOS/visionOS, dedicated serv
 
 The page is a Workers static-assets Worker in the `goldeneyevr.com` repository (not Pages). Deploying, like any deploy, needs the owner's OK.
 
-1. Run a `Release` web build: `powershell -ExecutionPolicy Bypass -File tools/build_web.ps1 -BuildType Release -Clean` (the Release `gevr.wasm` is about 5.7 MiB; RelWithDebInfo's is too big for static assets).
-2. In the `goldeneyevr.com` repository: `node play/stage.mjs <build-web dir>`, then `npx wrangler deploy -c play/wrangler.jsonc`.
+1. Run a `Release` web build: `powershell -ExecutionPolicy Bypass -File tools/build_web.ps1 -BuildType Release -Clean` (the Release `gevr.wasm` is about 5.7 MiB; RelWithDebInfo's is too big for static assets). It makes both builds, `gevr.*` and `gevr-compat.*`.
+2. In the `goldeneyevr.com` repository: `node play/stage.mjs <build-web dir>`, then `npx wrangler deploy -c play/wrangler.jsonc`. `stage.mjs`'s file list must name `gevr-compat.js`, `gevr-compat.wasm` and `gevr-compat.data` (added with the first release that has them).
 3. `port/web/shell/_headers` sets `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`, the cross-origin isolation SharedArrayBuffer needs.
 4. Quick Play and the lobby list match by exact network protocol: after a protocol bump, rebuild and redeploy the page with the bumped build.
 

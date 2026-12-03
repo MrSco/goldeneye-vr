@@ -763,19 +763,33 @@
     });
 
     // ---- Browser support -----------------------------------------------------
-    // The build is wasm64 (MEMORY64) with pthreads: it needs Memory64, SharedArrayBuffer and a
-    // cross-origin-isolated page. The module below declares one 64-bit memory (limits flag 0x04);
-    // an engine without Memory64 rejects it, which is Safari's "Memory64 is not enabled" (every
-    // iPhone and iPad browser is WebKit). By feature, not user agent: a browser that gains them
-    // works on its next load.
+    // Two builds of the same game (CMakeLists.txt, GEVR_WEB_COMPAT): gevr.js is wasm64 with
+    // 64-bit memory; gevr-compat.js is the same wasm64 code lowered to 32-bit memory
+    // (MEMORY64=2) for engines without Memory64, which is Safari (every iPhone and iPad
+    // browser is WebKit). The module below declares one 64-bit memory (limits flag 0x04).
+    // By feature, not user agent; ?compat=1 forces the 32-bit build (tests on Chrome).
+    function hasMemory64() {
+        const m64 = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x05, 0x03, 0x01, 0x04, 0x00]);
+        try { return WebAssembly.validate(m64); } catch (_e) { return false; }
+    }
+    const GAME_SCRIPT = hasMemory64() && urlParams.get('compat') !== '1' ? 'gevr.js' : 'gevr-compat.js';
+
     function browserSupport() {
         const missing = [];
-        const m64 = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x05, 0x03, 0x01, 0x04, 0x00]);
-        try { if (!WebAssembly.validate(m64)) missing.push('64-bit WebAssembly (Memory64)'); }
-        catch (_e) { missing.push('WebAssembly'); }
+        if (typeof WebAssembly !== 'object') missing.push('WebAssembly');
         if (typeof SharedArrayBuffer === 'undefined' || !self.crossOriginIsolated) missing.push('SharedArrayBuffer (cross-origin isolation)');
         if (!document.createElement('canvas').getContext('webgl2')) missing.push('WebGL2');
         return missing;
+    }
+
+    function loadGameScript() {
+        return new Promise((resolve, reject) => {
+            const s = document.createElement('script');
+            s.src = GAME_SCRIPT;
+            s.onload = resolve;
+            s.onerror = () => reject(new Error(GAME_SCRIPT + ' failed to load'));
+            document.body.appendChild(s);
+        });
     }
 
     // In place of the ROM picker and the buttons: what is missing and where to play instead.
@@ -791,14 +805,12 @@
         const lead = document.createElement('p');
         lead.textContent = `This browser can't run GoldenEye VR yet (missing: ${missing.join(', ')}).`;
         const where = document.createElement('p');
-        where.append('Play in desktop Chrome, Edge or Firefox. On iPhone, iPad and Apple TV, use the app: ');
+        where.append('Play in a recent Chrome, Edge, Firefox or Safari, or use the app: ');
         const link = document.createElement('a');
         link.href = 'https://goldeneyevr.com/#platforms';
         link.textContent = 'goldeneyevr.com/#platforms';
         where.append(link, '.');
-        const later = document.createElement('p');
-        later.textContent = 'Safari will work once Apple ships 64-bit WebAssembly; this page checks again each time it loads.';
-        note.append(lead, where, later);
+        note.append(lead, where);
         romDrop.parentNode.insertBefore(note, romDrop);
         appendLog('[web] unsupported browser, missing: ' + missing.join(', '));
     }
@@ -811,9 +823,11 @@
             showUnsupported(missing);
             return;   // never start the module: it would fail with a raw compile error
         }
+        appendLog('[web] loading ' + GAME_SCRIPT);
+        try { await loadGameScript(); } catch (_e) {}
         if (typeof createGevrModule !== 'function') {
             romStatus.className = 'rom-status err';
-            romStatus.textContent = 'gevr.js failed to load.';
+            romStatus.textContent = 'The game files failed to load. Reload the page to try again.';
             return;
         }
         mod = await createGevrModule({

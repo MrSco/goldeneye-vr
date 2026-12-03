@@ -825,18 +825,36 @@ endif()
 if(GEVR_PC)
   if(GEVR_WEB)
     # Emscripten + WebGL2 + pthreads (SharedArrayBuffer) browser build.
-    # Produces gevr.js + gevr.wasm + gevr.data alongside port/web/shell/*.
-    add_executable(gevr ${SRC})
-    add_dependencies(gevr gevr_buildid)
-    set_target_properties(gevr PROPERTIES SUFFIX ".js")
-    target_include_directories(gevr PRIVATE ${GEVR_INCLUDES} "${CMAKE_SOURCE_DIR}/port/web")
-    target_compile_options(gevr PRIVATE
+    # Produces gevr.js + gevr.wasm alongside port/web/shell/*, and from the
+    # same objects gevr-compat.js + gevr-compat.wasm: wasm64 lowered to 32-bit
+    # memory by Binaryen (MEMORY64=2) for browsers without Memory64 (Safari,
+    # so every iPhone and iPad). Pointers stay 64-bit inside, so the structs
+    # are laid out as on every other build; the page picks one
+    # (port/web/shell/app.js). Off for a quicker local build.
+    option(GEVR_WEB_COMPAT "Also link the 32-bit-memory build for Safari" ON)
+    add_library(gevr_web_objs OBJECT ${SRC})
+    add_dependencies(gevr_web_objs gevr_buildid)
+    target_include_directories(gevr_web_objs PRIVATE ${GEVR_INCLUDES} "${CMAKE_SOURCE_DIR}/port/web")
+    target_compile_options(gevr_web_objs PRIVATE
       "SHELL:-include \"${CMAKE_BINARY_DIR}/port/include/versioninfo.h\"")
-    target_link_libraries(gevr PRIVATE opus gevr_physics)
-    target_link_options(gevr PRIVATE
+    target_link_libraries(gevr_web_objs PRIVATE opus gevr_physics)
+    set(GEVR_WEB_TARGETS gevr)
+    if(GEVR_WEB_COMPAT)
+      list(APPEND GEVR_WEB_TARGETS gevr-compat)
+    endif()
+    foreach(web_target ${GEVR_WEB_TARGETS})
+    if(web_target STREQUAL "gevr-compat")
+      set(GEVR_WEB_MEMORY64 2)
+    else()
+      set(GEVR_WEB_MEMORY64 1)
+    endif()
+    add_executable(${web_target} $<TARGET_OBJECTS:gevr_web_objs>)
+    set_target_properties(${web_target} PROPERTIES SUFFIX ".js")
+    target_link_libraries(${web_target} PRIVATE opus gevr_physics)
+    target_link_options(${web_target} PRIVATE
       -pthread
       -msimd128
-      -sMEMORY64=1
+      -sMEMORY64=${GEVR_WEB_MEMORY64}
       -sUSE_SDL=2
       -sUSE_ZLIB=1
       -sUSE_WEBGL2=1
@@ -862,6 +880,7 @@ if(GEVR_PC)
       "SHELL:--preload-file \"${CMAKE_SOURCE_DIR}/port/pc/package/gevr_logo.rgba@/gevr_logo.rgba\""
       "SHELL:--preload-file \"${CMAKE_SOURCE_DIR}/port/pc/package/gevr_icon.rgba@/gevr_icon.rgba\""
     )
+    endforeach()
     file(GLOB GEVR_WEB_SHELL CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/port/web/shell/*")
     foreach(shell_file ${GEVR_WEB_SHELL})
       get_filename_component(shell_name "${shell_file}" NAME)
