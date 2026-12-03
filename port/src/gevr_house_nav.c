@@ -81,9 +81,8 @@ static float navSegDist(float px, float pz, float ax, float az, float bx, float 
     return sqrtf(dx * dx + dz * dz);
 }
 
-/* A doorway's walkable quad: two rooms' frames of one door joined, or a frame with nothing
- * scanned behind it reaching NAV_OUTSIDE out of its room. 0 when it isn't a walkway. */
-static int navDoorQuad(const GevrHouse *h, int oi, float floorY, float q[4][2])
+/* (gevr_house_nav.h) */
+int gevrHouseDoorway(const GevrHouse *h, int oi, float floorY, float q[4][2], int *other)
 {
     const GevrHouseOpening *o = &h->openings[oi];
     const float ex = o->x1 - o->x0, ez = o->z1 - o->z0;
@@ -95,6 +94,7 @@ static int navDoorQuad(const GevrHouse *h, int oi, float floorY, float q[4][2])
     if (o->y0 > floorY + 0.3f) return 0;   /* a hatch up the wall, not a door */
     nx = -ez / len;
     nz = ex / len;
+    if (other) *other = -1;
     /* the other side's frame: parallel, facing, overlapping along the door */
     for (j = 0; j < h->openingCount; j++) {
         const GevrHouseOpening *p = &h->openings[j];
@@ -120,6 +120,7 @@ static int navDoorQuad(const GevrHouse *h, int oi, float floorY, float q[4][2])
         q[1][0] = o->x1; q[1][1] = o->z1;
         q[2][0] = same ? p->x1 : p->x0; q[2][1] = same ? p->z1 : p->z0;
         q[3][0] = same ? p->x0 : p->x1; q[3][1] = same ? p->z0 : p->z1;
+        if (other) *other = best;
         return 1;
     }
     {
@@ -179,7 +180,7 @@ int gevrNavBuild(GevrNavGrid *g, const GevrHouse *h, float floorY, float cell)
     }
     if (!any) return -1;
     for (i = 0; i < h->openingCount; i++) {
-        quadKind[i] = navDoorQuad(h, i, floorY, quads[i]);
+        quadKind[i] = gevrHouseDoorway(h, i, floorY, quads[i], NULL);
         for (k = 0; quadKind[i] && k < 4; k++) {
             if (quads[i][k][0] < minX) minX = quads[i][k][0];
             if (quads[i][k][0] > maxX) maxX = quads[i][k][0];

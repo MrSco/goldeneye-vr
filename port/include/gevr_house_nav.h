@@ -52,6 +52,12 @@ int  gevrNavLinked(const GevrNavGrid *g, int a, int b);
 int  gevrNavReach(const GevrNavGrid *g, int cell, int *dist);
 int  gevrNavWalkableCount(const GevrNavGrid *g);
 
+/* Opening oi as a walkway on the floor at floorY: 1 two rooms' frames of one door joined
+ * (q[0..1] this frame, q[2..3] the other's, *other its opening), 2 a frame with nothing
+ * scanned behind it (q reaching 0.6 m out of its room, *other -1), 0 not a walkway (a
+ * window, a hatch, another floor). other may be NULL. */
+int  gevrHouseDoorway(const GevrHouse *h, int oi, float floorY, float q[4][2], int *other);
+
 #ifdef __cplusplus
 }
 #endif

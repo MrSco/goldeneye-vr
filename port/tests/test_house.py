@@ -1,5 +1,6 @@
 """The scanned home (docs/house-mixed-reality.md): its model and text form
-(port/src/gevr_house.c), and where guards walk in it (port/src/gevr_house_nav.c).
+(port/src/gevr_house.c), where guards walk in it (port/src/gevr_house_nav.c), and
+its floor as linked triangles, the collision tiles' shape (port/src/gevr_house_tiles.c).
 
 GEVR_HOUSE_PRIVATE=<a gevr_house.txt>: also walks a real scan (the owner's is kept
 out of the repo) and prints what each floor's rooms reach.
@@ -19,6 +20,9 @@ with tempfile.TemporaryDirectory(prefix="gevr-house-") as temp:
     for name, sources, args in (
         ("house_native", ["port/src/gevr_house.c", "port/tests/house_native.c"], [temp]),
         ("house_nav_native", ["port/src/gevr_house.c", "port/src/gevr_house_nav.c", "port/tests/house_nav_native.c"],
+         [os.environ["GEVR_HOUSE_PRIVATE"]] if os.environ.get("GEVR_HOUSE_PRIVATE") else []),
+        ("house_tiles_native", ["port/src/gevr_house.c", "port/src/gevr_house_nav.c", "port/src/gevr_house_tiles.c",
+                                "port/tests/house_tiles_native.c"],
          [os.environ["GEVR_HOUSE_PRIVATE"]] if os.environ.get("GEVR_HOUSE_PRIVATE") else []),
     ):
         exe = Path(temp) / name
