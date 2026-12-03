@@ -200,16 +200,20 @@ work in both where it can. A mod that doesn't name any runs in both.
   mode, it doesn't start, as a missing mod doesn't: `CampaignMod` is cleared
   for the run, the cartridge's own campaign starts, the log says why, and
   the launcher shows "Hands On did not start: This mod is for VR."
-- **While it runs:** a headset's hold-the-right-stick switch between stereo
-  and the flat screen doesn't switch into a play mode the running mod leaves
-  out (the log says it stayed).
+- **While it runs:** neither a headset's hold-the-right-stick switch
+  (Stereo VR, Diorama, Flat screen) nor the in-game Play mode setting
+  switches into a play mode the running mod leaves out. Diorama plays in
+  VR. The refused switch shows the reason ("This mod is for VR") where the
+  view change would show, and the log says it stayed.
+- **Co-op watchers:** a player who joins to watch (docs/spectator.md) runs
+  the mod as well, so the check below covers it too.
 - **Co-op:** the host checks each joiner's HELLO input class (and each of
   its split-screen guests') against its mod campaign's play modes after the
   content check (so the joiner has the same mod build). One it doesn't run
   for is turned away: the host sends `NET_MSG_MOD_REQUIRED` (the mod's
   title), then disconnects with `NET_DISCONNECT_MOD_PLAY | the mod's
-  GEVR_MOD_PLAY_* bits` (`'GEP'` in the top three bytes; additive on
-  protocol 30, which has no release before it). The joiner reads "Cannot
+  GEVR_MOD_PLAY_* bits` (`'GES'` in the top three bytes; additive on
+  protocol 32, which has no release before it). The joiner reads "Cannot
   join: this party's mod Hands On is for VR only. Set Play mode to Stereo VR
   to join." (a headset) or "...Join from a headset." (a flat build), and the
   same for flat screen. A class the host doesn't know (an older or headless
@@ -237,7 +241,7 @@ work in both where it can. A mod that doesn't name any runs in both.
   content ID. The host refuses a joiner without the same mod, and says
   which mod and version is needed.
   - The part (`NET_CONTENT_MOD`) is the content ID's first 8 bytes, or 1
-    for "no mod". Every peer sends it (protocol 30), since a part that is 0
+    for "no mod". Every peer sends it (protocol 32), since a part that is 0
     on either side counts as unknown and is let through.
   - A host with a mod refuses a joiner without it or with another build;
     a host without one refuses a joiner with one. The mod is named before
@@ -1070,7 +1074,7 @@ in-game screen). We maintain the adapters, not the mods.
   - Not built: bullet impacts. `explosionCreateBulletImpact()` marks a
     surface a shot hit, with its normal and room; a mod has no shot's hit
     to give it.
-- **Network.** One message, `NET_MSG_MOD` (protocol 30), sent and
+- **Network.** One message, `NET_MSG_MOD` (protocol 32), sent and
   checked in `net_core.c` (`netSendModMessage()`, `netReceiveMod()`);
   the calls and the held messages are in `gevr_modapi.c`.
   - `mod.net.send(channel, data [, to])`: `data` is a string of any

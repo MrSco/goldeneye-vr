@@ -1,0 +1,277 @@
+"""Couch co-op split screen, played: two virtual pads in one hidden copy of the PC game (#391).
+    python tools/gevr_split_playtest.py <folder with GoldenEyeVR.exe> [--rom ROM.z64] [--keep]
+
+#391's bugs only showed with two players on one screen: one player's watch emptied
+the other's world, player 2's watch read player 1's pad (it could not be moved or
+closed), the watch was stretched across a half-height view, and every guard advanced
+once per view (twice as fast). This plays one: the menus to Multiplayer > Co-op, both
+pads join, Dam on Agent, then each player opens the watch, and checks:
+  a. world: with player 1's watch up, player 2's view still draws the level, not
+     just its sky, and the other way round;
+  b. watch: player 2's START opens player 2's watch, its d-pad changes the page,
+     and START again closes it (player 1's view never shows it);
+  c. shape: the watch's health arc in a half view has the proportions it has on a
+     single screen (a solo run on the same build), within 30 % (stretched, 170 % off);
+  d. guards: each game tick advances every guard once, however many views draw
+     it (the GEVR_TEST_TICKS hook: lv.c, chr.c);
+  e. no crash;
+  f. radar: in each half view the health and armour arcs are as wide for their
+     height as the ring the game logs (#393: a third wider, as on a single screen).
+The window stays hidden, nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK), and the
+run folders are made in a temp folder (kept with --keep or on a failure).
+"""
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+EXE = 'GoldenEyeVR.exe'
+# the run folder's copy: GEVR_PLAYTEST_EXE names it otherwise (a kill-by-name cleanup elsewhere)
+RUN_EXE = os.environ.get('GEVR_PLAYTEST_EXE') or EXE
+W, H = 1280, 720
+
+# the menus to a couch co-op match of two on Dam (Agent): five STARTs past the intros,
+# Multiplayer, Co-op, pad 2 joins, START, Dam, Agent, the objectives, the briefing
+TO_DAM = """0 axis leftx 0 1
+0 axis2 leftx 0 1
+6000 pad start 100
+8000 pad start 100
+10000 pad start 100
+12000 pad start 100
+14000 pad start 100
+16000 pad dpdown 60
+17000 pad a 100
+20000 pad dpdown 60
+22000 pad a 100
+25000 pad2 a 100
+27000 pad start 100
+30000 pad a 100
+33000 pad a 100
+36000 pad a 100
+39000 pad start 100
+51000 pad start 100
+"""
+COUCH = TO_DAM + """60000 shot both_playing
+62000 pad start 100
+65000 shot p1_watch
+67000 pad start 100
+70000 shot p1_closed
+72000 pad2 start 100
+75000 shot p2_watch
+76000 pad2 dpright 80
+78000 shot p2_next_page
+79000 pad2 start 100
+82000 shot p2_closed
+95000 quit
+"""
+SOLO = """0 axis leftx 0 1
+6000 pad start 100
+8000 pad start 100
+10000 pad start 100
+12000 pad start 100
+14000 pad start 100
+16000 pad a 100
+19000 pad a 100
+22000 pad a 100
+25000 pad a 100
+28000 pad start 100
+40000 pad start 100
+50000 pad start 100
+53000 shot solo_watch
+55000 quit
+"""
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def run_copy(exe_dir, rom, folder, script, timeout):
+    folder = Path(folder)
+    if folder.exists():
+        shutil.rmtree(folder)
+    (folder / 'data').mkdir(parents=True)
+    shutil.copy2(exe_dir / EXE, folder / RUN_EXE)
+    for dll in exe_dir.glob('*.dll'):
+        shutil.copy2(dll, folder / dll.name)
+    shutil.copy2(rom, folder / 'data' / 'ge.z64')
+    (folder / 'goldeneye.ini').write_text(f'[Video]\nDefaultWidth={W}\nDefaultHeight={H}\nDefaultFullscreen=0\n')
+    (folder / 'script.txt').write_text(script)
+    env = dict(os.environ)
+    for k in ('GEVR_FRIENDS_URL', 'GEVR_LOBBY_URL', 'GEVR_REPORTS_URL'):
+        env[k] = 'http://127.0.0.1:9'
+    env['GEVR_UPDATES_URL'] = 'http://127.0.0.1:9/u'
+    env['GEVR_TEST_LOOPBACK'] = '1'
+    env['GEVR_TEST_TICKS'] = '1'
+    flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+    with open(folder / 'out.txt', 'wb') as out:
+        p = subprocess.Popen([str(folder / RUN_EXE), '--portable', '--hidden', '--no-launcher', '--input-script', 'script.txt'],
+                             cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
+        try:
+            code = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            code = 'timeout'
+    return code
+
+
+def shot(folder, name):
+    from PIL import Image
+    path = Path(folder) / 'shots' / (name + '.bmp')
+    return Image.open(path).convert('RGB') if path.exists() else None
+
+
+def pane(img, which):
+    """the top (player 1) or bottom (player 2) view of a two-player split"""
+    w, h = img.size
+    return img.crop((0, 0, w, h // 2)) if which == 1 else img.crop((0, h // 2, w, h))
+
+
+def frac(img, test):
+    small = img.resize((160, max(1, img.size[1] * 160 // img.size[0])))
+    px = [small.getpixel((x, y)) for y in range(small.size[1]) for x in range(small.size[0])]
+    return sum(1 for p in px if test(p)) / max(1, len(px))
+
+
+def sky_only(img):
+    """a view with no level in it: its lower half is the sky's blues, not the level's greys and browns"""
+    w, h = img.size
+    low = img.crop((0, h // 2, w, h))
+    return frac(low, lambda p: p[2] > p[0] + 35 and p[2] > p[1] + 15) > 0.6
+
+
+def green(p):
+    return p[1] > p[0] + 40 and p[1] > p[2] + 40
+
+
+def health_arc(p):
+    """the watch's health segments, red to yellow (the armour's dark blues read less surely)"""
+    r, g, b = p
+    return r > 170 and b < 90 and g < 230
+
+
+def arc_shape(img):
+    """the health arc's width over its height, or None: stretched sideways it grows
+    (before #391's fix a half view's was 2.7 times a single screen's)"""
+    small = img.resize((img.size[0] // 2, img.size[1] // 2))
+    w, h = small.size
+    data = small.load()
+    xs, ys = [], []
+    for y in range(h):
+        for x in range(w):
+            if health_arc(data[x, y]):
+                xs.append(x)
+                ys.append(y)
+    if len(xs) < 50:
+        return None
+    xs.sort()
+    ys.sort()
+    k = len(xs) // 50   # trim stray pixels
+    return (xs[-1 - k] - xs[k] + 1) / (ys[-1 - k] - ys[k] + 1)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('exe_dir')
+    ap.add_argument('--rom', default=str(Path(__file__).resolve().parents[1] / '007 - GoldenEye.z64'))
+    ap.add_argument('--keep', action='store_true')
+    args = ap.parse_args()
+    exe_dir = Path(args.exe_dir)
+    if not (exe_dir / EXE).is_file():
+        sys.exit(f'no {EXE} in {exe_dir}')
+    if not Path(args.rom).is_file():
+        sys.exit(f'no ROM at {args.rom}')
+    work = Path(tempfile.mkdtemp(prefix='gevr-split-playtest-'))
+    log(f'run folders in {work}')
+    results = []
+
+    def check(name, ok, detail=''):
+        results.append((name, bool(ok)))
+        log(f'{"PASS" if ok else "FAIL"} {name}{": " + detail if detail else ""}')
+
+    couch, solo = work / 'couch', work / 'solo'
+    code = run_copy(exe_dir, args.rom, couch, COUCH, 160)
+    code_solo = run_copy(exe_dir, args.rom, solo, SOLO, 100)
+    check('e. no crash', code == 0 and code_solo == 0, f'couch exit {code}, solo exit {code_solo}')
+
+    names = ['both_playing', 'p1_watch', 'p1_closed', 'p2_watch', 'p2_next_page', 'p2_closed']
+    s = {n: shot(couch, n) for n in names}
+    missing = [n for n, im in s.items() if im is None]
+    if missing:
+        check('shots', False, 'missing ' + ', '.join(missing) + ' (the menus did not reach the match?)')
+    else:
+        check('a. both views draw the level', not sky_only(pane(s['both_playing'], 1)) and not sky_only(pane(s['both_playing'], 2)))
+        check('a. player 1\'s watch: player 2 still sees the level', not sky_only(pane(s['p1_watch'], 2)))
+        check('a. player 2\'s watch: player 1 still sees the level', not sky_only(pane(s['p2_watch'], 1)))
+        g1, g2 = frac(pane(s['p1_watch'], 1), green), frac(pane(s['p1_watch'], 2), green)
+        check('b. player 1\'s START: its own watch only', g1 > 0.008 and g2 < 0.002, f'green {g1:.3f} / {g2:.3f}')
+        g1, g2 = frac(pane(s['p2_watch'], 1), green), frac(pane(s['p2_watch'], 2), green)
+        check('b. player 2\'s START: its own watch only', g2 > 0.008 and g1 < 0.002, f'green {g1:.3f} / {g2:.3f}')
+        from PIL import ImageChops
+        diff = ImageChops.difference(pane(s['p2_watch'], 2), pane(s['p2_next_page'], 2)).convert('L')
+        moved = frac(diff, lambda p: p > 40)
+        check('b. player 2\'s d-pad moves its watch', moved > 0.02, f'{moved:.3f} of the view changed')
+        g2 = frac(pane(s['p2_closed'], 2), green)
+        check('b. player 2\'s START again closes it', g2 < 0.002, f'green {g2:.3f}')
+
+        sw = shot(solo, 'solo_watch')
+        r_split = arc_shape(pane(s['p1_watch'], 1))
+        r_solo = arc_shape(sw) if sw is not None else None
+        if r_split and r_solo:
+            check('c. the watch keeps its shape in a half view', abs(r_split / r_solo - 1.0) < 0.30,
+                  f'health arc width/height {r_split:.2f} split, {r_solo:.2f} solo')
+        else:
+            check('c. the watch keeps its shape in a half view', False, f'health arc not found (split {r_split}, solo {r_solo})')
+
+    lines = (couch / 'gevr.log').read_text(encoding='utf-8', errors='replace').splitlines() if (couch / 'gevr.log').exists() else []
+    ticks = [tuple(map(int, m.groups())) for m in (re.search(r'test-ticks: game (\d+) views (\d+) guard ticks (\d+) advanced (\d+)', l) for l in lines) if m]
+    inmatch = [t for t in ticks if t[1] > 1 and t[2] > 0]
+    if len(inmatch) < 2:
+        check('d. guards advance once a tick', False, f'{len(inmatch)} split-screen samples in the log')
+    else:
+        # every sample covers 600 game ticks: a guard advanced once each, however many views drew it
+        last = inmatch[-2:]
+        ok = all(t[3] < t[2] and t[2] % t[3] == 0 and t[2] // t[3] >= 2 for t in last)
+        check('d. guards advance once a tick', ok, ', '.join(f'{t[2]} ticks, {t[3]} advanced' for t in last))
+
+    # f. the radar in a half view (#393): the health and armour arcs as wide for their height
+    # as the ring the game logs, in both views (a third wider before, as on a single screen)
+    ring = [m for m in (re.search(r'radar gauges: ring (\S+) x (\S+) canvas units', l) for l in lines) if m]
+    if not ring or s.get('both_playing') is None:
+        check('f. the radar keeps its shape in a half view', False, f'ring logged {bool(ring)}')
+    else:
+        want = float(ring[-1].group(1)) / float(ring[-1].group(2))
+        for which in (1, 2):
+            view = pane(s['both_playing'], which)
+            w, h = view.size
+            corner = view.crop((int(w * 0.77), 0, int(w * 0.975), int(h * 0.45)))   # the radar, clear of the scene's stripes
+            xs, ys = [], []
+            for y in range(corner.size[1]):
+                for x in range(corner.size[0]):
+                    r, g, b = corner.getpixel((x, y))
+                    if (r > 150 and b < 90 and r - b > 90) or (b > r + 25 and b > g + 10 and b > 45):
+                        xs.append(x)
+                        ys.append(y)
+            if not xs:
+                check(f'f. the radar keeps its shape in a half view (player {which})', False, 'arcs not found')
+                continue
+            got = (max(xs) - min(xs) + 1) / (max(ys) - min(ys) + 1)
+            check(f'f. the radar keeps its shape in a half view (player {which})', abs(got / want - 1.0) < 0.08,
+                  f'arcs {got:.3f} wide for 1 high, the ring {want:.3f}')
+
+    failed = [n for n, ok in results if not ok]
+    if failed or args.keep:
+        log(f'run folders kept in {work}')
+    else:
+        shutil.rmtree(work, ignore_errors=True)
+    log('FAILED: ' + ', '.join(failed) if failed else 'all checks passed')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

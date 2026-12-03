@@ -1596,14 +1596,45 @@ void currentPlayerAdjustCrouchPos(s32 value)
 }
 
 
+#ifdef GEVR
+/*
+ * Co-op (#374): a player who is down crouches on every other machine
+ * (net_player_sync.c), while their own view stayed at standing height and, on a
+ * shared screen, so did their body. This machine's own downed players read as
+ * crouched too, so the view eases down and comes back up on the revive (MoveBond).
+ * On a flat screen only: a headset's height is its wearer's. The player's own
+ * crouch is left as it was, for when they are back up.
+ */
+static s32 gevrDownedCrouch(s32 playernum)
+{
+    extern s32 g_gevrFlatScreen;                 /* bondview2.c gevrStereoFrame */
+    extern s32 gevrCoopDowned(s32 player);       /* net_coop.c */
+    extern int gevrNetSlotIsLocalHuman(int slot);
+
+    return g_gevrFlatScreen && gevrCoopDowned(playernum) && gevrNetSlotIsLocalHuman(playernum);
+}
+#endif
+
 s32 currentPlayerGetCrouchPos(void)
 {
+#ifdef GEVR
+    if (gevrDownedCrouch(get_cur_playernum()))
+    {
+        return CROUCH_SQUAT;
+    }
+#endif
     return ((g_CurrentPlayer->crouchpos < g_CurrentPlayer->autocrouchpos) ? g_CurrentPlayer->crouchpos : g_CurrentPlayer->autocrouchpos);
 }
 
 
 s32 playerGetCrouchPos(s32 playernum)
 {
+#ifdef GEVR
+    if (gevrDownedCrouch(playernum))
+    {
+        return CROUCH_SQUAT;
+    }
+#endif
 	return (g_playerPointers[playernum]->crouchpos < g_playerPointers[playernum]->autocrouchpos)
 		? g_playerPointers[playernum]->crouchpos
 		: g_playerPointers[playernum]->autocrouchpos;

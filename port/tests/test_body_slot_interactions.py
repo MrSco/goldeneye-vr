@@ -44,7 +44,7 @@ production = "\n".join([
     motion,
 ])
 poll = function(inputs[inputs.index("static bool gripWas[2];"):], "for (int c = 0; c < 2; c++)")
-stick_poll = function(inputs, "if (stereoplay && !fitting && !adjusting)")
+stick_poll = function(inputs, "if (stereoplay && !fitting && !adjusting && !dioramaGrips)")
 stick_poll = stick_poll[stick_poll.index("{") + 1:-1]
 production += "\nstatic void poll(void) { " + poll + " }"
 production += "\nstatic void sticks(void) { bool slotSticksCaptured = false; " + stick_poll + " }"
@@ -61,5 +61,5 @@ with tempfile.TemporaryDirectory(prefix="gevr-slot-interactions-") as temp:
         subprocess.run([shutil.which("gcc") or "gcc", "-std=c11", "-O2", "-Wall", "-Werror",
                         "-Wno-unused-variable", "-Wno-unused-but-set-variable", "-Wno-unused-parameter",
                         "-I" + str(ROOT / "port/include"), "-I" + str(ROOT / "src/game"), str(source),
-                        str(ROOT / "port/src/gevr_bodyslot.c"), "-lm", "-o", str(exe)], check=True)
+                        str(ROOT / "port/src/gevr_bodyslot.c"), str(ROOT / "port/src/gevr_throw.c"), "-lm", "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)

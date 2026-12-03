@@ -1,0 +1,199 @@
+# Watching a match (0.5.34)
+
+Owner, 2026-12-01: "we want anyone to be able to easily watch multiplayer games
+in action and their starting point should be the diorama view". The browser and
+PC spectator could move its own camera and showed its own crosshair on a right
+click: "it should just be whatever the player they are viewing sees or does".
+
+A **permanent spectator** (Spectate on a game in Online > Join, the page's
+Spectate, or `play.goldeneyevr.com/?watch=CODE`) has two views, on every platform:
+
+- **The Diorama**, where everyone starts: the whole arena from above, its roofs cut
+  away, the players named over their heads, a scoreboard beside it. Pick a player
+  to follow them (the table moves to them and closes in, their card shows their
+  place, points, kills, deaths, device and ping).
+- **A player's eyes**: exactly what they see, their gun in hand on a flat screen. A
+  headset shows it on its virtual screen too (never in stereo where they stand: the
+  world moving under a still body sickens).
+  Back out a step at a time: their eyes, then the Diorama following them, then the
+  whole arena.
+
+A late joiner waiting for the next round (a temporary spectator) still follows
+players in first person, as before; the Diorama is for the permanent spectator.
+
+**Joining in**: a spectator's READY (the match folder's START tab, PLAY NEXT ROUND, or
+its NEXT ROUND READY row) asks to play the next round. When that round's roster is
+taken (`netAdmitWatchers`, where `netLatchRoundSettings` freezes it) they play if there
+is room, or take a bot's place and side, as a joiner does; with neither they keep
+watching. A warmup's START reloads for them (`netWarmupSettingsChanged`). The READY
+travels as everyone's (`NET_MSG_LOBBY_READY`, no new message); a match's end clears
+everyone's READY but a spectator's, which is its PLAY NEXT ROUND for the round after
+(`netHostRoundEnded`); a spectator changing their mind stops no one's countdown. Owner,
+2026-12-02: "I hit ready up, but when the next round started, I was still a spectator".
+
+**Watching instead**: a player's WATCH NEXT ROUND (a row of the match folder and of the
+pause window's Player tab) asks the reverse: from the next round they are a permanent
+spectator, and their READY then asks to play again. The host keeps the ask in the slot
+(`NetLobbySlot.watch_next`; a client's comes as `NET_MSG_LOBBY_WATCH`) and takes it where
+the roster is latched (`netRetireWatchers`, before `netAdmitWatchers`); a warmup's START
+reloads without them. The place stays theirs: a spectator holds its slot, so no bot
+takes it. Never the host's own seat, a split screen's (a spectator brings no guests, as
+at the join), a bot's or a dedicated server's; deathmatch only, and only while the host
+allows spectators (`netSlotMayWatch`; a client knows the host's rule from the match
+config's `spectators` byte, so the row is hidden under a host that refuses them).
+Owner, 2026-12-02: "anyway for a player to become a spectator?" (before, only the
+join's Spectate made one).
+
+**The viewer's own settings**: a watch has its own table size, width and roofs
+(`vr_mr_spectator_session`), starting from the viewer's own; the arena's framing,
+the sticks and the stage fit change only those, so the viewer's saved Diorama
+(MrDioramaScale, MrDioramaRadius, also cloud-synced) is as they left it, and a trip
+into a player's eyes and back keeps the table as the spectator had it.
+
+**Hearing it**: the level's music plays as for everyone. The game's sounds
+(`src/game/gevr_sndpath.c`, through `gevrSpecListener`): at the whole arena they
+are heard from the table's middle, by straight lines (the roofs are cut away),
+every distance scaled so the edge of the view sounds 12 m off, turned with the
+camera or the head; following a player at the Diorama, from where they stand,
+turned the same way; in their eyes, as they hear it. Owner, 2026-12-02: the arena
+was heard from whichever player it last followed, so a fight in view across the
+map was quiet. Voice chat stays at full volume for a spectator, with direction.
+
+## Controls
+
+| | Keyboard & mouse | Gamepad | Headset (Touch) |
+|---|---|---|---|
+| Follow a player | click them, or their scoreboard row | LB / RB, then A | point at them (or touch them), trigger |
+| Into their eyes | click them again; Space or V | A on the one followed; Y | point (or touch), grip, and pull toward your face; X |
+| Play the next round | the pause: PLAY NEXT ROUND | the pause: PLAY NEXT ROUND | Menu: PLAY NEXT ROUND |
+| Watch from the next round (a player) | the pause: WATCH NEXT ROUND | the pause: WATCH NEXT ROUND | Menu: WATCH NEXT ROUND |
+| Next / previous | E / Q; in their eyes a left click too | RB / LB | A / B |
+| Back out a step | right click; Backspace, Mouse 4 | B | X (eyes to the table); trigger off the players, or the left stick (the arena) |
+| Orbit, tilt | right drag; look keys | right stick | right stick (and table size) |
+| Pan | walk keys; middle drag | left stick | left stick |
+| Zoom | wheel | triggers | right stick |
+| Clean HUD (recording) | H | Back | Y |
+| Next floor up (the arena) | F | X | right stick click |
+
+At the arena, Back once more frames the view again (where the players have been).
+The flat bindings are `CK_SPEC_*` (`port/include/input.h`), read only while
+watching, so they share keys with play; rebind them on Controls > Keyboard & mouse
+and Gamepad under "Watching a match" (the in-game pause shows that table alone
+while watching, to fit). Controls > Spectating lists every device's controls.
+
+**Prompts** name the buttons of the device used last (`inputLastDevice`,
+`inputPromptName`): keys and mouse, or a pad's own names, Xbox (A, B, LB, LT),
+PlayStation (Cross, Circle, L1, L2) or Nintendo (L, ZL, -, +). The Controls pages
+show a pad's binds in its own names too.
+
+## How it works
+
+- **The view** (`port/src/gevr_spectator.c`): the spectator's moves from every
+  device, whom the table follows (`netSpectatorFollow`, `net_player_sync.c`), the
+  flat screen's mouse, keys and pad, and the overlay's picture. It runs once a
+  frame after the stereo decision (`lv.c`).
+- **The Diorama everywhere** (`port/vr/vr_mr.cpp`): `vr_mr_spectator_diorama`
+  turns it on whatever the Play mode and the multiplayer block (which keeps a
+  *player* online out of it). Every flat build compiles `vr_mr.cpp` without its GL;
+  a virtual head orbits the table (`vr_mr_flat_view`: its pitch and distance). The
+  flat camera is the same Diorama camera as the headset's, at the world's own size,
+  so the single-view shaders' cutaway box (`gfx_opengl_set_diorama_clip`) rebuilds
+  each vertex's view position from the projection's scales; the level's fog is off
+  for those frames (`gfx_set_fog_suppressed`, `bgfog.c`) and the far plane past
+  the arena (`lv.c`).
+- **Framing**: following a player, the table's middle moves to them
+  (`vr_mr_diorama_spectator_pan_to`) and the view closes in (a headset's table
+  scales in). The flat arena frames the ground the players have covered and is cut
+  at the floor most of them stand on, a new one taken once it has held two seconds
+  (`gevrSpecArenaFloor`), not at the floor of whoever the spectator rides along with.
+- **Floors over floors** (owner, 2026-12-02: "the second floors aren't handled well in
+  diorama modes... since we don't have a player in world view it doesn't know what floor
+  we are looking at"): the floors the players have stood on this stage are kept, a
+  storey (1.5 m) apart, lowest first; one counts once someone has stood within 40 cm of
+  a height for a second and a half, so a stair climbed is not one. The floor key
+  (`CK_SPEC_FLOOR`, a headset's short right stick click) cuts the whole arena at the
+  next floor up, past the top the lowest (`gevrSpecFloorNext`); from a player followed,
+  the arena at the floor over theirs. The HUD says which ("Floor 2 of 3"), and a player
+  on a floor over the cut is named with a "^" (their body is cut away with the roofs).
+  Backing out at the arena (framed afresh) gives it the players' floor again.
+- **A player's eyes**: on a flat screen the spectator takes the watched player's
+  view every frame (`netSpectatorTakeView`) and their gun in hand; no mouse look,
+  no aim, no crosshair or radar of its own (`input.c` keeps only START).
+- **Picking**: the Diorama camera is noted each frame (`gevrSpecNoteCamera`); a
+  body is picked along its feet-to-head stretch on the picture, widened to a
+  finger's reach. The scoreboard's rows pick too (`gevrSpecSetRowRects`).
+- **A headset's pointer** (owner, 2026-12-02: "laser point like i can with mouse on
+  web"): each hand points along its grip's -Y, as the gun's barrel and the menu laser
+  (`gevrSpecGripPointing`; until then it used -Z, up out of the fist, and never hit a
+  figure). A gold line runs to the figure it points at with a ring round it. Pointing at no one, only
+  the active hand shows a faint laser, to a dot where it meets the arena's floor: the
+  menu laser's hand, the controller pressed last (`gevrVrPointerHand`); lines out of
+  both hands all the time were too much, none at all made aiming hard (owner). The
+  trigger follows that player and the HUD shows their card (place,
+  points, kills, deaths, device, ping: `gevrSpecCardText`); off the players it backs
+  out to the arena, and there frames it afresh. The grip plucks the figure: a live copy
+  of that player is in the hand, moving as they move in the match, with a panel beside it
+  (place, points, kills, deaths); the one on the table plays on (owner, 2026-12-02: "leave
+  a copy playing as is but also show you a copy in your hand"). It is held as solo's
+  plucked characters are, the same code (vr_mr.cpp `mr_statue_grab`/`mr_statue_pose`,
+  `mr_figure_view_mtx`; owner, 2026-12-03: "an animated statue that I hold, so I should be
+  able to twist and turn it around"): 30 cm tall, taken upright facing the head, its waist
+  in the palm, turning with the hand 1:1. Until then it stood on the grip, on the back of
+  the hand, and only followed it about. The copy is their model drawn a second time in the
+  room pass (chr.c `gevrSpecHeldRender`), with this frame's pose and no animation of its
+  own. Pulled 15 cm toward the face, or up to it, the view goes into that player's eyes.
+- **A headset spectator's arms**: the hand that points (its laser or a line to a figure)
+  or holds a player shows its arm, as the off hand's watch arm shows over the table
+  (vr_mr.cpp `vr_mr_hand_state`, gunfire.c `gevrMrRenderOffHand`). The off hand has the
+  watch arm; the other hand the same arm mirrored, without the watch (owner, 2026-12-03:
+  "only the offhand has the watch"; bondview2.c `gevrWatchArmHideWatch` puts every list
+  but the hand's and the sleeves' aside for the draw). Both arms are in their one open
+  pose: the watch arm has no gripping one.
+- **Names and standings in a headset** (owner, 2026-12-02: "i really like the UI of the
+  web spectator mode can we use the same for in vr... its nice seeing the player names
+  all the time"): every figure is named in a small panel over its head
+  (`vr_mr_spectator_tag_add`, a 5x7 font of its own in vr_mr.cpp), two close together
+  stacked as the browser's labels; the one pointed at or followed is gold with their
+  kills, deaths and points under the name (the browser's label under the pointer or
+  followed has that line too). The standings stand on a board of their own to the
+  right of the table, a little below the eyes (`vr_mr_spectator_board_*`): the stage,
+  the clock, and every player's kills, deaths and points, best first. On the HUD panel
+  they showed six and covered the toast under it. The clean HUD (Y) leaves only the
+  name pointed at. The game's own name tags (`gevrDrawNameTags`) are off at a
+  spectator's Diorama: up close they doubled the spectator's labels.
+- **Roofs**: a spectator's Diorama cuts every ceiling at the arena's floor plus the
+  default 2.5 m, on every screen, whatever the viewer's own Diorama roofs are (a Quest
+  with View at 6.6 m kept its roofs on; `mr_roof_cut` in vr_mr.cpp). The two-grip roof
+  controls change it for that match only.
+- **A headset in a player's eyes** (owner, 2026-12-02: "should be like their
+  first-person view"): their view on the virtual screen, their gun in hand, as a flat
+  screen's (`gevrSpecEyesOnScreen` turns the stereo decision off, `bondview2.c`). The
+  viewer's own Diorama stays off (`vr_mr_spectator_eyes`): a spectator is not under
+  the multiplayer block, and a Quest with Diorama as its Play mode saw a table at its
+  own size round the player instead of their view. A stereo "around you" view was
+  tried and dropped the same day (owner: it would sicken).
+- **A headset's arena** is framed as the browser's: the players' ground across the
+  table (never more than the whole stage), until the sticks or both grips move it.
+- **The overlay** (`port/flat/window/flat_spectator.cpp`): ImGui draw lists over the
+  game's frame in the window, as the touch controls'.
+- **Arriving**: a permanent spectator skips the match folder that opens for a
+  player on arriving (`mpmenu.c`).
+
+## Tests
+
+- `port/tests/test_spectator.py` (`spectator_native.c`): the real module over
+  stand-ins: starts at the Diorama on every screen; a click follows, a second goes
+  into the eyes; one right click is one step (its release used to step again);
+  GoldenEye's handedness and picking; prompts by device; the arena's floor; a
+  headset's grab to the face, and both grips take no figure.
+- `port/tests/test_multiplayer.py` (`test_core_watcher_joins`): a spectator's READY
+  plays the next round with room or a bot's place, keeps watching without;
+  `test_core_player_watches`: a player's WATCH NEXT ROUND makes a spectator at the
+  latch, the place kept, and a READY plays again; never the host's seat, a split
+  screen's, a bot's, co-op or Horde, or against the host's Allow spectators.
+- `port/tests/test_mixed_reality.py`: a spectator's Diorama on any screen (the
+  virtual head looks at the table from above, nearer is nearer, pan_to, back off).
+- `port/tests/test_pc_keybinds.py`: the pause's binds pages fit with either table.
+- `port/tests/test_launcher_frame.py`: Controls > Spectating fits without scrolling.
+- Live: two hidden PC copies on the loopback (a bot deathmatch host and a
+  spectator) with scripted clicks and keys and screenshots.

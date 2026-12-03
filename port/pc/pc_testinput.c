@@ -26,6 +26,11 @@
  *   32000 key Up 1200        hold a key (an SDL scancode name, spaces written
  *                            as '_': Left_Ctrl) 1200 ms
  *   33000 shot dam_turned    the window to shots/dam_turned.bmp
+ *   33000 burst dam 48       the next 48 frames shown, every refresh (game
+ *                            frames and the frames between them), kept in
+ *                            memory and then written to shots/dam_000.bmp...
+ *                            with shots/dam.txt (time, kind, alpha a frame;
+ *                            docs/high-refresh.md, tools/gevr_interp_capture.py)
  *   34000 pad a 200          a virtual gamepad's button (SDL's names: a, b,
  *                            x, y, start, leftshoulder, dpup...) for 200 ms
  *   34000 pad2 a 200         pad2 to pad4 (axis2 to axis4): a second to fourth
@@ -33,8 +38,14 @@
  *   34000 axis leftx 0.8 900 a virtual gamepad's axis (leftx, lefty, rightx,
  *                            righty, lefttrigger, righttrigger), -1..1 with
  *                            y down positive as SDL has it, for 900 ms
+ *   36000 unplug 2           virtual gamepad 2 unplugged (SDL's detach: input.c sees
+ *                            it removed); its next pad2/axis2 line plugs it in again,
+ *                            a new device as a real pad's reconnect is (#393)
  *   40000 quit
  *   40000 crash              a deliberate access violation (the crash report test)
+ *   40000 restart            the launcher's restart (gevrRestartToLauncher), once:
+ *                            it leaves restart.done in the folder, and the new
+ *                            run, playing the same script, skips it then
  *   35000 pick C:/x/y z.zip  the answer of the next file picker (pc_launcher.cpp
  *                            pcOpenPicker), the rest of the line; "pick -" is
  *                            Cancel. A scripted run never opens the Open dialog:
@@ -42,7 +53,8 @@
  *                            "pick !" opens the real one, outside Windows (the
  *                            Apple TV's upload dialog, port/tvos/tvos_upload.mm).
  *
- * '#' starts a comment.
+ * '#' starts a comment. gevr_script.txt adds lines to a running script
+ * (tiLiveProbe), their times counted from when it is read.
  */
 
 #include <stdio.h>
@@ -97,7 +109,7 @@ static void windowDump(const char *name)
 
 #define TI_MAX 512
 
-enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP };
+enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART, TI_UNPLUG, TI_BURST };
 
 struct ticmd {
 	u32 at;
@@ -117,7 +129,10 @@ static s32 s_started;
 static u32 s_leftUntil, s_rightUntil;
 static s32 s_moveDx, s_moveDy, s_moveFrames;
 static u32 s_keyUntil[SDL_NUM_SCANCODES];
+static u32 s_ownPresses;                     /* key and click commands run (pcTestInputOwnPresses) */
 static char s_shotPending[48];
+static char s_burstPending[48];
+static s32 s_burstCount;
 static s32 s_pointX = -1, s_pointY = -1;   /* the launcher's scripted pointer, canvas units */
 static s32 s_mouseX = -1, s_mouseY = -1;   /* the game's scripted mouse, thousandths of the window */
 #define TI_PADS 4
@@ -142,21 +157,14 @@ static s32 s_pickCount;
 static char s_pickPending[400];
 static s32 s_pickWaiting;
 
-static void tiLoad(void)
+/*
+ * Script lines from f, each at base + its time, into the commands still to
+ * run, in time order: the script, or gevr_script.txt's lines (tiLiveProbe).
+ */
+static void tiReadLines(FILE *f, u32 base)
 {
-	const char *path = sysArgGetString("--input-script");
 	char line[512];
-	FILE *f;
 
-	s_active = 0;
-	if (!path || !*path) {
-		return;
-	}
-	f = fopen(path, "r");
-	if (!f) {
-		sysLogPrintf(LOG_ERROR, "input script: can't open %s", path);
-		return;
-	}
 	while (fgets(line, sizeof(line), f) && s_count < TI_MAX) {
 		struct ticmd *c = &s_cmds[s_count];
 		char word[32] = "", arg[48] = "", extra[32] = "";
@@ -169,7 +177,7 @@ static void tiLoad(void)
 		n = sscanf(line, "%u %31s %47s %31s %d", &at, word, arg, extra, &c->c);
 		c->b = atoi(extra);
 		if (n < 2) continue;
-		c->at = at;
+		c->at = base + at;
 		if (!strcmp(word, "capture")) c->kind = TI_CAPTURE;
 		else if (!strcmp(word, "release")) c->kind = TI_RELEASE;
 		else if (!strcmp(word, "click")) { c->kind = TI_CLICK; c->a = n >= 3 ? atoi(arg) : 100; }
@@ -191,9 +199,19 @@ static void tiLoad(void)
 			}
 		}
 		else if (!strcmp(word, "shot")) { c->kind = TI_SHOT; snprintf(c->name, sizeof(c->name), "%s", n >= 3 ? arg : "shot"); }
+		else if (!strcmp(word, "burst")) { c->kind = TI_BURST; snprintf(c->name, sizeof(c->name), "%s", n >= 3 ? arg : "burst"); if (c->b <= 0) c->b = 48; }
 		else if (!strcmp(word, "quit")) c->kind = TI_QUIT;
 		else if (!strcmp(word, "windowdump")) { c->kind = TI_WINDOWDUMP; snprintf(c->name, sizeof(c->name), "%s", n >= 3 ? arg : "window"); }
 		else if (!strcmp(word, "crash")) c->kind = TI_CRASH;
+		else if (!strcmp(word, "restart")) c->kind = TI_RESTART;
+		else if (!strcmp(word, "unplug")) {
+			c->kind = TI_UNPLUG;
+			c->pad = atoi(arg) - 1;
+			if (c->pad < 0 || c->pad >= TI_PADS) {
+				sysLogPrintf(LOG_ERROR, "input script: unplug needs a pad 1 to %d", TI_PADS);
+				continue;
+			}
+		}
 		else if (!strcmp(word, "text")) { c->kind = TI_TEXT; snprintf(c->name, sizeof(c->name), "%s", arg); }
 		else if (!strcmp(word, "pick")) {
 			/* the rest of the line, spaces and all */
@@ -239,11 +257,53 @@ static void tiLoad(void)
 			sysLogPrintf(LOG_ERROR, "input script: unknown command %s", word);
 			continue;
 		}
-		s_count++;
+		/* after any still to run that is due no later */
+		for (s32 i = s_count++; i > s_next && s_cmds[i - 1].at > s_cmds[i].at; i--) {
+			const struct ticmd t = s_cmds[i];
+			s_cmds[i] = s_cmds[i - 1];
+			s_cmds[i - 1] = t;
+		}
 	}
+}
+
+static void tiLoad(void)
+{
+	const char *path = sysArgGetString("--input-script");
+	FILE *f;
+
+	s_active = 0;
+	if (!path || !*path) {
+		return;
+	}
+	f = fopen(path, "r");
+	if (!f) {
+		sysLogPrintf(LOG_ERROR, "input script: can't open %s", path);
+		return;
+	}
+	tiReadLines(f, 0);
 	fclose(f);
 	s_active = 1;
 	sysLogPrintf(LOG_NOTE, "input script: %d commands from %s", s_count, path);
+}
+
+/*
+ * gevr_script.txt in the game's folder, as gevr_cheat.txt: script lines whose
+ * times count from now, added to the running script (one is needed), for a
+ * test that answers what the game logs (tools/gevr_coop_playtest.py). Read
+ * a few times a second, then deleted.
+ */
+static void tiLiveProbe(u32 now)
+{
+	static u32 tick;
+	const char *path = "gevr_script.txt";
+	const s32 before = s_count;
+	FILE *f;
+
+	if ((++tick % 15) != 0 || (f = fopen(path, "r")) == NULL) return;
+	tiReadLines(f, now);
+	fclose(f);
+	remove(path);
+	sysLogPrintf(LOG_NOTE, "input script: %d commands from %s at %u ms", s_count - before, path, now);
 }
 
 /* A script is running: the game must not grab the real mouse or the focus. */
@@ -280,17 +340,19 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		s_start = SDL_GetTicks64();
 	}
 	now = (u32)(SDL_GetTicks64() - s_start);
+	tiLiveProbe(now);
 
 	while (s_next < s_count && s_cmds[s_next].at <= now) {
 		const struct ticmd *c = &s_cmds[s_next++];
 		switch (c->kind) {
 		case TI_CAPTURE: *lock = 1; break;
 		case TI_RELEASE: *lock = 0; break;
-		case TI_CLICK: s_leftUntil = now + (u32)c->a; break;
+		case TI_CLICK: s_leftUntil = now + (u32)c->a; s_ownPresses++; break;
 		case TI_RCLICK: s_rightUntil = now + (u32)c->a; break;
 		case TI_MOVE: s_moveDx = c->a; s_moveDy = c->b; s_moveFrames = c->c; break;
-		case TI_KEY: if (c->a > 0 && c->a < SDL_NUM_SCANCODES) s_keyUntil[c->a] = now + (u32)(c->b > 0 ? c->b : 100); break;
+		case TI_KEY: if (c->a > 0 && c->a < SDL_NUM_SCANCODES) s_keyUntil[c->a] = now + (u32)(c->b > 0 ? c->b : 100); s_ownPresses++; break;
 		case TI_SHOT: memcpy(s_shotPending, c->name, sizeof(s_shotPending)); break;
+		case TI_BURST: memcpy(s_burstPending, c->name, sizeof(s_burstPending)); s_burstCount = c->b; break;
 		case TI_WINDOWDUMP: windowDump(c->name); break;
 		case TI_PAD: s_padUntil[c->pad][c->a] = now + (u32)c->b; break;
 		case TI_POINT: s_pointX = c->a; s_pointY = c->b; break;
@@ -306,6 +368,25 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 			break;
 		}
 		case TI_AXIS: s_axisUntil[c->pad][c->a] = now + (u32)c->b; s_axisValue[c->pad][c->a] = c->value; break;
+		case TI_UNPLUG: {
+			SDL_Joystick *js = s_pad[c->pad];
+			s_wantPads &= ~(1 << c->pad);
+			if (js) {
+				const SDL_JoystickID id = SDL_JoystickInstanceID(js);
+				SDL_JoystickClose(js);
+				s_pad[c->pad] = NULL;
+				for (s32 i = 0; i < SDL_NumJoysticks(); i++) {
+					if (SDL_JoystickGetDeviceInstanceID(i) == id) {
+						SDL_JoystickDetachVirtual(i);
+						break;
+					}
+				}
+				for (s32 i = 0; i < SDL_CONTROLLER_BUTTON_MAX; i++) s_padUntil[c->pad][i] = 0;
+				for (s32 i = 0; i < SDL_CONTROLLER_AXIS_MAX; i++) s_axisUntil[c->pad][i] = 0;
+			}
+			sysLogPrintf(LOG_NOTE, "input script: virtual gamepad %d unplugged", c->pad + 1);
+			break;
+		}
 		case TI_QUIT:
 			sysLogPrintf(LOG_NOTE, "input script: quit");
 			exit(0);
@@ -313,6 +394,19 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 			sysLogPrintf(LOG_NOTE, "input script: crash");
 			*(volatile int *)(uintptr_t)8 = 1;
 			break;
+		case TI_RESTART: {
+			FILE *done = fopen("restart.done", "rb");
+			if (done) {
+				fclose(done);
+				sysLogPrintf(LOG_NOTE, "input script: restart already done");
+				break;
+			}
+			if ((done = fopen("restart.done", "wb")) != NULL) fclose(done);
+			sysLogPrintf(LOG_NOTE, "input script: restart");
+			extern void gevrRestartToLauncher(void);   /* port/vr/vr_launcher.cpp */
+			gevrRestartToLauncher();
+			break;
+		}
 		}
 		sysLogPrintf(LOG_NOTE, "input script: %u ms: command %d", now, c->kind);
 	}
@@ -357,6 +451,16 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 	if (now < s_rightUntil) *buttons |= SDL_BUTTON_RMASK;
 }
 
+/*
+ * The script's key and click presses so far: they set the keyboard's and mouse's
+ * state, not SDL events, so input.c counts them as the own controls' presses by
+ * this (#393: player 1 on the keyboard, then a pad joining a split screen).
+ */
+u32 pcTestInputOwnPresses(void)
+{
+	return s_ownPresses;
+}
+
 /* A key the script holds (an SDL scancode). */
 s32 pcTestInputKey(s32 scancode)
 {
@@ -373,6 +477,18 @@ const char *pcTestInputTakeShot(void)
 	memcpy(name, s_shotPending, sizeof(name));
 	s_shotPending[0] = '\0';
 	return name;
+}
+
+/* The burst the script asked for, once: its frame count with its name in name, or 0. */
+s32 pcTestInputTakeBurst(char *name, s32 len)
+{
+	const s32 count = s_burstCount;
+
+	if (!s_burstPending[0] || count <= 0 || len <= 0) return 0;
+	snprintf(name, (size_t)len, "%s", s_burstPending);
+	s_burstPending[0] = '\0';
+	s_burstCount = 0;
+	return count;
 }
 
 /* The launcher's scripted pointer (canvas units), 1 once a point command ran. */

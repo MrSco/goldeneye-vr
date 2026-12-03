@@ -102,7 +102,9 @@ static void coopCinemaHostTick(u64 t) {}
 static void coopHostPokes(void) {}   /* Mario Characters' pokes: not in this test */
 static void coopHostClock(u64 t) {}
 static void coopBehindLockTick(void) {}
+static void coopHeldDoorTick(void) {}
 static void coopHostGuardShots(void) {}
+static void coopGunHostTick(void) {}
 
 static void select_world(int index) { world=&worlds[index];g_ChrSlots=world->slots; }
 static int model_slot(Model *model) { return (int)(model-world->models); }

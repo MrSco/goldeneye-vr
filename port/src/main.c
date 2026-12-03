@@ -99,6 +99,11 @@ extern void bossEntry(void);
 #include "../vr/vr_log.h"
 
 
+#ifdef GEVR_WEB
+#include <emscripten.h>
+#include <sys/stat.h>
+#endif
+
 #ifdef ANDROID
 #include <jni.h>
 #include <android/log.h>
@@ -200,7 +205,7 @@ extern void vrSettingsSave(void);
 extern void vrSettingsFlush(void);          /* vr_settings.cpp: the writer thread's save written */
 extern void vrSettingsAsyncSaves(int on);
 #ifdef GEVR_PCVR
-extern void vr_shutdown(void);   /* port/vr/vr_openxr.cpp */
+extern void vr_exit_teardown(void);   /* port/vr/vr_openxr.cpp */
 #endif
 
 static void cleanup(void)
@@ -216,8 +221,9 @@ static void cleanup(void)
     /* End and destroy the XR session and instance before the process goes:
      * left running, the runtime's DLL (Virtual Desktop's VDXR) was unloaded
      * with its threads still going and aborted the exit (FAST_FAIL_FATAL_APP_EXIT
-     * on closing the mirror window, 2026-11-09). */
-    vr_shutdown();
+     * on closing the mirror window, 2026-11-09). The crash marker goes
+     * first (vr_openxr.cpp vr_exit_teardown). */
+    vr_exit_teardown();
 #endif
     videoShutdown();
     crashShutdown();
@@ -268,10 +274,17 @@ Java_com_gevr_port_MainActivity_nativeStartGame(JNIEnv* env, jobject thiz) {
 
 JNIEXPORT void JNICALL
 Java_com_gevr_port_MainActivity_nativeDestroy(JNIEnv* env, jobject thiz) {
-    extern void audioShutdown(void);
+    extern void audioPause(void);
     vrSettingsSave();
     vrSettingsFlush();
-    audioShutdown();
+    /* Paused, not closed (audio.c audioShutdown): SDL_CloseAudioDevice joins
+     * SDL's audio thread, which sleeps until OpenSL ES hands back a buffer, and
+     * once the activity's pause has stopped the player it never does. onDestroy
+     * hung there until Android's input timeout killed the app (ANR, report
+     * ecbc2428: the phone APK on a Quest 3S, closed from the launcher; the
+     * destroyTimeout before it was the same). MainActivity.onDestroy ends the
+     * process right after this, which lets the device go. */
+    audioPause();
     g_initialized = 0;
 }
 
@@ -433,6 +446,12 @@ int main(int argc, const char **argv)
         freopen("gevr_stderr.txt", "w", stderr);
         setvbuf(stderr, NULL, _IONBF, 0);
     }
+#elif defined(GEVR_WEB)
+    /* Emscripten: app.js mounts IDBFS at /data and hydrates IndexedDB before callMain(). */
+    mkdir("/data", 0755);
+    if (chdir("/data") != 0) {
+        printf("web: could not enter /data\n");
+    }
 #else
     {
         char *exeDir = SDL_GetBasePath();
@@ -446,6 +465,15 @@ int main(int argc, const char **argv)
 #endif
 #endif
     sysInitArgs(argc, argv);
+#if defined(GEVR_PC) && !defined(GEVR_IOS) && !defined(GEVR_WEB)
+    {
+        /* one game per folder: the flat and VR exes share its settings, saves
+         * and logs (port/pc/pc_instance.cpp, report f0743b24); before the VR
+         * exe's wait for the headset, and before anything is written */
+        extern void pcSingleInstance(void);
+        pcSingleInstance();
+    }
+#endif
 #ifdef GEVR_PC
     if (sysArgCheck("--input-script")) {
         /* a test script (port/pc/pc_testinput.c) runs while someone uses the
@@ -538,6 +566,15 @@ int main(int argc, const char **argv)
      */
     __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "audioInit starting");
     audioInit();
+#ifdef GEVR_WEB
+    {
+        extern void gevrLauncherWebInit(void);
+        extern void gevrWebStartMainLoop(void);
+        gevrLauncherWebInit();
+        gevrWebStartMainLoop();
+        return 0;
+    }
+#endif
 #if defined(ANDROID) || defined(GEVR_HEADLESS) || defined(GEVR_PC)
     /*
      * The in-VR launcher (port/vr/vr_launcher.cpp): ROM, stereo or screen,
@@ -672,6 +709,105 @@ int main(int argc, const char **argv)
 
     return 0;
 }
+
+#ifdef GEVR_WEB
+static int s_webLoopPhase = 0; /* 0 = launcher, 1 = boot, 2 = game */
+
+static void gevrWebBootGame(void)
+{
+    extern int VrUnlockAll;
+    extern s32 debug_enable_all_levels_flag;
+    extern s32 debug_007_unlock_flag;
+    extern void gevrLoadingBegin(void);
+    extern void gevrLoadingEnd(void);
+    extern int gfx_prewarm_shaders(void);
+    extern const char *gevrBeanCacheStamp;
+    extern const char *gevrBeanCacheDir;
+    extern const char gevrBuildId[];
+    extern void bossWebInit(void);
+    static char cacheDir[512];
+
+    if (VrUnlockAll) {
+        debug_enable_all_levels_flag = 1;
+        debug_007_unlock_flag = 1;
+        sysLogPrintf(LOG_NOTE, "unlock all: missions, 007 mode and cheats");
+    }
+
+    snprintf(cacheDir, sizeof(cacheDir), "%s", fsFullPath("$S/gevr_cache"));
+    gevrBeanCacheDir = cacheDir;
+    gevrBeanCacheStamp = gevrBuildId;
+    gevrLoadingBegin();
+
+    if (romdataInit() != 0) {
+        sysUserError("%s", romdataLastError());
+    }
+    extTexInit();
+    g_ValidGbcRomFound = romdataCheckGbcRom();
+    gameInit();
+
+    if (fsGetModDir()) {
+        modConfigLoad(MOD_CONFIG_FNAME);
+    }
+
+    atexit(cleanup);
+    bootCreateSched();
+
+    g_OsMemSize = osGetMemSize();
+    g_MempHeapSize = g_OsMemSize;
+    g_MempHeap = sysMemZeroAlloc(g_MempHeapSize);
+    if (!g_MempHeap) {
+        sysFatalError("Could not alloc %u bytes for memp heap.", g_MempHeapSize);
+    }
+
+    if (sysArgCheck("--boot-stage")) {
+        g_StageNum = sysArgGetInt("--boot-stage", STAGE_TITLE);
+    } else if (g_StageNum <= 0) {
+        g_StageNum = STAGE_TITLE;
+    }
+
+    if (g_StageNum == STAGE_TITLE && (sysArgCheck("--skip-intro") || g_SkipIntro)) {
+        g_StageNum = STAGE_CITRAINING;
+    } else if (g_StageNum < 0x01 || g_StageNum > 0x5d) {
+        g_StageNum = STAGE_TITLE;
+    }
+
+    g_FileAutoSelect = sysArgGetInt("--profile", -1);
+
+    {
+        const u64 t0 = sysGetMicroseconds();
+        const int made = gfx_prewarm_shaders();
+        gevrLoadingEnd();
+        sysLogPrintf(LOG_NOTE, "boot: %d shaders compiled ahead of play, %llu ms", made,
+                     (unsigned long long)((sysGetMicroseconds() - t0) / 1000));
+    }
+    bossWebInit();
+}
+
+static void gevrWebMainLoopTick(void)
+{
+    extern int gevrLauncherWebStep(void);
+    extern void bossWebStep(void);
+
+    if (s_webLoopPhase == 0) {
+        if (!gevrLauncherWebStep()) {
+            s_webLoopPhase = 1;
+        }
+        return;
+    }
+    if (s_webLoopPhase == 1) {
+        gevrWebBootGame();
+        s_webLoopPhase = 2;
+        return;
+    }
+    bossWebStep();
+}
+
+void gevrWebStartMainLoop(void)
+{
+    s_webLoopPhase = 0;
+    emscripten_set_main_loop(gevrWebMainLoopTick, 0, 1);
+}
+#endif
 
 
 PD_CONSTRUCTOR static void gameConfigInit(void)

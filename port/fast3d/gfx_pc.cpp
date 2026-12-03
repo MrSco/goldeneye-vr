@@ -43,6 +43,7 @@
 #include "glad/glad.h"
 
 #include <atomic>
+extern "C" void gfx_opengl_set_mr_room_pass(int active);
 #include <menuimage.h>
 
 #include "../vr/vr_log.h"
@@ -55,6 +56,7 @@ extern "C" {
 #include "gevr_surface_math.h"
 #include "gevr_static_mesh.h"
 #include "gevr_mesh_visibility.h"
+#include "gevr_interp.h"
 #include "gevr_bean_room_state.h"
 extern "C" int32_t g_GlobalTimer;
 static bool s_beanNormalTex1, s_beanReflectDiffuse;
@@ -71,6 +73,8 @@ static const void *s_depthPullFirstPicture;
  * it: shade alpha scaled, blended without depth writes, on the CPU path. */
 static uint8_t s_beanFadeAlpha = 255;
 extern uint8_t gevrFadeDepthAlpha;   /* gfx_opengl.cpp: VR_FADE_DEPTH, the fading prop's fade */
+extern int gevrDlSetId;              /* gfx_opengl.cpp: dynamic lights (#386), the view's staged set */
+extern uint8_t gevrDlMask;           /* ... and the lights the room being drawn lets in */
 /* G_GEVR_NODE_STATE: a Bean model list under the state the game set for the
  * node it replaces (DAB xblaMeshApplyNodeMode, xblaMeshSetSpanMode). ON while
  * the game asks; a list SAVEs that state at its start, APPLYs it per batch
@@ -182,6 +186,13 @@ static unsigned gevr_head_hud_depth;
  */
 int gevrVrScreenMode = 1;
 static bool gevr_screen_pass = false;
+extern "C" int VrFog;   // Graphics -> Fog: 1 Original (default), 0 Off (vr_settings)
+/* A flat screen's spectator Diorama (docs/spectator.md) sees the arena from far off at
+ * its own size: the level's fog, measured from that eye, would grey all of it. Fog Off
+ * for those frames, the setting left alone (bondview2.c sets it each frame). */
+static bool s_gevrFogSuppressed;
+extern "C" void gfx_set_fog_suppressed(int on) { s_gevrFogSuppressed = on != 0; }
+static inline bool gevr_fog_on(void) { return VrFog && !s_gevrFogSuppressed; }
 /* The flat PC game (docs/pc-platforms.md): a window and no headset session.
  * PCVR (P2) answers false while its session runs. */
 #ifdef GEVR_FLAT
@@ -227,12 +238,48 @@ static int gevr_vr_replay_frame(bool fresh);
 void gfx_flat_record(bool on, const float* proj, bool invert_y, const float* presentation);   // gfx_opengl.cpp
 extern "C" int flatHighRefreshWanted(void);                         // flat_window.cpp
 extern "C" int flatRedrawFrame(void);                               // flat_headset.c
+extern "C" void flatInterpFrameBegin(int keep);                     // flat_headset.c
+extern "C" void gfx_opengl_staged_ring_want(bool want);               // gfx_opengl.cpp
+extern "C" { int g_gevrFlatPresentRedraw; }                         // flat_render.cpp's test burst
 extern "C" void flatLookDelta(float yaw, float pitch, float out[16]);
 extern "C" int flatPresentationDelta(float out[16]);                // flat_headset.c
+extern "C" int flatInterpViewMoves(int redraw, float out[8 * 16]);  // flat_headset.c: a views frame's camera moves
+void gfx_flat_view_moves(const float* moves, unsigned mask);        // gfx_opengl.cpp
+bool gfx_flat_view_mode(void);                                      // gfx_opengl.cpp
 static bool gfx_flat_redraw_draw(const float* delta);
 static uint32_t s_flatRedrawW, s_flatRedrawH;
 #endif
 extern "C" int gevrVrRedrawDelta(float out[16]);   // vr_openxr.cpp
+extern "C" int gevrVrInterpClock(int64_t* now, int64_t* period, int64_t* latestPose);   // vr_openxr.cpp
+
+/* A stereo game frame's picture begins: what moves on its own is shown on the head's
+ * delayed timeline (gevr_interp.h), when the headset shows frames between ticks */
+static void gevr_vr_interp_begin(void) {
+    static int off = -1;   // GEVR_INTERP_OFF: only the head moves between ticks
+    if (off < 0) off = getenv("GEVR_INTERP_OFF") != NULL;
+    int64_t now = 0, period = 0, pose = 0;
+    const bool clock = gevrVrInterpClock(&now, &period, &pose) != 0;
+    if (clock && pose) gevrInterpAlignLatest(pose);
+    // the game frame before this one: how many of its slots paired (read before the reset)
+    static unsigned frames, slots, matched;
+    unsigned s = 0, m = 0, moving = 0;
+    gevrInterpStats(&s, &m, &moving);
+    slots += s;
+    matched += m;
+    const bool on = clock && !off && period < GEVR_INTERP_TICK_NS * 95 / 100;
+    static int was = -1;
+    if ((int)on != was) {   // the headset's rate decides: 72 Hz and up draw between ticks
+        was = on;
+        sysLogPrintf(LOG_NOTE, "interp: VR frames between ticks %s (display period %.2f ms)",
+                     on ? "on" : "off", (double)period / 1e6);
+    }
+    if (++frames >= 1800) {   // every 30 s of game frames
+        sysLogPrintf(LOG_NOTE, "interp: VR %u slots a frame, %.1f%% paired", slots / frames,
+                     slots ? 100.0 * matched / slots : 0.0);
+        frames = slots = matched = 0;
+    }
+    gevrInterpFrameBegin(now, period, on);
+}
 extern "C" int gevrVrRedrawHandDelta(int hand, float out[16]);
 extern "C" int gevrVrRedrawBodyDelta(float out[16]);
 extern "C" int vr_spacewarp_begin(void);            // vr_openxr.cpp: SpaceWarp's images bound, or 0
@@ -322,9 +369,10 @@ struct LoadedVertex {
     float x, y, z, w;
     float u, v;
     struct RGBA color;
-    uint8_t fog;
+    float fog;   // 0..255; Bean's linear fog on the flat screen may run past either end (the fragment clamps)
     uint8_t clip_rej;
     float normal_uv[2];
+    uint16_t slot;   // what moves on its own that it belongs to (gevr_interp.h), 0 nothing
 };
 
 static struct {
@@ -512,6 +560,15 @@ static uint64_t s_surfaceSampleUs;
 static float buf_vbo[MAX_BUFFERED * (32 * 3)]; // 3 vertices in a triangle and 32 floats per vtx
 static size_t buf_vbo_len;
 static size_t buf_vbo_num_tris;
+// frames between game ticks (gevr_interp_matrix): the current modelview's slot,
+// each stack level's, and each buffered vertex's
+static uint16_t s_interpSlot;
+static uint16_t s_interpSlotStack[11];
+static uint16_t s_interpBufSlot[MAX_BUFFERED * 3];
+static bool s_interpBufAny;
+extern "C" void gfx_opengl_interp_batch(const uint16_t* slots);   // gfx_opengl.cpp
+extern "C" void gfx_opengl_interp_mesh_slot(uint16_t slot, int skin);
+static int s_interpSkin;   // the skinned mesh being drawn: 1 + its bones' entry (gevrInterpSkin)
 
 static struct GfxWindowManagerAPI* gfx_wapi;
 static struct GfxRenderingAPI* gfx_rapi;
@@ -562,7 +619,10 @@ void gfx_flush(void) {
             s_gevrFlushTris[cause] += buf_vbo_num_tris;
         }
         gevr_perf_draws++;
+        gfx_opengl_interp_batch(s_interpBufAny ? s_interpBufSlot : nullptr);
         gfx_rapi->draw_triangles(buf_vbo, buf_vbo_len, buf_vbo_num_tris);
+        gfx_opengl_interp_batch(nullptr);
+        s_interpBufAny = false;
         buf_vbo_len = 0;
         buf_vbo_num_tris = 0;
     }
@@ -1078,6 +1138,72 @@ void gfx_texture_cache_delete(const uint8_t* orig_addr) {
     }
 }
 
+/*
+ * The entries whose picture was read from [lo, hi), out of the cache's map,
+ * LRU list and into its free ids; how many. On its own, without the renderer's
+ * state, for port/tests/test_pool_texture_cache.py.
+ */
+static size_t gfx_texture_cache_erase_range(TextureCacheMap &map, std::list<TextureCacheMapIter> &lru,
+                                            std::vector<uint32_t> &free_ids, const uint8_t *lo, const uint8_t *hi) {
+    const uintptr_t from = (uintptr_t)lo, to = (uintptr_t)hi;
+    size_t erased = 0;
+    for (auto it = map.begin(); it != map.end();) {
+        const uintptr_t at = (uintptr_t)it->first.texture_addr;
+        if (at >= from && at < to) {
+            lru.erase(it->second.lru_location);
+            free_ids.push_back(it->second.texture_id);
+            it = map.erase(it);
+            ++erased;
+        } else {
+            ++it;
+        }
+    }
+    return erased;
+}
+
+/*
+ * #380: a memory pool was reset (memp.c mempResetBank), so every picture the
+ * cache keeps from it is gone. The cache knows a picture by its address and
+ * shape only (gfx_texture_cache_lookup), and the next stage puts other things
+ * there: its fonts (textrelated.c load_font_tables) land wherever the stage
+ * pool has got to, and a glyph that fell where an earlier stage's glyph of the
+ * same size was drew that one - "Data bacf up", "Ms.Blacf" online, where the
+ * stage pool's layout before the fonts differs from the title's. image.c drops
+ * the uploads at each picture it loads; this covers what was never loaded
+ * through it (the fonts, anything else a stage keeps in its pools).
+ */
+void gfx_texture_cache_delete_range(const uint8_t *lo, const uint8_t *hi) {
+    const uintptr_t from = (uintptr_t)lo, to = (uintptr_t)hi;
+    if (lo == nullptr || hi == nullptr || to <= from) {
+        return;
+    }
+    gfx_flush();
+    for (int i = 0; i < 2; ++i) {
+        const uintptr_t at = rendering_state.textures[i] ? (uintptr_t)rendering_state.textures[i]->first.texture_addr : 0;
+        if (at >= from && at < to) {
+            rdp.textures_changed[i] = true;
+            rendering_state.textures[i] = nullptr;
+        }
+    }
+    gfx_texture_cache_erase_range(gfx_texture_cache.map, gfx_texture_cache.lru, gfx_texture_cache.free_texture_ids,
+                                  lo, hi);
+#ifdef GEVR
+    const auto inside = [from, to](const void *p) { return (uintptr_t)p >= from && (uintptr_t)p < to; };
+    for (auto it = s_tpRepaintFill.begin(); it != s_tpRepaintFill.end();) {
+        it = inside(it->first) ? s_tpRepaintFill.erase(it) : std::next(it);
+    }
+    /* a pack image still decoding for a picture that is gone: not into whatever takes its key */
+    for (auto &pending : s_tpPending) {
+        auto &jobs = pending.second;
+        jobs.erase(std::remove_if(jobs.begin(), jobs.end(),
+                                  [&](const TpJob &job) { return inside(job.key.texture_addr); }), jobs.end());
+    }
+    s_tpUploads.erase(std::remove_if(s_tpUploads.begin(), s_tpUploads.end(),
+                                     [&](const std::pair<int, TpJob> &up) { return inside(up.second.key.texture_addr); }),
+                      s_tpUploads.end());
+#endif
+}
+
 
 #ifdef GEVR
 /*
@@ -1350,6 +1476,7 @@ static inline void palette_to_rgba32(const uint16_t palentry, uint8_t *rgba32_bu
     }
 }
 
+static void gevr_cap_to_mask(uint8_t masks, uint8_t maskt, uint32_t& w, uint32_t& h);
 static void import_texture_ci4(int tile, const LoadedTexture& loaded_texture, bool is_rect) {
     GevrProfileSection profile(GEVR_TIME_TEX_CONVERT);
     const uint8_t* addr = loaded_texture.addr;
@@ -1360,15 +1487,23 @@ static void import_texture_ci4(int tile, const LoadedTexture& loaded_texture, bo
 	uint32_t height = rdp.texture_tile[tile].height;
 	uint32_t size_bytes = ((width + 1) * height) / 2;
 
+	uint32_t line_size;
 	if (is_rect) {
 		uint32_t result_line_size = rdp.texture_tile[tile].line_size_bytes;
 
 		size_bytes = loaded_texture.size_bytes;
 		width = result_line_size * 2;
 		height = size_bytes / result_line_size;
+		line_size = result_line_size;
+		/* the size gfx_sp_tri1 scales a rectangle's UVs by: a block bigger than its
+		 * masks is cut to them there (the #377 radar disc), so the upload is too, its
+		 * rows still a block line apart */
+		if (!loaded_texture.loaded_by_tile)
+			gevr_cap_to_mask(rdp.texture_tile[tile].masks, rdp.texture_tile[tile].maskt, width, height);
+	} else {
+		line_size = (width + 1) / 2;
 	}
 
-	const uint32_t line_size = (width + 1) / 2;
 	const uint8_t *src = addr;
 	uint8_t *dst = tex_upload_buffer;
 	for (uint32_t y = 0; y < height; ++y) {
@@ -2496,6 +2631,77 @@ static bool gevrMenuTrace;
 static uint32_t gevrMenuSeen;
 static unsigned gevrMenuVertices, gevrMenuTriangles, gevrMenuClipped, gevrMenuCulled;
 
+/*
+ * Frames between game ticks (gevr_interp.h, docs/high-refresh.md). While the
+ * game names a prop (G_NOOP GEVR_INTERP_TAG_PROP), each modelview matrix is a
+ * slot: the prop's placement, paired with its own a tick earlier. The slot of
+ * each level of the modelview stack follows the stack; a vertex keeps the slot
+ * it was loaded under, so a redraw moves each corner with its own joint. The
+ * frame drawn now shows each slot where the delayed timeline has it: its
+ * model x projection is corrected in the view's eye space.
+ */
+static void gevr_interp_fix_mp(void) {
+    const float* f = gevrInterpTickFix(s_interpSlot);
+    if (f == nullptr) {
+        return;
+    }
+    float p00, p11, proj[16];
+    gevrInterpSlotProjection(s_interpSlot, &p00, &p11);
+    // the slot's view's projection: split screen's views each have their own
+    const bool own = gevrInterpViewProjection(gevrInterpView(), proj) != 0;
+    const float p22 = own ? proj[10] : g_viProjectionMatrixF[2][2], p32 = own ? proj[14] : g_viProjectionMatrixF[3][2];
+    float e[3][4], d[3][4];   // model to eye, then to where it is shown
+    for (int k = 0; k < 4; k++) {
+        e[0][k] = rsp.MP_matrix[k][0] / p00;
+        e[1][k] = rsp.MP_matrix[k][1] / p11;
+        e[2][k] = -rsp.MP_matrix[k][3];
+    }
+    for (int i = 0; i < 3; i++) {
+        for (int k = 0; k < 4; k++) {
+            float v = k == 3 ? f[12 + i] : 0.0f;
+            for (int j = 0; j < 3; j++) {
+                v += f[j * 4 + i] * e[j][k];
+            }
+            d[i][k] = v;
+        }
+    }
+    for (int k = 0; k < 4; k++) {
+        rsp.MP_matrix[k][0] = p00 * d[0][k];
+        rsp.MP_matrix[k][1] = p11 * d[1][k];
+        rsp.MP_matrix[k][2] = p22 * d[2][k] + (k == 3 ? p32 : 0.0f);
+        rsp.MP_matrix[k][3] = -d[2][k];
+    }
+}
+
+/* after gfx_sp_matrix has set the matrix: the slot of the stack's top */
+static void gevr_interp_matrix(uint8_t parameters, const int32_t* addr) {
+    const int top = rsp.modelview_matrix_stack_size - 1;
+    if (!(parameters & G_MTX_PROJECTION)) {
+        int joint = -1;   // its place in the model's matrices (segment 3), whatever else the model hides
+        const uintptr_t seg3 = segmentPointers[3], a = (uintptr_t)addr;
+        if (seg3 != 0 && a >= seg3 && a < seg3 + 64 * 4096 && (a - seg3) % 64 == 0) {
+            joint = (int)((a - seg3) / 64);
+        }
+        s_interpSlotStack[top] = gevrInterpMatrix(rsp.MP_matrix, joint);
+    }
+    s_interpSlot = s_interpSlotStack[top];
+    gevr_interp_fix_mp();
+}
+
+/* a tag opened or closed: nothing loaded before it belongs to what follows */
+static void gevr_interp_tag(uint32_t tag) {
+    if (!gevrInterpEnabled()) return;   // off: nothing kept, nothing to split
+    if ((tag & 0x8000u) != 0 && (int)(tag & 0xFFu) != gevrInterpView()) {
+        gfx_flush();   // a view's draws are kept with its own camera (gfx_opengl.cpp gevr_cur_view)
+    }
+    gevrInterpTag(tag);
+    memset(s_interpSlotStack, 0, sizeof(s_interpSlotStack));
+    if (s_interpSlot != 0) {
+        s_interpSlot = 0;
+        gfx_matrix_mul(rsp.MP_matrix, rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1], rsp.P_matrix);
+    }
+}
+
 static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
     float matrix[4][4];
 
@@ -2534,6 +2740,7 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
 
             // Copy the hidden state from the previous floor
             rsp.modelview_hidden_stack[rsp.modelview_matrix_stack_size - 1] = rsp.modelview_hidden_stack[rsp.modelview_matrix_stack_size - 2];
+            s_interpSlotStack[rsp.modelview_matrix_stack_size - 1] = s_interpSlotStack[rsp.modelview_matrix_stack_size - 2];
         }
         if (parameters & G_MTX_LOAD) {
             memcpy(rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1], matrix, sizeof(matrix));
@@ -2551,6 +2758,7 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
     }
 
     gfx_matrix_mul(rsp.MP_matrix, rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1], rsp.P_matrix);
+    gevr_interp_matrix(parameters, addr);
     {
         /*
          * gfx_opengl.cpp's decal band scales a view-space distance by the
@@ -2614,6 +2822,8 @@ static void gfx_sp_pop_matrix(uint32_t count) {
                 gfx_matrix_mul(rsp.MP_matrix,
                                rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1],
                                rsp.P_matrix);
+                s_interpSlot = s_interpSlotStack[rsp.modelview_matrix_stack_size - 1];
+                gevr_interp_fix_mp();
             }
         } else {
             static bool reported = false;
@@ -2773,6 +2983,7 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
                                   world ? world[i].p[1] : (float)v->v[1],
                                   world ? world[i].p[2] : (float)v->v[2]};
         struct LoadedVertex* d = &rsp.loaded_vertices[dest_index];
+        d->slot = s_interpSlot;
 
         float x = position[0] * rsp.MP_matrix[0][0] + position[1] * rsp.MP_matrix[1][0] + position[2] * rsp.MP_matrix[2][0] + rsp.MP_matrix[3][0];
         float y = position[0] * rsp.MP_matrix[0][1] + position[1] * rsp.MP_matrix[1][1] + position[2] * rsp.MP_matrix[2][1] + rsp.MP_matrix[3][1];
@@ -2981,7 +3192,15 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
             }
             float fog_z = s_beanRoomFogLinear ? fogDepth * s_beanRoomFogLine[0] + s_beanRoomFogLine[1] :
                 z * winv * rsp.fog_mul + rsp.fog_offset;
-            d->fog = clampf(fog_z, 0.f, 255.f);
+            /*
+             * The flat screen: Bean's fog line is linear in w, so carried
+             * unclamped it is exact at every pixel and the fragment clamps it
+             * (DAB SHADER_OPT_FOG_LINEAR, worked out per fragment). Clamped
+             * here, a big floor triangle whose far corner lies past the full
+             * fog lost fog all along it. GoldenEye's own fog is redone per
+             * triangle in gfx_sp_tri1 (gevr_n64_fog_tri). Fog Off: none.
+             */
+            d->fog = !gevr_fog_on() ? 0.0f : (s_beanRoomFogLinear && gevr_screen_pass) ? fog_z : clampf(fog_z, 0.f, 255.f);
         } else {
             d->fog = rdp.fog_color.a;
         }
@@ -3216,6 +3435,103 @@ static int gevr_input_source(int mux, int k, float out[3])
     return GEVR_INPUT_CONST;
 }
 
+/*
+ * GoldenEye's fog as the cartridge works it out, on the flat screen (DAB
+ * gfx_emit_tri3(), G_FOG_VERTEX_EXT): each corner's own factor from its own
+ * z/w, clamped there, carried linearly across the screen as the RDP carries
+ * shade alpha; and a triangle crossing the RSP's clip volume (behind the eye,
+ * or past its guard band of twice the screen) first cut where the RSP cuts
+ * it, so its new corners take the fog of where they stand. GoldenEye's floors
+ * and cliffs are a few big triangles: carried with perspective, from corners
+ * behind the camera given none (gfx_sp_vertex's 1/w clamp), the snow at
+ * Bond's feet on Surface 2's pad 245 had 35 of fog where it now has 85. DAB
+ * measured its model on the cartridge there: fog 76, 97, 123, 142 up the
+ * screen; the model 81, 101, 122, 142.
+ */
+#define GEVR_RSP_CLIP_W 0.01f
+
+static inline float gevr_rsp_clip_dist(const LoadedVertex* v, int k) {
+    switch (k) {
+        case 0: return v->w - GEVR_RSP_CLIP_W;   // the eye's plane
+        case 1: return 2.0f * v->w + v->x;       // the guard band: left, right, bottom, top
+        case 2: return 2.0f * v->w - v->x;
+        case 3: return 2.0f * v->w + v->y;
+        default: return 2.0f * v->w - v->y;
+    }
+}
+
+static inline float gevr_n64_fog(const LoadedVertex* v) {
+    const float w = v->w > GEVR_RSP_CLIP_W ? v->w : GEVR_RSP_CLIP_W;
+    return clampf(v->z / w * rsp.fog_mul + rsp.fog_offset, 0.0f, 255.0f);
+}
+
+static void gevr_lerp_vertex(LoadedVertex* o, const LoadedVertex* p, const LoadedVertex* q, float t) {
+    *o = *p;
+    o->x = p->x + (q->x - p->x) * t;
+    o->y = p->y + (q->y - p->y) * t;
+    o->z = p->z + (q->z - p->z) * t;
+    o->w = p->w + (q->w - p->w) * t;
+    o->u = p->u + (q->u - p->u) * t;
+    o->v = p->v + (q->v - p->v) * t;
+    o->normal_uv[0] = p->normal_uv[0] + (q->normal_uv[0] - p->normal_uv[0]) * t;
+    o->normal_uv[1] = p->normal_uv[1] + (q->normal_uv[1] - p->normal_uv[1]) * t;
+    o->color.r = (uint8_t)(p->color.r + (q->color.r - p->color.r) * t + 0.5f);
+    o->color.g = (uint8_t)(p->color.g + (q->color.g - p->color.g) * t + 0.5f);
+    o->color.b = (uint8_t)(p->color.b + (q->color.b - p->color.b) * t + 0.5f);
+    o->color.a = (uint8_t)(p->color.a + (q->color.a - p->color.a) * t + 0.5f);
+    o->clip_rej = 0;
+}
+
+/* The triangle's pieces as a fan in out[], their count (under 3: nothing left) */
+static int gevr_n64_fog_tri(LoadedVertex* const in3[3], LoadedVertex out[8]) {
+    int outside = 0;
+    for (int k = 0; k < 5; k++) {
+        for (int i = 0; i < 3; i++) {
+            if (gevr_rsp_clip_dist(in3[i], k) < 0.0f) {
+                outside |= 1 << k;
+            }
+        }
+    }
+    LoadedVertex buf[8];
+    LoadedVertex* poly = outside ? buf : out;
+    poly[0] = *in3[0];
+    poly[1] = *in3[1];
+    poly[2] = *in3[2];
+    if (!outside) {
+        return 3;
+    }
+    // Sutherland-Hodgman, a plane at a time: three corners and five planes make at most eight
+    LoadedVertex* src = buf;
+    LoadedVertex* dst = out;
+    int n = 3;
+    for (int k = 0; k < 5 && n >= 3; k++) {
+        if (!(outside & (1 << k))) {
+            continue;
+        }
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            const LoadedVertex* p = &src[i];
+            const LoadedVertex* q = &src[(i + 1) % n];
+            const float dp = gevr_rsp_clip_dist(p, k);
+            const float dq = gevr_rsp_clip_dist(q, k);
+            if (dp >= 0.0f && m < 8) {
+                dst[m++] = *p;
+            }
+            if ((dp >= 0.0f) != (dq >= 0.0f) && m < 8) {
+                gevr_lerp_vertex(&dst[m++], p, q, dp / (dp - dq));
+            }
+        }
+        n = m;
+        LoadedVertex* t = src;
+        src = dst;
+        dst = t;
+    }
+    if (src != out) {
+        for (int i = 0; i < n; i++) out[i] = src[i];
+    }
+    return n;
+}
+
 static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bool is_rect) {
     GevrProfileSection profile(GEVR_TIME_CLIP);
     if (gevrMenuTrace) ++gevrMenuTriangles;
@@ -3417,6 +3733,16 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     if (use_fog) {
         cc_options |= (uint64_t)SHADER_OPT_FOG;
     }
+    /*
+     * GoldenEye's own fog (G_FOG, not Bean's line) on the flat screen, as the
+     * cartridge has it: DAB's G_FOG_VERTEX_EXT, which its GoldenEye levels set
+     * (env.c envStartFog). A static mesh run works its fog out in its shader.
+     */
+    const bool n64Fog = use_fog && gevr_fog_on() && gevr_screen_pass && (rsp.geometry_mode & G_FOG) && !s_beanRoomFogLinear &&
+                        !is_rect && !s_gevrMeshProbe;
+    if (n64Fog) {
+        cc_options |= (uint64_t)SHADER_OPT_FOG_VERTEX;
+    }
     if (texture_edge) {
         cc_options |= (uint64_t)SHADER_OPT_TEXTURE_EDGE;
         if (s_beanAlphaCore) cc_options |= (uint64_t)SHADER_OPT_ALPHA_CORE;   // GEVR_NODE_CORE
@@ -3491,8 +3817,14 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                     break;
             }
             tex_width[i] = line_size;
-            /* a block-sized picture is uploaded no bigger than its masks (import_texture) */
-            if (rdp.texture_tile[tile].from_block) gevr_cap_to_mask(rdp.texture_tile[tile].masks, rdp.texture_tile[tile].maskt, tex_width[i], tex_height[i]);
+            /* a block-sized picture is uploaded no bigger than its masks (import_texture).
+             * A texture rectangle scales its UVs by this block size, so it needs the same
+             * cap whenever its source was a LoadBlock: the MP radar's disc (issue #377)
+             * loads its 32x32 mip chain as one block, 42 rows of 32 bytes, and drew only
+             * the top 32/42 of the picture stretched over the whole rectangle. */
+            if (rdp.texture_tile[tile].from_block
+                    || (is_rect && !rdp.loaded_texture[rdp.texture_tile[tile].tmem].loaded_by_tile))
+                gevr_cap_to_mask(rdp.texture_tile[tile].masks, rdp.texture_tile[tile].maskt, tex_width[i], tex_height[i]);
 
             tex_width2[i] = (rdp.texture_tile[tile].lrs - rdp.texture_tile[tile].uls + 4) / 4;
             tex_height2[i] = (rdp.texture_tile[tile].lrt - rdp.texture_tile[tile].ult + 4) / 4;
@@ -3635,7 +3967,24 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     if (s_beanBackPush && (rsp.geometry_mode & G_CULL_BOTH) == G_CULL_FRONT) {
         gevrBackFace = true;
     }
+    // GoldenEye's fog on the flat screen: the triangle as the RSP cuts it (gevr_n64_fog_tri)
+    LoadedVertex n64Poly[8];
+    const int n64Count = n64Fog ? gevr_n64_fog_tri(v_arr, n64Poly) : 3;
+    if (n64Count < 3) {
+        return;
+    }
+    for (int fan = 0; fan + 2 < n64Count; fan++) {
+    if (n64Fog) {
+        v_arr[0] = &n64Poly[0];
+        v_arr[1] = &n64Poly[fan + 1];
+        v_arr[2] = &n64Poly[fan + 2];
+    }
+    if (fan > 0 && ++buf_vbo_num_tris == MAX_BUFFERED) {   // the piece before this one
+        GEVR_FLUSH_BECAUSE(GEVR_FLUSH_FULL);
+    }
     for (int i = 0; i < 3; i++) {
+        s_interpBufSlot[buf_vbo_num_tris * 3 + i] = v_arr[i]->slot;
+        s_interpBufAny |= v_arr[i]->slot != 0;
         float x = v_arr[i]->x, y = v_arr[i]->y, z = v_arr[i]->z, w = v_arr[i]->w;
         if (gevrBackFace) {
             // 1e-4 of NDC depth farther (the point moved out along its ray,
@@ -3684,7 +4033,10 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
             buf_vbo[buf_vbo_len++] = fogRgb[0];
             buf_vbo[buf_vbo_len++] = fogRgb[1];
             buf_vbo[buf_vbo_len++] = fogRgb[2];
-            buf_vbo[buf_vbo_len++] = s_by255[v_arr[i]->fog]; // fog factor
+            // fog factor; under GoldenEye's fog on the flat screen, its own and times
+            // w, so the fragment's divide by w carries it linearly (gevr_n64_fog_tri)
+            buf_vbo[buf_vbo_len++] = n64Fog ? gevr_n64_fog(v_arr[i]) * (1.0f / 255.0f) * w
+                                            : v_arr[i]->fog * (1.0f / 255.0f);
         }
 
         if (use_grayscale) {
@@ -3799,6 +4151,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
             }
         }
     }
+    }   // the RSP's pieces (n64Fog)
 
     if (gevrRoomDl) {
         ++gevr_perf_room_tris;
@@ -4016,6 +4369,9 @@ static void gfx_sp_moveword(uint8_t index, uint16_t offset, uintptr_t data) {
             break;
         case G_MW_SEGMENT:
             segmentPointers[(offset >> 2) & 0xff] = data;
+            if (((offset >> 2) & 0xff) == 3) {
+                gevrInterpModelSegment();   // a model's matrices: the tagged prop's next model
+            }
             break;
     }
 }
@@ -4456,6 +4812,7 @@ static void gfx_draw_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lr
     struct LoadedVertex* ll = &rsp.loaded_vertices[MAX_VERTICES + 1];
     struct LoadedVertex* lr = &rsp.loaded_vertices[MAX_VERTICES + 2];
     struct LoadedVertex* ur = &rsp.loaded_vertices[MAX_VERTICES + 3];
+    ul->slot = ll->slot = lr->slot = ur->slot = 0;   // screen rectangles never move with a prop
 
 
     ul->x = ulxf; ul->y = ulyf; ul->z = -1.0f; ul->w = 1.0f;
@@ -4542,6 +4899,7 @@ static void gfx_dp_texture_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int3
     struct LoadedVertex* ll = &rsp.loaded_vertices[MAX_VERTICES + 1];
     struct LoadedVertex* lr = &rsp.loaded_vertices[MAX_VERTICES + 2];
     struct LoadedVertex* ur = &rsp.loaded_vertices[MAX_VERTICES + 3];
+    ul->slot = ll->slot = lr->slot = ur->slot = 0;   // screen rectangles never move with a prop
     ul->u = uls;
     ul->v = ult;
     lr->u = lrs;
@@ -4591,6 +4949,7 @@ static void gfx_dp_image_rectangle(int32_t tile, int32_t w, int32_t h,
     struct LoadedVertex* ll = &rsp.loaded_vertices[MAX_VERTICES + 1];
     struct LoadedVertex* lr = &rsp.loaded_vertices[MAX_VERTICES + 2];
     struct LoadedVertex* ur = &rsp.loaded_vertices[MAX_VERTICES + 3];
+    ul->slot = ll->slot = lr->slot = ur->slot = 0;   // screen rectangles never move with a prop
     ul->u = uls * 32;
     ul->v = ult * 32;
     lr->u = lrs * 32;
@@ -4842,11 +5201,12 @@ static inline void *seg_addr(uintptr_t w1) {
     // significant bit as a tag. GoldenEye also hands over untagged ones: its
     // model records keep display lists and vertices as raw 0x0Nxxxxxx segment
     // offsets that the game itself masks with 0xffffff, so they cannot be
-    // tagged in the data. A host pointer never fits in 32 bits on the targets
-    // this runs on, so a word with an empty high half and a segment byte is
-    // treated as segmented too.
+    // tagged in the data. A segment offset is below 0x10000000; no host pointer
+    // is: native 64-bit hosts place them above 4 GB, and the browser build
+    // starts its memory at 0x10000000 (CMakeLists.txt GLOBAL_BASE, wasm64 lives
+    // below 4 GB). So a word under 0x10000000 with a segment byte is segmented.
     const bool tagged = (w1 & 1) != 0;
-    const bool untagged32 = sizeof(uintptr_t) == 4 ? false : ((w1 >> 32) == 0 && (w1 & 0x0f000000) != 0);
+    const bool untagged32 = sizeof(uintptr_t) == 4 ? false : ((w1 >> 28) == 0 && (w1 & 0x0f000000) != 0);
     if (tagged || untagged32) {
         // seg 0 is reserved and doesn't count here
         const uintptr_t seg = (w1 & 0x0f000000) >> 24;
@@ -5192,9 +5552,18 @@ static bool gevr_mesh_draw_run(GevrStaticMesh* m, const GevrStaticMeshRun* run, 
     if (skin) {
         params.skinned = true;
         params.palette = skin->palette;
+        {
+            // the pose on the delayed timeline too, not only the body (gevr_interp.h)
+            const float* shown = nullptr;
+            static_assert(sizeof(params.palette.rows) == sizeof(float) * GEVR_INTERP_BONES * 12, "bones");
+            s_interpSkin = gevrInterpSkin(s_interpSlot, &skin->palette.rows[0][0], skin->palette.valid, &shown);
+            if (shown != nullptr) memcpy(params.palette.rows, shown, sizeof(params.palette.rows));
+        }
         params.num_wounds = skin->numWounds < 0 ? 0 : skin->numWounds > GEVR_SKIN_WOUNDS ? GEVR_SKIN_WOUNDS : skin->numWounds;
         memcpy(params.wounds, skin->wounds, sizeof(params.wounds));
         params.cull = (geometry & G_CULL_BACK) ? 1 : (geometry & G_CULL_FRONT) ? 2 : 0;
+        // a cut body draws both faces (GevrSkinDraw.twoSided)
+        if (skin->twoSided) params.cull = 0;
         // Mirrored controller roles reverse winding just as the CPU path does.
         if (params.cull && gevrCullMirror) params.cull = params.cull == 1 ? 2 : 1;
         // The MP uniform negates y on an inverted target, reversing winding.
@@ -5224,6 +5593,15 @@ static bool gevr_mesh_draw_run(GevrStaticMesh* m, const GevrStaticMeshRun* run, 
         if (params.fog_linear) { params.fog_mul = s_beanRoomFogLine[0]; params.fog_offset = s_beanRoomFogLine[1]; }
         memset(params.fog_radial, 0, sizeof(params.fog_radial));
         if (params.fog_linear && s_beanRoomFogRadial) { gevr_fog_radial_scale(params.fog_radial); params.fog_radial[3] = 1.0f; }
+        // Bean's line unclamped at the corners on the flat screen (the fragment clamps, see gfx_sp_vertex)
+        // (uMeshFogEye.z, gfx_opengl.cpp)
+        params.fog_radial[2] = params.fog_linear && gevr_screen_pass ? 1.0f : 0.0f;
+        if (!gevr_fog_on() && params.fog_enabled) {   // Fog Off: a line of nothing
+            params.fog_linear = true;
+            params.fog_mul = 0.0f;
+            params.fog_offset = 0.0f;
+            memset(params.fog_radial, 0, sizeof(params.fog_radial));
+        }
     }
     if (!skin) {
         // an HD room seen from outside the level (G_GEVR_ROOM_STATE): its backs culled
@@ -5237,6 +5615,8 @@ static bool gevr_mesh_draw_run(GevrStaticMesh* m, const GevrStaticMeshRun* run, 
     gfx_flush();   // what came before draws first
     const bool made = m->gpu == nullptr;
     const bool shared = m->gpuVertices != nullptr;   // each distinct vertex once (Bean skins)
+    gfx_opengl_interp_mesh_slot(s_interpSlot, skin ? s_interpSkin : 0);   // its matrix is the slot's (gevr_interp_fix_mp)
+    s_interpSkin = 0;
     if (!gfx_rapi->draw_mesh(&m->gpu, shared ? m->gpuVertices : m->vertices,
                              shared ? m->numGpuVertices : m->numVertices,
                              shared ? m->gpuIndices : m->indices, m->numIndices,
@@ -5538,6 +5918,27 @@ static void gfx_run_dl(Gfx* cmd) {
                     gfx_opengl_draw_volumetric((int)(tag_w1 & 0xFFFFu));
                     break;
                 }
+                if ((tag_w1 & GEVR_INTERP_TAG_MASK) == GEVR_INTERP_TAG_PREFIX) {
+                    // gevr_interp.h: a prop's draws begin or end, or a player's view
+                    gevr_interp_tag(tag_w1);
+                    break;
+                }
+                if ((tag_w1 & 0xFFFF0000u) == 0x56650000u) {
+                    // GEVR_DL_TAG_MASK_PREFIX (#386, bg.c): the lights of the view's set
+                    // that reach the room drawn next (gevr_dlight.h)
+                    if (gevrDlMask != (uint8_t)(tag_w1 & 0xFF)) {
+                        gfx_flush();
+                        gevrDlMask = (uint8_t)(tag_w1 & 0xFF);
+                    }
+                    break;
+                }
+                if ((tag_w1 & 0xFFFF0000u) == 0x56660000u) {
+                    // GEVR_DL_TAG_SET_PREFIX (#386, lv.c): this view's staged lights
+                    gfx_flush();
+                    gevrDlSetId = (int)(tag_w1 & 0xFFFF);
+                    gevrDlMask = 0;
+                    break;
+                }
                 if ((tag_w1 & 0xFFFF0000u) == 0x56630000u) {
                     // VR_DEPTH_PULL_NEXT (model.c): the render mode set next is a held
                     // model's first list (1) or second (2) (s_depthPull)
@@ -5674,6 +6075,14 @@ static void gfx_run_dl(Gfx* cmd) {
                         gfx_flush();
                         gfx_vr_scope_record(false, false);
                         break;
+
+                    case 0x56670000: /* VR_MR_ROOM_PASS_BEGIN (not 0x5665: the dynamic lights' masks, test_dl_tags.py) */
+                    case 0x56670001: /* VR_MR_ROOM_PASS_END */ {
+                        /* declared at file scope */
+                        gfx_flush();
+                        gfx_opengl_set_mr_room_pass(tag_w1 == 0x56670000 ? 1 : 0);
+                        break;
+                    }
 
                     case VR_SCOPE_ONLY_BEGIN:   // gunfire.c gunDrawSight: the scope's sight
                     case VR_SCOPE_ONLY_BEGIN_L:
@@ -6086,9 +6495,17 @@ static void gfx_run_dl(Gfx* cmd) {
             case G_RDPLOADSYNC:
             case G_RDPTILESYNC:
                 break;
-            default:
-                sysFatalError("Unknown GBI opcode 0x%02x at %p.\nw0 %08x\nw1 %08x", opcode, cmd, cmd->words.w0, cmd->words.w1);
-                break;
+            default: {
+                /* DAB e4a2de95 (gfx_pc.cpp gfx_unknown_opcode): a list that runs into
+                 * something that is not GBI is ended there instead of the game stopped
+                 * (a ROM hack's or a pack's bad list); the rest of the frame draws. The
+                 * first few of a session are logged: after that it is the same list. */
+                static int s_unknownOpcodes;
+                if (++s_unknownOpcodes <= 4)
+                    sysLogPrintf(LOG_ERROR, "Unknown GBI opcode 0x%02x at %p (w0 %08x w1 %08x): the list was ended there",
+                                 opcode, (void*)cmd, cmd->words.w0, cmd->words.w1);
+                return;
+            }
         }
         ++cmd;
     }
@@ -6097,11 +6514,15 @@ static void gfx_run_dl(Gfx* cmd) {
 static void gfx_sp_reset() {
     s_beanFadeAlpha = 255;
     gevrFadeDepthAlpha = 255;
+    gevrDlSetId = -1;   // #386: no lights until a view stages its set
+    gevrDlMask = 0;
     s_beanNodeOn = s_beanNodeSaved = s_beanNodePrimTouched = s_beanModelCull = false;
     s_beanPass = 0;
     s_beanBatchXlu = s_beanPassSkip = false;
     rsp.modelview_matrix_stack_size = 1;
     rsp.modelview_hidden_stack[0] = false; //VR
+    s_interpSlot = 0;
+    memset(s_interpSlotStack, 0, sizeof(s_interpSlotStack));
     rsp.current_num_lights = 2;
     rsp.lights_changed = true;
 }
@@ -6472,6 +6893,27 @@ extern "C" void gfx_run(Gfx* commands) {
     rdp.viewport_or_scissor_changed = true;
     rendering_state.viewport = {};
     rendering_state.scissor = {};
+#ifdef GEVR_FLAT
+    // a GL without a mapped ring (the web, iPhone, Apple TV) keeps the staged one only
+    // while a flat frame wants frames between ticks; a stereo frame never takes it
+    gfx_opengl_staged_ring_want(!(vr_is_initialized() && gfx_rapi->is_multiview() && !gevr_pc_flat())
+                                && flatHighRefreshWanted() != 0);
+#endif
+    {
+        // frames between ticks: the most slots a game frame kept, and props refused for
+        // want of them (GEVR_INTERP_PROP_RESERVE), each time either grows past a mark
+        static unsigned s_peakLogged, s_overflowLogged;
+        const unsigned peak = gevrInterpPeakSlots(), overflows = gevrInterpOverflows();
+        if (peak >= s_peakLogged + 512) {
+            s_peakLogged = peak / 512 * 512;
+            sysLogPrintf(LOG_NOTE, "interp: up to %u slots a frame (of %u)", peak, (unsigned)GEVR_INTERP_SLOTS);
+        }
+        if (overflows > s_overflowLogged && !(overflows & (overflows - 1))) {
+            sysLogPrintf(LOG_WARNING, "interp: %u props past the %u slots drawn as the game placed them",
+                         overflows, (unsigned)GEVR_INTERP_SLOTS);
+        }
+        s_overflowLogged = overflows;
+    }
 
     if (vr_is_initialized() && gfx_rapi->is_multiview() && !gevr_pc_flat()) {
         // --- PATH VR + MULTIVIEW ---
@@ -6596,6 +7038,9 @@ extern "C" void gfx_run(Gfx* commands) {
                 gevr_screen_pass = true;
                 gVrFlatPass = true;
                 gfx_rapi->start_draw_to_framebuffer(0, 1.0f);
+                // a flat image, never redrawn between ticks: the interpolator off, so
+                // nothing left on by the last stereo frame keeps or moves its matrices
+                gevrInterpFrameBegin(0, 0, 0);
                 run_display_list();
                 gfx_flush();
                 vr_screen_target_end();
@@ -6648,6 +7093,7 @@ extern "C" void gfx_run(Gfx* commands) {
             gevr_presentation_prepare(s_gevrPresentationOn);
             ++gevr_perf_passes;
             gevr_perf_present_passes += s_gevrPresentationOn ? 1 : 0;
+            gevr_vr_interp_begin();
             gfx_vr_eye_record(true, eyeProj, eyeInvertY, s_gevrPresentationOn ? s_gevrPresentationDelta : nullptr);
             run_display_list();
             gfx_flush();
@@ -6704,6 +7150,7 @@ extern "C" void gfx_run(Gfx* commands) {
                 gevr_presentation_prepare(s_gevrPresentationOn);
                 ++gevr_perf_passes;
                 gevr_perf_present_passes += s_gevrPresentationOn ? 1 : 0;
+                gevr_vr_interp_begin();
                 gfx_vr_eye_record(true, &g_viProjectionMatrixF[0][0], gfx_rapi->get_clip_parameters().invert_y,
                                   s_gevrPresentationOn ? s_gevrPresentationDelta : nullptr);
                 run_display_list();
@@ -6824,6 +7271,14 @@ extern "C" void gfx_run(Gfx* commands) {
         rdp.viewport_or_scissor_changed = true;
         float flatPresent[16];
         const bool havePresent = keep && flatPresentationDelta(flatPresent) != 0;
+        flatInterpFrameBegin(keep ? 1 : 0);   // what moves on its own, on the delayed timeline (gevr_interp.h)
+        {
+            // no one mouse-turned view (split screen, a spectator, third person, a cutscene):
+            // each view's camera as the delayed timeline has it (flat_headset.c)
+            static float viewMoves[8 * 16];
+            const int viewMask = keep && !havePresent ? flatInterpViewMoves(0, viewMoves) : -1;
+            gfx_flat_view_moves(viewMask >= 0 ? viewMoves : nullptr, viewMask >= 0 ? (unsigned)viewMask : 0u);
+        }
         gfx_flat_record(true, keep ? &g_viProjectionMatrixF[0][0] : nullptr, gfx_rapi->get_clip_parameters().invert_y, havePresent ? flatPresent : nullptr);
         gfx_run_dl(commands);
         gfx_flush();
@@ -6885,10 +7340,27 @@ static bool gfx_flat_redraw_draw(const float* delta) {
     gfx_rapi->start_draw_to_framebuffer(0, 1.0f);
     gfx_vr_eye_replay(delta, nullptr, nullptr, nullptr);
     vr_screen_target_end();
+    g_gevrFlatPresentRedraw = 1;   // a test's burst (flat_render.cpp) tells the frames apart
     vr_screen_present(vr_screen_target_tex(), (int)s_flatRedrawW, (int)s_flatRedrawH);
+    g_gevrFlatPresentRedraw = 0;
     gVrFlatPass = false;
     gevr_screen_pass = false;
     return true;
+}
+
+/* flat_headset.c: a views frame's refresh, each view's camera moved (gfx_flat_view_moves) */
+extern "C" int gfx_flat_redraw_views(const float* moves, unsigned mask) {
+    static const float kId[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+    if (!gfx_flat_view_mode()) return 0;
+    gfx_flat_view_moves(moves, mask);
+    if (!gfx_flat_redraw_draw(kId)) return 0;
+    gfx_rapi->end_frame();
+    gfx_wapi->swap_buffers_begin();
+    return 1;
+}
+
+extern "C" int gfx_flat_views_kept(void) {
+    return gfx_flat_view_mode() && gfx_vr_eye_replay_ready() ? 1 : 0;
 }
 
 extern "C" int gfx_flat_redraw_frame(const float* delta) {
@@ -6916,6 +7388,11 @@ static int gevr_vr_replay_frame(bool fresh) {
         return 0;
     }
     const bool recorded = gevrVrRedrawDelta(delta) != 0;
+    if (!fresh) {
+        // what moves on its own, where the delayed timeline has it at this XR frame
+        int64_t now = 0, period = 0, pose = 0;
+        if (gevrVrInterpClock(&now, &period, &pose)) gevrInterpRedrawPrepare(now);
+    }
     if (!recorded) {
         if (!fresh) return 0;
         static const float identity[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };

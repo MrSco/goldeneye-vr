@@ -67,6 +67,7 @@ static s32 menuActingSlot(void)
 }
 extern void netHostRoundEnded(void);
 extern bool netSlotOccupied(int slot);
+extern bool netSlotIsPermanentSpectator(int slot);
 extern const char *netGetSlotName(int slot);
 extern int netVoiceSlotSpeaking(unsigned char slot);
 extern void gevrLobbySessionStopped(void);
@@ -94,6 +95,7 @@ void mpwatchPlayBeep(void);
 s32 mpwatchIsPlayerPressingRight(s32 player);
 extern int netMpPlayerCount(int fallback);
 extern int netGetConnectedPlayerCount(void);
+extern int netGetContenderCount(void);   /* a host alone with spectators is alone */
 /* The online score and kill tables' row pitch: the original 15 pixels up to
  * four players, closer past four so eight rows fit the watch's panel. */
 static s32 gevrScoreRowStep(void)
@@ -422,7 +424,7 @@ static void rowStartValue(char *b, s32 n)
 {
     s32 secs = netCountdownSecondsLeft();
     if (secs > 0) snprintf(b, n, "- STARTING IN %d", secs);
-    else snprintf(b,n,"%s",netGetConnectedPlayerCount() == 1 ? "- RESTART WARMUP" : netHostStartRequested() ? "- WAITING FOR READY" : netRoundRosterReady() ? "" : "- REQUEST READY");
+    else snprintf(b,n,"%s",netGetContenderCount() == 1 ? "- RESTART WARMUP" : netHostStartRequested() ? "- WAITING FOR READY" : netRoundRosterReady() ? "" : "- REQUEST READY");
 }
 static void rowReturnValue(char *b, s32 n)
 {
@@ -495,8 +497,19 @@ static void rowMyHealthStep(s32 dir)
     netLobbySetHandicapSlot(me, netHandicapPick(netSlotHandicapIndex(me) + dir, gevrNetConfigGet(CFG_HEALTH), netHealthCount()));
 }
 static s32 lobbyClient(void) { return !netIsHost(); }
-static void rowReadyValue(char *b,s32 n) { snprintf(b,n,"%s",netSlotReady(menuActingSlot()) ? "READY" : "WAITING"); }
+/* a watcher's READY is a request to play the next round (net_core.c netAdmitWatchers) */
+extern int netPlayerIsPermanentSpectator(int slot);
+static void rowReadyValue(char *b,s32 n) {
+    const s32 me = menuActingSlot();
+    if (netPlayerIsPermanentSpectator(me)) snprintf(b,n,"%s",netSlotReady(me) ? "PLAY: YES" : "WATCH");
+    else snprintf(b,n,"%s",netSlotReady(me) ? "READY" : "WAITING");
+}
 static void rowReadyStep(s32 dir) { s32 me = menuActingSlot(); (void)dir; netLobbySetReadySlot(me, !netSlotReady(me)); }
+/* a player's WATCH NEXT ROUND: a spectator from the next round, the place kept (net_core.c netRetireWatchers);
+ * one player at the machine, never the host's seat */
+static s32 lobbyMayWatch(void) { return netIsActive() && netLocalSlotCount() <= 1 && (netSlotMayWatch(menuActingSlot()) || netSlotWantsToWatch(menuActingSlot())); }
+static void rowWatchValue(char *b,s32 n) { snprintf(b,n,"%s",netSlotWantsToWatch(menuActingSlot()) ? "ON" : "OFF"); }
+static void rowWatchStep(s32 dir) { s32 me = menuActingSlot(); (void)dir; netLobbySetWatchSlot(me, !netSlotWantsToWatch(me)); }
 static s32 lobbySplitPrimary(void) { return netLocalSlotCount() > 1 && menuActingSlot() == netGetLocalSlot(); }
 static s32 lobbySplitGuest(void) { return netLocalSlotCount() > 1 && netLocalSeatOfSlot(menuActingSlot()) > 0; }
 /* the Multiplayer Options folder (below), from the LOBBY page: PREVIOUS comes back here */
@@ -563,6 +576,7 @@ static const GevrMenuRow s_lobbyRows[] = {
     { "FULL MENU / SETTINGS", GEVR_ROW_ACTION, 0, lobbySplitPrimary, rowFullMenuValue, rowFullMenuStep, "A:OPEN" },
     { "DROP OUT",        GEVR_ROW_ACTION, 0, lobbySplitGuest,   rowDropOutValue,    rowDropOutStep,     "A:LEAVE MATCH" },
     { "NEXT ROUND READY", GEVR_ROW_VALUE, 0, lobbyClient, rowReadyValue, rowReadyStep, "R-STICK:ON/OFF" },
+    { "WATCH NEXT ROUND", GEVR_ROW_VALUE, 0, lobbyMayWatch, rowWatchValue, rowWatchStep, "R-STICK:ON/OFF" },
     { "FRIENDLY FIRE", GEVR_ROW_VALUE, 1, lobbyFriendlyFire, rowFriendlyFireValue, rowFriendlyFireStep, "R-STICK:ON/OFF" },
     { "START WAVE",      GEVR_ROW_ACTION, 1, lobbyHordeCanStart, rowHordeStartValue, rowHordeStartStep, "A:START" },
     { "HORDE MAP",       GEVR_ROW_VALUE,  1, lobbyHorde,        rowHordeMapValue,   rowHordeMapStep,    "A/R-STICK:PICK" },
@@ -646,7 +660,7 @@ static const GevrMenuRow s_funRows[] = {
  */
 static s32 gevrLobbyQuickRow(const GevrMenuRow *r)
 {
-    return r->step == rowSetupStep || r->step == rowFullMenuStep || r->step == rowDropOutStep || r->step == rowReadyStep ||
+    return r->step == rowSetupStep || r->step == rowFullMenuStep || r->step == rowDropOutStep || r->step == rowReadyStep || r->step == rowWatchStep ||
            r->step == rowStartStep || r->step == rowReturnStep || r->step == rowNextMapStep || r->step == rowNextWeaponsStep ||
            r->step == rowHordeStartStep;
 }
@@ -1703,6 +1717,7 @@ static const struct { u16 text; const char *label; void (*step)(s32); u8 open; c
     [GEVR_SETUP_LOBBY]         = { 0, "Lobby:", rowLobbyStep, SETUP_OPEN_NONE, "Lobby:" },
     [GEVR_SETUP_WARMUP]        = { 0, "Warmup:", rowWarmupStep, SETUP_OPEN_NONE, "Warmup:" },
     [GEVR_SETUP_LEAVE]         = { 0, "Leave Match", rowLeaveStep, SETUP_OPEN_ACTION, "Leave" },
+    [GEVR_SETUP_WATCH]         = { 0, "Watch Next Round:", rowWatchStep, SETUP_OPEN_NONE, "Watch:" },
 };
 static s32 s_setupSheet[MAX_PLAYER_COUNT];
 static s32 s_setupCursor[MAX_PLAYER_COUNT][SETUP_SHEET_COUNT];   /* the main sheet: a row id or SETUP_START_TAB; else an index */
@@ -1736,6 +1751,7 @@ static s32 gevrSetupRows(s32 slot, u8 *ids, u8 *hostonly)
     s.ally = lobbyAlly();
     s.lobby = gevrInMatchLobby();
     s.lobby_rule = gevrNetConfigGet(CFG_LOBBY) != 0;
+    s.watch = netSlotMayWatch(slot) || netSlotWantsToWatch(slot);
     return gevrMpOptionsRowSet(&s, ids, hostonly);
 }
 
@@ -1951,6 +1967,12 @@ static const char *gevrSetupStartTab(s32 slot, s32 *usable)
         *usable = lobbyCanStart();
         return (const char *)langGet(getStringID(LTITLE, TITLE_STR_04_START));
     }
+    /* a watcher's READY: play the next round, a place permitting (net_core.c netAdmitWatchers) */
+    if (netPlayerIsPermanentSpectator(slot))
+    {
+        *usable = 1;
+        return netSlotReady(slot) ? "KEEP WATCHING|WATCH" : "PLAY NEXT ROUND|PLAY";
+    }
     /* a team scenario's player readies once on a team (net_core.c netLobbySetReadySlot) */
     *usable = netSlotReady(slot) || !lobbyTeams() || netGetSlotTeam(slot) != NET_TEAM_NONE;
     return "READY";
@@ -2017,8 +2039,8 @@ static void gevrSetupInfo(s32 slot, char *b, s32 n, s32 narrow)
     else if (gevrSetupHostSeat(slot))
     {
         const char *what = netGetPhase() == 2 ? NULL
-                           : netGetConnectedPlayerCount() == 1 && gevrInMatchLobby() ? (narrow ? "PRACTICE" : "PRACTICE ON THE MAP")
-                           : netGetConnectedPlayerCount() == 1 ? (narrow ? "RESTART" : "RESTART WARMUP WITH CHANGES")
+                           : netGetContenderCount() == 1 && gevrInMatchLobby() ? (narrow ? "PRACTICE" : "PRACTICE ON THE MAP")
+                           : netGetContenderCount() == 1 ? (narrow ? "RESTART" : "RESTART WARMUP WITH CHANGES")
                            : netHostStartRequested() ? NULL
                            /* a START with changes reloads the warmup first (net_core.c netTryHostStartRequest) */
                            : netWarmupSettingsPending() ? (narrow ? "LOAD" : "LOAD THE CHANGES INTO THE WARMUP")
@@ -2027,6 +2049,17 @@ static void gevrSetupInfo(s32 slot, char *b, s32 n, s32 narrow)
 
         if (what != NULL) snprintf(state, sizeof(state), "%s%s", go, what);
         else snprintf(state, sizeof(state), "%s", netGetPhase() == 2 ? (narrow ? "NEXT ROUND" : "CHANGES APPLY NEXT ROUND") : "WAITING FOR READY");
+    }
+    else if (netPlayerIsPermanentSpectator(slot))
+    {
+        /* a watcher: whether they play the next round */
+        snprintf(state, sizeof(state), "%s", netSlotReady(slot) ? (narrow ? "PLAYING NEXT" : "YOU PLAY THE NEXT ROUND IF THERE IS A PLACE")
+                                                                : (narrow ? "WATCHING" : "WATCHING - PLAY NEXT ROUND TO JOIN IN"));
+    }
+    else if (netSlotWantsToWatch(slot))
+    {
+        /* a player who asked to watch: a spectator from the next round */
+        snprintf(state, sizeof(state), "%s", narrow ? "WATCHING NEXT" : "YOU WATCH FROM THE NEXT ROUND");
     }
     else if (netSlotReady(slot))
     {
@@ -2456,6 +2489,8 @@ static void gevrMpOptionsAutoTick(s32 slot)
         }
     }
     if (slot < 0 || slot >= MAX_PLAYER_COUNT || !s_setupOwed[slot]) return;
+    /* someone only watching arrives at the Diorama, not the match's folder (docs/spectator.md) */
+    if (netSlotIsPermanentSpectator(slot)) { s_setupOwed[slot] = 0; return; }
     pl = g_playerPointers[slot];
     /* the first frame of a warmup past that load, the player alive (a round in progress: still owed) */
     if (pl == NULL || netStageLoadCount() == s_setupLoads || netGetPhase() != 1 || pl->bonddead || g_gameOverFlag) return;
@@ -2796,7 +2831,7 @@ static int gevrPauseGroup(const GevrMenuRow *r)
     const char *n=r->name;
     if (!strcmp(n,"NEXT ROUND") || !strcmp(n,"NEXT MAP") || !strcmp(n,"NEXT WEAPONS") || !strcmp(n,"MAP") || !strcmp(n,"WEAPONS") || !strcmp(n,"SCENARIO")) return GEVR_PAUSE_MATCH;
     if (!strcmp(n,"HORDE MAP") || !strcmp(n,"STARTING WAVE")) return GEVR_PAUSE_MATCH;
-    if (!strcmp(n,"NEXT ROUND READY") || !strcmp(n,"YOUR TEAM") || !strcmp(n,"YOUR HEALTH") || !strcmp(n,"CHARACTER") || !strncmp(n,"LOADOUT ",8) || !strcmp(n,"FAV MAP") || !strcmp(n,"FAV SET")) return GEVR_PAUSE_PLAYER;
+    if (!strcmp(n,"NEXT ROUND READY") || !strcmp(n,"WATCH NEXT ROUND") || !strcmp(n,"YOUR TEAM") || !strcmp(n,"YOUR HEALTH") || !strcmp(n,"CHARACTER") || !strncmp(n,"LOADOUT ",8) || !strcmp(n,"FAV MAP") || !strcmp(n,"FAV SET")) return GEVR_PAUSE_PLAYER;
     if (!strcmp(n,"MUSIC") || !strcmp(n,"SFX") || !strcmp(n,"VOICE") || !strcmp(n,"VOICE MODE") || !strcmp(n,"MIC")) return GEVR_PAUSE_AUDIO;
     return GEVR_PAUSE_RULES;
 }

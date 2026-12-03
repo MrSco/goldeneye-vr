@@ -13,7 +13,7 @@
 #include "gevr_pull.h"
 
 #define GEVR_NET_MAGIC           0x47455652  /* "GEVR" */
-#define GEVR_NET_VERSION         30  /* 30: the content check's mod part (NET_CONTENT_MOD), which every peer sends, so a mod campaign's party all play the same mod build, and mods' own messages (NET_MSG_MOD_REQUIRED, NET_MSG_MOD); 29: the pre-match lobby (NetMatchConfig.lobby and .warmup, the round settings' lobby byte: the party waits on the title stage until the host's START), per-player handicaps (NetLobbySlot.handicap, NET_MSG_LOBBY_HANDICAP, the round's latched handicaps) and the Handicaps host rule (NetMatchConfig.handicaps), and Horde's setup break (one more byte in NET_MSG_HORDE_STATE, HordeState.setup: a fresh run's first wave waits for the host's START WAVE), and the round notice's lobby flag (NET_MSG_ROUND_NOTICE flag 8: the host's RETURN TO LOBBY, which opens the Multiplayer Options folder); 28: online split screen (multi-slot peers, NET_MSG_LOCAL_GUEST, NetLobbySlot.owner_slot) and the No teleport host rule (NET_FUN_NO_TELEPORT); 27: the Community Edition's fixes to GoldenEye's own stage setups and tiles (gevr_romswap.c gevrRomFixData), which change what peers load; 26: force pull, catch and disarm (NET_MSG_FORCE_PULL); 25: Horde briefcase powers and consumable buys; 24: all gameplay maps in Horde and Deathmatch (older peers reject the expanded stage set); 23: bounded Horde ammo drops and pickup grants, the Horde map, starting wave and two-gun lists; 22: Horde and guard generations, tracked head/both wrists and torso yaw for multiplayer IK, the synchronized PvE companion (all peers must update); 21: host movement speed; 20: v0.4.14, the hit immunity rule's bits (NET_FUN_HIT_IMMUNITY, NET_FUN_HIT_EVERY), which v0.4.11-v0.4.13 refuse, and soft collision; 19: the No radar match rule (NET_FUN_NO_RADAR), which v0.4.11 rejects, and bots (the match config's bot fields, the lobby slot's is_bot); 18: v0.4.6, a match config may name Statue (22) and Cradle (41), which v0.4.5 rejects; 17: v0.4.0, the released form of 16 (16 named only unreleased test builds, whose packet layout changed under it); 16: eight player slots and the host's player count; co-op mode (mode, difficulty in the match config; guard, mission, menu and revive messages); 15: clock synchronization, timestamped shots, epoch/life IDs; 14: next-round fun settings; 13: team voice routing; 12: friendly fire and authoritative ammo transforms; 11: voice modes, pending/active teams, elimination, ping; 10: the owner's health, armour and death in PLAYER_STATE; 9: the match config, spectators, loadouts, the left hand; 8: votes, host migration; 7: gun aim, projectile/explosion/object events */
+#define GEVR_NET_VERSION         32  /* 32: the content check's mod part (NET_CONTENT_MOD), which every peer sends, so a mod campaign's party all play the same mod build, and mods' own messages (NET_MSG_MOD_REQUIRED, NET_MSG_MOD); 31: v0.5.34, browser crossplay (the lobby's transport field, JOINED's host transport), split-screen co-op fixes (#391), a player's request to watch from the next round (NetLobbySlot.watch_next, NET_MSG_LOBBY_WATCH, NetMatchConfig.spectators) and the batch's gameplay changes (throwing #384, dynamic lights #386); bumped to be safe at release; 30: a shot's hit node stays a pointer on 64-bit (chrpropAddBulletHit, PR #363), so a CCTV camera's glass takes the N64's 100x damage again and a door window's holes clear when it breaks: what peers simulate changed; 29: the pre-match lobby (NetMatchConfig.lobby and .warmup, the round settings' lobby byte: the party waits on the title stage until the host's START), per-player handicaps (NetLobbySlot.handicap, NET_MSG_LOBBY_HANDICAP, the round's latched handicaps) and the Handicaps host rule (NetMatchConfig.handicaps), and Horde's setup break (one more byte in NET_MSG_HORDE_STATE, HordeState.setup: a fresh run's first wave waits for the host's START WAVE), and the round notice's lobby flag (NET_MSG_ROUND_NOTICE flag 8: the host's RETURN TO LOBBY, which opens the Multiplayer Options folder); 28: online split screen (multi-slot peers, NET_MSG_LOCAL_GUEST, NetLobbySlot.owner_slot) and the No teleport host rule (NET_FUN_NO_TELEPORT); 27: the Community Edition's fixes to GoldenEye's own stage setups and tiles (gevr_romswap.c gevrRomFixData), which change what peers load; 26: force pull, catch and disarm (NET_MSG_FORCE_PULL); 25: Horde briefcase powers and consumable buys; 24: all gameplay maps in Horde and Deathmatch (older peers reject the expanded stage set); 23: bounded Horde ammo drops and pickup grants, the Horde map, starting wave and two-gun lists; 22: Horde and guard generations, tracked head/both wrists and torso yaw for multiplayer IK, the synchronized PvE companion (all peers must update); 21: host movement speed; 20: v0.4.14, the hit immunity rule's bits (NET_FUN_HIT_IMMUNITY, NET_FUN_HIT_EVERY), which v0.4.11-v0.4.13 refuse, and soft collision; 19: the No radar match rule (NET_FUN_NO_RADAR), which v0.4.11 rejects, and bots (the match config's bot fields, the lobby slot's is_bot); 18: v0.4.6, a match config may name Statue (22) and Cradle (41), which v0.4.5 rejects; 17: v0.4.0, the released form of 16 (16 named only unreleased test builds, whose packet layout changed under it); 16: eight player slots and the host's player count; co-op mode (mode, difficulty in the match config; guard, mission, menu and revive messages); 15: clock synchronization, timestamped shots, epoch/life IDs; 14: next-round fun settings; 13: team voice routing; 12: friendly fire and authoritative ammo transforms; 11: voice modes, pending/active teams, elimination, ping; 10: the owner's health, armour and death in PLAYER_STATE; 9: the match config, spectators, loadouts, the left hand; 8: votes, host migration; 7: gun aim, projectile/explosion/object events */
 #define GEVR_DEFAULT_PORT        27007
 #define GEVR_DISCOVERY_PORT      27008
 #define GEVR_MAX_PLAYERS         8   /* protocol 16; every slot is a game player number (src/bondconstants.h MAX_PLAYER_COUNT) */
@@ -130,10 +130,16 @@ typedef enum {
     NET_MSG_LOCAL_GUEST = 65,   /* Client -> host request, host -> client reply (NET_GUEST_OP_*) */
     /* Protocol 29: a player's own health (front.c MP_handicap_table), NET_HANDICAP_* (net_rules.h) */
     NET_MSG_LOBBY_HANDICAP = 66, /* Client -> host: slot in the header, u8 the slot's own health (NetLobbySlot.handicap, never the host's mark) */
+    /* Co-op (#374): a guard's dropped gun, one for the party, named by the guard's host slot and hand
+     * (net_coop.c). Additive, no bump: a peer without it ignores it and keeps its own copy as before */
+    NET_MSG_COOP_GUN = 67,      /* Host -> all: REST, FLY, KNOCKED; taker -> host -> all: TAKEN; shooter -> host: SHOT */
+    /* Protocol 31: a player's WATCH NEXT ROUND, the reverse of a watcher's READY (docs/spectator.md) */
+    NET_MSG_LOBBY_WATCH = 68,   /* Client -> host: slot in the header, u8 1 asks to watch from the next round, 0 withdraws (NetLobbySlot.watch_next) */
+    /* Protocol 32 (the mod system): */
     /* Host -> a joiner it is turning away for its mod (NET_CONTENT_MOD), just before
      * the disconnect: str id, str title, str version of the host's mod campaign
      * ("" id: the host plays none), so the refusal can say which to install. */
-    NET_MSG_MOD_REQUIRED = 67,
+    NET_MSG_MOD_REQUIRED = 69,
     /* A mod's own message (docs/mod-system.md, mod.net): u8 kind
      * (NET_MOD_*), u8 to (a slot, 0xFF everyone), str the mod's id, then
      * for NET_MOD_DATA str the channel, u16 n, n bytes (at most
@@ -148,9 +154,9 @@ typedef enum {
      * players, #335): u16 n, n bytes (2 to NET_MOD_ATTACH_BYTES, laid out
      * in gevr_modattach_net.h: what the sender wears and its state, the
      * host's ask to send it to a player who just reached the stage); anyone's,
-     * to everyone or to one, relayed as NET_MOD_DATA is. Protocol 30 has no
+     * to everyone or to one, relayed as NET_MOD_DATA is. Protocol 32 has no
      * release before it. */
-    NET_MSG_MOD = 68,
+    NET_MSG_MOD = 70,
 } NetMsgType;
 
 enum {
@@ -171,6 +177,23 @@ enum {
 
 #define NET_DISCONNECT_KICKED 0x47454b49u
 #define NET_DISCONNECT_NO_ROOM 0x47454e52u  /* 'GENR': not enough open slots for all local players */
+#define NET_DISCONNECT_NO_SPECTATORS 0x47454e53u  /* 'GENS': host has "Allow spectators" off */
+/* 'GEP' | the turner-away's GEVR_NET_VERSION (its low byte): a peer on another
+ * protocol (a different release). Additive, no bump: a build without it shows
+ * nothing, as before; one with it tells its player whose game needs the update. */
+#define NET_DISCONNECT_VERSION 0x47455000u
+
+/* NetLobbySlot.spectator roles:
+ *   0 = active player
+ *   1 = late-join spectator (auto-promoted into next round / Horde break)
+ *   2 = permanent voluntary spectator (never auto-promoted; 1st permanent spectator is Lead Director) */
+#define NET_SPECTATOR_NONE      0u
+#define NET_SPECTATOR_LATE_JOIN 1u
+#define NET_SPECTATOR_PERMANENT 2u
+
+/* Additive tail byte in NET_MSG_HELLO after split-screen guests (no protocol bump:
+ * older joiners omit it -> 0; older hosts ignore trailing bytes). */
+#define NET_HELLO_FLAG_SPECTATOR 1u
 
 /* NET_MSG_LOCAL_GUEST ops & results (protocol 28) */
 enum {
@@ -195,7 +218,7 @@ enum {
 #define NET_CONTENT_CAMPAIGN 2u         /* the campaign + 1 (gevr_romlayout.h GEVR_CAMPAIGN_*): co-op in a hack */
 /* A mod campaign's content ID (docs/mod-system.md: SHA-256 of its files.sha256),
  * its first 8 bytes, never 0 or 1; NET_CONTENT_MOD_NONE without one. Sent by
- * every peer since protocol 30: 0 would be "unknown" and let anyone in. A host
+ * every peer since protocol 32: 0 would be "unknown" and let anyone in. A host
  * turning a joiner away for it says first which mod (NET_MSG_MOD_REQUIRED). */
 #define NET_CONTENT_MOD 3u
 #define NET_CONTENT_MOD_NONE 1u
@@ -227,7 +250,8 @@ enum {
 #define NET_PLATFORM_TVOS 6u
 #define NET_PLATFORM_VISIONOS 7u
 #define NET_PLATFORM_FRAME 8u           /* the Steam Frame APK (GEVR_FRAME) */
-#define NET_PLATFORM_MAX NET_PLATFORM_FRAME
+#define NET_PLATFORM_WEB 9u             /* browser WASM/WebGL2 build (GEVR_WEB) */
+#define NET_PLATFORM_MAX NET_PLATFORM_WEB
 #define NET_DISCONNECT_VR_ONLY 0x47455652u   /* 'GEVR' */
 /*
  * A mod made for some play modes (docs/mod-system.md, Play modes; manifest
@@ -235,7 +259,7 @@ enum {
  * HELLO's input class: NET_INPUT_VR plays in VR, the others flat) turns it
  * away with this | the mod's GEVR_MOD_PLAY_* bits, after NET_MSG_MOD_REQUIRED
  * names the mod. An unknown class is let in, as for "VR players only".
- * Additive on protocol 30, which has no release before it.
+ * Additive on protocol 32, which has no release before it.
  */
 #define NET_DISCONNECT_MOD_PLAY 0x47455300u   /* 'GES' | GEVR_MOD_PLAY_* ('GEP' is main's NET_DISCONNECT_VERSION) */
 /*
@@ -278,6 +302,9 @@ enum {
     NET_COOP_EVENT_GRANT = 8,   /* s32 item: a teammate collected a shared mission gadget */
     NET_COOP_EVENT_GADGET = 9,  /* s32 tag: a teammate used a gadget on this tagged object */
     NET_COOP_EVENT_MINE = 10,   /* s32 item, s32 tag: a thrown mine stuck (tag) or landed (-1) */
+    NET_COOP_EVENT_ACTIVATE = 11, /* s32 tag: a teammate pressed this tagged object (a console, a switch) */
+    NET_COOP_EVENT_SKIP = 12,   /* no args: a teammate pressed to end the mission's last scene (#379, new after
+                                 * v0.5.32; an older host ignores it) */
 };
 #define NET_COOP_HELD_MAX 8
 enum {
@@ -406,6 +433,33 @@ enum {
     NET_OBJECT_SPECIAL_TAKEN = 3, /* value: the item (the Golden Gun, the flag) the player now holds; index unused */
     NET_OBJECT_DOOR_LOCK = 4,   /* co-op, host -> all: value: the door's keyflags, as a mission script set them */
     NET_OBJECT_GLASS_BREAK = 5, /* co-op, host -> all: a setup glass pane shattered; value unused */
+    NET_OBJECT_DOOR_HOLD = 7,   /* co-op (#379), host -> all: value 1: a locked door a list opened stays open
+                                 * (its own timer would shut it) until the party is through; 0: it may shut.
+                                 * New after v0.5.32; an older machine ignores the action */
+    NET_OBJECT_DESTROYED = 6,   /* co-op (#374): a setup object reached its destroyed state (a drone gun, a crate,
+                                 * a console); from the attacker's machine and from the host. value: the
+                                 * attacker's slot, -1 the world's (the host only). v0.5.29 relays and ignores it */
+};
+
+/* NET_MSG_COOP_GUN: u8 op, s16 the guard's host slot, u8 the hand, then for REST (and LIES)
+ * f32 x 3 where it lies and f32 x 9 its rotation (the object's matrix, rows 0-2);
+ * for FLY and KNOCKED f32 x 27 (pos, orientation, speed, acceleration, spin), u32 flags,
+ * f32 x 2; for SHOT f32 x 3, the shot's direction in the world. SHOT and KNOCKED are
+ * v0.5.32's: an older machine drops them (their size is not its ops') */
+enum {
+    NET_COOP_GUN_REST = 1,      /* host: its copy came to rest here; every copy goes there */
+    NET_COOP_GUN_TAKEN = 2,     /* the header's slot picked it up; every other copy goes */
+    NET_COOP_GUN_FLY = 3,       /* host: its copy was thrown so; every copy flies from there (pos, orientation, speed,
+                                 * acceleration, spin, projectile flags, two projectile floats) */
+    NET_COOP_GUN_SHOT = 4,      /* the header's slot shot it, on its screen; the host knocks its copy */
+    NET_COOP_GUN_KNOCKED = 5,   /* host: a shot knocked its copy so (as FLY); every copy flies from there,
+                                 * wherever it lay or flew */
+    NET_COOP_GUN_LIES = 6,      /* host -> a player who joined late (new after v0.5.32): REST, then u8 the
+                                 * item; that player's copy lies there, made if its guard is gone there */
+    NET_COOP_GUN_ITEM = 0x10,   /* or'd into REST, FLY, SHOT, KNOCKED (new after v0.5.32): not a guard's gun but a setup
+                                 * object (a key a guard carried, a pickup a shot knocked); the s16 is its setup
+                                 * index (NET_MSG_OBJECT_STATE's), the u8 its setup type. Taking it stays
+                                 * NET_OBJECT_PICKUP's. An older machine drops these (no op of its own) */
 };
 
 /* The ballots of NET_MSG_VOTE / NET_MSG_VOTES */
@@ -445,6 +499,7 @@ typedef struct {
     uint8_t handicaps;      /* protocol 29: 1 lets each player pick their own health (NetLobbySlot.handicap); deathmatch only */
     uint8_t lobby;          /* protocol 29: 1 gathers the party in the pre-match lobby (the title stage) before each match; deathmatch only */
     uint8_t warmup;         /* protocol 29: NET_WARMUP_RULE_*: the practice after the lobby's START, before the match; deathmatch only */
+    uint8_t spectators;     /* protocol 31: 1 = the host's Allow spectators (a join's Spectate, a player's WATCH NEXT ROUND): a client shows the row only then */
 } NetMatchConfig;
 
 /* No native pointers or structure padding enter the wire format. */
@@ -490,7 +545,7 @@ static inline int netbufReadAmmoState(struct netbuf *b, NetAmmoState *s) {
 
 static inline int netMatchConfigValid(const NetMatchConfig *c) {
     if (!c || c->mode > NET_MODE_HORDE || c->movement_speed >= NET_MOVE_COUNT || c->handicaps > 1 ||
-        c->lobby > 1 || c->warmup >= NET_WARMUP_RULE_COUNT) return 0;
+        c->lobby > 1 || c->warmup >= NET_WARMUP_RULE_COUNT || c->spectators > 1) return 0;
     if (c->mode == NET_MODE_HORDE) {
         return netHordeStageValid(c->stage) && c->difficulty == 0
             && c->horde_start_wave >= 1 && c->horde_start_wave <= NET_HORDE_MAX_START_WAVE && c->bot_mode == NET_BOT_OFF
@@ -551,6 +606,7 @@ static inline u32 netbufWriteMatchConfig(struct netbuf *buf, const NetMatchConfi
     netbufWriteU8(buf, c->handicaps);
     netbufWriteU8(buf, c->lobby);
     netbufWriteU8(buf, c->warmup);
+    netbufWriteU8(buf, c->spectators);
     return buf->error;
 }
 
@@ -579,6 +635,7 @@ static inline u32 netbufReadMatchConfig(struct netbuf *buf, NetMatchConfig *c) {
     c->handicaps = netbufReadU8(buf);
     c->lobby = netbufReadU8(buf);
     c->warmup = netbufReadU8(buf);
+    c->spectators = netbufReadU8(buf);
     return buf->error;
 }
 
@@ -714,13 +771,14 @@ typedef struct {
     uint8_t   ready;        /* consent to pending lobby choices */
     uint8_t   loaded;       /* active-stage acknowledgement, independent of consent */
     uint8_t   chr_id;       /* mp_chr_setup index, 0..63 */
-    uint8_t   spectator;    /* joined a live round: watching until the next one */
+    uint8_t   spectator;    /* NET_SPECTATOR_NONE (0), NET_SPECTATOR_LATE_JOIN (1), NET_SPECTATOR_PERMANENT (2) */
     uint8_t   loadout[4];   /* the player's four spawn guns (config.loadouts) */
     uint8_t   team;         /* pending team, NET_TEAM_NONE until chosen */
     uint8_t   eliminated;   /* cannot respawn until the next match */
     uint8_t   is_bot;       /* the host runs this slot with AI input (gevr_bot.c) */
     uint8_t   owner_slot;   /* protocol 28: primary slot (0..7) of the machine owning this slot, or 0xFF */
     uint8_t   handicap;     /* protocol 29: the player's own health: 0 the match's, else 1 + a table index (| NET_HANDICAP_HOST: the host's pick) */
+    uint8_t   watch_next;   /* protocol 31: a player asks to watch from the next round (NET_MSG_LOBBY_WATCH, net_core.c netRetireWatchers) */
     uint16_t  ping_ms;
     char      name[GEVR_MAX_NAME_LEN];
 } NetLobbySlot;

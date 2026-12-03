@@ -757,7 +757,7 @@ NearFogRecord *fogGetNearFogValuesP(void)
  * fogGetPropDistColor and ragdolls (gevr_ragdoll.c) directly, so a guard's
  * body is fogged alike standing and fallen.
  */
-s32 gevrFogDepthColor(f32 zDepth, rgba_f32 *color)
+static s32 gevrFogDepthColorOn(f32 zDepth, rgba_f32 *color)
 {
     if (g_FogSkyIsEnabled == 0)
     {
@@ -810,6 +810,18 @@ s32 gevrFogDepthColor(f32 zDepth, rgba_f32 *color)
     }
 
     return 1; // Fog color will be applied to prop
+}
+
+/* Graphics -> Fog Off (VrFog): what the fog would tint is drawn clear; what it
+ * hides past the rooms' reach stays hidden */
+s32 gevrFogDepthColor(f32 zDepth, rgba_f32 *color)
+{
+    extern int VrFog;
+    extern int vr_mr_flat_diorama_active(void);
+    /* a flat screen's spectator Diorama: the whole arena clear from far off (docs/spectator.md) */
+    if (vr_mr_flat_diorama_active()) return 2;
+    const s32 fogged = gevrFogDepthColorOn(zDepth, color);
+    return fogged == 1 && !VrFog ? 2 : fogged;
 }
 
 s32 fogGetPropDistColor(PropRecord *prop, rgba_f32 *color)

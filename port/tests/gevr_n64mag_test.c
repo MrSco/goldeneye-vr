@@ -43,7 +43,7 @@ static int drawn(const Gfx *list)
 static const Gfx *listOf(const ModelRoData_DisplayListRecord *dl, const Gfx *list)
 {
 	const uintptr_t v = (uintptr_t)list;
-	return list && (v >> 32) == 0 && ((v >> 24) & 0xf) == 5 ? (const Gfx *)((const u8 *)dl->BaseAddr + (v & 0x00fffffe)) : list;
+	return list && (v >> 28) == 0 && ((v >> 24) & 0xf) == 5 ? (const Gfx *)((const u8 *)dl->BaseAddr + (v & 0x00fffffe)) : list;
 }
 
 static ModelNode *next(ModelNode *node)

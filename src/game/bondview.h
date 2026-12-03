@@ -2644,7 +2644,7 @@ f32 getPlayer_c_perspaspect(void);
 void currentPlayerSetXAutoAimEnabled(bool enabled);
 bool currentPlayerGetXAutoAimEnabled(void);
 bool currentPlayerGetXAutoAimEnabledRedirect(void);
-void currentPlayerSetYAutoAimEnabled(s32 enabled);
+void currentPlayerSetYAutoAimEnabled(bool enabled);
 bool currentPlayerGetYAutoAimEnabled(void);
 bool currentPlayerGetYAutoAimEnabledRedirect(void);
 void currentPlayerSetLookAheadSetting(bool enabled);

@@ -84,10 +84,14 @@ int gevrCoopIsHost(void)
     return netCoopSession() && netIsHost();
 }
 
-/* options.c: the solo watch's controller; in a co-op mission this headset's player's (input.c) */
+/* options.c: the watch's controller, its own player's. In a co-op mission a player's
+ * controller index is its match slot (input.c inputReadController), which is its player
+ * number: the headset's own player on a headset, and each local guest's pad in a split
+ * screen (#391: player 2's watch read player 1's pad, and could not be moved or closed). */
 int gevrWatchController(void)
 {
-    return netCoopActive() ? netGetLocalSlot() : 0;
+    extern s32 get_cur_playernum(void);
+    return netCoopActive() ? get_cur_playernum() : 0;
 }
 
 /* This headset follows the host's menus: past its own folder screen, on one the host drives */

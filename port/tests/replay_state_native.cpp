@@ -7,7 +7,7 @@
 #include <map>
 #include "gfx_rendering_api.h"
 using GLint=int; using GLuint=unsigned; using GLenum=unsigned;
-using GLsizei=int; using GLboolean=bool; using GLfloat=float;
+using GLsizei=int; using GLboolean=bool; using GLfloat=float; using GLsizeiptr=long;
 enum { GL_FALSE=0, GL_TRUE=1, GL_LEQUAL=2, GL_ONE=3, GL_ZERO=4,
     GL_VERTEX_ARRAY_BINDING=5, GL_DEPTH_FUNC, GL_BLEND_SRC_RGB, GL_BLEND_DST_RGB,
     GL_BLEND_SRC_ALPHA, GL_BLEND_DST_ALPHA, GL_POLYGON_OFFSET_FACTOR,
@@ -18,6 +18,8 @@ struct ShaderProgram {
     GLint reprojLocation=20, scopeHeadPLocation=21, reprojVPLocation=22;
     bool used_textures[2]={true,true};
     GLint three_point_filter_locations[2]={30,31};
+    /* gfx_opengl.cpp: Mixed Reality's diorama cutaway, set per draw by the replay */
+    GLint mrClipOnLocation=40, mrOccCamLocation=41, mrOccBondLocation=42, mrRoofHeightLocation=43;
 };
 /* INSERT_DRAW_STRUCT */
 static std::vector<GevrEyeDraw> s_eyeDraws;
@@ -31,8 +33,16 @@ struct Framebuffer { bool invert_y = false; };
 static Framebuffer framebuffers[1];
 static int current_framebuffer = 0;
 static bool s_flatRec = false, use_multiview = true, gVrFlatPass = false;
+/* gfx_opengl.cpp: Mixed Reality state (off here: no diorama in these replays) */
+static bool s_mrClipOn = false, s_mrRoomPass = false;
+static int s_mrOccOn = 0;
+static float s_mrOccCam[4], s_mrOccBond[4], s_mrRoofHeight = 2.5f;
 static float s_eyeProj[16] = {};
 static void gevr_vol_draw_recorded(const GevrVolRecordedBatch*, const float*, const float*, bool, bool, const float*, bool, bool) {}
+// gfx_opengl.cpp dynamic lights (#386): the replay puts back each draw's set and mask
+struct GevrDlightSet;
+static const GevrDlightSet* gevr_dl_set(int, uint32_t) { return nullptr; }
+static void gevr_dl_apply(ShaderProgram*, const GevrDlightSet*, uint8_t) {}
 static bool s_drawElements,clip;
 static GLuint boundVao; static int cull,vaoCalls,attribCalls;
 static std::map<GLuint,std::vector<bool>> attributes;
@@ -53,6 +63,18 @@ static GLuint opengl_vao=7,opengl_vbo=9,s_boundTex[2]={777,888};
 static int s_eyeSeg=-1; static long s_eyeNeed;
 static GLuint gevr_ring_replay_vbo(int,long) { return opengl_vbo; }
 static void gevr_ring_replay_done(void) {}
+/* gfx_opengl.cpp, frames between ticks (gevr_interp.h): one view, nothing moving here */
+#define GEVR_VIEW_NONE 8
+static bool s_viewMode;
+static float s_viewProj[GEVR_VIEW_NONE + 1][16], s_viewVP[GEVR_VIEW_NONE + 1][16], s_viewMove[GEVR_VIEW_NONE + 1][16];
+static std::vector<GLint> s_interpFirst;
+static GLsizeiptr gevr_interp_rewrite(void) { s_interpFirst.assign(s_eyeDraws.size(), -1); return s_eyeNeed; }
+static int VrShowStats;   /* the replay's per-replay counts (Show stats) */
+static int gevrFrameTimingTracing(void) { return 0; }
+static void vr_log(const char*, ...) {}
+static const float* gevrInterpRedrawFix(uint16_t) { return nullptr; }
+static const float* gevrInterpRedrawSkin(int) { return nullptr; }
+static void gevr_interp_fix_mesh(GfxMeshDrawParams*, uint16_t, const float*, int) {}
 static int gCurIsMenuLoc=23,gevrZDebugMode=0,s_activeTexUnit=1;
 static GLuint boundTex[2]={777,888},boundProgram;
 static int activeTexture=1,textureCalls,filterCalls,issued,depthClears;
@@ -74,6 +96,10 @@ static void glUniform1i(GLint loc,GLint value){
     if(loc==30||loc==31){filters[boundProgram][loc-30]=value;filterCalls++;}
 }
 static void glUniform2f(GLint,GLfloat,GLfloat){}
+static int mrUniforms;   /* the diorama's cutaway switched on: never while it is off (a reset to 0 is fine) */
+static void glUniform1f(GLint,GLfloat){mrUniforms++;}
+static void glUniform4f(GLint,GLfloat,GLfloat,GLfloat,GLfloat){}
+static void glUniform4fv(GLint,GLsizei,const GLfloat*){mrUniforms++;}
 static void glUniformMatrix4fv(GLint,GLsizei,GLboolean,const GLfloat*){}
 static void glActiveTexture(GLenum t){activeTexture=t-GL_TEXTURE0;}
 static void glBindTexture(GLenum,GLuint t){boundTex[activeTexture]=t;textureCalls++;}
@@ -186,5 +212,6 @@ int main(){
     gfx_vr_eye_replay(yawProj,nullptr,nullptr,nullptr);
     assert(issued==1 && lastScissor[0]==450 && lastScissor[1]==450 && lastScissor[2]==100 && lastScissor[3]==100);
     use_multiview=true;
+    assert(mrUniforms==0);   /* no diorama: its cutaway is never switched on */
     std::puts("PASS: real redraw preserves draw order, shader-local filtering, texture changes, mixed texture usage and frontend restoration while removing redundant calls");
 }

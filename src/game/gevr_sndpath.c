@@ -24,6 +24,10 @@
  * every mode). The game itself only set a volume: every sound was centred.
  * That needs one listener - solo, co-op or online, not split screen, which
  * keeps the game's loudest-for-the-nearest rule.
+ *
+ * A spectator at the Diorama (port/src/gevr_spectator.c gevrSpecListener) hears
+ * the whole arena from the table's middle, as far as the view reaches, and turns
+ * the sounds with its camera or head; following a player, from where they stand.
  */
 
 #include <ultra64.h>
@@ -45,6 +49,7 @@ extern bool netIsActive(void);
 extern int netGetLocalSlot(void);
 extern void sysLogPrintf(s32 level, const char *fmt, ...);
 extern void gevrVoiceListenerBasis(float forward[3], float up[3]);
+extern int gevrSpecListener(float pos[3], float fwd[3], float up[3], float *scale);
 
 #define SP_MAX_PORTALS 1024
 #define SP_FAR 1.0e9f
@@ -346,6 +351,16 @@ s32 gevrSndPathVolume(coord3d *pos, s32 room, f32 low, f32 high)
     {
         return 0;
     }
+    {
+        float at[3], fwd[3], up[3], scale = 1.0f;
+
+        if (gevrSpecListener(at, fwd, up, &scale) == 2)
+        {
+            coord3d mid = { { at[0], at[1], at[2] } };
+
+            return sub_GAME_7F0537B8(spDist(&mid, pos) * scale, low, high);   /* the arena: straight, roofs cut */
+        }
+    }
     straight = spDist(&listener->pos, pos);
     if (straight >= high || s_path == NULL)
     {
@@ -441,13 +456,29 @@ void gevrSndSpatialVoice(ALVoice *voice)
     {
         return;
     }
-    gevrVoiceListenerBasis(forward, up);
+    {
+        float at[3] = { listener->pos.x, listener->pos.y, listener->pos.z };
+        float mid[3];
+        float scale = 1.0f;
+        const int spec = gevrSpecListener(mid, forward, up, &scale);
+
+        if (spec == 0)
+        {
+            gevrVoiceListenerBasis(forward, up);
+        }
+        else if (spec == 2)
+        {
+            at[0] = mid[0];
+            at[1] = mid[1];
+            at[2] = mid[2];
+        }
+        delta[0] = s_tags[i].pos.x - at[0];
+        delta[1] = s_tags[i].pos.y - at[1];
+        delta[2] = s_tags[i].pos.z - at[2];
+    }
     right[0] = forward[1] * up[2] - forward[2] * up[1];
     right[1] = forward[2] * up[0] - forward[0] * up[2];
     right[2] = forward[0] * up[1] - forward[1] * up[0];
-    delta[0] = s_tags[i].pos.x - listener->pos.x;
-    delta[1] = s_tags[i].pos.y - listener->pos.y;
-    delta[2] = s_tags[i].pos.z - listener->pos.z;
     distance = sqrtf(delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]);
     /* centred while a camera, not the head, shows the scene: the intro, the swirl, the ending */
     g_gevrSndSpatialPositioned = distance > 1.0f && isfinite(distance) && g_CameraMode != CAMERAMODE_INTRO &&

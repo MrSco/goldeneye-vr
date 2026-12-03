@@ -1,0 +1,852 @@
+// GoldenEye VR — Browser Shell (Emscripten + WebGL2 + IndexedDB BYO-ROM +
+// AudioWorklet SAB Ring + Hardened Pointer Lock/Gamepad + lobbies.goldeneyevr.com)
+(function () {
+    // ?lobby=<url> points the lobby client at a test server, on a local page only: on the
+    // live page a crafted link would hand that server the owner and join tokens.
+    const LOCAL_PAGE = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+    const LOBBY_API = (LOCAL_PAGE && new URLSearchParams(location.search).get('lobby')) || 'https://lobbies.goldeneyevr.com/v1/lobbies';
+    const LOBBY_WS = LOBBY_API.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:');
+    const NET_VERSION = 31;
+    const NOTPAD_RE = /headset|microphone|audio|dac|dongle|receiver|keyboard|mouse|corsair|steelseries|razer\s+(kraken|blackshark|barracuda)|1b1c/i;
+
+    const canvas = document.getElementById('canvas');
+    const overlay = document.getElementById('overlay');
+    const isoWarning = document.getElementById('iso-warning');
+    const romDrop = document.getElementById('rom-drop');
+    const romStatus = document.getElementById('rom-status');
+    const romFileInput = document.getElementById('rom-file-input');
+    const btnPickRom = document.getElementById('btn-pick-rom');
+    const btnRomBar = document.getElementById('btn-rom-bar');
+    const btnPlay = document.getElementById('btn-play');
+    const btnQuickPlay = document.getElementById('btn-quickplay');
+    const btnJoinCode = document.getElementById('btn-join-code');
+    const btnWatchCode = document.getElementById('btn-watch-code');
+    const inviteCodeInput = document.getElementById('invite-code');
+    const btnRefreshLobbies = document.getElementById('btn-refresh-lobbies');
+    const lobbyListEl = document.getElementById('lobby-list');
+    const padSelect = document.getElementById('pad-select');
+    const btnFullscreen = document.getElementById('btn-fullscreen');
+    const btnLog = document.getElementById('btn-log');
+    const logPanel = document.getElementById('log-panel');
+
+    let mod = null;
+    let gameStarted = false;
+    let romReady = false;
+    let pendingPickDest = 'ge.z64';
+    let audioCtx = null;
+    let audioWorkletReady = false;
+    let pointerLockWanted = false;
+    let syncingFs = false;
+
+    const urlParams = new URLSearchParams(location.search);
+    const initialJoinCode = (urlParams.get('join') || '').trim().toUpperCase();
+    const initialWatchCode = (urlParams.get('watch') || '').trim().toUpperCase();
+    if (initialJoinCode) inviteCodeInput.value = initialJoinCode;
+    else if (initialWatchCode) inviteCodeInput.value = initialWatchCode;
+    if (urlParams.has('log')) logPanel.classList.add('open');
+
+    // ?debuglog=1: every engine line to the console as it is written, so a page that
+    // hangs mid-frame still shows its last lines (the panel shows them only after)
+    const debugLog = new URLSearchParams(location.search).get('debuglog') === '1';
+    function appendLog(line) {
+        if (!line) return;
+        if (debugLog) console.log('LOG|' + line);
+        const text = logPanel.textContent;
+        const lines = text ? text.split('\n') : [];
+        lines.push(line);
+        if (lines.length > 400) lines.splice(0, lines.length - 400);
+        logPanel.textContent = lines.join('\n');
+        logPanel.scrollTop = logPanel.scrollHeight;
+    }
+
+    if (!self.crossOriginIsolated) {
+        isoWarning.style.display = 'block';
+        appendLog('[warn] crossOriginIsolated is false; SharedArrayBuffer/pthreads require COOP+COEP headers.');
+    }
+
+    // ---- Pointer Lock hardening (unadjustedMovement + Chrome spike filter) ----
+    const origReqPL = HTMLCanvasElement.prototype.requestPointerLock;
+    if (origReqPL) {
+        HTMLCanvasElement.prototype.requestPointerLock = function (opts) {
+            try {
+                const res = origReqPL.call(this, Object.assign({ unadjustedMovement: true }, opts || {}));
+                if (res && typeof res.catch === 'function') {
+                    return res.catch(() => origReqPL.call(this));
+                }
+                return res;
+            } catch (_e) {
+                return origReqPL.call(this);
+            }
+        };
+    }
+
+    let lastMouseMag = 0;
+    window.addEventListener('mousemove', (e) => {
+        if (document.pointerLockElement !== canvas) {
+            lastMouseMag = 0;
+            return;
+        }
+        const mag = Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0);
+        if (mag > 500 && mag > 6 * Math.max(lastMouseMag, 40)) {
+            e.stopImmediatePropagation();
+            return;
+        }
+        lastMouseMag = mag * 0.5 + lastMouseMag * 0.5;
+    }, true);
+
+    canvas.addEventListener('click', () => {
+        canvas.focus();
+        if (gameStarted && pointerLockWanted && document.pointerLockElement !== canvas) {
+            canvas.requestPointerLock();
+        }
+        if (audioCtx && audioCtx.state === 'suspended') {
+            audioCtx.resume().catch(() => {});
+        }
+    });
+
+    window.gevrSetPointerLockWant = (want) => {
+        pointerLockWanted = !!want;
+        if (!want && document.pointerLockElement === canvas) {
+            try { document.exitPointerLock(); } catch (_e) {}
+        }
+    };
+
+    // ---- Gamepad selector & USB-headset blocklist + dual-rumble --------------
+    function refreshGamepads() {
+        const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+        const prev = padSelect.value;
+        padSelect.innerHTML = '<option value="auto">Gamepad: Auto</option>';
+        for (let i = 0; i < pads.length; i++) {
+            const p = pads[i];
+            if (!p) continue;
+            if ((p.buttons && p.buttons.length < 4) || NOTPAD_RE.test(p.id || '')) continue;
+            const opt = document.createElement('option');
+            opt.value = String(i);
+            opt.textContent = `#${i}: ${(p.id || 'Controller').slice(0, 36)}`;
+            padSelect.appendChild(opt);
+        }
+        if (Array.from(padSelect.options).some((o) => o.value === prev)) {
+            padSelect.value = prev;
+        }
+    }
+    window.addEventListener('gamepadconnected', refreshGamepads);
+    window.addEventListener('gamepaddisconnected', refreshGamepads);
+    refreshGamepads();
+
+    window.gevrPadRumble = (idx, amp, durationMs) => {
+        const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+        const sel = padSelect.value === 'auto' ? idx : Number(padSelect.value);
+        const p = pads[sel] || pads[0];
+        if (!p || !p.vibrationActuator || typeof p.vibrationActuator.playEffect !== 'function') return;
+        const clamped = Math.max(0, Math.min(1, amp));
+        p.vibrationActuator.playEffect('dual-rumble', {
+            duration: Math.max(10, Math.min(2000, durationMs || 60)),
+            strongMagnitude: clamped,
+            weakMagnitude: clamped * 0.7,
+        }).catch(() => {});
+    };
+
+    // ---- IDBFS sync helpers --------------------------------------------------
+    function syncFs(cb) {
+        if (!mod || !mod.FS || syncingFs) {
+            if (cb) cb();
+            return;
+        }
+        syncingFs = true;
+        mod.FS.syncfs(false, (err) => {
+            syncingFs = false;
+            if (err) appendLog('[idbfs] sync error: ' + err);
+            if (cb) cb(err);
+        });
+    }
+    window.gevrSyncFs = syncFs;
+
+    setInterval(() => { if (gameStarted) syncFs(); }, 15000);
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden && gameStarted) syncFs();
+        if (!document.hidden && audioCtx && audioCtx.state === 'suspended') {
+            audioCtx.resume().catch(() => {});
+        }
+    });
+
+    // ---- AudioWorklet + iOS Safari synchronous unlock ------------------------
+    function unlockAudioSync() {
+        try {
+            if (navigator.audioSession) navigator.audioSession.type = 'playback';
+        } catch (_e) {}
+        if (!audioCtx) {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return;
+            audioCtx = new Ctx({ latencyHint: 'interactive' });
+        }
+        if (audioCtx.state === 'suspended') {
+            audioCtx.resume().catch(() => {});
+        }
+        try {
+            const buf = audioCtx.createBuffer(1, 1, audioCtx.sampleRate);
+            const src = audioCtx.createBufferSource();
+            src.buffer = buf;
+            src.connect(audioCtx.destination);
+            src.start(0);
+        } catch (_e) {}
+    }
+
+    async function attachAudioWorklet() {
+        if (audioWorkletReady || !audioCtx || !mod || !mod._gevrWebAudioInfo) return;
+        if (!audioCtx.audioWorklet) return;
+        try {
+            await audioCtx.audioWorklet.addModule('audio-worklet.js');
+            const ringOffset = Number(mod._gevrWebAudioInfo(0));
+            const wOffset = Number(mod._gevrWebAudioInfo(1));
+            const rOffset = Number(mod._gevrWebAudioInfo(2));
+            const capacity = Number(mod._gevrWebAudioInfo(3));
+            const srcRate = Number(mod._gevrWebAudioInfo(4));
+            const node = new AudioWorkletNode(audioCtx, 'gevr-audio', {
+                numberOfInputs: 0,
+                numberOfOutputs: 1,
+                outputChannelCount: [2],
+                processorOptions: {
+                    sab: mod.HEAPU8.buffer,
+                    ringOffset,
+                    wOffset,
+                    rOffset,
+                    capacity,
+                    srcRate,
+                },
+            });
+            node.connect(audioCtx.destination);
+            audioWorkletReady = true;
+            appendLog(`[audio] AudioWorklet attached (${srcRate} Hz -> ${audioCtx.sampleRate} Hz)`);
+        } catch (e) {
+            appendLog('[audio] AudioWorklet failed: ' + e);
+        }
+    }
+
+    // ---- Client-side BYO-ROM byte-order normalization & validation -----------
+    function normalizeRomToZ64(bytes) {
+        if (bytes.length < 64) return null;
+        const b0 = bytes[0], b1 = bytes[1], b2 = bytes[2], b3 = bytes[3];
+        const out = new Uint8Array(bytes);
+        if (b0 === 0x80 && b1 === 0x37 && b2 === 0x12 && b3 === 0x40) {
+            return out; // .z64 big-endian
+        }
+        if (b0 === 0x37 && b1 === 0x80 && b2 === 0x40 && b3 === 0x12) {
+            // .v64 byte-swapped
+            for (let i = 0; i + 1 < out.length; i += 2) {
+                const t = out[i]; out[i] = out[i + 1]; out[i + 1] = t;
+            }
+            return out;
+        }
+        if (b0 === 0x40 && b1 === 0x12 && b2 === 0x37 && b3 === 0x80) {
+            // .n64 little-endian word-swapped
+            for (let i = 0; i + 3 < out.length; i += 4) {
+                const a = out[i], b = out[i + 1], c = out[i + 2], d = out[i + 3];
+                out[i] = d; out[i + 1] = c; out[i + 2] = b; out[i + 3] = a;
+            }
+            return out;
+        }
+        return null;
+    }
+
+    function validateGeRom(z64) {
+        if (!z64) return 'Not a recognized N64 ROM (.z64 / .v64 / .n64).';
+        if (z64.length !== 12582912) return `Wrong ROM size (${z64.length} bytes; expected 12 MiB USA GoldenEye 007).`;
+        const cartId = String.fromCharCode(z64[0x3b], z64[0x3c], z64[0x3d], z64[0x3e]);
+        if (cartId !== 'NGEE') return `Unsupported region '${cartId}'; GoldenEye VR requires a USA (NGEE) cartridge dump.`;
+        const title = String.fromCharCode(...z64.slice(0x20, 0x29));
+        if (title !== 'GOLDENEYE') return 'Header title is not GOLDENEYE.';
+        return null;
+    }
+
+    function updateRomUi() {
+        if (romReady) {
+            romDrop.classList.add('ready');
+            romStatus.className = 'rom-status ok';
+            romStatus.textContent = 'GoldenEye 007 (USA / NGEE) ROM ready in local browser IndexedDB.';
+            btnPlay.disabled = false;
+            btnQuickPlay.disabled = false;
+            btnJoinCode.disabled = false;
+            btnWatchCode.disabled = false;
+        } else {
+            romDrop.classList.remove('ready');
+            romStatus.className = 'rom-status';
+            romStatus.textContent = 'Drop your GoldenEye 007 (USA) .z64 / .v64 / .n64 ROM here (stored locally, never uploaded).';
+            btnPlay.disabled = true;
+            btnQuickPlay.disabled = true;
+            btnJoinCode.disabled = true;
+            btnWatchCode.disabled = true;
+        }
+    }
+
+    async function handleRomFile(file, destName) {
+        if (!file || !mod || !mod.FS) return;
+        const buf = new Uint8Array(await file.arrayBuffer());
+        const target = destName || 'ge.z64';
+        if (target === 'ge.z64' || target === 'picked.z64') {
+            const z64 = normalizeRomToZ64(buf);
+            const err = validateGeRom(z64);
+            if (err) {
+                romStatus.className = 'rom-status err';
+                romStatus.textContent = err;
+                return;
+            }
+            mod.FS.writeFile('/data/' + target, z64);
+            if (target === 'ge.z64') romReady = true;
+        } else {
+            mod.FS.writeFile('/data/' + target, buf);
+        }
+        syncFs(() => {
+            appendLog(`[rom] saved /data/${target} to IndexedDB`);
+            if (gameStarted && mod._gevrWebOnRomReady) {
+                mod._gevrWebOnRomReady();
+            } else {
+                romReady = checkSavedRom();
+                updateRomUi();
+            }
+        });
+    }
+
+    function checkSavedRom() {
+        if (!mod || !mod.FS) return false;
+        try {
+            const st = mod.FS.stat('/data/ge.z64');
+            return st && st.size === 12582912;
+        } catch (_e) {
+            return false;
+        }
+    }
+
+    window.gevrOpenRomPicker = (destName) => {
+        pendingPickDest = destName || 'picked.z64';
+        romFileInput.value = '';
+        romFileInput.click();
+    };
+
+    btnPickRom.addEventListener('click', () => {
+        pendingPickDest = gameStarted ? 'picked.z64' : 'ge.z64';
+        romFileInput.value = '';
+        romFileInput.click();
+    });
+    btnRomBar.addEventListener('click', () => {
+        pendingPickDest = gameStarted ? 'picked.z64' : 'ge.z64';
+        romFileInput.value = '';
+        romFileInput.click();
+    });
+    romFileInput.addEventListener('change', (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (f) handleRomFile(f, pendingPickDest);
+    });
+    romDrop.addEventListener('dragover', (e) => { e.preventDefault(); romDrop.classList.add('dragover'); });
+    romDrop.addEventListener('dragleave', () => romDrop.classList.remove('dragover'));
+    romDrop.addEventListener('drop', (e) => {
+        e.preventDefault();
+        romDrop.classList.remove('dragover');
+        const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (f) handleRomFile(f, gameStarted ? 'picked.z64' : 'ge.z64');
+    });
+
+    // ---- lobbies.goldeneyevr.com Web Client & Quick Play ---------------------
+    const lobbyState = {
+        code: '',
+        ownerToken: '',
+        joinId: '',
+        joinToken: '',
+        ws: null,
+        pingTimer: 0,
+    };
+
+    function pushLobbyEvent(line) {
+        if (mod && mod.ccall) {
+            mod.ccall('gevrWebLobbyPushEvent', null, ['string'], [line]);
+        }
+    }
+
+    function encodeUrl64(str) {
+        return btoa(unescape(encodeURIComponent(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    function decodeUrl64(b64) {
+        const norm = b64.replace(/-/g, '+').replace(/_/g, '/');
+        const pad = norm + '='.repeat((4 - (norm.length % 4)) % 4);
+        return decodeURIComponent(escape(atob(pad)));
+    }
+
+    function cleanField(v) {
+        return String(v == null ? '' : v).replace(/[\|\r\n\t]/g, ' ');
+    }
+
+    async function lobbyFetch(method, path, body, token) {
+        const headers = { Accept: 'application/json' };
+        if (body !== undefined) headers['Content-Type'] = 'application/json';
+        if (token) headers.Authorization = 'Bearer ' + token;
+        const res = await fetch(LOBBY_API + path, {
+            method,
+            headers,
+            body: body !== undefined ? JSON.stringify(body) : undefined,
+        });
+        const text = await res.text();
+        let data = {};
+        try { data = text ? JSON.parse(text) : {}; } catch (_e) {}
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        return data;
+    }
+
+    function closeLobbySocket() {
+        if (lobbyState.pingTimer) { clearInterval(lobbyState.pingTimer); lobbyState.pingTimer = 0; }
+        if (lobbyState.pollTimer) { clearInterval(lobbyState.pollTimer); lobbyState.pollTimer = 0; }
+        if (lobbyState.ws) { try { lobbyState.ws.close(); } catch (_e) {} lobbyState.ws = null; }
+        if (lobbyState.seenRequests) lobbyState.seenRequests.clear();
+        lobbyState.answerReceived = false;
+    }
+
+    async function fetchTurnCreds(code, bodyObj, token) {
+        try {
+            const turn = await lobbyFetch('POST', `/${encodeURIComponent(code)}/turn`, bodyObj, token);
+            return { user: cleanField(turn.username || ''), pass: cleanField(turn.credential || '') };
+        } catch (_e) {
+            return { user: '', pass: '' };
+        }
+    }
+
+    async function emitHostPeer(code, token, id, offer) {
+        if (!id || !offer) return;
+        if (!lobbyState.seenRequests) lobbyState.seenRequests = new Set();
+        if (lobbyState.seenRequests.has(id)) return;
+        lobbyState.seenRequests.add(id);
+        const turn = await fetchTurnCreds(code, {}, token);
+        pushLobbyEvent(`HOST_PEER|${cleanField(id)}|${encodeUrl64(offer)}|${turn.user}|${turn.pass}`);
+    }
+
+    function startHostPolling(code, token) {
+        if (lobbyState.pollTimer) clearInterval(lobbyState.pollTimer);
+        lobbyState.pollTimer = setInterval(async () => {
+            if (lobbyState.code !== code || lobbyState.ownerToken !== token) return;
+            try {
+                const reqs = await lobbyFetch('GET', `/${encodeURIComponent(code)}/joins`, undefined, token);
+                for (const r of (reqs.requests || [])) {
+                    await emitHostPeer(code, token, r.id, r.offer);
+                }
+            } catch (_e) {}
+            const now = Date.now();
+            if (!lobbyState.lastHeartbeat || now - lobbyState.lastHeartbeat >= 15000) {
+                lobbyState.lastHeartbeat = now;
+                lobbyFetch('PUT', `/${encodeURIComponent(code)}`, {
+                    players: lobbyState.players || 1,
+                    open: lobbyState.open !== false,
+                    phase: lobbyState.phase || 'waiting',
+                    maxPlayers: lobbyState.maxPlayers || 8,
+                    name: lobbyState.name || 'Web Lobby',
+                }, token).catch(() => {});
+            }
+        }, 3000);
+    }
+
+    function startAnswerPolling(code, joinId, joinToken) {
+        if (lobbyState.pollTimer) clearInterval(lobbyState.pollTimer);
+        lobbyState.answerReceived = false;
+        lobbyState.pollTimer = setInterval(async () => {
+            if (lobbyState.answerReceived || lobbyState.code !== code || lobbyState.joinId !== joinId) return;
+            try {
+                const data = await lobbyFetch('GET', `/${encodeURIComponent(code)}/joins/${encodeURIComponent(joinId)}/answer`, undefined, joinToken);
+                if (data && data.answer) {
+                    lobbyState.answerReceived = true;
+                    clearInterval(lobbyState.pollTimer);
+                    lobbyState.pollTimer = 0;
+                    pushLobbyEvent(`ANSWER|${cleanField(joinId)}|${encodeUrl64(data.answer)}`);
+                }
+            } catch (_e) {}
+        }, 1000);
+    }
+
+    // The socket opens with a one-use ticket (POST /socket-ticket, 60 s), never the owner
+    // token in the URL: request logs keep URLs. A fresh ticket for every connect.
+    async function openHostSocket(code, token) {
+        closeLobbySocket();
+        startHostPolling(code, token);
+        let ticket = '';
+        try {
+            ticket = (await lobbyFetch('POST', `/${encodeURIComponent(code)}/socket-ticket`, {}, token)).ticket || '';
+        } catch (_e) {}
+        // No ticket (an older Worker), or the lobby changed meanwhile: polling carries on.
+        if (!ticket || lobbyState.code !== code || lobbyState.ownerToken !== token) return;
+        try {
+            const ws = new WebSocket(`${LOBBY_WS}/${encodeURIComponent(code)}/socket?ticket=${encodeURIComponent(ticket)}`);
+            lobbyState.ws = ws;
+            ws.onopen = () => {
+                lobbyState.pingTimer = setInterval(() => {
+                    if (ws.readyState === WebSocket.OPEN) ws.send('ping');
+                }, 30000);
+            };
+            ws.onmessage = (ev) => {
+                if (typeof ev.data !== 'string' || ev.data === 'pong') return;
+                try {
+                    const msg = JSON.parse(ev.data);
+                    if ((msg.type === 'request' || msg.type === 'peer') && msg.id && msg.offer) {
+                        emitHostPeer(code, token, msg.id, msg.offer);
+                    }
+                } catch (_e) {}
+            };
+            ws.onclose = () => {
+                if (lobbyState.ws === ws) {
+                    if (lobbyState.pingTimer) { clearInterval(lobbyState.pingTimer); lobbyState.pingTimer = 0; }
+                    lobbyState.ws = null;
+                }
+            };
+        } catch (_e) {}
+    }
+
+    // ---- Clipboard helper for "Copy Invite Link" -----------------------------
+    window.gevrCopyText = (text) => {
+        if (!text) return;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).catch(() => {});
+        } else {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try { document.execCommand('copy'); } catch (_e) {}
+            document.body.removeChild(ta);
+        }
+    };
+
+    window.gevrLobbyCommand = async (raw) => {
+        const f = String(raw || '').split('|');
+        const cmd = f[0];
+        try {
+            if (cmd === 'list') {
+                const qs = new URLSearchParams();
+                if (f[1]) qs.set('version', f[1]);
+                if (f[2]) qs.set('inputClass', f[2]);
+                if (f[3]) qs.set('hideFlat', f[3]);
+                const data = await lobbyFetch('GET', '?' + qs.toString());
+                pushLobbyEvent('LIST_BEGIN');
+                for (const l of (data.lobbies || [])) {
+                    pushLobbyEvent([
+                        'LOBBY', cleanField(l.code), cleanField(l.name), l.stage || 0, l.weapons || 0,
+                        l.players || 0, l.maxPlayers || 8, cleanField(l.phase || 'waiting'),
+                        l.flatPlayers == null ? -1 : l.flatPlayers, l.vrOnly ? 1 : 0,
+                        l.campaign || 0, l.dedicated ? 1 : 0, l.handReloadOnly ? 1 : 0,
+                        l.buttonPlayers == null ? -1 : l.buttonPlayers,
+                    ].join('|'));
+                }
+                pushLobbyEvent('LIST_END');
+            } else if (cmd === 'create') {
+                closeLobbySocket();
+                const payload = {
+                    visibility: f[1] || 'public',
+                    name: f[2] || 'Web Lobby',
+                    version: Number(f[3]) || NET_VERSION,
+                    stage: Number(f[4]) || 0,
+                    weapons: Number(f[5]) || 0,
+                    maxPlayers: Number(f[6]) || 8,
+                    vrOnly: f[7] === '1',
+                    campaign: Number(f[8]) || 0,
+                    transport: 'webrtc',
+                };
+                const data = await lobbyFetch('POST', '', payload);
+                lobbyState.code = data.code || '';
+                lobbyState.ownerToken = data.ownerToken || '';
+                lobbyState.name = payload.name;
+                lobbyState.maxPlayers = payload.maxPlayers;
+                lobbyState.players = 1;
+                lobbyState.phase = 'waiting';
+                lobbyState.open = true;
+                lobbyState.lastHeartbeat = Date.now();
+                pushLobbyEvent(`CREATED|${cleanField(lobbyState.code)}|${cleanField(lobbyState.ownerToken)}`);
+                if (lobbyState.code && lobbyState.ownerToken) openHostSocket(lobbyState.code, lobbyState.ownerToken);
+            } else if (cmd === 'join') {
+                closeLobbySocket();
+                const code = (f[1] || '').trim().toUpperCase();
+                // A host on a build without WebRTC (before 0.5.34) can't take a browser player:
+                // say so, rather than time out finding a connection. A failed look-up joins anyway.
+                try {
+                    const info = await lobbyFetch('GET', `/${encodeURIComponent(code)}?version=${Number(f[2]) || NET_VERSION}`);
+                    if (info && info.transport === 'juice') {
+                        pushLobbyEvent('ERROR|This game\'s host is on an older version that browser players can\'t join');
+                        return;
+                    }
+                } catch (_e) {}
+                const data = await lobbyFetch('POST', `/${encodeURIComponent(code)}/joins`, {
+                    version: Number(f[2]) || NET_VERSION,
+                    inputClass: f[3] ? Number(f[3]) : 1,
+                    transport: 'webrtc',
+                });
+                lobbyState.code = code;
+                lobbyState.joinId = data.id || data.joinId || '';
+                lobbyState.joinToken = data.joinToken || '';
+                const turn = await fetchTurnCreds(code, { id: lobbyState.joinId }, lobbyState.joinToken);
+                pushLobbyEvent(`JOINED|${cleanField(lobbyState.joinId)}|${turn.user}|${turn.pass}`);
+            } else if (cmd === 'quickplay') {
+                // quickplay|version|inputClass|hideFlat|campaign
+                const version = Number(f[1]) || NET_VERSION;
+                const inputClass = f[2] ? Number(f[2]) : 1;
+                const hideFlat = f[3] === '1';
+                const campaign = Number(f[4]) || 0;
+                let matched = false;
+                try {
+                    const data = await lobbyFetch('POST', '/quickplay', {
+                        version, inputClass, hideFlat, campaign, transport: 'webrtc',
+                    });
+                    if (data.action === 'join' && data.code) {
+                        pushLobbyEvent(`QUICKPLAY_JOIN|${cleanField(data.code)}|${cleanField(data.name || '')}`);
+                        matched = true;
+                    } else if (data.action === 'host') {
+                        pushLobbyEvent('QUICKPLAY_HOST');
+                        matched = true;
+                    }
+                } catch (_e) {
+                    // Fallback to GET /v1/lobbies client-side matching if /quickplay is not deployed yet
+                }
+                if (!matched) {
+                    const qs = new URLSearchParams({ version: String(version), inputClass: String(inputClass) });
+                    if (hideFlat) qs.set('hideFlat', '1');
+                    const data = await lobbyFetch('GET', '?' + qs.toString());
+                    let best = null;
+                    let bestScore = -1;
+                    for (const l of (data.lobbies || [])) {
+                        const players = Number(l.players) || 0;
+                        const maxP = Number(l.maxPlayers) || 0;
+                        const camp = Number(l.campaign) || 0;
+                        if (!l.code || maxP <= 0 || players >= maxP || camp !== campaign || l.vrOnly) continue;
+                        const score = players * 100 + (l.dedicated ? 25 : 0) + (l.phase === 'warmup' || l.phase === 'lobby' ? 10 : 0);
+                        if (score > bestScore) { bestScore = score; best = l; }
+                    }
+                    if (best) pushLobbyEvent(`QUICKPLAY_JOIN|${cleanField(best.code)}|${cleanField(best.name || '')}`);
+                    else pushLobbyEvent('QUICKPLAY_HOST');
+                }
+            } else if (cmd === 'offer' && lobbyState.code && lobbyState.joinId) {
+                const sdp = decodeUrl64(f[1] || '');
+                await lobbyFetch('PUT', `/${encodeURIComponent(lobbyState.code)}/joins/${encodeURIComponent(lobbyState.joinId)}/offer`,
+                    { sdp, transport: 'webrtc' }, lobbyState.joinToken);
+                startAnswerPolling(lobbyState.code, lobbyState.joinId, lobbyState.joinToken);
+            } else if (cmd === 'answer' && lobbyState.code && lobbyState.ownerToken) {
+                const peerId = f[1] || '';
+                const sdp = decodeUrl64(f[2] || '');
+                await lobbyFetch('PUT', `/${encodeURIComponent(lobbyState.code)}/joins/${encodeURIComponent(peerId)}/answer`,
+                    { sdp }, lobbyState.ownerToken);
+            } else if (cmd === 'refresh' && lobbyState.code && lobbyState.ownerToken) {
+                lobbyState.players = Number(f[1]) || 1;
+                lobbyState.open = f[2] !== '0';
+                if (f[3]) lobbyState.maxPlayers = Number(f[3]) || lobbyState.maxPlayers;
+                lobbyState.lastHeartbeat = Date.now();
+                await lobbyFetch('PUT', `/${encodeURIComponent(lobbyState.code)}`, {
+                    players: lobbyState.players,
+                    open: lobbyState.open,
+                    phase: lobbyState.phase || 'waiting',
+                    maxPlayers: lobbyState.maxPlayers || 8,
+                    name: lobbyState.name || 'Web Lobby',
+                }, lobbyState.ownerToken);
+            } else if (cmd === 'phase' && lobbyState.code && lobbyState.ownerToken) {
+                lobbyState.phase = f[1] || 'warmup';
+                lobbyState.players = Number(f[2]) || 1;
+                lobbyState.open = lobbyState.players < (lobbyState.maxPlayers || 8);
+                lobbyState.lastHeartbeat = Date.now();
+                await lobbyFetch('PUT', `/${encodeURIComponent(lobbyState.code)}`, {
+                    phase: lobbyState.phase,
+                    players: lobbyState.players,
+                    open: lobbyState.open,
+                    maxPlayers: lobbyState.maxPlayers || 8,
+                    name: lobbyState.name || 'Web Lobby',
+                }, lobbyState.ownerToken);
+            } else if (cmd === 'stop' || cmd === 'leave') {
+                const code = lobbyState.code;
+                const tok = lobbyState.ownerToken;
+                closeLobbySocket();
+                lobbyState.code = '';
+                lobbyState.ownerToken = '';
+                lobbyState.joinId = '';
+                lobbyState.joinToken = '';
+                if (cmd === 'stop' && code && tok) {
+                    lobbyFetch('DELETE', `/${encodeURIComponent(code)}`, undefined, tok).catch(() => {});
+                }
+            }
+        } catch (err) {
+            pushLobbyEvent('ERROR|' + cleanField(err.message || String(err)));
+        }
+    };
+
+    // ---- Web Server Browser on the Pre-Launch Card ---------------------------
+    async function refreshPublicLobbies() {
+        lobbyListEl.innerHTML = '<div class="lobby-meta">Refreshing lobbies...</div>';
+        try {
+            const data = await lobbyFetch('GET', `?version=${NET_VERSION}`);
+            const lobbies = data.lobbies || [];
+            if (!lobbies.length) {
+                lobbyListEl.innerHTML = '<div class="lobby-meta">No public lobbies active right now — hit Quick Play to auto-host with warmup bots!</div>';
+                return;
+            }
+            lobbyListEl.innerHTML = '';
+            for (const l of lobbies) {
+                const row = document.createElement('div');
+                row.className = 'lobby-item';
+                const left = document.createElement('div');
+                left.innerHTML = `<strong>${cleanField(l.name || l.code)}</strong> <span class="lobby-meta">(${cleanField(l.code)} · ${l.players || 0}/${l.maxPlayers || 8} · ${cleanField(l.phase || 'open')})</span>`;
+                row.appendChild(left);
+                const actions = document.createElement('div');
+                actions.className = 'lobby-actions';
+                if (l.vrOnly) {
+                    const badge = document.createElement('span');
+                    badge.className = 'tag-vr';
+                    badge.textContent = 'VR Only';
+                    actions.appendChild(badge);
+                } else {
+                    const btn = document.createElement('button');
+                    btn.textContent = 'Join';
+                    btn.disabled = !romReady;
+                    btn.addEventListener('click', () => launchGame({ joinCode: l.code }));
+                    actions.appendChild(btn);
+                }
+                // a permanent spectator: watches, never plays, so a VR-only game takes
+                // one too (net_core.c); it takes a seat, so not in a full game
+                const spec = document.createElement('button');
+                spec.textContent = 'Spectate';
+                spec.disabled = !romReady || (l.players || 0) >= (l.maxPlayers || 8);
+                spec.title = 'Watch this game without playing';
+                spec.addEventListener('click', () => launchGame({ watchCode: l.code }));
+                actions.appendChild(spec);
+                row.appendChild(actions);
+                lobbyListEl.appendChild(row);
+            }
+        } catch (e) {
+            lobbyListEl.innerHTML = `<div class="lobby-meta">Could not reach lobbies.goldeneyevr.com (${cleanField(e.message)}). Offline play still works!</div>`;
+        }
+    }
+
+    // ---- Launch game ---------------------------------------------------------
+    async function launchGame(opts) {
+        if (gameStarted || !mod || !romReady) return;
+        unlockAudioSync();
+        gameStarted = true;
+        overlay.classList.add('hidden');
+
+        if (opts && opts.joinCode) {
+            mod.ccall('gevrWebSetJoinCode', null, ['string'], [opts.joinCode.trim().toUpperCase()]);
+        } else if (opts && opts.watchCode) {
+            mod.ccall('gevrWebSetWatchCode', null, ['string'], [opts.watchCode.trim().toUpperCase()]);
+        }
+
+        const args = [];
+        if (opts && opts.quickPlay) args.push('--quickplay');
+        if (opts && opts.joinCode) { args.push('--join', opts.joinCode.trim().toUpperCase()); }
+        if (opts && opts.watchCode) { args.push('--watch', opts.watchCode.trim().toUpperCase()); }
+
+        appendLog('[web] calling main(' + JSON.stringify(args) + ')');
+        mod.callMain(args);
+        await attachAudioWorklet();
+        if (opts && opts.quickPlay) {
+            window.gevrLobbyCommand(`quickplay|${NET_VERSION}|1|0|0`);
+        }
+        canvas.focus();
+    }
+
+    btnPlay.addEventListener('click', () => launchGame({}));
+    btnQuickPlay.addEventListener('click', () => launchGame({ quickPlay: true }));
+    btnJoinCode.addEventListener('click', () => {
+        const code = inviteCodeInput.value.trim().toUpperCase();
+        if (code) launchGame({ joinCode: code });
+    });
+    btnWatchCode.addEventListener('click', () => {
+        const code = inviteCodeInput.value.trim().toUpperCase();
+        if (code) launchGame({ watchCode: code });
+    });
+    btnRefreshLobbies.addEventListener('click', refreshPublicLobbies);
+    btnLog.addEventListener('click', () => logPanel.classList.toggle('open'));
+    btnFullscreen.addEventListener('click', () => {
+        if (!document.fullscreenElement) {
+            document.getElementById('stage').requestFullscreen().catch(() => {});
+        } else {
+            document.exitFullscreen().catch(() => {});
+        }
+    });
+
+    // ---- Browser support -----------------------------------------------------
+    // The build is wasm64 (MEMORY64) with pthreads: it needs Memory64, SharedArrayBuffer and a
+    // cross-origin-isolated page. The module below declares one 64-bit memory (limits flag 0x04);
+    // an engine without Memory64 rejects it, which is Safari's "Memory64 is not enabled" (every
+    // iPhone and iPad browser is WebKit). By feature, not user agent: a browser that gains them
+    // works on its next load.
+    function browserSupport() {
+        const missing = [];
+        const m64 = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x05, 0x03, 0x01, 0x04, 0x00]);
+        try { if (!WebAssembly.validate(m64)) missing.push('64-bit WebAssembly (Memory64)'); }
+        catch (_e) { missing.push('WebAssembly'); }
+        if (typeof SharedArrayBuffer === 'undefined' || !self.crossOriginIsolated) missing.push('SharedArrayBuffer (cross-origin isolation)');
+        if (!document.createElement('canvas').getContext('webgl2')) missing.push('WebGL2');
+        return missing;
+    }
+
+    // In place of the ROM picker and the buttons: what is missing and where to play instead.
+    // The public lobbies stay, to see who is playing.
+    function showUnsupported(missing) {
+        romDrop.style.display = 'none';
+        isoWarning.style.display = 'none';
+        const actions = btnPlay.closest('.action-row');
+        if (actions) actions.style.display = 'none';
+        const note = document.createElement('div');
+        note.className = 'warn-banner';
+        note.style.display = 'block';
+        const lead = document.createElement('p');
+        lead.textContent = `This browser can't run GoldenEye VR yet (missing: ${missing.join(', ')}).`;
+        const where = document.createElement('p');
+        where.append('Play in desktop Chrome, Edge or Firefox. On iPhone, iPad and Apple TV, use the app: ');
+        const link = document.createElement('a');
+        link.href = 'https://goldeneyevr.com/#platforms';
+        link.textContent = 'goldeneyevr.com/#platforms';
+        where.append(link, '.');
+        const later = document.createElement('p');
+        later.textContent = 'Safari will work once Apple ships 64-bit WebAssembly; this page checks again each time it loads.';
+        note.append(lead, where, later);
+        romDrop.parentNode.insertBefore(note, romDrop);
+        appendLog('[web] unsupported browser, missing: ' + missing.join(', '));
+    }
+
+    // ---- Bootstrap Emscripten module + IDBFS ---------------------------------
+    async function boot() {
+        refreshPublicLobbies();
+        const missing = browserSupport();
+        if (missing.length) {
+            showUnsupported(missing);
+            return;   // never start the module: it would fail with a raw compile error
+        }
+        if (typeof createGevrModule !== 'function') {
+            romStatus.className = 'rom-status err';
+            romStatus.textContent = 'gevr.js failed to load.';
+            return;
+        }
+        mod = await createGevrModule({
+            noInitialRun: true,
+            canvas,
+            print: (t) => appendLog(t),
+            printErr: (t) => appendLog('[err] ' + t),
+        });
+        window.GevrRtc.bindModule(mod);
+
+        try { mod.FS.mkdir('/data'); } catch (_e) {}
+        mod.FS.mount(mod.IDBFS, {}, '/data');
+        await new Promise((resolve) => {
+            mod.FS.syncfs(true, (err) => {
+                if (err) appendLog('[idbfs] hydrate error: ' + err);
+                resolve();
+            });
+        });
+
+        romReady = checkSavedRom();
+        updateRomUi();
+        refreshPublicLobbies();
+
+        if (romReady && initialJoinCode) {
+            appendLog(`[web] invite link detected (?join=${initialJoinCode}) — click Join Code to enter.`);
+        } else if (romReady && initialWatchCode) {
+            appendLog(`[web] spectator link detected (?watch=${initialWatchCode}) — click Spectate to watch.`);
+        }
+    }
+
+    boot().catch((e) => {
+        romStatus.className = 'rom-status err';
+        romStatus.textContent = 'Failed to initialize WASM: ' + e;
+        appendLog('[fatal] ' + e);
+    });
+})();

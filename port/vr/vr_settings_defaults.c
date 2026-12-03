@@ -26,7 +26,7 @@
 int  VrManualReloading    = 1;
 int  VrMotionThrowing     = 1;      /* throw grenades, knives and mines by arm motion (int: game code reads it) */
 float VrMotionThrowPitch  = 0.0f;   /* vertical pitch offset in degrees for motion throws */
-float VrMotionThrowGazeAssist = 0.50f; /* 0..1 gaze direction assist for overhand throws */
+float VrMotionThrowGazeAssist = 0.35f; /* 0..1 throw aim help toward where you look (#384, port/src/gevr_throw.c) */
 float VrMotionThrowStrength = 1.0f;   /* throw speed / strength multiplier (0.5 .. 2.0) */
 int  VrThrowGuide         = 0;      /* a trigger throw's guide line, flat or VR (int: game code reads it) */
 bool VrSeatedMode         = false;  /* play seated; height is taken from the ini */
@@ -56,6 +56,7 @@ int VrMpVrOnly = 0;   /* host: "VR players only" (net_core.c turns flat joiners 
 int VrMpHideFlat = 0; /* a VR player's public list: hide games with flat players in them */
 int VrMpHandReloadOnly = 0;   /* host: "Hand reload only" (net_core.c turns button-reload joiners away) */
 int VrMpHideButton = 0;       /* the Join list: hide games where someone reloads with the button */
+int VrMpAllowSpectators = 1;  /* host: "Allow spectators" (default on; net_core.c refuses permanent spectators when off) */
 int VrMpServerFilter = 0;      /* the public list: 0 all games, 1 dedicated servers, 2 player-hosted, 3 a custom server */
 char VrMpCustomServers[512] = "";   /* custom dedicated servers, "host[:port]" joined by ';', newest first */
 int VrFriendsShowDetail = 1, VrFriendsAppearOffline = 0, VrFriendsRestoreNoted = 0, VrFriendsSidebar = 1, VrFriendsSearchable = 1;
@@ -226,6 +227,12 @@ int VrTextureAniso = 0;
 /* Issue #249: 1 = world-anchored 3D volumetric smoke and explosions in all modes,
  * 0 = classic camera-facing flat sprites (default). Live-toggleable. */
 int VrVolumetricExplosions = 0;
+/* Issue #386: gunfire, explosions, sparks and lasers light the world round them
+ * (gevr_dlight.h GEVR_DL_MODE_*): 0 off (default), 1 explosions only, 2 all. Live. */
+int VrDynamicLights = 0;
+/* Graphics -> Fog: 1 Original (default), each level's own fog (on the flat screen
+ * as the cartridge draws it, gfx_pc.cpp gevr_n64_fog_tri); 0 Off, none in any mode. Live. */
+int VrFog = 1;
 /* The CPU performance level asked of the headset as each session begins
  * (XR_EXT_performance_settings): -1 none, 0 power savings, 1 sustained low,
  * 2 sustained high. Unplugged, Quest caps the CPU at the level its governor

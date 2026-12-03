@@ -143,7 +143,7 @@ volatile int g_gevrAppBackgrounded;   /* input.c: SDL's SDL_APP_*BACKGROUND, set
 extern int gevrVrSessionFocused(void);
 static volatile sig_atomic_t gevrWatchdogStackReady;
 static volatile sig_atomic_t gevrWatchdogFrameWait;
-#ifndef _WIN32   /* the PC build's stall log has no stack yet (docs/pc-platforms.md) */
+#if !defined(_WIN32) && !defined(GEVR_WEB)   /* the PC build's stall log has no stack yet (docs/pc-platforms.md) */
 #include <unwind.h>
 #include <dlfcn.h>
 struct gevrBt { uintptr_t pc[32]; int n; };
@@ -193,7 +193,13 @@ static void gevrStackDumpHandler(int sig)
  * storage) and the kernel's memory pressure where it is readable. Logged once
  * a minute while frames run, and at each stall.
  */
-#ifdef _WIN32
+#ifdef GEVR_WEB
+static void gevrLogMemory(s32 level, const char *why)
+{
+	(void)level;
+	(void)why;
+}
+#elif defined(_WIN32)
 #include <windows.h>
 #include <psapi.h>
 static void gevrLogMemory(s32 level, const char *why)
@@ -274,6 +280,7 @@ static void gevrLogMemory(s32 level, const char *why)
 }
 #endif
 
+#ifndef GEVR_WEB
 static void *gevrWatchdog(void *arg)
 {
 	u32 last = 0, stalled = 0, reported = 0, memTick = 0, memFrame = 0;
@@ -347,6 +354,7 @@ static void *gevrWatchdog(void *arg)
 		}
 	}
 }
+#endif   /* !GEVR_WEB */
 
 static void gevrSchedEnsureInit(void)
 {
@@ -356,6 +364,7 @@ static void gevrSchedEnsureInit(void)
 
 	gevrSchedInitDone = 1;
 	osCreateScheduler(&os_scheduler, NULL, 0, 1);
+#ifndef GEVR_WEB
 	{
 		pthread_t t;
 		gevrGameThread = pthread_self();
@@ -366,6 +375,7 @@ static void gevrSchedEnsureInit(void)
 			pthread_detach(t);
 		}
 	}
+#endif
 	osCreateMesgQueue(&gfxFrameMsgQ, gevrFrameMsgBuf, OS_SC_MAX_MESGS);
 	osScAddClient(&os_scheduler, &gfxClient[0], &gfxFrameMsgQ, NULL);
 }
@@ -1022,6 +1032,92 @@ s32 gevrSchedBlockedRecv(OSMesgQueue *mq, OSMesg *msg)
 
 	return 1;
 }
+
+#ifdef GEVR_WEB
+/*
+ * Browser non-blocking frame pump: called once per requestAnimationFrame by
+ * bossWebStep(). Runs audio/music fades, advances the 60 Hz retrace clock,
+ * polls SDL input, and returns 1 when a game tick is due (0 when a high-Hz
+ * display only needs a look redraw or is between 60 Hz ticks).
+ */
+s32 gevrSchedWebBeginTick(void)
+{
+	static u64 nextRetraceUs;
+	static u32 nextRetraceSub;
+	extern void gevrAudioFrame(void);
+
+	gevrSchedEnsureInit();
+	gevrTasksThisFrame = 0;
+
+	if (!gevrVrInitDone) {
+		gevrVrFrameBegin();
+	}
+
+	const u64 now = sysGetMicroseconds();
+	if (nextRetraceUs == 0 || now > nextRetraceUs + 100000ULL) {
+		nextRetraceUs = now;
+		nextRetraceSub = 0;
+	}
+
+	if (now + 2000ULL < nextRetraceUs) {
+		extern int flatRedrawFrame(void);
+		flatRedrawFrame();
+		return 0;
+	}
+
+	u32 slots = 1;
+	while (slots < 4 && now + 2000ULL >= nextRetraceUs + (50000ULL * slots + nextRetraceSub) / 3ULL) {
+		slots++;
+	}
+	{
+		const u64 advance = 50000ULL * slots + nextRetraceSub;
+		nextRetraceUs += advance / 3ULL;
+		nextRetraceSub = (u32)(advance % 3ULL);
+	}
+	gevrRetraceSlots = slots;
+
+	for (u32 slot = 0; slot < slots; slot++) {
+		musicFadeTick();
+	}
+	{
+		const u64 audioNs0 = gevrPerfNs();
+		for (u32 slot = 0; slot < slots; slot++) {
+			gevrAudioFrame();
+		}
+		const u64 ns = gevrPerfNs() - audioNs0;
+		gevrPerfAudioNs += ns;
+		if (ns > gevrPerfAudioPeak) gevrPerfAudioPeak = ns;
+	}
+
+	{
+		extern u32 gevrRetraceClockFrames;
+		extern u64 gevrRetraceClockUs;
+		gevrRetraceClockFrames += slots;
+		gevrRetraceClockUs = now;
+	}
+
+	inputUpdate();
+	joyPoll();
+	if (g_ContInputMessageQueue.validCount == 0) {
+		osContStartReadData(&g_ContInputMessageQueue);
+	}
+
+	os_scheduler.frameCount++;
+	return 1;
+}
+
+void gevrSchedWebPresent(void)
+{
+	if (gevrFrameOpen) {
+		const u64 t0 = gevrPerfNs();
+		videoEndFrame();
+		gevrPerfAdd(2, gevrPerfNs() - t0);
+		gevrFrameOpen = 0;
+		gevrPerfFrameDone();
+	}
+	gevrVrFrameEnd();
+}
+#endif
 
 /*
  * sched.c (excluded) owned the RDP performance counters the LEFTOVERDEBUG speed

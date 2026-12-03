@@ -58,6 +58,11 @@ int netVoteRequested(void);          /* the host asked for the next round's vote
 int netWarmupSettingsPending(void);  /* the host's changes wait for a reload into the warmup (START) */   /* the host's setter would take it (the folder's Scenario list) */
 void netLobbySetHandicapSlot(int slot, int value);   /* a local seat's own (the host's seat: the host's) */
 void netHostSetSlotHandicap(int slot, int value);    /* the host: anyone's */
+/* a player's WATCH NEXT ROUND (docs/spectator.md): whether the slot may ask, whether
+ * it has (the host's answer, with the lobby), and a local seat's ask */
+int netSlotMayWatch(int slot);
+int netSlotWantsToWatch(int slot);
+void netLobbySetWatchSlot(int slot, int want);
 int netGetSlotPing(int slot);
 /* Local host policy. Cap is clamped to 0..80 ms. */
 void netSetHostEqualization(int enabled, unsigned cap_ms);
@@ -80,6 +85,7 @@ int gevrNetSlotLoadout(int slot, int k);
 unsigned char gevrNetItemAt(int idx);
 int netStageEligible(int idx);
 int netActiveDualWield(void);
+int netActiveCopiesPair(void);   /* flat screens: a second gun of a kind makes the pair (deathmatch only) */
 int netActiveFunFlags(void);
 int netActiveLineMode(void);
 int netActiveGunSize(void);
@@ -106,6 +112,10 @@ int netHostCanKickPlayer(int slot);
 int netLobbySlotConnected(int slot);
 int gevrSpectating(void);
 int netPlayerIsSpectator(int slot);
+int netPlayerIsPermanentSpectator(int slot);
+int gevrLocalIsPermanentSpectator(void);
+int netGetSpectatorCount(void);
+int netGetLeadSpectatorSlot(void);
 /*
  * A connected slot's name, or NULL. Declared here because bondview2.c called
  * it with no prototype: C's implicit int return truncated the 64-bit pointer
@@ -117,6 +127,11 @@ int netPlayerInRound(int slot);
 void gevrSpectatorAim(float yaw);
 int netSpectatorTarget(void);
 void netSpectatorFrame(void);
+/* the first seat's watched player, picked by gevr_spectator.c (docs/spectator.md) */
+int netSpectatorCanWatch(int slot);
+int netSpectatorFollowing(void);
+void netSpectatorFollow(int slot);
+void netSpectatorStep(int direction);
 void netSpectatorReset(void);
 void gevrGiveOnlineLoadout(void);
 void gevrEquipOnlineLoadout(void);

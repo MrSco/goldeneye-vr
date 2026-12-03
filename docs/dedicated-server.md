@@ -364,7 +364,7 @@ ROM, so the same ROM and the same build load the same stage. The part list
 can grow if something outside the ROM ever decides the simulation.
 
 It has: a mod campaign (docs/mod-system.md) decides what peers load, so
-protocol 30 adds `NET_CONTENT_MOD`, the mod's content ID or 1 for none, which
+protocol 32 adds `NET_CONTENT_MOD`, the mod's content ID or 1 for none, which
 every peer sends. A server plays the mod campaign named by `CampaignMod=` in
 its goldeneye-vr.ini, and turns away joiners without that mod build after
 telling them which one (`NET_MSG_MOD_REQUIRED`).

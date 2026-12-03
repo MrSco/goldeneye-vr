@@ -1665,6 +1665,17 @@ XRAPI_ATTR XrResult XRAPI_CALL xrEndSession(XrSession)
     return XR_SUCCESS;
 }
 
+// full immersion only: no passthrough to blend over
+XRAPI_ATTR XrResult XRAPI_CALL xrEnumerateEnvironmentBlendModes(XrInstance, XrSystemId, XrViewConfigurationType type,
+                                                                uint32_t cap, uint32_t *count,
+                                                                XrEnvironmentBlendMode *modes)
+{
+    if (type != XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO) return XR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED;
+    XrResult r = vosCopyOut(cap, count, 1);
+    if (cap && r == XR_SUCCESS) modes[0] = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    return r;
+}
+
 XRAPI_ATTR XrResult XRAPI_CALL xrEnumerateReferenceSpaces(XrSession, uint32_t cap, uint32_t *count,
                                                           XrReferenceSpaceType *spaces)
 {

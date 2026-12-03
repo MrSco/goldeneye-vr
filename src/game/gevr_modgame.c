@@ -38,7 +38,7 @@ extern void gunRequestHandWeaponChange(enum GUNHAND hand, s32 nextWeapon, s32 cy
 extern int vr_haptics_ready(void);                                              /* port/vr, port/flat */
 extern void vrHapticsGetRumble(int id, float *amp, float *dur, float *freq);
 extern s32 trigger_haptic_vibration_freq_c(int hand_index, float amplitude, float duration, float frequency);
-#define GEVR_ACTION_MOD 1008   /* port/vr/vr_haptics.h: the player's Mods row */
+#define GEVR_ACTION_MOD 1010   /* port/vr/vr_haptics.h: the player's Mods row */
 extern bool netIsHost(void);
 extern s32 get_cur_playernum(void);
 extern s32 gevrBodyChooseHead(s32 id, s32 head);                   /* chraction.c */

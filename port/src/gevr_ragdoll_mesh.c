@@ -78,11 +78,16 @@ static void rdPatch(RdBody *rd,RdMesh *m)
 int rdCut(RdBody *rd,int part)
 {
     if(part<0 || part>=rd->count || rd->parent[part]<0 || g_RdSkelHuman.cutradius[rd->skel[part]]<=0 || (rd->cuts&(1u<<part)))return 0;
+    /* CE dismember.c: a solid body (multiplayer) stays whole */
+    if(rd->solid)return 0;
     /* A nested list could still load the other piece's matrices. Leave that
      * model joined rather than allow a cut with an unpatched seam. */
     for(int i=0;i<rd->nmeshes;i++)for(int j=0;j<rd->meshes[i].ncommands;j++)
         if(((rd->meshes[i].originalCommands[j].words.w0>>24)&255)==(G_DL&255))return 0;
     rd->cuts|=1u<<part;
+    rd->still[part]=0;
+    rd->shake[part+1]=0;
+    rd->cutpaint[part]=rdPaintColour();
     for(int i=0;i<rd->nmeshes;i++)rdPatch(rd,&rd->meshes[i]);
     rdBuildCaps(rd);
     pdphysRagdollDetach(rd->handle,part);
@@ -167,11 +172,53 @@ static void rdDiscCap(RdBody *rd, int cut, int childside)
     rd->ncaps++; rd->ndiscs++;
 }
 
+/*
+ * CE dismember.c ragdollMergeSharedHoles (Perfect-Dark-CE b0180009): a hole
+ * two cuts share (both legs off on some models: the pelvis is open from hip
+ * to hip, the crotch went with the legs) was split between the two cuts by
+ * nearest cut into two open halves, and each half's fan left the middle
+ * open. Where a cut's border edges don't close into loops of their own (a
+ * vertex used an odd number of times), its hole is joined with the others it
+ * touches and capped as one (group rewritten; merged[cut] = the cut it was
+ * joined to).
+ */
+static void rdMergeSharedHoles(const RdBody *rd, const RdCapBuild *mb, RdEdge **border, int nborder, int *group,
+                               int *uf, int *merged)
+{
+    int *deg = malloc((mb->nverts + 1) * sizeof(int));
+    unsigned char open[RD_PARTS] = {0};
+    if (!deg) return;
+    for (int g = 0; g < rd->count; g++) {
+        if (!(rd->cuts & (1u << g))) continue;
+        memset(deg, 0, mb->nverts * sizeof(int));
+        for (int i = 0; i < nborder; i++) if (group[i] == g) { deg[border[i]->a]++; deg[border[i]->b]++; }
+        for (int i = 0; i < mb->nverts && !open[g]; i++) open[g] = (deg[i] & 1) != 0;
+    }
+    free(deg);
+    for (int i = 0; i < mb->nverts; i++) uf[i] = i;
+    for (int i = 0; i < nborder; i++) uf[rdFind(uf, border[i]->a)] = rdFind(uf, border[i]->b);
+    for (int i = 0; i < nborder; i++) {
+        const int root = rdFind(uf, border[i]->a);
+        int into = -1, anyopen = 0;
+        for (int j = 0; j < nborder; j++) if (group[j] >= 0 && rdFind(uf, border[j]->a) == root) {
+            anyopen |= open[group[j]];
+            if (into < 0) into = group[j];
+        }
+        if (!anyopen || into < 0) continue;
+        for (int j = 0; j < nborder; j++) if (group[j] >= 0 && group[j] != into && rdFind(uf, border[j]->a) == root) {
+            merged[group[j]] = into;
+            group[j] = into;
+        }
+    }
+}
+
 void rdBuildCaps(RdBody *rd)
 {
     rd->ncaps = rd->ndiscs = 0;
     if (!rd->cuts) return;
     unsigned char covered[RD_PARTS][2] = {{0}};
+    int merged[RD_PARTS];   /* a cut whose hole was capped with another's (that one), else -1 */
+    for (int i = 0; i < RD_PARTS; i++) merged[i] = -1;
     RdCapBuild mb = {0};
     int *uf = NULL;
     mb.maxverts = 4096; mb.maxedges = 3 * 4096;
@@ -264,6 +311,7 @@ void rdBuildCaps(RdBody *rd)
                 if (dist < best) { best = dist; group[i] = j; }
             }
         }
+        rdMergeSharedHoles(rd, &mb, border, nborder, group, uf, merged);
         for (int cut = 0; cut < rd->count; cut++) {
             if (!(rd->cuts & (1u << cut))) continue;
             for (int i = 0; i < mb.nverts; i++) uf[i] = i;
@@ -316,6 +364,11 @@ void rdBuildCaps(RdBody *rd)
     }
 done:
     free(uf); free(mb.pos); free(mb.edges);
+    /* A hole capped with another cut's is covered on that side too */
+    for (int cut = 0; cut < rd->count; cut++) if (merged[cut] >= 0) {
+        covered[cut][0] |= covered[merged[cut]][0];
+        covered[cut][1] |= covered[merged[cut]][1];
+    }
     for (int cut = 0; cut < rd->count; cut++) if (rd->cuts & (1u << cut)) {
         if (!covered[cut][1]) rdDiscCap(rd, cut, 1);
         if (!covered[cut][0]) rdDiscCap(rd, cut, 0);
@@ -335,6 +388,7 @@ static int rdBeanCovers(const RdBody *rd, const RdCap *cap)
 
 static Gfx *rdFan(const RdBody *rd, const RdCap *cap, Gfx *gdl)
 {
+    const u32 paint=cap->cut>=0 && cap->cut<rd->count ? rd->cutpaint[cap->cut] : 0;
     Vtx *vertices=dynAllocate((size_t)cap->numedges*3*sizeof(Vtx));
     if(!vertices)return gdl;
     memset(vertices,0,(size_t)cap->numedges*3*sizeof(Vtx));
@@ -345,7 +399,10 @@ static Gfx *rdFan(const RdBody *rd, const RdCap *cap, Gfx *gdl)
             const int matrix=k ? cap->edges[e][k-1].mtx : cap->matrix;
             const s16 *xyz=k ? cap->edges[e][k-1].v : cap->centre;
             for(int j=0;j<3;j++)v->v.ob[j]=xyz[j];
-            v->v.cn[0]=k?90:120; v->v.cn[1]=6; v->v.cn[2]=6; v->v.cn[3]=(u8)rd->alpha;
+            if(paint) {   /* CE: the cut's paint, the centre a little darker (190/255) */
+                for(int j=0;j<3;j++){const u32 c=(paint>>(24-8*j))&255;v->v.cn[j]=(u8)(k ? c : c*190/255);}
+            } else { v->v.cn[0]=k?90:120; v->v.cn[1]=6; v->v.cn[2]=6; }
+            v->v.cn[3]=(u8)rd->alpha;
             if(matrix!=current) {
                 gSPMatrix(gdl++,(void *)(uintptr_t)(0x03000000u+matrix*sizeof(Mtx)),G_MTX_MODELVIEW|G_MTX_LOAD|G_MTX_NOPUSH);
                 current=matrix;
@@ -354,6 +411,73 @@ static Gfx *rdFan(const RdBody *rd, const RdCap *cap, Gfx *gdl)
         }
         gSP1Triangle(gdl++,0,1,2,0);
     }
+    return gdl;
+}
+
+/*
+ * Where two of a piece's Bean rims meet, each fanned from its own cut's joint.
+ * One opening can belong to two cuts: with both thighs off, the bottom of the
+ * coat is one hole, half its rim along each thigh's piece, and the two fans,
+ * one from each hip, left a diamond open between the hips (headset
+ * screenshot, 2026-11-28). The rim points the two share, at most max of them:
+ * a triangle from each across the two joints closes it (rdDrawCaps). The
+ * skin repeats a point per triangle, posed a unit or two apart.
+ */
+#define RD_BRIDGE_NEAR 3   /* model units */
+int rdBeanBridges(const RdBody *rd,int i,int j,s16 out[][3],int max)
+{
+    if(!rd->bean[i].hashub || !rd->bean[j].hashub || rd->bean[i].matrix!=rd->bean[j].matrix
+        || rd->bean[i].piece!=rd->bean[j].piece)return 0;
+    float apart=0;
+    for(int k=0;k<3;k++){const float x=rd->bean[i].hub[k]-rd->bean[j].hub[k];apart+=x*x;}
+    if(apart<4.0f)return 0;   /* the one joint: the fans already meet */
+    /* rims apart (a shoulder's and a hip's) share nothing: their boxes first,
+     * this runs for every pair of a body's rims each time it is drawn */
+    s16 lo[2][3],hi[2][3];
+    for(int r=0;r<2;r++) {
+        const int b=r ? j : i;
+        for(int k=0;k<3;k++){lo[r][k]=32767;hi[r][k]=-32768;}
+        for(int e=0;e<rd->bean[b].nedges;e++)for(int s=0;s<2;s++)for(int k=0;k<3;k++) {
+            const s16 x=rd->bean[b].rim[e][s][k];
+            if(x<lo[r][k])lo[r][k]=x;
+            if(x>hi[r][k])hi[r][k]=x;
+        }
+    }
+    for(int k=0;k<3;k++)
+        if(lo[0][k]-hi[1][k]>RD_BRIDGE_NEAR || lo[1][k]-hi[0][k]>RD_BRIDGE_NEAR)return 0;
+    int n=0;
+    for(int e=0;e<rd->bean[i].nedges && n<max;e++)for(int s=0;s<2 && n<max;s++) {
+        const s16 *p=rd->bean[i].rim[e][s];
+        int found=0;
+        for(int f=0;f<rd->bean[j].nedges && !found;f++)for(int t=0;t<2 && !found;t++) {
+            const s16 *q=rd->bean[j].rim[f][t];
+            found=abs(p[0]-q[0])<=RD_BRIDGE_NEAR && abs(p[1]-q[1])<=RD_BRIDGE_NEAR && abs(p[2]-q[2])<=RD_BRIDGE_NEAR;
+        }
+        for(int o=0;o<n && found;o++)
+            if(abs(p[0]-out[o][0])<=RD_BRIDGE_NEAR && abs(p[1]-out[o][1])<=RD_BRIDGE_NEAR && abs(p[2]-out[o][2])<=RD_BRIDGE_NEAR)found=0;
+        if(found)memcpy(out[n++],p,sizeof(out[0]));
+    }
+    return n;
+}
+
+/* One triangle of a cap: two fans' middles and a rim point, shaded as rdFan's */
+static Gfx *rdBridge(const RdBody *rd,int i,int j,const s16 point[3],Gfx *gdl)
+{
+    const int cut=rd->bean[i].cut,matrix=rd->bean[i].matrix;
+    const u32 paint=cut>=0 && cut<rd->count ? rd->cutpaint[cut] : 0;
+    Vtx *v=dynAllocate(3*sizeof(Vtx));
+    if(!v)return gdl;
+    memset(v,0,3*sizeof(Vtx));
+    for(int k=0;k<3;k++) {
+        const int middle=k<2;
+        for(int c=0;c<3;c++)v[k].v.ob[c]=middle ? (s16)roundf(rd->bean[k ? j : i].hub[c]) : point[c];
+        if(paint) { for(int c=0;c<3;c++){const u32 x=(paint>>(24-8*c))&255;v[k].v.cn[c]=(u8)(middle ? x*190/255 : x);} }
+        else { v[k].v.cn[0]=middle?120:90; v[k].v.cn[1]=6; v[k].v.cn[2]=6; }
+        v[k].v.cn[3]=(u8)rd->alpha;
+    }
+    gSPMatrix(gdl++,(void *)(uintptr_t)(0x03000000u+matrix*sizeof(Mtx)),G_MTX_MODELVIEW|G_MTX_LOAD|G_MTX_NOPUSH);
+    gSPVertex(gdl++,v,3,0);
+    gSP1Triangle(gdl++,0,1,2,0);
     return gdl;
 }
 
@@ -378,7 +502,7 @@ Gfx *rdDrawCaps(RdBody *rd,Gfx *gdl)
     for(int i=0;i<rd->nbean;i++) {
         if (rd->hiddenHead && rd->bean[i].piece == rd->body[2] + 1) continue;
         RdCap cap={0};
-        cap.matrix=rd->bean[i].matrix; cap.numedges=rd->bean[i].nedges;
+        cap.matrix=rd->bean[i].matrix; cap.numedges=rd->bean[i].nedges; cap.cut=rd->bean[i].cut;
         cap.edges=dynAllocate((size_t)cap.numedges*sizeof(*cap.edges));
         if(!cap.edges)continue;
         float centre[3]={0,0,0};
@@ -386,8 +510,13 @@ Gfx *rdDrawCaps(RdBody *rd,Gfx *gdl)
             cap.edges[e][k].mtx=(s16)cap.matrix;
             for(int j=0;j<3;j++){cap.edges[e][k].v[j]=rd->bean[i].rim[e][k][j];centre[j]+=rd->bean[i].rim[e][k][j];}
         }
-        for(int j=0;j<3;j++)cap.centre[j]=(s16)roundf(centre[j]/(cap.numedges*2));
+        for(int j=0;j<3;j++)cap.centre[j]=(s16)roundf(rd->bean[i].hashub ? rd->bean[i].hub[j] : centre[j]/(cap.numedges*2));
         gdl=rdFan(rd,&cap,gdl);
+    }
+    for(int i=0;i<rd->nbean;i++)for(int j=i+1;j<rd->nbean;j++) {
+        s16 points[8][3];
+        const int n=rdBeanBridges(rd,i,j,points,8);
+        for(int k=0;k<n;k++)gdl=rdBridge(rd,i,j,points[k],gdl);
     }
     return gdl;
 }

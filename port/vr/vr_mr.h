@@ -1,0 +1,264 @@
+/*
+ * Mixed Reality (MR) mode for GoldenEye VR (port/vr/vr_mr.cpp).
+ *
+ * A stereo spatial view mode, with optional room passthrough (black void when
+ * Passthrough is off or unavailable on the headset):
+ *   Diorama (GEVR_MR_DIORAMA): shrinks the area around Bond into a tabletop
+ *      miniature floating in front of you, clipped to a bounded cutaway box with
+ *      an indoor ceiling slice and camera sightline cutaway so you can look
+ *      cleanly at Bond from any angle.
+ *
+ * The Window (a portal in your room, GEVR_MR_WINDOW) was scrapped on 2026-12-01; its
+ * saved value plays as Stereo VR (vr_mr_mode).
+ *
+ * Platform strategy:
+ *   The Diorama renders purely via alpha-blended stereo eye swapchains
+ *   (alpha 0 = passthrough room when VrScreenPassthrough is on, else black void;
+ *   alpha 1 = game world). Passthrough backends are isolated behind vr_mr_backend()
+ *   so Meta Quest (XR_FB_passthrough), OpenXR ALPHA_BLEND headsets, and Vision Pro
+ *   all work through the same renderer.
+ */
+#ifndef GEVR_VR_MR_H
+#define GEVR_VR_MR_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum GevrMrMode {
+    GEVR_MR_OFF      = 0,
+    GEVR_MR_WINDOW   = 1,   /* scrapped 2026-12-01: kept so a saved 2 stays the Diorama */
+    GEVR_MR_DIORAMA  = 2,
+    GEVR_MR_COUNT    = 3
+} GevrMrMode;
+
+typedef enum GevrMrBackend {
+    GEVR_MR_BACKEND_NONE           = 0,
+    GEVR_MR_BACKEND_FB_PASSTHROUGH = 1, /* Meta Quest (XR_FB_passthrough) */
+    GEVR_MR_BACKEND_ALPHA_BLEND    = 2, /* OpenXR XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND */
+    GEVR_MR_BACKEND_VISIONOS       = 3  /* Apple Vision Pro mixed immersion */
+} GevrMrBackend;
+
+/* Stencil bit allocation in the multiview GL_DEPTH24_STENCIL8 attachment:
+ *   bit 0 (0x01): Fast3D decal band (gfx_opengl.cpp gevr_band_decal) */
+#define GEVR_STENCIL_DECAL_BIT  0x01u
+
+/* Clamped ranges for persisted MR settings */
+#define VR_MR_DIORAMA_SCALE_MIN   10.0f
+#define VR_MR_DIORAMA_SCALE_MAX  180.0f
+#define VR_MR_DIORAMA_RADIUS_MIN  0.25f
+#define VR_MR_DIORAMA_RADIUS_MAX  2.50f
+#define VR_MR_DIORAMA_ROOF_MIN    1.80f
+#define VR_MR_DIORAMA_ROOF_MAX   12.00f
+
+/* Persisted settings (defined in vr_mr.cpp, stubbed in flat_headset.c) */
+extern int   VrMixedReality;        /* GevrMrMode: 0 Off, 2 Diorama (1, the Window, plays as Off) */
+extern float VrMrDioramaScale;      /* World metres per real metre (e.g. 30 = 1:30 miniature) */
+extern float VrMrDioramaRadius;     /* Tabletop cutaway half-width in real metres */
+extern int   VrMrDioramaRoofCut;    /* 0 = Off, 1 = Dollhouse (all ceilings), 2 = View cutaway only */
+extern float VrMrDioramaRoofHeight; /* Dollhouse ceiling slice height above Bond's floor, game metres */
+extern int   VrMrSpectatorCleanHud; /* 1 = Hide spectator labels/HUD clutter for clean recording */
+extern int   VrMrDioramaAimLine;    /* 1 = a faint line from Bond along his aim to where his shot lands */
+
+/* Capability & backend state */
+void vr_mr_set_alpha_blend_supported(int supported);
+void vr_mr_set_multiplayer(int isMp);
+void vr_mr_set_read_only(int readOnly);
+int  vr_mr_is_read_only(void);
+int  vr_mr_backend(void);
+int  vr_mr_supported(void);
+const char *vr_mr_blocked_reason(void);
+
+/* Active mode queries (safe to call from C game code and C++ renderer) */
+int  vr_mr_mode(void);
+int  vr_mr_active(void);
+int  vr_mr_wants_passthrough(void);
+int  vr_mr_needs_transparent_eye(void);
+int  vr_mr_skip_sky(void);
+int  vr_mr_diorama_active(void);
+int  vr_mr_suppress_head_walk(void);
+int  vr_mr_wants_third_person(void);
+/* The Diorama's aim line (bondview2.c, each frame): play-space ends, or off */
+void vr_mr_set_aim_line(int on, const float from[3], const float to[3]);
+
+/* Placement, grabbing and recenter */
+void vr_mr_recenter(void);
+void vr_mr_grab(int active, float stickX, float stickY, float dt);
+void vr_mr_grab_roof_height(float stickY, float dt);
+int  vr_mr_cycle_roof_cut(void);
+float vr_mr_diorama_view_scale(void);
+int  vr_mr_is_grabbing(void);
+
+/* Diorama camera, room bounds, and GPU cutaway clip matrix */
+void vr_mr_diorama_set_stage_bounds(float minX, float maxX, float minZ, float maxZ);
+void vr_mr_diorama_set_focus(const float bondPos[3], float floorY, int isIndoor, float worldYawDeg);
+int  vr_mr_diorama_camera(float camPos[3], float camLook[3], float camUp[3], float *worldScaleOut);
+int  vr_mr_diorama_bounds(float minWorld[3], float maxWorld[3]);
+int  vr_mr_clip_matrix(const float camPos[3], const float camLook[3], const float camUp[3],
+                       float visScale, float outMat[16]);
+int  vr_mr_diorama_occlusion(const float camPos[3], const float bondPos[3],
+                             float outCam[4], float outBond[4]);
+int  vr_mr_diorama_viewer_yaw(float *yawDegOut);
+void vr_mr_diorama_orbit(float deltaRad);
+void vr_mr_diorama_set_spectator_overview(int active);
+int  vr_mr_diorama_spectator_overview(void);
+void vr_mr_diorama_spectator_input(float leftX, float leftY, float rightX, float rightY, float dt);
+/* A spectator's Diorama, whatever the Play mode (docs/spectator.md): in the headset
+ * (stereo) or on a flat screen, where a virtual head looks on from vr_mr_flat_view */
+void vr_mr_spectator_diorama(int stereo, int flat);
+/* a watch begins (1) or ends (0): its own table size, width and roofs, the viewer's kept */
+void vr_mr_spectator_session(int on);
+void vr_mr_diorama_spectator_pan_to(float worldX, float worldZ);
+float vr_mr_diorama_spectator_fit_scale(void);
+int  vr_mr_flat_diorama_active(void);
+int  vr_mr_head_play(float out[3]);
+void vr_mr_flat_view(float pitchRad, float distM);
+/* a headset spectator's names over the figures, each frame (gevr_spectator.c): cleared,
+ * then one a player; the pointed and followed ones with a stats line */
+enum { VR_MR_TAG_PLAIN = 0, VR_MR_TAG_POINTED = 1, VR_MR_TAG_FOLLOWED = 2, VR_MR_TAG_OFF_FLOOR = 3, VR_MR_TAG_HELD = 4 };
+void vr_mr_spectator_tags_clear(void);
+void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team);
+int  vr_mr_spectator_tag_count(void);
+/* the standings' board beside the table, each frame: hidden, or a title and its rows */
+void vr_mr_spectator_board_hide(void);
+void vr_mr_spectator_board_title(const char *title, const char *clock);
+void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team);
+int  vr_mr_spectator_board_rows(void);
+/* a plucked player's live copy in the spectator's hand (chr.c gevrSpecHeldRender), held as
+ * solo's plucked characters are (a statue turning with the hand): slot -1 none, each tick */
+void vr_mr_spectator_held(int slot, int hand);
+int  vr_mr_spectator_held_view_mtx(int *slot, float outMtx[16]);
+/* a hand's pointer, each frame: mode 0 off, 1 at nothing, 2 at a figure, 3 holding one,
+ * 4 at the arena's floor; from the hand to where it ends (play space) */
+void vr_mr_spectator_pointer(int hand, int mode, const float from[3], const float to[3]);
+
+/* Per-XR-frame head update & GL pass hooks (called from vr_openxr.cpp) */
+void vr_mr_update_head(const float leftPos[3], const float leftQuat[4],
+                       const float rightPos[3], const float rightQuat[4]);
+void vr_mr_set_camera_head_pose(const float pos[3], const float quat[4]);
+void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]);
+void vr_mr_gl_shutdown(void);
+
+/* ============================================================================
+ * Room-Space Scene Surfaces (Meta Quest Space Setup / XR_FB_scene)
+ * ============================================================================ */
+void  vr_mr_scene_clear(void);
+void  vr_mr_scene_set_floor_y(float floorY);
+void  vr_mr_scene_add_platform(float cx, float topY, float cz,
+                               float halfX, float halfZ, float yawRad,
+                               float height, int isFloor);
+void  vr_mr_scene_add_wall(float x0, float z0, float x1, float z1,
+                           float minY, float maxY);
+int   vr_mr_scene_platform_count(void);
+int   vr_mr_scene_wall_count(void);
+unsigned int vr_mr_scene_version(void);
+int   vr_mr_scene_export_mesh(float unitsPerPlayM,
+                              float *outVerts, int maxVerts,
+                              int *outIndices, int maxTris,
+                              int *outVertCount, int *outTriCount);
+/* The scanned room mesh (Quest 3 global mesh), play-space metres, 3 indices a triangle;
+ * replaces the boxes for support, walls and the ragdolls' room. NULL clears it. */
+void  vr_mr_scene_set_mesh(const float *verts, int numVerts, const uint32_t *indices, int numIndices);
+int   vr_mr_scene_mesh_tri_count(void);
+/* the highest ground under (x, z) within the step-up: the room (mesh, else boxes), then
+ * open level palms (a figure dropped on your hand lands there) */
+float vr_mr_scene_support_y(float x, float z, float footY, float maxStepUp);
+void  vr_mr_scene_resolve_walls(float pos[3], float radius, float maxStepUp);
+/* where the Diorama stands (Bond's floor), and whether a table holds it */
+int   vr_mr_diorama_base(float pos[3], int *onTable);
+/* the off hand near the base ring: 1 on it (its grip slides the Diorama), 0 from 20 cm;
+ * the ring shows only then */
+float vr_mr_base_ring_nearness(void);
+
+/* ============================================================================
+ * Plucked Room-Space Characters (Bond + Enemies running & fighting in room)
+ * ============================================================================ */
+#define VR_MR_ROOM_MAX_ACTORS    8
+#define VR_MR_HELD_FIGURE_M      0.30f   /* a figure in the hand: solo's plucked ones, a spectator's */
+#define VR_MR_ROOM_ACTOR_HELD    0
+#define VR_MR_ROOM_ACTOR_FALLING 1
+#define VR_MR_ROOM_ACTOR_GROUND  2
+#define VR_MR_ROOM_ACTOR_DEAD    3
+
+#define VR_MR_GUARD_ACT_IDLE        0
+#define VR_MR_GUARD_ACT_RUN         1
+#define VR_MR_GUARD_ACT_FIRE_STAND  2
+#define VR_MR_GUARD_ACT_FIRE_CROUCH 3
+#define VR_MR_GUARD_ACT_ROLL_LEFT   4
+#define VR_MR_GUARD_ACT_ROLL_RIGHT  5
+#define VR_MR_GUARD_ACT_RELOAD      6
+
+typedef struct GevrMrRoomActor {
+    int   active;
+    int   isBond;
+    int   entityId;     /* 0 = Bond, >0 = guard slot index + 1 */
+    int   state;        /* VR_MR_ROOM_ACTOR_* */
+    int   heldHand;     /* 0 left, 1 right, -1 none */
+    float pos[3];       /* feet position in OpenXR play space, metres */
+    float vel[3];       /* velocity, m/s */
+    float yaw;          /* facing radians: fwd = (-sin(yaw), 0, +cos(yaw)) */
+    float heightM;      /* real height in metres (default 0.30 m) */
+    float hp;           /* 0..100 */
+    float moveSpeed;    /* 0..1 normalized walk/run speed */
+    float moveFwd;      /* -1..+1 forward velocity relative to facing */
+    float moveSide;     /* -1..+1 rightward strafe velocity relative to facing */
+    float shotDir[3];   /* unit direction of last incoming bullet in play space */
+    float woundPos[3];  /* 3D wound position in play space of last incoming bullet */
+    float hitBondDir[3];/* unit direction of guard bullet that hit Bond */
+    float hitFlash;     /* unused (kept for struct compat) */
+    float fireCooldown; /* seconds until next shot */
+    float fireAnim;     /* >0 while holding extended-arm aiming/shooting animation */
+    float deadTimer;    /* seconds since dying */
+    float aiTimer;      /* AI strafe/retarget timer */
+    float strafeDir;    /* -1 or +1 */
+    int   guardAction;  /* VR_MR_GUARD_ACT_* */
+    int   lastHitPart;  /* GoldenEye HIT_* body part of last hit (e.g. HIT_HEAD=8, HIT_CHEST=15) */
+    int   hatShotOff;   /* 1 once this guard's hat has been shot off */
+    int   firing;       /* 1 on frame actor fires */
+    int   justDamaged;  /* 1 on frame actor took a hit */
+    int   justDied;     /* 1 on frame actor died */
+    int   justLostHat;  /* 1 on frame guard's hat was shot off */
+    int   justReloaded; /* 1 on frame guard started reloading */
+    int   justHitBond;  /* 1 on frame guard bullet actually struck Bond */
+} GevrMrRoomActor;
+
+void vr_mr_room_clear(void);
+unsigned int vr_mr_room_clear_count(void);
+void vr_mr_reset_scene(void);
+void vr_mr_pluck_begin_frame(void);
+void vr_mr_pluck_add_candidate(int entityId, int isBond,
+                               const float worldPos[3], const float viewPos[3],
+                               float visScale);
+void vr_mr_pluck_set_aim(float aimX, float aimY);
+void vr_mr_pluck_input(int leftGrip, int rightGrip,
+                       float moveX, float moveY, float turnX, int fireBtn,
+                       float dt);
+void vr_mr_room_bond_fire_shot(float damage);
+void vr_mr_room_kill_bond(void);
+void vr_mr_room_set_guard_weapon(int slot, int isAuto, float shotIntervalSec,
+                                 int burstMin, int burstMax, float burstPauseSec,
+                                 int magSize);
+int  vr_mr_room_actor_count(void);
+int  vr_mr_room_bond_active(void);
+int  vr_mr_room_is_plucked(int entityId);
+int  vr_mr_room_get_actor(int slot, GevrMrRoomActor *out);
+void vr_mr_room_set_muzzle(int slot, const float muzzlePlay[3]);
+int  vr_mr_room_actor_view_mtx(int slot, float outMtx[16]);
+int  vr_mr_room_space_to_view_mtx(float unitsPerPlayM, float outMtx[16]);
+int  vr_mr_view_to_play(const float viewPos[3], float outPlay[3]);
+int  vr_mr_world_to_play(const float worldPos[3], float outPlay[3]);
+int  vr_mr_pluck_take_haptic(int hand, float *ampOut, float *durOut);
+int  vr_mr_pluck_grip_busy(void);
+int  vr_mr_offhand_state(float *scaleOut, int *grippingOut);
+/* either hand's arm in the Diorama (gunfire.c gevrMrRenderOffHand): 1 drawn, its scale and
+ * whether it grips. The off hand (0, the watch arm) inside the game world; a spectator's
+ * either hand also while it points or holds a player. Solo's hand 1 holds the gun: none. */
+int  vr_mr_hand_state(int hand, float *scaleOut, int *grippingOut);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* GEVR_VR_MR_H */

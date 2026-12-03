@@ -62,16 +62,18 @@ def build_core():
     # unrelated game/world function bodies: the headless fixture has no renderer.
     source=(ROOT/"port/src/net/net_core.c").read_text(encoding="utf-8")
     masked=re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',lambda m:"".join("\n" if c=="\n" else " " for c in m.group()),source,flags=re.S)
-    keep={"netResetLobbyState","netIsHost","netGetState","netGetConnectedPlayerCount","netGetMaxPlayers","netPlayerInRound","netVoiceSameGroup","netVoiceModeForPair","netTeamRosterReady","netGetSlotTeam","netGetSlotPing","netSlotIsSpectator","netVoiceSlotSpectating","netTeamScore","netSetSlotTeam","netLobbySetConfig","netLobbySetReady","netHostRoundEnded","netStageEligible","netLatchRoundSettings","netValidConfig","netWriteRoundSettings","netReadRoundSettings","netSendMatchSnapshot","netHostLost","netForgetPlayerScore","netClearVotes","netBroadcastBuf","netBroadcastPacket","netBroadcastLobbyState","netCancelRound","netSendCountdown"}
+    keep={"netResetLobbyState","netIsHost","netGetState","netGetConnectedPlayerCount","netGetContenderCount","netGetMaxPlayers","netPlayerInRound","netVoiceSameGroup","netVoiceModeForPair","netTeamRosterReady","netGetSlotTeam","netGetSlotPing","netSlotIsSpectator","netVoiceSlotSpectating","netTeamScore","netSetSlotTeam","netLobbySetConfig","netLobbySetReady","netHostRoundEnded","netStageEligible","netLatchRoundSettings","netValidConfig","netWriteRoundSettings","netReadRoundSettings","netSendMatchSnapshot","netHostLost","netForgetPlayerScore","netClearVotes","netBroadcastBuf","netBroadcastPacket","netBroadcastLobbyState","netCancelRound","netSendCountdown"}
     keep.update({"netLobbyCanLaunch","netRoundRosterReady","netLocalReady","gevrNetSetReady","netActiveFunFlags","netActiveLineMode","netActiveGunSize","netActiveMovementSpeed","gevrNetConfigGet","gevrNetConfigSet","netConfigTakeScenario","gevrNetScenarioAccepted","netSessionCount","netStageLoadCount","netLobbyReturnCount","netVoteRequested","netWarmupSettingsPending","netScheduleRound","netAllLoaded","netReadyProgress","netHostStartRoundNow","netHostContinue","netIsActive","netDamageAllowed","netSetSlotChoosing","netSlotChoosing","netSlotChoosingSeen","netApplyAmmoPacket","netObjectByIndex","netSnapshotObjectType","netSendAmmoState"})
     keep.update({"netInvalidateHitSlot","netClearHostHits","netSetHostEqualization","netGetHostEqualization","netHostBaseDelayMs","netGetSlotHostDelayMs","netHostEqualizationText","netTransitionRoundPhase","netBroadcastRoundPhase","netObserveHitMove","netHitReportAllowed","netProcessHitReport","netExecuteHostHit","netQueueHostHit","netDrainHostHits","netSlotOccupied","netSendHitReport"})
     keep.update({"netStartPad","netStartPadShare","netBroadcastVotes","netClearVotes","netTeamScore","netGetSlotTeam","netSetSlotTeam","netVoiceModeForPair"})
-    keep.update({"netConfigSlots","netLobbyMinPlayers", "netCoopSession", "gevrCoopFastReinforcements"})
+    keep.update({"netConfigSlots","netLobbyMinPlayers", "netCoopSession", "gevrCoopFastReinforcements", "netActiveDualWield", "netActiveCopiesPair"})
     keep.update({"netJoinStartsSpectating", "netReceiveStageReady", "netLobbyHostLaunchMatch", "netSendMatchStartTo", "netHordeActive", "netHordeRunning", "netAllPlayersLoaded", "netHordeAdmitPlayers", "netMpPlayerCount", "netGetPlayingCount",
                  "netHordeSetupBreak", "netHordeRestartPending", "netHordeHostCanStart", "netHordeHostStart", "netHordeStartWave"})
+    keep.update({"netReceiveLobbyReady","netHostCanStartRound","netBeginRoundReset","netBroadcastRoundPhase","netHostRestartWarmup","netDedicatedSeat","netSlotIsPermanentSpectator","netLocalIsPermanentSpectator","netPlayerIsPermanentSpectator","gevrLocalIsPermanentSpectator","netGetSpectatorCount","netGetLeadSpectatorSlot","netLocalIsLeadSpectator","netSetJoinAsSpectator","netGetJoinAsSpectator","netMigrationGiveUpNow","netSetDedicated","netIsDedicated","netContentPart","netContentPartName","netContentWrite","netContentDiffers","netClientContentRefused","netTakeJoinRefusal"})
+    keep.update({"netLobbySlotConnected","netWarmupSettingsChanged","netWatcherWantsIn","netWatcherRoom","netAdmitWatchers","netSlotMayWatch","netSlotWantsToWatch","netPlayerWantsOut","netSetSlotWatch","netLobbySetWatchSlot","netRetireWatchers","netTryHostStartRequest","netHostRoundTick","netHostReturnToLobby","netStageLoaded","netWarmupSecondsLeft","netHostStartRequested","netHostRequestVotes","netRoundNoticeText","netRoundNoticeTextFit","netBroadcastRoundNotice","netReceiveRoundNotice","netGetVote","netResolveVotes","netTallyBallot","netRotationPick","netBallotSize","netHostKickPlayer","netHostDropSlot","netClientKickDisconnected","netBroadcastAllVotes"})
+    keep.update({"netApplyLoadingTimeouts","netSlotLoading","netPeerTimeouts","netNoteStall","netAnnounceSlotLeft","netGetSlotName"})
     keep.update({"netSendModMessage","netReceiveMod","netReadModName"})   # mods' messages (NET_MSG_MOD)
-    keep.update({"netReceiveLobbyReady","netHostCanStartRound","netBeginRoundReset","netBroadcastRoundPhase","netHostRestartWarmup","netDedicatedSeat","netSetDedicated","netIsDedicated","netContentPart","netContentPartName","netContentWrite","netContentDiffers","netClientContentRefused","netTakeJoinRefusal","netModPart","netSendModRequired","netReceiveModRequired","netReadPrintable","netModRefusalText","netModPlayRefusal","netModPlayRefusalText"})
-    keep.update({"netLobbySlotConnected","netWarmupSettingsChanged","netTryHostStartRequest","netHostRoundTick","netHostReturnToLobby","netStageLoaded","netWarmupSecondsLeft","netHostStartRequested","netHostRequestVotes","netRoundNoticeText","netRoundNoticeTextFit","netBroadcastRoundNotice","netReceiveRoundNotice","netGetVote","netResolveVotes","netTallyBallot","netRotationPick","netBallotSize","netHostKickPlayer","netHostDropSlot","netClientKickDisconnected","netBroadcastAllVotes"})
+    keep.update({"netModPart","netSendModRequired","netReceiveModRequired","netReadPrintable","netModRefusalText","netModPlayRefusal","netModPlayRefusalText"})   # the mod's content part and play modes
     keep.update({"netHostCanKickPlayer","netReceiveClientCaps","netSendClientCaps","netHostRemoveOldForNoRadar","netRoundLoadStage","netRoundFullMap","netRoundMatchesLoadedMap"})
     keep.update({"netLocalInputClass","netInputClassName","netInputIsFlat","netGetFlatPlayerCount","netSendInputClass","netClientInputTick","netReceiveInputClass"})
     keep.update({"netSlotInputNow","netHostInputTableTick","netReceiveInputClasses","netGetSlotInputClass"})
@@ -126,12 +128,27 @@ def build_fixture(name, source=None, source_ref=None):
                 "void matrix_4x4_set_position(", "void matrix_scalar_multiply(", "void matrix_4x4_multiply_homogeneous(")),
             ("src/game/chrprop.c", ("void chrpropReparent(", "void chrpropDetach(", "void chrpropDelist(",
                 "void chrpropActivate(", "void chrpropEnable(")),
-            ("src/game/chr.c", ("PropRecord *chrGetEquippedWeaponProp(",)),
-            ("src/game/propobj.c", ("void sub_GAME_7F03FDA8(", "void propobjSetDropped(", "void objDetach(", "s32 objDrop(")),
-            ("port/src/net/net_coop.c", ("static u8 coopWeaponOf(", "static void coopSyncHand(")),
+            ("src/game/chr.c", ("PropRecord *chrGetEquippedWeaponProp(", "void chrDropItems(ChrRecord *self)\n{")),
+            ("src/game/propobj.c", ("void sub_GAME_7F03FDA8(", "void propobjSetDropped(", "void objDetach(", "s32 objDrop(",
+                "void objChangeShading(", "static StandTile *gevrCoopGunTile(", "void gevrCoopGunPlace(", "void gevrCoopGunFly(",
+                "s32 gevrCoopGunKick(", "WeaponObjRecord* weaponCreate(", "bool objIsCollectable(PropDefHeaderRecord *obj)")),
+            ("src/game/loadobjectmodel.c", ("ObjectRecord *setupFindObjForReuse(",)),
+            ("port/src/net/net_coop.c", ("s32 gevrCoopGuardDropSeed(", "static u8 coopWeaponOf(", "static void coopSyncHand(",
+                "static void coopHeaderSlot(struct netbuf *b, u8 type, int slot)"+chr(10)+"{",
+                "int gevrCoopSharedGadget(s32 item)"+chr(10)+"{")),
         ):
             functions.extend(function(path, signature) for signature in signatures)
+        # #374: one gun for the party, the production tracking whole (net_coop.c)
+        coop=(ROOT/"port/src/net/net_coop.c").read_text(encoding="utf-8")
+        start=coop.index("/*\n * A guard's dropped gun is one gun for the party")
+        functions.insert(0, coop[start:coop.index("static void coopSyncHand(", start)])
+        # #380: the pickup test whole, with the macro that names its refusals
+        props_text=(ROOT/"src/game/propobj.c").read_text(encoding="utf-8")
+        tick_start=props_text.index("#ifdef GEVR\n/* co-op (#380): which check turned a pickup down")
+        functions.append(props_text[tick_start:props_text.index("#undef OBJTICK_REFUSE", tick_start)+len("#undef OBJTICK_REFUSE")])
         fixture=fixture.replace("/* INSERT_PRODUCTION_DROP_FUNCTIONS */", "\n\n".join(functions))
+        # #377: objFree's word to the party's records, in the fixture's objFreePermanently
+        fixture=fixture.replace("/* INSERT_PRODUCTION_FREE_HOOK */", function("src/game/propobj.c", "    if (canregen == 0)\n    {\n        extern void gevrCoopObjectFreed"))
         fixture=fixture.replace("/* INSERT_PRODUCTION_DROP_TICK */", function("src/game/chr.c", "        if (chr->hidden & CHRHIDDEN_DROP_HELD_ITEMS)"))
         puppet=function("port/src/net/net_coop.c", "void netCoopPuppetTick(")
         dying=next(line.strip() for line in puppet.splitlines() if "bool dying =" in line)
@@ -172,7 +189,7 @@ def build_fixture(name, source=None, source_ref=None):
             'static s32 gevrBodyItemKept(','static s32 gevrBodyChoicesFor('))
         fixture=fixture.replace('/* INSERT_BODY_INVENTORY */',bridge)
         inventory=(ROOT/'src/game/bondinv.c').read_text(encoding='utf8')
-        start=inventory.index('int bondinvAddWeaponByProp(')
+        start=inventory.index('#ifdef GEVR /* copy pairs */')   # the copy pairs' bookkeeping, then bondinvAddWeaponByProp
         end=inventory.index('#ifdef GEVR',inventory.index('    return added;',start))
         fixture=fixture.replace('/* INSERT_PICKUP */',inventory[start:end])
         start=panel.index('static s32 gevrMultiplayerCuff(')
@@ -265,6 +282,8 @@ def build_fixture(name, source=None, source_ref=None):
         args += ["-I"+str(ROOT/"include/PR")]
     if name == "hand_native":
         args += [str(ROOT/'port/src/gevr_bodyslot.c')]
+    if name == "coop_drop_native":
+        args += [str(ROOT/'port/src/net/netbuf.c')]
     args += [str(path),"-o",str(NATIVE/f"{name}{SUFFIX}")]
     result=subprocess.run(args,cwd=ROOT,capture_output=True,text=True)
     if result.returncode: raise RuntimeError(result.stderr)
@@ -311,6 +330,8 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_clock_offsets_and_bounds(self): self.assertEqual(self.lib.test_clock_math(),0)
     def test_timestamp_and_life_packet_roundtrips(self): self.assertEqual(self.lib.test_timing_protocol(),0)
     def test_owner_damage_and_respawn_packets(self): self.assertEqual(self.core.test_core_owner_packets(),0)
+    def test_loading_peers_keep_a_long_timeout(self): self.assertEqual(self.core.test_core_loading_timeouts(),0)
+    def test_a_player_leaving_is_named_on_screen(self): self.assertEqual(self.core.test_core_left_notice(),0)
     def test_clock_exchange_authentication(self): self.assertEqual(self.core.test_core_clock_exchange(),0)
     def test_lobby_returns_votes_and_pending_settings(self): self.assertEqual(self.core.test_core_lobby_returns(),0)
     def test_pre_match_lobby_start_warmup_and_return(self): self.assertEqual(self.core.test_core_match_lobby(),0)
@@ -343,8 +364,19 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_horde_setup_break_and_host_settings(self): self.assertEqual(self.core.test_core_horde_setup(),0)
     def test_coop_guard_drops_detach_and_activate(self): self.assertEqual(self.coop_drops.test_coop_guard_drops(),0)
     def test_coop_guard_hand_removal_and_replacement(self): self.assertEqual(self.coop_drops.test_coop_guard_hand_changes(),0)
-    def test_coop_guard_pickups_remain_individual(self): self.assertEqual(self.coop_drops.test_coop_guard_pickups_are_local(),0)
+    def test_coop_guard_gun_lies_where_the_hosts_does(self): self.assertEqual(self.coop_drops.test_coop_guard_gun_rest(),0)   # 374
+    def test_coop_guard_gun_is_one_for_the_party(self): self.assertEqual(self.coop_drops.test_coop_guard_gun_taken(),0)   # 374
+    def test_coop_guard_gun_shot_moves_on_every_screen(self): self.assertEqual(self.coop_drops.test_coop_guard_gun_shot(),0)   # 377
+    def test_coop_guard_keys_and_gadgets_keep_their_paths(self): self.assertEqual(self.coop_drops.test_coop_guard_gun_items(),0)   # 374
     def test_horde_guard_weapons_do_not_accumulate(self): self.assertEqual(self.coop_drops.test_horde_guard_guns_are_bounded(),0)
+    def test_coop_guard_guns_are_thrown_alike(self): self.assertEqual(self.coop_drops.test_coop_guard_drop_throw(),0)   # 374
+    def test_coop_shared_gun_is_not_evicted_on_one_screen(self): self.assertEqual(self.coop_drops.test_coop_shared_gun_not_evicted(),0)   # 377
+    def test_coop_freed_gun_forgets_its_record(self): self.assertEqual(self.coop_drops.test_coop_freed_gun_forgets_its_record(),0)   # 377
+    def test_coop_living_guard_drop_reaches_every_screen(self): self.assertEqual(self.coop_drops.test_coop_live_guard_drop(),0)   # 377
+    def test_coop_guard_key_shows_on_every_screen(self): self.assertEqual(self.coop_drops.test_coop_guard_key_drop(),0)   # 379
+    def test_coop_shot_pickup_moves_on_every_screen(self): self.assertEqual(self.coop_drops.test_coop_pickup_shot(),0)   # 377
+    def test_coop_late_joiner_sees_the_partys_guns(self): self.assertEqual(self.coop_drops.test_coop_late_join_guns(),0)   # 377
+    def test_coop_shared_gun_can_be_picked_up(self): self.assertEqual(self.coop_drops.test_coop_shared_gun_pickup(),0)   # 380
     def test_solo_warmup_pending_options_restart(self): self.assertEqual(self.core.test_core_solo_restart(),0)
     def test_connected_roster_and_spectator_load_ack(self): self.assertEqual(self.core.test_core_connected_roster(),0)
     def test_first_and_next_round_warmup_timers(self): self.assertEqual(self.core.test_core_warmup_lifecycle(),0)
@@ -356,9 +388,10 @@ class MultiplayerNativeTests(unittest.TestCase):
         # the HELLO turns the joiner (and each guest seat) away by its class, after naming the mod
         source=(ROOT/"port/src/net/net_core.c").read_text(encoding="utf-8")
         hello=source[source.index("const uint32_t differs = netContentDiffers(&buf);"):source.index("/* The same name back on a new connection")]
-        self.assertIn("const uint32_t modPlay = netModPlayRefusal(input);",hello)
+        # every seat, a watcher's too, after "VR players only" and the hand reload rule
+        self.assertIn("for (; ms < total_req && !modPlay; ms++) modPlay = netModPlayRefusal(seat_input[ms]);",hello)
         self.assertIn("netSendModRequired(peer);\n                    enet_peer_disconnect_later(peer, modPlay);",hello)
-        self.assertIn("netModPlayRefusal(seat_input[1 + e])",hello)
+        self.assertLess(hello.index("NET_DISCONNECT_HAND_RELOAD"),hello.index("netModPlayRefusal(seat_input[ms])"))
     def test_mod_messages_routed_and_checked(self): self.assertEqual(self.core.test_core_mod_messages(),0)
     def test_mod_shared_pickups_routed(self): self.assertEqual(self.core.test_core_mod_pickups(),0)
     def test_mod_attachments_routed(self): self.assertEqual(self.core.test_core_mod_attach(),0)
@@ -373,6 +406,7 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_host_pending_and_active_teams(self): self.assertEqual(self.core.test_core_teams(),0)
     def test_per_player_handicaps(self): self.assertEqual(self.core.test_core_handicaps(),0)
     def test_pve_teammates_voice_full_volume(self): self.assertEqual(self.core.test_core_pve_voice_teammates(),0)
+    def test_pve_hands_follow_solo_rules(self): self.assertEqual(self.core.test_core_pve_hands(),0)
     def test_closing_door_escape_preserves_entry_collision(self): self.assertEqual(self.lib.test_door_escape(),0)
     def test_combat_allocator_canaries_and_merge(self): self.assertEqual(self.allocator.test_vtxstore(),0)
     def test_wreck_store_holds_largest_prop_shot_again(self): self.assertEqual(self.allocator.test_wreck_store(),0)
@@ -418,6 +452,10 @@ class MultiplayerNativeTests(unittest.TestCase):
         self.assertEqual(self.lib.test_same_name_reconnect(1000,3001),1)
         self.assertEqual(self.lib.test_same_name_reconnect(0,100),1)
     def test_latency_expiry_and_host_migration(self): self.assertEqual(self.core.test_core_latency_and_migration(),0)
+    def test_permanent_spectator_role_and_migration(self): self.assertEqual(self.core.test_core_permanent_spectator(),0)
+    def test_watcher_ready_plays_next_round(self): self.assertEqual(self.core.test_core_watcher_joins(),0)
+    def test_spectator_is_no_one_to_play(self): self.assertEqual(self.core.test_core_spectator_not_a_player(),0)
+    def test_player_watches_next_round(self): self.assertEqual(self.core.test_core_player_watches(),0)
     def test_packet_roundtrip_and_all_truncations(self): self.assertEqual(self.lib.test_protocol(),0)
     def test_invalid_config_and_player_counts(self): self.assertEqual(self.lib.test_config_validation(),0)
     def test_proximity_falls_silent(self):

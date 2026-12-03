@@ -3396,8 +3396,12 @@ s32 getTileRoom(StandTile *tile)
 }
 
 
+#ifdef GEVR
+extern f32 sub_GAME_7F0B4F9C(s32 arg0);
+#else
 //incorrect here so that both this and sub_GAME_7F0B4F9C match
 extern s32 sub_GAME_7F0B4F9C(u8 arg0) ;
+#endif
 
 s32 sub_GAME_7F0B2FE0(StandTile *tile)
 {
@@ -3434,7 +3438,7 @@ s32 sub_GAME_7F0B3044(void) {
     f32 temp_f0;
 
     sp1C = 0;
-    if (((dynGetFreeGfx() < 0x1000) || (dynGetFreeVtx() < 0x1000)) && (*D_800413D0 == 0)) {
+    if (((dynGetFreeGfx(NULL) < 0x1000) || (dynGetFreeVtx() < 0x1000)) && (*D_800413D0 == 0)) {
         D_800413C0 = 0.0f;
         D_800413C4 = 0.0f;
         D_800413C8 = D_800413CC;

@@ -143,6 +143,22 @@ int main(void)
     CHECK(n == 5 && !has(GEVR_SETUP_AI_ALLY) && hostonly[at(GEVR_SETUP_HORDE_MAP)] && ids[n - 1] == GEVR_SETUP_DROP_OUT &&
           !has(GEVR_SETUP_FULL_MENU) && !has(GEVR_SETUP_NEXT_MAP), "Horde, a guest: no ally offered, the host's rows read-only, DROP OUT");
 
+    /* a player's Watch Next Round: their own row, never at the host's seat or a split screen's */
+    s = dm(0);
+    s.watch = 1;
+    n = gevrMpOptionsRowSet(&s, ids, hostonly);
+    CHECK(has(GEVR_SETUP_WATCH) && !hostonly[at(GEVR_SETUP_WATCH)], "a player may ask to watch from the next round");
+    s.host = 1;
+    n = gevrMpOptionsRowSet(&s, ids, hostonly);
+    CHECK(!has(GEVR_SETUP_WATCH), "the host's seat plays");
+    s.host = 0;
+    s.split = 1;
+    n = gevrMpOptionsRowSet(&s, ids, hostonly);
+    CHECK(!has(GEVR_SETUP_WATCH), "a split screen watches only by leaving");
+    s = dm(0);
+    n = gevrMpOptionsRowSet(&s, ids, hostonly);
+    CHECK(!has(GEVR_SETUP_WATCH), "no row unless the seat may ask");
+
     /* every combination stays within the table and lists no row twice */
     for (int bits = 0; bits < (1 << 10); bits++)
     {

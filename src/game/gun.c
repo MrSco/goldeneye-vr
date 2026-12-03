@@ -55,6 +55,32 @@ s32 g_gevrMotionThrowActive[2] = { 0, 0 };
 struct coord3d g_gevrMotionThrowVel[2];
 
 /*
+ * #384: the throw aim help (bondview2.c gevrMotionThrowAssist) on a motion
+ * throw's velocity, from where the item leaves (the hand,
+ * throw_item_pos_related) and with Bond's own movement that the throw adds
+ * after, as below.
+ */
+static void gevrMotionThrowAssistAt(s32 hand, struct coord3d *vel)
+{
+    extern void gevrMotionThrowAssist(s32 hand, struct coord3d *vel, const struct coord3d *src, const struct coord3d *carry);
+    struct PropRecord *pp = getCurrentPlayerProp();
+    struct coord3d *prev = getCurrentPlayerPrevPos();
+    struct coord3d src, carry;
+
+    src.f[0] = g_CurrentPlayer->hands[hand].throw_item_pos_related.m[3][0];
+    src.f[1] = g_CurrentPlayer->hands[hand].throw_item_pos_related.m[3][1];
+    src.f[2] = g_CurrentPlayer->hands[hand].throw_item_pos_related.m[3][2];
+    carry.f[0] = carry.f[1] = carry.f[2] = 0.0f;
+    if (g_ClockTimer > 0 && pp != NULL && prev != NULL)
+    {
+        carry.f[0] = (pp->pos.f[0] - prev->f[0]) / g_GlobalTimerDelta;
+        carry.f[1] = (pp->pos.f[1] - prev->f[1]) / g_GlobalTimerDelta;
+        carry.f[2] = (pp->pos.f[2] - prev->f[2]) / g_GlobalTimerDelta;
+    }
+    gevrMotionThrowAssist(hand, vel, &src, &carry);
+}
+
+/*
  * Online projectiles, after Perfect Dark port-net's SVC_PROP_SPAWN with
  * GEVR's owner -> host -> peers relay. The owner's spawner sends its spawn
  * point, velocity and orientation; the other headsets run the same spawner
@@ -2423,8 +2449,11 @@ static Gfx *gevrReloadLabelOn(Gfx *gdl, s32 hand, const Mtxf *gun)
             if (gevrReloadSaddleShown(hand, shell, &hover))
                 gdl = gevrDrawInteractionRing(gdl, shell, 3.0f, (hover ? GEVR_RELOAD_READY_TINT : GEVR_RELOAD_TINT) | 0xE0);
         }
+        /* green with the hand on it or at it, as the saddle's shell (bondview2.c gevrRackPointHover) */
+        extern s32 gevrRackPointHover(s32 gunHand);
         if (gevrRackPointShown(hand, rack, &held))
-            gdl = gevrDrawInteractionRing(gdl, rack, 3.0f, (held ? GEVR_RELOAD_READY_TINT : GEVR_RELOAD_TINT) | 0xE0);
+            gdl = gevrDrawInteractionRing(gdl, rack, 3.0f,
+                                          (held || gevrRackPointHover(hand) ? GEVR_RELOAD_READY_TINT : GEVR_RELOAD_TINT) | 0xE0);
     }
     if (label <= GEVR_RELOAD_LABEL_NONE || label >= GEVR_RELOAD_LABEL_COUNT
         || up < 1e-6f || D_800364CC < 1e-6f) return gdl;
@@ -7147,6 +7176,7 @@ void generate_player_thrown_grenade(s32 hand)
         throw_speed_vec.f[1] = g_gevrMotionThrowVel[hand].y;
         throw_speed_vec.f[2] = g_gevrMotionThrowVel[hand].z;
         g_gevrMotionThrowActive[hand] = 0;
+        gevrMotionThrowAssistAt(hand, &throw_speed_vec);   /* #384: the throw aim help */
     }
     else
 #endif
@@ -7259,6 +7289,7 @@ void generate_player_thrown_knife(s32 hand)
         throw_speed_vec.f[1] = g_gevrMotionThrowVel[hand].y;
         throw_speed_vec.f[2] = g_gevrMotionThrowVel[hand].z;
         g_gevrMotionThrowActive[hand] = 0;
+        gevrMotionThrowAssistAt(hand, &throw_speed_vec);   /* #384: the throw aim help */
     }
     else
 #endif
@@ -7387,6 +7418,7 @@ void generate_player_thrown_object(s32 hand)
         throw_speed_vec.f[1] = g_gevrMotionThrowVel[hand].y;
         throw_speed_vec.f[2] = g_gevrMotionThrowVel[hand].z;
         g_gevrMotionThrowActive[hand] = 0;
+        gevrMotionThrowAssistAt(hand, &throw_speed_vec);   /* #384: the throw aim help */
     }
     else
 #endif

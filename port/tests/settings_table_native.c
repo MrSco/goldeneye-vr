@@ -65,9 +65,10 @@ int main(void)
     check(gevrSettingDefault(id) == 5 && gevrSettingPositions(id) == 14, "turn speed: 45..240 by 15, default 120");
     gevrSettingSet(id, gevrSettingDefault(id));
     check(VrSmoothTurnSpeed == 120, "turn speed's Reset is 120");
-    id = find("Throw gaze");
-    gevrSettingSet(id, 3); text(id, t);
-    check(!strcmp(t, "30%"), "throw gaze reads as a percentage");
+    id = find("Throw aim help");
+    gevrSettingSet(id, 6); text(id, t);
+    check(!strcmp(t, "30%"), "throw aim help reads as a percentage, by 5%");
+    check(gevrSettingDefault(id) == 7, "throw aim help's default is 35% (#384)");
     id = find("Vignette");
     gevrSettingSet(id, 0); text(id, t);
     check(!strcmp(t, "Off (default)"), "vignette's zero reads Off, its default");
@@ -81,7 +82,7 @@ int main(void)
     VrUseSnapTurn = 0;
     id = find("Screen size");
     gevrSettingSet(id, gevrSettingPositions(id) - 1);
-    check(VrScreenFov == 110 && VrScreenDistance == 3, "screen size resizes the screen, keeping its distance");
+    check(VrScreenFov == 180 && VrScreenDistance == 3, "screen size resizes the screen, keeping its distance (up to 180 for a curved one)");
     id = find("Refresh");
     check(gevrSettingPositions(id) == 4, "refresh: Auto and the headset's three rates");
     gevrSettingSet(id, 3); text(id, t);
@@ -208,6 +209,23 @@ int main(void)
     check(VrVolumetricExplosions == 1 && !strcmp(t, "Volumetric"), "explosions switch live to Volumetric");
     gevrSettingSet(id, 0);
     check(VrVolumetricExplosions == 0, "explosions switch back to Classic");
+    /* Dynamic lights (#386): live, Off by default, three choices */
+    id = find("Dynamic lights");
+    check(gevrSettingIndex(id) == 0 && VrDynamicLights == 0, "dynamic lights default to Off");
+    gevrSettingSet(id, 1); text(id, t);
+    check(VrDynamicLights == 1 && !strcmp(t, "Explosions"), "dynamic lights: explosions only");
+    gevrSettingSet(id, 2); text(id, t);
+    check(VrDynamicLights == 2 && !strcmp(t, "On"), "dynamic lights: every source");
+    gevrSettingSet(id, 0);
+    check(VrDynamicLights == 0, "dynamic lights back Off");
+    /* Fog: live, the levels' own (Original) by default, Off in every mode */
+    id = find("Fog");
+    text(id, t);
+    check(gevrSettingIndex(id) == 1 && VrFog == 1 && !strcmp(t, "Original"), "fog defaults to Original");
+    gevrSettingSet(id, 0); text(id, t);
+    check(VrFog == 0 && !strcmp(t, "Off"), "fog switches live to Off");
+    gevrSettingSet(id, 1);
+    check(VrFog == 1, "fog back to Original");
     id = find("Movement speed");
     gevrSettingSet(id, 2); text(id, t);
     check(!strcmp(t, "100% (default)") && VrMovementSpeed == 0, "movement speed 100% is the normal mode");
@@ -227,6 +245,8 @@ int main(void)
     /* The launcher's places: Play holds the play mode, third person, stats, the speedrun timer, the ghost race and the volumes;
      * the watch face is on Hands; the ally has its own sub-tab; gun size is a cheat. */
     {
+        VrPlayMode = 0;
+        VrMixedReality = 0;
         static const char *const play[] = { "Play mode", "Third person", "  Distance", "  Height", "  Shoulder", "Show stats",
                                             "Speedrun timer", "Ghost race", "Master volume", "Music", "Sound effects" };
         int ids[48], n = gevrSettingSectionRows(GEVR_LSEC_PLAY, GEVR_SET_LAUNCHER, ids, 48);
@@ -236,6 +256,43 @@ int main(void)
             gevrSettingInfo(ids[i], &info);
             check(!strcmp(info.label, play[i]), "Play's rows in order");
         }
+        /* Unified Play mode: Flat screen, Stereo VR, Diorama (the Window was scrapped 2026-12-01) */
+        int pm = find("Play mode");
+        check(gevrSettingPositions(pm) == 3, "Play mode has 3 views: Flat screen, Stereo VR, Diorama");
+        gevrSettingSet(pm, 2);
+        check(VrPlayMode == 1 && VrMixedReality == 2, "Play mode 2 selects Diorama");
+        check(gevrSettingBlocked(find("Third person")) != NULL, "Diorama is third person by itself (the row is flat-screen only)");
+        VrMixedReality = 1;
+        check(gevrSettingIndex(pm) == 1, "A saved Window shows as Stereo VR");
+        gevrSettingSet(pm, 2);
+        check(gevrSettingShown(find("Diorama scale")) == 1, "Diorama sub-rows show in Diorama mode");
+        {
+            GevrSettingInfo dinfo;
+            gevrSettingInfo(find("Diorama scale"), &dinfo);
+            check(dinfo.launcherSection == GEVR_LSEC_MR && dinfo.section == GEVR_SEC_DISPLAY,
+                  "Diorama tuning rows live in Comfort & display > Mixed reality in launcher, keeping General uncrowded");
+            /* Verify Diorama scale reaches 1:180 for large multiplayer arenas */
+            int ds = find("Diorama scale");
+            gevrSettingSet(ds, gevrSettingPositions(ds) - 1);
+            check(VrMrDioramaScale == 180.0f, "Diorama scale reaches 1:180 max");
+            gevrSettingSet(ds, gevrSettingDefault(ds));
+        }
+        /* Strict online anti-cheat gating: active/late-join players locked out; ONLY permanent spectators unlocked */
+        s_net = 1; s_permSpec = 0;
+        check(gevrSettingPositions(pm) == 2 && gevrSettingIndex(pm) == 1, "Online combatant/late-join locked to Flat/Stereo VR");
+        check(gevrSettingShown(find("Diorama scale")) == 0 && gevrSettingShown(find("Clean HUD")) == 0,
+              "Online combatant/late-join hides Diorama & spectator controls");
+        gevrSettingSet(pm, 2);
+        check(VrMixedReality == 0, "Online combatant/late-join cannot force Diorama via Play mode");
+        s_permSpec = 1;
+        check(gevrSettingPositions(pm) == 3, "Permanent spectator unlocks the Diorama");
+        gevrSettingSet(pm, 2);
+        check(VrPlayMode == 1 && VrMixedReality == 2, "Permanent spectator can enter Diorama");
+        check(gevrSettingShown(find("Diorama scale")) == 1 && gevrSettingShown(find("Clean HUD")) == 1,
+              "Permanent spectator sees Diorama scale and Clean HUD");
+        s_net = 0; s_permSpec = 0;
+        gevrSettingSet(pm, 0);
+        check(VrPlayMode == 0 && VrMixedReality == 0, "Play mode 0 returns to Flat screen");
         GevrSettingInfo info;
         gevrSettingInfo(find("Watch face"), &info);
         check(info.launcherSection == GEVR_LSEC_HANDS && info.section == GEVR_SEC_DISPLAY, "watch face: Hands, in game Display");

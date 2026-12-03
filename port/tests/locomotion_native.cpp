@@ -56,8 +56,17 @@ static bool s_eyePresent, s_eyeRec, s_flatRec, s_eyeReady, s_eyeSpilled, s_eyeCl
 static int s_eyeHand=-1, boundProgram=1, current_framebuffer=0;
 static float s_eyeProj[16], s_eyeHeadP[2], s_eyePresentationVP[16], s_eyePresentDelta[16];
 static std::vector<ShaderProgram*> s_eyePresentationPrograms;
+/* gfx_opengl.cpp's views frame (split screen, spectators: docs/high-refresh.md): off here */
+#define GEVR_VIEW_NONE 8
+static bool s_viewMode;
+static float s_viewProj[GEVR_VIEW_NONE + 1][16], s_viewVP[GEVR_VIEW_NONE + 1][16];
+static inline int gevr_cur_view(void) { return GEVR_VIEW_NONE; }
 static std::vector<int> s_eyeDraws, s_eyeVolBatches, s_eyeOptics;
+static std::vector<float> s_interpFloats;      // frames between ticks (gevr_interp.c): the recording clears them
+static std::vector<uint16_t> s_interpSlots;
 static uint32_t s_eyeKept, s_eyeMerged;
+static uint32_t s_eyeRecGen;   // gevr_interp_rewrite: each recording's rewrites are written anew
+static uint32_t s_eyeApart, s_eyeApartMesh;   // eye-merge: joins only the slots refused (Show stats)
 static int VrShowStats;
 static void vr_log(const char*, ...) {}
 struct GevrEyeMesh { int vao; };   /* gfx_opengl.cpp: a static mesh draw kept for the redraw */
@@ -512,6 +521,23 @@ static void ceilingContinuity() {
     gameCeilingDrop=0;
 }
 
+/* A clock seeded by a late frame (the first after a teleport or a load) moves back
+ * to the first frame that shows it, past the pump's 2 ms slack; inside the slack it
+ * stays (docs/high-refresh.md: a late seed held the objects' blend a tick back). */
+static void lateSeed() {
+    GevrLocomotionHistory h{};
+    float p[3]={0,0,0}, tracking[3]={0,0,0};
+    const int64_t tick=1000000000LL/60, base=2000000000;   // the clock's own sixtieth
+    assert(gevrLocomotionSnapshot(&h,p,tracking,0,0,base+9000000,6944444));   // 9 ms late
+    p[0]=1;
+    assert(gevrLocomotionSnapshot(&h,p,tracking,0,1,base+tick+1000000,6944444)==1);   // 1 ms late
+    assert(h.count==2 && h.anchorTime==base+3000000);   // back to the slack's edge
+    assert(h.poses[0].time==base+3000000 && h.poses[1].time==base+3000000+tick);
+    p[0]=2;
+    assert(gevrLocomotionSnapshot(&h,p,tracking,0,2,base+2*tick+1500000,6944444)==1);
+    assert(h.anchorTime==base+3000000);   // within the slack: unchanged
+}
+
 int main() {
     /* Runtime periods can differ by a few ns from the rounded nominal period.
      * 8,333,332 ns must still select two 120 Hz frames, not three. */
@@ -527,10 +553,12 @@ int main() {
     for (int hz:{72,80,90,120}) for (float speed:{-2.f,0.f,2.f}) collisionContinuity(hz,speed,0.3f);
     for (int hz:{72,80,90,120}) { collisionCadence(hz); collisionCadence(hz,-30000); }
     ceilingContinuity();
+    lateSeed();
     std::puts("PASS: 72/80/90/120 Hz cadence, physical/head separation, yaw wrap, stops/stalls/resets");
     std::puts("PASS: production XR fresh/redraw continuity, current head/hands, teleport and screen reset");
     std::puts("PASS: production fresh-draw uniforms, controller/HUD exclusion, scope-state cleanup, C linkage");
     std::puts("PASS: clamp/reset reasons, timeline lag, wall jitter/sliding/retreat and blocked physical movement");
     std::puts("PASS: physical collision rebase, late contact clipping, retreat, forward/back wall slides and fresh/redraw continuity at all rates");
     std::puts("PASS: ceiling clearance after fresh/redraw head rise, with immediate physical ducking");
+    std::puts("PASS: a clock seeded by a late frame moves back to the earliest arrival past the slack");
 }

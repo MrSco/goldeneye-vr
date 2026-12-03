@@ -26,7 +26,7 @@ static void check(bool ok, const char *what) {
 namespace {
 
 struct FakeBackend {
-    unsigned binds[40][4] = {};   /* input.h CK_TOTAL_COUNT: the pad's 32, CK_RESTART and CK_CROUCH */
+    unsigned binds[41][4] = {};   /* input.h CK_TOTAL_COUNT: the pad's 32, CK_RESTART, CK_CROUCH and the spectator's 7 */
     int lastKey = 0;
     bool capture = false;
     int saveCount = 0;
@@ -73,7 +73,7 @@ struct FakeBackend {
     }
 
     unsigned getClassBind(unsigned ck, bool pad, int slot) const {
-        if (ck >= 40 || slot < 0 || slot >= 2) return 0;
+        if (ck >= 41 || slot < 0 || slot >= 2) return 0;
         int seen = 0;
         for (int i = 0; i < 4; i++) {
             const unsigned vk = binds[ck][i];
@@ -86,7 +86,7 @@ struct FakeBackend {
     }
 
     void setClassBind(unsigned ck, bool pad, int slot, unsigned vk) {
-        if (ck >= 40 || slot < 0 || slot >= 2) return;
+        if (ck >= 41 || slot < 0 || slot >= 2) return;
         unsigned mine[2] = {0, 0}; int nm = 0;
         unsigned other[4] = {0}; int no = 0;
         for (int i = 0; i < 4; i++) {
@@ -122,7 +122,7 @@ struct FakeBackend {
     // Serialize/deserialize like inputSaveBinds/inputLoadBinds
     std::map<unsigned, std::string> saveStrings() const {
         std::map<unsigned, std::string> out;
-        for (unsigned ck = 0; ck < 40; ck++) {
+        for (unsigned ck = 0; ck < 41; ck++) {
             std::string s;
             for (int b = 0; b < 4; b++) {
                 if (binds[ck][b]) {
@@ -190,7 +190,7 @@ static GevrKeybindApi makeApi() {
     a.setBind = [](unsigned ck, bool pad, int slot, unsigned vk) { g_b.setClassBind(ck, pad, slot, vk); };
     a.resetBinds = [](bool pad) {
         FakeBackend def; def.setDefaults();
-        for (unsigned ck = 0; ck < 40; ck++) {
+        for (unsigned ck = 0; ck < 41; ck++) {
             g_b.setClassBind(ck, pad, 0, 0); g_b.setClassBind(ck, pad, 0, 0);
             if (unsigned v0 = def.getClassBind(ck, pad, 0)) g_b.setClassBind(ck, pad, 0, v0);
             if (unsigned v1 = def.getClassBind(ck, pad, 1)) g_b.setClassBind(ck, pad, 1, v1);
@@ -225,7 +225,8 @@ static GevrKeybindApi makeApi() {
     return a;
 }
 
-static void checkLayout(const char *label, float winW, float winH, float scale, float boxW, float boxH, bool separateXY) {
+static void checkLayout(const char *label, float winW, float winH, float scale, float boxW, float boxH, bool separateXY,
+                        int tables = GEVR_KEYBIND_TABLES_BOTH) {
     ImGui::CreateContext();
     auto &io = ImGui::GetIO();
     io.IniFilename = nullptr;
@@ -242,6 +243,7 @@ static void checkLayout(const char *label, float winW, float winH, float scale, 
     GevrKeybindUiState ui;
     ui.separateXY = separateXY;
     ui.separateInit = true;
+    ui.tables = tables;
 
     for (int page = 0; page < 2; page++) {
         ImGuiWindow *box = nullptr;
@@ -386,10 +388,13 @@ int main() {
     checkLayout("PC window (1280x720)",     1280.0f, 720.0f, 1.5f, 1244.0f, 540.0f, true);
     checkLayout("VR panel (1280x960)",      1280.0f, 960.0f, 2.2f, 1244.0f, 670.0f, false);
     checkLayout("VR panel (1280x960)",      1280.0f, 960.0f, 2.2f, 1244.0f, 670.0f, true);
-    checkLayout("Pause overlay (1244x560)", 1280.0f, 960.0f, 2.2f, 1244.0f, 560.0f, false);
-    checkLayout("Pause overlay (1244x560)", 1280.0f, 960.0f, 2.2f, 1244.0f, 560.0f, true);
-    checkLayout("Pause Controls sub-tab (1244x510)", 1280.0f, 960.0f, 2.2f, 1244.0f, 510.0f, false);
-    checkLayout("Pause Controls sub-tab (1244x510)", 1280.0f, 960.0f, 2.2f, 1244.0f, 510.0f, true);
+    /* the in-game pause has room for one table: play's, or the spectator's while watching (vr_pause_menu.cpp) */
+    for (int tables = GEVR_KEYBIND_TABLES_PLAY; tables <= GEVR_KEYBIND_TABLES_SPECTATOR; tables++) {
+        checkLayout("Pause overlay (1244x560)", 1280.0f, 960.0f, 2.2f, 1244.0f, 560.0f, false, tables);
+        checkLayout("Pause overlay (1244x560)", 1280.0f, 960.0f, 2.2f, 1244.0f, 560.0f, true, tables);
+        checkLayout("Pause Controls sub-tab (1244x510)", 1280.0f, 960.0f, 2.2f, 1244.0f, 510.0f, false, tables);
+        checkLayout("Pause Controls sub-tab (1244x510)", 1280.0f, 960.0f, 2.2f, 1244.0f, 510.0f, true, tables);
+    }
 
     std::printf("PASS: PC keybinds (capture, Esc cancel, Del clear, duplicates, wheel up/down defaults, "
                 "save/load round-trip, 5 campaign labels, and no-scroll layout at PC/VR/pause sizes)\n");

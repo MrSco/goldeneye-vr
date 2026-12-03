@@ -184,8 +184,9 @@ s32 get_difficulty_for_objective(s32 objectiveIndex)
 
 
 //horrible hack to get ai matching, but it does correctly refrence this func with 2 params
-#ifdef __APPLE__
-/* Mach-O has no weak aliases (clang ignores the pragma there): a real one (iOS) */
+#if defined(__APPLE__) || defined(__EMSCRIPTEN__)
+/* Mach-O has no weak aliases (clang ignores the pragma there): a real one (iOS). WebAssembly
+ * has them, but checks signatures: chrai.c calls this with two arguments, the alias takes one */
 OBJECTIVESTATUS get_status_of_objective(s32 objectiveNum);
 s32 objectiveGetStatus_WEAK(s32 objectiveNum, s32 unused)
 {
@@ -371,12 +372,22 @@ OBJECTIVESTATUS get_status_of_objective(s32 objectiveNum) //#MATCH
 
 
 
+#ifdef GEVR
+s32 g_gevrObjectivesDone;   /* bondview2.c gevr_cheat.txt "objdone": a test's way to a mission's end */
+#endif
+
 bool objectiveIsAllComplete(void)
 {
     DIFFICULTY objdiff;
     DIFFICULTY curdiff;
     int objective;
-    
+
+#ifdef GEVR
+    if (g_gevrObjectivesDone)
+    {
+        return TRUE;
+    }
+#endif
     for (objective = 0; objective < objectiveGetCount(); objective++)
     {
         objdiff = get_difficulty_for_objective(objective);

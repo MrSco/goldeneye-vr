@@ -137,7 +137,7 @@ static void modelSetScale(Model *m, f32 scale) { (void)m; (void)scale; }
 static void modelCalculateRwDataLen(ModelFileHeader *h) { (void)h; }
 static Model *modelmgrInstantiateModel(ModelFileHeader *h) { weapon_model.obj = h; return &weapon_model; }
 static void modelSetAnimTranslationScale(Model *m, f32 value) { (void)m; (void)value; }
-static void setsuboffset(Model *m, struct coord3d *value) { (void)m; (void)value; }
+void setsuboffset(Model *m, struct coord3d *value) { (void)m; (void)value; }
 static void setsubroty(Model *m, f32 value) { (void)m; (void)value; }
 static void modelSetAnimPlaySpeed(Model *m, f32 value, f32 flag) { (void)m; (void)value; (void)flag; }
 static void modelSetAnimation(Model *m, struct ModelAnimation *a, int flip, f32 start, f32 speed, f32 merge) {
@@ -155,7 +155,7 @@ static void set_cur_player_viewport_size(int w, int h) { (void)w; (void)h; }
 void viSetViewPosition(s16 w, s16 h) { (void)w; (void)h; }
 void frontChangeMenu(MENU menu, s32 reload) { (void)reload; changed_menu = menu; }
 static void set_cursor_to_stage_solo(int stage) { (void)stage; }
-static void select_ramrom_to_play(void) { changed_menu = -2; }
+void select_ramrom_to_play(void) { changed_menu = -2; }
 u16 joyGetButtonsPressedThisFrame(s8 player, u16 buttons) { (void)player; (void)buttons; return 0; }
 /* INSERT_ADVANCE */
 

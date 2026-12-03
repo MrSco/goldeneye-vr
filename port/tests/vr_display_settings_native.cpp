@@ -18,8 +18,10 @@ extern "C" {
 int gevrGexCampaignOff = 0; // gevr_romlayout.c: a hack campaign's GE-X switch-off
 int VrICloudSync = 1, VrICloudPacks = 0;   // gevr_settings.c: iCloud sync (#279), saved by vr_settings.cpp
 float VrScreenDistance = 2, VrScreenFov = 70, VrScreenHeight = 0;
-int VrScreenCurved = 1;
+float VrScreenCurve = 1.0f;
 int VrScreenPassthrough = 0;
+int VrMixedReality = 0, VrMrDioramaRoofCut = 1, VrMrSpectatorCleanHud = 0, VrMrDioramaAimLine = 1;
+float VrMrDioramaScale = 30.0f, VrMrDioramaRadius = 1.15f, VrMrDioramaRoofHeight = 2.5f;
 int vr_passthrough_supported(void) { return 1; }
 float inputRumbleGetStrength(int) { return 1; }
 void inputRumbleSetStrength(int, float) {}
@@ -280,12 +282,29 @@ int main(int argc, char **argv) {
         assert(VrCampaign == std::atoi(argv[2]));
         return 0;
     }
+    if (argc > 1 && std::strcmp(argv[1], "mr_write") == 0) {
+        VrMixedReality = std::atoi(argv[2]);
+        VrMrDioramaScale = (float)std::atof(argv[3]);
+        VrMrDioramaRadius = (float)std::atof(argv[4]);
+        VrMrDioramaRoofCut = std::atoi(argv[5]);
+        vrSettingsSave();
+        return 0;
+    }
+    if (argc > 1 && std::strcmp(argv[1], "mr_read") == 0) {
+        auto close = [](float a, float b, float eps) { float d = a - b; return d < eps && d > -eps; };
+        assert(VrMixedReality == std::atoi(argv[2]));
+        assert(close(VrMrDioramaScale, (float)std::atof(argv[3]), 0.2f));
+        assert(close(VrMrDioramaRadius, (float)std::atof(argv[4]), 0.02f));
+        assert(VrMrDioramaRoofCut == std::atoi(argv[5]));
+        return 0;
+    }
     if (argc == 1) {
         assert(VrFastReinforcements == 0);
         assert(VrCoopFastReinforcements == 0);
         assert(VrRefreshRate == initial); // No DisplayHz, including the obsolete RefreshRate key.
         assert(VrWatchFaceStatus == GEVR_WATCH_FACE_ON && VrWatchGesturePause == 1);
         assert(VrScreenPassthrough == 0);
+        assert(VrMixedReality == 0 && VrMrDioramaRoofCut == 1);
     } else if (std::strcmp(argv[1], "write") == 0) {
         VrRefreshRate = std::atoi(argv[2]);
         vrSettingsSave();

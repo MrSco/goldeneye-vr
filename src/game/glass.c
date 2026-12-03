@@ -2,6 +2,9 @@
 #include <limits.h>
 #include <music.h>
 #include "glass.h"
+#ifdef GEVR
+#include "gevr_interp.h"
+#endif
 #include "image_bank.h"
 #include "lv.h"
 #include "math_atan2f.h"
@@ -133,6 +136,10 @@ void sub_GAME_7F0A1DA0(coord3d *pos, coord3d *xaxis, coord3d *yaxis, coord3d *za
 /**
  * Creates a triangular shard of glass.
  */
+#ifdef GEVR
+/* the views each shard slot's shard has been drawn in since it was filled (gevrInterpFirstShow) */
+static u16 s_gevrShardShown[256];
+#endif
 void glassCreateShard(coord3d* pos, f32 rotX, f32 shard_size)
 {
     /**
@@ -210,6 +217,11 @@ void glassCreateShard(coord3d* pos, f32 rotX, f32 shard_size)
     ptr_shattered_window_pieces[g_NextShardNum].angvel.y = (randomGetNext() * (1.0f / (f32)UINT_MAX)) * SHARD_ANGVEL_SCALE;
     ptr_shattered_window_pieces[g_NextShardNum].angvel.z = (randomGetNext() * (1.0f / (f32)UINT_MAX)) * SHARD_ANGVEL_SCALE;
 
+#ifdef GEVR
+    if ((u32)g_NextShardNum < 256u) {
+        s_gevrShardShown[g_NextShardNum] = 0;   /* a new shard in the slot (GEVR_INTERP_TAG_FRESH) */
+    }
+#endif
     g_NextShardNum++;
     if (g_NextShardNum >= SHATTERED_WINDOW_PIECES_BUFFER_LEN) {
         g_NextShardNum = 0;
@@ -292,12 +304,22 @@ Gfx *glassRenderShards(Gfx *gdl)
 
             matrix_4x4_f32_to_s32(&mtxf, (Mtxf *)mtx);
 
+#ifdef GEVR
+            /* frames between ticks (docs/high-refresh.md): a falling shard is this shard */
+            gDPNoOpTag(gdl++, GEVR_INTERP_TAG_SHARD(i));
+            if (i < 256 && gevrInterpFirstShow(&s_gevrShardShown[i], g_gevrInterpDrawView, 0)) {
+                gDPNoOpTag(gdl++, GEVR_INTERP_TAG_FRESH);   /* the ring took the slot again */
+            }
+#endif
             gSPMatrix(gdl++, osVirtualToPhysical(mtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
             gSPVertex(gdl++, osVirtualToPhysical(&WINDOW_PIECE(i)->v1x), 3, 0);
             gSP1Triangle(gdl++, 0, 1, 2, 0);
         }
     }
     #undef WINDOW_PIECE
+#ifdef GEVR
+    gDPNoOpTag(gdl++, GEVR_INTERP_TAG_NONE);
+#endif
 
     gSPClearGeometryMode(gdl++, G_LIGHTING | G_TEXTURE_GEN);
     /* (u32) truncated these matrix pointers into the display list. Use the

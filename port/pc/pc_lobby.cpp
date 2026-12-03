@@ -5,15 +5,19 @@
  * The launcher (port/vr/vr_launcher.cpp) sends it one-line commands and reads
  * one-line events, through pc_services.cpp as it reaches Java on the Quest:
  *
- *   create|visibility|name|version|stage|weapons|maxPlayers[|vrOnly[|campaign]]   CREATED|code|ownerToken
+ *   create|visibility|name|version|stage|weapons|maxPlayers[|vrOnly[|campaign[|transport]]]   CREATED|code|ownerToken
  *   resume|code|ownerToken|maxPlayers|phase|players[|name]     CREATED|code|ownerToken
  *   refresh|players|open[|maxPlayers[|vrOnly[|flatPlayers]]]   devices|key@build,...   reload|handOnly|buttonPlayers
  *   phase|warmup|players   stop   leave
- *   list|version[|inputClass[|hideFlat]]
+ *   list|version[|inputClass[|hideFlat[|transport]]]
  *       LIST_BEGIN, LOBBY|code|name|stage|weapons|players|max|phase|flatPlayers|vrOnly|campaign|dedicated|handOnly|buttonPlayers, LIST_END
- *   join|code|version[|inputClass]   JOINED|joinId|user|credential
+ *   join|code|version[|inputClass]   JOINED|joinId|user|credential|hostTransport
+ *   quickplay|version|inputClass[|hideFlat[|campaign[|transport]]]   QUICKPLAY_JOIN|code|name, QUICKPLAY_HOST
  * (vrOnly and inputClass: "VR players only"; a flat player neither sees nor joins one.
- *  flatPlayers and hideFlat: a VR player may hide games with flat players in them)
+ *  flatPlayers and hideFlat: a VR player may hide games with flat players in them.
+ *  transport, from the launcher: what this build speaks, "both" with WebRTC (net_ice.cpp)
+ *  and none without; the service then lists browser-hosted games for it. hostTransport:
+ *  what the game's host speaks, "webrtc" for a browser, so the launcher picks the link)
  *   offer|sdp64         answer|joinId|sdp64
  *   (polled)            HOST_PEER|id|offer64|user|credential, ANSWER|joinId|sdp64,
  *                       LOBBY_LOST|code|why, ERROR|message
@@ -202,12 +206,30 @@ private:
         }
     }
 
+    static bool validTransport(const std::string &t) { return t == "juice" || t == "webrtc" || t == "both"; }
+
+    // What a game's host speaks (GET /v1/lobbies/:code): "webrtc" for a browser host,
+    // "both" or "juice" for a native one. An older service or a failed look-up: juice,
+    // as every host spoke before.
+    std::string lobbyTransport(const std::string &code, int version)
+    {
+        try {
+            const std::string reply = http("GET", base() + "/" + code + "?version=" + std::to_string(version), nullptr, "");
+            jspan obj;
+            jsonParse(reply, &obj);
+            const std::string t = jsonGetStr(obj, "transport", "juice");
+            return validTransport(t) ? t : "juice";
+        } catch (const HttpError &) {
+            return "juice";
+        }
+    }
+
     void execute(const std::string &raw)
     {
         const std::vector<std::string> f = splitBar(raw);
         const std::string &c = f[0];
         if (c == "create") {
-            if (f.size() < 7 || f.size() > 9) return;
+            if (f.size() < 7 || f.size() > 10) return;
             stop();
             name_ = f[2];
             lastKeepalive_ = nowMs();
@@ -225,7 +247,9 @@ private:
             devicesKnown_ = false;
             if (vrOnly_ >= 0) pendingCreate_ += std::string(",\"vrOnly\":") + (vrOnly_ ? "true" : "false");
             // the game's campaign (gevr_romlayout.h GEVR_CAMPAIGN_*): a ROM hack's co-op game says which
-            if (f.size() == 9) pendingCreate_ += ",\"campaign\":" + std::to_string(atoi(f[8].c_str()));
+            if (f.size() >= 9) pendingCreate_ += ",\"campaign\":" + std::to_string(atoi(f[8].c_str()));
+            // what the host speaks ("both": it answers a browser's WebRTC offer too); none is juice
+            if (f.size() == 10 && validTransport(f[9])) pendingCreate_ += ",\"transport\":" + q(f[9]);
             pendingCreate_ += "}";
             registerPending();
         } else if (c == "stop") {
@@ -305,6 +329,7 @@ private:
             const int version = atoi(f.size() > 1 ? f[1].c_str() : "0");
             std::string input = f.size() > 2 && !f[2].empty() ? "&inputClass=" + std::to_string(atoi(f[2].c_str())) : "";
             if (f.size() > 3 && f[3] == "1") input += "&hideFlat=1";
+            if (f.size() > 4 && validTransport(f[4])) input += "&transport=" + f[4];
             const std::string reply = http("GET", base() + "?version=" + std::to_string(version) + input, nullptr, "");
             jspan obj, rows, row;
             jsonParse(reply, &obj);
@@ -338,13 +363,14 @@ private:
             std::string body = "{\"version\":" + std::to_string(atoi(f[2].c_str()));
             if (f.size() == 4 && !f[3].empty()) body += ",\"inputClass\":" + std::to_string(atoi(f[3].c_str()));
             body += "}";
+            const std::string hostTransport = lobbyTransport(requested, atoi(f[2].c_str()));
             const std::string reply = http("POST", base() + "/" + requested + "/joins", &body, "");
             jspan obj;
             jsonParse(reply, &obj);
             joinId_ = jsonGetStr(obj, "id");
             joinToken_ = jsonGetStr(obj, "joinToken");
             code_ = requested;
-            push("JOINED|" + joinId_ + "|" + relayCredentials("{\"id\":" + q(joinId_) + "}", joinToken_));
+            push("JOINED|" + joinId_ + "|" + relayCredentials("{\"id\":" + q(joinId_) + "}", joinToken_) + "|" + hostTransport);
         } else if (c == "offer") {
             if (f.size() != 2 || joinId_.empty()) return;
             const std::string body = "{\"sdp\":" + q(decode64(f[1])) + "}";
@@ -356,6 +382,69 @@ private:
             if (f.size() != 3 || !hosting_) return;
             const std::string body = "{\"sdp\":" + q(decode64(f[2])) + "}";
             http("PUT", base() + "/" + code_ + "/joins/" + f[1] + "/answer", &body, ownerToken_);
+        } else if (c == "quickplay") {
+            // quickplay|version|inputClass[|hideFlat[|campaign[|transport]]]
+            const int version = atoi(f.size() > 1 ? f[1].c_str() : "0");
+            const std::string inputClassStr = f.size() > 2 ? f[2] : "";
+            const bool hideFlat = f.size() > 3 && f[3] == "1";
+            const int campaign = f.size() > 4 ? atoi(f[4].c_str()) : 0;
+            const std::string transport = f.size() > 5 && validTransport(f[5]) ? f[5] : "";
+            std::string body = "{\"version\":" + std::to_string(version);
+            if (!inputClassStr.empty()) body += ",\"inputClass\":" + std::to_string(atoi(inputClassStr.c_str()));
+            if (hideFlat) body += ",\"hideFlat\":true";
+            if (!transport.empty()) body += ",\"transport\":" + q(transport);
+            body += ",\"campaign\":" + std::to_string(campaign) + "}";
+            bool matched = false;
+            try {
+                const std::string reply = http("POST", base() + "/quickplay", &body, "");
+                jspan obj;
+                jsonParse(reply, &obj);
+                const std::string action = jsonGetStr(obj, "action");
+                const std::string roomCode = jsonGetStr(obj, "code");
+                const std::string roomName = clean(jsonGetStr(obj, "name"));
+                if (action == "join" && !roomCode.empty()) {
+                    push("QUICKPLAY_JOIN|" + roomCode + "|" + roomName);
+                    matched = true;
+                } else if (action == "host") {
+                    push("QUICKPLAY_HOST");
+                    matched = true;
+                }
+            } catch (const HttpError &) {
+                // Server endpoint not yet deployed or unreachable: fall back to client-side list matching.
+            }
+            if (!matched) {
+                std::string qstr = "?version=" + std::to_string(version);
+                if (!inputClassStr.empty()) qstr += "&inputClass=" + std::to_string(atoi(inputClassStr.c_str()));
+                if (hideFlat) qstr += "&hideFlat=1";
+                if (!transport.empty()) qstr += "&transport=" + transport;
+                const std::string reply = http("GET", base() + qstr, nullptr, "");
+                jspan obj, rows, row;
+                jsonParse(reply, &obj);
+                std::string bestCode, bestName;
+                int bestScore = -1;
+                if (jsonGet(obj, "lobbies", &rows)) {
+                    for (int i = 0; jsonAt(rows, i, &row); i++) {
+                        const int players = jsonGetInt(row, "players", 0);
+                        const int maxP = jsonGetInt(row, "maxPlayers", 0);
+                        const int camp = jsonGetInt(row, "campaign", 0);
+                        const std::string code = jsonGetStr(row, "code");
+                        const std::string phase = jsonGetStr(row, "phase", "waiting");
+                        const bool dedicated = jsonGetBool(row, "dedicated", false);
+                        if (code.empty() || maxP <= 0 || players >= maxP || camp != campaign) continue;
+                        // Prefer populated open rooms, then dedicated servers, then waiting lobbies
+                        int score = players * 100 + (dedicated ? 25 : 0) + (phase == "warmup" || phase == "lobby" ? 10 : 0);
+                        if (score > bestScore) {
+                            bestScore = score;
+                            bestCode = code;
+                            bestName = clean(jsonGetStr(row, "name"));
+                        }
+                    }
+                }
+                if (!bestCode.empty())
+                    push("QUICKPLAY_JOIN|" + bestCode + "|" + bestName);
+                else
+                    push("QUICKPLAY_HOST");
+            }
         }
     }
 

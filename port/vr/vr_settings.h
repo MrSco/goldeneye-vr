@@ -65,6 +65,7 @@ void vrSyncGuestSeatConfigs(void);
 // VrMpVisibility: 0 public, 1 private, 2 friends only (listed to the host's friends).
 extern int VrMpStage, VrMpWeaponSet, VrMpChr, VrMpVisibility, VrMpVrOnly, VrMpHideFlat;
 extern int VrMpHandReloadOnly, VrMpHideButton;   // the host's "Hand reload only"; the Join list's filter
+extern int VrMpAllowSpectators;                  // host: allow permanent voluntary spectators (default on)
 // The Join page's server choice (0 all games, 1 dedicated servers, 2 player-hosted,
 // 3 a custom server) and the custom servers typed there, "host[:port]" joined by ';'.
 extern int VrMpServerFilter;
@@ -173,6 +174,8 @@ extern int VrEyeMsaa;           // eye images' anti-aliasing: 1 off, 2 samples (
 extern float VrRenderScale;     // Resolution: eye images over the headset's size, next start; 0 = the config's
 extern int VrTextureAniso;      // anisotropic filtering of HD pack and Bean pictures: 1 off, 2..16 (live)
 extern int VrVolumetricExplosions; // 1 = analytical 3D volumetric smoke and explosions, 0 = classic flat sprites (live)
+extern int VrDynamicLights;     // #386: 0 off, 1 explosions light the world, 2 all light sources (live)
+extern int VrFog;               // 1 the levels' own fog (default), 0 none (live)
 extern int VrCpuLevel;          // CPU performance level asked at session start: -1 none, 0..2
 extern int VrBatTwoHand;        // the glove-held rifle bat with both hands: 0 wrist together/line apart, 1 the line
 extern unsigned long long VrCheatMask; // launcher cheats: bit n = CHEAT_IDS n

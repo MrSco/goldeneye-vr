@@ -673,20 +673,73 @@ void gevrFootstepsSwapSkies(void)
  * GoldenEye's global AI lists as the cartridge has them (its table at
  * 0x8003744C): the Footsteps patch edits 0x000D, PersistentlyChaseAndAttack-
  * Bond, to the cancelled XBLA release's (a chasing guard holds his fire
- * until Bond is within 15 m). A list whose bytes differ from the port's is
- * run from the cartridge's copy, its commands the same bytes as the port's.
+ * until Bond is within 15 m). A list whose commands differ from the port's is
+ * run from a copy of the cartridge's.
+ *
+ * The copy is laid out as the port's global lists are (report 90f1cb48, a hang
+ * on Mario's Dam): chraidata.c's PRINT is its bare byte, the string dropped,
+ * and chrai.c steps over a global list's PRINT as one byte (d310ItemSize). The
+ * cartridge's PRINT carries its string ("no go!"), so run as it was, the
+ * string's bytes were read as commands: a jump to a label the list lacks, back
+ * to its start with no yield, and every reinforcement on the persistent chase
+ * froze the game. Its PRINTs are cut to the bare byte here.
  */
 extern AIListRecord g_GlobalAILists[];
 
+/* src's list (len bytes, PRINTs with their strings) into dst, PRINTs bare: its length */
+static u32 globalListBare(const u8 *src, u32 len, u8 *dst)
+{
+    u32 at = 0, out = 0;
+
+    while (at < len) {
+        const u32 n = gevrRomAiCommandLength(src, len, at);
+
+        if (!n || at + n > len) {
+            return 0;
+        }
+        if (src[at] == AI_PRINT) {
+            dst[out++] = AI_PRINT;
+        } else {
+            memcpy(dst + out, src + at, n);
+            out += n;
+        }
+        if (src[at] == AI_EndList) {
+            return out;
+        }
+        at += n;
+    }
+    return 0;
+}
+
+/* a port global list's length (chraidata.c: PRINT is its bare byte) */
+static u32 globalListLength(const u8 *list, u32 max)
+{
+    u32 at = 0;
+
+    while (at < max) {
+        const u32 n = list[at] == AI_PRINT ? 1 : gevrRomAiCommandLength(list, max, at);
+
+        if (!n) {
+            return 0;
+        }
+        if (list[at] == AI_EndList) {
+            return at + n;
+        }
+        at += n;
+    }
+    return 0;
+}
+
 static void bindGlobalLists(void)
 {
+    static u8 *copies[64];   /* the bound copies, by the port's row */
     s32 i, k;
 
     for (i = 0; g_GlobalAILists[i].ailist; i++) {
         for (k = 0; k < 64; k++) {
             const u8 *row = gevrRomWindowBytes(0x8003744cu + 8u * (u32)k, 8);
-            u32 ptr, id, len, mine;
-            u8 *list;
+            u32 ptr, id, len, mine, bare;
+            u8 *list, *copy;
 
             if (!row) {
                 break;
@@ -701,10 +754,17 @@ static void bindGlobalLists(void)
             }
             list = gevrRomWindowBytes(ptr, 1);
             len = list && gevrRomWindowBytes(ptr, 2048) ? gevrRomAiListLength(list, 2048) : 0;
-            mine = gevrRomAiListLength((const u8 *)g_GlobalAILists[i].ailist, 4096);
-            if (len && (len != mine || memcmp(list, g_GlobalAILists[i].ailist, len) != 0)) {
-                g_GlobalAILists[i].ailist = (AIRecord *)list;
-                sysLogPrintf(LOG_NOTE, "footsteps: global AI list %04x is the cartridge's (%u bytes)", id, len);
+            copy = len && i < 64 ? (u8 *)malloc(len) : NULL;
+            bare = copy ? globalListBare(list, len, copy) : 0;
+            mine = globalListLength((const u8 *)g_GlobalAILists[i].ailist, 4096);
+            if (bare && (bare != mine || memcmp(copy, g_GlobalAILists[i].ailist, bare) != 0)) {
+                free(copies[i]);   /* an earlier bind's, no longer anyone's (before a stage) */
+                copies[i] = copy;
+                g_GlobalAILists[i].ailist = (AIRecord *)copy;
+                sysLogPrintf(LOG_NOTE, "footsteps: global AI list %04x is the cartridge's (%u bytes, %u with its PRINTs bare)",
+                             id, len, bare);
+            } else {
+                free(copy);
             }
             break;
         }

@@ -11,6 +11,15 @@
 extern "C" {
 #endif
 
+/*
+ * No bool parameters here (#393). net_core.c sees the game's 4-byte bool
+ * (netenet.h undoes <stdbool.h>, bondtypes.h then typedefs s32), every C++
+ * and most C callers a 1-byte one. On Windows x64 a caller sets only the
+ * argument's low byte, so netSetJoinAsSpectator(false) from the launcher
+ * stored the register's other bytes and every PC client joined as a
+ * spectator. Flags in are int; port/tests/test_net_bool_abi.py checks.
+ */
+
 typedef enum {
     NET_STATE_OFFLINE = 0,
     NET_STATE_HOSTING_LOBBY,
@@ -54,7 +63,7 @@ bool netIsDedicated(void);              /* a dedicated server: nobody plays here
 /* mod.net (gevr_modapi.c): a mod's message (NET_MOD_*) to a slot or 0xFF
  * everyone else, in a game; 1 when it went out */
 int netSendModMessage(int kind, int to, const char *mod, const char *channel, const void *data, int len);
-void netSetDedicated(bool dedicated);   /* port/server, at start */
+void netSetDedicated(int dedicated);   /* port/server, at start */
 int netGetLocalSlot(void);
 int netLocalSlotCount(void);        /* local human players on this machine (0 dedicated, 1..4) */
 bool netSlotIsLocalHuman(int slot); /* true if slot is controlled by a human at this machine */
@@ -69,6 +78,7 @@ const char *netTakeLocalGuestNotice(void);
 int netGetHostSlot(void);
 int netGetConnectedPlayerCount(void);
 int netGetHumanPlayerCount(void);   /* connected slots that are not bots */
+int netGetContenderCount(void);     /* connected slots but those who joined to watch */
 bool netSlotIsBot(int slot);        /* a slot the host runs with AI input (gevr_bot.c) */
 bool netSlotOwned(int slot);        /* this headset decides the slot's life: its own, the host's bots */
 void netSendOwnedMove(int slot, const struct netplayermove *input);
@@ -113,8 +123,8 @@ uint32_t netGetRandomSeed(void);
 uint32_t netGetWorldEpoch(void);
 
 /* Lobby Operations */
-void netLobbySetReady(bool ready);
-void netLobbySetReadySlot(int slot, bool ready);
+void netLobbySetReady(int ready);
+void netLobbySetReadySlot(int slot, int ready);
 int netSlotReady(int slot);
 void netLobbySetCharacter(uint8_t chr_id);
 void netLobbySetCharacterSlot(int slot, uint8_t chr_id);
@@ -138,6 +148,13 @@ void netCoopMissionEnded(int result);       /* boss.c bossReturnTitleStage: the 
 int netMpPlayerCount(int fallback);         /* the game's player_count online: the humans in the round */
 bool netSlotIsSpectator(int slot);
 bool netLocalIsSpectator(void);
+bool netSlotIsPermanentSpectator(int slot);
+bool netLocalIsPermanentSpectator(void);
+int  netGetSpectatorCount(void);
+int  netGetLeadSpectatorSlot(void);
+bool netLocalIsLeadSpectator(void);
+void netSetJoinAsSpectator(int spectator);
+bool netGetJoinAsSpectator(void);
 int netVoiceSameGroup(int a, int b);
 int netVoiceModeForPair(int a, int b);
 void netSendSpecialTaken(s32 item);         /* the local player took the flag or the Golden Gun */

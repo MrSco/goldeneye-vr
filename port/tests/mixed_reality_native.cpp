@@ -1,0 +1,1055 @@
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#include "vr_mr.h"
+#include "gevr_settings.h"
+
+/* Controllable stubs for vr_mr.cpp's external queries */
+static int s_passthrough = 1;
+static int s_hmdClass    = GEVR_HMD_QUEST3;
+static int s_gripValid   = 1;
+static float s_gripPos[2][3] = { { -0.2f, 1.3f, -0.4f }, { 0.2f, 1.3f, -0.4f } };
+static float s_gripQuat[2][4] = {
+    { 0.70710678f, 0.0f, 0.0f, 0.70710678f },
+    { 0.70710678f, 0.0f, 0.0f, 0.70710678f }
+};
+
+extern "C" {
+int g_gevrStereo        = 1;
+int VrPlayMode          = 1;
+int VrLeftHandedMode    = 0;
+int VrThirdPerson       = 0;
+int VrScreenPassthrough = 1;
+
+int vr_passthrough_supported(void) { return s_passthrough; }
+int vr_headset_class(void) { return s_hmdClass; }
+int gevrVrGripPosePlay(int hand, float pos[3], float quat[4]) {
+    if (!s_gripValid || hand < 0 || hand > 1) return 0;
+    std::memcpy(pos, s_gripPos[hand], sizeof(float) * 3);
+    std::memcpy(quat, s_gripQuat[hand], sizeof(float) * 4);
+    return 1;
+}
+}
+
+static void check(bool ok, const char *msg) {
+    if (!ok) {
+        std::fprintf(stderr, "FAIL: %s\n", msg);
+        std::exit(1);
+    }
+}
+
+static bool nearf(float a, float b, float eps = 1e-3f) {
+    return std::fabs(a - b) <= eps;
+}
+
+static void updateHeadAt(float x, float y, float z) {
+    const float lp[3] = { x - 0.032f, y, z };
+    const float rp[3] = { x + 0.032f, y, z };
+    const float q[4]  = { 0.0f, 0.0f, 0.0f, 1.0f }; /* facing -Z, +Y up */
+    vr_mr_update_head(lp, q, rp, q);
+}
+
+static void test_gating_and_backends() {
+    s_passthrough = 1;
+    s_hmdClass = GEVR_HMD_QUEST3;
+    vr_mr_set_alpha_blend_supported(0);
+    check(vr_mr_backend() == GEVR_MR_BACKEND_FB_PASSTHROUGH, "Quest 3 uses FB passthrough backend");
+    check(vr_mr_supported() == 1, "Diorama supported on Quest 3");
+    check(vr_mr_blocked_reason() == nullptr, "No blocked reason");
+
+    s_hmdClass = GEVR_HMD_QUEST2;
+    check(vr_mr_supported() == 1, "Diorama works on Quest 2 too (void or passthrough)");
+
+    s_passthrough = 0;
+    s_hmdClass = GEVR_HMD_PC;
+    vr_mr_set_alpha_blend_supported(1);
+    check(vr_mr_backend() == GEVR_MR_BACKEND_ALPHA_BLEND, "ALPHA_BLEND backend detected when runtime supports it");
+    check(vr_mr_supported() == 1, "Diorama works on PCVR headsets too");
+
+    /* Optional passthrough toggle: off -> black void, on -> room passthrough */
+    VrPlayMode = 1;
+    VrMixedReality = GEVR_MR_DIORAMA;
+    VrScreenPassthrough = 0;
+    check(vr_mr_wants_passthrough() == 0, "Passthrough off -> black void in Diorama");
+    VrScreenPassthrough = 1;
+    check(vr_mr_wants_passthrough() == 1, "Passthrough on -> room feed in Diorama");
+    VrPlayMode = 0;
+    check(vr_mr_mode() == GEVR_MR_OFF, "Flat screen mode disables MR view mode");
+    VrPlayMode = 1;
+
+    /* Restore Quest 3 for remaining tests */
+    s_passthrough = 1;
+    s_hmdClass = GEVR_HMD_QUEST3;
+    vr_mr_set_alpha_blend_supported(0);
+}
+
+/* The Window (a portal in your room) was scrapped on 2026-12-01: a saved Window plays as
+ * Stereo VR, with nothing of mixed reality on */
+static void test_window_scrapped() {
+    g_gevrStereo = 1;
+    VrPlayMode = 1;
+    VrMixedReality = GEVR_MR_WINDOW;
+    updateHeadAt(0.0f, 1.6f, 0.0f);
+    vr_mr_recenter();
+    check(vr_mr_mode() == GEVR_MR_OFF, "A saved Window is not a mixed reality mode");
+    check(vr_mr_active() == 0, "...so nothing of mixed reality runs");
+    check(vr_mr_wants_passthrough() == 0 && vr_mr_needs_transparent_eye() == 0, "...no passthrough, an opaque eye");
+    check(vr_mr_wants_third_person() == 0 && vr_mr_suppress_head_walk() == 0, "...first person, walking with the head");
+    s_gripPos[0][0] = -0.20f; s_gripPos[1][0] = 0.20f;
+    vr_mr_grab(1, 0.0f, 0.0f, 0.016f);
+    check(vr_mr_is_grabbing() == 0, "...and both grips grab nothing");
+    vr_mr_grab(0, 0.0f, 0.0f, 0.016f);
+    VrMixedReality = GEVR_MR_DIORAMA;
+    check(vr_mr_mode() == GEVR_MR_DIORAMA && vr_mr_active() == 1, "The Diorama is unchanged");
+    VrMixedReality = GEVR_MR_OFF;
+}
+
+static void test_diorama_camera_and_cutaway() {
+    g_gevrStereo = 1;
+    VrMixedReality = GEVR_MR_DIORAMA;
+    VrMrDioramaScale = 25.0f;  /* 1:25 -> 2500 world units per real metre */
+    VrMrDioramaRadius = 0.50f; /* half-width = 1250 world units */
+    VrMrDioramaRoofCut = 1;
+
+    updateHeadAt(0.0f, 1.6f, 0.0f);
+    vr_mr_recenter(); /* tabletop at (0, 1.22, -0.80), yaw = 0 */
+
+    check(vr_mr_diorama_active() == 1, "Diorama mode active");
+    check(vr_mr_skip_sky() == 1, "Diorama skips sky");
+    check(vr_mr_wants_third_person() == 1, "Diorama forces third-person Bond body");
+    check(vr_mr_suppress_head_walk() == 1, "Diorama suppresses physical head walk");
+
+    const float bondPos[3] = { 1000.0f, 200.0f, -500.0f };
+    const float floorY = 25.0f;
+    /* Indoor map with roof slice ON */
+    vr_mr_diorama_set_focus(bondPos, floorY, 1 /* indoor */, 0.0f /* yaw */);
+
+    float minW[3], maxW[3];
+    check(vr_mr_diorama_bounds(minW, maxW) == 1, "Diorama bounds available");
+    check(maxW[1] - floorY < 300.0f, "Indoor roof slice caps ceiling height near ~2.55m above floor");
+
+    /* Outdoor map with roof slice ON: preserves full mountain height (view-only sightline dissolves foreground) */
+    vr_mr_diorama_set_focus(bondPos, floorY, 0 /* outdoor */, 0.0f);
+    check(vr_mr_diorama_bounds(minW, maxW) == 1, "Outdoor diorama bounds available");
+    check(maxW[1] - floorY > 3000.0f, "Outdoor diorama preserves mountain heights for view-only sightline cutaway");
+
+    /* Back to indoor for exact camera & clip matrix round-trip check */
+    vr_mr_diorama_set_focus(bondPos, floorY, 1, 0.0f);
+    float camPos[3], camLook[3], camUp[3], unitsPerM = 0.0f;
+    check(vr_mr_diorama_camera(camPos, camLook, camUp, &unitsPerM) == 1, "Diorama camera computed");
+    check(nearf(unitsPerM, 2500.0f, 0.1f), "World scale matches 1:25 miniature (2500 units/m)");
+    /* Head is at (0, 1.6, 0), tabletop at (0, 0.95, -0.80) -> delta = (0, +0.65, +0.80) m.
+     * At yaw=0 Bond faces +Z, so viewer stands BEHIND Bond at -Z looking down along +Z:
+     *   camPos = focus + (0, +1625, -2000), camLook = (0, 0, +1), camRight = (-1, 0, 0) */
+    check(nearf(camPos[0], 1000.0f, 1.0f), "Diorama camPos X matches tabletop offset");
+    check(nearf(camPos[1], floorY + 0.65f * 2500.0f, 1.0f), "Diorama camPos Y matches head height above table");
+    check(nearf(camPos[2], -500.0f - 0.80f * 2500.0f, 1.0f), "Diorama camPos Z stands behind Bond (-Z)");
+    check(nearf(camLook[0], 0.0f, 1e-3f) && nearf(camLook[2], 1.0f, 1e-3f), "Diorama looks over Bond's back along +Z");
+
+    /* Verify GPU cutaway clip matrix maps Bond's floor focus to (0, y, 0) inside [-1,1]^3
+     * and maps points past halfXZ = 1250 outside [-1, 1] */
+    const float visScale = 0.2f; /* like Dam */
+    float clipMat[16];
+    check(vr_mr_clip_matrix(camPos, camLook, camUp, visScale, clipMat) == 1, "Clip matrix computed");
+
+    auto evalWorldPoint = [&](const float P[3], float outClip[3]) {
+        /* World -> camera view space (scaled by visScale) */
+        const float dx = (P[0] - camPos[0]) * visScale;
+        const float dy = (P[1] - camPos[1]) * visScale;
+        const float dz = (P[2] - camPos[2]) * visScale;
+        /* camLook=(0,0,+1), camUp=(0,1,0), camRight=(-1,0,0), camBack=(0,0,-1) */
+        const float vx = -dx;
+        const float vy =  dy;
+        const float vz = -dz;
+        outClip[0] = clipMat[0] * vx + clipMat[4] * vy + clipMat[8]  * vz + clipMat[12];
+        outClip[1] = clipMat[1] * vx + clipMat[5] * vy + clipMat[9]  * vz + clipMat[13];
+        outClip[2] = clipMat[2] * vx + clipMat[6] * vy + clipMat[10] * vz + clipMat[14];
+    };
+
+    float cFocus[3];
+    const float pFocus[3] = { 1000.0f, floorY + 100.0f, -500.0f };
+    evalWorldPoint(pFocus, cFocus);
+    check(nearf(cFocus[0], 0.0f, 1e-2f) && nearf(cFocus[2], 0.0f, 1e-2f), "Focus maps to X=0, Z=0 in clip box");
+    check(cFocus[1] > -1.0f && cFocus[1] < 1.0f, "Bond body height is inside vertical cutaway box");
+
+    float cEdge[3];
+    const float pEdge[3] = { 1000.0f - 1250.0f, floorY + 100.0f, -500.0f };
+    evalWorldPoint(pEdge, cEdge);
+    check(nearf(cEdge[0], 1.0f, 1e-2f), "Tabletop right boundary (Bond's right = -X) maps to clip.x = +1.0");
+
+    float cCeiling[3];
+    const float pCeiling[3] = { 1000.0f, floorY + 350.0f, -500.0f };
+    evalWorldPoint(pCeiling, cCeiling);
+    check(cCeiling[1] > 1.0f, "Indoor ceiling above slice height maps > 1.0 (discarded)");
+
+    /* Verify sightline occlusion + dollhouse roof-cut modes match clip box coordinates */
+    float occCam[4], occBond[4];
+    check(vr_mr_diorama_occlusion(camPos, bondPos, occCam, occBond) == 2, "Dollhouse roof-cut mode returns 2");
+    check(occCam[3] > 0.0f, "Occlusion isotropic Y ratio > 0");
+    check(nearf(occBond[0], 0.0f, 1e-2f) && nearf(occBond[2], 0.0f, 1e-2f), "Bond floor centered at X=0, Z=0");
+    check(nearf(occBond[3], 100.0f / 1250.0f, 1e-3f), "Occlusion 1m scale matches 100 / halfXZ");
+    check(occCam[2] > 1.0f, "Camera sits in front of tabletop along +Z");
+    VrMrDioramaRoofCut = 2; /* View-only cutaway */
+    check(vr_mr_diorama_occlusion(camPos, bondPos, occCam, occBond) == 1, "View-only roof-cut mode returns 1");
+    VrMrDioramaRoofCut = 0; /* Off */
+    check(vr_mr_diorama_occlusion(camPos, bondPos, occCam, occBond) == 0, "Roof-cut Off returns 0");
+    VrMrDioramaRoofCut = 1;
+
+    /* Stage-bounds centering: when Bond spawns at the near edge of a stage, the
+     * tabletop focus shifts forward into the level instead of wasting half the board on void. */
+    vr_mr_recenter();
+    vr_mr_diorama_set_stage_bounds(500.0f, 1500.0f, -500.0f, 4500.0f);
+    vr_mr_diorama_set_focus(bondPos, floorY, 0, 0.0f);
+    float edgeCam[3], edgeLook[3], edgeUp[3];
+    check(vr_mr_diorama_camera(edgeCam, edgeLook, edgeUp, nullptr) == 1, "Stage-bounded diorama camera computed");
+    check(edgeCam[2] > -500.0f - 0.80f * 2500.0f + 300.0f, "Stage-bounds centering shifts diorama forward off empty void");
+    vr_mr_diorama_set_stage_bounds(0.0f, 0.0f, 0.0f, 0.0f); /* clear for subsequent tests */
+    vr_mr_recenter();
+    vr_mr_diorama_set_focus(bondPos, floorY, 1, 0.0f);
+
+    /* Fixed-stage Twin-Stick check: turning Bond's worldYawDeg during gameplay must NOT spin the stage! */
+    float viewYaw0 = -1.0f, viewYaw1 = -1.0f;
+    check(vr_mr_diorama_viewer_yaw(&viewYaw0) == 1, "Viewer yaw computed");
+    check(nearf(viewYaw0, 0.0f, 1.0f) || nearf(viewYaw0, 360.0f, 1.0f), "Viewer yaw matches initial stage yaw (0 deg)");
+    vr_mr_diorama_set_focus(bondPos, floorY, 1, 90.0f /* Bond turned 90 deg right */);
+    check(vr_mr_diorama_viewer_yaw(&viewYaw1) == 1, "Viewer yaw after Bond turns");
+    check(nearf(viewYaw1, viewYaw0, 1.0f), "Stage stays fixed when Bond turns (twin-stick mode)");
+    /* Recentering recaptures Bond's current facing behind him */
+    vr_mr_recenter();
+    vr_mr_diorama_set_focus(bondPos, floorY, 1, 90.0f);
+    check(vr_mr_diorama_viewer_yaw(&viewYaw1) == 1, "Viewer yaw after recenter");
+    check(nearf(viewYaw1, 90.0f, 1.0f), "Recenter aligns diorama behind Bond's new facing (90 deg)");
+    /* Right-grip orbit rotates the stage smoothly around Bond */
+    vr_mr_diorama_orbit(0.78539816f); /* +45 deg */
+    check(vr_mr_diorama_viewer_yaw(&viewYaw1) == 1, "Viewer yaw after orbit");
+    check(nearf(viewYaw1, 135.0f, 1.0f), "vr_mr_diorama_orbit rotates diorama smoothly around Bond");
+
+    /* Live two-grip ceiling-cut height adjustment (Left Stick Y) + bounds clamping */
+    VrMrDioramaRoofCut = 1;
+    VrMrDioramaRoofHeight = 2.5f;
+    s_gripPos[0][0] = -0.25f; s_gripPos[0][1] = 1.2f; s_gripPos[0][2] = -0.5f;
+    s_gripPos[1][0] =  0.25f; s_gripPos[1][1] = 1.2f; s_gripPos[1][2] = -0.5f;
+    vr_mr_grab(1, 0.0f, 0.0f, 0.016f);
+    vr_mr_grab_roof_height(1.0f, 0.50f); /* raise roof cutoff by ~1.7m */
+    check(VrMrDioramaRoofHeight > 3.8f && VrMrDioramaRoofHeight <= VR_MR_DIORAMA_ROOF_MAX, "Two-grip L-stick raises dollhouse ceiling height live");
+    vr_mr_grab_roof_height(-1.0f, 3.0f); /* lower down to min clamp */
+    check(nearf(VrMrDioramaRoofHeight, VR_MR_DIORAMA_ROOF_MIN, 1e-3f), "Dollhouse ceiling height clamps cleanly at min");
+    VrMrDioramaRoofHeight = 2.5f;
+    /* Quick roof-mode cycle (Dollhouse -> View -> Off -> Dollhouse) and non-hijacking View tunnel scale */
+    check(vr_mr_cycle_roof_cut() == 2 && VrMrDioramaRoofCut == 2, "vr_mr_cycle_roof_cut switches Dollhouse -> View");
+    const float viewScale0 = vr_mr_diorama_view_scale();
+    vr_mr_grab_roof_height(1.0f, 0.50f);
+    check(VrMrDioramaRoofCut == 2 && vr_mr_diorama_view_scale() > viewScale0 + 0.3f,
+          "L-stick in View mode widens view cutaway without hijacking back to Dollhouse");
+    check(vr_mr_cycle_roof_cut() == 0 && VrMrDioramaRoofCut == 0, "vr_mr_cycle_roof_cut switches View -> Off");
+    vr_mr_grab_roof_height(1.0f, 0.50f);
+    check(VrMrDioramaRoofCut == 0, "L-stick in Off mode keeps roofs Off");
+    check(vr_mr_cycle_roof_cut() == 1 && VrMrDioramaRoofCut == 1, "vr_mr_cycle_roof_cut cycles Off -> Dollhouse");
+    vr_mr_grab(0, 0.0f, 0.0f, 0.016f);
+
+    /* Online / multiplayer lockout: disables Window & Diorama immediately while preserving saved pref */
+    vr_mr_set_multiplayer(1);
+    check(vr_mr_mode() == GEVR_MR_OFF && vr_mr_active() == 0, "Online/MP locks out Diorama wallhack & forces Stereo VR");
+    check(VrMixedReality == GEVR_MR_DIORAMA, "Saved MR preference stays intact for returning to Solo");
+    vr_mr_set_multiplayer(0);
+    check(vr_mr_mode() == GEVR_MR_DIORAMA && vr_mr_active() == 1, "Returning to Solo restores Diorama mode");
+}
+
+static void test_scene_surfaces() {
+    vr_mr_scene_clear();
+    vr_mr_scene_set_floor_y(0.0f);
+    check(vr_mr_scene_platform_count() == 0, "Cleared scene has 0 platforms");
+    check(vr_mr_scene_wall_count() == 0, "Cleared scene has 0 walls");
+
+    /* Add a desk at (0, topY=0.75, -0.8), 1.0m wide x 0.6m deep, height 0.75m */
+    vr_mr_scene_add_platform(0.0f, 0.75f, -0.8f, 0.50f, 0.30f, 0.0f, 0.75f, 0);
+    /* Add a room wall along z = -1.5, from x = -1.5 to +1.5, height 0..2.5m */
+    vr_mr_scene_add_wall(-1.5f, -1.5f, 1.5f, -1.5f, 0.0f, 2.5f);
+    check(vr_mr_scene_platform_count() == 1, "Added desk platform");
+    check(vr_mr_scene_wall_count() == 1, "Added room wall");
+
+    /* Above desk -> supports at 0.75m */
+    check(nearf(vr_mr_scene_support_y(0.0f, -0.8f, 0.90f, 0.08f), 0.75f, 1e-3f), "Actor above desk lands on desk top");
+    /* Below desk top (under desk) -> supports on floor y = 0.0m */
+    check(nearf(vr_mr_scene_support_y(0.0f, -0.8f, 0.20f, 0.08f), 0.0f, 1e-3f), "Actor under desk lands on floor");
+    /* Off desk -> supports on floor y = 0.0m */
+    check(nearf(vr_mr_scene_support_y(0.90f, -0.8f, 0.90f, 0.08f), 0.0f, 1e-3f), "Actor off desk lands on floor");
+
+    /* Wall push-out */
+    float pos[3] = { 0.0f, 0.0f, -1.48f };
+    vr_mr_scene_resolve_walls(pos, 0.06f, 0.08f);
+    check(pos[2] >= -1.44f - 1e-3f, "Wall pushes actor out to radius clearance");
+
+    /* Desk side push-out when walking on floor into desk side */
+    float sidePos[3] = { 0.52f, 0.0f, -0.8f };
+    vr_mr_scene_resolve_walls(sidePos, 0.06f, 0.08f);
+    check(sidePos[0] >= 0.56f - 1e-3f, "Desk side blocks actor walking on floor into it");
+
+    /* Scene collision mesh export for Jolt Physics MR ragdolls */
+    float verts[512 * 3];
+    int indices[512 * 3];
+    int nv = 0, nt = 0;
+    check(vr_mr_scene_export_mesh(600.0f, verts, 512, indices, 512, &nv, &nt) == 1, "Exported room collision mesh");
+    check(nv >= 28 && nt >= 14, "Exported floor + desk box + wall triangles for Jolt ragdolls");
+}
+
+static void test_pluck_room_diorama() {
+    g_gevrStereo = 1;
+    VrMixedReality = GEVR_MR_DIORAMA;
+    VrMrDioramaScale = 10.0f;
+    VrMrDioramaRadius = 0.50f;
+    vr_mr_room_clear();
+    vr_mr_scene_clear();
+    vr_mr_scene_set_floor_y(0.0f);
+    /* Real desk to the right of the diorama: center (0.70, topY=0.75, -0.80), half-extents 0.35 x 0.35 */
+    vr_mr_scene_add_platform(0.70f, 0.75f, -0.80f, 0.35f, 0.35f, 0.0f, 0.75f, 0);
+
+    updateHeadAt(0.0f, 1.6f, 0.0f);
+    const float camHp[3] = { 0.0f, 1.6f, 0.0f };
+    const float camHq[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+    vr_mr_set_camera_head_pose(camHp, camHq);
+    vr_mr_recenter(); /* diorama at (0, 1.22, -0.80) */
+
+    const float bondW[3]  = { 100.0f, 100.0f, 200.0f };
+    const float guardW[3] = { 100.0f, 100.0f, 350.0f }; /* 15cm further away on tabletop */
+    vr_mr_diorama_set_focus(bondW, 0.0f, 0, 0.0f);
+
+    /* Place off-hand (hand 0) right at Bond's tabletop spot */
+    float bondPlay[3];
+    check(vr_mr_world_to_play(bondW, bondPlay) == 1, "vr_mr_world_to_play converts diorama world pos");
+    s_gripPos[0][0] = bondPlay[0];
+    s_gripPos[0][1] = bondPlay[1];
+    s_gripPos[0][2] = bondPlay[2] + 0.06f; /* tip = gpos + (0,0,-0.06) == bondPlay */
+    s_gripPos[1][0] = bondPlay[0];
+    s_gripPos[1][1] = bondPlay[1];
+    s_gripPos[1][2] = bondPlay[2] + 0.06f;
+
+    /* Main-hand (right) grip alone must NEVER pluck (stays free for crosshair aim R_TRIG) */
+    for (int f = 0; f < 6; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
+        vr_mr_pluck_input(0, 1, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    check(vr_mr_room_actor_count() == 0, "Main-hand grip never plucks (reserved for aiming)");
+
+    /* Squeezing off-hand grip 2 frames before main-hand grip (realistic two-hand grab)
+     * must NOT pluck a character — debounce lets two-hand Window/Diorama resize win. */
+    for (int f = 0; f < 2; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
+        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
+    vr_mr_pluck_input(1, 1, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    check(vr_mr_room_actor_count() == 0, "Staggered two-hand grip never plucks a character");
+
+    /* Verify two-hand twist rotates Diorama tabletop smoothly */
+    s_gripPos[0][0] = -0.25f; s_gripPos[0][1] = 1.25f; s_gripPos[0][2] = -0.50f;
+    s_gripPos[1][0] =  0.25f; s_gripPos[1][1] = 1.25f; s_gripPos[1][2] = -0.50f;
+    float camBefore[3], lookBefore[3], upBefore[3];
+    check(vr_mr_diorama_camera(camBefore, lookBefore, upBefore, nullptr) == 1, "Diorama camera before twist");
+    vr_mr_grab(1, 0.0f, 0.0f, 0.016f);
+    /* Twist hands 45 deg CCW from above (left back +Z, right forward -Z) */
+    s_gripPos[0][0] = -0.18f; s_gripPos[0][2] = -0.32f;
+    s_gripPos[1][0] =  0.18f; s_gripPos[1][2] = -0.68f;
+    vr_mr_grab(1, 0.0f, 0.0f, 0.016f);
+    vr_mr_grab(0, 0.0f, 0.0f, 0.016f);
+    float camAfter[3], lookAfter[3], upAfter[3];
+    check(vr_mr_diorama_camera(camAfter, lookAfter, upAfter, nullptr) == 1, "Diorama camera after twist");
+    check(std::fabs(lookAfter[0] - lookBefore[0]) > 0.25f, "Two-hand twist rotates Diorama tabletop");
+    vr_mr_recenter(); /* restore default orientation for pluck test */
+    vr_mr_diorama_set_focus(bondW, 0.0f, 0, 0.0f);
+    check(vr_mr_world_to_play(bondW, bondPlay) == 1, "Bond play pos after recenter");
+    s_gripPos[0][0] = bondPlay[0];
+    s_gripPos[0][1] = bondPlay[1];
+    s_gripPos[0][2] = bondPlay[2] + 0.06f;
+
+    /* Release grips, then hold off-hand (left) grip past 65ms debounce -> plucks Bond! */
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
+    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    for (int f = 0; f < 5; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
+        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    check(vr_mr_room_bond_active() == 1, "Off-hand grip plucks Bond from Diorama");
+    check(vr_mr_room_is_plucked(0) == 1, "Bond entityId=0 marked plucked");
+    check(vr_mr_pluck_grip_busy() == 1, "Grip busy while holding Bond");
+
+    /* Verify held character rotates 1:1 with the player's hand like a physical figurine! */
+    float heldMtxBefore[16], heldMtxTilted[16];
+    check(vr_mr_room_actor_view_mtx(0, heldMtxBefore) == 1, "Held actor view mtx before hand tilt");
+    /* Roll off-hand 90 deg around world Z: delta=(0,0,s,s) * old=(s,0,0,s) = (0.5,0.5,0.5,0.5) */
+    s_gripQuat[0][0] = 0.5f; s_gripQuat[0][1] = 0.5f; s_gripQuat[0][2] = 0.5f; s_gripQuat[0][3] = 0.5f;
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    check(vr_mr_room_actor_view_mtx(0, heldMtxTilted) == 1, "Held actor view mtx after hand tilt");
+    /* Local +Y axis (row 1: m[4..6]) must tilt away from pure vertical +Y */
+    check(std::fabs(heldMtxTilted[5] - heldMtxBefore[5]) > 0.5f, "Tilting hand rotates held figurine 1:1");
+    /* Restore hand orientation */
+    s_gripQuat[0][0] = 0.70710678f; s_gripQuat[0][1] = 0.0f; s_gripQuat[0][2] = 0.0f; s_gripQuat[0][3] = 0.70710678f;
+
+    /* Carry Bond over the real desk at (0.70, 1.05, -0.80), hold steady, and set him down */
+    s_gripPos[0][0] = 0.70f;
+    s_gripPos[0][1] = 1.05f;
+    s_gripPos[0][2] = -0.68f; /* holdTip = gpos + (0,0,-0.12) == (0.70, 1.05, -0.80) */
+    for (int f = 0; f < 12; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+
+    /* Simulate falling onto the desk (0.75m high) */
+    for (int f = 0; f < 60; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    GevrMrRoomActor bondAct;
+    check(vr_mr_room_get_actor(0, &bondAct) == 1, "Bond actor still active after landing");
+    check(bondAct.state == VR_MR_ROOM_ACTOR_GROUND, "Bond grounded on scanned desk");
+    check(nearf(bondAct.pos[1], 0.75f, 0.02f), "Bond landed on desk surface y = 0.75m");
+
+    /* Verify vr_mr_room_actor_view_mtx places Bond at exact real-world desk coordinates & 0.30m height */
+    float viewMtx[16];
+    check(vr_mr_room_actor_view_mtx(0, viewMtx) == 1, "Room actor view matrix generated");
+    const float unscaledPerM = 10.0f * 100.0f;
+    check(nearf(viewMtx[12], (bondAct.pos[0] - camHp[0]) * unscaledPerM, 1.0f), "View mtx X matches real desk");
+    check(nearf(viewMtx[13], (bondAct.pos[1] - camHp[1]) * unscaledPerM, 1.0f), "View mtx Y matches real desk");
+    check(nearf(viewMtx[14], (bondAct.pos[2] - camHp[2]) * unscaledPerM, 1.0f), "View mtx Z matches real desk");
+    const float basisScale = std::sqrt(viewMtx[4] * viewMtx[4] + viewMtx[5] * viewMtx[5] + viewMtx[6] * viewMtx[6]);
+    check(nearf(basisScale, (0.30f / 1.80f) * (unscaledPerM / 100.0f), 1e-2f), "View mtx scales Bond to 30cm tall");
+
+    /* Pluck a guard too, drop him on the desk in front of Bond, and shoot him down! */
+    float guardPlay[3];
+    check(vr_mr_world_to_play(guardW, guardPlay) == 1, "Guard diorama play pos");
+    s_gripPos[0][0] = guardPlay[0];
+    s_gripPos[0][1] = guardPlay[1];
+    s_gripPos[0][2] = guardPlay[2] + 0.06f;
+    for (int f = 0; f < 5; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_add_candidate(7, 0, guardW, nullptr, 1.0f);
+        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    check(vr_mr_room_actor_count() == 2, "Guard plucked alongside Bond");
+    /* Place guard on desk 0.30m in front of Bond, hold steady, and release */
+    s_gripPos[0][0] = 0.70f;
+    s_gripPos[0][1] = 1.00f;
+    s_gripPos[0][2] = -0.38f;
+    for (int f = 0; f < 12; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    for (int f = 0; f < 45; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+
+    /* Verify plucked guard with automatic weapon (AK-47) fires multi-round bursts,
+     * reloads when its magazine empties, and lands accuracy-checked hits! */
+    vr_mr_room_set_guard_weapon(1, 1, 0.10f, 3, 5, 0.60f, 6);
+    int guardShots = 0;
+    int guardReloaded = 0;
+    for (int f = 0; f < 160; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+        GevrMrRoomActor gAct;
+        if (vr_mr_room_get_actor(1, &gAct)) {
+            if (gAct.firing) guardShots++;
+            if (gAct.justReloaded) guardReloaded++;
+        }
+    }
+    check(guardShots >= 3, "Plucked guard with AK-47 fires multi-round automatic bursts");
+    check(guardReloaded >= 1, "Plucked guard reloads when magazine runs dry");
+
+    /* Fire repeatedly via real vr_mr_room_bond_fire_shot() until the room guard is defeated
+     * and verify real GoldenEye hit zones (lastHitPart) + woundPos are populated! */
+    bool killed = false;
+    bool gotHitPart = false;
+    for (int f = 0; f < 40; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+        vr_mr_room_bond_fire_shot(35.0f);
+        GevrMrRoomActor gAct;
+        if (vr_mr_room_get_actor(1, &gAct)) {
+            if (gAct.lastHitPart > 0) gotHitPart = true;
+            if (gAct.state == VR_MR_ROOM_ACTOR_DEAD) {
+                killed = true;
+                break;
+            }
+        }
+    }
+    check(gotHitPart, "Bond shots record real GoldenEye body-part hit zones for blood & flinches");
+    check(killed, "Plucked Bond shoots and defeats plucked guard in real room");
+
+    /* Walk Bond off the edge of the desk (X > 1.05m) so he falls to the real floor y = 0 */
+    for (int f = 0; f < 140; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(0, 0, 1.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    check(vr_mr_room_get_actor(0, &bondAct) == 1, "Bond still active after stepping off desk");
+    check(nearf(bondAct.pos[1], 0.0f, 0.03f), "Bond falls from desk edge down to real floor y = 0");
+
+    /* Grab Bond with off-hand and drop him back inside the Diorama to return him */
+    s_gripPos[0][0] = bondAct.pos[0];
+    s_gripPos[0][1] = bondAct.pos[1] + bondAct.heightM * 0.5f;
+    s_gripPos[0][2] = bondAct.pos[2] + 0.06f;
+    for (int f = 0; f < 5; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    /* Move hand inside diorama center (0, 0.98, -0.80) and release */
+    s_gripPos[0][0] = 0.0f;
+    s_gripPos[0][1] = 0.98f;
+    s_gripPos[0][2] = -0.68f;
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    check(vr_mr_room_bond_active() == 0, "Dropping Bond back inside Diorama returns him to level");
+
+    vr_mr_reset_scene();
+    check(vr_mr_room_actor_count() == 0, "vr_mr_reset_scene returns all plucked characters at once");
+
+    vr_mr_room_clear();
+    vr_mr_scene_clear();
+}
+
+static void test_spectator_read_only_and_overview() {
+    g_gevrStereo = 1;
+    VrPlayMode = 1;
+    VrMixedReality = GEVR_MR_DIORAMA;
+    VrMrDioramaRadius = 1.00f;
+    VrMrDioramaScale = 30.0f;
+    VrMrDioramaRoofCut = 1;
+    vr_mr_set_multiplayer(0);
+    vr_mr_set_read_only(0);
+    updateHeadAt(0.0f, 1.6f, 0.0f);
+    vr_mr_recenter();
+
+    /* Scale cap raised to 180 for large multiplayer arenas */
+    check(nearf(VR_MR_DIORAMA_SCALE_MAX, 180.0f, 1e-3f), "VR_MR_DIORAMA_SCALE_MAX raised to 180");
+
+    /* Full-Arena Overview centers on stage bounds midpoint and auto-fits scale */
+    vr_mr_diorama_set_stage_bounds(-9000.0f, 9000.0f, -6000.0f, 6000.0f); /* 180 m wide arena */
+    vr_mr_diorama_set_spectator_overview(1);
+    check(vr_mr_diorama_spectator_overview() == 1, "Spectator overview flag enabled");
+    const float cornerBond[3] = { -7500.0f, 165.0f, -5000.0f };
+    vr_mr_diorama_set_focus(cornerBond, 0.0f, 1, 0.0f);
+    check(VrMrDioramaScale >= 90.0f && VrMrDioramaScale <= VR_MR_DIORAMA_SCALE_MAX,
+          "Full-Arena Overview auto-fits large multiplayer arena scale (above old 80 cap)");
+
+    float minW[3], maxW[3];
+    check(vr_mr_diorama_bounds(minW, maxW) == 1, "Overview diorama bounds available");
+    const float centerX = 0.5f * (minW[0] + maxW[0]);
+    const float centerZ = 0.5f * (minW[2] + maxW[2]);
+    check(nearf(centerX, 0.0f, 5.0f) && nearf(centerZ, 0.0f, 5.0f),
+          "Full-Arena Overview centers on stage bounds midpoint instead of corner player");
+
+    /* Left Stick pans tabletop focus; Right Stick X orbits; Right Stick Y scales */
+    const float scaleBefore = VrMrDioramaScale;
+    float camBefore[3], lookBefore[3], upBefore[3];
+    check(vr_mr_diorama_camera(camBefore, lookBefore, upBefore, nullptr) == 1, "Overview camera before stick input");
+    for (int f = 0; f < 15; f++) {
+        vr_mr_diorama_spectator_input(1.0f, 0.0f, 1.0f, 1.0f, 0.016f);
+        vr_mr_diorama_set_focus(cornerBond, 0.0f, 1, 0.0f);
+    }
+    check(VrMrDioramaScale < scaleBefore - 5.0f, "Right stick up zooms in (reduces diorama scale divisor)");
+    float camAfter[3], lookAfter[3], upAfter[3];
+    check(vr_mr_diorama_camera(camAfter, lookAfter, upAfter, nullptr) == 1, "Overview camera after stick input");
+    check(std::fabs(lookAfter[0] - lookBefore[0]) > 0.05f, "Right stick X orbits diorama smoothly");
+    check(vr_mr_diorama_bounds(minW, maxW) == 1, "Overview bounds after pan");
+    check(std::fabs(0.5f * (minW[0] + maxW[0])) > 100.0f || std::fabs(0.5f * (minW[2] + maxW[2])) > 100.0f,
+          "Left stick pans tabletop focus across the arena");
+
+    /* Online read-only enforcement: clears actors and disables all plucking */
+    vr_mr_diorama_set_spectator_overview(0);
+    vr_mr_set_read_only(1);
+    check(vr_mr_is_read_only() == 1, "Read-only mode active online");
+    const float bondW[3] = { 0.0f, 0.0f, 0.0f };
+    vr_mr_diorama_set_focus(bondW, 0.0f, 0, 0.0f);
+    s_gripPos[0][0] = 0.0f; s_gripPos[0][1] = 1.00f; s_gripPos[0][2] = -0.80f;
+    for (int f = 0; f < 6; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
+        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    check(vr_mr_room_actor_count() == 0 && vr_mr_room_bond_active() == 0,
+          "Read-only online mode completely disables Diorama character plucking");
+
+    vr_mr_set_read_only(0);
+    vr_mr_diorama_set_stage_bounds(0.0f, 0.0f, 0.0f, 0.0f);
+    vr_mr_room_clear();
+}
+
+/* ---- The room's scanned mesh, the table snap and the palm (docs/mixed-reality.md) ---- */
+#include <vector>
+
+struct FixtureMesh {
+    std::vector<float> v;
+    std::vector<uint32_t> idx;
+    void quad(const float a[3], const float b[3], const float c[3], const float d[3]) {
+        const uint32_t base = (uint32_t)(v.size() / 3);
+        const float *p[4] = { a, b, c, d };
+        for (int k = 0; k < 4; k++) { v.push_back(p[k][0]); v.push_back(p[k][1]); v.push_back(p[k][2]); }
+        const uint32_t t[6] = { 0, 1, 2, 0, 2, 3 };
+        for (int k = 0; k < 6; k++) idx.push_back(base + t[k]);
+    }
+    /* a closed box's top and four sides */
+    void box(float x0, float x1, float y0, float y1, float z0, float z1) {
+        const float t0[3] = { x0, y1, z0 }, t1[3] = { x1, y1, z0 }, t2[3] = { x1, y1, z1 }, t3[3] = { x0, y1, z1 };
+        const float b0[3] = { x0, y0, z0 }, b1[3] = { x1, y0, z0 }, b2[3] = { x1, y0, z1 }, b3[3] = { x0, y0, z1 };
+        quad(t0, t1, t2, t3);
+        quad(b0, b1, t1, t0);
+        quad(b1, b2, t2, t1);
+        quad(b2, b3, t3, t2);
+        quad(b3, b0, t0, t3);
+    }
+    void load() { vr_mr_scene_set_mesh(v.data(), (int)(v.size() / 3), idx.data(), (int)idx.size()); }
+};
+
+/* a floor, a sloped cushion (a ramp up 20 cm), a table with a lamp on it */
+static void build_room(FixtureMesh &m) {
+    const float f0[3] = { -2.0f, 0.0f, -2.0f }, f1[3] = { 2.0f, 0.0f, -2.0f }, f2[3] = { 2.0f, 0.0f, 2.0f }, f3[3] = { -2.0f, 0.0f, 2.0f };
+    m.quad(f0, f1, f2, f3);
+    const float r0[3] = { 0.5f, 0.0f, -0.5f }, r1[3] = { 1.0f, 0.2f, -0.5f }, r2[3] = { 1.0f, 0.2f, 0.0f }, r3[3] = { 0.5f, 0.0f, 0.0f };
+    m.quad(r0, r1, r2, r3);
+    m.box(-1.0f, -0.4f, 0.0f, 0.75f, -1.0f, -0.4f);      /* the table */
+    m.box(-0.75f, -0.65f, 0.75f, 0.78f, -0.75f, -0.65f); /* the lamp's base, 3 cm */
+    m.box(-0.72f, -0.68f, 0.78f, 1.10f, -0.72f, -0.68f); /* its stem */
+}
+
+static void test_room_mesh() {
+    vr_mr_scene_clear();
+    vr_mr_scene_set_floor_y(0.0f);
+    FixtureMesh m;
+    build_room(m);
+    m.load();
+    check(vr_mr_scene_mesh_tri_count() == 2 + 2 + 3 * 10, "The fixture room loads as a mesh");
+
+    /* the cushion's slope */
+    check(nearf(vr_mr_scene_support_y(0.75f, -0.25f, 0.05f, 0.08f), 0.10f, 0.01f), "A figure stands on the sloped cushion");
+    float y = 0.0f;
+    for (float x = 0.45f; x <= 0.95f; x += 0.02f) y = vr_mr_scene_support_y(x, -0.25f, y, 0.08f);
+    check(nearf(y, 0.18f, 0.02f), "...and walks up it");
+
+    /* the table, the lamp's base, its stem */
+    check(nearf(vr_mr_scene_support_y(-0.90f, -0.90f, 0.76f, 0.08f), 0.75f, 1e-3f), "A figure stands on the table");
+    check(nearf(vr_mr_scene_support_y(-0.74f, -0.74f, 0.75f, 0.08f), 0.78f, 1e-3f), "It steps onto the lamp's 3 cm base");
+    check(nearf(vr_mr_scene_support_y(-0.70f, -0.70f, 0.78f, 0.08f), 0.78f, 1e-3f), "The stem's top is out of reach");
+    float atStem[3] = { -0.66f, 0.78f, -0.70f };
+    vr_mr_scene_resolve_walls(atStem, 0.066f, 0.08f);
+    check(atStem[0] > -0.62f, "The lamp's stem stops it");
+    float onBase[3] = { -0.60f, 0.75f, -0.70f };
+    vr_mr_scene_resolve_walls(onBase, 0.066f, 0.08f);
+    check(nearf(onBase[0], -0.60f, 1e-4f), "The 3 cm base is a step, not a wall");
+    float bySide[3] = { -0.37f, 0.0f, -0.70f };
+    vr_mr_scene_resolve_walls(bySide, 0.066f, 0.08f);
+    check(bySide[0] > -0.34f, "The table's side stops a figure on the floor");
+    check(nearf(vr_mr_scene_support_y(-0.70f, -0.90f, 0.0f, 0.08f), 0.0f, 1e-3f), "Under the table is the floor");
+    float onTop[3] = { -0.45f, 0.75f, -0.70f };
+    vr_mr_scene_resolve_walls(onTop, 0.066f, 0.08f);
+    check(nearf(onTop[0], -0.45f, 1e-4f), "The table's own sides leave a figure on its top alone");
+
+    /* the ragdolls' room is the mesh */
+    static float verts[4096 * 3];
+    static int indices[4096 * 3];
+    int nv = 0, nt = 0;
+    check(vr_mr_scene_export_mesh(600.0f, verts, 4096, indices, 4096, &nv, &nt) == 1, "The mesh exports for the ragdolls");
+    check(nt == 2 + vr_mr_scene_mesh_tri_count(), "...the floor and every triangle near the player");
+
+    /* two rooms a floor apart: the floor is ours, not the one downstairs */
+    vr_mr_scene_clear();
+    vr_mr_scene_set_floor_y(0.02f);
+    vr_mr_scene_add_platform(0.0f, 0.02f, 0.0f, 3.0f, 3.0f, 0.0f, 0.06f, 1);
+    vr_mr_scene_set_floor_y(-3.40f);
+    vr_mr_scene_add_platform(0.0f, -3.40f, -6.0f, 3.0f, 3.0f, 0.0f, 0.06f, 1);
+    vr_mr_scene_add_platform(1.0f, -2.60f, 0.0f, 0.5f, 0.5f, 0.0f, 0.8f, 0);   /* a desk downstairs */
+    check(nearf(vr_mr_scene_support_y(1.0f, 0.0f, 0.5f, 0.08f), 0.02f, 1e-3f), "Two rooms a floor apart: figures stand on our floor");
+    check(nearf(vr_mr_scene_support_y(0.0f, -6.0f, 0.5f, 0.08f), 0.02f, 1e-3f), "...not the one downstairs");
+
+    /* no mesh: the Space Setup boxes answer again */
+    vr_mr_scene_clear();
+    vr_mr_scene_set_floor_y(0.0f);
+    check(vr_mr_scene_mesh_tri_count() == 0, "Clearing the scene drops the mesh");
+    vr_mr_scene_add_platform(-0.70f, 0.75f, -0.70f, 0.30f, 0.30f, 0.0f, 0.75f, 0);
+    check(nearf(vr_mr_scene_support_y(-0.70f, -0.70f, 0.80f, 0.08f), 0.75f, 1e-3f), "Without a mesh the boxes still answer");
+    vr_mr_scene_clear();
+}
+
+static void test_table_snap() {
+    g_gevrStereo = 1;
+    VrPlayMode = 1;
+    VrMixedReality = GEVR_MR_DIORAMA;
+    VrMrDioramaRadius = 1.15f;
+    vr_mr_room_clear();
+    vr_mr_scene_clear();
+    vr_mr_scene_set_floor_y(0.0f);
+    updateHeadAt(0.0f, 1.6f, 0.0f);
+    vr_mr_recenter();
+    float base[3];
+    int onTable = 1;
+    check(vr_mr_diorama_base(base, &onTable) == 1 && onTable == 0, "No table: the Diorama floats in front");
+    check(nearf(base[1], 1.6f - 0.65f, 1e-3f), "...65 cm below the eyes");
+
+    /* the scene arrives: a table ahead, 72 cm high, from 0.6 m to 1.3 m away */
+    FixtureMesh m;
+    const float f0[3] = { -2.0f, 0.0f, -2.0f }, f1[3] = { 2.0f, 0.0f, -2.0f }, f2[3] = { 2.0f, 0.0f, 2.0f }, f3[3] = { -2.0f, 0.0f, 2.0f };
+    m.quad(f0, f1, f2, f3);
+    m.box(-0.5f, 0.5f, 0.0f, 0.72f, -1.3f, -0.6f);
+    m.box(0.30f, 0.34f, 0.72f, 1.00f, -0.70f, -0.66f);   /* a bottle on it */
+    m.box(-0.02f, 0.02f, 0.0f, 1.00f, -0.42f, -0.38f);   /* a floor lamp before it: too small to hold it */
+    m.load();
+    updateHeadAt(0.0f, 1.6f, 0.0f);
+    check(vr_mr_diorama_base(base, &onTable) == 1 && onTable == 1, "The untouched Diorama moves onto the table when the scene arrives");
+    check(nearf(base[1], 0.72f, 1e-3f) && base[2] < -0.6f && base[2] > -1.3f, "...on its top, in front of you");
+    check(nearf(base[0], 0.0f, 1e-3f), "...straight ahead");
+
+    /* two grips lift it off and carry it over the floor: no ring, it stays in the air */
+    s_gripPos[0][0] = -0.25f; s_gripPos[0][1] = 1.0f; s_gripPos[0][2] = -0.9f;
+    s_gripPos[1][0] =  0.25f; s_gripPos[1][1] = 1.0f; s_gripPos[1][2] = -0.9f;
+    vr_mr_grab(1, 0.0f, 0.0f, 0.016f);
+    s_gripPos[0][0] = -1.25f; s_gripPos[1][0] = -0.75f;
+    s_gripPos[0][1] = s_gripPos[1][1] = 1.2f;
+    vr_mr_grab(1, 0.0f, 0.0f, 0.016f);
+    vr_mr_grab(0, 0.0f, 0.0f, 0.016f);
+    check(vr_mr_diorama_base(base, &onTable) == 1 && onTable == 0, "Let go over the floor: it stays where it is");
+    check(base[1] > 0.9f, "...in the air");
+
+    /* back over the table, a little above it: let go and it settles on the top */
+    vr_mr_grab(1, 0.0f, 0.0f, 0.016f);
+    s_gripPos[0][0] = -0.05f; s_gripPos[1][0] = 0.45f;
+    s_gripPos[0][1] = s_gripPos[1][1] = 1.1f;   /* 12 cm over the top */
+    vr_mr_grab(1, 0.0f, 0.0f, 0.016f);
+    vr_mr_diorama_base(base, nullptr);
+    check(base[1] > 0.80f, "Held over the table, it is above the top");
+    vr_mr_grab(0, 0.0f, 0.0f, 0.016f);
+    check(vr_mr_diorama_base(base, &onTable) == 1 && onTable == 1 && nearf(base[1], 0.72f, 1e-3f),
+          "Let go over the table: it settles on the top"); 
+
+    /* one hand on the base ring slides it along the table; the ring shows only near it */
+    const float rr = 0.45f;   /* the ring for a 1.15 m Diorama */
+    float start[3];
+    vr_mr_diorama_base(start, nullptr);
+    s_gripPos[0][0] = start[0]; s_gripPos[0][1] = start[1] + 0.40f; s_gripPos[0][2] = start[2];
+    check(vr_mr_base_ring_nearness() == 0.0f, "The base ring hides while the hand is away");
+    s_gripPos[0][0] = start[0] + rr + 0.14f; s_gripPos[0][1] = start[1] + 0.03f;
+    check(vr_mr_base_ring_nearness() > 0.0f && vr_mr_base_ring_nearness() < 1.0f, "...fades in as it comes near");
+    s_gripPos[0][0] = start[0] + rr; s_gripPos[0][1] = start[1] + 0.03f; s_gripPos[0][2] = start[2];
+    s_gripPos[1][0] = 1.5f; s_gripPos[1][1] = 1.0f; s_gripPos[1][2] = 0.5f;
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    for (int f = 0; f <= 10; f++) {
+        s_gripPos[0][0] = start[0] + rr - 0.02f * (float)f;
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    check(vr_mr_pluck_grip_busy() == 1, "A grip on the base ring holds it");
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    vr_mr_diorama_base(base, &onTable);
+    check(nearf(base[0], start[0] - 0.20f, 0.01f) && nearf(base[2], start[2], 0.01f), "...and slides it with the hand");
+    check(onTable == 1 && nearf(base[1], 0.72f, 1e-3f), "...along the top");
+    check(vr_mr_room_actor_count() == 0, "...plucking nobody");
+
+    VrMixedReality = GEVR_MR_OFF;
+    vr_mr_scene_clear();
+    vr_mr_room_clear();
+}
+
+/* the right hand, palm up: -X up (a -90 degree turn about Z), and more quats from it */
+static void quat_mul(const float a[4], const float b[4], float out[4]) {
+    out[0] = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
+    out[1] = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
+    out[2] = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
+    out[3] = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+}
+
+static void test_palm() {
+    g_gevrStereo = 1;
+    VrPlayMode = 1;
+    VrMixedReality = GEVR_MR_DIORAMA;
+    VrMrDioramaScale = 10.0f;
+    VrMrDioramaRadius = 0.50f;
+    VrLeftHandedMode = 0;
+    vr_mr_room_clear();
+    vr_mr_scene_clear();
+    vr_mr_scene_set_floor_y(0.0f);
+    vr_mr_scene_add_platform(0.30f, 0.72f, -0.50f, 0.60f, 0.60f, 0.0f, 0.72f, 0);   /* a big table under it all */
+    updateHeadAt(0.0f, 1.6f, 0.0f);
+    vr_mr_recenter();
+
+    const float level[4] = { 0.0f, 0.0f, -0.70710678f, 0.70710678f };
+    for (int k = 0; k < 4; k++) s_gripQuat[1][k] = level[k];
+    s_gripPos[1][0] = 0.30f; s_gripPos[1][1] = 1.00f; s_gripPos[1][2] = -0.50f;
+    const float palmY = 1.00f + 0.035f;
+
+    /* a fist is not a platform; an open level palm is, and drops land on it */
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(0, 1, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    check(nearf(vr_mr_scene_support_y(0.30f, -0.50f, 1.10f, 0.08f), 0.72f, 1e-3f), "A closed fist (grip) is not a platform");
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    check(nearf(vr_mr_scene_support_y(0.30f, -0.50f, 1.10f, 0.08f), palmY, 1e-3f), "An open level palm is ground");
+    check(nearf(vr_mr_scene_support_y(0.42f, -0.50f, 1.10f, 0.08f), 0.72f, 1e-3f), "...palm-sized");
+
+    /* pluck Bond with the off hand and drop him over the palm */
+    const float bondW[3] = { 100.0f, 100.0f, 200.0f };
+    vr_mr_diorama_set_focus(bondW, 0.0f, 0, 0.0f);
+    float bondPlay[3];
+    check(vr_mr_world_to_play(bondW, bondPlay) == 1, "Bond on the Diorama");
+    s_gripQuat[0][0] = 0.70710678f; s_gripQuat[0][1] = 0.0f; s_gripQuat[0][2] = 0.0f; s_gripQuat[0][3] = 0.70710678f;
+    s_gripPos[0][0] = bondPlay[0]; s_gripPos[0][1] = bondPlay[1]; s_gripPos[0][2] = bondPlay[2] + 0.04f;
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
+    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    for (int f = 0; f < 5; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
+        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    check(vr_mr_room_bond_active() == 1, "Bond plucked");
+    s_gripPos[0][0] = 0.30f; s_gripPos[0][1] = 1.30f; s_gripPos[0][2] = -0.50f;
+    for (int f = 0; f < 10; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);   /* the off hand lets go */
+    s_gripPos[0][0] = -0.60f; s_gripPos[0][1] = 1.30f; s_gripPos[0][2] = 0.40f;   /* and moves away */
+    for (int f = 0; f < 60; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    GevrMrRoomActor b;
+    check(vr_mr_room_get_actor(0, &b) == 1 && b.state == VR_MR_ROOM_ACTOR_GROUND, "Bond lands");
+    check(nearf(b.pos[1], palmY, 0.01f), "...on the palm");
+
+    /* the palm moves and turns: he goes with it */
+    const float x0 = b.pos[0], yaw0 = b.yaw;
+    for (int f = 1; f <= 10; f++) {
+        s_gripPos[1][0] = 0.30f + 0.01f * (float)f;
+        s_gripPos[1][1] = 1.00f + 0.005f * (float)f;
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    check(vr_mr_room_get_actor(0, &b) == 1 && b.state == VR_MR_ROOM_ACTOR_GROUND, "Bond rides the moving palm");
+    check(nearf(b.pos[0], x0 + 0.10f, 0.01f) && nearf(b.pos[1], palmY + 0.05f, 0.01f), "...moved with it");
+    for (int f = 1; f <= 9; f++) {
+        const float ang = (float)f * (3.14159265f / 2.0f) / 9.0f;   /* 90 degrees about the vertical */
+        const float qy[4] = { 0.0f, std::sin(ang * 0.5f), 0.0f, std::cos(ang * 0.5f) };
+        quat_mul(qy, level, s_gripQuat[1]);
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    vr_mr_room_get_actor(0, &b);
+    float dyaw = b.yaw - yaw0;
+    while (dyaw > 3.14159265f) dyaw -= 6.2831853f;
+    while (dyaw < -3.14159265f) dyaw += 6.2831853f;
+    check(std::fabs(std::fabs(dyaw) - 3.14159265f / 2.0f) < 0.1f, "...and turned with it");
+    check(b.state == VR_MR_ROOM_ACTOR_GROUND && nearf(b.pos[1], palmY + 0.05f, 0.01f), "...still on it");
+
+    /* tilt it 45 degrees: he slides off onto the table below */
+    const float tilt[4] = { 0.0f, 0.0f, -0.38268343f, 0.92387953f };
+    for (int k = 0; k < 4; k++) s_gripQuat[1][k] = tilt[k];
+    for (int f = 0; f < 90; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    }
+    check(vr_mr_room_get_actor(0, &b) == 1 && b.state == VR_MR_ROOM_ACTOR_GROUND, "A tilted palm drops him");
+    check(nearf(b.pos[1], 0.72f, 1e-3f), "...to the table below");
+
+    for (int k = 0; k < 4; k++) s_gripQuat[1][k] = (k == 0 || k == 3) ? 0.70710678f : 0.0f;
+    s_gripPos[0][0] = -0.2f; s_gripPos[0][1] = 1.3f; s_gripPos[0][2] = -0.4f;
+    s_gripPos[1][0] =  0.2f; s_gripPos[1][1] = 1.3f; s_gripPos[1][2] = -0.4f;
+    VrMixedReality = GEVR_MR_OFF;
+    vr_mr_scene_clear();
+    vr_mr_room_clear();
+}
+
+/*
+ * A spectator's Diorama (docs/spectator.md): whatever the Play mode and the
+ * multiplayer block, in a headset or on a flat screen, where a virtual head looks
+ * down onto the table from vr_mr_flat_view; and when it ends, back as it was.
+ */
+extern "C" float vr_mr_diorama_roof_height(void);
+extern "C" void vr_mr_spectator_eyes(int on);
+static void test_spectator_any_screen() {
+    VrMixedReality = GEVR_MR_OFF;
+    /* the viewer's own Diorama roofs: Off, and a high Dollhouse cut (the Quest that
+     * watched on 2026-12-02 had View at 6.6 m, and its spectator table kept roofs on) */
+    VrMrDioramaRoofCut = 0;
+    VrMrDioramaRoofHeight = 6.6f;
+    VrPlayMode = 0;
+    vr_mr_set_multiplayer(1);   /* online: no Diorama for a player */
+    vr_mr_set_read_only(1);
+    g_gevrStereo = 0;
+    check(vr_mr_mode() == GEVR_MR_OFF && !vr_mr_active(), "a player online has no Diorama");
+
+    /* a flat screen's spectator */
+    const float ownScale = VrMrDioramaScale, ownRadius = VrMrDioramaRadius;
+    vr_mr_spectator_session(1);
+    vr_mr_spectator_diorama(0, 1);
+    check(vr_mr_mode() == GEVR_MR_DIORAMA && vr_mr_active() && vr_mr_diorama_active() && vr_mr_flat_diorama_active(),
+          "a flat screen's spectator has the Diorama, the Play mode and the multiplayer block notwithstanding");
+    check(!vr_mr_wants_passthrough(), "a flat screen has no passthrough");
+    vr_mr_diorama_set_stage_bounds(-4000.0f, 4000.0f, -3000.0f, 3000.0f);
+    vr_mr_diorama_set_spectator_overview(1);
+    vr_mr_flat_view(0.86f, 2.5f);
+    const float bond[3] = { 1000.0f, 165.0f, 500.0f };
+    vr_mr_diorama_set_focus(bond, 0.0f, 1, 0.0f);
+    float cam[3], look[3], up[3], unitsPerM = 0.0f;
+    check(vr_mr_diorama_camera(cam, look, up, &unitsPerM) == 1, "the flat view has a camera");
+    /* from the camera toward the table's middle (the stage's, the overview) */
+    float minW[3], maxW[3];
+    check(vr_mr_diorama_bounds(minW, maxW) == 1, "the flat view has a cutaway box");
+    const float mid[3] = { 0.5f * (minW[0] + maxW[0]), 0.0f, 0.5f * (minW[2] + maxW[2]) };
+    const float to[3] = { mid[0] - cam[0], mid[1] - cam[1], mid[2] - cam[2] };
+    const float len = std::sqrt(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);
+    const float lookLen = std::sqrt(look[0] * look[0] + look[1] * look[1] + look[2] * look[2]);
+    const float cosAng = (to[0] * look[0] + to[1] * look[1] + to[2] * look[2]) / (len * lookLen);
+    check(cosAng > 0.99f, "the virtual head looks at the middle of the table");
+    check(cam[1] > mid[1] + 1000.0f && look[1] < -0.5f, "from above, looking down onto it");
+    /* nearer the table, nearer the arena */
+    vr_mr_flat_view(0.86f, 1.0f);
+    float cam2[3], look2[3], up2[3];
+    vr_mr_diorama_camera(cam2, look2, up2, nullptr);
+    const float d1 = std::sqrt((cam[0] - mid[0]) * (cam[0] - mid[0]) + (cam[1] - mid[1]) * (cam[1] - mid[1]) + (cam[2] - mid[2]) * (cam[2] - mid[2]));
+    const float d2 = std::sqrt((cam2[0] - mid[0]) * (cam2[0] - mid[0]) + (cam2[1] - mid[1]) * (cam2[1] - mid[1]) + (cam2[2] - mid[2]) * (cam2[2] - mid[2]));
+    check(d2 < d1 * 0.5f, "a nearer virtual head is nearer the arena");
+    /* the table follows a point (the player followed) */
+    vr_mr_diorama_spectator_pan_to(2500.0f, -1000.0f);
+    for (int i = 0; i < 60; i++) vr_mr_diorama_set_focus(bond, 0.0f, 1, 0.0f);
+    vr_mr_diorama_bounds(minW, maxW);
+    check(nearf(0.5f * (minW[0] + maxW[0]), 2500.0f, 25.0f) && nearf(0.5f * (minW[2] + maxW[2]), -1000.0f, 25.0f),
+          "pan_to moves the table's middle to the point");
+    check(vr_mr_diorama_spectator_fit_scale() > 0.0f, "the whole stage's fit is known");
+    check(VrMrDioramaScale == ownScale && VrMrDioramaRadius == ownRadius,
+          "the stage fit while watching leaves the viewer's own table size alone (the ini keeps it)");
+
+    /* a headset's spectator: stereo, passthrough as its setting says */
+    g_gevrStereo = 1;
+    vr_mr_spectator_diorama(1, 0);
+    check(vr_mr_active() && !vr_mr_flat_diorama_active() && vr_mr_wants_passthrough() == (VrScreenPassthrough != 0),
+          "a headset's spectator has the table over the room");
+    {
+        /* a spectator's roofs are the browser's, whatever the viewer's own are */
+        float oc[4], ob[4], mn[3], mx[3];
+        const float camP[3] = { 1000.0f, 3000.0f, 3000.0f };
+        vr_mr_diorama_set_focus(bond, 0.0f, 1, 0.0f);
+        check(vr_mr_diorama_occlusion(camP, bond, oc, ob) == 2 && nearf(vr_mr_diorama_roof_height(), 2.5f, 1e-4f),
+              "watching: every ceiling cut, Dollhouse at the default height");
+        check(vr_mr_diorama_bounds(mn, mx) == 1 && nearf(mx[1], 275.0f, 1.0f), "the cutaway box tops out at it too");
+        check(vr_mr_cycle_roof_cut() == 2 && VrMrDioramaRoofCut == 0, "the roof control while watching leaves the viewer's own alone");
+    }
+    {
+        /* a plucked player's live copy in the hand (chr.c gevrSpecHeldRender), held as
+         * solo's plucked characters are (owner, 2026-12-03: "an animated statue that I hold,
+         * so I should be able to twist and turn it around"): its waist in the palm, turning
+         * with the hand; gone when let go or off the table */
+        float m[16], m1[16], m2[16];
+        int slot = -1;
+        const float gripPos[3] = { s_gripPos[1][0], s_gripPos[1][1], s_gripPos[1][2] };
+        const float gripQuat[4] = { s_gripQuat[1][0], s_gripQuat[1][1], s_gripQuat[1][2], s_gripQuat[1][3] };
+        check(!vr_mr_spectator_held_view_mtx(&slot, m), "no copy in the hand until a player is plucked");
+        vr_mr_spectator_held(2, 1);
+        check(vr_mr_spectator_held_view_mtx(&slot, m) && slot == 2, "the plucked player's copy has its matrix");
+        /* the model is 180 units tall, its waist at 90: where it is in the view */
+        auto waist = [](const float *mt, float out[3]) { for (int k = 0; k < 3; k++) out[k] = mt[12 + k] + 90.0f * mt[4 + k]; };
+        auto len3 = [](const float *v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); };
+        const float unitsPerM = len3(m) * 100.0f * 1.80f / VR_MR_HELD_FIGURE_M;
+        float w0[3], w1[3], w2[3];
+        waist(m, w0);
+        /* the hand turned over (half a turn about the world's X): the copy turns with it */
+        s_gripQuat[1][0] = 0.70710678f; s_gripQuat[1][1] = 0.0f; s_gripQuat[1][2] = 0.0f; s_gripQuat[1][3] = -0.70710678f;
+        vr_mr_spectator_held(2, 1);
+        vr_mr_spectator_held_view_mtx(&slot, m1);
+        waist(m1, w1);
+        const float upDot = (m[4] * m1[4] + m[5] * m1[5] + m[6] * m1[6]) / (len3(m + 4) * len3(m1 + 4));
+        check(upDot < -0.9f, "the hand turned over turns the copy over: it turns with the hand");
+        const float dw[3] = { w1[0] - w0[0], w1[1] - w0[1], w1[2] - w0[2] };
+        check(len3(dw) < 0.005f * unitsPerM, "turning the hand keeps the copy's waist in the palm");
+        /* the hand moved 10 cm: the copy with it */
+        s_gripPos[1][0] += 0.10f;
+        vr_mr_spectator_held(2, 1);
+        vr_mr_spectator_held_view_mtx(&slot, m2);
+        waist(m2, w2);
+        const float dm[3] = { w2[0] - w1[0], w2[1] - w1[1], w2[2] - w1[2] };
+        check(std::fabs(len3(dm) - 0.10f * unitsPerM) < 0.005f * unitsPerM, "the copy goes where the hand goes");
+        check(nearf(len3(m2 + 4), len3(m + 4), 1e-4f), "a figure in the hand: solo's 30 cm");
+        std::memcpy(s_gripPos[1], gripPos, sizeof(gripPos));
+        std::memcpy(s_gripQuat[1], gripQuat, sizeof(gripQuat));
+        /* the arm on the hand that works (gunfire.c gevrMrRenderOffHand): the pointing one,
+         * the holding one, either hand */
+        {
+            float sc = 0.0f;
+            int gripping = 0;
+            const float far[3] = { 9.0f, 9.0f, 9.0f };
+            std::memcpy(s_gripPos[1], far, sizeof(far));
+            check(vr_mr_hand_state(1, &sc, &gripping) == 1 && gripping == 1, "the hand holding a player has its arm, gripping");
+            vr_mr_spectator_held(-1, -1);
+            check(vr_mr_hand_state(1, &sc, &gripping) == 0, "let go, away from the table and pointing at nothing: no arm");
+            const float a[3] = { 9.0f, 9.0f, 9.0f }, b[3] = { 9.0f, 8.0f, 9.0f };
+            vr_mr_spectator_pointer(1, 1, a, b);
+            check(vr_mr_hand_state(1, &sc, &gripping) == 1 && gripping == 0, "the pointing hand (its laser) has its arm");
+            vr_mr_spectator_pointer(1, 0, nullptr, nullptr);
+            std::memcpy(s_gripPos[1], gripPos, sizeof(gripPos));
+        }
+        check(!vr_mr_spectator_held_view_mtx(&slot, m), "let go, no copy");
+        vr_mr_spectator_held(2, 1);
+        vr_mr_spectator_diorama(0, 0);
+        check(!vr_mr_spectator_held_view_mtx(&slot, m), "off the table (a player's eyes), no copy");
+        check(vr_mr_hand_state(1, nullptr, nullptr) == 0, "not watching: the main hand has no such arm (solo's holds the gun)");
+        vr_mr_spectator_diorama(1, 0);
+    }
+
+    {
+        /* in a player's eyes: never the viewer's own Diorama (a Quest with it on saw a
+         * table at its own size round the player, 2026-12-02). A spectator is not under
+         * the multiplayer block (input.c), so the viewer's Diorama would play. */
+        vr_mr_set_multiplayer(0);
+        VrPlayMode = 1;
+        VrMixedReality = GEVR_MR_DIORAMA;
+        vr_mr_spectator_diorama(0, 0);
+        vr_mr_spectator_eyes(1);
+        check(vr_mr_mode() == GEVR_MR_OFF && !vr_mr_active(), "a spectator in a player's eyes has no Diorama of its own");
+        vr_mr_spectator_eyes(0);
+        check(vr_mr_mode() == GEVR_MR_DIORAMA, "after watching, the viewer's own Diorama is theirs again (solo)");
+        VrMixedReality = GEVR_MR_OFF;
+        VrPlayMode = 0;
+        vr_mr_set_multiplayer(1);
+    }
+
+    /* watching ends: as before */
+    vr_mr_spectator_diorama(0, 0);
+    vr_mr_spectator_session(0);
+    check(VrMrDioramaScale == ownScale && VrMrDioramaRadius == ownRadius, "and their own table size is as it was");
+    check(vr_mr_mode() == GEVR_MR_OFF && !vr_mr_active(), "after watching, a player online has no Diorama again");
+    check(VrMrDioramaRoofCut == 0 && nearf(vr_mr_diorama_roof_height(), 6.6f, 1e-4f), "and their own roofs are theirs again");
+    VrMrDioramaRoofCut = 1;
+    VrMrDioramaRoofHeight = 2.5f;
+    vr_mr_set_multiplayer(0);
+    vr_mr_set_read_only(0);
+    VrPlayMode = 1;
+}
+
+int main() {
+    test_gating_and_backends();
+    test_window_scrapped();
+    test_diorama_camera_and_cutaway();
+    test_scene_surfaces();
+    test_pluck_room_diorama();
+    test_room_mesh();
+    test_table_snap();
+    test_palm();
+    test_spectator_read_only_and_overview();
+    test_spectator_any_screen();
+    std::printf("PASS: Mixed Reality (Quest 3 gating, Diorama, the Window scrapped, Space Setup surfaces, the room mesh, the table snap, the palm, Pluck & Room Combat, Spectator Read-Only & Overview, a spectator's Diorama on any screen)\n");
+    return 0;
+}

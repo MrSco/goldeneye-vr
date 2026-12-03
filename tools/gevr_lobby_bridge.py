@@ -280,7 +280,7 @@ class Lobby:
     def command(self, line):
         f = line.split("|")
         now = time.monotonic()
-        if f[0] == "create" and len(f) in (7, 8):   # create|...|maxPlayers[|vrOnly]
+        if f[0] == "create" and 7 <= len(f) <= 10:   # create|...|maxPlayers[|vrOnly[|campaign[|transport]]]
             self.stop()
             self.name = f[2]
             self.last_keepalive = now
@@ -297,6 +297,11 @@ class Lobby:
                             "weapons": int(f[5]), "maxPlayers": int(f[6])}
             if self.vr_only is not None:
                 self.pending["vrOnly"] = self.vr_only
+            if len(f) >= 9 and f[8].isdigit():
+                self.pending["campaign"] = int(f[8])
+            # what the server speaks: "both" (WebRTC too) lists it for browser players
+            if len(f) == 10 and f[9] in ("both", "webrtc"):
+                self.pending["transport"] = f[9]
             self.register()
         elif f[0] == "stop":
             self.stop()

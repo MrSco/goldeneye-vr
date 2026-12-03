@@ -143,7 +143,8 @@ static bool s_seen;                  // a finger has landed since start
 /* TouchControls=0 in goldeneye-vr.ini (#254): no overlay, and touches are not
  * controls. For a mouse and keyboard whose clicks arrive as touches: the iOS
  * app on a Mac through PlayCover turns a left click into a tap. */
-static bool shown(void) { return s_shown && VrTouchControls; }
+extern "C" int gevrSpecActive(void);   // gevr_spectator.c: watching, with no buttons to press
+static bool shown(void) { return s_shown && VrTouchControls && !gevrSpecActive(); }
 static int s_winW, s_winH;           // the window's drawable size, pixels
 static float s_ptPx = 2.0f;          // pixels a point
 static ImGuiContext *s_imgui;

@@ -190,6 +190,11 @@ def throws_placement(gun, fire):
     check(beam.index("radius = 30.0f;") < beam.index("radius = s_gevrBeamStyle->radius;")
           < beam.index("vtx[3].v.tc[1] = image->height << 5;") < beam.index("vtx[2].v.cn[3] = 0;")
           < beam.index("gSPVertex("), "the beam's radius and colour, and its far end's fade, before it's drawn")
+    sight = (ROOT / "src/game/chrprop.c").read_bytes().decode()
+    sight = sight[sight.index("if (speed > 0.0f && VrAimSight && gevrThrowSightWanted(hand))"):]
+    sight = sight[:sight.index("return gevrStereoArcTrace(hand, NULL, &o, &mw, &vel, out);")]
+    check("gevrThrowTrigger(hand, speed, &wd, &vel);" in sight and "+ 5.0f" not in sight,
+          "the trigger throw's sight (#384) lands where a mod's speed and lift send the throw")
     render = function(fire, "void gunRenderFirstPersonGunModels(Gfx **gdlptr)")
     check(render.index("gdl = sub_GAME_7F061E18(gdl, &handptr->weapon_beam, 0);")
           < render.index("gdl = gevrThrowGuideDraw(gdl, handnum, item);"), "drawn with the hand, after its beam")
@@ -665,7 +670,7 @@ def hands_placement():
     check(tick.index("gevrGripGestureTry(ctrl) ? 2 : 3;") < tick.index("gevrModApiGrip(ctrl, anchor, s_gevrGripGesture[ctrl] == 2)")
           and "get_cur_playernum() == netGetLocalSlot()" in tick[tick.index("s_gevrModGripDown[ctrl] ||"):],
           "a grip told once the game decided it, on the local player's tick")
-    check("#define GEVR_ACTION_MOD 1008" in game and "#define GEVR_ACTION_MOD              1008" in haptics_h
+    check("#define GEVR_ACTION_MOD 1010" in game and "#define GEVR_ACTION_MOD              1010" in haptics_h
           and '{ GEVR_ACTION_MOD,              "Mods"' in haptics, "a mod's pulses go through the player's Mods haptics row")
 
 

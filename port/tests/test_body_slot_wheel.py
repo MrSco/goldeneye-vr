@@ -53,8 +53,8 @@ void *dynAllocate(s32 bytes) { return calloc(1,bytes); }
 Mtx *dynAllocateMatrix(void) { return dynAllocate(sizeof(Mtx)); }
 uintptr_t osVirtualToPhysical(void *p) { return (uintptr_t)p; }
 static void matrix_4x4_set_identity(Mtxf *m) { memset(m,0,sizeof(*m)); for(int i=0;i<4;i++)m->m[i][i]=1; }
-static void matrix_4x4_7F058C64(void) {}
-static void matrix_4x4_7F058C88(void) {}
+void matrix_4x4_7F058C64(void) {}
+void matrix_4x4_7F058C88(void) {}
 static void matrix_4x4_f32_to_s32(f32 m[4][4],s32 out[4][4]) { memset(out,0,sizeof(Mtx)); }
 void guOrtho(Mtx *m,float l,float r,float b,float t,float n,float f,float s) { memset(m,0,sizeof(*m)); }
 static void *currentPlayerGetProjectionMatrix(void) { return projection; }

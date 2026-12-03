@@ -10,6 +10,7 @@ extern "C" {
 
 void netIceStartHost(void);
 bool netIceStartClient(const char *join_id, const char *turn_user, const char *turn_password);
+bool netIceStartWebRtcClient(const char *join_id, const char *turn_user, const char *turn_password);
 bool netIceAddHostPeer(const char *join_id, const char *offer, const char *turn_user, const char *turn_password);
 bool netIceApplyAnswer(const char *join_id, const char *answer);
 bool netIceTakeDescription(const char *join_id, char *out, size_t capacity);

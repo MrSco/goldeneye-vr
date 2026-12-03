@@ -30,6 +30,9 @@ int get_ammo_type_for_weapon(int weapon) { return weapon; }
 int getPlayerCount() { return count; }
 int get_cur_playernum() { return slot; }
 int gevrCoopActive() { return 0; }
+int views = 1;   /* the views this screen draws (#377): offline as the players, online one */
+int gevrLocalViewCount() { return views; }
+int gevrLocalViewIndex(int s) { return s < views ? s : -1; }
 int getPlayer_c_screenleft() { return 0; }
 int getPlayer_c_screenwidth() { return 320; }
 int viGetViewLeft() { return 0; }
@@ -74,5 +77,22 @@ int main() {
     draw(); assert(numbers.empty() && images.empty());
     flags[1] = 0; player.gunammooff = 1; draw(); assert(numbers.empty());
     player.gunammooff = 0; player.mpmenuon = 1; draw(); assert(numbers.empty());
-    puts("PASS: production ammo groups, handedness, mixed weapons, reserves, switches and visibility");
+    player.mpmenuon = 0; draw();
+    {
+        /* #377: an online deathmatch has the party's four slots and one view: solo's
+         * place; a four-way split's views take the quarters' (both columns move) */
+        const auto solo = numbers;
+        count = 4; views = 1; slot = 1; draw();
+        assert(numbers.size() == solo.size());
+        for (size_t i = 0; i < solo.size(); i++) assert(numbers[i].x == solo[i].x);
+        for (int quarter = 1; quarter <= 2; quarter++) {
+            views = 4; slot = quarter; draw();
+            bool moved = false;
+            for (size_t i = 0; i < solo.size(); i++) moved |= numbers[i].x != solo[i].x;
+            assert(numbers.size() == solo.size() && moved);
+        }
+        count = 1; views = 1; slot = 0;
+    }
+    puts("PASS: production ammo groups, handedness, mixed weapons, reserves, switches and visibility; "
+         "online one view laid out as solo's");
 }

@@ -8,10 +8,37 @@
 #include "net_voice.h"
 #include "net_core.h"
 #include <string.h>
+#ifdef GEVR_WEB
+#include <stdatomic.h>
+#include <emscripten.h>
+#endif
 
 static SDL_AudioDeviceID dev;
 static const s16 *nextBuf;
 static u32 nextSize = 0;
+
+#ifdef GEVR_WEB
+/* Lock-free SharedArrayBuffer ring buffer consumed by audio-worklet.js on the
+ * browser's dedicated audio thread: avoids main-thread AudioWorklet stalls and
+ * resamples 22050 Hz N64 PCM cleanly to the device rate. */
+#define GEVR_WEB_AUDIO_FRAMES 16384u
+#define GEVR_WEB_AUDIO_MASK   (GEVR_WEB_AUDIO_FRAMES - 1u)
+static s16 s_webAudioRing[GEVR_WEB_AUDIO_FRAMES * 2u];
+static _Atomic u32 s_webAudioW;
+static _Atomic u32 s_webAudioR;
+
+EMSCRIPTEN_KEEPALIVE uintptr_t gevrWebAudioInfo(int field)
+{
+	switch (field) {
+	case 0: return (uintptr_t)s_webAudioRing;
+	case 1: return (uintptr_t)&s_webAudioW;
+	case 2: return (uintptr_t)&s_webAudioR;
+	case 3: return (uintptr_t)GEVR_WEB_AUDIO_FRAMES;
+	case 4: return (uintptr_t)22050u;
+	default: return 0;
+	}
+}
+#endif
 
 static s32 bufferSize = 512;
 static s32 queueLimit = 8192;
@@ -36,6 +63,16 @@ static s32 sAudioStarted;   /* audioInit succeeded: Reset sound may reopen a clo
 
 static s32 audioOpen(void)
 {
+#ifdef GEVR_WEB
+	atomic_store_explicit(&s_webAudioW, 0, memory_order_relaxed);
+	atomic_store_explicit(&s_webAudioR, 0, memory_order_relaxed);
+	memset(s_webAudioRing, 0, sizeof(s_webAudioRing));
+	dev = 1;
+	sDeviceRate = 22050;
+	sConvert = NULL;
+	sysLogPrintf(LOG_NOTE, "audio: web SharedArrayBuffer AudioWorklet ring at 22050 Hz");
+	return 0;
+#else
 	SDL_AudioSpec want, have;
 	SDL_zero(want);
 #ifdef GEVR
@@ -73,14 +110,17 @@ static s32 audioOpen(void)
 	             have.freq, sConvert ? "resampled here" : "as is");
 #endif
 	return 0;
+#endif
 }
 
 s32 audioInit(void)
 {
+#ifndef GEVR_WEB
 	if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
 		sysLogPrintf(LOG_ERROR, "SDL audio init error: %s", SDL_GetError());
 		return -1;
 	}
+#endif
 
 	nextBuf = NULL;
 
@@ -92,7 +132,9 @@ s32 audioInit(void)
 	sAudioPaused = 0;
 	sAudioStarted = 1;
 #endif
+#ifndef GEVR_WEB
 	SDL_PauseAudioDevice(dev, 0);
+#endif
 
 	return 0;
 }
@@ -137,6 +179,22 @@ static void audioQueue(const s16 *buf, u32 bytes)
 /* ...to the device at its own rate. */
 static void audioQueueRaw(const s16 *buf, u32 bytes)
 {
+#ifdef GEVR_WEB
+	const u32 frames = bytes / 4u;
+	if (!frames) return;
+	u32 w = atomic_load_explicit(&s_webAudioW, memory_order_relaxed);
+	const u32 r = atomic_load_explicit(&s_webAudioR, memory_order_acquire);
+	const u32 used = w - r;
+	const u32 avail = used < GEVR_WEB_AUDIO_FRAMES ? (GEVR_WEB_AUDIO_FRAMES - used) : 0u;
+	const u32 n = frames < avail ? frames : avail;
+	for (u32 i = 0; i < n; i++) {
+		const u32 idx = ((w + i) & GEVR_WEB_AUDIO_MASK) * 2u;
+		s_webAudioRing[idx] = buf[i * 2u];
+		s_webAudioRing[idx + 1u] = buf[i * 2u + 1u];
+	}
+	atomic_store_explicit(&s_webAudioW, w + n, memory_order_release);
+	return;
+#else
 	if (!sConvert) {
 		if (SDL_QueueAudio(dev, buf, bytes) != 0) {
 			sysLogPrintf(LOG_ERROR, "SDL_QueueAudio: %s", SDL_GetError());
@@ -155,6 +213,7 @@ static void audioQueueRaw(const s16 *buf, u32 bytes)
 			return;
 		}
 	}
+#endif
 }
 
 /* "Reset sound" (the hold-Menu panel): a new output stream, as ending a Quest
@@ -199,9 +258,13 @@ void audioPause(void)
 	sAudioPaused = 1;
 	nextBuf = NULL;
 	nextSize = 0;
+#ifdef GEVR_WEB
+	atomic_store_explicit(&s_webAudioR, atomic_load_explicit(&s_webAudioW, memory_order_acquire), memory_order_release);
+#else
 	SDL_ClearQueuedAudio(dev);
 	if (sConvert) SDL_AudioStreamClear(sConvert);
 	SDL_PauseAudioDevice(dev, 1);
+#endif
 	sysLogPrintf(LOG_NOTE, "audio: paused (queue cleared)");
 }
 
@@ -212,7 +275,9 @@ void audioResume(void)
 		return;
 	}
 	sAudioPaused = 0;
+#ifndef GEVR_WEB
 	SDL_PauseAudioDevice(dev, 0);
+#endif
 	sysLogPrintf(LOG_NOTE, "audio: resumed");
 }
 
@@ -226,9 +291,13 @@ void audioShutdown(void)
 	sAudioPaused = 1;
 	nextBuf = NULL;
 	nextSize = 0;
+#ifdef GEVR_WEB
+	atomic_store_explicit(&s_webAudioR, atomic_load_explicit(&s_webAudioW, memory_order_acquire), memory_order_release);
+#else
 	SDL_ClearQueuedAudio(dev);
 	SDL_PauseAudioDevice(dev, 1);
 	SDL_CloseAudioDevice(dev);
+#endif
 	dev = 0;
 	if (sConvert) SDL_FreeAudioStream(sConvert);
 	sConvert = NULL;
@@ -248,6 +317,11 @@ s32 audioGetBytesBuffered(void)
 		return 0;
 	}
 #endif
+#ifdef GEVR_WEB
+	const u32 w = atomic_load_explicit(&s_webAudioW, memory_order_acquire);
+	const u32 r = atomic_load_explicit(&s_webAudioR, memory_order_acquire);
+	return (s32)((w - r) * 4u);
+#else
 #ifdef GEVR
 	/* in the game's 22050 Hz stereo frames, which it sizes its audio frames by (osAiGetLength) */
 	if (sDeviceRate != 22050) {
@@ -256,6 +330,7 @@ s32 audioGetBytesBuffered(void)
 	}
 #endif
 	return SDL_GetQueuedAudioSize(dev);
+#endif
 }
 
 s32 audioGetSamplesBuffered(void)

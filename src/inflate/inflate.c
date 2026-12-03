@@ -382,7 +382,7 @@ s32 inflate_stored(void)
 }
 
 
-s32 inflate_fixed(void)
+static s32 inflate_fixed(void)
 {
 	s32 i;                /* temporary variable */
 	struct huft *tl;      /* literal/length code table */

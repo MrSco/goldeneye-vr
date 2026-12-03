@@ -1,0 +1,166 @@
+diff --git a/port/src/gevr_romload.c b/port/src/gevr_romload.c
+index 92215832..4003378a 100644
+--- a/port/src/gevr_romload.c
++++ b/port/src/gevr_romload.c
+@@ -515,7 +515,7 @@ void *unknown2_end = NULL;
+  * So one region is allocated with the scratch block carved off the top, which
+  * keeps that subtraction meaning what it meant on the cartridge.
+  */
+-#define GEVR_HEAP_SIZE     (16 * 1024 * 1024)
++#define GEVR_HEAP_SIZE     (32 * 1024 * 1024)   /* EXPERIMENT: 32 players */
+ #define GEVR_TLB_BLOCK_SIZE 0x2000
+ 
+ static unsigned char *gevrHeap;
+diff --git a/port/src/net/net_protocol.h b/port/src/net/net_protocol.h
+index 32e3a5f3..1ffbb0ae 100644
+--- a/port/src/net/net_protocol.h
++++ b/port/src/net/net_protocol.h
+@@ -16,7 +16,7 @@
+ #define GEVR_NET_VERSION         31  /* 31: v0.5.34, browser crossplay (the lobby's transport field, JOINED's host transport), split-screen co-op fixes (#391) and the batch's gameplay changes (throwing #384, dynamic lights #386); bumped to be safe at release; 30: a shot's hit node stays a pointer on 64-bit (chrpropAddBulletHit, PR #363), so a CCTV camera's glass takes the N64's 100x damage again and a door window's holes clear when it breaks: what peers simulate changed; 29: the pre-match lobby (NetMatchConfig.lobby and .warmup, the round settings' lobby byte: the party waits on the title stage until the host's START), per-player handicaps (NetLobbySlot.handicap, NET_MSG_LOBBY_HANDICAP, the round's latched handicaps) and the Handicaps host rule (NetMatchConfig.handicaps), and Horde's setup break (one more byte in NET_MSG_HORDE_STATE, HordeState.setup: a fresh run's first wave waits for the host's START WAVE), and the round notice's lobby flag (NET_MSG_ROUND_NOTICE flag 8: the host's RETURN TO LOBBY, which opens the Multiplayer Options folder); 28: online split screen (multi-slot peers, NET_MSG_LOCAL_GUEST, NetLobbySlot.owner_slot) and the No teleport host rule (NET_FUN_NO_TELEPORT); 27: the Community Edition's fixes to GoldenEye's own stage setups and tiles (gevr_romswap.c gevrRomFixData), which change what peers load; 26: force pull, catch and disarm (NET_MSG_FORCE_PULL); 25: Horde briefcase powers and consumable buys; 24: all gameplay maps in Horde and Deathmatch (older peers reject the expanded stage set); 23: bounded Horde ammo drops and pickup grants, the Horde map, starting wave and two-gun lists; 22: Horde and guard generations, tracked head/both wrists and torso yaw for multiplayer IK, the synchronized PvE companion (all peers must update); 21: host movement speed; 20: v0.4.14, the hit immunity rule's bits (NET_FUN_HIT_IMMUNITY, NET_FUN_HIT_EVERY), which v0.4.11-v0.4.13 refuse, and soft collision; 19: the No radar match rule (NET_FUN_NO_RADAR), which v0.4.11 rejects, and bots (the match config's bot fields, the lobby slot's is_bot); 18: v0.4.6, a match config may name Statue (22) and Cradle (41), which v0.4.5 rejects; 17: v0.4.0, the released form of 16 (16 named only unreleased test builds, whose packet layout changed under it); 16: eight player slots and the host's player count; co-op mode (mode, difficulty in the match config; guard, mission, menu and revive messages); 15: clock synchronization, timestamped shots, epoch/life IDs; 14: next-round fun settings; 13: team voice routing; 12: friendly fire and authoritative ammo transforms; 11: voice modes, pending/active teams, elimination, ping; 10: the owner's health, armour and death in PLAYER_STATE; 9: the match config, spectators, loadouts, the left hand; 8: votes, host migration; 7: gun aim, projectile/explosion/object events */
+ #define GEVR_DEFAULT_PORT        27007
+ #define GEVR_DISCOVERY_PORT      27008
+-#define GEVR_MAX_PLAYERS         8   /* protocol 16; every slot is a game player number (src/bondconstants.h MAX_PLAYER_COUNT) */
++#define GEVR_MAX_PLAYERS         32  /* protocol 16; every slot is a game player number (src/bondconstants.h MAX_PLAYER_COUNT) */
+ #define GEVR_MAX_LOCAL_PLAYERS   4   /* protocol 28: up to four local split-screen seats per flat machine */
+ #define GEVR_MAX_NAME_LEN        24
+ #define GEVR_VOIP_MAX_BYTES      200 /* a 20 ms Opus frame at 24 kb/s averages ~60 bytes; VBR peaks higher */
+diff --git a/port/src/net/net_spatial.h b/port/src/net/net_spatial.h
+index 9a48f536..4e0967d4 100644
+--- a/port/src/net/net_spatial.h
++++ b/port/src/net/net_spatial.h
+@@ -1,15 +1,15 @@
+-#ifndef GEVR_NET_SPATIAL_H
+-#define GEVR_NET_SPATIAL_H
+-/* One binaural voice per player slot (net_protocol.h GEVR_MAX_PLAYERS), then
+- * the placed game sounds' (gevr_sndpath.c) */
+-#define NET_SPATIAL_SFX_FIRST 8
+-#define NET_SPATIAL_SFX_SLOTS 16
+-#define NET_SPATIAL_SLOTS (NET_SPATIAL_SFX_FIRST + NET_SPATIAL_SFX_SLOTS)
+-int netSpatialInit(void);
+-int netSpatialLastError(void);
+-void netSpatialShutdown(void);
+-void netSpatialResetSlot(unsigned slot);
+-/* One sample through a persistent 256-frame adapter. direction is head-relative,
+- * +X right, +Y up, -Z forward. Centered sources bypass the HRTF. */
+-void netSpatialSample(unsigned slot, float sample, const float direction[3], int positioned, float *left, float *right);
+-#endif
++#ifndef GEVR_NET_SPATIAL_H
++#define GEVR_NET_SPATIAL_H
++/* One binaural voice per player slot (net_protocol.h GEVR_MAX_PLAYERS), then
++ * the placed game sounds' (gevr_sndpath.c) */
++#define NET_SPATIAL_SFX_FIRST 32   /* EXPERIMENT: 32 slots */
++#define NET_SPATIAL_SFX_SLOTS 16
++#define NET_SPATIAL_SLOTS (NET_SPATIAL_SFX_FIRST + NET_SPATIAL_SFX_SLOTS)
++int netSpatialInit(void);
++int netSpatialLastError(void);
++void netSpatialShutdown(void);
++void netSpatialResetSlot(unsigned slot);
++/* One sample through a persistent 256-frame adapter. direction is head-relative,
++ * +X right, +Y up, -Z forward. Centered sources bypass the HRTF. */
++void netSpatialSample(unsigned slot, float sample, const float direction[3], int positioned, float *left, float *right);
++#endif
+diff --git a/port/vr/vr_launcher.cpp b/port/vr/vr_launcher.cpp
+index 6f8fcb12..2ff3973e 100644
+--- a/port/vr/vr_launcher.cpp
++++ b/port/vr/vr_launcher.cpp
+@@ -2551,7 +2551,7 @@ static void gevrMpLaunch(bool &startMatch)
+     startMatch = true;
+ }
+ 
+-#ifdef GEVR_PC
++#if defined(GEVR_PC) || defined(ANDROID)
+ /*
+  * PORT test hook (tools/gevr_coop_playtest.py): gevr_net.txt in the game's folder,
+  * as gevr_level.txt and gevr_cheat.txt. "host [coop|deathmatch|horde]" (co-op if no
+@@ -2562,7 +2562,11 @@ static void gevrMpLaunch(bool &startMatch)
+ static void gevrNetHookProbe(bool &startMatch, bool romReady)
+ {
+     static unsigned tick;
++#ifdef ANDROID
++    const char *path = "/sdcard/Android/data/com.gevr.port/files/gevr_net.txt";
++#else
+     const char *path = "gevr_net.txt";
++#endif
+     if ((++tick % 15) != 0 || !romReady) return;
+     FILE *f = fopen(path, "r");
+     if (!f) return;
+@@ -2610,7 +2614,7 @@ void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady
+     vrEnsurePlayerName(); // here, not at launcher start: the settings load on the first frame
+     // the last character chosen in a match: the one a join asks for (the game's Select Character saves it)
+     netSetPreferredCharacter((uint8_t)VrMpChr);
+-#ifdef GEVR_PC
++#if defined(GEVR_PC) || defined(ANDROID)
+     gevrNetHookProbe(startMatch, romReady);
+ #endif
+     gevrJoinAddressTick();
+diff --git a/port/vr/vr_settings.cpp b/port/vr/vr_settings.cpp
+index 92df9754..e46f068d 100644
+--- a/port/vr/vr_settings.cpp
++++ b/port/vr/vr_settings.cpp
+@@ -1178,9 +1178,9 @@ extern "C" void vrSettingsLoad(void)
+             else if (strcmp(key, "HordeStartWave") == 0) VrHordeStartWave = ival < 1 ? 1 : ival > 50 ? 50 : ival;
+             else if (strcmp(key, "MpFunFlags") == 0) VrMpFunFlags = ival >= 0 && !(ival & ~NET_FUN_MASK) ? ival : 0;
+             else if (strcmp(key, "MpGunSize") == 0) VrMpGunSize = ival >= 0 && ival <= 2 ? ival : 0;
+-            else if (strcmp(key, "MpMaxPlayers") == 0) VrMpMaxPlayers = ival >= 2 && ival <= 8 ? ival : 4;
++            else if (strcmp(key, "MpMaxPlayers") == 0) VrMpMaxPlayers = ival >= 2 && ival <= 32 ? ival : 4;
+             else if (strcmp(key, "MpBotMode") == 0) VrMpBotMode = ival >= 0 && ival <= 2 ? ival : 0;
+-            else if (strcmp(key, "MpBotCount") == 0) VrMpBotCount = ival >= 1 && ival <= 7 ? ival : 3;
++            else if (strcmp(key, "MpBotCount") == 0) VrMpBotCount = ival >= 1 && ival <= 31 ? ival : 3;
+             else if (strcmp(key, "MpBotDifficulty") == 0) VrMpBotDifficulty = ival >= 0 && ival <= 5 ? ival : 2;
+             else if (strcmp(key, "DetailedGuns") == 0) VrDetailedGuns = ival != 0;
+             else if (strcmp(key, "GexGuns") == 0) VrGexGuns = ival != 0;
+diff --git a/src/bondconstants.h b/src/bondconstants.h
+index f58aa387..e3c6f642 100644
+--- a/src/bondconstants.h
++++ b/src/bondconstants.h
+@@ -2144,7 +2144,7 @@ typedef enum PORTALFLAGS
+ /* Online every headset runs one player per slot, eight of them (issue #88:
+  * net_protocol.h GEVR_MAX_PLAYERS). Split screen keeps its four: the front
+  * end counts controllers, and its menus and HUD lay out a 2x2 grid. */
+-#define MAX_PLAYER_COUNT 8
++#define MAX_PLAYER_COUNT 32
+ #else
+ #define MAX_PLAYER_COUNT 4
+ #endif
+diff --git a/src/game/dyn.c b/src/game/dyn.c
+index 32dc867b..7a5e0891 100644
+--- a/src/game/dyn.c
++++ b/src/game/dyn.c
+@@ -48,8 +48,8 @@ s32 g_GfxRequestedDisplayList;
+ s32 D_800482E0 = 0;
+ #ifdef GEVR
+ /* indexed by getPlayerCount() - 1, to eight online (MAX_PLAYER_COUNT) */
+-s32 g_GfxSizesByPlayerCount[MAX_PLAYER_COUNT] = {0x10000, 0x18000, 0x20000, 0x28000, 0x28000, 0x28000, 0x28000, 0x28000};
+-s32 g_VtxSizesByPlayerCount[MAX_PLAYER_COUNT] = {0x10000, 0x18000, 0x20000, 0x28000, 0x30000, 0x38000, 0x40000, 0x48000};
++s32 g_GfxSizesByPlayerCount[MAX_PLAYER_COUNT] = {0x10000, 0x18000, 0x20000, [3 ... MAX_PLAYER_COUNT - 1] = 0x28000};
++s32 g_VtxSizesByPlayerCount[MAX_PLAYER_COUNT] = {0x10000, 0x18000, 0x20000, 0x28000, 0x30000, 0x38000, 0x40000, [7 ... MAX_PLAYER_COUNT - 1] = 0x100000};
+ 
+ #define GEVR_DYN_GFX_MIN (1024 * 1024)
+ /* The aux half holds each drawn ragdoll's matrices every view pass
+@@ -208,6 +208,8 @@ void dynInitMemory(void) {
+         gfxHalf = scaled < GEVR_DYN_GFX_MIN ? GEVR_DYN_GFX_MIN : (s32)scaled;
+         vtxHalf = g_VtxSizesByPlayerCount[playerCount - 1];
+         if (vtxHalf < GEVR_DYN_VTX_MIN) vtxHalf = GEVR_DYN_VTX_MIN;
++        /* EXPERIMENT (32 players): every view pass sets matrices for every other body: players squared */
++        if (playerCount > 8 && vtxHalf < playerCount * playerCount * 2048) vtxHalf = playerCount * playerCount * 2048;
+     }
+     if (s_dynGfxCapacity) gevrDynLogPeaks(LOG_NOTE);
+     s_dynStage = (s32)bossGetStageNum();
+diff --git a/src/game/initguards.c b/src/game/initguards.c
+index e5456b65..03e848b9 100644
+--- a/src/game/initguards.c
++++ b/src/game/initguards.c
+@@ -26,11 +26,12 @@ void init_guards(void) {
+ //consolidate with other align_addr_zero macro when cleaning up
+ #define align_addr_zero(X) ((((X) + 0xF) | 0xF) ^ 0xF)
+ 
++s32 getPlayerCount(void);
+ void alloc_init_GUARDdata_entries(s32 count)
+ {
+     s32 i;
+     
+-    g_NumChrSlots = count + 10; //special guards?
++    g_NumChrSlots = count + 10 + (getPlayerCount() > 8 ? getPlayerCount() : 0); //special guards? (+ EXPERIMENT: a body per player past eight)
+ #ifdef GEVR
+     {
+         /* chraction.c: the kept bodies were the last stage's */

@@ -29,6 +29,10 @@ extern "C" {
 extern void    bcopy(const void *, void *, int);
 extern int    bcmp(const void *, const void *, int);
 extern void    bzero(void *, int);
+#else   /* as pc_compat.h and port/src/libultra.c: the browser build does not force-include pc_compat.h */
+#include <stddef.h>
+extern void    bcopy(const void *, void *, size_t);
+extern void    bzero(void *, size_t);
 #endif
 
 #ifdef __cplusplus

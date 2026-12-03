@@ -373,7 +373,10 @@ void alloc_load_expand_ani_table(void)
     ModelAnimation *anim;
 
     osCreateMesgQueue(&animMsgQ, animMesg, 8);
-    initAnimationsBuffer(&D_80029D60, &animMsgQ, &dword_CODE_bss_80069458);
+    {
+        extern void initAnimationsBuffer(void *animBuffer, OSMesgQueue *mq, s32 unused);
+        initAnimationsBuffer(&D_80029D60, &animMsgQ, (s32)(uintptr_t)&dword_CODE_bss_80069458);
+    }
 
     animsDataSegmentSize = (s32)((uintptr_t)_animation_dataSegmentEnd - (uintptr_t)_animation_dataSegmentStart);
 

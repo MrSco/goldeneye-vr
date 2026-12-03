@@ -60,6 +60,8 @@ void netCoopSlotLeft(int slot);             /* the host: a player left; not down
 
 /* Drop-in and a host change (net_core.c) */
 void netCoopSendTo(int slot, const unsigned char *data, unsigned int size);   /* the host: to one player, reliably */
+/* bondview2.c, a teammate's player tick: a press while following the host's cutscene (#379) */
+void gevrCoopOutroSkipPress(int following, unsigned short pressed);
 void netCoopPlayerJoined(int slot, int returning);   /* the host: a player loaded in (STAGE_READY) */
 void netCoopHostLost(int oldhost, int elected);      /* netHostLost */
 void netCoopBecameHost(void);               /* netHostTakeOver: the AI resumes here */
@@ -67,6 +69,9 @@ void netCoopBecameHost(void);               /* netHostTakeOver: the AI resumes h
 /* Doors the host's guards, scripts and timers move or lock (net_core.c) */
 void netSendHostDoorState(struct ObjectRecord *door, int state);   /* propobj.c doorActivate */
 void netSendHostDoorLock(struct ObjectRecord *door);               /* chrai.c AI_DoorSetLock / UnsetLock */
+void netSendHostDoorHold(struct ObjectRecord *door, int hold);     /* net_coop.c: a list's locked door held open (#379) */
+struct DoorRecord;
+void gevrCoopHoldScriptDoor(struct AIRecord *list, struct DoorRecord *door);   /* chrai.c AI_DoorOpen, the host */
 void netSendHostGlassBreak(struct ObjectRecord *obj);              /* propobj.c: the host shattered a setup pane */
 void gevrCoopScriptEffect(struct AIRecord *list, int offset);      /* chrai.c: a shared effect from a local mission list */
 void gevrCoopBondRoomPassed(struct AIRecord *list, int room);      /* chrai.c AI_IFBondInRoomWithPad passed (NULL: a new run) */
@@ -85,9 +90,17 @@ void gevrCoopReportAlarm(int on);           /* propobj.c propobjInteract: an ala
 void gevrCoopGrantItem(int item);           /* a shared mission gadget, into every occupied slot */
 void gevrCoopReportGadgetUse(struct ObjectRecord *obj); /* gunfire.c: a client used a gadget on this */
 int gevrCoopThrownMissionItem(int item);    /* a mine or other throw the mission script watches */
+int gevrCoopSharedGadget(int item);   /* a mission gadget the whole party carries (#128) */
 int gevrCoopDeferRemoteMineSettle(struct WeaponObjRecord *wep); /* host: wait for the thrower (#130) */
 void gevrCoopReportMineSettled(struct WeaponObjRecord *wep, struct PropRecord *onto);
 int gevrCoopNearestPlayer(const struct coord3d *pos);   /* background scripts: nearest living player */
+int gevrCoopPartyTestBegin(const struct ChrRecord *self, int all);   /* chrai.c: a background list's Bond test asks the party */
+int gevrCoopPartyTestTry(int k);
+void gevrCoopPartyRunStart(void);   /* chrai.c ai(): a run starts, nobody is its Bond yet */
+int gevrCoopPartyTestSettled(int passed);
+void gevrCoopPartyTestEnd(int passed);
+void gevrCoopReportActivate(struct ObjectRecord *obj);   /* chrprop.c: this player pressed a console or switch */
+void gevrCoopPressTaken(const struct ChrRecord *self, struct ObjectRecord *obj);   /* chrai.c: whoever pressed it is Bond */
 void gevrCoopAiText(int top, int textid);   /* the host: a mission script's message, for everyone */
 int gevrCoopObjectiveSnapshot(unsigned char *statuses, int max, int localslot);   /* objective_status.c */
 int gevrCoopHeldObjectiveTags(int *tags, int max, int localslot);

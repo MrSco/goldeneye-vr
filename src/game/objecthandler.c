@@ -5,6 +5,7 @@
 #include "objecthandler.h"
 #ifdef GEVR
 #include "gevr_bean.h"
+#include "gevr_interp.h"
 #endif
 #include "model.h"
 
@@ -1033,6 +1034,9 @@ void drawjointlist(ModelRenderData *data, ModelHitEntry *entry)
         }
         else
         {
+#ifdef GEVR
+            gDPNoOpTag(data->gdl++, GEVR_INTERP_TAG_MODEL(gevrInterpModelId(entry->model)));
+#endif
             gdl = data->gdl++;
             gSPSegment(gdl, SPSEGMENT_MODEL_MTX, osVirtualToPhysical(entry->model->render_pos));
 #ifdef GEVR
@@ -1154,6 +1158,9 @@ void drawjointlist(ModelRenderData *data, ModelHitEntry *entry)
         }
         else
         {
+#ifdef GEVR
+            gDPNoOpTag(data->gdl++, GEVR_INTERP_TAG_MODEL(gevrInterpModelId(entry->model)));
+#endif
             gdl = data->gdl++;
             gSPSegment(gdl, SPSEGMENT_MODEL_MTX, osVirtualToPhysical(entry->model->render_pos));
 #ifdef GEVR

@@ -183,9 +183,73 @@ and tells the party (`NET_COOP_EVENT_GRANT` up, `NET_MSG_COOP_GRANT` back
 down). A second grant does not add a second copy. A keyed door still checks
 the headset that uses it, so a teammate's key does not open it from here.
 
-Background lists have no guard slot, so "Bond" was the host. They now run
-as the nearest living player, the same choice a guard already makes. A
-client standing with Dr Doak is who the script sees.
+Background lists have no guard slot, so "Bond" was the host. A list with a
+prop runs as the nearest living player, the same choice a guard already
+makes. A client standing with Dr Doak is who the script sees.
+
+## The whole party in background lists (#356, #357)
+
+Most background lists have no prop, so their "Bond" was whoever happened to
+be the current player when the lists ran. Egypt's Golden Gun room counted
+one player's steps on the floor pattern; the others walked through without
+setting off the guns or opening the case. `tools/audit_coop_player_tests.py`
+lists every such test in the 20 missions: background lists hold 190 room
+tests, 243 held-item tests, 34 near-pad tests, 4 far-from-pad tests and 5
+height tests.
+
+Each of those tests now asks the party (chrai.c `GEVR_PARTY_TEST`,
+net_coop.c `gevrCoopPartyTest*`): the list's own player first, then every
+other player who can be targeted (not down, not a spectator, not still
+choosing a character). "In this room", "near this pad", "holding this" and
+"below this height" pass when anyone does, and that player is the list's
+Bond for the rest of its run, so the next step (a door, an item, a held
+gadget) acts on them, and the run's later tests ask only them: Cradle's
+"in the shaft room" then "below this height" is one player, never one in the
+room and another fallen elsewhere (which killed the party), and Surface 1's
+exit needs the same player in the room and low. The next run asks everyone
+again. "Far from this pad" passes only when everyone is: the
+lists use it to wait until nobody can see a spawn or hear a sound.
+`chrlvAllChrTick` puts the current player back after every list. Guard
+lists keep their target. A held-item test just after a gadget use still
+asks the user's hands (#241).
+
+A client's press of a console or switch set `RUNTIMEBITFLAG_ACTIVATED` on
+its own headset only, and only the host runs the scripts that ask "was it
+activated?" (24 tests: Aztec's disk drive, launch mainframe and exhaust bay
+switch; Dam, Facility, Runway, Surfaces, Frigate, Caverns). The client now
+reports the object's tag (`NET_COOP_EVENT_ACTIVATE`); the host sets the
+flag, and the list that takes it treats the presser as Bond. An older host
+ignores the new event; protocol 29 is unchanged.
+
+Using a gadget on an object (door decoder, bomb defuser, data thief,
+explosive floppy, DAT tape) did not depend on co-op at all: the use starts in
+the move tick, where the on-screen props were the last barrel pass's (lv.c,
+traced along the gun), not the player's view. The floppy found nothing in
+front of Aztec's drive, host or client, while the B press at the same spot
+found it. In a headset the barrel follows the hand, so a use worked or not
+depending on where the hand pointed. The use now queues
+(`gevrGadgetUseQueue`) and the search runs after the frame's own view, where
+the B press runs (`gevrGadgetUseFlush`, chrprop.c).
+
+A wall switch linked to a door (setup "LinkProps": Dam's gate switches,
+Facility, Aztec) moved its door on the presser's headset only: a script or
+host door goes out from `doorActivate`, a used door from `propdoorInteract`,
+but a switch's door from neither. The player's own press now sends the
+linked door's state as a used door (chrprop.c `gevrInteractObjectOnline`);
+each receiver already runs the switch link itself, so a received door is
+never sent on.
+
+Checked with two hidden PC copies (host + client over 127.0.0.1, the level
+hook, warps), each against the build before the fix:
+- Egypt: the client alone on the last tile of the floor pattern opens the
+  Golden Gun case (the host's script closes the room behind them and opens
+  door 1); before, nothing. A wrong tile under the client springs the trap.
+- Aztec: the client's press of the disk drive shows "This disk drive is
+  connected..."; before, nothing. The floppy, by the host or the client,
+  uploads Q's guidance data and completes objective A; before, nothing for
+  either. The client's DAT tape on the launch console starts the countdown,
+  their press of the exhaust bay switch opens it, and the shuttle launches
+  ("Launch shuttle: Completed").
 
 Using the door decoder, data thief, bomb defuser, explosive floppy or DAT
 tape sets `PROPSTATE_ACTIVATED` on that headset only. A client reports the
@@ -235,13 +299,315 @@ object's tag, or -1 if it landed free). The host parents its copy there,
 and the list sees the same thing solo would. A co-op mission also uses
 the solo fuse on a thrown mine. Protocol 18 is unchanged.
 
+## Five reports from one session (#374, 2026-11-29)
+
+A Windows client with an Android host, v0.5.29.
+
+**Dropped guns.** The copies lay metres apart and one player's pickup did or
+did not take a teammate's depending on the guard (a setup guard's gun has an
+index every machine shares, a spawned guard's is a pool slot that does not).
+The user's call: one gun for the party, as in Perfect Dark's co-op, where a gun
+is one object and whoever touches it takes it, ammo and all (PD has no ammo
+sharing). So `net_coop.c` names each copy by the guard's slot as the host
+numbers it and the hand (`gevrCoopGuardDropped`, from `objDrop`):
+
+- Every machine still drops its own copy, but it flies as the host's does, the
+  way a guard's grenade's copy does (`NET_MSG_COOP_SHOT`): as the host's copy
+  drops, the host sends its throw (`NET_MSG_COOP_GUN` 67, `NET_COOP_GUN_FLY`:
+  where it starts, its orientation, speed, acceleration and spin, the
+  projectile's flags), and each client's copy starts from that
+  (`propobj.c gevrCoopGunFly`) and flies through the same projectile code. A
+  throw that arrives when the copy has already flown 6 ticks is left alone, so
+  a copy never jumps back to the hand. The shared seed
+  (`gevrCoopGuardDropSeed`) still makes a late copy's own throw like the host's.
+- When the host's copy comes to rest (`gevrCoopGuardGunRested`, from the
+  projectile's landing and, for any other end of its flight, `coopGunHostTick`),
+  the host sends its place and rotation (`NET_COOP_GUN_REST`). Each client's
+  copy, once it lies still, slides the rest of the way there over 0.3 s
+  (`coopGunClientTick`, eased; `propobj.c gevrCoopGunPlace` finds the tile,
+  rooms and light for each step). It never jumps; with the same throw the
+  slide is 0.0 units.
+- A pickup anywhere (`netSendObjectPickup` -> `gevrCoopGuardGunTaken`) sends
+  `NET_COOP_GUN_TAKEN`; the host removes its copy and passes it on, and every
+  other machine removes its own. The game frees a collected object before it
+  reports the pickup, so the copy is found by the object, not by whether it
+  still lies there (that was the first version's bug: no word went out).
+- A word about a guard whose slot has since been reused (spawned guards reuse
+  slots) is ignored after five seconds.
+- Only guns: keys, documents, gadgets (`gevrCoopSharedGadget`), mines and the
+  Golden Gun keep their own paths, a setup pickup or the special item path.
+- A v0.5.29 peer ignores message 67: its copies lie where they fell.
+- A shot that knocks one (#377). `objHit`'s bounce threw only the shooter's
+  copy, so on a client the gun moved away on its own screen while the host's
+  stayed, and its next shots seemed to hit the floor. Now the host knocks its
+  copy (`propobj.c gevrCoopGunKick`, `objBounce`'s knock with no owner, as an
+  ammo crate's) and sends that flight as it sent the throw
+  (`NET_COOP_GUN_KNOCKED`, the FLY payload); every copy flies it from there,
+  wherever it lay or flew, and rests and slides as after the drop (the host
+  says its place again). A client's own shot asks the host
+  (`NET_COOP_GUN_SHOT`, the shot's direction in the world) and its copy moves
+  when the host's word comes; a teammate's shot played on another screen moves
+  nothing there (`gevrCoopGuardGunShot`, from `objBounce`). Both ops are new
+  in v0.5.32; v0.5.30 and v0.5.31 drop them (their sizes are not their ops').
+  With an older host a new client's shot moves nothing, and the host's shots
+  move its own copy only, as before; an older client knocks its own copy only.
+
+Two PC copies on Dam (the test hooks `spawn3`, `arm`, `kill600`): every client
+copy flew from the host's throw and came to rest 0.0 units from the host's; the
+client walked onto one and the host's copy went, and a gun the host took went
+from the client's screen. Tests: `coop_drop_native.c` (the throw, the slide,
+taken, items, with the production tracking and `objDrop`) and
+`coop_world_native.c`.
+
+**Destroyed objects.** Each machine kept its own health for a drone gun, a
+crate or a console, and saw a teammate's shots only through that teammate's
+copy. A client's drone gun went off on its screen and went on shooting the
+host, whose own gun was still alive (each machine's drone gun aims at and hurts
+its own player). `objExplode` now tells the party (`NET_OBJECT_DESTROYED`,
+action 6 of `NET_MSG_OBJECT_STATE`): the attacker's machine for its own player,
+the host for anyone's. A receiver destroys its copy the way a script does
+(`gevrNetObjectDestroyed`, the damage that is left through `objApplyDamage`)
+as that player's, so the blast is its owner's and shown once. A client may
+speak only for itself; glass and doors keep their own paths. Protocol 30 is
+unchanged: a v0.5.29 host relays the action and a v0.5.29 receiver ignores it.
+Two PC copies on Jungle: the client's destruction of the drone gun on pad 481
+(and ten props beside it) arrived on the host, whose log shows the gun "off".
+A late joiner is not told what was destroyed before it arrived.
+
+**No controls in the next mission.** Reported after the host's End mission
+from the pause window, never after the watch's Abort; both run the same code
+(`netCoopMissionEnded`). Not reproduced: two PC copies of v0.5.29 came through
+End mission, the menus and a second Dam with the client walking. A lockout
+with the same symptoms was found and fixed: `joyCheckStatusThreadSafe` pauses
+the N64's controller thread with two queued requests, which the port's
+`joyPoll` answered on later calls; a second stage load after exactly one poll
+lost its enable request and left `g_ContPollDisableCount` at 1, so no pad, key
+or button was read again (the mouse still turned the view) until a restart.
+The port now runs the check directly, and logs a load that close to the last
+(`joy: a stage load N controller polls after the last one`). What would bring
+two loads that close for a client is not known, so the report is open until a
+client's log says.
+
+**Aim mode on a client.** The mouse's and a finger's crosshair offset was
+kept in player 1's tick only (bondview2.c), while the mouse belongs to the
+local slot online: for any player in another slot, nothing moved while aiming.
+The same slip as the look fix of 2026-11-09.
+
+**Down on a flat screen.** A downed player crouched on the other machines
+only. Their own crouch now reads as a squat while down (`gevrDownedCrouch`,
+flat screens only), so the view drops and returns on the revive, and a couch
+seat's body crouches too. The reporter's suggestion, a lying pose for a downed
+teammate, is not done.
+
+## The shared gun audit (after #377, 2026-11-29)
+
+**A full weapon pool.** `weaponCreate` has 30 slots; when they are full it frees
+a gun lying on the floor, an off-screen one first. Each machine's pool is its
+own (its teammates' guns in hand, the guards it arms, the spawns), so each
+freed a different gun: a gun the party shares went from one screen only. Its
+record then still named the slot, so a REST or a knock for that guard's gun
+moved whatever gun the pool put there next. Now a shared gun is freed only
+when the pool has nothing else to give, and then from every screen: the
+machine that needs the slot says so as a pickup does (`NET_COOP_GUN_TAKEN`,
+`gevrCoopWeaponEvicted`). Never freeing one would leave a full floor with no
+slot for a spawned guard's gun or a thrown grenade. `objFree` tells the
+records whatever it frees (`gevrCoopObjectFreed`), so a record never names a
+freed object; a pickup, which frees its copy before it reports it, is still
+told once. `setupFindObjForReuse` never frees a setup pickup for a gun (its
+`PROP_TYPE_SMOKE` test is `PROPDEF_COLLECTABLE`'s number), so setup pickups
+are left as they were. Tests: `test_coop_shared_gun_not_evicted`,
+`test_coop_freed_gun_forgets_its_record`.
+
+**A living guard's drop.** A guard that surrenders, is hit hard enough, or is
+told to by its list (`AI_DropObject`, `AI_ChrDropAllHeldItems`) drops its gun
+while standing. Only the host runs guard AI, and `objDrop` named only the
+default drop type's gun, so the host's surrender throw was its own and a
+client, seeing the hand empty, freed its copy: the gun lay on the host's
+floor only. Now `objDrop` names the gun for every drop type (a guard's grenade
+and its hat keep their own paths), seeded as before. On a client the host's
+throw (`NET_COOP_GUN_FLY`) drops the copy from the guard's hand
+(`coopGunDropHeld`) and it flies from there; a hand the host's state shows
+empty keeps its gun for up to 0.5 s waiting for that throw
+(`coopGunLetGo`), so a gun put away or swapped still makes no floor gun.
+Test: `test_coop_live_guard_drop`.
+
+**A guard's key on a client (#379).** v0.5.32, flat co-op: "keycard, keys
+dropped from NPC are totally invisible and unpickable by the client". A guard
+carries its key as a setup object fixed to it, out of sight; the host drops it
+with `chrDropItems` (at its death, its surrender, a script's command). A
+client runs no guard AI, so its copy of the guard kept the key, hidden and out
+of reach, until the body was removed and the key with it. Now `objDrop` names
+a carried setup object by its setup index, the one `NET_MSG_OBJECT_STATE`
+uses, and the host sends its throw and its place as for a gun, with
+`NET_COOP_GUN_ITEM` (0x10) or'd into the op and the object's setup type in
+the hand byte. The client's guard lets go of its copy when the throw comes
+(`coopGunDropHeld`); it flies from the host's throw and slides to the host's
+place. Taking it is still the setup pickup's word (`NET_OBJECT_PICKUP` by
+index), so the other copies go and an objective counts once. An older peer
+drops the new ops (no op of its own; their hand byte is not a hand). Keys a
+script makes at the moment it drops them (`AI_TRYDroppingItem`, a pool object
+with no setup index) are not covered. Test: `test_coop_guard_key_drop`.
+
+**A shot setup pickup.** A setup gun, armour, a magazine or a key lying on
+the floor bounced, when shot, on the shooter's screen only and with its own
+random numbers (ammo crates and guards' guns were already routed). Now it has
+the shared gun's treatment by its setup index (`NET_COOP_GUN_ITEM` with SHOT,
+KNOCKED and REST): the host knocks its copy, every copy flies that knock and
+slides to where the host's comes to rest, and a teammate's shot played on
+another screen moves nothing there. The object stays the setup's pickup, so
+taking it (`NET_OBJECT_PICKUP`) and the objectives that ask for it are as
+before. A runtime object with no setup index (a thrown knife, a hat knocked
+off a guard) keeps the game's own knock. `test_coop_world.py` now lists every
+function that gives an object a flight of its own (`PROJECTILE_SITES`, with
+the reason each is the same on every screen): a new one fails the test until
+someone decides whether it needs routing. It also checks that `objBounce`
+routes all of `objIsCollectable`'s types. Known gap from that list: an object
+falling because its support was destroyed (`objFall`) falls with each
+machine's own random numbers. Test: `test_coop_pickup_shot`.
+
+**A late joiner.** A player who loads the mission after guns have dropped (a
+late join, a rejoin after a drop) heard none of the throws, places or pickups
+before it. Its copies of dead guards' guns lay where its own copies fell,
+guns already taken lay there again, and where the host had removed a guard
+the joiner's copy went with the guard's body. The host's roster now begins
+with the party's guns, to that player only and reliably
+(`coopGunSendRoster`): `NET_COOP_GUN_TAKEN` for each one taken, and for each
+one lying still `NET_COOP_GUN_LIES` (op 6, new: REST and then the item). The
+joiner's copy slides to that place if it is on the floor; a guard there still
+holding it lets go of it there; where the guard is gone a copy of that item is
+made there. Items (a key, a shot pickup) come the same way with
+`NET_COOP_GUN_ITEM`. To be able to say what was taken, a taken gun now keeps
+its record (marked taken) instead of freeing it. A gun still in flight when
+the roster goes out is told when it lands, as for everyone. An older joiner
+ignores op 6 and keeps its own copies. Test: `test_coop_late_join_guns`.
+
+## v0.5.32 co-op reports (#379, #380)
+
+**Mission outros, on a client: black and could not be skipped.** Skipping:
+the last scene's list sets `stop_time_flag` (`AI_TriggerFadeAndExitLevelOnButtonPress`)
+and only the host runs lists, so only the host's press faded the scene out
+and ended the stage. A teammate's press (A, B, Z, Start, R, L, a new press)
+while its seat follows the host's scene now sends `NET_COOP_EVENT_SKIP` (12)
+to the host, which, if a scene is waiting on a press, runs the same fade-out
+on its own player (`bondviewOutroFadeOut`, the solo press's code moved into
+one function). The stage's end then reaches everyone as the host's does. An
+older host ignores the event. Test: `coop_items_native.c test_outro_skip`.
+Black: not found by reading. Two reads of `s_gevrCinemaOn`, one flag per
+local seat, tested the array itself (always true): the host's cutscene
+camera was used for every seat and every teammate's copy was hidden in any
+`POSEND` view. Both now ask the seat being drawn. That keeps a split-screen
+seat that is not following in its own view, but would not black a lone
+client's screen. Logs that should settle it: the host logs once a second
+during a scene or an outro (`coop: host view: camera mode, fade, timer,
+stop_time_flag, pad`); a client logs each seat's start and end of following
+and once a second while it does (`coop: seat N cutscene ...: camera mode,
+fade (and the host's), eye, pad, camera tile room`).
+
+**Facility's decoder door: open for one player only.** A client used Dr.
+Doak's door decoder on the locked door (tag 0x26, door 102, lock 0x08, shuts
+itself after 900 frames). The host's list took the use and opened the door on
+every screen, but the door then shut itself, still locked (only Agent's
+branch unlocks it), before the teammate arrived, and no player could open it
+again; guards' own `doorActivate` ignores locks, so it only opened again for
+them. The class: a locked door a host list opens for a player. Now
+`AI_DoorOpen` on a locked door, opened for a player within 4 m (the gadget's
+user, else the list's Bond), holds it open (`PROPFLAG_DOOR_KEEPOPEN`) while
+any standing player is still on the side that player stood
+(`gevrCoopHoldScriptDoor`, `coopHeldDoorTick`). Then it shuts itself as solo,
+still locked. Each machine runs the door's own timer, so the host tells the
+others to hold it and to let go (`NET_OBJECT_DOOR_HOLD`, action 7 of
+`NET_MSG_OBJECT_STATE`, new; an older machine ignores it and its door shuts
+on its own timer). A downed player does not hold the door. A door opened for
+guards (no player near it) is as solo. A late joiner is not told of a hold.
+Test: `coop_items_native.c test_script_door_hold` (the client's gadget event,
+the list's bytes, one door message, the timer passing with a player still
+outside).
+
+**Client pickups that fail (#380).** "Walk over a gun several times and the
+client won't pick it up." No client-only refusal was found in
+`objTickPlayer` by reading. One was found in the shared gun's copy:
+`objTickPlayer` takes a pickup only if the walk from the player's floor tile
+to the gun ends on the gun's own tile. `gevrCoopGunPlace` (each step of the
+slide to the host's place) and `gevrCoopGunFly` (the host's throw) found the
+copy's tile by searching down from the point. On a slide up a step, the
+point is below the step, so no tile was found and the copy kept the one it
+had left: a player standing at it could not take it. Now the tile is the one
+a walk over the floor from where it lay reaches, as the projectile's own
+flight and the pickup test find it, falling back to a search from 30 units
+above (`gevrCoopGunTile`). A settled copy on a flat floor was already
+pickable; the native test shows both. For what is left, every refusal of a
+shared or setup gun within 1.5 m of a co-op machine's own player is logged,
+at most every 1.5 s a gun, naming the check: `coop: player N does not pick up
+item I (guard G, settled): <check>; distance across and up; the player's,
+the gun's and the walk's floor tiles and rooms`. The checks: marked
+uncollectable, not a pickup, still flying, in a safe, full ammo, a force
+pull has it, looking down (more than 45 degrees), out of reach (1 m across,
+2 m up), a wall between, the walk ends on another floor tile. Test:
+`test_coop_shared_gun_pickup`.
+
+**Played (2026-11-29): a background list's door never reached the others.** Two
+copies on Facility (Secret Agent): the client's decoder use reached the host,
+whose list 0x1007 opened door 102 (setup index 0x66) 180 ticks later, but no
+door message went out, so the client's door stayed shut. The host's door,
+lock and destroyed words were gated on `netPlayersWereTicked`, which says
+"the players ran since the last netPoll". A background list runs before the
+frame's players, so for it the flag was always clear. The sends now ask
+`netStagePlayersTicked`: the players have run since the stage loaded. That
+still holds a stage that is loading. Receiving keeps the per-poll flag. Test:
+`coop_world_native.c test_list_words`.
+
+**Played: the decoder door's hold named the wrong player.** Facility's list
+takes the decoder's use, plays its sounds, waits 180 ticks and then opens the
+door. By then the use's user (`gevrCoopGadgetUser`, that tick only) was gone,
+the list's Bond was the host 8 m off, and the 4 m rule let the door shut
+itself. The last use a list took is now kept for that list and object for
+30 s, once (`coopListGadgetUser`), and the door is held for that player. Logs:
+`coop: player N uses a gadget on tagged object T` (the user's machine) and
+`used a gadget on` (the host). Played after both fixes, the door was open on
+both screens 22 s on (0.95 of the way, both), and shut on both, still locked
+(`keyflags 0x8`), once the host had walked through.
+
+**Played, two hidden PC copies (`tools/gevr_coop_playtest.py --scenario`).**
+New test hooks in `gevr_cheat.txt` make this possible: `surrender<R>`,
+`dropheld<R>`, `carried`, `lists`, `list<ID>`, `tag<N>`, `guns`, `knockidx<N>`
+and `objdone`. Every run passed after the two fixes above:
+- `surrender` (Dam): two guards gave up alive; their guns lay 0.0 from the
+  host's on the client; the client took one and it went from the host.
+- `keydrop` (Facility, Secret Agent): guard 36 carries key 437. It died on the
+  host; the client's guard let go of its key, which lay 0.0 from the host's.
+  The client's shot knocked it, it settled 0.0 from the host's, the client took
+  it (`NET_OBJECT_PICKUP` index 0x01b5) and the host's copy went. No #379 key
+  comes from `AI_TRYDroppingItem`: the probe of all 20 missions found that
+  command only on Cradle, where it drops a grenade. Every guard-carried key
+  (Facility, Surface, Surface 2, Bunker 1 and 2, Silo, Archives, Train,
+  Control, Aztec) is a setup object.
+- `shotpickup` (Facility): armour 314, shot by the host and then the client:
+  the same flight, and it settled 0.0 from the host's both times.
+- `latejoin` (Dam): four guns dropped and two taken before the client joined;
+  the joiner's two copies lie where the host's do, and the taken ones are not there.
+- `pickup` (Dam): the client knocks each gun and steps onto it: taken each
+  time; the only refusal logged near a gun was "out of reach". The hooks react
+  every 0.5 s, so the step landed after the 0.3 s slide each time; the slide
+  itself is covered by `test_coop_shared_gun_pickup`.
+- `door` (Facility): see above.
+- `outro`: on Dam (`--at "pad 330"`, the bungee) both screens are black after
+  the jump, the host's too: Dam's list fades to black and waits for the press,
+  as solo does. On Facility (`pad 309`) both screens showed the same ending
+  scene (shots `outro*_host/client`). The client's B ended it for both. A
+  client's own black was not seen.
+
 ## Known limits (best effort)
 
 - Guard shots show muzzle flash and sound on clients, but no tracers or
   wall sparks; a guard's thrown grenade is not seen flying there.
 - Scripts that test "Bond" (rooms, items, cutscene control) test the
-  player the guard is targeting, or the nearest living player for a
-  background list. Keys and documents stay on the headset that picked
+  player the guard is targeting; a background list asks the whole party
+  (#356). When a client sets a list off, the list's commands on "Bond"
+  (lock the controls, equip or hide weapons, Dam's bungee push) land on the
+  host's copy of that client, not on the client: Dam's jump still ends the
+  mission, but the client is not pushed off. A list started by one player
+  in a loop (Cradle's shaft) may be ended by another standing where it
+  checks. Keys and documents stay on the headset that picked
   them up; a keyed door does not accept a teammate's copy.
 - A driven tank is seen moving, but its engine and tread sounds play only
   on the driver's headset.
@@ -258,7 +624,8 @@ the solo fuse on a thrown mine. Protocol 18 is unchanged.
   player's copy is out of the shot except the host's, who is Bond. Bond's
   cinema animations reach the others only as the host's moving copy; script
   music is now relayed with the world effects (see [#216](issue-216-coop-world.md)).
-- Pickups from dead guards are per headset (each player can take the gun).
+- A dead guard's gun is one for the party (#374), with the keys it carried (#379);
+  an item a script makes as it drops it (`AI_TRYDroppingItem`) is still per headset.
 - Shooting a gun out of a guard's hand, or its held grenade, does nothing
   (the hit is the host's to apply, and that path skips it).
 - Scripted destruction, movement, flags, monitors, gas and sound now have

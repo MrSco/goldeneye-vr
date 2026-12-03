@@ -268,7 +268,8 @@ static void gevrBodyPickName(s32 hand, s32 pick, char *out, s32 size)
 /* live this tick: the option, stereo first-person play, none of the menus */
 static s32 gevrBodyInPlay(void)
 {
-    return VrBodySlots && g_gevrStereo && g_CurrentPlayer != NULL && !g_CurrentPlayer->bonddead
+    extern int vr_mr_wants_third_person(void);
+    return VrBodySlots && g_gevrStereo && !vr_mr_wants_third_person() && g_CurrentPlayer != NULL && !g_CurrentPlayer->bonddead
         && g_CurrentPlayer->watch_animation_state == 0 && !g_CurrentPlayer->mpmenuon
         && g_PlayerIsInTank != 1 && !gevrSpectating() && !gevrCoopLocalDowned()
         && !gevrWeaponPanelOpen && (gevrGunFitActive != 1 || gevrBodySlotFitting) && D_800364CC > 1e-6f;

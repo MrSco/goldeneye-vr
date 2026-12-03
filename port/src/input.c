@@ -10,6 +10,7 @@
 #include "gevr_bodyslot.h"
 #include "gevr_modpack.h"   /* a mod held to its play modes (the stick hold) */
 #endif
+#include "gevr_spectator.h"
 #include <string.h>
 #include <stddef.h>
 #include <ctype.h>
@@ -397,6 +398,16 @@ extern int gevrTexpackToggle(void);        /* gfx_pc.cpp: 1 on now, 0 off now, -
 extern int gevrTexpackState(void);         /* gfx_pc.cpp: 1 on, 0 off, -1 no pack */
 s32 gevrTexpackToggleMsg;                  /* bondview2.c says it in a level: 2 off, 3 on */
 s32 gevrMicToggleMsg;                      /* bondview2.c says it in a level: 1 muted, 2 on */
+char gevrModeToastText[48];                /* bondview2.c shows temporary HUD toast + chime */
+s32 gevrModeToastPending;
+void gevrNotifyModeChange(const char *label) {
+    if (label && label[0]) {
+        snprintf(gevrModeToastText, sizeof(gevrModeToastText), "%s", label);
+        gevrModeToastPending = 1;
+    }
+    trigger_haptic_vibration_c(0, 0.35f, 0.035f);
+    trigger_haptic_vibration_c(1, 0.35f, 0.035f);
+}
 static bool s_menuHeld;                    /* the Menu button is down (the microphone chord's other half) */
 extern int VrLeftHandedMode;               /* vr_settings.h: the physical controllers swap roles */
 extern int netVoiceIsMuted(void);
@@ -410,6 +421,8 @@ extern f32 gevrWeaponPanelStickX, gevrWeaponPanelStickY;
  * buttons walk) and is the look stick on the 2D screen, so the Dam speedboat
  * drives from this in both (gevr_dam_boat.c). */
 f32 gevrMoveStickX, gevrMoveStickY;
+f32 gevrMrAimStickX, gevrMrAimStickY;
+int gevrMrDioramaPitchHold;
 extern s32 gevrWeaponPanelStep;            /* bondview2.c: trigger steps through the wheel's category */
 extern s32 gevrWeaponPanelLeft;            /* bondview2.c, issue #56: the left hand's panel */
 extern s32 gevrLeftPanelAvailable(void);
@@ -432,6 +445,10 @@ extern void gevrGripGestureInput(int ctrl, int pressed, int held);
 /* src/game/gevr_bodyslots.c: a hand in a body slot steps through it */
 extern int gevrBodySlotButton(int ctrl);
 extern int gevrBodySlotSticks(int swap, float sticks[2][2]);
+/* src/game/gevr_modoptic.c: a pack optic takes the right stick while it changes mode.
+ * Declared: called undeclared, the float went as a double (an implicit call
+ * promotes it) and the lens read garbage for the stick. */
+extern int gevrModOpticInput(int enabled, int click, float y);
 extern int gevrGripGestureTaken(int ctrl);
 extern ITEM_IDS getCurrentPlayerWeaponId(GUNHAND hand);
 
@@ -537,6 +554,16 @@ static s32 mouseX, mouseY;
 static s32 mouseDX, mouseDY;
 static u32 mouseButtons;
 static s32 mouseWheel = 0;
+/* the prompts' device (inputLastDevice): INPUT_DEVICE_*, and the pad that last
+ * pressed (inputPadFamily names its buttons) */
+static s32 s_promptDevice = INPUT_DEVICE_KBM;
+static SDL_JoystickID s_promptPad = -1;
+/* buttons pressed since the last poll: a click whose press and release fall
+ * between two polls (a quick tap, a browser's synthetic click) is still held for
+ * one (inputUpdateMouse) */
+static u32 s_mousePressLatch;
+/* the same for keys: pressed since the last poll (events), and this poll's set */
+static u8 s_keyPressLatch[SDL_NUM_SCANCODES], s_keyPressSeen[SDL_NUM_SCANCODES];
 
 static s32 mouseLocked = 0;
 #ifdef GEVR_IOS
@@ -603,7 +630,14 @@ static const char *ckNames[CK_TOTAL_COUNT] = {
         "CK_4000",
         "CK_8000",
         "RESTART_MISSION",
-        "CROUCH"
+        "CROUCH",
+        "SPEC_SELECT",
+        "SPEC_VIEW",
+        "SPEC_NEXT",
+        "SPEC_PREV",
+        "SPEC_BACK",
+        "SPEC_HUD",
+        "SPEC_FLOOR"
 };
 
 static const char *vkPunctNames[] = {
@@ -710,6 +744,14 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
             { CK_STICK_YPOS,    SDL_SCANCODE_UP,     0                   },
             { CK_RESTART,       SDL_SCANCODE_BACKSPACE, 0                },
             { CK_CROUCH,        SDL_SCANCODE_C,      SDL_SCANCODE_LCTRL  },
+            /* watching (docs/spectator.md): read only then, so play's keys are free to share */
+            { CK_SPEC_SELECT,   VK_MOUSE_LEFT,       0                   },
+            { CK_SPEC_VIEW,     SDL_SCANCODE_SPACE,  SDL_SCANCODE_V      },
+            { CK_SPEC_NEXT,     SDL_SCANCODE_E,      0                   },
+            { CK_SPEC_PREV,     SDL_SCANCODE_Q,      0                   },
+            { CK_SPEC_BACK,     SDL_SCANCODE_BACKSPACE, VK_MOUSE_X1      },
+            { CK_SPEC_HUD,      SDL_SCANCODE_H,      0                   },
+            { CK_SPEC_FLOOR,    SDL_SCANCODE_F,      0                   },
     };
 
     static const u32 pcjoybinds[][2] = {
@@ -728,6 +770,13 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
             { CK_C_L,    SDL_CONTROLLER_BUTTON_DPAD_LEFT     },
             { CK_ACCEPT, SDL_CONTROLLER_BUTTON_A             },
             { CK_CANCEL, SDL_CONTROLLER_BUTTON_B             },
+            { CK_SPEC_SELECT, SDL_CONTROLLER_BUTTON_A        },
+            { CK_SPEC_VIEW,   SDL_CONTROLLER_BUTTON_Y        },
+            { CK_SPEC_NEXT,   SDL_CONTROLLER_BUTTON_RIGHTSHOULDER },
+            { CK_SPEC_PREV,   SDL_CONTROLLER_BUTTON_LEFTSHOULDER },
+            { CK_SPEC_BACK,   SDL_CONTROLLER_BUTTON_B        },
+            { CK_SPEC_HUD,    SDL_CONTROLLER_BUTTON_BACK     },
+            { CK_SPEC_FLOOR,  SDL_CONTROLLER_BUTTON_X        },
     };
 #else
     static const u32 pckbbinds[][3] = {
@@ -1287,11 +1336,17 @@ static void inputSeatsCommit(void)
     s32 placed[INPUT_MAX_CONTROLLERS] = { 0 };
     const s32 ownAt = inputJoinFind(JOIN_OWN);
     s32 slot = ownAt >= 0 ? 1 : 0;
+    s32 gone[INPUT_MAX_CONTROLLERS];
+    s32 ngone = 0;
 
     for (s32 p = 0; p < s_joinCount; ++p) {
         const s32 k = inputJoinSlotOf(s_joinDev[p]);
-        if (s_joinDev[p] == JOIN_OWN || k < 0) {
+        if (s_joinDev[p] == JOIN_OWN) {
             s_seatSlot[p] = 0;
+            continue;
+        }
+        if (k < 0) {
+            gone[ngone++] = p;   /* its pad unplugged: an empty slot, below */
             continue;
         }
         order[slot] = pads[k];
@@ -1300,11 +1355,20 @@ static void inputSeatsCommit(void)
         placed[k] = 1;
         s_seatSlot[p] = slot++;
     }
+    /*
+     * #393: a seat whose pad was unplugged reads one of the last slots, kept empty, until
+     * its pad (or another) takes it back. It read slot 0, the own controls', so the
+     * keyboard and mouse drove it too, and its player stood in player 1's way.
+     */
+    const s32 limit = INPUT_MAX_CONTROLLERS - ngone;
+    for (s32 g = 0; g < ngone; ++g) {
+        s_seatSlot[gone[g]] = limit + g;
+    }
     for (s32 k = 0; k < INPUT_MAX_CONTROLLERS; ++k) {
         if (!pads[k] || placed[k]) {
             continue;
         }
-        if (slot < INPUT_MAX_CONTROLLERS) {
+        if (slot < limit) {
             order[slot] = pads[k];
             rumble[slot] = padsCfg[k].rumbleOn;
             device[slot] = padsCfg[k].deviceIndex;
@@ -1522,11 +1586,13 @@ s32 inputPlayerSlot(s32 player)
  * players 3 and 4 join.)
  */
 static s32 s_onlineSlotDev[MAX_PLAYER_COUNT];   /* a local seat's device, by match slot: JOIN_OWN, a pad's id, JOIN_NONE */
+static s32 s_onlineSlotDevSet;                    /* the table filled (inputOnlineReset, inputCouchCoopAdopt) */
 static s32 s_onlinePending = JOIN_NONE;           /* a pad that asked to join, until the match answers */
 static u32 s_onlinePendingUntil;
 static s32 s_onlineLate = JOIN_NONE;                /* a pad whose drop-in timed out here: the host may yet seat it */
 static u32 s_onlineLateUntil;
 static s32 s_onlineSeats;                          /* the seats this set up (s_seated is then theirs) */
+static s32 s_onlineHoldStart[MAX_PLAYER_COUNT];     /* a seat taken back: its START that did it is not a pause */
 static s32 s_onlineP1Dev = JOIN_NONE;              /* player 1's device while alone: JOIN_OWN or slot 0's pad */
 static u32 s_onlineOwnBase;                        /* s_ownPresses when the stage began */
 static s32 s_onlineStage = -1;
@@ -1559,6 +1625,7 @@ static void inputOnlineReset(void)
         s_onlineSeats = 0;
     }
     for (s32 i = 0; i < MAX_PLAYER_COUNT; ++i) s_onlineSlotDev[i] = JOIN_NONE;
+    s_onlineSlotDevSet = 1;
     for (s32 k = 0; k < INPUT_MAX_CONTROLLERS; ++k) s_onlinePadHeld[k] = 0;
     s_onlinePending = JOIN_NONE;
     s_onlineLate = JOIN_NONE;
@@ -1647,7 +1714,30 @@ static void inputOnlineTickDropIn(void)
         }
         return;
     }
+    if (!s_onlineSlotDevSet) {
+        /*
+         * #393: from "no device" until a session fills it (a couch match's join page does,
+         * inputCouchCoopAdopt). The table began zeroed, and 0 is a pad's id (the first one
+         * SDL opened this run), so that pad was player 1's from the start: its START paused
+         * player 1 instead of joining (inputOnlineDevSeated).
+         */
+        inputOnlineReset();
+    }
     s_onlineWasActive = 1;
+#ifdef GEVR_PC
+    if (pcTestInputActive()) {
+        /* a test script's keys and clicks set state, not events: counted here as a
+         * real key's event is below (the own controls pressed something) */
+        extern u32 pcTestInputOwnPresses(void);
+        static u32 seen;
+        const u32 n = pcTestInputOwnPresses();
+        if (n != seen) {
+            seen = n;
+            s_lastDevice = JOIN_OWN;
+            s_ownPresses++;
+        }
+    }
+#endif
     const s32 stage = bossGetStageNum();
     if (stage != s_onlineStage) {
         s_onlineStage = stage;
@@ -1672,6 +1762,30 @@ static void inputOnlineTickDropIn(void)
             const s32 fresh = pressed && !s_onlinePadHeld[k];
             s_onlinePadHeld[k] = pressed ? 1 : 0;
             if (!fresh || joined || s_onlinePending != JOIN_NONE || inputOnlineDevSeated(id)) continue;
+            {
+                /*
+                 * #393: a pad plugged in again is a new device to SDL (a new id): its START
+                 * takes back the seat a pad left, rather than asking for one more player.
+                 */
+                extern int gevrNetSlotIsLocalHuman(int slot);
+                s32 back = -1;
+                for (s32 i = 0; i < MAX_PLAYER_COUNT && back < 0; ++i) {
+                    const s32 d = s_onlineSlotDev[i];
+                    if (i != netGetLocalSlot() && gevrNetSlotIsLocalHuman(i) && d != JOIN_NONE && d != JOIN_OWN
+                        && inputJoinSlotOf(d) < 0) {
+                        back = i;
+                    }
+                }
+                if (back >= 0) {
+                    s_onlineSlotDev[back] = id;
+                    s_onlineHoldStart[back] = 1;
+                    joined = 1;
+                    sysLogPrintf(LOG_NOTE, "input: '%s' takes back match slot %d's seat (its pad was unplugged)",
+                                 SDL_GameControllerName(pad), back);
+                    inputOnlineSeatsSync();
+                    continue;
+                }
+            }
             s32 p1 = JOIN_NONE;
             if (count <= 1) {
                 const s32 p1own = s_onlineP1Dev == JOIN_OWN && ownUsed;
@@ -1783,6 +1897,7 @@ void inputCouchCoopAdopt(void)
     extern int netSlotOfLocalSeat(int seat);
 
     for (s32 i = 0; i < MAX_PLAYER_COUNT; ++i) s_onlineSlotDev[i] = JOIN_NONE;
+    s_onlineSlotDevSet = 1;
     for (s32 p = 0; p < s_joinCount; ++p) {
         const s32 slot = netSlotOfLocalSeat(p);
         if (slot >= 0 && slot < MAX_PLAYER_COUNT) s_onlineSlotDev[slot] = s_joinDev[p];
@@ -1974,8 +2089,12 @@ static int inputEventFilter(void *data, SDL_Event *event)
 
         case SDL_CONTROLLERDEVICEADDED:
             // inputInitAllControllers() may have opened it already (MFi pads connect
-            // asynchronously); a second slot for it would outlive its removal
-            if (inputControllerGetIndexById(event->cdevice.which) >= 0 || inputPadIgnored(event->cdevice.which)) {
+            // asynchronously); a second slot for it would outlive its removal. The event
+            // names a device index, the open pads are known by instance id (#393: once a
+            // pad was plugged in again its new id could equal a later pad's index, and
+            // that pad was taken for one already open and never opened)
+            if (inputControllerGetIndexById(SDL_JoystickGetDeviceInstanceID(event->cdevice.which)) >= 0
+                || inputPadIgnored(event->cdevice.which)) {
                 break;
             }
             for (s32 i = firstController; i < INPUT_MAX_CONTROLLERS; ++i) {
@@ -2042,6 +2161,8 @@ static int inputEventFilter(void *data, SDL_Event *event)
             if (!lastKey) {
                 lastKey = VK_MOUSE_BEGIN - 1 + event->button.button;
             }
+            s_promptDevice = INPUT_DEVICE_KBM;
+            s_mousePressLatch |= SDL_BUTTON(event->button.button);
 #ifdef GEVR_FLAT
             s_lastDevice = JOIN_OWN;
             s_ownPresses++;
@@ -2057,6 +2178,8 @@ static int inputEventFilter(void *data, SDL_Event *event)
             if (!lastKey && !event->key.repeat) {
                 lastKey = VK_KEYBOARD_BEGIN + event->key.keysym.scancode;
             }
+            s_promptDevice = INPUT_DEVICE_KBM;
+            if ((u32)event->key.keysym.scancode < SDL_NUM_SCANCODES) s_keyPressLatch[event->key.keysym.scancode] = 1;
 #ifdef GEVR_FLAT
             s_lastDevice = JOIN_OWN;   /* the join page's player 1, if it chose Multiplayer */
             if (!event->key.repeat) s_ownPresses++;
@@ -2068,6 +2191,7 @@ static int inputEventFilter(void *data, SDL_Event *event)
             s_lastDevice = JOIN_OWN;
             s_ownPresses++;
             s_ownTap = 1;
+            s_promptDevice = INPUT_DEVICE_TOUCH;
             break;
 #endif
 
@@ -2075,6 +2199,8 @@ static int inputEventFilter(void *data, SDL_Event *event)
 #ifdef GEVR_FLAT
             s_lastDevice = event->cbutton.which;
 #endif
+            s_promptDevice = INPUT_DEVICE_PAD;
+            s_promptPad = event->cbutton.which;
             if (!lastKey) {
                 lastKey = VK_JOY1_BEGIN + event->cbutton.button;
                 SDL_GameController *ctrl = SDL_GameControllerFromInstanceID(event->cdevice.which);
@@ -2086,6 +2212,11 @@ static int inputEventFilter(void *data, SDL_Event *event)
             break;
 
         case SDL_CONTROLLERAXISMOTION:
+            /* a stick or trigger pushed well past its rest: the pad is in hand */
+            if (event->caxis.value > 16000 || event->caxis.value < -16000) {
+                s_promptDevice = INPUT_DEVICE_PAD;
+                s_promptPad = event->caxis.which;
+            }
             if (event->caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || event->caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
                 static u8 trigDown[INPUT_MAX_CONTROLLERS][2];
                 SDL_GameController *ctrl = SDL_GameControllerFromInstanceID(event->cdevice.which);
@@ -2924,6 +3055,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             if (npad->button & START_BUTTON) npad->button &= ~START_BUTTON;
             else s_couchHoldStart[player] = 0;
         }
+        /* an online seat taken back by a pad plugged in again: the START that did it (#393) */
+        if (isLocalOnline && player >= 0 && player < MAX_PLAYER_COUNT && s_onlineHoldStart[player]) {
+            if (npad->button & START_BUTTON) npad->button &= ~START_BUTTON;
+            else s_onlineHoldStart[player] = 0;
+        }
         /* Horde online: a split screen's guest's START is their own folder, as the first player's */
         if (isLocalOnline && me != NULL) inputHordeStart(player, npad);
         if (gevrNativePauseOpen()) {
@@ -3471,7 +3607,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         // hand") and PD VR's. It used to press R there, which aimed and lit the
         // gun hand's crosshair (user, 2026-10-10: confusing beside the gun
         // hand's grip, which aims/zooms).
-        const bool stereoplay = g_gevrStereo && !menu;
+        extern int vr_mr_active(void);
+        /* Window & Diorama are third-person spatial views: flip Touch controls on the fly
+         * to flat-VR gamepad controls (no 1P body slots, hand reload, motion throw or wrist watch). */
+        const bool mrFlatCtrl = vr_mr_active() != 0;
+        const bool stereoplay = g_gevrStereo && !menu && !mrFlatCtrl;
         // Dual-wielding (issue #15): GoldenEye's R only aims - both guns take
         // turns on Z - so the left trigger fires the left gun instead, as in
         // Perfect Dark VR: it presses Z too, and gunfire.c gunTickGameplay
@@ -3582,8 +3722,8 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         }
         const bool rightGrip = get_button_state(1, "grip");
         const bool leftGrip = get_button_state(0, "grip");
-        const bool rightThrowable = g_CurrentPlayer && VrMotionThrowing && gevrIsThrowable(getCurrentPlayerWeaponId(GUNRIGHT));
-        const bool leftThrowable = g_CurrentPlayer && VrMotionThrowing && gevrIsThrowable(getCurrentPlayerWeaponId(GUNLEFT));
+        const bool rightThrowable = !mrFlatCtrl && g_CurrentPlayer && VrMotionThrowing && gevrIsThrowable(getCurrentPlayerWeaponId(GUNRIGHT));
+        const bool leftThrowable = !mrFlatCtrl && g_CurrentPlayer && VrMotionThrowing && gevrIsThrowable(getCurrentPlayerWeaponId(GUNLEFT));
         // GEVR PC's grip gestures (bondview2.c gevrGripGestureTry): a fresh
         // press waits one game tick while it decides whether the hand is at
         // the hip, a mine, a pickup or a door; one it takes neither aims nor
@@ -3603,8 +3743,9 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         }
         if (!menu && ((rightGrip && !rightThrowable && !gripTaken[1]
                       && !(stereoplay && gevrStereoTwoHandGrip() && gevrStereoTwoHandSupportCtrl() == 1))
-                     || (!stereoplay && leftGrip && !leftThrowable)))
+                     || (!stereoplay && !mrFlatCtrl && leftGrip && !leftThrowable))) {
             npad->button |= R_TRIG;
+        }
         // Issue #37: dual-wielding, the left grip shows the left gun's sight,
         // as Perfect Dark VR's (sight.c sightDrawLeftHand, on vr_button_L_grip).
         // Not R as well: here R aims and zooms.
@@ -3741,11 +3882,16 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         if (fitting) npad->button &= ~(A_BUTTON | B_BUTTON | R_TRIG);   /* gun fit keeps them (the right grip rolls the grip hand) */
         reloadGameplay = !menu && !fitting && !gevrWeaponPanelOpen
             && !lvlGetControlsLockedFlag();
-        const bool adjusting = (gevrVrScreenMode || nativePause)
+        // Both grips on the virtual screen (below) hold it; on the Diorama's table
+        // (below too) they hold the table, and that grab sets adjusting as well.
+        bool adjusting = (gevrVrScreenMode || nativePause)
+            && get_button_state(0, "grip") && get_button_state(1, "grip");
+        extern int vr_mr_diorama_active(void);
+        const bool dioramaGrips = g_gevrStereo && !menu && !nativePause && !fitting && vr_mr_diorama_active()
             && get_button_state(0, "grip") && get_button_state(1, "grip");
         // The body-slot wheel gets both sticks first and keeps them until centred.
         bool slotSticksCaptured = false;
-        if (stereoplay && !fitting && !adjusting) {
+        if (stereoplay && !fitting && !adjusting && !dioramaGrips) {
             float slotSticks[2][2] = {{left.x, left.y}, {right.x, right.y}};
             slotSticksCaptured = gevrBodySlotSticks(VrSwapJoysticks, slotSticks);
             if (slotSticksCaptured)
@@ -3755,7 +3901,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         }
         const bool lclick = get_button_state(0, "thumbstick_click");
         const bool rclickRaw = get_button_state(1, "thumbstick_click");
-        const bool opticControl = gevrModOpticInput(reloadGameplay && !adjusting
+        const bool opticControl = gevrModOpticInput(reloadGameplay && !adjusting && !dioramaGrips
             && !slotSticksCaptured && !lclick, rclickRaw, right.y);
         if (opticControl) right.y = 0.0f;
         const bool rclick = rclickRaw && !opticControl;
@@ -3788,8 +3934,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         {
             static bool both = false;
             if (lclick && rclick && !both) {
+                extern int vr_mr_active(void);
+                extern void vr_mr_recenter(void);
                 gevrRecenterPending = 1;
                 if (gevrVrScreenMode || nativePause) vr_screen_recenter();
+                if (vr_mr_active()) vr_mr_recenter();
             }
             both = lclick && rclick;
         }
@@ -3802,7 +3951,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             // watch laser or the detonator - aiming them raises the wrist too.
             // It re-arms only once the arm comes down, as after a press.
             const bool reading = gevrVrWatchGesture() != 0;
-            const bool blocked = menu || !g_gevrStereo || gevrStereoWatchGrip() || gevrStereoTwoHandGrip();
+            const bool blocked = menu || !g_gevrStereo || mrFlatCtrl || gevrStereoWatchGrip() || gevrStereoTwoHandGrip();
             if (!VrWatchGesturePause) g_gevrWatchGesturePending = 0;
             if (gevrWatchGestureTick(&gesture, now, VrWatchGesturePause, reading, blocked)) {
                 LOGI("input: watch gesture -> pause\n");
@@ -3824,17 +3973,48 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 /* One grip plus this click is the Bean mesh switch, below. */
                 if (get_button_state(0, "grip") || get_button_state(1, "grip")) spoilt = true;
                 if (!fired && !spoilt && now - downat >= 1000) {
+                    extern int VrMixedReality;
+                    extern void vr_mr_recenter(void);
+                    const bool mpBlocked = netIsActive() ? !netLocalIsPermanentSpectator() : (getPlayerCount() > 1);
+                    /* where this hold goes: Stereo VR and Diorama play in VR, Flat screen flat */
+                    const bool toVr = mpBlocked ? !VrPlayMode : (!VrPlayMode || VrMixedReality == 0);
                     /* a mod made for one play mode stays in it while it runs (docs/mod-system.md, Play modes) */
                     const gevrModInfo *mod = gevrModActive();
-                    const char *held = mod ? gevrModPlayModeRefusal(mod->m.playModes,
-                                                                    VrPlayMode ? GEVR_MOD_PLAY_FLAT : GEVR_MOD_PLAY_VR) : NULL;
+                    const char *held = mod ? gevrModPlayModeRefusal(mod->m.playModes, toVr ? GEVR_MOD_PLAY_VR : GEVR_MOD_PLAY_FLAT) : NULL;
+                    const char *modeName;
+                    const char *toastLabel;
+                    if (held) {
+                        modeName = NULL;
+                        toastLabel = held;
+                    } else if (mpBlocked) {
+                        /* Online & multiplayer: toggle only between Stereo VR and Flat screen */
+                        VrPlayMode = VrPlayMode ? 0 : 1;
+                        modeName = VrPlayMode ? "stereo" : "screen";
+                        toastLabel = VrPlayMode ? "View: Stereo VR" : "View: Flat screen";
+                    } else if (!VrPlayMode) {
+                        VrPlayMode = 1;
+                        VrMixedReality = 0;
+                        modeName = "stereo";
+                        toastLabel = "View: Stereo VR";
+                    } else if (VrMixedReality == 0) {
+                        VrPlayMode = 1;
+                        VrMixedReality = 2;
+                        vr_mr_recenter();
+                        modeName = "diorama";
+                        toastLabel = "View: Diorama";
+                    } else {
+                        VrPlayMode = 0;
+                        VrMixedReality = 0;
+                        modeName = "screen";
+                        toastLabel = "View: Flat screen";
+                    }
                     fired = true;
+                    gevrNotifyModeChange(toastLabel);
                     if (held) {
                         LOGI("input: play mode stays %s: %s (%s)\n", VrPlayMode ? "stereo" : "screen", held, mod->m.id);
                     } else {
-                        VrPlayMode = VrPlayMode ? 0 : 1; /* VR_PLAYMODE_SCREEN : VR_PLAYMODE_STEREO */
                         vrSettingsSave();
-                        LOGI("input: play mode -> %s\n", VrPlayMode ? "stereo" : "screen");
+                        LOGI("input: play mode -> %s\n", modeName);
                     }
                 }
             } else {
@@ -3856,6 +4036,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 if (!fired && now - downat >= 1000) {
                     gevrBeanToggle();
                     vrSettingsSave();
+                    gevrNotifyModeChange(gevrBeanIsEnabled() ? "Bean models on" : "Bean models off");
                     fired = true;
                     LOGI("input: bean models -> %s\n", gevrBeanIsEnabled() ? "on" : "off");
                 }
@@ -3945,6 +4126,122 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 vrSettingsSave();
                 changed = false;
             }
+            /* Mixed Reality Diorama grab & resize during stereo play:
+             * hold both grips (without stick clicks) to reposition/spin/scale in your room,
+             * R-stick Y = table size, L-stick Y = dollhouse ceiling cut height. */
+            {
+                extern void vr_mr_set_multiplayer(int isMp);
+                extern void vr_mr_set_read_only(int readOnly);
+                extern int vr_mr_diorama_active(void);
+                extern void vr_mr_grab(int active, float stickX, float stickY, float dt);
+                extern void vr_mr_grab_roof_height(float stickY, float dt);
+                extern void vr_mr_diorama_set_spectator_overview(int active);
+                extern void vr_mr_diorama_spectator_input(float leftX, float leftY, float rightX, float rightY, float dt);
+                extern int VrMrSpectatorCleanHud;
+                static bool mrChanged = false;
+                static bool specViewKeyWas = false;
+                static bool specToggleCleanWas = false;
+                const bool permSpec = netIsActive() && netLocalIsPermanentSpectator();
+                const bool mrAllowed = netIsActive() ? permSpec : (getPlayerCount() <= 1);
+                vr_mr_set_multiplayer(mrAllowed ? 0 : 1);
+                vr_mr_set_read_only(netIsActive() ? 1 : 0);
+                vr_mr_diorama_set_spectator_overview(permSpec ? 1 : 0);   /* the overview framing; X goes into a player's eyes */
+                const bool mrMovable = g_gevrStereo && !menu && !nativePause && !fitting && !lclick && !rclick
+                    && vr_mr_diorama_active();
+                const bool mrAdjusting = mrMovable && get_button_state(0, "grip") && get_button_state(1, "grip");
+                vr_mr_grab(mrAdjusting ? 1 : 0, right.x, right.y, dt);
+                if (mrAdjusting) {
+                    vr_mr_grab_roof_height(left.y, dt);
+                    static bool roofBtnWas = false;
+                    const bool roofBtn = vr_mr_diorama_active() && (get_button_state(0, "a") || get_button_state(1, "a"));
+                    if (roofBtn && !roofBtnWas) {
+                        extern int vr_mr_cycle_roof_cut(void);
+                        const int rc = vr_mr_cycle_roof_cut();
+                        gevrNotifyModeChange(rc == 1 ? "Diorama roofs: Dollhouse" : rc == 2 ? "Diorama roofs: View" : "Diorama roofs: Off");
+                    }
+                    roofBtnWas = roofBtn;
+                    static bool resetBtnWas = false;
+                    const bool resetBtn = get_button_state(0, "b") || get_button_state(1, "b");
+                    if (resetBtn && !resetBtnWas) {
+                        extern void vr_mr_reset_scene(void);
+                        vr_mr_reset_scene();
+                        gevrNotifyModeChange(vr_mr_diorama_active() ? "Diorama reset" : "Scene reset");
+                    }
+                    resetBtnWas = resetBtn;
+                    if (permSpec) gevrSpecVrMoved(1, 1);   /* the table moved by hand: the arena keeps it */
+                    adjusting = true;
+                    mrChanged = true;
+                    npad->button &= ~(L_TRIG | R_TRIG | A_BUTTON | B_BUTTON);
+                } else if (mrChanged) {
+                    vrSettingsSave();
+                    mrChanged = false;
+                }
+                /*
+                 * Watching (docs/spectator.md, gevr_spectator.c): A and B step through
+                 * the players, X goes into the one followed's eyes or back over the table,
+                 * Y the clean HUD. At the table the right stick turns and sizes it and the
+                 * left pans the arena (off a player followed: the arena again); a hand
+                 * points at a figure and the trigger follows it, or the grip takes it and
+                 * brought to the face goes into that player's eyes.
+                 */
+                if (permSpec && !menu && !nativePause && !fitting && !adjusting) {
+                    static bool specAWas = false, specBWas = false;
+                    const bool aDown = get_button_state(1, "a") && !leftGrip && !rightGrip;
+                    const bool bDown = get_button_state(1, "b") && !leftGrip && !rightGrip;
+                    const bool xDown = get_button_state(0, "x") && !leftGrip && !rightGrip;
+                    const bool yDown = get_button_state(0, "y") && !leftGrip && !rightGrip && !s_menuHeld;
+                    const bool atTable = vr_mr_diorama_active() && gevrSpecView() == GEVR_SPEC_DIORAMA;
+                    (void)vr_mr_diorama_set_spectator_overview;
+                    if (atTable) {
+                        /* from the deadzone the table moves at (vr_mr_diorama_spectator_input,
+                         * 0.16): a light push was undone by the arena's own framing */
+                        const bool pan = fabsf(left.x) > 0.16f || fabsf(left.y) > 0.16f;
+                        if (pan && !gevrSpecArena()) gevrSpecFocus(-1);
+                        gevrSpecVrMoved(pan, fabsf(right.y) > 0.16f);   /* the arena stays where the sticks put it */
+                        vr_mr_diorama_spectator_input(left.x, left.y, right.x, right.y, dt);
+                    }
+                    gevrSpecVrHands(get_button_state(0, "trigger"), get_button_state(1, "trigger"),
+                                    get_button_state(0, "grip"), get_button_state(1, "grip"));
+                    if (aDown && !specAWas) gevrSpecStep(1);
+                    if (bDown && !specBWas) gevrSpecStep(-1);
+                    if (xDown && !specViewKeyWas) {
+                        if (gevrSpecView() == GEVR_SPEC_DIORAMA) {
+                            gevrSpecJumpIn(-1);
+                            const char *name = netGetSlotName(netSpectatorFollowing());
+                            char note[48];
+                            snprintf(note, sizeof(note), "Watching %s", name ? name : "player");
+                            gevrNotifyModeChange(note);
+                        } else {
+                            gevrSpecBack();
+                            gevrNotifyModeChange("Diorama");
+                        }
+                    }
+                    if (yDown && !specToggleCleanWas) {
+                        gevrSpecToggleCleanHud();
+                        vrSettingsSave();
+                        gevrNotifyModeChange(VrMrSpectatorCleanHud ? "Clean HUD: On" : "Clean HUD: Off");
+                    }
+                    {
+                        /* a short right stick click at the table: the next floor up
+                         * (gevrSpecFloorNext). On release, as the crouch's: held a second
+                         * it is the view switch, with the left one the recentre. */
+                        static bool rWas = false, rSpoilt = false;
+                        static u32 rAt = 0;
+                        if (rclick && !rWas) { rAt = now; rSpoilt = false; }
+                        if (rclick && (lclick || leftGrip || rightGrip)) rSpoilt = true;
+                        if (!rclick && rWas && !rSpoilt && now - rAt < 700 && atTable) gevrSpecFloorNext();
+                        rWas = rclick;
+                    }
+                    specAWas = aDown;
+                    specBWas = bDown;
+                    specViewKeyWas = xDown;
+                    specToggleCleanWas = yDown;
+                } else {
+                    gevrSpecVrHands(0, 0, 0, 0);
+                    specViewKeyWas = false;
+                    specToggleCleanWas = false;
+                }
+            }
         }
         // In menus either stick navigates (whichever is pushed further).
         XrVector2f look = right;
@@ -3968,8 +4265,20 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 cfg->deadzone[cfg->axisMap[0][1]], cfg->sens[cfg->axisMap[0][1]]) / 256;
         // Stereo: the head looks and the right stick turns the body (bondview2.c), so
         // the game's own stick turn and look stay idle. Dead zone as PD's joy_for_vr.
+        // In MR Diorama, twin-stick controls handle 360-deg aiming directly without
+        // locking Bond in place.
+        extern int vr_mr_diorama_active(void);
+        const bool mrDioramaCtrl = g_gevrStereo && vr_mr_diorama_active() && !menu && !adjusting;
+        const bool mrAiming = mrFlatCtrl && !mrDioramaCtrl && !menu && !adjusting && ((npad->button & R_TRIG) != 0);
+        if (mrDioramaCtrl) {
+            /* Never enter legacy stationary N64 R-aim lock in twin-stick Diorama mode */
+            npad->button &= ~R_TRIG;
+        }
         gevrTurnAxis = 0.0f;
-        if (adjusting || (g_gevrStereo && !menu)) {
+        gevrMrAimStickX = 0.0f;
+        gevrMrAimStickY = 0.0f;
+        gevrMrDioramaPitchHold = 0;
+        if (adjusting || (g_gevrStereo && !menu && !mrAiming)) {
             npad->stick_x = 0;
             npad->stick_y = 0;
         }
@@ -3986,7 +4295,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         }
         gevrWeaponPanelStickX = panelOnMoveStick ? left.x : panelOnTurnStick ? right.x : 0.0f;
         gevrWeaponPanelStickY = panelOnMoveStick ? left.y : panelOnTurnStick ? right.y : 0.0f;
-        if (g_gevrStereo && !menu && !adjusting && !panelOnTurnStick) {
+        if (mrDioramaCtrl && !panelOnTurnStick) {
+            gevrMrAimStickX = right.x;
+            gevrMrAimStickY = right.y;
+            gevrMrDioramaPitchHold = (rightGrip && !leftGrip && !fitting) ? 1 : 0;
+        } else if (g_gevrStereo && !menu && !adjusting && !panelOnTurnStick && !mrAiming) {
             const float dz = 0.15f;
             float x = right.x;
             if (fabsf(x) < dz) x = 0.0f;
@@ -4000,12 +4313,55 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             const bool zoomStick = gevrScopeZoomStick() != 0;
             // Teleport (Comfort > Movement, gevr_teleport.c): the stick aims the
             // jump and walks nobody; the sniper's zoom keeps its up and down.
-            const bool teleport = g_gevrStereo && !zoomStick && gevrTeleportTakesStick() != 0;
-            if (!teleport) {
+            const bool teleport = g_gevrStereo && !mrFlatCtrl && !zoomStick && gevrTeleportTakesStick() != 0;
+            if (!teleport && !mrDioramaCtrl) {
                 if (!zoomStick && left.x < -0.25f) npad->button |= L_CBUTTONS;
                 if (!zoomStick && left.x >  0.25f) npad->button |= R_CBUTTONS;
                 if (left.y < -0.25f) npad->button |= D_CBUTTONS;
                 if (left.y >  0.25f) npad->button |= U_CBUTTONS;
+            }
+        }
+        /* Mixed Reality room-pluck raw controls (chr.c gevrMrRoomTick): when Bond is
+         * plucked out into the user's real room, route sticks & trigger to room-Bond
+         * and freeze level-Bond so he doesn't walk off a ledge inside the level. */
+        {
+            extern int vr_mr_room_bond_active(void);
+            extern int g_gevrMrRawGrips[2];
+            extern float g_gevrMrRawMove[2];
+            extern float g_gevrMrRawAim[2];
+            extern float g_gevrMrRawTurn;
+            extern int g_gevrMrRawFire;
+            /* Only off-hand (hand 0, left by default) plucks characters; main-hand grip
+             * stays 100% free for aiming/crosshairs (R_TRIG). Off-hand Grip + Y quick-resets
+             * plucked characters & Diorama spin without moving the tabletop. */
+            g_gevrMrRawGrips[0] = (!menu && !fitting && !adjusting && !netIsActive() && leftGrip) ? 1 : 0;
+            g_gevrMrRawGrips[1] = 0;
+            {
+                static bool offResetWas = false;
+                const bool offReset = mrFlatCtrl && !menu && !fitting && !adjusting
+                    && leftGrip && (get_button_state(0, "b") || get_button_state(0, "y"));
+                if (offReset && !offResetWas) {
+                    extern void vr_mr_reset_scene(void);
+                    extern int vr_mr_diorama_active(void);
+                    vr_mr_reset_scene();
+                    gevrNotifyModeChange(vr_mr_diorama_active() ? "Diorama reset" : "Scene reset");
+                }
+                offResetWas = offReset;
+            }
+            g_gevrMrRawMove[0]  = (!menu && !adjusting) ? left.x : 0.0f;
+            g_gevrMrRawMove[1]  = (!menu && !adjusting) ? left.y : 0.0f;
+            g_gevrMrRawAim[0]   = (!menu && !adjusting && !panelOnTurnStick) ? right.x : 0.0f;
+            g_gevrMrRawAim[1]   = (!menu && !adjusting && !panelOnTurnStick) ? right.y : 0.0f;
+            g_gevrMrRawTurn     = (!menu && !adjusting) ? gevrTurnAxis : 0.0f;
+            g_gevrMrRawFire     = (!menu && !adjusting && (get_button_state(1, "trigger") || get_button_state(0, "trigger"))) ? 1 : 0;
+            if (mrFlatCtrl && !menu && vr_mr_room_bond_active()) {
+                /* Freeze level-Bond movement while plucked into room space, but keep Z_TRIG
+                 * and weapon switching/reloading live so GoldenEye's REAL gun system drives
+                 * ammo, reloads, fire rate, SFX, and barrel muzzle flashes! */
+                npad->button &= ~(L_CBUTTONS | R_CBUTTONS | U_CBUTTONS | D_CBUTTONS);
+                gevrTurnAxis = 0.0f;
+                gevrMoveStickX = gevrMoveStickY = 0.0f;
+                gevrMrAimStickX = gevrMrAimStickY = 0.0f;
             }
         }
     }
@@ -4045,6 +4401,10 @@ s32 inputReadController(s32 idx, OSContPad *npad)
     if ((gevrSpectating() || gevrCoopLocalDowned()) && g_CurrentPlayer && !g_CurrentPlayer->mpmenuon) {
         npad->stick_x = npad->stick_y = npad->rstick_x = npad->rstick_y = 0;
         npad->button &= ~(Z_TRIG | A_BUTTON | B_BUTTON | L_CBUTTONS | R_CBUTTONS | U_CBUTTONS | D_CBUTTONS);
+        /* a spectator sees what the player watched sees (docs/spectator.md): no aim
+         * of its own, so no crosshair on a right click (owner, 2026-12-01); the
+         * watching keys are gevr_spectator.c's. START still opens the pause. */
+        if (gevrSpectating()) npad->button &= START_BUTTON;
         gevrTurnAxis = 0;
         if (gevrCoopLocalDowned()) gevrVrTriggerDown[0] = gevrVrTriggerDown[1] = 0;
     }
@@ -4062,9 +4422,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
 #endif
         /* Menu + physical B belongs to the microphone, in either handedness. */
         if (s_menuHeld) allowed &= ~(VrLeftHandedMode ? 2u : 1u);
+        extern int vr_mr_active(void);
+        const bool mrFlatCtrlReload = vr_mr_active() != 0;
         const unsigned context = 1u + (unsigned)bossGetStageNum() * 32u
             + (unsigned)localSlot * 4u + (VrLeftHandedMode ? 2u : 0u) + (VrPlayMode ? 1u : 0u)
-            + ((VrManualReloading && (VrGexGuns || gevrBeanIsEnabled())) ? 0x10000u : 0u);
+            + ((VrManualReloading && !mrFlatCtrlReload && (VrGexGuns || gevrBeanIsEnabled())) ? 0x10000u : 0u);
         gevrReloadInputUpdate(&s_gevrReloadInput, held, allowed, context);
     }
     return 0;
@@ -4075,7 +4437,8 @@ static s32 s_mousePeekDX, s_mousePeekDY;
 static inline void inputUpdateMouse(void)
 {
     s32 mx, my;
-    mouseButtons = SDL_GetMouseState(&mx, &my);
+    mouseButtons = SDL_GetMouseState(&mx, &my) | s_mousePressLatch;
+    s_mousePressLatch = 0;
 
     if (mouseWheel > 0) {
         mouseButtons |= WHEEL_UP_MASK;
@@ -4222,6 +4585,10 @@ void inputUpdate(void)
 {
     SDL_GameControllerUpdate();
     inputTriggerTick();
+    /* the keys pressed since the last poll count as held for this one, however
+     * short the tap (a browser running at 20 frames a second missed them) */
+    memcpy(s_keyPressSeen, s_keyPressLatch, sizeof(s_keyPressSeen));
+    memset(s_keyPressLatch, 0, sizeof(s_keyPressLatch));
 
 
     if (mouseEnabled) {
@@ -4268,7 +4635,9 @@ void inputUpdate(void)
                 sysLogPrintf(LOG_NOTE, "input: mouse taken for looking in play (Escape gives it back)");
             }
         }
-        const s32 hold = mouseLockMode != MLOCK_OFF && mouseCaptureArmed && focused && !frontEnd && !panel;
+        extern int gevrSpecWantsPointer(void);   /* gevr_spectator.c: a spectator points at players */
+        const s32 hold = mouseLockMode != MLOCK_OFF && mouseCaptureArmed && focused && !frontEnd && !panel
+            && !gevrSpecWantsPointer();
         if (hold != mouseLocked) {
             if (scripted) {
                 mouseLocked = hold;
@@ -4357,6 +4726,11 @@ s32 inputRumbleSupported(s32 idx) {
  * no vibration at all (#260) and the log said nothing either way. */
 static void inputPadRumble(s32 idx, f32 amp, f32 seconds)
 {
+#ifdef GEVR_WEB
+    extern void gevrWebPadRumble(int idx, float amp, unsigned int durationMs);
+    gevrWebPadRumble((int)idx, (float)amp, (unsigned int)(seconds * 1000.f));
+    return;
+#endif
     static SDL_GameController *refused[INPUT_MAX_CONTROLLERS];
     static u32 told;   // the first few pulses in the log: sent, or never asked for
     const u16 level = (u16)(amp * 65535.f);
@@ -5433,7 +5807,8 @@ s32 inputKeyPressed(u32 vk)
         }
 #endif
         const u8 *state = SDL_GetKeyboardState(NULL);
-        return state[vk - VK_KEYBOARD_BEGIN];
+        const u32 sc = vk - VK_KEYBOARD_BEGIN;
+        return state[sc] || (sc < SDL_NUM_SCANCODES && s_keyPressSeen[sc]);
     }
 
     if (vk >= VK_MOUSE_BEGIN && vk < VK_JOY_BEGIN) {
@@ -5519,6 +5894,12 @@ void inputLockMouse(s32 lock)
 {
     mouseLocked = !!lock;
     SDL_SetRelativeMouseMode(mouseLocked);
+#ifdef GEVR_WEB
+    {
+        extern void gevrWebSetPointerLockWant(int want);
+        gevrWebSetPointerLockWant(mouseLocked ? 1 : 0);
+    }
+#endif
 }
 
 s32 inputMouseIsLocked(void)
@@ -5873,6 +6254,38 @@ const char *inputGetKeyDisplayName(s32 vk)
     }
     if (vk >= VK_JOY_BEGIN && vk < VK_VR_BEGIN) {
         const u32 btn = (u32)(vk - VK_JOY_BEGIN) % INPUT_MAX_CONTROLLER_BUTTONS;
+        /* the pad in hand's own names (a PlayStation's shapes, a Nintendo's
+         * shoulders): the Controls pages and every prompt say what is printed on it */
+        const s32 family = inputPadFamily();
+        if (family == INPUT_PAD_PLAYSTATION) {
+            switch (btn) {
+                case SDL_CONTROLLER_BUTTON_A:             return "Cross";
+                case SDL_CONTROLLER_BUTTON_B:             return "Circle";
+                case SDL_CONTROLLER_BUTTON_X:             return "Square";
+                case SDL_CONTROLLER_BUTTON_Y:             return "Triangle";
+                case SDL_CONTROLLER_BUTTON_BACK:          return "Create";
+                case SDL_CONTROLLER_BUTTON_GUIDE:         return "PS";
+                case SDL_CONTROLLER_BUTTON_START:         return "Options";
+                case SDL_CONTROLLER_BUTTON_LEFTSTICK:     return "L3";
+                case SDL_CONTROLLER_BUTTON_RIGHTSTICK:    return "R3";
+                case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:  return "L1";
+                case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return "R1";
+                case 30:                                  return "L2";
+                case 31:                                  return "R2";
+                default: break;
+            }
+        } else if (family == INPUT_PAD_NINTENDO) {
+            switch (btn) {
+                case SDL_CONTROLLER_BUTTON_BACK:          return "-";
+                case SDL_CONTROLLER_BUTTON_GUIDE:         return "Home";
+                case SDL_CONTROLLER_BUTTON_START:         return "+";
+                case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:  return "L";
+                case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return "R";
+                case 30:                                  return "ZL";
+                case 31:                                  return "ZR";
+                default: break;
+            }
+        }
         switch (btn) {
             case SDL_CONTROLLER_BUTTON_A:             return "Pad A";
             case SDL_CONTROLLER_BUTTON_B:             return "Pad B";
@@ -5895,6 +6308,101 @@ const char *inputGetKeyDisplayName(s32 vk)
         }
     }
     return inputGetKeyName(vk);
+}
+
+/* ---- The device in hand, for prompts (docs/spectator.md) ---- */
+
+s32 inputLastDevice(void)
+{
+    return s_promptDevice;
+}
+
+/* the pad that pressed last, else player 1's: whose names the prompts use */
+s32 inputPadFamily(void)
+{
+    SDL_GameController *pad = s_promptPad >= 0 ? SDL_GameControllerFromInstanceID(s_promptPad) : NULL;
+    if (!pad) pad = pads[0];
+    if (!pad) return INPUT_PAD_XBOX;
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+    switch (SDL_GameControllerGetType(pad)) {
+        case SDL_CONTROLLER_TYPE_PS3:
+        case SDL_CONTROLLER_TYPE_PS4:
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+        case SDL_CONTROLLER_TYPE_PS5:
+#endif
+            return INPUT_PAD_PLAYSTATION;
+        case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO:
+#if SDL_VERSION_ATLEAST(2, 24, 0)
+        case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+        case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+        case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+#endif
+            return INPUT_PAD_NINTENDO;
+        default:
+            break;
+    }
+#endif
+    return INPUT_PAD_XBOX;
+}
+
+/* the first of player 1's binds for ck on the device last used, as printed on
+ * it: "Pad A" is "A" here, the device already being a pad */
+const char *inputPromptName(u32 ck)
+{
+    if (ck >= CK_TOTAL_COUNT) return "";
+    const s32 wantPad = s_promptDevice == INPUT_DEVICE_PAD;
+    for (s32 i = 0; i < INPUT_MAX_BINDS; ++i) {
+        const u32 vk = binds[0][ck][i];
+        if (!vk) continue;
+        const s32 isPad = vk >= VK_JOY_BEGIN && vk < VK_VR_BEGIN;
+        if (isPad != wantPad) continue;
+        const char *name = inputGetKeyDisplayName((s32)vk);
+        if (isPad && !strncmp(name, "Pad ", 4)) name += 4;
+        return name;
+    }
+    return "";
+}
+
+/* a spectator's input this frame (gevr_spectator.c): player 1's devices */
+void inputSpecRead(GevrSpecInput *in)
+{
+    static u32 prevHeld;
+    u32 held = 0;
+    memset(in, 0, sizeof(*in));
+    if (inputIsBindingCapture() || inputIsTextInputActive()) {
+        prevHeld = 0;
+        return;
+    }
+    for (u32 a = 0; a <= CK_SPEC_FLOOR - CK_SPEC_SELECT; a++) {
+        if (inputBindPressed(0, CK_SPEC_SELECT + a)) held |= 1u << a;
+    }
+    in->held = held;
+    in->pressed = held & ~prevHeld;
+    prevHeld = held;
+#ifdef GEVR_PC_FLAT
+    in->pointer = inputMenuPointer(&in->u, &in->v) != 0;
+    in->mouseL = (mouseButtons & SDL_BUTTON_LMASK) != 0;
+    in->mouseR = (mouseButtons & SDL_BUTTON_RMASK) != 0;
+    in->mouseM = (mouseButtons & SDL_BUTTON_MMASK) != 0;
+    in->mouseDX = mouseDX;
+    in->mouseDY = mouseDY;
+    in->wheel = (mouseButtons & WHEEL_UP_MASK) ? 1 : (mouseButtons & WHEEL_DN_MASK) ? -1 : 0;
+#endif
+    in->pan[0] = (f32)(inputBindPressed(0, CK_C_R) - inputBindPressed(0, CK_C_L));
+    in->pan[1] = (f32)(inputBindPressed(0, CK_C_U) - inputBindPressed(0, CK_C_D));
+    in->orbit[0] = (f32)(inputBindPressed(0, CK_STICK_XPOS) - inputBindPressed(0, CK_STICK_XNEG));
+    in->orbit[1] = (f32)(inputBindPressed(0, CK_STICK_YPOS) - inputBindPressed(0, CK_STICK_YNEG));
+    {
+        float st[4], tr[2];
+        unsigned int b = 0;
+        if (inputPadVrState(st, tr, &b)) {
+            for (s32 i = 0; i < 2; i++) {
+                if (fabsf(st[i]) > fabsf(in->pan[i])) in->pan[i] = st[i];
+                if (fabsf(st[2 + i]) > fabsf(in->orbit[i])) in->orbit[i] = st[2 + i];
+            }
+            in->zoom = (tr[1] > 0.1f ? tr[1] : 0.f) - (tr[0] > 0.1f ? tr[0] : 0.f);
+        }
+    }
 }
 
 const char *inputGetContKeyName(u32 ck)

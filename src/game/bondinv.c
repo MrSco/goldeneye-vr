@@ -35,6 +35,13 @@ void bondinvReinitInv(void)
     g_CurrentPlayer->ptr_inventory_first_in_cycle = NULL;
     g_CurrentPlayer->textoverrides                = NULL;
     g_CurrentPlayer->equipcuritem                 = ITEM_UNARMED;
+#ifdef GEVR
+    {
+        extern void gevrCopyPairsReset(void);   /* below: no copy pair is put away any more */
+
+        gevrCopyPairsReset();
+    }
+#endif
 }
 
 /**
@@ -362,6 +369,10 @@ int bondinvAddDoublesInvItem(ITEM_IDS right, ITEM_IDS left)
             item->type_inv_item.type_dual.weapon_left  = left;
             bondinvInsertItem(item);
         }
+#ifdef GEVR
+        /* which pairs a player came by, for a report (#365) */
+        sysLogPrintf(LOG_NOTE, "inventory: pair %d/%d for player %d%s", right, left, get_cur_playernum(), item ? "" : " (no slot free)");
+#endif
         return TRUE;
     }
     else
@@ -476,6 +487,93 @@ int bondinvAddPropToInv(PropRecord *prop)
     return TRUE;
 }
 
+#ifdef GEVR /* copy pairs */
+/*
+ * Copy pairs: a pair this port made because a second gun of a kind was picked
+ * up (bondinvAddWeaponByProp), which the original never does. A headset's
+ * left hand needs one to hold a second KF7; a flat screen has them in
+ * deathmatch alone, by the host's Dual wield rule (netActiveCopiesPair).
+ * Anywhere else a flat screen plays by the original's rule, in every mode
+ * (owner, 2026-11-28, #365), and a headset can go to the screen mid-mission
+ * (the play mode switch): the copy pairs are put away while the game is
+ * played on a flat screen and come back in the headset. A pair of linked
+ * guns (a setup's link record, a guard's two) is the game's own and stays.
+ */
+enum { GEVR_COPYPAIR_NONE, GEVR_COPYPAIR_HELD, GEVR_COPYPAIR_AWAY };
+static u8 s_gevrCopyPair[MAX_PLAYER_COUNT][ITEM_IDS_MAX];
+static s16 s_gevrCopyPairHand[MAX_PLAYER_COUNT];   /* the gun the left hand gave up when its pair was put away, 0 none */
+
+static u8 *gevrCopyPairRow(void)
+{
+    const s32 p = get_cur_playernum();
+    return p >= 0 && p < MAX_PLAYER_COUNT ? s_gevrCopyPair[p] : NULL;
+}
+
+/* the inventory starts again (a stage, a life): nothing is put away */
+void gevrCopyPairsReset(void)
+{
+    u8 *row = gevrCopyPairRow();
+    if (row != NULL)
+    {
+        memset(row, 0, ITEM_IDS_MAX);
+        s_gevrCopyPairHand[get_cur_playernum()] = 0;
+    }
+}
+
+/* linked guns give this pair: it is the game's own from here on */
+static void gevrCopyPairGenuine(s32 right, s32 left)
+{
+    u8 *row = gevrCopyPairRow();
+    if (row != NULL && right == left && right > 0 && right < ITEM_IDS_MAX) row[right] = GEVR_COPYPAIR_NONE;
+}
+
+static s32 gevrCopyPairHandItem(s32 hand)
+{
+    const struct hand *h = &g_CurrentPlayer->hands[hand];
+    return h->weapon_animation_trigger ? h->weapon_next_weapon : getCurrentPlayerWeaponId(hand);
+}
+
+/* gunfire.c, the gun hand's tick, for this machine's own player */
+void gevrCopyPairsTick(void)
+{
+    extern s32 g_gevrFlatScreen;   /* bondview2.c gevrStereoFrame */
+    u8 *row = gevrCopyPairRow();
+    s32 away, item, p;
+
+    if (row == NULL || g_CurrentPlayer == NULL || (netIsActive() && get_cur_playernum() != netGetLocalSlot())) return;
+    p = get_cur_playernum();
+    away = g_gevrFlatScreen && !netActiveCopiesPair();
+    for (item = 1; item < ITEM_IDS_MAX; item++)
+    {
+        if (row[item] == GEVR_COPYPAIR_HELD && away)
+        {
+            InvItem *pair = bondinvGetDualWeapon((ITEM_IDS)item, (ITEM_IDS)item);
+
+            row[item] = pair != NULL ? GEVR_COPYPAIR_AWAY : GEVR_COPYPAIR_NONE;
+            if (pair == NULL) continue;
+            bondinvRemoveItem(pair);
+            if (gevrCopyPairHandItem(GUNLEFT) == item && gevrCopyPairHandItem(GUNRIGHT) == item)
+            {
+                gunRequestHandWeaponChange(GUNLEFT, ITEM_UNARMED, 1);
+                s_gevrCopyPairHand[p] = (s16)item;
+            }
+            sysLogPrintf(LOG_NOTE, "inventory: pair %d/%d put away on the flat screen (player %d)", item, item, p);
+        }
+        else if (row[item] == GEVR_COPYPAIR_AWAY && !away)
+        {
+            row[item] = GEVR_COPYPAIR_HELD;
+            bondinvAddDoublesInvItem((ITEM_IDS)item, (ITEM_IDS)item);
+            if (s_gevrCopyPairHand[p] == item)
+            {
+                s_gevrCopyPairHand[p] = 0;
+                if (gevrCopyPairHandItem(GUNRIGHT) == item && gevrCopyPairHandItem(GUNLEFT) == ITEM_UNARMED)
+                    gunRequestHandWeaponChange(GUNLEFT, item, 1);
+            }
+        }
+    }
+}
+#endif
+
 int bondinvAddWeaponByProp(PropRecord *prop)
 {
     int added;
@@ -493,11 +591,17 @@ int bondinvAddWeaponByProp(PropRecord *prop)
             s8 weaponnum = weapon->weaponnum;
 #ifdef GEVR
             extern s32 g_gevrStereo;
-            if ((g_gevrStereo || netActiveDualWield()) && bondinvHasInvItem(weaponnum) &&
+            /* Ours, not the original's, which pairs linked guns alone (below): a
+             * second gun of a kind makes the pair. In a headset always, for the
+             * left hand to take; on a flat screen by deathmatch's Dual wield rule
+             * only, where both hands switch to it. A flat screen's missions, solo
+             * and co-op and Horde, keep the original's (#365). */
+            if ((g_gevrStereo || netActiveCopiesPair()) && bondinvHasInvItem(weaponnum) &&
                 (g_gevrStereo ? gevrWeaponUsesCopies(weaponnum) :
                     bondwalkItemCheckBitflags(weaponnum, WEAPONSTATBITFLAG_CAN_DUAL_WIELD)) &&
                 !bondinvHasDualWeapon(weaponnum, weaponnum)) {
                 added = bondinvAddDoublesInvItem(weaponnum, weaponnum);
+                if (added && weaponnum > 0 && gevrCopyPairRow() != NULL) gevrCopyPairRow()[weaponnum] = GEVR_COPYPAIR_HELD;
                 if (added && !g_gevrStereo) {
                     gunRequestHandWeaponChange(GUNRIGHT, weaponnum, 1);
                     gunRequestHandWeaponChange(GUNLEFT, weaponnum, 1);
@@ -525,6 +629,9 @@ int bondinvAddWeaponByProp(PropRecord *prop)
             {
                 if (weapon->LinkedWeaponType >= 0)
                 {
+#ifdef GEVR
+                    gevrCopyPairGenuine(weaponnum, weapon->LinkedWeaponType);
+#endif
                     if (weapon->flags & PROPFLAG_WEAPON_LEFTHANDED)
                     {
                         added = bondinvAddDoublesInvItem(weapon->LinkedWeaponType, weaponnum);
@@ -1383,17 +1490,17 @@ f32 bondinvGet45AngleForIndex(int index)
     return get_45_degree_angle_0(bondinvGetTextbyInvIndex(index));
 }
 
-int bondinvGetHoffsetForIndex(int index)
+f32 bondinvGetHoffsetForIndex(int index)
 {
     return get_horizontal_offset_on_solo_watch_menu_for_item(bondinvGetTextbyInvIndex(index));
 }
 
-int bondinvGetVoffsetForIndex(int index)
+f32 bondinvGetVoffsetForIndex(int index)
 {
     return get_vertical_offset_on_solo_watch_menu_for_item(bondinvGetTextbyInvIndex(index));
 }
 
-int bondinvGetDepthForIndex(int index)
+f32 bondinvGetDepthForIndex(int index)
 {
     return get_depth_offset_solo_watch_menu_inventory_page_for_item(bondinvGetTextbyInvIndex(index));
 }
@@ -1533,27 +1640,27 @@ f32 bondinvGetDifferent45AngleForIndex(int index)
     return get_45_degree_angle(bondinvGetTextbyInvIndex(index));
 }
 
-int bondinvGetVposWatchForIndex(int index)
+f32 bondinvGetVposWatchForIndex(int index)
 {
     return get_vertical_position_solo_watch_menu_main_page_for_item(bondinvGetTextbyInvIndex(index));
 }
 
-int bondinvGetHposWatchForIndex(int index)
+f32 bondinvGetHposWatchForIndex(int index)
 {
     return get_lateral_position_solo_watch_menu_main_page_for_item(bondinvGetTextbyInvIndex(index));
 }
 
-int bondinvGetDepthWatchForIndex(int index)
+f32 bondinvGetDepthWatchForIndex(int index)
 {
     return get_depth_on_solo_watch_menu_page_for_item(bondinvGetTextbyInvIndex(index));
 }
 
-int bondinvGetXrotWatchForIndex(int index)
+f32 bondinvGetXrotWatchForIndex(int index)
 {
     return get_xrotation_solo_watch_menu_for_item(bondinvGetTextbyInvIndex(index));
 }
 
-int bondinvGetYrotWatchForIndex(int index)
+f32 bondinvGetYrotWatchForIndex(int index)
 {
     return get_yrotation_solo_watch_menu_for_item(bondinvGetTextbyInvIndex(index));
 }

@@ -82,6 +82,12 @@ static void gfx_opengl_unload_shader(ShaderProgram*p) {
 static void gfx_opengl_set_depth_mode(bool,bool,bool,bool,uint16_t) {}
 static void gfx_opengl_set_use_alpha(bool,bool) {}
 static void gevr_zdebug_apply(ShaderProgram*,bool) {}
+// gfx_opengl.cpp dynamic lights (#386): a draw keeps its set and mask; nothing is lit here
+static int gevrDlSetId=-1; static uint8_t gevrDlMask;
+struct GevrDlightSet;
+static uint32_t gevr_dl_live_gen(void) {return 0;}
+static const GevrDlightSet* gevr_dl_set(int,uint32_t) {return nullptr;}
+static void gevr_dl_apply(ShaderProgram*,const GevrDlightSet*,uint8_t) {}
 static void sysLogPrintf(int,const char*,...) {}
 static void gevr_issue_draw(int f,int n,bool,bool,float,bool) {verify_draw();issued.push_back({boundVao,f,n,cull,s_drawElements,savedParams});}
 static void glBindVertexArray(GLuint v) {boundVao=v;vaoCalls++;}
