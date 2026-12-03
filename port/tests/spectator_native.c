@@ -74,14 +74,42 @@ static int s_session = -1, s_sessionStarts;
 void vr_mr_spectator_session(int on) { if (on && s_session != 1) s_sessionStarts++; s_session = on; }
 float *vr_mr_diorama_scale_ref(void) { return &VrMrDioramaScale; }
 float *vr_mr_diorama_radius_ref(void) { return &VrMrDioramaRadius; }
-static int s_mrEyes, s_vrReady, s_ptrHand = 1, s_tagOn;
-static char s_tagText[32];
+static int s_mrEyes, s_vrReady, s_ptrHand = 1;
+/* the names over the figures this frame (vr_mr_spectator_tag_add) */
+static struct { char name[32], stats[32]; int style; } s_tags[8];
+static int s_tagCount;
 void vr_mr_spectator_eyes(int on) { s_mrEyes = on; }
 int gevrVrReady(void) { return s_vrReady; }
 int gevrVrPointerHand(void) { return s_ptrHand; }
-void vr_mr_spectator_tag(const float at[3], const char *text) {
-    s_tagOn = at && text && text[0];
-    snprintf(s_tagText, sizeof(s_tagText), "%s", s_tagOn ? text : "");
+void vr_mr_spectator_tags_clear(void) { s_tagCount = 0; }
+void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team) {
+    (void)team;
+    if (!at || !name || s_tagCount >= 8) return;
+    snprintf(s_tags[s_tagCount].name, sizeof(s_tags[0].name), "%s", name);
+    snprintf(s_tags[s_tagCount].stats, sizeof(s_tags[0].stats), "%s", stats ? stats : "");
+    s_tags[s_tagCount].style = style;
+    s_tagCount++;
+}
+/* the standings' board beside the table (vr_mr_spectator_board_*) */
+static int s_boardRows = -1, s_boardStyle[8];
+static char s_boardName[8][32], s_boardTitle[32];
+void vr_mr_spectator_board_hide(void) { s_boardRows = -1; }
+void vr_mr_spectator_board_title(const char *t, const char *c) { (void)c; snprintf(s_boardTitle, sizeof(s_boardTitle), "%s", t); s_boardRows = 0; }
+void vr_mr_spectator_board_row(const char *name, int k, int l, int p, int style, int team) {
+    (void)k; (void)l; (void)p; (void)team;
+    if (s_boardRows < 0 || s_boardRows >= 8) return;
+    snprintf(s_boardName[s_boardRows], sizeof(s_boardName[0]), "%s", name);
+    s_boardStyle[s_boardRows++] = style;
+}
+/* the tag over a player's head this frame, or NULL */
+static int tagOf(const char *name) {
+    for (int i = 0; i < s_tagCount; i++) if (!strcmp(s_tags[i].name, name)) return i;
+    return -1;
+}
+static int tagsWithStyle(int style) {
+    int n = 0;
+    for (int i = 0; i < s_tagCount; i++) n += s_tags[i].style == style;
+    return n;
 }
 void vr_mr_flat_view(float p, float d) { (void)p; (void)d; }
 void vr_mr_diorama_orbit(float d) { (void)d; }
@@ -297,15 +325,22 @@ int main(void) {
         CHECK(gevrSpecHandHover(1) == 1, "a hand pointing at a figure across the table has it");
         CHECK(s_ptrMode[1] == 2 && fabsf(s_ptrEnd[1][2]) < 0.02f && fabsf(s_ptrEnd[1][1] - 3.5f) < 0.02f,
               "its line is drawn to the figure");
-        CHECK(gevrSpecVrPointed() == 1 && s_tagOn && !strcmp(s_tagText, netGetSlotName(1)),
-              "the figure pointed at is named over its head");
+        {
+            const int t = tagOf(netGetSlotName(1));
+            CHECK(gevrSpecVrPointed() == 1 && t >= 0 && s_tags[t].style == 1 /* VR_MR_TAG_POINTED */
+                  && strstr(s_tags[t].stats, " K ") && strstr(s_tags[t].stats, " D ") && strstr(s_tags[t].stats, "PTS"),
+                  "the figure pointed at is named over its head, with its kills, deaths and points");
+            CHECK(tagOf("Alpha") >= 0 && tagOf("Charlie") >= 0 && tagOf("Watcher") < 0 && tagsWithStyle(1) == 1
+                  && s_tags[tagOf("Alpha")].stats[0] == 0,
+                  "every player on the table is named all the time, the others plainly (owner: as the browser's)");
+        }
         CHECK(s_ptrMode[0] == 0, "the other hand, pointing at no one, draws nothing");
         /* the same hand laid flat (its -Y now straight down): -Z, the old axis, would
          * still have pointed at Bravo; the real pointing axis does not */
         memcpy(s_quat[1], flat, sizeof(flat));
         gevrSpecVrHands(0, 0, 0, 0);
-        CHECK(gevrSpecHandHover(1) == -1 && (s_ptrMode[1] == 1 || s_ptrMode[1] == 4) && !s_tagOn,
-              "pointing down at the floor points at no one: the active hand's faint laser, no name");
+        CHECK(gevrSpecHandHover(1) == -1 && (s_ptrMode[1] == 1 || s_ptrMode[1] == 4) && tagsWithStyle(1) == 0
+              && s_tagCount == 3, "pointing down at the floor points at no one: the active hand's faint laser, the names plain");
         /* the other controller pressed last: its laser instead (the menu laser's rule) */
         s_ptrHand = 0;
         gevrSpecVrHands(0, 0, 0, 0);
@@ -316,6 +351,23 @@ int main(void) {
         /* the trigger follows, and the card has their numbers */
         gevrSpecVrHands(0, 1, 0, 0);
         CHECK(!gevrSpecArena() && netSpectatorFollowing() == 1, "the trigger on a figure follows that player");
+        {
+            /* pointing elsewhere: the one followed keeps its gold tag and stats */
+            s_hand[1][1] = 10.0f;
+            gevrSpecVrHands(0, 0, 0, 0);
+            const int t = tagOf(netGetSlotName(1));
+            CHECK(t >= 0 && s_tags[t].style == 2 /* VR_MR_TAG_FOLLOWED */ && strstr(s_tags[t].stats, "PTS"),
+                  "the player followed is named in gold with their stats");
+            /* the board: every player best first (points 3 - slot), the one followed marked */
+            CHECK(s_boardRows == 3 && !strcmp(s_boardTitle, "Bunker II") && !strcmp(s_boardName[0], "Alpha")
+                  && !strcmp(s_boardName[1], "Bravo") && s_boardStyle[1] == 2 && s_boardStyle[0] == 0,
+                  "the standings stand on a board beside the table, best first, the player followed in gold");
+            VrMrSpectatorCleanHud = 1;
+            gevrSpecVrHands(0, 0, 0, 0);
+            CHECK(s_tagCount == 0 && s_boardRows < 0, "the clean HUD names no one but the figure pointed at, and no board");
+            VrMrSpectatorCleanHud = 0;
+            s_hand[1][1] = 3.5f;
+        }
         {
             char card[128];
             CHECK(gevrSpecCardText(1, card, sizeof(card)) && strstr(card, "PTS") && strstr(card, "KILLS")

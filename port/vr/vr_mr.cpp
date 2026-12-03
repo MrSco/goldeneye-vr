@@ -153,7 +153,21 @@ static inline float &mr_radius(void) { return s_specSession ? s_specRadius : VrM
 /* A headset spectator's pointer (gevr_spectator.c gevrSpecVrHands): per hand 0 off,
  * 1 pointing at nothing, 2 at a figure, 3 holding one; from the hand to where it ends */
 static int   s_specPtrMode[2];
-static int   s_specTagOn;          /* the name tag over a pointed figure (vr_mr_spectator_tag) */
+/* the names over the figures (vr_mr_spectator_tag_add): this frame's, drawn in vr_mr_end_eye_pass */
+struct MrSpecTag {
+    float at[3];        /* the panel's foot, play space */
+    char  name[28];
+    char  stats[28];    /* a second, smaller line ("" none) */
+    int   style;        /* VR_MR_TAG_* */
+    int   team;         /* 0 red, 1 blue, -1 none: the plain panel's edge */
+};
+static MrSpecTag s_specTags[8];
+static int   s_specTagCount;
+/* the standings beside the table (vr_mr_spectator_board_*): the browser's scoreboard */
+struct MrSpecBoardRow { char name[20]; int kills, losses, points, style, team; };
+static MrSpecBoardRow s_specBoard[8];
+static int   s_specBoardRows = -1;   /* -1: no board */
+static char  s_specBoardTitle[24], s_specBoardClock[16];
 static float s_specPtrA[2][3], s_specPtrB[2][3];
 
 /* Live head pose in OpenXR play space (metres, +Y up, -Z forward) */
@@ -463,7 +477,7 @@ extern "C" float *vr_mr_diorama_radius_ref(void) { return &mr_radius(); }
 extern "C" void vr_mr_spectator_diorama(int stereo, int flat) {
     const int st = stereo ? 1 : 0;
     const int fl = (flat && !st) ? 1 : 0;
-    if (!st) s_specPtrMode[0] = s_specPtrMode[1] = s_specTagOn = 0;
+    if (!st) { s_specPtrMode[0] = s_specPtrMode[1] = s_specTagCount = 0; s_specBoardRows = -1; }
     /* the headset's table and the flat one are placed differently: a switch between
      * them places and fits it again; a trip into a player's eyes (both off) and back
      * keeps the table as the spectator left it */
@@ -489,17 +503,42 @@ extern "C" void vr_mr_spectator_pointer(int hand, int mode, const float from[3],
     for (int i = 0; i < 3; i++) { s_specPtrA[hand][i] = from[i]; s_specPtrB[hand][i] = to[i]; }
 }
 
-/* The name over the head of the figure a spectator's hand points at (owner, 2026-12-02:
- * "a little panel that shows their name... above their head", not a HUD line that moves
- * the rest): a dark panel, facing the head, its foot at `at` (play space). NULL: none. */
-static float s_specTagAt[3];
-static char  s_specTag[24];
-extern "C" void vr_mr_spectator_tag(const float at[3], const char *text) {
-    s_specTagOn = s_specStereo && at && text && text[0];
-    if (!s_specTagOn) return;
-    for (int i = 0; i < 3; i++) s_specTagAt[i] = at[i];
-    snprintf(s_specTag, sizeof(s_specTag), "%s", text);
+/* The names over the figures' heads (owner, 2026-12-02: "a little panel that shows their
+ * name... above their head", not a HUD line that moves the rest; then "its nice seeing
+ * the player names all the time", as the browser's): each frame cleared, then one per
+ * player, a dark panel facing the head, its foot at `at` (play space). The one pointed at
+ * or followed carries their stats on a second line. */
+extern "C" void vr_mr_spectator_tags_clear(void) { s_specTagCount = 0; }
+extern "C" void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team) {
+    if (!s_specStereo || !at || !name || !name[0] || s_specTagCount >= (int)(sizeof(s_specTags) / sizeof(s_specTags[0]))) return;
+    MrSpecTag &t = s_specTags[s_specTagCount++];
+    for (int i = 0; i < 3; i++) t.at[i] = at[i];
+    snprintf(t.name, sizeof(t.name), "%s", name);
+    snprintf(t.stats, sizeof(t.stats), "%s", stats ? stats : "");
+    t.style = style;
+    t.team = team;
 }
+extern "C" int vr_mr_spectator_tag_count(void) { return s_specTagCount; }
+
+/* The standings on a board of their own beside the table, as the browser's scoreboard
+ * (owner, 2026-12-02: "i really like the UI of the web spectator mode can we use the
+ * same for in vr"). On the headset's HUD panel they ran under its lines and covered the
+ * toast below with eight players, and showed only six. Each frame: hidden, or a title
+ * and then the rows best first. */
+extern "C" void vr_mr_spectator_board_hide(void) { s_specBoardRows = -1; }
+extern "C" void vr_mr_spectator_board_title(const char *title, const char *clock) {
+    if (!s_specStereo) { s_specBoardRows = -1; return; }
+    snprintf(s_specBoardTitle, sizeof(s_specBoardTitle), "%s", title ? title : "");
+    snprintf(s_specBoardClock, sizeof(s_specBoardClock), "%s", clock ? clock : "");
+    s_specBoardRows = 0;
+}
+extern "C" void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team) {
+    if (s_specBoardRows < 0 || s_specBoardRows >= (int)(sizeof(s_specBoard) / sizeof(s_specBoard[0]))) return;
+    MrSpecBoardRow &r = s_specBoard[s_specBoardRows++];
+    snprintf(r.name, sizeof(r.name), "%s", name ? name : "");
+    r.kills = kills; r.losses = losses; r.points = points; r.style = style; r.team = team;
+}
+extern "C" int vr_mr_spectator_board_rows(void) { return s_specBoardRows; }
 
 /* the head in the play space (metres), as the Diorama last saw it: a spectator's
  * hand brings a figure to the face (gevr_spectator.c) */
@@ -3302,7 +3341,7 @@ static void mr_draw_tris(const float vp0[16], const float vp1[16],
 
 /* A 5x7 font for the name tag: each row's five bits, the high bit on the left.
  * Letters (either case), digits, the space and a few marks; anything else is '?'. */
-static const char s_mrFontChars[] = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-_.!?'():/#";
+static const char s_mrFontChars[] = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-_.!?'():/#^";
 static const unsigned char s_mrFont[][7] = {
     {0x00,0x00,0x00,0x00,0x00,0x00,0x00}, /*   */
     {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}, /* 0 */
@@ -3352,6 +3391,7 @@ static const unsigned char s_mrFont[][7] = {
     {0x00,0x0C,0x0C,0x00,0x0C,0x0C,0x00}, /* : */
     {0x00,0x01,0x02,0x04,0x08,0x10,0x00}, /* / */
     {0x0A,0x0A,0x1F,0x0A,0x1F,0x0A,0x0A}, /* # */
+    {0x04,0x0E,0x15,0x04,0x04,0x04,0x04}, /* ^ (an arrow up: a player on a floor above the cut) */
 };
 static_assert(sizeof(s_mrFont) / sizeof(s_mrFont[0]) == sizeof(s_mrFontChars) - 1, "a glyph for each character");
 
@@ -3362,54 +3402,245 @@ static const unsigned char *mr_font_glyph(char c) {
     return s_mrFont[at - s_mrFontChars];
 }
 
-/* the name tag (vr_mr_spectator_tag): a dark panel and its letters, two draws for both
- * eyes, facing the head and turned upright */
-static void mr_draw_spectator_tag(const float vp0[16], const float vp1[16]) {
-    if (!s_specTagOn || !s_headValid) return;
-    const float *c = s_specTagAt;
-    float toH[3] = { s_headPos[0] - c[0], s_headPos[1] - c[1], s_headPos[2] - c[2] };
-    const float tl = std::sqrt(toH[0] * toH[0] + toH[1] * toH[1] + toH[2] * toH[2]);
-    if (tl < 1e-3f) return;
-    for (int i = 0; i < 3; i++) toH[i] /= tl;
-    /* right: up x toward the head; up: toward x right */
-    float rt[3] = { toH[2], 0.0f, -toH[0] };
-    const float rl = std::sqrt(rt[0] * rt[0] + rt[2] * rt[2]);
-    if (rl < 1e-3f) { rt[0] = 1.0f; rt[2] = 0.0f; } else { rt[0] /= rl; rt[2] /= rl; }
-    const float up[3] = { toH[1] * rt[2] - toH[2] * rt[1], toH[2] * rt[0] - toH[0] * rt[2], toH[0] * rt[1] - toH[1] * rt[0] };
-    const int n = (int)strlen(s_specTag);
-    /* a letter is about 1.2 cm tall at arm's length, larger further off */
-    const float px = 0.0017f * (tl > 0.6f ? tl / 0.6f : 1.0f);
-    const float w = (float)(n * 6 - 1) * px, h = 7.0f * px, pad = 2.0f * px;
-    auto at = [&](float x, float y, float lift, float out[3]) {
-        for (int i = 0; i < 3; i++) out[i] = c[i] + rt[i] * x + up[i] * y + toH[i] * lift;
-    };
-    float p0[3], p1[3], p2[3], p3[3];
-    {
-        float v[6 * 3];
-        float *d = v;
-        at(-w * 0.5f - pad, 0.0f, 0.0f, p0); at(w * 0.5f + pad, 0.0f, 0.0f, p1);
-        at(w * 0.5f + pad, h + 2.0f * pad, 0.0f, p2); at(-w * 0.5f - pad, h + 2.0f * pad, 0.0f, p3);
-        mr_emit_quad(d, p0, p1, p2, p3);
-        const float a = 0.72f;
-        mr_draw_tris(vp0, vp1, v, 6, 0.04f * a, 0.05f * a, 0.06f * a, a);
-    }
-    static float v[24 * 35 * 6 * 3];
-    float *d = v;
-    int quads = 0;
-    for (int k = 0; k < n; k++) {
-        const unsigned char *g = mr_font_glyph(s_specTag[k]);
+/* Text in the 5x7 font on a plane: `o` the left end of the baseline's bottom row, rt
+ * and up the plane's axes, px one font pixel (metres). Appends two triangles a lit pixel. */
+static void mr_emit_text(std::vector<float> &out, const char *s, const float o[3], const float rt[3],
+                         const float up[3], const float nrm[3], float px) {
+    for (int k = 0; s[k]; k++) {
+        if (s[k] == ' ') continue;
+        const unsigned char *g = mr_font_glyph(s[k]);
         for (int row = 0; row < 7; row++) {
             for (int col = 0; col < 5; col++) {
                 if (!(g[row] & (0x10 >> col))) continue;
-                const float x0 = -w * 0.5f + (float)(k * 6 + col) * px, y0 = pad + (float)(6 - row) * px;
-                at(x0, y0, 0.001f, p0); at(x0 + px, y0, 0.001f, p1);
-                at(x0 + px, y0 + px, 0.001f, p2); at(x0, y0 + px, 0.001f, p3);
-                mr_emit_quad(d, p0, p1, p2, p3);
-                quads++;
+                const float x0 = (float)(k * 6 + col) * px, y0 = (float)(6 - row) * px;
+                float p[4][3];
+                const float xs[4] = { x0, x0 + px, x0 + px, x0 }, ys[4] = { y0, y0, y0 + px, y0 + px };
+                for (int q = 0; q < 4; q++)
+                    for (int i = 0; i < 3; i++) p[q][i] = o[i] + rt[i] * xs[q] + up[i] * ys[q] + nrm[i] * 0.001f;
+                const int order[6] = { 0, 1, 2, 0, 2, 3 };
+                for (int j = 0; j < 6; j++) out.insert(out.end(), p[order[j]], p[order[j]] + 3);
             }
         }
     }
-    if (quads) mr_draw_tris(vp0, vp1, v, quads * 6, 0.98f, 0.82f, 0.25f, 1.0f);
+}
+
+/* a flat rectangle on a plane, x0..x1 along rt and y0..y1 along up from o */
+static void mr_emit_rect(std::vector<float> &out, const float o[3], const float rt[3], const float up[3],
+                         float x0, float y0, float x1, float y1) {
+    float p[4][3];
+    const float xs[4] = { x0, x1, x1, x0 }, ys[4] = { y0, y0, y1, y1 };
+    for (int q = 0; q < 4; q++)
+        for (int i = 0; i < 3; i++) p[q][i] = o[i] + rt[i] * xs[q] + up[i] * ys[q];
+    const int order[6] = { 0, 1, 2, 0, 2, 3 };
+    for (int j = 0; j < 6; j++) out.insert(out.end(), p[order[j]], p[order[j]] + 3);
+}
+
+/* a rectangle's edge, w thick, inside x0..x1, y0..y1 */
+static void mr_emit_frame(std::vector<float> &out, const float o[3], const float rt[3], const float up[3],
+                          float x0, float y0, float x1, float y1, float w) {
+    mr_emit_rect(out, o, rt, up, x0, y0, x1, y0 + w);
+    mr_emit_rect(out, o, rt, up, x0, y1 - w, x1, y1);
+    mr_emit_rect(out, o, rt, up, x0, y0 + w, x0 + w, y1 - w);
+    mr_emit_rect(out, o, rt, up, x1 - w, y0 + w, x1, y1 - w);
+}
+
+/* a plane facing the head from c, upright: rt, up and toward the head; tl its distance */
+static bool mr_face_head(const float c[3], float rt[3], float up[3], float toH[3], float *tl) {
+    for (int i = 0; i < 3; i++) toH[i] = s_headPos[i] - c[i];
+    *tl = std::sqrt(toH[0] * toH[0] + toH[1] * toH[1] + toH[2] * toH[2]);
+    if (*tl < 1e-3f) return false;
+    for (int i = 0; i < 3; i++) toH[i] /= *tl;
+    /* right: up x toward the head; up: toward x right */
+    rt[0] = toH[2]; rt[1] = 0.0f; rt[2] = -toH[0];
+    const float rl = std::sqrt(rt[0] * rt[0] + rt[2] * rt[2]);
+    if (rl < 1e-3f) { rt[0] = 1.0f; rt[2] = 0.0f; } else { rt[0] /= rl; rt[2] /= rl; }
+    up[0] = toH[1] * rt[2] - toH[2] * rt[1];
+    up[1] = toH[2] * rt[0] - toH[0] * rt[2];
+    up[2] = toH[0] * rt[1] - toH[1] * rt[0];
+    return true;
+}
+
+/* The names over the figures (vr_mr_spectator_tag_add): dark panels facing the head and
+ * turned upright, a letter about 1.2 cm tall at arm's length (larger further off); the
+ * pointed and followed ones drawn last, on top. Two close together stack, as the
+ * browser's labels do (flat_spectator.cpp drawLabels): seen from the head, a panel that
+ * would cover one already placed goes up over it. One draw a colour, both eyes. */
+/* where the board stands (vr_mr_spectator_board_*): to the right of the table as the head
+ * sees it, a little below the eyes, facing the head; at most 40 degrees off the line to
+ * the table's middle, so it is a glance aside, not a turn. Its top middle. */
+static bool mr_board_place(float topMid[3], float *dist) {
+    float f[3] = { s_dioPos[0] - s_headPos[0], 0.0f, s_dioPos[2] - s_headPos[2] };
+    float d = std::sqrt(f[0] * f[0] + f[2] * f[2]);
+    if (d < 0.05f) return false;
+    f[0] /= d; f[2] /= d;
+    const float r[3] = { -f[2], 0.0f, f[0] };
+    const float R = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
+    const float D = std::max(0.6f, d);
+    const float theta = std::min(std::atan2(R * 0.85f + 0.22f, D), 0.70f);
+    const float reach = std::max(0.75f, std::min(D, 1.6f));
+    for (int i = 0; i < 3; i++) topMid[i] = s_headPos[i] + (f[i] * std::cos(theta) + r[i] * std::sin(theta)) * reach;
+    topMid[1] = s_headPos[1] - 0.06f;
+    *dist = reach;
+    return true;
+}
+
+static void mr_draw_spectator_board(const float vp0[16], const float vp1[16]) {
+    if (s_specBoardRows < 0 || !s_headValid) return;
+    float top[3], dist;
+    if (!mr_board_place(top, &dist)) return;
+    float rt[3], up[3], toH[3], tl;
+    if (!mr_face_head(top, rt, up, toH, &tl)) return;
+    /* a letter about 1.4 cm tall a metre off */
+    const float px = 0.0020f * (dist > 1.0f ? dist : 1.0f);
+    const float cw = 6.0f * px, lh = 11.0f * px, pad = 2.5f * px;
+    const int nameCols = 16;
+    /* columns: rank 2, name 16, then K D PTS right-aligned in 4, 4, 5 */
+    const float xRank = pad, xName = pad + 3.0f * cw, xK = xName + (nameCols + 4) * cw, xD = xK + 4.0f * cw, xP = xD + 5.0f * cw;
+    const float W = xP + pad, rows = (float)std::max(s_specBoardRows, 1);
+    const float H = pad * 2.0f + lh * (2.0f + rows) + 2.0f * px;
+    float o[3];
+    for (int i = 0; i < 3; i++) o[i] = top[i] - rt[i] * (W * 0.5f) - up[i] * H;   /* bottom-left */
+    static std::vector<float> panel, bar, barHi, edge, red, blue, txtW, txtG, txtD;
+    for (auto *b : { &panel, &bar, &barHi, &edge, &red, &blue, &txtW, &txtG, &txtD }) b->clear();
+    mr_emit_rect(panel, o, rt, up, 0.0f, 0.0f, W, H);
+    mr_emit_frame(edge, o, rt, up, 0.0f, 0.0f, W, H, 0.5f * px);
+    auto put = [&](std::vector<float> &v, const char *s, float x, float y) {
+        float p[3];
+        for (int i = 0; i < 3; i++) p[i] = o[i] + rt[i] * x + up[i] * y;
+        mr_emit_text(v, s, p, rt, up, toH, px);
+    };
+    auto putRight = [&](std::vector<float> &v, const char *s, float xRightEdge, float y) {
+        put(v, s, xRightEdge - (float)((int)strlen(s) * 6 - 1) * px, y);
+    };
+    /* title line: the stage in gold, the clock on the right */
+    float y = H - pad - lh + 2.0f * px;
+    put(txtG, s_specBoardTitle, xRank, y);
+    if (s_specBoardClock[0]) putRight(txtW, s_specBoardClock, W - pad, y);
+    y -= lh;
+    putRight(txtD, "K", xK, y);
+    putRight(txtD, "D", xD, y);
+    putRight(txtD, "PTS", xP, y);
+    if (s_specBoardRows == 0) put(txtD, "WAITING FOR PLAYERS", xRank, y - lh);
+    for (int i = 0; i < s_specBoardRows; i++) {
+        const MrSpecBoardRow &r = s_specBoard[i];
+        y -= lh;
+        const bool followed = r.style == VR_MR_TAG_FOLLOWED, pointed = r.style == VR_MR_TAG_POINTED;
+        if (followed || pointed)
+            mr_emit_rect(followed ? barHi : bar, o, rt, up, px, y - 2.0f * px, W - px, y + 9.0f * px);
+        /* the team's mark at the row's left */
+        if (r.team == 0 || r.team == 1)
+            mr_emit_rect(r.team == 0 ? red : blue, o, rt, up, px * 1.2f, y - 1.0f * px, px * 2.0f, y + 8.0f * px);
+        std::vector<float> &nameV = followed ? txtG : r.style == VR_MR_TAG_OFF_FLOOR ? txtD : txtW;
+        char buf[24];
+        snprintf(buf, sizeof(buf), "%d", i + 1);
+        put(txtD, buf, xRank + px, y);
+        snprintf(buf, sizeof(buf), "%.*s", nameCols, r.name);
+        put(nameV, buf, xName, y);
+        snprintf(buf, sizeof(buf), "%d", r.kills);
+        putRight(txtD, buf, xK, y);
+        snprintf(buf, sizeof(buf), "%d", r.losses);
+        putRight(txtD, buf, xD, y);
+        snprintf(buf, sizeof(buf), "%d", r.points);
+        putRight(followed ? txtG : txtW, buf, xP, y);
+    }
+    auto draw = [&](const std::vector<float> &v, float rr, float g, float b, float a) {
+        if (!v.empty()) mr_draw_tris(vp0, vp1, v.data(), (int)(v.size() / 3), rr * a, g * a, b * a, a);
+    };
+    draw(panel, 0.035f, 0.043f, 0.059f, 0.80f);
+    draw(edge, 0.96f, 0.80f, 0.29f, 0.45f);
+    draw(bar, 1.0f, 1.0f, 1.0f, 0.14f);
+    draw(barHi, 0.96f, 0.80f, 0.29f, 0.24f);
+    draw(red, 0.87f, 0.27f, 0.24f, 1.0f);
+    draw(blue, 0.27f, 0.52f, 0.91f, 1.0f);
+    draw(txtD, 0.67f, 0.67f, 0.69f, 1.0f);
+    draw(txtW, 0.94f, 0.94f, 0.92f, 1.0f);
+    draw(txtG, 0.98f, 0.82f, 0.25f, 1.0f);
+}
+
+static void mr_draw_spectator_tags(const float vp0[16], const float vp1[16]) {
+    if (s_specTagCount <= 0 || !s_headValid) return;
+    static std::vector<float> panel, panelHi, edgeGold, edgeWhite, edgeRed, edgeBlue, txtWhite, txtGold, txtDim, txtStats;
+    for (auto *b : { &panel, &panelHi, &edgeGold, &edgeWhite, &edgeRed, &edgeBlue, &txtWhite, &txtGold, &txtDim, &txtStats })
+        b->clear();
+    int order[8], n = 0;
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < s_specTagCount; i++)
+            if ((s_specTags[i].style == VR_MR_TAG_POINTED || s_specTags[i].style == VR_MR_TAG_FOLLOWED) == (pass == 0)) order[n++] = i;
+    /* the head's own frame for the stacking: angles across and up */
+    float placedA[8][2], placedB[8][2];
+    int placed = 0;
+    for (int oi = 0; oi < n; oi++) {
+        const MrSpecTag &t = s_specTags[order[oi]];
+        float c[3] = { t.at[0], t.at[1], t.at[2] }, rt[3], up[3], toH[3], tl;
+        if (!mr_face_head(c, rt, up, toH, &tl)) continue;
+        const bool big = t.style == VR_MR_TAG_POINTED || t.style == VR_MR_TAG_FOLLOWED;
+        const float px = 0.0017f * (tl > 0.6f ? tl / 0.6f : 1.0f) * (big ? 1.15f : 1.0f);
+        const float spx = px * 0.8f;
+        const int nn = (int)strlen(t.name), ns = big ? (int)strlen(t.stats) : 0;
+        const float nameW = (float)(nn * 6 - 1) * px, statW = ns ? (float)(ns * 6 - 1) * spx : 0.0f;
+        const float w = std::max(nameW, statW), pad = 2.0f * px;
+        const float h = 7.0f * px + (ns ? 9.0f * spx : 0.0f) + 2.0f * pad;
+        /* stack: from the head, the panel's angles across (az) and up (el) */
+        const float d[3] = { -toH[0], -toH[1], -toH[2] };
+        const float az = std::atan2(d[0], -d[2]), el = std::asin(mr_clamp(d[1], -1.0f, 1.0f));
+        const float hw = (w * 0.5f + pad) / tl, ht = h / tl, gap = 1.5f * px / tl;
+        float a[2] = { az - hw, el }, b[2] = { az + hw, el + ht };
+        for (int tries = 0; tries < 8; tries++) {
+            bool moved = false;
+            for (int k = 0; k < placed; k++) {
+                if (a[0] < placedB[k][0] && b[0] > placedA[k][0] && a[1] < placedB[k][1] && b[1] > placedA[k][1]) {
+                    const float lift = placedB[k][1] - a[1] + gap;
+                    a[1] += lift; b[1] += lift;
+                    moved = true;
+                }
+            }
+            if (!moved) break;
+        }
+        if (placed < 8) { placedA[placed][0] = a[0]; placedA[placed][1] = a[1]; placedB[placed][0] = b[0]; placedB[placed][1] = b[1]; placed++; }
+        const float liftM = (a[1] - el) * tl;
+        for (int i = 0; i < 3; i++) c[i] += up[i] * liftM;
+        /* the panel, its edge, the name, the stats */
+        mr_emit_rect(big ? panelHi : panel, c, rt, up, -w * 0.5f - pad, 0.0f, w * 0.5f + pad, h);
+        std::vector<float> *edge = t.style == VR_MR_TAG_FOLLOWED ? &edgeGold : t.style == VR_MR_TAG_POINTED ? &edgeWhite
+                                 : t.team == 0 ? &edgeRed : t.team == 1 ? &edgeBlue : nullptr;
+        if (edge) mr_emit_frame(*edge, c, rt, up, -w * 0.5f - pad, 0.0f, w * 0.5f + pad, h, big ? 0.6f * px : 0.45f * px);
+        float o[3];
+        const float nameY = h - pad - 7.0f * px;
+        for (int i = 0; i < 3; i++) o[i] = c[i] + rt[i] * (-nameW * 0.5f) + up[i] * nameY;
+        mr_emit_text(t.style == VR_MR_TAG_FOLLOWED || t.style == VR_MR_TAG_POINTED ? txtGold
+                     : t.style == VR_MR_TAG_OFF_FLOOR ? txtDim : txtWhite, t.name, o, rt, up, toH, px);
+        if (ns) {
+            for (int i = 0; i < 3; i++) o[i] = c[i] + rt[i] * (-statW * 0.5f) + up[i] * pad;
+            mr_emit_text(txtStats, t.stats, o, rt, up, toH, spx);
+        }
+        /* a stem down to the head when the panel went up */
+        if (liftM > px) {
+            float s0[3], s1[3];
+            for (int i = 0; i < 3; i++) { s0[i] = t.at[i]; s1[i] = c[i]; }
+            const float sw = 0.35f * px;
+            float q0[3], q1[3], q2[3], q3[3];
+            for (int i = 0; i < 3; i++) {
+                q0[i] = s0[i] - rt[i] * sw; q1[i] = s0[i] + rt[i] * sw;
+                q2[i] = s1[i] + rt[i] * sw; q3[i] = s1[i] - rt[i] * sw;
+            }
+            std::vector<float> &stem = big ? edgeGold : txtDim;
+            const float *qs[6] = { q0, q1, q2, q0, q2, q3 };
+            for (int j = 0; j < 6; j++) stem.insert(stem.end(), qs[j], qs[j] + 3);
+        }
+    }
+    auto draw = [&](const std::vector<float> &v, float r, float g, float bl, float al) {
+        if (!v.empty()) mr_draw_tris(vp0, vp1, v.data(), (int)(v.size() / 3), r, g, bl, al);
+    };
+    draw(panel, 0.04f * 0.66f, 0.05f * 0.66f, 0.06f * 0.66f, 0.66f);
+    draw(panelHi, 0.16f * 0.84f, 0.12f * 0.84f, 0.03f * 0.84f, 0.84f);
+    draw(edgeRed, 0.90f * 0.8f, 0.28f * 0.8f, 0.24f * 0.8f, 0.8f);
+    draw(edgeBlue, 0.30f * 0.8f, 0.55f * 0.8f, 0.95f * 0.8f, 0.8f);
+    draw(edgeWhite, 0.95f, 0.95f, 0.95f, 1.0f);
+    draw(edgeGold, 0.98f, 0.82f, 0.25f, 1.0f);
+    draw(txtWhite, 0.94f, 0.94f, 0.92f, 1.0f);
+    draw(txtDim, 0.55f * 0.85f, 0.57f * 0.85f, 0.60f * 0.85f, 0.85f);
+    draw(txtGold, 0.98f, 0.82f, 0.25f, 1.0f);
+    draw(txtStats, 0.86f, 0.88f, 0.90f, 1.0f);
 }
 
 extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
@@ -3664,7 +3895,8 @@ extern "C" void vr_mr_end_eye_pass(const float vp0[16], const float vp1[16]) {
                 drawRingFace(s_specPtrB[h], 0.016f, 0.023f, 0.98f, 0.82f, 0.25f, held ? 1.0f : 0.85f);
             }
         }
-        mr_draw_spectator_tag(vp0, vp1);
+        mr_draw_spectator_tags(vp0, vp1);
+        mr_draw_spectator_board(vp0, vp1);
 
         if (s_hoverKind[0] != 0) {
             drawRingFace(s_hoverPos[0], 0.042f, 0.056f, 0.95f, 0.78f, 0.22f, 0.88f);

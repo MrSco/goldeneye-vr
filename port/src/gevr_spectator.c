@@ -313,7 +313,12 @@ extern int vr_mr_diorama_active(void);
 extern int trigger_haptic_vibration_c(int hand, float amplitude, float duration);
 extern void gevrNotifyModeChange(const char *text);
 extern void vr_mr_spectator_pointer(int hand, int mode, const float from[3], const float to[3]);
-extern void vr_mr_spectator_tag(const float at[3], const char *text);
+extern void vr_mr_spectator_tags_clear(void);
+extern void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team);
+extern void vr_mr_spectator_board_hide(void);
+extern void vr_mr_spectator_board_title(const char *title, const char *clock);
+extern void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team);
+enum { SPEC_TAG_PLAIN = 0, SPEC_TAG_POINTED = 1, SPEC_TAG_FOLLOWED = 2, SPEC_TAG_OFF_FLOOR = 3 };   /* vr_mr.h VR_MR_TAG_* */
 
 static int s_vrHover[2] = { -1, -1 };   /* the figure each hand points at or touches */
 static int s_vrHeld[2] = { -1, -1 };    /* the figure each hand has hold of */
@@ -424,6 +429,53 @@ static int specVrFloorHit(const float from[3], const float f[3], float out[3]) {
     return 1;
 }
 
+/* a player's stats for their tag: kills, deaths, points */
+static void specStatsLine(int slot, char *out, int size) {
+    int pts = 0, kills = 0, losses = 0;
+    gevrPausePlayerStats(slot, &pts, &kills, &losses);
+    snprintf(out, size, "%d K  %d D  %d PTS", kills, losses, pts);
+}
+
+/* The names over every figure on the table (owner, 2026-12-02: "its nice seeing the
+ * player names all the time", as the browser's; until then only the one pointed at was
+ * named). The one pointed at or followed is gold with their kills, deaths and points
+ * under it ("show some stats like kills when you hover/select a player"). The clean HUD
+ * keeps only the one pointed at. */
+static void specVrTags(int ok) {
+    vr_mr_spectator_tags_clear();
+    vr_mr_spectator_board_hide();
+    if (!ok) return;
+    const int pointed = gevrSpecVrPointed();
+    /* the standings on their board beside the table (vr_mr.cpp), the browser's
+     * scoreboard: every player, best first, kills, deaths and points */
+    if (!VrMrSpectatorCleanHud) {
+        GevrSpecHud hud;
+        gevrSpecHudGet(&hud);
+        vr_mr_spectator_board_title(hud.stage, hud.clock);
+        for (int i = 0; i < hud.rows; i++) {
+            const GevrSpecRow *r = &hud.row[i];
+            vr_mr_spectator_board_row(r->name, r->kills, r->losses, r->points,
+                                      r->slot == pointed ? SPEC_TAG_POINTED : r->followed ? SPEC_TAG_FOLLOWED : SPEC_TAG_PLAIN,
+                                      r->team == NET_TEAM_RED ? 0 : r->team == NET_TEAM_BLUE ? 1 : -1);
+        }
+    }
+    const int followed = s_arena ? -1 : netSpectatorFollowing();
+    for (int slot = 0; slot < GEVR_MAX_PLAYERS; slot++) {
+        float feet[3], top[3], eye[3], feetY;
+        int alive = 0;
+        if (!gevrSpecPlayerPos(slot, eye, &feetY, &alive) || !alive || !specVrFigure(slot, feet, top)) continue;
+        const int style = slot == pointed ? SPEC_TAG_POINTED : slot == followed ? SPEC_TAG_FOLLOWED : SPEC_TAG_PLAIN;
+        if (VrMrSpectatorCleanHud && style != SPEC_TAG_POINTED) continue;
+        const char *name = netGetSlotName(slot);
+        char stats[28] = "";
+        if (style != SPEC_TAG_PLAIN) specStatsLine(slot, stats, sizeof(stats));
+        const int team = netGetActiveSlotTeam(slot);
+        top[1] += 0.02f;
+        vr_mr_spectator_tag_add(top, name ? name : "Player", stats, style,
+                                team == NET_TEAM_RED ? 0 : team == NET_TEAM_BLUE ? 1 : -1);
+    }
+}
+
 static void specVrNote(const char *what, int slot) {
     char note[48];
     const char *name = slot >= 0 ? netGetSlotName(slot) : NULL;
@@ -472,7 +524,7 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
                 trigger_haptic_vibration_c(h, 0.8f, 0.12f);
                 vr_mr_spectator_pointer(0, 0, NULL, NULL);
                 vr_mr_spectator_pointer(1, 0, NULL, NULL);
-                vr_mr_spectator_tag(NULL, NULL);
+                vr_mr_spectator_tags_clear();
                 gevrSpecJumpIn(slot);
                 specVrNote("Watching", slot);
                 return;
@@ -515,18 +567,7 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
             else vr_mr_spectator_pointer(h, 0, NULL, NULL);
         }
     }
-    /* the name of the figure pointed at, over its head (owner, 2026-12-02: not a HUD
-     * line that moves the rest) */
-    {
-        const int pointed = ok ? gevrSpecVrPointed() : -1;
-        float feet[3], top[3];
-        if (pointed >= 0 && specVrFigure(pointed, feet, top)) {
-            top[1] += 0.02f;
-            vr_mr_spectator_tag(top, netGetSlotName(pointed));
-        } else {
-            vr_mr_spectator_tag(NULL, NULL);
-        }
-    }
+    specVrTags(ok);
 }
 
 /* the figure either hand holds or points at (the headset's HUD names it), -1 */

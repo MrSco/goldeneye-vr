@@ -19712,8 +19712,10 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
     const char *name = netGetSlotName(netSpectatorTarget());
     if (gevrLocalIsPermanentSpectator())
     {
-        /* a headset (docs/spectator.md): the controls of the view it is in, and at the
-         * table the standings, best first */
+        /* a headset (docs/spectator.md): the controls of the view it is in; at the table
+         * the standings stand on their own board beside it (vr_mr.cpp, the browser's
+         * scoreboard): here under these lines they covered the toast below with eight
+         * players, and showed six (owner, 2026-12-02) */
         const char *followed = netGetSlotName(netSpectatorFollowing());
         if (gevrSpecView() == 0 /* GEVR_SPEC_DIORAMA */)
         {
@@ -19734,29 +19736,8 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
                 snprintf(label, sizeof(label), "FOLLOWING %s\n%s%sGRIP + PULL, X: EYES\nA/B: PLAYERS  STICK: ARENA",
                          followed, card, card[0] ? "\n" : "");
             }
-            /* the figure a hand points at is named over its head (vr_mr.cpp
-             * vr_mr_spectator_tag), not here: a line here moved the others (owner) */
-            {
-                extern void gevrPausePlayerStats(int slot, int *points, int *kills, int *losses);
-                s32 order[MAX_PLAYER_COUNT], pts[MAX_PLAYER_COUNT], n = 0, i, j;
-                for (i = 0; i < getPlayerCount() && i < MAX_PLAYER_COUNT; i++)
-                {
-                    s32 k, l;
-                    if (!netSlotOccupied(i) || netPlayerIsSpectator(i)) continue;
-                    gevrPausePlayerStats(i, &pts[i], &k, &l);
-                    for (j = n; j > 0 && pts[order[j - 1]] < pts[i]; j--) order[j] = order[j - 1];
-                    order[j] = i;
-                    n++;
-                }
-                for (i = 0; i < n && i < 6; i++)
-                {
-                    char line[64];
-                    const char *nm = netGetSlotName(order[i]);
-                    snprintf(line, sizeof(line), "\n%s%d  %s  %d", order[i] == netSpectatorFollowing() && !gevrSpecArena() ? ">" : " ",
-                             (int)(i + 1), nm ? nm : "?", (int)pts[order[i]]);
-                    strncat(label, line, sizeof(label) - strlen(label) - 1);
-                }
-            }
+            /* every figure is named over its head (vr_mr.cpp vr_mr_spectator_tag_add), not
+             * here: a line here moved the others (owner) */
         }
         else
         {

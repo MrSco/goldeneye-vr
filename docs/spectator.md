@@ -114,9 +114,7 @@ show a pad's binds in its own names too.
 - **A headset's pointer** (owner, 2026-12-02: "laser point like i can with mouse on
   web"): each hand points along its grip's -Y, as the gun's barrel and the menu laser
   (`gevrSpecGripPointing`; until then it used -Z, up out of the fist, and never hit a
-  figure). A gold line runs to the figure it points at with a ring round it, and its
-  name shows in a small panel over its head (`vr_mr_spectator_tag`, a 5x7 font of its
-  own in vr_mr.cpp; a HUD line naming it moved the others). Pointing at no one, only
+  figure). A gold line runs to the figure it points at with a ring round it. Pointing at no one, only
   the active hand shows a faint laser, to a dot where it meets the arena's floor: the
   menu laser's hand, the controller pressed last (`gevrVrPointerHand`); lines out of
   both hands all the time were too much, none at all made aiming hard (owner). The
@@ -124,6 +122,18 @@ show a pad's binds in its own names too.
   points, kills, deaths, device, ping: `gevrSpecCardText`); off the players it backs
   out to the arena, and there frames it afresh. The grip plucks the figure: pulled
   15 cm toward the face, or up to it, the view goes into that player's eyes.
+- **Names and standings in a headset** (owner, 2026-12-02: "i really like the UI of the
+  web spectator mode can we use the same for in vr... its nice seeing the player names
+  all the time"): every figure is named in a small panel over its head
+  (`vr_mr_spectator_tag_add`, a 5x7 font of its own in vr_mr.cpp), two close together
+  stacked as the browser's labels; the one pointed at or followed is gold with their
+  kills, deaths and points under the name (the browser's label under the pointer or
+  followed has that line too). The standings stand on a board of their own to the
+  right of the table, a little below the eyes (`vr_mr_spectator_board_*`): the stage,
+  the clock, and every player's kills, deaths and points, best first. On the HUD panel
+  they showed six and covered the toast under it. The clean HUD (Y) leaves only the
+  name pointed at. The game's own name tags (`gevrDrawNameTags`) are off at a
+  spectator's Diorama: up close they doubled the spectator's labels.
 - **Roofs**: a spectator's Diorama cuts every ceiling at the arena's floor plus the
   default 2.5 m, on every screen, whatever the viewer's own Diorama roofs are (a Quest
   with View at 6.6 m kept its roofs on; `mr_roof_cut` in vr_mr.cpp). The two-grip roof
