@@ -4046,6 +4046,11 @@ int SDLCALL keyboardWatch(void *, SDL_Event *e)
     return 1;
 }
 
+extern "C" void inputKeyboardShow(int on, const char *text, int multiline);   // input.c (s32: int)
+extern "C" int inputIsTextInputActive(void);
+extern "C" void inputTextReplace(const char *utf8, int submit);
+bool s_kbdShown;   // the keyboard up for a panel's box (showKeyboard)
+
 #ifdef GEVR_VISIONOS
 // Vision Pro: SDL has no video there, so SDL_StartTextInput shows nothing.
 // A window beside the space (VosApp.swift) holds a text field with the
@@ -4100,31 +4105,20 @@ void feedKeyboard(ImGuiIO &io)
 // comes back on pointing at the box again.
 void showKeyboard(const ImGuiIO &io)
 {
-    static bool shown = false;
-#ifdef GEVR_VISIONOS
-    // the window starts from the box's text; one-line boxes end on Return
-    auto vosOpen = [] {
+    // the keyboard starts from the box's text (Vision Pro's field, the page's); one-line
+    // boxes end on Return
+    auto open = [] {
         const ImGuiInputTextState *st = ImGui::GetInputTextState(ImGui::GetActiveID());
         const std::string text = st && st->TextA.Data ? std::string(st->TextA.Data, (size_t)st->TextLen) : "";
-        vosKeyboardOpen(text.c_str(), st && (st->Flags & ImGuiInputTextFlags_Multiline) ? 1 : 0);
+        inputKeyboardShow(1, text.c_str(), st && (st->Flags & ImGuiInputTextFlags_Multiline) ? 1 : 0);
     };
-#endif
-    if (io.WantTextInput != shown) {
-        shown = io.WantTextInput;
-#ifdef GEVR_VISIONOS
-        if (shown) vosOpen();
-        else vosKeyboardClose();
-#else
-        if (shown) SDL_StartTextInput();
-        else SDL_StopTextInput();
-#endif
-        vr_log("launcher: system keyboard %s", shown ? "up" : "down");
-    } else if (shown && io.MouseClicked[0]) {
-#ifdef GEVR_VISIONOS
-        vosOpen();
-#else
-        SDL_StartTextInput();
-#endif
+    if (io.WantTextInput != s_kbdShown) {
+        s_kbdShown = io.WantTextInput;
+        if (s_kbdShown) open();
+        else inputKeyboardShow(0, nullptr, 0);
+        vr_log("launcher: system keyboard %s", s_kbdShown ? "up" : "down");
+    } else if (s_kbdShown && io.MouseClicked[0]) {
+        open();
     }
 }
 
@@ -4135,7 +4129,8 @@ void showKeyboard(const ImGuiIO &io)
 void gevrTextInputBegin()
 {
     if (!s_kbdLock) s_kbdLock = SDL_CreateMutex();
-    SDL_StopTextInput();
+    inputKeyboardShow(0, nullptr, 0);
+    s_kbdShown = false;
     SDL_AddEventWatch(keyboardWatch, nullptr);
 }
 #ifdef GEVR_VISIONOS
@@ -4143,6 +4138,10 @@ void gevrTextInputBegin()
 // (fed to the box with the next frame's input), and Return on a one-line box
 extern "C" void vosKeyboardText(const char *utf8)
 {
+    if (inputIsTextInputActive()) {   // the game's own box (the Online folder's)
+        inputTextReplace(utf8 ? utf8 : "", 0);
+        return;
+    }
     if (!s_kbdLock) return;
     SDL_LockMutex(s_kbdLock);
     s_vosText = utf8 ? utf8 : "";
@@ -4151,6 +4150,10 @@ extern "C" void vosKeyboardText(const char *utf8)
 }
 extern "C" void vosKeyboardSubmit(void)
 {
+    if (inputIsTextInputActive()) {
+        inputTextReplace(nullptr, 1);
+        return;
+    }
     if (!s_kbdLock) return;
     SDL_LockMutex(s_kbdLock);
     s_vosSubmit = true;
@@ -4162,7 +4165,8 @@ void gevrTextInputShow(const ImGuiIO &io) { showKeyboard(io); }
 void gevrTextInputEnd()
 {
     SDL_DelEventWatch(keyboardWatch, nullptr);
-    SDL_StopTextInput();
+    inputKeyboardShow(0, nullptr, 0);
+    s_kbdShown = false;
     if (s_kbdLock) SDL_LockMutex(s_kbdLock);
     s_kbdQueue.clear();
     if (s_kbdLock) SDL_UnlockMutex(s_kbdLock);

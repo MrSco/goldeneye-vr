@@ -883,7 +883,7 @@ if(GEVR_PC)
       -sMODULARIZE=1
       -sEXPORT_NAME=createGevrModule
       "-sEXPORTED_RUNTIME_METHODS=['callMain','FS','IDBFS','ccall','cwrap','UTF8ToString','stringToUTF8','lengthBytesUTF8','HEAPU8','HEAPU32','HEAP16']"
-      "-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_gevrWebAudioInfo','_gevrWebMenuMode','_gevrWebOnRomReady','_gevrWebSetJoinCode','_gevrWebSetWatchCode','_gevrWebNetPush','_gevrWebNetState','_gevrWebNetSdp','_gevrWebLobbyPushEvent','_gevrWebSpecPush']"
+      "-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_gevrWebAudioInfo','_gevrWebMenuMode','_gevrWebOnRomReady','_gevrWebSetJoinCode','_gevrWebSetWatchCode','_gevrWebNetPush','_gevrWebNetState','_gevrWebNetSdp','_gevrWebLobbyPushEvent','_gevrWebSpecPush','_gevrWebType']"
       "SHELL:--preload-file \"${CMAKE_SOURCE_DIR}/port/pc/package/gevr_logo.rgba@/gevr_logo.rgba\""
       "SHELL:--preload-file \"${CMAKE_SOURCE_DIR}/port/pc/package/gevr_icon.rgba@/gevr_icon.rgba\""
     )

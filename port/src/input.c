@@ -6476,12 +6476,57 @@ s32 inputGetLastKey(void)
     return lastKey;
 }
 
-void inputStartTextInput(void)
+#ifdef GEVR_VISIONOS
+extern void vosKeyboardOpen(const char *text, int multiline);   /* port/visionos/VosApp.swift */
+extern void vosKeyboardClose(void);
+#endif
+#ifdef GEVR_WEB
+extern void gevrWebKeyboard(int on, const char *text);   /* port/web/web_host.c */
+#endif
+
+void inputKeyboardShow(s32 on, const char *text, s32 multiline)
 {
+#ifdef GEVR_VISIONOS
+    if (on) vosKeyboardOpen(text ? text : "", multiline);
+    else vosKeyboardClose();
+#else
+    (void)multiline;
+    if (on) SDL_StartTextInput();
+    else SDL_StopTextInput();
+#endif
+#ifdef GEVR_WEB
+    gevrWebKeyboard(on, text ? text : "");
+#endif
+}
+
+/* the whole text a keyboard window sent (inputTextReplace), taken by inputTextHandler; that
+ * window's thread is not the game's */
+static SDL_mutex *s_textLock;
+static char s_textWhole[64];
+static s32 s_textWholePending, s_textSubmit;
+
+void inputTextReplace(const char *utf8, s32 submit)
+{
+    if (!s_textLock) return;
+    SDL_LockMutex(s_textLock);
+    if (utf8) {
+        snprintf(s_textWhole, sizeof(s_textWhole), "%s", utf8);
+        s_textWholePending = 1;
+    }
+    if (submit) s_textSubmit = 1;
+    SDL_UnlockMutex(s_textLock);
+}
+
+void inputStartTextInput(const char *text)
+{
+    if (!s_textLock) s_textLock = SDL_CreateMutex();
+    SDL_LockMutex(s_textLock);
+    s_textWholePending = s_textSubmit = 0;
+    SDL_UnlockMutex(s_textLock);
     s_textTail = s_textHead;
     lastKey = 0;
     textInput = 1;
-    SDL_StartTextInput();
+    inputKeyboardShow(1, text, 0);
 }
 
 void inputClearLastTextChar(void)
@@ -6508,6 +6553,24 @@ static inline s32 filterChar(const char ch)
 s32 inputTextHandler(char *out, const u32 outSize, s32 *curCol, s32 oskCharsOnly)
 {
     const s32 ctrlHeld = inputGetKeyModState() & KM_CTRL;
+
+    if (s_textLock) {   /* a keyboard window's whole text, then its Return */
+        s32 submit;
+        SDL_LockMutex(s_textLock);
+        if (s_textWholePending) {
+            s32 n = 0;
+            for (const char *c = s_textWhole; *c && n < (s32)outSize - 1; c++) {
+                if (oskCharsOnly ? filterChar(*c) : isprint((u8)*c)) out[n++] = *c;
+            }
+            out[n] = '\0';
+            *curCol = n;
+            s_textWholePending = 0;
+        }
+        submit = s_textSubmit;
+        s_textSubmit = 0;
+        SDL_UnlockMutex(s_textLock);
+        if (submit) return out[0] && *curCol ? 1 : -1;
+    }
 
     if (!ctrlHeld) {
         char chr;
@@ -6580,7 +6643,7 @@ const char *inputGetClipboard(void)
 
 void inputStopTextInput(void)
 {
-    SDL_StopTextInput();
+    inputKeyboardShow(0, NULL, 0);
     textInput = 0;
 }
 

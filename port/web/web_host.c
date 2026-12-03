@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <emscripten.h>
+#include <SDL.h>
 #include <PR/ultratypes.h>
 
 #include "web_platform.h"
@@ -69,6 +70,54 @@ EM_JS(void, gevr_js_pad_rumble, (int idx, float amp, unsigned int durationMs), {
 void gevrWebPadRumble(int idx, float amp, unsigned int durationMs)
 {
     gevr_js_pad_rumble(idx, amp, durationMs);
+}
+
+/* ---- The phone's keyboard (input.c inputKeyboardShow) ------------------- */
+
+EM_JS(void, gevr_js_keyboard, (int on, const char *text), {
+    if (typeof window !== 'undefined' && typeof window.gevrKeyboard === 'function') {
+        window.gevrKeyboard(!!on, UTF8ToString(Number(text)));
+    }
+});
+
+void gevrWebKeyboard(int on, const char *text)
+{
+    gevr_js_keyboard(on, text ? text : "");
+}
+
+static void webKey(SDL_Keycode sym, SDL_Scancode code)
+{
+    SDL_Event e;
+    memset(&e, 0, sizeof(e));
+    e.type = SDL_KEYDOWN;
+    e.key.state = SDL_PRESSED;
+    e.key.keysym.sym = sym;
+    e.key.keysym.scancode = code;
+    SDL_PushEvent(&e);
+    e.type = SDL_KEYUP;
+    e.key.state = SDL_RELEASED;
+    SDL_PushEvent(&e);
+}
+
+/* app.js: what the page's field typed, as SDL's own keyboard would send it to the game's
+ * text boxes and the panels' (input.c, vr_launcher.cpp keyboardWatch): Backspace so many
+ * times, then the text, then key 1 Return or 2 Escape */
+EMSCRIPTEN_KEEPALIVE void gevrWebType(const char *text, int backspaces, int key)
+{
+    for (int i = 0; i < backspaces && i < 256; i++) webKey(SDLK_BACKSPACE, SDL_SCANCODE_BACKSPACE);
+    for (size_t at = 0, n = text ? strlen(text) : 0; at < n;) {
+        SDL_Event e;
+        size_t take = n - at < sizeof(e.text.text) - 1 ? n - at : sizeof(e.text.text) - 1;
+        while (take > 0 && at + take < n && ((unsigned char)text[at + take] & 0xc0) == 0x80) take--;   /* whole UTF-8 characters */
+        if (!take) break;
+        memset(&e, 0, sizeof(e));
+        e.type = SDL_TEXTINPUT;
+        memcpy(e.text.text, text + at, take);
+        SDL_PushEvent(&e);
+        at += take;
+    }
+    if (key == 1) webKey(SDLK_RETURN, SDL_SCANCODE_RETURN);
+    else if (key == 2) webKey(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
 }
 
 /* ---- Menu mode query (for mobile touch shell) --------------------------- */

@@ -35,7 +35,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL, s32 vx, s32 vy, s32 vw, s32 vh) { return DL; 
 extern void mpwatchPlayBeep(void);
 extern void vrSettingsSave(void);
 extern void vr_log(const char *fmt, ...);
-extern void inputStartTextInput(void);
+extern void inputStartTextInput(const char *text);
 extern void inputStopTextInput(void);
 extern s32 inputTextPadDone(void);
 extern s32 inputTextClick(void);
@@ -96,6 +96,12 @@ void gevrOnlineFolderOpen(void)
     frontPanelPadReset(0);
     if (onlineHackCampaign()) VrMpMode = NET_MODE_COOP;
     vr_log("online: folder open");
+}
+
+/* the box typed into */
+static char *onlineTypingBuf(void)
+{
+    return s_typing == TYPE_CODE ? s_code : s_typing == TYPE_ADDRESS ? s_address : s_name;
 }
 
 static void onlineStopTyping(void)
@@ -335,7 +341,7 @@ static void onlineBeginTyping(s32 what)
     {
         s_typingLen = what == TYPE_ADDRESS ? s_addressLen : s_codeLen;
     }
-    inputStartTextInput();
+    inputStartTextInput(onlineTypingBuf());
     inputTextPadDone();   /* the pads' B and the mouse as they are now: a press from here counts */
     inputTextClick();
 }
@@ -506,7 +512,7 @@ s32 gevrOnlineFolderTick(void)
     if (s_sheet == ONLINE_LIST) gevrOnlineListTick();
     if (s_typing != TYPE_NONE)
     {
-        char *buf = s_typing == TYPE_CODE ? s_code : s_typing == TYPE_ADDRESS ? s_address : s_name;
+        char *buf = onlineTypingBuf();
         const u32 size = s_typing == TYPE_CODE ? 13 : s_typing == TYPE_ADDRESS ? sizeof(s_address) : sizeof(s_name);
         /* an address takes ':' '[' ']' '-' too: any printable character */
         s32 r = inputTextHandler(buf, size, &s_typingLen, s_typing != TYPE_ADDRESS);
@@ -536,7 +542,7 @@ s32 gevrOnlineFolderTick(void)
             count = onlineRows(s_sheet, rows, &start, info, sizeof(info));
             if (id >= 0 && id == FRONT_HIT_ROW + onlineTypingRow(rows, count))
             {
-                inputStartTextInput();
+                inputStartTextInput(onlineTypingBuf());
                 return 0;
             }
             onlineStopTyping();

@@ -9,7 +9,10 @@
 //   - the game's own touch controls show from the start (flat_touch.cpp asks the page);
 //   - taps get through the intro to the file select (menu 5);
 //   - a drag over a folder only moves the crosshair: still the file select;
-//   - a tap on a folder opens it: the mode select (menu 6).
+//   - a tap on a folder opens it: the mode select (menu 6);
+//   - Multiplayer, Online, Join with a Code and its box by taps: the page's keyboard field
+//     takes the focus (app.js gevrKeyboard, the phone's keyboard), and what it types,
+//     a Backspace and Return included, joins that code once (?lobby= a dead address).
 // The front end's menu comes from the engine's menu-pump log lines (?debuglog=1).
 // Exit 0 when every step held.
 import { spawn } from 'node:child_process';
@@ -47,6 +50,7 @@ try {
   const page = await browser.newPage();
   await page.emulate({ viewport: { width: W, height: H, deviceScaleFactor: 1, isMobile: true, hasTouch: true, isLandscape: true },
     userAgent: KnownDevices['iPhone 13 landscape'].userAgent });
+  page.on('pageerror', (e) => lines.push('PAGEERROR ' + e.message));
   page.on('console', (m) => {
     const t = m.text();
     lines.push(t);
@@ -56,8 +60,12 @@ try {
   const shot = async (name) => { if (shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: join(shots, name + '.png') }); } };
   const waitFor = async (pred, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (pred()) return true; await sleep(250); } return pred(); };
   const tap = (fx, fy) => page.touchscreen.tap(Math.round(fx * W), Math.round(fy * H));
+  // a spot given as the PC tests give it (thousandths of a 16:9 window, the game's 4:3 picture
+  // in its middle, 80 to 560 of 640), on the phone, where the 4:3 picture fills the height
+  const PW = H * 4 / 3;
+  const gameTap = (fx, fy) => page.touchscreen.tap(Math.round((W - PW) / 2 + (fx * 640 - 80) / 480 * PW), Math.round(fy * H));
 
-  await page.goto(`http://localhost:${port}/?debuglog=1${wasm64 ? '' : '&compat=1'}`, { waitUntil: 'load' });
+  await page.goto(`http://localhost:${port}/?debuglog=1&lobby=http://127.0.0.1:9/v1/lobbies${wasm64 ? '' : '&compat=1'}`, { waitUntil: 'load' });
   const script = wasm64 ? 'gevr.js' : 'gevr-compat.js';
   check(await waitFor(() => lines.some((l) => l.includes('[web] loading ' + script)), 20000), 'the page loads ' + script);
   await page.waitForFunction(() => !!document.querySelector('#rom-file-input'), { timeout: 30000 });
@@ -88,6 +96,31 @@ try {
   await tap(0.31, 0.59);
   check(await waitFor(() => menu === 6, 8000), 'a tap on a folder opens it (the mode select)');
   await shot('4-folder');
+  // the Online folder's code box (port/tests/test_online_folder.py's spots), by taps
+  await gameTap(0.490, 0.780);   // Multiplayer
+  await sleep(2000);
+  await shot('4b-after-multiplayer');
+  await gameTap(0.290, 0.578);   // Online
+  check(await waitFor(() => lines.some((l) => l.includes('online: folder open')), 8000), 'taps open the Online folder');
+  await sleep(1000);
+  await gameTap(0.300, 0.513);   // Join with a Code
+  await sleep(1500);
+  await gameTap(0.300, 0.330);   // its box
+  await sleep(1500);
+  await shot('5-typing');
+  check(await page.evaluate(() => window.gevrKeyboardShown && window.gevrKeyboardShown()),
+    "the box takes the page's keyboard field (the phone's keyboard)");
+  await page.keyboard.type('abcd23456', { delay: 60 });
+  await page.keyboard.press('Backspace');
+  await sleep(300);
+  await page.keyboard.press('Enter');
+  if (process.env.TOUCH_DEBUG) {
+    console.log(await page.evaluate(() => JSON.stringify({ v: document.getElementById('gevr-keyboard').value, active: document.activeElement && document.activeElement.id })));
+    console.log(lines.slice(-25).join(String.fromCharCode(10)));
+  }
+  check(await waitFor(() => lines.some((l) => l.includes('online: join ABCD2345')), 8000),
+    'what it types, a Backspace and Return joins that code: ' + (lines.find((l) => l.includes('online: join')) || 'no join'));
+  check(await page.evaluate(() => !window.gevrKeyboardShown()), 'and the keyboard goes once the box is done');
 } catch (e) {
   check(false, 'no error: ' + e.message);
 } finally {
