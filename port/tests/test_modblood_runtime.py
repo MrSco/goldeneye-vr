@@ -94,32 +94,36 @@ def main():
             "[VR]\nPlayMode=1\nXblaVisualsMode=0\nCampaign=0\nCampaignMod=blood-test\nBloodPatch=1\n",
             encoding="ascii")
         shutil.copyfile(rom, root / "ge.z64")
-        # Into the mission, then fire in bursts while the guards stand there.
-        # The Python side warps Bond and spawns them once the pack's blood is on.
+        # Past the intro (one Return: a second opens the pause watch), then fire
+        # in bursts while the guards stand there. The Python side warps Bond
+        # and spawns them once the pack's blood is on.
         clicks = "".join(f"{ms} click 90\n" for ms in range(16000, 30000, 350))
         (root / "input.txt").write_text(
-            "1000 key Return 200\n2000 click 200\n3500 key Return 200\n"
-            "14000 shot before\n" + clicks + "31500 shot after\n33000 quit\n", encoding="ascii")
+            "1000 key Return 200\n14000 shot before\n" + clicks + "31500 shot after\n33000 quit\n", encoding="ascii")
         env = dict(os.environ)
         for key in ("GEVR_FRIENDS_URL", "GEVR_UPDATES_URL", "GEVR_REPORTS_URL"):
             env.setdefault(key, "http://127.0.0.1:9/")
         env.setdefault("GEVR_TEST_LOOPBACK", "1")
         log_path = root / "gevr.log"
+        console = open(root / "console.txt", "wb")   # never a pipe: nobody reads it while the game runs
         proc = subprocess.Popen(
             [str(runner), "--no-launcher", "--boot-stage", "33", "--input-script", "input.txt", "--hidden"],
-            cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            cwd=root, env=env, stdout=console, stderr=subprocess.STDOUT)
         try:
-            on = wait_for(log_path, r"blood-test on true", time.time() + 40)
+            # A first run in a fresh folder spends about 40 s preparing the ROM
+            on = wait_for(log_path, r"blood-test on true", time.time() + 150)
             if on:
                 # Dam's start, facing the rock wall; three guards spawn between
                 (root / "gevr_warp.txt").write_text("at 20167 60 16893 180\n", encoding="ascii")
                 time.sleep(1.0)
                 (root / "gevr_cheat.txt").write_text("invincible infammo spawn3\n", encoding="ascii")
-            out, _ = proc.communicate(timeout=90)
+            proc.wait(timeout=240)
         finally:
             if proc.poll() is None:
                 proc.kill()
-                proc.communicate()
+                proc.wait()
+            console.close()
+        out = (root / "console.txt").read_bytes()
         log = log_path.read_text(errors="replace") if log_path.exists() else ""
         if evidence := os.environ.get("GEVR_BLOOD_EVIDENCE"):
             output = Path(evidence)
