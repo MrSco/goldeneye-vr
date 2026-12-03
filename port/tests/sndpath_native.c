@@ -12,6 +12,8 @@ s32 getPlayerCount(void) { return 1; }
 enum CAMERAMODE g_CameraMode = CAMERAMODE_FP;
 int netGetLocalSlot(void) { return 0; }
 void sysLogPrintf(s32 level, const char *fmt, ...) { (void)level; (void)fmt; }
+/* the scanned home's rooms (gevr_house_level.c): here room 9, which no portal reaches */
+int gevrHouseLevelIsRoom(int room) { return room == 9; }
 static s32 s_volume;
 void sndCreatePostEvent(ALSoundState *state, s16 type, s32 value) { (void)state; (void)type; s_volume = value; }
 /* the floor's room: rooms 1, 2, 3 along x, a thousand wide */
@@ -76,6 +78,9 @@ EXPORT int test_sndpath(void)
     CHECK(d > 2.0f * 1000.0f + 900.0f && d < 3000.0f + 2.0f * 1000.0f);
     /* a room unknown: straight */
     CHECK(gevrSndPathDistance(-1, &here, 3, &there) == spDist(&here, &there));
+    /* the house's rooms have no portals: straight, not silent (SP_FAR) */
+    CHECK(gevrSndPathDistance(1, &here, 9, &there) == spDist(&here, &there));
+    CHECK(gevrSndPathDistance(9, &here, 1, &there) == spDist(&here, &there));
     /* a placed sound: measured from the local player, in the room under it */
     {
         static struct player me;

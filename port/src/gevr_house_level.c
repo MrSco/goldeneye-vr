@@ -128,6 +128,10 @@ int gevrHouseRoomTableSize(int levelRooms)
 }
 
 int gevrHouseLevelLoaded(void) { return s_loaded; }
+int gevrHouseLevelIsRoom(int room)
+{
+    return s_loaded && room >= s_place.firstRoom && room < s_place.firstRoom + s_place.rooms;
+}
 const GevrHouse *gevrHouseLevelHouse(void) { return s_loaded ? &s_chosen : NULL; }
 const GevrHouseStanPlace *gevrHouseLevelPlace(void) { return s_loaded ? &s_place : NULL; }
 int gevrHouseLevelFloors(void) { return s_loaded ? s_floorCount : 0; }

@@ -41,6 +41,7 @@
 #include "snd.h"
 #include "stan.h"
 #include "net_spatial.h"
+#include "gevr_house_level.h"
 #include <stddef.h>
 
 extern f32 room_data_float1;
@@ -267,7 +268,9 @@ f32 gevrSndPathDistance(s32 room1, const coord3d *pos1, s32 room2, const coord3d
     s32 i;
     s32 j;
 
-    if (s_path == NULL || room1 == room2 || room1 < 0 || room2 < 0 || room1 == 0xff || room2 == 0xff)
+    /* the scanned home's rooms have no portals: straight, as GoldenEye measured every sound */
+    if (s_path == NULL || room1 == room2 || room1 < 0 || room2 < 0 || room1 == 0xff || room2 == 0xff
+        || gevrHouseLevelIsRoom(room1) || gevrHouseLevelIsRoom(room2))
     {
         return straight;
     }
