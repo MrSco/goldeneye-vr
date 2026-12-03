@@ -2722,7 +2722,8 @@ static void gevrNetHookProbe(bool &startMatch, bool romReady)
  */
 static void gevrNetHookGameProbe(void)
 {
-    if (!netIsActive()) return;
+    static unsigned tick;   // a quarter second, as the launcher's probe: no file check every frame
+    if (!netIsActive() || (++tick % 15) != 0) return;
     FILE *f = fopen(s_netHookPath, "r");
     if (!f) return;
     char word[16] = "";
