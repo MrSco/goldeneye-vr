@@ -5,8 +5,8 @@
   b. no ROM: the launcher opens (its Add your ROM header);
   c. a restart back to the launcher (gevr_resume.txt, as leaving an online
      match writes it): the launcher opens, and the file is used up;
-  d. a join waiting (gevr_pending_join.txt, an invite or a link): the launcher
-     opens to take it;
+  d. a join waiting (gevr_pending_join.txt, an invite or a link): no launcher,
+     the game's online engine takes it (Multiplayer's Online folder open);
   e. a stale restart file (older than five minutes): ignored, straight in;
   f. Options on the file select (the pointer on it, a click) opens the panel;
   g. a restart to Options (Restart Game) comes back at the file select with
@@ -89,7 +89,9 @@ def main():
     check('c. a restart to the launcher opens it', 'launcher: open' in log and 'resume: restarted to launcher' in log)
     check('c. the restart file is used up', not (temp / 'resume' / 'gevr_resume.txt').exists())
     code, log = run(build, rom, temp / 'join', QUICK, {'gevr_pending_join.txt': f'ABCD2345 {now}\n'})
-    check('d. a join waiting opens the launcher', 'launcher: open' in log)
+    check('d. a join waiting: the game takes it, in the Online folder',
+          'launcher: open' not in log and 'friends: joining lobby ABCD2345' in log and 'online: folder open' in log
+          and 'after menu=14' in log)
     code, log = run(build, rom, temp / 'stale', QUICK, {'gevr_resume.txt': f'launcher {now - 3600}\n'})
     check('e. a stale restart file is ignored', 'launcher: not needed' in log and 'launcher: open' not in log)
     code, log = run(build, rom, temp / 'options', TO_OPTIONS)

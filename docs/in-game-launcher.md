@@ -67,10 +67,10 @@ and options live in the game's menus. One release at the end.
 5. Boot into the game, then delete the launcher.
    - **Done: the boot.** Every platform boots to the title; the launcher opens
      only for what still needs it (`vr_launcher.cpp` launcherWanted): no
-     good ROM, a restart back to it (`gevr_resume.h`, leaving an online
-     match), a join waiting, a crash report to offer, a newer save on
-     another device (the START save check, run at boot, asks only then), or
-     `--launcher`. `port/tests/test_boot_straight.py` plays each.
+     good ROM, a restart back to it (`gevr_resume.h`, the panel's Back to
+     launcher), a crash report to offer, a newer save on another device (the
+     START save check, run at boot, asks only then), or `--launcher`.
+     `port/tests/test_boot_straight.py` plays each.
    - **Done: Options.** The file select's top right (`front.c`,
      gevrOnOptions) opens the in-game panel, which at the title draws the
      launcher's tabs but Online (`vr_launcher.cpp` gevrOptionsDraw, the one
@@ -82,10 +82,33 @@ and options live in the game's menus. One release at the end.
      When one differs from the boot's, Options offers Restart now
      (`gevrRestartTo(GEVR_RESUME_OPTIONS)`); the new run opens at the file
      select with Options open.
-   - Next: **the Online, Coop and Local folders** (mode select), on one
-     online engine moved out of the launcher (its s_mp state, lobby
-     commands, host, join, list, Quick Play, LAN, voice permission), then
-     ?join/?watch and pending joins into the game.
+   - **Done: the online engine.** The launcher's online tick is
+     `gevrOnlineTick` (`vr_launcher.cpp`): the lobby service's events, the
+     list, Quick Play, hosting, a join by code, friends' joins, the web
+     page's ?join/?watch and the ICE exchange. The launcher's pages and the
+     game drive the same one (`port/include/gevr_online.h`); at the title
+     the game runs it every frame (gevrOnlineFrontTick) until a session
+     begins. A match it starts loads as round resets do (bossNetLoadRound:
+     the config applied at the load, not mid-frame).
+   - **Done: the Online folder** (`src/game/gevr_online.c`): Multiplayer's
+     third choice on a flat game (Versus, Co-op, Online), Multiplayer itself
+     on a headset. Sheets drawn by the MP options' folder renderer
+     (frontMpOptionsDraw): Quick Play, Host a Game (mode, who can join,
+     lobby first, VR only, hand reload only, spectators), Open Games (the
+     list, Join on A, Watch on START), Join with a Code (typed: the game's
+     text box, a keyboard or a phone's), Your Name, Voice (the settings
+     table's MP audio rows), Cancel while joining. Pointer, pad and laser.
+   - **Done: back to the folder.** Leaving a match (the pause menu, the
+     lobby's Leave, the watch's quit, a co-op teammate's abort, a kick, the
+     idle kick) is one call, gevrLeaveMatch: the goodbye, then a restart to
+     `GEVR_RESUME_ONLINE`, which opens the folder on Multiplayer's page
+     (couch co-op's goes to the launcher). An invite taken in a match, a
+     join link and ?join/?watch are the engine's at the title, which opens
+     the folder for them. `port/tests/test_online_folder.py` plays the
+     folder, a host, a typed code, PREVIOUS and the restart.
+   - Next in the folders: LAN games and Direct IP, other campaigns' games
+     (a restart into the campaign), the soft keyboard on visionOS and the
+     mobile web, and the Coop and Local folders.
    - Then delete the launcher frame (what remains: Add your ROM and the
      save check's question), rename the rest of `vr_launcher.cpp`.
    - Not yet in the game: the unranked warning at START (ghost race, the

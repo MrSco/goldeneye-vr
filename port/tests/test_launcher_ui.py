@@ -25,7 +25,9 @@ launcher_host=launcher[launcher.index('void gevrMultiplayerPage('):launcher.inde
 for gone in ('BeginTabItem("Match")','BeginTabItem("Lobby")','gevrLobbyRoster','"Ready"','"Start Hosting"','loadoutRows'):
     assert gone not in launcher, gone+': the in-game setup replaced it'
 assert 'BeginTabItem("Game")' in launcher_host and 'BeginTabItem("Advanced")' in launcher_host
-assert 'ImGui::Button("Host"' in launcher_host and 'gevrMpStartHosting();\n            gevrMpLaunch(startMatch);' in launcher_host
+# Host: hosting and into the match, the one helper the game's Online folder calls too (gevrOnlineHost)
+assert 'ImGui::Button("Host"' in launcher_host and 'gevrMpHost(startMatch);' in launcher_host
+assert 'gevrMpStartHosting();\n    gevrMpLaunch(startMatch);' in function('static void gevrMpHost(')
 fixture=(root/'port/tests/launcher_compact_native.cpp').read_text(encoding='utf-8')
 generated.write_text(fixture.replace('/* INSERT_OPTIONS */','\n'.join(function(signature) for signature in
     ('static void gevrMovementSpeedOptions(bool', 'static void gevrMatchLiveOptions() {', 'static void gevrHostAdvancedOptions(',

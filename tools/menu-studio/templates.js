@@ -79,7 +79,7 @@ export function template(kind="match") {
   add("button",282,886,{w:300,h:52,text:"Ready up",action:"ready",binding:"netLobbySetReady",visibleWhen:"client-deathmatch"});
   add("button",600,886,{w:330,h:52,text:"Return to lobby",action:"custom",binding:"RETURN TO LOBBY",editableBy:"host",visibleWhen:"deathmatch"});
   add("button",600,886,{w:330,h:52,text:"End mission…",action:"custom",binding:"netCoopMissionEnded",editableBy:"host",visibleWhen:"host-coop",notes:"Confirm ending the mission for the whole party."});
-  add("button",948,886,{w:314,h:52,text:"Leave session…",color:"danger",action:"custom",binding:"gevrLobbySessionStopped / gevrRestartToLauncher",notes:"Confirm disconnecting this headset and returning to the launcher."});
+  add("button",948,886,{w:314,h:52,text:"Leave session…",color:"danger",action:"custom",binding:"gevrLeaveMatch",notes:"Confirm disconnecting this headset; the game restarts to the Online folder."});
   s.notes="Launcher window in-match: opaque 1280×960 surface; default ProggyClean font at 2.2 scale; white labels, gold values, blue pointer targets. Native fields remain bound to existing host restrictions and net configuration setters. Export this layout to guide native rearrangement.";
   return s;
 }

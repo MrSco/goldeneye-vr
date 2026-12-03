@@ -547,7 +547,7 @@ inline int gevrDrawPauseWindow(const GevrPauseView& model,GevrPauseUi& ui,ImText
     }
     for(int i=0;i<2;i++) {
         const char*title=i?"End mission?":"Leave session?";
-        const char*msg=i?"End this mission for the whole party?":"Disconnect and return to the launcher?";
+        const char*msg=i?"End this mission for the whole party?":"Disconnect from this match?";
         const int res=gevrConfirmModal(title,msg,i?"End mission":"Leave");
         if(res!=0){if(res==1)action=i?GEVR_PAUSE_ABORT:GEVR_PAUSE_LEAVE;ui.confirmLeave=ui.confirmAbort=false;}
     }

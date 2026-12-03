@@ -20,11 +20,11 @@
  *   30400 mouse 500 250      the free mouse over the game's window, in
  *                            thousandths of its width and height (the front
  *                            end's pointer, input.c inputMenuPointer)
- *   31000 text ABCD1234      typed into whatever text box has the focus
+ *   31000 text ABCD1234      typed into whatever text box has the focus (one word)
  *   30500 rclick 400         right button held 400 ms (aims)
  *   31000 move 15 0 40       15, 0 counts a frame for 40 frames
  *   32000 key Up 1200        hold a key (an SDL scancode name, spaces written
- *                            as '_': Left_Ctrl) 1200 ms
+ *                            as '_': Left_Ctrl) 1200 ms; its press is an event too
  *   33000 shot dam_turned    the window to shots/dam_turned.bmp
  *   33000 burst dam 48       the next 48 frames shown, every refresh (game
  *                            frames and the frames between them), kept in
@@ -350,7 +350,21 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		case TI_CLICK: s_leftUntil = now + (u32)c->a; s_ownPresses++; break;
 		case TI_RCLICK: s_rightUntil = now + (u32)c->a; break;
 		case TI_MOVE: s_moveDx = c->a; s_moveDy = c->b; s_moveFrames = c->c; break;
-		case TI_KEY: if (c->a > 0 && c->a < SDL_NUM_SCANCODES) s_keyUntil[c->a] = now + (u32)(c->b > 0 ? c->b : 100); s_ownPresses++; break;
+		case TI_KEY:
+			if (c->a > 0 && c->a < SDL_NUM_SCANCODES) {
+				SDL_Event e;
+				s_keyUntil[c->a] = now + (u32)(c->b > 0 ? c->b : 100);
+				/* and the press as an event, as a keyboard sends it: a text box's Return
+				 * and Backspace (input.c inputTextHandler) read the press, not the key held */
+				memset(&e, 0, sizeof(e));
+				e.type = SDL_KEYDOWN;
+				e.key.state = SDL_PRESSED;
+				e.key.keysym.scancode = (SDL_Scancode)c->a;
+				e.key.keysym.sym = SDL_GetKeyFromScancode((SDL_Scancode)c->a);
+				SDL_PushEvent(&e);
+			}
+			s_ownPresses++;
+			break;
 		case TI_SHOT: memcpy(s_shotPending, c->name, sizeof(s_shotPending)); break;
 		case TI_BURST: memcpy(s_burstPending, c->name, sizeof(s_burstPending)); s_burstCount = c->b; break;
 		case TI_WINDOWDUMP: windowDump(c->name); break;

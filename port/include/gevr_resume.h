@@ -14,6 +14,7 @@
 
 #define GEVR_RESUME_OPTIONS  "options"    /* the file select, the Options panel open */
 #define GEVR_RESUME_LAUNCHER "launcher"   /* the pre-game launcher (until the folders replace it) */
+#define GEVR_RESUME_ONLINE   "online"     /* Multiplayer's Online folder: an online match left */
 
 #ifdef __cplusplus
 extern "C" {
@@ -23,6 +24,10 @@ void gevrResumeSet(const char *where);
 /* restart the app (vr_launcher.cpp: Android's activity, the PC's process, the
  * web page; iOS closes), the new run opening there */
 void gevrRestartTo(const char *where);
+/* out of the match: the goodbye (the host frees the slot at once), then a
+ * restart to the Online folder (couch co-op's, which is on this machine only,
+ * to the launcher); a dedicated server ends (server_host.c) */
+void gevrLeaveMatch(void);
 /* the place this run was restarted to, "" when none; the same all run long */
 const char *gevrResumeWhere(void);
 /* whether this run was restarted to that place */

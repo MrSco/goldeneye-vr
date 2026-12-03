@@ -10,6 +10,7 @@
 #include "gevr_bean_ce.h"
 #include "gevr_oddjobhat.h"
 #include "gevr_resume.h"
+#include "gevr_online.h"
 #ifdef GEVR_WEB
 #include "web_platform.h"
 #endif
@@ -472,6 +473,12 @@ extern "C" void gevrQuitApp(void)
 
 // The game boots straight in now (docs/in-game-launcher.md): back to the launcher is a restart to it.
 extern "C" void gevrRestartToLauncher(void) { gevrRestartTo(GEVR_RESUME_LAUNCHER); }
+extern "C" void gevrLeaveMatch(void)
+{
+    const bool couch = netCouchCoopActive() != 0;   // before the goodbye ends it
+    gevrLobbySessionStopped();
+    gevrRestartTo(couch ? GEVR_RESUME_LAUNCHER : GEVR_RESUME_ONLINE);
+}
 
 #if defined(ANDROID) && defined(GEVR_NATIVE_SERVICES)
 /*
@@ -2536,6 +2543,30 @@ static void gevrMpStartHosting()
 }
 
 /*
+ * A match the engine hosted or joined, into its stage. Before the boot (the
+ * launcher): the game's globals from its config, as every headset sets them
+ * before a load, and the stage the boot loads (co-op's menus are the title the
+ * boot loads anyway: named twice, the Rare logo and folder music played twice
+ * over, #94). In the game (gevrOnlineFrontTick), at the title: as a round
+ * reset loads one (boss.c bossNetLoadRound), the settings applied with the
+ * stage's load, so the title's frame never runs on the match's globals; the
+ * pre-match lobby and co-op's menus are the title stage, loaded for the
+ * session: one loading screen, as the launcher's boot was.
+ */
+static bool s_engineInGame;   // the game's front end ticks the engine, not the launcher
+extern "C" void bossNetLoadRound(void);
+static void gevrMpLoadMatch()
+{
+    if (s_engineInGame) {
+        bossNetLoadRound();
+        return;
+    }
+    netApplyMatchConfig();
+    if (netGetMatchConfig()->mode != NET_MODE_COOP)
+        bossSetLoadedStage(g_StageNum);
+}
+
+/*
  * Into the match a host has started (Host, a friend's invite): a deathmatch's
  * warmup, a Horde run's setup break, co-op's mission select. The lobby service
  * lists one player as warming up (it refuses "in progress" alone); its
@@ -2559,10 +2590,7 @@ static void gevrMpLaunch(bool &startMatch)
     if (!netIsHost() || !netLobbyHostLaunchMatch()) return;
     gevrJavaCommand("lobbyCommand", (std::string("phase|") + (netInMatchLobby() ? "lobby" : players > 1 ? "in_progress" : "warmup") +
                                      "|" + std::to_string(players)).c_str());
-    // the game's globals from the lobby's config, as every headset sets them before a load
-    netApplyMatchConfig();
-    if (netGetMatchConfig()->mode != NET_MODE_COOP) // the boot loads co-op's menus (gevrMultiplayerTick)
-        bossSetLoadedStage(g_StageNum);
+    gevrMpLoadMatch();
     startMatch = true;
 }
 
@@ -2624,6 +2652,41 @@ static void gevrNetHookProbe(bool &startMatch, bool romReady)
     } else {
         vr_log("nethook: unknown '%s'", word);
     }
+}
+
+static bool s_onlineStart;      // the engine's startMatch, in the game
+static int s_onlineShow;        // a GevrOnlineShow the front end has yet to take
+static bool s_onlineLookingUp;  // a join's code sent, its JOINED (or ERROR) not back
+
+static void gevrMpHost(bool &startMatch)
+{
+    s_hostVisibility = nullptr;
+    gevrMpStartHosting();
+    gevrMpLaunch(startMatch);
+}
+
+static void gevrMpJoinCode(const std::string &code, bool spectate, const std::string &message)
+{
+    gevrJavaCommand("requestVoicePermission", "");
+    netDisconnect();
+    netIceStop();
+    s_mp.clientJoinId.clear();
+    netSetJoinAsSpectator(spectate);
+    s_mp.onlineMessage = message;
+    s_onlineLookingUp = true;
+    gevrJavaCommand("lobbyCommand", ("join|" + code + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
+}
+
+static void gevrMpQuickPlay()
+{
+    gevrJavaCommand("requestVoicePermission", "");
+    netDisconnect();
+    netIceStop();
+    s_mp.clientJoinId.clear();
+    s_mp.listLoading = true;
+    s_mp.onlineMessage = "Quick Play: finding an open match...";
+    s_onlineLookingUp = true;
+    gevrJavaCommand("lobbyCommand", gevrLobbyQuickPlayCommand().c_str());
 }
 
 /*
@@ -2696,6 +2759,7 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
             }
             onlineLobbies.push_back(game);
         } else if (f[0] == "JOINED" && f.size() >= 4) {
+            s_onlineLookingUp = false;
             clientJoinId = f[1];
             g_joinedViaInternet = true;
             if (!gevrIceStartClientFor(f))
@@ -2710,6 +2774,7 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
             if (!netIceApplyAnswer(f[1].c_str(), gevrDecodeUrl64(f[2]).c_str()))
                 onlineMessage = "Internet connection failed";
         } else if (f[0] == "QUICKPLAY_JOIN" && f.size() >= 2) {
+            s_onlineLookingUp = false;
             listLoading = false;
             if (!netIsActive() && romReady) {
                 gevrJavaCommand("requestVoicePermission", "");
@@ -2725,6 +2790,7 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
                 show = GEVR_ONLINE_SHOW_JOIN;
             }
         } else if (f[0] == "QUICKPLAY_HOST") {
+            s_onlineLookingUp = false;
             listLoading = false;
             if (!netIsActive() && romReady) {
                 VrMpVisibility = 0; // Public so the next Quick Play player joins right in
@@ -2740,6 +2806,7 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
                 gevrMpLaunch(startMatch);
             }
         } else if (f[0] == "ERROR" && f.size() >= 2) {
+            s_onlineLookingUp = false;
             listLoading = false;
             onlineMessage = f[1];
         }
@@ -2751,15 +2818,7 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
         if (urlCode && urlCode[0]) {
             std::string code(urlCode);
             gevrWebClearJoinCode();
-            gevrJavaCommand("requestVoicePermission", "");
-            netDisconnect();
-            netIceStop();
-            clientJoinId.clear();
-            netSetJoinAsSpectator(false);
-            onlineMessage = "Joining room " + code + " from invite link...";
-            gevrJavaCommand(
-                "lobbyCommand",
-                ("join|" + code + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
+            gevrMpJoinCode(code, false, "Joining room " + code + " from invite link...");
             show = GEVR_ONLINE_SHOW_JOIN;
         }
         // ?watch=CODE, or the page's Spectate: the same join as a permanent
@@ -2768,14 +2827,7 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
         if (clientJoinId.empty() && urlWatch && urlWatch[0]) {
             std::string code(urlWatch);
             gevrWebClearWatchCode();
-            netDisconnect();
-            netIceStop();
-            clientJoinId.clear();
-            netSetJoinAsSpectator(true);
-            onlineMessage = "Spectating room " + code + "...";
-            gevrJavaCommand(
-                "lobbyCommand",
-                ("join|" + code + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
+            gevrMpJoinCode(code, true, "Spectating room " + code + "...");
             show = GEVR_ONLINE_SHOW_JOIN;
         }
     }
@@ -2790,12 +2842,7 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
         } else if (!romReady) {
             onlineMessage = "Choose a GoldenEye ROM before joining a friend's game.";
         } else {
-            gevrJavaCommand("requestVoicePermission", "");
-            netIceStop();
-            clientJoinId.clear();
-            netSetJoinAsSpectator(false);
-            onlineMessage = "Joining your friend's game...";
-            gevrJavaCommand("lobbyCommand", ("join|" + code + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
+            gevrMpJoinCode(code, false, "Joining your friend's game...");
             show = GEVR_ONLINE_SHOW_JOIN;
         }
     }
@@ -2834,11 +2881,7 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
             onlineMessage = "Cannot join match: no valid GoldenEye ROM loaded.";
             disconnect();
         } else {
-            netApplyMatchConfig();
-            // the boot loads g_StageNum (main.c); a co-op party's menus loaded twice so,
-            // and the Rare logo and folder music played twice over (#94)
-            if (netGetMatchConfig()->mode != NET_MODE_COOP)
-                bossSetLoadedStage(g_StageNum);
+            gevrMpLoadMatch();
             startMatch = true;
         }
     }
@@ -3124,15 +3167,8 @@ void gevrMultiplayerPage(int sub, bool &startMatch, bool romReady, const ImVec4 
                         ImGui::SameLine();
                         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.42f, 0.14f, 0.90f));
                         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.72f, 0.56f, 0.20f, 0.95f));
-                        if (ImGui::SmallButton("Quick Play##quickplay")) {
-                            gevrJavaCommand("requestVoicePermission", "");
-                            netDisconnect();
-                            netIceStop();
-                            clientJoinId.clear();
-                            listLoading = true;
-                            onlineMessage = "Quick Play: finding an open match...";
-                            gevrJavaCommand("lobbyCommand", gevrLobbyQuickPlayCommand().c_str());
-                        }
+                        if (ImGui::SmallButton("Quick Play##quickplay"))
+                            gevrMpQuickPlay();
                         ImGui::PopStyleColor(2);
                         if (ImGui::IsItemHovered())
                             gevrTooltip("Jump into the best open room right away, or auto-host a public warmup room with bots so the next player matches with you.");
@@ -3220,17 +3256,10 @@ void gevrMultiplayerPage(int sub, bool &startMatch, bool romReady, const ImVec4 
                                     gevrRomCampaignSet(VrCampaign);
                                     vrSettingsSave();
                                 }
-                                gevrJavaCommand("requestVoicePermission", "");
-                                netDisconnect();
-                                netIceStop();
-                                clientJoinId.clear();
-                                netSetJoinAsSpectator(spectate);
-                                onlineMessage = otherCampaign ? "Switched to " + std::string(gevrCampaignTitle(game.campaign)) +
-                                                                    (spectate ? ". Spectating " : ". Joining ") + game.name + "..."
-                                                              : std::string(spectate ? "Spectating " : "Joining ") + game.name + "...";
-                                gevrJavaCommand(
-                                    "lobbyCommand",
-                                    ("join|" + game.code + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
+                                gevrMpJoinCode(game.code, spectate,
+                                               otherCampaign ? "Switched to " + std::string(gevrCampaignTitle(game.campaign)) +
+                                                                   (spectate ? ". Spectating " : ". Joining ") + game.name + "..."
+                                                             : std::string(spectate ? "Spectating " : "Joining ") + game.name + "...");
                             }
                         }
                     }
@@ -3247,17 +3276,9 @@ void gevrMultiplayerPage(int sub, bool &startMatch, bool romReady, const ImVec4 
                         const bool specCode = ImGui::Button("Spectate##privspec", ImVec2(specW, 0));
                         if (ImGui::IsItemHovered())
                             gevrTooltip("Join as a permanent spectator (supports VR Diorama tabletop viewing).");
-                        if (joinCode || specCode) {
-                            gevrJavaCommand("requestVoicePermission", "");
-                            netDisconnect();
-                            netIceStop();
-                            clientJoinId.clear();
-                            netSetJoinAsSpectator(specCode);
-                            onlineMessage = specCode ? "Looking up private game to spectate..." : "Looking up private game...";
-                            gevrJavaCommand("lobbyCommand", ("join|" + std::string(privateCode) + "|" +
-                                                             std::to_string(GEVR_NET_VERSION) + gevrInputClassField())
-                                                                .c_str());
-                        }
+                        if (joinCode || specCode)
+                            gevrMpJoinCode(privateCode, specCode,
+                                           specCode ? "Looking up private game to spectate..." : "Looking up private game...");
                     }
 
                     // 3. LAN Games Discovered
@@ -3414,11 +3435,8 @@ void gevrMultiplayerPage(int sub, bool &startMatch, bool romReady, const ImVec4 
     } else if (sub != GEVR_LSUB_JOIN) {
         // one button: hosting and the launch together (in-game match setup)
         ImGui::BeginDisabled(!romReady);
-        if (ImGui::Button("Host", ImVec2(ImGui::GetFontSize() * 8.0f, h))) {
-            s_hostVisibility = nullptr;
-            gevrMpStartHosting();
-            gevrMpLaunch(startMatch);
-        }
+        if (ImGui::Button("Host", ImVec2(ImGui::GetFontSize() * 8.0f, h)))
+            gevrMpHost(startMatch);
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             gevrTooltip(VrMpMode == NET_MODE_DEATHMATCH && VrMpLobby
@@ -3427,6 +3445,149 @@ void gevrMultiplayerPage(int sub, bool &startMatch, bool romReady, const ImVec4 
                               "or the mission select (Co-op).");
         ImGui::SameLine();
     }
+}
+
+/*
+ * The engine for the game's Online folder (port/include/gevr_online.h,
+ * src/game/gevr_online.c): the state and the commands of the launcher's
+ * pages above. At the title, before a session, the game ticks the engine
+ * (gevrOnlineFrontTick, from gevrLobbyGameTick); a match it joins or hosts
+ * then loads there, as the launcher's START would have booted it.
+ */
+/* the listed games: the reload rules and the server filter (Custom server lists them all) */
+static std::vector<const GevrOnlineLobby *> gevrOnlineListed()
+{
+    std::vector<const GevrOnlineLobby *> out;
+    for (const GevrOnlineLobby &game : s_mp.onlineLobbies) {
+        if (!gevrReloadListed(game.handOnly, game.buttonPlayers)) continue;
+        if (VrMpServerFilter == GEVR_SERVERS_DEDICATED && !game.dedicated) continue;
+        if (VrMpServerFilter == GEVR_SERVERS_PLAYER && game.dedicated) continue;
+        out.push_back(&game);
+    }
+    return out;
+}
+
+extern "C" const char *gevrOnlineMessage(void) { return s_mp.onlineMessage.c_str(); }
+extern "C" int gevrOnlineGameCount(void) { return (int)gevrOnlineListed().size(); }
+
+extern "C" int gevrOnlineGameGet(int i, GevrOnlineGame *out)
+{
+    const std::vector<const GevrOnlineLobby *> listed = gevrOnlineListed();
+    if (!out || i < 0 || i >= (int)listed.size()) return 0;
+    const GevrOnlineLobby &game = *listed[i];
+    char flat[72];
+    memset(out, 0, sizeof(*out));
+    snprintf(out->code, sizeof(out->code), "%s", game.code.c_str());
+    snprintf(out->name, sizeof(out->name), "%s", game.name.c_str());
+    const std::string where = game.campaign != GEVR_CAMPAIGN_GE ? std::string("Co-op in ") + gevrCampaignTitle(game.campaign)
+                                                                : listedGameLabel(game.stage, game.weapons);
+    snprintf(out->where, sizeof(out->where), "%s", where.c_str());
+    gevrFlatNote(flat, sizeof(flat), game.vrOnly, game.flatPlayers, game.handOnly, game.buttonPlayers);
+    snprintf(out->note, sizeof(out->note), "%s%s",
+             game.phase == "lobby" ? "In lobby" : game.phase == "warmup" ? "Warmup" : game.phase == "in_progress" ? "In progress" : "",
+             flat);
+    out->players = game.players;
+    out->maxPlayers = game.maxPlayers;
+    out->dedicated = game.dedicated;
+#ifdef GEVR_FLAT
+    const int localNeed = s_localDesired > 1 ? s_localDesired : 1;
+#else
+    const int localNeed = 1;
+#endif
+    // another campaign's party: the game plays the campaign it booted (Restart Game to change it)
+    const bool same = game.campaign == VrCampaign;
+    out->otherCampaign = same ? -1 : game.campaign;
+    out->canJoin = same && game.maxPlayers - game.players >= localNeed;
+    out->canWatch = same && game.maxPlayers - game.players >= 1;
+    return 1;
+}
+
+extern "C" int gevrOnlineListLoading(void) { return s_mp.listLoading ? 1 : 0; }
+
+extern "C" void gevrOnlineListRefresh(void)
+{
+    s_mp.lastListMs = SDL_GetTicks();
+    s_mp.listLoading = true;
+    gevrJavaCommand("lobbyCommand", gevrLobbyListCommand().c_str());
+}
+
+extern "C" void gevrOnlineListTick(void)
+{
+    if (s_mp.lastListMs == 0 || SDL_GetTicks() - s_mp.lastListMs > 8000) gevrOnlineListRefresh();
+}
+
+extern "C" void gevrOnlineQuickPlay(void) { gevrMpQuickPlay(); }
+extern "C" void gevrOnlineHost(void) { gevrMpHost(s_onlineStart); }
+
+extern "C" void gevrOnlineJoinCode(const char *code, int spectate)
+{
+    std::string c;
+    for (const char *p = code ? code : ""; *p; p++)
+        if (*p != ' ' && *p != '-') c += (char)toupper((unsigned char)*p);
+    if (c.empty()) return;
+    vr_log("online: %s %s", spectate ? "watch" : "join", c.c_str());
+    gevrMpJoinCode(c, spectate != 0, spectate ? "Looking up the game to watch..." : "Looking up the game...");
+}
+
+extern "C" int gevrOnlineJoining(void)
+{
+    return s_onlineLookingUp || !s_mp.clientJoinId.empty() || s_mp.resolving.valid() ||
+           (netIsActive() && !netIsHost() && netGetState() == NET_STATE_CONNECTING);
+}
+
+extern "C" void gevrOnlineCancel(void)
+{
+    gevrMpDisconnect();
+    s_mp.onlineMessage.clear();
+    s_onlineLookingUp = false;
+}
+
+extern "C" int gevrOnlineTakeShow(void)
+{
+    const int show = s_onlineShow;
+    s_onlineShow = GEVR_ONLINE_SHOW_NONE;
+    return show;
+}
+
+extern "C" int gevrOnlineShowPending(void) { return s_onlineShow != GEVR_ONLINE_SHOW_NONE; }
+
+extern "C" int gevrOnlineInSession(void)
+{
+    return netIsActive() && (netIsHost() || netGetState() == NET_STATE_INGAME || netGetState() == NET_STATE_MIGRATING);
+}
+
+extern "C" int gevrOnlineAvailable(void) { return gevrCampaignCoop(VrCampaign) ? 1 : 0; }
+
+/* a match the engine joined or hosted from the front end: the engine applied its
+ * config and loaded its stage (gevrMpLoadMatchStage) */
+static bool s_frontJoined;   // the match the engine joined or hosted in the game has begun
+static void gevrOnlineFrontStart()
+{
+    if (!netIsActive()) s_frontJoined = false;
+    if (!s_onlineStart) return;
+    s_onlineStart = false;
+    s_onlineLookingUp = false;
+    if (!netIsActive()) return;
+    s_frontJoined = true;
+    vr_log("online: into the match from the front end (mode %d, %s)", (int)netGetMatchConfig()->mode,
+           netIsHost() ? "hosting" : "joined");
+}
+
+/* Every frame of the game: at the title, before a session, the engine runs as it
+ * ran in the launcher. Whether it did (the in-game tick then leaves the events to it). */
+static bool gevrOnlineFrontTick()
+{
+    gevrOnlineFrontStart();
+    if (netCouchCoopActive() || g_StageNum != LEVELID_TITLE) return false;
+    // hosting, or a join's match begun: the in-game tick's (a join reaching the match is the engine's)
+    if (netIsActive() && (netIsHost() || s_frontJoined || netGetState() == NET_STATE_MIGRATING)) return false;
+    if (gevrFriendsJoinPending() && !gevrOnlineAvailable())
+        vr_log("online: friend's lobby %s not joined: this campaign has no online play", gevrFriendsTakeJoin().c_str());
+    s_engineInGame = true;
+    const GevrOnlineShow show = gevrOnlineTick(s_onlineStart, true);
+    if (show != GEVR_ONLINE_SHOW_NONE) s_onlineShow = show;
+    gevrOnlineFrontStart();
+    return true;
 }
 
 /* The launcher is no longer pumping signaling after the stage starts. Keep the
@@ -3442,9 +3603,15 @@ extern "C" void gevrLobbyGameTick(void)
     static std::vector<std::string> pendingAnswers;
     const Uint32 now = SDL_GetTicks();
     s_launcherHostFrame = 0;   // in a match: the launcher's idle clock starts again on return
+    const bool front = gevrOnlineFrontTick();   // at the title, before a session: the online engine
     if (now - lastTick < 250) return;
     lastTick = now;
     gevrFriendsTick(1);   // presence from the running game, and invites to announce
+    if (front) {
+        // a join saved for the restart (an invite taken in a match), or a link opened: the engine's
+        gevrFriendsLoadPendingJoin();
+        return;
+    }
 
     // Host migration (net_core.c netHostLost): elected, this headset serves
     // the same match. The ICE transport first when there is an internet lobby
@@ -4321,9 +4488,11 @@ struct GevrLauncherRunState {
      * Boot into the game (docs/in-game-launcher.md): the game starts at its own
      * front end, and this launcher opens only for what still needs it before the
      * game's menus take it over: a first run without a good ROM, a restart back
-     * to it (leaving an online match, the panel's Back to launcher), a join
-     * waiting (an invite or a link), a crash report to offer, or a save on
-     * another device to ask about. Called once the ini is loaded.
+     * to it (the panel's Back to launcher), a crash report to offer, or a save
+     * on another device to ask about. Called once the ini is loaded. A match
+     * left restarts to the Online folder, and a join waiting (an invite, a
+     * link, the web page's ?join= or ?watch=) is the game's online engine's,
+     * at the title (gevrOnlineFrontTick), which opens the folder for it.
      */
     bool launcherWanted() {
         if (active.empty() || !activeInfo.good) return true;
@@ -4331,10 +4500,6 @@ struct GevrLauncherRunState {
         if (sysArgCheck("--launcher")) return true;   // tools that drive it (its net hook, its pointer)
 #endif
         if (gevrResumeIs(GEVR_RESUME_LAUNCHER)) return true;
-        if (gevrFriendsHasPendingJoin()) return true;
-#ifdef GEVR_WEB
-        if (gevrWebGetJoinCode()[0] || gevrWebGetWatchCode()[0]) return true;
-#endif
         if (gevrJavaString("reportStatus") == "offer") return true;
         if (gevrSyncSaveCheckNeeded()) {
             /* the START check, at boot: asked only when there's something to ask;

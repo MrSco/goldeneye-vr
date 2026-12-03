@@ -1,0 +1,59 @@
+#ifndef GEVR_ONLINE_H
+#define GEVR_ONLINE_H
+
+/*
+ * The online engine (port/vr/vr_launcher.cpp gevrOnlineTick): the lobby
+ * service's list, Quick Play, hosting and a join by code, and the ICE
+ * exchange until a match is joined. The launcher's Online pages and the
+ * game's Online folder (src/game/gevr_online.c, docs/in-game-launcher.md)
+ * drive the same one.
+ */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    char code[16];
+    char name[48];
+    char where[64];      /* "Dam - Slappers Only", "Co-op in Goldfinger 64" */
+    char note[72];       /* "(warmup)", ", 2 play flat"... */
+    int players;
+    int maxPlayers;
+    int dedicated;
+    int canJoin;         /* room for this screen's players, and this campaign */
+    int canWatch;        /* room for a spectator, and this campaign */
+    int otherCampaign;   /* another campaign's party: its GEVR_CAMPAIGN_* (Restart Game into it); -1 this one's */
+} GevrOnlineGame;
+
+/* the last word from the service or a join ("Lobby online", "Finding a connection to host...") */
+const char *gevrOnlineMessage(void);
+/* the open games, the server filter applied; asked again every 8 s while the list is shown (gevrOnlineListTick) */
+int gevrOnlineGameCount(void);
+int gevrOnlineGameGet(int i, GevrOnlineGame *out);
+int gevrOnlineListLoading(void);
+void gevrOnlineListTick(void);
+void gevrOnlineListRefresh(void);
+/* the best open game, or a public one hosted with bots for the next player */
+void gevrOnlineQuickPlay(void);
+/* hosting, into the match: the pre-match lobby, Horde's setup break or co-op's missions */
+void gevrOnlineHost(void);
+/* a lobby's code, to play or to watch */
+void gevrOnlineJoinCode(const char *code, int spectate);
+/* a join under way (looking the code up, the connection); Cancel ends it */
+int gevrOnlineJoining(void);
+void gevrOnlineCancel(void);
+/* a join or a Quick Play host the engine began itself (an invite, a link): the folder to show, once */
+int gevrOnlineTakeShow(void);
+/* such a folder waiting to be taken: the front end opens the folder for it */
+int gevrOnlineShowPending(void);
+/* hosting, or in a match joined: the lobby, the match or the party's menus have the screen */
+int gevrOnlineInSession(void);
+/* whether this build can go online at all (the campaign plays co-op, a ROM) */
+int gevrOnlineAvailable(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

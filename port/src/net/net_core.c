@@ -6408,13 +6408,11 @@ static void netRoundTick(void) {
                 hudmsgTopShow(msg);
             }
         } else if (idle_us >= 300ULL * 1000000ULL) {
-            NET_LOG("Local player idle for 5 minutes: kicking to launcher");
+            NET_LOG("Local player idle for 5 minutes: kicking to the Online folder");
             s_last_local_activity_us = 0;
             s_last_idle_warning_sec = 0;
-            extern void gevrLobbySessionStopped(void);
-            extern void gevrRestartToLauncher(void);
-            gevrLobbySessionStopped();
-            gevrRestartToLauncher();
+            extern void gevrLeaveMatch(void);
+            gevrLeaveMatch();
             return;
         }
 
@@ -6826,15 +6824,13 @@ static bool netClientKickDisconnected(ENetPeer *peer, uint32_t reason) {
     if (!peer || netIsHost() || peer != s_server_peer || reason != NET_DISCONNECT_KICKED) return false;
     /* An intentional removal is not a host migration. Detach before the
      * launcher tears down ENet, so no event can retain a freed peer. */
-    extern void gevrLobbySessionStopped(void);
-    extern void gevrRestartToLauncher(void);
+    extern void gevrLeaveMatch(void);
     NET_LOG("Host removed this player from the session");
     peer->data = NULL;
     s_server_peer = NULL;
     s_state = NET_STATE_OFFLINE;
     netVoiceReset();
-    gevrLobbySessionStopped();
-    gevrRestartToLauncher();
+    gevrLeaveMatch();
     return true;
 }
 

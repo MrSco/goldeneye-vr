@@ -445,6 +445,13 @@ void gevrLobbyGameTick(void)
 
 void gevrLobbySessionStopped(void) { }
 
+/* A headset leaves for its Online folder; the server ends, and its manager starts the next one. */
+void gevrLeaveMatch(void)
+{
+	sysLogPrintf(LOG_NOTE, "server: the session ended");
+	exit(0);
+}
+
 /* The headset goes back to its launcher; the server ends, and its manager starts the next one. */
 void gevrRestartToLauncher(void)
 {

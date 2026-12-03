@@ -7,13 +7,13 @@ test hook) and starts it from the pre-match lobby; copy B joins it to watch
 ("spectate 127.0.0.1"). Then it checks what each would have sat through:
 
   a. B watches the match;
-  b. B loaded the match's stage once before it watched: one front-load and no
-     "stage: switching to" before it (owner, 2026-12-02: three loading screens on
-     a Quest spectating a match; the launcher named the stage before the boot,
-     the boot loaded it and the same stage was loaded again, boss.c
-     gevrBootStageOnce). Every online deathmatch, Horde and lobby launch did it;
-  c. A's boot stage was not loaded again straight away (the same, for the host:
-     its first switch goes somewhere else);
+  b. B loaded the match's stage once before it watched: one front-load, and at
+     most one "stage: switching to", the match's (owner, 2026-12-02: three
+     loading screens on a Quest spectating a match; the same stage was loaded
+     twice over, boss.c gevrBootStageOnce). The game boots to its title and
+     joins from there (docs/in-game-launcher.md): one switch, to the map;
+  c. A loaded the lobby once: between hosting and the lobby's START, one switch
+     (the title stage, the pre-match lobby's), not the same stage twice;
   d. both copies still running.
 
 The windows stay hidden (--hidden) and nothing goes online (the services' URLs
@@ -66,7 +66,7 @@ class Copy:
 
     def start(self, env):
         out = open(self.folder / 'out.txt', 'wb')
-        self.proc = subprocess.Popen([str(self.folder / RUN_EXE), '--portable', '--hidden', '--launcher', '--input-script', 'script.txt'],
+        self.proc = subprocess.Popen([str(self.folder / RUN_EXE), '--portable', '--hidden', '--input-script', 'script.txt'],
                                      cwd=self.folder, env=env, stdout=out, stderr=subprocess.STDOUT,
                                      creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
@@ -167,17 +167,18 @@ def main():
             lines = spec.lines()
             upto = next((i for i, l in enumerate(lines) if 'spectator: watching' in l), len(lines))
             loads = [l for l in lines[:upto] if 'stage: front-load' in l]
-            switches = [l for l in lines[:upto] if 'stage: switching to' in l]
+            switches = [re.search(r'stage: switching to (\d+)', l).group(1) for l in lines[:upto] if 'stage: switching to' in l]
             check('b. the spectator loads the match stage once before watching',
-                  len(loads) == 1 and not switches,
-                  f'{len(loads)} front-loads, {len(switches)} switches before watching')
+                  len(loads) == 1 and len(switches) <= 1 and '90' not in switches,
+                  f'{len(loads)} front-loads, switches before watching: {", ".join(switches) or "none"}')
 
             lines = host.lines()
-            boot = next((re.search(r'dyn: stage (\d+)', l) for l in lines if 'dyn: stage ' in l), None)
-            first = next((re.search(r'stage: switching to (\d+)', l) for l in lines if 'stage: switching to' in l), None)
-            check('c. the host\'s boot stage is not loaded again straight away',
-                  boot is not None and (first is None or first.group(1) != boot.group(1)),
-                  f'boot {boot.group(1) if boot else "?"}, first switch {first.group(1) if first else "none"}')
+            hosted = next((i for i, l in enumerate(lines) if 'Match launched' in l), len(lines))
+            started = next((i for i, l in enumerate(lines) if "the lobby's START" in l), len(lines))
+            switches = [re.search(r'stage: switching to (\d+)', l).group(1) for l in lines[hosted:started]
+                        if 'stage: switching to' in l]
+            check('c. the host loads the lobby once',
+                  switches == ['90'], f'switches between hosting and START: {", ".join(switches) or "none"}')
         check('d. both copies still running', host.alive() and (spec.alive() or not in_match))
     finally:
         for c in copies:

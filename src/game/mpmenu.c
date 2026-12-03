@@ -70,8 +70,7 @@ extern bool netSlotOccupied(int slot);
 extern bool netSlotIsPermanentSpectator(int slot);
 extern const char *netGetSlotName(int slot);
 extern int netVoiceSlotSpeaking(unsigned char slot);
-extern void gevrLobbySessionStopped(void);
-extern void gevrRestartToLauncher(void);
+extern void gevrLeaveMatch(void);   /* port/include/gevr_resume.h */
 extern float VrMusicVolume;
 extern float VrVoiceVolume;
 extern void vrSettingsSave(void);
@@ -456,8 +455,7 @@ static void rowLeaveStep(s32 dir)
         netRequestRemoveLocalGuest(me);
         return;
     }
-    gevrLobbySessionStopped();   /* the goodbye: the host frees the slot at once */
-    gevrRestartToLauncher();
+    gevrLeaveMatch();
 }
 static s32 lobbyTeams(void) { return netScenarioHasTeams(gevrNetConfigGet(CFG_SCENARIO)); }
 static s32 lobbyNoTeams(void) { return !lobbyTeams(); }   /* a team scenario takes its own size */
@@ -3859,8 +3857,7 @@ void mpwatchMenuTick(void)
                                 netRequestRemoveLocalGuest(player_num);
                                 return;
                             }
-                            gevrLobbySessionStopped();
-                            gevrRestartToLauncher();
+                            gevrLeaveMatch();
                             return;
                         }
 #endif

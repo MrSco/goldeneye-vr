@@ -549,7 +549,12 @@ static f32 mouseSensX = 2.5f;
 static f32 mouseSensY = 2.5f;
 
 static s32 lastKey = 0;
-static char lastChar = 0;
+/* typed text (SDL_TEXTINPUT) for inputTextHandler: a queue, as a phone's keyboard
+ * commits a whole word at once; on Android it arrives on the UI thread (one writer,
+ * the game the one reader) */
+#define INPUT_TEXT_QUEUE 64
+static char s_textQueue[INPUT_TEXT_QUEUE];
+static volatile u32 s_textHead, s_textTail;
 static s32 textInput = 0;
 
 static char *clipboardText = NULL;
@@ -2190,8 +2195,11 @@ static int inputEventFilter(void *data, SDL_Event *event)
             break;
 
         case SDL_TEXTINPUT:
-            if (!lastChar && event->text.text[0] && (u8)event->text.text[0] < 0x80) {
-                lastChar = event->text.text[0];
+            for (const char *c = event->text.text; *c; c++) {
+                if ((u8)*c >= 0x20 && (u8)*c < 0x80 && s_textHead - s_textTail < INPUT_TEXT_QUEUE) {
+                    s_textQueue[s_textHead % INPUT_TEXT_QUEUE] = *c;
+                    s_textHead++;
+                }
             }
             break;
 
@@ -6470,7 +6478,7 @@ s32 inputGetLastKey(void)
 
 void inputStartTextInput(void)
 {
-    lastChar = 0;
+    s_textTail = s_textHead;
     lastKey = 0;
     textInput = 1;
     SDL_StartTextInput();
@@ -6478,12 +6486,18 @@ void inputStartTextInput(void)
 
 void inputClearLastTextChar(void)
 {
-    lastChar = 0;
+    s_textTail = s_textHead;
 }
 
+/* the next character typed, 0 when none is waiting */
 char inputGetLastTextChar(void)
 {
-    return lastChar;
+    char c;
+
+    if (s_textTail == s_textHead) return 0;
+    c = s_textQueue[s_textTail % INPUT_TEXT_QUEUE];
+    s_textTail++;
+    return c;
 }
 
 static inline s32 filterChar(const char ch)
@@ -6496,15 +6510,16 @@ s32 inputTextHandler(char *out, const u32 outSize, s32 *curCol, s32 oskCharsOnly
     const s32 ctrlHeld = inputGetKeyModState() & KM_CTRL;
 
     if (!ctrlHeld) {
-        const char chr = inputGetLastTextChar();
-        inputClearLastTextChar();
-        const s32 valid = chr && (oskCharsOnly ? filterChar(chr) : isprint(chr));
-        if (valid) {
-            if (*curCol < outSize - 1) {
+        char chr;
+        while ((chr = inputGetLastTextChar()) != 0) {
+            const s32 valid = oskCharsOnly ? filterChar(chr) : isprint(chr);
+            if (valid && *curCol < outSize - 1) {
                 out[(*curCol)++] = chr;
                 out[*curCol] = '\0';
             }
         }
+    } else {
+        inputClearLastTextChar();
     }
 
     const s32 key = inputGetLastKey();

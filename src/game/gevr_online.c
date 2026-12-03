@@ -1,0 +1,501 @@
+/*
+ * The Online folder (docs/in-game-launcher.md, step 5): Multiplayer's Online
+ * (front.c's mode pick), the launcher's Online pages as the game's own
+ * folder, on the sheet the in-match Multiplayer Options uses (front.c
+ * frontMpOptionsDraw): Quick Play, Host, the open games, a lobby's code, the
+ * player's name and voice. It drives the one online engine
+ * (port/include/gevr_online.h); a match it joins or hosts loads as the
+ * launcher's START booted one.
+ *
+ * Up and down move between the rows, left and right step a value, A chooses
+ * (a row that types: the system keyboard, Return to finish), B is PREVIOUS.
+ * The pointer (the headset's laser, the mouse, a tap) points at a row and
+ * chooses it, or a tab.
+ */
+#include <ultra64.h>
+#include <stdio.h>
+#include <string.h>
+#include <joy.h>
+#include "front.h"
+#include "gevr_online.h"
+#include "gevr_settings.h"
+#include "net_match.h"
+
+extern void mpwatchPlayBeep(void);
+extern void vrSettingsSave(void);
+extern void vr_log(const char *fmt, ...);
+extern void inputStartTextInput(void);
+extern void inputStopTextInput(void);
+extern s32 inputTextHandler(char *out, const u32 outSize, s32 *curCol, s32 oskCharsOnly);
+extern char VrPlayerName[16];
+extern int VrMpMode, VrMpVisibility, VrMpLobby, VrMpVrOnly, VrMpHandReloadOnly, VrMpAllowSpectators, VrMpServerFilter;
+extern int VrCampaign;
+
+enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_SHEETS };
+enum { TYPE_NONE, TYPE_CODE, TYPE_NAME };
+#define ONLINE_ROWS 24
+
+typedef struct {
+    char label[48];
+    char value[48];
+    u8 dim;
+    u8 more;
+    s32 id;   /* the row's ROW_*, a game's index, a setting's id */
+} OnlineRow;
+
+/* the rows' ids */
+enum {
+    ROW_QUICKPLAY = 1000, ROW_HOST, ROW_LIST, ROW_CODE, ROW_NAME, ROW_VOICE, ROW_CANCEL,
+    ROW_MODE, ROW_WHO, ROW_LOBBY, ROW_VRONLY, ROW_HANDONLY, ROW_SPECTATORS,
+    ROW_SERVERS, ROW_REFRESH, ROW_CODEVALUE, ROW_JOIN, ROW_WATCH,
+    ROW_SETTING = 2000   /* + a settings table row (Voice) */
+};
+
+static s32 s_open;
+static s32 s_sheet;
+static s32 s_cursor[ONLINE_SHEETS];
+static s32 s_typing;
+static s32 s_typingLen;
+static char s_code[16];
+static s32 s_codeLen;
+static char s_name[16];
+static s32 s_pointerRow = -1;
+
+static const char *const s_modeNames[3] = { "Deathmatch", "Co-op", "Horde" };   /* NET_MODE_* */
+static const char *const s_whoNames[3] = { "Public", "Private", "Friends" };   /* VrMpVisibility */
+static const char *const s_serverNames[3] = { "All games", "Dedicated", "Player-hosted" };
+
+static s32 onlineHackCampaign(void) { return VrCampaign != 0; }   /* a ROM hack's campaign: co-op only */
+
+s32 gevrOnlineFolderIsOpen(void) { return s_open; }
+
+void gevrOnlineFolderOpen(void)
+{
+    s_open = 1;
+    s_sheet = ONLINE_MAIN;
+    s_typing = TYPE_NONE;
+    s_pointerRow = -1;
+    frontPanelPadReset(0);
+    if (onlineHackCampaign()) VrMpMode = NET_MODE_COOP;
+    vr_log("online: folder open");
+}
+
+static void onlineStopTyping(void)
+{
+    if (s_typing == TYPE_NONE) return;
+    inputStopTextInput();
+    if (s_typing == TYPE_NAME)
+    {
+        s32 n = (s32)strlen(s_name);
+
+        while (n > 0 && s_name[n - 1] == ' ') s_name[--n] = '\0';
+        if (s_name[0] != '\0')
+        {
+            snprintf(VrPlayerName, sizeof(VrPlayerName), "%s", s_name + strspn(s_name, " "));
+            vrSettingsSave();
+        }
+    }
+    s_typing = TYPE_NONE;
+}
+
+void gevrOnlineFolderClose(void)
+{
+    if (!s_open) return;
+    onlineStopTyping();
+    s_open = 0;
+    vr_log("online: folder closed");
+}
+
+static void add(OnlineRow *rows, s32 *n, s32 id, const char *label, const char *value, s32 dim, s32 more)
+{
+    OnlineRow *r;
+
+    if (*n >= ONLINE_ROWS) return;
+    r = &rows[(*n)++];
+    r->id = id;
+    snprintf(r->label, sizeof(r->label), "%s", label);
+    snprintf(r->value, sizeof(r->value), "%s", value != NULL ? value : "");
+    r->dim = (u8)(dim != 0);
+    r->more = (u8)(more != 0);
+}
+
+/* the sheet's rows now; the START tab's word in *start (NULL: none), the info line in info */
+static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info, s32 infosize)
+{
+    const s32 joining = gevrOnlineJoining();
+    const char *msg = gevrOnlineMessage();
+    char text[48];
+    s32 n = 0;
+    s32 i;
+
+    *start = NULL;
+    info[0] = '\0';
+    switch (sheet)
+    {
+        case ONLINE_MAIN:
+            add(rows, &n, ROW_QUICKPLAY, "Quick Play", NULL, joining, 0);
+            add(rows, &n, ROW_HOST, "Host a Game", NULL, joining, 1);
+            add(rows, &n, ROW_LIST, "Open Games", NULL, joining, 1);
+            add(rows, &n, ROW_CODE, "Join with a Code", NULL, joining, 1);
+            snprintf(text, sizeof(text), "%s%s", s_typing == TYPE_NAME ? s_name : VrPlayerName, s_typing == TYPE_NAME ? "_" : "");
+            add(rows, &n, ROW_NAME, "Your Name:", text, joining, 0);
+            add(rows, &n, ROW_VOICE, "Voice", NULL, 0, 1);
+            if (joining) add(rows, &n, ROW_CANCEL, "Cancel", NULL, 0, 0);
+            snprintf(info, infosize, "%s", msg[0] ? msg : "Play online, or host a game for others.");
+            break;
+        case ONLINE_HOST:
+            add(rows, &n, ROW_MODE, "Mode:", s_modeNames[VrMpMode >= 0 && VrMpMode < 3 ? VrMpMode : 0], onlineHackCampaign(), 0);
+            add(rows, &n, ROW_WHO, "Who Can Join:", s_whoNames[VrMpVisibility >= 0 && VrMpVisibility < 3 ? VrMpVisibility : 0], 0, 0);
+            if (VrMpMode == NET_MODE_DEATHMATCH) add(rows, &n, ROW_LOBBY, "Lobby First:", VrMpLobby ? "On" : "Off", 0, 0);
+            add(rows, &n, ROW_VRONLY, "VR Players Only:", VrMpVrOnly ? "On" : "Off", 0, 0);
+            add(rows, &n, ROW_HANDONLY, "Hand Reload Only:", VrMpHandReloadOnly ? "On" : "Off", 0, 0);
+            add(rows, &n, ROW_SPECTATORS, "Spectators:", VrMpAllowSpectators ? "Allowed" : "None", 0, 0);
+            *start = "HOST";
+            snprintf(info, infosize, "%s", msg[0] ? msg
+                     : VrMpMode == NET_MODE_COOP  ? "The missions together; the host picks them."
+                     : VrMpMode == NET_MODE_HORDE ? "Waves of guards, up to 4 players."
+                     : VrMpLobby             ? "The match is set up in the lobby."
+                                             : "Straight into the warmup; set up there.");
+            break;
+        case ONLINE_LIST:
+        {
+            const s32 games = gevrOnlineGameCount();
+
+            add(rows, &n, ROW_SERVERS, "Servers:",
+                s_serverNames[VrMpServerFilter >= 0 && VrMpServerFilter < 3 ? VrMpServerFilter : 0], 0, 0);
+            for (i = 0; i < games && n < ONLINE_ROWS - 1; i++)
+            {
+                GevrOnlineGame g;
+                char value[48];
+
+                if (!gevrOnlineGameGet(i, &g)) continue;
+                snprintf(value, sizeof(value), "%d/%d %s", g.players, g.maxPlayers, g.where);
+                add(rows, &n, i, g.name, value, !g.canJoin && !g.canWatch, 0);
+            }
+            add(rows, &n, ROW_REFRESH, "Refresh", NULL, 0, 0);
+            *start = "WATCH";
+            if (msg[0]) snprintf(info, infosize, "%s", msg);
+            else if (gevrOnlineListLoading()) snprintf(info, infosize, "Looking for games...");
+            else if (games == 0) snprintf(info, infosize, "No open games. Host one, or Quick Play.");
+            else snprintf(info, infosize, "A: Join  START: Watch");
+            break;
+        }
+        case ONLINE_CODE:
+            snprintf(text, sizeof(text), "%s%s", s_code, s_typing == TYPE_CODE ? "_" : "");
+            add(rows, &n, ROW_CODEVALUE, "Code:", text[0] ? text : "(choose to type)", joining, 0);
+            add(rows, &n, ROW_JOIN, "Join", NULL, joining || s_code[0] == '\0', 0);
+            add(rows, &n, ROW_WATCH, "Watch", NULL, joining || s_code[0] == '\0', 0);
+            if (joining) add(rows, &n, ROW_CANCEL, "Cancel", NULL, 0, 0);
+            snprintf(info, infosize, "%s", msg[0] ? msg : "The code the host's pause menu shows.");
+            break;
+        case ONLINE_VOICE:
+        {
+            s32 ids[16];
+            s32 count = gevrSettingSectionRows(GEVR_LSEC_MP_AUDIO, GEVR_SET_LAUNCHER, (int *)ids, 16);
+
+            for (i = 0; i < count; i++)
+            {
+                GevrSettingInfo si;
+                char value[48];
+
+                if (!gevrSettingInfo(ids[i], &si)) continue;
+                gevrSettingText(ids[i], -1, value, sizeof(value));
+                snprintf(text, sizeof(text), "%s:", si.label);
+                add(rows, &n, ROW_SETTING + ids[i], text, value, gevrSettingBlocked(ids[i]) != NULL, 0);
+            }
+            snprintf(info, infosize, "Your mic and the voices you hear.");
+            break;
+        }
+    }
+    return n;
+}
+
+static s32 onlineCycle(s32 v, s32 dir, s32 count)
+{
+    v += dir;
+    if (v < 0) v = count - 1;
+    if (v >= count) v = 0;
+    return v;
+}
+
+/* left or right on a value row; whether it changed */
+static s32 onlineStep(const OnlineRow *r, s32 dir)
+{
+    if (r->dim) return 0;
+    switch (r->id)
+    {
+        case ROW_MODE:
+            VrMpMode = VrMpMode == NET_MODE_DEATHMATCH ? (dir > 0 ? NET_MODE_COOP : NET_MODE_HORDE)
+                     : VrMpMode == NET_MODE_COOP       ? (dir > 0 ? NET_MODE_HORDE : NET_MODE_DEATHMATCH)
+                                                   : (dir > 0 ? NET_MODE_DEATHMATCH : NET_MODE_COOP);
+            break;
+        case ROW_WHO:
+            /* Public, Friends, Private: VrMpVisibility 0, 2, 1 */
+            VrMpVisibility = VrMpVisibility == 0 ? (dir > 0 ? 2 : 1) : VrMpVisibility == 2 ? (dir > 0 ? 1 : 0) : (dir > 0 ? 0 : 2);
+            break;
+        case ROW_LOBBY: VrMpLobby = !VrMpLobby; break;
+        case ROW_VRONLY: VrMpVrOnly = !VrMpVrOnly; break;
+        case ROW_HANDONLY: VrMpHandReloadOnly = !VrMpHandReloadOnly; break;
+        case ROW_SPECTATORS: VrMpAllowSpectators = !VrMpAllowSpectators; break;
+        case ROW_SERVERS:
+            VrMpServerFilter = onlineCycle(VrMpServerFilter >= 0 && VrMpServerFilter < 3 ? VrMpServerFilter : 0, dir, 3);
+            break;
+        default:
+            if (r->id >= ROW_SETTING)
+            {
+                gevrSettingStep(r->id - ROW_SETTING, dir);
+                return 1;
+            }
+            return 0;
+    }
+    vrSettingsSave();
+    return 1;
+}
+
+static void onlineOpenSheet(s32 sheet)
+{
+    s_sheet = sheet;
+    s_cursor[sheet] = 0;
+    s_pointerRow = -1;
+    if (sheet == ONLINE_LIST) gevrOnlineListRefresh();
+}
+
+static void onlineBeginTyping(s32 what)
+{
+    s_typing = what;
+    if (what == TYPE_NAME)
+    {
+        snprintf(s_name, sizeof(s_name), "%s", VrPlayerName);
+        s_typingLen = (s32)strlen(s_name);
+    }
+    else
+    {
+        s_typingLen = s_codeLen;
+    }
+    inputStartTextInput();
+}
+
+/* A on a row (or a click on it) */
+static void onlineChoose(const OnlineRow *r)
+{
+    if (r->dim)
+    {
+        mpwatchPlayBeep();
+        return;
+    }
+    frontPanelChosenSound();
+    switch (r->id)
+    {
+        case ROW_QUICKPLAY: gevrOnlineQuickPlay(); break;
+        case ROW_HOST: onlineOpenSheet(ONLINE_HOST); break;
+        case ROW_LIST: onlineOpenSheet(ONLINE_LIST); break;
+        case ROW_CODE: onlineOpenSheet(ONLINE_CODE); break;
+        case ROW_VOICE: onlineOpenSheet(ONLINE_VOICE); break;
+        case ROW_NAME: onlineBeginTyping(TYPE_NAME); break;
+        case ROW_CODEVALUE: onlineBeginTyping(TYPE_CODE); break;
+        case ROW_CANCEL: gevrOnlineCancel(); break;
+        case ROW_REFRESH: gevrOnlineListRefresh(); break;
+        case ROW_JOIN:
+        case ROW_WATCH:
+            gevrOnlineJoinCode(s_code, r->id == ROW_WATCH);
+            break;
+        default:
+            if (r->id >= 0 && r->id < ROW_QUICKPLAY)
+            {
+                GevrOnlineGame g;
+
+                if (gevrOnlineGameGet(r->id, &g) && g.canJoin) gevrOnlineJoinCode(g.code, 0);
+                else mpwatchPlayBeep();
+            }
+            else
+            {
+                onlineStep(r, 1);   /* A on a value steps it, as the original folder's A */
+            }
+            break;
+    }
+}
+
+/* the START tab: the sheet's own action (Host; Watch the game the cursor is on) */
+static void onlineStart(const OnlineRow *rows, s32 count, s32 cursor)
+{
+    if (s_sheet == ONLINE_HOST && !gevrOnlineJoining())
+    {
+        frontPanelChosenSound();
+        vr_log("online: host (mode %d)", VrMpMode);
+        gevrOnlineHost();
+        return;
+    }
+    if (s_sheet == ONLINE_LIST && cursor < count && rows[cursor].id >= 0 && rows[cursor].id < ROW_QUICKPLAY)
+    {
+        GevrOnlineGame g;
+
+        if (gevrOnlineGameGet(rows[cursor].id, &g) && g.canWatch)
+        {
+            frontPanelChosenSound();
+            gevrOnlineJoinCode(g.code, 1);
+            return;
+        }
+    }
+    mpwatchPlayBeep();
+}
+
+/* Every frame while the folder is open (front.c interface_menu0E_mpoptions):
+ * 0 stays, -1 PREVIOUS out of the folder, 1 into a match (the folder closed) */
+s32 gevrOnlineFolderTick(void)
+{
+    OnlineRow rows[ONLINE_ROWS];
+    const char *start;
+    char info[96];
+    s32 count;
+    s32 total;
+    s32 cursor;
+    s32 result;
+    s32 dx;
+    s32 dy;
+    s32 id;
+    s32 click;
+
+    if (!s_open) return -1;
+    if (gevrOnlineInSession())
+    {
+        /* hosting or joined: the lobby, the match or the party's menus take over */
+        gevrOnlineFolderClose();
+        return 1;
+    }
+    {
+        s32 show = gevrOnlineTakeShow();
+
+        if (show != 0) s_sheet = ONLINE_MAIN;   /* a join an invite or a link began: the main sheet says how it goes */
+    }
+    if (s_sheet == ONLINE_LIST) gevrOnlineListTick();
+    if (s_typing != TYPE_NONE)
+    {
+        char *buf = s_typing == TYPE_CODE ? s_code : s_name;
+        const u32 size = s_typing == TYPE_CODE ? 13 : sizeof(s_name);
+        s32 r = inputTextHandler(buf, size, &s_typingLen, 1);
+
+        if (s_typing == TYPE_CODE)
+        {
+            char *c;
+
+            for (c = s_code; *c; c++)
+            {
+                if (*c >= 'a' && *c <= 'z') *c -= 'a' - 'A';
+            }
+            s_codeLen = s_typingLen;
+        }
+        if (r != 0)
+        {
+            const s32 was = s_typing;
+
+            onlineStopTyping();
+            /* Return on the code: Join */
+            if (r > 0 && was == TYPE_CODE && s_code[0]) gevrOnlineJoinCode(s_code, 0);
+        }
+        return 0;
+    }
+
+    count = onlineRows(s_sheet, rows, &start, info, sizeof(info));
+    total = count + (start != NULL);
+    cursor = s_cursor[s_sheet];
+    if (cursor >= total) cursor = total - 1;
+    if (cursor < 0) cursor = 0;
+
+    result = 0;
+    dx = 0;
+    dy = 0;
+    if (frontPanelPointer(0, &id, &click))
+    {
+        /* the pointer: over a row it moves the band there, a click chooses */
+        if (id >= FRONT_HIT_ROW && id < FRONT_HIT_ROW + count && id - FRONT_HIT_ROW != cursor)
+        {
+            cursor = id - FRONT_HIT_ROW;
+            if (cursor != s_pointerRow) mpwatchPlayBeep();
+            s_pointerRow = cursor;
+        }
+        if (click)
+        {
+            if (id == FRONT_HIT_BACK) result = -1;
+            else if (id == FRONT_HIT_OK && start != NULL)
+            {
+                /* the tab: the sheet's action, on the row the band is on (Watch that game) */
+                s_cursor[s_sheet] = cursor;
+                onlineStart(rows, count, cursor);
+                return 0;
+            }
+            else if (id >= FRONT_HIT_ROW && id < FRONT_HIT_ROW + count) result = 1;
+        }
+    }
+    else
+    {
+        if (joyGetButtonsPressedThisFrame(PLAYER_1, START_BUTTON) && start != NULL)
+        {
+            s_cursor[s_sheet] = cursor;
+            onlineStart(rows, count, cursor);
+            return 0;
+        }
+        result = frontPanelPad(0, &dx, &dy);
+    }
+    if (result < 0)
+    {
+        mpwatchPlayBeep();
+        if (s_sheet != ONLINE_MAIN) s_sheet = ONLINE_MAIN;
+        else if (gevrOnlineJoining()) gevrOnlineCancel();
+        else
+        {
+            gevrOnlineFolderClose();
+            return -1;
+        }
+        return 0;
+    }
+    if (dy != 0 && total > 0)
+    {
+        cursor = onlineCycle(cursor, dy, total);
+        mpwatchPlayBeep();
+    }
+    if (dx != 0 && cursor < count)
+    {
+        if (onlineStep(&rows[cursor], dx)) mpwatchPlayBeep();
+    }
+    s_cursor[s_sheet] = cursor;
+    if (result > 0)
+    {
+        if (cursor >= count) onlineStart(rows, count, cursor);
+        else onlineChoose(&rows[cursor]);
+    }
+    return 0;
+}
+
+Gfx *gevrOnlineFolderDraw(Gfx *DL, s32 vx, s32 vy, s32 vw, s32 vh)
+{
+    static const char *const titles[ONLINE_SHEETS] = { "Online", "Host a Game", "Open Games", "Join with a Code", "Voice" };
+    OnlineRow rows[ONLINE_ROWS];
+    FrontOptionRow shown[ONLINE_ROWS];
+    const char *start;
+    char info[96];
+    s32 count = onlineRows(s_sheet, rows, &start, info, sizeof(info));
+    s32 cursor = s_cursor[s_sheet];
+    s32 i;
+
+    for (i = 0; i < count; i++)
+    {
+        shown[i].label = rows[i].label;
+        shown[i].value = rows[i].value;
+        shown[i].dim = rows[i].dim;
+        shown[i].more = rows[i].more;
+    }
+    if (s_sheet == ONLINE_LIST && cursor < count && rows[cursor].id >= 0 && rows[cursor].id < ROW_QUICKPLAY)
+    {
+        /* a game under the cursor: what it is, on the info line */
+        GevrOnlineGame g;
+
+        if (gevrOnlineGameGet(rows[cursor].id, &g))
+        {
+            if (g.otherCampaign >= 0) snprintf(info, sizeof(info), "Another campaign: restart into it to join");
+            else snprintf(info, sizeof(info), "%s%s%s  A: Join  START: Watch", g.dedicated ? "Server. " : "", g.note,
+                          g.note[0] ? "." : "");
+        }
+    }
+    return frontMpOptionsDraw(DL, 0, titles[s_sheet], shown, count, cursor, start,
+                              s_sheet == ONLINE_HOST && gevrOnlineJoining(), info, vx, vy, vw, vh);
+}

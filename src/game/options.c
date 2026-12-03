@@ -33,8 +33,7 @@
  * (port/src/input.c); every PLAYER_1 in this file is a controller read.
  */
 #define PLAYER_1 gevrWatchController()
-extern void gevrLobbySessionStopped(void);
-extern void gevrRestartToLauncher(void);
+extern void gevrLeaveMatch(void);   /* port/include/gevr_resume.h */
 extern bool netIsActive(void);
 static void gevrMicOptionInput(void);
 static Gfx *gevrDrawMicOption(Gfx *gdl, s32 y);
@@ -824,8 +823,7 @@ void watch_screen0_navigation(void)
             }
             else
             {
-                gevrLobbySessionStopped();
-                gevrRestartToLauncher();
+                gevrLeaveMatch();
             }
             return;
         }

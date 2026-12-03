@@ -1,0 +1,83 @@
+"""The Online folder (docs/in-game-launcher.md, src/game/gevr_online.c), played on the
+hidden PC build with a player's pad and pointer:
+
+  a. Multiplayer's first screen has Online, which opens the folder;
+  b. Host a Game, then START: hosting, the pre-match lobby loaded once (the title
+     stage, one switch), its screen up (menu 26);
+  c. Join with a Code: the code typed as a keyboard types it (lower case, a word
+     in one go as a phone's keyboard commits it), Return joins it, upper case;
+  d. B (PREVIOUS) leaves the folder for Multiplayer's first screen;
+  e. a match left restarts the game to the folder (gevr_resume.txt "online",
+     gevrLeaveMatch): Multiplayer's page, the folder open, no press.
+Needs a PC build and the ROM, found as test_split_playtest.py finds them; without
+them it skips. Nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK): the code's
+lookup fails, which is not what is checked.
+"""
+import re
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from test_boot_straight import run
+from test_split_playtest import find_build, find_rom
+
+# the title's START presses to Multiplayer (the mode select's second row), then Online
+# (the pick's third row): the pointer there and A; window thousandths
+TO_FOLDER = ['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12000 pad start 100',
+             '14000 pad start 100', '16000 mouse 490 780', '16300 mouse 491 781', '17000 pad a 100',
+             '18500 mouse 290 578', '18800 mouse 291 579', '19500 pad a 100']
+ROW = {'host': 392, 'code': 513}   # the folder's rows, y in thousandths
+HOST = TO_FOLDER + [f'21000 mouse 300 {ROW["host"]}', f'21300 mouse 301 {ROW["host"] + 1}', '22000 pad a 100',
+                    '23500 pad start 100', '30000 quit']
+CODE = TO_FOLDER + [f'21000 mouse 300 {ROW["code"]}', f'21300 mouse 301 {ROW["code"] + 1}', '22000 pad a 100',
+                    '23500 mouse 300 330', '23800 mouse 301 331', '24500 pad a 100', '25500 text abcd', '25700 text 2345',
+                    '26500 key Return 100', '28000 quit']
+BACK = TO_FOLDER + ['21500 pad b 100', '23000 quit']
+
+
+def script(lines):
+    return '\n'.join(lines) + '\n'
+
+
+def main():
+    build, rom = find_build(), find_rom()
+    if not build or not rom:
+        print('SKIP: needs a PC build and the ROM (GEVR_PC_BUILD, GEVR_GE_ROM)')
+        return 0
+    temp = Path(tempfile.mkdtemp(prefix='gevr-online-folder-'))
+    failed = []
+
+    def check(name, ok, detail=''):
+        print(('PASS ' if ok else 'FAIL ') + name + (f' ({detail})' if detail else ''), flush=True)
+        if not ok:
+            failed.append(name)
+
+    code, log = run(build, rom, temp / 'host', script(HOST))
+    check('a. Online opens the folder', 'online: folder open' in log, f'exit {code}')
+    # gevr.log's lines are in out.txt too, there without the time: count each once
+    lines = list(dict.fromkeys(re.sub(r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ', '', l) for l in log.splitlines()))
+    hosted = next((i for i, l in enumerate(lines) if 'Match launched' in l), None)
+    switches = [l.split('switching to ')[1].strip() for l in lines[hosted or 0:] if 'stage: switching to' in l]
+    check('b. Host a Game, START: hosting', hosted is not None and 'online: host' in log)
+    check('b. the lobby loads once', switches == ['90'], f'switches after hosting: {", ".join(switches) or "none"}')
+    check('b. the lobby\'s screen is up', 'after menu=26' in log)
+    code, log = run(build, rom, temp / 'code', script(CODE))
+    check('c. the typed code, Return: joined, upper case', 'online: join ABCD2345' in log, f'exit {code}')
+    code, log = run(build, rom, temp / 'back', script(BACK))
+    check('d. B leaves the folder', 'online: folder closed' in log and 'Match launched' not in log, f'exit {code}')
+    code, log = run(build, rom, temp / 'resume', '9000 quit\n', {'gevr_resume.txt': f'online {int(time.time())}\n'})
+    check('e. a restart to "online": the folder on Multiplayer\'s page',
+          'resume: restarted to online' in log and 'online: folder open' in log and 'after menu=14' in log
+          and 'after menu=6' not in log and 'launcher: open' not in log, f'exit {code}')
+    if failed:
+        print(f'run folders kept: {temp}')
+    else:
+        shutil.rmtree(temp, ignore_errors=True)
+    print('FAIL' if failed else 'PASS: the Online folder hosts into the lobby, joins a typed code, and a match left comes back to it')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

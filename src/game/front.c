@@ -1137,17 +1137,27 @@ extern void netDisconnect(void);
 static s32 gevrJoinOpen = FALSE;
 /* couch co-op (2026-11-25): the mode select's Co-op, then the join page for it, then the party's menus */
 static s32 gevrJoinCoop = FALSE;
-/* Multiplayer's first screen offline: 1. Versus (the deathmatch options), 2. Co-op (the missions) */
+/* Multiplayer's first screen offline: 1. Versus (the deathmatch options), 2. Co-op (the missions), 3. Online */
 static s32 gevrModePickOpen = FALSE;
+enum { GEVR_PICK_VERSUS, GEVR_PICK_COOP, GEVR_PICK_ONLINE, GEVR_PICK_COUNT };
 #define GEVR_PICK_ROW_VERSUS 0x79
-#define GEVR_PICK_ROW_COOP   0x99
+#define GEVR_PICK_ROW_PITCH  0x20
+#define GEVR_PICK_ROW_Y(i)   (GEVR_PICK_ROW_VERSUS + (i) * GEVR_PICK_ROW_PITCH)
 
-static void gevrModePickShow(s32 coop)
+static void gevrModePickShow(s32 row)
 {
     gevrModePickOpen = TRUE;
     gevrJoinOpen = FALSE;
     cursor_h_pos = 0x60;
-    cursor_v_pos = (f32)((coop ? GEVR_PICK_ROW_COOP : GEVR_PICK_ROW_VERSUS) + 6);
+    cursor_v_pos = (f32)(GEVR_PICK_ROW_Y(row) + 6);
+}
+
+/* the row under the cursor */
+static s32 gevrModePickRow(void)
+{
+    s32 row = (s32)((cursor_v_pos - (f32)(GEVR_PICK_ROW_VERSUS - 9)) / (f32)GEVR_PICK_ROW_PITCH);
+
+    return row < 0 ? 0 : row >= GEVR_PICK_COUNT ? GEVR_PICK_COUNT - 1 : row;
 }
 
 /* Out of a couch co-op party's menus (to the folders or the mode select): the party ends here */
@@ -1167,7 +1177,22 @@ static void gevrCouchCoopLeave(void)
 #define GEVR_MP_SELECTABLE() (netIsActive() ? (joyGetControllerCount() >= 2) : (inputJoinDeviceCount() >= 1))
 #else
 #define GEVR_MP_PADS() joyGetControllerCount()
-#define GEVR_MP_SELECTABLE() (joyGetControllerCount() >= 2)
+/* a headset's Multiplayer is online (the Online folder) */
+#define GEVR_MP_SELECTABLE() (joyGetControllerCount() >= 2 || gevrOnlineAvailable())
+#endif
+#ifdef GEVR
+/* The Online folder (gevr_online.c, docs/in-game-launcher.md): Multiplayer's Online */
+extern s32 gevrOnlineFolderIsOpen(void);
+extern void gevrOnlineFolderOpen(void);
+extern void gevrOnlineFolderClose(void);
+extern s32 gevrOnlineFolderTick(void);
+extern Gfx *gevrOnlineFolderDraw(Gfx *DL, s32 vx, s32 vy, s32 vw, s32 vh);
+extern int gevrOnlineAvailable(void);
+extern int gevrOnlineInSession(void);
+extern int gevrOnlineShowPending(void);
+/* hosted or joined from the folder: its sheet stays up until the lobby, the match or the party's menus take over */
+static s32 gevrOnlineEntering = FALSE;
+static s32 gevrToOnline = FALSE;   /* to Multiplayer's page, the Online folder open */
 #endif
 
 Gfx* frontAddPreviousTabText(Gfx* DL);
@@ -3191,6 +3216,10 @@ void init_menu06_modeselect(void)
     gevrCouchCoopLeave();
     inputSeatsClear();
 #endif
+#ifdef GEVR
+    gevrOnlineEntering = FALSE;
+    gevrOnlineFolderClose();
+#endif
     gamemode = GAMEMODE_INTRO;
     tab_next_selected = FALSE;
     tab_prev_selected = FALSE;
@@ -3290,7 +3319,12 @@ void interface_menu06_modesel(void)
 #ifdef GEVR_FLAT
         if (!netIsActive())
         {
-            gevrModePickShow(FALSE);   /* Versus or Co-op first, then the join page */
+            gevrModePickShow(GEVR_PICK_VERSUS);   /* Versus, Co-op or Online first, then the join page */
+        }
+#elif defined(GEVR)
+        if (!netIsActive())
+        {
+            gevrOnlineFolderOpen();   /* a headset's Multiplayer: online */
         }
 #endif
         frontChangeMenu(MENU_MP_OPTIONS, FALSE);
@@ -4891,11 +4925,50 @@ void interface_menu0E_mpoptions(void)
     viSetZRange(100.0f, 10000.0f);
     viSetUseZBuf(0);
 
+#ifdef GEVR
+    if (gevrOnlineFolderIsOpen() || gevrOnlineEntering)
+    {
+        disable_all_switches(walletinst[0]);
+        set_item_visibility_in_objinstance(walletinst[0], SW_TABS, 1);
+        set_item_visibility_in_objinstance(walletinst[0], SW_PAPER, 1);
+        set_item_visibility_in_objinstance(walletinst[0], SW_OHMSS, 1);
+        set_item_visibility_in_objinstance(walletinst[0], SW_CONFIDENTIAL2, 1);
+        if (gevrOnlineEntering)
+        {
+            /* hosted or joined: the stage or the lobby's screen is on its way; a session that ended stays here */
+            if (!gevrOnlineInSession())
+            {
+                gevrOnlineEntering = FALSE;
+                gevrOnlineFolderOpen();
+            }
+            return;
+        }
+        switch (gevrOnlineFolderTick())
+        {
+            case 1:
+                gevrOnlineEntering = TRUE;
+                break;
+            case -1:
+                sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE2_SFX, NULL);
+#ifdef GEVR_FLAT
+                gevrModePickShow(GEVR_PICK_ONLINE);
+#else
+                frontChangeMenu(MENU_MODE_SELECT, 0);
+                setCursorPOSforMode(gamemode);
+#endif
+                break;
+            default:
+                break;
+        }
+        return;
+    }
+#endif
 #ifdef GEVR_FLAT
     if (gevrModePickOpen)
     {
         const s32 versus_ok = inputJoinDeviceCount() >= 2;
-        const s32 on_coop = cursor_v_pos >= (f32)(GEVR_PICK_ROW_COOP - 9);
+        const s32 row = gevrModePickRow();
+        const s32 on_coop = row == GEVR_PICK_COOP;
 
         tab_prev_highlight = frontCheckCursorOnPreviousTab();
         disable_all_switches(walletinst[0]);
@@ -4911,6 +4984,15 @@ void interface_menu0E_mpoptions(void)
             sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE2_SFX, NULL);
             frontChangeMenu(MENU_MODE_SELECT, 0);
             setCursorPOSforMode(gamemode);
+        }
+        else if (joyGetButtonsPressedThisFrame(PLAYER_1, START_BUTTON|Z_TRIG|A_BUTTON) && row == GEVR_PICK_ONLINE)
+        {
+            if (gevrOnlineAvailable())
+            {
+                gevrModePickOpen = FALSE;
+                gevrOnlineFolderOpen();
+                sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE_SFX, NULL);
+            }
         }
         else if (joyGetButtonsPressedThisFrame(PLAYER_1, START_BUTTON|Z_TRIG|A_BUTTON) && (on_coop || versus_ok))
         {
@@ -4941,7 +5023,7 @@ void interface_menu0E_mpoptions(void)
         {
             /* back to Versus or Co-op */
             inputSeatsClear();
-            gevrModePickShow(gevrJoinCoop);
+            gevrModePickShow(gevrJoinCoop ? GEVR_PICK_COOP : GEVR_PICK_VERSUS);
             sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE2_SFX, NULL);
         }
         else if (r == 1 && gevrJoinCoop)
@@ -5215,12 +5297,14 @@ void interface_menu0E_mpoptions(void)
 /* Multiplayer's first screen offline: Versus or Co-op (the tick: interface_menu0E_mpoptions) */
 static Gfx *gevrModePickDraw(Gfx *DL)
 {
-    static const struct { s32 y; const char *num; const char *label; const char *line; } rows[2] = {
-        { GEVR_PICK_ROW_VERSUS, "1.", "Versus", "Against each other." },
-        { GEVR_PICK_ROW_COOP,   "2.", "Co-op",  "The missions, together." },
+    static const struct { const char *num; const char *label; const char *line; } rows[GEVR_PICK_COUNT] = {
+        { "1.", "Versus", "Against each other." },
+        { "2.", "Co-op",  "The missions, together." },
+        { "3.", "Online", "Play over the internet." },
     };
-    const s32 on_coop = cursor_v_pos >= (f32)(GEVR_PICK_ROW_COOP - 9);
+    const s32 picked = gevrModePickRow();
     const s32 versus_ok = inputJoinDeviceCount() >= 2;
+    const s32 online_ok = gevrOnlineAvailable();
     s32 x;
     s32 y;
     s32 i;
@@ -5228,31 +5312,32 @@ static Gfx *gevrModePickDraw(Gfx *DL)
     x = 0x37;
     y = 0x5f;
     DL = frontPrintText(DL, &x, &y, (s8 *)"MULTIPLAYER:", ptrFontZurichBoldChars, ptrFontZurichBold, 0xff, viGetX(), viGetY(), 0, 0);
-    for (i = 0; i < 2; i++)
+    for (i = 0; i < GEVR_PICK_COUNT; i++)
     {
-        const s32 colour = (i == 0 && !versus_ok) ? 0x70 : 0xff;
+        const s32 colour = ((i == GEVR_PICK_VERSUS && !versus_ok) || (i == GEVR_PICK_ONLINE && !online_ok)) ? 0x70 : 0xff;
+        const s32 rowy = GEVR_PICK_ROW_Y(i);
         s32 h;
         s32 w;
 
         textMeasure(&h, &w, (char *)rows[i].label, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
-        if (on_coop == i && !tab_prev_highlight)
+        if (picked == i && !tab_prev_highlight)
         {
-            DL = microcode_constructor_related_to_menus(DL, 0x37, rows[i].y - 2, w + 0x4e, rows[i].y + 14, 0x32);
+            DL = microcode_constructor_related_to_menus(DL, 0x37, rowy - 2, w + 0x4e, rowy + 14, 0x32);
         }
         x = 0x39;
-        y = rows[i].y;
+        y = rowy;
         DL = frontPrintText(DL, &x, &y, (s8 *)rows[i].num, ptrFontZurichBoldChars, ptrFontZurichBold, colour, viGetX(), viGetY(), 0, 0);
         x = 0x4b;
-        y = rows[i].y;
+        y = rowy;
         DL = frontPrintText(DL, &x, &y, (s8 *)rows[i].label, ptrFontZurichBoldChars, ptrFontZurichBold, colour, viGetX(), viGetY(), 0, 0);
         x = 0x4b;
-        y = rows[i].y + 0x10;
+        y = rowy + 0x10;
         DL = frontPrintText(DL, &x, &y, (s8 *)rows[i].line, ptrFontZurichBoldChars, ptrFontZurichBold, 0x70, viGetX(), viGetY(), 0, 0);
     }
     if (!versus_ok)
     {
         x = 0x39;
-        y = 0xd1;
+        y = GEVR_PICK_ROW_Y(GEVR_PICK_COUNT) + 0x08;
         DL = frontPrintText(DL, &x, &y, (s8 *)"Versus needs a second controller.", ptrFontZurichBoldChars, ptrFontZurichBold, 0x70, viGetX(), viGetY(), 0, 0);
     }
     DL = frontAddPreviousTabText(DL);
@@ -5346,6 +5431,12 @@ Gfx * constructor_menu0E_mpoptions(Gfx *DL)
   #endif
   DL = frontSetupMenuBackground(DL);
   DL = microcode_constructor(DL);
+#ifdef GEVR
+  if (gevrOnlineFolderIsOpen() || gevrOnlineEntering) {
+    /* the sheet over the folder's paper (gevr_online.c) */
+    return gevrOnlineFolderDraw(DL, 0x30, 0x50, viGetX() - 0x60, viGetY() - 0x50 - 0x1c);
+  }
+#endif
 #ifdef GEVR_FLAT
   if (gevrModePickOpen) {
     return gevrModePickDraw(DL);
@@ -5791,7 +5882,7 @@ s32 frontPanelPointer(s32 slot, s32 *id, s32 *click)
     *id = -1;
     *click = 0;
     if (slot < 0 || slot >= MAX_PLAYER_COUNT) return 0;
-    if (!netIsActive() || slot != netGetLocalSlot())
+    if (slot != (netIsActive() ? netGetLocalSlot() : 0))
     {
         s_panelPointing[slot] = 0;
         return 0;
@@ -8461,6 +8552,7 @@ Gfx *frontMpOptionsDraw(Gfx *DL, s32 slot, const char *title, const FrontOptionR
     right = vx + vw - lay.tabw;
     scroll = frontMpOptionsScroll(s_mpOptScroll[slot], cursor, count, lay.shown);
     s_mpOptScroll[slot] = scroll;
+    frontPanelHitsBegin(slot);
 
     gDPPipeSync(DL++);
     gDPSetScissor(DL++, G_SC_NON_INTERLACE, vx, vy, vx + vw, vy + vh);
@@ -8498,6 +8590,7 @@ Gfx *frontMpOptionsDraw(Gfx *DL, s32 slot, const char *title, const FrontOptionR
         s32 vw2;
 
         y = ty + (lay.pitch - lay.line) / 2;
+        frontPanelHit(FRONT_HIT_ROW + i, left - 3, ty, right - 3, ty + lay.pitch);
         if (lit) DL = microcode_constructor_related_to_menus(DL, left - 3, y - 1, right - 3, y + lay.line, 0x101010E0);
         if (lay.compact)
         {
@@ -8550,12 +8643,15 @@ Gfx *frontMpOptionsDraw(Gfx *DL, s32 slot, const char *title, const FrontOptionR
     snprintf(value, sizeof(value), "%s|BACK", (char *)langGet(getStringID(LTITLE, TITLE_STR_06_PREVIOUS)));
     if (start != NULL)
     {
+        frontPanelHit(FRONT_HIT_OK, right, vy, vx + vw, vy + vh / 2);
+        frontPanelHit(FRONT_HIT_BACK, right, vy + vh / 2, vx + vw, vy + vh);
         DL = frontMpOptionsTab(DL, start, right, vy, vx + vw, vy + vh / 2, cursor == count, startdim);
         DL = microcode_constructor_related_to_menus(DL, right, vy + vh / 2, vx + vw, vy + vh / 2 + 1, 0x00000060);
         DL = frontMpOptionsTab(DL, value, right, vy + vh / 2, vx + vw, vy + vh, 0, 0);
     }
     else
     {
+        frontPanelHit(FRONT_HIT_BACK, right, vy, vx + vw, vy + vh);
         DL = frontMpOptionsTab(DL, value, right, vy, vx + vw, vy + vh, 0, 0);
     }
 
@@ -11414,7 +11510,27 @@ void menu_init(void)
                 menu_update = MENU_FILE_SELECT;
                 gevrNativePauseOpenPanel();
             }
+            else if (gevrResumeIs(GEVR_RESUME_ONLINE))
+            {
+                gevrToOnline = TRUE;   /* a match left: Multiplayer's Online folder */
+            }
         }
+    }
+    /* the Online folder, on Multiplayer's page: for the resume above, or for a join
+     * the online engine began at the title (an invite, a link); open before the
+     * page's first frame, which sends a lone pad back to the mode select */
+    if (gevrOnlineShowPending() && !gevrOnlineFolderIsOpen() && !gevrOnlineEntering)
+    {
+        gevrToOnline = TRUE;
+    }
+    if (gevrToOnline && !gevrInMatchLobby())
+    {
+        gevrToOnline = FALSE;
+#ifdef GEVR_FLAT
+        gevrModePickOpen = FALSE;
+#endif
+        gevrOnlineFolderOpen();
+        if (current_menu != MENU_MP_OPTIONS) menu_update = MENU_MP_OPTIONS;
     }
     /* the pre-match lobby: its screen, whatever the title stage started on (the legal screen at boot) */
     if (gevrInMatchLobby() && current_menu != MENU_MP_LOBBY && menu_update != MENU_MP_LOBBY &&

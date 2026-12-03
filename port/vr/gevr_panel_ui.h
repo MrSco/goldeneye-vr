@@ -81,7 +81,7 @@ inline int gevrDrawPanelWindow(const GevrPanelView &v, GevrPanelUi &ui, ImTextur
     const char *confirmTitle = v.online ? "Leave and close?" : "Close the game?";
     const char *confirmBtn = v.online ? "Leave" : "Close";
 #else
-    const char *leaveBtn = v.online ? "Leave to launcher" : "Back to launcher";
+    const char *leaveBtn = v.online ? "Leave match" : "Back to launcher";
     const char *confirmTitle = v.online ? "Leave session?" : "Return to launcher?";
     const char *confirmBtn = v.online ? "Leave" : "Return";
 #endif
@@ -89,7 +89,7 @@ inline int gevrDrawPanelWindow(const GevrPanelView &v, GevrPanelUi &ui, ImTextur
     ImGui::PopStyleColor();
     if (ui.focusLauncher) { ImGui::SetItemDefaultFocus(); ImGui::SetKeyboardFocusHere(-1); ui.focusLauncher = false; }
     const char *confirmMsg = v.online
-        ? "Disconnect from this match and return to the launcher?"
+        ? "Disconnect from this match?"
         : (v.note[0] ? v.note : "Return to the launcher?");
     if (gevrConfirmModal(confirmTitle, confirmMsg, confirmBtn) == 1) action = GEVR_PANEL_LAUNCHER;
     ImGui::End();

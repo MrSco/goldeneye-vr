@@ -11,6 +11,7 @@
 #ifdef GEVR_FLAT
 #include "gevr_keybinds_ui.h"
 #endif
+#include "gevr_resume.h"   /* a match left: the Online folder */
 #include "imgui/imgui_impl_opengl3.h"
 #include "vr_screen.h"
 #include "vr_log.h"
@@ -27,7 +28,7 @@
 #include "net_coop.h"
 #include "net_horde.h"
 extern "C" {
-void gevrLobbySessionStopped(void);void gevrRestartToLauncher(void);int bossGetStageNum(void);
+void gevrRestartToLauncher(void);int bossGetStageNum(void);
 int gevrPanelIsOpen(void);                       /* input.c: hold Menu */
 int lvlGetSelectedDifficulty(void);
 }
@@ -101,10 +102,15 @@ bool confirmJoin() {
     }
     return leave;
 }
+/* a match left for the Online folder, a mission for the launcher (gevr_resume.h) */
 void leaveToLauncher() {
     gevrNativePauseResume();
-    if(netIsActive())gevrLobbySessionStopped();   /* the goodbye: the host frees the slot at once */
-    gevrRestartToLauncher();
+    if(netIsActive())gevrLeaveMatch();else gevrRestartToLauncher();
+}
+/* a friend's lobby: the join saved (gevrFriendsSavePendingJoin), the new run's Online folder makes it */
+void leaveForFriend() {
+    gevrNativePauseResume();
+    if(netIsActive())gevrLeaveMatch();else gevrRestartTo(GEVR_RESUME_ONLINE);
 }
 void initialize() {
     context=ImGui::CreateContext();auto&io=ImGui::GetIO();io.IniFilename=nullptr;
@@ -311,7 +317,7 @@ extern "C" void gevrNativePauseRender(void) {
     if(scissorOn)glEnable(GL_SCISSOR_TEST);else glDisable(GL_SCISSOR_TEST);
     glClearColor(clear[0],clear[1],clear[2],clear[3]);glBindTexture(GL_TEXTURE_2D,(GLuint)boundTexture);
     vr_pointer_draw();ImGui::SetCurrentContext(previous);
-    if(joinFriend){leaveToLauncher();return;}
+    if(joinFriend){leaveForFriend();return;}
     if(panelAction==GEVR_PANEL_RESUME)gevrNativePauseResume();
     if(panelAction==GEVR_PANEL_LAUNCHER){vr_log("panel: back to the launcher");leaveToLauncher();return;}
 #ifdef GEVR_FLAT

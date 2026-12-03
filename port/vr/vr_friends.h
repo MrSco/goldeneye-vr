@@ -79,9 +79,8 @@ void gevrFriendsAnswerInvite(const GevrFriendInvite &invite, bool join);
  * data/gevr_pending_join.txt for the launcher the app restarts into. */
 const std::string &gevrFriendsJoinCode(void);
 bool gevrFriendsSavePendingJoin(const std::string &lobbyCode);
-/* The launcher's start: a join saved in a mission. */
+/* A join saved in a mission, or a link opened: the launcher's start, the game's title (the online engine). */
 void gevrFriendsLoadPendingJoin(void);
-bool gevrFriendsHasPendingJoin(void);   // a join link or an invite waiting for the launcher
 /* The last notice or error while it is fresh (10 s), or "". */
 const char *gevrFriendsFreshMessage(void);
 /* The privacy settings (VrFriendsShowDetail, VrFriendsAppearOffline,

@@ -403,12 +403,6 @@ void gevrFriendsAnswerInvite(const GevrFriendInvite &invite, bool join) {
     if (join) gevrFriendsJoin(invite.lobby);
 }
 
-bool gevrFriendsHasPendingJoin(void) {
-    FILE *f = fopen(pendingJoinPath().c_str(), "r");
-    if (f) fclose(f);
-    return f != nullptr;
-}
-
 void gevrFriendsLoadPendingJoin(void) {
     FILE *f = fopen(pendingJoinPath().c_str(), "r");
     if (!f) return;
@@ -506,7 +500,7 @@ bool gevrFriendsSavePendingJoin(const std::string &lobbyCode) {
     if (!f) return false;
     fprintf(f, "%s %lld\n", lobbyCode.c_str(), (long long)time(nullptr));
     fclose(f);
-    vr_log("friends: joining lobby %s from a mission; back to the launcher", lobbyCode.c_str());
+    vr_log("friends: joining lobby %s from a mission; to the Online folder", lobbyCode.c_str());
     s_joinCode.clear();
     return true;
 }
