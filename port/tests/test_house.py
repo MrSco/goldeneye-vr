@@ -1,6 +1,8 @@
 """The scanned home (docs/house-mixed-reality.md): its model and text form
 (port/src/gevr_house.c), where guards walk in it (port/src/gevr_house_nav.c), and
-its floor as linked triangles, the collision tiles' shape (port/src/gevr_house_tiles.c).
+its floor as linked triangles, the collision tiles' shape (port/src/gevr_house_tiles.c),
+and those added to a level's collision tiles (port/src/gevr_house_stan.c), read back by
+GoldenEye's own stan code: its room tables, the tile under a point, the walk between two.
 
 GEVR_HOUSE_PRIVATE=<a gevr_house.txt>: also walks a real scan (the owner's is kept
 out of the repo) and prints what each floor's rooms reach.
@@ -11,6 +13,7 @@ import shutil
 import subprocess
 import tempfile
 from gevr_testcc import sanitize
+from test_reinforcements import block
 
 ROOT = Path(__file__).resolve().parents[2]
 cc = shutil.which("gcc") or "gcc"
@@ -28,3 +31,24 @@ with tempfile.TemporaryDirectory(prefix="gevr-house-") as temp:
         exe = Path(temp) / name
         subprocess.run([cc, *flags, *[str(ROOT / s) for s in sources], "-lm", "-o", str(exe)], check=True)
         subprocess.run([str(exe), *args], check=True, timeout=120)
+
+    # the stan: GoldenEye's own functions, as they are in src/game/stan.c
+    stan = (ROOT / "src/game/stan.c").read_text(encoding="utf-8")
+    production = "\n\n".join(block(stan, s) for s in (
+        "void stanBuildRoomData(", "bool stanTileHasZeroArea(", "void getTileMidPoint(StandTile *tile, coord3d *out)\n{",
+        "f32 getShortest2dDispToInfTripleEdge(StandTile *tile, s32 start3index, f32 p_x, f32 p_z)\n{",
+        "f32 stanGetPositionYValue(", "int getRotationalDirectionBetween(", "s32 sub_GAME_7F0B07BC(",
+        "bool sub_GAME_7F0B0914(", "s32 walkTilesBetweenPoints_NoCallback(", "StandTile *stanFindTileBelowPos(coord3d *pos, u8 *rooms, f32 *yRtn)\n{"))
+    fixture = (ROOT / "port/tests/house_stan_native.c").read_text(encoding="utf-8")
+    source = Path(temp) / "house_stan_native.c"
+    source.write_text(fixture.replace("/* INSERT_STAN */", production), encoding="utf-8")
+    exe = Path(temp) / "house_stan_native"
+    game = ["-std=gnu11", "-O1", "-fms-extensions", "-Wno-builtin-declaration-mismatch", "-w"]
+    game += ["-D" + v for v in ("GEVR=1", "PLATFORM_64BIT=1", "_LANGUAGE_C=1", "VERSION=2", "VERSION_US=1", "LANG_US=1")]
+    game += ["-I" + str(ROOT / p) for p in (".", "port/include", "port/tests", "include", "src", "src/game")]
+    game += sanitize("-fsanitize=address,undefined", "-fno-sanitize-recover=all")
+    subprocess.run([cc, *game, str(source), *[str(ROOT / s) for s in (
+        "port/src/gevr_stage.c", "port/src/gevr_house.c", "port/src/gevr_house_nav.c",
+        "port/src/gevr_house_tiles.c", "port/src/gevr_house_stan.c")], "-lm", "-o", str(exe)], check=True)
+    subprocess.run([str(exe), *([os.environ["GEVR_HOUSE_PRIVATE"]] if os.environ.get("GEVR_HOUSE_PRIVATE") else [])],
+                   check=True, timeout=120)
