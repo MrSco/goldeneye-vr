@@ -200,9 +200,13 @@ work in both where it can. A mod that doesn't name any runs in both.
   mode, it doesn't start, as a missing mod doesn't: `CampaignMod` is cleared
   for the run, the cartridge's own campaign starts, the log says why, and
   the launcher shows "Hands On did not start: This mod is for VR."
-- **While it runs:** a headset's hold-the-right-stick switch between stereo
-  and the flat screen doesn't switch into a play mode the running mod leaves
-  out (the log says it stayed).
+- **While it runs:** neither a headset's hold-the-right-stick switch
+  (Stereo VR, Diorama, Flat screen) nor the in-game Play mode setting
+  switches into a play mode the running mod leaves out. Diorama plays in
+  VR. The refused switch shows the reason ("This mod is for VR") where the
+  view change would show, and the log says it stayed.
+- **Co-op watchers:** a player who joins to watch (docs/spectator.md) runs
+  the mod as well, so the check below covers it too.
 - **Co-op:** the host checks each joiner's HELLO input class (and each of
   its split-screen guests') against its mod campaign's play modes after the
   content check (so the joiner has the same mod build). One it doesn't run
