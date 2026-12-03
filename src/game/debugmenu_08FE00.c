@@ -1,4 +1,5 @@
 #include <ultra64.h>
+#include "debugmenu.h"   /* debmenu*: void, not the implicit int (the browser build traps on that) */
 
 #if defined(LEFTOVERDEBUG)
 // data

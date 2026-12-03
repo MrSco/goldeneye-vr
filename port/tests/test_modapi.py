@@ -665,7 +665,7 @@ def hands_placement():
     check(tick.index("gevrGripGestureTry(ctrl) ? 2 : 3;") < tick.index("gevrModApiGrip(ctrl, anchor, s_gevrGripGesture[ctrl] == 2)")
           and "get_cur_playernum() == netGetLocalSlot()" in tick[tick.index("s_gevrModGripDown[ctrl] ||"):],
           "a grip told once the game decided it, on the local player's tick")
-    check("#define GEVR_ACTION_MOD 1008" in game and "#define GEVR_ACTION_MOD              1008" in haptics_h
+    check("#define GEVR_ACTION_MOD 1010" in game and "#define GEVR_ACTION_MOD              1010" in haptics_h
           and '{ GEVR_ACTION_MOD,              "Mods"' in haptics, "a mod's pulses go through the player's Mods haptics row")
 
 

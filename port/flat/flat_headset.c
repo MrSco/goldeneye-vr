@@ -14,6 +14,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #ifdef _WIN32
@@ -25,6 +26,7 @@
 
 #include "gevr_locomotion.h"
 #include "gevr_static_mesh.h"
+#include "gevr_interp.h"
 
 /* --- Settings and state the VR layer defines (vr_openxr.cpp, vr_input.cpp,
  * vr_screen.cpp, vr_launcher.cpp), at their defaults ------------------- */
@@ -41,7 +43,7 @@ int VrPauseHub = false;
 #endif
 uint32_t VrRecommendedH = 0;
 uint32_t VrRecommendedW = 0;
-int VrScreenCurved = 0;
+float VrScreenCurve = 0.0f;
 float VrScreenDistance = 2.5f;
 float VrScreenFov = 60.0f;
 float VrScreenHeight = 0.0f;
@@ -80,7 +82,11 @@ long long gevrFlatNowNs(void)
  * late; a high-resolution waitable timer wakes within a fraction of 1 ms. */
 static void flatSleepUntil(long long t)
 {
-#ifdef _WIN32
+#ifdef GEVR_WEB
+	/* Browser main thread is paced by requestAnimationFrame; never block-sleep. */
+	(void)t;
+	return;
+#elif defined(_WIN32)
 	static HANDLE timer;
 	const long long now = gevrFlatNowNs();
 	if (t <= now) return;
@@ -136,6 +142,8 @@ extern struct GevrFlatLook g_gevrFlatLook;                   /* bondview2.c: the
 extern int flatHighRefreshWanted(void);                      /* flat_window.cpp */
 extern int flatScreenHz(void);                               /* flat_window.cpp */
 extern int gfx_flat_redraw_frame(const float *delta);        /* gfx_pc.cpp */
+extern int gfx_flat_redraw_views(const float *moves, unsigned mask);   /* gfx_pc.cpp */
+extern int gfx_flat_views_kept(void);                        /* gfx_pc.cpp */
 extern void inputMousePeekLookDeg(f32 *dxdeg, f32 *dydeg);   /* input.c */
 extern u64 sysGetMicroseconds(void);
 void flatLookDelta(float yaw, float pitch, float out[16]);
@@ -296,13 +304,64 @@ void flatLookDelta(float yaw, float pitch, float out[16])
 	}
 }
 
+/* A game frame's picture begins (gfx_pc.cpp, the flat pass): what moves on its own is
+ * shown where the delayed timeline has it (gevr_interp.h), when frames between game
+ * frames are drawn at all. */
+void flatInterpFrameBegin(int keep)
+{
+	const int hz = flatScreenHz();
+	const int64_t period = (hz > 61) ? (1000000000LL / hz) : FLAT_FRAME_NS;
+	const int64_t now = s_flatFrameTimeNs ? s_flatFrameTimeNs : (int64_t)gevrFlatNowNs();
+	static int off = -1;   /* a test's control run: GEVR_INTERP_OFF, only the camera moves between ticks */
+	if (off < 0) off = getenv("GEVR_INTERP_OFF") != NULL;
+	/* the walk's clock, when the walk took this tick's camera (one view: flatCameraWorld);
+	 * split screen leaves its history as the last single view had it */
+	if (s_flatLoco.count > 0) {
+		gevrInterpAlignFresh(s_flatLoco.anchorTime, (uint32_t)s_flatLoco.anchorSequence,
+		                     (uint32_t)s_flatLoco.poses[s_flatLoco.count - 1].sequence);
+	}
+	gevrInterpFrameBegin(now, period, keep && !off && flatHighRefreshWanted());
+}
+
+/* A views frame (docs/high-refresh.md): no one view the mouse turns, so split screen's
+ * views, a spectator's, third person's and a cutscene's: each view's camera as the
+ * interpolator has it on the delayed timeline, as what it sees. redraw 0: the game
+ * frame about to be drawn, 1: a refresh (after gevrInterpRedrawPrepare). Returns the
+ * views whose camera moves (a bit each), or -1 when it is not a views frame. */
+int flatInterpViewMoves(int redraw, float out[GEVR_INTERP_VIEWS * 16])
+{
+	unsigned mask = 0;
+	if (g_gevrFlatLook.ok || !gevrInterpEnabled()) return -1;
+	for (int v = 0; v < GEVR_INTERP_VIEWS; v++) {
+		if (gevrInterpViewDelta(v, redraw, out + v * 16)) mask |= 1u << v;
+	}
+	return (int)mask;
+}
+
+/* whether the frame pump can ask for frames between ticks */
+static int flatRedrawable(void)
+{
+	return g_gevrFlatLook.ok || (gfx_flat_views_kept() && gevrInterpViewsPaired() != 0);
+}
+
 /* the frame pump's frame between game frames (gfx_pc.cpp gfx_vr_redraw_frame) */
 int flatRedrawFrame(void)
 {
 	const struct GevrFlatLook *l = &g_gevrFlatLook;
 	float mx = 0.0f, my = 0.0f, delta[16];
 
-	if (l->ok && flatHighRefreshWanted()) {
+	if (!l->ok && flatHighRefreshWanted() && gfx_flat_views_kept()) {
+		static float moves[GEVR_INTERP_VIEWS * 16];
+		gevrInterpRedrawPrepare(s_flatFrameTimeNs ? s_flatFrameTimeNs : (int64_t)gevrFlatNowNs());
+		const int mask = flatInterpViewMoves(1, moves);
+		if (mask > 0 && gfx_flat_redraw_views(moves, (unsigned)mask)) {
+			s_flatStatRedraw++;
+			s_flatTitleRedraw++;
+			flatStatsNotePresent(gevrFlatNowNs());
+			return 1;
+		}
+	} else if (l->ok && flatHighRefreshWanted()) {
+		gevrInterpRedrawPrepare(s_flatFrameTimeNs ? s_flatFrameTimeNs : (int64_t)gevrFlatNowNs());
 		float t = (float)(sysGetMicroseconds() - l->stampUs) / 16667.0f;   /* sixtieths since the tick */
 		if (t < 0.0f) t = 0.0f;
 		if (t > 2.0f) t = 2.0f;
@@ -340,7 +399,7 @@ bool vr_begin_frame_and_update_poses(void)
 
 #ifndef GEVR_HEADLESS
 	s_flatFrameTimeNs = (int64_t)now;
-	if (!s_flatRedrawFailed && g_gevrFlatLook.ok && flatHighRefreshWanted() && !gevrServerIdle()) {
+	if (!s_flatRedrawFailed && flatRedrawable() && flatHighRefreshWanted() && !gevrServerIdle()) {
 		return true;   /* a frame to draw: a game frame if one is due, else flatRedrawFrame */
 	}
 	s_flatRedrawFailed = 0;
@@ -376,6 +435,8 @@ int vr_get_internal_render_width(void) { return g_internalRenderWidth; }
 int vr_get_internal_render_height(void) { return g_internalRenderHeight; }
 void vr_align_with_game_angle(float target_game_angle) { (void)target_game_angle; }
 int vr_passthrough_supported(void) { return 0; }
+/* Mixed reality: port/vr/vr_mr.cpp itself, without its GL (a flat screen's spectator
+ * watches the Diorama too, docs/spectator.md) */
 int vr_eye_msaa_supported(void) { return 0; }   /* the settings table's anti-aliasing row (gevr_settings.c) */
 float vr_render_scale(void) { return RENDER_SCALE; }   /* its Resolution row, a headset's only */
 float vr_render_scale_max(void) { return 2.0f; }
@@ -383,14 +444,19 @@ int vr_headset_class(void) { return 0; }   /* gevr_settings.h GEVR_HMD_OTHER: no
 int vr_screen_curve_supported(void) { return 0; }
 void vr_screen_grab(int active) { (void)active; }
 void vr_screen_recenter(void) { }
+void vr_screen_recenter_unless_in_view(float maxDeg) { (void)maxDeg; }
+int gevrVrPlayDirToCamera(const float in[3], float out[3]) { (void)in; (void)out; return 0; }
 void vr_screen_resize(float dist, float fov) { (void)dist; (void)fov; }
 int vr_spacewarp_setting_on(void) { return 0; }
 int vr_spacewarp_supported(void) { return 0; }
 
 int gevrVrReady(void) { return 0; }
+int gevrVrPointerHand(void) { return 1; }
 int gevrVrSessionFocused(void) { return 1; }
 #ifdef GEVR_HEADLESS
 const char *gevrHmdName(void) { return "server"; }
+#elif defined(GEVR_WEB)
+const char *gevrHmdName(void) { return "web"; }
 #else
 const char *gevrHmdName(void) { return "desktop"; }
 #endif

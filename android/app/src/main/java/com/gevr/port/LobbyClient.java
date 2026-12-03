@@ -96,8 +96,8 @@ final class LobbyClient {
         String[] fields = raw.split("\\|", -1);
         switch (fields[0]) {
             case "create": {
-                // create|visibility|name|version|stage|weapons|maxPlayers[|vrOnly[|campaign]]
-                if (fields.length < 7 || fields.length > 9) return;
+                // create|visibility|name|version|stage|weapons|maxPlayers[|vrOnly[|campaign[|transport]]]
+                if (fields.length < 7 || fields.length > 10) return;
                 stop();
                 name = fields[2];
                 lastKeepalive = SystemClock.elapsedRealtime();
@@ -118,7 +118,9 @@ final class LobbyClient {
                 devices = null;
                 if (vrOnly >= 0) pendingCreate.put("vrOnly", vrOnly == 1);
                 // the game's campaign (gevr_romlayout.h GEVR_CAMPAIGN_*): a ROM hack's co-op game says which
-                if (fields.length == 9) pendingCreate.put("campaign", Integer.parseInt(fields[8]));
+                if (fields.length >= 9) pendingCreate.put("campaign", Integer.parseInt(fields[8]));
+                // what the host speaks ("both": it answers a browser's WebRTC offer too); none is juice
+                if (fields.length == 10 && validTransport(fields[9])) pendingCreate.put("transport", fields[9]);
                 registerPending();
                 break;
             }
@@ -206,11 +208,13 @@ final class LobbyClient {
                 }
                 break;
             case "list": {
-                // list|version[|inputClass[|hideFlat]]: a flat player is not shown "VR players
-                // only" games; a VR player may hide games with flat players in them
+                // list|version[|inputClass[|hideFlat[|transport]]]: a flat player is not shown "VR
+                // players only" games; a VR player may hide games with flat players in them;
+                // a build that speaks WebRTC ("both") is shown browser-hosted games too
                 int version = Integer.parseInt(fields[1]);
                 String input = fields.length >= 3 && !fields[2].isEmpty() ? "&inputClass=" + Integer.parseInt(fields[2]) : "";
                 if (fields.length >= 4 && "1".equals(fields[3])) input += "&hideFlat=1";
+                if (fields.length >= 5 && validTransport(fields[4])) input += "&transport=" + fields[4];
                 JSONArray rows = http("GET", BASE + "?version=" + version + input, null, "").getJSONArray("lobbies");
                 events.add("LIST_BEGIN");
                 for (int i = 0; i < rows.length(); i++) {
@@ -238,11 +242,65 @@ final class LobbyClient {
                 int version = Integer.parseInt(fields[2]);
                 JSONObject body = new JSONObject().put("version", version);
                 if (fields.length == 4 && !fields[3].isEmpty()) body.put("inputClass", Integer.parseInt(fields[3]));
+                // JOINED's last field: what the host speaks, so the launcher picks the link
+                String hostTransport = lobbyTransport(requestedCode, version);
                 JSONObject result = http("POST", BASE + "/" + requestedCode + "/joins", body, "");
                 joinId = result.getString("id");
                 joinToken = result.getString("joinToken");
                 code = requestedCode;
-                events.add("JOINED|" + joinId + "|" + relayCredentials(new JSONObject().put("id", joinId), joinToken));
+                events.add("JOINED|" + joinId + "|" + relayCredentials(new JSONObject().put("id", joinId), joinToken) + "|" + hostTransport);
+                break;
+            }
+            case "quickplay": {
+                // quickplay|version|inputClass[|hideFlat[|campaign[|transport]]] (pc_lobby.cpp's):
+                // the service picks the best open game, or says to host one
+                int version = Integer.parseInt(fields[1]);
+                String inputClass = fields.length >= 3 ? fields[2] : "";
+                boolean hideFlat = fields.length >= 4 && "1".equals(fields[3]);
+                int campaign = fields.length >= 5 && !fields[4].isEmpty() ? Integer.parseInt(fields[4]) : 0;
+                String transport = fields.length >= 6 && validTransport(fields[5]) ? fields[5] : "";
+                JSONObject body = new JSONObject().put("version", version).put("campaign", campaign);
+                if (!inputClass.isEmpty()) body.put("inputClass", Integer.parseInt(inputClass));
+                if (hideFlat) body.put("hideFlat", true);
+                if (!transport.isEmpty()) body.put("transport", transport);
+                try {
+                    JSONObject reply = http("POST", BASE + "/quickplay", body, "");
+                    String action = reply.optString("action", "");
+                    String roomCode = reply.optString("code", "");
+                    if ("join".equals(action) && !roomCode.isEmpty()) {
+                        events.add("QUICKPLAY_JOIN|" + roomCode + "|" + clean(reply.optString("name", "")));
+                        break;
+                    }
+                    if ("host".equals(action)) {
+                        events.add("QUICKPLAY_HOST");
+                        break;
+                    }
+                } catch (HttpException e) {
+                    // an older service: the best of the list, as pc_lobby.cpp does
+                }
+                String query = "?version=" + version;
+                if (!inputClass.isEmpty()) query += "&inputClass=" + Integer.parseInt(inputClass);
+                if (hideFlat) query += "&hideFlat=1";
+                if (!transport.isEmpty()) query += "&transport=" + transport;
+                JSONArray rows = http("GET", BASE + query, null, "").getJSONArray("lobbies");
+                String bestCode = "", bestName = "";
+                int bestScore = -1;
+                for (int i = 0; i < rows.length(); i++) {
+                    JSONObject row = rows.getJSONObject(i);
+                    int rowPlayers = row.optInt("players", 0), rowMax = row.optInt("maxPlayers", 0);
+                    String rowCode = row.optString("code", "");
+                    String rowPhase = row.optString("phase", "waiting");
+                    if (rowCode.isEmpty() || rowMax <= 0 || rowPlayers >= rowMax || row.optInt("campaign", 0) != campaign) continue;
+                    // populated open rooms first, then dedicated servers, then waiting lobbies
+                    int score = rowPlayers * 100 + (row.optBoolean("dedicated", false) ? 25 : 0)
+                            + ("warmup".equals(rowPhase) || "lobby".equals(rowPhase) ? 10 : 0);
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestCode = rowCode;
+                        bestName = clean(row.optString("name", ""));
+                    }
+                }
+                events.add(bestCode.isEmpty() ? "QUICKPLAY_HOST" : "QUICKPLAY_JOIN|" + bestCode + "|" + bestName);
                 break;
             }
             case "offer": {
@@ -543,6 +601,20 @@ final class LobbyClient {
         forget();
         events.add("LOBBY_LOST|" + lostCode + "|" + clean(e.getMessage()));
         return true;
+    }
+
+    private static boolean validTransport(String t) { return "juice".equals(t) || "webrtc".equals(t) || "both".equals(t); }
+
+    /** What a game's host speaks (GET /v1/lobbies/:code): "webrtc" for a browser host, "both"
+     *  or "juice" for a native one. An older service or a failed look-up: juice, as every host
+     *  spoke before. */
+    private String lobbyTransport(String lobbyCode, int version) {
+        try {
+            String t = http("GET", BASE + "/" + lobbyCode + "?version=" + version, null, "").optString("transport", "juice");
+            return validTransport(t) ? t : "juice";
+        } catch (Exception e) {
+            return "juice";
+        }
     }
 
     static final class HttpException extends Exception {

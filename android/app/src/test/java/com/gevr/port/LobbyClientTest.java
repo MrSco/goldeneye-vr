@@ -30,7 +30,7 @@ import static org.junit.Assert.*;
 public class LobbyClientTest {
     private static final List<FakeConnection> requests = new ArrayList<>();
     private static int putStatus, getStatus, deleteStatus, postStatus, turnStatus;
-    private static String failureBody, hostRequests, listedLobbies;
+    private static String failureBody, hostRequests, listedLobbies, lookedUpLobby, quickPlayReply;
     private static CountDownLatch removalGate;
     private LobbyClient client;
     private ScheduledExecutorService executor;
@@ -51,6 +51,8 @@ public class LobbyClientTest {
         failureBody = "{\"error\":\"Lobby idle timeout\"}";
         hostRequests = "[]";
         listedLobbies = "[]";
+        lookedUpLobby = "{\"code\":\"ABCDEFGH\",\"name\":\"A\"}";   // an older service: no transport
+        quickPlayReply = null;
         removalGate = null;
         client = new LobbyClient();
         ((ScheduledExecutorService) get("worker")).shutdownNow();
@@ -166,10 +168,11 @@ public class LobbyClientTest {
         assertEquals("version=26", requests.get(0).getURL().getQuery());
         requests.clear();
         command("join|abcdefgh|26|1");
-        assertEquals(1, new JSONObject(requests.get(0).body.toString("UTF-8")).getInt("inputClass"));
+        assertEquals("/v1/lobbies/ABCDEFGH", requests.get(0).getURL().getPath());   // the host's transport first
+        assertEquals(1, new JSONObject(requests.get(1).body.toString("UTF-8")).getInt("inputClass"));
         requests.clear();
         command("join|abcdefgh|26");
-        assertFalse(new JSONObject(requests.get(0).body.toString("UTF-8")).has("inputClass"));
+        assertFalse(new JSONObject(requests.get(1).body.toString("UTF-8")).has("inputClass"));
     }
 
     @Test public void devicesGoWithTheHeartbeat() throws Exception {
@@ -327,12 +330,70 @@ public class LobbyClientTest {
         turnStatus = 503;
         failureBody = "{\"error\":\"Monthly relay budget used; direct connections only\"}";
         command("join|abcdefgh|10");
-        assertEquals("JOINED|join-1||", client.event());
+        assertEquals("JOINED|join-1|||juice", client.event());
         assertEquals("", client.event());
-        assertEquals("/v1/lobbies/ABCDEFGH/turn", requests.get(1).getURL().getPath());
+        assertEquals("/v1/lobbies/ABCDEFGH/turn", requests.get(2).getURL().getPath());
         turnStatus = 200;
         command("join|abcdefgh|10");
-        assertEquals("JOINED|join-1|relay-user|relay-pass", client.event());
+        assertEquals("JOINED|join-1|relay-user|relay-pass|juice", client.event());
+    }
+
+    @Test public void joinSaysWhatTheHostSpeaks() throws Exception {
+        lookedUpLobby = "{\"code\":\"ABCDEFGH\",\"transport\":\"webrtc\"}";   // a browser host
+        command("join|abcdefgh|30|0");
+        assertEquals("JOINED|join-1|relay-user|relay-pass|webrtc", client.event());
+        assertEquals("version=30", requests.get(0).getURL().getQuery());
+        lookedUpLobby = "{\"transport\":\"both\"}";
+        command("join|abcdefgh|30|0");
+        assertEquals("JOINED|join-1|relay-user|relay-pass|both", client.event());
+        getStatus = 404;   // the look-up failed: juice, as every host spoke before
+        command("join|abcdefgh|30|0");
+        assertEquals("JOINED|join-1|relay-user|relay-pass|juice", client.event());
+    }
+
+    @Test public void createAndListCarryTheTransport() throws Exception {
+        command("create|public|A's game|30|1|2|4|0|0|both");
+        assertEquals("both", new JSONObject(requests.get(0).body.toString("UTF-8")).getString("transport"));
+        requests.clear();
+        command("create|public|A's game|30|1|2|4|0|0|nonsense");
+        assertFalse(new JSONObject(requests.get(requests.size() - 1).body.toString("UTF-8")).has("transport"));   // after the old lobby's DELETE
+        requests.clear();
+        command("create|public|A's game|30|1|2|4|0|0");   // a build without WebRTC: no field
+        assertFalse(new JSONObject(requests.get(requests.size() - 1).body.toString("UTF-8")).has("transport"));   // after the old lobby's DELETE
+        requests.clear();
+        command("list|30|0|0|both");
+        assertEquals("version=30&inputClass=0&transport=both", requests.get(0).getURL().getQuery());
+        requests.clear();
+        command("list|30|0|1|");
+        assertEquals("version=30&inputClass=0&hideFlat=1", requests.get(0).getURL().getQuery());
+    }
+
+    @Test public void quickPlayJoinsOrHosts() throws Exception {
+        quickPlayReply = "{\"action\":\"join\",\"code\":\"WXYZ2345\",\"name\":\"Bond|s game\",\"transport\":\"both\"}";
+        command("quickplay|30|1|0|0|both");
+        assertEquals("QUICKPLAY_JOIN|WXYZ2345|Bond s game", client.event());
+        JSONObject body = new JSONObject(requests.get(0).body.toString("UTF-8"));
+        assertEquals("/v1/lobbies/quickplay", requests.get(0).getURL().getPath());
+        assertEquals("both", body.getString("transport"));
+        assertEquals(1, body.getInt("inputClass"));
+        assertEquals(0, body.getInt("campaign"));
+        quickPlayReply = "{\"action\":\"host\"}";
+        command("quickplay|30|1|0|0|both");
+        assertEquals("QUICKPLAY_HOST", client.event());
+        // an older service (no /quickplay): the best open game of the list
+        requests.clear();
+        quickPlayReply = null;
+        postStatus = 404;
+        listedLobbies = "[{\"code\":\"EMPTY234\",\"name\":\"Empty\",\"players\":1,\"maxPlayers\":4,\"phase\":\"waiting\"},"
+                + "{\"code\":\"FULL2345\",\"name\":\"Full\",\"players\":4,\"maxPlayers\":4,\"phase\":\"warmup\"},"
+                + "{\"code\":\"BUSY2345\",\"name\":\"Busy\",\"players\":3,\"maxPlayers\":8,\"phase\":\"warmup\"},"
+                + "{\"code\":\"HACK2345\",\"name\":\"Hack\",\"players\":5,\"maxPlayers\":8,\"campaign\":2}]";
+        command("quickplay|30|1|0|0|both");
+        assertEquals("QUICKPLAY_JOIN|BUSY2345|Busy", client.event());
+        assertEquals("version=30&inputClass=1&transport=both", requests.get(1).getURL().getQuery());
+        listedLobbies = "[]";
+        command("quickplay|30|1|0|0|both");
+        assertEquals("QUICKPLAY_HOST", client.event());
     }
 
     @Test public void hostOffersPeersWithoutRelayCredentials() throws Exception {
@@ -381,6 +442,8 @@ public class LobbyClientTest {
         @Override public InputStream getInputStream() {
             String path = url.getPath();
             String json = "GET".equals(method) && path.endsWith("/v1/lobbies") ? "{\"lobbies\":" + listedLobbies + "}" :
+                "GET".equals(method) && path.matches("/v1/lobbies/[A-Z0-9]{8}") ? lookedUpLobby :
+                "POST".equals(method) && path.endsWith("/quickplay") && quickPlayReply != null ? quickPlayReply :
                 "GET".equals(method) ? "{\"requests\":" + hostRequests + "}" :
                 path.endsWith("/turn") ? "{\"username\":\"relay-user\",\"credential\":\"relay-pass\"}" :
                 path.endsWith("/joins") ? "{\"id\":\"join-1\",\"joinToken\":\"join-token\"}" :

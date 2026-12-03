@@ -112,6 +112,7 @@ void gevrBeanModelApply(void*,const char*){loads++;}
 void apply(){void* objheader=nullptr;const char* name="Gak47Z";const int modModel=0; /* HOOK */ }
 static bool grips[2]; bool get_button_state(int hand,const char*){return grips[hand];}
 void vrSettingsSave(){}
+static int toasts=0; void gevrNotifyModeChange(const char*){toasts++;}
 void shortcutTick(unsigned now,bool rclick){ /* SHORTCUT */ }
 struct Player {int healthshowtime,damageshowtime,healthdamagetype,bonddead,watch_animation_state,mpmenuon,healthdisplaytime;
     float bondhealth,bondarmour,oldhealth,oldarmour,apparenthealth,apparentarmour;struct {float x,z;} bondshotspeed;} player;
@@ -151,7 +152,7 @@ int main(int argc,char** argv){
     baseline=clears;
     /* the settings row's Bean toggle: port/tests/test_settings_table.py */
     apply();assert(loads==1);gevrGexPendingFile=&player;apply();assert(loads==1);
-    grips[0]=true;shortcutTick(100,true);shortcutTick(1099,true);assert(!enabled);shortcutTick(1100,true);assert(enabled);
+    grips[0]=true;shortcutTick(100,true);shortcutTick(1099,true);assert(!enabled&&toasts==0);shortcutTick(1100,true);assert(enabled&&toasts==1);
     shortcutTick(4000,true);assert(enabled);shortcutTick(4001,false);grips[1]=true;shortcutTick(5000,true);shortcutTick(7000,true);assert(enabled);
     for(auto& d:g_HealthDisplayDurations)d={0,5,20};
     for(int bits=0;bits<8;bits++)for(int face=0;face<3;face++)for(int r=0;r<2;r++){

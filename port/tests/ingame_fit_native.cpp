@@ -257,15 +257,21 @@ int main() {
     VrRagdolls = VrDismemberment = 1; VrBodySlots = 1; VrMotionThrowing = VrForcePull = 1; VrGexGuns = 1;
     VrRefreshRate = 120; VrSpaceWarp = -1;
     s_hmdClass = GEVR_HMD_QUEST3;   // the Quest 3's Auto values, the widest ("Auto (16x)")
-    VrPlayMode = 0; VrThirdPerson = 1;
+    VrPlayMode = 0; VrThirdPerson = 1; VrMixedReality = 0;
     sweep(false, "solo, flat, third person");
-    VrPlayMode = 1;
+    VrPlayMode = 1; VrMixedReality = 0;
     sweep(false, "solo, stereo");
+    VrPlayMode = 1; VrMixedReality = 2; VrMrDioramaRoofCut = 1;
+    sweep(false, "solo, diorama, dollhouse");
+    VrMixedReality = 0;
     VrPlayMode = 0; s_net = 1; s_host = 1; s_coop = 1; s_netFast = 1;
     sweep(true, "online, co-op host");
     s_host = 0; s_coop = 0; s_netSpeed = 4;
     sweep(true, "online, deathmatch joiner");
-    settingsFitFail(screens == 4 * GEVR_SEC_COUNT, "every section of both in-game screens, in four states");
+    s_permSpec = 1; VrPlayMode = 1; VrMixedReality = 2; VrMrDioramaRoofCut = 1;
+    sweep(true, "online, permanent spectator, diorama");
+    s_permSpec = 0; VrMixedReality = 0;
+    settingsFitFail(screens == 6 * GEVR_SEC_COUNT, "every section of both in-game screens, in six states");
     // the online tabs: Rules (mpmenu.c's rules and the table's fun switches), Player, Audio,
     // as the host (all theirs) and as a joiner (the host's greyed with their reason)
     int online = 0;

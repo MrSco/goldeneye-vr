@@ -60,8 +60,16 @@ GevrPanelUi panelUi;
 GevrFriendsUiState friendsUi;
 #ifdef GEVR_FLAT
 GevrKeybindUiState keybindUi;
-void drawPauseKbm() { gevrDrawKbmPage(gevrKeybindLive(), keybindUi, VrCampaign); }
-void drawPauseGamepad() { gevrDrawGamepadPage(gevrKeybindLive(), keybindUi, VrCampaign); }
+/* the pause has room for one binds table: the spectator's while watching a match (docs/spectator.md) */
+extern "C" int gevrSpecActive(void);
+void drawPauseKbm() {
+    keybindUi.tables = gevrSpecActive() ? GEVR_KEYBIND_TABLES_SPECTATOR : GEVR_KEYBIND_TABLES_PLAY;
+    gevrDrawKbmPage(gevrKeybindLive(), keybindUi, VrCampaign);
+}
+void drawPauseGamepad() {
+    keybindUi.tables = gevrSpecActive() ? GEVR_KEYBIND_TABLES_SPECTATOR : GEVR_KEYBIND_TABLES_PLAY;
+    gevrDrawGamepadPage(gevrKeybindLive(), keybindUi, VrCampaign);
+}
 #endif
 // The Friends side panel here: joining leaves the mission (the launcher joins),
 // and inviting needs this match's lobby to be open.
@@ -210,10 +218,11 @@ extern "C" void gevrNativePauseRender(void) {
     } else {
     GevrPauseView view;view.horde=netHordeActive()!=0;view.hordeDefeated=gevrHordeDefeated()!=0;view.coop=netCoopActive()!=0;view.host=netIsHost();view.capacity=view.coop?4:netGetMaxPlayers();
     view.canStart=!view.coop&&gevrPauseActionAvailable("START MATCH");
-    view.soloWarmup=!view.coop&&netGetConnectedPlayerCount()==1;
+    view.soloWarmup=!view.coop&&netGetContenderCount()==1;
     view.startRequested=netHostStartRequested()!=0;view.rosterReady=netRoundRosterReady()!=0;
     view.voting=gevrNetConfigGet(CFG_NEXT_ROUND)==NET_NEXT_VOTE;view.warmup=netGetPhase()==NET_PHASE_WARMUP;
     view.canReturn=!view.coop&&gevrPauseActionAvailable("RETURN TO LOBBY");view.countdown=netCountdownSecondsLeft();view.localReady=netLocalReady()!=0;
+    view.localWatcher=gevrLocalIsPermanentSpectator()!=0;   /* int: net_core.c's bool is not C++'s (test_net_bool_abi.py) */
     view.settings=gevrSettingsLive();
 #ifdef GEVR_FLAT
     view.settings.drawKbm=drawPauseKbm;
@@ -261,10 +270,15 @@ extern "C" void gevrNativePauseRender(void) {
     }
     gevrPauseLocalGauges(view.gauges);
     gevrPauseLocalRadar(&view.radar);
+    view.spectators=netGetSpectatorCount();
+    const int leadSpec=netGetLeadSpectatorSlot();
     const NetMsgLobbyState*lobby=netGetLobbyState();
     for(int slot=0;slot<(view.coop?4:8);slot++)if(netLobbySlotConnected(slot)) {
         auto&p=view.players[view.count++];snprintf(p.name,sizeof(p.name),"%s",netGetSlotName(slot)?netGetSlotName(slot):"Player");
-        p.slot=slot;p.loaded=lobby->slots[slot].loaded!=0;p.spectator=lobby->slots[slot].spectator!=0;p.canKick=netHostCanKickPlayer(slot)!=0;p.bot=lobby->slots[slot].is_bot!=0;
+        p.slot=slot;p.loaded=lobby->slots[slot].loaded!=0;p.spectator=lobby->slots[slot].spectator!=0;
+        p.permanentSpectator=netSlotIsPermanentSpectator(slot);p.director=(slot==leadSpec);
+        p.watchNext=netSlotWantsToWatch(slot)!=0;   /* a player's WATCH NEXT ROUND (net_core.c netRetireWatchers) */
+        p.canKick=netHostCanKickPlayer(slot)!=0;p.bot=lobby->slots[slot].is_bot!=0;
         snprintf(p.character,sizeof(p.character),"%s",netCharacterName(gevrNetSlotChr(slot)));p.host=slot==netGetHostSlot();
         snprintf(p.device,sizeof(p.device),"%s",netGetSlotDeviceName(slot));
         {   /* their friend code and what the friends list says of it: the name's menu (Add friend) */

@@ -40,7 +40,15 @@ enum {
     GEVR_CK_CANCEL = 21,
     GEVR_CK_PREV_WEAPON = 22,
     GEVR_CK_RESTART = 32,      // past the pad's buttons (input.h CK_RESTART, #280)
-    GEVR_CK_CROUCH = 33        // input.h CK_CROUCH: the crouch toggle
+    GEVR_CK_CROUCH = 33,       // input.h CK_CROUCH: the crouch toggle
+    // input.h CK_SPEC_*: watching a match (docs/spectator.md), read only then
+    GEVR_CK_SPEC_SELECT = 34,
+    GEVR_CK_SPEC_VIEW = 35,
+    GEVR_CK_SPEC_NEXT = 36,
+    GEVR_CK_SPEC_PREV = 37,
+    GEVR_CK_SPEC_BACK = 38,
+    GEVR_CK_SPEC_HUD = 39,
+    GEVR_CK_SPEC_FLOOR = 40
 };
 
 enum {
@@ -95,6 +103,7 @@ struct GevrKeybindApi {
     void (*save)() = nullptr;
 };
 
+enum { GEVR_KEYBIND_TABLES_BOTH = 0, GEVR_KEYBIND_TABLES_PLAY = 1, GEVR_KEYBIND_TABLES_SPECTATOR = 2 };
 struct GevrKeybindUiState {
     bool capturing = false;
     bool captureGamepad = false;
@@ -103,6 +112,10 @@ struct GevrKeybindUiState {
     bool separateXY = false;
     bool separateInit = false;
     char status[96] = "";
+    /* the binds tables shown: the launcher both (the spectator's closed under the play
+     * table); the in-game pause, which has room for one, the one for what is being done
+     * (gevrKeybindSpectatorOnly: watching a match) */
+    int tables = GEVR_KEYBIND_TABLES_BOTH;
 };
 
 // Campaign-aware game action labels (GE, Goldfinger 64, TND, Mirror, Mario).
@@ -143,6 +156,13 @@ inline const char *gevrActionLabel(int campaign, unsigned ck, const char **toolt
             tip = mirror ? "Mirror Mode: turn left." : "Turn right (keyboard / digital stick).";
             break;
         case GEVR_CK_ACCEPT:      label = "Menu accept";  tip = "Confirm menu selections."; break;
+        case GEVR_CK_SPEC_SELECT: label = "Pick player";  tip = "Watching a match: pick the player under the pointer to follow them on the Diorama; pick them again to see through their eyes. In their eyes: the next player. On a pad (no pointer): follow, then watch."; break;
+        case GEVR_CK_SPEC_VIEW:   label = "Diorama/eyes"; tip = "Watching a match: from the Diorama into the player followed's eyes, and back."; break;
+        case GEVR_CK_SPEC_NEXT:   label = "Next player";  tip = "Watching a match: the next player, on the Diorama or through their eyes."; break;
+        case GEVR_CK_SPEC_PREV:   label = "Prev player";  tip = "Watching a match: the previous player."; break;
+        case GEVR_CK_SPEC_BACK:   label = "Back out";     tip = "Watching a match: from a player's eyes to the Diorama, from a player followed to the whole arena; at the arena, its view framed again. A right click does it too."; break;
+        case GEVR_CK_SPEC_HUD:    label = "Clean HUD";    tip = "Watching a match: the names, scoreboard and prompts away, for recording."; break;
+        case GEVR_CK_SPEC_FLOOR:  label = "Next floor";   tip = "Watching a match: the whole arena cut at the next floor up the players have stood on, past the top the lowest. Backing out at the arena gives it the players' floor again."; break;
         case GEVR_CK_CANCEL:      label = "Menu back";    tip = "Go back in menus."; break;
         default: break;
     }
@@ -179,6 +199,18 @@ inline const unsigned *gevrKbmBindActions(int &count) {
     count = (int)(sizeof(kActions) / sizeof(kActions[0]));
     return kActions;
 }
+
+// Watching a match (docs/spectator.md): its own keys, read only then, so they may share play's
+inline const unsigned *gevrSpectatorActions(int &count) {
+    static const unsigned kActions[] = {
+        GEVR_CK_SPEC_SELECT, GEVR_CK_SPEC_VIEW, GEVR_CK_SPEC_NEXT,
+        GEVR_CK_SPEC_PREV, GEVR_CK_SPEC_BACK, GEVR_CK_SPEC_HUD, GEVR_CK_SPEC_FLOOR
+    };
+    count = (int)(sizeof(kActions) / sizeof(kActions[0]));
+    return kActions;
+}
+
+inline void gevrDrawSpectatorBinds(const GevrKeybindApi &api, GevrKeybindUiState &ui, int campaign, bool isGamepad);
 
 inline const unsigned *gevrGamepadActions(int &count) {
     static const unsigned kActions[] = {
@@ -541,7 +573,25 @@ inline void gevrDrawKbmPage(const GevrKeybindApi &api, GevrKeybindUiState &ui, i
     int n = 0, nAll = 0;
     const unsigned *actions = gevrKbmActions(n);
     const unsigned *all = gevrKbmBindActions(nAll);
-    gevrDrawBindTable("##kbm-binds", api, ui, campaign, false, actions, n, all, nAll);
+    if (ui.tables != GEVR_KEYBIND_TABLES_SPECTATOR) gevrDrawBindTable("##kbm-binds", api, ui, campaign, false, actions, n, all, nAll);
+    if (ui.tables != GEVR_KEYBIND_TABLES_PLAY) gevrDrawSpectatorBinds(api, ui, campaign, false);
+}
+
+// Watching a match: the spectator's own binds, under the play table (closed until opened)
+inline void gevrDrawSpectatorBinds(const GevrKeybindApi &api, GevrKeybindUiState &ui, int campaign, bool isGamepad) {
+    ImGui::Spacing();
+    /* the in-game pause while watching shows it alone, open */
+    if (ui.tables == GEVR_KEYBIND_TABLES_SPECTATOR) ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+    if (ImGui::CollapsingHeader(isGamepad ? "Watching a match##pad-spec" : "Watching a match##kbm-spec")) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", isGamepad
+            ? "The Diorama: left stick pans, right stick orbits and tilts, the triggers zoom."
+            : "The Diorama: the walk keys pan, the look keys orbit, a right drag orbits and tilts, the wheel zooms.");
+        ImGui::PopStyleColor();
+        int n = 0;
+        const unsigned *spec = gevrSpectatorActions(n);
+        gevrDrawBindTable(isGamepad ? "##pad-spec-binds" : "##kbm-spec-binds", api, ui, campaign, isGamepad, spec, n, spec, n);
+    }
 }
 
 // Gamepad page: stick deadzones/scales, swap sticks, vibration, look & trigger feedback + pad bind table.
@@ -669,7 +719,8 @@ inline void gevrDrawGamepadPage(const GevrKeybindApi &api, GevrKeybindUiState &u
     int n = 0, nAll = 0;
     const unsigned *actions = gevrGamepadActions(n);
     const unsigned *all = gevrGamepadBindActions(nAll);
-    gevrDrawBindTable("##pad-binds", api, ui, campaign, true, actions, n, all, nAll);
+    if (ui.tables != GEVR_KEYBIND_TABLES_SPECTATOR) gevrDrawBindTable("##pad-binds", api, ui, campaign, true, actions, n, all, nAll);
+    if (ui.tables != GEVR_KEYBIND_TABLES_PLAY) gevrDrawSpectatorBinds(api, ui, campaign, true);
 }
 
 #ifndef GEVR_KEYBINDS_NO_LIVE

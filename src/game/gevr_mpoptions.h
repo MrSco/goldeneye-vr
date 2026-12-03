@@ -35,6 +35,7 @@ enum {
     GEVR_SETUP_LOBBY,          /* the host's Lobby rule: the lobby before each match */
     GEVR_SETUP_WARMUP,         /* the host's Warmup rule: the practice after the lobby's START */
     GEVR_SETUP_LEAVE,          /* in the lobby: this machine leaves the match (a split screen's guest: Drop Out) */
+    GEVR_SETUP_WATCH,          /* a player's Watch Next Round: a spectator from the next round (docs/spectator.md) */
     GEVR_SETUP_ROW_COUNT
 };
 enum { GEVR_SETUP_MODE_DEATHMATCH, GEVR_SETUP_MODE_COOP, GEVR_SETUP_MODE_HORDE };
@@ -55,6 +56,7 @@ typedef struct {
     unsigned char ally;        /* Horde: the AI ally is on offer (GoldenEye's campaign) */
     unsigned char lobby;       /* the pre-match lobby, on the title stage (no pause window there) */
     unsigned char lobby_rule;  /* the host's Lobby rule is on */
+    unsigned char watch;       /* this seat may ask to watch from the next round (net_core.c netSlotMayWatch) */
 } GevrSetupState;
 
 /* The rows for s, top to bottom, into ids (room for GEVR_SETUP_ROW_COUNT);

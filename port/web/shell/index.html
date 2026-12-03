@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+    <title>GoldenEye VR · Play in your browser</title>
+    <meta name="description" content="GoldenEye VR in your browser: play online with Quest, PC, mobile and Apple players. No install. Bring your own ROM; it stays on your device.">
+    <link rel="canonical" href="https://play.goldeneyevr.com/">
+    <meta name="theme-color" content="#0b0a08">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="GoldenEye VR">
+    <meta property="og:url" content="https://play.goldeneyevr.com/">
+    <meta property="og:title" content="GoldenEye VR: play in your browser">
+    <meta property="og:description" content="Play GoldenEye VR online in your browser with Quest, PC, mobile and Apple players. No install. Bring your own ROM.">
+    <meta property="og:image" content="https://goldeneyevr.com/img/og-dam.jpg">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="GoldenEye VR's gold and red logo over a snowy alpine dam at night.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:image" content="https://goldeneyevr.com/img/og-dam.jpg">
+    <meta name="twitter:image:alt" content="GoldenEye VR's gold and red logo over a snowy alpine dam at night.">
+    <!-- the icons and the install manifest come from the site repo's play/static
+         (goldeneyevr.com play/stage.mjs); a local tools/serve_web.py run has none -->
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" href="/favicon-64.png" type="image/png">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="GoldenEye VR">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+    <header class="topbar">
+        <div class="brand">
+            <a class="brand-home" href="https://goldeneyevr.com/" title="GoldenEye VR's site: downloads for Quest, PC and more">
+                <img src="/favicon-64.png" alt="" width="24" height="24">
+                <span>GOLDENEYE VR</span>
+            </a>
+            <span class="badge">WEBGL2</span>
+        </div>
+        <div class="controls">
+            <select id="pad-select" title="Controller">
+                <option value="auto">Gamepad: Auto</option>
+            </select>
+            <button id="btn-rom-bar" title="Choose or replace local ge.z64 ROM">ROM</button>
+            <button id="btn-fullscreen" title="Toggle Fullscreen (Alt+Enter)">Fullscreen</button>
+            <button id="btn-log" title="Toggle Engine Log">Log</button>
+        </div>
+    </header>
+
+    <main id="stage">
+        <canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
+
+        <section id="overlay">
+            <div class="card">
+                <h1>GoldenEye VR — Browser Play</h1>
+                <p class="subtitle">
+                    Zero-install WebGL2 port with cross-play across Quest VR, PC, Mobile, Apple, and Web.
+                    Your GoldenEye 007 (USA / NGEE) ROM stays 100% local in browser IndexedDB and is never uploaded.
+                </p>
+
+                <div id="iso-warning" class="warn-banner">
+                    Cross-origin isolation (<code>COOP/COEP</code>) is not active. Serve with
+                    <code>Cross-Origin-Opener-Policy: same-origin</code> and
+                    <code>Cross-Origin-Embedder-Policy: require-corp</code> (or use <code>tools/serve_web.py</code>).
+                </div>
+
+                <div id="rom-drop" class="rom-drop">
+                    <div id="rom-status" class="rom-status">Checking IndexedDB for saved ROM...</div>
+                    <button id="btn-pick-rom" type="button">Choose ge.z64 (.z64 / .v64 / .n64)</button>
+                    <input id="rom-file-input" type="file" accept=".z64,.v64,.n64,.rom,.zip" style="display:none">
+                </div>
+
+                <div class="action-row">
+                    <button id="btn-play" class="primary" disabled>Play (Launcher)</button>
+                    <button id="btn-quickplay" disabled title="Join the most active match or auto-host with warmup bots">Quick Play</button>
+                    <input id="invite-code" type="text" maxlength="8" placeholder="6-DIGIT CODE">
+                    <button id="btn-join-code" disabled>Join Code</button>
+                    <button id="btn-watch-code" disabled title="Watch the game with this code without playing">Spectate</button>
+                </div>
+
+                <div class="lobbies-box">
+                    <div class="lobbies-head">
+                        <h2>Public Lobbies (lobbies.goldeneyevr.com)</h2>
+                        <button id="btn-refresh-lobbies" type="button">Refresh</button>
+                    </div>
+                    <div id="lobby-list" class="lobby-list">
+                        <div class="lobby-meta">Loading public lobbies...</div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <pre id="log-panel"></pre>
+    </main>
+</div>
+
+<script src="rtc-transport.js"></script>
+<script src="gevr.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

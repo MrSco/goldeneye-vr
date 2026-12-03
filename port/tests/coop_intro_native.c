@@ -36,20 +36,20 @@ static s32 get_cur_playernum(void) { return slot; }
 static s32 getPlayerPointerIndex(PropRecord *p) { return (s32)(p - props); }
 static s32 gevrPlayerModelTickOwner(void) { return !g_gevrExtraPass; }
 static s32 get_debug_render_raster(void) { return 2; }
-static void currentPlayerSetCameraMode(s32 mode) { g_CurrentPlayer->cameramode = mode; }
+void currentPlayerSetCameraMode(s32 mode) { g_CurrentPlayer->cameramode = mode; }
 static void sysLogPrintf(s32 level, const char *fmt, ...) {}
 static void bondviewUpdatePlayerRoom(struct player *p) { rooms++; }
 static void gevrNotifyTeleport(void) { teleports++; }
 static int gevrRagdollNeedsPose(struct ChrRecord *chr) { return 0; } /* ragdolls off */
 static f32 bondviewGetPlayerYawRadians(void) { return (360 - g_CurrentPlayer->vv_theta) * 6.2831853f / 360; }
-static void setsuboffset(Model *m, coord3d *p) { modelpos[m - models] = *p; }
+void setsuboffset(Model *m, coord3d *p) { modelpos[m - models] = *p; }
 static void setsubroty(Model *m, f32 yaw) {}
 static void bondviewGetTankCollisionBounds(rect4f *r, coord3d *p, f32 yaw) { assert(0); }
 static f32 g_TankOrientationAngle;
 static void chrpropCleanupForRemoval(PropRecord *p) { removals++; }
 static void currentPlayerStartChrFade(f32 time, f32 frac) {}
 static void bondviewResetIntroCameraMessageDialogs(void) {}
-static void bondviewSetCameraMode(s32 mode) { g_CameraMode = mode; }
+void bondviewSetCameraMode(s32 mode) { g_CameraMode = mode; }
 static s32 chrTick(PropRecord *p)
 {
     ticks++;

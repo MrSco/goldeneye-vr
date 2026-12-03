@@ -47,11 +47,21 @@ int gfx_vr_redraw_frame(void) { return 0; }
 void gfx_set_texture_filter(enum FilteringMode mode) { (void)mode; }
 void gfx_texture_cache_clear(void) { }
 void gfx_texture_cache_delete(const uint8_t *orig_addr) { (void)orig_addr; }
+void gfx_texture_cache_delete_range(const uint8_t *lo, const uint8_t *hi) { (void)lo; (void)hi; }
 int gfx_prewarm_bean_textures(void) { return 0; }
+void gfx_opengl_set_mr_clip(int active, const float mat[16]) { (void)active; (void)mat; }
+void gfx_opengl_set_mr_occlusion(int active, const float cam[4], const float bond[4]) { (void)active; (void)cam; (void)bond; }
+void gfx_opengl_set_mr_roof_height(float metres) { (void)metres; }
+void gfx_opengl_set_mr_room_pass(int active) { (void)active; }
+void gfx_set_fog_suppressed(int on) { (void)on; }
+void gfx_opengl_set_diorama_clip(int enabled, const float clipMat16[16], float halfX, float halfY, float halfZ,
+                                 float roofHeight, float p00, float p11)
+{ (void)enabled; (void)clipMat16; (void)halfX; (void)halfY; (void)halfZ; (void)roofHeight; (void)p00; (void)p11; }
 /* port/vr/gevr_loading.cpp: no screen to load behind */
 void gevrLoadingBegin(void) { }
 void gevrLoadingProgress(float progress) { (void)progress; }
 void gevrLoadingEnd(void) { }
+void gevrLoadingBehind(void (*work)(void *), void *arg) { work(arg); }
 /* port/src/input.c (a screen's builds): the full pause window mpmenu.c opens has no screen here */
 void gevrNativePauseOpenPanel(void) { }
 int gfx_prewarm_shaders(void) { return 0; }

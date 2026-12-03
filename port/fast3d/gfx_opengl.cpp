@@ -29,6 +29,8 @@
 #include "gevr_hud_bounds.h"
 #include "gevr_vertex_ownership.h"
 #include "gevr_volumetric.h"
+#include "gevr_dlight.h"
+#include "gevr_interp.h"
 /* Inclusive CPU timings, only with Show stats. RAII balances early returns;
  * draw_issue is nested in draw_batch, shader_bind may nest in shader_compile. */
 class GevrCpuSection {
@@ -380,6 +382,19 @@ struct ShaderProgram {
     GLint reprojLocation;      // GoldenEye (issue #53): the in-between frame's redraw
     GLint reprojVPLocation;
     GLint zTintLocation;       // GoldenEye (issue #72): gevr_zdebug.txt's depth-state tint
+    // Dynamic lights (#386, gevr_dlight.h): the room's mask, the view's lights, the
+    // projection that makes camera space of aVtxPos; what was last set on this program
+    GLint dlMaskLocation, dlPosLocation, dlColLocation, dlHeadPLocation;
+    uint32_t dlGen;
+    int dlMaskSet;
+    GLint mrClipOnLocation;    // Mixed Reality Diorama cutaway box enable
+    GLint mrClipMatLocation;   // Mixed Reality Diorama view-space -> cutaway [-1,1]^3 matrix
+    GLint mrOccCamLocation;    // Mixed Reality Diorama sightline cutaway camera + Y ratio
+    GLint mrOccBondLocation;   // Mixed Reality Diorama sightline cutaway Bond chest + cone radius
+    GLint mrRoofHeightLocation;// Mixed Reality Diorama dollhouse ceiling cut height in game metres
+    GLint dioramaClipLocation; // Diorama clip-box + Dollhouse ceiling cutoff (flat/WebGL2 spectator)
+    GLint dioramaMatLocation;
+    GLint dioramaBoundsLocation;
 
     // GoldenEye: static meshes (gevr_static_mesh.h). A program's mesh variant
     // (gevr_mesh_program) is the same program with a vertex shader that reads a
@@ -686,7 +701,8 @@ static uint32_t s_pmFrame = 0xffffffffu;
 static GLsync s_pmFence[GEVR_PM_SEGMENTS];
 static unsigned s_pmFallbacks;
 /*
- * Vision Pro: ANGLE on Metal has no GL_EXT_buffer_storage, and with
+ * Every GL without a mapped ring (since 0.5.35; first written for the Vision
+ * Pro). Vision Pro: ANGLE on Metal has no GL_EXT_buffer_storage, and with
  * glBufferData per draw nothing kept a draw's vertices, so the eye pass could
  * not be kept: no redraw between game frames (issue #53), no early tick's
  * deferred eye pass, no SpaceWarp motion pass. The frame stood still for a
@@ -784,21 +800,38 @@ static struct ShaderProgram* s_curPrg;
 /* The staged ring's buffers (see s_stageRing), and where the kept passes'
  * ring draws are: the segment, and how much of it they use. */
 static GLuint s_stageVbo[GEVR_PM_SEGMENTS];
+/* Vision Pro: the staged ring always (its VR needs it). Every other GL without a
+ * mapped ring keeps glBufferData per draw, as before 0.5.35, and has the staged
+ * ring (s_stageSegment a segment) only while a flat frame wants frames between
+ * ticks (gfx_opengl_staged_ring_want). */
+static bool s_stageAlways;
+static GLsizeiptr s_stageSegment;
+static GLsizeiptr s_stageCap[GEVR_PM_SEGMENTS];   // each segment's GL buffer's size
 static int s_eyeSeg = -1, s_scopeSeg = -1, s_replaySeg = -1;
 static GLsizeiptr s_eyeNeed, s_scopeNeed;
 static inline GLsizeiptr gevr_pm_base(void) { return s_stageRing ? (GLsizeiptr)s_pmSeg * s_pmSegSize : 0; }
 /* The buffer a replay's ring draws come from: the mapped ring itself, or a
- * staged segment, uploaded whole when it has grown past what was sent. */
+ * staged segment's own buffer. A segment goes up once a game frame, then only
+ * what each refresh appends (gevr_interp_rewrite): nothing below an offset
+ * already sent changes before the segment's next turn. The buffer grows by half
+ * again when a frame outgrows it, which sends the segment whole once. */
 static GLuint gevr_ring_replay_vbo(int seg, GLsizeiptr need)
 {
     s_replaySeg = seg;
     if (!s_stageRing || seg < 0 || seg >= GEVR_PM_SEGMENTS) return opengl_vbo;
     if (!s_stageVbo[seg]) glGenBuffers(1, &s_stageVbo[seg]);
     glBindBuffer(GL_ARRAY_BUFFER, s_stageVbo[seg]);
+    need = std::min(need, s_pmSegSize);
+    const uint8_t* const data = s_pmPtr + (size_t)seg * (size_t)s_pmSegSize;
+    if (need > s_stageCap[seg]) {
+        const GLsizeiptr cap = std::min(s_pmSegSize, std::max(need + need / 2, (GLsizeiptr)1 << 20));
+        glBufferData(GL_ARRAY_BUFFER, cap, NULL, GL_STREAM_DRAW);
+        s_stageCap[seg] = cap;
+        s_stageUploaded[seg] = 0;
+    }
     if (s_stageUploaded[seg] < need) {
-        const GLsizeiptr used = std::max(s_stageUsed[seg], need);
-        glBufferData(GL_ARRAY_BUFFER, used, s_pmPtr + (size_t)seg * (size_t)s_pmSegSize, GL_STREAM_DRAW);
-        s_stageUploaded[seg] = used;
+        glBufferSubData(GL_ARRAY_BUFFER, s_stageUploaded[seg], need - s_stageUploaded[seg], data + s_stageUploaded[seg]);
+        s_stageUploaded[seg] = need;
     }
     return s_stageVbo[seg];
 }
@@ -829,9 +862,119 @@ static bool s_opaqueDepthWrite;
  * user 2026-10-30). Its depth-only draw keeps the pixels as solid as the fade.
  */
 uint8_t gevrFadeDepthAlpha = 255;
+/*
+ * Dynamic lights (#386, gfx_pc.cpp GEVR_DL_TAG_*): the view's staged light set
+ * (gevrDlightGetSet, -1 none) and the mask of its lights the room being drawn
+ * lets in. A draw keeps both (GevrEyeDraw, GevrScopeDraw) for its redraws.
+ */
+int gevrDlSetId = -1;
+uint8_t gevrDlMask;
+
+/* the set a draw was made with: none when its ring slot has been reused since */
+static const GevrDlightSet* gevr_dl_set(int id, uint32_t gen)
+{
+    const GevrDlightSet* set = gevrDlightGetSet(id);
+    return (set && set->gen == gen && set->count) ? set : NULL;
+}
+
+/* the bound program's lights for a draw: its set, and the mask of the set's lights it takes */
+static void gevr_dl_apply(struct ShaderProgram* prg, const GevrDlightSet* set, uint8_t mask)
+{
+    if (prg == NULL || prg->dlMaskLocation < 0) return;
+    if (set) mask &= (uint8_t)((1u << set->count) - 1u);
+    else mask = 0;
+    if (mask && prg->dlGen != set->gen) {
+        glUniform4fv(prg->dlPosLocation, (GLsizei)set->count, &set->posInvR[0][0]);
+        glUniform4fv(prg->dlColLocation, (GLsizei)set->count, &set->color[0][0]);
+        glUniform2f(prg->dlHeadPLocation, set->headP[0], set->headP[1]);
+        prg->dlGen = set->gen;
+    }
+    if (prg->dlMaskSet != (int)mask) {
+        glUniform1i(prg->dlMaskLocation, (GLint)mask);
+        prg->dlMaskSet = mask;
+    }
+}
+
+/* the draw being made now (gfx_pc.cpp's current tags) */
+static inline void gevr_dl_apply_live(struct ShaderProgram* prg)
+{
+    const GevrDlightSet* set = gevrDlMask ? gevrDlightGetSet(gevrDlSetId) : NULL;
+    gevr_dl_apply(prg, set && set->count ? set : NULL, gevrDlMask);
+}
+static inline uint32_t gevr_dl_live_gen(void)
+{
+    const GevrDlightSet* set = gevrDlMask ? gevrDlightGetSet(gevrDlSetId) : NULL;
+    return set ? set->gen : 0;
+}
+/* Mixed Reality state pushed by vr_mr.cpp / bondview2.c (self-contained so
+ * standalone shader/replay tests never need extra link stubs). */
+static bool  s_mrClipOn = false;
+static float s_mrClipMat[16] = {
+    1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1
+};
+static int   s_mrOccOn = 0; /* 0 = off, 1 = view-facing cutaway, 2 = dollhouse ceiling slice + cutaway */
+static float s_mrOccCam[4]  = { 0.0f, 0.0f, 0.0f, 0.0f };
+static float s_mrOccBond[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+static float s_mrRoofHeight = 2.5f;
+extern "C" void gfx_opengl_set_mr_roof_height(float metres) {
+    if (metres < 0.35f) metres = 0.35f;
+    if (metres > 12.0f) metres = 12.0f;
+    if (metres != s_mrRoofHeight) {
+        s_mrRoofHeight = metres;
+        s_meshUniforms.clear();
+        s_uniCacheValid = false;
+    }
+}
+extern "C" void gfx_opengl_set_mr_clip(int active, const float mat[16]) {
+    const bool want = (active != 0 && mat != NULL);
+    if (want || s_mrClipOn) {
+        s_meshUniforms.clear();
+        s_uniCacheValid = false;
+    }
+    s_mrClipOn = want;
+    if (s_mrClipOn) memcpy(s_mrClipMat, mat, sizeof(s_mrClipMat));
+}
+static bool  s_mrRoomPass = false;
+static size_t current_framebuffer;
+extern "C" void gfx_opengl_set_mr_occlusion(int active, const float cam[4], const float bond[4]) {
+    const int want = (active != 0 && cam != NULL && bond != NULL) ? active : 0;
+    if (want || s_mrOccOn) {
+        s_meshUniforms.clear();
+        s_uniCacheValid = false;
+    }
+    s_mrOccOn = want;
+    if (s_mrOccOn) {
+        memcpy(s_mrOccCam, cam, sizeof(s_mrOccCam));
+        /* Encode dollhouse roof-cut mode in the sign of uMrOccCam.w (negative = dollhouse) */
+        if (s_mrOccOn == 2 && s_mrOccCam[3] > 0.0f) {
+            s_mrOccCam[3] = -s_mrOccCam[3];
+        }
+        memcpy(s_mrOccBond, bond, sizeof(s_mrOccBond));
+    } else {
+        s_mrOccCam[3] = 0.0f;
+    }
+}
+extern "C" void gfx_opengl_set_mr_room_pass(int active) {
+    gevr_mesh_settle();
+    const bool want = (active != 0);
+    if (want == s_mrRoomPass) return;
+    s_mrRoomPass = want;
+    s_uniCacheValid = false;
+    s_meshUniforms.clear();
+}
 // ... and for the in-between frame's redraw (issue #53, gfx_vr_eye_replay)
 static GLint s_curViewport[4], s_curScissor[4];
 static bool s_eyeRec, s_eyeReady, s_eyeSpilled, s_eyeClearDepth;   // recording the eye pass / a frame to redraw / spilled / pending depth clear
+// frames between game ticks: see s_eyeDraws (gevr_interp_rewrite)
+static const uint16_t* s_interpBatch;   // gfx_pc.cpp gfx_flush: this batch's vertices' slots, or NULL
+static uint16_t s_interpMeshSlot;       // gfx_pc.cpp: the static mesh drawn next's slot
+static std::vector<float> s_interpFloats;
+static std::vector<uint16_t> s_interpSlots;
+static uint32_t s_keepInterp, s_keepInterpFloat;   // gevr_eye_keep: the draw's, 0 none
+static uint32_t s_eyeRecGen;            // each recording of the eye or flat pass (gevr_interp_rewrite)
+extern "C" void gfx_opengl_interp_batch(const uint16_t* slots) { s_interpBatch = slots; }
+static int s_interpMeshSkin;             // ... and its skin's bones (gevrInterpSkin), 0 none
+extern "C" void gfx_opengl_interp_mesh_slot(uint16_t slot, int skin) { s_interpMeshSlot = slot; s_interpMeshSkin = skin; }
 
 /* The early tick's eye pass (gfx_pc.cpp): kept for the replay that draws it once its
  * XR frame has begun, not drawn (nothing may touch the eye image before then). */
@@ -842,6 +985,23 @@ static inline bool gevr_eye_draw_deferred(void)
 }
 static float s_eyeProj[16], s_eyeHeadP[2], s_eyePresentationVP[16];
 static int s_eyeHand = -1;
+/*
+ * Views (docs/high-refresh.md): split screen, a spectator, third person, a cutscene.
+ * When no one mouse-turned view is moved by the look (flat_headset.c), the frames
+ * between ticks move each view's camera as the interpolator has it (gevr_interp.h
+ * gevrInterpViewDelta), with that view's own projection. [8]: draws of no view.
+ */
+#define GEVR_VIEW_NONE 8
+static bool s_viewMode, s_viewModeWanted;
+static float s_viewProj[GEVR_VIEW_NONE + 1][16];   // as s_eyeProj: GL columns, y as the target holds it
+static float s_viewMove[GEVR_VIEW_NONE + 1][16];   // the camera's move (column-major), identity without one
+static float s_viewVP[GEVR_VIEW_NONE + 1][16];     // projection x move
+static void gevr_proj_times(const float* P, const float* delta, float M[16]);
+static inline int gevr_cur_view(void)
+{
+    const int v = gevrInterpView();
+    return s_viewMode && v >= 0 && v < GEVR_VIEW_NONE ? v : GEVR_VIEW_NONE;
+}
 static bool s_eyePresent;
 static std::vector<struct ShaderProgram*> s_eyePresentationPrograms;
 static void gevr_eye_keep(GLint first, GLsizei count, bool lineMode);
@@ -850,7 +1010,6 @@ static void gevr_issue_draw(GLint first, GLsizei count, bool decalZ, bool decalD
 static void gevr_opaque_depth_after_blend(GLint first, GLsizei count);
 
 static std::vector<Framebuffer> framebuffers;
-static size_t current_framebuffer;
 static float current_noise_scale;
 static FilteringMode current_filter_mode = FILTER_LINEAR;
 static bool current_textures_linear_filter[2] = { false, false };
@@ -1202,7 +1361,24 @@ static void gfx_opengl_set_uniforms(struct ShaderProgram* prg) {
         if (prg->TanHalfFovRight >= 0)
             glUniform1f(prg->TanHalfFovRight, g_eyeTanHalfFov[1]);
 
-
+        const int mrClipActive = (s_mrClipOn && !s_mrRoomPass && !gVrFlatPass && !vr_dl_is_pause_or_menu && current_framebuffer == 0) ? 1 : 0;
+        const int mrOccActive = (mrClipActive && s_mrOccOn && gevrRoomDl) ? 1 : 0;
+        if (prg->mrClipOnLocation >= 0)
+            glUniform1i(prg->mrClipOnLocation, mrClipActive);
+        if (mrClipActive) {
+            if (prg->mrClipMatLocation >= 0)
+                glUniformMatrix4fv(prg->mrClipMatLocation, 1, GL_FALSE, s_mrClipMat);
+            if (prg->scopeHeadPLocation >= 0 && (s_eyeHeadP[0] != 0.0f || s_eyeHeadP[1] != 0.0f))
+                glUniform2f(prg->scopeHeadPLocation, s_eyeHeadP[0], s_eyeHeadP[1]);
+        }
+        if (prg->mrOccCamLocation >= 0) {
+            if (mrOccActive) glUniform4fv(prg->mrOccCamLocation, 1, s_mrOccCam);
+            else glUniform4f(prg->mrOccCamLocation, 0.0f, 0.0f, 0.0f, 0.0f);
+        }
+        if (mrOccActive && prg->mrOccBondLocation >= 0)
+            glUniform4fv(prg->mrOccBondLocation, 1, s_mrOccBond);
+        if (mrOccActive && prg->mrRoofHeightLocation >= 0)
+            glUniform1f(prg->mrRoofHeightLocation, s_mrRoofHeight);
     }
 
 }
@@ -1239,6 +1415,41 @@ void gfx_opengl_vr_hud_full_size(bool full)
     }
 }
 
+/* The Diorama's cutaway box on a single-view game: a flat screen's spectator
+ * (docs/spectator.md, bondview2.c). The vertex shader rebuilds each vertex's view
+ * position from its clip position with the projection's x and y scales (uHeadP). */
+static int s_dioramaClipEnabled = 0;
+static float s_dioramaMat[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+static float s_dioramaBounds[4] = { 1e6f, 1e6f, 1e6f, -1e6f };
+static float s_dioramaHeadP[2] = { 1.0f, 1.0f };
+
+static void gfx_opengl_apply_diorama_uniforms(struct ShaderProgram *prg)
+{
+    if (!prg || prg->dioramaClipLocation < 0) return;
+    glUniform1i(prg->dioramaClipLocation, s_dioramaClipEnabled ? 1 : 0);
+    if (s_dioramaClipEnabled) {
+        if (prg->dioramaMatLocation >= 0) glUniformMatrix4fv(prg->dioramaMatLocation, 1, GL_FALSE, s_dioramaMat);
+        if (prg->dioramaBoundsLocation >= 0) glUniform4fv(prg->dioramaBoundsLocation, 1, s_dioramaBounds);
+        if (!use_multiview && prg->scopeHeadPLocation >= 0) glUniform2f(prg->scopeHeadPLocation, s_dioramaHeadP[0], s_dioramaHeadP[1]);
+    }
+}
+
+extern "C" void gfx_opengl_set_diorama_clip(int enabled, const float clipMat16[16], float halfX, float halfY, float halfZ, float roofHeight,
+                                            float p00, float p11)
+{
+    s_dioramaClipEnabled = enabled ? 1 : 0;
+    if (p00 > 1e-6f && p11 > 1e-6f) {
+        s_dioramaHeadP[0] = p00;
+        s_dioramaHeadP[1] = p11;
+    }
+    if (clipMat16) memcpy(s_dioramaMat, clipMat16, sizeof(s_dioramaMat));
+    s_dioramaBounds[0] = halfX;
+    s_dioramaBounds[1] = halfY;
+    s_dioramaBounds[2] = halfZ;
+    s_dioramaBounds[3] = roofHeight;
+    if (s_curPrg) gfx_opengl_apply_diorama_uniforms(s_curPrg);
+}
+
 static void gfx_opengl_load_shader(struct ShaderProgram* new_prg) {
     gevr_mesh_settle();
     GevrCpuSection timing(GEVR_TIME_SHADER_BIND);
@@ -1247,6 +1458,7 @@ static void gfx_opengl_load_shader(struct ShaderProgram* new_prg) {
     glUseProgram(new_prg->opengl_program_id);
     gfx_opengl_vertex_array_set_attribs(new_prg);
     gfx_opengl_set_uniforms(new_prg);
+    gfx_opengl_apply_diorama_uniforms(new_prg);
     if (new_prg->edge_a2c_location >= 0) {
         // the bound target's samples: the eye images under Anti-aliasing, 1 for the
         // HUD captures and other single-sample targets
@@ -1514,6 +1726,9 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         // GoldenEye (issue #53): the in-between frame's redraw (gfx_vr_eye_replay)
         append_line(vs_buf, &vs_len, "uniform int uReproj;");
         append_line(vs_buf, &vs_len, "uniform mat4 uReprojVP;");
+        // Mixed Reality Diorama cutaway box (view-space -> [-1,1]^3, VS-only uniforms)
+        append_line(vs_buf, &vs_len, "uniform int uMrClipOn;");
+        append_line(vs_buf, &vs_len, "uniform mat4 uMrClipMat;");
 
     } else {
         // The decal band's nudge (gevr_set_decal_bias) on a flat game too (#269):
@@ -1527,6 +1742,8 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         // two-view shader's uReproj
         append_line(vs_buf, &vs_len, "uniform int uReproj;");
         append_line(vs_buf, &vs_len, "uniform mat4 uReprojVP;");
+        append_line(vs_buf, &vs_len, "uniform highp int uDioramaClip;");
+        append_line(vs_buf, &vs_len, "uniform mat4 uDioramaMat;");
     }
 
     // The scope pass uses the recorded camera's projection in flat and stereo.
@@ -1545,6 +1762,12 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     else {
         append_line(vs_buf, &vs_len, "#define INPUT attribute");
         append_line(vs_buf, &vs_len, "#define OUTPUT varying");
+    }
+    if (use_multiview) {
+        append_line(vs_buf, &vs_len, "OUTPUT vec3 vMrClipPos;");
+    }
+    if (!use_multiview) {
+        append_line(vs_buf, &vs_len, "OUTPUT vec3 vDioramaPos;");
     }
 
     if (s_buildMesh) {
@@ -1592,6 +1815,8 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     if (cc_features.opt_fog) {
         if (!s_buildMesh) append_line(vs_buf, &vs_len, "INPUT vec4 aFog;");
         append_line(vs_buf, &vs_len, "OUTPUT vec4 vFog;");
+        // the w the factor came times (SHADER_OPT_FOG_VERTEX: GoldenEye's fog, flat)
+        if (cc_features.opt_fog_vertex) append_line(vs_buf, &vs_len, "OUTPUT float vFogW;");
         num_floats += 4;
     }
 
@@ -1607,6 +1832,14 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         vs_len += sprintf(vs_buf + vs_len, "OUTPUT vec%d vInput%d;\n",
                           cc_features.opt_alpha ? 4 : 3, i + 1);
         num_floats += cc_features.opt_alpha ? 4 : 3;
+    }
+
+    // Dynamic lights (#386): the vertex in the game camera's space, as the redraw rebuilds it
+    // (x / P00, y / P11, -w); every program carries it, a draw with no lights skips it
+    const bool dlShader = gl_glsl_version >= 130;
+    if (dlShader) {
+        append_line(vs_buf, &vs_len, "uniform vec2 uDlHeadP;");
+        append_line(vs_buf, &vs_len, "OUTPUT vec3 vDlView;");
     }
 
     append_line(vs_buf, &vs_len, "void main() {");
@@ -1654,7 +1887,7 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         if (cc_features.opt_fog) {
             append_line(vs_buf, &vs_len, "    float fw = abs(aVtxPos.w) < 0.001 ? 0.001 : aVtxPos.w;");
             append_line(vs_buf, &vs_len, "    float wi = fw < 0.0 ? 32767.0 : 1.0 / fw;");
-            append_line(vs_buf, &vs_len, "    vec4 aFog = vec4(uMeshFog.rgb, uMeshFogParams.z != 0.0 ? clamp((uMeshFogParams.w != 0.0 ? (uMeshFogEye.w > 0.0 ? length(vec3(aVtxPos.x * uMeshFogEye.x, aVtxPos.y * uMeshFogEye.y, aVtxPos.w)) : aVtxPos.w) : aVtxPos.z * wi) * uMeshFogParams.x + uMeshFogParams.y, 0.0, 255.0) / 255.0 : uMeshFog.a);");
+            append_line(vs_buf, &vs_len, "    vec4 aFog = vec4(uMeshFog.rgb, uMeshFogParams.z != 0.0 ? clamp((uMeshFogParams.w != 0.0 ? (uMeshFogEye.w > 0.0 ? length(vec3(aVtxPos.x * uMeshFogEye.x, aVtxPos.y * uMeshFogEye.y, aVtxPos.w)) : aVtxPos.w) : aVtxPos.z * wi) * uMeshFogParams.x + uMeshFogParams.y, uMeshFogEye.z != 0.0 ? -1.0e6 : 0.0, uMeshFogEye.z != 0.0 ? 1.0e6 : 255.0) / 255.0 : uMeshFog.a);");
         }
         if (s_meshClipDistance) {
             // gfx_sp_tri1 drops a triangle past the squashed far plane at all three
@@ -1686,6 +1919,7 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     }
     if (cc_features.opt_fog) {
         append_line(vs_buf, &vs_len, "    vFog = aFog;");
+        if (cc_features.opt_fog_vertex) append_line(vs_buf, &vs_len, "    vFogW = aVtxPos.w;");
     }
     if (cc_features.opt_grayscale) {
         append_line(vs_buf, &vs_len, "    vGrayscaleColor = aGrayscaleColor;");
@@ -1695,9 +1929,21 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     }
 
 
+    if (dlShader) {
+        append_line(vs_buf, &vs_len, "    vDlView = vec3(aVtxPos.x / uDlHeadP.x, aVtxPos.y / uDlHeadP.y, -aVtxPos.w);");
+    }
+
     // VR
     if (use_multiview) {
         append_line(vs_buf, &vs_len, vr_shader);
+        append_line(vs_buf, &vs_len, "vMrClipPos = vec3(0.0);");
+        append_line(vs_buf, &vs_len, "if (uMrClipOn != 0 && uIsMenu == 0 && uVrFlat == 0 && uScope == 0 && abs(uHeadP.x) > 0.0001 && abs(uHeadP.y) > 0.0001) {");
+        append_line(vs_buf, &vs_len, "    float mr_wm1 = abs(aVtxPos.w - 1.0);");
+        append_line(vs_buf, &vs_len, "    if (mr_wm1 != 0.0 && mr_wm1 != 7.0 && mr_wm1 != 8.0 && mr_wm1 != 9.0) {");
+        append_line(vs_buf, &vs_len, "        vec3 mrCam = vec3(aVtxPos.x / uHeadP.x, aVtxPos.y / uHeadP.y, -aVtxPos.w);");
+        append_line(vs_buf, &vs_len, "        vMrClipPos = (uMrClipMat * vec4(mrCam, 1.0)).xyz;");
+        append_line(vs_buf, &vs_len, "    }");
+        append_line(vs_buf, &vs_len, "}");
         // GoldenEye decal band (gfx_opengl_draw_triangles): a view-space nudge
         append_line(vs_buf, &vs_len, "gl_Position.z += uDecalBias.x / max(gl_Position.w, max(uDecalBias.y, 0.0001));");
     } else {
@@ -1708,6 +1954,7 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         // back to the game frame's camera space (x / P00, y / P11, -w), through the
         // camera's turn since, and the projection; not what is drawn on the screen (w = 1)
         append_line(vs_buf, &vs_len, "    if (uReproj == 1 && aVtxPos.w != 1.0) gl_Position = uReprojVP * vec4(aVtxPos.x / uHeadP.x, aVtxPos.y / uHeadP.y, -aVtxPos.w, 1.0);");
+        append_line(vs_buf, &vs_len, "    vDioramaPos = (uDioramaClip != 0 && aVtxPos.w != 1.0) ? (uDioramaMat * vec4(aVtxPos.x / max(abs(uHeadP.x), 0.0001), aVtxPos.y / max(abs(uHeadP.y), 0.0001), -aVtxPos.w, 1.0)).xyz : vec3(0.0);");
         append_line(vs_buf, &vs_len, "    gl_Position.z += uDecalBias.x / max(gl_Position.w, max(uDecalBias.y, 0.0001));");
     }
 
@@ -1765,6 +2012,7 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     }
     if (cc_features.opt_fog) {
         append_line(fs_buf, &fs_len, "INPUT vec4 vFog;");
+        if (cc_features.opt_fog_vertex) append_line(fs_buf, &fs_len, "INPUT float vFogW;");
     }
     if (cc_features.opt_grayscale) {
         append_line(fs_buf, &fs_len, "INPUT vec4 vGrayscaleColor;");
@@ -1796,6 +2044,17 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     if (use_multiview) {
         // GoldenEye (issue #72): files/gevr_zdebug.txt mode 1 tints draws by depth state
         append_line(fs_buf, &fs_len, "uniform vec4 uZTint;");
+        // Mixed Reality Diorama cutaway box + sightline occlusion dissolve (FS-only uniforms)
+        append_line(fs_buf, &fs_len, "INPUT vec3 vMrClipPos;");
+        append_line(fs_buf, &fs_len, "uniform vec4 uMrOccCam;");
+        append_line(fs_buf, &fs_len, "uniform vec4 uMrOccBond;");
+        append_line(fs_buf, &fs_len, "uniform float uMrRoofHeight;");
+    } else {
+        append_line(fs_buf, &fs_len, "INPUT vec3 vDioramaPos;");
+        // highp in both stages: GLSL ES gives an int highp in a vertex shader and mediump in a
+        // fragment one, and WebGL2 refuses to link a uniform whose precisions differ
+        append_line(fs_buf, &fs_len, "uniform highp int uDioramaClip;");
+        append_line(fs_buf, &fs_len, "uniform vec4 uDioramaBounds;");
     }
 
     append_line(fs_buf, &fs_len, "float random(in vec3 value) {");
@@ -1867,7 +2126,83 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         append_line(fs_buf, &fs_len, "out vec4 outColor;");
     }
 
+    if (dlShader) {
+        append_line(fs_buf, &fs_len, "uniform int uDlMask;");
+        append_line(fs_buf, &fs_len, "uniform vec4 uDlPos[8];");
+        append_line(fs_buf, &fs_len, "uniform vec4 uDlCol[8];");
+        append_line(fs_buf, &fs_len, "INPUT vec3 vDlView;");
+    }
+
     append_line(fs_buf, &fs_len, "void main() {");
+    if (use_multiview) {
+        append_line(fs_buf, &fs_len, "    if (abs(vMrClipPos.x) > 1.0 || abs(vMrClipPos.z) > 1.0 || vMrClipPos.y < -1.0 || vMrClipPos.y > 1.0) discard;");
+        append_line(fs_buf, &fs_len, "    if (uMrOccCam.w != 0.0 && (vMrClipPos.x != 0.0 || vMrClipPos.y != 0.0 || vMrClipPos.z != 0.0)) {");
+        append_line(fs_buf, &fs_len, "        bool mrDollhouse = (uMrOccCam.w < 0.0);");
+        append_line(fs_buf, &fs_len, "        float mrYRatio = abs(uMrOccCam.w);");
+        append_line(fs_buf, &fs_len, "        vec3 mrP = vec3(vMrClipPos.x, vMrClipPos.y * mrYRatio, vMrClipPos.z);");
+        append_line(fs_buf, &fs_len, "        vec3 mrC = vec3(uMrOccCam.x, uMrOccCam.y * mrYRatio, uMrOccCam.z);");
+        append_line(fs_buf, &fs_len, "        vec3 mrB = vec3(uMrOccBond.x, uMrOccBond.y * mrYRatio, uMrOccBond.z);");
+        append_line(fs_buf, &fs_len, "        float mrM = uMrOccBond.w;");
+        append_line(fs_buf, &fs_len, "        float mrH = mrP.y - mrB.y;");
+        append_line(fs_buf, &fs_len, "        if (mrH > mrM * 0.85) {");
+        append_line(fs_buf, &fs_len, "            float mrFade = 1.0;");
+        /* 0. Dollhouse ceiling cutoff (gevrRoomDl only — never clips Bond, guards, or props):
+         * slices off ALL ceilings, tunnel roofs, guardhouse roofs, and overhead overhangs
+         * above head height (~2.45m) across the whole diorama so every enemy inside tunnels
+         * and indoor rooms is visible when zoomed out. */
+        append_line(fs_buf, &fs_len, "            if (mrDollhouse) {");
+        append_line(fs_buf, &fs_len, "                float mrRoofH = mrM * max(uMrRoofHeight, 1.8);");
+        append_line(fs_buf, &fs_len, "                if (mrH > mrRoofH) mrFade = 0.0;");
+        append_line(fs_buf, &fs_len, "                else if (mrH > mrRoofH - mrM * 0.30) mrFade = min(mrFade, clamp((mrRoofH - mrH) / (mrM * 0.30), 0.0, 1.0));");
+        append_line(fs_buf, &fs_len, "            }");
+        /* 1. Balanced dynamic view-facing cutaway ramp: rotates & shifts live with
+         * your headset, map move, and map rotation. Keeps everything around and behind
+         * Bond full-height while smoothly clearing foreground cliffs, walls, and roofs
+         * between your eyes and Bond. */
+        append_line(fs_buf, &fs_len, "            float mrViewS = mrDollhouse ? 1.0 : clamp(uMrRoofHeight, 0.35, 2.5);");
+        append_line(fs_buf, &fs_len, "            vec2 mrToCam = mrC.xz - mrB.xz;");
+        append_line(fs_buf, &fs_len, "            float mrCamXZ = length(mrToCam);");
+        append_line(fs_buf, &fs_len, "            if (mrFade > 0.0 && mrCamXZ > 0.01) {");
+        append_line(fs_buf, &fs_len, "                vec2 mrFwd = mrToCam / mrCamXZ;");
+        append_line(fs_buf, &fs_len, "                float mrNear = dot(mrP.xz - mrB.xz, mrFwd);");
+        append_line(fs_buf, &fs_len, "                float mrFrontT = clamp((mrNear - (0.08 / mrViewS)) / (0.72 / mrViewS), 0.0, 1.0);");
+        append_line(fs_buf, &fs_len, "                float mrInvT = 1.0 - mrFrontT;");
+        append_line(fs_buf, &fs_len, "                float mrCutH = mrM * (1.45 + 20.0 * mrInvT * mrInvT);");
+        append_line(fs_buf, &fs_len, "                if (mrH > mrCutH) mrFade = 0.0;");
+        append_line(fs_buf, &fs_len, "                else if (mrH > mrCutH - mrM * 1.8) mrFade = min(mrFade, clamp((mrCutH - mrH) / (mrM * 1.8), 0.0, 1.0));");
+        append_line(fs_buf, &fs_len, "            }");
+        /* 2. Direct eye-to-Bond sightline window: dissolves arches, ceilings, and
+         * walls directly blocking your view of Bond from any viewing angle. */
+        append_line(fs_buf, &fs_len, "            vec3 mrBChest = mrB + vec3(0.0, mrM * 1.15, 0.0);");
+        append_line(fs_buf, &fs_len, "            vec3 mrSeg = mrBChest - mrC;");
+        append_line(fs_buf, &fs_len, "            float mrLen2 = dot(mrSeg, mrSeg);");
+        append_line(fs_buf, &fs_len, "            if (mrFade > 0.0 && mrLen2 > 0.0001) {");
+        append_line(fs_buf, &fs_len, "                float mrLen = sqrt(mrLen2);");
+        append_line(fs_buf, &fs_len, "                float mrT = dot(mrP - mrC, mrSeg) / mrLen2;");
+        append_line(fs_buf, &fs_len, "                float mrMargin = min(0.30, (mrM * 2.3) / mrLen);");
+        append_line(fs_buf, &fs_len, "                if (mrT > 0.0 && mrT < (1.0 - mrMargin)) {");
+        append_line(fs_buf, &fs_len, "                    float mrD = length((mrP - mrC) - mrSeg * mrT);");
+        append_line(fs_buf, &fs_len, "                    float mrRad = mrM * (6.2 - 3.0 * mrT) * mrViewS;");
+        append_line(fs_buf, &fs_len, "                    if (mrD < mrRad) mrFade = min(mrFade, clamp((mrD - mrRad * 0.45) / (mrRad * 0.55), 0.0, 1.0));");
+        append_line(fs_buf, &fs_len, "                }");
+        append_line(fs_buf, &fs_len, "            }");
+        append_line(fs_buf, &fs_len, "            if (mrFade < 0.999) {");
+        append_line(fs_buf, &fs_len, "                if (mrFade <= 0.001) discard;");
+        append_line(fs_buf, &fs_len, "                vec2 mrBp = floor(mod(gl_FragCoord.xy, 4.0));");
+        append_line(fs_buf, &fs_len, "                float mrB0 = mod(mrBp.x, 2.0); float mrB1 = mod(mrBp.y, 2.0);");
+        append_line(fs_buf, &fs_len, "                float mrB2 = floor(mrBp.x * 0.5); float mrB3 = floor(mrBp.y * 0.5);");
+        append_line(fs_buf, &fs_len, "                float mrBayer = ((mod(mrB0 + mrB1, 2.0) * 8.0 + mrB1 * 4.0 + mod(mrB2 + mrB3, 2.0) * 2.0 + mrB3) + 0.5) / 16.0;");
+        append_line(fs_buf, &fs_len, "                if (mrFade < mrBayer) discard;");
+        append_line(fs_buf, &fs_len, "            }");
+        append_line(fs_buf, &fs_len, "        }");
+        append_line(fs_buf, &fs_len, "    }");
+    }
+    if (!use_multiview) {
+        append_line(fs_buf, &fs_len, "    if (uDioramaClip != 0) {");
+        append_line(fs_buf, &fs_len, "        if (abs(vDioramaPos.x) > uDioramaBounds.x || abs(vDioramaPos.y) > uDioramaBounds.y || abs(vDioramaPos.z) > uDioramaBounds.z) discard;");
+        append_line(fs_buf, &fs_len, "        if (uDioramaBounds.w > -1e5 && vDioramaPos.y > uDioramaBounds.w) discard;");
+        append_line(fs_buf, &fs_len, "    }");
+    }
 
     for (int i = 0; i < 2; i++) {
         if (cc_features.used_textures[i]) {
@@ -1914,14 +2249,55 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
 
     append_line(fs_buf, &fs_len, "    texel = WRAP(texel, -0.51, 1.51);");
     append_line(fs_buf, &fs_len, "    texel = clamp(texel, 0.0, 1.0);");
+    if (dlShader) {
+        /*
+         * Dynamic lights (#386, gevr_dlight.h): each light the room's mask lets in
+         * brightens the surface by a smooth falloff to its radius, before fog. The
+         * rooms carry no normals: the face's own, from the screen derivatives, dims
+         * what faces away (a pillar's far side) without a hard terminator. Added in
+         * proportion to the surface's colour, with a little white so a dark wall
+         * still catches the flash, and the sum capped (GEVR_DL_PIXEL_CAP).
+         */
+        append_line(fs_buf, &fs_len, "    if (uDlMask != 0) {");
+        append_line(fs_buf, &fs_len, "        vec3 dlP = vDlView;");
+        append_line(fs_buf, &fs_len, "        vec3 dlN = cross(dFdx(dlP), dFdy(dlP));");
+        append_line(fs_buf, &fs_len, "        float dlNN = dot(dlN, dlN);");
+        append_line(fs_buf, &fs_len, "        dlN = dlNN > 1e-12 ? dlN * inversesqrt(dlNN) : vec3(0.0);");
+        append_line(fs_buf, &fs_len, "        if (dot(dlN, dlP) > 0.0) dlN = -dlN;");
+        append_line(fs_buf, &fs_len, "        vec3 dlSum = vec3(0.0);");
+        append_line(fs_buf, &fs_len, "        for (int i = 0; i < 8; i++) {");
+        append_line(fs_buf, &fs_len, "            if ((uDlMask & (1 << i)) == 0) continue;");
+        append_line(fs_buf, &fs_len, "            vec3 d = (uDlPos[i].xyz - dlP) * uDlPos[i].w;");
+        append_line(fs_buf, &fs_len, "            float dd = dot(d, d);");
+        append_line(fs_buf, &fs_len, "            if (dd >= 1.0) continue;");
+        append_line(fs_buf, &fs_len, "            float a = 1.0 - dd; a *= a;");
+        append_line(fs_buf, &fs_len, "            float f = (dlNN > 1e-12 && dd > 1e-8) ? 0.4 + 0.6 * max(dot(dlN, d * inversesqrt(dd)), 0.0) : 1.0;");
+        append_line(fs_buf, &fs_len, "            dlSum += uDlCol[i].rgb * (a * f);");
+        append_line(fs_buf, &fs_len, "        }");
+        append_line(fs_buf, &fs_len, "        dlSum = min(dlSum, vec3(1.2));");
+        append_line(fs_buf, &fs_len, "        texel.rgb = min(texel.rgb + dlSum * (texel.rgb * 0.85 + 0.15), vec3(1.0));");
+        append_line(fs_buf, &fs_len, "    }");
+    }
     // TODO discard if alpha is 0?
     if (cc_features.opt_fog) {
+        /*
+         * SHADER_OPT_FOG_VERTEX: the factor came times its corner's w, and
+         * over the w interpolated the same way it is carried linearly on the
+         * screen, as the RDP carries shade alpha (DAB EMIT_SLOT_FOG_LINE).
+         * Otherwise clamped here: Bean's line comes unclamped on the flat
+         * screen (gfx_sp_vertex).
+         */
+        if (cc_features.opt_fog_vertex) {
+            append_line(fs_buf, &fs_len, "    float fogA = clamp(vFog.a / max(vFogW, 0.0001), 0.0, 1.0);");
+        } else {
+            append_line(fs_buf, &fs_len, "    float fogA = clamp(vFog.a, 0.0, 1.0);");
+        }
         if (cc_features.opt_alpha) {
             append_line(fs_buf, &fs_len,
-                        "    texel = vec4(mix(texel.rgb, vFog.rgb, vFog.a), texel.a);");
+                        "    texel = vec4(mix(texel.rgb, vFog.rgb, fogA), texel.a);");
         }
         else {
-            append_line(fs_buf, &fs_len, "    texel = mix(texel, vFog.rgb, vFog.a);");
+            append_line(fs_buf, &fs_len, "    texel = mix(texel, vFog.rgb, fogA);");
         }
     }
 
@@ -1975,6 +2351,14 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     }
     if (use_multiview) {
         append_line(fs_buf, &fs_len, "    if (uZTint.a > 0.0) OUTPUT_COLOR = vec4(mix(OUTPUT_COLOR.rgb, uZTint.rgb, uZTint.a), OUTPUT_COLOR.a);");
+        /* Smooth tabletop perimeter & bottom edge feather in Diorama mode (premultiplied
+         * alpha into Quest passthrough so clipped roads/cliffs soften gently instead of
+         * showing a razor-sharp geometric border). */
+        append_line(fs_buf, &fs_len, "    if (vMrClipPos.x != 0.0 || vMrClipPos.y != 0.0 || vMrClipPos.z != 0.0) {");
+        append_line(fs_buf, &fs_len, "        float mrEdge = max(abs(vMrClipPos.x), abs(vMrClipPos.z));");
+        append_line(fs_buf, &fs_len, "        float mrEdgeFade = smoothstep(1.0, 0.91, mrEdge) * smoothstep(-1.0, -0.92, vMrClipPos.y);");
+        append_line(fs_buf, &fs_len, "        OUTPUT_COLOR *= mrEdgeFade;");
+        append_line(fs_buf, &fs_len, "    }");
     }
 
     append_line(fs_buf, &fs_len, "}");
@@ -2040,6 +2424,14 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         }
     }
     glLinkProgram(shader_program);
+    glGetProgramiv(shader_program, GL_LINK_STATUS, &success);
+    if (!success) {
+        GLint max_length = 1024;
+        glGetProgramiv(shader_program, GL_INFO_LOG_LENGTH, &max_length);
+        char error_log[1024];
+        glGetProgramInfoLog(shader_program, max_length < (GLint)sizeof(error_log) ? max_length : (GLint)sizeof(error_log) - 1, &max_length, error_log);
+        sysLogPrintf(LOG_ERROR, "Shader link failed (ID %llx, %x): %s", shader_id0, shader_id1, error_log);
+    }
 
     glDetachShader(shader_program, vertex_shader);
     glDetachShader(shader_program, fragment_shader);
@@ -2173,16 +2565,27 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     // location 0, and every draw of a single-view game (the flat game, the
     // phone APK) failed on GL_INVALID_OPERATION and drew nothing.
     prg->zTintLocation = prg->reprojLocation = prg->reprojVPLocation = -1;
+    prg->mrClipOnLocation = prg->mrClipMatLocation = prg->mrOccCamLocation = prg->mrOccBondLocation = prg->mrRoofHeightLocation = -1;
     prg->eyeOffsetLeftLocation = prg->eyeOffsetRightLocation = prg->isMenuLocation = -1;
     prg->worldScaleLocation = prg->IsTitleLegal = prg->TanHalfFovRight = prg->TanHalfFovLeft = -1;
     prg->vrFlatLocation = prg->decalBiasLocation = -1;
+    prg->dioramaClipLocation = prg->dioramaMatLocation = prg->dioramaBoundsLocation = -1;
+    // the scope pass's (and a pack optic's), declared in every shader
     prg->scopeLocation = glGetUniformLocation(shader_program, "uScope");
     prg->scopeVPLocation = glGetUniformLocation(shader_program, "uScopeVP");
     prg->scopeHeadPLocation = glGetUniformLocation(shader_program, "uHeadP");
     if (use_multiview) {
         prg->zTintLocation = glGetUniformLocation(shader_program, "uZTint");
+        prg->mrClipOnLocation = glGetUniformLocation(shader_program, "uMrClipOn");
+        prg->mrClipMatLocation = glGetUniformLocation(shader_program, "uMrClipMat");
+        prg->mrOccCamLocation = glGetUniformLocation(shader_program, "uMrOccCam");
+        prg->mrOccBondLocation = glGetUniformLocation(shader_program, "uMrOccBond");
+        prg->mrRoofHeightLocation = glGetUniformLocation(shader_program, "uMrRoofHeight");
         prg->reprojLocation = glGetUniformLocation(shader_program, "uReproj");
         prg->reprojVPLocation = glGetUniformLocation(shader_program, "uReprojVP");
+        prg->dioramaClipLocation = glGetUniformLocation(shader_program, "uDioramaClip");
+        prg->dioramaMatLocation = glGetUniformLocation(shader_program, "uDioramaMat");
+        prg->dioramaBoundsLocation = glGetUniformLocation(shader_program, "uDioramaBounds");
         prg->eyeOffsetLeftLocation = glGetUniformLocation(shader_program, "uEyeOffsetLeft");
         prg->eyeOffsetRightLocation = glGetUniformLocation(shader_program, "uEyeOffsetRight");
         prg->isMenuLocation = glGetUniformLocation(shader_program, "uIsMenu");
@@ -2198,9 +2601,21 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         // a flat game's redraw (gfx_flat_redraw_frame)
         prg->reprojLocation = glGetUniformLocation(shader_program, "uReproj");
         prg->reprojVPLocation = glGetUniformLocation(shader_program, "uReprojVP");
+        prg->dioramaClipLocation = glGetUniformLocation(shader_program, "uDioramaClip");
+        prg->dioramaMatLocation = glGetUniformLocation(shader_program, "uDioramaMat");
+        prg->dioramaBoundsLocation = glGetUniformLocation(shader_program, "uDioramaBounds");
     }
 
+    // Dynamic lights (#386): none set yet (a new program's uniforms are 0: no mask)
+    prg->dlMaskLocation = glGetUniformLocation(shader_program, "uDlMask");
+    prg->dlPosLocation = glGetUniformLocation(shader_program, "uDlPos");
+    prg->dlColLocation = glGetUniformLocation(shader_program, "uDlCol");
+    prg->dlHeadPLocation = glGetUniformLocation(shader_program, "uDlHeadP");
+    prg->dlGen = 0;
+    prg->dlMaskSet = 0;
+
     gfx_opengl_load_shader(prg);
+    if (prg->dlHeadPLocation >= 0) glUniform2f(prg->dlHeadPLocation, 1.0f, 1.0f);   // no division by 0 unlit
 
     return prg;
 }
@@ -2544,6 +2959,9 @@ struct GevrScopeDraw {
     uint32_t mesh; // 1 + scope mesh record, zero for the vertex ring
     uint32_t volumetric; // 1 + s_scopeVolBatches entry, zero for regular draws
     uint8_t mask;   // which scopes see it: bit (1 << hand)
+    uint8_t dlMask; // dynamic lights (#386): the room's mask, its set (gevrDlightGetSet) and that set's gen
+    int8_t dlSet;
+    uint32_t dlGen;
 };
 
 #define GEVR_SCOPE_RES 512
@@ -2720,6 +3138,9 @@ static GevrScopeDraw gevr_scope_draw_state(uint8_t mask, GLint first, GLsizei co
     d.decalDepth = gevr_decal_writes_depth();
     d.decalPull = s_drawDecalPull;
     d.faded = (uint8_t)(255 - gevrFadeDepthAlpha);
+    d.dlGen = gevr_dl_live_gen();
+    d.dlMask = d.dlGen ? gevrDlMask : 0;
+    d.dlSet = (int8_t)gevrDlSetId;
     return d;
 }
 
@@ -2919,6 +3340,8 @@ void gfx_vr_scope_render(void)
     const GLboolean depthOn = glIsEnabled(GL_DEPTH_TEST);
     const GLboolean blendOn = glIsEnabled(GL_BLEND);
     const GLboolean offsetOn = glIsEnabled(GL_POLYGON_OFFSET_FILL);
+    const GLboolean stencilOn = glIsEnabled(GL_STENCIL_TEST);
+    if (stencilOn) glDisable(GL_STENCIL_TEST);
     struct ShaderProgram* const prevPrg = s_curPrg;
     bool savedDepth[4], savedAlpha[2];
     memcpy(savedDepth, s_depthArgs, sizeof(savedDepth));
@@ -3006,6 +3429,7 @@ void gfx_vr_scope_render(void)
                 gfx_opengl_set_depth_mode(d.depth[0], d.depth[1], d.depth[2], d.depth[3], d.zmode);
             }
             if (gevrZDebugMode == 1) gevr_zdebug_apply(d.prg, true);
+            gevr_dl_apply(d.prg, d.dlMask ? gevr_dl_set(d.dlSet, d.dlGen) : NULL, d.dlMask);   // #386
             if (last == NULL || d.alpha[0] != last->alpha[0] || d.alpha[1] != last->alpha[1]) {
                 gfx_opengl_set_use_alpha(d.alpha[0], d.alpha[1]);
             }
@@ -3115,6 +3539,7 @@ void gfx_vr_scope_render(void)
     glViewport(vp[0], vp[1], vp[2], vp[3]);
     glScissor(sc[0], sc[1], sc[2], sc[3]);
     if (scissorOn) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
+    if (stencilOn) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST);
     s_uniCacheValid = false;
 
     static uint32_t logged;
@@ -3139,14 +3564,17 @@ static void gevr_eye_present_draw(void) {
     /* Presentation-only correction on fresh eye and flat high-refresh draws.
      * Scope captures and held/screen-locked gun geometry keep camera-relative poses. */
     if ((use_multiview || s_flatRec) && s_curPrg && s_curPrg->reprojLocation >= 0) {
-        static int s_uniPresentation = -1;
+        static int s_uniPresentation = -1, s_uniPresentView = -1;
         const bool present = s_eyePresent && s_eyeHand < 0 && !gForceFlatShaderForMenu
                           && (use_multiview ? !gVrFlatPass : current_framebuffer == 0);
-        if (!s_uniCacheValid || s_uniPresentation != (int)present) {
+        const int view = s_viewMode ? gevr_cur_view() : -1;   // a views frame: each view's own camera
+        if (!s_uniCacheValid || s_uniPresentation != (int)present || (present && view != s_uniPresentView)) {
             glUniform1i(s_curPrg->reprojLocation, present ? 1 : 0);
+            s_uniPresentView = view;
             if (present) {
-                glUniformMatrix4fv(s_curPrg->reprojVPLocation, 1, GL_FALSE, s_eyePresentationVP);
-                glUniform2f(s_curPrg->scopeHeadPLocation, s_eyeHeadP[0], s_eyeHeadP[1]);
+                glUniformMatrix4fv(s_curPrg->reprojVPLocation, 1, GL_FALSE, view >= 0 ? s_viewVP[view] : s_eyePresentationVP);
+                glUniform2f(s_curPrg->scopeHeadPLocation, view >= 0 ? s_viewProj[view][0] : s_eyeHeadP[0],
+                            view >= 0 ? s_viewProj[view][5] : s_eyeHeadP[1]);
                 if (std::find(s_eyePresentationPrograms.begin(), s_eyePresentationPrograms.end(), s_curPrg) == s_eyePresentationPrograms.end())
                     s_eyePresentationPrograms.push_back(s_curPrg);
             }
@@ -3202,7 +3630,17 @@ static void gfx_opengl_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_
         }
     }
     if (s_eyeRec) {
+        s_keepInterp = 0;
+        if (s_interpBatch != NULL && s_curPrg != NULL) {
+            // something moving is in it: its vertices as drawn, for the redraws (gevr_interp_rewrite)
+            const size_t n = 3 * buf_vbo_num_tris;
+            s_keepInterp = 1 + (uint32_t)s_interpSlots.size();
+            s_keepInterpFloat = (uint32_t)s_interpFloats.size();
+            s_interpSlots.insert(s_interpSlots.end(), s_interpBatch, s_interpBatch + n);
+            s_interpFloats.insert(s_interpFloats.end(), buf_vbo, buf_vbo + buf_vbo_len);
+        }
         gevr_eye_keep(first, (GLsizei)(3 * buf_vbo_num_tris), lineMode);   // issue #53
+        s_keepInterp = 0;
     }
     if (gevr_eye_draw_deferred()) {
         return;   // the replay draws it in its XR frame
@@ -3256,6 +3694,30 @@ static void gfx_opengl_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_
             if (gCurIsMenuLoc >= 0) glUniform1i(gCurIsMenuLoc, isMenu);
             s_uniMenu = isMenu;
         }
+        if (s_curPrg != NULL) {
+            static int s_uniMrOcc = -1;
+            const int mrClip = (s_mrClipOn && !s_mrRoomPass && !gVrFlatPass && !vr_dl_is_pause_or_menu && !gForceFlatShaderForMenu && current_framebuffer == 0) ? 1 : 0;
+            const int mrOcc = (mrClip && s_mrOccOn && gevrRoomDl) ? 1 : 0;
+            if (!s_uniCacheValid) {
+                if (s_curPrg->mrClipOnLocation >= 0) glUniform1i(s_curPrg->mrClipOnLocation, mrClip);
+                if (mrClip) {
+                    if (s_curPrg->mrClipMatLocation >= 0) glUniformMatrix4fv(s_curPrg->mrClipMatLocation, 1, GL_FALSE, s_mrClipMat);
+                    if (s_curPrg->scopeHeadPLocation >= 0 && (s_eyeHeadP[0] != 0.0f || s_eyeHeadP[1] != 0.0f))
+                        glUniform2f(s_curPrg->scopeHeadPLocation, s_eyeHeadP[0], s_eyeHeadP[1]);
+                }
+            }
+            if (!s_uniCacheValid || mrOcc != s_uniMrOcc) {
+                if (s_curPrg->mrOccCamLocation >= 0) {
+                    if (mrOcc) glUniform4fv(s_curPrg->mrOccCamLocation, 1, s_mrOccCam);
+                    else glUniform4f(s_curPrg->mrOccCamLocation, 0.0f, 0.0f, 0.0f, 0.0f);
+                }
+                if (mrOcc && s_curPrg->mrOccBondLocation >= 0)
+                    glUniform4fv(s_curPrg->mrOccBondLocation, 1, s_mrOccBond);
+                if (mrOcc && s_curPrg->mrRoofHeightLocation >= 0)
+                    glUniform1f(s_curPrg->mrRoofHeightLocation, s_mrRoofHeight);
+                s_uniMrOcc = mrOcc;
+            }
+        }
     }
 
     {
@@ -3281,6 +3743,7 @@ static void gfx_opengl_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_
         }
     }
     gevr_eye_present_draw();
+    gevr_dl_apply_live(s_curPrg);   // #386
     s_uniCacheValid = use_multiview;   /* without multiview the eye uniforms are never cached */
 
     s_issueGunDecal = gevrGunDl;
@@ -3416,20 +3879,20 @@ static void gevr_issue_draw(GLint first, GLsizei count, bool decalZ, bool decalD
                           : s_issueGunDecal ? GEVR_GUN_DECAL_CM * D_800364CC : 3.0f;
         GLboolean prevDepthMask = current_depth_mask ? GL_TRUE : GL_FALSE;
         glEnable(GL_STENCIL_TEST);
-        glStencilMask(0xff);
+        glStencilMask(0x01);
 
         glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
         glDepthMask(GL_FALSE);
         glDepthFunc(GL_GEQUAL);
         glPolygonOffset(0.0f, 0.0f);
         gevr_set_decal_bias(-gfx_decal_proj_z * bandD);   // pushed away
-        glStencilFunc(GL_ALWAYS, 1, 0xff);
+        glStencilFunc(GL_ALWAYS, 1, 0x01);
         glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
         gevr_draw_range(first, count);
 
         glDepthFunc(GL_LEQUAL);
         gevr_set_decal_bias(gfx_decal_proj_z * bandD);   // pulled near
-        glStencilFunc(GL_EQUAL, 1, 0xff);
+        glStencilFunc(GL_EQUAL, 1, 0x01);
         /* Colour: marks are kept, so every primitive of the draw can land on
          * a marked pixel and the last one submitted wins. */
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
@@ -3445,7 +3908,7 @@ static void gevr_issue_draw(GLint first, GLsizei count, bool decalZ, bool decalD
         glDepthFunc(GL_ALWAYS);
         glPolygonOffset(0.0f, 0.0f);
         gevr_set_decal_bias(-gfx_decal_proj_z * bandD);
-        glStencilFunc(GL_ALWAYS, 0, 0xff);
+        glStencilFunc(GL_ALWAYS, 0, 0x01);
         glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
         gevr_draw_range(first, count);
         glDepthFunc(GL_LEQUAL);
@@ -3454,6 +3917,7 @@ static void gevr_issue_draw(GLint first, GLsizei count, bool decalZ, bool decalD
         glPolygonOffset(-2.0f, -2.0f);
 
         glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+        glStencilMask(0xff);
         glDisable(GL_STENCIL_TEST);
         gevr_set_decal_bias(0.0f);
         s_uniCacheValid = false;   /* the band wrote the bias */
@@ -3567,6 +4031,8 @@ struct GevrEyeDraw {
     bool decalDepth;
     float decalPull;
     bool isMenu;
+    bool mrRoom;
+    bool isRoomGeom;
     int8_t hand;       // the controller it follows (gunfire.c gevrHandTag), 2 the body, or -1: the world
     GLint viewport[4];
     GLint scissor[4];
@@ -3575,11 +4041,26 @@ struct GevrEyeDraw {
     uint8_t faded;     // 255 minus gevrFadeDepthAlpha: 0 a draw that does not fade
     bool clearDepthBefore;   // G_CLEAR_DEPTH_EXT before this draw (flat viewmodels on their own depth)
     uint32_t optic;    // a pack optic's lens: 1 + its s_eyeOptics entry (gevr_modoptic_render.inc.h)
+    uint8_t dlMask;    // dynamic lights (#386): the room's mask, its set (gevrDlightGetSet) and that set's gen
+    int8_t dlSet;
+    uint32_t dlGen;
+    uint32_t interp;       // what moves on its own (gevr_interp.h): 1 + its first vertex's slot in s_interpSlots, 0 none
+    uint32_t interpFloat;  // its first vertex's floats in s_interpFloats
+    uint16_t meshSlot;     // a static mesh's slot (its whole matrix), 0 none
+    int16_t meshSkin;      // a skinned mesh's bones (gevrInterpSkin), 0 none
+    uint8_t view;          // its view (gevr_cur_view), GEVR_VIEW_NONE outside a views frame
 };
 
 static std::vector<GevrEyeDraw> s_eyeDraws;
+/*
+ * Frames between game ticks (gevr_interp.h, docs/high-refresh.md): the kept
+ * draws' vertices that belong to something moving, as the game frame drew them,
+ * and each one's slot. A redraw writes them again where the slot has moved to
+ * since (gevr_interp_rewrite), into fresh space in the frame's ring segment.
+ */
 static float s_eyePresentDelta[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
 static uint32_t s_eyeKept, s_eyeMerged;   // gevr_eye_keep: per second, Show stats / profile traces
+static uint32_t s_eyeApart, s_eyeApartMesh;   // ... kept apart only by the interpolator's slots (meshes)
 extern "C" int VrShowStats;                 // vr_input.cpp: the stats readout is on
 struct GevrEyeMesh {
     GLuint vao;
@@ -3601,6 +4082,9 @@ void gfx_vr_eye_record(bool on, const float* proj, bool invert_y, const float* p
         s_eyeOptics.clear();
         s_eyeMeshes.clear();
         s_eyeVolBatches.clear();
+        s_interpFloats.clear();
+        s_interpSlots.clear();
+        ++s_eyeRecGen;   // a new recording: its rewrites are written anew (gevr_interp_rewrite)
         s_eyeReady = false;
         s_eyeSpilled = false;
         s_eyeClearDepth = false;
@@ -3608,6 +4092,7 @@ void gfx_vr_eye_record(bool on, const float* proj, bool invert_y, const float* p
         s_eyePresentationPrograms.clear();
         s_uniCacheValid = false;
         s_eyePresent = presentation && proj && !invert_y && fabsf(proj[0]) > 1e-6f && fabsf(proj[5]) > 1e-6f;
+        s_viewMode = false;
         // needs the mapped ring (each draw's vertices stay put) and the plain y
         s_eyeRec = proj != NULL && s_pmPtr != NULL && !invert_y
                 && fabsf(proj[0]) > 1e-6f && fabsf(proj[5]) > 1e-6f;
@@ -3625,8 +4110,9 @@ void gfx_vr_eye_record(bool on, const float* proj, bool invert_y, const float* p
         static uint32_t records;
         if (++records >= 72) {
             if (VrShowStats || gevrFrameTimingTracing())
-                vr_log("eye-merge: %u draws kept, %u joined to the one before", s_eyeKept, s_eyeMerged);
-            records = s_eyeKept = s_eyeMerged = 0;
+                vr_log("eye-merge: %u draws kept, %u joined to the one before, %u apart only by slot (%u meshes) in %u records",
+                       s_eyeKept, s_eyeMerged, s_eyeApart, s_eyeApartMesh, records);
+            records = s_eyeKept = s_eyeMerged = s_eyeApart = s_eyeApartMesh = 0;
         }
         s_eyeRec = false;
         s_eyePresent = false;
@@ -3659,6 +4145,53 @@ bool gfx_vr_eye_replay_ready(void)
  * upside down holds -y, which is the projection with its y row negated: the redraw's
  * rebuilding (y / P11) and its projecting again then both come out that way up.
  */
+/*
+ * The staged ring on a GL without a mapped one, other than the Vision Pro's
+ * (s_stageAlways): made when a flat frame wants frames between ticks and let go
+ * when it no longer does, so with high refresh off or at 60 Hz such a build
+ * draws as before 0.5.35 (glBufferData per draw, nothing kept, no ring
+ * memory). gfx_pc.cpp calls it before a frame's first draw.
+ */
+/* The draws the last recording kept, after joining (gevr_eye_keep): what each
+ * replay of it issues. A test's burst logs it (flat_render.cpp), and the capture
+ * holds it to the control's: interpolating must not split draws (#394). */
+extern "C" unsigned gfx_opengl_kept_draws(void)
+{
+    return (unsigned)s_eyeDraws.size();
+}
+
+extern "C" void gfx_opengl_staged_ring_want(bool want)
+{
+    if (s_stageAlways || s_stageSegment == 0 || want == s_stageRing) return;
+    if (want) {
+        s_pmPtr = (uint8_t *)malloc((size_t)s_stageSegment * GEVR_PM_SEGMENTS);
+        if (s_pmPtr == NULL) {
+            s_stageSegment = 0;   // no memory for it: as before, for good
+            sysLogPrintf(LOG_WARNING, "GL: no memory for the staged vertex ring: frames between ticks off");
+            return;
+        }
+        s_stageRing = true;
+        s_pmSegSize = s_stageSegment;
+    } else {
+        free(s_pmPtr);
+        s_pmPtr = NULL;
+        s_stageRing = false;
+        s_pmSegSize = 0;
+        for (int i = 0; i < GEVR_PM_SEGMENTS; i++) {
+            if (s_stageVbo[i]) glDeleteBuffers(1, &s_stageVbo[i]);
+            s_stageVbo[i] = 0;
+        }
+        glBindBuffer(GL_ARRAY_BUFFER, opengl_vbo);
+    }
+    for (int i = 0; i < GEVR_PM_SEGMENTS; i++) s_stageUsed[i] = s_stageUploaded[i] = s_stageCap[i] = 0;
+    s_pmSeg = -1;
+    s_pmOff = 0;
+    s_pmFrame = 0xffffffffu;
+    s_eyeSeg = s_scopeSeg = s_replaySeg = -1;
+    s_eyeReady = false;   // nothing kept from the other way
+    sysLogPrintf(LOG_NOTE, "GL: staged vertex ring %s", want ? "on (frames between ticks)" : "off");
+}
+
 void gfx_flat_record(bool on, const float* proj, bool invert_y, const float* presentation)
 {
     gevr_mesh_settle();
@@ -3667,6 +4200,9 @@ void gfx_flat_record(bool on, const float* proj, bool invert_y, const float* pre
         s_eyeOptics.clear();
         s_eyeMeshes.clear();
         s_eyeVolBatches.clear();
+        s_interpFloats.clear();
+        s_interpSlots.clear();
+        ++s_eyeRecGen;   // a new recording: its rewrites are written anew (gevr_interp_rewrite)
         s_eyeReady = false;
         s_eyeSpilled = false;
         s_eyeClearDepth = false;
@@ -3674,7 +4210,8 @@ void gfx_flat_record(bool on, const float* proj, bool invert_y, const float* pre
         s_eyePresentationPrograms.clear();
         s_uniCacheValid = false;
         s_flatRec = s_eyeRec = proj != NULL && s_pmPtr != NULL && fabsf(proj[0]) > 1e-6f && fabsf(proj[5]) > 1e-6f;
-        s_eyePresent = s_eyeRec && presentation != NULL;
+        s_viewMode = s_eyeRec && presentation == NULL && s_viewModeWanted;
+        s_eyePresent = s_eyeRec && (presentation != NULL || s_viewMode);
         if (s_eyeRec) {
             memcpy(s_eyeProj, proj, sizeof(s_eyeProj));
             if (invert_y) {
@@ -3682,9 +4219,20 @@ void gfx_flat_record(bool on, const float* proj, bool invert_y, const float* pre
             }
             s_eyeHeadP[0] = s_eyeProj[0];
             s_eyeHeadP[1] = s_eyeProj[5];
-            if (s_eyePresent) {
+            if (presentation != NULL) {
                 memcpy(s_eyePresentDelta, presentation, sizeof(s_eyePresentDelta));
                 gevr_eye_proj_times(presentation, s_eyePresentationVP);
+            }
+            // each view's own projection, as the game gave it (gevr_interp.h)
+            for (int v = 0; v <= GEVR_VIEW_NONE; v++) {
+                float* P = s_viewProj[v];
+                if (v == GEVR_VIEW_NONE || !gevrInterpViewProjection(v, P) || fabsf(P[0]) < 1e-6f || fabsf(P[5]) < 1e-6f) {
+                    memcpy(P, proj, sizeof(s_viewProj[v]));
+                }
+                if (invert_y) {
+                    for (int c = 0; c < 4; c++) P[c * 4 + 1] = -P[c * 4 + 1];
+                }
+                gevr_proj_times(P, s_viewMove[v], s_viewVP[v]);
             }
         }
     } else {
@@ -3698,6 +4246,29 @@ void gfx_flat_record(bool on, const float* proj, bool invert_y, const float* pre
         if (s_curPrg) glUseProgram(s_curPrg->opengl_program_id);
         s_uniCacheValid = false;
     }
+}
+
+/*
+ * flat_headset.c: each view's camera move for the frame about to be kept (the tick's,
+ * before gfx_flat_record) or redrawn (before gfx_flat_redraw_frame): moves[v] when
+ * bit v of mask is set, else the view stays as the game frame drew it. NULL: no
+ * views frame (one mouse-turned view, or nothing between ticks).
+ */
+void gfx_flat_view_moves(const float* moves, unsigned mask)
+{
+    static const float kId[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+    s_viewModeWanted = moves != NULL;
+    for (int v = 0; v <= GEVR_VIEW_NONE; v++) {
+        const bool have = moves != NULL && v < GEVR_VIEW_NONE && ((mask >> v) & 1u);
+        memcpy(s_viewMove[v], have ? moves + v * 16 : kId, sizeof(s_viewMove[v]));
+        gevr_proj_times(s_viewProj[v], s_viewMove[v], s_viewVP[v]);
+    }
+}
+
+// whether the frame kept last is moved per view (gfx_pc.cpp, the redraw)
+bool gfx_flat_view_mode(void)
+{
+    return s_viewMode;
 }
 
 // gfx_pc.cpp: whether gfx_vr_eye_record would keep this pass (s_eyeRec's test)
@@ -3724,19 +4295,24 @@ void gfx_vr_eye_record_only(bool on)
  * passes (stencil bands, per draw), a cutout program's opaque-depth pass
  * (colour then depth, per draw), skinned meshes or lines.
  */
-static bool gevr_eye_draw_joins(const GevrEyeDraw& a, const GevrEyeDraw& b)
+static bool gevr_eye_draw_joins(const GevrEyeDraw& a, const GevrEyeDraw& b, bool slots = true)
 {
     if (a.optic || b.optic || a.volumetric || b.volumetric || a.lineMode || b.lineMode || b.clearDepthBefore || a.first + a.count != b.first || a.prg != b.prg
         || a.prg->opaque_depth_pass_location >= 0
         || a.decalZ || b.decalZ || a.decalDepth || b.decalDepth
         || a.gunDecal != b.gunDecal || a.decalPull != b.decalPull
-        || a.isMenu != b.isMenu || a.hand != b.hand || a.zmode != b.zmode
+        || a.isMenu != b.isMenu || a.mrRoom != b.mrRoom || a.isRoomGeom != b.isRoomGeom || a.hand != b.hand || a.zmode != b.zmode
+        || a.dlMask != b.dlMask || a.dlGen != b.dlGen
         || a.tex[0] != b.tex[0] || a.tex[1] != b.tex[1]
         || a.linear[0] != b.linear[0] || a.linear[1] != b.linear[1]
         || a.alpha[0] != b.alpha[0] || a.alpha[1] != b.alpha[1]
         || memcmp(a.depth, b.depth, sizeof(a.depth)) != 0
         || memcmp(a.viewport, b.viewport, sizeof(a.viewport)) != 0
-        || memcmp(a.scissor, b.scissor, sizeof(a.scissor)) != 0) {
+        || memcmp(a.scissor, b.scissor, sizeof(a.scissor)) != 0
+        || a.view != b.view
+        || (slots && ((a.interp != 0) != (b.interp != 0) || a.meshSlot != b.meshSlot))
+        || (slots && a.interp && (b.interp != a.interp + (uint32_t)a.count ||
+                         b.interpFloat != a.interpFloat + (uint32_t)a.count * (uint32_t)a.prg->num_floats))) {
         return false;
     }
     if (!a.mesh && !b.mesh) {
@@ -3790,6 +4366,8 @@ static void gevr_eye_keep(GLint first, GLsizei count, bool lineMode)
     d.decalDepth = gevrRoomDl && s_isDecal;
     d.decalPull = 0.0f;
     d.isMenu = vr_dl_is_pause_or_menu;
+    d.mrRoom = s_mrRoomPass;
+    d.isRoomGeom = gevrRoomDl;
     d.hand = (int8_t)s_eyeHand;
     memcpy(d.viewport, s_curViewport, sizeof(d.viewport));
     memcpy(d.scissor, s_curScissor, sizeof(d.scissor));
@@ -3797,6 +4375,14 @@ static void gevr_eye_keep(GLint first, GLsizei count, bool lineMode)
     d.volumetric = 0;
     d.faded = (uint8_t)(255 - gevrFadeDepthAlpha);
     d.clearDepthBefore = s_eyeClearDepth;
+    d.dlGen = gevr_dl_live_gen();
+    d.dlMask = d.dlGen ? gevrDlMask : 0;
+    d.dlSet = (int8_t)gevrDlSetId;
+    d.interp = s_keepInterp;
+    d.interpFloat = s_keepInterpFloat;
+    d.meshSlot = d.mesh ? s_interpMeshSlot : 0;
+    d.meshSkin = d.mesh ? (int16_t)s_interpMeshSkin : 0;
+    d.view = (uint8_t)gevr_cur_view();
     s_eyeClearDepth = false;
     ++s_eyeKept;
     if (!s_eyeDraws.empty() && gevr_eye_draw_joins(s_eyeDraws.back(), d)) {
@@ -3814,6 +4400,11 @@ static void gevr_eye_keep(GLint first, GLsizei count, bool lineMode)
         ++s_eyeMerged;
         return;
     }
+    if ((VrShowStats || gevrFrameTimingTracing()) && !s_eyeDraws.empty()
+        && gevr_eye_draw_joins(s_eyeDraws.back(), d, false)) {   // what the slots alone keep apart
+        ++s_eyeApart;
+        if (d.mesh) ++s_eyeApartMesh;
+    }
     s_eyeDraws.push_back(d);
 }
 
@@ -3825,13 +4416,13 @@ static void gevr_eye_capture_restored(const GLint vp[4], const GLint scissor[4])
 }
 
 /* projection x a move in the game frame's camera space */
-static void gevr_eye_proj_times(const float* delta, float M[16])
+static void gevr_proj_times(const float* P, const float* delta, float M[16])
 {
     for (int c = 0; c < 4; c++) {
         for (int r = 0; r < 4; r++) {
             float v = 0.0f;
             for (int k = 0; k < 4; k++) {
-                v += s_eyeProj[k * 4 + r] * delta[c * 4 + k];
+                v += P[k * 4 + r] * delta[c * 4 + k];
             }
             M[c * 4 + r] = v;
         }
@@ -3839,6 +4430,11 @@ static void gevr_eye_proj_times(const float* delta, float M[16])
 }
 
 #include "gevr_modoptic_render.inc.h"
+
+static void gevr_eye_proj_times(const float* delta, float M[16])
+{
+    gevr_proj_times(s_eyeProj, delta, M);
+}
 
 /*
  * Into the eye buffers already bound and cleared (gfx_pc.cpp
@@ -3988,6 +4584,125 @@ static void gevr_replay_clear_depth(void)
     if (scissorWasOn) glEnable(GL_SCISSOR_TEST);
 }
 
+/*
+ * Frames between game ticks (gevr_interp.h): each kept draw of something that has
+ * moved since the game frame drew it, written again where it is now
+ * (gevrInterpRedrawFix, in the frame's eye space), into the frame's ring segment
+ * after what the frame wrote, so the GPU never reads a vertex being rewritten and
+ * the segment's fence covers it. s_interpFirst[i]: draw i's new first, -1 as kept.
+ * Returns the bytes of the segment the replay reads.
+ */
+static std::vector<GLint> s_interpFirst;
+static std::vector<uint8_t> s_interpMoved;
+static uint32_t s_interpRewritten = 0xffffffffu, s_interpRewrittenGen;
+static GLsizeiptr s_interpRewriteNeed;
+static GLsizeiptr gevr_interp_rewrite(void)
+{
+    // Once a refresh: the second eye of an emulated multiview replay (Vision Pro), or
+    // any pass drawing the same refresh again, reads the same rewrite.
+    const uint32_t serial = gevrInterpRedrawSerial();
+    if (serial == s_interpRewritten && s_interpRewrittenGen == s_eyeRecGen && s_interpFirst.size() == s_eyeDraws.size()) {
+        return s_interpRewriteNeed;
+    }
+    s_interpRewritten = serial;
+    s_interpRewrittenGen = s_eyeRecGen;
+    s_interpFirst.assign(s_eyeDraws.size(), -1);
+    GLsizeiptr need = s_eyeNeed;
+    s_interpRewriteNeed = need;
+    if (s_interpSlots.empty() || s_pmPtr == NULL || s_eyeSeg < 0 || s_pmSeg != s_eyeSeg || gevrInterpRedrawMoving() == 0) {
+        return need;
+    }
+    const GLsizeiptr base = gevr_pm_base(), end = (GLsizeiptr)(s_pmSeg + 1) * s_pmSegSize;
+    // what moves, and room for all of it: a segment that cannot hold every moved draw
+    // leaves them all as the frame drew them (the refresh as a still), never a prop
+    // half moved and half not
+    s_interpMoved.assign(s_eyeDraws.size(), 0);
+    GLsizeiptr total = 0;
+    for (size_t i = 0; i < s_eyeDraws.size(); i++) {
+        const GevrEyeDraw& d = s_eyeDraws[i];
+        if (!d.interp || d.mesh || d.volumetric || d.prg == NULL) continue;
+        const uint16_t* slots = &s_interpSlots[d.interp - 1];
+        bool any = false;
+        for (GLsizei v = 0; v < d.count && !any; v++) any = gevrInterpRedrawFix(slots[v]) != NULL;
+        if (!any) continue;
+        s_interpMoved[i] = 1;
+        const GLsizeiptr stride = (GLsizeiptr)((size_t)d.prg->num_floats * sizeof(float));
+        total += stride * (d.count + 1);   // its vertices and its alignment at most
+    }
+    if (total == 0) return need;
+    if (s_pmOff + total > end) {
+        static unsigned s_full;
+        ++s_full;
+        if (!(s_full & (s_full - 1)))   // the 1st, 2nd, 4th...
+            sysLogPrintf(LOG_WARNING, "interp: a refresh's moved vertices outgrew the %d MB segment (%u so far): "
+                         "drawn as the game frame placed them", (int)(s_pmSegSize >> 20), s_full);
+        return need;
+    }
+    for (size_t i = 0; i < s_eyeDraws.size(); i++) {
+        if (!s_interpMoved[i]) continue;
+        const GevrEyeDraw& d = s_eyeDraws[i];
+        // its view's projection, as the kept draws hold y (gfx_flat_record)
+        const float* P = s_viewMode ? s_viewProj[d.view] : s_eyeProj;
+        const float p00 = P[0], p11 = P[5], p22 = P[10], p32 = P[14];
+        if (fabsf(p00) < 1e-6f || fabsf(p11) < 1e-6f) continue;
+        const uint16_t* slots = &s_interpSlots[d.interp - 1];
+        const size_t nf = (size_t)d.prg->num_floats;
+        const GLsizeiptr stride = (GLsizeiptr)(nf * sizeof(float));
+        const GLsizeiptr bytes = stride * d.count;
+        const GLsizeiptr off = base + (s_pmOff - base + stride - 1) / stride * stride;
+        float* out = (float*)(s_pmPtr + off);   // written, never read (write-combined memory)
+        const float* in = &s_interpFloats[d.interpFloat];
+        memcpy(out, in, (size_t)bytes);
+        for (GLsizei v = 0; v < d.count; v++) {
+            const float* f = gevrInterpRedrawFix(slots[v]);
+            const float* q = in + (size_t)v * nf;
+            const float wm1 = fabsf(q[3] - 1.0f);
+            if (f == NULL || wm1 == 0.0f || wm1 == 7.0f || wm1 == 8.0f || wm1 == 9.0f) continue;   // HUD markers
+            const float ex = q[0] / p00, ey = q[1] / p11, ez = -q[3];
+            const float x = f[0] * ex + f[4] * ey + f[8] * ez + f[12];
+            const float y = f[1] * ex + f[5] * ey + f[9] * ez + f[13];
+            const float z = f[2] * ex + f[6] * ey + f[10] * ez + f[14];
+            const float moved[4] = { p00 * x, p11 * y, p22 * z + p32, -z };
+            memcpy(out + (size_t)v * nf, moved, sizeof(moved));
+        }
+        s_pmOff = off + bytes;
+        if (s_stageRing) s_stageUsed[s_pmSeg] = s_pmOff - base;
+        s_interpFirst[i] = (GLint)((off - base) / stride);
+        need = s_pmOff - base;
+    }
+    s_interpRewriteNeed = need;
+    return need;
+}
+
+/* A static mesh's matrix (model x projection, row vectors) moved by a slot's eye-space fix */
+static void gevr_interp_fix_mesh(GfxMeshDrawParams* p, uint16_t slot, const float* f, int view)
+{
+    float p00, p11;
+    gevrInterpSlotProjection(slot, &p00, &p11);
+    if (p->invert_y) p11 = -p11;   // mp holds y as the target does
+    const float* P = s_viewMode ? s_viewProj[view] : s_eyeProj;
+    const float p22 = P[10], p32 = P[14];
+    float e[3][4], m[3][4];
+    for (int k = 0; k < 4; k++) {
+        e[0][k] = p->mp[k * 4 + 0] / p00;
+        e[1][k] = p->mp[k * 4 + 1] / p11;
+        e[2][k] = -p->mp[k * 4 + 3];
+    }
+    for (int i = 0; i < 3; i++) {
+        for (int k = 0; k < 4; k++) {
+            float v = k == 3 ? f[12 + i] : 0.0f;
+            for (int j = 0; j < 3; j++) v += f[j * 4 + i] * e[j][k];
+            m[i][k] = v;
+        }
+    }
+    for (int k = 0; k < 4; k++) {
+        p->mp[k * 4 + 0] = p00 * m[0][k];
+        p->mp[k * 4 + 1] = p11 * m[1][k];
+        p->mp[k * 4 + 2] = p22 * m[2][k] + (k == 3 ? p32 : 0.0f);
+        p->mp[k * 4 + 3] = -m[2][k];
+    }
+}
+
 void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand1, const float* body)
 {
     gevr_mesh_settle();
@@ -4033,7 +4748,8 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
     if (opengl_vao) {
         glBindVertexArray(opengl_vao);
     }
-    const GLuint ringVbo = gevr_ring_replay_vbo(s_eyeSeg, s_eyeNeed);
+    const GLsizeiptr ringNeed = gevr_interp_rewrite();   // what moves on its own, where it is now
+    const GLuint ringVbo = gevr_ring_replay_vbo(s_eyeSeg, ringNeed);
     glBindBuffer(GL_ARRAY_BUFFER, ringVbo);
 
     static std::vector<struct ShaderProgram*> touched;
@@ -4041,30 +4757,39 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
     struct ShaderProgram* bound = prevPrg;
     const GevrEyeDraw* last = NULL;
     int lastMenu = -1;
+    int lastMrRoom = -1;
+    int lastMrOcc = -1;
     int lastMove = -2;
+    int lastView = -1;
     GLuint replayTex[2] = {};
     bool haveTexture[2] = {};
     int replayFilter[2] = { -1, -1 };
     GevrReplayBindings bindings;
     bindings.ring = ringVbo;
     GLint curScissor[4] = {};
+    uint32_t nDraws = 0, nMeshes = 0, nMoved = 0, nPrograms = 0, nTextures = 0;   // Show stats
     bool haveScissor = false;
     auto applyReplayScissor = [&](const GevrEyeDraw& d) {
         GLint sc[4] = { d.scissor[0], d.scissor[1], d.scissor[2], d.scissor[3] };
         const GLint vx = d.viewport[0], vy = d.viewport[1], vw = d.viewport[2], vh = d.viewport[3];
+        // a views frame: the draw's own view's camera move and projection
+        const float* const M0 = s_viewMode ? s_viewVP[d.view] : Ms[0];
+        const float* const headP = s_viewMode ? s_viewProj[d.view] : s_eyeHeadP;
+        const float* const move = s_viewMode ? s_viewMove[d.view] : delta;
+        const float hp0 = headP[0], hp1 = s_viewMode ? headP[5] : headP[1];
         /* Flat high-refresh redraws (#274) rotate world draws by delta while keeping
          * GL_SCISSOR_TEST on (#337); shift sub-viewport portal scissors by the same
          * rotation so doorways and tunnels stay aligned as the camera turns. */
         if (!use_multiview && d.hand != 3 && !d.isMenu && vw > 0 && vh > 0 &&
-            (s_eyeHeadP[0] > 1e-6f || s_eyeHeadP[0] < -1e-6f) &&
-            (s_eyeHeadP[1] > 1e-6f || s_eyeHeadP[1] < -1e-6f) &&
+            (hp0 > 1e-6f || hp0 < -1e-6f) &&
+            (hp1 > 1e-6f || hp1 < -1e-6f) &&
             (sc[0] > vx || sc[1] > vy || sc[0] + sc[2] < vx + vw || sc[1] + sc[3] < vy + vh)) {
             /* The delta can also carry the walk (flat_headset.c flatApplyLocomotion):
              * a corner can't be moved with it without its depth, so a frame that
              * moves takes the whole view, as before #337, instead of a stale doorway
              * scissor cutting strips off a near room. Turning alone reprojects. */
-            const bool walked = delta != NULL && (delta[12] > 1e-4f || delta[12] < -1e-4f || delta[13] > 1e-4f ||
-                                                  delta[13] < -1e-4f || delta[14] > 1e-4f || delta[14] < -1e-4f);
+            const bool walked = move != NULL && (move[12] > 1e-4f || move[12] < -1e-4f || move[13] > 1e-4f ||
+                                                 move[13] < -1e-4f || move[14] > 1e-4f || move[14] < -1e-4f);
             const float xs[2] = { (float)sc[0], (float)(sc[0] + sc[2]) };
             const float ys[2] = { (float)sc[1], (float)(sc[1] + sc[3]) };
             float minX = (float)(vx + vw), minY = (float)(vy + vh), maxX = (float)vx, maxY = (float)vy;
@@ -4073,15 +4798,15 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
                 for (int iy = 0; iy < 2 && ok; iy++) {
                     const float nx = ((xs[ix] - (float)vx) / (float)vw) * 2.0f - 1.0f;
                     const float ny = ((ys[iy] - (float)vy) / (float)vh) * 2.0f - 1.0f;
-                    const float cx = nx / s_eyeHeadP[0];
-                    const float cy = ny / s_eyeHeadP[1];
-                    const float cw = Ms[0][3] * cx + Ms[0][7] * cy - Ms[0][11];
+                    const float cx = nx / hp0;
+                    const float cy = ny / hp1;
+                    const float cw = M0[3] * cx + M0[7] * cy - M0[11];
                     if (cw <= 1e-4f) {
                         ok = false;
                         break;
                     }
-                    const float rx = (Ms[0][0] * cx + Ms[0][4] * cy - Ms[0][8]) / cw;
-                    const float ry = (Ms[0][1] * cx + Ms[0][5] * cy - Ms[0][9]) / cw;
+                    const float rx = (M0[0] * cx + M0[4] * cy - M0[8]) / cw;
+                    const float ry = (M0[1] * cx + M0[5] * cy - M0[9]) / cw;
                     const float px = (float)vx + (rx * 0.5f + 0.5f) * (float)vw;
                     const float py = (float)vy + (ry * 0.5f + 0.5f) * (float)vh;
                     if (px < minX) minX = px;
@@ -4132,8 +4857,8 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
             if (d.clearDepthBefore) gevr_replay_clear_depth();
             const bool stereo = !s_flatRec && use_multiview && !gVrFlatPass && !d.isMenu;
             const bool invertY = framebuffers[current_framebuffer].invert_y;
-            gevr_vol_draw_recorded(&s_eyeVolBatches[d.volumetric - 1], delta, s_eyeProj,
-                                   stereo, true, NULL, false, invertY);
+            gevr_vol_draw_recorded(&s_eyeVolBatches[d.volumetric - 1], s_viewMode ? s_viewMove[d.view] : delta,
+                                   s_viewMode ? s_viewProj[d.view] : s_eyeProj, stereo, true, NULL, false, invertY);
             last = NULL;
             haveScissor = false;
             continue;
@@ -4143,38 +4868,76 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
             if (last != NULL || d.prg != bound) {
                 gfx_opengl_unload_shader(bound);
             }
+            s_mrRoomPass = d.mrRoom;
             gfx_opengl_load_shader(d.prg);   // the eye offsets, as the eye pass had them
+            ++nPrograms;
             bindings.attribs = 0;
             bound = d.prg;
             lastMenu = -1;
+            lastMrRoom = -1;
+            lastMrOcc = -1;
             if (std::find(touched.begin(), touched.end(), d.prg) == touched.end()) {
                 touched.push_back(d.prg);
             }
             if (d.prg->reprojLocation >= 0) glUniform1i(d.prg->reprojLocation, 1);
             if (d.prg->scopeHeadPLocation >= 0) glUniform2f(d.prg->scopeHeadPLocation, s_eyeHeadP[0], s_eyeHeadP[1]);
             lastMove = -2;
+            lastView = -1;
             // Filtering uniforms belong to the program; texture bindings do not.
             replayFilter[0] = replayFilter[1] = -1;
         }
-        if (d.hand != lastMove) {
+        if (d.hand != lastMove || (s_viewMode && d.view != lastView)) {
             if (d.hand == 3) {
                 // fixed to the screen (a flat game's gun): as the game frame drew it
                 if (d.prg->reprojLocation >= 0) glUniform1i(d.prg->reprojLocation, 0);
             } else {
                 if (lastMove == 3 && d.prg->reprojLocation >= 0) glUniform1i(d.prg->reprojLocation, 1);
-                if (d.prg->reprojVPLocation >= 0) glUniformMatrix4fv(d.prg->reprojVPLocation, 1, GL_FALSE, Ms[d.hand + 1]);
+                // a views frame: the draw's own view's camera move and projection
+                const float* const M = s_viewMode && d.hand < 0 ? s_viewVP[d.view] : Ms[d.hand + 1];
+                if (d.prg->reprojVPLocation >= 0) glUniformMatrix4fv(d.prg->reprojVPLocation, 1, GL_FALSE, M);
+                if (s_viewMode && d.prg->scopeHeadPLocation >= 0)
+                    glUniform2f(d.prg->scopeHeadPLocation, s_viewProj[d.view][0], s_viewProj[d.view][5]);
             }
             lastMove = d.hand;
+            lastView = d.view;
         }
         if ((int)d.isMenu != lastMenu) {
             if (gCurIsMenuLoc >= 0) glUniform1i(gCurIsMenuLoc, d.isMenu ? 1 : 0);
             lastMenu = d.isMenu ? 1 : 0;
+        }
+        gevr_dl_apply(d.prg, d.dlMask ? gevr_dl_set(d.dlSet, d.dlGen) : NULL, d.dlMask);   // #386
+        if ((int)d.mrRoom != lastMrRoom) {
+            s_mrRoomPass = d.mrRoom;
+            lastMrRoom = d.mrRoom ? 1 : 0;
+            if (d.prg) {
+                const int mrClip = (s_mrClipOn && !d.mrRoom && !gVrFlatPass && !d.isMenu && current_framebuffer == 0) ? 1 : 0;
+                if (d.prg->mrClipOnLocation >= 0) glUniform1i(d.prg->mrClipOnLocation, mrClip);
+            }
+        }
+        {
+            const int wantOcc = (s_mrClipOn && s_mrOccOn && d.isRoomGeom && !d.mrRoom && !gVrFlatPass && !d.isMenu && current_framebuffer == 0) ? 1 : 0;
+            if (wantOcc != lastMrOcc) {
+                if (d.prg) {
+                    if (d.prg->mrOccCamLocation >= 0) {
+                        if (wantOcc) glUniform4fv(d.prg->mrOccCamLocation, 1, s_mrOccCam);
+                        else glUniform4f(d.prg->mrOccCamLocation, 0.0f, 0.0f, 0.0f, 0.0f);
+                    }
+                    if (wantOcc && d.prg->mrOccBondLocation >= 0) {
+                        glUniform4fv(d.prg->mrOccBondLocation, 1, s_mrOccBond);
+                    }
+                    if (wantOcc && d.prg->mrRoofHeightLocation >= 0) {
+                        glUniform1f(d.prg->mrRoofHeightLocation, s_mrRoofHeight);
+                    }
+                }
+                lastMrOcc = wantOcc;
+            }
         }
         for (int t = 0; t < 2; t++) {
             if (d.prg->used_textures[t]) {
                 if (!haveTexture[t] || replayTex[t] != d.tex[t]) {
                     glActiveTexture(GL_TEXTURE0 + t);
                     glBindTexture(GL_TEXTURE_2D, d.tex[t]);
+                    ++nTextures;
                     replayTex[t] = d.tex[t];
                     haveTexture[t] = true;
                 }
@@ -4197,16 +4960,41 @@ void gfx_vr_eye_replay(const float* delta, const float* hand0, const float* hand
         applyReplayScissor(d);
         if (d.mesh) {
             const GfxMeshDrawParams* params = &s_eyeMeshes[d.mesh - 1].params;
+            const float* fix = d.meshSlot ? gevrInterpRedrawFix(d.meshSlot) : NULL;
+            const float* bones = d.meshSkin ? gevrInterpRedrawSkin(d.meshSkin) : NULL;
+            static GfxMeshDrawParams moved;   // gevr_interp.h: where its slot is now, and its pose
+            if (fix != NULL || bones != NULL) {
+                moved = *params;
+                if (fix != NULL) gevr_interp_fix_mesh(&moved, d.meshSlot, fix, d.view);
+                if (bones != NULL) memcpy(moved.palette.rows, bones, sizeof(moved.palette.rows));
+                params = &moved;
+            }
             gevr_replay_mesh(bindings, d.prg, params, params->cull);
         }
         s_issueGunDecal = d.gunDecal;
         gevrFadeDepthAlpha = (uint8_t)(255 - d.faded);
         if (d.clearDepthBefore) gevr_replay_clear_depth();
-        gevr_issue_draw(d.first, d.count, d.decalZ, d.decalDepth, d.decalPull, d.lineMode);
+        const size_t drawIndex = (size_t)(&d - s_eyeDraws.data());
+        const GLint first = drawIndex < s_interpFirst.size() && s_interpFirst[drawIndex] >= 0 ? s_interpFirst[drawIndex] : d.first;
+        gevr_issue_draw(first, d.count, d.decalZ, d.decalDepth, d.decalPull, d.lineMode);
+        ++nDraws;
+        nMeshes += d.mesh != 0;
+        nMoved += first != d.first;
         last = &d;
     }
     gevr_replay_vao(bindings, opengl_vao, false);
+    {
+        static uint32_t replays, sDraws, sMeshes, sMoved, sPrograms, sTextures;
+        replays++; sDraws += nDraws; sMeshes += nMeshes; sMoved += nMoved; sPrograms += nPrograms; sTextures += nTextures;
+        if (replays >= 120) {
+            if (VrShowStats || gevrFrameTimingTracing())
+                vr_log("eye-replay: per replay %u draws (%u meshes, %u rewritten), %u program binds, %u texture binds",
+                       sDraws / replays, sMeshes / replays, sMoved / replays, sPrograms / replays, sTextures / replays);
+            replays = sDraws = sMeshes = sMoved = sPrograms = sTextures = 0;
+        }
+    }
 
+    s_mrRoomPass = false;
     // the programs back to the eye pass, and the state as fast3d left it
     for (struct ShaderProgram* p : touched) {
         if (p->reprojLocation >= 0) {
@@ -4975,6 +5763,7 @@ static bool gfx_opengl_draw_mesh(void** gpu, const void* vertices, uint32_t num_
         glUniform4fv(mp->zTintLocation, 1, s_zDebugTints[gevrZDebugMode == 1 ? s_zDebugClass : 5]);
     }
     gevr_eye_present_draw();
+    gevr_dl_apply_live(mp);   // #386
     if (!kept || made != s_meshGpuMade || s_meshLazyVao != g->vao) glBindVertexArray(g->vao);
     if (!kept) gevr_mesh_clip(true);
     if (!kept || s_meshLazyCull != p->cull) gevr_mesh_cull(p->cull);
@@ -5220,8 +6009,8 @@ static void gfx_opengl_init(void) {
 
     // check if we're using ES or core, which have more limited feature sets
     int val = 0;
-#ifdef GEVR_IOS
-    val = SDL_GL_CONTEXT_PROFILE_ES;   // ANGLE's ES 3.0 context, which SDL never made (port/ios/ios_angle.mm)
+#if defined(GEVR_IOS) || defined(GEVR_WEB)
+    val = SDL_GL_CONTEXT_PROFILE_ES;   // ANGLE's ES 3.0 context (iOS) or WebGL2 (Emscripten)
 #else
     SDL_GL_GetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, &val);
 #endif
@@ -5312,7 +6101,7 @@ static void gfx_opengl_init(void) {
 
     // VR (and the flat PC game, which draws through the Quest's screen target: gfx_pc.cpp gfx_run)
     gfx_opengl_init_multiview();
-#if defined(GEVR_PCVR) || defined(GEVR_PC)
+#if (defined(GEVR_PCVR) || defined(GEVR_PC)) && !defined(GEVR_WEB)
     {
         // PC VR: log the first errors the driver reports, with its own message
         // (GEVR_GL_DEBUG=1 asks for a debug context, which reports them all)
@@ -5352,6 +6141,11 @@ static void gfx_opengl_init(void) {
         typedef void (*PFN_BufferStorageEXT)(GLenum, GLsizeiptr, const void *, GLbitfield);
         PFN_BufferStorageEXT bufferStorage = (PFN_BufferStorageEXT)SDL_GL_GetProcAddress("glBufferStorageEXT");
         bool ringOk = gl_es;
+#ifdef GEVR_WEB
+        // WebGL2 does not expose GL_EXT_buffer_storage / glMapBufferRange: use the glBufferData path.
+        ringOk = false;
+        bufferStorage = NULL;
+#else
         if (gl_es) {
             // GLES: the entry point can resolve without the extension (ANGLE on
             // Metal under Klepton), and then storage and map only set errors.
@@ -5371,6 +6165,10 @@ static void gfx_opengl_init(void) {
             ringOk = e && strstr(e, "GL_ARB_buffer_storage") != NULL;
             bufferStorage = ringOk ? (PFN_BufferStorageEXT)SDL_GL_GetProcAddress("glBufferStorage") : NULL;
         }
+        // tests: the staged ring the web and ANGLE builds draw with, on a PC
+        // (tools/gevr_interp_capture.py --staged)
+        if (getenv("GEVR_GL_STAGED") != NULL) ringOk = false;
+#endif
         const GLbitfield flags = GL_MAP_WRITE_BIT | 0x0040 /* PERSISTENT */ | 0x0080 /* COHERENT */;
         const GLsizeiptr segment = (GLsizeiptr)(!gl_es ? 48 : 16) << 20;
         if (ringOk && bufferStorage != NULL && glMapBufferRange != NULL && glFenceSync != NULL) {
@@ -5391,15 +6189,24 @@ static void gfx_opengl_init(void) {
                 glBindBuffer(GL_ARRAY_BUFFER, opengl_vbo);
             }
         }
-#ifdef GEVR_VISIONOS
-        // Vision Pro: the staged ring (see s_stageRing)
+        // No mapped ring (Vision Pro, iPhone and Apple TV on ANGLE, WebGL2, a
+        // driver without buffer storage): the staged ring (see s_stageRing), so
+        // frames between game ticks can still be drawn (docs/high-refresh.md).
+        // The Vision Pro's always; the others' only while they are wanted.
         if (!s_pmPtr) {
+#ifdef GEVR_VISIONOS
             s_pmPtr = (uint8_t *)malloc((size_t)segment * GEVR_PM_SEGMENTS);
-            s_stageRing = s_pmPtr != NULL;
+            s_stageRing = s_stageAlways = s_pmPtr != NULL;
             if (s_stageRing) s_pmSegSize = segment;
-        }
+#else
+            s_stageSegment = segment;
 #endif
-        if (s_stageRing) {
+        }
+        if (s_stageSegment) {
+            sysLogPrintf(LOG_NOTE, "GL: persistent vertex buffer off (glBufferData per draw); "
+                         "staged (3 x %d MB in memory) while frames between ticks are wanted",
+                         (int)(s_stageSegment >> 20));
+        } else if (s_stageRing) {
             sysLogPrintf(LOG_NOTE, "GL: persistent vertex buffer staged (3 x %d MB in memory, a segment a replay)",
                          (int)(s_pmSegSize >> 20));
         } else if (s_pmPtr) {
@@ -7336,6 +8143,7 @@ void gfx_opengl_draw_volumetric(int batchId)
         memcpy(d.scissor, s_curScissor, sizeof(d.scissor));
         d.volumetric = (uint32_t)s_eyeVolBatches.size();
         d.clearDepthBefore = s_eyeClearDepth;
+        d.view = (uint8_t)gevr_cur_view();
         s_eyeClearDepth = false;
         s_eyeDraws.push_back(d);
     }
@@ -7356,7 +8164,7 @@ void gfx_opengl_draw_volumetric(int batchId)
     }
 
     static const float kId[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
-    const float* delta = s_eyePresent ? s_eyePresentDelta : kId;
+    const float* delta = !s_eyePresent ? kId : s_viewMode ? s_viewMove[gevr_cur_view()] : s_eyePresentDelta;
     const bool applyStereo = use_multiview && !gVrFlatPass && !gForceFlatShaderForMenu && !vr_dl_is_pause_or_menu;
     const bool invertY = framebuffers[current_framebuffer].invert_y;
     gevr_vol_draw_recorded(&rec, delta, batch->proj, applyStereo, true, NULL, invertY, invertY);

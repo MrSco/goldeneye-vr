@@ -18,6 +18,7 @@ prelude='''#include <stdio.h>
 #include <ultra64.h>
 #include <bondtypes.h>
 #include <bondconstants.h>
+#include "gevr_interp.h"
 #define return_null() return
 static int bodyCalls[2],nativeCalls;
 static Model models[2];static Gfx body[1];
@@ -51,7 +52,15 @@ main='''int main(void){
   bodyCalls[0]=bodyCalls[1]=nativeCalls=0;drawjointlist(&data,entries);
   assert(nativeCalls==4);
   assert(bodyCalls[0]==(flags&1) && bodyCalls[1]==(flags&1));
-  assert(data.gdl-commands==4+2*(flags&1));
+  /* each entry: its model's tag (frames between ticks, gevr_interp.h), then its segment 3 */
+  assert(data.gdl-commands==4+4+2*(flags&1));
+  int tags=0;
+  for(Gfx *g=commands;g<data.gdl;g++){
+   if((g->words.w1&0xFFFFE000u)!=(GEVR_INTERP_TAG_PREFIX|0x2000u))continue;
+   tags++;
+   assert((g+1)->words.w0>>24==(uint8_t)G_MOVEWORD);   /* the model's segment 3 next */
+  }
+  assert(tags==4 && commands[0].words.w1==GEVR_INTERP_TAG_MODEL(gevrInterpModelId(models)));
  }
  /* a fading chr (chrRenderProp: PropType 8, fade in env alpha): each Bean body
     bracketed by G_GEVR_BEAN_FADE, the fade then 255; an opaque one never */
@@ -61,7 +70,7 @@ main='''int main(void){
   fadeMarks=0;bodyCalls[0]=bodyCalls[1]=nativeCalls=0;drawjointlist(&data,entries);
   assert(nativeCalls==4 && bodyCalls[0]==1 && bodyCalls[1]==1);
   assert(fadeMarks==4 && fadeAlpha[0]==0x80 && fadeAlpha[1]==255 && fadeAlpha[2]==0x80 && fadeAlpha[3]==255);
-  assert(data.gdl-commands==4+2+4);
+  assert(data.gdl-commands==4+4+2+4);
   data.gdl=commands;data.PropType=PROP_TYPE_VIEWER+1;fadeMarks=0;drawjointlist(&data,entries);
   assert(!fadeMarks);
  }
@@ -73,7 +82,7 @@ main='''int main(void){
   nodeMode=1;nodeApplied=nodeMarkCount=fadeMarks=0;bodyCalls[0]=bodyCalls[1]=nativeCalls=0;drawjointlist(&data,entries);
   assert(nativeCalls==4 && bodyCalls[0]==1 && bodyCalls[1]==1 && nodeApplied==2 && !fadeMarks);
   assert(nodeMarkCount==4 && nodeMarks[0]==1 && nodeMarks[1]==0 && nodeMarks[2]==1 && nodeMarks[3]==0);
-  assert(data.gdl-commands==4+2+4);
+  assert(data.gdl-commands==4+4+2+4);
   nodeMode=0;
  }
  ModelRenderData data={0};data.gdl=commands;data.flags=1;data.unk18=1;

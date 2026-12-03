@@ -72,6 +72,11 @@
     <!-- OpenXR permissions (Meta Quest) -->
     <uses-permission android:name="org.khronos.openxr.permission.OPENXR" />
     <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM" />
+    <!-- Optional Meta Quest Space Setup / Scene access for MR furniture & wall collision -->
+    <uses-permission android:name="com.oculus.permission.USE_SCENE" />
+    <!-- the spatial entity extensions (XR_FB_spatial_entity, _query, _container, XR_FB_scene)
+         are hidden without it, and with them Space Setup's room and its scanned mesh -->
+    <uses-permission android:name="com.oculus.permission.USE_ANCHOR_API" />
 
     <!-- Queries block for OpenXR runtime broker -->
     <queries>

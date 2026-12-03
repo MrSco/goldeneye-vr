@@ -129,6 +129,37 @@ static bool netCanFollow(int self_slot, int slot) {
            netSlotOccupied(slot) && !netSlotIsSpectator(slot) && g_playerPointers[slot] &&
            g_playerPointers[slot]->prop && !g_playerPointers[slot]->bonddead;
 }
+
+/*
+ * The first seat's choice of player is the spectator's own (gevr_spectator.c,
+ * docs/spectator.md): it picks one in the Diorama, steps through them, or jumps
+ * into their eyes. Who can be watched: in the round, not watching, alive.
+ */
+static int s_follow_step;   /* seat 0: the next frame's step through the players */
+int netSpectatorCanWatch(int slot) {
+    int self = netSlotOfLocalSeat(0);
+    return netCanFollow(self >= 0 ? self : netGetLocalSlot(), slot) ? 1 : 0;
+}
+int netSpectatorFollowing(void) { return s_follow_slot[0]; }
+void netSpectatorFollow(int slot) {
+    if (netSpectatorCanWatch(slot)) s_follow_slot[0] = slot;
+}
+void netSpectatorStep(int direction) { s_follow_step = direction < 0 ? -1 : direction > 0 ? 1 : 0; }
+
+/* The watched player's view, exactly: where they look, as their copy has it
+ * (netSyncCopyOrientation). A flat screen's spectator sees what they see. */
+static void netSpectatorTakeView(struct player *pl, const struct player *target) {
+    pl->vv_theta = target->vv_theta;
+    pl->vv_verta = target->vv_verta;
+    pl->vv_verta360 = target->vv_verta360;
+    pl->vv_costheta = target->vv_costheta;
+    pl->vv_sintheta = target->vv_sintheta;
+    pl->vv_cosverta = target->vv_cosverta;
+    pl->vv_sinverta = target->vv_sinverta;
+    pl->field_488.theta_transform = target->field_488.theta_transform;
+    pl->field_488.applied_view = target->field_488.applied_view;
+    pl->field_488.applied_view2 = target->field_488.applied_view2;
+}
 void netSpectatorFrame(void) {
     int cur = get_cur_playernum();
     int seat = netLocalSeatOfSlot(cur);
@@ -152,11 +183,24 @@ void netSpectatorFrame(void) {
         pl->cheatBondInvincible = true;
         s_spectator_entered[seat] = true;
     }
-    bool a = (seat == 0) ? get_button_state(1, "a") : false;
-    bool b = (seat == 0) ? get_button_state(1, "b") : false;
-    int direction = !pl->mpmenuon ? (a && !s_follow_a[seat] ? 1 : b && !s_follow_b[seat] ? -1 : 0) : 0;
+    extern int vr_mr_diorama_active(void);
+    extern int VrMrSpectatorCleanHud;
+    const bool dioOverview = (seat == 0) && netLocalIsPermanentSpectator() && vr_mr_diorama_active();
+    /* the first seat steps when gevr_spectator.c says (its keys, pad and Touch
+     * buttons); a split screen's other spectators have no buttons for it */
+    int direction = 0;
+    if (seat == 0) {
+        direction = !pl->mpmenuon ? s_follow_step : 0;
+        s_follow_step = 0;
+        /* a late joiner waiting for the next round, in a headset: A and B, as before
+         * (the permanent spectator's are input.c's, a flat screen's gevr_spectator.c's) */
+        if (!netLocalIsPermanentSpectator()) {
+            const bool a = get_button_state(1, "a"), b = get_button_state(1, "b");
+            if (!pl->mpmenuon && !direction) direction = a && !s_follow_a[0] ? 1 : b && !s_follow_b[0] ? -1 : 0;
+            s_follow_a[0] = a; s_follow_b[0] = b;
+        }
+    }
     if (direction) netTouchLocalActivity();
-    s_follow_a[seat] = a; s_follow_b[seat] = b;
     int old = s_follow_slot[seat];
     if (!netCanFollow(cur, s_follow_slot[seat]) || direction) {
         int start = s_follow_slot[seat] < 0 ? cur : s_follow_slot[seat];
@@ -177,13 +221,41 @@ void netSpectatorFrame(void) {
         netSyncRemoteTile(pl, old != s_follow_slot[seat], &floory);
     }
     bondviewUpdatePlayerRoom(pl);
+    /* a flat screen's eyes are the player's own, every frame (a headset's are the
+     * spectator's head, turned to face their way once, below) */
+    extern s32 g_gevrStereo;
+    extern int gevrSpecView(void);
+    const bool flatEyes = seat != 0 || !g_gevrStereo;
+    if (flatEyes) netSpectatorTakeView(pl, target);
+    /* in their eyes on a flat screen, their gun in hand too (docs/spectator.md):
+     * the spectator's own hands take it up, never fire (input.c strips the trigger),
+     * and their magazines stay full so nothing switches it for want of ammo */
+    {
+        const bool eyes = flatEyes && (seat != 0 || gevrSpecView() == 1 /* GEVR_SPEC_PLAYER */);
+        for (int hand = 0; hand < 2; hand++) {
+            const int want = eyes ? target->hands[hand].weaponnum : ITEM_UNARMED;
+            if (pl->hands[hand].weaponnum != want && pl->hands[hand].weapon_next_weapon != want)
+                currentPlayerEquipWeaponWrapper((GUNHAND)hand, want);
+            if (want > ITEM_UNARMED && want < ITEM_IDS_MAX) {
+                WeaponStats *stats = get_ptr_item_statistics((ITEM_IDS)want);
+                if (stats && stats->AmmoType > 0 && stats->AmmoType < (s32)(sizeof(pl->ammoheldarr) / sizeof(pl->ammoheldarr[0]))) {
+                    const s32 mag = stats->MagSize > 0 ? stats->MagSize : 1;
+                    if (pl->ammoheldarr[stats->AmmoType] < mag) pl->ammoheldarr[stats->AmmoType] = mag;
+                    if (pl->hands[hand].weapon_ammo_in_magazine <= 0) pl->hands[hand].weapon_ammo_in_magazine = mag;
+                }
+            }
+        }
+    }
     if (old != s_follow_slot[seat]) {
         char label[64];
-        if (seat == 0) gevrSpectatorAim(target->vv_theta);
+        if (seat == 0 && !flatEyes) gevrSpectatorAim(target->vv_theta);
         else pl->vv_theta = target->vv_theta;
-        snprintf(label, sizeof(label), "SPECTATING %s", netGetSlotName(s_follow_slot[seat]));
-        if (seat == 0) hudmsgTopShow(label);
-        else hudmsgBottomShow(label);
+        /* the flat screen's first seat names them in its own overlay (flat_spectator.cpp) */
+        if (!dioOverview && !(seat == 0 && VrMrSpectatorCleanHud) && !(seat == 0 && flatEyes)) {
+            snprintf(label, sizeof(label), "SPECTATING %s", netGetSlotName(s_follow_slot[seat]));
+            if (seat == 0) hudmsgTopShow(label);
+            else hudmsgBottomShow(label);
+        }
         sysLogPrintf(LOG_NOTE, "spectator (seat %d slot %d): following slot %d", seat, cur, s_follow_slot[seat]);
     }
 }

@@ -15,11 +15,13 @@ static int s_gevrHordeBHeld;
 #include "gevr_surface_probe.h"
 #include "gevr_surface_math.h"
 #include "gevr_locomotion.h"
+#include "gevr_interp.h"
 #include "gevr_frame_timing.h"
 #include "gevr_collision_slide.h"
 #include "gevr_camera_collision.h"
 #include "gevr_romlayout.h"
 #include "gevr_dam_boat.h"
+#include "gevr_throw.h"
 #endif
 #include <ultra64.h>
 #ifdef GEVR
@@ -40,8 +42,10 @@ extern s32 gevrCrouchToggled(void); // port/src/input.c
 #include <options.h>
 #ifdef GEVR
 #include "hudaspect.h"   /* Screen shape 16:9: HUD anchors (gepc-ref D335) */
+#include "gevr_textflow.h"   /* the top message's hanging-indent wrap (#392) */
 #endif
 #include "bg.h"
+#include "bgfog.h"
 #include "bgroomtrans.h"
 #include "blood_animation.h"
 #include "bondhead.h"
@@ -268,8 +272,10 @@ extern void gevrVrHeadQuat(float out[4]);
 extern void gevrVrSetWorldScale(float unitsPerMetre);
 extern void vr_align_with_game_angle(float target_game_angle);
 extern void vr_screen_recenter(void);
+extern void vr_screen_recenter_unless_in_view(float maxDeg); /* vr_openxr.cpp: the watch opens (#385) */
 extern float gevrVrTurnAxis(void);       /* input.c: right stick X, dead-zoned */
 extern s32 gevrVrTakeRecenter(void);     /* input.c: both stick clicks */
+extern int vr_mr_diorama_active(void);   /* vr_mr.cpp: the mixed reality Diorama is on */
 extern void gevrVrSnapshotCameraPose(void); /* vr_openxr.cpp */
 /* gevr_thirdperson.c: third person in the flat-screen mode (#230) */
 extern void gevrTpCamera(coord3d *campos, const coord3d *look, const coord3d *up);
@@ -291,6 +297,28 @@ extern s32 gevrGexHeld(s32 hand);   /* gun.c: the hand's gun is a GoldenEye X mo
 extern int VrNoKnockback, VrNoHitstun, VrDamageFlash;   /* launcher Comfort: being hit in stereo (#95) */
 
 s32 g_gevrStereo;                       /* this frame is drawn in stereo (fr.c, input.c) */
+
+/* gevr_spectator.c (docs/spectator.md): a player's eye and feet, for picking them on
+ * the Diorama and naming them there; and whether this machine's own player is up */
+int gevrSpecPlayerPos(int slot, float eye[3], float *feetY, int *alive)
+{
+    struct player *pl;
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT || slot >= getPlayerCount()) return 0;
+    pl = g_playerPointers[slot];
+    if (pl == NULL || pl->prop == NULL) return 0;
+    eye[0] = pl->prop->pos.x;
+    eye[1] = pl->prop->pos.y;
+    eye[2] = pl->prop->pos.z;
+    *feetY = pl->prop->pos.y - pl->eyeheight;
+    *alive = !pl->bonddead;
+    return 1;
+}
+int gevrSpecLocalReady(void)
+{
+    return g_CurrentPlayer != NULL && g_CurrentPlayer->prop != NULL;
+}
+s32 g_gevrFlatScreen = 1;               /* the game is played on a flat screen: no headset, or its screen mode
+                                         * (not a pause, a cutscene or a death, which leave stereo for a moment) */
 static s32 s_gevrStereoWas;
 static f32 s_gevrBaseYaw;                /* degrees: stick turns plus game-side turns */
 static f32 s_gevrLastTheta;              /* vv_theta as last written here */
@@ -299,6 +327,28 @@ static s32 s_gevrSnapVignetteHold;       /* game frames the comfort ring stays s
 #define GEVR_SNAP_VIGNETTE_HOLD 6        /* a tenth of a second at 60 Hz */
 static struct coord3d s_gevrCamLook;
 static struct coord3d s_gevrCamUp;
+static f32 s_gevrMrDioramaPitch = 0.0f;
+/* The Diorama's twin stick this tick (owner, 2026-12-01: aiming against the run slowed it):
+ * Bond runs where the left stick points at his full forward speed, whatever way the right
+ * stick turns him; GoldenEye's own walk is slower backwards (no sprint) and half speed to
+ * the side. The body still plays its backpedal and strafe animations. */
+static s32 s_gevrDioTwinMove = FALSE;
+static f32 s_gevrMrSightTimer   = 0.0f;
+
+int gevrMrDioramaShowSight(void)
+{
+    return (s_gevrMrSightTimer > 0.0f) ? 1 : 0;
+}
+
+/* Bond's gun in the Diorama, world units, from his body's last draw (chr.c) */
+static coord3d s_gevrDioMuzzle;
+static s32 s_gevrDioMuzzleFrames = 0;   /* frames since it was drawn; stale past 2 */
+
+void gevrMrDioramaSetMuzzle(const coord3d *world)
+{
+    s_gevrDioMuzzle = *world;
+    s_gevrDioMuzzleFrames = 0;
+}
 
 /* Perfect Dark's vr_rotate_vector_by_quaternion (bondwalk.c): q * v * q^-1. */
 static void gevrRotateByQuat(struct coord3d *v, const f32 q[4])
@@ -683,6 +733,14 @@ void gevrStereoHeadWalk(struct coord3d *move_offset)
         s_gevrHeadValid = FALSE;
         return;
     }
+    {
+        extern int vr_mr_suppress_head_walk(void);
+        if (vr_mr_suppress_head_walk())
+        {
+            s_gevrHeadValid = FALSE;
+            return;
+        }
+    }
 
     gevrVrHeadPosCm(head);
 
@@ -732,10 +790,11 @@ void gevrStereoHeadWalk(struct coord3d *move_offset)
 /* The eye's rise (+) or duck (-) since recentre, world units. */
 static f32 gevrStereoHeadHeight(void)
 {
+    extern int vr_mr_suppress_head_walk(void);
     f32 head[3];
     f32 dy;
 
-    if (!g_gevrStereo || !s_gevrHeadValid ||
+    if (!g_gevrStereo || !s_gevrHeadValid || vr_mr_suppress_head_walk() ||
         (netIsActive() && get_cur_playernum() != netGetLocalSlot()))
     {
         return 0.0f;
@@ -787,13 +846,19 @@ extern f32 watch_transition_time;
 
 static s32 gevrWatchOpeningByGesture(s32 inlevel)
 {
-    static f32 normalspeed = -1.0f;
+    static f32 boosted = -1.0f;   /* the speed this wrote, while a gesture opens the watch */
+    static f32 own;               /* the game's own speed under it */
     s32 opening = FALSE;
 
-    if (normalspeed < 0.0f)
+    /* the game's own speed: it starts each level at 0.91 and gains 10% with each
+     * pause, up to 1.7 (trigger_solo_watch_menu; #377: resetting it each frame kept
+     * every pause as slow as the first). Only this boost is undone, and only if the
+     * game has not set a speed of its own since. */
+    if (boosted >= 0.0f && watch_transition_time == boosted)
     {
-        normalspeed = watch_transition_time;
+        watch_transition_time = own;
     }
+    boosted = -1.0f;
     if (g_gevrWatchGesturePending)
     {
         g_gevrWatchGesturePending = 0;
@@ -828,7 +893,11 @@ static s32 gevrWatchOpeningByGesture(s32 inlevel)
         s_gevrGestureWait = 0;
     }
 
-    watch_transition_time = opening ? normalspeed * GEVR_WATCH_OPEN_SPEED : normalspeed;
+    if (opening)
+    {
+        own = watch_transition_time;
+        boosted = watch_transition_time = own * GEVR_WATCH_OPEN_SPEED;
+    }
     return opening;
 }
 
@@ -917,6 +986,17 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: give item %d -> %d", id, bondinvAddInvItem((ITEM_IDS) id));
             continue;
         }
+        /* "toptext<N>": this level's text slot N as the top message, as a level's
+         * AI shows its dialogue (chrai.c AI_TextPrintTop), to see it laid out
+         * beside a co-op radar (#392: Statue's toptext13 is Valentin's "Now I
+         * must leave") */
+        if (strncasecmp(word, "toptext", 7) == 0)
+        {
+            const u16 sid = (u16) getStringID(langGetLangBankIndexFromStagenum((LEVELID) bossGetStageNum()), atoi(word + 7));
+            hudmsgTopShow(langGet(sid));
+            sysLogPrintf(LOG_NOTE, "cheathook: top text 0x%04x", sid);
+            continue;
+        }
         /* "timer": a running two-minute countdown on screen, as a level's AI
          * shows one (chrai.c), to test its drawing anywhere (issue #42) */
         if (strcasecmp(word, "timer") == 0)
@@ -950,6 +1030,14 @@ static void gevrCheatProbe(s32 inlevel)
             extern int VrVolumetricExplosions;
             VrVolumetricExplosions = (word[3] == '1') ? 1 : 0;
             sysLogPrintf(LOG_NOTE, "cheathook: volumetric explosions %s", VrVolumetricExplosions ? "on" : "off");
+            continue;
+        }
+        /* "dl0" / "dl1" / "dl2": dynamic lights (#386) off / explosions / all, for A/B profiling */
+        if (strcasecmp(word, "dl0") == 0 || strcasecmp(word, "dl1") == 0 || strcasecmp(word, "dl2") == 0)
+        {
+            extern void gevrDlightSetMode(int mode);
+            gevrDlightSetMode(word[2] - '0');
+            sysLogPrintf(LOG_NOTE, "cheathook: dynamic lights %c", word[2]);
             continue;
         }
         /* "boom<N>": spawn N grenade explosions (type 0xD, default 1, max 6) directly
@@ -997,6 +1085,15 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: blast %.0f: %d objects", (double) r, gevrBlastObjects(r));
             continue;
         }
+        /* "down": co-op, this player goes down as at zero health (net_coop.c), to
+         * test the downed view and the revive from a script (#374) */
+        if (strcasecmp(word, "down") == 0)
+        {
+            extern int gevrCoopGoDown(void);
+
+            sysLogPrintf(LOG_NOTE, "cheathook: down: %d", gevrCoopGoDown());
+            continue;
+        }
         /* "spawn<N>": N guards (6 if none) standing in rows in front of Bond, a
          * guard of the level's body and head, so kill<R> leaves the pile where
          * he looks */
@@ -1010,6 +1107,278 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: spawn %d: %d guards (%d slots free)", count, made, chrGetNumFree());
             continue;
         }
+        /* "arm": every guard within 600 units of Bond with nothing in his hand
+         * takes a KF7 Soviet, so a test's spawned guards drop a gun (co-op #374) */
+        if (strcasecmp(word, "arm") == 0)
+        {
+            s32 i, n = 0;
+
+            for (i = 0; i < g_NumChrSlots; i++)
+            {
+                ChrRecord *chr = &g_ChrSlots[i];
+                f32 dx, dz;
+
+                if (chr->model == NULL || chr->prop == NULL || chr->prop->type != PROP_TYPE_CHR ||
+                    chr->weapons_held[0] != NULL || chr->weapons_held[1] != NULL)
+                {
+                    continue;
+                }
+                dx = chr->prop->pos.x - g_CurrentPlayer->prop->pos.x;
+                dz = chr->prop->pos.z - g_CurrentPlayer->prop->pos.z;
+                if (dx * dx + dz * dz < 600.0f * 600.0f && chrGiveWeapon(chr, PROP_CHRKALASH, ITEM_AK47, 0) != NULL)
+                {
+                    n++;
+                }
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: arm: %d guards", n);
+            continue;
+        }
+        /* "knock": the gun lying nearest Bond (within 800 units) is shot by him, as
+         * objHit's bounce knocks it, straight ahead of his view: co-op #377's shot
+         * guns, without aiming a test script at the floor */
+        if (strcasecmp(word, "knock") == 0)
+        {
+            PropRecord *prop, *best = NULL;
+            f32 bestd = 800.0f * 800.0f;
+            coord3d ahead = {0.0f, 0.0f, -1.0f};
+
+            for (prop = g_ActivePropsHead; prop != NULL; prop = prop->next)
+            {
+                f32 dx, dz;
+
+                if (prop->type != PROP_TYPE_WEAPON || prop->parent != NULL || prop->obj == NULL)
+                {
+                    continue;
+                }
+                dx = prop->pos.x - g_CurrentPlayer->prop->pos.x;
+                dz = prop->pos.z - g_CurrentPlayer->prop->pos.z;
+                if (dx * dx + dz * dz < bestd)
+                {
+                    bestd = dx * dx + dz * dz;
+                    best = prop;
+                }
+            }
+            if (best != NULL)
+            {
+                sysLogPrintf(LOG_NOTE, "cheathook: knock: player %d shoots item %d at %.0f %.0f %.0f",
+                             get_cur_playernum(), best->weapon->weaponnum,
+                             (double) best->pos.x, (double) best->pos.y, (double) best->pos.z);
+                objBounce(best->obj, &ahead);
+            }
+            else
+            {
+                sysLogPrintf(LOG_NOTE, "cheathook: knock: no gun lying near");
+            }
+            continue;
+        }
+        /* "surrender<R>": every standing guard within R units of Bond (600 if none)
+         * surrenders as AI_Surrender has him, dropping his guns alive (co-op #377);
+         * "dropheld<R>": AI_ChrDropAllHeldItems for each of them instead */
+        if (strncasecmp(word, "surrender", 9) == 0 || strncasecmp(word, "dropheld", 8) == 0)
+        {
+            extern s32 gevrDropGuardsGuns(f32 radius, s32 surrender);
+            const s32 surrender = strncasecmp(word, "surrender", 9) == 0;
+            const char *digits = word + (surrender ? 9 : 8);
+            const f32 r = *digits ? (f32) atoi(digits) : 600.0f;
+
+            sysLogPrintf(LOG_NOTE, "cheathook: %s %.0f: %d guards", surrender ? "surrender" : "dropheld", (double) r,
+                         gevrDropGuardsGuns(r, surrender));
+            continue;
+        }
+        /* "carried": each guard's carried things (not in a hand), with their setup
+         * index, and "lists": the level's AI list commands that drop, give or end
+         * (co-op #379: what a guard drops, and how) */
+        if (strcasecmp(word, "carried") == 0 || strcasecmp(word, "lists") == 0)
+        {
+            extern void gevrLogGuardsCarried(void);
+            extern void gevrLogListDrops(void);
+
+            if (word[0] == 'c' || word[0] == 'C') gevrLogGuardsCarried(); else gevrLogListDrops();
+            continue;
+        }
+        /* "guns": every gun or pickup lying in the world within 3000 units of Bond, so a
+         * test compares the two screens (co-op #377/#379); "knockidx<N>": setup object N
+         * is shot by Bond as objHit's bounce knocks it, as "knock" for a guard's gun;
+         * "list<ID>": every command of AI list ID; "objdone": the mission's objectives
+         * count as complete for its lists (a test's way to its ending scene) */
+        if (strcasecmp(word, "guns") == 0)
+        {
+            extern void gevrLogLyingPickups(void);
+
+            gevrLogLyingPickups();
+            continue;
+        }
+        /* "laseridx<N>": setup object N takes this player's watch laser as objHit deals it
+         * (chrobjMaybeDetonateObjectIfFlags, the player's own number) until it is destroyed;
+         * "objidx<N>": its type, destroyed level and, for a door, how open (#393: Train's
+         * floor panel, door 371, falls when its 20 bolts 372..410 are gone) */
+        if (strncasecmp(word, "laseridx", 8) == 0)
+        {
+            extern ObjectRecord *setupGetPtrToCommandByIndex(s32 index);
+            extern void chrobjMaybeDetonateObjectIfFlags(ObjectRecord *obj, f32 damage, coord3d *pos, ITEM_IDS item, s32 owner);
+            ObjectRecord *obj = setupGetPtrToCommandByIndex(atoi(word + 8));
+            s32 hits = 0;
+
+            while (obj != NULL && obj->prop != NULL && objGetDestroyedLevel(obj) == 0 && hits < 200)
+            {
+                coord3d at = obj->prop->pos;
+                chrobjMaybeDetonateObjectIfFlags(obj, gunItemGetDestructionAmount(ITEM_WATCHLASER), &at, ITEM_WATCHLASER,
+                                                 get_cur_playernum());
+                hits++;
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: laser: player %d, setup object %d: %s after %d hits", get_cur_playernum(),
+                         atoi(word + 8), obj == NULL || obj->prop == NULL ? "none" :
+                         objGetDestroyedLevel(obj) != 0 ? "destroyed" : "still whole", hits);
+            continue;
+        }
+        /* "nearslot<N>": the guards within 30 m of player N, as this machine runs them:
+         * action, on screen, animation frame, a patrol's or go-to's magic mode (#393:
+         * on the co-op host, guards by a far client) */
+        if (strncasecmp(word, "nearslot", 8) == 0)
+        {
+            const s32 slot = atoi(word + 8);
+            s32 i, n = 0;
+
+            for (i = 0; slot >= 0 && slot < 4 && g_playerPointers[slot] && g_playerPointers[slot]->prop && i < g_NumChrSlots; i++)
+            {
+                ChrRecord *chr = &g_ChrSlots[i];
+                PropRecord *me = g_playerPointers[slot]->prop;
+                f32 dx, dz;
+                s32 magic;
+
+                if (chr->prop == NULL || chr->model == NULL || chr->prop->type != PROP_TYPE_CHR || chr->actiontype == ACT_DEAD)
+                {
+                    continue;
+                }
+                dx = chr->prop->pos.x - me->pos.x;
+                dz = chr->prop->pos.z - me->pos.z;
+                if (dx * dx + dz * dz > 3000.0f * 3000.0f)
+                {
+                    continue;
+                }
+                magic = (chr->actiontype == ACT_PATROL && chr->act_patrol.waydata.mode == WAYMODE_MAGIC)
+                     || (chr->actiontype == ACT_GOPOS && chr->act_gopos.waydata.mode == WAYMODE_MAGIC);
+                sysLogPrintf(LOG_NOTE, "cheathook: near %d: guard %d act %d onscreen %d frame %.2f magic %d at %.0f %.0f",
+                             slot, i, chr->actiontype, (chr->prop->flags & PROPFLAG_ONSCREEN) != 0,
+                             (double) modelGetAnimFrame(chr->model), magic, (double) chr->prop->pos.x, (double) chr->prop->pos.z);
+                n++;
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: near %d: %d guards", slot, n);
+            continue;
+        }
+        /* "players": every player's place and facing, and whether this machine seats it
+         * (#393: which player a pad that joined actually moves) */
+        if (strcasecmp(word, "players") == 0)
+        {
+            extern int gevrNetSlotIsLocalHuman(int slot);
+            s32 i;
+
+            for (i = 0; i < 4; i++)
+            {
+                if (g_playerPointers[i] == NULL || g_playerPointers[i]->prop == NULL)
+                {
+                    continue;
+                }
+                sysLogPrintf(LOG_NOTE, "cheathook: player %d at %.0f %.0f facing %.1f local %d", i,
+                             (double) g_playerPointers[i]->prop->pos.x, (double) g_playerPointers[i]->prop->pos.z,
+                             (double) g_playerPointers[i]->vv_theta, gevrNetSlotIsLocalHuman(i));
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: players listed");
+            continue;
+        }
+        /* "chasenear<N>": the guards within 30 m of player N take a gun and the
+         * persistent chase (global list 0x000D), so they run at the nearest player */
+        if (strncasecmp(word, "chasenear", 9) == 0)
+        {
+            extern AIRecord *ailistFindById(s32 ID);
+            const s32 slot = atoi(word + 9);
+            s32 i, n = 0;
+
+            for (i = 0; slot >= 0 && slot < 4 && g_playerPointers[slot] && g_playerPointers[slot]->prop && i < g_NumChrSlots; i++)
+            {
+                ChrRecord *chr = &g_ChrSlots[i];
+                PropRecord *me = g_playerPointers[slot]->prop;
+                f32 dx, dz;
+
+                if (chr->prop == NULL || chr->model == NULL || chr->prop->type != PROP_TYPE_CHR || chr->actiontype == ACT_DEAD)
+                {
+                    continue;
+                }
+                dx = chr->prop->pos.x - me->pos.x;
+                dz = chr->prop->pos.z - me->pos.z;
+                if (dx * dx + dz * dz > 3000.0f * 3000.0f)
+                {
+                    continue;
+                }
+                if (chr->weapons_held[0] == NULL && chr->weapons_held[1] == NULL)
+                {
+                    chrGiveWeapon(chr, PROP_CHRKALASH, ITEM_AK47, 0);
+                }
+                chr->ailist = ailistFindById(0x000D);   /* GAILIST_PERSISTENTLY_CHASE_AND_ATTACK_BOND */
+                chr->aioffset = 0;
+                n++;
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: chase %d: %d guards", slot, n);
+            continue;
+        }
+        if (strncasecmp(word, "objidx", 6) == 0)
+        {
+            extern ObjectRecord *setupGetPtrToCommandByIndex(s32 index);
+            ObjectRecord *obj = setupGetPtrToCommandByIndex(atoi(word + 6));
+
+            if (obj == NULL || obj->prop == NULL)
+                sysLogPrintf(LOG_NOTE, "cheathook: obj %d: none", atoi(word + 6));
+            else
+                sysLogPrintf(LOG_NOTE, "cheathook: obj %d: type %d destroyed %d open %.2f state %d at %.0f %.0f %.0f opened %d flags 0x%x",
+                             atoi(word + 6), obj->type, objGetDestroyedLevel(obj),
+                             obj->type == PROPDEF_DOOR ? (double) ((DoorRecord *) obj)->openPosition : 0.0,
+                             obj->type == PROPDEF_DOOR ? ((DoorRecord *) obj)->openstate : 0,
+                             (double) obj->prop->pos.x, (double) obj->prop->pos.y, (double) obj->prop->pos.z,
+                             (obj->runtime_bitflags & RUNTIMEBITFLAG_BEENOPENED) != 0, obj->flags);
+            continue;
+        }
+        if (strncasecmp(word, "knockidx", 8) == 0)
+        {
+            extern ObjectRecord *setupGetPtrToCommandByIndex(s32 index);
+            ObjectRecord *obj = setupGetPtrToCommandByIndex(atoi(word + 8));
+            coord3d ahead = {0.0f, 0.0f, -1.0f};
+
+            if (obj != NULL && obj->prop != NULL && obj->prop->parent == NULL)
+            {
+                sysLogPrintf(LOG_NOTE, "cheathook: knock: player %d shoots setup object %d (type %d) at %.0f %.0f %.0f",
+                             get_cur_playernum(), atoi(word + 8), obj->type, (double) obj->prop->pos.x,
+                             (double) obj->prop->pos.y, (double) obj->prop->pos.z);
+                objBounce(obj, &ahead);
+            }
+            else
+            {
+                sysLogPrintf(LOG_NOTE, "cheathook: knock: no setup object %d lying", atoi(word + 8));
+            }
+            continue;
+        }
+        if (strncasecmp(word, "list", 4) == 0 && word[4] != '\0' && strcasecmp(word, "lists") != 0)
+        {
+            extern void gevrLogList(s32 id);
+
+            gevrLogList((s32) strtol(word + 4, NULL, 0));
+            continue;
+        }
+        if (strcasecmp(word, "objdone") == 0)
+        {
+            extern s32 g_gevrObjectivesDone;
+
+            g_gevrObjectivesDone = TRUE;
+            sysLogPrintf(LOG_NOTE, "cheathook: objectives count as complete");
+            continue;
+        }
+        /* "tag<N>": where tagged object N is, and its state */
+        if (strncasecmp(word, "tag", 3) == 0 && word[3] >= '0' && word[3] <= '9')
+        {
+            extern void gevrLogTagged(s32 tag);
+
+            gevrLogTagged(atoi(word + 3));
+            continue;
+        }
         /* "kill<R>": every guard within R units of Bond (600 if none) dies as a
          * blast would kill him (chrlvExplosionDamage), to pile up bodies -
          * ragdolls, with BodiesStay - for a test script */
@@ -1019,6 +1388,25 @@ static void gevrCheatProbe(s32 inlevel)
             const f32 r = word[4] ? (f32) atoi(word + 4) : 600.0f;
 
             sysLogPrintf(LOG_NOTE, "cheathook: kill %.0f: %d guards", (double) r, gevrKillGuards(r));
+            continue;
+        }
+        /* "chrtrace<N>": chr N's patrol in the log twice a second (chraction.c
+         * gevrChrTracePatrol); "chrtrace" alone turns it off */
+        if (strncasecmp(word, "chrtrace", 8) == 0)
+        {
+            extern s32 g_gevrChrTrace;
+            g_gevrChrTrace = word[8] ? atoi(word + 8) : -1;
+            sysLogPrintf(LOG_NOTE, "cheathook: chrtrace %d", g_gevrChrTrace);
+            continue;
+        }
+        /* "cut<N>": CE skeleton part N (2 head, 3/4 upper arms, 5/6 forearms,
+         * 9/10 thighs, 11/12 shins) off every body within 600 units of Bond,
+         * as a shot's cut, for a test script */
+        if (strncasecmp(word, "cut", 3) == 0 && word[3] >= '0' && word[3] <= '9')
+        {
+            extern int gevrRagdollCutNear(const float at[3], float radius, int skelpart);
+            sysLogPrintf(LOG_NOTE, "cheathook: cut %d: %d bodies", atoi(word + 3),
+                         gevrRagdollCutNear(g_CurrentPlayer->prop->pos.f, 600.0f, atoi(word + 3)));
             continue;
         }
         /* "wound<R>": every guard within R units of Bond (600 if none) takes a
@@ -1145,7 +1533,8 @@ s32 gevrBlastObjects(f32 radius)
     {
         ObjectRecord *obj = (ObjectRecord *) def;
 
-        if (gevrWarpIsObject(def->type) && def->type != PROPDEF_DOOR && obj->prop != NULL)
+        /* and drone guns (#374: a client's kill of one must reach the host) */
+        if (((gevrWarpIsObject(def->type) && def->type != PROPDEF_DOOR) || def->type == PROPDEF_AUTOGUN) && obj->prop != NULL)
         {
             const f32 dx = obj->prop->pos.x - g_CurrentPlayer->prop->pos.x;
             const f32 dz = obj->prop->pos.z - g_CurrentPlayer->prop->pos.z;
@@ -1154,7 +1543,7 @@ s32 gevrBlastObjects(f32 radius)
             {
                 sysLogPrintf(LOG_NOTE, "cheathook: blast object %d at %.0f %.0f", obj->obj, (double) obj->prop->pos.x,
                              (double) obj->prop->pos.z);
-                objApplyDamage(obj, 1000.0f, &obj->prop->pos, ITEM_UNARMED, 0);
+                objApplyDamage(obj, 1000.0f, &obj->prop->pos, ITEM_UNARMED, get_cur_playernum());   /* this player's, online too */
                 n++;
             }
         }
@@ -1163,8 +1552,9 @@ s32 gevrBlastObjects(f32 radius)
 }
 
 /* "wound<R>" (gevrCheatProbe): a bruise on the chest (or head) of every guard
- * within radius of Bond, on the part box's front and back; returns how many */
-static ModelNode *gevrWoundChest(ModelNode *node, s32 part)
+ * within radius of Bond, on the part box's front and back; returns how many.
+ * The part's box: the Blood patch's melee stains too (gevr_blood.c). */
+ModelNode *gevrWoundChest(ModelNode *node, s32 part)
 {
     for (; node != NULL; node = node->Next)
     {
@@ -1211,6 +1601,228 @@ s32 gevrKillGuards(f32 radius)
         n++;
     }
     return n;
+}
+
+/* gevr_cheat.txt surrender<R> / dropheld<R> (co-op #377): standing guards near Bond drop their guns alive */
+s32 gevrDropGuardsGuns(f32 radius, s32 surrender)
+{
+    extern void chrlvActorThrowWeaponSurrender(ChrRecord *self);
+    s32 i, hand, n = 0;
+
+    for (i = 0; i < g_NumChrSlots; i++)
+    {
+        ChrRecord *chr = &g_ChrSlots[i];
+        f32 dx, dz;
+
+        if (chr->model == NULL || chr->prop == NULL || chr->prop->type != PROP_TYPE_CHR ||
+            chr->actiontype == ACT_DIE || chr->actiontype == ACT_DEAD ||
+            (chr->weapons_held[GUNRIGHT] == NULL && chr->weapons_held[GUNLEFT] == NULL))
+        {
+            continue;
+        }
+        dx = chr->prop->pos.x - g_CurrentPlayer->prop->pos.x;
+        dz = chr->prop->pos.z - g_CurrentPlayer->prop->pos.z;
+        if (dx * dx + dz * dz >= radius * radius)
+        {
+            continue;
+        }
+        if (surrender)
+        {
+            chrlvActorThrowWeaponSurrender(chr);   /* chrTrySurrender's action, without its odds */
+        }
+        else
+        {
+            for (hand = GUNRIGHT; hand <= GUNLEFT; hand++)   /* as chrai.c AI_ChrDropAllHeldItems */
+            {
+                if (chr->weapons_held[hand])
+                {
+                    propobjSetDropped(chr->weapons_held[hand], 1);
+                    chr->hidden |= CHRHIDDEN_DROP_HELD_ITEMS;
+                }
+            }
+        }
+        n++;
+    }
+    return n;
+}
+
+/* gevr_cheat.txt carried: what each guard carries out of its hands (co-op #379) */
+void gevrLogGuardsCarried(void)
+{
+    extern int netSetupObjectIndex(ObjectRecord *obj);   /* net_core.c */
+    s32 i, n = 0;
+
+    for (i = 0; i < g_NumChrSlots; i++)
+    {
+        ChrRecord *chr = &g_ChrSlots[i];
+        PropRecord *child;
+
+        if (chr->model == NULL || chr->prop == NULL || chr->prop->type != PROP_TYPE_CHR)
+        {
+            continue;
+        }
+        for (child = chr->prop->child; child != NULL; child = child->prev)
+        {
+            if (child == chr->weapons_held[GUNRIGHT] || child == chr->weapons_held[GUNLEFT] ||
+                child == chr->handle_positiondata_hat || child->obj == NULL)
+            {
+                continue;
+            }
+            sysLogPrintf(LOG_NOTE, "cheathook: carried: guard %d (chrnum %d) at %.0f %.0f %.0f: setup object %d, type %d, item %d",
+                         i, chr->chrnum, (double) chr->prop->pos.x, (double) chr->prop->pos.y, (double) chr->prop->pos.z,
+                         netSetupObjectIndex(child->obj), child->obj->type,
+                         child->obj->type == PROPDEF_COLLECTABLE ? ((WeaponObjRecord *) child->obj)->weaponnum : -1);
+            n++;
+        }
+    }
+    sysLogPrintf(LOG_NOTE, "cheathook: carried: %d things", n);
+}
+
+/* gevr_cheat.txt lists: the level's list commands that drop, give, or end a mission on a press (co-op #379) */
+void gevrLogListDrops(void)
+{
+    extern s32 chraiitemsize(u8 *list, s32 offset);
+    s32 i, offset, n = 0;
+
+    for (i = 0; g_CurrentSetup.ailists != NULL && g_CurrentSetup.ailists[i].ailist != NULL; i++)
+    {
+        u8 *list = (u8 *) g_CurrentSetup.ailists[i].ailist;
+
+        for (offset = 0; offset < 0x10000 && list[offset] != AI_EndList; offset += chraiitemsize(list, offset))
+        {
+            const u8 cmd = list[offset];
+
+            if (cmd == AI_TRYDroppingItem)
+            {
+                sysLogPrintf(LOG_NOTE, "cheathook: lists: list 0x%04x +%d: TRYDroppingItem model %d item %d",
+                             g_CurrentSetup.ailists[i].ID, offset, (list[offset + 1] << 8) | list[offset + 2], list[offset + 3]);
+            }
+            else if (cmd == AI_ChrEquipObject || cmd == AI_DropObject || cmd == AI_ChrDropAllConcealedItems ||
+                     cmd == AI_ChrDropAllHeldItems || cmd == AI_TriggerFadeAndExitLevelOnButtonPress ||
+                     cmd == AI_Surrender || cmd == AI_DoorOpen)
+            {
+                sysLogPrintf(LOG_NOTE, "cheathook: lists: list 0x%04x +%d: command %d (%02x %02x %02x)",
+                             g_CurrentSetup.ailists[i].ID, offset, cmd, list[offset + 1], list[offset + 2], list[offset + 3]);
+            }
+            else
+            {
+                continue;
+            }
+            n++;
+        }
+    }
+    sysLogPrintf(LOG_NOTE, "cheathook: lists: %d commands", n);
+}
+
+/* gevr_cheat.txt guns: what lies in the world near Bond, a weapon or a pickup */
+void gevrLogLyingPickups(void)
+{
+    extern int netSetupObjectIndex(ObjectRecord *obj);   /* net_core.c */
+    PropRecord *prop;
+    s32 n = 0;
+
+    for (prop = g_ActivePropsHead; prop != NULL; prop = prop->next)
+    {
+        ObjectRecord *obj = prop->obj;
+        f32 dx, dz;
+
+        if ((prop->type != PROP_TYPE_WEAPON && prop->type != PROP_TYPE_OBJ) || prop->parent != NULL || obj == NULL ||
+            !objIsCollectable((PropDefHeaderRecord *) obj) || !(prop->flags & PROPFLAG_ENABLED))
+        {
+            continue;
+        }
+        dx = prop->pos.x - g_CurrentPlayer->prop->pos.x;
+        dz = prop->pos.z - g_CurrentPlayer->prop->pos.z;
+        if (dx * dx + dz * dz > 3000.0f * 3000.0f)
+        {
+            continue;
+        }
+        sysLogPrintf(LOG_NOTE, "cheathook: guns: type %d item %d setup %d at %.1f %.1f %.1f%s", obj->type,
+                     obj->type == PROPDEF_COLLECTABLE ? ((WeaponObjRecord *) obj)->weaponnum : -1, netSetupObjectIndex(obj),
+                     (double) prop->pos.x, (double) prop->pos.y, (double) prop->pos.z,
+                     (obj->runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE) ? " flying" : "");
+        n++;
+    }
+    sysLogPrintf(LOG_NOTE, "cheathook: guns: %d", n);
+}
+
+/* gevr_cheat.txt list<ID>: AI list ID's commands, with their first bytes */
+void gevrLogList(s32 id)
+{
+    extern s32 chraiitemsize(u8 *list, s32 offset);
+    s32 i, offset, size;
+
+    if (id < 0x400)
+    {
+        /* a global list (chraidata.c): its bytes on one line, a PRINT one byte (its
+         * string is not kept, chrai.c d310ItemSize), so a test compares them (#393) */
+        extern AIRecord *ailistFindById(s32 ID);
+        u8 *list = (u8 *) ailistFindById(id);
+        static char hex[2 * 1600 + 1];
+        s32 n = 0;
+
+        for (offset = 0; list != NULL && offset < 1600 && n + 2 * 16 < (s32) sizeof(hex); offset += size)
+        {
+            size = list[offset] == AI_PRINT ? 1 : chraiitemsize(list, offset);
+            for (i = 0; i < size && offset + i < 1600; i++)
+            {
+                n += sprintf(hex + n, "%02x", list[offset + i]);
+            }
+            if (list[offset] == AI_EndList)
+            {
+                break;
+            }
+        }
+        hex[n] = '\0';
+        sysLogPrintf(LOG_NOTE, "cheathook: glist 0x%04x: %s", id, list != NULL ? hex : "none");
+        return;
+    }
+    for (i = 0; g_CurrentSetup.ailists != NULL && g_CurrentSetup.ailists[i].ailist != NULL; i++)
+    {
+        u8 *list = (u8 *) g_CurrentSetup.ailists[i].ailist;
+
+        if (g_CurrentSetup.ailists[i].ID != id)
+        {
+            continue;
+        }
+        for (offset = 0; offset < 0x10000; offset += size)
+        {
+            size = chraiitemsize(list, offset);
+            sysLogPrintf(LOG_NOTE, "cheathook: list 0x%04x +%d: %d [%02x %02x %02x %02x %02x %02x]", id, offset, list[offset],
+                         list[offset + 1], size > 2 ? list[offset + 2] : 0, size > 3 ? list[offset + 3] : 0,
+                         size > 4 ? list[offset + 4] : 0, size > 5 ? list[offset + 5] : 0, size > 6 ? list[offset + 6] : 0);
+            if (list[offset] == AI_EndList)
+            {
+                break;
+            }
+        }
+        return;
+    }
+    sysLogPrintf(LOG_NOTE, "cheathook: list 0x%04x: none", id);
+}
+
+/* gevr_cheat.txt tag<N>: where tagged object N is (a door: its lock and state) */
+void gevrLogTagged(s32 tag)
+{
+    extern s32 posIsInFrontOfDoor(PropRecord *prop, DoorRecord *door);
+    ObjectRecord *obj = objFindByTagId(tag);
+
+    if (obj == NULL || obj->prop == NULL)
+    {
+        sysLogPrintf(LOG_NOTE, "cheathook: tag %d: none", tag);
+        return;
+    }
+    sysLogPrintf(LOG_NOTE, "cheathook: tag %d: type %d at %.0f %.0f %.0f (room %d)%s keyflags 0x%x open %.2f state %d flags 0x%x",
+                 tag, obj->type, (double) obj->prop->pos.x, (double) obj->prop->pos.y, (double) obj->prop->pos.z,
+                 obj->prop->stan != NULL ? (s32) obj->prop->stan->room : -1, obj->type == PROPDEF_DOOR ? ":" : "",
+                 obj->type == PROPDEF_DOOR ? ((DoorRecord *) obj)->keyflags : 0,
+                 obj->type == PROPDEF_DOOR ? (double) ((DoorRecord *) obj)->openPosition : 0.0,
+                 obj->type == PROPDEF_DOOR ? ((DoorRecord *) obj)->openstate : 0, obj->flags);
+    if (obj->type == PROPDEF_DOOR)
+    {
+        sysLogPrintf(LOG_NOTE, "cheathook: tag %d: this player is %s it", tag,
+                     posIsInFrontOfDoor(g_CurrentPlayer->prop, (DoorRecord *) obj) ? "in front of" : "behind");
+    }
 }
 
 s32 gevrSpawnGuards(s32 count)
@@ -1587,31 +2199,49 @@ static void gevrWarpProbe(s32 inlevel)
  */
 extern s32 gevrTexpackToggleMsg;
 extern s32 gevrMicToggleMsg;   /* input.c: the Menu + B chord, 1 muted, 2 on */
+extern char gevrModeToastText[48];
+extern s32 gevrModeToastPending;
+extern void gevrHudmsgBottomLive(char *mess);
+extern s32 trigger_haptic_vibration_c(int hand_index, float amplitude, float duration);
 static void gevrTexpackMessage(s32 inlevel)
 {
-    static char msg[32];
+    static char msg[64];
     s32 m = gevrTexpackToggleMsg;
     s32 mic = gevrMicToggleMsg;
+    s32 toast = gevrModeToastPending;
 
-    if (m == 0 && mic == 0)
+    if (m == 0 && mic == 0 && toast == 0)
     {
         return;
     }
     gevrTexpackToggleMsg = 0;
     gevrMicToggleMsg = 0;
+    gevrModeToastPending = 0;
     if (!inlevel || g_CurrentPlayer == NULL)
     {
         return;
     }
-    if (mic != 0)
+    if (toast != 0 && gevrModeToastText[0] != '\0')
+    {
+        strncpy(msg, gevrModeToastText, sizeof(msg) - 1);
+        msg[sizeof(msg) - 1] = '\0';
+        gevrModeToastText[0] = '\0';
+    }
+    else if (mic != 0)
     {
         strcpy(msg, mic == 1 ? "Microphone muted" : "Microphone on");
     }
     else
     {
         strcpy(msg, m == 3 ? "HD textures on" : m == 2 ? "HD textures off" : "No HD texture pack");
+        trigger_haptic_vibration_c(0, 0.30f, 0.03f);
+        trigger_haptic_vibration_c(1, 0.30f, 0.03f);
     }
-    hudmsgBottomShow(msg);
+    gevrHudmsgBottomLive(msg);
+    if (g_musicSfxBufferPtr != NULL)
+    {
+        sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, OPTION_CLICK2_SFX, NULL);
+    }
 }
 
 void gevrStereoFrame(s32 inlevel)
@@ -1626,8 +2256,11 @@ void gevrStereoFrame(s32 inlevel)
     extern int netGetLocalSlot(void);
     extern int gevrLocalViewCount(void);
     struct player *pl = (netIsActive() && netGetLocalSlot() >= 0 && g_playerPointers[netGetLocalSlot()]) ? g_playerPointers[netGetLocalSlot()] : g_CurrentPlayer;
+    extern int gevrSpecDioramaWanted(void);   /* gevr_spectator.c: a spectator starts at the Diorama */
+    extern int gevrSpecEyesOnScreen(void);    /* and sees a player's eyes on the screen */
     s32 want = inlevel
-        && VrPlayMode != 0
+        && (VrPlayMode != 0 || gevrSpecDioramaWanted())
+        && !gevrSpecEyesOnScreen()
         && gevrVrReady()
         && pl != NULL
         && (gevrLocalViewCount() == 1)
@@ -1647,12 +2280,18 @@ void gevrStereoFrame(s32 inlevel)
     }
     else if (!want && s_gevrStereoWas)
     {
-        /* Back to the screen: hang it where the player is looking now - but
-         * not for the watch, which glides to the screen's usual place when
-         * the player looks there (vr_openxr.cpp, the pinned screen). */
+        /* Back to the screen: hang it where the player is looking now. The
+         * watch too, once (#385: it opened where the screen was last placed,
+         * beside or behind a player who had turned round since), but not when
+         * the screen is already about in view, so it does not jump for nothing.
+         * It stays put after that: no head-following (user, 2026-10-04). */
         if (pl == NULL || pl->watch_animation_state == 0)
         {
             vr_screen_recenter();
+        }
+        else
+        {
+            vr_screen_recenter_unless_in_view(30.0f);
         }
         sysLogPrintf(LOG_NOTE, "stereo: off");
     }
@@ -1661,7 +2300,13 @@ void gevrStereoFrame(s32 inlevel)
     {
         f32 x = pl->watch_animation_state != 0 || pl->mpmenuon ? 0.0f : gevrVrTurnAxis();
 
-        gevrVrSetWorldScale(GEVR_UNITS_PER_METRE * D_800364CC);
+        {
+            extern int vr_mr_diorama_active(void);
+            if (!vr_mr_diorama_active())
+            {
+                gevrVrSetWorldScale(GEVR_UNITS_PER_METRE * D_800364CC);
+            }
+        }
 
         if (gevrVrTakeRecenter())
         {
@@ -1671,6 +2316,128 @@ void gevrStereoFrame(s32 inlevel)
         /* PD joy_for_vr; in the tank the left stick turns the tank and the view rides on it (#28) */
         if (g_PlayerIsInTank == 1)
         {
+            s_gevrSnapArmed = TRUE;
+        }
+        else if (vr_mr_diorama_active())
+        {
+            /* Fixed-stage Twin-Stick Shooter controls for Tabletop Diorama:
+             * - Default (Right Grip released):
+             *     Left stick runs/strafes Bond in 360 deg relative to your viewpoint.
+             *     Right stick aims Bond directly in 360 deg with 3D sight + vertical auto-aim.
+             * - Holding Right Grip + Right Stick:
+             *     Left/Right orbits/rotates the entire Diorama stage around Bond!
+             *     Up/Down tilts manual vertical aim pitch up/down.
+             * - Holding Both Grips: move, twist-rotate, and resize the Diorama board. */
+            extern int vr_mr_diorama_viewer_yaw(float *yawDegOut);
+            extern void vr_mr_diorama_orbit(float deltaRad);
+            extern int vr_mr_room_bond_active(void);
+            extern f32 gevrMoveStickX, gevrMoveStickY;
+            extern f32 gevrMrAimStickX, gevrMrAimStickY;
+            extern int gevrMrDioramaPitchHold;
+            f32 viewYawDeg = s_gevrBaseYaw;
+            f32 dt = g_GlobalTimerDelta / 60.0f;
+            if (dt < 0.004f) dt = 0.004f;
+            if (dt > 0.05f)  dt = 0.05f;
+            if (s_gevrMrSightTimer > 0.0f)
+            {
+                s_gevrMrSightTimer -= dt;
+                if (s_gevrMrSightTimer < 0.0f) s_gevrMrSightTimer = 0.0f;
+            }
+            {
+                /* The aim line (vr_mr_set_aim_line) is part of the crosshair (owner,
+                 * 2026-12-01): it shows only while the sight does (the right stick aiming,
+                 * or firing: gevrMrDioramaShowSight, gunfire.c), from Bond's gun to the
+                 * sight's point, where the shot lands. The sight's cache is view space:
+                 * its world copy is the one that goes into the room. */
+                extern void vr_mr_set_aim_line(int on, const float from[3], const float to[3]);
+                extern int vr_mr_world_to_play(const float worldPos[3], float outPlay[3]);
+                extern s32 gevrStereoAimCachedWorld(s32 hand, coord3d *out);
+                extern int VrAimSight;
+                coord3d aimAt;
+                float from[3], to[3];
+                const s32 armed = pl->hands[GUNRIGHT].weaponnum > ITEM_FIST;
+                const f32 mdx = s_gevrDioMuzzle.x - pl->field_488.pos.x;
+                const f32 mdy = s_gevrDioMuzzle.y - pl->field_488.pos.y;
+                const f32 mdz = s_gevrDioMuzzle.z - pl->field_488.pos.z;
+                /* (a gun more than 1.5 m from his eye is no reading of it: the eye then) */
+                const coord3d *start = (s_gevrDioMuzzleFrames <= 2 && mdx * mdx + mdy * mdy + mdz * mdz < 150.0f * 150.0f)
+                    ? &s_gevrDioMuzzle : &pl->field_488.pos;
+                const int line = armed && VrAimSight && gevrMrDioramaShowSight() && !vr_mr_room_bond_active()
+                    && pl->watch_animation_state == 0 && !pl->mpmenuon && !pl->bonddead
+                    && gevrStereoAimCachedWorld(GUNRIGHT, &aimAt)
+                    && vr_mr_world_to_play(start->f, from) && vr_mr_world_to_play(aimAt.f, to);
+                if (s_gevrDioMuzzleFrames < 1000) s_gevrDioMuzzleFrames++;
+                vr_mr_set_aim_line(line, from, to);
+            }
+            if (!vr_mr_room_bond_active() && pl->watch_animation_state == 0 && !pl->mpmenuon)
+            {
+                f32 rx = gevrMrAimStickX, ry = gevrMrAimStickY;
+                f32 lx = gevrMoveStickX,  ly = gevrMoveStickY;
+                f32 rMag = sqrtf(rx * rx + ry * ry);
+                f32 lMag = sqrtf(lx * lx + ly * ly);
+                vr_mr_diorama_viewer_yaw(&viewYawDeg);
+
+                if (gevrMrDioramaPitchHold)
+                {
+                    /* Right Grip held: Right Stick Left/Right cleanly orbits the Diorama
+                     * stage around Bond (never leaves stray pitch drift); clean vertical
+                     * push (|ry| > 0.40, |rx| < 0.25) tilts manual aim pitch up/down. */
+                    if (fabsf(rx) > 0.16f)
+                    {
+                        vr_mr_diorama_orbit(rx * 2.2f * dt);
+                        s_gevrMrDioramaPitch *= 0.78f;
+                        if (fabsf(s_gevrMrDioramaPitch) < 0.005f) s_gevrMrDioramaPitch = 0.0f;
+                    }
+                    else if (fabsf(ry) > 0.40f)
+                    {
+                        s_gevrMrDioramaPitch += ry * 1.45f * dt;
+                        if (s_gevrMrDioramaPitch >  1.05f) s_gevrMrDioramaPitch =  1.05f;
+                        if (s_gevrMrDioramaPitch < -1.05f) s_gevrMrDioramaPitch = -1.05f;
+                        s_gevrMrSightTimer = 0.45f;
+                    }
+                    if (lMag > 0.20f)
+                    {
+                        vr_mr_diorama_viewer_yaw(&viewYawDeg);
+                        f32 moveYaw = gevrWrapDegrees(viewYawDeg + atan2f(lx, ly) * (180.0f / M_PI_F));
+                        f32 diff = moveYaw - s_gevrBaseYaw;
+                        while (diff >  180.0f) diff -= 360.0f;
+                        while (diff < -180.0f) diff += 360.0f;
+                        f32 alpha = 0.22f * g_GlobalTimerDelta;
+                        if (alpha > 1.0f) alpha = 1.0f;
+                        s_gevrBaseYaw = gevrWrapDegrees(s_gevrBaseYaw + diff * alpha);
+                    }
+                }
+                else
+                {
+                    s_gevrMrDioramaPitch *= 0.78f;
+                    if (fabsf(s_gevrMrDioramaPitch) < 0.005f) s_gevrMrDioramaPitch = 0.0f;
+                    if (rMag > 0.20f)
+                    {
+                        f32 targetYaw = gevrWrapDegrees(viewYawDeg + atan2f(rx, ry) * (180.0f / M_PI_F));
+                        f32 diff = targetYaw - s_gevrBaseYaw;
+                        while (diff >  180.0f) diff -= 360.0f;
+                        while (diff < -180.0f) diff += 360.0f;
+                        f32 alpha = 0.42f * g_GlobalTimerDelta;
+                        if (alpha > 1.0f) alpha = 1.0f;
+                        s_gevrBaseYaw = gevrWrapDegrees(s_gevrBaseYaw + diff * alpha);
+                        s_gevrMrSightTimer = 0.45f;
+                    }
+                    else if (lMag > 0.20f)
+                    {
+                        f32 moveYaw = gevrWrapDegrees(viewYawDeg + atan2f(lx, ly) * (180.0f / M_PI_F));
+                        f32 diff = moveYaw - s_gevrBaseYaw;
+                        while (diff >  180.0f) diff -= 360.0f;
+                        while (diff < -180.0f) diff += 360.0f;
+                        f32 alpha = 0.22f * g_GlobalTimerDelta;
+                        if (alpha > 1.0f) alpha = 1.0f;
+                        s_gevrBaseYaw = gevrWrapDegrees(s_gevrBaseYaw + diff * alpha);
+                    }
+                }
+                if (pl->hands[GUNRIGHT].field_87D || pl->hands[GUNLEFT].field_87D)
+                {
+                    s_gevrMrSightTimer = 0.45f;
+                }
+            }
             s_gevrSnapArmed = TRUE;
         }
         else if (VrUseSnapTurn != 0.0f)
@@ -1742,15 +2509,21 @@ void gevrStereoFrame(s32 inlevel)
                 gevrVrLocomotionResetReason(GEVR_LOCO_RESET_TANK);
             lastPlayer = pl; lastStage = stage; lastPaused = paused;
             lastTank = g_PlayerIsInTank; lastTeleport = g_gevrTeleportEpoch;
-            if (gevrSpectating() || gevrCoopLocalDowned()) gevrVrLocomotionResetReason(GEVR_LOCO_RESET_CONTEXT);
-            else gevrVrLocomotionSnapshot(pl->field_488.pos.f, tracking, s_gevrBaseYaw,
-                                         (u32)currentFrameCounter);
+            {
+                extern int vr_mr_active(void);
+extern int vr_mr_room_bond_active(void);
+                extern int vr_mr_wants_third_person(void);
+                if (gevrSpectating() || gevrCoopLocalDowned() || vr_mr_wants_third_person()) gevrVrLocomotionResetReason(GEVR_LOCO_RESET_CONTEXT);
+                else gevrVrLocomotionSnapshot(pl->field_488.pos.f, tracking, s_gevrBaseYaw,
+                                             (u32)currentFrameCounter);
+            }
         }
     }
     else gevrVrLocomotionResetReason(GEVR_LOCO_RESET_SCREEN);
 
     s_gevrStereoWas = want;
     g_gevrStereo = want;
+    g_gevrFlatScreen = !(VrPlayMode != 0 && gevrVrReady() && gevrLocalViewCount() == 1);
     gevrVrScreenMode = !want;
 }
 
@@ -3272,6 +4045,239 @@ Gfx *gevrRenderLeftWatchArm(Gfx *gdl, ModelRenderData *templ, s32 *drawn)
 }
 
 /*
+ * The watch arm without its watch: a spectator's other hand, the arm mirrored (owner,
+ * 2026-12-03: "use the same arm model, just flipped and mirrored without the watch...
+ * only the offhand has the watch"). Every list but the hand's and the sleeves' (switches
+ * 4-9, one per outfit: tools/handpatch/NOTES.md) is put aside for the draw: the watch, its
+ * face (switch 3) and its hands. Returns how many; gevrWatchArmShowWatch puts them back.
+ */
+#define GEVR_WATCHLESS_MAX 16
+static ModelNode *s_gevrWatchlessNode[GEVR_WATCHLESS_MAX];
+static Gfx *s_gevrWatchlessDl[GEVR_WATCHLESS_MAX][2];
+
+static s32 gevrWatchArmHideWatch(void)
+{
+    ModelNode *hand = gevrWatchHandDl();
+    ModelNode *node = s_gevrWatchHeader.RootNode;
+    s32 n = 0;
+
+    while (node != NULL)
+    {
+        if ((node->Opcode & 0xff) == MODELNODE_OPCODE_DL && node != hand && node->Data != NULL && n < GEVR_WATCHLESS_MAX)
+        {
+            s32 sleeve = FALSE;
+            ModelNode *up;
+            s32 k;
+
+            for (up = node->Parent; up != NULL && !sleeve; up = up->Parent)
+            {
+                for (k = 4; k < 10 && k < s_gevrWatchHeader.numSwitches; k++)
+                {
+                    if ((void *)up == (void *)s_gevrWatchHeader.Switches[k])
+                    {
+                        sleeve = TRUE;
+                    }
+                }
+            }
+            if (!sleeve)
+            {
+                s_gevrWatchlessNode[n] = node;
+                s_gevrWatchlessDl[n][0] = node->Data->DisplayList.Primary;
+                s_gevrWatchlessDl[n][1] = node->Data->DisplayList.Secondary;
+                node->Data->DisplayList.Primary = NULL;
+                node->Data->DisplayList.Secondary = NULL;
+                n++;
+            }
+        }
+        if (node->Child != NULL)
+        {
+            node = node->Child;
+        }
+        else
+        {
+            while (node != NULL && node->Next == NULL)
+            {
+                node = node->Parent;
+            }
+            node = node != NULL ? node->Next : NULL;
+        }
+    }
+    return n;
+}
+
+static void gevrWatchArmShowWatch(s32 n)
+{
+    s32 i;
+
+    for (i = 0; i < n; i++)
+    {
+        s_gevrWatchlessNode[i]->Data->DisplayList.Primary = s_gevrWatchlessDl[i][0];
+        s_gevrWatchlessNode[i]->Data->DisplayList.Secondary = s_gevrWatchlessDl[i][1];
+    }
+}
+
+/*
+ * Mixed Reality (Window / Diorama): render Bond's authentic left watch arm
+ * (s_gevrWatchModel — mission sleeve/cuff, ticking Omega watch, live status
+ * readout, and Project Bean HD upgrade when enabled) at the user's 1:1
+ * physical hand pose ONLY when vr_mr_hand_state() says that hand shows one:
+ * the off hand (0) inside the game world, and a spectator's either hand
+ * while it points or holds a player. Hand 1 is the same arm mirrored, without
+ * the watch. Uses envcolour alpha = 0x00 and clears G_FOG so foggy stages
+ * (e.g. Dam) never wash a white haze over the arm.
+ */
+Gfx *gevrMrRenderWatchArm(Gfx *gdl, s32 hand, s32 *drawnOut)
+{
+    extern int vr_mr_hand_state(int hand, float *scaleOut, int *grippingOut);
+    float mrScale = 1.0f;
+    int gripping = 0;
+    f32 pos[3], right[3], up[3], back[3], x[3], y[3], z[3];
+    f32 cm, rs, s;
+    Mtxf want, inv, corr;
+    Mtxf *matrices;
+    ModelRenderData templ = {0};
+    ModelRenderData renderdata;
+    /* a right arm: the off hand in left-handed mode, the main hand otherwise */
+    const s32 mirror = hand == 0 ? VrLeftHandedMode != 0 : VrLeftHandedMode == 0;
+    const s32 watch = hand == 0;
+    s32 n, i, hidden = 0;
+    u8 er, eg, eb;
+
+    if (drawnOut) *drawnOut = FALSE;
+    if (!g_gevrStereo || g_CurrentPlayer == NULL || !vr_mr_hand_state(hand, &mrScale, &gripping))
+    {
+        return gdl;
+    }
+    if (!gevrGripAxesRaw(hand, pos, right, up, back) || !gevrLeftWatchLoad())
+    {
+        return gdl;
+    }
+
+    /* Scale raw camera-space controller position from 1:1 world units into MR view units */
+    for (i = 0; i < 3; i++)
+    {
+        pos[i] *= mrScale;
+    }
+    cm = (GEVR_UNITS_PER_METRE * D_800364CC / 100.0f) * mrScale;
+
+    n = s_gevrWatchHeader.numMatrices;
+    matrices = gevrWatchArmPosed(&templ);
+
+    for (i = 0; i < 3; i++)
+    {
+        x[i] = -back[i];
+        y[i] = -right[i];
+    }
+    z[0] = x[1] * y[2] - x[2] * y[1];
+    z[1] = x[2] * y[0] - x[0] * y[2];
+    z[2] = x[0] * y[1] - x[1] * y[0];
+    if (mirror)
+    {
+        for (i = 0; i < 3; i++)
+        {
+            y[i] = right[i];
+        }
+    }
+
+    rs = sqrtf(matrices[0].m[0][0] * matrices[0].m[0][0]
+             + matrices[0].m[0][1] * matrices[0].m[0][1]
+             + matrices[0].m[0][2] * matrices[0].m[0][2]);
+    s = rs * s_gevrWatchScale * cm;
+    for (i = 0; i < 3; i++)
+    {
+        want.m[0][i] = x[i] * s;
+        want.m[1][i] = y[i] * s;
+        want.m[2][i] = z[i] * s;
+        want.m[3][i] = pos[i] + (GEVR_WRIST_BEHIND_CM + VrGunOffZ) * back[i] * cm;
+    }
+    want.m[0][3] = want.m[1][3] = want.m[2][3] = 0.0f;
+    want.m[3][3] = 1.0f;
+
+    if (!gevrMtxInvAffine(&matrices[0], &inv))
+    {
+        return gdl;
+    }
+    gevrMtxMul(&inv, &want, &corr);
+    for (i = 0; i < n; i++)
+    {
+        gevrMtxMul(&matrices[i], &corr, &matrices[i]);
+    }
+    /* Pin Bond's actual 3D hand PALM center (not the watch/wrist!) directly onto `pos`
+     * (= vr_mr.cpp's holdTip / gpos), so plucked Bond is held in your hand rather than
+     * on your wrist regardless of VrGunOffZ / BeanGunOff! */
+    {
+        f32 palm[3];
+        if (gevrWatchHandDl() != NULL && gevrWatchArmPalm(matrices, palm))
+        {
+            const f32 dx = pos[0] - palm[0];
+            const f32 dy = pos[1] - palm[1];
+            const f32 dz = pos[2] - palm[2];
+            for (i = 0; i < n; i++)
+            {
+                matrices[i].m[3][0] += dx;
+                matrices[i].m[3][1] += dy;
+                matrices[i].m[3][2] += dz;
+            }
+        }
+    }
+
+    if (watch)
+    {
+        gevrWatchArmHands(matrices, mirror);
+    }
+    {
+        ModelRwData_SwitchRecord *face = (ModelRwData_SwitchRecord *)modelGetNodeRwData(&s_gevrWatchModel, (ModelNode *)s_gevrWatchHeader.Switches[3]);
+        if (face) face->visible = watch;
+    }
+    if (!watch)
+    {
+        hidden = gevrWatchArmHideWatch();
+    }
+
+    er = g_CurrentPlayer->tileColor.r < 190 ? 190 : g_CurrentPlayer->tileColor.r;
+    eg = g_CurrentPlayer->tileColor.g < 190 ? 190 : g_CurrentPlayer->tileColor.g;
+    eb = g_CurrentPlayer->tileColor.b < 190 ? 190 : g_CurrentPlayer->tileColor.b;
+
+    renderdata = (ModelRenderData){0};
+    renderdata.flags = 3;
+    renderdata.zbufferenabled = TRUE;
+    renderdata.gdl = gdl;
+    renderdata.PropType = PROP_TYPE_WEAPON;
+    /* Force envcolour alpha = 0x00 so Dam/snow stage fog never washes white haze over the arm */
+    renderdata.envcolour.word = ((u32)er << 24) | ((u32)eg << 16) | ((u32)eb << 8) | 0x00u;
+    renderdata.cullmode = CULLMODE_NONE;
+
+    matrix_4x4_7F058C64();
+    if (mirror)
+    {
+        gDPNoOpTag(renderdata.gdl++, 0x56580000); /* VR_CULL_MIRROR_BEGIN */
+    }
+    gSPClearGeometryMode(renderdata.gdl++, G_CULL_BOTH | G_FOG);
+    subdraw(&renderdata, &s_gevrWatchModel);
+    gdl = renderdata.gdl;
+    gSPClearGeometryMode(gdl++, G_CULL_BOTH);
+    if (mirror)
+    {
+        gDPNoOpTag(gdl++, 0x56580001); /* VR_CULL_MIRROR_END */
+    }
+    gevrWatchArmShowWatch(hidden);
+    if (watch)
+    {
+        gdl = gevrRenderWatchStatus(gdl, &matrices[0]);
+    }
+    else
+    {
+        /* the next draw (the off hand's, the pause's) has its face again */
+        ModelRwData_SwitchRecord *face = (ModelRwData_SwitchRecord *)modelGetNodeRwData(&s_gevrWatchModel, (ModelNode *)s_gevrWatchHeader.Switches[3]);
+        if (face) face->visible = TRUE;
+    }
+    bondviewTransformManyPosToViewMatrix(s_gevrWatchModel.render_pos, n);
+    matrix_4x4_7F058C88();
+    if (drawnOut) *drawnOut = TRUE;
+    return gdl;
+}
+
+/*
  * The weapon panel's "Holstered" entry for the left hand (gevrDrawWeaponPanelModel):
  * the arm the left hand swings, the watch arm above, posed in the panel's
  * model space instead of on the controller. The watch's item renderer
@@ -4540,7 +5546,12 @@ void gevrHandChopTick(s32 ctrl)
         {
             dir[i] = len > 1e-6f ? end[i] / len : (i == 2 ? -1.0f : 0.0f);
         }
-        got = gevrChopHit(at, end, GEVR_CHOP_TOUCH_CM * cm, dir, damage, vel, need, s_cool[ctrl] <= 0, &into);
+        {
+            extern s32 g_gevrChopBleeds;   /* chrprop.c: the Blood patch's melee blood */
+            g_gevrChopBleeds = knife || club || !bare;   /* a blade or a gun butt, not a fist */
+            got = gevrChopHit(at, end, GEVR_CHOP_TOUCH_CM * cm, dir, damage, vel, need, s_cool[ctrl] <= 0, &into);
+            g_gevrChopBleeds = 0;
+        }
         if (got == 2 && s_cool[ctrl] <= 0)
         {
             f32 d[3];
@@ -4649,12 +5660,11 @@ s32 gevrHandChopSwinging(s32 ctrl)
     return ctrl >= 0 && ctrl < 2 && s_gevrChopSwing[ctrl] > 0;
 }
 
-#define GEVR_THROW_BUFFER_SIZE 6
 #define GEVR_MOTION_THROW_MIN_SPEED 0.8f
 
-static struct coord3d s_gevrThrowVelBuffer[2][GEVR_THROW_BUFFER_SIZE];
-static s32 s_gevrThrowVelHead[2] = { 0, 0 };
-static s32 s_gevrThrowVelCount[2] = { 0, 0 };
+/* the hand's world velocity while winding up, for the release (port/src/gevr_throw.c, #384) */
+static GevrThrowHistory s_gevrThrowHist[2];
+static u64 s_gevrThrowT0[2];   /* the wind-up's start: samples are timed from it (a float of the uptime loses the milliseconds) */
 static s32 s_gevrThrowWindup[2] = { 0, 0 };
 /* a motion throw has just been made: GoldenEye's recovery and the next item's
  * raise stay off the tracked hand until it is idle again */
@@ -4711,7 +5721,9 @@ void gevrMotionThrowTick(s32 hand)
         return;
     }
 
-    if (!g_gevrStereo || !VrMotionThrowing || g_CurrentPlayer == NULL || g_CurrentPlayer->bonddead
+    extern int vr_mr_wants_third_person(void);
+extern int vr_mr_room_bond_active(void);
+    if (!g_gevrStereo || !VrMotionThrowing || vr_mr_wants_third_person() || g_CurrentPlayer == NULL || g_CurrentPlayer->bonddead
         || g_CurrentPlayer->watch_animation_state != 0 || g_PlayerIsInTank == 1)
     {
         s_gevrThrowWindup[hand] = 0;
@@ -4759,14 +5771,8 @@ void gevrMotionThrowTick(s32 hand)
             s_gevrThrowWindup[hand] = 1;
             s_gevrGripPeak[hand] = grip_val;
             s_gevrTrackingLostFrames[hand] = 0;
-            s_gevrThrowVelHead[hand] = 0;
-            s_gevrThrowVelCount[hand] = 0;
-            for (s32 i = 0; i < GEVR_THROW_BUFFER_SIZE; i++)
-            {
-                s_gevrThrowVelBuffer[hand][i].x = 0.0f;
-                s_gevrThrowVelBuffer[hand][i].y = 0.0f;
-                s_gevrThrowVelBuffer[hand][i].z = 0.0f;
-            }
+            gevrThrowReset(&s_gevrThrowHist[hand]);
+            s_gevrThrowT0[hand] = sysGetMicroseconds();
             if (vr_haptics_ready())
             {
                 trigger_haptic_vibration_c(ctrl, 0.25f, 0.04f);
@@ -4823,34 +5829,41 @@ void gevrMotionThrowTick(s32 hand)
     world_vel.y = 0.0f;
     world_vel.z = 0.0f;
 
+    /*
+     * The hand's velocity in the room, as the runtime gives it, turned into the
+     * game's view by the head the camera was taken from and from there into the
+     * world: Perfect Dark VR's throw (bondgun.c vr_record_throw_sample: the
+     * play-space velocity by the body's turn alone), not through the
+     * controller's own turn, which mixed a steadied game-frame turn with the
+     * raw newest one (vr_openxr.cpp gevrVrPlayDirToCamera). Less the head's
+     * level velocity: the head's walk in the room walks Bond (gevrStereoHeadWalk
+     * above), and gun.c adds Bond's own movement to every throw, so a step or
+     * a lean into the throw would count twice. Its height moves no body.
+     */
     if (has_axes)
     {
-        f32 rel[3], loc[3], vel[3];
-        for (s32 i = 0; i < 3; i++)
+        extern int gevrVrPlayDirToCamera(const float in[3], float out[3]);   /* vr_openxr.cpp */
+        f32 rel[3], vel[3];
+
+        rel[0] = vr_ctrl_velocity_play[ctrl][0] - vr_head_velocity_play[0];
+        rel[1] = vr_ctrl_velocity_play[ctrl][1];
+        rel[2] = vr_ctrl_velocity_play[ctrl][2] - vr_head_velocity_play[2];
+        if (gevrVrPlayDirToCamera(rel, vel))
         {
-            rel[i] = vr_ctrl_velocity_play[ctrl][i] - vr_head_velocity_play[i];
-        }
-        gevrWorldToLocal(vr_ctrl_quat_play[ctrl], rel, loc);
-
-        for (s32 i = 0; i < 3; i++)
-        {
-            vel[i] = loc[0] * right[i] + loc[1] * back[i] - loc[2] * up[i];
+            world_vel.x = vel[0];
+            world_vel.y = vel[1];
+            world_vel.z = vel[2];
+            mtx4RotateVecInPlace(currentPlayerGetViewToWorldMtxf(), (f32 *)&world_vel);
         }
 
-        world_vel.x = vel[0];
-        world_vel.y = vel[1];
-        world_vel.z = vel[2];
-        mtx4RotateVecInPlace(currentPlayerGetViewToWorldMtxf(), (f32 *)&world_vel);
-
-        /* While grip is held: store sample in rolling buffer */
+        /* While grip is held: keep the sample for the release */
         if (s_gevrThrowWindup[hand] && s_gevrGripArmed[hand])
         {
-            s32 head = s_gevrThrowVelHead[hand];
-            s_gevrThrowVelBuffer[hand][head] = world_vel;
-            s_gevrThrowVelHead[hand] = (head + 1) % GEVR_THROW_BUFFER_SIZE;
-            if (s_gevrThrowVelCount[hand] < GEVR_THROW_BUFFER_SIZE)
+            /* the runtime's velocity was not valid (vr_input.cpp zeroes it): no sample */
+            if (world_vel.x != 0.0f || world_vel.y != 0.0f || world_vel.z != 0.0f)
             {
-                s_gevrThrowVelCount[hand]++;
+                gevrThrowPush(&s_gevrThrowHist[hand], (f32 *)&world_vel,
+                              (f32)((sysGetMicroseconds() - s_gevrThrowT0[hand]) * 1e-6));
             }
         }
     }
@@ -4865,119 +5878,40 @@ void gevrMotionThrowTick(s32 hand)
             return;
         }
 
-        f32 peak_speed = 0.0f;
-        s32 peak_idx = -1;
-        for (s32 i = 0; i < s_gevrThrowVelCount[hand]; i++)
-        {
-            struct coord3d *v = &s_gevrThrowVelBuffer[hand][i];
-            f32 spd = sqrtf(v->x * v->x + v->y * v->y + v->z * v->z);
-            if (spd > peak_speed)
-            {
-                peak_speed = spd;
-                peak_idx = i;
-            }
-        }
-
-        if (has_axes)
-        {
-            f32 cur_speed = sqrtf(world_vel.x * world_vel.x + world_vel.y * world_vel.y + world_vel.z * world_vel.z);
-            if (cur_speed > peak_speed)
-            {
-                peak_speed = cur_speed;
-                peak_idx = -2;
-            }
-        }
+        /*
+         * The release velocity: the fastest sample of the wind-up's last
+         * quarter second, steadied by its neighbours (port/src/gevr_throw.c:
+         * Perfect Dark VR's peak, Half-Life: Alyx's and SteamVR's average
+         * round it), not the release frame, when the hand is already slowing
+         * and curving down (#384: "it doesn't go where I'm pointing"; the
+         * old direction was 60% the release frame's). The throw aim help is
+         * applied where the throw is made, from where it leaves (gun.c,
+         * gevrMotionThrowAssist).
+         */
+        f32 dir[3], peak_age;
+        f32 peak_speed = gevrThrowRelease(&s_gevrThrowHist[hand],
+                                          (f32)((sysGetMicroseconds() - s_gevrThrowT0[hand]) * 1e-6),
+                                          GEVR_THROW_WINDOW_S, GEVR_THROW_RADIUS_S, dir, &peak_age);
 
         if (peak_speed >= GEVR_MOTION_THROW_MIN_SPEED)
         {
-            /* Throw direction: prioritize release motion (blend of release frame and previous sample) */
-            struct coord3d dir_vec = world_vel;
-            if (s_gevrThrowVelCount[hand] > 0)
-            {
-                s32 prev_idx = (s_gevrThrowVelHead[hand] - 1 + GEVR_THROW_BUFFER_SIZE) % GEVR_THROW_BUFFER_SIZE;
-                if (!has_axes)
-                {
-                    /* If current frame had a tracking dropout, use the latest buffered sample */
-                    dir_vec = s_gevrThrowVelBuffer[hand][prev_idx];
-                }
-                else
-                {
-                    dir_vec.x = world_vel.x * 0.6f + s_gevrThrowVelBuffer[hand][prev_idx].x * 0.4f;
-                    dir_vec.y = world_vel.y * 0.6f + s_gevrThrowVelBuffer[hand][prev_idx].y * 0.4f;
-                    dir_vec.z = world_vel.z * 0.6f + s_gevrThrowVelBuffer[hand][prev_idx].z * 0.4f;
-                }
-            }
-
-            f32 dir_speed = sqrtf(dir_vec.x * dir_vec.x + dir_vec.y * dir_vec.y + dir_vec.z * dir_vec.z);
-            if (dir_speed < 0.2f && peak_idx >= 0)
-            {
-                dir_vec = s_gevrThrowVelBuffer[hand][peak_idx];
-                dir_speed = sqrtf(dir_vec.x * dir_vec.x + dir_vec.y * dir_vec.y + dir_vec.z * dir_vec.z);
-            }
+            f32 dir_speed = 1.0f;
 
             if (dir_speed > 0.001f)
             {
-                f32 dir_x = dir_vec.x / dir_speed;
-                f32 dir_y = dir_vec.y / dir_speed;
-                f32 dir_z = dir_vec.z / dir_speed;
+                f32 dir_x = dir[0];
+                f32 dir_y = dir[1];
+                f32 dir_z = dir[2];
 
-                /* Gaze assist: blend trajectory toward center-of-POV gaze for overhand throws matching view direction */
-                f32 cam_pos[3], cam_quat[4];
-                s32 has_cam_pose = gevrVrGripPoseCamera(ctrl, cam_pos, cam_quat);
-                s32 is_overhand = (has_cam_pose && cam_pos[1] >= -0.30f);
-
-                f32 dot = dir_x * s_gevrCamLook.x + dir_y * s_gevrCamLook.y + dir_z * s_gevrCamLook.z;
-
-                f32 assist_weight = 0.0f;
-                if (is_overhand && dot > 0.5f && VrMotionThrowGazeAssist > 0.0f)
-                {
-                    f32 t = (dot - 0.5f) / (0.94f - 0.5f);
-                    if (t > 1.0f) t = 1.0f;
-                    f32 cone_factor = t * t * (3.0f - 2.0f * t);
-                    assist_weight = VrMotionThrowGazeAssist * cone_factor;
-
-                    f32 hand_h = sqrtf(dir_x * dir_x + dir_z * dir_z);
-                    f32 gaze_h = sqrtf(s_gevrCamLook.x * s_gevrCamLook.x + s_gevrCamLook.z * s_gevrCamLook.z);
-                    if (hand_h > 0.0001f && gaze_h > 0.0001f)
-                    {
-                        f32 hand_yaw = atan2f(dir_x, dir_z);
-                        f32 gaze_yaw = atan2f(s_gevrCamLook.x, s_gevrCamLook.z);
-                        f32 diff_yaw = gaze_yaw - hand_yaw;
-                        while (diff_yaw > M_PI_F) diff_yaw -= 2.0f * M_PI_F;
-                        while (diff_yaw < -M_PI_F) diff_yaw += 2.0f * M_PI_F;
-                        f32 new_yaw = hand_yaw + diff_yaw * (assist_weight * 0.55f);
-
-                        f32 hand_pitch = atan2f(dir_y, hand_h);
-                        f32 gaze_pitch = atan2f(s_gevrCamLook.y, gaze_h);
-                        f32 pitch_rate = 0.50f;
-                        if (item == ITEM_GRENADE)
-                        {
-                            if (hand_pitch > gaze_pitch)
-                            {
-                                /* Upward lob: preserve upward arc while gently guiding toward gaze */
-                                pitch_rate = 0.20f;
-                            }
-                            else
-                            {
-                                pitch_rate = 0.40f;
-                            }
-                        }
-                        f32 new_pitch = hand_pitch + (gaze_pitch - hand_pitch) * (assist_weight * pitch_rate);
-
-                        f32 cos_p = cosf(new_pitch);
-                        dir_x = sinf(new_yaw) * cos_p;
-                        dir_y = sinf(new_pitch);
-                        dir_z = cosf(new_yaw) * cos_p;
-                    }
-                }
-
-                /* Adjust pitch angle by VrMotionThrowPitch (in degrees) */
+                /* Throw pitch (degrees): turned about the level axis across the
+                 * throw. Not through the game's atan2f (0..2pi), which read a
+                 * throw going down as nearly a full turn up. */
                 if (VrMotionThrowPitch != 0.0f)
                 {
                     f32 horiz = sqrtf(dir_x * dir_x + dir_z * dir_z);
                     if (horiz > 0.0001f)
                     {
-                        f32 elev = atan2f(dir_y, horiz);
+                        f32 elev = (f32)atan2((double)dir_y, (double)horiz);
                         elev += VrMotionThrowPitch * (M_PI_F / 180.0f);
                         if (elev > 1.4f) elev = 1.4f;
                         if (elev < -1.4f) elev = -1.4f;
@@ -5002,12 +5936,31 @@ void gevrMotionThrowTick(s32 hand)
                 final_vel.y = dir_y * throw_mag;
                 final_vel.z = dir_z * throw_mag;
 
-                if (assist_weight > 0.0f)
+                /* the log for #384: how late the hand opened, and how far the
+                 * throw left from where the hand pointed and the head looked */
                 {
-                    f32 look_boost = throw_mag * 0.12f * assist_weight;
-                    final_vel.x += s_gevrCamLook.x * look_boost;
-                    final_vel.y += s_gevrCamLook.y * look_boost;
-                    final_vel.z += s_gevrCamLook.z * look_boost;
+                    f32 barrel[3];
+                    f32 look = dir_x * s_gevrCamLook.x + dir_y * s_gevrCamLook.y + dir_z * s_gevrCamLook.z;
+                    f32 point = 0.0f;
+                    if (has_axes)
+                    {
+                        barrel[0] = -back[0];
+                        barrel[1] = -back[1];
+                        barrel[2] = -back[2];
+                        mtx4RotateVecInPlace(currentPlayerGetViewToWorldMtxf(), (struct coord3d *)barrel);
+                        f32 bl = sqrtf(barrel[0] * barrel[0] + barrel[1] * barrel[1] + barrel[2] * barrel[2]);
+                        point = bl > 1e-6f ? (dir_x * barrel[0] + dir_y * barrel[1] + dir_z * barrel[2]) / bl : 0.0f;
+                    }
+                    if (look > 1.0f) look = 1.0f;
+                    if (look < -1.0f) look = -1.0f;
+                    if (point > 1.0f) point = 1.0f;
+                    if (point < -1.0f) point = -1.0f;
+                    sysLogPrintf(LOG_NOTE, "stereo: throw release: peak %.0f ms before the grip opened, %d samples, "
+                                 "%.0f deg off the view, %.0f deg off the barrel%s, pitch %+.0f deg",
+                                 peak_age * 1000.0f, s_gevrThrowHist[hand].count,
+                                 acos((double)look) * 57.2957795, acos((double)point) * 57.2957795,
+                                 has_axes ? "" : " (untracked)",
+                                 atan2((double)dir_y, (double)sqrtf(dir_x * dir_x + dir_z * dir_z)) * 57.2957795);
                 }
 
                 /* a mod's weapon_fire_attempt (gevr_modapi.c) may decline it: nothing
@@ -5133,6 +6086,71 @@ s32 gevrIsMotionThrowGripping(s32 hand)
     /* the local player's grip; another player's copy is never winding up here */
     if (netIsActive() && get_cur_playernum() != netGetLocalSlot()) return 0;
     return s_gevrThrowWindup[hand];
+}
+
+/*
+ * gunfire.c gunDrawSight (#384): a hand holding something the trigger throws
+ * shows the sight where that throw lands (chrprop.c gevrStereoAimPoint), with
+ * no grip held to aim, as the original showed it for an aimed throw. Not while
+ * the grip winds up a motion throw: that throw goes with the arm, and a sight
+ * on the swinging hand would only wander (owner: no crosshair for gestures).
+ */
+s32 gevrThrowSightWanted(s32 hand)
+{
+    extern f32 gevrTriggerThrowSpeed(s32 item);   /* chrprop.c */
+
+    if (!g_gevrStereo || hand < 0 || hand > 1 || g_CurrentPlayer == NULL)
+    {
+        return FALSE;
+    }
+    return gevrTriggerThrowSpeed(getCurrentPlayerWeaponId(hand)) > 0.0f && !gevrIsMotionThrowGripping(hand);
+}
+
+/*
+ * gun.c generate_player_thrown_*: the throw aim help (#384) on a motion
+ * throw's velocity vel (units a tick), leaving from src (world), with Bond's
+ * own movement carry (units a tick) that gun.c adds after: the Unity XR
+ * Interaction Toolkit's gaze assistance (port/src/gevr_throw.c
+ * gevrThrowAssist) toward the point the head looks at, traced while the throw
+ * wound up (chrprop.c gevrStereoGazeCached). Solo and co-op only: a versus
+ * match is a contest of throws ("Throw aim help" is each player's own).
+ */
+void gevrMotionThrowAssist(s32 hand, struct coord3d *vel, const struct coord3d *src, const struct coord3d *carry)
+{
+    extern float VrMotionThrowGazeAssist;
+    extern s32 gevrStereoGazeCached(struct coord3d *out);   /* chrprop.c */
+    extern s32 gevrSoloRules(void);                         /* player.c */
+    struct coord3d target;
+    f32 v[3], before[3];
+    s32 i;
+
+    /* not a cooked grenade let go at the feet (0, -1, 0): a drop, not a throw */
+    if (!g_gevrStereo || !(VrMotionThrowGazeAssist > 0.0f) || !gevrSoloRules()
+        || vel->x * vel->x + vel->y * vel->y + vel->z * vel->z < 2.0f * 2.0f || !gevrStereoGazeCached(&target))
+    {
+        return;
+    }
+    v[0] = vel->x + carry->x;
+    v[1] = vel->y + carry->y;
+    v[2] = vel->z + carry->z;
+    for (i = 0; i < 3; i++)
+    {
+        before[i] = v[i];
+    }
+    if (gevrThrowAssist(v, src->f, target.f, 0.27777779f /* propobj.c PROP_PROJECTILE_GRAVITY_MODIFIER */,
+                        VrMotionThrowGazeAssist))
+    {
+        f32 c = (before[0] * v[0] + before[1] * v[1] + before[2] * v[2])
+              / (sqrtf(before[0] * before[0] + before[1] * before[1] + before[2] * before[2])
+                 * sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]));
+        if (c > 1.0f) c = 1.0f;
+        vel->x = v[0] - carry->x;
+        vel->y = v[1] - carry->y;
+        vel->z = v[2] - carry->z;
+        sysLogPrintf(LOG_NOTE, "stereo: throw aim help %.0f%%: turned %.1f deg toward the point looked at",
+                     VrMotionThrowGazeAssist * 100.0f, acos((double)c) * 57.2957795);
+    }
+    (void)hand;
 }
 
 void gevrGrenadeCookHapticTick(s32 hand, s32 cook_tick)
@@ -6162,8 +7180,180 @@ static void gevrShotFromEye(struct coord3d *origin, const struct coord3d *dir)
     }
 }
 
+/*
+ * Tabletop Diorama shooting: shots fire from Bond's own eye along Bond's
+ * horizontal facing (with 3D GoldenEye auto-aim onto visible guards in his
+ * forward cone), completely decoupled from 6DoF controller tracking and the
+ * floating overhead tabletop camera.
+ */
+static s32 gevrMrDioramaShot(s32 handnum, coord2d *spreadpos, struct coord3d *origin, struct coord3d *dir)
+{
+    extern PropRecord *g_OnScreenPropList[];
+    extern PropRecord **g_LastOnScreenProp;
+    extern int gevrMrDioramaPitchHold;
+    Mtxf *w2v = camGetWorldToScreenMtxf();
+    struct coord3d vorig, vdir, worig;
+    f32 rad, len, aimFwdX, aimFwdZ, aimPitch;
+    f32 bestScore = -1.0f;
+    struct coord3d bestWorldDir;
+    s32 haveTarget = FALSE;
+    PropRecord **pp;
+
+    (void)handnum;
+    if (w2v == NULL || g_CurrentPlayer == NULL)
+    {
+        return FALSE;
+    }
+
+    worig = g_CurrentPlayer->field_488.pos;
+    vorig = worig;
+    mtx4TransformVecInPlace(w2v, &vorig);
+
+    rad = g_CurrentPlayer->vv_theta * (M_PI_F / 180.0f);
+    aimFwdX = -sinf(rad);
+    aimFwdZ =  cosf(rad);
+    aimPitch = s_gevrMrDioramaPitch;
+
+    vdir.x = aimFwdX * cosf(aimPitch);
+    vdir.y = sinf(aimPitch);
+    vdir.z = aimFwdZ * cosf(aimPitch);
+
+    /* Twin-stick 3D vertical auto-aim: automatically elevates/depresses shots onto
+     * guards, opponents, security cameras, alarms, and auto-guns along Bond's aimed
+     * horizontal corridor (even high up in guard towers or down below cliffs).
+     * Holding Right Grip to orbit the stage keeps full auto-aim active; only an
+     * explicit vertical pitch tilt uses the pitched 3D cone (still generous ~17 deg). */
+    if (g_LastOnScreenProp != NULL)
+    {
+        const s32 manualPitch = (fabsf(aimPitch) > 0.08f);
+        for (pp = g_LastOnScreenProp; (--pp) >= g_OnScreenPropList;)
+        {
+            PropRecord *prop = *pp;
+            struct coord3d tw;
+            f32 hx, dy, hz, hdist, dist3, hDot, score;
+
+            if (prop == NULL || !(prop->flags & PROPFLAG_ONSCREEN)) continue;
+
+            if (prop->type == PROP_TYPE_CHR ||
+                (prop->type == PROP_TYPE_VIEWER && getPlayerPointerIndex(prop) != get_cur_playernum()))
+            {
+                ChrRecord *chr = prop->chr;
+                if (chr == NULL || chr->actiontype == ACT_DIE || chr->actiontype == ACT_DEAD ||
+                    (chr->chrflags & CHRFLAG_NO_AUTOAIM) || chr->model == NULL)
+                {
+                    continue;
+                }
+                tw.x = prop->pos.x;
+                tw.y = chr->ground + 112.0f;
+                tw.z = prop->pos.z;
+            }
+            else if (prop->type == PROP_TYPE_OBJ && prop->obj != NULL &&
+                     (prop->obj->type == PROPDEF_CCTV || prop->obj->type == PROPDEF_AUTOGUN || prop->obj->type == PROPDEF_ALARM) &&
+                     !(prop->obj->flags & PROPFLAG_INVINCIBLE) &&
+                     prop->obj->damage < prop->obj->maxdamage)
+            {
+                tw = prop->pos;
+            }
+            else
+            {
+                continue;
+            }
+
+            hx = tw.x - worig.x;
+            dy = tw.y - worig.y;
+            hz = tw.z - worig.z;
+            hdist = sqrtf(hx * hx + hz * hz);
+            dist3 = sqrtf(hdist * hdist + dy * dy);
+            if (dist3 < 30.0f || dist3 > 5500.0f || hdist < 15.0f) continue;
+
+            if (manualPitch)
+            {
+                f32 dot3 = (hx * vdir.x + dy * vdir.y + hz * vdir.z) / dist3;
+                if (dot3 < 0.955f) continue;
+                score = dot3 - (dist3 / 50000.0f);
+            }
+            else
+            {
+                hDot = (hx * aimFwdX + hz * aimFwdZ) / hdist;
+                if (hDot < 0.935f) continue;
+                if (fabsf(dy) > hdist * 1.85f) continue; /* within ~62 deg elevation */
+                score = hDot - (dist3 / 50000.0f);
+            }
+
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestWorldDir.x = hx / dist3;
+                bestWorldDir.y = dy / dist3;
+                bestWorldDir.z = hz / dist3;
+                haveTarget = TRUE;
+            }
+        }
+    }
+
+    if (haveTarget)
+    {
+        vdir = bestWorldDir;
+    }
+
+    mtx4RotateVecInPlace(w2v, &vdir);
+    len = sqrtf(vdir.x * vdir.x + vdir.y * vdir.y + vdir.z * vdir.z);
+    if (len < 1e-6f)
+    {
+        return FALSE;
+    }
+    vdir.x /= len;
+    vdir.y /= len;
+    vdir.z /= len;
+
+    /* Apply natural weapon hipfire spread when firing */
+    if (spreadpos != NULL)
+    {
+        f32 sx = (spreadpos->x - g_CurrentPlayer->crosshair_angle.f[0]) * 0.0012f;
+        f32 sy = (spreadpos->y - g_CurrentPlayer->crosshair_angle.f[1]) * 0.0012f;
+        struct coord3d up = { 0.0f, 1.0f, 0.0f }, right, orthUp;
+        f32 rlen;
+        mtx4RotateVecInPlace(w2v, &up);
+        right.x = vdir.y * up.z - vdir.z * up.y;
+        right.y = vdir.z * up.x - vdir.x * up.z;
+        right.z = vdir.x * up.y - vdir.y * up.x;
+        rlen = sqrtf(right.x * right.x + right.y * right.y + right.z * right.z);
+        if (rlen > 1e-4f)
+        {
+            right.x /= rlen; right.y /= rlen; right.z /= rlen;
+            orthUp.x = right.y * vdir.z - right.z * vdir.y;
+            orthUp.y = right.z * vdir.x - right.x * vdir.z;
+            orthUp.z = right.x * vdir.y - right.y * vdir.x;
+            vdir.x += right.x * sx + orthUp.x * sy;
+            vdir.y += right.y * sx + orthUp.y * sy;
+            vdir.z += right.z * sx + orthUp.z * sy;
+            len = sqrtf(vdir.x * vdir.x + vdir.y * vdir.y + vdir.z * vdir.z);
+            if (len > 1e-6f)
+            {
+                vdir.x /= len; vdir.y /= len; vdir.z /= len;
+            }
+        }
+    }
+
+    if (g_gevrStereo && D_800364CC > 1e-6f)
+    {
+        vorig.x *= D_800364CC;
+        vorig.y *= D_800364CC;
+        vorig.z *= D_800364CC;
+    }
+
+    *origin = vorig;
+    *dir = vdir;
+    return TRUE;
+}
+
 s32 gevrStereoShotFromEye(s32 handnum, coord2d *spreadpos, struct coord3d *origin, struct coord3d *dir)
 {
+    extern int vr_mr_diorama_active(void);
+    if (g_gevrStereo && vr_mr_diorama_active())
+    {
+        return gevrMrDioramaShot(handnum, spreadpos, origin, dir);
+    }
     if (!gevrStereoShot(handnum, spreadpos, origin, dir))
     {
         return FALSE;
@@ -6207,6 +7397,15 @@ s32 gevrStereoShot(s32 handnum, coord2d *spreadpos, struct coord3d *origin, stru
         || (s_gevrCopyTrace && handnum >= 0 && handnum <= 1 && s_gevrPassAimValid[handnum]))
     {
         return gevrRemoteCopyShot(handnum, origin, dir);
+    }
+
+    {
+        extern int vr_mr_diorama_active(void);
+        extern int vr_mr_wants_third_person(void);
+        if (g_gevrStereo && vr_mr_diorama_active())
+        {
+            return gevrMrDioramaShot(handnum, spreadpos, origin, dir);
+        }
     }
 
     ctrl = gevrShotCtrl(handnum);
@@ -6277,10 +7476,11 @@ s32 gevrStereoShot(s32 handnum, coord2d *spreadpos, struct coord3d *origin, stru
 /* gunfire.c caclulate_gun_crosshair_position_rotation: a point far down the barrel, view space. */
 s32 gevrStereoAimTarget(struct coord3d *target)
 {
+    extern int vr_mr_wants_third_person(void);
     f32 pos[3], right[3], up[3], back[3];
     s32 ctrl = gevrShotCtrl(GUNRIGHT);
 
-    if (!g_gevrStereo || !gevrGripAxes(ctrl, pos, right, up, back))
+    if (!g_gevrStereo || vr_mr_wants_third_person() || !gevrGripAxes(ctrl, pos, right, up, back))
     {
         return FALSE;
     }
@@ -6798,7 +7998,8 @@ static s32 gevrScopeBeginHand(s32 hand)
     /* not while the weapon wheel is up (user, 2026-11-18, headset: the scope's view
      * showed on top of it): the lens is a layer of its own, over the game's picture */
     extern s32 gevrWeaponPanelOpen;
-    if (g_gevrStereo && g_CurrentPlayer != NULL && !gevrVrScreenMode && g_PlayerIsInTank != 1
+    extern int vr_mr_wants_third_person(void);
+    if (g_gevrStereo && g_CurrentPlayer != NULL && !gevrVrScreenMode && !vr_mr_wants_third_person() && g_PlayerIsInTank != 1
         && sc != NULL && !gevrWeaponPanelOpen
         && vu > 1e-6f && gevrGripAxes(ctrl, pos, right, up, back) && gevrStereoShot(hand, NULL, &o, &d))
     {
@@ -6950,13 +8151,14 @@ extern float VrComfortVignette;         /* vr_settings */
 
 float gevrStereoVignette(void)
 {
+    extern int vr_mr_suppress_head_walk(void);
     static f32 level;
     static s32 snapPulse;   /* the ring is shut for a snap turn alone: release it quickly */
     f32 target = 0.0f;
     f32 move;
     f32 turn;
 
-    if (g_gevrStereo && VrComfortVignette > 0.0f && g_CurrentPlayer != NULL)
+    if (g_gevrStereo && VrComfortVignette > 0.0f && g_CurrentPlayer != NULL && !vr_mr_suppress_head_walk())
     {
         move = sqrtf(g_CurrentPlayer->speedforwards * g_CurrentPlayer->speedforwards
                      + g_CurrentPlayer->speedsideways * g_CurrentPlayer->speedsideways);
@@ -7044,6 +8246,22 @@ static void gevrStereoApplyHead(void)
         s_gevrCamLook = look;
         s_gevrCamUp = up;
         return;
+    }
+
+    /* Tabletop Diorama: looking down/around the tabletop must not spin Bond or
+     * pitch his aim into the floor. Stick turn (s_gevrBaseYaw) steers Bond. */
+    {
+        extern int vr_mr_diorama_active(void);
+        if (vr_mr_diorama_active())
+        {
+            gevrStereoLook(&look, &up);
+            g_CurrentPlayer->vv_theta = gevrWrapDegrees(s_gevrBaseYaw);
+            g_CurrentPlayer->vv_verta = 0.0f;
+            s_gevrLastTheta = g_CurrentPlayer->vv_theta;
+            s_gevrCamLook = look;
+            s_gevrCamUp = up;
+            return;
+        }
     }
 
     gevrStereoLook(&look, &up);
@@ -8369,6 +9587,34 @@ void bondviewCalcIntroSwirlCamera(s32 index, f32 time, coord3d *pos, coord3d *lo
 }
 
 
+/*
+ * The mission's last scene, a press: the screen fades to black, and the stage ends
+ * once it is (AI_TriggerFadeAndExitLevelOnButtonPress set stop_time_flag). The current
+ * player's fade. Online co-op (#379), the host runs it for a teammate's press too
+ * (net_coop.c NET_COOP_EVENT_SKIP).
+ */
+void bondviewOutroFadeOut(void)
+{
+    stop_time_flag = 2;
+
+    if (currentPlayerIsFadeComplete())
+    {
+        if (g_CurrentPlayer->colourscreenfrac == 0.0f)
+        {
+            currentPlayerSetFadeColour(0, 0, 0, 0.0f);
+            currentPlayerSetFadeFrac(60.0f, 1.0f);
+        }
+    }
+    else
+    {
+        if (g_CurrentPlayer->colourfadefracnew == 0.0f)
+        {
+            currentPlayerSetFadeFrac(g_CurrentPlayer->colourfadetime60, 1.0f);
+        }
+    }
+}
+
+
 /**
  * US address 7F07B56C.
  * JP address 7F07BB8C.
@@ -8386,6 +9632,13 @@ void bondviewCalcIntroSwirlCamera(s32 index, f32 time, coord3d *pos, coord3d *lo
 s32 g_gevrCameraLookAtBondPadNum = -1;
 static s32 s_gevrCinemaOn[MAX_PLAYER_COUNT];      /* per local seat: following the host's cutscene */
 
+/* the seat whose view is being made now follows the host's cutscene */
+static s32 gevrCinemaFollowing(void)
+{
+    s32 cur = get_cur_playernum();
+    return cur >= 0 && cur < MAX_PLAYER_COUNT && s_gevrCinemaOn[cur];
+}
+
 /* The host: the cutscene its player sees, NET_COOP_CINEMA_* (0 none) */
 int gevrCoopCinemaCollect(float *pos, float *pos2, int *pad, unsigned char *rgb, float *frac)
 {
@@ -8397,6 +9650,15 @@ int gevrCoopCinemaCollect(float *pos, float *pos2, int *pad, unsigned char *rgb,
     if (pl == NULL || !gevrCoopActive())
     {
         return 0;
+    }
+    /* #379 (a teammate's black, unskippable outro): what the host shows, once a second */
+    if ((stop_time_flag != 0 || g_CameraMode == CAMERAMODE_POSEND || !is_timer_active) && g_GlobalTimer % 60 == 0)
+    {
+        sysLogPrintf(LOG_NOTE, "coop: host view: camera mode %d, fade %.2f (rgb %d %d %d), timer %s, stop_time_flag %d, pad %d",
+                     (s32)g_CameraMode, pl->colourscreenfrac, (s32)pl->colourscreenred, (s32)pl->colourscreengreen,
+                     (s32)pl->colourscreenblue, is_timer_active ? "on" : "off", stop_time_flag,
+                     g_CameraLookAtBondPad != NULL ? g_gevrCameraLookAtBondPadNum
+                     : gBondViewCutscene != NULL ? (s32)gBondViewCutscene->pad : (s32)dword_CODE_bss_80079A14);
     }
     if (g_CameraMode == CAMERAMODE_POSEND)
     {
@@ -8452,10 +9714,10 @@ void gevrCoopCinemaReset(void)
 void gevrCoopCinemaTick(void)
 {
     extern int gevrNetSlotIsLocalHuman(int slot);
-    f32 pos[3];
+    f32 pos[3] = { 0, 0, 0 };
     f32 pos2[3];
-    f32 frac;
-    s32 pad;
+    f32 frac = 0.0f;
+    s32 pad = -1;
     u8 rgb[3];
     s32 flags;
     s32 cur = get_cur_playernum();
@@ -8465,6 +9727,16 @@ void gevrCoopCinemaTick(void)
         return;
     }
     flags = netCoopCinemaState(pos, pos2, &pad, rgb, &frac);
+    if ((flags || s_gevrCinemaOn[cur]) && (!flags != !s_gevrCinemaOn[cur] || g_GlobalTimer % 60 == 0))
+    {
+        /* #379 (a black, unskippable outro): what this seat shows while it follows the host */
+        StandTile *gevrTile = g_CurrentPlayer->cameratile;
+        sysLogPrintf(LOG_NOTE, "coop: seat %d cutscene %s: flags %d, camera mode %d, fade %.2f (host's %.2f), "
+                     "eye %.0f %.0f %.0f, pad %d, camera tile room %d",
+                     cur, flags ? (s_gevrCinemaOn[cur] ? "on" : "starts") : "ends", flags, (s32)g_CameraMode,
+                     g_CurrentPlayer->colourscreenfrac, frac, pos[0], pos[1], pos[2], pad,
+                     gevrTile != NULL ? (s32)gevrTile->room : -1);
+    }
     if (flags)
     {
         if (!s_gevrCinemaOn[cur])
@@ -8525,7 +9797,7 @@ int gevrCoopCinemaCamera(float *pos, float *pos2, void **stan, float *arg6)
     u8 rgb[3];
     s32 i;
 
-    if (!s_gevrCinemaOn || !(netCoopCinemaState(eye, target, &pad, rgb, &frac) & NET_COOP_CINEMA_CAMERA))
+    if (!gevrCinemaFollowing() || !(netCoopCinemaState(eye, target, &pad, rgb, &frac) & NET_COOP_CINEMA_CAMERA))
     {
         return FALSE;
     }
@@ -8576,7 +9848,7 @@ int gevrCoopCinemaHides(int player)
     {
         return TRUE;
     }
-    return s_gevrCinemaOn && player != netGetHostSlot();
+    return gevrCinemaFollowing() && player != netGetHostSlot();
 }
 #endif
 
@@ -9056,7 +10328,13 @@ bool currentPlayerGetYAutoAimEnabled(void)
         return FALSE;
     }
 #endif
+#ifdef GEVR
+    /* co-op plays solo's rules (#379): the player's own Auto-aim option, not the
+     * deathmatch aim table (on by default) that every online game took */
+    if (gevrSoloRules())
+#else
     if (getPlayerCount() == 1)
+#endif
     {
         return g_CurrentPlayer->autoyaimenabled;
     }
@@ -9126,7 +10404,13 @@ bool currentPlayerGetXAutoAimEnabled(void)
         return FALSE;
     }
 #endif
+#ifdef GEVR
+    /* co-op plays solo's rules (#379): the player's own Auto-aim option, not the
+     * deathmatch aim table (on by default) that every online game took */
+    if (gevrSoloRules())
+#else
     if (getPlayerCount() == 1)
+#endif
     {
         return g_CurrentPlayer->autoxaimenabled;
     }
@@ -12417,7 +13701,7 @@ s32 g_portMouseDirect;      /* the mouse drove this tick */
 static f32 g_bondviewMouseSwivelX;   /* aim-mode crosshair offset from the mouse */
 static f32 g_bondviewMouseSwivelY;
 static s32 g_bondviewAimSeeded;      /* the offset was seeded from the gun's sway on aim entry */
-static s32 g_bondviewSwayFromMouse;  /* player 1's last look input was the mouse */
+static s32 g_bondviewSwayFromMouse;  /* the mouse's player's last look input was the mouse */
 static s32 g_bondviewAimMouseMoved;  /* the mouse has moved the crosshair this aim session */
 
 /* crosshair travel per degree of mouse movement in aim mode (Midas) */
@@ -12428,6 +13712,7 @@ static s32 g_bondviewAimMouseMoved;  /* the mouse has moved the crosshair this a
 static s32 portMouseLookPermitted(void)
 {
     if (lvlGetControlsLockedFlag() != 0) return 0;
+    if (gevrSpectating()) return 0;                            /* the watched player's view (docs/spectator.md) */
     if (g_CurrentPlayer->cameramode != 0) return 0;           /* swirl, death cam, cutscene */
     if (get_is_ramrom_flag() != 0) return 0;                  /* demo playback replays a pad */
     if (checkGamePaused() != 0) return 0;                     /* MP pause */
@@ -12480,9 +13765,11 @@ static void gevrFlatLookRecord(void)
     {
         return;
     }
-    /* one view, the first person camera; while aiming the mouse moves the crosshair,
-     * not the camera directly, so mouse-look projection stays off while redraws continue */
-    l->ok = getPlayerCount() == 1 && portMouseLookPermitted() && !VrThirdPerson;
+    /* one view on this screen, the first person camera; while aiming the mouse moves the
+     * crosshair, not the camera directly, so mouse-look projection stays off while redraws
+     * continue. One view, not one player: online, every machine has the whole party's
+     * players and draws only its own (#377: co-op and deathmatch stayed at 60 fps) */
+    l->ok = gevrLocalViewCount() == 1 && portMouseLookPermitted() && !VrThirdPerson;
     dyaw = g_CurrentPlayer->vv_theta - lastTheta;
     while (dyaw > 180.0f) dyaw -= 360.0f;
     while (dyaw < -180.0f) dyaw += 360.0f;
@@ -13592,6 +14879,49 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
             }
         }
 
+#ifdef GEVR
+        /* Tabletop Diorama twin-stick movement: project Left Stick (in viewer/tabletop
+         * frame) onto Bond's facing (vv_theta) so Bond runs, strafes, and backpedals
+         * smoothly in 360 degrees relative to your viewpoint while aiming anywhere. */
+        {
+            extern int vr_mr_diorama_active(void);
+            extern int vr_mr_diorama_viewer_yaw(float *yawDegOut);
+            extern int vr_mr_room_bond_active(void);
+            extern f32 gevrMoveStickX, gevrMoveStickY;
+            s_gevrDioTwinMove = FALSE;
+            if (g_gevrStereo && vr_mr_diorama_active() && !vr_mr_room_bond_active() &&
+                g_CurrentPlayer->mpmenuon == FALSE && g_CurrentPlayer->watch_animation_state == 0)
+            {
+                f32 lx = gevrMoveStickX, ly = gevrMoveStickY;
+                f32 mag = sqrtf(lx * lx + ly * ly);
+                f32 viewYawDeg = g_CurrentPlayer->vv_theta;
+                if (mag > 0.14f && vr_mr_diorama_viewer_yaw(&viewYawDeg))
+                {
+                    f32 norm = (mag > 1.0f) ? (1.0f / mag) : 1.0f;
+                    f32 vRad = viewYawDeg * (M_PI_F / 180.0f);
+                    f32 bRad = g_CurrentPlayer->vv_theta * (M_PI_F / 180.0f);
+                    f32 vFwdX   = -sinf(vRad), vFwdZ   =  cosf(vRad);
+                    f32 vRightX = -cosf(vRad), vRightZ = -sinf(vRad);
+                    f32 wx = (vRightX * lx + vFwdX * ly) * norm;
+                    f32 wz = (vRightZ * lx + vFwdZ * ly) * norm;
+                    f32 bFwdX   = -sinf(bRad), bFwdZ   =  cosf(bRad);
+                    f32 bRightX = -cosf(bRad), bRightZ = -sinf(bRad);
+                    g_CurrentPlayer->speedforwards = wx * bFwdX   + wz * bFwdZ;
+                    g_CurrentPlayer->speedsideways = wx * bRightX + wz * bRightZ;
+                    s_gevrDioTwinMove = TRUE;
+                    /* the sprint builds running any way, as running forward does */
+                    if (mag * norm > 0.85f) g_CurrentPlayer->speedmaxtime60 += g_ClockTimer;
+                    else g_CurrentPlayer->speedmaxtime60 = 0;
+                }
+                else
+                {
+                    g_CurrentPlayer->speedforwards = 0.0f;
+                    g_CurrentPlayer->speedsideways = 0.0f;
+                }
+            }
+        }
+#endif
+
         if (g_CurrentPlayer->speedforwards > 1.0f)
         {
             g_CurrentPlayer->speedforwards = 1;
@@ -13625,7 +14955,11 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
         }
 #endif
 
+#ifdef GEVR
+        if (!s_gevrDioTwinMove && (moveData.canLookAhead == 0) && (moveData.digitalStepForward == 0))
+#else
         if ((moveData.canLookAhead == 0) && (moveData.digitalStepForward == 0))
+#endif
         {
             g_CurrentPlayer->speedmaxtime60 = 0;
         }
@@ -14054,9 +15388,11 @@ void bondviewProcessInput(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
     /* Aim-mode crosshair from the mouse (Midas): the stick places the
      * crosshair absolutely, a mouse is relative, so its turn accumulates into
      * an offset clamped to the stick's reach and cleared when aiming ends. */
-    if (get_cur_playernum() != 0)
+    if (get_cur_playernum() != (netIsActive() ? netGetLocalSlot() : inputOwnPlayer()))
     {
-        /* the offset is player 1's; other players' ticks leave it alone */
+        /* the offset is the mouse's player's (online this machine's slot, as the sample above;
+         * it was player 1's, so a client's mouse or finger did nothing while aiming, #374);
+         * other players' ticks leave it alone */
     }
     else if (g_CurrentPlayer->controldef != CONTROLLER_CONFIG_KISSY || !moveData.canManualAim)
     {
@@ -15686,12 +17022,35 @@ void MoveBond(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
         }
 
         // perfect dark call: bmove0f0cc654
+#ifdef GEVR
+        if (s_gevrDioTwinMove)
+        {
+            /* the Diorama's twin stick: the walk as a forward run at the stick's whole speed,
+             * turned below to where the stick points (s_gevrDioTwinMove) */
+            const f32 f = g_CurrentPlayer->speedforwards, s = g_CurrentPlayer->speedsideways;
+            const f32 m = sqrtf(f * f + s * s);
+            bondviewMoveAnimationTick(m, m, 0.0f);
+        }
+        else
+#endif
         bondviewMoveAnimationTick(maxspeed, g_CurrentPlayer->speedforwards, sp3A0);
 
         headpos_x = g_CurrentPlayer->headpos.f[0];
         headpos_z = g_CurrentPlayer->headpos.f[2];
 #ifdef GEVR
         gevrScalePlayerWalk(&headpos_x, &headpos_z);
+        if (s_gevrDioTwinMove)
+        {
+            /* the forward run, turned from Bond's facing to the stick's direction */
+            const f32 f = g_CurrentPlayer->speedforwards, s = g_CurrentPlayer->speedsideways;
+            const f32 m = sqrtf(f * f + s * s);
+            if (m > 1e-4f)
+            {
+                const f32 run = headpos_z;
+                headpos_x = run * (s / m);
+                headpos_z = run * (f / m);
+            }
+        }
 #endif
 
         move_offset.f[0] +=
@@ -16576,8 +17935,14 @@ void bondviewMovePlayerUpdateViewport(s8 stick_x, s8 stick_y, u16 buttons)
 
     gunSetSightVisible(
         GUNSIGHTREASON_1,
+#ifdef GEVR
+        /* co-op: the player's own Sight on screen option, as the aim's (#379) */
+        (gevrSoloRules() && cur_player_get_sight_onscreen_control())
+            || (gevrMpRules() && g_playerPerm->sight)
+#else
         (getPlayerCount() == 1 && cur_player_get_sight_onscreen_control())
             || (getPlayerCount() >= 2 && g_playerPerm->sight)
+#endif
     );
 
 #if defined(VERSION_EU)
@@ -16634,23 +17999,7 @@ void bondviewMovePlayerUpdateViewport(s8 stick_x, s8 stick_y, u16 buttons)
     {
         if ((lvlGetControlsLockedFlag() == 0) && ((buttons & ~(g_CurrentPlayer->buttons_pressed) & (CONT_A | B_BUTTON | Z_TRIG | START_BUTTON | CONT_R | CONT_L))))
         {
-            stop_time_flag = 2;
-
-            if (currentPlayerIsFadeComplete())
-            {
-                if (g_CurrentPlayer->colourscreenfrac == 0.0f)
-                {
-                    currentPlayerSetFadeColour(0, 0, 0, 0.0f);
-                    currentPlayerSetFadeFrac(60.0f, 1.0f);
-                }
-            }
-            else
-            {
-                if (g_CurrentPlayer->colourfadefracnew == 0.0f)
-                {
-                    currentPlayerSetFadeFrac(g_CurrentPlayer->colourfadetime60, 1.0f);
-                }
-            }
+            bondviewOutroFadeOut();
         }
 
         if ((stop_time_flag == 2) && currentPlayerIsFadeComplete() && (g_CurrentPlayer->colourscreenfrac == 1.0f))
@@ -16658,6 +18007,17 @@ void bondviewMovePlayerUpdateViewport(s8 stick_x, s8 stick_y, u16 buttons)
             bossReturnTitleStage();
         }
     }
+#ifdef GEVR
+    else
+    {
+        /* co-op (#379): only the host's scripts set stop_time_flag, so a teammate's press
+         * at the end of the mission's last scene asks the host (net_coop.c) */
+        s32 gevrCur = get_cur_playernum();
+
+        gevrCoopOutroSkipPress(gevrCur >= 0 && gevrCur < MAX_PLAYER_COUNT && s_gevrCinemaOn[gevrCur],
+                               lvlGetControlsLockedFlag() == 0 ? (buttons & ~(g_CurrentPlayer->buttons_pressed)) : 0);
+    }
+#endif
 
     if (g_CameraAfterCinema
 #ifdef GEVR
@@ -17040,16 +18400,129 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
     /* Apply after crouch/rise/menu offsets, in both flat and stereo play. */
     gevrGameCameraCeiling(&cam_pos);
     s_gevrEyeWorld = cam_pos;   /* gevrEyePosition: where the frame is seen from */
-    /* Third person (flat screen, gevr_thirdperson.c): the camera alone moves
-     * back; the eye stays where the walk, the aim and the rooms measure from. */
-    if (!g_gevrStereo && g_CurrentPlayer->cameramode != 1)
+    /* Third person (flat screen or the MR Diorama, gevr_thirdperson.c): the
+     * camera moves back while Bond's eye stays where walk/aim measure from. */
+    if (g_CurrentPlayer->cameramode != 1)
         gevrTpCamera(&cam_pos, &cam_look, &cam_up);
+    {
+        extern int vr_mr_diorama_active(void);
+        extern int bgGetStageBoundsXZ(float *minX, float *maxX, float *minZ, float *maxZ);
+        extern void vr_mr_diorama_set_stage_bounds(float minX, float maxX, float minZ, float maxZ);
+        extern void vr_mr_diorama_set_focus(const float bondPos[3], float floorY, int isIndoor, float worldYawDeg);
+        extern int vr_mr_diorama_camera(float camPos[3], float camLook[3], float camUp[3], float *worldScaleOut);
+        extern int vr_mr_clip_matrix(const float camPos[3], const float camLook[3], const float camUp[3],
+                                     float visScale, float outMat[16]);
+        extern int vr_mr_diorama_occlusion(const float camPos[3], const float bondPos[3],
+                                           float outCam[4], float outBond[4]);
+        extern void gfx_opengl_set_mr_clip(int active, const float mat[16]);
+        extern void gfx_opengl_set_mr_occlusion(int active, const float cam[4], const float bond[4]);
+        extern void gfx_opengl_set_mr_roof_height(float metres);
+        extern float vr_mr_diorama_view_scale(void);
+        extern float vr_mr_diorama_roof_height(void);   /* vr_mr.cpp: a spectator's own while watching */
+        extern int vr_mr_flat_diorama_active(void);
+        extern void gfx_opengl_set_diorama_clip(int enabled, const float clipMat16[16], float halfX, float halfY, float halfZ, float roofHeight, float p00, float p11);
+        extern f32 g_viProjectionMatrixF[4][4];
+        const s32 gevrFlatDio = !g_gevrStereo && vr_mr_flat_diorama_active();
+        {
+            extern void gfx_set_fog_suppressed(int on);   /* gfx_pc.cpp: the level's fog from that far greys it all */
+            gfx_set_fog_suppressed(gevrFlatDio && g_CurrentPlayer->cameramode != 1);
+        }
+        if ((g_gevrStereo || gevrFlatDio) && g_CurrentPlayer->cameramode != 1 && vr_mr_diorama_active())
+        {
+            f32 floorY = g_CurrentPlayer->field_488.pos.y - 165.0f;
+            if (g_CurrentPlayer->field_488.current_tile_ptr != NULL)
+            {
+                const f32 tileY = stanGetPositionYValue(g_CurrentPlayer->field_488.current_tile_ptr,
+                                                        g_CurrentPlayer->field_488.pos.x,
+                                                        g_CurrentPlayer->field_488.pos.z);
+                if (isfinite(tileY))
+                {
+                    floorY = tileY;
+                }
+            }
+            {
+                /* a spectator's arena is cut at the floor most players are on, held
+                 * steady, not the floor of whoever it rides along with (gevr_spectator.c) */
+                extern int gevrSpecArenaFloor(float *y);
+                float specFloor;
+                if (gevrSpecArenaFloor(&specFloor)) floorY = specFloor;
+            }
+            const struct CurrentEnvironmentRecord *env = fogGetCurrentEnvironmentp();
+            const int isIndoor = (env != NULL && env->Clouds == 0) ? 1 : 0;
+            f32 dioramaUnitsPerM = GEVR_UNITS_PER_METRE;
+            f32 clipMat[16];
+            f32 occCam[4], occBond[4];
+            f32 sMinX = 0.0f, sMaxX = 0.0f, sMinZ = 0.0f, sMaxZ = 0.0f;
+            extern void vr_mr_diorama_set_spectator_overview(int active);
+            if (bgGetStageBoundsXZ(&sMinX, &sMaxX, &sMinZ, &sMaxZ))
+            {
+                vr_mr_diorama_set_stage_bounds(sMinX, sMaxX, sMinZ, sMaxZ);
+            }
+            vr_mr_diorama_set_spectator_overview(gevrLocalIsPermanentSpectator());
+            vr_mr_diorama_set_focus(g_CurrentPlayer->field_488.pos.f, floorY, isIndoor, s_gevrBaseYaw);
+            if (vr_mr_diorama_camera(cam_pos.f, cam_look.f, cam_up.f, &dioramaUnitsPerM))
+            {
+                extern void gevrSpecNoteCamera(const float pos[3], const float look[3], const float up[3], float fovyDeg, float aspect);
+                /* the projection the frame is drawn with (fr.c), not the settings it came from */
+                const f32 p00 = g_viProjectionMatrixF[0][0], p11 = g_viProjectionMatrixF[1][1];
+                if (p00 > 1e-4f && p11 > 1e-4f)
+                    gevrSpecNoteCamera(cam_pos.f, cam_look.f, cam_up.f, 2.0f * atanf(1.0f / p11) * (180.0f / M_PI_F), p11 / p00);
+                if (gevrFlatDio)
+                {
+                    /* a flat screen sees the table at the world's own size from far off:
+                     * the single-view shaders' cutaway box (gfx_opengl.cpp uDioramaClip)
+                     * rebuilds each vertex's view position from this projection */
+                    if (vr_mr_clip_matrix(cam_pos.f, cam_look.f, cam_up.f, D_800364CC, clipMat))
+                        gfx_opengl_set_diorama_clip(1, clipMat, 1.0f, 1.0f, 1.0f, -1e6f,
+                                                    g_viProjectionMatrixF[0][0], g_viProjectionMatrixF[1][1]);
+                    else
+                        gfx_opengl_set_diorama_clip(0, NULL, 1e6f, 1e6f, 1e6f, -1e6f, 0.0f, 0.0f);
+                }
+                else
+                {
+                gevrVrSetWorldScale(dioramaUnitsPerM * D_800364CC);
+                if (vr_mr_clip_matrix(cam_pos.f, cam_look.f, cam_up.f, D_800364CC, clipMat))
+                {
+                    int occMode;
+                    gfx_opengl_set_mr_clip(1, clipMat);
+                    occMode = vr_mr_diorama_occlusion(cam_pos.f, g_CurrentPlayer->field_488.pos.f, occCam, occBond);
+                    if (occMode > 0)
+                    {
+                        gfx_opengl_set_mr_roof_height(occMode == 2 ? vr_mr_diorama_roof_height() : vr_mr_diorama_view_scale());
+                        gfx_opengl_set_mr_occlusion(occMode, occCam, occBond);
+                    }
+                    else
+                    {
+                        gfx_opengl_set_mr_occlusion(0, NULL, NULL);
+                    }
+                }
+                else
+                {
+                    gfx_opengl_set_mr_clip(0, NULL);
+                    gfx_opengl_set_mr_occlusion(0, NULL, NULL);
+                }
+                }
+            }
+            else
+            {
+                gfx_opengl_set_mr_clip(0, NULL);
+                gfx_opengl_set_mr_occlusion(0, NULL, NULL);
+                gfx_opengl_set_diorama_clip(0, NULL, 1e6f, 1e6f, 1e6f, -1e6f, 0.0f, 0.0f);
+            }
+        }
+        else
+        {
+            gfx_opengl_set_mr_clip(0, NULL);
+            gfx_opengl_set_mr_occlusion(0, NULL, NULL);
+            gfx_opengl_set_diorama_clip(0, NULL, 1e6f, 1e6f, 1e6f, -1e6f, 0.0f, 0.0f);
+        }
+    }
     if (g_gevrStereo && !s_gevrCopyTrace &&
         (!netIsActive() || get_cur_playernum() == netGetLocalSlot()))
         gevrVrCameraWorld(cam_pos.f, cam_look.f, cam_up.f);
 #if defined(GEVR_FLAT) && !defined(GEVR_HEADLESS)
     if (!g_gevrStereo && !s_gevrCopyTrace &&
-        getPlayerCount() == 1 &&
+        gevrLocalViewCount() == 1 &&   /* one view on this screen (gevrFlatLookRecord) */
         (!netIsActive() || get_cur_playernum() == netGetLocalSlot()))
     {
         extern u32 gevrRetraceClockFrames;
@@ -17061,6 +18534,26 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
                         bossGetStageNum(), g_PlayerIsInTank, g_gevrTeleportEpoch, gevrRetraceClockFrames);
     }
 #endif
+    if (!s_gevrCopyTrace)
+    {
+        /* frames between ticks (docs/high-refresh.md): every drawn view's camera,
+         * so the renderer can place what it saw in the world. A stage change or a
+         * teleport is a cut: nothing blends across it. */
+        extern u32 gevrRetraceClockFrames;
+        extern f32 g_viProjectionMatrixF[4][4];
+        static s32 s_interpStage[GEVR_INTERP_VIEWS];
+        static u32 s_interpEpoch[GEVR_INTERP_VIEWS];
+        const s32 view = get_cur_playernum();
+        s32 cut = 0;
+        if (view >= 0 && view < GEVR_INTERP_VIEWS)
+        {
+            cut = s_interpStage[view] != bossGetStageNum() + 1 || s_interpEpoch[view] != g_gevrTeleportEpoch;
+            s_interpStage[view] = bossGetStageNum() + 1;
+            s_interpEpoch[view] = g_gevrTeleportEpoch;
+            gevrInterpCamera(view, cam_pos.f, cam_look.f, cam_up.f, D_800364CC,
+                             &g_viProjectionMatrixF[0][0], gevrRetraceClockFrames, cut);
+        }
+    }
 #endif
     bondviewUpdateCameraMatrices(&cam_pos, &cam_look, &cam_up);
     sub_GAME_7F068190(&zeropos, &vec);
@@ -17302,10 +18795,23 @@ Gfx *bondviewRenderWatch(Gfx *gdl)
     nodepos = (f32 *) objheader->Switches[3];
     rwdata = modelGetNodeRwData((Model *) (&g_CurrentPlayer->something_with_watch_object_instance), (ModelNode *) nodepos);
     perspmtx = dynAllocateMatrix();
+#ifdef GEVR
+    {
+        /* split screen (#391): the watch keeps its single screen's shape in a half or
+         * quarter view (options.c gevrWatchViewShape: 1 on a single screen) */
+        extern f32 gevrWatchViewShape(void);
+#if defined(VERSION_EU)
+        guPerspective(perspmtx, &perspNorm, g_CurrentPlayer->zoominfovy, 1.4005603f * gevrWatchViewShape(), 10.0f, 300.0f, 1.0f);
+#else
+        guPerspective(perspmtx, &perspNorm, g_CurrentPlayer->zoominfovy, 1.4545455f * gevrWatchViewShape(), 10.0f, 300.0f, 1.0f);
+#endif
+    }
+#else
 #if defined(VERSION_EU)
     guPerspective(perspmtx, &perspNorm, g_CurrentPlayer->zoominfovy, 1.4005603f, 10.0f, 300.0f, 1.0f);
 #else
     guPerspective(perspmtx, &perspNorm, g_CurrentPlayer->zoominfovy, 1.4545455f, 10.0f, 300.0f, 1.0f);
+#endif
 #endif
  
     gSPMatrix(gdl++, OS_PHYSICAL_TO_K0(perspmtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
@@ -17555,17 +19061,42 @@ Gfx *gevrRenderRadarGauges(Gfx *gdl, s32 x, s32 y, s32 radius)
     hudMakeDamageSegments(v, 46, -1, g_CurrentPlayer->bondhealth);
     hudMakeDamageSegments(v+46, 46, 1, g_CurrentPlayer->bondarmour);
     const f32 healthRotation = 17.5f, armorRotation = -17.5f;
+    /*
+     * #393 ("the radar's health and shield look distorted"): the ring is the radar's,
+     * squeezed across as the disc is (radar.c gevrRadarSqueeze: the 4:3 canvas is
+     * stretched over a wider screen), and its points kept in quarter canvas pixels:
+     * rounded to whole ones on a ring 16 across, each segment's corners jumped by up to
+     * a third of its size, fat and slanted at the top, thin at the bottom.
+     */
+    extern f32 gevrRadarSqueeze(void);
+    const f32 sq = gevrRadarSqueeze();
+    const f32 sub = 4.0f;
+    f32 minx = 1e9f, maxx = -1e9f, miny = 1e9f, maxy = -1e9f;
     for (s32 i=0;i<92;i++) {
         f32 px, py;
         gevrRadarGaugePoint(v[i].pos.x, v[i].pos.z, radius,
             i < 46 ? healthRotation : armorRotation, &px, &py);
-        v[i].pos.x = (s16)lroundf(x + px);
-        v[i].pos.y = (s16)lroundf(y + py);
+        if (px < minx) minx = px;
+        if (px > maxx) maxx = px;
+        if (py < miny) miny = py;
+        if (py > maxy) maxy = py;
+        v[i].pos.x = (s16)lroundf((x + px * sq) * sub);
+        v[i].pos.y = (s16)lroundf((y + py) * sub);
         v[i].pos.z = 0;
+    }
+    {
+        /* the ring's true shape, once, for the playtest's radar check (radar.c) */
+        static s32 logged;
+        if (!logged)
+        {
+            logged = 1;
+            sysLogPrintf(LOG_NOTE, "radar gauges: ring %.2f x %.2f canvas units, squeeze %.3f", (double) (maxx - minx),
+                         (double) (maxy - miny), (double) sq);
+        }
     }
     buildGaugeBarDL(health, osVirtualToPhysical(v), 46);
     buildGaugeBarDL(armor, osVirtualToPhysical(v+46), 46);
-    guOrtho(projection, 0, viGetX(), viGetY(), 0, -100, 100, 1);
+    guOrtho(projection, 0, viGetX() * sub, viGetY() * sub, 0, -100, 100, 1);
     matrix_4x4_set_identity(&mtx);
     /*
      * The level's world scale off (matrixmath.c, as the watch's pages do): the
@@ -18343,7 +19874,9 @@ static Gfx *gevrDrawStats(Gfx *gdl)
     char buf[1024];
     s32 x, y, w = 0, h = 0;
 
-    if (!VrShowStats || (getPlayerCount() != 1 && (!netIsActive() || get_cur_playernum() != netGetLocalSlot())))
+    extern int VrMrSpectatorCleanHud;
+    if (!VrShowStats || (gevrSpectating() && VrMrSpectatorCleanHud)
+        || (getPlayerCount() != 1 && (!netIsActive() || get_cur_playernum() != netGetLocalSlot())))
     {
         return gdl;
     }
@@ -18429,14 +19962,83 @@ s32 gevrMuzzleFitAvailable(void)
 
 static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
 {
-    char label[80];
+    extern int VrMrSpectatorCleanHud;
+    extern int vr_mr_diorama_active(void);
+    extern int gevrSpecActive(void);
+    extern int gevrSpecView(void);
+    extern int gevrSpecArena(void);
+    extern int netSpectatorFollowing(void);
+    char label[512];
     s32 x, y, w, h;
-    if (!gevrSpectating()) return gdl;
+    if (!gevrSpectating() || VrMrSpectatorCleanHud) return gdl;
+    /* a flat screen's permanent spectator has its own overlay (flat_spectator.cpp); a
+     * headset's virtual screen has this label */
+    if (gevrSpecActive() && !g_gevrStereo && !gevrVrReady()) return gdl;
+    extern bool netSlotOccupied(int slot);
     const char *name = netGetSlotName(netSpectatorTarget());
-    snprintf(label, sizeof(label), name ? "SPECTATING %s\nYOU PLAY NEXT ROUND   A:NEXT B:PREV"
-                                        : "SPECTATING - WAITING FOR A PLAYER\nYOU PLAY NEXT ROUND", name ? name : "");
+    if (gevrLocalIsPermanentSpectator())
+    {
+        /* a headset (docs/spectator.md): the controls of the view it is in; at the table
+         * the standings stand on their own board beside it (vr_mr.cpp, the browser's
+         * scoreboard): here under these lines they covered the toast below with eight
+         * players, and showed six (owner, 2026-12-02) */
+        const char *followed = netGetSlotName(netSpectatorFollowing());
+        if (gevrSpecView() == 0 /* GEVR_SPEC_DIORAMA */)
+        {
+            /* short lines: the headset's HUD panel is narrower than a screen (2026-12-01) */
+            extern int gevrSpecCardText(int slot, char *out, int size);
+            extern int gevrSpecVrPointed(void);
+            extern int netSlotReady(int slot);
+            extern int netGetLocalSlot(void);
+            const char *join = netSlotReady(netGetLocalSlot()) ? "PLAYING THE NEXT ROUND" : "MENU: PLAY NEXT ROUND";
+            extern int gevrSpecFloorText(char *out, int size);
+            char floor[24];
+            const int floors = gevrSpecFloorText(floor, sizeof(floor));
+            if (gevrSpecArena() || !followed)
+                /* with floors over floors, which one the arena is cut at, and the click
+                 * that steps it (gevr_spectator.c gevrSpecFloorNext) */
+                snprintf(label, sizeof(label), "THE WHOLE ARENA%s%s\nPOINT + TRIGGER: FOLLOW\nPOINT + GRIP, PULL: EYES\nA/B: PLAYERS  X: EYES  Y: HUD\n%s%s",
+                         floors ? " - " : "", floors ? floor : "", floors ? "R-STICK CLICK: NEXT FLOOR\n" : "", join);
+            else
+            {
+                /* their card, as a flat screen's (owner, 2026-12-02: the trigger "to get
+                 * stats or follow") */
+                char card[128];
+                gevrSpecCardText(netSpectatorFollowing(), card, sizeof(card));
+                snprintf(label, sizeof(label), "FOLLOWING %s\n%s%sGRIP + PULL, X: EYES\nA/B: PLAYERS  STICK: ARENA",
+                         followed, card, card[0] ? "\n" : "");
+            }
+            /* every figure is named over its head (vr_mr.cpp vr_mr_spectator_tag_add), not
+             * here: a line here moved the others (owner) */
+        }
+        else
+        {
+            if (followed)
+                snprintf(label, sizeof(label), "WATCHING %s\nA/B: PLAYERS  X: DIORAMA\nY: CLEAN HUD", followed);
+            else
+                snprintf(label, sizeof(label), "WAITING FOR A PLAYER\nX: DIORAMA  Y: CLEAN HUD");
+        }
+    }
+    else
+    {
+        /* a late joiner, waiting: a headset's A and B, a flat screen's own keys */
+        extern void gevrSpecWaitingKeys(char *out, int size);
+        char keys[48];
+        if (g_gevrStereo) snprintf(keys, sizeof(keys), "A:NEXT B:PREV");
+        else gevrSpecWaitingKeys(keys, sizeof(keys));
+        snprintf(label, sizeof(label), name ? "SPECTATING %s\nYOU PLAY NEXT ROUND   %s"
+                                            : "SPECTATING - WAITING FOR A PLAYER\nYOU PLAY NEXT ROUND", name ? name : "", keys);
+    }
     gdl = microcode_constructor(gdl);
     textMeasure(&h, &w, label, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+    {
+        /* the box as tall as its lines (as the stats panel's): with the standings under
+         * it, textMeasure's came up a line short (headset, 2026-12-01) */
+        const s32 lineheight = ptrFontBankGothicChars['['].height + ptrFontBankGothicChars['['].baseline;
+        s32 lines = 1;
+        for (const char *c = label; *c; c++) lines += *c == '\n';
+        if (lines * lineheight > h) h = lines * lineheight;
+    }
     x = viGetViewLeft() + (viGetViewWidth() - w) / 2;
     if (g_gevrStereo)
     {
@@ -19792,7 +21394,10 @@ void gevrGripGestureTick(void)
  */
 s32 gevrPullInPlay(void)
 {
-    return g_gevrStereo && g_CurrentPlayer != NULL && !g_CurrentPlayer->bonddead
+    extern int vr_mr_active(void);
+extern int vr_mr_room_bond_active(void);
+    extern int vr_mr_wants_third_person(void);
+    return g_gevrStereo && !vr_mr_wants_third_person() && g_CurrentPlayer != NULL && !g_CurrentPlayer->bonddead
         && g_CurrentPlayer->watch_animation_state == 0 && !g_CurrentPlayer->mpmenuon
         && g_PlayerIsInTank != 1 && !gevrSpectating() && !gevrCoopLocalDowned()
         && !(netIsActive() && get_cur_playernum() != netGetLocalSlot());
@@ -19934,8 +21539,11 @@ extern int VrManualReloading;
 extern int gevrBeanIsEnabled(void);
 extern s32 gevrBeanMagHeld(s32 hand);   /* gun.c: the hand's Bean gun has a magazine to take out */
 extern s32 gevrBeanMagPoints(f32 centre[3], f32 well[3], f32 held[3]);
+extern int vr_mr_active(void);
+extern int vr_mr_wants_third_person(void);
+extern int vr_mr_room_bond_active(void);
 #define gevrReloadModelsOn() (VrGexGuns || gevrBeanIsEnabled() || gevrRomRetailArt())
-#define gevrHandReloadEnabled() (VrManualReloading && gevrReloadModelsOn())
+#define gevrHandReloadEnabled() (VrManualReloading && !vr_mr_wants_third_person() && gevrReloadModelsOn())
 
 static s32 gevrReloadGun(s32 item)
 {
@@ -20405,6 +22013,18 @@ s32 gevrRackPointShown(s32 hand, f32 at[3], s32 *held)
     }
     *held = s_gevrRack[hand].held;
     return gevrRackMeasure(hand, &dist, &along, at);
+}
+
+/* gun.c, and the reload spots' pulse: the off hand on the rack's spot, within
+ * reach of a slide or bolt handle, or anywhere on a shotgun's fore-end, where
+ * a grip takes the pump (gevrRackRun). The ring turned only once the hand had
+ * it: the shells' turned on the way in, the pump's not (user, 2026-11-28). */
+s32 gevrRackPointHover(s32 gunHand)
+{
+    f32 dist, along;
+
+    return gevrRackMeasure(gunHand, &dist, &along, NULL)
+        && (dist <= GEVR_RACK_REACH_CM || (gevrRackKind(gunHand) == GEVR_RACK_KIND_PUMP && gevrRackAtForeEnd()));
 }
 
 /* Gun fit's reload mode, the left grip: the off hand is where this gun is racked. */
@@ -21626,6 +23246,53 @@ static void gevrGexRoundTick(s32 gunHand, f32 cm, const f32 grip0[3], s32 grip, 
     s_gevrMagGrab=0;
 }
 
+/*
+ * A light pulse as a hand comes onto a reload spot (user, 2026-11-28: "we need
+ * some haptic feedback when we hover on the reload points, the pump to
+ * shotgun, or magazines by our hip to let you know that you're on the spot"):
+ * the rack's (a slide, a bolt handle, the pump), a shotgun's shell on its
+ * saddle, the magazine or round at either hip, and the gun's well with a
+ * magazine in the hand. The tests the rings are coloured by, once on arriving,
+ * each spot and controller. The off hand's controller has the gun's index
+ * (gevrOffHandGripBuzz).
+ */
+static void gevrReloadHoverBuzz(void)
+{
+    extern void vrHapticsGetRumble(int id, float *amp, float *dur, float *freq);
+    extern s32 trigger_haptic_vibration_freq_c(int hand_index, float amplitude, float duration, float frequency);
+    extern int vr_haptics_ready(void);
+    static s32 s_was[2][4];
+    const s32 gunHand = gevrReloadSupportGun();
+    s32 on[2][4] = {{FALSE}};
+    s32 ctrl, k, held, rounds, hover;
+    f32 at[3];
+
+    if (gunHand == GUNRIGHT || gunHand == GUNLEFT)
+    {
+        on[gunHand][0] = gevrRackPointShown(gunHand, at, &held) && (held || gevrRackPointHover(gunHand));
+        on[gunHand][1] = gevrReloadSaddleShown(gunHand, at, &hover) && hover;
+        on[gunHand][3] = gevrReloadSeatHover(at);
+    }
+    for (ctrl = 0; ctrl < 2; ctrl++)
+    {
+        on[ctrl][2] = gevrReloadBeltHover(ctrl) || (gevrReloadBeltRound(ctrl, &rounds, &hover) >= 0 && hover);
+    }
+    for (ctrl = 0; ctrl < 2; ctrl++)
+    {
+        for (k = 0; k < 4; k++)
+        {
+            if (on[ctrl][k] && !s_was[ctrl][k] && vr_haptics_ready())
+            {
+                f32 amp, dur, freq;
+
+                vrHapticsGetRumble(1008 /* GEVR_ACTION_RELOAD_HOVER, vr_haptics.h */, &amp, &dur, &freq);
+                if (amp > 0.0f && dur > 0.0f) trigger_haptic_vibration_freq_c(ctrl, amp, dur, freq);
+            }
+            s_was[ctrl][k] = on[ctrl][k];
+        }
+    }
+}
+
 void gevrHandReloadTick(void)
 {
     extern _Bool get_button_state(int hand_index, const char *button_name);
@@ -21675,6 +23342,7 @@ void gevrHandReloadTick(void)
         }
         return;
     }
+    gevrReloadHoverBuzz();
     right = getCurrentPlayerWeaponId(GUNRIGHT);
     left = getCurrentPlayerWeaponId(GUNLEFT);
     for (i = 0; i < 2; i++)
@@ -22860,8 +24528,19 @@ Gfx *gevrDrawWeaponPanel(Gfx *gdl)
         }
         if (next != s_gevrWpIndex)
         {
+            extern void vrHapticsGetRumble(int id, float *amp, float *dur, float *freq);
+            extern s32 trigger_haptic_vibration_freq_c(int hand_index, float amplitude, float duration, float frequency);
+            extern int vr_haptics_ready(void);
+            f32 amp, dur, freq;
+
             s_gevrWpIndex = next;
             s_gevrWpMoved = TRUE;
+            /* a tick in the hand whose stick moves the highlight (user, 2026-11-28:
+             * "maybe even some haptic feedback when you move through the weapon
+             * wheel"); a trigger's step ticks it too. Controller 1 is the right. */
+            vrHapticsGetRumble(1009 /* GEVR_ACTION_WHEEL_STEP, vr_haptics.h */, &amp, &dur, &freq);
+            if (vr_haptics_ready() && amp > 0.0f && dur > 0.0f)
+                trigger_haptic_vibration_freq_c(hand == GUNRIGHT ? 0 : 1, amp, dur, freq);
         }
     }
 
@@ -23087,7 +24766,7 @@ Gfx *maybe_mp_interface(Gfx *gdl)
 #ifdef GEVR
     /* what the body slots hold, on the body, before the hands: drawn after,
      * they sort against a gun's wooden parts, which write no depth */
-    if (g_gevrStereo && !(netIsActive() && g_CurrentPlayer->mpmenuon))
+    if (g_gevrStereo && !(netIsActive() && g_CurrentPlayer->mpmenuon) && !gevrTpHidesGun())
     {
         extern Gfx *gevrBodySlotsDraw(Gfx *gdl);   /* gevr_bodyslots.c */
 
@@ -23097,7 +24776,8 @@ Gfx *maybe_mp_interface(Gfx *gdl)
 #ifdef GEVR
     /* A spectator is a camera on someone else: no hands, guns or watch arm of
      * its own (a late joiner saw its own watch arm, and no right hand, 2026-10-29) */
-    if (!(netIsActive() && g_CurrentPlayer->mpmenuon) && !gevrSpectating())
+    extern int gevrSpecShowsGun(void);   /* gevr_spectator.c: in a player's eyes, their gun (flat screen) */
+    if (!(netIsActive() && g_CurrentPlayer->mpmenuon) && (!gevrSpectating() || gevrSpecShowsGun()))
     {
         Gfx *beforegun = gdl;
 
@@ -23343,30 +25023,46 @@ Gfx *maybe_mp_interface(Gfx *gdl)
 
     bondviewIntroCameraTextTick();
 #ifdef GEVR
-    PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_CENTER);
-#endif
+    {
+        extern int VrMrSpectatorCleanHud;
+        const s32 cleanHud = gevrSpectating() && VrMrSpectatorCleanHud;
+        PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_CENTER);
+        if (!cleanHud)
+        {
+            gdl = hudmsgBottomRender(gdl);
+            bondviewUpperTextWindowTimerTick();
+            gdl = sub_GAME_7F08AAE8(gdl);
+        }
+        PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
+        PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_LEFT);   /* the stats in the top-left corner keep their shape */
+        gdl = gevrDrawStats(gdl);
+        PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
+        gdl = gevrDrawGunFit(gdl);
+        gdl = gevrDrawSpectatorLabel(gdl);
+        if (!cleanHud)
+        {
+            gunDrawSight(&gdl);
+        }
+    }
+#else
     gdl = hudmsgBottomRender(gdl);
     bondviewUpperTextWindowTimerTick();
     gdl = sub_GAME_7F08AAE8(gdl);
-#ifdef GEVR
-    PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
-#endif
-#ifdef GEVR
-    PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_LEFT);   /* the stats in the top-left corner keep their shape */
-    gdl = gevrDrawStats(gdl);
-    PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
-    gdl = gevrDrawGunFit(gdl);
-    gdl = gevrDrawSpectatorLabel(gdl);
-#endif
     gunDrawSight(&gdl);
+#endif
 #ifdef GEVR
-    gdl = gevrDrawMuzzleMarker(gdl);
+    if (!gevrTpHidesGun())
     {
-        extern Gfx *gevrBodySlotsDrawLabels(Gfx *gdl);   /* gevr_bodyslots.c: what a reach takes */
-        extern Gfx *gevrPullDraw(Gfx *gdl);              /* gevr_forcepull.c: the pull's target and line */
+        gdl = gevrDrawMuzzleMarker(gdl);
+        {
+            extern Gfx *gevrBodySlotsDrawLabels(Gfx *gdl);   /* gevr_bodyslots.c: what a reach takes */
+            extern Gfx *gevrPullDraw(Gfx *gdl);              /* gevr_forcepull.c: the pull's target and line */
 
-        gdl = gevrBodySlotsDrawLabels(gdl);
-        gdl = gevrPullDraw(gdl);
+            gdl = gevrBodySlotsDrawLabels(gdl);
+            gdl = gevrPullDraw(gdl);
+        }
+    }
+    {
         {
             extern Gfx *gevrTeleportDraw(Gfx *gdl);      /* gevr_teleport.c: the arc and where it lands */
 
@@ -23408,7 +25104,13 @@ Gfx *maybe_mp_interface(Gfx *gdl)
         gDPNoOpTag(gdl++, 0x56570000); /* VR_HUD_CAPTURE_BEGIN_H */
     }
 #endif
-    gdl = display_red_blue_on_radar(gdl);
+    {
+        /* a spectator's radar and health arcs would be its own, not the player's it
+         * watches (docs/spectator.md): none */
+        extern int gevrSpecActive(void);
+        if (!gevrSpecActive())
+            gdl = display_red_blue_on_radar(gdl);
+    }
 #ifdef GEVR
     if (g_gevrStereo)
     {
@@ -24786,6 +26488,14 @@ void bondviewUpperTextWindowTimerTick(void)
  */
 extern s32 gevrRadarClearX(void);   /* radar.c */
 extern int gevrLocalViewCount(void);   /* net_core.c */
+static int gevrTopMessageWidth(const char *line, void *ctx)
+{
+    s32 h = 0;
+    s32 w = 0;
+    (void)ctx;
+    textMeasure(&h, &w, (char *)line, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+    return w;
+}
 static s32 gevrTopMessageLayout(TopMessageLocals *msg, char **text, char *wrapped)
 {
     const f32 nat = portNativeAspect();
@@ -24809,13 +26519,17 @@ static s32 gevrTopMessageLayout(TopMessageLocals *msg, char **text, char *wrappe
     }
     if ((f32)msg->textwidth > avail)
     {
-        /* a " - " is where it breaks first ("WARMUP 1:45" / "HOST CAN START EARLY") */
+        /* a one-line status breaks first at a " - " ("WARMUP 1:45" / "HOST CAN START
+         * EARLY"); the cartridge's own lines ("Valentin: Now I must leave - the
+         * guards\n           are out...") keep theirs and are reflowed under the
+         * speaker's name (#392) */
         char split[BONDVIEW_HUD_MSG_TOP_BUFFER_LENGTH];
         const char *in = *text;
+        const s32 oneline = strchr(in, '\n') == NULL || strchr(in, '\n')[1] == '\0';
         s32 n = 0;
         while (*in != '\0' && n < (s32)sizeof(split) - 1)
         {
-            if (in[0] == ' ' && in[1] == '-' && in[2] == ' ')
+            if (oneline && in[0] == ' ' && in[1] == '-' && in[2] == ' ')
             {
                 split[n++] = '\n';
                 in += 3;
@@ -24826,7 +26540,7 @@ static s32 gevrTopMessageLayout(TopMessageLocals *msg, char **text, char *wrappe
             }
         }
         split[n] = '\0';
-        textWrap((s32)avail, split, wrapped, ptrFontZurichBoldChars, ptrFontZurichBold);
+        gevrTextFlow(split, wrapped, BONDVIEW_HUD_MSG_TOP_BUFFER_LENGTH * 2, (s32)avail, gevrTopMessageWidth, NULL);
         *text = wrapped;
         textMeasure(&msg->textheight, &msg->textwidth, wrapped, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
     }
@@ -25214,7 +26928,8 @@ set_crouch_lean:
         angle = 1.0f;
         sub = 5;
     }
-    else if ((pl->speedsideways < 0.0f) && (firing_animation_groups[group][4].pointer != NULL))
+    else if ((pl->speedsideways < -0.18f) && (fabsf(pl->speedsideways) > fabsf(pl->speedforwards) * 1.15f)
+             && (firing_animation_groups[group][4].pointer != NULL))
     {
         sub = 4;
         angle = -pl->speedsideways;
@@ -25229,7 +26944,8 @@ set_crouch_lean:
             pl->field_1280 = pl->field_1280 + 15.0f;
         }
     }
-    else if ((pl->speedsideways > 0.0f) && (firing_animation_groups[group][3].pointer != NULL))
+    else if ((pl->speedsideways > 0.18f) && (fabsf(pl->speedsideways) > fabsf(pl->speedforwards) * 1.15f)
+             && (firing_animation_groups[group][3].pointer != NULL))
     {
         sub = 3;
         angle = pl->speedsideways;
@@ -25241,6 +26957,7 @@ set_crouch_lean:
     }
     else
     {
+        f32 planarMag;
         frame = pl->speedtheta;
  
         if (frame < 0.0f)
@@ -25249,6 +26966,16 @@ set_crouch_lean:
         }
  
         fwd = pl->speedforwards;
+        planarMag = sqrtf(fwd * fwd + pl->speedsideways * pl->speedsideways);
+        if (planarMag > 1.0f) planarMag = 1.0f;
+        if (fwd < -0.050000001f)
+        {
+            fwd = -planarMag;
+        }
+        else if (fwd > 0.050000001f)
+        {
+            fwd = planarMag;
+        }
  
         if (fwd < -0.050000001f)
         {
@@ -25259,7 +26986,7 @@ set_crouch_lean:
                 frame = fwd;
             }
  
-            if (pl->headanim == 0)
+            if (pl->headanim == 0 && planarMag < 0.45f)
             {
                 goto shared_double_neg;
             }
@@ -25302,7 +27029,7 @@ shared_framefwd:
                 goto set_full_lean;
             }
  
-            if (pl->headanim == 0)
+            if (pl->headanim == 0 && planarMag < 0.45f)
             {
                 goto shared_double_pos;
             }
@@ -25629,9 +27356,19 @@ s32 playerTick(PropRecord *prop)
     }
 
 #ifdef GEVR
-    if (netPlayerIsSpectator(index) || (gevrSpectating() && index == netSpectatorTarget() && !g_gevrExtraPass)
-        || gevrCoopCinemaHides(index))   /* co-op (#94): out of a scripted cutscene's shot */
-        goto clear_and_return;
+    {
+        extern int vr_mr_diorama_active(void);
+        if (netPlayerIsSpectator(index) || (gevrSpectating() && index == netSpectatorTarget() && !g_gevrExtraPass && !vr_mr_diorama_active())
+            || gevrCoopCinemaHides(index))   /* co-op (#94): out of a scripted cutscene's shot */
+            goto clear_and_return;
+    }
+    /* When Bond is plucked out into MR room space, gevrMrRoomRender owns his body
+     * animation, firing state, and model ticking; don't let playerTick clobber them. */
+    if (g_playerPointers[index] == g_CurrentPlayer && vr_mr_active() && vr_mr_room_bond_active())
+    {
+        prop->flags &= ~PROPFLAG_ONSCREEN;
+        return TICKOP_NONE;
+    }
 #endif
     firingtable = NULL;
     ppointers = g_playerPointers;
@@ -25654,7 +27391,11 @@ s32 playerTick(PropRecord *prop)
      * Nothing *ever* resets g_PlayerTickCount, so we're skipping this whole block only once per boot. The reason for doing this though
      * isn't quite clear so do chime in if you have any theories.
      */
-    if (g_PlayerTickCount >= 2)
+    if (g_PlayerTickCount >= 2
+#ifdef GEVR
+        && !(ppointers[index] == g_CurrentPlayer && vr_mr_active() && vr_mr_room_bond_active())
+#endif
+    )
     {
         firingtable = gevrPlayerBodyChooseAnim(ppointers[index], chr, playerGetCrouchPos(index));
     }

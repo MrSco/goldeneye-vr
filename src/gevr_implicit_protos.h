@@ -8,12 +8,35 @@
  *    callers do it themselves, so the implicit int saw garbage upper bits
  *    (joyGetStickY() read -80 as 176);
  *  - f32/f64: returned in a float register the caller never read.
+ *  - and, for the browser build, any other difference at all (a void function
+ *    called as int, a pointer parameter called with an int): WebAssembly
+ *    checks each call's signature and traps on a mismatch
+ *    (tools/gevr_wasm_signatures.py, from wasm-ld's "signature mismatch").
  * Each is copied from the definition, with the file that defines it and the
  * files that called it blind.
  */
 #ifndef _GEVR_IMPLICIT_PROTOS_H_
 #define _GEVR_IMPLICIT_PROTOS_H_
 
+struct HitThing;
+struct ModelFileHeader;
+struct ShotData;
+struct StanPrefixRecord;
+struct coord2d;
+struct sImageTableEntry;
+struct save_data;
+struct textoverride;
+
+/* src/deb.c; called blind from src/joy.c */
+void debTryAdd(void* data, const char *name);
+/* src/debugmenu.c; called blind from src/game/debugmenu_08FE00.c */
+void debmenuPrintString(const unsigned char *str);
+/* src/debugmenu.c; called blind from src/game/debugmenu_handler.c */
+void debmenuResetBuffer(void);
+/* src/debugmenu.c; called blind from src/game/debugmenu_08FE00.c */
+void debmenuSetFgColour(s32 r, s32 g, s32 b, s32 a);
+/* src/debugmenu.c; called blind from src/game/debugmenu_08FE00.c */
+void debmenuSetPos(s32 x, s32 y);
 /* src/fr.c; called blind from src/game/gunfire.c */
 u16 viGetPerspNorm(void);
 /* src/fr.c; called blind from src/game/mpmenu.c */
@@ -28,14 +51,30 @@ s16 viGetViewWidth(void);
 s16 viGetX(void);
 /* src/fr.c; called blind from src/debugmenu.c */
 s16 viGetY(void);
+/* src/fr.c; called blind from src/game/debugmenu_handler.c */
+void viSetColorMode16Bit(void);
+/* src/fr.c; called blind from src/game/debugmenu_handler.c */
+void viSetColorMode32Bit(void);
+/* src/game/bg.c; called blind from src/game/gun.c */
+void bgFindRoomsAlongSegment(coord3d *fromPos, coord3d *toPos, u8 *fromRooms, u8 *finalRooms, s32 *traversedRooms, s32 *traversedRoomCount, s32 maxTraversedRooms);
 /* src/game/bg.c; called blind from src/game/bg.c */
 bool bgProjectRoomCoordToScreen(coord3d* src, coord3d* dst);
 /* src/game/bg.c; called blind from src/game/mpmenu.c */
 Gfx* bgScissorCurrentPlayerViewDefault(Gfx* arg0);
 /* src/game/bg.c; called blind from src/game/chrprop.c, src/game/propobj.c */
 bool bgTestRayIntersectsBbox(coord3d *origin, coord3d *dir, s32 *bbox_min, s32 *bbox_max);
+/* src/game/bg.c; called blind from src/game/lv.c */
+void cleanup_rooms(void);
+/* src/game/bgroomtrans.c; called blind from src/game/lightfixture.c */
+void getRoomPositionScaledByIndex(s32 roomID, coord3d *scaledPos);
+/* src/game/bgroomtrans.c; called blind from src/game/bg.c */
+void initializeRoomData(void);
+/* src/game/bondinv.c; called blind from src/game/prop.c */
+void bondinvAddTextOverride(struct textoverride *override);
 /* src/game/bondinv.c; called blind from src/game/propobj.c */
 bool bondinvCheckHasKeyFlags(u32 wantkeyflags);
+/* src/game/bondinv.c; called blind from src/game/gun.c */
+void bondinvDetermineEquippedItem(void);
 /* src/game/bondinv.c; called blind from src/game/propobj.c */
 u8 *bondinvGetActivatedTextObject(ObjectRecord *obj);
 /* src/game/bondinv.c; called blind from src/game/propobj.c */
@@ -50,28 +89,130 @@ u16 *bondinvGetSecondTitlebyIndex(s32 index);
 bool bondinvHasGEKey(void);
 /* src/game/bondinv.c; called blind from src/game/objective_status.c */
 bool bondinvHasPropInInv(PropRecord *prop);
+/* src/game/bondinv.c; called blind from src/game/gunfire.c */
+void bondinvIncrementHeldTime(s32 weapon1, s32 weapon2);
+/* src/game/bondinv.c; called blind from src/game/debugmenu_handler.c */
+void bondinvSetAllGunsFlag(s32 all_guns);
+/* src/game/bondinv.c; called blind from src/game/options.c */
+void bondinvSetCurEquippedItem(int current_item);
+/* src/game/bondview.c; called blind from src/game/bondview2.c */
+void bondviewSetCurrentPlayerPosition(coord3d *pos, coord3d *pos2, coord3d *offset, StandTile *tile, coord3d *stan_walk_start);
+/* src/game/bondview.c; called blind from src/game/bondview2.c */
+void bondviewUpdateFrustumPlanes();
 /* src/game/bondview.c; called blind from src/game/glass.c */
 Mtx *currentPlayerGetMatrix10C8(void);
 /* src/game/bondview.c; called blind from src/game/bondview2.c */
+void currentPlayerSetCameraMode(s32 mode);
+/* src/game/bondview.c; called blind from src/game/bondview2.c */
+void currentPlayerSetMatrix10C4(Mtx *matrix);
+/* src/game/bondview.c; called blind from src/game/bondview2.c */
+void currentPlayerSetMatrix10C8(Mtx *matrix);
+/* src/game/bondview.c; called blind from src/game/bondview2.c */
 void *currentPlayerSetMatrix10CC(Mtxf *matrix);
+/* src/game/bondview.c; called blind from src/fr.c */
+void currentPlayerSetProjectionMatrix(Mtx *matrix);
+/* src/game/bondview.c; called blind from src/fr.c */
+void currentPlayerSetProjectionMatrixF(Mtxf *matrix);
+/* src/game/bondview.c; called blind from src/game/bondview2.c */
+void currentPlayerSetViewToWorldMtxf(Mtxf *matrix);
+/* src/game/bondview.c; called blind from src/game/bg.c */
+void transform3Dto2DWithZScaling(coord3d *in, coord3d *out);
 /* src/game/bondview2.c; called blind from src/game/bg.c, src/game/gun.c */
 coord3d * bondviewGetCurrentPlayersPosition3(void);
+/* src/game/bondview2.c; called blind from src/game/debugmenu_handler.c */
+void bondviewKillCurrentPlayer(void);
+/* src/game/bondview2.c; called blind from src/game/debugmenu_handler.c */
+void bondviewRemovePlayerBody(void);
+/* src/game/bondview2.c; called blind from src/game/debugmenu_handler.c */
+void bondviewSetCameraMode(s32 arg0);
+/* src/game/bondview2.c; called blind from src/game/debugmenu_handler.c */
+void bondviewSetVisibleToGuardsFlag(s32 param_1);
+/* src/game/bondview2.c; called blind from src/game/debug_camera.c */
+void bondviewUpdateCameraMatrices(coord3d* cam_pos, coord3d* cam_look_dir, coord3d* cam_up);
+/* src/game/bondview2.c; called blind from src/game/bondview_r.c */
+void bondviewUpdatePlayerCollisionBounds(void);
 /* src/game/bondview2.c; called blind from src/game/debugmenu_handler.c */
 bool currentPlayerGetXAutoAimEnabled(void);
 /* src/game/bondview2.c; called blind from src/game/debugmenu_handler.c */
 bool currentPlayerGetYAutoAimEnabled(void);
 /* src/game/bondview2.c; called blind from src/game/debugmenu_handler.c */
+void currentPlayerSetXAutoAimEnabled(bool enabled);
+/* src/game/bondview2.c; called blind from (declared differently) */
+void currentPlayerSetYAutoAimEnabled(bool enabled);
+/* src/game/bondview2.c; called blind from src/game/debugmenu_handler.c */
 PropRecord* getCurrentPlayerProp(void);
 /* src/game/bondview2.c; called blind from src/game/debugmenu_handler.c */
 u8 get_bondata_invincible_flag(void);
+/* src/game/bondview2.c; called blind from src/game/options.c */
+void set_BONDdata_outside_watch_menu_flag(s32 arg0);
+/* src/game/bondview2.c; called blind from src/game/debugmenu_handler.c */
+void set_bondata_invincible_flag(u32 arg0);
+/* src/game/bondview2.c; called blind from src/game/debugmenu_handler.c */
+void set_obj_collision_flag(s32 flag);
 /* src/game/cheat.c; called blind from src/game/prop.c, src/game/radar.c */
 bool cheatIsActive(CHEAT_ID cheat);
+/* src/game/chr.c; called blind from src/game/debugmenu_handler.c */
+void set_show_patrols_flag(s32 flag);
+/* src/game/chrObjRandom.c; called blind from src/game/propobj.c */
+void chrObjRandomSetSeed(u32 param_1);
 /* src/game/chraction.c; called blind from src/game/objective_status.c */
 bool chrHasStageFlag(ChrRecord *self, s32 flags);
+/* src/game/chrai.c; called blind from src/game/chraction.c */
+void ai(PropDefHeaderRecord *Entityp, PROP_TYPE EntityType);
+/* src/game/chrai.c; called blind from src/game/chrprop.c */
+void loop_set_sound_effect_all_slots(void);
+/* src/game/chrprop.c; called blind from src/game/bondview2.c */
+void chrpropDeregisterRoom(PropRecord* prop, s16 room);
+/* src/game/chrprop.c; called blind from src/game/propobj.c */
+void chrpropDetach(PropRecord* prop);
 /* src/game/chrprop.c; called blind from src/game/vtxstore.c */
 PropRecord *chrpropGetActiveTail(void);
 /* src/game/chrprop.c; called blind from src/game/propobj.c */
 bool doorIsPadlockFree(DoorRecord* door);
+/* src/game/chrprop.c; called blind from src/game/front.c */
+void modelGetXYExtents(Model *model, f32 *arg1, f32 *arg2, f32 *arg3, f32 *arg4);
+/* src/game/chrprop.c; called blind from src/game/debugmenu_handler.c */
+void removed_debug_roomblocks_feature(void);
+/* src/game/cleanexplosions.c; called blind from src/game/lv.c */
+void cleanupExplosions(void);
+/* src/game/cleanplayersound.c; called blind from src/game/lv.c */
+void cleanupplayersoundrelated(void);
+/* src/game/cleanupSFXRelated.c; called blind from src/game/lv.c */
+void cleanupSFXRelated(void);
+/* src/game/cleanup_alarms.c; called blind from src/game/lv.c */
+void cleanupAlarms(void);
+/* src/game/cleanup_guard_data.c; called blind from src/game/lv.c */
+void cleanupGuardData(void);
+/* src/game/cleanup_object_sounds.c; called blind from src/game/lv.c */
+void cleanupObjectSounds(void);
+/* src/game/cleanup_objectives.c; called blind from src/game/lv.c */
+void cleanupObjectives(void);
+/* src/game/cleanwindowpieces.c; called blind from src/game/lv.c */
+void cleanup_window_pieces(void);
+/* src/game/crc.c; called blind from src/game/file2.c */
+void fileGenerateCRC(u8 *addressA, u8 *addressB, struct save_data *retval);
+/* src/game/deb_loadallmodels.c; called blind from src/game/prop.c */
+void alloc_false_GUARDdata_to_exec_global_action(void);
+/* src/game/deb_loadallmodels.c; called blind from src/game/debugmenu_handler.c */
+void debug_object_load_all_models(void);
+/* src/game/deb_loadallmodels.c; called blind from src/game/debugmenu_handler.c */
+void debug_weapon_load_table(void);
+/* src/game/debug_camera.c; called blind from src/game/debugmenu_handler.c */
+void initializeDebugCameraPosition(void);
+/* src/game/debug_camera.c; called blind from src/game/debugmenu_handler.c */
+void resetDebugCameraToPlayerPosition(void);
+/* src/game/debug_camera.c; called blind from src/game/debugmenu_handler.c */
+void updateDebugCameraWorldPosition(void);
+/* src/game/debugmenu_08FE00.c; called blind from src/game/debugmenu_handler.c */
+void debmenuSetMenu(char **labels, s32 (*positions)[2], s32 *offsets);
+/* src/game/debugmenu_08FE00.c; called blind from src/game/debugmenu_handler.c */
+void gotoAboveDebugOption(void);
+/* src/game/debugmenu_08FE00.c; called blind from src/game/debugmenu_handler.c */
+void gotoBelowDebugOption(void);
+/* src/game/debugmenu_08FE00.c; called blind from src/game/debugmenu_handler.c */
+void gotoLeftDebugOption(void);
+/* src/game/debugmenu_08FE00.c; called blind from src/game/debugmenu_handler.c */
+void gotoRightDebugOption(void);
 /* src/game/dyn.c; called blind from src/game/bondview2.c, src/game/gun.c, src/game/gunfire.c, src/game/propobj.c, src/game/title.c */
 void *dynAllocate(s32 size);
 /* src/game/dyn.c; called blind from src/game/bondview2.c */
@@ -80,6 +221,20 @@ Light *dynAllocateLights(s32 count);
 Mtx *dynAllocateMatrix(void);
 /* src/game/dyn.c; called blind from src/game/propobj.c */
 Vtx *dynAllocateVertices(s32 count);
+/* src/game/explosion.c; called blind from src/game/propobj.c */
+void explosionClearBulletImpactRoom(PropRecord* arg0);
+/* src/game/explosion.c; called blind from src/game/gunfire.c */
+void setSixExplosionAndSmokeEntries(void);
+/* src/game/file.c; called blind from src/game/playerstats_007770.c */
+void store_favorite_weapon_current_player(u32 right,u32 left);
+/* src/game/file2.c; called blind from src/game/file.c */
+void fileClearSavefileForFolder(s32 folder);
+/* src/game/file2.c; called blind from src/game/file.c */
+void fileCopyDemoSaveToRamRomSave(u32 folder, struct save_data *save);
+/* src/game/file2.c; called blind from src/game/front.c */
+void fileCopyFolderToFirstFree(s32 foldernum);
+/* src/game/file2.c; called blind from src/game/file.c */
+void fileCopySave(s32 folder, struct save_data *out_save);
 /* src/game/file2.c; called blind from src/game/front.c */
 bool fileIsAztecCompletedOnSecretOr00ForFolder(s32 folder);
 /* src/game/file2.c; called blind from src/game/front.c */
@@ -88,16 +243,46 @@ bool fileIsCradleCompletedAnyFolder(void);
 bool fileIsCradleCompletedForFolder(s32 folder);
 /* src/game/file2.c; called blind from src/game/front.c */
 bool fileIsEgyptCompletedOn00ForFolder(int foldernum);
+/* src/game/file2.c; called blind from src/boss.c */
+void fileResetRamRomSave(void);
+/* src/game/file2.c; called blind from src/game/file.c */
+void fileUpdateSelectedBondInSave(s32 folder);
 /* src/game/file2.c; called blind from src/game/file.c, src/game/front.c */
 u8 * getPlayerWeaponBufferForHand(GUNHAND hand);
+/* src/game/frametiming.c; called blind from src/boss.c */
+void store_osgetcount(void);
+/* src/game/frametiming.c; called blind from src/game/ramromreplay.c */
+void updateFrameCounters(s32 deltaFrames);
 /* src/game/front.c; called blind from src/game/mpmenu.c */
 char *frontGetPlayersFavoriteWeaponInHand(int player, int hand);
 /* src/game/front.c; called blind from src/game/bondview2.c */
 u16 get_player_mp_char_body(s32 player);
 /* src/game/front.c; called blind from src/game/bondview2.c */
 u16 get_player_mp_char_head(s32 player);
+/* src/game/gevr_footsteps.c; called blind from src/game/options.c */
+void gevrFootstepsStageStart(s32 stage);
+/* src/game/gun.c; called blind from src/game/gunfire.c */
+void currentPlayerCreateRocket(GUNHAND hand);
+/* src/game/gun.c; called blind from src/game/options.c */
+void currentPlayerUnEquipWeaponWrapper(enum GUNHAND hand, enum ITEM_IDS weapid);
 /* src/game/gun.c; called blind from src/game/bondview2.c */
 ModelFileHeader *get_ptr_itemheader_in_hand(GUNHAND hand);
+/* src/game/gun.c; called blind from src/game/bondinv.c */
+void gunRequestHandWeaponChange(enum GUNHAND hand, s32 nextWeapon, s32 cycleDirection);
+/* src/game/gun.c; called blind from src/game/gunfire.c */
+void gunUpdateAttachedRocket(s32 handIndex);
+/* src/game/gun.c; called blind from src/game/gunfire.c */
+void sub_GAME_7F05C614(void);
+/* src/game/gun.c; called blind from src/game/gunfire.c */
+void sub_GAME_7F05D690(void);
+/* src/game/gun.c; called blind from src/game/gunfire.c */
+extern void sub_GAME_7F05E83C(GUNHAND hand);
+/* src/game/gun.c; called blind from src/game/gunfire.c */
+void sub_GAME_7F05E978(Model* model, s32 val);
+/* src/game/gun.c; called blind from src/game/gunfire.c */
+void used_to_load_1st_person_model_on_demand(GUNHAND hand);
+/* src/game/gunfire.c; called blind from src/game/chrprop.c */
+void bullet_path_from_screen_center(coord3d *arg0, coord3d *arg1, enum GUNHAND arg2);
 /* src/game/gunfire.c; called blind from src/game/bondinv.c */
 f32 get_depth_offset_solo_watch_menu_inventory_page_for_item(ITEM_IDS item);
 /* src/game/gunfire.c; called blind from src/game/bondinv.c */
@@ -122,38 +307,158 @@ f32 get_xrotation_solo_watch_menu_for_item(ITEM_IDS item);
 f32 get_yrotation_solo_watch_menu_for_item(ITEM_IDS item);
 /* src/game/gunfire.c; called blind from src/game/options.c */
 Gfx *gunDrawWatchAmmoDisplay(Gfx *gdl);
+/* src/game/gunfire.c; called blind from src/game/bondview2.c */
+void increment_num_deaths(void);
+/* src/game/gunfire.c; called blind from src/game/bondview2.c */
+void increment_num_suicides_display_MP(void);
+/* src/game/gunfire.c; called blind from src/game/bondview2.c */
+void increment_num_times_killed_MwtGC(void);
 /* src/game/gunfire.c; called blind from src/game/options.c */
 Gfx *set_enviro_fog_for_items_in_solo_watch_menu(Gfx *gdl, ITEM_IDS itemid, Mtxf *mtx, s32 arg3, s32 arg4);
+/* src/game/gunfire.c; called blind from src/game/debugmenu_handler.c */
+void set_max_ammo_for_cur_player(void);
 /* src/game/gunfire.c; called blind from src/game/propobj.c */
 Gfx *sub_GAME_7F061E18(Gfx *gdl, BeamRecord *flash, s32 arg2);
 /* src/game/indy_comms.c; called blind from src/game/ramromreplay.c */
 u8 * indycommHostCheckFileExists(char *name, s32 *size);
+/* src/game/indy_comms.c; called blind from port/src/gevr_indy_stub.c, src/game/ramromreplay.c */
+void indycommHostRamRomLoad(char *filename, u8 *target, s32 size);
+/* src/game/indy_comms.c; called blind from port/src/gevr_indy_stub.c, src/game/ramromreplay.c */
+void indycommHostSaveFile(char *filename, s32 size, u8 * data);
+/* src/game/initactorpropstuff.c; called blind from src/boss.c */
+void casingsInit(void);
+/* src/game/initactorpropstuff.c; called blind from src/game/initweaponanigroups.c */
+void initWeaponAnimGroups(void);
+/* src/game/initactorpropstuff.c; called blind from src/boss.c */
+void reset_counter_rand_body_head(void);
+/* src/game/initanitable.c; called blind from src/boss.c */
+void alloc_load_expand_ani_table(void);
+/* src/game/initgamedata.c; called blind from src/boss.c */
+void initGameData(void);
+/* src/game/initguards.c; called blind from src/game/prop.c */
+void alloc_init_GUARDdata_entries(s32 count);
+/* src/game/initimages.c; called blind from src/boss.c */
+void image_entries_load(void);
+/* src/game/initnull_0009D0.c; called blind from src/boss.c */
+void null_init_main_3(void);
+/* src/game/initnull_000BC0.c; called blind from src/boss.c */
+void null_init_main_2(void);
+/* src/game/initplayergaitobject.c; called blind from src/boss.c */
+void init_player_gait_object(void);
+/* src/game/initunk_005520.c; called blind from src/game/prop.c */
+void modelmgrAllocateAnimModelSlots(s32 numanimated);
+/* src/game/initunk_005520.c; called blind from src/game/prop.c */
+void modelmgrAllocateModelSlots(s32 numobjs);
+/* src/game/initweaponanigroups.c; called blind from src/boss.c */
+void init_weapon_animation_groups_maybe(void);
+/* src/game/language.c; called blind from src/game/front.c */
+void langClearBank(s32 textBank);
 /* src/game/language.c; called blind from src/game/gunfire.c */
 u8 * langGet(s32 slotID);
+/* src/game/language.c; called blind from src/boss.c */
+void langInit(void);
 /* src/game/lightfixture.c; called blind from src/game/bg.c, src/game/chrprop.c */
 bool check_if_imageID_is_light(s32 imageID);
+/* src/game/lightfixture.c; called blind from src/game/bg.c */
+void clear_light_fixturetable_in_room(s32 room_index);
+/* src/game/lightfixture.c; called blind from src/game/chrprop.c */
+void lightFixtureBreak(Gfx * hit_gfx, u32 tri_type, s32 room_index);
+/* src/game/lightfixture.c; called blind from src/game/bg.c */
+void lightFixtureInitTables(void);
+/* src/game/lightfixture.c; called blind from src/game/bg.c */
+void redarken_lights_in_room(s32 room_index);
 /* src/game/line_tri_intersect.c; called blind from src/game/bg.c, src/game/propobj.c */
 bool intersectRayTriangle(Vertex *vertex0, Vertex *vertex1, Vertex *vertex2, coord3d *vertexOffset, coord3d *rayStart, coord3d *linePoint, coord3d *rayDirection, HitThing *hit);
 /* src/game/loadobjectmodel.c; called blind from src/game/propobj.c */
 ObjectRecord *setupFindObjForReuse(s32 wanttype, ObjectRecord **offscreenobjptr, ObjectRecord **anyobjptr, bool musthaveprop, bool musthavemodel, ModelFileHeader *modeldef);
+/* src/game/loadobjectmodel.c; called blind from src/game/propobj.c */
+void setupUpdateObjectRoomPosition(ObjectRecord *obj);
+/* src/game/lv.c; called blind from src/game/options.c */
+void sub_GAME_7F0BD8FC(s32 arg0);
+/* src/game/matrixmath.c; called blind from src/game/gunfire.c */
+void matrix_4x4_7F058C64(void);
+/* src/game/matrixmath.c; called blind from src/game/gunfire.c */
+void matrix_4x4_7F058C88(void);
+/* src/game/matrixmath.c; called blind from src/game/bondview2.c */
+void sub_GAME_7F059334(Mtx *src, Mtx *dst);
 /* src/game/model.c; called blind from src/game/objecthandler.c */
 bool modelTestRayIntersectsNodeBBox(Model *model, ModelNode *node, coord3d *pos, coord3d *dir);
+/* src/game/model.c; called blind from src/game/gevr_thirdperson.c */
+void setsuboffset(Model *objinst, coord3d *offset);
 /* src/game/model.c; called blind from src/game/initactorpropstuff.c */
 u16 sub_GAME_7F06D2E4(s32 jointnum, s32 flip, ModelSkeleton *skeleton, ModelAnimation *anim, s32 frame, coord16 *out);
+/* src/game/mp_music.c; called blind from src/game/options.c */
+void set_missionstate(MISSION_STATE_ID arg0);
+/* src/game/mp_music.c; called blind from src/game/lv.c */
+void set_missionstate_zero(void);
+/* src/game/mp_music.c; called blind from src/game/bondview2.c */
+void sub_GAME_7F0C1310(void);
+/* src/game/mp_weapon.c; called blind from src/game/ramromreplay.c */
+void setMPWeaponSet(s32 setNUM);
+/* src/game/mpmenu.c; called blind from src/game/lv.c */
+void mpwatchMenuTick(void);
+/* src/game/null_007970.c; called blind from src/game/lv.c */
+void cleanup_REMOVED_(void);
 /* src/game/ob.c; called blind from src/game/bg.c */
 char *bgDebPrintROOMID(s32 roomId);
+/* src/game/ob.c; called blind from src/boss.c */
+void obInit(void);
+/* src/game/objecthandler_2.c; called blind from src/game/ejectedcartridges.c */
+void fileLoad(struct ModelFileHeader *header,char *name);
 /* src/game/objective_status.c; called blind from src/game/options.c */
 u8 * get_ptr_text_for_watch_breifing_page(WATCH_BRIEFING_PAGE page);
 /* src/game/objective_status.c; called blind from src/game/options.c */
 u8 * get_text_for_objective(int objectiveIndex);
+/* src/game/objective_status.c; called blind from src/game/chrai.c */
+s32 objectiveGetStatus_WEAK(s32 objectiveNum, s32 unused);
 /* src/game/objective_status.c; called blind from src/boss.c, src/game/options.c */
 bool objectiveIsAllComplete(void);
+/* src/game/objective_status.c; called blind from src/game/bondview2.c */
+void objectivestatusCheckRoomEntered(s32 roomid);
+/* src/game/objective_status2.c; called blind from src/game/propobj.c */
+void mtxLoadRandomRotation(Mtxf *mtx);
+/* src/game/objective_status2.c; called blind from src/game/propobj.c */
+void sub_GAME_7F057DF8(Mtxf *arg0, Mtxf *arg1, s32 count);
+/* src/game/options.c; called blind from src/game/file2.c */
+void cur_player_set_aim_control(u32 param_1);
+/* src/game/options.c; called blind from src/game/file2.c */
+void cur_player_set_ammo_onscreen_setting(u32 param_1);
+/* src/game/options.c; called blind from src/game/file2.c */
+void cur_player_set_lookahead(u32 param_1);
+/* src/game/options.c; called blind from src/game/file2.c */
+void cur_player_set_screen_setting(u32 param_1);
+/* src/game/options.c; called blind from src/game/file2.c */
+void cur_player_set_sight_onscreen_control(u32 param_1);
+/* src/game/options.c; called blind from src/game/bondview2.c */
+void sub_GAME_7F0A6A80(void);
+/* src/game/othermodemicrocode.c; called blind from src/game/glass.c */
+void texSelect(Gfx **gdlptr, struct sImageTableEntry *tconfig, u32 arg2, s32 arg3, u32 ulst);
+/* src/game/player.c; called blind from src/boss.c */
+void default_player_perspective_and_height(void);
+/* src/game/player.c; called blind from src/game/debugmenu_handler.c */
+void set_cur_player(s32 playernum);
+/* src/game/playerstats_007770.c; called blind from src/game/lv.c */
+void set_favorite_weapon_for_every_player(void);
+/* src/game/propobj.c; called blind from src/game/gunfire.c */
+void add_ammo_to_inventory(AMMOTYPE ammotype,int amount,int doplaysound,int dodisplaytext);
+/* src/game/propobj.c; called blind from src/game/player.c */
+void chrSetWeaponFlag4(ChrRecord *chr, GUNHAND hand);
+/* src/game/propobj.c; called blind from src/game/glass.c */
+void chrobjSndCreatePostEventDefault(ALSoundState *state, coord3d *pos);
+/* src/game/propobj.c; called blind from src/game/gunfire.c */
+void display_text_for_weapon_in_lower_left_corner(ITEM_IDS weaponid);
+/* src/game/propobj.c; called blind from src/game/prop.c */
+void doorDeactivatePortal(DoorRecord *door);
 /* src/game/propobj.c; called blind from src/game/prop.c */
 PropRecord* doorInit(DoorRecord* door, coord3d* pos, Mtxf* mtx, StandTile* stan, coord3d* coord, coord3d* centre);
 /* src/game/propobj.c; called blind from src/game/propobj.c */
 bool doorIsClosed(DoorRecord *door);
 /* src/game/propobj.c; called blind from src/game/chrprop.c */
 bool doorTestForInteract(PropRecord *prop);
+/* src/game/propobj.c; called blind from src/game/chrprop.c */
+void handle_alarm_gas_timer_calldamage(void);
+/* src/game/propobj.c; called blind from src/game/prop.c */
+void hatAssignToChr(HatRecord* hat, ChrRecord* chr);
 /* src/game/propobj.c; called blind from src/game/chrai.c */
 PropRecord *hatCreateForChr(ChrRecord *chr, s32 modelnum, u32 flags);
 /* src/game/propobj.c; called blind from src/game/bondview2.c */
@@ -161,27 +466,71 @@ bool is_clock_drawn_onscreen(void);
 /* src/game/propobj.c; called blind from src/game/objective_status.c */
 bool objGetOnscreenRenderBounds(PropRecord *prop, coord3d *arg1, struct coord2d *arg2, struct coord2d *arg3);
 /* src/game/propobj.c; called blind from src/game/chrprop.c */
+void objHit(ShotData *shotdata, BulletHit *hit);
+/* src/game/propobj.c; called blind from src/game/chrprop.c */
 bool objTestForInteract(PropRecord* prop);
 /* src/game/propobj.c; called blind from src/game/gunfire.c */
 Gfx *process_monitor_animation_microcode(Model *model, ModelNode *node, MonitorRecord *screen, Gfx *gdl, s32 arg4, s32 arg5);
 /* src/game/propobj.c; called blind from src/game/chr.c, src/game/propobj.c */
 bool propobjFindHit(Model *model, ModelNode *startNode, coord3d *rayPos, coord3d *rayDir, struct HitThing *hitthing, s32 *dstmtxindex, ModelNode **dstnode);
+/* src/game/propobj.c; called blind from src/game/gunfire.c */
+void save_img_index_to_obj_ani_slot(MonitorRecord *mon, void *unk88);
+/* src/game/propobj.c; called blind from src/game/gunfire.c */
+void set_sound_effect_for_weapontype_collection(ITEM_IDS weapontype);
 /* src/game/propobj.c; called blind from src/game/player.c */
 PropRecord *something_with_generating_object(ChrRecord *self, s32 propid, ITEM_IDS itemid, s32 flags, WeaponObjRecord *weapon, ItemModelFileRecord *prop_header);
+/* src/game/propobj.c; called blind from src/game/chrprop.c */
+void sub_GAME_7F04E9BC(PropRecord* prop, struct ShotData* shotdata);
 /* src/game/radar.c; called blind from src/game/bondview2.c */
 Gfx *display_red_blue_on_radar(Gfx *DL);
+/* src/game/ramromreplay.c; called blind from src/boss.c */
+void clear_ramrom_block_buffer_heading_ptrs(void);
+/* src/game/ramromreplay.c; called blind from src/game/debugmenu_handler.c */
+void load_ramrom_from_devtool(void);
+/* src/game/ramromreplay.c; called blind from src/game/debugmenu_handler.c */
+void replay_recorded_ramrom_from_indy(void);
+/* src/game/ramromreplay.c; called blind from src/game/debugmenu_handler.c */
+void save_ramrom_to_devtool(void);
+/* src/game/ramromreplay.c; called blind from src/game/front.c */
+void select_ramrom_to_play(void);
+/* src/game/ramromreplay.c; called blind from src/game/debugmenu_handler.c */
+void setRamRomRecordSlot(s32 arg0);
+/* src/game/ramromreplay.c; called blind from src/game/debugmenu_handler.c */
+void stop_recording_ramrom(void);
+/* src/game/rle.c; called blind from src/game/title.c */
+void rle_expand_8bit(u8 *src, u8 *dst);
+/* src/game/setguscale.c; called blind from src/boss.c */
+void set_gu_scale(void);
 /* src/game/sky.c; called blind from src/game/lv.c */
 Gfx *skyRender(Gfx *gdl);
+/* src/game/sky.c; called blind from src/game/lv.c */
+void skySetStageNum(s32 stagenum);
+/* src/game/sky.c; called blind from src/game/lv.c */
+void skyTick(void);
 /* src/game/sky.c; called blind from src/game/tex.c */
 Gfx* sub_GAME_7F09343C(Gfx*, s32);
+/* src/game/stan.c; called blind from src/game/bg.c */
+void stanDetermineEOF(struct StanPrefixRecord *file , s32 origBase, u8 *newBase);
+/* src/game/stan.c; called blind from src/game/bg.c */
+void stanLoadFile(struct StanPrefixRecord *file);
 /* src/game/stan.c; called blind from src/game/stan.c */
 bool stanTileHasZeroArea(StandTile *tile);
+/* src/game/title.c; called blind from src/game/front.c */
+void clearChrGunModelInstances(void);
+/* src/game/title.c; called blind from src/game/front.c */
+void initializeGunBarrelIntro(u8 *gfxBuffer, s32 bufferSize);
 /* src/game/title.c; called blind from src/game/front.c */
 Gfx *renderGunbarrelEyeIntroSequence (Gfx *gdl);
 /* src/game/title.c; called blind from src/game/front.c */
 Gfx *retrieve_display_rareware_logo(Gfx *gdl);
+/* src/game/title.c; called blind from src/game/front.c */
+void setupRarewareLogoData(u8 *address, s32 size);
+/* src/game/title.c; called blind from src/game/front.c */
+void sub_GAME_7F008DE4(u8 **addr, s32 *size);
 /* src/game/unk_092E50.c; called blind from src/game/tex.c */
 Gfx* sub_GAME_7F09365C(Gfx *gdl, s32 arg1);
+/* src/game/vtxstore.c; called blind from src/boss.c */
+void null_init_main_1(void);
 /* src/init.c; called blind from src/audi.c */
 void *setSPToEnd(u8 *stack, u32 size);
 /* src/joy.c; called blind from src/game/options.c */
@@ -200,7 +549,13 @@ s8 joyGetStickX(s8 contpadnum);
 s8 joyGetStickY(s8 contpadnum);
 /* src/mema.c; called blind from src/game/bg.c */
 void *memaAlloc(u32 amount);
+/* src/mema.c; called blind from src/game/bg.c */
+void memaFree(void *addr, s32 size);
 /* src/memp.c; called blind from src/game/stan.c */
 const char *tokenFind(s32 arg0, const char *arg1);
+/* src/ramrom.c; called blind from src/game/initanitable.c */
+void romCopy(void *target, void *source, u32 size);
+/* src/speed_graph.c; called blind from src/boss.c */
+void speedgraphInit(void);
 
 #endif

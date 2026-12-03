@@ -3,6 +3,10 @@
 #include "net_core.h"
 #include "system.h"
 #include "juice/juice.h"
+#ifdef GEVR_WEBRTC
+#include <rtc/rtc.hpp>
+#include <variant>
+#endif
 
 #include <array>
 #include <chrono>
@@ -11,6 +15,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -31,6 +36,12 @@ struct Peer {
     std::string turnPassword;
     ENetAddress virtualAddress{};
     juice_agent_t *agent = nullptr;
+#ifdef GEVR_WEBRTC
+    bool isWebRtc = false;
+    std::shared_ptr<rtc::PeerConnection> pc;
+    std::shared_ptr<rtc::DataChannel> dc;
+    std::string localSdp;
+#endif
     bool gathered = false;
     bool descriptionTaken = false;
     bool connected = false;
@@ -39,7 +50,41 @@ struct Peer {
     bool relayAvailable = false;
     bool reflexiveAvailable = false;
     std::chrono::steady_clock::time_point created = std::chrono::steady_clock::now();
+    /* candidates as they come (netIceTakeDescription publishes before gathering ends) */
+    bool sawRelay = false, sawReflexive = false;
+    std::chrono::steady_clock::time_point firstRelay{};
 };
+
+/*
+ * When a description can go out (no trickle ICE: it carries the candidates gathered
+ * so far, and none after). Gathering's end can be long coming: a relay server that
+ * never answers on one of its ports is retried until it times out, and a browser
+ * joining a PC host waited ~30 s for the answer (2026-12-01). A relay candidate is a
+ * sure path, so a short grace after the first; past kGatherCapMs a server-reflexive
+ * one will do. The browser caps its own gathering the same way (rtc-transport.js).
+ */
+constexpr auto kRelayGrace = std::chrono::milliseconds(300);
+constexpr auto kGatherCap = std::chrono::milliseconds(3000);
+bool gatherReady(const Peer *peer, std::chrono::steady_clock::time_point now) {
+    if (peer->gathered) return true;
+    if (peer->sawRelay && now - peer->firstRelay >= kRelayGrace) return true;
+    return now - peer->created >= kGatherCap && (peer->sawRelay || peer->sawReflexive);
+}
+
+/* one candidate line (an SDP attribute) gathered */
+void noteCandidate(Peer *peer, const char *line) {
+    if (!line) return;
+    if (std::strstr(line, " typ relay")) {
+        if (!peer->sawRelay) peer->firstRelay = std::chrono::steady_clock::now();
+        peer->sawRelay = true;
+    } else if (std::strstr(line, " typ srflx")) {
+        peer->sawReflexive = true;
+    }
+}
+
+long long msSince(std::chrono::steady_clock::time_point t) {
+    return (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t).count();
+}
 
 std::mutex g_mutex;
 std::array<std::unique_ptr<Peer>, kMaxInternetPeers> g_peers;
@@ -63,6 +108,13 @@ void onGathered(juice_agent_t *, void *user) {
     auto *peer = static_cast<Peer *>(user);
     std::lock_guard<std::mutex> lock(g_mutex);
     peer->gathered = true;
+    sysLogPrintf(LOG_NOTE, "net: ice %s: gathering done after %lld ms", peer->id.c_str(), msSince(peer->created));
+}
+
+void onCandidate(juice_agent_t *, const char *sdp, void *user) {
+    auto *peer = static_cast<Peer *>(user);
+    std::lock_guard<std::mutex> lock(g_mutex);
+    noteCandidate(peer, sdp);
 }
 
 void onReceive(juice_agent_t *, const char *data, size_t size, void *user) {
@@ -76,7 +128,12 @@ void onReceive(juice_agent_t *, const char *data, size_t size, void *user) {
 int virtualSend(const ENetAddress *address, const ENetBuffer *buffers, size_t count, void *) {
     Peer *target = nullptr;
     for (auto &peer : g_peers) {
-        if (peer && peer->agent && peer->virtualAddress.port == address->port &&
+        bool ready = peer && (peer->agent != nullptr
+#ifdef GEVR_WEBRTC
+                              || (peer->isWebRtc && peer->dc && peer->dc->isOpen())
+#endif
+                              );
+        if (ready && peer->virtualAddress.port == address->port &&
             std::memcmp(&peer->virtualAddress.ipv6, &address->ipv6, sizeof(address->ipv6)) == 0) {
             target = peer.get();
             break;
@@ -89,6 +146,17 @@ int virtualSend(const ENetAddress *address, const ENetBuffer *buffers, size_t co
         packet.insert(packet.end(), data, data + buffers[i].dataLength);
     }
     if (packet.size() > ENET_PROTOCOL_MAXIMUM_MTU) return -1;
+#ifdef GEVR_WEBRTC
+    if (target->isWebRtc) {
+        try {
+            if (!target->dc || !target->dc->isOpen()) return -1;
+            target->dc->send(reinterpret_cast<const std::byte *>(packet.data()), packet.size());
+            return static_cast<int>(packet.size());
+        } catch (...) {
+            return -1;
+        }
+    }
+#endif
     return juice_send(target->agent, packet.data(), packet.size()) == JUICE_ERR_SUCCESS
         ? static_cast<int>(packet.size()) : -1;
 }
@@ -127,6 +195,7 @@ bool createPeer(Peer *peer, const char *offer) {
     config.turn_servers_count = haveTurn ? 2 : 0;
     config.cb_state_changed = onState;
     config.cb_gathering_done = onGathered;
+    config.cb_candidate = onCandidate;
     config.cb_recv = onReceive;
     config.user_ptr = peer;
     config.local_port_range_begin = g_portFirst;
@@ -137,10 +206,109 @@ bool createPeer(Peer *peer, const char *offer) {
     return juice_gather_candidates(peer->agent) == JUICE_ERR_SUCCESS;
 }
 
+#ifdef GEVR_WEBRTC
+bool isWebRtcSdp(const char *sdp) {
+    return sdp && std::strstr(sdp, "a=fingerprint:") != nullptr;
+}
+
+void attachWebRtcChannel(Peer *peer, std::shared_ptr<rtc::DataChannel> dc) {
+    dc->onOpen([peer]() {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        peer->connected = true;
+    });
+    dc->onClosed([peer]() {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        peer->connected = false;
+        peer->failed = true;
+    });
+    dc->onMessage([peer](rtc::message_variant msg) {
+        if (auto *bin = std::get_if<rtc::binary>(&msg)) {
+            if (bin->empty() || bin->size() > ENET_PROTOCOL_MAXIMUM_MTU) return;
+            std::lock_guard<std::mutex> lock(g_mutex);
+            if (g_incoming.size() >= kMaxQueuedPackets) g_incoming.pop_front();
+            const char *p = reinterpret_cast<const char *>(bin->data());
+            g_incoming.push_back({peer->virtualAddress, std::vector<char>(p, p + bin->size())});
+        }
+    });
+    std::lock_guard<std::mutex> lock(g_mutex);
+    peer->dc = std::move(dc);
+    if (peer->dc && peer->dc->isOpen()) peer->connected = true;
+}
+
+bool createWebRtcPeer(Peer *peer, const char *offer) {
+    peer->isWebRtc = true;
+    rtc::Configuration cfg;
+    cfg.iceServers.emplace_back("stun:stun.cloudflare.com:3478");
+    if (!peer->turnUser.empty() && !peer->turnPassword.empty()) {
+        cfg.iceServers.emplace_back("turn.cloudflare.com", 3478, peer->turnUser, peer->turnPassword,
+                                    rtc::IceServer::RelayType::TurnUdp);
+        cfg.iceServers.emplace_back("turn.cloudflare.com", 443, peer->turnUser, peer->turnPassword,
+                                    rtc::IceServer::RelayType::TurnUdp);
+    }
+    if (g_portFirst > 0 && g_portLast >= g_portFirst) {
+        cfg.portRangeBegin = g_portFirst;
+        cfg.portRangeEnd = g_portLast;
+    }
+    try {
+        peer->pc = std::make_shared<rtc::PeerConnection>(cfg);
+        peer->pc->onStateChange([peer](rtc::PeerConnection::State st) {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            if (st == rtc::PeerConnection::State::Failed || st == rtc::PeerConnection::State::Closed)
+                peer->failed = true;
+        });
+        peer->pc->onLocalCandidate([peer](rtc::Candidate candidate) {
+            const std::string line = std::string(candidate);
+            std::lock_guard<std::mutex> lock(g_mutex);
+            noteCandidate(peer, line.c_str());
+        });
+        peer->pc->onGatheringStateChange([peer](rtc::PeerConnection::GatheringState st) {
+            if (st == rtc::PeerConnection::GatheringState::Complete) {
+                auto desc = peer->pc ? peer->pc->localDescription() : std::nullopt;
+                if (desc) {
+                    std::lock_guard<std::mutex> lock(g_mutex);
+                    if (!peer->descriptionTaken) peer->localSdp = std::string(*desc);
+                    peer->gathered = true;
+                    sysLogPrintf(LOG_NOTE, "net: ice %s: gathering done after %lld ms", peer->id.c_str(), msSince(peer->created));
+                }
+            }
+        });
+        if (offer) {
+            peer->pc->onDataChannel([peer](std::shared_ptr<rtc::DataChannel> dc) {
+                attachWebRtcChannel(peer, std::move(dc));
+            });
+            peer->pc->setRemoteDescription(rtc::Description(offer, rtc::Description::Type::Offer));
+        } else {
+            rtc::DataChannelInit init;
+            init.reliability.unordered = true;
+            init.reliability.maxRetransmits = 0;
+            auto dc = peer->pc->createDataChannel("gevr-enet", init);
+            attachWebRtcChannel(peer, std::move(dc));
+        }
+        return true;
+    } catch (...) {
+        peer->dc.reset();
+        peer->pc.reset();
+        return false;
+    }
+}
+#endif
+
+void closePeer(Peer *peer) {
+    if (!peer) return;
+    if (peer->agent) {
+        juice_destroy(peer->agent);
+        peer->agent = nullptr;
+    }
+#ifdef GEVR_WEBRTC
+    if (peer->dc) { peer->dc->close(); peer->dc.reset(); }
+    if (peer->pc) { peer->pc->close(); peer->pc.reset(); }
+#endif
+}
+
 void destroyPeers() {
     netSetVirtualTransport(nullptr, nullptr, nullptr);
     for (auto &peer : g_peers) {
-        if (peer && peer->agent) juice_destroy(peer->agent);
+        closePeer(peer.get());
         peer.reset();
     }
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -165,12 +333,35 @@ extern "C" bool netIceStartClient(const char *id, const char *turnUser, const ch
     enet_address_set_ip(&peer->virtualAddress, "127.100.0.1");
     peer->virtualAddress.port = kGamePort;
     if (!createPeer(peer.get(), nullptr)) {
-        if (peer->agent) juice_destroy(peer->agent);
+        closePeer(peer.get());
         return false;
     }
     g_peers[0] = std::move(peer);
     netSetVirtualTransport(virtualSend, virtualReceive, nullptr);
     return true;
+}
+
+extern "C" bool netIceStartWebRtcClient(const char *id, const char *turnUser, const char *turnPassword) {
+#ifdef GEVR_WEBRTC
+    if (!id || !turnUser || !turnPassword) return false;
+    destroyPeers();
+    g_hosting = false;
+    auto peer = std::make_unique<Peer>();
+    peer->id = id;
+    peer->turnUser = turnUser;
+    peer->turnPassword = turnPassword;
+    enet_address_set_ip(&peer->virtualAddress, "127.100.0.1");
+    peer->virtualAddress.port = kGamePort;
+    if (!createWebRtcPeer(peer.get(), nullptr)) {
+        closePeer(peer.get());
+        return false;
+    }
+    g_peers[0] = std::move(peer);
+    netSetVirtualTransport(virtualSend, virtualReceive, nullptr);
+    return true;
+#else
+    return netIceStartClient(id, turnUser, turnPassword);
+#endif
 }
 
 extern "C" bool netIceAddHostPeer(const char *id, const char *offer, const char *turnUser, const char *turnPassword) {
@@ -185,8 +376,18 @@ extern "C" bool netIceAddHostPeer(const char *id, const char *offer, const char 
         std::snprintf(address, sizeof(address), "127.100.0.%d", i + 2);
         enet_address_set_ip(&peer->virtualAddress, address);
         peer->virtualAddress.port = kGamePort;
-        if (!createPeer(peer.get(), offer)) {
-            if (peer->agent) juice_destroy(peer->agent);
+        bool ok = false;
+#ifdef GEVR_WEBRTC
+        if (isWebRtcSdp(offer)) {
+            ok = createWebRtcPeer(peer.get(), offer);
+        } else {
+            ok = createPeer(peer.get(), offer);
+        }
+#else
+        ok = createPeer(peer.get(), offer);
+#endif
+        if (!ok) {
+            closePeer(peer.get());
             return false;
         }
         g_peers[i] = std::move(peer);
@@ -197,18 +398,57 @@ extern "C" bool netIceAddHostPeer(const char *id, const char *offer, const char 
 
 extern "C" bool netIceApplyAnswer(const char *id, const char *answer) {
     Peer *peer = id ? findPeer(id) : nullptr;
-    return peer && answer && juice_set_remote_description(peer->agent, answer) == JUICE_ERR_SUCCESS;
+    if (!peer || !answer) return false;
+#ifdef GEVR_WEBRTC
+    if (peer->isWebRtc) {
+        try {
+            if (!peer->pc) return false;
+            peer->pc->setRemoteDescription(rtc::Description(answer, rtc::Description::Type::Answer));
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+#endif
+    return juice_set_remote_description(peer->agent, answer) == JUICE_ERR_SUCCESS;
 }
 
 extern "C" bool netIceTakeDescription(const char *id, char *out, size_t capacity) {
     Peer *peer = id ? findPeer(id) : nullptr;
     if (!peer || !out || capacity < JUICE_MAX_SDP_STRING_LEN) return false;
+    bool early = false;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
-        if (!peer->gathered || peer->descriptionTaken) return false;
+        if (peer->descriptionTaken || !gatherReady(peer, std::chrono::steady_clock::now())) return false;
+        early = !peer->gathered;
         peer->descriptionTaken = true;
     }
-    if (juice_get_local_description(peer->agent, out, capacity) == JUICE_ERR_SUCCESS) {
+    bool got = false;
+#ifdef GEVR_WEBRTC
+    if (peer->isWebRtc) {
+        if (early) {
+            // what is gathered so far (the callback holds g_mutex only after it reads this)
+            std::shared_ptr<rtc::PeerConnection> pc;
+            {
+                std::lock_guard<std::mutex> lock(g_mutex);
+                pc = peer->pc;
+            }
+            std::optional<rtc::Description> desc;
+            try { if (pc) desc = pc->localDescription(); } catch (...) {}
+            std::lock_guard<std::mutex> lock(g_mutex);
+            if (desc) peer->localSdp = std::string(*desc);
+        }
+        std::lock_guard<std::mutex> lock(g_mutex);
+        if (!peer->localSdp.empty() && peer->localSdp.size() < capacity) {
+            std::memcpy(out, peer->localSdp.c_str(), peer->localSdp.size() + 1);
+            got = true;
+        }
+    } else
+#endif
+    {
+        got = juice_get_local_description(peer->agent, out, capacity) == JUICE_ERR_SUCCESS;
+    }
+    if (got) {
         // Publish once the peer has some path to the internet: a server-reflexive
         // candidate (STUN hole punching) or a relay. TURN is a fallback, not a gate,
         // so a blocked relay port no longer fails a join that could have gone direct.
@@ -221,6 +461,8 @@ extern "C" bool netIceTakeDescription(const char *id, char *out, size_t capacity
             peer->relayAvailable = relay;
             peer->reflexiveAvailable = reflexive;
         }
+        sysLogPrintf(LOG_NOTE, "net: ice %s: description after %lld ms%s", peer->id.c_str(), msSince(peer->created),
+                     early ? ", gathering still running" : "");
         if (!relay)
             sysLogPrintf(LOG_NOTE, "net: ice %s: no relay candidate, %s", peer->id.c_str(),
                          reflexive ? "direct path only" : "no internet path");
@@ -255,7 +497,7 @@ extern "C" void netIcePoll(void) {
             }
             const bool timedOut = !connected && std::chrono::steady_clock::now() - peer->created > std::chrono::seconds(90);
             if (failed || timedOut) {
-                if (peer->agent) juice_destroy(peer->agent);
+                closePeer(peer.get());
                 peer.reset();
             }
         }
@@ -299,7 +541,7 @@ extern "C" void netIceForgetPeer(const char *virtualIp) {
         char address[64];
         enet_address_get_ip(&peer->virtualAddress, address, sizeof(address));
         if (std::strcmp(address, virtualIp) != 0) continue;
-        if (peer->agent) juice_destroy(peer->agent);
+        closePeer(peer.get());
         peer.reset();
         break;
     }

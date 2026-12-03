@@ -1,6 +1,7 @@
 #include <ultra64.h>
 #ifdef GEVR
 #include "gevr_ragdoll.h"
+#include "gevr_dlights.h"
 #endif
 #include <PR/os.h>
 #include <PR/gbi.h>
@@ -674,9 +675,14 @@ static void gevrOrderSecondaryPass(void)
         s_gevrSecondaryOrder[i] = i;
     }
 
-    if ((levelentry_index != LEVEL_INDEX_CRAD && levelentry_index != LEVEL_INDEX_STATUE) && (g_BgPortals->offset_portal != NULL))
     {
-        return;
+        extern int vr_mr_diorama_active(void);
+        if (!vr_mr_diorama_active() &&
+            (levelentry_index != LEVEL_INDEX_CRAD && levelentry_index != LEVEL_INDEX_STATUE) &&
+            (g_BgPortals->offset_portal != NULL))
+        {
+            return;
+        }
     }
 
     for (i = 0; i < n; i++)
@@ -768,6 +774,9 @@ Gfx *sub_GAME_7F0B3C8C(Gfx *gdl)
         {
             if (i == dword_CODE_bss_8007FFA0[j].unk1)
             {
+#ifdef GEVR
+                gdl = gevrDlightRoomTag(gdl, dword_CODE_bss_8007FFA0[j].roomid);   /* #386: the lights reaching it */
+#endif
                 gSPMatrix(gdl++, osVirtualToPhysical((void*)currentPlayerGetProjectionMatrix()), (G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION));
                 gdl = fogRenderClearFogMode(gdl);
  
@@ -825,21 +834,6 @@ Gfx *sub_GAME_7F0B3C8C(Gfx *gdl)
     assert(notdone == 0);
     #endif
  
-#ifdef GEVR
-    /*
-     * The ragdolls with the solid things, before anything see-through (user,
-     * 2026-11-18, screenshot: "dead bodies showing through explosions"). They
-     * were drawn last of all, after the rooms' second pass, where explosions,
-     * smoke and glass are drawn without writing depth: a body behind a
-     * fireball then passed the depth test and was drawn over it. Here they
-     * are in the depth buffer first, as a standing guard is (chrpropsRenderPass
-     * 0), so what is see-through covers them and is hidden by them as it
-     * should be. Every room of the view is known by now (rdOnScreen).
-     */
-    gSPMatrix(gdl++, osVirtualToPhysical((void*)currentPlayerGetProjectionMatrix()), (G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION));
-    gdl = fogRenderClearFogMode(gdl);
-    gdl = gevrRagdollRender(gdl);
-#endif
     gdl = bgScissorCurrentPlayerViewDefault(fogRenderClearFogMode(gdl));
     gSPMatrix(gdl++, osVirtualToPhysical((void*)get_BONDdata_field_10E0()), (G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION));
  
@@ -849,10 +843,35 @@ Gfx *sub_GAME_7F0B3C8C(Gfx *gdl)
         /* scorches and bullet holes are coloured by their vertices: no lighting or generated
          * texture coordinates left on by the last model drawn (a lit Bean prop's list did) */
         gSPClearGeometryMode(gdl++, G_LIGHTING | G_TEXTURE_GEN | G_TEXTURE_GEN_LINEAR);
+        /* #386: scorches, holes and ragdolls lie across rooms: every light of the view */
+        gdl = gevrDlightRoomTag(gdl, -1);
 #endif
         gdl = explosionRenderScorchBuffer(gdl);
         gdl = explosionCallRenderBulletImpactOnProp(gdl);
     }
+#ifdef GEVR
+    /*
+     * The ragdolls with the solid things, before anything see-through (user,
+     * 2026-11-18, screenshot: "dead bodies showing through explosions"). They
+     * were drawn last of all, after the rooms' second pass, where explosions,
+     * smoke and glass are drawn without writing depth: a body behind a
+     * fireball then passed the depth test and was drawn over it. Here they
+     * are in the depth buffer before that pass, so what is see-through covers
+     * them and is hidden by them as it should be. Every room of the view is
+     * known by now (rdOnScreen).
+     *
+     * After the scorches and bullet holes, though: those draw in a band that
+     * paints a hole over anything within 3 view units of its wall (15 cm on
+     * the Dam), and a body or a cut arm lying on the floor is inside it - the
+     * holes in the ground showed through the arm (user, 2026-11-28). Drawn
+     * after them, the body covers the hole under it.
+     */
+    gSPMatrix(gdl++, osVirtualToPhysical((void*)currentPlayerGetProjectionMatrix()), (G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION));
+    gdl = fogRenderClearFogMode(gdl);
+    gdl = gevrRagdollRender(gdl);
+    gdl = bgScissorCurrentPlayerViewDefault(fogRenderClearFogMode(gdl));
+    gSPMatrix(gdl++, osVirtualToPhysical((void*)get_BONDdata_field_10E0()), (G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION));
+#endif
  
     if (g_BgNumberOfRoomsDrawn);
     if (dword_CODE_bss_8007FFA0);
@@ -875,6 +894,9 @@ Gfx *sub_GAME_7F0B3C8C(Gfx *gdl)
 #endif
             if (i == dword_CODE_bss_8007FFA0[k].unk1)
             {
+#ifdef GEVR
+                gdl = gevrDlightRoomTag(gdl, dword_CODE_bss_8007FFA0[k].roomid);   /* #386 */
+#endif
                 gSPMatrix(gdl++, osVirtualToPhysical((void*)get_BONDdata_field_10E0()), (G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION));
                 gdl = fogSetRenderFogColor(
                     bgScissorCurrentPlayerViewF(
@@ -5078,7 +5100,83 @@ void bgDetermineVisibleRooms(void)
 #else
     const s32 gevrCrad = LEVEL_INDEX_CRAD;
 #endif
-    if ((levelentry_index == gevrCrad) || (levelentry_index == LEVEL_INDEX_STATUE) || (g_BgPortals->offset_portal == NULL)) 
+    {
+        extern int vr_mr_diorama_bounds(float minWorld[3], float maxWorld[3]);
+        float dioMin[3], dioMax[3];
+        if (vr_mr_diorama_bounds(dioMin, dioMax))
+        {
+            /* Generously pad room-visibility AABB well past the visual cutaway box so
+             * distant terrain, buildings, and towers stay loaded with zero pop-in as
+             * Bond moves or the diorama is resized/rotated. Sort by distance to Bond
+             * so nearest rooms always get priority within the 112-room render table. */
+            const f32 padXZ = 6500.0f;
+            const f32 bX = 0.5f * (dioMin[0] + dioMax[0]);
+            const f32 bZ = 0.5f * (dioMin[2] + dioMax[2]);
+            s32 candRoom[MAXROOMCOUNT];
+            f32 candDist[MAXROOMCOUNT];
+            s32 candCount = 0;
+            s32 added = 0;
+            s32 ci, cj;
+            const s32 bondRoom = bondviewGetCurrentPlayersRoom();
+            dioMin[0] -= padXZ; dioMax[0] += padXZ;
+            dioMin[1] -= 1200.0f; dioMax[1] += 3500.0f;
+            dioMin[2] -= padXZ; dioMax[2] += padXZ;
+
+            if (bondRoom > 0 && bondRoom < g_MaxNumRooms && g_BgRoomInfo[bondRoom].room_loaded_mask == 0)
+            {
+                sub_GAME_7F0B39BC(bondRoom, 0, &g_CurrentPlayer->screensize, 1);
+                added++;
+            }
+            for (var_s0 = 1; var_s0 < g_MaxNumRooms && candCount < MAXROOMCOUNT; var_s0++)
+            {
+                s_room_info *ri;
+                f32 rminx, rminy, rminz, rmaxx, rmaxy, rmaxz, cx, cz, dx, dz;
+                if (g_BgRoomInfo[var_s0].room_loaded_mask != 0 || g_BgRoomInfo[var_s0].room_rendered != 0)
+                {
+                    continue;
+                }
+                ri = &g_BgRoomInfo[var_s0];
+                rminx = ri->minbounds.x * room_data_float2;
+                rminy = ri->minbounds.y * room_data_float2;
+                rminz = ri->minbounds.z * room_data_float2;
+                rmaxx = ri->maxbounds.x * room_data_float2;
+                rmaxy = ri->maxbounds.y * room_data_float2;
+                rmaxz = ri->maxbounds.z * room_data_float2;
+                if (rmaxx < dioMin[0] || rminx > dioMax[0] ||
+                    rmaxy < dioMin[1] || rminy > dioMax[1] ||
+                    rmaxz < dioMin[2] || rminz > dioMax[2])
+                {
+                    continue;
+                }
+                cx = 0.5f * (rminx + rmaxx);
+                cz = 0.5f * (rminz + rmaxz);
+                dx = cx - bX;
+                dz = cz - bZ;
+                candRoom[candCount] = var_s0;
+                candDist[candCount] = dx * dx + dz * dz;
+                candCount++;
+            }
+            for (ci = 1; ci < candCount; ci++)
+            {
+                s32 rKey = candRoom[ci];
+                f32 dKey = candDist[ci];
+                cj = ci - 1;
+                while (cj >= 0 && candDist[cj] > dKey)
+                {
+                    candRoom[cj + 1] = candRoom[cj];
+                    candDist[cj + 1] = candDist[cj];
+                    cj--;
+                }
+                candRoom[cj + 1] = rKey;
+                candDist[cj + 1] = dKey;
+            }
+            for (ci = 0; ci < candCount && added < 128; ci++)
+            {
+                sub_GAME_7F0B39BC(candRoom[ci], 0, &g_CurrentPlayer->screensize, 1);
+                added++;
+            }
+        }
+        else if ((levelentry_index == gevrCrad) || (levelentry_index == LEVEL_INDEX_STATUE) || (g_BgPortals->offset_portal == NULL)) 
     {
         if (levelentry_index == gevrCrad) 
         {
@@ -5138,6 +5236,7 @@ void bgDetermineVisibleRooms(void)
             // empty
         }
 #endif
+    }
     }
 
     for (var_s0 = 0; g_BgPortals[var_s0].offset_portal != NULL; var_s0++) 
@@ -6415,3 +6514,47 @@ next_portal:
     }
     *count = cur_count;
 }
+
+
+#ifdef GEVR
+int bgGetStageBoundsXZ(float *minX, float *maxX, float *minZ, float *maxZ)
+{
+    s32 r;
+    s32 found = 0;
+    f32 loX = 1e30f, hiX = -1e30f, loZ = 1e30f, hiZ = -1e30f;
+    if (g_MaxNumRooms <= 1)
+    {
+        return 0;
+    }
+    for (r = 1; r < g_MaxNumRooms; r++)
+    {
+        s_room_info *ri = &g_BgRoomInfo[r];
+        f32 x0 = ri->minbounds.x * room_data_float2;
+        f32 x1 = ri->maxbounds.x * room_data_float2;
+        f32 z0 = ri->minbounds.z * room_data_float2;
+        f32 z1 = ri->maxbounds.z * room_data_float2;
+        if (!isfinite(x0) || !isfinite(x1) || !isfinite(z0) || !isfinite(z1))
+        {
+            continue;
+        }
+        if (x1 <= x0 && z1 <= z0)
+        {
+            continue;
+        }
+        if (x0 < loX) loX = x0;
+        if (x1 > hiX) hiX = x1;
+        if (z0 < loZ) loZ = z0;
+        if (z1 > hiZ) hiZ = z1;
+        found = 1;
+    }
+    if (!found || (hiX - loX) < 100.0f || (hiZ - loZ) < 100.0f)
+    {
+        return 0;
+    }
+    if (minX) *minX = loX;
+    if (maxX) *maxX = hiX;
+    if (minZ) *minZ = loZ;
+    if (maxZ) *maxZ = hiZ;
+    return 1;
+}
+#endif

@@ -74,12 +74,13 @@ enum {
     GEVR_LSUB_GESTURES,
     GEVR_LSUB_THROWING,
     GEVR_LSUB_HAPTICS,
-    GEVR_LSUB_LOOK
+    GEVR_LSUB_LOOK,
+    GEVR_LSUB_SPECTATE   // watching a match (docs/spectator.md): every device's controls
 };
 // Game's sub-tabs
 enum { GEVR_LSUB_GAME_RULES, GEVR_LSUB_ALLY, GEVR_LSUB_CHEATS };
-// Comfort & display's sub-tabs: the graphics rows on their own page (the one page ran out of room)
-enum { GEVR_LSUB_COMFORT, GEVR_LSUB_GRAPHICS };
+// Comfort & display's sub-tabs: graphics and VR mixed-reality rows on their own pages (none scrolls)
+enum { GEVR_LSUB_COMFORT, GEVR_LSUB_GRAPHICS, GEVR_LSUB_MR };
 
 struct GevrTabSpec {
     int id;
@@ -155,9 +156,11 @@ inline const GevrSubSpec *gevrLauncherSubTable(int &count) {
         { GEVR_LTAB_CONTROLS, GEVR_LSUB_THROWING,    "Throwing",         GEVR_CTX_VR },
         { GEVR_LTAB_CONTROLS, GEVR_LSUB_HAPTICS,     "Haptics",          GEVR_CTX_VR },
         { GEVR_LTAB_CONTROLS, GEVR_LSUB_LOOK,        "Look",             GEVR_CTX_ALL_LAUNCHER },
+        { GEVR_LTAB_CONTROLS, GEVR_LSUB_SPECTATE,    "Spectating",       GEVR_CTX_ALL_LAUNCHER },
         // Comfort & display
-        { GEVR_LTAB_COMFORT_DISPLAY, GEVR_LSUB_COMFORT,  "General",      GEVR_CTX_ALL_LAUNCHER },
-        { GEVR_LTAB_COMFORT_DISPLAY, GEVR_LSUB_GRAPHICS, "Graphics",     GEVR_CTX_ALL_LAUNCHER },
+        { GEVR_LTAB_COMFORT_DISPLAY, GEVR_LSUB_COMFORT,  "General",       GEVR_CTX_ALL_LAUNCHER },
+        { GEVR_LTAB_COMFORT_DISPLAY, GEVR_LSUB_GRAPHICS, "Graphics",      GEVR_CTX_ALL_LAUNCHER },
+        { GEVR_LTAB_COMFORT_DISPLAY, GEVR_LSUB_MR,       "Mixed reality", GEVR_CTX_VR },
         // Game
         { GEVR_LTAB_GAME,     GEVR_LSUB_GAME_RULES,  "Game rules",       GEVR_CTX_ALL_LAUNCHER },
         { GEVR_LTAB_GAME,     GEVR_LSUB_ALLY,        "AI ally",          GEVR_CTX_ALL_LAUNCHER },

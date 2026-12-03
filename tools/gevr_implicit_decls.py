@@ -175,6 +175,10 @@ def emit_header(path, found, sources):
     lines.append(" *    callers do it themselves, so the implicit int saw garbage upper bits")
     lines.append(" *    (joyGetStickY() read -80 as 176);")
     lines.append(" *  - f32/f64: returned in a float register the caller never read.")
+    lines.append(" *  - and, for the browser build, any other difference at all (a void function")
+    lines.append(" *    called as int, a pointer parameter called with an int): WebAssembly")
+    lines.append(" *    checks each call's signature and traps on a mismatch")
+    lines.append(" *    (tools/gevr_wasm_signatures.py, from wasm-ld's \"signature mismatch\").")
     lines.append(" * Each is copied from the definition, with the file that defines it and the")
     lines.append(" * files that called it blind.")
     lines.append(" */")
@@ -192,6 +196,13 @@ def emit_header(path, found, sources):
             entries[nm] = (m.group(1), m.group(2), m.group(3))
     for name, rettype, deffile, declared_in, callers in found:
         entries[name] = (deffile, ", ".join(callers), signature(name, deffile, sources) + ";")
+    # every struct a prototype names, declared first: a struct first seen in a
+    # parameter list is a different type from the real one (a conflicting declaration)
+    tags = sorted({t for _, _, proto in entries.values() for t in re.findall(r"\bstruct\s+(\w+)", proto)})
+    for tag in tags:
+        lines.append("struct %s;" % tag)
+    if tags:
+        lines.append("")
     for name in sorted(entries, key=lambda n: (entries[n][0], n)):
         deffile, callers, proto = entries[name]
         lines.append("/* %s; called blind from %s */" % (deffile, callers))

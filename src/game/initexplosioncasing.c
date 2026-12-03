@@ -63,11 +63,17 @@ void alloc_explosion_smoke_casing_scorch_impact_buffers(void)
     for (i=0; i<BULLET_IMPACT_BUFFER_LEN; i++)
     {
         g_BulletImpactBuffer[i].room = -1;
+#ifdef GEVR
+        g_BulletImpactBuffer[i].unk4E = 0;   /* no Blood patch splat (explosion.c GEVR_IMPACT_BLOOD) */
+#endif
     }
 
 #ifdef GEVR
-    /* as the glass: one view online keeps four players' share of the debris */
-    max_particles = MAX_FLYING_PARTICLES / MIN(getPlayerCount(), 4);
+    /* as the glass (alloc_window_pieces.c): split screen's views share the debris */
+    {
+        extern int gevrLocalViewCount(void);
+        max_particles = MAX_FLYING_PARTICLES / MIN(MAX(gevrLocalViewCount(), 1), 4);
+    }
 #else
     max_particles = MAX_FLYING_PARTICLES / getPlayerCount();
 #endif

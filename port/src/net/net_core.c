@@ -195,6 +195,7 @@ static uint64_t s_migrate_deadline_us = 0;   /* a client gives up on the new hos
 static char s_old_host_ip[64] = "";          /* the old host's LAN beacon may linger: skipped */
 static uint64_t s_slot_grace_us[GEVR_MAX_PLAYERS];   /* new host: a slot kept for its player until this time */
 static uint64_t s_slot_heard_us[GEVR_MAX_PLAYERS];   /* last application packet from this remote slot */
+static uint64_t s_slot_loaded_us[GEVR_MAX_PLAYERS];  /* when the slot last finished a load (netApplyLoadingTimeouts) */
 static uint64_t s_host_heard_us;                     /* client: last application packet from the host */
 #define NET_SILENCE_TIMEOUT_US (30ull * 1000000ull)
 /* co-op/Horde (#245): a teammate still not loaded this long after the host is dropped */
@@ -297,6 +298,7 @@ static NetMsgPlayerState s_remote_players[GEVR_MAX_PLAYERS];
 static bool s_remote_active[GEVR_MAX_PLAYERS];
 static GevrPoseHistory s_avatar_history[GEVR_MAX_PLAYERS];
 static bool s_waiting_for_match_snapshot = false;
+static bool s_hello_sent = false;   /* this join's HELLO went out: a reasonless turn-away after it is the host's */
 static bool s_stage_ready_sent = false;
 static int s_loaded_map = -1; /* the round's stage code as loaded: Facility and Facility (Full) share a LEVELID (PR #224) */
 static uint64_t s_last_stage_ready_us = 0;
@@ -539,15 +541,22 @@ int netSlotHandicapIndex(int slot) {
         return netHandicapResolve(NET_HANDICAP_MATCH, 0, c->health, netHealthCount());
     return netHandicapResolve(s_lobby_state.slots[slot].handicap, c->handicaps, c->health, netHealthCount());
 }
+static void netAdmitWatchers(void);
+static void netRetireWatchers(void);
 static void netLatchRoundSettings(void) {
+    netRetireWatchers();   /* a player who asked to watch does from the next round */
+    netAdmitWatchers();    /* a watcher who readied plays the next round, room allowing */
     netUpdateBots(true);   /* the next round's bots, before its roster is frozen */
     s_round.config = s_lobby_state.config;
     if (netModePve(s_round.config.mode)) {
         /* the solo mission's rules, not the host's deathmatch settings riding
-         * along: no spawn kits, a second gun of a kind pairs as in solo (#94) */
+         * along: no spawn kits, and each player's hands as in solo (#94, #365).
+         * In a headset the left hand takes any gun carried, and a second gun of
+         * a kind makes the pair; on a flat screen a pair comes from linked guns
+         * alone, as the original's (netActiveCopiesPair) */
         s_round.config.scenario = SCENARIO_NORMAL;
         s_round.config.loadouts = 0;
-        s_round.config.dual_wield = NET_DUAL_DOUBLES;
+        s_round.config.dual_wield = NET_DUAL_ANY;
         s_round.config.game_length = 0;
     }
     s_round.departed_score[0] = s_round.departed_score[1] = 0;
@@ -614,6 +623,10 @@ static bool netReadRoundSettings(struct netbuf *buf, NetRoundSettings *r) {
 }
 
 int netActiveDualWield(void) { return netIsActive() ? s_round.config.dual_wield : 0; }
+/* Deathmatch's house rule, for a flat screen: picking up a second gun of a kind
+ * makes the pair. Not in the missions (co-op, Horde): the original gives ammo
+ * there, and a pair only from linked guns (bondinv.c bondinvAddWeaponByProp, #365). */
+int netActiveCopiesPair(void) { return netActiveDualWield() && !netModePve(s_round.config.mode); }
 int netActiveLoadoutItem(int slot, int k) {
     return netIsActive() && s_round.config.loadouts && slot >= 0 && slot < GEVR_MAX_PLAYERS &&
            k >= 0 && k < 4 && netItemIndexOf(s_round.loadout[slot][k]) >= 0 ? s_round.loadout[slot][k] : 0;
@@ -722,6 +735,7 @@ extern s32 D_800483A8;
 static void netBroadcastBuf(struct netbuf *buf, uint8_t channel, uint32_t flags, ENetPeer *except);
 static void netHostDropSlot(int slot, ENetPeer *stale);
 static void netHostLost(ENetPeer *peer);
+static void netAnnounceSlotLeft(int slot, const char *what);
 
 /*
  * A player leaves: the kills against them go to their killers' score bank
@@ -846,7 +860,29 @@ void netShutdown(void) {
  * bot's target, following whoever is alive, so its view pass still runs the
  * world's once-a-frame work (lv.c) where the players are. */
 static bool s_dedicated;
+static bool s_join_as_spectator = false;
 static bool netDedicatedSeat(int slot) { return s_dedicated && slot == s_local_slot && slot >= 0; }
+bool netSlotIsPermanentSpectator(int slot) {
+    return slot >= 0 && slot < GEVR_MAX_PLAYERS &&
+           (netDedicatedSeat(slot) || s_lobby_state.slots[slot].spectator == NET_SPECTATOR_PERMANENT);
+}
+void netSetJoinAsSpectator(int spectator) { s_join_as_spectator = spectator != 0; }
+bool netGetJoinAsSpectator(void) { return s_join_as_spectator; }
+
+/*
+ * Test copies (GEVR_TEST_LOOPBACK set, tools/gevr_coop_playtest.py): every socket on
+ * 127.0.0.1. Windows Firewall asks about each new program path that listens on the
+ * network, and a test build's copies run from new folders each time, so every run left
+ * a rule and a prompt; it never filters the loopback, so the tests need neither.
+ */
+bool netTestLoopback(void) {
+    static int s_loopback = -1;
+    if (s_loopback < 0) {
+        const char *v = getenv("GEVR_TEST_LOOPBACK");
+        s_loopback = v && v[0] && strcmp(v, "0") != 0;
+    }
+    return s_loopback != 0;
+}
 
 /* The host listening at ip:port (port 0: any the system picks, a couch party's) */
 static bool netHostStartOn(const char *ip, uint16_t port) {
@@ -854,7 +890,7 @@ static bool netHostStartOn(const char *ip, uint16_t port) {
     netDisconnect();
     
     ENetAddress address;
-    enet_address_set_ip(&address, ip);
+    enet_address_set_ip(&address, netTestLoopback() ? "127.0.0.1" : ip);
     address.port = port;
     
     s_host = enet_host_create(&address, NET_HOST_PEERS, NET_CHAN_MAX, 0, 0, 0);
@@ -865,6 +901,7 @@ static bool netHostStartOn(const char *ip, uint16_t port) {
     netHostSetUp();
     
     s_state = NET_STATE_HOSTING_LOBBY;
+    s_join_as_spectator = false;
     s_phase = NET_PHASE_WAITING;
     s_max_players = GEVR_MAX_PLAYERS;
     s_host_slot = 0;
@@ -980,7 +1017,12 @@ bool netConnect(const char *host_addr, uint16_t port) {
         netDisconnect();
     }
 
-    s_host = enet_host_create(NULL, 1, NET_CHAN_MAX, 0, 0, 0);
+    {
+        ENetAddress local;   /* a test copy's client socket stays on the loopback too */
+        enet_address_set_ip(&local, "127.0.0.1");
+        local.port = 0;
+        s_host = enet_host_create(netTestLoopback() ? &local : NULL, 1, NET_CHAN_MAX, 0, 0, 0);
+    }
     if (!s_host) {
         NET_ERR("Failed to create client ENet host!");
         return false;
@@ -1000,6 +1042,7 @@ bool netConnect(const char *host_addr, uint16_t port) {
     }
     enet_peer_timeout(s_server_peer, 32, 3000, 6000); /* a vanished host is noticed in seconds */
     
+    s_hello_sent = false;
     if (!rejoin) {
         s_state = NET_STATE_CONNECTING;
         s_local_slot = -1;
@@ -1077,7 +1120,7 @@ bool netIsHost(void) {
     return s_state == NET_STATE_HOSTING_LOBBY || (s_state == NET_STATE_INGAME && s_local_slot == s_host_slot);
 }
 
-void netSetDedicated(bool dedicated) { s_dedicated = dedicated; }
+void netSetDedicated(int dedicated) { s_dedicated = dedicated != 0; }
 bool netIsDedicated(void) { return s_dedicated; }
 
 int netGetLocalSlot(void) {
@@ -1262,6 +1305,22 @@ static int netActingSlot(void) {
     return netSlotOwned(slot) ? slot : -1;
 }
 
+/* The slots the start and stop gates count: humans and bots, not someone who joined
+ * to watch (NET_SPECTATOR_PERMANENT) unless their READY asks to play the next round
+ * (netAdmitWatchers). A late joiner watching until the next round counts
+ * (netGetPlayingCount leaves them out). A host alone with someone watching is
+ * alone, and stays in the warmup rather than counting down and reloading everyone
+ * (owner, 2026-12-02, spectating on Quest). A dedicated server's own seat still counts
+ * as before: server_host.c starts a lone human's round with netHostStartRoundNow, which
+ * would restart the warmup instead for a count of one. */
+int netGetContenderCount(void) {
+    int count = 0;
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
+        if (s_lobby_state.slots[i].connected &&
+            (s_lobby_state.slots[i].spectator != NET_SPECTATOR_PERMANENT || s_lobby_state.slots[i].ready)) count++;
+    return count;
+}
+
 int netGetHumanPlayerCount(void) {
     int count = 0;
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
@@ -1351,7 +1410,7 @@ static bool netUpdateBots(bool next_round) {
         room_on[0] = netTeamCapacity(c->scenario, 0);
         room_on[1] = netTeamCapacity(c->scenario, 1);
         for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
-            if (s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && s_lobby_state.slots[i].team < 2)
+            if (s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && !netSlotIsPermanentSpectator(i) && s_lobby_state.slots[i].team < 2)
                 room_on[s_lobby_state.slots[i].team]--;
     }
     bool placed[GEVR_MAX_PLAYERS] = { false };
@@ -1384,7 +1443,7 @@ static int netBotPoints(int slot) {
 static int netTeamHumans(int team) {
     int count = 0;
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
-        if (s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && s_lobby_state.slots[i].team == team) count++;
+        if (s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && !netSlotIsPermanentSpectator(i) && s_lobby_state.slots[i].team == team) count++;
     return count;
 }
 
@@ -1611,7 +1670,7 @@ static bool netInputIsFlat(uint8_t c) { return c == NET_INPUT_MOUSE || c == NET_
 int netGetFlatPlayerCount(void) {
     int count = 0;
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
-        if (!s_lobby_state.slots[i].connected || s_lobby_state.slots[i].is_bot || netDedicatedSeat(i)) continue;
+        if (!s_lobby_state.slots[i].connected || s_lobby_state.slots[i].is_bot || netSlotIsPermanentSpectator(i)) continue;
         if (netInputIsFlat(i == s_local_slot ? netLocalInputClass() : s_client_input[i])) count++;
     }
     return count;
@@ -1628,6 +1687,8 @@ static uint8_t netLocalPlatform(void) {
     return NET_PLATFORM_IOS;
 #elif defined(GEVR_MOBILE)
     return NET_PLATFORM_ANDROID;
+#elif defined(GEVR_WEB)
+    return NET_PLATFORM_WEB;
 #elif defined(GEVR_PC)
     return NET_PLATFORM_PC;
 #elif defined(GEVR_FRAME)
@@ -1906,6 +1967,9 @@ static bool netClientContentRefused(ENetPeer *peer, uint32_t reason) {
     } else if (reason == NET_DISCONNECT_NO_ROOM) {
         snprintf(s_join_refusal, sizeof(s_join_refusal),
                  "Cannot join: not enough open slots for all local players.");
+    } else if (reason == NET_DISCONNECT_NO_SPECTATORS) {
+        snprintf(s_join_refusal, sizeof(s_join_refusal),
+                 "Cannot spectate: the host has disabled spectators for this game.");
     } else if ((reason & 0xFFFFFF00u) == NET_DISCONNECT_CAMPAIGN) {
         snprintf(s_join_refusal, sizeof(s_join_refusal), "Cannot join: this party plays %s. Choose it beside START.",
                  netCampaignName((int)(reason & 0xFFu)));
@@ -1916,6 +1980,16 @@ static bool netClientContentRefused(ENetPeer *peer, uint32_t reason) {
     } else if ((reason & 0xFFFFFF00u) == NET_DISCONNECT_CONTENT) {
         snprintf(s_join_refusal, sizeof(s_join_refusal),
                  "Cannot join: this game's %s is not the same as yours.", netContentPartName(reason & 0xFFu));
+    } else if ((reason & 0xFFFFFF00u) == NET_DISCONNECT_VERSION) {
+        snprintf(s_join_refusal, sizeof(s_join_refusal), (reason & 0xFFu) > (GEVR_NET_VERSION & 0xFFu)
+                 ? "Cannot join: the host has a newer version of GoldenEye VR. Update this game to join."
+                 : "Cannot join: the host has an older version of GoldenEye VR. The host needs to update.");
+    } else if (reason == 0 && s_state == NET_STATE_CONNECTING && s_hello_sent) {
+        /* turned away after its HELLO, before the welcome, with no reason: a host
+         * from before NET_DISCONNECT_VERSION on another version, or a full game
+         * (an unreachable host never gets the HELLO) */
+        snprintf(s_join_refusal, sizeof(s_join_refusal),
+                 "Cannot join: the host turned the connection away. The game may be full, or the host has another version of GoldenEye VR.");
     } else {
         return false;
     }
@@ -2071,6 +2145,7 @@ static const char *netDeviceKey(int platform, int input) {
     case NET_PLATFORM_IOS: return "ios";
     case NET_PLATFORM_TVOS: return "tvos";
     case NET_PLATFORM_VISIONOS: return "visionos";
+    case NET_PLATFORM_WEB: return "web";
     case NET_PLATFORM_SERVER: return "";
     default: break;
     }
@@ -2089,7 +2164,7 @@ const char *netGetSlotDeviceName(int slot) {
     static const char *const names[][2] = {
         {"quest", "Quest"}, {"quest-flat", "Quest (flat)"}, {"frame", "Steam Frame"}, {"frame-flat", "Steam Frame (flat)"},
         {"pcvr", "PC VR"}, {"pc", "PC"}, {"android", "Android"}, {"ios", "iPhone / iPad"}, {"tvos", "Apple TV"},
-        {"visionos", "Vision Pro"}, {"vr", "VR"}, {"flat", "Flat"},
+        {"visionos", "Vision Pro"}, {"web", "Web Browser"}, {"vr", "VR"}, {"flat", "Flat"},
     };
     const char *key = netGetSlotDeviceKey(slot);
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
@@ -2277,6 +2352,7 @@ static void netBroadcastLobbyState(void) {
         netbufWriteU8(&buf, s_lobby_state.slots[i].is_bot);
         netbufWriteU8(&buf, s_lobby_state.slots[i].owner_slot);
         netbufWriteU8(&buf, s_lobby_state.slots[i].handicap);
+        netbufWriteU8(&buf, s_lobby_state.slots[i].watch_next);
         netbufWriteU16(&buf, s_lobby_state.slots[i].ping_ms);
         for (int k = 0; k < 4; k++) netbufWriteU8(&buf, s_lobby_state.slots[i].loadout[k]);
         netbufWriteStr(&buf, s_lobby_state.slots[i].name);
@@ -2287,7 +2363,7 @@ static void netBroadcastLobbyState(void) {
 static void netTakeSpecialItem(int slot, int item);
 
 static void netSendMatchSnapshot(ENetPeer *peer) {
-    u8 raw[1024];   /* 88 + 50N + 4N^2 bytes: 744 at eight players */
+    u8 raw[1024];   /* 90 + 50N + 4N^2 bytes: 746 at eight players */
     struct netbuf buf = { .data = raw, .size = sizeof(raw) };
     netbufStartWrite(&buf);
     netbufWriteU32(&buf, GEVR_NET_MAGIC);
@@ -2379,6 +2455,12 @@ static int netObjectIndex(ObjectRecord *target) {
     return -1;
 }
 
+/* net_coop.c: a setup object's index, the same on every headset; -1 a pool's object */
+int netSetupObjectIndex(ObjectRecord *obj) {
+    int index = netObjectIndex(obj);
+    return index >= 0 && index < 0x8000 ? index : -1;
+}
+
 void netSendAmmoImpulse(ObjectRecord *obj, const coord3d *dir) {
     int slot = netActingSlot();
     if (s_state != NET_STATE_INGAME || slot < 0 || !gevrAmmoNetworked(obj) || netSlotIsSpectator(slot)) return;
@@ -2467,7 +2549,11 @@ static void netSendObjectEvent(int slot, ObjectRecord *obj, uint8_t action, int8
 /* chrprop.c propsTickPlayer: the local player collected this (Perfect Dark
  * port-net SVC_PROP_PICKUP carries the tick operation the same way). */
 void netSendObjectPickup(ObjectRecord *obj, s32 tickop) {
+    extern int gevrCoopGuardGunTaken(ObjectRecord *obj, s32 playernum);   /* net_coop.c */
     if (!netIsActive()) return;
+    /* co-op: a guard's dropped gun is named by its guard and hand, the same on every
+     * machine, whatever slot its object has here (net_coop.c, #374) */
+    if (gevrCoopGuardGunTaken(obj, netActingSlot())) return;
     netSendObjectEvent(netActingSlot(), obj, NET_OBJECT_PICKUP, (int8_t)tickop);
 }
 
@@ -2482,14 +2568,39 @@ void netSendDoorState(ObjectRecord *door, s32 state) {
  * script's lock (propobj.c doorActivate, chrai.c AI_DoorSetLock): the same
  * on every headset. A player's own door still goes as netSendDoorState. */
 void netSendHostDoorState(ObjectRecord *door, s32 state) {
-    if (!netIsHost() || !netCoopActive() || !netPlayersWereTicked()) return;
+    if (!netIsHost() || !netCoopActive() || !netStagePlayersTicked()) return;
     if (state != DOORSTATE_OPENING && state != DOORSTATE_CLOSING && state != DOORSTATE_WAITING) return;
     netSendObjectEvent(s_local_slot, door, NET_OBJECT_DOOR, (int8_t)state);
 }
 
+/* net_coop.c (#379): a list's locked door is held open on every headset, or let go */
+void netSendHostDoorHold(ObjectRecord *door, int hold) {
+    if (!netIsHost() || !netCoopActive() || !netStagePlayersTicked() || !door || door->type != PROPDEF_DOOR) return;
+    netSendObjectEvent(s_local_slot, door, NET_OBJECT_DOOR_HOLD, (int8_t)(hold ? 1 : 0));
+}
+
 void netSendHostDoorLock(ObjectRecord *door) {
-    if (!netIsHost() || !netCoopActive() || !netPlayersWereTicked() || !door || door->type != PROPDEF_DOOR) return;
+    if (!netIsHost() || !netCoopActive() || !netStagePlayersTicked() || !door || door->type != PROPDEF_DOOR) return;
     netSendObjectEvent(s_local_slot, door, NET_OBJECT_DOOR_LOCK, (int8_t)(uint8_t)((DoorRecord *)door)->keyflags);
+}
+
+/*
+ * Co-op (#374): a setup object destroyed on one machine is destroyed on all of
+ * them (propobj.c objExplode). Each machine keeps its own health for a drone gun,
+ * a crate or a console and saw a teammate's shots only through that teammate's
+ * copy, whose aim is a 20 Hz sample of the view's centre: a client's drone gun went
+ * off on its own screen and went on shooting the host. The attacker's machine says
+ * so, and the host for anyone's (its copy's kill, a script's, a guard's rocket), so
+ * whichever copy gets there first settles it. Not while one is being applied.
+ */
+static int s_object_destroyed_rx;
+void netSendObjectDestroyed(ObjectRecord *obj, s32 playernum) {
+    if (s_object_destroyed_rx || !netCoopActive() || !netStagePlayersTicked() || !obj) return;
+    if (netIsHost())
+        netSendObjectEvent(s_local_slot, obj, NET_OBJECT_DESTROYED,
+                           (int8_t)(playernum >= 0 && playernum < GEVR_MAX_PLAYERS ? playernum : -1));
+    else if (netSlotOwned(playernum))
+        netSendObjectEvent(playernum, obj, NET_OBJECT_DESTROYED, (int8_t)playernum);
 }
 
 void netSendHostGlassBreak(ObjectRecord *obj) {
@@ -2634,9 +2745,10 @@ static bool netCombatClocksReady(void) {
 }
 static bool netAllLoaded(void) {
     /* a bot has no machine of its own to load: one that took a leaver's place
-     * after the host's load was never marked, and held the lobby's START */
+     * after the host's load was never marked, and held the lobby's START.
+     * Permanent spectators never block active round loading gates either. */
     for (int i = 0; i < s_max_players; i++)
-        if (s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && !s_lobby_state.slots[i].loaded) return false;
+        if (s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && !netSlotIsPermanentSpectator(i) && !s_lobby_state.slots[i].loaded) return false;
     return true;
 }
 
@@ -2756,6 +2868,7 @@ void netRoundNoticeTextFit(char *text, unsigned size, int narrow) {
     text[0] = 0;
     if (s_state != NET_STATE_INGAME || netModePve(s_round.config.mode) ||
         s_local_slot < 0 || s_local_slot >= GEVR_MAX_PLAYERS || s_countdown_end_us || s_round_reset_loading) return;
+    if (netLocalIsPermanentSpectator()) return;
     bool need_ready = s_start_requested && s_local_slot != s_host_slot && !netLocalReady();
     bool need_team = need_ready && s_lobby_state.config.mode == NET_MODE_DEATHMATCH &&
         netScenarioHasTeams(s_lobby_state.config.scenario) &&
@@ -2812,6 +2925,9 @@ bool netTakeStageFadeIn(void) {
 }
 
 static void netResolveVotes(void);
+static bool netWatcherWantsIn(int slot);
+static bool netWatcherRoom(int *bot);
+static bool netPlayerWantsOut(int slot);
 static bool s_rotate_next;   /* the next round follows a finished match: rotate (see netResolveVotes) */
 
 static void netBeginRoundReset(bool start) {
@@ -2828,7 +2944,8 @@ static void netBeginRoundReset(bool start) {
     s_warmup_end_us = 0;
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
         if (s_lobby_state.slots[i].connected) s_lobby_state.slots[i].loaded = 0;
-        s_lobby_state.slots[i].spectator = netDedicatedSeat(i);
+        s_lobby_state.slots[i].spectator = netDedicatedSeat(i) ? NET_SPECTATOR_LATE_JOIN
+            : (s_lobby_state.slots[i].spectator == NET_SPECTATOR_PERMANENT ? NET_SPECTATOR_PERMANENT : NET_SPECTATOR_NONE);
         s_lobby_state.slots[i].eliminated = 0;
         s_remote_active[i] = false;
         netVoiceForgetSlot((uint8_t)i);
@@ -2861,8 +2978,12 @@ void netHostRoundEnded(void) {
     netbufWriteU8(&buf, NET_MSG_MATCH_END);
     netbufWriteU8(&buf, (uint8_t)s_host_slot);
     netBroadcastBuf(&buf, NET_CHAN_RELIABLE, ENET_PACKET_FLAG_RELIABLE, NULL);
-    /* Readiness belongs to the next match, including connected spectators. */
-    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) s_lobby_state.slots[i].ready = 0;
+    /* Readiness belongs to the next match; a permanent spectator's READY is its PLAY
+     * NEXT ROUND, taken at the next round's latch (netAdmitWatchers), so it stays
+     * (review, 2026-12-02: pressed during a match, the end wiped it and they kept
+     * watching; it counts for no one's countdown, netLobbyReadyCount) */
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
+        if (s_lobby_state.slots[i].spectator != NET_SPECTATOR_PERMANENT) s_lobby_state.slots[i].ready = 0;
     s_start_requested = true;
     s_vote_requested = s_lobby_state.config.next_round == NET_NEXT_VOTE;
     netBroadcastLobbyState();
@@ -2957,7 +3078,7 @@ void netHostRestartWarmup(void) {
 
 void netHostStartRoundNow(void) {
     if (!netHostCanStartRound()) return;
-    if (netGetConnectedPlayerCount() == 1) {
+    if (netGetContenderCount() == 1) {
         netHostRestartWarmup();
         return;
     }
@@ -2987,8 +3108,14 @@ static bool netWarmupSettingsChanged(void) {
     active.voice_mode = pending.voice_mode = 0;
     active.friendly_fire = pending.friendly_fire = 0;
     if (memcmp(&active, &pending, sizeof(active))) return true;
-    /* a dedicated server's seat spectates every round: no change to load for */
-    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) if (netLobbySlotConnected(i) && !netDedicatedSeat(i)) {
+    /* a watcher who readied and has room comes in: the warmup reloads with them */
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
+        int bot;
+        if (netWatcherWantsIn(i) && netWatcherRoom(&bot)) return true;
+        if (netPlayerWantsOut(i)) return true;   /* and one who asked to watch leaves it */
+    }
+    /* a dedicated server's seat or permanent spectator spectates every round: no change to load for */
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) if (netLobbySlotConnected(i) && !netSlotIsPermanentSpectator(i)) {
         if (s_lobby_state.slots[i].spectator || s_round.team[i] != s_lobby_state.slots[i].team ||
             s_round.handicap[i] != netSlotHandicapIndex(i) ||
             s_round.character[i] != s_lobby_state.slots[i].chr_id ||
@@ -2999,7 +3126,7 @@ static bool netWarmupSettingsChanged(void) {
 
 static void netTryHostStartRequest(void) {
     if (!netIsHost() || !s_start_requested || s_next_round_at_us || s_round_reset_loading ||
-        netModePve(s_round.config.mode) || netModePve(s_lobby_state.config.mode) || netGetConnectedPlayerCount() < 2 ||
+        netModePve(s_round.config.mode) || netModePve(s_lobby_state.config.mode) || netGetContenderCount() < 2 ||
         !netRoundRosterReady() || !netAllLoaded() || !netCombatClocksReady()) return;
     s_rotate_next = s_match_ended;
     netResolveVotes();
@@ -3036,7 +3163,7 @@ static bool netPveLoadGraceOver(void) {
     if (!netIsHost() || !s_round_reset_loading || !netModePve(s_round.config.mode) || !s_host_loaded_us ||
         now - s_host_loaded_us < NET_PVE_LOAD_GRACE_US) return false;
     for (int i = 0; i < s_max_players && i < GEVR_MAX_PLAYERS; i++) {
-        if (i == s_local_slot || netSlotIsLocalHuman(i) || !s_lobby_state.slots[i].connected || s_lobby_state.slots[i].loaded || netSlotIsBot(i))
+        if (i == s_local_slot || netSlotIsLocalHuman(i) || !s_lobby_state.slots[i].connected || s_lobby_state.slots[i].loaded || netSlotIsBot(i) || netSlotIsPermanentSpectator(i))
             continue;
         NET_LOG("Slot %d has not loaded the mission %llu s after the host: dropping", i,
                 (unsigned long long)((now - s_host_loaded_us) / 1000000ull));
@@ -3073,7 +3200,7 @@ static void netReadyProgress(void) {
     }
     if (s_round_reset_loading) {
         s_round_reset_loading = false;
-        if (s_start_after_load && netGetConnectedPlayerCount() >= 2 && netRoundRosterReady()) {
+        if (s_start_after_load && netGetContenderCount() >= 2 && netRoundRosterReady()) {
             s_start_after_load = false;
             s_lobby_open = false;
             netBroadcastRoundPhase(NET_PHASE_IN_PROGRESS);
@@ -3101,6 +3228,7 @@ void netStageLoaded(void) {
     s_loaded_map = s_round.config.stage;
     s_stage_fade_in = true;
     s_lobby_state.slots[s_local_slot].loaded = 1;
+    s_slot_loaded_us[s_local_slot] = sysGetMicroseconds();
     for (int seat = 1; seat < s_local_count && seat < GEVR_MAX_LOCAL_PLAYERS; seat++) {
         int gs = s_local_slots[seat];
         if (gs >= 0 && gs < GEVR_MAX_PLAYERS && s_lobby_state.slots[gs].connected)
@@ -3131,12 +3259,14 @@ void netStageLoaded(void) {
     }
 }
 
-void netLobbySetReadySlot(int slot, bool ready) {
+void netLobbySetReadySlot(int slot, int ready) {
+    ready = ready != 0;
     if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
     if (slot != s_local_slot && !netSlotIsLocalHuman(slot)) return;
+    /* a watcher's READY asks to play the next round: no team yet (netAdmitWatchers) */
     if (ready && s_lobby_state.config.mode == NET_MODE_DEATHMATCH && netScenarioHasTeams(s_lobby_state.config.scenario) &&
-        s_lobby_state.slots[slot].team == NET_TEAM_NONE &&
-        !(netIsHost() && netGetConnectedPlayerCount() == 1)) return;
+        s_lobby_state.slots[slot].team == NET_TEAM_NONE && !netSlotIsPermanentSpectator(slot) &&
+        !(netIsHost() && netGetContenderCount() == 1)) return;
     s_lobby_state.slots[slot].ready = ready ? 1 : 0;
     
     u8 raw[64];
@@ -3149,14 +3279,14 @@ void netLobbySetReadySlot(int slot, bool ready) {
     netbufWriteU8(&buf, ready ? 1 : 0);
     
     if (netIsHost()) {
-        if (!ready) netCancelRound();
+        if (!ready && !netSlotIsPermanentSpectator(slot)) netCancelRound();
         netBroadcastLobbyState();
     } else if (s_server_peer) {
         netBroadcastBuf(&buf, NET_CHAN_RELIABLE, ENET_PACKET_FLAG_RELIABLE, NULL);
     }
 }
 
-void netLobbySetReady(bool ready) {
+void netLobbySetReady(int ready) {
     netLobbySetReadySlot(s_local_slot, ready);
 }
 
@@ -3167,10 +3297,11 @@ static void netReceiveLobbyReady(ENetPeer *peer, int slot_id, struct netbuf *buf
     if (slot_id < 0 || slot_id >= s_max_players || !netPeerOwnsSlot(peer, slot_id)
         || !s_lobby_state.slots[slot_id].connected || buf->error || netbufReadLeft(buf)
         || size != 9 || ready > 1) return;
-    if (ready && s_lobby_state.config.mode == NET_MODE_DEATHMATCH
+    if (ready && s_lobby_state.config.mode == NET_MODE_DEATHMATCH && !netSlotIsPermanentSpectator(slot_id)
         && netScenarioHasTeams(s_lobby_state.config.scenario) && s_lobby_state.slots[slot_id].team >= 2) return;
     s_lobby_state.slots[slot_id].ready = ready;
-    if (!ready) netCancelRound();
+    /* a watcher changing its mind about the next round stops no one's countdown */
+    if (!ready && !netSlotIsPermanentSpectator(slot_id)) netCancelRound();
     netBroadcastLobbyState();
 }
 
@@ -3264,6 +3395,10 @@ NetMatchConfig netMatchConfigFromSettings(void) {
     c.game_length = (uint8_t)netClampChoice(VrMpLength, 7, 2);
     c.health = (uint8_t)netClampChoice(VrMpHealth, netHealthCount(), 5);
     c.handicaps = VrMpHandicaps ? 1 : 0;
+    {
+        extern int VrMpAllowSpectators;
+        c.spectators = VrMpAllowSpectators ? 1 : 0;
+    }
     c.lobby = VrMpLobby ? 1 : 0;
     c.warmup = (uint8_t)netClampChoice(VrMpWarmup, NET_WARMUP_RULE_COUNT, NET_WARMUP_RULE_OFF);
     c.dual_wield = (uint8_t)netClampChoice(VrMpDual, 3, 0);
@@ -3286,7 +3421,7 @@ NetMatchConfig netMatchConfigFromSettings(void) {
         c.horde_start_wave=(uint8_t)(VrHordeStartWave<1?1:VrHordeStartWave>NET_HORDE_MAX_START_WAVE?NET_HORDE_MAX_START_WAVE:VrHordeStartWave);
         c.friendly_fire=VrHordeFriendlyFire!=0;
         c.max_players=NET_COOP_MAX_PLAYERS;c.bot_mode=NET_BOT_OFF;
-        c.scenario=0;c.game_length=0;c.loadouts=0;c.dual_wield=NET_DUAL_DOUBLES;c.handicaps=0;
+        c.scenario=0;c.game_length=0;c.loadouts=0;c.dual_wield=NET_DUAL_ANY;c.handicaps=0;
         c.lobby=0;c.warmup=0;
         return c;
     }
@@ -3420,7 +3555,7 @@ void netHordeHostStart(void) {
 void netHordeAdmitPlayers(void) {
     if (!netIsHost() || !netHordeActive()) return;
     for (int i=0;i<NET_COOP_MAX_PLAYERS;i++) if(s_lobby_state.slots[i].connected && s_lobby_state.slots[i].loaded) {
-        if (s_lobby_state.slots[i].spectator && !netDedicatedSeat(i)) {
+        if (s_lobby_state.slots[i].spectator && !netSlotIsPermanentSpectator(i)) {
             s_lobby_state.slots[i].spectator=0;
             netCoopPlayerJoined(i,0);
         }
@@ -3658,6 +3793,24 @@ bool netSlotIsSpectator(int slot) {
 }
 
 int netPlayerIsSpectator(int slot) { return netIsActive() && netSlotIsSpectator(slot); }
+int netPlayerIsPermanentSpectator(int slot) { return netIsActive() && netSlotIsPermanentSpectator(slot); }
+int gevrLocalIsPermanentSpectator(void) { return netLocalIsPermanentSpectator() ? 1 : 0; }
+int netGetSpectatorCount(void) {
+    int count = 0;
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
+        if (s_lobby_state.slots[i].connected && !netDedicatedSeat(i) &&
+            s_lobby_state.slots[i].spectator == NET_SPECTATOR_PERMANENT) count++;
+    return count;
+}
+int netGetLeadSpectatorSlot(void) {
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
+        if (s_lobby_state.slots[i].connected && !netDedicatedSeat(i) &&
+            s_lobby_state.slots[i].spectator == NET_SPECTATOR_PERMANENT) return i;
+    return -1;
+}
+bool netLocalIsLeadSpectator(void) {
+    return netIsActive() && s_local_slot >= 0 && netGetLeadSpectatorSlot() == s_local_slot;
+}
 int gevrSpectating(void) {
     int cur = get_cur_playernum();
     return netSlotIsLocalHuman(cur) && netSlotIsSpectator(cur);
@@ -3665,8 +3818,8 @@ int gevrSpectating(void) {
 int netTeamRosterReady(void) {
     if (netModePve(s_lobby_state.config.mode)) return 1;
     uint8_t connected[GEVR_MAX_PLAYERS], team[GEVR_MAX_PLAYERS];
-    /* a dedicated server's seat plays on no team */
-    for (int i=0;i<GEVR_MAX_PLAYERS;i++) { connected[i]=s_lobby_state.slots[i].connected && !netDedicatedSeat(i); team[i]=s_lobby_state.slots[i].team; }
+    /* a dedicated server's seat and permanent spectators play on no team */
+    for (int i=0;i<GEVR_MAX_PLAYERS;i++) { connected[i]=s_lobby_state.slots[i].connected && !netSlotIsPermanentSpectator(i); team[i]=s_lobby_state.slots[i].team; }
     return netTeamRosterComplete(s_lobby_state.config.scenario, GEVR_MAX_PLAYERS, connected, team);
 }
 int netGetSlotTeam(int slot) { return slot >= 0 && slot < GEVR_MAX_PLAYERS ? s_lobby_state.slots[slot].team : NET_TEAM_NONE; }
@@ -3705,7 +3858,8 @@ int netTeamScore(int team) {
     return points;
 }
 static bool netSetSlotTeam(int slot, uint8_t team) {
-    if (slot < 0 || slot >= GEVR_MAX_PLAYERS || !s_lobby_state.slots[slot].connected || team > NET_TEAM_NONE || !netScenarioHasTeams(s_lobby_state.config.scenario)) return false;
+    if (slot < 0 || slot >= GEVR_MAX_PLAYERS || !s_lobby_state.slots[slot].connected ||
+        netSlotIsPermanentSpectator(slot) || team > NET_TEAM_NONE || !netScenarioHasTeams(s_lobby_state.config.scenario)) return false;
     if (team < 2) {
         int count=0;
         for (int i=0;i<GEVR_MAX_PLAYERS;i++) if (i != slot && s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && s_lobby_state.slots[i].team == team) count++;
@@ -3808,6 +3962,9 @@ static void netSlotHandicapJoined(int slot) {
 
 bool netLocalIsSpectator(void) {
     return netIsActive() && netSlotIsSpectator(s_local_slot);
+}
+bool netLocalIsPermanentSpectator(void) {
+    return netIsActive() && netSlotIsPermanentSpectator(s_local_slot);
 }
 
 int gevrNetConfigGet(int field) {
@@ -3971,6 +4128,8 @@ int netLobbyCanLaunch(void) {
     if (!netIsHost()) return 0;
     int connected = 0;
     for (int i=0;i<GEVR_MAX_PLAYERS;i++) if (s_lobby_state.slots[i].connected) {
+        if (s_lobby_state.slots[i].spectator == NET_SPECTATOR_PERMANENT) continue;
+        if (netPlayerWantsOut(i)) continue;   /* watches the next round: no READY to wait for */
         /* a dedicated server has no host to wait for players' Ready: in its
          * warmup they are playing already, and the round starts by itself */
         if (i >= s_max_players || (i != s_host_slot && !s_lobby_state.slots[i].ready && !s_lobby_state.slots[i].is_bot && !s_dedicated)) return 0;
@@ -3982,7 +4141,7 @@ int netLobbyReadyCount(int *humans) {
     int ready = 0, count = 0;
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
         const NetLobbySlot *s = &s_lobby_state.slots[i];
-        if (!s->connected || s->is_bot || netDedicatedSeat(i)) continue;
+        if (!s->connected || s->is_bot || netSlotIsPermanentSpectator(i) || netPlayerWantsOut(i)) continue;
         count++;
         /* the host's START is its READY */
         if (s->ready || (i == s_host_slot && !s_dedicated)) ready++;
@@ -4525,6 +4684,131 @@ static uint8_t netJoinerSide(uint8_t bot_team) {
     return NET_TEAM_NONE;
 }
 
+/*
+ * A watcher's READY (owner, 2026-12-02: "how do you transition from being a spectator
+ * to joining in on the game when there's an open spot... I hit ready up, but when the
+ * next round started, I was still a spectator"): a permanent spectator who readied
+ * plays the next round when it has room, or takes a bot's place, as a joiner does
+ * (netJoinSlot). The roster is decided where the next round's settings are latched
+ * (netLatchRoundSettings), so it loads with them as a player; the READY travels as
+ * every READY does (NET_MSG_LOBBY_READY), and a match's end clears it as everyone's.
+ */
+static bool netWatcherWantsIn(int slot) {
+    return slot >= 0 && slot < GEVR_MAX_PLAYERS && slot < netConfigSlots(&s_lobby_state.config) &&
+           s_lobby_state.slots[slot].connected && !s_lobby_state.slots[slot].is_bot && !netDedicatedSeat(slot) &&
+           s_lobby_state.slots[slot].spectator == NET_SPECTATOR_PERMANENT && s_lobby_state.slots[slot].ready;
+}
+/* room for one more player in the next round, or the bot (*bot) whose place they take */
+static bool netWatcherRoom(int *bot) {
+    int playing = 0;
+    *bot = -1;
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
+        if (s_lobby_state.slots[i].connected && !netSlotIsPermanentSpectator(i)) playing++;
+    if (playing < netConfigMaxPlayers(&s_lobby_state.config)) return true;
+    *bot = netBotToReplace();
+    return *bot >= 0;
+}
+static void netAdmitWatchers(void) {
+    if (!netIsHost()) return;
+    const NetMatchConfig *c = &s_lobby_state.config;
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
+        int bot;
+        if (!netWatcherWantsIn(i)) continue;
+        if (!netWatcherRoom(&bot)) {
+            NET_LOG("%s asked to play: no room in the next round", s_lobby_state.slots[i].name);
+            continue;
+        }
+        uint8_t side = NET_TEAM_NONE;
+        if (bot >= 0) {
+            side = s_lobby_state.slots[bot].team;
+            NET_LOG("%s takes the place of %s (slot %d) for the next round", s_lobby_state.slots[i].name,
+                    s_lobby_state.slots[bot].name, bot);
+            netReleaseBotSlot(bot);
+        }
+        if (c->mode == NET_MODE_DEATHMATCH && netScenarioHasTeams(c->scenario)) {
+            if (side > 1) side = netTeamHumans(0) <= netTeamHumans(1) ? 0 : 1;
+            side = netJoinerSide(side);
+        } else {
+            side = NET_TEAM_NONE;
+        }
+        s_lobby_state.slots[i].spectator = NET_SPECTATOR_NONE;
+        s_lobby_state.slots[i].team = side;
+        s_lobby_state.slots[i].eliminated = 0;
+        NET_LOG("%s stops watching and plays the next round (slot %d)", s_lobby_state.slots[i].name, i);
+    }
+}
+
+/*
+ * A player's WATCH NEXT ROUND, the reverse of a watcher's READY (owner, 2026-12-02:
+ * "anyway for a player to become a spectator?"; before, only the join's Spectate
+ * made one). The host keeps the request in the slot (watch_next, broadcast with
+ * the lobby; NET_MSG_LOBBY_WATCH from a client) and takes it where the next
+ * round's roster is latched, as a watcher's READY: from that round the player is
+ * a permanent spectator. The place stays theirs (a spectator holds its slot, so no
+ * bot takes it), and their READY then asks to play again. Never the host's own
+ * seat, a split screen's (a spectator brings no guests, as at the join), a bot's
+ * or a dedicated server's; deathmatch only, and only while the host allows
+ * spectators.
+ */
+int netSlotMayWatch(int slot) {
+    extern int VrMpAllowSpectators;
+    if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return false;
+    const NetLobbySlot *s = &s_lobby_state.slots[slot];
+    if (!s->connected || s->is_bot || netDedicatedSeat(slot) || s->spectator == NET_SPECTATOR_PERMANENT ||
+        slot == s_host_slot || s_lobby_state.config.mode != NET_MODE_DEATHMATCH) return false;
+    if (s->owner_slot != 0xFF && s->owner_slot != slot) return false;   /* a split screen's guest */
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
+        if (i != slot && s_lobby_state.slots[i].connected && s_lobby_state.slots[i].owner_slot == slot) return false;
+    /* a client knows the host's rule from the match config (review, 2026-12-02: the
+     * row showed under a host that refuses spectators, and did nothing) */
+    return netIsHost() ? VrMpAllowSpectators != 0 : s_lobby_state.config.spectators != 0;
+}
+int netSlotWantsToWatch(int slot) {
+    return slot >= 0 && slot < GEVR_MAX_PLAYERS && s_lobby_state.slots[slot].watch_next;
+}
+static bool netPlayerWantsOut(int slot) {
+    return netIsHost() && netSlotWantsToWatch(slot) && netSlotMayWatch(slot);
+}
+/* the host takes (or drops) a slot's request */
+static void netSetSlotWatch(int slot, int want) {
+    if (!netIsHost() || slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
+    want = want && netSlotMayWatch(slot);
+    if (s_lobby_state.slots[slot].watch_next == want) return;
+    s_lobby_state.slots[slot].watch_next = (uint8_t)want;
+    NET_LOG("%s %s", s_lobby_state.slots[slot].name, want ? "asks to watch from the next round" : "plays on");
+    netBroadcastLobbyState();
+}
+void netLobbySetWatchSlot(int slot, int want) {
+    want = want != 0;
+    if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
+    if (slot != s_local_slot && !netSlotIsLocalHuman(slot)) return;
+    if (netIsHost()) { netSetSlotWatch(slot, want); return; }
+    if (!s_server_peer || (want && !netSlotMayWatch(slot))) return;
+    u8 raw[16];
+    struct netbuf buf = { .data = raw, .size = sizeof(raw) };
+    netbufStartWrite(&buf);
+    netbufWriteU32(&buf, GEVR_NET_MAGIC);
+    netbufWriteU16(&buf, GEVR_NET_VERSION);
+    netbufWriteU8(&buf, NET_MSG_LOBBY_WATCH);
+    netbufWriteU8(&buf, (uint8_t)slot);
+    netbufWriteU8(&buf, (uint8_t)want);
+    netBroadcastBuf(&buf, NET_CHAN_RELIABLE, ENET_PACKET_FLAG_RELIABLE, NULL);
+}
+static void netRetireWatchers(void) {
+    if (!netIsHost()) return;
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
+        if (!s_lobby_state.slots[i].watch_next) continue;
+        const bool may = netSlotMayWatch(i);   /* the host's rule may have changed, or the match's mode */
+        s_lobby_state.slots[i].watch_next = 0;
+        if (!may) continue;
+        s_lobby_state.slots[i].spectator = NET_SPECTATOR_PERMANENT;
+        s_lobby_state.slots[i].team = NET_TEAM_NONE;
+        s_lobby_state.slots[i].ready = 0;   /* a watcher's READY asks to play again */
+        s_lobby_state.slots[i].eliminated = 0;
+        NET_LOG("%s watches from the next round (slot %d)", s_lobby_state.slots[i].name, i);
+    }
+}
+
 /* side: the joiner's side for the next round (the lobby's), bot_team the round's */
 static int netJoinSlot(int previous, const char *clean, bool *replacing_bot, uint8_t *bot_team, uint8_t *side) {
     int assigned = -1;
@@ -4572,16 +4856,18 @@ static void netReceiveStageReady(ENetPeer *peer, struct netbuf *buf, size_t size
         bool returning = s_slot_grace_us[slot] != 0;
         s_slot_grace_us[slot] = 0;
         if (!was_ready && !returning) {
-            if (s_round.config.mode == NET_MODE_HORDE) {
-                /* Keep the launching party active regardless of load order. A
-                 * combat join already became a spectator in HELLO; if its load
-                 * finishes during a break, admit it now instead of a wave later. */
-                if (!netJoinStartsSpectating()) s_lobby_state.slots[slot].spectator = 0;
-            } else if (netJoinStartsSpectating() && !s_join_took_bot[slot]) {
-                /* not one who took a bot's place: HELLO let them drop in, and this
-                 * load made them spectate the round out anyway (a headset on a
-                 * dedicated server, 2026-10-29) */
-                s_lobby_state.slots[slot].spectator = 1;
+            if (!netSlotIsPermanentSpectator(slot)) {
+                if (s_round.config.mode == NET_MODE_HORDE) {
+                    /* Keep the launching party active regardless of load order. A
+                     * combat join already became a spectator in HELLO; if its load
+                     * finishes during a break, admit it now instead of a wave later. */
+                    if (!netJoinStartsSpectating()) s_lobby_state.slots[slot].spectator = 0;
+                } else if (netJoinStartsSpectating() && !s_join_took_bot[slot]) {
+                    /* not one who took a bot's place: HELLO let them drop in, and this
+                     * load made them spectate the round out anyway (a headset on a
+                     * dedicated server, 2026-10-29) */
+                    s_lobby_state.slots[slot].spectator = 1;
+                }
             }
             s_join_took_bot[slot] = false;
             if (s_lobby_state.slots[slot].spectator) netVoiceForgetSlot((uint8_t)slot);
@@ -4602,6 +4888,7 @@ static void netReceiveStageReady(ENetPeer *peer, struct netbuf *buf, size_t size
         }
         s_lobby_state.slots[slot].loaded = 1;
         if (!was_ready) gevrModApiPeerReady(slot);   /* a mod's peer_ready: the host may send it the mission's state */
+        s_slot_loaded_us[slot] = sysGetMicroseconds();   /* the timeout grace after its load (netApplyLoadingTimeouts) */
         /* co-op: its guards and where to start (a mission under way), or the new host's slots */
         if (!was_ready || returning) { netCoopPlayerJoined(slot, returning); netHordeSend(slot); }
     }
@@ -4894,8 +5181,8 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
     
     if (magic != GEVR_NET_MAGIC || version != GEVR_NET_VERSION) {
         NET_ERR("Ignored packet with invalid magic/version: %08x v%d", magic, version);
-        if (magic == GEVR_NET_MAGIC && version != GEVR_NET_VERSION)
-            enet_peer_disconnect(peer, 0);
+        if (magic == GEVR_NET_MAGIC && version != GEVR_NET_VERSION)   /* the reason says which side is older */
+            enet_peer_disconnect(peer, NET_DISCONNECT_VERSION | (GEVR_NET_VERSION & 0xFFu));
         return;
     }
     /* Pose packets keep an idle player alive. A frozen or force-quit headset stops here. */
@@ -4952,30 +5239,9 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 joiner_input = input;
                 const uint8_t platform = described ? netbufReadU8(&buf) : NET_PLATFORM_UNKNOWN;
                 joiner_platform = platform <= NET_PLATFORM_MAX ? platform : NET_PLATFORM_UNKNOWN;
-                extern int VrMpVrOnly;   /* the host's "VR players only" */
-                NET_LOG("%s joins with %s (platform %u)", clean, netInputClassName(input), (unsigned)platform);
-                if (VrMpVrOnly && input != NET_INPUT_UNKNOWN && input != NET_INPUT_VR) {
-                    NET_ERR("Turning %s away: VR players only, and it plays with %s", clean, netInputClassName(input));
-                    enet_peer_disconnect(peer, NET_DISCONNECT_VR_ONLY);
-                    break;
-                }
-                /* the host's mod made for some play modes: which mod goes first, as for a missing mod */
-                const uint32_t modPlay = netModPlayRefusal(input);
-                if (modPlay) {
-                    NET_ERR("Turning %s away: the mod %s doesn't run with %s", clean, gevrModPlay()->m.id, netInputClassName(input));
-                    netSendModRequired(peer);
-                    enet_peer_disconnect_later(peer, modPlay);
-                    break;
-                }
                 /* how it reloads: an older build sends nothing, and is let in */
                 const uint8_t reload = described && netbufReadLeft(&buf) >= 1 ? netbufReadU8(&buf) : NET_RELOAD_UNKNOWN;
                 joiner_reload = reload <= NET_RELOAD_HAND ? reload : NET_RELOAD_UNKNOWN;
-                extern int VrMpHandReloadOnly;   /* the host's "Hand reload only" */
-                if (VrMpHandReloadOnly && joiner_reload == NET_RELOAD_BUTTON) {
-                    NET_ERR("Turning %s away: hand reload only, and it reloads with the button", clean);
-                    enet_peer_disconnect(peer, NET_DISCONNECT_HAND_RELOAD);
-                    break;
-                }
             }
             /* Protocol 28: optional local split-screen guests joining atomically with this peer */
             int total_req = 1;
@@ -4993,7 +5259,6 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                     enet_peer_disconnect(peer, NET_DISCONNECT_NO_ROOM);
                     break;
                 }
-                extern int VrMpVrOnly;
                 bool bad = false;
                 for (uint8_t e = 0; e < extra; e++) {
                     char *gn = netbufReadStr(&buf);
@@ -5006,23 +5271,56 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                     seat_chrs[1 + e] = gc < netCharacterCount() ? gc : 0;
                     seat_prev[1 + e] = gp;
                     seat_input[1 + e] = gi <= NET_INPUT_TOUCH ? gi : NET_INPUT_PAD;
-                    if (VrMpVrOnly && seat_input[1 + e] != NET_INPUT_UNKNOWN && seat_input[1 + e] != NET_INPUT_VR) {
-                        enet_peer_disconnect(peer, NET_DISCONNECT_VR_ONLY);
-                        bad = true;
-                        break;
-                    }
-                    const uint32_t guestModPlay = netModPlayRefusal(seat_input[1 + e]);
-                    if (guestModPlay) {
-                        NET_ERR("Turning %s away: the mod %s doesn't run with its guest's %s", clean, gevrModPlay()->m.id,
-                                netInputClassName(seat_input[1 + e]));
-                        netSendModRequired(peer);
-                        enet_peer_disconnect_later(peer, guestModPlay);
-                        bad = true;
-                        break;
-                    }
                 }
                 if (bad) break;
                 total_req = 1 + (int)extra;
+            }
+            /* Additive tail byte: voluntary permanent spectator join flag (no protocol bump). */
+            const uint8_t join_flags = netbufReadLeft(&buf) >= 1 ? netbufReadU8(&buf) : 0u;
+            const bool want_spectator = (join_flags & NET_HELLO_FLAG_SPECTATOR) != 0;
+            NET_LOG("%s joins%s with %s (platform %u)", clean, want_spectator ? " as spectator" : "",
+                    netInputClassName(joiner_input), (unsigned)joiner_platform);
+            if (want_spectator) {
+                extern int VrMpAllowSpectators;
+                if (!VrMpAllowSpectators) {
+                    NET_ERR("Turning %s away: host disallows spectators", clean);
+                    enet_peer_disconnect(peer, NET_DISCONNECT_NO_SPECTATORS);
+                    break;
+                }
+                /* Permanent spectators never bring local split-screen guests */
+                total_req = 1;
+            } else {
+                extern int VrMpVrOnly;   /* the host's "VR players only" */
+                bool vr_rejected = false;
+                for (int s = 0; s < total_req; s++) {
+                    if (VrMpVrOnly && seat_input[s] != NET_INPUT_UNKNOWN && seat_input[s] != NET_INPUT_VR) {
+                        NET_ERR("Turning %s away: VR players only, and it plays with %s", clean, netInputClassName(seat_input[s]));
+                        enet_peer_disconnect(peer, NET_DISCONNECT_VR_ONLY);
+                        vr_rejected = true;
+                        break;
+                    }
+                }
+                if (vr_rejected) break;
+                extern int VrMpHandReloadOnly;   /* the host's "Hand reload only" */
+                if (VrMpHandReloadOnly && joiner_reload == NET_RELOAD_BUTTON) {
+                    NET_ERR("Turning %s away: hand reload only, and it reloads with the button", clean);
+                    enet_peer_disconnect(peer, NET_DISCONNECT_HAND_RELOAD);
+                    break;
+                }
+            }
+            /* the host's mod made for some play modes: which mod goes first, as for a
+             * missing mod. Every seat, a watcher's too: its game runs the mod as well */
+            {
+                uint32_t modPlay = 0;
+                int ms = 0;
+                for (; ms < total_req && !modPlay; ms++) modPlay = netModPlayRefusal(seat_input[ms]);
+                if (modPlay) {
+                    NET_ERR("Turning %s away: the mod %s doesn't run with %s", clean, gevrModPlay()->m.id,
+                            netInputClassName(seat_input[ms - 1]));
+                    netSendModRequired(peer);
+                    enet_peer_disconnect_later(peer, modPlay);
+                    break;
+                }
             }
 
             /* The same name back on a new connection: the earlier one is dead
@@ -5094,22 +5392,29 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 s_lobby_state.slots[slot].connected = 1;
                 s_lobby_state.slots[slot].ready = 0;
                 s_lobby_state.slots[slot].loaded = 0;
+                s_lobby_state.slots[slot].watch_next = 0;   /* not the seat's last player's */
                 s_lobby_state.slots[slot].chr_id = seat_chrs[s];
                 s_lobby_state.slots[slot].owner_slot = (uint8_t)assigned_slots[0];
                 if (!s_slot_grace_us[slot]) {
-                    s_lobby_state.slots[slot].team = side;
+                    s_lobby_state.slots[slot].team = want_spectator ? NET_TEAM_NONE : side;
                     s_lobby_state.slots[slot].handicap = NET_HANDICAP_MATCH;   /* not the seat's last player's */
                     s_lobby_state.slots[slot].eliminated = 0;
                     s_lobby_state.slots[slot].ping_ms = NET_PING_UNKNOWN;
-                    s_round.team[slot] = bot_team;
+                    s_round.team[slot] = want_spectator ? NET_TEAM_NONE : bot_team;
                     netSlotHandicapJoined(slot);
                     /* Horde admits arrivals during preparation/breaks; campaign
-                     * and players taking a bot's place can always drop in. */
-                    s_lobby_state.slots[slot].spectator = netJoinStartsSpectating() && !replacing_bot;
-                    s_join_took_bot[slot] = replacing_bot;
+                     * and players taking a bot's place can always drop in.
+                     * Voluntary spectators remain permanent spectators (2). */
+                    s_lobby_state.slots[slot].spectator = want_spectator ? NET_SPECTATOR_PERMANENT
+                        : (netJoinStartsSpectating() && !replacing_bot ? NET_SPECTATOR_LATE_JOIN : NET_SPECTATOR_NONE);
+                    s_join_took_bot[slot] = !want_spectator && replacing_bot;
                     /* a bot's place in a loaded stage keeps its body until the next load */
                     if (!replacing_bot || s_state != NET_STATE_INGAME) s_round.character[slot] = seat_chrs[s];
                     memset(s_round.loadout[slot], 0, 4);
+                } else if (want_spectator) {
+                    s_lobby_state.slots[slot].spectator = NET_SPECTATOR_PERMANENT;
+                    s_lobby_state.slots[slot].team = NET_TEAM_NONE;
+                    s_round.team[slot] = NET_TEAM_NONE;
                 }
                 if (slot != seat_prev[s]) memset(s_lobby_state.slots[slot].loadout, 0, 4);
                 netSetJoinerName(slot, seat_names[s], seat_names[s] + strlen(seat_names[s]));
@@ -5282,9 +5587,10 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 slot->is_bot = netbufReadU8(&buf);
                 slot->owner_slot = netbufReadU8(&buf);
                 slot->handicap = netbufReadU8(&buf);
+                slot->watch_next = netbufReadU8(&buf);
                 slot->ping_ms = netbufReadU16(&buf);
-                if (!netHandicapValid(slot->handicap, netHealthCount())) valid = false;
-                if (slot->connected > 1 || slot->ready > 1 || slot->loaded > 1 || slot->spectator > 1 || slot->eliminated > 1 || slot->is_bot > 1 || slot->team > NET_TEAM_NONE || slot->chr_id >= netCharacterCount() || (slot->owner_slot >= GEVR_MAX_PLAYERS && slot->owner_slot != 0xFF)) valid = false;
+                if (!netHandicapValid(slot->handicap, netHealthCount()) || slot->watch_next > 1) valid = false;
+                if (slot->connected > 1 || slot->ready > 1 || slot->loaded > 1 || slot->spectator > NET_SPECTATOR_PERMANENT || slot->eliminated > 1 || slot->is_bot > 1 || slot->team > NET_TEAM_NONE || slot->chr_id >= netCharacterCount() || (slot->owner_slot >= GEVR_MAX_PLAYERS && slot->owner_slot != 0xFF)) valid = false;
                 for (int k = 0; k < 4; k++) {
                     slot->loadout[k] = netbufReadU8(&buf);
                     if (slot->loadout[k] && netItemIndexOf(slot->loadout[k]) < 0) valid = false;
@@ -5297,6 +5603,7 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 if (s_lobby_state.slots[i].spectator != next.slots[i].spectator ||
                     (s_lobby_state.slots[i].connected && !next.slots[i].connected)) netVoiceForgetSlot((uint8_t)i);
                 if (s_lobby_state.slots[i].connected && !next.slots[i].connected) {
+                    netAnnounceSlotLeft(i, "DISCONNECTED");
                     netForgetPlayerScore(i);
                     s_slot_app_version[i][0] = 0;
                     s_slot_friend_code[i][0] = 0;
@@ -5341,6 +5648,12 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             uint8_t team = netbufReadU8(&buf);
             if (netIsHost() && !buf.error && size == 9 && netPeerOwnsSlot(peer, slot_id))
                 netSetSlotTeam(slot_id, team);
+            break;
+        }
+        case NET_MSG_LOBBY_WATCH: {
+            uint8_t want = netbufReadU8(&buf);
+            if (netIsHost() && !buf.error && size == 9 && want <= 1 && netPeerOwnsSlot(peer, slot_id))
+                netSetSlotWatch(slot_id, want);
             break;
         }
         case NET_MSG_LOBBY_HANDICAP: {
@@ -5529,6 +5842,13 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
         case NET_MSG_COOP_POKES:
             if (netIsHost() || peer != s_server_peer || s_state != NET_STATE_INGAME) break;
             netCoopReceive(msg_type, slot_id, 1, &buf);
+            break;
+        case NET_MSG_COOP_GUN:
+            /* a guard's dropped gun (net_coop.c): the host's word, or a teammate's pickup or shot to the host */
+            if (s_state != NET_STATE_INGAME) break;
+            if (!netIsHost() && peer == s_server_peer) netCoopReceive(msg_type, slot_id, 1, &buf);
+            else if (netIsHost() && slot_id < GEVR_MAX_PLAYERS && netPeerOwnsSlot(peer, slot_id))
+                netCoopReceive(msg_type, slot_id, 0, &buf);
             break;
         case NET_MSG_COOP_HIT:
         case NET_MSG_COOP_EVENT:
@@ -5827,6 +6147,23 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 netTakeSpecialItem(slot, (uint8_t)value);
                 break;
             }
+            if (action == NET_OBJECT_DESTROYED) {
+                /* the host's word for anyone's, a teammate's for its own (netSendObjectDestroyed) */
+                extern bool check_if_destroyable_object_type(PropDefHeaderRecord *obj);
+                extern void gevrNetObjectDestroyed(ObjectRecord *obj, s32 playernum);
+                if (!netCoopActive() || index >= 0x8000 || type == PROPDEF_DOOR || type == PROPDEF_GLASS ||
+                    type == PROPDEF_TINTED_GLASS) break;
+                if (slot == s_host_slot && !netIsHost() ? (value < -1 || value >= s_max_players) : value != slot) break;
+                /* the type first: an index may name a setup command that is no object */
+                ObjectRecord *wreck = setupGetPtrToCommandByIndex(index);
+                if (!wreck || wreck->type != type || !check_if_destroyable_object_type((PropDefHeaderRecord *)wreck) ||
+                    !wreck->prop) break;
+                NET_LOG("object rx: slot %d index 0x%04x type %d destroyed by %d", slot, index, type, value);
+                s_object_destroyed_rx = 1;
+                gevrNetObjectDestroyed(wreck, value);
+                s_object_destroyed_rx = 0;
+                break;
+            }
             if (index >= 0x8000) break; /* pool slots are not a shared identity (netSendObjectEvent) */
             ObjectRecord *obj = netObjectByIndex(index, type);
             if (!obj || !obj->prop) break;
@@ -5853,6 +6190,16 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 if ((type == PROPDEF_GLASS || type == PROPDEF_TINTED_GLASS) && !(obj->state & PROPSTATE_DESTROYED)) {
                     extern void sub_GAME_7F04DCB4(ObjectRecord *obj);
                     sub_GAME_7F04DCB4(obj);
+                }
+            } else if (action == NET_OBJECT_DOOR_HOLD) {
+                /* co-op (#379): the host holds a list's locked door open; this headset's timer must not shut it */
+                if (!netIsHost() && slot == s_host_slot && obj->type == PROPDEF_DOOR && obj->prop->type == PROP_TYPE_DOOR) {
+                    DoorRecord *door = (DoorRecord *)obj;
+                    if (value) {
+                        door->flags |= PROPFLAG_DOOR_KEEPOPEN;
+                        if (door->openstate == DOORSTATE_CLOSING || (door->openstate == DOORSTATE_STATIONARY && door->openPosition < 0.5f))
+                            gevrNetDoorApply(obj->prop, NULL, DOORSTATE_OPENING);
+                    } else door->flags &= ~PROPFLAG_DOOR_KEEPOPEN;
                 }
             } else if (action == NET_OBJECT_DOOR_LOCK) {
                 /* co-op: the host's script locked or unlocked it */
@@ -6250,13 +6597,13 @@ static void netHostRoundTick(uint64_t now) {
     /* the warmup clock runs out into a round: never for a dedicated server
      * with only bots on it (it reloaded the map into empty rounds) */
     if (s_phase == NET_PHASE_WARMUP && s_warmup_end_us && now >= s_warmup_end_us &&
-        !s_next_round_at_us && netGetConnectedPlayerCount() >= 2 && (!s_dedicated || netGetHumanPlayerCount() > 0)) {
+        !s_next_round_at_us && netGetContenderCount() >= 2 && (!s_dedicated || netGetHumanPlayerCount() > 0)) {
         s_start_requested = true;
         s_vote_requested = s_lobby_state.config.next_round == NET_NEXT_VOTE;
     }
     if (!s_results_deadline_us) netTryHostStartRequest();
     if (s_next_round_at_us && now >= s_next_round_at_us &&
-        netGetConnectedPlayerCount() >= 2 && netRoundRosterReady() && netAllLoaded()) {
+        netGetContenderCount() >= 2 && netRoundRosterReady() && netAllLoaded()) {
         /* Reload once at the countdown boundary to clear practice scores,
          * deaths, pickups and clocks before the actual match. From the lobby:
          * the map, into the Warmup rule's practice when it asks for one. */
@@ -6290,7 +6637,7 @@ static void netSilenceTick(uint64_t now) {
     if (netIsHost()) {
         for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
             ENetPeer *peer;
-            if (i == s_local_slot || netSlotIsLocalHuman(i) || !s_lobby_state.slots[i].connected || !s_lobby_state.slots[i].loaded)
+            if (i == s_local_slot || netSlotIsLocalHuman(i) || !s_lobby_state.slots[i].connected || !s_lobby_state.slots[i].loaded || netSlotIsSpectator(i))
                 continue;
             /* No peer yet: the migration grace drops the slot on its own clock. */
             if (!s_client_peers[i] || s_slot_grace_us[i]) continue;
@@ -6436,6 +6783,7 @@ static void netHostLost(ENetPeer *peer) {
     int elected = -1;
     enet_address_get_ip(&peer->address, s_old_host_ip, sizeof(s_old_host_ip));
     s_server_peer = NULL;
+    netAnnounceSlotLeft(old, "(HOST) DISCONNECTED");   /* #393: said before its slot goes */
     if (old >= 0 && old < GEVR_MAX_PLAYERS) {
         /* Drop the departing host and all local guests sharing its machine. */
         for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
@@ -6458,6 +6806,7 @@ static void netHostLost(ENetPeer *peer) {
     }
     for (int i = 0; i < s_max_players; i++) {
         if (i == old) continue;
+        if (netSlotIsPermanentSpectator(i)) continue;
         bool is_primary = (i == s_local_slot) ||
             (s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot &&
              (s_lobby_state.slots[i].owner_slot == (uint8_t)i || s_lobby_state.slots[i].owner_slot == 0xFF));
@@ -6466,8 +6815,25 @@ static void netHostLost(ENetPeer *peer) {
             break;
         }
     }
-    if (elected < 0) elected = s_local_slot;
+    if (elected < 0) {
+        if (netSlotIsPermanentSpectator(s_local_slot)) {
+            /* Never elect a permanent spectator as host when no active players remain. */
+            netMigrationGiveUpNow();
+            return;
+        }
+        elected = s_local_slot;
+    }
     netCoopHostLost(old, elected == s_local_slot);
+    if ((s_state == NET_STATE_INGAME) && !netInMatchLobby() && netStagePlayersTicked()) {
+        /* #393: who carries the match on (a lone player plays on alone, #94) */
+        extern void netShowLocalNotice(const char *text);
+        char msg[64];
+        const char *name = elected != s_local_slot ? netGetSlotName(elected) : NULL;
+        if (elected == s_local_slot) snprintf(msg, sizeof(msg), "YOU ARE THE HOST NOW");
+        else snprintf(msg, sizeof(msg), "%s IS THE HOST NOW", name && name[0] ? name : "A TEAMMATE");
+        NET_LOG("notice: %s", msg);
+        netShowLocalNotice(msg);
+    }
     s_host_slot = elected;
     s_state = NET_STATE_MIGRATING;
     s_last_latency_us = 0;
@@ -6478,6 +6844,8 @@ static void netHostLost(ENetPeer *peer) {
     s_start_after_load = false;
     s_round_reset_loading = false;
     s_waiting_for_match_snapshot = false;
+    s_takeover_pending = false;
+    s_rejoining = false;
     if (elected == s_local_slot) {
         s_takeover_pending = true;
         NET_LOG("Host left: this headset (slot %d) takes the match over", s_local_slot);
@@ -6503,7 +6871,7 @@ bool netHostTakeOver(uint16_t port) {
     }
     s_server_peer = NULL;
     ENetAddress address;
-    enet_address_set_ip(&address, "0.0.0.0");
+    enet_address_set_ip(&address, netTestLoopback() ? "127.0.0.1" : "0.0.0.0");
     address.port = port ? port : GEVR_DEFAULT_PORT;
     s_host = enet_host_create(&address, NET_HOST_PEERS, NET_CHAN_MAX, 0, 0, 0);
     if (!s_host) {
@@ -6567,8 +6935,28 @@ bool netMigrationConnecting(void) {
  * Free a single slot on the host (used for single local-guest departure/kick
  * and as the building block for full peer drop).
  */
+/*
+ * #393: a player who drops out of a match (left, timed out, kicked) is named on
+ * the screens of everyone still in it, in every mode: before, co-op went on with
+ * no word that a teammate had gone. The host says it as it frees the slot, a
+ * client as the host's lobby state shows the slot empty (NET_MSG_LOBBY_STATE).
+ * Not for bots, spectators or this machine's own players.
+ */
+static void netAnnounceSlotLeft(int slot, const char *what) {
+    if (slot < 0 || slot >= GEVR_MAX_PLAYERS || slot == s_local_slot || netSlotIsLocalHuman(slot)) return;
+    const NetLobbySlot *left = &s_lobby_state.slots[slot];
+    if (!left->connected || left->is_bot || left->spectator) return;
+    if ((s_state != NET_STATE_INGAME && s_state != NET_STATE_MIGRATING) || netInMatchLobby() || !netStagePlayersTicked()) return;
+    char msg[64];
+    snprintf(msg, sizeof(msg), "%s %s", left->name[0] ? left->name : "A PLAYER", what);
+    NET_LOG("notice: %s (slot %d)", msg, slot);
+    extern void netShowLocalNotice(const char *text);
+    netShowLocalNotice(msg);
+}
+
 static void netHostDropSingleSlot(int slot, bool broadcast) {
     if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
+    netAnnounceSlotLeft(slot, "DISCONNECTED");
     netPeerDetachSlot(s_client_peers[slot], slot);
     s_client_can_be_kicked[slot] = false;
     s_client_caps[slot] = 0;
@@ -6596,12 +6984,12 @@ static void netHostDropSingleSlot(int slot, bool broadcast) {
     netBroadcastAllVotes();
     if (netModePve(s_round.config.mode)) {
         /* co-op: the mission goes on for whoever is left, alone too (#94) */
-    } else if (s_state == NET_STATE_INGAME && netGetConnectedPlayerCount() == 1 &&
+    } else if (s_state == NET_STATE_INGAME && netGetContenderCount() == 1 &&
         s_phase == NET_PHASE_IN_PROGRESS) {
         s_start_after_load = false;
         s_next_round_at_us = 0;
         netBeginRoundReset(false);
-    } else if (s_state == NET_STATE_INGAME && netGetConnectedPlayerCount() < 2) {
+    } else if (s_state == NET_STATE_INGAME && netGetContenderCount() < 2) {
         netCancelRound(); /* the countdown was for the player who left */
     }
 }
@@ -6634,12 +7022,12 @@ static void netHostDropSlot(int slot, ENetPeer *stale) {
     netBroadcastAllVotes();
     if (netModePve(s_round.config.mode)) {
         /* co-op: the mission goes on for whoever is left, alone too (#94) */
-    } else if (s_state == NET_STATE_INGAME && netGetConnectedPlayerCount() == 1 &&
+    } else if (s_state == NET_STATE_INGAME && netGetContenderCount() == 1 &&
         s_phase == NET_PHASE_IN_PROGRESS) {
         s_start_after_load = false;
         s_next_round_at_us = 0;
         netBeginRoundReset(false);
-    } else if (s_state == NET_STATE_INGAME && netGetConnectedPlayerCount() < 2) {
+    } else if (s_state == NET_STATE_INGAME && netGetContenderCount() < 2) {
         netCancelRound();
     }
 }
@@ -6693,11 +7081,11 @@ int netHostKickPlayer(int slot) {
     netBroadcastLobbyState();
     netBroadcastAllVotes();
     if (!netModePve(s_round.config.mode) && s_state == NET_STATE_INGAME) {
-        if (netGetConnectedPlayerCount() == 1 && s_phase == NET_PHASE_IN_PROGRESS) {
+        if (netGetContenderCount() == 1 && s_phase == NET_PHASE_IN_PROGRESS) {
             s_start_after_load = false;
             s_next_round_at_us = 0;
             netBeginRoundReset(false);
-        } else if (netGetConnectedPlayerCount() < 2) {
+        } else if (netGetContenderCount() < 2) {
             netCancelRound();
         }
     }
@@ -6718,6 +7106,58 @@ static bool netClientKickDisconnected(ENetPeer *peer, uint32_t reason) {
     gevrLobbySessionStopped();
     gevrRestartToLauncher();
     return true;
+}
+
+/*
+ * A peer still loading the round gets a long ENet timeout, and keeps it for a while
+ * after; a loaded one the six seconds that notice a vanished headset (enet_peer_timeout
+ * at the connect). A stage load blocks the game's thread, and a browser's runs many
+ * seconds on its only thread with no network service: a spectator joining a match in
+ * progress from play.goldeneyevr.com was timed out by the PC host (2026-12-01).
+ *
+ * The grace after the load matters as much: ENet's timeout check (in enet_host_service)
+ * runs before it reads what came in, and with the loopback-fast round trip a browser's
+ * WebRTC link measures, a packet unacknowledged for timeoutMinimum is a timeout. The
+ * packets sent across the stall were, so the six seconds, applied the moment the load
+ * ended, timed the peer out at once, on both ends. Hence NET_LOAD_GRACE_US after a
+ * slot's load (s_slot_loaded_us) and after any stall of this game's own thread over a
+ * second (s_stall_grace_until_us); set at the start of each poll too, before its service.
+ */
+#define NET_LOADING_TIMEOUT_MS 45000
+#define NET_LOAD_GRACE_US (10ull * 1000000ull)
+static uint64_t s_stall_grace_until_us;               /* this game's thread stalled: long timeouts until */
+static uint64_t s_last_poll_us;
+
+static bool netSlotLoading(int slot, uint64_t now) {
+    return !s_lobby_state.slots[slot].loaded || now - s_slot_loaded_us[slot] < NET_LOAD_GRACE_US;
+}
+
+static void netPeerTimeouts(ENetPeer *peer, bool loading) {
+    if (loading) enet_peer_timeout(peer, 32, NET_LOADING_TIMEOUT_MS, NET_LOADING_TIMEOUT_MS);
+    else enet_peer_timeout(peer, 32, 3000, 6000);
+}
+
+static void netApplyLoadingTimeouts(void) {
+    const uint64_t now = sysGetMicroseconds();
+    const bool stalled = now < s_stall_grace_until_us;
+    if (netIsHost()) {
+        for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
+            ENetPeer *peer = s_client_peers[i];
+            if (!peer) continue;
+            netPeerTimeouts(peer, stalled || (s_lobby_state.slots[i].connected && netSlotLoading(i, now)));
+        }
+    } else if (s_server_peer) {
+        const bool loading = s_state == NET_STATE_INGAME &&
+            (s_local_slot < 0 || netSlotLoading(s_local_slot, now));
+        netPeerTimeouts(s_server_peer, stalled || loading);
+    }
+}
+
+/* each poll, before the service: a gap since the last one was a stall of this thread */
+static void netNoteStall(void) {
+    const uint64_t now = sysGetMicroseconds();
+    if (s_last_poll_us && now - s_last_poll_us > 1000000ull) s_stall_grace_until_us = now + NET_LOAD_GRACE_US;
+    s_last_poll_us = now;
 }
 
 void netPoll(void) {
@@ -6752,7 +7192,19 @@ void netPoll(void) {
     netHostInputTableTick();
     
     ENetEvent event;
-    while (enet_host_service(s_host, &event, 0) > 0) {
+    /*
+     * A handler can end the host this loop services: a permanent spectator whose
+     * host left gives the match up (netHostLost -> netMigrationGiveUpNow), a new
+     * host takes over (netHostTakeOver), a kick disconnects (netDisconnect), each
+     * destroying it. Serviced again, the freed host spun forever in ENet's
+     * dispatch on a browser (address 0 is readable memory there: a spectator's
+     * page froze when its host timed out, 2026-12-01) and would crash a native
+     * build. So: only while it is still the host, and its peers only then.
+     */
+    netNoteStall();
+    netApplyLoadingTimeouts();
+    ENetHost *const serviced = s_host;
+    while (s_host == serviced && enet_host_service(serviced, &event, 0) > 0) {
         switch (event.type) {
             case ENET_EVENT_TYPE_CONNECT: {
                 char ip_buf[64] = "unknown";
@@ -6791,8 +7243,10 @@ void netPoll(void) {
                     netbufWriteU8(&buf, netLocalPlatform());
                     netbufWriteU8(&buf, s_local_reload);   /* how it reloads (NET_RELOAD_*) */
                     /* Protocol 28: extra local split-screen seats joining atomically with this peer */
-                    int want_extra = migrating ? (s_local_count > 1 ? s_local_count - 1 : 0)
-                                               : (s_local_desired_count > 1 ? s_local_desired_count - 1 : 0);
+                    const bool want_spec = migrating ? netSlotIsPermanentSpectator(s_local_slot) : s_join_as_spectator;
+                    int want_extra = want_spec ? 0
+                                               : (migrating ? (s_local_count > 1 ? s_local_count - 1 : 0)
+                                                            : (s_local_desired_count > 1 ? s_local_desired_count - 1 : 0));
                     if (want_extra >= GEVR_MAX_LOCAL_PLAYERS) want_extra = GEVR_MAX_LOCAL_PLAYERS - 1;
                     netbufWriteU8(&buf, (uint8_t)want_extra);
                     for (int e = 0; e < want_extra; e++) {
@@ -6817,10 +7271,13 @@ void netPoll(void) {
                         netbufWriteU8(&buf, gprev);
                         netbufWriteU8(&buf, ginput);
                     }
+                    /* Additive tail byte: voluntary permanent spectator join flag */
+                    netbufWriteU8(&buf, want_spec ? NET_HELLO_FLAG_SPECTATOR : 0u);
 
                     ENetPacket *packet = enet_packet_create(buf.data, buf.wp, ENET_PACKET_FLAG_RELIABLE);
                     enet_peer_send(event.peer, NET_CHAN_RELIABLE, packet);
                     NET_LOG("Sent hello packet to host (%d local seat(s)).", 1 + want_extra);
+                    s_hello_sent = true;
                 }
                 break;
             }
@@ -6836,7 +7293,16 @@ void netPoll(void) {
              * that peer had its HELLO ignored. */
             case ENET_EVENT_TYPE_DISCONNECT_TIMEOUT:
             case ENET_EVENT_TYPE_DISCONNECT: {
-                NET_LOG("Peer %s.", event.type == ENET_EVENT_TYPE_DISCONNECT_TIMEOUT ? "timed out" : "disconnected");
+                if (event.type == ENET_EVENT_TYPE_DISCONNECT_TIMEOUT) {
+                    /* (ENet resets the peer before it says so: its own clocks are gone) */
+                    const int ps = netPeerPrimarySlot(event.peer);
+                    const uint64_t heard = netIsHost() ? (ps >= 0 ? s_slot_heard_us[ps] : 0) : s_host_heard_us;
+                    NET_LOG("Peer timed out (slot %d, last heard %d ms ago%s).", netIsHost() ? ps : s_host_slot,
+                            heard ? (int)((sysGetMicroseconds() - heard) / 1000) : -1,
+                            sysGetMicroseconds() < s_stall_grace_until_us ? ", after a stall here" : "");
+                } else {
+                    NET_LOG("Peer disconnected.");
+                }
                 char departed_ip[64] = "";
                 enet_address_get_ip(&event.peer->address, departed_ip, sizeof(departed_ip));
                 netIceForgetPeer(departed_ip);
@@ -6859,7 +7325,7 @@ void netPoll(void) {
                     s_state = NET_STATE_OFFLINE;
                     netVoiceReset();
                 }
-                event.peer->data = NULL;
+                if (s_host == serviced) event.peer->data = NULL;   /* (its peers go with a destroyed host) */
                 break;
             }
             case ENET_EVENT_TYPE_NONE:
@@ -6899,5 +7365,6 @@ void netPoll(void) {
         NET_LOG("Still waiting for in-progress snapshot; repeating stage-ready request");
         netStageLoaded();
     }
+    netApplyLoadingTimeouts();
     netVoiceTick();
 }

@@ -4,6 +4,7 @@
 #include "gevr_hand_reload.h"
 #include "gevr_locomotion.h"
 #include "gevr_modoptic.h"
+#include "gevr_interp.h"
 #endif
 #include "system.h"
 #include <ultra64.h>
@@ -72,6 +73,7 @@
 #ifdef GEVR
 #include "gevr_ragdoll.h"
 #include "gevr_modblood.h"
+#include "gevr_blood.h"
 #endif
 #ifdef GEVR
 extern bool netIsActive(void);
@@ -241,8 +243,28 @@ Gfx * lvlPortalDebug7F0BDF10(Gfx * arg0);
 
 // end forward declarations
 
+#ifdef GEVR
+/* The guard-tick test hook (GEVR_TEST_TICKS=1, tools/gevr_split_playtest.py): chr.c counts
+ * the guard ticks and the ones that advanced a guard, lvlManageMpGame logs them every 600. */
+s32 g_gevrTestGuardTicks, g_gevrTestGuardAdvances;
+/* chr.c chrTick: this view repeats a frame another view has ticked (split screen) */
+s32 g_gevrRepeatView = FALSE;
+#endif
+
 s32 sub_GAME_7F0BD8F0(void)
 {
+#ifdef GEVR
+    /* Split screen (#391): whether this view draws the level's rooms. The watch clears
+     * the global while it is up (options.c draw_watch_current_page), which on a single
+     * screen hides nothing; split, the global is whichever view drew a watch last, and
+     * one player's watch emptied every other player's world. Each view asks after its
+     * own player's watch. */
+    extern int gevrLocalViewCount(void);   /* views on this screen, not players in the game (#377) */
+    if (gevrLocalViewCount() > 1 && g_CurrentPlayer != NULL)
+    {
+        return D_800483C0 || g_CurrentPlayer->outside_watch_menu;
+    }
+#endif
     return D_800483C0;
 }
 
@@ -326,6 +348,7 @@ void lvlStageLoad(s32 stage)
 
 #ifdef GEVR
     gevrRagdollReset();
+    gevrBloodReset();
 #endif
     g_CurrentStageToLoad = stage;
 
@@ -448,8 +471,11 @@ void lvlStageLoad(s32 stage)
         skySetStageNum(g_CurrentStageToLoad);
 
         // HACK: This method call is wrong. The function takes one argument, but the asm calls it without
-        // any arguments here.
-        init_watch_at_start_of_stage();
+        // any arguments here. Pass stage so WebAssembly call signatures match.
+        {
+            extern void init_watch_at_start_of_stage(int stage);
+            init_watch_at_start_of_stage(stage);
+        }
 
         sub_GAME_7F0C11FC(stage);
 
@@ -755,6 +781,7 @@ Gfx *lvlPortalDebug7F0BDF10(Gfx *gdl)
  * head's view (gevrLocalBarrelPlan): in stereo the gun is not the head, and
  * the head pass's on-screen list holds nothing beside or behind the player.
  */
+u32 g_gevrInterpDrawView;               /* gevr_interp.h: the view drawn now (its tag below) */
 static s32 s_gevrBarrelHand[2];         /* the local hands a pass traces this frame */
 static coord3d s_gevrBarrelOrigin[2];   /* and their barrels, world space */
 static coord3d s_gevrBarrelDir[2];
@@ -943,6 +970,10 @@ Gfx* lvlRender(Gfx* DL)
         extern bool netIsActive(void);
         extern int netGetLocalSlot(void);
         gevrVolumetricBeginFrame();
+        {
+            extern void gevrDlightFrame(s32 clockTicks);
+            gevrDlightFrame(g_ClockTimer);   /* #386: the lights' envelopes, explosions report in */
+        }
         if (g_ClockTimer > 0) {
             f32 dt = (g_ClockTimer < 15 ? (f32)g_ClockTimer : 15.0f) * (1.0f / 60.0f);
             g_gevrVolumetricTimeSec += dt;
@@ -968,6 +999,12 @@ Gfx* lvlRender(Gfx* DL)
             set_cur_player(0);
         }
         gevrStereoFrame(g_CurrentStageToLoad != LEVELID_TITLE);
+        {
+            /* a spectator's view, controls and Diorama (docs/spectator.md), once the
+             * frame's stereo is decided */
+            extern void gevrSpecFrame(void);
+            gevrSpecFrame();
+        }
     }
 #endif
     gSPSegment(DL++, SPSEGMENT_PHYSICAL, NULL);
@@ -989,9 +1026,13 @@ Gfx* lvlRender(Gfx* DL)
         s32 pcount;
 #ifdef GEVR
         s32 gevrScopeRec;
+        s32 gevrPropsTicked = FALSE;   /* a view this frame has advanced the guards */
 #endif
 
         pcount = getPlayerCount();
+#ifdef GEVR
+        g_gevrInterpDrawView = 0;
+#endif
 
         gSPClipRatio(DL++, FRUSTRATIO_2);
 
@@ -1070,10 +1111,36 @@ Gfx* lvlRender(Gfx* DL)
                 extern float gevrVrFov(void);
                 extern float gevrVrAspect(void);
 
-                if (g_gevrStereo)
+                /* the Diorama, in a headset or a flat screen's spectator's (docs/spectator.md):
+                 * the far plane past the whole table. A flat screen sees the arena at its own
+                 * size from metres off the table times the scale, so further still. */
                 {
-                    viSetFovY(gevrVrFov());
-                    viSetAspect(gevrVrAspect());
+                    extern int vr_mr_diorama_active(void);
+                    static f32 s_mrSavedZFar = 0.0f;
+                    const f32 dioFar = g_gevrStereo ? 35000.0f : 90000.0f;
+                    f32 zr[2];
+                    if (g_gevrStereo)
+                    {
+                        viSetFovY(gevrVrFov());
+                        viSetAspect(gevrVrAspect());
+                    }
+                    viGetZRange(zr);
+                    if (vr_mr_diorama_active())
+                    {
+                        if (s_mrSavedZFar <= 0.0f && zr[1] < 30000.0f)
+                        {
+                            s_mrSavedZFar = zr[1];
+                        }
+                        if (zr[1] < dioFar)
+                        {
+                            viSetZRange(zr[0], dioFar);
+                        }
+                    }
+                    else if (s_mrSavedZFar > 0.0f)
+                    {
+                        viSetZRange(zr[0], s_mrSavedZFar);
+                        s_mrSavedZFar = 0.0f;
+                    }
                 }
             }
             /* a hand firing well off the head's view gets its own pass first */
@@ -1089,6 +1156,10 @@ Gfx* lvlRender(Gfx* DL)
                     }
                 }
             }
+            /* frames between ticks: what follows is seen by this player's camera
+             * (docs/high-refresh.md; gevrInterpCamera names it, bondview2.c) */
+            gDPNoOpTag(DL++, GEVR_INTERP_TAG_VIEW(playernum));
+            g_gevrInterpDrawView = (u32)playernum;   /* the pools' first draws (gevrInterpFirstShow) */
 #endif
 
             DL = viClearZBufCurrentPlayer(DL);
@@ -1128,10 +1199,26 @@ Gfx* lvlRender(Gfx* DL)
             DL = viSetupScreensForNumPlayers(DL);
             DL = skyRender(DL);
             bgRoomVisibilityRelated();
+#ifdef GEVR
+            /* Split screen (#391): every view ticks the props for its camera, as the
+             * N64's multiplayer did; but its split screen never had guards, and each
+             * view advanced every guard again (two views, guards at double speed).
+             * Views after the first only place them for their camera (chr.c). */
+            {
+                extern s32 g_gevrRepeatView;
+                g_gevrRepeatView = gevrPropsTicked;
+                propsTick();
+                g_gevrRepeatView = FALSE;
+                gevrPropsTicked = TRUE;
+            }
+#else
             propsTick();
+#endif
             chraiUpdateOnscreenPropCount();
             chrpropUpdateAutoaimTarget();
 #ifdef GEVR
+            /* a gadget used this tick: what it is used on, in this view (chrprop.c) */
+            { extern void gevrGadgetUseFlush(void); gevrGadgetUseFlush(); }
             {
                 /* the hands a barrel pass traced this frame stay out (gevrLocalBarrelPlan) */
                 extern void chraiCheckUseHeldItem(s32 hand);
@@ -1167,6 +1254,7 @@ Gfx* lvlRender(Gfx* DL)
              * the same frame's matrices (bondview2.c gevrGripGestureTry) */
             { extern void gevrGripGestureTick(void); gevrGripGestureTick(); }
             { extern void gevrHandReloadTick(void); gevrHandReloadTick(); }
+            { extern void gevrMrRoomTick(void); gevrMrRoomTick(); }
 #endif
 
 #ifdef GEVR
@@ -1214,7 +1302,19 @@ Gfx* lvlRender(Gfx* DL)
             }
 
             propsTickPlayer();
+#ifdef GEVR
+            {
+                extern Gfx *gevrDlightBeginView(Gfx *gdl);
+                DL = gevrDlightBeginView(DL);   /* #386: this view's lights, before its rooms */
+            }
+#endif
             DL = bgLevelRender(DL);
+#ifdef GEVR
+            {
+                extern Gfx *gevrDlightEndView(Gfx *gdl);
+                DL = gevrDlightEndView(DL);
+            }
+#endif
 
             if (get_debug_portal_flag())
             {
@@ -1308,8 +1408,12 @@ Gfx* lvlRender(Gfx* DL)
                  * out of the scope's copy, which is drawn from another camera.
                  */
                 extern Gfx *gevrDrawNameTags(Gfx *gdl);
+                extern Gfx *gevrMrRoomRender(Gfx *gdl);
+                extern Gfx *gevrSpecHeldRender(Gfx *gdl);
 
                 DL = gevrDrawNameTags(DL);
+                DL = gevrMrRoomRender(DL);
+                DL = gevrSpecHeldRender(DL);   /* a spectator's plucked player, in the hand */
             }
 #endif
             if (get_debug_render_raster() == DEB_BOND_VIEW)
@@ -1547,9 +1651,24 @@ void lvlManageMpGame(void)
 #endif
     g_GlobalTimer += g_ClockTimer;
 #ifdef GEVR
+    {
+        /* the split-screen play test's guard ticks: a guard advances once a game tick
+         * however many views draw it (#391: two views, guards at double speed) */
+        extern char *getenv(const char *);
+        static s32 testTicks = -1, testNext;
+        if (testTicks < 0) { const char *e = getenv("GEVR_TEST_TICKS"); testTicks = e && e[0] == '1'; }
+        if (testTicks && g_GlobalTimer >= testNext)
+        {
+            sysLogPrintf(LOG_NOTE, "test-ticks: game %d views %d guard ticks %d advanced %d", g_GlobalTimer, getPlayerCount(),
+                         g_gevrTestGuardTicks, g_gevrTestGuardAdvances);
+            g_gevrTestGuardTicks = g_gevrTestGuardAdvances = 0;
+            testNext = g_GlobalTimer + 600;
+        }
+    }
     gevrVrStatsSimulation((unsigned)g_ClockTimer);
     gevrRagdollTick(g_ClockTimer);
     if (g_ClockTimer > 0) gevrModBloodTick();
+    if (g_CurrentStageToLoad != LEVELID_TITLE) gevrBloodTick(g_ClockTimer);
     { extern void gevrHordeTick(int ticks); gevrHordeTick(g_ClockTimer); }
     { extern void gevrArenaTick(s32 ticks); gevrArenaTick(g_ClockTimer); }
 #endif

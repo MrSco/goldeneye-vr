@@ -28,6 +28,9 @@ std::string fakeHttp(const char *method, const std::string &url, const std::stri
     if (m == "POST" && url.find("/joins") != std::string::npos) return R"({"id":"j1","joinToken":"jt"})";
     if (m == "POST") return R"({"code":"ABCDEFGH","ownerToken":"owner"})";
     if (m == "GET" && url.find("/joins") != std::string::npos) return R"({"requests":[]})";
+    // a game looked up by code before a join: ABCDEFGH is a browser's, BCDEFGHJ an older service's
+    if (m == "GET" && url.find("/ABCDEFGH?version=") != std::string::npos) return R"({"code":"ABCDEFGH","transport":"webrtc"})";
+    if (m == "GET" && url.find("/BCDEFGHJ?version=") != std::string::npos) return R"({"code":"BCDEFGHJ"})";
     if (m == "GET")
         return R"({"lobbies":[{"code":"ABCDEFGH","name":"A","stage":1,"weapons":2,"players":2,"maxPlayers":4,"phase":"warmup","flatPlayers":1,"vrOnly":false,"campaign":1,"dedicated":true,"handReloadOnly":true,"buttonPlayers":0},)"
                R"({"code":"BCDEFGHJ","name":"B","stage":1,"weapons":2,"players":1,"maxPlayers":4,"vrOnly":true}]})";
@@ -107,6 +110,15 @@ int main()
         Call created = waitCall([](const Call &x) { return x.method == "POST" && x.url == base(); });
         CHECK(created.body.find("\"vrOnly\":true") != std::string::npos);
         CHECK(created.body.find("\"campaign\":1") != std::string::npos);
+        CHECK(created.body.find("\"transport\"") == std::string::npos);   // no field from the launcher: juice
+        clearCalls();
+        c.command("create|public|A's game|26|1|2|4|1|1|both");   // a build with WebRTC: browsers see it
+        created = waitCall([](const Call &x) { return x.method == "POST" && x.url == base(); });
+        CHECK(created.body.find("\"transport\":\"both\"") != std::string::npos);
+        clearCalls();
+        c.command("create|public|A's game|26|1|2|4|1|1|bogus");
+        created = waitCall([](const Call &x) { return x.method == "POST" && x.url == base(); });
+        CHECK(!created.body.empty() && created.body.find("\"transport\"") == std::string::npos);
         clearCalls();
         c.command("refresh|1|1|4|0");   // switched off in the lobby: the next heartbeat says so
         Call beat = waitCall([](const Call &x) { return x.method == "PUT"; });
@@ -118,13 +130,32 @@ int main()
         c.command("list|26");   // the old command
         CHECK(waitCall([](const Call &x) { return x.method == "GET" && x.url == base() + "?version=26"; }).method == "GET");
         clearCalls();
+        c.command("list|26|0|0|both");   // a build with WebRTC: browser-hosted games too
+        CHECK(waitCall([](const Call &x) { return x.method == "GET" && x.url.find("transport=") != std::string::npos; }).url
+              == base() + "?version=26&inputClass=0&transport=both");
+        while (!c.event().empty()) {}
+        clearCalls();
+        // a join looks the game up first and says what its host speaks
+        auto joined = [&c]() {
+            for (int waited = 0; waited < 4000; waited += 20) {
+                const std::string e = c.event();
+                if (e.rfind("JOINED|", 0) == 0) return e;
+                if (e.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+            return std::string();
+        };
         c.command("join|abcdefgh|26|1");
         Call join = waitCall([](const Call &x) { return x.method == "POST" && x.url.find("/joins") != std::string::npos; });
         CHECK(join.url == base() + "/ABCDEFGH/joins");
         CHECK(join.body == "{\"version\":26,\"inputClass\":1}");
+        CHECK(waitCall([](const Call &x) { return x.method == "GET" && x.url == base() + "/ABCDEFGH?version=26"; }).method == "GET");
+        const std::string ev = joined();
+        CHECK(ev.size() > 7 && ev.substr(ev.size() - 7) == "|webrtc");   // a browser host: the launcher starts WebRTC
         clearCalls();
-        c.command("join|abcdefgh|26");
+        c.command("join|bcdefghj|26");
         CHECK(waitCall([](const Call &x) { return x.method == "POST" && x.url.find("/joins") != std::string::npos; }).body == "{\"version\":26}");
+        const std::string ev2 = joined();
+        CHECK(ev2.size() > 6 && ev2.substr(ev2.size() - 6) == "|juice");   // no transport said: juice, as before
         clearCalls();
         c.command("create|public|A's game|26|1|2|4");   // the old command: no field
         created = waitCall([](const Call &x) { return x.method == "POST" && x.url == base(); });

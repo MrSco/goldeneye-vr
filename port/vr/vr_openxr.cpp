@@ -44,6 +44,7 @@
 #include <cstring>
 #include <cmath>
 #include <vector>
+#include <string>
 #include <array>
 #include <algorithm>
 #include <chrono>
@@ -112,6 +113,7 @@
 #include "vr_log.h"
 #include "vr_hub.h"
 #include "vr_screen.h"
+#include "vr_mr.h"
 #include "gevr_render_size.h"
 #include "gevr_locomotion.h"
 #include "gevr_camera_collision.h"
@@ -167,6 +169,7 @@ do { \
 VRState g_vrState = {};
 static bool g_vrInitialized = false;
 extern "C" void vr_shutdown();
+extern "C" void vr_exit_teardown(void);
 
 // ============================================================================
 // GLOBAL STATE - others
@@ -193,6 +196,10 @@ static HGLRC g_xr_hglrc = nullptr;
 static HDC   g_xr_hdc   = nullptr;
 #endif
 extern SDL_Window *wnd;
+#ifndef GEVR_VISIONOS
+extern "C" void pcReportForeground(int active);   // port/pc/pc_reports.cpp
+void pcReportCleanExit(void);                      // port/pc/pc_reports.cpp
+#endif
 extern SDL_GLContext ctx;
 #endif
 #if defined(ANDROID) || defined(GEVR_VISIONOS)
@@ -469,11 +476,14 @@ enum class XrRuntimeType {
 static XrRuntimeType gActiveRuntime = XrRuntimeType::Unknown;
 
 bool is_meta_runtime = false;
-// GoldenEye: the curved virtual screen is a cylinder layer (VrScreenCurved).
+// GoldenEye: the curved virtual screen is a cylinder layer (VrScreenCurve).
 static bool g_cylinderSupported = false;
 // GoldenEye: the room's passthrough feed behind the virtual screen
 // (VrScreenPassthrough). Cleared again if creating it fails.
 static bool g_passthroughSupported = false;
+static bool g_sceneSupported = false;
+static bool g_sceneStorageSupported = false;   // XR_FB_spatial_entity_storage: queries name where the room is kept (local)
+static bool g_sceneMeshSupported = false;   // XR_META_spatial_entity_mesh: the room's scanned mesh (Quest 3)
 // Application SpaceWarp (XR_FB_space_warp): the runtime synthesizes every
 // other displayed frame from the app's motion vectors and depth, so the app
 // renders at half the display rate (vr_spacewarp_*, below).
@@ -710,6 +720,7 @@ static std::vector<const char*> vr_enumerate_extensions()
     extensionProperties.resize(extensionCount);
 
     LOGI("Found %u OpenXR extensions", extensionCount);
+    for (const auto& ext : extensionProperties) LOGI("  available: %s v%u", ext.extensionName, ext.extensionVersion);
 
     std::vector<const char*> enabledExts;
 
@@ -761,6 +772,35 @@ static std::vector<const char*> vr_enumerate_extensions()
             enabledExts.push_back(XR_FB_PASSTHROUGH_EXTENSION_NAME);
             g_passthroughSupported = true;
             LOGI("Extension enabled: %s", XR_FB_PASSTHROUGH_EXTENSION_NAME);
+        }
+    }
+    {
+        bool hasSpEnt = false, hasSpQuery = false, hasSpCont = false, hasScene = false, hasMesh = false, hasStorage = false;
+        for (const auto& ext : extensionProperties) {
+            if (std::strcmp(ext.extensionName, XR_FB_SPATIAL_ENTITY_STORAGE_EXTENSION_NAME) == 0) hasStorage = true;
+            if (std::strcmp(ext.extensionName, XR_META_SPATIAL_ENTITY_MESH_EXTENSION_NAME) == 0) hasMesh = true;
+            if (std::strcmp(ext.extensionName, XR_FB_SPATIAL_ENTITY_EXTENSION_NAME) == 0) hasSpEnt = true;
+            if (std::strcmp(ext.extensionName, XR_FB_SPATIAL_ENTITY_QUERY_EXTENSION_NAME) == 0) hasSpQuery = true;
+            if (std::strcmp(ext.extensionName, XR_FB_SPATIAL_ENTITY_CONTAINER_EXTENSION_NAME) == 0) hasSpCont = true;
+            if (std::strcmp(ext.extensionName, XR_FB_SCENE_EXTENSION_NAME) == 0) hasScene = true;
+        }
+        if (hasSpEnt && hasSpQuery && hasSpCont && hasScene) {
+            enabledExts.push_back(XR_FB_SPATIAL_ENTITY_EXTENSION_NAME);
+            enabledExts.push_back(XR_FB_SPATIAL_ENTITY_QUERY_EXTENSION_NAME);
+            enabledExts.push_back(XR_FB_SPATIAL_ENTITY_CONTAINER_EXTENSION_NAME);
+            enabledExts.push_back(XR_FB_SCENE_EXTENSION_NAME);
+            g_sceneSupported = true;
+            LOGI("Extensions enabled: XR_FB_scene + spatial entity query/container");
+            if (hasStorage) {
+                enabledExts.push_back(XR_FB_SPATIAL_ENTITY_STORAGE_EXTENSION_NAME);
+                g_sceneStorageSupported = true;
+                LOGI("Extension enabled: %s", XR_FB_SPATIAL_ENTITY_STORAGE_EXTENSION_NAME);
+            }
+            if (hasMesh) {
+                enabledExts.push_back(XR_META_SPATIAL_ENTITY_MESH_EXTENSION_NAME);
+                g_sceneMeshSupported = true;
+                LOGI("Extension enabled: %s", XR_META_SPATIAL_ENTITY_MESH_EXTENSION_NAME);
+            }
         }
     }
 
@@ -829,6 +869,19 @@ static bool vr_create_instance(const std::vector<const char*>& extensions)
     }
 
     LOGI("OpenXR instance created successfully");
+#if !defined(ANDROID) && !defined(GEVR_VISIONOS)
+    {
+        // PC VR: every exit() ends the session first, also the launcher's (its
+        // window close, Quit, the runtime closing the game), which runs before
+        // main.c registers cleanup. Registered after the crash reporter, so it
+        // runs before the reporter's own atexit.
+        static bool s_exitHooked = false;
+        if (!s_exitHooked) {
+            s_exitHooked = true;
+            atexit(vr_exit_teardown);
+        }
+    }
+#endif
     // Android too: the Steam Frame's APK runs on SteamVR, with its quirks (below)
     vr_detect_runtime();
 
@@ -1281,6 +1334,29 @@ static PFN_xrPassthroughLayerResumeFB pfnPassthroughLayerResumeFB = nullptr;
 
 static void vr_passthrough_create()
 {
+    /* Query ALPHA_BLEND environment support for future non-Meta MR headsets
+     * (Steam Frame, PICO, PCVR passthrough runtimes). */
+    {
+        uint32_t modeCount = 0;
+        bool hasAlpha = false;
+        if (XR_SUCCEEDED(xrEnumerateEnvironmentBlendModes(
+                g_vrState.instance, g_vrState.systemId,
+                XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 0, &modeCount, nullptr)) && modeCount > 0) {
+            std::vector<XrEnvironmentBlendMode> modes(modeCount);
+            if (XR_SUCCEEDED(xrEnumerateEnvironmentBlendModes(
+                    g_vrState.instance, g_vrState.systemId,
+                    XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, modeCount, &modeCount, modes.data()))) {
+                for (uint32_t i = 0; i < modeCount; ++i) {
+                    if (modes[i] == XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND) {
+                        hasAlpha = true;
+                        break;
+                    }
+                }
+            }
+        }
+        vr_mr_set_alpha_blend_supported(hasAlpha ? 1 : 0);
+    }
+
     if (!g_passthroughSupported) return;
 
     auto load = [](const char* name) -> PFN_xrVoidFunction {
@@ -1334,8 +1410,11 @@ static void vr_passthrough_create()
     LOGI("passthrough: initialized successfully (idle)");
 }
 
+static void vr_scene_destroy();
+
 static void vr_passthrough_destroy()
 {
+    vr_scene_destroy();
     if (g_passthroughLayer != XR_NULL_HANDLE) {
         if (pfnDestroyPassthroughLayerFB) pfnDestroyPassthroughLayerFB(g_passthroughLayer);
         g_passthroughLayer = XR_NULL_HANDLE;
@@ -1363,6 +1442,377 @@ static void vr_passthrough_set_active(bool active)
         if (pfnPassthroughPauseFB) pfnPassthroughPauseFB(g_passthrough);
         g_passthroughRunning = false;
         LOGI("passthrough: paused");
+    }
+}
+
+// ============================================================================
+// META QUEST SCENE API (XR_FB_scene) - Real Furniture, Tables & Walls
+// ============================================================================
+static PFN_xrQuerySpacesFB                 pfnQuerySpacesFB                 = nullptr;
+static PFN_xrRetrieveSpaceQueryResultsFB   pfnRetrieveSpaceQueryResultsFB   = nullptr;
+static PFN_xrSetSpaceComponentStatusFB     pfnSetSpaceComponentStatusFB     = nullptr;
+static PFN_xrGetSpaceComponentStatusFB     pfnGetSpaceComponentStatusFB     = nullptr;
+static PFN_xrGetSpaceContainerFB           pfnGetSpaceContainerFB           = nullptr;
+static PFN_xrGetSpaceBoundingBox2DFB       pfnGetSpaceBoundingBox2DFB       = nullptr;
+static PFN_xrGetSpaceBoundingBox3DFB       pfnGetSpaceBoundingBox3DFB       = nullptr;
+static PFN_xrGetSpaceSemanticLabelsFB      pfnGetSpaceSemanticLabelsFB      = nullptr;
+static PFN_xrGetSpaceTriangleMeshMETA      pfnGetSpaceTriangleMeshMETA      = nullptr;
+
+enum VrSceneState { SCENE_IDLE, SCENE_QUERY_ROOM, SCENE_QUERY_CHILDREN, SCENE_LOCATE, SCENE_DONE };
+static VrSceneState         g_sceneState = SCENE_IDLE;
+static XrAsyncRequestIdFB   g_sceneReqId = 0;
+static std::vector<XrSpace> g_sceneRoomSpaces;
+static std::vector<XrSpace> g_sceneChildSpaces;
+static int                  g_sceneRetryFrames = 0;
+static int                  g_sceneLocateFrames = 0;
+
+static void vr_scene_clear_spaces()
+{
+    for (XrSpace sp : g_sceneRoomSpaces)  if (sp != XR_NULL_HANDLE) xrDestroySpace(sp);
+    for (XrSpace sp : g_sceneChildSpaces) if (sp != XR_NULL_HANDLE) xrDestroySpace(sp);
+    g_sceneRoomSpaces.clear();
+    g_sceneChildSpaces.clear();
+}
+
+static void vr_scene_destroy()
+{
+    vr_scene_clear_spaces();
+    vr_mr_scene_clear();
+    g_sceneState = SCENE_IDLE;
+    g_sceneReqId = 0;
+    g_sceneRetryFrames = 0;
+    g_sceneLocateFrames = 0;
+}
+
+static void vr_scene_init_procs()
+{
+    if (!g_sceneSupported || g_vrState.instance == XR_NULL_HANDLE || pfnQuerySpacesFB != nullptr) return;
+    auto load = [](const char* name) -> PFN_xrVoidFunction {
+        PFN_xrVoidFunction fn = nullptr;
+        xrGetInstanceProcAddr(g_vrState.instance, name, &fn);
+        return fn;
+    };
+    pfnQuerySpacesFB               = (PFN_xrQuerySpacesFB)load("xrQuerySpacesFB");
+    pfnRetrieveSpaceQueryResultsFB = (PFN_xrRetrieveSpaceQueryResultsFB)load("xrRetrieveSpaceQueryResultsFB");
+    pfnSetSpaceComponentStatusFB   = (PFN_xrSetSpaceComponentStatusFB)load("xrSetSpaceComponentStatusFB");
+    pfnGetSpaceComponentStatusFB   = (PFN_xrGetSpaceComponentStatusFB)load("xrGetSpaceComponentStatusFB");
+    pfnGetSpaceContainerFB         = (PFN_xrGetSpaceContainerFB)load("xrGetSpaceContainerFB");
+    pfnGetSpaceBoundingBox2DFB     = (PFN_xrGetSpaceBoundingBox2DFB)load("xrGetSpaceBoundingBox2DFB");
+    pfnGetSpaceBoundingBox3DFB     = (PFN_xrGetSpaceBoundingBox3DFB)load("xrGetSpaceBoundingBox3DFB");
+    pfnGetSpaceSemanticLabelsFB    = (PFN_xrGetSpaceSemanticLabelsFB)load("xrGetSpaceSemanticLabelsFB");
+    if (g_sceneMeshSupported) {
+        pfnGetSpaceTriangleMeshMETA = (PFN_xrGetSpaceTriangleMeshMETA)load("xrGetSpaceTriangleMeshMETA");
+    }
+    if (!pfnQuerySpacesFB || !pfnRetrieveSpaceQueryResultsFB || !pfnGetSpaceSemanticLabelsFB) {
+        g_sceneSupported = false;
+    }
+}
+
+static void vr_scene_start_query()
+{
+    if (!g_sceneSupported || !g_vrState.sessionRunning || g_vrState.session == XR_NULL_HANDLE) return;
+    vr_scene_init_procs();
+    if (!g_sceneSupported || !pfnQuerySpacesFB) return;
+    vr_scene_clear_spaces();
+
+    // the room is kept on the headset: Horizon OS fails a query without saying where
+    // (XR_ERROR_VALIDATION_FAILURE), as Meta's XrSceneModel sample chains it
+    XrSpaceStorageLocationFilterInfoFB local{ XR_TYPE_SPACE_STORAGE_LOCATION_FILTER_INFO_FB };
+    local.location = XR_SPACE_STORAGE_LOCATION_LOCAL_FB;
+    XrSpaceComponentFilterInfoFB filter{ XR_TYPE_SPACE_COMPONENT_FILTER_INFO_FB };
+    filter.next = g_sceneStorageSupported ? &local : nullptr;
+    filter.componentType = XR_SPACE_COMPONENT_TYPE_ROOM_LAYOUT_FB;
+    XrSpaceQueryInfoFB query{ XR_TYPE_SPACE_QUERY_INFO_FB };
+    query.queryAction = XR_SPACE_QUERY_ACTION_LOAD_FB;
+    query.maxResultCount = 16;
+    query.timeout = 0;
+    query.filter = reinterpret_cast<const XrSpaceFilterInfoBaseHeaderFB*>(&filter);
+    XrResult r = pfnQuerySpacesFB(g_vrState.session, reinterpret_cast<const XrSpaceQueryInfoBaseHeaderFB*>(&query), &g_sceneReqId);
+    if (XR_SUCCEEDED(r)) {
+        g_sceneState = SCENE_QUERY_ROOM;
+        LOGI("scene: started room layout query");
+    } else {
+        LOGI("scene: room query unavailable (%d); using floor fallback", (int)r);
+        g_sceneState = SCENE_IDLE;
+        g_sceneRetryFrames = 360;
+    }
+}
+
+static void vr_scene_query_children_or_volumes(const std::vector<XrUuidEXT>& uuids)
+{
+    if (!g_sceneSupported || !pfnQuerySpacesFB || g_vrState.session == XR_NULL_HANDLE) return;
+    XrSpaceQueryInfoFB query{ XR_TYPE_SPACE_QUERY_INFO_FB };
+    query.queryAction = XR_SPACE_QUERY_ACTION_LOAD_FB;
+    query.maxResultCount = 64;
+    query.timeout = 0;
+    XrSpaceStorageLocationFilterInfoFB local{ XR_TYPE_SPACE_STORAGE_LOCATION_FILTER_INFO_FB };
+    local.location = XR_SPACE_STORAGE_LOCATION_LOCAL_FB;
+    XrSpaceUuidFilterInfoFB uuidFilter{ XR_TYPE_SPACE_UUID_FILTER_INFO_FB };
+    XrSpaceComponentFilterInfoFB compFilter{ XR_TYPE_SPACE_COMPONENT_FILTER_INFO_FB };
+    uuidFilter.next = g_sceneStorageSupported ? &local : nullptr;
+    compFilter.next = g_sceneStorageSupported ? &local : nullptr;
+    if (!uuids.empty()) {
+        uuidFilter.uuidCount = (uint32_t)uuids.size();
+        uuidFilter.uuids = const_cast<XrUuidEXT*>(uuids.data());
+        query.filter = reinterpret_cast<const XrSpaceFilterInfoBaseHeaderFB*>(&uuidFilter);
+    } else {
+        compFilter.componentType = XR_SPACE_COMPONENT_TYPE_BOUNDED_3D_FB;
+        query.filter = reinterpret_cast<const XrSpaceFilterInfoBaseHeaderFB*>(&compFilter);
+    }
+    XrResult r = pfnQuerySpacesFB(g_vrState.session, reinterpret_cast<const XrSpaceQueryInfoBaseHeaderFB*>(&query), &g_sceneReqId);
+    if (XR_SUCCEEDED(r)) {
+        g_sceneState = SCENE_QUERY_CHILDREN;
+    } else {
+        g_sceneState = SCENE_DONE;
+    }
+}
+
+static void vr_scene_enable_locatable(XrSpace sp)
+{
+    if (!pfnGetSpaceComponentStatusFB || !pfnSetSpaceComponentStatusFB) return;
+    XrSpaceComponentStatusFB st{ XR_TYPE_SPACE_COMPONENT_STATUS_FB };
+    if (XR_SUCCEEDED(pfnGetSpaceComponentStatusFB(sp, XR_SPACE_COMPONENT_TYPE_LOCATABLE_FB, &st)) && !st.enabled) {
+        XrSpaceComponentStatusSetInfoFB info{ XR_TYPE_SPACE_COMPONENT_STATUS_SET_INFO_FB };
+        info.componentType = XR_SPACE_COMPONENT_TYPE_LOCATABLE_FB;
+        info.enabled = XR_TRUE;
+        info.timeout = 0;
+        XrAsyncRequestIdFB req = 0;
+        pfnSetSpaceComponentStatusFB(sp, &info, &req);
+    }
+}
+
+static void vr_scene_on_event(const XrEventDataBaseHeader* baseEvent)
+{
+    if (!g_sceneSupported || !baseEvent) return;
+    if (baseEvent->type == XR_TYPE_EVENT_DATA_SPACE_QUERY_RESULTS_AVAILABLE_FB) {
+        const auto* ev = reinterpret_cast<const XrEventDataSpaceQueryResultsAvailableFB*>(baseEvent);
+        if (ev->requestId != g_sceneReqId || !pfnRetrieveSpaceQueryResultsFB) return;
+        XrSpaceQueryResultsFB res{ XR_TYPE_SPACE_QUERY_RESULTS_FB };
+        if (XR_FAILED(pfnRetrieveSpaceQueryResultsFB(g_vrState.session, ev->requestId, &res)) || res.resultCountOutput == 0) return;
+        std::vector<XrSpaceQueryResultFB> items(res.resultCountOutput);
+        res.resultCapacityInput = (uint32_t)items.size();
+        res.results = items.data();
+        if (XR_FAILED(pfnRetrieveSpaceQueryResultsFB(g_vrState.session, ev->requestId, &res))) return;
+        for (uint32_t i = 0; i < res.resultCountOutput; i++) {
+            if (g_sceneState == SCENE_QUERY_ROOM) g_sceneRoomSpaces.push_back(items[i].space);
+            else if (g_sceneState == SCENE_QUERY_CHILDREN) {
+                vr_scene_enable_locatable(items[i].space);
+                g_sceneChildSpaces.push_back(items[i].space);
+            }
+        }
+    } else if (baseEvent->type == XR_TYPE_EVENT_DATA_SPACE_QUERY_COMPLETE_FB) {
+        const auto* ev = reinterpret_cast<const XrEventDataSpaceQueryCompleteFB*>(baseEvent);
+        if (ev->requestId != g_sceneReqId) return;
+        if (g_sceneState == SCENE_QUERY_ROOM) {
+            std::vector<XrUuidEXT> childUuids;
+            if (pfnGetSpaceContainerFB) {
+                for (XrSpace sp : g_sceneRoomSpaces) {
+                    XrSpaceContainerFB cont{ XR_TYPE_SPACE_CONTAINER_FB };
+                    if (XR_SUCCEEDED(pfnGetSpaceContainerFB(g_vrState.session, sp, &cont)) && cont.uuidCountOutput > 0) {
+                        const size_t base = childUuids.size();
+                        childUuids.resize(base + cont.uuidCountOutput);
+                        cont.uuidCapacityInput = cont.uuidCountOutput;
+                        cont.uuids = childUuids.data() + base;
+                        if (XR_FAILED(pfnGetSpaceContainerFB(g_vrState.session, sp, &cont))) childUuids.resize(base);
+                    }
+                }
+            }
+            vr_scene_query_children_or_volumes(childUuids);
+        } else if (g_sceneState == SCENE_QUERY_CHILDREN) {
+            g_sceneState = SCENE_LOCATE;
+            g_sceneLocateFrames = 0;
+            LOGI("scene: retrieved %zu room entities", g_sceneChildSpaces.size());
+        }
+    }
+}
+
+// The room's scanned mesh (the GLOBAL_MESH entity) into play space, for the Diorama's
+// figures (docs/mixed-reality.md): 1 loaded, 0 not ready yet (its component is being
+// switched on), -1 none.
+static int vr_scene_load_mesh(XrSpace sp, const XrPosef& pose)
+{
+    if (!pfnGetSpaceTriangleMeshMETA) return -1;
+    if (pfnGetSpaceComponentStatusFB) {
+        XrSpaceComponentStatusFB st{ XR_TYPE_SPACE_COMPONENT_STATUS_FB };
+        const XrResult rs = pfnGetSpaceComponentStatusFB(sp, XR_SPACE_COMPONENT_TYPE_TRIANGLE_MESH_META, &st);
+        if (XR_FAILED(rs)) { LOGI("scene: room mesh component status %d", (int)rs); return -1; }
+        if (!st.enabled) {
+            if (!st.changePending && pfnSetSpaceComponentStatusFB) {
+                XrSpaceComponentStatusSetInfoFB info{ XR_TYPE_SPACE_COMPONENT_STATUS_SET_INFO_FB };
+                info.componentType = XR_SPACE_COMPONENT_TYPE_TRIANGLE_MESH_META;
+                info.enabled = XR_TRUE;
+                info.timeout = 0;
+                XrAsyncRequestIdFB req = 0;
+                if (XR_FAILED(pfnSetSpaceComponentStatusFB(sp, &info, &req))) return -1;
+            }
+            return 0;
+        }
+    }
+    XrSpaceTriangleMeshGetInfoMETA info{ XR_TYPE_SPACE_TRIANGLE_MESH_GET_INFO_META };
+    XrSpaceTriangleMeshMETA mesh{ XR_TYPE_SPACE_TRIANGLE_MESH_META };
+    if (XR_FAILED(pfnGetSpaceTriangleMeshMETA(sp, &info, &mesh)) || mesh.vertexCountOutput < 3 || mesh.indexCountOutput < 3) return -1;
+    std::vector<XrVector3f> verts(mesh.vertexCountOutput);
+    std::vector<uint32_t> indices(mesh.indexCountOutput);
+    mesh.vertexCapacityInput = (uint32_t)verts.size();
+    mesh.vertices = verts.data();
+    mesh.indexCapacityInput = (uint32_t)indices.size();
+    mesh.indices = indices.data();
+    if (XR_FAILED(pfnGetSpaceTriangleMeshMETA(sp, &info, &mesh))) return -1;
+    std::vector<float> play((size_t)mesh.vertexCountOutput * 3);
+    const float x = pose.orientation.x, y = pose.orientation.y, z = pose.orientation.z, w = pose.orientation.w;
+    for (uint32_t i = 0; i < mesh.vertexCountOutput; i++) {
+        const float lx = verts[i].x, ly = verts[i].y, lz = verts[i].z;
+        const float tx = 2.0f * (y * lz - z * ly);
+        const float ty = 2.0f * (z * lx - x * lz);
+        const float tz = 2.0f * (x * ly - y * lx);
+        play[i * 3 + 0] = pose.position.x + lx + w * tx + (y * tz - z * ty);
+        play[i * 3 + 1] = pose.position.y + ly + w * ty + (z * tx - x * tz);
+        play[i * 3 + 2] = pose.position.z + lz + w * tz + (x * ty - y * tx);
+    }
+    vr_mr_scene_set_mesh(play.data(), (int)mesh.vertexCountOutput, indices.data(), (int)mesh.indexCountOutput);
+    LOGI("scene: room mesh, %u vertices, %u triangles", mesh.vertexCountOutput, mesh.indexCountOutput / 3);
+    return 1;
+}
+
+static void vr_scene_extract_surfaces(XrTime time)
+{
+    if (g_vrState.playSpace == XR_NULL_HANDLE || g_sceneChildSpaces.empty()) { g_sceneState = SCENE_DONE; return; }
+    // Wait for every entity to locate first: their locatable components switch on a
+    // moment after the query (vr_scene_enable_locatable), and taking the room at the
+    // first one found left out the rest (1 of 114 on a Quest 3). Up to 2 s.
+    ++g_sceneLocateFrames;
+    {
+        int ready = 0;
+        for (XrSpace sp : g_sceneChildSpaces) {
+            XrSpaceLocation loc{ XR_TYPE_SPACE_LOCATION };
+            if (XR_SUCCEEDED(xrLocateSpace(sp, g_vrState.playSpace, time, &loc))
+                && (loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) ready++;
+        }
+        if (ready < (int)g_sceneChildSpaces.size() && g_sceneLocateFrames < 240) return;
+    }
+    vr_mr_scene_clear();
+    int located = 0;
+    bool meshPending = false;
+    std::string labelTally;   // for the log: each kind of thing once, in the order found
+    auto xformPt = [](const XrPosef& pose, float lx, float ly, float lz, float out[3]) {
+        const float x = pose.orientation.x, y = pose.orientation.y, z = pose.orientation.z, w = pose.orientation.w;
+        const float tx = 2.0f * (y * lz - z * ly);
+        const float ty = 2.0f * (z * lx - x * lz);
+        const float tz = 2.0f * (x * ly - y * lx);
+        out[0] = pose.position.x + lx + w * tx + (y * tz - z * ty);
+        out[1] = pose.position.y + ly + w * ty + (z * tx - x * tz);
+        out[2] = pose.position.z + lz + w * tz + (x * ty - y * tx);
+    };
+    for (XrSpace sp : g_sceneChildSpaces) {
+        XrSpaceLocation loc{ XR_TYPE_SPACE_LOCATION };
+        if (XR_FAILED(xrLocateSpace(sp, g_vrState.playSpace, time, &loc))) continue;
+        const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+        if ((loc.locationFlags & need) != need) continue;
+        located++;
+
+        char labelBuf[128] = "";
+        if (pfnGetSpaceSemanticLabelsFB) {
+            XrSemanticLabelsFB sem{ XR_TYPE_SEMANTIC_LABELS_FB };
+            sem.bufferCapacityInput = sizeof(labelBuf) - 1;
+            sem.buffer = labelBuf;
+            if (XR_SUCCEEDED(pfnGetSpaceSemanticLabelsFB(g_vrState.session, sp, &sem)) && sem.bufferCountOutput < sizeof(labelBuf)) {
+                labelBuf[sem.bufferCountOutput] = '\0';
+            }
+        }
+        const bool isWall = std::strstr(labelBuf, "WALL") != nullptr || std::strstr(labelBuf, "DOOR") != nullptr || std::strstr(labelBuf, "WINDOW") != nullptr;
+        const bool isFloor = std::strstr(labelBuf, "FLOOR") != nullptr;
+        const bool isCeiling = std::strstr(labelBuf, "CEILING") != nullptr;
+        if (isCeiling) continue;
+        if (labelBuf[0] && labelTally.find(labelBuf) == std::string::npos && labelTally.size() < 400) {
+            labelTally += labelTally.empty() ? "" : " ";
+            labelTally += labelBuf;
+        }
+        if (std::strstr(labelBuf, "GLOBAL_MESH") != nullptr) {
+            const int got = vr_scene_load_mesh(sp, loc.pose);
+            if (got == 0) meshPending = true;
+            if (got < 0 && g_sceneLocateFrames % 60 == 0) LOGI("scene: the room mesh could not be read");
+            continue;
+        }
+
+        /* Try 3D furniture volume first (tables, desks, couches, beds, storage, etc.) */
+        XrRect3DfFB box3{};
+        if (!isWall && !isFloor && pfnGetSpaceBoundingBox3DFB && XR_SUCCEEDED(pfnGetSpaceBoundingBox3DFB(g_vrState.session, sp, &box3)) && box3.extent.width > 0.05f && box3.extent.height > 0.05f) {
+            float corners[8][3];
+            int ci = 0;
+            for (int ix = 0; ix < 2; ix++) for (int iy = 0; iy < 2; iy++) for (int iz = 0; iz < 2; iz++) {
+                xformPt(loc.pose, box3.offset.x + ix * box3.extent.width, box3.offset.y + iy * box3.extent.height, box3.offset.z + iz * box3.extent.depth, corners[ci++]);
+            }
+            float minY = 1e9f, maxY = -1e9f, cx = 0.0f, cz = 0.0f;
+            for (int k = 0; k < 8; k++) { minY = std::min(minY, corners[k][1]); maxY = std::max(maxY, corners[k][1]); cx += corners[k][0]; cz += corners[k][2]; }
+            cx *= 0.125f; cz *= 0.125f;
+            float ex[3], ez[3];
+            xformPt(loc.pose, 1.0f, 0.0f, 0.0f, ex); ex[0] -= loc.pose.position.x; ex[2] -= loc.pose.position.z;
+            const float yaw = (ex[0] * ex[0] + ex[2] * ex[2] > 1e-4f) ? (float)std::atan2((double)ex[2], (double)ex[0]) : 0.0f;
+            const float c = std::cos(yaw), sn = std::sin(yaw);
+            float hx = 0.0f, hz = 0.0f;
+            for (int k = 0; k < 8; k++) {
+                const float dx = corners[k][0] - cx, dz = corners[k][2] - cz;
+                hx = std::max(hx, std::fabs( dx * c + dz * sn));
+                hz = std::max(hz, std::fabs(-dx * sn + dz * c));
+            }
+            (void)ez;
+            vr_mr_scene_add_platform(cx, maxY, cz, hx, hz, yaw, maxY - minY, 0);
+            if (g_sceneLocateFrames < 1000)   // (once a scene) what the Diorama's tables are
+                LOGI("scene:   %s top %.2f m at (%.2f, %.2f), %.2f x %.2f m", labelBuf[0] ? labelBuf : "?", maxY, cx, cz, 2.0f * hx, 2.0f * hz);
+            continue;
+        }
+
+        /* 2D plane (floor, tabletop surface, or wall face) */
+        XrRect2Df box2{};
+        if (pfnGetSpaceBoundingBox2DFB && XR_SUCCEEDED(pfnGetSpaceBoundingBox2DFB(g_vrState.session, sp, &box2)) && box2.extent.width > 0.05f && box2.extent.height > 0.05f) {
+            float c0[3], c1[3], c2[3], c3[3];
+            xformPt(loc.pose, box2.offset.x,                    box2.offset.y,                     0.0f, c0);
+            xformPt(loc.pose, box2.offset.x + box2.extent.width, box2.offset.y,                    0.0f, c1);
+            xformPt(loc.pose, box2.offset.x + box2.extent.width, box2.offset.y + box2.extent.height, 0.0f, c2);
+            xformPt(loc.pose, box2.offset.x,                    box2.offset.y + box2.extent.height, 0.0f, c3);
+            const float minY = std::min({ c0[1], c1[1], c2[1], c3[1] });
+            const float maxY = std::max({ c0[1], c1[1], c2[1], c3[1] });
+            if (isWall || (maxY - minY) > 0.35f) {
+                const float dx01 = c1[0] - c0[0], dz01 = c1[2] - c0[2];
+                const float dx03 = c3[0] - c0[0], dz03 = c3[2] - c0[2];
+                if (dx01 * dx01 + dz01 * dz01 >= dx03 * dx03 + dz03 * dz03) {
+                    vr_mr_scene_add_wall(c0[0], c0[2], c1[0], c1[2], minY, maxY);
+                } else {
+                    vr_mr_scene_add_wall(c0[0], c0[2], c3[0], c3[2], minY, maxY);
+                }
+            } else {
+                const float cx = 0.25f * (c0[0] + c1[0] + c2[0] + c3[0]);
+                const float cz = 0.25f * (c0[2] + c1[2] + c2[2] + c3[2]);
+                const float yaw = (float)std::atan2((double)(c1[2] - c0[2]), (double)(c1[0] - c0[0]));
+                const float c = std::cos(yaw), sn = std::sin(yaw);
+                float hx = 0.0f, hz = 0.0f;
+                const float* pts[4] = { c0, c1, c2, c3 };
+                for (int k = 0; k < 4; k++) {
+                    const float dx = pts[k][0] - cx, dz = pts[k][2] - cz;
+                    hx = std::max(hx, std::fabs( dx * c + dz * sn));
+                    hz = std::max(hz, std::fabs(-dx * sn + dz * c));
+                }
+                if (isFloor) vr_mr_scene_set_floor_y(maxY);
+                vr_mr_scene_add_platform(cx, maxY, cz, hx, hz, yaw, 0.06f, isFloor ? 1 : 0);
+            }
+        }
+    }
+    // (the mesh's component may take a moment to switch on: up to 1 s more)
+    if (!meshPending || g_sceneLocateFrames > 360) {
+        LOGI("scene: located %d entities -> %d platforms, %d walls, %d mesh triangles (%s)", located,
+             vr_mr_scene_platform_count(), vr_mr_scene_wall_count(), vr_mr_scene_mesh_tri_count(), labelTally.c_str());
+        g_sceneState = SCENE_DONE;
+    }
+}
+
+static void vr_scene_tick(XrTime time)
+{
+    if (!g_sceneSupported || !g_vrState.sessionRunning) return;
+    if (g_sceneState == SCENE_IDLE) {
+        if (g_sceneRetryFrames > 0) { g_sceneRetryFrames--; return; }
+        if (vr_mr_mode() != GEVR_MR_OFF) vr_scene_start_query();
+    } else if (g_sceneState == SCENE_LOCATE) {
+        vr_scene_extract_surfaces(time);
     }
 }
 
@@ -1730,6 +2180,7 @@ extern "C" int vr_spacewarp_setting_on(void)
 
 static bool vr_spacewarp_wanted(void)
 {
+    if (vr_mr_active()) return false;
     return g_swOverride >= 0 ? g_swOverride != 0 : vr_spacewarp_setting_on() != 0;
 }
 
@@ -2344,12 +2795,13 @@ static void vr_update_scope_swapchain(int hand, GLuint srcTex)
 // ============================================================================
 float VrScreenDistance = 2.5f;  // metres in front of the eyes when (re)centred
 float VrScreenFov      = 60.0f; // degrees of horizontal view the screen spans at that distance
-int   VrScreenCurved   = 0;     // 1 = a cylinder section around the viewer instead of a flat quad
+float VrScreenCurve    = 0.0f;  // 0 flat quad .. 1 a cylinder centred on the viewer (vr_screen_arc)
 int   VrScreenPassthrough = 0;  // 1 = room passthrough feed behind the 2D screen, 0 = black void
 float VrScreenHeight   = 0.0f;  // metres above (+) or below eye level when (re)centred
 
 extern "C" int vr_passthrough_supported(void) {
-    return (g_passthroughSupported && g_passthroughLayer != XR_NULL_HANDLE) ? 1 : 0;
+    if (g_passthroughSupported && g_passthroughLayer != XR_NULL_HANDLE) return 1;
+    return vr_mr_backend() == GEVR_MR_BACKEND_ALPHA_BLEND ? 1 : 0;
 }
 
 static XrSwapchain g_screenSwapchain = XR_NULL_HANDLE;
@@ -2522,7 +2974,8 @@ extern "C" void vr_screen_recenter(void)
 // angle as an arc), from the distance and the degrees of view it spans.
 static float vr_screen_width(void)
 {
-    return 2.0f * VrScreenDistance * tanf(VrScreenFov * 0.5f * 3.14159265f / 180.0f);
+    const float fov = VrScreenFov < VR_SCREEN_FOV_FLAT_MAX ? VrScreenFov : VR_SCREEN_FOV_FLAT_MAX;
+    return 2.0f * VrScreenDistance * tanf(fov * 0.5f * 3.14159265f / 180.0f);
 }
 
 // The launcher's sidebar (vr_screen_set_width_scale): the quad shown and pointed
@@ -2531,6 +2984,32 @@ static float vr_screen_width(void)
 static float g_screenWidthScale = 1.0f;
 static float vr_screen_shown_width(void) { return vr_screen_width() * g_screenWidthScale; }
 static float vr_screen_shown_angle(void) { return VrScreenFov * g_screenWidthScale * 3.14159265f / 180.0f; }
+
+// The curved screen (VrScreenCurve): a cylinder of radius distance / curve, its axis
+// that far back from the screen's centre toward the viewer (behind them when the curve
+// is under 1), its arc as wide as the screen's angle of view from the viewer. At 1 the
+// viewer is on the axis and the arc is the angle itself (the cylinder this always was).
+static float vr_screen_curve_amount(void)
+{
+    if (!g_cylinderSupported) return 0.0f;
+    return VrScreenCurve < 0.0f ? 0.0f : VrScreenCurve > 1.0f ? 1.0f : VrScreenCurve;
+}
+static bool vr_screen_curved(void) { return vr_screen_curve_amount() >= 0.02f; }
+static void vr_screen_arc(float* radius, float* angle)
+{
+    const float d = VrScreenDistance;
+    const float r = d / vr_screen_curve_amount();
+    const float half = 0.5f * vr_screen_shown_angle();            // from the viewer
+    // the arc's half angle phi whose edge the viewer sees at `half`: the edge
+    // (r sin phi, r cos phi) about the axis, the viewer r - d in front of it
+    float lo = 0.0f, hi = 3.14159265f;
+    for (int i = 0; i < 40; i++) {
+        const float phi = 0.5f * (lo + hi);
+        if (atan2f(r * sinf(phi), r * cosf(phi) - (r - d)) < half) lo = phi; else hi = phi;
+    }
+    *radius = r;
+    *angle = lo + hi;   // twice the half angle
+}
 extern "C" void vr_screen_set_width_scale(float scale)
 {
     g_screenWidthScale = scale < 1.0f ? 1.0f : scale > 2.0f ? 2.0f : scale;
@@ -2543,6 +3022,48 @@ static void vr_screen_head(float out[3])
     out[0] = (l.position.x + r.position.x) * 0.5f;
     out[1] = (l.position.y + r.position.y) * 0.5f;
     out[2] = (l.position.z + r.position.z) * 0.5f;
+}
+
+/*
+ * The watch (#385): the screen it opens on is world-locked where it was last
+ * placed (the level start, a cutscene, a recenter), so a player who has turned
+ * round in the room since found the watch beside or behind them. Opening it
+ * places the screen in front of the head once, then it stays put (a screen
+ * that follows the head is nauseating, user 2026-10-04). A screen already
+ * within maxDeg of where the head looks, at about the usual distance and
+ * height, is left where it is, so the watch does not jump for nothing.
+ */
+static void vr_screen_face_head(void);
+extern "C" void vr_screen_recenter_unless_in_view(float maxDeg)
+{
+    if (!g_screenPlaced || g_screenProvisional) {
+        vr_screen_recenter();
+        return;
+    }
+    const XrQuaternionf& q = g_frameViews[0].pose.orientation;
+    float fx = -2.0f * (q.x * q.z + q.w * q.y);
+    float fz = -(1.0f - 2.0f * (q.x * q.x + q.y * q.y));
+    float flen = sqrtf(fx * fx + fz * fz);
+    float h[3];
+    vr_screen_head(h);
+    const float dx = g_screenPose.position.x - h[0];
+    const float dy = g_screenPose.position.y - h[1];
+    const float dz = g_screenPose.position.z - h[2];
+    const float dlen = sqrtf(dx * dx + dz * dz);
+    bool keep = flen >= 0.05f && dlen >= 0.5f * VrScreenDistance && dlen <= 2.0f * VrScreenDistance
+             && fabsf(dy - VrScreenHeight) <= 0.4f;
+    float deg = 180.0f;
+    if (keep) {
+        float c = (fx * dx + fz * dz) / (flen * dlen);
+        if (c > 1.0f) c = 1.0f;
+        if (c < -1.0f) c = -1.0f;
+        deg = (float)(acos((double)c) * (180.0 / 3.14159265358979));
+        keep = deg <= maxDeg;
+    }
+    LOGI("screen: watch opens, screen %.0f deg off the view, %.2f m away -> %s",
+         deg, dlen, keep ? "left there" : "placed in front");
+    if (!keep) vr_screen_recenter();
+    else vr_screen_face_head();   // a step aside since: still square to the eye
 }
 
 // Face the screen back at the head from where it is now (level: yaw only).
@@ -2673,16 +3194,18 @@ static bool vr_screen_hit(int hand, float *u, float *v, float o[3])
     const float cy = cosf(g_screenYaw), sy = sinf(g_screenYaw);
     const float aspect = (float)g_screenW / (float)g_screenH;
 
-    if (VrScreenCurved && g_cylinderSupported) {
+    if (vr_screen_curved()) {
+        float arcR, arcAngle;
+        vr_screen_arc(&arcR, &arcAngle);
         // cylinder centre: back from the screen centre toward the viewer
-        const float c[3] = { g_screenPose.position.x + sy * VrScreenDistance,
+        const float c[3] = { g_screenPose.position.x + sy * arcR,
                              g_screenPose.position.y,
-                             g_screenPose.position.z + cy * VrScreenDistance };
+                             g_screenPose.position.z + cy * arcR };
         // into the cylinder's frame (rotate by -yaw about Y)
         const float rx = o[0] - c[0], ry = o[1] - c[1], rz = o[2] - c[2];
         const float lo[3] = { cy * rx - sy * rz, ry, sy * rx + cy * rz };
         const float ld[3] = { cy * dir[0] - sy * dir[2], dir[1], sy * dir[0] + cy * dir[2] };
-        const float r = VrScreenDistance;
+        const float r = arcR;
         const float A = ld[0] * ld[0] + ld[2] * ld[2];
         const float B = 2.0f * (lo[0] * ld[0] + lo[2] * ld[2]);
         const float C = lo[0] * lo[0] + lo[2] * lo[2] - r * r;
@@ -2691,7 +3214,7 @@ static bool vr_screen_hit(int hand, float *u, float *v, float o[3])
         const float t = (-B + sqrtf(disc)) / (2.0f * A);
         if (t <= 0.0f) { g_ptrMissReason[hand] = 3; return false; }
         const float hx = lo[0] + ld[0] * t, hy = lo[1] + ld[1] * t, hz = lo[2] + ld[2] * t;
-        const float angle = vr_screen_shown_angle();
+        const float angle = arcAngle;
         const float height = r * angle / aspect;
         *u = 0.5f + vr_atan2f(hx, -hz) / angle;
         *v = 0.5f - hy / height;
@@ -2725,9 +3248,9 @@ static void vr_screen_uv_to_world(float u, float v, float out[3])
     const float aspect = (float)g_screenW / (float)g_screenH;
     float lx, ly, lz;           // in the screen's own frame, origin at its centre point's axis
     float bx, by, bz;           // origin of that frame
-    if (VrScreenCurved && g_cylinderSupported) {
-        const float r = VrScreenDistance;
-        const float angle = vr_screen_shown_angle();
+    if (vr_screen_curved()) {
+        float r, angle;
+        vr_screen_arc(&r, &angle);
         const float th = (u - 0.5f) * angle;
         lx = r * sinf(th);
         ly = (0.5f - v) * r * angle / aspect;
@@ -2815,6 +3338,10 @@ static void vr_pointer_update(void)
         }
     }
 }
+
+/* the hand whose pointer shows: the controller pressed last (a spectator's laser
+ * over the Diorama follows the menu laser's, gevr_spectator.c) */
+extern "C" int gevrVrPointerHand(void) { return g_ptrActive; }
 
 /*
  * The pointer for the front end's cursor (front.c) and the launcher: 0 = no
@@ -3666,7 +4193,31 @@ extern "C" void gevrVrSnapshotCameraPose(void)
     head.position = { (g_frameViews[0].pose.position.x + g_frameViews[1].pose.position.x) * 0.5f,
                       (g_frameViews[0].pose.position.y + g_frameViews[1].pose.position.y) * 0.5f,
                       (g_frameViews[0].pose.position.z + g_frameViews[1].pose.position.z) * 0.5f };
+    const float hp[3] = { head.position.x, head.position.y, head.position.z };
+    const float hq[4] = { head.orientation.x, head.orientation.y, head.orientation.z, head.orientation.w };
+    vr_mr_set_camera_head_pose(hp, hq);
     gevrVrSnapshotControllers(&head, g_sessionFocused ? 1 : 0);
+}
+
+// A play-space direction (a controller's velocity) in the game frame's camera
+// space: turned by the head the camera was taken from, as gevrPlayPoseToView
+// turns a pose (vr_input.cpp). The motion throw (bondview2.c, #384) used to go
+// through the controller's own turn (view = R_ctrl_cam R_ctrl_play^T v), which
+// mixed a steadied, game-frame turn with the raw newest one; during a flick the
+// wrist turns hundreds of degrees a second, and the difference turned the throw.
+extern "C" int gevrVrPlayDirToCamera(const float in[3], float out[3])
+{
+    if (!g_haveCameraViews) return 0;
+    const XrQuaternionf& h = g_cameraViews[0].pose.orientation;
+    if (h.x == 0.0f && h.y == 0.0f && h.z == 0.0f && h.w == 0.0f) return 0;
+    const float qx = -h.x, qy = -h.y, qz = -h.z, qw = h.w;
+    const float tx = 2.0f * (qy * in[2] - qz * in[1]);
+    const float ty = 2.0f * (qz * in[0] - qx * in[2]);
+    const float tz = 2.0f * (qx * in[1] - qy * in[0]);
+    out[0] = in[0] + qw * tx + (qy * tz - qz * ty);
+    out[1] = in[1] + qw * ty + (qz * tx - qx * tz);
+    out[2] = in[2] + qw * tz + (qx * ty - qy * tx);
+    return 1;
 }
 
 extern "C" int gevrVrFrameHeadPose(XrPosef *out)
@@ -4036,6 +4587,17 @@ static bool vr_locomotion_camera(const GevrPresentationCamera& source, float cei
     gevrClampCameraCeiling(s_presentedCamera.position);
     gevrFrameTimingCamera(s_presentedCamera.position);
     return true;
+}
+
+/* Frames between ticks (gevr_interp.h, docs/high-refresh.md): the XR frame's display
+ * time and period, and when the walk's newest pose is shown (0: no walk history), so
+ * what moves on its own is shown on the head's own delayed timeline. */
+extern "C" int gevrVrInterpClock(int64_t* now, int64_t* period, int64_t* latestPose)
+{
+    *now = (int64_t)g_frameState.predictedDisplayTime;
+    *period = (int64_t)g_frameState.predictedDisplayPeriod;
+    *latestPose = s_locomotion.count ? s_locomotion.poses[s_locomotion.count - 1].time : 0;
+    return *now > 0 && *period > 0;
 }
 
 extern "C" int gevrVrPresentationDelta(float out[16])
@@ -5910,7 +6472,7 @@ static void vr_submit_frame(XrFrameState& frameState, const std::array<XrView, 2
     g_screenPending = false;
     XrCompositionLayerQuad screenLayer = {XR_TYPE_COMPOSITION_LAYER_QUAD};
     XrCompositionLayerCylinderKHR screenCyl = {XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
-    const bool screenCurved = VrScreenCurved && g_cylinderSupported;
+    const bool screenCurved = vr_screen_curved();
     if (submitScreen) {
         screenLayer.layerFlags    = 0; // opaque
         screenLayer.space         = g_vrState.playSpace;
@@ -5935,16 +6497,18 @@ static void vr_submit_frame(XrFrameState& frameState, const std::array<XrView, 2
             // the arc's centre: VrScreenDistance behind the quad's pose along
             // its +Z (for the room screen, sin/cos of its yaw)
             screenCyl.pose = screenLayer.pose;
+            float arcR, arcAngle;
+            vr_screen_arc(&arcR, &arcAngle);
             {
-                float cx = 0.0f, cyy = 0.0f, cz = VrScreenDistance;
+                float cx = 0.0f, cyy = 0.0f, cz = arcR;
                 const XrQuaternionf& sq = screenLayer.pose.orientation;
                 rotvec(&cx, &cyy, &cz, sq.w, sq.x, sq.y, sq.z);
                 screenCyl.pose.position.x += cx;
                 screenCyl.pose.position.y += cyy;
                 screenCyl.pose.position.z += cz;
             }
-            screenCyl.radius       = VrScreenDistance;
-            screenCyl.centralAngle = vr_screen_shown_angle();
+            screenCyl.radius       = arcR;
+            screenCyl.centralAngle = arcAngle;
             screenCyl.aspectRatio  = (float)g_screenW / (float)g_screenH;
         }
     }
@@ -6000,7 +6564,11 @@ static void vr_submit_frame(XrFrameState& frameState, const std::array<XrView, 2
     const XrCompositionLayerBaseHeader* layers[20];   // passthrough, screen, eyes, five menus, two scopes, overlay, pointer, beam, spot, hud, room to spare
 
     const bool isScreenOnVoid = vr_screen_on_void();
-    const bool usePassthrough = VrScreenPassthrough && g_passthroughSupported && isScreenOnVoid && (g_passthroughLayer != XR_NULL_HANDLE);
+    const bool mrPassthrough = vr_mr_wants_passthrough() != 0;
+    const bool usePassthrough = (mrPassthrough || (VrScreenPassthrough && isScreenOnVoid))
+                                && g_passthroughSupported && (g_passthroughLayer != XR_NULL_HANDLE);
+    const bool useAlphaBlendEnv = (mrPassthrough || (VrScreenPassthrough && isScreenOnVoid)) && !usePassthrough
+                                  && vr_mr_backend() == GEVR_MR_BACKEND_ALPHA_BLEND;
     vr_passthrough_set_active(usePassthrough);
 
     XrCompositionLayerPassthroughFB passLayer{XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB};
@@ -6074,7 +6642,8 @@ static void vr_submit_frame(XrFrameState& frameState, const std::array<XrView, 2
         layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
     } else {
         quadSlot(SLOT_SCREEN, false, nullptr, nullptr);
-        if (isScreenOnVoid) layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        if (isScreenOnVoid || vr_mr_needs_transparent_eye())
+            layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
     }
     layers[numLayers++] = reinterpret_cast<const XrCompositionLayerBaseHeader *>(&layer);
 
@@ -6101,7 +6670,9 @@ static void vr_submit_frame(XrFrameState& frameState, const std::array<XrView, 2
 
     XrFrameEndInfo endInfo = {XR_TYPE_FRAME_END_INFO};
     endInfo.displayTime          = frameState.predictedDisplayTime;
-    endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    endInfo.environmentBlendMode = useAlphaBlendEnv
+        ? XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND
+        : XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
     if (screenAsOverlay) {
         layers[numLayers++] = screenCurved
             ? reinterpret_cast<const XrCompositionLayerBaseHeader*>(&screenCyl)
@@ -6167,6 +6738,18 @@ extern "C" void vr_poll_events(void)
                         (const XrEventDataSessionStateChanged*)baseEvent;
                 if (ssEvent->session != g_vrState.session) break;
                 LOGI("Session state changed: %d", (int)ssEvent->state);
+#if !defined(ANDROID) && !defined(GEVR_VISIONOS)
+                // PC VR: the crash-report foreground marker follows the headset's
+                // focus, as the Quest's onResume/onPause (MainActivity) and
+                // Klepton's below. Out of focus (the runtime's menu, the headset
+                // off) a run ended from outside is no crash (report 33ea72b8: the
+                // launcher left over Virtual Desktop, VISIBLE, then gone). A real
+                // crash still writes its own record (pcCrashRecord).
+                {
+                    const bool focused = ssEvent->state == XR_SESSION_STATE_FOCUSED;
+                    if (focused != g_sessionFocused) pcReportForeground(focused ? 1 : 0);
+                }
+#endif
                 g_sessionFocused = ssEvent->state == XR_SESSION_STATE_FOCUSED;
                 if (!g_sessionFocused) gevrVrLocomotionResetReason(GEVR_LOCO_RESET_SESSION);
 #if defined(ANDROID) && defined(GEVR_NATIVE_SERVICES)
@@ -6240,7 +6823,9 @@ extern "C" void vr_poll_events(void)
                 }
                 break;
             }
-            default: break;
+            default:
+                vr_scene_on_event(baseEvent);
+                break;
         }
     }
 }
@@ -6682,6 +7267,15 @@ static bool vr_locate_frame_poses(XrTime t, bool outside)
         return false;
     }
 
+    {
+        const float lp[3] = { g_frameViews[0].pose.position.x, g_frameViews[0].pose.position.y, g_frameViews[0].pose.position.z };
+        const float lq[4] = { g_frameViews[0].pose.orientation.x, g_frameViews[0].pose.orientation.y, g_frameViews[0].pose.orientation.z, g_frameViews[0].pose.orientation.w };
+        const float rp[3] = { g_frameViews[1].pose.position.x, g_frameViews[1].pose.position.y, g_frameViews[1].pose.position.z };
+        const float rq[4] = { g_frameViews[1].pose.orientation.x, g_frameViews[1].pose.orientation.y, g_frameViews[1].pose.orientation.z, g_frameViews[1].pose.orientation.w };
+        vr_mr_update_head(lp, lq, rp, rq);
+        vr_scene_tick(g_frameState.predictedDisplayTime);
+    }
+
     if (g_screenProvisional && g_screenPlaced &&
         (g_frameViews[0].pose.position.y + g_frameViews[1].pose.position.y) * 0.5f >= 0.3f) {
         g_screenProvisional = false;
@@ -6692,6 +7286,7 @@ static bool vr_locate_frame_poses(XrTime t, bool outside)
         if (t >= *it) {
             g_screenProvisional = false;
             g_screenPlaced = false;
+            if (vr_mr_active()) vr_mr_recenter();
             gevrVrLocomotionResetReason(GEVR_LOCO_RESET_RECENTER);
             it = g_screenRecenterTimes.erase(it);
         } else {
@@ -6896,14 +7491,13 @@ bool vr_begin_eye_render()
     glDepthMask(GL_TRUE);
     GLfloat clearCol[4];
     glGetFloatv(GL_COLOR_CLEAR_VALUE, clearCol);
-    if (vr_screen_on_void()) {
-        // The eye buffers go over the virtual screen (vr_end_frame's layer
-        // order) and carry only the pointer: clear to transparent.
+    if (vr_screen_on_void() || vr_mr_needs_transparent_eye()) {
+        // Transparent clear for virtual-screen overlay or stereo Mixed Reality passthrough.
         glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     }
     glStencilMask(0xff);
     glClearStencil(0);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);   // stencil: fast3d's decal test
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);   // stencil: fast3d decals (0x01)
     glClearColor(clearCol[0], clearCol[1], clearCol[2], clearCol[3]);
     glDepthMask(depthMask);
     gevrFrameTimingAdd(GEVR_TIME_EYE_SETUP, timingStart);
@@ -6920,6 +7514,21 @@ void vr_end_eye_render()
     if (!gfx_get_current_rendering_api()->is_multiview()) return;
     if (!g_swapchainImageAcquired) return;
     uint64_t timingStart = gevrFrameTimingNow();
+    if (vr_mr_active()) {
+        float vp[32];
+        for (int eye = 0; eye < 2; ++eye) {
+            float pose[16], view[16], proj[16];
+            QuatToMat4(g_frameViews[eye].pose.orientation, pose);
+            pose[12] = g_frameViews[eye].pose.position.x;
+            pose[13] = g_frameViews[eye].pose.position.y;
+            pose[14] = g_frameViews[eye].pose.position.z;
+            InvertRigidMat4(pose, view);
+            ProjectionFromFov(g_frameViews[eye].fov, 0.05f, 100.0f, proj);
+            Mat4Mul(proj, view, vp + eye * 16);
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, g_multiviewFBO);
+        vr_mr_end_eye_pass(vp, vp + 16);
+    }
 #if defined(ANDROID) || defined(GEVR_PCVR)   /* the in-game panel (hold Menu) */
     gevrNativePauseRender();
 #endif
@@ -7190,6 +7799,7 @@ extern "C" void vr_shutdown()
     vr_beam_quad_destroy();
     vr_hud_layer_destroy();
     g_screenRecenterTimes.clear();
+    vr_mr_gl_shutdown();
     vr_passthrough_destroy();
 
     // 4. Reference spaces
@@ -7227,6 +7837,21 @@ extern "C" void vr_shutdown()
     g_frameStarted = false;
 
     LOGI("========== VR SHUTDOWN COMPLETE ==========");
+}
+
+// PC VR: an intentional exit (main.c cleanup, or the atexit hooked at the
+// instance's creation for the launcher's exits). The run ended cleanly, so the
+// crash marker goes first: Virtual Desktop's runtime has aborted exits it was
+// still running in (c0000409, 9a371078), before the reporter's own atexit could
+// clear it (report 33ea72b8). Then the session ends, which keeps that abort away.
+extern "C" void vr_exit_teardown(void)
+{
+    if (g_vrState.instance == XR_NULL_HANDLE && g_vrState.session == XR_NULL_HANDLE) return;
+#if !defined(ANDROID) && !defined(GEVR_VISIONOS)
+    pcReportCleanExit();
+#endif
+    sysLogPrintf(0, "exit: ending the XR session before the process goes");
+    vr_shutdown();
 }
 
 // ============================================================================

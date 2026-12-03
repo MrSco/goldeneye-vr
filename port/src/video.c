@@ -48,6 +48,10 @@ static s32 vidFullscreen = DEFAULT_VID_FULLSCREEN;
 static s32 vidFullscreenExclusive = DEFAULT_VID_FULLSCREEN_EXCLUSIVE;
 static s32 vidMaximize = false;
 static s32 vidCenter = false;
+/* the display the window was last on (flat_window.cpp keeps it as the window
+ * moves): it opens there again, a laptop's game on the 180 Hz monitor beside it
+ * rather than the 60 Hz primary screen (#393 item 8) */
+s32 vidDisplay = 0;
 static s32 vidAllowHiDpi = false;
 static s32 vidVsync = 1;
 static s32 vidMSAA = 1;
@@ -661,6 +665,11 @@ void videoFreeCachedTexture(const void *texptr)
     gfx_texture_cache_delete(texptr);
 }
 
+void videoFreeCachedTextureRange(const void *start, const void *end)
+{
+    gfx_texture_cache_delete_range((const uint8_t *)start, (const uint8_t *)end);
+}
+
 void videoShutdown(void)
 {
     free(vidModes);
@@ -674,6 +683,7 @@ PD_CONSTRUCTOR static void videoConfigInit(void)
 	configRegisterInt("Video.DefaultHeight", &vidHeight, 0, 32767);
 	configRegisterInt("Video.ExclusiveFullscreen", &vidFullscreenExclusive, 0, 1);
 	configRegisterInt("Video.CenterWindow", &vidCenter, 0, 1);
+	configRegisterInt("Video.Display", &vidDisplay, 0, 15);
 	configRegisterInt("Video.AllowHiDpi", &vidAllowHiDpi, 0, 1);
 	configRegisterInt("Video.VSync", &vidVsync, -1, 10);
 	configRegisterInt("Video.FramebufferEffects", &vidFramebuffers, 0, 1);

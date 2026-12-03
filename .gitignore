@@ -18,6 +18,7 @@ xbla/
 # Build output
 # ---------------------------------------------------------------------------
 build/
+build-web/
 android/app/build/
 android/app/.cxx/
 android/.gradle/

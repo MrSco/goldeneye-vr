@@ -68,6 +68,8 @@ int gevrMpOptionsRowSet(const GevrSetupState *s, unsigned char *ids, unsigned ch
     if (s->lobby_rule) n = add(ids, hostonly, n, GEVR_SETUP_WARMUP, 1);
     /* in the lobby, RETURN is the countdown's cancel */
     if (s->host && s->can_return) n = add(ids, hostonly, n, GEVR_SETUP_RETURN, 1);
+    /* a player's own: a spectator from the next round (never the host's seat or a split screen's) */
+    if (s->watch && !s->host && !s->split) n = add(ids, hostonly, n, GEVR_SETUP_WATCH, 0);
     if (s->split && s->guest) n = add(ids, hostonly, n, GEVR_SETUP_DROP_OUT, 0);
     /* the lobby has no pause window: leaving is a row of its own */
     if (!s->guest) n = add(ids, hostonly, n, s->lobby ? GEVR_SETUP_LEAVE : GEVR_SETUP_FULL_MENU, 0);

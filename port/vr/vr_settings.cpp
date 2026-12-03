@@ -2,6 +2,9 @@
 #include "gevr_romlayout.h"
 #include "gevr_icloud.h"
 #include "gevr_sync.h"
+#ifdef GEVR_WEB
+#include "web_platform.h"
+#endif
 
 extern "C" int VrICloudSync, VrICloudPacks;   // gevr_settings.c
 #include <stdio.h>
@@ -33,6 +36,7 @@ extern "C" int VrICloudSync, VrICloudPacks;   // gevr_settings.c
 #include "vr_settings.h"
 #include "gevr_scope.h"
 #include "vr_screen.h"
+#include "vr_mr.h"
 #include "vr_haptics.h"
 #include "gevr_settings.h"
 #include "../src/net/net_match.h"
@@ -257,6 +261,9 @@ static void vrSettingsWrite(const std::string &text)
     }
     gevrCloudFileSaved(VR_INI_PATH);   // iCloud on the Apple builds (port/ios/ios_icloud.mm)
     gevrSyncFileSaved(VR_INI_PATH);    // the cross-platform sync (port/pc/gevr_sync.cpp)
+#ifdef GEVR_WEB
+    gevrWebSyncFs();
+#endif
 }
 
 // A multiplayer name for a player who hasn't chosen one. The Meta account name
@@ -265,7 +272,12 @@ static void vrSettingsWrite(const std::string &text)
 extern "C" void vrEnsurePlayerName(void)
 {
     if (VrPlayerName[0] != '\0') return;
+#ifdef GEVR_WEB
+    const unsigned n = (unsigned)((unsigned long)time(NULL) ^ (unsigned long)clock() ^ (uintptr_t)&VrPlayerName) % 9000u;
+    snprintf(VrPlayerName, sizeof(VrPlayerName), "Agent %u", 1000u + n);
+#else
     snprintf(VrPlayerName, sizeof(VrPlayerName), "Agent %u", 1000u + arc4random_uniform(9000u));
+#endif
     vrSettingsSave();
 }
 
@@ -338,8 +350,8 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "LaserDotForAll=%d\n", VrlaserDotForALL ? 1 : 0);
     iniPrintf(f, "SeatedMode=%d\n", VrSeatedMode ? 1 : 0);
     iniPrintf(f, "MotionThrowing=%d\n", VrMotionThrowing ? 1 : 0);
-    iniPrintf(f, "MotionThrowPitch=%.1f\n", VrMotionThrowPitch);
-    iniPrintf(f, "MotionThrowGazeAssist=%.2f\n", VrMotionThrowGazeAssist);
+    iniPrintf(f, "ThrowPitch=%.1f\n", VrMotionThrowPitch);   /* #384: was MotionThrowPitch, tuned around the old low release */
+    iniPrintf(f, "ThrowAimHelp=%.2f\n", VrMotionThrowGazeAssist);   /* #384: was MotionThrowGazeAssist, another help */
     iniPrintf(f, "MotionThrowStrength=%.2f\n", VrMotionThrowStrength);
     iniPrintf(f, "ThrowGuide=%d\n", VrThrowGuide ? 1 : 0);
     iniPrintf(f, "Vibration=%.4f\n", inputRumbleGetStrength(g_ExtMenuPlayer));
@@ -434,6 +446,10 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "TextureAniso=%d\n", VrTextureAniso);
     iniPrintf(f, "; 1 = 3D volumetric smoke and explosions (all modes), 0 = classic flat sprites.\n");
     iniPrintf(f, "VolumetricExplosions=%d\n", VrVolumetricExplosions ? 1 : 0);
+    iniPrintf(f, "; Dynamic lights from gunfire and explosions: 0 = off, 1 = explosions only, 2 = all.\n");
+    iniPrintf(f, "DynamicLights=%d\n", VrDynamicLights);
+    iniPrintf(f, "; Fog: 1 = each level's own (the original), 0 = off.\n");
+    iniPrintf(f, "Fog=%d\n", VrFog ? 1 : 0);
     iniPrintf(f, "; CPU performance level asked of the headset at start: -1 = none, 0 = power savings,\n");
     iniPrintf(f, "; 1 = sustained low, 2 = sustained high (lifts the CPU cap on battery).\n");
     iniPrintf(f, "CpuLevel=%d\n", VrCpuLevel);
@@ -472,7 +488,8 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "BeanFillTextures=%d\n", VrBeanFillTextures ? 1 : 0);
     iniPrintf(f, "; 1 = with Project Bean on, the Community Edition's files, once its updater is applied.\n");
     iniPrintf(f, "BeanCommunityEdition=%d\n", VrBeanCommunityEdition ? 1 : 0);
-    iniPrintf(f, "; 1 = Wreck's blood patch: shot guards spray the red sparks Rare left in the game.\n");
+    iniPrintf(f, "; 1 = Wreck's blood patch: shot guards spray the red sparks Rare left in the game,\n");
+    iniPrintf(f, "; and leave blood on the walls and pools on the floor (Perfect Dark's splats).\n");
     iniPrintf(f, "BloodPatch=%d\n", VrBloodPatch ? 1 : 0);
     iniPrintf(f, "; 1 = Oddjob's hat in place of the throwing knife, from files/mods/oddjob_hat.bin.\n");
     iniPrintf(f, "OddjobHat=%d\n", VrOddjobHat ? 1 : 0);
@@ -497,7 +514,7 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "; item ids; the favorites are bitmasks over the stage and weapon-set lists.\n");
     iniPrintf(f, "MpStage=%d\nMpWeaponSet=%d\nMpChr=%d\nMpVisibility=%d\nMpVrOnly=%d\nMpHideFlat=%d\n", VrMpStage, VrMpWeaponSet, VrMpChr, VrMpVisibility, VrMpVrOnly, VrMpHideFlat);
     iniPrintf(f, "; The host's \"Hand reload only\", and the Join list's \"Hide games with button reload\".\n");
-    iniPrintf(f, "MpHandReloadOnly=%d\nMpHideButton=%d\n", VrMpHandReloadOnly ? 1 : 0, VrMpHideButton ? 1 : 0);
+    iniPrintf(f, "MpHandReloadOnly=%d\nMpHideButton=%d\nMpAllowSpectators=%d\n", VrMpHandReloadOnly ? 1 : 0, VrMpHideButton ? 1 : 0, VrMpAllowSpectators ? 1 : 0);
     iniPrintf(f, "MpServerFilter=%d\nMpCustomServers=%s\n", VrMpServerFilter, VrMpCustomServers);
     iniPrintf(f, "MpScenario=%d\nMpLength=%d\nMpHealth=%d\nMpDual=%d\nMpLoadouts=%d\nMpNextRound=%d\n",
             VrMpScenario, VrMpLength, VrMpHealth, VrMpDual, VrMpLoadouts, VrMpNextRound);
@@ -536,10 +553,19 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "; Hold both grips and use the right stick while the screen is up to change them.\n");
     iniPrintf(f, "ScreenDistance=%.2f\n", VrScreenDistance);
     iniPrintf(f, "ScreenFov=%.1f\n", VrScreenFov);
-    iniPrintf(f, "; 1 = a curved screen (a section of a cylinder around you), 0 = flat.\n");
-    iniPrintf(f, "ScreenCurved=%d\n", VrScreenCurved);
+    iniPrintf(f, "; How curved the screen and the mixed reality Window are: 0 = flat .. 1 = wrapped around you.\n");
+    iniPrintf(f, "ScreenCurve=%.2f\n", VrScreenCurve);
+    iniPrintf(f, "; (older builds read this one: curved or not)\n");
+    iniPrintf(f, "ScreenCurved=%d\n", VrScreenCurve >= 0.02f ? 1 : 0);
     iniPrintf(f, "; 1 = passthrough background behind the 2D screen, 0 = black void.\n");
     iniPrintf(f, "ScreenPassthrough=%d\n", VrScreenPassthrough);
+    iniPrintf(f, "; Mixed Reality mode: 0 = off, 2 = Diorama (1, the scrapped Window, plays as off).\n");
+    iniPrintf(f, "MixedReality=%d\n", VrMixedReality);
+    iniPrintf(f, "MrDioramaScale=%.1f\nMrDioramaRadius=%.2f\nMrDioramaRoofCut=%d\nMrDioramaRoofHeight=%.1f\n",
+              VrMrDioramaScale, VrMrDioramaRadius, VrMrDioramaRoofCut, VrMrDioramaRoofHeight);
+    iniPrintf(f, "MrSpectatorCleanHud=%d\n", VrMrSpectatorCleanHud ? 1 : 0);
+    iniPrintf(f, "; The Diorama's aim line: 1 = a faint line along Bond's aim to where the shot lands.\n");
+    iniPrintf(f, "MrDioramaAimLine=%d\n", VrMrDioramaAimLine ? 1 : 0);
     iniPrintf(f, "; The 2D screen's shape (a phone, a PC window, the virtual screen): 0 = 4:3, 1 = 16:9.\n");
     iniPrintf(f, "ScreenShape=%d\n", VrScreenShape);
     iniPrintf(f, "; A phone or tablet: 1 = a buzz on an on-screen button; 1 = turn the device to look and aim.\n");
@@ -1114,6 +1140,8 @@ extern "C" void vrSettingsLoad(void)
 #endif
             else if (strcmp(key, "TextureAniso") == 0) VrTextureAniso = ival <= 0 ? 0 : ival >= 16 ? 16 : ival >= 8 ? 8 : ival >= 4 ? 4 : ival >= 2 ? 2 : 1;
             else if (strcmp(key, "VolumetricExplosions") == 0) VrVolumetricExplosions = ival != 0;
+            else if (strcmp(key, "DynamicLights") == 0) VrDynamicLights = ival <= 0 ? 0 : ival >= 2 ? 2 : 1;
+            else if (strcmp(key, "Fog") == 0) VrFog = ival != 0;
             else if (strcmp(key, "CpuLevel") == 0) VrCpuLevel = ival < 0 ? -1 : ival > 2 ? 2 : ival;
             else if (strcmp(key, "BatTwoHand") == 0) VrBatTwoHand = ival ? 1 : 0;
             else if (strcmp(key, "RenderScale") == 0) VrResetRenderScale = 1;
@@ -1142,6 +1170,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "MpHideFlat") == 0) VrMpHideFlat = ival != 0;
             else if (strcmp(key, "MpHandReloadOnly") == 0) VrMpHandReloadOnly = ival != 0;
             else if (strcmp(key, "MpHideButton") == 0) VrMpHideButton = ival != 0;
+            else if (strcmp(key, "MpAllowSpectators") == 0) VrMpAllowSpectators = ival != 0;
             else if (strcmp(key, "MpServerFilter") == 0) VrMpServerFilter = ival < 0 || ival > 3 ? 0 : ival;
             else if (strcmp(key, "FriendsShowDetail") == 0) VrFriendsShowDetail = ival != 0;
             else if (strcmp(key, "FriendsAppearOffline") == 0) VrFriendsAppearOffline = ival != 0;
@@ -1194,8 +1223,14 @@ extern "C" void vrSettingsLoad(void)
                     VrGuestLoadout[g][rest[7] - '1'] = ival;
                 }
             }
-            else if (strcmp(key, "ScreenCurved") == 0) VrScreenCurved = ival != 0;
+            /* the old toggle: curved was the full curve. ScreenCurve, written after it, wins */
+            else if (strcmp(key, "ScreenCurved") == 0) VrScreenCurve = ival != 0 ? 1.0f : 0.0f;
+            else if (strcmp(key, "ScreenCurve") == 0) VrScreenCurve = fval < 0.0f ? 0.0f : fval > 1.0f ? 1.0f : fval;
             else if (strcmp(key, "ScreenPassthrough") == 0) VrScreenPassthrough = ival != 0;
+            else if (strcmp(key, "MixedReality") == 0) VrMixedReality = ival == GEVR_MR_DIORAMA ? GEVR_MR_DIORAMA : 0;   /* a saved Window (1, scrapped) is Stereo VR */
+            else if (strcmp(key, "MrDioramaRoofCut") == 0) VrMrDioramaRoofCut = (ival < 0 || ival > 2) ? 1 : ival;
+            else if (strcmp(key, "MrSpectatorCleanHud") == 0) VrMrSpectatorCleanHud = ival != 0;
+            else if (strcmp(key, "MrDioramaAimLine") == 0) VrMrDioramaAimLine = ival != 0;
             else if (strcmp(key, "ScreenShape") == 0) VrScreenShape = ival == 1 ? 1 : 0;
             else if (strcmp(key, "TouchHaptics") == 0) VrTouchHaptics = ival != 0;
             else if (strcmp(key, "TouchControls") == 0) VrTouchControls = ival != 0;
@@ -1274,12 +1309,12 @@ extern "C" void vrSettingsLoad(void)
                 if (fval > 1.0f) fval = 1.0f;
                 VrComfortVignette = fval;
             }
-            else if (strcmp(key, "MotionThrowPitch") == 0) {
+            else if (strcmp(key, "ThrowPitch") == 0) {
                 if (fval < -45.0f) fval = -45.0f;
                 if (fval > 45.0f) fval = 45.0f;
                 VrMotionThrowPitch = fval;
             }
-            else if (strcmp(key, "MotionThrowGazeAssist") == 0) {
+            else if (strcmp(key, "ThrowAimHelp") == 0) {
                 if (fval < 0.0f) fval = 0.0f;
                 if (fval > 1.0f) fval = 1.0f;
                 VrMotionThrowGazeAssist = fval;
@@ -1299,6 +1334,21 @@ extern "C" void vrSettingsLoad(void)
                 if (fval < VR_SCREEN_FOV_MIN) fval = VR_SCREEN_FOV_MIN;
                 if (fval > VR_SCREEN_FOV_MAX) fval = VR_SCREEN_FOV_MAX;
                 VrScreenFov = fval;
+            }
+            else if (strcmp(key, "MrDioramaScale") == 0) {
+                if (fval < VR_MR_DIORAMA_SCALE_MIN) fval = VR_MR_DIORAMA_SCALE_MIN;
+                if (fval > VR_MR_DIORAMA_SCALE_MAX) fval = VR_MR_DIORAMA_SCALE_MAX;
+                VrMrDioramaScale = fval;
+            }
+            else if (strcmp(key, "MrDioramaRadius") == 0) {
+                if (fval < VR_MR_DIORAMA_RADIUS_MIN) fval = VR_MR_DIORAMA_RADIUS_MIN;
+                if (fval > VR_MR_DIORAMA_RADIUS_MAX) fval = VR_MR_DIORAMA_RADIUS_MAX;
+                VrMrDioramaRadius = fval;
+            }
+            else if (strcmp(key, "MrDioramaRoofHeight") == 0) {
+                if (fval < VR_MR_DIORAMA_ROOF_MIN) fval = VR_MR_DIORAMA_ROOF_MIN;
+                if (fval > VR_MR_DIORAMA_ROOF_MAX) fval = VR_MR_DIORAMA_ROOF_MAX;
+                VrMrDioramaRoofHeight = fval;
             }
             else if (strcmp(key, "MasterVolume") == 0) {
                 if (fval < 0.0f) fval = 0.0f;

@@ -48,14 +48,16 @@ inline KeyScope iniKeyScope(const std::string &k)
     if (keyHasPrefix(k, "CloudSync")) return KEY_DEVICE;   // the cross-platform sync's rows
     static const char *const kind[] = {
         "FrameRate", "DisplayHz", "SpaceWarp", "EyeMsaa", "CpuLevel", "ShowStats",
-        "ScreenDistance", "ScreenFov", "ScreenCurved", "ScreenPassthrough", "ScreenShape", "ScreenHeight",
+        "ScreenDistance", "ScreenFov", "ScreenCurved", "ScreenCurve", "ScreenPassthrough", "ScreenShape", "ScreenHeight",
+        "MixedReality",
+        "MrDioramaScale", "MrDioramaRadius", "MrDioramaRoofCut", "MrDioramaRoofHeight", "MrDioramaAimLine",
         "TouchControls", "TouchLayout", "TouchHaptics", "PlayMode", "SeatedMode", "PlayerHeight",
         "MatchCharacterHeight", "WorldScale", "HudDistance", "StereoCrosshair", "PadDefaults",
         "LookUprightFolders", "MicMuted", "LiveSplit", "LiveSplitHost",
         "MasterVolume",   // a phone's speaker and a living room's TV want their own
         // what the device's chip and screen can carry: a PC's eye resolution on a Quest
         // would cost it its frame rate
-        "EyeResolution", "TextureAniso", "VolumetricExplosions",
+        "EyeResolution", "TextureAniso", "VolumetricExplosions", "DynamicLights",
         "GyroAim", "GyroSpeed",   // a phone's or tablet's gyroscope
     };
     for (const char *d : kind) {

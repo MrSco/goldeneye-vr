@@ -223,7 +223,8 @@ static Gfx *nmListOf(const ModelRoData_DisplayListRecord *dl, const Gfx *list)
 	const uintptr_t v = (uintptr_t)list;
 	if (!list)
 		return NULL;
-	if (sizeof(uintptr_t) > 4 && (v >> 32) == 0 && ((v >> 24) & 0xf) == NM_SEG_FILE)
+	/* below 0x10000000 is a segment offset, not a host pointer (gfx_pc.cpp seg_addr) */
+	if (sizeof(uintptr_t) > 4 && (v >> 28) == 0 && ((v >> 24) & 0xf) == NM_SEG_FILE)
 		return dl->BaseAddr ? (Gfx *)((u8 *)dl->BaseAddr + (v & 0x00fffffe)) : NULL;
 	return (Gfx *)list;
 }
@@ -231,7 +232,7 @@ static Gfx *nmListOf(const ModelRoData_DisplayListRecord *dl, const Gfx *list)
 static const Vertex *nmVertices(const ModelRoData_DisplayListRecord *dl, uintptr_t w1)
 {
 	const int tagged = (w1 & 1) != 0;
-	const int untagged = sizeof(uintptr_t) > 4 && (w1 >> 32) == 0 && (w1 & 0x0f000000) != 0;
+	const int untagged = sizeof(uintptr_t) > 4 && (w1 >> 28) == 0 && (w1 & 0x0f000000) != 0;
 	if (tagged || untagged)
 		return ((w1 >> 24) & 0xf) == NM_SEG_FILE && dl->BaseAddr ? (const Vertex *)((const u8 *)dl->BaseAddr + (w1 & 0x00fffffe))
 		                                                         : NULL;

@@ -142,6 +142,14 @@ enum contkey {
 	CK_8000,
 	CK_RESTART, // past CONT_'s 32 bits, never a pad button: restart the mission (#280, default: Backspace)
 	CK_CROUCH,  // toggle crouch, as the Quest's left stick click (default: C / Left Ctrl; no pad default: a pad playing VR clicks the stick for it)
+	/* a spectator's (docs/spectator.md): read only while watching, so they may share keys with play */
+	CK_SPEC_SELECT, // the player under the pointer; again, into their eyes (default: L-Click / Pad A)
+	CK_SPEC_VIEW,   // the Diorama, or a player's eyes (default: Space, V / Pad Y)
+	CK_SPEC_NEXT,   // the next player (default: E / RB)
+	CK_SPEC_PREV,   // the previous player (default: Q / LB)
+	CK_SPEC_BACK,   // out a step: a player's eyes to the Diorama, a player to the whole arena (default: Backspace, Mouse 4 / Pad B)
+	CK_SPEC_HUD,    // the clean HUD, for recording (default: H / Back)
+	CK_SPEC_FLOOR,  // the whole arena cut at the next floor up, past the top the lowest (default: F / Pad X)
 	CK_TOTAL_COUNT
 };
 
@@ -310,6 +318,34 @@ u32 inputGetClassBind(s32 cidx, u32 ck, s32 isGamepad, s32 slot);
 void inputSetClassBind(s32 cidx, u32 ck, s32 isGamepad, s32 slot, u32 vk);
 const char *inputGetKeyDisplayName(s32 vk);
 s32 inputCountKeyBinds(s32 cidx, u32 vk, s32 isGamepad, const u32 *actions, s32 actionCount);
+
+/*
+ * A spectator's input this frame (gevr_spectator.c, docs/spectator.md): the
+ * CK_SPEC_* actions' presses from player 1's keyboard, mouse and pad, the free
+ * pointer over the picture, the mouse's drags and wheel, and the pad's sticks.
+ */
+typedef struct GevrSpecInput {
+    u32 pressed;          /* 1 << (ck - CK_SPEC_SELECT): pressed this frame */
+    u32 held;
+    s32 pointer;          /* the mouse is over the picture at u, v (0..1, v down) */
+    f32 u, v;
+    s32 mouseL, mouseR, mouseM;   /* held */
+    s32 mouseDX, mouseDY; /* window pixels this frame */
+    s32 wheel;            /* +1 up (in), -1 down */
+    f32 pan[2];           /* walk keys, left stick: x right, y forward */
+    f32 orbit[2];         /* look keys, right stick: x right, y up */
+    f32 zoom;             /* the pad's triggers: + in */
+} GevrSpecInput;
+void inputSpecRead(GevrSpecInput *in);
+
+/* The device the player last used: the prompts name its buttons */
+enum { INPUT_DEVICE_KBM = 0, INPUT_DEVICE_PAD = 1, INPUT_DEVICE_TOUCH = 2 };
+enum { INPUT_PAD_XBOX = 0, INPUT_PAD_PLAYSTATION = 1, INPUT_PAD_NINTENDO = 2 };
+s32 inputLastDevice(void);
+s32 inputPadFamily(void);
+/* the first key or button bound to ck on the device last used, as a prompt
+ * names it ("L-Click", "Cross", "RB"); "" when nothing is bound there */
+const char *inputPromptName(u32 ck);
 
 // rising-edge check for CK_PREV_WEAPON (consumed once per press)
 s32 inputConsumePrevWeapon(s32 player);

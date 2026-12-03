@@ -8,6 +8,8 @@
    this replaced called the arrays pointers, so reading one fetched its first
    entry as an address. */
 #include <assets/oddtextures.h>
+#include "image.h"
+extern void texLoadFromDisplayList(Gfx *gdl, struct texpool *arg1);
 
 // bss
 //8008D0A0

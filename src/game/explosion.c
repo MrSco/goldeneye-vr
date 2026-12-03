@@ -24,6 +24,10 @@
 #include "net_coop.h"
 #include "gevr_ragdoll.h"
 #include "gevr_volumetric.h"
+#include "gevr_dlight.h"
+#include "gevr_dlights.h"
+#include "gevr_blood.h"
+#include "gevr_interp.h"
 #endif
 #include "random.h"
 #include "snd.h"
@@ -222,6 +226,7 @@ Vtx g_SmokeRenderPartDefaultVertex = {0, 0, 0, 0, 0, 0, 0x0, 0x0, 0x0, 0x0 };
 Vtx g_ScorchDefaultVertex = {0, 0, 0, 0, 0, 0, 0x0, 0x0, 0x0, 0xDC };
 #ifdef GEVR
 #define GEVR_IMPACT_FINE_MAX 8   /* a hole's corners in eighths of a unit (explosionCreateBulletImpact) */
+#define GEVR_IMPACT_BLOOD 0x4244   /* BulletImpact.unk4E: a Blood patch splat (gevrExplosionCreateDecalOnProp) */
 #endif
 Vtx g_BulletImpactDefaultVertex = {0, 0, 0, 0, 0, 0, 0x0, 0x0, 0x0, 0xDC };
 
@@ -242,6 +247,109 @@ Gfx *explosionRenderPart(struct ExplosionPart *arg0, Gfx *gdl, struct coord3d *c
 #define GEVR_HIT_SMOKE_PULL 16.0f       /* ... and its smoke, which grows: at 4 it cut into the wall (user) */
 static s32 s_gevrPartExplosionType;
 f32 g_gevrVolumetricTimeSec = 0.0f;     /* advanced once per lvlRender from g_ClockTimer */
+
+/*
+ * Frames between game ticks (docs/high-refresh.md). A flare, a puff or a spark
+ * (glass2.c) is a quad the game builds around its place each tick, under the room's matrix,
+ * so nothing but its corners says where it is and a faster screen showed it
+ * still between ticks. Each quad is drawn instead under a matrix of its own,
+ * the room's moved to the quad's centre and scaled to its size, tagged with
+ * the part: paired with itself a tick earlier, it moves and grows on every
+ * refresh. The corners become their offsets from that centre at a fixed
+ * radius (GEVR_FX_RADIUS units: the shape within 1/8192 of its size). Its
+ * flipbook frame and fade still change on ticks.
+ * tagIndex: the part's (GEVR_INTERP_FLARE_BASE..), 0 for none. fresh: the
+ * part's slot was filled again since it was last drawn here (GEVR_INTERP_TAG_FRESH).
+ * An explosion's flares and a smoke's puffs are never drawn on the tick their
+ * slot is filled, so they pass 0.
+ * s_gevrPartTag: the part explosionRenderPart and explosionSmokeRenderPart draw.
+ */
+#define GEVR_FX_RADIUS 4096.0f
+static u32 s_gevrPartTag;
+static s32 s_gevrQuadOpen;   /* gevrEffectQuadBegin moved the quad under a matrix of its own */
+/* the flecks drawn since each slot was filled (gevrInterpFirstShow) */
+static u16 s_gevrFleckShown[MAX_FLYING_PARTICLES];
+typedef char gevr_flares_fit[(EXPLOSION_BUFFER_LEN * EXPLOSION_PARTS_LEN
+                              <= GEVR_INTERP_PUFF_BASE - GEVR_INTERP_FLARE_BASE) ? 1 : -1];
+typedef char gevr_puffs_fit[(SMOKE_BUFFER_LEN * SMOKE_PARTS_LEN
+                             <= GEVR_INTERP_FLECK_BASE - GEVR_INTERP_PUFF_BASE) ? 1 : -1];
+typedef char gevr_flecks_fit[(MAX_FLYING_PARTICLES <= GEVR_INTERP_FLECK_END - GEVR_INTERP_FLECK_BASE) ? 1 : -1];
+
+Gfx *gevrEffectQuadBegin(Gfx *gdl, Vtx *vertices, u32 tagIndex, s32 fresh)
+{
+    Mtxf mf;
+    Mtx *m;
+    s32 centre[3];
+    f32 off[4][3];
+    f32 radius = 0.0f, k1;
+    s32 k, v;
+
+    /* not interpolating (high refresh off, 60 Hz, a server): the quad as the game
+     * built it, and no matrix taken from the frame's pool */
+    s_gevrQuadOpen = tagIndex != 0 && gevrInterpEnabled();
+    if (!s_gevrQuadOpen)
+    {
+        return gdl;
+    }
+    for (k = 0; k < 3; k++)
+    {
+        s32 sum = 0;
+        for (v = 0; v < 4; v++)
+        {
+            sum += vertices[v].v.ob[k];
+        }
+        centre[k] = sum / 4;
+        for (v = 0; v < 4; v++)
+        {
+            off[v][k] = (f32)(vertices[v].v.ob[k] - centre[k]);
+        }
+    }
+    for (v = 0; v < 4; v++)
+    {
+        const f32 r = sqrtf(off[v][0] * off[v][0] + off[v][1] * off[v][1] + off[v][2] * off[v][2]);
+        if (r > radius) radius = r;
+    }
+    if (radius < 1.0f)
+    {
+        radius = 1.0f;   /* a point: drawn as the game had it */
+    }
+    k1 = GEVR_FX_RADIUS / radius;
+    for (v = 0; v < 4; v++)
+    {
+        for (k = 0; k < 3; k++)
+        {
+            const f32 x = off[v][k] * k1;
+            vertices[v].v.ob[k] = (s16)(x >= 0.0f ? x + 0.5f : x - 0.5f);
+        }
+    }
+    matrix_4x4_set_identity(&mf);
+    mf.m[0][0] = mf.m[1][1] = mf.m[2][2] = radius / GEVR_FX_RADIUS;
+    mf.m[3][0] = (f32)centre[0];
+    mf.m[3][1] = (f32)centre[1];
+    mf.m[3][2] = (f32)centre[2];
+    m = dynAllocateMatrix();
+    matrix_4x4_7F058C64();   /* the quad's own: not scaled by the level (matrix_4x4_f32_to_s32) */
+    matrix_4x4_f32_to_s32(mf.m, (s32 (*)[4])m);
+    matrix_4x4_7F058C88();
+    gDPNoOpTag(gdl++, GEVR_INTERP_TAG_EFFECT(tagIndex));
+    if (fresh)
+    {
+        gDPNoOpTag(gdl++, GEVR_INTERP_TAG_FRESH);
+    }
+    gSPMatrix(gdl++, osVirtualToPhysical((void*)m), G_MTX_PUSH | G_MTX_MUL | G_MTX_MODELVIEW);
+    return gdl;
+}
+
+Gfx *gevrEffectQuadEnd(Gfx *gdl, u32 tagIndex)
+{
+    if (tagIndex != 0 && s_gevrQuadOpen)
+    {
+        s_gevrQuadOpen = 0;
+        gSPPopMatrix(gdl++, G_MTX_MODELVIEW);
+        gDPNoOpTag(gdl++, GEVR_INTERP_TAG_NONE);
+    }
+    return gdl;
+}
 
 /*
  * Extract an orthonormal column-major 3x3 view->world rotation matrix from
@@ -291,11 +399,10 @@ static void gevrWorldToGameView(const Mtxf *w2s, f32 wx, f32 wy, f32 wz, f32 vie
  * view's axis), up is square to both, each pointing the way the view's own
  * does and as long; looking straight up or down keeps the view's.
  */
-static Mtxf *gevrBillboardMtx(Mtxf *v2w)
+static Mtxf *gevrBillboardAxis(Mtxf *v2w, f32 bx, f32 by, f32 bz)
 {
     extern s32 g_gevrStereo;
     static Mtxf m;
-    f32 bx = v2w->m[2][0], by = v2w->m[2][1], bz = v2w->m[2][2];
     f32 b = sqrtf(bx * bx + by * by + bz * bz);
     f32 rx = bz, rz = -bx;   /* (0,1,0) x the view's axis */
     f32 r = sqrtf(rx * rx + rz * rz);
@@ -331,6 +438,25 @@ static Mtxf *gevrBillboardMtx(Mtxf *v2w)
     m.m[1][1] = uy / u * ulen;
     m.m[1][2] = uz / u * ulen;
     return &m;
+}
+static Mtxf *gevrBillboardMtx(Mtxf *v2w)
+{
+    return gevrBillboardAxis(v2w, v2w->m[2][0], v2w->m[2][1], v2w->m[2][2]);
+}
+/*
+ * ...and facing the eye from where the sprite is (owner, 2026-11-30, after Mario 64 MR's
+ * unity_billboard): square to the line from the sprite to the head, not to the view, so a
+ * flame, a puff or a spark stays turned toward you as you look round it or past it, and
+ * does not swing with the head's turn. Off stereo, the view's (the N64's).
+ */
+static Mtxf *gevrBillboardFacing(Mtxf *v2w, const coord3d *eye, f32 x, f32 y, f32 z)
+{
+    f32 bx = eye->f[0] - x, by = eye->f[1] - y, bz = eye->f[2] - z;
+    if (bx * bx + by * by + bz * bz < 1.0f)
+    {
+        return gevrBillboardMtx(v2w);
+    }
+    return gevrBillboardAxis(v2w, bx, by, bz);
 }
 #endif
 
@@ -1221,6 +1347,9 @@ Gfx *explosionRenderPropExplosion(PropRecord *prop, Gfx *gdl, s32 withalpha)
     }
     else
     {
+#ifdef GEVR
+        gdl = gevrDlightSuspend(gdl);   /* #386: the fire gives off light, it takes none */
+#endif
         if (getPropCombinedRoomsBBox2D(prop, &sp70) > 0)
         {
             gdl = bgScissorCurrentPlayerViewF(gdl, sp70.min.f[0], sp70.min.f[1], sp70.max.f[0], sp70.max.f[1]);
@@ -1338,8 +1467,13 @@ Gfx *explosionRenderPropExplosion(PropRecord *prop, Gfx *gdl, s32 withalpha)
                 {
 #ifdef GEVR
                     s_gevrPartExplosionType = temp_s5->explosion_type;
+                    s_gevrPartTag = GEVR_INTERP_FLARE_BASE
+                                  + (u32)(temp_s5 - g_ExplosionBuffer) * EXPLOSION_PARTS_LEN + (u32)i;
 #endif
                     gdl = explosionRenderPart(&temp_s5->parts[i], gdl, temp_s6);
+#ifdef GEVR
+                    s_gevrPartTag = 0;
+#endif
                 }
             }
         }
@@ -1357,6 +1491,9 @@ Gfx *explosionRenderPropExplosion(PropRecord *prop, Gfx *gdl, s32 withalpha)
         }
     }
 
+#ifdef GEVR
+    gdl = gevrDlightResume(gdl);
+#endif
     return gdl;
 }
 
@@ -1455,6 +1592,9 @@ Gfx *explosionRenderPart(struct ExplosionPart *arg0, Gfx *gdl, struct coord3d *c
     sp4c = sp98->f[0] + (sp64 * f2);
     sp48 = sp98->f[1] + (sp60 * f2);
     sp44 = sp98->f[2] + (sp5C * f2);
+#ifdef GEVR
+    sp9C = gevrBillboardFacing(currentPlayerGetViewToWorldMtxf(), sp98, sp4c, sp48, sp44);
+#endif
 
     vertices = dynAllocateVertices(4);
 
@@ -1507,9 +1647,15 @@ Gfx *explosionRenderPart(struct ExplosionPart *arg0, Gfx *gdl, struct coord3d *c
 	vertices[3].v.tc[0] = 1760;
 	vertices[3].v.tc[1] = 1760;
 
+#ifdef GEVR
+    gdl = gevrEffectQuadBegin(gdl, vertices, s_gevrPartTag, 0);   /* never drawn on the tick its slot is filled */
+#endif
     gSPVertex(gdl++, osVirtualToPhysical(vertices), 4, 0);
 
 	gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
+#ifdef GEVR
+    gdl = gevrEffectQuadEnd(gdl, s_gevrPartTag);
+#endif
 
 	return gdl;
 }
@@ -1621,6 +1767,9 @@ Gfx *explosionSmokeRenderPart(struct Smoke *smoke, struct SmokePart *smoke_part,
 	sp80 = sp70->f[0] + sp6C * mult;
 	sp7C = sp70->f[1] + sp68 * mult;
 	sp78 = sp70->f[2] + sp64 * mult;
+#ifdef GEVR
+	mtx = gevrBillboardFacing(currentPlayerGetViewToWorldMtxf(), sp70, sp80, sp7C, sp78);
+#endif
 
 	spB0.f[0] = mtx->m[0][0] * sp88;
 	spB0.f[1] = mtx->m[0][1] * sp88;
@@ -1689,9 +1838,15 @@ Gfx *explosionSmokeRenderPart(struct Smoke *smoke, struct SmokePart *smoke_part,
     vertices[3].v.cn[2] = g_SmokeTypes[smoke->smoke_type].b;
     vertices[3].v.cn[3] = sp77;
 
+#ifdef GEVR
+    gdl = gevrEffectQuadBegin(gdl, vertices, s_gevrPartTag, 0);   /* never drawn on the tick its slot is filled */
+#endif
     gSPVertex(gdl++, osVirtualToPhysical(vertices), 4, 0);
 
 	gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
+#ifdef GEVR
+    gdl = gevrEffectQuadEnd(gdl, s_gevrPartTag);
+#endif
 
 	return gdl;
 }
@@ -2088,7 +2243,13 @@ Gfx *explosionRenderPropSmoke(PropRecord *arg0, Gfx *gdl, s32 withalpha)
     {
         if (smoke->parts[i].size > 0.0f)
         {
+#ifdef GEVR
+            s_gevrPartTag = GEVR_INTERP_PUFF_BASE + (u32)(smoke - g_SmokeBuffer) * SMOKE_PARTS_LEN + (u32)i;
+#endif
             gdl = explosionSmokeRenderPart(smoke, &smoke->parts[i], gdl, temp_s5);
+#ifdef GEVR
+            s_gevrPartTag = 0;
+#endif
         }
         else
         {
@@ -2122,6 +2283,9 @@ void explosionInitFlyingParticles(coord3d *spawnpos, f32 spawn_rand_scale, f32 s
     rand3 = (2.0f * (((f32) randomGetNext()) * (1.0f / (f32)UINT_MAX))) - 1.0f;
 
     g_FlyingParticlesBuffer[g_NumParticleEntries].unk00 = 1;
+#ifdef GEVR
+    s_gevrFleckShown[g_NumParticleEntries] = 0;   /* a new fleck in the slot (GEVR_INTERP_TAG_FRESH) */
+#endif
 
     g_FlyingParticlesBuffer[g_NumParticleEntries].position.f[0] = spawnpos->f[0] + (spawn_rand_scale * rand1);
     g_FlyingParticlesBuffer[g_NumParticleEntries].position.f[1] = spawnpos->f[1] + (spawn_rand_scale * rand2);
@@ -2320,12 +2484,23 @@ Gfx *explosionRenderFlyingParticles(Gfx *gdl)
                 temp_v0_2 = dynAllocateMatrix();
                 matrix_4x4_f32_to_s32(&sp80, (Mtxf *)temp_v0_2);
 
+#ifdef GEVR
+                /* frames between ticks: this fleck, paired with itself a tick earlier */
+                gDPNoOpTag(gdl++, GEVR_INTERP_TAG_EFFECT(GEVR_INTERP_FLECK_BASE + (u32)i));
+                if (gevrInterpFirstShow(&s_gevrFleckShown[i], g_gevrInterpDrawView, 0))
+                {
+                    gDPNoOpTag(gdl++, GEVR_INTERP_TAG_FRESH);   /* the ring took the slot again */
+                }
+#endif
                 gSPMatrix(gdl++, osVirtualToPhysical((void*)temp_v0_2), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
                 gSPVertex(gdl++, osVirtualToPhysical((void*)g_FlyingParticlesBuffer[i].vertex_list), 4, 0)
                 gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
             }
         }
     }
+#ifdef GEVR
+    gDPNoOpTag(gdl++, GEVR_INTERP_TAG_NONE);
+#endif
 
     return gdl;
 }
@@ -2539,6 +2714,14 @@ void explosionSetBulletImpactAlpha(s32 arg0)
     for (i = 0; i < SMOKE_PARTS_LEN; i++)
     {
         val = (u32) (((f32) i / 10.0f) * 255.0f);
+#ifdef GEVR
+        /* a blood splat fades from its own alpha (glass's is low), never up to the ramp */
+        if (g_BulletImpactBuffer[arg0].unk4E == GEVR_IMPACT_BLOOD)
+        {
+            const u32 own = g_BulletImpactBuffer[arg0].vertex_list[0].v.cn[3];
+            if (own < val) val = own;
+        }
+#endif
 
         g_BulletImpactBuffer[arg0].vertex_list[3].v.cn[3] = val; // alpha
         g_BulletImpactBuffer[arg0].vertex_list[2].v.cn[3] = val; // alpha
@@ -2678,6 +2861,9 @@ void explosionCreateBulletImpact(struct coord3d *pos, struct coord3d *arg1, s16 
     g_BulletImpactBuffer[g_NumImpactEntries].room_clear_flag = room_clear_flag;
     g_BulletImpactBuffer[g_NumImpactEntries].room = room;
     g_BulletImpactBuffer[g_NumImpactEntries].impact_type = impact_type;
+#ifdef GEVR
+    g_BulletImpactBuffer[g_NumImpactEntries].unk4E = 0;   /* not the Blood patch's (GEVR_IMPACT_BLOOD) */
+#endif
 
     g_BulletImpactBuffer[g_NumImpactEntries].vertex_list[0] = spE0;
     g_BulletImpactBuffer[g_NumImpactEntries].vertex_list[1] = spE0;
@@ -2819,6 +3005,97 @@ void explosionCreateBulletImpact(struct coord3d *pos, struct coord3d *arg1, s16 
     g_BulletImpactBuffer[g_NumImpactEntries].room = -1;
 }
 
+#ifdef GEVR
+/*
+ * Mods: the Blood patch's splat on an object, door or gun (gevr_blood.c), as
+ * a hole on one goes above: in the ring with the holes, on the prop's model
+ * matrix mtxindex, in that matrix's own units. The caller lays the quad: its
+ * centre and half sides (already divided by the matrix's scale, as the sizes
+ * above are) and its colour; the corners and their eighths are these.
+ */
+void gevrExplosionCreateDecalOnProp(PropRecord *prop, s8 mtxindex, s16 impact_type, const f32 centre[3],
+                                    const f32 across[3], const f32 up[3], const u8 rgba[4], s8 room_clear_flag)
+{
+    static const f32 sa[4] = { -1.0f, -1.0f, 1.0f, 1.0f };
+    static const f32 su[4] = { -1.0f, 1.0f, 1.0f, -1.0f };
+    struct BulletImpact *b = &g_BulletImpactBuffer[g_NumImpactEntries];
+    const s_impacttype *type = &g_ImpactTypes[impact_type];
+    f32 corners[4][3], most = 0.0f;
+    s32 fine = GEVR_IMPACT_FINE_MAX;
+    s32 j, k;
+
+    for (j = 0; j < 4; j++)
+    {
+        for (k = 0; k < 3; k++)
+        {
+            corners[j][k] = centre[k] + sa[j] * across[k] + su[j] * up[k];
+            if (fabsf(corners[j][k]) > most) most = fabsf(corners[j][k]);
+        }
+    }
+    if (most > 32000.0f)
+    {
+        return;
+    }
+    while (fine > 1 && most * fine > 32000.0f)
+    {
+        fine >>= 1;
+    }
+
+    b->prop = prop;
+    b->model_render_pos_index = mtxindex;
+    b->room_clear_flag = room_clear_flag;
+    b->room = 1;
+    b->impact_type = impact_type;
+    b->unk4E = GEVR_IMPACT_BLOOD;
+    for (j = 0; j < 4; j++)
+    {
+        b->vertex_list[j] = g_BulletImpactDefaultVertex;
+        for (k = 0; k < 3; k++)
+        {
+            b->vertex_list[j].v.ob[k] = explosionRoundFloat(corners[j][k] * fine);
+        }
+        b->vertex_list[j].v.flag = fine;
+        b->vertex_list[j].v.tc[0] = sa[j] > 0.0f ? impactimages[impact_type].width << 5 : 0;
+        b->vertex_list[j].v.tc[1] = (j == 0 || j == 3) ? impactimages[impact_type].height << 5 : 0;
+        for (k = 0; k < 4; k++)
+        {
+            b->vertex_list[j].v.cn[k] = rgba[k];
+        }
+    }
+    if ((type->unk2 < 2) && (type->unk1 == 2))
+    {
+        prop->obj->state |= PROPSTATE_2;
+    }
+    else
+    {
+        prop->obj->state |= PROPSTATE_DAMAGED;
+    }
+
+    g_NumImpactEntries++;
+    if (g_NumImpactEntries >= BULLET_IMPACT_BUFFER_LEN)
+    {
+        g_NumImpactEntries = 0;
+    }
+    explosionSetBulletImpactAlpha(g_NumImpactEntries);
+    g_BulletImpactBuffer[g_NumImpactEntries].room = -1;
+}
+
+/* The Blood patch turned off: its splats on objects go with it (gevr_blood.c). */
+void gevrExplosionClearBlood(void)
+{
+    s32 i;
+
+    for (i = 0; i < BULLET_IMPACT_BUFFER_LEN; i++)
+    {
+        if (g_BulletImpactBuffer[i].unk4E == GEVR_IMPACT_BLOOD)
+        {
+            g_BulletImpactBuffer[i].room = -1;
+            g_BulletImpactBuffer[i].unk4E = 0;
+        }
+    }
+}
+#endif
+
 
 
 
@@ -2842,6 +3119,46 @@ static Mtx *gevrImpactFineMtx(s32 fine)
         guScale(&mtx[n], 1.0f / (f32)(1 << n), 1.0f / (f32)(1 << n), 1.0f / (f32)(1 << n));
     }
     return &mtx[n];
+}
+#endif
+
+#ifdef GEVR
+/* The Blood patch's splats on walls (floors 0) or on floors (floors 1), see below */
+static Gfx *gevrBloodDecalsDraw(Gfx *gdl, s32 floors)
+{
+    const s32 count = gevrBloodDecals();
+    s32 lastroom = -1, lastfine = 0, selected = 0, i;
+
+    for (i = 0; i < count; i++)
+    {
+        s32 room, floor;
+        const Vtx *vtx = gevrBloodDecal(i, &room, &floor);
+        s32 fine;
+
+        if (vtx == NULL || floor != floors || !getROOMID_isRendered(room))
+        {
+            continue;
+        }
+        fine = vtx[0].v.flag > 1 ? vtx[0].v.flag : 1;
+        if (room != lastroom || fine != lastfine)
+        {
+            gdl = applyRoomMatrixToDisplayList(gdl, room);
+            if (fine > 1)
+            {
+                gSPMatrix(gdl++, osVirtualToPhysical(gevrImpactFineMtx(fine)), G_MTX_NOPUSH | G_MTX_MUL | G_MTX_MODELVIEW);
+            }
+            lastroom = room;
+            lastfine = fine;
+        }
+        if (!selected)
+        {
+            texSelect(&gdl, &impactimages[GEVR_BLOOD_IMPACT_TYPE], g_ImpactTypes[GEVR_BLOOD_IMPACT_TYPE].unk1, g_ImpactTypes[GEVR_BLOOD_IMPACT_TYPE].unk2, 2U);
+            selected = 1;
+        }
+        gSPVertex(gdl++, osVirtualToPhysical(vtx), 4, 0);
+        gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
+    }
+    return gdl;
 }
 #endif
 
@@ -2958,7 +3275,30 @@ Gfx *explosionRenderBulletImpactOnProp(Gfx *gdl, PropRecord *arg1, s32 arg2)
     }
 
 #ifdef GEVR
+    /*
+     * Mods: the Blood patch's splats (gevr_blood.c), on the level only, so
+     * with the rooms' pass. They are wall hits of their own ring, drawn as
+     * the ones above: the room's matrix, the corners' fine scale, the
+     * Paintball splat's picture.
+     *
+     * Those on walls draw in the band with the bullet holes: a splat is flat
+     * and a rock wall is not, and with the plain decal offset the wall cut
+     * them off along a line that moved with the view (user, 2026-11-28).
+     * Those on floors draw after it, with the plain offset a room's decals
+     * take (gfx_opengl.cpp): the band draws a decal over anything within 3
+     * view units (15 cm on the Dam), and a pool is broad and lies under a
+     * body; it painted over the guard lying in it, its edge where his body
+     * left the band sliding as the head moved (user, 2026-11-27).
+     */
+    if (arg1 == NULL && arg2 == 0)
+    {
+        gdl = gevrBloodDecalsDraw(gdl, 0);
+    }
     gDPNoOpTag(gdl++, 0x56610001);   /* VR_IMPACT_DL_END */
+    if (arg1 == NULL && arg2 == 0)
+    {
+        gdl = gevrBloodDecalsDraw(gdl, 1);
+    }
 #endif
     gDPSetColorDither(gdl++, G_CD_BAYER);
 
@@ -2975,3 +3315,381 @@ Gfx * explosionCallRenderBulletImpactOnProp(Gfx *arg0)
 }
 
 
+
+#ifdef GEVR
+/*
+ * Dynamic lights (#386, gevr_dlights.c): each burning explosion lights the
+ * rooms round it, once a game frame. Brightest as it goes off, then cooling
+ * from white-hot through orange as the fireball the volumetric pass draws
+ * (gfx_opengl.cpp's fire ramp) burns out; its reach follows the blast's size.
+ */
+void explosionFeedDynamicLights(void)
+{
+    s32 i;
+
+    if (g_ExplosionBuffer == NULL)
+    {
+        return;
+    }
+    for (i = 0; i < EXPLOSION_BUFFER_LEN; i++)
+    {
+        struct Explosion *exp = &g_ExplosionBuffer[i];
+        const s_explosiontype *type;
+        f32 total, t, gain, radius, pos[3], color[3], sum[3];
+        s32 j, parts = 0, room;
+
+        if (exp->prop == NULL || exp->explosion_type <= 1 || exp->explosion_type >= (s32)(sizeof(g_ExplosionTypes) / sizeof(g_ExplosionTypes[0])))
+        {
+            continue;   /* none, or a bullet's puff (sparks light those) */
+        }
+        type = &g_ExplosionTypes[exp->explosion_type];
+        if (type->explosion_size < 10.0f)
+        {
+            continue;
+        }
+        /* where the flames are: their centre, else the blast's own point */
+        sum[0] = sum[1] = sum[2] = 0.0f;
+        for (j = 0; j < EXPLOSION_PARTS_LEN; j++)
+        {
+            if (exp->parts[j].frame > 0)
+            {
+                sum[0] += exp->parts[j].pos.f[0];
+                sum[1] += exp->parts[j].pos.f[1];
+                sum[2] += exp->parts[j].pos.f[2];
+                parts++;
+            }
+        }
+        if (parts > 0)
+        {
+            pos[0] = sum[0] / parts;
+            pos[1] = sum[1] / parts;
+            pos[2] = sum[2] / parts;
+        }
+        else
+        {
+            pos[0] = exp->prop->pos.f[0];
+            pos[1] = exp->prop->pos.f[1];
+            pos[2] = exp->prop->pos.f[2];
+        }
+        room = (exp->pos.f[0] < 999999.0f) ? exp->room : (exp->prop->rooms[0] != 0xFF ? exp->prop->rooms[0] : -1);
+
+        total = (f32)type->duration + 16.0f * type->flareanimspeed;
+        if (total < 1.0f)
+        {
+            total = 1.0f;
+        }
+        t = (f32)exp->age / total;
+        if (t < 0.0f) t = 0.0f;
+        if (t >= 1.0f) continue;
+        /* a hard flash for the first eighth, then down to nothing */
+        gain = (t < 0.12f) ? 1.0f : powf((1.0f - t) / 0.88f, 1.6f);
+        gain *= gevrDlightStyle(GEVR_DL_KIND_EXPLOSION)->peak;
+        radius = type->explosion_size * 4.0f;
+        if (radius < 250.0f) radius = 250.0f;
+        if (radius > 1400.0f) radius = 1400.0f;
+        /* white-hot -> orange -> deep red-orange */
+        if (t < 0.35f)
+        {
+            f32 k = t / 0.35f;
+            color[0] = 1.0f;
+            color[1] = 0.92f + (0.55f - 0.92f) * k;
+            color[2] = 0.62f + (0.16f - 0.62f) * k;
+        }
+        else
+        {
+            f32 k = (t - 0.35f) / 0.65f;
+            color[0] = 1.0f + (0.85f - 1.0f) * k;
+            color[1] = 0.55f + (0.22f - 0.55f) * k;
+            color[2] = 0.16f + (0.04f - 0.16f) * k;
+        }
+        gevrDlightSetSteady(GEVR_DL_KIND_EXPLOSION, 0x4000u + (u32)i, pos, room, radius, gain, color);
+    }
+}
+#endif
+
+#ifdef GEVR
+/* ============================================================================
+ * Mixed Reality Room-Space Blood Impact Puffs & Blood Patch Floor/Desk Splats
+ * Reuses GoldenEye's authentic Paintball/Blood splat texture (impactimages[16])
+ * and gBloodColour inside VR_MR_ROOM_PASS with proper depth testing.
+ * ============================================================================ */
+extern int VrBloodPatch;
+extern rgba_u8 gBloodColour;
+extern int vr_mr_room_space_to_view_mtx(float unitsPerPlayM, float outMtx[16]);
+extern float vr_mr_scene_support_y(float x, float z, float footY, float maxStepUp);
+
+#define MR_BLOOD_MAX_SPLATS 48
+#define MR_BLOOD_MAX_PUFFS  24
+#ifndef HIT_HEAD
+#define HIT_HEAD 8
+#endif
+
+typedef struct MrBloodSplat {
+    f32 x, y, z;
+    f32 curRad, maxRad;
+    f32 angle;
+    f32 age, growTime;
+    u8  active;
+} MrBloodSplat;
+
+typedef struct MrBloodPuff {
+    f32 x, y, z;
+    f32 vx, vy, vz;
+    f32 rad0, rad1;
+    f32 angle;
+    f32 age, maxAge;
+    u8  active;
+} MrBloodPuff;
+
+static MrBloodSplat s_mrBloodSplats[MR_BLOOD_MAX_SPLATS];
+static MrBloodPuff  s_mrBloodPuffs[MR_BLOOD_MAX_PUFFS];
+static s32          s_mrSplatNext = 0;
+static s32          s_mrPuffNext  = 0;
+static u32          s_mrBloodRng  = 0x7a2b491du;
+
+static u32 mrBloodRand(void)
+{
+    s_mrBloodRng = s_mrBloodRng * 1664525u + 1013904223u;
+    return s_mrBloodRng >> 8;
+}
+
+static f32 mrBloodFrac(void)
+{
+    return (f32)(mrBloodRand() & 0xffffu) / 65536.0f;
+}
+
+void gevrMrBloodReset(void)
+{
+    s32 i;
+    for (i = 0; i < MR_BLOOD_MAX_SPLATS; i++) s_mrBloodSplats[i].active = 0;
+    for (i = 0; i < MR_BLOOD_MAX_PUFFS;  i++) s_mrBloodPuffs[i].active  = 0;
+    s_mrSplatNext = 0;
+    s_mrPuffNext  = 0;
+}
+
+static void mrAddBloodSplat(f32 x, f32 footY, f32 z, f32 maxRad, f32 growTime)
+{
+    f32 supY = vr_mr_scene_support_y(x, z, footY + 0.12f, 0.12f);
+    MrBloodSplat *s = &s_mrBloodSplats[s_mrSplatNext];
+    s_mrSplatNext = (s_mrSplatNext + 1) % MR_BLOOD_MAX_SPLATS;
+    s->x = x;
+    s->y = supY + 0.0018f;
+    s->z = z;
+    s->curRad = maxRad * 0.18f;
+    s->maxRad = maxRad;
+    s->angle = mrBloodFrac() * 6.2831853f;
+    s->age = 0.0f;
+    s->growTime = growTime;
+    s->active = 1;
+}
+
+void gevrMrBloodSpawnHit(const f32 woundPlay[3], const f32 shotDirPlay[3], s32 hitpart)
+{
+    s32 k, numPuffs;
+    f32 dx, dy, dz;
+    if (woundPlay == NULL) return;
+    dx = (shotDirPlay != NULL) ? shotDirPlay[0] : 0.0f;
+    dy = (shotDirPlay != NULL) ? shotDirPlay[1] : 0.0f;
+    dz = (shotDirPlay != NULL) ? shotDirPlay[2] : 1.0f;
+
+    /* Real GoldenEye impact blood puffs bursting from the wound */
+    numPuffs = VrBloodPatch ? 3 : 2;
+    for (k = 0; k < numPuffs; k++)
+    {
+        MrBloodPuff *p = &s_mrBloodPuffs[s_mrPuffNext];
+        f32 spreadX = (mrBloodFrac() - 0.5f) * 0.45f;
+        f32 spreadY = (mrBloodFrac() - 0.25f) * 0.40f;
+        f32 spreadZ = (mrBloodFrac() - 0.5f) * 0.45f;
+        f32 dirSign = (k == 0) ? -0.35f : 0.65f; /* entry mist + exit spray */
+        s_mrPuffNext = (s_mrPuffNext + 1) % MR_BLOOD_MAX_PUFFS;
+        p->x = woundPlay[0] + dx * 0.015f;
+        p->y = woundPlay[1] + dy * 0.015f;
+        p->z = woundPlay[2] + dz * 0.015f;
+        p->vx = dx * dirSign + spreadX;
+        p->vy = dy * dirSign + 0.18f + spreadY;
+        p->vz = dz * dirSign + spreadZ;
+        p->rad0 = (hitpart == HIT_HEAD) ? 0.018f : 0.014f;
+        p->rad1 = (hitpart == HIT_HEAD) ? 0.058f : 0.045f;
+        p->angle = mrBloodFrac() * 6.2831853f;
+        p->age = 0.0f;
+        p->maxAge = 0.26f + mrBloodFrac() * 0.12f;
+        p->active = 1;
+    }
+
+    /* Mods: Blood Patch splats spraying onto your scanned desk/floor behind the wound */
+    if (VrBloodPatch)
+    {
+        s32 nSplats = (hitpart == HIT_HEAD) ? 2 : 1;
+        for (k = 0; k < nSplats; k++)
+        {
+            f32 dist = 0.06f + mrBloodFrac() * 0.24f;
+            f32 side = (mrBloodFrac() - 0.5f) * 0.12f;
+            f32 sx = woundPlay[0] + dx * dist - dz * side;
+            f32 sz = woundPlay[2] + dz * dist + dx * side;
+            f32 rad = (hitpart == HIT_HEAD ? 0.042f : 0.030f) + mrBloodFrac() * 0.025f;
+            mrAddBloodSplat(sx, woundPlay[1] - 0.15f, sz, rad, 0.35f + mrBloodFrac() * 0.25f);
+        }
+    }
+}
+
+void gevrMrBloodSpawnPool(const f32 bodyPlay[3])
+{
+    f32 ox, oz, rad;
+    if (!VrBloodPatch || bodyPlay == NULL) return;
+    ox = (mrBloodFrac() - 0.5f) * 0.06f;
+    oz = (mrBloodFrac() - 0.5f) * 0.06f;
+    rad = 0.065f + mrBloodFrac() * 0.045f;
+    mrAddBloodSplat(bodyPlay[0] + ox, bodyPlay[1], bodyPlay[2] + oz, rad, 1.35f);
+}
+
+void gevrMrBloodTick(f32 dt)
+{
+    s32 i;
+    if (dt <= 0.0f) return;
+    for (i = 0; i < MR_BLOOD_MAX_SPLATS; i++)
+    {
+        MrBloodSplat *s = &s_mrBloodSplats[i];
+        if (!s->active) continue;
+        s->age += dt;
+        if (s->growTime > 0.01f)
+        {
+            f32 t = s->age / s->growTime;
+            if (t > 1.0f) t = 1.0f;
+            s->curRad = s->maxRad * (0.18f + 0.82f * t);
+        }
+        else
+        {
+            s->curRad = s->maxRad;
+        }
+    }
+    for (i = 0; i < MR_BLOOD_MAX_PUFFS; i++)
+    {
+        MrBloodPuff *p = &s_mrBloodPuffs[i];
+        if (!p->active) continue;
+        p->age += dt;
+        if (p->age >= p->maxAge)
+        {
+            p->active = 0;
+            continue;
+        }
+        p->vy -= 1.8f * dt;
+        p->x += p->vx * dt;
+        p->y += p->vy * dt;
+        p->z += p->vz * dt;
+    }
+}
+
+Gfx *gevrMrBloodRender(Gfx *gdl)
+{
+    Mtxf mrToView;
+    Mtx *mtx;
+    s32 i, any = 0;
+    const f32 U = 1000.0f; /* 1000 s16 units per real metre -> 1mm resolution */
+    s16 tcW, tcH;
+    u8 colR, colG, colB;
+
+    for (i = 0; i < MR_BLOOD_MAX_SPLATS; i++) if (s_mrBloodSplats[i].active) { any = 1; break; }
+    if (!any) { for (i = 0; i < MR_BLOOD_MAX_PUFFS; i++) if (s_mrBloodPuffs[i].active) { any = 1; break; } }
+    if (!any) return gdl;
+
+    if (!vr_mr_room_space_to_view_mtx(U, &mrToView.m[0][0])) return gdl;
+    mtx = (Mtx *)dynAllocate(sizeof(Mtx));
+    if (mtx == NULL) return gdl;
+    matrix_4x4_f32_to_s32((f32 (*)[4])&mrToView, (s32 (*)[4])mtx);
+
+    tcW = (s16)(impactimages[GEVR_BLOOD_IMPACT_TYPE].width  << 5);
+    tcH = (s16)(impactimages[GEVR_BLOOD_IMPACT_TYPE].height << 5);
+    colR = gBloodColour.r > 40 ? gBloodColour.r : 0x6a;
+    colG = gBloodColour.g;
+    colB = gBloodColour.b;
+
+    gSPMatrix(gdl++, osVirtualToPhysical(mtx), G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+    gSPClearGeometryMode(gdl++, G_CULL_BOTH | G_LIGHTING | G_FOG);
+    gSPSetGeometryMode(gdl++, G_ZBUFFER | G_SHADE);
+    gDPSetColorDither(gdl++, G_CD_NOISE);
+    texSelect(&gdl, &impactimages[GEVR_BLOOD_IMPACT_TYPE],
+              g_ImpactTypes[GEVR_BLOOD_IMPACT_TYPE].unk1,
+              g_ImpactTypes[GEVR_BLOOD_IMPACT_TYPE].unk2, 2U);
+
+    /* 1. Floor / desk blood splats & death pools */
+    for (i = 0; i < MR_BLOOD_MAX_SPLATS; i++)
+    {
+        MrBloodSplat *s = &s_mrBloodSplats[i];
+        Vtx *v;
+        f32 c, sn, r;
+        s16 cy;
+        if (!s->active) continue;
+        v = (Vtx *)dynAllocate(4 * sizeof(Vtx));
+        if (v == NULL) break;
+        r = s->curRad * U;
+        c = cosf(s->angle) * r;
+        sn = sinf(s->angle) * r;
+        cy = (s16)(s->y * U);
+        {
+            const f32 cx = s->x * U, cz = s->z * U;
+            const s16 xs[4] = { (s16)(cx - c - sn), (s16)(cx + c - sn), (s16)(cx + c + sn), (s16)(cx - c + sn) };
+            const s16 zs[4] = { (s16)(cz - sn + c), (s16)(cz + sn + c), (s16)(cz + sn - c), (s16)(cz - sn - c) };
+            const s16 us[4] = { 0, tcW, tcW, 0 };
+            const s16 vs[4] = { tcH, tcH, 0, 0 };
+            s32 j;
+            for (j = 0; j < 4; j++)
+            {
+                v[j].v.ob[0] = xs[j]; v[j].v.ob[1] = cy; v[j].v.ob[2] = zs[j];
+                v[j].v.flag  = 0;
+                v[j].v.tc[0] = us[j]; v[j].v.tc[1] = vs[j];
+                v[j].v.cn[0] = colR;  v[j].v.cn[1] = colG; v[j].v.cn[2] = colB; v[j].v.cn[3] = 215;
+            }
+        }
+        gSPVertex(gdl++, osVirtualToPhysical(v), 4, 0);
+        gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
+    }
+
+    /* 2. Animated 3D wound impact blood puffs (crossed quads so visible from any VR angle) */
+    for (i = 0; i < MR_BLOOD_MAX_PUFFS; i++)
+    {
+        MrBloodPuff *p = &s_mrBloodPuffs[i];
+        Vtx *v;
+        f32 t, r, cx, cy, cz, c, sn;
+        u8 a, pr, pg, pb;
+        s32 j;
+        if (!p->active) continue;
+        v = (Vtx *)dynAllocate(8 * sizeof(Vtx));
+        if (v == NULL) break;
+        t = p->age / p->maxAge;
+        r = (p->rad0 + (p->rad1 - p->rad0) * t) * U;
+        a = (u8)((1.0f - t) * (VrBloodPatch ? 225.0f : 165.0f));
+        pr = VrBloodPatch ? 0x98 : 0x7c;
+        pg = VrBloodPatch ? 0x06 : 0x24;
+        pb = VrBloodPatch ? 0x06 : 0x24;
+        cx = p->x * U; cy = p->y * U; cz = p->z * U;
+        c = cosf(p->angle) * r;
+        sn = sinf(p->angle) * r;
+
+        /* Quad 1: vertical plane along (cos, 0, sin) x (0, 1, 0) */
+        v[0].v.ob[0] = (s16)(cx - c); v[0].v.ob[1] = (s16)(cy - r); v[0].v.ob[2] = (s16)(cz - sn);
+        v[1].v.ob[0] = (s16)(cx + c); v[1].v.ob[1] = (s16)(cy - r); v[1].v.ob[2] = (s16)(cz + sn);
+        v[2].v.ob[0] = (s16)(cx + c); v[2].v.ob[1] = (s16)(cy + r); v[2].v.ob[2] = (s16)(cz + sn);
+        v[3].v.ob[0] = (s16)(cx - c); v[3].v.ob[1] = (s16)(cy + r); v[3].v.ob[2] = (s16)(cz - sn);
+        /* Quad 2: perpendicular vertical plane along (-sin, 0, cos) x (0, 1, 0) */
+        v[4].v.ob[0] = (s16)(cx + sn); v[4].v.ob[1] = (s16)(cy - r); v[4].v.ob[2] = (s16)(cz - c);
+        v[5].v.ob[0] = (s16)(cx - sn); v[5].v.ob[1] = (s16)(cy - r); v[5].v.ob[2] = (s16)(cz + c);
+        v[6].v.ob[0] = (s16)(cx - sn); v[6].v.ob[1] = (s16)(cy + r); v[6].v.ob[2] = (s16)(cz + c);
+        v[7].v.ob[0] = (s16)(cx + sn); v[7].v.ob[1] = (s16)(cy + r); v[7].v.ob[2] = (s16)(cz - c);
+
+        for (j = 0; j < 8; j++)
+        {
+            const s32 q = j & 3;
+            v[j].v.flag  = 0;
+            v[j].v.tc[0] = (q == 1 || q == 2) ? tcW : 0;
+            v[j].v.tc[1] = (q == 0 || q == 1) ? tcH : 0;
+            v[j].v.cn[0] = pr; v[j].v.cn[1] = pg; v[j].v.cn[2] = pb; v[j].v.cn[3] = a;
+        }
+        gSPVertex(gdl++, osVirtualToPhysical(v), 8, 0);
+        gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
+        gSP2Triangles(gdl++, 4, 5, 6, 0, 4, 6, 7, 0);
+    }
+
+    gDPSetColorDither(gdl++, G_CD_BAYER);
+    return gdl;
+}
+#endif

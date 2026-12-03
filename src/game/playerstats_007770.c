@@ -1,4 +1,6 @@
 #include <ultra64.h>
+#include "player.h"   /* set_cur_player */
+#include "file.h"     /* store_favorite_weapon_current_player: void, not the implicit int */
 
 void set_favorite_weapon_for_every_player(void) {
     int right_hand;

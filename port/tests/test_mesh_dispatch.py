@@ -9,6 +9,8 @@ source = (ROOT / 'port/fast3d/gfx_pc.cpp').read_text()
 start = source.index('static bool gevr_mesh_draw_run(')
 end = source.index('\nextern "C" void gfx_opengl_mesh_settle', start)
 production = source[start:end]
+fog = source[source.index('static inline bool gevr_fog_on(void)'):]
+fog = fog[:fog.index('\n')]   # gfx_pc.cpp: Graphics -> Fog, and the spectator's Diorama turns it off
 fixture = r'''
 #include <cassert>
 #include <cstring>
@@ -28,6 +30,9 @@ static struct {
 static struct {struct {unsigned char r,g,b,a;} fog_color;} rdp;
 static bool s_gevrMeshOn=true, s_gevrSkinOn=true, gevrCullOff, gevrCullMirror; static uint8_t s_beanFadeAlpha=255;
 static bool fbActive=true, s_gevrMeshProbe, s_beanRoomFogLinear, s_beanRoomFogRadial, gevrRoomDl;
+static bool gevr_screen_pass; static int VrFog=1;   /* the flat screen's fog, Graphics -> Fog */
+static bool s_gevrFogSuppressed;   /* gfx_pc.cpp: the spectator's Diorama turns fog off */
+/* FOG */
 static void gevr_fog_radial_scale(float k[2]){k[0]=k[1]=0;}   /* GEVR_ROOM_RADIAL: not in these draws */
 static float s_beanRoomFogLine[2];
 static unsigned s_gevrMeshCulled, s_gevrMeshCulledTris, s_gevrMeshFallbacks;
@@ -46,6 +51,11 @@ static void gfx_sp_tri1(int,int,int,bool){
     s_gevrMeshState.clip.invert_y=invert;
 }
 static bool gevr_mesh_params(GfxMeshDrawParams*p){*p={};return true;}
+/* frames between ticks (gevr_interp.h): no slot here, the pose as given */
+#define GEVR_INTERP_BONES 64
+static uint16_t s_interpSlot; static int s_interpSkin;
+static int gevrInterpSkin(uint16_t,const float*,const uint32_t*,const float **shown){*shown=nullptr;return 0;}
+static void gfx_opengl_interp_mesh_slot(uint16_t,int){}
 static void calculate_normal_dir(const Light*,float*){}
 static void gfx_flush(){flushes++;}
 static bool draw(void**gpu,const void*,uint32_t,const uint32_t*,uint32_t,uint32_t,uint32_t,const GfxMeshDrawParams*p){
@@ -95,7 +105,7 @@ int main(){
 with tempfile.TemporaryDirectory(prefix='gevr-mesh-dispatch-') as directory:
     temp = Path(directory)
     cpp, exe = temp / 'dispatch.cpp', temp / 'dispatch'
-    cpp.write_text(fixture.replace('/* PRODUCTION */', production))
+    cpp.write_text(fixture.replace('/* FOG */', fog).replace('/* PRODUCTION */', production))
     subprocess.run([shutil.which('g++') or 'g++', '-std=c++17', '-O2', '-Wall', '-Werror',
                     '-I' + str(ROOT / 'port/include'), '-I' + str(ROOT / 'port/fast3d'),
                     str(cpp), '-o', str(exe)], check=True)

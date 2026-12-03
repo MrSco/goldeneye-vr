@@ -1,0 +1,165 @@
+# Mixed reality: the Window scrapped, the Diorama kept (0.5.34)
+
+## The Window: scrapped (2026-12-01)
+
+The mixed reality Window (a portal in your room onto the level) was built and reworked
+three times on 2026-11-30, all in the 0.5.34 batch, and then scrapped. Owner, after
+each round on a Quest 3:
+
+1. **The first version** put a third-person view inside a frame: "a picture in a frame",
+   with no depth.
+2. **The rework** (3fa1116e, a24e2acf) made it first person, with guards and effects
+   coming up to a metre out of it, cutscenes in 3D through it, every flat screen on it,
+   and a shader portal in place of the stencil mask. Owner: "the regular stereo VR mode,
+   but with a permanent vignette".
+3. **The fixed portal** (8e776b8f) anchored it as Mario 64 MR's is: the game's camera
+   stood in front of the window and the head only gave parallax. In first person: "the
+   head movement is horrible", nauseating. Third person: not liked either.
+
+Decision: scrap the Window altogether and focus on the Diorama. Removed on 2026-12-01:
+- the mode;
+- its renderer paths: the stencil portal, the shader portal and the background-fill skip;
+- the screens on the Window;
+- the cutscene and portal cameras;
+- its settings (MrWindowDist, MrWindowWidth, MrWindowHeight, MrWindowThirdPerson);
+- its tests.
+
+A saved Window (MixedReality=1) loads as Stereo VR. `GEVR_MR_WINDOW` stays in the enum
+only so a saved 2 still means the Diorama.
+
+Kept from that work, because it helps every mode:
+- **Head-facing billboards** in stereo (explosion.c `gevrBillboardFacing`, gunfire.c
+  `gevrMuzzleStarFaceEye`).
+- **The Curve setting** for the virtual screen and its cutscenes.
+- **The MR gates** (`vr_mr_wants_third_person`): now the Diorama alone.
+
+Lessons, for any future portal idea:
+- **Head-anchored or play-space-anchored:** it plays as Stereo VR, and the frame is only
+  a vignette.
+- **Window-anchored game camera with head parallax:** nauseating in first person. It
+  suits a game whose camera is already outside the hero (Mario's Lakitu), not an FPS.
+
+## The Diorama in your room (0.5.34)
+
+Owner, 2026-11-30 and 2026-12-01: Mario 64 MR's room features, for the Diorama, first
+planned for the next release and then taken into this batch.
+
+### Space Setup was never read on a Quest (fixed)
+
+Plucked figures, dropped items and debris were meant to stand on Space Setup's furniture
+from the start (vr_openxr.cpp's scene pass), but on a Quest 3 they never did:
+1. **The extensions were hidden.** Horizon OS lists `XR_FB_spatial_entity`, `_query`,
+   `_container` and `XR_FB_scene` only to an app that declares
+   `com.oculus.permission.USE_ANCHOR_API`; USE_SCENE alone isn't enough. The manifest
+   now declares it.
+2. **The room query failed** with XR_ERROR_VALIDATION_FAILURE: the runtime wants to be
+   told where the room is kept. Each query now chains `XrSpaceStorageLocationFilterInfoFB`
+   (local), as Meta's XrSceneModel sample does, with `XR_FB_spatial_entity_storage`.
+3. **The room was read too early**, at the first entity that located (1 of 114). The
+   pass now waits until all of them locate, up to 2 s.
+4. **Several rooms.** Space Setup can hold two rooms a floor apart (the owner's: one
+   3.4 m below). The last floor read won, so figures could fall to the room downstairs.
+   The floor is now the one nearest the play space's own (y = 0).
+
+On the owner's Quest 3: 114 entities, 43 platforms (their desk is a DESK top at 0.79 m,
+1.65 x 0.85 m), 58 walls. The log lists the furniture once (`scene:   DESK top ...`).
+
+### The room's shape: the scanned mesh
+
+Space Setup's boxes make a couch a flat-topped box, and anything unlabelled is not there.
+Mario 64 MR walks on the room's scanned triangle mesh (unity_room.inc.h
+`sm64unity_room_mesh`). Ours:
+- **The mesh.** The room's `GLOBAL_MESH` entity, read with `XR_META_spatial_entity_mesh`
+  (vr_openxr.cpp `vr_scene_load_mesh`; its component is switched on if it isn't), into
+  play space, then `vr_mr_scene_set_mesh`.
+- **Use.** Up to 60,000 triangles in a grid of 25 cm cells (vr_mr.cpp). With a mesh:
+  - `vr_mr_scene_support_y`: the highest gently sloped triangle (under ~56 degrees) under
+    the feet (the middle and four points 2 cm round it), within the step-up;
+  - `vr_mr_scene_resolve_walls`: pushes a figure out of steep triangles between its knees
+    and its head; anything lower is a step;
+  - `vr_mr_scene_export_mesh`: the ragdolls' room is the mesh within 3 m (up to 8,192
+    triangles, gevr_ragdoll.c).
+
+  Every user of those calls gets it: plucked figures, chr.c drops, explosion.c debris.
+  With no mesh, the boxes and planes answer as before.
+- **On the owner's Quest 3 there is no `GLOBAL_MESH`** in Space Setup's room (its labels:
+  WALL_FACE, DOOR_FRAME, WINDOW_FRAME, FLOOR, DESK, COUCH, OTHER), so it plays on the
+  boxes. Re-running Space Setup with a scan should add the mesh; untested on a headset.
+  `XR_META_spatial_entity_room_mesh`, also offered, is only the room's shell (walls,
+  floor, ceiling), not the furniture.
+- **Tests** (mixed_reality_native.cpp `test_room_mesh`): a fixture room with a sloped
+  cushion and a table with a lamp. A figure stands on the slope and walks up it, steps
+  onto the lamp's 3 cm base, is stopped by its stem and by the table's side, is not
+  pushed off the table top by its own sides; the ragdolls get the mesh; two rooms a
+  floor apart keep our floor; with no mesh the boxes answer.
+
+### The Diorama sits on a table
+
+Mario's level, brought down near a table, shows a glowing circle on the surface below and
+settles there when let go. Ours:
+- **First placement**: along your view, the first stretch of one flat top (25 cm over the
+  floor at least, 30 cm under your eyes at least, flat 8 cm round the point, so not a lamp
+  or a bottle); the usual distance if the top reaches it. Else 65 cm below your eyes as
+  before. The room's scene arrives a moment after the Diorama appears, so an untouched
+  Diorama moves onto the table it finds then.
+- **Moving it** (both grips): when a table top is within 30 cm under (or over) it, a
+  glowing ring shows on the top. Let go and it settles there; elsewhere it stays where
+  you left it.
+- **The base ring.** On a table a ring under Bond (half the Diorama's size, 15 to 45 cm)
+  shows only as the off hand comes within 20 cm of it (owner: a ring always round it was
+  clutter). Grip it, with nothing to pluck under the hand, and it slides along the table
+  top; two grips turn and scale it as before.
+- **Tests** (`test_table_snap`): no table, 65 cm below the eyes; the scene arrives and the
+  untouched Diorama moves onto the table, straight ahead, past a floor lamp too small to
+  hold it; let go over the floor it stays in the air, let go 12 cm over the table it
+  settles; a grip on the ring slides it 20 cm along the top and plucks nobody.
+
+### Standing on your palm
+
+Mario stands on a flat palm held under him and falls off when it tilts
+(unity_room.inc.h `sm64unity_room_hands` and `sm64unity_displace`). Ours:
+- Each hand is a palm-sized disc (7.5 cm) 3.5 cm off the controller's grip on the palm
+  side: +X on a left hand, -X on a right one (vr_input.cpp's watch raise), by the
+  physical hand in left-handed mode.
+- It holds figures while it is open and level: not gripped (a fist), not holding a
+  figure, and tilted under 35 degrees.
+- A figure on it moves and turns with the hand. Tilt past 35 degrees or close the hand
+  and it slides off downhill with the hand's motion.
+- `vr_mr_scene_support_y` takes the palms after the room, so a figure dropped on your
+  hand lands there, and so do dead ones.
+- **Tests** (`test_palm`): a fist is not ground and an open palm is, palm-sized; Bond
+  dropped on the palm lands on it, rides it 10 cm across and 5 cm up, turns 90 degrees
+  with it, and a 45 degree tilt drops him to the table below.
+
+### The cartridge (optional, next release)
+
+Mario's cartridge stretched into a window. With the Window gone, a cartridge could hold
+the Diorama instead: a GoldenEye cartridge in your room (the label from the player's
+ROM), set on a table and opened into the Diorama there. It's only worth building if the
+table snap above feels good on its own.
+
+## Done for the Diorama in 0.5.34
+
+- **Running while aiming** (60217dfc). GoldenEye moves Bond by his walk animation:
+  backpedalling never gets the sprint boost, and strafing runs at half the walk's speed.
+  With the twin stick the aim turns Bond, so aiming against the run split the run into
+  those slower moves. Now:
+  - the twin stick walks him as a forward run at the stick's whole speed, turned to
+    where the stick points;
+  - the body still plays its backpedal and strafe animations;
+  - the sprint builds running any way.
+- **The aim line** (Display > Aim line, Diorama, on by default) is part of the crosshair:
+  it shows only while the sight does (the right stick aiming, or firing), from Bond's gun
+  hand to the sight's point, where the shot lands (no dot: the crosshair is there). Its first version
+  came out of his eye and pointed one way whatever the aim: it read the sight's cached
+  point, which is view space, as a world position (fixed in 4d96e971).
+
+## What we took from Mario 64 MR
+
+Reference: github.com/lucas-martinic/mario64mr, cloned read-only at
+other_projects/mario64mr (HEAD 8b99dce).
+- Only the game side is public (native/fullgame: unity_bridge.c, unity_mr.c,
+  unity_hands.inc.h, unity_room.inc.h, patch_sm64ex.py).
+- Billboards facing the head (unity_billboard) are in, for stereo.
+- Its room mesh, its table placement and standing on a palm are in (above).
+- Carrying Mario out into the room is our Diorama's plucking.

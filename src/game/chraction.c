@@ -3107,7 +3107,13 @@ s32 chrlvStanRoomRelated(ChrRecord *self, coord3d *arg1, StandTile *tile)
     {
         for (i=0; i<tile_something; i++)
         {
+#ifdef GEVR
+            /* Extended draw distance can render rooms outside the original
+             * patrol and GoPos visibility range. */
+            if (gevrRoomIsRenderedN64(sp48[i]))
+#else
             if (getROOMID_isRendered(sp48[i]) != 0)
+#endif
             {
                 return 0;
             }
@@ -7364,6 +7370,9 @@ void chrlvFireWeaponRelated(ChrRecord *self, s32 hand)
                             if (sp254 != 0)
                             {
                                 bullet_spark_create(&sp258, 1, 26.0f, (s16) sp254->room);
+#ifdef GEVR
+                                { extern void gevrDlightSpark(f32 x, f32 y, f32 z, s32 room); gevrDlightSpark((&sp258)->x, (&sp258)->y, (&sp258)->z, sp254->room); }   /* #386 */
+#endif
                             }
 
                             if (stanSavedColl_posData != NULL)
@@ -9859,6 +9868,33 @@ void chrlvTickGoPos(ChrRecord *self)
 }
 
 
+#ifdef GEVR
+/*
+ * Test hook (bondview2.c "chrtrace<N>", -1 off): chr N's patrol twice a second
+ * in the log - the next pad, where he is, the way mode (6 magic), whether the
+ * game thinks him onscreen and the rooms between unrendered (the magic test)
+ * (the Dam tower guard that circles his top room in the headset, 2026-11-28)
+ */
+s32 g_gevrChrTrace = -1;
+static void gevrChrTracePatrol(ChrRecord *self, PadRecord *pad, s32 started)
+{
+    PropRecord *prop = self->prop;
+
+    if (self->chrnum != g_gevrChrTrace || (g_GlobalTimer % 30) != 0 || prop == NULL || pad == NULL)
+    {
+        return;
+    }
+    sysLogPrintf(LOG_NOTE, "chrtrace %d t=%d step %d/%d pad (%.0f %.0f %.0f) pos (%.0f %.0f %.0f) room %d "
+                 "wmode %d seg %.0f/%.0f onscreen %d lastvis %d related %d magicstart %d action %d",
+                 self->chrnum, g_GlobalTimer, self->act_patrol.nextstep, self->act_patrol.forward,
+                 pad->pos.x, pad->pos.y, pad->pos.z, prop->pos.x, prop->pos.y, prop->pos.z,
+                 prop->stan != NULL ? (s32) prop->stan->room : -1, self->act_patrol.waydata.mode,
+                 self->act_patrol.waydata.segdistdone, self->act_patrol.waydata.segdisttotal,
+                 (prop->flags & PROPFLAG_ONSCREEN) != 0, self->act_patrol.lastvisible60,
+                 chrlvStanRoomRelatedPad(self, pad), started, self->actiontype);
+}
+#endif
+
 /**
  * Address 0x7F032548.
 */
@@ -9911,6 +9947,9 @@ void chrlvTickPatrol(ChrRecord *self)
 
         chrlvTravelTick(self, &temp_v0->pos, temp_v0->stan, &self->act_patrol.waydata);
     }
+#ifdef GEVR
+    gevrChrTracePatrol(self, temp_v0, sp34);
+#endif
 }
 
 
@@ -10041,16 +10080,18 @@ void chrlvAllChrTick(void)
 #ifdef GEVR
         /* co-op: a background list has no guard slot, so "Bond" was the host.
          * Run it as the nearest living player (Dr Doak's room, and the same
-         * pattern on every level). */
+         * pattern on every level). Most have no prop: their Bond tests ask
+         * the whole party (chrai.c GEVR_PARTY_TEST), which may leave the
+         * player who passed as current, so it is always put back. */
         {
             extern int gevrCoopActive(void);
             extern s32 gevrCoopNearestPlayer(const coord3d *pos);
-            s32 gevrPrev = 0;
+            s32 gevrCoop = gevrCoopActive();
+            s32 gevrPrev = get_cur_playernum();
             s32 gevrTarget = -1;
 
-            if (gevrCoopActive() && g_ActiveChrs[i].prop != NULL)
+            if (gevrCoop && g_ActiveChrs[i].prop != NULL)
             {
-                gevrPrev = get_cur_playernum();
                 gevrTarget = gevrCoopNearestPlayer(&g_ActiveChrs[i].prop->pos);
                 if (gevrTarget >= 0)
                 {
@@ -10058,7 +10099,7 @@ void chrlvAllChrTick(void)
                 }
             }
             chrlvActionTick(&g_ActiveChrs[i]);
-            if (gevrTarget >= 0)
+            if (gevrCoop && get_cur_playernum() != gevrPrev)
             {
                 set_cur_player(gevrPrev);
             }

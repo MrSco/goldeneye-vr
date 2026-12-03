@@ -6,13 +6,15 @@
 #define GEVR_SETTINGS_TABLE_STUBS_H
 #include "net/net_core.h"
 #include "net/net_game.h"
+#include "gevr_modpack.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-float VrUseSnapTurn, VrComfortVignette, VrMotionThrowStrength = 1, VrMotionThrowPitch, VrMotionThrowGazeAssist = .5f;
+float VrUseSnapTurn, VrComfortVignette, VrMotionThrowStrength = 1, VrMotionThrowPitch, VrMotionThrowGazeAssist = .35f;
 float VrDismemberDamage = 1, VrScreenDistance = 3, VrScreenFov = 60;
+const gevrModInfo *gevrModActive(void) { return NULL; }   /* no mod runs: Play mode moves freely */
 int VrMovementSpeed, VrSmoothTurnSpeed = 120, VrWatchFaceStatus, VrAimSteady, VrTouchModel, VrAimNoLean, VrAimSight;
 int VrMotionThrowing, VrGestureGripUse, VrGestureMineGrab, VrThrowGuide;
 int VrForcePull, VrBodySlots, VrBodySlotSize, VrBodySlotShow = 1;
@@ -38,6 +40,8 @@ int VrGexGuns, VrBeanFillTextures, VrBloodPatch, VrOddjobHat, VrEyeMsaa = 1;
 float VrRenderScale;          /* Resolution: the config's scale */
 int VrTextureAniso;           /* anisotropic filtering: 0, Auto (the default) */
 int VrVolumetricExplosions = 0; /* volumetric smoke and explosions (#249), off by default */
+int VrDynamicLights = 0;        /* dynamic lights (#386), off by default */
+int VrFog = 1;                  /* the levels' own fog, on by default */
 float s_liveRenderScale = 1.0f;
 unsigned int s_texFilter = 1;   /* video.c: Video.TextureFilter, FILTER_LINEAR */
 int s_configSaves;
@@ -53,16 +57,20 @@ float vr_render_scale_max(void) { return s_scaleMax; }
 int s_hmdClass;            /* vr_openxr.cpp vr_headset_class: gevr_settings.h GEVR_HMD_*, 0 other */
 int s_texpack = 1;         /* gfx_pc.cpp: the texture pack 1 on, 0 off, -1 none in use */
 int gevrTexpackToggleMsg;  /* input.c: bondview2.c says it in play */
+void gevrNotifyModeChange(const char *label) { (void)label; }
 int gevrTexpackState(void) { return s_texpack; }
 int gevrTexpackToggle(void) { if (s_texpack < 0) return -1; s_texpack ^= 1; return s_texpack; }
 int vr_headset_class(void) { return s_hmdClass; }
 float g_gevrDisplayHz;     /* vr_settings_defaults.c: the display's rate as it runs */
-int VrScreenCurved, VrScreenPassthrough, VrRefreshRate, VrSpaceWarp = -1;
+int VrScreenPassthrough, VrRefreshRate, VrSpaceWarp = -1;
+float VrScreenCurve;
+int VrMixedReality, VrMrDioramaRoofCut = 1, VrMrSpectatorCleanHud = 0, VrMrDioramaAimLine = 1;
+float VrMrDioramaScale = 30.0f, VrMrDioramaRadius = 1.15f, VrMrDioramaRoofHeight = 2.5f;
 int VrPlayMode = 1, VrCampaign;
 int VrAlly, VrAllyWeapon, VrAllyAggression = 1, VrAllyHealth = 100, VrAllyDamage = 100, VrAllyInvincible;
 int VrMpFunFlags, VrMpGunSize, VrMpVoiceMode;
 float VrMasterVolume = 1, VrMusicVolume = 1, VrSfxVolume = 1, VrVoiceVolume = 1;
-static int s_bean, s_saves, s_net, s_host, s_coop, s_horde, s_netSpeed, s_netFast, s_applied;
+static int s_bean, s_saves, s_net, s_host, s_permSpec, s_coop, s_horde, s_netSpeed, s_netFast, s_applied;
 static int s_cfg[64], s_muted, s_sfxApplied;
 static unsigned short s_music = 32767;
 int gevrHatAvailable(void) { return 1; }
@@ -85,10 +93,13 @@ int vr_get_supported_refresh_rates(int *rates, int capacity)
 void vr_apply_refresh_rate(void) { s_applied++; }
 int vr_screen_curve_supported(void) { return 1; }
 int vr_passthrough_supported(void) { return 1; }
+int vr_mr_supported(void) { return 1; }
+const char *vr_mr_blocked_reason(void) { return NULL; }
 int vr_eye_msaa_supported(void) { return 0; }
 void vrSettingsSave(void) { s_saves++; }
 bool netIsActive(void) { return s_net; }
 bool netIsHost(void) { return s_host; }
+bool netLocalIsPermanentSpectator(void) { return s_net && s_permSpec; }
 int netActiveMovementSpeed(void) { return s_netSpeed; }
 int gevrNetConfigGet(int field) { return field >= 0 && field < 64 ? s_cfg[field] : 0; }
 int netVoiceIsMuted(void) { return s_muted; }

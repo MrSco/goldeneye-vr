@@ -101,8 +101,8 @@ struct font *gevrRomSwapFont(const u8 *src, u32 srclen, u8 bank)
 
 	memcpy(pixels, src + cartPixelsOfs, pixelsLen);
 
-	sysLogPrintf(LOG_NOTE, "font: %u-byte cartridge font -> %u-byte host font (%u bytes of pixels), first char %d x %d",
-			srclen, (u32)(sizeof(struct font) + pixelsLen), pixelsLen, font->chars[0].width, font->chars[0].height);
+	sysLogPrintf(LOG_NOTE, "font: %u-byte cartridge font -> %u-byte host font (%u bytes of pixels) at %p, first char %d x %d",
+			srclen, (u32)(sizeof(struct font) + pixelsLen), pixelsLen, (void *)font, font->chars[0].width, font->chars[0].height);
 
 	return font;
 }

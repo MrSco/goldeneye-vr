@@ -37,7 +37,7 @@ int VrMpBotMode,VrMpBotCount=3,VrMpBotDifficulty=2;
 int VrHostEqualization=1,VrHostLatencyCapMs=50;
 int VrCoopFastReinforcements;
 int VrHordeFriendlyFire, VrHordeStage, VrHordeStartWave;
-int VrMpVrOnly,VrMpHandReloadOnly;
+int VrMpVrOnly,VrMpHandReloadOnly,VrMpAllowSpectators=1;
 unsigned long long VrMpFavStages;
 unsigned VrMpFavSets;
 char VrPlayerName[16]="Test";
@@ -104,6 +104,11 @@ void enet_peer_disconnect(ENetPeer *peer,uint32_t reason) { disconnected_peer=pe
 void netCoopSlotLeft(int slot) { (void)slot; }
 void netIceForgetPeer(const char *ip) { (void)ip; }
 void enet_peer_reset(ENetPeer *peer) { (void)peer; }
+void enet_peer_timeout(ENetPeer *peer, uint32_t limit, uint32_t minimum, uint32_t maximum) {
+    peer->timeoutLimit=limit; peer->timeoutMinimum=minimum; peer->timeoutMaximum=maximum;
+}
+void enet_peer_disconnect_now(ENetPeer *peer, uint32_t data) { (void)peer; (void)data; }
+void enet_host_destroy(ENetHost *host) { (void)host; }
 void netCoopMenuReset(void) {}
 static HordeState fixture_horde;
 static int coop_joins, horde_snapshots;
@@ -122,6 +127,11 @@ void gevrLobbySessionStopped(void) { launcher_stops++; }
 void gevrRestartToLauncher(void) { launcher_restarts++; }
 static int hud_messages;
 void hudmsgTopShow(char *mess) { (void)mess; hud_messages++; }
+/* #393: what the screens are told when a player drops (net_coop.c netShowLocalNotice) */
+static int stage_ticked, notices;
+static char notice_text[4][64];
+int netStagePlayersTicked(void) { return stage_ticked; }
+void netShowLocalNotice(const char *text) { if(notices<4) snprintf(notice_text[notices],sizeof(notice_text[0]),"%s",text); notices++; }
 static void fixture(int scenario) {
     memset(&s_round,0,sizeof(s_round)); memset(g_playerPlayerData,0,sizeof(g_playerPlayerData));
     s_state=NET_STATE_HOSTING_LOBBY;s_local_slot=s_host_slot=0;s_local_count=1;s_local_desired_count=1;
@@ -137,6 +147,84 @@ static void fixture(int scenario) {
     netClearVotes(-1); /* match the real session start: no ballots cast yet */
     memset(g_playerPointers,0,sizeof(g_playerPointers));memset(s_client_peers,0,sizeof(s_client_peers));
     for(int i=0;i<4;i++) {s_lobby_state.slots[i].connected=1;s_lobby_state.slots[i].ready=1;s_lobby_state.slots[i].loaded=1;}
+}
+/* A peer still loading the round keeps a long ENet timeout, a loaded one six
+ * seconds: a browser spectator joining a match in progress was timed out by the
+ * PC host during its blocking stage load, and timed the host out after it
+ * (2026-12-01). Both ends: the host's peer for the joiner, the joiner's for the host. */
+/* #393: a player who drops out of a match is named on the screens still in it,
+ * and a client that lost the host is told who carries the match on */
+static void noticeFixture(void) {
+    fixture(0); s_state=NET_STATE_INGAME; s_phase=NET_PHASE_IN_PROGRESS; s_round.config.mode=NET_MODE_COOP;
+    for(int i=0;i<3;i++){ s_lobby_state.slots[i].connected=1; s_lobby_state.slots[i].owner_slot=(uint8_t)i; }
+    snprintf(s_lobby_state.slots[0].name,sizeof(s_lobby_state.slots[0].name),"Boris");
+    snprintf(s_lobby_state.slots[1].name,sizeof(s_lobby_state.slots[1].name),"Natalya");
+    snprintf(s_lobby_state.slots[2].name,sizeof(s_lobby_state.slots[2].name),"Jack");
+    notices=0; memset(notice_text,0,sizeof(notice_text)); stage_ticked=1; s_host=NULL;
+}
+EXPORT int test_core_left_notice(void) {
+    /* the host frees a client's slot: its name, once */
+    noticeFixture(); s_local_slot=s_host_slot=0;
+    netHostDropSlot(1,NULL);
+    CHECK(notices==1 && strcmp(notice_text[0],"Natalya DISCONNECTED")==0);
+    /* nothing while the level is still loading, nor for a bot */
+    noticeFixture(); s_local_slot=s_host_slot=0; stage_ticked=0;
+    netHostDropSlot(1,NULL); CHECK(notices==0);
+    noticeFixture(); s_local_slot=s_host_slot=0; s_lobby_state.slots[2].is_bot=1;
+    netHostDropSlot(2,NULL); CHECK(notices==0);
+    /* a client loses the host and is elected: told the host went and that it hosts now */
+    noticeFixture(); s_local_slot=1; s_local_slots[0]=1; s_host_slot=0;
+    { ENetPeer host={0}; s_server_peer=&host; netHostLost(&host); }
+    CHECK(notices==2 && strcmp(notice_text[0],"Boris (HOST) DISCONNECTED")==0 && strcmp(notice_text[1],"YOU ARE THE HOST NOW")==0);
+    /* another client is elected: named as the new host */
+    noticeFixture(); s_local_slot=2; s_local_slots[0]=2; s_host_slot=0;
+    { ENetPeer host={0}; s_server_peer=&host; netHostLost(&host); }
+    CHECK(notices==2 && strcmp(notice_text[1],"Natalya IS THE HOST NOW")==0);
+    s_server_peer=NULL; stage_ticked=0; s_host=NULL;
+    return 0;
+}
+
+EXPORT int test_core_loading_timeouts(void) {
+    fixture(NET_SCENARIO_4V4);
+    ENetPeer player={0},joiner={0},host={0};
+    clock_us=100000000ull;s_stall_grace_until_us=0;s_last_poll_us=0;
+    memset(s_slot_loaded_us,0,sizeof(s_slot_loaded_us));
+    s_state=NET_STATE_INGAME;s_phase=NET_PHASE_IN_PROGRESS;
+    s_client_peers[1]=&player;s_client_peers[2]=&joiner;
+    s_lobby_state.slots[2].loaded=0;   /* joined the match in progress: loading */
+    netApplyLoadingTimeouts();
+    CHECK(joiner.timeoutMinimum==NET_LOADING_TIMEOUT_MS && joiner.timeoutMaximum==NET_LOADING_TIMEOUT_MS);
+    CHECK(player.timeoutMinimum==3000 && player.timeoutMaximum==6000);
+    /* its stage-ready came in: the long timeout a while yet (what was sent across its
+     * load is still unacknowledged), then six seconds */
+    s_lobby_state.slots[2].loaded=1;s_slot_loaded_us[2]=clock_us;
+    netApplyLoadingTimeouts();
+    CHECK(joiner.timeoutMaximum==NET_LOADING_TIMEOUT_MS);
+    clock_us+=NET_LOAD_GRACE_US+1;
+    netApplyLoadingTimeouts();
+    CHECK(joiner.timeoutMinimum==3000 && joiner.timeoutMaximum==6000);
+    /* this game's own thread stalled (a hitch, a load): every peer gets the grace */
+    s_last_poll_us=clock_us;clock_us+=2000000;netNoteStall();
+    netApplyLoadingTimeouts();
+    CHECK(joiner.timeoutMaximum==NET_LOADING_TIMEOUT_MS && player.timeoutMaximum==NET_LOADING_TIMEOUT_MS);
+    clock_us+=NET_LOAD_GRACE_US+1;s_last_poll_us=clock_us;
+    netApplyLoadingTimeouts();
+    CHECK(player.timeoutMaximum==6000);
+    /* the joiner's own side: its host, while it loads and a while after, then six seconds */
+    memset(s_client_peers,0,sizeof(s_client_peers));
+    s_local_slot=2;s_host_slot=0;s_server_peer=&host;
+    CHECK(!netIsHost());
+    s_lobby_state.slots[2].loaded=0;
+    netApplyLoadingTimeouts();
+    CHECK(host.timeoutMaximum==NET_LOADING_TIMEOUT_MS);
+    s_lobby_state.slots[2].loaded=1;s_slot_loaded_us[2]=clock_us;
+    netApplyLoadingTimeouts();
+    CHECK(host.timeoutMaximum==NET_LOADING_TIMEOUT_MS);
+    clock_us+=NET_LOAD_GRACE_US+1;
+    netApplyLoadingTimeouts();
+    CHECK(host.timeoutMinimum==3000 && host.timeoutMaximum==6000);
+    s_server_peer=NULL;s_local_slot=s_host_slot=0;
+    return 0;
 }
 EXPORT int test_core_horde_lobby(void) {
     fixture(NET_SCENARIO_4V4);
@@ -404,6 +492,22 @@ EXPORT int test_core_pve_voice_teammates(void) {
         netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_IN_PROGRESS;
         CHECK(s_round.config.voice_mode==NET_VOICE_PROXIMITY);
         for(int i=1;i<4;i++) CHECK(netVoiceSameGroup(0,i) && netVoiceModeForPair(0,i)==NET_VOICE_COUCH);
+    }
+    return 0;
+}
+/* The missions leave the host's Dual wield choice behind (#365): a headset's left
+ * hand takes any gun carried, as solo's, and no flat screen pairs a second copy. */
+EXPORT int test_core_pve_hands(void) {
+    fixture(SCENARIO_NORMAL);s_lobby_state.config.dual_wield=NET_DUAL_DOUBLES;
+    netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_IN_PROGRESS;
+    CHECK(netActiveDualWield()==NET_DUAL_DOUBLES && netActiveCopiesPair());
+    s_lobby_state.config.dual_wield=NET_DUAL_OFF;netLatchRoundSettings();
+    CHECK(!netActiveDualWield() && !netActiveCopiesPair());
+    const uint8_t modes[2]={NET_MODE_HORDE,NET_MODE_COOP};
+    for(int m=0;m<2;m++) for(int dual=NET_DUAL_OFF;dual<=NET_DUAL_ANY;dual++) {
+        fixture(SCENARIO_NORMAL);s_lobby_state.config.mode=modes[m];s_lobby_state.config.dual_wield=(uint8_t)dual;
+        netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_IN_PROGRESS;
+        CHECK(netActiveDualWield()==NET_DUAL_ANY && !netActiveCopiesPair());
     }
     return 0;
 }
@@ -819,6 +923,27 @@ EXPORT int test_core_content_check(void) {
     CHECK(netClientContentRefused(&hit_peers[0], NET_DISCONNECT_CAMPAIGN | 2u));
     why = netTakeJoinRefusal();
     CHECK(why && strstr(why, "Tomorrow Never Dies 64") && strstr(why, "START"));
+    /* another protocol: the reason carries the host's, so the message says whose game needs the update */
+    CHECK((NET_DISCONNECT_VR_ONLY & 0xFFFFFF00u) != NET_DISCONNECT_VERSION && (NET_DISCONNECT_HAND_RELOAD & 0xFFFFFF00u) != NET_DISCONNECT_VERSION);
+    fixture(0);s_local_slot = 2;s_host_slot = 0;s_state = NET_STATE_CONNECTING;s_server_peer = &hit_peers[0];
+    CHECK(netClientContentRefused(&hit_peers[0], NET_DISCONNECT_VERSION | ((GEVR_NET_VERSION + 1) & 0xFFu)));
+    why = netTakeJoinRefusal();
+    CHECK(why && strstr(why, "newer version") && strstr(why, "Update this game") && s_state == NET_STATE_OFFLINE);
+    fixture(0);s_local_slot = 2;s_host_slot = 0;s_state = NET_STATE_CONNECTING;s_server_peer = &hit_peers[0];
+    CHECK(netClientContentRefused(&hit_peers[0], NET_DISCONNECT_VERSION | ((GEVR_NET_VERSION - 1) & 0xFFu)));
+    why = netTakeJoinRefusal();
+    CHECK(why && strstr(why, "older version") && strstr(why, "host needs to update"));
+    /* no reason: only after this join's HELLO went out (an unreachable host never had it), only while connecting */
+    fixture(0);s_local_slot = 2;s_host_slot = 0;s_state = NET_STATE_CONNECTING;s_server_peer = &hit_peers[0];
+    s_hello_sent = false;
+    CHECK(!netClientContentRefused(&hit_peers[0], 0) && !netTakeJoinRefusal());
+    s_hello_sent = true;s_state = NET_STATE_CLIENT_LOBBY;
+    CHECK(!netClientContentRefused(&hit_peers[0], 0) && !netTakeJoinRefusal());
+    s_state = NET_STATE_CONNECTING;
+    CHECK(netClientContentRefused(&hit_peers[0], 0));
+    why = netTakeJoinRefusal();
+    CHECK(why && strstr(why, "turned the connection away") && strstr(why, "another version") && !s_server_peer);
+    s_hello_sent = false;
     return 0;
 }
 /* The mod part (NET_CONTENT_MOD, docs/mod-system.md): every peer sends one, a
@@ -1867,11 +1992,11 @@ EXPORT int test_core_eight_slots(void) {
     g_playerPlayerData[7].kill_counts[0]=2;g_playerPlayerData[4].kill_counts[5]=1;
     CHECK(netTeamScore(NET_TEAM_BLUE)==1 && netTeamScore(NET_TEAM_RED)==0);
 
-    /* the late-join snapshot: 88 + 50N + 4N^2 bytes (two match configs with co-op's mode and difficulty, the bots, Horde's start wave, the Handicaps rule and the lobby's two rules; each player's handicap; the round's lobby byte), past the old 512 */
+    /* the late-join snapshot: 90 + 50N + 4N^2 bytes (two match configs with co-op's mode and difficulty, the bots, Horde's start wave, the Handicaps rule, the lobby's two rules and Allow spectators; each player's handicap; the round's lobby byte), past the old 512 */
     s_lobby_state.slots[7].eliminated=1;s_lobby_state.slots[7].ping_ms=77;g_playerPlayerData[7].order_out_in_yolt=GEVR_MAX_PLAYERS;
     g_playerPlayerData[6].kill_counts[7]=5;g_playerPlayerData[7].gevr_score_bank=9;
     sent_size=0;netSendMatchSnapshot(NULL);
-    CHECK(sent_size==88+50*GEVR_MAX_PLAYERS+4*GEVR_MAX_PLAYERS*GEVR_MAX_PLAYERS && sent_size>512);
+    CHECK(sent_size==90+50*GEVR_MAX_PLAYERS+4*GEVR_MAX_PLAYERS*GEVR_MAX_PLAYERS && sent_size>512);
     struct netbuf b;NetRoundSettings r;NetMatchConfig pending;
     netbufStartReadData(&b,sent_data,sent_size);
     netbufReadU32(&b);netbufReadU16(&b);netbufReadU8(&b);netbufReadU8(&b);netbufReadU8(&b);netbufReadU32(&b);
@@ -1960,7 +2085,8 @@ EXPORT int test_core_bot_roster(void) {
     gevrNetConfigSet(CFG_MAX_PLAYERS,8);CHECK(botsIn()==7);
     for(int i=0;i<GEVR_MAX_PLAYERS;i++) memset(s_lobby_state.slots[i].name,'W',GEVR_MAX_NAME_LEN-1);
     s_client_peers[1]=&hit_peers[1];
-    sent_size=0;netBroadcastLobbyState();CHECK(sent_size>400 && sent_size<=512);
+    /* netBroadcastLobbyState's buffer (640 since split screen's owner_slot; 512 before), inside one datagram (NET_ENET_MTU) */
+    sent_size=0;netBroadcastLobbyState();CHECK(sent_size>400 && sent_size<=640 && sent_size<NET_ENET_MTU);
     s_host=NULL;s_client_peers[1]=NULL;
     /* the round in progress keeps its players: the rows stop and the roster stays */
     netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_IN_PROGRESS;
@@ -2334,6 +2460,322 @@ EXPORT int test_core_online_splitscreen(void) {
     CHECK(netClientContentRefused(&peerB, NET_DISCONNECT_NO_ROOM));
     const char *why = netTakeJoinRefusal();
     CHECK(why != NULL && strstr(why, "open slots") != NULL);
+
+    s_host = NULL; s_server_peer = NULL; s_local_slot = 0; s_local_count = 1;
+    s_local_slots[0] = 0; for (int k = 1; k < GEVR_MAX_LOCAL_PLAYERS; k++) s_local_slots[k] = -1;
+    s_state = NET_STATE_HOSTING_LOBBY;
+    return 0;
+}
+
+/* A player's WATCH NEXT ROUND (owner, 2026-12-02: "anyway for a player to become a
+ * spectator?"): a spectator from the next round, the place kept, and a READY plays
+ * again; never the host's seat, a split screen's, a bot's, co-op, or against the
+ * host's Allow spectators */
+EXPORT int test_core_player_watches(void) {
+    fixture(0);
+    s_state = NET_STATE_INGAME; s_phase = NET_PHASE_WARMUP;
+    s_lobby_state.config.mode = NET_MODE_DEATHMATCH;
+    s_lobby_state.config.max_players = 4;
+    s_lobby_state.config.bot_mode = NET_BOT_OFF;
+    netLatchRoundSettings();
+    CHECK(!netWarmupSettingsChanged());
+    CHECK(!netSlotMayWatch(0));                                      /* the host's own seat plays */
+    CHECK(netSlotMayWatch(2));
+    netSetSlotWatch(2, 1);                                           /* a client's ask, as the host takes it */
+    CHECK(netSlotWantsToWatch(2) && !netSlotIsPermanentSpectator(2)); /* the round in progress keeps them */
+    CHECK(netWarmupSettingsChanged());                               /* the warmup's START reloads without them */
+    s_lobby_state.slots[2].ready = 0;
+    int humans = 0;
+    CHECK(netLobbyCanLaunch() && netLobbyReadyCount(&humans) == 3 && humans == 3);   /* no READY to wait for */
+    netSetSlotWatch(2, 0);
+    CHECK(!netSlotWantsToWatch(2) && !netWarmupSettingsChanged());   /* withdrawn */
+    CHECK(!netLobbyCanLaunch());                                     /* and their READY counts again */
+    s_lobby_state.slots[2].ready = 1;
+    netSetSlotWatch(2, 1);
+    netLatchRoundSettings();
+    CHECK(netSlotIsPermanentSpectator(2) && !netSlotWantsToWatch(2));
+    CHECK(s_lobby_state.slots[2].ready == 0 && s_lobby_state.slots[2].team == NET_TEAM_NONE && s_round.team[2] == NET_TEAM_NONE);
+    netBeginRoundReset(false);
+    CHECK(netSlotIsPermanentSpectator(2) && s_lobby_state.slots[2].connected);   /* watches the round it loads, the place theirs */
+    CHECK(!netSlotMayWatch(2));                                      /* already watching */
+    s_lobby_state.slots[2].ready = 1;                                /* their READY: play again */
+    netLatchRoundSettings();
+    CHECK(!netSlotIsPermanentSpectator(2));
+
+    /* the host's Allow spectators: off, no ask; an ask it then refuses drops at the latch */
+    VrMpAllowSpectators = 0;
+    netSetSlotWatch(1, 1);
+    CHECK(!netSlotMayWatch(1) && !netSlotWantsToWatch(1));
+    VrMpAllowSpectators = 1;
+    netSetSlotWatch(1, 1);
+    CHECK(netSlotWantsToWatch(1));
+    VrMpAllowSpectators = 0;
+    netLatchRoundSettings();
+    CHECK(!netSlotIsPermanentSpectator(1) && !netSlotWantsToWatch(1));
+    VrMpAllowSpectators = 1;
+    /* a client knows the rule from the match config: no WATCH NEXT ROUND row under a
+     * host that refuses spectators (review, 2026-12-02) */
+    {
+        const int host_local = s_local_slot;
+        s_local_slot = 1;
+        CHECK(!netIsHost());
+        s_lobby_state.config.spectators = 0;
+        CHECK(!netSlotMayWatch(1));
+        s_lobby_state.config.spectators = 1;
+        CHECK(netSlotMayWatch(1));
+        s_local_slot = host_local;
+        CHECK(netIsHost());
+    }
+
+    /* a split screen's seats never (a spectator brings no guests, as at the join) */
+    s_lobby_state.slots[1].owner_slot = s_lobby_state.slots[3].owner_slot = 1;
+    CHECK(!netSlotMayWatch(1) && !netSlotMayWatch(3));
+    s_lobby_state.slots[1].owner_slot = s_lobby_state.slots[3].owner_slot = 0xFF;
+    /* nor a bot, nor co-op or Horde */
+    s_lobby_state.slots[3].is_bot = 1;
+    CHECK(!netSlotMayWatch(3));
+    s_lobby_state.slots[3].is_bot = 0;
+    s_lobby_state.config.mode = NET_MODE_COOP;
+    CHECK(!netSlotMayWatch(1));
+    s_lobby_state.config.mode = NET_MODE_HORDE;
+    CHECK(!netSlotMayWatch(1));
+    s_lobby_state.config.mode = NET_MODE_DEATHMATCH;
+    CHECK(netSlotMayWatch(1));
+    s_state = NET_STATE_HOSTING_LOBBY;
+    return 0;
+}
+
+/* Someone watching is no one to play (owner, 2026-12-02, spectating on Quest): a host
+ * alone with a spectator stays in the warmup when its clock runs out, rather than
+ * counting down and reloading everyone; the watcher's READY makes two; and a round left
+ * to one player and a spectator goes back to the warmup as a lone player's does */
+EXPORT int test_core_spectator_not_a_player(void) {
+    fixture(0);netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_WARMUP;
+    s_lobby_state.config.mode=NET_MODE_DEATHMATCH;
+    s_lobby_state.slots[2].connected=s_lobby_state.slots[3].connected=0;
+    s_lobby_state.slots[1].spectator=NET_SPECTATOR_PERMANENT;s_lobby_state.slots[1].ready=0;
+    CHECK(netGetConnectedPlayerCount()==2 && netGetContenderCount()==1);
+    netHostRoundTick(clock_us);
+    clock_us=s_warmup_end_us ? s_warmup_end_us : clock_us+200000000ull;
+    netHostRoundTick(clock_us);netHostRoundTick(clock_us+1);
+    CHECK(!s_start_requested && !s_next_round_at_us && !s_round_reset_loading && s_phase==NET_PHASE_WARMUP);
+    s_lobby_state.slots[1].ready=1;
+    CHECK(netGetContenderCount()==2);   /* PLAY NEXT ROUND: a player to come */
+    /* two in a round and a spectator; one leaves */
+    fixture(0);netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_IN_PROGRESS;
+    s_lobby_state.config.mode=NET_MODE_DEATHMATCH;s_round.config.mode=NET_MODE_DEATHMATCH;
+    s_lobby_state.slots[3].connected=0;
+    s_lobby_state.slots[2].spectator=NET_SPECTATOR_PERMANENT;s_lobby_state.slots[2].ready=0;
+    netHostDropSlot(1,NULL);
+    CHECK(!s_lobby_state.slots[1].connected && netGetConnectedPlayerCount()==2);
+    CHECK(s_round_reset_loading);   /* back to the warmup, as a lone player's round */
+    return 0;
+}
+
+/* A watcher's READY (owner, 2026-12-02: "I hit ready up, but when the next round
+ * started, I was still a spectator"): the next round's roster takes them when it has
+ * room or a bot's place; with neither they keep watching */
+EXPORT int test_core_watcher_joins(void) {
+    /* room: four players of six, a watcher in slot 4 */
+    fixture(0);
+    s_state = NET_STATE_INGAME; s_phase = NET_PHASE_WARMUP;
+    s_lobby_state.config.mode = NET_MODE_DEATHMATCH;
+    s_lobby_state.config.max_players = 6;
+    s_lobby_state.config.bot_mode = NET_BOT_OFF;
+    s_lobby_state.slots[4].connected = 1;
+    s_lobby_state.slots[4].spectator = NET_SPECTATOR_PERMANENT;
+    s_lobby_state.slots[4].team = NET_TEAM_NONE;
+    s_lobby_state.slots[4].ready = 0;
+    netLatchRoundSettings();
+    CHECK(netSlotIsPermanentSpectator(4));                   /* no READY: still watching */
+    CHECK(!netWarmupSettingsChanged());
+    s_lobby_state.slots[4].ready = 1;
+    CHECK(netWarmupSettingsChanged());                      /* the warmup's START reloads with them */
+    netLatchRoundSettings();
+    CHECK(!netSlotIsPermanentSpectator(4) && s_lobby_state.slots[4].spectator == NET_SPECTATOR_NONE);
+    netBeginRoundReset(false);
+    CHECK(s_lobby_state.slots[4].spectator == NET_SPECTATOR_NONE);   /* and plays the round it loads */
+
+    /* PLAY NEXT ROUND pressed during a match: the match's end keeps it (a player's
+     * READY is cleared as before), and the next round's latch takes them */
+    fixture(0);
+    s_state = NET_STATE_INGAME; s_phase = NET_PHASE_IN_PROGRESS; s_match_ended = false;
+    s_lobby_state.config.mode = NET_MODE_DEATHMATCH;
+    s_lobby_state.config.max_players = 6;
+    s_lobby_state.config.bot_mode = NET_BOT_OFF;
+    s_lobby_state.slots[4].connected = 1;
+    s_lobby_state.slots[4].spectator = NET_SPECTATOR_PERMANENT;
+    s_lobby_state.slots[4].team = NET_TEAM_NONE;
+    s_lobby_state.slots[4].ready = 1;
+    s_lobby_state.slots[1].ready = 1;
+    netHostRoundEnded();
+    CHECK(s_match_ended && s_lobby_state.slots[4].ready == 1 && s_lobby_state.slots[1].ready == 0);
+    netLatchRoundSettings();
+    CHECK(!netSlotIsPermanentSpectator(4));
+    s_match_ended = false;
+
+    /* a full 2v2 of people: no place, they keep watching */
+    fixture(5);
+    s_state = NET_STATE_INGAME; s_phase = NET_PHASE_WARMUP;
+    s_lobby_state.config.mode = NET_MODE_DEATHMATCH;
+    s_lobby_state.config.max_players = 6;
+    s_lobby_state.config.bot_mode = NET_BOT_OFF;
+    for (int i = 0; i < 4; i++) s_lobby_state.slots[i].team = (uint8_t)(i < 2 ? NET_TEAM_RED : NET_TEAM_BLUE);
+    s_lobby_state.slots[4].connected = 1;
+    s_lobby_state.slots[4].spectator = NET_SPECTATOR_PERMANENT;
+    s_lobby_state.slots[4].team = NET_TEAM_NONE;
+    s_lobby_state.slots[4].ready = 1;
+    netLatchRoundSettings();
+    CHECK(netSlotIsPermanentSpectator(4));
+    CHECK(!netWarmupSettingsChanged());   /* and no reload for them */
+
+    /* a 2v2 with a bot: the watcher takes the bot's place and side */
+    fixture(5);
+    s_state = NET_STATE_INGAME; s_phase = NET_PHASE_WARMUP;
+    s_lobby_state.config.mode = NET_MODE_DEATHMATCH;
+    s_lobby_state.config.max_players = 6;
+    s_lobby_state.config.bot_mode = NET_BOT_FILL;
+    for (int i = 0; i < 4; i++) s_lobby_state.slots[i].team = (uint8_t)(i < 2 ? NET_TEAM_RED : NET_TEAM_BLUE);
+    s_lobby_state.slots[3].is_bot = 1;
+    s_round.team[3] = NET_TEAM_BLUE;
+    s_lobby_state.slots[4].connected = 1;
+    s_lobby_state.slots[4].spectator = NET_SPECTATOR_PERMANENT;
+    s_lobby_state.slots[4].team = NET_TEAM_NONE;
+    s_lobby_state.slots[4].ready = 1;
+    CHECK(netWarmupSettingsChanged());
+    netLatchRoundSettings();
+    CHECK(!netSlotIsPermanentSpectator(4) && s_lobby_state.slots[4].team == NET_TEAM_BLUE);
+    CHECK(!netSlotIsBot(3));
+
+    /* a watcher's READY in a team scenario needs no side first */
+    fixture(5);
+    s_lobby_state.config.mode = NET_MODE_DEATHMATCH;
+    s_lobby_state.slots[4].connected = 1;
+    s_lobby_state.slots[4].spectator = NET_SPECTATOR_PERMANENT;
+    s_lobby_state.slots[4].team = NET_TEAM_NONE;
+    s_lobby_state.slots[4].ready = 0;
+    s_local_slot = 4;
+    netLobbySetReadySlot(4, 1);
+    CHECK(s_lobby_state.slots[4].ready == 1);
+    s_local_slot = 0;
+    s_state = NET_STATE_HOSTING_LOBBY;
+    return 0;
+}
+
+__declspec(dllexport) int test_core_permanent_spectator(void) {
+    /* 1. Role queries: only spectator == 2 (or dedicated seat) is a permanent spectator. */
+    fixture(1);
+    s_state = NET_STATE_INGAME; s_phase = NET_PHASE_IN_PROGRESS;
+    s_lobby_state.slots[0].connected = 1; s_lobby_state.slots[0].spectator = NET_SPECTATOR_NONE;
+    s_lobby_state.slots[1].connected = 1; s_lobby_state.slots[1].spectator = NET_SPECTATOR_LATE_JOIN;
+    s_lobby_state.slots[2].connected = 1; s_lobby_state.slots[2].spectator = NET_SPECTATOR_PERMANENT;
+    s_lobby_state.slots[3].connected = 1; s_lobby_state.slots[3].spectator = NET_SPECTATOR_PERMANENT;
+    s_lobby_state.slots[0].eliminated = 1; /* eliminated active player is NOT a permanent spectator */
+
+    CHECK(!netSlotIsPermanentSpectator(0) && !netSlotIsPermanentSpectator(1));
+    CHECK(netSlotIsPermanentSpectator(2) && netSlotIsPermanentSpectator(3));
+    CHECK(netSlotIsSpectator(1) && netSlotIsSpectator(2) && !netSlotIsSpectator(0));
+    CHECK(netGetSpectatorCount() == 2);
+    CHECK(netGetLeadSpectatorSlot() == 2); /* 1st permanent spectator is Lead Director */
+
+    s_local_slot = 0; CHECK(!netLocalIsPermanentSpectator() && !netLocalIsLeadSpectator());
+    s_local_slot = 1; CHECK(!netLocalIsPermanentSpectator() && !netLocalIsLeadSpectator());
+    s_local_slot = 2; CHECK(netLocalIsPermanentSpectator() && netLocalIsLeadSpectator());
+    s_local_slot = 3; CHECK(netLocalIsPermanentSpectator() && !netLocalIsLeadSpectator());
+    s_local_slot = 0;
+
+    /* 2. Round reset & Horde admission never auto-promote permanent spectators, while promoting late-joiners. */
+    s_lobby_state.slots[1].loaded = s_lobby_state.slots[2].loaded = s_lobby_state.slots[3].loaded = 1;
+    netBeginRoundReset(true);
+    CHECK(s_lobby_state.slots[0].spectator == NET_SPECTATOR_NONE);
+    CHECK(s_lobby_state.slots[1].spectator == NET_SPECTATOR_NONE); /* late-join promoted */
+    CHECK(s_lobby_state.slots[2].spectator == NET_SPECTATOR_PERMANENT); /* permanent preserved */
+    CHECK(s_lobby_state.slots[3].spectator == NET_SPECTATOR_PERMANENT); /* permanent preserved */
+
+    s_round.config.mode = NET_MODE_HORDE;
+    s_lobby_state.config.mode = NET_MODE_HORDE;
+    s_lobby_state.slots[1].spectator = NET_SPECTATOR_LATE_JOIN;
+    s_lobby_state.slots[1].loaded = s_lobby_state.slots[2].loaded = 1;
+    netHordeAdmitPlayers();
+    CHECK(s_lobby_state.slots[1].spectator == NET_SPECTATOR_NONE);
+    CHECK(s_lobby_state.slots[2].spectator == NET_SPECTATOR_PERMANENT);
+
+    /* 3. Permanent spectators never block ready, launch, team roster, all-loaded, or warmup settings. */
+    fixture(1);
+    s_state = NET_STATE_HOSTING_LOBBY; s_max_players = 6;
+    s_lobby_state.config.mode = NET_MODE_DEATHMATCH;
+    s_lobby_state.config.scenario = 5; /* 2v2 */
+    for (int i = 0; i < 4; i++) {
+        s_lobby_state.slots[i].connected = 1;
+        s_lobby_state.slots[i].ready = 1;
+        s_lobby_state.slots[i].loaded = 1;
+        s_lobby_state.slots[i].spectator = NET_SPECTATOR_NONE;
+        s_lobby_state.slots[i].team = (uint8_t)(i < 2 ? NET_TEAM_RED : NET_TEAM_BLUE);
+    }
+    /* Slot 4: permanent spectator, unready, unloaded, NET_TEAM_NONE */
+    s_lobby_state.slots[4].connected = 1;
+    s_lobby_state.slots[4].ready = 0;
+    s_lobby_state.slots[4].loaded = 0;
+    s_lobby_state.slots[4].spectator = NET_SPECTATOR_PERMANENT;
+    s_lobby_state.slots[4].team = NET_TEAM_NONE;
+
+    int humans = 0;
+    int ready = netLobbyReadyCount(&humans);
+    CHECK(humans == 4 && ready == 4);
+    CHECK(netLobbyCanLaunch());
+    CHECK(netTeamRosterReady());
+    CHECK(netAllLoaded());
+    CHECK(!netSetSlotTeam(4, NET_TEAM_RED)); /* permanent spectator cannot claim a team */
+
+    netLatchRoundSettings();
+    s_state = NET_STATE_INGAME; s_phase = NET_PHASE_WARMUP;
+    CHECK(!netWarmupSettingsChanged()); /* permanent spectator does not dirty warmup */
+
+    /* Permanent spectator is not prompted to ready up / choose team in round notice */
+    s_start_requested = true;
+    s_local_slot = 4;
+    char notice[128];
+    netRoundNoticeTextFit(notice, sizeof(notice), 0);
+    CHECK(notice[0] == '\0');
+    s_local_slot = 0; s_start_requested = false;
+
+    /* 4. Voice isolation: permanent spectator isolated from combatants during active round, hears other spectators. */
+    s_phase = NET_PHASE_IN_PROGRESS; s_match_ended = false;
+    s_lobby_state.slots[5].connected = 1; s_lobby_state.slots[5].spectator = NET_SPECTATOR_LATE_JOIN;
+    CHECK(!netVoiceSameGroup(4, 0));
+    CHECK(netVoiceSameGroup(4, 5));
+
+    /* 5. Host migration NEVER elects a permanent spectator. */
+    ENetPeer hostPeer = {0};
+    fixture(0);
+    s_state = NET_STATE_INGAME; s_max_players = 4; s_host_slot = 0; s_server_peer = &hostPeer;
+    s_local_slot = 1;
+    s_lobby_state.slots[0].connected = 1; s_lobby_state.slots[0].owner_slot = 0; s_lobby_state.slots[0].spectator = 0;
+    s_lobby_state.slots[1].connected = 1; s_lobby_state.slots[1].owner_slot = 1; s_lobby_state.slots[1].spectator = NET_SPECTATOR_PERMANENT;
+    s_lobby_state.slots[2].connected = 1; s_lobby_state.slots[2].owner_slot = 2; s_lobby_state.slots[2].spectator = NET_SPECTATOR_NONE;
+    s_lobby_state.slots[3].connected = 0;
+    netHostLost(&hostPeer);
+    CHECK(s_host_slot == 2 && !s_takeover_pending && s_rejoining); /* slot 2 elected, NOT spectator slot 1 */
+
+    /* When ONLY permanent spectator remains after host leaves: give up migration, never elect spectator! */
+    fixture(0);
+    s_state = NET_STATE_INGAME; s_max_players = 4; s_host_slot = 0; s_server_peer = &hostPeer;
+    s_local_slot = 1;
+    s_lobby_state.slots[0].connected = 1; s_lobby_state.slots[0].owner_slot = 0; s_lobby_state.slots[0].spectator = 0;
+    s_lobby_state.slots[1].connected = 1; s_lobby_state.slots[1].owner_slot = 1; s_lobby_state.slots[1].spectator = NET_SPECTATOR_PERMANENT;
+    s_lobby_state.slots[2].connected = 0; s_lobby_state.slots[3].connected = 0;
+    netHostLost(&hostPeer);
+    CHECK(s_state == NET_STATE_OFFLINE && !s_takeover_pending);
+
+    /* 6. Refusal text when host disables spectators (NET_DISCONNECT_NO_SPECTATORS). */
+    s_state = NET_STATE_CONNECTING; s_local_slot = -1; s_server_peer = &hostPeer;
+    CHECK(netClientContentRefused(&hostPeer, NET_DISCONNECT_NO_SPECTATORS));
+    const char *why = netTakeJoinRefusal();
+    CHECK(why != NULL && strstr(why, "spectators") != NULL);
+
+    /* 7. Join-as-spectator flag toggle. */
+    netSetJoinAsSpectator(true);  CHECK(netGetJoinAsSpectator());
+    netSetJoinAsSpectator(false); CHECK(!netGetJoinAsSpectator());
 
     s_host = NULL; s_server_peer = NULL; s_local_slot = 0; s_local_count = 1;
     s_local_slots[0] = 0; for (int k = 1; k < GEVR_MAX_LOCAL_PLAYERS; k++) s_local_slots[k] = -1;

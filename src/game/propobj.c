@@ -12,6 +12,14 @@
 #endif
 #include <math.h>
 #include <PR/libaudio.h>
+#ifdef GEVR
+/* #377: the views this screen draws (net_core.c), not the players in the game: online
+ * every machine has the whole party's slots, so a one-view game took split screen's cuts */
+extern int gevrLocalViewCount(void);
+#define GEVR_SCREEN_VIEWS() gevrLocalViewCount()
+#else
+#define GEVR_SCREEN_VIEWS() getPlayerCount()
+#endif
 #include <assets/oddtextures.h>
 #include <bondgame.h>
 #include <boss.h>
@@ -1215,6 +1223,12 @@ void objFree(ObjectRecord* obj, s32 freeprop, s32 canregen)
         extern void gevrModPickupFreed(ObjectRecord *obj);   /* gevr_modgame.c: a mod's pickup_removed */
 
         gevrModPickupFreed(obj);
+    }
+    /* co-op (#377): whatever the party named by this object, it is not this one now (net_coop.c) */
+    if (canregen == 0)
+    {
+        extern void gevrCoopObjectFreed(ObjectRecord *obj);
+        gevrCoopObjectFreed(obj);
     }
 #endif
 
@@ -4216,6 +4230,7 @@ s32 chrobjTestPointPolygonCollision(struct coord3d *point, f32 collision_radius,
 
 #ifdef GEVR
 #include "gevr_ragdoll.h"   /* a moving door fades the ragdoll bodies it touches */
+#include "gevr_blood.h"   /* the Blood patch: a thrown knife's wound sprays */
 #endif
 
 /**
@@ -4279,10 +4294,16 @@ s32 sub_GAME_7F0448A8(struct PropRecord *argProp)
 
             for (part = 0; part < count; part++)
             {
+                /* inside its outline, not within 10 units of it: two bodies lying
+                 * along Dam's door, 8 units off its face, faded as it slid past
+                 * them (headset log, 2026-11-28) */
                 if ((parts[part].f[1] >= chrBottom - 30.0f) && (parts[part].f[1] <= chrTop)
-                    && (chrpropTestPointInPolygon(&parts[part], polygon2, edges2)
-                        || chrobjTestPointPolygonCollision(&parts[part], 10.0f, polygon2, edges2)))
+                    && chrpropTestPointInPolygon(&parts[part], polygon2, edges2))
                 {
+                    /* what touched it and where, for a headset log: a body flying
+                     * after a blast and one behind boxes faded (user, 2026-11-28) */
+                    gevrRagdollDoorFadeLog(body, part, parts[part].f, gevrTruck ? 1 : 0, argProp->pos.f,
+                                           (const f32 *)polygon2->points, edges2, chrBottom, chrTop);
                     gevrRagdollDoorFade(body);
                     break;
                 }
@@ -5294,6 +5315,13 @@ s32 objTick(struct PropRecord *prop)
 										mtx4TransformVecInPlace(&inverseNodeMatrix, &bloodStainPos);
 										chrCreateBloodStain(g_CurrentProjectileModel, bodypartshot, dword_CODE_bss_80075B74, &bloodStainPos);
 									}
+#ifdef GEVR
+									/* the Blood patch: a thrown knife's wound sprays as a shot's does (gevr_blood.c) */
+									if (bodypartshot != HIT_GUN && bodypartshot != HIT_HAT)
+									{
+										gevrBloodChrHit((ChrRecord *) temp_s0_13, &collisionPoint, &flt_CODE_bss_80075B78);
+									}
+#endif
 								}
 							}
 						}
@@ -5592,7 +5620,11 @@ s32 objTick(struct PropRecord *prop)
 #ifdef GEVR
 					if (obj->type == PROPDEF_COLLECTABLE)
 					{
+						extern void gevrCoopGuardGunRested(ObjectRecord *obj);
+
 						gevrCoopReportMineSettled((struct WeaponObjRecord *)obj, NULL);
+						/* co-op: the host's copy of a guard's gun came to rest (net_coop.c) */
+						gevrCoopGuardGunRested(obj);
 					}
 #endif
 					if (prop->flags & PROPFLAG_00000008)
@@ -7105,6 +7137,9 @@ s32 objTick(struct PropRecord *prop)
 						if (sp10C != NULL)
 						{
 							bullet_spark_create(&sp110, 1, 26.0f, (s16) sp10C->room);
+#ifdef GEVR
+							{ extern void gevrDlightSpark(f32 x, f32 y, f32 z, s32 room); gevrDlightSpark((&sp110)->x, (&sp110)->y, (&sp110)->z, sp10C->room); }   /* #386 */
+#endif
 						}
 
 						recall_joy2_hits_edit_flag(14, &sp110, -1);
@@ -8754,6 +8789,19 @@ void objBounce(ObjectRecord *obj, coord3d *arg1)
         }
         return;
     }
+    {
+        /* Co-op (#377, net_coop.c NET_COOP_GUN_SHOT): a guard's dropped gun is one gun
+         * for the party, and a setup pickup (a gun, armour, a magazine, a key) one object
+         * named by its setup index; the host knocks it for every screen (gevrCoopGunKick) */
+        extern int gevrCoopGuardGunShot(ObjectRecord *obj, const f32 dir[3], s32 shooter);
+        coord3d world = *arg1;
+
+        mtx4RotateVecInPlace(currentPlayerGetViewToWorldMtxf(), (f32 *)&world);
+        if (gevrCoopGuardGunShot(obj, world.f, get_cur_playernum()))
+        {
+            return;
+        }
+    }
 #endif
     sub_GAME_7F03FDA8(obj->prop);
 
@@ -8897,6 +8945,27 @@ s32 objDrop(PropRecord *prop)
         projectile->flags |= PROJECTILEFLAG_AIRBORNE;
         projectile->ownerprop = parent;
 
+#ifdef GEVR
+        {
+        /*
+         * Co-op (#374): every machine drops its own copy of a guard's gun, and each
+         * threw it with its own random numbers, so the copies landed metres apart.
+         * The game's throw, whatever the drop (a death, a surrender, a script's), from
+         * the seed every machine has for this guard's gun (net_coop.c); the game's own
+         * random numbers go on where they were.
+         */
+        extern s32 gevrCoopGuardDropSeed(ChrRecord *chr, PropRecord *gun, s32 droptype, u64 *seed);
+        extern void gevrCoopGuardDropped(ChrRecord *chr, PropRecord *gun, s32 droptype);
+        u64 gevrSeed = 0;
+        u64 gevrSaved = g_randomSeed;
+        s32 gevrShared = parent->type == PROP_TYPE_CHR && parent->chr != NULL
+            && gevrCoopGuardDropSeed(parent->chr, prop, projectile->droptype, &gevrSeed);
+
+        if (gevrShared)
+        {
+            g_randomSeed = gevrSeed;
+        }
+#endif
         if (projectile->droptype == DROPTYPE_SURRENDER && parent->type == PROP_TYPE_CHR)
         {
             ChrRecord* chr = parent->chr;
@@ -8974,6 +9043,19 @@ s32 objDrop(PropRecord *prop)
             // DROPTYPE_OWNERREAP ?
             sub_GAME_7F057C14(&projectile->speed, &projectile->mtx);
         }
+#ifdef GEVR
+        if (gevrShared)
+        {
+            g_randomSeed = gevrSaved;
+        }
+        /* one gun for the party, every drop type (net_coop.c chooses): named by its
+         * guard and hand, while the guard still holds it */
+        if (parent->type == PROP_TYPE_CHR && parent->chr != NULL)
+        {
+            gevrCoopGuardDropped(parent->chr, prop, projectile->droptype);
+        }
+        }
+#endif
 
         while (root->parent != NULL)
         {
@@ -9047,6 +9129,13 @@ s32 objDrop(PropRecord *prop)
         obj->shadecol.a = obj->nextcol.a;
 
         setupUpdateObjectRoomPosition(obj);
+#ifdef GEVR
+        {
+            /* co-op: the host may already have said where it lies, or a teammate taken it */
+            extern void gevrCoopGuardGunPlaced(PropRecord *gun);
+            gevrCoopGuardGunPlaced(prop);
+        }
+#endif
 
         return TRUE;
     }
@@ -9190,6 +9279,13 @@ void objExplode(ObjectRecord *obj, coord3d *target_pos, s32 playernum)
     {
         ((PropDefHeaderRecord *)obj)->state |= PROPSTATE_DESTROYED;
         obj->maxdamage = 0.0f;
+#ifdef GEVR
+        {
+            /* co-op (#374): destroyed here is destroyed on every machine (net_core.c) */
+            extern void netSendObjectDestroyed(ObjectRecord *obj, s32 playernum);
+            netSendObjectDestroyed(obj, playernum);
+        }
+#endif
 
         if (stan != NULL)
         {
@@ -9943,6 +10039,189 @@ ObjectRecord blank_07_object = {
 };
 
 
+#ifdef GEVR
+/*
+ * Co-op (#380): the floor tile of a shared gun's copy at a place it is put (a slide
+ * step, the host's throw): the one a walk over the floor from where it was reaches,
+ * as the projectile's own flight and a player's pickup test (objTickPlayer) find it.
+ * A search down from the place alone found none on a slide up a step (the slide's
+ * height is below the step), or a lower one, and the copy kept a tile the pickup's
+ * walk does not end on. Failing a walk (a wall), the floor under it, searched from a
+ * little above; failing that, the tile it had.
+ */
+static StandTile *gevrCoopGunTile(PropRecord *prop, coord3d *at)
+{
+    StandTile *tile = prop->stan;
+    coord3d probe;
+
+    if (tile != NULL && walkTilesBetweenPoints_NoCallback(&tile, prop->pos.x, prop->pos.z, at->x, at->z) && tile != NULL)
+    {
+        return tile;
+    }
+    probe = *at;
+    probe.y += 30.0f;
+    tile = stanFindTileBelowPos(&probe, NULL, NULL);
+    return tile != NULL ? tile : prop->stan;
+}
+
+/*
+ * Co-op (#374, net_coop.c NET_COOP_GUN_REST): a guard's dropped gun goes where the
+ * host's copy came to rest, turned as it lies there. Its flight here ends; its tile,
+ * rooms and light are found for the place as objDrop finds them.
+ */
+/*
+ * Co-op (#374, net_coop.c NET_COOP_GUN_FLY): a guard's gun that has just dropped here
+ * flies from the host's throw: where the host's copy started, turned so, as fast and
+ * spinning as it did. The same projectile code then flies it the same way.
+ */
+void gevrCoopGunFly(ObjectRecord *obj, const f32 pos[3], const f32 orient[9], const f32 speed[3],
+                    const f32 accel[3], const f32 spin[9], u32 flags, f32 b0, f32 b4)
+{
+    PropRecord *prop = obj ? obj->prop : NULL;
+    Projectile *projectile = obj ? obj->projectile : NULL;
+    StandTile *tile;
+    coord3d at;
+    s32 r, c;
+
+    if (prop == NULL || projectile == NULL || !(obj->runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE))
+    {
+        return;
+    }
+    for (r = 0; r < 3; r++)
+    {
+        for (c = 0; c < 3; c++)
+        {
+            obj->mtx.m[r][c] = orient[r * 3 + c];
+            projectile->mtx.m[r][c] = spin[r * 3 + c];
+        }
+        projectile->speed.f[r] = speed[r];
+        projectile->unk10.f[r] = accel[r];
+        /* the spin's last row and column, as a rotation has them: a pooled projectile's
+         * matrix keeps whatever its last flight left there */
+        projectile->mtx.m[r][3] = projectile->mtx.m[3][r] = 0.0f;
+    }
+    projectile->mtx.m[3][3] = 1.0f;
+    projectile->flags = flags;
+    projectile->unkB0 = b0;
+    projectile->unkB4 = b4;
+    at.x = pos[0];
+    at.y = pos[1];
+    at.z = pos[2];
+    prop->stan = gevrCoopGunTile(prop, &at);
+    obj->runtime_pos.x = prop->pos.x = at.x;
+    obj->runtime_pos.y = prop->pos.y = at.y;
+    obj->runtime_pos.z = prop->pos.z = at.z;
+    setupUpdateObjectRoomPosition(obj);
+}
+
+/*
+ * Co-op (#377, net_coop.c NET_COOP_GUN_SHOT): a shot knocks a guard's dropped gun, as
+ * objBounce does, the shot's direction (dir) in the world. Its flight is no player's,
+ * as an ammo crate's (net_objects.c gevrAmmoImpulseWorld), so every copy flies alike.
+ * dir NULL: only made ready to fly, for the host's knock (gevrCoopGunFly). FALSE when
+ * no projectile is to be had.
+ */
+s32 gevrCoopGunKick(ObjectRecord *obj, const f32 dir[3])
+{
+    Projectile *projectile;
+    coord3d rot;
+
+    if (obj == NULL || obj->prop == NULL || (obj->runtime_bitflags & RUNTIMEBITFLAG_EMBEDDED))
+    {
+        return FALSE;
+    }
+    sub_GAME_7F03FDA8(obj->prop);
+    if (!(obj->runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE) || obj->projectile == NULL)
+    {
+        return FALSE;
+    }
+    projectile = obj->projectile;
+    if (dir != NULL)
+    {
+        projectile->speed.x = (RANDOMFRAC() * 1.6666666f * 4.0f) - 3.3333333f;
+        projectile->speed.y = (RANDOMFRAC() * 1.6666666f * 2.0f) + 3.3333333f;
+        projectile->speed.z = (RANDOMFRAC() * 1.6666666f * 4.0f) - 3.3333333f;
+#ifdef VERSION_EU
+        rot.x = (RANDOMFRAC() * 7.53982257843f * 0.015625f) - 0.058904863894f;
+        rot.y = (RANDOMFRAC() * 7.53982257843f * 0.015625f) - 0.058904863894f;
+        rot.z = (RANDOMFRAC() * 7.53982257843f * 0.015625f) - 0.058904863894f;
+#else
+        rot.x = (RANDOMFRAC() * M_TAU_F * 0.015625f) - 0.049087387f;
+        rot.y = (RANDOMFRAC() * M_TAU_F * 0.015625f) - 0.049087387f;
+        rot.z = (RANDOMFRAC() * M_TAU_F * 0.015625f) - 0.049087387f;
+#endif
+        matrix_4x4_set_rotation_around_xyz((f32 *)&rot, &projectile->mtx);
+        projectile->flags |= PROJECTILEFLAG_AIRBORNE;
+        projectile->speed.x += 3.3333333f * dir[0];
+        projectile->speed.z += 3.3333333f * dir[2];
+    }
+    projectile->ownerprop = NULL;
+    projectile->unk90 = 1;
+    return TRUE;
+}
+
+void gevrCoopGunPlace(ObjectRecord *obj, const f32 pos[3], const f32 rot[9])
+{
+    PropRecord *prop = obj ? obj->prop : NULL;
+    StandTile *tile;
+    coord3d at;
+    Mtxf mtx;
+    s32 r, c;
+
+    if (prop == NULL)
+    {
+        return;
+    }
+    if ((obj->runtime_bitflags & RUNTIMEBITFLAG_HASPROJECTILE) && obj->projectile != NULL)
+    {
+        projectileFree(obj->projectile);
+        obj->projectile = NULL;
+    }
+    obj->runtime_bitflags &= ~RUNTIMEBITFLAG_HASPROJECTILE;
+    matrix_4x4_copy(&obj->mtx, &mtx);
+    for (r = 0; r < 3; r++)
+    {
+        for (c = 0; c < 3; c++)
+        {
+            mtx.m[r][c] = rot[r * 3 + c];
+        }
+    }
+    at.x = pos[0];
+    at.y = pos[1];
+    at.z = pos[2];
+    tile = gevrCoopGunTile(prop, &at);
+    objChangeShading(obj, &at, &mtx, tile);
+    chrobjCollisionRelated(obj);
+    setupUpdateObjectRoomPosition(obj);
+}
+
+void objApplyDamage(ObjectRecord *obj, f32 damage, coord3d *pos, ITEM_IDS itemnum, s32 playernum);
+
+/*
+ * Co-op (#374, net_core.c NET_OBJECT_DESTROYED): this setup object was destroyed on
+ * another machine, by that player (-1: the world). Destroyed here the way a script
+ * does it (chrai.c AI_DestroyObject): the damage that is left, through the game's own
+ * path, so a drone gun stops, a monitor goes dark and the lists that ask "is it
+ * destroyed?" get the same answer everywhere. The blast is its owner's: this
+ * machine's own player's is made and sent here, anyone else's arrives from theirs
+ * (explosion.c explosionCreate). An object made invincible here only goes all the
+ * same: it was destroyed where that was decided.
+ */
+void gevrNetObjectDestroyed(ObjectRecord *obj, s32 playernum)
+{
+    u32 invincible;
+
+    if (obj == NULL || obj->prop == NULL || objGetDestroyedLevel(obj) != 0 || (obj->runtime_bitflags & RUNTIMEBITFLAG_REMOVE))
+    {
+        return;
+    }
+    invincible = obj->flags & PROPFLAG_INVINCIBLE;
+    obj->flags &= ~PROPFLAG_INVINCIBLE;
+    objApplyDamage(obj, ((obj->damage - obj->maxdamage) + 1) / 250.0f, &obj->runtime_pos, 0x1D, playernum);
+    obj->flags |= invincible;
+}
+#endif
+
 // Formerly maybe_detonate_object
 void objApplyDamage(ObjectRecord *obj, f32 damage, coord3d *pos, ITEM_IDS itemnum, s32 playernum)
 {
@@ -10326,23 +10605,39 @@ dummy_label_995911:
 
             mtx4TransformVecInPlace(mtx, &pos);
 
-            if ((-pos.z) <= hitinfo->maxdist)
             {
-                penetrates = TRUE;
-
-                if ((obj->flags & PROPFLAG2_00020000) == FALSE)
+#ifdef GEVR
+                extern int vr_mr_diorama_active(void);
+                f32 hitd = -pos.z;
+                if (vr_mr_diorama_active())
                 {
-                    if ((obj->type == PROPDEF_GLASS) || (obj->type == PROPDEF_TINTED_GLASS))
-                    {
-                        penetrates = FALSE;
-                    }
-                    else if ((obj->model->obj->Skeleton == (&skeleton_door)) && (hitnode == obj->model->obj->Switches[3]))
-                    {
-                        penetrates = FALSE;
-                    }
+                    f32 dx = pos.x - hitinfo->viewOrigin.x;
+                    f32 dy = pos.y - hitinfo->viewOrigin.y;
+                    f32 dz = pos.z - hitinfo->viewOrigin.z;
+                    hitd = sqrtf(dx * dx + dy * dy + dz * dz);
                 }
+                if (hitd <= hitinfo->maxdist)
+#else
+                f32 hitd = -pos.z;
+                if (hitd <= hitinfo->maxdist)
+#endif
+                {
+                    penetrates = TRUE;
 
-                chrpropAddBulletHit(hitinfo, prop, -pos.z, hitpart, node, &hit, mtxindex, (s32) hitnode, model, penetrates, (obj->flags2 & PROPFLAG2_00100000) != FALSE);
+                    if ((obj->flags & PROPFLAG2_00020000) == FALSE)
+                    {
+                        if ((obj->type == PROPDEF_GLASS) || (obj->type == PROPDEF_TINTED_GLASS))
+                        {
+                            penetrates = FALSE;
+                        }
+                        else if ((obj->model->obj->Skeleton == (&skeleton_door)) && (hitnode == obj->model->obj->Switches[3]))
+                        {
+                            penetrates = FALSE;
+                        }
+                    }
+
+                    chrpropAddBulletHit(hitinfo, prop, hitd, hitpart, node, &hit, mtxindex, hitnode, model, penetrates, (obj->flags2 & PROPFLAG2_00100000) != FALSE);
+                }
             }
         }
     }
@@ -10366,9 +10661,18 @@ void sub_GAME_7F04E9BC(PropRecord* prop, struct ShotData* shotdata)
             && (obj->flags2 & PROPFLAG2_SHOOTTHROUGH) == 0) {
         tmp = -(model->render_pos->pos.m[3][2] + chrpropSumMatrixNegZ(bbox, (Mtxf*)model->render_pos));
 
+#ifdef GEVR
+        {
+            extern int vr_mr_diorama_active(void);
+            if (vr_mr_diorama_active() || tmp <= shotdata->maxdist) {
+                sub_GAME_7F04E720(prop, (void*)shotdata);
+            }
+        }
+#else
         if (tmp <= shotdata->maxdist) {
             sub_GAME_7F04E720(prop, (void*)shotdata);
         }
+#endif
     }
 }
 
@@ -10391,9 +10695,27 @@ void objHit(ShotData *shotdata, BulletHit *hit)
 
     obj = hit->prop->obj;
 
+#ifdef GEVR
+    {
+        extern int vr_mr_diorama_active(void);
+        if (vr_mr_diorama_active())
+        {
+            pos.x = shotdata->viewOrigin.x + (hit->dist * shotdata->viewDir.x);
+            pos.y = shotdata->viewOrigin.y + (hit->dist * shotdata->viewDir.y);
+            pos.z = shotdata->viewOrigin.z + (hit->dist * shotdata->viewDir.z);
+        }
+        else
+        {
+            pos.x = shotdata->viewOrigin.x - ((hit->dist * shotdata->viewDir.x) / shotdata->viewDir.z);
+            pos.y = shotdata->viewOrigin.y - ((hit->dist * shotdata->viewDir.y) / shotdata->viewDir.z);
+            pos.z = shotdata->viewOrigin.z - hit->dist;
+        }
+    }
+#else
     pos.x = shotdata->viewOrigin.x - ((hit->dist * shotdata->viewDir.x) / shotdata->viewDir.z);
     pos.y = shotdata->viewOrigin.y - ((hit->dist * shotdata->viewDir.y) / shotdata->viewDir.z);
     pos.z = shotdata->viewOrigin.z - hit->dist;
+#endif
 
     pos.x -= 26.0f * shotdata->viewDir.x;
     pos.y -= 26.0f * shotdata->viewDir.y;
@@ -10407,6 +10729,9 @@ void objHit(ShotData *shotdata, BulletHit *hit)
     }
 
     bullet_spark_create(&pos, 1, 26.0f, rootprop->stan->room);
+#ifdef GEVR
+    { extern void gevrDlightSpark(f32 x, f32 y, f32 z, s32 room); gevrDlightSpark((&pos)->x, (&pos)->y, (&pos)->z, rootprop->stan->room); }   /* #386 */
+#endif
 
     if ((objIsHealthy(obj) && objIsMortal(obj)) && (hit->countsAsPenetration != 0))
     {
@@ -11020,14 +11345,14 @@ void prepare_ammo_type_collection_text(u8 *finaltext, AMMOTYPE ammotype, u32 qua
     if (j_text_trigger != 0)
     {
         apped_text_ammotype(finaltext,ammotype,quantity);
-        if (getPlayerCount() < 3)
+        if (GEVR_SCREEN_VIEWS() < 3)
         {
             append_text_picked_up(finaltext, ammotype, quantity);
         }
         strcat(finaltext, "\n");
         return;
     }
-    if (getPlayerCount() < 3)
+    if (GEVR_SCREEN_VIEWS() < 3)
     {
         append_text_picked_up(finaltext, ammotype, quantity);
         append_text_ammo_amount_word(finaltext, ammotype, quantity);
@@ -11202,14 +11527,14 @@ void generate_language_specific_text_for_weapon(u8 *finalstring, ITEM_IDS itemty
     if (j_text_trigger != 0)
     {
           strcpy(finalstring,"");
-          if (2 < getPlayerCount())
+          if (2 < GEVR_SCREEN_VIEWS())
           {
               morethan2players = TRUE;
           }
     }
     else
     {
-          if (getPlayerCount() < 3)
+          if (GEVR_SCREEN_VIEWS() < 3)
           {
              //Picked up
             strcpy(finalstring, langGet(getStringID(LPROPOBJ,PROPOBJ_STR_00_PICKEDUP)));
@@ -11596,7 +11921,7 @@ TICKOP propPickupByPlayer(PropRecord *prop, bool showstring)
 
                 if (text == NULL)
                 {
-                    if (getPlayerCount() < 3)
+                    if (GEVR_SCREEN_VIEWS() < 3)
                     {
                         text = langGet(getStringID(LPROPOBJ, PROPOBJ_STR_3D_PICKEDUPSOMEBODEYARMOUR)); // "Picked up some body armor.\n",
                     }
@@ -11712,9 +12037,21 @@ extern s32 get_ammo_count_for_weapon(ITEM_IDS weapon);
 extern bool bondinvHasDualWeapon(ITEM_IDS right, ITEM_IDS left);
 extern s32 check_cur_player_ammo_amount_in_inventory(AMMOTYPE type);
 
+#ifdef GEVR
+/* co-op (#380): which check turned a pickup down, for a gun near the local player (net_coop.c) */
+extern void gevrCoopPickupRefused(PropRecord *prop, const char *why, StandTile *walked);
+#define OBJTICK_REFUSE(why) do { gevrCoopPickupRefused(prop, (why), gevrWalked); return TICKOP_NONE; } while (0)
+#else
+#define OBJTICK_REFUSE(why) return TICKOP_NONE
+#endif
+
 TICKOP objTickPlayer(struct PropRecord* prop)
 {
     struct ObjectRecord* obj;
+#ifdef GEVR
+    const char *gevrWhy = "out of reach";
+    StandTile *gevrWalked = NULL;
+#endif
 
     obj = prop->obj;
 
@@ -11722,33 +12059,33 @@ TICKOP objTickPlayer(struct PropRecord* prop)
     {
         if (obj->flags & PROPFLAG_UNCOLLECTABLE)
         {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("it is marked uncollectable");
         }
     } 
     else 
     {
         if (!(obj->flags & PROPFLAG_00040000))
         {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("not a pickup");
         }
     }
 
     if (obj->flags & PROPFLAG_00080000)
     {
-        return TICKOP_NONE;
+        OBJTICK_REFUSE("flag 0x00080000");
     }
 
     if (obj->runtime_bitflags & 0x80) 
     {
         if (((s32)obj->projectile->refreshrate > 0) && (obj->projectile->unk90 == 0)) 
         {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("still flying");
         }
     }
 
     if (objCanPickupFromSafe(obj) == 0) 
     {
-        return TICKOP_NONE;
+        OBJTICK_REFUSE("in a safe");
     }
 
     if (obj->type == PROPDEF_COLLECTABLE) 
@@ -11762,7 +12099,7 @@ TICKOP objTickPlayer(struct PropRecord* prop)
         if (((weaponObj->weaponnum == ITEM_GRENADE) || (weaponObj->weaponnum == ITEM_GRENADEROUND))
             && ((weaponObj->timer >= 0) || (obj->runtime_bitflags & 4)))
         {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("a live grenade");
         }
 
         if (((weaponObj->weaponnum == ITEM_REMOTEMINE)
@@ -11779,12 +12116,12 @@ TICKOP objTickPlayer(struct PropRecord* prop)
 #endif
             )
         {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("a set mine or gadget");
         }
 
         if ((weaponObj->weaponnum == ITEM_ROCKETROUND) && (obj->runtime_bitflags & 0x80))
         {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("a rocket in flight");
         }
 
         if (bondinvHasInvItem(weaponObj->weaponnum) != 0) 
@@ -11817,12 +12154,12 @@ TICKOP objTickPlayer(struct PropRecord* prop)
 
                         if (bondinvHasDualWeapon(obj_2, var_a1) != 0) 
                         {
-                            return TICKOP_NONE;
+                            OBJTICK_REFUSE("full ammo, both guns held");
                         }
                     } 
                     else 
                     {
-                        return TICKOP_NONE;
+                        OBJTICK_REFUSE("full ammo");
                     }
                 }
             }
@@ -11844,11 +12181,11 @@ TICKOP objTickPlayer(struct PropRecord* prop)
                 || ((ammoCrateObj->ammoType == AMMO_KNIFE) && (!bondinvHasInvItem(ITEM_THROWKNIFE)))
             )
         ) {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("full ammo (magazine)");
         }
 #else
         if (check_cur_player_ammo_amount_in_inventory(ammoCrateObj->ammoType) >= get_max_ammo_for_type(ammoCrateObj->ammoType)) {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("full ammo (magazine)");
         }
 #endif
     } 
@@ -11863,7 +12200,7 @@ TICKOP objTickPlayer(struct PropRecord* prop)
 
         if (objGetDestroyedLevel(obj) != 0)
         {
-            return 0;
+            OBJTICK_REFUSE("a destroyed crate");
         }
 
         for (i = 0; i < AMMOTYPE_GLOBAL_MAX; i++)
@@ -11898,7 +12235,7 @@ TICKOP objTickPlayer(struct PropRecord* prop)
 
         if (sp6C) 
         {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("full ammo (crate)");
         }
     } 
     else if (obj->type == PROPDEF_ARMOUR) 
@@ -11930,7 +12267,7 @@ TICKOP objTickPlayer(struct PropRecord* prop)
 
         if (ignore != 0) 
         {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("armour no better");
         }
     }
 
@@ -11941,7 +12278,7 @@ TICKOP objTickPlayer(struct PropRecord* prop)
 
         if (prop != g_gevrHandGrabProp && gevrPullBlocksWalkOver(prop))
         {
-            return TICKOP_NONE;
+            OBJTICK_REFUSE("a force pull has it");
         }
     }
     /* in the hand (chrprop.c gevrHandPickup): the hand is at it, so no reach,
@@ -11954,7 +12291,7 @@ TICKOP objTickPlayer(struct PropRecord* prop)
 
     if ((bondviewGetPlayerPitchRadians() < -0.7853982f) && (g_CurrentPlayer->magnetattracttime < 0))
     {
-        return TICKOP_NONE;
+        OBJTICK_REFUSE("looking down");
     }
 
     {
@@ -11989,24 +12326,36 @@ TICKOP objTickPlayer(struct PropRecord* prop)
                 && (temp_f12 <= 200.0f);
         }
 
-        if ((pickup != 0) && !(obj->flags2 & 0x1000)) 
+        if ((pickup != 0) && !(obj->flags2 & 0x1000))
         {
             struct StandTile* stan = temp_v0_5->stan;
 
+#ifdef GEVR
+            s32 gevrClear = stanTestLineUnobstructed(&stan, temp_v0_5->pos.x, temp_v0_5->pos.z, prop->pos.x, prop->pos.z, 2, 30.0f, 30.0f, 0.0f, 1.0f);
+
+            gevrWalked = stan;
+            if ((gevrClear == 0) || (stan != prop->stan))
+            {
+                pickup = 0;
+                gevrWhy = gevrClear == 0 ? "a wall between" : "the walk to it ends on another floor tile";
+            }
+#else
             if ((stanTestLineUnobstructed(&stan, temp_v0_5->pos.x, temp_v0_5->pos.z, prop->pos.x, prop->pos.z, 2, 30.0f, 30.0f, 0.0f, 1.0f) == 0) || (stan != prop->stan))
             {
                 pickup = 0;
             }
+#endif
         }
 
-        if (pickup != 0) 
+        if (pickup != 0)
         {
             return propPickupByPlayer(prop, TRUE);
         }
 
-        return TICKOP_NONE;
+        OBJTICK_REFUSE(gevrWhy);
     }
 }
+#undef OBJTICK_REFUSE
 
 
 /*
@@ -12225,6 +12574,13 @@ WeaponObjRecord* weaponCreate(bool musthaveprop, bool musthavemodel, ModelFileHe
     s32 sp44 = -1;
     s32 sp40 = -1;
     s32 sp3c = -1;
+#ifdef GEVR
+    /* co-op (#377): a gun the party shares, freed only when nothing else is (net_coop.c) */
+    extern s32 gevrCoopKeepsWeapon(ObjectRecord *obj);
+    extern void gevrCoopWeaponEvicted(ObjectRecord *obj);
+    s32 gevrSharedOff = -1;
+    s32 gevrSharedAny = -1;
+#endif
 
     for (i = g_NextWeaponSlot; TRUE; )
     {
@@ -12245,6 +12601,21 @@ WeaponObjRecord* weaponCreate(bool musthaveprop, bool musthavemodel, ModelFileHe
             {
                 if (!musthavemodel || modelmgrCanSlotFitRwdata(slot->model, modeldef))
                 {
+#ifdef GEVR
+                    if (gevrCoopKeepsWeapon((ObjectRecord *)slot))
+                    {
+                        if ((slot->prop->flags & PROPFLAG_ONSCREEN) == 0 && gevrSharedOff < 0)
+                        {
+                            gevrSharedOff = i;
+                        }
+                        if (gevrSharedAny < 0)
+                        {
+                            gevrSharedAny = i;
+                        }
+                    }
+                    else
+#endif
+                    {
                     if ((slot->prop->flags & PROPFLAG_ONSCREEN) == 0 && sp40 < 0)
                     {
                         sp40 = i;
@@ -12253,6 +12624,7 @@ WeaponObjRecord* weaponCreate(bool musthaveprop, bool musthavemodel, ModelFileHe
                     if (sp3c < 0)
                     {
                         sp3c = i;
+                    }
                     }
                 }
             }
@@ -12320,6 +12692,18 @@ WeaponObjRecord* weaponCreate(bool musthaveprop, bool musthavemodel, ModelFileHe
 
         return sp48;
     }
+
+#ifdef GEVR
+    /* nothing else: a shared gun goes, from every screen (an off-screen one first) */
+    if (gevrSharedOff >= 0 || gevrSharedAny >= 0)
+    {
+        i = gevrSharedOff >= 0 ? gevrSharedOff : gevrSharedAny;
+        gevrCoopWeaponEvicted((ObjectRecord *)&g_WeaponSlots[i]);
+        objFreePermanently((ObjectRecord *)&g_WeaponSlots[i], TRUE);
+        g_NextWeaponSlot = (i + 1) % MAX_WEAPON_SLOTS;
+        return (g_WeaponSlots + i);
+    }
+#endif
 
     return NULL;
 }
@@ -13156,6 +13540,31 @@ void chrRenderHeldWeapon(void *renderContext, GUNHAND hand, Gfx **gdl)
 
                     gevrPullNoteHeldGun(prop, renderData.basemtx, gdl != NULL);
                 }
+                {
+                    /* the Diorama's aim line leaves Bond's own gun hand (bondview2.c), not
+                     * his eye: the hand's matrix (always written here, gevrPullNoteHeldGun),
+                     * from view space back to world */
+                    extern int vr_mr_diorama_active(void);
+                    extern void gevrMrDioramaSetMuzzle(const coord3d *world);
+
+                    if (hand == GUNRIGHT && gdl != NULL && g_CurrentPlayer != NULL && chr->prop != NULL
+                        && chr->prop == g_CurrentPlayer->prop && vr_mr_diorama_active())
+                    {
+                        coord3d hw;
+                        hw.x = renderData.basemtx->m[3][0];
+                        hw.y = renderData.basemtx->m[3][1];
+                        hw.z = renderData.basemtx->m[3][2];
+                        mtx4TransformVecInPlace(currentPlayerGetViewToWorldMtxf(), &hw);
+                        gevrMrDioramaSetMuzzle(&hw);
+                    }
+                }
+                if (gdl != NULL && weaponIsGunfireVisible(prop))
+                {
+                    /* #386: the flash lights the room round the hand that holds it */
+                    extern void gevrDlightChrGunFlash(ChrRecord *chr, s32 hand, const Mtxf *handmtx, s32 item);
+
+                    gevrDlightChrGunFlash(chr, hand, renderData.basemtx, ((WeaponObjRecord *)weaponObj)->weaponnum);
+                }
 #endif
 
                 if (gdl != NULL) 
@@ -13535,51 +13944,15 @@ void doorBuildClippedVertices(DoorRecord *inDoor)
             door->unkcc[i] = src->Vertices[i];
         }
 
-        if (door->doorType == DOORTYPE_VERTICAL)
-        {
-            /*
-             * The part risen above the frame folds down to the frame line
-             * (the bounding box's top comes down as the door opens, see
-             * doorUpdateBbox), as the original did; left whole, the panel
-             * shows through the wall it slides into (z-fighting, and its top
-             * face in the room above: two-headset test). The original walked
-             * four-vertex quads, which the wall panels are not; each vertex
-             * here finds its own partner below it (same x and z) for the
-             * texture coordinates. The shards seen before came from the
-             * per-frame vertex arena, fixed above.
-             */
-            Vertex *dst = ((struct ModelRwData_DisplayList_CollisionRecord *)inDoor)->Vertices;
-
-            for (i = 0; i < src->numVertices; i++)
-            {
-                Vertex *below = NULL;
-
-                cur = &src->Vertices[i];
-                if (cur->coord.y < cutoff)
-                {
-                    continue;
-                }
-                for (k = 0; k < src->numVertices; k++)
-                {
-                    Vertex *other = &src->Vertices[k];
-
-                    if (other->coord.x == cur->coord.x && other->coord.z == cur->coord.z
-                        && other->coord.y < cur->coord.y
-                        && (below == NULL || other->coord.y > below->coord.y))
-                    {
-                        below = other;
-                    }
-                }
-                if (below != NULL)
-                {
-                    dst[i].s = ((cur->coord.y - cutoff) * (below->s - cur->s) / (cur->coord.y - below->coord.y)) + cur->s;
-                    dst[i].t = ((cur->coord.y - cutoff) * (below->t - cur->t) / (cur->coord.y - below->coord.y)) + cur->t;
-                }
-                dst[i].coord.y = cutoff;
-            }
-            return;
-        }
-
+        /*
+         * Each quad of four vertices folds what is past the frame line onto
+         * it, its texture coordinates taken along its own edge (#381), as the
+         * original and Dab's Mod (door0f08cb20) do. A rising door's faces
+         * share their corners' x and z with its underside and with the
+         * stripes painted on them, which have other texture coordinates: a
+         * partner looked for among all the vertices was often one of those,
+         * and the picture smeared across the door as it rose.
+         */
         for (i = 0; i < src->numVertices / 4; i++)
         {
             for (j = 0; j < 4; j++)
@@ -14502,6 +14875,17 @@ f32 chrobjFogVisRangeRelated(PropRecord *prop, f32 size)
     f32 temp_f12;
 
     ret = 1.0f;
+#ifdef GEVR
+    /* Diorama camera sits far above the miniature tabletop; never fade out guards
+     * or props by overhead camera depth. */
+    {
+        extern int vr_mr_diorama_active(void);
+        if (vr_mr_diorama_active())
+        {
+            return 1.0f;
+        }
+    }
+#endif
     nfd = fogGetNearFogValuesP();
 
     if ((nfd != NULL) && (nfd->MaxObfuscationRange < prop->zDepth))

@@ -382,25 +382,33 @@ void bossEntry(void) {
  * sight stalled a frame through the fly-in), and the watch arm's mesh (the
  * first pause, and the GEVR menu's, loaded it mid-frame). Before netStageLoaded
  * and netCoopStageLoaded, so an online player says it has loaded once it has
- * all of it.
+ * all of it. The level, sky and arm are CPU work, built on a thread of their
+ * own so the screen keeps moving (gevrLoadingBehind); the pictures are GL
+ * work, on this thread.
  */
+static void gevrStageFrontBuild(void *world)
+{
+    extern int gevrBeanWorldPrepare(void);
+    extern void gevrBeanPrewarm(const char *name);
+    *(s32 *)world = gevrBeanWorldPrepare();
+    gevrBeanPrewarm("Csuit_lf_handZ");
+}
+
 static void gevrStageFrontLoad(void)
 {
     extern int gevrBeanIsEnabled(void);
     extern void gevrBeanLoadingBegin(void);
     extern void gevrBeanLoadingEnd(void);
-    extern int gevrBeanWorldPrepare(void);
-    extern void gevrBeanPrewarm(const char *name);
     extern int gfx_prewarm_bean_textures(void);
     extern void gevrLoadingBegin(void);     /* port/vr/gevr_loading.cpp: the loading screen */
+    extern void gevrLoadingBehind(void (*work)(void *), void *arg);
     extern void gevrLoadingEnd(void);
     const u64 t0 = sysGetMicroseconds();
     s32 world = 0, uploaded = 0;
     gevrLoadingBegin();
     if (gevrBeanIsEnabled()) {
         gevrBeanLoadingBegin();
-        world = gevrBeanWorldPrepare();
-        gevrBeanPrewarm("Csuit_lf_handZ");
+        gevrLoadingBehind(gevrStageFrontBuild, &world);
         uploaded = gfx_prewarm_bean_textures();
         gevrBeanLoadingEnd();
     }
@@ -408,6 +416,27 @@ static void gevrStageFrontLoad(void)
     sysLogPrintf(LOG_NOTE, "stage: front-load %s, %d pictures to the GPU, %llu ms",
                  world ? "built Bean's level" : "no Bean level", uploaded,
                  (unsigned long long)((sysGetMicroseconds() - t0) / 1000));
+}
+#endif
+
+#ifdef GEVR
+/*
+ * The launcher (joining or hosting a match) and the dedicated server name the match's
+ * stage before the boot (bossSetLoadedStage), and the boot loads g_StageNum, which
+ * netApplyMatchConfig already made that stage. The boot's load was then thrown away and
+ * the same stage loaded again: a third loading screen on a headset (the boot's, the
+ * stage's, the stage's again) and netStageLoaded twice, for every online deathmatch,
+ * Horde and lobby launch (owner, 2026-12-02, spectating on Quest). One load does.
+ * Here rather than at those callers: co-op had dropped its call for the same reason
+ * (#94), and a caller added later is covered too.
+ */
+static void gevrBootStageOnce(void)
+{
+    if (g_MainStageNum >= 0 && g_MainStageNum == g_StageNum)
+    {
+        sysLogPrintf(LOG_NOTE, "stage: the boot loads %d, the match's stage: no second load", g_StageNum);
+        g_MainStageNum = LEVELID_NONE;
+    }
 }
 #endif
 
@@ -494,6 +523,9 @@ void bossMainloop(void)
     }
 #else
     randomSetSeed(nowCount);
+#endif
+#ifdef GEVR
+    gevrBootStageOnce();
 #endif
 
     // 'done' value never changes, and control never breaks -- infinite loop
@@ -973,6 +1005,322 @@ void bossMainloop(void)
 
     sub_GAME_7F0D1A7C();
 }
+
+#ifdef GEVR_WEB
+/*
+ * Non-blocking browser entry/step pair driven by emscripten_set_main_loop
+ * (port/src/main.c). Keeps the exact same stage load, tick, render, and stage
+ * unload sequence as bossMainloop() without blocking on osRecvMesg().
+ */
+static s32 s_webStageLoaded;
+static s32 s_webToggleFlag;
+static u32 s_webPendingGfx;
+static OSScMsg s_webGfxDoneMsg;
+
+void bossWebInit(void)
+{
+    const unsigned char *tokenFindLevel;
+    u32 nowCount;
+
+    bossInitMainthreadData();
+    rspAllocateBuffers();
+    musicSeqPlayerInit();
+
+    reset_mem_bank_5();
+    if (tokenFind(1, "-level_") != NULL) {
+        tokenFindLevel = (const unsigned char *)tokenFind(1, "-level_");
+        g_StageNum = (((s32)(tokenFindLevel[0] * 10) + (s32)tokenFindLevel[1]) - 0x210);
+    }
+    if (g_StageNum != LEVELID_TITLE) {
+        if (gamemode != GAMEMODE_MULTI) {
+            fileValidateSaves();
+            fileSetCurrentFolder(FOLDER1);
+            set_selected_difficulty(DIFFICULTY_AGENT);
+            set_solo_and_ptr_briefing(g_StageNum);
+            if (tokenFind(1, "-hard")) {
+                set_selected_difficulty(*(const unsigned char *)tokenFind(1, "-hard") - '0');
+                lvlSetSelectedDifficulty(*(const unsigned char *)tokenFind(1, "-hard") - '0');
+            }
+        } else {
+            fileValidateSaves();
+        }
+    }
+    nowCount = osGetCount();
+    if (netIsActive()) {
+        randomSetSeed(netGetRandomSeed());
+    } else {
+        randomSetSeed(nowCount);
+    }
+    gevrBootStageOnce();
+    s_webStageLoaded = 0;
+    s_webToggleFlag = 0;
+    s_webPendingGfx = 0;
+    s_webGfxDoneMsg = g_bossGfxDoneMsg;
+}
+
+static void bossWebLoadStage(void)
+{
+    GFXMsg *localGfxFrameMsg = NULL;
+    s32 stringIndex;
+    s32 localSelectedNumPlayers;
+
+    s_webGfxDoneMsg = g_bossGfxDoneMsg;
+    s_webToggleFlag = 0;
+    s_webPendingGfx = 0;
+
+    test_if_recording_demos_this_stage_load(g_StageNum, lvlGetSelectedDifficulty());
+    if (g_DebugAndUpdateStageFlag) {
+        stringIndex = -1;
+        if (g_StageNum != LEVELID_TITLE && get_selected_num_players() >= 2 && !gevrCoopActive()) {
+            stringIndex = 0;
+            while (memallocstringtable[stringIndex].id) {
+                if (memallocstringtable[stringIndex].id == (g_StageNum + 400)) break;
+                stringIndex++;
+            }
+            if (memallocstringtable[stringIndex].id == 0) stringIndex = -1;
+        }
+        if (stringIndex < 0) {
+            stringIndex = 0;
+            while (memallocstringtable[stringIndex].id) {
+                if (memallocstringtable[stringIndex].id == g_StageNum) break;
+                stringIndex++;
+            }
+        }
+        {
+            const char *hack = gevrRomStageMemString(g_StageNum,
+                    g_StageNum != LEVELID_TITLE && get_selected_num_players() >= 2 && !gevrCoopActive());
+            tokenSetString(hack ? hack : memallocstringtable[stringIndex].string);
+        }
+    }
+
+    mempResetBank(MEMPOOL_STAGE);
+    g_BgPortals = NULL;
+    obBlankResourcesLoadedInBank(MEMPOOL_STAGE);
+    if (tokenFind(1, "-ma")) {
+        g_CurentMaMallocValue = (s32)(strtol(tokenFind(1, "-ma"), NULL, 0) * 1024);
+    }
+    if (g_CurentMaMallocValue < GEVR_ROOM_HEAP) {
+        g_CurentMaMallocValue = GEVR_ROOM_HEAP;
+    }
+    memaReset(mempAllocBytesInBank(g_CurentMaMallocValue, MEMPOOL_STAGE), g_CurentMaMallocValue);
+    reset_play_data_ptrs();
+
+    localSelectedNumPlayers = 0;
+    if (g_StageNum != LEVELID_TITLE) {
+        localSelectedNumPlayers = 1;
+        if (get_selected_num_players() >= 2) {
+            localSelectedNumPlayers = get_selected_num_players();
+        }
+    }
+    {
+        s32 couch = FALSE;
+        extern s32 g_gevrStereo;
+        extern s32 gevrCouchRoomForDropIns(s32 seated);
+        couch = g_StageNum != LEVELID_TITLE && !g_gevrStereo && !get_is_ramrom_flag() && !gevrCoopActive()
+            && gevrCouchRoomForDropIns(localSelectedNumPlayers);
+        localSelectedNumPlayers = gevrCouchLoadPlayers(localSelectedNumPlayers, couch);
+        if (gevrCouchSeats() > 0) {
+            extern void gevrCouchPrepareSeats(s32 seated);
+            gevrCouchPrepareSeats(gevrCouchSeats());
+        }
+    }
+
+    init_player_data_ptrs_construct_viewports(localSelectedNumPlayers);
+    dynInitMemory();
+    joyCheckStatusThreadSafe();
+    lvlStageLoad(g_StageNum);
+    if (g_StageNum != LEVELID_TITLE) {
+        gevrStageFrontLoad();
+    }
+    if (s_net_session_started && g_StageNum == LEVELID_TITLE && !netCoopSession() && !netInMatchLobby())
+        gevrLobbySessionStopped();
+    for (int slot = 0; slot < MAX_PLAYER_COUNT; slot++) s_net_slot_enabled[slot] = TRUE;
+    s_net_session_started = netIsActive() && (g_StageNum != LEVELID_TITLE || netCoopSession() || netInMatchLobby());
+    netCoopStageLoaded();
+    {
+        extern void gevrBotStageLoaded(void);
+        extern void gevrSndPathStageLoaded(void);
+        gevrBotStageLoaded();
+        gevrSndPathStageLoaded();
+    }
+    netStageLoaded();
+    sysLogPrintf(LOG_NOTE, "stage: loading: lvlStageLoad done (stage pool %d bytes left)", mempGetBankSizeLeft(MEMPOOL_STAGE));
+    viInitBuffers();
+    debmenuRefresh();
+    waitForNextFrame();
+    speedgraphMarkerCommit();
+    while (osRecvMesg(&gfxFrameMsgQ, (OSMesg *)&localGfxFrameMsg, OS_MESG_NOBLOCK) == 0) {}
+    s_webStageLoaded = 1;
+}
+
+static void bossWebUnloadStage(void)
+{
+    lvlUnloadStageTextData();
+    sysLogPrintf(LOG_NOTE, "stage: unloaded stage text data");
+    stop_demo_playback();
+    mempNullNextEntryInBank(MEMPOOL_STAGE);
+    obBlankResourcesLoadedInBank(MEMPOOL_STAGE);
+
+    g_StageNum = g_MainStageNum;
+    g_MainStageNum = LEVELID_NONE;
+    if (s_net_config_on_load) {
+        extern void netApplyMatchConfig(void);
+        s_net_config_on_load = FALSE;
+        if (netIsActive()) {
+            netApplyMatchConfig();
+        }
+    }
+    sysLogPrintf(LOG_NOTE, "stage: switching to %d", g_StageNum);
+    s_webStageLoaded = 0;
+}
+
+void bossWebStep(void)
+{
+    extern s32 gevrSchedWebBeginTick(void);
+    extern void gevrSchedWebPresent(void);
+    GFXMsg *localGfxFrameMsg = NULL;
+
+    if (!s_webStageLoaded) {
+        bossWebLoadStage();
+        return;
+    }
+
+    while (osRecvMesg(&gfxFrameMsgQ, (OSMesg *)&localGfxFrameMsg, OS_MESG_NOBLOCK) == 0) {
+        if (localGfxFrameMsg && localGfxFrameMsg->gen.type == OS_SC_DONE_MSG && s_webPendingGfx > 0) {
+            s_webPendingGfx--;
+        }
+    }
+
+    if (g_MainStageNum >= 0 && s_webPendingGfx == 0) {
+        bossWebUnloadStage();
+        return;
+    }
+
+    if (!gevrSchedWebBeginTick()) {
+        return;
+    }
+
+    if (g_MainStageNum < 0 && s_webPendingGfx < 2U) {
+        Gfx *gdl, *firstGdl;
+        s32 i;
+        struct player *localPlayer;
+        uintptr_t rspReplyMsg;
+
+        if (get_is_ramrom_flag()) {
+            iterate_ramrom_entries_handle_camera_out();
+        } else {
+            waitForNextFrame();
+        }
+
+        speedgraphRenderGraph();
+        speedgraphMarkerCommit();
+        speedgraphMarkerHandler(0x20000);
+        joyConsumeSamplesWrapper();
+        permit_stderr(0);
+
+        gdl = firstGdl = dynGetMasterDisplayList();
+
+        if (g_BossIsDebugMenuOpen) {
+            s8 joyStickXPos = joyGetStickX(0);
+            s8 joyStickYPos = joyGetStickY(0);
+            u16 joyButtons = joyGetButtons(0, ANY_BUTTON);
+            g_BossIsDebugMenuOpen = debug_menu_processor(joyStickXPos, joyStickYPos, joyButtons, joyGetButtonsPressedThisFrame(0, ANY_BUTTON));
+        }
+
+        netPoll();
+        gevrLobbyGameTick();
+        netDiscoveryUpdate((u32)(sysGetMicroseconds() / 1000));
+        if (s_net_session_started && !netIsActive())
+            bossSetLoadedStage(LEVELID_TITLE);
+        if (netTakeRoundReset()) {
+            extern int netRoundLoadStage(void);
+            s_net_config_on_load = TRUE;
+            bossSetLoadedStage(netRoundLoadStage());
+        }
+        if (gevrViewsBySeat()) {
+            for (i = 0; i < getPlayerCount(); i++) {
+                if (g_playerPointers[i] && g_playerPointers[i]->prop) {
+                    bool occupied = gevrSlotInWorld(i);
+                    if (occupied != s_net_slot_enabled[i]) {
+                        if (occupied) chrpropEnable(g_playerPointers[i]->prop);
+                        else chrpropDisable(g_playerPointers[i]->prop);
+                        s_net_slot_enabled[i] = occupied;
+                    }
+                }
+            }
+        }
+
+        gevrSchedTraceMenu(get_currentmenu(), 0);
+        lvlManageMpGame();
+        gevrSchedTraceMenu(get_currentmenu(), 1);
+        shuffle_player_ids();
+
+        if (g_StageNum != LEVELID_TITLE) {
+            for (i = 0; i < getPlayerCount(); i++) {
+                s32 playernum = get_nth_player_from_shuffled(i);
+                if (!gevrSlotInWorld(playernum)) continue;
+                set_cur_player(playernum);
+
+                localPlayer = g_CurrentPlayer;
+                viSetViewSize(localPlayer->viewx, localPlayer->viewy);
+                viSetViewPosition(localPlayer->viewleft, localPlayer->viewtop);
+
+                {
+                    extern void gevrNetBodyFollowsCharacter(void);
+                    gevrNetBodyFollowsCharacter();
+                }
+                netPlayerSyncBeforeTick(playernum);
+                {
+                    extern s32 gevrBotTickBegin(s32 slot);
+                    extern void gevrBotTickEnd(s32 slot, s32 began);
+                    s32 bot = gevrBotTickBegin(playernum);
+                    lvlViewMoveTick();
+                    gevrBotTickEnd(playernum, bot);
+                }
+                netPlayerSyncAfterTick(playernum);
+            }
+            {
+                extern void gevrSpeedrunRestartTick(void);
+                gevrSpeedrunRestartTick();
+            }
+        }
+
+        gdl = lvlRender(gdl);
+        gdl = debmenuDraw(gdl);
+        if (get_memusage_display_flag()) {
+            gdl = speedgraphDisplayMetrics(gdl);
+        }
+        if (g_BossIsDebugMenuOpen) {
+            debugmenuUpdate();
+            gdl = debugmenuRender(gdl);
+        }
+        gDPFullSync(gdl++);
+        gSPEndDisplayList(gdl++);
+        if (g_ShowMemBarsFlag) {
+            dynDrawMembars(gdl);
+        }
+
+        (void)dynGetFreeGfx2(gdl);
+        dynSwapBuffers();
+        video_related_8();
+
+        rspReplyMsg = (uintptr_t)(&s_webGfxDoneMsg);
+        rspGfxTaskStart(firstGdl, gdl, 0, (s32 *)rspReplyMsg);
+        s_webPendingGfx++;
+        memaSingleDefragPass();
+        s_webToggleFlag ^= 1;
+        speedgraphMarkerHandler(0x10000);
+    }
+
+    while (osRecvMesg(&gfxFrameMsgQ, (OSMesg *)&localGfxFrameMsg, OS_MESG_NOBLOCK) == 0) {
+        if (localGfxFrameMsg && localGfxFrameMsg->gen.type == OS_SC_DONE_MSG && s_webPendingGfx > 0) {
+            s_webPendingGfx--;
+        }
+    }
+
+    gevrSchedWebPresent();
+}
+#endif
 
 
 /**

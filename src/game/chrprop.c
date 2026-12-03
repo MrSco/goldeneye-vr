@@ -11,6 +11,8 @@
 #include <ultra64.h>
 #ifdef GEVR
 #include "gevr_ragdoll.h"
+#include "gevr_blood.h"
+#include "gevr_interp.h"
 #endif
 #include <assert.h>
 #include <bondgame.h>
@@ -291,6 +293,13 @@ PropRecord *chrpropGetActiveTail(void)
 }
 
 
+#ifdef GEVR
+/* the views and passes each prop slot's prop has been drawn in since it was taken
+ * (gevrInterpFirstShow): a prop slot freed and taken again within a tick (a dropped
+ * gun where a spent grenade was) is another thing */
+static u16 s_gevrPropShown[MAX_PROPS];
+#endif
+
 PropRecord* chrpropAllocate(void)
 {
     PropRecord* prop;
@@ -299,6 +308,12 @@ PropRecord* chrpropAllocate(void)
     {
         prop = g_FreeProps;
         g_FreeProps = prop->prev;
+#ifdef GEVR
+        if (prop >= g_Props && prop < g_Props + MAX_PROPS)
+        {
+            s_gevrPropShown[prop - g_Props] = 0;
+        }
+#endif
 
         prop->prev = NULL;
         prop->next = NULL;
@@ -441,8 +456,27 @@ void chrpropDetach(PropRecord* prop) {
 Gfx *chrpropRender(Gfx * gdl, PropRecord *prop, s32 withalpha)
 {
     u8 type;
+#ifdef GEVR
+    s32 gevrTagged = 0;
+#endif
 
     type = prop->type;
+
+#ifdef GEVR
+    /* Frames between ticks (docs/high-refresh.md): what this prop draws is
+     * this prop, so a faster screen pairs it with itself one tick earlier.
+     * Explosions and smoke are short-lived and stay untagged (world-still). */
+    if (type == PROP_TYPE_CHR || type == PROP_TYPE_OBJ || type == PROP_TYPE_WEAPON
+        || type == PROP_TYPE_DOOR || type == PROP_TYPE_VIEWER)
+    {
+        gDPNoOpTag(gdl++, GEVR_INTERP_TAG_PROP(prop - g_Props, withalpha != 0));
+        if (gevrInterpFirstShow(&s_gevrPropShown[prop - g_Props], g_gevrInterpDrawView, withalpha != 0))
+        {
+            gDPNoOpTag(gdl++, GEVR_INTERP_TAG_FRESH);   /* the slot taken by a new prop */
+        }
+        gevrTagged = 1;
+    }
+#endif
 
     if (type == PROP_TYPE_CHR)
     {
@@ -464,6 +498,13 @@ Gfx *chrpropRender(Gfx * gdl, PropRecord *prop, s32 withalpha)
     {
         gdl = bondviewRenderProp(prop, gdl, withalpha);
     }
+
+#ifdef GEVR
+    if (gevrTagged)
+    {
+        gDPNoOpTag(gdl++, GEVR_INTERP_TAG_NONE);
+    }
+#endif
 
     return gdl;
 }
@@ -973,6 +1014,11 @@ static void gevrViewToWorldPos(coord3d *p)
 
 static s32 s_gevrAimValid[GUNHANDS];
 static coord3d s_gevrAimPoint[GUNHANDS];
+static coord3d s_gevrAimWorld[GUNHANDS];   /* the same point in world units (the Diorama's aim line) */
+static s32 s_gevrGazeValid;
+static coord3d s_gevrGazePoint;
+#define GEVR_GAZE_RANGE 6000.0f   /* world units (cm): 60 m, past any throw */
+static s32 gevrStereoAimTrace(s32 hand, PropRecord *tankprop, const coord3d *vorigin, const coord3d *vdir, coord3d *out);
 
 s32 gevrStereoAimPoint(s32 hand, coord3d *out);
 
@@ -985,10 +1031,66 @@ s32 gevrStereoAimPoint(s32 hand, coord3d *out);
 void gevrStereoAimUpdate(void)
 {
     extern int vr_button_L_grip;   /* port/src/input.c: dual-wielding, the left grip */
+    extern int vr_mr_wants_third_person(void);
+    extern int vr_mr_diorama_active(void);
 
     s_gevrAimValid[GUNRIGHT] = gevrStereoAimPoint(GUNRIGHT, &s_gevrAimPoint[GUNRIGHT]);
+    if (s_gevrAimValid[GUNRIGHT])
+    {
+        /* the cache is view space (view units in stereo); the world point goes with
+         * this frame's view, which the next frame's camera no longer is */
+        s_gevrAimWorld[GUNRIGHT] = s_gevrAimPoint[GUNRIGHT];
+        gevrViewToWorldPos(&s_gevrAimWorld[GUNRIGHT]);
+    }
     /* issue #37: the left gun's sight (and its scope's), traced only while its grip asks for it */
-    s_gevrAimValid[GUNLEFT] = vr_button_L_grip && gevrStereoAimPoint(GUNLEFT, &s_gevrAimPoint[GUNLEFT]);
+    s_gevrAimValid[GUNLEFT] = !vr_mr_wants_third_person() && !vr_mr_diorama_active()
+        && vr_button_L_grip && gevrStereoAimPoint(GUNLEFT, &s_gevrAimPoint[GUNLEFT]);
+
+    /*
+     * #384: the point the head looks at, for the throw aim help (bondview2.c
+     * gevrMotionThrowAssist; the XR Interaction Toolkit's gaze ray end), traced
+     * here where traces are safe, only while a motion throw winds up. The
+     * view's centre: no headset here tracks the eyes for it. Nothing within
+     * GEVR_GAZE_RANGE (the sky, a far end) is no point.
+     */
+    {
+        extern s32 gevrIsMotionThrowGripping(s32 hand);   /* bondview2.c */
+        extern float VrMotionThrowGazeAssist;
+        extern f32 D_800364CC;
+        coord3d o = { 0.0f, 0.0f, 0.0f }, d = { 0.0f, 0.0f, -1.0f }, p;
+
+        s_gevrGazeValid = FALSE;
+        if (VrMotionThrowGazeAssist > 0.0f && (gevrIsMotionThrowGripping(GUNRIGHT) || gevrIsMotionThrowGripping(GUNLEFT))
+            && gevrStereoAimTrace(GUNRIGHT, NULL, &o, &d, &p)
+            && -p.z < 1999.0f   /* the trace's "nothing hit" point is 2000 out */
+            && -p.z < GEVR_GAZE_RANGE * (D_800364CC > 1e-6f ? D_800364CC : 1.0f))
+        {
+            gevrViewToWorldPos(&p);
+            s_gevrGazePoint = p;
+            s_gevrGazeValid = TRUE;
+        }
+    }
+}
+
+/* the point the head looked at, world, while a motion throw wound up (above) */
+s32 gevrStereoGazeCached(coord3d *out)
+{
+    if (s_gevrGazeValid)
+    {
+        *out = s_gevrGazePoint;
+    }
+    return s_gevrGazeValid;
+}
+
+/* the right gun's aim point (the sight's) in world units: the Diorama's aim line ends there */
+s32 gevrStereoAimCachedWorld(s32 hand, coord3d *out)
+{
+    if (hand != GUNRIGHT || !s_gevrAimValid[hand])
+    {
+        return FALSE;
+    }
+    *out = s_gevrAimWorld[hand];
+    return TRUE;
 }
 
 s32 gevrStereoAimCached(s32 hand, coord3d *out)
@@ -1003,6 +1105,8 @@ s32 gevrStereoAimCached(s32 hand, coord3d *out)
 /* chrTestHit records a joint's depth for damage, not the body's front face. */
 static f32 gevrStereoAimChrDepth(ShotData *shot, BulletHit *hit)
 {
+    extern int vr_mr_diorama_active(void);
+    const int diorama = vr_mr_diorama_active();
     HitThing surface;
     ModelNode *node;
     Mtxf *mtx;
@@ -1020,6 +1124,13 @@ static f32 gevrStereoAimChrDepth(ShotData *shot, BulletHit *hit)
     {
         pos = surface.hitpos;
         mtx4TransformVecInPlace(&hit->model->render_pos[mtxindex].pos, &pos);
+        if (diorama)
+        {
+            f32 dx = pos.x - shot->viewOrigin.x;
+            f32 dy = pos.y - shot->viewOrigin.y;
+            f32 dz = pos.z - shot->viewOrigin.z;
+            return sqrtf(dx * dx + dy * dy + dz * dz);
+        }
         return -pos.z;
     }
     /* Models without hittable triangles still have the game's body hitbox. */
@@ -1061,6 +1172,10 @@ static f32 gevrStereoAimChrDepth(ShotData *shot, BulletHit *hit)
         {
             return hit->dist;
         }
+    }
+    if (diorama)
+    {
+        return enter > 0.0f ? enter : hit->dist;
     }
     return -(shot->viewOrigin.z + shot->viewDir.z * enter);
 }
@@ -1206,9 +1321,20 @@ static s32 gevrStereoAimTrace(s32 hand, PropRecord *tankprop, const coord3d *vor
 
         if (bestroom > 0)
         {
+            extern int vr_mr_diorama_active(void);
             besthitpos = bghit.hitpos;
-            mtx4TransformVecInPlace(camGetWorldToScreenMtxf(), &besthitpos);
-            shotdata.maxdist = -besthitpos.f[2];
+            if (vr_mr_diorama_active())
+            {
+                f32 dx = besthitpos.x - shotdata.gunpos.x;
+                f32 dy = besthitpos.y - shotdata.gunpos.y;
+                f32 dz = besthitpos.z - shotdata.gunpos.z;
+                shotdata.maxdist = sqrtf(dx * dx + dy * dy + dz * dz);
+            }
+            else
+            {
+                mtx4TransformVecInPlace(camGetWorldToScreenMtxf(), &besthitpos);
+                shotdata.maxdist = -besthitpos.f[2];
+            }
         }
     }
 
@@ -1248,35 +1374,43 @@ static s32 gevrStereoAimTrace(s32 hand, PropRecord *tankprop, const coord3d *vor
     }
 
     /* The nearest surface, rather than the joint used to register damage. */
-    for (k = 0; k < 10; k++)
     {
-        BulletHit *hit = &shotdata.hits[k];
-        if (hit->prop != NULL)
+        extern int vr_mr_diorama_active(void);
+        const int diorama = vr_mr_diorama_active();
+        for (k = 0; k < 10; k++)
         {
-            f32 hitdepth = hit->dist;
-            if (hit->prop->type == PROP_TYPE_CHR || hit->prop->type == PROP_TYPE_VIEWER)
+            BulletHit *hit = &shotdata.hits[k];
+            if (hit->prop != NULL)
             {
-                hitdepth = gevrStereoAimChrDepth(&shotdata, hit);
-            }
-            if (hitdepth > 0.0f && hitdepth < depth)
-            {
-                depth = hitdepth;
+                f32 hitdepth = hit->dist;
+                if (hit->prop->type == PROP_TYPE_CHR || hit->prop->type == PROP_TYPE_VIEWER)
+                {
+                    hitdepth = gevrStereoAimChrDepth(&shotdata, hit);
+                }
+                if (hitdepth > 0.0f && hitdepth < depth)
+                {
+                    depth = hitdepth;
+                }
             }
         }
-    }
 
-    depth *= viewscale;
-    /* nothing hit: a point well out along the barrel */
-    if (depth > 20000.0f || shotdata.viewDir.z > -0.001f)
-    {
-        t = 2000.0f;
-    }
-    else
-    {
-        t = (-depth - vorigin->z) / vdir->z;
-        if (t < 0.0f)
+        depth *= viewscale;
+        /* nothing hit: a point well out along the aim line (kept inside diorama bounds) */
+        if (diorama)
         {
-            t = 0.0f;
+            t = (depth > 20000.0f) ? (550.0f * viewscale) : depth;
+        }
+        else if (depth > 20000.0f || shotdata.viewDir.z > -0.001f)
+        {
+            t = 2000.0f;
+        }
+        else
+        {
+            t = (-depth - vorigin->z) / vdir->z;
+            if (t < 0.0f)
+            {
+                t = 0.0f;
+            }
         }
     }
 
@@ -1286,15 +1420,95 @@ static s32 gevrStereoAimTrace(s32 hand, PropRecord *tankprop, const coord3d *vor
     return TRUE;
 }
 
+/*
+ * Where something launched at vel (world units a tick) from o (view space;
+ * mw the same point in the world) first meets the world, falling as
+ * propobj.c's projectiles fall (0.278 a tick squared, trapezoid-integrated, so
+ * exact for this). The trace is straight, so it's aimed at the arc: trace,
+ * find where the arc is at that distance, aim there and trace again (issue
+ * #38's tank sight; #384's trigger throws).
+ */
+static s32 gevrStereoArcTrace(s32 hand, PropRecord *tankprop, const coord3d *o, const coord3d *mw, const coord3d *vel, coord3d *out)
+{
+    coord3d d, aimw;
+    f32 vh = sqrtf(vel->x * vel->x + vel->z * vel->z), len;
+    s32 iter;
+
+    aimw.x = mw->x + vel->x * 30.0f;
+    aimw.y = mw->y + vel->y * 30.0f;
+    aimw.z = mw->z + vel->z * 30.0f;
+
+    for (iter = 0; iter < 3; iter++)
+    {
+        coord3d hw;
+        f32 dh, tt;
+
+        d.x = aimw.x - mw->x;
+        d.y = aimw.y - mw->y;
+        d.z = aimw.z - mw->z;
+        mtx4RotateVecInPlace(camGetWorldToScreenMtxf(), &d);
+        len = sqrtf(d.x * d.x + d.y * d.y + d.z * d.z);
+        if (len < 0.0001f)
+        {
+            return FALSE;
+        }
+        d.x /= len;
+        d.y /= len;
+        d.z /= len;
+        if (!gevrStereoAimTrace(hand, tankprop, o, &d, out))
+        {
+            return FALSE;
+        }
+        if (vh < 0.001f)
+        {
+            break;
+        }
+        /* the arc at the hit's distance */
+        hw = *out;
+        gevrViewToWorldPos(&hw);
+        dh = sqrtf((hw.x - mw->x) * (hw.x - mw->x) + (hw.z - mw->z) * (hw.z - mw->z));
+        tt = dh / vh;
+        aimw.x = mw->x + vel->x * tt;
+        aimw.y = mw->y + vel->y * tt - 0.5f * 0.27777779f * tt * tt;
+        aimw.z = mw->z + vel->z * tt;
+    }
+    return TRUE;
+}
+
+/*
+ * #384: a trigger throw's speed along the barrel, units a tick (gun.c
+ * generate_player_thrown_*: each adds 5 up and Bond's own movement), or 0 for
+ * an item the trigger does not throw.
+ */
+f32 gevrTriggerThrowSpeed(s32 item)
+{
+    switch (item)
+    {
+        case ITEM_THROWKNIFE:
+            return 25.0f;
+        case ITEM_GOLDENEYEKEY:
+            return 6.6666665f;
+        case ITEM_GRENADE:
+        case ITEM_REMOTEMINE:
+        case ITEM_PROXIMITYMINE:
+        case ITEM_TIMEDMINE:
+        case ITEM_BOMBCASE:
+        case ITEM_BUG:
+        case ITEM_MICROCAMERA:
+        case ITEM_PLASTIQUE:
+            return 16.666666f;
+    }
+    return 0.0f;
+}
+
 s32 gevrStereoAimPoint(s32 hand, coord3d *out)
 {
     extern s32 gevrStereoShotFromEye(s32 handnum, coord2d *spreadpos, coord3d *origin, coord3d *dir);
     extern f32 g_TankShellSpeed;
     PropRecord *tankprop = NULL;
     ObjectRecord *tankobj;
-    coord3d o, d, mw, vel, aimw;
-    f32 yaw, pitch, vh, len;
-    s32 iter;
+    coord3d o, d, mw, vel;
+    f32 yaw, pitch;
 
     if (hand == GUNRIGHT && getCurrentPlayerWeaponId(GUNRIGHT) == ITEM_TANKSHELLS)
     {
@@ -1306,9 +1520,54 @@ s32 gevrStereoAimPoint(s32 hand, coord3d *out)
     }
     if (tankprop == NULL)
     {
+        extern int VrAimSight;
+        extern s32 gevrThrowSightWanted(s32 hand);   /* bondview2.c */
+        extern f32 D_800364CC;
+        extern s32 g_gevrStereo;
+        f32 speed = gevrTriggerThrowSpeed(getCurrentPlayerWeaponId(hand));
+
         if (!gevrStereoShotFromEye(hand, NULL, &o, &d))
         {
             return FALSE;
+        }
+        /* the arc's three traces only while its sight shows */
+        if (speed > 0.0f && VrAimSight && gevrThrowSightWanted(hand))
+        {
+            /*
+             * #384: a trigger throw's sight shows where the throw lands: it
+             * leaves the hand along the barrel at its speed, 5 up (gun.c
+             * generate_player_thrown_*, GoldenEye's own throw, unchanged), with
+             * Bond's movement, and falls. A sight on the barrel's straight line
+             * had knives landing ~45 cm above it at 5 m.
+             */
+            PropRecord *pp = getCurrentPlayerProp();
+            coord3d *prev = getCurrentPlayerPrevPos();
+            coord3d wd = d;
+
+            /* from the hand, where the throw leaves (gunfire.c keeps it each
+             * frame), not the barrel's start at the eye's plane, ~40 cm back */
+            mw.x = g_CurrentPlayer->hands[hand].throw_item_pos_related.m[3][0];
+            mw.y = g_CurrentPlayer->hands[hand].throw_item_pos_related.m[3][1];
+            mw.z = g_CurrentPlayer->hands[hand].throw_item_pos_related.m[3][2];
+            o = mw;
+            mtx4TransformVecInPlace(camGetWorldToScreenMtxf(), &o);
+            if (g_gevrStereo && D_800364CC > 1e-6f)
+            {
+                o.x *= D_800364CC;
+                o.y *= D_800364CC;
+                o.z *= D_800364CC;
+            }
+            mtx4RotateVecInPlace(currentPlayerGetViewToWorldMtxf(), &wd);
+            vel.x = wd.x * speed;
+            vel.y = wd.y * speed + 5.0f;
+            vel.z = wd.z * speed;
+            if (g_ClockTimer > 0 && pp != NULL && prev != NULL && g_GlobalTimerDelta > 0.0f)
+            {
+                vel.x += (pp->pos.x - prev->x) / g_GlobalTimerDelta;
+                vel.y += (pp->pos.y - prev->y) / g_GlobalTimerDelta;
+                vel.z += (pp->pos.z - prev->z) / g_GlobalTimerDelta;
+            }
+            return gevrStereoArcTrace(hand, NULL, &o, &mw, &vel, out);
         }
         return gevrStereoAimTrace(hand, NULL, &o, &d, out);
     }
@@ -1317,11 +1576,9 @@ s32 gevrStereoAimPoint(s32 hand, coord3d *out)
      * Issue #38: in the tank the sight shows where the shell lands. It leaves
      * the turret's muzzle (gunfire.c gunFireTankShell: render_pos[4], view
      * space) along the turret (bondview2.c bondviewSet3dCoord7F07CEB0) at
-     * g_TankShellSpeed a tick, and falls (propobj.c: 0.278 a tick squared,
-     * trapezoid-integrated, so exact for this). The trace is straight, so it's
-     * aimed at the arc: trace, find where the arc is at that distance, aim
-     * there and trace again. A sight on the N64's line 10 degrees under the
-     * barrel had the shells landing above it (user).
+     * g_TankShellSpeed a tick, and falls (gevrStereoArcTrace). A sight on the
+     * N64's line 10 degrees under the barrel had the shells landing above it
+     * (user).
      */
     tankobj = tankprop->obj;
     yaw = g_TankOrientationAngle + g_TankTurretOrientationAngleRad;
@@ -1334,46 +1591,7 @@ s32 gevrStereoAimPoint(s32 hand, coord3d *out)
     vel.x = -sinf(yaw) * cosf(pitch) * g_TankShellSpeed;
     vel.y = sinf(pitch) * g_TankShellSpeed;
     vel.z = cosf(yaw) * cosf(pitch) * g_TankShellSpeed;
-    vh = sqrtf(vel.x * vel.x + vel.z * vel.z);
-    aimw.x = mw.x + vel.x * 30.0f;
-    aimw.y = mw.y + vel.y * 30.0f;
-    aimw.z = mw.z + vel.z * 30.0f;
-
-    for (iter = 0; iter < 3; iter++)
-    {
-        coord3d hw;
-        f32 dh, tt;
-
-        d.x = aimw.x - mw.x;
-        d.y = aimw.y - mw.y;
-        d.z = aimw.z - mw.z;
-        mtx4RotateVecInPlace(camGetWorldToScreenMtxf(), &d);
-        len = sqrtf(d.x * d.x + d.y * d.y + d.z * d.z);
-        if (len < 0.0001f)
-        {
-            return FALSE;
-        }
-        d.x /= len;
-        d.y /= len;
-        d.z /= len;
-        if (!gevrStereoAimTrace(hand, tankprop, &o, &d, out))
-        {
-            return FALSE;
-        }
-        if (vh < 0.001f)
-        {
-            break;
-        }
-        /* the arc at the hit's distance */
-        hw = *out;
-        gevrViewToWorldPos(&hw);
-        dh = sqrtf((hw.x - mw.x) * (hw.x - mw.x) + (hw.z - mw.z) * (hw.z - mw.z));
-        tt = dh / vh;
-        aimw.x = mw.x + vel.x * tt;
-        aimw.y = mw.y + vel.y * tt - 0.5f * 0.27777779f * tt * tt;
-        aimw.z = mw.z + vel.z * tt;
-    }
-    return TRUE;
+    return gevrStereoArcTrace(hand, tankprop, &o, &mw, &vel, out);
 }
 #endif
 
@@ -1415,6 +1633,22 @@ void chraiDefaultWeaponFireHandler(s32 hand)
     hittile = 0;
     gotbghit = 0;
     bestroom = 0;
+#ifdef GEVR
+    /* When Bond is plucked out into MR room space, route GoldenEye's real gun shots
+     * (after real ammo, reload, fire-rate, SFX, and muzzle flash) into room combat! */
+    {
+        extern int vr_mr_room_bond_active(void);
+        extern void vr_mr_room_bond_fire_shot(float damage);
+        if (vr_mr_room_bond_active())
+        {
+            ITEM_IDS wep = getCurrentPlayerWeaponId(hand);
+            f32 dmg = gunItemGetDestructionAmount(wep) * 28.0f;
+            if (dmg < 18.0f) dmg = 18.0f;
+            vr_mr_room_bond_fire_shot(dmg);
+            return;
+        }
+    }
+#endif
     playerprop = getCurrentPlayerProp();
     fromtile = playerprop->stan;
     numhits = 0;
@@ -1574,9 +1808,22 @@ void chraiDefaultWeaponFireHandler(s32 hand)
 
         if (hitbgstan || gotbghit)
         {
-            mtx4TransformVecInPlace(camGetWorldToScreenMtxf(), &besthitpos);
-            negz = -besthitpos.f[2];
-            shotdata.maxdist = negz;
+#ifdef GEVR
+            extern int vr_mr_diorama_active(void);
+            if (vr_mr_diorama_active())
+            {
+                f32 dx = besthitpos.x - shotdata.gunpos.x;
+                f32 dy = besthitpos.y - shotdata.gunpos.y;
+                f32 dz = besthitpos.z - shotdata.gunpos.z;
+                shotdata.maxdist = sqrtf(dx * dx + dy * dy + dz * dz);
+            }
+            else
+#endif
+            {
+                mtx4TransformVecInPlace(camGetWorldToScreenMtxf(), &besthitpos);
+                negz = -besthitpos.f[2];
+                shotdata.maxdist = negz;
+            }
         }
     }
 
@@ -1772,6 +2019,9 @@ void chraiDefaultWeaponFireHandler(s32 hand)
             if (createSpark)
             {
                 bullet_spark_create(finalpos, 1, 26.0f, bestroom);
+#ifdef GEVR
+                { extern void gevrDlightSpark(f32 x, f32 y, f32 z, s32 room); gevrDlightSpark((finalpos)->x, (finalpos)->y, (finalpos)->z, bestroom); }   /* #386 */
+#endif
             }
         }
     }
@@ -1784,7 +2034,11 @@ void chraiDefaultWeaponFireHandler(s32 hand)
  * Hitscans gather candidate hits along the bullet path. This function records each candidate hit into shotdata
  * and enforces pentration limits and removes hits that should be blocked by closer objects.
  */
-void chrpropAddBulletHit(struct ShotData *shotdata, PropRecord *prop, f32 dist, s32 hitpart, ModelNode *node, struct HitThing *hitthing, s32 room, s32 unk44, Model *model, bool countsAsPenetration, s32 blocksFurtherHits)
+/* GEVR: unk44, the node hit, was an s32 here as on the N64, which cut its
+ * pointer in half on 64-bit builds: objHit's door-window and camera-glass
+ * tests never matched (no 100x damage on a camera's glass). BulletHit keeps
+ * it as the ModelNode * it is. */
+void chrpropAddBulletHit(struct ShotData *shotdata, PropRecord *prop, f32 dist, s32 hitpart, ModelNode *node, struct HitThing *hitthing, s32 room, ModelNode *unk44, Model *model, bool countsAsPenetration, s32 blocksFurtherHits)
 {
     s32 pad;
     s32 i;
@@ -1933,6 +2187,27 @@ static void gevrPunchDir(f32 dx, f32 dy, f32 dz, f32 sintheta, f32 costheta, coo
 }
 #endif
 
+#ifdef GEVR
+/*
+ * The Blood patch's melee blood (gevr_blood.c gevrBloodMeleeHit): a knife's
+ * slash or a gun butt's blow bleeds; a fist, a karate chop and the taser
+ * don't. g_gevrChopBleeds: the headset's swing (bondview2.c), which hands
+ * gevrChopHit the fist's damage for a gun butt.
+ */
+s32 g_gevrChopBleeds = 0;
+
+static s32 gevrMeleeBleeds(s32 item_id)
+{
+    const s32 held = getCurrentWeaponOrItem();
+
+    if (GEVR_ITEM_AS(item_id) == ITEM_TASER || GEVR_ITEM_AS(held) == ITEM_TASER)
+    {
+        return 0;
+    }
+    return item_id == ITEM_KNIFE || (held != ITEM_UNARMED && held != ITEM_FIST);
+}
+#endif
+
 void chraiFistAttackHandler(s32 hand, s32 item_id)
 {
     PropRecord *playerprop;
@@ -2063,6 +2338,9 @@ void chraiFistAttackHandler(s32 hand, s32 item_id)
         {
             recall_joy2_hits_edit_detail_edit_flag(item_id, prop, -1);
             hit = 1;
+#ifdef GEVR
+            if (gevrMeleeBleeds(item_id)) gevrBloodMeleeHit(chr, hitpart, &vector);
+#endif
         }
     }
 
@@ -2105,6 +2383,7 @@ void chraiFistAttackHandler(s32 hand, s32 item_id)
                 {
                     recall_joy2_hits_edit_detail_edit_flag(item_id, prop, -1);
                     hit = 1;
+                    if (gevrMeleeBleeds(item_id)) gevrBloodMeleeHit(prop->chr, HIT_CHEST, &vector);
                     break;
                 }
             }
@@ -2323,6 +2602,8 @@ s32 gevrChopHit(const f32 fromview[3], const f32 toview[3], f32 touchview, const
         {
             recall_joy2_hits_edit_detail_edit_flag(item_id, prop, -1);
             hit = 2;
+            /* the Blood patch: a blade's or a gun butt's blow bleeds, a fist's not */
+            if (item_id == ITEM_KNIFE || g_gevrChopBleeds) gevrBloodMeleeHit(chr, hitpart, &vector);
         }
     }
 
@@ -2678,6 +2959,8 @@ f32 gevrHandPropDistance(PropRecord *prop, const f32 p[3])
     }
 }
 
+static void gevrInteractObjectOnline(PropRecord *prop);   /* below */
+
 /* B's own use of one prop (bond_interact_object): the door or the object's rules. */
 s32 gevrHandInteract(PropRecord *prop)
 {
@@ -2692,6 +2975,9 @@ s32 gevrHandInteract(PropRecord *prop)
         case PROP_TYPE_OBJ:
         case PROP_TYPE_WEAPON:
             tickop = propobjInteract(prop);
+#ifdef GEVR
+            gevrInteractObjectOnline(prop);   /* online: the host's scripts, a switch's door */
+#endif
             break;
         case PROP_TYPE_DOOR:
             tickop = propdoorInteract(prop);
@@ -2964,6 +3250,87 @@ PropRecord *propFindForInteract(void)
 }
 
 
+#ifdef GEVR
+/*
+ * This headset's player pressed an object (B, or the hand): the online rest
+ * of it. A tagged one goes to the co-op host, whose scripts ask whether it
+ * was activated (net_coop.c, #357). A switch's door (Dam, Facility, Aztec:
+ * propobjInteract -> sub_GAME_7F03E6A0) moves on the others too, as a door
+ * the player uses does (propdoorInteract). Only from the player's own press:
+ * a received door runs the switch link on each headset (gevrNetDoorApply),
+ * and a co-op host's doors already go out from doorActivate.
+ */
+static void gevrInteractObjectOnline(PropRecord *prop)
+{
+    extern void gevrCoopReportActivate(ObjectRecord *obj);
+    extern bool netIsActive(void);
+    extern bool netIsHost(void);
+    extern int netCoopActive(void);
+    extern void netSendDoorState(ObjectRecord *door, s32 state);
+    extern int gevrNetSlotIsLocalHuman(int slot);
+    struct LinkRecord *link;
+
+    gevrCoopReportActivate(prop->obj);
+    if (!netIsActive() || (netCoopActive() && netIsHost()) || !gevrNetSlotIsLocalHuman(get_cur_playernum()) || prop->type != PROP_TYPE_OBJ ||
+        !(prop->obj->runtime_bitflags & RUNTIMEBITFLAG_00000001))
+    {
+        return;
+    }
+    for (link = g_LevelLoadPropSwitch; link != NULL; link = link->next)
+    {
+        if (link->first == prop && link->second != NULL && link->second->door != NULL)
+        {
+            netSendDoorState(link->second->obj, link->second->door->openstate);
+        }
+    }
+}
+
+/*
+ * A gadget used on an object (gunfire.c: door decoder, bomb defuser, data
+ * thief, explosive floppy, DAT tape). The use starts in the move tick, but
+ * the on-screen props there are the last barrel pass's (lv.c), traced along
+ * the gun, not what the player looks at, so the floppy found nothing in front
+ * of Aztec's drive (#357). The search waits for the frame's own view, where
+ * the B press makes it (lv.c, after chraiUpdateOnscreenPropCount).
+ */
+static s32 s_gevrGadgetUseAt[4];   /* g_GlobalTimer + 1 of a use waiting, 0 none */
+
+void gevrGadgetUseQueue(void)
+{
+    s32 p = get_cur_playernum();
+
+    if (p >= 0 && p < 4)
+    {
+        s_gevrGadgetUseAt[p] = g_GlobalTimer + 1;
+    }
+}
+
+void gevrGadgetUseFlush(void)
+{
+    extern void gevrCoopReportGadgetUse(ObjectRecord *obj);
+    s32 p = get_cur_playernum();
+    s32 at;
+    PropRecord *prop;
+
+    if (p < 0 || p >= 4 || s_gevrGadgetUseAt[p] == 0)
+    {
+        return;
+    }
+    at = s_gevrGadgetUseAt[p] - 1;
+    s_gevrGadgetUseAt[p] = 0;
+    if (g_GlobalTimer < at || g_GlobalTimer - at > 10)
+    {
+        return;   /* a use from before a pause or a stage change (the clock starts again) */
+    }
+    prop = propFindForInteract();
+    if (prop != NULL && prop->obj != NULL)
+    {
+        prop->obj->state |= PROPSTATE_ACTIVATED;
+        gevrCoopReportGadgetUse(prop->obj);   /* co-op: the host's script is what opens the door */
+    }
+}
+#endif
+
 bool bond_interact_object(void)
 {
 #ifdef GEVR
@@ -2982,6 +3349,9 @@ bool bond_interact_object(void)
             case PROP_TYPE_OBJ:
             case PROP_TYPE_WEAPON:
                 tickop = propobjInteract(prop);
+#ifdef GEVR
+                gevrInteractObjectOnline(prop);   /* online: the host's scripts, a switch's door */
+#endif
                 break;
             case PROP_TYPE_DOOR:
                 tickop = propdoorInteract(prop);
@@ -4921,7 +5291,14 @@ void sub_GAME_7F03ECC0(f32 x1, f32 x2, f32 y1, f32 y2, f32 z1, f32 z2, Mtxf *m, 
     s32 maxxi = 0;
     s32 minzi;
     s32 maxzi = 0;
+#ifdef GEVR
+    /* GoldenEye PC D490: coincident extrema leave more than four candidates.
+     * The N64's stack padding absorbed the extra writes. On ARM64 they
+     * overwrite pts[0] and can put a phantom edge in a collision hull. */
+    s32 rem[8];
+#else
     s32 rem[4];
+#endif
     s32 cnt;
     f64 x1d = x1;
     f64 x2d = x2;

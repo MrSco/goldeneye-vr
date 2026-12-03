@@ -64,9 +64,10 @@ assert re.search(r"if \(!netIsActive\(\) \|\| get_cur_playernum\(\) == netGetLoc
                  r"extern void gevrTeleportTick\(void\);", view)
 
 # With teleport on the stick walks nobody: no C buttons from it.
-block = inp[inp.index("const bool teleport = g_gevrStereo && !zoomStick && gevrTeleportTakesStick() != 0;"):]
+# (Mixed Reality's flat control and the diorama's drive the stick their own way.)
+block = inp[inp.index("const bool teleport = g_gevrStereo && !mrFlatCtrl && !zoomStick && gevrTeleportTakesStick() != 0;"):]
 block = block[:block.index("\n            }\n")]
-assert "if (!teleport) {" in block
+assert "if (!teleport && !mrDioramaCtrl) {" in block
 for button in ("L_CBUTTONS", "R_CBUTTONS", "D_CBUTTONS", "U_CBUTTONS"):
     assert button in block
 
