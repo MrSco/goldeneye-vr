@@ -64,6 +64,8 @@ static void check(bool ok, const char *what) {
 struct UpdateStatus { std::string state, offered, message, installed; int progress = -1; bool testBuilds = false; };
 static UpdateStatus upd;
 static void gevrUpdaterCommand(const char *) {}
+static UpdateStatus gevrUpdaterStatus() { return upd; }   // the pages' own poll (gevrOptionsPage)
+typedef unsigned Uint32;   // SDL's, in the pages' signature
 static unsigned long long VrCheatMask = ~0ULL;   // every cheat ticked
 static int VrUnlockAll = 1;
 static int customPages;

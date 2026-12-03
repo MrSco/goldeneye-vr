@@ -233,15 +233,16 @@ inline const char *gevrLauncherSubName(int tab, int visibleIndex, unsigned ctx =
 }
 
 // The two tab rows; page(tabId, subId) draws the open one (subId -1 where it has none).
+// hideTab: a tab left out (Options in the game: Online, which its folders have).
 template <class Page>
-inline void gevrLauncherTabRows(GevrLauncherTabs &tabs, Page page, unsigned ctx = 0) {
+inline void gevrLauncherTabRows(GevrLauncherTabs &tabs, Page page, unsigned ctx = 0, int hideTab = -1) {
     if (!ctx) ctx = gevrLauncherContext();
     int tn = 0;
     const GevrTabSpec *tabSpecs = gevrLauncherTabTable(tn);
     if (ImGui::BeginTabBar("launcher-tabs", ImGuiTabBarFlags_FittingPolicyResizeDown)) {
         for (int ti = 0; ti < tn; ti++) {
             const GevrTabSpec &ts = tabSpecs[ti];
-            if ((ts.contexts & ctx) == 0) continue;
+            if ((ts.contexts & ctx) == 0 || ts.id == hideTab) continue;
             const int t = ts.id;
             const ImGuiTabItemFlags open = t == tabs.openTop ? ImGuiTabItemFlags_SetSelected : 0;
             if (!ImGui::BeginTabItem(ts.name, nullptr, open)) continue;

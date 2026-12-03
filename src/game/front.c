@@ -71,6 +71,7 @@ extern float VrSfxVolume;
 #include "model.h"
 #ifdef GEVR
 #include "net_coop.h"   /* co-op (#94): the party's menus, the host driving */
+#include "gevr_resume.h"   /* Restart Game: back to Options */
 #endif
 
 
@@ -471,6 +472,24 @@ struct coord3d folderpositions[] = {
 
 struct rectbbox folder_option_COPY_bound = { 0 };
 struct rectbbox folder_option_ERASE_bound = { 0 };
+#ifdef GEVR
+/*
+ * Options (docs/in-game-launcher.md): every setting, in the in-game panel
+ * (port/vr/vr_pause_menu.cpp), from the file select's top right, chosen as
+ * COPY and ERASE are: the cursor on it and A, Z or START (the mouse, a tap,
+ * the laser and the stick move the cursor).
+ */
+#define GEVR_OPTIONS_X 0x15e
+#define GEVR_OPTIONS_Y 0x16
+static struct rectbbox gevr_folder_option_OPTIONS_bound = { 0 };
+extern void gevrNativePauseOpenPanel(void);   /* port/src/input.c */
+static s32 gevrOnOptions(void)
+{
+    return folder_selection_screen_option_icon == 0
+        && gevr_folder_option_OPTIONS_bound.left <= cursor_h_pos && cursor_h_pos <= gevr_folder_option_OPTIONS_bound.right
+        && gevr_folder_option_OPTIONS_bound.up <= cursor_v_pos && cursor_v_pos <= gevr_folder_option_OPTIONS_bound.down;
+}
+#endif
 
 struct mission_folder_setup mission_folder_setup_entries[48];
 
@@ -2755,6 +2774,14 @@ void interface_menu05_fileselect(void)
 
         if (joyGetButtonsPressedThisFrame(PLAYER_1, A_BUTTON | Z_TRIG | START_BUTTON) != 0)
         {
+#ifdef GEVR
+            if (gevrOnOptions())
+            {
+                gevrNativePauseOpenPanel();
+                sndPlaySfx((struct ALBankAlt_s *)g_musicSfxBufferPtr, DOOR_LOCK_SFX, NULL);
+            }
+            else
+#endif
             if ((folder_option_COPY_bound.left <= cursor_h_pos)
                 && (cursor_h_pos <= folder_option_COPY_bound.right)
                 && (folder_option_COPY_bound.up <= cursor_v_pos)
@@ -3121,6 +3148,24 @@ Gfx *constructor_menu05_fileselect(Gfx *DL)
 
         texSelect(&DL, mainfolderimages + IMG_SEL, 4, 0, 0);
         display_image_at_position(&DL, &selectpos.f[0], &selecthalfsize.f[0], (mainfolderimages + IMG_SEL)->width, (mainfolderimages + IMG_SEL)->height, 0, 0, 1, 0xFF, 0xFF, 0xFF, 0xFF, (s32) (mainfolderimages + IMG_SEL)->level > 0, 0);
+#ifdef GEVR
+        {
+            s32 x = GEVR_OPTIONS_X;
+            s32 y = GEVR_OPTIONS_Y;
+            s32 h = 0;
+            s32 w = 0;
+
+            textMeasure(&h, &w, "Options", ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+            gevr_folder_option_OPTIONS_bound.left = (f32)(x - 4);
+            gevr_folder_option_OPTIONS_bound.right = (f32)(x + w + 4);
+            gevr_folder_option_OPTIONS_bound.up = (f32)(y - 3);
+            gevr_folder_option_OPTIONS_bound.down = (f32)(y + 15);
+            /* white as Copy and Erase are, gold under the cursor, grey while they're chosen */
+            DL = textRender(DL, &x, &y, "Options", ptrFontZurichBoldChars, ptrFontZurichBold,
+                            folder_selection_screen_option_icon != 0 ? 0x707070FF : gevrOnOptions() ? 0xEBD879FF : -1,
+                            viGetX(), viGetY(), 0, 0);
+        }
+#endif
     }
 
     if (folder_selected_for_deletion < 0)
@@ -11357,6 +11402,20 @@ void menu_init(void)
 #ifdef GEVR
     gevrLevelJumpProbe();
     gevrCoopMenuTick();   /* co-op (#94): the host's screen out, the others' in */
+    /* Restart Game (port/include/gevr_resume.h): straight to the file select, Options open */
+    {
+        static s32 s_resumeDone;
+
+        if (!s_resumeDone)
+        {
+            s_resumeDone = 1;
+            if (gevrResumeIs(GEVR_RESUME_OPTIONS) && current_menu != MENU_FILE_SELECT)
+            {
+                menu_update = MENU_FILE_SELECT;
+                gevrNativePauseOpenPanel();
+            }
+        }
+    }
     /* the pre-match lobby: its screen, whatever the title stage started on (the legal screen at boot) */
     if (gevrInMatchLobby() && current_menu != MENU_MP_LOBBY && menu_update != MENU_MP_LOBBY &&
         maybe_prev_menu != MENU_MP_LOBBY)

@@ -34,10 +34,13 @@ page = page.replace('            ImGui::EndChild();\n        });',
                     'pageWidth = ImGui::GetContentRegionAvail().x; pageTab = tab; pageSub = sub; }\n'
                     '            ImGui::EndChild();\n        });')
 assert 'pageBottom = ' in page
-# Play > Sync's Apple layout (Off / iCloud / Google Drive) behind a switch the fixture sets
-icloud_guard = '#if defined(GEVR_IOS) && !defined(GEVR_HEADLESS)\n                    if (gevrCloudAvailable()) {'
-assert icloud_guard in page
-page = page.replace(icloud_guard, '#if 1\n                    if (s_testICloud) {')
+# the pages (gevrOptionsPage, which Options in the game draws too); Play > Sync's Apple
+# layout (Off / iCloud / Google Drive) behind a switch the fixture sets
+assert 'gevrOptionsPage(tab, sub, now, gold, good, bad);' in page
+options = function('static void gevrOptionsPage(')
+icloud_guard = '#if defined(GEVR_IOS) && !defined(GEVR_HEADLESS)\n            if (gevrCloudAvailable()) {'
+assert icloud_guard in options
+options = options.replace(icloud_guard, '#if 1\n            if (s_testICloud) {')
 update = source[source.index('        // Update line: only when there is something to say'):source.index('        const bool campaignReady')]
 footer = ('        if (launcherTabs.top != GEVR_LTAB_ONLINE) footerTop = ImGui::GetCursorPosY();\n'
           '        if (launcherTabs.top != GEVR_LTAB_ONLINE) {\n        ImGui::Separator();\n' + update +
@@ -56,7 +59,7 @@ advanced = function('static void gevrHostAdvancedOptions(')
 fixture = (root / 'port/tests/launcher_frame_native.cpp').read_text(encoding='utf-8')
 fixture = fixture.replace('/* AUDIO_OPTIONS */', audio).replace('/* ADVANCED_OPTIONS */', advanced)
 fixture = fixture.replace('/* FUN_PAGE */', 'gevrHostAdvancedOptions(ImVec4(1.0f, 0.84f, 0.47f, 1.0f));')
-fixture = fixture.replace('/* SPECTATE */', spectate).replace('/* CHEATS */', cheats).replace('/* START_ROW */', row).replace('/* FRAME */', page + '\n' + footer)
+fixture = fixture.replace('/* SPECTATE */', spectate).replace('/* CHEATS */', cheats + '\n' + options).replace('/* START_ROW */', row).replace('/* FRAME */', page + '\n' + footer)
 with tempfile.TemporaryDirectory(prefix='gevr-launcher-frame-') as temp:
     temp = Path(temp)
     table = settings_stub_dir.make(temp, root)

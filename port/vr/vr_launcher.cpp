@@ -389,10 +389,10 @@ void pollInjected(Injected &in)
 #ifdef ANDROID
 extern "C" int gevrAndroidJava;
 extern "C" void vrSettingsFlush(void);   // vr_settings.cpp: a save on its writer thread
-extern "C" void gevrRestartToLauncher(void)
+extern "C" void gevrRestartTo(const char *where)
 {
     vrSettingsFlush();   // the new run reads the settings file
-    gevrResumeSet(GEVR_RESUME_LAUNCHER);   // the game boots straight in otherwise
+    gevrResumeSet(where);   // where the new run opens (gevr_resume.h)
     if (!gevrAndroidJava) {
         vr_log("launcher: no restart without MainActivity");
         return;
@@ -406,7 +406,7 @@ extern "C" void gevrRestartToLauncher(void)
     jclass cls = env->GetObjectClass(activity);
     jmethodID m = env->GetMethodID(cls, "restartToLauncher", "()V");
     if (m != nullptr) {
-        vr_log("launcher: restarting into the launcher");
+        vr_log("launcher: restarting (to %s)", where);
         env->CallVoidMethod(activity, m);
     }
     if (env->ExceptionCheck()) {
@@ -450,11 +450,11 @@ extern "C" void gevrLobbySessionStopped(void);
 #ifdef GEVR_PCVR
 extern "C" void vr_shutdown(void);
 #endif
-extern "C" void gevrRestartToLauncher(void)
+extern "C" void gevrRestartTo(const char *where)
 {
     vrSettingsFlush();   // the new run reads the settings file
-    gevrResumeSet(GEVR_RESUME_LAUNCHER);   // the game boots straight in otherwise
-    vr_log("launcher: restarting into the launcher");
+    gevrResumeSet(where);   // where the new run opens (gevr_resume.h)
+    vr_log("launcher: restarting (to %s)", where);
     pcRestartSelf();
 }
 
@@ -469,6 +469,9 @@ extern "C" void gevrQuitApp(void)
     pcQuitApp();
 }
 #endif
+
+// The game boots straight in now (docs/in-game-launcher.md): back to the launcher is a restart to it.
+extern "C" void gevrRestartToLauncher(void) { gevrRestartTo(GEVR_RESUME_LAUNCHER); }
 
 #if defined(ANDROID) && defined(GEVR_NATIVE_SERVICES)
 /*
@@ -3870,6 +3873,247 @@ static std::string gevrBeanImportLine(Uint32 now)
     return line;
 }
 
+/*
+ * Restart Game (docs/in-game-launcher.md): what only a fresh boot applies,
+ * as this run booted with it. Bean and the GE-X guns switch live (the
+ * in-game rows); the texture pack, the campaign and Bean's Community
+ * Edition wait for the next start.
+ */
+struct GevrBootChoice {
+    std::string pack;
+    int campaign = 0, beanCe = 0;
+    bool operator!=(const GevrBootChoice &o) const { return pack != o.pack || campaign != o.campaign || beanCe != o.beanCe; }
+};
+static GevrBootChoice gevrBootChoiceNow()
+{
+    GevrBootChoice c;
+    c.pack = g_ActiveExtTexPack;
+    c.campaign = VrCampaign;
+    c.beanCe = VrBeanCommunityEdition;
+    return c;
+}
+static GevrBootChoice s_bootChoice;   // taken as the game boots (the launcher's run, or none)
+static void gevrBootChoiceRemember() { s_bootChoice = gevrBootChoiceNow(); }
+
+/*
+ * The launcher's pages but Online (docs/in-game-launcher.md): the launcher's
+ * tabs draw them, and Options in the game (the in-game panel at the title,
+ * gevrOptionsDraw below) draws the same.
+ */
+static void gevrOptionsPage(int tab, int sub, Uint32 now, const ImVec4 &gold, const ImVec4 &good, const ImVec4 &bad)
+{
+    const GevrSettingsApi settings = gevrSettingsLive();
+    auto note = [](const char *text) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", text);
+        ImGui::PopStyleColor();
+    };
+    (void)good;
+    switch (tab) {
+    case GEVR_LTAB_PLAY: {
+        if (sub == GEVR_LSUB_PLAY_GHOSTS) {
+            // the ghost boards and which run each mission races (vr_ghosts.cpp, docs/speedrun.md)
+            gevrGhostsPage(gold, good, bad);
+            break;
+        }
+        if (sub == GEVR_LSUB_PLAY_SYNC) {
+            // Google Drive sync (gevr_sync_ui.h, docs/cloud-sync.md); on an
+            // Apple build signed for iCloud, first which one this device uses
+#if defined(GEVR_IOS) && !defined(GEVR_HEADLESS)
+            if (gevrCloudAvailable()) {
+                char status[160];
+                gevrCloudStatus(status, sizeof(status));
+                const GevrSyncICloud icloud = { &VrICloudSync, &VrICloudPacks, [] {
+                                                    gevrCloudSetOptions(VrICloudSync, VrICloudPacks);
+                                                    vrSettingsSave();
+                                                }, status };
+                gevrSyncPage(gold, bad, &icloud);
+                break;
+            }
+#endif
+            gevrSyncPage(gold, bad);
+            break;
+        }
+        gevrSettingsSection(settings, GEVR_LSEC_PLAY, GEVR_SET_LAUNCHER);
+        // LiveSplit (port/src/gevr_livesplit.c, docs/speedrun.md): the mission clock
+        // to the TCP server of LiveSplit on the runner's PC
+        ImGui::Spacing();
+        {
+            bool liveSplit = VrLiveSplit != 0;
+            if (ImGui::Checkbox("LiveSplit", &liveSplit)) {
+                VrLiveSplit = liveSplit ? 1 : 0;
+                vrSettingsSave();
+            }
+            if (ImGui::IsItemHovered())
+                gevrTooltip("The mission time to LiveSplit (Control > Start TCP Server): it starts, splits at each "
+                            "completed mission and keeps the debrief's time as Game Time.");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
+            ImGui::BeginDisabled(!VrLiveSplit);
+#ifdef ANDROID
+            const char *hint = "PC's address";
+#else
+            const char *hint = "this computer";
+#endif
+            ImGui::InputTextWithHint("##livesplithost", hint, VrLiveSplitHost, sizeof(VrLiveSplitHost),
+                                     ImGuiInputTextFlags_CharsNoBlank);
+            if (ImGui::IsItemDeactivatedAfterEdit()) vrSettingsSave();
+            ImGui::EndDisabled();
+            if (VrLiveSplit) {
+                ImGui::SameLine();
+                ImGui::AlignTextToFramePadding();
+                ImGui::PushStyleColor(ImGuiCol_Text, gevrLiveSplitConnected() ? good : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                gevrLauncherStatus(gevrLiveSplitStatus());
+                ImGui::PopStyleColor();
+            }
+        }
+#ifndef GEVR_IOS   // no updates in the app on iOS (the update line above)
+        ImGui::Spacing();
+        static UpdateStatus upd;   // the launcher's own poll is its run's
+        static Uint32 updPoll = 0;
+        if (!updPoll || now - updPoll > 1000) {
+            updPoll = now;
+            upd = gevrUpdaterStatus();
+        }
+        bool tests = upd.testBuilds;
+        if (ImGui::Checkbox("Offer test builds", &tests)) {
+            upd.testBuilds = tests;
+            gevrUpdaterCommand(tests ? "testbuilds:1" : "testbuilds:0");
+        }
+        if (ImGui::IsItemHovered()) gevrTooltip("Pre-release builds show up as updates too.");
+        ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 2.0f);
+#else
+        ImGui::Spacing();
+#endif
+        // #269 #10: the settings table's rows, every tab's, back to their defaults
+        if (ImGui::Button("Reset all settings")) ImGui::OpenPopup("Reset all settings?");
+        if (ImGui::IsItemHovered())
+            gevrTooltip("Every setting in these tabs back to its default. Saves, the ROM, packs, "
+                        "your name and friends stay.");
+        if (ImGui::BeginPopupModal("Reset all settings?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextUnformatted("Every setting in these tabs goes back to its default.");
+            ImGui::TextDisabled("Saves, the ROM, packs, your name and friends stay.");
+            if (ImGui::Button("Cancel", ImVec2(220, 52))) ImGui::CloseCurrentPopup();
+            ImGui::SameLine();
+            if (ImGui::Button("Reset", ImVec2(220, 52))) {
+                gevrSettingResetAll();
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+        break;
+    }
+    case GEVR_LTAB_CONTROLS:
+        if (sub == GEVR_LSUB_SPECTATE) {
+            gevrSpectateControlsPage(gold);
+            break;
+        }
+#ifdef GEVR_FLAT
+        {
+            static GevrKeybindUiState s_kbUi;
+            const GevrKeybindApi kbApi = gevrKeybindLive();
+            if (sub == GEVR_LSUB_KBM) {
+                gevrDrawKbmPage(kbApi, s_kbUi, VrCampaign);
+            } else if (sub == GEVR_LSUB_GAMEPAD) {
+                gevrDrawGamepadPage(kbApi, s_kbUi, VrCampaign);
+            } else {
+                gevrKeybindCancelCapture(kbApi, s_kbUi);
+#ifdef GEVR_TVOS
+                note("Siri Remote: click the ring's edge (a 1st generation remote: the touch surface's "
+                     "edge) to move between items (hold to keep going), click the centre to choose, Back "
+                     "to go back; right past the last item for Friends. In the game: the edges walk and "
+                     "strafe, the centre fires, Play/Pause changes gun (hold it to pause), Back opens "
+                     "doors. A game pad works too, and takes player 1 from the remote.");
+#endif
+                gevrSettingsSection(settings, GEVR_LSEC_LOOK, GEVR_SET_LAUNCHER);
+            }
+        }
+#else
+        if (sub == GEVR_LSUB_HANDS) {
+            gevrSettingsSection(settings, GEVR_LSEC_HANDS, GEVR_SET_LAUNCHER);
+            note("Gun fit: in the next level, with a gun in hand, the sticks move the gun on your hand; "
+                 "A saves, B undoes. In single player, Menu + A starts and ends it during play.");
+        } else if (sub == GEVR_LSUB_GESTURES) {
+            // GEVR PC's grip gestures (its CONTROLS.md, vr450..vr453), Perfect Dark VR's hand reload
+            note("Stereo. Squeeze the grip with the hand in place; anywhere else the grip aims as before.");
+            gevrSettingsSection(settings, GEVR_LSEC_GESTURES, GEVR_SET_LAUNCHER);
+        } else if (sub == GEVR_LSUB_THROWING) {
+            note("Hold Grip on grenades, knives and mines, swing your arm and let go to throw. "
+                 "Grip + Trigger cooks a grenade.");
+            gevrSettingsSection(settings, GEVR_LSEC_THROWING, GEVR_SET_LAUNCHER);
+        } else if (sub == GEVR_LSUB_LOOK) {
+            gevrSettingsSection(settings, GEVR_LSEC_LOOK, GEVR_SET_LAUNCHER);
+        } else {
+            gevrHapticsPage(gold, good, bad);
+        }
+#endif
+        break;
+    case GEVR_LTAB_COMFORT_DISPLAY:
+        if (sub == GEVR_LSUB_MR) {
+            int mrIds[8];
+            note("Window & Diorama (solo & spectators): hold both grips to move, rotate and scale; "
+                 "right stick = table size; left stick = ceiling/view cut; A/X = cycle roof mode; B/Y = reset.");
+            if (!settings.sectionRows(GEVR_LSEC_MR, GEVR_SET_LAUNCHER, mrIds, 8)) {
+                ImGui::Spacing();
+                note("Select Play mode: Diorama on Play > General to tune tabletop scale, table size and ceiling cutoff.");
+            } else {
+                gevrSettingsSection(settings, GEVR_LSEC_MR, GEVR_SET_LAUNCHER);
+            }
+            break;
+        }
+        if (sub == GEVR_LSUB_GRAPHICS) {
+            // Refresh, SpaceWarp, Resolution, Anti-aliasing, Anisotropic and Texture
+            // filtering, and a flat game's window (gevr_settings.c): a warned value reads
+            // in the warning colour, its cost in the tooltip
+            gevrSettingsSection(settings, GEVR_LSEC_GRAPHICS, GEVR_SET_LAUNCHER);
+            // XBLA / Bean's frames take longer than 120 Hz's 8.3 ms when turning
+            // in open levels (Dam on Quest 3: 197 missed frames in three
+            // minutes of turning at 120 Hz, 17 at 90).
+            if ((gevrLauncherContext() & GEVR_CTX_VR) != 0 && gevrBeanIsEnabled() && VrRefreshRate > 90 && !vr_spacewarp_setting_on()) {
+                ImGui::PushStyleColor(ImGuiCol_Text, bad);
+                ImGui::TextWrapped("Bean can stutter at 120 Hz while turning in open levels: "
+                                   "90 Hz, or SpaceWarp, holds nearly every frame.");
+                ImGui::PopStyleColor();
+            }
+            break;
+        }
+        if ((gevrLauncherContext() & GEVR_CTX_VR) != 0) {
+            note("Both grips grab the screen; the right stick sets its distance and size. "
+                 "Hold the left stick click to recentre it.");
+        }
+        gevrSettingsSection(settings, GEVR_LSEC_COMFORT_DISPLAY, GEVR_SET_LAUNCHER);
+        break;
+    case GEVR_LTAB_GAME:
+        if (sub == GEVR_LSUB_GAME_RULES) {
+            // Game rules GEVR PC changed (vr450.2, its CORPSEKEEP); off keeps the original game's rule
+            note("Off keeps the original rules. Mines are solo; with ragdolls on, bodies stay in every mode. "
+                 "Fast reinforcements works in co-op too, the host's.");
+            gevrSettingsSection(settings, GEVR_LSEC_RULES, GEVR_SET_LAUNCHER);
+            ImGui::Spacing();
+            if (ImGui::Button("Original rules")) {
+                VrAlly = 0;
+                VrMinesStickToGuards = 0;
+                VrBodiesStay = 0;
+                VrRagdolls = VrDismemberment = 0;
+                if (netIsActive()) gevrNetConfigSet(CFG_FAST_REINFORCEMENTS, 0);
+                else VrFastReinforcements = 0;
+                vrSettingsSave();
+            }
+        } else if (sub == GEVR_LSUB_ALLY) {
+            // #194: Natalya as a companion (src/game/gevr_ally.c). The host's choice in co-op and Horde.
+            note("GoldenEye solo, campaign co-op and Horde: one companion for the party. The host chooses; "
+                 "changes apply from the next mission or Horde retry.");
+            gevrSettingsSection(settings, GEVR_LSEC_ALLY, GEVR_SET_LAUNCHER);
+        } else {
+            gevrCheatsPage(settings, gold);
+        }
+        break;
+    case GEVR_LTAB_MODS:
+        gevrModsPage(now, gold, good, bad);
+        break;
+    }
+}
+
 struct GevrLauncherRunState {
     struct ImportResult { std::string summary; int filed = 0; int gotGe = 0; };
     ImGuiIO *ioPtr = nullptr;
@@ -3945,6 +4189,7 @@ struct GevrLauncherRunState {
         gevrUpdaterCommand("check");
         vr_apply_refresh_rate();
         gevrTexpackStartEarly();   // index the chosen pack while the game boots
+        gevrBootChoiceRemember();
         vr_log("launcher: not needed, v%s build %s booting into the game (rom %s)", appVersion.c_str(), gevrBuildId,
                active.c_str());
     }
@@ -4500,12 +4745,6 @@ struct GevrLauncherRunState {
 #endif
         const float footerH = s_launcherFooterH > 0.0f ? s_launcherFooterH
             : gevrLauncherFooterHeight() + (updLine ? ImGui::GetTextLineHeightWithSpacing() : 0.0f);
-        const GevrSettingsApi settings = gevrSettingsLive();
-        auto note = [](const char *text) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            ImGui::TextWrapped("%s", text);
-            ImGui::PopStyleColor();
-        };
         gevrLauncherTabRows(launcherTabs, [&](int tab, int sub) {
             if (tab == GEVR_LTAB_ONLINE) {
                 // Online play: GoldenEye's every mode, a hack campaign's co-op (gevrCampaignCoop).
@@ -4515,203 +4754,7 @@ struct GevrLauncherRunState {
                 return;
             }
             gevrLauncherBeginPage("launcher-page", footerH);
-            switch (tab) {
-            case GEVR_LTAB_PLAY: {
-                if (sub == GEVR_LSUB_PLAY_GHOSTS) {
-                    // the ghost boards and which run each mission races (vr_ghosts.cpp, docs/speedrun.md)
-                    gevrGhostsPage(gold, good, bad);
-                    break;
-                }
-                if (sub == GEVR_LSUB_PLAY_SYNC) {
-                    // Google Drive sync (gevr_sync_ui.h, docs/cloud-sync.md); on an
-                    // Apple build signed for iCloud, first which one this device uses
-#if defined(GEVR_IOS) && !defined(GEVR_HEADLESS)
-                    if (gevrCloudAvailable()) {
-                        char status[160];
-                        gevrCloudStatus(status, sizeof(status));
-                        const GevrSyncICloud icloud = { &VrICloudSync, &VrICloudPacks, [] {
-                                                            gevrCloudSetOptions(VrICloudSync, VrICloudPacks);
-                                                            vrSettingsSave();
-                                                        }, status };
-                        gevrSyncPage(gold, bad, &icloud);
-                        break;
-                    }
-#endif
-                    gevrSyncPage(gold, bad);
-                    break;
-                }
-                gevrSettingsSection(settings, GEVR_LSEC_PLAY, GEVR_SET_LAUNCHER);
-                // LiveSplit (port/src/gevr_livesplit.c, docs/speedrun.md): the mission clock
-                // to the TCP server of LiveSplit on the runner's PC
-                ImGui::Spacing();
-                {
-                    bool liveSplit = VrLiveSplit != 0;
-                    if (ImGui::Checkbox("LiveSplit", &liveSplit)) {
-                        VrLiveSplit = liveSplit ? 1 : 0;
-                        vrSettingsSave();
-                    }
-                    if (ImGui::IsItemHovered())
-                        gevrTooltip("The mission time to LiveSplit (Control > Start TCP Server): it starts, splits at each "
-                                    "completed mission and keeps the debrief's time as Game Time.");
-                    ImGui::SameLine();
-                    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
-                    ImGui::BeginDisabled(!VrLiveSplit);
-#ifdef ANDROID
-                    const char *hint = "PC's address";
-#else
-                    const char *hint = "this computer";
-#endif
-                    ImGui::InputTextWithHint("##livesplithost", hint, VrLiveSplitHost, sizeof(VrLiveSplitHost),
-                                             ImGuiInputTextFlags_CharsNoBlank);
-                    if (ImGui::IsItemDeactivatedAfterEdit()) vrSettingsSave();
-                    ImGui::EndDisabled();
-                    if (VrLiveSplit) {
-                        ImGui::SameLine();
-                        ImGui::AlignTextToFramePadding();
-                        ImGui::PushStyleColor(ImGuiCol_Text, gevrLiveSplitConnected() ? good : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-                        gevrLauncherStatus(gevrLiveSplitStatus());
-                        ImGui::PopStyleColor();
-                    }
-                }
-#ifndef GEVR_IOS   // no updates in the app on iOS (the update line above)
-                ImGui::Spacing();
-                bool tests = upd.testBuilds;
-                if (ImGui::Checkbox("Offer test builds", &tests)) {
-                    upd.testBuilds = tests;
-                    gevrUpdaterCommand(tests ? "testbuilds:1" : "testbuilds:0");
-                }
-                if (ImGui::IsItemHovered()) gevrTooltip("Pre-release builds show up as updates too.");
-                ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 2.0f);
-#else
-                ImGui::Spacing();
-#endif
-                // #269 #10: the settings table's rows, every tab's, back to their defaults
-                if (ImGui::Button("Reset all settings")) ImGui::OpenPopup("Reset all settings?");
-                if (ImGui::IsItemHovered())
-                    gevrTooltip("Every setting in these tabs back to its default. Saves, the ROM, packs, "
-                                "your name and friends stay.");
-                if (ImGui::BeginPopupModal("Reset all settings?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-                    ImGui::TextUnformatted("Every setting in these tabs goes back to its default.");
-                    ImGui::TextDisabled("Saves, the ROM, packs, your name and friends stay.");
-                    if (ImGui::Button("Cancel", ImVec2(220, 52))) ImGui::CloseCurrentPopup();
-                    ImGui::SameLine();
-                    if (ImGui::Button("Reset", ImVec2(220, 52))) {
-                        gevrSettingResetAll();
-                        ImGui::CloseCurrentPopup();
-                    }
-                    ImGui::EndPopup();
-                }
-                break;
-            }
-            case GEVR_LTAB_CONTROLS:
-                if (sub == GEVR_LSUB_SPECTATE) {
-                    gevrSpectateControlsPage(gold);
-                    break;
-                }
-#ifdef GEVR_FLAT
-                {
-                    static GevrKeybindUiState s_kbUi;
-                    const GevrKeybindApi kbApi = gevrKeybindLive();
-                    if (sub == GEVR_LSUB_KBM) {
-                        gevrDrawKbmPage(kbApi, s_kbUi, VrCampaign);
-                    } else if (sub == GEVR_LSUB_GAMEPAD) {
-                        gevrDrawGamepadPage(kbApi, s_kbUi, VrCampaign);
-                    } else {
-                        gevrKeybindCancelCapture(kbApi, s_kbUi);
-#ifdef GEVR_TVOS
-                        note("Siri Remote: click the ring's edge (a 1st generation remote: the touch surface's "
-                             "edge) to move between items (hold to keep going), click the centre to choose, Back "
-                             "to go back; right past the last item for Friends. In the game: the edges walk and "
-                             "strafe, the centre fires, Play/Pause changes gun (hold it to pause), Back opens "
-                             "doors. A game pad works too, and takes player 1 from the remote.");
-#endif
-                        gevrSettingsSection(settings, GEVR_LSEC_LOOK, GEVR_SET_LAUNCHER);
-                    }
-                }
-#else
-                if (sub == GEVR_LSUB_HANDS) {
-                    gevrSettingsSection(settings, GEVR_LSEC_HANDS, GEVR_SET_LAUNCHER);
-                    note("Gun fit: in the next level, with a gun in hand, the sticks move the gun on your hand; "
-                         "A saves, B undoes. In single player, Menu + A starts and ends it during play.");
-                } else if (sub == GEVR_LSUB_GESTURES) {
-                    // GEVR PC's grip gestures (its CONTROLS.md, vr450..vr453), Perfect Dark VR's hand reload
-                    note("Stereo. Squeeze the grip with the hand in place; anywhere else the grip aims as before.");
-                    gevrSettingsSection(settings, GEVR_LSEC_GESTURES, GEVR_SET_LAUNCHER);
-                } else if (sub == GEVR_LSUB_THROWING) {
-                    note("Hold Grip on grenades, knives and mines, swing your arm and let go to throw. "
-                         "Grip + Trigger cooks a grenade.");
-                    gevrSettingsSection(settings, GEVR_LSEC_THROWING, GEVR_SET_LAUNCHER);
-                } else if (sub == GEVR_LSUB_LOOK) {
-                    gevrSettingsSection(settings, GEVR_LSEC_LOOK, GEVR_SET_LAUNCHER);
-                } else {
-                    gevrHapticsPage(gold, good, bad);
-                }
-#endif
-                break;
-            case GEVR_LTAB_COMFORT_DISPLAY:
-                if (sub == GEVR_LSUB_MR) {
-                    int mrIds[8];
-                    note("Window & Diorama (solo & spectators): hold both grips to move, rotate and scale; "
-                         "right stick = table size; left stick = ceiling/view cut; A/X = cycle roof mode; B/Y = reset.");
-                    if (!settings.sectionRows(GEVR_LSEC_MR, GEVR_SET_LAUNCHER, mrIds, 8)) {
-                        ImGui::Spacing();
-                        note("Select Play mode: Diorama on Play > General to tune tabletop scale, table size and ceiling cutoff.");
-                    } else {
-                        gevrSettingsSection(settings, GEVR_LSEC_MR, GEVR_SET_LAUNCHER);
-                    }
-                    break;
-                }
-                if (sub == GEVR_LSUB_GRAPHICS) {
-                    // Refresh, SpaceWarp, Resolution, Anti-aliasing, Anisotropic and Texture
-                    // filtering, and a flat game's window (gevr_settings.c): a warned value reads
-                    // in the warning colour, its cost in the tooltip
-                    gevrSettingsSection(settings, GEVR_LSEC_GRAPHICS, GEVR_SET_LAUNCHER);
-                    // XBLA / Bean's frames take longer than 120 Hz's 8.3 ms when turning
-                    // in open levels (Dam on Quest 3: 197 missed frames in three
-                    // minutes of turning at 120 Hz, 17 at 90).
-                    if ((gevrLauncherContext() & GEVR_CTX_VR) != 0 && gevrBeanIsEnabled() && VrRefreshRate > 90 && !vr_spacewarp_setting_on()) {
-                        ImGui::PushStyleColor(ImGuiCol_Text, bad);
-                        ImGui::TextWrapped("Bean can stutter at 120 Hz while turning in open levels: "
-                                           "90 Hz, or SpaceWarp, holds nearly every frame.");
-                        ImGui::PopStyleColor();
-                    }
-                    break;
-                }
-                if ((gevrLauncherContext() & GEVR_CTX_VR) != 0) {
-                    note("Both grips grab the screen; the right stick sets its distance and size. "
-                         "Hold the left stick click to recentre it.");
-                }
-                gevrSettingsSection(settings, GEVR_LSEC_COMFORT_DISPLAY, GEVR_SET_LAUNCHER);
-                break;
-            case GEVR_LTAB_GAME:
-                if (sub == GEVR_LSUB_GAME_RULES) {
-                    // Game rules GEVR PC changed (vr450.2, its CORPSEKEEP); off keeps the original game's rule
-                    note("Off keeps the original rules. Mines are solo; with ragdolls on, bodies stay in every mode. "
-                         "Fast reinforcements works in co-op too, the host's.");
-                    gevrSettingsSection(settings, GEVR_LSEC_RULES, GEVR_SET_LAUNCHER);
-                    ImGui::Spacing();
-                    if (ImGui::Button("Original rules")) {
-                        VrAlly = 0;
-                        VrMinesStickToGuards = 0;
-                        VrBodiesStay = 0;
-                        VrRagdolls = VrDismemberment = 0;
-                        if (netIsActive()) gevrNetConfigSet(CFG_FAST_REINFORCEMENTS, 0);
-                        else VrFastReinforcements = 0;
-                        vrSettingsSave();
-                    }
-                } else if (sub == GEVR_LSUB_ALLY) {
-                    // #194: Natalya as a companion (src/game/gevr_ally.c). The host's choice in co-op and Horde.
-                    note("GoldenEye solo, campaign co-op and Horde: one companion for the party. The host chooses; "
-                         "changes apply from the next mission or Horde retry.");
-                    gevrSettingsSection(settings, GEVR_LSEC_ALLY, GEVR_SET_LAUNCHER);
-                } else {
-                    gevrCheatsPage(settings, gold);
-                }
-                break;
-            case GEVR_LTAB_MODS:
-                gevrModsPage(now, gold, good, bad);
-                break;
-            }
+            gevrOptionsPage(tab, sub, now, gold, good, bad);
             ImGui::EndChild();
         });
 #ifdef GEVR_FLAT
@@ -5022,6 +5065,7 @@ struct GevrLauncherRunState {
         vr_log("launcher: start (%s, snap %.0f, vignette %.2f)", VrPlayMode ? "stereo" : "screen",
                VrUseSnapTurn, VrComfortVignette);
         gevrTexpackStartEarly();   // index the chosen pack while the game boots
+        gevrBootChoiceRemember();
 
 #ifdef GEVR_FLAT
         flatLauncherShutdown();
@@ -5045,6 +5089,46 @@ extern "C" void gevrLauncherRun(void)
     if (!state.init()) return;
     while (state.step()) {}
     state.shutdown();
+}
+
+/*
+ * Options (docs/in-game-launcher.md): every setting, as the launcher's tabs
+ * (gevr_launcher_ui.h) but Online, in the in-game panel opened from the file
+ * select (vr_pause_menu.cpp, gevr_panel_ui.h). footerH: the room the caller
+ * keeps under the pages.
+ */
+void gevrOptionsDraw(float footerH)
+{
+    static GevrLauncherTabs tabs;
+    const ImVec4 gold(0.88f, 0.69f, 0.25f, 1.0f);
+    const ImVec4 good(0.5f, 0.9f, 0.5f, 1.0f);
+    const ImVec4 bad(0.95f, 0.5f, 0.4f, 1.0f);
+    // a choice only a fresh boot applies: Restart Game, back here (gevr_resume.h)
+    const bool restart = gevrBootChoiceNow() != s_bootChoice;
+    const float bar = restart ? ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y : 0.0f;
+    gevrLauncherTabRows(tabs, [&](int tab, int sub) {
+        gevrLauncherBeginPage("options-page", footerH + bar);
+        gevrOptionsPage(tab, sub, SDL_GetTicks(), gold, good, bad);
+        ImGui::EndChild();
+    }, 0, GEVR_LTAB_ONLINE);
+#ifdef GEVR_FLAT
+    if (tabs.top != GEVR_LTAB_CONTROLS) inputSetBindingCapture(0);
+#endif
+    if (restart) {
+#ifdef GEVR_IOS
+        // an iOS app cannot start itself again: it closes, and opens on Options
+        const char *label = "Close to apply", *what = "Applies when the game opens again.";
+#else
+        const char *label = "Restart now", *what = "Applies when the game restarts.";
+#endif
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(gold, "%s", what);
+        ImGui::SameLine();
+        if (ImGui::Button(label)) {
+            vrSettingsSave();
+            gevrRestartTo(GEVR_RESUME_OPTIONS);
+        }
+    }
 }
 
 /*

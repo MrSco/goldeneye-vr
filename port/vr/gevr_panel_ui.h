@@ -22,6 +22,10 @@ struct GevrPanelView {
     GevrPauseGaugeVertex gauges[92]{};
     GevrPauseRadarView radar{};
     GevrSettingsApi settings;    // the VR settings: the table, or a test's rows
+    // Options at the file select (docs/in-game-launcher.md): every setting, the
+    // launcher's tabs but Online (vr_launcher.cpp gevrOptionsDraw), in place of
+    // the in-game sections; null in a mission or a match
+    void (*drawOptions)(float footerH) = nullptr;
 };
 struct GevrPanelUi {
     bool focusLauncher = true;   // hold Menu then A still goes back to the launcher
@@ -44,12 +48,17 @@ inline int gevrDrawPanelWindow(const GevrPanelView &v, GevrPanelUi &ui, ImTextur
     // The VR settings, a tab per section, across the whole surface.
     ImGui::SetCursorPos(ImVec2(18, 112));
     ImGui::BeginChild("##panel-settings", ImVec2(1244, 700));
+    if (v.drawOptions) {
+        ImGui::TextColored(gold, "OPTIONS");
+        v.drawOptions(0.0f);
+    } else {
 #ifdef GEVR_FLAT
-    ImGui::TextColored(gold, "SETTINGS");
+        ImGui::TextColored(gold, "SETTINGS");
 #else
-    ImGui::TextColored(gold, "VR SETTINGS");
+        ImGui::TextColored(gold, "VR SETTINGS");
 #endif
-    gevrSettingsTabs(v.settings, ui.openSection);
+        gevrSettingsTabs(v.settings, ui.openSection);
+    }
     ImGui::EndChild();
     if (v.note[0]) {
         ImGui::SetCursorPos(ImVec2(18, 822));

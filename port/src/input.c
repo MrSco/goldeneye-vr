@@ -6672,6 +6672,7 @@ int gevrNativePauseOpen(void) {
         && !gevrMenuPanelIsOpen(slot);
 }
 void gevrNativePauseOpenPanel(void) {
+    if (!s_gevrPanel) sysLogPrintf(LOG_NOTE, "panel: open (%s)", bossGetStageNum() == 90 ? "Options" : "in a game");
     s_gevrPanel = 1;
     int slot = netIsActive() ? netGetLocalSlot() : -1;
     if (slot >= 0 && slot < INPUT_MAX_SLOT_PADS && g_playerPointers[slot]) g_playerPointers[slot]->mpmenuon = 0;

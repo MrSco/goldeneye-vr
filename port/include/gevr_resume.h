@@ -20,6 +20,9 @@ extern "C" {
 #endif
 
 void gevrResumeSet(const char *where);
+/* restart the app (vr_launcher.cpp: Android's activity, the PC's process, the
+ * web page; iOS closes), the new run opening there */
+void gevrRestartTo(const char *where);
 /* the place this run was restarted to, "" when none; the same all run long */
 const char *gevrResumeWhere(void);
 /* whether this run was restarted to that place */

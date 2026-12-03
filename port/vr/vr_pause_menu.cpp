@@ -48,6 +48,7 @@ extern "C" int gevrMpOptionsAvailable(int slot);
 extern "C" int gevrInMatchLobby(void);                    // mpmenu.c: the pre-match lobby, where this window is the screen
 // vr_launcher.cpp: the headset keyboard for text boxes, as in the launcher
 void gevrTextInputBegin();void gevrTextInputFeed(ImGuiIO&);void gevrTextInputShow(const ImGuiIO&);void gevrTextInputEnd();
+void gevrOptionsDraw(float footerH);   // vr_launcher.cpp: Options, the launcher's tabs but Online
 namespace {
 ImGuiContext* context=nullptr;
 GLuint texture=0,framebuffer=0,icon=0;
@@ -145,7 +146,10 @@ int panelFrame() {
     if(v.online) {
         snprintf(v.session,sizeof(v.session),"%s",netCoopActive()?gevrCoopStageLabel((uint8_t)stage):netStageName(netStageIndexOf((uint8_t)netGetLobbyStage())));
         snprintf(v.status,sizeof(v.status),"%s",netCoopActive()?netDifficultyName(netGetMatchConfig()->difficulty):"Match continues while this menu is open");
-    } else if(stage==90)snprintf(v.session,sizeof(v.session),"In the menus");   /* LEVELID_TITLE */
+    } else if(stage==90) {   /* LEVELID_TITLE: Options, every setting (docs/in-game-launcher.md) */
+        snprintf(v.session,sizeof(v.session),"In the menus");
+        v.drawOptions=gevrOptionsDraw;
+    }
     else {
         const char*mission=gevrCoopStageLabel((uint8_t)stage);
         if(mission&&mission[0])snprintf(v.session,sizeof(v.session),"%s",mission);

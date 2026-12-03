@@ -7,7 +7,10 @@
      match writes it): the launcher opens, and the file is used up;
   d. a join waiting (gevr_pending_join.txt, an invite or a link): the launcher
      opens to take it;
-  e. a stale restart file (older than five minutes): ignored, straight in.
+  e. a stale restart file (older than five minutes): ignored, straight in;
+  f. Options on the file select (the pointer on it, a click) opens the panel;
+  g. a restart to Options (Restart Game) comes back at the file select with
+     Options open.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them;
 without them it skips. Nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK).
 """
@@ -25,6 +28,10 @@ EXE = 'GoldenEyeVR.exe'
 TO_FILES = '\n'.join(['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12000 pad start 100',
                       '14000 pad start 100', '17000 quit']) + '\n'
 QUICK = '4000 quit\n'
+# the file select, then the pointer on Options (its top right, gevr_folder_option_OPTIONS_bound,
+# in a 640x360 window's pillarboxed 4:3) and a click
+TO_OPTIONS = '\n'.join(['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12000 pad start 100',
+                        '15000 mouse 764 85', '15500 mouse 765 86', '16500 click 80', '18000 quit']) + '\n'
 
 
 def run(build, rom, folder, script, files=None):
@@ -85,6 +92,12 @@ def main():
     check('d. a join waiting opens the launcher', 'launcher: open' in log)
     code, log = run(build, rom, temp / 'stale', QUICK, {'gevr_resume.txt': f'launcher {now - 3600}\n'})
     check('e. a stale restart file is ignored', 'launcher: not needed' in log and 'launcher: open' not in log)
+    code, log = run(build, rom, temp / 'options', TO_OPTIONS)
+    check('f. Options on the file select opens the panel', 'panel: open (Options)' in log, f'exit {code}')
+    code, log = run(build, rom, temp / 'restart', '6000 quit\n', {'gevr_resume.txt': f'options {now}\n'})
+    check('g. a restart to Options: the file select, Options open',
+          'resume: restarted to options' in log and 'panel: open (Options)' in log and 'menu=5' in log
+          and 'launcher: open' not in log)
     if failed:
         print(f'run folders kept: {temp}')
     else:
