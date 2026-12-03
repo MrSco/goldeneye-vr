@@ -49,6 +49,8 @@ const GevrHouse *gevrHouseLevelHouse(void);
 const GevrHouseStanPlace *gevrHouseLevelPlace(void);
 int  gevrHouseLevelFloors(void);
 const GevrHouseTiles *gevrHouseLevelFloor(int floor);
+/* that floor's height (house metres) */
+float gevrHouseLevelFloorY(int floor);
 /* triangle tri of floor's tiles in the loaded stan, or NULL */
 void *gevrHouseLevelTile(int floor, int tri);
 const GevrHousePads *gevrHouseLevelPads(void);

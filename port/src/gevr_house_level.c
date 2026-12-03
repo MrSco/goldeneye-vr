@@ -136,6 +136,7 @@ const GevrHouseTiles *gevrHouseLevelFloor(int floor)
     return s_loaded && floor >= 0 && floor < s_floorCount ? &s_floors[floor] : NULL;
 }
 const GevrHousePads *gevrHouseLevelPads(void) { return s_loaded ? &s_pads : NULL; }
+float gevrHouseLevelFloorY(int floor) { return s_loaded && floor >= 0 && floor < s_floorCount ? s_levels[floor] : 0.0f; }
 
 void *gevrHouseLevelTile(int floor, int tri)
 {

@@ -19,6 +19,15 @@ from test_boot_straight import logs, prepare
 from test_split_playtest import find_build, find_rom
 
 ROOT = Path(__file__).resolve().parents[2]
+# the game's own line test (GEVR_HOUSE_LINES) on the fixture's ground floor, house metres:
+# from, to, height above the floor (cm), what it tests, and the answer
+LINES = (
+    (4.0, 0.7, 6.0, 0.7, 150, 'tiles', 'blocked'),    # through the wall between rooms 0 and 1
+    (4.0, 1.95, 6.0, 1.95, 150, 'tiles', 'clear'),    # through their door
+    (0.2, 3.4, 3.2, 3.4, 40, 'sight', 'blocked'),     # across the couch (0.85 m), low
+    (0.2, 3.4, 3.2, 3.4, 150, 'sight', 'clear'),      # over it, at a guard's eyes
+    (0.2, 3.4, 3.2, 3.4, 40, 'tiles', 'clear'),       # the couch object is what stops it
+)
 
 
 def walk(build, rom, folder, stage):
@@ -26,6 +35,7 @@ def walk(build, rom, folder, stage):
     cmd, env, flags = prepare(build, rom, folder, '5000 pad start 100\n6500 pad start 100\n90000 quit\n')
     cmd += ['--no-launcher', '--boot-stage', str(stage), '--house', str(ROOT / 'port/tests/house_fixture.txt')]
     env['GEVR_HOUSE_WALK'] = 'auto'
+    env['GEVR_HOUSE_LINES'] = '; '.join(f'{a} {b} {c} {d} {h} {kind}' for (a, b, c, d, h, kind, _) in LINES)
     warp = Path(folder) / 'gevr_warp.txt'
     with open(Path(folder) / 'out.txt', 'wb') as out:
         game = subprocess.Popen(cmd, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
@@ -65,6 +75,16 @@ def main():
     placed = re.search(r'house: \d+ tiles on \d+ floors added to the stan at .*rooms (\d+)\.\.(\d+)', log)
     check('the house goes into Facility', placed is not None)
     check('its pads go into the setup', re.search(r'house: 26 pads \(from \d+\)', log) is not None)
+    # the couch and the bed; the rug (2 cm) and the wall shelf (1.8 m up) are no obstacles
+    check('the furniture is solid objects', 'house: 2 of 4 furniture boxes are solid objects' in log)
+    sizes = re.search(r'house furniture 0: at .* axes ([\d.]+) ([\d.]+) ([\d.]+)', log)
+    check('the couch object fills its box (2 x 0.85 x 0.9 m)', sizes is not None
+          and abs(float(sizes.group(1)) / float(sizes.group(2)) - 2.0 / 0.85) < 0.3
+          and abs(float(sizes.group(3)) / float(sizes.group(2)) - 0.9 / 0.85) < 0.2, sizes.group(0) if sizes else '')
+    for i, (*_, height, kind, want) in enumerate(LINES):
+        got = re.search(rf'house line {i} \({kind} at {height} cm\): (clear|blocked)', log)
+        check(f'line {i} ({kind} at {height} cm) is {want}', got is not None and got.group(1) == want,
+              got.group(0) if got else 'no line')
     pick = re.search(r'house walk: auto picks house pad (\d+) \(room (\d+)\) to (\d+) \(room (\d+)\), ([\d.]+) m apart', log)
     check('two pads in different rooms, metres apart', pick is not None and float(pick.group(5)) > 5.0,
           pick.group(0) if pick else '')

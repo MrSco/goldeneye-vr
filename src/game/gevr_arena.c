@@ -685,6 +685,14 @@ static s32 arenaLockOnFallaway(PropDefHeaderRecord *prop)
     return door.doorType == DOORTYPE_FALLAWAY;
 }
 
+/* the setup's prop stream was copied whole to another place (gevr_house_setup.c appends
+ * furniture after the arena's own props): the arena's added props moved with it */
+void gevrArenaPropsMoved(const void *from, void *to)
+{
+    if (s_added_props && from && to)
+        s_added_props = (PropDefHeaderRecord *)((u8 *)to + ((const u8 *)s_added_props - (const u8 *)from));
+}
+
 s32 gevrArenaSkipProp(PropDefHeaderRecord *prop)
 {
     if (!s_campaign_deathmatch || !s_added_props || (uintptr_t)prop >= (uintptr_t)s_added_props) return FALSE;

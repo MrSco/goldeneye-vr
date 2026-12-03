@@ -15,10 +15,14 @@
 #include "gevr_house_level.h"
 #include "gevr_house_setup.h"
 #include "chrai.h"
+#include "stan.h"
 #include "bondview.h"
 #include "system.h"
 
 static s32 s_firstPad = -1, s_firstWay = -1, s_count;
+/* the furniture objects in the setup's prop stream, and whether they were logged */
+static u8 *s_furniture;
+static s32 s_furnitureCount, s_furnitureLogged;
 static struct {
     s32 armed, from, to, ticks, next, sent, done, lastRoom, offHouse;
     ChrRecord *chr;
@@ -29,6 +33,96 @@ static void *houseAlloc(size_t size)
     void *p = mempAllocBytesInBank((u32)((size + 15) & ~(size_t)15), MEMPOOL_STAGE);
     memset(p, 0, size);
     return p;
+}
+
+/* The furniture as the level's own solid objects: each box a bound pad (its footprint and
+ * height, turned with it) and a standard object scaled to fill it (PROPFLAG_00000020..80), with
+ * collisions forced, so guards walk around it, and it stops sight and shots as high as it
+ * stands: cover both ways. Appended after the setup's objects, so the script's object numbers
+ * stay. In passthrough the real furniture is seen instead (step 4 stops drawing these). */
+#define HOUSE_FURNITURE_MODEL PROP_CARD_BOX4_LG
+extern s32 sizepropdef(PropDefHeaderRecord *pdef);   /* loadobjectmodel.c */
+extern void gevrArenaPropsMoved(const void *from, void *to);   /* gevr_arena.c */
+
+static void houseSetupFurniture(const GevrHouseStanPlace *pl)
+{
+    const GevrHouse *h = gevrHouseLevelHouse();
+    PropDefHeaderRecord *def;
+    BoundPadRecord *bpads;
+    u8 *stream;
+    size_t before, endBytes;
+    s32 oldBound = 0, made = 0, skipped = 0, b, f;
+    if (!h || h->boxCount <= 0 || !g_CurrentSetup.propDefs) return;
+    for (def = g_CurrentSetup.propDefs; def->type != PROPDEF_END; def = (PropDefHeaderRecord *)((u32 *)def + sizepropdef(def)))
+        ;
+    before = (size_t)((u8 *)def - (u8 *)g_CurrentSetup.propDefs);
+    endBytes = (size_t)sizepropdef(def) * 4;
+    {
+        ObjectRecord probe;
+        memset(&probe, 0, sizeof(probe));
+        probe.type = PROPDEF_PROP;
+        if ((size_t)sizepropdef((PropDefHeaderRecord *)&probe) * 4 != sizeof(ObjectRecord)) {
+            sysLogPrintf(LOG_WARNING, "house: a standard object is not %u bytes here; no furniture", (unsigned)sizeof(ObjectRecord));
+            return;
+        }
+    }
+    if (g_CurrentSetup.boundpads) while (g_CurrentSetup.boundpads[oldBound].plink) oldBound++;
+    if (10000 + oldBound + h->boxCount > 32000) return;
+    bpads = houseAlloc((size_t)(oldBound + h->boxCount + 1) * sizeof(*bpads));
+    stream = houseAlloc(before + (size_t)h->boxCount * sizeof(ObjectRecord) + endBytes);
+    if (oldBound) memcpy(bpads, g_CurrentSetup.boundpads, (size_t)oldBound * sizeof(*bpads));
+    memcpy(stream, g_CurrentSetup.propDefs, before);
+    for (b = 0; b < h->boxCount; b++) {
+        const GevrHouseBox *box = &h->boxes[b];
+        const float c = cosf(box->yaw), s = sinf(box->yaw);
+        const float foot[3] = { box->cx, box->y0, box->cz };
+        float world[3], floorY;
+        s32 best = -1, tri;
+        BoundPadRecord *pad = &bpads[oldBound + made];
+        ObjectRecord rec, *obj = &rec;   /* the stream is only word-aligned: built here, copied in */
+        void *tile;
+        if (box->room < 0 || box->room >= h->roomCount || box->y1 <= box->y0) continue;
+        floorY = h->rooms[box->room].floorY;
+        /* the game stands a pad's object on the floor: a box hung up high (a wall cabinet) is
+         * walked under, and a flat one (a rug) is stepped over; neither is an obstacle */
+        if (box->y0 - floorY > 0.5f || box->y1 - box->y0 < 0.2f) { skipped++; continue; }
+        for (f = 0; f < gevrHouseLevelFloors(); f++)
+            if (best < 0 || fabsf(gevrHouseLevelFloorY(f) - floorY) < fabsf(gevrHouseLevelFloorY(best) - floorY)) best = f;
+        tri = best >= 0 ? gevrHouseTileAt(gevrHouseLevelFloor(best), box->cx, box->cz) : -1;
+        tile = tri >= 0 ? gevrHouseLevelTile(best, tri) : NULL;
+        if (!tile) continue;
+        memset(&rec, 0, sizeof(rec));
+        gevrHouseToWorld(pl, foot, world);
+        pad->pos.x = world[0]; pad->pos.y = world[1]; pad->pos.z = world[2];
+        pad->up.y = 1.0f;
+        /* look: the box's own z; up x look is then its x (prop.c sub_GAME_7F001BD4) */
+        pad->look.x = -s; pad->look.z = c;
+        pad->plink = "housebox";
+        pad->stan = (StandTile *)tile;
+        pad->bbox.xmin = -box->hx * 100.0f; pad->bbox.xmax = box->hx * 100.0f;
+        pad->bbox.ymin = 0.0f;               pad->bbox.ymax = (box->y1 - box->y0) * 100.0f;
+        pad->bbox.zmin = -box->hz * 100.0f; pad->bbox.zmax = box->hz * 100.0f;
+        obj->extrascale = 0x100;
+        obj->type = PROPDEF_PROP;
+        obj->obj = HOUSE_FURNITURE_MODEL;
+        obj->pad = (s16)(10000 + oldBound + made);
+        /* each axis filled on its own (0x10 alone fits the smallest, uniformly) */
+        obj->flags = PROPFLAG_00000020 | PROPFLAG_00000040 | PROPFLAG_00000080 | PROPFLAG_00000100 | PROPFLAG_INVINCIBLE
+                   | PROPFLAG_UNCOLLECTABLE;
+        obj->flags2 = PROPFLAG2_NOFALL;
+        obj->maxdamage = 1000.0f;
+        memcpy(stream + before + (size_t)made * sizeof(ObjectRecord), &rec, sizeof(rec));
+        made++;
+    }
+    memcpy(stream + before + (size_t)made * sizeof(ObjectRecord), def, endBytes);
+    s_furniture = stream + before;
+    s_furnitureCount = made;
+    s_furnitureLogged = 0;
+    gevrArenaPropsMoved(g_CurrentSetup.propDefs, stream);
+    g_CurrentSetup.propDefs = (PropDefHeaderRecord *)stream;
+    g_CurrentSetup.boundpads = bpads;
+    sysLogPrintf(LOG_NOTE, "house: %d of %d furniture boxes are solid objects (%d high or flat ones not; bound pads from %d)",
+                 made, h->boxCount, skipped, oldBound);
 }
 
 void gevrHouseSetupLevel(void)
@@ -43,6 +137,8 @@ void gevrHouseSetupLevel(void)
     s_firstPad = s_firstWay = -1;
     s_count = 0;
     memset(&s_walk, 0, sizeof(s_walk));
+    s_furniture = NULL;
+    s_furnitureCount = 0;
     if (!hp || !pl || hp->count <= 0) return;
     n = hp->count;
     if (g_CurrentSetup.pads) while (g_CurrentSetup.pads[oldPads].plink) oldPads++;
@@ -100,6 +196,7 @@ void gevrHouseSetupLevel(void)
     s_count = n;
     sysLogPrintf(LOG_NOTE, "house: %d pads (from %d) and %d links in the setup, %d level waypoints kept",
                  n, oldPads, hp->linkCount / 2, oldWays);
+    houseSetupFurniture(pl);
 }
 
 /* Test hook (PC build, port/tests/test_house_walk.py): GEVR_HOUSE_WALK="<from> <to>" (house
@@ -108,6 +205,45 @@ void gevrHouseSetupLevel(void)
 extern PropRecord *chrSpawnAtCoord(s32 body, s32 head, coord3d *pos, StandTile *stan, f32 angle, AIRecord *ai, s32 flags);
 extern bool chrGoToPad(ChrRecord *self, s32 padid, SPEED speed);
 
+
+/* GEVR_HOUSE_LINES="ax az bx bz height kind; ...": the game's own line test
+ * (stanTestLineUnobstructed, as chrCanSeeBond runs it) along each, on the ground floor, in
+ * house metres, height cm above the floor; kind "sight" tests what guards' sight tests, "tiles"
+ * the tiles alone. Logs each as clear or blocked, and whether it ends on the tile under b. */
+static void houseTestLines(const GevrHouseStanPlace *pl)
+{
+    const char *e = getenv("GEVR_HOUSE_LINES");
+    const GevrHouseTiles *floor0 = gevrHouseLevelFloor(0);
+    s32 n = 0;
+    while (e && *e && floor0) {
+        float ax, az, bx, bz, height, a[3], b[3], wa[3], wb[3];
+        char kind[16];
+        s32 used = 0, ta, tb, clear;
+        StandTile *tile, *end;
+        if (sscanf(e, " %f %f %f %f %f %15s%n", &ax, &az, &bx, &bz, &height, kind, &used) < 6) break;
+        e += used;
+        if (*e == ';') e++;
+        if (kind[strlen(kind) - 1] == ';') kind[strlen(kind) - 1] = 0;
+        ta = gevrHouseTileAt(floor0, ax, az);
+        tb = gevrHouseTileAt(floor0, bx, bz);
+        a[0] = ax; a[1] = gevrHouseLevelFloorY(0); a[2] = az;
+        b[0] = bx; b[1] = a[1]; b[2] = bz;
+        gevrHouseToWorld(pl, a, wa);
+        gevrHouseToWorld(pl, b, wb);
+        tile = ta >= 0 ? (StandTile *)gevrHouseLevelTile(0, ta) : NULL;
+        end = tb >= 0 ? (StandTile *)gevrHouseLevelTile(0, tb) : NULL;
+        if (!tile || !end) {
+            sysLogPrintf(LOG_WARNING, "house line %d: an end is off the floor", n++);
+            continue;
+        }
+        clear = stanTestLineUnobstructed(&tile, wa[0], wa[2], wb[0], wb[2],
+                                         strcmp(kind, "sight") == 0
+                                             ? CDTYPE_OBJS | CDTYPE_DOORS | CDTYPE_PATHBLOCKER | CDTYPE_AIOPAQUE : 0,
+                                         height, height, 0.0f, 1.0f);
+        sysLogPrintf(LOG_NOTE, "house line %d (%s at %.0f cm): %s%s", n++, kind, height, clear ? "clear" : "blocked",
+                     clear && tile != end ? ", ends on another tile" : "");
+    }
+}
 
 static f32 padDist2(const GevrHousePad *a, const GevrHousePad *b)
 {
@@ -187,6 +323,26 @@ void gevrHouseTestTick(s32 ticks)
                              atan2f(-(mx - p->x), mz - p->z) * (180.0f / M_PI_F));
             }
         }
+    }
+    if (s_furniture && !s_furnitureLogged && getenv("GEVR_HOUSE_WALK")) {
+        /* each furniture object as the game placed it: its spot and its axes' lengths */
+        s32 o;
+        s_furnitureLogged = 1;
+        for (o = 0; o < s_furnitureCount; o++) {
+            ObjectRecord rec;
+            memcpy(&rec, s_furniture + (size_t)o * sizeof(ObjectRecord), sizeof(rec));
+            if (!rec.prop || !rec.model) {
+                sysLogPrintf(LOG_WARNING, "house furniture %d: not made", o);
+                continue;
+            }
+            sysLogPrintf(LOG_NOTE, "house furniture %d: at %.0f %.0f %.0f, axes %.2f %.2f %.2f, model scale %.3f", o,
+                         rec.prop->pos.x, rec.prop->pos.y, rec.prop->pos.z,
+                         sqrtf(rec.mtx.m[0][0] * rec.mtx.m[0][0] + rec.mtx.m[0][1] * rec.mtx.m[0][1] + rec.mtx.m[0][2] * rec.mtx.m[0][2]),
+                         sqrtf(rec.mtx.m[1][0] * rec.mtx.m[1][0] + rec.mtx.m[1][1] * rec.mtx.m[1][1] + rec.mtx.m[1][2] * rec.mtx.m[1][2]),
+                         sqrtf(rec.mtx.m[2][0] * rec.mtx.m[2][0] + rec.mtx.m[2][1] * rec.mtx.m[2][1] + rec.mtx.m[2][2] * rec.mtx.m[2][2]),
+                         rec.model->scale);
+        }
+        houseTestLines(pl);
     }
     if (from < 0 || s_count <= 0 || !pl || from >= s_count || to >= s_count || s_walk.done) return;
     s_walk.ticks += ticks;
