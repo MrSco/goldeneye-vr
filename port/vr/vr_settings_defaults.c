@@ -71,6 +71,7 @@ int VrDetailedGuns = 1;     /* guards and other players hold the first-person gu
 int VrGexGuns = 0;          /* GoldenEye X's first-person models: guns, items, hands and the watch arm, on the
                                screen and in the headset (gevr_gexmodel.c, gun.c); off, as the original */
 int VrCampaign = 0;         /* 0 GoldenEye, 1 Goldfinger 64 (data/goldfinger64.z64), 2 Tomorrow Never Dies, 3 Mirror Mode, 4 Mario Characters (data/mario.z64) */
+int VrCampaignNext = -1;    /* chosen in a running game (Options > Mods): the ini's Campaign, the running one stays (its ROM is loaded) */
 int VrMpScenario = 0, VrMpLength = 2, VrMpHealth = 5, VrMpDual = 0, VrMpLoadouts = 0, VrMpNextRound = 0;
 int VrMpLobby = 1;    /* the host's Lobby rule: the pre-match lobby before each match (docs/match-lobby.md); on */
 int VrMpWarmup = 0;   /* the practice after the lobby's START: NET_WARMUP_RULE_*, off */

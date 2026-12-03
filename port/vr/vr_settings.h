@@ -85,6 +85,7 @@ extern int VrMpBotMode, VrMpBotCount, VrMpBotDifficulty; // bots: NET_BOT_OFF/FI
 extern int VrDetailedGuns;   // guards and other players hold the first-person gun models (#95); 0 = the game's own
 extern int VrGexGuns;        // GoldenEye X's first-person models (guns, items, hands, the watch arm) from data/gex.z64
 extern int VrCampaign;       // 0 GoldenEye, 1 Goldfinger 64, 2 Tomorrow Never Dies, 3 Mirror Mode, 4 Mario Characters. The retail ROM stays put.
+extern int VrCampaignNext;   // one chosen while the game runs (-1 none): saved as Campaign, played from the next start
 extern int VrMpScenario, VrMpLength, VrMpHealth, VrMpDual, VrMpLoadouts, VrMpNextRound;
 extern int VrMpHandicaps;       // the host's Handicaps rule: each player picks their own health
 extern int VrMpLobby;           // the host's Lobby rule: the pre-match lobby before each match

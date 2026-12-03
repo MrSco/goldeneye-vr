@@ -544,7 +544,7 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "GexGuns=%d\n", (VrGexGuns || gevrGexCampaignOff) ? 1 : 0);
     iniPrintf(f, "; Campaign at Start: 0 GoldenEye, 1 Goldfinger 64, 2 Tomorrow Never Dies, 3 Mirror Mode.\n");
     iniPrintf(f, "; The four ROMs stay installed together (docs/rom-hacks.md).\n");
-    iniPrintf(f, "Campaign=%d\n", VrCampaign);
+    iniPrintf(f, "Campaign=%d\n", VrCampaignNext >= 0 ? VrCampaignNext : VrCampaign);
     iniPrintf(f, "; 1 = in the headset GoldenEye X's arms are every arm, the left wearing the watch; 0 = the watch arm.\n");
     for (int i = 0; i < 4; i++) iniPrintf(f, "MpCustom%d=%d\n", i + 1, VrMpCustom[i]);
     for (int i = 0; i < 4; i++) iniPrintf(f, "MpLoadout%d=%d\n", i + 1, VrMpLoadout[i]);
