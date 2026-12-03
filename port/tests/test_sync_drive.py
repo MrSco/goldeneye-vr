@@ -470,6 +470,24 @@ with tempfile.TemporaryDirectory(prefix="gevr-sync-drive-") as temp:
     r = run("files", a, "quest")
     check(r["files"].startswith("1 0 "), "and it moves once the level is over: " + r["files"])
 
+    # ---- a ROM in data/, which the game loads too (gevr_romload.c: $B, then $B/data) ----
+    (b / "data").mkdir(exist_ok=True)
+    mario = os.urandom(6000)
+    (b / "data" / "mario.z64").write_bytes(mario)
+    r = run("files", b, "pc")
+    check(r["files"].split()[1] == "0" and any(f["name"] == "mario.z64" and f["data"] == mario for f in blobs().values()),
+          "a ROM in data/ goes up whole, by its name: " + r["files"])
+    run("files", a, "quest")
+    check((a / "mario.z64").read_bytes() == mario, "and arrives in the other device's game folder")
+    r = run("files", b, "pc")
+    check(r["files"].startswith("0 0 ") and not (b / "mario.z64").exists(),
+          "in step from data/, no second copy beside it: " + r["files"])
+    (b / "gf.z64").write_bytes((b / "gf.z64").read_bytes())    # the same name in both: the one the game loads counts
+    (b / "data" / "gf.z64").write_bytes(os.urandom(700))
+    r = run("files", b, "pc")
+    check(r["files"].startswith("0 0 "), "a copy in data/ behind the loaded one changes nothing: " + r["files"])
+    shutil.rmtree(b / "data")
+
     # ---- the save check at START: another device saved while this one sat in the launcher ----
     def progress_save(level):
         b = bytearray(2048)

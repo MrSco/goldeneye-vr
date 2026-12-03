@@ -4,7 +4,7 @@
  * device record); the content itself is a blob in the store, named by what is
  * in it, so a ROM two devices have is uploaded once.
  *
- *  - ROMs (*.z64/v64/n64 in the save folder and data/) always; the texture
+ *  - ROMs (*.z64/v64/n64 in the game folder and its data/) always; the texture
  *    packs (texture-packs/<pack>/: HD, AI, Bean, mods) only with "Big packs
  *    too" on, a pack as one zip.
  *  - Already here stays (iCloud's rule): an item a device has the first time it
@@ -170,16 +170,21 @@ std::string localPathOf(const std::string &root, const std::string &romDir, cons
 std::vector<LocalFile> localFiles(const std::string &root, const std::string &romDir, bool packs)
 {
     std::vector<LocalFile> out;
-    for (const std::string &n : listDir(romDir)) {
-        const std::string abs = romDir + "/" + n;
-        if (!romName(n) || !isFile(abs)) continue;
-        const long long size = fileSize(abs);
-        if (size <= 0) continue;
-        LocalFile f;
-        f.path = n;
-        f.bytes = size;
-        f.stamp = std::to_string(size) + ":" + std::to_string(fileTimeMs(abs) / 1000);
-        out.push_back(f);
+    std::set<std::string> seen;
+    for (const std::string &dir : { romDir, romDir + "/data" }) {   // the game's order: the one it loads wins
+        for (const std::string &n : listDir(dir)) {
+            const std::string abs = dir + "/" + n;
+            if (!romName(n) || !isFile(abs) || seen.count(n)) continue;
+            const long long size = fileSize(abs);
+            if (size <= 0) continue;
+            seen.insert(n);
+            LocalFile f;
+            f.path = n;
+            f.local = abs;
+            f.bytes = size;
+            f.stamp = std::to_string(size) + ":" + std::to_string(fileTimeMs(abs) / 1000);
+            out.push_back(f);
+        }
     }
     if (!packs) return out;
     const std::string tp = root + "/texture-packs";
@@ -204,7 +209,7 @@ static std::string contentId(const std::string &root, const std::string &romDir,
                              const std::string &scratch)
 {
     if (!f.pack) {
-        const std::string h = sha256File(romDir + "/" + f.path);
+        const std::string h = sha256File(f.local.empty() ? romDir + "/" + f.path : f.local);
         return h.empty() ? h : "r" + h;
     }
     std::vector<std::pair<std::string, long long>> files;
@@ -526,7 +531,7 @@ FilesResult filesPass(Store *store, const FilesPassArgs &a)
                     res.error = why;
                     break;
                 }
-                std::string upPath = localPathOf(a.root, a.romDir, p, L->pack);
+                std::string upPath = L->local.empty() ? localPathOf(a.root, a.romDir, p, L->pack) : L->local;
                 const std::string zip = work + "/" + id + ".zip";
                 if (L->pack) {
                     say("Sync: packing " + baseName(p), -1);
