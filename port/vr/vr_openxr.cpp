@@ -122,6 +122,7 @@
 #include "gevr_xr_metrics.h"
 #include "gevr_hud_bounds.h"
 #include "gevr_settings.h"                           // the graphics defaults' Auto (gevrAutoRefreshHz ...)
+#include "gevr_house.h"                              // the scene pass's whole house, room by room (docs/house-mixed-reality.md)
 
 // Which build's GL and runtime the code below is for:
 //   GEVR_XR_ES  OpenGL ES 3.0 swapchains and the Quest's GL paths: the Quest,
@@ -1457,6 +1458,8 @@ static PFN_xrGetSpaceBoundingBox2DFB       pfnGetSpaceBoundingBox2DFB       = nu
 static PFN_xrGetSpaceBoundingBox3DFB       pfnGetSpaceBoundingBox3DFB       = nullptr;
 static PFN_xrGetSpaceSemanticLabelsFB      pfnGetSpaceSemanticLabelsFB      = nullptr;
 static PFN_xrGetSpaceTriangleMeshMETA      pfnGetSpaceTriangleMeshMETA      = nullptr;
+static PFN_xrGetSpaceRoomLayoutFB          pfnGetSpaceRoomLayoutFB          = nullptr;
+static PFN_xrGetSpaceBoundary2DFB          pfnGetSpaceBoundary2DFB          = nullptr;
 
 enum VrSceneState { SCENE_IDLE, SCENE_QUERY_ROOM, SCENE_QUERY_CHILDREN, SCENE_LOCATE, SCENE_DONE };
 static VrSceneState         g_sceneState = SCENE_IDLE;
@@ -1465,6 +1468,22 @@ static std::vector<XrSpace> g_sceneRoomSpaces;
 static std::vector<XrSpace> g_sceneChildSpaces;
 static int                  g_sceneRetryFrames = 0;
 static int                  g_sceneLocateFrames = 0;
+// The house (gevr_house.h): each child's uuid, which room's container listed it, and each
+// room's floor and ceiling (XrRoomLayoutFB), so the rooms stay apart.
+static std::vector<XrUuidEXT> g_sceneChildUuids;
+static std::vector<std::pair<XrUuidEXT, int>> g_sceneUuidRoom;
+static std::vector<XrUuidEXT> g_sceneRoomFloor, g_sceneRoomCeiling;
+
+static bool vr_scene_uuid_eq(const XrUuidEXT& a, const XrUuidEXT& b)
+{
+    return std::memcmp(a.data, b.data, XR_UUID_SIZE_EXT) == 0;
+}
+
+static int vr_scene_room_of(const XrUuidEXT& id)
+{
+    for (const auto& ur : g_sceneUuidRoom) if (vr_scene_uuid_eq(ur.first, id)) return ur.second;
+    return -1;
+}
 
 static void vr_scene_clear_spaces()
 {
@@ -1472,6 +1491,10 @@ static void vr_scene_clear_spaces()
     for (XrSpace sp : g_sceneChildSpaces) if (sp != XR_NULL_HANDLE) xrDestroySpace(sp);
     g_sceneRoomSpaces.clear();
     g_sceneChildSpaces.clear();
+    g_sceneChildUuids.clear();
+    g_sceneUuidRoom.clear();
+    g_sceneRoomFloor.clear();
+    g_sceneRoomCeiling.clear();
 }
 
 static void vr_scene_destroy()
@@ -1500,6 +1523,8 @@ static void vr_scene_init_procs()
     pfnGetSpaceBoundingBox2DFB     = (PFN_xrGetSpaceBoundingBox2DFB)load("xrGetSpaceBoundingBox2DFB");
     pfnGetSpaceBoundingBox3DFB     = (PFN_xrGetSpaceBoundingBox3DFB)load("xrGetSpaceBoundingBox3DFB");
     pfnGetSpaceSemanticLabelsFB    = (PFN_xrGetSpaceSemanticLabelsFB)load("xrGetSpaceSemanticLabelsFB");
+    pfnGetSpaceRoomLayoutFB        = (PFN_xrGetSpaceRoomLayoutFB)load("xrGetSpaceRoomLayoutFB");
+    pfnGetSpaceBoundary2DFB        = (PFN_xrGetSpaceBoundary2DFB)load("xrGetSpaceBoundary2DFB");
     if (g_sceneMeshSupported) {
         pfnGetSpaceTriangleMeshMETA = (PFN_xrGetSpaceTriangleMeshMETA)load("xrGetSpaceTriangleMeshMETA");
     }
@@ -1598,6 +1623,7 @@ static void vr_scene_on_event(const XrEventDataBaseHeader* baseEvent)
             else if (g_sceneState == SCENE_QUERY_CHILDREN) {
                 vr_scene_enable_locatable(items[i].space);
                 g_sceneChildSpaces.push_back(items[i].space);
+                g_sceneChildUuids.push_back(items[i].uuid);
             }
         }
     } else if (baseEvent->type == XR_TYPE_EVENT_DATA_SPACE_QUERY_COMPLETE_FB) {
@@ -1606,7 +1632,8 @@ static void vr_scene_on_event(const XrEventDataBaseHeader* baseEvent)
         if (g_sceneState == SCENE_QUERY_ROOM) {
             std::vector<XrUuidEXT> childUuids;
             if (pfnGetSpaceContainerFB) {
-                for (XrSpace sp : g_sceneRoomSpaces) {
+                for (size_t ri = 0; ri < g_sceneRoomSpaces.size(); ri++) {
+                    XrSpace sp = g_sceneRoomSpaces[ri];
                     XrSpaceContainerFB cont{ XR_TYPE_SPACE_CONTAINER_FB };
                     if (XR_SUCCEEDED(pfnGetSpaceContainerFB(g_vrState.session, sp, &cont)) && cont.uuidCountOutput > 0) {
                         const size_t base = childUuids.size();
@@ -1614,9 +1641,30 @@ static void vr_scene_on_event(const XrEventDataBaseHeader* baseEvent)
                         cont.uuidCapacityInput = cont.uuidCountOutput;
                         cont.uuids = childUuids.data() + base;
                         if (XR_FAILED(pfnGetSpaceContainerFB(g_vrState.session, sp, &cont))) childUuids.resize(base);
+                        // the house: what this room holds
+                        for (size_t k = base; k < childUuids.size(); k++) g_sceneUuidRoom.push_back({ childUuids[k], (int)ri });
                     }
+                    // its floor and ceiling (a zero uuid: not known)
+                    XrUuidEXT floorId{}, ceilId{};
+                    if (pfnGetSpaceRoomLayoutFB) {
+                        // two calls, as the spec's buffers go: the walls' count, then all of it
+                        XrRoomLayoutFB layout{ XR_TYPE_ROOM_LAYOUT_FB };
+                        std::vector<XrUuidEXT> wallIds;
+                        if (XR_SUCCEEDED(pfnGetSpaceRoomLayoutFB(g_vrState.session, sp, &layout)) && layout.wallUuidCountOutput > 0) {
+                            wallIds.resize(layout.wallUuidCountOutput);
+                            layout.wallUuidCapacityInput = (uint32_t)wallIds.size();
+                            layout.wallUuids = wallIds.data();
+                        }
+                        if (XR_SUCCEEDED(pfnGetSpaceRoomLayoutFB(g_vrState.session, sp, &layout))) {
+                            floorId = layout.floorUuid;
+                            ceilId = layout.ceilingUuid;
+                        }
+                    }
+                    g_sceneRoomFloor.push_back(floorId);
+                    g_sceneRoomCeiling.push_back(ceilId);
                 }
             }
+            LOGI("scene: %zu rooms hold %zu entities", g_sceneRoomSpaces.size(), childUuids.size());
             vr_scene_query_children_or_volumes(childUuids);
         } else if (g_sceneState == SCENE_QUERY_CHILDREN) {
             g_sceneState = SCENE_LOCATE;
@@ -1629,7 +1677,7 @@ static void vr_scene_on_event(const XrEventDataBaseHeader* baseEvent)
 // The room's scanned mesh (the GLOBAL_MESH entity) into play space, for the Diorama's
 // figures (docs/mixed-reality.md): 1 loaded, 0 not ready yet (its component is being
 // switched on), -1 none.
-static int vr_scene_load_mesh(XrSpace sp, const XrPosef& pose)
+static int vr_scene_load_mesh(XrSpace sp, const XrPosef& pose, GevrHouse* house)
 {
     if (!pfnGetSpaceTriangleMeshMETA) return -1;
     if (pfnGetSpaceComponentStatusFB) {
@@ -1670,6 +1718,7 @@ static int vr_scene_load_mesh(XrSpace sp, const XrPosef& pose)
         play[i * 3 + 2] = pose.position.z + lz + w * tz + (x * ty - y * tx);
     }
     vr_mr_scene_set_mesh(play.data(), (int)mesh.vertexCountOutput, indices.data(), (int)mesh.indexCountOutput);
+    if (house) gevrHouseAddMesh(house, play.data(), (int)mesh.vertexCountOutput, indices.data(), (int)mesh.indexCountOutput);
     LOGI("scene: room mesh, %u vertices, %u triangles", mesh.vertexCountOutput, mesh.indexCountOutput / 3);
     return 1;
 }
@@ -1694,6 +1743,13 @@ static void vr_scene_extract_surfaces(XrTime time)
     int located = 0;
     bool meshPending = false;
     std::string labelTally;   // for the log: each kind of thing once, in the order found
+    // The whole house, room by room (gevr_house.h): one room per Space Setup room, its floor
+    // outline from the floor's 2D boundary; the Diorama's surfaces above are unchanged.
+    static GevrHouse s_house;
+    gevrHouseFree(&s_house);
+    for (size_t ri = 0; ri < g_sceneRoomSpaces.size() && ri < GEVR_HOUSE_MAX_ROOMS; ri++)
+        gevrHouseAddRoom(&s_house, 0.0f, 0.0f, nullptr, 0);   // its floor and outline filled below
+    std::vector<bool> roomHasFloor(s_house.roomCount, false), roomHasCeil(s_house.roomCount, false);
     auto xformPt = [](const XrPosef& pose, float lx, float ly, float lz, float out[3]) {
         const float x = pose.orientation.x, y = pose.orientation.y, z = pose.orientation.z, w = pose.orientation.w;
         const float tx = 2.0f * (y * lz - z * ly);
@@ -1703,7 +1759,9 @@ static void vr_scene_extract_surfaces(XrTime time)
         out[1] = pose.position.y + ly + w * ty + (z * tx - x * tz);
         out[2] = pose.position.z + lz + w * tz + (x * ty - y * tx);
     };
+    size_t childIdx = (size_t)-1;   // the house: this child's place in g_sceneChildUuids
     for (XrSpace sp : g_sceneChildSpaces) {
+        childIdx++;
         XrSpaceLocation loc{ XR_TYPE_SPACE_LOCATION };
         if (XR_FAILED(xrLocateSpace(sp, g_vrState.playSpace, time, &loc))) continue;
         const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
@@ -1712,23 +1770,76 @@ static void vr_scene_extract_surfaces(XrTime time)
 
         char labelBuf[128] = "";
         if (pfnGetSpaceSemanticLabelsFB) {
+            // The whole label set (house mode tells a bed from a table, a lamp from a shelf, an
+            // open side from a wall); without it Horizon OS gives only spec 1's eight. A runtime
+            // that refuses the list is asked again without it.
+            static bool s_fullLabels = true;
+            XrSemanticLabelsSupportInfoFB support{ XR_TYPE_SEMANTIC_LABELS_SUPPORT_INFO_FB };
+            support.flags = XR_SEMANTIC_LABELS_SUPPORT_ACCEPT_DESK_TO_TABLE_MIGRATION_BIT_FB
+                          | XR_SEMANTIC_LABELS_SUPPORT_ACCEPT_INVISIBLE_WALL_FACE_BIT_FB;
+            support.recognizedLabels = "TABLE,COUCH,FLOOR,CEILING,WALL_FACE,WINDOW_FRAME,DOOR_FRAME,STORAGE,BED,"
+                                       "SCREEN,LAMP,PLANT,WALL_ART,INVISIBLE_WALL_FACE,GLOBAL_MESH,OTHER";
             XrSemanticLabelsFB sem{ XR_TYPE_SEMANTIC_LABELS_FB };
+            sem.next = s_fullLabels ? &support : nullptr;
             sem.bufferCapacityInput = sizeof(labelBuf) - 1;
             sem.buffer = labelBuf;
-            if (XR_SUCCEEDED(pfnGetSpaceSemanticLabelsFB(g_vrState.session, sp, &sem)) && sem.bufferCountOutput < sizeof(labelBuf)) {
+            XrResult lr = pfnGetSpaceSemanticLabelsFB(g_vrState.session, sp, &sem);
+            if (XR_FAILED(lr) && s_fullLabels) {
+                LOGI("scene: the full label list was refused (%d); spec 1's labels", (int)lr);
+                s_fullLabels = false;
+                sem.next = nullptr;
+                lr = pfnGetSpaceSemanticLabelsFB(g_vrState.session, sp, &sem);
+            }
+            if (XR_SUCCEEDED(lr) && sem.bufferCountOutput < sizeof(labelBuf)) {
                 labelBuf[sem.bufferCountOutput] = '\0';
             }
         }
         const bool isWall = std::strstr(labelBuf, "WALL") != nullptr || std::strstr(labelBuf, "DOOR") != nullptr || std::strstr(labelBuf, "WINDOW") != nullptr;
         const bool isFloor = std::strstr(labelBuf, "FLOOR") != nullptr;
         const bool isCeiling = std::strstr(labelBuf, "CEILING") != nullptr;
+        // the house: which room it is in (as its room's container listed it)
+        int room = childIdx < g_sceneChildUuids.size() ? vr_scene_room_of(g_sceneChildUuids[childIdx]) : -1;
+        if (room >= s_house.roomCount) room = -1;
+        if ((isFloor || isCeiling) && room >= 0) {
+            if (isCeiling) {
+                s_house.rooms[room].ceilY = loc.pose.position.y;
+                roomHasCeil[room] = true;
+            } else {
+                // the floor's outline: its 2D boundary, in the plane (z = 0)
+                GevrHouseRoom& hr = s_house.rooms[room];
+                hr.floorY = loc.pose.position.y;
+                roomHasFloor[room] = true;
+                if (pfnGetSpaceBoundary2DFB) {
+                    XrBoundary2DFB bnd{ XR_TYPE_BOUNDARY_2D_FB };
+                    if (XR_SUCCEEDED(pfnGetSpaceBoundary2DFB(g_vrState.session, sp, &bnd)) && bnd.vertexCountOutput >= 3) {
+                        std::vector<XrVector2f> pts(bnd.vertexCountOutput);
+                        bnd.vertexCapacityInput = (uint32_t)pts.size();
+                        bnd.vertices = pts.data();
+                        if (XR_SUCCEEDED(pfnGetSpaceBoundary2DFB(g_vrState.session, sp, &bnd))) {
+                            // more corners than we keep: every n-th (an outline that size is a scan's noise)
+                            const uint32_t n = bnd.vertexCountOutput;
+                            const uint32_t step = (n + GEVR_HOUSE_MAX_POLY - 1) / GEVR_HOUSE_MAX_POLY;
+                            int k = 0;
+                            for (uint32_t i = 0; i < n && k < GEVR_HOUSE_MAX_POLY; i += step) {
+                                float p[3];
+                                xformPt(loc.pose, pts[i].x, pts[i].y, 0.0f, p);
+                                hr.poly[k][0] = p[0];
+                                hr.poly[k][1] = p[2];
+                                k++;
+                            }
+                            hr.polyCount = k;
+                        }
+                    }
+                }
+            }
+        }
         if (isCeiling) continue;
         if (labelBuf[0] && labelTally.find(labelBuf) == std::string::npos && labelTally.size() < 400) {
             labelTally += labelTally.empty() ? "" : " ";
             labelTally += labelBuf;
         }
         if (std::strstr(labelBuf, "GLOBAL_MESH") != nullptr) {
-            const int got = vr_scene_load_mesh(sp, loc.pose);
+            const int got = vr_scene_load_mesh(sp, loc.pose, &s_house);
             if (got == 0) meshPending = true;
             if (got < 0 && g_sceneLocateFrames % 60 == 0) LOGI("scene: the room mesh could not be read");
             continue;
@@ -1757,6 +1868,7 @@ static void vr_scene_extract_surfaces(XrTime time)
             }
             (void)ez;
             vr_mr_scene_add_platform(cx, maxY, cz, hx, hz, yaw, maxY - minY, 0);
+            gevrHouseAddBox(&s_house, room, labelBuf[0] ? labelBuf : "OTHER", cx, cz, yaw, hx, hz, minY, maxY);
             if (g_sceneLocateFrames < 1000)   // (once a scene) what the Diorama's tables are
                 LOGI("scene:   %s top %.2f m at (%.2f, %.2f), %.2f x %.2f m", labelBuf[0] ? labelBuf : "?", maxY, cx, cz, 2.0f * hx, 2.0f * hz);
             continue;
@@ -1775,10 +1887,18 @@ static void vr_scene_extract_surfaces(XrTime time)
             if (isWall || (maxY - minY) > 0.35f) {
                 const float dx01 = c1[0] - c0[0], dz01 = c1[2] - c0[2];
                 const float dx03 = c3[0] - c0[0], dz03 = c3[2] - c0[2];
-                if (dx01 * dx01 + dz01 * dz01 >= dx03 * dx03 + dz03 * dz03) {
-                    vr_mr_scene_add_wall(c0[0], c0[2], c1[0], c1[2], minY, maxY);
-                } else {
-                    vr_mr_scene_add_wall(c0[0], c0[2], c3[0], c3[2], minY, maxY);
+                const float* end = (dx01 * dx01 + dz01 * dz01 >= dx03 * dx03 + dz03 * dz03) ? c1 : c3;
+                vr_mr_scene_add_wall(c0[0], c0[2], end[0], end[2], minY, maxY);
+                // the house: a wall face, or an opening in one
+                if (std::strstr(labelBuf, "DOOR_FRAME")) {
+                    gevrHouseAddOpening(&s_house, room, GEVR_HOUSE_DOOR, c0[0], c0[2], end[0], end[2], minY, maxY);
+                } else if (std::strstr(labelBuf, "WINDOW_FRAME")) {
+                    gevrHouseAddOpening(&s_house, room, GEVR_HOUSE_WINDOW, c0[0], c0[2], end[0], end[2], minY, maxY);
+                } else if (std::strstr(labelBuf, "OPENING")) {
+                    gevrHouseAddOpening(&s_house, room, GEVR_HOUSE_GAP, c0[0], c0[2], end[0], end[2], minY, maxY);
+                } else if (!std::strstr(labelBuf, "WALL_ART")) {   // a picture on a wall: its wall is there
+                    gevrHouseAddWall(&s_house, room, c0[0], c0[2], end[0], end[2], minY, maxY,
+                                     std::strstr(labelBuf, "INVISIBLE") != nullptr ? 1 : 0);
                 }
             } else {
                 const float cx = 0.25f * (c0[0] + c1[0] + c2[0] + c3[0]);
@@ -1801,6 +1921,19 @@ static void vr_scene_extract_surfaces(XrTime time)
     if (!meshPending || g_sceneLocateFrames > 360) {
         LOGI("scene: located %d entities -> %d platforms, %d walls, %d mesh triangles (%s)", located,
              vr_mr_scene_platform_count(), vr_mr_scene_wall_count(), vr_mr_scene_mesh_tri_count(), labelTally.c_str());
+        // the house: a room with no floor found keeps no outline (and says so)
+        for (int ri = 0; ri < s_house.roomCount; ri++) {
+            GevrHouseRoom& hr = s_house.rooms[ri];
+            if (!roomHasFloor[ri]) hr.polyCount = 0;
+            if (!roomHasCeil[ri] || hr.ceilY < hr.floorY + 0.5f) hr.ceilY = hr.floorY + 2.4f;
+            LOGI("house: room %d floor %.2f m, ceiling %.2f m, %d corners, %.1f m2%s", ri, hr.floorY, hr.ceilY,
+                 hr.polyCount, gevrHouseRoomArea(&s_house, ri), roomHasFloor[ri] ? "" : " (no floor found)");
+        }
+        char desc[256];
+        gevrHouseDescribe(&s_house, desc, (int)sizeof(desc));
+        gevrHouseSetLive(&s_house);
+        const int saved = gevrHouseSave(&s_house, "gevr_house.txt");
+        LOGI("house: %s%s", desc, saved == 0 ? "; saved gevr_house.txt" : "; could not save gevr_house.txt");
         g_sceneState = SCENE_DONE;
     }
 }
@@ -1810,7 +1943,17 @@ static void vr_scene_tick(XrTime time)
     if (!g_sceneSupported || !g_vrState.sessionRunning) return;
     if (g_sceneState == SCENE_IDLE) {
         if (g_sceneRetryFrames > 0) { g_sceneRetryFrames--; return; }
-        if (vr_mr_mode() != GEVR_MR_OFF) vr_scene_start_query();
+        // house mode asks for the room too; so does the dump switch (data/gevr_house_scan.txt, checked every 2 s)
+        static int s_houseSwitchFrames = 0;
+        if (!gevrHouseScanRequested() && ++s_houseSwitchFrames >= 144) {
+            s_houseSwitchFrames = 0;
+            if (FILE* f = std::fopen("gevr_house_scan.txt", "rb")) {
+                std::fclose(f);
+                LOGI("house: gevr_house_scan.txt asks for the room");
+                gevrHouseRequestScan();
+            }
+        }
+        if (vr_mr_mode() != GEVR_MR_OFF || gevrHouseScanRequested()) vr_scene_start_query();
     } else if (g_sceneState == SCENE_LOCATE) {
         vr_scene_extract_surfaces(time);
     }

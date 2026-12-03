@@ -1,0 +1,213 @@
+/* port/src/gevr_house.c: the scanned home's model and its text form (docs/house-mixed-reality.md) */
+#include "gevr_house.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int s_failed;
+#define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); s_failed++; } } while (0)
+#define NEAR(a, b) (fabsf((float)(a) - (float)(b)) < 0.002f)
+
+/* Two rooms on the ground floor joined by a door, a bedroom 3 m up, furniture, a window. */
+static void build(GevrHouse *h)
+{
+    static const float living[] = { 0, 0, 5, 0, 5, 4, 0, 4 };              /* 5 x 4 m */
+    static const float kitchen[] = { 5, 0, 8, 0, 8, 4, 5, 4 };             /* 3 x 4 m, beside it */
+    static const float bedroom[] = { 0, 0, 4, 0, 4, 4, 0, 4 };             /* over the living room */
+    gevrHouseInit(h);
+    CHECK(gevrHouseAddRoom(h, 0.0f, 2.5f, living, 4) == 0);
+    CHECK(gevrHouseAddRoom(h, 0.02f, 2.5f, kitchen, 4) == 1);
+    CHECK(gevrHouseAddRoom(h, 3.0f, 5.4f, bedroom, 4) == 2);
+    CHECK(gevrHouseAddWall(h, 0, 0, 0, 5, 0, 0, 2.5f, 0) == 0);
+    CHECK(gevrHouseAddWall(h, 0, 5, 0, 5, 4, 2.5f, 0, 0) == 1);            /* y given upside down */
+    CHECK(gevrHouseAddWall(h, 1, 8, 0, 8, 4, 0, 2.5f, 1) == 2);
+    CHECK(gevrHouseAddOpening(h, 0, GEVR_HOUSE_DOOR, 5, 1.5f, 5, 2.4f, 0, 2.0f) == 0);
+    CHECK(gevrHouseAddOpening(h, 1, GEVR_HOUSE_WINDOW, 6, 4, 7.5f, 4, 0.9f, 2.1f) == 1);
+    CHECK(gevrHouseAddBox(h, 0, "COUCH", 1.5f, 3.4f, 0.0f, 1.0f, 0.45f, 0.0f, 0.85f) == 0);
+    CHECK(gevrHouseAddBox(h, 1, "kitchen table", 6.5f, 2.0f, 0.5f, 0.6f, 0.4f, 0.0f, 0.76f) == 1);
+}
+
+static void test_build_and_questions(void)
+{
+    GevrHouse h;
+    float levels[8];
+    build(&h);
+    CHECK(h.roomCount == 3 && h.wallCount == 3 && h.openingCount == 2 && h.boxCount == 2);
+    CHECK(h.walls[1].y0 == 0.0f && h.walls[1].y1 == 2.5f);
+    CHECK(h.walls[2].invisible == 1);
+    CHECK(strcmp(h.boxes[1].label, "kitchen_table") == 0);       /* one word in the text form */
+    CHECK(NEAR(gevrHouseRoomArea(&h, 0), 20.0f));
+    CHECK(NEAR(gevrHouseRoomArea(&h, 1), 12.0f));
+    /* standing in each room; the head (1.7 m up) is still in the room below the bedroom */
+    CHECK(gevrHouseRoomAt(&h, 2.0f, 0.0f, 2.0f) == 0);
+    CHECK(gevrHouseRoomAt(&h, 2.0f, 1.7f, 2.0f) == 0);
+    CHECK(gevrHouseRoomAt(&h, 6.0f, 0.0f, 1.0f) == 1);
+    CHECK(gevrHouseRoomAt(&h, 2.0f, 3.0f, 2.0f) == 2);
+    CHECK(gevrHouseRoomAt(&h, 2.0f, 4.6f, 2.0f) == 2);
+    CHECK(gevrHouseRoomAt(&h, 9.0f, 0.0f, 2.0f) == -1);          /* outside */
+    CHECK(gevrHouseRoomAt(&h, 2.0f, -1.0f, 2.0f) == -1);         /* under every floor */
+    /* the two ground-floor rooms (2 cm apart) are one floor */
+    CHECK(gevrHouseFloorLevels(&h, levels, 8) == 2);
+    CHECK(NEAR(levels[0], 0.01f) && NEAR(levels[1], 3.0f));
+    gevrHouseFree(&h);
+}
+
+static void test_rejects(void)
+{
+    GevrHouse h;
+    float many[(GEVR_HOUSE_MAX_POLY + 1) * 2] = { 0 };
+    const float nanv = nanf("");
+    int i;
+    build(&h);
+    CHECK(gevrHouseAddWall(&h, 5, 0, 0, 1, 1, 0, 2, 0) == -1);   /* no room 5 */
+    CHECK(gevrHouseAddWall(&h, -1, 0, 0, 1, 1, 0, 2, 0) >= 0);   /* -1: no room known, kept */
+    CHECK(gevrHouseAddWall(&h, 0, nanv, 0, 1, 1, 0, 2, 0) == -1);
+    CHECK(gevrHouseAddOpening(&h, 0, 7, 0, 0, 1, 0, 0, 2) == -1);
+    CHECK(gevrHouseAddBox(&h, 0, "X", 0, 0, 0, -1.0f, 1, 0, 1) == -1);
+    CHECK(gevrHouseAddRoom(&h, 0, 2.5f, many, GEVR_HOUSE_MAX_POLY + 1) == -1);
+    CHECK(gevrHouseAddRoom(&h, 1.0f, 0.5f, many, 3) >= 0);        /* a ceiling under the floor: 2.4 m */
+    CHECK(NEAR(h.rooms[h.roomCount - 1].ceilY, 3.4f));
+    while (h.roomCount < GEVR_HOUSE_MAX_ROOMS) gevrHouseAddRoom(&h, 0, 2.5f, many, 3);
+    CHECK(gevrHouseAddRoom(&h, 0, 2.5f, many, 3) == -1);
+    for (i = h.boxCount; i < GEVR_HOUSE_MAX_BOXES; i++) gevrHouseAddBox(&h, 0, "OTHER", 0, 0, 0, 1, 1, 0, 1);
+    CHECK(gevrHouseAddBox(&h, 0, "OTHER", 0, 0, 0, 1, 1, 0, 1) == -1);
+    gevrHouseFree(&h);
+}
+
+static void test_mesh(void)
+{
+    GevrHouse h;
+    static const float a[] = { 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    static const unsigned ai[] = { 0, 1, 2 };
+    static const unsigned bad[] = { 0, 1, 3 };
+    build(&h);
+    CHECK(gevrHouseAddMesh(&h, a, 3, bad, 3) == -1);              /* index past the vertices */
+    CHECK(h.meshVertCount == 0);
+    CHECK(gevrHouseAddMesh(&h, a, 3, ai, 3) == 0);
+    CHECK(gevrHouseAddMesh(&h, a, 3, ai, 3) == 0);                /* a second room's mesh appends */
+    CHECK(h.meshVertCount == 6 && h.meshIdxCount == 6);
+    CHECK(h.meshIdx[3] == 3 && h.meshIdx[5] == 5);                /* its indices moved past the first's */
+    gevrHouseFree(&h);
+    CHECK(h.meshVerts == NULL && h.meshVertCount == 0 && h.roomCount == 0);
+}
+
+static void same(const GevrHouse *a, const GevrHouse *b)
+{
+    int i, k;
+    CHECK(a->roomCount == b->roomCount && a->wallCount == b->wallCount);
+    CHECK(a->openingCount == b->openingCount && a->boxCount == b->boxCount);
+    CHECK(a->meshVertCount == b->meshVertCount && a->meshIdxCount == b->meshIdxCount);
+    for (i = 0; i < a->roomCount && i < b->roomCount; i++) {
+        CHECK(NEAR(a->rooms[i].floorY, b->rooms[i].floorY) && NEAR(a->rooms[i].ceilY, b->rooms[i].ceilY));
+        CHECK(a->rooms[i].polyCount == b->rooms[i].polyCount);
+        for (k = 0; k < a->rooms[i].polyCount; k++)
+            CHECK(NEAR(a->rooms[i].poly[k][0], b->rooms[i].poly[k][0]) && NEAR(a->rooms[i].poly[k][1], b->rooms[i].poly[k][1]));
+    }
+    for (i = 0; i < a->wallCount && i < b->wallCount; i++)
+        CHECK(a->walls[i].room == b->walls[i].room && NEAR(a->walls[i].x1, b->walls[i].x1) && NEAR(a->walls[i].y1, b->walls[i].y1)
+              && a->walls[i].invisible == b->walls[i].invisible);
+    for (i = 0; i < a->openingCount && i < b->openingCount; i++)
+        CHECK(a->openings[i].kind == b->openings[i].kind && NEAR(a->openings[i].z1, b->openings[i].z1));
+    for (i = 0; i < a->boxCount && i < b->boxCount; i++)
+        CHECK(!strcmp(a->boxes[i].label, b->boxes[i].label) && NEAR(a->boxes[i].yaw, b->boxes[i].yaw)
+              && NEAR(a->boxes[i].y1, b->boxes[i].y1));
+    for (i = 0; i < a->meshVertCount * 3 && i < b->meshVertCount * 3; i++) CHECK(NEAR(a->meshVerts[i], b->meshVerts[i]));
+    for (i = 0; i < a->meshIdxCount && i < b->meshIdxCount; i++) CHECK(a->meshIdx[i] == b->meshIdx[i]);
+}
+
+static void test_text_roundtrip(const char *dir)
+{
+    GevrHouse h, back, copy;
+    static const float a[] = { 0, 0, 0, 1, 0.5f, 0, 0, 0, 1, 2, 2, 2 };
+    static const unsigned ai[] = { 0, 1, 2, 1, 3, 2 };
+    char path[512];
+    snprintf(path, sizeof(path), "%s/house.txt", dir);
+    build(&h);
+    CHECK(gevrHouseAddMesh(&h, a, 4, ai, 6) == 0);
+    CHECK(gevrHouseSave(&h, path) == 0);
+    gevrHouseInit(&back);
+    CHECK(gevrHouseLoad(&back, path) == 0);
+    same(&h, &back);
+    gevrHouseInit(&copy);
+    CHECK(gevrHouseCopy(&copy, &h) == 0);
+    same(&h, &copy);
+    CHECK(copy.meshVerts != h.meshVerts);   /* its own mesh */
+    /* the live scan: a copy, the revision moves */
+    {
+        const unsigned rev = gevrHouseLiveRevision();
+        gevrHouseSetLive(&h);
+        CHECK(gevrHouseLiveRevision() == rev + 1);
+        same(&h, gevrHouseLive());
+    }
+    gevrHouseFree(&h);
+    gevrHouseFree(&back);
+    gevrHouseFree(&copy);
+}
+
+/* bad files: each leaves the house empty */
+static void test_bad_text(const char *dir)
+{
+    static const char *const bad[] = {
+        "room 0 2.5 3 0 0 1 0 1 1\n",                                   /* no header */
+        "gevr-house 99\n",                                              /* a future version */
+        "gevr-house 1\nroom 0 2.5 4 0 0 1 0 1 1\n",                     /* 4 corners, 3 given */
+        "gevr-house 1\nwall 3 0 0 1 1 0 2 0\n",                         /* no room 3 */
+        "gevr-house 1\nopening -1 hatch 0 0 1 1 0 2\n",                 /* no such opening */
+        "gevr-house 1\nbox -1 OTHER 0 0 0 1 nan 0 1\n",                 /* not a number */
+        "gevr-house 1\nmesh 3 3\nv 0 0 0\nv 1 0 0\nt 0 1 2\n",          /* a vertex short */
+        "gevr-house 1\nmesh 3 3\nv 0 0 0\nv 1 0 0\nv 0 0 1\nt 0 1 3\n", /* an index past them */
+        "gevr-house 1\nv 0 0 0\n",                                      /* a vertex with no mesh */
+    };
+    char path[512];
+    size_t i;
+    snprintf(path, sizeof(path), "%s/bad.txt", dir);
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        GevrHouse h;
+        FILE *f = fopen(path, "wb");
+        fputs(bad[i], f);
+        fclose(f);
+        build(&h);
+        if (gevrHouseLoad(&h, path) != -1) { fprintf(stderr, "bad file %d was read\n", (int)i); s_failed++; }
+        CHECK(h.roomCount == 0 && h.wallCount == 0 && h.meshVerts == NULL);
+    }
+    /* comments, blank lines, CRLF and a later version's items are fine */
+    {
+        GevrHouse h;
+        FILE *f = fopen(path, "wb");
+        fputs("# a comment\r\ngevr-house 1\r\n\r\nroom 0 2.5 3 0 0 1 0 1 1\r\nstairs 0 1 2\r\n", f);
+        fclose(f);
+        gevrHouseInit(&h);
+        CHECK(gevrHouseLoad(&h, path) == 0);
+        CHECK(h.roomCount == 1 && h.rooms[0].polyCount == 3);
+        gevrHouseFree(&h);
+    }
+}
+
+static void test_describe(void)
+{
+    GevrHouse h;
+    char line[256];
+    build(&h);
+    gevrHouseDescribe(&h, line, (int)sizeof(line));
+    CHECK(strcmp(line, "3 rooms on 2 floors, 3 walls, 1 doors, 1 windows, 2 furniture, 0 mesh triangles") == 0);
+    gevrHouseFree(&h);
+}
+
+int main(int argc, char **argv)
+{
+    const char *dir = argc > 1 ? argv[1] : ".";
+    test_build_and_questions();
+    test_rejects();
+    test_mesh();
+    test_text_roundtrip(dir);
+    test_bad_text(dir);
+    test_describe();
+    if (s_failed) {
+        fprintf(stderr, "house: %d checks failed\n", s_failed);
+        return 1;
+    }
+    printf("house: all checks passed\n");
+    return 0;
+}

@@ -1,0 +1,240 @@
+# House mixed reality: GoldenEye guards in your home (plan)
+
+Branch `t3/quest-spatial-mr-enemies`, planned 2026-12-03. Not started.
+
+The game reads the player's scanned home (every room, its walls, doors, windows
+and furniture). In passthrough, waves of life-size GoldenEye guards come into
+the house, and you fight them as Bond on foot. Built on Horde (docs/horde-mode.md)
+and on the Diorama's room reading (docs/mixed-reality.md).
+
+## Owner decisions (2026-12-03)
+
+1. **Real GoldenEye AI, everywhere.** The scan becomes a GoldenEye level's
+   collision tiles (stan) and waypoint pads, so chrTick, the ailists, gunfire and
+   line of sight run unchanged. The Diorama's plucked guards move to the same real
+   AI, through **one shared module** (message sent to the in-game launcher thread,
+   t3/mobile-safari-touch-support). Reuse code wherever possible.
+2. **Horde waves.** Points, bosses on 10/20, Oddjob swarms on 5/15, wall buys and
+   the mystery box.
+3. **Walk only.** No stick movement or snap turn: the guards stay on your real
+   floor.
+4. **The whole house, stairs if we can.** Every Space Setup room. The fallback, if
+   stairs fail, is every room on one floor. The Guardian is off (boundaryless).
+5. **Occlusion:** the scan's walls and furniture hide guards on every headset, and
+   the Depth API on Quest 3/3S hides them behind anything else (people, pets, a
+   moved chair, your hands).
+6. **Entrances, all four:** out of sight through doorways (GoldenEye's own hidden
+   spawns), wall breaches, through windows, and boss entrances.
+7. **Real cover both ways.** Real walls and furniture stop bullets from both sides.
+   Bullet holes and blood land on the real surfaces.
+8. **Safety:** for advanced users, behind a clear warning. A stairs warning if
+   it's feasible. No other guards.
+9. **Multiplayer:** solo first, with co-op designed in. Then two headsets in the
+   same house, and browser and flat spectators.
+10. **Platforms:** every passthrough headset (Quest, Vision Pro, Android XR, Pico,
+    Steam Frame where it has a scene API).
+11. **Breaches** show a real slice of the run's GoldenEye level (a corridor),
+    world-locked. Guards come out of it. You can shoot into it but not walk in.
+12. **Each run picks a level theme:** its guards, guns and music, and its corridor
+    behind the breaches.
+13. **Scan:** the mesh is preferred and boxes are fine. Ask the player to re-run
+    Space Setup with a scan when the mesh is missing. Stairs only with a mesh.
+14. **Menus:** our choice, in the new in-game folders (docs/in-game-launcher.md,
+    below).
+15. **Wall buys and the box** are placed automatically on clear walls and table
+    tops, and can be grabbed and moved during the setup break.
+16. **Frame rate** (our choice, below): the game's usual target for the art set.
+17. **At most 8 guards alive at once.** The rest of the wave queues.
+18. **House damage** (decals, breaches) lasts the whole run.
+
+## Choices made for the owner
+
+- **Menus.** Horde's map list in **Multiplayer > Host a Game** (the Online folder,
+  `src/game/gevr_online.c`) gets **Your House**. It's listed only where the headset
+  can read a room, with the theme level chosen beside it. Solo is a one-player host,
+  as Horde is today. **Options > Mixed reality** gets the house rows: re-scan (it
+  starts Space Setup), Depth occlusion, Stairs warning, the warning shown again.
+  The first start shows the safety warning once and records that it was accepted.
+- **Frame rate.** Quest 3 runs N64 and GE-X art at 120 Hz. Quest 3 runs Bean at
+  90 Hz, because 120 still drops frames. Quest 2 runs Bean at 90 Hz, with grey
+  passthrough and no Depth API. If measurements show a drop, cut in this order:
+  first lower the depth occlusion's resolution, then make the breach corridor
+  plainer, and only then lower the guard count.
+- **Name** on screen: "Your House" in the map list. Use no other name until the
+  owner picks one.
+
+## How it fits together
+
+```
+Space Setup / ARKit / Android XR scene ──> HouseModel (platform-neutral)
+                                              │
+                    ┌─────────────────────────┼──────────────────────────┐
+                    v                         v                          v
+        house stan + pads (shared      occluders (depth-only        net snapshot (co-op,
+        with the Diorama's plucking)   walls/boxes/mesh)            spectators, browser)
+                    │
+        theme level loaded as usual (setup, guards, guns, music, BG for breach slices)
+        + its BG hidden, Bond = the head, Horde director with house spawn rules
+```
+
+### 1. HouseModel (platform-neutral)
+
+`port/vr/vr_house.{h,cpp}` holds one struct: rooms, each with a floor polygon and
+height. Walls are segments with their openings (DOOR_FRAME, WINDOW_FRAME).
+Furniture is boxes with labels. The mesh, when there is one, is per room in the
+existing 25 cm grid (vr_mr.cpp).
+- Readers: Quest (`vr_openxr.cpp`'s scene pass, extended from "the nearest floor"
+  to every room), visionOS (SceneReconstructionProvider and PlaneDetection),
+  Android XR, and Pico. Headsets with no scene API get a manual room trace with the
+  controller.
+- The model serializes to bytes. The test fixtures are the owner's dumped house and
+  hand-made houses. Joiners and spectators receive the same bytes.
+
+### 2. House to GoldenEye level (the shared module)
+
+- **Stan tiles:** the floor polygons, triangulated, minus the furniture footprints
+  (a footprint can be crossed by line of sight but not walked). Each edge links
+  to a neighbour tile or is a wall. Door frames link rooms. Gaps that are only
+  windows stay walls.
+- **Pads and waypoints:** reuse `gevr_arena.c`'s tile to waypoint graph (tile
+  centre, shared edge midpoint). It already gives Horde guard navigation on
+  maps without their own pads.
+- **Scale and placement:** play space metres times the theme level's scale
+  (docs memory: setup units x 1/levelscale = cm). Put the house in an empty part
+  of the level's coordinate space, so the level's own geometry never touches it.
+- **3D cover:** GoldenEye's line of sight (`stanTestLineUnobstructed`) is mostly
+  2D over tiles. Add a ray test against the house's boxes and mesh to guard line
+  of sight and to both sides' shot traces. Then a low couch blocks a crouching
+  player and not a standing one. This has to be researched first.
+- **Shared** with the Diorama: a plucked guard gets the same house level, at the
+  Diorama's scale.
+
+### 3. Horde in the house
+
+- The theme level loads as Horde loads it: guards, weapons, music. Its BG is not
+  drawn and its own pads aren't used. The house stan and pads replace them.
+- **Bond is the head.** His position follows the head with no stan push-back, so
+  a wrong scan never shoves the player. The floor height comes from the house.
+  Moving and turning with the stick are off.
+- **Spawns:** Horde's rules for hidden spawns, line of sight and distance from
+  players run on house pads: another room, behind a door frame. Window and breach
+  spawns are added as entrance pads. The cap is 8 alive at once.
+- **Windows:** a guard appears in the slice outside the window, the glass breaks
+  (GoldenEye's glass effect) and he steps in. Check Dab's Mod and PD VR for a
+  climb or drop-in animation before making one up.
+- **Breaches:** a blast decal and a hole on a scanned wall, with a short corridor
+  of the theme level's BG drawn world-locked behind it. Its stan joins the house
+  stan, so guards walk out of it. Bosses always arrive by a breach or a door
+  entrance.
+- **Wall buys and the box:** automatic on clear walls and tables, spread across
+  the rooms. They can be moved with grip during the setup break.
+
+### 4. Drawing
+
+- Passthrough is behind everything, with guards, pickups and effects at 1:1.
+- **Scan occlusion:** the house's walls, boxes and mesh are drawn depth-only
+  before the guards.
+- **Depth API** (`XR_META_environment_depth`, Quest 3/3S): a soft depth test in
+  Fast3D's shader, for character, pickup and effect draws only.
+- **Grounding:** blob shadows under the guards. Their light is matched to the
+  passthrough brightness where the platform gives it.
+- **Decals:** bullet holes, blood (PD splat port) and scorch marks go on house
+  surfaces and stay for the whole run, oldest first when the budget is full.
+
+### 5. Safety
+
+- The warning screen on first start (advanced users, no Guardian).
+- **Stairs warning:** from the mesh, a step down of more than ~15 cm ahead of the
+  feet shows a floor-edge glow. Without a mesh, there's no warning and no stairs
+  play.
+
+### 6. Multiplayer and spectators (after solo)
+
+- Every house fact goes in the Horde snapshot (HouseModel bytes and breach
+  states), so late joiners and spectators get it.
+- **Spectators:** the spectator Diorama draws the house as simple walls and
+  furniture on the table, in a browser and on flat screens.
+- **Same house, two headsets:** colocation discovery and a shared anchor (Meta's
+  shared spatial anchors), so both see the same scan. On Vision Pro, SharePlay or
+  shared world anchors.
+
+## Steps
+
+0. **Headset spikes** (Quest 3, owner's house):
+   - the boundaryless manifest flag;
+   - the room query returning every room (tracking across rooms);
+   - re-running Space Setup with a mesh scan;
+   - the Depth API's availability and cost at 90 and 120 Hz.
+   Then dump the house to a fixture.
+1. HouseModel, the Quest reader for every room, serialization, fixture tests.
+2. The house level: stan, pads, 3D cover. Tests: a guard paths room to room
+   through a door; line of sight blocked by a wall, over a low box, by a tall box;
+   no path through a window.
+3. House Horde solo with real AI. Bond is the head. Spawns, cap, waves on the
+   hidden PC build with a fixture house (`--hidden`), then the headset.
+4. Drawing: scan occlusion, the Depth API, shadows, decals.
+5. Entrances: windows, breaches with level slices, bosses.
+6. Wall buys and the box, the stairs warning, stairs and several floors.
+7. The Diorama's plucking moves to the shared house level and real AI (with the
+   launcher thread).
+8. Spectators, then same-house co-op.
+9. Other platforms: visionOS, Android XR, Pico, the manual trace fallback.
+
+Every step adds class tests per the owner's rule, and a real-game play test on the
+PC rig with a fixture house where one is possible.
+
+## What the owner's Quest 3 offers (2026-12-03)
+
+The runtime's extension list (`available:` lines in the log) shows:
+- **Offered:**
+  - `XR_META_environment_depth` v2 (the Depth API);
+  - `XR_META_environment_raycast` (rays against the real room, no scan needed);
+  - `XR_FB_scene` v4 and `XR_FB_scene_capture` (to start Space Setup from the game);
+  - `XR_META_spatial_entity_mesh` and `_room_mesh`;
+  - the cross-vendor `XR_EXT_spatial_entity` / `_plane_tracking` / `_anchor` / `_persistence`, which Android XR also has.
+- **Not offered:** `XR_META_boundary_visibility`, the runtime switch that hides the
+  boundary while passthrough shows. The other way is the manifest's
+  `com.oculus.feature.BOUNDARYLESS_APP`, but it turns the boundary off for the whole
+  app, VR included, and Meta's rules forbid immersive content in a boundaryless app.
+  Until the switch appears, walking between rooms means turning the boundary off in
+  the headset's own settings, which the warning screen explains.
+- **Space Setup** has 114 entities: 43 furniture boxes and tops, 58 wall faces,
+  DOOR_FRAME and WINDOW_FRAME, two floors about 3.4 m apart, and no GLOBAL_MESH.
+
+### Step 1 (done): the house model and the Quest reader
+
+- `port/include/gevr_house.h`, `port/src/gevr_house.c`:
+  - the platform-neutral house;
+  - its text form, one item per line;
+  - questions: which room a point is in, area, floor levels;
+  - the live scan.
+- `vr_openxr.cpp`'s scene pass now also keeps the rooms apart:
+  - each entity's room comes from the room containers;
+  - each room's floor and ceiling come from `xrGetSpaceRoomLayoutFB`;
+  - the floor outline comes from `xrGetSpaceBoundary2DFB`;
+  - wall faces, door, window and gap openings, and furniture boxes with their labels
+    (wall art skipped);
+  - the mesh, appended per room.
+
+  When the pass finishes it logs each room (`house: room N ...`) and saves
+  `data/gevr_house.txt`.
+- **Scan switch:** with `data/gevr_house_scan.txt` present, the scene pass runs
+  without the Diorama, and house mode will ask for it the same way
+  (`gevrHouseRequestScan`).
+- **Tests:** `port/tests/test_house.py` checks:
+  - building a house and every rejected input;
+  - which room a point is in, across two floors, and floor levels;
+  - meshes appending, and a deep copy;
+  - the text form both ways, with nine bad files and the tolerated extras.
+- **The owner's scan stays private:** it isn't committed to this repo. Fixtures in
+  the repo are hand-made houses.
+
+## Open questions and risks
+
+- Tracking over a whole house: how far Quest keeps one play space stable when
+  walking room to room with the Guardian off. Step 0 measures it.
+- Stan is 2D: furniture height cover needs the added 3D test. Breach corridor stan
+  must join the house stan.
+- Space Setup has no stairs label, so stairs come from the mesh alone, and the
+  owner's headset has no mesh yet.
+- Animations for window and boss entrances: check the reference ports first.

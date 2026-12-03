@@ -1,0 +1,405 @@
+/*
+ * The player's home as the headset scanned it: see port/include/gevr_house.h
+ * and docs/house-mixed-reality.md.
+ */
+#include "gevr_house.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+void gevrHouseInit(GevrHouse *h)
+{
+    memset(h, 0, sizeof(*h));
+}
+
+void gevrHouseFree(GevrHouse *h)
+{
+    free(h->meshVerts);
+    free(h->meshIdx);
+    gevrHouseInit(h);
+}
+
+static int houseFinite(float v)
+{
+    return v == v && v > -1.0e6f && v < 1.0e6f;
+}
+
+int gevrHouseAddRoom(GevrHouse *h, float floorY, float ceilY, const float *xz, int corners)
+{
+    GevrHouseRoom *r;
+    int i;
+    if (h->roomCount >= GEVR_HOUSE_MAX_ROOMS || corners < 0 || corners > GEVR_HOUSE_MAX_POLY) return -1;
+    if (!houseFinite(floorY)) return -1;
+    r = &h->rooms[h->roomCount];
+    memset(r, 0, sizeof(*r));
+    r->floorY = floorY;
+    r->ceilY = (houseFinite(ceilY) && ceilY > floorY + 0.5f) ? ceilY : floorY + 2.4f;
+    for (i = 0; i < corners; i++) {
+        if (!houseFinite(xz[i * 2]) || !houseFinite(xz[i * 2 + 1])) return -1;
+        r->poly[i][0] = xz[i * 2];
+        r->poly[i][1] = xz[i * 2 + 1];
+    }
+    r->polyCount = corners;
+    return h->roomCount++;
+}
+
+static int houseRoomOk(const GevrHouse *h, int room)
+{
+    return room >= -1 && room < h->roomCount;   /* -1: not known to belong to a room */
+}
+
+int gevrHouseAddWall(GevrHouse *h, int room, float x0, float z0, float x1, float z1,
+                     float y0, float y1, int invisible)
+{
+    GevrHouseWall *w;
+    if (h->wallCount >= GEVR_HOUSE_MAX_WALLS || !houseRoomOk(h, room)) return -1;
+    if (!houseFinite(x0) || !houseFinite(z0) || !houseFinite(x1) || !houseFinite(z1)
+        || !houseFinite(y0) || !houseFinite(y1)) return -1;
+    w = &h->walls[h->wallCount];
+    w->room = room;
+    w->x0 = x0; w->z0 = z0; w->x1 = x1; w->z1 = z1;
+    w->y0 = y0 < y1 ? y0 : y1;
+    w->y1 = y0 < y1 ? y1 : y0;
+    w->invisible = invisible ? 1 : 0;
+    return h->wallCount++;
+}
+
+int gevrHouseAddOpening(GevrHouse *h, int room, int kind, float x0, float z0, float x1,
+                        float z1, float y0, float y1)
+{
+    GevrHouseOpening *o;
+    if (h->openingCount >= GEVR_HOUSE_MAX_OPENINGS || !houseRoomOk(h, room)) return -1;
+    if (kind < GEVR_HOUSE_DOOR || kind > GEVR_HOUSE_GAP) return -1;
+    if (!houseFinite(x0) || !houseFinite(z0) || !houseFinite(x1) || !houseFinite(z1)
+        || !houseFinite(y0) || !houseFinite(y1)) return -1;
+    o = &h->openings[h->openingCount];
+    o->room = room;
+    o->kind = kind;
+    o->x0 = x0; o->z0 = z0; o->x1 = x1; o->z1 = z1;
+    o->y0 = y0 < y1 ? y0 : y1;
+    o->y1 = y0 < y1 ? y1 : y0;
+    return h->openingCount++;
+}
+
+int gevrHouseAddBox(GevrHouse *h, int room, const char *label, float cx, float cz, float yaw,
+                    float hx, float hz, float y0, float y1)
+{
+    GevrHouseBox *b;
+    int i;
+    if (h->boxCount >= GEVR_HOUSE_MAX_BOXES || !houseRoomOk(h, room)) return -1;
+    if (!houseFinite(cx) || !houseFinite(cz) || !houseFinite(yaw) || !houseFinite(hx)
+        || !houseFinite(hz) || !houseFinite(y0) || !houseFinite(y1) || hx < 0.0f || hz < 0.0f) return -1;
+    b = &h->boxes[h->boxCount];
+    memset(b, 0, sizeof(*b));
+    b->room = room;
+    /* one word, no spaces: the text form splits on them */
+    for (i = 0; label && label[i] && i < GEVR_HOUSE_LABEL - 1; i++) {
+        const char c = label[i];
+        b->label[i] = (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ',') ? '_' : c;
+    }
+    if (i == 0) strcpy(b->label, "OTHER");
+    b->cx = cx; b->cz = cz; b->yaw = yaw; b->hx = hx; b->hz = hz;
+    b->y0 = y0 < y1 ? y0 : y1;
+    b->y1 = y0 < y1 ? y1 : y0;
+    return h->boxCount++;
+}
+
+int gevrHouseAddMesh(GevrHouse *h, const float *xyz, int verts, const unsigned *idx, int indices)
+{
+    float *nv;
+    unsigned *ni;
+    int i;
+    if (verts <= 0 || indices < 3) return 0;
+    indices -= indices % 3;
+    for (i = 0; i < indices; i++) if (idx[i] >= (unsigned)verts) return -1;
+    nv = (float *)realloc(h->meshVerts, sizeof(float) * 3 * (size_t)(h->meshVertCount + verts));
+    if (!nv) return -1;
+    h->meshVerts = nv;
+    ni = (unsigned *)realloc(h->meshIdx, sizeof(unsigned) * (size_t)(h->meshIdxCount + indices));
+    if (!ni) return -1;
+    h->meshIdx = ni;
+    memcpy(h->meshVerts + 3 * h->meshVertCount, xyz, sizeof(float) * 3 * (size_t)verts);
+    for (i = 0; i < indices; i++) h->meshIdx[h->meshIdxCount + i] = idx[i] + (unsigned)h->meshVertCount;
+    h->meshVertCount += verts;
+    h->meshIdxCount += indices;
+    return 0;
+}
+
+int gevrHouseCopy(GevrHouse *dst, const GevrHouse *src)
+{
+    if (dst == src) return 0;
+    gevrHouseFree(dst);
+    memcpy(dst, src, sizeof(*dst));
+    dst->meshVerts = NULL;
+    dst->meshIdx = NULL;
+    dst->meshVertCount = dst->meshIdxCount = 0;
+    if (gevrHouseAddMesh(dst, src->meshVerts, src->meshVertCount, src->meshIdx, src->meshIdxCount) < 0) {
+        gevrHouseFree(dst);
+        return -1;
+    }
+    return 0;
+}
+
+/* ---- the text form ----------------------------------------------------------
+ * gevr-house 1
+ * room <floorY> <ceilY> <corners> <x> <z> ...
+ * wall <room> <x0> <z0> <x1> <z1> <y0> <y1> <invisible>
+ * opening <room> door|window|gap <x0> <z0> <x1> <z1> <y0> <y1>
+ * box <room> <label> <cx> <cz> <yaw> <hx> <hz> <y0> <y1>
+ * mesh <vertices> <indices>, then a "v x y z" line per vertex, a "t a b c" per triangle
+ */
+static const char *const s_openingNames[] = { "door", "window", "gap" };
+
+int gevrHouseWrite(const GevrHouse *h, FILE *f)
+{
+    int i, k;
+    if (!f) return -1;
+    fprintf(f, "gevr-house %d\n", GEVR_HOUSE_VERSION);
+    for (i = 0; i < h->roomCount; i++) {
+        const GevrHouseRoom *r = &h->rooms[i];
+        fprintf(f, "room %.3f %.3f %d", r->floorY, r->ceilY, r->polyCount);
+        for (k = 0; k < r->polyCount; k++) fprintf(f, " %.3f %.3f", r->poly[k][0], r->poly[k][1]);
+        fputc('\n', f);
+    }
+    for (i = 0; i < h->wallCount; i++) {
+        const GevrHouseWall *w = &h->walls[i];
+        fprintf(f, "wall %d %.3f %.3f %.3f %.3f %.3f %.3f %d\n", w->room, w->x0, w->z0, w->x1, w->z1,
+                w->y0, w->y1, w->invisible);
+    }
+    for (i = 0; i < h->openingCount; i++) {
+        const GevrHouseOpening *o = &h->openings[i];
+        fprintf(f, "opening %d %s %.3f %.3f %.3f %.3f %.3f %.3f\n", o->room, s_openingNames[o->kind],
+                o->x0, o->z0, o->x1, o->z1, o->y0, o->y1);
+    }
+    for (i = 0; i < h->boxCount; i++) {
+        const GevrHouseBox *b = &h->boxes[i];
+        fprintf(f, "box %d %s %.3f %.3f %.4f %.3f %.3f %.3f %.3f\n", b->room, b->label, b->cx, b->cz,
+                b->yaw, b->hx, b->hz, b->y0, b->y1);
+    }
+    if (h->meshVertCount > 0 && h->meshIdxCount >= 3) {
+        fprintf(f, "mesh %d %d\n", h->meshVertCount, h->meshIdxCount);
+        for (i = 0; i < h->meshVertCount; i++)
+            fprintf(f, "v %.3f %.3f %.3f\n", h->meshVerts[i * 3], h->meshVerts[i * 3 + 1], h->meshVerts[i * 3 + 2]);
+        for (i = 0; i + 2 < h->meshIdxCount; i += 3)
+            fprintf(f, "t %u %u %u\n", h->meshIdx[i], h->meshIdx[i + 1], h->meshIdx[i + 2]);
+    }
+    return ferror(f) ? -1 : 0;
+}
+
+/* the next whitespace-separated word of *s, or NULL */
+static char *houseWord(char **s)
+{
+    char *p = *s, *start;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (!*p) { *s = p; return NULL; }
+    start = p;
+    while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') p++;
+    if (*p) *p++ = '\0';
+    *s = p;
+    return start;
+}
+
+static int houseFloats(char **s, float *out, int n)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+        char *w = houseWord(s), *end;
+        if (!w) return -1;
+        out[i] = strtof(w, &end);
+        if (*end || !houseFinite(out[i])) return -1;
+    }
+    return 0;
+}
+
+static int houseInt(char **s, int *out)
+{
+    char *w = houseWord(s), *end;
+    long v;
+    if (!w) return -1;
+    v = strtol(w, &end, 10);
+    if (*end || v < -1000000L || v > 100000000L) return -1;
+    *out = (int)v;
+    return 0;
+}
+
+int gevrHouseRead(GevrHouse *h, FILE *f)
+{
+    static char line[4096];
+    int meshVerts = 0, meshIdx = 0, gotVerts = 0, gotIdx = 0, sawHeader = 0;
+    float *verts = NULL;
+    unsigned *idx = NULL;
+    gevrHouseFree(h);
+    if (!f) return -1;
+    while (fgets(line, sizeof(line), f)) {
+        char *s = line, *kind;
+        if (!strchr(line, '\n') && !feof(f)) goto fail;   /* a line too long for us */
+        kind = houseWord(&s);
+        if (!kind || kind[0] == '#') continue;
+        if (!sawHeader) {
+            int version;
+            if (strcmp(kind, "gevr-house") || houseInt(&s, &version) || version < 1 || version > GEVR_HOUSE_VERSION) goto fail;
+            sawHeader = 1;
+        } else if (!strcmp(kind, "room")) {
+            float fy[2], xz[GEVR_HOUSE_MAX_POLY * 2];
+            int n;
+            if (houseFloats(&s, fy, 2) || houseInt(&s, &n) || n < 0 || n > GEVR_HOUSE_MAX_POLY
+                || houseFloats(&s, xz, n * 2) || gevrHouseAddRoom(h, fy[0], fy[1], xz, n) < 0) goto fail;
+        } else if (!strcmp(kind, "wall")) {
+            float v[6];
+            int room, inv;
+            if (houseInt(&s, &room) || houseFloats(&s, v, 6) || houseInt(&s, &inv)
+                || gevrHouseAddWall(h, room, v[0], v[1], v[2], v[3], v[4], v[5], inv) < 0) goto fail;
+        } else if (!strcmp(kind, "opening")) {
+            float v[6];
+            int room, k, kindIdx = -1;
+            char *name;
+            if (houseInt(&s, &room) || !(name = houseWord(&s))) goto fail;
+            for (k = 0; k < 3; k++) if (!strcmp(name, s_openingNames[k])) kindIdx = k;
+            if (kindIdx < 0 || houseFloats(&s, v, 6)
+                || gevrHouseAddOpening(h, room, kindIdx, v[0], v[1], v[2], v[3], v[4], v[5]) < 0) goto fail;
+        } else if (!strcmp(kind, "box")) {
+            float v[7];
+            int room;
+            char *label;
+            if (houseInt(&s, &room) || !(label = houseWord(&s)) || houseFloats(&s, v, 7)
+                || gevrHouseAddBox(h, room, label, v[0], v[1], v[2], v[3], v[4], v[5], v[6]) < 0) goto fail;
+        } else if (!strcmp(kind, "mesh")) {
+            if (verts || houseInt(&s, &meshVerts) || houseInt(&s, &meshIdx) || meshVerts <= 0
+                || meshIdx < 3 || meshIdx % 3 || meshVerts > 4000000 || meshIdx > 12000000) goto fail;
+            verts = (float *)malloc(sizeof(float) * 3 * (size_t)meshVerts);
+            idx = (unsigned *)malloc(sizeof(unsigned) * (size_t)meshIdx);
+            if (!verts || !idx) goto fail;
+        } else if (!strcmp(kind, "v")) {
+            if (!verts || gotVerts >= meshVerts || houseFloats(&s, verts + gotVerts * 3, 3)) goto fail;
+            gotVerts++;
+        } else if (!strcmp(kind, "t")) {
+            int k, v;
+            if (!idx || gotIdx + 3 > meshIdx) goto fail;
+            for (k = 0; k < 3; k++) {
+                if (houseInt(&s, &v) || v < 0 || v >= meshVerts) goto fail;
+                idx[gotIdx++] = (unsigned)v;
+            }
+        }
+        /* anything else: a later version's item, skipped */
+    }
+    if (!sawHeader || gotVerts != meshVerts || gotIdx != meshIdx) goto fail;
+    if (verts && gevrHouseAddMesh(h, verts, meshVerts, idx, meshIdx) < 0) goto fail;
+    free(verts);
+    free(idx);
+    return 0;
+fail:
+    free(verts);
+    free(idx);
+    gevrHouseFree(h);
+    return -1;
+}
+
+int gevrHouseSave(const GevrHouse *h, const char *path)
+{
+    FILE *f = fopen(path, "wb");
+    int rc;
+    if (!f) return -1;
+    rc = gevrHouseWrite(h, f);
+    if (fclose(f) != 0) rc = -1;
+    return rc;
+}
+
+int gevrHouseLoad(GevrHouse *h, const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    int rc;
+    if (!f) { gevrHouseFree(h); return -1; }
+    rc = gevrHouseRead(h, f);
+    fclose(f);
+    return rc;
+}
+
+/* ---- questions ------------------------------------------------------------- */
+
+int gevrHousePointInRoom(const GevrHouse *h, int room, float x, float z)
+{
+    const GevrHouseRoom *r;
+    int i, j, inside = 0;
+    if (room < 0 || room >= h->roomCount) return 0;
+    r = &h->rooms[room];
+    for (i = 0, j = r->polyCount - 1; i < r->polyCount; j = i++) {
+        const float xi = r->poly[i][0], zi = r->poly[i][1], xj = r->poly[j][0], zj = r->poly[j][1];
+        if ((zi > z) != (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) inside = !inside;
+    }
+    return inside;
+}
+
+int gevrHouseRoomAt(const GevrHouse *h, float x, float y, float z)
+{
+    int i, best = -1;
+    for (i = 0; i < h->roomCount; i++) {
+        /* the floor under the point: at most 25 cm above it (a foot on it), and the highest such */
+        if (h->rooms[i].floorY > y + 0.25f || !gevrHousePointInRoom(h, i, x, z)) continue;
+        if (best < 0 || h->rooms[i].floorY > h->rooms[best].floorY) best = i;
+    }
+    return best;
+}
+
+float gevrHouseRoomArea(const GevrHouse *h, int room)
+{
+    const GevrHouseRoom *r;
+    float a = 0.0f;
+    int i, j;
+    if (room < 0 || room >= h->roomCount) return 0.0f;
+    r = &h->rooms[room];
+    for (i = 0, j = r->polyCount - 1; i < r->polyCount; j = i++)
+        a += r->poly[j][0] * r->poly[i][1] - r->poly[i][0] * r->poly[j][1];
+    return fabsf(a) * 0.5f;
+}
+
+int gevrHouseFloorLevels(const GevrHouse *h, float *levels, int max)
+{
+    float ys[GEVR_HOUSE_MAX_ROOMS];
+    int n = 0, i, j, out = 0;
+    for (i = 0; i < h->roomCount; i++) ys[n++] = h->rooms[i].floorY;
+    for (i = 1; i < n; i++) {   /* insertion sort, few rooms */
+        const float v = ys[i];
+        for (j = i; j > 0 && ys[j - 1] > v; j--) ys[j] = ys[j - 1];
+        ys[j] = v;
+    }
+    for (i = 0; i < n;) {
+        float sum = 0.0f;
+        int k = i;
+        while (k < n && ys[k] - ys[i] < 0.5f) sum += ys[k++];
+        if (out < max) levels[out] = sum / (float)(k - i);
+        out++;
+        i = k;
+    }
+    return out < max ? out : max;
+}
+
+void gevrHouseDescribe(const GevrHouse *h, char *out, int size)
+{
+    float levels[GEVR_HOUSE_MAX_ROOMS];
+    int doors = 0, windows = 0, i;
+    const int floors = gevrHouseFloorLevels(h, levels, GEVR_HOUSE_MAX_ROOMS);
+    for (i = 0; i < h->openingCount; i++) {
+        if (h->openings[i].kind == GEVR_HOUSE_WINDOW) windows++;
+        else doors++;
+    }
+    snprintf(out, (size_t)size, "%d rooms on %d floors, %d walls, %d doors, %d windows, %d furniture, %d mesh triangles",
+             h->roomCount, floors, h->wallCount, doors, windows, h->boxCount, h->meshIdxCount / 3);
+}
+
+/* ---- the live scan ----------------------------------------------------------- */
+
+static GevrHouse s_live;
+static unsigned s_liveRevision;
+static int s_scanRequested;
+
+const GevrHouse *gevrHouseLive(void) { return &s_live; }
+unsigned gevrHouseLiveRevision(void) { return s_liveRevision; }
+
+void gevrHouseSetLive(const GevrHouse *h)
+{
+    if (gevrHouseCopy(&s_live, h) == 0) s_liveRevision++;
+}
+
+void gevrHouseRequestScan(void) { s_scanRequested = 1; }
+int  gevrHouseScanRequested(void) { return s_scanRequested; }
