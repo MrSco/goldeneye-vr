@@ -22,6 +22,16 @@
 #include "gevr_settings.h"
 #include "net_match.h"
 
+#ifdef GEVR_HEADLESS
+/* The dedicated server has no online engine (port/vr is left out; server_host.c's
+ * gevrOnlineAvailable is 0): the folder never opens. */
+s32 gevrOnlineFolderIsOpen(void) { return 0; }
+void gevrOnlineFolderOpen(void) { }
+void gevrOnlineFolderClose(void) { }
+s32 gevrOnlineFolderTick(void) { return -1; }
+Gfx *gevrOnlineFolderDraw(Gfx *DL, s32 vx, s32 vy, s32 vw, s32 vh) { return DL; }
+#else
+
 extern void mpwatchPlayBeep(void);
 extern void vrSettingsSave(void);
 extern void vr_log(const char *fmt, ...);
@@ -604,3 +614,4 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL, s32 vx, s32 vy, s32 vw, s32 vh)
     return frontMpOptionsDraw(DL, 0, titles[s_sheet], shown, count, cursor, start,
                               s_sheet == ONLINE_HOST && gevrOnlineJoining(), info, vx, vy, vw, vh);
 }
+#endif

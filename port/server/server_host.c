@@ -445,6 +445,12 @@ void gevrLobbyGameTick(void)
 
 void gevrLobbySessionStopped(void) { }
 
+/* The online engine (port/vr/vr_launcher.cpp, port/include/gevr_online.h) is the
+ * clients'; the server hosts its one match and offers no Online folder. */
+int gevrOnlineAvailable(void) { return 0; }
+int gevrOnlineShowPending(void) { return 0; }
+int gevrOnlineInSession(void) { return 0; }
+
 /* A headset leaves for its Online folder; the server ends, and its manager starts the next one. */
 void gevrLeaveMatch(void)
 {
