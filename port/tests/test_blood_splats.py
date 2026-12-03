@@ -63,8 +63,8 @@ def main():
         "a body with no floor below stops looking (no endless traces on the Quest)"
     assert "#ifdef GEVR_HEADLESS\n#define BLOOD_ON 0" in blood and "VrBloodPatch)" not in blood, \
         "the dedicated server makes no splats"
-    create = blood[blood.index("static void bloodDecalCreate("):]
-    assert create.index("if (most > 32000.0f) return;") < create.index("memset(d, 0"), \
+    create = blood[blood.index("static int bloodDecalCreate("):]
+    assert create.index("if (most > 32000.0f) return 0;") < create.index("memset(d, 0"), \
         "a splat too far for a vertex leaves the slot's live one be"
     assert "void gevrExplosionCreateDecalOnProp(" in explosion, \
         "object splats go in the bullet holes' ring, on the object's matrix"
