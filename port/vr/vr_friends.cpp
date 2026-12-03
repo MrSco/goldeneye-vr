@@ -403,6 +403,12 @@ void gevrFriendsAnswerInvite(const GevrFriendInvite &invite, bool join) {
     if (join) gevrFriendsJoin(invite.lobby);
 }
 
+bool gevrFriendsHasPendingJoin(void) {
+    FILE *f = fopen(pendingJoinPath().c_str(), "r");
+    if (f) fclose(f);
+    return f != nullptr;
+}
+
 void gevrFriendsLoadPendingJoin(void) {
     FILE *f = fopen(pendingJoinPath().c_str(), "r");
     if (!f) return;

@@ -148,7 +148,7 @@ class Copy:
     def start(self, env):
         out = open(self.dir / 'out.txt', 'wb')
         flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-        self.proc = subprocess.Popen([str(self.dir / RUN_EXE), '--portable', '--hidden', '--input-script', 'script.txt'],
+        self.proc = subprocess.Popen([str(self.dir / RUN_EXE), '--portable', '--hidden', '--launcher', '--input-script', 'script.txt'],
                                      cwd=self.dir, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
 
     def alive(self):

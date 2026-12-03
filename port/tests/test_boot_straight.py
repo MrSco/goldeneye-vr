@@ -1,0 +1,97 @@
+"""Boot into the game (docs/in-game-launcher.md), played on the hidden PC build.
+
+  a. a ROM and nothing waiting: no launcher; the intros give way to the file
+     select (menu 5) on START;
+  b. no ROM: the launcher opens (its Add your ROM header);
+  c. a restart back to the launcher (gevr_resume.txt, as leaving an online
+     match writes it): the launcher opens, and the file is used up;
+  d. a join waiting (gevr_pending_join.txt, an invite or a link): the launcher
+     opens to take it;
+  e. a stale restart file (older than five minutes): ignored, straight in.
+Needs a PC build and the ROM, found as test_split_playtest.py finds them;
+without them it skips. Nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK).
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from test_split_playtest import find_build, find_rom
+
+EXE = 'GoldenEyeVR.exe'
+TO_FILES = '\n'.join(['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12000 pad start 100',
+                      '14000 pad start 100', '17000 quit']) + '\n'
+QUICK = '4000 quit\n'
+
+
+def run(build, rom, folder, script, files=None):
+    folder = Path(folder)
+    (folder / 'data').mkdir(parents=True)
+    shutil.copy2(build / EXE, folder / EXE)
+    for dll in build.glob('*.dll'):
+        shutil.copy2(dll, folder / dll.name)
+    if rom:
+        shutil.copy2(rom, folder / 'data' / 'ge.z64')
+    (folder / 'goldeneye.ini').write_text('[Video]\nDefaultWidth=640\nDefaultHeight=360\nDefaultFullscreen=0\n')
+    (folder / 'goldeneye-vr.ini').write_text('[VR]\nFrameRate=60\n')
+    (folder / 'script.txt').write_text(script)
+    for name, text in (files or {}).items():
+        (folder / name).write_text(text)
+    env = dict(os.environ, GEVR_TEST_LOOPBACK='1')
+    for k in ('GEVR_FRIENDS_URL', 'GEVR_LOBBY_URL', 'GEVR_REPORTS_URL'):
+        env[k] = 'http://127.0.0.1:9'
+    env['GEVR_UPDATES_URL'] = 'http://127.0.0.1:9/u'
+    flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+    with open(folder / 'out.txt', 'wb') as out:
+        try:
+            code = subprocess.run([str(folder / EXE), '--portable', '--hidden', '--input-script', 'script.txt'], cwd=folder,
+                                  env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags, timeout=120).returncode
+        except subprocess.TimeoutExpired:
+            code = 'timeout'
+    text = ''
+    for name in ('vr_debug.txt', 'gevr.log', 'out.txt'):
+        p = folder / name
+        if p.exists():
+            text += p.read_text(errors='replace')
+    return code, text
+
+
+def main():
+    build, rom = find_build(), find_rom()
+    if not build or not rom:
+        print('SKIP: needs a PC build and the ROM (GEVR_PC_BUILD, GEVR_GE_ROM)')
+        return 0
+    temp = Path(tempfile.mkdtemp(prefix='gevr-boot-'))
+    failed = []
+
+    def check(name, ok, detail=''):
+        print(('PASS ' if ok else 'FAIL ') + name + (f' ({detail})' if detail else ''), flush=True)
+        if not ok:
+            failed.append(name)
+
+    now = int(time.time())
+    code, log = run(build, rom, temp / 'straight', TO_FILES)
+    check('a. a ROM: no launcher', 'launcher: not needed' in log and 'launcher: open' not in log, f'exit {code}')
+    check('a. START reaches the file select', 'menu=5' in log)
+    code, log = run(build, None, temp / 'norom', QUICK)
+    check('b. no ROM: the launcher opens', 'launcher: open' in log and '(rom none)' in log, f'exit {code}')
+    code, log = run(build, rom, temp / 'resume', QUICK, {'gevr_resume.txt': f'launcher {now}\n'})
+    check('c. a restart to the launcher opens it', 'launcher: open' in log and 'resume: restarted to launcher' in log)
+    check('c. the restart file is used up', not (temp / 'resume' / 'gevr_resume.txt').exists())
+    code, log = run(build, rom, temp / 'join', QUICK, {'gevr_pending_join.txt': f'ABCD2345 {now}\n'})
+    check('d. a join waiting opens the launcher', 'launcher: open' in log)
+    code, log = run(build, rom, temp / 'stale', QUICK, {'gevr_resume.txt': f'launcher {now - 3600}\n'})
+    check('e. a stale restart file is ignored', 'launcher: not needed' in log and 'launcher: open' not in log)
+    if failed:
+        print(f'run folders kept: {temp}')
+    else:
+        shutil.rmtree(temp, ignore_errors=True)
+    print('FAIL' if failed else 'PASS: the game boots straight in, and the launcher opens only when something needs it')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

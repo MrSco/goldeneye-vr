@@ -9,6 +9,7 @@
 #include "gevr_sync_ui.h"
 #include "gevr_bean_ce.h"
 #include "gevr_oddjobhat.h"
+#include "gevr_resume.h"
 #ifdef GEVR_WEB
 #include "web_platform.h"
 #endif
@@ -391,6 +392,7 @@ extern "C" void vrSettingsFlush(void);   // vr_settings.cpp: a save on its write
 extern "C" void gevrRestartToLauncher(void)
 {
     vrSettingsFlush();   // the new run reads the settings file
+    gevrResumeSet(GEVR_RESUME_LAUNCHER);   // the game boots straight in otherwise
     if (!gevrAndroidJava) {
         vr_log("launcher: no restart without MainActivity");
         return;
@@ -451,6 +453,7 @@ extern "C" void vr_shutdown(void);
 extern "C" void gevrRestartToLauncher(void)
 {
     vrSettingsFlush();   // the new run reads the settings file
+    gevrResumeSet(GEVR_RESUME_LAUNCHER);   // the game boots straight in otherwise
     vr_log("launcher: restarting into the launcher");
     pcRestartSelf();
 }
@@ -3895,6 +3898,56 @@ struct GevrLauncherRunState {
     bool reportCrash = false;
     GevrLauncherTabs launcherTabs;
     Uint32 lastReportPoll = 0;
+    bool askSaves = false;   // opened for the save check's question: it asks at once
+
+    /*
+     * Boot into the game (docs/in-game-launcher.md): the game starts at its own
+     * front end, and this launcher opens only for what still needs it before the
+     * game's menus take it over: a first run without a good ROM, a restart back
+     * to it (leaving an online match, the panel's Back to launcher), a join
+     * waiting (an invite or a link), a crash report to offer, or a save on
+     * another device to ask about. Called once the ini is loaded.
+     */
+    bool launcherWanted() {
+        if (active.empty() || !activeInfo.good) return true;
+#ifdef GEVR_PC
+        if (sysArgCheck("--launcher")) return true;   // tools that drive it (its net hook, its pointer)
+#endif
+        if (gevrResumeIs(GEVR_RESUME_LAUNCHER)) return true;
+        if (gevrFriendsHasPendingJoin()) return true;
+#ifdef GEVR_WEB
+        if (gevrWebGetJoinCode()[0] || gevrWebGetWatchCode()[0]) return true;
+#endif
+        if (gevrJavaString("reportStatus") == "offer") return true;
+        if (gevrSyncSaveCheckNeeded()) {
+            /* the START check, at boot: asked only when there's something to ask;
+             * a slow look is let go, as its Play now would */
+            gevrSyncSaveCheckBegin();
+            GevrSyncSaveCheck chk;
+            int st = GEVR_SAVECHECK_CHECKING;
+            for (int i = 0; i < 60 && (st = gevrSyncSaveCheckPoll(&chk)) == GEVR_SAVECHECK_CHECKING; i++) SDL_Delay(50);
+            if (st == GEVR_SAVECHECK_NEWER || st == GEVR_SAVECHECK_FAILED) {
+                askSaves = true;
+                return true;
+            }
+            gevrSyncSaveCheckDone();
+        }
+        return false;
+    }
+
+    /* what the launcher's run does for the game without it (init, step's first
+     * frame, shutdown) */
+    void bootStraight() {
+        appVersion = gevrUpdaterStatus().installed;
+        char localVerStr[32];
+        snprintf(localVerStr, sizeof(localVerStr), "v%s (%.7s)", appVersion.c_str(), gevrBuildId);
+        netSetLocalAppVersion(localVerStr);
+        gevrUpdaterCommand("check");
+        vr_apply_refresh_rate();
+        gevrTexpackStartEarly();   // index the chosen pack while the game boots
+        vr_log("launcher: not needed, v%s build %s booting into the game (rom %s)", appVersion.c_str(), gevrBuildId,
+               active.c_str());
+    }
 
     void scan() {
         importSummaryShown = false;
@@ -3994,6 +4047,13 @@ struct GevrLauncherRunState {
             return false;
         }
 #endif
+        scan();
+        gevrVrPumpBegin();   // the ini, as the launcher's first frame would load it
+        gevrVrPumpEnd();
+        if (!launcherWanted()) {
+            bootStraight();
+            return false;
+        }
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
         ImGuiIO &io = ImGui::GetIO();
@@ -4056,7 +4116,6 @@ struct GevrLauncherRunState {
                 campaignFail = text;
             }
         }
-        scan();
 
         last = SDL_GetTicks();
         appVersion = gevrUpdaterStatus().installed;
@@ -4798,6 +4857,10 @@ struct GevrLauncherRunState {
          */
         {
             static bool s_saveChecked = false;   // asked once per START
+            if (askSaves) {   // opened at boot for this question
+                askSaves = false;
+                start = true;
+            }
             if (start && !s_injectStart && !s_saveChecked && gevrSyncSaveCheckNeeded()) {
                 start = false;
                 s_saveChecked = true;

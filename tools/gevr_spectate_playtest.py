@@ -66,7 +66,7 @@ class Copy:
 
     def start(self, env):
         out = open(self.folder / 'out.txt', 'wb')
-        self.proc = subprocess.Popen([str(self.folder / RUN_EXE), '--portable', '--hidden', '--input-script', 'script.txt'],
+        self.proc = subprocess.Popen([str(self.folder / RUN_EXE), '--portable', '--hidden', '--launcher', '--input-script', 'script.txt'],
                                      cwd=self.folder, env=env, stdout=out, stderr=subprocess.STDOUT,
                                      creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 

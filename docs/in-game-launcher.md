@@ -65,7 +65,18 @@ and options live in the game's menus. One release at the end.
    Online it is just a wider view, as 16:9 already is.
    `tools/gevr_fit_playtest.py` plays it.
 5. Boot into the game, then delete the launcher.
+   - **Done: the boot.** Every platform boots to the title; the launcher opens
+     only for what still needs it (`vr_launcher.cpp` launcherWanted): no
+     good ROM, a restart back to it (`gevr_resume.h`, leaving an online
+     match), a join waiting, a crash report to offer, a newer save on
+     another device (the START save check, run at boot, asks only then), or
+     `--launcher`. `port/tests/test_boot_straight.py` plays each.
+   - Not yet in the game: the unranked warning at START (ghost race, the
+     speedrun timer), the failed-campaign note, the crash report offer.
 6. Custom characters and photos.
+7. **Sync on the web** (owner, 2026-12-03: every platform has the same
+   features): the cross-platform sync's Google Drive, which the web build
+   lacks (`gevr_sync.h` stubs it out), with a browser transport.
 
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 

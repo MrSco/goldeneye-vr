@@ -149,8 +149,9 @@ port/tests/pc_lobby_native.cpp). Checked against lobbies.goldeneyevr.com:
 the public list, a private lobby hosted and removed on quit, and a second PC
 copy joining it by code (ICE, ENet, slot, clock sync, voice open). The
 other services follow it (see **Services** below); LAN and direct-address
-play need no Java. `--boot-stage` and `--no-launcher` skip
-the launcher. Open: the Play page still offers "Stereo VR" (meaningless
+play need no Java. The game boots straight in (docs/in-game-launcher.md);
+`--boot-stage` and `--no-launcher` skip the launcher's checks too, and
+`--launcher` opens it (the tools that drive its net hook or pointer). Open: the Play page still offers "Stereo VR" (meaningless
 until PCVR); the Haptics page is empty (no Touch controllers).
 
 **Services** (P3): the Java services ported line for line into `port/pc/`,

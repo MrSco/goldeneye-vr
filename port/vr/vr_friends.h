@@ -81,6 +81,7 @@ const std::string &gevrFriendsJoinCode(void);
 bool gevrFriendsSavePendingJoin(const std::string &lobbyCode);
 /* The launcher's start: a join saved in a mission. */
 void gevrFriendsLoadPendingJoin(void);
+bool gevrFriendsHasPendingJoin(void);   // a join link or an invite waiting for the launcher
 /* The last notice or error while it is fresh (10 s), or "". */
 const char *gevrFriendsFreshMessage(void);
 /* The privacy settings (VrFriendsShowDetail, VrFriendsAppearOffline,
