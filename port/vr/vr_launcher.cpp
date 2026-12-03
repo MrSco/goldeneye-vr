@@ -5038,7 +5038,9 @@ static void gevrSpectateControlsPage(const ImVec4 &gold)
         gevrSpectateRow("Back out a step", kBack.c_str(), pBack.c_str());
         gevrSpectateRow("Orbit, tilt, pan", "right drag, look keys; walk keys", "right stick; left stick");
         gevrSpectateRow("Zoom", "mouse wheel", "triggers");
-        gevrSpectateRow("Clean HUD", bound(GEVR_CK_SPEC_HUD, 0).c_str(), bound(GEVR_CK_SPEC_HUD, 1).c_str());
+        /* one row for both: a row more scrolled the page */
+        gevrSpectateRow("Clean HUD; floor", (bound(GEVR_CK_SPEC_HUD, 0) + "; " + bound(GEVR_CK_SPEC_FLOOR, 0)).c_str(),
+                        (bound(GEVR_CK_SPEC_HUD, 1) + "; " + bound(GEVR_CK_SPEC_FLOOR, 1)).c_str());
         ImGui::EndTable();
     }
     ImGui::TextDisabled("Rebind them on Keyboard & mouse and Gamepad, under \"Watching a match\".");
@@ -5055,7 +5057,7 @@ static void gevrSpectateControlsPage(const ImVec4 &gold)
         gevrSpectateRow("Next / previous", "A / B", "A / B");
         gevrSpectateRow("The arena again", "trigger off the players, left stick", "X: the Diorama");
         gevrSpectateRow("Orbit, size, pan", "sticks; both grips: the table", "");
-        gevrSpectateRow("Clean HUD", "Y", "Y");
+        gevrSpectateRow("Clean HUD; floor", "Y; right stick click", "Y");
         ImGui::EndTable();
     }
 #endif

@@ -147,7 +147,10 @@ void drawLabels(ImDrawList *dl, const GevrSpecHud &h, const Pic &pic, float s)
         if (big) snprintf(stats, sizeof(stats), "%d K  %d D  %d PTS", r.kills, r.losses, r.points);
         const float sfs = 13.0f * s;
         const float sh = stats[0] ? sfs + 2.0f * s : 0.0f;
-        const float nameW = textW(fs, r.name), statW = stats[0] ? textW(sfs, stats) : 0.0f;
+        /* on a floor over the one cut at (their body is cut away with the roofs): "^" */
+        char nameShown[32];
+        snprintf(nameShown, sizeof(nameShown), "%s%s", r.above ? "^ " : "", r.name);
+        const float nameW = textW(fs, nameShown), statW = stats[0] ? textW(sfs, stats) : 0.0f;
         const float tw = nameW > statW ? nameW : statW;
         const float px = 7.0f * s, py = 3.0f * s;
         ImVec2 a(at.x - tw * 0.5f - px, at.y - fs - sh - py * 2.0f), b(at.x + tw * 0.5f + px, at.y);
@@ -167,7 +170,7 @@ void drawLabels(ImDrawList *dl, const GevrSpecHud &h, const Pic &pic, float s)
         dl->AddRectFilled(a, b, r.followed ? IM_COL32(40, 32, 6, 215) : IM_COL32(8, 10, 14, 185), 6.0f * s);
         dl->AddRect(a, b, r.hovered ? kWhite : r.followed ? kGold : alpha(teamColour(r.team), 0.75f), 6.0f * s, 0,
                     (r.hovered ? 2.0f : 1.3f) * s);
-        text(dl, fs, ImVec2(at.x - textW(fs, r.name) * 0.5f, a.y + py), r.followed ? kGold : kWhite, r.name);
+        text(dl, fs, ImVec2(at.x - textW(fs, nameShown) * 0.5f, a.y + py), r.followed ? kGold : r.above ? kDim : kWhite, nameShown);
         if (stats[0]) text(dl, sfs, ImVec2(at.x - textW(sfs, stats) * 0.5f, a.y + py + fs + 2.0f * s), alpha(kWhite, 0.85f), stats);
         // a stem down to the head
         dl->AddLine(ImVec2(at.x, b.y), ImVec2(at.x, at.y + 6.0f * s), r.followed ? kGold : alpha(kWhite, 0.6f), 1.5f * s);
@@ -281,6 +284,8 @@ extern "C" void flatSpectatorDraw(int winW, int winH)
             const char *t = "SPECTATING";
             textShadow(dl, 22.0f * s, ImVec2(pic.x + 18.0f * s, pic.y + 16.0f * s), kGold, t);
             text(dl, 15.0f * s, ImVec2(pic.x + 19.0f * s, pic.y + 42.0f * s), kDim, "The whole arena. Pick a player to follow.");
+            /* floors over floors: which one the arena is cut at (gevrSpecFloorNext steps it) */
+            if (h.floor[0]) text(dl, 15.0f * s, ImVec2(pic.x + 19.0f * s, pic.y + 62.0f * s), kGold, h.floor);
         }
         drawPrompts(dl, h, pic, s);
     } else {

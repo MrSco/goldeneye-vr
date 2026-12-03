@@ -73,6 +73,7 @@ map was quiet. Voice chat stays at full volume for a spectator, with direction.
 | Pan | walk keys; middle drag | left stick | left stick |
 | Zoom | wheel | triggers | right stick |
 | Clean HUD (recording) | H | Back | Y |
+| Next floor up (the arena) | F | X | right stick click |
 
 At the arena, Back once more frames the view again (where the players have been).
 The flat bindings are `CK_SPEC_*` (`port/include/input.h`), read only while
@@ -105,6 +106,16 @@ show a pad's binds in its own names too.
   scales in). The flat arena frames the ground the players have covered and is cut
   at the floor most of them stand on, a new one taken once it has held two seconds
   (`gevrSpecArenaFloor`), not at the floor of whoever the spectator rides along with.
+- **Floors over floors** (owner, 2026-12-02: "the second floors aren't handled well in
+  diorama modes... since we don't have a player in world view it doesn't know what floor
+  we are looking at"): the floors the players have stood on this stage are kept, a
+  storey (1.5 m) apart, lowest first; one counts once someone has stood within 40 cm of
+  a height for a second and a half, so a stair climbed is not one. The floor key
+  (`CK_SPEC_FLOOR`, a headset's short right stick click) cuts the whole arena at the
+  next floor up, past the top the lowest (`gevrSpecFloorNext`); from a player followed,
+  the arena at the floor over theirs. The HUD says which ("Floor 2 of 3"), and a player
+  on a floor over the cut is named with a "^" (their body is cut away with the roofs).
+  Backing out at the arena (framed afresh) gives it the players' floor again.
 - **A player's eyes**: on a flat screen the spectator takes the watched player's
   view every frame (`netSpectatorTakeView`) and their gun in hand; no mouse look,
   no aim, no crosshair or radar of its own (`input.c` keeps only START).

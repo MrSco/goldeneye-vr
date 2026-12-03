@@ -280,6 +280,52 @@ int main(void) {
         CHECK(fabsf(y - 300) < 5.0f, "held two seconds, the new floor is taken");
     }
 
+    /* 7b. floors over floors (owner, 2026-12-02: the Diorama could not tell which floor
+     * was wanted): the floors the players have stood on, the arena stepped through them */
+    {
+        float y = -1;
+        char t[32];
+        GevrSpecHud h;
+        s_feet[0] = 0; s_pos[0][1] = 60;   /* Alpha back down; Bravo and Charlie up a storey */
+        for (int i = 0; i < 100; i++) frame();
+        CHECK(gevrSpecFloorText(t, sizeof(t)) && !strcmp(t, "FLOOR 2 OF 2"), "two floors stood on; the arena cut at the upper, where most are");
+        /* a stair climbed is no floor: under a second and a half at one height */
+        s_feet[1] = 150; s_pos[1][1] = 210;
+        for (int i = 0; i < 40; i++) frame();
+        s_feet[1] = 300; s_pos[1][1] = 360;
+        for (int i = 0; i < 5; i++) frame();
+        CHECK(gevrSpecFloorText(t, sizeof(t)) && !strcmp(t, "FLOOR 2 OF 2"), "passing a height on the stairs makes no floor");
+        /* the next floor up from the top: the lowest */
+        gevrSpecFloorNext();
+        CHECK(gevrSpecArenaFloor(&y) && fabsf(y) < 1.0f && gevrSpecFloorText(t, sizeof(t)) && !strcmp(t, "FLOOR 1 OF 2"),
+              "past the top floor, the lowest");
+        gevrSpecHudGet(&h);
+        int aboveAll = 1, alphaAbove = 0;
+        for (int i = 0; i < h.rows; i++) {
+            if (h.row[i].slot == 0) alphaAbove = h.row[i].above;
+            else aboveAll &= h.row[i].above;
+        }
+        CHECK(aboveAll && !alphaAbove && !strcmp(h.floor, "Floor 1 of 2"),
+              "the players over the floor cut at are marked above (their bodies are cut away); the HUD says which floor");
+        for (int i = 0; i < 300; i++) frame();
+        CHECK(gevrSpecArenaFloor(&y) && fabsf(y) < 1.0f, "a floor picked holds, though most stand on another");
+        press(CK_SPEC_FLOOR);
+        CHECK(gevrSpecArenaFloor(&y) && fabsf(y - 300) < 1.0f, "the floor key steps up a floor");
+        press(CK_SPEC_FLOOR);
+        CHECK(gevrSpecArenaFloor(&y) && fabsf(y) < 1.0f, "and round to the lowest");
+        /* following a player, the floor key goes to the arena at the floor over theirs */
+        gevrSpecFocus(0);
+        CHECK(!gevrSpecArena(), "following Alpha");
+        gevrSpecFloorNext();
+        CHECK(gevrSpecArena() && gevrSpecArenaFloor(&y) && fabsf(y - 300) < 1.0f, "from a player followed: the arena, a floor over theirs");
+        gevrSpecFloorNext();
+        /* backing out at the arena: framed afresh, the players' floor again */
+        gevrSpecBack();
+        CHECK(gevrSpecArenaFloor(&y) && fabsf(y - 300) < 1.0f, "backed out at the arena, the floor is the players' again");
+        s_feet[0] = 300; s_pos[0][1] = 360;
+        frame();
+    }
+
     /* 8. a headset: the Diorama whatever the Play mode, a figure brought to the face */
     {
         g_gevrStereo = 1;
@@ -447,6 +493,6 @@ int main(void) {
     if (fails) { printf("%d failed\n", fails); return 1; }
     printf("PASS: spectator (starts at the Diorama on every screen, a click follows and a second goes into "
            "their eyes, one right click one step, GoldenEye's handedness and picking, prompts by device, "
-           "the arena's floor, a headset's grab to the face, its pointer, active hand's laser, name tag, trigger, pluck and framing, its eyes on a screen)\n");
+           "the arena's floor, floors stepped through, a headset's grab to the face, its pointer, active hand's laser, name tag, trigger, pluck and framing, its eyes on a screen)\n");
     return 0;
 }

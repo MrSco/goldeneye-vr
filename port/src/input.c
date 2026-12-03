@@ -590,7 +590,8 @@ static const char *ckNames[CK_TOTAL_COUNT] = {
         "SPEC_NEXT",
         "SPEC_PREV",
         "SPEC_BACK",
-        "SPEC_HUD"
+        "SPEC_HUD",
+        "SPEC_FLOOR"
 };
 
 static const char *vkPunctNames[] = {
@@ -704,6 +705,7 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
             { CK_SPEC_PREV,     SDL_SCANCODE_Q,      0                   },
             { CK_SPEC_BACK,     SDL_SCANCODE_BACKSPACE, VK_MOUSE_X1      },
             { CK_SPEC_HUD,      SDL_SCANCODE_H,      0                   },
+            { CK_SPEC_FLOOR,    SDL_SCANCODE_F,      0                   },
     };
 
     static const u32 pcjoybinds[][2] = {
@@ -728,6 +730,7 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
             { CK_SPEC_PREV,   SDL_CONTROLLER_BUTTON_LEFTSHOULDER },
             { CK_SPEC_BACK,   SDL_CONTROLLER_BUTTON_B        },
             { CK_SPEC_HUD,    SDL_CONTROLLER_BUTTON_BACK     },
+            { CK_SPEC_FLOOR,  SDL_CONTROLLER_BUTTON_X        },
     };
 #else
     static const u32 pckbbinds[][3] = {
@@ -4139,6 +4142,17 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                         vrSettingsSave();
                         gevrNotifyModeChange(VrMrSpectatorCleanHud ? "Clean HUD: On" : "Clean HUD: Off");
                     }
+                    {
+                        /* a short right stick click at the table: the next floor up
+                         * (gevrSpecFloorNext). On release, as the crouch's: held a second
+                         * it is the view switch, with the left one the recentre. */
+                        static bool rWas = false, rSpoilt = false;
+                        static u32 rAt = 0;
+                        if (rclick && !rWas) { rAt = now; rSpoilt = false; }
+                        if (rclick && (lclick || leftGrip || rightGrip)) rSpoilt = true;
+                        if (!rclick && rWas && !rSpoilt && now - rAt < 700 && atTable) gevrSpecFloorNext();
+                        rWas = rclick;
+                    }
                     specAWas = aDown;
                     specBWas = bDown;
                     specViewKeyWas = xDown;
@@ -6291,7 +6305,7 @@ void inputSpecRead(GevrSpecInput *in)
         prevHeld = 0;
         return;
     }
-    for (u32 a = 0; a <= CK_SPEC_HUD - CK_SPEC_SELECT; a++) {
+    for (u32 a = 0; a <= CK_SPEC_FLOOR - CK_SPEC_SELECT; a++) {
         if (inputBindPressed(0, CK_SPEC_SELECT + a)) held |= 1u << a;
     }
     in->held = held;

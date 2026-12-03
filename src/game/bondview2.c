@@ -19725,8 +19725,14 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
             extern int netSlotReady(int slot);
             extern int netGetLocalSlot(void);
             const char *join = netSlotReady(netGetLocalSlot()) ? "PLAYING THE NEXT ROUND" : "MENU: PLAY NEXT ROUND";
+            extern int gevrSpecFloorText(char *out, int size);
+            char floor[24];
+            const int floors = gevrSpecFloorText(floor, sizeof(floor));
             if (gevrSpecArena() || !followed)
-                snprintf(label, sizeof(label), "THE WHOLE ARENA\nPOINT + TRIGGER: FOLLOW\nPOINT + GRIP, PULL: EYES\nA/B: PLAYERS  X: EYES  Y: HUD\n%s", join);
+                /* with floors over floors, which one the arena is cut at, and the click
+                 * that steps it (gevr_spectator.c gevrSpecFloorNext) */
+                snprintf(label, sizeof(label), "THE WHOLE ARENA%s%s\nPOINT + TRIGGER: FOLLOW\nPOINT + GRIP, PULL: EYES\nA/B: PLAYERS  X: EYES  Y: HUD\n%s%s",
+                         floors ? " - " : "", floors ? floor : "", floors ? "R-STICK CLICK: NEXT FLOOR\n" : "", join);
             else
             {
                 /* their card, as a flat screen's (owner, 2026-12-02: the trigger "to get

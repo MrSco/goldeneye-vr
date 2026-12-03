@@ -107,6 +107,20 @@ static int s_rightConsumed;       /* the right button's press already did its wo
 static int s_floorValid;
 static float s_floor, s_floorCandidate;
 static u64 s_floorCandidateUs;
+/* The floors the players have stood on this stage, a storey apart, lowest first: the
+ * spectator steps the arena's cut through them (gevrSpecFloorNext; owner, 2026-12-02:
+ * "the second floors aren't handled well in diorama modes... since we don't have a
+ * player in world view it doesn't know what floor we are looking at"). A floor counts
+ * once someone has stood within 40 cm of one height for a second and a half, so a
+ * stair climbed is not one. Picked, the arena is cut there until framed afresh. */
+#define SPEC_FLOORS 8
+#define SPEC_STOREY 150.0f    /* world units (cm): two floors closer than this are one */
+static float s_floors[SPEC_FLOORS];
+static int s_floorCount, s_floorsStage = -1;
+static float s_standY[GEVR_MAX_PLAYERS];
+static u64 s_standUs[GEVR_MAX_PLAYERS];
+static int s_floorPicked;     /* the spectator chose the floor */
+static float s_floorPick;
 
 /* the Diorama camera (gevrSpecNoteCamera) */
 static int s_camOk;
@@ -116,6 +130,8 @@ static float s_cam[3], s_fwd[3], s_right[3], s_upv[3], s_tanY = 0.577f, s_aspect
 static int s_rowCount;
 static int s_rowSlot[GEVR_SPEC_ROWS];
 static float s_rowRect[GEVR_SPEC_ROWS][4];
+
+static int specAboveCut(float feetY);
 
 static void specToast(const char *text) {
     snprintf(s_toast, sizeof(s_toast), "%s", text);
@@ -185,8 +201,10 @@ void gevrSpecBack(void) {
     } else if (!s_arena) {
         gevrSpecFocus(-1);
     } else {
-        /* the arena already: framed again, as it was at the start */
+        /* the arena already: framed again, as it was at the start, its floor the
+         * players' again */
         s_userFramed = s_userZoomed = 0;
+        s_floorPicked = 0;
         specToast("View reset");
     }
 }
@@ -464,14 +482,19 @@ static void specVrTags(int ok) {
         float feet[3], top[3], eye[3], feetY;
         int alive = 0;
         if (!gevrSpecPlayerPos(slot, eye, &feetY, &alive) || !alive || !specVrFigure(slot, feet, top)) continue;
-        const int style = slot == pointed ? SPEC_TAG_POINTED : slot == followed ? SPEC_TAG_FOLLOWED : SPEC_TAG_PLAIN;
+        const int above = specAboveCut(feetY);
+        const int style = slot == pointed ? SPEC_TAG_POINTED : slot == followed ? SPEC_TAG_FOLLOWED
+                        : above ? SPEC_TAG_OFF_FLOOR : SPEC_TAG_PLAIN;
         if (VrMrSpectatorCleanHud && style != SPEC_TAG_POINTED) continue;
-        const char *name = netGetSlotName(slot);
+        const char *slotName = netGetSlotName(slot);
+        char name[32];
+        /* on a floor over the cut: "^" before the name (their body is cut away) */
+        snprintf(name, sizeof(name), "%s%s", above ? "^ " : "", slotName ? slotName : "Player");
         char stats[28] = "";
         if (style != SPEC_TAG_PLAIN) specStatsLine(slot, stats, sizeof(stats));
         const int team = netGetActiveSlotTeam(slot);
         top[1] += 0.02f;
-        vr_mr_spectator_tag_add(top, name ? name : "Player", stats, style,
+        vr_mr_spectator_tag_add(top, name, stats, style,
                                 team == NET_TEAM_RED ? 0 : team == NET_TEAM_BLUE ? 1 : -1);
     }
 }
@@ -535,6 +558,7 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
             if (pointed < 0 && s_arena) {
                 /* the arena already: framed afresh, as it was at the start */
                 s_userFramed = s_userZoomed = 0;
+                s_floorPicked = 0;
                 gevrNotifyModeChange("Whole arena");
             } else {
                 gevrSpecFocus(pointed);
@@ -694,6 +718,7 @@ static void specFlatInput(float dt) {
             }
         }
         if (SPEC_PRESSED(&in, CK_SPEC_VIEW)) gevrSpecJumpIn(s_arena && s_hover >= 0 ? s_hover : -1);
+        if (SPEC_PRESSED(&in, CK_SPEC_FLOOR)) gevrSpecFloorNext();
         if (SPEC_PRESSED(&in, CK_SPEC_NEXT)) gevrSpecStep(1);
         if (SPEC_PRESSED(&in, CK_SPEC_PREV)) gevrSpecStep(-1);
         if (SPEC_PRESSED(&in, CK_SPEC_BACK)) gevrSpecBack();
@@ -718,9 +743,88 @@ static void specFlatInput(float dt) {
 /* the floor the Diorama is cut at: the player followed's own (0, the game's), or in
  * the arena the one most players stand on */
 int gevrSpecArenaFloor(float *y) {
-    if (!s_was || !s_arena || !s_floorValid) return 0;
+    if (!s_was || !s_arena) return 0;
+    if (s_floorPicked) { *y = s_floorPick; return 1; }
+    if (!s_floorValid) return 0;
     *y = s_floor;
     return 1;
+}
+
+/* the floor the Diorama is cut at now: the arena's, or the player followed's feet */
+static int specCutFloor(float *y) {
+    if (gevrSpecArenaFloor(y)) return 1;
+    float eye[3];
+    int alive;
+    const int following = netSpectatorFollowing();
+    return !s_arena && following >= 0 && gevrSpecPlayerPos(following, eye, y, &alive);
+}
+
+/* which of the floors seen that is (1 the lowest), 0 none near it */
+static int specFloorIndex(float y) {
+    for (int i = 0; i < s_floorCount; i++) if (fabsf(s_floors[i] - y) < SPEC_STOREY * 0.66f) return i + 1;
+    return 0;
+}
+
+/* "FLOOR 2 OF 3" for the HUD, "" while one floor is all there is */
+int gevrSpecFloorText(char *out, int size) {
+    float y;
+    if (!out || size <= 0) return 0;
+    out[0] = '\0';
+    if (s_floorCount < 2 || !specCutFloor(&y)) return 0;
+    const int at = specFloorIndex(y);
+    if (at <= 0) return 0;
+    snprintf(out, size, "FLOOR %d OF %d", at, s_floorCount);
+    return 1;
+}
+
+static void specNoteFloor(float y) {
+    int i;
+    for (i = 0; i < s_floorCount; i++) if (fabsf(s_floors[i] - y) < SPEC_STOREY) return;
+    if (s_floorCount >= SPEC_FLOORS) return;
+    for (i = s_floorCount; i > 0 && s_floors[i - 1] > y; i--) s_floors[i] = s_floors[i - 1];
+    s_floors[i] = y;
+    s_floorCount++;
+}
+
+static void specTrackFloors(void) {
+    const int stage = bossGetStageNum();
+    const u64 now = sysGetMicroseconds();
+    if (stage != s_floorsStage) { s_floorsStage = stage; s_floorCount = 0; s_floorPicked = 0; }
+    for (int slot = 0; slot < GEVR_MAX_PLAYERS; slot++) {
+        float eye[3], feetY;
+        int alive;
+        if (!netSpectatorCanWatch(slot) || !gevrSpecPlayerPos(slot, eye, &feetY, &alive) || !alive) { s_standUs[slot] = 0; continue; }
+        if (!s_standUs[slot] || fabsf(feetY - s_standY[slot]) > 40.0f) { s_standY[slot] = feetY; s_standUs[slot] = now; continue; }
+        if (now - s_standUs[slot] > 1500000ull) specNoteFloor(s_standY[slot]);
+    }
+}
+
+/* the next floor up from the one cut at, past the top the lowest: the whole arena cut
+ * there (a player followed is left for it) */
+void gevrSpecFloorNext(void) {
+    float base;
+    if (!s_was || s_view != GEVR_SPEC_DIORAMA) return;
+    char note[32];
+    if (s_floorCount < 2) {
+        snprintf(note, sizeof(note), "One floor");
+    } else {
+        if (!specCutFloor(&base)) base = s_floors[0] - SPEC_STOREY;
+        int next = 0;
+        for (int i = 0; i < s_floorCount; i++) if (s_floors[i] > base + SPEC_STOREY * 0.66f) { next = i; break; }
+        s_floorPicked = 1;
+        s_floorPick = s_floors[next];
+        if (!s_arena) gevrSpecFocus(-1);
+        snprintf(note, sizeof(note), "Floor %d of %d", next + 1, s_floorCount);
+    }
+    if (specHeadset()) gevrNotifyModeChange(note);
+    else specToast(note);
+}
+
+/* a player standing a storey or more over the floor cut at: their body is cut away
+ * with the roofs, so their name says they are above */
+static int specAboveCut(float feetY) {
+    float cut;
+    return specCutFloor(&cut) && feetY > cut + SPEC_STOREY;
 }
 
 static void specTrackFloor(float dt) {
@@ -835,6 +939,9 @@ void gevrSpecFrame(void) {
         s_boxValid = 0;
         s_vrScaleGoal = 0.0f;
         s_floorValid = 0;
+        s_floorPicked = 0;
+        s_floorCount = 0;
+        s_floorsStage = -1;
         s_rightConsumed = 0;
         vr_mr_spectator_session(1);   /* its own table size, roofs and placement */
         sysLogPrintf(LOG_NOTE, "spectator: watching, from the Diorama (%s)", g_gevrStereo ? "headset" : "flat screen");
@@ -854,6 +961,7 @@ void gevrSpecFrame(void) {
      * moved to the player followed, or (a flat screen's arena) to where the players have been */
     specTrackPlayers();
     specTrackFloor(dt);
+    specTrackFloors();
     if (dio) {
         float eye[3], feetY;
         int alive;
@@ -951,6 +1059,7 @@ void gevrSpecHudGet(GevrSpecHud *h) {
         if (gevrSpecPlayerPos(slot, eye, &feetY, &r->alive)) {
             const float over[3] = { eye[0], eye[1] + 45.0f, eye[2] };
             r->shown = s_view == GEVR_SPEC_DIORAMA && r->alive && gevrSpecProject(over, &r->u, &r->v);
+            r->above = s_view == GEVR_SPEC_DIORAMA && specAboveCut(feetY);
         }
     }
     /* best first: points, then fewer losses */
@@ -963,6 +1072,10 @@ void gevrSpecHudGet(GevrSpecHud *h) {
         }
     }
     gevrPauseMatchClock(h->clock, sizeof(h->clock));
+    if (s_view == GEVR_SPEC_DIORAMA && gevrSpecFloorText(h->floor, sizeof(h->floor))) {
+        /* the HUD font's capitals, the overlay's own case */
+        for (char *c = h->floor + 1; *c; c++) if (*c >= 'A' && *c <= 'Z') *c = (char)(*c - 'A' + 'a');
+    }
     {
         const int idx = netStageIndexOf((uint8_t)bossGetStageNum());
         const char *stage = idx >= 0 ? netStageName(idx) : NULL;
@@ -999,6 +1112,7 @@ void gevrSpecHudGet(GevrSpecHud *h) {
             if (!s_arena) specPrompt(h, "R-Click", "Whole arena");
         }
         specPrompt(h, inputPromptName(CK_SPEC_VIEW), "Player view");
+        if (s_arena && s_floorCount > 1) specPrompt(h, inputPromptName(CK_SPEC_FLOOR), "Floor");
     } else {
         specPromptPair(h, CK_SPEC_NEXT, CK_SPEC_PREV, "Next / previous");
         if (!h->pad) specPrompt(h, "L-Click", "Next player");

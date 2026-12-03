@@ -149,6 +149,7 @@ enum contkey {
 	CK_SPEC_PREV,   // the previous player (default: Q / LB)
 	CK_SPEC_BACK,   // out a step: a player's eyes to the Diorama, a player to the whole arena (default: Backspace, Mouse 4 / Pad B)
 	CK_SPEC_HUD,    // the clean HUD, for recording (default: H / Back)
+	CK_SPEC_FLOOR,  // the whole arena cut at the next floor up, past the top the lowest (default: F / Pad X)
 	CK_TOTAL_COUNT
 };
 

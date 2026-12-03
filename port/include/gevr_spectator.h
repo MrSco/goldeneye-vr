@@ -38,6 +38,11 @@ void gevrSpecJumpIn(int slot);      /* into that player's eyes (-1: the player f
 void gevrSpecBack(void);            /* a player's eyes to the Diorama; a followed player to the arena */
 void gevrSpecStep(int direction);   /* the next (+1) or previous (-1) player, in either view */
 void gevrSpecToggleCleanHud(void);
+/* the arena cut at the next floor up the players have stood on, past the top the lowest
+ * (owner, 2026-12-02: the Diorama could not tell which floor was wanted); framed
+ * afresh, the players' floor again */
+void gevrSpecFloorNext(void);
+int  gevrSpecFloorText(char *out, int size);   /* "FLOOR 2 OF 3", "" with one floor */
 /* a headset in a player's eyes (owner, 2026-12-02: "like their first-person view"):
  * their view on the virtual screen, their gun in hand. Never stereo where they stand:
  * the world moving under a still body sickens (owner, the same day) */
@@ -77,6 +82,7 @@ typedef struct GevrSpecRow {
     int followed;      /* the player followed (the card's, the eyes') */
     int hovered;       /* under the pointer */
     int shown;         /* on the picture at u, v (the label's place, over the head) */
+    int above;         /* on a floor over the one cut at: their body is cut away */
     float u, v;
     int platform;      /* NET_PLATFORM_* */
     int ping;          /* ms, -1 unknown */
@@ -94,6 +100,7 @@ typedef struct GevrSpecHud {
     GevrSpecPrompt prompt[GEVR_SPEC_PROMPTS];
     char clock[16];    /* the match clock, "" none */
     char stage[32];
+    char floor[24];    /* "Floor 2 of 3" at the Diorama, "" with one floor */
     char toast[48];    /* a moment's note ("Clean HUD on") */
     float toastAlpha;
 } GevrSpecHud;

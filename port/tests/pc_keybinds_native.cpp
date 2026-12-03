@@ -26,7 +26,7 @@ static void check(bool ok, const char *what) {
 namespace {
 
 struct FakeBackend {
-    unsigned binds[40][4] = {};   /* input.h CK_TOTAL_COUNT: the pad's 32, CK_RESTART and CK_CROUCH */
+    unsigned binds[41][4] = {};   /* input.h CK_TOTAL_COUNT: the pad's 32, CK_RESTART, CK_CROUCH and the spectator's 7 */
     int lastKey = 0;
     bool capture = false;
     int saveCount = 0;
@@ -73,7 +73,7 @@ struct FakeBackend {
     }
 
     unsigned getClassBind(unsigned ck, bool pad, int slot) const {
-        if (ck >= 40 || slot < 0 || slot >= 2) return 0;
+        if (ck >= 41 || slot < 0 || slot >= 2) return 0;
         int seen = 0;
         for (int i = 0; i < 4; i++) {
             const unsigned vk = binds[ck][i];
@@ -86,7 +86,7 @@ struct FakeBackend {
     }
 
     void setClassBind(unsigned ck, bool pad, int slot, unsigned vk) {
-        if (ck >= 40 || slot < 0 || slot >= 2) return;
+        if (ck >= 41 || slot < 0 || slot >= 2) return;
         unsigned mine[2] = {0, 0}; int nm = 0;
         unsigned other[4] = {0}; int no = 0;
         for (int i = 0; i < 4; i++) {
@@ -122,7 +122,7 @@ struct FakeBackend {
     // Serialize/deserialize like inputSaveBinds/inputLoadBinds
     std::map<unsigned, std::string> saveStrings() const {
         std::map<unsigned, std::string> out;
-        for (unsigned ck = 0; ck < 40; ck++) {
+        for (unsigned ck = 0; ck < 41; ck++) {
             std::string s;
             for (int b = 0; b < 4; b++) {
                 if (binds[ck][b]) {
@@ -190,7 +190,7 @@ static GevrKeybindApi makeApi() {
     a.setBind = [](unsigned ck, bool pad, int slot, unsigned vk) { g_b.setClassBind(ck, pad, slot, vk); };
     a.resetBinds = [](bool pad) {
         FakeBackend def; def.setDefaults();
-        for (unsigned ck = 0; ck < 40; ck++) {
+        for (unsigned ck = 0; ck < 41; ck++) {
             g_b.setClassBind(ck, pad, 0, 0); g_b.setClassBind(ck, pad, 0, 0);
             if (unsigned v0 = def.getClassBind(ck, pad, 0)) g_b.setClassBind(ck, pad, 0, v0);
             if (unsigned v1 = def.getClassBind(ck, pad, 1)) g_b.setClassBind(ck, pad, 1, v1);

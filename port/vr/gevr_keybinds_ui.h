@@ -47,7 +47,8 @@ enum {
     GEVR_CK_SPEC_NEXT = 36,
     GEVR_CK_SPEC_PREV = 37,
     GEVR_CK_SPEC_BACK = 38,
-    GEVR_CK_SPEC_HUD = 39
+    GEVR_CK_SPEC_HUD = 39,
+    GEVR_CK_SPEC_FLOOR = 40
 };
 
 enum {
@@ -161,6 +162,7 @@ inline const char *gevrActionLabel(int campaign, unsigned ck, const char **toolt
         case GEVR_CK_SPEC_PREV:   label = "Prev player";  tip = "Watching a match: the previous player."; break;
         case GEVR_CK_SPEC_BACK:   label = "Back out";     tip = "Watching a match: from a player's eyes to the Diorama, from a player followed to the whole arena; at the arena, its view framed again. A right click does it too."; break;
         case GEVR_CK_SPEC_HUD:    label = "Clean HUD";    tip = "Watching a match: the names, scoreboard and prompts away, for recording."; break;
+        case GEVR_CK_SPEC_FLOOR:  label = "Next floor";   tip = "Watching a match: the whole arena cut at the next floor up the players have stood on, past the top the lowest. Backing out at the arena gives it the players' floor again."; break;
         case GEVR_CK_CANCEL:      label = "Menu back";    tip = "Go back in menus."; break;
         default: break;
     }
@@ -202,7 +204,7 @@ inline const unsigned *gevrKbmBindActions(int &count) {
 inline const unsigned *gevrSpectatorActions(int &count) {
     static const unsigned kActions[] = {
         GEVR_CK_SPEC_SELECT, GEVR_CK_SPEC_VIEW, GEVR_CK_SPEC_NEXT,
-        GEVR_CK_SPEC_PREV, GEVR_CK_SPEC_BACK, GEVR_CK_SPEC_HUD
+        GEVR_CK_SPEC_PREV, GEVR_CK_SPEC_BACK, GEVR_CK_SPEC_HUD, GEVR_CK_SPEC_FLOOR
     };
     count = (int)(sizeof(kActions) / sizeof(kActions[0]));
     return kActions;
