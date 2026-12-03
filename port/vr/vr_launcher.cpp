@@ -2397,9 +2397,14 @@ static struct {
     std::string resolvingName;
     uint16_t resolvingPort = 0;
 } s_mp;
+/* a request to the lobby service is out (a code's join, Quick Play): its reply is
+ * wanted. Cancel and a disconnect clear it, and a reply that comes after (the
+ * service's queue answers the request before the stop) is dropped. */
+static bool s_onlineLookingUp;
 
 static void gevrMpDisconnect()
 {
+    s_onlineLookingUp = false;
     gevrJavaCommand("lobbyCommand", "stop");
     netDiscoveryStopBroadcasting();
     netDisconnect();
@@ -2643,6 +2648,7 @@ static void gevrMpLaunch(bool &startMatch)
  * (no dot or colon: a lobby's code) go through the internet lobby, as the Join
  * page's buttons. Read once a ROM is chosen, then deleted.
  */
+static void gevrMpJoinCode(const std::string &code, bool spectate, const std::string &message);
 static void gevrNetHookProbe(bool &startMatch, bool romReady)
 {
     static unsigned tick;
@@ -2678,11 +2684,7 @@ static void gevrNetHookProbe(bool &startMatch, bool romReady)
         std::string code(arg);
         for (char &c : code) c = (char)toupper((unsigned char)c);
         vr_log("nethook: %s lobby %s", word, code.c_str());
-        netDisconnect();
-        netIceStop();
-        s_mp.clientJoinId.clear();
-        netSetJoinAsSpectator(spectate);
-        gevrJavaCommand("lobbyCommand", ("join|" + code + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
+        gevrMpJoinCode(code, spectate, "Looking up the game...");
     } else if ((strcmp(word, "join") == 0 || strcmp(word, "spectate") == 0) && n == 2) {
         const bool spectate = strcmp(word, "spectate") == 0;
         vr_log("nethook: %s %s", word, arg);
@@ -2694,7 +2696,6 @@ static void gevrNetHookProbe(bool &startMatch, bool romReady)
 
 static bool s_onlineStart;      // the engine's startMatch, in the game
 static int s_onlineShow;        // a GevrOnlineShow the front end has yet to take
-static bool s_onlineLookingUp;  // a join's code sent, its JOINED (or ERROR) not back
 
 static void gevrMpHost(bool &startMatch)
 {
@@ -2796,6 +2797,10 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
                 game.vrOnly = f[9] == "1";
             }
             onlineLobbies.push_back(game);
+        } else if (f[0] == "JOINED" && f.size() >= 4 && !s_onlineLookingUp) {
+            // the cancel's stop, queued behind the join, takes its entry away; a stop here
+            // could end a game hosted since
+            vr_log("online: the lobby's late JOINED dropped: the join was cancelled");
         } else if (f[0] == "JOINED" && f.size() >= 4) {
             s_onlineLookingUp = false;
             clientJoinId = f[1];
@@ -2811,10 +2816,14 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
         } else if (f[0] == "ANSWER" && f.size() >= 3) {
             if (!netIceApplyAnswer(f[1].c_str(), gevrDecodeUrl64(f[2]).c_str()))
                 onlineMessage = "Internet connection failed";
+        } else if ((f[0] == "QUICKPLAY_JOIN" || f[0] == "QUICKPLAY_HOST") && !s_onlineLookingUp) {
+            listLoading = false;
+            vr_log("online: the lobby's late %s dropped: Quick Play was cancelled", f[0].c_str());
         } else if (f[0] == "QUICKPLAY_JOIN" && f.size() >= 2) {
             s_onlineLookingUp = false;
             listLoading = false;
             if (!netIsActive() && romReady) {
+                s_onlineLookingUp = true;   // the room's join, out now
                 gevrJavaCommand("requestVoicePermission", "");
                 netDisconnect();
                 netIceStop();

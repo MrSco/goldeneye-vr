@@ -11,16 +11,22 @@ hidden PC build with a player's pad and pointer:
      gevrLeaveMatch): Multiplayer's page, the folder open, no press;
   f. Join by Address: another copy hosting, its address typed, Return: in its
      match, and the address kept among the recent servers;
-  g. LAN Games: that copy's game listed (its beacon), A on it: in its match.
+  g. LAN Games: that copy's game listed (its beacon), A on it: in its match;
+  h. Quick Play, then B (Cancel) before the lobby service answers: its late
+     answer (host one) is dropped, nothing hosted;
+  i. a code's join cancelled the same way: the late JOINED is dropped, no
+     connection begun. A fake lobby service here answers 4 s late.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them; without
 them it skips. Nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK): the code's
 lookup fails, which is not what is checked.
 """
+import http.server
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -45,6 +51,49 @@ ADDRESS = TO_FOLDER + DOWN + ['23000 pad dpdown 100', '23800 pad a 100', '25000 
                               '26500 key Return 100', '40000 quit']
 LAN = TO_FOLDER + DOWN + ['23800 pad a 100', '30000 shot lan', '30500 pad a 100', '42000 quit']
 JOINED = 'net: Connected! Assigned local slot'
+# Quick Play (the main sheet's first row) and B at once: Cancel; a code's Return, then B
+# twice (the code's sheet, then Cancel on the main one)
+QUICK_CANCEL = TO_FOLDER + ['21000 pad a 100', '22000 pad b 100', '32000 quit']
+CODE_CANCEL = CODE[:-1] + ['27500 pad b 100', '28200 pad b 100', '36000 quit']
+
+
+class SlowLobby(http.server.BaseHTTPRequestHandler):
+    """the lobby service, answering Quick Play and a join 4 s late (the service's queue
+    answers them before a cancel's stop)"""
+
+    def reply(self, body):
+        data = body.encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        self.reply('{"lobbies":[]}')
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        if self.path.endswith('/quickplay'):
+            time.sleep(4)
+            self.reply('{"action":"host"}')
+        elif self.path.endswith('/joins'):
+            time.sleep(4)
+            self.reply('{"id":"j1","joinToken":"t1"}')
+        else:
+            self.reply('{}')
+
+    do_PUT = do_POST
+    do_DELETE = do_GET
+
+    def log_message(self, *args):
+        pass
+
+
+def slow_lobby():
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), SlowLobby)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, {'GEVR_LOBBY_URL': f'http://127.0.0.1:{server.server_address[1]}/v1/lobbies'}
 
 
 def with_host(build, rom, folder, client):
@@ -102,6 +151,17 @@ def main():
     check('f. the address is a recent server', 'MpCustomServers=127.0.0.1' in (ini.read_text() if ini.exists() else ''))
     code, log, hostlog = with_host(build, rom, temp / 'lan', LAN)
     check('g. LAN Games: the hosting copy listed, A joins it', 'online: join LAN game' in log and JOINED in log, f'exit {code}')
+    server, lobby = slow_lobby()
+    try:
+        code, log = run(build, rom, temp / 'quickcancel', script(QUICK_CANCEL), env_extra=lobby)
+        check('h. Quick Play cancelled: the late answer dropped, nothing hosted',
+              'Quick Play was cancelled' in log and 'Match launched' not in log, f'exit {code}')
+        code, log = run(build, rom, temp / 'codecancel', script(CODE_CANCEL), env_extra=lobby)
+        check("i. a code's join cancelled: the late JOINED dropped",
+              'online: join ABCD2345' in log and 'the join was cancelled' in log and 'into the match' not in log,
+              f'exit {code}')
+    finally:
+        server.shutdown()
     if failed:
         print(f'run folders kept: {temp}')
     else:

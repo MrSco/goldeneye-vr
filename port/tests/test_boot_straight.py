@@ -34,7 +34,7 @@ TO_OPTIONS = '\n'.join(['6000 pad start 100', '8000 pad start 100', '10000 pad s
                         '15000 mouse 764 85', '15500 mouse 765 86', '16500 click 80', '18000 quit']) + '\n'
 
 
-def prepare(build, rom, folder, script, files=None):
+def prepare(build, rom, folder, script, files=None, env_extra=None):
     """a copy of the game in folder, set to play script: its command line, env and flags"""
     folder = Path(folder)
     (folder / 'data').mkdir(parents=True)
@@ -52,6 +52,7 @@ def prepare(build, rom, folder, script, files=None):
     for k in ('GEVR_FRIENDS_URL', 'GEVR_LOBBY_URL', 'GEVR_REPORTS_URL'):
         env[k] = 'http://127.0.0.1:9'
     env['GEVR_UPDATES_URL'] = 'http://127.0.0.1:9/u'
+    env.update(env_extra or {})
     flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
     return [str(folder / EXE), '--portable', '--hidden', '--input-script', 'script.txt'], env, flags
 
@@ -66,8 +67,8 @@ def logs(folder):
     return text
 
 
-def run(build, rom, folder, script, files=None):
-    cmd, env, flags = prepare(build, rom, folder, script, files)
+def run(build, rom, folder, script, files=None, env_extra=None):
+    cmd, env, flags = prepare(build, rom, folder, script, files, env_extra)
     with open(Path(folder) / 'out.txt', 'wb') as out:
         try:
             code = subprocess.run(cmd, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags,
