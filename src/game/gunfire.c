@@ -2644,12 +2644,23 @@ static Gfx *gevrRenderLeftArm(Gfx *gdl, ModelRenderData *templ)
  * Mixed Reality (Window / Diorama): render James Bond's authentic 3D off-hand
  * (s_gevrFistModel while open/reaching, s_gevrTaserHandModel while gripping or
  * holding a plucked character — complete with Bond's mission tuxedo/suit cuff)
- * at the user's real 1:1 physical hand pose inside VR_MR_ROOM_PASS.
+ * at the user's real 1:1 physical hand pose inside VR_MR_ROOM_PASS. The watch
+ * arm when it loads (bondview2.c gevrMrRenderWatchArm), the fist as a fallback.
+ * A spectator's other hand: the same arm mirrored, without the watch (owner,
+ * 2026-12-03), while it points or holds a player; no fallback there.
  */
+static Gfx *gevrMrRenderHand(Gfx *gdl, s32 hand);
+
 Gfx *gevrMrRenderOffHand(Gfx *gdl)
 {
-    extern Gfx *gevrMrRenderWatchArm(Gfx *gdl, s32 *drawnOut);
-    extern int vr_mr_offhand_state(float *scaleOut, int *grippingOut);
+    gdl = gevrMrRenderHand(gdl, 0);
+    return gevrMrRenderHand(gdl, 1);
+}
+
+static Gfx *gevrMrRenderHand(Gfx *gdl, s32 hand)
+{
+    extern Gfx *gevrMrRenderWatchArm(Gfx *gdl, s32 hand, s32 *drawnOut);
+    extern int vr_mr_hand_state(int hand, float *scaleOut, int *grippingOut);
     extern int vr_mr_diorama_active(void);
     extern int gevrVrGripPoseCamera(int ctrl, float pos[3], float quat[4]);
     extern int VrLeftHandedMode;
@@ -2670,7 +2681,7 @@ Gfx *gevrMrRenderOffHand(Gfx *gdl)
     s32 i, j;
     u8 er, eg, eb;
 
-    if (!g_gevrStereo || g_CurrentPlayer == NULL || !vr_mr_offhand_state(&mrScale, &gripping))
+    if (!g_gevrStereo || g_CurrentPlayer == NULL || !vr_mr_hand_state(hand, &mrScale, &gripping))
     {
         return gdl;
     }
@@ -2678,14 +2689,14 @@ Gfx *gevrMrRenderOffHand(Gfx *gdl)
     /* Prefer Bond's authentic left watch arm (sleeve + cuff + ticking Omega watch + Bean HD upgrade) */
     if (!vr_mr_diorama_active())
     {
-        gdl = gevrHandTag(gdl, 0);
+        gdl = gevrHandTag(gdl, hand);
     }
-    gdl = gevrMrRenderWatchArm(gdl, &watchDrawn);
+    gdl = gevrMrRenderWatchArm(gdl, hand, &watchDrawn);
     if (!vr_mr_diorama_active())
     {
         gdl = gevrHandTag(gdl, -1);
     }
-    if (watchDrawn)
+    if (watchDrawn || hand != 0)
     {
         return gdl;
     }

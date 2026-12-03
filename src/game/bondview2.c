@@ -4006,16 +4006,90 @@ Gfx *gevrRenderLeftWatchArm(Gfx *gdl, ModelRenderData *templ, s32 *drawn)
 }
 
 /*
+ * The watch arm without its watch: a spectator's other hand, the arm mirrored (owner,
+ * 2026-12-03: "use the same arm model, just flipped and mirrored without the watch...
+ * only the offhand has the watch"). Every list but the hand's and the sleeves' (switches
+ * 4-9, one per outfit: tools/handpatch/NOTES.md) is put aside for the draw: the watch, its
+ * face (switch 3) and its hands. Returns how many; gevrWatchArmShowWatch puts them back.
+ */
+#define GEVR_WATCHLESS_MAX 16
+static ModelNode *s_gevrWatchlessNode[GEVR_WATCHLESS_MAX];
+static Gfx *s_gevrWatchlessDl[GEVR_WATCHLESS_MAX][2];
+
+static s32 gevrWatchArmHideWatch(void)
+{
+    ModelNode *hand = gevrWatchHandDl();
+    ModelNode *node = s_gevrWatchHeader.RootNode;
+    s32 n = 0;
+
+    while (node != NULL)
+    {
+        if ((node->Opcode & 0xff) == MODELNODE_OPCODE_DL && node != hand && node->Data != NULL && n < GEVR_WATCHLESS_MAX)
+        {
+            s32 sleeve = FALSE;
+            ModelNode *up;
+            s32 k;
+
+            for (up = node->Parent; up != NULL && !sleeve; up = up->Parent)
+            {
+                for (k = 4; k < 10 && k < s_gevrWatchHeader.numSwitches; k++)
+                {
+                    if ((void *)up == (void *)s_gevrWatchHeader.Switches[k])
+                    {
+                        sleeve = TRUE;
+                    }
+                }
+            }
+            if (!sleeve)
+            {
+                s_gevrWatchlessNode[n] = node;
+                s_gevrWatchlessDl[n][0] = node->Data->DisplayList.Primary;
+                s_gevrWatchlessDl[n][1] = node->Data->DisplayList.Secondary;
+                node->Data->DisplayList.Primary = NULL;
+                node->Data->DisplayList.Secondary = NULL;
+                n++;
+            }
+        }
+        if (node->Child != NULL)
+        {
+            node = node->Child;
+        }
+        else
+        {
+            while (node != NULL && node->Next == NULL)
+            {
+                node = node->Parent;
+            }
+            node = node != NULL ? node->Next : NULL;
+        }
+    }
+    return n;
+}
+
+static void gevrWatchArmShowWatch(s32 n)
+{
+    s32 i;
+
+    for (i = 0; i < n; i++)
+    {
+        s_gevrWatchlessNode[i]->Data->DisplayList.Primary = s_gevrWatchlessDl[i][0];
+        s_gevrWatchlessNode[i]->Data->DisplayList.Secondary = s_gevrWatchlessDl[i][1];
+    }
+}
+
+/*
  * Mixed Reality (Window / Diorama): render Bond's authentic left watch arm
  * (s_gevrWatchModel — mission sleeve/cuff, ticking Omega watch, live status
  * readout, and Project Bean HD upgrade when enabled) at the user's 1:1
- * physical off-hand pose ONLY when vr_mr_offhand_state() says the hand is
- * inside the game world. Uses envcolour alpha = 0x00 and clears G_FOG so
- * foggy stages (e.g. Dam) never wash a white haze over the arm.
+ * physical hand pose ONLY when vr_mr_hand_state() says that hand shows one:
+ * the off hand (0) inside the game world, and a spectator's either hand
+ * while it points or holds a player. Hand 1 is the same arm mirrored, without
+ * the watch. Uses envcolour alpha = 0x00 and clears G_FOG so foggy stages
+ * (e.g. Dam) never wash a white haze over the arm.
  */
-Gfx *gevrMrRenderWatchArm(Gfx *gdl, s32 *drawnOut)
+Gfx *gevrMrRenderWatchArm(Gfx *gdl, s32 hand, s32 *drawnOut)
 {
-    extern int vr_mr_offhand_state(float *scaleOut, int *grippingOut);
+    extern int vr_mr_hand_state(int hand, float *scaleOut, int *grippingOut);
     float mrScale = 1.0f;
     int gripping = 0;
     f32 pos[3], right[3], up[3], back[3], x[3], y[3], z[3];
@@ -4024,16 +4098,18 @@ Gfx *gevrMrRenderWatchArm(Gfx *gdl, s32 *drawnOut)
     Mtxf *matrices;
     ModelRenderData templ = {0};
     ModelRenderData renderdata;
-    const s32 mirror = VrLeftHandedMode != 0;
-    s32 n, i;
+    /* a right arm: the off hand in left-handed mode, the main hand otherwise */
+    const s32 mirror = hand == 0 ? VrLeftHandedMode != 0 : VrLeftHandedMode == 0;
+    const s32 watch = hand == 0;
+    s32 n, i, hidden = 0;
     u8 er, eg, eb;
 
     if (drawnOut) *drawnOut = FALSE;
-    if (!g_gevrStereo || g_CurrentPlayer == NULL || !vr_mr_offhand_state(&mrScale, &gripping))
+    if (!g_gevrStereo || g_CurrentPlayer == NULL || !vr_mr_hand_state(hand, &mrScale, &gripping))
     {
         return gdl;
     }
-    if (!gevrGripAxesRaw(0, pos, right, up, back) || !gevrLeftWatchLoad())
+    if (!gevrGripAxesRaw(hand, pos, right, up, back) || !gevrLeftWatchLoad())
     {
         return gdl;
     }
@@ -4106,10 +4182,17 @@ Gfx *gevrMrRenderWatchArm(Gfx *gdl, s32 *drawnOut)
         }
     }
 
-    gevrWatchArmHands(matrices, mirror);
+    if (watch)
+    {
+        gevrWatchArmHands(matrices, mirror);
+    }
     {
         ModelRwData_SwitchRecord *face = (ModelRwData_SwitchRecord *)modelGetNodeRwData(&s_gevrWatchModel, (ModelNode *)s_gevrWatchHeader.Switches[3]);
-        if (face) face->visible = TRUE;
+        if (face) face->visible = watch;
+    }
+    if (!watch)
+    {
+        hidden = gevrWatchArmHideWatch();
     }
 
     er = g_CurrentPlayer->tileColor.r < 190 ? 190 : g_CurrentPlayer->tileColor.r;
@@ -4138,7 +4221,17 @@ Gfx *gevrMrRenderWatchArm(Gfx *gdl, s32 *drawnOut)
     {
         gDPNoOpTag(gdl++, 0x56580001); /* VR_CULL_MIRROR_END */
     }
-    gdl = gevrRenderWatchStatus(gdl, &matrices[0]);
+    gevrWatchArmShowWatch(hidden);
+    if (watch)
+    {
+        gdl = gevrRenderWatchStatus(gdl, &matrices[0]);
+    }
+    else
+    {
+        /* the next draw (the off hand's, the pause's) has its face again */
+        ModelRwData_SwitchRecord *face = (ModelRwData_SwitchRecord *)modelGetNodeRwData(&s_gevrWatchModel, (ModelNode *)s_gevrWatchHeader.Switches[3]);
+        if (face) face->visible = TRUE;
+    }
     bondviewTransformManyPosToViewMatrix(s_gevrWatchModel.render_pos, n);
     matrix_4x4_7F058C88();
     if (drawnOut) *drawnOut = TRUE;
