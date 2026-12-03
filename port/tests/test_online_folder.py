@@ -162,7 +162,8 @@ def other_campaign(build, rom, gf, folder, lobby):
                          '"maxPlayers":4,"phase":"waiting","campaign":1}]')
     SlowLobby.seen.clear()
     folder.mkdir(parents=True)
-    shutil.copy2(gf, folder / 'goldfinger64.z64')   # where the launcher's picker puts it (dataDir, the base)
+    (folder / 'data').mkdir()
+    shutil.copy2(gf, folder / 'data' / 'goldfinger64.z64')   # data/, which the loader reads too (gevrCampaignRomFile)
     try:
         code, first = run(build, rom, folder, script(OTHER), env_extra=lobby)
         assert 'online: join GFPARTY1 in Goldfinger 64: restarting into it' in first, f'no restart (exit {code})'

@@ -170,6 +170,9 @@ void gevrRomCampaignSet(int campaign);
 int gevrRomCampaign(void);
 /* The campaign this machine plays: the loaded one, or before the game loads the launcher's (gevr_romload.c). */
 int gevrRomPlayCampaign(void);
+/* The file that campaign's start would load (the loader's own name list, as fsFullPath finds it), "" when
+ * there is none: what "installed" means everywhere (gevr_romload.c). */
+const char *gevrCampaignRomFile(int campaign);
 /* Online co-op: every campaign. Mario Characters' level-script pokes reach the teammates as the bytes the
  * host's scripts wrote (net_coop.c NET_MSG_COOP_POKES). Deathmatch, Horde and bots stay GoldenEye's: they use
  * its multiplayer maps and tables. */

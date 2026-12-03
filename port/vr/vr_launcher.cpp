@@ -4,6 +4,7 @@
 #include "gevr_romlayout.h"
 #include "gevr_romimport.h"
 #include "gevr_bean.h"
+#include "gevr_gex.h"
 #include "gevr_icloud.h"
 #include "gevr_sync.h"
 #include "gevr_sync_ui.h"
@@ -294,15 +295,8 @@ bool endsWithRomExt(const char *name)
 
 std::string activeRomPath()
 {
-    static const char *const names[] = {
-        "ge.z64", "data/ge.z64", "goldeneye.z64", "007 - GoldenEye.z64", "GoldenEye 007 (U) [!].z64",
-    };
-    for (const char *nm : names) {
-        std::string p = fsFullPath(nm);
-        struct stat st;
-        if (stat(p.c_str(), &st) == 0 && st.st_size > 0) return absPath(p);
-    }
-    return std::string();
+    const std::string p = gevrCampaignRomFile(GEVR_CAMPAIGN_GE);   // the loader's own names
+    return p.empty() ? p : absPath(p);
 }
 
 std::vector<RomInfo> findRoms(const std::string &active)
@@ -1469,7 +1463,7 @@ static void gevrModsPage(Uint32 now, const ImVec4 &gold, const ImVec4 &good, con
     static int s_gexRom = -1;
     static bool s_gexPicking = false;
     static std::string s_gexMessage;
-    if (s_gexRom < 0) s_gexRom = fsFileSize("data/gex.z64") > 0 ? 1 : 0;
+    if (s_gexRom < 0) s_gexRom = gevrGexRomFile()[0] ? 1 : 0;   // where the game loads it from
     if (s_gexPicking) {
         const std::string r = gevrTakePickResult();
         if (!r.empty()) {
@@ -1514,7 +1508,7 @@ static void gevrModsPage(Uint32 now, const ImVec4 &gold, const ImVec4 &good, con
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     ImGui::TextWrapped("%s", !s_gexMessage.empty() ? s_gexMessage.c_str()
                        : VrCampaign != GEVR_CAMPAIGN_GE ? "Off while a hack campaign is chosen."
-                       : s_gexRom ? "Uses your GoldenEye X ROM (data/gex.z64)."
+                       : s_gexRom ? "Uses your GoldenEye X ROM."
                                   : "Needs your own GoldenEye X ROM: Perfect Dark 1.1 with the GE-X 6a patch.");
     ImGui::PopStyleColor();
     if (gex && gevrBeanIsEnabled()) ImGui::TextDisabled("GE-X supplies first-person gear; Bean supplies the world.");
@@ -4273,10 +4267,11 @@ static void gevrCampaignsTick(Uint32 nowMs)
                           c.marioNote)) {
             gevrCampaignChoose(GEVR_CAMPAIGN_MARIO);
         }
-        c.mirrorGood = hackHeaderOk(dataDir() + "/" + GEVR_ROM_MIRROR_FILE, "mirror");
-        c.marioGood = hackHeaderOk(dataDir() + "/" + GEVR_ROM_MARIO_FILE, "mario");
-        c.gfGood = hackHeaderOk(dataDir() + "/" + GEVR_ROM_GF_FILE, "gf64");
-        c.tndGood = hackHeaderOk(dataDir() + "/" + GEVR_ROM_TND_FILE, "tnd64");
+        // installed = the file the campaign's start loads (the loader's names: base folder or data/)
+        c.mirrorGood = hackHeaderOk(gevrCampaignRomFile(GEVR_CAMPAIGN_MIRROR), "mirror");
+        c.marioGood = hackHeaderOk(gevrCampaignRomFile(GEVR_CAMPAIGN_MARIO), "mario");
+        c.gfGood = hackHeaderOk(gevrCampaignRomFile(GEVR_CAMPAIGN_GF64), "gf64");
+        c.tndGood = hackHeaderOk(gevrCampaignRomFile(GEVR_CAMPAIGN_TND64), "tnd64");
         s_campaignInstalled[GEVR_CAMPAIGN_GF64] = c.gfGood;
         s_campaignInstalled[GEVR_CAMPAIGN_TND64] = c.tndGood;
         s_campaignInstalled[GEVR_CAMPAIGN_MIRROR] = c.mirrorGood;

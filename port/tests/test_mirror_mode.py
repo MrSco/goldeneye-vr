@@ -46,6 +46,8 @@ using u8 = unsigned char; using u32 = unsigned; using s32 = int; using f32 = flo
 #define GEVR_ROM_ID "NGEE"
 #define GEVR_ROM_TITLE "GOLDENEYE"
 static std::string dataDir() { return "."; }
+#define FS_MAXPATH 256
+static const char *fsFullPath(const char *p) { return p; }   /* the run's folder is the game folder */
 static void vr_log(const char*, ...) {}
 static u8 *g_RomFile;
 static u32 g_RomFileSize;
@@ -76,7 +78,6 @@ static int gevrRomImportReplace(const char *from, const char *to) { remove(to); 
 /* ROM_NAMES */
 /* LOAD */
 /* SEGMENTS */
-#define FS_MAXPATH 256
 #define EEPROM_PATH "$S/eeprom.bin"
 static char eepromPath[FS_MAXPATH];
 static const char *sysArgGetString(const char*) { return nullptr; }
@@ -141,6 +142,16 @@ int main() {
     assert(VrCampaign==0 && applyCalls==0 && retailBinds==1);
     reset(); rom(GEVR_ROM_MIRROR_FILE, false); assert(romdataInit()==0); // retail renamed as mirror
     assert(VrCampaign==0 && applyCalls==0 && retailBinds==1);
+    // installed means the file the start loads (gevrCampaignRomFile): the game folder, then data/
+    remove(GEVR_ROM_MIRROR_FILE); assert(!gevrCampaignRomFile(GEVR_CAMPAIGN_MIRROR)[0]);
+    rom("data/" GEVR_ROM_MIRROR_FILE, true);
+    assert(!strcmp(gevrCampaignRomFile(GEVR_CAMPAIGN_MIRROR), "data/" GEVR_ROM_MIRROR_FILE));
+    assert(hackHeaderOk(gevrCampaignRomFile(GEVR_CAMPAIGN_MIRROR), "mirror"));
+    reset(); bindOk=true; assert(romdataInit()==0 && gevrRomCampaign()==GEVR_CAMPAIGN_MIRROR); // and it plays
+    rom(GEVR_ROM_MIRROR_FILE, false);   // one in the game folder is the one loaded, so the one checked
+    assert(!strcmp(gevrCampaignRomFile(GEVR_CAMPAIGN_MIRROR), GEVR_ROM_MIRROR_FILE));
+    assert(!strcmp(gevrCampaignRomFile(GEVR_CAMPAIGN_GE), "ge.z64"));
+    remove(GEVR_ROM_MIRROR_FILE); remove("data/" GEVR_ROM_MIRROR_FILE);
     reset(); rom("goldfinger64.z64",true); rom("tnd64.z64",true);
     assert(romdataInit()==0 && VrCampaign==0); // never substitute the other hack's filename
     gevrRomCampaignSet(GEVR_CAMPAIGN_MIRROR);
@@ -210,4 +221,12 @@ with tempfile.TemporaryDirectory(prefix="gevr-mirror-") as temp:
     cpp.write_text(fixture)
     subprocess.run([shutil.which("g++") or "c++", "-std=c++17", "-O2", "-DGEVR=1",
                     "-I" + str(ROOT / "port/include"), str(cpp), str(layout), str(obj), "-lm", "-o", str(exe)], check=True)
+    (temp / "data").mkdir()
     subprocess.run([str(exe)], cwd=temp, check=True)
+
+# The class: "installed" anywhere in the launcher is the loader's answer, never a path of its own
+import re
+own = re.findall(r'hackHeaderOk\(\s*dataDir\(\)[^;]*|fsFileSize\("[^"]*\.z64"\)', launcher)
+assert not own, "the launcher checks a ROM where the game may not load it from: %s" % own
+assert launcher.count("hackHeaderOk(gevrCampaignRomFile(") == 4 and "gevrGexRomFile()" in launcher
+print("PASS: installed hack ROMs and GE-X are the files the game loads (base folder or data/)")

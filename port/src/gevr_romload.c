@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <PR/ultratypes.h>
 #include "romdata.h"
 #include "mod.h"
@@ -293,6 +294,32 @@ static const char *const *gevrCampaignNames(int campaign, u32 *count)
 		return NULL;
 	}
 #undef GEVR_NAMES
+}
+
+/* The file a campaign's start loads: the first of its names (gevrRomNames for GoldenEye)
+ * that is there and not empty, as fsFullPath finds it; "" when none is. The launcher asks
+ * this for "installed", so it never looks anywhere the loader does not. */
+const char *gevrCampaignRomFile(int campaign)
+{
+	static char path[FS_MAXPATH + 1];
+	const char *const *names;
+	u32 count, i;
+	struct stat st;
+
+	names = gevrCampaignNames(campaign, &count);
+	if (!names) {
+		names = gevrRomNames;
+		count = sizeof(gevrRomNames) / sizeof(gevrRomNames[0]);
+	}
+	for (i = 0; i < count; i++) {
+		const char *full = fsFullPath(names[i]);
+		if (stat(full, &st) == 0 && st.st_size > 0) {
+			snprintf(path, sizeof(path), "%s", full);
+			return path;
+		}
+	}
+	path[0] = '\0';
+	return path;
 }
 
 static void *gevrLoadNamed(const char *const *names, u32 count, u32 *size)

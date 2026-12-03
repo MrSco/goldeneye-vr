@@ -35,6 +35,9 @@ static u32 s_romSize;
 static s32 s_tried;
 static u32 s_numFiles;
 static u32 s_fileOfs[GEX_MAX_FILES + 1];
+/* where it is looked for, the game folder first as for every ROM (gevr_romload.c): a
+ * ROM picked in Options is put there (vr_launcher.cpp) and must be the one loaded */
+static const char *const s_names[] = { "gex.z64", "data/gex.z64" };
 static const char *s_fileName[GEX_MAX_FILES];
 
 static u32 be32(const u8 *p)
@@ -147,9 +150,21 @@ static s32 gexCheckTextures(void)
 		&& be24(row1 + 1) > 0 && (s_rom[GEX_TEXDATA_OFS] & 0x3f) <= 7;
 }
 
+const char *gevrGexRomFile(void)
+{
+	u32 i;
+
+	for (i = 0; i < sizeof(s_names) / sizeof(s_names[0]); i++) {
+		const char *full = fsFullPath(s_names[i]);
+		if (fsFileSize(full) > 0) {
+			return full;
+		}
+	}
+	return "";
+}
+
 s32 gevrGexOpen(void)
 {
-	static const char *const names[] = { "data/gex.z64", "gex.z64" };
 	u32 i, size = 0;
 	u8 *data = NULL;
 
@@ -162,8 +177,8 @@ s32 gevrGexOpen(void)
 		sysLogPrintf(LOG_NOTE, "gex: not loaded in a hack campaign");
 		return 0;
 	}
-	for (i = 0; i < sizeof(names) / sizeof(names[0]) && data == NULL; i++) {
-		data = (u8 *)fsFileLoad(names[i], &size);
+	for (i = 0; i < sizeof(s_names) / sizeof(s_names[0]) && data == NULL; i++) {
+		data = (u8 *)fsFileLoad(s_names[i], &size);
 	}
 	if (data == NULL) {
 		sysLogPrintf(LOG_NOTE, "gex: no GoldenEye X ROM (data/gex.z64)");

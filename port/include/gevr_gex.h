@@ -14,6 +14,9 @@ extern "C" {
 
 /* Loads and checks the ROM on first use; 0 when it is missing or not GE-X 6a. */
 s32 gevrGexOpen(void);
+/* The file gevrGexOpen would load (fsFullPath's, valid until its next call), "" when there is
+ * none: what "installed" means in Options > Mods. */
+const char *gevrGexRomFile(void);
 
 /* A model or other file from PD's file table by name, inflated if it is
  * 1173-compressed. The caller frees it. NULL if absent. */
