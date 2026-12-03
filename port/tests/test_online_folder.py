@@ -24,7 +24,6 @@ them it skips. Nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK): the code's
 lookup fails, which is not what is checked.
 """
 import http.server
-import re
 import shutil
 import subprocess
 import sys
@@ -76,9 +75,13 @@ class SlowLobby(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        SlowLobby.seen.append(f'{self.command} {self.path}')
         self.reply('{"lobbies":[]}')
 
+    seen = []   # "METHOD path", every request
+
     def do_POST(self):
+        SlowLobby.seen.append(f'{self.command} {self.path}')
         self.rfile.read(int(self.headers.get('Content-Length') or 0))
         if self.path.endswith('/quickplay'):
             time.sleep(4)
@@ -96,8 +99,13 @@ class SlowLobby(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class QuietServer(http.server.ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        pass   # a copy quitting while its request waits: nothing to report
+
+
 def slow_lobby():
-    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), SlowLobby)
+    server = QuietServer(('127.0.0.1', 0), SlowLobby)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, {'GEVR_LOBBY_URL': f'http://127.0.0.1:{server.server_address[1]}/v1/lobbies'}
 
@@ -135,15 +143,21 @@ def main():
 
     code, log = run(build, rom, temp / 'host', script(HOST))
     check('a. Online opens the folder', 'online: folder open' in log, f'exit {code}')
-    # gevr.log's lines are in out.txt too, there without the time: count each once
-    lines = list(dict.fromkeys(re.sub(r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ', '', l) for l in log.splitlines()))
+    # gevr.log alone (its lines are in out.txt too): each load counted once, two loads twice
+    gevrlog = temp / 'host' / 'gevr.log'
+    lines = gevrlog.read_text(errors='replace').splitlines() if gevrlog.exists() else []
     hosted = next((i for i, l in enumerate(lines) if 'Match launched' in l), None)
     switches = [l.split('switching to ')[1].strip() for l in lines[hosted or 0:] if 'stage: switching to' in l]
     check('b. Host a Game, START: hosting', hosted is not None and 'online: host' in log)
     check('b. the lobby loads once', switches == ['90'], f'switches after hosting: {", ".join(switches) or "none"}')
     check('b. the lobby\'s screen is up', 'after menu=26' in log)
-    code, log = run(build, rom, temp / 'code', script(CODE))
-    check('c. the typed code, Return: joined, upper case', 'online: join ABCD2345' in log, f'exit {code}')
+    server, lobby = slow_lobby()
+    try:
+        code, log = run(build, rom, temp / 'code', script(CODE), env_extra=lobby)
+    finally:
+        server.shutdown()
+    check('c. the typed code, Return: the lobby service asked to join it, upper case',
+          'online: join ABCD2345' in log and 'POST /v1/lobbies/ABCD2345/joins' in SlowLobby.seen, f'exit {code}')
     code, log = run(build, rom, temp / 'back', script(BACK))
     check('d. B leaves the folder', 'online: folder closed' in log and 'Match launched' not in log, f'exit {code}')
     code, log = run(build, rom, temp / 'resume', '9000 quit\n', {'gevr_resume.txt': f'online {int(time.time())}\n'})
