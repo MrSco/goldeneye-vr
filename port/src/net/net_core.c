@@ -1062,6 +1062,19 @@ int netPracticeTurbo(void) {
     return netPracticeActive() && (VrPracticeCheats & NET_PRACTICE_TURBO) != 0;
 }
 
+static void netSetSlotWatch(int slot, int want);
+/* Watch bots / Watch gun game: the saved choice, on a scenario that has it */
+static bool netPracticeWatchFor(int scenario) {
+    extern int VrPracticeCheats;
+    return (VrPracticeCheats & NET_PRACTICE_WATCH) && netScenarioWatchable(scenario);
+}
+int netPracticeWatching(void) { return netPracticeWatchFor(netPracticeConfig().scenario); }
+const char *netPracticeScenarioName(void) {
+    const int scenario = netPracticeConfig().scenario;
+    if (netPracticeWatchFor(scenario)) return scenario == NET_SCENARIO_GUN_GAME ? "Watch Gun Game" : "Watch Bots";
+    return netScenarioName(scenario);
+}
+
 /* The Cheats page's toggles (gevr_online.c): one of NET_PRACTICE_CHEATS, saved by the caller */
 int netPracticeCheat(int bit) {
     extern int VrPracticeCheats;
@@ -1090,6 +1103,9 @@ int netPracticeHost(void) {
         netDisconnect();
         return 0;
     }
+    /* Watch bots: the host's own seat watches from the first round (#396, the roster's
+     * latch takes the request), its place kept, the bots the players */
+    if (netPracticeWatchFor(c.scenario)) netSetSlotWatch(s_local_slot, 1);
     return 1;
 }
 
@@ -1107,9 +1123,10 @@ int netPracticeLaunch(void) {
     const NetMatchConfig *c = &s_round.config;
     {
         extern int VrPracticeCheats;
-        NET_LOG("practice: %s, %s, %d bot(s) (%s), %s, rules 0x%02x%s", netStageName(netStageIndexOf(c->stage)), netScenarioName(c->scenario),
+        NET_LOG("practice: %s, %s, %d bot(s) (%s), %s, rules 0x%02x%s%s", netStageName(netStageIndexOf(c->stage)), netScenarioName(c->scenario),
                 netPracticeBotCount(c), netBotDifficultyName(c->bot_difficulty), netWeaponSetName(c->weapon_set), c->fun_flags,
-                (VrPracticeCheats & NET_PRACTICE_TURBO) ? ", Turbo mode" : "");
+                (VrPracticeCheats & NET_PRACTICE_TURBO) ? ", Turbo mode" : "",
+                netLocalIsSpectator() ? ", the host watches" : "");
     }
     return 1;
 }
@@ -3972,7 +3989,19 @@ int netPracticeStep(int field, int dir) {
     const int stage = netStageIndexOf(c.stage);
     switch (field) {
     case CFG_STAGE: c.stage = netStage(netCycle(stage < 0 ? 0 : stage, dir, netStageCount()))->level_id; break;
-    case CFG_SCENARIO: netConfigTakeScenario(&c, netCycle(c.scenario, dir, netScenarioCount())); break;
+    case CFG_SCENARIO: {
+        /* each scenario, and after Normal and Gun Game their Watch (GE32's Watch bots, Watch gun game) */
+        extern int VrPracticeCheats;
+        const int count = 2 * netScenarioCount();
+        int pos = 2 * c.scenario + (netPracticeWatchFor(c.scenario) ? 1 : 0);
+        do pos = netCycle(pos, dir, count); while ((pos & 1) && !netScenarioWatchable(pos >> 1));
+        netConfigTakeScenario(&c, pos >> 1);
+        if (!netValidConfig(&c)) return 0;
+        const bool watch_changed = ((VrPracticeCheats & NET_PRACTICE_WATCH) != 0) != ((pos & 1) != 0);
+        VrPracticeCheats = (VrPracticeCheats & ~NET_PRACTICE_WATCH) | ((pos & 1) ? NET_PRACTICE_WATCH : 0);
+        if (watch_changed && !memcmp(&c, &was, sizeof(c))) return 1;
+        break;
+    }
     case CFG_WEAPON_SET:
         if (netScenarioWeaponSet(c.scenario) >= 0) return 0;
         c.weapon_set = (uint8_t)netCycle(c.weapon_set, dir, netWeaponSetCount());

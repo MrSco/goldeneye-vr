@@ -536,7 +536,7 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "HordeStartWave=%d\n", VrHordeStartWave);
     iniPrintf(f, "HostEqualization=%d\nHostLatencyCapMs=%d\n", VrHostEqualization, VrHostLatencyCapMs);
     iniPrintf(f, "MpFunFlags=%d\nMpGunSize=%d\nMpMaxPlayers=%d\n", VrMpFunFlags, VrMpGunSize, VrMpMaxPlayers);
-    iniPrintf(f, "PracticeCheats=%d\n", VrPracticeCheats);   /* the Practice page's Cheats (net_core.h NET_PRACTICE_CHEATS) */
+    iniPrintf(f, "PracticeCheats=%d\n", VrPracticeCheats);   /* the Practice page's Cheats and Watch (net_rules.h NET_PRACTICE_SAVED) */
     iniPrintf(f, "MpBotMode=%d\nMpBotCount=%d\nMpBotDifficulty=%d\n", VrMpBotMode, VrMpBotCount, VrMpBotDifficulty);
     iniPrintf(f, "; 1 = guards and other players hold the detailed first-person gun models, 0 = the game's own.\n");
     iniPrintf(f, "DetailedGuns=%d\n", VrDetailedGuns ? 1 : 0);
@@ -1182,7 +1182,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "HordeStage") == 0) VrHordeStage = netHordeStageValid((unsigned)ival) ? ival : NET_HORDE_STAGE;
             else if (strcmp(key, "HordeStartWave") == 0) VrHordeStartWave = ival < 1 ? 1 : ival > 50 ? 50 : ival;
             else if (strcmp(key, "MpFunFlags") == 0) VrMpFunFlags = ival >= 0 && !(ival & ~NET_FUN_MASK) ? ival : 0;
-            else if (strcmp(key, "PracticeCheats") == 0) VrPracticeCheats = ival & NET_PRACTICE_CHEATS;
+            else if (strcmp(key, "PracticeCheats") == 0) VrPracticeCheats = ival & NET_PRACTICE_SAVED;
             else if (strcmp(key, "MpGunSize") == 0) VrMpGunSize = ival >= 0 && ival <= 2 ? ival : 0;
             else if (strcmp(key, "MpMaxPlayers") == 0) VrMpMaxPlayers = ival >= 2 && ival <= 8 ? ival : 4;
             else if (strcmp(key, "MpBotMode") == 0) VrMpBotMode = ival >= 0 && ival <= 2 ? ival : 0;

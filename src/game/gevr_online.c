@@ -71,6 +71,8 @@ extern int netPracticeStep(int field, int dir);   /* net_core.c: the Practice pa
 extern int netPracticeValue(int field);
 extern int netPracticeCheat(int bit);
 extern void netPracticeToggleCheat(int bit);
+extern int netPracticeWatching(void);   /* Watch bots / Watch gun game */
+extern const char *netPracticeScenarioName(void);
 extern void inputStartTextInput(const char *text);
 extern void inputStopTextInput(void);
 extern s32 inputTextPadDone(void);
@@ -380,7 +382,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             const s32 scenario = netPracticeValue(CFG_SCENARIO);
             const s32 bots = netPracticeValue(CFG_BOT_COUNT);
 
-            add(rows, &n, ROW_PRACTICE + CFG_SCENARIO, "Scenario:", netScenarioName(scenario), 0, 0);
+            add(rows, &n, ROW_PRACTICE + CFG_SCENARIO, "Scenario:", netPracticeScenarioName(), 0, 0);
             add(rows, &n, ROW_PRACTICE + CFG_STAGE, "Level:", netStageName(netPracticeValue(CFG_STAGE)), 0, 0);
             snprintf(text, sizeof(text), "%d%s", (int)bots, netScenarioHasTeams(scenario) ? " (the teams' size)" : "");
             add(rows, &n, ROW_PRACTICE + CFG_BOT_COUNT, "Bots:", text, 0, 0);
@@ -396,7 +398,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 add(rows, &n, ROW_PRACTICE_CHEATS, "Cheats:", text, 0, 1);
             }
             *start = "START";
-            snprintf(info, infosize, "%s", msg[0] ? msg : "Against bots, on this screen. START plays.");
+            snprintf(info, infosize, "%s", msg[0] ? msg : netPracticeWatching() ? "The bots play; you watch. START plays." : "Against bots, on this screen. START plays.");
             break;
         }
         case ONLINE_CHEATS:

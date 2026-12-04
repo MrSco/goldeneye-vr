@@ -67,6 +67,9 @@ int netPracticeValue(int field);
 int netPracticeCheat(int bit);
 void netPracticeToggleCheat(int bit);
 int netPracticeTurbo(void);
+/* Watch bots / Watch gun game (net_rules.h NET_PRACTICE_WATCH): the host watches; the Scenario row's name */
+int netPracticeWatching(void);
+const char *netPracticeScenarioName(void);
 bool netConnect(const char *host_addr, uint16_t port);
 bool netResolveHost(const char *name, char *ip, size_t cap);   /* blocks on DNS: off the frame thread */
 void netDisconnect(void);

@@ -1303,6 +1303,34 @@ EXPORT int test_core_gun_game(void) {
     VrMpMode=mode;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpLength=length;VrMpStage=stage;
     return 0;
 }
+/* Practice's Scenario row: GE32's Watch bots after Normal, Watch gun game after Gun Game */
+EXPORT int test_core_practice_watch(void) {
+    extern int VrMpMode;
+    const int mode=VrMpMode,scenario=VrMpScenario,weapons=VrMpWeaponSet,length=VrMpLength,stage=VrMpStage,cheats=VrPracticeCheats;
+    fixture(0);
+    VrMpMode=NET_MODE_DEATHMATCH;VrMpScenario=0;VrMpWeaponSet=4;VrMpLength=0;VrMpStage=34;VrPracticeCheats=NET_PRACTICE_TURBO;
+    CHECK(!netPracticeWatching() && !strcmp(netPracticeScenarioName(),netScenarioName(0)));
+    CHECK(netPracticeStep(CFG_SCENARIO,1) && VrMpScenario==0 && netPracticeWatching() && !strcmp(netPracticeScenarioName(),"Watch Bots"));
+    CHECK(VrPracticeCheats==(NET_PRACTICE_TURBO|NET_PRACTICE_WATCH));   /* the Cheats kept */
+    CHECK(netPracticeStep(CFG_SCENARIO,1) && VrMpScenario==1 && !netPracticeWatching());   /* You Only Live Twice: no Watch */
+    CHECK(!strcmp(netPracticeScenarioName(),netScenarioName(1)) && !(VrPracticeCheats&NET_PRACTICE_WATCH));
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==0 && netPracticeWatching());   /* back: Watch Bots */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==0 && !netPracticeWatching());   /* Normal */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_GUN_GAME && netPracticeWatching());   /* wraps to the last */
+    CHECK(!strcmp(netPracticeScenarioName(),"Watch Gun Game") && VrMpWeaponSet==0);
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_GUN_GAME && !netPracticeWatching());
+    CHECK(!strcmp(netPracticeScenarioName(),"Gun Game"));
+    /* a watch saved, a scenario without one: the scenario's own name */
+    VrPracticeCheats|=NET_PRACTICE_WATCH;VrMpScenario=1;CHECK(!netPracticeWatching());
+    /* every scenario reached once, each watchable one twice, either way round */
+    for (int dir=-1;dir<=1;dir+=2) {
+        int seen=0;VrMpScenario=0;VrPracticeCheats=0;
+        for (int i=0;i<64 && seen<netScenarioCount()+2;i++) { CHECK(netPracticeStep(CFG_SCENARIO,dir));seen++;if(VrMpScenario==0&&!netPracticeWatching())break; }
+        CHECK(seen==netScenarioCount()+2);
+    }
+    VrMpMode=mode;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpLength=length;VrMpStage=stage;VrPracticeCheats=cheats;
+    return 0;
+}
 EXPORT int test_core_round_prompts(void) {
     fixture(0);netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_WARMUP;
     s_lobby_state.slots[3].ready=0;netHostStartRoundNow();

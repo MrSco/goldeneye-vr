@@ -90,6 +90,13 @@ static inline int netScenarioWeaponSet(int scenario) {
 static inline int netScenarioLengthCount(int scenario) {
     return scenario == NET_SCENARIO_TLD_RULE || scenario == NET_SCENARIO_GUN_GAME ? 4 : 7;
 }
+/* Practice's Scenario row also offers GE32's Watch bots and Watch gun game: the
+ * deathmatch or Gun Game with the host's own seat watching (#396's spectator,
+ * net_core.c netPracticeHost), the bot count the players. Practice's own choice,
+ * saved with its Cheats (VrPracticeCheats); no match rule. */
+#define NET_PRACTICE_WATCH 0x200
+#define NET_PRACTICE_SAVED (NET_PRACTICE_CHEATS | NET_PRACTICE_WATCH)
+static inline int netScenarioWatchable(int scenario) { return scenario == 0 || scenario == NET_SCENARIO_GUN_GAME; }
 static inline int netTeamCapacity(int scenario, int team) {
     static const unsigned char caps[][2] = { {2,2}, {3,1}, {2,1}, {3,3}, {4,4} };   /* red, blue */
     if (!netScenarioHasTeams(scenario) || team < 0 || team > 1) return 0;

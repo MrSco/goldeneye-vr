@@ -236,6 +236,14 @@ and options live in the game's menus. One release at the end.
      `gunfire.c` gevrUnseenHandFire launches theirs from their pass
      (`lv.c` gevrViewPass) and lets a fired rocket go;
      `test_bot_projectiles.py` plays each item against seven bots.
+   - **Done: Watch bots, Watch gun game** (GE32's scenario list): the
+     Practice page's Scenario row has each after its scenario (Normal, Gun
+     Game). The host's own seat watches from the first round as #396's
+     host spectator (the Diorama, following the bots), the bot count the
+     players. A Practice choice saved with its Cheats (`PracticeCheats`
+     0x200, `net_rules.h` NET_PRACTICE_WATCH), no match rule, so no
+     protocol change. `net_core_native` test_core_practice_watch steps the
+     row; `test_watch_bots_play.py` plays Watch gun game.
    - Then delete the launcher frame (what remains: Add your ROM and the
      save check's question), rename the rest of `vr_launcher.cpp`.
    - Not yet in the game: the unranked warning at START (ghost race, the
