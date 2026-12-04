@@ -50,6 +50,8 @@
 #include "image_bank.h"
 #include "gevr_blood.h"
 #include "gevr_bean.h"
+#include "gevr_house_decal.h"
+#include "gevr_house_setup.h"
 #include "gevr_ragdoll.h"
 #include "system.h"
 
@@ -618,6 +620,19 @@ static int bloodSplat(const coord3d *from, const float dir[3], int room, int typ
         distance = objectdistance;
         onlevel = 0;
     } else if (!onlevel) {
+        /* the scanned home has no level geometry: the splat lands on its real walls, floors
+         * and furniture instead (gevr_house_decal.h), whole at once */
+        float hn[3];
+        if (gevrHouseSurfaceHit(from->f, spread, SPLAT_MAX_DISTANCE, hit, hn, NULL)) {
+            u8 rgba[4];
+            distance = 0.0f;
+            for (k = 0; k < 3; k++) distance += (hit[k] - from->f[k]) * (hit[k] - from->f[k]);
+            distance = sqrtf(distance);
+            bloodSplatSize(distance, scales[type], bloodRandom(), bloodFrac(), bloodFrac(), &w, &h);
+            bloodColour(rgba, 0);
+            gevrHouseMarkAt(hit, hn, w, h, GEVR_HOUSE_MARK_IMPACT, GEVR_BLOOD_IMPACT_TYPE, rgba);
+            return 1;
+        }
         return 0;
     }
     {

@@ -14,6 +14,7 @@
 #include <math.h>
 #include "gevr_house_level.h"
 #include "gevr_house_occlude.h"
+#include "gevr_house_decal.h"
 #include "gevr_static_mesh.h"
 #include "gevr_house_setup.h"
 #include "chrai.h"
@@ -22,6 +23,10 @@
 #include "system.h"
 #include "dyn.h"
 #include "matrixmath.h"
+#include "explosion.h"
+#include "image_bank.h"
+#include "othermodemicrocode.h"
+#include "random.h"
 
 static s32 s_firstPad = -1, s_firstWay = -1, s_count;
 /* the furniture objects in the setup's prop stream, and whether they were logged */
@@ -144,7 +149,17 @@ static Gfx *s_occDl;
 static Gfx *s_occWrap;                  /* G_GEVR_MESH, then on into s_occDl */
 static GevrStaticMesh *s_occMesh;
 static s32 s_occTris;
+/* the same triangles in house metres, for shots, sprays and blasts to land on */
+static float *s_occRay;
 extern int vr_mr_house_holes(void);   /* vr_mr.cpp: a house round over passthrough */
+
+/* Marks on the real house (gevr_house_decal.h): bullet holes, blood, scorches. Each one's
+ * corners are kept ready to draw, in eighths of a cm about the house's origin (a hole a few
+ * cm across would lose its shape in whole cm, as explosion.c's did, #269): 40 m each way. */
+#define HOUSE_DECAL_FINE 8.0f
+static GevrHouseDecals s_decals;
+static Vtx s_decalVtx[GEVR_HOUSE_DECALS][4];
+extern s_impacttype g_ImpactTypes[];   /* explosion.c */
 
 static void houseFreeOccluders(void)
 {
@@ -152,10 +167,12 @@ static void houseFreeOccluders(void)
     free(s_occWrap);
     free(s_occVtx);
     free(s_occDl);
+    free(s_occRay);
     s_occMesh = NULL;
     s_occWrap = NULL;
     s_occVtx = NULL;
     s_occDl = NULL;
+    s_occRay = NULL;
     s_occTris = 0;
 }
 
@@ -193,7 +210,7 @@ static void houseBuildOccluders(void)
         s_occVtx[v].v.ob[2] = houseOccCm(tris[v * 3 + 2]);
         s_occVtx[v].v.cn[3] = 0xff;
     }
-    free(tris);
+    s_occRay = tris;   /* kept for gevrHouseSurfaceHit; freed with the rest */
     g = s_occDl;
     for (i = 0; i < n; i += HOUSE_OCCLUDE_TRIS_PER_LOAD) {
         const s32 batch = n - i < HOUSE_OCCLUDE_TRIS_PER_LOAD ? n - i : HOUSE_OCCLUDE_TRIS_PER_LOAD;
@@ -216,6 +233,135 @@ static void houseBuildOccluders(void)
     if (st.meshIn > 0)
         sysLogPrintf(LOG_NOTE, "house: the room mesh's %d triangles: %d on the scanned surfaces, the rest merged on a %.0f cm grid to %d",
                      st.meshIn, st.meshCovered, st.cell * 100.0f, st.meshKept);
+}
+
+s32 gevrHouseSurfaceHit(const f32 from[3], const f32 dir[3], f32 reach, f32 hit[3], f32 normal[3], s32 *room)
+{
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    const GevrHouse *h = gevrHouseLevelHouse();
+    float o[3], d[3], t, p[3], len;
+    s32 k;
+    if (!s_occRay || !pl || !h || !(reach > 0.0f)) return 0;
+    len = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+    if (!(len > 1e-6f)) return 0;
+    gevrHouseFromWorld(pl, from, o);
+    for (k = 0; k < 3; k++) d[k] = dir[k] / len;
+    /* world units are cm: t comes back in metres along the unit ray */
+    if (!gevrHouseRayTris(s_occRay, s_occTris, o, d, reach * 0.01f, &t, normal)) return 0;
+    for (k = 0; k < 3; k++) p[k] = o[k] + d[k] * t;
+    gevrHouseToWorld(pl, p, hit);
+    if (room) {
+        /* the room the mark is in: just off the surface, toward where it came from */
+        const s32 r = gevrHouseRoomAt(h, p[0] + normal[0] * 0.05f, p[1] + normal[1] * 0.05f, p[2] + normal[2] * 0.05f);
+        *room = r >= 0 ? gevrHouseStanRoom(pl, r) : -1;
+    }
+    return 1;
+}
+
+void gevrHouseMarkAt(const f32 pos[3], const f32 normal[3], f32 w, f32 h, s32 kind, s32 type, const u8 rgba[4])
+{
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    float p[3], c[4][3];
+    s32 slot, j, k, tw, th;
+    if (!pl || !s_occRay) return;
+    if (kind == GEVR_HOUSE_MARK_IMPACT && (type < 0 || type >= IMPACT_TYPE_LEN)) return;
+    gevrHouseFromWorld(pl, pos, p);
+    slot = gevrHouseDecalAdd(&s_decals, p, normal, w * 0.01f, h * 0.01f, RANDOMFRAC() * M_TAU_F, kind, type, rgba);
+    if (slot < 0) return;
+    gevrHouseDecalCorners(&s_decals.d[slot], 0.0f, c);
+    if (kind == GEVR_HOUSE_MARK_IMPACT) {
+        tw = impactimages[type].width << 5;
+        th = impactimages[type].height << 5;
+    } else {
+        tw = genericimage->width << 5;
+        th = genericimage->height << 5;
+    }
+    for (j = 0; j < 4; j++) {
+        Vtx *v = &s_decalVtx[slot][j];
+        memset(v, 0, sizeof(*v));
+        for (k = 0; k < 3; k++) {
+            const float at = c[j][k] * 100.0f * HOUSE_DECAL_FINE;
+            if (!(fabsf(at) < 32000.0f)) {   /* too far from the house's origin: no mark */
+                s_decals.d[slot].serial = 0;
+                return;
+            }
+            v->v.ob[k] = (s16)lroundf(at);
+        }
+        v->v.tc[0] = (j >= 2) ? tw : 0;
+        v->v.tc[1] = (j == 0 || j == 3) ? th : 0;
+        v->v.cn[0] = s_decals.d[slot].rgba[0];
+        v->v.cn[1] = s_decals.d[slot].rgba[1];
+        v->v.cn[2] = s_decals.d[slot].rgba[2];
+        v->v.cn[3] = s_decals.d[slot].rgba[3];
+    }
+    if (s_decals.serial <= 16)   /* the run's first few, for the tests */
+        sysLogPrintf(LOG_NOTE, "house: mark %u (%s %d) at %.2f %.2f %.2f facing %.2f %.2f %.2f",
+                     s_decals.serial, kind == GEVR_HOUSE_MARK_IMPACT ? "impact" : "scorch", (int)type,
+                     p[0], p[1], p[2], s_decals.d[slot].n[0], s_decals.d[slot].n[1], s_decals.d[slot].n[2]);
+}
+
+s32 gevrHouseMarkCount(void)
+{
+    return gevrHouseDecalCount(&s_decals);
+}
+
+s32 gevrHouseScorch(const struct coord3d *pos, f32 size)
+{
+    /* a blast's scorch on the house floor (or furniture top) under it, as explosionScorchTick
+     * lays one on the level's floor */
+    static const u8 scorch[4] = { 0x10, 0x10, 0x10, 0xff };
+    const f32 down[3] = { 0.0f, -1.0f, 0.0f };
+    f32 from[3], hit[3], n[3];
+    u8 rgba[4];
+    if (!s_occRay) return 0;
+    from[0] = pos->f[0];
+    from[1] = pos->f[1] + 50.0f;
+    from[2] = pos->f[2];
+    if (!gevrHouseSurfaceHit(from, down, 300.0f, hit, n, NULL) || n[1] < 0.5f) return 0;
+    if (size > 200.0f) size = 200.0f;
+    size *= 0.8f + 0.2f * RANDOMFRAC();
+    memcpy(rgba, scorch, sizeof(rgba));
+    rgba[3] = (u8)(0xff - (randomGetNext() % 80U));
+    gevrHouseMarkAt(hit, n, size, size, GEVR_HOUSE_MARK_SCORCH, 0, rgba);
+    return 1;
+}
+
+/* the marks, after the see-through surfaces: on a real wall they draw over the cut guard
+ * behind it, and a guard in front of one hides it (depth tested, not written) */
+static Gfx *houseDrawDecals(Gfx *gdl, const Mtxf *house)
+{
+    Mtxf mf = *house;
+    Mtx *mv;
+    s32 i, j, lastKind = -1, lastType = -1;
+    if (gevrHouseDecalCount(&s_decals) == 0) return gdl;
+    for (i = 0; i < 3; i++)
+        for (j = 0; j < 3; j++) mf.m[i][j] /= HOUSE_DECAL_FINE;
+    mv = dynAllocateMatrix();
+    if (!mv) return gdl;
+    guMtxF2L(mf.m, mv);
+    gDPPipeSync(gdl++);
+    gSPMatrix(gdl++, osVirtualToPhysical(mv), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+    gSPClearGeometryMode(gdl++, G_LIGHTING | G_FOG | G_CULL_BOTH | G_TEXTURE_GEN | G_TEXTURE_GEN_LINEAR);
+    gSPSetGeometryMode(gdl++, G_SHADE | G_ZBUFFER);
+    gDPSetColorDither(gdl++, G_CD_NOISE);
+    for (i = 0; i < GEVR_HOUSE_DECALS; i++) {
+        const GevrHouseDecal *d = &s_decals.d[i];
+        if (!d->serial) continue;
+        if (d->kind != lastKind || d->type != lastType) {
+            if (d->kind == GEVR_HOUSE_MARK_IMPACT)
+                texSelect(&gdl, &impactimages[d->type], g_ImpactTypes[d->type].unk1, g_ImpactTypes[d->type].unk2, 2U);
+            else
+                texSelect(&gdl, genericimage, 4, 1, 2);
+            lastKind = d->kind;
+            lastType = d->type;
+        }
+        gSPVertex(gdl++, osVirtualToPhysical(s_decalVtx[i]), 4, 0);
+        gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
+    }
+    gDPSetColorDither(gdl++, G_CD_BAYER);
+    gDPPipeSync(gdl++);
+    gSPTexture(gdl++, 0, 0, 0, G_TX_RENDERTILE, G_OFF);
+    return gdl;
 }
 
 /* blended over what is there (no depth write), so the modulate blend below writes clear */
@@ -271,7 +417,7 @@ Gfx *gevrHouseOccludeDraw(Gfx *gdl)
     gdl->words.w1 = 0;
     gdl++;
     gSPSetGeometryMode(gdl++, G_SHADE);
-    return gdl;
+    return houseDrawDecals(gdl, &mf);
 }
 
 /* chrprop.c: the furniture boxes stand in for the real furniture as solid objects; over
@@ -299,6 +445,7 @@ void gevrHouseSetupLevel(void)
     s_furniture = NULL;
     s_furnitureCount = 0;
     houseFreeOccluders();
+    gevrHouseDecalsClear(&s_decals);   /* a run's marks last until the level loads again */
     if (!hp || !pl || hp->count <= 0) return;
     n = hp->count;
     if (g_CurrentSetup.pads) while (g_CurrentSetup.pads[oldPads].plink) oldPads++;

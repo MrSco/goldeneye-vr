@@ -9,7 +9,9 @@ The fixture house goes into Facility. GEVR_HOUSE_STAND stands a guard still in t
 logs a spot in the living room facing him; Bond is warped there. Three runs:
  - across the wall between the rooms, the surfaces off: the guard shows (no BG is drawn);
  - the same with them on: he is cut;
- - through the door between the rooms, on: he shows.
+ - through the door between the rooms, on: he shows;
+ - across the wall, on, Bond firing at it: the shots stop at the real wall and mark it
+   (house: mark lines, gevr_house_decal.h), the guard behind still cut.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them.
 """
 import re
@@ -66,10 +68,13 @@ def figure_pixels(path):
     return count
 
 
-def stand(build, rom, folder, spot, holes):
-    """Bond looks at a guard standing still: the screenshot's path and the log"""
+FIRE = '11000 axis righttrigger 1 120\n11800 axis righttrigger 1 120\n12600 axis righttrigger 1 120\n'
+
+
+def stand(build, rom, folder, spot, holes, fire=False):
+    """Bond looks at a guard standing still (firing at him if asked): the screenshot's path and the log"""
     cmd, env, flags = prepare(build, rom, folder,
-                              '5000 pad start 100\n6500 pad start 100\n14000 shot look\n15000 quit\n',
+                              '5000 pad start 100\n6500 pad start 100\n' + (FIRE if fire else '') + '14000 shot look\n15000 quit\n',
                               env_extra={'GEVR_HOUSE_STAND': ' '.join(str(v) for v in spot)})
     cmd += ['--no-launcher', '--boot-stage', '34', '--house', str(ROOT / 'port/tests/house_fixture.txt')]
     if holes:
@@ -106,8 +111,13 @@ def main():
             failed.append(name)
 
     seen = {}
-    for name, spot, holes in (('wall, off', WALL, False), ('wall, on', WALL, True), ('door, on', DOOR, True)):
-        shot, log = stand(build, rom, temp / name.replace(', ', '-'), spot, holes)
+    marks = []
+    for name, spot, holes, fire in (('wall, off', WALL, False, False), ('wall, on', WALL, True, False),
+                                    ('door, on', DOOR, True, False), ('wall, fired at', WALL, True, True)):
+        shot, log = stand(build, rom, temp / name.replace(', ', '-'), spot, holes, fire)
+        if fire:
+            marks = re.findall(r'house: mark \d+ \(impact \d+\) at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) '
+                               r'facing (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)', log)
         check(f'{name}: the guard stands', 'house stand: guard at' in log)
         check(f'{name}: the screenshot is taken', shot.exists())
         if holes:
@@ -119,6 +129,12 @@ def main():
     check('across the wall, surfaces off: the guard shows', seen['wall, off'] > 200, str(seen['wall, off']))
     check('across the wall, surfaces on: he is cut', seen['wall, on'] < seen['wall, off'] * 0.1, str(seen['wall, on']))
     check('through the door, surfaces on: he shows', seen['door, on'] > 200, str(seen['door, on']))
+    # the living room's face of the wall is x = 5, facing it (-x), between the floor and the ceiling
+    on_wall = [m for m in marks if abs(float(m[0]) - 5.0) < 0.02 and float(m[3]) < -0.99 and 0.0 < float(m[1]) < 2.5]
+    check('fired at the wall: each shot marks the real wall', len(marks) >= 2 and len(on_wall) == len(marks),
+          f'{len(on_wall)} of {len(marks)} marks on it: {marks[:3]}')
+    check('fired at the wall: the guard behind it stays cut', seen['wall, fired at'] < seen['wall, off'] * 0.1,
+          str(seen['wall, fired at']))
     if failed:
         print(f'run folder kept: {temp}')
     else:

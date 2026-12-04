@@ -53,6 +53,9 @@
 #include "tex.h"
 #ifdef GEVR
 #include "gevr_house_level.h"
+#include "gevr_house_setup.h"
+#include "gevr_house_decal.h"
+extern s_impacttype g_ImpactTypes[];   /* explosion.c: each impact picture's size */
 #endif
 
 
@@ -1638,6 +1641,9 @@ void chraiDefaultWeaponFireHandler(s32 hand)
     s32 k;
     s32 i;
     u8 rooms[2];
+#ifdef GEVR
+    s32 gevrHouseHit = 0;   /* the shot met the real house first (gevr_house_setup.c) */
+#endif
 
     hitbgstan = 0;
     hittile = 0;
@@ -1816,6 +1822,44 @@ void chraiDefaultWeaponFireHandler(s32 hand)
             besthitpos.z = dest.z;
         }
 
+#ifdef GEVR
+        /*
+         * The scanned home (docs/house-mixed-reality.md) has no level geometry: its walls stop a
+         * shot only on the tiles' 2D walk, its floors, ceilings and furniture tops not at all,
+         * and nothing marks them. The house's surfaces (the walls less their doors and windows,
+         * floors, ceilings, furniture, mesh) take the shot where one is nearer than what the
+         * level found: the shot ends there (guards behind are safe), and the hole goes on the
+         * real wall (gevrHouseMarkAt below). A tile walk's wall lies on a scanned wall, so it
+         * reaches a little past it.
+         */
+        if (gevrHouseLevelLoaded())
+        {
+            const coord3d *to = gotbghit ? &besthitpos : &stanhit;
+            f32 reach = M_U16_MAX_VALUE_F, hp[3], hn[3];
+            s32 hroom = -1;
+
+            if (gotbghit || hitbgstan)
+            {
+                const f32 dx = to->x - shotdata.gunpos.x, dy = to->y - shotdata.gunpos.y, dz = to->z - shotdata.gunpos.z;
+                reach = sqrtf(dx * dx + dy * dy + dz * dz) + (gotbghit ? 0.0f : 30.0f);
+            }
+            if (gevrHouseSurfaceHit(shotdata.gunpos.f, shotdata.dir.f, reach, hp, hn, &hroom))
+            {
+                gevrHouseHit = 1;
+                gotbghit = 1;
+                besttexture = -1;
+                bghit.texturenum = -1;
+                bghit.normal.x = hn[0];
+                bghit.normal.y = hn[1];
+                bghit.normal.z = hn[2];
+                bestroom = hroom > 0 ? hroom : startroom;
+                besthitpos.x = visiblehitpos.x = hp[0];
+                besthitpos.y = visiblehitpos.y = hp[1];
+                besthitpos.z = visiblehitpos.z = hp[2];
+            }
+        }
+#endif
+
         if (hitbgstan || gotbghit)
         {
 #ifdef GEVR
@@ -1889,6 +1933,9 @@ void chraiDefaultWeaponFireHandler(s32 hand)
                 {
                     gotbghit = 0;
                     hitbgstan = 0;
+#ifdef GEVR
+                    gevrHouseHit = 0;
+#endif
                 }
             }
         }
@@ -1905,7 +1952,7 @@ void chraiDefaultWeaponFireHandler(s32 hand)
      * release's surfaces along the same shot within GEVR_BEAN_HOLE_REACH of
      * it, as Dab's Mod's shots hit the release's rooms (wallhit.c).
      */
-    if (gotbghit && gevrBeanIsEnabled())
+    if (gotbghit && !gevrHouseHit && gevrBeanIsEnabled())
     {
         float o[3] = { shotdata.gunpos.x, shotdata.gunpos.y, shotdata.gunpos.z };
         float d[3] = { shotdata.dir.x, shotdata.dir.y, shotdata.dir.z };
@@ -1958,6 +2005,20 @@ void chraiDefaultWeaponFireHandler(s32 hand)
                 if ((impact_sounds->thing2_len > 0) && (shotdata.weapon != 23))
                 {
                     pad = randomGetNext() % impact_sounds->thing2_len;
+#ifdef GEVR
+                    if (gevrHouseHit)
+                    {
+                        /* on the real house, in the house's own ring (gevr_house_decal.h) */
+                        const s16 type = cheatIsActive(CHEAT_PAINTBALL) ? GEVR_BLOOD_IMPACT_TYPE : impact_sounds->thing2[pad];
+                        static const u8 hole[4] = { 0x00, 0x00, 0x00, 0xdc };   /* g_BulletImpactDefaultVertex */
+                        if (type >= 0 && type < IMPACT_TYPE_LEN)
+                        {
+                            gevrHouseMarkAt(visiblehitpos.f, bghit.normal.f, g_ImpactTypes[type].width, g_ImpactTypes[type].height,
+                                            GEVR_HOUSE_MARK_IMPACT, type, hole);
+                        }
+                    }
+                    else
+#endif
                     explosionCreateBulletImpact(&visiblehitpos, &bghit.normal, impact_sounds->thing2[pad], bestroom, 0, -1, 0);
                 }
 

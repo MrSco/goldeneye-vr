@@ -28,6 +28,8 @@
 #include "gevr_dlights.h"
 #include "gevr_blood.h"
 #include "gevr_interp.h"
+#include "gevr_house_level.h"
+#include "gevr_house_setup.h"
 #endif
 #include "random.h"
 #include "snd.h"
@@ -2521,6 +2523,13 @@ void explosionScorchTick(struct coord3d *pos, f32 explosion_size, s16 room)
     struct coord3d *temp_s0;
     u32 temp_hi;
 
+#ifdef GEVR
+    /* in the scanned home there is no level floor to scorch: the real one is marked */
+    if (gevrHouseLevelIsRoom(room) && gevrHouseScorch(pos, explosion_size))
+    {
+        return;
+    }
+#endif
     sp58 = g_ScorchDefaultVertex;
 
     sp54 = RANDOMFRAC() * M_TAU_F;

@@ -24,4 +24,18 @@ s32 gevrHouseHeadWorld(f32 out[3]);
 /* lv.c, every game tick: the GEVR_HOUSE_WALK test (a guard sent across the house) */
 void gevrHouseTestTick(s32 ticks);
 
+/* Marks on the real house (gevr_house_decal.h), in a Your House round's level. The nearest
+ * scanned surface (wall, floor, ceiling, furniture, mesh) along from + t dir within reach
+ * (world units; dir any length): 1 with its point, its normal turned toward from, and the
+ * GoldenEye room it is in (-1 outside the rooms) when room is given; 0 with none. */
+s32 gevrHouseSurfaceHit(const f32 from[3], const f32 dir[3], f32 reach, f32 hit[3], f32 normal[3], s32 *room);
+/* a mark at pos (world units) on the surface with normal: half sides w, h (world units),
+ * GEVR_HOUSE_MARK_IMPACT with an impact picture (explosion.c g_ImpactTypes) or _SCORCH */
+void gevrHouseMarkAt(const f32 pos[3], const f32 normal[3], f32 w, f32 h, s32 kind, s32 type, const u8 rgba[4]);
+s32 gevrHouseMarkCount(void);
+/* explosion.c explosionScorchTick: a blast's scorch on the house's floor under pos; 0 if none */
+s32 gevrHouseScorch(const struct coord3d *pos, f32 size);
+/* lv.c, after the world: the see-through surfaces, then the marks */
+Gfx *gevrHouseOccludeDraw(Gfx *gdl);
+
 #endif
