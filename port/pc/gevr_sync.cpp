@@ -52,6 +52,7 @@ extern "C" {
 #include "system.h"
 }
 #include "gevr_icloud.h"
+#include "gevr_photo.h"   // gevrPhotoReload: photos the sync brought
 #include <SDL.h>   // SDL_OpenURL: the sign-in page in the device's browser
 #endif
 #include "gevr_sync.h"
@@ -479,6 +480,14 @@ LocalState readLocal()
             l.saveTimes[n] = fileTimeMs(g_root + "/" + n);
         }
     }
+    for (const std::string &f : listDir(g_root + "/photos")) {
+        const std::string n = "photos/" + f;
+        std::string data;
+        if (isPhotoName(n) && readFile(g_root + "/" + n, &data) && !data.empty()) {
+            l.photos[n] = data;
+            l.photoTimes[n] = fileTimeMs(g_root + "/" + n);
+        }
+    }
     return l;
 }
 
@@ -570,7 +579,8 @@ void launchSync()
         return;
     }
     g_saveCheckedMs = steadyMs();
-    if (g_mine.files[0].empty() && g_mine.files[1].empty() && g_mine.saves.empty() && !storedMine.empty()) {
+    if (g_mine.files[0].empty() && g_mine.files[1].empty() && g_mine.saves.empty() && g_mine.photos.empty() &&
+        !storedMine.empty()) {
         DeviceRecord r;
         if (recordParse(storedMine, &r) && r.id == g_mine.id) {   // our cache was lost
             r.kind = g_mine.kind;
@@ -607,6 +617,29 @@ void launchSync()
         notifyWritten(path);
         syncLog("%s from %s (written %lld)", w.name.c_str(), w.fromDevice.c_str(), w.t);
     }
+    // the players' photos (6b): set, changed or removed on another device
+    for (const PhotoWrite &w : o.photos) {
+        const std::string path = g_root + "/" + w.name;
+        bool ok;
+        if (w.data.empty()) {
+            FILE *was = openFile(path, "rb");
+            if (was) fclose(was);
+            ok = !was || removeFile(path);
+        } else {
+            makeDir(g_root + "/photos");
+            ok = writeFileAtomic(path, w.data);
+            if (ok) setFileTimeMs(path, w.t);
+        }
+        if (!ok) {
+            syncLog("could not %s %s", w.data.empty() ? "remove" : "write", w.name.c_str());
+            o.base.photoHash.erase(w.name);   // compared again next time
+            continue;
+        }
+        syncLog("%s %s from %s (%lld)", w.name.c_str(), w.data.empty() ? "removed" : "written", w.fromDevice.c_str(), w.t);
+    }
+#ifndef GEVR_SYNC_TEST
+    if (!o.photos.empty()) gevrPhotoReload();   // read again at the next ask
+#endif
 
     o.mine.seen = now;
     g_mine = o.mine;
@@ -884,6 +917,12 @@ void fileSaved(const std::string &path)
     const std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
     bool interesting = isSaveName(name);
     for (int f = 0; f < FILE_COUNT; f++) interesting = interesting || name == kFileNames[f];
+    // a player's photos (photos/player<N>.png)
+    if (slash != std::string::npos && isPhotoName("photos/" + name)) {
+        const std::string dir = path.substr(0, slash);
+        const size_t up = dir.find_last_of("/\\");
+        interesting = interesting || dir.substr(up == std::string::npos ? 0 : up + 1) == "photos";
+    }
     if (!interesting) return;
     std::lock_guard<std::mutex> hold(g_lock);
     if (!g_active || g_pushQueued) return;

@@ -55,6 +55,7 @@ extern "C" {
 #include "system.h"
 }
 #include "gevr_icloud.h"
+#include "gevr_photo.h"   // gevrPhotoReload: photos iCloud brought
 #include "gevr_sync_keys.h"
 
 #if defined(GEVR_VISIONOS)
@@ -575,10 +576,143 @@ void saveSaved(const std::string &name)
     savePush(name, data, fileTime(path));
 }
 
+/*
+ * The players' photos (docs/in-game-launcher.md 6b): $S/photos/player<N>.png, a
+ * seat's front and side photo, whole files as the saves are (the cross-platform
+ * sync's rule, gevr_sync_core.cpp). The newest wins, a removal too: the store
+ * keeps a removed one as no bytes with the time it went, and this device
+ * remembers what it last had in step with iCloud (last-photos.txt), so a file
+ * gone from here since is a removal, not one that never came. A photo over
+ * kPhotoMax stays on this device: the store holds 1 MB in all.
+ */
+NSString *const kPhotoPrefix = @"photo2:";
+const size_t kPhotoMax = 256 * 1024;
+
+bool isPhotoFile(const char *n)
+{
+    return strlen(n) == 11 && strncmp(n, "player", 6) == 0 && n[6] >= '1' && n[6] <= '4' && strcmp(n + 7, ".png") == 0;
+}
+
+std::map<std::string, std::string> photosLast()
+{
+    std::map<std::string, std::string> m;
+    std::string text;
+    if (!readFile(statePath("last-photos.txt"), &text)) return m;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t nl = text.find('\n', pos);
+        if (nl == std::string::npos) nl = text.size();
+        const std::string line = text.substr(pos, nl - pos);
+        pos = nl + 1;
+        const size_t tab = line.find('\t');
+        if (tab != std::string::npos && isPhotoFile(line.substr(0, tab).c_str())) m[line.substr(0, tab)] = line.substr(tab + 1);
+    }
+    return m;
+}
+
+void photosKeepLast(const std::map<std::string, std::string> &m)
+{
+    std::string text;
+    for (const auto &kv : m) text += kv.first + "\t" + kv.second + "\n";
+    writeFileAtomic(statePath("last-photos.txt"), text);
+}
+
+/* data "": removed (at t) */
+void photoPush(const std::string &name, const std::string &data, long long t)
+{
+    NSData *d = [NSData dataWithBytes:data.data() length:data.size()];
+    [kvs() setDictionary:@{ @"d": d, @"t": @(t) } forKey:[kPhotoPrefix stringByAppendingString:ns(name)]];
+}
+
+/* At launch: each photo the newest of this device's and iCloud's. */
+void photosLaunchMerge()
+{
+    const std::string dir = g_root + "/photos";
+    std::set<std::string> names;
+    if (DIR *d = opendir(dir.c_str())) {
+        while (struct dirent *e = readdir(d)) {
+            if (isPhotoFile(e->d_name)) names.insert(e->d_name);
+        }
+        closedir(d);
+    }
+    for (NSString *k in [kvs() dictionaryRepresentation]) {
+        if ([k hasPrefix:kPhotoPrefix]) {
+            const std::string n = [[k substringFromIndex:kPhotoPrefix.length] UTF8String];
+            if (isPhotoFile(n.c_str())) names.insert(n);
+        }
+    }
+    std::map<std::string, std::string> last = photosLast();
+    for (const auto &kv : last) names.insert(kv.first);
+    bool arrived = false;
+    for (const std::string &n : names) {
+        const std::string path = dir + "/" + n;
+        std::string local;
+        const bool haveLocal = readFile(path, &local) && !local.empty();
+        const std::string lh = haveLocal ? sha256Text(local) : std::string("-");
+        const long long lt = haveLocal ? fileTime(path) : (long long)time(nullptr);
+        NSDictionary *r = [kvs() dictionaryForKey:[kPhotoPrefix stringByAppendingString:ns(n)]];
+        NSData *rd = [r[@"d"] isKindOfClass:[NSData class]] ? r[@"d"] : nil;
+        const long long rt = [r[@"t"] respondsToSelector:@selector(longLongValue)] ? [r[@"t"] longLongValue] : 0;
+        const std::string remote = rd ? std::string((const char *)rd.bytes, rd.length) : std::string();
+        auto was = last.find(n);
+        const bool editedHere = lh != (was == last.end() ? std::string("-") : was->second);
+        last[n] = lh;
+        if (rd && (haveLocal ? remote == local : remote.empty())) continue;   // in step
+        if (!rd && !haveLocal) continue;
+        if (!rd || (editedHere && lt >= rt)) {
+            // this device's goes up: set or removed here since, or one iCloud lacks
+            if (haveLocal && local.size() > kPhotoMax) {
+                cloudLog("photos/%s stays on this device: %zu bytes, more than iCloud's room", n.c_str(), local.size());
+                continue;
+            }
+            photoPush(n, haveLocal ? local : std::string(), lt);
+            cloudLog("photos/%s %s iCloud (%lld, iCloud's %lld)", n.c_str(), haveLocal ? "to" : "removed in", lt, rt);
+            continue;
+        }
+        // iCloud's: set or removed on another device
+        if (remote.empty()) {
+            remove(path.c_str());
+            last[n] = "-";
+            cloudLog("photos/%s removed (iCloud's, %lld)", n.c_str(), rt);
+        } else {
+            makeDirs(dir);
+            if (!writeFileAtomic(path, remote)) {
+                cloudLog("could not write photos/%s: %s", n.c_str(), strerror(errno));
+                continue;
+            }
+            struct timeval tv[2] = { { (time_t)rt, 0 }, { (time_t)rt, 0 } };
+            utimes(path.c_str(), tv);
+            last[n] = sha256Text(remote);
+            cloudLog("photos/%s from iCloud (%lld)", n.c_str(), rt);
+        }
+        arrived = true;
+    }
+    photosKeepLast(last);
+    if (arrived) gevrPhotoReload();   // read again at the next ask
+}
+
+/* the game kept or removed one (gevr_photo.c gevrPhotoSet): up now */
+void photoSaved(const std::string &name)
+{
+    const std::string path = g_root + "/photos/" + name;
+    std::string data;
+    const bool have = readFile(path, &data) && !data.empty();
+    if (have && data.size() > kPhotoMax) {
+        cloudLog("photos/%s stays on this device: %zu bytes, more than iCloud's room", name.c_str(), data.size());
+        return;
+    }
+    photoPush(name, have ? data : std::string(), have ? fileTime(path) : (long long)time(nullptr));
+    std::map<std::string, std::string> last = photosLast();
+    last[name] = have ? sha256Text(data) : std::string("-");
+    photosKeepLast(last);
+}
+
 bool storeHasData()
 {
     for (NSString *k in [kvs() dictionaryRepresentation]) {
-        if ([k hasPrefix:@"ini2"] || [k hasPrefix:@"cfg2"] || [k hasPrefix:kSavePrefix]) return true;
+        if ([k hasPrefix:@"ini2"] || [k hasPrefix:@"cfg2"] || [k hasPrefix:kSavePrefix] || [k hasPrefix:kPhotoPrefix]) {
+            return true;
+        }
     }
     return false;
 }
@@ -1714,6 +1848,7 @@ extern "C" void gevrCloudLaunch(void)
                 iniLaunchMerge(kIni, joined);
                 iniLaunchMerge(kCfg, joined);
                 savesLaunchMerge();
+                photosLaunchMerge();
                 g_joined = true;
             }
             if (!joined) {
@@ -1746,6 +1881,9 @@ extern "C" void gevrCloudFileSaved(const char *path)
             iniSaved(kCfg);
         } else if (isSaveName(name)) {
             saveSaved(name);
+        } else if (isPhotoFile(name) && slash && slash - path >= 6 && !strncmp(slash - 6, "photos", 6) &&
+                   (slash - path == 6 || slash[-7] == '/')) {
+            photoSaved(name);   // photos/player<N>.png
         }
     }
 }
