@@ -39,10 +39,10 @@ int main(void)
     /* the lists: each body once (the guard's twice in the table), each head of a body without one */
     CHECK(gevrLookOutfitCount() == 3 && gevrLookHeadCount() == 4);
     CHECK(!strcmp(gevrLookOutfitName(1), "Bond") && !strcmp(gevrLookOutfitName(2), "Natalya")
-          && !strcmp(gevrLookOutfitName(3), "Scientist") && !strcmp(gevrLookOutfitName(0), "Character"));
+          && !strcmp(gevrLookOutfitName(3), "Scientist") && !strcmp(gevrLookOutfitName(0), "Custom"));
     CHECK(!strcmp(gevrLookHeadName(1), "Brosnan") && !strcmp(gevrLookHeadName(2), "Dave")
           && !strcmp(gevrLookHeadName(3), "Brosnan (Boiler)") && !strcmp(gevrLookHeadName(4), "Mario"));
-    CHECK(!strcmp(gevrLookHeadName(5), "Character") && !strcmp(gevrLookOutfitName(4), "Character"));
+    CHECK(!strcmp(gevrLookHeadName(5), "Custom") && !strcmp(gevrLookOutfitName(4), "Custom"));
     CHECK(gevrLookOutfitPhoto(2) == 1 && gevrLookHeadPhoto(3) == 3 && gevrLookOutfitPhoto(0) == -1);
     CHECK(gevrLookOutfitHasHead(2) && !gevrLookOutfitHasHead(1) && !gevrLookOutfitHasHead(0));
 

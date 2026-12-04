@@ -121,13 +121,13 @@ s32 gevrLookHeadCount(void)
 const char *gevrLookOutfitName(s32 outfit)
 {
     lookBuild();
-    return outfit >= 1 && outfit <= s_outfits ? netCharacterName(s_outfitChr[outfit - 1]) : "Character";
+    return outfit >= 1 && outfit <= s_outfits ? netCharacterName(s_outfitChr[outfit - 1]) : "Custom";
 }
 
 const char *gevrLookHeadName(s32 head)
 {
     lookBuild();
-    return head >= 1 && head <= s_heads ? s_headName[head - 1] : "Character";
+    return head >= 1 && head <= s_heads ? s_headName[head - 1] : "Custom";
 }
 
 s32 gevrLookOutfitPhoto(s32 outfit)

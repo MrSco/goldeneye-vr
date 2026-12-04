@@ -10,8 +10,8 @@
  */
 s32 gevrLookOutfitCount(void);
 s32 gevrLookHeadCount(void);
-const char *gevrLookOutfitName(s32 outfit);   /* 0: "Character" */
-const char *gevrLookHeadName(s32 head);       /* 0: "Character" */
+const char *gevrLookOutfitName(s32 outfit);   /* 0: "Custom" (the character's own, a photo once set: 6b) */
+const char *gevrLookHeadName(s32 head);       /* 0: "Custom" (the character's own, a photo once set: 6b) */
 s32 gevrLookOutfitPhoto(s32 outfit);          /* the character whose portrait pictures it (mp_chr_setup's index) */
 s32 gevrLookHeadPhoto(s32 head);
 s32 gevrLookOutfitHasHead(s32 outfit);        /* the outfit carries its own head: the Head row is the outfit's own */

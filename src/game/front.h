@@ -394,6 +394,7 @@ void frontPanelChosenSound(void);
 #define FRONT_HIT_RIGHT 1003   /* and > */
 #define FRONT_HIT_UP    1004   /* the Select Stage grid's scroll arrows */
 #define FRONT_HIT_DOWN  1005
+#define FRONT_HIT_VIEW  1006   /* the FACE page's figure (a press there turns it) */
 #define FRONT_HIT_ROW   2000   /* + a Handicap entry */
 #define FRONT_HIT_TEAM  3000   /* + 0 Red, 1 Blue, 2 neither */
 s32 frontPanelPointer(s32 slot, s32 *id, s32 *click);
@@ -450,10 +451,11 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
  * chosen has the band under it, label is the info line's; the pointer's hits FRONT_HIT_ROW + i,
  * FRONT_HIT_DOWN on "More" */
 Gfx *frontFolderGridDraw(Gfx *DL, const char *title, const s16 *chrs, s32 count, s32 cursor, s32 chosen,
-                         const char *label, const char *empty);
+                         const char *label);
 void frontFolderPortraitsLoad(void);
 Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 b);
 void frontLookPreviewFree(void);
+void frontLookPreviewInput(void);
 /* The Multiplayer folder (gevr_online.c): what its tick hands front.c */
 enum {
     GEVR_MPFOLDER_OUT = -1,   /* PREVIOUS out of Multiplayer: the mode select */

@@ -8698,6 +8698,8 @@ Gfx *frontScenarioSelectDraw(Gfx *DL, s32 slot, const char *const *names, const 
 #define FOLDER_VALUE_X 0xa0     /* menu0E's value column */
 
 static Gfx *frontFolderTabsEnd(Gfx *DL, const char *start, s32 startlit, s32 startdim);
+static s32 s_lookViewBox[4];   /* the FACE page's figure, where it was drawn (l t r b, the folder's pixels) */
+static s32 s_lookViewHit;      /* drawn this frame: frontFolderTabsEnd notes the box as FRONT_HIT_VIEW */
 Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *rows, s32 count, s32 cursor,
                             const char *start, s32 startdim, const char *info)
 {
@@ -8803,6 +8805,12 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
 /* the folder's tabs (START when start is given, PREVIOUS), then the pointer's crosshair on top */
 static Gfx *frontFolderTabsEnd(Gfx *DL, const char *start, s32 startlit, s32 startdim)
 {
+    if (s_lookViewHit)
+    {
+        /* the FACE page's figure: a press there turns it (frontLookPreviewInput), not the row's A */
+        frontPanelHit(FRONT_HIT_VIEW, s_lookViewBox[0], s_lookViewBox[1], s_lookViewBox[2], s_lookViewBox[3]);
+        s_lookViewHit = 0;
+    }
     if (start != NULL)
     {
         frontPanelHit(FRONT_HIT_OK, (s32)TABS_LEFT_EDGE, (s32)STARTTAB_TAB_TOP, viGetX(), (s32)STARTTAB_TAB_BOTTOM);
@@ -8832,28 +8840,31 @@ static Gfx *frontFolderTabsEnd(Gfx *DL, const char *start, s32 startlit, s32 sta
 }
 
 /* every character's portrait into the texture cache (the four parts each, as
- * init_menu0f_mpcharsel loads them): the FACE page's grids draw any of them */
+ * init_menu0f_mpcharsel loads them), and the "?" one: the FACE page's grids
+ * draw any of them */
 void frontFolderPortraitsLoad(void)
 {
     s32 i;
 
-    for (i = 0; i < gevrMpCharRows * 4; i++)
+    for (i = 0; i < (gevrMpCharRows + 1) * 4; i++)
     {
-        const s32 image = mp_chr_setup[i >> 2].select_photo * 4 + (i & 3);
+        const s32 photo = (i >> 2) < gevrMpCharRows ? mp_chr_setup[i >> 2].select_photo : IMG_MPC_RANDOM;
+        const s32 image = photo * 4 + (i & 3);
 
         if (mpcharselimages[image].index < (u32)(MAX_TEXTURES - 1)) texLoadFromTextureNum(mpcharselimages[image].index, 0);
     }
 }
 
 void draw_textured_rectangle(Gfx **gdlptr, f32 *position, f32 *size, s32 width, s32 height, s32 flipXY, s32 flipX, s32 flipY);
-/* chr's portrait (its four parts, top left first) over l..l+w x t..t+h, screen pixels, shade 0..255 */
+/* chr's portrait (its four parts, top left first) over l..l+w x t..t+h, screen pixels, shade 0..255;
+ * below 0, GoldenEye's "?" one (IMG_MPC_RANDOM) */
 static Gfx *frontFolderPortrait(Gfx *DL, s32 chr, s32 l, s32 t, s32 w, s32 h, s32 shade)
 {
     struct sImageTableEntry *simage;
     s32 q;
 
-    if (chr < 0 || chr >= gevrMpCharRows) return DL;
-    simage = &mpcharselimages[mp_chr_setup[chr].select_photo * 4];
+    if (chr >= gevrMpCharRows) return DL;
+    simage = &mpcharselimages[(chr < 0 ? IMG_MPC_RANDOM : mp_chr_setup[chr].select_photo) * 4];
     for (q = 0; q < 4; q++)
     {
         f32 xy[2];
@@ -8878,13 +8889,13 @@ static Gfx *frontFolderPortrait(Gfx *DL, s32 chr, s32 l, s32 t, s32 w, s32 h, s3
  * title, eight by three portraits a page (the cursor's page), the cursor's
  * bright with a band under the one chosen, then the pointed one's name and
  * "More 1/2" (pointed at: the next page) on the info line. chrs[i] is the
- * character whose portrait pictures entry i; one below 0 is a dark tile
- * with the word empty (the first, the character's own).
+ * character whose portrait pictures entry i; one below 0 is GoldenEye's "?"
+ * (the first, the player's Custom one, until a photo is theirs: 6b).
  */
 #define FOLDER_GRID_COLS 8
 #define FOLDER_GRID_ROWS 3
 Gfx *frontFolderGridDraw(Gfx *DL, const char *title, const s16 *chrs, s32 count, s32 cursor, s32 chosen,
-                         const char *label, const char *empty)
+                         const char *label)
 {
     const s32 per = FOLDER_GRID_COLS * FOLDER_GRID_ROWS;
     const s32 pitchx = (FOLDER_RIGHT - FOLDER_LEFT) / FOLDER_GRID_COLS;
@@ -8918,21 +8929,7 @@ Gfx *frontFolderGridDraw(Gfx *DL, const char *title, const s16 *chrs, s32 count,
 
         frontPanelHit(FRONT_HIT_ROW + i, l - 3, t - 3, l + w + 3, t + h + 3);
         if (i == chosen) DL = microcode_constructor_related_to_menus(DL, l - 2, t + h + 2, l + w + 2, t + h + 5, 50);
-        if (chrs[i] >= 0) DL = frontFolderPortrait(DL, chrs[i], l, t, w, h, i == cursor ? 0xFF : 0x90);
-        else
-        {
-            /* no portrait (the character's own): a dark tile with its word, not
-             * a second copy of the character's photo beside its own entry */
-            s32 tx;
-            s32 ty;
-
-            DL = microcode_constructor_related_to_menus(DL, l, t, l + w, t + h, i == cursor ? 0x90 : 0x50);
-            textMeasure(&th, &tw, (char *)empty, ptrFontBankGothicChars, ptrFontBankGothic, 0);
-            tx = l + (w - tw) / 2;
-            ty = t + (h - th) / 2;
-            DL = frontPrintText(DL, &tx, &ty, (s8 *)empty, ptrFontBankGothicChars, ptrFontBankGothic,
-                                i == cursor ? 0xFF : 0x90, viGetX(), viGetY(), 0, 0);
-        }
+        DL = frontFolderPortrait(DL, chrs[i], l, t, w, h, i == cursor ? 0xFF : 0x90);
     }
 
     /* the pointed one's name; the pages */
@@ -8964,13 +8961,61 @@ Gfx *frontFolderGridDraw(Gfx *DL, const char *title, const s16 *chrs, s32 count,
 static u8 *s_lookPreviewBuf;
 static Model *s_lookPreview;
 static s32 s_lookPreviewKey = -1;
-static f32 s_lookPreviewTurn;
+static f32 s_lookPreviewTurn;      /* the player's turn of it, radians: 0 faces them */
+static s32 s_lookDrag;             /* a press on the figure held: the pointer turns it */
+static f32 s_lookDragX;
+static s32 s_lookTurning;
 
-void frontLookPreviewFree(void)
+static void frontLookPreviewRelease(void)
 {
     if (s_lookPreview != NULL) clear_aircraft_model_obj(s_lookPreview);
     s_lookPreview = NULL;
     s_lookPreviewKey = -1;
+}
+
+/* off the FACE pages: the model let go, and the next visit faces the player again */
+void frontLookPreviewFree(void)
+{
+    frontLookPreviewRelease();
+    s_lookPreviewTurn = 0.0f;
+    s_lookDrag = 0;
+    s_lookTurning = 0;
+}
+
+/*
+ * The FACE page's tick: the player turns the figure. It stands still facing
+ * them; L and R (pads' shoulders, the keyboard's F and the right mouse
+ * button, a headset's grip and trigger) turn it while held, and a press on it
+ * dragged sideways turns it with the pointer (a mouse, a finger, the laser).
+ * Neither does anything else on the page: the d-pad, the C buttons and the
+ * stick step the rows, A chooses. A turn ends logged in degrees.
+ */
+void frontLookPreviewInput(void)
+{
+    const f32 was = s_lookPreviewTurn;
+    const u16 held = joyGetButtons(PLAYER_1, L_TRIG | R_TRIG);
+    s32 turning;
+
+    if (held & R_TRIG) s_lookPreviewTurn += 0.06f;
+    if (held & L_TRIG) s_lookPreviewTurn -= 0.06f;
+    if (s_panelPointing[0] && joyGetButtons(PLAYER_1, A_BUTTON | Z_TRIG))
+    {
+        if (s_lookDrag) s_lookPreviewTurn += (s_panelPointX[0] - s_lookDragX) * 0.035f;
+        else if (joyGetButtonsPressedThisFrame(PLAYER_1, A_BUTTON | Z_TRIG)
+                 && s_panelPointX[0] >= s_lookViewBox[0] && s_panelPointX[0] < s_lookViewBox[2]
+                 && s_panelPointY[0] >= s_lookViewBox[1] && s_panelPointY[0] < s_lookViewBox[3])
+        {
+            s_lookDrag = 1;
+        }
+        s_lookDragX = s_panelPointX[0];
+    }
+    else s_lookDrag = 0;
+    while (s_lookPreviewTurn >= M_TAU_F) s_lookPreviewTurn -= M_TAU_F;
+    while (s_lookPreviewTurn < 0.0f) s_lookPreviewTurn += M_TAU_F;
+    turning = s_lookPreviewTurn != was || s_lookDrag;
+    if (s_lookTurning && !turning)
+        sysLogPrintf(LOG_NOTE, "face: preview turned to %d degrees", (s32)(s_lookPreviewTurn * (180.0f / M_PI_F) + 0.5f));
+    s_lookTurning = turning;
 }
 
 static void frontLookPreviewLoad(s32 body, s32 head)
@@ -8982,7 +9027,7 @@ static void frontLookPreviewLoad(s32 body, s32 head)
     s32 left = LOOK_PREVIEW_MODEL_BYTES;
     s32 size;
 
-    frontLookPreviewFree();
+    frontLookPreviewRelease();
     if (s_lookPreviewBuf == NULL) s_lookPreviewBuf = malloc(LOOK_PREVIEW_TEXTURE_BYTES + LOOK_PREVIEW_MODEL_BYTES + 64);
     if (s_lookPreviewBuf == NULL) return;
     at = (u8 *)ALIGN64_V1((uintptr_t)s_lookPreviewBuf);
@@ -9036,8 +9081,11 @@ Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 
     }
     if (s_lookPreview == NULL) return DL;
 
-    s_lookPreviewTurn += 0.02f * g_ClockTimer;
-    if (s_lookPreviewTurn >= M_TAU_F) s_lookPreviewTurn -= M_TAU_F;
+    s_lookViewBox[0] = l;   /* the folder's pixels, before the pillarbox's mapping below */
+    s_lookViewBox[1] = t;
+    s_lookViewBox[2] = r;
+    s_lookViewBox[3] = b;
+    s_lookViewHit = 1;
     setsuboffset(s_lookPreview, &zero);
     setsubroty(s_lookPreview, s_lookPreviewTurn);
     modelTickAnim(s_lookPreview, g_ClockTimer, 1);

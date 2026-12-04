@@ -308,7 +308,7 @@ static void add(OnlineRow *rows, s32 *n, s32 id, const char *label, const char *
 }
 
 /* the sheet's rows now; the START tab's word in *start (NULL: none), the info line in info */
-/* the first page's Face value: what the seat's look changes ("Character": nothing) */
+/* the first page's Face value: what the seat's look changes ("Custom": nothing yet) */
 static const char *onlineFaceSummary(s32 seat, char *out, s32 size)
 {
     const s32 outfit = VrMpOutfit[seat];
@@ -454,7 +454,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             }
             add(rows, &n, ROW_FACE_HEAD, "Head:", ownHead ? "Outfit's own" : gevrLookHeadName(VrMpHead[seat]), ownHead, 1);
             add(rows, &n, ROW_FACE_OUTFIT, "Outfit:", gevrLookOutfitName(VrMpOutfit[seat]), 0, 1);
-            snprintf(info, infosize, "%s", ownHead ? "This outfit has its own head." : "A: the pictures.  Left, right: the next.");
+            snprintf(info, infosize, "%s", ownHead ? "This outfit has its own head." : "A: the pictures.  L, R or drag: turn.");
             break;
         }
         case ONLINE_NAMES:
@@ -962,8 +962,8 @@ static s32 onlineFolderTick(void);
  * GEVR_MPFOLDER_STAY, _OUT (PREVIOUS out of Multiplayer), _MATCH (into a match),
  * _LOCAL or _COUCH (the join page, for versus or co-op on this screen) */
 /*
- * The HEAD and OUTFIT pages: a portrait each, the first the character's own
- * ("Character"); left and right move along, up and down a row, "More" (or
+ * The HEAD and OUTFIT pages: a portrait each, the first the player's own
+ * (Custom: GoldenEye's "?" until a photo); left and right move along, up and down a row, "More" (or
  * moving past the page) the next page; A or a click wears it.
  */
 #define ONLINE_GRID_COLS 8
@@ -1046,15 +1046,14 @@ static Gfx *onlineGridDraw(Gfx *DL)
     char label[48];
     s32 i;
 
-    if (cursor == 0) snprintf(label, sizeof(label), "%s's own", netCharacterName(onlineSeatChr(seat)));
-    else snprintf(label, sizeof(label), "%s", heads ? gevrLookHeadName(cursor) : gevrLookOutfitName(cursor));
-    /* the first, the character's own: a worded tile, not their portrait again */
+    snprintf(label, sizeof(label), "%s", heads ? gevrLookHeadName(cursor) : gevrLookOutfitName(cursor));
+    /* the first, the player's Custom one: GoldenEye's "?" until a photo is theirs (6b) */
     chrs[0] = -1;
     for (i = 1; i < count && i < (s32)(sizeof(chrs) / sizeof(chrs[0])); i++)
         chrs[i] = (s16)(heads ? gevrLookHeadPhoto(i) : gevrLookOutfitPhoto(i));
     return frontFolderGridDraw(DL, heads ? "Head" : "Outfit", chrs, count, cursor,
                                heads ? VrMpHead[seat] : VrMpOutfit[seat],
-                               label, "Own");
+                               label);
 }
 
 s32 gevrOnlineFolderTick(void)
@@ -1196,6 +1195,7 @@ static s32 onlineFolderTick(void)
         }
         result = frontPanelPad(0, &dx, &dy);
     }
+    if (s_sheet == ONLINE_FACE) frontLookPreviewInput();   /* L, R or a drag turn the figure */
     if (result < 0) return onlineBack();
     if (dy != 0 && total > 0)
     {
