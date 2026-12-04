@@ -27,6 +27,7 @@ int vr_passthrough_supported(void) { return s_passthrough; }
 /* gevr_house_level.c: a "Your House" Horde round is loaded (test_house_round) */
 static int s_houseRound = 0;
 int gevrHouseRoundLive(void) { return s_houseRound; }
+int gevrHouseLevelLoaded(void) { return s_houseRound; }
 int vr_headset_class(void) { return s_hmdClass; }
 int gevrVrGripPosePlay(int hand, float pos[3], float quat[4]) {
     if (!s_gripValid || hand < 0 || hand > 1) return 0;
@@ -122,9 +123,11 @@ static void test_house_round() {
     check(vr_mr_wants_passthrough() == 1, "A house round: passthrough, the Passthrough row off");
     check(vr_mr_needs_transparent_eye() == 1 && vr_mr_skip_sky() == 1, "...a clear eye and no sky");
     check(vr_mr_active() == 0 && vr_mr_suppress_head_walk() == 0, "...and no Diorama (Bond is the head)");
+    check(vr_mr_house_holes() == 1, "...and the scanned walls and furniture cut the guards behind them");
     g_gevrStereo = 0;
     check(vr_mr_wants_passthrough() == 0 && vr_mr_needs_transparent_eye() == 0 && vr_mr_skip_sky() == 0,
           "...but a flat screen draws it as it is");
+    check(vr_mr_house_holes() == 0, "...with nothing cut");
     g_gevrStereo = 1;
     s_houseRound = 0;
     VrScreenPassthrough = 1;

@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -284,6 +285,7 @@ extern "C" int vr_mr_active(void) {
 /* "Your House" (docs/house-mixed-reality.md): a Horde round in the scanned home is
  * played over the real room, whatever the Diorama and Passthrough rows say */
 extern "C" int gevrHouseRoundLive(void);   /* gevr_house_level.c */
+extern "C" int gevrHouseLevelLoaded(void);  /* the house went into this level (--house too) */
 static int mr_house_round(void) { return g_gevrStereo != 0 && gevrHouseRoundLive(); }
 
 extern "C" int vr_mr_wants_passthrough(void) {
@@ -300,6 +302,15 @@ extern "C" int vr_mr_needs_transparent_eye(void) {
 
 extern "C" int vr_mr_skip_sky(void) {
     return vr_mr_diorama_active() || mr_house_round();
+}
+
+/* The scanned walls, floors and furniture cut guards behind them (gevr_house_setup.c
+ * gevrHouseOccludeDraw): in a house round over passthrough, or on a PC test build with
+ * GEVR_HOUSE_HOLES set, where the cut shows as the clear colour */
+extern "C" int vr_mr_house_holes(void) {
+    static int s_forced = -1;
+    if (s_forced < 0) s_forced = getenv("GEVR_HOUSE_HOLES") != nullptr;
+    return mr_house_round() || (s_forced && gevrHouseLevelLoaded());
 }
 
 extern "C" int vr_mr_diorama_active(void) {

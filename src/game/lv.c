@@ -1391,7 +1391,11 @@ Gfx* lvlRender(Gfx* DL)
                 extern Gfx *gevrDrawNameTags(Gfx *gdl);
                 extern Gfx *gevrMrRoomRender(Gfx *gdl);
                 extern Gfx *gevrSpecHeldRender(Gfx *gdl);
+                extern Gfx *gevrHouseOccludeDraw(Gfx *gdl);
 
+                /* a house round: the real walls and furniture cut the guards behind them,
+                 * after the level and before the names, the gun and the HUD */
+                DL = gevrHouseOccludeDraw(DL);
                 DL = gevrDrawNameTags(DL);
                 DL = gevrMrRoomRender(DL);
                 DL = gevrSpecHeldRender(DL);   /* a spectator's plucked player, in the hand */

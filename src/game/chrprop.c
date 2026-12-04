@@ -466,6 +466,13 @@ Gfx *chrpropRender(Gfx * gdl, PropRecord *prop, s32 withalpha)
     type = prop->type;
 
 #ifdef GEVR
+    {
+        extern s32 gevrHouseHidesProp(PropRecord *prop);   /* gevr_house_setup.c: the stand-in furniture */
+        if (gevrHouseHidesProp(prop))
+        {
+            return gdl;
+        }
+    }
     /* Frames between ticks (docs/high-refresh.md): what this prop draws is
      * this prop, so a faster screen pairs it with itself one tick earlier.
      * Explosions and smoke are short-lived and stay untagged (world-still). */

@@ -13,11 +13,14 @@
 #include <stdlib.h>
 #include <math.h>
 #include "gevr_house_level.h"
+#include "gevr_house_occlude.h"
 #include "gevr_house_setup.h"
 #include "chrai.h"
 #include "stan.h"
 #include "bondview.h"
 #include "system.h"
+#include "dyn.h"
+#include "matrixmath.h"
 
 static s32 s_firstPad = -1, s_firstWay = -1, s_count;
 /* the furniture objects in the setup's prop stream, and whether they were logged */
@@ -125,6 +128,144 @@ static void houseSetupFurniture(const GevrHouseStanPlace *pl)
                  made, h->boxCount, skipped, oldBound);
 }
 
+/* The scanned home's see-through surfaces (gevr_house_occlude.h): its walls with their
+ * doors and windows cut out, floors, ceilings and furniture as one display list in world
+ * cm about the house's origin, built once a round. Drawn last in the world pass, each one
+ * clears the eye to clear (passthrough) where it is nearer than what the game drew, so a
+ * guard behind a real wall, under a real floor or behind the couch is cut where he is
+ * hidden. Malloc'd: it lives from one level's setup to the next. */
+#define HOUSE_OCCLUDE_MAX_TRIS 6000
+#define HOUSE_OCCLUDE_TRIS_PER_LOAD 5
+static Vtx *s_occVtx;
+static Gfx *s_occDl;
+static s32 s_occTris;
+extern int vr_mr_house_holes(void);   /* vr_mr.cpp: a house round over passthrough */
+
+static void houseFreeOccluders(void)
+{
+    free(s_occVtx);
+    free(s_occDl);
+    s_occVtx = NULL;
+    s_occDl = NULL;
+    s_occTris = 0;
+}
+
+static s16 houseOccCm(float metres)
+{
+    const float cm = metres * 100.0f;
+    return (s16)(cm > 32000.0f ? 32000.0f : cm < -32000.0f ? -32000.0f : cm);
+}
+
+static void houseBuildOccluders(void)
+{
+    const GevrHouse *h = gevrHouseLevelHouse();
+    float *tris;
+    s32 n, i, v, loads;
+    Gfx *g;
+    if (!h) return;
+    n = gevrHouseOccluders(h, NULL, 0);
+    if (n <= 0) return;
+    if (n > HOUSE_OCCLUDE_MAX_TRIS) {
+        sysLogPrintf(LOG_WARNING, "house: %d see-through triangles, only the first %d hide guards", n, HOUSE_OCCLUDE_MAX_TRIS);
+        n = HOUSE_OCCLUDE_MAX_TRIS;
+    }
+    tris = malloc(sizeof(float) * 9 * (size_t)n);
+    loads = (n + HOUSE_OCCLUDE_TRIS_PER_LOAD - 1) / HOUSE_OCCLUDE_TRIS_PER_LOAD;
+    s_occVtx = calloc((size_t)n * 3, sizeof(Vtx));
+    s_occDl = calloc((size_t)(loads * (1 + HOUSE_OCCLUDE_TRIS_PER_LOAD) + 1), sizeof(Gfx));
+    if (!tris || !s_occVtx || !s_occDl) {
+        free(tris);
+        houseFreeOccluders();
+        sysLogPrintf(LOG_WARNING, "house: no memory for the see-through surfaces");
+        return;
+    }
+    gevrHouseOccluders(h, tris, n);
+    for (v = 0; v < n * 3; v++) {
+        s_occVtx[v].v.ob[0] = houseOccCm(tris[v * 3 + 0]);
+        s_occVtx[v].v.ob[1] = houseOccCm(tris[v * 3 + 1]);
+        s_occVtx[v].v.ob[2] = houseOccCm(tris[v * 3 + 2]);
+        s_occVtx[v].v.cn[3] = 0xff;
+    }
+    free(tris);
+    g = s_occDl;
+    for (i = 0; i < n; i += HOUSE_OCCLUDE_TRIS_PER_LOAD) {
+        const s32 batch = n - i < HOUSE_OCCLUDE_TRIS_PER_LOAD ? n - i : HOUSE_OCCLUDE_TRIS_PER_LOAD;
+        s32 t;
+        gSPVertex(g++, osVirtualToPhysical(&s_occVtx[i * 3]), batch * 3, 0);
+        for (t = 0; t < batch; t++) gSP1Triangle(g++, t * 3, t * 3 + 1, t * 3 + 2, 0);
+    }
+    gSPEndDisplayList(g++);
+    s_occTris = n;
+    sysLogPrintf(LOG_NOTE, "house: %d see-through triangles (walls less their doors and windows, floors, ceilings, furniture%s)",
+                 n, h->meshVerts ? ", the mesh" : "");
+}
+
+/* blended over what is there (no depth write), so the modulate blend below writes clear */
+#define HOUSE_OCCLUDE_RM1 (Z_CMP | IM_RD | CVG_DST_FULL | FORCE_BL | ZMODE_OPA | GBL_c1(G_BL_CLR_IN, G_BL_A_IN, G_BL_CLR_MEM, G_BL_1MA))
+#define HOUSE_OCCLUDE_RM2 (Z_CMP | IM_RD | CVG_DST_FULL | FORCE_BL | ZMODE_OPA | GBL_c2(G_BL_CLR_IN, G_BL_A_IN, G_BL_CLR_MEM, G_BL_1MA))
+#define HOUSE_G_EXTRAGEOMETRYMODE_EXT 0x71   /* fast3d's: clears bits 24..31, sets w1 */
+#define HOUSE_G_MODULATE_EXT (1U << 30)       /* fast3d's blend: source times what is there */
+
+Gfx *gevrHouseOccludeDraw(Gfx *gdl)
+{
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    Mtxf mf;
+    Mtx *mv;
+    coord3d o, e[3];
+    f32 s = D_800364CC > 1e-6f ? D_800364CC : 1.0f;
+    s32 i, j;
+    if (!s_occDl || !pl || !vr_mr_house_holes()) return gdl;
+    mv = dynAllocateMatrix();
+    if (!mv) return gdl;
+    /* vertex cm about the house's origin -> the view, in the units the teleport's marks use */
+    o.x = pl->origin[0]; o.y = pl->origin[1]; o.z = pl->origin[2];
+    for (i = 0; i < 3; i++) {
+        e[i] = o;
+        if (i == 0) e[i].x += 1.0f; else if (i == 1) e[i].y += 1.0f; else e[i].z += 1.0f;
+        mtx4TransformVecInPlace(camGetWorldToScreenMtxf(), &e[i]);
+    }
+    mtx4TransformVecInPlace(camGetWorldToScreenMtxf(), &o);
+    matrix_4x4_set_identity(&mf);
+    for (i = 0; i < 3; i++) {
+        mf.m[i][0] = (e[i].x - o.x) * s; mf.m[i][1] = (e[i].y - o.y) * s; mf.m[i][2] = (e[i].z - o.z) * s;
+    }
+    mf.m[3][0] = o.x * s; mf.m[3][1] = o.y * s; mf.m[3][2] = o.z * s;
+    for (i = 0; i < 4; i++)
+        for (j = 0; j < 3; j++)
+            if (!isfinite(mf.m[i][j]) || fabsf(mf.m[i][j]) > 32000.0f) return gdl;
+    guMtxF2L(mf.m, mv);
+    gSPMatrix(gdl++, osVirtualToPhysical((void *) currentPlayerGetProjectionMatrix()), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
+    gSPMatrix(gdl++, osVirtualToPhysical(mv), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+    gDPPipeSync(gdl++);
+    gSPClearGeometryMode(gdl++, G_LIGHTING | G_FOG | G_CULL_BOTH | G_TEXTURE_GEN | G_TEXTURE_GEN_LINEAR | G_SHADE);
+    gSPSetGeometryMode(gdl++, G_ZBUFFER);
+    gDPSetCycleType(gdl++, G_CYC_1CYCLE);
+    gDPSetRenderMode(gdl++, HOUSE_OCCLUDE_RM1, HOUSE_OCCLUDE_RM2);
+    gSPTexture(gdl++, 0, 0, 0, G_TX_RENDERTILE, G_OFF);
+    gDPSetPrimColor(gdl++, 0, 0, 0, 0, 0, 0);
+    gDPSetCombineMode(gdl++, G_CC_PRIMITIVE, G_CC_PRIMITIVE);
+    gdl->words.w0 = ((u32)HOUSE_G_EXTRAGEOMETRYMODE_EXT << 24) | 0xFFFFFFu;
+    gdl->words.w1 = HOUSE_G_MODULATE_EXT;
+    gdl++;
+    gSPDisplayList(gdl++, osVirtualToPhysical(s_occDl));
+    gDPPipeSync(gdl++);
+    gdl->words.w0 = ((u32)HOUSE_G_EXTRAGEOMETRYMODE_EXT << 24) | 0xFFFFFFu;
+    gdl->words.w1 = 0;
+    gdl++;
+    gSPSetGeometryMode(gdl++, G_SHADE);
+    return gdl;
+}
+
+/* chrprop.c: the furniture boxes stand in for the real furniture as solid objects; over
+ * passthrough the real furniture is seen instead, so they are not drawn */
+s32 gevrHouseHidesProp(PropRecord *prop)
+{
+    const u8 *obj;
+    if (!s_furniture || prop->type != PROP_TYPE_OBJ || !vr_mr_house_holes()) return 0;
+    obj = (const u8 *)prop->obj;
+    return obj >= s_furniture && obj < s_furniture + (size_t)s_furnitureCount * sizeof(ObjectRecord);
+}
+
 void gevrHouseSetupLevel(void)
 {
     const GevrHousePads *hp = gevrHouseLevelPads();
@@ -139,6 +280,7 @@ void gevrHouseSetupLevel(void)
     memset(&s_walk, 0, sizeof(s_walk));
     s_furniture = NULL;
     s_furnitureCount = 0;
+    houseFreeOccluders();
     if (!hp || !pl || hp->count <= 0) return;
     n = hp->count;
     if (g_CurrentSetup.pads) while (g_CurrentSetup.pads[oldPads].plink) oldPads++;
@@ -197,6 +339,7 @@ void gevrHouseSetupLevel(void)
     sysLogPrintf(LOG_NOTE, "house: %d pads (from %d) and %d links in the setup, %d level waypoints kept",
                  n, oldPads, hp->linkCount / 2, oldWays);
     houseSetupFurniture(pl);
+    if (gevrHouseRoundLive() || getenv("GEVR_HOUSE_HOLES")) houseBuildOccluders();
 }
 
 /* Bond is the head (bondview2.c): where the headset is, in the house's world cm. The
@@ -349,8 +492,52 @@ static f32 padDist2(const GevrHousePad *a, const GevrHousePad *b)
     return dx * dx + dz * dz;
 }
 
+/* Test hook (PC build, port/tests/test_house_holes.py): GEVR_HOUSE_STAND="<gx> <gz> <bx> <bz>"
+ * (house metres, the ground floor) stands a guard still at gx, gz once Bond is in play, and logs
+ * a gevr_warp.txt "at" line for Bond at bx, bz facing him: across a scanned wall the
+ * see-through surfaces must cut him, through a door not */
+static void houseTestStand(s32 ticks, const GevrHouseStanPlace *pl)
+{
+    static s32 done, waited;
+    float g[2], b[2];
+    const char *e = getenv("GEVR_HOUSE_STAND");
+    AIRecord *ai;
+    PropRecord *prop;
+    float gh[3], gw[3], bh[3], bw[3];
+    s32 tri;
+    void *tile;
+    if (done || !e || !pl || gevrHouseLevelFloors() <= 0) return;
+    if (sscanf(e, "%f %f %f %f", &g[0], &g[1], &b[0], &b[1]) != 4) { done = 1; return; }
+    if (g_CameraMode != CAMERAMODE_FP) { waited = 0; return; }
+    waited += ticks;
+    if (waited < 120) return;
+    done = 1;
+    gh[0] = g[0]; gh[1] = gevrHouseLevelFloorY(0); gh[2] = g[1];
+    bh[0] = b[0]; bh[1] = gh[1]; bh[2] = b[1];
+    gevrHouseToWorld(pl, gh, gw);
+    gevrHouseToWorld(pl, bh, bw);
+    tri = gevrHouseTileAt(gevrHouseLevelFloor(0), g[0], g[1]);
+    tile = tri >= 0 ? gevrHouseLevelTile(0, tri) : NULL;
+    ai = ailistFindById(GAILIST_DEAD_AI);
+    {
+        coord3d at;
+        at.x = gw[0]; at.y = gw[1]; at.z = gw[2];
+        /* facing Bond: the game's yaw turns +Z toward +X */
+        prop = ai && tile ? chrSpawnAtCoord(BODY_Russian_Soldier, -1, &at, tile,
+                                            atan2f(bw[0] - gw[0], bw[2] - gw[2]), ai, 0x10) : NULL;
+    }
+    if (!prop || !prop->chr) {
+        sysLogPrintf(LOG_WARNING, "house stand: no guard at %.2f %.2f", g[0], g[1]);
+        return;
+    }
+    sysLogPrintf(LOG_NOTE, "house stand: guard at %.0f %.0f %.0f", gw[0], gw[1], gw[2]);
+    sysLogPrintf(LOG_NOTE, "house stand: watch at %.0f %.0f %.0f %.0f", bw[0], bw[1], bw[2],
+                 atan2f(-(gw[0] - bw[0]), gw[2] - bw[2]) * (180.0f / M_PI_F));
+}
+
 void gevrHouseTestTick(s32 ticks)
 {
+    houseTestStand(ticks, gevrHouseLevelPlace());
     static s32 envRead, from = -1, to = -1;
     const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
     ChrRecord *chr;

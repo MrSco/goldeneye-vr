@@ -27,6 +27,8 @@ with tempfile.TemporaryDirectory(prefix="gevr-house-") as temp:
         ("house_tiles_native", ["port/src/gevr_house.c", "port/src/gevr_house_nav.c", "port/src/gevr_house_tiles.c",
                                 "port/tests/house_tiles_native.c"],
          [os.environ["GEVR_HOUSE_PRIVATE"]] if os.environ.get("GEVR_HOUSE_PRIVATE") else []),
+        ("house_occlude_native", ["port/src/gevr_house.c", "port/src/gevr_house_occlude.c",
+                                  "port/tests/house_occlude_native.c"], []),
         ("house_pads_native", ["port/src/gevr_house.c", "port/src/gevr_house_nav.c", "port/src/gevr_house_tiles.c",
                                "port/src/gevr_house_pads.c", "port/tests/house_pads_native.c"],
          [os.environ["GEVR_HOUSE_PRIVATE"]] if os.environ.get("GEVR_HOUSE_PRIVATE") else []),
