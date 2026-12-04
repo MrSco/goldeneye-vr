@@ -29,6 +29,7 @@
 #include "gevr_skin_mesh.h"
 #include "gevr_bean_room_state.h"
 #include "gevr_oddjobhat.h"
+#include "gevr_photohead.h"   /* a player's photos over their Bean head */
 
 extern int VrBeanModels;
 extern int VrGexGuns;
@@ -96,6 +97,10 @@ struct beanSkin {
 	int *stubVert;                 /* the skin vertex of each */
 	struct beanStubVert *stub;
 	int *stubAt;                   /* per skin vertex: its stub, -1 none (made on the first cut) */
+	/* a head's corners as the player's photos take them (beanPhotoOver), made at the first ask */
+	float (*photoCorner)[3];
+	unsigned char *photoMoves;     /* per triangle: a corner also follows the back */
+	int photoTried;
 };
 static GevrStaticMesh *s_skinMeshes[MAX_ALLOC];
 static int s_nskinMeshes;
@@ -4237,6 +4242,7 @@ void gevrBeanReset(void)
 		s_alloc[i] = NULL;
 	}
 	s_nalloc = 0;
+	gevrPhotoHeadForget(NULL);   /* the heads' photo lists: their skins went */
 	beanGunReset();
 	s_rareLogo = NULL;   /* its list and picture went with the level */
 	s_rareLogoTried = 0;

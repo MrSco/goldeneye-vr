@@ -433,6 +433,109 @@ static Gfx *beanCutGpuDraw(struct beanSkin *skin, Model *model, int cuts, int an
 	return commands;
 }
 
+/* A player's photos over their Bean head (docs/in-game-launcher.md 6b;
+ * gevr_photohead.c gevrPhotoHeadOverlay): the head drawn, then the photo
+ * triangles with its matrix loaded again. Its corners as the skin has them in
+ * the head's frame (anchor space), where a corner held by the head alone stays;
+ * one that also follows the back (the jaw, the chin) is posed as the CPU pose
+ * below poses it (beanPhotoCornerAt). */
+struct beanPhotoPose {
+	struct GevrPhotoHeadPose base;   /* first: the photos' code hands it back */
+	const struct beanSkin *skin;
+	Model *model;
+	int anchorIndex, backIndex;
+	ModelNode *neck;
+	const float *inverse;            /* the anchor's rotation, inverted */
+	const float *origin;             /* the anchor's translation */
+};
+
+static void beanPhotoCornerAt(const struct GevrPhotoHeadPose *pose, int c, float out[3])
+{
+	const struct beanPhotoPose *b = (const struct beanPhotoPose *)pose;
+	const struct beanSkinVert *src = &b->skin->verts[c];
+	float p[3] = {0}, total = 0;
+	for (int w = 0; w < 4; w++) {
+		int matrix = src->matrix[w];
+		const int back = matrix == -3;
+		if (matrix == -2)
+			matrix = b->anchorIndex;
+		if (back)
+			matrix = b->backIndex >= 0 ? b->backIndex : b->anchorIndex;
+		if (!src->weight[w] || matrix < 0 || matrix >= b->model->obj->numMatrices)
+			continue;
+		const float (*m)[4] = b->model->render_pos[matrix].pos.m;
+		float local[3];
+		for (int k = 0; k < 3; k++)
+			local[k] = src->p[w][k] + (back && b->neck ? b->neck->Data->Group.Origin.f[k] : 0);
+		for (int k = 0; k < 3; k++)
+			p[k] += src->weight[w] * (local[0] * m[0][k] + local[1] * m[1][k] + local[2] * m[2][k] + m[3][k]);
+		total += src->weight[w];
+	}
+	if (total <= 0) {
+		memcpy(out, src->p[0], sizeof(float) * 3);
+		return;
+	}
+	for (int k = 0; k < 3; k++)
+		p[k] = p[k] / total - b->origin[k];
+	applyR(b->inverse, p, out);
+}
+
+static Gfx *beanPhotoOver(struct beanSkin *skin, Model *model, int anchorIndex, int backIndex, ModelNode *neck,
+                          const float inverse[9], const float origin[3], Gfx *drawn)
+{
+	if (!drawn || !skin->head || skin->nverts < 3 || !skin->vtx)
+		return drawn;
+	const int ntris = skin->nverts / 3;
+	if (!skin->photoTried) {
+		skin->photoTried = 1;
+		float (*corner)[3] = malloc((size_t)ntris * 3 * sizeof(*corner));
+		unsigned char *moves = malloc((size_t)ntris);
+		if (!corner || !moves || !keepAlloc(corner)) {
+			free(corner);
+			free(moves);
+			return drawn;
+		}
+		if (!keepAlloc(moves)) {
+			free(moves);
+			return drawn;
+		}
+		for (int t = 0; t < ntris; t++) {
+			moves[t] = 0;
+			for (int c = 0; c < 3; c++) {
+				const struct beanSkinVert *s = &skin->verts[t * 3 + c];
+				int first = -1;
+				for (int w = 0; w < 4; w++) {
+					if (!s->weight[w])
+						continue;
+					if (first < 0)
+						first = w;
+					if (s->matrix[w] != -2)
+						moves[t] = 1;   /* the neck's ring, blended to the back */
+				}
+				memcpy(corner[t * 3 + c], s->p[first < 0 ? 0 : first], sizeof(corner[0]));
+			}
+		}
+		skin->photoCorner = corner;
+		skin->photoMoves = moves;
+	}
+	if (!skin->photoCorner)
+		return drawn;
+	struct beanPhotoPose pose = {
+		{ beanPhotoCornerAt, beanFrameAllocate }, skin, model, anchorIndex, backIndex, neck, inverse, origin,
+	};
+	void *over = gevrPhotoHeadOverlay(model, skin, (const float (*)[3])skin->photoCorner, skin->vtx, skin->photoMoves, ntris,
+	                                  &pose.base);
+	Gfx *wrapper = over ? beanFrameAllocate(4 * sizeof(Gfx)) : NULL;
+	if (!wrapper)
+		return drawn;
+	gSPDisplayList(wrapper, drawn);
+	gSPMatrix(wrapper + 1, (void *)(uintptr_t)(0x03000000u + anchorIndex * sizeof(Mtx)),
+	          G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+	gSPDisplayList(wrapper + 2, over);
+	gSPEndDisplayList(wrapper + 3);
+	return wrapper;
+}
+
 void *gevrBeanRenderGdl(void *node, void *current, Model *model)
 {
 	struct beanSwap *swap = activeSwap(node);
@@ -477,7 +580,7 @@ void *gevrBeanRenderGdl(void *node, void *current, Model *model)
 	Gfx *gpu = cut ? beanCutGpuDraw(skin, model, s_cuts.active(model), anchorIndex, backIndex, neck, inverse)
 	              : beanSkinGpuDraw(skin, model, anchorIndex, backIndex, neck, inverse);
 	if (gpu)
-		return gpu;
+		return cut ? gpu : beanPhotoOver(skin, model, anchorIndex, backIndex, neck, inverse, anchor[3], gpu);
 	Vtx *vertices = beanFrameAllocate((size_t)skin->nverts * sizeof(Vtx));
 	Gfx *commands = beanFrameAllocate((size_t)(skin->ncommands + 3) * sizeof(Gfx));
 	if (!vertices || !commands)
@@ -582,7 +685,7 @@ void *gevrBeanRenderGdl(void *node, void *current, Model *model)
 				commands[c].words.w1 = osVirtualToPhysical((uint8_t *)vertices + offset);
 		}
 	}
-	return commands;
+	return cut ? commands : beanPhotoOver(skin, model, anchorIndex, backIndex, neck, inverse, anchor[3], commands);
 }
 
 /*

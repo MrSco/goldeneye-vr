@@ -30,6 +30,7 @@
 #include "gevr_look.h"
 #include "gevr_photo.h"
 #include "gevr_photohead.h"
+#include "gevr_skin_mesh.h"   /* G_GEVR_VERTEX_TINT: a Bean head's shade */
 #include "player.h"
 
 extern bool netIsActive(void);   /* net_core.c; bool is s32 here and there (bondtypes.h) */
@@ -260,17 +261,18 @@ void gevrPhotoHeadPreview(void *model, s32 seat)
 	s_previewSeat = seat;
 }
 
-/* which side of the head the triangle faces: 1 front, 2 its right, 3 its left, 0 another (the back, the top) */
-static int phFacing(const struct phHead *h, const struct phTri *t, float *centroid)
+/* which side of the head the triangle faces: 1 front, 2 its right, 3 its left, 4 up or down but not
+ * back (under the nose, the lips, the brow), 0 another (the back, the top) */
+static int phFacing(const float lo[3], const float hi[3], const float p[3][3], float *centroid)
 {
 	float a[3], b[3], n[3], c[3], mid[3], len, out;
 
 	for (int k = 0; k < 3; k++) {
-		const float p0 = (float)t->v[0]->coord.AsArray[k];
-		a[k] = (float)t->v[1]->coord.AsArray[k] - p0;
-		b[k] = (float)t->v[2]->coord.AsArray[k] - p0;
-		c[k] = (p0 + (float)t->v[1]->coord.AsArray[k] + (float)t->v[2]->coord.AsArray[k]) / 3.0f;
-		mid[k] = (h->lo[k] + h->hi[k]) * 0.5f;
+		const float p0 = p[0][k];
+		a[k] = p[1][k] - p0;
+		b[k] = p[2][k] - p0;
+		c[k] = (p0 + p[1][k] + p[2][k]) / 3.0f;
+		mid[k] = (lo[k] + hi[k]) * 0.5f;
 		centroid[k] = c[k];
 	}
 	n[0] = a[1] * b[2] - a[2] * b[1];
@@ -289,7 +291,7 @@ static int phFacing(const struct phHead *h, const struct phTri *t, float *centro
 		return 2;
 	if (n[0] < -0.6f)
 		return 3;
-	return 0;
+	return n[2] > -0.05f ? 4 : 0;
 }
 
 /* where a point of a photo is against its oval: 1 on it, less inside (gevr_photo.h GEVR_PHOTO_OVAL_*) */
@@ -307,6 +309,83 @@ static void phCmd(Gfx **g, u32 w0, uintptr_t w1)
 	(*g)++;
 }
 
+/* where a point of the head is on its photo (face 1 the front, 2/3 the sides): u across, w down, 0..1 */
+static void phPhotoAt(const float lo[3], const float hi[3], int face, const float x[3], float *u, float *w)
+{
+	const float height = hi[1] - lo[1];
+	const float span = height * 0.9f;
+	const float chin = lo[1];
+	const float top = chin + 0.9f * span;                    /* the chin nine tenths down the photo */
+	const float midx = (lo[0] + hi[0]) * 0.5f;
+	const float midz = (lo[2] + hi[2]) * 0.5f;
+	const float ear = chin + 0.45f * height;                 /* the side photo's middle */
+
+	if (face == 1) {
+		*u = (x[0] - (midx - span * 0.5f)) / span;
+		*w = (top - x[1]) / span;
+	} else {
+		*u = face == 2 ? ((midz + span * 0.5f) - x[2]) / span : (x[2] - (midz - span * 0.5f)) / span;
+		*w = 0.5f - (x[1] - ear) / span;
+	}
+}
+
+/* the photo a triangle of the head wears: its facing with that photo set, inside the photo's oval (the
+ * line-up's guide, Perfect Head's rounded box: the picture's background never lands on the hair round
+ * the face); 0 none */
+static int phPhotoFace(const float lo[3], const float hi[3], const float p[3][3], int front, int side)
+{
+	float c[3], u, w;
+	const int f = phFacing(lo, hi, p, c);
+	const int face = ((f == 1 || f == 4) && front) ? 1 : ((f == 2 || f == 3) && side) ? f : 0;
+
+	if (!face || hi[1] <= lo[1])
+		return 0;
+	phPhotoAt(lo, hi, face, c, &u, &w);   /* the oval is the same mirrored: either side alike */
+	/* one facing up or down only well inside the face (the nose, the lips), never the hair's
+	 * edge: the front photo there too, else the model's own nose shows through it */
+	return phOval(u, w, face == 1 ? GEVR_PHOTO_FRONT : GEVR_PHOTO_SIDE) > (f == 4 ? 0.5f : 1.0f) ? 0 : face;
+}
+
+/* a corner's texture coordinates on the photos' stand-in */
+static void phCorner(const float lo[3], const float hi[3], int face, const float x[3], s16 tc[2])
+{
+	float u, w;
+
+	phPhotoAt(lo, hi, face, x, &u, &w);
+	/* inside its half: the other's texels never bleed in */
+	u = u < 0.01f ? 0.01f : u > 0.99f ? 0.99f : u;
+	tc[0] = gevrPhotoTexel((face == 1 ? 0.0f : 0.5f) + u * 0.5f);
+	tc[1] = gevrPhotoTexel(w);
+}
+
+static void phCornersOf(const struct phTri *t, float p[3][3])
+{
+	for (int c = 0; c < 3; c++)
+		for (int k = 0; k < 3; k++)
+			p[c][k] = (float)t->v[c]->coord.AsArray[k];
+}
+
+/* the photos' stand-in loaded, its combiner set: the texture times the shade */
+static void phPhotoState(Gfx **g, s32 seat)
+{
+	phCmd(g, (u32)G_RDPPIPESYNC << 24, 0);
+	gDPSetTextureLUT((*g)++, G_TT_NONE);
+	gDPSetCycleType((*g)++, G_CYC_1CYCLE);
+	gDPSetCombineLERP((*g)++, TEXEL0, 0, SHADE, 0, 0, 0, 0, SHADE, TEXEL0, 0, SHADE, 0, 0, 0, 0, SHADE);
+	gSPTexture((*g)++, 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
+	gDPLoadTextureBlock((*g)++, gevrPhotoStandin(seat), G_IM_FMT_I, G_IM_SIZ_8b, 16, 16, 0, G_TX_NOMIRROR | G_TX_CLAMP,
+	                    G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+}
+
+/* the render state the next list starts from, as modelRenderNodeGundl sets it, and the end */
+static void phPhotoEnd(Gfx **g)
+{
+	gDPPipeSync((*g)++);
+	gDPSetCycleType((*g)++, G_CYC_2CYCLE);
+	gDPSetCombineMode((*g)++, G_CC_TRILERP, G_CC_MODULATEIA2);
+	phCmd(g, (u32)G_ENDDL << 24, 0);
+}
+
 /* the copy of list k with the photo triangles drawn with the photos; NULL: none to draw */
 static Gfx *phBuild(struct phHead *h, struct phList *l, int k, s32 seat)
 {
@@ -315,36 +394,16 @@ static Gfx *phBuild(struct phHead *h, struct phList *l, int k, s32 seat)
 	struct phRec rec;
 	const struct phRec *dl = &rec;
 	const int front = gevrPhotoHas(seat, GEVR_PHOTO_FRONT), side = gevrPhotoHas(seat, GEVR_PHOTO_SIDE);
-	const float height = h->hi[1] - h->lo[1];
-	const float span = height * 0.9f;
-	const float chin = h->lo[1];
-	const float top = chin + 0.9f * span;                    /* the chin nine tenths down the photo */
-	const float midx = (h->lo[0] + h->hi[0]) * 0.5f;
-	const float midz = (h->lo[2] + h->hi[2]) * 0.5f;
-	const float ear = chin + 0.45f * height;                 /* the side photo's middle */
 	int ncmd, ntris = 0, nphoto = 0, v = 0;
 	Gfx *out, *g;
 	Vtx *vtx;
 
-	if (!phRecOf(l->node, &rec) || !l->orig[k] || !(ncmd = phWalk(dl, l->orig[k], tris, &ntris)) || height <= 0.0f)
+	if (!phRecOf(l->node, &rec) || !l->orig[k] || !(ncmd = phWalk(dl, l->orig[k], tris, &ntris)) || h->hi[1] <= h->lo[1])
 		return NULL;
 	for (int t = 0; t < ntris; t++) {
-		float c[3], u, w;
-		const int f = phFacing(h, &tris[t], c);
-		face[t] = (f == 1 && front) || ((f == 2 || f == 3) && side) ? f : 0;
-		/* only inside the photo's oval (the line-up's guide, Perfect Head's rounded box): the
-		 * picture's background never lands on the hair round the face */
-		if (face[t] == 1) {
-			u = (c[0] - (midx - span * 0.5f)) / span;
-			w = (top - c[1]) / span;
-			if (phOval(u, w, GEVR_PHOTO_FRONT) > 1.0f)
-				face[t] = 0;
-		} else if (face[t]) {
-			u = (c[2] - (midz - span * 0.5f)) / span;
-			w = 0.5f - (c[1] - ear) / span;
-			if (phOval(u, w, GEVR_PHOTO_SIDE) > 1.0f)
-				face[t] = 0;
-		}
+		float p[3][3];
+		phCornersOf(&tris[t], p);
+		face[t] = phPhotoFace(h->lo, h->hi, p, front, side);
 		nphoto += face[t] != 0;
 	}
 	if (!nphoto)
@@ -373,20 +432,14 @@ static Gfx *phBuild(struct phHead *h, struct phList *l, int k, s32 seat)
 	}
 	/* then the photo triangles, over the G_ENDDL: the photos' stand-in, its own corners */
 	g = out + ncmd - 1;
-	phCmd(&g, (u32)G_RDPPIPESYNC << 24, 0);
-	gDPSetTextureLUT(g++, G_TT_NONE);
-	gDPSetCycleType(g++, G_CYC_1CYCLE);
-	gDPSetCombineLERP(g++, TEXEL0, 0, SHADE, 0, 0, 0, 0, SHADE, TEXEL0, 0, SHADE, 0, 0, 0, 0, SHADE);
-	gSPTexture(g++, 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
-	gDPLoadTextureBlock(g++, gevrPhotoStandin(seat), G_IM_FMT_I, G_IM_SIZ_8b, 16, 16, 0, G_TX_NOMIRROR | G_TX_CLAMP,
-	                    G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+	phPhotoState(&g, seat);
 	for (int t = 0; t < ntris; t++) {
+		float p[3][3];
 		if (!face[t])
 			continue;
+		phCornersOf(&tris[t], p);
 		for (int c = 0; c < 3; c++) {
 			const Vertex *src = tris[t].v[c];
-			const float x = (float)src->coord.AsArray[0], y = (float)src->coord.AsArray[1], z = (float)src->coord.AsArray[2];
-			float u, w;
 			Vtx *d = &vtx[v + c];
 
 			memset(d, 0, sizeof(*d));
@@ -394,27 +447,13 @@ static Gfx *phBuild(struct phHead *h, struct phList *l, int k, s32 seat)
 			d->v.ob[1] = src->coord.AsArray[1];
 			d->v.ob[2] = src->coord.AsArray[2];
 			memcpy(d->v.cn, &src->r, 4);
-			if (face[t] == 1) {
-				u = (x - (midx - span * 0.5f)) / span;
-				w = (top - y) / span;
-			} else {
-				u = face[t] == 2 ? ((midz + span * 0.5f) - z) / span : (z - (midz - span * 0.5f)) / span;
-				w = 0.5f - (y - ear) / span;
-			}
-			/* inside its half: the other's texels never bleed in */
-			u = u < 0.01f ? 0.01f : u > 0.99f ? 0.99f : u;
-			d->v.tc[0] = gevrPhotoTexel((face[t] == 1 ? 0.0f : 0.5f) + u * 0.5f);
-			d->v.tc[1] = gevrPhotoTexel(w);
+			phCorner(h->lo, h->hi, face[t], p[c], d->v.tc);
 		}
 		phCmd(&g, ((u32)G_VTX << 24) | ((u32)((2 << 4) | 0) << 16) | (u32)(3 * sizeof(Vtx)), (uintptr_t)&vtx[v]);
 		phCmd(&g, (u32)G_TRI1 << 24, (0u << 16) | (10u << 8) | 20u);
 		v += 3;
 	}
-	/* the render state the next list starts from, as modelRenderNodeGundl sets it */
-	gDPPipeSync(g++);
-	gDPSetCycleType(g++, G_CYC_2CYCLE);
-	gDPSetCombineMode(g++, G_CC_TRILERP, G_CC_MODULATEIA2);
-	phCmd(&g, (u32)G_ENDDL << 24, 0);
+	phPhotoEnd(&g);
 	free(l->vtx[k][seat]);
 	l->vtx[k][seat] = vtx;
 	return out;
@@ -485,4 +524,191 @@ void *gevrPhotoHeadGdl(void *nodep, void *modelp, void *current, int secondary)
 		l->version[k][seat] = gevrPhotoVersion(seat);
 	}
 	return l->made[k][seat] ? l->made[k][seat] : current;
+}
+
+/*
+ * Bean's heads (the XBLA art; gevr_bean_pose.inc.h): skinned meshes, drawn by the
+ * GPU from their own list, so there is no list here to copy with triangles struck
+ * out. The photo triangles go over the head instead, after it, with the head's
+ * matrix loaded, their corners pushed out from the head's middle by a hundredth so
+ * they sit on the face, not in it. Which triangles and where on the photos is
+ * decided once, from the head as it was made; a triangle with a corner that also
+ * follows the back (the jaw, the chin: Bean blends a head's lower ring to the
+ * back) is posed again at each draw (GevrPhotoHeadPose), the rest stay put.
+ */
+#define PH_MAX_OVERLAYS 16
+
+struct phOverlay {
+	const void *key;
+	float lo[3], hi[3];
+	Gfx *gdl[GEVR_PHOTO_SEATS];
+	Vtx *vtx[GEVR_PHOTO_SEATS];
+	int *src[GEVR_PHOTO_SEATS];   /* each photo corner's corner of the head, -1 - it where it moves */
+	int ncmd[GEVR_PHOTO_SEATS], nvtx[GEVR_PHOTO_SEATS], nmoving[GEVR_PHOTO_SEATS];
+	u32 version[GEVR_PHOTO_SEATS];
+	u8 built[GEVR_PHOTO_SEATS];
+};
+
+static struct phOverlay s_overlays[PH_MAX_OVERLAYS];
+static const GevrVertexTint s_white[3] = { { { 255, 255, 255, 255 }, 0, { 0 } }, { { 255, 255, 255, 255 }, 0, { 0 } },
+                                           { { 255, 255, 255, 255 }, 0, { 0 } } };
+static int s_nextOverlay;
+
+static void phOverlayFree(struct phOverlay *o)
+{
+	for (int s = 0; s < GEVR_PHOTO_SEATS; s++) {
+		free(o->gdl[s]);
+		free(o->vtx[s]);
+		free(o->src[s]);
+	}
+	memset(o, 0, sizeof(*o));
+}
+
+void gevrPhotoHeadForget(const void *key)
+{
+	for (int i = 0; i < PH_MAX_OVERLAYS; i++)
+		if (s_overlays[i].key && (!key || s_overlays[i].key == key))
+			phOverlayFree(&s_overlays[i]);
+}
+
+/* a corner where the photos draw it: pushed out from the head's middle */
+static void phPush(const struct phOverlay *o, const float x[3], Vtx *d)
+{
+	for (int k = 0; k < 3; k++) {
+		const float mid = (o->lo[k] + o->hi[k]) * 0.5f;
+		const float pushed = x[k] + (x[k] - mid) * 0.01f;
+		d->v.ob[k] = (s16)(pushed < -32768.0f ? -32768.0f : pushed > 32767.0f ? 32767.0f : pushed);
+	}
+}
+
+static Gfx *phOverlayBuild(struct phOverlay *o, s32 seat, const float (*corner)[3], const Vtx *like, const u8 *moves, int ntris)
+{
+	const int front = gevrPhotoHas(seat, GEVR_PHOTO_FRONT), side = gevrPhotoHas(seat, GEVR_PHOTO_SIDE);
+	int nphoto = 0, v = 0, nmoving = 0;
+	Gfx *out, *g;
+	Vtx *vtx;
+	int *src;
+	u8 *face;
+
+	if (!front && !side)
+		return NULL;
+	face = calloc(ntris > 0 ? ntris : 1, 1);
+	if (!face)
+		return NULL;
+	for (int t = 0; t < ntris; t++) {
+		face[t] = (u8)phPhotoFace(o->lo, o->hi, &corner[t * 3], front, side);
+		nphoto += face[t] != 0;
+	}
+	out = nphoto ? malloc(sizeof(Gfx) * (18 + nphoto * 2)) : NULL;
+	vtx = nphoto ? malloc(sizeof(Vtx) * nphoto * 3) : NULL;
+	src = nphoto ? malloc(sizeof(int) * nphoto * 3) : NULL;
+	if (!out || !vtx || !src) {
+		free(face);
+		free(out);
+		free(vtx);
+		free(src);
+		return NULL;
+	}
+	g = out;
+	phPhotoState(&g, seat);
+	/* the shade as Bean's lists give theirs (gevr_bean.c gevrBeanEmitList): the light on the
+	 * corner's normal when lighting is on, else white; never the normal read as a colour */
+	phCmd(&g, ((u32)G_GEVR_VERTEX_TINT << 24) | ((u32)sizeof(GevrVertexTint) << 8), (uintptr_t)s_white);
+	for (int t = 0; t < ntris; t++) {
+		if (!face[t])
+			continue;
+		for (int c = 0; c < 3; c++) {
+			const int at = t * 3 + c;
+			Vtx *d = &vtx[v + c];
+
+			*d = like[at];   /* its colour or normal, as the head's list has it */
+			phPush(o, corner[at], d);
+			phCorner(o->lo, o->hi, face[t], corner[at], d->v.tc);
+			src[v + c] = moves[t] ? -1 - at : at;
+		}
+		nmoving += moves[t] != 0;
+		phCmd(&g, ((u32)G_VTX << 24) | ((u32)((2 << 4) | 0) << 16) | (u32)(3 * sizeof(Vtx)), (uintptr_t)&vtx[v]);
+		phCmd(&g, (u32)G_TRI1 << 24, (0u << 16) | (10u << 8) | 20u);
+		v += 3;
+	}
+	phCmd(&g, (u32)G_GEVR_VERTEX_TINT << 24, 0);
+	phPhotoEnd(&g);
+	free(face);
+	free(o->vtx[seat]);
+	free(o->src[seat]);
+	o->vtx[seat] = vtx;
+	o->src[seat] = src;
+	o->ncmd[seat] = (int)(g - out);
+	o->nvtx[seat] = v;
+	o->nmoving[seat] = nmoving;
+	sysLogPrintf(LOG_NOTE, "photohead: a Bean head wears seat %d's photos, %d of %d triangles, %d posed at each draw", seat,
+	             nphoto, ntris, nmoving);
+	return out;
+}
+
+/* this draw's copy of the overlay, its moving corners where the pose has them now */
+static Gfx *phOverlayPosed(const struct phOverlay *o, s32 seat, const struct GevrPhotoHeadPose *pose)
+{
+	const Gfx *made = o->gdl[seat];
+	const Vtx *was = o->vtx[seat];
+	Gfx *gdl = pose->alloc(sizeof(Gfx) * (size_t)o->ncmd[seat]);
+	Vtx *vtx = gdl ? pose->alloc(sizeof(Vtx) * (size_t)o->nvtx[seat]) : NULL;
+
+	if (!vtx)
+		return NULL;
+	memcpy(gdl, made, sizeof(Gfx) * (size_t)o->ncmd[seat]);
+	memcpy(vtx, was, sizeof(Vtx) * (size_t)o->nvtx[seat]);
+	for (int i = 0; i < o->nvtx[seat]; i++)
+		if (o->src[seat][i] < 0) {
+			float x[3];
+			pose->at(pose, -1 - o->src[seat][i], x);
+			phPush(o, x, &vtx[i]);
+		}
+	for (int c = 0; c < o->ncmd[seat]; c++)
+		if ((u8)((u32)gdl[c].words.w0 >> 24) == (u8)G_VTX) {
+			const uintptr_t offset = (uintptr_t)gdl[c].words.w1 - (uintptr_t)was;
+			if (offset < (uintptr_t)o->nvtx[seat] * sizeof(Vtx))
+				gdl[c].words.w1 = (uintptr_t)((u8 *)vtx + offset);
+		}
+	return gdl;
+}
+
+void *gevrPhotoHeadOverlay(void *modelp, const void *key, const float (*corner)[3], const void *likep,
+                           const unsigned char *moves, int ntris, const struct GevrPhotoHeadPose *pose)
+{
+	const Vtx *like = likep;
+	struct phOverlay *o = NULL;
+	const s32 seat = phSeatOf((Model *)modelp);
+
+	if (!key || !corner || !like || !moves || ntris <= 0 || seat < 0 || seat >= GEVR_PHOTO_SEATS || !gevrPhotoSeat(seat))
+		return NULL;
+	for (int i = 0; i < PH_MAX_OVERLAYS && !o; i++)
+		if (s_overlays[i].key == key)
+			o = &s_overlays[i];
+	if (!o) {
+		o = &s_overlays[s_nextOverlay];
+		s_nextOverlay = (s_nextOverlay + 1) % PH_MAX_OVERLAYS;
+		phOverlayFree(o);
+		o->key = key;
+		for (int k = 0; k < 3; k++) {
+			o->lo[k] = 1e9f;
+			o->hi[k] = -1e9f;
+		}
+		for (int c = 0; c < ntris * 3; c++)
+			for (int k = 0; k < 3; k++) {
+				if (corner[c][k] < o->lo[k]) o->lo[k] = corner[c][k];
+				if (corner[c][k] > o->hi[k]) o->hi[k] = corner[c][k];
+			}
+		sysLogPrintf(LOG_NOTE, "photohead: a Bean head of %d triangles, %.0f..%.0f %.0f..%.0f %.0f..%.0f", ntris, o->lo[0],
+		             o->hi[0], o->lo[1], o->hi[1], o->lo[2], o->hi[2]);
+	}
+	if (!o->built[seat] || o->version[seat] != gevrPhotoVersion(seat)) {
+		free(o->gdl[seat]);
+		o->gdl[seat] = phOverlayBuild(o, seat, corner, like, moves, ntris);
+		o->version[seat] = gevrPhotoVersion(seat);
+		o->built[seat] = 1;
+	}
+	if (!o->gdl[seat] || !o->nmoving[seat] || !pose || !pose->at || !pose->alloc)
+		return o->gdl[seat];
+	return phOverlayPosed(o, seat, pose);
 }
