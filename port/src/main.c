@@ -481,6 +481,12 @@ int main(int argc, const char **argv)
          * (virtual) pad to a window without it */
         SDL_SetHint(SDL_HINT_WINDOW_NO_ACTIVATION_WHEN_SHOWN, "1");
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+        /* and makes no sound (owner, 2026-12-04: several tests at once blasted
+         * the desktop): SDL's dummy driver plays the mix at the real rate into
+         * nothing, so the game's timing and music logic run as with speakers.
+         * SDL_AUDIODRIVER set outside (disk, to record the mix) still wins.
+         * audio.c logs the driver ("audio: dummy at ..."; test_tests_silent.py). */
+        SDL_setenv("SDL_AUDIODRIVER", "dummy", 0);
     }
 #endif
 #if defined(GEVR_PCVR) && !defined(GEVR_VISIONOS)   /* Vision Pro's runtime is in the app */

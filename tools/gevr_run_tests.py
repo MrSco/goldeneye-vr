@@ -94,6 +94,9 @@ def test_env(build, problems):
     """The variables the tests read, set where this machine has the thing (one given
     already stays); what is missing goes in problems"""
     env = dict(os.environ, GEVR_TEST_LOOPBACK="1")   # a test that opens a port: no firewall prompt
+    # and no sound on the desktop (owner, 2026-12-04); a scripted game run is silent by
+    # itself too (port/src/main.c), this covers anything started some other way
+    env["SDL_AUDIODRIVER"] = "dummy"
     assets = Path(os.environ.get("GEVR_TEST_ASSETS") or Path.home() / "OneDrive" / "GoldenEyeVR")
     for var, name in ASSETS.items():
         if not env.get(var) and (assets / name).is_file():

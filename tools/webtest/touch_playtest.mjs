@@ -43,7 +43,8 @@ const server = spawn(process.env.PYTHON || 'python', [join(ROOT, 'tools', 'serve
 await sleep(1500);
 const browser = await puppeteer.launch({
   executablePath: CHROME, headless: 'new',
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'],
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required',
+         '--mute-audio'],   // owner, 2026-12-04: tests make no sound on the desktop
 });
 let menu = -1;
 const lines = [];
