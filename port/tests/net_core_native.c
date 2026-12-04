@@ -36,7 +36,9 @@ f32 get_player_mp_handicap(s32 player) { return s_mp_damage[player_handicap[play
 int VrMpBotMode,VrMpBotCount=3,VrMpBotDifficulty=2;
 int VrHostEqualization=1,VrHostLatencyCapMs=50;
 int VrCoopFastReinforcements;
-int VrHordeFriendlyFire, VrHordeStage, VrHordeStartWave;
+int VrHordeFriendlyFire, VrHordeStage, VrHordeStartWave, VrHordeHouse;
+/* gevr_house_level.c: "Your House" needs a scan; the fixture has none */
+int gevrHouseLevelAvailable(void) { return 0; }
 int VrMpVrOnly,VrMpHandReloadOnly,VrMpAllowSpectators=1;
 unsigned long long VrMpFavStages;
 unsigned VrMpFavSets;

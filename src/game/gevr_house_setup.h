@@ -11,6 +11,13 @@ void gevrHouseSetupLevel(void);
 s32 gevrHouseSetupFirstPad(void);
 s32 gevrHouseSetupPadCount(void);
 s32 gevrHouseSetupFirstWaypoint(void);
+/* Horde in the house (gevr_horde.c): its floor pads as setup pad ids, the most open
+ * first (the players' start; stations go on the rest), and the pads guards come in at
+ * (the doors out of the scan; with none, the doorways between its rooms), and the floor
+ * pads linked to those (the fallback when a guard stands in the only door). The floor
+ * pad count; 0 with no house. */
+s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpawn, s32 *spawnCount,
+                       s32 *insidePads, s32 maxInside, s32 *insideCount);
 /* lv.c, every game tick: the GEVR_HOUSE_WALK test (a guard sent across the house) */
 void gevrHouseTestTick(s32 ticks);
 

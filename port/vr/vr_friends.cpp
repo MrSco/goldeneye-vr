@@ -283,7 +283,8 @@ std::string presenceLine(bool inGame) {
                          gevrFriendsCampaignName(VrCampaign),
                          inGame ? gevrCoopStageLabel((uint8_t)bossGetStageNum()) : "lobby", players, max);
             else if (cfg->mode == NET_MODE_HORDE)
-                snprintf(text, sizeof(text), "Horde, %s, %d/%d", netHordeStageName(cfg->stage), players, max);
+                snprintf(text, sizeof(text), "Horde, %s%s, %d/%d", netHordeStageName(cfg->stage),
+                         netStageIsHouse(cfg->stage) ? " (Your House)" : "", players, max);
             else
                 snprintf(text, sizeof(text), "%s, %s, %d/%d", cfg->scenario ? netScenarioName(cfg->scenario) : "Deathmatch",
                          netStageName(netStageIndexOf(cfg->stage)), players, max);

@@ -21,6 +21,10 @@ extern "C" {
  * LEVELID | NET_STAGE_FULL (tester, 2026-10-27: Facility and Archives
  * stayed shut in Deathmatch while Horde had them open). */
 #define NET_STAGE_FULL 0x40 /* every LEVELID the list names is below it */
+/* Horde in the player's scanned home (docs/house-mixed-reality.md): the theme
+ * level's LEVELID | NET_STAGE_HOUSE. The level loads (its guards, guns, music);
+ * the house's tiles and pads are where the run is played. */
+#define NET_STAGE_HOUSE 0x80
 typedef struct { const char *name; uint8_t level_id; } NetMatchStage;
 int netStageCount(void);
 const NetMatchStage *netStage(int idx);
@@ -28,6 +32,7 @@ const char *netStageName(int idx);
 int netStageIndexOf(uint8_t level_id);      /* -1 unknown */
 int netStageIsFull(unsigned code);          /* a listed "(Full)" stage code */
 unsigned netStageLevelId(unsigned code);    /* the LEVELID a stage code loads */
+int netStageIsHouse(unsigned code);         /* a Horde stage code played in the house */
 int netStageHasMpSetup(unsigned level_id); /* a retail Ump_setup file exists */
 int netStageUsesMpSetup(unsigned level_id, int mode);
 /* net_core.c: the Deathmatch round being played is a "(Full)" stage */

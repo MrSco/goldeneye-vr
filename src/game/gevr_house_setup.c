@@ -199,6 +199,55 @@ void gevrHouseSetupLevel(void)
     houseSetupFurniture(pl);
 }
 
+s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpawn, s32 *spawnCount,
+                       s32 *insidePads, s32 maxInside, s32 *insideCount)
+{
+    const GevrHousePads *hp = gevrHouseLevelPads();
+    s32 i, floors = 0, spawns = 0, inside = 0, kind;
+    *spawnCount = *insideCount = 0;
+    if (!hp || s_count <= 0) return 0;
+    /* the floor pads, most open first (gevr_house_pads.c orders them so) */
+    for (i = 0; i < hp->count && floors < maxFloor; i++)
+        if (hp->pads[i].kind == GEVR_PAD_FLOOR) floorPads[floors++] = s_firstPad + i;
+    /* guards come in from outside the scan: the doors out of it; a house with none
+     * (every door inside) has its doorways between rooms, out of sight as Horde picks */
+    for (kind = GEVR_PAD_ENTRANCE; kind >= GEVR_PAD_DOOR && !spawns; kind--)
+        for (i = 0; i < hp->count && spawns < maxSpawn; i++)
+            if (hp->pads[i].kind == kind) spawnPads[spawns++] = s_firstPad + i;
+    /* the start (the first floor pad): the one farthest from every way in, so the guards
+     * walk in rather than crowd a door beside Bond; in VR he is where the player stands */
+    if (floors > 1 && spawns > 0) {
+        s32 best = 0, f, s;
+        float bestNear = -1.0f;
+        for (f = 0; f < floors; f++) {
+            const GevrHousePad *a = &hp->pads[floorPads[f] - s_firstPad];
+            float nearest = 1e30f;
+            for (s = 0; s < spawns; s++) {
+                const GevrHousePad *b = &hp->pads[spawnPads[s] - s_firstPad];
+                float dx = a->x - b->x, dy = a->y - b->y, dz = a->z - b->z;
+                float d = dx * dx + dy * dy + dz * dz;
+                if (d < nearest) nearest = d;
+            }
+            if (nearest > bestNear) { bestNear = nearest; best = f; }
+        }
+        s = floorPads[0]; floorPads[0] = floorPads[best]; floorPads[best] = s;
+    }
+    /* just inside the ways in: the floor pads they link to, each once */
+    for (i = 0; i < spawns; i++) {
+        const GevrHousePad *way = &hp->pads[spawnPads[i] - s_firstPad];
+        s32 l, k, to, dup;
+        for (l = 0; l < way->count && inside < maxInside; l++) {
+            to = hp->links[way->first + l];
+            if (to < 0 || to >= hp->count || hp->pads[to].kind != GEVR_PAD_FLOOR) continue;
+            for (k = 0, dup = 0; k < inside; k++) dup |= insidePads[k] == s_firstPad + to;
+            if (!dup) insidePads[inside++] = s_firstPad + to;
+        }
+    }
+    *spawnCount = spawns;
+    *insideCount = inside;
+    return floors;
+}
+
 /* Test hook (PC build, port/tests/test_house_walk.py): GEVR_HOUSE_WALK="<from> <to>" (house
  * pad indices) spawns an idle guard on the first and sends him to the second with the game's
  * own chrGoToPad, logging the tiles and house rooms he crosses and whether he gets there. */

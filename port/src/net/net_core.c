@@ -31,6 +31,7 @@
 #include "music.h"   /* g_musicSfxBufferPtr: the hit heard at a copy (netApplyDamage) */
 #include "snd.h"
 #include "system.h"
+#include "gevr_house_level.h"   /* "Your House": a scan to play in */
 #include "gevr_romlayout.h"   /* the campaign: the content check and co-op in a hack (gevrCampaignCoop) */
 #include <math.h>
 #include <stdio.h>
@@ -329,7 +330,7 @@ extern int VrMpLobby, VrMpWarmup;
 extern int VrMpVoiceMode, VrMpFriendlyFire, VrMpFunFlags, VrMpGunSize, VrMpMaxPlayers;
 extern int VrMpBotMode, VrMpBotCount, VrMpBotDifficulty;
 extern int VrCoopFastReinforcements;
-extern int VrHordeFriendlyFire, VrHordeStage, VrHordeStartWave;
+extern int VrHordeFriendlyFire, VrHordeStage, VrHordeStartWave, VrHordeHouse;
 extern unsigned long long VrMpFavStages;
 extern unsigned VrMpFavSets;
 extern void vrSettingsSave(void);
@@ -1515,8 +1516,15 @@ bool netSlotOccupied(int slot) {
 int netRoundLoadStage(void) {
     if (s_round.config.mode == NET_MODE_COOP && s_round.config.stage == NET_COOP_FRONT_STAGE) return LEVELID_TITLE;
     if (s_round.lobby) return LEVELID_TITLE;   /* the pre-match lobby */
-    if (s_round.config.mode == NET_MODE_DEATHMATCH) return (int)netStageLevelId(s_round.config.stage);
+    if (s_round.config.mode == NET_MODE_DEATHMATCH || s_round.config.mode == NET_MODE_HORDE)
+        return (int)netStageLevelId(s_round.config.stage);
     return s_round.config.stage;
+}
+
+/* a Horde round in the player's scanned home is loading or loaded (gevr_house_level.c) */
+int netRoundHouse(void) {
+    return (s_state == NET_STATE_INGAME || s_state == NET_STATE_MIGRATING) && !s_round.lobby &&
+        s_round.config.mode == NET_MODE_HORDE && netStageIsHouse(s_round.config.stage);
 }
 
 /* only a match loading or loaded: a lobby keeps the last round's config (PR #224) */
@@ -3154,7 +3162,7 @@ static int netClampChoice(int v, int n, int dflt) { return v >= 0 && v < n ? v :
  * to the lists: the launcher's Host page and the dedicated server both start
  * their games from it. */
 NetMatchConfig netMatchConfigFromSettings(void) {
-    extern int VrMpMode, VrHordeStage, VrHordeStartWave;
+    extern int VrMpMode, VrHordeStage, VrHordeStartWave, VrHordeHouse;
     NetMatchConfig c;
     memset(&c, 0, sizeof(c));
     c.stage = (uint8_t)(netStageIndexOf((uint8_t)VrMpStage) >= 0 ? VrMpStage : 27);
@@ -3186,6 +3194,7 @@ NetMatchConfig netMatchConfigFromSettings(void) {
     if (VrMpMode == NET_MODE_HORDE) {
         c.mode=NET_MODE_HORDE;c.difficulty=0;
         c.stage=(uint8_t)(netHordeStageValid((unsigned)VrHordeStage)?VrHordeStage:NET_HORDE_STAGE);
+        if (VrHordeHouse && gevrHouseLevelAvailable()) c.stage|=NET_STAGE_HOUSE;
         c.horde_start_wave=(uint8_t)(VrHordeStartWave<1?1:VrHordeStartWave>NET_HORDE_MAX_START_WAVE?NET_HORDE_MAX_START_WAVE:VrHordeStartWave);
         c.friendly_fire=VrHordeFriendlyFire!=0;
         c.max_players=NET_COOP_MAX_PLAYERS;c.bot_mode=NET_BOT_OFF;
@@ -3464,7 +3473,7 @@ static void netApplyHordeConfig(const NetMatchConfig *c) {
     extern s32 g_StageNum;
     gamemode=GAMEMODE_MULTI; selected_num_players=NET_COOP_MAX_PLAYERS;
     s_max_players=s_lobby_max_players=NET_COOP_MAX_PLAYERS;
-    g_StageNum=selected_stage=c->stage;
+    g_StageNum=selected_stage=(s32)netStageLevelId(c->stage);   /* "Your House": its theme */
     selected_difficulty=DIFFICULTY_AGENT; lvlSetSelectedDifficulty(selected_difficulty);
     init_mp_options_for_scenario(selected_num_players); reset_mp_options_for_scenario(SCENARIO_NORMAL);
     game_length=0;
@@ -3791,7 +3800,8 @@ int gevrNetConfigGet(int field) {
     case CFG_HANDICAPS: return c->handicaps;
     case CFG_LOBBY: return c->mode == NET_MODE_DEATHMATCH && c->lobby;
     case CFG_WARMUP: return c->mode == NET_MODE_DEATHMATCH ? c->warmup : 0;
-    case CFG_HORDE_STAGE: return c->mode == NET_MODE_HORDE ? c->stage : 0;
+    case CFG_HORDE_STAGE: return c->mode == NET_MODE_HORDE ? (int)netStageLevelId(c->stage) : 0;
+    case CFG_HORDE_HOUSE: return c->mode == NET_MODE_HORDE && netStageIsHouse(c->stage);
     case CFG_HORDE_START_WAVE: return c->mode == NET_MODE_HORDE ? c->horde_start_wave : 0;
     default: return field >= CFG_CUSTOM0 && field <= CFG_CUSTOM3 ? c->custom_set[field-CFG_CUSTOM0] : 0;
     }
@@ -3847,7 +3857,11 @@ void gevrNetConfigSet(int field, int value) {
     case CFG_WARMUP: if (c.mode != NET_MODE_DEATHMATCH || value >= NET_WARMUP_RULE_COUNT) return; c.warmup = (uint8_t)value; break;
     /* Horde's map (the setter takes its list position, as CFG_STAGE) and first wave:
      * the next run's; a new wave in the setup break applies at once (below) */
-    case CFG_HORDE_STAGE: if (c.mode != NET_MODE_HORDE || value >= netHordeStageCount()) return; c.stage = netStage(value)->level_id; break;
+    case CFG_HORDE_STAGE: if (c.mode != NET_MODE_HORDE || value >= netHordeStageCount()) return;
+        c.stage = netStage(value)->level_id | (c.stage & NET_STAGE_HOUSE); break;
+    /* "Your House" (docs/house-mixed-reality.md): the map above is its theme */
+    case CFG_HORDE_HOUSE: if (c.mode != NET_MODE_HORDE || value > 1 || (value && !gevrHouseLevelAvailable())) return;
+        c.stage = (uint8_t)(netStageLevelId(c.stage) | (value ? NET_STAGE_HOUSE : 0)); break;
     case CFG_HORDE_START_WAVE:
         if (c.mode != NET_MODE_HORDE || value < 1 || value > NET_HORDE_MAX_START_WAVE) return;
         c.horde_start_wave = (uint8_t)value;
@@ -3867,7 +3881,7 @@ void gevrNetConfigSet(int field, int value) {
     VrMpVoiceMode=c.voice_mode;
     if(c.mode==NET_MODE_HORDE) VrHordeFriendlyFire=c.friendly_fire; else VrMpFriendlyFire=c.friendly_fire;
     if (c.mode == NET_MODE_HORDE) {
-        VrHordeStage = c.stage; VrHordeStartWave = c.horde_start_wave;
+        VrHordeStage = (int)netStageLevelId(c.stage); VrHordeHouse = netStageIsHouse(c.stage); VrHordeStartWave = c.horde_start_wave;
         /* nothing has started: the run takes the new first wave now (its points with it) */
         if (field == CFG_HORDE_START_WAVE && c.horde_start_wave == value && netHordeSetupBreak() &&
             s_round.config.mode == NET_MODE_HORDE) {

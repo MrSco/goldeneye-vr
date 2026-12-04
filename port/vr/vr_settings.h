@@ -78,6 +78,7 @@ extern int VrMpFriendlyFire;
 extern int VrHordeFriendlyFire;
 extern int VrHordeStage;
 extern int VrHordeStartWave;
+extern int VrHordeHouse;
 extern int VrHostEqualization, VrHostLatencyCapMs;
 extern int VrMpFunFlags, VrMpGunSize;
 extern int VrMpMaxPlayers; // the host's player count, 2..8 on any stage

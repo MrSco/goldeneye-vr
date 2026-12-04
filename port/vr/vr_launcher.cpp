@@ -1871,7 +1871,8 @@ static const char *stageNameById(int levelId) { return netStageName(netStageInde
 static std::string listedGameLabel(int stage, int weapons) {
     // Horde lists its map in the weapons' place (net_core.c netGetLobbyWeaponSet)
     if (stage == NET_LOBBY_HORDE_STAGE)
-        return netHordeStageValid((unsigned)weapons) ? std::string("Horde: ") + netHordeStageName((unsigned)weapons) : "Horde";
+        return netHordeStageValid((unsigned)weapons) ? std::string("Horde: ") + netHordeStageName((unsigned)weapons) +
+               (netStageIsHouse((unsigned)weapons) ? " (Your House)" : "") : "Horde";
     if (stage & NET_LOBBY_COOP_STAGE) {
         const uint8_t where = (uint8_t)(stage & 0x7F);
         if (where == NET_COOP_FRONT_STAGE)
@@ -2717,7 +2718,7 @@ static void gevrNetHookProbe(bool &startMatch, bool romReady)
  * The test hook's words in a match (gevrLobbyGameTick), the Player tab's rows
  * (tools/gevr_spectate_playtest.py --host-watches plays #396 with them):
  * "watch" the local player's WATCH NEXT ROUND, "play" its READY (a watcher's
- * PLAY NEXT ROUND), "start" the host's START. Any other word stays for the
+ * PLAY NEXT ROUND), "start" the host's START, "wave" Horde's START WAVE. Any other word stays for the
  * launcher's probe.
  */
 static void gevrNetHookGameProbe(void)
@@ -2737,6 +2738,11 @@ static void gevrNetHookGameProbe(void)
     } else if (n == 1 && strcmp(word, "start") == 0) {
         vr_log("nethook: start%s", netIsHost() ? "" : " ignored: not the host");
         if (netIsHost()) netHostStartRoundNow();
+    } else if (n == 1 && strcmp(word, "wave") == 0) {
+        /* Horde's START WAVE (test_house_horde.py) */
+        vr_log("nethook: start wave%s (can start %d, restart pending %d)", netIsHost() ? "" : " ignored: not the host",
+               netHordeHostCanStart(), netHordeRestartPending());
+        if (netIsHost()) netHordeHostStart();
     } else {
         return;
     }

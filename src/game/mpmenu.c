@@ -555,6 +555,12 @@ static void rowHordeMapStep(s32 dir)
     s32 idx = netStageIndexOf((u8)gevrNetConfigGet(CFG_HORDE_STAGE));
     gevrNetConfigSet(CFG_HORDE_STAGE, gevrCycled(idx < 0 ? 0 : idx, dir, netHordeStageCount()));   /* the list position */
 }
+/* "Your House" (docs/house-mixed-reality.md): the run in the scanned home, the map
+ * above its theme; shown once there is a scan (--house on the PC) */
+extern int gevrHouseLevelAvailable(void);
+static s32 lobbyHordeHouse(void) { return netHordeActive() && gevrHouseLevelAvailable(); }
+static void rowHordeHouseValue(char *b, s32 n) { snprintf(b, n, "%s", gevrNetConfigGet(CFG_HORDE_HOUSE) ? "ON" : "OFF"); }
+static void rowHordeHouseStep(s32 dir) { (void)dir; gevrNetConfigSet(CFG_HORDE_HOUSE, !gevrNetConfigGet(CFG_HORDE_HOUSE)); }
 static void rowHordeWaveValue(char *b, s32 n) { snprintf(b, n, "%d", gevrNetConfigGet(CFG_HORDE_START_WAVE)); }
 static void rowHordeWaveStep(s32 dir)
 {
@@ -579,6 +585,7 @@ static const GevrMenuRow s_lobbyRows[] = {
     { "FRIENDLY FIRE", GEVR_ROW_VALUE, 1, lobbyFriendlyFire, rowFriendlyFireValue, rowFriendlyFireStep, "R-STICK:ON/OFF" },
     { "START WAVE",      GEVR_ROW_ACTION, 1, lobbyHordeCanStart, rowHordeStartValue, rowHordeStartStep, "A:START" },
     { "HORDE MAP",       GEVR_ROW_VALUE,  1, lobbyHorde,        rowHordeMapValue,   rowHordeMapStep,    "A/R-STICK:PICK" },
+    { "YOUR HOUSE",      GEVR_ROW_VALUE,  1, lobbyHordeHouse,   rowHordeHouseValue, rowHordeHouseStep,  "R-STICK:ON/OFF" },
     { "STARTING WAVE",   GEVR_ROW_VALUE,  1, lobbyHorde,        rowHordeWaveValue,  rowHordeWaveStep,   "R-STICK:PICK" },
     { "AI ALLY",         GEVR_ROW_VALUE,  1, lobbyAlly,         rowAllyValue,       rowAllyStep,        "R-STICK:ON/OFF" },
     { "START MATCH",     GEVR_ROW_ACTION, 1, lobbyCanStart,     rowStartValue,      rowStartStep,       "A:START" },
@@ -2832,7 +2839,7 @@ static int gevrPauseGroup(const GevrMenuRow *r)
 {
     const char *n=r->name;
     if (!strcmp(n,"NEXT ROUND") || !strcmp(n,"NEXT MAP") || !strcmp(n,"NEXT WEAPONS") || !strcmp(n,"MAP") || !strcmp(n,"WEAPONS") || !strcmp(n,"SCENARIO")) return GEVR_PAUSE_MATCH;
-    if (!strcmp(n,"HORDE MAP") || !strcmp(n,"STARTING WAVE")) return GEVR_PAUSE_MATCH;
+    if (!strcmp(n,"HORDE MAP") || !strcmp(n,"YOUR HOUSE") || !strcmp(n,"STARTING WAVE")) return GEVR_PAUSE_MATCH;
     if (!strcmp(n,"NEXT ROUND READY") || !strcmp(n,"WATCH NEXT ROUND") || !strcmp(n,"YOUR TEAM") || !strcmp(n,"YOUR HEALTH") || !strcmp(n,"CHARACTER") || !strncmp(n,"LOADOUT ",8) || !strcmp(n,"FAV MAP") || !strcmp(n,"FAV SET")) return GEVR_PAUSE_PLAYER;
     if (!strcmp(n,"MUSIC") || !strcmp(n,"SFX") || !strcmp(n,"VOICE") || !strcmp(n,"VOICE MODE") || !strcmp(n,"MIC")) return GEVR_PAUSE_AUDIO;
     return GEVR_PAUSE_RULES;
@@ -2841,7 +2848,7 @@ static int gevrPauseGroup(const GevrMenuRow *r)
  * Match, friendly fire and the AI ally on Rules (the launcher's PvE options) */
 static int gevrPausePveRow(const GevrMenuRow *r)
 {
-    return r->step == rowHordeMapStep || r->step == rowHordeWaveStep || r->step == rowAllyStep ||
+    return r->step == rowHordeMapStep || r->step == rowHordeHouseStep || r->step == rowHordeWaveStep || r->step == rowAllyStep ||
            (r->step == rowFriendlyFireStep && r->visible == lobbyFriendlyFire);
 }
 /* field, choice count, and current index for the game's own named choices */

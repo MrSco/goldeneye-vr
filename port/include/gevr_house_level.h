@@ -3,8 +3,9 @@
  * before a stage loads, its collision tiles added while the stan loads, its floor
  * triangles and pads kept for the setup step and the game.
  *
- * Load order: gevrHouseLevelChoose (the menu: the house, or none) -> bg.c
- * gevrHouseLevelPrepare (the level's scale and BG room count, before its stan) -> ob.c
+ * Load order: bg.c
+ * gevrHouseLevelPrepare (the level's scale and BG room count, before its stan; it chooses
+ * the house: a "Your House" Horde round's, or --house's outside Horde) -> ob.c
  * gevrHouseLevelStan (after gevrConvertStan, while the bank is free) -> the setup step
  * reads the pads (gevrHouseLevelPads) and tiles (gevrHouseLevelTile).
  */
@@ -27,6 +28,8 @@ extern "C" {
 void gevrHouseLevelChoose(const GevrHouse *h);
 /* a house is chosen (the next load adds it) */
 int  gevrHouseLevelChosen(void);
+/* a scan to play "Your House" in: --house's, or the headset's own (gevrHouseLive) */
+int  gevrHouseLevelAvailable(void);
 
 /* bg.c, before the level's stan loads: its scale and BG room count (g_MaxNumRooms) */
 void gevrHouseLevelPrepare(float levelScale, int bgRooms);

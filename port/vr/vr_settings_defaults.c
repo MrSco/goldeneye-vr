@@ -63,6 +63,7 @@ int VrMpFriendlyFire = 1;
 int VrHordeFriendlyFire = 0; /* independent Horde preference */
 int VrHordeStage = 24;        /* Horde's map, a LEVELID (net_match.h netHordeStageValid) */
 int VrHordeStartWave = 1;     /* Horde's first wave, 1..50 */
+int VrHordeHouse = 0;         /* Horde in the scanned home, the map its theme (net_match.h NET_STAGE_HOUSE) */
 int VrHostEqualization = 1, VrHostLatencyCapMs = 50;
 int VrMpFunFlags = 0, VrMpGunSize = 0;
 int VrMpMaxPlayers = 4;

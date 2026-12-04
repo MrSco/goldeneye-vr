@@ -1,0 +1,113 @@
+"""Horde in "Your House" (docs/house-mixed-reality.md, step 3), played on the hidden PC build.
+
+The host's Horde with the house on (HordeHouse=1 in the ini, the fixture house given by --house)
+loads its theme level, Facility, with the house in it: Bond starts on a house pad and every guard
+comes in at a house entrance, at most 8 alive. Wave 5 is a swarm round, whose usual cap for
+one player is 12, so the run starts there. The same Horde with the house off plays Facility
+as it is. START WAVE comes from the gevr_net.txt hook; the one-player pause window that the
+setup break opens is closed with its Resume button. Needs a PC build and the ROM, found as
+test_split_playtest.py finds them.
+"""
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from test_boot_straight import logs, prepare
+from test_split_playtest import find_build, find_rom
+
+ROOT = Path(__file__).resolve().parents[2]
+# the pause window's Resume, in its canvas units (1707 x 960 in the 640 x 360 window)
+RESUME = '1000 point 130 885\n1500 point 133 891\n2000 click 80\n'
+
+
+def horde(build, rom, folder, house):
+    cmd, env, flags = prepare(build, rom, folder, '0 axis leftx 0 1\n300000 quit\n', {'gevr_net.txt': 'host horde\n'})
+    (Path(folder) / 'goldeneye-vr.ini').write_text(
+        f'[VR]\nFrameRate=60\nHordeStage=34\nHordeHouse={house}\nHordeStartWave=5\n')
+    cmd += ['--house', str(ROOT / 'port/tests/house_fixture.txt')]
+    hook = Path(folder) / 'gevr_net.txt'
+    with open(Path(folder) / 'out.txt', 'wb') as out:
+        game = subprocess.Popen(cmd, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
+        start, step, waved, failed = time.time(), 0, 0.0, 0
+        try:
+            while game.poll() is None and time.time() - start < 240:
+                text = logs(folder)
+                # another test's host on this PC holds the port: host again once it is free
+                if step == 0 and text.count('nethook: host failed') > failed:
+                    failed = text.count('nethook: host failed')
+                    time.sleep(5)
+                    hook.write_bytes(b'host horde\n')
+                elif step == 0 and re.search(r'horde: \d+ reachable station pads', text):
+                    time.sleep(2)
+                    hook.write_bytes(b'wave\n')
+                    step = 1
+                elif step == 1 and 'nethook: start wave' in text:
+                    (Path(folder) / 'gevr_script.txt').write_bytes(RESUME.encode())
+                    step, waved = 2, time.time()
+                # the swarm wave's 21 guards come in a few seconds once the countdown ends
+                elif step == 2 and (time.time() - waved > 30 or 'horde: no spawn pad' in text):
+                    break
+                time.sleep(0.5)
+        finally:
+            game.kill()
+            game.wait()
+    return logs(folder)
+
+
+def main():
+    build, rom = find_build(), find_rom()
+    if not build or not rom:
+        print('SKIP: needs a PC build and the ROM (GEVR_PC_BUILD, GEVR_GE_ROM)')
+        return 0
+    temp = Path(tempfile.mkdtemp(prefix='gevr-house-horde-'))
+    failed = []
+
+    def check(name, ok, detail=''):
+        print(('PASS ' if ok else 'FAIL ') + name + (f' ({detail})' if detail else ''), flush=True)
+        if not ok:
+            failed.append(name)
+
+    log = horde(build, rom, temp / 'house', 1)
+    check('the round chooses the house', 'house: chosen:' in log)
+    placed = re.search(r'house: \d+ tiles on \d+ floors added to the stan at .*rooms (\d+)\.\.(\d+)', log)
+    pads = re.search(r'house: (\d+) pads \(from (\d+)\)', log)
+    check('the house goes into Facility, the theme', placed is not None and pads is not None)
+    inside = re.search(r'horde: in the house, (\d+) floor pads, (\d+) spawn pads \(\d+ inside them\), Bond starts on pad (-?\d+)', log)
+    check('Horde takes the house pads', inside is not None and int(inside.group(1)) > 0 and int(inside.group(2)) > 0,
+          inside.group(0) if inside else 'no line')
+    if inside and pads:
+        first, count = int(pads.group(2)), int(pads.group(1))
+        check('Bond starts on a house pad', first <= int(inside.group(3)) < first + count, inside.group(0))
+    check('the wave starts', re.search(r'nethook: start wave \(can start 1', log) is not None)
+    spawns = re.findall(r'horde: wave (\d+) guard at pad (\d+) \(room (-?\d+)\), (\d+) alive', log)
+    check('guards come', len(spawns) >= 8, f'{len(spawns)} spawned')
+    check('it is the swarm wave (5)', bool(spawns) and all(w == '5' for (w, *_) in spawns))
+    if placed and pads:
+        rooms = range(int(placed.group(1)), int(placed.group(2)) + 1)
+        first, count = int(pads.group(2)), int(pads.group(1))
+        outside = [s for s in spawns if int(s[2]) not in rooms or not first <= int(s[1]) < first + count]
+        check('every guard comes in on a house pad, in a house room', bool(spawns) and not outside,
+              f'{outside[0]}' if outside else '')
+    most = max((int(s[3]) for s in spawns), default=0)
+    check('8 alive at most (a swarm round allows 12 elsewhere)', most == 8, f'most {most}')
+    check('a spawn pad is always found', 'horde: no spawn pad' not in log)
+
+    log = horde(build, rom, temp / 'level', 0)
+    check('with the house off, no house', 'house: chosen:' not in log and 'horde: in the house' not in log)
+    spawns = re.findall(r'horde: wave (\d+) guard at pad (\d+) \(room (-?\d+)\), (\d+) alive', log)
+    most = max((int(s[3]) for s in spawns), default=0)
+    check("with the house off, Facility's swarm round reaches 12 alive", most == 12, f'most {most}')
+    if failed:
+        print(f'run folder kept: {temp}')
+    else:
+        shutil.rmtree(temp, ignore_errors=True)
+    print('FAIL' if failed else 'PASS: Horde plays in the house, guards at its entrances, 8 at a time')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

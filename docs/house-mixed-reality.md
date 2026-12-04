@@ -361,7 +361,51 @@ behind a couch does not hide the player yet: guards' sight is one line at their 
 height (`chrCanSeeBond`), so it passes over anything lower. That is the "3D cover"
 research item.
 
-**Next: step 3,** "Your House" in Horde.
+### Step 3 progress (2026-12-03)
+
+**"Your House" is a switch, not a map.** Horde's list is the first 26 stages, and
+tests pin those counts. So the house is a YOUR HOUSE ON/OFF row under HORDE MAP,
+and the map above it is the theme: its guards, weapons and music. The row shows
+once there is a scan (`--house` on the PC, the headset's own scan in VR). On the
+pause window's Match tab, the ON/OFF value makes it a toggle by itself.
+- **On the wire:** the stage code gets bit 0x80 (`NET_STAGE_HOUSE`, `net_match.h`).
+  The level loaded is the code without the bit (`netStageLevelId`). Turning it on or
+  off during a run waits for the retry, as a new map does.
+- **Settings:** `HordeHouse` in the ini, beside `HordeStage`.
+- **Loading:** `gevr_house_level.c` puts the house in the level only for a Your
+  House round (`netRoundHouse`), from `--house`'s file or else the headset's scan.
+  Outside Horde, `--house` still puts every stage in the house, for the step 2 tests.
+
+**Horde in it** (`gevr_horde.c`, with `gevrHouseHordePads`):
+- Stations and wall buys go on the house floor pads. The start is the floor pad
+  farthest from every way in, so guards walk in instead of crowding a door beside
+  Bond. In VR, Bond is wherever the player stands.
+- Guards come in at the entrance pads (doors out of the scan), or at the doorways
+  between rooms if there are none.
+- **The only door gets blocked.** A guard who sees Bond from the doorway stops
+  there to shoot. In the fixture, the line from the front door runs through the
+  inner door. When every way in is taken, the guard comes in on a floor pad just
+  inside one instead.
+- **8 alive at most.** This is checked with Horde's can-spawn test, not counted
+  as a failed spawn.
+- **Sight decides.** The house rooms are always drawn, so the game's own
+  off-screen test would see through walls. In the house, spawns pass flag 0x10, and
+  Horde's own line-of-sight test decides instead.
+- **Logs:** a spawn logs its pad, room and the number alive. After 5 s with no
+  spawn, Horde logs why (near a player, in sight, no route, refused, free slots)
+  and where the wave's guards stand.
+
+**Test** (`port/tests/test_house_horde.py`, hidden PC build):
+- The host's Horde is set to Facility, YOUR HOUSE on, starting at wave 5 (a swarm
+  wave, whose one-player cap is normally 12). The `gevr_net.txt` word `wave` presses
+  START WAVE, and the script clicks Resume on the pause window.
+- Bond starts on a house pad. Every guard comes in on a house pad in a house room,
+  8 alive at most, and a spawn pad is always found.
+- With the house off, the same run is Facility as it is and reaches 12 alive.
+- It hosts again if another test's host holds the port.
+
+**Next in step 3:** Bond is the head in VR (no stan push-back, stick movement off),
+then the headset.
 
 ## Open questions and risks
 

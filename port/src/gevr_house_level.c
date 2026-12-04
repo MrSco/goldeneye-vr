@@ -44,27 +44,60 @@ static void levelForget(void)
     s_loaded = 0;
 }
 
-void gevrHouseLevelPrepare(float levelScale, int bgRooms)
+/* --house <file>: the PC build's scan (tests, flat play); read once */
+static GevrHouse s_file;
+static int s_hasFile;
+
+static void houseArgs(void)
 {
     static int argsRead;
-    if (!argsRead) {
-        /* tests and the PC build: --house <a gevr_house.txt> plays every stage in that house */
-        const char *path = sysArgGetString("--house");
-        argsRead = 1;
-        if (path) {
-            GevrHouse h;
-            gevrHouseInit(&h);
-            if (gevrHouseLoad(&h, path) == 0) {
-                char line[256];
-                gevrHouseDescribe(&h, line, sizeof(line));
-                gevrHouseLevelChoose(&h);
-                sysLogPrintf(LOG_NOTE, "house: chosen from %s: %s", path, line);
-            } else {
-                sysLogPrintf(LOG_WARNING, "house: could not read %s", path);
-            }
-            gevrHouseFree(&h);
-        }
+    const char *path;
+    if (argsRead) return;
+    argsRead = 1;
+    path = sysArgGetString("--house");
+    if (!path) return;
+    gevrHouseInit(&s_file);
+    if (gevrHouseLoad(&s_file, path) == 0 && s_file.roomCount > 0) {
+        char line[256];
+        gevrHouseDescribe(&s_file, line, sizeof(line));
+        s_hasFile = 1;
+        sysLogPrintf(LOG_NOTE, "house: --house %s: %s", path, line);
+    } else {
+        gevrHouseFree(&s_file);
+        sysLogPrintf(LOG_WARNING, "house: could not read %s", path);
     }
+}
+
+/* the scan "Your House" plays in: --house's, else the headset's own */
+static const GevrHouse *houseSource(void)
+{
+    houseArgs();
+    if (s_hasFile) return &s_file;
+    return gevrHouseLive()->roomCount > 0 ? gevrHouseLive() : NULL;
+}
+
+int gevrHouseLevelAvailable(void) { return houseSource() != NULL; }
+
+extern int netRoundHouse(void);   /* net_core.c: a Horde round in the house */
+extern int netHordeActive(void);
+
+void gevrHouseLevelPrepare(float levelScale, int bgRooms)
+{
+    const GevrHouse *want = NULL;
+    houseArgs();
+    /* a "Your House" Horde round; outside Horde, --house puts every stage in it (tests) */
+    if (netRoundHouse()) {
+        want = houseSource();
+        if (!want) sysLogPrintf(LOG_WARNING, "house: a Your House round, but no scan; the level plays as it is");
+    } else if (s_hasFile && !netHordeActive()) {
+        want = &s_file;
+    }
+    if (want) {
+        char line[256];
+        gevrHouseDescribe(want, line, sizeof(line));
+        sysLogPrintf(LOG_NOTE, "house: chosen: %s", line);
+    }
+    gevrHouseLevelChoose(want);
     levelForget();
     s_levelScale = levelScale;
     s_bgRooms = bgRooms;

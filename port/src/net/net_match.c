@@ -124,7 +124,11 @@ int netStageIsFull(unsigned code) {
     return code <= UINT8_MAX && (code & NET_STAGE_FULL) && netStageIndexOf((uint8_t)code) >= HORDE_STAGES;
 }
 unsigned netStageLevelId(unsigned code) {
+    if (netStageIsHouse(code)) return code & ~(unsigned)NET_STAGE_HOUSE;
     return netStageIsFull(code) ? code & ~(unsigned)NET_STAGE_FULL : code;
+}
+int netStageIsHouse(unsigned code) {
+    return code <= UINT8_MAX && (code & NET_STAGE_HOUSE) != 0;
 }
 
 int netStageHasMpSetup(unsigned level_id) {
@@ -138,11 +142,13 @@ int netStageUsesMpSetup(unsigned level_id, int mode) {
 }
 int netHordeStageCount(void) { return HORDE_STAGES; }
 int netHordeStageValid(unsigned stage) {
+    /* "Your House": any Horde map as its theme */
+    if (netStageIsHouse(stage)) stage &= ~(unsigned)NET_STAGE_HOUSE;
     int idx = stage <= UINT8_MAX ? netStageIndexOf((uint8_t)stage) : -1;
     return idx >= 0 && idx < HORDE_STAGES;
 }
 const char *netHordeStageName(unsigned stage) {
-    return netHordeStageValid(stage) ? netStageName(netStageIndexOf((uint8_t)stage)) : "";
+    return netHordeStageValid(stage) ? netStageName(netStageIndexOf((uint8_t)netStageLevelId(stage))) : "";
 }
 
 int netCoopMissionCount(void) { return COUNT(s_coop_missions); }

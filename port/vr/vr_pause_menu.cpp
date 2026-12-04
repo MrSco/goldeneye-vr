@@ -247,7 +247,8 @@ extern "C" void gevrNativePauseRender(void) {
     if(view.lobby)snprintf(view.session,sizeof(view.session),"%s",netStageName(netStageIndexOf((uint8_t)gevrNetConfigGet(CFG_STAGE))));
     snprintf(view.status,sizeof(view.status),"%s",view.coop?netDifficultyName(netGetMatchConfig()->difficulty):view.countdown>0?"Match is starting":netGetPhase()==NET_PHASE_IN_PROGRESS?"Match continues while this menu is open":"Warmup / next round");
     if(view.horde) {
-        snprintf(view.session,sizeof(view.session),"Horde: %s",netHordeStageName((unsigned)bossGetStageNum()));
+        snprintf(view.session,sizeof(view.session),"Horde: %s%s",netHordeStageName((unsigned)bossGetStageNum()),
+                 netRoundHouse()?" (Your House)":"");
         gevrHordeText(view.status,sizeof(view.status));
         const HordeState *s=gevrHordeState();
         int me=netGetLocalSlot();

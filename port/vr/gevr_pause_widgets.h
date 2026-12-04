@@ -300,8 +300,10 @@ inline int gevrDrawPauseWindow(const GevrPauseView& model,GevrPauseUi& ui,ImText
             for(int i=0;i<n && i<16;i++) {
                 const GevrPauseField *field=gevrPauseFieldOf(ids[i]);
                 if(!field)continue;
-                if(!strcmp(field->label,"HORDE MAP"))gevrPauseRowAt(rows,ids[i],140,206,520);
-                else if(!strcmp(field->label,"STARTING WAVE"))gevrPauseRowAt(rows,ids[i],700,206,400);
+                /* YOUR HOUSE: the run in the scanned home, the map its theme (shown with a scan) */
+                if(!strcmp(field->label,"HORDE MAP"))gevrPauseRowAt(rows,ids[i],140,206,390);
+                else if(!strcmp(field->label,"STARTING WAVE"))gevrPauseRowAt(rows,ids[i],550,206,330);
+                else if(!strcmp(field->label,"YOUR HOUSE"))gevrPauseRowAt(rows,ids[i],910,206,290);
             }
             if(model.portraits && model.host) {
                 ImGui::SetCursorPos(ImVec2(18,772));

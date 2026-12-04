@@ -24,6 +24,7 @@
 #include "gevr_ally.h"
 #include "gevr_arena.h"
 #include "gevr_bot.h"
+#include "gevr_house_setup.h"
 #include "propobj.h"
 #include "lv.h"
 
@@ -112,6 +113,14 @@ static s32 s_last_attacker[HORDE_GUARD_SLOTS], s_last_hitpart[HORDE_GUARD_SLOTS]
 static coord3d s_last_pos[HORDE_GUARD_SLOTS];
 static s32 s_stall_ticks[HORDE_GUARD_SLOTS], s_door_ticks[HORDE_GUARD_SLOTS];
 static s32 s_pads[128], s_pad_count, s_body;
+/* where guards come in: the pads above, or in "Your House" its doors out of the scan
+ * (gevr_house_setup.c gevrHouseHordePads); s_house: this run is in the house */
+static s32 s_spawn[128], s_spawn_count, s_house;
+/* the house's fallback when every way in is blocked (a guard standing in its only door):
+ * the floor pads just inside them */
+static s32 s_spawn_in[128], s_spawn_in_count;
+/* docs/house-mixed-reality.md (owner, 2026-12-03): eight guards in the house at once */
+#define HORDE_HOUSE_ALIVE 8u
 static s32 s_box_pads[HORDE_BOX_SPOTS], s_wall_pads[HORDE_WALL_COUNT];
 static uint32_t s_applied_grant[4];
 static unsigned s_shown_phase, s_shown_wave, s_shown_secs;
@@ -121,6 +130,8 @@ static s32 s_pickup_ticks[4];
 static f32 s_speed[HORDE_GUARD_SLOTS];   /* a guard's run-speed factor (host) */
 static s32 s_doors_opened;
 static s32 s_start_pad, s_spawn_failures;
+/* why the last spawn try found no pad: near a player, in a player's sight, no route to one */
+static s32 s_why_near, s_why_seen, s_why_cut, s_why_refused, s_why_free;
 static s32 s_setup_refresh;   /* ticks to the setup break's line shown again */
 static void hordeOpenDoors(void);
 static void hordeFinalizePads(void);
@@ -280,7 +291,7 @@ static void hordeStationPads(void)
  * The most common guard body avoids spawning Archives' story characters. */
 void gevrHordePrepareSetup(void)
 {
-    s_pad_count=0; s_body=BODY_Russian_Soldier;
+    s_pad_count=s_spawn_count=s_spawn_in_count=s_house=0; s_body=BODY_Russian_Soldier;
     if (!netHordeActive()) return;
     s32 pads=0, bodies[128]={0}, most=0;
     if (g_CurrentSetup.pads) while (g_CurrentSetup.pads[pads].plink) pads++;
@@ -293,7 +304,17 @@ void gevrHordePrepareSetup(void)
             }
         }
     }
-    s_pad_count=gevrArenaPads(s_pads,128);
+    s_house=gevrHouseSetupPadCount()>0;
+    if (s_house) {
+        /* the scanned home: its floor pads, the most open first, are the start and the
+         * stations; guards come in at its doors */
+        s_pad_count=gevrHouseHordePads(s_pads,128,s_spawn,128,&s_spawn_count,s_spawn_in,128,&s_spawn_in_count);
+        sysLogPrintf(LOG_NOTE,"horde: in the house, %d floor pads, %d spawn pads (%d inside them), Bond starts on pad %d",
+            s_pad_count,s_spawn_count,s_spawn_in_count,s_pad_count?s_pads[0]:-1);
+    } else {
+        s_pad_count=gevrArenaPads(s_pads,128);
+        memcpy(s_spawn,s_pads,sizeof(s_pads[0])*(size_t)s_pad_count);s_spawn_count=s_pad_count;
+    }
     /* Preserve the setup's starting pad, but none of its inventory/cameras. */
     s32 start=s_pad_count?s_pads[0]:0;
     const unsigned sizes[INTROTYPE_MAX]={sizeof(SetupIntroSpawn),sizeof(struct SetupIntroItem),
@@ -301,7 +322,7 @@ void gevrHordePrepareSetup(void)
         sizeof(struct SetupIntroCuff),sizeof(SetupIntroCamera),sizeof(struct SetupIntroWatch),
         sizeof(struct SetupIntroCredits),sizeof(SetupIntroEmpty)};
     SetupIntroEmpty *intro=(SetupIntroEmpty *)g_CurrentSetup.intro;
-    for (s32 i=0;intro && i<128 && intro->type>=0 && intro->type<INTROTYPE_END;i++) {
+    for (s32 i=0;!s_house && intro && i<128 && intro->type>=0 && intro->type<INTROTYPE_END;i++) {
         if (intro->type==INTROTYPE_SPAWN) {
             s32 index=((SetupIntroSpawn *)intro)->index;
             if (index>=0 && index<pads && g_CurrentSetup.pads[index].stan) {start=index;break;}
@@ -896,16 +917,20 @@ static void hordeFinalizePads(void)
     if (!g_CurrentSetup.pads) return;
     PadRecord *start=&g_CurrentSetup.pads[s_start_pad];
     waypoint *from=chrlvStanPathRelated(&start->pos,start->stan);
-    s32 count=0;
-    for (s32 i=0;i<s_pad_count;i++) {
-        PadRecord *pad=&g_CurrentSetup.pads[s_pads[i]];
-        waypoint *to=chrlvStanPathRelated(&pad->pos,pad->stan), *route[MAX_CHRWAYPOINTS];
-        if (from && to && (from==to || waypointFindRoute(from,to,route,MAX_CHRWAYPOINTS)>=2)
-            && gevrBotNavCanReach(start->stan,&start->pos,pad->stan,&pad->pos))
-            s_pads[count++]=s_pads[i];
+    for (s32 list=0;list<3;list++) {
+        s32 *pads=list==2?s_spawn_in:list?s_spawn:s_pads;
+        s32 *n=list==2?&s_spawn_in_count:list?&s_spawn_count:&s_pad_count, count=0;
+        for (s32 i=0;i<*n;i++) {
+            PadRecord *pad=&g_CurrentSetup.pads[pads[i]];
+            waypoint *to=chrlvStanPathRelated(&pad->pos,pad->stan), *route[MAX_CHRWAYPOINTS];
+            if (from && to && (from==to || waypointFindRoute(from,to,route,MAX_CHRWAYPOINTS)>=2)
+                && gevrBotNavCanReach(start->stan,&start->pos,pad->stan,&pad->pos))
+                pads[count++]=pads[i];
+        }
+        *n=count;
     }
-    s_pad_count=count;
-    sysLogPrintf(LOG_NOTE,"horde: %d reachable spawn/station pads",s_pad_count);
+    sysLogPrintf(LOG_NOTE,"horde: %d reachable station pads, %d spawn pads (%d inside them)",
+        s_pad_count,s_spawn_count,s_spawn_in_count);
 }
 
 static void hordeHoldDoors(s32 ticks)
@@ -923,32 +948,43 @@ static void hordeHoldDoors(s32 ticks)
     if (moved) sysLogPrintf(LOG_NOTE,"horde: %d held doors opened again",moved);
 }
 
+static s32 hordeSpawnFrom(const s32 *spawn,s32 count);
 static s32 hordeSpawn(void)
 {
-    if (!s_pad_count || chrGetNumFree()<4 || !s_state.next_id) return FALSE;
-    unsigned first=hordeRandom(&s_state)%s_pad_count;
-    for (s32 n=0;n<s_pad_count;n++) {
-        PadRecord *pad=&g_CurrentSetup.pads[s_pads[(first+n)%s_pad_count]];
+    s_why_free=chrGetNumFree();
+    if (!s_spawn_count || s_why_free<4 || !s_state.next_id) return FALSE;
+    s_why_near=s_why_seen=s_why_cut=s_why_refused=0;
+    return hordeSpawnFrom(s_spawn,s_spawn_count) || (s_spawn_in_count && hordeSpawnFrom(s_spawn_in,s_spawn_in_count));
+}
+
+static s32 hordeSpawnFrom(const s32 *spawn,s32 count)
+{
+    unsigned first=hordeRandom(&s_state)%count;
+    for (s32 n=0;n<count;n++) {
+        PadRecord *pad=&g_CurrentSetup.pads[spawn[(first+n)%count]];
         s32 safe=TRUE, reachable=FALSE;
         waypoint *from=chrlvStanPathRelated(&pad->pos,pad->stan);
         for (s32 p=0;p<4 && safe;p++) if(netLobbySlotConnected(p) && !netPlayerIsSpectator(p)
             && g_playerPointers[p] && g_playerPointers[p]->prop && !gevrCoopDowned(p)) {
             coord3d *pos=&g_playerPointers[p]->prop->pos;
             f32 dx=pos->x-pad->pos.x,dy=pos->y-pad->pos.y,dz=pos->z-pad->pos.z;
-            /* Leave space around every player, including on adjacent floors. */
-            if (dx*dx+dz*dz<900.0f*900.0f && dy*dy<300.0f*300.0f) safe=FALSE;
+            /* Leave space around every player, including on adjacent floors; a house's
+             * rooms are a few metres across, so its doors only keep him out of reach */
+            const f32 clear=s_house?250.0f:900.0f;
+            if (dx*dx+dz*dz<clear*clear && dy*dy<300.0f*300.0f) { safe=FALSE; s_why_near++; }
             StandTile *tile=g_playerPointers[p]->prop->stan;
             /* Open arenas (Runway/Cradle) may have no hidden pad at all.
              * After five seconds of blocked attempts allow a visible spawn,
              * still outside the hard player exclusion radius and on a route. */
             if (s_spawn_failures<10 && tile && dy*dy<150.0f*150.0f && stanTestLineUnobstructed(&tile,pos->x,pos->z,pad->pos.x,pad->pos.z,
-                CDTYPE_OBJS|CDTYPE_DOORS|CDTYPE_PATHBLOCKER|CDTYPE_AIOPAQUE,140,140,0,1) && tile==pad->stan) safe=FALSE;
+                CDTYPE_OBJS|CDTYPE_DOORS|CDTYPE_PATHBLOCKER|CDTYPE_AIOPAQUE,140,140,0,1) && tile==pad->stan) { safe=FALSE; s_why_seen++; }
             /* Route searches are the expensive part: skip them once the pad is ruled out or proven. */
             if (!safe || reachable) continue;
             waypoint *to=chrlvStanPathRelated(pos,g_playerPointers[p]->prop->stan);
             waypoint *route[MAX_CHRWAYPOINTS];
             if (from && to && (from==to || waypointFindRoute(from,to,route,MAX_CHRWAYPOINTS)>=2)) reachable=TRUE;
         }
+        if (safe && !reachable) s_why_cut++;
         if (!safe || !reachable) continue;
         AIRecord *ai=ailistFindById(GAILIST_GEVR_HORDE_CHASE);
         if (!ai) return FALSE;
@@ -958,9 +994,11 @@ static s32 hordeSpawn(void)
             :kind==HORDE_ENEMY_SWARM?BODY_Oddjob
             :kind==HORDE_ENEMY_BOSS?s_boss_bodies[s_state.next_id%(sizeof(s_boss_bodies)/sizeof(s_boss_bodies[0]))]
             :s_body;
+        /* the house's rooms are all drawn (bg.c), so the game's own off-screen test
+         * sees through its walls: there, the line of sight above is the test (0x10) */
         PropRecord *prop=chrSpawnAtCoord(body,-1,&pad->pos,pad->stan,
-            atan2f(pad->look.x,pad->look.z),ai,0);
-        if (!prop || !prop->chr) continue;
+            atan2f(pad->look.x,pad->look.z),ai,s_house?0x10:0);
+        if (!prop || !prop->chr) { s_why_refused++; continue; }
         ChrRecord *chr=prop->chr;
         /* Horde has no script character references. Keep a bounded unique
          * script ID while the full run/generation identity travels separately. */
@@ -985,6 +1023,9 @@ static s32 hordeSpawn(void)
         gevrHordeDecorateGuard(chr,body);
         if (!s_state.next_id || s_state.next_id==GEVR_ALLY_HORDE_ID) s_state.next_id=1;
         gevrCoopChrSpawned(chr,ai,0); /* announce only the fully configured guard */
+        /* alive counts him once hordeSpawned runs */
+        sysLogPrintf(LOG_NOTE,"horde: wave %u guard at pad %d (room %d), %u alive",
+            s_state.wave,spawn[(first+n)%count],pad->stan?(s32)pad->stan->room:-1,s_state.alive+1);
         return TRUE;
     }
     return FALSE;
@@ -1250,11 +1291,22 @@ void gevrHordeTick(int ticks)
         s32 changed=hordeAdvance(&s_state,ticks,netMpPlayerCount(1));
         if (changed && s_state.phase==HORDE_INTERMISSION) netHordeAdmitPlayers();
         if (s_state.phase!=HORDE_WAVE) s_spawn_failures=0;
-        if (hordeCanSpawn(&s_state)) {
+        /* a house holds 8 at once (alive is checked here, not counted as a failed spawn) */
+        if (hordeCanSpawn(&s_state) && !(s_house && s_state.alive>=HORDE_HOUSE_ALIVE)) {
             if (hordeSpawn()) {
                 hordeSpawned(&s_state);
                 if (s_spawn_failures<10) s_spawn_failures=0;
             } else {
+                if (s_spawn_failures==9)
+                    sysLogPrintf(LOG_NOTE,"horde: no spawn pad for 5 s: of %d, %d near a player, %d in sight, %d with no route, %d refused (%d guard slots free)",
+                        s_spawn_count,s_why_near,s_why_seen,s_why_cut,s_why_refused,s_why_free);
+                /* and where the wave's guards stand, then: a crowd at the only door shows here */
+                if (s_spawn_failures==9)
+                    for (s32 i=0;i<g_NumChrSlots && i<HORDE_GUARD_SLOTS;i++)
+                        if (s_id[i] && g_ChrSlots[i].prop && g_ChrSlots[i].model)
+                            sysLogPrintf(LOG_NOTE,"horde:   guard %u at %.0f %.0f %.0f (room %d), action %d",s_id[i],
+                                g_ChrSlots[i].prop->pos.x,g_ChrSlots[i].prop->pos.y,g_ChrSlots[i].prop->pos.z,
+                                g_ChrSlots[i].prop->stan?(s32)g_ChrSlots[i].prop->stan->room:-1,(s32)g_ChrSlots[i].actiontype);
                 if (s_spawn_failures<10) s_spawn_failures++;
                 s_state.spawn_timer=30;
             }
