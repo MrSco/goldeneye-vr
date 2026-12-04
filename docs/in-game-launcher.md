@@ -402,7 +402,8 @@ and options live in the game's menus. One release at the end.
      many seeds), `test_mpmusic_tracks.py` (the list is exactly the pool,
      each once, named), `test_mpmusic_play.py` (Practice on Bunker II with
      Citadel, Random and the level's own: the track that really starts).
-   - **Next:** photos (step 6b); Head and Outfit are done (6a).
+   - **Next:** photos over the match connection (step 6c); Head and Outfit
+     (6a) and the photos (6b) are done.
    - Then delete the launcher frame (what remains: Add your ROM and the
      save check's question), rename the rest of `vr_launcher.cpp`.
    - Not yet in the game: the unranked warning at START (ghost race, the
@@ -474,8 +475,7 @@ and options live in the game's menus. One release at the end.
        body changed, each player dressed the same), `test_look_own.py`
        (alone in a deathmatch and in Horde you wear your look; a solo
        mission dresses Bond).
-     - Not yet: Front photo, Side photo and Others' faces (6b, 6c);
-       co-op's partner unchecked.
+     - Not yet: Others' faces (6c); co-op's partner unchecked.
    - **6b: Photos** (Perfect Dark's Perfect Head: a front and a side
      photo on the head). Choose a picture with the platform's picker
      (the ROM picker's). Line the face up (move, zoom, PD's camdraw
@@ -491,6 +491,49 @@ and options live in the game's menus. One release at the end.
        cross-platform sync (Drive) and iCloud carry them as they carry
        the saves. Head and Outfit are settings lines (MpOutfit, MpHead)
        and sync already.
+   - **6b done (2026-12-04).**
+     - FACE has Front photo and Side photo rows (Set/None), and Remove
+       photos when one is set. A row opens the platform's picker, polled
+       (`gevrPhotoPickOpen`): Android/Quest `MainActivity.openPhotoPicker`,
+       Klepton's own (native services), the PC's file chooser, the web's
+       file input. The picture opens the line-up page: the stick moves it,
+       L and R zoom, the front's face in the oval with the eyes on the line,
+       the side facing left with the ear on the cross. Keep cuts the square
+       into `$S/photos/player<N>.png` (256 x 128: front left, side right)
+       and sets the head to Custom; a photo needs the Custom head and an
+       outfit without its own head (`gevrLookPhotoShows`).
+     - On the head (`port/src/gevr_photohead.c`): each list of an N64 head
+       is copied once per photo change, its triangles that face forward
+       (and those facing up or down well inside the face: the nose, the
+       lips) drawn with the front photo, the sides' with the side photo,
+       inside the line-up's oval; the rest keep the head's texture. The
+       frame: the head's height, the chin nine tenths down the photo, the
+       ear halfway. Bean's heads (the XBLA art) are skinned and drawn by the
+       GPU, so the same triangles are drawn over the head after it, with
+       its matrix loaded, pushed out a hundredth from its middle
+       (`gevrPhotoHeadOverlay`, `gevr_bean_pose.inc.h` beanPhotoOver); a
+       corner that also follows the back is posed again at each draw. A cut
+       head wears none.
+     - The pictures reach fast3d as 16 x 16 stand-ins (`gevrPhotoPicture`)
+       with a version in the texture key, so a new photo is a new upload.
+       Traps: fast3d adds half a stand-in texel to filtered triangles
+       (`gevrPhotoTexel` takes it back), and the strip's portraits draw with
+       texture persp off, which halves s and t (G_TP_PERSP set).
+     - The portrait: FACE, the grids' Custom tile, the Select Character
+       strip and the lobby (`frontRenderCharacterPortrait`; a bot never
+       wears a seat's photo).
+     - Sync: Drive device records carry each photo (base64 and its time),
+       a removal as a record with no data, newest wins; iCloud keeps
+       `photo2:playerN.png` ({d, t}; up to 256 KB) merged at launch against
+       `last-photos.txt`.
+     - Tests: `test_photo.py` (+ `photo_native.c`: the file, the cut, the
+       stand-ins), `test_face_photo.py` (pick, line-up, keep, the Custom tile,
+       red on the N64 head, the side turned, removal), `test_face_photo_bean.py`
+       (the same photos on a Bean head, none without them),
+       `test_photo_portrait.py` (the strip and the lobby), `sync_native`
+       testPhotos and `test_sync.py` (Drive: newest wins, removal, joiners).
+     - Not checked yet: the Apple builds (iCloud code and the picker on
+       iOS/tvOS/visionOS), photos in VR on the headset.
    - **6c: Photos over the match connection.** Chunked reliable
      messages when a player joins or changes them, cached per slot,
      never stored on a server. "Others' faces: Show" (default) or Hide
