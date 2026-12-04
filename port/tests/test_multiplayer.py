@@ -77,7 +77,7 @@ def build_core():
     keep.update({"netSlotInputNow","netHostInputTableTick","netReceiveInputClasses","netGetSlotInputClass"})
     keep.update({"netLocalPlatform","netSlotPlatformNow","netReceivePlatforms","netGetSlotPlatform","netDeviceKey","netGetSlotDeviceKey",
                  "netGetLocalDeviceKey","netGetSlotDeviceName","netBuildOf","netGetSlotBuild","netGetLocalBuild","netGetSlotAppVersion"})
-    keep.update({"netSlotOwned","gevrNetOwnsSlot","netActingSlot","netSendHitReportAs","netSendOwnedMove","netIsRemotePlayerActive","netRemoteTrigger","netSlotIsBot","netGetHumanPlayerCount","netReleaseBotSlot","netAddBot","netUpdateBots","netBotPoints","netBotToReplace","netTeamHumans","netJoinerSide","netJoinSlot","gevrNetSlotIsBot","gevrNetBotRowsEditable","netHostSetBotCharacter"})
+    keep.update({"netSlotOwned","gevrNetOwnsSlot","netActingSlot","netSendHitReportAs","netSendOwnedMove","netIsRemotePlayerActive","netRemoteTrigger","netSlotIsBot","netGetHumanPlayerCount","netReleaseBotSlot","netAddBot","netUpdateBots","netBotPoints","netBotToReplace","netTeamHumans","netTeamHumansBut","netSideHuman","netSlotSideChoice","netBalanceSides","netJoinerSide","netJoinSlot","gevrNetSlotIsBot","gevrNetBotRowsEditable","netHostSetBotCharacter"})
     keep.update({"netMapShotTime","netResetCombatEpoch","netWriteCombatIdentity","netReadCombatIdentity","netImportCombatIdentity","netSendClockTo","netClockTick","netReceiveClock","netExplosiveWeapon","netAcceptHit","netReceiveHitReport","netBeginLocalShot","netEndLocalShot","netMakeLocalHit","netNextLife","netAcceptRespawn","netSendRespawnEvent","netSendLocalPlayerMove","netLocalIsSpectator","netReceiveDamageEvent","netReceiveRespawn","netCombatClocksReady","netPveLoadGraceOver"})
     keep.update({"netLobbyRule","netTeamPlacesHeld","netBotsAtLatch","netHostStartWaitReason","netInMatchLobby","netLobbyRuleOn","netHostEnterLobby","netHostCanEnterLobby","netHostIdleReset","netLobbyReadyCount","netWarmupClockSeconds"})
     keep.update({"netSlotHandicapIndex","netSetSlotHandicap","netGetSlotHandicap","netRoundHandicapIndex","netSlotHandicapEditable","netLobbySetHandicapSlot","netHostSetSlotHandicap","netSyncRoundHandicaps","netSlotHandicapJoined","netGetActiveSlotTeam"})
@@ -338,6 +338,7 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_oddjob_hats_rules(self): self.assertEqual(self.core.test_core_oddjob_hats(),0)
     def test_catch_oddjob_rules(self): self.assertEqual(self.core.test_core_catch_oddjob(),0)
     def test_ctf_rules(self): self.assertEqual(self.core.test_core_ctf(),0)
+    def test_team_balance(self): self.assertEqual(self.core.test_core_team_balance(),0)
     def test_practice_watch_scenarios(self): self.assertEqual(self.core.test_core_practice_watch(),0)
     def test_shot_timestamp_replay_and_respawn_validation(self): self.assertEqual(self.core.test_core_timed_hits(),0)
     def test_late_join_round_and_migration_identity(self): self.assertEqual(self.core.test_core_combat_identity(),0)

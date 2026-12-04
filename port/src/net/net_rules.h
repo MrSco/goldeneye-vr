@@ -187,6 +187,30 @@ static inline int netTeamRosterComplete(int scenario, int players, int slots, co
     if (held <= 0) return counts[0] == cap0 && counts[1] == cap1;
     return counts[0] > 0 && counts[1] > 0 && (cap0 - counts[0]) + (cap1 - counts[1]) <= held;
 }
+/*
+ * Even sides (owner, 2026-12-04: "all team mode should auto balance and also
+ * let players choose their sides, but only if it doesn't unbalance"). A side's
+ * room is its capacity less its humans (bots fill what is left), so a 3v1's
+ * sides are even at their own sizes. A human with no side goes where there is
+ * more room (the fewer humans on a tie, then red); a human's own pick stands
+ * when that side has room and is left with no less room than the other, the
+ * humans not yet placed counted toward evening it. The humans are counted
+ * without the one placed or picking.
+ */
+enum { NET_SIDE_OK, NET_SIDE_FULL, NET_SIDE_UNEVEN };
+static inline int netTeamBalancedSide(int scenario, int players, int humans0, int humans1) {
+    const int room0 = netTeamCapacity(scenario, players, 0) - humans0;
+    const int room1 = netTeamCapacity(scenario, players, 1) - humans1;
+    if (room0 <= 0 && room1 <= 0) return NET_TEAM_NONE;
+    if (room0 != room1) return room0 > room1 ? 0 : 1;
+    return humans1 < humans0 ? 1 : 0;
+}
+static inline int netTeamPickAllowed(int scenario, int players, int team, int humans_there, int humans_other, int unplaced) {
+    const int room = netTeamCapacity(scenario, players, team) - humans_there;
+    if (room <= 0) return NET_SIDE_FULL;
+    /* the humans not yet on a side go where there is more room: they can even it out */
+    return room + unplaced < netTeamCapacity(scenario, players, 1 - team) - humans_other ? NET_SIDE_UNEVEN : NET_SIDE_OK;
+}
 /* Proximity: full volume to 8 m, a cubic fade to silence at 25 m (world units are cm).
  * The old 30 m / 60 m curve with a 10% floor carried voices across whole MP maps. */
 #define NET_VOICE_FULL_CM 800.0f

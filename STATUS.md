@@ -55,7 +55,8 @@ game's menus, Practice, Gun Game, Oddjob Hats, Catch Oddjob and Capture the
 flag (scenarios 10-13, NET_MSG_CATCH_STATE and NET_MSG_CTF_STATE: the release
 must bump the protocol), bots' thrown and launched weapons (and their throwing
 knives and grenades thrown again: the throw waits for the trigger's release),
-an owner's reported death past the damage rules. Next: Search and destroy.
+an owner's reported death past the damage rules, team sides that balance
+themselves (a pick only if it stays even). Next: Search and destroy.
 
 **Not headset-verified in 0.5.34:** the VR spectator's beam, statue hold and
 arms (the arm has one open pose, no grip curl; Bean's HD arm may keep the

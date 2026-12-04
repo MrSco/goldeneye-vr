@@ -529,6 +529,7 @@ static int netConfigSlots(const NetMatchConfig *c) {
 }
 
 static bool netUpdateBots(bool next_round);
+static bool netBalanceSides(void);
 /*
  * The health a lobby slot will play with (protocol 29, net_rules.h): its own
  * or the host's pick, else the match's. Deathmatch only: co-op's difficulty
@@ -546,6 +547,7 @@ static void netRetireWatchers(void);
 static void netLatchRoundSettings(void) {
     netRetireWatchers();   /* a player who asked to watch does from the next round */
     netAdmitWatchers();    /* a watcher who readied plays the next round, room allowing */
+    netBalanceSides();     /* the sides even before the bots fill them */
     netUpdateBots(true);   /* the next round's bots, before its roster is frozen */
     s_round.config = s_lobby_state.config;
     if (netModePve(s_round.config.mode)) {
@@ -1802,12 +1804,29 @@ static int netBotPoints(int slot) {
     return points;
 }
 
-/* The humans on a side of the next round's teams (the lobby's), as netSetSlotTeam counts them */
-static int netTeamHumans(int team) {
+/* A human who plays on a side: connected, not a bot, not a watcher (nor a dedicated server's seat) */
+static bool netSideHuman(int i) {
+    return s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && !netSlotIsPermanentSpectator(i);
+}
+/* The humans on a side of the next round's teams (the lobby's), but one slot (-1: all) */
+static int netTeamHumansBut(int team, int except) {
     int count = 0;
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
-        if (s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && !netSlotIsPermanentSpectator(i) && s_lobby_state.slots[i].team == team) count++;
+        if (i != except && netSideHuman(i) && s_lobby_state.slots[i].team == team) count++;
     return count;
+}
+static int netTeamHumans(int team) { return netTeamHumansBut(team, -1); }
+/* Whether a slot may take a side for the next round (net_rules.h netTeamPickAllowed): NET_SIDE_OK,
+ * _FULL or _UNEVEN; no side (the game places them) is always allowed. The menus show the same. */
+int netSlotSideChoice(int slot, int team) {
+    const NetMatchConfig *c = &s_lobby_state.config;
+    if (team > 1 || slot < 0 || slot >= GEVR_MAX_PLAYERS || !netScenarioHasTeams(c->scenario) ||
+        s_lobby_state.slots[slot].team == team) return NET_SIDE_OK;
+    int unplaced = 0;
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
+        if (i != slot && netSideHuman(i) && s_lobby_state.slots[i].team > 1) unplaced++;
+    return netTeamPickAllowed(c->scenario, c->max_players, team, netTeamHumansBut(team, slot), netTeamHumansBut(1 - team, slot),
+                              unplaced);
 }
 
 /* The bot a joiner replaces when every place is taken: in a team match one
@@ -4037,16 +4056,58 @@ int netTeamScore(int team) {
     }
     return points;
 }
+/*
+ * The host keeps the sides even (net_rules.h, owner 2026-12-04): every human
+ * with no side is placed where there is more room, and a side left with two
+ * fewer places than the other (a player left, or watchers came in) gives its
+ * latest human over. The lobby's teams are the next round's, so a round in
+ * play keeps its own. Each frame of the host's, and at a round's latch.
+ */
+static bool netBalanceSides(void) {
+    const NetMatchConfig *c = &s_lobby_state.config;
+    if (!netIsHost() || c->mode != NET_MODE_DEATHMATCH || !netScenarioHasTeams(c->scenario)) return false;
+    const int cap0 = netTeamCapacity(c->scenario, c->max_players, 0), cap1 = netTeamCapacity(c->scenario, c->max_players, 1);
+    bool changed = false;
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
+        if (!netSideHuman(i) || s_lobby_state.slots[i].team < 2) continue;
+        const int side = netTeamBalancedSide(c->scenario, c->max_players, netTeamHumans(0), netTeamHumans(1));
+        if (side > 1) break;
+        s_lobby_state.slots[i].team = (uint8_t)side;
+        NET_LOG("teams: %s (slot %d) placed on %s", s_lobby_state.slots[i].name, i, side ? "blue" : "red");
+        changed = true;
+    }
+    for (int moves = 0; moves < GEVR_MAX_PLAYERS; moves++) {
+        const int room0 = cap0 - netTeamHumans(0), room1 = cap1 - netTeamHumans(1);
+        const int from = room0 + 2 <= room1 ? 0 : room1 + 2 <= room0 ? 1 : -1;
+        if (from < 0) break;
+        int mover = -1;
+        for (int i = GEVR_MAX_PLAYERS - 1; i >= 0; i--)
+            if (netSideHuman(i) && s_lobby_state.slots[i].team == from && (mover < 0 || mover == s_host_slot)) mover = i;
+        if (mover < 0) break;
+        s_lobby_state.slots[mover].team = (uint8_t)(1 - from);
+        s_lobby_state.slots[mover].ready = 0;
+        NET_LOG("teams: %s (slot %d) moved to %s: the sides were uneven", s_lobby_state.slots[mover].name, mover,
+                from ? "red" : "blue");
+        changed = true;
+    }
+    if (changed) {
+        netUpdateBots(false);   /* a bot on a side a human took moves over */
+        netBroadcastLobbyState();
+    }
+    return changed;
+}
 static bool netSetSlotTeam(int slot, uint8_t team) {
     if (slot < 0 || slot >= GEVR_MAX_PLAYERS || !s_lobby_state.slots[slot].connected ||
         netSlotIsPermanentSpectator(slot) || team > NET_TEAM_NONE || !netScenarioHasTeams(s_lobby_state.config.scenario)) return false;
-    if (team < 2) {
-        int count=0;
-        for (int i=0;i<GEVR_MAX_PLAYERS;i++) if (i != slot && s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && s_lobby_state.slots[i].team == team) count++;
-        if (count >= netTeamCapacity(s_lobby_state.config.scenario, s_lobby_state.config.max_players, team)) return false;
-    }
     if (s_lobby_state.slots[slot].team == team) return true;
+    const int why = netSlotSideChoice(slot, team);
+    if (why != NET_SIDE_OK) {
+        NET_LOG("teams: %s (slot %d) may not join %s: %s", s_lobby_state.slots[slot].name, slot, team ? "blue" : "red",
+                why == NET_SIDE_FULL ? "it is full" : "the sides would be uneven");
+        return false;
+    }
     s_lobby_state.slots[slot].team = team;
+    if (team > 1) netBalanceSides();   /* no side: the game places them */
     s_lobby_state.slots[slot].ready = 0; // Next-round consent never changes the loaded active player.
     netCancelRound();
     netUpdateBots(false);   /* a bot on the side picked moves over */
@@ -4927,11 +4988,13 @@ static void netReceiveRespawn(ENetPeer *peer,int slot,struct netbuf *b,const u8 
  * human, else the other side with room, else none (they choose on Teams) */
 static uint8_t netJoinerSide(uint8_t bot_team) {
     const int scenario = s_lobby_state.config.scenario;
-    if (bot_team > 1 || s_lobby_state.config.mode != NET_MODE_DEATHMATCH || !netScenarioHasTeams(scenario)) return bot_team;
+    if (s_lobby_state.config.mode != NET_MODE_DEATHMATCH || !netScenarioHasTeams(scenario)) return bot_team;
     const int players = s_lobby_state.config.max_players;
-    if (netTeamHumans(bot_team) < netTeamCapacity(scenario, players, bot_team)) return bot_team;
-    if (netTeamHumans(1 - bot_team) < netTeamCapacity(scenario, players, 1 - bot_team)) return (uint8_t)(1 - bot_team);
-    return NET_TEAM_NONE;
+    const int h0 = netTeamHumans(0), h1 = netTeamHumans(1);
+    /* the bot's side while that keeps the sides even, else the side with more room */
+    if (bot_team < 2 && netTeamPickAllowed(scenario, players, bot_team, bot_team ? h1 : h0, bot_team ? h0 : h1, 0) == NET_SIDE_OK)
+        return bot_team;
+    return (uint8_t)netTeamBalancedSide(scenario, players, h0, h1);
 }
 
 /*
@@ -4976,7 +5039,6 @@ static void netAdmitWatchers(void) {
             netReleaseBotSlot(bot);
         }
         if (c->mode == NET_MODE_DEATHMATCH && netScenarioHasTeams(c->scenario)) {
-            if (side > 1) side = netTeamHumans(0) <= netTeamHumans(1) ? 0 : 1;
             side = netJoinerSide(side);
         } else {
             side = NET_TEAM_NONE;
@@ -6825,6 +6887,7 @@ void netTouchLocalActivity(void) {
  * state machine, shared by manual starts and automatic warmup expiry. */
 static void netHostRoundTick(uint64_t now) {
     if (!netIsHost() || s_state != NET_STATE_INGAME) return;
+    netBalanceSides();
     if (s_next_round_at_us && (!netRoundRosterReady() || !netAllLoaded())) {
         /* A newly connected player joins the ready check immediately. */
         netCancelRound();

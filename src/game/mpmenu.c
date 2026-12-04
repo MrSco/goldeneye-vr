@@ -479,7 +479,9 @@ static void rowPlayersStep(s32 dir)
     }
 }
 static void rowTeamValue(char *b,s32 n) { snprintf(b,n,"%s",netTeamName(netGetSlotTeam(menuActingSlot()))); }
-static void rowTeamStep(s32 dir) { s32 me = menuActingSlot(); netLobbySetTeamSlot(me, (u8)gevrCycled(netGetSlotTeam(me),dir,3)); }
+/* red or blue: a player with neither is placed by the game (net_core.c netBalanceSides); a side that
+ * would leave the teams uneven is refused, and the row stays */
+static void rowTeamStep(s32 dir) { s32 me = menuActingSlot(); (void)dir; netLobbySetTeamSlot(me, (u8)(netGetSlotTeam(me) == NET_TEAM_RED ? NET_TEAM_BLUE : NET_TEAM_RED)); }
 /* Per-player health (protocol 29): the host's rule, and each player's own (the match's unless set) */
 static s32 lobbyDeathmatch(void) { return netIsActive() && !gevrNetConfigPve(); }
 static void rowHandicapsValue(char *b,s32 n) { snprintf(b,n,"%s",gevrNetConfigGet(CFG_HANDICAPS) ? "ON" : "OFF"); }
@@ -1620,11 +1622,13 @@ static s32 gevrTeamSelPlayers(s32 slot, s32 team)
     }
     return count;
 }
-/* a side is full at its capacity (net_core.c netSetSlotTeam refuses more) */
+/* a side closed to this player: full, or one more there would leave the sides uneven
+ * (net_core.c netSlotSideChoice, the host's own rule): NET_SIDE_OK when it is open */
+extern int netSlotSideChoice(int slot, int team);
 static s32 gevrTeamSelFull(s32 slot, s32 team)
 {
-    if (team != NET_TEAM_RED && team != NET_TEAM_BLUE) return 0;
-    return gevrTeamSelPlayers(slot, team) >= netTeamCapacity(gevrNetConfigGet(CFG_SCENARIO), gevrNetConfigGet(CFG_MAX_PLAYERS), team);
+    if (team != NET_TEAM_RED && team != NET_TEAM_BLUE) return NET_SIDE_OK;
+    return netSlotSideChoice(slot, team);
 }
 /* more on a side than it takes (a joiner takes a bot's place and its side): the round waits for a change */
 static s32 gevrTeamSelOver(s32 team)
@@ -1716,7 +1720,8 @@ static Gfx *gevrTeamSelDraw(Gfx *gdl, s32 slot)
     s32 y;
     s32 w;
     s32 h;
-    const char *note = pick != netGetSlotTeam(slot) && gevrTeamSelFull(slot, pick) ? "THAT TEAM IS FULL"
+    const s32 closed = pick != netGetSlotTeam(slot) ? gevrTeamSelFull(slot, pick) : NET_SIDE_OK;
+    const char *note = closed == NET_SIDE_FULL ? "THAT TEAM IS FULL" : closed == NET_SIDE_UNEVEN ? "THE TEAMS WOULD BE UNEVEN"
                        : gevrTeamSelOver(NET_TEAM_RED) || gevrTeamSelOver(NET_TEAM_BLUE) ? "TOO MANY ON A TEAM" : "NEXT ROUND";
 
     gevrMenuPanelRect(&x, &y, &w, &h);

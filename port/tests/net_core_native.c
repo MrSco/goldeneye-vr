@@ -377,18 +377,63 @@ EXPORT int test_core_teams(void) {
     if(!netSetSlotTeam(2,1) || !netSetSlotTeam(3,1) || !netTeamRosterReady()) return 4;
     if(netSetSlotTeam(1,255)) return 5;
     netLobbySetReady(true);if(!s_lobby_state.slots[0].ready) return 11;
-    netSetSlotTeam(0,NET_TEAM_NONE);netLobbySetReady(true);
-    if(s_lobby_state.slots[0].ready) return 12;
-    netSetSlotTeam(0,NET_TEAM_RED);netLobbySetReady(true);
+    /* no side asked for: the game places them at once, and the change takes READY back */
+    netSetSlotTeam(0,NET_TEAM_NONE);
+    if(s_lobby_state.slots[0].team!=NET_TEAM_RED || s_lobby_state.slots[0].ready) return 12;
+    netLobbySetReady(true);
     netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_IN_PROGRESS;
     for(int i=0;i<4;i++) s_lobby_state.slots[i].ready=1;
     if(!netVoiceSameGroup(0,1) || !netVoiceSameGroup(0,2) ||
        netVoiceModeForPair(0,1)!=NET_VOICE_COUCH || netVoiceModeForPair(0,2)!=NET_VOICE_PROXIMITY) return 6;
     if(!netSetSlotTeam(1,NET_TEAM_NONE) || s_round.team[1] != 0 || s_lobby_state.slots[1].ready || !s_lobby_state.slots[1].loaded) return 7;
-    if(!netVoiceSameGroup(0,1) || netTeamRosterReady() || netVoiceModeForPair(0,1)!=NET_VOICE_COUCH) return 8;
+    /* placed again at once (red has the room): the roster stays whole */
+    if(!netVoiceSameGroup(0,1) || !netTeamRosterReady() || s_lobby_state.slots[1].team!=NET_TEAM_RED || netVoiceModeForPair(0,1)!=NET_VOICE_COUCH) return 8;
     s_lobby_state.slots[0].eliminated=1;s_lobby_state.slots[2].spectator=1;
     if(!netVoiceSameGroup(0,2) || netVoiceSameGroup(0,1)) return 9;
     voice_resets=0;netHostRoundEnded();if(!netVoiceSameGroup(0,1) || voice_resets!=GEVR_MAX_PLAYERS) return 10;
+    return 0;
+}
+/* Even sides (owner 2026-12-04, net_rules.h): the game places a human with no side, a
+ * pick that leaves the sides uneven is refused, and a side two places short gets a human */
+EXPORT int test_core_team_balance(void) {
+    /* the rule alone: a side's room is its size less its humans */
+    CHECK(netTeamBalancedSide(NET_SCENARIO_4V4,8,0,0)==NET_TEAM_RED && netTeamBalancedSide(NET_SCENARIO_4V4,8,1,0)==NET_TEAM_BLUE);
+    CHECK(netTeamBalancedSide(NET_SCENARIO_4V4,8,2,1)==NET_TEAM_BLUE && netTeamBalancedSide(NET_SCENARIO_4V4,8,4,4)==NET_TEAM_NONE);
+    CHECK(netTeamBalancedSide(6,8,0,0)==NET_TEAM_RED && netTeamBalancedSide(6,8,2,0)==NET_TEAM_BLUE);   /* 3v1: even at its own sizes */
+    CHECK(netTeamBalancedSide(6,8,3,1)==NET_TEAM_NONE && netTeamBalancedSide(NET_SCENARIO_CTF,5,1,1)==NET_TEAM_RED);
+    CHECK(netTeamPickAllowed(NET_SCENARIO_4V4,8,NET_TEAM_RED,1,0,0)==NET_SIDE_UNEVEN);
+    CHECK(netTeamPickAllowed(NET_SCENARIO_4V4,8,NET_TEAM_RED,1,1,0)==NET_SIDE_OK);
+    CHECK(netTeamPickAllowed(NET_SCENARIO_4V4,8,NET_TEAM_RED,4,0,0)==NET_SIDE_FULL);
+    CHECK(netTeamPickAllowed(NET_SCENARIO_4V4,8,NET_TEAM_RED,1,0,1)==NET_SIDE_OK);   /* one not yet placed evens it */
+    CHECK(netTeamPickAllowed(6,8,NET_TEAM_RED,1,0,0)==NET_SIDE_OK && netTeamPickAllowed(6,8,NET_TEAM_BLUE,0,1,0)==NET_SIDE_UNEVEN);
+    CHECK(netTeamPickAllowed(6,8,NET_TEAM_BLUE,0,2,0)==NET_SIDE_OK);
+
+    /* the host: four humans in a 4v4 placed in turn, two a side; even, nothing more to do */
+    fixture(NET_SCENARIO_4V4);
+    CHECK(netBalanceSides());
+    CHECK(s_lobby_state.slots[0].team==NET_TEAM_RED && s_lobby_state.slots[1].team==NET_TEAM_BLUE);
+    CHECK(s_lobby_state.slots[2].team==NET_TEAM_RED && s_lobby_state.slots[3].team==NET_TEAM_BLUE);
+    CHECK(!netBalanceSides());
+    /* a pick that leaves three against one is refused, as the menus show it */
+    CHECK(netSlotSideChoice(1,NET_TEAM_RED)==NET_SIDE_UNEVEN && !netSetSlotTeam(1,NET_TEAM_RED) && s_lobby_state.slots[1].team==NET_TEAM_BLUE);
+    /* a fifth human is placed; crossing over keeps the sides even, so it stands */
+    s_lobby_state.slots[4].connected=1;CHECK(netBalanceSides() && s_lobby_state.slots[4].team==NET_TEAM_RED);
+    CHECK(netSlotSideChoice(4,NET_TEAM_BLUE)==NET_SIDE_OK && netSetSlotTeam(4,NET_TEAM_BLUE));
+    /* no side asked for: the game places them */
+    CHECK(netSetSlotTeam(4,NET_TEAM_NONE) && s_lobby_state.slots[4].team==NET_TEAM_RED);
+    /* the blue side leaves: red's latest human goes over, not the host */
+    s_lobby_state.slots[1].connected=s_lobby_state.slots[3].connected=0;
+    CHECK(netBalanceSides() && s_lobby_state.slots[4].team==NET_TEAM_BLUE);
+    CHECK(s_lobby_state.slots[0].team==NET_TEAM_RED && s_lobby_state.slots[2].team==NET_TEAM_RED && !netBalanceSides());
+    s_lobby_state.slots[4].connected=0;
+    CHECK(netBalanceSides() && s_lobby_state.slots[2].team==NET_TEAM_BLUE && s_lobby_state.slots[0].team==NET_TEAM_RED);
+    /* a joiner taking a bot's place: the bot's side while that is even, else the other */
+    s_lobby_state.slots[3].connected=1;s_lobby_state.slots[3].team=NET_TEAM_RED;   /* red 2, blue 1 */
+    CHECK(netJoinerSide(NET_TEAM_RED)==NET_TEAM_BLUE && netJoinerSide(NET_TEAM_BLUE)==NET_TEAM_BLUE);
+    CHECK(netJoinerSide(NET_TEAM_NONE)==NET_TEAM_BLUE);
+    /* no teams: nobody placed */
+    fixture(0);
+    CHECK(!netBalanceSides() && s_lobby_state.slots[1].team==NET_TEAM_NONE);
     return 0;
 }
 /*
@@ -2139,15 +2184,18 @@ EXPORT int test_core_bot_join_teams(void) {
         CHECK(netTeamHumans(NET_TEAM_RED)<=2 && netTeamHumans(NET_TEAM_BLUE)<=2);
     }
     CHECK(netTeamHumans(NET_TEAM_RED)==2 && netTeamHumans(NET_TEAM_BLUE)==2 && botsIn()==0);
-    /* mid-round the joiner plays the bot's side now and a side with room next round */
+    /* two humans on red, none on blue: the latch evens the sides (net_rules.h, owner 2026-12-04);
+     * mid-round a joiner plays the bot's side now, and next round too while that is even
+     * (a bot's side that would be uneven: test_core_team_balance) */
     botFixture(5);gevrNetConfigSet(CFG_BOT_MODE,NET_BOT_FILL);
     netSetSlotTeam(0,NET_TEAM_RED);
     for(int i=1;i<4;i++) if(netSlotIsBot(i)) s_lobby_state.slots[i].team=NET_TEAM_RED;
     s_lobby_state.slots[1].connected=1;s_lobby_state.slots[1].is_bot=0;s_lobby_state.slots[1].team=NET_TEAM_RED;
     netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_IN_PROGRESS;
+    CHECK(s_lobby_state.slots[1].team==NET_TEAM_BLUE && s_lobby_state.slots[0].team==NET_TEAM_RED);
     for(int i=0;i<4;i++) s_round.team[i]=NET_TEAM_RED;
     int slot=netJoinSlot(0xFF,"Late",&rb,&team,&side);
-    CHECK(slot>1 && rb && team==NET_TEAM_RED && side==NET_TEAM_BLUE);
+    CHECK(slot>1 && rb && team==NET_TEAM_RED && side==NET_TEAM_RED);
     s_state=NET_STATE_HOSTING_LOBBY;s_phase=NET_PHASE_WAITING;VrMpBotMode=0;
     return 0;
 }

@@ -3,8 +3,9 @@
 
 Copy A hosts a deathmatch of Capture the flag on Bunker II with two Meat bots
 (the Host button, through the gevr_net.txt test hook); copy B joins it as a
-player; each picks a side on Teams (A red, B blue), B READYs, and A STARTs
-from the pre-match lobby. B's player is then
+player; the game places them on even sides (A red, B blue) and refuses B's
+ask for red (two humans against none), B READYs, and A STARTs from the
+pre-match lobby. B's player is then
 warped (gevr_warp.txt) onto the other side's flag, and home to its own base.
 From their logs:
 
@@ -114,8 +115,8 @@ def main():
         if joined:
             slot = int(re.search(r'Connected! Assigned local slot: (\d+)', player.log()).group(1))
             time.sleep(8)   # the player loads the lobby
-            host.hook('gevr_net.txt', 'team 0')   # each human picks a side on Teams, as in the team scenarios
-            player.hook('gevr_net.txt', 'team 1')
+            # the game places each human (the host first: red); asking for red would make it 2 v 0
+            player.hook('gevr_net.txt', 'team 0')
             time.sleep(1)
             player.hook('gevr_net.txt', 'play')
             time.sleep(2)
@@ -144,6 +145,10 @@ def main():
             c.stop()
 
     hl, pl = host.log(), player.log()
+    placed = re.findall(r'teams: .+? \(slot (\d)\) placed on (red|blue)', hl)
+    check('the game places the humans on even sides', ('0', 'red') in placed and (str(slot), 'blue') in placed, str(placed))
+    check("B's ask for red is refused: the sides would be uneven", re.search(
+        rf'teams: .+? \(slot {slot}\) may not join red: the sides would be uneven', hl) and side == 1, f'side {side}')
     hb, pb = re.search(BASES_RX, hl), re.search(BASES_RX, pl)
     check('a. the same bases on both', hb and pb and hb.groups() == pb.groups(),
           f'host {hb.groups() if hb else None}, player {pb.groups() if pb else None}')

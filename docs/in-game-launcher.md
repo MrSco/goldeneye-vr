@@ -293,8 +293,8 @@ and options live in the game's menus. One release at the end.
      lobby's Red and Blue, the flags tinted to match, not GE32's MI6 and
      JANUS (its "MI6 %d - %d JANUS"): every other team scenario here says
      Red and Blue. The sides split the host's player count, red the odd
-     one; a side of one is enough to START; each human picks a side on
-     Teams, as in the other team scenarios. The bases are the two start
+     one; a side of one is enough to START; the game places each human
+     (below). The bases are the two start
      pads farthest apart; each side starts and respawns on the pads nearer
      its base (a respawn: the first with no foe within 10 m). The rules
      (`net_ctf.h`, pure): touch the other side's flag to take it, bring it
@@ -314,12 +314,29 @@ and options live in the game's menus. One release at the end.
      rest attack, home when a teammate carries), armed first. Found on the
      way: a team scenario's Practice left the host on no side (the host
      is red now). Test hooks: the warp file's "slot N reach" stands behind
-     a player, the net hook's "team N" picks a side. Tests:
+     a player, the net hook's "team N" asks for a side. Tests:
      `net_core_native` test_core_ctf (the rules, sizes, the message),
      `test_ctf_play.py` (seven bots; a warped take and capture, both
      flags' colours counted in shots, a bot seen carrying),
      `test_ctf_sync.py` (two copies: the joiner's take and capture as the
      host has them, every event on both).
+   - **Done: the sides balance themselves** (owner, 2026-12-04: "all
+     team mode should auto balance and also let players choose their
+     sides, but only if it doesn't unbalance"). Every team scenario
+     online: the host places each human with no side on the side with
+     the most room (a side's size less its humans; a tie goes to the
+     side with fewer humans, then red), at the join, at Teams' NONE and
+     every host tick. A human may pick the other side on Teams only if
+     that side has room and it stays even: its room plus the humans not
+     yet placed must be at least the other side's room (`net_rules.h`
+     netTeamPickAllowed); a refused pick keeps the side and the Teams
+     panel says "THAT TEAM IS FULL" or "THE TEAMS WOULD BE UNEVEN". When
+     players leave and one side has two or more fewer humans than its
+     share, the host moves the latest joiner across (never the host
+     unless alone there) and clears their READY. A late joiner takes a
+     bot's side only if that keeps it even. Tests: `net_core_native`
+     test_core_team_balance, `test_ctf_sync.py` (the two copies are
+     placed red and blue, the joiner's ask for red is refused).
    - **Next: Search and destroy** (GE32's strings: plant at A or B, defuse,
      rounds), and perhaps a PD music picker for Practice's Music row.
    - Then delete the launcher frame (what remains: Add your ROM and the
