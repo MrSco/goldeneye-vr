@@ -54,6 +54,7 @@ static const char *const s_scenarios[] = {
     "Gun Game",               /* GE32's: each kill, the ladder's next gun (below) */
     "Oddjob Hats",            /* GE32's: the throwing knives, drawn as Oddjob's hat */
     "Catch Oddjob",           /* GE32's: rounds, one player Oddjob, the rest after him */
+    "Capture the Flag",       /* GE32's: two sides, a flag each (net_ctf.h) */
 };
 
 /* front.c multi_game_lengths */

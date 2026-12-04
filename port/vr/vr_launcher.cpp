@@ -2718,7 +2718,7 @@ static void gevrNetHookProbe(bool &startMatch, bool romReady)
  * The test hook's words in a match (gevrLobbyGameTick), the Player tab's rows
  * (tools/gevr_spectate_playtest.py --host-watches plays #396 with them):
  * "watch" the local player's WATCH NEXT ROUND, "play" its READY (a watcher's
- * PLAY NEXT ROUND), "start" the host's START. Any other word stays for the
+ * PLAY NEXT ROUND), "start" the host's START, "team N" its side. Any other word stays for the
  * launcher's probe.
  */
 static void gevrNetHookGameProbe(void)
@@ -2728,15 +2728,20 @@ static void gevrNetHookGameProbe(void)
     FILE *f = fopen(s_netHookPath, "r");
     if (!f) return;
     char word[16] = "";
-    const int n = fscanf(f, "%15s", word);
+    int side = -1;
+    const int n = fscanf(f, "%15s %d", word, &side);
     fclose(f);
-    if (n == 1 && strcmp(word, "watch") == 0) {
+    if (n >= 1 && strcmp(word, "team") == 0) {
+        /* "team N": the local player's side on Teams, 0 red, 1 blue (test_ctf_sync.py) */
+        vr_log("nethook: team %d", side);
+        if (side == 0 || side == 1) netLobbySetTeamSlot(netGetLocalSlot(), (uint8_t)side);
+    } else if (n >= 1 && strcmp(word, "watch") == 0) {
         vr_log("nethook: watch next round");
         netLobbySetWatchSlot(netGetLocalSlot(), 1);
-    } else if (n == 1 && strcmp(word, "play") == 0) {
+    } else if (n >= 1 && strcmp(word, "play") == 0) {
         vr_log("nethook: ready (play next round)");
         netLobbySetReady(1);
-    } else if (n == 1 && strcmp(word, "start") == 0) {
+    } else if (n >= 1 && strcmp(word, "start") == 0) {
         vr_log("nethook: start%s", netIsHost() ? "" : " ignored: not the host");
         if (netIsHost()) netHostStartRoundNow();
     } else {

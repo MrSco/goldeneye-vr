@@ -8,11 +8,13 @@
 void sysLogPrintf(s32 level, const char *fmt, ...) { (void)level; (void)fmt; }
 EXPORT float test_gain(int mode,float distance) { return netVoiceDistanceGain(mode,distance); }
 EXPORT int test_group(int running,int mode,int a_spec,int b_spec,int a_team,int b_team) { return netVoiceGroupsMatch(running,mode,a_spec,b_spec,a_team,b_team); }
-EXPORT int test_roster(int mode,const uint8_t *connected,const uint8_t *teams) { return netTeamRosterComplete(mode,GEVR_MAX_PLAYERS,connected,teams,0,0); }
-EXPORT int test_roster_held(int mode,const uint8_t *connected,const uint8_t *teams,int held,int fill) { return netTeamRosterComplete(mode,GEVR_MAX_PLAYERS,connected,teams,held,fill); }
+EXPORT int test_roster(int mode,const uint8_t *connected,const uint8_t *teams) { return netTeamRosterComplete(mode,8,GEVR_MAX_PLAYERS,connected,teams,0,0); }
+EXPORT int test_roster_held(int mode,const uint8_t *connected,const uint8_t *teams,int held,int fill) { return netTeamRosterComplete(mode,8,GEVR_MAX_PLAYERS,connected,teams,held,fill); }
 EXPORT int test_max_players(void) { return GEVR_MAX_PLAYERS; }
 EXPORT int test_game_scenario(int mode) { return netGameScenario(mode); }
-EXPORT int test_capacity(int mode,int team) { return netTeamCapacity(mode,team); }
+EXPORT int test_capacity(int mode,int team) { return netTeamCapacity(mode,8,team); }
+EXPORT int test_capacity_of(int mode,int players,int team) { return netTeamCapacity(mode,players,team); }
+EXPORT int test_roster_of(int mode,int players,const uint8_t *connected,const uint8_t *teams,int fill) { return netTeamRosterComplete(mode,players,GEVR_MAX_PLAYERS,connected,teams,0,fill); }
 EXPORT int test_points(int a,int b,int kills) { return netTeamKillPoints(a,b,kills); }
 EXPORT int test_damage(int mode,int enabled,int self,int a,int b) { return netTeamDamageAllowed(mode,enabled,self,a,b); }
 EXPORT int test_ammo_protocol(void) {
@@ -110,7 +112,11 @@ EXPORT int test_config_validation(void) {
     c.stage=34; c.max_players=4; c.scenario=NET_SCENARIO_GUN_GAME; if(!netMatchConfigValid(&c) || netConfigMaxPlayers(&c)!=4) return 16;
     c.scenario=NET_SCENARIO_ODDJOB_HATS; if(!netMatchConfigValid(&c) || netConfigMaxPlayers(&c)!=4) return 23;
     c.scenario=NET_SCENARIO_CATCH_ODDJOB; if(!netMatchConfigValid(&c) || netConfigMaxPlayers(&c)!=4) return 24;
-    c.scenario=NET_SCENARIO_CATCH_ODDJOB+1; if(netMatchConfigValid(&c)) return 25;
+    /* Capture the flag: the host's count, two to eight, red the odd one (net_rules.h netTeamCapacity) */
+    c.scenario=NET_SCENARIO_CTF; if(!netMatchConfigValid(&c) || netConfigMaxPlayers(&c)!=4) return 25;
+    c.max_players=5; if(!netMatchConfigValid(&c) || netConfigMaxPlayers(&c)!=5) return 26;
+    c.max_players=2; if(!netMatchConfigValid(&c) || netConfigMaxPlayers(&c)!=2) return 27;
+    c.max_players=4; c.scenario=NET_SCENARIO_CTF+1; if(netMatchConfigValid(&c)) return 28;
     c.scenario=netScenarioCount(); if(netMatchConfigValid(&c)) return 6;   /* past the list */
     c.scenario=0; c.custom_set[0]=255; if(netMatchConfigValid(&c)) return 7;
     c.custom_set[0]=netItem(0)->item; c.loadouts=2; if(netMatchConfigValid(&c)) return 8;

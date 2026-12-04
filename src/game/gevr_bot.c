@@ -26,6 +26,7 @@
 #include "gun.h"
 #include "gevr_bot.h"
 #include "net_game.h"
+#include "gevr_ctf.h"
 
 extern bool netIsActive(void);
 extern bool netIsHost(void);
@@ -1234,6 +1235,29 @@ static void gevrBotAvoidPlayers(s32 slot, struct player *pl, GevrBot *bot, OSCon
 }
 
 /* The bot's controller and view for this tick */
+/* Along its route; a foe in sight, it shoots back while it walks (fetching
+ * under fire, or Capture the flag's runs) */
+static void gevrBotWalkFighting(s32 slot, struct player *pl, GevrBot *bot, OSContPad *pad, s32 diff)
+{
+    if (bot->target >= 0 && bot->targetinsight)
+    {
+        struct player *op = g_playerPointers[bot->target];
+        f32 heading = gevrBotHeading(&pl->prop->pos, &op->prop->pos) + bot->extraangle * (180.0f / M_PI_F);
+        f32 off = gevrBotTurnTo(bot, heading, BOT_TURN_PER_TICK);
+
+        if (bot->shootdelaytimer60 >= s_difficulties[diff].shootdelay && off < 45.0f && off > -45.0f &&
+            gevrBotCanFire(pl, bot))
+        {
+            pad->button |= Z_TRIG;
+        }
+        gevrBotWalkRoute(slot, pl, bot, pad, FALSE);
+    }
+    else
+    {
+        gevrBotWalkRoute(slot, pl, bot, pad, TRUE);
+    }
+}
+
 static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *pad)
 {
     s32 diff = gevrNetBotDifficulty();
@@ -1275,6 +1299,49 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
         gevrBotWalkRoute(slot, pl, bot, pad, TRUE);
         gevrBotUnstick(slot, pl, bot, pad);
         return;
+    }
+    if (netCtfPlaying() && (bot->weapon > ITEM_FIST || gevrCtfCarries(slot)))
+    {
+        /*
+         * Capture the flag (gevr_ctf.c gevrCtfBotGoal, PD's Capture the Case
+         * bots): home with the flag, after its own flag's carrier, to its own
+         * flag down, or for the other flag; armed first (a bot with no gun
+         * fetches one as in a deathmatch). The route again every two seconds,
+         * the goal moving; shooting back on the way.
+         */
+        coord3d goal;
+        StandTile *goalstan = NULL;
+        s32 chase = -1;
+
+        if (gevrCtfBotGoal(slot, &goal, &goalstan, &chase))
+        {
+            if (chase >= 0 && gevrBotFoe(slot, chase))
+            {
+                gevrBotSetTarget(bot, chase);
+            }
+            bot->fleettl60 -= g_ClockTimer;
+            if (bot->route.count == 0 || bot->fleettl60 <= 0)
+            {
+                gevrBotNavPlan(&bot->route, pl->prop->stan, &pl->prop->pos, goalstan, &goal);
+                bot->routeticks = 0;
+                bot->fleettl60 = 60 * 2;
+            }
+            bot->gotoprop = NULL;
+            bot->distmode = BOT_DIST_NONE;
+            if (bot->route.count == 0)
+            {
+                /* no floor to it from here: straight at it */
+                gevrBotTurnTo(bot, gevrBotHeading(&pl->prop->pos, &goal), BOT_TURN_PER_TICK * 2.0f);
+                gevrBotMoveToward(pl, bot, &goal, pad);
+            }
+            else
+            {
+                gevrBotWalkFighting(slot, pl, bot, pad, diff);
+            }
+            gevrBotAvoidPlayers(slot, pl, bot, pad);
+            gevrBotUnstick(slot, pl, bot, pad);
+            return;
+        }
     }
     if (prizeitem != ITEM_UNARMED)
     {
@@ -1345,24 +1412,7 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
 
     if (bot->gotoprop != NULL)
     {
-        if (bot->target >= 0 && bot->targetinsight)
-        {
-            /* fetching under fire: shoot back while it walks */
-            struct player *op = g_playerPointers[bot->target];
-            f32 heading = gevrBotHeading(&pl->prop->pos, &op->prop->pos) + bot->extraangle * (180.0f / M_PI_F);
-            f32 off = gevrBotTurnTo(bot, heading, BOT_TURN_PER_TICK);
-
-            if (bot->shootdelaytimer60 >= s_difficulties[diff].shootdelay && off < 45.0f && off > -45.0f &&
-                gevrBotCanFire(pl, bot))
-            {
-                pad->button |= Z_TRIG;
-            }
-            gevrBotWalkRoute(slot, pl, bot, pad, FALSE);
-        }
-        else
-        {
-            gevrBotWalkRoute(slot, pl, bot, pad, TRUE);
-        }
+        gevrBotWalkFighting(slot, pl, bot, pad, diff);
         if (bot->route.count == 0)
         {
             bot->gotoprop = NULL;

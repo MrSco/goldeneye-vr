@@ -285,9 +285,43 @@ and options live in the game's menus. One release at the end.
      death now passes them (`g_gevrNetOwnerDeath`). Tests:
      `net_core_native` test_core_catch_oddjob, `test_catch_oddjob_play.py`
      (seven bots; an escape), `test_catch_oddjob_sync.py` (two copies).
-   - **Next: Capture the flag** (Dab's Mod's PD Capture the Case,
-     `capturethecase.inc`), then Search and destroy, and perhaps a PD music
-     picker for Practice's Music row.
+   - **Done: Capture the flag** (GE32's; the rules its strings do not
+     give are PD's Capture the Case, Dab's Mod `capturethecase.inc` and
+     `scenarios.c`). Scenario 13 (`net_rules.h` NET_SCENARIO_CTF), the
+     game's team play (game scenario 5) with captures as the score
+     (`netTeamScore`, so First to N counts captures). The sides keep the
+     lobby's Red and Blue, the flags tinted to match, not GE32's MI6 and
+     JANUS (its "MI6 %d - %d JANUS"): every other team scenario here says
+     Red and Blue. The sides split the host's player count, red the odd
+     one; a side of one is enough to START; each human picks a side on
+     Teams, as in the other team scenarios. The bases are the two start
+     pads farthest apart; each side starts and respawns on the pads nearer
+     its base (a respawn: the first with no foe within 10 m). The rules
+     (`net_ctf.h`, pure): touch the other side's flag to take it, bring it
+     to your own base while your flag is there to score; a carrier who
+     dies, leaves or changes side drops it; your side's touch returns
+     yours, and a dropped flag goes home after 30 s by itself; the carrier
+     keeps their guns. The host runs them (`gevr_ctf.c` gevrCtfHostTick)
+     and sends the state (NET_MSG_CTF_STATE, on each change and every 2 s).
+     The flag is GoldenEye's own Flag Tag flag (PflagZ, 1.5 times its
+     size), stood upright (the model lies on its side), turning once in
+     8 s at rest so its flat cloth shows from every side, on the carrier's
+     back while carried. The line along the top gives GE32's words ("%s
+     took the %s flag", "YOU HAVE THE FLAG", "%s HAS YOUR FLAG", "YOUR
+     FLAG IS DOWN") with the way and distance (`gevrHudDirection`, shared
+     with Catch). Bots: PD's (home with the flag; after their own flag's
+     carrier; to their own flag down; every third of a side defends, the
+     rest attack, home when a teammate carries), armed first. Found on the
+     way: a team scenario's Practice left the host on no side (the host
+     is red now). Test hooks: the warp file's "slot N reach" stands behind
+     a player, the net hook's "team N" picks a side. Tests:
+     `net_core_native` test_core_ctf (the rules, sizes, the message),
+     `test_ctf_play.py` (seven bots; a warped take and capture, both
+     flags' colours counted in shots, a bot seen carrying),
+     `test_ctf_sync.py` (two copies: the joiner's take and capture as the
+     host has them, every event on both).
+   - **Next: Search and destroy** (GE32's strings: plant at A or B, defuse,
+     rounds), and perhaps a PD music picker for Practice's Music row.
    - Then delete the launcher frame (what remains: Add your ROM and the
      save check's question), rename the rest of `vr_launcher.cpp`.
    - Not yet in the game: the unranked warning at START (ghost race, the

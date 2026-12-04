@@ -20,6 +20,7 @@
 #include "game/ramromreplay.h"
 #include "game/stan.h"
 #include "game/gevr_bot.h"
+#include "game/gevr_ctf.h"
 #ifdef GEVR
 #include <stdlib.h>
 #include <string.h>
@@ -1102,6 +1103,10 @@ void bondviewLoadSetupIntroSection(void)
 
 #ifdef GEVR
     gevrAddOnlineStartPads();
+    if (get_cur_playernum() == 0)
+    {
+        gevrCtfStageLoaded();   /* the last stage's flag objects are gone */
+    }
     sysLogPrintf(LOG_NOTE, "stage: intro cams=%d pads=%d swirl=%p cam0=%p spawnstan=%p",
         g_SetupIntroCameraCount, startpadcount, (void *)g_IntroSwirl,
         (void *)ptr_random06cam_entry,
@@ -1148,7 +1153,11 @@ void bondviewLoadSetupIntroSection(void)
 
             if (netIsActive())
             {
-                rand_pad_index = gevrCoopActive() ? 0 : netStartPad(get_cur_playernum(), startpadcount);
+                /* Capture the flag: the side's own pads (gevr_ctf.c), the same on every headset */
+                s32 ctfshare;
+                s32 ctfpad = gevrCtfStartPad(get_cur_playernum(), &ctfshare);
+
+                rand_pad_index = gevrCoopActive() ? 0 : ctfpad >= 0 ? ctfpad : netStartPad(get_cur_playernum(), startpadcount);
             }
             else
 #endif
@@ -1178,6 +1187,12 @@ void bondviewLoadSetupIntroSection(void)
             extern bool netIsActive(void);
             extern int netStartPadShare(int slot, int padcount);
             s32 share = netIsActive() ? netStartPadShare(get_cur_playernum(), startpadcount) : 0;
+            s32 ctfshare;
+
+            if (netIsActive() && gevrCtfStartPad(get_cur_playernum(), &ctfshare) >= 0)
+            {
+                share = ctfshare;
+            }
 
             if (share > 0)
             {

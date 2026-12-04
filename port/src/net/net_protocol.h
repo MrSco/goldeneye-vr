@@ -137,6 +137,9 @@ typedef enum {
     NET_MSG_LOBBY_WATCH = 68,   /* Client -> host: slot in the header, u8 1 asks to watch from the next round, 0 withdraws (NetLobbySlot.watch_next) */
     /* Catch Oddjob (net_rules.h, gevr_catch.c): the host's round, on each change and every two seconds */
     NET_MSG_CATCH_STATE = 69,   /* Host -> all: u16 round, u8 Oddjob, u8 result, u8 catcher, u32 ms left, 8 x u8 escapes */
+    /* Capture the flag (net_ctf.h, gevr_ctf.c): the host's flags and score, on each change and every two seconds */
+    NET_MSG_CTF_STATE = 70,     /* Host -> all: u8 bases, 2 x f32[3] base, 2 x (u8 state, u8 carrier, f32[3] pos,
+                                 * u32 ms to home), 2 x u16 captures, 8 x u8 own captures, u16 seq, u8 event, slot, flag */
 } NetMsgType;
 
 #define NET_DISCONNECT_KICKED 0x47454b49u
@@ -527,7 +530,7 @@ static inline int netConfigMaxPlayers(const NetMatchConfig *c) {
     /* a co-op party is the campaign's four, whatever the deathmatch fields say (#94) */
     if (c->mode == NET_MODE_HORDE) return netHordeStageValid(c->stage) ? NET_COOP_MAX_PLAYERS : 0;
     if (c->mode == NET_MODE_COOP) return netCoopStageValid(c->stage) ? NET_COOP_MAX_PLAYERS : 0;
-    return netScenarioHasTeams(c->scenario) ? netTeamRequiredPlayers(c->scenario) : c->max_players;
+    return netScenarioHasTeams(c->scenario) ? netTeamRequiredPlayers(c->scenario, c->max_players) : c->max_players;
 }
 
 static inline u32 netbufWriteMatchConfig(struct netbuf *buf, const NetMatchConfig *c) {

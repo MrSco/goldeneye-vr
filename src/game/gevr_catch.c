@@ -168,8 +168,9 @@ void gevrCatchTick(void)
     }
 }
 
-/* where a point is from a player: ahead, right, behind or left of their view */
-static const char *gevrCatchDirection(struct player *pl, const coord3d *to)
+/* where a point is from a player: ahead, right, behind or left of their view
+ * (Catch Oddjob's line, Capture the flag's, gevr_ctf.c) */
+const char *gevrHudDirection(struct player *pl, const coord3d *to)
 {
     f32 heading = atan2f(-(to->x - pl->prop->pos.x), to->z - pl->prop->pos.z) * (180.0f / M_PI_F);
     f32 rel = heading - pl->vv_theta;
@@ -178,6 +179,15 @@ static const char *gevrCatchDirection(struct player *pl, const coord3d *to)
     while (rel <= -180.0f) rel += 360.0f;
     return rel > -45.0f && rel < 45.0f ? "AHEAD" : rel >= 45.0f && rel < 135.0f ? "RIGHT"
          : rel <= -45.0f && rel > -135.0f ? "LEFT" : "BEHIND";
+}
+
+/* how far a point is from a player, across, in whole metres (world units are centimetres) */
+s32 gevrHudMetres(struct player *pl, const coord3d *to)
+{
+    const f32 dx = to->x - pl->prop->pos.x;
+    const f32 dz = to->z - pl->prop->pos.z;
+
+    return (s32)(sqrtf(dx * dx + dz * dz) / 100.0f + 0.5f);
 }
 
 /*
@@ -245,11 +255,8 @@ void gevrCatchHudText(s32 slot, char *text, u32 size, s32 narrow)
     {
         struct player *pl = g_playerPointers[slot];
         const coord3d *at = &g_playerPointers[oddjob]->prop->pos;
-        const f32 dx = at->x - pl->prop->pos.x;
-        const f32 dz = at->z - pl->prop->pos.z;
-        const s32 metres = (s32)(sqrtf(dx * dx + dz * dz) / 100.0f + 0.5f);   /* world units are centimetres */
 
-        snprintf(text, size, narrow ? "ODDJOB %dm %s %d:%02d" : "ODDJOB %dm %s    %d:%02d", metres,
-                 gevrCatchDirection(pl, at), left / 60, left % 60);
+        snprintf(text, size, narrow ? "ODDJOB %dm %s %d:%02d" : "ODDJOB %dm %s    %d:%02d", gevrHudMetres(pl, at),
+                 gevrHudDirection(pl, at), left / 60, left % 60);
     }
 }

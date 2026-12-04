@@ -461,7 +461,8 @@ static void rowLeaveStep(s32 dir)
     gevrLeaveMatch();
 }
 static s32 lobbyTeams(void) { return netScenarioHasTeams(gevrNetConfigGet(CFG_SCENARIO)); }
-static s32 lobbyNoTeams(void) { return !lobbyTeams(); }   /* a team scenario takes its own size */
+/* a team scenario takes its own size; Capture the flag splits the host's count */
+static s32 lobbyNoTeams(void) { return !netScenarioFixedTeams(gevrNetConfigGet(CFG_SCENARIO)); }
 static void rowPlayersValue(char *b,s32 n) { snprintf(b,n,"%d",gevrNetConfigGet(CFG_MAX_PLAYERS)); }
 static void rowPlayersStep(s32 dir)
 {
@@ -1623,12 +1624,12 @@ static s32 gevrTeamSelPlayers(s32 slot, s32 team)
 static s32 gevrTeamSelFull(s32 slot, s32 team)
 {
     if (team != NET_TEAM_RED && team != NET_TEAM_BLUE) return 0;
-    return gevrTeamSelPlayers(slot, team) >= netTeamCapacity(gevrNetConfigGet(CFG_SCENARIO), team);
+    return gevrTeamSelPlayers(slot, team) >= netTeamCapacity(gevrNetConfigGet(CFG_SCENARIO), gevrNetConfigGet(CFG_MAX_PLAYERS), team);
 }
 /* more on a side than it takes (a joiner takes a bot's place and its side): the round waits for a change */
 static s32 gevrTeamSelOver(s32 team)
 {
-    return gevrTeamSelPlayers(-1, team) > netTeamCapacity(gevrNetConfigGet(CFG_SCENARIO), team);
+    return gevrTeamSelPlayers(-1, team) > netTeamCapacity(gevrNetConfigGet(CFG_SCENARIO), gevrNetConfigGet(CFG_MAX_PLAYERS), team);
 }
 
 void gevrTeamSelOpen(s32 slot)
@@ -1720,7 +1721,8 @@ static Gfx *gevrTeamSelDraw(Gfx *gdl, s32 slot)
 
     gevrMenuPanelRect(&x, &y, &w, &h);
 
-    return frontTeamSelectDraw(gdl, slot, e, n, pick, netTeamCapacity(scenario, NET_TEAM_RED), netTeamCapacity(scenario, NET_TEAM_BLUE),
+    return frontTeamSelectDraw(gdl, slot, e, n, pick, netTeamCapacity(scenario, gevrNetConfigGet(CFG_MAX_PLAYERS), NET_TEAM_RED),
+                               netTeamCapacity(scenario, gevrNetConfigGet(CFG_MAX_PLAYERS), NET_TEAM_BLUE),
                                note, x, y, w, h);
 }
 

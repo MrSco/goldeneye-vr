@@ -493,6 +493,7 @@ void netHostEqualizationText(char *text, unsigned size)
 }
 
 static void netCatchReset(void);
+static void netCtfReset(void);
 static void netBroadcastBuf(struct netbuf *buf, uint8_t channel, uint32_t flags, ENetPeer *except);
 /* Reset at the actual warmup -> match boundary, after every player has loaded.
  * A late join's in-progress snapshot must retain the existing round scores. */
@@ -511,7 +512,7 @@ static void netTransitionRoundPhase(NetPhase phase)
         }
         s_round.departed_score[0]=s_round.departed_score[1]=0;
     }
-    if (phase != s_phase) { netClearHostHits(); netCatchReset(); }
+    if (phase != s_phase) { netClearHostHits(); netCatchReset(); netCtfReset(); }
     s_phase=phase;
 }
 
@@ -729,6 +730,106 @@ void netCatchHostRound(int oddjob, int result, int catcher) {
 /* The host, each frame: the state again every two seconds (a late joiner's) */
 void netCatchHostKeepSending(void) {
     if (netIsHost() && netCatchScenario() && sysGetMicroseconds() - s_catch.sent_us > 2000000) netCatchSend();
+}
+/*
+ * Capture the flag (net_ctf.h): the host's flags and score, which every
+ * machine plays by. The host steps the rules with the players as it has them
+ * (gevr_ctf.c, on its own player's tick) and sends the state on each change
+ * and every two seconds; a carried flag's place on screen is its carrier's
+ * (gevr_ctf.c), so the message need not follow him. The score is the sides'
+ * captures (netTeamScore).
+ */
+static NetCtfState s_ctf;
+static uint64_t s_ctf_sent_us, s_ctf_step_us;
+static void netCtfReset(void) {
+    netCtfClear(&s_ctf);
+    s_ctf_sent_us = s_ctf_step_us = 0;
+}
+int netCtfScenario(void) {
+    return netIsActive() && s_state == NET_STATE_INGAME && !s_round.lobby && s_round.config.mode == NET_MODE_DEATHMATCH &&
+           s_round.config.scenario == NET_SCENARIO_CTF;
+}
+/* the flags are in play while the match is on (not in its warmup) */
+int netCtfPlaying(void) { return netCtfScenario() && s_phase == NET_PHASE_IN_PROGRESS; }
+const NetCtfState *netCtfState(void) { return &s_ctf; }
+static const char *const s_ctf_event_words[] = { "-", "took", "dropped", "returned", "CAPTURED", "went home:" };
+static void netCtfLogEvent(const char *who) {
+    if (s_ctf.ev == NET_CTF_EV_NONE || s_ctf.ev > NET_CTF_EV_WENT_HOME) return;
+    NET_LOG("ctf%s: event %u: slot %d %s the %s flag (score %u-%u)", who, s_ctf.seq,
+            s_ctf.ev_slot == NET_CTF_NONE ? -1 : s_ctf.ev_slot, s_ctf_event_words[s_ctf.ev],
+            s_ctf.ev_flag == 0 ? "red" : "blue", s_ctf.captures[0], s_ctf.captures[1]);
+}
+static void netCtfSend(void) {
+    if (!netIsHost() || s_state != NET_STATE_INGAME) return;
+    u8 raw[128];
+    struct netbuf buf = { .data = raw, .size = sizeof(raw) };
+    netbufStartWrite(&buf);
+    netbufWriteU32(&buf, GEVR_NET_MAGIC);
+    netbufWriteU16(&buf, GEVR_NET_VERSION);
+    netbufWriteU8(&buf, NET_MSG_CTF_STATE);
+    netbufWriteU8(&buf, (uint8_t)s_host_slot);
+    netbufWriteU8(&buf, s_ctf.bases);
+    for (int t = 0; t < 2; t++)
+        for (int k = 0; k < 3; k++) netbufWriteF32(&buf, s_ctf.base[t][k]);
+    for (int f = 0; f < 2; f++) {
+        netbufWriteU8(&buf, s_ctf.flag[f].state);
+        netbufWriteU8(&buf, s_ctf.flag[f].carrier);
+        for (int k = 0; k < 3; k++) netbufWriteF32(&buf, s_ctf.flag[f].pos[k]);
+        netbufWriteU32(&buf, s_ctf.flag[f].back_ms);
+    }
+    for (int t = 0; t < 2; t++) netbufWriteU16(&buf, s_ctf.captures[t]);
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) netbufWriteU8(&buf, s_ctf.caps[i]);
+    netbufWriteU16(&buf, s_ctf.seq);
+    netbufWriteU8(&buf, s_ctf.ev);
+    netbufWriteU8(&buf, s_ctf.ev_slot);
+    netbufWriteU8(&buf, s_ctf.ev_flag);
+    netBroadcastBuf(&buf, NET_CHAN_RELIABLE, ENET_PACKET_FLAG_RELIABLE, NULL);
+    s_ctf_sent_us = sysGetMicroseconds();
+}
+static void netCtfReceive(ENetPeer *peer, struct netbuf *buf) {
+    if (netIsHost() || peer != s_server_peer || s_state != NET_STATE_INGAME) return;
+    NetCtfState in;
+    netCtfClear(&in);
+    in.bases = netbufReadU8(buf);
+    for (int t = 0; t < 2; t++)
+        for (int k = 0; k < 3; k++) in.base[t][k] = netbufReadF32(buf);
+    for (int f = 0; f < 2; f++) {
+        in.flag[f].state = netbufReadU8(buf);
+        in.flag[f].carrier = netbufReadU8(buf);
+        for (int k = 0; k < 3; k++) in.flag[f].pos[k] = netbufReadF32(buf);
+        in.flag[f].back_ms = netbufReadU32(buf);
+    }
+    for (int t = 0; t < 2; t++) in.captures[t] = netbufReadU16(buf);
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) in.caps[i] = netbufReadU8(buf);
+    in.seq = netbufReadU16(buf);
+    in.ev = netbufReadU8(buf);
+    in.ev_slot = netbufReadU8(buf);
+    in.ev_flag = netbufReadU8(buf);
+    if (buf->error || netbufReadLeft(buf) || in.bases > 1 || !netCtfValid(&in)) return;
+    for (int t = 0; t < 2; t++)
+        for (int k = 0; k < 3; k++)
+            if (!isfinite(in.base[t][k]) || !isfinite(in.flag[t].pos[k])) return;
+    if (!in.bases) return;   /* the host has none yet: keep this machine's own */
+    const bool news = in.seq != s_ctf.seq;
+    s_ctf = in;
+    if (news) netCtfLogEvent(" rx");
+}
+/* Any machine, at a stage's start: its own bases until the host says its */
+void netCtfOfferBases(const float red[3], const float blue[3]) {
+    if (!netCtfScenario() || s_ctf.bases) return;
+    netCtfSetBases(&s_ctf, red, blue);
+    NET_LOG("ctf: bases at %.0f %.0f %.0f and %.0f %.0f %.0f", red[0], red[1], red[2], blue[0], blue[1], blue[2]);
+}
+/* The host, each frame of play (gevr_ctf.c): the rules' step, sent on a change and every two seconds */
+void netCtfHostStep(const NetCtfPlayer *players, int n) {
+    if (!netIsHost() || !netCtfPlaying()) return;
+    const uint64_t now = sysGetMicroseconds();
+    const uint32_t dt = s_ctf_step_us && now > s_ctf_step_us ? (uint32_t)((now - s_ctf_step_us) / 1000) : 0;
+    const uint16_t seq = s_ctf.seq;
+    s_ctf_step_us = now - (now - s_ctf_step_us) % 1000;   /* the part of a millisecond left over carries */
+    const bool changed = netCtfStep(&s_ctf, players, n, dt) != 0;
+    if (s_ctf.seq != seq) netCtfLogEvent("");
+    if (changed || now - s_ctf_sent_us > 2000000) netCtfSend();
 }
 /* A player's rung: their points (each kill one, a suicide one back), as every
  * machine counts them (the kills are synced), so no message says it */
@@ -1212,6 +1313,10 @@ int netPracticeHost(void) {
     /* Watch bots: the host's own seat watches from the first round (#396, the roster's
      * latch takes the request), its place kept, the bots the players */
     if (netPracticeWatchFor(c.scenario)) netSetSlotWatch(s_local_slot, 1);
+    /* a team scenario: the player on red, the bots filling both sides (netUpdateBots);
+     * on no side they were everyone's foe and the bots one short a side */
+    else if (netScenarioHasTeams(c.scenario) && s_local_slot >= 0 && s_local_slot < GEVR_MAX_PLAYERS)
+        s_lobby_state.slots[s_local_slot].team = NET_TEAM_RED;
     return 1;
 }
 
@@ -1665,8 +1770,8 @@ static bool netUpdateBots(bool next_round) {
     const bool teams = c->mode == NET_MODE_DEATHMATCH && netScenarioHasTeams(c->scenario);
     int room_on[2] = { 0, 0 };
     if (teams) {
-        room_on[0] = netTeamCapacity(c->scenario, 0);
-        room_on[1] = netTeamCapacity(c->scenario, 1);
+        room_on[0] = netTeamCapacity(c->scenario, c->max_players, 0);
+        room_on[1] = netTeamCapacity(c->scenario, c->max_players, 1);
         for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
             if (s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && !netSlotIsPermanentSpectator(i) && s_lobby_state.slots[i].team < 2)
                 room_on[s_lobby_state.slots[i].team]--;
@@ -1719,8 +1824,8 @@ static int netBotToReplace(void) {
         if (netSlotIsBot(i) && t < 2) bots_on[t]++;
     }
     if (netScenarioHasTeams(c->scenario) && bots_on[0] + bots_on[1] > 0) {
-        const int room0 = netTeamCapacity(c->scenario, 0) - netTeamHumans(0);
-        const int room1 = netTeamCapacity(c->scenario, 1) - netTeamHumans(1);
+        const int room0 = netTeamCapacity(c->scenario, c->max_players, 0) - netTeamHumans(0);
+        const int room1 = netTeamCapacity(c->scenario, c->max_players, 1) - netTeamHumans(1);
         if (!bots_on[0] || !bots_on[1]) side = bots_on[1] ? 1 : 0;
         else side = room1 != room0 ? (room1 > room0 ? 1 : 0) : bots_on[1] > bots_on[0] ? 1 : 0;
     }
@@ -3868,7 +3973,7 @@ int netTeamRosterReady(void) {
      * for the sides was the latch that would have filled them (2026-12-03 report,
      * Team 4v4 after a player left). */
     for (int i=0;i<GEVR_MAX_PLAYERS;i++) { connected[i]=s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && !netSlotIsPermanentSpectator(i); team[i]=s_lobby_state.slots[i].team; }
-    return netTeamRosterComplete(s_lobby_state.config.scenario, GEVR_MAX_PLAYERS, connected, team, netTeamPlacesHeld(), netBotsAtLatch());
+    return netTeamRosterComplete(s_lobby_state.config.scenario, s_lobby_state.config.max_players, GEVR_MAX_PLAYERS, connected, team, netTeamPlacesHeld(), netBotsAtLatch());
 }
 /* The bots netUpdateBots(true) keeps or adds for the next round: its target,
  * inside the places no human holds */
@@ -3893,7 +3998,7 @@ int netTeamPlacesHeld(void) {
     if (slots > GEVR_MAX_PLAYERS) slots = GEVR_MAX_PLAYERS;
     for (int i = 0; i < slots; i++)
         if (s_lobby_state.slots[i].connected && netSlotIsPermanentSpectator(i)) watchers++;
-    const int held = netTeamRequiredPlayers(c->scenario) - (slots - watchers);
+    const int held = netTeamRequiredPlayers(c->scenario, c->max_players) - (slots - watchers);
     return held > 0 ? held : 0;
 }
 int netGetSlotTeam(int slot) { return slot >= 0 && slot < GEVR_MAX_PLAYERS ? s_lobby_state.slots[slot].team : NET_TEAM_NONE; }
@@ -3924,6 +4029,7 @@ int netVoiceSameGroup(int a, int b) {
 }
 int netTeamScore(int team) {
     if (team < 0 || team > 1) return 0;
+    if (netCtfScenario()) return s_ctf.captures[team];   /* Capture the flag: the captures alone */
     int points = s_round.departed_score[team];
     for (int i=0;i<GEVR_MAX_PLAYERS;i++) if (netPlayerInRound(i) && s_round.team[i] == team) {
         points += g_playerPlayerData[i].gevr_score_bank;
@@ -3937,7 +4043,7 @@ static bool netSetSlotTeam(int slot, uint8_t team) {
     if (team < 2) {
         int count=0;
         for (int i=0;i<GEVR_MAX_PLAYERS;i++) if (i != slot && s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && s_lobby_state.slots[i].team == team) count++;
-        if (count >= netTeamCapacity(s_lobby_state.config.scenario, team)) return false;
+        if (count >= netTeamCapacity(s_lobby_state.config.scenario, s_lobby_state.config.max_players, team)) return false;
     }
     if (s_lobby_state.slots[slot].team == team) return true;
     s_lobby_state.slots[slot].team = team;
@@ -4822,8 +4928,9 @@ static void netReceiveRespawn(ENetPeer *peer,int slot,struct netbuf *b,const u8 
 static uint8_t netJoinerSide(uint8_t bot_team) {
     const int scenario = s_lobby_state.config.scenario;
     if (bot_team > 1 || s_lobby_state.config.mode != NET_MODE_DEATHMATCH || !netScenarioHasTeams(scenario)) return bot_team;
-    if (netTeamHumans(bot_team) < netTeamCapacity(scenario, bot_team)) return bot_team;
-    if (netTeamHumans(1 - bot_team) < netTeamCapacity(scenario, 1 - bot_team)) return (uint8_t)(1 - bot_team);
+    const int players = s_lobby_state.config.max_players;
+    if (netTeamHumans(bot_team) < netTeamCapacity(scenario, players, bot_team)) return bot_team;
+    if (netTeamHumans(1 - bot_team) < netTeamCapacity(scenario, players, 1 - bot_team)) return (uint8_t)(1 - bot_team);
     return NET_TEAM_NONE;
 }
 
@@ -6007,6 +6114,9 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             break;
         case NET_MSG_CATCH_STATE:
             netCatchReceive(peer, &buf);
+            break;
+        case NET_MSG_CTF_STATE:
+            netCtfReceive(peer, &buf);
             break;
         case NET_MSG_MATCH_END: {
             if (netIsHost() || peer != s_server_peer || size != 8 ||

@@ -123,6 +123,16 @@ int netCatchMsIn(void);
 int netCatchHeadStart(void);
 void netCatchHostRound(int oddjob, int result, int catcher);
 void netCatchHostKeepSending(void);
+/* Capture the flag (net_ctf.h): the scenario; the flags running (the match on);
+ * the host's state, every machine's; the bases where none are set yet (each
+ * machine's own reckoning, the host's once it says them); the host's step with
+ * the players as it has them (gevr_ctf.c) */
+#include "net_ctf.h"
+int netCtfScenario(void);
+int netCtfPlaying(void);
+const NetCtfState *netCtfState(void);
+void netCtfOfferBases(const float red[3], const float blue[3]);
+void netCtfHostStep(const NetCtfPlayer *players, int n);
 int netCountdownSecondsLeft(void);
 void netHostContinue(void);
 void netHostReturnToLobby(void);

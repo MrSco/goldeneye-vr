@@ -685,6 +685,11 @@ void netPlayerSyncAfterTick(s32 playernum) {
                 extern void gevrCatchHudText(s32 slot, char *text, u32 size, s32 narrow);
                 gevrCatchHudText(local_slot,notice,sizeof(notice),gevrLocalViewCount()>=3);
             }
+            if(!notice[0]) {
+                /* Capture the flag's: its events, the carrier's way home, the score (gevr_ctf.c) */
+                extern void gevrCtfHudText(s32 slot, char *text, u32 size, s32 narrow);
+                gevrCtfHudText(local_slot,notice,sizeof(notice),gevrLocalViewCount()>=3);
+            }
             {
                 /* the headset has no START: its Menu opens the Multiplayer Options folder in the warmup */
                 extern s32 g_gevrStereo;

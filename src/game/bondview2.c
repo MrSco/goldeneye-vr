@@ -2106,8 +2106,32 @@ static void gevrWarpProbe(s32 inlevel)
     {
         word[0] = 0;
     }
+    if (strcmp(word, "slot") == 0 && fscanf(fp, "%d %f", &model, &reach) != 2)
+    {
+        word[0] = 0;
+    }
     fclose(fp);
     unlink(path);
+    if (strcmp(word, "slot") == 0)
+    {
+        /* "slot N reach": that far behind player N (a bot too), facing their back (test_ctf_play.py) */
+        struct player *them = model >= 0 && model < MAX_PLAYER_COUNT ? g_playerPointers[model] : NULL;
+        f32 theta;
+
+        if (them == NULL || them->prop == NULL || them == g_CurrentPlayer)
+        {
+            sysLogPrintf(LOG_WARNING, "warphook: no slot %d to stand behind", model);
+            return;
+        }
+        theta = them->vv_theta * (M_PI_F / 180.0f);   /* ahead is (-sin, cos): gevr_catch.c gevrHudDirection */
+        dish = them->prop->pos;
+        dish.x += sinf(theta) * reach;
+        dish.z -= cosf(theta) * reach;
+        at = them->vv_theta;
+        sysLogPrintf(LOG_NOTE, "warphook: slot %d at %.0f %.0f %.0f facing %.1f", model, them->prop->pos.x,
+                     them->prop->pos.y, them->prop->pos.z, them->vv_theta);
+        strcpy(word, "at");
+    }
     if (strcmp(word, "sevdish") == 0)
     {
         padnum = gevrWarpNearDish(&dish, -1, 0.0f);
@@ -17808,9 +17832,11 @@ void bondviewMovePlayerUpdateViewport(s8 stick_x, s8 stick_y, u16 buttons)
     {
         extern void gevrGunGameTick(void);   /* mp_weapon.c: Gun Game's gun follows the player's rung */
         extern void gevrCatchTick(void);     /* gevr_catch.c: Catch Oddjob's rounds; Oddjob unarmed */
+        extern void gevrCtfTick(void);       /* gevr_ctf.c: Capture the flag's host step and flags */
 
         gevrGunGameTick();
         gevrCatchTick();
+        gevrCtfTick();
     }
     /* the ghost race (gevr_ghost.c): this tick of the run recorded, the ghost posed */
     if (getPlayerCount() == 1)
@@ -19159,6 +19185,13 @@ static void mp_respawn_handler_internal(s32 forced_pad, f32 forced_theta)
     }
     else if ((getPlayerCount() >= 2) && (startpadcount > 0))
     {
+#ifdef GEVR
+        /* Capture the flag: a pad on the player's own side (gevr_ctf.c) */
+        extern s32 gevrCtfRespawnPad(void);
+
+        var_v1 = gevrCtfRespawnPad();
+        if (var_v1 < 0)
+#endif
         var_v1 = bondviewGetRandomSpawnPadIndex();
     }
     else
