@@ -1,0 +1,116 @@
+"""The FACE page (docs/in-game-launcher.md step 6a, src/game/gevr_online.c), played on
+the hidden PC build with a player's pad and pointer, as Bond (MpChr=0) with no look:
+
+  a. the first page's Face row opens FACE, and its 3D preview loads Bond as
+     himself (front.c frontLookPreviewDraw: "face: preview body B, head H") and
+     draws: the box on the page's right has the figure's dark pixels, centred
+     in it. The window is 16:9 and the front end pillarboxed: a viewport
+     fast3d does not squeeze stood the figure 40 pixels right (2026-12-04);
+  b. Head opens the head grid with its cursor on the second tile (the pointer,
+     left where the Head row was, points at it); two right, one down and A
+     choose head 11: logged, and the preview reloads with it on Bond's body;
+  c. Outfit opens the outfit grid; two right and A choose the third outfit
+     (Natalya's, a body with its own head): logged, and the preview reloads with
+     her body and no separate head; the figure stands unarmed, head to thigh;
+  d. both choices saved (MpHead=11, MpOutfit=2);
+  e. the grid's labels ("James Bond's own", "More 1/2") and the PREVIOUS tab,
+     drawn after the portraits, and the FACE page's info line, drawn after the
+     preview, are on clear paper: no dark boxes. A portrait or the preview that
+     left its combiner set for the text gave each a dark background (2026-12-04).
+
+Needs a PC build and the ROM, found as test_split_playtest.py finds them.
+Nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK).
+"""
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+from PIL import Image
+
+from test_boot_straight import run
+from test_online_folder import TO_MULTIPLAYER, script
+from test_split_playtest import find_build, find_rom
+
+FACE, HEAD, OUTFIT = 606, 448, 509   # the first page's sixth row; FACE's second and third (thousandths)
+STEPS = TO_MULTIPLAYER + [
+    f'18500 mouse 290 {FACE}', f'18800 mouse 291 {FACE + 1}', '19500 pad a 100', '21000 shot face',
+    f'21500 mouse 300 {HEAD}', f'21800 mouse 301 {HEAD + 1}', '22500 pad a 100', '24000 shot heads',
+    '24500 pad dpright 100', '25000 pad dpright 100', '25500 pad dpdown 100', '26500 shot heads2',
+    '27000 pad a 100', '28500 shot face2', f'29000 mouse 300 {OUTFIT}', f'29300 mouse 301 {OUTFIT + 1}',
+    '30000 pad a 100', '31500 shot outfits', '32000 pad dpright 100', '32500 pad dpright 100', '33000 pad a 100',
+    '34500 shot face3', '35500 quit']
+INI = '[VR]\nFrameRate=60\nMpChr=0\nMpOutfit=0\nMpHead=0\n'
+# 640 x 360 window pixels: the preview's box, the grid's foot line and PREVIOUS tab, FACE's info line
+PREVIEW = (345, 110, 495, 315)
+LABEL, MORE, PREVIOUS_TAB = (140, 316, 290, 334), (410, 316, 485, 334), (505, 255, 522, 335)
+INFO = (185, 322, 440, 334)
+
+
+def dark(path, box):
+    """the share of the box's pixels darker than the paper's text shadows"""
+    im = Image.open(path).convert('L').crop(box)
+    px = im.load()
+    w, h = im.size
+    return sum(px[x, y] < 70 for x in range(w) for y in range(h)) / float(w * h)
+
+
+def centre_x(path, box):
+    """the dark pixels' mean x, window pixels (None when there are none)"""
+    im = Image.open(path).convert('L')
+    px = im.load()
+    xs = [x for x in range(box[0], box[2]) for y in range(box[1], box[3]) if px[x, y] < 70]
+    return sum(xs) / len(xs) if xs else None
+
+
+def main():
+    build, rom = find_build(), find_rom()
+    if not build or not rom:
+        print('FAIL: needs a PC build and the ROM (GEVR_PC_BUILD, GEVR_GE_ROM)')
+        return 1
+    folder = Path(tempfile.mkdtemp(prefix='gevr-face-')) / 'copy'
+    code, log = run(build, rom, folder, script(STEPS), {'goldeneye-vr.ini': INI})
+    failed = []
+
+    def check(name, ok, detail=''):
+        print(('PASS ' if ok else 'FAIL ') + name + (f' ({detail})' if detail else ''), flush=True)
+        if not ok:
+            failed.append(name)
+
+    gevr = (folder / 'gevr.log').read_text(errors='replace') if (folder / 'gevr.log').exists() else ''
+    previews = [(int(b), int(h)) for b, h in re.findall(r'face: preview body (\d+), head (-?\d+)', gevr)]
+    shots = {p.stem: p for p in (folder / 'shots').glob('*.bmp')}
+    check('the copy ran to the end', code == 0 and len(shots) == 6, f'exit {code}, shots {sorted(shots)}; log in {folder}')
+    if len(previews) < 3 or len(shots) < 6:
+        check('three previews', False, f'{previews}')
+        print(f'FAIL (log in {folder})')
+        return 1
+    bond = previews[0]
+    check('a. the preview loads Bond as himself', bond[1] >= 0, f'{previews}')
+    check('a. it draws the figure', dark(shots['face'], PREVIEW) > 0.05, f'{dark(shots["face"], PREVIEW):.3f} dark')
+    # the box is the paper's 0xF0..0x17C: x 418 in the window's 4:3 middle (480 of 640 wide)
+    mid = 80 + (0xF0 + 0x17C) / 2 * 480 / 440
+    xs = [centre_x(shots[n], (PREVIEW[0] - 15, PREVIEW[1], PREVIEW[2] + 15, PREVIEW[3])) for n in ('face', 'face2', 'face3')]
+    check('a. the figure stands in the middle of its box', all(x is not None and abs(x - mid) < 15 for x in xs),
+          f'{[round(x or 0) for x in xs]}, the box middle {mid:.0f}')
+    heads = re.findall(r"face: player 1's head is (.+)", log)   # the choices' lines: vr_debug.txt
+    check('b. a head chosen from the grid', len(heads) == 1 and heads[0] != 'Character', f'{heads}')
+    check('b. the preview wears it on Bond\'s body', previews[1][0] == bond[0] and previews[1][1] not in (bond[1], -1),
+          f'{previews}')
+    outfits = re.findall(r"face: player 1's outfit is (.+)", log)
+    check('c. an outfit chosen from the grid', len(outfits) == 1 and outfits[0] != 'Character', f'{outfits}')
+    check('c. the preview changes the body, its own head', previews[2][0] != bond[0] and previews[2][1] == -1,
+          f'{previews}')
+    ini = (folder / 'goldeneye-vr.ini').read_text(errors='replace')
+    saved = dict(re.findall(r'^(MpHead|MpOutfit)=(\d+)', ini, re.M))
+    check('d. both saved', saved == {'MpHead': '11', 'MpOutfit': '2'}, f'{saved}')
+    for name, shot, box in (('the grid\'s name', 'outfits', LABEL), ('"More 1/2"', 'outfits', MORE),
+                            ('the PREVIOUS tab', 'outfits', PREVIOUS_TAB), ('FACE\'s info line', 'face3', INFO)):
+        share = dark(shots[shot], box)
+        check(f'e. {name} on clear paper', share < 0.15, f'{share:.3f} dark')
+    print('PASS' if not failed else f'FAIL: {", ".join(failed)} (log in {folder})')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

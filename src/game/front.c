@@ -39,6 +39,7 @@
 #include "game/othermodemicrocode.h"
 #include "game/bondwalk2.h"
 #include "options.h"
+#include "gevr_look.h"
 
 #ifdef GEVR
 /* The front end's music and effects: the player's Music and Sound effects
@@ -4688,6 +4689,10 @@ s32 get_selected_num_players(void)
 
 u16 get_player_mp_char_head(s32 player)
 {
+#ifdef GEVR
+    /* the look (gevr_look.c): an outfit and a head on top of the character */
+    return gevrLookHead(player, player_char[player] < 0 ? player : player_char[player]);
+#endif
     if (player_char[player] < 0)
     {
         return mp_chr_setup[player].head;
@@ -4697,6 +4702,10 @@ u16 get_player_mp_char_head(s32 player)
 
 u8 get_player_mp_char_gender(s32 player)
 {
+#ifdef GEVR
+    /* the look (gevr_look.c): an outfit and a head on top of the character */
+    return gevrLookGender(player, player_char[player] < 0 ? player : player_char[player]);
+#endif
     if (player_char[player] < 0)
     {
         return mp_chr_setup[player].gender;
@@ -4706,6 +4715,10 @@ u8 get_player_mp_char_gender(s32 player)
 
 u16 get_player_mp_char_body(s32 player)
 {
+#ifdef GEVR
+    /* the look (gevr_look.c): an outfit and a head on top of the character */
+    return gevrLookBody(player, player_char[player] < 0 ? player : player_char[player]);
+#endif
     if (player_char[player] < 0)
     {
         return mp_chr_setup[player].body;
@@ -4720,6 +4733,10 @@ f32 get_player_mp_handicap(s32 player)
 
 f32 get_player_mp_char_height(s32 player)
 {
+#ifdef GEVR
+    /* the look (gevr_look.c): an outfit and a head on top of the character */
+    return gevrLookHeight(player, player_char[player] < 0 ? player : player_char[player]);
+#endif
     if (player_char[player] < 0) {
         return mp_chr_setup[player].pov;
     }
@@ -8680,6 +8697,7 @@ Gfx *frontScenarioSelectDraw(Gfx *DL, s32 slot, const char *const *names, const 
 #define FOLDER_FOOT_Y 0x128     /* the info line */
 #define FOLDER_VALUE_X 0xa0     /* menu0E's value column */
 
+static Gfx *frontFolderTabsEnd(Gfx *DL, const char *start, s32 startlit, s32 startdim);
 Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *rows, s32 count, s32 cursor,
                             const char *start, s32 startdim, const char *info)
 {
@@ -8779,11 +8797,17 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
     }
 
     /* the folder's tabs, then the pointer's crosshair on top */
+    return frontFolderTabsEnd(DL, start, cursor == count, startdim);
+}
+
+/* the folder's tabs (START when start is given, PREVIOUS), then the pointer's crosshair on top */
+static Gfx *frontFolderTabsEnd(Gfx *DL, const char *start, s32 startlit, s32 startdim)
+{
     if (start != NULL)
     {
         frontPanelHit(FRONT_HIT_OK, (s32)TABS_LEFT_EDGE, (s32)STARTTAB_TAB_TOP, viGetX(), (s32)STARTTAB_TAB_BOTTOM);
         DL = frontTabWord(DL, (char *)start, STARTTAB_TEXT_TOP, STARTTAB_TEXT_BOTTOM,
-                          cursor == count || (s_panelPointing[0] && s_panelPointX[0] > TABS_LEFT_EDGE && s_panelPointY[0] <= STARTTAB_TAB_BOTTOM),
+                          startlit || (s_panelPointing[0] && s_panelPointX[0] > TABS_LEFT_EDGE && s_panelPointY[0] <= STARTTAB_TAB_BOTTOM),
                           startdim ? 0x70 : 0xFF);
     }
     frontPanelHit(FRONT_HIT_BACK, (s32)TABS_LEFT_EDGE, (s32)PREVTAB_TAB_TOP, viGetX(), viGetY());
@@ -8805,6 +8829,304 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
         folder_selection_screen_option_icon = icon;
     }
     return DL;
+}
+
+/* every character's portrait into the texture cache (the four parts each, as
+ * init_menu0f_mpcharsel loads them): the FACE page's grids draw any of them */
+void frontFolderPortraitsLoad(void)
+{
+    s32 i;
+
+    for (i = 0; i < gevrMpCharRows * 4; i++)
+    {
+        const s32 image = mp_chr_setup[i >> 2].select_photo * 4 + (i & 3);
+
+        if (mpcharselimages[image].index < (u32)(MAX_TEXTURES - 1)) texLoadFromTextureNum(mpcharselimages[image].index, 0);
+    }
+}
+
+void draw_textured_rectangle(Gfx **gdlptr, f32 *position, f32 *size, s32 width, s32 height, s32 flipXY, s32 flipX, s32 flipY);
+/* chr's portrait (its four parts, top left first) over l..l+w x t..t+h, screen pixels, shade 0..255 */
+static Gfx *frontFolderPortrait(Gfx *DL, s32 chr, s32 l, s32 t, s32 w, s32 h, s32 shade)
+{
+    struct sImageTableEntry *simage;
+    s32 q;
+
+    if (chr < 0 || chr >= gevrMpCharRows) return DL;
+    simage = &mpcharselimages[mp_chr_setup[chr].select_photo * 4];
+    for (q = 0; q < 4; q++)
+    {
+        f32 xy[2];
+        f32 half[2];
+
+        half[0] = w * 0.25f;
+        half[1] = h * 0.25f;
+        xy[0] = l + half[0] * ((q & 1) ? 3 : 1);
+        xy[1] = t + half[1] * ((q & 2) ? 3 : 1);
+        texSelect(&DL, simage + q, 4, 0, 0);
+        /* the portraits are intensity textures: as display_image_at_position draws them their
+         * darks are see-through (the texel is the alpha). The shade is the colour, opaque */
+        gDPSetEnvColor(DL++, shade, shade, shade, 0xFF);
+        gDPSetCombineLERP(DL++, TEXEL0, 0, ENVIRONMENT, 0, 0, 0, 0, ENVIRONMENT, TEXEL0, 0, ENVIRONMENT, 0, 0, 0, 0, ENVIRONMENT);
+        draw_textured_rectangle(&DL, xy, half, simage[q].width, simage[q].height, 0, 0, 1);
+    }
+    return microcode_constructor(DL);   /* the text's own combiner back: the labels after the grid draw on clear paper */
+}
+
+/*
+ * A page of portraits on the folder's paper, GE32's HEAD and OUTFIT pages: the
+ * title, eight by three portraits a page (the cursor's page), the cursor's
+ * bright with a band under the one chosen, then the pointed one's name and
+ * "More 1/2" (pointed at: the next page) on the info line. chrs[i] is the
+ * character whose portrait pictures entry i; one below 0 is a dark tile
+ * with the word empty (the first, the character's own).
+ */
+#define FOLDER_GRID_COLS 8
+#define FOLDER_GRID_ROWS 3
+Gfx *frontFolderGridDraw(Gfx *DL, const char *title, const s16 *chrs, s32 count, s32 cursor, s32 chosen,
+                         const char *label, const char *empty)
+{
+    const s32 per = FOLDER_GRID_COLS * FOLDER_GRID_ROWS;
+    const s32 pitchx = (FOLDER_RIGHT - FOLDER_LEFT) / FOLDER_GRID_COLS;
+    const s32 w = pitchx - 7;
+    const s32 h = w * 4 / 3;
+    const s32 pitchy = h + 9;
+    char text[64];
+    s32 page;
+    s32 pages;
+    s32 th;
+    s32 tw;
+    s32 x;
+    s32 y;
+    s32 i;
+
+    if (count <= 0) count = 1;
+    if (cursor < 0 || cursor >= count) cursor = 0;
+    page = cursor / per;
+    pages = (count + per - 1) / per;
+    frontPanelHitsBegin(0);
+    x = FOLDER_LEFT;
+    y = FOLDER_TITLE_Y;
+    DL = frontPrintText(DL, &x, &y, (s8 *)title, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+
+    for (i = page * per; i < count && i < (page + 1) * per; i++)
+    {
+        const s32 col = (i - page * per) % FOLDER_GRID_COLS;
+        const s32 row = (i - page * per) / FOLDER_GRID_COLS;
+        const s32 l = FOLDER_LEFT + col * pitchx + 3;
+        const s32 t = FOLDER_ROWS_Y + row * pitchy;
+
+        frontPanelHit(FRONT_HIT_ROW + i, l - 3, t - 3, l + w + 3, t + h + 3);
+        if (i == chosen) DL = microcode_constructor_related_to_menus(DL, l - 2, t + h + 2, l + w + 2, t + h + 5, 50);
+        if (chrs[i] >= 0) DL = frontFolderPortrait(DL, chrs[i], l, t, w, h, i == cursor ? 0xFF : 0x90);
+        else
+        {
+            /* no portrait (the character's own): a dark tile with its word, not
+             * a second copy of the character's photo beside its own entry */
+            s32 tx;
+            s32 ty;
+
+            DL = microcode_constructor_related_to_menus(DL, l, t, l + w, t + h, i == cursor ? 0x90 : 0x50);
+            textMeasure(&th, &tw, (char *)empty, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+            tx = l + (w - tw) / 2;
+            ty = t + (h - th) / 2;
+            DL = frontPrintText(DL, &tx, &ty, (s8 *)empty, ptrFontBankGothicChars, ptrFontBankGothic,
+                                i == cursor ? 0xFF : 0x90, viGetX(), viGetY(), 0, 0);
+        }
+    }
+
+    /* the pointed one's name; the pages */
+    frontPanelFit(text, sizeof(text), label, (FOLDER_RIGHT - FOLDER_LEFT) * 2 / 3, ptrFontZurichBoldChars, ptrFontZurichBold);
+    x = FOLDER_LEFT + 2;
+    y = FOLDER_FOOT_Y - 4;
+    DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+    snprintf(text, sizeof(text), "More  %d/%d", page + 1, pages);
+    textMeasure(&th, &tw, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+    x = FOLDER_RIGHT - tw - 2;
+    y = FOLDER_FOOT_Y - 4;
+    if (pages > 1) frontPanelHit(FRONT_HIT_DOWN, x - 3, y - 3, FOLDER_RIGHT, y + 0x10);
+    DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, pages > 1 ? 0xFF : 0x70,
+                        viGetX(), viGetY(), 0, 0);
+    return frontFolderTabsEnd(DL, NULL, 0, 0);
+}
+
+/*
+ * The FACE page's 3D preview: the look's body and head standing idle (unarmed) and
+ * turning slowly in a box on the folder. The models load as the cast screen
+ * loads its actor (init_menu18_displaycast), into their own buffer, and draw
+ * as title.c's Bond does: joints sorted, no depth buffer, so the folder's
+ * paper behind needs none.
+ */
+#define LOOK_PREVIEW_TEXTURE_BYTES GEVR_CAST_TEXTURE_BYTES
+#define LOOK_PREVIEW_MODEL_BYTES   0xC0000
+#define LOOK_PREVIEW_EYE_Y         127.0f   /* the camera's height over the model's root (its feet): GE32's framing, */
+#define LOOK_PREVIEW_DIST          215.0f   /* the head's top to the thigh in the box's height (30 degrees) */
+static u8 *s_lookPreviewBuf;
+static Model *s_lookPreview;
+static s32 s_lookPreviewKey = -1;
+static f32 s_lookPreviewTurn;
+
+void frontLookPreviewFree(void)
+{
+    if (s_lookPreview != NULL) clear_aircraft_model_obj(s_lookPreview);
+    s_lookPreview = NULL;
+    s_lookPreviewKey = -1;
+}
+
+static void frontLookPreviewLoad(s32 body, s32 head)
+{
+    struct texpool pool;
+    struct coord3d zero = { 0.0f, 0.0f, 0.0f };
+    ModelFileHeader *headheader = NULL;
+    u8 *at;
+    s32 left = LOOK_PREVIEW_MODEL_BYTES;
+    s32 size;
+
+    frontLookPreviewFree();
+    if (s_lookPreviewBuf == NULL) s_lookPreviewBuf = malloc(LOOK_PREVIEW_TEXTURE_BYTES + LOOK_PREVIEW_MODEL_BYTES + 64);
+    if (s_lookPreviewBuf == NULL) return;
+    at = (u8 *)ALIGN64_V1((uintptr_t)s_lookPreviewBuf);
+    texInitPool(&pool, at, LOOK_PREVIEW_TEXTURE_BYTES);
+    at += LOOK_PREVIEW_TEXTURE_BYTES;
+    load_object_fill_header(c_item_entries[body].header, c_item_entries[body].filename, at, left, &pool);
+    size = ALIGN64_V2(get_pc_buffer_remaining_value(c_item_entries[body].filename));
+    at += size;
+    left -= size;
+    if (head >= 0 && !c_item_entries[body].hasHead)
+    {
+        headheader = c_item_entries[head].header;
+        load_object_fill_header(headheader, c_item_entries[head].filename, at, left, &pool);
+    }
+    else head = -1;
+    s_lookPreview = setup_chr_instance(body, head, c_item_entries[body].header, headheader, 0);
+    if (s_lookPreview == NULL) return;
+    setsuboffset(s_lookPreview, &zero);
+    setsubroty(s_lookPreview, s_lookPreviewTurn);
+    modelSetAnimPlaySpeed(s_lookPreview, 0.5f, 0);
+    modelSetAnimation(s_lookPreview, animation_table_ptrs1[ANIM_idle_unarmed], 0, 0.0f, 1.0f, 0.0f);
+    modelSetAnimLooping(s_lookPreview, 0.0f, 0.0f);
+}
+
+/* body and head (gevrLookModels) over l..r x t..b, screen pixels */
+Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 b)
+{
+    const s32 key = body | (c_item_entries[body].hasHead ? 0xFF : head & 0xFF) << 8;
+    const f32 aspect = (f32)(r - l) / (f32)(b - t);
+    const s32 boxed = portNativeAspect() > 1.3334f && (gevrLocalViewCount() < 2 || current_menu != MENU_MP_LOBBY);
+    ModelRenderData renderdata = cast_renderdata_default;
+    ModelHitEntry *entry;
+    struct coord3d zero = { 0.0f, 0.0f, 0.0f };
+    struct coord3d root;
+    Light *light;
+    Mtx lookatmtx;
+    Mtx *proj;
+    Mtx *ident;
+    Vp *viewport;
+    Mtxf view;
+    Mtxf copy;
+    u16 norm;
+    s32 i;
+
+    if (body < 0 || r <= l || b <= t) return DL;
+    if (key != s_lookPreviewKey)
+    {
+        frontLookPreviewLoad(body, head);
+        s_lookPreviewKey = key;
+        sysLogPrintf(LOG_NOTE, "face: preview body %d, head %d", body, c_item_entries[body].hasHead ? -1 : head);
+    }
+    if (s_lookPreview == NULL) return DL;
+
+    s_lookPreviewTurn += 0.02f * g_ClockTimer;
+    if (s_lookPreviewTurn >= M_TAU_F) s_lookPreviewTurn -= M_TAU_F;
+    setsuboffset(s_lookPreview, &zero);
+    setsubroty(s_lookPreview, s_lookPreviewTurn);
+    modelTickAnim(s_lookPreview, g_ClockTimer, 1);
+
+    /* the box: its own viewport and projection. A front end pillarboxed on a wide
+     * screen (menu_jump_constructor_handler's centre mode) squeezes its 2D draws
+     * and vertices into the 4:3 middle, but not a viewport, which stretches over
+     * the whole width: with the mode off, the box goes where the paper is drawn
+     * (the projection's aspect is the box's own either way) */
+    if (boxed)
+    {
+        const f32 k = (4.0f / 3.0f) / portNativeAspect();
+        const f32 mid = viGetX() * 0.5f;
+
+        l = (s32)(mid + (l - mid) * k);
+        r = (s32)(mid + (r - mid) * k + 0.999f);
+        gSPHudAspectEXT(DL++, GE_HUD_ASPECT_NONE);
+    }
+    viewport = dynAllocate(sizeof(Vp));
+    viewport->vp.vscale[0] = (r - l) * 2;
+    viewport->vp.vscale[1] = (b - t) * 2;
+    viewport->vp.vscale[2] = G_MAXZ / 2;
+    viewport->vp.vscale[3] = 0;
+    viewport->vp.vtrans[0] = (l + r) * 2;
+    viewport->vp.vtrans[1] = (t + b) * 2;
+    viewport->vp.vtrans[2] = G_MAXZ / 2;
+    viewport->vp.vtrans[3] = 0;
+    proj = dynAllocate(sizeof(Mtx));
+    ident = dynAllocate(sizeof(Mtx));
+    guPerspective(proj, &norm, 30.0f, aspect, 10.0f, 10000.0f, 1.0f);
+    guTranslate(ident, 0.0f, 0.0f, 0.0f);
+
+    gDPPipeSync(DL++);
+    gDPSetScissor(DL++, G_SC_NON_INTERLACE, l, t, r, b);
+    gSPViewport(DL++, osVirtualToPhysical(viewport));
+    gSPPerspNormalize(DL++, norm);
+    gSPMatrix(DL++, osVirtualToPhysical(proj), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
+    gSPMatrix(DL++, osVirtualToPhysical(ident), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+    gSPClearGeometryMode(DL++, G_ZBUFFER);
+    DL = combiner_bayer_lod_perspective(DL);
+    gDPSetCombineMode(DL++, G_CC_SHADE, G_CC_SHADE);
+    gDPSetRenderMode(DL++, G_RM_AA_OPA_SURF, G_RM_AA_OPA_SURF2);
+    light = dynAllocateLights(2);
+    guLookAtReflect(&lookatmtx, (LookAt *)light, 0.0f, 0.0f, 4000.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f);
+    gSPNumLights(DL++, 1);
+    gSPLight(DL++, &gelogolight.l[0], 1);
+    gSPLight(DL++, &gelogolight, 2);
+    gSPLookAt(DL++, light);
+
+    /* the camera: in front, level with the chest, the whole figure in the box */
+    modelSetDistanceDisabled(1);
+    sub_GAME_7F073FC8(0);
+    subcalcpos(s_lookPreview);
+    getsuboffset(s_lookPreview, &root);   /* where the animation stands the figure: the camera on it */
+    matrix_4x4_set_lookat_target(&view, root.x, LOOK_PREVIEW_EYE_Y, root.z + LOOK_PREVIEW_DIST, root.x, LOOK_PREVIEW_EYE_Y,
+                                 root.z, 0.0f, 1.0f, 0.0f);
+    renderdata.basemtx = &view;
+    renderdata.mtxlist = dynAllocate(s_lookPreview->obj->numMatrices << 6);
+    subcalcmatrices(&renderdata, s_lookPreview);
+    entry = sub_GAME_7F06B120(NULL, s_lookPreview);
+    sub_GAME_7F06B29C(entry);
+    entry = sub_GAME_7F06BB28(entry);
+    renderdata.PropType = 7;
+    renderdata.zbufferenabled = FALSE;
+    renderdata.gdl = DL;
+    renderdata.flags = 1;
+    drawjointlist(&renderdata, entry);
+    renderdata.flags = 2;
+    drawjointlist(&renderdata, entry);
+    DL = renderdata.gdl;
+    modelSetDistanceDisabled(0);
+    sub_GAME_7F06B248(entry);
+    for (i = 0; i < s_lookPreview->obj->numMatrices; i++)
+    {
+        matrix_4x4_copy((Mtxf *)&((s8 *)s_lookPreview->render_pos)[i * sizeof(Mtxf)], &copy);
+        matrix_4x4_f32_to_s32(&copy, &((Mtxf *)s_lookPreview->render_pos)[i]);
+    }
+
+    /* the screen's whole viewport back, and the text's state */
+    viewport = dynAllocate(sizeof(Vp));
+    viewport->vp.vscale[0] = viewport->vp.vtrans[0] = viGetX() * 2;
+    viewport->vp.vscale[1] = viewport->vp.vtrans[1] = viGetY() * 2;
+    viewport->vp.vscale[2] = viewport->vp.vtrans[2] = G_MAXZ / 2;
+    viewport->vp.vscale[3] = viewport->vp.vtrans[3] = 0;
+    gDPPipeSync(DL++);
+    gSPViewport(DL++, osVirtualToPhysical(viewport));
+    if (boxed) gSPHudAspectEXT(DL++, GE_HUD_ASPECT_CENTER);
+    gDPSetScissor(DL++, G_SC_NON_INTERLACE, 0, 0, viGetX(), viGetY());
+    return microcode_constructor(DL);
 }
 #endif
 

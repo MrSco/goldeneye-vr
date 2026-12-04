@@ -55,6 +55,7 @@ extern float VrVoiceVolume;
 extern float VrSfxVolume;
 extern char VrPlayerName[16];  // multiplayer name, up to 15 characters (launcher "Your name")
 extern char VrGuestName[3][16]; // online split-screen guest names (seats 2..4)
+extern int VrMpOutfit[4], VrMpHead[4];   // the look over each seat's character (gevr_look.c): 0 its own, else 1 + a list index
 extern int VrGuestChr[3];       // online split-screen guest characters (seats 2..4)
 extern int VrGuestLoadout[3][4]; // online split-screen guest loadouts (seats 2..4)
 #ifdef __cplusplus

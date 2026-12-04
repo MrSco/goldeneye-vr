@@ -59,7 +59,9 @@ knives and grenades thrown again: the throw waits for the trigger's release),
 an owner's reported death past the damage rules, team sides that balance
 themselves (a pick only if it stays even), the match's music (Practice's
 Music row, the host's SOUNDTRACK: the level's own, Random, or one of GoldenEye's
-43 multiplayer tracks; a new match config byte). Next: characters and photos.
+43 multiplayer tracks; a new match config byte), a player's look (the Face
+page's Head and Outfit over the character, a 3D preview, the look in the lobby
+slot and NET_MSG_LOBBY_LOOK). Next: photos (docs/in-game-launcher.md 6b).
 
 **Not headset-verified in 0.5.34:** the VR spectator's beam, statue hold and
 arms (the arm has one open pose, no grip curl; Bean's HD arm may keep the

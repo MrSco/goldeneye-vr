@@ -43,6 +43,7 @@ extern s32 gevrCrouchToggled(void); // port/src/input.c
 #ifdef GEVR
 #include "hudaspect.h"   /* Screen shape 16:9: HUD anchors (gepc-ref D335) */
 #include "gevr_textflow.h"   /* the top message's hanging-indent wrap (#392) */
+#include "gevr_look.h"   /* a player's outfit and head (docs/in-game-launcher.md step 6) */
 #endif
 #include "bg.h"
 #include "bgfog.h"
@@ -8562,6 +8563,10 @@ void solo_char_load(void)
         bondviewDeregisterPlayerRoom(g_CurrentPlayer);
 
         gevrSoloBondBodyHead(&body, &head);
+#ifdef GEVR
+        /* test_look_sync.py: each player dressed the same on every machine */
+        sysLogPrintf(LOG_NOTE, "look: player %d (look %d) wears body %d, head %d", get_cur_playernum(), gevrLookKey(get_cur_playernum()), body, head);
+#endif
 
         if (g_CameraMode == CAMERAMODE_SWIRL)
         {
@@ -8729,6 +8734,7 @@ void bondviewRemovePlayerBody(void)
  * in gets, the pause menu's Character row: netLobbySetCharacterSlot) reaches
  * every machine in the lobby state, and each rebuilds that player's body the
  * way third person does (gevr_thirdperson.c), on the player's own tick (boss.c).
+ * A change of look (an outfit or a head: gevr_look.c) rebuilds it the same way.
  * The choice must hold half a second, so a player stepping through the list
  * does not rebuild a body at each step, and the player must be alive: one who
  * chose while dead takes the new body as they respawn. A body or head not yet
@@ -8746,21 +8752,26 @@ void gevrNetBodyFollowsCharacter(void)
     struct player *pl = g_CurrentPlayer;
     s32 p = get_cur_playernum();
     s32 chr;
+    s32 key;
+    s32 outfit;
+    s32 look;
     s32 body;
     s32 head;
     ChrRecord *self;
 
     if (!netIsActive() || p < 0 || p >= MAX_PLAYER_COUNT || pl == NULL || pl->prop == NULL) return;
     chr = gevrNetSlotChr(p);
-    if (chr < 0 || chr >= gevrMpCharRows || chr >= netCharacterCount() || chr == player_char[p])
+    key = chr | gevrLookKey(p) << 8;   /* the character and the look */
+    if (chr < 0 || chr >= gevrMpCharRows || chr >= netCharacterCount()
+        || (chr == player_char[p] && gevrLookKey(p) == gevrLookLoadedKey(p)))
     {
         s_held[p] = 0;
         s_skipped[p] = 0;
         return;
     }
-    if (chr != s_want[p])
+    if (key != s_want[p])
     {
-        s_want[p] = chr;
+        s_want[p] = key;
         s_held[p] = 0;
         return;
     }
@@ -8769,15 +8780,15 @@ void gevrNetBodyFollowsCharacter(void)
         s_held[p] += speedgraphframes;
         return;
     }
-    if (pl->bonddead || pl->prop->chr == NULL || pl->bodyModel == NULL || s_skipped[p] == chr + 1) return;
+    if (pl->bonddead || pl->prop->chr == NULL || pl->bodyModel == NULL || s_skipped[p] == key + 1) return;
 
-    body = mp_chr_setup[chr].body;
-    head = mp_chr_setup[chr].head;
+    gevrLookOf(p, &outfit, &look);
+    gevrLookModels(chr, outfit, look, &body, &head);
     if ((c_item_entries[body].header->RootNode == NULL
             || (!c_item_entries[body].hasHead && head >= 0 && c_item_entries[head].header->RootNode == NULL))
         && mempGetBankSizeLeft(MEMPOOL_STAGE) < 0x80000)
     {
-        s_skipped[p] = chr + 1;   /* chr 0 is a character: 0 means none */
+        s_skipped[p] = key + 1;   /* key 0 is a character: 0 means none */
         sysLogPrintf(LOG_WARNING, "mp body: slot %d keeps its body until the next load (stage heap low)", p);
         return;
     }
@@ -8801,7 +8812,8 @@ void gevrNetBodyFollowsCharacter(void)
     self->act_bondmulti.unk2c = NULL;
     sub_GAME_7F09B398(GUNLEFT);   /* solo_char_load hangs the right hand's item */
     bondviewUpdatePlayerRoom(pl);
-    sysLogPrintf(LOG_NOTE, "mp body: slot %d is now character %d", p, chr);
+    sysLogPrintf(LOG_NOTE, "mp body: slot %d is now character %d, look %d/%d (body %d, head %d)", p, chr, outfit, look,
+                 body, head);
 }
 
 static s32 gevrCoopIntroActive(void)

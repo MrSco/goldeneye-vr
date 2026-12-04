@@ -446,6 +446,14 @@ Gfx *frontScenarioSelectDraw(Gfx *DL, s32 slot, const char *const *names, const 
  * title NULL: the folder's first page */
 Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *rows, s32 count, s32 cursor,
                             const char *start, s32 startdim, const char *info);
+/* a page of portraits on the folder (GE32's HEAD and OUTFIT pages): chrs[i] pictures entry i,
+ * chosen has the band under it, label is the info line's; the pointer's hits FRONT_HIT_ROW + i,
+ * FRONT_HIT_DOWN on "More" */
+Gfx *frontFolderGridDraw(Gfx *DL, const char *title, const s16 *chrs, s32 count, s32 cursor, s32 chosen,
+                         const char *label, const char *empty);
+void frontFolderPortraitsLoad(void);
+Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 b);
+void frontLookPreviewFree(void);
 /* The Multiplayer folder (gevr_online.c): what its tick hands front.c */
 enum {
     GEVR_MPFOLDER_OUT = -1,   /* PREVIOUS out of Multiplayer: the mode select */

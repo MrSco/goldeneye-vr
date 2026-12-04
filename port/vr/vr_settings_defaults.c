@@ -43,6 +43,7 @@ float VrVoiceVolume       = 1.0f;   /* multiplayer voice chat volume (0..1) */
 float VrSfxVolume         = 1.0f;   /* multiplayer sound effects volume (0..1) */
 char VrPlayerName[16]     = "";     /* multiplayer name; the launcher makes one up when empty */
 char VrGuestName[3][16]   = { "", "", "" }; /* online split-screen seats 2..4; empty -> "<PlayerName> (2)..(4)" */
+int VrMpOutfit[4] = { 0 }, VrMpHead[4] = { 0 };
 int VrGuestChr[3]         = { 1, 2, 3 };
 int VrGuestLoadout[3][4]  = { { 4, 8, 15, 26 }, { 4, 8, 15, 26 }, { 4, 8, 15, 26 } };
 /* The multiplayer page's choices (vr_settings.h): Bunker II, Power Weapons,

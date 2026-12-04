@@ -145,7 +145,14 @@ typedef enum {
     NET_MSG_SND_STATE = 71,     /* Host -> all: u16 round, u8 phase, u32 ms left, u8 sites, 2 x f32[3] site, u8 bomb site,
                                  * f32[3] bomb, u8 result, u8 winner, 2 x u16 wins, u16 seq, u8 event, u8 slot */
     NET_MSG_SND_ACT = 72,       /* Client -> host: slot in the header, u8 NET_SND_ACT_*, f32[3] where it was held */
+    NET_MSG_LOBBY_LOOK = 73,    /* Client -> host: slot in the header, u8 outfit, u8 head (NetLobbySlot's look) */
 } NetMsgType;
+
+/* A player's look (src/game/gevr_look.c): an outfit and a head over their
+ * character, 0 the character's own, else 1 + an index into the lists every
+ * machine builds from the character table. The game ignores a value past its
+ * lists' ends. */
+#define NET_LOOK_MAX 64
 
 #define NET_DISCONNECT_KICKED 0x47454b49u
 #define NET_DISCONNECT_NO_ROOM 0x47454e52u  /* 'GENR': not enough open slots for all local players */
@@ -739,6 +746,8 @@ typedef struct {
     uint8_t   owner_slot;   /* protocol 28: primary slot (0..7) of the machine owning this slot, or 0xFF */
     uint8_t   handicap;     /* protocol 29: the player's own health: 0 the match's, else 1 + a table index (| NET_HANDICAP_HOST: the host's pick) */
     uint8_t   watch_next;   /* protocol 31: a player asks to watch from the next round (NET_MSG_LOBBY_WATCH, net_core.c netRetireWatchers) */
+    uint8_t   outfit;       /* the look (NET_LOOK_MAX): 0 the character's own outfit */
+    uint8_t   head;         /* the look: 0 the character's own head */
     uint16_t  ping_ms;
     char      name[GEVR_MAX_NAME_LEN];
 } NetLobbySlot;

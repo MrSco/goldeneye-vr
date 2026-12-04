@@ -19,6 +19,9 @@
  * - Hosting (GE32's host page): an online co-op host's, before the missions:
  *   the lobby's code (A or a click copies it), the players, voice, Stop
  *   hosting; START goes on to the party's mission select (front.c).
+ * - Face (GE32's FACE, HEAD and OUTFIT pages): an outfit and a head over the
+ *   player's character, each from a page of portraits (gevr_look.c); on a flat
+ *   game players 2 to 4's too.
  * - Practice (GE32's): a deathmatch against up to seven bots on this machine,
  *   the scenario, map, bots, their skill, weapons, length and music, and its Cheats
  *   page (DK Mode, Paintball, Turbo mode, No radar); START plays
@@ -37,6 +40,7 @@
 #include <joy.h>
 #include "front.h"
 #include "gevr_online.h"
+#include "gevr_look.h"
 #include "gevr_mpmusic.h"
 #include "gevr_resume.h"
 #include "gevr_settings.h"
@@ -83,12 +87,14 @@ extern char VrPlayerName[16];
 extern char VrGuestName[3][16];   /* players 2 to 4 on this screen; empty: "<VrPlayerName> (n)" */
 extern int VrMpMode, VrMpVisibility, VrMpLobby, VrMpVrOnly, VrMpHandReloadOnly, VrMpAllowSpectators, VrMpServerFilter;
 extern int VrCampaign;
+extern int VrMpOutfit[4], VrMpHead[4];   /* the look over each seat's character (gevr_look.c) */
 
 /* ONLINE_PICK is Multiplayer's first page (GE32's three: Coop Campaign, Online
  * Multiplayer, Local Multiplayer); ONLINE_COOP the co-op campaign's, on this
  * screen (couch) or online */
 enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_LAN, ONLINE_ADDRESS,
-       ONLINE_PICK, ONLINE_COOP, ONLINE_NAMES, ONLINE_HOSTING, ONLINE_PLAYERS, ONLINE_PRACTICE, ONLINE_CHEATS, ONLINE_SHEETS };
+       ONLINE_PICK, ONLINE_COOP, ONLINE_NAMES, ONLINE_HOSTING, ONLINE_PLAYERS, ONLINE_PRACTICE, ONLINE_CHEATS,
+       ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_SHEETS };
 enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST };
 #define ONLINE_ROWS 24
 
@@ -110,7 +116,7 @@ enum {
     ROW_PICK_NAMES, ROW_GUEST, ROW_GUEST_LAST = ROW_GUEST + 2,   /* + players 2 to 4's VrGuestName */
     ROW_TYPEHINT,   /* "Type, Enter" under the box typed into (GE32's) */
     ROW_HOST_CODE, ROW_HOST_PLAYERS, ROW_HOST_MISSIONS, ROW_HOST_STOP, ROW_PLAYERNAME, ROW_PICK_PRACTICE,
-    ROW_PRACTICE_CHEATS,
+    ROW_PRACTICE_CHEATS, ROW_PICK_FACE, ROW_FACE_SEAT, ROW_FACE_HEAD, ROW_FACE_OUTFIT,
     ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
     ROW_CHEAT = 1700,    /* + a NET_PRACTICE_CHEATS bit's index (s_cheats) */
     ROW_SETTING = 2000,  /* + a settings table row (Voice) */
@@ -138,6 +144,7 @@ static s32 s_back[ONLINE_SHEETS];   /* the sheet PREVIOUS goes back to */
 static s32 s_coopHere;              /* Coop Campaign's Play: this screen (couch), else online */
 static s32 s_coopChosen;            /* Play was stepped this run: kept, not guessed from the controllers */
 static s32 s_handoff;               /* the tick's answer for front.c: GEVR_MPFOLDER_* */
+static s32 s_faceSeat;              /* whose look the FACE page shows: 0 this player, 1 to 3 players 2 to 4 */
 
 static const char *const s_modeNames[3] = { "Deathmatch", "Co-op", "Horde" };   /* NET_MODE_* */
 static const char *const s_whoNames[3] = { "Public", "Private", "Friends" };   /* VrMpVisibility */
@@ -301,6 +308,30 @@ static void add(OnlineRow *rows, s32 *n, s32 id, const char *label, const char *
 }
 
 /* the sheet's rows now; the START tab's word in *start (NULL: none), the info line in info */
+/* the first page's Face value: what the seat's look changes ("Character": nothing) */
+static const char *onlineFaceSummary(s32 seat, char *out, s32 size)
+{
+    const s32 outfit = VrMpOutfit[seat];
+    const s32 head = gevrLookOutfitHasHead(outfit) ? 0 : VrMpHead[seat];
+
+    if (outfit > 0 && head > 0) snprintf(out, size, "%s, %s", gevrLookHeadName(head), gevrLookOutfitName(outfit));
+    else if (outfit > 0) snprintf(out, size, "%s", gevrLookOutfitName(outfit));
+    else snprintf(out, size, "%s", gevrLookHeadName(head));
+    return out;
+}
+
+/* a look's choice stepped: the seat's head or outfit, saved (an online session sends it: net_core.c netSyncLocalLooks) */
+static void onlineFaceSet(s32 sheet, s32 value)
+{
+    const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+
+    if (sheet == ONLINE_HEADS) VrMpHead[seat] = value;
+    else VrMpOutfit[seat] = value;
+    vr_log("face: player %d's %s is %s", seat + 1, sheet == ONLINE_HEADS ? "head" : "outfit",
+           sheet == ONLINE_HEADS ? gevrLookHeadName(value) : gevrLookOutfitName(value));
+    vrSettingsSave();
+}
+
 static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info, s32 infosize)
 {
     const s32 joining = gevrOnlineJoining();
@@ -319,6 +350,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             add(rows, &n, ROW_PICK_LOCAL, "Local Multiplayer", NULL, !onlineHasLocal() || onlineLocalDevices() < 2, 0);
             add(rows, &n, ROW_PICK_NAMES, "Names", NULL, 0, 1);
             add(rows, &n, ROW_PICK_PRACTICE, "Practice", NULL, 0, 1);
+            add(rows, &n, ROW_PICK_FACE, "Face:", onlineFaceSummary(0, text, sizeof(text)), 0, 1);
             /* the info line: the row under the cursor's (onlinePickInfo) */
             break;
         case ONLINE_COOP:
@@ -409,6 +441,22 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 add(rows, &n, ROW_CHEAT + i, s_cheats[i].label, netPracticeCheat(s_cheats[i].bit) ? "On" : "Off", 0, 0);
             snprintf(info, infosize, "For Practice: the next match takes them.");
             break;
+        case ONLINE_FACE:
+        {
+            const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+            const s32 ownHead = gevrLookOutfitHasHead(VrMpOutfit[seat]);
+
+            if (onlineHasLocal())
+            {
+                snprintf(text, sizeof(text), "%d  %s", seat + 1, seat == 0 ? (VrPlayerName[0] ? VrPlayerName : "Player")
+                                                     : VrGuestName[seat - 1][0] ? VrGuestName[seat - 1] : "");
+                add(rows, &n, ROW_FACE_SEAT, "Player:", text, 0, 0);
+            }
+            add(rows, &n, ROW_FACE_HEAD, "Head:", ownHead ? "Outfit's own" : gevrLookHeadName(VrMpHead[seat]), ownHead, 1);
+            add(rows, &n, ROW_FACE_OUTFIT, "Outfit:", gevrLookOutfitName(VrMpOutfit[seat]), 0, 1);
+            snprintf(info, infosize, "%s", ownHead ? "This outfit has its own head." : "A: the pictures.  Left, right: the next.");
+            break;
+        }
         case ONLINE_NAMES:
             snprintf(text, sizeof(text), "%s%s", s_typing == TYPE_NAME ? s_name : VrPlayerName, s_typing == TYPE_NAME ? "_" : "");
             add(rows, &n, ROW_NAME, "Your Name:", text, 0, 0);
@@ -607,6 +655,20 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
             s_coopHere = !s_coopHere;
             s_coopChosen = 1;
             return 1;
+        case ROW_FACE_SEAT:
+            s_faceSeat = onlineCycle(s_faceSeat, dir, 4);
+            return 1;
+        case ROW_FACE_HEAD:
+        case ROW_FACE_OUTFIT:
+        {
+            const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+            const s32 heads = r->id == ROW_FACE_HEAD;
+
+            onlineFaceSet(heads ? ONLINE_HEADS : ONLINE_OUTFITS,
+                          onlineCycle(heads ? VrMpHead[seat] : VrMpOutfit[seat], dir,
+                                      1 + (heads ? gevrLookHeadCount() : gevrLookOutfitCount())));
+            return 1;
+        }
         default:
             if (r->id >= ROW_CHEAT && r->id < ROW_CHEAT + 4)
             {
@@ -673,6 +735,19 @@ static void onlineChoose(const OnlineRow *r)
         case ROW_PICK_COOP: onlineOpenSheet(ONLINE_COOP); break;
         case ROW_PICK_NAMES: onlineOpenSheet(ONLINE_NAMES); break;
         case ROW_PICK_PRACTICE: onlineOpenSheet(ONLINE_PRACTICE); break;
+        case ROW_PICK_FACE: onlineOpenSheet(ONLINE_FACE); break;
+        case ROW_FACE_SEAT: s_faceSeat = onlineCycle(s_faceSeat, 1, 4); break;
+        case ROW_FACE_HEAD:
+        case ROW_FACE_OUTFIT:
+        {
+            /* the page of portraits, on the one chosen */
+            const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+
+            frontFolderPortraitsLoad();
+            onlineOpenSheet(r->id == ROW_FACE_HEAD ? ONLINE_HEADS : ONLINE_OUTFITS);
+            s_cursor[s_sheet] = r->id == ROW_FACE_HEAD ? VrMpHead[seat] : VrMpOutfit[seat];
+            break;
+        }
         case ROW_PRACTICE_CHEATS: onlineOpenSheet(ONLINE_CHEATS); break;
         case ROW_HOST_CODE:
             inputCopyText(netGetLobbyCode());
@@ -886,6 +961,102 @@ static s32 onlineFolderTick(void);
 /* Every frame while the folder is open (front.c interface_menu0E_mpoptions):
  * GEVR_MPFOLDER_STAY, _OUT (PREVIOUS out of Multiplayer), _MATCH (into a match),
  * _LOCAL or _COUCH (the join page, for versus or co-op on this screen) */
+/*
+ * The HEAD and OUTFIT pages: a portrait each, the first the character's own
+ * ("Character"); left and right move along, up and down a row, "More" (or
+ * moving past the page) the next page; A or a click wears it.
+ */
+#define ONLINE_GRID_COLS 8
+#define ONLINE_GRID_PAGE 24
+/* the seat's character (VrMpChr, players 2 to 4's VrGuestChr) */
+static s32 onlineSeatChr(s32 seat)
+{
+    extern int VrMpChr, VrGuestChr[3];
+    const s32 chr = seat == 0 ? VrMpChr : VrGuestChr[seat - 1];
+
+    return chr >= 0 && chr < netCharacterCount() ? chr : 0;
+}
+
+static s32 onlineGridCount(void)
+{
+    return 1 + (s_sheet == ONLINE_HEADS ? gevrLookHeadCount() : gevrLookOutfitCount());
+}
+
+static s32 onlineGridTick(void)
+{
+    const s32 count = onlineGridCount();
+    s32 cursor = s_cursor[s_sheet];
+    s32 result = 0;
+    s32 dx = 0;
+    s32 dy = 0;
+    s32 id;
+    s32 click;
+
+    if (cursor < 0 || cursor >= count) cursor = 0;
+    if (frontPanelPointer(0, &id, &click))
+    {
+        if (id >= FRONT_HIT_ROW && id < FRONT_HIT_ROW + count && id - FRONT_HIT_ROW != cursor)
+        {
+            cursor = id - FRONT_HIT_ROW;
+            mpwatchPlayBeep();
+        }
+        if (click)
+        {
+            if (id == FRONT_HIT_BACK) result = -1;
+            else if (id == FRONT_HIT_DOWN)
+            {
+                cursor = (cursor / ONLINE_GRID_PAGE + 1) * ONLINE_GRID_PAGE;
+                if (cursor >= count) cursor = 0;
+                mpwatchPlayBeep();
+            }
+            else if (id >= FRONT_HIT_ROW && id < FRONT_HIT_ROW + count) result = 1;
+        }
+    }
+    else result = frontPanelPad(0, &dx, &dy);
+    if (dx != 0)
+    {
+        cursor = onlineCycle(cursor, dx, count);
+        mpwatchPlayBeep();
+    }
+    if (dy != 0)
+    {
+        cursor += dy * ONLINE_GRID_COLS;
+        if (cursor < 0) cursor = count - 1;
+        if (cursor >= count) cursor = dy > 0 ? 0 : count - 1;
+        mpwatchPlayBeep();
+    }
+    s_cursor[s_sheet] = cursor;
+    if (result < 0) return onlineBack();
+    if (result > 0)
+    {
+        frontPanelChosenSound();
+        onlineFaceSet(s_sheet, cursor);
+        return onlineBack();
+    }
+    return 0;
+}
+
+static Gfx *onlineGridDraw(Gfx *DL)
+{
+    s16 chrs[1 + 64];
+    const s32 count = onlineGridCount();
+    const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+    const s32 heads = s_sheet == ONLINE_HEADS;
+    const s32 cursor = s_cursor[s_sheet];
+    char label[48];
+    s32 i;
+
+    if (cursor == 0) snprintf(label, sizeof(label), "%s's own", netCharacterName(onlineSeatChr(seat)));
+    else snprintf(label, sizeof(label), "%s", heads ? gevrLookHeadName(cursor) : gevrLookOutfitName(cursor));
+    /* the first, the character's own: a worded tile, not their portrait again */
+    chrs[0] = -1;
+    for (i = 1; i < count && i < (s32)(sizeof(chrs) / sizeof(chrs[0])); i++)
+        chrs[i] = (s16)(heads ? gevrLookHeadPhoto(i) : gevrLookOutfitPhoto(i));
+    return frontFolderGridDraw(DL, heads ? "Head" : "Outfit", chrs, count, cursor,
+                               heads ? VrMpHead[seat] : VrMpOutfit[seat],
+                               label, "Own");
+}
+
 s32 gevrOnlineFolderTick(void)
 {
     s32 r = onlineFolderTick();
@@ -983,6 +1154,7 @@ static s32 onlineFolderTick(void)
         if (joyGetButtons(PLAYER_1, A_BUTTON | START_BUTTON | B_BUTTON | Z_TRIG)) return 0;
         s_typedHeld = 0;
     }
+    if (s_sheet == ONLINE_HEADS || s_sheet == ONLINE_OUTFITS) return onlineGridTick();
     count = onlineRows(s_sheet, rows, &start, info, sizeof(info));
     total = count + (start != NULL);
     cursor = s_cursor[s_sheet];
@@ -1047,15 +1219,28 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
 {
     static const char *const titles[ONLINE_SHEETS] = { "Online Multiplayer", "Host a Game", "Open Games", "Join with a Code", "Voice",
                                                        "LAN Games", "Join by Address", NULL, "Coop Campaign", "Names",
-                                                       "Hosting", "Players", "Practice", "Cheats" };
+                                                       "Hosting", "Players", "Practice", "Cheats", "Face", "Head", "Outfit" };
     OnlineRow rows[ONLINE_ROWS];
     FrontOptionRow shown[ONLINE_ROWS];
     const char *start;
     char info[96];
-    s32 count = onlineRows(s_sheet, rows, &start, info, sizeof(info));
+    s32 count;
     s32 cursor = s_cursor[s_sheet];
     s32 i;
 
+    if (s_sheet == ONLINE_HEADS || s_sheet == ONLINE_OUTFITS) return onlineGridDraw(DL);
+    if (s_sheet == ONLINE_FACE)
+    {
+        /* the look turning on the page's right, beside its rows, head to thigh (GE32's) */
+        const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+        s32 body;
+        s32 head;
+
+        gevrLookModels(onlineSeatChr(seat), VrMpOutfit[seat], VrMpHead[seat], &body, &head);
+        DL = frontLookPreviewDraw(DL, body, head, 0xF0, 0x64, 0x17C, 0x122);   /* down to the info line */
+    }
+    else frontLookPreviewFree();
+    count = onlineRows(s_sheet, rows, &start, info, sizeof(info));
     for (i = 0; i < count; i++)
     {
         shown[i].label = rows[i].label;
@@ -1095,6 +1280,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
                  : id == ROW_PICK_NAMES  ? (onlineHasLocal() ? "Your name, and players 2 to 4's on this screen."
                                                              : "Your name, as others see it.")
                  : id == ROW_PICK_PRACTICE ? "Against bots, on this screen."
+                 : id == ROW_PICK_FACE     ? "An outfit and a head over your character."
                  : !onlineHasLocal()     ? "Local Multiplayer needs a flat screen."
                  : rows[cursor].dim      ? "Local Multiplayer needs a second controller."
                                          : "Against each other, on this screen.");

@@ -33,6 +33,7 @@ int VrPracticeCheats, VrMpMode;
 int VrMpMovementSpeed;
 int VrMpHandicaps;
 int VrMpLobby, VrMpWarmup, VrMpMusic;
+int VrMpOutfit[4], VrMpHead[4];
 /* front.c's MP_handicap_table damage modifiers, filled from front.c by test_multiplayer.py */
 static const float s_mp_damage[11] = { /* MP_HANDICAP_TABLE */ };
 s32 player_handicap[MAX_PLAYER_COUNT];
@@ -1710,6 +1711,62 @@ EXPORT int test_core_snd(void) {
     return 0;
 }
 /* Practice's Scenario row: GE32's Watch bots after Normal, Watch gun game after Gun Game */
+/* A player's look (gevr_look.c): the host sets its own slots from the saved
+ * choice, a client asks once per change and the host takes it for the slots
+ * the client owns, within NET_LOOK_MAX; the lobby state carries it to everyone */
+static void lookReceive(ENetPeer *peer, int slot, int outfit, int head, size_t cut) {
+    u8 raw[32];struct netbuf buf={.data=raw,.size=sizeof(raw)};
+    netbufStartWrite(&buf);
+    netbufWriteU32(&buf,GEVR_NET_MAGIC);netbufWriteU16(&buf,GEVR_NET_VERSION);
+    netbufWriteU8(&buf,NET_MSG_LOBBY_LOOK);netbufWriteU8(&buf,(uint8_t)slot);
+    netbufWriteU8(&buf,(uint8_t)outfit);netbufWriteU8(&buf,(uint8_t)head);
+    const size_t size=buf.wp-cut;
+    netbufStartReadData(&buf,raw,size);
+    netbufReadU32(&buf);netbufReadU16(&buf);netbufReadU8(&buf);netbufReadU8(&buf);   /* the header, as netHandlePacket reads it */
+    netReceiveLobbyLook(peer,slot,&buf,size);
+}
+EXPORT int test_core_look(void) {
+    fixture(0);
+    CHECK(!s_lobby_state.slots[0].outfit && !s_lobby_state.slots[0].head);
+    /* the host: its own slot from the saved choice */
+    VrMpOutfit[0]=3;VrMpHead[0]=5;netSyncLocalLooks();
+    CHECK(s_lobby_state.slots[0].outfit==3 && s_lobby_state.slots[0].head==5);
+    int o,h;CHECK(gevrNetSlotLook(0,&o,&h) && o==3 && h==5);
+    /* a joiner's message, for its own slot; another's slot, a value past the lists, a short packet: refused */
+    s_max_players=8;ENetPeer peer={0};netPeerAttachSlot(&peer,1);
+    lookReceive(&peer,1,7,9,0);CHECK(s_lobby_state.slots[1].outfit==7 && s_lobby_state.slots[1].head==9);
+    lookReceive(&peer,2,4,4,0);CHECK(!s_lobby_state.slots[2].outfit);
+    lookReceive(&peer,1,NET_LOOK_MAX+1,1,0);CHECK(s_lobby_state.slots[1].outfit==7);
+    lookReceive(&peer,1,NET_LOOK_MAX,0,1);CHECK(s_lobby_state.slots[1].outfit==7);
+    lookReceive(&peer,1,0,0,0);CHECK(!s_lobby_state.slots[1].outfit && !gevrNetSlotLook(1,&o,&h));
+    lookReceive(&peer,1,NET_LOOK_MAX,NET_LOOK_MAX,0);CHECK(gevrNetSlotLook(1,&o,&h) && o==NET_LOOK_MAX && h==NET_LOOK_MAX);
+    /* the lobby state carries it: a slot written and read back; a look past the lists is no slot a build sends */
+    snprintf(s_lobby_state.slots[0].name,sizeof(s_lobby_state.slots[0].name),"Boris");
+    u8 raw[96];struct netbuf buf={.data=raw,.size=sizeof(raw)};
+    NetLobbySlot out=s_lobby_state.slots[0],in;memset(&in,0,sizeof(in));
+    netbufStartWrite(&buf);netWriteLobbySlot(&buf,&out);
+    netbufStartReadData(&buf,raw,buf.wp);CHECK(netReadLobbySlot(&buf,&in) && !buf.error && !netbufReadLeft(&buf));
+    CHECK(in.outfit==3 && in.head==5 && in.chr_id==out.chr_id && !strcmp(in.name,out.name));
+    out.head=NET_LOOK_MAX+1;netbufStartWrite(&buf);netWriteLobbySlot(&buf,&out);
+    netbufStartReadData(&buf,raw,buf.wp);CHECK(!netReadLobbySlot(&buf,&in));
+    /* eight slots with full names fit the lobby state's buffer */
+    for (int i=0;i<GEVR_MAX_PLAYERS;i++) memset(s_lobby_state.slots[i].name,'W',GEVR_MAX_NAME_LEN-1);
+    ENetHost enethost;memset(&enethost,0,sizeof(enethost));s_host=&enethost;   /* netBroadcastPacket sends through a host */
+    sent_size=0;netBroadcastLobbyState();CHECK(sent_size>500 && sent_size<=640);
+    netResetLobbyState();CHECK(!s_lobby_state.slots[1].outfit && !s_lobby_state.slots[1].head);
+    /* a client asks for its seat's choice once per change: not again while the answer is on its way */
+    ENetPeer host={0};
+    s_state=NET_STATE_CLIENT_LOBBY;s_local_slot=1;s_local_slots[0]=1;s_host_slot=0;s_server_peer=&host;
+    VrMpOutfit[0]=2;VrMpHead[0]=0;memset(s_look_asked,0xff,sizeof(s_look_asked));
+    sent_size=0;netSyncLocalLooks();
+    CHECK(sent_size==10 && sent_data[6]==NET_MSG_LOBBY_LOOK && sent_data[7]==1 && sent_data[8]==2 && sent_data[9]==0);
+    sent_size=0;netSyncLocalLooks();CHECK(sent_size==0);
+    s_lobby_state.slots[1].outfit=2;s_lobby_state.slots[1].head=0;sent_size=0;netSyncLocalLooks();CHECK(sent_size==0);
+    /* a saved value past NET_LOOK_MAX is the character's own */
+    VrMpOutfit[0]=NET_LOOK_MAX+5;sent_size=0;netSyncLocalLooks();CHECK(sent_size==10 && sent_data[8]==0);
+    VrMpOutfit[0]=VrMpHead[0]=0;s_host=NULL;s_server_peer=NULL;
+    return 0;
+}
 /* The match's music (NetMatchConfig.music, gevr_mpmusic.c): the Practice page's and the host's row
  * step through the level's own, Random and GoldenEye's 43 tracks, saved; only an online deathmatch
  * plays it; Random is the same on every machine (the seed and the round's epoch), never one round's

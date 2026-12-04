@@ -1,0 +1,72 @@
+/* gevr_look.c against a small character table (test_look.py builds and runs it) */
+#include <stdio.h>
+#include <string.h>
+#include "../../src/game/gevr_look.c"
+
+#define CHECK(x) do { if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); return 1; } } while (0)
+
+/* the models: two bodies without a head, one with (Natalya's), four heads */
+static struct ChrModelFileRecord s_records[] = {
+    [0] = { .filename = "CdjbondZ", .hasHead = 0 },
+    [1] = { .filename = "CnatalyaZ", .hasHead = 1 },
+    [2] = { .filename = "CgreyguardZ", .hasHead = 0 },
+    [3] = { .filename = "CheadbrosnanZ", .hasHead = 1 },
+    [4] = { .filename = "CheaddaveZ", .hasHead = 1 },
+    [5] = { .filename = "CheadbrosnanboilerZ", .hasHead = 1 },
+    [6] = { .filename = "CmarioheadZ", .hasHead = 1 },   /* a hack's: not a "Chead" file */
+};
+struct ChrModelFileRecord *c_item_entries = s_records;
+struct MP_selectable_chars mp_chr_setup[] = {
+    { 0, 0, 1, 0, 3, 1.0f },    /* Bond: the tuxedo, Brosnan's head */
+    { 0, 1, 2, 1, 3, 0.96f },   /* Natalya: her body carries her head (the table's head is a filler) */
+    { 0, 0, 0, 2, 4, 1.0f },    /* Scientist: the guard's body, Dave */
+    { 0, 0, 0, 2, 5, 1.1f },    /* Guard: the same body, Brosnan's boiler head */
+    { 0, 0, 0, 0, 6, 0.9f },    /* Mario: the tuxedo again, a hack's head */
+};
+const s32 gevrMpCharRows = 5;
+static const char *s_names[] = { "Bond", "Natalya", "Scientist", "Guard", "Mario" };
+int netCharacterCount(void) { return 5; }
+const char *netCharacterName(int idx) { return idx >= 0 && idx < 5 ? s_names[idx] : ""; }
+int VrMpOutfit[4], VrMpHead[4];
+static int s_online, s_slotOutfit[8], s_slotHead[8];
+bool netIsActive(void) { return s_online; }
+int gevrNetSlotLook(int slot, int *outfit, int *head) { *outfit = s_slotOutfit[slot]; *head = s_slotHead[slot]; return 1; }
+
+int main(void)
+{
+    s32 body, head, o, h;
+
+    /* the lists: each body once (the guard's twice in the table), each head of a body without one */
+    CHECK(gevrLookOutfitCount() == 3 && gevrLookHeadCount() == 4);
+    CHECK(!strcmp(gevrLookOutfitName(1), "Bond") && !strcmp(gevrLookOutfitName(2), "Natalya")
+          && !strcmp(gevrLookOutfitName(3), "Scientist") && !strcmp(gevrLookOutfitName(0), "Character"));
+    CHECK(!strcmp(gevrLookHeadName(1), "Brosnan") && !strcmp(gevrLookHeadName(2), "Dave")
+          && !strcmp(gevrLookHeadName(3), "Brosnan (Boiler)") && !strcmp(gevrLookHeadName(4), "Mario"));
+    CHECK(!strcmp(gevrLookHeadName(5), "Character") && !strcmp(gevrLookOutfitName(4), "Character"));
+    CHECK(gevrLookOutfitPhoto(2) == 1 && gevrLookHeadPhoto(3) == 3 && gevrLookOutfitPhoto(0) == -1);
+    CHECK(gevrLookOutfitHasHead(2) && !gevrLookOutfitHasHead(1) && !gevrLookOutfitHasHead(0));
+
+    /* the models a look gives */
+    gevrLookModels(2, 0, 0, &body, &head); CHECK(body == 2 && head == 4);   /* the character's own */
+    gevrLookModels(2, 1, 0, &body, &head); CHECK(body == 0 && head == 4);   /* the tuxedo, his own head */
+    gevrLookModels(1, 1, 0, &body, &head); CHECK(body == 0 && head == 3);   /* Natalya in the tuxedo: its wearer's head */
+    gevrLookModels(2, 0, 3, &body, &head); CHECK(body == 2 && head == 5);   /* a head chosen */
+    gevrLookModels(2, 2, 2, &body, &head); CHECK(body == 1);                /* an outfit with its own head keeps it */
+    gevrLookModels(9, 0, 0, &body, &head); CHECK(body == 0 && head == 3);   /* no such character: the first */
+
+    /* this screen's seats: their saved look, a value past the lists the character's own */
+    VrMpOutfit[1] = 2; VrMpHead[1] = 0;
+    CHECK(gevrLookBody(1, 0) == 1 && gevrLookHeight(1, 0) == 0.96f && gevrLookGender(1, 0) == 1);
+    CHECK(gevrLookLoadedKey(1) == gevrLookKey(1) && gevrLookKey(1) == 2);
+    VrMpHead[1] = 2; CHECK(gevrLookLoadedKey(1) != gevrLookKey(1));   /* a change: the body is rebuilt */
+    VrMpOutfit[2] = 4; VrMpHead[2] = 99; gevrLookOf(2, &o, &h); CHECK(o == 0 && h == 0);
+    CHECK(gevrLookBody(2, 3) == 2 && gevrLookHead(2, 3) == 5 && gevrLookHeight(2, 3) == 1.1f);
+    gevrLookOf(7, &o, &h); CHECK(o == 0 && h == 0);   /* no fifth seat offline */
+
+    /* online: the lobby slot's, not this screen's */
+    s_online = 1; s_slotOutfit[5] = 1; s_slotHead[5] = 2; VrMpOutfit[1] = 3;
+    CHECK(gevrLookBody(5, 3) == 0 && gevrLookHead(5, 3) == 4 && gevrLookHeight(5, 3) == 1.0f);
+    gevrLookOf(1, &o, &h); CHECK(o == 0 && h == 0);
+    puts("PASS: the look's lists, names, models, seats and slots");
+    return 0;
+}

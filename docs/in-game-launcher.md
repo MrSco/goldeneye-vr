@@ -402,12 +402,83 @@ and options live in the game's menus. One release at the end.
      many seeds), `test_mpmusic_tracks.py` (the list is exactly the pool,
      each once, named), `test_mpmusic_play.py` (Practice on Bunker II with
      Citadel, Random and the level's own: the track that really starts).
-   - **Next:** custom characters and photos (step 6).
+   - **Next:** photos (step 6b); Head and Outfit are done (6a).
    - Then delete the launcher frame (what remains: Add your ROM and the
      save check's question), rename the rest of `vr_launcher.cpp`.
    - Not yet in the game: the unranked warning at START (ghost race, the
      speedrun timer), the failed-campaign note, the crash report offer.
-6. Custom characters and photos.
+6. **Custom characters and photos** (decision 7; GE32's FACE, HEAD and
+   OUTFIT pages, from the owner's screenshots). A player's *look* is an
+   outfit and a head on top of their character: "Outfit: Character" and
+   "Head: Character" keep the character's own, as today.
+   - **The lists are ours** (GE32's rules aren't in its strings). Outfits:
+     the 33 bodies GoldenEye's multiplayer characters wear, in the
+     character table's order, each named and pictured as its first
+     character ("Mishkin", the "?" silhouette when it has no portrait).
+     Heads: the heads of characters whose body has none (33), named
+     for the model ("Dave", "Brosnan (Boiler)"). An outfit that carries
+     its own head (Natalya, Jaws, ...; hasHead) shows "Head: Outfit's
+     own". Height and voice follow the outfit's character; a head
+     changes only the head.
+   - **6a: Head and Outfit. Done (2026-12-04).**
+     - The lists (`src/game/gevr_look.c`): outfits are the distinct bodies
+       in the character table's order (33 in GoldenEye). Heads are the
+       distinct heads of characters whose body has none (33). They are
+       named from the model file ("CheadbrosnanboilerZ": Brosnan (Boiler)),
+       and a hack's own table gives its own lists. 0 keeps the
+       character's own.
+     - Saved per seat (MpOutfit, MpHead; Guest2Outfit...), synced with
+       the settings.
+     - Online, the look travels in the lobby slot (two bytes; the lobby
+       state is now 538 bytes at eight players). A client asks the host
+       once per change (NET_MSG_LOBBY_LOOK, 73; the release bumps the
+       protocol). A change mid-match rebuilds the body as a character
+       change does (`gevrNetBodyFollowsCharacter`).
+     - `front.c` get_player_mp_char_body/head/height/gender read it, so
+       every mode that dresses players from the character table wears it:
+       online and local split screen (each seat its own). A one-human match dresses its own player as the solo Bond
+       (`gevrSoloBondBodyHead`, as before); others see the look.
+     - Pages: the first page's **Face** row opens FACE (Player when
+       several seats, Head, Outfit). It has a 3D preview: the look stands
+       unarmed (ANIM_idle_unarmed) and turns, framed head to thigh as
+       GE32's, loaded as the cast screen loads its actor and drawn as
+       title.c's Bond (`frontLookPreviewDraw`). Head and Outfit open
+       GE32's grids: 8 by 3 portraits a page, an "Own" tile first, the
+       pointed one's name below, "More 1/2".
+     - Traps found: the portraits are intensity textures (drawn with
+       FADEA their darks were see-through); a draw that sets its own
+       combiner must hand the text's back (`microcode_constructor`); on a
+       wide screen the pillarboxed front end squeezes 2D draws and
+       vertices but not a viewport, so the preview maps its box into the
+       4:3 middle with the aspect mode off.
+     - Tests: `test_look.py` (the lists, names, models, seats and slots
+       on a small table), `net_core_native` test_core_look (the slot,
+       the message, its refusals, the client's ask once per change),
+       `test_face_page.py` (the pages played: the preview, both grids,
+       the saved choices, clean labels, the figure centred on 16:9),
+       `test_look_sync.py` (two copies: the joiner's look on both, the
+       body changed, each player dressed the same).
+     - Not yet: Front photo, Side photo and Others' faces (6b, 6c);
+       co-op's partner unchecked.
+   - **6b: Photos** (Perfect Dark's Perfect Head: a front and a side
+     photo on the head). Choose a picture with the platform's picker
+     (the ROM picker's). Line the face up (move, zoom, PD's camdraw
+     page), then keep it as two small full-colour images in the save
+     folder. Drawn by projecting the front photo onto the head's
+     front-facing triangles and the side photo onto its sides, in
+     place of the head's own texture (fast3d texture override).
+     - The front photo is your **portrait** wherever your look is
+       pictured: the FACE page, the Head grid's first tile, the
+       character page's tile and the lobby. Without a photo, the
+       character's own portrait (or GoldenEye's "?").
+     - The photos **sync with the settings** (owner, 2026-12-04): the
+       cross-platform sync (Drive) and iCloud carry them as they carry
+       the saves. Head and Outfit are settings lines (MpOutfit, MpHead)
+       and sync already.
+   - **6c: Photos over the match connection.** Chunked reliable
+     messages when a player joins or changes them, cached per slot,
+     never stored on a server. "Others' faces: Show" (default) or Hide
+     (others' photos not drawn, their heads their own).
 7. **Sync on the web** (owner, 2026-12-03: every platform has the same
    features): the cross-platform sync's Google Drive, which the web build
    lacks (`gevr_sync.h` stubs it out), with a browser transport.

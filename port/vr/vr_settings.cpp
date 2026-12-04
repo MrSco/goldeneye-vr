@@ -511,8 +511,11 @@ extern "C" void vrSettingsSave(void)
     for (int g = 0; g < 3; g++) {
         iniPrintf(f, "Guest%dName=%s\n", g + 2, VrGuestName[g]);
         iniPrintf(f, "Guest%dChr=%d\n", g + 2, VrGuestChr[g]);
+        iniPrintf(f, "Guest%dOutfit=%d\nGuest%dHead=%d\n", g + 2, VrMpOutfit[g + 1], g + 2, VrMpHead[g + 1]);
         for (int k = 0; k < 4; k++) iniPrintf(f, "Guest%dLoadout%d=%d\n", g + 2, k + 1, VrGuestLoadout[g][k]);
     }
+    iniPrintf(f, "; Your look over your character: 0 the character's own, else an outfit or a head of the FACE page's lists.\n");
+    iniPrintf(f, "MpOutfit=%d\nMpHead=%d\n", VrMpOutfit[0], VrMpHead[0]);
     iniPrintf(f, "; The multiplayer page's last choices. MpStage is the level id; the sets,\n");
     iniPrintf(f, "; scenario, length and health are the launcher's list positions; the guns are\n");
     iniPrintf(f, "; item ids; the favorites are bitmasks over the stage and weapon-set lists.\n");
@@ -1164,6 +1167,8 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "MpStage") == 0) VrMpStage = ival;
             else if (strcmp(key, "MpWeaponSet") == 0) VrMpWeaponSet = ival;
             else if (strcmp(key, "MpChr") == 0) VrMpChr = ival;
+            else if (strcmp(key, "MpOutfit") == 0) VrMpOutfit[0] = ival >= 0 && ival <= 64 ? ival : 0;
+            else if (strcmp(key, "MpHead") == 0) VrMpHead[0] = ival >= 0 && ival <= 64 ? ival : 0;
             else if (strcmp(key, "MpVisibility") == 0) VrMpVisibility = ival < 0 ? 0 : ival > 2 ? 2 : ival;
             else if (strcmp(key, "MpVrOnly") == 0) VrMpVrOnly = ival != 0;
             else if (strcmp(key, "MpHideFlat") == 0) VrMpHideFlat = ival != 0;
@@ -1220,6 +1225,10 @@ extern "C" void vrSettingsLoad(void)
                     VrGuestName[g][strcspn(VrGuestName[g], "\r\n")] = '\0';
                 } else if (strcmp(rest, "Chr") == 0) {
                     VrGuestChr[g] = ival >= 0 ? ival : 0;
+                } else if (strcmp(rest, "Outfit") == 0) {
+                    VrMpOutfit[g + 1] = ival >= 0 && ival <= 64 ? ival : 0;
+                } else if (strcmp(rest, "Head") == 0) {
+                    VrMpHead[g + 1] = ival >= 0 && ival <= 64 ? ival : 0;
                 } else if (strncmp(rest, "Loadout", 7) == 0 && rest[7] >= '1' && rest[7] <= '4') {
                     VrGuestLoadout[g][rest[7] - '1'] = ival;
                 }
