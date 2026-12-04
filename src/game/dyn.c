@@ -340,6 +340,19 @@ void dynSwapBuffers(void) {
     g_GfxActiveBufferIndex = (g_GfxActiveBufferIndex ^ 1);
     g_GfxRequestedDisplayList = FALSE;
     g_GfxMemPos = g_VtxBuffers[g_GfxActiveBufferIndex];
+#ifdef GEVR
+    {
+        /*
+         * reports #56: this buffer starts over, and a picture drawn from it
+         * (the death blood mask, a fresh one each step) goes from the
+         * renderer's cache with it, or each stays there for good.
+         */
+        extern void videoFrameMemoryReused(s32 index, const void *start, const void *end);
+
+        videoFrameMemoryReused(g_GfxActiveBufferIndex, g_VtxBuffers[g_GfxActiveBufferIndex],
+            g_VtxBuffers[g_GfxActiveBufferIndex + 1]);
+    }
+#endif
 }
 
 void dynRemovedFunc(Gfx *gdl) {

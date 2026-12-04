@@ -1014,6 +1014,46 @@ void gfx_texture_cache_clear() {
 	extTexFree();
 }
 
+/*
+ * reports #56: the game's per-frame memory - dyn.c's two aux buffers, each
+ * started over every other frame - holds a picture for a frame or two: the
+ * death blood mask (blood_animation.c) takes a fresh buffer at every step of
+ * its run. The cache keeps an upload for each address a picture was read
+ * from, and nothing dropped the ones left behind: about 120 a death, never
+ * drawn again. With an HD pack matching the mask each was an HD upload, and a
+ * Quest 2's graphics memory ran out in ten minutes of a bots match (the
+ * game's own memory flat, then the watchdog's 8 s stall). A buffer that starts
+ * over drops what was read from it - only when something was, so most frames
+ * cost two compares at a miss and none at a hit.
+ */
+struct GfxFrameMemory {
+    const uint8_t *lo = nullptr, *hi = nullptr;
+    bool read = false;
+};
+static GfxFrameMemory s_tcFrameMemory[2];
+
+/* a miss read its picture from a buffer: drop it when that buffer starts over */
+static void gfx_frame_memory_note(GfxFrameMemory *slots, int count, const uint8_t *at) {
+    for (int i = 0; i < count; i++) {
+        if (at >= slots[i].lo && at < slots[i].hi) {
+            slots[i].read = true;
+        }
+    }
+}
+
+/* the buffer in `slot` starts over at [lo, hi): true with the range to drop
+ * (its last one: a new stage's buffers may lie elsewhere) when a picture was read from it */
+static bool gfx_frame_memory_reuse(GfxFrameMemory &slot, const uint8_t *lo, const uint8_t *hi,
+                                   const uint8_t **dropLo, const uint8_t **dropHi) {
+    const bool drop = slot.read;
+    *dropLo = slot.lo;
+    *dropHi = slot.hi;
+    slot.lo = lo;
+    slot.hi = hi;
+    slot.read = false;
+    return drop;
+}
+
 static bool gfx_texture_cache_lookup(int i, const TextureCacheKey& key) {
     GevrProfileSection profile(GEVR_TIME_TEX_LOOKUP);
     TextureCacheMap::iterator it = gfx_texture_cache.map.find(key);
@@ -1050,6 +1090,7 @@ static bool gfx_texture_cache_lookup(int i, const TextureCacheKey& key) {
     }
 #ifdef GEVR
     s_gevrTcMisses++;
+    gfx_frame_memory_note(s_tcFrameMemory, 2, key.texture_addr);   // reports #56: from per-frame memory?
     gevrFrameTimingCounters(0,0,1,0,0,1);
 #endif
 
@@ -1197,6 +1238,18 @@ void gfx_texture_cache_delete_range(const uint8_t *lo, const uint8_t *hi) {
                                      [&](const std::pair<int, TpJob> &up) { return inside(up.second.key.texture_addr); }),
                       s_tpUploads.end());
 #endif
+}
+
+/* dyn.c's aux buffer `index` starts over at [lo, hi) (dynSwapBuffers): the
+ * pictures read from it are gone (reports #56, s_tcFrameMemory above) */
+void gfx_texture_cache_frame_memory(int index, const uint8_t *lo, const uint8_t *hi) {
+    const uint8_t *dropLo, *dropHi;
+    if (index < 0 || index >= 2) {
+        return;
+    }
+    if (gfx_frame_memory_reuse(s_tcFrameMemory[index], lo, hi, &dropLo, &dropHi)) {
+        gfx_texture_cache_delete_range(dropLo, dropHi);
+    }
 }
 
 

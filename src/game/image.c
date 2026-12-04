@@ -2413,6 +2413,18 @@ void texInitPool(struct texpool *arg0, u8 *arg1, s32 arg2)
      * the mine's switch table - a crash on the first thrown mine.
      */
     arg1 = (u8 *)(((uintptr_t) arg1 + 7) & ~(uintptr_t) 7);
+    {
+        /*
+         * reports #56: the pool starts over, so every picture it held is gone.
+         * texLoad drops only the upload at the address it loads to, and a
+         * different model's layout leaves the earlier one's uploads at the
+         * addresses it does not reuse, for good (a weapon buffer is set up
+         * again at every switch, the look page's preview at every change).
+         */
+        extern void videoFreeCachedTextureRange(const void *start, const void *end);
+
+        videoFreeCachedTextureRange(arg1, endbuf);
+    }
 #endif
     arg0->start = arg1;
 	arg0->end = (struct tex *)endbuf;
