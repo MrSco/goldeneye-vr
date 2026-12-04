@@ -20,7 +20,8 @@ fails the run unless --allow-skips (a machine without the assets).
 
 A test whose source has the line GAME_PORT_MARK hosts on the game's one port (27007,
 net_protocol.h GEVR_DEFAULT_PORT): those run one at a time, else two hosting at once
-fail by chance ("Failed to create ENet host").
+fail by chance ("Failed to create ENet host"). The turn is a file lock in the system's
+temp folder (GamePort), so runs from other checkouts on this computer wait too.
 """
 import argparse
 import os
@@ -34,6 +35,44 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 GAME_PORT_MARK = "# gevr_run_tests: hosts on the game's port"
+
+
+class GamePort:
+    """The game's port, one hosting test at a time on this computer: this run's threads
+    (a lock) and other runs, other checkouts' too (a byte locked in a shared file)"""
+
+    def __init__(self):
+        self.threads = threading.Lock()
+        self.path = Path(tempfile.gettempdir()) / "gevr-game-port.lock"
+
+    def __enter__(self):
+        self.threads.acquire()
+        self.file = open(self.path, "a+b")
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    self.file.seek(0)
+                    msvcrt.locking(self.file.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(self.file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except OSError:
+                time.sleep(2)   # another run's hosting test: its turn first
+
+    def __exit__(self, *exc):
+        try:
+            if os.name == "nt":
+                import msvcrt
+                self.file.seek(0)
+                msvcrt.locking(self.file.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.file.fileno(), fcntl.LOCK_UN)
+        finally:
+            self.file.close()
+            self.threads.release()
 # the asset files, by the variable each test reads (port/tests)
 ASSETS = {
     "GEVR_GE_ROM": "007 - GoldenEye.z64",
@@ -117,19 +156,14 @@ def main():
         print("the tests need these (or --allow-skips)")
         return 1
 
-    port = threading.Lock()   # the game's port: one hosting test at a time
+    port = GamePort()   # the game's port: one hosting test at a time
 
     def run(test):
         log = logs / (test.stem + ".log")
-        hosts = GAME_PORT_MARK in test.read_text(encoding="utf-8", errors="replace")
-        if hosts:
-            port.acquire()
-        start = time.monotonic()
-        try:
-            return run_one(test, log, start)
-        finally:
-            if hosts:
-                port.release()
+        if GAME_PORT_MARK in test.read_text(encoding="utf-8", errors="replace"):
+            with port:
+                return run_one(test, log, time.monotonic())
+        return run_one(test, log, time.monotonic())
 
     def run_one(test, log, start):
         with open(log, "wb") as out:
