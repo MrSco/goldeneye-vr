@@ -430,8 +430,21 @@ pause window's Match tab, the ON/OFF value makes it a toggle by itself.
   so those rooms' ways in are probably most of the rest (not yet checked pad by
   pad). One ground-floor room has no scanned way in.
 
-**Still open in step 3:** react to the reference-space-change event (a recentre or
-a Guardian change moves the play space under the house).
+**A recentre keeps the house on the room** (`gevr_house.c` play-space frames):
+- The play space is LOCAL_FLOOR, so a recentre (or a Guardian change) moves its
+  origin. The reference-space-change event's pose (the new origin in the old
+  space) is queued and applied from its changeTime, as the screen's is.
+- Each scan keeps the frame it was read in, and so does the round's copy. The head
+  maps into the house through both, and the head lock's yaw subtracts the turn
+  between them. An event without a pose is logged; the house is then out of line
+  until the next scan.
+- `test_house` checks the math: a point fixed in the room keeps its house metres
+  through two moves, a fixed direction keeps its heading, and the rotation turns
+  the way OpenXR's yaw does.
+- Not yet seen on the headset: a recentre needs the Meta button held, which adb
+  cannot do.
+
+Step 3 is done apart from that headset check.
 
 ## Open questions and risks
 
