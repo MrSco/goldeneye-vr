@@ -690,6 +690,11 @@ void netPlayerSyncAfterTick(s32 playernum) {
                 extern void gevrCtfHudText(s32 slot, char *text, u32 size, s32 narrow);
                 gevrCtfHudText(local_slot,notice,sizeof(notice),gevrLocalViewCount()>=3);
             }
+            if(!notice[0]) {
+                /* Search and destroy's: the round, the hold, the bomb's clock, the way to the sites (gevr_snd.c) */
+                extern void gevrSndHudText(s32 slot, char *text, u32 size, s32 narrow);
+                gevrSndHudText(local_slot,notice,sizeof(notice),gevrLocalViewCount()>=3);
+            }
             {
                 /* the headset has no START: its Menu opens the Multiplayer Options folder in the warmup */
                 extern s32 g_gevrStereo;

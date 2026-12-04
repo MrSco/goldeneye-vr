@@ -55,6 +55,7 @@ static const char *const s_scenarios[] = {
     "Oddjob Hats",            /* GE32's: the throwing knives, drawn as Oddjob's hat */
     "Catch Oddjob",           /* GE32's: rounds, one player Oddjob, the rest after him */
     "Capture the Flag",       /* GE32's: two sides, a flag each (net_ctf.h) */
+    "Search and Destroy",     /* GE32's: rounds, red plants a bomb at A or B, blue defuses it (net_snd.h) */
 };
 
 /* front.c multi_game_lengths */

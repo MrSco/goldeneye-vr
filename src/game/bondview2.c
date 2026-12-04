@@ -17833,10 +17833,12 @@ void bondviewMovePlayerUpdateViewport(s8 stick_x, s8 stick_y, u16 buttons)
         extern void gevrGunGameTick(void);   /* mp_weapon.c: Gun Game's gun follows the player's rung */
         extern void gevrCatchTick(void);     /* gevr_catch.c: Catch Oddjob's rounds; Oddjob unarmed */
         extern void gevrCtfTick(void);       /* gevr_ctf.c: Capture the flag's host step and flags */
+        extern void gevrSndTick(void);       /* gevr_snd.c: Search and destroy's rounds, holds and bomb */
 
         gevrGunGameTick();
         gevrCatchTick();
         gevrCtfTick();
+        gevrSndTick();
     }
     /* the ghost race (gevr_ghost.c): this tick of the run recorded, the ghost posed */
     if (getPlayerCount() == 1)
@@ -19186,7 +19188,7 @@ static void mp_respawn_handler_internal(s32 forced_pad, f32 forced_theta)
     else if ((getPlayerCount() >= 2) && (startpadcount > 0))
     {
 #ifdef GEVR
-        /* Capture the flag: a pad on the player's own side (gevr_ctf.c) */
+        /* Capture the flag, Search and destroy: a pad on the player's own side (gevr_ctf.c) */
         extern s32 gevrCtfRespawnPad(void);
 
         var_v1 = gevrCtfRespawnPad();
@@ -19362,6 +19364,14 @@ void mp_respawn_handler(void)
 {
     mp_respawn_handler_internal(-1, 0.0f);
 }
+
+#ifdef GEVR
+/* Search and destroy's round (gevr_snd.c): everyone back on their side, alive or not, past its hold on the dead */
+void mp_respawn_handler_round(void)
+{
+    mp_respawn_handler_internal(-1, 0.0f);
+}
+#endif
 
 void mp_respawn_handler_net(s32 pad_index, f32 theta)
 {
@@ -24501,9 +24511,10 @@ Gfx *gevrDrawReturnPrompt(Gfx *gdl)
 /* Respawn may skip the subsequent blood/fade wait, but the falling body must
  * have time to play. Otherwise an owner can respawn before sending a dead pose. */
 #ifdef GEVR
+extern s32 gevrSndHoldsDead(void);   /* gevr_snd.c: Search and destroy's dead wait for the next round */
 static s32 gevrOnlineRespawnReady(struct player *pl)
 {
-    return pl->bonddead && !pl->startnewbonddie
+    return pl->bonddead && !pl->startnewbonddie && !gevrSndHoldsDead()
         && modelGetAnimEndFrame(&pl->model) > 0
         && modelGetAnimFrame(&pl->model) >= modelGetAnimEndFrame(&pl->model);
 }
@@ -24824,7 +24835,7 @@ Gfx *maybe_mp_interface(Gfx *gdl)
                         {
                             if (
 #ifdef GEVR
-                                (netIsActive() && gevrNetOwnsSlot(get_cur_playernum())) ||
+                                (netIsActive() && gevrNetOwnsSlot(get_cur_playernum()) && !gevrSndHoldsDead()) ||
 #endif
                                 joyGetButtons(get_cur_playernum(), 0xB000)
 #ifdef GEVR

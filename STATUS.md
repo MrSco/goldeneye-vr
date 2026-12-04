@@ -51,12 +51,14 @@ for its item 3 (guards going braindead with players far apart, not reproduced).
 
 **Batch in progress:** t3/mobile-safari-touch-support (unpushed; plan and
 decisions in docs/in-game-launcher.md): Safari, web touch, the launcher in the
-game's menus, Practice, Gun Game, Oddjob Hats, Catch Oddjob and Capture the
-flag (scenarios 10-13, NET_MSG_CATCH_STATE and NET_MSG_CTF_STATE: the release
-must bump the protocol), bots' thrown and launched weapons (and their throwing
+game's menus, Practice, Gun Game, Oddjob Hats, Catch Oddjob, Capture the
+flag and Search and destroy (scenarios 10-14, NET_MSG_CATCH_STATE,
+NET_MSG_CTF_STATE, NET_MSG_SND_STATE and NET_MSG_SND_ACT: the release must
+bump the protocol), bots' thrown and launched weapons (and their throwing
 knives and grenades thrown again: the throw waits for the trigger's release),
 an owner's reported death past the damage rules, team sides that balance
-themselves (a pick only if it stays even). Next: Search and destroy.
+themselves (a pick only if it stays even). Next: perhaps a PD music picker,
+then characters and photos.
 
 **Not headset-verified in 0.5.34:** the VR spectator's beam, statue hold and
 arms (the arm has one open pose, no grip curl; Bean's HD arm may keep the

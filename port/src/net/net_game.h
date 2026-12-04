@@ -133,6 +133,20 @@ int netCtfPlaying(void);
 const NetCtfState *netCtfState(void);
 void netCtfOfferBases(const float red[3], const float blue[3]);
 void netCtfHostStep(const NetCtfPlayer *players, int n);
+/* Search and destroy (net_snd.h): the scenario; the rounds running (the match
+ * on); the host's state, every machine's, and the phase's time left; the sites
+ * where none are set yet; the host's step and its ruling on a done plant or
+ * defuse; a client asking it; the host taking a client's ask (gevr_snd.c) */
+#include "net_snd.h"
+int netSndScenario(void);
+int netSndPlaying(void);
+const NetSndState *netSndState(void);
+uint32_t netSndMsLeft(void);
+void netSndOfferSites(const float a[3], const float b[3]);
+void netSndHostStep(const NetSndPlayer *players, int n);
+int netSndHostAct(int slot, int team, int act, const float pos[3], float slack);
+void netSndAsk(int slot, int act, const float pos[3]);
+int netSndTakeAsk(int slot);
 int netCountdownSecondsLeft(void);
 void netHostContinue(void);
 void netHostReturnToLobby(void);

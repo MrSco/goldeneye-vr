@@ -21,6 +21,7 @@
 #include "game/stan.h"
 #include "game/gevr_bot.h"
 #include "game/gevr_ctf.h"
+#include "game/gevr_snd.h"
 #ifdef GEVR
 #include <stdlib.h>
 #include <string.h>
@@ -1106,6 +1107,7 @@ void bondviewLoadSetupIntroSection(void)
     if (get_cur_playernum() == 0)
     {
         gevrCtfStageLoaded();   /* the last stage's flag objects are gone */
+        gevrSndStageLoaded();   /* and its bomb */
     }
     sysLogPrintf(LOG_NOTE, "stage: intro cams=%d pads=%d swirl=%p cam0=%p spawnstan=%p",
         g_SetupIntroCameraCount, startpadcount, (void *)g_IntroSwirl,
@@ -1153,7 +1155,7 @@ void bondviewLoadSetupIntroSection(void)
 
             if (netIsActive())
             {
-                /* Capture the flag: the side's own pads (gevr_ctf.c), the same on every headset */
+                /* Capture the flag, Search and destroy: the side's own pads (gevr_ctf.c), the same on every headset */
                 s32 ctfshare;
                 s32 ctfpad = gevrCtfStartPad(get_cur_playernum(), &ctfshare);
 

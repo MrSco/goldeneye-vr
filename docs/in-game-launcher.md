@@ -337,8 +337,51 @@ and options live in the game's menus. One release at the end.
      bot's side only if that keeps it even. Tests: `net_core_native`
      test_core_team_balance, `test_ctf_sync.py` (the two copies are
      placed red and blue, the joiner's ask for red is refused).
-   - **Next: Search and destroy** (GE32's strings: plant at A or B, defuse,
-     rounds), and perhaps a PD music picker for Practice's Music row.
+   - **Done: Search and destroy** (GE32's strings: plant at A or B,
+     defuse, rounds; the rest is ours). Scenario 14 (`net_rules.h`
+     NET_SCENARIO_SND), team play like Capture the flag, with rounds won
+     as the score (`netTeamScore`). Red attacks and blue defends every
+     round, so the sides never swap. The sides, starts and respawns are
+     CTF's (`gevrSidesBases`, `gevrSidesPads`, shared). The sites are the
+     two start pads farthest apart on the defenders' half, A the one
+     nearer red. If that half has fewer than two pads, any two pads except
+     red's base are used. The online pad list grows with the player count,
+     so the sites change with it but agree on every machine. The rules
+     (`net_snd.h`, pure): 3 s to get ready (no plant, nobody eliminated),
+     120 s to plant, 40 s on the bomb, 5 s on the result. Red wins when
+     blue is all dead (planted or not) or the bomb goes off. Blue wins
+     when red is all dead before a plant, the time runs out unplanted, or
+     the bomb is defused. A side with nobody on it is never eliminated.
+     Holding the use button (the game's B: E on the keyboard, B on a pad
+     or Touch, USE on the web pad) plants within 3 m of a site, taking 3 s,
+     or defuses within 1.5 m of the bomb, taking 6 s. The hold is timed on
+     the player's own machine. A joiner's machine then asks the host
+     (NET_MSG_SND_ACT), which checks its own copy of that player with
+     1.5 times the reach. The host's players and bots act at once. The
+     host sends the state (NET_MSG_SND_STATE, on each change and every
+     2 s). The dead wait for the next round: at its start each machine
+     respawns the players it owns, on their side. The bomb is GoldenEye's
+     bomb case (PchrbombcaseZ, twice its size, lying on the floor, its
+     bounds lifting it out). When it goes off, the grenade's blast plays
+     on every screen with its damage off, since the round is already
+     decided. The line along the top: "ROUND 2    RED 1 - 0 BLUE", then the
+     side's task, the clock with the sites' way and distance, "HOLD B TO
+     PLANT", "PLANTING 48%", "BOMB PLANTED AT A 0:34 3m AHEAD", "ROUND
+     LOST - bomb defused", "DEAD - you're back next round". Bots: the
+     attackers make for the round's site (B in odd rounds, A in even) and stand on
+     it to plant, then guard the bomb. Each defender guards one site; once
+     the bomb is down they go to it and stand on it to defuse. Test hook:
+     the script's "pad b MS" holds B. Tests: `net_core_native`
+     test_core_snd (the rules, the message sizes), `test_multiplayer.py`
+     test_snd_rules, `test_snd_play.py` (seven bots for three rounds in
+     order, scored, everyone back each round, nobody twice; a warped plant
+     at A, the bomb drawn, the round over, the host back), and
+     `test_snd_sync.py` (two copies: the host plants, the joiner defuses
+     through the host, every event on both). Found on the way: the online
+     sync tests' "the host hosts" check passed on the title demo's stage
+     load when hosting had failed (port 27007 taken). They now need the
+     host's "hosted on port" line.
+   - **Next:** perhaps a PD music picker for Practice's Music row.
    - Then delete the launcher frame (what remains: Add your ROM and the
      save check's question), rename the rest of `vr_launcher.cpp`.
    - Not yet in the game: the unranked warning at START (ghost race, the

@@ -1357,7 +1357,8 @@ EXPORT int test_core_oddjob_hats(void) {
     const int mode=VrMpMode,scenario=VrMpScenario,weapons=VrMpWeaponSet,length=VrMpLength,stage=VrMpStage,cheats=VrPracticeCheats;
     fixture(0);
     VrMpMode=NET_MODE_DEATHMATCH;VrMpScenario=0;VrMpWeaponSet=4;VrMpLength=5;VrMpStage=34;VrPracticeCheats=0;
-    /* the Practice page: before Catch Oddjob, before Capture the flag, the scenarios' last; the knives, the length kept */
+    /* the Practice page: before Catch Oddjob, Capture the flag and Search and destroy, the scenarios' last; the knives, the length kept */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_SND);
     CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_CTF);
     CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_CATCH_ODDJOB);
     VrMpLength=5;VrMpWeaponSet=4;
@@ -1386,7 +1387,8 @@ EXPORT int test_core_catch_oddjob(void) {
     const int mode=VrMpMode,scenario=VrMpScenario,weapons=VrMpWeaponSet,length=VrMpLength,stage=VrMpStage,cheats=VrPracticeCheats;
     fixture(0);
     VrMpMode=NET_MODE_DEATHMATCH;VrMpScenario=0;VrMpWeaponSet=4;VrMpLength=5;VrMpStage=34;VrPracticeCheats=0;
-    /* the Practice page: before Capture the flag, the scenarios' last; the host's weapons, time limits only */
+    /* the Practice page: before Capture the flag and Search and destroy, the scenarios' last; the host's weapons, time limits only */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_SND);
     CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_CTF);
     CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_CATCH_ODDJOB && !strcmp(netScenarioName(VrMpScenario),"Catch Oddjob"));
     CHECK(VrMpWeaponSet==4 && netPracticeStep(CFG_WEAPON_SET,1) && VrMpWeaponSet!=4);
@@ -1458,7 +1460,8 @@ EXPORT int test_core_ctf(void) {
     const int mode=VrMpMode,scenario=VrMpScenario,weapons=VrMpWeaponSet,length=VrMpLength,stage=VrMpStage,cheats=VrPracticeCheats;
     fixture(0);
     VrMpMode=NET_MODE_DEATHMATCH;VrMpScenario=0;VrMpWeaponSet=4;VrMpLength=0;VrMpStage=27;VrPracticeCheats=0;
-    /* the Practice page: the scenarios' last; teams, a deathmatch's lengths */
+    /* the Practice page: before Search and destroy, the scenarios' last; teams, a deathmatch's lengths */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_SND);
     CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_CTF && !strcmp(netScenarioName(VrMpScenario),"Capture the Flag"));
     CHECK(netScenarioHasTeams(NET_SCENARIO_CTF) && !netScenarioFixedTeams(NET_SCENARIO_CTF) && netGameScenario(NET_SCENARIO_CTF)==5);
     /* the sides: the host's count halved, red the odd one; a side of one is enough */
@@ -1556,6 +1559,156 @@ EXPORT int test_core_ctf(void) {
     VrMpMode=mode;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpLength=length;VrMpStage=stage;VrPracticeCheats=cheats;
     return 0;
 }
+/* Search and destroy (net_snd.h): the rules alone, then the host's round, its message and a client's ask */
+static NetSndPlayer snd_at(int team,float x,float y,float z) { NetSndPlayer p={1,1,(uint8_t)team,{x,y,z}};return p; }
+/* the step past a round's first seconds, everyone in */
+static void snd_to_play(NetSndState *s,NetSndPlayer *p) {
+    for (int i=0;i<4;i++) p[i].in=p[i].member=1;
+    if (s->phase==NET_SND_END) netSndStep(s,p,4,NET_SND_END_MS);
+    netSndStep(s,p,4,NET_SND_START_MS);
+}
+EXPORT int test_core_snd(void) {
+    extern int VrMpMode;
+    const int mode=VrMpMode,scenario=VrMpScenario,weapons=VrMpWeaponSet,length=VrMpLength,stage=VrMpStage,cheats=VrPracticeCheats;
+    fixture(0);
+    VrMpMode=NET_MODE_DEATHMATCH;VrMpScenario=0;VrMpWeaponSet=4;VrMpLength=0;VrMpStage=27;VrPracticeCheats=0;
+    /* the Practice page: the scenarios' last; teams split as Capture the flag's, a deathmatch's lengths */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_SND && !strcmp(netScenarioName(VrMpScenario),"Search and Destroy"));
+    CHECK(netScenarioHasTeams(NET_SCENARIO_SND) && !netScenarioFixedTeams(NET_SCENARIO_SND) && netScenarioSplitsSides(NET_SCENARIO_SND));
+    CHECK(netGameScenario(NET_SCENARIO_SND)==5 && netScenarioLengthCount(NET_SCENARIO_SND)==7 && netScenarioWeaponSet(NET_SCENARIO_SND)<0);
+    CHECK(netTeamCapacity(NET_SCENARIO_SND,5,0)==3 && netTeamCapacity(NET_SCENARIO_SND,5,1)==2 && netTeamRequiredPlayers(NET_SCENARIO_SND,2)==2);
+
+    /* the rules alone: no sites, nothing; then round 1's first seconds */
+    NetSndState s;netSndClear(&s);
+    const float A[3]={4000,100,-1000},B[3]={4000,100,1000};
+    NetSndPlayer p[4]={snd_at(0,0,100,0),snd_at(1,4000,100,0),snd_at(0,0,100,300),snd_at(1,4000,100,300)};
+    CHECK(!netSndStep(&s,p,4,16) && s.round==0 && s.phase==NET_SND_WAIT);
+    netSndSetSites(&s,A,B);
+    CHECK(netSndStep(&s,p,4,16) && s.round==1 && s.phase==NET_SND_START && s.ms==NET_SND_START_MS && s.ev==NET_SND_EV_ROUND);
+    CHECK(netSndValid(&s) && s.bomb_site==NET_SND_NONE && s.winner==NET_SND_NONE);
+    /* the first seconds: nobody is eliminated (the dead are still coming back), nothing planted */
+    p[1].in=p[3].in=0;CHECK(!netSndStep(&s,p,4,1000) && s.phase==NET_SND_START && s.ms==NET_SND_START_MS-1000);
+    CHECK(!netSndPlant(&s,0,NET_SND_ATTACK,A,1.0f) && netSndActionAt(&s,NET_SND_ATTACK,A)==0);
+    p[1].in=p[3].in=1;
+    CHECK(netSndStep(&s,p,4,2000) && s.phase==NET_SND_PLAY && s.ms==NET_SND_ROUND_MS);
+    /* where an attacker may plant: in a site's reach, on its floor; a defender never */
+    const float nearA[3]={4200,150,-1100},out[3]={4310,100,-1000},below[3]={4000,-200,-1000};
+    CHECK(netSndActionAt(&s,NET_SND_ATTACK,nearA)==NET_SND_ACT_PLANT && netSndActionAt(&s,NET_SND_DEFEND,nearA)==0);
+    CHECK(netSndActionAt(&s,NET_SND_ATTACK,B)==NET_SND_ACT_PLANT && netSndSiteAt(&s,B,1.0f)==1);
+    CHECK(netSndActionAt(&s,NET_SND_ATTACK,out)==0 && netSndActionAt(&s,NET_SND_ATTACK,below)==0);
+    CHECK(!netSndPlant(&s,1,NET_SND_DEFEND,nearA,1.0f) && !netSndPlant(&s,0,NET_SND_ATTACK,out,1.0f) && s.phase==NET_SND_PLAY);
+    CHECK(netSndSiteAt(&s,out,NET_SND_SLACK)==0);   /* the host's check: its copy a little behind still counts */
+    /* planted at A: the bomb's clock, once a round, defusable by a defender beside it */
+    CHECK(netSndPlant(&s,2,NET_SND_ATTACK,nearA,1.0f) && s.phase==NET_SND_PLANTED && s.bomb_site==0 && s.ms==NET_SND_BOMB_MS);
+    CHECK(s.ev==NET_SND_EV_PLANTED && s.ev_slot==2 && s.bomb[0]==4200 && s.bomb[1]==150 && netSndValid(&s));
+    CHECK(!netSndPlant(&s,0,NET_SND_ATTACK,B,1.0f) && s.bomb_site==0);
+    CHECK(netSndActionAt(&s,NET_SND_DEFEND,nearA)==NET_SND_ACT_DEFUSE && netSndActionAt(&s,NET_SND_ATTACK,nearA)==0);
+    /* the attackers all dead: the bomb runs on */
+    p[0].in=p[2].in=0;CHECK(!netSndStep(&s,p,4,1000) && s.phase==NET_SND_PLANTED && s.ms==NET_SND_BOMB_MS-1000);
+    /* out of the bomb's reach, or an attacker: no defuse; a defender beside it: blue's round */
+    const float bombnear[3]={4300,150,-1100};
+    CHECK(!netSndDefuse(&s,1,NET_SND_DEFEND,A,1.0f) && !netSndDefuse(&s,0,NET_SND_ATTACK,bombnear,1.0f));
+    CHECK(netSndDefuse(&s,3,NET_SND_DEFEND,bombnear,1.0f) && s.phase==NET_SND_END && s.ms==NET_SND_END_MS);
+    CHECK(s.winner==NET_SND_DEFEND && s.result==NET_SND_R_DEFUSED && s.wins[1]==1 && s.wins[0]==0 && s.ev==NET_SND_EV_END && s.ev_slot==3);
+    CHECK(!netSndDefuse(&s,3,NET_SND_DEFEND,bombnear,1.0f) && s.wins[1]==1);   /* once */
+    /* the result shows, then round 2 begins */
+    CHECK(!netSndStep(&s,p,4,NET_SND_END_MS-1) && s.phase==NET_SND_END);
+    CHECK(netSndStep(&s,p,4,1) && s.round==2 && s.phase==NET_SND_START && s.bomb_site==NET_SND_NONE && s.ev==NET_SND_EV_ROUND);
+    snd_to_play(&s,p);CHECK(s.phase==NET_SND_PLAY);
+    /* the defenders all dead: red's round */
+    p[1].in=p[3].in=0;
+    CHECK(netSndStep(&s,p,4,16) && s.winner==NET_SND_ATTACK && s.result==NET_SND_R_DEFENDERS_DEAD && s.wins[0]==1 && s.ev_slot==NET_SND_NONE);
+    /* round 3: the attackers all dead before a plant: blue's */
+    snd_to_play(&s,p);CHECK(s.round==3 && s.phase==NET_SND_PLAY);
+    p[0].in=p[2].in=0;CHECK(netSndStep(&s,p,4,16) && s.winner==NET_SND_DEFEND && s.result==NET_SND_R_ATTACKERS_DEAD && s.wins[1]==2);
+    /* round 4: the clock runs out unplanted: blue's */
+    snd_to_play(&s,p);
+    CHECK(!netSndStep(&s,p,4,NET_SND_ROUND_MS-1) && s.phase==NET_SND_PLAY && s.ms==1);
+    CHECK(netSndStep(&s,p,4,1) && s.winner==NET_SND_DEFEND && s.result==NET_SND_R_TIME && s.wins[1]==3);
+    /* round 5: planted at B and left: it goes off, red's */
+    snd_to_play(&s,p);CHECK(netSndPlant(&s,0,NET_SND_ATTACK,B,1.0f) && s.bomb_site==1);
+    CHECK(!netSndStep(&s,p,4,NET_SND_BOMB_MS-1) && s.phase==NET_SND_PLANTED);
+    CHECK(netSndStep(&s,p,4,1) && s.winner==NET_SND_ATTACK && s.result==NET_SND_R_EXPLODED && s.wins[0]==2 && s.bomb_site==1);
+    /* round 6: planted, then the defenders all dead: red's at once */
+    snd_to_play(&s,p);CHECK(netSndPlant(&s,2,NET_SND_ATTACK,A,1.0f));
+    p[1].in=p[3].in=0;CHECK(netSndStep(&s,p,4,16) && s.result==NET_SND_R_DEFENDERS_DEAD && s.wins[0]==3);
+    /* round 7: a side with nobody on it is never eliminated: the clock runs */
+    snd_to_play(&s,p);p[1].member=p[3].member=p[1].in=p[3].in=0;
+    CHECK(!netSndStep(&s,p,4,16) && s.phase==NET_SND_PLAY && s.round==7);
+    /* a bad state is refused */
+    NetSndState bad=s;bad.phase=NET_SND_END+1;CHECK(!netSndValid(&bad));
+    bad=s;bad.phase=NET_SND_PLANTED;bad.bomb_site=NET_SND_NONE;CHECK(!netSndValid(&bad));   /* planted nowhere */
+    bad=s;bad.bomb_site=2;CHECK(!netSndValid(&bad));
+    bad=s;bad.ms=NET_SND_ROUND_MS+1;CHECK(!netSndValid(&bad));
+    bad=s;bad.winner=2;CHECK(!netSndValid(&bad));
+    bad=s;bad.result=NET_SND_R_TIME+1;CHECK(!netSndValid(&bad));
+    bad=s;bad.ev=NET_SND_EV_END+1;CHECK(!netSndValid(&bad));
+    bad=s;bad.ev_slot=8;CHECK(!netSndValid(&bad));
+
+    /* the match: sites offered, nothing played in its warmup */
+    gevrNetConfigSet(CFG_SCENARIO,NET_SCENARIO_SND);
+    s_state=NET_STATE_INGAME;s_round.config=s_lobby_state.config;s_round.lobby=0;s_phase=NET_PHASE_WARMUP;
+    netSndReset();
+    CHECK(netSndScenario() && !netSndPlaying() && !netSndState()->sites && !netCtfScenario());
+    netSndOfferSites(A,B);CHECK(netSndState()->sites && netSndState()->site[1][2]==1000);
+    const float elsewhere[3]={1,2,3};netSndOfferSites(elsewhere,elsewhere);CHECK(netSndState()->site[0][0]==4000);   /* the first kept */
+    static ENetHost snd_host;ENetPeer client={0};client.data=(void *)(uintptr_t)(1u<<2);s_host=&snd_host;s_client_peers[2]=&client;
+    for (int i=0;i<4;i++) p[i]=snd_at(i&1,0,100,i*300.0f);
+    sent_size=0;netSndHostStep(p,4);CHECK(sent_size==0 && netSndState()->round==0);   /* warmup */
+    CHECK(!netSndHostAct(0,NET_SND_ATTACK,NET_SND_ACT_PLANT,A,1.0f));
+    netTransitionRoundPhase(NET_PHASE_IN_PROGRESS);CHECK(netSndPlaying() && !netSndState()->sites);   /* afresh */
+    netSndOfferSites(A,B);
+    /* the host steps: round 1 sent at once; its clock not, but every two seconds anyway */
+    sent_size=0;netSndHostStep(p,4);
+    CHECK(netSndState()->round==1 && sent_size==63 && sent_data[6]==NET_MSG_SND_STATE);
+    sent_size=0;clock_us+=100000;netSndHostStep(p,4);CHECK(sent_size==0 && netSndMsLeft()==NET_SND_START_MS-100);
+    clock_us+=3000000;netSndHostStep(p,4);CHECK(sent_size==63 && netSndState()->phase==NET_SND_PLAY);
+    /* the host's own plant counts at once and is sent; a wrong one changes nothing */
+    sent_size=0;CHECK(!netSndHostAct(1,NET_SND_DEFEND,NET_SND_ACT_PLANT,nearA,1.0f) && sent_size==0);
+    CHECK(netSndHostAct(0,NET_SND_ATTACK,NET_SND_ACT_PLANT,nearA,1.0f) && sent_size==63 && netSndState()->phase==NET_SND_PLANTED);
+    /* a client's ask: its own slot only, kept for the host's next step */
+    unsigned char ask[32];struct netbuf b;
+    struct netbuf w={.data=ask,.size=sizeof(ask)};netbufStartWrite(&w);
+    netbufWriteU32(&w,GEVR_NET_MAGIC);netbufWriteU16(&w,GEVR_NET_VERSION);netbufWriteU8(&w,NET_MSG_SND_ACT);netbufWriteU8(&w,2);
+    netbufWriteU8(&w,NET_SND_ACT_DEFUSE);netbufWriteF32(&w,4300);netbufWriteF32(&w,150);netbufWriteF32(&w,-1100);
+    CHECK(w.wp==21);
+    netbufStartReadData(&b,ask+8,w.wp-8);netSndReceiveAsk(&client,2,&b,w.wp);
+    CHECK(netSndTakeAsk(2)==NET_SND_ACT_DEFUSE && netSndTakeAsk(2)==0);
+    ENetPeer stray={0};netbufStartReadData(&b,ask+8,w.wp-8);netSndReceiveAsk(&stray,2,&b,w.wp);CHECK(netSndTakeAsk(2)==0);
+    netbufStartReadData(&b,ask+8,w.wp-8);netSndReceiveAsk(&client,1,&b,w.wp);CHECK(netSndTakeAsk(1)==0);   /* not its slot */
+    ask[8]=3;netbufStartReadData(&b,ask+8,w.wp-8);netSndReceiveAsk(&client,2,&b,w.wp);CHECK(netSndTakeAsk(2)==0);   /* no such act */
+    ask[8]=NET_SND_ACT_DEFUSE;
+    /* ruled by the host's copy: blue's round, the score its rounds */
+    CHECK(netSndHostAct(3,NET_SND_DEFEND,NET_SND_ACT_DEFUSE,bombnear,NET_SND_SLACK) && netSndState()->phase==NET_SND_END);
+    CHECK(netTeamScore(NET_TEAM_BLUE)==1 && netTeamScore(NET_TEAM_RED)==0);
+    /* the host's message, read on a client, whose clock counts down from it */
+    unsigned char wire[128];const size_t wire_size=sent_size;memcpy(wire,sent_data,wire_size);
+    const NetSndState sent=*netSndState();
+    netSndReset();s_local_slot=2;s_server_peer=&client;CHECK(!netIsHost() && netTeamScore(NET_TEAM_BLUE)==0);
+    netbufStartReadData(&b,wire+8,wire_size-8);netSndReceive(&client,&b);
+    CHECK(!memcmp(netSndState(),&sent,sizeof(sent)) && netTeamScore(NET_TEAM_BLUE)==1 && netSndMsLeft()==NET_SND_END_MS);
+    clock_us+=1000000;CHECK(netSndMsLeft()==NET_SND_END_MS-1000);
+    clock_us+=9000000;CHECK(netSndMsLeft()==0);
+    /* the client's own step and rulings do nothing: the host's rules alone */
+    netSndHostStep(p,4);CHECK(netSndState()->round==1 && netSndState()->phase==NET_SND_END);
+    CHECK(!netSndHostAct(2,NET_SND_ATTACK,NET_SND_ACT_PLANT,A,1.0f));
+    /* the client asks; the host's slot it does not own it may not */
+    s_snd.phase=NET_SND_PLAY;
+    sent_size=0;netSndAsk(2,NET_SND_ACT_PLANT,A);CHECK(sent_size==21 && sent_data[6]==NET_MSG_SND_ACT && sent_data[7]==2 && sent_data[8]==NET_SND_ACT_PLANT);
+    sent_size=0;netSndAsk(0,NET_SND_ACT_PLANT,A);CHECK(sent_size==0);
+    /* a short, bad or stray message changes nothing */
+    netSndReset();
+    netbufStartReadData(&b,wire+8,wire_size-9);netSndReceive(&client,&b);CHECK(!netSndState()->sites);
+    wire[8+2]=NET_SND_END+1;netbufStartReadData(&b,wire+8,wire_size-8);netSndReceive(&client,&b);CHECK(!netSndState()->sites);
+    wire[8+2]=NET_SND_END;
+    netbufStartReadData(&b,wire+8,wire_size-8);netSndReceive(&stray,&b);CHECK(!netSndState()->sites);
+    memset(wire+8+8,0xff,4);netbufStartReadData(&b,wire+8,wire_size-8);netSndReceive(&client,&b);CHECK(!netSndState()->sites);   /* a NaN site */
+    /* out of the scenario: no rounds */
+    s_server_peer=NULL;s_local_slot=0;s_round.config.scenario=0;CHECK(!netSndScenario() && !netSndPlaying());
+    s_host=NULL;s_client_peers[2]=NULL;
+    VrMpMode=mode;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpLength=length;VrMpStage=stage;VrPracticeCheats=cheats;
+    return 0;
+}
 /* Practice's Scenario row: GE32's Watch bots after Normal, Watch gun game after Gun Game */
 EXPORT int test_core_practice_watch(void) {
     extern int VrMpMode;
@@ -1569,7 +1722,8 @@ EXPORT int test_core_practice_watch(void) {
     CHECK(!strcmp(netPracticeScenarioName(),netScenarioName(1)) && !(VrPracticeCheats&NET_PRACTICE_WATCH));
     CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==0 && netPracticeWatching());   /* back: Watch Bots */
     CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==0 && !netPracticeWatching());   /* Normal */
-    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_CTF && !netPracticeWatching());   /* wraps to the last */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_SND && !netPracticeWatching());   /* wraps to the last */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_CTF && !netPracticeWatching());
     CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_CATCH_ODDJOB && !netPracticeWatching());
     CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_ODDJOB_HATS && !netPracticeWatching());
     CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_GUN_GAME && netPracticeWatching());

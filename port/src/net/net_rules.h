@@ -70,22 +70,26 @@ static inline int netSameNameIsReconnect(uint32_t last_receive, uint32_t now) {
  * and 2v1), then two online team sizes past four players (protocol 16), then
  * GE32's: Gun Game (each kill the next gun of a ladder, net_match.c), Oddjob
  * Hats (throwing knives drawn as Oddjob's hat, gevr_oddjobhat.c), Catch
- * Oddjob (rounds, one player Oddjob, the rest after him, gevr_catch.c) and
- * Capture the flag (two sides, a flag each, net_ctf.h and gevr_ctf.c). */
+ * Oddjob (rounds, one player Oddjob, the rest after him, gevr_catch.c),
+ * Capture the flag (two sides, a flag each, net_ctf.h and gevr_ctf.c) and
+ * Search and destroy (rounds: red plants a bomb, blue defuses it, net_snd.h
+ * and gevr_snd.c). */
 enum { NET_SCENARIO_MWTGG_RULE = 3, NET_SCENARIO_TLD_RULE = 2, NET_SCENARIO_3V3 = 8, NET_SCENARIO_4V4 = 9,
        NET_SCENARIO_GUN_GAME = 10, NET_SCENARIO_ODDJOB_HATS = 11, NET_SCENARIO_CATCH_ODDJOB = 12,
-       NET_SCENARIO_CTF = 13 };
+       NET_SCENARIO_CTF = 13, NET_SCENARIO_SND = 14 };
 /* the mp_weapon.c set of Oddjob Hats: the throwing knives */
 #define NET_WEAPON_SET_KNIVES 2
-/* 2v2 .. 4v4: a size of their own; Capture the flag's sides split the match's players */
+/* 2v2 .. 4v4: a size of their own; Capture the flag's and Search and destroy's
+ * sides split the match's players */
 static inline int netScenarioFixedTeams(int scenario) { return scenario >= 5 && scenario <= NET_SCENARIO_4V4; }
-static inline int netScenarioHasTeams(int scenario) { return netScenarioFixedTeams(scenario) || scenario == NET_SCENARIO_CTF; }
-/* The game's scenario for a net one: 3v3, 4v4 and Capture the flag play by its
+static inline int netScenarioSplitsSides(int scenario) { return scenario == NET_SCENARIO_CTF || scenario == NET_SCENARIO_SND; }
+static inline int netScenarioHasTeams(int scenario) { return netScenarioFixedTeams(scenario) || netScenarioSplitsSides(scenario); }
+/* The game's scenario for a net one: 3v3, 4v4 and the split sides play by its
  * 2v2 rules (teams set per player, set_players_team_or_scenario_item_flag);
  * the sizes are ours. Gun Game and Oddjob Hats are the game's Normal with
  * their own weapons. */
 static inline int netGameScenario(int scenario) {
-    return scenario == NET_SCENARIO_3V3 || scenario == NET_SCENARIO_4V4 || scenario == NET_SCENARIO_CTF ? 5
+    return scenario == NET_SCENARIO_3V3 || scenario == NET_SCENARIO_4V4 || netScenarioSplitsSides(scenario) ? 5
          : scenario == NET_SCENARIO_GUN_GAME || scenario == NET_SCENARIO_ODDJOB_HATS ||
            scenario == NET_SCENARIO_CATCH_ODDJOB ? 0 : scenario;
 }
@@ -144,12 +148,12 @@ static inline int netCatchDamageAllowed(int oddjob, int attacker, int target, in
 #define NET_PRACTICE_WATCH 0x200
 #define NET_PRACTICE_SAVED (NET_PRACTICE_CHEATS | NET_PRACTICE_WATCH)
 static inline int netScenarioWatchable(int scenario) { return scenario == 0 || scenario == NET_SCENARIO_GUN_GAME; }
-/* A side's places: the scenario's own, or Capture the flag's half of the
+/* A side's places: the scenario's own, or a split scenario's half of the
  * match's players (the host's count, 2..8; red takes the odd one) */
 static inline int netTeamCapacity(int scenario, int players, int team) {
     static const unsigned char caps[][2] = { {2,2}, {3,1}, {2,1}, {3,3}, {4,4} };   /* red, blue */
     if (!netScenarioHasTeams(scenario) || team < 0 || team > 1) return 0;
-    if (scenario == NET_SCENARIO_CTF) {
+    if (netScenarioSplitsSides(scenario)) {
         players = players < 2 ? 2 : players > 8 ? 8 : players;
         return team == 0 ? (players + 1) / 2 : players / 2;
     }
@@ -169,7 +173,7 @@ static inline int netTeamRequiredPlayers(int scenario, int players) {
  */
 /* fill: bots still to come (the next round's latch, net_core.c netUpdateBots),
  * each to the side with more room, as netUpdateBots places them */
-/* Capture the flag (players: the host's count) needs a player a side, not every place */
+/* A split scenario (players: the host's count) needs a player a side, not every place */
 static inline int netTeamRosterComplete(int scenario, int players, int slots, const uint8_t *connected, const uint8_t *team, int held, int fill) {
     int counts[2] = {0,0};
     if (!netScenarioHasTeams(scenario)) return 1;
@@ -183,7 +187,7 @@ static inline int netTeamRosterComplete(int scenario, int players, int slots, co
         if (cap0 - counts[0] >= cap1 - counts[1]) counts[0]++;
         else counts[1]++;
     }
-    if (scenario == NET_SCENARIO_CTF) return counts[0] > 0 && counts[1] > 0;
+    if (netScenarioSplitsSides(scenario)) return counts[0] > 0 && counts[1] > 0;
     if (held <= 0) return counts[0] == cap0 && counts[1] == cap1;
     return counts[0] > 0 && counts[1] > 0 && (cap0 - counts[0]) + (cap1 - counts[1]) <= held;
 }

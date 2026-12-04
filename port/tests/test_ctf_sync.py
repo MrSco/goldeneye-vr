@@ -105,7 +105,7 @@ def main():
         wait(lambda: host.has('vr: session driven'), 90, [host])
         time.sleep(3)
         host.hook('gevr_net.txt', 'host deathmatch')
-        check('the host hosts and opens the lobby', wait(lambda: host.has('stage: switching to 90'), 90, [host]))
+        check('the host hosts and opens the lobby', wait(lambda: host.has('net: Multiplayer server hosted on port') and host.has('net: config applied: the pre-match lobby'), 90, [host]))
         player.start()
         wait(lambda: player.has('vr: session driven'), 90, both)
         time.sleep(3)

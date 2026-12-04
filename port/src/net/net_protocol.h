@@ -140,6 +140,11 @@ typedef enum {
     /* Capture the flag (net_ctf.h, gevr_ctf.c): the host's flags and score, on each change and every two seconds */
     NET_MSG_CTF_STATE = 70,     /* Host -> all: u8 bases, 2 x f32[3] base, 2 x (u8 state, u8 carrier, f32[3] pos,
                                  * u32 ms to home), 2 x u16 captures, 8 x u8 own captures, u16 seq, u8 event, slot, flag */
+    /* Search and destroy (net_snd.h, gevr_snd.c): the host's round, on each change and every two seconds; a
+     * player's plant or defuse, held on its own machine, asked of the host */
+    NET_MSG_SND_STATE = 71,     /* Host -> all: u16 round, u8 phase, u32 ms left, u8 sites, 2 x f32[3] site, u8 bomb site,
+                                 * f32[3] bomb, u8 result, u8 winner, 2 x u16 wins, u16 seq, u8 event, u8 slot */
+    NET_MSG_SND_ACT = 72,       /* Client -> host: slot in the header, u8 NET_SND_ACT_*, f32[3] where it was held */
 } NetMsgType;
 
 #define NET_DISCONNECT_KICKED 0x47454b49u

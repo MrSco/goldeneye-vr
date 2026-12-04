@@ -494,6 +494,7 @@ void netHostEqualizationText(char *text, unsigned size)
 
 static void netCatchReset(void);
 static void netCtfReset(void);
+static void netSndReset(void);
 static void netBroadcastBuf(struct netbuf *buf, uint8_t channel, uint32_t flags, ENetPeer *except);
 /* Reset at the actual warmup -> match boundary, after every player has loaded.
  * A late join's in-progress snapshot must retain the existing round scores. */
@@ -512,7 +513,7 @@ static void netTransitionRoundPhase(NetPhase phase)
         }
         s_round.departed_score[0]=s_round.departed_score[1]=0;
     }
-    if (phase != s_phase) { netClearHostHits(); netCatchReset(); netCtfReset(); }
+    if (phase != s_phase) { netClearHostHits(); netCatchReset(); netCtfReset(); netSndReset(); }
     s_phase=phase;
 }
 
@@ -832,6 +833,171 @@ void netCtfHostStep(const NetCtfPlayer *players, int n) {
     const bool changed = netCtfStep(&s_ctf, players, n, dt) != 0;
     if (s_ctf.seq != seq) netCtfLogEvent("");
     if (changed || now - s_ctf_sent_us > 2000000) netCtfSend();
+}
+/*
+ * Search and destroy (net_snd.h): the host's round, which every machine plays
+ * by. The host steps the rules with the players as it has them (gevr_snd.c,
+ * on its own player's tick) and sends the state on each change and every two
+ * seconds; a client counts the time left down from the last it was sent. A
+ * plant or defuse is held on the player's own machine: the host's own at once
+ * (netSndHostAct), a client's asked (NET_MSG_SND_ACT) and ruled on the host's
+ * next step by its own copy of them. The score is the sides' rounds
+ * (netTeamScore).
+ */
+static NetSndState s_snd;
+static uint64_t s_snd_sent_us, s_snd_step_us, s_snd_rx_us;
+static uint8_t s_snd_asks[GEVR_MAX_PLAYERS];   /* the host: each slot's asked plant or defuse */
+static void netSndReset(void) {
+    netSndClear(&s_snd);
+    s_snd_sent_us = s_snd_step_us = s_snd_rx_us = 0;
+    memset(s_snd_asks, 0, sizeof(s_snd_asks));
+}
+int netSndScenario(void) {
+    return netIsActive() && s_state == NET_STATE_INGAME && !s_round.lobby && s_round.config.mode == NET_MODE_DEATHMATCH &&
+           s_round.config.scenario == NET_SCENARIO_SND;
+}
+/* the rounds run while the match is on (not in its warmup) */
+int netSndPlaying(void) { return netSndScenario() && s_phase == NET_PHASE_IN_PROGRESS; }
+const NetSndState *netSndState(void) { return &s_snd; }
+/* the phase's time left: the host's own, a client's counted down from the last state */
+uint32_t netSndMsLeft(void) {
+    if (netIsHost() || !s_snd_rx_us) return s_snd.ms;
+    const uint64_t gone = (sysGetMicroseconds() - s_snd_rx_us) / 1000;
+    return gone >= s_snd.ms ? 0 : s_snd.ms - (uint32_t)gone;
+}
+static const char *const s_snd_results[] = { "-", "attackers eliminated", "defenders eliminated", "bomb defused",
+                                             "the bomb went off", "time is up" };
+static void netSndLogEvent(const char *who) {
+    const int slot = s_snd.ev_slot == NET_SND_NONE ? -1 : s_snd.ev_slot;
+    if (s_snd.ev == NET_SND_EV_ROUND)
+        NET_LOG("snd%s: event %u: round %u begins (score %u-%u)", who, s_snd.seq, s_snd.round, s_snd.wins[0], s_snd.wins[1]);
+    else if (s_snd.ev == NET_SND_EV_PLANTED)
+        NET_LOG("snd%s: event %u: slot %d planted at %c (score %u-%u)", who, s_snd.seq, slot,
+                s_snd.bomb_site < 2 ? 'A' + s_snd.bomb_site : '?', s_snd.wins[0], s_snd.wins[1]);
+    else if (s_snd.ev == NET_SND_EV_END)
+        NET_LOG("snd%s: event %u: round %u to %s: %s, slot %d (score %u-%u)", who, s_snd.seq, s_snd.round,
+                s_snd.winner == 0 ? "red" : s_snd.winner == 1 ? "blue" : "-",
+                s_snd.result <= NET_SND_R_TIME ? s_snd_results[s_snd.result] : "?", slot, s_snd.wins[0], s_snd.wins[1]);
+}
+static void netSndSend(void) {
+    if (!netIsHost() || s_state != NET_STATE_INGAME) return;
+    u8 raw[128];
+    struct netbuf buf = { .data = raw, .size = sizeof(raw) };
+    netbufStartWrite(&buf);
+    netbufWriteU32(&buf, GEVR_NET_MAGIC);
+    netbufWriteU16(&buf, GEVR_NET_VERSION);
+    netbufWriteU8(&buf, NET_MSG_SND_STATE);
+    netbufWriteU8(&buf, (uint8_t)s_host_slot);
+    netbufWriteU16(&buf, s_snd.round);
+    netbufWriteU8(&buf, s_snd.phase);
+    netbufWriteU32(&buf, s_snd.ms);
+    netbufWriteU8(&buf, s_snd.sites);
+    for (int k = 0; k < 2; k++)
+        for (int j = 0; j < 3; j++) netbufWriteF32(&buf, s_snd.site[k][j]);
+    netbufWriteU8(&buf, s_snd.bomb_site);
+    for (int j = 0; j < 3; j++) netbufWriteF32(&buf, s_snd.bomb[j]);
+    netbufWriteU8(&buf, s_snd.result);
+    netbufWriteU8(&buf, s_snd.winner);
+    for (int t = 0; t < 2; t++) netbufWriteU16(&buf, s_snd.wins[t]);
+    netbufWriteU16(&buf, s_snd.seq);
+    netbufWriteU8(&buf, s_snd.ev);
+    netbufWriteU8(&buf, s_snd.ev_slot);
+    netBroadcastBuf(&buf, NET_CHAN_RELIABLE, ENET_PACKET_FLAG_RELIABLE, NULL);
+    s_snd_sent_us = sysGetMicroseconds();
+}
+static void netSndReceive(ENetPeer *peer, struct netbuf *buf) {
+    if (netIsHost() || peer != s_server_peer || s_state != NET_STATE_INGAME) return;
+    NetSndState in;
+    netSndClear(&in);
+    in.round = netbufReadU16(buf);
+    in.phase = netbufReadU8(buf);
+    in.ms = netbufReadU32(buf);
+    in.sites = netbufReadU8(buf);
+    for (int k = 0; k < 2; k++)
+        for (int j = 0; j < 3; j++) in.site[k][j] = netbufReadF32(buf);
+    in.bomb_site = netbufReadU8(buf);
+    for (int j = 0; j < 3; j++) in.bomb[j] = netbufReadF32(buf);
+    in.result = netbufReadU8(buf);
+    in.winner = netbufReadU8(buf);
+    for (int t = 0; t < 2; t++) in.wins[t] = netbufReadU16(buf);
+    in.seq = netbufReadU16(buf);
+    in.ev = netbufReadU8(buf);
+    in.ev_slot = netbufReadU8(buf);
+    if (buf->error || netbufReadLeft(buf) || !netSndValid(&in)) return;
+    for (int j = 0; j < 3; j++)
+        if (!isfinite(in.site[0][j]) || !isfinite(in.site[1][j]) || !isfinite(in.bomb[j])) return;
+    if (!in.sites) return;   /* the host has none yet: keep this machine's own */
+    const bool news = in.seq != s_snd.seq;
+    s_snd = in;
+    s_snd_rx_us = sysGetMicroseconds();
+    if (news) netSndLogEvent(" rx");
+}
+/* Any machine, at a stage's start: its own sites until the host says its */
+void netSndOfferSites(const float a[3], const float b[3]) {
+    if (!netSndScenario() || s_snd.sites) return;
+    netSndSetSites(&s_snd, a, b);
+    NET_LOG("snd: sites at %.0f %.0f %.0f and %.0f %.0f %.0f", a[0], a[1], a[2], b[0], b[1], b[2]);
+}
+/* The host, each frame of play (gevr_snd.c): the rules' step, sent on a change and every two seconds */
+void netSndHostStep(const NetSndPlayer *players, int n) {
+    if (!netIsHost() || !netSndPlaying()) return;
+    const uint64_t now = sysGetMicroseconds();
+    const uint32_t dt = s_snd_step_us && now > s_snd_step_us ? (uint32_t)((now - s_snd_step_us) / 1000) : 0;
+    const uint16_t seq = s_snd.seq;
+    s_snd_step_us = now - (now - s_snd_step_us) % 1000;   /* the part of a millisecond left over carries */
+    const bool changed = netSndStep(&s_snd, players, n, dt) != 0;
+    if (s_snd.seq != seq) netSndLogEvent("");
+    if (changed || now - s_snd_sent_us > 2000000) netSndSend();
+}
+/* The host's ruling on a done plant or defuse (its own players' and bots' at once, a client's by its
+ * copy of them): planted or defused, sent at once; 1 when it counted */
+int netSndHostAct(int slot, int team, int act, const float pos[3], float slack) {
+    if (!netIsHost() || !netSndPlaying() || slot < 0 || slot >= GEVR_MAX_PLAYERS) return 0;
+    const int ok = act == NET_SND_ACT_PLANT ? netSndPlant(&s_snd, slot, team, pos, slack)
+                 : act == NET_SND_ACT_DEFUSE ? netSndDefuse(&s_snd, slot, team, pos, slack) : 0;
+    if (!ok) {
+        NET_LOG("snd: slot %d's %s refused (phase %u, side %d, at %.0f %.0f %.0f)", slot,
+                act == NET_SND_ACT_PLANT ? "plant" : "defuse", s_snd.phase, team, pos[0], pos[1], pos[2]);
+        return 0;
+    }
+    netSndLogEvent("");
+    netSndSend();
+    return 1;
+}
+/* A client's done plant or defuse, asked of the host (the slot its own, or its split screen's) */
+void netSndAsk(int slot, int act, const float pos[3]) {
+    if (netIsHost() || !s_server_peer || !netSndPlaying() || slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
+    if (slot != s_local_slot && !netSlotIsLocalHuman(slot)) return;
+    u8 raw[32];
+    struct netbuf buf = { .data = raw, .size = sizeof(raw) };
+    netbufStartWrite(&buf);
+    netbufWriteU32(&buf, GEVR_NET_MAGIC);
+    netbufWriteU16(&buf, GEVR_NET_VERSION);
+    netbufWriteU8(&buf, NET_MSG_SND_ACT);
+    netbufWriteU8(&buf, (uint8_t)slot);
+    netbufWriteU8(&buf, (uint8_t)act);
+    for (int j = 0; j < 3; j++) netbufWriteF32(&buf, pos[j]);
+    netBroadcastBuf(&buf, NET_CHAN_RELIABLE, ENET_PACKET_FLAG_RELIABLE, NULL);
+    NET_LOG("snd: slot %d asks the host to %s at %.0f %.0f %.0f", slot, act == NET_SND_ACT_PLANT ? "plant" : "defuse",
+            pos[0], pos[1], pos[2]);
+}
+/* The host's next step: a slot's asked plant or defuse, taken (0 none) */
+int netSndTakeAsk(int slot) {
+    if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return 0;
+    const int act = s_snd_asks[slot];
+    s_snd_asks[slot] = 0;
+    return act;
+}
+static void netSndReceiveAsk(ENetPeer *peer, int slot, struct netbuf *buf, size_t size) {
+    const uint8_t act = netbufReadU8(buf);
+    float pos[3];
+    for (int j = 0; j < 3; j++) pos[j] = netbufReadF32(buf);
+    if (!netIsHost() || buf->error || size != 8 + 1 + 12 || slot < 0 || slot >= GEVR_MAX_PLAYERS ||
+        !netPeerOwnsSlot(peer, slot) || (act != NET_SND_ACT_PLANT && act != NET_SND_ACT_DEFUSE) || !netSndPlaying()) return;
+    if (!isfinite(pos[0]) || !isfinite(pos[1]) || !isfinite(pos[2])) return;
+    s_snd_asks[slot] = act;
+    NET_LOG("snd: slot %d asked to %s (at %.0f %.0f %.0f on its machine)", slot, act == NET_SND_ACT_PLANT ? "plant" : "defuse",
+            pos[0], pos[1], pos[2]);
 }
 /* A player's rung: their points (each kill one, a suicide one back), as every
  * machine counts them (the kills are synced), so no message says it */
@@ -4049,6 +4215,7 @@ int netVoiceSameGroup(int a, int b) {
 int netTeamScore(int team) {
     if (team < 0 || team > 1) return 0;
     if (netCtfScenario()) return s_ctf.captures[team];   /* Capture the flag: the captures alone */
+    if (netSndScenario()) return s_snd.wins[team];       /* Search and destroy: the rounds won */
     int points = s_round.departed_score[team];
     for (int i=0;i<GEVR_MAX_PLAYERS;i++) if (netPlayerInRound(i) && s_round.team[i] == team) {
         points += g_playerPlayerData[i].gevr_score_bank;
@@ -6179,6 +6346,12 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             break;
         case NET_MSG_CTF_STATE:
             netCtfReceive(peer, &buf);
+            break;
+        case NET_MSG_SND_STATE:
+            netSndReceive(peer, &buf);
+            break;
+        case NET_MSG_SND_ACT:
+            netSndReceiveAsk(peer, slot_id, &buf, size);
             break;
         case NET_MSG_MATCH_END: {
             if (netIsHost() || peer != s_server_peer || size != 8 ||

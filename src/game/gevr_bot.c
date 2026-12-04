@@ -27,6 +27,7 @@
 #include "gevr_bot.h"
 #include "net_game.h"
 #include "gevr_ctf.h"
+#include "gevr_snd.h"
 
 extern bool netIsActive(void);
 extern bool netIsHost(void);
@@ -1299,6 +1300,50 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
         gevrBotWalkRoute(slot, pl, bot, pad, TRUE);
         gevrBotUnstick(slot, pl, bot, pad);
         return;
+    }
+    if (netSndPlaying() && bot->weapon > ITEM_FIST)
+    {
+        /*
+         * Search and destroy (gevr_snd.c gevrSndBotGoal, GE32's bots): to the
+         * round's site or the bomb, armed first; standing on it, the host
+         * counts its plant or defuse while it fights from there.
+         */
+        coord3d goal;
+        StandTile *goalstan = NULL;
+        const s32 go = gevrSndBotGoal(slot, &goal, &goalstan);
+
+        if (go == 2)
+        {
+            bot->route.count = 0;
+            bot->gotoprop = NULL;
+            bot->distmode = BOT_DIST_NONE;
+            gevrBotWalkFighting(slot, pl, bot, pad, diff);
+            return;
+        }
+        if (go == 1)
+        {
+            bot->fleettl60 -= g_ClockTimer;
+            if (bot->route.count == 0 || bot->fleettl60 <= 0)
+            {
+                gevrBotNavPlan(&bot->route, pl->prop->stan, &pl->prop->pos, goalstan, &goal);
+                bot->routeticks = 0;
+                bot->fleettl60 = 60 * 2;
+            }
+            bot->gotoprop = NULL;
+            bot->distmode = BOT_DIST_NONE;
+            if (bot->route.count == 0)
+            {
+                gevrBotTurnTo(bot, gevrBotHeading(&pl->prop->pos, &goal), BOT_TURN_PER_TICK * 2.0f);
+                gevrBotMoveToward(pl, bot, &goal, pad);
+            }
+            else
+            {
+                gevrBotWalkFighting(slot, pl, bot, pad, diff);
+            }
+            gevrBotAvoidPlayers(slot, pl, bot, pad);
+            gevrBotUnstick(slot, pl, bot, pad);
+            return;
+        }
     }
     if (netCtfPlaying() && (bot->weapon > ITEM_FIST || gevrCtfCarries(slot)))
     {

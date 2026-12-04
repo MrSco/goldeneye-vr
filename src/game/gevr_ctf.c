@@ -29,6 +29,7 @@
 #include "player.h"
 #include "stan.h"
 #include "gevr_ctf.h"
+#include "gevr_snd.h"
 #include "net_game.h"
 #include "net_rules.h"
 #include "system.h"
@@ -127,6 +128,26 @@ static s32 gevrCtfSidePads(s32 team, s32 *out)
     return n;
 }
 
+/* the sides' bases and pads, for Search and destroy too (gevr_snd.c) */
+s32 gevrSidesBases(s32 *red, s32 *blue)
+{
+    if (!gevrCtfFindBases()) return FALSE;
+    *red = s_base[0];
+    *blue = s_base[1];
+    return TRUE;
+}
+
+s32 gevrSidesPads(s32 team, s32 *out)
+{
+    return s_base[0] >= 0 && startpadcount <= 64 ? gevrCtfSidePads(team, out) : 0;
+}
+
+/* the scenarios played on sides with bases: Capture the flag, Search and destroy */
+static s32 gevrCtfSided(void)
+{
+    return netCtfScenario() || netSndScenario();
+}
+
 /*
  * A stage's placing (every machine places every slot): the side's pads in
  * turn by the slot's place among its side's, the same on every machine;
@@ -140,7 +161,7 @@ s32 gevrCtfStartPad(s32 slot, s32 *share)
     s32 idx = 0;
     s32 i;
 
-    if (!netCtfScenario() || startpadcount > 64 || !gevrCtfFindBases()) return -1;
+    if (!gevrCtfSided() || startpadcount > 64 || !gevrCtfFindBases()) return -1;
     team = netGetActiveSlotTeam(slot);
     if (team != NET_TEAM_RED && team != NET_TEAM_BLUE) return -1;
     n = gevrCtfSidePads(team, pads);
@@ -158,7 +179,8 @@ s32 gevrCtfStartPad(s32 slot, s32 *share)
         if (key != s_logged)
         {
             s_logged = key;
-            sysLogPrintf(LOG_NOTE, "ctf: slot %d (side %d) starts at pad %d, %d of %d on its side", slot, team,
+            sysLogPrintf(LOG_NOTE, "%s: slot %d (side %d) starts at pad %d, %d of %d on its side",
+                         netSndScenario() ? "snd" : "ctf", slot, team,
                          pads[idx % n], idx, n);
         }
     }
@@ -176,7 +198,7 @@ s32 gevrCtfRespawnPad(void)
     s32 start;
     s32 k;
 
-    if (!netCtfScenario() || startpadcount > 64 || !gevrCtfFindBases()) return -1;
+    if (!gevrCtfSided() || startpadcount > 64 || !gevrCtfFindBases()) return -1;
     team = netGetActiveSlotTeam(slot);
     if (team != NET_TEAM_RED && team != NET_TEAM_BLUE) return -1;
     n = gevrCtfSidePads(team, pads);
@@ -204,7 +226,7 @@ s32 gevrCtfRespawnPad(void)
         if (clear) break;
     }
     k = pads[(start + (k < n ? k : 0)) % n];
-    sysLogPrintf(LOG_NOTE, "ctf: slot %d (side %d) respawns at pad %d", slot, team, k);
+    sysLogPrintf(LOG_NOTE, "%s: slot %d (side %d) respawns at pad %d", netSndScenario() ? "snd" : "ctf", slot, team, k);
     return k;
 }
 
@@ -368,6 +390,29 @@ void gevrCtfTick(void)
 {
     const NetCtfState *s;
 
+    if (netSndScenario() && s_frame != g_GlobalTimer && gevrCtfFindBases() && !s_said && startpadcount <= 64)
+    {
+        /* Search and destroy's sides: each side's pads, as Capture the flag logs them (test_snd_play.py) */
+        s32 pads[64];
+        s32 t;
+
+        s_said = TRUE;
+        s_frame = g_GlobalTimer;
+        for (t = 0; t < 2; t++)
+        {
+            char list[160];
+            const s32 n = gevrCtfSidePads(t, pads);
+            s32 k;
+            u32 used = 0;
+
+            list[0] = '\0';
+            for (k = 0; k < n && used + 8 < sizeof(list); k++)
+            {
+                used += (u32)snprintf(list + used, sizeof(list) - used, " %d", pads[k]);
+            }
+            sysLogPrintf(LOG_NOTE, "snd: the %s side's pads:%s", t == 0 ? "red" : "blue", list);
+        }
+    }
     if (!netCtfScenario())
     {
         return;

@@ -116,7 +116,9 @@ EXPORT int test_config_validation(void) {
     c.scenario=NET_SCENARIO_CTF; if(!netMatchConfigValid(&c) || netConfigMaxPlayers(&c)!=4) return 25;
     c.max_players=5; if(!netMatchConfigValid(&c) || netConfigMaxPlayers(&c)!=5) return 26;
     c.max_players=2; if(!netMatchConfigValid(&c) || netConfigMaxPlayers(&c)!=2) return 27;
-    c.max_players=4; c.scenario=NET_SCENARIO_CTF+1; if(netMatchConfigValid(&c)) return 28;
+    /* Search and destroy: split as Capture the flag */
+    c.max_players=4; c.scenario=NET_SCENARIO_SND; if(!netMatchConfigValid(&c) || netConfigMaxPlayers(&c)!=4) return 29;
+    c.scenario=NET_SCENARIO_SND+1; if(netMatchConfigValid(&c)) return 28;
     c.scenario=netScenarioCount(); if(netMatchConfigValid(&c)) return 6;   /* past the list */
     c.scenario=0; c.custom_set[0]=255; if(netMatchConfigValid(&c)) return 7;
     c.custom_set[0]=netItem(0)->item; c.loadouts=2; if(netMatchConfigValid(&c)) return 8;
