@@ -55,7 +55,7 @@ static GLenum g_eyeFboStatus;
 static bool g_eyeFboRefused, g_eyeFboCheckAcquired;
 uint32_t g_menuSwapchainWidth = 0, g_menuSwapchainHeight = 0;
 std::vector<XrTime> g_screenRecenterTimes;
-struct HousePlayMove { XrTime time; XrPosef pose; bool valid; };   // a house scan's play-space moves
+struct HousePlayMove { XrTime time; XrPosef pose; bool valid; };   /* house MR's play-space moves */
 std::vector<HousePlayMove> g_housePlayMoves;
 int32_t g_internalRenderWidth = 0, g_internalRenderHeight = 0;
 uint32_t g_systemMaxRenderWidth = 0, g_systemMaxRenderHeight = 0, g_maxRenderWidth = 0, g_maxRenderHeight = 0;
@@ -189,8 +189,13 @@ static void vr_spacewarp_destroy(void) {}
 /* INSERT_LIFECYCLE */
 
 static void clean() {
+    /* the session's pending moves (a recentre's, the house's play space) are stamped in its
+     * clock: a new session must not apply them */
+    g_screenRecenterTimes.push_back(1);
+    g_housePlayMoves.push_back({ 1, {}, true });
     vr_shutdown();
     assert(!g_vrInitialized && runtimeResources.empty() && glResources.empty());
+    assert(g_screenRecenterTimes.empty() && g_housePlayMoves.empty());
     swapchainCalls = swapchainFailAt = 0;
     imageEnumerationFailure = depthFailure = fboFailure = menuFailure = false;
     controllerFailure = false; imageCount = 3;

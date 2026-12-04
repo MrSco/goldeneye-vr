@@ -26,11 +26,12 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_boot_straight import logs, prepare  # noqa: E402
+from test_boot_straight import prepare  # noqa: E402
 from test_online_folder import FIRST, TO_MULTIPLAYER, script  # noqa: E402
 from test_split_playtest import find_build, find_rom  # noqa: E402
 
-SECONDS = 210
+SECONDS = 480   # at most; the run ends once DEATHS are in (about 2.5 minutes alone)
+DEATHS = 4
 PLAY = TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["practice"]}', f'18800 mouse 291 {FIRST["practice"] + 1}',
                          '19500 pad a 100', '22500 pad start 100', f'{SECONDS * 1000} quit']
 # the reporter's match (reports #56): Power Weapons, seven bots, Complex
@@ -78,17 +79,40 @@ def main():
         link(hd, links[1])
         with open(folder / 'out.txt', 'wb') as out:
             p = subprocess.Popen(cmd, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
-            try:
-                p.wait(timeout=SECONDS + 90)
-            except subprocess.TimeoutExpired:
+            # played until the deaths are in (a loaded machine plays slower than a fixed time
+            # allows): DEATHS of the player and the last one's blood run, or the script's quit
+            start, last = time.time(), None
+            while p.poll() is None and time.time() - start < SECONDS + 90:
+                time.sleep(2)
+                try:   # gevr.log alone: logs() adds out.txt, the same lines again
+                    died = len(re.findall(r'killed player 0:', (folder / 'gevr.log').read_text(errors='replace')))
+                except OSError:
+                    died = 0
+                if died >= DEATHS and last is None:
+                    last = time.time()
+                if last is not None and time.time() - last > 16:
+                    break
+            if p.poll() is None:
                 p.kill()
                 p.wait()
-        log = logs(folder)
+        log = (folder / 'gevr.log').read_text(errors='replace')   # not logs(): out.txt repeats its lines
     finally:
-        for at in links:
+        for at in links:   # first, always: a delete must never reach the XBLA files or the pack
             unlink(at)
+    result = verdict(log)
+    if result:
+        # kept for a look, its links already gone: which pack folder the game chose and why
+        print(f'run folder kept: {folder}')
+        for line in log.splitlines():
+            if re.search(r'texpack:|launcher:|ActiveTexturePack|gevr bean: (enabled|available|missing)', line):
+                print('  ' + line[:200])
+    else:
         shutil.rmtree(folder, ignore_errors=True)
+    return result
 
+
+def verdict(log):
+    """the checks on the run's gevr.log: 0 when they pass"""
     deaths = [seconds(m) for m in re.finditer(STAMP + r'net: kill: player \d+ killed player 0:', log)]
     bloods = len(re.findall(r'blood: arg=1 offset=\d+/\d+ finished=1', log))
     cache = [(seconds(m), int(m.group(4))) for m in re.finditer(STAMP + r'texcache: (\d+) entries', log)]
