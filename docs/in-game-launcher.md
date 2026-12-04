@@ -244,6 +244,17 @@ and options live in the game's menus. One release at the end.
      0x200, `net_rules.h` NET_PRACTICE_WATCH), no match rule, so no
      protocol change. `net_core_native` test_core_practice_watch steps the
      row; `test_watch_bots_play.py` plays Watch gun game.
+   - **Next: Oddjob hats** (GE32: hats thrown like knives, hitting
+     players, picked up again; owner: the original Oddjob model's own hat,
+     with Bean on our Nightfire hat). Dab's Mod has no such scenario. Plan:
+     a scenario whose own weapons are the throwing knives (set 2,
+     netScenarioWeaponSet), drawn as hats by `gevr_oddjobhat.c` (the knife
+     swap of PR #196) with a second hat source built at run time from the
+     player's ROM: CoddjobZ's head node 0x46c (switch 6, matrix 0) begins
+     with the hat: 56 triangles, all on texture 0x784 and vertices 0 to
+     70 (brim ring y 78-85, crown 173-199); the face's use other
+     textures. `tools/gevr_model_export.py` now reads characters' lists
+     (their vertices come from segment 0x04, the node's own block).
    - Then delete the launcher frame (what remains: Add your ROM and the
      save check's question), rename the rest of `vr_launcher.cpp`.
    - Not yet in the game: the unranked warning at START (ghost race, the
