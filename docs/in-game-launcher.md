@@ -244,19 +244,28 @@ and options live in the game's menus. One release at the end.
      0x200, `net_rules.h` NET_PRACTICE_WATCH), no match rule, so no
      protocol change. `net_core_native` test_core_practice_watch steps the
      row; `test_watch_bots_play.py` plays Watch gun game.
-   - **Next: Oddjob hats** (GE32: hats thrown like knives, hitting
-     players, picked up again). The hat, owner 2026-12-04: Oddjob's own
-     model's hat, the N64's or, with Bean on, Bean's Oddjob's; the
-     Nightfire hat (Mods > Oddjob's hat, the pack) overrides either when
-     it is on. Dab's Mod has no such scenario. Plan:
-     a scenario whose own weapons are the throwing knives (set 2,
-     netScenarioWeaponSet), drawn as hats by `gevr_oddjobhat.c` (the knife
-     swap of PR #196) with a second hat source built at run time from the
-     player's ROM: CoddjobZ's head node 0x46c (switch 6, matrix 0) begins
-     with the hat: 56 triangles, all on texture 0x784 and vertices 0 to
-     70 (brim ring y 78-85, crown 173-199); the face's use other
-     textures. `tools/gevr_model_export.py` now reads characters' lists
-     (their vertices come from segment 0x04, the node's own block).
+   - **Done: Oddjob Hats** (GE32: hats thrown like knives, hitting
+     players, picked up again; Dab's Mod has no such scenario). Scenario
+     11 (`net_rules.h` NET_SCENARIO_ODDJOB_HATS): the game's Normal rules
+     on the throwing knives (weapon set 2, netScenarioWeaponSet; the
+     Weapons row shows "Oddjob's hats" and does not step), every spawn
+     starting with them (`net_core.c` netActiveLoadoutItem, the pads'
+     count of 10). The hat, owner 2026-12-04: the cartridge's own with
+     Bean off, Bean's Oddjob's with Bean on, the Nightfire pack (Mods >
+     Oddjob's hat) over either; outside the scenario only the pack draws.
+     Built at run time from the player's own files, nothing shipped: see
+     docs/oddjob-hat.md, "Oddjob Hats". The starting hats are my choice
+     (GE32 does not say; reversible: the loadout line). Found on the way,
+     for every match with bots: a bot never threw its second knife (the
+     knife leaves the hand on the trigger's release, and bots held it) and
+     held grenades until they went off; `gevr_bot.c` gevrBotCanFire lets
+     go once wound up, and bots throw knives from 2-15 m with two or more
+     in hand (Dab's Mod's rule). `test_bot_projectiles.py` now needs a
+     third launch; `test_oddjob_hats_play.py` plays all four hat cases
+     against seven bots.
+   - **Next: Catch Oddjob**, then Capture the flag (Dab's Mod's PD
+     Capture the Case, `capturethecase.inc`), Search and destroy, and
+     perhaps a PD music picker for Practice's Music row.
    - Then delete the launcher frame (what remains: Add your ROM and the
      save check's question), rename the rest of `vr_launcher.cpp`.
    - Not yet in the game: the unranked warning at START (ghost race, the

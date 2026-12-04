@@ -1278,8 +1278,8 @@ EXPORT int test_core_gun_game(void) {
     extern int VrMpMode;
     const int mode=VrMpMode,scenario=VrMpScenario,weapons=VrMpWeaponSet,length=VrMpLength,stage=VrMpStage;
     fixture(0);
-    VrMpMode=NET_MODE_DEATHMATCH;VrMpScenario=0;VrMpWeaponSet=4;VrMpLength=5;VrMpStage=34;
-    /* the Practice page: the scenarios' last, its set, a points length back to 10 minutes */
+    VrMpMode=NET_MODE_DEATHMATCH;VrMpScenario=NET_SCENARIO_ODDJOB_HATS;VrMpWeaponSet=4;VrMpLength=5;VrMpStage=34;
+    /* the Practice page: back from Oddjob Hats, its set, a points length back to 10 minutes */
     CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_GUN_GAME && !strcmp(netScenarioName(VrMpScenario),"Gun Game"));
     CHECK(VrMpWeaponSet==0 && VrMpLength==2 && !netPracticeStep(CFG_WEAPON_SET,1));
     VrMpLength=3;CHECK(netPracticeStep(CFG_GAME_LENGTH,1) && VrMpLength==0);
@@ -1303,6 +1303,34 @@ EXPORT int test_core_gun_game(void) {
     VrMpMode=mode;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpLength=length;VrMpStage=stage;
     return 0;
 }
+/* Oddjob Hats (net_rules.h): the game's Normal with the throwing knives, every weapons
+ * choice refused, any length; in the round only (not its pre-match lobby, not another
+ * scenario) its knives draw as the hat (netOddjobHatsActive, gevr_oddjobhat.c) */
+EXPORT int test_core_oddjob_hats(void) {
+    extern int VrMpMode;
+    const int mode=VrMpMode,scenario=VrMpScenario,weapons=VrMpWeaponSet,length=VrMpLength,stage=VrMpStage,cheats=VrPracticeCheats;
+    fixture(0);
+    VrMpMode=NET_MODE_DEATHMATCH;VrMpScenario=0;VrMpWeaponSet=4;VrMpLength=5;VrMpStage=34;VrPracticeCheats=0;
+    /* the Practice page: the scenarios' last, the knives, the length kept */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_ODDJOB_HATS && !strcmp(netScenarioName(VrMpScenario),"Oddjob Hats"));
+    CHECK(VrMpWeaponSet==NET_WEAPON_SET_KNIVES && !strcmp(netWeaponSetName(VrMpWeaponSet),"Throwing Knives"));
+    CHECK(VrMpLength==5 && !netPracticeStep(CFG_WEAPON_SET,1) && netScenarioLengthCount(NET_SCENARIO_ODDJOB_HATS)==7);
+    CHECK(netGameScenario(NET_SCENARIO_ODDJOB_HATS)==0 && !netScenarioHasTeams(NET_SCENARIO_ODDJOB_HATS));
+    CHECK(!netScenarioWatchable(NET_SCENARIO_ODDJOB_HATS));
+    /* the host's setter: the same */
+    gevrNetConfigSet(CFG_WEAPON_SET,4);gevrNetConfigSet(CFG_SCENARIO,NET_SCENARIO_ODDJOB_HATS);
+    CHECK(s_lobby_state.config.scenario==NET_SCENARIO_ODDJOB_HATS && s_lobby_state.config.weapon_set==NET_WEAPON_SET_KNIVES);
+    gevrNetConfigSet(CFG_WEAPON_SET,4);CHECK(s_lobby_state.config.weapon_set==NET_WEAPON_SET_KNIVES);
+    /* in the round: the hats, each spawn holding one (a loadout of the knives alone); no Gun Game */
+    s_state=NET_STATE_INGAME;s_round.config=s_lobby_state.config;s_round.lobby=0;
+    CHECK(netOddjobHatsActive() && !netGunGameActive());
+    CHECK(netActiveLoadoutItem(1,0)==ITEM_THROWKNIFE && !netActiveLoadoutItem(1,1) && !netActiveLoadoutItem(GEVR_MAX_PLAYERS,0));
+    s_round.lobby=1;CHECK(!netOddjobHatsActive());   /* the pre-match lobby */
+    s_round.lobby=0;s_round.config.scenario=0;CHECK(!netOddjobHatsActive());
+    s_round.config.scenario=NET_SCENARIO_ODDJOB_HATS;s_round.config.mode=NET_MODE_COOP;CHECK(!netOddjobHatsActive());
+    VrMpMode=mode;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpLength=length;VrMpStage=stage;VrPracticeCheats=cheats;
+    return 0;
+}
 /* Practice's Scenario row: GE32's Watch bots after Normal, Watch gun game after Gun Game */
 EXPORT int test_core_practice_watch(void) {
     extern int VrMpMode;
@@ -1316,7 +1344,8 @@ EXPORT int test_core_practice_watch(void) {
     CHECK(!strcmp(netPracticeScenarioName(),netScenarioName(1)) && !(VrPracticeCheats&NET_PRACTICE_WATCH));
     CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==0 && netPracticeWatching());   /* back: Watch Bots */
     CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==0 && !netPracticeWatching());   /* Normal */
-    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_GUN_GAME && netPracticeWatching());   /* wraps to the last */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_ODDJOB_HATS && !netPracticeWatching());   /* wraps to the last */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_GUN_GAME && netPracticeWatching());
     CHECK(!strcmp(netPracticeScenarioName(),"Watch Gun Game") && VrMpWeaponSet==0);
     CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_GUN_GAME && !netPracticeWatching());
     CHECK(!strcmp(netPracticeScenarioName(),"Gun Game"));

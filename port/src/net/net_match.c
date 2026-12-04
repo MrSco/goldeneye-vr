@@ -52,6 +52,7 @@ static const char *const s_scenarios[] = {
     "Normal", "You Only Live Twice", "The Living Daylights", "The Man With The Golden Gun", "Licence To Kill", "Team 2v2", "Team 3v1", "Team 2v1",
     "Team 3v3", "Team 4v4",   /* net_rules.h: online only, by the game's 2v2 rules */
     "Gun Game",               /* GE32's: each kill, the ladder's next gun (below) */
+    "Oddjob Hats",            /* GE32's: the throwing knives, drawn as Oddjob's hat */
 };
 
 /* front.c multi_game_lengths */

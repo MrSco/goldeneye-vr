@@ -107,6 +107,8 @@ int netGunGameRung(int slot);
 int netGunGameRungs(void);
 int netGunGameItem(int rung);
 const char *netItemName(int item);
+/* Oddjob Hats: the round plays it (its throwing knives drawn as the hat) */
+int netOddjobHatsActive(void);
 int netCountdownSecondsLeft(void);
 void netHostContinue(void);
 void netHostReturnToLobby(void);

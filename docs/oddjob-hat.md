@@ -15,6 +15,27 @@ and Update when the repository has a newer `oddjob-hat-` release). The in-game
 panel's VR settings (hold Menu), Mods and fun > Oddjob's hat, turns it on and off in game. The ini
 key is `OddjobHat`, on by default; it does nothing until the pack is there.
 
+## Oddjob Hats (Practice and match scenario 11)
+
+In the Oddjob Hats scenario the throwing knives are hats even without the
+pack, from the player's own files (`gevr_oddjobhat.c` hatSource; owner,
+2026-12-04):
+
+| Source | When | Built from |
+|---|---|---|
+| the pack (Nightfire) | `OddjobHat` on and the pack present, in any mode | `oddjob_hat.bin` |
+| Bean's Oddjob's hat | Bean's models on, in the scenario | `new/char/oddjob`: of the pictures drawn wholly on the neck bone, the one that reaches highest (128x128, 1218 triangles), copied out because Bean's cache is freed every level (`gevr_bean.c` gevrBeanOddjobHat) |
+| the cartridge's | otherwise, in the scenario | `CoddjobZ` loaded privately with texture 0x784's faces only (`gevr_model.h` gevrModelKeepHeader); the list with the most of them is the hat (56 faces on 71 vertices) |
+
+The cartridge and Bean hats have no measured grip, so they borrow pack
+1.1's in brim radii (fist, forearm and up), with the brim (the lowest sixth
+of the height) centred at the origin and the crown on +Y. Each check is
+logged once: `oddjob hat: Oddjob's own from CoddjobZ: ...`,
+`oddjob hat: Bean's Oddjob's: ...`, and the first draw of each model names
+its source (`drawn for model ..., the cartridge Oddjob's hat`).
+`port/tests/test_oddjob_hats_play.py` plays each source, and the pack
+switched off, against seven bots.
+
 ## Making the pack
 
 1. Capture a frame in Dolphin with 3DReaperDX while Oddjob's hat is in view.

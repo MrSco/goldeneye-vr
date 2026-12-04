@@ -4141,6 +4141,83 @@ void *gevrBeanRareLogoGdl(const float lo[3], const float hi[3], const void **pic
 
 #include "gevr_bean_hats.inc.h"
 
+/*
+ * Bean's Oddjob's hat, for Oddjob Hats (gevr_oddjobhat.c). In the release's
+ * new/char/oddjob it is a picture of its own (128x128, 1218 triangles, all on
+ * the head's bone, SKEL_NECK); the head's other picture, the face, sits
+ * lower. So: of the pictures drawn wholly on the head's bone, the one that
+ * reaches highest. Copied out (the mesh and its pictures go with each level,
+ * gevrBeanReset): each corner's position in the mesh's space (Y up), its s and
+ * t as the lists draw them (t down), its colour lit from above, and the
+ * picture decoded. The caller frees the four arrays.
+ */
+int gevrBeanOddjobHat(float **xyz, float **st, unsigned char **rgba, int *ntri, unsigned char **picture, int *w, int *h)
+{
+	char path[192];
+	struct gevrBeanMesh *mesh;
+	const uint8_t *pixels = NULL;
+	int neck = -1, hat = -1, n = 0, pw = 0, ph = 0;
+	float top = -1e30f;
+	static const float light[3] = { 0.30f, 0.85f, 0.43f };
+	if (!gevrBeanIsAvailable() || !findFile("new/char/oddjob", path, sizeof(path)) ||
+	    !(mesh = cachedLoad(path, 1, BEAN_CHR)))
+		return 0;
+	for (int b = 0; b < mesh->nbones && b < 64; b++)
+		if (strcmp(mesh->boneName[b], "SKEL_NECK") == 0) neck = b;
+	for (int t = 0; neck >= 0 && t < mesh->ntex; t++) {
+		int on = 0, off = 0;
+		float hi = -1e30f;
+		for (int i = 0; i < mesh->ntris; i++) {
+			const struct gevrBeanTri *tri = &mesh->tris[i];
+			if (tri->tex != t) continue;
+			if (tri->bone[0] == neck && tri->bone[4] == neck && tri->bone[8] == neck) on++;
+			else off++;
+			for (int c = 0; c < 3; c++) hi = tri->p[c * 3 + 1] > hi ? tri->p[c * 3 + 1] : hi;
+		}
+		if (on && !off && hi > top) {
+			top = hi;
+			hat = t;
+			n = on;
+		}
+	}
+	if (hat < 0 || !mesh->standin[hat] || !gevrBeanTexture(mesh->standin[hat], &pixels, &pw, &ph) || !pixels) {
+		GEVR_BEAN_LOG("gevr bean: oddjob's hat: none in %s (head bone %d, picture %d)", path, neck, hat);
+		return 0;
+	}
+	*xyz = malloc((size_t)n * 9 * sizeof(float));
+	*st = malloc((size_t)n * 6 * sizeof(float));
+	*rgba = malloc((size_t)n * 12);
+	*picture = malloc((size_t)pw * ph * 4);
+	if (!*xyz || !*st || !*rgba || !*picture) {
+		free(*xyz);
+		free(*st);
+		free(*rgba);
+		free(*picture);
+		return 0;
+	}
+	memcpy(*picture, pixels, (size_t)pw * ph * 4);
+	for (int i = 0, k = 0; i < mesh->ntris; i++) {
+		const struct gevrBeanTri *tri = &mesh->tris[i];
+		if (tri->tex != hat) continue;
+		for (int c = 0; c < 3; c++, k++) {
+			const float *nv = &tri->n[c * 3];
+			const float len = sqrtf(nv[0] * nv[0] + nv[1] * nv[1] + nv[2] * nv[2]);
+			const float d = len > 1e-6f ? (nv[0] * light[0] + nv[1] * light[1] + nv[2] * light[2]) / len : 1.0f;
+			const float shade = 0.5f + 0.5f * (d > 0 ? d : 0);
+			memcpy(&(*xyz)[k * 3], &tri->p[c * 3], 3 * sizeof(float));
+			(*st)[k * 2] = tri->uv[c * 2];
+			(*st)[k * 2 + 1] = -tri->uv[c * 2 + 1];
+			for (int j = 0; j < 3; j++) (*rgba)[k * 4 + j] = (unsigned char)(tri->rgba[c * 4 + j] * shade);
+			(*rgba)[k * 4 + 3] = tri->rgba[c * 4 + 3];
+		}
+	}
+	*ntri = n;
+	*w = pw;
+	*h = ph;
+	GEVR_BEAN_LOG("gevr bean: oddjob's hat: picture %d of %s, %d triangles, %dx%d", hat, path, n, pw, ph);
+	return 1;
+}
+
 void gevrBeanReset(void)
 {
 	beanFrameReset();

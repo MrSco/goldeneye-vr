@@ -108,6 +108,7 @@ EXPORT int test_config_validation(void) {
     c.max_players=2; c.scenario=9; if(!netMatchConfigValid(&c) || netConfigMaxPlayers(&c)!=8) return 14;
     c.stage=27; c.scenario=8; if(!netMatchConfigValid(&c) || netConfigMaxPlayers(&c)!=6) return 15;
     c.stage=34; c.max_players=4; c.scenario=NET_SCENARIO_GUN_GAME; if(!netMatchConfigValid(&c) || netConfigMaxPlayers(&c)!=4) return 16;
+    c.scenario=NET_SCENARIO_ODDJOB_HATS; if(!netMatchConfigValid(&c) || netConfigMaxPlayers(&c)!=4) return 23;
     c.scenario=netScenarioCount(); if(netMatchConfigValid(&c)) return 6;   /* past the list */
     c.scenario=0; c.custom_set[0]=255; if(netMatchConfigValid(&c)) return 7;
     c.custom_set[0]=netItem(0)->item; c.loadouts=2; if(netMatchConfigValid(&c)) return 8;

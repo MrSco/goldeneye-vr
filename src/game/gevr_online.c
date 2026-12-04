@@ -388,6 +388,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             add(rows, &n, ROW_PRACTICE + CFG_BOT_COUNT, "Bots:", text, 0, 0);
             add(rows, &n, ROW_PRACTICE + CFG_BOT_DIFFICULTY, "Bot Skill:", netBotDifficultyName(netPracticeValue(CFG_BOT_DIFFICULTY)), 0, 0);
             add(rows, &n, ROW_PRACTICE + CFG_WEAPON_SET, "Weapons:", scenario == NET_SCENARIO_GUN_GAME ? "The ladder"
+                : scenario == NET_SCENARIO_ODDJOB_HATS ? "Oddjob's hats"
                 : netWeaponSetName(netPracticeValue(CFG_WEAPON_SET)), 0, 0);
             add(rows, &n, ROW_PRACTICE + CFG_GAME_LENGTH, "Length:", netGameLengthName(netPracticeValue(CFG_GAME_LENGTH)), 0, 0);
             {

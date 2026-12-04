@@ -16,6 +16,8 @@
 
 struct ModelFileHeader *gevrModelPendingHeader = NULL;
 struct ModelFileHeader *gevrModelWatchGripHeader = NULL;
+struct ModelFileHeader *gevrModelKeepHeader = NULL;
+u32 gevrModelKeepTexture = 0;
 
 /* -------------------------------------------------- the cartridge's records */
 
@@ -1137,6 +1139,30 @@ static void gevrModelFilterDisplayList(Gfx *g, u32 n, const char *name)
 	}
 }
 
+/* gevrModelKeepHeader's load: a face command of any texture but the kept one
+ * becomes an empty G_TRI4, as the watch grip's filter does. Returns the faces kept. */
+static s32 gevrModelKeepOnlyTexture(Gfx *g, u32 n, u32 keep)
+{
+	u32 k, tex = 0;
+	s32 kept = 0;
+
+	for (k = 0; k < n; k++) {
+		u8 op = (u8)(g[k].words.w0 >> 24);
+
+		if (op == 0xc0) {
+			tex = (u32)(g[k].words.w1 & 0xfff);
+		} else if (op == 0xbf /* G_TRI1 */ || op == 0xb1 /* Rare's G_TRI4 */) {
+			if (tex == keep) {
+				kept++;
+			} else {
+				g[k].words.w0 = 0xb1000000u;
+				g[k].words.w1 = 0;
+			}
+		}
+	}
+	return kept;
+}
+
 /* ---------------------------------------------------------------- entry */
 
 u32 gevrModelConvert(u8 *data, u32 size, u32 capacity, s32 numSwitches, s32 numTextures, const char *name)
@@ -1221,6 +1247,20 @@ u32 gevrModelConvert(u8 *data, u32 size, u32 capacity, s32 numSwitches, s32 numT
 				gevrModelFilterDisplayList(g, b->dstSize / sizeof(Gfx), c.name);
 			}
 		}
+	}
+
+	if (gevrModelKeepHeader != NULL && gevrModelPendingHeader == gevrModelKeepHeader) {
+		s32 kept = 0;
+
+		for (i = 0; i < c.numBlocks; i++) {
+			const struct block *b = &c.blocks[i];
+
+			if (b->kind == BK_GDL) {
+				kept += gevrModelKeepOnlyTexture((Gfx *)(out + b->dst), b->dstSize / sizeof(Gfx), gevrModelKeepTexture);
+			}
+		}
+		sysLogPrintf(LOG_NOTE, "model %s: kept %d face command(s) of texture 0x%03x only", c.name, kept,
+		             gevrModelKeepTexture);
 	}
 
 	memcpy(data, out, outSize);

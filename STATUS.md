@@ -51,8 +51,10 @@ for its item 3 (guards going braindead with players far apart, not reproduced).
 
 **Batch in progress:** t3/mobile-safari-touch-support (unpushed; plan and
 decisions in docs/in-game-launcher.md): Safari, web touch, the launcher in the
-game's menus, Practice, Gun Game (scenario 10: the release must bump the
-protocol), bots' thrown and launched weapons. Next: GE32's other scenarios.
+game's menus, Practice, Gun Game and Oddjob Hats (scenarios 10 and 11: the
+release must bump the protocol), bots' thrown and launched weapons (and their
+throwing knives and grenades thrown again: the throw waits for the trigger's
+release). Next: Catch Oddjob, then GE32's other scenarios.
 
 **Not headset-verified in 0.5.34:** the VR spectator's beam, statue hold and
 arms (the arm has one open pose, no grip curl; Bean's HD arm may keep the

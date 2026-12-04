@@ -629,6 +629,12 @@ int netGunGameActive(void) {
     return netIsActive() && s_state == NET_STATE_INGAME && !s_round.lobby && s_round.config.mode == NET_MODE_DEATHMATCH &&
            s_round.config.scenario == NET_SCENARIO_GUN_GAME;
 }
+/* Oddjob Hats: the round plays it, so its throwing knives draw as Oddjob's hat
+ * (gevr_oddjobhat.c), in every view of it, a spectator's too */
+int netOddjobHatsActive(void) {
+    return netIsActive() && s_state == NET_STATE_INGAME && !s_round.lobby && s_round.config.mode == NET_MODE_DEATHMATCH &&
+           s_round.config.scenario == NET_SCENARIO_ODDJOB_HATS;
+}
 /* A player's rung: their points (each kill one, a suicide one back), as every
  * machine counts them (the kills are synced), so no message says it */
 int netGunGameRung(int slot) {
@@ -640,6 +646,8 @@ int netGunGameRung(int slot) {
 int netActiveLoadoutItem(int slot, int k) {
     if (netGunGameActive())   /* the rung's gun, as a loadout's first: given at each spawn and preloaded */
         return slot >= 0 && slot < GEVR_MAX_PLAYERS && k == 0 ? netGunGameItem(netGunGameRung(slot)) : 0;
+    if (netOddjobHatsActive())   /* each spawn holds a hat (the pads' count of throwing knives); the pads have more */
+        return slot >= 0 && slot < GEVR_MAX_PLAYERS && k == 0 ? ITEM_THROWKNIFE : 0;
     return netIsActive() && s_round.config.loadouts && slot >= 0 && slot < GEVR_MAX_PLAYERS &&
            k >= 0 && k < 4 && netItemIndexOf(s_round.loadout[slot][k]) >= 0 ? s_round.loadout[slot][k] : 0;
 }
@@ -3325,6 +3333,7 @@ NetMatchConfig netMatchConfigFromSettings(void) {
     c.stage = (uint8_t)(netStageIndexOf((uint8_t)VrMpStage) >= 0 ? VrMpStage : 27);
     c.scenario = (uint8_t)netClampChoice(VrMpScenario, netScenarioCount(), 0);
     c.weapon_set = (uint8_t)netClampChoice(VrMpWeaponSet, netWeaponSetCount(), 4);
+    if (netScenarioWeaponSet(c.scenario) >= 0) c.weapon_set = (uint8_t)netScenarioWeaponSet(c.scenario);   /* its own */
     c.game_length = (uint8_t)netClampChoice(VrMpLength, 7, 2);
     c.health = (uint8_t)netClampChoice(VrMpHealth, netHealthCount(), 5);
     c.handicaps = VrMpHandicaps ? 1 : 0;
