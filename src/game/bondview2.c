@@ -17807,8 +17807,10 @@ void bondviewMovePlayerUpdateViewport(s8 stick_x, s8 stick_y, u16 buttons)
 #ifdef GEVR
     {
         extern void gevrGunGameTick(void);   /* mp_weapon.c: Gun Game's gun follows the player's rung */
+        extern void gevrCatchTick(void);     /* gevr_catch.c: Catch Oddjob's rounds; Oddjob unarmed */
 
         gevrGunGameTick();
+        gevrCatchTick();
     }
     /* the ghost race (gevr_ghost.c): this tick of the run recorded, the ghost posed */
     if (getPlayerCount() == 1)
@@ -25096,9 +25098,18 @@ static void gevrHitPushDir(f32 *x, f32 *z)
 }
 #endif
 
+#ifdef GEVR
+/* net_player_sync.c: a copy killed because its owner reported the death. The
+ * death is the owner's, already decided, so no damage rule of this machine's
+ * may refuse it: the rule can have changed since (Catch Oddjob's next round
+ * starts at the catch, and a hunter may not hurt the new round's hunters), and
+ * a refused kill left the copy standing, retried every frame (2026-12-04). */
+s32 g_gevrNetOwnerDeath;
+#endif
+
 void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 playerid, s32 affects_armor) {
 #ifdef GEVR
-    if (netPlayerIsSpectator(get_cur_playernum()) || !netDamageAllowed(playerid, get_cur_playernum())) return;
+    if (netPlayerIsSpectator(get_cur_playernum()) || (!g_gevrNetOwnerDeath && !netDamageAllowed(playerid, get_cur_playernum()))) return;
     /* co-op (#94): the host's guard hurting another player's copy: that player's headset takes it */
     if (gevrCoopForwardGuardDamage(damage_amount, vectorx, vectorz)) return;
     /* co-op revive: a downed player takes no more until a teammate brings them back */
@@ -25267,6 +25278,11 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
                                 sysLogPrintf(LOG_NOTE, "net: kill: player %d killed player %d: points %d / %d, bank %d / %d",
                                              playerid, sp2C, get_points_for_mp_player(playerid), get_points_for_mp_player(sp2C),
                                              g_playerPlayerData[playerid].gevr_score_bank, g_playerPlayerData[sp2C].gevr_score_bank);
+                                {
+                                    extern void gevrCatchNoteKill(s32 killer, s32 victim);   /* gevr_catch.c: who caught Oddjob */
+
+                                    gevrCatchNoteKill(playerid, sp2C);
+                                }
                             }
 #endif
                         }

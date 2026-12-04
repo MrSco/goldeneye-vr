@@ -492,6 +492,8 @@ void netHostEqualizationText(char *text, unsigned size)
             used += snprintf(text+used,size-used," P%d=%ums",i+1,netGetSlotHostDelayMs(i));
 }
 
+static void netCatchReset(void);
+static void netBroadcastBuf(struct netbuf *buf, uint8_t channel, uint32_t flags, ENetPeer *except);
 /* Reset at the actual warmup -> match boundary, after every player has loaded.
  * A late join's in-progress snapshot must retain the existing round scores. */
 static void netTransitionRoundPhase(NetPhase phase)
@@ -509,7 +511,7 @@ static void netTransitionRoundPhase(NetPhase phase)
         }
         s_round.departed_score[0]=s_round.departed_score[1]=0;
     }
-    if (phase != s_phase) netClearHostHits();
+    if (phase != s_phase) { netClearHostHits(); netCatchReset(); }
     s_phase=phase;
 }
 
@@ -635,6 +637,99 @@ int netOddjobHatsActive(void) {
     return netIsActive() && s_state == NET_STATE_INGAME && !s_round.lobby && s_round.config.mode == NET_MODE_DEATHMATCH &&
            s_round.config.scenario == NET_SCENARIO_ODDJOB_HATS;
 }
+/*
+ * Catch Oddjob (net_rules.h): the host's round, which every machine plays by.
+ * The host decides it (gevr_catch.c gevrCatchHostTick: who is Oddjob, caught,
+ * escaped) and sends it on each change and every two seconds, so a late
+ * joiner has it within two; the clock goes as milliseconds left, so no
+ * machine's own clock matters. The escapes are points (mpmenu.c
+ * get_points_for_mp_player); a catch is a kill, which is synced already.
+ */
+static struct {
+    uint16_t round;
+    uint8_t oddjob, result, catcher;
+    uint8_t escapes[GEVR_MAX_PLAYERS];
+    uint64_t end_us;       /* this machine's clock at the round's end */
+    uint64_t sent_us;      /* the host: its last send */
+} s_catch = { .oddjob = NET_CATCH_NONE, .catcher = NET_CATCH_NONE };
+static void netCatchReset(void) {
+    memset(&s_catch, 0, sizeof(s_catch));
+    s_catch.oddjob = s_catch.catcher = NET_CATCH_NONE;
+}
+int netCatchScenario(void) {
+    return netIsActive() && s_state == NET_STATE_INGAME && !s_round.lobby && s_round.config.mode == NET_MODE_DEATHMATCH &&
+           s_round.config.scenario == NET_SCENARIO_CATCH_ODDJOB;
+}
+/* the rounds run while the match is on (not in its warmup) */
+int netCatchPlaying(void) { return netCatchScenario() && s_phase == NET_PHASE_IN_PROGRESS; }
+int netCatchOddjob(void) { return netCatchScenario() ? s_catch.oddjob : NET_CATCH_NONE; }
+int netCatchRound(void) { return s_catch.round; }
+int netCatchResult(int *catcher) { if (catcher) *catcher = s_catch.catcher == NET_CATCH_NONE ? -1 : s_catch.catcher; return s_catch.result; }
+int netCatchEscapes(int slot) { return netCatchScenario() && slot >= 0 && slot < GEVR_MAX_PLAYERS ? s_catch.escapes[slot] : 0; }
+int netCatchMsLeft(void) {
+    const uint64_t now = sysGetMicroseconds();
+    if (netCatchOddjob() == NET_CATCH_NONE || s_catch.end_us <= now) return 0;
+    return (int)((s_catch.end_us - now) / 1000);
+}
+int netCatchMsIn(void) {
+    const int left = netCatchMsLeft();
+    return netCatchOddjob() == NET_CATCH_NONE ? 0 : (int)NET_CATCH_ROUND_MS - (left > 0 ? left : 0);
+}
+int netCatchHeadStart(void) { return netCatchOddjob() != NET_CATCH_NONE && netCatchMsIn() < (int)NET_CATCH_HEAD_START_MS; }
+static void netCatchSend(void) {
+    if (!netIsHost() || s_state != NET_STATE_INGAME) return;
+    u8 raw[32];
+    struct netbuf buf = { .data = raw, .size = sizeof(raw) };
+    netbufStartWrite(&buf);
+    netbufWriteU32(&buf, GEVR_NET_MAGIC);
+    netbufWriteU16(&buf, GEVR_NET_VERSION);
+    netbufWriteU8(&buf, NET_MSG_CATCH_STATE);
+    netbufWriteU8(&buf, (uint8_t)s_host_slot);
+    netbufWriteU16(&buf, s_catch.round);
+    netbufWriteU8(&buf, s_catch.oddjob);
+    netbufWriteU8(&buf, s_catch.result);
+    netbufWriteU8(&buf, s_catch.catcher);
+    netbufWriteU32(&buf, (uint32_t)netCatchMsLeft());
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) netbufWriteU8(&buf, s_catch.escapes[i]);
+    netBroadcastBuf(&buf, NET_CHAN_RELIABLE, ENET_PACKET_FLAG_RELIABLE, NULL);
+    s_catch.sent_us = sysGetMicroseconds();
+}
+static void netCatchReceive(ENetPeer *peer, struct netbuf *buf) {
+    if (netIsHost() || peer != s_server_peer || s_state != NET_STATE_INGAME) return;
+    const uint16_t round = netbufReadU16(buf);
+    const uint8_t oddjob = netbufReadU8(buf), result = netbufReadU8(buf), catcher = netbufReadU8(buf);
+    const uint32_t ms = netbufReadU32(buf);
+    uint8_t escapes[GEVR_MAX_PLAYERS];
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) escapes[i] = netbufReadU8(buf);
+    if (buf->error || netbufReadLeft(buf) || ms > NET_CATCH_ROUND_MS || result > NET_CATCH_RESULT_DOWN ||
+        (oddjob != NET_CATCH_NONE && oddjob >= GEVR_MAX_PLAYERS) || (catcher != NET_CATCH_NONE && catcher >= GEVR_MAX_PLAYERS)) return;
+    if (round != s_catch.round || oddjob != s_catch.oddjob)
+        NET_LOG("catch: round %u, slot %d is Oddjob (%u ms)", round, oddjob == NET_CATCH_NONE ? -1 : oddjob, ms);
+    s_catch.round = round;
+    s_catch.oddjob = oddjob;
+    s_catch.result = result;
+    s_catch.catcher = catcher;
+    memcpy(s_catch.escapes, escapes, sizeof(escapes));
+    s_catch.end_us = sysGetMicroseconds() + (uint64_t)ms * 1000;
+}
+/* The host (gevr_catch.c): a new round with this Oddjob, after the last one's result */
+void netCatchHostRound(int oddjob, int result, int catcher) {
+    if (!netIsHost()) return;
+    const int last = s_catch.oddjob < GEVR_MAX_PLAYERS ? s_catch.oddjob : -1;
+    if (result == NET_CATCH_RESULT_ESCAPED && last >= 0 && s_catch.escapes[last] < 255) s_catch.escapes[last]++;
+    s_catch.result = (uint8_t)result;
+    s_catch.catcher = catcher >= 0 && catcher < GEVR_MAX_PLAYERS ? (uint8_t)catcher : NET_CATCH_NONE;
+    s_catch.oddjob = oddjob >= 0 && oddjob < GEVR_MAX_PLAYERS ? (uint8_t)oddjob : NET_CATCH_NONE;
+    if (s_catch.oddjob != NET_CATCH_NONE) s_catch.round++;
+    s_catch.end_us = s_catch.oddjob == NET_CATCH_NONE ? 0 : sysGetMicroseconds() + (uint64_t)NET_CATCH_ROUND_MS * 1000;
+    NET_LOG("catch: round %u, slot %d is Oddjob (last: slot %d, result %d, catcher %d, escapes %d)", s_catch.round,
+            oddjob, last, result, catcher, last >= 0 ? s_catch.escapes[last] : 0);
+    netCatchSend();
+}
+/* The host, each frame: the state again every two seconds (a late joiner's) */
+void netCatchHostKeepSending(void) {
+    if (netIsHost() && netCatchScenario() && sysGetMicroseconds() - s_catch.sent_us > 2000000) netCatchSend();
+}
 /* A player's rung: their points (each kill one, a suicide one back), as every
  * machine counts them (the kills are synced), so no message says it */
 int netGunGameRung(int slot) {
@@ -648,6 +743,7 @@ int netActiveLoadoutItem(int slot, int k) {
         return slot >= 0 && slot < GEVR_MAX_PLAYERS && k == 0 ? netGunGameItem(netGunGameRung(slot)) : 0;
     if (netOddjobHatsActive())   /* each spawn holds a hat (the pads' count of throwing knives); the pads have more */
         return slot >= 0 && slot < GEVR_MAX_PLAYERS && k == 0 ? ITEM_THROWKNIFE : 0;
+    if (slot >= 0 && slot == netCatchOddjob()) return 0;   /* Catch Oddjob: Oddjob is unarmed */
     return netIsActive() && s_round.config.loadouts && slot >= 0 && slot < GEVR_MAX_PLAYERS &&
            k >= 0 && k < 4 && netItemIndexOf(s_round.loadout[slot][k]) >= 0 ? s_round.loadout[slot][k] : 0;
 }
@@ -686,6 +782,8 @@ int netDamageAllowed(int attacker, int target) {
     if (attacker < 0) return 1; /* Environmental damage has no player attacker. */
     /* co-op: the guards are the enemy; a teammate hurts only with friendly fire on */
     if (netModePve(s_round.config.mode)) return attacker == target || s_round.config.friendly_fire;
+    /* Catch Oddjob: only Oddjob is hurt, by the hunters, once his head start is over */
+    if (netCatchScenario() && !netCatchDamageAllowed(netCatchOddjob(), attacker, target, netCatchHeadStart())) return 0;
     return netTeamDamageAllowed(s_round.config.scenario, s_round.config.friendly_fire,
         attacker == target, s_round.team[attacker], s_round.team[target]);
 }
@@ -4121,6 +4219,8 @@ int gevrNetSlotIsBot(int slot) { return netSlotIsBot(slot); }
 /* A bot's foes: everyone else, or the other side in a team round */
 int gevrNetBotFoes(int a, int b) {
     if (a == b || a < 0 || b < 0 || a >= GEVR_MAX_PLAYERS || b >= GEVR_MAX_PLAYERS) return 0;
+    /* Catch Oddjob: the hunters are after Oddjob, and he runs from them */
+    if (netCatchOddjob() != NET_CATCH_NONE) return a == netCatchOddjob() || b == netCatchOddjob();
     return !netScenarioHasTeams(s_round.config.scenario) || s_round.team[a] != s_round.team[b];
 }
 int gevrNetBotDifficulty(void) { return s_round.config.bot_difficulty < NET_BOT_DIFF_COUNT ? s_round.config.bot_difficulty : NET_BOT_NORMAL; }
@@ -4129,7 +4229,14 @@ int gevrNetBotRowsEditable(void) {
     return netIsHost() && s_lobby_state.config.mode == NET_MODE_DEATHMATCH &&
            !(s_state == NET_STATE_INGAME && s_phase == NET_PHASE_IN_PROGRESS);
 }
-int gevrNetSlotChr(int slot) { return slot >= 0 && slot < GEVR_MAX_PLAYERS ? s_lobby_state.slots[slot].chr_id : 0; }
+/* the character a slot's body wears: its own, or Oddjob for the round's Oddjob
+ * (Catch Oddjob; the body follows as a changed character does, bondview2.c
+ * gevrNetBodyFollowsCharacter) */
+int gevrNetSlotChr(int slot) {
+    extern int gevrCatchOddjobChr(void);
+    if (slot >= 0 && slot == netCatchOddjob() && gevrCatchOddjobChr() >= 0) return gevrCatchOddjobChr();
+    return slot >= 0 && slot < GEVR_MAX_PLAYERS ? s_lobby_state.slots[slot].chr_id : 0;
+}
 int gevrNetSlotLoadout(int slot, int k) { return slot >= 0 && slot < GEVR_MAX_PLAYERS && k >= 0 && k < 4 ? s_lobby_state.slots[slot].loadout[k] : 0; }
 unsigned char gevrNetItemAt(int idx) { return netItem(idx)->item; }
 
@@ -5897,6 +6004,9 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
         }
         case NET_MSG_ROUND_NOTICE:
             netReceiveRoundNotice(peer, &buf, size);
+            break;
+        case NET_MSG_CATCH_STATE:
+            netCatchReceive(peer, &buf);
             break;
         case NET_MSG_MATCH_END: {
             if (netIsHost() || peer != s_server_peer || size != 8 ||

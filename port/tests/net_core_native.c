@@ -25,6 +25,7 @@ void mp_respawn_handler_net(s32 pad,float theta) { (void)pad;(void)theta;respawn
 int bondinvHasInvItem(ITEM_IDS item) { (void)item; return 0; }
 static s32 fixture_points[MAX_PLAYER_COUNT];   /* mpmenu.c's, a player's points (Gun Game's rung) */
 s32 get_points_for_mp_player(s32 playernum) { return playernum>=0 && playernum<MAX_PLAYER_COUNT ? fixture_points[playernum] : 0; }
+int gevrCatchOddjobChr(void) { return 10; }   /* gevr_catch.c: front.c's Oddjob row */
 int VrMpStage,VrMpWeaponSet,VrMpChr,VrMpScenario,VrMpLength,VrMpHealth;
 int VrGuestChr[3];
 int VrMpDual,VrMpLoadouts,VrMpNextRound,VrMpCustom[4],VrMpLoadout[4],VrMpVoiceMode,VrMpFriendlyFire,VrMpFunFlags,VrMpGunSize,VrMpMaxPlayers;
@@ -1311,7 +1312,9 @@ EXPORT int test_core_oddjob_hats(void) {
     const int mode=VrMpMode,scenario=VrMpScenario,weapons=VrMpWeaponSet,length=VrMpLength,stage=VrMpStage,cheats=VrPracticeCheats;
     fixture(0);
     VrMpMode=NET_MODE_DEATHMATCH;VrMpScenario=0;VrMpWeaponSet=4;VrMpLength=5;VrMpStage=34;VrPracticeCheats=0;
-    /* the Practice page: the scenarios' last, the knives, the length kept */
+    /* the Practice page: before Catch Oddjob, the scenarios' last; the knives, the length kept */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_CATCH_ODDJOB);
+    VrMpLength=5;VrMpWeaponSet=4;
     CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_ODDJOB_HATS && !strcmp(netScenarioName(VrMpScenario),"Oddjob Hats"));
     CHECK(VrMpWeaponSet==NET_WEAPON_SET_KNIVES && !strcmp(netWeaponSetName(VrMpWeaponSet),"Throwing Knives"));
     CHECK(VrMpLength==5 && !netPracticeStep(CFG_WEAPON_SET,1) && netScenarioLengthCount(NET_SCENARIO_ODDJOB_HATS)==7);
@@ -1331,6 +1334,74 @@ EXPORT int test_core_oddjob_hats(void) {
     VrMpMode=mode;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpLength=length;VrMpStage=stage;VrPracticeCheats=cheats;
     return 0;
 }
+/* Catch Oddjob (net_rules.h): the rules, the host's rounds, and its message read by a client */
+EXPORT int test_core_catch_oddjob(void) {
+    extern int VrMpMode;
+    const int mode=VrMpMode,scenario=VrMpScenario,weapons=VrMpWeaponSet,length=VrMpLength,stage=VrMpStage,cheats=VrPracticeCheats;
+    fixture(0);
+    VrMpMode=NET_MODE_DEATHMATCH;VrMpScenario=0;VrMpWeaponSet=4;VrMpLength=5;VrMpStage=34;VrPracticeCheats=0;
+    /* the Practice page: the scenarios' last, the host's weapons, time limits only */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_CATCH_ODDJOB && !strcmp(netScenarioName(VrMpScenario),"Catch Oddjob"));
+    CHECK(VrMpWeaponSet==4 && netPracticeStep(CFG_WEAPON_SET,1) && VrMpWeaponSet!=4);
+    CHECK(netScenarioLengthCount(NET_SCENARIO_CATCH_ODDJOB)==4 && VrMpLength<4);
+    CHECK(netGameScenario(NET_SCENARIO_CATCH_ODDJOB)==0 && !netScenarioHasTeams(NET_SCENARIO_CATCH_ODDJOB));
+    CHECK(!netScenarioWatchable(NET_SCENARIO_CATCH_ODDJOB) && netScenarioWeaponSet(NET_SCENARIO_CATCH_ODDJOB)<0);
+    /* the next Oddjob: after the last, in slot order, round the end; none with fewer than two */
+    CHECK(netCatchNextOddjob(-1,0x0b,8)==0 && netCatchNextOddjob(0,0x0b,8)==1 && netCatchNextOddjob(1,0x0b,8)==3);
+    CHECK(netCatchNextOddjob(3,0x0b,8)==0 && netCatchNextOddjob(5,0x0b,8)==0 && netCatchNextOddjob(7,0x81,8)==0);
+    CHECK(netCatchNextOddjob(2,0x04,8)==NET_CATCH_NONE && netCatchNextOddjob(-1,0,8)==NET_CATCH_NONE);
+    /* who hurts whom: only Oddjob is hurt, by a hunter or the world, after his head start */
+    CHECK(netCatchDamageAllowed(2,1,2,0) && !netCatchDamageAllowed(2,1,2,1) && !netCatchDamageAllowed(2,2,1,0));
+    CHECK(!netCatchDamageAllowed(2,1,3,0) && !netCatchDamageAllowed(2,2,2,0) && netCatchDamageAllowed(2,-1,3,0));
+    CHECK(netCatchDamageAllowed(2,-1,2,0) && !netCatchDamageAllowed(2,-1,2,1) && netCatchDamageAllowed(NET_CATCH_NONE,1,3,0));
+    /* the match: no round in its warmup; the host's first */
+    gevrNetConfigSet(CFG_SCENARIO,NET_SCENARIO_CATCH_ODDJOB);
+    s_state=NET_STATE_INGAME;s_round.config=s_lobby_state.config;s_round.lobby=0;s_phase=NET_PHASE_WARMUP;
+    netCatchReset();
+    CHECK(netCatchScenario() && !netCatchPlaying() && netCatchOddjob()==NET_CATCH_NONE && !netGunGameActive());
+    CHECK(netDamageAllowed(1,3));   /* no round: the deathmatch's rule */
+    netTransitionRoundPhase(NET_PHASE_IN_PROGRESS);CHECK(netCatchPlaying());
+    static ENetHost catch_host;ENetPeer client={0};s_host=&catch_host;s_client_peers[2]=&client;
+    sent_size=0;netCatchHostRound(2,NET_CATCH_RESULT_NONE,-1);
+    CHECK(netCatchOddjob()==2 && netCatchRound()==1 && netCatchHeadStart() && netCatchMsLeft()==(int)NET_CATCH_ROUND_MS);
+    CHECK(sent_size==8+5+4+GEVR_MAX_PLAYERS && sent_data[6]==NET_MSG_CATCH_STATE);
+    /* the head start: nobody hurts him; then only the hunters; he hurts nobody */
+    CHECK(!netDamageAllowed(1,2) && !netDamageAllowed(1,3) && !netDamageAllowed(2,1));
+    clock_us+=NET_CATCH_HEAD_START_MS*1000ull;
+    CHECK(!netCatchHeadStart() && netDamageAllowed(1,2) && !netDamageAllowed(1,3) && !netDamageAllowed(2,1) && netDamageAllowed(-1,3));
+    /* his body is Oddjob's, his hands empty; the bots hunt him alone */
+    s_lobby_state.slots[1].chr_id=4;s_lobby_state.slots[2].chr_id=5;
+    CHECK(gevrNetSlotChr(2)==10 && gevrNetSlotChr(1)==4 && !netActiveLoadoutItem(2,0));
+    CHECK(gevrNetBotFoes(1,2) && gevrNetBotFoes(2,1) && !gevrNetBotFoes(1,3));
+    /* the clock runs out: an escape, his point; the next round's Oddjob */
+    clock_us+=(NET_CATCH_ROUND_MS-NET_CATCH_HEAD_START_MS)*1000ull;CHECK(netCatchMsLeft()==0);
+    netCatchHostRound(3,NET_CATCH_RESULT_ESCAPED,-1);
+    int catcher=0;
+    CHECK(netCatchOddjob()==3 && netCatchRound()==2 && netCatchEscapes(2)==1 && !netCatchEscapes(3));
+    CHECK(netCatchResult(&catcher)==NET_CATCH_RESULT_ESCAPED && catcher==-1 && gevrNetSlotChr(2)==5);
+    clock_us+=7000000;netCatchHostRound(0,NET_CATCH_RESULT_CAUGHT,1);
+    CHECK(netCatchResult(&catcher)==NET_CATCH_RESULT_CAUGHT && catcher==1 && netCatchEscapes(3)==0 && netCatchRound()==3);
+    /* the host's message, read on a client: the same round, its clock from the milliseconds left */
+    clock_us+=10000000;netCatchHostKeepSending();CHECK(sent_data[6]==NET_MSG_CATCH_STATE);
+    unsigned char wire[64];const size_t wire_size=sent_size;memcpy(wire,sent_data,wire_size);
+    netCatchReset();s_local_slot=2;s_server_peer=&client;CHECK(!netIsHost());
+    struct netbuf b;netbufStartReadData(&b,wire+8,wire_size-8);netCatchReceive(&client,&b);
+    CHECK(netCatchOddjob()==0 && netCatchRound()==3 && netCatchEscapes(2)==1);
+    CHECK(netCatchMsLeft()==(int)NET_CATCH_ROUND_MS-10000 && !netCatchHeadStart());
+    CHECK(netCatchResult(&catcher)==NET_CATCH_RESULT_CAUGHT && catcher==1);
+    /* a short or bad message changes nothing; nor does one from a peer not the host */
+    wire[8+2]=GEVR_MAX_PLAYERS;netbufStartReadData(&b,wire+8,wire_size-8);netCatchReceive(&client,&b);CHECK(netCatchOddjob()==0);
+    wire[8+2]=1;netbufStartReadData(&b,wire+8,wire_size-9);netCatchReceive(&client,&b);CHECK(netCatchOddjob()==0);
+    ENetPeer other={0};netbufStartReadData(&b,wire+8,wire_size-8);netCatchReceive(&other,&b);CHECK(netCatchOddjob()==0);
+    /* the next match phase starts afresh; out of the scenario nothing is Oddjob */
+    s_server_peer=NULL;s_local_slot=0;
+    netTransitionRoundPhase(NET_PHASE_WARMUP);CHECK(netCatchOddjob()==NET_CATCH_NONE && netCatchRound()==0);
+    netCatchHostRound(1,NET_CATCH_RESULT_NONE,-1);s_round.config.scenario=0;
+    CHECK(!netCatchScenario() && netCatchOddjob()==NET_CATCH_NONE && !netCatchEscapes(1) && gevrNetSlotChr(1)==4);
+    s_host=NULL;s_client_peers[2]=NULL;
+    VrMpMode=mode;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpLength=length;VrMpStage=stage;VrPracticeCheats=cheats;
+    return 0;
+}
 /* Practice's Scenario row: GE32's Watch bots after Normal, Watch gun game after Gun Game */
 EXPORT int test_core_practice_watch(void) {
     extern int VrMpMode;
@@ -1344,7 +1415,8 @@ EXPORT int test_core_practice_watch(void) {
     CHECK(!strcmp(netPracticeScenarioName(),netScenarioName(1)) && !(VrPracticeCheats&NET_PRACTICE_WATCH));
     CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==0 && netPracticeWatching());   /* back: Watch Bots */
     CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==0 && !netPracticeWatching());   /* Normal */
-    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_ODDJOB_HATS && !netPracticeWatching());   /* wraps to the last */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_CATCH_ODDJOB && !netPracticeWatching());   /* wraps to the last */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_ODDJOB_HATS && !netPracticeWatching());
     CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_GUN_GAME && netPracticeWatching());
     CHECK(!strcmp(netPracticeScenarioName(),"Watch Gun Game") && VrMpWeaponSet==0);
     CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_GUN_GAME && !netPracticeWatching());

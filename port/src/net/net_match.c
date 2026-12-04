@@ -53,6 +53,7 @@ static const char *const s_scenarios[] = {
     "Team 3v3", "Team 4v4",   /* net_rules.h: online only, by the game's 2v2 rules */
     "Gun Game",               /* GE32's: each kill, the ladder's next gun (below) */
     "Oddjob Hats",            /* GE32's: the throwing knives, drawn as Oddjob's hat */
+    "Catch Oddjob",           /* GE32's: rounds, one player Oddjob, the rest after him */
 };
 
 /* front.c multi_game_lengths */

@@ -263,9 +263,31 @@ and options live in the game's menus. One release at the end.
      in hand (Dab's Mod's rule). `test_bot_projectiles.py` now needs a
      third launch; `test_oddjob_hats_play.py` plays all four hat cases
      against seven bots.
-   - **Next: Catch Oddjob**, then Capture the flag (Dab's Mod's PD
-     Capture the Case, `capturethecase.inc`), Search and destroy, and
-     perhaps a PD music picker for Practice's Music row.
+   - **Done: Catch Oddjob** (GE32's; Dab's Mod has none). Scenario 12,
+     the game's Normal with the host's weapons, time limits only. GE32's
+     strings give its look ("ROUND %d    ODDJOB: %s", "YOU ARE ODDJOB",
+     "ODDJOB %dm %s    %d:%02d", "%s CAUGHT ODDJOB", "ODDJOB ESCAPED",
+     "ODDJOB IS DOWN"); the rules beyond them are mine (`net_rules.h`):
+     rounds of 60 s, the next player in slot order is Oddjob, redressed as
+     Oddjob (his body follows as a changed character does:
+     `gevrNetSlotChr`) and unarmed; only he can be hurt, by the hunters,
+     after a 5 s head start; a kill is the catch and the hunter's point, the
+     clock running out his escape and his point (`get_points_for_mp_player`).
+     The host runs the rounds (`gevr_catch.c` gevrCatchHostTick) and sends
+     them (NET_MSG_CATCH_STATE, on each change and every 2 s); the line
+     along the top is the round notice's place (`net_player_sync.c`). Bot
+     hunters go after Oddjob alone (`gevrNetBotFoes`); a bot Oddjob runs to
+     the start pad farthest from the nearest hunter, as with the flag.
+     Found on the way, for every match: a copy whose owner reported it dead
+     is killed through `record_damage_kills`, which applied this machine's
+     damage rules; a rule changed since (the next round, Horde's setup
+     break) refused it and the copy stood, retried each frame. An owner's
+     death now passes them (`g_gevrNetOwnerDeath`). Tests:
+     `net_core_native` test_core_catch_oddjob, `test_catch_oddjob_play.py`
+     (seven bots; an escape), `test_catch_oddjob_sync.py` (two copies).
+   - **Next: Capture the flag** (Dab's Mod's PD Capture the Case,
+     `capturethecase.inc`), then Search and destroy, and perhaps a PD music
+     picker for Practice's Music row.
    - Then delete the launcher frame (what remains: Add your ROM and the
      save check's question), rename the rest of `vr_launcher.cpp`.
    - Not yet in the game: the unranked warning at START (ghost race, the

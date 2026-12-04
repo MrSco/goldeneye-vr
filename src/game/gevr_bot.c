@@ -1247,9 +1247,35 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
     bot->frame60 += g_ClockTimer;
     bot->routeticks += g_ClockTimer;
     gevrBotChooseTarget(slot, pl, bot, diff);
-    gevrBotChooseWeapon(pl, bot);
-    gevrBotReload(slot, pl, bot, pad);
+    if (slot != netCatchOddjob())   /* Catch Oddjob's Oddjob stays unarmed (gevr_catch.c) */
+    {
+        gevrBotChooseWeapon(pl, bot);
+        gevrBotReload(slot, pl, bot, pad);
+    }
 
+    if (slot == netCatchOddjob())
+    {
+        /* Catch Oddjob's Oddjob: unarmed, he runs, as the flag's holder does, to
+         * the start pad farthest from the nearest hunter, again every three
+         * seconds or sooner with one within 8 m */
+        s32 near = 0;
+        s32 i;
+
+        for (i = 0; i < MAX_PLAYER_COUNT; i++)
+        {
+            if (gevrBotFoe(slot, i) && bot->distance[i] < 800.0f) near = 1;
+        }
+        bot->fleettl60 -= g_ClockTimer;
+        if (bot->route.count == 0 || bot->fleettl60 <= 0 || (near && bot->fleettl60 < 60 * 2))
+        {
+            gevrBotFlee(slot, pl, bot);
+            bot->fleettl60 = 60 * 3;
+        }
+        bot->gotoprop = NULL;
+        gevrBotWalkRoute(slot, pl, bot, pad, TRUE);
+        gevrBotUnstick(slot, pl, bot, pad);
+        return;
+    }
     if (prizeitem != ITEM_UNARMED)
     {
         prize = gevrBotPrize(prizeitem, &holder);

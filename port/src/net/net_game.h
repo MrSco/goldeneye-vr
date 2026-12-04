@@ -109,6 +109,20 @@ int netGunGameItem(int rung);
 const char *netItemName(int item);
 /* Oddjob Hats: the round plays it (its throwing knives drawn as the hat) */
 int netOddjobHatsActive(void);
+/* Catch Oddjob (net_rules.h): the scenario; its rounds running; the round's Oddjob
+ * (NET_CATCH_NONE none) and number; the last result (NET_CATCH_RESULT_*, the catcher or -1);
+ * a slot's escapes (points); the round's clock; the head start; the host's round */
+int netCatchScenario(void);
+int netCatchPlaying(void);
+int netCatchOddjob(void);
+int netCatchRound(void);
+int netCatchResult(int *catcher);
+int netCatchEscapes(int slot);
+int netCatchMsLeft(void);
+int netCatchMsIn(void);
+int netCatchHeadStart(void);
+void netCatchHostRound(int oddjob, int result, int catcher);
+void netCatchHostKeepSending(void);
 int netCountdownSecondsLeft(void);
 void netHostContinue(void);
 void netHostReturnToLobby(void);

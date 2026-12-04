@@ -135,6 +135,8 @@ typedef enum {
     NET_MSG_COOP_GUN = 67,      /* Host -> all: REST, FLY, KNOCKED; taker -> host -> all: TAKEN; shooter -> host: SHOT */
     /* Protocol 31: a player's WATCH NEXT ROUND, the reverse of a watcher's READY (docs/spectator.md) */
     NET_MSG_LOBBY_WATCH = 68,   /* Client -> host: slot in the header, u8 1 asks to watch from the next round, 0 withdraws (NetLobbySlot.watch_next) */
+    /* Catch Oddjob (net_rules.h, gevr_catch.c): the host's round, on each change and every two seconds */
+    NET_MSG_CATCH_STATE = 69,   /* Host -> all: u16 round, u8 Oddjob, u8 result, u8 catcher, u32 ms left, 8 x u8 escapes */
 } NetMsgType;
 
 #define NET_DISCONNECT_KICKED 0x47454b49u

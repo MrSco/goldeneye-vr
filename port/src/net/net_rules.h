@@ -68,10 +68,11 @@ static inline int netSameNameIsReconnect(uint32_t last_receive, uint32_t now) {
 }
 /* The scenarios: the game's own eight (MPSCENARIOS, 0..7: 5..7 its 2v2, 3v1
  * and 2v1), then two online team sizes past four players (protocol 16), then
- * GE32's: Gun Game (each kill the next gun of a ladder, net_match.c) and
- * Oddjob Hats (throwing knives drawn as Oddjob's hat, gevr_oddjobhat.c). */
+ * GE32's: Gun Game (each kill the next gun of a ladder, net_match.c), Oddjob
+ * Hats (throwing knives drawn as Oddjob's hat, gevr_oddjobhat.c) and Catch
+ * Oddjob (rounds, one player Oddjob, the rest after him, gevr_catch.c). */
 enum { NET_SCENARIO_MWTGG_RULE = 3, NET_SCENARIO_TLD_RULE = 2, NET_SCENARIO_3V3 = 8, NET_SCENARIO_4V4 = 9,
-       NET_SCENARIO_GUN_GAME = 10, NET_SCENARIO_ODDJOB_HATS = 11 };
+       NET_SCENARIO_GUN_GAME = 10, NET_SCENARIO_ODDJOB_HATS = 11, NET_SCENARIO_CATCH_ODDJOB = 12 };
 /* the mp_weapon.c set of Oddjob Hats: the throwing knives */
 #define NET_WEAPON_SET_KNIVES 2
 static inline int netScenarioHasTeams(int scenario) { return scenario >= 5 && scenario <= NET_SCENARIO_4V4; }
@@ -80,7 +81,8 @@ static inline int netScenarioHasTeams(int scenario) { return scenario >= 5 && sc
  * Gun Game and Oddjob Hats are the game's Normal with their own weapons. */
 static inline int netGameScenario(int scenario) {
     return scenario == NET_SCENARIO_3V3 || scenario == NET_SCENARIO_4V4 ? 5
-         : scenario == NET_SCENARIO_GUN_GAME || scenario == NET_SCENARIO_ODDJOB_HATS ? 0 : scenario;
+         : scenario == NET_SCENARIO_GUN_GAME || scenario == NET_SCENARIO_ODDJOB_HATS ||
+           scenario == NET_SCENARIO_CATCH_ODDJOB ? 0 : scenario;
 }
 /* A scenario's own weapon set (the mp_weapon.c index), -1 when the host chooses:
  * the Golden Gun's (13), Gun Game's ladder with nothing on the pads (0, Slappers
@@ -92,9 +94,43 @@ static inline int netScenarioWeaponSet(int scenario) {
 }
 /* The lengths a scenario takes, the first n of front.c's eight: The Living
  * Daylights the time limits only, as the game's own menu has it; Gun Game too,
- * the ladder's top being its point limit */
+ * the ladder's top being its point limit; Catch Oddjob, played in rounds */
 static inline int netScenarioLengthCount(int scenario) {
-    return scenario == NET_SCENARIO_TLD_RULE || scenario == NET_SCENARIO_GUN_GAME ? 4 : 7;
+    return scenario == NET_SCENARIO_TLD_RULE || scenario == NET_SCENARIO_GUN_GAME ||
+           scenario == NET_SCENARIO_CATCH_ODDJOB ? 4 : 7;
+}
+/*
+ * Catch Oddjob (GE32's; the rules are ours where its strings do not say):
+ * rounds of NET_CATCH_ROUND_MS, each with one player redressed as Oddjob,
+ * unarmed, and the rest hunting him. A hunter who kills him has caught him
+ * (the kill is the point); if the clock runs out he has escaped (a point of
+ * his own). For the first NET_CATCH_HEAD_START_MS nobody can hurt him. Only
+ * Oddjob can be hurt, and he hurts no one. The next round's Oddjob is the
+ * next player after the last, in slot order. The host runs the rounds and
+ * says them (NET_MSG_CATCH_STATE); NET_CATCH_NONE: no round.
+ */
+#define NET_CATCH_ROUND_MS 60000u
+#define NET_CATCH_HEAD_START_MS 5000u
+#define NET_CATCH_NONE 0xFF
+enum { NET_CATCH_RESULT_NONE, NET_CATCH_RESULT_CAUGHT, NET_CATCH_RESULT_ESCAPED, NET_CATCH_RESULT_DOWN };
+/* the next Oddjob: the first player after prev (slot order, round the end) in
+ * eligible, a bit per slot; NET_CATCH_NONE if fewer than two can play */
+static inline int netCatchNextOddjob(int prev, unsigned eligible, int slots) {
+    int n = 0;
+    for (int i = 0; i < slots; i++) n += (eligible >> i) & 1;
+    if (n < 2) return NET_CATCH_NONE;
+    for (int k = 1; k <= slots; k++) {
+        const int s = ((prev < 0 || prev >= slots ? -1 : prev) + k + slots) % slots;
+        if ((eligible >> s) & 1) return s;
+    }
+    return NET_CATCH_NONE;
+}
+/* whether attacker may hurt target in a round with this Oddjob (attacker < 0:
+ * the world, which hurts anyone; in its head start Oddjob is hurt by nothing) */
+static inline int netCatchDamageAllowed(int oddjob, int attacker, int target, int head_start) {
+    if (oddjob == NET_CATCH_NONE) return 1;
+    if (attacker < 0) return target != oddjob || !head_start;
+    return target == oddjob && attacker != oddjob && !head_start;
 }
 /* Practice's Scenario row also offers GE32's Watch bots and Watch gun game: the
  * deathmatch or Gun Game with the host's own seat watching (#396's spectator,

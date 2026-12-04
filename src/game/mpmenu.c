@@ -4079,6 +4079,8 @@ s32 get_points_for_mp_player(s32 playernum)
 
             /* the score bank: kills against players who have left (net_core.c netForgetPlayerScore) */
             points += g_playerPlayerData[playernum].gevr_score_bank;
+            /* Catch Oddjob: each escape is a point (a catch is the kill) */
+            points += netCatchEscapes(playernum);
 
             points += g_playerPlayerData[playernum].killed_gg_owner_count * (netMpPlayerCount(player_count) - 2);
             break;
