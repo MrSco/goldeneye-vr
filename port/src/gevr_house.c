@@ -396,10 +396,70 @@ static int s_scanRequested;
 const GevrHouse *gevrHouseLive(void) { return &s_live; }
 unsigned gevrHouseLiveRevision(void) { return s_liveRevision; }
 
+/* the play space's frame now, and the one the live scan was taken in */
+static GevrHouseFrame s_playFrame;
+static GevrHouseFrame s_liveFrame;
+
 void gevrHouseSetLive(const GevrHouse *h)
 {
-    if (gevrHouseCopy(&s_live, h) == 0) s_liveRevision++;
+    if (gevrHouseCopy(&s_live, h) == 0) {
+        s_liveRevision++;
+        s_liveFrame = s_playFrame;
+    }
 }
+
+static void frameRotate(float yawDeg, const float in[3], float out[3])
+{
+    const float a = yawDeg * 0.017453292f, c = cosf(a), s = sinf(a);
+    const float x = in[0], z = in[2];
+    out[0] = c * x + s * z;
+    out[1] = in[1];
+    out[2] = -s * x + c * z;
+}
+
+void gevrHouseFrameApply(const GevrHouseFrame *f, const float in[3], float out[3])
+{
+    float r[3];
+    frameRotate(f->yaw, in, r);
+    out[0] = f->x + r[0];
+    out[1] = f->y + r[1];
+    out[2] = f->z + r[2];
+}
+
+void gevrHouseFrameUnapply(const GevrHouseFrame *f, const float in[3], float out[3])
+{
+    const float d[3] = { in[0] - f->x, in[1] - f->y, in[2] - f->z };
+    frameRotate(-f->yaw, d, out);
+}
+
+void gevrHouseFrameThen(GevrHouseFrame *f, const GevrHouseFrame *step)
+{
+    const float t[3] = { step->x, step->y, step->z };
+    float r[3];
+    frameRotate(f->yaw, t, r);
+    f->x += r[0];
+    f->y += r[1];
+    f->z += r[2];
+    f->yaw = fmodf(f->yaw + step->yaw, 360.0f);
+}
+
+void gevrHousePlaySpaceMoved(float yawDeg, float x, float y, float z)
+{
+    const GevrHouseFrame step = { yawDeg, x, y, z };
+    gevrHouseFrameThen(&s_playFrame, &step);
+}
+
+const GevrHouseFrame *gevrHousePlayFrame(void) { return &s_playFrame; }
+const GevrHouseFrame *gevrHouseLiveFrame(void) { return &s_liveFrame; }
+
+void gevrHousePlayToScan(const GevrHouseFrame *scan, const float play[3], float house[3])
+{
+    float first[3];
+    gevrHouseFrameApply(&s_playFrame, play, first);
+    gevrHouseFrameUnapply(scan, first, house);
+}
+
+float gevrHousePlayToScanYaw(const GevrHouseFrame *scan) { return s_playFrame.yaw - scan->yaw; }
 
 void gevrHouseRequestScan(void) { s_scanRequested = 1; }
 int  gevrHouseScanRequested(void) { return s_scanRequested; }

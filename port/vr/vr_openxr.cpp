@@ -2965,6 +2965,10 @@ static uint32_t g_screenCapW = 0, g_screenCapH = 0;    // the swapchain's images
 static bool     g_screenPending = false;
 static bool     g_screenPlaced  = false;
 static std::vector<XrTime> g_screenRecenterTimes;
+// the play space's moves under a house scan (gevr_house.h gevrHousePlaySpaceMoved), applied
+// from their changeTime like the screen's: poses located before it are in the old space
+struct HousePlayMove { XrTime time; XrPosef pose; bool valid; };
+static std::vector<HousePlayMove> g_housePlayMoves;
 // Placed from a head below the floor (vr_screen_recenter stopped waiting): placed
 // again once the head reads up (vr_begin_frame_and_update_poses)
 static bool g_screenProvisional;
@@ -6973,6 +6977,7 @@ extern "C" void vr_poll_events(void)
                     g_screenRecenterTimes.push_back(change->changeTime);
                     LOGI("screen: reference change queued type=%d time=%lld",
                         (int)change->referenceSpaceType, (long long)change->changeTime);
+                    g_housePlayMoves.push_back({ change->changeTime, change->poseInPreviousSpace, change->poseValid != XR_FALSE });
                 }
                 break;
             }
@@ -7434,6 +7439,19 @@ static bool vr_locate_frame_poses(XrTime t, bool outside)
         g_screenProvisional = false;
         g_screenPlaced = false;   // vr_screen_recenter, in front of the head now
         LOGI("screen: the head is up now; placing it again");
+    }
+    for (auto it = g_housePlayMoves.begin(); it != g_housePlayMoves.end();) {
+        if (t < it->time) { ++it; continue; }
+        if (it->valid) {
+            const XrPosef& p = it->pose;
+            const float yaw = GetYawDegreesFromQuaternion(p.orientation);
+            gevrHousePlaySpaceMoved(yaw, p.position.x, p.position.y, p.position.z);
+            LOGI("house: the play space moved %.2f %.2f %.2f m and turned %.1f deg; the house follows the room",
+                 p.position.x, p.position.y, p.position.z, yaw);
+        } else {
+            LOGE("house: the play space moved, but the runtime did not say where; a scanned house is out of line until the next scan");
+        }
+        it = g_housePlayMoves.erase(it);
     }
     for (auto it = g_screenRecenterTimes.begin(); it != g_screenRecenterTimes.end();) {
         if (t >= *it) {
@@ -7952,6 +7970,7 @@ extern "C" void vr_shutdown()
     vr_beam_quad_destroy();
     vr_hud_layer_destroy();
     g_screenRecenterTimes.clear();
+    g_housePlayMoves.clear();
     vr_mr_gl_shutdown();
     vr_passthrough_destroy();
 

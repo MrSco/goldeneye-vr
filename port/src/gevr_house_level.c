@@ -10,6 +10,7 @@
 
 static GevrHouse s_chosen;
 static int s_isChosen;
+static GevrHouseFrame s_chosenFrame;   /* the play space it was scanned in (gevr_house.h) */
 
 /* this load's */
 static float s_levelScale;
@@ -102,6 +103,8 @@ void gevrHouseLevelPrepare(float levelScale, int bgRooms)
         sysLogPrintf(LOG_NOTE, "house: chosen: %s", line);
     }
     gevrHouseLevelChoose(want);
+    /* the headset's scan keeps the play space it was read in; a file is taken as now's */
+    s_chosenFrame = want == gevrHouseLive() ? *gevrHouseLiveFrame() : *gevrHousePlayFrame();
     levelForget();
     s_levelScale = levelScale;
     s_bgRooms = bgRooms;
@@ -165,6 +168,8 @@ int gevrHouseRoomTableSize(int levelRooms)
 }
 
 int gevrHouseLevelLoaded(void) { return s_loaded; }
+void gevrHouseLevelFromPlay(const float play[3], float house[3]) { gevrHousePlayToScan(&s_chosenFrame, play, house); }
+float gevrHouseLevelYawFromPlay(void) { return gevrHousePlayToScanYaw(&s_chosenFrame); }
 int gevrHouseRoundLive(void) { return s_loaded && netRoundHouse(); }
 int gevrHouseLevelIsRoom(int room)
 {

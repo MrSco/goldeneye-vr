@@ -112,6 +112,24 @@ void gevrHouseSetLive(const GevrHouse *h);  /* copies it */
 void gevrHouseRequestScan(void);
 int  gevrHouseScanRequested(void);
 
+/* The play space moves under the scan: a recentre or a Guardian change puts its origin
+ * somewhere else (OpenXR's reference-space-change event). A frame maps a point in the play
+ * space of its time to the first play space's: out = (x, y, z) + R(yaw) in, yaw in degrees
+ * about +Y in OpenXR's sense (a turn from -Z toward -X). Play space and house metres share
+ * OpenXR's axes. */
+typedef struct GevrHouseFrame { float yaw, x, y, z; } GevrHouseFrame;
+void gevrHouseFrameApply(const GevrHouseFrame *f, const float in[3], float out[3]);
+void gevrHouseFrameUnapply(const GevrHouseFrame *f, const float in[3], float out[3]);
+void gevrHouseFrameThen(GevrHouseFrame *f, const GevrHouseFrame *step);   /* f = f, after step */
+/* the platform: the new origin's pose in the old space (the event's poseInPreviousSpace) */
+void gevrHousePlaySpaceMoved(float yawDeg, float x, float y, float z);
+const GevrHouseFrame *gevrHousePlayFrame(void);   /* the play space's now */
+const GevrHouseFrame *gevrHouseLiveFrame(void);   /* the play space's when the live scan came */
+/* a point in the play space now, in the metres of a scan taken in `scan`'s play space;
+ * and how far that scan's axes are turned from the play space's now (degrees) */
+void  gevrHousePlayToScan(const GevrHouseFrame *scan, const float play[3], float house[3]);
+float gevrHousePlayToScanYaw(const GevrHouseFrame *scan);
+
 #ifdef __cplusplus
 }
 #endif

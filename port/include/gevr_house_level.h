@@ -50,6 +50,10 @@ int  gevrHouseRoomTableSize(int levelRooms);
 int  gevrHouseLevelLoaded(void);
 /* a Your House round with the house in the level: played over passthrough (vr_mr.cpp) */
 int  gevrHouseRoundLive(void);
+/* a point in the play space now, in this level's house metres, and how far the house's
+ * axes are turned from the play space's (degrees): they part after a recentre */
+void  gevrHouseLevelFromPlay(const float play[3], float house[3]);
+float gevrHouseLevelYawFromPlay(void);
 /* room is one of the house's (stan room ids; no BG, no portals) */
 int  gevrHouseLevelIsRoom(int room);
 const GevrHouse *gevrHouseLevelHouse(void);

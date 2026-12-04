@@ -725,6 +725,7 @@ static void gevrSoftPlayerCollision(struct coord3d *move_offset)
  */
 extern s32 gevrHouseHeadWorld(f32 out[3]);   /* gevr_house_setup.c */
 extern f32 gevrVrYawOffset(void);            /* vr_openxr.cpp */
+extern f32 gevrHouseLevelYawFromPlay(void);  /* gevr_house_level.c: the house turned from the play space */
 static s32 s_gevrHouseHeadSeated;
 static f32 s_gevrHouseHeadLast[3];
 
@@ -2544,7 +2545,7 @@ void gevrStereoFrame(s32 inlevel)
         /* Your House: no turning; the house keeps lined up with the room (gevrHouseHeadSeat) */
         if (gevrHouseHeadLock(NULL))
         {
-            s_gevrBaseYaw = gevrWrapDegrees(gevrVrYawOffset() + 180.0f);
+            s_gevrBaseYaw = gevrWrapDegrees(gevrVrYawOffset() + 180.0f - gevrHouseLevelYawFromPlay());
         }
 
         /* Pausing stops body movement, but never the six-degree head pose.

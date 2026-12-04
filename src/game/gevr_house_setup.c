@@ -204,7 +204,7 @@ void gevrHouseSetupLevel(void)
  * (gevrHouseToWorld), so this is the head's own spot; only in a Your House round. */
 extern int netRoundHouse(void);
 extern int vr_mr_head_play(float out[3]);
-/* the headset in a VR house round, in house metres (the play space's); the flat build's
+/* the headset in a VR house round, in house metres; the flat build's
  * virtual Diorama head does not count. The game's own stereo test (bondview2.c
  * gevrStereoFrame's want), less the frame being in the level: Horde picks its pads during
  * the load, while the lobby is still on the screen. */
@@ -213,8 +213,11 @@ static s32 houseHeadPlay(float head[3])
     extern int VrPlayMode;                  /* vr_settings: 1 = stereo gameplay */
     extern int gevrVrReady(void);           /* vr_openxr.cpp */
     extern int gevrLocalViewCount(void);
-    return VrPlayMode != 0 && gevrVrReady() && gevrLocalViewCount() == 1
-        && netRoundHouse() && vr_mr_head_play(head);
+    float play[3];
+    if (!(VrPlayMode != 0 && gevrVrReady() && gevrLocalViewCount() == 1
+          && netRoundHouse() && vr_mr_head_play(play))) return 0;
+    gevrHouseLevelFromPlay(play, head);   /* the same after a recentre */
+    return 1;
 }
 
 s32 gevrHouseHeadWorld(f32 out[3])

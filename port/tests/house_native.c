@@ -195,6 +195,71 @@ static void test_describe(void)
     gevrHouseFree(&h);
 }
 
+/* A recentre moves the play space (the reference-space-change event, with the new origin's
+ * pose in the old space). A point fixed in the room keeps its house metres, through two moves,
+ * for a scan taken before them and one taken between them, and a fixed direction keeps its
+ * heading: the house stays on the room (bondview2.c's head lock, gevr_house_setup.c). */
+static void frameStep(const GevrHouseFrame *step, const float old[3], float now[3])
+{
+    gevrHouseFrameUnapply(step, old, now);   /* the same point in the moved space */
+}
+
+static void test_play_space_moves(void)
+{
+    GevrHouse h;
+    const GevrHouseFrame first = *gevrHousePlayFrame();
+    const GevrHouseFrame move1 = { 30.0f, 0.5f, 0.0f, -1.0f }, move2 = { -75.0f, -2.0f, 0.1f, 0.7f };
+    const float lamp[3] = { 1.0f, 1.4f, -2.0f };         /* in the first play space, so the first scan */
+    const float ahead[3] = { 0.0f, 0.0f, -1.0f };        /* a direction there: -Z */
+    float p1[3], p2[3], got[3], second[3], d1[3], d2[3];
+    GevrHouseFrame scan2, dir1 = move1, dir2 = move2;
+    CHECK(NEAR(first.yaw, 0) && NEAR(first.x, 0) && NEAR(first.z, 0));
+
+    /* the rotation's sense: +90 turns -Z toward -X, as OpenXR's yaw does */
+    {
+        const GevrHouseFrame quarter = { 90.0f, 0, 0, 0 };
+        gevrHouseFrameApply(&quarter, ahead, got);
+        CHECK(NEAR(got[0], -1) && NEAR(got[1], 0) && NEAR(got[2], 0));
+    }
+
+    gevrHousePlayToScan(&first, lamp, got);
+    CHECK(NEAR(got[0], lamp[0]) && NEAR(got[1], lamp[1]) && NEAR(got[2], lamp[2]));
+
+    gevrHousePlaySpaceMoved(move1.yaw, move1.x, move1.y, move1.z);
+    frameStep(&move1, lamp, p1);
+    CHECK(!NEAR(p1[0], lamp[0]) || !NEAR(p1[2], lamp[2]));
+    gevrHousePlayToScan(&first, p1, got);
+    CHECK(NEAR(got[0], lamp[0]) && NEAR(got[1], lamp[1]) && NEAR(got[2], lamp[2]));
+    CHECK(NEAR(gevrHousePlayToScanYaw(&first), 30.0f));
+
+    /* a scan read now holds the lamp where this play space has it */
+    build(&h);
+    gevrHouseSetLive(&h);
+    scan2 = *gevrHouseLiveFrame();
+    CHECK(NEAR(scan2.yaw, 30.0f));
+    second[0] = p1[0]; second[1] = p1[1]; second[2] = p1[2];
+
+    gevrHousePlaySpaceMoved(move2.yaw, move2.x, move2.y, move2.z);
+    frameStep(&move2, p1, p2);
+    gevrHousePlayToScan(&first, p2, got);
+    CHECK(NEAR(got[0], lamp[0]) && NEAR(got[1], lamp[1]) && NEAR(got[2], lamp[2]));
+    gevrHousePlayToScan(&scan2, p2, got);
+    CHECK(NEAR(got[0], second[0]) && NEAR(got[1], second[1]) && NEAR(got[2], second[2]));
+    CHECK(NEAR(gevrHousePlayToScanYaw(&first), -45.0f));
+    CHECK(NEAR(gevrHousePlayToScanYaw(&scan2), -75.0f));
+
+    /* a direction: seen in the moved space, turned by the yaw from play, it is the first one */
+    dir1.x = dir1.y = dir1.z = 0.0f; dir2.x = dir2.y = dir2.z = 0.0f;
+    frameStep(&dir1, ahead, d1);
+    frameStep(&dir2, d1, d2);
+    {
+        const GevrHouseFrame back = { gevrHousePlayToScanYaw(&first), 0, 0, 0 };
+        gevrHouseFrameApply(&back, d2, got);
+        CHECK(NEAR(got[0], ahead[0]) && NEAR(got[1], ahead[1]) && NEAR(got[2], ahead[2]));
+    }
+    gevrHouseFree(&h);
+}
+
 int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : ".";
@@ -204,6 +269,7 @@ int main(int argc, char **argv)
     test_text_roundtrip(dir);
     test_bad_text(dir);
     test_describe();
+    test_play_space_moves();
     if (s_failed) {
         fprintf(stderr, "house: %d checks failed\n", s_failed);
         return 1;
