@@ -8,6 +8,7 @@ as it is. START WAVE comes from the gevr_net.txt hook; the one-player pause wind
 setup break opens is closed with its Resume button. Needs a PC build and the ROM, found as
 test_split_playtest.py finds them.
 """
+# gevr_run_tests: hosts on the game's port
 import re
 import shutil
 import subprocess
