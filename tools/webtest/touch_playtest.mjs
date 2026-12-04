@@ -100,10 +100,10 @@ try {
   await gameTap(0.490, 0.780);   // Multiplayer
   await sleep(2000);
   await shot('4b-after-multiplayer');
-  await gameTap(0.290, 0.578);   // Online
+  await gameTap(0.290, 0.370);   // Online Multiplayer (Multiplayer's first page, its second row)
   check(await waitFor(() => lines.some((l) => l.includes('online: folder open')), 8000), 'taps open the Online folder');
   await sleep(1000);
-  await gameTap(0.300, 0.491);   // Join with a Code
+  await gameTap(0.300, 0.570);   // Join with a Code (the Online page's fourth row)
   await sleep(1500);
   await gameTap(0.300, 0.388);   // its box
   await sleep(1500);

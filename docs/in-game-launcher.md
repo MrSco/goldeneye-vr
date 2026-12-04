@@ -91,9 +91,8 @@ and options live in the game's menus. One release at the end.
      begins. A match it starts loads as round resets do (bossNetLoadRound:
      the config applied at the load, not mid-frame).
    - **Done: the Online folder** (`src/game/gevr_online.c`): Multiplayer's
-     third choice on a flat game (Versus, Co-op, Online), Multiplayer itself
-     on a headset. Sheets drawn by the MP options' folder renderer
-     (frontMpOptionsDraw): Quick Play, Host a Game (mode, who can join,
+     Online Multiplayer (see the Coop and Local folders below). Sheets drawn
+     on the folder's paper (`frontFolderOptionsDraw`): Quick Play, Host a Game (mode, who can join,
      lobby first, VR only, hand reload only, spectators), Open Games (the
      list, Join on A, Watch on START), Join with a Code (typed: the game's
      text box, a keyboard or a phone's), Your Name, Voice (the settings
@@ -133,7 +132,26 @@ and options live in the game's menus. One release at the end.
      focuses (`app.js` gevrKeyboard), its edits sent as SDL key and text
      events (`web_host.c` gevrWebType). `tools/webtest/touch_playtest.mjs`
      taps into Join with a Code and types one.
-   - Next in the folders: the Coop and Local folders.
+   - **Done: the Coop and Local folders.** Multiplayer opens one folder on
+     every platform, its first page GE32's three: 1. Coop Campaign,
+     2. Online Multiplayer, 3. Local Multiplayer (`gevr_online.c`, the same
+     sheets, drawer and input as Online; front.c's own pick and its drawing
+     are gone).
+     - **Coop Campaign:** Play: This Screen or Online. This Screen is couch
+       co-op: START opens the join page (others join with START), then the
+       party's mission select. Online has the Host rows that apply to co-op
+       (who can join, VR players only, hand reload only, spectators), Open
+       Games, Join with a Code and Voice; HOST hosts co-op, and the host
+       picks the missions in the game's own mission select. Play starts on
+       This Screen when a second controller is in, else Online, and keeps
+       what the player chose. A headset's co-op is online, so no Play row.
+     - **Local Multiplayer:** versus on this screen, the join page as
+       before. Dim on a headset ("needs a flat screen") and with one device.
+     - PREVIOUS goes back to the page a page came from (the Coop page's Open
+       Games back to the Coop page), and from the first page out to the mode
+       select. A join page's PREVIOUS comes back to the Coop page, or the
+       first page on Local Multiplayer.
+     - `port/tests/test_online_folder.py` cases o, p and q play them.
    - Then delete the launcher frame (what remains: Add your ROM and the
      save check's question), rename the rest of `vr_launcher.cpp`.
    - Not yet in the game: the unranked warning at START (ghost race, the

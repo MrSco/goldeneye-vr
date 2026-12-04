@@ -36,7 +36,8 @@ RUN_EXE = os.environ.get('GEVR_PLAYTEST_EXE') or EXE
 W, H = 1280, 720
 
 # the menus to a couch co-op match of two on Dam (Agent): five STARTs past the intros,
-# Multiplayer, Co-op, pad 2 joins, START, Dam, Agent, the objectives, the briefing
+# Multiplayer, Coop Campaign (Play: This Screen, as two devices are in), START, pad 2
+# joins, START, Dam, Agent, the objectives, the briefing
 TO_DAM = """0 axis leftx 0 1
 0 axis2 leftx 0 1
 6000 pad start 100
@@ -46,8 +47,8 @@ TO_DAM = """0 axis leftx 0 1
 14000 pad start 100
 16000 pad dpdown 60
 17000 pad a 100
-20000 pad dpdown 60
-22000 pad a 100
+20000 pad a 100
+22000 pad start 100
 25000 pad2 a 100
 27000 pad start 100
 30000 pad a 100

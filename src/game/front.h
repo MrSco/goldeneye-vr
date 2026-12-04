@@ -446,6 +446,16 @@ Gfx *frontScenarioSelectDraw(Gfx *DL, s32 slot, const char *const *names, const 
  * title NULL: the folder's first page */
 Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *rows, s32 count, s32 cursor,
                             const char *start, s32 startdim, const char *info);
+/* The Multiplayer folder (gevr_online.c): what its tick hands front.c */
+enum {
+    GEVR_MPFOLDER_OUT = -1,   /* PREVIOUS out of Multiplayer: the mode select */
+    GEVR_MPFOLDER_STAY = 0,
+    GEVR_MPFOLDER_MATCH = 1,  /* hosted or joined: the lobby, the match or the party's menus next */
+    GEVR_MPFOLDER_LOCAL = 2,  /* Local Multiplayer: the join page, versus */
+    GEVR_MPFOLDER_COUCH = 3   /* Coop Campaign on this screen: the join page, co-op */
+};
+void gevrMpFolderOpen(void);
+void gevrMpFolderOpenCoop(void);
 #endif
 
 #endif

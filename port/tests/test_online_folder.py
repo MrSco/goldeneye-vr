@@ -1,12 +1,13 @@
-"""The Online folder (docs/in-game-launcher.md, src/game/gevr_online.c), played on the
-hidden PC build with a player's pad and pointer:
+"""The Multiplayer folder (docs/in-game-launcher.md, src/game/gevr_online.c), played on
+the hidden PC build with a player's pad and pointer:
 
-  a. Multiplayer's first screen has Online, which opens the folder;
+  a. Multiplayer's first page has Online Multiplayer, which opens its pages;
   b. Host a Game, then START: hosting, the pre-match lobby loaded once (the title
      stage, one switch), its screen up (menu 26);
   c. Join with a Code: the code typed as a keyboard types it (lower case, a word
      in one go as a phone's keyboard commits it), Return joins it, upper case;
-  d. B (PREVIOUS) leaves the folder for Multiplayer's first screen;
+  d. B (PREVIOUS) goes back to Multiplayer's first page, B again out to the mode
+     select;
   e. a match left restarts the game to the folder (gevr_resume.txt "online",
      gevrLeaveMatch): Multiplayer's page, the folder open, no press;
   f. Join by Address: another copy hosting, its address typed, Return: in its
@@ -19,10 +20,15 @@ hidden PC build with a player's pad and pointer:
   j. typing a code, a pad's B ends the typing (the pads reach nothing else while
      a box takes text): B again to the main sheet, again out of the folder;
   k. typing a code, PREVIOUS clicked: the typing ends and the sheet goes back;
+     B to Multiplayer's first page and out;
   l. a restart for a game (gevr_resume.txt "online ... join:CODE"): the new run
      joins it at the title, the folder open;
   m. another campaign's game in Open Games (Goldfinger 64's, its ROM installed):
-     A chooses that campaign and restarts, and the new run joins the game.
+     A chooses that campaign and restarts, and the new run joins the game;
+  o. Coop Campaign on This Screen (two devices: it starts there), START: couch
+     co-op's join page; B: the Coop page again; out;
+  p. Coop Campaign, Play stepped to Online, HOST: hosting co-op;
+  q. Local Multiplayer: versus's join page; B: Multiplayer's first page; out.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them; without
 them it skips. Nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK): the code's
 lookup fails, which is not what is checked.
@@ -41,21 +47,34 @@ from pathlib import Path
 from test_boot_straight import logs, prepare, run
 from test_split_playtest import find_build, find_rom
 
-# the title's START presses to Multiplayer (the mode select's second row), then Online
-# (the pick's third row): the pointer there and A; window thousandths
-TO_FOLDER = ['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12000 pad start 100',
-             '14000 pad start 100', '16000 mouse 490 780', '16300 mouse 491 781', '17000 pad a 100',
-             '18500 mouse 290 578', '18800 mouse 291 579', '19500 pad a 100']
+# the title's START presses to Multiplayer (the mode select's second row): the folder's first
+# page (Coop Campaign, Online Multiplayer, Local Multiplayer)
+TO_MULTIPLAYER = ['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12000 pad start 100',
+                  '14000 pad start 100', '16000 mouse 490 780', '16300 mouse 491 781', '17000 pad a 100']
 # the folder's rows, y in thousandths: menu0E's places (front.c frontFolderOptionsDraw), the
 # first page's from 0x5f, a sub-page's under its title from 0x79, 0x14 apart, of 330
-ROW = {'host': 370, 'code': 491, 'box': 388}
+FIRST = {'coop': 300, 'online': 370, 'local': 430}
+ROW = {'host': 448, 'code': 570, 'box': 388}
+# then Online Multiplayer (the first page's second row): the pointer there and A; window thousandths
+TO_FOLDER = TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["online"]}', f'18800 mouse 291 {FIRST["online"] + 1}', '19500 pad a 100']
 PREVIOUS = (797, 848)   # the folder's own PREVIOUS tab, bottom right
 HOST = TO_FOLDER + [f'21000 mouse 300 {ROW["host"]}', f'21300 mouse 301 {ROW["host"] + 1}', '22000 pad a 100',
                     '23500 pad start 100', '30000 quit']
 CODE = TO_FOLDER + [f'21000 mouse 300 {ROW["code"]}', f'21300 mouse 301 {ROW["code"] + 1}', '22000 pad a 100',
                     f'23500 mouse 300 {ROW["box"]}', f'23800 mouse 301 {ROW["box"] + 1}', '24500 pad a 100', '25500 text abcd', '25700 text 2345',
                     '26500 key Return 100', '28000 quit']
-BACK = TO_FOLDER + ['21500 pad b 100', '23000 quit']
+# B: Multiplayer's first page, B again: out to the mode select
+BACK = TO_FOLDER + ['21500 pad b 100', '22500 pad b 100', '24000 quit']
+# Coop Campaign: Play on This Screen (the test pad and the keyboard: two devices, so it starts
+# there), START: couch co-op's join page; B: back on the Coop page; B, B: out
+COUCH = TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["coop"]}', f'18800 mouse 291 {FIRST["coop"] + 1}', '19500 pad a 100',
+                          '21000 pad start 100', '23000 pad b 100', '24500 pad b 100', '25500 pad b 100', '27000 quit']
+# Coop Campaign, Play stepped to Online, START (HOST): hosting co-op
+COOP_HOST = TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["coop"]}', f'18800 mouse 291 {FIRST["coop"] + 1}', '19500 pad a 100',
+                              '20500 pad dpright 100', '21500 pad start 100', '30000 quit']
+# Local Multiplayer: the join page (versus); B: back on Multiplayer's page; B: out
+LOCAL = TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["local"]}', f'18800 mouse 291 {FIRST["local"] + 1}', '19500 pad a 100',
+                          '21000 pad b 100', '22500 pad b 100', '24000 quit']
 # the main sheet's rows by the pad: Join by Address is the sixth, LAN Games the fifth
 DOWN = ['21000 pad dpdown 100', '21500 pad dpdown 100', '22000 pad dpdown 100', '22500 pad dpdown 100']
 ADDRESS = TO_FOLDER + DOWN + ['23000 pad dpdown 100', '23800 pad a 100', '25000 pad a 100', '26000 text 127.0.0.1',
@@ -65,8 +84,8 @@ JOINED = 'net: Connected! Assigned local slot'
 # Quick Play (the main sheet's first row) and B at once: Cancel; a code's Return, then B
 # twice (the code's sheet, then Cancel on the main one)
 TYPING = CODE[:CODE.index('25500 text abcd') + 1]
-TYPED_B = TYPING + ['26500 pad b 100', '27500 pad b 100', '28500 pad b 100', '30000 quit']
-TYPED_CLICK = TYPING + [f'26300 mouse {PREVIOUS[0]} {PREVIOUS[1]}', f'26600 mouse {PREVIOUS[0] + 1} {PREVIOUS[1] + 1}', '27000 click 100', '28500 pad b 100', '30000 quit']
+TYPED_B = TYPING + ['26500 pad b 100', '27500 pad b 100', '28500 pad b 100', '29500 pad b 100', '31000 quit']
+TYPED_CLICK = TYPING + [f'26300 mouse {PREVIOUS[0]} {PREVIOUS[1]}', f'26600 mouse {PREVIOUS[0] + 1} {PREVIOUS[1] + 1}', '27000 click 100', '28500 pad b 100', '29500 pad b 100', '31000 quit']
 QUICK_CANCEL = TO_FOLDER + ['21000 pad a 100', '22000 pad b 100', '32000 quit']
 CODE_CANCEL = CODE[:-1] + ['27500 pad b 100', '28200 pad b 100', '36000 quit']
 # the hosted lobby's Leave match... clicked, then the question's Leave: the pause window's
@@ -241,8 +260,29 @@ def main():
         server.shutdown()
     check('c. the typed code, Return: the lobby service asked to join it, upper case',
           'online: join ABCD2345' in log and 'POST /v1/lobbies/ABCD2345/joins' in SlowLobby.seen, f'exit {code}')
+    def own(folder, name):
+        """one log file's lines (logs() runs three together, so a line can be there twice)"""
+        p = folder / name
+        return p.read_text(errors='replace') if p.exists() else ''
+
+    # the mode select is entered once on the way in (gevr.log's menu-pump), again on the way out
     code, log = run(build, rom, temp / 'back', script(BACK))
-    check('d. B leaves the folder', 'online: folder closed' in log and 'Match launched' not in log, f'exit {code}')
+    check('d. B: Multiplayer\'s first page; B again leaves the folder',
+          own(temp / 'back', 'vr_debug.txt').count('online: folder closed') == 1
+          and own(temp / 'back', 'gevr.log').count('after menu=6 ') == 2 and 'Match launched' not in log, f'exit {code}')
+    code, log = run(build, rom, temp / 'couch', script(COUCH))
+    vr = own(temp / 'couch', 'vr_debug.txt')
+    check('o. Coop Campaign on This Screen, START: couch co-op\'s join page; B: the Coop page again; out',
+          'coop: this screen' in vr and 'input: join page open' in log and vr.count('coop: folder open') == 1
+          and own(temp / 'couch', 'gevr.log').count('after menu=6 ') == 2, f'exit {code}')
+    code, log = run(build, rom, temp / 'coophost', script(COOP_HOST))
+    check('p. Coop Campaign, Play: Online, HOST: hosting co-op',
+          'online: host (mode 1)' in log and 'Match launched' in log, f'exit {code}')
+    code, log = run(build, rom, temp / 'local', script(LOCAL))
+    vr = own(temp / 'local', 'vr_debug.txt')
+    check('q. Local Multiplayer: the join page; B: Multiplayer\'s page; B: out',
+          'multiplayer: local' in vr and 'input: join page open' in log and vr.count('multiplayer: folder open') == 2
+          and own(temp / 'local', 'gevr.log').count('after menu=6 ') == 2, f'exit {code}')
     code, log = run(build, rom, temp / 'resume', '9000 quit\n', {'gevr_resume.txt': f'online {int(time.time())}\n'})
     check('e. a restart to "online": the folder on Multiplayer\'s page',
           'resume: restarted to online' in log and 'online: folder open' in log and 'after menu=14' in log

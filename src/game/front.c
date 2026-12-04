@@ -1137,28 +1137,8 @@ extern void netDisconnect(void);
 static s32 gevrJoinOpen = FALSE;
 /* couch co-op (2026-11-25): the mode select's Co-op, then the join page for it, then the party's menus */
 static s32 gevrJoinCoop = FALSE;
-/* Multiplayer's first screen offline: 1. Versus (the deathmatch options), 2. Co-op (the missions), 3. Online */
-static s32 gevrModePickOpen = FALSE;
-enum { GEVR_PICK_VERSUS, GEVR_PICK_COOP, GEVR_PICK_ONLINE, GEVR_PICK_COUNT };
-#define GEVR_PICK_ROW_VERSUS 0x79
-#define GEVR_PICK_ROW_PITCH  0x20
-#define GEVR_PICK_ROW_Y(i)   (GEVR_PICK_ROW_VERSUS + (i) * GEVR_PICK_ROW_PITCH)
-
-static void gevrModePickShow(s32 row)
-{
-    gevrModePickOpen = TRUE;
-    gevrJoinOpen = FALSE;
-    cursor_h_pos = 0x60;
-    cursor_v_pos = (f32)(GEVR_PICK_ROW_Y(row) + 6);
-}
-
-/* the row under the cursor */
-static s32 gevrModePickRow(void)
-{
-    s32 row = (s32)((cursor_v_pos - (f32)(GEVR_PICK_ROW_VERSUS - 9)) / (f32)GEVR_PICK_ROW_PITCH);
-
-    return row < 0 ? 0 : row >= GEVR_PICK_COUNT ? GEVR_PICK_COUNT - 1 : row;
-}
+/* Multiplayer's first page is the folder's (gevr_online.c): Coop Campaign, Online, Local */
+extern void gevrMpFolderOpenLocal(void);
 
 /* Out of a couch co-op party's menus (to the folders or the mode select): the party ends here */
 static void gevrCouchCoopLeave(void)
@@ -1193,6 +1173,7 @@ extern int gevrOnlineShowPending(void);
 /* hosted or joined from the folder: its sheet stays up until the lobby, the match or the party's menus take over */
 static s32 gevrOnlineEntering = FALSE;
 static s32 gevrToOnline = FALSE;   /* to Multiplayer's page, the Online folder open */
+static s32 gevrOnlineFolderTickWas;   /* the folder's answer this frame (GEVR_MPFOLDER_*) */
 #endif
 
 Gfx* frontAddPreviousTabText(Gfx* DL);
@@ -3191,7 +3172,6 @@ void init_menu06_modeselect(void)
     /* out of Multiplayer: every device is player 1's again (a join's seats) */
     gevrJoinOpen = FALSE;
     gevrJoinCoop = FALSE;
-    gevrModePickOpen = FALSE;
     /* out of a couch co-op party's menus: the party ends (net_core.c netCouchCoopStart) */
     gevrCouchCoopLeave();
     inputSeatsClear();
@@ -3296,15 +3276,10 @@ void interface_menu06_modesel(void)
     }
     if (gamemode == GAMEMODE_MULTI)
     {
-#ifdef GEVR_FLAT
+#ifdef GEVR
         if (!netIsActive())
         {
-            gevrModePickShow(GEVR_PICK_VERSUS);   /* Versus, Co-op or Online first, then the join page */
-        }
-#elif defined(GEVR)
-        if (!netIsActive())
-        {
-            gevrOnlineFolderOpen();   /* a headset's Multiplayer: online */
+            gevrMpFolderOpen();   /* Coop Campaign, Online or Local Multiplayer (gevr_online.c) */
         }
 #endif
         frontChangeMenu(MENU_MP_OPTIONS, FALSE);
@@ -4923,20 +4898,32 @@ void interface_menu0E_mpoptions(void)
             }
             return;
         }
-        switch (gevrOnlineFolderTick())
+        gevrOnlineFolderTickWas = gevrOnlineFolderTick();
+        switch (gevrOnlineFolderTickWas)
         {
-            case 1:
+            case GEVR_MPFOLDER_MATCH:
                 gevrOnlineEntering = TRUE;
                 break;
-            case -1:
+            case GEVR_MPFOLDER_OUT:
                 sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE2_SFX, NULL);
-#ifdef GEVR_FLAT
-                gevrModePickShow(GEVR_PICK_ONLINE);
-#else
                 frontChangeMenu(MENU_MODE_SELECT, 0);
                 setCursorPOSforMode(gamemode);
-#endif
                 break;
+#ifdef GEVR_FLAT
+            case GEVR_MPFOLDER_LOCAL:
+            case GEVR_MPFOLDER_COUCH:
+            {
+                /* the join page next: versus needs two players, co-op one (others drop in) */
+                const s32 coop = gevrOnlineFolderTickWas == GEVR_MPFOLDER_COUCH;
+
+                gevrJoinCoop = coop;
+                gevrJoinOpen = TRUE;
+                inputJoinSetMinimum(coop ? 1 : 2);
+                inputJoinBegin();
+                sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE_SFX, NULL);
+                break;
+            }
+#endif
             default:
                 break;
         }
@@ -4944,48 +4931,6 @@ void interface_menu0E_mpoptions(void)
     }
 #endif
 #ifdef GEVR_FLAT
-    if (gevrModePickOpen)
-    {
-        const s32 versus_ok = inputJoinDeviceCount() >= 2;
-        const s32 row = gevrModePickRow();
-        const s32 on_coop = row == GEVR_PICK_COOP;
-
-        tab_prev_highlight = frontCheckCursorOnPreviousTab();
-        disable_all_switches(walletinst[0]);
-        set_item_visibility_in_objinstance(walletinst[0], SW_TABS, 1);
-        set_item_visibility_in_objinstance(walletinst[0], SW_PAPER, 1);
-        set_item_visibility_in_objinstance(walletinst[0], SW_OHMSS, 1);
-        set_item_visibility_in_objinstance(walletinst[0], SW_CONFIDENTIAL2, 1);
-        frontUpdateControlStickPosition();
-        if ((tab_prev_highlight && joyGetButtonsPressedThisFrame(PLAYER_1, START_BUTTON|Z_TRIG|A_BUTTON))
-            || joyGetButtonsPressedThisFrame(PLAYER_1, B_BUTTON))
-        {
-            gevrModePickOpen = FALSE;
-            sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE2_SFX, NULL);
-            frontChangeMenu(MENU_MODE_SELECT, 0);
-            setCursorPOSforMode(gamemode);
-        }
-        else if (joyGetButtonsPressedThisFrame(PLAYER_1, START_BUTTON|Z_TRIG|A_BUTTON) && row == GEVR_PICK_ONLINE)
-        {
-            if (gevrOnlineAvailable())
-            {
-                gevrModePickOpen = FALSE;
-                gevrOnlineFolderOpen();
-                sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE_SFX, NULL);
-            }
-        }
-        else if (joyGetButtonsPressedThisFrame(PLAYER_1, START_BUTTON|Z_TRIG|A_BUTTON) && (on_coop || versus_ok))
-        {
-            /* the join page next: Versus needs two players, Co-op one (others drop in) */
-            gevrModePickOpen = FALSE;
-            gevrJoinCoop = on_coop;
-            gevrJoinOpen = TRUE;
-            inputJoinSetMinimum(on_coop ? 1 : 2);
-            inputJoinBegin();
-            sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE_SFX, NULL);
-        }
-        return;
-    }
     if (gevrJoinOpen)
     {
         s32 r;
@@ -5001,9 +4946,11 @@ void interface_menu0E_mpoptions(void)
         frontUpdateControlStickPosition();
         if (r < 0)
         {
-            /* back to Versus or Co-op */
+            /* back to the folder's page: Coop Campaign, or Multiplayer's on Local Multiplayer */
             inputSeatsClear();
-            gevrModePickShow(gevrJoinCoop ? GEVR_PICK_COOP : GEVR_PICK_VERSUS);
+            gevrJoinOpen = FALSE;
+            if (gevrJoinCoop) gevrMpFolderOpenCoop();
+            else gevrMpFolderOpenLocal();
             sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE2_SFX, NULL);
         }
         else if (r == 1 && gevrJoinCoop)
@@ -5274,57 +5221,6 @@ void interface_menu0E_mpoptions(void)
 
 #ifdef GEVR_FLAT
 /* The join page (interface_menu0E_mpoptions): who plays, in the order they joined */
-/* Multiplayer's first screen offline: Versus or Co-op (the tick: interface_menu0E_mpoptions) */
-static Gfx *gevrModePickDraw(Gfx *DL)
-{
-    static const struct { const char *num; const char *label; const char *line; } rows[GEVR_PICK_COUNT] = {
-        { "1.", "Versus", "Against each other." },
-        { "2.", "Co-op",  "The missions, together." },
-        { "3.", "Online", "Play over the internet." },
-    };
-    const s32 picked = gevrModePickRow();
-    const s32 versus_ok = inputJoinDeviceCount() >= 2;
-    const s32 online_ok = gevrOnlineAvailable();
-    s32 x;
-    s32 y;
-    s32 i;
-
-    x = 0x37;
-    y = 0x5f;
-    DL = frontPrintText(DL, &x, &y, (s8 *)"MULTIPLAYER:", ptrFontZurichBoldChars, ptrFontZurichBold, 0xff, viGetX(), viGetY(), 0, 0);
-    for (i = 0; i < GEVR_PICK_COUNT; i++)
-    {
-        const s32 colour = ((i == GEVR_PICK_VERSUS && !versus_ok) || (i == GEVR_PICK_ONLINE && !online_ok)) ? 0x70 : 0xff;
-        const s32 rowy = GEVR_PICK_ROW_Y(i);
-        s32 h;
-        s32 w;
-
-        textMeasure(&h, &w, (char *)rows[i].label, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
-        if (picked == i && !tab_prev_highlight)
-        {
-            DL = microcode_constructor_related_to_menus(DL, 0x37, rowy - 2, w + 0x4e, rowy + 14, 0x32);
-        }
-        x = 0x39;
-        y = rowy;
-        DL = frontPrintText(DL, &x, &y, (s8 *)rows[i].num, ptrFontZurichBoldChars, ptrFontZurichBold, colour, viGetX(), viGetY(), 0, 0);
-        x = 0x4b;
-        y = rowy;
-        DL = frontPrintText(DL, &x, &y, (s8 *)rows[i].label, ptrFontZurichBoldChars, ptrFontZurichBold, colour, viGetX(), viGetY(), 0, 0);
-        x = 0x4b;
-        y = rowy + 0x10;
-        DL = frontPrintText(DL, &x, &y, (s8 *)rows[i].line, ptrFontZurichBoldChars, ptrFontZurichBold, 0x70, viGetX(), viGetY(), 0, 0);
-    }
-    if (!versus_ok)
-    {
-        x = 0x39;
-        y = GEVR_PICK_ROW_Y(GEVR_PICK_COUNT) + 0x08;
-        DL = frontPrintText(DL, &x, &y, (s8 *)"Versus needs a second controller.", ptrFontZurichBoldChars, ptrFontZurichBold, 0x70, viGetX(), viGetY(), 0, 0);
-    }
-    DL = frontAddPreviousTabText(DL);
-    DL = frontDrawCursor(DL);
-    return DL;
-}
-
 static Gfx *gevrJoinPageDraw(Gfx *DL)
 {
     char line[48];
@@ -5418,9 +5314,6 @@ Gfx * constructor_menu0E_mpoptions(Gfx *DL)
   }
 #endif
 #ifdef GEVR_FLAT
-  if (gevrModePickOpen) {
-    return gevrModePickDraw(DL);
-  }
   if (gevrJoinOpen) {
     return gevrJoinPageDraw(DL);
   }
@@ -11699,9 +11592,6 @@ void menu_init(void)
     if (gevrToOnline && !gevrInMatchLobby())
     {
         gevrToOnline = FALSE;
-#ifdef GEVR_FLAT
-        gevrModePickOpen = FALSE;
-#endif
         gevrOnlineFolderOpen();
         if (current_menu != MENU_MP_OPTIONS) menu_update = MENU_MP_OPTIONS;
     }
