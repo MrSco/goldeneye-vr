@@ -1688,6 +1688,27 @@ void lvlManageMpGame(void)
                 strcpy(last, line);
             }
         }
+        /* ... and their health, when it changes (#400: a guard that should stand by fought) */
+        if (testTicks && g_CurrentStageToLoad != LEVELID_TITLE)
+        {
+            static char lastHealth[96];
+            char line[96] = "";
+            s32 i, n = 0;
+
+            for (i = 0; i < getPlayerCount() && i < 4 && n >= 0 && n < (s32)sizeof(line); i++)
+            {
+                struct player *p = g_playerPointers[i];
+
+                if (p == NULL) continue;
+                n += snprintf(line + n, sizeof(line) - n, " p%d %d%s", i, (int)(p->bondhealth * 100.0f + 0.5f),
+                              p->bonddead ? " dead" : "");
+            }
+            if (strcmp(line, lastHealth) != 0)
+            {
+                sysLogPrintf(LOG_NOTE, "test-health: game %d%s", g_GlobalTimer, line);
+                strcpy(lastHealth, line);
+            }
+        }
     }
     gevrVrStatsSimulation((unsigned)g_ClockTimer);
     gevrRagdollTick(g_ClockTimer);
