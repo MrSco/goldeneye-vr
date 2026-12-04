@@ -6622,9 +6622,10 @@ static void netRoundTick(void) {
         uint64_t now = sysGetMicroseconds();
         /* co-op (#94): the party's menus are no place to idle out (a teammate follows the host's, input-less);
          * nor a dedicated server, whose seat nobody holds; nor a late joiner watching
-         * the round out (kicked after 5 min of spectating, 2026-10-29) */
+         * the round out (kicked after 5 min of spectating, 2026-10-29); nor Practice, whose
+         * seats are this machine's alone (the host who watches the bots, 2026-12-03) */
         if (s_last_local_activity_us == 0 || (netCoopSession() && bossGetStageNum() == LEVELID_TITLE) || netInMatchLobby() || s_dedicated
-            || netLocalIsSpectator())
+            || netLocalIsSpectator() || s_practice)
             s_last_local_activity_us = now;
         uint64_t idle_us = now - s_last_local_activity_us;
         if (idle_us >= 270ULL * 1000000ULL && idle_us < 300ULL * 1000000ULL) {
