@@ -1152,6 +1152,17 @@ Gfx* lvlRender(Gfx* DL)
              * (docs/high-refresh.md; gevrInterpCamera names it, bondview2.c) */
             gDPNoOpTag(DL++, GEVR_INTERP_TAG_VIEW(playernum));
             g_gevrInterpDrawView = (u32)playernum;   /* the pools' first draws (gevrInterpFirstShow) */
+            /*
+             * Every view starts from the state the frame starts the first one with
+             * (above): depth testing on. The frame set it once, so whatever a view
+             * drew last leaked into the next view of a split screen. The watch's dial
+             * turns depth off (options.c) and left it off: under player 1's watch,
+             * player 2's level drew with no depth test, its farther rooms painted
+             * over the nearer walls (#399, see-through walls). The radar and the
+             * gauges had each been patched to turn it back on (bondview2.c).
+             */
+            gSPDisplayList(DL++, &dlFastPipelineSetup);
+            gSPDisplayList(DL++, &dlZBufferGeometry);
 #endif
 
             DL = viClearZBufCurrentPlayer(DL);
