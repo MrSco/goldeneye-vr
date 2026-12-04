@@ -21,7 +21,10 @@ s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpaw
 /* bondview2.c, Bond is the head: the headset's spot in the house, world cm; 0 when this
  * is no Your House round or the head is unknown */
 s32 gevrHouseHeadWorld(f32 out[3]);
-/* lv.c, every game tick: the GEVR_HOUSE_WALK test (a guard sent across the house) */
+/* a spawn pad on a breach not yet blown open: no guard comes in by it */
+s32 gevrHouseSpawnPadShut(s32 pad);
+/* lv.c, every game tick: the wave's breaches blown open (gevr_house_breach.h), and the
+ * GEVR_HOUSE_WALK test (a guard sent across the house) */
 void gevrHouseTestTick(s32 ticks);
 
 /* Marks on the real house (gevr_house_decal.h), in a Your House round's level. The nearest

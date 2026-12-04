@@ -67,6 +67,7 @@ static void wallSurfaces(const GevrHouse *h, const GevrHouseWall *scanned, Out *
         const GevrHouseOpening *op = &h->openings[i];
         const float ax = op->x0 - w->x0, az = op->z0 - w->z0, bx = op->x1 - w->x0, bz = op->z1 - w->z0;
         float ta = ax * ux + az * uz, tb = bx * ux + bz * uz, ya = op->y0, yb = op->y1;
+        if (op->closed) continue;   /* a breach not yet blown: the real wall still stands */
         if (fabsf(ax * uz - az * ux) > OCCLUDE_ON_WALL || fabsf(bx * uz - bz * ux) > OCCLUDE_ON_WALL) continue;
         if (ta > tb) { const float s = ta; ta = tb; tb = s; }
         if (ta < 0.0f) ta = 0.0f;

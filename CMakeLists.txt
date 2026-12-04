@@ -467,7 +467,7 @@ list(FILTER SRC_PORT EXCLUDE REGEX "port/src/(romdata|mod)\.c$")
 # port/src/gevr_dlight.c, src/game/gevr_dlights.c added 2026-11-30 (dynamic lights, #386).
 # port/vr/vr_mr.cpp added 2026-11-29 (mixed reality mode: Room sky, Window, Diorama).
 # src/game/gevr_online.c, port/src/gevr_resume.c added 2026-12-03 (the game's Online folder, Restart Game).
-# port/src/gevr_house.c, gevr_house_nav.c, gevr_house_tiles.c, gevr_house_stan.c and gevr_house_pads.c added 2026-12-03 (the scanned home, docs/house-mixed-reality.md); gevr_house_occlude.c 2026-12-04 (its see-through surfaces); gevr_house_decal.c 2026-12-04 (marks on it).
+# port/src/gevr_house.c, gevr_house_nav.c, gevr_house_tiles.c, gevr_house_stan.c and gevr_house_pads.c added 2026-12-03 (the scanned home, docs/house-mixed-reality.md); gevr_house_occlude.c 2026-12-04 (its see-through surfaces); gevr_house_decal.c 2026-12-04 (marks on it); gevr_house_breach.c 2026-12-04 (breaches in its outside walls).
 file(GLOB_RECURSE SRC_PORT_CXX "${CMAKE_SOURCE_DIR}/port/*.cpp")
 list(FILTER SRC_PORT_CXX EXCLUDE REGEX "port/(external|tests)/.*")
 # port/server: the dedicated server's main and the headset, renderer and

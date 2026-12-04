@@ -2,7 +2,8 @@
 
 The host's Horde with the house on (HordeHouse=1 in the ini, the fixture house given by --house)
 loads its theme level, Facility, with the house in it: Bond starts on a house pad and every guard
-comes in at a house entrance, at most 8 alive. Wave 5 is a swarm round, whose usual cap for
+comes in at a house entrance, at most 8 alive. Breaches (step 5) stay shut until their wave: wave 5
+blows two open, and guards come in by them, never by a shut one. Wave 5 is a swarm round, whose usual cap for
 one player is 12, so the run starts there. The same Horde with the house off plays Facility
 as it is. START WAVE comes from the gevr_net.txt hook; the one-player pause window that the
 setup break opens is closed with its Resume button. Needs a PC build and the ROM, found as
@@ -96,6 +97,20 @@ def main():
     most = max((int(s[3]) for s in spawns), default=0)
     check('8 alive at most (a swarm round allows 12 elsewhere)', most == 8, f'most {most}')
     check('a spawn pad is always found', 'horde: no spawn pad' not in log)
+    # breaches (step 5): sites on the fixture's outside walls, closed until the waves blow them
+    # open; wave 5 has two open (gevr_house_breach.c gevrHouseBreachesForWave)
+    breach_pads = dict(re.findall(r'house: breach (\d+) on pad (-?\d+)', log))
+    # the round's own load: the stage loads again when the run starts, and each load's breaches
+    # start shut
+    last_load = log.rfind('house: breach 0 on pad')
+    blown = re.findall(r'house: breach \(opening (\d+)\) blown open', log[last_load:])
+    check('the house has breaches', len(breach_pads) >= 3, str(breach_pads))
+    check('wave 5 blows two open, once each', len(blown) == 2 and len(set(blown)) == 2, str(blown))
+    open_pads = {breach_pads[str(i)] for i in range(len(blown)) if str(i) in breach_pads}
+    shut = [s for s in spawns if s[1] in breach_pads.values() and s[1] not in open_pads]
+    check('no guard comes in by a breach still shut', not shut, str(shut[:1]))
+    by_breach = [s for s in spawns if s[1] in open_pads]
+    check('guards come in by an open breach', len(by_breach) > 0, f'{len(by_breach)} of {len(spawns)}')
 
     log = horde(build, rom, temp / 'level', 0)
     check('with the house off, no house', 'house: chosen:' not in log and 'horde: in the house' not in log)

@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include "gevr_house_level.h"
+#include "gevr_house_breach.h"
 #include "gevr_house_occlude.h"
 #include "gevr_house_decal.h"
 #include "gevr_static_mesh.h"
@@ -160,6 +161,21 @@ extern int vr_mr_house_holes(void);   /* vr_mr.cpp: a house round over passthrou
 static GevrHouseDecals s_decals;
 static Vtx s_decalVtx[GEVR_HOUSE_DECALS][4];
 extern s_impacttype g_ImpactTypes[];   /* explosion.c */
+
+/* a list replaced by a breach blowing open: the frames already built (and the in-between
+ * frames' replays) still draw it, so it goes a few ticks later */
+typedef struct HouseOccOld { GevrStaticMesh *mesh; Gfx *wrap, *dl; Vtx *vtx; float *ray; s32 ticks; } HouseOccOld;
+static HouseOccOld s_occOld[4];
+
+static void houseOccOldFree(HouseOccOld *o)
+{
+    gevrStaticMeshFree(o->mesh);
+    free(o->wrap);
+    free(o->vtx);
+    free(o->dl);
+    free(o->ray);
+    memset(o, 0, sizeof(*o));
+}
 
 static void houseFreeOccluders(void)
 {
@@ -439,6 +455,120 @@ Gfx *gevrHouseOccludeDraw(Gfx *gdl)
 
 /* chrprop.c: the furniture boxes stand in for the real furniture as solid objects; over
  * passthrough the real furniture is seen instead, so they are not drawn */
+/* ---- breaches (gevr_house_breach.h): the walls the guards blow their way through ---- */
+
+static unsigned s_occBreachRevision;
+
+/* the see-through surfaces again, less the breaches blown open; the old list goes a few
+ * ticks later */
+static void houseRebuildOccluders(void)
+{
+    s32 i, slot = 0;
+    for (i = 0; i < 4; i++) if (!s_occOld[i].dl && !s_occOld[i].ray) { slot = i; break; }
+    if (s_occOld[slot].dl || s_occOld[slot].ray) houseOccOldFree(&s_occOld[slot]);
+    s_occOld[slot].mesh = s_occMesh;
+    s_occOld[slot].wrap = s_occWrap;
+    s_occOld[slot].dl = s_occDl;
+    s_occOld[slot].vtx = s_occVtx;
+    s_occOld[slot].ray = s_occRay;
+    s_occOld[slot].ticks = 30;
+    s_occMesh = NULL;
+    s_occWrap = NULL;
+    s_occDl = NULL;
+    s_occVtx = NULL;
+    s_occRay = NULL;
+    s_occTris = 0;
+    houseBuildOccluders();
+}
+
+/* the entrance pad on an opening (house pad index), or -1 */
+static s32 houseOpeningPad(s32 opening)
+{
+    const GevrHousePads *hp = gevrHouseLevelPads();
+    s32 i;
+    for (i = 0; hp && i < hp->count && i < s_count; i++)
+        if (hp->pads[i].kind == GEVR_PAD_ENTRANCE && hp->pads[i].opening == opening) return i;
+    return -1;
+}
+
+extern bool netIsHost(void);
+
+/* a breach blown open: the blast outside the wall (the host's, which is sent to the others
+ * as the world's blasts are), scorches either side of the hole */
+static void houseBreachBlast(s32 opening)
+{
+    static const u8 scorch[4] = { 0x10, 0x10, 0x10, 0xe0 };
+    const GevrHouse *h = gevrHouseLevelHouse();
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    const GevrHouseOpening *o;
+    float mid[3], out[2], p[3], w[3];
+    f32 n[3];
+    s32 pad, side;
+    if (!h || !pl || opening < 0 || opening >= h->openingCount) return;
+    o = &h->openings[opening];
+    gevrHouseOpeningFrame(h, opening, mid, out);
+    pad = houseOpeningPad(opening);
+    sysLogPrintf(LOG_NOTE, "house: breach (opening %d) blown open in room %d at %.2f %.2f", opening, o->room, mid[0], mid[2]);
+    if (pad >= 0 && netIsHost()) {
+        PadRecord *pr = &g_CurrentSetup.pads[s_firstPad + pad];
+        coord3d pos;
+        u8 rooms[2];
+        p[0] = mid[0] + out[0] * 0.5f; p[1] = mid[1] + 1.0f; p[2] = mid[2] + out[1] * 0.5f;
+        gevrHouseToWorld(pl, p, w);
+        pos.x = w[0]; pos.y = w[1]; pos.z = w[2];
+        rooms[0] = pr->stan ? (u8)pr->stan->room : 0;
+        rooms[1] = 255;
+        if (pr->stan) explosionCreate(NULL, &pos, pr->stan, EXPLOSION_MEDIUM2, 0, get_cur_playernum(), rooms, 0);
+    }
+    /* the scorch either side of the hole, on the room's face of the wall */
+    n[0] = -out[0]; n[1] = 0.0f; n[2] = -out[1];
+    for (side = -1; side <= 1; side += 2) {
+        const float ex = o->x1 - o->x0, ez = o->z1 - o->z0, len = sqrtf(ex * ex + ez * ez);
+        const float along = side * (0.5f * len + 0.25f);
+        u8 rgba[4];
+        p[0] = mid[0] + ex / len * along - out[0] * 0.01f;
+        p[1] = mid[1] + 0.5f * (o->y1 - o->y0);
+        p[2] = mid[2] + ez / len * along - out[1] * 0.01f;
+        gevrHouseToWorld(pl, p, w);
+        memcpy(rgba, scorch, sizeof(rgba));
+        gevrHouseMarkAt(w, n, 45.0f, 0.55f * (o->y1 - o->y0) * 100.0f, GEVR_HOUSE_MARK_SCORCH, 0, rgba);
+    }
+}
+
+extern u32 gevrHordeWaveNow(s32 *active);   /* gevr_horde.c: the wave, and whether it is being fought */
+
+/* every tick: the wave's breaches blown open; the surfaces built again when one opens */
+static void houseBreachTick(s32 ticks)
+{
+    const s32 count = gevrHouseLevelBreachCount();
+    s32 i;
+    for (i = 0; i < 4; i++)
+        if ((s_occOld[i].dl || s_occOld[i].ray) && (s_occOld[i].ticks -= ticks) <= 0) houseOccOldFree(&s_occOld[i]);
+    if (count > 0 && gevrHouseRoundLive()) {
+        s32 active = 0;
+        const u32 wave = gevrHordeWaveNow(&active);
+        const s32 want = active ? gevrHouseBreachesForWave(wave, count) : gevrHouseLevelBreachesOpen();
+        if (want > gevrHouseLevelBreachesOpen()) {
+            /* one a tick, each with its blast */
+            const s32 opened = gevrHouseLevelBreachOpenTo(gevrHouseLevelBreachesOpen() + 1);
+            if (opened >= 0) houseBreachBlast(opened);
+        }
+    }
+    if (s_occBreachRevision != gevrHouseLevelBreachRevision()) {
+        const s32 had = s_occDl != NULL || s_occRay != NULL;
+        s_occBreachRevision = gevrHouseLevelBreachRevision();
+        if (had) houseRebuildOccluders();
+    }
+}
+
+s32 gevrHouseSpawnPadShut(s32 pad)
+{
+    const GevrHousePads *hp = gevrHouseLevelPads();
+    const s32 i = pad - s_firstPad;
+    if (!hp || s_firstPad < 0 || i < 0 || i >= s_count || i >= hp->count) return 0;
+    return hp->pads[i].opening >= 0 && gevrHouseLevelOpeningClosed(hp->pads[i].opening);
+}
+
 s32 gevrHouseHidesProp(PropRecord *prop)
 {
     const u8 *obj;
@@ -462,6 +592,7 @@ void gevrHouseSetupLevel(void)
     s_furniture = NULL;
     s_furnitureCount = 0;
     houseFreeOccluders();
+    for (n = 0; n < 4; n++) houseOccOldFree(&s_occOld[n]);
     gevrHouseDecalsClear(&s_decals);   /* a run's marks last until the level loads again */
     if (!hp || !pl || hp->count <= 0) return;
     n = hp->count;
@@ -521,7 +652,10 @@ void gevrHouseSetupLevel(void)
     sysLogPrintf(LOG_NOTE, "house: %d pads (from %d) and %d links in the setup, %d level waypoints kept",
                  n, oldPads, hp->linkCount / 2, oldWays);
     houseSetupFurniture(pl);
+    for (i = 0; i < gevrHouseLevelBreachCount(); i++)
+        sysLogPrintf(LOG_NOTE, "house: breach %d on pad %d", i, s_firstPad + houseOpeningPad(gevrHouseLevelBreachOpening(i)));
     if (gevrHouseRoundLive() || getenv("GEVR_HOUSE_HOLES")) houseBuildOccluders();
+    s_occBreachRevision = gevrHouseLevelBreachRevision();
 }
 
 /* Bond is the head (bondview2.c): where the headset is, in the house's world cm. The
@@ -719,6 +853,7 @@ static void houseTestStand(s32 ticks, const GevrHouseStanPlace *pl)
 
 void gevrHouseTestTick(s32 ticks)
 {
+    houseBreachTick(ticks);
     houseTestStand(ticks, gevrHouseLevelPlace());
     static s32 envRead, from = -1, to = -1;
     const GevrHouseStanPlace *pl = gevrHouseLevelPlace();

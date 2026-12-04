@@ -162,6 +162,12 @@ static struct {
 } s_intro;
 
 const HordeState *gevrHordeState(void) { return &s_state; }
+/* the wave, and whether it is being fought (gevr_house_setup.c opens its breaches) */
+u32 gevrHordeWaveNow(s32 *active)
+{
+    *active=netHordeActive() && s_state.phase==HORDE_WAVE;
+    return s_state.wave;
+}
 
 /* give_cur_player_ammo sets the pool; Horde's grants add to it, as the
  * game's own pickups do (propobj.c). */
@@ -963,6 +969,8 @@ static s32 hordeSpawnFrom(const s32 *spawn,s32 count)
     for (s32 n=0;n<count;n++) {
         PadRecord *pad=&g_CurrentSetup.pads[spawn[(first+n)%count]];
         s32 safe=TRUE, reachable=FALSE;
+        /* the house's breaches stay walls until the wave blows them open */
+        if (s_house && gevrHouseSpawnPadShut(spawn[(first+n)%count])) continue;
         waypoint *from=chrlvStanPathRelated(&pad->pos,pad->stan);
         for (s32 p=0;p<4 && safe;p++) if(netLobbySlotConnected(p) && !netPlayerIsSpectator(p)
             && g_playerPointers[p] && g_playerPointers[p]->prop && !gevrCoopDowned(p)) {

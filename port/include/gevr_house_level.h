@@ -66,6 +66,17 @@ float gevrHouseLevelFloorY(int floor);
 void *gevrHouseLevelTile(int floor, int tri);
 const GevrHousePads *gevrHouseLevelPads(void);
 
+/* The breaches (gevr_house_breach.h): a Your House round's, all closed at the load. They
+ * open in their order, the same on every machine: gevrHouseLevelBreachOpenTo(n) opens up to
+ * the first n (the last one it opened, or -1 when none was closed). The revision changes
+ * whenever one opens (and at each load): the see-through surfaces are built again. */
+int  gevrHouseLevelBreachCount(void);
+int  gevrHouseLevelBreachesOpen(void);
+int  gevrHouseLevelBreachOpening(int i);    /* breach i's opening in the house, or -1 */
+int  gevrHouseLevelBreachOpenTo(int n);
+int  gevrHouseLevelOpeningClosed(int opening);
+unsigned gevrHouseLevelBreachRevision(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -70,7 +70,7 @@ int gevrHouseAddOpening(GevrHouse *h, int room, int kind, float x0, float z0, fl
 {
     GevrHouseOpening *o;
     if (h->openingCount >= GEVR_HOUSE_MAX_OPENINGS || !houseRoomOk(h, room)) return -1;
-    if (kind < GEVR_HOUSE_DOOR || kind > GEVR_HOUSE_GAP) return -1;
+    if (kind < GEVR_HOUSE_DOOR || kind > GEVR_HOUSE_BREACH) return -1;
     if (!houseFinite(x0) || !houseFinite(z0) || !houseFinite(x1) || !houseFinite(z1)
         || !houseFinite(y0) || !houseFinite(y1)) return -1;
     o = &h->openings[h->openingCount];
@@ -79,6 +79,7 @@ int gevrHouseAddOpening(GevrHouse *h, int room, int kind, float x0, float z0, fl
     o->x0 = x0; o->z0 = z0; o->x1 = x1; o->z1 = z1;
     o->y0 = y0 < y1 ? y0 : y1;
     o->y1 = y0 < y1 ? y1 : y0;
+    o->closed = kind == GEVR_HOUSE_BREACH;
     return h->openingCount++;
 }
 
@@ -149,7 +150,7 @@ int gevrHouseCopy(GevrHouse *dst, const GevrHouse *src)
  * box <room> <label> <cx> <cz> <yaw> <hx> <hz> <y0> <y1>
  * mesh <vertices> <indices>, then a "v x y z" line per vertex, a "t a b c" per triangle
  */
-static const char *const s_openingNames[] = { "door", "window", "gap" };
+static const char *const s_openingNames[] = { "door", "window", "gap", "breach" };
 
 int gevrHouseWrite(const GevrHouse *h, FILE *f)
 {
@@ -255,7 +256,7 @@ int gevrHouseRead(GevrHouse *h, FILE *f)
             int room, k, kindIdx = -1;
             char *name;
             if (houseInt(&s, &room) || !(name = houseWord(&s))) goto fail;
-            for (k = 0; k < 3; k++) if (!strcmp(name, s_openingNames[k])) kindIdx = k;
+            for (k = 0; k < 4; k++) if (!strcmp(name, s_openingNames[k])) kindIdx = k;
             if (kindIdx < 0 || houseFloats(&s, v, 6)
                 || gevrHouseAddOpening(h, room, kindIdx, v[0], v[1], v[2], v[3], v[4], v[5]) < 0) goto fail;
         } else if (!strcmp(kind, "box")) {
@@ -377,14 +378,16 @@ int gevrHouseFloorLevels(const GevrHouse *h, float *levels, int max)
 void gevrHouseDescribe(const GevrHouse *h, char *out, int size)
 {
     float levels[GEVR_HOUSE_MAX_ROOMS];
-    int doors = 0, windows = 0, i;
+    int doors = 0, windows = 0, breaches = 0, i, n;
     const int floors = gevrHouseFloorLevels(h, levels, GEVR_HOUSE_MAX_ROOMS);
     for (i = 0; i < h->openingCount; i++) {
         if (h->openings[i].kind == GEVR_HOUSE_WINDOW) windows++;
+        else if (h->openings[i].kind == GEVR_HOUSE_BREACH) breaches++;
         else doors++;
     }
-    snprintf(out, (size_t)size, "%d rooms on %d floors, %d walls, %d doors, %d windows, %d furniture, %d mesh triangles",
-             h->roomCount, floors, h->wallCount, doors, windows, h->boxCount, h->meshIdxCount / 3);
+    n = snprintf(out, (size_t)size, "%d rooms on %d floors, %d walls, %d doors, %d windows, %d furniture, %d mesh triangles",
+                 h->roomCount, floors, h->wallCount, doors, windows, h->boxCount, h->meshIdxCount / 3);
+    if (breaches > 0 && n >= 0 && n < size) snprintf(out + n, (size_t)(size - n), ", %d breaches", breaches);
 }
 
 /* ---- the live scan ----------------------------------------------------------- */
