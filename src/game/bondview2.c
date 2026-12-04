@@ -18906,7 +18906,23 @@ Gfx *bondviewRenderWatch(Gfx *gdl)
         matrix_4x4_7F058C64();
         matrix_4x4_f32_to_s32(&handmtx, finalmtx);
         matrix_4x4_7F058C88();
+#ifdef GEVR
+        {
+            /* #399: a split screen's watch. The pages' text, bars and clips are placed
+             * for the whole screen; the renderer scales them into this view, about its
+             * centre (VR_SCREEN_BOX_*, port/vr/vr_openxr.h), as the projections above
+             * shape the models (gevrWatchViewShape). The text ran off a half view's
+             * watch at its full-screen size. */
+            extern int gevrLocalViewCount(void);
+            const s32 box = gevrLocalViewCount() > 1;
+
+            if (box) gDPNoOpTag(gdl++, 0x566A0000);   /* VR_SCREEN_BOX_BEGIN */
+            gdl = draw_watch_current_page(gdl, finalmtx, (g_CurrentPlayer->watch_animation_state == 5) || (g_CurrentPlayer->watch_animation_state == 12));
+            if (box) gDPNoOpTag(gdl++, 0x566A0001);   /* VR_SCREEN_BOX_END */
+        }
+#else
         gdl = draw_watch_current_page(gdl, finalmtx, (g_CurrentPlayer->watch_animation_state == 5) || (g_CurrentPlayer->watch_animation_state == 12));
+#endif
         matrix_4x4_7F058C64();
         bondviewTransformManyPosToViewMatrix(g_CurrentPlayer->something_with_watch_object_instance.render_pos, objheader->numMatrices);
         matrix_4x4_7F058C88();

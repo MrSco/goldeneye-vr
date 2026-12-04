@@ -4299,11 +4299,39 @@ static void gfx_adjust_viewport_or_scissor(XYWidthHeight* area, bool preserve_as
 
 
 
+/* #399: the watch in one view of a split screen (VR_SCREEN_BOX_BEGIN/END,
+ * bondview2.c bondviewRenderWatch). Its pages' screen rectangles and scissors are
+ * laid out for the whole screen; in the box they are scaled into the view the game
+ * set last, about its centre, at the view's height over the screen's, as the
+ * watch's models are by their projections (options.c gevrWatchViewShape). Before,
+ * the text kept its full-screen size and place: it ran off a half view's watch. */
+static bool s_screenBox;
+static float s_screenBoxScale = 1.0f, s_screenBoxCx, s_screenBoxCy;   // 10.2 fixed point
+static float s_gameVpLeft, s_gameVpTop, s_gameVpWidth, s_gameVpHeight;   // the game's last viewport, native pixels
+
+static void gfx_screen_box_begin(void) {
+    s_screenBox = s_gameVpWidth > 0.0f && s_gameVpHeight > 0.0f;
+    s_screenBoxScale = s_gameVpHeight / (float)SCREEN_HEIGHT;
+    s_screenBoxCx = (s_gameVpLeft + s_gameVpWidth * 0.5f) * 4.0f;
+    s_screenBoxCy = (s_gameVpTop + s_gameVpHeight * 0.5f) * 4.0f;
+}
+
+static void gfx_screen_box_map(int32_t& x, int32_t& y) {
+    if (!s_screenBox) return;
+    x = (int32_t)lroundf(s_screenBoxCx + ((float)x - 2.0f * SCREEN_WIDTH) * s_screenBoxScale);
+    y = (int32_t)lroundf(s_screenBoxCy + ((float)y - 2.0f * SCREEN_HEIGHT) * s_screenBoxScale);
+}
+
 static void gfx_calc_and_set_viewport(const Vp_t* viewport) {
     float width  = 2.0f * viewport->vscale[0] / 4.0f;
     float height = 2.0f * viewport->vscale[1] / 4.0f;
     float x = viewport->vtrans[0] / 4.0f - width / 2.0f;
     float y = viewport->vtrans[1] / 4.0f + height / 2.0f;
+
+    s_gameVpLeft = x;
+    s_gameVpTop = y - height;
+    s_gameVpWidth = width;
+    s_gameVpHeight = height;
 
     if (gevr_screen_pass) {
         // The screen target is laid out in the game's own native units.
@@ -4390,6 +4418,13 @@ static void gfx_sp_texture(uint16_t sc, uint16_t tc, uint8_t level, uint8_t tile
 
 
 static void gfx_dp_set_scissor(uint32_t mode, uint32_t ulx, uint32_t uly, uint32_t lrx, uint32_t lry) {
+    if (s_screenBox) {   // #399: a watch page's clip, into its view
+        int32_t x0 = (int32_t)ulx, y0 = (int32_t)uly, x1 = (int32_t)lrx, y1 = (int32_t)lry;
+        gfx_screen_box_map(x0, y0);
+        gfx_screen_box_map(x1, y1);
+        ulx = (uint32_t)std::max(x0, 0); uly = (uint32_t)std::max(y0, 0);
+        lrx = (uint32_t)std::max(x1, 0); lry = (uint32_t)std::max(y1, 0);
+    }
     float x = ulx / 4.0f;
     float y = lry / 4.0f;
     float width = lrx > ulx ? (lrx - ulx) / 4.0f : 0.0f;
@@ -4788,6 +4823,9 @@ static void gfx_draw_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lr
     if (cycle_type == G_CYC_COPY) {
         rdp.other_mode_h = (rdp.other_mode_h & ~(3U << G_MDSFT_TEXTFILT)) | G_TF_POINT;
     }
+
+    gfx_screen_box_map(ulx, uly);   // #399: a watch page's text and bars, into its view
+    gfx_screen_box_map(lrx, lry);
 
     ulx += rdp.subpixel_ofs_x;
     lrx += rdp.subpixel_ofs_x;
@@ -5999,6 +6037,14 @@ static void gfx_run_dl(Gfx* cmd) {
                         gevrCullMirror = false;
                         break;
 
+                    case VR_SCREEN_BOX_BEGIN:
+                        gfx_screen_box_begin();
+                        break;
+
+                    case VR_SCREEN_BOX_END:
+                        s_screenBox = false;
+                        break;
+
                     case VR_CULL_OFF_BEGIN:
                     case VR_CULL_OFF_END: {
                         extern bool gevrGunDl;   // gfx_opengl.cpp: its decals' narrow band
@@ -6825,6 +6871,7 @@ extern "C" void gfx_run(Gfx* commands) {
         }
     }
     gfx_sp_reset();
+    s_screenBox = false;   // #399: a box never outlives the frame that opened it
 
 #ifdef GEVR
     gevr_texpack_frame();
