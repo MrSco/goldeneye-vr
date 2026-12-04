@@ -1762,6 +1762,9 @@ void gevr_tlut_note(uint32_t palofs, uint32_t count, const void *base) {
     memcpy(s_filterPalette + 8 + at, img, n);
 }
 static uint32_t s_tpSkipLoad, s_tpSkipSize;
+/* while a stage's gun warm-up runs (gevrTexpackWarmDl): the gun's buffer, the only memory a lookup may read */
+static const uint8_t *s_tpReadLo, *s_tpReadHi;
+static int s_tpWarmOutside;
 
 extern "C" int g_StageNum;   // src/boss.c
 static std::unordered_set<std::string> s_tdSeen;
@@ -1848,6 +1851,15 @@ static int gevr_texpack_lookup(int tile, const LoadedTexture &lt, uint32_t *hw, 
     if (w <= 0 || h <= 0 || ((w << size) >> 1) < 4 || h > 1024 || w > 1024) {
         ++s_tpSkipSize;
         return -1;
+    }
+    // a warm-up's reads stay in its gun's buffer (gevrTexpackWarmDl); tp_byte reads a word's 4 bytes swizzled
+    if (s_tpReadHi != nullptr) {
+        const uint8_t* first = base + (start & ~(intptr_t)3);
+        const uint8_t* last = base + ((start + (intptr_t)(h - 1) * bpl + ((w << size) >> 1) - 1) | 3);
+        if (bpl < 0 || first < s_tpReadLo || last >= s_tpReadHi) {
+            ++s_tpWarmOutside;
+            return -1;
+        }
     }
 
     s_tpSwap = lt.img_siz == G_IM_SIZ_32b ? 0 : 3;
@@ -6711,17 +6723,37 @@ static int gevr_warm_dl(const Gfx* cmd, std::unordered_set<int>& ids, int depth)
     return found;
 }
 
-/* seg5: the model file the lists' segment-5 references are offsets into */
-extern "C" int gevrTexpackWarmDl(const void* dl, const void* seg5) {
+/*
+ * seg5: the model file the lists' segment-5 references are offsets into.
+ * buf, len: the buffer the gun was loaded into, its model and its texture
+ * pool (bondview_r.c gevrPreloadStageGuns, gevr_heldgun.c): every texture
+ * the gun's lists load is in it, so the checksum reads nothing outside it.
+ *
+ * Reports #52 (PC 0.5.33, Bean: Dam, the title, then Facility's gun preload)
+ * was an access violation in tp_rice here. A real draw reads only the tiles
+ * its combiner uses, sized by what its load filled; this walk reads both
+ * tiles at every triangle, and it borrows the last frames' RDP state, whose
+ * loads point into the stage before's memory. So the borrowed loads are
+ * dropped (only what the list loads is looked up), and each read is held to
+ * the gun's buffer (a tile load sized past its image, masks past the pool).
+ */
+extern "C" int gevrTexpackWarmDl(const void* dl, const void* seg5, const void* buf, int len) {
     static std::unordered_set<int> s_ids;
     if (dl == nullptr) {   /* a new stage */
         s_ids.clear();
+        s_tpWarmOutside = 0;
         gevrtp::stageBegin();
         return 0;
     }
-    if (!s_tpActive) return 0;
+    if (!s_tpActive || buf == nullptr || len <= 0) return 0;
     static RDP saved;
     saved = rdp;
+    for (LoadedTexture& lt : rdp.loaded_texture) {
+        lt.load_type = 0;
+        lt.img_addr = nullptr;
+    }
+    s_tpReadLo = (const uint8_t*)buf;
+    s_tpReadHi = (const uint8_t*)buf + len;
     uint8_t palette[sizeof(s_filterPalette)];
     memcpy(palette, s_filterPalette, sizeof(palette));
     const uint32_t tlutEnd = s_gevrTlutEnd;
@@ -6731,12 +6763,18 @@ extern "C" int gevrTexpackWarmDl(const void* dl, const void* seg5) {
     segmentPointers[5] = (uintptr_t)seg5;
     rdp.textures_changed[0] = rdp.textures_changed[1] = true;
     const int found = gevr_warm_dl((const Gfx*)dl, s_ids, 0);
+    s_tpReadLo = s_tpReadHi = nullptr;
     segmentPointers[5] = seg;
     s_tdOn = dump;
     s_gevrTlutEnd = tlutEnd;
     memcpy(s_filterPalette, palette, sizeof(palette));
     rdp = saved;
     return found;
+}
+
+/* the stage's warm-ups so far: textures left unread for reaching outside their gun's buffer (the gunpreload log) */
+extern "C" int gevrTexpackWarmOutside(void) {
+    return s_tpWarmOutside;
 }
 #endif
 

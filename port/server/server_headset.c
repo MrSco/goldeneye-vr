@@ -87,7 +87,8 @@ int gevrTexpackState(void) { return -1; }
 const char *gevrFriendsNotice(void) { return 0; }
 int gevrTexpackToggle(void) { return -1; }
 int gevrTexpackFillAvailable(void) { return 0; }
-int gevrTexpackWarmDl(const void *dl, const void *seg5) { (void)dl; (void)seg5; return 0; }
+int gevrTexpackWarmDl(const void *dl, const void *seg5, const void *buf, int len) { (void)dl; (void)seg5; (void)buf; (void)len; return 0; }
+int gevrTexpackWarmOutside(void) { return 0; }
 void gevrTexpackPreloadBackground(const unsigned char *data, unsigned int size) { (void)data; (void)size; }
 void gevrTexpackPreloadFont(const unsigned char *data, unsigned int size) { (void)data; (void)size; }
 
