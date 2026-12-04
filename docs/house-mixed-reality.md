@@ -446,6 +446,59 @@ pause window's Match tab, the ON/OFF value makes it a toggle by itself.
 
 Step 3 is done apart from that headset check.
 
+### Step 4 progress (2026-12-04)
+
+**The furniture boxes are gone.** In a house round, `chrprop.c` skips the props
+`gevr_house_setup.c` placed for furniture (`gevrHouseHidesProp`). They still block
+shots, sight and walking.
+
+**Scan occlusion: the real walls and furniture hide the guards behind them**
+(`gevr_house_occlude.c`, drawn by `gevrHouseOccludeDraw` in `lv.c` after the level
+and particles, before the name tags, gun and HUD):
+- The surfaces are:
+  - each scanned wall, with its doors, windows and openings cut out;
+  - each floor 3 cm under the floor, and each ceiling 3 cm over the ceiling, so feet
+    on the floor are not cut;
+  - each furniture box's top and sides (a rug is too flat to count).
+- Where the scan has a room mesh, the mesh is used too, less what lies on a scanned
+  surface. The owner's Quest 3 scan: 163 000 triangles, 58 000 of them on the
+  surfaces. The rest is merged on the finest grid that keeps the total within
+  24 000 triangles (about 15 cm on that scan).
+- The surfaces are drawn last, depth tested and not depth written, with a
+  multiplying blend of black at alpha 0. Where a surface is nearer than what the
+  game drew, the eye becomes clear (passthrough).
+  - This differs from the plan's depth-only pass before the guards. It needs no
+    change to Fast3D's draw order, and in-between frame redraws record it as they
+    record any eye draw.
+- The list goes to the GPU once, as a static mesh (`gevr_static_mesh.h`
+  `keepWithoutBean`, kept when Bean is off).
+- On the PC, `GEVR_HOUSE_HOLES` turns it on outside a headset round (tests).
+- The drawn-room list now holds every house room (`bg.c`). Before that, a guard in
+  another house room did not draw at all.
+- Tests:
+  - `test_house` (`house_occlude_native.c`): the cut openings, floor and ceiling
+    offsets, L-shaped floors in both windings, turned boxes, the rug, the mesh drop,
+    and the budget merge (an 80 000-triangle sheet).
+  - `test_house_holes` (hidden PC, fixture house in Facility, a still guard from
+    `GEVR_HOUSE_STAND`):
+    - across the wall with the surfaces off, 865 figure pixels;
+    - with them on, 0;
+    - through the door, 1000.
+- Headset (Quest 3, owner's scan, Bean off):
+  - The surfaces alone (6 000 triangles) held 120 Hz. The desk, monitor and tissue
+    box cut a guard behind them.
+  - With the mesh at 35 000 triangles it held 120 Hz, but the GPU was 91 to 96% busy
+    (house rounds before this: about 80%). Hence the 24 000 budget. That budget is
+    not yet measured on the headset.
+
+**Still to do in step 4:**
+- **Depth API soft occlusion.** It covers people, pets and moved furniture.
+- **Blob shadows.**
+- **Decals on house surfaces.**
+- If the GPU stays tight, a depth-only pass before the guards instead of the blended
+  pass. The blend touches every pixel a surface covers, and a depth-only pass would
+  also stop guards drawing where they are hidden.
+
 ## Open questions and risks
 
 - Tracking over a whole house: how far Quest keeps one play space stable when
