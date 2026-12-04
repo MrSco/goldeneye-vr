@@ -208,6 +208,15 @@ void logLoad(const char *what)
 
 void fadeTo(bool in)
 {
+#ifdef GEVR_WEB
+    // A page shows its canvas only when the frame hands back to the browser, so a fade
+    // drawn here is never seen; and the stage's load never got past this fade's first
+    // wait (SDL_Delay on the page's thread): it began again, over and over, with no
+    // error (Practice, 2026-12-03; touch_playtest.mjs checks one load). One picture,
+    // the fade's end.
+    frame(in ? 1.0f : 0.0f);
+    return;
+#endif
     const Uint32 t0 = SDL_GetTicks();
     for (;;) {
         const Uint32 t = SDL_GetTicks() - t0;
@@ -265,11 +274,16 @@ extern "C" void gevrLoadingBegin(void)
  * done: every frame on a headset (its frame wait paces the loop), about 60 a
  * second in a window. The work must not touch GL or the window; its progress
  * calls only move the bar. Run here instead when the screen is not up or no
- * thread can be made.
+ * thread can be made, and on the web, whose page thread must not wait (fadeTo).
  */
 extern "C" void gevrLoadingBehind(void (*work)(void *), void *arg)
 {
-    if (!s_active || !ensure() || SDL_ThreadID() != s_drawThread) {
+#ifdef GEVR_WEB
+    const bool here = true;
+#else
+    const bool here = false;
+#endif
+    if (here || !s_active || !ensure() || SDL_ThreadID() != s_drawThread) {
         work(arg);
         return;
     }
