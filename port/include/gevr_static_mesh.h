@@ -48,6 +48,9 @@ typedef struct GevrStaticMesh {
     const void *gpuVertices;
     uint32_t numGpuVertices;
     const uint32_t *gpuIndices;
+    /* not Bean's: its buffers stay when Bean is off (the house's see-through surfaces,
+     * gevr_house_setup.c); 0 from gevrStaticMeshBuild */
+    int keepWithoutBean;
 } GevrStaticMesh;
 
 #ifdef __cplusplus

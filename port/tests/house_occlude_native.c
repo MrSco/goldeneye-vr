@@ -14,13 +14,21 @@ static int s_failed;
 static float *s_tris;
 static int s_count;
 
+static GevrHouseOccludeStats s_stats;
+
+/* everything, the mesh too, within budget */
+static void takeWithin(const GevrHouse *h, int budget)
+{
+    free(s_tris);
+    s_tris = gevrHouseOccludersMake(h, budget, &s_count, &s_stats);
+    CHECK(s_count <= budget || s_stats.meshKept == 0);
+    CHECK(s_count == s_stats.surfaces + s_stats.meshKept);
+}
+
 static void take(const GevrHouse *h)
 {
-    int n = gevrHouseOccluders(h, NULL, 0);
-    free(s_tris);
-    s_tris = malloc(sizeof(float) * 9 * (size_t)(n > 0 ? n : 1));
-    s_count = gevrHouseOccluders(h, s_tris, n);
-    CHECK(s_count == n);
+    takeWithin(h, 1 << 20);
+    CHECK(s_count == gevrHouseOccluders(h, NULL, 0) + s_stats.meshKept);
 }
 
 /* p lies on one of the triangles (within a millimetre of its plane, inside its edges) */
@@ -162,7 +170,7 @@ static void test_boxes(void)
     }
 }
 
-/* the mesh: everything but its floor at a floor's height */
+/* the mesh: everything but what lies on a scanned floor, wall or ceiling */
 static void test_mesh(void)
 {
     static const float v[] = {
@@ -181,9 +189,71 @@ static void test_mesh(void)
     CHECK(gevrHouseAddMesh(&h, v, 9, idx, 9) == 0);
     take(&h);
     CHECK(s_count == bare + 2);
+    CHECK(s_stats.meshIn == 3 && s_stats.meshCovered == 1 && s_stats.meshKept == 2);
     CHECK(covered(0.2f, 0.3f, 0.0f));
     CHECK(covered(0.2f, 0.7f, 0.2f));
     CHECK(!covered(0.2f, 0.0f, 0.2f));
+    gevrHouseFree(&h);
+}
+
+/* a sheet of n by m quads, two triangles each, in the plane x = at, y and z from 0 */
+static void addSheet(GevrHouse *h, float at, float width, float height, int n, int m)
+{
+    float *v = malloc(sizeof(float) * 3 * (size_t)((n + 1) * (m + 1)));
+    unsigned *idx = malloc(sizeof(unsigned) * 6 * (size_t)(n * m));
+    int i, j, k = 0;
+    for (j = 0; j <= m; j++)
+        for (i = 0; i <= n; i++) {
+            float *p = v + 3 * (j * (n + 1) + i);
+            p[0] = at; p[1] = height * (float)j / (float)m; p[2] = width * (float)i / (float)n;
+        }
+    for (j = 0; j < m; j++)
+        for (i = 0; i < n; i++) {
+            const unsigned a = (unsigned)(j * (n + 1) + i), b = a + 1, c = a + (unsigned)(n + 1), d = c + 1;
+            idx[k++] = a; idx[k++] = b; idx[k++] = d;
+            idx[k++] = a; idx[k++] = d; idx[k++] = c;
+        }
+    CHECK(gevrHouseAddMesh(h, v, (n + 1) * (m + 1), idx, k) == 0);
+    free(v);
+    free(idx);
+}
+
+/* A full room's mesh is far more than a frame draws: merged down to the budget, it still hides
+ * what it hid; the part of it lying on a scanned wall goes first */
+static void test_mesh_budget(void)
+{
+    static const float room[] = { 0, 0, 4, 0, 4, 4, 0, 4 };
+    GevrHouse h;
+    int surfaces;
+    gevrHouseInit(&h);
+    gevrHouseAddRoom(&h, 0.0f, 2.5f, room, 4);
+    gevrHouseAddWall(&h, 0, 0, 0, 0, 4, 0, 2.5f, 0);   /* the wall along x = 0 */
+    surfaces = gevrHouseOccluders(&h, NULL, 0);
+    /* a bookcase-like sheet in the room, 2 m by 2 m, 1 cm triangles: 80 000 of them */
+    addSheet(&h, 1.5f, 2.0f, 2.0f, 200, 200);
+    takeWithin(&h, surfaces + 500);
+    CHECK(s_stats.meshIn == 80000);
+    CHECK(s_stats.meshKept > 50 && s_count <= surfaces + 500);
+    CHECK(s_stats.cell > GEVR_HOUSE_OCCLUDE_CELL);
+    CHECK(covered(1.5f, 1.0f, 1.0f));               /* still there in its middle */
+    CHECK(covered(1.5f, 0.4f, 0.3f));
+    gevrHouseFree(&h);
+
+    /* the same sheet on the scanned wall: all of it left out, the wall stands in */
+    gevrHouseInit(&h);
+    gevrHouseAddRoom(&h, 0.0f, 2.5f, room, 4);
+    gevrHouseAddWall(&h, 0, 0, 0, 0, 4, 0, 2.5f, 0);
+    addSheet(&h, 0.02f, 2.0f, 2.0f, 20, 20);
+    take(&h);
+    CHECK(s_stats.meshIn == 800 && s_stats.meshCovered == 800 && s_stats.meshKept == 0);
+    gevrHouseFree(&h);
+
+    /* a budget the surfaces fill: the mesh is left out, the surfaces all kept */
+    gevrHouseInit(&h);
+    gevrHouseAddRoom(&h, 0.0f, 2.5f, room, 4);
+    addSheet(&h, 1.5f, 2.0f, 2.0f, 4, 4);
+    takeWithin(&h, 2);
+    CHECK(s_stats.meshKept == 0 && s_count == gevrHouseOccluders(&h, NULL, 0));
     gevrHouseFree(&h);
 }
 
@@ -207,6 +277,7 @@ int main(void)
     test_concave_floor();
     test_boxes();
     test_mesh();
+    test_mesh_budget();
     test_short_buffer();
     free(s_tris);
     if (s_failed) return 1;

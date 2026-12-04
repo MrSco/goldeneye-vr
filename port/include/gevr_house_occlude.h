@@ -11,8 +11,8 @@
  *  - floors a little under the floor and ceilings a little over the ceiling, so
  *    a guard's feet on the floor are not cut;
  *  - furniture: each box's top and sides (not a flat one, a rug);
- *  - the scanned mesh where there is one, without its floor-facing triangles at a
- *    floor's height (the room floors stand in for those).
+ *  - the scanned mesh where there is one, without what lies on a scanned wall, floor
+ *    or ceiling (the surfaces above stand in for it), merged down to a frame's budget.
  *
  * House metres, as the model's. Platform-neutral, so the native tests check them.
  */
@@ -30,9 +30,28 @@ extern "C" {
 /* a box lower than this is flat (a rug) and hides nothing (metres) */
 #define GEVR_HOUSE_OCCLUDE_FLAT_BOX   0.05f
 
-/* Writes up to maxTris triangles (nine floats each: three corners' x, y, z) to tris and
- * returns how many the house has; tris may be NULL to count them. */
+/* the finest grid the mesh is merged on (metres) */
+#define GEVR_HOUSE_OCCLUDE_CELL       0.05f
+
+/* The walls, floors, ceilings and furniture (not the mesh): writes up to maxTris triangles
+ * (nine floats each: three corners' x, y, z) to tris and returns how many the house has;
+ * tris may be NULL to count them. */
 int gevrHouseOccluders(const GevrHouse *h, float *tris, int maxTris);
+
+typedef struct GevrHouseOccludeStats {
+    int   surfaces;      /* walls, floors, ceilings and furniture */
+    int   meshIn;        /* the mesh's triangles */
+    int   meshCovered;   /* ... lying on a scanned wall, floor or ceiling: left out */
+    int   meshKept;      /* the rest, merged on the grid */
+    float cell;          /* that grid (metres); 0 with no mesh */
+} GevrHouseOccludeStats;
+
+/* Every see-through triangle, malloc'd (the caller frees), *count of them: the surfaces, then
+ * the mesh without what lies on them, its vertices merged on the finest grid from
+ * GEVR_HOUSE_OCCLUDE_CELL up that keeps the total within budget. The mesh is what a scan of
+ * a full room holds (a Quest 3 room mesh: 150 000 triangles), far more than a frame can draw.
+ * With the surfaces alone at the budget, the mesh is left out. NULL when there is nothing. */
+float *gevrHouseOccludersMake(const GevrHouse *h, int budget, int *count, GevrHouseOccludeStats *stats);
 
 #ifdef __cplusplus
 }

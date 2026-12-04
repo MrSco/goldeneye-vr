@@ -2,6 +2,7 @@
 #include "gevr_house_occlude.h"
 
 #include <math.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -191,21 +192,45 @@ static void boxSurfaces(const GevrHouseBox *b, Out *o)
     }
 }
 
-/* a mesh triangle facing up at a floor's height: the room floors stand in for it */
-static int meshFloorTri(const GevrHouse *h, const float *a, const float *b, const float *c)
+/* a mesh point on a surface the scan already has: within OCCLUDE_ON_PLANE of a wall face, or
+ * of a room's floor or ceiling inside its outline */
+#define OCCLUDE_ON_PLANE 0.06f
+
+static int inOutline(const GevrHouseRoom *r, float x, float z)
 {
-    const float e0[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
-    const float e1[3] = { c[0] - a[0], c[1] - a[1], c[2] - a[2] };
-    const float n[3] = { e0[1] * e1[2] - e0[2] * e1[1], e0[2] * e1[0] - e0[0] * e1[2], e0[0] * e1[1] - e0[1] * e1[0] };
-    const float len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-    const float y = (a[1] + b[1] + c[1]) / 3.0f;
-    int r;
-    if (len < 1e-9f || fabsf(n[1]) / len < 0.7f) return 0;
-    for (r = 0; r < h->roomCount; r++)
-        if (fabsf(y - h->rooms[r].floorY) < 0.15f) return 1;
+    int i, j, in = 0;
+    for (i = 0, j = r->polyCount - 1; i < r->polyCount; j = i++) {
+        const float *a = r->poly[i], *b = r->poly[j];
+        if ((a[1] > z) != (b[1] > z) && x < (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]) + a[0]) in = !in;
+    }
+    return in;
+}
+
+static int onScannedSurface(const GevrHouse *h, const float *p)
+{
+    int i;
+    for (i = 0; i < h->roomCount; i++) {
+        const GevrHouseRoom *r = &h->rooms[i];
+        if ((fabsf(p[1] - r->floorY) < OCCLUDE_ON_PLANE || fabsf(p[1] - r->ceilY) < OCCLUDE_ON_PLANE)
+            && inOutline(r, p[0], p[2]))
+            return 1;
+    }
+    for (i = 0; i < h->wallCount; i++) {
+        const GevrHouseWall *w = &h->walls[i];
+        const float dx = w->x1 - w->x0, dz = w->z1 - w->z0, len2 = dx * dx + dz * dz;
+        float t, ex, ez;
+        if (w->invisible || len2 < 1e-6f) continue;
+        if (p[1] < w->y0 - OCCLUDE_ON_PLANE || p[1] > w->y1 + OCCLUDE_ON_PLANE) continue;
+        t = ((p[0] - w->x0) * dx + (p[2] - w->z0) * dz) / len2;
+        t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+        ex = w->x0 + t * dx - p[0];
+        ez = w->z0 + t * dz - p[2];
+        if (ex * ex + ez * ez < OCCLUDE_ON_PLANE * OCCLUDE_ON_PLANE) return 1;
+    }
     return 0;
 }
 
+/* the walls, floors, ceilings and furniture */
 int gevrHouseOccluders(const GevrHouse *h, float *tris, int maxTris)
 {
     Out o;
@@ -221,15 +246,159 @@ int gevrHouseOccluders(const GevrHouse *h, float *tris, int maxTris)
         outlineSurface(&h->rooms[i], h->rooms[i].ceilY + GEVR_HOUSE_OCCLUDE_FLOOR_DROP, &o);
     }
     for (i = 0; i < h->boxCount; i++) boxSurfaces(&h->boxes[i], &o);
-    if (h->meshVerts && h->meshIdx) {
-        for (i = 0; i + 2 < h->meshIdxCount; i += 3) {
-            const unsigned ia = h->meshIdx[i], ib = h->meshIdx[i + 1], ic = h->meshIdx[i + 2];
-            const float *a, *b, *c;
-            if (ia >= (unsigned)h->meshVertCount || ib >= (unsigned)h->meshVertCount || ic >= (unsigned)h->meshVertCount)
-                continue;
-            a = h->meshVerts + ia * 3; b = h->meshVerts + ib * 3; c = h->meshVerts + ic * 3;
-            if (!meshFloorTri(h, a, b, c)) emit(&o, a, b, c);
+    return o.count;
+}
+
+/* Vertex clustering: each mesh vertex a kept triangle uses goes to its grid cell, the cell's
+ * vertices become their average, and a triangle whose corners share a cell, or repeat another,
+ * goes. Writes up to max triangles to out (when given) and returns how many there are. */
+typedef struct {
+    int64_t *keys;     /* cell keys, -1 empty */
+    int *cluster;      /* the cell's cluster */
+    unsigned size;     /* a power of two */
+} CellMap;
+
+static unsigned hash64(uint64_t k)
+{
+    k ^= k >> 33; k *= 0xff51afd7ed558ccdULL; k ^= k >> 33; k *= 0xc4ceb9fe1a85ec53ULL; k ^= k >> 33;
+    return (unsigned)k;
+}
+
+static int64_t cellKey(const float *p, float cell)
+{
+    const int64_t x = (int64_t)floorf(p[0] / cell) + (1 << 20), y = (int64_t)floorf(p[1] / cell) + (1 << 20);
+    const int64_t z = (int64_t)floorf(p[2] / cell) + (1 << 20);
+    return (x << 42) | (y << 21) | z;
+}
+
+static int clusterMesh(const GevrHouse *h, const unsigned char *keep, float cell, float *out, int max)
+{
+    const int nv = h->meshVertCount, ntri = h->meshIdxCount / 3;
+    int *vcluster = malloc(sizeof(int) * (size_t)(nv > 0 ? nv : 1));
+    float *sum = NULL;
+    int *cnt = NULL, clusters = 0, count = 0, i, k;
+    CellMap cells;
+    int64_t *seen = NULL;
+    unsigned seenSize = 1;
+    cells.size = 1;
+    while (cells.size < (unsigned)nv * 2u + 16u) cells.size <<= 1;
+    while (seenSize < (unsigned)ntri * 2u + 16u) seenSize <<= 1;
+    cells.keys = malloc(sizeof(int64_t) * cells.size);
+    cells.cluster = malloc(sizeof(int) * cells.size);
+    seen = malloc(sizeof(int64_t) * seenSize);
+    sum = calloc((size_t)(nv > 0 ? nv : 1) * 3, sizeof(float));
+    cnt = calloc((size_t)(nv > 0 ? nv : 1), sizeof(int));
+    if (!vcluster || !cells.keys || !cells.cluster || !seen || !sum || !cnt) {
+        count = -1;
+        goto done;
+    }
+    memset(cells.keys, 0xff, sizeof(int64_t) * cells.size);
+    memset(seen, 0xff, sizeof(int64_t) * seenSize);
+    for (i = 0; i < nv; i++) vcluster[i] = -1;
+    for (i = 0; i < ntri; i++) {
+        if (!keep[i]) continue;
+        for (k = 0; k < 3; k++) {
+            const unsigned v = h->meshIdx[i * 3 + k];
+            const float *p = h->meshVerts + (size_t)v * 3;
+            int64_t key;
+            unsigned slot;
+            if (vcluster[v] >= 0) continue;
+            key = cellKey(p, cell);
+            slot = hash64((uint64_t)key) & (cells.size - 1);
+            while (cells.keys[slot] != -1 && cells.keys[slot] != key) slot = (slot + 1) & (cells.size - 1);
+            if (cells.keys[slot] == -1) { cells.keys[slot] = key; cells.cluster[slot] = clusters++; }
+            vcluster[v] = cells.cluster[slot];
+            sum[vcluster[v] * 3 + 0] += p[0];
+            sum[vcluster[v] * 3 + 1] += p[1];
+            sum[vcluster[v] * 3 + 2] += p[2];
+            cnt[vcluster[v]]++;
         }
     }
-    return o.count;
+    for (i = 0; i < ntri; i++) {
+        int c[3], t;
+        int64_t key;
+        unsigned slot;
+        if (!keep[i]) continue;
+        for (k = 0; k < 3; k++) c[k] = vcluster[h->meshIdx[i * 3 + k]];
+        if (c[0] == c[1] || c[1] == c[2] || c[0] == c[2]) continue;
+        /* the same three cells either way round are one triangle */
+        if (c[0] > c[1]) { t = c[0]; c[0] = c[1]; c[1] = t; }
+        if (c[1] > c[2]) { t = c[1]; c[1] = c[2]; c[2] = t; }
+        if (c[0] > c[1]) { t = c[0]; c[0] = c[1]; c[1] = t; }
+        key = ((int64_t)c[0] << 42) | ((int64_t)c[1] << 21) | (int64_t)c[2];
+        slot = hash64((uint64_t)key) & (seenSize - 1);
+        while (seen[slot] != -1 && seen[slot] != key) slot = (slot + 1) & (seenSize - 1);
+        if (seen[slot] == key) continue;
+        seen[slot] = key;
+        if (out && count < max) {
+            for (k = 0; k < 3; k++) {
+                const int cl = c[k];
+                out[count * 9 + k * 3 + 0] = sum[cl * 3 + 0] / (float)cnt[cl];
+                out[count * 9 + k * 3 + 1] = sum[cl * 3 + 1] / (float)cnt[cl];
+                out[count * 9 + k * 3 + 2] = sum[cl * 3 + 2] / (float)cnt[cl];
+            }
+        }
+        count++;
+    }
+done:
+    free(vcluster);
+    free(cells.keys);
+    free(cells.cluster);
+    free(seen);
+    free(sum);
+    free(cnt);
+    return count;
+}
+
+float *gevrHouseOccludersMake(const GevrHouse *h, int budget, int *count, GevrHouseOccludeStats *stats)
+{
+    GevrHouseOccludeStats st;
+    unsigned char *keep = NULL;
+    float *tris;
+    int surfaces, meshRoom = 0, mesh = 0, i;
+    memset(&st, 0, sizeof(st));
+    *count = 0;
+    if (stats) *stats = st;
+    if (!h) return NULL;
+    surfaces = gevrHouseOccluders(h, NULL, 0);
+    st.surfaces = surfaces;
+    if (h->meshVerts && h->meshIdx && h->meshIdxCount >= 3 && budget > surfaces) {
+        const int ntri = h->meshIdxCount / 3;
+        st.meshIn = ntri;
+        keep = malloc((size_t)ntri);
+        if (keep) {
+            for (i = 0; i < ntri; i++) {
+                const unsigned ia = h->meshIdx[i * 3], ib = h->meshIdx[i * 3 + 1], ic = h->meshIdx[i * 3 + 2];
+                keep[i] = 0;
+                if (ia >= (unsigned)h->meshVertCount || ib >= (unsigned)h->meshVertCount || ic >= (unsigned)h->meshVertCount)
+                    continue;
+                if (onScannedSurface(h, h->meshVerts + (size_t)ia * 3) && onScannedSurface(h, h->meshVerts + (size_t)ib * 3)
+                    && onScannedSurface(h, h->meshVerts + (size_t)ic * 3)) {
+                    st.meshCovered++;
+                    continue;
+                }
+                keep[i] = 1;
+            }
+            /* the finest grid from 5 cm up that fits */
+            meshRoom = budget - surfaces;
+            for (st.cell = GEVR_HOUSE_OCCLUDE_CELL; st.cell < 4.0f; st.cell *= 1.25f) {
+                mesh = clusterMesh(h, keep, st.cell, NULL, 0);
+                if (mesh < 0) { mesh = 0; break; }
+                if (mesh <= meshRoom) break;
+            }
+            if (mesh > meshRoom) mesh = meshRoom;
+        }
+    }
+    tris = malloc(sizeof(float) * 9 * (size_t)(surfaces + mesh > 0 ? surfaces + mesh : 1));
+    if (!tris) { free(keep); return NULL; }
+    gevrHouseOccluders(h, tris, surfaces);
+    if (mesh > 0) {
+        st.meshKept = clusterMesh(h, keep, st.cell, tris + (size_t)surfaces * 9, mesh);
+        if (st.meshKept > mesh) st.meshKept = mesh;
+        if (st.meshKept < 0) st.meshKept = 0;
+    }
+    free(keep);
+    *count = surfaces + st.meshKept;
+    if (stats) *stats = st;
+    return tris;
 }

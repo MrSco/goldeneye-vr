@@ -5281,13 +5281,19 @@ static void gevr_mesh_frame(void) {
         }
     }
     if (!s_gevrMeshLive.empty() && (!s_gevrMeshOn || !gevrBeanIsEnabled())) {
-        for (GevrStaticMesh* m : s_gevrMeshLive) {
+        // Bean's meshes go with Bean; one that is not Bean's (keepWithoutBean) only with the switch
+        for (auto it = s_gevrMeshLive.begin(); it != s_gevrMeshLive.end();) {
+            GevrStaticMesh* m = *it;
+            if (s_gevrMeshOn && m->keepWithoutBean) {
+                ++it;
+                continue;
+            }
             if (m->gpu != nullptr) {
                 s_gevrMeshDead.push_back(m->gpu);
                 m->gpu = nullptr;
             }
+            it = s_gevrMeshLive.erase(it);
         }
-        s_gevrMeshLive.clear();
     }
     if (gfx_rapi->delete_mesh != nullptr) {
         for (void* gpu : s_gevrMeshDead) {

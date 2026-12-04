@@ -14,6 +14,7 @@
 #include <math.h>
 #include "gevr_house_level.h"
 #include "gevr_house_occlude.h"
+#include "gevr_static_mesh.h"
 #include "gevr_house_setup.h"
 #include "chrai.h"
 #include "stan.h"
@@ -129,22 +130,30 @@ static void houseSetupFurniture(const GevrHouseStanPlace *pl)
 }
 
 /* The scanned home's see-through surfaces (gevr_house_occlude.h): its walls with their
- * doors and windows cut out, floors, ceilings and furniture as one display list in world
- * cm about the house's origin, built once a round. Drawn last in the world pass, each one
- * clears the eye to clear (passthrough) where it is nearer than what the game drew, so a
- * guard behind a real wall, under a real floor or behind the couch is cut where he is
- * hidden. Malloc'd: it lives from one level's setup to the next. */
-#define HOUSE_OCCLUDE_MAX_TRIS 6000
+ * doors and windows cut out, floors, ceilings, furniture and mesh as one display list in
+ * world cm about the house's origin, built once a round. Drawn last in the world pass, each
+ * one clears the eye to clear (passthrough) where it is nearer than what the game drew, so
+ * a guard behind a real wall, under a real floor or behind the couch is cut where he is
+ * hidden. The list is also a static mesh (gevr_static_mesh.h): its triangles go to the GPU
+ * once and draw in runs culled by their bounds, so the room mesh's detail costs the CPU
+ * nothing a frame. Malloc'd: it lives from one level's setup to the next. */
+#define HOUSE_OCCLUDE_BUDGET 24000      /* 35 000 held 120 Hz on a Quest 3 at 93% GPU: room to spare */
 #define HOUSE_OCCLUDE_TRIS_PER_LOAD 5
 static Vtx *s_occVtx;
 static Gfx *s_occDl;
+static Gfx *s_occWrap;                  /* G_GEVR_MESH, then on into s_occDl */
+static GevrStaticMesh *s_occMesh;
 static s32 s_occTris;
 extern int vr_mr_house_holes(void);   /* vr_mr.cpp: a house round over passthrough */
 
 static void houseFreeOccluders(void)
 {
+    gevrStaticMeshFree(s_occMesh);   /* its GPU buffers go back first */
+    free(s_occWrap);
     free(s_occVtx);
     free(s_occDl);
+    s_occMesh = NULL;
+    s_occWrap = NULL;
     s_occVtx = NULL;
     s_occDl = NULL;
     s_occTris = 0;
@@ -159,27 +168,25 @@ static s16 houseOccCm(float metres)
 static void houseBuildOccluders(void)
 {
     const GevrHouse *h = gevrHouseLevelHouse();
+    GevrHouseOccludeStats st;
     float *tris;
-    s32 n, i, v, loads;
+    s32 n = 0, i, v, loads;
     Gfx *g;
     if (!h) return;
-    n = gevrHouseOccluders(h, NULL, 0);
-    if (n <= 0) return;
-    if (n > HOUSE_OCCLUDE_MAX_TRIS) {
-        sysLogPrintf(LOG_WARNING, "house: %d see-through triangles, only the first %d hide guards", n, HOUSE_OCCLUDE_MAX_TRIS);
-        n = HOUSE_OCCLUDE_MAX_TRIS;
+    tris = gevrHouseOccludersMake(h, HOUSE_OCCLUDE_BUDGET, &n, &st);
+    if (!tris || n <= 0) {
+        free(tris);
+        return;
     }
-    tris = malloc(sizeof(float) * 9 * (size_t)n);
     loads = (n + HOUSE_OCCLUDE_TRIS_PER_LOAD - 1) / HOUSE_OCCLUDE_TRIS_PER_LOAD;
     s_occVtx = calloc((size_t)n * 3, sizeof(Vtx));
     s_occDl = calloc((size_t)(loads * (1 + HOUSE_OCCLUDE_TRIS_PER_LOAD) + 1), sizeof(Gfx));
-    if (!tris || !s_occVtx || !s_occDl) {
+    if (!s_occVtx || !s_occDl) {
         free(tris);
         houseFreeOccluders();
         sysLogPrintf(LOG_WARNING, "house: no memory for the see-through surfaces");
         return;
     }
-    gevrHouseOccluders(h, tris, n);
     for (v = 0; v < n * 3; v++) {
         s_occVtx[v].v.ob[0] = houseOccCm(tris[v * 3 + 0]);
         s_occVtx[v].v.ob[1] = houseOccCm(tris[v * 3 + 1]);
@@ -196,8 +203,19 @@ static void houseBuildOccluders(void)
     }
     gSPEndDisplayList(g++);
     s_occTris = n;
-    sysLogPrintf(LOG_NOTE, "house: %d see-through triangles (walls less their doors and windows, floors, ceilings, furniture%s)",
-                 n, h->meshVerts ? ", the mesh" : "");
+    s_occMesh = gevrStaticMeshBuild(s_occDl);
+    s_occWrap = s_occMesh ? malloc(2 * sizeof(Gfx)) : NULL;
+    if (s_occWrap) {
+        s_occMesh->keepWithoutBean = 1;
+        s_occWrap[0].words.w0 = (uintptr_t)G_GEVR_MESH << 24;
+        s_occWrap[0].words.w1 = (uintptr_t)s_occMesh;
+        gSPBranchList(&s_occWrap[1], s_occDl);
+    }
+    sysLogPrintf(LOG_NOTE, "house: %d see-through triangles (walls less their doors and windows, floors, ceilings, furniture: %d)%s",
+                 n, st.surfaces, s_occWrap ? ", a GPU mesh" : ", on the CPU");
+    if (st.meshIn > 0)
+        sysLogPrintf(LOG_NOTE, "house: the room mesh's %d triangles: %d on the scanned surfaces, the rest merged on a %.0f cm grid to %d",
+                     st.meshIn, st.meshCovered, st.cell * 100.0f, st.meshKept);
 }
 
 /* blended over what is there (no depth write), so the modulate blend below writes clear */
@@ -247,7 +265,7 @@ Gfx *gevrHouseOccludeDraw(Gfx *gdl)
     gdl->words.w0 = ((u32)HOUSE_G_EXTRAGEOMETRYMODE_EXT << 24) | 0xFFFFFFu;
     gdl->words.w1 = HOUSE_G_MODULATE_EXT;
     gdl++;
-    gSPDisplayList(gdl++, osVirtualToPhysical(s_occDl));
+    gSPDisplayList(gdl++, osVirtualToPhysical(s_occWrap ? s_occWrap : s_occDl));
     gDPPipeSync(gdl++);
     gdl->words.w0 = ((u32)HOUSE_G_EXTRAGEOMETRYMODE_EXT << 24) | 0xFFFFFFu;
     gdl->words.w1 = 0;
