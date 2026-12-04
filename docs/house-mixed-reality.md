@@ -132,8 +132,8 @@ existing 25 cm grid (vr_mr.cpp).
 ### 4. Drawing
 
 - Passthrough is behind everything, with guards, pickups and effects at 1:1.
-- **Scan occlusion:** the house's walls, boxes and mesh are drawn depth-only
-  before the guards.
+- **Scan occlusion:** the house's walls, boxes and mesh are drawn before the
+  level, clear and depth written (done, step 4).
 - **Depth API** (`XR_META_environment_depth`, Quest 3/3S): a soft depth test in
   Fast3D's shader, for character, pickup and effect draws only.
 - **Grounding:** blob shadows under the guards. Their light is matched to the
@@ -453,8 +453,7 @@ Step 3 is done apart from that headset check.
 shots, sight and walking.
 
 **Scan occlusion: the real walls and furniture hide the guards behind them**
-(`gevr_house_occlude.c`, drawn by `gevrHouseOccludeDraw` in `lv.c` after the level
-and particles, before the name tags, gun and HUD):
+(`gevr_house_occlude.c`, drawn by `gevrHouseOccludeDepth` in `lv.c` before the level):
 - The surfaces are:
   - each scanned wall, with its doors, windows and openings cut out;
   - each floor 3 cm under the floor, and each ceiling 3 cm over the ceiling, so feet
@@ -464,12 +463,14 @@ and particles, before the name tags, gun and HUD):
   surface. The owner's Quest 3 scan: 163 000 triangles, 58 000 of them on the
   surfaces. The rest is merged on the finest grid that keeps the total within
   24 000 triangles (about 15 cm on that scan).
-- The surfaces are drawn last, depth tested and not depth written, with a
-  multiplying blend of black at alpha 0. Where a surface is nearer than what the
-  game drew, the eye becomes clear (passthrough).
-  - This differs from the plan's depth-only pass before the guards. It needs no
-    change to Fast3D's draw order, and in-between frame redraws record it as they
-    record any eye draw.
+- The surfaces are drawn first, before the level, depth tested and depth written,
+  with a multiplying blend of black at alpha 0: the eye stays clear (passthrough)
+  there, and nothing behind a real wall or piece of furniture is drawn or shaded.
+  In-between frame redraws record it as they record any eye draw.
+  - The first version drew them last and blended, not depth written. Over the
+    owner's scan that overdrew every wall layer at full resolution: house rounds
+    were GPU-bound (about 96% busy, 57 to 120 fps). Drawn first: 120/120 fps,
+    83% busy with the Depth API on, 86 to 90% with it off (2026-12-04).
 - The list goes to the GPU once, as a static mesh (`gevr_static_mesh.h`
   `keepWithoutBean`, kept when Bean is off).
 - On the PC, `GEVR_HOUSE_HOLES` turns it on outside a headset round (tests).
@@ -491,13 +492,40 @@ and particles, before the name tags, gun and HUD):
     (house rounds before this: about 80%). Hence the 24 000 budget. That budget is
     not yet measured on the headset.
 
-**Still to do in step 4:**
-- **Depth API soft occlusion.** It covers people, pets and moved furniture.
-- **Blob shadows.**
-- **Decals on house surfaces.**
-- If the GPU stays tight, a depth-only pass before the guards instead of the blended
-  pass. The blend touches every pixel a surface covers, and a depth-only pass would
-  also stop guards drawing where they are hidden.
+**Marks on the house** (`gevr_house_decal.c`, drawn by `gevrHouseOccludeDraw` after
+the world, before the name tags, gun and HUD): Bond's shot also tests the
+see-through triangles, and the nearest one ends it. Its hole, the Blood patch's
+splats and a blast's scorch go in a ring of 200 marks (the oldest replaced) that
+lasts the run. `test_house` checks the ray (wall, door, floor) and the ring;
+`test_house_holes` fires three shots at the wall: each marks it, the guard behind
+stays cut.
+
+**Depth API: real things the scan does not know hide the guards** (Quest 3/3S,
+`XR_META_environment_depth`; `gevr_envdepth.c`, `vr_openxr.cpp`, the shader in
+`gfx_opengl.cpp`):
+- In a house round with **HouseDepth** on (`goldeneye-vr.ini`, default 1), the depth
+  provider runs and the room's depth (320 x 320, a layer per eye) is acquired once
+  per XR frame for its display time.
+- Each world draw's fragment shader looks along its pixel's ray into the depth map.
+  Where a real thing (a person, a pet, a moved chair, the player's hands) stands
+  more than 8 cm nearer than the pixel, the pixel fades to passthrough. Four texels
+  weighed bilinearly soften the map's steps.
+- The gun hand, the body, the HUD, menus and the scope's other camera are not
+  tested. In-between frames test against the latest depth.
+- Hand removal is off: the owner wants real hands to hide guards.
+- Tests: `envdepth_native` (the shader's math in C: straight, turned and moved
+  views), `test_skin_shader` (a production shader on Mesa with a near and a far
+  real surface).
+- Headset: real headphones held up cut the near guard; the gun hand and HUD stay.
+- A full-screen pass was tried first and dropped: it cost more.
+
+**Shadows:** the guards keep GoldenEye's own shadow (real AI, `chr->ground` on the
+house floor). It draws above the floor surface (3 cm down) and within the depth
+test's 8 cm margin, so neither cuts it; on the PC rig it shows under the boots.
+Not yet seen on the headset: the desk view never shows a guard's feet.
+
+**Still to do in step 4:** see the shadows on the headset in a round where a guard
+walks into view on the floor.
 
 ## Open questions and risks
 
