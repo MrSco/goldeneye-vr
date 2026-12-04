@@ -77,6 +77,14 @@ static inline int netSameNameIsReconnect(uint32_t last_receive, uint32_t now) {
 enum { NET_SCENARIO_MWTGG_RULE = 3, NET_SCENARIO_TLD_RULE = 2, NET_SCENARIO_3V3 = 8, NET_SCENARIO_4V4 = 9,
        NET_SCENARIO_GUN_GAME = 10, NET_SCENARIO_ODDJOB_HATS = 11, NET_SCENARIO_CATCH_ODDJOB = 12,
        NET_SCENARIO_CTF = 13, NET_SCENARIO_SND = 14 };
+/* The match's music (NetMatchConfig.music; GE32's Music row, PD's Soundtrack):
+ * the level's own (GoldenEye's way, the default), random (a track each round,
+ * the same on every machine, never the last round's again), or one track of
+ * GoldenEye's multiplayer pool (music_0D2720.c random_tracks, 43 tracks; the
+ * names and order are gevr_mpmusic.c's). */
+enum { NET_MUSIC_OWN = 0, NET_MUSIC_RANDOM = 1, NET_MUSIC_FIRST_TRACK = 2 };
+#define NET_MUSIC_TRACKS 43
+#define NET_MUSIC_CHOICES (NET_MUSIC_FIRST_TRACK + NET_MUSIC_TRACKS)
 /* the mp_weapon.c set of Oddjob Hats: the throwing knives */
 #define NET_WEAPON_SET_KNIVES 2
 /* 2v2 .. 4v4: a size of their own; Capture the flag's and Search and destroy's

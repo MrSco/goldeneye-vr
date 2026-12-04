@@ -10,8 +10,11 @@ enum { CFG_STAGE, CFG_SCENARIO, CFG_WEAPON_SET, CFG_GAME_LENGTH, CFG_HEALTH,
        CFG_DUAL_WIELD, CFG_LOADOUTS, CFG_NEXT_ROUND, CFG_CUSTOM0, CFG_CUSTOM1,
        CFG_CUSTOM2, CFG_CUSTOM3, CFG_VOICE_MODE, CFG_FRIENDLY_FIRE, CFG_FUN_FLAGS, CFG_GUN_SIZE,
        CFG_MAX_PLAYERS, CFG_FAST_REINFORCEMENTS, CFG_BOT_MODE, CFG_BOT_COUNT, CFG_BOT_DIFFICULTY, CFG_MOVEMENT_SPEED,
-       CFG_HANDICAPS, CFG_HORDE_STAGE, CFG_HORDE_START_WAVE, CFG_LOBBY, CFG_WARMUP };
+       CFG_HANDICAPS, CFG_HORDE_STAGE, CFG_HORDE_START_WAVE, CFG_LOBBY, CFG_WARMUP, CFG_MUSIC };
 int gevrNetConfigGet(int field);
+/* The round's music choice (NET_MUSIC_*) and its track in GoldenEye's pool, -1 the level's own (gevr_mpmusic.c) */
+int netActiveMusic(void);
+int netActiveMusicTrack(void);
 /* Horde's setup break and START WAVE (net_core.c; horde_rules.h hordeHoldSetup) */
 int netHordeActive(void);
 int netHordeSetupBreak(void);

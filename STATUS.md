@@ -57,8 +57,9 @@ NET_MSG_CTF_STATE, NET_MSG_SND_STATE and NET_MSG_SND_ACT: the release must
 bump the protocol), bots' thrown and launched weapons (and their throwing
 knives and grenades thrown again: the throw waits for the trigger's release),
 an owner's reported death past the damage rules, team sides that balance
-themselves (a pick only if it stays even). Next: perhaps a PD music picker,
-then characters and photos.
+themselves (a pick only if it stays even), the match's music (Practice's
+Music row, the host's SOUNDTRACK: the level's own, Random, or one of GoldenEye's
+43 multiplayer tracks; a new match config byte). Next: characters and photos.
 
 **Not headset-verified in 0.5.34:** the VR spectator's beam, statue hold and
 arms (the arm has one open pose, no grip curl; Bean's HD arm may keep the

@@ -210,8 +210,8 @@ and options live in the game's menus. One release at the end.
      which waits on the page's thread): on the web the fade now
      draws one picture and never waits (`gevr_loading.cpp`), and
      `touch_playtest.mjs` plays Practice by touch into the match, the
-     stage loaded once, on both web builds. The Music row waits for the
-     music picker. Practice never idles out (the 5-minute kick is for a
+     stage loaded once, on both web builds. The Music row is the match's
+     music (below). Practice never idles out (the 5-minute kick is for a
      seat someone else could take; `test_idle_activity.py`).
    - **Done: Gun Game** (GE32's scenario list; its ladder is not in its
      page's strings, so the ladder is ours, `net_match.c` s_gun_game:
@@ -381,7 +381,28 @@ and options live in the game's menus. One release at the end.
      sync tests' "the host hosts" check passed on the title demo's stage
      load when hosting had failed (port 27007 taken). They now need the
      host's "hosted on port" line.
-   - **Next:** perhaps a PD music picker for Practice's Music row.
+   - **Done: the match's music** (GE32's Music row: "Level's own",
+     "Random", a track by name; Perfect Dark's Soundtrack, Dab's Mod
+     `mplayer.c` mpChooseTrack). The tracks are GoldenEye's own
+     multiplayer pool, the 43 of `music_0D2720.c` random_tracks, listed in
+     mission order with GE32's names (`src/game/gevr_mpmusic.c`). Practice's
+     row is "Music:"; the host's pause menu has SOUNDTRACK in the MATCH
+     group (MUSIC is already the volume). The choice is the match config's
+     `music` byte (0 the level's own, 1 Random, 2 and up a track; saved as
+     MpMusic; a server's `--list` names them), so every machine plays the
+     same. Random walks the pool from the launch's seed by the round's
+     epoch (`net_core.c` netActiveMusicTrack): 43 is prime, so every
+     track plays once before any comes again and two rounds never repeat.
+     Only an online deathmatch's stage changes (Practice is one); co-op,
+     Horde and the pre-match lobby keep their music. The hook is the top
+     of getmusictrack_or_randomtrack. Logs: "mpmusic: stage 27 plays
+     Citadel (track 6, chosen)" and `music.c`'s "music: track 1 plays N".
+     Tests: `net_core_native` test_core_music (the row's wrap and save,
+     clamping, offline and co-op keep their own, Random's 43-round walk for
+     many seeds), `test_mpmusic_tracks.py` (the list is exactly the pool,
+     each once, named), `test_mpmusic_play.py` (Practice on Bunker II with
+     Citadel, Random and the level's own: the track that really starts).
+   - **Next:** custom characters and photos (step 6).
    - Then delete the launcher frame (what remains: Add your ROM and the
      save check's question), rename the rest of `vr_launcher.cpp`.
    - Not yet in the game: the unranked warning at START (ghost race, the

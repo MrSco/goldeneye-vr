@@ -87,6 +87,7 @@ extern int netVoiceHasPermission(void);
 extern int netVoiceCaptureFailed(void);
 #include "net_game.h"
 #include "gevr_mpoptions.h"
+#include "gevr_mpmusic.h"
 #include "assets/obseg/text/LtitleE.h"
 #include "../../port/vr/gevr_pause_menu.h"
 #include "glass.h"
@@ -437,6 +438,9 @@ static void rowLobbyValue(char *b, s32 n) { snprintf(b, n, "%s", gevrNetConfigGe
 static void rowLobbyStep(s32 dir) { (void)dir; gevrNetConfigSet(CFG_LOBBY, !gevrNetConfigGet(CFG_LOBBY)); }
 static void rowWarmupValue(char *b, s32 n) { snprintf(b, n, "%s", netWarmupRuleName(gevrNetConfigGet(CFG_WARMUP))); }
 static void rowWarmupStep(s32 dir) { gevrNetConfigSet(CFG_WARMUP, gevrCycled(gevrNetConfigGet(CFG_WARMUP), dir, NET_WARMUP_RULE_COUNT)); }
+/* the match's music (gevr_mpmusic.c; GE32's Music, PD's Soundtrack): the next round's */
+static void rowSoundtrackValue(char *b, s32 n) { snprintf(b, n, "%s", gevrMpMusicName(gevrNetConfigGet(CFG_MUSIC))); }
+static void rowSoundtrackStep(s32 dir) { gevrNetConfigSet(CFG_MUSIC, gevrCycled(gevrNetConfigGet(CFG_MUSIC), dir, gevrMpMusicCount())); }
 /* Leave: A twice within 3 s (the first asks), as the watch's quit asks first */
 extern u64 sysGetMicroseconds(void);
 static u64 s_leaveAskedAt[MAX_PLAYER_COUNT];
@@ -607,6 +611,7 @@ static const GevrMenuRow s_lobbyRows[] = {
     { "CUSTOM 4",        GEVR_ROW_VALUE,  1, lobbyCustomSet,    rowCustom3Value,    rowCustom3Step,     "R-STICK:PICK" },
     { "SCENARIO",        GEVR_ROW_VALUE,  1, NULL,              rowScenarioValue,   rowScenarioStep,    "R-STICK:PICK" },
     { "LENGTH",          GEVR_ROW_VALUE,  1, lobbyNotYolt,      rowLengthValue,     rowLengthStep,      "R-STICK:PICK" },
+    { "SOUNDTRACK",      GEVR_ROW_VALUE,  1, lobbyDeathmatch,   rowSoundtrackValue, rowSoundtrackStep,  "R-STICK:PICK" },
     { "HEALTH",          GEVR_ROW_VALUE,  1, NULL,              rowHealthValue,     rowHealthStep,      "R-STICK:PICK" },
     { "HANDICAPS",       GEVR_ROW_VALUE,  1, lobbyDeathmatch,   rowHandicapsValue,  rowHandicapsStep,   "R-STICK:ON/OFF" },
     { "DUAL WIELD",      GEVR_ROW_VALUE,  1, NULL,              rowDualValue,       rowDualStep,        "R-STICK:PICK" },
@@ -2914,6 +2919,7 @@ static int gevrPauseGroup(const GevrMenuRow *r)
     const char *n=r->name;
     if (!strcmp(n,"NEXT ROUND") || !strcmp(n,"NEXT MAP") || !strcmp(n,"NEXT WEAPONS") || !strcmp(n,"MAP") || !strcmp(n,"WEAPONS") || !strcmp(n,"SCENARIO")) return GEVR_PAUSE_MATCH;
     if (!strcmp(n,"HORDE MAP") || !strcmp(n,"STARTING WAVE")) return GEVR_PAUSE_MATCH;
+    if (!strcmp(n,"SOUNDTRACK")) return GEVR_PAUSE_MATCH;
     if (!strcmp(n,"NEXT ROUND READY") || !strcmp(n,"WATCH NEXT ROUND") || !strcmp(n,"YOUR TEAM") || !strcmp(n,"YOUR HEALTH") || !strcmp(n,"CHARACTER") || !strncmp(n,"LOADOUT ",8) || !strcmp(n,"FAV MAP") || !strcmp(n,"FAV SET")) return GEVR_PAUSE_PLAYER;
     if (!strcmp(n,"MUSIC") || !strcmp(n,"SFX") || !strcmp(n,"VOICE") || !strcmp(n,"VOICE MODE") || !strcmp(n,"MIC")) return GEVR_PAUSE_AUDIO;
     return GEVR_PAUSE_RULES;
@@ -2950,6 +2956,7 @@ static int gevrPauseChoiceInfo(const GevrMenuRow *r, int *selected)
     if (!strcmp(n,"DUAL WIELD")) {field=CFG_DUAL_WIELD;count=3;}
     if (!strcmp(n,"NEXT ROUND")) {field=CFG_NEXT_ROUND;count=3;}
     if (!strcmp(n,"WARMUP")) {field=CFG_WARMUP;count=NET_WARMUP_RULE_COUNT;}
+    if (!strcmp(n,"SOUNDTRACK")) {field=CFG_MUSIC;count=gevrMpMusicCount();}
     if (!strcmp(n,"VOICE MODE")) {field=CFG_VOICE_MODE;count=2;}
     if (!strcmp(n,"MOVEMENT SPEED")) { *selected=(netMovementSpeedPercent(netActiveMovementSpeed())-50)/25;return 7; }
     if (!strcmp(n,"GUN SIZE")) {field=CFG_GUN_SIZE;count=3;}
@@ -3019,6 +3026,7 @@ const char *gevrPauseChoice(int id,int index)
     if(!strcmp(n,"DUAL WIELD"))return netDualWieldName(index);
     if(!strcmp(n,"NEXT ROUND"))return netNextRoundName(index);
     if(!strcmp(n,"WARMUP"))return netWarmupRuleName(index);
+    if(!strcmp(n,"SOUNDTRACK"))return gevrMpMusicName(index);
     if(!strcmp(n,"VOICE MODE"))return netVoiceModeName(index);
     if(!strcmp(n,"CHARACTER"))return netCharacterName(index);
     if(!strcmp(n,"YOUR TEAM"))return netTeamName(index);
@@ -3051,6 +3059,7 @@ void gevrPauseSelect(int id,int index)
     else if(!strcmp(r->name,"BOT COUNT"))gevrNetConfigSet(CFG_BOT_COUNT,index+1);
     else if(!strcmp(r->name,"BOT DIFFICULTY"))gevrNetConfigSet(CFG_BOT_DIFFICULTY,index);
     else if(!strcmp(r->name,"WARMUP"))gevrNetConfigSet(CFG_WARMUP,index);
+    else if(!strcmp(r->name,"SOUNDTRACK"))gevrNetConfigSet(CFG_MUSIC,index);
     else r->step(index-current);
     mpwatchPlayBeep();
 }

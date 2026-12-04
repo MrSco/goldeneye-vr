@@ -32,7 +32,7 @@ int VrMpDual,VrMpLoadouts,VrMpNextRound,VrMpCustom[4],VrMpLoadout[4],VrMpVoiceMo
 int VrPracticeCheats, VrMpMode;
 int VrMpMovementSpeed;
 int VrMpHandicaps;
-int VrMpLobby, VrMpWarmup;
+int VrMpLobby, VrMpWarmup, VrMpMusic;
 /* front.c's MP_handicap_table damage modifiers, filled from front.c by test_multiplayer.py */
 static const float s_mp_damage[11] = { /* MP_HANDICAP_TABLE */ };
 s32 player_handicap[MAX_PLAYER_COUNT];
@@ -1710,6 +1710,57 @@ EXPORT int test_core_snd(void) {
     return 0;
 }
 /* Practice's Scenario row: GE32's Watch bots after Normal, Watch gun game after Gun Game */
+/* The match's music (NetMatchConfig.music, gevr_mpmusic.c): the Practice page's and the host's row
+ * step through the level's own, Random and GoldenEye's 43 tracks, saved; only an online deathmatch
+ * plays it; Random is the same on every machine (the seed and the round's epoch), never one round's
+ * track twice in a row, and every track before any comes again */
+EXPORT int test_core_music(void) {
+    extern int VrMpMode;
+    const int mode=VrMpMode,music=VrMpMusic,scenario=VrMpScenario,stage=VrMpStage;
+    fixture(0);
+    VrMpMode=NET_MODE_DEATHMATCH;VrMpScenario=0;VrMpStage=27;VrMpMusic=NET_MUSIC_OWN;
+    CHECK(NET_MUSIC_CHOICES==45 && netPracticeValue(CFG_MUSIC)==NET_MUSIC_OWN);
+    /* the Practice row wraps both ways and saves */
+    CHECK(netPracticeStep(CFG_MUSIC,-1) && VrMpMusic==NET_MUSIC_CHOICES-1 && netPracticeValue(CFG_MUSIC)==NET_MUSIC_CHOICES-1);
+    CHECK(netPracticeStep(CFG_MUSIC,1) && VrMpMusic==NET_MUSIC_OWN);
+    CHECK(netPracticeStep(CFG_MUSIC,1) && VrMpMusic==NET_MUSIC_RANDOM && netPracticeConfig().music==NET_MUSIC_RANDOM);
+    /* a saved choice past the list is the level's own */
+    VrMpMusic=NET_MUSIC_CHOICES;CHECK(netMatchConfigFromSettings().music==NET_MUSIC_OWN);
+    VrMpMusic=NET_MUSIC_FIRST_TRACK+5;CHECK(netMatchConfigFromSettings().music==NET_MUSIC_FIRST_TRACK+5);
+    /* offline: the level's own, whatever was chosen */
+    s_state=NET_STATE_OFFLINE;s_round.config.music=NET_MUSIC_FIRST_TRACK+5;
+    CHECK(netActiveMusic()==NET_MUSIC_OWN && netActiveMusicTrack()==-1);
+    /* the host's row: in the lobby, the next round's; saved; a value past the list refused */
+    s_state=NET_STATE_HOSTING_LOBBY;s_local_slot=s_host_slot=0;s_lobby_state.config=netMatchConfigFromSettings();
+    s_lobby_state.config.mode=NET_MODE_DEATHMATCH;
+    gevrNetConfigSet(CFG_MUSIC,NET_MUSIC_FIRST_TRACK+9);CHECK(gevrNetConfigGet(CFG_MUSIC)==NET_MUSIC_FIRST_TRACK+9 && VrMpMusic==NET_MUSIC_FIRST_TRACK+9);
+    gevrNetConfigSet(CFG_MUSIC,NET_MUSIC_CHOICES);CHECK(gevrNetConfigGet(CFG_MUSIC)==NET_MUSIC_FIRST_TRACK+9);
+    /* in a deathmatch: a chosen track plays; co-op and Horde keep their own */
+    s_state=NET_STATE_INGAME;s_round.config=s_lobby_state.config;
+    CHECK(netActiveMusic()==NET_MUSIC_FIRST_TRACK+9 && netActiveMusicTrack()==9);
+    s_round.config.mode=NET_MODE_COOP;CHECK(netActiveMusicTrack()==-1);
+    s_round.config.mode=NET_MODE_HORDE;CHECK(netActiveMusicTrack()==-1);
+    s_round.config.mode=NET_MODE_DEATHMATCH;s_round.config.music=NET_MUSIC_OWN;CHECK(netActiveMusicTrack()==-1);
+    /* Random: from the seed and the round alone; 43 rounds play every track once, never one twice running */
+    s_round.config.music=NET_MUSIC_RANDOM;
+    for (uint32_t seed=1; seed<4000000000u; seed+=397000013u) {
+        int seen[NET_MUSIC_TRACKS]={0},last=-1;
+        s_rng_seed=seed;s_round.world_epoch=seed;
+        for (int round=0; round<NET_MUSIC_TRACKS; round++, s_round.world_epoch++) {
+            const int t=netActiveMusicTrack();
+            CHECK(t>=0 && t<NET_MUSIC_TRACKS && t!=last && !seen[t] && netActiveMusicTrack()==t);
+            seen[t]=1;last=t;
+        }
+        CHECK(netActiveMusicTrack()!=last);   /* the 44th round: a new walk round, still not the last */
+    }
+    /* another seed walks another way */
+    s_rng_seed=11;s_round.world_epoch=11;const int a0=netActiveMusicTrack();s_round.world_epoch++;const int a1=netActiveMusicTrack();
+    s_rng_seed=12;s_round.world_epoch=12;const int b0=netActiveMusicTrack();s_round.world_epoch++;const int b1=netActiveMusicTrack();
+    CHECK(a0!=b0 || a1!=b1);
+    s_state=NET_STATE_OFFLINE;
+    VrMpMode=mode;VrMpMusic=music;VrMpScenario=scenario;VrMpStage=stage;
+    return 0;
+}
 EXPORT int test_core_practice_watch(void) {
     extern int VrMpMode;
     const int mode=VrMpMode,scenario=VrMpScenario,weapons=VrMpWeaponSet,length=VrMpLength,stage=VrMpStage,cheats=VrPracticeCheats;
@@ -2149,11 +2200,11 @@ EXPORT int test_core_eight_slots(void) {
     g_playerPlayerData[7].kill_counts[0]=2;g_playerPlayerData[4].kill_counts[5]=1;
     CHECK(netTeamScore(NET_TEAM_BLUE)==1 && netTeamScore(NET_TEAM_RED)==0);
 
-    /* the late-join snapshot: 90 + 50N + 4N^2 bytes (two match configs with co-op's mode and difficulty, the bots, Horde's start wave, the Handicaps rule, the lobby's two rules and Allow spectators; each player's handicap; the round's lobby byte), past the old 512 */
+    /* the late-join snapshot: 92 + 50N + 4N^2 bytes (two match configs with co-op's mode and difficulty, the bots, Horde's start wave, the Handicaps rule, the lobby's two rules, Allow spectators and the music; each player's handicap; the round's lobby byte), past the old 512 */
     s_lobby_state.slots[7].eliminated=1;s_lobby_state.slots[7].ping_ms=77;g_playerPlayerData[7].order_out_in_yolt=GEVR_MAX_PLAYERS;
     g_playerPlayerData[6].kill_counts[7]=5;g_playerPlayerData[7].gevr_score_bank=9;
     sent_size=0;netSendMatchSnapshot(NULL);
-    CHECK(sent_size==90+50*GEVR_MAX_PLAYERS+4*GEVR_MAX_PLAYERS*GEVR_MAX_PLAYERS && sent_size>512);
+    CHECK(sent_size==92+50*GEVR_MAX_PLAYERS+4*GEVR_MAX_PLAYERS*GEVR_MAX_PLAYERS && sent_size>512);
     struct netbuf b;NetRoundSettings r;NetMatchConfig pending;
     netbufStartReadData(&b,sent_data,sent_size);
     netbufReadU32(&b);netbufReadU16(&b);netbufReadU8(&b);netbufReadU8(&b);netbufReadU8(&b);netbufReadU32(&b);

@@ -145,6 +145,10 @@ static void serverJoin(const char *target, int port)
 	sysLogPrintf(LOG_NOTE, "client: in the match as slot %d (%d local), stage %d", netGetLocalSlot(), netLocalSlotCount(), netGetMatchConfig()->stage);
 }
 
+/* the match's music choices (src/game/gevr_mpmusic.c) */
+extern int gevrMpMusicCount(void);
+extern const char *gevrMpMusicName(int choice);
+
 /* --list: the values goldeneye-vr.ini's match keys take, from the game's own
  * lists (net_match.c), for operators (docs/dedicated-server-operators.md). */
 static void serverList(void)
@@ -170,6 +174,8 @@ static void serverList(void)
 	printf("\nMpNextRound=\n");
 	for (i = 0; i < 3; i++) printf("  %3d  %s\n", i, netNextRoundName(i));
 	printf("\nMpMaxPlayers=  2-%d, the server's own seat included\n", GEVR_MAX_PLAYERS);
+	printf("\nMpMusic=  each round's music\n");
+	for (i = 0; i < gevrMpMusicCount(); i++) printf("  %3d  %s\n", i, gevrMpMusicName(i));
 }
 
 void gevrLauncherRun(void)

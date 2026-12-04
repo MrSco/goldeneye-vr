@@ -2668,7 +2668,7 @@ static void netBroadcastLobbyState(void) {
 static void netTakeSpecialItem(int slot, int item);
 
 static void netSendMatchSnapshot(ENetPeer *peer) {
-    u8 raw[1024];   /* 90 + 50N + 4N^2 bytes: 746 at eight players */
+    u8 raw[1024];   /* 92 + 50N + 4N^2 bytes: 748 at eight players */
     struct netbuf buf = { .data = raw, .size = sizeof(raw) };
     netbufStartWrite(&buf);
     netbufWriteU32(&buf, GEVR_NET_MAGIC);
@@ -3729,6 +3729,10 @@ NetMatchConfig netMatchConfigFromSettings(void) {
         extern int VrMpAllowSpectators;
         c.spectators = VrMpAllowSpectators ? 1 : 0;
     }
+    {
+        extern int VrMpMusic;
+        c.music = (uint8_t)netClampChoice(VrMpMusic, NET_MUSIC_CHOICES, NET_MUSIC_OWN);
+    }
     c.lobby = VrMpLobby ? 1 : 0;
     c.warmup = (uint8_t)netClampChoice(VrMpWarmup, NET_WARMUP_RULE_COUNT, NET_WARMUP_RULE_OFF);
     c.dual_wield = (uint8_t)netClampChoice(VrMpDual, 3, 0);
@@ -4410,6 +4414,7 @@ static int netConfigFieldOf(const NetMatchConfig *c, int field) {
     case CFG_WARMUP: return c->mode == NET_MODE_DEATHMATCH ? c->warmup : 0;
     case CFG_HORDE_STAGE: return c->mode == NET_MODE_HORDE ? c->stage : 0;
     case CFG_HORDE_START_WAVE: return c->mode == NET_MODE_HORDE ? c->horde_start_wave : 0;
+    case CFG_MUSIC: return c->mode == NET_MODE_DEATHMATCH ? c->music : NET_MUSIC_OWN;
     default: return field >= CFG_CUSTOM0 && field <= CFG_CUSTOM3 ? c->custom_set[field-CFG_CUSTOM0] : 0;
     }
 }
@@ -4453,11 +4458,16 @@ int netPracticeStep(int field, int dir) {
         break;
     case CFG_BOT_COUNT: c.bot_count = (uint8_t)(1 + netCycle(c.bot_count - 1, dir, GEVR_MAX_PLAYERS - 1)); break;
     case CFG_BOT_DIFFICULTY: c.bot_difficulty = (uint8_t)netCycle(c.bot_difficulty, dir, NET_BOT_DIFF_COUNT); break;
+    case CFG_MUSIC: c.music = (uint8_t)netCycle(c.music, dir, NET_MUSIC_CHOICES); break;
     default: return 0;
     }
     if (!netValidConfig(&c) || !memcmp(&c, &was, sizeof(c))) return 0;
     VrMpStage = c.stage; VrMpScenario = c.scenario; VrMpWeaponSet = c.weapon_set;
     VrMpLength = c.game_length; VrMpBotCount = c.bot_count; VrMpBotDifficulty = c.bot_difficulty;
+    {
+        extern int VrMpMusic;
+        VrMpMusic = c.music;
+    }
     return 1;
 }
 /* whether the host's setter takes scenario now: valid, and the party fits its sides (netLobbySetConfig) */
@@ -4503,6 +4513,8 @@ void gevrNetConfigSet(int field, int value) {
     case CFG_HANDICAPS: if (c.mode != NET_MODE_DEATHMATCH) return; c.handicaps = value; break;
     case CFG_LOBBY: if (c.mode != NET_MODE_DEATHMATCH || value > 1) return; c.lobby = (uint8_t)value; break;
     case CFG_WARMUP: if (c.mode != NET_MODE_DEATHMATCH || value >= NET_WARMUP_RULE_COUNT) return; c.warmup = (uint8_t)value; break;
+    /* the next round's (the stage's load picks its track, gevr_mpmusic.c) */
+    case CFG_MUSIC: if (c.mode != NET_MODE_DEATHMATCH || value >= NET_MUSIC_CHOICES) return; c.music = (uint8_t)value; break;
     /* Horde's map (the setter takes its list position, as CFG_STAGE) and first wave:
      * the next run's; a new wave in the setup break applies at once (below) */
     case CFG_HORDE_STAGE: if (c.mode != NET_MODE_HORDE || value >= netHordeStageCount()) return; c.stage = netStage(value)->level_id; break;
@@ -4521,7 +4533,10 @@ void gevrNetConfigSet(int field, int value) {
         VrMpLoadouts=c.loadouts; VrMpNextRound=c.next_round; VrMpMaxPlayers=c.max_players;
         VrMpBotMode=c.bot_mode; VrMpBotCount=c.bot_count; VrMpBotDifficulty=c.bot_difficulty;
     }
-    if (c.mode == NET_MODE_DEATHMATCH) { VrMpHandicaps=c.handicaps; VrMpLobby=c.lobby; VrMpWarmup=c.warmup; }
+    if (c.mode == NET_MODE_DEATHMATCH) {
+        extern int VrMpMusic;
+        VrMpHandicaps=c.handicaps; VrMpLobby=c.lobby; VrMpWarmup=c.warmup; VrMpMusic=c.music;
+    }
     if (s_practice) {
         /* Practice's own (netPracticeConfig): the Host page's player count, bots, lobby and warmup stay as they were */
         VrMpMaxPlayers=old_max_players; VrMpBotMode=old_bot_mode; VrMpLobby=old_lobby; VrMpWarmup=old_warmup;
@@ -4630,6 +4645,27 @@ int netActiveFunFlags(void) { return s_round.config.fun_flags; }
 int netActiveLineMode(void) { return netIsActive() && (s_round.config.fun_flags & NET_FUN_LINE) != 0; }
 int netActiveGunSize(void) { return s_round.config.gun_size; }
 int netActiveMovementSpeed(void) { return s_round.config.movement_speed; }
+/* The round's music choice (gevr_mpmusic.c): the level's own outside an online deathmatch */
+int netActiveMusic(void) {
+    return netIsActive() && s_round.config.mode == NET_MODE_DEATHMATCH && s_round.config.music < NET_MUSIC_CHOICES
+         ? s_round.config.music : NET_MUSIC_OWN;
+}
+/* The round's track, an index into GoldenEye's pool (gevr_mpmusic.c, NET_MUSIC_TRACKS
+ * of them), or -1 for the level's own. Random walks the pool by a step the match's
+ * seed chooses, a round at a time (the round's epoch counts up from the seed): the
+ * same on every machine, never one round's track twice in a row (the pool's size is
+ * prime, so any step reaches every track before one comes again; PD's rule only
+ * kept the last one out). */
+int netActiveMusicTrack(void) {
+    const int choice = netActiveMusic();
+    if (choice == NET_MUSIC_OWN) return -1;
+    if (choice >= NET_MUSIC_FIRST_TRACK) return choice - NET_MUSIC_FIRST_TRACK;
+    uint32_t x = s_rng_seed ^ 0x6d757369u;
+    x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;
+    const uint64_t round = (uint32_t)(s_round.world_epoch - s_rng_seed);
+    const uint64_t step = 1 + (x >> 8) % (NET_MUSIC_TRACKS - 1);
+    return (int)((x % NET_MUSIC_TRACKS + round * step) % NET_MUSIC_TRACKS);
+}
 
 bool netLobbyHostLaunchMatch(void) {
     if (!netLobbyCanLaunch()) return false;

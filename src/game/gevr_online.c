@@ -20,7 +20,7 @@
  *   the lobby's code (A or a click copies it), the players, voice, Stop
  *   hosting; START goes on to the party's mission select (front.c).
  * - Practice (GE32's): a deathmatch against up to seven bots on this machine,
- *   the scenario, map, bots, their skill, weapons and length, and its Cheats
+ *   the scenario, map, bots, their skill, weapons, length and music, and its Cheats
  *   page (DK Mode, Paintball, Turbo mode, No radar); START plays
  *   (net_core.c netPracticeHost, straight into the match).
  * It drives the one online engine (port/include/gevr_online.h); a match it
@@ -37,6 +37,7 @@
 #include <joy.h>
 #include "front.h"
 #include "gevr_online.h"
+#include "gevr_mpmusic.h"
 #include "gevr_resume.h"
 #include "gevr_settings.h"
 #include "net_match.h"
@@ -391,6 +392,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 : scenario == NET_SCENARIO_ODDJOB_HATS ? "Oddjob's hats"
                 : netWeaponSetName(netPracticeValue(CFG_WEAPON_SET)), 0, 0);
             add(rows, &n, ROW_PRACTICE + CFG_GAME_LENGTH, "Length:", netGameLengthName(netPracticeValue(CFG_GAME_LENGTH)), 0, 0);
+            add(rows, &n, ROW_PRACTICE + CFG_MUSIC, "Music:", gevrMpMusicName(netPracticeValue(CFG_MUSIC)), 0, 0);
             {
                 s32 on = 0;
 

@@ -457,6 +457,7 @@ typedef struct {
     uint8_t lobby;          /* protocol 29: 1 gathers the party in the pre-match lobby (the title stage) before each match; deathmatch only */
     uint8_t warmup;         /* protocol 29: NET_WARMUP_RULE_*: the practice after the lobby's START, before the match; deathmatch only */
     uint8_t spectators;     /* protocol 31: 1 = the host's Allow spectators (a join's Spectate, a player's WATCH NEXT ROUND): a client shows the row only then */
+    uint8_t music;          /* after 0.5.34 (the release bumps the protocol): NET_MUSIC_OWN / RANDOM / FIRST_TRACK + a track (net_rules.h) */
 } NetMatchConfig;
 
 /* No native pointers or structure padding enter the wire format. */
@@ -502,7 +503,7 @@ static inline int netbufReadAmmoState(struct netbuf *b, NetAmmoState *s) {
 
 static inline int netMatchConfigValid(const NetMatchConfig *c) {
     if (!c || c->mode > NET_MODE_HORDE || c->movement_speed >= NET_MOVE_COUNT || c->handicaps > 1 ||
-        c->lobby > 1 || c->warmup >= NET_WARMUP_RULE_COUNT || c->spectators > 1) return 0;
+        c->lobby > 1 || c->warmup >= NET_WARMUP_RULE_COUNT || c->spectators > 1 || c->music >= NET_MUSIC_CHOICES) return 0;
     if (c->mode == NET_MODE_HORDE) {
         return netHordeStageValid(c->stage) && c->difficulty == 0
             && c->horde_start_wave >= 1 && c->horde_start_wave <= NET_HORDE_MAX_START_WAVE && c->bot_mode == NET_BOT_OFF
@@ -564,6 +565,7 @@ static inline u32 netbufWriteMatchConfig(struct netbuf *buf, const NetMatchConfi
     netbufWriteU8(buf, c->lobby);
     netbufWriteU8(buf, c->warmup);
     netbufWriteU8(buf, c->spectators);
+    netbufWriteU8(buf, c->music);
     return buf->error;
 }
 
@@ -593,6 +595,7 @@ static inline u32 netbufReadMatchConfig(struct netbuf *buf, NetMatchConfig *c) {
     c->lobby = netbufReadU8(buf);
     c->warmup = netbufReadU8(buf);
     c->spectators = netbufReadU8(buf);
+    c->music = netbufReadU8(buf);
     return buf->error;
 }
 

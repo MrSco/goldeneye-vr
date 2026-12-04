@@ -48,18 +48,21 @@ EXPORT int test_protocol(void) {
     original.max_players=6;original.mode=1;original.difficulty=2;
     original.movement_speed=NET_MOVE_175;
     original.bot_mode=NET_BOT_FIXED;original.bot_count=5;original.bot_difficulty=NET_BOT_DARK;original.horde_start_wave=12;
-    original.handicaps=1;original.lobby=1;original.warmup=NET_WARMUP_RULE_60;original.spectators=1;
+    original.handicaps=1;original.lobby=1;original.warmup=NET_WARMUP_RULE_60;original.spectators=1;original.music=NET_MUSIC_CHOICES-1;
     netbufStartWrite(&b); netbufWriteMatchConfig(&b,&original);
-    if (b.error || b.wp != 28 || GEVR_NET_VERSION != 31 || GEVR_MAX_PLAYERS != 8) return 1;
+    if (b.error || b.wp != 29 || GEVR_NET_VERSION != 31 || GEVR_MAX_PLAYERS != 8) return 1;
     netbufStartReadData(&b,raw,b.wp); netbufReadMatchConfig(&b,&received);
     if (b.error || netbufReadLeft(&b) || memcmp(&original,&received,sizeof(original))) return 2;
-    for(int size=0;size<28;size++) {
+    for(int size=0;size<29;size++) {
         netbufStartReadData(&b,raw,size); netbufReadMatchConfig(&b,&received); if(!b.error) return 3;
     }
-    netbufStartReadData(&b,raw,28); netbufReadMatchConfig(&b,&received);
-    netbufStartWrite(&b); b.size=27; netbufWriteMatchConfig(&b,&original); if(!b.error) return 4;
+    netbufStartReadData(&b,raw,29); netbufReadMatchConfig(&b,&received);
+    netbufStartWrite(&b); b.size=28; netbufWriteMatchConfig(&b,&original); if(!b.error) return 4;
     original.spectators=2; if (netMatchConfigValid(&original)) return 5;   /* a byte, 0 or 1 */
     original.spectators=1;
+    /* the match's music: the level's own, random, or one of GoldenEye's 43 */
+    original.music=NET_MUSIC_CHOICES; if (netMatchConfigValid(&original)) return 49;   /* past the last track */
+    original.music=NET_MUSIC_CHOICES-1;
 
     /* protocol 26: a force pull step (gevr_forcepull.c), every field round trips, any cut is refused */
     {

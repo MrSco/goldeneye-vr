@@ -527,6 +527,7 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "; The host's Lobby rule: 1 gathers everyone in the pre-match lobby before each match, 0 drops them into the warmup.\n"
             "; MpWarmup: the practice after the lobby's START, 0 off, 1 30 s, 2 60 s, 3 2 min.\nMpLobby=%d\nMpWarmup=%d\n",
             VrMpLobby ? 1 : 0, VrMpWarmup);
+    iniPrintf(f, "; The host's music: 0 the level's own, 1 random, 2 and up a track (a server's --list names them).\nMpMusic=%d\n", VrMpMusic);
     iniPrintf(f, "FriendsShowDetail=%d\nFriendsAppearOffline=%d\nFriendsRestoreNoted=%d\n",
             VrFriendsShowDetail, VrFriendsAppearOffline, VrFriendsRestoreNoted);
     iniPrintf(f, "FriendsSidebar=%d\nFriendsSearchable=%d\n", VrFriendsSidebar, VrFriendsSearchable);
@@ -1201,6 +1202,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "MpHandicaps") == 0) VrMpHandicaps = ival != 0;
             else if (strcmp(key, "MpLobby") == 0) VrMpLobby = ival != 0;
             else if (strcmp(key, "MpWarmup") == 0) VrMpWarmup = ival >= 0 && ival <= 3 ? ival : 0;
+            else if (strcmp(key, "MpMusic") == 0) VrMpMusic = ival >= 0 && ival < NET_MUSIC_CHOICES ? ival : 0;
             else if (strcmp(key, "MpNextRound") == 0) VrMpNextRound = ival;
             else if (strcmp(key, "MpFavStages") == 0) VrMpFavStages = strtoull(eq + 1, NULL, 10); /* past 32 bits */
             else if (strcmp(key, "MpFavSets") == 0) VrMpFavSets = (unsigned)ival;

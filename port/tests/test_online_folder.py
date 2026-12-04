@@ -69,7 +69,7 @@ TO_MULTIPLAYER = ['6000 pad start 100', '8000 pad start 100', '10000 pad start 1
 # the folder's rows, y in thousandths: menu0E's places (front.c frontFolderOptionsDraw), the
 # first page's from 0x5f, a sub-page's under its title from 0x79, 0x14 apart, of 330
 FIRST = {'coop': 300, 'online': 370, 'local': 430, 'names': 492, 'practice': 548}
-ROW = {'host': 448, 'code': 570, 'box': 388, 'bots': 509, 'cheats': 752,   # Practice's seventh row
+ROW = {'host': 448, 'code': 570, 'box': 388, 'bots': 509, 'cheats': 813,   # Practice's eighth row (after Music)
        'turbo': 509, 'noradar': 570}   # the Cheats page's third and fourth
 # then Online Multiplayer (the first page's second row): the pointer there and A; window thousandths
 TO_FOLDER = TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["online"]}', f'18800 mouse 291 {FIRST["online"] + 1}', '19500 pad a 100']
