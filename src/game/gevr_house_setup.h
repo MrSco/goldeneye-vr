@@ -38,6 +38,10 @@ void gevrHouseMarkAt(const f32 pos[3], const f32 normal[3], f32 w, f32 h, s32 ki
 s32 gevrHouseMarkCount(void);
 /* explosion.c explosionScorchTick: a blast's scorch on the house's floor under pos; 0 if none */
 s32 gevrHouseScorch(const struct coord3d *pos, f32 size);
+/* gevr_house_slice.c: the level's doorways the breaches show (at the setup), and the rooms
+ * past them drawn behind each breach blown open (lv.c, after bgLevelRender) */
+void gevrHouseSliceSetup(void);
+Gfx *gevrHouseSliceDraw(Gfx *gdl);
 /* lv.c, before the level: the see-through surfaces (clear, depth written) */
 Gfx *gevrHouseOccludeDepth(Gfx *gdl);
 /* lv.c, after the world: the marks on the house */

@@ -544,10 +544,13 @@ static void houseBreachTick(s32 ticks)
     s32 i;
     for (i = 0; i < 4; i++)
         if ((s_occOld[i].dl || s_occOld[i].ray) && (s_occOld[i].ticks -= ticks) <= 0) houseOccOldFree(&s_occOld[i]);
-    if (count > 0 && gevrHouseRoundLive()) {
+    if (count > 0 && (gevrHouseRoundLive() || getenv("GEVR_HOUSE_BREACHES"))) {
         s32 active = 0;
         const u32 wave = gevrHordeWaveNow(&active);
-        const s32 want = active ? gevrHouseBreachesForWave(wave, count) : gevrHouseLevelBreachesOpen();
+        /* GEVR_HOUSE_BREACHES=<n> (PC tests, outside Horde): the first n blown open once Bond
+         * is in play */
+        const s32 want = !gevrHouseRoundLive() ? (g_CameraMode == CAMERAMODE_FP ? atoi(getenv("GEVR_HOUSE_BREACHES")) : 0)
+                       : active ? gevrHouseBreachesForWave(wave, count) : gevrHouseLevelBreachesOpen();
         if (want > gevrHouseLevelBreachesOpen()) {
             /* one a tick, each with its blast */
             const s32 opened = gevrHouseLevelBreachOpenTo(gevrHouseLevelBreachesOpen() + 1);
@@ -656,6 +659,7 @@ void gevrHouseSetupLevel(void)
         sysLogPrintf(LOG_NOTE, "house: breach %d on pad %d", i, s_firstPad + houseOpeningPad(gevrHouseLevelBreachOpening(i)));
     if (gevrHouseRoundLive() || getenv("GEVR_HOUSE_HOLES")) houseBuildOccluders();
     s_occBreachRevision = gevrHouseLevelBreachRevision();
+    gevrHouseSliceSetup();
 }
 
 /* Bond is the head (bondview2.c): where the headset is, in the house's world cm. The
@@ -703,14 +707,42 @@ s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpaw
     for (kind = GEVR_PAD_ENTRANCE; kind >= GEVR_PAD_DOOR && !spawns; kind--)
         for (i = 0; i < hp->count && spawns < maxSpawn; i++)
             if (hp->pads[i].kind == kind) spawnPads[spawns++] = s_firstPad + i;
-    /* the start (the first floor pad): the one farthest from every way in, so the guards
-     * walk in rather than crowd a door beside Bond; in VR he is where the player stands */
+    /* the start (the first floor pad): in the part of the house the most ways in reach (not
+     * a room cut off upstairs with one), the pad there farthest from every way in, so the
+     * guards walk in rather than crowd a door beside Bond; in VR he is where the player stands */
     if (floors > 1 && spawns > 0) {
-        s32 best = 0, f, s;
+        s32 best = 0, f, s, bestPart = -1, bestWays = -1;
         float bestNear = -1.0f;
+        s32 *part = (s32 *)malloc(sizeof(s32) * (size_t)hp->count);
+        s32 *queue = (s32 *)malloc(sizeof(s32) * (size_t)hp->count);
+        if (part && queue) {
+            s32 parts = 0, i2, head, tail;
+            for (i2 = 0; i2 < hp->count; i2++) part[i2] = -1;
+            for (i2 = 0; i2 < hp->count; i2++) {
+                if (part[i2] >= 0) continue;
+                head = tail = 0;
+                queue[tail++] = i2;
+                part[i2] = parts;
+                while (head < tail) {
+                    const GevrHousePad *at = &hp->pads[queue[head++]];
+                    s32 l;
+                    for (l = 0; l < at->count; l++) {
+                        const s32 to = hp->links[at->first + l];
+                        if (to >= 0 && to < hp->count && part[to] < 0) { part[to] = parts; queue[tail++] = to; }
+                    }
+                }
+                parts++;
+            }
+            for (i2 = 0; i2 < parts; i2++) {
+                s32 ways = 0;
+                for (s = 0; s < spawns; s++) ways += part[spawnPads[s] - s_firstPad] == i2;
+                if (ways > bestWays) { bestWays = ways; bestPart = i2; }
+            }
+        }
         for (f = 0; f < floors; f++) {
             const GevrHousePad *a = &hp->pads[floorPads[f] - s_firstPad];
             float nearest = 1e30f;
+            if (bestPart >= 0 && part[floorPads[f] - s_firstPad] != bestPart) continue;
             for (s = 0; s < spawns; s++) {
                 const GevrHousePad *b = &hp->pads[spawnPads[s] - s_firstPad];
                 float dx = a->x - b->x, dy = a->y - b->y, dz = a->z - b->z;
@@ -719,6 +751,8 @@ s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpaw
             }
             if (nearest > bestNear) { bestNear = nearest; best = f; }
         }
+        free(part);
+        free(queue);
         s = floorPads[0]; floorPads[0] = floorPads[best]; floorPads[best] = s;
     }
     /* in VR Bond is where the player stands (bondview2.c gevrHouseHeadSeat): the start is

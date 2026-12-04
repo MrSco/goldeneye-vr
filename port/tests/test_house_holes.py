@@ -13,6 +13,9 @@ logs a spot in the living room facing him; Bond is warped there. Three runs:
  - through the door between the rooms, on: he shows;
  - across the wall, on, Bond firing at it: the shots stop at the real wall and mark it
    (house: mark lines, gevr_house_decal.h), the guard behind still cut.
+ - a breach in room 0's back wall (GEVR_HOUSE_BREACHES, step 5) with a guard in its doorway:
+   shut, the real wall hides everything there; blown open, a room of Facility shows through it
+   (gevr_house_slice.c), its grey tiles counted.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them.
 """
 import re
@@ -32,6 +35,8 @@ ROOT = Path(__file__).resolve().parents[2]
 # along x = 5 .. 5.12 with its door at z 1.5 .. 2.4 (port/tests/house_fixture.txt)
 WALL = (6.5, 0.7, 2.0, 0.7)
 DOOR = (6.5, 1.95, 2.0, 1.95)
+# the guard in the doorway of the second breach (room 0's back wall), Bond 2.5 m inside
+BREACH = (3.65, 4.3, 3.65, 1.8)
 
 
 def read_bmp(path):
@@ -72,7 +77,26 @@ def figure_pixels(path):
 FIRE = '11000 axis righttrigger 1 120\n11800 axis righttrigger 1 120\n12600 axis righttrigger 1 120\n'
 
 
-def stand(build, rom, folder, spot, holes, fire=False):
+def level_pixels(path):
+    """the grey pixels where the breach is: Facility's tiled floor and walls (the guard is green
+    and brown, the cut black, the background the fog's green)"""
+    data = Path(path).read_bytes()
+    offset = struct.unpack_from('<I', data, 10)[0]
+    width, height = struct.unpack_from('<ii', data, 18)
+    bpp = struct.unpack_from('<H', data, 28)[0] // 8
+    stride = (width * bpp + 3) & ~3
+    count = 0
+    # where the hole is, left of the gun (lower right) and above the HUD
+    for y in range(abs(height) * 5 // 100, abs(height) * 67 // 100):   # bottom-up rows
+        row = offset + y * stride
+        for x in range(width * 39 // 100, width * 55 // 100):
+            b, g, r = data[row + x * bpp], data[row + x * bpp + 1], data[row + x * bpp + 2]
+            if max(r, g, b) - min(r, g, b) < 24 and r + g + b > 150:
+                count += 1
+    return count
+
+
+def stand(build, rom, folder, spot, holes, fire=False, breaches=None):
     """Bond looks at a guard standing still (firing at him if asked): the screenshot's path and the log"""
     cmd, env, flags = prepare(build, rom, folder,
                               '5000 pad start 100\n6500 pad start 100\n' + (FIRE if fire else '') + '14000 shot look\n15000 quit\n',
@@ -80,6 +104,8 @@ def stand(build, rom, folder, spot, holes, fire=False):
     cmd += ['--no-launcher', '--boot-stage', '34', '--house', str(ROOT / 'port/tests/house_fixture.txt')]
     if holes:
         env['GEVR_HOUSE_HOLES'] = '1'
+    if breaches is not None:
+        env['GEVR_HOUSE_BREACHES'] = str(breaches)
     warp = Path(folder) / 'gevr_warp.txt'
     with open(Path(folder) / 'out.txt', 'wb') as out:
         game = subprocess.Popen(cmd, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
@@ -126,6 +152,20 @@ def main():
             check(f'{name}: the see-through surfaces are built', made is not None and int(made.group(1)) > 50,
                   made.group(0) if made else 'no line')
         seen[name] = figure_pixels(shot) if shot.exists() else 0
+    # a breach (step 5): the fixture's second (room 0's back wall, z 4) seen from inside, a guard
+    # in its doorway. Shut, the real wall stands (the see-through surface clears it); blown open,
+    # the hole shows a room of the level through one of its doorways (gevr_house_slice.c)
+    grey = {}
+    for name, n in (('breach, shut', 0), ('breach, open', 2)):
+        shot, log = stand(build, rom, temp / name.replace(', ', '-'), BREACH, True, breaches=n)
+        check(f'{name}: the screenshot is taken', shot.exists())
+        grey[name] = level_pixels(shot) if shot.exists() else 0
+        if n:
+            blown = set(re.findall(r'house: breach \(opening (\d+)\) blown open', log))
+            check(f'{name}: the first {n} are blown open', len(blown) == n, str(sorted(blown)))
+            check(f'{name}: it shows a doorway of the level', re.search(r'house: breach 1 shows the level through portal', log) is not None)
+    check('a shut breach is the real wall: no level behind it', grey['breach, shut'] < 50, str(grey['breach, shut']))
+    check('a blown breach shows the level behind it', grey['breach, open'] > 400, str(grey['breach, open']))
     print(f"figure pixels: {seen}", flush=True)
     check('across the wall, surfaces off: the guard shows', seen['wall, off'] > 200, str(seen['wall, off']))
     check('across the wall, surfaces on: he is cut', seen['wall, on'] < seen['wall, off'] * 0.1, str(seen['wall, on']))
