@@ -38,6 +38,8 @@ u32 gevrModelConvert(u8 *data, u32 size, u32 capacity, int switches, int texture
 size_t gevrConvertStan(u8 *data, u32 size, s32 capacity) {
     (void)data; (void)capacity; conversions++; return size;
 }
+/* gevr_house_level.c: no house chosen, the stan stays as converted */
+size_t gevrHouseLevelStan(u8 *data, size_t size, size_t capacity) { (void)data; (void)capacity; return size; }
 size_t gevrConvertSetup(u8 *data, u32 size, s32 capacity) {
     return gevrConvertStan(data, size, capacity);
 }
