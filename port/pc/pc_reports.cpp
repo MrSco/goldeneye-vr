@@ -260,9 +260,15 @@ bool gameRunAlive(int pid)
     return !dir.empty() && dir == runFolder(exePath());
 }
 
-/* Build.MANUFACTURER + " " + Build.MODEL's place: the PC and its Windows. */
+/* The renderer and its driver ("NVIDIA GeForce GTX 1060/PCIe/SSE2, GL 4.6.0 NVIDIA 566.36"),
+ * from GL init (gfx_opengl.cpp); empty before it. A report is sent from the game's
+ * menus, after it. */
+char s_gpu[256];
+
+/* Build.MANUFACTURER + " " + Build.MODEL's place: the PC, its Windows and its GPU. */
 std::string device()
 {
+    const std::string gpu = s_gpu[0] ? std::string(", ") + s_gpu : std::string();
 #ifdef _WIN32
     typedef LONG(WINAPI * RtlGetVersionFn)(OSVERSIONINFOW *);
     OSVERSIONINFOW v;
@@ -273,11 +279,11 @@ std::string device()
     char buf[96];
     snprintf(buf, sizeof(buf), "PC Windows %lu.%lu.%lu x64", (unsigned long)v.dwMajorVersion,
              (unsigned long)v.dwMinorVersion, (unsigned long)v.dwBuildNumber);
-    return buf;
+    return buf + gpu;
 #else
     struct utsname u;
-    if (uname(&u) != 0) return "PC Linux";
-    return std::string("PC Linux ") + u.release + " " + u.machine;
+    if (uname(&u) != 0) return "PC Linux" + gpu;
+    return std::string("PC Linux ") + u.release + " " + u.machine + gpu;
 #endif
 }
 
@@ -527,6 +533,10 @@ LogReporter &reporter()
 
 }   // namespace
 
+extern "C" void pcReportSetGpu(const char *text)
+{
+    snprintf(s_gpu, sizeof(s_gpu), "%s", text ? text : "");
+}
 std::string pcReportStatus(void) { return reporter().status(); }
 void pcReportCommand(const char *cmd) { reporter().command(cmd ? cmd : ""); }
 

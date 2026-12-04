@@ -5807,6 +5807,10 @@ static bool gfx_opengl_supports_shaders(void) {
     return GLAD_GL_EXT_gpu_shader4;
 }
 
+#if (defined(GEVR_PC) && !defined(GEVR_WEB)) || defined(GEVR_NATIVE_SERVICES)
+extern "C" void pcReportSetGpu(const char* text);
+#endif
+
 static void gfx_opengl_log_info(void) {
     const char* version = (const char*)glGetString(GL_VERSION);
     const char* vendor = (const char*)glGetString(GL_VENDOR);
@@ -5995,9 +5999,19 @@ static void gfx_opengl_init(void) {
 
     if (sysArgCheck("--debug-gl")) {
         gfx_opengl_enable_debug();
-        // dump version information as early as possible
-        gfx_opengl_log_info();
     }
+    // The renderer and its driver, every run: a crash report carries the run's log,
+    // and a driver's own crash (reports #55, in NVIDIA's OpenGL driver) needs them
+    gfx_opengl_log_info();
+#if (defined(GEVR_PC) && !defined(GEVR_WEB)) || defined(GEVR_NATIVE_SERVICES)
+    {
+        const char* renderer = (const char*)glGetString(GL_RENDERER);
+        const char* version = (const char*)glGetString(GL_VERSION);
+        char gpu[256];
+        snprintf(gpu, sizeof(gpu), "%s, GL %s", renderer ? renderer : "unknown", version ? version : "unknown");
+        pcReportSetGpu(gpu);   // the report's device line (port/pc/pc_reports.cpp)
+    }
+#endif
 
     if (GLVersion.major < 2 || (GLVersion.major == 2 && GLVersion.minor < 1)) {
         const char* ver = (const char*)glGetString(GL_VERSION);
