@@ -2,7 +2,9 @@
 
 Two copies, side by side (Practice hosts on a port of its own), on Bunker II:
 
-a. seven Hard bots, 130 s: the bases are the two start pads farthest apart;
+a. seven Hard bots, until they have taken a flag and something followed
+   (up to 270 s: on Bunker II they make one or two takes in two minutes,
+   fewer on a busy PC's frame rate): the bases are the two start pads farthest apart;
    every player starts, and respawns, on a pad of its own side; the bots
    take flags, always the other side's; every event the host logs follows
    the one before it, and every capture scores for the side that made it.
@@ -50,13 +52,24 @@ def own_log(folder):
 
 
 def run_bots(build, rom, folder):
-    cmd, env, flags = prepare(build, rom, folder, play_script(130000), {'goldeneye-vr.ini': ini(7, 3)})
+    """plays until a bot has taken a flag and another event followed it (the
+    checks need both), or the script quits at 300 s; the match is 5 minutes"""
+    cmd, env, flags = prepare(build, rom, folder, play_script(300000), {'goldeneye-vr.ini': ini(7, 3)})
     with open(Path(folder) / 'out.txt', 'wb') as out:
+        p = subprocess.Popen(cmd, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
+        end = time.time() + 320
         try:
-            code = subprocess.run(cmd, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags,
-                                  timeout=180).returncode
-        except subprocess.TimeoutExpired:
-            code = 'timeout'
+            while p.poll() is None and time.time() < end:
+                events = re.findall(EVENT_RX, own_log(folder))
+                if any(e[2] == 'took' for e in events) and len(events) >= 2:
+                    break
+                time.sleep(1.0)
+        finally:
+            code = p.poll()
+            if code is None:
+                p.kill()
+                code = 'stopped'
+            p.wait()
     return code, logs(folder)
 
 
