@@ -93,12 +93,14 @@ static inline void netCtfHome(NetCtfState *s, int f) {
 
 /*
  * One step of the host's, dt_ms since the last, with the players as the host
- * has them (n of them, by slot). Each event bumps seq (the last one is kept:
- * two in one step show the later). Returns whether anything but a carried
- * flag's position changed, for the host to send.
+ * has them (n of them, by slot). Each event bumps seq, and a step ends at its
+ * first: the state carries one event, so a second in the same step (a carrier
+ * killed on a defender's spot: dropped, then returned) would hide the first
+ * from every log and screen. The next step, a frame later, has it. Returns
+ * whether anything but a carried flag's position changed, for the host to
+ * send.
  */
 static inline int netCtfStep(NetCtfState *s, const NetCtfPlayer *p, int n, uint32_t dt_ms) {
-    int changed = 0;
     if (!s->bases) return 0;
     if (n > 8) n = 8;
     for (int f = 0; f < 2; f++) {
@@ -111,7 +113,7 @@ static inline int netCtfStep(NetCtfState *s, const NetCtfPlayer *p, int n, uint3
                 fl->carrier = NET_CTF_NONE;
                 fl->back_ms = NET_CTF_RETURN_MS;
                 netCtfEvent(s, NET_CTF_EV_DROPPED, c, f);
-                changed = 1;
+                return 1;
             } else {
                 memcpy(fl->pos, p[c].pos, sizeof(fl->pos));
             }
@@ -119,7 +121,7 @@ static inline int netCtfStep(NetCtfState *s, const NetCtfPlayer *p, int n, uint3
             if (fl->back_ms <= dt_ms) {
                 netCtfHome(s, f);
                 netCtfEvent(s, NET_CTF_EV_WENT_HOME, -1, f);
-                changed = 1;
+                return 1;
             } else {
                 fl->back_ms -= dt_ms;
             }
@@ -132,7 +134,7 @@ static inline int netCtfStep(NetCtfState *s, const NetCtfPlayer *p, int n, uint3
         if (mine->state == NET_CTF_DROPPED && netCtfTouches(p[i].pos, mine->pos)) {
             netCtfHome(s, t);
             netCtfEvent(s, NET_CTF_EV_RETURNED, i, t);
-            changed = 1;
+            return 1;
         }
         if (theirs->state == NET_CTF_CARRIED) {
             if (theirs->carrier == i && mine->state == NET_CTF_HOME && netCtfTouches(p[i].pos, s->base[t])) {
@@ -140,7 +142,7 @@ static inline int netCtfStep(NetCtfState *s, const NetCtfPlayer *p, int n, uint3
                 if (s->caps[i] < 0xFF) s->caps[i]++;
                 netCtfHome(s, e);
                 netCtfEvent(s, NET_CTF_EV_CAPTURED, i, e);
-                changed = 1;
+                return 1;
             }
         } else if (netCtfTouches(p[i].pos, theirs->pos)) {
             theirs->state = NET_CTF_CARRIED;
@@ -148,10 +150,10 @@ static inline int netCtfStep(NetCtfState *s, const NetCtfPlayer *p, int n, uint3
             theirs->back_ms = 0;
             memcpy(theirs->pos, p[i].pos, sizeof(theirs->pos));
             netCtfEvent(s, NET_CTF_EV_TOOK, i, e);
-            changed = 1;
+            return 1;
         }
     }
-    return changed;
+    return 0;
 }
 
 /* the flag a slot carries, or -1 */

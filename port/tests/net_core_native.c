@@ -1511,6 +1511,21 @@ EXPORT int test_core_ctf(void) {
     p[3]=ctf_at(1,2500,100,1300);
     CHECK(!netCtfStep(&s,p,4,NET_CTF_RETURN_MS-1) && s.flag[0].state==NET_CTF_DROPPED && s.flag[0].back_ms==1);
     CHECK(netCtfStep(&s,p,4,1) && s.flag[0].state==NET_CTF_HOME && s.ev==NET_CTF_EV_WENT_HOME && s.ev_slot==NET_CTF_NONE);
+    /* two events at once (a carrier killed on a defender's spot): a step ends at
+     * the first, so each is the state's event once, in order (test_ctf_play's
+     * event 5, 2026-12-04: dropped and returned in one step, the drop never seen) */
+    {
+        unsigned short seq;
+
+        p[3]=ctf_at(1,0,100,0);CHECK(netCtfStep(&s,p,4,16) && s.flag[0].carrier==3);
+        p[3]=ctf_at(1,2000,100,0);p[2]=ctf_at(0,2000,100,30);
+        CHECK(!netCtfStep(&s,p,4,16) && s.flag[0].pos[0]==2000);   /* a defender beside the carrier */
+        seq=s.seq;p[3].in=0;
+        CHECK(netCtfStep(&s,p,4,16) && s.seq==(unsigned short)(seq+1) && s.ev==NET_CTF_EV_DROPPED && s.ev_slot==3);
+        CHECK(s.flag[0].state==NET_CTF_DROPPED);
+        CHECK(netCtfStep(&s,p,4,16) && s.seq==(unsigned short)(seq+2) && s.ev==NET_CTF_EV_RETURNED && s.ev_slot==2);
+        CHECK(s.flag[0].state==NET_CTF_HOME && !netCtfStep(&s,p,4,16) && s.seq==(unsigned short)(seq+2));
+    }
     /* a bad state is refused: states, carriers, the event */
     NetCtfState bad=s;bad.flag[0].state=3;CHECK(!netCtfValid(&bad));
     bad=s;bad.flag[0].state=NET_CTF_CARRIED;CHECK(!netCtfValid(&bad));   /* carried by nobody */
