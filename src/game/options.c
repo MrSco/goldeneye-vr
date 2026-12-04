@@ -1259,9 +1259,17 @@ static s32 gevrWatchStickFastStep(void)
 }
 #define GEVR_WATCH_STICK_FASTUP(pad)   0
 #define GEVR_WATCH_STICK_FASTDOWN(pad) 0
+/*
+ * #399: on a flat pad, a menu's d-pad press is both a C button and a full
+ * stick (port/src/input.c inputFlatPadSticks), so the two lists that step on
+ * the button and again on the stick's latch moved two items a press: from
+ * UNARMED, d-pad down went past the PP7. A frame's button step is its only one.
+ */
+#define GEVR_WATCH_NO_BUTTON_STEP() (!joyGetButtonsPressedThisFrame(PLAYER_1, U_JPAD | U_CBUTTONS | D_JPAD | D_CBUTTONS))
 #else
 #define GEVR_WATCH_STICK_FASTUP(pad)   (joyGetStickY(pad) >= 0x47)
 #define GEVR_WATCH_STICK_FASTDOWN(pad) (joyGetStickY(pad) < -0x46)
+#define GEVR_WATCH_NO_BUTTON_STEP() 1
 #endif
 
 void game_options_inventory_navigation(void)
@@ -1331,11 +1339,11 @@ after_updown:
         watch_inventory_cursor_pos -= (f32) joyGetStickY(PLAYER_1) / 300.0f;
     }
 
-    if (watch_stick_y_pressed_up() && g_curWatchItemIndex > 0 && !watch_item_is_actively_selected)
+    if (GEVR_WATCH_NO_BUTTON_STEP() && watch_stick_y_pressed_up() && g_curWatchItemIndex > 0 && !watch_item_is_actively_selected)
     {
         watch_inventory_cursor_pos -= 1.0f;
     }
-    else if (watch_stick_y_pressed_down() && g_curWatchItemIndex < count - 1 && !watch_item_is_actively_selected)
+    else if (GEVR_WATCH_NO_BUTTON_STEP() && watch_stick_y_pressed_down() && g_curWatchItemIndex < count - 1 && !watch_item_is_actively_selected)
     {
         watch_inventory_cursor_pos += 1.0f;
     }
@@ -1461,11 +1469,11 @@ void sub_GAME_7F0A611C(f32 *arg0, s32 *arg1, s32 arg2, s32 *arg3, s32 *arg4, s32
         *arg0 -= (f32)joyGetStickY(PLAYER_1) / 300.0f;
     }
 
-    if (watch_stick_y_pressed_up() && *arg1 > 0 && arg7)
+    if (GEVR_WATCH_NO_BUTTON_STEP() && watch_stick_y_pressed_up() && *arg1 > 0 && arg7)
     {
         *arg0 -= 1.0f;
     }
-    else if (watch_stick_y_pressed_down() && *arg1 < arg2 - 1 && arg7)
+    else if (GEVR_WATCH_NO_BUTTON_STEP() && watch_stick_y_pressed_down() && *arg1 < arg2 - 1 && arg7)
     {
         *arg0 += 1.0f;
     }
