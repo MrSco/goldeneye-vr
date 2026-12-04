@@ -396,6 +396,7 @@ s32 inputTextHandler(char *out, const u32 outSize, s32 *curCol, s32 oskCharsOnly
 
 void inputClearClipboard(void);
 const char *inputGetClipboard(void);
+void inputCopyText(const char *text);   // to the system's clipboard (the browser's on the web)
 
 // returns keymod values
 u32 inputGetKeyModState(void);

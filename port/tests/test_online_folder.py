@@ -30,7 +30,11 @@ the hidden PC build with a player's pad and pointer:
   p. Coop Campaign, Play stepped to Online, HOST: hosting co-op;
   q. Local Multiplayer: versus's join page; B: Multiplayer's first page; out;
   r. Names: Your Name and Player 2's typed, Return closing each box once (Return is
-     the keyboard's A too), both saved, and player 2 joining couch co-op has the name.
+     the keyboard's A too), both saved, and player 2 joining couch co-op has the name;
+  s. Coop Campaign hosted online: the Hosting page at once (the save chosen on the
+     way, not the folders again), A on the code copies it (the lobby service's), the
+     Players page, START to the party's mission select, its PREVIOUS back to Hosting,
+     Stop Hosting: the session ends, a restart to the folder.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them; without
 them it skips. Nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK): the code's
 lookup fails, which is not what is checked.
@@ -88,6 +92,14 @@ NAMES = (['0 axis2 leftx 0 1'] + TO_MULTIPLAYER
             '26500 text Moneypenny', '27500 key Return 100', '28500 pad b 100',
             f'29500 mouse 290 {FIRST["coop"]}', f'29800 mouse 291 {FIRST["coop"] + 1}', '30500 pad a 100',
             '32000 pad start 100', '34000 pad2 a 100', '36000 pad start 100', '40000 quit'])
+# Coop Campaign, Play: Online, HOST: the Hosting page (Code, Players, Voice, Choose the
+# Mission, Stop Hosting); A copies the code; Players and back; START: the mission select;
+# its PREVIOUS (B): Hosting again; down to Stop Hosting, A
+HOSTING = COOP_HOST[:-1] + ['27000 shot hosting', '28000 pad a 100', '29000 shot copied',
+                            '30000 pad dpdown 100', '30600 pad a 100', '32000 shot players', '33000 pad b 100',
+                            '34000 pad start 100', '37000 shot missions', '38000 pad b 100', '40000 shot back',
+                            '41000 pad dpdown 100', '41500 pad dpdown 100', '42000 pad dpdown 100',
+                            '42500 pad dpdown 100', '43500 pad a 100', '60000 quit']
 # the main sheet's rows by the pad: Join by Address is the sixth, LAN Games the fifth
 DOWN = ['21000 pad dpdown 100', '21500 pad dpdown 100', '22000 pad dpdown 100', '22500 pad dpdown 100']
 ADDRESS = TO_FOLDER + DOWN + ['23000 pad dpdown 100', '23800 pad a 100', '25000 pad a 100', '26000 text 127.0.0.1',
@@ -137,6 +149,8 @@ class SlowLobby(http.server.BaseHTTPRequestHandler):
         elif self.path.endswith('/joins'):
             time.sleep(4)
             self.reply('{"id":"j1","joinToken":"t1"}')
+        elif self.path.rstrip('/').endswith('/v1/lobbies'):
+            self.reply('{"code":"HOST4321","ownerToken":"o1"}')   # a game hosted: its code
         else:
             self.reply('{}')
 
@@ -212,6 +226,24 @@ def leave_clicked(build, rom, folder):
     finally:
         kill_copies(folder)
     return "the lobby's Leave match, clicked: the match left, the folder again"
+
+
+def hosting(build, rom, folder, lobby):
+    """s. co-op hosted from the folder: the Hosting page, the code copied, START to the
+    missions and back, Stop Hosting"""
+    clip = Path(folder) / 'clipboard.txt'
+    try:
+        code, log = run(build, rom, folder, script(HOSTING), env_extra=dict(lobby, GEVR_TEST_CLIPBOARD=str(clip)))
+        vr = (Path(folder) / 'vr_debug.txt').read_text(errors='replace')
+        assert 'online: host (mode 1)' in vr, f'not hosting (exit {code})'
+        assert vr.count('coop: hosting: folder open') == 2, 'the Hosting page, then again from the missions: ' \
+            f'{vr.count("coop: hosting: folder open")} time(s)'
+        assert 'coop: code HOST4321 copied' in vr and clip.exists() and clip.read_text() == 'HOST4321', 'the code not copied'
+        assert 'coop: to the missions' in vr and 'after menu=7' in log, 'START did not reach the mission select'
+        assert 'coop: stop hosting' in vr and 'resume: the next run opens online' in log, 'Stop Hosting did not end it'
+    finally:
+        kill_copies(folder)
+    return 'co-op hosted: the Hosting page, the code copied, the missions and back, Stop Hosting'
 
 
 def other_campaign(build, rom, gf, folder, lobby):
@@ -336,6 +368,10 @@ def main():
         check('l. a restart to "online, join:CODE": the game joined at the title',
               'resume: restarted to online, to join:ABCD2345' in log and 'online: join ABCD2345' in log
               and 'POST /v1/lobbies/ABCD2345/joins' in SlowLobby.seen and 'online: folder open' in log, f'exit {code}')
+        check('s. ' + hosting(build, rom, temp / 'hosting', lobby), True)
+    except AssertionError as e:
+        check(f's. {e}', False)
+    try:
         gf = find_gf()
         if gf:
             check('m. ' + other_campaign(build, rom, gf, temp / 'othercampaign', lobby), True)

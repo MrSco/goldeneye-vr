@@ -1140,6 +1140,16 @@ static s32 gevrJoinCoop = FALSE;
 /* Multiplayer's first page is the folder's (gevr_online.c): Coop Campaign, Online, Local */
 extern void gevrMpFolderOpenLocal(void);
 
+#endif
+/* an online co-op party this screen hosts (not a couch party): its Hosting page (gevr_online.c) */
+static s32 gevrCoopHostsOnline(void)
+{
+#ifdef GEVR_FLAT
+    if (netCouchCoopActive()) return FALSE;
+#endif
+    return gevrCoopSession() && gevrCoopIsHost();
+}
+#ifdef GEVR_FLAT
 /* Out of a couch co-op party's menus (to the folders or the mode select): the party ends here */
 static void gevrCouchCoopLeave(void)
 {
@@ -2599,6 +2609,18 @@ void interface_menu05_fileselect(void)
     viSetZRange(100.0f, 10000.0f);
     viSetUseZBuf(0);
 
+#ifdef GEVR
+    /* co-op hosted from the folder: the save is the one chosen on the way to
+     * Multiplayer, so the Hosting page, not the folders again (once) */
+    if (gevrCoopHostsOnline() && gevrMpFolderTakeHosting())
+    {
+        gamemode = GAMEMODE_SOLO;
+        frontChangeMenu(MENU_MP_OPTIONS, FALSE);
+        gevrMpFolderOpenHosting();
+        return;
+    }
+#endif
+
     for (walletnum = 0; walletnum < MAX_FOLDER_COUNT; walletnum++)
     {
         folderpos = &folderpositions[walletnum];
@@ -2811,6 +2833,13 @@ void interface_menu05_fileselect(void)
         if (gevrCoopSession())
         {
             gamemode = GAMEMODE_SOLO;
+            if (gevrCoopHostsOnline())
+            {
+                /* an online host: its Hosting page first (the code to share), START the missions */
+                frontChangeMenu(MENU_MP_OPTIONS, FALSE);
+                gevrMpFolderOpenHosting();
+                return;
+            }
             frontChangeMenu(MENU_MISSION_SELECT, FALSE);
             set_cursor_to_stage_solo(0);
             return;
@@ -3786,9 +3815,15 @@ void interface_menu07_missionsel(void)
     else if (tab_prev_selected != 0)
     {
 #ifdef GEVR
-        /* co-op (#94): no mode select; back to the folders */
+        /* co-op (#94): no mode select; back to the folders (an online host: its Hosting page) */
         if (gevrCoopSession())
         {
+            if (gevrCoopHostsOnline())
+            {
+                frontChangeMenu(MENU_MP_OPTIONS, 0);
+                gevrMpFolderOpenHosting();
+                return;
+            }
             frontChangeMenu(MENU_FILE_SELECT, 0);
             return;
         }
@@ -4908,6 +4943,16 @@ void interface_menu0E_mpoptions(void)
                 sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE2_SFX, NULL);
                 frontChangeMenu(MENU_MODE_SELECT, 0);
                 setCursorPOSforMode(gamemode);
+                break;
+            case GEVR_MPFOLDER_MISSIONS:
+                /* hosting co-op, START: the party's mission select, as its folder leads there */
+                gamemode = GAMEMODE_SOLO;
+                frontChangeMenu(MENU_MISSION_SELECT, FALSE);
+                set_cursor_to_stage_solo(0);
+                break;
+            case GEVR_MPFOLDER_FILES:
+                sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE2_SFX, NULL);
+                frontChangeMenu(MENU_FILE_SELECT, 0);
                 break;
 #ifdef GEVR_FLAT
             case GEVR_MPFOLDER_LOCAL:

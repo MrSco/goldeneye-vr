@@ -163,6 +163,23 @@ and options live in the game's menus. One release at the end.
      closed waits for its key to be let go before the page takes A again (it
      had opened again at once). `test_online_folder.py` case r types both,
      and player 2 joins couch co-op with the name.
+   - **Done: Hosting (co-op), and copying the code** (GE32's host page). An
+     online co-op host gets a Hosting page right after HOST (the save is
+     the one chosen on the way to Multiplayer, so not the folders again):
+     Code (A or a click copies it, "copied" beside it), Players (who is in,
+     the host marked), Voice, Choose the Mission, Stop Hosting; START goes
+     on to the party's mission select (`front.c` GEVR_MPFOLDER_MISSIONS),
+     whose PREVIOUS comes back to Hosting; Hosting's PREVIOUS goes to the
+     folders, still hosting. Stop Hosting ends it as every exit does
+     (gevrLeaveMatch: a restart to the folder). The others see only the
+     mission screens mirrored (`net_coop_menu.c`), so the host's folder
+     pages are the host's own. Anywhere online, the pause window's and the
+     lobby's header code copies on a click, tap or the laser
+     (`gevr_pause_widgets.h` gevrPauseHeader, GEVR_PAUSE_COPY_CODE). The
+     copy is `input.c` inputCopyText: SDL's clipboard, the browser's on
+     the web; a test's run writes it to GEVR_TEST_CLIPBOARD's file, not the
+     owner's clipboard. `test_online_folder.py` case s plays it with the
+     fake lobby service's code.
    - Then delete the launcher frame (what remains: Add your ROM and the
      save check's question), rename the rest of `vr_launcher.cpp`.
    - Not yet in the game: the unranked warning at START (ghost race, the

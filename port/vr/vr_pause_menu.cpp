@@ -12,6 +12,7 @@
 #include "gevr_keybinds_ui.h"
 #endif
 #include "gevr_resume.h"   /* a match left: the Online folder */
+extern "C" void inputCopyText(const char *text);   /* port/src/input.c: the clipboard (the browser's on the web) */
 #include "imgui/imgui_impl_opengl3.h"
 #include "vr_screen.h"
 #include "vr_log.h"
@@ -343,6 +344,7 @@ extern "C" void gevrNativePauseRender(void) {
     /* the folder; its PREVIOUS comes back to this window */
     if(action==GEVR_PAUSE_SETUP){gevrNativePauseResume();gevrMpOptionsFromPause(netGetLocalSlot());}
     if(action==GEVR_PAUSE_LEAVE)leaveToLauncher();
+    if(action==GEVR_PAUSE_COPY_CODE){inputCopyText(netGetLobbyCode());vr_log("pause: code %s copied",netGetLobbyCode());}
     if(action==GEVR_PAUSE_ABORT&&netIsHost()&&netCoopActive()){gevrNativePauseResume();netCoopMissionEnded(NET_COOP_RESULT_ABORTED);}
     if(action==GEVR_PAUSE_REQUEST_VOTES)netHostRequestVotes();
     if(action>=GEVR_PAUSE_KICK_BASE && action<GEVR_PAUSE_KICK_BASE+8)netHostKickPlayer(action-GEVR_PAUSE_KICK_BASE);

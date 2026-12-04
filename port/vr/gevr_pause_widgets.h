@@ -56,7 +56,7 @@ struct GevrPauseUi {
 };
 /* HD textures is the Mods/Fun section's row now, and Reset sound gone with #229 (owner, 2026-11-23) */
 enum { GEVR_PAUSE_NONE,GEVR_PAUSE_RESUME,GEVR_PAUSE_LEAVE,GEVR_PAUSE_ABORT,GEVR_PAUSE_REQUEST_VOTES,GEVR_PAUSE_HORDE_RETRY,
-       GEVR_PAUSE_CHARSEL,GEVR_PAUSE_STAGESEL,GEVR_PAUSE_STAGEVOTE,GEVR_PAUSE_HANDICAP,GEVR_PAUSE_TEAMSEL,GEVR_PAUSE_HORDE_START,GEVR_PAUSE_SETUP,GEVR_PAUSE_KICK_BASE=100,GEVR_PAUSE_FRIEND_BASE=200 };
+       GEVR_PAUSE_CHARSEL,GEVR_PAUSE_STAGESEL,GEVR_PAUSE_STAGEVOTE,GEVR_PAUSE_HANDICAP,GEVR_PAUSE_TEAMSEL,GEVR_PAUSE_HORDE_START,GEVR_PAUSE_SETUP,GEVR_PAUSE_COPY_CODE,GEVR_PAUSE_KICK_BASE=100,GEVR_PAUSE_FRIEND_BASE=200 };
 inline void gevrPauseRadarWidget(const GevrPauseRadarView& radar) {
     if(!radar.visible)return;
     auto* draw=ImGui::GetWindowDrawList();const ImVec2 origin=ImGui::GetWindowPos();
@@ -221,9 +221,10 @@ inline void gevrPauseRowAt(const GevrSettingsApi &api,int id,float x,float y,flo
  * code: the internet lobby's code, beside the logo, on every
  * tab, in the lobby and in the match, so whoever hosts a private game can tell
  * others what to join (the launcher, which showed it, no longer stays open).
- * Its rectangle goes to *codeMin..*codeMax when asked.
+ * Its rectangle goes to *codeMin..*codeMax when asked. A click on it (the mouse,
+ * a tap, the laser) is true: the caller copies it (GE32's), and "copied" shows.
  */
-inline void gevrPauseHeader(ImTextureID icon,const GevrPauseRadarView& radar,const GevrPauseGaugeVertex* gauges,
+inline bool gevrPauseHeader(ImTextureID icon,const GevrPauseRadarView& radar,const GevrPauseGaugeVertex* gauges,
                             const char* session,const char* status,const char* clock="",bool clockEnding=false,
                             const char* code="",ImVec2* codeMin=nullptr,ImVec2* codeMax=nullptr) {
     const ImVec4 gold(.88f,.69f,.25f,1),bad(.95f,.5f,.4f,1);
@@ -244,14 +245,19 @@ inline void gevrPauseHeader(ImTextureID icon,const GevrPauseRadarView& radar,con
     ImGui::SetCursorPos(ImVec2(742,60));ImGui::TextDisabled("%s",status);
     if(codeMin)*codeMin=ImVec2(0,0);
     if(codeMax)*codeMax=ImVec2(0,0);
+    bool copy=false;
     if(code && code[0]) {
-        char text[40];snprintf(text,sizeof(text),"CODE %s",code);
+        static double copiedUntil=0;   /* "copied" a moment after a click */
+        char text[48];snprintf(text,sizeof(text),ImGui::GetTime()<copiedUntil?"CODE %s  copied":"CODE %s",code);
         /* beside the logo, before the health arc: the status and session lines are long */
         ImGui::SetCursorPos(ImVec2(226,40));ImGui::TextColored(gold,"%s",text);
         if(codeMin)*codeMin=ImGui::GetItemRectMin();
         if(codeMax)*codeMax=ImGui::GetItemRectMax();
+        if(ImGui::IsItemHovered())ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        if(ImGui::IsItemClicked()){copy=true;copiedUntil=ImGui::GetTime()+2.5;}
     }
     ImGui::SetCursorPos(ImVec2(18,98));ImGui::Separator();
+    return copy;
 }
 inline int gevrDrawPauseWindow(const GevrPauseView& model,GevrPauseUi& ui,ImTextureID icon=0) {
     int action=GEVR_PAUSE_NONE;
@@ -259,8 +265,8 @@ inline int gevrDrawPauseWindow(const GevrPauseView& model,GevrPauseUi& ui,ImText
     ImGui::SetNextWindowPos(ImVec2(0,0));ImGui::SetNextWindowSize(ImVec2(1280,960));
     ImGui::SetNextWindowBgAlpha(1.0f);
     ImGui::Begin("##match-window",nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoCollapse|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoScrollbar);
-    gevrPauseHeader(icon,model.radar,model.lobby?nullptr:model.gauges,model.session,model.status,model.clock,model.clockEnding,
-                    model.code,&ui.codeMin,&ui.codeMax);
+    if(gevrPauseHeader(icon,model.radar,model.lobby?nullptr:model.gauges,model.session,model.status,model.clock,model.clockEnding,
+                       model.code,&ui.codeMin,&ui.codeMax))action=GEVR_PAUSE_COPY_CODE;
     /* the tab row, as the launcher's and the panel's (Settings: the panel's sections, online) */
     const char*names[]={"Match","Rules","Player","Audio","Settings"};
     const GevrSettingsApi rows=gevrPauseRowsApi(model.settings);

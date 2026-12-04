@@ -16,6 +16,9 @@
  *   game with two devices).
  * - Names: the player's, and on a flat game players 2 to 4's on this screen
  *   (the guests' VrGuestName, which the launcher's table typed).
+ * - Hosting (GE32's host page): an online co-op host's, before the missions:
+ *   the lobby's code (A or a click copies it), the players, voice, Stop
+ *   hosting; START goes on to the party's mission select (front.c).
  * It drives the one online engine (port/include/gevr_online.h); a match it
  * joins or hosts loads as the launcher's START booted one.
  *
@@ -41,6 +44,8 @@ void gevrOnlineFolderOpen(void) { }
 void gevrMpFolderOpen(void) { }
 void gevrMpFolderOpenCoop(void) { }
 void gevrMpFolderOpenLocal(void) { }
+void gevrMpFolderOpenHosting(void) { }
+s32 gevrMpFolderTakeHosting(void) { return 0; }
 void gevrOnlineFolderClose(void) { }
 s32 gevrOnlineFolderTick(void) { return GEVR_MPFOLDER_OUT; }
 Gfx *gevrOnlineFolderDraw(Gfx *DL, s32 vx, s32 vy, s32 vw, s32 vh) { return DL; }
@@ -50,6 +55,12 @@ extern void mpwatchPlayBeep(void);
 extern void vrSettingsSave(void);
 extern void vr_log(const char *fmt, ...);
 extern void vrSyncGuestSeatConfigs(void);
+extern void inputCopyText(const char *text);
+extern void gevrLeaveMatch(void);   /* port/include/gevr_resume.h: the session's end, a restart to the folder */
+extern const char *netGetLobbyCode(void);
+extern const char *netGetSlotName(int slot);
+extern int netGetLivePlayerCount(void);
+extern int netGetHostSlot(void);
 extern void inputStartTextInput(const char *text);
 extern void inputStopTextInput(void);
 extern s32 inputTextPadDone(void);
@@ -64,7 +75,7 @@ extern int VrCampaign;
  * Multiplayer, Local Multiplayer); ONLINE_COOP the co-op campaign's, on this
  * screen (couch) or online */
 enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_LAN, ONLINE_ADDRESS,
-       ONLINE_PICK, ONLINE_COOP, ONLINE_NAMES, ONLINE_SHEETS };
+       ONLINE_PICK, ONLINE_COOP, ONLINE_NAMES, ONLINE_HOSTING, ONLINE_PLAYERS, ONLINE_SHEETS };
 enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST };
 #define ONLINE_ROWS 24
 
@@ -85,6 +96,7 @@ enum {
     ROW_PICK_COOP, ROW_PICK_ONLINE, ROW_PICK_LOCAL, ROW_COOP_PLAY,
     ROW_PICK_NAMES, ROW_GUEST, ROW_GUEST_LAST = ROW_GUEST + 2,   /* + players 2 to 4's VrGuestName */
     ROW_TYPEHINT,   /* "Type, Enter" under the box typed into (GE32's) */
+    ROW_HOST_CODE, ROW_HOST_PLAYERS, ROW_HOST_MISSIONS, ROW_HOST_STOP, ROW_PLAYERNAME,
     ROW_SETTING = 2000,  /* + a settings table row (Voice) */
     ROW_LANGAME = 3000,  /* + a LAN game's index */
     ROW_RECENT = 4000    /* + a recent server's index */
@@ -100,6 +112,9 @@ static s32 s_codeLen;
 static char s_name[16];             /* the name typed: Your Name, or a guest's (TYPE_GUEST) */
 static s32 s_guest;                 /* the guest typed for, VrGuestName's index */
 static s32 s_typedHeld;             /* a box just closed: A, START and B wait to be let go (Return is A too) */
+static s32 s_hosting;               /* the Hosting page is up: the session keeps the folder open */
+static s32 s_hostedCoop;            /* co-op hosted from the folder: the party's first file select goes to Hosting */
+static s32 s_copiedFrames;          /* "copied" beside the code, a moment */
 static char s_address[64];
 static s32 s_addressLen;
 static s32 s_pointerRow = -1;
@@ -147,6 +162,7 @@ static void onlineFolderOpenAt(s32 sheet, const char *why)
     s_typing = TYPE_NONE;
     s_pointerRow = -1;
     s_handoff = GEVR_MPFOLDER_STAY;
+    s_hosting = 0;
     for (i = 0; i < ONLINE_SHEETS; i++) s_back[i] = ONLINE_PICK;
     s_back[ONLINE_PICK] = -1;
     s_cursor[sheet] = 0;
@@ -170,6 +186,21 @@ void gevrMpFolderOpenLocal(void)
 void gevrMpFolderOpenCoop(void) { onlineFolderOpenAt(ONLINE_COOP, "coop"); }
 /* Online Multiplayer (a match left, an invite, a link) */
 void gevrOnlineFolderOpen(void) { onlineFolderOpenAt(ONLINE_MAIN, "online"); }
+/* hosting online co-op (front.c: after the host's folder, back from its mission select) */
+void gevrMpFolderOpenHosting(void)
+{
+    onlineFolderOpenAt(ONLINE_HOSTING, "coop: hosting");
+    s_hosting = 1;
+    s_back[ONLINE_HOSTING] = -1;   /* PREVIOUS: the folders (onlineBack) */
+}
+
+s32 gevrMpFolderTakeHosting(void)
+{
+    const s32 was = s_hostedCoop;
+
+    s_hostedCoop = 0;
+    return was;
+}
 
 /* the box typed into */
 static char *onlineTypingBuf(void)
@@ -219,6 +250,7 @@ void gevrOnlineFolderClose(void)
     if (!s_open) return;
     onlineStopTyping();
     s_open = 0;
+    s_hosting = 0;
     vr_log("online: folder closed");
 }
 
@@ -278,6 +310,37 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             snprintf(info, infosize, "%s", msg[0] && !here ? msg
                      : here ? "The missions together; others join with START."
                             : "Host the missions; you pick them, friends join.");
+            break;
+        }
+        case ONLINE_HOSTING:
+        {
+            const char *code = netGetLobbyCode();
+            const s32 players = netGetLivePlayerCount();
+
+            /* no code: the lobby service is not reached (a game on the network still finds it) */
+            if (code != NULL && code[0]) snprintf(text, sizeof(text), "%s%s", code, s_copiedFrames > 0 ? "  copied" : "");
+            add(rows, &n, ROW_HOST_CODE, "Code:", code != NULL && code[0] ? text : "None", code == NULL || !code[0], 0);
+            snprintf(text, sizeof(text), "%d of %d", players, 4);
+            add(rows, &n, ROW_HOST_PLAYERS, "Players:", text, 0, 1);
+            add(rows, &n, ROW_VOICE, "Voice", NULL, 0, 1);
+            add(rows, &n, ROW_HOST_MISSIONS, "Choose the Mission", NULL, 0, 1);
+            add(rows, &n, ROW_HOST_STOP, "Stop Hosting", NULL, 0, 0);
+            *start = "START";
+            snprintf(info, infosize, "%d/4 - %s", players,
+                     code != NULL && code[0] ? "A on the code copies it - press START" : "press START");
+            break;
+        }
+        case ONLINE_PLAYERS:
+        {
+            const s32 host = netGetHostSlot();
+
+            for (i = 0; i < 8; i++)
+            {
+                const char *name = netGetSlotName(i);
+
+                if (name != NULL) add(rows, &n, ROW_PLAYERNAME, name, i == host ? "Host" : "", 0, 0);
+            }
+            snprintf(info, infosize, "Others join with the code, or from Open Games.");
             break;
         }
         case ONLINE_NAMES:
@@ -531,6 +594,24 @@ static void onlineChoose(const OnlineRow *r)
     {
         case ROW_PICK_COOP: onlineOpenSheet(ONLINE_COOP); break;
         case ROW_PICK_NAMES: onlineOpenSheet(ONLINE_NAMES); break;
+        case ROW_HOST_CODE:
+            inputCopyText(netGetLobbyCode());
+            s_copiedFrames = 150;
+            vr_log("coop: code %s copied", netGetLobbyCode());
+            break;
+        case ROW_HOST_PLAYERS: onlineOpenSheet(ONLINE_PLAYERS); break;
+        case ROW_HOST_MISSIONS:
+            vr_log("coop: to the missions");
+            gevrOnlineFolderClose();
+            s_handoff = GEVR_MPFOLDER_MISSIONS;
+            break;
+        case ROW_HOST_STOP:
+            /* every way a session ends: the goodbye, then a restart to the folder */
+            vr_log("coop: stop hosting");
+            gevrOnlineFolderClose();
+            gevrLeaveMatch();
+            break;
+        case ROW_PLAYERNAME: break;
         case ROW_GUEST:
         case ROW_GUEST + 1:
         case ROW_GUEST_LAST:
@@ -605,6 +686,15 @@ static void onlineChoose(const OnlineRow *r)
  * the recent server it is on) */
 static void onlineStart(const OnlineRow *rows, s32 count, s32 cursor)
 {
+    if (s_sheet == ONLINE_HOSTING || s_sheet == ONLINE_PLAYERS)
+    {
+        /* the party's mission select (front.c): the host drives it, the others follow */
+        frontPanelChosenSound();
+        vr_log("coop: to the missions");
+        gevrOnlineFolderClose();
+        s_handoff = GEVR_MPFOLDER_MISSIONS;
+        return;
+    }
     if (s_sheet == ONLINE_COOP && (s_coopHere || !gevrOnlineAvailable()))
     {
         /* couch co-op: the join page (front.c), then the party's mission select */
@@ -621,6 +711,7 @@ static void onlineStart(const OnlineRow *rows, s32 count, s32 cursor)
         VrMpMode = NET_MODE_COOP;
         vrSettingsSave();
         vr_log("online: host (mode %d)", VrMpMode);
+        s_hostedCoop = 1;
         gevrOnlineHost();
         return;
     }
@@ -628,6 +719,7 @@ static void onlineStart(const OnlineRow *rows, s32 count, s32 cursor)
     {
         frontPanelChosenSound();
         vr_log("online: host (mode %d)", VrMpMode);
+        s_hostedCoop = VrMpMode == NET_MODE_COOP;
         gevrOnlineHost();
         return;
     }
@@ -669,6 +761,13 @@ static s32 onlineBack(void)
     mpwatchPlayBeep();
     if (gevrOnlineJoining() && (s_sheet == ONLINE_MAIN || s_sheet == ONLINE_COOP)) gevrOnlineCancel();
     else if (s_back[s_sheet] >= 0) s_sheet = s_back[s_sheet];
+    else if (s_sheet == ONLINE_HOSTING)
+    {
+        /* the folders, as the party's mission select's PREVIOUS (front.c); still hosting */
+        gevrOnlineFolderClose();
+        s_handoff = GEVR_MPFOLDER_FILES;
+        return 0;
+    }
     else
     {
         gevrOnlineFolderClose();
@@ -726,7 +825,8 @@ static s32 onlineFolderTick(void)
     s32 click;
 
     if (!s_open) return -1;
-    if (gevrOnlineInSession())
+    if (s_copiedFrames > 0) s_copiedFrames--;
+    if (gevrOnlineInSession() && !s_hosting)
     {
         /* hosting or joined: the lobby, the match or the party's menus take over */
         gevrOnlineFolderClose();
@@ -858,7 +958,8 @@ static s32 onlineFolderTick(void)
 Gfx *gevrOnlineFolderDraw(Gfx *DL)
 {
     static const char *const titles[ONLINE_SHEETS] = { "Online Multiplayer", "Host a Game", "Open Games", "Join with a Code", "Voice",
-                                                       "LAN Games", "Join by Address", NULL, "Coop Campaign", "Names" };
+                                                       "LAN Games", "Join by Address", NULL, "Coop Campaign", "Names",
+                                                       "Hosting", "Players" };
     OnlineRow rows[ONLINE_ROWS];
     FrontOptionRow shown[ONLINE_ROWS];
     const char *start;

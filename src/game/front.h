@@ -452,10 +452,16 @@ enum {
     GEVR_MPFOLDER_STAY = 0,
     GEVR_MPFOLDER_MATCH = 1,  /* hosted or joined: the lobby, the match or the party's menus next */
     GEVR_MPFOLDER_LOCAL = 2,  /* Local Multiplayer: the join page, versus */
-    GEVR_MPFOLDER_COUCH = 3   /* Coop Campaign on this screen: the join page, co-op */
+    GEVR_MPFOLDER_COUCH = 3,  /* Coop Campaign on this screen: the join page, co-op */
+    GEVR_MPFOLDER_MISSIONS = 4,   /* hosting co-op, START: the party's mission select */
+    GEVR_MPFOLDER_FILES = 5       /* hosting co-op, PREVIOUS: the folders (the save played) */
 };
 void gevrMpFolderOpen(void);
 void gevrMpFolderOpenCoop(void);
+/* hosting online co-op: its page (the code, the players, voice, stop), before the missions */
+void gevrMpFolderOpenHosting(void);
+/* once, after a co-op game hosted from the folder: the party's first file select goes to it */
+s32 gevrMpFolderTakeHosting(void);
 #endif
 
 #endif

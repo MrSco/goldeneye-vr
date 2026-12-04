@@ -12,6 +12,8 @@
 #include "gevr_spectator.h"
 #include <string.h>
 #include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <ctype.h>
 #include <SDL.h>
 #include <PR/ultratypes.h>
@@ -6639,6 +6641,32 @@ void inputClearClipboard(void)
         SDL_free(clipboardText);
         clipboardText = NULL;
     }
+}
+
+/* the system's clipboard gets text (a lobby's code): the browser's on the web, which
+ * SDL's does not reach (web_host.c gevrWebCopyText: navigator.clipboard) */
+void inputCopyText(const char *text)
+{
+    const char *testFile = getenv("GEVR_TEST_CLIPBOARD");   /* a test's: the owner's clipboard left alone */
+
+    if (text == NULL || text[0] == 0) return;
+    if (testFile != NULL && testFile[0])
+    {
+        FILE *f = fopen(testFile, "wb");
+
+        if (f != NULL)
+        {
+            fputs(text, f);
+            fclose(f);
+        }
+        return;
+    }
+#ifdef GEVR_WEB
+    extern void gevrWebCopyText(const char *text);
+    gevrWebCopyText(text);
+#else
+    SDL_SetClipboardText(text);
+#endif
 }
 
 const char *inputGetClipboard(void)
