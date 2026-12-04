@@ -637,6 +637,18 @@ static s32 gevrBotAmmo(struct player *pl, s32 item)
 }
 
 /*
+ * Dab's Mod's knife rule (botinv.c botinvTick): a bot with two or more
+ * throwing knives throws them from range rather than closing to stab, and
+ * keeps its distance as with a gun (the knife's throw is its DEFAULT
+ * distance config). With the last one it closes in as before.
+ */
+static s32 gevrBotThrowsKnife(struct player *pl, GevrBot *bot)
+{
+    return bot->weapon == ITEM_THROWKNIFE && pl->hands[GUNRIGHT].weaponnum == ITEM_THROWKNIFE &&
+           gevrBotAmmo(pl, ITEM_THROWKNIFE) >= 2;
+}
+
+/*
  * PD's botinvTick, simplified to GoldenEye's one inventory: the best scored
  * gun it has with ammo, swapped in the game's own way (the draw animation
  * plays), not again for a second.
@@ -695,6 +707,25 @@ static s32 gevrBotCanFire(struct player *pl, GevrBot *bot)
                                hand->weapon_action_state <= GUN_ANIM_STATE_RELOAD_RAISE))
     {
         return FALSE;
+    }
+    /* Thrown items leave the hand when the trigger is let go (gunfire.c:
+     * THROWKNIFE_DRAW waits for the release; a grenade in TRIGGER_PRESS
+     * cooks until it, or goes off in the hand after four seconds), and each
+     * is a one-round magazine the next fills once the trigger is up. Bots
+     * held the trigger: knives stood drawn back for good (Oddjob Hats,
+     * 2026-12-04: 7 bots, 1 kill in 75 s) and grenades blew up their
+     * throwers. Wound up, the bot lets go. */
+    if ((item == ITEM_THROWKNIFE || item == ITEM_GRENADE) &&
+        (hand->weapon_ammo_in_magazine <= 0 ||
+         hand->weapon_action_state == (item == ITEM_THROWKNIFE ? GUN_ANIM_STATE_THROWKNIFE_DRAW
+                                                                : GUN_ANIM_STATE_TRIGGER_PRESS)))
+    {
+        return FALSE;
+    }
+    if (gevrBotThrowsKnife(pl, bot) && bot->target >= 0 && bot->distance[bot->target] > 200.0f &&
+        bot->distance[bot->target] < 1500.0f)
+    {
+        return TRUE;
     }
     if (item <= ITEM_KNIFE || gevrBotWeaponPref(item)->distconfig == BOT_DISTCFG_CLOSE)
     {
@@ -874,9 +905,10 @@ static void gevrBotFlee(s32 slot, struct player *pl, GevrBot *bot)
 }
 
 /* PD's botcmdTickDistMode (botcmd.c), the distances by the gun in hand */
-static s32 gevrBotDistMode(GevrBot *bot, s32 diff)
+static s32 gevrBotDistMode(struct player *pl, GevrBot *bot, s32 diff)
 {
-    const f32 *limits = s_distconfigs[gevrBotWeaponPref(bot->weapon)->distconfig];
+    const f32 *limits = s_distconfigs[gevrBotThrowsKnife(pl, bot) ? BOT_DISTCFG_DEFAULT
+                                                                  : gevrBotWeaponPref(bot->weapon)->distconfig];
     f32 mindist = limits[0];
     f32 maxdist = limits[1];
     f32 dist = bot->distance[bot->target];
@@ -1313,7 +1345,7 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
     else if (bot->target >= 0)
     {
         struct player *op = g_playerPointers[bot->target];
-        s32 mode = gevrBotDistMode(bot, diff);
+        s32 mode = gevrBotDistMode(pl, bot, diff);
 
         if (bot->targetinsight)
         {

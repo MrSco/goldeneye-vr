@@ -7,7 +7,11 @@ out: a Gun Game bot emptied the launcher and reloaded it for four minutes
 (2026-12-03). gevrUnseenHandFire (lv.c gevrViewPass) launches theirs.
 
 For each such item, Practice against seven bots on Bunker II with only it on the pads:
-the bots launch that item ("bots: slot N launches item I") and a bot kills.
+the bots launch that item ("bots: slot N launches item I"), one of them a third
+time, and a bot kills. The third launch guards the hand coming back ready: the
+throwing knife leaves the hand when the trigger is let go, and bots holding it
+stood with the knife drawn back after their first (Oddjob Hats, 2026-12-04;
+the first alone passed, a knife picked up resetting the hand now and then).
 The copies run side by side (Practice hosts on a port of its own).
 
 Needs a PC build and the ROM, found as test_split_playtest.py finds them.
@@ -71,10 +75,13 @@ def main():
         own = gevr.read_text(errors='replace') if gevr.exists() else ''
         launchers = sorted({int(s) for s, i in re.findall(r'bots: slot (\d+) launches item (\d+)', own)
                             if int(i) == ids[item]})
+        thirds = sorted({int(s) for s, i in re.findall(r'bots: slot (\d+) launched item (\d+) a third time', own)
+                         if int(i) == ids[item]})
         kills = [(int(a), int(b)) for a, b in re.findall(r'net: kill: player (\d+) killed player (\d+)', own)]
         bot_kills = [k for k in kills if k[0] != 0 and k[0] != k[1]]
-        ok = 'practice: start' in log and len(launchers) >= 2 and bot_kills
-        print(('PASS ' if ok else 'FAIL ') + f'{item}: bots {launchers} launched {item}, {len(bot_kills)} bot kill(s)'
+        ok = 'practice: start' in log and len(launchers) >= 2 and thirds and bot_kills
+        print(('PASS ' if ok else 'FAIL ') + f'{item}: bots {launchers} launched {item}, bots {thirds} a third time, '
+              f'{len(bot_kills)} bot kill(s)'
               + ('' if 'practice: start' in log else f' (Practice not started, exit {code})'), flush=True)
         if not ok:
             failed.append(item)

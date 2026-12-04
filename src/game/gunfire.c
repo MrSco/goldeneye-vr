@@ -635,14 +635,23 @@ void gevrUnseenHandFire(GUNHAND handnum)
     hand->field_B58.z = hand->throw_item_pos_related.m[3][2];
     if (gunLaunchHandProjectile(handnum, item))
     {
-        /* once per player and item (test_bot_projectiles.py reads it) */
+        /* the first and the third per player and item (test_bot_projectiles.py
+         * reads both: a third shows the hand ready again, which a bot holding
+         * a throwing knife drawn back never was) */
         static u8 s_said[MAX_PLAYER_COUNT][ITEM_IDS_MAX];
         const s32 slot = get_cur_playernum();
 
-        if (slot >= 0 && slot < MAX_PLAYER_COUNT && item >= 0 && item < ITEM_IDS_MAX && !s_said[slot][item])
+        if (slot >= 0 && slot < MAX_PLAYER_COUNT && item >= 0 && item < ITEM_IDS_MAX && s_said[slot][item] < 3)
         {
-            s_said[slot][item] = 1;
-            sysLogPrintf(LOG_NOTE, "bots: slot %d launches item %d", slot, item);
+            s_said[slot][item]++;
+            if (s_said[slot][item] == 1)
+            {
+                sysLogPrintf(LOG_NOTE, "bots: slot %d launches item %d", slot, item);
+            }
+            else if (s_said[slot][item] == 3)
+            {
+                sysLogPrintf(LOG_NOTE, "bots: slot %d launched item %d a third time", slot, item);
+            }
         }
     }
 }
