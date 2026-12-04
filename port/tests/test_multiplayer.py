@@ -19,7 +19,7 @@ from gevr_testcc import host_libc  # the C library's bcopy, not os.h's, where it
 
 ROOT = Path(__file__).resolve().parents[2]
 SDK_SHA = "4a0aa5ec1176f38f0b0993a37c2259d9e86f27e22d5e24f83ec4c3cb9a1d5449"
-CACHE = Path(tempfile.gettempdir())
+CACHE = Path(os.environ.get("GEVR_TEST_CACHE") or tempfile.gettempdir())   # kept from run to run (gevr_run_tests)
 ARCHIVE = CACHE / "gevr-steamaudio-4.8.1.zip"
 NATIVE = CACHE / "gevr-steamaudio-test"
 WINDOWS = os.name == "nt"

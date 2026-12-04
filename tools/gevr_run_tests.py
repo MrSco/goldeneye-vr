@@ -35,6 +35,57 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 GAME_PORT_MARK = "# gevr_run_tests: hosts on the game's port"
+SYSTEM_TEMP = tempfile.gettempdir()
+
+
+def run_env(env, folder):
+    """A test's variables: its own temp folder (deleted when it passes; 25 tests' mkdtemp
+    run folders were never deleted and filled the disk, 201 GB on 2026-12-04), and the
+    system's for what is kept from run to run (GEVR_TEST_CACHE: test_multiplayer's
+    Steam Audio download)"""
+    return dict(env, TEMP=str(folder), TMP=str(folder), TMPDIR=str(folder), GEVR_TEST_CACHE=SYSTEM_TEMP)
+
+
+def is_link(path):
+    """a symlink or a Windows junction: removed, never followed"""
+    return os.path.islink(path) or (hasattr(os.path, "isjunction") and os.path.isjunction(path))
+
+
+def remove_run_folder(path):
+    """Delete a test's temp folder. A link in it (test_death_texture_memory and the Bean
+    tests link the real XBLA files and HD pack in as junctions) goes as a link: followed,
+    the delete would empty the assets. What can't go (a file a game still holds) is
+    returned."""
+    left = []
+
+    def clear(folder):
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                p = entry.path
+                try:
+                    if is_link(p):
+                        try:
+                            os.rmdir(p)
+                        except OSError:
+                            os.unlink(p)
+                    elif entry.is_dir(follow_symlinks=False):
+                        clear(p)
+                        os.rmdir(p)
+                    else:
+                        try:
+                            os.unlink(p)
+                        except PermissionError:   # read-only
+                            os.chmod(p, 0o666)
+                            os.unlink(p)
+                except OSError as e:
+                    left.append(f"{p}: {e}")
+
+    try:
+        clear(path)
+        os.rmdir(path)
+    except OSError as e:
+        left.append(f"{path}: {e}")
+    return left
 
 
 class GamePort:
@@ -175,21 +226,23 @@ def main():
         return run_one(test, log, time.monotonic())
 
     def run_one(test, log, start):
+        folder = Path(tempfile.mkdtemp(prefix=f"gevr-run-{test.stem[5:]}-"))
         with open(log, "wb") as out:
             try:
-                rc = subprocess.run([sys.executable, str(test)], cwd=ROOT, env=env, stdout=out,
+                rc = subprocess.run([sys.executable, str(test)], cwd=ROOT, env=run_env(env, folder), stdout=out,
                                     stderr=subprocess.STDOUT, timeout=args.timeout).returncode
             except subprocess.TimeoutExpired:
                 rc = "timeout"
-        return test.stem, rc, time.monotonic() - start, log
+        return test.stem, rc, time.monotonic() - start, log, folder
 
     failed = []
     print(f"{len(tests)} tests, {args.jobs} at a time; logs in {logs}")
     with ThreadPoolExecutor(args.jobs) as pool:
-        for name, rc, secs, log in pool.map(run, tests):
+        for name, rc, secs, log, folder in pool.map(run, tests):
             skips = skipped(log) if rc == 0 else []
             if rc == 0 and not skips:
-                print(f"  ok    {name} ({secs:.0f} s)")
+                left = remove_run_folder(folder)
+                print(f"  ok    {name} ({secs:.0f} s)" + (f"; {len(left)} left in {folder}" if left else ""))
                 continue
             if rc == 0:
                 print(f"  {'skip' if args.allow_skips else 'SKIP'}  {name} ({secs:.0f} s): " + "; ".join(skips)[:300])
@@ -201,6 +254,7 @@ def main():
             tail = log.read_bytes().decode("utf-8", "replace").splitlines()[-8:]
             for line in tail:
                 print("        " + line[:200])
+            print(f"        its temp folder is kept: {folder}")
     print(f"{len(tests) - len(failed)} passed, {len(failed)} failed" + (": " + " ".join(failed) if failed else ""))
     return min(len(failed), 100)
 
