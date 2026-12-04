@@ -204,11 +204,24 @@ void gevrHouseSetupLevel(void)
  * (gevrHouseToWorld), so this is the head's own spot; only in a Your House round. */
 extern int netRoundHouse(void);
 extern int vr_mr_head_play(float out[3]);
+/* the headset in a VR house round, in house metres (the play space's); the flat build's
+ * virtual Diorama head does not count. The game's own stereo test (bondview2.c
+ * gevrStereoFrame's want), less the frame being in the level: Horde picks its pads during
+ * the load, while the lobby is still on the screen. */
+static s32 houseHeadPlay(float head[3])
+{
+    extern int VrPlayMode;                  /* vr_settings: 1 = stereo gameplay */
+    extern int gevrVrReady(void);           /* vr_openxr.cpp */
+    extern int gevrLocalViewCount(void);
+    return VrPlayMode != 0 && gevrVrReady() && gevrLocalViewCount() == 1
+        && netRoundHouse() && vr_mr_head_play(head);
+}
+
 s32 gevrHouseHeadWorld(f32 out[3])
 {
     const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
     float head[3];
-    if (!pl || !netRoundHouse() || !vr_mr_head_play(head)) return 0;
+    if (!pl || !houseHeadPlay(head)) return 0;
     gevrHouseToWorld(pl, head, out);
     return 1;
 }
@@ -245,6 +258,25 @@ s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpaw
             if (nearest > bestNear) { bestNear = nearest; best = f; }
         }
         s = floorPads[0]; floorPads[0] = floorPads[best]; floorPads[best] = s;
+    }
+    /* in VR Bond is where the player stands (bondview2.c gevrHouseHeadSeat): the start is
+     * the floor pad under the headset, so Horde's reachable pads count from his real room */
+    {
+        float head[3];
+        if (floors > 1 && houseHeadPlay(head)) {
+            s32 best = 0, f, s;
+            float bestD = 1e30f;
+            for (f = 0; f < floors; f++) {
+                const GevrHousePad *a = &hp->pads[floorPads[f] - s_firstPad];
+                /* the floor below the head, not one upstairs from it: height counts 4x */
+                float dx = a->x - head[0], dy = 4.0f * (head[1] - 1.0f - a->y), dz = a->z - head[2];
+                float d = dx * dx + dy * dy + dz * dz;
+                if (d < bestD) { bestD = d; best = f; }
+            }
+            s = floorPads[0]; floorPads[0] = floorPads[best]; floorPads[best] = s;
+            sysLogPrintf(LOG_NOTE, "house: the headset stands in house room %d; Horde counts from there",
+                         hp->pads[floorPads[0] - s_firstPad].room);
+        }
     }
     /* just inside the ways in: the floor pads they link to, each once */
     for (i = 0; i < spawns; i++) {
