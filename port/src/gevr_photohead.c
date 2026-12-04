@@ -35,6 +35,8 @@
 
 extern bool netIsActive(void);   /* net_core.c; bool is s32 here and there (bondtypes.h) */
 extern int netLocalSeatOfSlot(int slot);   /* net_core.h */
+extern int VrOthersFaces;   /* vr_settings.cpp: others' photos drawn (FACE's Others' faces), 1 by default */
+extern int VrMpOutfit[4], VrMpHead[4];   /* vr_settings.cpp: each seat's look (gevr_look.c) */
 
 #define PH_MAX_HEADS 32       /* head files indexed: the players', the previews' */
 #define PH_MAX_LISTS 8        /* a head's lists */
@@ -60,9 +62,9 @@ struct phTri {
 struct phList {
 	ModelNode *node;
 	const Gfx *orig[2];               /* the primary and secondary as the head file has them */
-	Gfx *made[2][GEVR_PHOTO_SEATS];   /* the copies with the photos */
-	Vtx *vtx[2][GEVR_PHOTO_SEATS];
-	u32 version[2][GEVR_PHOTO_SEATS];
+	Gfx *made[2][GEVR_PHOTO_IDS];   /* the copies with the photos */
+	Vtx *vtx[2][GEVR_PHOTO_IDS];
+	u32 version[2][GEVR_PHOTO_IDS];
 };
 
 struct phHead {
@@ -201,7 +203,7 @@ static void phFreeHead(struct phHead *h)
 {
 	for (int i = 0; i < h->nlists; i++)
 		for (int k = 0; k < 2; k++)
-			for (int s = 0; s < GEVR_PHOTO_SEATS; s++) {
+			for (int s = 0; s < GEVR_PHOTO_IDS; s++) {
 				free(h->lists[i].made[k][s]);
 				free(h->lists[i].vtx[k][s]);
 			}
@@ -459,9 +461,40 @@ static Gfx *phBuild(struct phHead *h, struct phList *l, int k, s32 seat)
 	return out;
 }
 
-/* the seat whose photos the chr's player wears on their head (gevr_photohead.c): a
- * player of this screen's seats (online, a local slot's seat) in the Custom head,
- * on an outfit without its own head; -1 for anyone else */
+/* the photos a player's are (gevr_photo.h ids): a seat of this screen's (online,
+ * a local slot's seat), else another player's as the match connection brought
+ * them while Others' faces shows them (step 6c); -1 none */
+s32 gevrPhotoIdOfPlayer(s32 player)
+{
+	s32 seat;
+
+	if (player < 0 || player >= GEVR_PHOTO_OTHERS)
+		return -1;
+	if (!netIsActive())
+		return player < GEVR_PHOTO_SEATS ? player : -1;
+	seat = netLocalSeatOfSlot(player);
+	if (seat >= 0)
+		return seat < GEVR_PHOTO_SEATS ? seat : -1;
+	return VrOthersFaces ? GEVR_PHOTO_OTHER(player) : -1;
+}
+
+/* what the match connection carries of a seat's photos (net_core.c, step 6c): only
+ * while the seat's player wears them, the Custom head on an outfit without its own
+ * (a photo nobody sees here goes nowhere): the photos' version (never 0), or 0 */
+u32 gevrPhotoShared(s32 seat)
+{
+	u32 version;
+
+	if (!GEVR_PHOTO_IS_SEAT(seat) || VrMpHead[seat] != 0 || gevrLookOutfitHasHead(VrMpOutfit[seat]))
+		return 0;
+	if (!gevrPhotoHas(seat, GEVR_PHOTO_FRONT) && !gevrPhotoHas(seat, GEVR_PHOTO_SIDE))
+		return 0;
+	version = gevrPhotoVersion(seat);
+	return version ? version : 1;
+}
+
+/* the photos the chr's player wears on their head: theirs (gevrPhotoIdOfPlayer)
+ * in the Custom head, on an outfit without its own head; -1 for anyone else */
 s32 gevrPhotoHeadChrSeat(struct ChrRecord *chr)
 {
 	s32 i;
@@ -474,7 +507,7 @@ s32 gevrPhotoHeadChrSeat(struct ChrRecord *chr)
 		s32 seat;
 
 		if (!g_playerPointers[i] || !g_playerPointers[i]->prop || g_playerPointers[i]->prop->chr != chr) continue;
-		seat = netIsActive() ? netLocalSeatOfSlot(i) : i < 4 ? i : -1;
+		seat = gevrPhotoIdOfPlayer(i);
 		if (seat < 0) return -1;
 		gevrLookOf(i, &outfit, &head);
 		return head == 0 && !gevrLookOutfitHasHead(outfit) ? seat : -1;
@@ -505,7 +538,7 @@ void *gevrPhotoHeadGdl(void *nodep, void *modelp, void *current, int secondary)
 	if (!node || !current || !node->Data)
 		return current;
 	seat = phSeatOf(model);
-	if (seat < 0 || seat >= GEVR_PHOTO_SEATS || !gevrPhotoSeat(seat))
+	if (seat < 0 || seat >= GEVR_PHOTO_IDS || !gevrPhotoSeat(seat))
 		return current;
 	for (int i = 0; i < PH_MAX_HEADS && !l; i++)
 		for (int j = 0; s_heads[i].header && j < s_heads[i].nlists; j++)
@@ -522,6 +555,9 @@ void *gevrPhotoHeadGdl(void *nodep, void *modelp, void *current, int secondary)
 		free(l->made[k][seat]);
 		l->made[k][seat] = phBuild(h, l, k, seat);
 		l->version[k][seat] = gevrPhotoVersion(seat);
+		if (l->made[k][seat])
+			sysLogPrintf(LOG_NOTE, "photohead: a head wears photos %d (%s)", seat,
+			             GEVR_PHOTO_IS_OTHER(seat) ? "another player's" : "this screen's");
 	}
 	return l->made[k][seat] ? l->made[k][seat] : current;
 }
@@ -541,12 +577,12 @@ void *gevrPhotoHeadGdl(void *nodep, void *modelp, void *current, int secondary)
 struct phOverlay {
 	const void *key;
 	float lo[3], hi[3];
-	Gfx *gdl[GEVR_PHOTO_SEATS];
-	Vtx *vtx[GEVR_PHOTO_SEATS];
-	int *src[GEVR_PHOTO_SEATS];   /* each photo corner's corner of the head, -1 - it where it moves */
-	int ncmd[GEVR_PHOTO_SEATS], nvtx[GEVR_PHOTO_SEATS], nmoving[GEVR_PHOTO_SEATS];
-	u32 version[GEVR_PHOTO_SEATS];
-	u8 built[GEVR_PHOTO_SEATS];
+	Gfx *gdl[GEVR_PHOTO_IDS];
+	Vtx *vtx[GEVR_PHOTO_IDS];
+	int *src[GEVR_PHOTO_IDS];   /* each photo corner's corner of the head, -1 - it where it moves */
+	int ncmd[GEVR_PHOTO_IDS], nvtx[GEVR_PHOTO_IDS], nmoving[GEVR_PHOTO_IDS];
+	u32 version[GEVR_PHOTO_IDS];
+	u8 built[GEVR_PHOTO_IDS];
 };
 
 static struct phOverlay s_overlays[PH_MAX_OVERLAYS];
@@ -556,7 +592,7 @@ static int s_nextOverlay;
 
 static void phOverlayFree(struct phOverlay *o)
 {
-	for (int s = 0; s < GEVR_PHOTO_SEATS; s++) {
+	for (int s = 0; s < GEVR_PHOTO_IDS; s++) {
 		free(o->gdl[s]);
 		free(o->vtx[s]);
 		free(o->src[s]);
@@ -680,7 +716,7 @@ void *gevrPhotoHeadOverlay(void *modelp, const void *key, const float (*corner)[
 	struct phOverlay *o = NULL;
 	const s32 seat = phSeatOf((Model *)modelp);
 
-	if (!key || !corner || !like || !moves || ntris <= 0 || seat < 0 || seat >= GEVR_PHOTO_SEATS || !gevrPhotoSeat(seat))
+	if (!key || !corner || !like || !moves || ntris <= 0 || seat < 0 || seat >= GEVR_PHOTO_IDS || !gevrPhotoSeat(seat))
 		return NULL;
 	for (int i = 0; i < PH_MAX_OVERLAYS && !o; i++)
 		if (s_overlays[i].key == key)

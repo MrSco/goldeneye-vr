@@ -61,7 +61,10 @@ themselves (a pick only if it stays even), the match's music (Practice's
 Music row, the host's SOUNDTRACK: the level's own, Random, or one of GoldenEye's
 43 multiplayer tracks; a new match config byte), a player's look (the Face
 page's Head and Outfit over the character, a 3D preview, the look in the lobby
-slot and NET_MSG_LOBBY_LOOK). Next: photos (docs/in-game-launcher.md 6b).
+slot and NET_MSG_LOBBY_LOOK), photos on the head and portrait (FACE's Front and
+Side photo; synced by Drive and iCloud) and over the match connection
+(NET_MSG_LOBBY_PHOTO, 74), Others' faces Show/Hide. Next: delete the launcher
+frame (docs/in-game-launcher.md step 5).
 
 **Not headset-verified in 0.5.34:** the VR spectator's beam, statue hold and
 arms (the arm has one open pose, no grip curl; Bean's HD arm may keep the

@@ -88,6 +88,7 @@ extern int netVoiceCaptureFailed(void);
 #include "net_game.h"
 #include "gevr_mpoptions.h"
 #include "gevr_mpmusic.h"
+#include "gevr_photohead.h"   /* gevrPhotoIdOfPlayer: a player's photo on their portrait */
 #include "assets/obseg/text/LtitleE.h"
 #include "../../port/vr/gevr_pause_menu.h"
 #include "glass.h"
@@ -1013,8 +1014,9 @@ static void gevrCharSelShowFor(s32 slot, s32 whose)
     s_charSelFor[slot] = whose;
     frontCharSelectBegin(slot, gevrNetSlotChr(whose), netCharacterCount());
     frontCharSelectSetWhose(slot, whose == slot ? NULL : netGetSlotName(whose), bots > 0);
-    /* a player of this screen: their front photo on the character they have (a bot's, another's: none) */
-    frontCharSelectSetPhotoSeat(slot, netIsActive() ? netLocalSeatOfSlot(whose) : whose < 4 ? whose : -1);
+    /* the player's front photo on the character they have: a seat of this screen's, or
+     * another's as the match brought it (Others' faces: Show; a bot has none) */
+    frontCharSelectSetPhotoSeat(slot, gevrPhotoIdOfPlayer(whose));
 }
 
 /* the seat's own or a bot's, the next one dir (1 down, -1 up) round the slots */

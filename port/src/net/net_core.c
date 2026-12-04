@@ -32,6 +32,9 @@
 #include "snd.h"
 #include "system.h"
 #include "gevr_romlayout.h"   /* the campaign: the content check and co-op in a hack (gevrCampaignCoop) */
+#include "gevr_photo.h"       /* players' photos (step 6c): packed to send, set as they arrive */
+#include "gevr_photohead.h"   /* gevrPhotoShared: what of a seat's photos goes */
+#include "net_photo.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -124,6 +127,8 @@ static int s_look_asked[GEVR_MAX_LOCAL_PLAYERS] = { -1, -1, -1, -1 };   /* netSy
 struct netbuf;
 static void netReceiveLobbyLook(ENetPeer *peer, int slot_id, struct netbuf *buf, size_t size);
 static void netSyncLocalLooks(void);
+static void netReceiveLobbyPhoto(ENetPeer *peer, int slot_id, const uint8_t *data, size_t size);
+static void netPhotoResetAll(void);
 static NetLocalSeatConfig s_local_seat_cfg[GEVR_MAX_LOCAL_PLAYERS];
 static char s_local_guest_notice[96];
 
@@ -1578,6 +1583,7 @@ bool netResolveHost(const char *name, char *ip, size_t cap) {
 }
 
 void netDisconnect(void) {
+    netPhotoResetAll();
     s_couch_coop = false;
     s_practice = false;
     netClearHostHits();s_combat_epoch=0;memset(s_clock_sync,0,sizeof(s_clock_sync));
@@ -6287,6 +6293,9 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
         case NET_MSG_LOBBY_LOOK:
             netReceiveLobbyLook(peer, slot_id, &buf, size);
             break;
+        case NET_MSG_LOBBY_PHOTO:
+            netReceiveLobbyPhoto(peer, slot_id, data, size);
+            break;
         case NET_MSG_LOBBY_LOADOUT: {
             /* a player's four spawn guns (config.loadouts); the lobby state carries them */
             if (!netIsHost() || size != 12) break;
@@ -7755,9 +7764,141 @@ static void netSyncLocalLooks(void) {
     }
 }
 
+/*
+ * Players' photos (docs/in-game-launcher.md step 6c, net_photo.h): each machine
+ * packs its seats' (only while they wear them, gevrPhotoShared) into s_photo at
+ * their slots; a client sends its own to the host, the host sends every slot's to
+ * each peer but the peer's own, and a slot that leaves goes as a removal. Every
+ * machine keeps them all (a new host after a migration has them to send) and sets
+ * the others' for drawing (gevrPhotoOtherSet); none are saved, a server's either.
+ */
+static NetPhoto s_photo[GEVR_MAX_PLAYERS];
+static uint32_t s_photo_local_ver[GEVR_MAX_LOCAL_PLAYERS];   /* gevrPhotoShared at the last pack */
+static int s_photo_local_slot[GEVR_MAX_LOCAL_PLAYERS] = { -1, -1, -1, -1 };
+static uint32_t s_photo_up[GEVR_MAX_LOCAL_PLAYERS];          /* a client: the id each seat's last went up as */
+static ENetPeer *s_photo_up_peer;                            /* ... to this host */
+static uint32_t s_photo_sent[GEVR_MAX_PLAYERS][GEVR_MAX_PLAYERS];   /* the host: [peer's index][slot] id sent */
+static ENetPeer *s_photo_sent_peer[GEVR_MAX_PLAYERS];
+static int s_photo_chunks_sent;                              /* tests: chunks sent since the start */
+
+static void netPhotoResetAll(void) {
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) netPhotoClear(&s_photo[i]);
+    memset(s_photo_local_ver, 0, sizeof(s_photo_local_ver));
+    for (int i = 0; i < GEVR_MAX_LOCAL_PLAYERS; i++) s_photo_local_slot[i] = -1;
+    memset(s_photo_up, 0, sizeof(s_photo_up));
+    s_photo_up_peer = NULL;
+    memset(s_photo_sent, 0, sizeof(s_photo_sent));
+    memset(s_photo_sent_peer, 0, sizeof(s_photo_sent_peer));
+    gevrPhotoOthersClear();
+}
+
+/* a slot's photo as it is now, for drawing here (not this machine's own seats', nor on a server) */
+static void netPhotoApply(int slot) {
+    if (s_dedicated || netLocalSeatOfSlot(slot) >= 0) return;
+    gevrPhotoOtherSet(slot, s_photo[slot].id ? s_photo[slot].data : NULL, s_photo[slot].id ? (s32)s_photo[slot].size : 0,
+                      s_photo[slot].halves);
+    NET_LOG("photo: slot %d %s (%u bytes)", slot, s_photo[slot].id ? "arrived" : "removed", (unsigned)s_photo[slot].size);
+}
+
+struct netPhotoTo { ENetPeer *peer; int slot; };
+static void netPhotoPut(void *ctx, const uint8_t *chunk, uint32_t size) {
+    const struct netPhotoTo *to = (const struct netPhotoTo *)ctx;
+    u8 raw[8 + NET_PHOTO_HEAD + NET_PHOTO_CHUNK];
+    struct netbuf buf = { .data = raw, .size = sizeof(raw) };
+    netbufStartWrite(&buf);
+    netbufWriteU32(&buf, GEVR_NET_MAGIC);
+    netbufWriteU16(&buf, GEVR_NET_VERSION);
+    netbufWriteU8(&buf, NET_MSG_LOBBY_PHOTO);
+    netbufWriteU8(&buf, (uint8_t)to->slot);
+    netbufWriteData(&buf, chunk, size);
+    if (buf.error) return;
+    enet_peer_send(to->peer, NET_CHAN_RELIABLE, enet_packet_create(buf.data, buf.wp, ENET_PACKET_FLAG_RELIABLE));
+    s_photo_chunks_sent++;
+}
+static void netPhotoSendTo(ENetPeer *peer, int slot) {
+    struct netPhotoTo to = { peer, slot };
+    netPhotoChunks(&s_photo[slot], netPhotoPut, &to);
+}
+
+/* a slot's photo, a chunk at a time: a client's own to the host, the host's relay to a client */
+static void netReceiveLobbyPhoto(ENetPeer *peer, int slot_id, const uint8_t *data, size_t size) {
+    uint32_t id, total, offset, len;
+    uint8_t halves;
+    const uint8_t *bytes;
+    if (size < 8 || slot_id < 0 || slot_id >= s_max_players) return;
+    if (!netPhotoReadChunk(data + 8, (uint32_t)(size - 8), &id, &total, &offset, &halves, &bytes, &len)) return;
+    if (netIsHost() ? !netPeerOwnsSlot(peer, slot_id) : (peer != s_server_peer || netLocalSeatOfSlot(slot_id) >= 0)) return;
+    const int r = netPhotoChunk(&s_photo[slot_id], id, total, offset, halves, bytes, len);
+    if (r < 0) NET_ERR("photo: slot %d's chunk at %u refused", slot_id, (unsigned)offset);
+    if (r == 1) netPhotoApply(slot_id);
+}
+
+static void netSyncLocalPhotos(void) {
+    const bool host = netIsHost() && (s_state == NET_STATE_HOSTING_LOBBY || s_state == NET_STATE_INGAME);
+    const bool client = !netIsHost() && s_server_peer && (s_state == NET_STATE_CLIENT_LOBBY || s_state == NET_STATE_INGAME);
+    if (!host && !client) return;
+    /* this machine's seats: packed again when what goes changes */
+    for (int seat = 0; seat < s_local_count && seat < GEVR_MAX_LOCAL_PLAYERS && !s_dedicated; seat++) {
+        const int slot = netSlotOfLocalSeat(seat);
+        if (slot < 0 || slot >= GEVR_MAX_PLAYERS) continue;
+        const uint32_t ver = gevrPhotoShared(seat);
+        if (ver == s_photo_local_ver[seat] && slot == s_photo_local_slot[seat]) continue;
+        const int was = s_photo_local_slot[seat];
+        if (was >= 0 && was != slot && was < GEVR_MAX_PLAYERS && netLocalSeatOfSlot(was) < 0) netPhotoClear(&s_photo[was]);
+        s_photo_local_ver[seat] = ver;
+        s_photo_local_slot[seat] = slot;
+        u8 *packed = NULL;
+        s32 packed_size = 0;
+        u8 halves = 0;
+        if (ver && gevrPhotoPack(seat, &packed, &packed_size, &halves)) {
+            netPhotoTake(&s_photo[slot], packed, (uint32_t)packed_size, halves);
+            NET_LOG("photo: seat %d (slot %d) packed, %d bytes", seat, slot, (int)packed_size);
+        } else {
+            netPhotoClear(&s_photo[slot]);
+        }
+        free(packed);
+    }
+    if (client) {
+        if (s_photo_up_peer != s_server_peer) {   /* a new host (a migration): it hears them again */
+            s_photo_up_peer = s_server_peer;
+            memset(s_photo_up, 0, sizeof(s_photo_up));
+        }
+        for (int seat = 0; seat < s_local_count && seat < GEVR_MAX_LOCAL_PLAYERS; seat++) {
+            const int slot = netSlotOfLocalSeat(seat);
+            if (slot < 0 || slot >= GEVR_MAX_PLAYERS || s_photo_up[seat] == s_photo[slot].id) continue;
+            s_photo_up[seat] = s_photo[slot].id;
+            netPhotoSendTo(s_server_peer, slot);
+        }
+        return;
+    }
+    /* the host: a slot nobody holds now has no photo */
+    for (int slot = 0; slot < GEVR_MAX_PLAYERS; slot++) {
+        if (!s_photo[slot].id && !s_photo[slot].in_data) continue;
+        if (slot < s_max_players && s_lobby_state.slots[slot].connected) continue;
+        netPhotoClear(&s_photo[slot]);
+        netPhotoApply(slot);
+    }
+    /* each peer, once, the slots' it has not got (never its own) */
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
+        ENetPeer *peer = s_client_peers[i];
+        if (netSlotIsLocalHuman(i) || i == s_local_slot || !peer || peer->state != ENET_PEER_STATE_CONNECTED) continue;
+        if (netPeerSeenBefore(i, peer)) continue;
+        if (s_photo_sent_peer[i] != peer) {
+            s_photo_sent_peer[i] = peer;
+            memset(s_photo_sent[i], 0, sizeof(s_photo_sent[i]));
+        }
+        for (int slot = 0; slot < GEVR_MAX_PLAYERS; slot++) {
+            if (netPeerOwnsSlot(peer, slot) || s_photo_sent[i][slot] == s_photo[slot].id) continue;
+            s_photo_sent[i][slot] = s_photo[slot].id;
+            netPhotoSendTo(peer, slot);
+        }
+    }
+}
+
 void netPoll(void) {
     netHordeTick();
     netSyncLocalLooks();
+    netSyncLocalPhotos();
     static uint64_t last_ammo_us;
     uint64_t ammo_now=sysGetMicroseconds();
     if (netIsHost() && s_state == NET_STATE_INGAME && !s_round_reset_loading && netPlayersWereTicked() &&

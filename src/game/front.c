@@ -5716,6 +5716,22 @@ static s32 s_charSelHasChr[MAX_PLAYER_COUNT];
 static s32 s_portraitPhotoSeat = -1;
 static s32 s_portraitPhotoChr = -1;
 extern int VrMpOutfit[4], VrMpHead[4];   /* the look over each seat's character (gevr_look.c) */
+
+/* the look over a photo's player's character shows the photo (gevr_look.c gevrLookPhotoShows):
+ * a seat's own choice, or another player's lobby slot (step 6c, GEVR_PHOTO_OTHER) */
+static s32 frontPhotoLookShows(s32 id, s32 chr)
+{
+    s32 outfit;
+    s32 head;
+
+    if (GEVR_PHOTO_IS_SEAT(id))
+    {
+        outfit = VrMpOutfit[id];
+        head = VrMpHead[id];
+    }
+    else gevrLookOf(id - GEVR_PHOTO_OTHER(0), &outfit, &head);
+    return gevrLookPhotoShows(chr, outfit, head);
+}
 #define CHARSEL_X(x) (s_charSelOffX + (s32)((x) * s_charSelScale))
 #define CHARSEL_Y(y) (s_charSelOffY + (s32)((y) * s_charSelScale))
 #else
@@ -6350,8 +6366,8 @@ static Gfx *frontCharSelectPanel(Gfx *DL, s32 playernum, s32 panel_left, s32 pan
         const s32 chr = chosen ? mp_char_cur_select_player[playernum] : s_charSelAnyone ? s_charSelHasChr[playernum] - 1 : -1;
 
         s_portraitPhotoSeat = -1;
-        if (seat >= 0 && seat < GEVR_PHOTO_SEATS && chr >= 0 && gevrPhotoHas(seat, GEVR_PHOTO_FRONT)
-            && gevrLookPhotoShows(chr, VrMpOutfit[seat], VrMpHead[seat]))
+        if ((GEVR_PHOTO_IS_SEAT(seat) || GEVR_PHOTO_IS_OTHER(seat)) && chr >= 0 && gevrPhotoHas(seat, GEVR_PHOTO_FRONT)
+            && frontPhotoLookShows(seat, chr))
         {
             s_portraitPhotoSeat = seat;
             s_portraitPhotoChr = chr;
@@ -6521,7 +6537,7 @@ void frontCharSelectSetWhose(s32 slot, const char *whose, s32 steps)
 void frontCharSelectSetPhotoSeat(s32 slot, s32 seat)
 {
     if (slot < 0 || slot >= MAX_PLAYER_COUNT) return;
-    s_charSelPhotoSeat[slot] = seat >= 0 && seat < GEVR_PHOTO_SEATS ? seat + 1 : 0;
+    s_charSelPhotoSeat[slot] = GEVR_PHOTO_IS_SEAT(seat) || GEVR_PHOTO_IS_OTHER(seat) ? seat + 1 : 0;
 }
 
 /* A frame of the slot's panel: 1 chosen (frontCharSelectShown has it), -1 B

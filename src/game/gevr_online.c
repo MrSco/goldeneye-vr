@@ -89,6 +89,7 @@ extern char VrGuestName[3][16];   /* players 2 to 4 on this screen; empty: "<VrP
 extern int VrMpMode, VrMpVisibility, VrMpLobby, VrMpVrOnly, VrMpHandReloadOnly, VrMpAllowSpectators, VrMpServerFilter;
 extern int VrCampaign;
 extern int VrMpOutfit[4], VrMpHead[4];   /* the look over each seat's character (gevr_look.c) */
+extern int VrOthersFaces;                /* other players' photos drawn (step 6c) */
 
 /* ONLINE_PICK is Multiplayer's first page (GE32's three: Coop Campaign, Online
  * Multiplayer, Local Multiplayer); ONLINE_COOP the co-op campaign's, on this
@@ -118,7 +119,7 @@ enum {
     ROW_TYPEHINT,   /* "Type, Enter" under the box typed into (GE32's) */
     ROW_HOST_CODE, ROW_HOST_PLAYERS, ROW_HOST_MISSIONS, ROW_HOST_STOP, ROW_PLAYERNAME, ROW_PICK_PRACTICE,
     ROW_PRACTICE_CHEATS, ROW_PICK_FACE, ROW_FACE_SEAT, ROW_FACE_HEAD, ROW_FACE_OUTFIT,
-    ROW_FACE_FRONT, ROW_FACE_SIDE, ROW_FACE_REMOVE, ROW_PHOTO_KEEP, ROW_PHOTO_CANCEL,
+    ROW_FACE_FRONT, ROW_FACE_SIDE, ROW_FACE_REMOVE, ROW_FACE_OTHERS, ROW_PHOTO_KEEP, ROW_PHOTO_CANCEL,
     ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
     ROW_CHEAT = 1700,    /* + a NET_PRACTICE_CHEATS bit's index (s_cheats) */
     ROW_SETTING = 2000,  /* + a settings table row (Voice) */
@@ -463,6 +464,8 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             add(rows, &n, ROW_FACE_SIDE, "Side photo:", gevrPhotoHas(seat, GEVR_PHOTO_SIDE) ? "Set" : "None", ownHead, 0);
             if (gevrPhotoHas(seat, GEVR_PHOTO_FRONT) || gevrPhotoHas(seat, GEVR_PHOTO_SIDE))
                 add(rows, &n, ROW_FACE_REMOVE, "Remove photos", "", 0, 0);
+            /* last, the rows above keep their places */
+            add(rows, &n, ROW_FACE_OTHERS, "Others' faces:", VrOthersFaces ? "Show" : "Hide", 0, 0);
             snprintf(info, infosize, "%s", s_photoPick ? "Choose a picture in the window that opened."
                                           : s_photoNote[0] ? s_photoNote
                                           : ownHead ? "This outfit has its own head." : "A: the pictures.  L, R or drag: turn.");
@@ -663,6 +666,10 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
             break;
         case ROW_LOBBY: VrMpLobby = !VrMpLobby; break;
         case ROW_VRONLY: VrMpVrOnly = !VrMpVrOnly; break;
+        case ROW_FACE_OTHERS:
+            VrOthersFaces = !VrOthersFaces;
+            vr_log("face: others' faces %s", VrOthersFaces ? "shown" : "hidden");
+            break;
         case ROW_HANDONLY: VrMpHandReloadOnly = !VrMpHandReloadOnly; break;
         case ROW_SPECTATORS: VrMpAllowSpectators = !VrMpAllowSpectators; break;
         case ROW_SERVERS:

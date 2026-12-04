@@ -402,8 +402,8 @@ and options live in the game's menus. One release at the end.
      many seeds), `test_mpmusic_tracks.py` (the list is exactly the pool,
      each once, named), `test_mpmusic_play.py` (Practice on Bunker II with
      Citadel, Random and the level's own: the track that really starts).
-   - **Next:** photos over the match connection (step 6c); Head and Outfit
-     (6a) and the photos (6b) are done.
+   - **Next:** delete the launcher frame; Head and Outfit (6a), the photos
+     (6b) and photos over the match connection (6c) are done.
    - Then delete the launcher frame (what remains: Add your ROM and the
      save check's question), rename the rest of `vr_launcher.cpp`.
    - Not yet in the game: the unranked warning at START (ghost race, the
@@ -475,7 +475,7 @@ and options live in the game's menus. One release at the end.
        body changed, each player dressed the same), `test_look_own.py`
        (alone in a deathmatch and in Horde you wear your look; a solo
        mission dresses Bond).
-     - Not yet: Others' faces (6c); co-op's partner unchecked.
+     - Not yet: co-op's partner unchecked.
    - **6b: Photos** (Perfect Dark's Perfect Head: a front and a side
      photo on the head). Choose a picture with the platform's picker
      (the ROM picker's). Line the face up (move, zoom, PD's camdraw
@@ -538,6 +538,36 @@ and options live in the game's menus. One release at the end.
      messages when a player joins or changes them, cached per slot,
      never stored on a server. "Others' faces: Show" (default) or Hide
      (others' photos not drawn, their heads their own).
+   - **6c done (2026-12-04).**
+     - A seat's photos go only while its player wears them (the Custom head
+       on an outfit without its own: `gevrPhotoShared`), packed as one JPEG
+       of the 256 x 128 picture (`gevrPhotoPack`, stb_image_write, quality
+       85 down to 30 until it fits 48 KB; a real face is about 10 KB) and a
+       byte of which halves are set.
+     - NET_MSG_LOBBY_PHOTO (74; the release bumps the protocol) carries it
+       in reliable chunks of 1000 bytes (`port/src/net/net_photo.h`: id, the
+       hash of the bytes; total, 0 for a removal; offset; halves). A client
+       sends its seats' to the host once per change; the host takes chunks
+       only for slots the sender owns and sends every slot's to each peer
+       but the peer's own, once per change and again to a new connection.
+       A slot that leaves goes as a removal. Every machine keeps them all in
+       memory, so a new host after a migration has them to send; a client
+       forgets them when it leaves. A server relays them and draws none.
+     - Others' photos are ids 5..12 (`GEVR_PHOTO_OTHER(slot)`) beside the
+       seats' and the line-up's: the same stand-ins, heads and portraits.
+       `gevrPhotoIdOfPlayer` picks a player's: this screen's seat, else the
+       slot's while Others' faces shows them.
+     - FACE's last row, **Others' faces: Show/Hide** (`OthersFaces` in the
+       ini, synced with the settings). Hide draws others' heads and
+       portraits as their own; the photos still arrive.
+     - Local split screen needs nothing sent: each seat wears its own.
+     - Tests: `net_core_native` test_core_photo (the chunks put together,
+       out of place, damaged, too big; a client's upload once per change and
+       its removal; the host's refusals, relay once per peer and never back,
+       a new connection, a slot leaving; a server relays without drawing),
+       `test_photo_sync.py` (two copies: each photo reaches the other, the
+       joiner sees the host's red photo on their face, the host hiding
+       others' faces sees none, the joiner gone the host forgets it).
 7. **Sync on the web** (owner, 2026-12-03: every platform has the same
    features): the cross-platform sync's Google Drive, which the web build
    lacks (`gevr_sync.h` stubs it out), with a browser transport.

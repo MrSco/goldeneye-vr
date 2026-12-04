@@ -146,6 +146,8 @@ typedef enum {
                                  * f32[3] bomb, u8 result, u8 winner, 2 x u16 wins, u16 seq, u8 event, u8 slot */
     NET_MSG_SND_ACT = 72,       /* Client -> host: slot in the header, u8 NET_SND_ACT_*, f32[3] where it was held */
     NET_MSG_LOBBY_LOOK = 73,    /* Client -> host: slot in the header, u8 outfit, u8 head (NetLobbySlot's look) */
+    /* A player's photos (net_photo.h, step 6c): a client's own seats' up, the host's every slot's down, in chunks */
+    NET_MSG_LOBBY_PHOTO = 74,   /* Both: slot in the header, u32 id, u32 total (0: removed), u32 offset, u8 halves, u16 len, bytes */
 } NetMsgType;
 
 /* A player's look (src/game/gevr_look.c): an outfit and a head over their

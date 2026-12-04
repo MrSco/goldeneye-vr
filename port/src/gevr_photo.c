@@ -16,6 +16,11 @@
 #include <zlib.h>
 
 #include "external/stb_image.h"
+/* the JPEG the match connection carries (gevrPhotoPack); stb's, public domain */
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#define STB_IMAGE_WRITE_STATIC
+#define STBI_WRITE_NO_STDIO
+#include "external/stb_image_write.h"
 #include "gevr_photo.h"
 #include "gevr_icloud.h"
 #include "gevr_sync.h"
@@ -315,8 +320,13 @@ static struct {
     s32 has;           /* and found */
     u32 version;
     u8 px[GEVR_PHOTO_W * GEVR_PHOTO_H * 4];
-} s_seat[GEVR_PHOTO_SEATS];
+} s_seat[GEVR_PHOTO_IDS];   /* the seats', [GEVR_PHOTO_SEATS] unused (the line-up's id), then others' */
 static u32 s_versions;
+
+static s32 photoId(s32 id)
+{
+    return GEVR_PHOTO_IS_SEAT(id) || GEVR_PHOTO_IS_OTHER(id);
+}
 
 const char *gevrPhotoFileName(s32 seat)
 {
@@ -332,7 +342,7 @@ static void seatRead(s32 seat)
     char rel[48];
     GevrImage img;
 
-    if (s_seat[seat].read) return;
+    if (s_seat[seat].read || !GEVR_PHOTO_IS_SEAT(seat)) return;   /* others' come over the match connection */
     s_seat[seat].read = 1;
     s_seat[seat].has = 0;
     s_seat[seat].version = ++s_versions;
@@ -349,14 +359,14 @@ static void seatRead(s32 seat)
 
 const u8 *gevrPhotoSeat(s32 seat)
 {
-    if (seat < 0 || seat >= GEVR_PHOTO_SEATS) return NULL;
+    if (!photoId(seat)) return NULL;
     seatRead(seat);
     return s_seat[seat].has ? s_seat[seat].px : NULL;
 }
 
 u32 gevrPhotoVersion(s32 seat)
 {
-    if (seat < 0 || seat >= GEVR_PHOTO_SEATS) return 0;
+    if (!photoId(seat)) return 0;
     seatRead(seat);
     return s_seat[seat].version;
 }
@@ -365,7 +375,7 @@ s32 gevrPhotoHas(s32 seat, s32 half)
 {
     const u8 *px;
 
-    if (seat < 0 || seat >= GEVR_PHOTO_SEATS || half < 0 || half > 1) return 0;
+    if (!photoId(seat) || half < 0 || half > 1) return 0;
     seatRead(seat);
     px = s_seat[seat].px;
     /* the half's middle pixel: a set half is opaque throughout */
@@ -377,6 +387,123 @@ void gevrPhotoReload(void)
     s32 i;
 
     for (i = 0; i < GEVR_PHOTO_SEATS; i++) s_seat[i].read = 0;
+}
+
+/* ---- over the match connection (step 6c) ------------------------------- */
+
+struct packOut {
+    u8 *data;
+    s32 size;
+    s32 cap;
+};
+
+static void packWrite(void *ctx, void *data, int size)
+{
+    struct packOut *o = (struct packOut *)ctx;
+
+    if (!o->data || size <= 0) return;
+    if (o->size + size > o->cap)
+    {
+        s32 cap = o->cap * 2;
+        u8 *grown;
+
+        while (cap < o->size + size) cap *= 2;
+        grown = (u8 *)realloc(o->data, (size_t)cap);
+        if (!grown)
+        {
+            free(o->data);
+            o->data = NULL;
+            return;
+        }
+        o->data = grown;
+        o->cap = cap;
+    }
+    memcpy(o->data + o->size, data, (size_t)size);
+    o->size += size;
+}
+
+s32 gevrPhotoPack(s32 seat, u8 **data, s32 *size, u8 *halves)
+{
+    static const s32 qualities[] = { 85, 70, 50, 30 };
+    const u8 *px = gevrPhotoSeat(seat);
+    u8 *rgb;
+    u32 q;
+    s32 i;
+
+    *data = NULL;
+    *size = 0;
+    *halves = (u8)((gevrPhotoHas(seat, GEVR_PHOTO_FRONT) ? 1 : 0) | (gevrPhotoHas(seat, GEVR_PHOTO_SIDE) ? 2 : 0));
+    if (!px || !*halves) return 0;
+    rgb = (u8 *)malloc((size_t)GEVR_PHOTO_W * GEVR_PHOTO_H * 3);
+    if (!rgb) return 0;
+    for (i = 0; i < GEVR_PHOTO_W * GEVR_PHOTO_H; i++)
+    {
+        /* a half not set goes as black: its alpha does not travel, the halves byte says */
+        const s32 set = px[i * 4 + 3] != 0;
+        rgb[i * 3 + 0] = set ? px[i * 4 + 0] : 0;
+        rgb[i * 3 + 1] = set ? px[i * 4 + 1] : 0;
+        rgb[i * 3 + 2] = set ? px[i * 4 + 2] : 0;
+    }
+    /* the best that fits: a face is some 10 KB at 85 */
+    for (q = 0; q < sizeof(qualities) / sizeof(qualities[0]); q++)
+    {
+        struct packOut o;
+
+        o.cap = 16 * 1024;
+        o.size = 0;
+        o.data = (u8 *)malloc((size_t)o.cap);
+        if (!o.data) break;
+        if (stbi_write_jpg_to_func(packWrite, &o, GEVR_PHOTO_W, GEVR_PHOTO_H, 3, rgb, qualities[q]) && o.data &&
+            o.size > 0 && o.size <= GEVR_PHOTO_PACK_MAX)
+        {
+            free(rgb);
+            *data = o.data;
+            *size = o.size;
+            return 1;
+        }
+        free(o.data);
+    }
+    free(rgb);
+    sysLogPrintf(LOG_WARNING, "photo: player %d's photos would not pack under %d bytes", seat + 1, GEVR_PHOTO_PACK_MAX);
+    return 0;
+}
+
+s32 gevrPhotoOtherSet(s32 slot, const u8 *data, s32 size, u8 halves)
+{
+    const s32 id = GEVR_PHOTO_OTHER(slot);
+    u8 *px;
+    s32 w, h, comp, y, x;
+
+    if (slot < 0 || slot >= GEVR_PHOTO_OTHERS) return 0;
+    if (!data || size <= 0 || !(halves & 3))
+    {
+        if (s_seat[id].has) s_seat[id].version = ++s_versions;
+        s_seat[id].has = 0;
+        memset(s_seat[id].px, 0, sizeof(s_seat[id].px));
+        return 1;
+    }
+    px = stbi_load_from_memory(data, size, &w, &h, &comp, 4);
+    if (!px || w != GEVR_PHOTO_W || h != GEVR_PHOTO_H)
+    {
+        sysLogPrintf(LOG_WARNING, "photo: slot %d's photos unreadable (%d bytes%s)", slot, size, px ? ", the wrong size" : "");
+        if (px) stbi_image_free(px);
+        return 0;
+    }
+    for (y = 0; y < GEVR_PHOTO_H; y++)
+        for (x = 0; x < GEVR_PHOTO_W; x++)
+            px[((size_t)y * GEVR_PHOTO_W + x) * 4 + 3] = (halves & (x < GEVR_PHOTO_SIZE ? 1 : 2)) ? 0xFF : 0;
+    memcpy(s_seat[id].px, px, sizeof(s_seat[id].px));
+    stbi_image_free(px);
+    s_seat[id].has = 1;
+    s_seat[id].version = ++s_versions;
+    return 1;
+}
+
+void gevrPhotoOthersClear(void)
+{
+    s32 slot;
+
+    for (slot = 0; slot < GEVR_PHOTO_OTHERS; slot++) gevrPhotoOtherSet(slot, NULL, 0, 0);
 }
 
 static void pngChunk(FILE *f, const char *type, const u8 *data, u32 len)
@@ -593,11 +720,11 @@ s32 gevrPhotoLineupKeep(s32 seat, s32 half)
 
 /* ---- drawing them ------------------------------------------------------ */
 
-static u8 s_standins[GEVR_PHOTO_SEATS + 1][16 * 16] __attribute__((aligned(8)));
+static u8 s_standins[GEVR_PHOTO_IDS][16 * 16] __attribute__((aligned(8)));
 
 const void *gevrPhotoStandin(s32 which)
 {
-    if (which < 0 || which > GEVR_PHOTO_STANDIN_LINEUP) which = 0;
+    if (which < 0 || which >= GEVR_PHOTO_IDS) which = 0;
     return s_standins[which];
 }
 

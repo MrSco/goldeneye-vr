@@ -34,6 +34,20 @@ int VrMpMovementSpeed;
 int VrMpHandicaps;
 int VrMpLobby, VrMpWarmup, VrMpMusic;
 int VrMpOutfit[4], VrMpHead[4];
+/* players' photos (gevr_photo.c, gevr_photohead.c): a seat's packed photo and what arrived */
+static uint32_t photo_shared[4];
+static unsigned char photo_packed[2500];
+static int photo_set_calls,photo_set_slot,photo_set_size,photo_set_halves,photo_set_first,photo_clears;
+u32 gevrPhotoShared(s32 seat) { return seat>=0 && seat<4 ? photo_shared[seat] : 0; }
+s32 gevrPhotoPack(s32 seat,u8 **data,s32 *size,u8 *halves) {
+    (void)seat;*data=(u8 *)malloc(sizeof(photo_packed));memcpy(*data,photo_packed,sizeof(photo_packed));
+    *size=(s32)sizeof(photo_packed);*halves=3;return 1;
+}
+s32 gevrPhotoOtherSet(s32 slot,const u8 *data,s32 size,u8 halves) {
+    photo_set_calls++;photo_set_slot=slot;photo_set_size=data ? size : 0;photo_set_halves=halves;photo_set_first=data && size ? data[0] : -1;
+    return 1;
+}
+void gevrPhotoOthersClear(void) { photo_clears++; }
 /* front.c's MP_handicap_table damage modifiers, filled from front.c by test_multiplayer.py */
 static const float s_mp_damage[11] = { /* MP_HANDICAP_TABLE */ };
 s32 player_handicap[MAX_PLAYER_COUNT];
@@ -80,8 +94,9 @@ void vrSettingsSave(void) {}
 void netVoiceForgetSlot(uint8_t slot) { (void)slot;voice_resets++; }
 void netCoopHostLost(int oldhost,int elected) { (void)oldhost;(void)elected; }
 static int sent_peer_count;
+static void (*sent_tap)(ENetPeer *peer,const unsigned char *data,size_t size);   /* a test's: each packet a peer is sent */
 ENetPacket *enet_packet_create(const void *data,size_t size,uint32_t flags) { (void)flags;if(size<=sizeof(sent_data)) { memcpy(sent_data,data,size);sent_size=size; }return NULL; }
-int enet_peer_send(ENetPeer *peer,uint8_t channel,ENetPacket *packet) { (void)peer;(void)channel;(void)packet;sent_peer_count++;return 0; }
+int enet_peer_send(ENetPeer *peer,uint8_t channel,ENetPacket *packet) { (void)channel;(void)packet;sent_peer_count++;if(sent_tap)sent_tap(peer,sent_data,sent_size);return 0; }
 int enet_address_get_ip(const ENetAddress *address,char *buffer,size_t size) { (void)address;snprintf(buffer,size,"127.0.0.1");return 0; }
 static ENetPeer *disconnected_peer;
 static uint32_t disconnect_reason;
@@ -1780,6 +1795,120 @@ EXPORT int test_core_look(void) {
     /* a saved value past NET_LOOK_MAX is the character's own */
     VrMpOutfit[0]=NET_LOOK_MAX+5;sent_size=0;netSyncLocalLooks();CHECK(sent_size==10 && sent_data[8]==0);
     VrMpOutfit[0]=VrMpHead[0]=0;s_host=NULL;s_server_peer=NULL;
+    return 0;
+}
+/* Players' photos (net_photo.h, step 6c): a client sends its seat's photo up once per
+ * change, in chunks; the host takes chunks only for a slot the sender owns, sets it for
+ * drawing, sends every slot's to each peer but the peer's own, once, and a slot that
+ * leaves as a removal; a client takes chunks only from its host, never for its own seat */
+static ENetPeer *photo_wire_peer[64];
+static unsigned char photo_wire[64][8+NET_PHOTO_HEAD+NET_PHOTO_CHUNK];
+static size_t photo_wire_size[64];
+static int photo_wires;
+static void photoTap(ENetPeer *peer,const unsigned char *data,size_t size) {
+    if(photo_wires>=64 || size<8 || data[6]!=NET_MSG_LOBBY_PHOTO) return;
+    photo_wire_peer[photo_wires]=peer;memcpy(photo_wire[photo_wires],data,size);photo_wire_size[photo_wires++]=size;
+}
+static void photoPut(void *ctx,const uint8_t *chunk,uint32_t size) {
+    (void)ctx;memcpy(photo_wire[photo_wires]+8,chunk,size);photo_wire_size[photo_wires++]=8+size;
+}
+EXPORT int test_core_photo(void) {
+    NetPhoto a,b;memset(&a,0,sizeof(a));memset(&b,0,sizeof(b));
+    for(size_t i=0;i<sizeof(photo_packed);i++) photo_packed[i]=(unsigned char)(i*7+1);
+    /* the pure part: a photo's chunks put together again; out of place, damaged, too big: refused */
+    CHECK(netPhotoTake(&a,photo_packed,sizeof(photo_packed),3)==1 && a.id);
+    CHECK(netPhotoTake(&a,photo_packed,sizeof(photo_packed),3)==0);
+    photo_wires=0;CHECK(netPhotoChunks(&a,photoPut,NULL)==3 && photo_wire_size[2]==8+NET_PHOTO_HEAD+500);
+    uint32_t id,total,offset,len;uint8_t halves;const uint8_t *bytes;
+    for(int i=0;i<3;i++) {
+        CHECK(netPhotoReadChunk(photo_wire[i]+8,(uint32_t)photo_wire_size[i]-8,&id,&total,&offset,&halves,&bytes,&len));
+        CHECK(netPhotoChunk(&b,id,total,offset,halves,bytes,len)==(i==2));
+    }
+    CHECK(b.id==a.id && b.size==a.size && b.halves==3 && !memcmp(b.data,a.data,a.size) && !b.in_data);
+    CHECK(!netPhotoReadChunk(photo_wire[0]+8,(uint32_t)photo_wire_size[0]-9,&id,&total,&offset,&halves,&bytes,&len));
+    netPhotoReadChunk(photo_wire[1]+8,(uint32_t)photo_wire_size[1]-8,&id,&total,&offset,&halves,&bytes,&len);
+    CHECK(netPhotoChunk(&b,id,total,offset,halves,bytes,len)==-1 && b.id==a.id);   /* the middle first */
+    netPhotoReadChunk(photo_wire[0]+8,(uint32_t)photo_wire_size[0]-8,&id,&total,&offset,&halves,&bytes,&len);
+    CHECK(netPhotoChunk(&b,id,total,offset,halves,bytes,len)==0);
+    netPhotoReadChunk(photo_wire[2]+8,(uint32_t)photo_wire_size[2]-8,&id,&total,&offset,&halves,&bytes,&len);
+    CHECK(netPhotoChunk(&b,id,total,offset,halves,bytes,len)==-1 && !b.in_data);   /* a chunk skipped */
+    for(int i=0;i<3;i++) {
+        netPhotoReadChunk(photo_wire[i]+8,(uint32_t)photo_wire_size[i]-8,&id,&total,&offset,&halves,&bytes,&len);
+        if(i==2) photo_wire[i][8+NET_PHOTO_HEAD+7]^=1;
+        netPhotoReadChunk(photo_wire[i]+8,(uint32_t)photo_wire_size[i]-8,&id,&total,&offset,&halves,&bytes,&len);
+        CHECK(netPhotoChunk(&b,id,total,offset,halves,bytes,len)==(i==2 ? -1 : 0));   /* damaged: not the id */
+    }
+    CHECK(netPhotoChunk(&b,1,NET_PHOTO_MAX+1,0,1,photo_packed,10)==-1);
+    CHECK(netPhotoChunk(&b,1,100,95,1,photo_packed,10)==-1);
+    CHECK(netPhotoChunk(&b,0,0,0,0,NULL,0)==1 && !b.id && !b.data);
+    netPhotoClear(&a);
+    netPhotoResetAll();
+
+    /* a client: its seat's photo goes up once, again when it changes, a removal when it stops */
+    fixture(0);s_max_players=8;
+    ENetPeer host={0};host.state=ENET_PEER_STATE_CONNECTED;
+    s_state=NET_STATE_CLIENT_LOBBY;s_local_slot=1;s_local_slots[0]=1;s_host_slot=0;s_server_peer=&host;
+    photo_shared[0]=5;photo_wires=0;sent_tap=photoTap;
+    netSyncLocalPhotos();
+    CHECK(photo_wires==3 && photo_wire_peer[0]==&host && photo_wire[0][7]==1);
+    netSyncLocalPhotos();CHECK(photo_wires==3);
+    photo_shared[0]=0;netSyncLocalPhotos();
+    CHECK(photo_wires==4 && photo_wire_size[3]==8+NET_PHOTO_HEAD && !s_photo[1].id);
+    photo_shared[0]=6;netSyncLocalPhotos();CHECK(photo_wires==7);
+    /* a client takes chunks from its host for others' slots; not from anyone else, not for its own seat */
+    ENetPeer stray={0};
+    photo_set_calls=0;
+    for(int i=0;i<3;i++) netReceiveLobbyPhoto(&stray,3,photo_wire[i],photo_wire_size[i]);
+    CHECK(!photo_set_calls && !s_photo[3].id);
+    for(int i=0;i<3;i++) netReceiveLobbyPhoto(&host,1,photo_wire[i],photo_wire_size[i]);
+    netReceiveLobbyPhoto(&host,1,photo_wire[3],photo_wire_size[3]);   /* a removal of its own: kept */
+    CHECK(!photo_set_calls && s_photo[1].id);
+    for(int i=0;i<3;i++) netReceiveLobbyPhoto(&host,3,photo_wire[i],photo_wire_size[i]);
+    CHECK(photo_set_calls==1 && photo_set_slot==3 && photo_set_size==2500 && photo_set_halves==3 && photo_set_first==1);
+    /* leaving forgets them all */
+    photo_clears=0;netPhotoResetAll();CHECK(photo_clears==1 && !s_photo[3].id && !s_photo[1].id);
+
+    /* the host: a joiner's chunks for its own slot are taken and set; for another's, refused */
+    fixture(0);s_max_players=8;photo_shared[0]=0;
+    ENetPeer joiner={0},other={0};joiner.state=other.state=ENET_PEER_STATE_CONNECTED;
+    netPeerAttachSlot(&joiner,1);netPeerAttachSlot(&other,2);
+    s_lobby_state.slots[1].connected=s_lobby_state.slots[2].connected=1;
+    photo_set_calls=0;
+    for(int i=4;i<7;i++) netReceiveLobbyPhoto(&other,1,photo_wire[i],photo_wire_size[i]);
+    CHECK(!photo_set_calls && !s_photo[1].id);
+    for(int i=4;i<7;i++) netReceiveLobbyPhoto(&joiner,1,photo_wire[i],photo_wire_size[i]);
+    CHECK(photo_set_calls==1 && photo_set_slot==1 && s_photo[1].id && s_photo[1].size==2500);
+    /* ... and sent to the other peer once, never back to the joiner; the host's own too */
+    photo_shared[0]=9;photo_wires=0;
+    netSyncLocalPhotos();
+    int to_joiner=0,to_other_1=0,to_other_0=0;
+    for(int i=0;i<photo_wires;i++) {
+        if(photo_wire_peer[i]==&joiner) { to_joiner++;CHECK(photo_wire[i][7]==0); }
+        if(photo_wire_peer[i]==&other) { if(photo_wire[i][7]==1) to_other_1++; if(photo_wire[i][7]==0) to_other_0++; }
+    }
+    CHECK(to_joiner==3 && to_other_1==3 && to_other_0==3 && photo_wires==9);
+    photo_wires=0;netSyncLocalPhotos();CHECK(photo_wires==0);
+    /* a peer that comes back as a new connection gets them again */
+    s_photo_sent_peer[2]=NULL;netSyncLocalPhotos();CHECK(photo_wires==6);
+    /* the joiner leaves: its photo is gone here and goes as a removal to the other */
+    photo_wires=0;photo_set_calls=0;
+    netPeerDetachSlot(&joiner,1);s_lobby_state.slots[1].connected=0;
+    netSyncLocalPhotos();
+    CHECK(!s_photo[1].id && photo_set_calls==1 && photo_set_slot==1 && photo_set_size==0);
+    CHECK(photo_wires==1 && photo_wire_peer[0]==&other && photo_wire[0][7]==1 && photo_wire_size[0]==8+NET_PHOTO_HEAD);
+    /* a server relays but draws none */
+    netPeerAttachSlot(&joiner,1);s_lobby_state.slots[1].connected=1;s_dedicated=true;photo_set_calls=0;
+    photo_shared[0]=5;netSyncLocalPhotos();
+    photo_shared[0]=6;photo_wires=0;
+    s_state=NET_STATE_CLIENT_LOBBY;s_dedicated=false;s_local_slot=1;s_local_slots[0]=1;s_server_peer=&host;
+    netPhotoResetAll();netSyncLocalPhotos();CHECK(photo_wires==3);   /* (a fresh upload to use) */
+    s_state=NET_STATE_HOSTING_LOBBY;s_local_slot=0;s_local_slots[0]=0;s_server_peer=NULL;s_dedicated=true;
+    netPhotoResetAll();
+    for(int i=0;i<3;i++) netReceiveLobbyPhoto(&joiner,1,photo_wire[i],photo_wire_size[i]);
+    CHECK(s_photo[1].id && !photo_set_calls);
+    photo_wires=0;netSyncLocalPhotos();CHECK(photo_wires==3 && photo_wire_peer[0]==&other);
+    s_dedicated=false;sent_tap=NULL;memset(photo_shared,0,sizeof(photo_shared));netPhotoResetAll();
+    s_client_peers[1]=s_client_peers[2]=NULL;
     return 0;
 }
 /* The match's music (NetMatchConfig.music, gevr_mpmusic.c): the Practice page's and the host's row

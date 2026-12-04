@@ -49,11 +49,30 @@ void gevrPhotoCrop(const GevrImage *src, f32 cx, f32 cy, f32 span, u8 *dst, s32 
 /* where a picture starts on the line-up: centred, the square its short side */
 void gevrPhotoFit(const GevrImage *src, f32 *cx, f32 *cy, f32 *span);
 
-/* the seat's photos, GEVR_PHOTO_W x GEVR_PHOTO_H RGBA (NULL: none set); the
- * version changes with every change (a texture's key) */
+/* Others' photos (step 6c): a match slot's, as the match connection brought
+ * them (net_core.c NET_MSG_LOBBY_PHOTO), never saved. Their ids follow the
+ * seats' and the line-up's: every call below that takes a seat takes these too. */
+#define GEVR_PHOTO_OTHERS 8                          /* net_protocol.h GEVR_MAX_PLAYERS */
+#define GEVR_PHOTO_OTHER(slot) (GEVR_PHOTO_SEATS + 1 + (slot))
+#define GEVR_PHOTO_IDS (GEVR_PHOTO_SEATS + 1 + GEVR_PHOTO_OTHERS)
+#define GEVR_PHOTO_IS_SEAT(id) ((id) >= 0 && (id) < GEVR_PHOTO_SEATS)
+#define GEVR_PHOTO_IS_OTHER(id) ((id) > GEVR_PHOTO_SEATS && (id) < GEVR_PHOTO_IDS)
+#define GEVR_PHOTO_PACK_MAX (48 * 1024)              /* a packed photo's bytes at most */
+
+/* the seat's photos (a seat 0..3, or GEVR_PHOTO_OTHER(slot)), GEVR_PHOTO_W x
+ * GEVR_PHOTO_H RGBA (NULL: none set); the version changes with every change
+ * (a texture's key) */
 const u8 *gevrPhotoSeat(s32 seat);
 u32 gevrPhotoVersion(s32 seat);
 s32 gevrPhotoHas(s32 seat, s32 half);
+/* a seat's photos as the match connection carries them: a JPEG of the whole
+ * picture (malloc'd, at most GEVR_PHOTO_PACK_MAX) and the halves set (bit 0
+ * the front, bit 1 the side). 1, or 0 with none set */
+s32 gevrPhotoPack(s32 seat, u8 **data, s32 *size, u8 *halves);
+/* a slot's photos as they arrived (data NULL or size 0: none): 1 read, 0 not */
+s32 gevrPhotoOtherSet(s32 slot, const u8 *data, s32 size, u8 halves);
+/* every slot's gone (the match left) */
+void gevrPhotoOthersClear(void);
 /* sets a half from a line-up (pixels NULL clears it), saves, syncs: 1 or 0 */
 s32 gevrPhotoSet(s32 seat, s32 half, const u8 *pixels, s32 pitch);
 /* forgets what was read: the next ask reads the file again (a sync brought it) */
@@ -74,7 +93,7 @@ s32 gevrPhotoLineupKeep(s32 seat, s32 half);
 
 /* Drawing them (fast3d, gfx_pc.cpp): a 16x16 stand-in a display list loads,
  * drawn as the picture behind it: 0..3 the seats' photos, 4 the line-up's
- * picture. Its version changes with the picture and is part of fast3d's
+ * picture, then others' (GEVR_PHOTO_OTHER). Its version changes with the picture and is part of fast3d's
  * texture key, so whatever draws it (the front end, a head) gets the new one
  * uploaded with nothing to say. */
 #define GEVR_PHOTO_STANDIN_LINEUP GEVR_PHOTO_SEATS

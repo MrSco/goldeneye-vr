@@ -15,8 +15,14 @@ void gevrPhotoHeadAttached(struct ModelFileHeader *header);
 void *gevrPhotoHeadGdl(void *node, void *model, void *current, int secondary);
 /* the FACE page's preview model wears seat's photos (-1: none) */
 void gevrPhotoHeadPreview(void *model, s32 seat);
-/* the seat whose photos the chr's player wears (their Custom head), or -1 */
+/* the photos (gevr_photo.h id) the chr's player wears (their Custom head), or -1 */
 s32 gevrPhotoHeadChrSeat(struct ChrRecord *chr);
+/* a player's photos: their seat's on this screen, another's as the match brought
+ * them (Others' faces: Show), or -1 */
+s32 gevrPhotoIdOfPlayer(s32 player);
+/* a seat's photos as the match connection carries them (net_core.c): their version
+ * while the seat's player wears them (Custom head, an outfit without its own), else 0 */
+u32 gevrPhotoShared(s32 seat);
 /* where a skinned head's corners are at this draw (gevrPhotoHeadOverlay) */
 struct GevrPhotoHeadPose {
 	/* corner c (an index into corner[]) now, in the head's frame */
