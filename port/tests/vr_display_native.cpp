@@ -55,6 +55,8 @@ static GLenum g_eyeFboStatus;
 static bool g_eyeFboRefused, g_eyeFboCheckAcquired;
 uint32_t g_menuSwapchainWidth = 0, g_menuSwapchainHeight = 0;
 std::vector<XrTime> g_screenRecenterTimes;
+struct HousePlayMove { XrTime time; XrPosef pose; bool valid; };   // a house scan's play-space moves
+std::vector<HousePlayMove> g_housePlayMoves;
 int32_t g_internalRenderWidth = 0, g_internalRenderHeight = 0;
 uint32_t g_systemMaxRenderWidth = 0, g_systemMaxRenderHeight = 0, g_maxRenderWidth = 0, g_maxRenderHeight = 0;
 float RENDER_SCALE = 1.0f;
