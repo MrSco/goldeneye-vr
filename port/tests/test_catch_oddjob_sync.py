@@ -130,8 +130,12 @@ def main():
             player.net('play')
             time.sleep(2)
             host.net('start')
-            started = wait(lambda: re.search(r'catch: round 3, ', host.log()) is not None, 150, both)
-            check('the host runs three rounds', started)
+            # two Hard bots let about one Oddjob in three escape its 60 s: play on (five rounds at
+            # most) until two were caught, for d.'s copy kills
+            started = wait(lambda: re.search(r'catch: round 3, ', host.log()) is not None
+                           and host.log().count(') caught after') >= 2, 330, both)
+            check('the host runs three rounds, two Oddjobs caught', started,
+                  f'{host.log().count(") caught after")} caught, {host.log().count(") escaped")} escaped')
             time.sleep(4)
         check('e. both copies still running', host.alive() and player.alive())
     finally:

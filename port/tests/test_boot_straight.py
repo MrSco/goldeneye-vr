@@ -62,8 +62,13 @@ def logs(folder):
     text = ''
     for name in ('vr_debug.txt', 'gevr.log', 'out.txt'):
         p = Path(folder) / name
-        if p.exists():
-            text += p.read_text(errors='replace')
+        # a restarting copy rotates gevr.log, and Windows refuses an open for that moment
+        for attempt in range(20):
+            try:
+                text += p.read_text(errors='replace') if p.exists() else ''
+                break
+            except PermissionError:
+                time.sleep(0.1)
     return text
 
 
