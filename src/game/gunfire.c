@@ -6763,6 +6763,29 @@ void gunTickHandState(enum GUNHAND hand, s32 triggerOn)
             handptr->field_92C = 0;
         }
     }
+    /*
+     * A body (multiplayer, co-op, third person) holds the hand's weapon (#399).
+     * GoldenEye takes the body's copy away whenever the hand's item is replaced
+     * (gun.c currentPlayerUnEquipWeaponWrapper) and gives it back only at a
+     * weapon switch's or the watch's raise. The watch's equip (options.c
+     * sub_GAME_7F0A8378, A or START on a new item), an AI's gift (chrai.c) and
+     * a forced disarm (bondview2.c) replace the item with no raise: the new gun
+     * comes up through a reload instead, and the body stayed unarmed while the
+     * player held a PP7. Once the old copy is freed (the chr tick frees what
+     * chrSetWeaponFlag4 marks), the body gets the hand's weapon back, except
+     * between a switch's lower and raise, where it is empty on purpose, and on
+     * a dead player (drop_inventory, propobj.c).
+     */
+    {
+        const s32 st = handptr->weapon_action_state;
+
+        if (gevrTpPlayerHasBody() && g_CurrentPlayer->prop != NULL && g_CurrentPlayer->prop->chr != NULL
+            && !g_CurrentPlayer->bonddead && g_CurrentPlayer->prop->chr->weapons_held[hand] == NULL
+            && st != GUN_ANIM_STATE_SWITCH_SWAP && st != GUN_ANIM_STATE_SWITCH_HOLD)
+        {
+            sub_GAME_7F09B398(hand);
+        }
+    }
 #endif
 }
 
