@@ -364,24 +364,21 @@ static Gfx *houseDrawDecals(Gfx *gdl, const Mtxf *house)
     return gdl;
 }
 
-/* blended over what is there (no depth write), so the modulate blend below writes clear */
-#define HOUSE_OCCLUDE_RM1 (Z_CMP | IM_RD | CVG_DST_FULL | FORCE_BL | ZMODE_OPA | GBL_c1(G_BL_CLR_IN, G_BL_A_IN, G_BL_CLR_MEM, G_BL_1MA))
-#define HOUSE_OCCLUDE_RM2 (Z_CMP | IM_RD | CVG_DST_FULL | FORCE_BL | ZMODE_OPA | GBL_c2(G_BL_CLR_IN, G_BL_A_IN, G_BL_CLR_MEM, G_BL_1MA))
+/* Drawn first, before the level: the modulate blend below writes clear over the empty eye,
+ * and the depth they write keeps whatever stands behind a real wall or piece of furniture
+ * from being drawn (or shaded) at all */
+#define HOUSE_OCCLUDE_RM1 (Z_CMP | Z_UPD | IM_RD | CVG_DST_FULL | FORCE_BL | ZMODE_OPA | GBL_c1(G_BL_CLR_IN, G_BL_A_IN, G_BL_CLR_MEM, G_BL_1MA))
+#define HOUSE_OCCLUDE_RM2 (Z_CMP | Z_UPD | IM_RD | CVG_DST_FULL | FORCE_BL | ZMODE_OPA | GBL_c2(G_BL_CLR_IN, G_BL_A_IN, G_BL_CLR_MEM, G_BL_1MA))
 #define HOUSE_G_EXTRAGEOMETRYMODE_EXT 0x71   /* fast3d's: clears bits 24..31, sets w1 */
 #define HOUSE_G_MODULATE_EXT (1U << 30)       /* fast3d's blend: source times what is there */
 
-Gfx *gevrHouseOccludeDraw(Gfx *gdl)
+/* vertex cm about the house's origin -> the view, in the units the teleport's marks use;
+ * 0 when that does not fit a fixed-point matrix */
+static s32 houseViewMatrix(const GevrHouseStanPlace *pl, Mtxf *mf)
 {
-    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
-    Mtxf mf;
-    Mtx *mv;
     coord3d o, e[3];
     f32 s = D_800364CC > 1e-6f ? D_800364CC : 1.0f;
     s32 i, j;
-    if (!s_occDl || !pl || !vr_mr_house_holes()) return gdl;
-    mv = dynAllocateMatrix();
-    if (!mv) return gdl;
-    /* vertex cm about the house's origin -> the view, in the units the teleport's marks use */
     o.x = pl->origin[0]; o.y = pl->origin[1]; o.z = pl->origin[2];
     for (i = 0; i < 3; i++) {
         e[i] = o;
@@ -389,14 +386,25 @@ Gfx *gevrHouseOccludeDraw(Gfx *gdl)
         mtx4TransformVecInPlace(camGetWorldToScreenMtxf(), &e[i]);
     }
     mtx4TransformVecInPlace(camGetWorldToScreenMtxf(), &o);
-    matrix_4x4_set_identity(&mf);
+    matrix_4x4_set_identity(mf);
     for (i = 0; i < 3; i++) {
-        mf.m[i][0] = (e[i].x - o.x) * s; mf.m[i][1] = (e[i].y - o.y) * s; mf.m[i][2] = (e[i].z - o.z) * s;
+        mf->m[i][0] = (e[i].x - o.x) * s; mf->m[i][1] = (e[i].y - o.y) * s; mf->m[i][2] = (e[i].z - o.z) * s;
     }
-    mf.m[3][0] = o.x * s; mf.m[3][1] = o.y * s; mf.m[3][2] = o.z * s;
+    mf->m[3][0] = o.x * s; mf->m[3][1] = o.y * s; mf->m[3][2] = o.z * s;
     for (i = 0; i < 4; i++)
         for (j = 0; j < 3; j++)
-            if (!isfinite(mf.m[i][j]) || fabsf(mf.m[i][j]) > 32000.0f) return gdl;
+            if (!isfinite(mf->m[i][j]) || fabsf(mf->m[i][j]) > 32000.0f) return 0;
+    return 1;
+}
+
+Gfx *gevrHouseOccludeDepth(Gfx *gdl)
+{
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    Mtxf mf;
+    Mtx *mv;
+    if (!s_occDl || !pl || !vr_mr_house_holes() || !houseViewMatrix(pl, &mf)) return gdl;
+    mv = dynAllocateMatrix();
+    if (!mv) return gdl;
     guMtxF2L(mf.m, mv);
     gSPMatrix(gdl++, osVirtualToPhysical((void *) currentPlayerGetProjectionMatrix()), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
     gSPMatrix(gdl++, osVirtualToPhysical(mv), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
@@ -417,6 +425,15 @@ Gfx *gevrHouseOccludeDraw(Gfx *gdl)
     gdl->words.w1 = 0;
     gdl++;
     gSPSetGeometryMode(gdl++, G_SHADE);
+    return gdl;
+}
+
+Gfx *gevrHouseOccludeDraw(Gfx *gdl)
+{
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    Mtxf mf;
+    if (!pl || !vr_mr_house_holes() || !houseViewMatrix(pl, &mf)) return gdl;
+    gSPMatrix(gdl++, osVirtualToPhysical((void *) currentPlayerGetProjectionMatrix()), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
     return houseDrawDecals(gdl, &mf);
 }
 

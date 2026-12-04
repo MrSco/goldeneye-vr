@@ -1306,7 +1306,11 @@ Gfx* lvlRender(Gfx* DL)
 #ifdef GEVR
             {
                 extern Gfx *gevrDlightBeginView(Gfx *gdl);
+                extern Gfx *gevrHouseOccludeDepth(Gfx *gdl);
                 DL = gevrDlightBeginView(DL);   /* #386: this view's lights, before its rooms */
+                /* a house round: the real walls and furniture, as clear depth, so what stands
+                 * behind them is not drawn */
+                DL = gevrHouseOccludeDepth(DL);
             }
 #endif
             DL = bgLevelRender(DL);
@@ -1412,8 +1416,8 @@ Gfx* lvlRender(Gfx* DL)
                 extern Gfx *gevrSpecHeldRender(Gfx *gdl);
                 extern Gfx *gevrHouseOccludeDraw(Gfx *gdl);
 
-                /* a house round: the real walls and furniture cut the guards behind them,
-                 * after the level and before the names, the gun and the HUD */
+                /* a house round: the marks on the real walls (gevrHouseOccludeDepth drew
+                 * the walls before the level), before the names, the gun and the HUD */
                 DL = gevrHouseOccludeDraw(DL);
                 DL = gevrDrawNameTags(DL);
                 DL = gevrMrRoomRender(DL);

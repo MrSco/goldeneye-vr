@@ -1,8 +1,9 @@
 """The scanned home hides the guards behind it (docs/house-mixed-reality.md, step 4), played on the hidden PC build.
 
 Over passthrough, the real walls, floors and furniture are what the player sees, so the house's
-see-through surfaces (port/src/gevr_house_occlude.c, drawn by src/game/gevr_house_setup.c
-gevrHouseOccludeDraw) clear every pixel of a guard that stands behind one. On the PC,
+see-through surfaces (port/src/gevr_house_occlude.c, drawn before the level by
+src/game/gevr_house_setup.c gevrHouseOccludeDepth, clear and writing depth) keep every pixel of
+a guard that stands behind one from being drawn. On the PC,
 GEVR_HOUSE_HOLES turns them on for --house, and the cut shows as the clear colour.
 
 The fixture house goes into Facility. GEVR_HOUSE_STAND stands a guard still in the kitchen and

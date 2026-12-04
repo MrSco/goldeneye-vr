@@ -35,7 +35,9 @@ void gevrHouseMarkAt(const f32 pos[3], const f32 normal[3], f32 w, f32 h, s32 ki
 s32 gevrHouseMarkCount(void);
 /* explosion.c explosionScorchTick: a blast's scorch on the house's floor under pos; 0 if none */
 s32 gevrHouseScorch(const struct coord3d *pos, f32 size);
-/* lv.c, after the world: the see-through surfaces, then the marks */
+/* lv.c, before the level: the see-through surfaces (clear, depth written) */
+Gfx *gevrHouseOccludeDepth(Gfx *gdl);
+/* lv.c, after the world: the marks on the house */
 Gfx *gevrHouseOccludeDraw(Gfx *gdl);
 
 #endif
