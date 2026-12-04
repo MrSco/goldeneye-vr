@@ -123,6 +123,8 @@
 #include "gevr_hud_bounds.h"
 #include "gevr_settings.h"                           // the graphics defaults' Auto (gevrAutoRefreshHz ...)
 #include "gevr_house.h"                              // the scene pass's whole house, room by room (docs/house-mixed-reality.md)
+#include "gevr_envdepth.h"                           // the room's depth hiding the game (XR_META_environment_depth)
+extern "C" int VrHouseDepth;                         // vr_settings: the house's Depth occlusion
 
 // Which build's GL and runtime the code below is for:
 //   GEVR_XR_ES  OpenGL ES 3.0 swapchains and the Quest's GL paths: the Quest,
@@ -482,6 +484,7 @@ static bool g_cylinderSupported = false;
 // GoldenEye: the room's passthrough feed behind the virtual screen
 // (VrScreenPassthrough). Cleared again if creating it fails.
 static bool g_passthroughSupported = false;
+static bool g_envDepthSupported = false;    // XR_META_environment_depth: the room's depth each frame (Quest 3/3S)
 static bool g_sceneSupported = false;
 static bool g_sceneStorageSupported = false;   // XR_FB_spatial_entity_storage: queries name where the room is kept (local)
 static bool g_sceneMeshSupported = false;   // XR_META_spatial_entity_mesh: the room's scanned mesh (Quest 3)
@@ -773,6 +776,11 @@ static std::vector<const char*> vr_enumerate_extensions()
             enabledExts.push_back(XR_FB_PASSTHROUGH_EXTENSION_NAME);
             g_passthroughSupported = true;
             LOGI("Extension enabled: %s", XR_FB_PASSTHROUGH_EXTENSION_NAME);
+        }
+        if (std::strcmp(ext.extensionName, XR_META_ENVIRONMENT_DEPTH_EXTENSION_NAME) == 0) {
+            enabledExts.push_back(XR_META_ENVIRONMENT_DEPTH_EXTENSION_NAME);
+            g_envDepthSupported = true;
+            LOGI("Extension enabled: %s", XR_META_ENVIRONMENT_DEPTH_EXTENSION_NAME);
         }
     }
     {
@@ -1413,8 +1421,144 @@ static void vr_passthrough_create()
 
 static void vr_scene_destroy();
 
+// ============================================================================
+// ENVIRONMENT DEPTH - the room's depth hides the game behind real things
+// (XR_META_environment_depth, docs/house-mixed-reality.md step 4, gevr_envdepth.h)
+// ============================================================================
+
+static PFN_xrCreateEnvironmentDepthProviderMETA pfnCreateEnvDepthProvider = nullptr;
+static PFN_xrDestroyEnvironmentDepthProviderMETA pfnDestroyEnvDepthProvider = nullptr;
+static PFN_xrStartEnvironmentDepthProviderMETA pfnStartEnvDepthProvider = nullptr;
+static PFN_xrStopEnvironmentDepthProviderMETA pfnStopEnvDepthProvider = nullptr;
+static PFN_xrCreateEnvironmentDepthSwapchainMETA pfnCreateEnvDepthSwapchain = nullptr;
+static PFN_xrDestroyEnvironmentDepthSwapchainMETA pfnDestroyEnvDepthSwapchain = nullptr;
+static PFN_xrEnumerateEnvironmentDepthSwapchainImagesMETA pfnEnumEnvDepthImages = nullptr;
+static PFN_xrGetEnvironmentDepthSwapchainStateMETA pfnGetEnvDepthState = nullptr;
+static PFN_xrAcquireEnvironmentDepthImageMETA pfnAcquireEnvDepthImage = nullptr;
+static XrEnvironmentDepthProviderMETA s_envDepthProvider = XR_NULL_HANDLE;
+static XrEnvironmentDepthSwapchainMETA s_envDepthSwapchain = XR_NULL_HANDLE;
+static std::vector<uint32_t> s_envDepthImages;
+static bool s_envDepthRunning, s_envDepthFailed;
+static XrTime s_envDepthTime;
+static unsigned s_envDepthFrames, s_envDepthMisses;
+extern "C" void gfx_opengl_set_env_depth(const GevrEnvDepthFrame* frame);   // gfx_opengl.cpp
+extern "C" int vr_mr_house_holes(void);                                     // vr_mr.cpp
+
+static void vr_envdepth_stop()
+{
+    gfx_opengl_set_env_depth(nullptr);
+    if (s_envDepthRunning && pfnStopEnvDepthProvider) pfnStopEnvDepthProvider(s_envDepthProvider);
+    s_envDepthRunning = false;
+    if (s_envDepthSwapchain != XR_NULL_HANDLE && pfnDestroyEnvDepthSwapchain) pfnDestroyEnvDepthSwapchain(s_envDepthSwapchain);
+    s_envDepthSwapchain = XR_NULL_HANDLE;
+    if (s_envDepthProvider != XR_NULL_HANDLE && pfnDestroyEnvDepthProvider) pfnDestroyEnvDepthProvider(s_envDepthProvider);
+    s_envDepthProvider = XR_NULL_HANDLE;
+    s_envDepthImages.clear();
+    s_envDepthTime = 0;
+}
+
+static bool vr_envdepth_start()
+{
+    auto load = [](const char* name) -> PFN_xrVoidFunction {
+        PFN_xrVoidFunction fn = nullptr;
+        xrGetInstanceProcAddr(g_vrState.instance, name, &fn);
+        return fn;
+    };
+    pfnCreateEnvDepthProvider = (PFN_xrCreateEnvironmentDepthProviderMETA)load("xrCreateEnvironmentDepthProviderMETA");
+    pfnDestroyEnvDepthProvider = (PFN_xrDestroyEnvironmentDepthProviderMETA)load("xrDestroyEnvironmentDepthProviderMETA");
+    pfnStartEnvDepthProvider = (PFN_xrStartEnvironmentDepthProviderMETA)load("xrStartEnvironmentDepthProviderMETA");
+    pfnStopEnvDepthProvider = (PFN_xrStopEnvironmentDepthProviderMETA)load("xrStopEnvironmentDepthProviderMETA");
+    pfnCreateEnvDepthSwapchain = (PFN_xrCreateEnvironmentDepthSwapchainMETA)load("xrCreateEnvironmentDepthSwapchainMETA");
+    pfnDestroyEnvDepthSwapchain = (PFN_xrDestroyEnvironmentDepthSwapchainMETA)load("xrDestroyEnvironmentDepthSwapchainMETA");
+    pfnEnumEnvDepthImages = (PFN_xrEnumerateEnvironmentDepthSwapchainImagesMETA)load("xrEnumerateEnvironmentDepthSwapchainImagesMETA");
+    pfnGetEnvDepthState = (PFN_xrGetEnvironmentDepthSwapchainStateMETA)load("xrGetEnvironmentDepthSwapchainStateMETA");
+    pfnAcquireEnvDepthImage = (PFN_xrAcquireEnvironmentDepthImageMETA)load("xrAcquireEnvironmentDepthImageMETA");
+    if (!pfnCreateEnvDepthProvider || !pfnDestroyEnvDepthProvider || !pfnStartEnvDepthProvider || !pfnStopEnvDepthProvider ||
+        !pfnCreateEnvDepthSwapchain || !pfnDestroyEnvDepthSwapchain || !pfnEnumEnvDepthImages || !pfnGetEnvDepthState ||
+        !pfnAcquireEnvDepthImage) {
+        LOGE("envdepth: entry points missing");
+        return false;
+    }
+    XrEnvironmentDepthProviderCreateInfoMETA pci{XR_TYPE_ENVIRONMENT_DEPTH_PROVIDER_CREATE_INFO_META};
+    XrResult r = pfnCreateEnvDepthProvider(g_vrState.session, &pci, &s_envDepthProvider);
+    if (XR_FAILED(r)) { LOGE("envdepth: provider %d", (int)r); s_envDepthProvider = XR_NULL_HANDLE; return false; }
+    XrEnvironmentDepthSwapchainCreateInfoMETA sci{XR_TYPE_ENVIRONMENT_DEPTH_SWAPCHAIN_CREATE_INFO_META};
+    r = pfnCreateEnvDepthSwapchain(s_envDepthProvider, &sci, &s_envDepthSwapchain);
+    if (XR_FAILED(r)) { LOGE("envdepth: swapchain %d", (int)r); s_envDepthSwapchain = XR_NULL_HANDLE; vr_envdepth_stop(); return false; }
+    XrEnvironmentDepthSwapchainStateMETA state{XR_TYPE_ENVIRONMENT_DEPTH_SWAPCHAIN_STATE_META};
+    pfnGetEnvDepthState(s_envDepthSwapchain, &state);
+    uint32_t n = 0;
+    pfnEnumEnvDepthImages(s_envDepthSwapchain, 0, &n, nullptr);
+#ifdef GEVR_XR_ES
+    std::vector<XrSwapchainImageOpenGLESKHR> images(n, XrSwapchainImageOpenGLESKHR{XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR});
+#else
+    std::vector<XrSwapchainImageOpenGLKHR> images(n, XrSwapchainImageOpenGLKHR{XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR});
+#endif
+    r = n ? pfnEnumEnvDepthImages(s_envDepthSwapchain, n, &n, (XrSwapchainImageBaseHeader*)images.data()) : XR_ERROR_RUNTIME_FAILURE;
+    if (XR_FAILED(r)) { LOGE("envdepth: images %d", (int)r); vr_envdepth_stop(); return false; }
+    for (const auto& im : images) s_envDepthImages.push_back(im.image);
+    r = pfnStartEnvDepthProvider(s_envDepthProvider);
+    if (XR_FAILED(r)) { LOGE("envdepth: start %d", (int)r); vr_envdepth_stop(); return false; }
+    s_envDepthRunning = true;
+    s_envDepthFrames = s_envDepthMisses = 0;
+    LOGI("envdepth: running, %ux%u, %u images", state.width, state.height, n);
+    return true;
+}
+
+/* each frame's poses (vr_locate_frame_poses): on in a house round over passthrough with the
+ * setting on, off otherwise; the depth for the frame's display time to the renderer */
+static void vr_envdepth_frame(XrTime t)
+{
+    const bool want = g_envDepthSupported && VrHouseDepth && g_vrState.session != XR_NULL_HANDLE && vr_mr_house_holes();
+    if (!want) {
+        if (s_envDepthRunning || s_envDepthProvider != XR_NULL_HANDLE) {
+            LOGI("envdepth: stopped (%u frames, %u without depth)", s_envDepthFrames, s_envDepthMisses);
+            vr_envdepth_stop();
+        }
+        s_envDepthFailed = false;   /* the next round may try again */
+        return;
+    }
+    if (!s_envDepthRunning) {
+        if (s_envDepthFailed) return;
+        if (!vr_envdepth_start()) { s_envDepthFailed = true; return; }
+    }
+    if (t == s_envDepthTime) return;   /* once a display time */
+    s_envDepthTime = t;
+    XrEnvironmentDepthImageAcquireInfoMETA ai{XR_TYPE_ENVIRONMENT_DEPTH_IMAGE_ACQUIRE_INFO_META};
+    ai.space = g_vrState.playSpace;
+    ai.displayTime = t;
+    XrEnvironmentDepthImageMETA image{XR_TYPE_ENVIRONMENT_DEPTH_IMAGE_META};
+    image.views[0].type = image.views[1].type = XR_TYPE_ENVIRONMENT_DEPTH_IMAGE_VIEW_META;
+    const XrResult r = pfnAcquireEnvDepthImage(s_envDepthProvider, &ai, &image);
+    GevrEnvDepthFrame frame{};
+    if (XR_FAILED(r) || image.swapchainIndex >= s_envDepthImages.size()) {
+        if (r != XR_ENVIRONMENT_DEPTH_NOT_AVAILABLE_META && (s_envDepthMisses % 300) == 0) LOGE("envdepth: acquire %d", (int)r);
+        s_envDepthMisses++;
+        gfx_opengl_set_env_depth(nullptr);
+        return;
+    }
+    frame.texture = s_envDepthImages[image.swapchainIndex];
+    frame.nearZ = image.nearZ;
+    frame.farZ = std::isfinite(image.farZ) ? image.farZ : 0.0f;
+    for (int i = 0; i < 2; i++) {
+        const XrPosef& e = g_frameViews[i].pose;
+        const XrPosef& d = image.views[i].pose;
+        const XrFovf& f = image.views[i].fov;
+        const float eq[4] = { e.orientation.x, e.orientation.y, e.orientation.z, e.orientation.w };
+        const float ep[3] = { e.position.x, e.position.y, e.position.z };
+        const float dq[4] = { d.orientation.x, d.orientation.y, d.orientation.z, d.orientation.w };
+        const float dp[3] = { d.position.x, d.position.y, d.position.z };
+        const float tan[4] = { std::tan(f.angleLeft), std::tan(f.angleRight), std::tan(f.angleDown), std::tan(f.angleUp) };
+        gevrEnvDepthViewMake(eq, ep, dq, dp, tan, &frame.view[i]);
+    }
+    frame.valid = 1;
+    s_envDepthFrames++;
+    gfx_opengl_set_env_depth(&frame);
+}
+
 static void vr_passthrough_destroy()
 {
+    vr_envdepth_stop();
     vr_scene_destroy();
     if (g_passthroughLayer != XR_NULL_HANDLE) {
         if (pfnDestroyPassthroughLayerFB) pfnDestroyPassthroughLayerFB(g_passthroughLayer);
@@ -7550,6 +7694,7 @@ static bool vr_locate_frame_poses(XrTime t, bool outside)
     gevrVrSteadyControllers(t, g_sessionFocused ? 1 : 0);
     controller_pose();
     vr_pointer_update();
+    if (!outside) vr_envdepth_frame(t);   /* the frame's own display time: an early one goes back in time */
     if (outside) {
         if (timingStart) gevrFrameTimingOutside(GEVR_TIME_POSES, gevrFrameTimingNow() - timingStart);
     } else {

@@ -417,6 +417,49 @@ def reflection_pixels(gl,program,coupled=False,cpu=False,soft=False,coloured=Fal
     print("GLES reflection pixels: " + ("lit*(1-R)+C*R; separate alpha" if coloured else "lit*(1-R)+R") + ("; R tinted by diffuse" if coupled else "") + " passed")
 
 
+def env_pixels(gl, program):
+    """The house's room depth (gfx_opengl.cpp envShader, gevr_envdepth.h): a real surface the
+    headset measures nearer than the pixel clears it to passthrough, a farther one leaves it.
+    The pixel stands 1 view unit away (w = 1); here a unit is a metre."""
+    reflection_pixels(gl, program)   # the draw's state, and its colour checked
+    texture = U(); gl.call("glGenTextures", None, [I, P], 1, C.byref(texture))
+    gl.call("glActiveTexture", None, [U], 0x84C0 + 7)
+    gl.call("glBindTexture", None, [U, U], 0x8C1A, texture)   # GL_TEXTURE_2D_ARRAY
+    for parameter, value in [(0x2801, 0x2600), (0x2800, 0x2600)]:
+        gl.call("glTexParameteri", None, [U, U, I], 0x8C1A, parameter, value)
+    gl.call("glActiveTexture", None, [U], 0x84C0)
+    rot = (F * 18)(*([1, 0, 0, 0, 1, 0, 0, 0, 1] * 2))
+    location = gl.call("glGetUniformLocation", I, [U, C.c_char_p], program, b"uEnvRot")
+    gl.call("glUniformMatrix3fv", None, [I, I, U, P], location, 2, 0, rot)
+    for i in (0, 1):
+        gl.uniform(program, f"uEnvTrans[{i}]", "f", [0, 0, 0])
+        gl.uniform(program, f"uEnvUv[{i}]", "f", [.5, .5, .5, .5])   # tangents -1..1 across the map
+        gl.uniform(program, f"uEnvEye[{i}]", "f", [0, 0, 1, 1])
+    gl.uniform(program, "uEnvZ", "f", [.1, 0, 1, .08])   # near 0.1 m, no far plane, a unit a metre, 8 cm margin
+    gl.uniform(program, "uEnvVp", "f", [2 / 16, 2 / 16])
+
+    def draw(on, metres):
+        sample = (1 - 2 * .1 / metres) * .5 + .5
+        data = (F * 8)(*([sample] * 8))
+        gl.call("glActiveTexture", None, [U], 0x84C0 + 7)
+        gl.call("glTexImage3D", None, [U, I, I, I, I, I, I, U, U, P], 0x8C1A, 0, 0x822E, 2, 2, 2, 0, 0x1903, 0x1406, data)
+        gl.call("glActiveTexture", None, [U], 0x84C0)
+        gl.uniform(program, "uEnvOn", "i", on)
+        gl.call("glClearColor", None, [F, F, F, F], 0, 0, 0, 0); gl.call("glClear", None, [U], 0x4000)
+        gl.call("glDrawArrays", None, [U, I, I], 4, 0, 3)
+        pixel = (C.c_ubyte * 4)(); gl.call("glReadPixels", None, [I, I, I, I, U, U, P], 8, 6, 1, 1, 0x1908, 0x1401, pixel)
+        assert gl.call("glGetError", U, []) == 0
+        return list(pixel)
+
+    off = draw(0, .5)
+    assert off[3] > 0, off
+    assert draw(1, .5) == [0, 0, 0, 0], "a real thing half a metre away hides the pixel a metre away"
+    assert draw(1, 2.0) == off, "a real wall two metres away leaves it"
+    assert draw(1, .95) == off, "within the margin it stays (a guard's boots on the real floor)"
+    gl.uniform(program, "uEnvOn", "i", 0)
+    print("GLES room depth: nearer real surfaces clear the pixel, farther ones and the margin keep it")
+
+
 if __name__ == "__main__":
     if os.name == "nt":
         # Mesa's GLES is WSL's: the same test there (GEVR_WSL_DISTRO, Ubuntu by default)
@@ -429,10 +472,15 @@ if __name__ == "__main__":
         count = 0
         for options, vs, fs in shaders(Path(tmp)):
             program = gl.link(vs, fs, capture=options == 3)
+            gl.call("glUseProgram", None, [U], program)
+            # as gfx_opengl.cpp sets it at link: the house's room depth on its own unit, not uTex0's
+            gl.uniform(program, "uEnvTex", "i", 7)
             count += 1
             if options == 3:
                 execution(gl, program)
             if options in (-1,-2,-3,-4,-5,-6):
                 reflection_pixels(gl,program,options in (-2,-3),options in (-3,-6),options==-4,options in (-5,-6))
+            if options == -1:
+                env_pixels(gl, program)
             gl.call("glDeleteProgram", None, [U], program)
         print(f"{count} production shader variants compiled and linked")

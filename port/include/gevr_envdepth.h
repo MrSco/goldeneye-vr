@@ -1,0 +1,62 @@
+/*
+ * The headset's depth of the real room (Quest 3/3S: XR_META_environment_depth) hiding the
+ * game behind real things the scan does not know: people, pets, a chair moved since, the
+ * player's own hands (docs/house-mixed-reality.md, step 4).
+ *
+ * Each world draw's fragment shader (gfx_opengl.cpp envShader, gevr_env_apply) looks along
+ * its pixel's ray into the depth map and, where the real surface there stands nearer than
+ * the pixel (by a margin), clears the pixel to passthrough: only the game's own pixels pay.
+ *
+ * The math here is the shader's, in C, for the native test (port/tests/envdepth_native.c)
+ * and to build the shader's uniforms. Platform-neutral.
+ */
+#ifndef GEVR_ENVDEPTH_H
+#define GEVR_ENVDEPTH_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* metres a real surface must stand nearer than the game's to hide it: a guard's boots on
+ * the real floor, a guard against the real wall, are not cut */
+#define GEVR_ENVDEPTH_MARGIN 0.08f
+
+/* one eye's view into one depth view */
+typedef struct GevrEnvDepthView {
+    float rot[9];      /* eye axes to the depth view's, column-major (a mat3's layout): d = R e */
+    float trans[3];    /* the eye's origin in the depth view (metres) */
+    float uv[4];       /* the depth view's tangents to its texture: u = tx uv0 + uv1, v = ty uv2 + uv3 */
+} GevrEnvDepthView;
+
+/* What the shaders need each frame: the depth swapchain's image (a 2-layer texture array, one
+ * layer per eye), its near and far (far <= 0 or infinite: an infinite far plane) and each
+ * eye's view into it. */
+typedef struct GevrEnvDepthFrame {
+    unsigned texture;
+    float nearZ, farZ;
+    GevrEnvDepthView view[2];
+    int valid;
+} GevrEnvDepthFrame;
+
+/* an eye at eyeP with orientation eyeQ (x, y, z, w) and a depth view at depthP / depthQ in the
+ * same space, its field of view as tangents left, right, down, up (left and down negative) */
+void gevrEnvDepthViewMake(const float eyeQ[4], const float eyeP[3], const float depthQ[4], const float depthP[3],
+                          const float depthTan[4], GevrEnvDepthView *out);
+
+/* The shader in C. For the eye ray with tangents (tx, ty) (x right, y up, looking down -z):
+ * the texture coordinate it looks up (0..1 each way; 0 when off the depth map), and from the
+ * sample there (0..1, the depth view's window depth) how far ahead of the eye the real
+ * surface stands (metres down -z); -1 when there is none (off the map, nothing measured,
+ * behind the eye). */
+int   gevrEnvDepthLookup(const GevrEnvDepthView *v, float tx, float ty, float *u, float *vv);
+float gevrEnvDepthMetres(const GevrEnvDepthView *v, float tx, float ty, float sample, float nearZ, float farZ);
+
+/* ... and whether it hides a pixel of the game drawn depth view units ahead (the clip w):
+ * the real surface stands more than margin metres nearer */
+int   gevrEnvDepthHides(float realMetres, float depth, float unitsPerMetre, float margin);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

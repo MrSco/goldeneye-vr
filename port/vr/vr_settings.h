@@ -85,6 +85,7 @@ extern int VrHordeFriendlyFire;
 extern int VrHordeStage;
 extern int VrHordeStartWave;
 extern int VrHordeHouse;
+extern int VrHouseDepth;   /* the house's Depth occlusion (vr_openxr.cpp vr_envdepth_frame, gevr_envdepth.h) */
 extern int VrHostEqualization, VrHostLatencyCapMs;
 extern int VrMpFunFlags, VrMpGunSize;
 extern int VrPracticeCheats;   /* the Practice page's Cheats: NET_FUN_DK/PAINTBALL/NO_RADAR, NET_PRACTICE_TURBO */

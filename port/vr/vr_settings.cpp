@@ -541,6 +541,8 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "HordeStage=%d\n", VrHordeStage);
     iniPrintf(f, "HordeStartWave=%d\n", VrHordeStartWave);
     iniPrintf(f, "HordeHouse=%d\n", VrHordeHouse);
+    iniPrintf(f, "; The house: 1 = the headset's depth of the room hides guards behind people, pets and moved things.\n");
+    iniPrintf(f, "HouseDepth=%d\n", VrHouseDepth ? 1 : 0);
     iniPrintf(f, "HostEqualization=%d\nHostLatencyCapMs=%d\n", VrHostEqualization, VrHostLatencyCapMs);
     iniPrintf(f, "MpFunFlags=%d\nMpGunSize=%d\nMpMaxPlayers=%d\n", VrMpFunFlags, VrMpGunSize, VrMpMaxPlayers);
     iniPrintf(f, "PracticeCheats=%d\n", VrPracticeCheats);   /* the Practice page's Cheats and Watch (net_rules.h NET_PRACTICE_SAVED) */
@@ -1192,6 +1194,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "HordeStage") == 0) VrHordeStage = netHordeStageValid((unsigned)ival) && !netStageIsHouse((unsigned)ival) ? ival : NET_HORDE_STAGE;
             else if (strcmp(key, "HordeStartWave") == 0) VrHordeStartWave = ival < 1 ? 1 : ival > 50 ? 50 : ival;
             else if (strcmp(key, "HordeHouse") == 0) VrHordeHouse = ival != 0;
+            else if (strcmp(key, "HouseDepth") == 0) VrHouseDepth = ival != 0;
             else if (strcmp(key, "MpFunFlags") == 0) VrMpFunFlags = ival >= 0 && !(ival & ~NET_FUN_MASK) ? ival : 0;
             else if (strcmp(key, "PracticeCheats") == 0) VrPracticeCheats = ival & NET_PRACTICE_SAVED;
             else if (strcmp(key, "MpGunSize") == 0) VrMpGunSize = ival >= 0 && ival <= 2 ? ival : 0;

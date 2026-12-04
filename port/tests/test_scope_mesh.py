@@ -88,6 +88,7 @@ struct GevrDlightSet;
 static uint32_t gevr_dl_live_gen(void) {return 0;}
 static const GevrDlightSet* gevr_dl_set(int,uint32_t) {return nullptr;}
 static void gevr_dl_apply(ShaderProgram*,const GevrDlightSet*,uint8_t) {}
+static void gevr_env_apply(ShaderProgram*,bool) {}   // the house's room depth: none here
 static void sysLogPrintf(int,const char*,...) {}
 static void gevr_issue_draw(int f,int n,bool,bool,float,bool) {verify_draw();issued.push_back({boundVao,f,n,cull,s_drawElements,savedParams});}
 static void glBindVertexArray(GLuint v) {boundVao=v;vaoCalls++;}

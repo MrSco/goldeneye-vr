@@ -67,6 +67,7 @@ int VrHordeFriendlyFire = 0; /* independent Horde preference */
 int VrHordeStage = 24;        /* Horde's map, a LEVELID (net_match.h netHordeStageValid) */
 int VrHordeStartWave = 1;     /* Horde's first wave, 1..50 */
 int VrHordeHouse = 0;         /* Horde in the scanned home, the map its theme (net_match.h NET_STAGE_HOUSE) */
+int VrHouseDepth = 1;         /* the house: the headset's room depth hides the game behind people, pets, moved things (gevr_envdepth.h) */
 int VrHostEqualization = 1, VrHostLatencyCapMs = 50;
 int VrMpFunFlags = 0, VrMpGunSize = 0;
 int VrPracticeCheats = 0;   /* the Practice page's Cheats (net_rules.h NET_PRACTICE_CHEATS) */
