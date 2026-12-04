@@ -880,6 +880,12 @@ static void gevrViewPass(s32 playernum, s32 hand)
         g_gevrShotHand = -1;
     }
     gevrSetCopyTrace(FALSE);
+    if (gevrNetSlotIsBot(playernum) && gevrNetOwnsSlot(playernum))
+    {
+        extern void gevrUnseenHandFire(s32 hand);
+
+        gevrUnseenHandFire(hand);   /* its grenades, rockets, knives and mines (gunfire.c) */
+    }
     if (hand == GUNRIGHT && gevrNetSlotIsBot(playernum) && gevrNetOwnsSlot(playernum))
     {
         /* The host's bot: what the head pass does for the local player, its

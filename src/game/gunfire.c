@@ -544,6 +544,111 @@ static void gevrMuzzleStarFaceEye(Mtxf *m)
 }
 #endif
 
+/* The thrown and launched items' shot, from the hand's throw matrix and muzzle
+ * (throw_item_pos_related, field_B58); FALSE for an item that launches nothing.
+ * GEVR: also gevrUnseenHandFire's, for a copy no view draws. */
+static s32 gunLaunchHandProjectile(GUNHAND handnum, ITEM_IDS item)
+{
+    if (item == ITEM_GRENADELAUNCH)
+    {
+        gunSpawnGLGrenade(handnum);
+        return TRUE;
+    }
+
+    if (item == ITEM_GRENADE)
+    {
+        generate_player_thrown_grenade(handnum);
+        return TRUE;
+    }
+
+    if (item == ITEM_ROCKETLAUNCH)
+    {
+        gunFireTankShell(handnum);
+        return TRUE;
+    }
+
+    if (item == ITEM_THROWKNIFE)
+    {
+        generate_player_thrown_knife(handnum);
+        return TRUE;
+    }
+
+    if ((((((((item == ITEM_REMOTEMINE) || (item == ITEM_PROXIMITYMINE)) || (item == ITEM_TIMEDMINE)) || (item == ITEM_BOMBCASE)) || (item == ITEM_BUG)) || (item == ITEM_MICROCAMERA)) || (item == ITEM_GOLDENEYEKEY)) || (item == ITEM_PLASTIQUE))
+    {
+        generate_player_thrown_object(handnum);
+        return TRUE;
+    }
+
+    if (item == ITEM_FLAREPISTOL)
+    {
+        gunSpawnGLGrenade(handnum);
+        return TRUE;
+    }
+
+    if (item == ITEM_PITONGUN)
+    {
+        gunSpawnGLGrenade(handnum);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+
+#ifdef GEVR
+/*
+ * gunUpdateAndFire runs for a drawn view only, and it is where a thrown or
+ * launched item leaves the hand: a copy no view draws (the host's bots, lv.c
+ * gevrViewPass) fired its grenade launcher, rocket launcher, grenades, knives
+ * and mines without a round coming out - a Gun Game bot emptied the launcher
+ * and reloaded it for four minutes (2026-12-03). Its pass's camera is set, so
+ * the hand gets the throw matrix and muzzle a flat view holds them at (the
+ * gun's own camera-space place, GEVR_UNSEEN_GUN), then the same launch.
+ */
+#define GEVR_UNSEEN_GUN_X 9.5f     /* the flat launcher's gunmtx_camspace, measured on Bunker II */
+#define GEVR_UNSEEN_GUN_Y -18.0f
+#define GEVR_UNSEEN_GUN_Z -18.5f
+void gevrUnseenHandFire(GUNHAND handnum)
+{
+    struct hand *hand = &g_CurrentPlayer->hands[handnum];
+    ITEM_IDS item;
+    Mtxf cam;
+
+    if (hand->rocket != NULL && hand->firedrocket)
+    {
+        /* gunRenderFirstPersonGunModels lets a fired rocket go: else the next shot
+         * launched the one in flight again (no bot's rocket ever landed) */
+        hand->rocket = NULL;
+    }
+    if (hand->weapon_firing_status == 0)
+    {
+        return;
+    }
+    item = get_item_in_hand_or_watch_menu(handnum);
+    matrix_4x4_set_identity(&cam);
+    cam.m[3][0] = handnum == GUNRIGHT ? GEVR_UNSEEN_GUN_X : -GEVR_UNSEEN_GUN_X;
+    cam.m[3][1] = GEVR_UNSEEN_GUN_Y;
+    cam.m[3][2] = GEVR_UNSEEN_GUN_Z;
+    matrix_4x4_copy(&hand->throw_item_pos_related, &hand->throw_item_pos_related_prev);
+    matrix_4x4_multiply_homogeneous(currentPlayerGetViewToWorldMtxf(), &cam, &hand->throw_item_pos_related);
+    hand->field_B58.x = hand->throw_item_pos_related.m[3][0];
+    hand->field_B58.y = hand->throw_item_pos_related.m[3][1];
+    hand->field_B58.z = hand->throw_item_pos_related.m[3][2];
+    if (gunLaunchHandProjectile(handnum, item))
+    {
+        /* once per player and item (test_bot_projectiles.py reads it) */
+        static u8 s_said[MAX_PLAYER_COUNT][ITEM_IDS_MAX];
+        const s32 slot = get_cur_playernum();
+
+        if (slot >= 0 && slot < MAX_PLAYER_COUNT && item >= 0 && item < ITEM_IDS_MAX && !s_said[slot][item])
+        {
+            s_said[slot][item] = 1;
+            sysLogPrintf(LOG_NOTE, "bots: slot %d launches item %d", slot, item);
+        }
+    }
+}
+#endif
+
+
 void gunUpdateAndFire(GUNHAND handnum)
 {
     Mtxf *rwmtx;
@@ -1589,47 +1694,7 @@ void gunUpdateAndFire(GUNHAND handnum)
     if (hand->weapon_firing_status != 0)
     {
         sub_GAME_7F068508(handnum, bondviewGetPlayerStanHeight(g_CurrentPlayer));
-
-        if (item == ITEM_GRENADELAUNCH)
-        {
-            gunSpawnGLGrenade(handnum);
-            return;
-        }
-
-        if (item == ITEM_GRENADE)
-        {
-            generate_player_thrown_grenade(handnum);
-            return;
-        }
-
-        if (item == ITEM_ROCKETLAUNCH)
-        {
-            gunFireTankShell(handnum);
-            return;
-        }
-
-        if (item == ITEM_THROWKNIFE)
-        {
-            generate_player_thrown_knife(handnum);
-            return;
-        }
-
-        if ((((((((item == ITEM_REMOTEMINE) || (item == ITEM_PROXIMITYMINE)) || (item == ITEM_TIMEDMINE)) || (item == ITEM_BOMBCASE)) || (item == ITEM_BUG)) || (item == ITEM_MICROCAMERA)) || (item == ITEM_GOLDENEYEKEY)) || (item == ITEM_PLASTIQUE))
-        {
-            generate_player_thrown_object(handnum);
-            return;
-        }
-
-        if (item == ITEM_FLAREPISTOL)
-        {
-            gunSpawnGLGrenade(handnum);
-            return;
-        }
-
-        if (item == ITEM_PITONGUN)
-        {
-            gunSpawnGLGrenade(handnum);
-        }
+        gunLaunchHandProjectile(handnum, item);
     }
 }
 
