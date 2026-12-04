@@ -28,7 +28,9 @@ the hidden PC build with a player's pad and pointer:
   o. Coop Campaign on This Screen (two devices: it starts there), START: couch
      co-op's join page; B: the Coop page again; out;
   p. Coop Campaign, Play stepped to Online, HOST: hosting co-op;
-  q. Local Multiplayer: versus's join page; B: Multiplayer's first page; out.
+  q. Local Multiplayer: versus's join page; B: Multiplayer's first page; out;
+  r. Names: Your Name and Player 2's typed, Return closing each box once (Return is
+     the keyboard's A too), both saved, and player 2 joining couch co-op has the name.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them; without
 them it skips. Nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK): the code's
 lookup fails, which is not what is checked.
@@ -36,6 +38,7 @@ lookup fails, which is not what is checked.
 # gevr_run_tests: hosts on the game's port
 import http.server
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -53,7 +56,7 @@ TO_MULTIPLAYER = ['6000 pad start 100', '8000 pad start 100', '10000 pad start 1
                   '14000 pad start 100', '16000 mouse 490 780', '16300 mouse 491 781', '17000 pad a 100']
 # the folder's rows, y in thousandths: menu0E's places (front.c frontFolderOptionsDraw), the
 # first page's from 0x5f, a sub-page's under its title from 0x79, 0x14 apart, of 330
-FIRST = {'coop': 300, 'online': 370, 'local': 430}
+FIRST = {'coop': 300, 'online': 370, 'local': 430, 'names': 492}
 ROW = {'host': 448, 'code': 570, 'box': 388}
 # then Online Multiplayer (the first page's second row): the pointer there and A; window thousandths
 TO_FOLDER = TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["online"]}', f'18800 mouse 291 {FIRST["online"] + 1}', '19500 pad a 100']
@@ -75,6 +78,16 @@ COOP_HOST = TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["coop"]}', f'18800 mouse 
 # Local Multiplayer: the join page (versus); B: back on Multiplayer's page; B: out
 LOCAL = TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["local"]}', f'18800 mouse 291 {FIRST["local"] + 1}', '19500 pad a 100',
                           '21000 pad b 100', '22500 pad b 100', '24000 quit']
+# Names (the first page's fourth row): Your Name typed (after the name there), Return, the pad down to Player 2,
+# A, typed, Return (Return is the keyboard's A: a closed box must not open again); B to
+# the first page, Coop Campaign on This Screen, START, pad 2 joins, START: the party
+NAMES = (['0 axis2 leftx 0 1'] + TO_MULTIPLAYER
+         + [f'18500 mouse 290 {FIRST["names"]}', f'18800 mouse 291 {FIRST["names"] + 1}', '19500 pad a 100',
+            f'21000 mouse 300 {ROW["box"]}', f'21300 mouse 301 {ROW["box"] + 1}', '22000 pad a 100',
+            '22800 text Bond', '23500 key Return 100', '24500 pad dpdown 100', '25500 pad a 100',
+            '26500 text Moneypenny', '27500 key Return 100', '28500 pad b 100',
+            f'29500 mouse 290 {FIRST["coop"]}', f'29800 mouse 291 {FIRST["coop"] + 1}', '30500 pad a 100',
+            '32000 pad start 100', '34000 pad2 a 100', '36000 pad start 100', '40000 quit'])
 # the main sheet's rows by the pad: Join by Address is the sixth, LAN Games the fifth
 DOWN = ['21000 pad dpdown 100', '21500 pad dpdown 100', '22000 pad dpdown 100', '22500 pad dpdown 100']
 ADDRESS = TO_FOLDER + DOWN + ['23000 pad dpdown 100', '23800 pad a 100', '25000 pad a 100', '26000 text 127.0.0.1',
@@ -283,6 +296,15 @@ def main():
     check('q. Local Multiplayer: the join page; B: Multiplayer\'s page; B: out',
           'multiplayer: local' in vr and 'input: join page open' in log and vr.count('multiplayer: folder open') == 2
           and own(temp / 'local', 'gevr.log').count('after menu=6 ') == 2, f'exit {code}')
+    code, log = run(build, rom, temp / 'names', script(NAMES))
+    vr = own(temp / 'names', 'vr_debug.txt')
+    ini = temp / 'names' / 'goldeneye-vr.ini'
+    ini = ini.read_text(errors='replace') if ini.exists() else ''
+    check('r. Names: Your Name and Player 2 typed, each Return closes its box once; saved; player 2 '
+          'joins couch co-op with the name',
+          vr.count('names: you are "') == 1 and 'Bond"' in vr and vr.count('names: player 2 is "Moneypenny"') == 1
+          and re.search(r'^PlayerName=.*Bond$', ini, re.M) and 'Guest2Name=Moneypenny' in ini
+          and "local guest 'Moneypenny'" in log, f'exit {code}')
     code, log = run(build, rom, temp / 'resume', '9000 quit\n', {'gevr_resume.txt': f'online {int(time.time())}\n'})
     check('e. a restart to "online": the folder on Multiplayer\'s page',
           'resume: restarted to online' in log and 'online: folder open' in log and 'after menu=14' in log

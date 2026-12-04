@@ -152,6 +152,17 @@ and options live in the game's menus. One release at the end.
        select. A join page's PREVIOUS comes back to the Coop page, or the
        first page on Local Multiplayer.
      - `port/tests/test_online_folder.py` cases o, p and q play them.
+   - **Done: Names.** The first page's fourth row (GE32 has the name on its
+     multiplayer pages; ours also has three more players on a screen): Your
+     Name, and on a flat game Player 2 to 4, the names the split-screen
+     guests get when they join (`VrGuestName`, which the launcher's local
+     players table typed; empty is "<Your Name> (2)", net_core's own). Saved
+     at once and handed to the seats (`vrSyncGuestSeatConfigs`). Your Name is
+     on the Coop page too, as GE32's. A box being typed into has GE32's dim
+     "Type, Enter" row under it. Return is the keyboard's A, so a box just
+     closed waits for its key to be let go before the page takes A again (it
+     had opened again at once). `test_online_folder.py` case r types both,
+     and player 2 joins couch co-op with the name.
    - Then delete the launcher frame (what remains: Add your ROM and the
      save check's question), rename the rest of `vr_launcher.cpp`.
    - Not yet in the game: the unranked warning at START (ghost race, the

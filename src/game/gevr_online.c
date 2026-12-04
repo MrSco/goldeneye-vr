@@ -14,6 +14,8 @@
  *   player's name and voice.
  * - Local Multiplayer: front.c's join page, versus on this screen (a flat
  *   game with two devices).
+ * - Names: the player's, and on a flat game players 2 to 4's on this screen
+ *   (the guests' VrGuestName, which the launcher's table typed).
  * It drives the one online engine (port/include/gevr_online.h); a match it
  * joins or hosts loads as the launcher's START booted one.
  *
@@ -47,12 +49,14 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL, s32 vx, s32 vy, s32 vw, s32 vh) { return DL; 
 extern void mpwatchPlayBeep(void);
 extern void vrSettingsSave(void);
 extern void vr_log(const char *fmt, ...);
+extern void vrSyncGuestSeatConfigs(void);
 extern void inputStartTextInput(const char *text);
 extern void inputStopTextInput(void);
 extern s32 inputTextPadDone(void);
 extern s32 inputTextClick(void);
 extern s32 inputTextHandler(char *out, const u32 outSize, s32 *curCol, s32 oskCharsOnly);
 extern char VrPlayerName[16];
+extern char VrGuestName[3][16];   /* players 2 to 4 on this screen; empty: "<VrPlayerName> (n)" */
 extern int VrMpMode, VrMpVisibility, VrMpLobby, VrMpVrOnly, VrMpHandReloadOnly, VrMpAllowSpectators, VrMpServerFilter;
 extern int VrCampaign;
 
@@ -60,8 +64,8 @@ extern int VrCampaign;
  * Multiplayer, Local Multiplayer); ONLINE_COOP the co-op campaign's, on this
  * screen (couch) or online */
 enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_LAN, ONLINE_ADDRESS,
-       ONLINE_PICK, ONLINE_COOP, ONLINE_SHEETS };
-enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS };
+       ONLINE_PICK, ONLINE_COOP, ONLINE_NAMES, ONLINE_SHEETS };
+enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST };
 #define ONLINE_ROWS 24
 
 typedef struct {
@@ -79,6 +83,8 @@ enum {
     ROW_SERVERS, ROW_REFRESH, ROW_CODEVALUE, ROW_JOIN, ROW_WATCH,
     ROW_LAN, ROW_ADDRESS, ROW_ADDRVALUE, ROW_ADDRJOIN, ROW_ADDRWATCH,
     ROW_PICK_COOP, ROW_PICK_ONLINE, ROW_PICK_LOCAL, ROW_COOP_PLAY,
+    ROW_PICK_NAMES, ROW_GUEST, ROW_GUEST_LAST = ROW_GUEST + 2,   /* + players 2 to 4's VrGuestName */
+    ROW_TYPEHINT,   /* "Type, Enter" under the box typed into (GE32's) */
     ROW_SETTING = 2000,  /* + a settings table row (Voice) */
     ROW_LANGAME = 3000,  /* + a LAN game's index */
     ROW_RECENT = 4000    /* + a recent server's index */
@@ -91,7 +97,9 @@ static s32 s_typing;
 static s32 s_typingLen;
 static char s_code[16];
 static s32 s_codeLen;
-static char s_name[16];
+static char s_name[16];             /* the name typed: Your Name, or a guest's (TYPE_GUEST) */
+static s32 s_guest;                 /* the guest typed for, VrGuestName's index */
+static s32 s_typedHeld;             /* a box just closed: A, START and B wait to be let go (Return is A too) */
 static char s_address[64];
 static s32 s_addressLen;
 static s32 s_pointerRow = -1;
@@ -169,22 +177,41 @@ static char *onlineTypingBuf(void)
     return s_typing == TYPE_CODE ? s_code : s_typing == TYPE_ADDRESS ? s_address : s_name;
 }
 
+/* the name typed, without spaces at its ends */
+static const char *onlineTrimName(void)
+{
+    s32 n = (s32)strlen(s_name);
+
+    while (n > 0 && s_name[n - 1] == ' ') s_name[--n] = '\0';
+    return s_name + strspn(s_name, " ");
+}
+
 static void onlineStopTyping(void)
 {
     if (s_typing == TYPE_NONE) return;
     inputStopTextInput();
     if (s_typing == TYPE_NAME)
     {
-        s32 n = (s32)strlen(s_name);
+        const char *name = onlineTrimName();
 
-        while (n > 0 && s_name[n - 1] == ' ') s_name[--n] = '\0';
-        if (s_name[0] != '\0')
+        if (name[0] != '\0')
         {
-            snprintf(VrPlayerName, sizeof(VrPlayerName), "%s", s_name + strspn(s_name, " "));
+            snprintf(VrPlayerName, sizeof(VrPlayerName), "%s", name);
             vrSettingsSave();
+            vrSyncGuestSeatConfigs();   /* a guest without a name follows it: "<name> (2)" */
+            vr_log("names: you are \"%s\"", VrPlayerName);
         }
     }
+    if (s_typing == TYPE_GUEST)
+    {
+        /* empty is allowed: the guest is "<Your Name> (n)" again */
+        snprintf(VrGuestName[s_guest], sizeof(VrGuestName[s_guest]), "%s", onlineTrimName());
+        vrSettingsSave();
+        vrSyncGuestSeatConfigs();
+        vr_log("names: player %d is \"%s\"", s_guest + 2, VrGuestName[s_guest]);
+    }
     s_typing = TYPE_NONE;
+    s_typedHeld = 1;   /* the Return (the keyboard's A) or B that ended it chooses nothing more */
 }
 
 void gevrOnlineFolderClose(void)
@@ -225,6 +252,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             add(rows, &n, ROW_PICK_COOP, "Coop Campaign", NULL, !gevrOnlineAvailable() && !onlineHasLocal(), 1);
             add(rows, &n, ROW_PICK_ONLINE, "Online Multiplayer", NULL, !gevrOnlineAvailable(), 1);
             add(rows, &n, ROW_PICK_LOCAL, "Local Multiplayer", NULL, !onlineHasLocal() || onlineLocalDevices() < 2, 0);
+            add(rows, &n, ROW_PICK_NAMES, "Names", NULL, 0, 1);
             /* the info line: the row under the cursor's (onlinePickInfo) */
             break;
         case ONLINE_COOP:
@@ -242,14 +270,35 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 add(rows, &n, ROW_LIST, "Open Games", NULL, joining, 1);
                 add(rows, &n, ROW_CODE, "Join with a Code", NULL, joining, 1);
                 add(rows, &n, ROW_VOICE, "Voice", NULL, 0, 1);
-                if (joining) add(rows, &n, ROW_CANCEL, "Cancel", NULL, 0, 0);
             }
+            snprintf(text, sizeof(text), "%s%s", s_typing == TYPE_NAME ? s_name : VrPlayerName, s_typing == TYPE_NAME ? "_" : "");
+            add(rows, &n, ROW_NAME, "Your Name:", text, joining, 0);
+            if (!here && joining) add(rows, &n, ROW_CANCEL, "Cancel", NULL, 0, 0);
             *start = here ? "START" : "HOST";
             snprintf(info, infosize, "%s", msg[0] && !here ? msg
                      : here ? "The missions together; others join with START."
                             : "Host the missions; you pick them, friends join.");
             break;
         }
+        case ONLINE_NAMES:
+            snprintf(text, sizeof(text), "%s%s", s_typing == TYPE_NAME ? s_name : VrPlayerName, s_typing == TYPE_NAME ? "_" : "");
+            add(rows, &n, ROW_NAME, "Your Name:", text, 0, 0);
+            if (onlineHasLocal())
+            {
+                for (i = 0; i < 3; i++)
+                {
+                    char label[16];
+
+                    snprintf(label, sizeof(label), "Player %d:", i + 2);
+                    if (s_typing == TYPE_GUEST && s_guest == i) snprintf(text, sizeof(text), "%s_", s_name);
+                    else if (VrGuestName[i][0]) snprintf(text, sizeof(text), "%s", VrGuestName[i]);
+                    else snprintf(text, sizeof(text), "%s (%d)", VrPlayerName[0] ? VrPlayerName : "Player", i + 2);   /* net_core's own */
+                    add(rows, &n, ROW_GUEST + i, label, text, 0, 0);
+                }
+            }
+            snprintf(info, infosize, "%s", onlineHasLocal() ? "Players 2 to 4 here join with START."
+                                                             : "The name others see online.");
+            break;
         case ONLINE_MAIN:
             add(rows, &n, ROW_QUICKPLAY, "Quick Play", NULL, joining, 0);
             add(rows, &n, ROW_HOST, "Host a Game", NULL, joining, 1);
@@ -368,6 +417,30 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             break;
         }
     }
+    if (s_typing != TYPE_NONE && n < ONLINE_ROWS)
+    {
+        /* GE32's: a dim "Type, Enter" under the box typed into (the pointer's rows
+         * after it move down one while it shows; nothing chooses there then) */
+        const s32 id = s_typing == TYPE_NAME  ? ROW_NAME
+                     : s_typing == TYPE_GUEST ? ROW_GUEST + s_guest
+                     : s_typing == TYPE_CODE  ? ROW_CODEVALUE
+                                              : ROW_ADDRVALUE;
+
+        for (i = 0; i < n; i++)
+        {
+            if (rows[i].id == id)
+            {
+                memmove(&rows[i + 2], &rows[i + 1], (size_t)(n - i - 1) * sizeof(rows[0]));
+                n++;
+                rows[i + 1].id = ROW_TYPEHINT;
+                snprintf(rows[i + 1].label, sizeof(rows[i + 1].label), "Type, Enter");
+                rows[i + 1].value[0] = '\0';
+                rows[i + 1].dim = 1;
+                rows[i + 1].more = 0;
+                break;
+            }
+        }
+    }
     return n;
 }
 
@@ -431,9 +504,9 @@ static void onlineOpenSheet(s32 sheet)
 static void onlineBeginTyping(s32 what)
 {
     s_typing = what;
-    if (what == TYPE_NAME)
+    if (what == TYPE_NAME || what == TYPE_GUEST)
     {
-        snprintf(s_name, sizeof(s_name), "%s", VrPlayerName);
+        snprintf(s_name, sizeof(s_name), "%s", what == TYPE_NAME ? VrPlayerName : VrGuestName[s_guest]);
         s_typingLen = (s32)strlen(s_name);
     }
     else
@@ -457,6 +530,13 @@ static void onlineChoose(const OnlineRow *r)
     switch (r->id)
     {
         case ROW_PICK_COOP: onlineOpenSheet(ONLINE_COOP); break;
+        case ROW_PICK_NAMES: onlineOpenSheet(ONLINE_NAMES); break;
+        case ROW_GUEST:
+        case ROW_GUEST + 1:
+        case ROW_GUEST_LAST:
+            s_guest = r->id - ROW_GUEST;
+            onlineBeginTyping(TYPE_GUEST);
+            break;
         case ROW_PICK_ONLINE:
             onlineOpenSheet(ONLINE_MAIN);
             vr_log("online: folder open");   /* Online's pages, as a restart or an invite opens them */
@@ -601,7 +681,10 @@ static s32 onlineBack(void)
 /* the row being typed into, on the sheet's rows (-1: none shown) */
 static s32 onlineTypingRow(const OnlineRow *rows, s32 count)
 {
-    const s32 id = s_typing == TYPE_NAME ? ROW_NAME : s_typing == TYPE_CODE ? ROW_CODEVALUE : ROW_ADDRVALUE;
+    const s32 id = s_typing == TYPE_NAME  ? ROW_NAME
+                 : s_typing == TYPE_GUEST ? ROW_GUEST + s_guest
+                 : s_typing == TYPE_CODE  ? ROW_CODEVALUE
+                                          : ROW_ADDRVALUE;
     s32 i;
 
     for (i = 0; i < count; i++)
@@ -705,6 +788,13 @@ static s32 onlineFolderTick(void)
         return 0;
     }
 
+    if (s_typedHeld)
+    {
+        /* the key that ended the typing, still down: not a choice on the row (Return
+         * would open the box again) */
+        if (joyGetButtons(PLAYER_1, A_BUTTON | START_BUTTON | B_BUTTON | Z_TRIG)) return 0;
+        s_typedHeld = 0;
+    }
     count = onlineRows(s_sheet, rows, &start, info, sizeof(info));
     total = count + (start != NULL);
     cursor = s_cursor[s_sheet];
@@ -768,7 +858,7 @@ static s32 onlineFolderTick(void)
 Gfx *gevrOnlineFolderDraw(Gfx *DL)
 {
     static const char *const titles[ONLINE_SHEETS] = { "Online Multiplayer", "Host a Game", "Open Games", "Join with a Code", "Voice",
-                                                       "LAN Games", "Join by Address", NULL, "Coop Campaign" };
+                                                       "LAN Games", "Join by Address", NULL, "Coop Campaign", "Names" };
     OnlineRow rows[ONLINE_ROWS];
     FrontOptionRow shown[ONLINE_ROWS];
     const char *start;
@@ -813,6 +903,8 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         snprintf(info, sizeof(info), "%s",
                  id == ROW_PICK_COOP   ? "The missions, together: on this screen or online."
                  : id == ROW_PICK_ONLINE ? "Play over the internet, or host a game."
+                 : id == ROW_PICK_NAMES  ? (onlineHasLocal() ? "Your name, and players 2 to 4's on this screen."
+                                                             : "Your name, as others see it.")
                  : !onlineHasLocal()     ? "Local Multiplayer needs a flat screen."
                  : rows[cursor].dim      ? "Local Multiplayer needs a second controller."
                                          : "Against each other, on this screen.");
