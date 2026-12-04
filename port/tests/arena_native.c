@@ -328,6 +328,9 @@ int gevrRomItemHost(int item) { return item; }
 int gevrRomIsVariant(void) { return 0; }
 int gevrRomAiHooks(void) { return 0; }
 uint32_t gevrRomAiPrepare(uint8_t *code, uint32_t len, int drop) { (void)code; (void)drop; return len; }
+struct gevrRomSetupRecords;
+uint32_t gevrRomAiPrepareSetup(uint8_t *code, uint32_t len, int drop, const struct gevrRomSetupRecords *recs)
+{ (void)code; (void)drop; (void)recs; return len; }
 
 /* PR #224's reference check: a campaign setup out of the public decomp
  * (full_map_records.py), through the game's converter, into a "(Full)"

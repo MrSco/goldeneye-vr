@@ -297,6 +297,31 @@ uint32_t gevrRomGetImageBankBytes(void);
  */
 uint32_t gevrRomAiPrepare(uint8_t *code, uint32_t len, int dropHooks);
 
+/*
+ * A level's setup file as the cartridge has it (big-endian), and where each
+ * of its object records starts: start[i] is record i's file offset, start[count]
+ * the end of the last. The objects begin at start[0] (the header's fourth word).
+ */
+struct gevrRomSetupRecords {
+	const uint8_t *file;
+	uint32_t size;
+	const uint32_t *start;
+	uint32_t count;
+};
+
+/*
+ * gevrRomAiPrepare with the level's setup. When dropHooks is set, the hooks
+ * that are the game's own (DAB geconvert.c tndHookConvert) stay for
+ * gevr_footsteps.c to run, and the rest go: Tomorrow Never Dies 64's check of
+ * Bond's right hand (Party's bouncer lets him in only with nothing drawn,
+ * #400), its take of an item from Bond (2B FC), its check of a setup record's
+ * header (decided here: GotoNext or nothing) and its move of a record's
+ * runtime_pos (Bazaar's jet, Parkhaus's BMW; the offset becomes the record's
+ * index << 8 | its field). recs may be NULL: no record hook stays.
+ */
+uint32_t gevrRomAiPrepareSetup(uint8_t *code, uint32_t len, int dropHooks,
+		const struct gevrRomSetupRecords *recs);
+
 /* Bind a matched hack: data window, files, images, characters, mission folder. */
 int gevrRomApplyVariant(const uint8_t *rom, uint32_t romLen);
 

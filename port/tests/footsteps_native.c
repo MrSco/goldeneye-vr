@@ -78,6 +78,18 @@ void bondviewKillCurrentPlayer(void)
 	s_killed++;
 }
 
+/* the setup's records (loadobjectmodel.c): one object stands in for each, for Tomorrow Never Dies 64's moves */
+static ObjectRecord s_record;
+static PropRecord s_recordProp;
+static s32 s_recordIndex = -1;
+
+ObjectRecord *setupGetPtrToCommandByIndex(s32 index)
+{
+	s_record.prop = &s_recordProp;
+	s_recordIndex = index;
+	return index >= 0 ? &s_record : NULL;
+}
+
 static s32 run(u8 arg, const char *text)
 {
 	u8 cmd[300];
@@ -104,6 +116,111 @@ static s32 musicX(s32 stage)
 	return -1;
 }
 
+/* hex text to bytes; returns how many */
+static u32 hexBytes(const char *hex, u8 *out, u32 cap)
+{
+	u32 k = 0;
+
+	while (hex[0] && hex[1] && hex[0] != '\n' && hex[0] != '\r' && k < cap) {
+		unsigned v;
+
+		sscanf(hex, "%2x", &v);
+		out[k++] = (u8)v;
+		hex += 2;
+	}
+	return k;
+}
+
+/*
+ * Tomorrow Never Dies 64 (#400): each list of its setups through the binder
+ * (gevrRomAiPrepareSetup) as gevr_setup.c gives it them, then its kept hooks run
+ * as chrai.c's TRYFindCover runs them. Lines: "S <setup> <file hex>", "R <count>
+ * <start>... <end>", "L <list id> <list hex>".
+ */
+static s32 tndHooks(const char *path)
+{
+	static char row[0x100000];
+	static u8 file[0x40000], list[0x10000];
+	static u32 starts[4096];
+	struct gevrRomSetupRecords recs = { file, 0, starts, 0 };
+	char setup[40] = "";
+	FILE *f = fopen(path, "r");
+	s32 lists = 0;
+
+	if (!f) {
+		return 2;
+	}
+	while (fgets(row, sizeof(row), f)) {
+		if (row[0] == 'S') {
+			char *hex;
+
+			sscanf(row + 2, "%39s", setup);
+			hex = strchr(row + 2, ' ');
+			recs.size = hex ? hexBytes(hex + 1, file, sizeof(file)) : 0;
+		} else if (row[0] == 'R') {
+			char *end;
+			u32 count = (u32)strtoul(row + 2, &end, 10), k;
+
+			for (k = 0; k <= count && k < 4096; k++) {
+				starts[k] = (u32)strtoul(end, &end, 10);
+			}
+			recs.count = count < 4096 ? count : 0;
+		} else if (row[0] == 'L') {
+			unsigned id;
+			char *hex;
+			u32 len, at, n;
+			s32 gotos = 0;
+
+			if (sscanf(row + 2, "%x", &id) != 1 || !(hex = strchr(row + 2, ' '))) {
+				continue;
+			}
+			len = hexBytes(hex + 1, list, sizeof(list));
+			for (at = 0; at < len && (n = gevrRomAiCommandLength(list, len, at)) && list[at] != 0x04; at += n) {
+				gotos -= list[at] == 0x00;
+			}
+			len = gevrRomAiPrepareSetup(list, len, gevrRomAiHooks(), &recs);
+			lists++;
+			for (at = 0; at < len && (n = gevrRomAiCommandLength(list, len, at)) && list[at] != 0x04; at += n) {
+				const char *text = at + 2 < len && list[at + 2] == 0xad ? (const char *)list + at + 3 : "";
+
+				gotos += list[at] == 0x00;
+				if (list[at] != 0x2b || (list[at + 1] != 0xfc && list[at + 1] != 0xfe)) {
+					continue;
+				}
+				printf("tnd keep %s %04x %02x %s\n", setup, id, list[at + 1], text);
+				if (list[at + 1] == 0xfc) {
+					const s32 before = s_removed;
+
+					gevrFootstepsCommand(list + at);
+					printf("tnd take %s %d\n", setup, s_removed - before);
+				} else if (!strncmp(text, "8007A0B0+P00000870+E", 20)) {
+					/* the item it names in Bond's right hand, then a gun that is none of them */
+					s32 held, other;
+
+					s_player.hands[0].weaponnum = (ITEM_IDS)strtoul(text + 20, NULL, 16);
+					held = gevrFootstepsCommand(list + at);
+					s_player.hands[0].weaponnum = ITEM_AK47;
+					other = gevrFootstepsCommand(list + at);
+					printf("tnd hand %s %.8s %d %d\n", setup, text + 20, held, other);
+				} else {
+					memset(&s_record.runtime_pos, 0, sizeof(s_record.runtime_pos));
+					g_GlobalTimerDelta = 2.0f;
+					gevrFootstepsCommand(list + at);
+					printf("tnd nudge %s %d %.3f %.3f %.3f\n", setup, s_recordIndex, s_record.runtime_pos.x,
+							s_record.runtime_pos.y, s_record.runtime_pos.z);
+				}
+			}
+			/* GotoNexts the binder wrote, for a record check true of the file */
+			if (gotos) {
+				printf("tnd goto %s %04x %d\n", setup, id, gotos);
+			}
+		}
+	}
+	fclose(f);
+	printf("tnd lists %d\n", lists);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	static struct objective_entry obj;
@@ -115,6 +232,9 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	printf("== footsteps\n");
+	if (gevrRomAiHooks()) {
+		return tndHooks(argv[3]);
+	}
 
 	/* "Gun 02 uses Gknife1Z": item 2's file renamed in its data segment, as the item reads it */
 	printf("fs item2 %s\n", gitem_structs[2].item_file_name);
