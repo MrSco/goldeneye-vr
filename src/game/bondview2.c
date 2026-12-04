@@ -2208,18 +2208,20 @@ static void gevrWarpProbe(s32 inlevel)
     }
     else if (strcmp(word, "at") == 0)
     {
-        /* the floor tile under the spot: walked to from the nearest pad's on its level */
+        /* the floor tile under the spot: walked to from the nearest pad's on its level. Height
+         * counts four times: a floor straight overhead (a house's upstairs, 2.8 m) is not
+         * nearer than a pad across the same room */
         s32 p;
         f32 bestd = 1e30f;
 
         for (p = 0; p < 4000 && g_CurrentSetup.pads != NULL && g_CurrentSetup.pads[p].plink != NULL; p++)
         {
             PadRecord *cand = &g_CurrentSetup.pads[p];
-            f32 dx = cand->pos.x - dish.x, dz = cand->pos.z - dish.z;
+            f32 dx = cand->pos.x - dish.x, dz = cand->pos.z - dish.z, dy = 4.0f * (cand->pos.y - dish.y);
 
-            if (cand->stan != NULL && fabsf(cand->pos.y - dish.y) < 300.0f && dx * dx + dz * dz < bestd)
+            if (cand->stan != NULL && fabsf(cand->pos.y - dish.y) < 300.0f && dx * dx + dz * dz + dy * dy < bestd)
             {
-                bestd = dx * dx + dz * dz;
+                bestd = dx * dx + dz * dz + dy * dy;
                 padnum = p;
             }
         }
