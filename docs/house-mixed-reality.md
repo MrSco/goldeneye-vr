@@ -404,8 +404,34 @@ pause window's Match tab, the ON/OFF value makes it a toggle by itself.
 - With the house off, the same run is Facility as it is and reaches 12 alive.
 - It hosts again if another test's host holds the port.
 
-**Next in step 3:** Bond is the head in VR (no stan push-back, stick movement off),
-then the headset.
+**Bond is the head in VR** (`bondview2.c` `gevrHouseHeadSeat`):
+- In a Your House round, while Bond is alive and not spectating or downed, he is set
+  each tick where the headset is in the room (`gevrHouseHeadWorld`: place origin
+  + 100 × play-space metres). He is not walked there through collision, so a real
+  step through a scanned wall or into a furniture box is not pushed back.
+- Stick, snap and smooth turns and the vv_theta feedback do not turn him; the
+  body's yaw follows the play space's yaw offset, so the house never turns away
+  from the room. His eye height is the head's.
+- Horde's start is the floor pad under the headset, so its reachable stations and
+  spawn pads count from his real room. Horde picks pads during the load, before the
+  first stereo frame, so the test is the game's stereo test without the in-level
+  frame.
+- A house round shows passthrough with a clear eye and no sky
+  (`vr_mr.cpp` `mr_house_round`). Turning YOUR HOUSE on asks the headset for its
+  rooms, and a house round without a scan asks too.
+
+**Headset (Quest 3, owner's scan, 2026-12-03):**
+- The round loads, "Bond is the head", and the real room shows through with
+  life-size guards in it. Wave 1 spawned 6 guards at room 82.
+- The cardboard furniture boxes still draw. A headset resting on the desk sees
+  only the inside of the desk's box (step 4 hides them).
+- Only 2 of 9 spawn pads are reachable from the ground floor. Rooms 2 and 4 are
+  the lower floor (−2.97 m), and nothing joins the floors until stairs (step 6),
+  so those rooms' ways in are probably most of the rest (not yet checked pad by
+  pad). One ground-floor room has no scanned way in.
+
+**Still open in step 3:** react to the reference-space-change event (a recentre or
+a Guardian change moves the play space under the house).
 
 ## Open questions and risks
 
