@@ -109,6 +109,12 @@ def test_env(build, problems):
             env["GEVR_BEAN_FILES"] = str(xbla)
         else:
             problems.append(f"GEVR_BEAN_FILES: no extracted XBLA files at {xbla}")
+    if not env.get("GEVR_HD_PACK"):
+        hd = main_checkout().parent / "GoldenEye-007-HD"   # the HD pack's checkout, beside the repo's
+        if (hd / "GOLDENEYE").is_dir():
+            env["GEVR_HD_PACK"] = str(hd)
+        else:
+            problems.append(f"GEVR_HD_PACK: no HD pack (a GoldenEye-007-HD checkout) at {hd}")
     sys.path.insert(0, str(ROOT / "tools"))
     import build_pc
     if build:
