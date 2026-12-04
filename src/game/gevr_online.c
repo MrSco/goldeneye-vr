@@ -466,9 +466,10 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 add(rows, &n, ROW_FACE_REMOVE, "Remove photos", "", 0, 0);
             /* last, the rows above keep their places */
             add(rows, &n, ROW_FACE_OTHERS, "Others' faces:", VrOthersFaces ? "Show" : "Hide", 0, 0);
+            /* no hint (GE32's page has none): what happened, beside the figure */
             snprintf(info, infosize, "%s", s_photoPick ? "Choose a picture in the window that opened."
                                           : s_photoNote[0] ? s_photoNote
-                                          : ownHead ? "This outfit has its own head." : "A: the pictures.  L, R or drag: turn.");
+                                          : ownHead ? "This outfit has its own head." : "");
             break;
         }
         case ONLINE_PHOTO:
@@ -1307,6 +1308,11 @@ static s32 onlineFolderTick(void)
     return 0;
 }
 
+/* FACE's figure: 0xD4..0x17A of the paper, the bottom 195 lines of the screen */
+#define LOOK_BOX_LEFT   0xD4
+#define LOOK_BOX_RIGHT  0x17A
+#define LOOK_BOX_HEIGHT 0xC3
+
 Gfx *gevrOnlineFolderDraw(Gfx *DL)
 {
     static const char *const titles[ONLINE_SHEETS] = { "Online Multiplayer", "Host a Game", "Open Games", "Join with a Code", "Voice",
@@ -1323,7 +1329,9 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
     if (s_sheet == ONLINE_HEADS || s_sheet == ONLINE_OUTFITS) return onlineGridDraw(DL);
     if (s_sheet == ONLINE_FACE)
     {
-        /* the look turning on the page's right, beside its rows, head to thigh (GE32's) */
+        /* the look on the page's right, beside its rows, head to hips and cut at the
+         * screen's foot (GE32's) */
+        extern s16 viGetY(void);
         const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
         s32 body;
         s32 head;
@@ -1331,7 +1339,8 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         gevrLookModels(onlineSeatChr(seat), VrMpOutfit[seat], VrMpHead[seat], &body, &head);
         /* the Custom head wears the seat's photos (gevr_photohead.c) */
         frontLookPreviewPhotos(VrMpHead[seat] == 0 && !gevrLookOutfitHasHead(VrMpOutfit[seat]) ? seat : -1);
-        DL = frontLookPreviewDraw(DL, body, head, 0xF0, 0x64, 0x17C, 0x122);   /* down to the info line */
+        DL = frontLookPreviewDraw(DL, body, head, LOOK_BOX_LEFT, viGetY() - LOOK_BOX_HEIGHT, LOOK_BOX_RIGHT, viGetY());
+        frontFolderInfoBefore(LOOK_BOX_LEFT - 6);   /* the info line on the left, clear of it */
     }
     else frontLookPreviewFree();
     if (s_sheet == ONLINE_PHOTO) DL = frontPhotoLineupDraw(DL, 0xF0, 0x6E, 0x17C, 0xFA, s_photoHalf);

@@ -5,7 +5,11 @@ the hidden PC build with a player's pad and pointer, as Bond (MpChr=0) with no l
      himself (front.c frontLookPreviewDraw: "face: preview body B, head H") and
      draws: the box on the page's right has the figure's dark pixels, centred
      in it. The window is 16:9 and the front end pillarboxed: a viewport
-     fast3d does not squeeze stood the figure 40 pixels right (2026-12-04);
+     fast3d does not squeeze stood the figure 40 pixels right (2026-12-04).
+     It stands as GE32's: head to hips, cut by the screen's foot (owner,
+     2026-12-04: ours floated in a box above the info line), and settled it
+     never bobs (the idle's every loop dropped it a hip's height for two
+     frames: "face: preview root jumped");
   b. Head opens the head grid, its first tile the Custom one, drawn with
      GoldenEye's "?" until a photo is set (owner, 2026-12-04), its cursor on the second tile (the pointer,
      left where the Head row was, points at it); two right, one down and A
@@ -49,9 +53,10 @@ STEPS = TO_MULTIPLAYER + [
     '38800 shot dragged', '39500 quit']
 INI = '[VR]\nFrameRate=60\nMpChr=0\nMpOutfit=0\nMpHead=0\n'
 # 640 x 360 window pixels: the preview's box, the grid's foot line and PREVIOUS tab, FACE's info line
-PREVIEW = (345, 110, 495, 315)
+PREVIEW = (311, 150, 492, 358)                     # gevr_online.c LOOK_BOX_*: 0xD4..0x17A, the bottom 195 lines
+FOOT = (311, 345, 492, 360)                        # its last lines: the screen's foot
 LABEL, MORE, PREVIOUS_TAB = (140, 316, 290, 334), (410, 316, 485, 334), (505, 255, 522, 335)
-INFO = (185, 322, 440, 334)
+INFO = (138, 306, 305, 336)                        # FACE's info line, on the left beside the figure
 
 
 def dark(path, box):
@@ -102,8 +107,11 @@ def main():
     bond = previews[0]
     check('a. the preview loads Bond as himself', bond[1] >= 0, f'{previews}')
     check('a. it draws the figure', dark(shots['face'], PREVIEW) > 0.05, f'{dark(shots["face"], PREVIEW):.3f} dark')
-    # the box is the paper's 0xF0..0x17C: x 418 in the window's 4:3 middle (480 of 640 wide)
-    mid = 80 + (0xF0 + 0x17C) / 2 * 480 / 440
+    check('a. cut by the screen\'s foot, as GE32\'s', dark(shots['face'], FOOT) > 0.3, f'{dark(shots["face"], FOOT):.3f} dark')
+    check('a. settled, it never bobs', 'face: preview root jumped' not in gevr,
+          [l for l in gevr.splitlines() if 'root jumped' in l][:2])
+    # the box is the paper's 0xD4..0x17A: x 402 in the window's 4:3 middle (480 of 640 wide)
+    mid = 80 + (0xD4 + 0x17A) / 2 * 480 / 440
     xs = [centre_x(shots[n], (PREVIEW[0] - 15, PREVIEW[1], PREVIEW[2] + 15, PREVIEW[3])) for n in ('face', 'face2', 'face3')]
     check('a. the figure stands in the middle of its box', all(x is not None and abs(x - mid) < 15 for x in xs),
           f'{[round(x or 0) for x in xs]}, the box middle {mid:.0f}')

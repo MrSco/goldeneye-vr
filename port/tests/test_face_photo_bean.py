@@ -97,6 +97,10 @@ def main():
         gevr = root / name / 'gevr.log'
         text = log + (gevr.read_text(errors='replace') if gevr.exists() else '')
         shots[name] = {p.stem: p for p in (root / name / 'shots').glob('*.bmp')}
+        # the idle's loop blended the root's height in from the floor, the figure a hip's
+        # height down for two frames each second: a shot that caught one saw no head
+        check(f'{name}: settled, the figure never bobs', 'face: preview root jumped' not in text,
+              [l for l in text.splitlines() if 'root jumped' in l][:2])
         check(f'{name}: the copy ran to the end', code == 0 and len(shots[name]) == 2,
               f'exit {code}, shots {sorted(shots[name])}; log in {root / name}')
         check(f"{name}: Bean's models are on", re.search(r'gevr bean: CheadbrosnanZ -> new/char/', text) is not None)

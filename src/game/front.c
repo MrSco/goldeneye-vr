@@ -8795,6 +8795,14 @@ Gfx *frontScenarioSelectDraw(Gfx *DL, s32 slot, const char *const *names, const 
 static Gfx *frontFolderTabsEnd(Gfx *DL, const char *start, s32 startlit, s32 startdim);
 static s32 s_lookViewBox[4];   /* the FACE page's figure, where it was drawn (l t r b, the folder's pixels) */
 static s32 s_lookViewHit;      /* drawn this frame: frontFolderTabsEnd notes the box as FRONT_HIT_VIEW */
+/* the next folder page's info line ends here, on the left (0: across the paper, centred) */
+static s32 s_folderInfoRight;
+
+void frontFolderInfoBefore(s32 right)
+{
+    s_folderInfoRight = right;
+}
+
 Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *rows, s32 count, s32 cursor,
                             const char *start, s32 startdim, const char *info)
 {
@@ -8884,7 +8892,42 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
     }
 
     /* the info line */
-    if (info != NULL && info[0])
+    if (info != NULL && info[0] && s_folderInfoRight > FOLDER_LEFT)
+    {
+        /* beside the FACE page's figure, which stands where the line goes: on the left,
+         * a second line above when it does not fit one */
+        const s32 w = s_folderInfoRight - FOLDER_LEFT;
+        const char *rest = info;
+
+        textMeasure(&th, &tw, info, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+        if (tw > w)
+        {
+            const char *cut = NULL;
+            const char *s;
+
+            for (s = info; *s; s++)
+            {
+                if (*s != ' ') continue;
+                snprintf(text, sizeof(text), "%.*s", (int)(s - info), info);
+                textMeasure(&th, &tw, text, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+                if (tw > w) break;
+                cut = s;
+            }
+            if (cut != NULL)
+            {
+                snprintf(text, sizeof(text), "%.*s", (int)(cut - info), info);
+                x = FOLDER_LEFT;
+                y = FOLDER_FOOT_Y - FOLDER_PITCH / 2 - 2;
+                DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetX(), viGetY(), 0, 0);
+                rest = cut + 1;
+            }
+        }
+        frontPanelFit(text, sizeof(text), rest, w, ptrFontBankGothicChars, ptrFontBankGothic);
+        x = FOLDER_LEFT;
+        y = FOLDER_FOOT_Y;
+        DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetX(), viGetY(), 0, 0);
+    }
+    else if (info != NULL && info[0])
     {
         frontPanelFit(text, sizeof(text), info, FOLDER_RIGHT - FOLDER_LEFT - 4, ptrFontBankGothicChars, ptrFontBankGothic);
         textMeasure(&th, &tw, text, ptrFontBankGothicChars, ptrFontBankGothic, 0);
@@ -8892,6 +8935,7 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
         y = FOLDER_FOOT_Y;
         DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetX(), viGetY(), 0, 0);
     }
+    s_folderInfoRight = 0;
 
     /* the folder's tabs, then the pointer's crosshair on top */
     return frontFolderTabsEnd(DL, start, cursor == count, startdim);
@@ -9087,12 +9131,17 @@ Gfx *frontFolderGridDraw(Gfx *DL, const char *title, const s16 *chrs, s32 count,
  */
 #define LOOK_PREVIEW_TEXTURE_BYTES GEVR_CAST_TEXTURE_BYTES
 #define LOOK_PREVIEW_MODEL_BYTES   0xC0000
-#define LOOK_PREVIEW_EYE_Y         127.0f   /* the camera's height over the model's root (its feet): GE32's framing, */
-#define LOOK_PREVIEW_DIST          215.0f   /* the head's top to the thigh in the box's height (30 degrees) */
+#define LOOK_PREVIEW_EYE_Y         141.0f   /* the camera's height over the model's root (its feet): GE32's framing, */
+#define LOOK_PREVIEW_DIST          176.0f   /* the head's top to the hips in the box's height (30 degrees) */
 static u8 *s_lookPreviewBuf;
 static Model *s_lookPreview;
 static s32 s_lookPreviewKey = -1;
 static f32 s_lookPreviewTurn;      /* the player's turn of it, radians: 0 faces them */
+/* where the animation stands the root (its height), kept from draw to draw: the idle's
+ * every loop blends the height in again from what the root had (model.c
+ * sub_GAME_7F06D490's unk84), from the floor if the draw had put it there */
+static f32 s_lookPreviewRootY;
+static s32 s_lookPreviewDraws;     /* since the model was loaded: settled after a second */
 static s32 s_lookDrag;             /* a press on the figure held: the pointer turns it */
 static f32 s_lookDragX;
 static s32 s_lookTurning;
@@ -9270,6 +9319,8 @@ static void frontLookPreviewLoad(s32 body, s32 head)
     else head = -1;
     s_lookPreview = setup_chr_instance(body, head, c_item_entries[body].header, headheader, 0);
     if (s_lookPreview == NULL) return;
+    s_lookPreviewRootY = 0.0f;
+    s_lookPreviewDraws = 0;
     setsuboffset(s_lookPreview, &zero);
     setsubroty(s_lookPreview, s_lookPreviewTurn);
     modelSetAnimPlaySpeed(s_lookPreview, 0.5f, 0);
@@ -9292,7 +9343,7 @@ Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 
     const s32 boxed = portNativeAspect() > 1.3334f && (gevrLocalViewCount() < 2 || current_menu != MENU_MP_LOBBY);
     ModelRenderData renderdata = cast_renderdata_default;
     ModelHitEntry *entry;
-    struct coord3d zero = { 0.0f, 0.0f, 0.0f };
+    struct coord3d stand;
     struct coord3d root;
     Light *light;
     Mtx lookatmtx;
@@ -9319,7 +9370,11 @@ Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 
     s_lookViewBox[2] = r;
     s_lookViewBox[3] = b;
     s_lookViewHit = 1;
-    setsuboffset(s_lookPreview, &zero);
+    /* in place (the idle's steps don't walk it off), at the height it stands */
+    stand.x = 0.0f;
+    stand.y = s_lookPreviewRootY;
+    stand.z = 0.0f;
+    setsuboffset(s_lookPreview, &stand);
     setsubroty(s_lookPreview, s_lookPreviewTurn);
     modelTickAnim(s_lookPreview, g_ClockTimer, 1);
 
@@ -9373,6 +9428,10 @@ Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 
     sub_GAME_7F073FC8(0);
     subcalcpos(s_lookPreview);
     getsuboffset(s_lookPreview, &root);   /* where the animation stands the figure: the camera on it */
+    if (s_lookPreviewDraws < 60) s_lookPreviewDraws++;
+    else if (fabsf(root.y - s_lookPreviewRootY) > 4.0f)   /* settled, it doesn't bob (test_face_photo_bean) */
+        sysLogPrintf(LOG_NOTE, "face: preview root jumped from %.1f to %.1f", s_lookPreviewRootY, root.y);
+    s_lookPreviewRootY = root.y;
     matrix_4x4_set_lookat_target(&view, root.x, LOOK_PREVIEW_EYE_Y, root.z + LOOK_PREVIEW_DIST, root.x, LOOK_PREVIEW_EYE_Y,
                                  root.z, 0.0f, 1.0f, 0.0f);
     renderdata.basemtx = &view;

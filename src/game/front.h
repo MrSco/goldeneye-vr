@@ -449,6 +449,9 @@ Gfx *frontScenarioSelectDraw(Gfx *DL, s32 slot, const char *const *names, const 
  * title NULL: the folder's first page */
 Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *rows, s32 count, s32 cursor,
                             const char *start, s32 startdim, const char *info);
+/* the next page's info line on the left, ending at right, in up to two lines (the FACE
+ * page's figure stands where it goes) */
+void frontFolderInfoBefore(s32 right);
 /* a page of portraits on the folder (GE32's HEAD and OUTFIT pages): chrs[i] pictures entry i,
  * chosen has the band under it, label is the info line's; the pointer's hits FRONT_HIT_ROW + i,
  * FRONT_HIT_DOWN on "More" */

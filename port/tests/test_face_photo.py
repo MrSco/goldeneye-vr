@@ -62,10 +62,10 @@ def again(side):
         '30300 shot side',
         f'30800 mouse 300 {REMOVE}', f'31100 mouse 301 {REMOVE + 1}', '31800 pad a 100',
         '32500 mouse 729 550', '32800 mouse 730 551', '33000 click 1300', '33300 mouse 690 551', '33600 mouse 651 551',
-        '34800 shot removed', '35300 quit']
+        '34400 mouse 120 680', '34800 shot removed', '35300 quit']
 
 
-HEAD_BOX = (385, 100, 450, 160)                    # the figure's head on FACE, 640 x 360 window pixels
+HEAD_BOX = (375, 120, 450, 205)                    # the figure's head on FACE, 640 x 360 window pixels
 
 
 def head_count(path, want):
@@ -74,7 +74,9 @@ def head_count(path, want):
 
 
 def red(r, g, b):
-    return r > 150 and g < 90 and b < 90
+    # the photo's red, lit: green and blue under 60 (a skin's lips and chin, closer on the
+    # bigger figure, reach 160, 80, 40)
+    return r > 150 and g < 60 and b < 60
 
 
 def blue(r, g, b):
