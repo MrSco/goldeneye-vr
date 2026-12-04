@@ -5322,14 +5322,18 @@ void bgDetermineVisibleRooms(void)
 
     gevrAddBeanRooms();
     {
-        /* the scanned home's rooms have no BG to draw; their guards and props draw (and
-         * animate) every frame, and the scan and depth hide them behind real walls */
+        /* the scanned home's rooms have no BG to draw and no portals; their guards and props
+         * draw (and animate) every frame, and the house's see-through surfaces hide them
+         * behind real walls (gevr_house_setup.c). Into the drawn list, as a Bean room goes:
+         * marked rendered alone, only the room Bond stands in drew its props, so a guard in
+         * the next room did not show through the door between them. */
         const GevrHouseStanPlace *house = gevrHouseLevelPlace();
         if (house)
         {
             for (i = house->firstRoom; i < house->firstRoom + house->rooms && i < MAXROOMCOUNT; i++)
             {
-                g_BgRoomInfo[i].room_rendered = 1;
+                s_gevrPathN64 = 1;
+                sub_GAME_7F0B39BC(i, 1, &g_CurrentPlayer->screensize, 0);
             }
         }
     }
