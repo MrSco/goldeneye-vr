@@ -411,7 +411,10 @@ void start(const char *dir, const char *beanDir) {
     bool expected = false;
     if ((!dir || !*dir) && (!beanDir || !*beanDir)) return;
     if (!s_started.compare_exchange_strong(expected, true)) return;
-    std::thread(worker, dir ? dir : "", beanDir ? beanDir : "").detach();
+    /* the strings made here: std::thread keeps a char pointer as it is and makes
+     * worker's std::string on the new thread, after the caller's buffer may be
+     * gone (gevrTexpackStartEarly's local: under load the pack indexed as "") */
+    std::thread(worker, std::string(dir ? dir : ""), std::string(beanDir ? beanDir : "")).detach();
 }
 
 bool takeIndexReady() {
