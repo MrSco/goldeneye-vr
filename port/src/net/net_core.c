@@ -123,6 +123,7 @@ static int s_local_slots[GEVR_MAX_LOCAL_PLAYERS] = { 0, -1, -1, -1 };
 static int s_look_asked[GEVR_MAX_LOCAL_PLAYERS] = { -1, -1, -1, -1 };   /* netSyncLocalLooks: the look each seat last asked for */
 struct netbuf;
 static void netReceiveLobbyLook(ENetPeer *peer, int slot_id, struct netbuf *buf, size_t size);
+static void netSyncLocalLooks(void);
 static NetLocalSeatConfig s_local_seat_cfg[GEVR_MAX_LOCAL_PLAYERS];
 static char s_local_guest_notice[96];
 
@@ -4722,6 +4723,10 @@ bool netLobbyHostLaunchMatch(void) {
     extern void randomSetSeed(u32);
     randomSetSeed(s_rng_seed);
     
+    /* this machine's seats' looks into their slots before the match's state goes out: a
+     * mode straight into its stage (Horde) loaded before netPoll's sync, the first
+     * spawn in the character's own look and a rebuild a second later */
+    netSyncLocalLooks();
     netLatchRoundSettings();
     /* the Lobby rule: the party gathers on the title stage first (docs/match-lobby.md) */
     s_round.lobby = netLobbyRule(&s_round.config);

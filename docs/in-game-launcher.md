@@ -409,8 +409,8 @@ and options live in the game's menus. One release at the end.
      speedrun timer), the failed-campaign note, the crash report offer.
 6. **Custom characters and photos** (decision 7; GE32's FACE, HEAD and
    OUTFIT pages, from the owner's screenshots). A player's *look* is an
-   outfit and a head on top of their character: "Outfit: Character" and
-   "Head: Character" keep the character's own, as today.
+   outfit and a head on top of their character: "Outfit: Custom" and
+   "Head: Custom" keep the character's own until a photo is set.
    - **The lists are ours** (GE32's rules aren't in its strings). Outfits:
      the 33 bodies GoldenEye's multiplayer characters wear, in the
      character table's order, each named and pictured as its first
@@ -425,8 +425,8 @@ and options live in the game's menus. One release at the end.
        in the character table's order (33 in GoldenEye). Heads are the
        distinct heads of characters whose body has none (33). They are
        named from the model file ("CheadbrosnanboilerZ": Brosnan (Boiler)),
-       and a hack's own table gives its own lists. 0 keeps the
-       character's own.
+       and a hack's own table gives its own lists. 0, "Custom", keeps
+       the character's own until 6b's photo is set.
      - Saved per seat (MpOutfit, MpHead; Guest2Outfit...), synced with
        the settings.
      - Online, the look travels in the lobby slot (two bytes; the lobby
@@ -436,15 +436,28 @@ and options live in the game's menus. One release at the end.
        change does (`gevrNetBodyFollowsCharacter`).
      - `front.c` get_player_mp_char_body/head/height/gender read it, so
        every mode that dresses players from the character table wears it:
-       online and local split screen (each seat its own). A one-human match dresses its own player as the solo Bond
-       (`gevrSoloBondBodyHead`, as before); others see the look.
+       online and local split screen (each seat its own). Your own body
+       wears your look in every match, alone or not (owner, 2026-12-04):
+       a match always has four player slots or more (Practice always
+       has bots), so `bondview2.c` dresses it as multiplayer, never as
+       the solo Bond. Solo missions dress Bond as the mission does.
+       Horde loads its stage at START with no lobby, so the host puts its
+       own look in its slot as the match launches
+       (`netLobbyHostLaunchMatch` netSyncLocalLooks); its first spawn
+       wore no look before.
      - Pages: the first page's **Face** row opens FACE (Player when
        several seats, Head, Outfit). It has a 3D preview: the look stands
-       unarmed (ANIM_idle_unarmed) and turns, framed head to thigh as
+       unarmed (ANIM_idle_unarmed), facing you, framed head to thigh as
        GE32's, loaded as the cast screen loads its actor and drawn as
-       title.c's Bond (`frontLookPreviewDraw`). Head and Outfit open
-       GE32's grids: 8 by 3 portraits a page, an "Own" tile first, the
-       pointed one's name below, "More 1/2".
+       title.c's Bond (`frontLookPreviewDraw`). It turns only when asked
+       (owner, 2026-12-04), with controls free on every platform: L and
+       R held (shoulders; F/X and the right mouse button on a keyboard),
+       or a press on the figure dragged sideways (mouse, touch, VR laser;
+       `frontLookPreviewInput`, FRONT_HIT_VIEW). The d-pad, C buttons and
+       stick stay the rows'. Head and Outfit open GE32's grids: 8 by 3
+       portraits a page, the Custom tile first with GoldenEye's "?" until
+       a photo is set (the character's own portrait there looked like a
+       second Bond), the pointed one's name below, "More 1/2".
      - Traps found: the portraits are intensity textures (drawn with
        FADEA their darks were see-through); a draw that sets its own
        combiner must hand the text's back (`microcode_constructor`); on a
@@ -455,9 +468,12 @@ and options live in the game's menus. One release at the end.
        on a small table), `net_core_native` test_core_look (the slot,
        the message, its refusals, the client's ask once per change),
        `test_face_page.py` (the pages played: the preview, both grids,
-       the saved choices, clean labels, the figure centred on 16:9),
+       the saved choices, clean labels, the figure centred on 16:9, the
+       Custom tile's "?", no turn by itself, L/R and drag turns),
        `test_look_sync.py` (two copies: the joiner's look on both, the
-       body changed, each player dressed the same).
+       body changed, each player dressed the same), `test_look_own.py`
+       (alone in a deathmatch and in Horde you wear your look; a solo
+       mission dresses Bond).
      - Not yet: Front photo, Side photo and Others' faces (6b, 6c);
        co-op's partner unchecked.
    - **6b: Photos** (Perfect Dark's Perfect Head: a front and a side
@@ -468,7 +484,7 @@ and options live in the game's menus. One release at the end.
      front-facing triangles and the side photo onto its sides, in
      place of the head's own texture (fast3d texture override).
      - The front photo is your **portrait** wherever your look is
-       pictured: the FACE page, the Head grid's first tile, the
+       pictured: the FACE page, the grids' Custom tile, the
        character page's tile and the lobby. Without a photo, the
        character's own portrait (or GoldenEye's "?").
      - The photos **sync with the settings** (owner, 2026-12-04): the
