@@ -6,6 +6,8 @@
 #include "gevr_interp.h"
 #endif
 #include "system.h"
+#include <stdio.h>    /* snprintf: the play test's players line */
+#include <string.h>
 #include <ultra64.h>
 #include <math.h>
 #include <os_extension.h>
@@ -1661,6 +1663,30 @@ void lvlManageMpGame(void)
                          g_gevrTestGuardTicks, g_gevrTestGuardAdvances);
             g_gevrTestGuardTicks = g_gevrTestGuardAdvances = 0;
             testNext = g_GlobalTimer + 600;
+        }
+        /* ... and its players (#399), when they change: each one's right hand, what its
+         * body holds there, its watch, and the music's state (the watch's music) */
+        if (testTicks && g_CurrentStageToLoad != LEVELID_TITLE)
+        {
+            static char last[160];
+            char line[160];
+            s32 i, n = snprintf(line, sizeof(line), "music %d", (int)get_mission_state());
+
+            for (i = 0; i < getPlayerCount() && i < 4 && n > 0 && n < (s32)sizeof(line); i++)
+            {
+                struct player *p = g_playerPointers[i];
+                ChrRecord *c = p != NULL && p->prop != NULL ? p->prop->chr : NULL;
+                PropRecord *held = c != NULL ? c->weapons_held[GUNRIGHT] : NULL;
+
+                if (p == NULL) continue;
+                n += snprintf(line + n, sizeof(line) - n, " p%d hand %d body %d watch %d", i, p->hands[GUNRIGHT].weaponnum,
+                              held != NULL && held->weapon != NULL ? held->weapon->weaponnum : -1, p->watch_animation_state);
+            }
+            if (strcmp(line, last) != 0)
+            {
+                sysLogPrintf(LOG_NOTE, "test-players: game %d %s", g_GlobalTimer, line);
+                strcpy(last, line);
+            }
         }
     }
     gevrVrStatsSimulation((unsigned)g_ClockTimer);

@@ -16,7 +16,17 @@ pads join, Dam on Agent, then each player opens the watch, and checks:
      it (the GEVR_TEST_TICKS hook: lv.c, chr.c);
   e. no crash;
   f. radar: in each half view the health and armour arcs are as wide for their
-     height as the ring the game logs (#393: a third wider, as on a single screen).
+     height as the ring the game logs (#393: a third wider, as on a single screen);
+  g. walls: player 1's watch leaves player 2's view as it was (#399: its dial turned
+     the depth test off, and player 2's level drew through its walls);
+  h. text: the watch's text is as tall for its view as on a single screen (#399:
+     laid out for the whole screen, twice too big in a half view);
+  i. weapon: player 2 moves its watch's cursor from UNARMED one item down with one
+     d-pad press, closes the watch on it (START), and holds the PP7, its body too
+     (#399: a press stepped twice, and the body stayed unarmed);
+  j. each player's own watch: player 2 turning its page leaves player 1's as it was;
+  k. music: the watch's music plays while either watch is open and ends when the
+     last one closes (#399: it played on in the level).
 The window stays hidden, nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK), and the
 run folders are made in a temp folder (kept with --keep or on a failure).
 """
@@ -68,7 +78,21 @@ COUCH = TO_DAM + """60000 shot both_playing
 78000 shot p2_next_page
 79000 pad2 start 100
 82000 shot p2_closed
-95000 quit
+84000 pad2 start 100
+87000 pad2 dpright 80
+89000 pad2 dpdown 40
+91000 shot p2_pick
+92000 pad2 start 100
+98000 shot p2_armed
+100000 pad start 100
+102000 pad2 start 100
+106000 shot both_watch
+107000 pad2 dpright 80
+109000 shot both_pages
+110000 pad start 100
+113000 pad2 start 100
+119000 shot both_closed
+121000 quit
 """
 SOLO = """0 axis leftx 0 1
 6000 pad start 100
@@ -156,6 +180,25 @@ def health_arc(p):
     return r > 170 and b < 90 and g < 230
 
 
+def text_height(img):
+    """the watch's text (its bright green, not the face's dark green): its height over the view's"""
+    w, h = img.size
+    data = img.load()
+    ys = [y for y in range(0, h, 2) for x in range(0, w, 2)
+          if data[x, y][1] > 150 and data[x, y][1] > data[x, y][0] + 60 and data[x, y][1] > data[x, y][2] + 60]
+    if len(ys) < 30:
+        return None
+    ys.sort()
+    k = len(ys) // 50
+    return (ys[-1 - k] - ys[k] + 1) / h
+
+
+def changed(a, b):
+    """the share of a view that differs between two shots"""
+    from PIL import ImageChops
+    return frac(ImageChops.difference(a, b).convert('L'), lambda p: p > 40)
+
+
 def arc_shape(img):
     """the health arc's width over its height, or None: stretched sideways it grows
     (before #391's fix a half view's was 2.7 times a single screen's)"""
@@ -196,11 +239,12 @@ def main():
         log(f'{"PASS" if ok else "FAIL"} {name}{": " + detail if detail else ""}')
 
     couch, solo = work / 'couch', work / 'solo'
-    code = run_copy(exe_dir, args.rom, couch, COUCH, 160)
+    code = run_copy(exe_dir, args.rom, couch, COUCH, 200)
     code_solo = run_copy(exe_dir, args.rom, solo, SOLO, 100)
     check('e. no crash', code == 0 and code_solo == 0, f'couch exit {code}, solo exit {code_solo}')
 
-    names = ['both_playing', 'p1_watch', 'p1_closed', 'p2_watch', 'p2_next_page', 'p2_closed']
+    names = ['both_playing', 'p1_watch', 'p1_closed', 'p2_watch', 'p2_next_page', 'p2_closed',
+             'p2_pick', 'p2_armed', 'both_watch', 'both_pages', 'both_closed']
     s = {n: shot(couch, n) for n in names}
     missing = [n for n, im in s.items() if im is None]
     if missing:
@@ -228,6 +272,23 @@ def main():
                   f'health arc width/height {r_split:.2f} split, {r_solo:.2f} solo')
         else:
             check('c. the watch keeps its shape in a half view', False, f'health arc not found (split {r_split}, solo {r_solo})')
+
+        moved = changed(pane(s['both_playing'], 2), pane(s['p1_watch'], 2))
+        # 0.004 with the fix, 0.05 without (far rock painted over the near walls, player 1's body gone)
+        check("g. player 1's watch leaves player 2's walls solid", moved < 0.02, f"{moved:.3f} of player 2's view changed")
+
+        t_split = text_height(pane(s['p1_watch'], 1))
+        t_solo = text_height(sw) if sw is not None else None
+        if t_split and t_solo:
+            check("h. the watch's text fits a half view", abs(t_split / t_solo - 1.0) < 0.25,
+                  f'text {t_split:.3f} of the view high split, {t_solo:.3f} solo')
+        else:
+            check("h. the watch's text fits a half view", False, f'text not found (split {t_split}, solo {t_solo})')
+
+        p1_flip = changed(pane(s['both_watch'], 1), pane(s['both_pages'], 1))
+        p2_flip = changed(pane(s['both_watch'], 2), pane(s['both_pages'], 2))
+        check("j. player 2's page turn leaves player 1's watch", p2_flip > 0.02 and p1_flip < 0.01,
+              f"player 2's view {p2_flip:.3f} changed, player 1's {p1_flip:.3f}")
 
     lines = (couch / 'gevr.log').read_text(encoding='utf-8', errors='replace').splitlines() if (couch / 'gevr.log').exists() else []
     ticks = [tuple(map(int, m.groups())) for m in (re.search(r'test-ticks: game (\d+) views (\d+) guard ticks (\d+) advanced (\d+)', l) for l in lines) if m]
@@ -264,6 +325,27 @@ def main():
             got = (max(xs) - min(xs) + 1) / (max(ys) - min(ys) + 1)
             check(f'f. the radar keeps its shape in a half view (player {which})', abs(got / want - 1.0) < 0.08,
                   f'arcs {got:.3f} wide for 1 high, the ring {want:.3f}')
+
+    # i. and k.: the game's players line (GEVR_TEST_TICKS, lv.c): music, then each player's
+    # right hand, what its body holds, its watch state (0 closed, 5 open)
+    plays = []
+    for l in lines:
+        m = re.search(r'test-players: game (\d+) music (\d+)((?: p\d+ hand -?\d+ body -?\d+ watch \d+)+)', l)
+        if m:
+            ps = {int(a): (int(b), int(c), int(d)) for a, b, c, d in re.findall(r'p(\d+) hand (-?\d+) body (-?\d+) watch (\d+)', m.group(3))}
+            plays.append((int(m.group(1)), int(m.group(2)), ps))
+    p2 = [ps.get(1) for _, _, ps in plays if ps.get(1)]
+    fist = any(h == 1 for h, _, _ in p2)
+    end = p2[-1] if p2 else None
+    check('i. player 2 picks the PP7 in its watch: hand and body hold it',
+          fist and end is not None and end[0] == 5 and end[1] == 5,
+          f'went unarmed {fist}, ends with hand {end[0] if end else None}, body {end[1] if end else None} (the PP7 is 5)')
+    both_open = [mu for _, mu, ps in plays if len(ps) >= 2 and ps[0][2] == 5 and ps[1][2] == 5]
+    last = plays[-1] if plays else None
+    check('k. the watch music plays while a watch is open and ends with the last',
+          bool(both_open) and all(mu == 3 for mu in both_open) and last is not None and last[1] != 3
+          and all(p[2] == 0 for p in last[2].values()),
+          f"music with both open {sorted(set(both_open))}, at the end {last[1] if last else None} (3 is the watch's)")
 
     failed = [n for n, ok in results if not ok]
     if failed or args.keep:
