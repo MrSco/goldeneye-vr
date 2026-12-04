@@ -51,6 +51,22 @@ void netEndLocalShot(void);
 bool netHostStart(uint16_t port);
 bool netCouchCoopStart(int seats);   /* couch co-op: a co-op party on this machine only, its seats the players */
 int netCouchCoopActive(void);
+/* Practice: a deathmatch against bots on this machine only (net_core.c). Host, then the
+ * player's character and loadout, then Launch; int returns (net_core's bool is 4 bytes) */
+int netPracticeHost(void);
+int netPracticeLaunch(void);
+int netPracticeActive(void);
+/* the config Practice plays (the saved choices, Fixed bots), and how many bots it seats */
+NetMatchConfig netPracticeConfig(void);
+int netPracticeBotCount(const NetMatchConfig *c);
+/* the Practice page's left and right on a CFG_* choice (net_game.h), by the host's rules, saved; whether it changed */
+int netPracticeStep(int field, int dir);
+/* the Practice page's value of a CFG_* choice: the stage as its list index, the bots it seats */
+int netPracticeValue(int field);
+/* its Cheats page (net_rules.h NET_PRACTICE_CHEATS): on, toggled; and Turbo mode now */
+int netPracticeCheat(int bit);
+void netPracticeToggleCheat(int bit);
+int netPracticeTurbo(void);
 bool netConnect(const char *host_addr, uint16_t port);
 bool netResolveHost(const char *name, char *ip, size_t cap);   /* blocks on DNS: off the frame thread */
 void netDisconnect(void);

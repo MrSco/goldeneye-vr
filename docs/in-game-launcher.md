@@ -180,6 +180,38 @@ and options live in the game's menus. One release at the end.
      the web; a test's run writes it to GEVR_TEST_CLIPBOARD's file, not the
      owner's clipboard. `test_online_folder.py` case s plays it with the
      fake lobby service's code.
+   - **Done: Practice** (GE32's, owner 2026-12-03: eight players at most,
+     so up to seven bots). The first page's fifth row: Scenario, Level,
+     Bots (1 to 7; a team scenario's size caps them), Bot Skill, Weapons,
+     Length, then START. The choices are the Host page's own saved ones
+     (scenario, map, weapons, length, bot count and skill), stepped by the
+     host's rules (`net_core.c` netPracticeStep: a scenario's own weapons
+     and length); Practice keeps the Host page's player count, bot mode,
+     lobby and warmup as they were, the pause window's changes included.
+     It is hosted like couch co-op (the loopback, never listed or
+     joinable) as a deathmatch with Fixed bots, no lobby and no warmup:
+     START loads the map once, straight into play (netPracticeLaunch, a
+     round reset that starts on load), and every next round does the same
+     (the match's end, the pause window's Restart match, which replaces
+     Next warmup there; no Request votes, no Return to lobby). Leave match
+     restarts onto the Practice page (gevr_resume "online", arg
+     "practice"). Found on the way, for every online match: clicks in the
+     pause window counted as the keyboard playing, so a pad player's next
+     START joined a second player instead of pausing (`input.c`
+     inputOnlineTickDropIn now ignores presses made under the window).
+     Its seventh row, Cheats, opens GE32's page: DK Mode, Paintball,
+     Turbo mode, No radar, each On or Off, saved as `PracticeCheats`
+     apart from the Host page's rules (`MpFunFlags`). The first, second
+     and fourth are the match's own rules; Turbo mode is GoldenEye's
+     fast Bond (`lv.c`, each stage's start; the stage's end turns it off
+     as it does a cheat's). `test_online_folder.py` case t plays all of
+     it, Cheats included. In the browser the stage's load restarted
+     forever, with no error (it never got past the loading screen's fade,
+     which waits on the page's thread): on the web the fade now
+     draws one picture and never waits (`gevr_loading.cpp`), and
+     `touch_playtest.mjs` plays Practice by touch into the match, the
+     stage loaded once, on both web builds. The Music row waits for the
+     music picker.
    - Then delete the launcher frame (what remains: Add your ROM and the
      save check's question), rename the rest of `vr_launcher.cpp`.
    - Not yet in the game: the unranked warning at START (ghost race, the

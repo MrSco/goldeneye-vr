@@ -1003,6 +1003,102 @@ bool netCouchCoopStart(int seats) {
     return true;
 }
 
+/*
+ * Practice (2026-12-03, GE32's): a deathmatch against the host's bots on this
+ * machine only, hosted as couch co-op is (the loopback, in no list). The
+ * Multiplayer folder's Practice page sets the scenario, map, bots, their
+ * skill and the weapons (goldeneye-vr.ini's Mp choices, the Host page's own);
+ * its START loads the map once, straight into the match: no pre-match lobby,
+ * no warmup. Eight players at most, as online (the owner, 2026-12-03).
+ * netPracticeHost first, then the player's character and loadout
+ * (the engine's), then netPracticeLaunch.
+ */
+static bool s_practice;
+static void netBeginRoundReset(bool start);
+
+int netPracticeActive(void) { return s_practice && netIsActive(); }
+
+/* The config Practice plays: the saved deathmatch choices, Fixed bots */
+NetMatchConfig netPracticeConfig(void) {
+    extern int VrMpMode;
+    const int mode = VrMpMode;
+    VrMpMode = NET_MODE_DEATHMATCH;   /* the deathmatch fields, whatever the Host page last hosted */
+    NetMatchConfig c = netMatchConfigFromSettings();
+    VrMpMode = mode;
+    c.mode = NET_MODE_DEATHMATCH;
+    c.bot_mode = NET_BOT_FIXED;
+    if (c.bot_count < 1) c.bot_count = 1;
+    if (c.bot_count > GEVR_MAX_PLAYERS - 1) c.bot_count = GEVR_MAX_PLAYERS - 1;
+    c.max_players = (uint8_t)(c.bot_count + 1);   /* a team scenario's size wins (netConfigSlots) */
+    c.lobby = 0;
+    c.warmup = NET_WARMUP_RULE_OFF;
+    c.spectators = 0;
+    {
+        extern int VrPracticeCheats;   /* its Cheats page's, not the Host page's */
+        c.fun_flags = (uint8_t)((c.fun_flags & ~NET_PRACTICE_FUN) | (VrPracticeCheats & NET_PRACTICE_FUN));
+    }
+    return c;
+}
+
+/* Turbo mode in Practice (cheat.c cheatIsActive: lv.c turns it on as a stage starts, and
+ * the stage's end off, as the game's cheats) */
+int netPracticeTurbo(void) {
+    extern int VrPracticeCheats;
+    return netPracticeActive() && (VrPracticeCheats & NET_PRACTICE_TURBO) != 0;
+}
+
+/* The Cheats page's toggles (gevr_online.c): one of NET_PRACTICE_CHEATS, saved by the caller */
+int netPracticeCheat(int bit) {
+    extern int VrPracticeCheats;
+    return (VrPracticeCheats & bit) != 0;
+}
+void netPracticeToggleCheat(int bit) {
+    extern int VrPracticeCheats;
+    VrPracticeCheats = (VrPracticeCheats ^ bit) & NET_PRACTICE_CHEATS;
+}
+
+/* The bots a Practice config plays with: a team scenario's size caps them */
+int netPracticeBotCount(const NetMatchConfig *c) {
+    const int room = netConfigMaxPlayers(c) - 1;
+    return c->bot_count > room ? room : c->bot_count;
+}
+
+int netPracticeHost(void) {
+    if (netIsActive()) return 0;
+    netSetLocalDesiredCount(1);
+    if (!netHostStartOn("127.0.0.1", 0)) return 0;
+    s_practice = true;
+    const NetMatchConfig c = netPracticeConfig();
+    netLobbySetConfig(&c);
+    if (netGetMatchConfig()->mode != NET_MODE_DEATHMATCH || netGetMatchConfig()->bot_mode != NET_BOT_FIXED) {
+        NET_ERR("practice: the config was refused");
+        netDisconnect();
+        return 0;
+    }
+    return 1;
+}
+
+int netPracticeLaunch(void) {
+    if (!s_practice || !netIsHost()) return 0;
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
+        if (s_lobby_state.slots[i].connected) s_lobby_state.slots[i].ready = 1;
+    if (!netLobbyHostLaunchMatch()) {
+        NET_ERR("practice: the match could not start");
+        netDisconnect();
+        return 0;
+    }
+    /* the map's load is the round's: into play once loaded (netReadyProgress), as a lobby's START */
+    netBeginRoundReset(true);
+    const NetMatchConfig *c = &s_round.config;
+    {
+        extern int VrPracticeCheats;
+        NET_LOG("practice: %s, %s, %d bot(s) (%s), %s, rules 0x%02x%s", netStageName(netStageIndexOf(c->stage)), netScenarioName(c->scenario),
+                netPracticeBotCount(c), netBotDifficultyName(c->bot_difficulty), netWeaponSetName(c->weapon_set), c->fun_flags,
+                (VrPracticeCheats & NET_PRACTICE_TURBO) ? ", Turbo mode" : "");
+    }
+    return 1;
+}
+
 bool netConnect(const char *host_addr, uint16_t port) {
     if (!s_initialized && !netInit()) return false;
     /* To the new host after the old one left (netHostLost): the slot, the
@@ -1068,6 +1164,7 @@ bool netResolveHost(const char *name, char *ip, size_t cap) {
 
 void netDisconnect(void) {
     s_couch_coop = false;
+    s_practice = false;
     netClearHostHits();s_combat_epoch=0;memset(s_clock_sync,0,sizeof(s_clock_sync));
     netVoiceReset();
     s_waiting_for_match_snapshot = false;
@@ -2924,6 +3021,14 @@ static void netTryHostStartRequest(void) {
         !netRoundRosterReady() || !netAllLoaded() || !netCombatClocksReady()) return;
     s_rotate_next = s_match_ended;
     netResolveVotes();
+    if (s_practice) {
+        /* Practice: every next round (the match's end, the host's Restart match) loads
+         * straight into play, as its first did: no warmup, no countdown */
+        NET_LOG("practice: the next round%s", s_match_ended ? " (the match ended)" : "");
+        netLatchRoundSettings();
+        netBeginRoundReset(true);
+        return;
+    }
     if (s_round.lobby) {
         /* the lobby: a short countdown there, then the map loads (netHostRoundTick) */
         s_start_requested = s_vote_requested = false;
@@ -2998,6 +3103,7 @@ static void netReadyProgress(void) {
             s_start_after_load = false;
             s_lobby_open = false;
             netBroadcastRoundPhase(NET_PHASE_IN_PROGRESS);
+            NET_LOG("round: loaded, into play (%d players)", netGetContenderCount());
         } else s_lobby_open = true;
         netBroadcastLobbyState();
     }
@@ -3793,8 +3899,17 @@ bool netLocalIsPermanentSpectator(void) {
     return netIsActive() && netSlotIsPermanentSpectator(s_local_slot);
 }
 
-int gevrNetConfigGet(int field) {
-    const NetMatchConfig *c = &s_lobby_state.config;
+static int netConfigFieldOf(const NetMatchConfig *c, int field);
+int gevrNetConfigGet(int field) { return netConfigFieldOf(&s_lobby_state.config, field); }
+/* The Practice page's values (gevr_online.c): the config it would play; the stage as its
+ * list index, the bots as many as it seats (a team scenario's size caps them) */
+int netPracticeValue(int field) {
+    const NetMatchConfig c = netPracticeConfig();
+    if (field == CFG_STAGE) return netStageIndexOf(c.stage);
+    if (field == CFG_BOT_COUNT) return netPracticeBotCount(&c);
+    return netConfigFieldOf(&c, field);
+}
+static int netConfigFieldOf(const NetMatchConfig *c, int field) {
     switch (field) {
     case CFG_STAGE: return c->stage;
     case CFG_SCENARIO: return c->scenario;
@@ -3830,6 +3945,30 @@ static void netConfigTakeScenario(NetMatchConfig *c, int value) {
     if (value == SCENARIO_YOLT) c->game_length = 7;
     else if (c->game_length > (value == SCENARIO_TLD ? 3 : 6)) c->game_length = 2;
 }
+static int netCycle(int v, int dir, int count) { v += dir; return v < 0 ? count - 1 : v >= count ? 0 : v; }
+/* The Practice page's left and right (gevr_online.c): a choice stepped by the host's
+ * rules (a scenario's own weapons and length), saved; whether it changed */
+int netPracticeStep(int field, int dir) {
+    NetMatchConfig c = netPracticeConfig();
+    const NetMatchConfig was = c;
+    const int stage = netStageIndexOf(c.stage);
+    switch (field) {
+    case CFG_STAGE: c.stage = netStage(netCycle(stage < 0 ? 0 : stage, dir, netStageCount()))->level_id; break;
+    case CFG_SCENARIO: netConfigTakeScenario(&c, netCycle(c.scenario, dir, netScenarioCount())); break;
+    case CFG_WEAPON_SET: if (c.scenario == SCENARIO_MWTGG) return 0; c.weapon_set = (uint8_t)netCycle(c.weapon_set, dir, netWeaponSetCount()); break;
+    case CFG_GAME_LENGTH:
+        if (c.scenario == SCENARIO_YOLT) return 0;
+        c.game_length = (uint8_t)netCycle(c.game_length, dir, c.scenario == SCENARIO_TLD ? 4 : 7);
+        break;
+    case CFG_BOT_COUNT: c.bot_count = (uint8_t)(1 + netCycle(c.bot_count - 1, dir, GEVR_MAX_PLAYERS - 1)); break;
+    case CFG_BOT_DIFFICULTY: c.bot_difficulty = (uint8_t)netCycle(c.bot_difficulty, dir, NET_BOT_DIFF_COUNT); break;
+    default: return 0;
+    }
+    if (!netValidConfig(&c) || !memcmp(&c, &was, sizeof(c))) return 0;
+    VrMpStage = c.stage; VrMpScenario = c.scenario; VrMpWeaponSet = c.weapon_set;
+    VrMpLength = c.game_length; VrMpBotCount = c.bot_count; VrMpBotDifficulty = c.bot_difficulty;
+    return 1;
+}
 /* whether the host's setter takes scenario now: valid, and the party fits its sides (netLobbySetConfig) */
 int gevrNetScenarioAccepted(int scenario) {
     if (!netIsHost() || scenario < 0 || scenario > 255) return 0;
@@ -3843,6 +3982,8 @@ int gevrNetScenarioAccepted(int scenario) {
 void gevrNetConfigSet(int field, int value) {
     if (!netIsHost() || value < 0 || value > 255) return;
     NetMatchConfig c = s_lobby_state.config;
+    const int old_max_players = VrMpMaxPlayers, old_bot_mode = VrMpBotMode, old_lobby = VrMpLobby, old_warmup = VrMpWarmup;
+    const int old_fun_flags = VrMpFunFlags;
     switch (field) {
     case CFG_STAGE: if (!netStageEligible(value)) return; c.stage = netStage(value)->level_id; break;
     case CFG_SCENARIO: netConfigTakeScenario(&c, value); break;
@@ -3890,6 +4031,10 @@ void gevrNetConfigSet(int field, int value) {
         VrMpBotMode=c.bot_mode; VrMpBotCount=c.bot_count; VrMpBotDifficulty=c.bot_difficulty;
     }
     if (c.mode == NET_MODE_DEATHMATCH) { VrMpHandicaps=c.handicaps; VrMpLobby=c.lobby; VrMpWarmup=c.warmup; }
+    if (s_practice) {
+        /* Practice's own (netPracticeConfig): the Host page's player count, bots, lobby and warmup stay as they were */
+        VrMpMaxPlayers=old_max_players; VrMpBotMode=old_bot_mode; VrMpLobby=old_lobby; VrMpWarmup=old_warmup;
+    }
     VrMpVoiceMode=c.voice_mode;
     if(c.mode==NET_MODE_HORDE) VrHordeFriendlyFire=c.friendly_fire; else VrMpFriendlyFire=c.friendly_fire;
     if (c.mode == NET_MODE_HORDE) {
@@ -3904,6 +4049,12 @@ void gevrNetConfigSet(int field, int value) {
     VrMpFunFlags=c.fun_flags & NET_FUN_MASK; VrMpGunSize=c.gun_size;
     VrMpMovementSpeed=c.movement_speed;
     if (c.mode == NET_MODE_COOP) VrCoopFastReinforcements = (c.fun_flags & NET_COOP_FAST_REINFORCEMENTS) != 0;
+    if (s_practice) {
+        /* the pause window's DK Mode, Paintball, No radar: Practice's Cheats, not the Host page's rules */
+        extern int VrPracticeCheats;
+        VrPracticeCheats = (VrPracticeCheats & NET_PRACTICE_TURBO) | (c.fun_flags & NET_PRACTICE_FUN);
+        VrMpFunFlags = old_fun_flags;
+    }
     for (int k=0;k<4;k++) VrMpCustom[k]=c.custom_set[k];
     vrSettingsSave();
 }
@@ -4798,7 +4949,7 @@ int netRequestAddLocalGuest(const char *name, uint8_t chr_id, uint8_t input_clas
     if (netIsHost()) {
         extern int VrMpVrOnly;
         /* "VR players only" is an online host's rule: a couch party is this screen's pads */
-        if (VrMpVrOnly && netInputIsFlat(input_class) && !s_couch_coop && !s_couch_starting) {
+        if (VrMpVrOnly && netInputIsFlat(input_class) && !s_couch_coop && !s_couch_starting && !s_practice) {
             snprintf(s_local_guest_notice, sizeof(s_local_guest_notice), "Cannot add guest: VR players only.");
             return -1;
         }
@@ -6857,7 +7008,7 @@ int netHostKickPlayer(int slot) {
         for (int i = 0; i < GEVR_MAX_PLAYERS; i++) if (netSlotIsBot(i)) left++;
         s_lobby_state.config.bot_mode = left ? NET_BOT_FIXED : NET_BOT_OFF;
         if (left) s_lobby_state.config.bot_count = (uint8_t)left;
-        VrMpBotMode = s_lobby_state.config.bot_mode;
+        if (!s_practice) VrMpBotMode = s_lobby_state.config.bot_mode;   /* Practice's are always Fixed */
         VrMpBotCount = s_lobby_state.config.bot_count;
         vrSettingsSave();
         netBroadcastLobbyState();

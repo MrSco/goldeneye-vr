@@ -39,6 +39,8 @@ void gevrOnlineListRefresh(void);
 void gevrOnlineQuickPlay(void);
 /* hosting, into the match: the pre-match lobby, Horde's setup break or co-op's missions */
 void gevrOnlineHost(void);
+/* Practice: a deathmatch against bots on this machine (the saved choices), into the match; 0 failed */
+int gevrOnlinePractice(void);
 /* a lobby's code, to play or to watch */
 void gevrOnlineJoinCode(const char *code, int spectate);
 /* a listed game (gevrOnlineGameGet), to play or to watch: its code joined, or for another

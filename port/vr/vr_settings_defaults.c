@@ -65,6 +65,7 @@ int VrHordeStage = 24;        /* Horde's map, a LEVELID (net_match.h netHordeSta
 int VrHordeStartWave = 1;     /* Horde's first wave, 1..50 */
 int VrHostEqualization = 1, VrHostLatencyCapMs = 50;
 int VrMpFunFlags = 0, VrMpGunSize = 0;
+int VrPracticeCheats = 0;   /* the Practice page's Cheats (net_rules.h NET_PRACTICE_CHEATS) */
 int VrMpMaxPlayers = 4;
 int VrMpBotMode = 0, VrMpBotCount = 3, VrMpBotDifficulty = 2;   /* off; three bots at Normal when on */
 int VrDetailedGuns = 1;     /* guards and other players hold the first-person gun models (gevr_heldgun.c) */

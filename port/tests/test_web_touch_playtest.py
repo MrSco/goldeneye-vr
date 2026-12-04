@@ -3,7 +3,9 @@
 tools/webtest/touch_playtest.mjs serves a built web game, opens it in headless
 Chrome as a phone held sideways and plays the front end by touch: the game's
 touch controls show from the start, taps get through the intro, a drag over a
-folder only moves the crosshair, and a tap on a folder opens it. It runs twice:
+folder only moves the crosshair, a tap on a folder opens it, the Online folder's
+code box types by the phone's keyboard, and Practice plays against bots, its stage
+loaded once (a loading screen's wait once restarted it forever). It runs twice:
 the 32-bit-memory build Safari gets (gevr-compat) and the wasm64 one.
 
 GEVR_WEB_BUILD_DIR names a built web folder (tools/build_web.ps1); the ROM is

@@ -474,6 +474,7 @@ extern "C" void gevrRestartToLauncher(void) { gevrRestartTo(GEVR_RESUME_LAUNCHER
 extern "C" void gevrLeaveMatch(void)
 {
     const bool couch = netCouchCoopActive() != 0;   // before the goodbye ends it
+    if (netPracticeActive()) gevrResumeSetArg("practice");   // back on the Practice page (gevr_online.c)
     gevrLobbySessionStopped();
     gevrRestartTo(couch ? GEVR_RESUME_LAUNCHER : GEVR_RESUME_ONLINE);
 }
@@ -1677,7 +1678,7 @@ static const char *gevrVisibilityName(int visibility)
 static const char *s_hostVisibility = nullptr;
 extern "C" const char *gevrHostedLobbyVisibility(void)
 {
-    if (netCouchCoopActive()) return "local";   // couch co-op: on this machine only, never joinable
+    if (netCouchCoopActive() || netPracticeActive()) return "local";   // couch co-op, Practice: on this machine only, never joinable
     return !netIsHost() ? "" : s_hostVisibility ? s_hostVisibility : gevrVisibilityName(VrMpVisibility);
 }
 
@@ -3600,6 +3601,22 @@ extern "C" void gevrOnlineListTick(void)
 extern "C" void gevrOnlineQuickPlay(void) { gevrMpQuickPlay(); }
 extern "C" void gevrOnlineHost(void) { gevrMpHost(s_onlineStart); }
 
+/* Practice (the Multiplayer folder's page): against bots on this machine only, the map
+ * straight into play. The map loads as a round's does (net_core.c netPracticeLaunch). */
+extern "C" int gevrOnlinePractice(void)
+{
+    netDisconnect();
+    if (!netPracticeHost()) {
+        vr_log("practice: could not host");
+        return 0;
+    }
+    netLobbySetCharacter((uint8_t)VrMpChr);
+    gevrSendLoadout();
+    if (!netPracticeLaunch()) return 0;
+    s_onlineStart = true;
+    return 1;
+}
+
 extern "C" void gevrOnlineJoinCode(const char *code, int spectate)
 {
     std::string c;
@@ -3796,8 +3813,8 @@ extern "C" void gevrLobbyGameTick(void)
         }
     }
 
-    if (netCouchCoopActive()) {
-        // couch co-op: a party on this machine only, in no list and with no host to find again
+    if (netCouchCoopActive() || netPracticeActive()) {
+        // couch co-op, Practice: on this machine only, in no list and with no host to find again
     } else if (netIsHost()) {
         for (int i = 0; i < 32; ++i) {
             const std::string event = gevrJavaString("lobbyEvent");

@@ -1669,6 +1669,22 @@ void lvlManageMpGame(void)
                 }
             }
         }
+#ifdef GEVR
+        {
+            /* Practice's Turbo mode (net_core.c): the game's own fast Bond, for the stage;
+             * its end turns it off as it does a cheat's (cheatDisableAllCheats) */
+            extern int netPracticeTurbo(void);
+            extern void set_debug_fast_bond_flag(s32 flag);
+
+            extern void sysLogPrintf(s32 level, const char *fmt, ...);
+
+            if (netIsActive() && netPracticeTurbo())
+            {
+                set_debug_fast_bond_flag(TRUE);
+                sysLogPrintf(LOG_NOTE, "practice: turbo mode on");
+            }
+        }
+#endif
     }
 
     /* Warmup runs no clock, point limit or YOLT tracking, but a death in it

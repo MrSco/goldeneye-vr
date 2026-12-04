@@ -903,8 +903,9 @@ static const char *blockedHostRule(void) { return netIsActive() && !netIsHost() 
 static int funFlags(void) { return (netIsActive() ? gevrNetConfigGet(CFG_FUN_FLAGS) : VrMpFunFlags) & NET_FUN_MASK; }
 static void funSetFlags(int flags)
 {
-    VrMpFunFlags = flags;
-    if (netIsHost()) gevrNetConfigSet(CFG_FUN_FLAGS, flags);
+    /* the host's setter saves it (Practice's into its Cheats, net_core.c gevrNetConfigSet) */
+    if (netIsActive() && netIsHost()) gevrNetConfigSet(CFG_FUN_FLAGS, flags);
+    else VrMpFunFlags = flags;
 }
 #define FUN_BIT(name, bit) \
     static int name##Get(void) { return (funFlags() & (bit)) != 0; } \

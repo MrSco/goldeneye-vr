@@ -83,6 +83,7 @@ extern int VrHordeStage;
 extern int VrHordeStartWave;
 extern int VrHostEqualization, VrHostLatencyCapMs;
 extern int VrMpFunFlags, VrMpGunSize;
+extern int VrPracticeCheats;   /* the Practice page's Cheats: NET_FUN_DK/PAINTBALL/NO_RADAR, NET_PRACTICE_TURBO */
 extern int VrMpMaxPlayers; // the host's player count, 2..8 on any stage
 extern int VrMpBotMode, VrMpBotCount, VrMpBotDifficulty; // bots: NET_BOT_OFF/FILL/FIXED, 1..7, NET_BOT_MEAT..DARK
 extern int VrDetailedGuns;   // guards and other players hold the first-person gun models (#95); 0 = the game's own

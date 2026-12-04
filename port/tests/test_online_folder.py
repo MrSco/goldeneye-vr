@@ -35,6 +35,14 @@ the hidden PC build with a player's pad and pointer:
      way, not the folders again), A on the code copies it (the lobby service's), the
      Players page, START to the party's mission select, its PREVIOUS back to Hosting,
      Stop Hosting: the session ends, a restart to the folder.
+  t. Practice: its page (Scenario, Level, Bots, Bot Skill, Weapons, Length, Cheats), Bots
+     stepped to 4, Cheats' Turbo mode and No radar on, START: hosted on this machine
+     only (nothing to the lobby service), the map loaded once, straight into play, four
+     bots, the match's rules No radar, GoldenEye's fast Bond each round; the choices
+     saved, the Host page's own (players, bot mode, lobby, rules) untouched; the pause window's Restart match
+     (clicked) loads it again into play, and the pad's START then pauses again (the
+     clicks are not the keyboard playing: no second player); Leave match restarts the
+     game onto the Practice page.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them; without
 them it skips. Nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK): the code's
 lookup fails, which is not what is checked.
@@ -60,8 +68,9 @@ TO_MULTIPLAYER = ['6000 pad start 100', '8000 pad start 100', '10000 pad start 1
                   '14000 pad start 100', '16000 mouse 490 780', '16300 mouse 491 781', '17000 pad a 100']
 # the folder's rows, y in thousandths: menu0E's places (front.c frontFolderOptionsDraw), the
 # first page's from 0x5f, a sub-page's under its title from 0x79, 0x14 apart, of 330
-FIRST = {'coop': 300, 'online': 370, 'local': 430, 'names': 492}
-ROW = {'host': 448, 'code': 570, 'box': 388}
+FIRST = {'coop': 300, 'online': 370, 'local': 430, 'names': 492, 'practice': 548}
+ROW = {'host': 448, 'code': 570, 'box': 388, 'bots': 509, 'cheats': 752,   # Practice's seventh row
+       'turbo': 509, 'noradar': 570}   # the Cheats page's third and fourth
 # then Online Multiplayer (the first page's second row): the pointer there and A; window thousandths
 TO_FOLDER = TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["online"]}', f'18800 mouse 291 {FIRST["online"] + 1}', '19500 pad a 100']
 PREVIOUS = (797, 848)   # the folder's own PREVIOUS tab, bottom right
@@ -100,6 +109,20 @@ HOSTING = COOP_HOST[:-1] + ['27000 shot hosting', '28000 pad a 100', '29000 shot
                             '34000 pad start 100', '37000 shot missions', '38000 pad b 100', '40000 shot back',
                             '41000 pad dpdown 100', '41500 pad dpdown 100', '42000 pad dpdown 100',
                             '42500 pad dpdown 100', '43500 pad a 100', '60000 quit']
+# Practice (the first page's fifth row): the pointer on Bots (the third row), right: 4; Cheats (the
+# seventh), Turbo mode and No radar on, B back; START plays. In the match: START opens the pause
+# window, its Restart match (canvas units, as LEAVE's) is clicked; START again, Leave match... and
+# the question's Leave
+PRACTICE = TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["practice"]}', f'18800 mouse 291 {FIRST["practice"] + 1}', '19500 pad a 100',
+                             '21000 shot page', f'21500 mouse 300 {ROW["bots"]}', f'21800 mouse 301 {ROW["bots"] + 1}', '22500 pad dpright 100',
+                             '23500 shot bots', f'24000 mouse 300 {ROW["cheats"]}', f'24300 mouse 301 {ROW["cheats"] + 1}', '25000 pad a 100',
+                             f'26500 mouse 300 {ROW["turbo"]}', f'26800 mouse 301 {ROW["turbo"] + 1}', '27500 pad a 100',
+                             f'28000 mouse 300 {ROW["noradar"]}', f'28300 mouse 301 {ROW["noradar"] + 1}', '29000 pad a 100',
+                             '30000 shot cheats', '31000 pad b 100', '32000 shot cheatsback',
+                             '33000 pad start 100', '38500 shot match', '39500 pad start 100', '40500 shot pause',
+                             '41000 point 400 880', '41500 point 432 912', '42000 click 80', '48500 pad start 100',
+                             '50000 point 1000 850', '50500 point 1059 893', '51000 click 80', '52500 point 960 515',
+                             '52900 point 966 520', '53500 click 80', '68500 quit']
 # the main sheet's rows by the pad: Join by Address is the sixth, LAN Games the fifth
 DOWN = ['21000 pad dpdown 100', '21500 pad dpdown 100', '22000 pad dpdown 100', '22500 pad dpdown 100']
 ADDRESS = TO_FOLDER + DOWN + ['23000 pad dpdown 100', '23800 pad a 100', '25000 pad a 100', '26000 text 127.0.0.1',
@@ -246,6 +269,49 @@ def hosting(build, rom, folder, lobby):
     return 'co-op hosted: the Hosting page, the code copied, the missions and back, Stop Hosting'
 
 
+def practice(build, rom, folder, lobby):
+    """t. Practice: the page, Bots stepped, Cheats on, START: against four bots, straight into play"""
+    SlowLobby.seen.clear()
+    # the Host page's own choices, which Practice must leave alone
+    ini = '[VR]\nFrameRate=60\nMpMaxPlayers=6\nMpBotMode=1\nMpBotCount=3\nMpLobby=1\n'
+    try:
+        code, log = run(build, rom, folder, script(PRACTICE), {'goldeneye-vr.ini': ini}, env_extra=lobby)
+        vr = (folder / 'vr_debug.txt').read_text(errors='replace') if (folder / 'vr_debug.txt').exists() else ''
+        assert 'practice: start' in vr, f'Practice START not reached (exit {code})'
+        assert re.search(r'practice: [^,]+, [^,]+, 4 bot\(s\)', log), 'not four bots: ' + ' | '.join(
+            l for l in log.splitlines() if 'practice:' in l or 'bots:' in l)
+        assert 'bots: 4 of 4' in log, 'the bots were not seated'
+        assert not any(r.startswith('POST /v1/lobbies') for r in SlowLobby.seen), f'listed: {SlowLobby.seen}'
+        # gevr.log alone (logs() runs three files together): the first load and Restart match's, each into play
+        gevrlog = folder / 'gevr.log'
+        lines = gevrlog.read_text(errors='replace').splitlines() if gevrlog.exists() else []
+        launched = next((i for i, l in enumerate(lines) if 'Match launched' in l), None)
+        assert launched is not None, 'no match launched'
+        own = '\n'.join(lines[launched:])
+        switches = [l.split('switching to ')[1].strip() for l in lines[launched:] if 'stage: switching to' in l]
+        assert len(switches) == 2 and '90' not in switches, f'not the map, then Restart match\'s: {switches}'
+        assert own.count('round: loaded, into play (5 players)') == 2, 'not straight into play, both times'
+        assert own.count('practice: the next round') == 1, 'Restart match did not restart it'
+        ini = (folder / 'goldeneye-vr.ini').read_text(errors='replace')
+        for key in ('MpBotCount=4', 'MpMaxPlayers=6', 'MpBotMode=1', 'MpLobby=1', 'MpFunFlags=0',
+                    'PracticeCheats=272'):   # its own Cheats (Turbo mode 0x100, No radar 0x10), the host's rules kept
+            assert re.search(rf'^{key}$', ini, re.M), f'{key} not in the ini'
+        # the Cheats page's Turbo mode and No radar: the match's rules, GoldenEye's fast Bond each round
+        assert 'practice: Turbo mode: On' in vr and 'practice: No radar: On' in vr, 'the Cheats were not toggled'
+        assert re.search(r'practice: .*, rules 0x10, Turbo mode', own), 'the Cheats were not played: ' + ' | '.join(
+            l for l in own.splitlines() if 'practice:' in l)
+        assert own.count('practice: turbo mode on') == 2, 'Turbo mode not on in both rounds'
+        assert 'resume: the next run opens online' in log, 'Leave match was not clicked through'
+        end = time.time() + 60
+        while time.time() < end and 'practice: folder open' not in logs(folder):
+            time.sleep(1)
+        assert 'practice: folder open' in logs(folder), 'the new run did not open the Practice page'
+    finally:
+        kill_copies(folder)
+    return ('Practice: four bots, hosted here only, into play; Cheats played (Turbo mode, No radar); Restart match; '
+            'saved; Leave: its page again')
+
+
 def other_campaign(build, rom, gf, folder, lobby):
     """m. Goldfinger 64's party in GoldenEye's Open Games, its ROM installed: A chooses that
     campaign and restarts; the new run (the PC's own restart) boots it and joins the party"""
@@ -371,6 +437,10 @@ def main():
         check('s. ' + hosting(build, rom, temp / 'hosting', lobby), True)
     except AssertionError as e:
         check(f's. {e}', False)
+    try:
+        check('t. ' + practice(build, rom, temp / 'practice', lobby), True)
+    except AssertionError as e:
+        check(f't. {e}', False)
     try:
         gf = find_gf()
         if gf:

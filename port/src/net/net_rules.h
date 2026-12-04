@@ -11,6 +11,12 @@
  * neither bit, so v0.4.14 is protocol 20. */
 enum { NET_FUN_DK = 1, NET_FUN_PAINTBALL = 2, NET_FUN_LINE = 4, NET_FUN_NO_RADAR = 16, NET_FUN_HIT_IMMUNITY = 32,
        NET_FUN_HIT_EVERY = 64, NET_FUN_NO_TELEPORT = 128, NET_FUN_MASK = 247 };
+/* Practice's Cheats page (GE32's: DK Mode, Paintball, Turbo mode, No radar; VrPracticeCheats):
+ * the match's own fun bits, and GoldenEye's Turbo mode cheat, which is no match rule (the
+ * machine's fast Bond, cheat.c CHEAT_TURBO_MODE: Practice is on one machine) */
+#define NET_PRACTICE_TURBO 0x100
+#define NET_PRACTICE_FUN (NET_FUN_DK | NET_FUN_PAINTBALL | NET_FUN_NO_RADAR)
+#define NET_PRACTICE_CHEATS (NET_PRACTICE_FUN | NET_PRACTICE_TURBO)
 #define NET_HIT_SHORT_TICKS 15
 /* 0 every hit counts, 1 short, 2 GoldenEye's */
 static inline int netHitImmunity(int flags) {

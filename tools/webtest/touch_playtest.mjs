@@ -12,7 +12,8 @@
 //   - a tap on a folder opens it: the mode select (menu 6);
 //   - Multiplayer, Online, Join with a Code and its box by taps: the page's keyboard field
 //     takes the focus (app.js gevrKeyboard, the phone's keyboard), and what it types,
-//     a Backspace and Return included, joins that code once (?lobby= a dead address).
+//     a Backspace and Return included, joins that code once (?lobby= a dead address);
+//   - PREVIOUS twice, Practice, its START tab: against bots on this machine, into play.
 // The front end's menu comes from the engine's menu-pump log lines (?debuglog=1).
 // Exit 0 when every step held.
 import { spawn } from 'node:child_process';
@@ -121,6 +122,30 @@ try {
   check(await waitFor(() => lines.some((l) => l.includes('online: join ABCD2345')), 8000),
     'what it types, a Backspace and Return joins that code: ' + (lines.find((l) => l.includes('online: join')) || 'no join'));
   check(await page.evaluate(() => !window.gevrKeyboardShown()), 'and the keyboard goes once the box is done');
+  // Practice in the browser (platform parity): PREVIOUS twice (the code's join fails, no lobby
+  // service), Practice (the first page's fifth row), its START tab: bots on this machine, into play
+  await sleep(3000);
+  await gameTap(0.797, 0.848);   // the folder's PREVIOUS: the Online page
+  await sleep(1200);
+  await gameTap(0.797, 0.848);   // again: Multiplayer's first page
+  await sleep(1200);
+  await gameTap(0.290, 0.548);   // Practice
+  await sleep(1500);
+  await shot('6-practice');
+  await gameTap(0.810, 0.260);   // the START tab
+  const inPlay = await waitFor(() => lines.some((l) => l.includes('round: loaded, into play')), 45000);
+  check(inPlay, 'Practice by touch: against bots, into play: ' + (lines.find((l) => l.includes('practice:')) || 'no practice'));
+  // the stage loads once: a wait on the page's thread in the loading screen restarted the load
+  // over and over, without an error (gevr_loading.cpp fadeTo)
+  const from = lines.findIndex((l) => l.includes('practice: start'));
+  const loads = lines.slice(from).filter((l) => l.includes('stage: front-load')).length;
+  check(loads === 1, `the stage loaded once (${loads} front-loads)`);
+  if (!inPlay) {
+    console.log([...new Set(lines.slice(from).filter((l) => !/gunpreload|^LOG\|(font|dyn|model|spawn|left buffer|n64 magazine):/.test(l)))]
+      .slice(0, 120).join(String.fromCharCode(10)));
+  }
+  await sleep(4000);
+  await shot('7-practice-match');
 } catch (e) {
   check(false, 'no error: ' + e.message);
 } finally {

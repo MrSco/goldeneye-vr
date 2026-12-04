@@ -19,6 +19,10 @@
  * - Hosting (GE32's host page): an online co-op host's, before the missions:
  *   the lobby's code (A or a click copies it), the players, voice, Stop
  *   hosting; START goes on to the party's mission select (front.c).
+ * - Practice (GE32's): a deathmatch against up to seven bots on this machine,
+ *   the scenario, map, bots, their skill, weapons and length, and its Cheats
+ *   page (DK Mode, Paintball, Turbo mode, No radar); START plays
+ *   (net_core.c netPracticeHost, straight into the match).
  * It drives the one online engine (port/include/gevr_online.h); a match it
  * joins or hosts loads as the launcher's START booted one.
  *
@@ -33,8 +37,10 @@
 #include <joy.h>
 #include "front.h"
 #include "gevr_online.h"
+#include "gevr_resume.h"
 #include "gevr_settings.h"
 #include "net_match.h"
+#include "net_game.h"
 
 #ifdef GEVR_HEADLESS
 /* The dedicated server has no online engine (port/vr is left out; server_host.c's
@@ -61,6 +67,10 @@ extern const char *netGetLobbyCode(void);
 extern const char *netGetSlotName(int slot);
 extern int netGetLivePlayerCount(void);
 extern int netGetHostSlot(void);
+extern int netPracticeStep(int field, int dir);   /* net_core.c: the Practice page's choices */
+extern int netPracticeValue(int field);
+extern int netPracticeCheat(int bit);
+extern void netPracticeToggleCheat(int bit);
 extern void inputStartTextInput(const char *text);
 extern void inputStopTextInput(void);
 extern s32 inputTextPadDone(void);
@@ -75,7 +85,7 @@ extern int VrCampaign;
  * Multiplayer, Local Multiplayer); ONLINE_COOP the co-op campaign's, on this
  * screen (couch) or online */
 enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_LAN, ONLINE_ADDRESS,
-       ONLINE_PICK, ONLINE_COOP, ONLINE_NAMES, ONLINE_HOSTING, ONLINE_PLAYERS, ONLINE_SHEETS };
+       ONLINE_PICK, ONLINE_COOP, ONLINE_NAMES, ONLINE_HOSTING, ONLINE_PLAYERS, ONLINE_PRACTICE, ONLINE_CHEATS, ONLINE_SHEETS };
 enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST };
 #define ONLINE_ROWS 24
 
@@ -96,7 +106,10 @@ enum {
     ROW_PICK_COOP, ROW_PICK_ONLINE, ROW_PICK_LOCAL, ROW_COOP_PLAY,
     ROW_PICK_NAMES, ROW_GUEST, ROW_GUEST_LAST = ROW_GUEST + 2,   /* + players 2 to 4's VrGuestName */
     ROW_TYPEHINT,   /* "Type, Enter" under the box typed into (GE32's) */
-    ROW_HOST_CODE, ROW_HOST_PLAYERS, ROW_HOST_MISSIONS, ROW_HOST_STOP, ROW_PLAYERNAME,
+    ROW_HOST_CODE, ROW_HOST_PLAYERS, ROW_HOST_MISSIONS, ROW_HOST_STOP, ROW_PLAYERNAME, ROW_PICK_PRACTICE,
+    ROW_PRACTICE_CHEATS,
+    ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
+    ROW_CHEAT = 1700,    /* + a NET_PRACTICE_CHEATS bit's index (s_cheats) */
     ROW_SETTING = 2000,  /* + a settings table row (Voice) */
     ROW_LANGAME = 3000,  /* + a LAN game's index */
     ROW_RECENT = 4000    /* + a recent server's index */
@@ -126,6 +139,11 @@ static s32 s_handoff;               /* the tick's answer for front.c: GEVR_MPFOL
 static const char *const s_modeNames[3] = { "Deathmatch", "Co-op", "Horde" };   /* NET_MODE_* */
 static const char *const s_whoNames[3] = { "Public", "Private", "Friends" };   /* VrMpVisibility */
 static const char *const s_serverNames[3] = { "All games", "Dedicated", "Player-hosted" };
+/* Practice's Cheats page, GE32's order */
+static const struct { const char *label; s32 bit; } s_cheats[4] = {
+    { "DK Mode:", NET_FUN_DK }, { "Paintball:", NET_FUN_PAINTBALL },
+    { "Turbo mode:", NET_PRACTICE_TURBO }, { "No radar:", NET_FUN_NO_RADAR },
+};
 
 static s32 onlineHackCampaign(void) { return VrCampaign != 0; }   /* a ROM hack's campaign: co-op only */
 
@@ -184,8 +202,20 @@ void gevrMpFolderOpenLocal(void)
 }
 /* the Coop Campaign page (back from couch co-op's join page) */
 void gevrMpFolderOpenCoop(void) { onlineFolderOpenAt(ONLINE_COOP, "coop"); }
-/* Online Multiplayer (a match left, an invite, a link) */
-void gevrOnlineFolderOpen(void) { onlineFolderOpenAt(ONLINE_MAIN, "online"); }
+/* Online Multiplayer (a match left, an invite, a link); Practice for a practice left */
+void gevrOnlineFolderOpen(void)
+{
+    static s32 s_resumeTaken;
+
+    if (!s_resumeTaken && gevrResumeIs(GEVR_RESUME_ONLINE) && strcmp(gevrResumeArg(), "practice") == 0)
+    {
+        s_resumeTaken = 1;
+        onlineFolderOpenAt(ONLINE_PRACTICE, "practice");
+        return;
+    }
+    s_resumeTaken = 1;
+    onlineFolderOpenAt(ONLINE_MAIN, "online");
+}
 /* hosting online co-op (front.c: after the host's folder, back from its mission select) */
 void gevrMpFolderOpenHosting(void)
 {
@@ -285,6 +315,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             add(rows, &n, ROW_PICK_ONLINE, "Online Multiplayer", NULL, !gevrOnlineAvailable(), 1);
             add(rows, &n, ROW_PICK_LOCAL, "Local Multiplayer", NULL, !onlineHasLocal() || onlineLocalDevices() < 2, 0);
             add(rows, &n, ROW_PICK_NAMES, "Names", NULL, 0, 1);
+            add(rows, &n, ROW_PICK_PRACTICE, "Practice", NULL, 0, 1);
             /* the info line: the row under the cursor's (onlinePickInfo) */
             break;
         case ONLINE_COOP:
@@ -343,6 +374,35 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             snprintf(info, infosize, "Others join with the code, or from Open Games.");
             break;
         }
+        case ONLINE_PRACTICE:
+        {
+            /* GE32's order; the values the match would play (net_core.c netPracticeConfig) */
+            const s32 scenario = netPracticeValue(CFG_SCENARIO);
+            const s32 bots = netPracticeValue(CFG_BOT_COUNT);
+
+            add(rows, &n, ROW_PRACTICE + CFG_SCENARIO, "Scenario:", netScenarioName(scenario), 0, 0);
+            add(rows, &n, ROW_PRACTICE + CFG_STAGE, "Level:", netStageName(netPracticeValue(CFG_STAGE)), 0, 0);
+            snprintf(text, sizeof(text), "%d%s", (int)bots, netScenarioHasTeams(scenario) ? " (the teams' size)" : "");
+            add(rows, &n, ROW_PRACTICE + CFG_BOT_COUNT, "Bots:", text, 0, 0);
+            add(rows, &n, ROW_PRACTICE + CFG_BOT_DIFFICULTY, "Bot Skill:", netBotDifficultyName(netPracticeValue(CFG_BOT_DIFFICULTY)), 0, 0);
+            add(rows, &n, ROW_PRACTICE + CFG_WEAPON_SET, "Weapons:", netWeaponSetName(netPracticeValue(CFG_WEAPON_SET)), 0, 0);
+            add(rows, &n, ROW_PRACTICE + CFG_GAME_LENGTH, "Length:", netGameLengthName(netPracticeValue(CFG_GAME_LENGTH)), 0, 0);
+            {
+                s32 on = 0;
+
+                for (i = 0; i < 4; i++) on += netPracticeCheat(s_cheats[i].bit) != 0;
+                snprintf(text, sizeof(text), on ? "%d on" : "Off", (int)on);
+                add(rows, &n, ROW_PRACTICE_CHEATS, "Cheats:", text, 0, 1);
+            }
+            *start = "START";
+            snprintf(info, infosize, "%s", msg[0] ? msg : "Against bots, on this screen. START plays.");
+            break;
+        }
+        case ONLINE_CHEATS:
+            for (i = 0; i < 4; i++)
+                add(rows, &n, ROW_CHEAT + i, s_cheats[i].label, netPracticeCheat(s_cheats[i].bit) ? "On" : "Off", 0, 0);
+            snprintf(info, infosize, "For Practice: the next match takes them.");
+            break;
         case ONLINE_NAMES:
             snprintf(text, sizeof(text), "%s%s", s_typing == TYPE_NAME ? s_name : VrPlayerName, s_typing == TYPE_NAME ? "_" : "");
             add(rows, &n, ROW_NAME, "Your Name:", text, 0, 0);
@@ -542,6 +602,18 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
             s_coopChosen = 1;
             return 1;
         default:
+            if (r->id >= ROW_CHEAT && r->id < ROW_CHEAT + 4)
+            {
+                netPracticeToggleCheat(s_cheats[r->id - ROW_CHEAT].bit);
+                vr_log("practice: %s %s", s_cheats[r->id - ROW_CHEAT].label,
+                       netPracticeCheat(s_cheats[r->id - ROW_CHEAT].bit) ? "On" : "Off");
+                break;
+            }
+            if (r->id >= ROW_PRACTICE && r->id < ROW_SETTING)
+            {
+                if (!netPracticeStep(r->id - ROW_PRACTICE, dir)) return 0;
+                break;
+            }
             if (r->id >= ROW_SETTING && r->id < ROW_LANGAME)
             {
                 gevrSettingStep(r->id - ROW_SETTING, dir);
@@ -594,6 +666,8 @@ static void onlineChoose(const OnlineRow *r)
     {
         case ROW_PICK_COOP: onlineOpenSheet(ONLINE_COOP); break;
         case ROW_PICK_NAMES: onlineOpenSheet(ONLINE_NAMES); break;
+        case ROW_PICK_PRACTICE: onlineOpenSheet(ONLINE_PRACTICE); break;
+        case ROW_PRACTICE_CHEATS: onlineOpenSheet(ONLINE_CHEATS); break;
         case ROW_HOST_CODE:
             inputCopyText(netGetLobbyCode());
             s_copiedFrames = 150;
@@ -693,6 +767,14 @@ static void onlineStart(const OnlineRow *rows, s32 count, s32 cursor)
         vr_log("coop: to the missions");
         gevrOnlineFolderClose();
         s_handoff = GEVR_MPFOLDER_MISSIONS;
+        return;
+    }
+    if (s_sheet == ONLINE_PRACTICE && !gevrOnlineJoining())
+    {
+        /* hosted on this machine, into the match (the folder closes on the session) */
+        frontPanelChosenSound();
+        vr_log("practice: start");
+        if (!gevrOnlinePractice()) mpwatchPlayBeep();
         return;
     }
     if (s_sheet == ONLINE_COOP && (s_coopHere || !gevrOnlineAvailable()))
@@ -959,7 +1041,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
 {
     static const char *const titles[ONLINE_SHEETS] = { "Online Multiplayer", "Host a Game", "Open Games", "Join with a Code", "Voice",
                                                        "LAN Games", "Join by Address", NULL, "Coop Campaign", "Names",
-                                                       "Hosting", "Players" };
+                                                       "Hosting", "Players", "Practice", "Cheats" };
     OnlineRow rows[ONLINE_ROWS];
     FrontOptionRow shown[ONLINE_ROWS];
     const char *start;
@@ -1006,6 +1088,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
                  : id == ROW_PICK_ONLINE ? "Play over the internet, or host a game."
                  : id == ROW_PICK_NAMES  ? (onlineHasLocal() ? "Your name, and players 2 to 4's on this screen."
                                                              : "Your name, as others see it.")
+                 : id == ROW_PICK_PRACTICE ? "Against bots, on this screen."
                  : !onlineHasLocal()     ? "Local Multiplayer needs a flat screen."
                  : rows[cursor].dim      ? "Local Multiplayer needs a second controller."
                                          : "Against each other, on this screen.");

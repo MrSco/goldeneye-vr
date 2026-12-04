@@ -26,6 +26,7 @@ int bondinvHasInvItem(ITEM_IDS item) { (void)item; return 0; }
 int VrMpStage,VrMpWeaponSet,VrMpChr,VrMpScenario,VrMpLength,VrMpHealth;
 int VrGuestChr[3];
 int VrMpDual,VrMpLoadouts,VrMpNextRound,VrMpCustom[4],VrMpLoadout[4],VrMpVoiceMode,VrMpFriendlyFire,VrMpFunFlags,VrMpGunSize,VrMpMaxPlayers;
+int VrPracticeCheats, VrMpMode;
 int VrMpMovementSpeed;
 int VrMpHandicaps;
 int VrMpLobby, VrMpWarmup;
@@ -1210,6 +1211,63 @@ EXPORT int test_core_match_lobby(void) {
         gevrNetConfigSet(CFG_WARMUP,NET_WARMUP_RULE_COUNT);CHECK(gevrNetConfigGet(CFG_WARMUP)==NET_WARMUP_RULE_120);
     }
     return 0;
+}
+/* Practice (net_core.c): the Host page's saved choices as a deathmatch with Fixed bots, no lobby or
+ * warmup, its own Cheats; the Host page's player count, bots, lobby, warmup and rules never
+ * written by it; every next round straight into play */
+static int practiceChecks(void) {
+    fixture(0);
+    VrMpMode=NET_MODE_COOP;VrMpMaxPlayers=6;VrMpBotMode=NET_BOT_FILL;VrMpBotCount=4;VrMpLobby=1;VrMpWarmup=NET_WARMUP_RULE_30;
+    VrMpFunFlags=NET_FUN_DK;VrPracticeCheats=NET_FUN_NO_RADAR|NET_PRACTICE_TURBO;VrMpScenario=0;VrMpStage=34;
+    NetMatchConfig c=netPracticeConfig();
+    CHECK(c.mode==NET_MODE_DEATHMATCH && c.bot_mode==NET_BOT_FIXED && c.bot_count==4 && c.max_players==5);
+    CHECK(!c.lobby && c.warmup==NET_WARMUP_RULE_OFF && !c.spectators && VrMpMode==NET_MODE_COOP);
+    CHECK((c.fun_flags&NET_FUN_NO_RADAR) && !(c.fun_flags&NET_FUN_DK) && netValidConfig(&c));   /* its Cheats, not the host's */
+    CHECK(netPracticeBotCount(&c)==4 && netPracticeValue(CFG_BOT_COUNT)==4 && netPracticeValue(CFG_STAGE)==netStageIndexOf(34));
+    /* the bots step 1..7 round; a team scenario's size caps them */
+    for(int i=0;i<3;i++) CHECK(netPracticeStep(CFG_BOT_COUNT,1));
+    CHECK(VrMpBotCount==7 && netPracticeStep(CFG_BOT_COUNT,1) && VrMpBotCount==1 && netPracticeStep(CFG_BOT_COUNT,-1) && VrMpBotCount==7);
+    VrMpScenario=5;c=netPracticeConfig();CHECK(netPracticeBotCount(&c)==netConfigMaxPlayers(&c)-1);
+    /* a scenario takes its own weapons: The Man With The Golden Gun's are fixed */
+    VrMpScenario=2;CHECK(netPracticeStep(CFG_SCENARIO,1) && VrMpScenario==3 && VrMpWeaponSet==13 && !netPracticeStep(CFG_WEAPON_SET,1));
+    VrMpScenario=0;
+    /* the Cheats page toggles its own bits only */
+    netPracticeToggleCheat(NET_FUN_PAINTBALL);CHECK(netPracticeCheat(NET_FUN_PAINTBALL) && netPracticeCheat(NET_PRACTICE_TURBO));
+    netPracticeToggleCheat(NET_FUN_PAINTBALL);CHECK(!netPracticeCheat(NET_FUN_PAINTBALL) && VrMpFunFlags==NET_FUN_DK);
+    /* hosting it: the pause window's changes keep the Host page's own, its rules go to the Cheats */
+    s_practice=true;c=netPracticeConfig();
+    for(int i=1;i<GEVR_MAX_PLAYERS;i++)memset(&s_lobby_state.slots[i],0,sizeof(s_lobby_state.slots[i]));   /* the host alone, as Practice is */
+    netLobbySetConfig(&c);CHECK(s_lobby_state.config.bot_mode==NET_BOT_FIXED && !s_lobby_state.config.lobby);
+    { int bots=0;for(int i=0;i<GEVR_MAX_PLAYERS;i++)bots+=netSlotIsBot(i);CHECK(bots==VrMpBotCount && bots==7 && netGetContenderCount()==8); }
+    CHECK(netPracticeTurbo());
+    gevrNetConfigSet(CFG_GAME_LENGTH,(gevrNetConfigGet(CFG_GAME_LENGTH)+1)%4);
+    CHECK(VrMpMaxPlayers==6 && VrMpBotMode==NET_BOT_FILL && VrMpLobby==1 && VrMpWarmup==NET_WARMUP_RULE_30);
+    gevrNetConfigSet(CFG_FUN_FLAGS,NET_FUN_PAINTBALL);
+    CHECK(VrMpFunFlags==NET_FUN_DK && VrPracticeCheats==(NET_FUN_PAINTBALL|NET_PRACTICE_TURBO));
+    /* every next round loads straight into play: Restart match, and the match's end */
+    for(int i=0;i<GEVR_MAX_PLAYERS;i++)s_lobby_state.slots[i].ready=1;
+    CHECK(netLobbyHostLaunchMatch());
+    for(int i=0;i<GEVR_MAX_PLAYERS;i++)s_lobby_state.slots[i].loaded=1;   /* the map loaded */
+    s_phase=NET_PHASE_IN_PROGRESS;s_round_reset_loading=false;
+    netHostStartRoundNow();
+    CHECK(s_round_reset_loading && s_start_after_load && !s_next_round_at_us && !s_round.lobby);
+    s_round_reset_loading=false;s_phase=NET_PHASE_IN_PROGRESS;
+    /* loaded, and READY (in Practice the host is the only human: no READY to wait for) */
+    for(int i=0;i<GEVR_MAX_PLAYERS;i++){s_lobby_state.slots[i].loaded=1;s_lobby_state.slots[i].ready=1;}
+    netHostRoundEnded();CHECK(s_match_ended);netHostContinue();
+    CHECK(s_round_reset_loading && s_start_after_load && !s_next_round_at_us && !s_match_ended);
+    s_practice=false;CHECK(!netPracticeTurbo());
+    return 0;
+}
+EXPORT int test_core_practice(void) {
+    /* the settings and Practice as they were, whatever line failed (the next tests share them) */
+    const int mode=VrMpMode,maxp=VrMpMaxPlayers,botMode=VrMpBotMode,botCount=VrMpBotCount,lobby=VrMpLobby,warmup=VrMpWarmup,
+              fun=VrMpFunFlags,scenario=VrMpScenario,weapons=VrMpWeaponSet,stage=VrMpStage,cheats=VrPracticeCheats;
+    const int r=practiceChecks();
+    s_practice=false;
+    VrMpMode=mode;VrMpMaxPlayers=maxp;VrMpBotMode=botMode;VrMpBotCount=botCount;VrMpLobby=lobby;VrMpWarmup=warmup;
+    VrMpFunFlags=fun;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpStage=stage;VrPracticeCheats=cheats;
+    return r;
 }
 EXPORT int test_core_round_prompts(void) {
     fixture(0);netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_WARMUP;
