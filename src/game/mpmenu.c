@@ -235,10 +235,11 @@ static const GevrMenuRow s_pauseRows[] = {
 
 /* ---- LOBBY: the match ---- */
 static s32 lobbyVoting(void) { return gevrNetConfigGet(CFG_NEXT_ROUND) == NET_NEXT_VOTE_ROW; }
-static s32 lobbyNotGoldenGun(void) { return gevrNetConfigGet(CFG_SCENARIO) != NET_SCENARIO_MWTGG; }
+/* the host chooses the weapons: not a scenario with its own (net_rules.h: the Golden Gun, Gun Game) */
+static s32 lobbyChoosesWeapons(void) { return netScenarioWeaponSet(gevrNetConfigGet(CFG_SCENARIO)) < 0; }
 static s32 lobbyNotYolt(void) { return gevrNetConfigGet(CFG_SCENARIO) != NET_SCENARIO_YOLT; }
-static s32 lobbyCustomSet(void) { return lobbyNotGoldenGun() && gevrNetConfigGet(CFG_WEAPON_SET) == NET_WEAPON_SET_CUSTOM_ROW; }
-static s32 lobbyWeaponVote(void) { return lobbyVoting() && lobbyNotGoldenGun(); }
+static s32 lobbyCustomSet(void) { return lobbyChoosesWeapons() && gevrNetConfigGet(CFG_WEAPON_SET) == NET_WEAPON_SET_CUSTOM_ROW; }
+static s32 lobbyWeaponVote(void) { return lobbyVoting() && lobbyChoosesWeapons(); }
 static s32 lobbyLoadouts(void) { return gevrNetConfigGet(CFG_LOADOUTS) != 0; }
 static s32 lobbyCanStart(void) { return netHostCanStartRound(); }
 /* a round, a countdown (the lobby's too: there RETURN cancels it), or the Lobby rule's practice */
@@ -311,8 +312,8 @@ static void rowScenarioStep(s32 dir)
 static void rowLengthValue(char *b, s32 n) { snprintf(b, n, "%s", netGameLengthName(gevrNetConfigGet(CFG_GAME_LENGTH))); }
 static void rowLengthStep(s32 dir)
 {
-    /* The Living Daylights takes the time limits only, as the game's own menu has it */
-    s32 count = gevrNetConfigGet(CFG_SCENARIO) == NET_SCENARIO_TLD ? 4 : 7;
+    /* The Living Daylights and Gun Game take the time limits only (net_rules.h) */
+    s32 count = netScenarioLengthCount(gevrNetConfigGet(CFG_SCENARIO));
     gevrNetConfigSet(CFG_GAME_LENGTH, gevrCycled(gevrNetConfigGet(CFG_GAME_LENGTH), dir, count));
 }
 static void rowHealthValue(char *b, s32 n) { snprintf(b, n, "%s", netHealthName(gevrNetConfigGet(CFG_HEALTH))); }
@@ -596,7 +597,7 @@ static const GevrMenuRow s_lobbyRows[] = {
     { "BOTS",            GEVR_ROW_VALUE,  1, lobbyBots,         rowBotModeValue,    rowBotModeStep,     "R-STICK:PICK" },
     { "BOT COUNT",       GEVR_ROW_VALUE,  1, lobbyBotsFixed,    rowBotCountValue,   rowBotCountStep,    "R-STICK:PICK" },
     { "BOT DIFFICULTY",  GEVR_ROW_VALUE,  1, lobbyBotsOn,       rowBotDiffValue,    rowBotDiffStep,     "R-STICK:PICK" },
-    { "WEAPONS",         GEVR_ROW_VALUE,  1, lobbyNotGoldenGun, rowWeaponsValue,    rowWeaponsStep,     "R-STICK:PICK" },
+    { "WEAPONS",         GEVR_ROW_VALUE,  1, lobbyChoosesWeapons, rowWeaponsValue,    rowWeaponsStep,     "R-STICK:PICK" },
     { "CUSTOM 1",        GEVR_ROW_VALUE,  1, lobbyCustomSet,    rowCustom0Value,    rowCustom0Step,     "R-STICK:PICK" },
     { "CUSTOM 2",        GEVR_ROW_VALUE,  1, lobbyCustomSet,    rowCustom1Value,    rowCustom1Step,     "R-STICK:PICK" },
     { "CUSTOM 3",        GEVR_ROW_VALUE,  1, lobbyCustomSet,    rowCustom2Value,    rowCustom2Step,     "R-STICK:PICK" },
@@ -1813,7 +1814,7 @@ static s32 gevrSetupRows(s32 slot, u8 *ids, u8 *hostonly)
     s.teams = lobbyTeams();
     /* the lobby's first gathering is the host's choice; after a match it is the vote's */
     s.voting = lobbyVoting() && (!gevrInMatchLobby() || netVoteRequested());
-    s.goldengun = !lobbyNotGoldenGun();
+    s.own_weapons = !lobbyChoosesWeapons();
     s.yolt = !lobbyNotYolt();
     s.custom = lobbyCustomSet();
     s.loadouts = lobbyLoadouts();
@@ -2937,7 +2938,7 @@ static int gevrPauseChoiceInfo(const GevrMenuRow *r, int *selected)
     if (!strncmp(n,"CUSTOM ",7)) { *selected=netItemIndexOf(gevrNetConfigGet(CFG_CUSTOM0+n[7]-'1')); return netItemCount(); }
     if (!strcmp(n,"WEAPONS")) {field=CFG_WEAPON_SET;count=netWeaponSetCount();}
     if (!strcmp(n,"SCENARIO")) {field=CFG_SCENARIO;count=netScenarioCount();}
-    if (!strcmp(n,"LENGTH")) {field=CFG_GAME_LENGTH;count=gevrNetConfigGet(CFG_SCENARIO)==NET_SCENARIO_TLD?4:7;}
+    if (!strcmp(n,"LENGTH")) {field=CFG_GAME_LENGTH;count=netScenarioLengthCount(gevrNetConfigGet(CFG_SCENARIO));}
     if (!strcmp(n,"HEALTH")) {field=CFG_HEALTH;count=netHealthCount();}
     if (!strcmp(n,"DUAL WIELD")) {field=CFG_DUAL_WIELD;count=3;}
     if (!strcmp(n,"NEXT ROUND")) {field=CFG_NEXT_ROUND;count=3;}

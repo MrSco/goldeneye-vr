@@ -101,6 +101,12 @@ void gevrNetSetReady(int ready);
 int netRemoteWeapon(int slot, int hand);
 int netRemoteTrigger(int slot, int hand);
 int netActiveLoadoutItem(int slot, int k);
+/* Gun Game (net_match.c's ladder): the round plays it; a player's rung (their points) */
+int netGunGameActive(void);
+int netGunGameRung(int slot);
+int netGunGameRungs(void);
+int netGunGameItem(int rung);
+const char *netItemName(int item);
 int netCountdownSecondsLeft(void);
 void netHostContinue(void);
 void netHostReturnToLobby(void);

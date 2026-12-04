@@ -46,7 +46,7 @@ typedef struct {
     unsigned char playing;     /* a round in progress (else the warmup, or between rounds) */
     unsigned char teams;       /* a team scenario */
     unsigned char voting;      /* the next round is voted */
-    unsigned char goldengun;   /* The Man with the Golden Gun: its own weapons */
+    unsigned char own_weapons; /* a scenario with its own weapons (the Golden Gun, Gun Game): no weapons rows */
     unsigned char yolt;        /* You Only Live Twice: no game length */
     unsigned char custom;      /* the custom weapon set */
     unsigned char loadouts;    /* the host's LOADOUTS rule is on */

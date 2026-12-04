@@ -17805,6 +17805,11 @@ void bondviewMovePlayerUpdateViewport(s8 stick_x, s8 stick_y, u16 buttons)
         bondviewFrozenMoveBond(stick_x, stick_y, buttons, (u16) g_CurrentPlayer->buttons_pressed);
     }
 #ifdef GEVR
+    {
+        extern void gevrGunGameTick(void);   /* mp_weapon.c: Gun Game's gun follows the player's rung */
+
+        gevrGunGameTick();
+    }
     /* the ghost race (gevr_ghost.c): this tick of the run recorded, the ghost posed */
     if (getPlayerCount() == 1)
     {

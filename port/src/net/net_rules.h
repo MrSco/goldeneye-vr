@@ -67,13 +67,28 @@ static inline int netSameNameIsReconnect(uint32_t last_receive, uint32_t now) {
     return !last_receive || (uint32_t)(now-last_receive) > 2000;
 }
 /* The scenarios: the game's own eight (MPSCENARIOS, 0..7: 5..7 its 2v2, 3v1
- * and 2v1), then two online team sizes past four players (protocol 16). */
-enum { NET_SCENARIO_3V3 = 8, NET_SCENARIO_4V4 = 9 };
+ * and 2v1), then two online team sizes past four players (protocol 16), then
+ * GE32's: Gun Game (each kill the next gun of a ladder, net_match.c). */
+enum { NET_SCENARIO_MWTGG_RULE = 3, NET_SCENARIO_TLD_RULE = 2, NET_SCENARIO_3V3 = 8, NET_SCENARIO_4V4 = 9,
+       NET_SCENARIO_GUN_GAME = 10 };
 static inline int netScenarioHasTeams(int scenario) { return scenario >= 5 && scenario <= NET_SCENARIO_4V4; }
 /* The game's scenario for a net one: 3v3 and 4v4 play by its 2v2 rules (teams
- * set per player, set_players_team_or_scenario_item_flag); the sizes are ours. */
+ * set per player, set_players_team_or_scenario_item_flag); the sizes are ours.
+ * Gun Game is the game's Normal with its own guns. */
 static inline int netGameScenario(int scenario) {
-    return scenario == NET_SCENARIO_3V3 || scenario == NET_SCENARIO_4V4 ? 5 : scenario;
+    return scenario == NET_SCENARIO_3V3 || scenario == NET_SCENARIO_4V4 ? 5 : scenario == NET_SCENARIO_GUN_GAME ? 0 : scenario;
+}
+/* A scenario's own weapon set (the mp_weapon.c index), -1 when the host chooses:
+ * the Golden Gun's (13), Gun Game's ladder with nothing on the pads (0, Slappers
+ * only). Every weapons choice, row and ballot goes by this. */
+static inline int netScenarioWeaponSet(int scenario) {
+    return scenario == NET_SCENARIO_MWTGG_RULE ? 13 : scenario == NET_SCENARIO_GUN_GAME ? 0 : -1;
+}
+/* The lengths a scenario takes, the first n of front.c's eight: The Living
+ * Daylights the time limits only, as the game's own menu has it; Gun Game too,
+ * the ladder's top being its point limit */
+static inline int netScenarioLengthCount(int scenario) {
+    return scenario == NET_SCENARIO_TLD_RULE || scenario == NET_SCENARIO_GUN_GAME ? 4 : 7;
 }
 static inline int netTeamCapacity(int scenario, int team) {
     static const unsigned char caps[][2] = { {2,2}, {3,1}, {2,1}, {3,3}, {4,4} };   /* red, blue */

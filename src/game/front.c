@@ -4731,6 +4731,12 @@ s32 get_mp_timelimit(void) {
 }
 
 s32 get_mp_pointlimit(void) {
+#ifdef GEVR
+  /* Gun Game (net_match.c): the ladder's last gun's kill wins */
+  extern int netGunGameActive(void);
+  extern int netGunGameRungs(void);
+  if (netGunGameActive()) return netGunGameRungs();
+#endif
   return multi_game_lengths[game_length].points;
 }
 

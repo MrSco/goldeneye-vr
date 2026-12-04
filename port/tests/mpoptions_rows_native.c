@@ -80,7 +80,7 @@ int main(void)
 
     /* scenario rules: the golden gun has its own weapons, YOLT no length; the custom set its sheet */
     s = dm(1);
-    s.goldengun = 1;
+    s.own_weapons = 1;
     s.yolt = 1;
     n = gevrMpOptionsRowSet(&s, ids, hostonly);
     CHECK(!has(GEVR_SETUP_WEAPONS) && !has(GEVR_SETUP_NEXT_WEAPONS) && !has(GEVR_SETUP_LENGTH), "golden gun / YOLT");
@@ -163,7 +163,7 @@ int main(void)
     for (int bits = 0; bits < (1 << 10); bits++)
     {
         s = dm(bits & 1);
-        s.playing = (bits >> 1) & 1; s.teams = (bits >> 2) & 1; s.voting = (bits >> 3) & 1; s.goldengun = (bits >> 4) & 1;
+        s.playing = (bits >> 1) & 1; s.teams = (bits >> 2) & 1; s.voting = (bits >> 3) & 1; s.own_weapons = (bits >> 4) & 1;
         s.yolt = (bits >> 5) & 1; s.custom = (bits >> 6) & 1; s.loadouts = (bits >> 7) & 1; s.can_return = (bits >> 8) & 1;
         s.split = s.guest = (bits >> 9) & 1;
         n = gevrMpOptionsRowSet(&s, ids, hostonly);

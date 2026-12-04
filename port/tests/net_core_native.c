@@ -23,6 +23,8 @@ void set_cur_player(s32 slot) { (void)slot; }
 void mp_respawn_handler_net(s32 pad,float theta) { (void)pad;(void)theta;respawn_calls++; }
 
 int bondinvHasInvItem(ITEM_IDS item) { (void)item; return 0; }
+static s32 fixture_points[MAX_PLAYER_COUNT];   /* mpmenu.c's, a player's points (Gun Game's rung) */
+s32 get_points_for_mp_player(s32 playernum) { return playernum>=0 && playernum<MAX_PLAYER_COUNT ? fixture_points[playernum] : 0; }
 int VrMpStage,VrMpWeaponSet,VrMpChr,VrMpScenario,VrMpLength,VrMpHealth;
 int VrGuestChr[3];
 int VrMpDual,VrMpLoadouts,VrMpNextRound,VrMpCustom[4],VrMpLoadout[4],VrMpVoiceMode,VrMpFriendlyFire,VrMpFunFlags,VrMpGunSize,VrMpMaxPlayers;
@@ -1268,6 +1270,38 @@ EXPORT int test_core_practice(void) {
     VrMpMode=mode;VrMpMaxPlayers=maxp;VrMpBotMode=botMode;VrMpBotCount=botCount;VrMpLobby=lobby;VrMpWarmup=warmup;
     VrMpFunFlags=fun;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpStage=stage;VrPracticeCheats=cheats;
     return r;
+}
+/* Gun Game (net_rules.h, net_match.c): its own weapons (nothing on the pads) and the time
+ * limits only, every weapons choice refused; a player's gun is their points' rung,
+ * clamped to the ladder, the Golden Gun last, and nothing else in the loadout */
+EXPORT int test_core_gun_game(void) {
+    extern int VrMpMode;
+    const int mode=VrMpMode,scenario=VrMpScenario,weapons=VrMpWeaponSet,length=VrMpLength,stage=VrMpStage;
+    fixture(0);
+    VrMpMode=NET_MODE_DEATHMATCH;VrMpScenario=0;VrMpWeaponSet=4;VrMpLength=5;VrMpStage=34;
+    /* the Practice page: the scenarios' last, its set, a points length back to 10 minutes */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_GUN_GAME && !strcmp(netScenarioName(VrMpScenario),"Gun Game"));
+    CHECK(VrMpWeaponSet==0 && VrMpLength==2 && !netPracticeStep(CFG_WEAPON_SET,1));
+    VrMpLength=3;CHECK(netPracticeStep(CFG_GAME_LENGTH,1) && VrMpLength==0);
+    /* the host's setter: the same */
+    gevrNetConfigSet(CFG_GAME_LENGTH,5);gevrNetConfigSet(CFG_WEAPON_SET,4);
+    gevrNetConfigSet(CFG_SCENARIO,NET_SCENARIO_GUN_GAME);
+    CHECK(s_lobby_state.config.scenario==NET_SCENARIO_GUN_GAME && s_lobby_state.config.weapon_set==0 && s_lobby_state.config.game_length==2);
+    gevrNetConfigSet(CFG_WEAPON_SET,4);CHECK(s_lobby_state.config.weapon_set==0);
+    /* in the round: the rung's gun */
+    s_state=NET_STATE_INGAME;s_round.config=s_lobby_state.config;s_round.lobby=0;
+    CHECK(netGunGameActive() && netGunGameRungs()==12);
+    fixture_points[1]=0;CHECK(netActiveLoadoutItem(1,0)==ITEM_FNP90 && !netActiveLoadoutItem(1,1));
+    fixture_points[1]=3;CHECK(netActiveLoadoutItem(1,0)==ITEM_UZI && netGunGameRung(1)==3);
+    fixture_points[1]=-2;CHECK(netActiveLoadoutItem(1,0)==ITEM_FNP90);   /* suicides below the first gun */
+    fixture_points[1]=11;CHECK(netActiveLoadoutItem(1,0)==ITEM_GOLDENGUN);
+    fixture_points[1]=40;CHECK(netActiveLoadoutItem(1,0)==ITEM_GOLDENGUN);
+    /* another scenario: no gun of its own (no loadouts in this match) */
+    s_round.config.scenario=0;CHECK(!netGunGameActive() && !netActiveLoadoutItem(1,0));
+    s_round.config.scenario=NET_SCENARIO_GUN_GAME;s_round.lobby=1;CHECK(!netGunGameActive());   /* the pre-match lobby */
+    memset(fixture_points,0,sizeof(fixture_points));
+    VrMpMode=mode;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpLength=length;VrMpStage=stage;
+    return 0;
 }
 EXPORT int test_core_round_prompts(void) {
     fixture(0);netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_WARMUP;

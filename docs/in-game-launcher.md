@@ -211,7 +211,31 @@ and options live in the game's menus. One release at the end.
      draws one picture and never waits (`gevr_loading.cpp`), and
      `touch_playtest.mjs` plays Practice by touch into the match, the
      stage loaded once, on both web builds. The Music row waits for the
-     music picker.
+     music picker. Practice never idles out (the 5-minute kick is for a
+     seat someone else could take; `test_idle_activity.py`).
+   - **Done: Gun Game** (GE32's scenario list; its ladder is not in its
+     page's strings, so the ladder is ours, `net_match.c` s_gun_game:
+     RC-P90, AR33, KF7 Soviet, ZMG, D5K, Klobb, Automatic Shotgun, Grenade
+     Launcher, Sniper Rifle, Cougar Magnum, PP7, Golden Gun).
+     Scenario 10 (`net_rules.h` NET_SCENARIO_GUN_GAME, deathmatch rules).
+     A player's rung is their points (a kill +1, a suicide -1), so it
+     needs no new message: kills are synced already. The rung's gun is the
+     loadout's first (`net_core.c` netActiveLoadoutItem: given at each
+     spawn, preloaded); `mp_weapon.c` gevrGunGameTick hands over the next
+     gun mid-life on the machine that owns the player (its own humans, the
+     host's bots), tops up its ammo and takes the others away. The point
+     limit is the ladder's length (`front.c` get_mp_pointlimit), so the
+     game's own first-to-N ends the match on the last gun's kill. The
+     pads stay empty (weapon set 0); lengths are time limits only
+     (netScenarioWeaponSet, netScenarioLengthCount: the Host page, the
+     pause window's rows and Practice share them). Found on the way, for
+     every match with bots: a bot's thrown or launched item never left
+     its hand (grenade launcher, rockets, grenades, throwing knives; the
+     launch is in `gunUpdateAndFire`, which runs for a drawn view only):
+     a Gun Game bot reloaded the empty launcher for four minutes.
+     `gunfire.c` gevrUnseenHandFire launches theirs from their pass
+     (`lv.c` gevrViewPass) and lets a fired rocket go;
+     `test_bot_projectiles.py` plays each item against seven bots.
    - Then delete the launcher frame (what remains: Add your ROM and the
      save check's question), rename the rest of `vr_launcher.cpp`.
    - Not yet in the game: the unranked warning at START (ghost race, the

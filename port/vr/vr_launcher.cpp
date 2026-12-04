@@ -2306,7 +2306,7 @@ static void gevrHostLobbyOptions(const ImVec4 &gold, bool hosting, const std::st
                             "match; after it, back to the lobby. Off: straight into a live warmup.");
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
             ImGui::TextWrapped("Last match: %s, %s%s%s", stageNameById(VrMpStage), netScenarioName(VrMpScenario),
-                               VrMpScenario != SCENARIO_MWTGG ? ", " : "", VrMpScenario != SCENARIO_MWTGG ? netWeaponSetName(VrMpWeaponSet) : "");
+                               netScenarioWeaponSet(VrMpScenario) < 0 ? ", " : "", netScenarioWeaponSet(VrMpScenario) < 0 ? netWeaponSetName(VrMpWeaponSet) : "");
             ImGui::PopStyleColor();
         }
         ImGui::EndTable();

@@ -624,7 +624,22 @@ int netActiveDualWield(void) { return netIsActive() ? s_round.config.dual_wield 
  * makes the pair. Not in the missions (co-op, Horde): the original gives ammo
  * there, and a pair only from linked guns (bondinv.c bondinvAddWeaponByProp, #365). */
 int netActiveCopiesPair(void) { return netActiveDualWield() && !netModePve(s_round.config.mode); }
+/* Gun Game (net_match.c's ladder): the round plays it */
+int netGunGameActive(void) {
+    return netIsActive() && s_state == NET_STATE_INGAME && !s_round.lobby && s_round.config.mode == NET_MODE_DEATHMATCH &&
+           s_round.config.scenario == NET_SCENARIO_GUN_GAME;
+}
+/* A player's rung: their points (each kill one, a suicide one back), as every
+ * machine counts them (the kills are synced), so no message says it */
+int netGunGameRung(int slot) {
+    extern s32 get_points_for_mp_player(s32 playernum);
+    if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return 0;
+    const int points = get_points_for_mp_player(slot);
+    return points < 0 ? 0 : points >= netGunGameRungs() ? netGunGameRungs() - 1 : points;
+}
 int netActiveLoadoutItem(int slot, int k) {
+    if (netGunGameActive())   /* the rung's gun, as a loadout's first: given at each spawn and preloaded */
+        return slot >= 0 && slot < GEVR_MAX_PLAYERS && k == 0 ? netGunGameItem(netGunGameRung(slot)) : 0;
     return netIsActive() && s_round.config.loadouts && slot >= 0 && slot < GEVR_MAX_PLAYERS &&
            k >= 0 && k < 4 && netItemIndexOf(s_round.loadout[slot][k]) >= 0 ? s_round.loadout[slot][k] : 0;
 }
@@ -2849,6 +2864,7 @@ static void netBeginRoundReset(bool start) {
 void netHostRoundEnded(void) {
     if (!netIsHost() || s_state != NET_STATE_INGAME || s_phase != NET_PHASE_IN_PROGRESS || s_match_ended) return;
     s_match_ended = true;
+    NET_LOG("round: the match ended");
     for (int i=0;i<GEVR_MAX_PLAYERS;i++) netVoiceForgetSlot((uint8_t)i);
     s_results_deadline_us = sysGetMicroseconds() + 30000000ull;
     u8 raw[8];
@@ -3650,10 +3666,12 @@ void netApplyMatchConfig(void) {
     if (c->scenario == SCENARIO_YOLT) {
         game_length = 7;   /* last one standing, as reset_mp_options_for_scenario forces */
     } else {
-        int limit = c->scenario == SCENARIO_TLD ? 3 : 6;   /* the game's own caps per scenario */
+        const int limit = netScenarioLengthCount(c->scenario) - 1;   /* the game's own caps per scenario */
         game_length = c->game_length <= limit ? c->game_length : 2;
     }
-    if (c->scenario != SCENARIO_MWTGG) {   /* the Golden Gun scenario keeps its set */
+    if (netScenarioWeaponSet(c->scenario) >= 0) {   /* the Golden Gun's, Gun Game's empty pads */
+        setMPWeaponSet(netScenarioWeaponSet(c->scenario));
+    } else {
         if (c->weapon_set == NET_WEAPON_SET_CUSTOM) {
             mpBuildCustomWeaponSet(c->custom_set);
             setMPWeaponSet(MP_WEAPON_SET_CUSTOM);
@@ -3940,10 +3958,10 @@ static int netConfigFieldOf(const NetMatchConfig *c, int field) {
 /* a scenario's own weapons and length, as the host chooses it */
 static void netConfigTakeScenario(NetMatchConfig *c, int value) {
     c->scenario = value;
-    if (value == SCENARIO_MWTGG) c->weapon_set = 13;
+    if (netScenarioWeaponSet(value) >= 0) c->weapon_set = (uint8_t)netScenarioWeaponSet(value);
     if (value == SCENARIO_LTK) c->weapon_set = 1;
     if (value == SCENARIO_YOLT) c->game_length = 7;
-    else if (c->game_length > (value == SCENARIO_TLD ? 3 : 6)) c->game_length = 2;
+    else if (c->game_length >= netScenarioLengthCount(value)) c->game_length = 2;
 }
 static int netCycle(int v, int dir, int count) { v += dir; return v < 0 ? count - 1 : v >= count ? 0 : v; }
 /* The Practice page's left and right (gevr_online.c): a choice stepped by the host's
@@ -3955,10 +3973,13 @@ int netPracticeStep(int field, int dir) {
     switch (field) {
     case CFG_STAGE: c.stage = netStage(netCycle(stage < 0 ? 0 : stage, dir, netStageCount()))->level_id; break;
     case CFG_SCENARIO: netConfigTakeScenario(&c, netCycle(c.scenario, dir, netScenarioCount())); break;
-    case CFG_WEAPON_SET: if (c.scenario == SCENARIO_MWTGG) return 0; c.weapon_set = (uint8_t)netCycle(c.weapon_set, dir, netWeaponSetCount()); break;
+    case CFG_WEAPON_SET:
+        if (netScenarioWeaponSet(c.scenario) >= 0) return 0;
+        c.weapon_set = (uint8_t)netCycle(c.weapon_set, dir, netWeaponSetCount());
+        break;
     case CFG_GAME_LENGTH:
         if (c.scenario == SCENARIO_YOLT) return 0;
-        c.game_length = (uint8_t)netCycle(c.game_length, dir, c.scenario == SCENARIO_TLD ? 4 : 7);
+        c.game_length = (uint8_t)netCycle(c.game_length, dir, netScenarioLengthCount(c.scenario));
         break;
     case CFG_BOT_COUNT: c.bot_count = (uint8_t)(1 + netCycle(c.bot_count - 1, dir, GEVR_MAX_PLAYERS - 1)); break;
     case CFG_BOT_DIFFICULTY: c.bot_difficulty = (uint8_t)netCycle(c.bot_difficulty, dir, NET_BOT_DIFF_COUNT); break;
@@ -3987,7 +4008,7 @@ void gevrNetConfigSet(int field, int value) {
     switch (field) {
     case CFG_STAGE: if (!netStageEligible(value)) return; c.stage = netStage(value)->level_id; break;
     case CFG_SCENARIO: netConfigTakeScenario(&c, value); break;
-    case CFG_WEAPON_SET: if (c.scenario == SCENARIO_MWTGG) return; c.weapon_set = value; break;
+    case CFG_WEAPON_SET: if (netScenarioWeaponSet(c.scenario) >= 0) return; c.weapon_set = value; break;
     case CFG_GAME_LENGTH: c.game_length = value; break;
     case CFG_HEALTH: c.health = value; break;
     case CFG_DUAL_WIELD: c.dual_wield = value; break;
@@ -5699,7 +5720,7 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             uint8_t kind = netbufReadU8(&buf);
             uint8_t vote = netbufReadU8(&buf);
             if (buf.error || kind >= NET_BALLOT_COUNT || !netAcceptPlayerEvent(peer, slot)) break;
-            if (kind == NET_BALLOT_WEAPONS && s_lobby_state.config.scenario == SCENARIO_MWTGG) break;
+            if (kind == NET_BALLOT_WEAPONS && netScenarioWeaponSet(s_lobby_state.config.scenario) >= 0) break;
             s_vote[kind][slot] = vote < netBallotSize(kind) ? (int8_t)vote : -1;
             netBroadcastVotes(kind);
             break;
@@ -6334,7 +6355,7 @@ void netSetVoteSlot(int slot, int kind, int idx) {
         (slot != s_local_slot && !netSlotIsLocalHuman(slot)) ||
         kind < 0 || kind >= NET_BALLOT_COUNT) return;
     if (s_lobby_state.config.next_round != NET_NEXT_VOTE || netModePve(s_lobby_state.config.mode) ||
-        (kind == NET_BALLOT_WEAPONS && s_lobby_state.config.scenario == SCENARIO_MWTGG)) return;
+        (kind == NET_BALLOT_WEAPONS && netScenarioWeaponSet(s_lobby_state.config.scenario) >= 0)) return;
     if (idx < -1 || idx >= netBallotSize(kind)) idx = -1;
     s_vote[kind][slot] = (int8_t)idx;
     if (netIsHost()) {
@@ -6425,7 +6446,8 @@ static void netResolveVotes(void) {
     s_rotate_next = false;
     if (stage >= 0 && netStageEligible(stage)) s_lobby_state.config.stage = netStage(stage)->level_id;
     if (!netStageEligible(netStageIndexOf(s_lobby_state.config.stage))) s_lobby_state.config.stage = s_round.config.stage;
-    if (s_lobby_state.config.scenario == SCENARIO_MWTGG) s_lobby_state.config.weapon_set = 13;
+    if (netScenarioWeaponSet(s_lobby_state.config.scenario) >= 0)
+        s_lobby_state.config.weapon_set = (uint8_t)netScenarioWeaponSet(s_lobby_state.config.scenario);
     else if (set >= 0) s_lobby_state.config.weapon_set = (uint8_t)set;
     NET_LOG("Next map: %s", netStageName(netStageIndexOf(s_lobby_state.config.stage)));
     NET_LOG("Next weapons: %s", netWeaponSetName(s_lobby_state.config.weapon_set));

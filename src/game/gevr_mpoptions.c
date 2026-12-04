@@ -44,7 +44,7 @@ int gevrMpOptionsRowSet(const GevrSetupState *s, unsigned char *ids, unsigned ch
     /* while the next round is voted, the map is everyone's vote */
     n = add(ids, hostonly, n, s->voting ? GEVR_SETUP_NEXT_MAP : GEVR_SETUP_LEVEL, !s->voting);
     if (!s->yolt) n = add(ids, hostonly, n, GEVR_SETUP_LENGTH, 1);
-    if (!s->goldengun)
+    if (!s->own_weapons)
     {
         if (s->voting) n = add(ids, hostonly, n, GEVR_SETUP_NEXT_WEAPONS, 0);
         else
