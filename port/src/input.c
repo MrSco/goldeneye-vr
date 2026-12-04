@@ -1715,6 +1715,10 @@ static void inputOnlineTickDropIn(void)
     /* the pre-match lobby takes a new pad's START as a match does: its seat gets a folder */
     if (stage == LEVELID_TITLE ? !gevrInMatchLobby() : gevrNativePauseOpen()) {   /* the lobby's window is always up */
         for (s32 k = 0; k < INPUT_MAX_CONTROLLERS; ++k) s_onlinePadHeld[k] = 0;
+        /* the menus' clicks and keys are not the keyboard playing: a pad player who
+         * clicked the pause window (Restart match) pauses with START again, not a
+         * second player joining (2026-12-03) */
+        s_onlineOwnBase = s_ownPresses;
     } else {
         for (s32 k = 0; k < INPUT_MAX_CONTROLLERS; ++k) {
             SDL_GameController *pad = pads[k];
