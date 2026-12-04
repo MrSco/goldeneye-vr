@@ -245,8 +245,10 @@ and options live in the game's menus. One release at the end.
      protocol change. `net_core_native` test_core_practice_watch steps the
      row; `test_watch_bots_play.py` plays Watch gun game.
    - **Next: Oddjob hats** (GE32: hats thrown like knives, hitting
-     players, picked up again; owner: the original Oddjob model's own hat,
-     with Bean on our Nightfire hat). Dab's Mod has no such scenario. Plan:
+     players, picked up again). The hat, owner 2026-12-04: Oddjob's own
+     model's hat, the N64's or, with Bean on, Bean's Oddjob's; the
+     Nightfire hat (Mods > Oddjob's hat, the pack) overrides either when
+     it is on. Dab's Mod has no such scenario. Plan:
      a scenario whose own weapons are the throwing knives (set 2,
      netScenarioWeaponSet), drawn as hats by `gevr_oddjobhat.c` (the knife
      swap of PR #196) with a second hat source built at run time from the
