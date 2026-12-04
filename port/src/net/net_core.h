@@ -51,6 +51,25 @@ void netEndLocalShot(void);
 bool netHostStart(uint16_t port);
 bool netCouchCoopStart(int seats);   /* couch co-op: a co-op party on this machine only, its seats the players */
 int netCouchCoopActive(void);
+/* Practice: a deathmatch against bots on this machine only (net_core.c). Host, then the
+ * player's character and loadout, then Launch; int returns (net_core's bool is 4 bytes) */
+int netPracticeHost(void);
+int netPracticeLaunch(void);
+int netPracticeActive(void);
+/* the config Practice plays (the saved choices, Fixed bots), and how many bots it seats */
+NetMatchConfig netPracticeConfig(void);
+int netPracticeBotCount(const NetMatchConfig *c);
+/* the Practice page's left and right on a CFG_* choice (net_game.h), by the host's rules, saved; whether it changed */
+int netPracticeStep(int field, int dir);
+/* the Practice page's value of a CFG_* choice: the stage as its list index, the bots it seats */
+int netPracticeValue(int field);
+/* its Cheats page (net_rules.h NET_PRACTICE_CHEATS): on, toggled; and Turbo mode now */
+int netPracticeCheat(int bit);
+void netPracticeToggleCheat(int bit);
+int netPracticeTurbo(void);
+/* Watch bots / Watch gun game (net_rules.h NET_PRACTICE_WATCH): the host watches; the Scenario row's name */
+int netPracticeWatching(void);
+const char *netPracticeScenarioName(void);
 bool netConnect(const char *host_addr, uint16_t port);
 bool netResolveHost(const char *name, char *ip, size_t cap);   /* blocks on DNS: off the frame thread */
 void netDisconnect(void);
@@ -180,7 +199,7 @@ void netSetLocalVote(int kind, int idx);    /* -1: no vote */
 void netSetVoteSlot(int slot, int kind, int idx);
 int netGetVote(int kind, int slot);         /* -1 none */
 
-/* Host migration (vr_launcher.cpp gevrLobbyGameTick drives the transports) */
+/* Host migration (vr_menus.cpp gevrLobbyGameTick drives the transports) */
 void netSetGameName(const char *name);              /* the LAN beacon's name, shared with the clients */
 void netSetLobbyHandoff(const char *code, const char *token);   /* the internet lobby, shared with the clients */
 const char *netGetGameName(void);

@@ -29,7 +29,7 @@
 #include "gevr_interp.h"
 
 /* --- Settings and state the VR layer defines (vr_openxr.cpp, vr_input.cpp,
- * vr_screen.cpp, vr_launcher.cpp), at their defaults ------------------- */
+ * vr_screen.cpp, vr_menus.cpp), at their defaults ------------------- */
 
 float RENDER_SCALE = 1.0f;
 int VrAimSteady = 2;

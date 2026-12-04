@@ -22,7 +22,7 @@ def function(source, signature):
     return source[start:end]
 
 
-launcher = (ROOT / "port/vr/vr_launcher.cpp").read_text()
+launcher = (ROOT / "port/vr/vr_menus.cpp").read_text()
 loader = (ROOT / "port/src/gevr_romload.c").read_text()
 view = (ROOT / "src/game/bondview2.c").read_text()
 save = (ROOT / "port/src/libultra.c").read_text()

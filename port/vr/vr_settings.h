@@ -55,9 +55,14 @@ extern float VrVoiceVolume;
 extern float VrSfxVolume;
 extern char VrPlayerName[16];  // multiplayer name, up to 15 characters (launcher "Your name")
 extern char VrGuestName[3][16]; // online split-screen guest names (seats 2..4)
+extern int VrMpOutfit[4], VrMpHead[4];   // the look over each seat's character (gevr_look.c): 0 its own, else 1 + a list index
+extern int VrOthersFaces;                // FACE's Others' faces: other players' photos drawn (step 6c), 1 by default
 extern int VrGuestChr[3];       // online split-screen guest characters (seats 2..4)
 extern int VrGuestLoadout[3][4]; // online split-screen guest loadouts (seats 2..4)
-void vrSyncGuestSeatConfigs(void);
+#ifdef __cplusplus
+extern "C"
+#endif
+void vrSyncGuestSeatConfigs(void);   // the guests' names, characters and kits to the seats (also the Names page, gevr_online.c)
 // The multiplayer page's choices, kept between runs (the launcher restarts the app).
 // Stage is a LEVELID; sets, scenario, length, health are net_match.c indices;
 // the guns are ITEM_IDS values; the favorites are bitmasks over net_match.c's lists.
@@ -65,6 +70,7 @@ void vrSyncGuestSeatConfigs(void);
 extern int VrMpStage, VrMpWeaponSet, VrMpChr, VrMpVisibility, VrMpVrOnly, VrMpHideFlat;
 extern int VrMpHandReloadOnly, VrMpHideButton;   // the host's "Hand reload only"; the Join list's filter
 extern int VrMpAllowSpectators;                  // host: allow permanent voluntary spectators (default on)
+extern int VrMpMusic;                            // host: the match's music (net_rules.h NET_MUSIC_*), the Practice page's too
 // The Join page's server choice (0 all games, 1 dedicated servers, 2 player-hosted,
 // 3 a custom server) and the custom servers typed there, "host[:port]" joined by ';'.
 extern int VrMpServerFilter;
@@ -81,6 +87,7 @@ extern int VrHordeStartWave;
 extern int VrHordeHouse;
 extern int VrHostEqualization, VrHostLatencyCapMs;
 extern int VrMpFunFlags, VrMpGunSize;
+extern int VrPracticeCheats;   /* the Practice page's Cheats: NET_FUN_DK/PAINTBALL/NO_RADAR, NET_PRACTICE_TURBO */
 extern int VrMpMaxPlayers; // the host's player count, 2..8 on any stage
 extern int VrMpBotMode, VrMpBotCount, VrMpBotDifficulty; // bots: NET_BOT_OFF/FILL/FIXED, 1..7, NET_BOT_MEAT..DARK
 extern int VrDetailedGuns;   // guards and other players hold the first-person gun models (#95); 0 = the game's own

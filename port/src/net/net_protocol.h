@@ -135,7 +135,26 @@ typedef enum {
     NET_MSG_COOP_GUN = 67,      /* Host -> all: REST, FLY, KNOCKED; taker -> host -> all: TAKEN; shooter -> host: SHOT */
     /* Protocol 31: a player's WATCH NEXT ROUND, the reverse of a watcher's READY (docs/spectator.md) */
     NET_MSG_LOBBY_WATCH = 68,   /* Client -> host: slot in the header, u8 1 asks to watch from the next round, 0 withdraws (NetLobbySlot.watch_next) */
+    /* Catch Oddjob (net_rules.h, gevr_catch.c): the host's round, on each change and every two seconds */
+    NET_MSG_CATCH_STATE = 69,   /* Host -> all: u16 round, u8 Oddjob, u8 result, u8 catcher, u32 ms left, 8 x u8 escapes */
+    /* Capture the flag (net_ctf.h, gevr_ctf.c): the host's flags and score, on each change and every two seconds */
+    NET_MSG_CTF_STATE = 70,     /* Host -> all: u8 bases, 2 x f32[3] base, 2 x (u8 state, u8 carrier, f32[3] pos,
+                                 * u32 ms to home), 2 x u16 captures, 8 x u8 own captures, u16 seq, u8 event, slot, flag */
+    /* Search and destroy (net_snd.h, gevr_snd.c): the host's round, on each change and every two seconds; a
+     * player's plant or defuse, held on its own machine, asked of the host */
+    NET_MSG_SND_STATE = 71,     /* Host -> all: u16 round, u8 phase, u32 ms left, u8 sites, 2 x f32[3] site, u8 bomb site,
+                                 * f32[3] bomb, u8 result, u8 winner, 2 x u16 wins, u16 seq, u8 event, u8 slot */
+    NET_MSG_SND_ACT = 72,       /* Client -> host: slot in the header, u8 NET_SND_ACT_*, f32[3] where it was held */
+    NET_MSG_LOBBY_LOOK = 73,    /* Client -> host: slot in the header, u8 outfit, u8 head (NetLobbySlot's look) */
+    /* A player's photos (net_photo.h, step 6c): a client's own seats' up, the host's every slot's down, in chunks */
+    NET_MSG_LOBBY_PHOTO = 74,   /* Both: slot in the header, u32 id, u32 total (0: removed), u32 offset, u8 halves, u16 len, bytes */
 } NetMsgType;
+
+/* A player's look (src/game/gevr_look.c): an outfit and a head over their
+ * character, 0 the character's own, else 1 + an index into the lists every
+ * machine builds from the character table. The game ignores a value past its
+ * lists' ends. */
+#define NET_LOOK_MAX 64
 
 #define NET_DISCONNECT_KICKED 0x47454b49u
 #define NET_DISCONNECT_NO_ROOM 0x47454e52u  /* 'GENR': not enough open slots for all local players */
@@ -447,6 +466,7 @@ typedef struct {
     uint8_t lobby;          /* protocol 29: 1 gathers the party in the pre-match lobby (the title stage) before each match; deathmatch only */
     uint8_t warmup;         /* protocol 29: NET_WARMUP_RULE_*: the practice after the lobby's START, before the match; deathmatch only */
     uint8_t spectators;     /* protocol 31: 1 = the host's Allow spectators (a join's Spectate, a player's WATCH NEXT ROUND): a client shows the row only then */
+    uint8_t music;          /* after 0.5.34 (the release bumps the protocol): NET_MUSIC_OWN / RANDOM / FIRST_TRACK + a track (net_rules.h) */
 } NetMatchConfig;
 
 /* No native pointers or structure padding enter the wire format. */
@@ -492,7 +512,7 @@ static inline int netbufReadAmmoState(struct netbuf *b, NetAmmoState *s) {
 
 static inline int netMatchConfigValid(const NetMatchConfig *c) {
     if (!c || c->mode > NET_MODE_HORDE || c->movement_speed >= NET_MOVE_COUNT || c->handicaps > 1 ||
-        c->lobby > 1 || c->warmup >= NET_WARMUP_RULE_COUNT || c->spectators > 1) return 0;
+        c->lobby > 1 || c->warmup >= NET_WARMUP_RULE_COUNT || c->spectators > 1 || c->music >= NET_MUSIC_CHOICES) return 0;
     if (c->mode == NET_MODE_HORDE) {
         return netHordeStageValid(c->stage) && c->difficulty == 0
             && c->horde_start_wave >= 1 && c->horde_start_wave <= NET_HORDE_MAX_START_WAVE && c->bot_mode == NET_BOT_OFF
@@ -525,7 +545,7 @@ static inline int netConfigMaxPlayers(const NetMatchConfig *c) {
     /* a co-op party is the campaign's four, whatever the deathmatch fields say (#94) */
     if (c->mode == NET_MODE_HORDE) return netHordeStageValid(c->stage) ? NET_COOP_MAX_PLAYERS : 0;
     if (c->mode == NET_MODE_COOP) return netCoopStageValid(c->stage) ? NET_COOP_MAX_PLAYERS : 0;
-    return netScenarioHasTeams(c->scenario) ? netTeamRequiredPlayers(c->scenario) : c->max_players;
+    return netScenarioHasTeams(c->scenario) ? netTeamRequiredPlayers(c->scenario, c->max_players) : c->max_players;
 }
 
 static inline u32 netbufWriteMatchConfig(struct netbuf *buf, const NetMatchConfig *c) {
@@ -554,6 +574,7 @@ static inline u32 netbufWriteMatchConfig(struct netbuf *buf, const NetMatchConfi
     netbufWriteU8(buf, c->lobby);
     netbufWriteU8(buf, c->warmup);
     netbufWriteU8(buf, c->spectators);
+    netbufWriteU8(buf, c->music);
     return buf->error;
 }
 
@@ -583,6 +604,7 @@ static inline u32 netbufReadMatchConfig(struct netbuf *buf, NetMatchConfig *c) {
     c->lobby = netbufReadU8(buf);
     c->warmup = netbufReadU8(buf);
     c->spectators = netbufReadU8(buf);
+    c->music = netbufReadU8(buf);
     return buf->error;
 }
 
@@ -726,6 +748,8 @@ typedef struct {
     uint8_t   owner_slot;   /* protocol 28: primary slot (0..7) of the machine owning this slot, or 0xFF */
     uint8_t   handicap;     /* protocol 29: the player's own health: 0 the match's, else 1 + a table index (| NET_HANDICAP_HOST: the host's pick) */
     uint8_t   watch_next;   /* protocol 31: a player asks to watch from the next round (NET_MSG_LOBBY_WATCH, net_core.c netRetireWatchers) */
+    uint8_t   outfit;       /* the look (NET_LOOK_MAX): 0 the character's own outfit */
+    uint8_t   head;         /* the look: 0 the character's own head */
     uint16_t  ping_ms;
     char      name[GEVR_MAX_NAME_LEN];
 } NetLobbySlot;

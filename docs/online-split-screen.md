@@ -92,9 +92,9 @@ Files: `port/src/input.c`, `port/src/net/net_player_sync.c`, `port/src/net/net_c
   - VR-only stereo hooks stay on primary slot; per-player gameplay/HUD/weapon/damage/pickup hooks switch to `netSlotIsLocalHuman(cur)`; once-per-frame machine hooks (`isSimOwner`, `mission_timer`) stay on `s_local_slots[0]`.
 
 ### Phase 4 — Launcher UI, two-tier pause, guest profiles & voice
-Files: `port/vr/vr_launcher.cpp`, `port/vr/vr_pause_menu.cpp`, `port/vr/vr_settings.cpp`, `src/game/mpmenu.c`, `port/src/net/net_voice.c`.
+Files: `port/vr/vr_menus.cpp`, `port/vr/vr_pause_menu.cpp`, `port/vr/vr_settings.cpp`, `src/game/mpmenu.c`, `port/src/net/net_voice.c`.
 
-- **Launcher (`vr_launcher.cpp`, flat builds only):**
+- **Launcher (`vr_menus.cpp`, flat builds only):**
   - "Local Players (Split Screen)" strip in the Online screen (usable before Host/Join and inside the Lobby): press `A`/`Start` on extra pads (or click Add) to join Seat `2..4`, `B` to leave; per-guest editable name, character, team, and loadout; persisted in `goldeneye-vr.ini`.
   - Join list checks `max_players - player_count >= local_count` and notes `"Needs N open slots"` when a lobby can't fit the couch. No lobby-service Worker changes required.
 - **Two-tier in-game pause (`mpmenu.c`, `vr_pause_menu.cpp`):**
@@ -126,14 +126,14 @@ Files: `src/game/front.c`, `src/game/mpmenu.c`, `port/src/input.c`, `port/vr/gev
 - **VR:** the same grid, on the head-locked HUD panel (below); the Match tab offers "Map photos" and "Vote with photos" there too.
 
 ### The game's screens on the headset (Select Character, Select Stage)
-Files: `src/game/mpmenu.c`, `port/src/input.c`, `port/vr/vr_pause_menu.cpp`, `port/vr/vr_launcher.cpp`.
+Files: `src/game/mpmenu.c`, `port/src/input.c`, `port/vr/vr_pause_menu.cpp`, `port/vr/vr_menus.cpp`.
 
 - **Where they draw:** in stereo the watch menu is captured onto the head-locked HUD quad (`lv.c`: `VR_HUD_CAPTURE_BEGIN_H` with `VR_HUD_FULL_SIZE_BEGIN`; a 44 degree panel 1.4 m out), so the screens go there instead of the two eye buffers. The capture is the eye buffer's size and the game's screen covers it at one scale (`gfx_pc.cpp` `gfx_adjust_viewport_or_scissor`, which the text, the portraits' viewport and the scissor all go through inside a head capture), so a 4:3 screen loses its sides on a squarer eye, and the HUD's draws come out a ninth larger (the vertex shader's `w = 0.9`). `gevrMenuPanelRect` gives the panel the part that shows, less a margin (`gevrMenuPanelFit`, `port/tests/test_menu_panel.py` for Quest 2/3, Index, Pico, Pimax and 16:9 eyes); on a flat screen it is the player's view, as before.
 - **Shared helper:** a screen is a watch page whose `mpmenumode` is listed in `s_gevrMenuPanels`. `gevrMenuPanelIsOpen(slot)` (the pause window stays shut, `input.c` `gevrNativePauseOpen`; the headset's sticks read both ways) and `gevrMenuPanelCancel(slot)` (leaves it as B would, back to the LOBBY page unless it is Select Character's own close) cover every listed screen; a new screen lists its mode there, draws into `gevrMenuPanelRect`, and its open function has no stereo guard.
 - **Controllers:** either thumbstick moves (the stick repeats while held, as on a pad), A or X picks (the trigger too, as Z), B or Y backs out to the pause window. The press that opened the screen is not a choice. Menu leaves the screen unchanged and closes the menu. Coming back, the pause window ignores an A or B still held from the screen (`gevrFeedPauseInput`), so the B that left Select Character does not also close the window.
 
 ### Handicap and Teams (protocol 29)
-Files: `port/src/net/net_protocol.h`, `net_rules.h`, `net_core.c`, `net_game.h`, `src/game/front.c`, `src/game/mpmenu.c`, `src/bondconstants.h`, `port/src/input.c`, `port/vr/gevr_pause_widgets.h`, `port/vr/vr_pause_menu.cpp`, `port/vr/vr_launcher.cpp`, `port/vr/vr_settings.cpp`, `port/server/server_host.c`.
+Files: `port/src/net/net_protocol.h`, `net_rules.h`, `net_core.c`, `net_game.h`, `src/game/front.c`, `src/game/mpmenu.c`, `src/bondconstants.h`, `port/src/input.c`, `port/vr/gevr_pause_widgets.h`, `port/vr/vr_pause_menu.cpp`, `port/vr/vr_menus.cpp`, `port/vr/vr_settings.cpp`, `port/server/server_host.c`.
 
 - **Protocol bump:** `GEVR_NET_VERSION` `28` -> `29`. `NetLobbySlot.handicap` (one byte a slot in LOBBY_STATE), `NetMatchConfig.handicaps` (the host's rule, a byte at the end of every match config), the round's latched `handicap[]` (one byte a slot in the round settings: START_MATCH, ROUND_RESET, LOBBY_STATE, MATCH_SNAPSHOT) and `NET_MSG_LOBBY_HANDICAP` (66, client -> host: a seat's own pick). An eight-player snapshot is 739 bytes.
 - **Per-player health:** a slot's handicap is `0` (`NET_HANDICAP_MATCH`, the host's HEALTH) or one more than a front.c `MP_handicap_table` index (1 Hero .. 11 Rookie), so a cleared slot plays at the match's. `NET_HANDICAP_HOST` (`0x80`) marks the host's pick for that player, which always counts. A player's own pick counts only while the host's **Handicaps** rule is on (off by default, so a stranger cannot make themselves tougher in a match that did not ask for it); turned off, own picks wait and come back when it is on again. The host sets anyone's, bots' too (the host's own seat, the launcher roster's player menu); a player sets their own under the rule and not over the host's. Stepping onto the match's own health makes it the match's again (it then follows the host's HEALTH).

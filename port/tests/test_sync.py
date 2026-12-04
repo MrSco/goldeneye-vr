@@ -20,7 +20,7 @@ def build(temp):
     return exe
 
 
-def run(exe, action, folder, kind, store, game=None):
+def run(exe, action, folder, kind, store, game=None, extra=()):
     env = dict(os.environ)
     env.pop("GEVR_SYNC_GAME_DIR", None)
     if game is not None:
@@ -28,7 +28,7 @@ def run(exe, action, folder, kind, store, game=None):
     env.pop("GEVR_SYNC_DIR", None)
     if store is not None:
         env["GEVR_SYNC_DIR"] = str(store)
-    out = subprocess.run([str(exe), action, str(folder), kind], env=env, check=True,
+    out = subprocess.run([str(exe), action, str(folder), kind, *map(str, extra)], env=env, check=True,
                          capture_output=True, text=True).stdout
     return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
 
@@ -126,5 +126,30 @@ with tempfile.TemporaryDirectory(prefix="gevr-sync-") as temp:
     run(exe, "launch", q, "quest", store, game=q / "data")
     check("CenterHUD=0" in (q / "goldeneye.ini").read_text() and not (q / "data" / "goldeneye.ini").exists(),
           "and goldeneye.ini in files")
+
+    # a player's photos (docs/in-game-launcher.md 6b): photos/player1.png kept on the TV goes up
+    # when the game says it saved it, reaches the Quest, and so does its removal
+    (b / "photos").mkdir()
+    png = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4
+    (b / "photos" / "player1.png").write_bytes(png)
+    run(exe, "saved", b, "tv", store, extra=[b / "photos" / "player1.png"])
+    tv = next(p for p in store.iterdir() if "photo\tphotos/player1.png" in p.read_text())
+    check(tv is not None, "the saved photo is in the TV's record")
+    run(exe, "launch", a, "quest", store)
+    check((a / "photos" / "player1.png").read_bytes() == png, "a photo kept on one device arrives on the other")
+    (b / "photos" / "player1.png").unlink()
+    run(exe, "saved", b, "tv", store, extra=[b / "photos" / "player1.png"])
+    run(exe, "launch", a, "quest", store)
+    check(not (a / "photos" / "player1.png").exists(), "its removal arrives too")
+    run(exe, "launch", b, "tv", store)
+    run(exe, "launch", a, "quest", store)
+    check(not (a / "photos" / "player1.png").exists() and not (b / "photos" / "player1.png").exists(),
+          "and it stays removed")
+    # another file of that name elsewhere is not a photo
+    (b / "player1.png").write_bytes(png)
+    run(exe, "saved", b, "tv", store, extra=[b / "player1.png"])
+    run(exe, "launch", a, "quest", store)
+    check(not (a / "photos" / "player1.png").exists() and not (a / "player1.png").exists(),
+          "a player1.png outside photos/ never travels")
 
 print("sync: ok")

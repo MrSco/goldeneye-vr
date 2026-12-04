@@ -32,8 +32,8 @@ def catalog():
             entries.append({"name": filename, "kind": kind, "reference": "rom-file:" + filename,
                             "source": "assets/obseg/file_resource_table.inc.c", "symbol": symbol})
     entries.extend([
-        {"name": "Launcher gold", "kind": "color", "reference": "#e0b040", "source": "port/vr/vr_launcher.cpp"},
-        {"name": "ImGui default font", "kind": "font", "reference": "ImGui::GetFont()", "source": "port/vr/vr_launcher.cpp"},
+        {"name": "Launcher gold", "kind": "color", "reference": "#e0b040", "source": "port/vr/vr_menus.cpp"},
+        {"name": "ImGui default font", "kind": "font", "reference": "ImGui::GetFont()", "source": "port/vr/vr_menus.cpp"},
         {"name": "Watch small glyphs", "kind": "font", "reference": "font-table:watch-small", "source": "assets/font/readme.md"},
         {"name": "Watch large glyphs", "kind": "font", "reference": "font-table:watch-large", "source": "assets/font/readme.md"},
     ])

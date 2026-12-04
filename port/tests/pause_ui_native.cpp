@@ -113,6 +113,12 @@ int main(){
         check(ui.codeMin.x>=210 && ui.codeMax.x<=440 && ui.codeMin.y>=8 && ui.codeMax.y<=98,
               "the code fits between the logo and the health arc, above the divider");
     }
+    /* a click on the code copies it (GE32's), on the match and in the lobby */
+    for(bool lobby:{false,true}) {
+        ui.tab=0;view.lobby=lobby;frame();frame();action=0;
+        click((ui.codeMin.x+ui.codeMax.x)/2,(ui.codeMin.y+ui.codeMax.y)/2);
+        check(action==GEVR_PAUSE_COPY_CODE,"a click on the header's code copies it");action=0;
+    }
     ui.tab=0;view.lobby=false;frame();frame();
     auto*window=ImGui::FindWindowByName("##match-window");auto*table=ImGui::GetCurrentContext()->Tables.GetByKey(window->GetID("players"));
     check(table && table->CurrentRow==8 && table->ColumnsCount==9,"host sees eight connected rows, including spectators/loading, plus device and kick columns");

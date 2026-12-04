@@ -1,7 +1,7 @@
 /*
  * The dedicated server's launcher (docs/dedicated-server.md).
  *
- * On a headset, port/vr/vr_launcher.cpp runs before the ROM loads: the
+ * On a headset, port/vr/vr_menus.cpp runs before the ROM loads: the
  * player picks a game and presses Start Hosting, then Launch. Here the same
  * calls are made from goldeneye-vr.ini with nobody pressing anything:
  *
@@ -91,8 +91,8 @@ static void serverFpeHandler(int sig)
 }
 
 /*
- * --connect: what the launcher does for a player who joins (vr_launcher.cpp
- * gevrMultiplayerPage): connect, wait in the lobby until the host's match is
+ * --connect: what the game does for a player who joins (vr_menus.cpp
+ * gevrOnlineTick): connect, wait in the lobby until the host's match is
  * under way, then load it with the host's config.
  */
 static void serverJoin(const char *target, int port)
@@ -145,6 +145,10 @@ static void serverJoin(const char *target, int port)
 	sysLogPrintf(LOG_NOTE, "client: in the match as slot %d (%d local), stage %d", netGetLocalSlot(), netLocalSlotCount(), netGetMatchConfig()->stage);
 }
 
+/* the match's music choices (src/game/gevr_mpmusic.c) */
+extern int gevrMpMusicCount(void);
+extern const char *gevrMpMusicName(int choice);
+
 /* --list: the values goldeneye-vr.ini's match keys take, from the game's own
  * lists (net_match.c), for operators (docs/dedicated-server-operators.md). */
 static void serverList(void)
@@ -170,6 +174,8 @@ static void serverList(void)
 	printf("\nMpNextRound=\n");
 	for (i = 0; i < 3; i++) printf("  %3d  %s\n", i, netNextRoundName(i));
 	printf("\nMpMaxPlayers=  2-%d, the server's own seat included\n", GEVR_MAX_PLAYERS);
+	printf("\nMpMusic=  each round's music\n");
+	for (i = 0; i < gevrMpMusicCount(); i++) printf("  %3d  %s\n", i, gevrMpMusicName(i));
 }
 
 void gevrLauncherRun(void)
@@ -231,7 +237,7 @@ void gevrLauncherRun(void)
 		const char *name = sysArgCheck("--name") ? sysArgGetString("--name") : "GEVR Server";
 
 		netSetGameName(name);
-		/* on the LAN as a headset host is (vr_launcher.cpp Start Hosting); a
+		/* on the LAN as a headset host is (vr_menus.cpp Start Hosting); a
 		 * server in WSL2 also sends each beacon to Windows (--beacon-to), for
 		 * tools/gevr_udp_relay.py to put on the LAN */
 		netDiscoveryInit();
@@ -445,7 +451,7 @@ void gevrLobbyGameTick(void)
 
 void gevrLobbySessionStopped(void) { }
 
-/* The online engine (port/vr/vr_launcher.cpp, port/include/gevr_online.h) is the
+/* The online engine (port/vr/vr_menus.cpp, port/include/gevr_online.h) is the
  * clients'; the server hosts its one match and offers no Online folder. */
 int gevrOnlineAvailable(void) { return 0; }
 int gevrOnlineShowPending(void) { return 0; }
@@ -459,7 +465,7 @@ void gevrLeaveMatch(void)
 }
 
 /* The headset goes back to its launcher; the server ends, and its manager starts the next one. */
-void gevrRestartToLauncher(void)
+void gevrRestartToTitle(void)
 {
 	sysLogPrintf(LOG_NOTE, "server: the session ended");
 	exit(0);

@@ -5,7 +5,7 @@ export const clone = value => structuredClone(value);
 export const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 export const escapeHTML = text => String(text ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 export const palettes = {
-  // vr_launcher.cpp: StyleColorsDark(), gold/good/bad, with opaque WindowBg.
+  // vr_menus.cpp: StyleColorsDark(), gold/good/bad, with opaque WindowBg.
   // Frame/Button alpha is composited over #0f0f0f from imgui_draw.cpp.
   launcher: { accent: "#e0b040", heading: "#ffd678", background: "#0f0f0f", panel: "#0f0f0f", text: "#ffffff", muted: "#808080", line: "#3e3e47", frame: "#1d2f49", button: "#23456d", selected: "#3368ad", hover: "#4296fa", success: "#80e680", danger: "#f28066" },
   dossier: { accent: "#e0b040", background: "#0b0a08", panel: "#181612", text: "#ede7da", muted: "#a89f8c", line: "#393125", success: "#93d6a5", danger: "#ef806c" },

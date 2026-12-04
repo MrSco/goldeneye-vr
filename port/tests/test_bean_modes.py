@@ -39,7 +39,7 @@ health = function(bond, "int bondviewGetIfCurrentPlayerHealthShowTime(void)")
 update_start = bond.index("    if (g_CurrentPlayer->healthshowtime >= 0)")
 update = function(bond[update_start:], "    if (g_CurrentPlayer->healthshowtime >= 0)")
 hook_source = (ROOT / "src/game/objecthandler_2.c").read_text()
-hook = hook_source[hook_source.index("    if (!gevrGexPendingFile) gevrBeanModelApply"):].split("\n", 1)[0]
+hook = hook_source[hook_source.index("    if (!gevrGexPendingFile && objheader != gevrModelKeepHeader) gevrBeanModelApply"):].split("\n", 1)[0]
 input_source = (ROOT / "port/src/input.c").read_text()
 shortcut_start = input_source.index("        {", input_source.index("/* One grip (not both:"))
 # This block shares the same state machine each tick; extract its balanced braces.
@@ -103,7 +103,7 @@ void gfx_texture_cache_clear(){clears++;}
 void sysLogPrintf(int,const char*,...){}
 #define LOG_NOTE 0
 void tick(){ /* MODE */ }
-static int loads=0;static void* gevrGexPendingFile=nullptr;
+static int loads=0;static void* gevrGexPendingFile=nullptr;static int keptcopy;static void* gevrModelKeepHeader=&keptcopy;
 void gevrBeanModelApply(void*,const char*){loads++;}
 void apply(){void* objheader=nullptr;const char* name="Gak47Z"; /* HOOK */ }
 static bool grips[2]; bool get_button_state(int hand,const char*){return grips[hand];}

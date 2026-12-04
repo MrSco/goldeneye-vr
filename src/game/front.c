@@ -39,6 +39,9 @@
 #include "game/othermodemicrocode.h"
 #include "game/bondwalk2.h"
 #include "options.h"
+#include "gevr_look.h"
+#include "gevr_photo.h"
+#include "gevr_photohead.h"
 
 #ifdef GEVR
 /* The front end's music and effects: the player's Music and Sound effects
@@ -1137,29 +1140,19 @@ extern void netDisconnect(void);
 static s32 gevrJoinOpen = FALSE;
 /* couch co-op (2026-11-25): the mode select's Co-op, then the join page for it, then the party's menus */
 static s32 gevrJoinCoop = FALSE;
-/* Multiplayer's first screen offline: 1. Versus (the deathmatch options), 2. Co-op (the missions), 3. Online */
-static s32 gevrModePickOpen = FALSE;
-enum { GEVR_PICK_VERSUS, GEVR_PICK_COOP, GEVR_PICK_ONLINE, GEVR_PICK_COUNT };
-#define GEVR_PICK_ROW_VERSUS 0x79
-#define GEVR_PICK_ROW_PITCH  0x20
-#define GEVR_PICK_ROW_Y(i)   (GEVR_PICK_ROW_VERSUS + (i) * GEVR_PICK_ROW_PITCH)
+/* Multiplayer's first page is the folder's (gevr_online.c): Coop Campaign, Online, Local */
+extern void gevrMpFolderOpenLocal(void);
 
-static void gevrModePickShow(s32 row)
+#endif
+/* an online co-op party this screen hosts (not a couch party): its Hosting page (gevr_online.c) */
+static s32 gevrCoopHostsOnline(void)
 {
-    gevrModePickOpen = TRUE;
-    gevrJoinOpen = FALSE;
-    cursor_h_pos = 0x60;
-    cursor_v_pos = (f32)(GEVR_PICK_ROW_Y(row) + 6);
+#ifdef GEVR_FLAT
+    if (netCouchCoopActive()) return FALSE;
+#endif
+    return gevrCoopSession() && gevrCoopIsHost();
 }
-
-/* the row under the cursor */
-static s32 gevrModePickRow(void)
-{
-    s32 row = (s32)((cursor_v_pos - (f32)(GEVR_PICK_ROW_VERSUS - 9)) / (f32)GEVR_PICK_ROW_PITCH);
-
-    return row < 0 ? 0 : row >= GEVR_PICK_COUNT ? GEVR_PICK_COUNT - 1 : row;
-}
-
+#ifdef GEVR_FLAT
 /* Out of a couch co-op party's menus (to the folders or the mode select): the party ends here */
 static void gevrCouchCoopLeave(void)
 {
@@ -1186,13 +1179,14 @@ extern s32 gevrOnlineFolderIsOpen(void);
 extern void gevrOnlineFolderOpen(void);
 extern void gevrOnlineFolderClose(void);
 extern s32 gevrOnlineFolderTick(void);
-extern Gfx *gevrOnlineFolderDraw(Gfx *DL, s32 vx, s32 vy, s32 vw, s32 vh);
+extern Gfx *gevrOnlineFolderDraw(Gfx *DL);
 extern int gevrOnlineAvailable(void);
 extern int gevrOnlineInSession(void);
 extern int gevrOnlineShowPending(void);
 /* hosted or joined from the folder: its sheet stays up until the lobby, the match or the party's menus take over */
 static s32 gevrOnlineEntering = FALSE;
 static s32 gevrToOnline = FALSE;   /* to Multiplayer's page, the Online folder open */
+static s32 gevrOnlineFolderTickWas;   /* the folder's answer this frame (GEVR_MPFOLDER_*) */
 #endif
 
 Gfx* frontAddPreviousTabText(Gfx* DL);
@@ -1609,7 +1603,9 @@ Gfx *frontDrawCursor(Gfx *DL)
 // TABS
 //********************************************************************************************************
 
-Gfx* frontAddStartTabText(Gfx* DL)
+/* word down a tab of the folder, between its text's top and bottom; lit: on the
+ * tab's band (the cursor on it); alpha: 0xFF, or 0x70 for a tab not open now */
+static Gfx *frontTabWord(Gfx *DL, char *word, s32 top, s32 bottom, s32 lit, s32 alpha)
 {
     s32 v;
     s32 h;
@@ -1617,27 +1613,31 @@ Gfx* frontAddStartTabText(Gfx* DL)
     s32 textWidth;
     s32 textHeight;
 
-    g_textPtrTAB1 = langGet(getStringID(LTITLE, TITLE_STR_04_START));
     setTextSpacingInverted(TRUE);
     textHeight = 0;
     textWidth = 0;
     //text is sideways so textWidth and textHeight are flipped
-    textMeasure(&textWidth, &textHeight, g_textPtrTAB1, ptrFontBankGothicChars, ptrFontBankGothic, 0);
-    v = STARTTAB_TEXT_TOP;
+    textMeasure(&textWidth, &textHeight, word, ptrFontBankGothicChars, ptrFontBankGothic, 0);
     h = TABS_RIGHT_EDGE - (textWidth / 2);
 
-    if (tab_start_highlight)
+    if (lit)
     {
-        DL = microcode_constructor_related_to_menus(DL, (h - textWidth) + 1, STARTTAB_TEXT_TOP, h, STARTTAB_TEXT_BOTTOM, 50);
+        DL = microcode_constructor_related_to_menus(DL, (h - textWidth) + 1, top, h, bottom, 50);
     }
 
     setTextOrientation(ROT_90CW);
 
-    v = STARTTAB_TEXT_HALF - (textHeight / 2);
-    DL = textRender(DL, &v, &h, g_textPtrTAB1, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetY(), viGetX(), 0, 0);
+    v = top + (bottom - top) / 2 - (textHeight / 2);
+    DL = textRender(DL, &v, &h, word, ptrFontBankGothicChars, ptrFontBankGothic, alpha, viGetY(), viGetX(), 0, 0);
     setTextOrientation(ROT_NORMAL);
     setTextSpacingInverted(FALSE);
     return DL;
+}
+
+Gfx* frontAddStartTabText(Gfx* DL)
+{
+    g_textPtrTAB1 = langGet(getStringID(LTITLE, TITLE_STR_04_START));
+    return frontTabWord(DL, (char *)g_textPtrTAB1, STARTTAB_TEXT_TOP, STARTTAB_TEXT_BOTTOM, tab_start_highlight, 0xFF);
 }
 
 
@@ -1654,34 +1654,8 @@ s32 frontCheckCursorOnStartTab(void)
 
 Gfx* frontAddPreviousTabText(Gfx* DL)
 {
-    s32 v;
-    s32 h;
-
-    s32 textWidth;
-    s32 textHeight;
-
     g_textPtrTAB3 = langGet(getStringID(LTITLE, TITLE_STR_06_PREVIOUS));
-    setTextSpacingInverted(TRUE);
-    textHeight = 0;
-    textWidth = 0;
-    //text is sideways so textWidth and textHeight are flipped
-    textMeasure(&textWidth, &textHeight, g_textPtrTAB3, ptrFontBankGothicChars, ptrFontBankGothic, 0);
-    v = PREVTAB_TEXT_TOP;
-    h = TABS_RIGHT_EDGE - (textWidth / 2);
-
-    if (tab_prev_highlight != 0)
-    {
-        DL = microcode_constructor_related_to_menus(DL, (h - textWidth) + 1, PREVTAB_TEXT_TOP, h, PREVTAB_TEXT_BOTTOM, 50);
-    }
-
-    setTextOrientation(ROT_90CW);
-
-    v = PREVTAB_TEXT_HALF - (textHeight / 2);
-    DL = textRender(DL, &v, &h, g_textPtrTAB3, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetY(), viGetX(), 0, 0);
-    setTextOrientation(ROT_NORMAL);
-    setTextSpacingInverted(FALSE);
-
-    return DL;
+    return frontTabWord(DL, (char *)g_textPtrTAB3, PREVTAB_TEXT_TOP, PREVTAB_TEXT_BOTTOM, tab_prev_highlight != 0, 0xFF);
 }
 
 
@@ -2638,6 +2612,18 @@ void interface_menu05_fileselect(void)
     viSetZRange(100.0f, 10000.0f);
     viSetUseZBuf(0);
 
+#ifdef GEVR
+    /* co-op hosted from the folder: the save is the one chosen on the way to
+     * Multiplayer, so the Hosting page, not the folders again (once) */
+    if (gevrCoopHostsOnline() && gevrMpFolderTakeHosting())
+    {
+        gamemode = GAMEMODE_SOLO;
+        frontChangeMenu(MENU_MP_OPTIONS, FALSE);
+        gevrMpFolderOpenHosting();
+        return;
+    }
+#endif
+
     for (walletnum = 0; walletnum < MAX_FOLDER_COUNT; walletnum++)
     {
         folderpos = &folderpositions[walletnum];
@@ -2850,6 +2836,13 @@ void interface_menu05_fileselect(void)
         if (gevrCoopSession())
         {
             gamemode = GAMEMODE_SOLO;
+            if (gevrCoopHostsOnline())
+            {
+                /* an online host: its Hosting page first (the code to share), START the missions */
+                frontChangeMenu(MENU_MP_OPTIONS, FALSE);
+                gevrMpFolderOpenHosting();
+                return;
+            }
             frontChangeMenu(MENU_MISSION_SELECT, FALSE);
             set_cursor_to_stage_solo(0);
             return;
@@ -3211,7 +3204,6 @@ void init_menu06_modeselect(void)
     /* out of Multiplayer: every device is player 1's again (a join's seats) */
     gevrJoinOpen = FALSE;
     gevrJoinCoop = FALSE;
-    gevrModePickOpen = FALSE;
     /* out of a couch co-op party's menus: the party ends (net_core.c netCouchCoopStart) */
     gevrCouchCoopLeave();
     inputSeatsClear();
@@ -3316,15 +3308,10 @@ void interface_menu06_modesel(void)
     }
     if (gamemode == GAMEMODE_MULTI)
     {
-#ifdef GEVR_FLAT
+#ifdef GEVR
         if (!netIsActive())
         {
-            gevrModePickShow(GEVR_PICK_VERSUS);   /* Versus, Co-op or Online first, then the join page */
-        }
-#elif defined(GEVR)
-        if (!netIsActive())
-        {
-            gevrOnlineFolderOpen();   /* a headset's Multiplayer: online */
+            gevrMpFolderOpen();   /* Coop Campaign, Online or Local Multiplayer (gevr_online.c) */
         }
 #endif
         frontChangeMenu(MENU_MP_OPTIONS, FALSE);
@@ -3831,9 +3818,15 @@ void interface_menu07_missionsel(void)
     else if (tab_prev_selected != 0)
     {
 #ifdef GEVR
-        /* co-op (#94): no mode select; back to the folders */
+        /* co-op (#94): no mode select; back to the folders (an online host: its Hosting page) */
         if (gevrCoopSession())
         {
+            if (gevrCoopHostsOnline())
+            {
+                frontChangeMenu(MENU_MP_OPTIONS, 0);
+                gevrMpFolderOpenHosting();
+                return;
+            }
             frontChangeMenu(MENU_FILE_SELECT, 0);
             return;
         }
@@ -4698,6 +4691,10 @@ s32 get_selected_num_players(void)
 
 u16 get_player_mp_char_head(s32 player)
 {
+#ifdef GEVR
+    /* the look (gevr_look.c): an outfit and a head on top of the character */
+    return gevrLookHead(player, player_char[player] < 0 ? player : player_char[player]);
+#endif
     if (player_char[player] < 0)
     {
         return mp_chr_setup[player].head;
@@ -4707,6 +4704,10 @@ u16 get_player_mp_char_head(s32 player)
 
 u8 get_player_mp_char_gender(s32 player)
 {
+#ifdef GEVR
+    /* the look (gevr_look.c): an outfit and a head on top of the character */
+    return gevrLookGender(player, player_char[player] < 0 ? player : player_char[player]);
+#endif
     if (player_char[player] < 0)
     {
         return mp_chr_setup[player].gender;
@@ -4716,6 +4717,10 @@ u8 get_player_mp_char_gender(s32 player)
 
 u16 get_player_mp_char_body(s32 player)
 {
+#ifdef GEVR
+    /* the look (gevr_look.c): an outfit and a head on top of the character */
+    return gevrLookBody(player, player_char[player] < 0 ? player : player_char[player]);
+#endif
     if (player_char[player] < 0)
     {
         return mp_chr_setup[player].body;
@@ -4730,6 +4735,10 @@ f32 get_player_mp_handicap(s32 player)
 
 f32 get_player_mp_char_height(s32 player)
 {
+#ifdef GEVR
+    /* the look (gevr_look.c): an outfit and a head on top of the character */
+    return gevrLookHeight(player, player_char[player] < 0 ? player : player_char[player]);
+#endif
     if (player_char[player] < 0) {
         return mp_chr_setup[player].pov;
     }
@@ -4741,6 +4750,12 @@ s32 get_mp_timelimit(void) {
 }
 
 s32 get_mp_pointlimit(void) {
+#ifdef GEVR
+  /* Gun Game (net_match.c): the ladder's last gun's kill wins */
+  extern int netGunGameActive(void);
+  extern int netGunGameRungs(void);
+  if (netGunGameActive()) return netGunGameRungs();
+#endif
   return multi_game_lengths[game_length].points;
 }
 
@@ -4943,20 +4958,42 @@ void interface_menu0E_mpoptions(void)
             }
             return;
         }
-        switch (gevrOnlineFolderTick())
+        gevrOnlineFolderTickWas = gevrOnlineFolderTick();
+        switch (gevrOnlineFolderTickWas)
         {
-            case 1:
+            case GEVR_MPFOLDER_MATCH:
                 gevrOnlineEntering = TRUE;
                 break;
-            case -1:
+            case GEVR_MPFOLDER_OUT:
                 sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE2_SFX, NULL);
-#ifdef GEVR_FLAT
-                gevrModePickShow(GEVR_PICK_ONLINE);
-#else
                 frontChangeMenu(MENU_MODE_SELECT, 0);
                 setCursorPOSforMode(gamemode);
-#endif
                 break;
+            case GEVR_MPFOLDER_MISSIONS:
+                /* hosting co-op, START: the party's mission select, as its folder leads there */
+                gamemode = GAMEMODE_SOLO;
+                frontChangeMenu(MENU_MISSION_SELECT, FALSE);
+                set_cursor_to_stage_solo(0);
+                break;
+            case GEVR_MPFOLDER_FILES:
+                sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE2_SFX, NULL);
+                frontChangeMenu(MENU_FILE_SELECT, 0);
+                break;
+#ifdef GEVR_FLAT
+            case GEVR_MPFOLDER_LOCAL:
+            case GEVR_MPFOLDER_COUCH:
+            {
+                /* the join page next: versus needs two players, co-op one (others drop in) */
+                const s32 coop = gevrOnlineFolderTickWas == GEVR_MPFOLDER_COUCH;
+
+                gevrJoinCoop = coop;
+                gevrJoinOpen = TRUE;
+                inputJoinSetMinimum(coop ? 1 : 2);
+                inputJoinBegin();
+                sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE_SFX, NULL);
+                break;
+            }
+#endif
             default:
                 break;
         }
@@ -4964,48 +5001,6 @@ void interface_menu0E_mpoptions(void)
     }
 #endif
 #ifdef GEVR_FLAT
-    if (gevrModePickOpen)
-    {
-        const s32 versus_ok = inputJoinDeviceCount() >= 2;
-        const s32 row = gevrModePickRow();
-        const s32 on_coop = row == GEVR_PICK_COOP;
-
-        tab_prev_highlight = frontCheckCursorOnPreviousTab();
-        disable_all_switches(walletinst[0]);
-        set_item_visibility_in_objinstance(walletinst[0], SW_TABS, 1);
-        set_item_visibility_in_objinstance(walletinst[0], SW_PAPER, 1);
-        set_item_visibility_in_objinstance(walletinst[0], SW_OHMSS, 1);
-        set_item_visibility_in_objinstance(walletinst[0], SW_CONFIDENTIAL2, 1);
-        frontUpdateControlStickPosition();
-        if ((tab_prev_highlight && joyGetButtonsPressedThisFrame(PLAYER_1, START_BUTTON|Z_TRIG|A_BUTTON))
-            || joyGetButtonsPressedThisFrame(PLAYER_1, B_BUTTON))
-        {
-            gevrModePickOpen = FALSE;
-            sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE2_SFX, NULL);
-            frontChangeMenu(MENU_MODE_SELECT, 0);
-            setCursorPOSforMode(gamemode);
-        }
-        else if (joyGetButtonsPressedThisFrame(PLAYER_1, START_BUTTON|Z_TRIG|A_BUTTON) && row == GEVR_PICK_ONLINE)
-        {
-            if (gevrOnlineAvailable())
-            {
-                gevrModePickOpen = FALSE;
-                gevrOnlineFolderOpen();
-                sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE_SFX, NULL);
-            }
-        }
-        else if (joyGetButtonsPressedThisFrame(PLAYER_1, START_BUTTON|Z_TRIG|A_BUTTON) && (on_coop || versus_ok))
-        {
-            /* the join page next: Versus needs two players, Co-op one (others drop in) */
-            gevrModePickOpen = FALSE;
-            gevrJoinCoop = on_coop;
-            gevrJoinOpen = TRUE;
-            inputJoinSetMinimum(on_coop ? 1 : 2);
-            inputJoinBegin();
-            sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE_SFX, NULL);
-        }
-        return;
-    }
     if (gevrJoinOpen)
     {
         s32 r;
@@ -5021,9 +5016,11 @@ void interface_menu0E_mpoptions(void)
         frontUpdateControlStickPosition();
         if (r < 0)
         {
-            /* back to Versus or Co-op */
+            /* back to the folder's page: Coop Campaign, or Multiplayer's on Local Multiplayer */
             inputSeatsClear();
-            gevrModePickShow(gevrJoinCoop ? GEVR_PICK_COOP : GEVR_PICK_VERSUS);
+            gevrJoinOpen = FALSE;
+            if (gevrJoinCoop) gevrMpFolderOpenCoop();
+            else gevrMpFolderOpenLocal();
             sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, DOOR_METAL_CLOSE2_SFX, NULL);
         }
         else if (r == 1 && gevrJoinCoop)
@@ -5294,57 +5291,6 @@ void interface_menu0E_mpoptions(void)
 
 #ifdef GEVR_FLAT
 /* The join page (interface_menu0E_mpoptions): who plays, in the order they joined */
-/* Multiplayer's first screen offline: Versus or Co-op (the tick: interface_menu0E_mpoptions) */
-static Gfx *gevrModePickDraw(Gfx *DL)
-{
-    static const struct { const char *num; const char *label; const char *line; } rows[GEVR_PICK_COUNT] = {
-        { "1.", "Versus", "Against each other." },
-        { "2.", "Co-op",  "The missions, together." },
-        { "3.", "Online", "Play over the internet." },
-    };
-    const s32 picked = gevrModePickRow();
-    const s32 versus_ok = inputJoinDeviceCount() >= 2;
-    const s32 online_ok = gevrOnlineAvailable();
-    s32 x;
-    s32 y;
-    s32 i;
-
-    x = 0x37;
-    y = 0x5f;
-    DL = frontPrintText(DL, &x, &y, (s8 *)"MULTIPLAYER:", ptrFontZurichBoldChars, ptrFontZurichBold, 0xff, viGetX(), viGetY(), 0, 0);
-    for (i = 0; i < GEVR_PICK_COUNT; i++)
-    {
-        const s32 colour = ((i == GEVR_PICK_VERSUS && !versus_ok) || (i == GEVR_PICK_ONLINE && !online_ok)) ? 0x70 : 0xff;
-        const s32 rowy = GEVR_PICK_ROW_Y(i);
-        s32 h;
-        s32 w;
-
-        textMeasure(&h, &w, (char *)rows[i].label, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
-        if (picked == i && !tab_prev_highlight)
-        {
-            DL = microcode_constructor_related_to_menus(DL, 0x37, rowy - 2, w + 0x4e, rowy + 14, 0x32);
-        }
-        x = 0x39;
-        y = rowy;
-        DL = frontPrintText(DL, &x, &y, (s8 *)rows[i].num, ptrFontZurichBoldChars, ptrFontZurichBold, colour, viGetX(), viGetY(), 0, 0);
-        x = 0x4b;
-        y = rowy;
-        DL = frontPrintText(DL, &x, &y, (s8 *)rows[i].label, ptrFontZurichBoldChars, ptrFontZurichBold, colour, viGetX(), viGetY(), 0, 0);
-        x = 0x4b;
-        y = rowy + 0x10;
-        DL = frontPrintText(DL, &x, &y, (s8 *)rows[i].line, ptrFontZurichBoldChars, ptrFontZurichBold, 0x70, viGetX(), viGetY(), 0, 0);
-    }
-    if (!versus_ok)
-    {
-        x = 0x39;
-        y = GEVR_PICK_ROW_Y(GEVR_PICK_COUNT) + 0x08;
-        DL = frontPrintText(DL, &x, &y, (s8 *)"Versus needs a second controller.", ptrFontZurichBoldChars, ptrFontZurichBold, 0x70, viGetX(), viGetY(), 0, 0);
-    }
-    DL = frontAddPreviousTabText(DL);
-    DL = frontDrawCursor(DL);
-    return DL;
-}
-
 static Gfx *gevrJoinPageDraw(Gfx *DL)
 {
     char line[48];
@@ -5433,14 +5379,11 @@ Gfx * constructor_menu0E_mpoptions(Gfx *DL)
   DL = microcode_constructor(DL);
 #ifdef GEVR
   if (gevrOnlineFolderIsOpen() || gevrOnlineEntering) {
-    /* the sheet over the folder's paper (gevr_online.c) */
-    return gevrOnlineFolderDraw(DL, 0x30, 0x50, viGetX() - 0x60, viGetY() - 0x50 - 0x1c);
+    /* its pages on the folder's paper (gevr_online.c) */
+    return gevrOnlineFolderDraw(DL);
   }
 #endif
 #ifdef GEVR_FLAT
-  if (gevrModePickOpen) {
-    return gevrModePickDraw(DL);
-  }
   if (gevrJoinOpen) {
     return gevrJoinPageDraw(DL);
   }
@@ -5757,6 +5700,38 @@ static s32 s_charSelOffX;
 static s32 s_charSelOffY;
 static s32 s_charSelAnyone;
 static s32 s_charSelPointerAte;
+/* whose character the slot's screen chooses, when not its own (a host's bot, #397;
+ * frontCharSelectSetWhose), and whether ^ and v step to the next one */
+static char s_charSelWhose[MAX_PLAYER_COUNT][32];
+static s32 s_charSelSteps[MAX_PLAYER_COUNT];
+/*
+ * A player's front photo is their portrait (6b): the strip's tile of the
+ * character they have (frontCharSelectBegin's, then the one chosen) shows it
+ * when their look puts the photo on that character's head. Per slot, the seat
+ * + 1 (0: none, a bot's) and the character + 1; while a panel draws, the
+ * seat and character frontRenderCharacterPortrait pictures so.
+ */
+static s32 s_charSelPhotoSeat[MAX_PLAYER_COUNT];
+static s32 s_charSelHasChr[MAX_PLAYER_COUNT];
+static s32 s_portraitPhotoSeat = -1;
+static s32 s_portraitPhotoChr = -1;
+extern int VrMpOutfit[4], VrMpHead[4];   /* the look over each seat's character (gevr_look.c) */
+
+/* the look over a photo's player's character shows the photo (gevr_look.c gevrLookPhotoShows):
+ * a seat's own choice, or another player's lobby slot (step 6c, GEVR_PHOTO_OTHER) */
+static s32 frontPhotoLookShows(s32 id, s32 chr)
+{
+    s32 outfit;
+    s32 head;
+
+    if (GEVR_PHOTO_IS_SEAT(id))
+    {
+        outfit = VrMpOutfit[id];
+        head = VrMpHead[id];
+    }
+    else gevrLookOf(id - GEVR_PHOTO_OTHER(0), &outfit, &head);
+    return gevrLookPhotoShows(chr, outfit, head);
+}
 #define CHARSEL_X(x) (s_charSelOffX + (s32)((x) * s_charSelScale))
 #define CHARSEL_Y(y) (s_charSelOffY + (s32)((y) * s_charSelScale))
 #else
@@ -5807,6 +5782,8 @@ static FrontPanelHit s_panelHits[MAX_PLAYER_COUNT][FRONT_PANEL_HITS];
 static s32 s_panelHitCount[MAX_PLAYER_COUNT];
 static s32 s_panelHitSlot = -1;
 static s32 s_panelPointing[MAX_PLAYER_COUNT];
+static f32 s_panelPointX[MAX_PLAYER_COUNT];   /* where it points, frame pixels (frontFolderOptionsDraw's crosshair) */
+static f32 s_panelPointY[MAX_PLAYER_COUNT];
 
 /* slot's screen is being drawn: what it notes now replaces the last frame's */
 static void frontPanelHitsBegin(s32 slot)
@@ -5897,6 +5874,8 @@ s32 frontPanelPointer(s32 slot, s32 *id, s32 *click)
      * pointer or not (they did nothing while it pointed) */
     if (joyGetButtonsPressedThisFrame(slot, B_BUTTON | START_BUTTON)) return 0;
     frontPointerToFrame(u, v, &px, &py);
+    s_panelPointX[slot] = px;
+    s_panelPointY[slot] = py;
     for (i = s_panelHitCount[slot] - 1; i >= 0; i--)   /* the last drawn is on top */
     {
         const FrontPanelHit *h = &s_panelHits[slot][i];
@@ -6244,6 +6223,46 @@ Gfx *frontRenderCharacterPortrait(Gfx *DL, s32 arg1, s32 arg2, s32 arg3, s32 arg
      * out in flat colours (one texel a quarter, 2026-11-25). Say it first.
      */
     gSPTexture(DL++, 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
+    if (s_portraitPhotoSeat >= 0 && arg5 == s_portraitPhotoChr)
+    {
+        /*
+         * The player's front photo (6b), its middle 3:4 as the grids' tiles show it.
+         * The portraits' four quarters are stored bottom row first; the photo is one
+         * picture, upright: each corner's place in the portrait, from its row and
+         * column (the middle ones shared) and its s, cut at the fade as above.
+         */
+        for (i = 0; i < 4; i++)
+        {
+            for (j = 0; j < 4; j++)
+            {
+                Vertex *c = &spCC[i * 4 + j];
+                const f32 u = ((j >= 2 ? 1.0f : 0.0f) + c->s / 4096.0f) * 0.5f;
+                const f32 v = 1.0f - ((i >= 2) ? i - 1 : i) * 0.5f;
+
+                c->s = gevrPhotoTexel((1.0f + 6.0f * u) / 16.0f);
+                c->t = gevrPhotoTexel(v);
+            }
+        }
+        gSPVertex(DL++, spCC, 16, 0);
+        gDPPipeSync(DL++);
+        gDPSetCycleType(DL++, G_CYC_1CYCLE);
+        gDPSetTexturePersp(DL++, G_TP_PERSP);   /* the strip's is off: its s and t count double (fast3d uvHalf) */
+        gDPSetTextureLUT(DL++, G_TT_NONE);
+        gDPSetTextureFilter(DL++, G_TF_BILERP);
+        gDPSetCombineLERP(DL++, TEXEL0, 0, SHADE, 0, 0, 0, 0, SHADE, TEXEL0, 0, SHADE, 0, 0, 0, 0, SHADE);
+        gDPLoadTextureBlock(DL++, gevrPhotoStandin(s_portraitPhotoSeat), G_IM_FMT_I, G_IM_SIZ_8b, 16, 16, 0,
+                            G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK,
+                            G_TX_NOLOD, G_TX_NOLOD);
+        gSP1Triangle(DL++, 0, 1, 4, 0);
+        gSP1Triangle(DL++, 4, 1, 5, 0);
+        gSP1Triangle(DL++, 2, 3, 6, 0);
+        gSP1Triangle(DL++, 6, 3, 7, 0);
+        gSP1Triangle(DL++, 8, 9, 12, 0);
+        gSP1Triangle(DL++, 12, 9, 13, 0);
+        gSP1Triangle(DL++, 10, 11, 14, 0);
+        gSP1Triangle(DL++, 14, 11, 15, 0);
+        return microcode_constructor(DL);   /* the strip's own state back */
+    }
 #endif
     gSPVertex(DL++, spCC, 16, 0);
 
@@ -6302,11 +6321,33 @@ static Gfx *frontCharSelectPanel(Gfx *DL, s32 playernum, s32 panel_left, s32 pan
     if ((player_has_selected_char[playernum] == 0) && (size_mp_select_image_player[playernum] == 0))
     {
         text = langGet(getStringID(LTITLE, TITLE_STR_85_SELECTCHARACTER));
+#ifdef GEVR
+        if (s_charSelAnyone && s_charSelWhose[playernum][0]) text = (u8 *)s_charSelWhose[playernum];
+#endif
         textMeasure(&select_char_height, &select_char_width, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
         select_char_x = CHARSEL_X(panel_center_x) - (select_char_width >> 1);
         select_char_y = CHARSEL_Y(panel_top + 5);
         DL = microcode_constructor(DL);
         DL = frontPrintText(DL, &select_char_x, &select_char_y, (s8 *) text, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+#ifdef GEVR
+        if (s_charSelAnyone && s_charSelSteps[playernum])
+        {
+            /* the host's seat: ^ and v (up and down, or the pointer) to its bots' */
+            static const char *const marks[2] = { "^", "v" };
+            s32 k;
+
+            for (k = 0; k < 2; k++)
+            {
+                s32 x = k == 0 ? panel_left + 10 : panel_left + panel_width - 18;
+                s32 sx = CHARSEL_X(x);
+                s32 sy = CHARSEL_Y(panel_top + 6);
+
+                frontPanelHit(k == 0 ? FRONT_HIT_UP : FRONT_HIT_DOWN, CHARSEL_X(x - 6), CHARSEL_Y(panel_top + 2),
+                              CHARSEL_X(x + 14), CHARSEL_Y(panel_top + 22));
+                DL = frontPrintText(DL, &sx, &sy, (s8 *)marks[k], ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetX(), viGetY(), 0, 0);
+            }
+        }
+#endif
     }
 
     text = langGet(mp_chr_setup[mp_char_cur_select_player[playernum]].text_preset);
@@ -6316,6 +6357,23 @@ static Gfx *frontCharSelectPanel(Gfx *DL, s32 playernum, s32 panel_left, s32 pan
     name_y = CHARSEL_Y((portrait_y_base + 0x46) + 0x32);
     DL = microcode_constructor(DL);
     DL = frontPrintText(DL, &name_x, &name_y, (s8 *) text, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+#ifdef GEVR
+    {
+        /* the player's photo on the character they have: the screen's own player in GoldenEye's
+         * Select Character, else the seat frontCharSelectSetPhotoSeat named */
+        const s32 seat = s_charSelAnyone ? s_charSelPhotoSeat[playernum] - 1 : playernum < 4 ? playernum : -1;
+        const s32 chosen = player_has_selected_char[playernum] || size_mp_select_image_player[playernum];
+        const s32 chr = chosen ? mp_char_cur_select_player[playernum] : s_charSelAnyone ? s_charSelHasChr[playernum] - 1 : -1;
+
+        s_portraitPhotoSeat = -1;
+        if ((GEVR_PHOTO_IS_SEAT(seat) || GEVR_PHOTO_IS_OTHER(seat)) && chr >= 0 && gevrPhotoHas(seat, GEVR_PHOTO_FRONT)
+            && frontPhotoLookShows(seat, chr))
+        {
+            s_portraitPhotoSeat = seat;
+            s_portraitPhotoChr = chr;
+        }
+    }
+#endif
     DL = frontRenderCharacterPortrait(DL, panel_left + 0xD, (panel_left + panel_width) - 0xE, panel_center_x - mp_char_select_scroll_offset[playernum], portrait_y_base + 0x46, mp_char_prev_select_player[playernum], size_mp_select_image_player[playernum]);
 #ifdef GEVR
     if (s_charSelAnyone && !player_has_selected_char[playernum] && size_mp_select_image_player[playernum] == 0)
@@ -6461,6 +6519,25 @@ void frontCharSelectBegin(s32 slot, s32 chr, s32 count)
     mp_char_select_scroll_offset[slot] = 0;
     player_has_selected_char[slot] = 0;
     size_mp_select_image_player[slot] = 0;
+    s_charSelWhose[slot][0] = '\0';
+    s_charSelSteps[slot] = 0;
+    s_charSelHasChr[slot] = chr + 1;
+    s_charSelPhotoSeat[slot] = 0;
+}
+
+/* The screen's header: whose character it chooses (NULL: its own player's,
+ * "Select Character"), and whether ^ and v show to step to another (mpmenu.c) */
+void frontCharSelectSetWhose(s32 slot, const char *whose, s32 steps)
+{
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT) return;
+    snprintf(s_charSelWhose[slot], sizeof(s_charSelWhose[slot]), "%s", whose != NULL ? whose : "");
+    s_charSelSteps[slot] = steps;
+}
+
+void frontCharSelectSetPhotoSeat(s32 slot, s32 seat)
+{
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT) return;
+    s_charSelPhotoSeat[slot] = GEVR_PHOTO_IS_SEAT(seat) || GEVR_PHOTO_IS_OTHER(seat) ? seat + 1 : 0;
 }
 
 /* A frame of the slot's panel: 1 chosen (frontCharSelectShown has it), -1 B
@@ -6502,6 +6579,12 @@ s32 frontCharSelectTick(s32 slot, s32 count)
     s_charSelAnyone = 0;
     s_charSelPointerAte = 0;
     return done ? 1 : 0;
+}
+
+/* the slot's screen is still choosing: no portrait taken yet */
+s32 frontCharSelectChoosing(s32 slot)
+{
+    return slot >= 0 && slot < MAX_PLAYER_COUNT && !player_has_selected_char[slot] && size_mp_select_image_player[slot] == 0;
 }
 
 s32 frontCharSelectShown(s32 slot)
@@ -8689,6 +8772,702 @@ Gfx *frontScenarioSelectDraw(Gfx *DL, s32 slot, const char *const *names, const 
     return frontMpOptionsDraw(DL, slot, (char *)langGet(getStringID(LTITLE, TITLE_STR_87_SCENARIO2)), rows, count,
                               cursor, NULL, 0, info, vx, vy, vw, vh);
 }
+
+/*
+ * The same rows on the title's folder (the Online folder, gevr_online.c),
+ * written on its paper as the folder's own pages are (constructor_menu0E_
+ * mpoptions: Zurich, black, a row not open now at 0x70, the values in a
+ * column) and numbered as GE32's online folder is; no sheet of its own over
+ * the paper. A sub-page has its title where menu0E has "Multiplayer Options".
+ * The cursor's row has the folder's faint band (alpha 50, as its tabs'); the
+ * START (start's word, none for a list) and PREVIOUS tabs are the folder's
+ * own; the pointer is its red crosshair (frontDrawCursor). The info line runs
+ * along the paper's foot. Slot 0's: the title stage is one player's.
+ */
+#define FOLDER_LEFT 0x37
+#define FOLDER_RIGHT 0x172      /* the paper's edge before the tabs */
+#define FOLDER_TITLE_Y 0x5f     /* menu0E's title */
+#define FOLDER_ROWS_Y 0x79      /* menu0E's first row */
+#define FOLDER_PITCH 0x14       /* menu0E's row pitch */
+#define FOLDER_FOOT_Y 0x128     /* the info line */
+#define FOLDER_VALUE_X 0xa0     /* menu0E's value column */
+
+static Gfx *frontFolderTabsEnd(Gfx *DL, const char *start, s32 startlit, s32 startdim);
+static s32 s_lookViewBox[4];   /* the FACE page's figure, where it was drawn (l t r b, the folder's pixels) */
+static s32 s_lookViewHit;      /* drawn this frame: frontFolderTabsEnd notes the box as FRONT_HIT_VIEW */
+/* the next folder page's info line ends here, on the left (0: across the paper, centred) */
+static s32 s_folderInfoRight;
+
+void frontFolderInfoBefore(s32 right)
+{
+    s_folderInfoRight = right;
+}
+
+Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *rows, s32 count, s32 cursor,
+                            const char *start, s32 startdim, const char *info)
+{
+    char text[96];
+    char value[64];
+    char num[8];
+    const s32 top = title != NULL ? FOLDER_ROWS_Y : FOLDER_TITLE_Y;
+    const s32 shown = (FOLDER_FOOT_Y - 2 - top) / FOLDER_PITCH;
+    s32 numw;
+    s32 labelx;
+    s32 valuex;
+    s32 scroll;
+    s32 th;
+    s32 tw;
+    s32 x;
+    s32 y;
+    s32 i;
+
+    if (cursor < 0 || cursor > count) cursor = 0;
+    scroll = frontMpOptionsScroll(s_mpOptScroll[0], cursor, count, shown);
+    s_mpOptScroll[0] = scroll;
+    frontPanelHitsBegin(0);
+
+    if (title != NULL)
+    {
+        x = FOLDER_LEFT;
+        y = FOLDER_TITLE_Y;
+        DL = frontPrintText(DL, &x, &y, (s8 *)title, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+    }
+
+    /* the numbers' column, the labels', and the values' past the longest label */
+    textMeasure(&th, &numw, count >= 10 ? "88." : "8.", ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+    labelx = FOLDER_LEFT + 2 + numw + 8;
+    valuex = FOLDER_VALUE_X;
+    for (i = scroll; i < scroll + shown && i < count; i++)
+    {
+        if (rows[i].value == NULL || !rows[i].value[0]) continue;
+        textMeasure(&th, &tw, (char *)rows[i].label, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+        if (labelx + tw + 12 > valuex) valuex = labelx + tw + 12;
+    }
+    if (valuex > (FOLDER_LEFT + FOLDER_RIGHT) / 2) valuex = (FOLDER_LEFT + FOLDER_RIGHT) / 2;
+
+    for (i = scroll; i < scroll + shown && i < count; i++)
+    {
+        const FrontOptionRow *r = &rows[i];
+        const s32 alpha = r->dim ? 0x70 : 0xFF;
+        const s32 ty = top + (i - scroll) * FOLDER_PITCH;
+        const s32 hasValue = r->value != NULL && r->value[0];
+
+        frontPanelHit(FRONT_HIT_ROW + i, FOLDER_LEFT, ty - 3, FOLDER_RIGHT, ty + FOLDER_PITCH - 3);
+        frontPanelFit(text, sizeof(text), r->label, (hasValue ? valuex - 8 : FOLDER_RIGHT) - labelx,
+                      ptrFontZurichBoldChars, ptrFontZurichBold);
+        value[0] = '\0';
+        if (hasValue) frontPanelFit(value, sizeof(value), r->value, FOLDER_RIGHT - valuex, ptrFontZurichBoldChars, ptrFontZurichBold);
+        if (i == cursor)
+        {
+            /* menu0E's band: around what the row says, not the whole line */
+            textMeasure(&th, &tw, hasValue ? value : text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+            DL = microcode_constructor_related_to_menus(DL, FOLDER_LEFT, ty - 1, (hasValue ? valuex : labelx) + tw + 3, ty + 0xe, 50);
+        }
+        snprintf(num, sizeof(num), "%d.", i + 1);
+        x = FOLDER_LEFT + 2;
+        y = ty;
+        DL = frontPrintText(DL, &x, &y, (s8 *)num, ptrFontZurichBoldChars, ptrFontZurichBold, alpha, viGetX(), viGetY(), 0, 0);
+        x = labelx;
+        y = ty;
+        DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, alpha, viGetX(), viGetY(), 0, 0);
+        if (hasValue)
+        {
+            x = valuex;
+            y = ty;
+            DL = frontPrintText(DL, &x, &y, (s8 *)value, ptrFontZurichBoldChars, ptrFontZurichBold, alpha, viGetX(), viGetY(), 0, 0);
+        }
+    }
+    /* rows out of view above or below */
+    if (scroll > 0)
+    {
+        x = FOLDER_RIGHT - 10;
+        y = top - 9;
+        DL = frontPrintText(DL, &x, &y, (s8 *)"^", ptrFontBankGothicChars, ptrFontBankGothic, 0xC0, viGetX(), viGetY(), 0, 0);
+    }
+    if (scroll + shown < count)
+    {
+        x = FOLDER_RIGHT - 10;
+        y = top + shown * FOLDER_PITCH - 6;
+        DL = frontPrintText(DL, &x, &y, (s8 *)"v", ptrFontBankGothicChars, ptrFontBankGothic, 0xC0, viGetX(), viGetY(), 0, 0);
+    }
+
+    /* the info line */
+    if (info != NULL && info[0] && s_folderInfoRight > FOLDER_LEFT)
+    {
+        /* beside the FACE page's figure, which stands where the line goes: on the left,
+         * a second line above when it does not fit one */
+        const s32 w = s_folderInfoRight - FOLDER_LEFT;
+        const char *rest = info;
+
+        textMeasure(&th, &tw, info, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+        if (tw > w)
+        {
+            const char *cut = NULL;
+            const char *s;
+
+            for (s = info; *s; s++)
+            {
+                if (*s != ' ') continue;
+                snprintf(text, sizeof(text), "%.*s", (int)(s - info), info);
+                textMeasure(&th, &tw, text, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+                if (tw > w) break;
+                cut = s;
+            }
+            if (cut != NULL)
+            {
+                snprintf(text, sizeof(text), "%.*s", (int)(cut - info), info);
+                x = FOLDER_LEFT;
+                y = FOLDER_FOOT_Y - FOLDER_PITCH / 2 - 2;
+                DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetX(), viGetY(), 0, 0);
+                rest = cut + 1;
+            }
+        }
+        frontPanelFit(text, sizeof(text), rest, w, ptrFontBankGothicChars, ptrFontBankGothic);
+        x = FOLDER_LEFT;
+        y = FOLDER_FOOT_Y;
+        DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetX(), viGetY(), 0, 0);
+    }
+    else if (info != NULL && info[0])
+    {
+        frontPanelFit(text, sizeof(text), info, FOLDER_RIGHT - FOLDER_LEFT - 4, ptrFontBankGothicChars, ptrFontBankGothic);
+        textMeasure(&th, &tw, text, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+        x = FOLDER_LEFT + (FOLDER_RIGHT - FOLDER_LEFT - tw) / 2;
+        y = FOLDER_FOOT_Y;
+        DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetX(), viGetY(), 0, 0);
+    }
+    s_folderInfoRight = 0;
+
+    /* the folder's tabs, then the pointer's crosshair on top */
+    return frontFolderTabsEnd(DL, start, cursor == count, startdim);
+}
+
+/* the folder's tabs (START when start is given, PREVIOUS), then the pointer's crosshair on top */
+static Gfx *frontFolderTabsEnd(Gfx *DL, const char *start, s32 startlit, s32 startdim)
+{
+    if (s_lookViewHit)
+    {
+        /* the FACE page's figure: a press there turns it (frontLookPreviewInput), not the row's A */
+        frontPanelHit(FRONT_HIT_VIEW, s_lookViewBox[0], s_lookViewBox[1], s_lookViewBox[2], s_lookViewBox[3]);
+        s_lookViewHit = 0;
+    }
+    if (start != NULL)
+    {
+        frontPanelHit(FRONT_HIT_OK, (s32)TABS_LEFT_EDGE, (s32)STARTTAB_TAB_TOP, viGetX(), (s32)STARTTAB_TAB_BOTTOM);
+        DL = frontTabWord(DL, (char *)start, STARTTAB_TEXT_TOP, STARTTAB_TEXT_BOTTOM,
+                          startlit || (s_panelPointing[0] && s_panelPointX[0] > TABS_LEFT_EDGE && s_panelPointY[0] <= STARTTAB_TAB_BOTTOM),
+                          startdim ? 0x70 : 0xFF);
+    }
+    frontPanelHit(FRONT_HIT_BACK, (s32)TABS_LEFT_EDGE, (s32)PREVTAB_TAB_TOP, viGetX(), viGetY());
+    DL = frontTabWord(DL, (char *)langGet(getStringID(LTITLE, TITLE_STR_06_PREVIOUS)), PREVTAB_TEXT_TOP, PREVTAB_TEXT_BOTTOM,
+                      s_panelPointing[0] && s_panelPointX[0] > TABS_LEFT_EDGE && s_panelPointY[0] > PREVTAB_TAB_TOP, 0xFF);
+    s_panelHitSlot = -1;   /* the screen's places are noted */
+    if (s_panelPointing[0])
+    {
+        const f32 h = cursor_h_pos;
+        const f32 v = cursor_v_pos;
+        const s32 icon = folder_selection_screen_option_icon;
+
+        cursor_h_pos = s_panelPointX[0];
+        cursor_v_pos = s_panelPointY[0];
+        folder_selection_screen_option_icon = 0;
+        DL = frontDrawCursor(DL);
+        cursor_h_pos = h;
+        cursor_v_pos = v;
+        folder_selection_screen_option_icon = icon;
+    }
+    return DL;
+}
+
+/* every character's portrait into the texture cache (the four parts each, as
+ * init_menu0f_mpcharsel loads them), and the "?" one: the FACE page's grids
+ * draw any of them */
+void frontFolderPortraitsLoad(void)
+{
+    s32 i;
+
+    for (i = 0; i < (gevrMpCharRows + 1) * 4; i++)
+    {
+        const s32 photo = (i >> 2) < gevrMpCharRows ? mp_chr_setup[i >> 2].select_photo : IMG_MPC_RANDOM;
+        const s32 image = photo * 4 + (i & 3);
+
+        if (mpcharselimages[image].index < (u32)(MAX_TEXTURES - 1)) texLoadFromTextureNum(mpcharselimages[image].index, 0);
+    }
+}
+
+void draw_textured_rectangle(Gfx **gdlptr, f32 *position, f32 *size, s32 width, s32 height, s32 flipXY, s32 flipX, s32 flipY);
+/*
+ * A picture gevr_photo.c keeps (which: 0..3 a seat's photos, the front on the
+ * left half; GEVR_PHOTO_STANDIN_LINEUP the line-up's picture) over l..r x t..b,
+ * screen pixels, its u0..u1 x v0..v1 (0..1; beyond them its edges), shade
+ * 0..255. fast3d draws the picture in place of a 16x16 stand-in
+ * (gevrPhotoPicture; a changed picture is a new upload there).
+ */
+Gfx *frontPhotoDraw(Gfx *DL, s32 which, s32 l, s32 t, s32 r, s32 b, f32 u0, f32 v0, f32 u1, f32 v1, s32 shade)
+{
+    const void *standin = gevrPhotoStandin(which);
+
+    if (r <= l || b <= t || which < 0 || which > GEVR_PHOTO_STANDIN_LINEUP) return DL;
+    gDPPipeSync(DL++);
+    gDPSetCycleType(DL++, G_CYC_1CYCLE);
+    gDPSetTexturePersp(DL++, G_TP_NONE);
+    gDPSetTextureFilter(DL++, G_TF_BILERP);
+    gDPSetTextureLUT(DL++, G_TT_NONE);
+    gDPSetEnvColor(DL++, shade, shade, shade, 0xFF);
+    gDPSetCombineLERP(DL++, TEXEL0, 0, ENVIRONMENT, 0, 0, 0, 0, ENVIRONMENT, TEXEL0, 0, ENVIRONMENT, 0, 0, 0, 0, ENVIRONMENT);
+    gDPLoadTextureBlock(DL++, standin, G_IM_FMT_I, G_IM_SIZ_8b, 16, 16, 0, G_TX_NOMIRROR | G_TX_CLAMP,
+                        G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+    /* s, t: 10.5 texels of the 16 the stand-in has; their steps 5.10 a pixel */
+    gSPTextureRectangle(DL++, l << 2, t << 2, r << 2, b << 2, G_TX_RENDERTILE, (s32)(u0 * 16 * 32), (s32)(v0 * 16 * 32),
+                        (s32)((u1 - u0) * 16 * 1024 / (r - l)), (s32)((v1 - v0) * 16 * 1024 / (b - t)));
+    return microcode_constructor(DL);   /* the text's own combiner back */
+}
+
+/* chr's portrait (its four parts, top left first) over l..l+w x t..t+h, screen pixels, shade 0..255;
+ * -1, GoldenEye's "?" one (IMG_MPC_RANDOM); -2 - seat, that seat's front photo
+ * (its middle, a portrait's 3:4), or the "?" while it has none */
+static Gfx *frontFolderPortrait(Gfx *DL, s32 chr, s32 l, s32 t, s32 w, s32 h, s32 shade)
+{
+    struct sImageTableEntry *simage;
+    s32 q;
+
+    if (chr >= gevrMpCharRows) return DL;
+    if (chr <= -2)
+    {
+        const s32 seat = -2 - chr;
+
+        if (gevrPhotoHas(seat, GEVR_PHOTO_FRONT))
+            return frontPhotoDraw(DL, seat, l, t, l + w, t + h, 1.0f / 16, 0.0f, 7.0f / 16, 1.0f, shade);
+        chr = -1;
+    }
+    simage = &mpcharselimages[(chr < 0 ? IMG_MPC_RANDOM : mp_chr_setup[chr].select_photo) * 4];
+    for (q = 0; q < 4; q++)
+    {
+        f32 xy[2];
+        f32 half[2];
+
+        half[0] = w * 0.25f;
+        half[1] = h * 0.25f;
+        xy[0] = l + half[0] * ((q & 1) ? 3 : 1);
+        xy[1] = t + half[1] * ((q & 2) ? 3 : 1);
+        texSelect(&DL, simage + q, 4, 0, 0);
+        /* the portraits are intensity textures: as display_image_at_position draws them their
+         * darks are see-through (the texel is the alpha). The shade is the colour, opaque */
+        gDPSetEnvColor(DL++, shade, shade, shade, 0xFF);
+        gDPSetCombineLERP(DL++, TEXEL0, 0, ENVIRONMENT, 0, 0, 0, 0, ENVIRONMENT, TEXEL0, 0, ENVIRONMENT, 0, 0, 0, 0, ENVIRONMENT);
+        draw_textured_rectangle(&DL, xy, half, simage[q].width, simage[q].height, 0, 0, 1);
+    }
+    return microcode_constructor(DL);   /* the text's own combiner back: the labels after the grid draw on clear paper */
+}
+
+/*
+ * A page of portraits on the folder's paper, GE32's HEAD and OUTFIT pages: the
+ * title, eight by three portraits a page (the cursor's page), the cursor's
+ * bright with a band under the one chosen, then the pointed one's name and
+ * "More 1/2" (pointed at: the next page) on the info line. chrs[i] is the
+ * character whose portrait pictures entry i; one below 0 is GoldenEye's "?"
+ * (the first, the player's Custom one, until a photo is theirs: 6b).
+ */
+#define FOLDER_GRID_COLS 8
+#define FOLDER_GRID_ROWS 3
+Gfx *frontFolderGridDraw(Gfx *DL, const char *title, const s16 *chrs, s32 count, s32 cursor, s32 chosen,
+                         const char *label)
+{
+    const s32 per = FOLDER_GRID_COLS * FOLDER_GRID_ROWS;
+    const s32 pitchx = (FOLDER_RIGHT - FOLDER_LEFT) / FOLDER_GRID_COLS;
+    const s32 w = pitchx - 7;
+    const s32 h = w * 4 / 3;
+    const s32 pitchy = h + 9;
+    char text[64];
+    s32 page;
+    s32 pages;
+    s32 th;
+    s32 tw;
+    s32 x;
+    s32 y;
+    s32 i;
+
+    if (count <= 0) count = 1;
+    if (cursor < 0 || cursor >= count) cursor = 0;
+    page = cursor / per;
+    pages = (count + per - 1) / per;
+    frontPanelHitsBegin(0);
+    x = FOLDER_LEFT;
+    y = FOLDER_TITLE_Y;
+    DL = frontPrintText(DL, &x, &y, (s8 *)title, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+
+    for (i = page * per; i < count && i < (page + 1) * per; i++)
+    {
+        const s32 col = (i - page * per) % FOLDER_GRID_COLS;
+        const s32 row = (i - page * per) / FOLDER_GRID_COLS;
+        const s32 l = FOLDER_LEFT + col * pitchx + 3;
+        const s32 t = FOLDER_ROWS_Y + row * pitchy;
+
+        frontPanelHit(FRONT_HIT_ROW + i, l - 3, t - 3, l + w + 3, t + h + 3);
+        if (i == chosen) DL = microcode_constructor_related_to_menus(DL, l - 2, t + h + 2, l + w + 2, t + h + 5, 50);
+        DL = frontFolderPortrait(DL, chrs[i], l, t, w, h, i == cursor ? 0xFF : 0x90);
+    }
+
+    /* the pointed one's name; the pages */
+    frontPanelFit(text, sizeof(text), label, (FOLDER_RIGHT - FOLDER_LEFT) * 2 / 3, ptrFontZurichBoldChars, ptrFontZurichBold);
+    x = FOLDER_LEFT + 2;
+    y = FOLDER_FOOT_Y - 4;
+    DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+    snprintf(text, sizeof(text), "More  %d/%d", page + 1, pages);
+    textMeasure(&th, &tw, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+    x = FOLDER_RIGHT - tw - 2;
+    y = FOLDER_FOOT_Y - 4;
+    if (pages > 1) frontPanelHit(FRONT_HIT_DOWN, x - 3, y - 3, FOLDER_RIGHT, y + 0x10);
+    DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, pages > 1 ? 0xFF : 0x70,
+                        viGetX(), viGetY(), 0, 0);
+    return frontFolderTabsEnd(DL, NULL, 0, 0);
+}
+
+/*
+ * The FACE page's 3D preview: the look's body and head standing idle (unarmed) and
+ * turning slowly in a box on the folder. The models load as the cast screen
+ * loads its actor (init_menu18_displaycast), into their own buffer, and draw
+ * as title.c's Bond does: joints sorted, no depth buffer, so the folder's
+ * paper behind needs none.
+ */
+#define LOOK_PREVIEW_TEXTURE_BYTES GEVR_CAST_TEXTURE_BYTES
+#define LOOK_PREVIEW_MODEL_BYTES   0xC0000
+#define LOOK_PREVIEW_EYE_Y         141.0f   /* the camera's height over the model's root (its feet): GE32's framing, */
+#define LOOK_PREVIEW_DIST          176.0f   /* the head's top to the hips in the box's height (30 degrees) */
+static u8 *s_lookPreviewBuf;
+static Model *s_lookPreview;
+static s32 s_lookPreviewKey = -1;
+static f32 s_lookPreviewTurn;      /* the player's turn of it, radians: 0 faces them */
+/* where the animation stands the root (its height), kept from draw to draw: the idle's
+ * every loop blends the height in again from what the root had (model.c
+ * sub_GAME_7F06D490's unk84), from the floor if the draw had put it there */
+static f32 s_lookPreviewRootY;
+static s32 s_lookPreviewDraws;     /* since the model was loaded: settled after a second */
+static s32 s_lookDrag;             /* a press on the figure held: the pointer turns it */
+static f32 s_lookDragX;
+static s32 s_lookTurning;
+
+static void frontLookPreviewRelease(void)
+{
+    if (s_lookPreview != NULL) clear_aircraft_model_obj(s_lookPreview);
+    s_lookPreview = NULL;
+    s_lookPreviewKey = -1;
+}
+
+/* off the FACE pages: the model let go, and the next visit faces the player again */
+void frontLookPreviewFree(void)
+{
+    frontLookPreviewRelease();
+    s_lookPreviewTurn = 0.0f;
+    s_lookDrag = 0;
+    s_lookTurning = 0;
+}
+
+/*
+ * The FACE page's tick: the player turns the figure. It stands still facing
+ * them; L and R (pads' shoulders, the keyboard's F and the right mouse
+ * button, a headset's grip and trigger) turn it while held, and a press on it
+ * dragged sideways turns it with the pointer (a mouse, a finger, the laser).
+ * Neither does anything else on the page: the d-pad, the C buttons and the
+ * stick step the rows, A chooses. A turn ends logged in degrees.
+ */
+void frontLookPreviewInput(void)
+{
+    const f32 was = s_lookPreviewTurn;
+    const u16 held = joyGetButtons(PLAYER_1, L_TRIG | R_TRIG);
+    s32 turning;
+
+    if (held & R_TRIG) s_lookPreviewTurn += 0.06f;
+    if (held & L_TRIG) s_lookPreviewTurn -= 0.06f;
+    if (s_panelPointing[0] && joyGetButtons(PLAYER_1, A_BUTTON | Z_TRIG))
+    {
+        if (s_lookDrag) s_lookPreviewTurn += (s_panelPointX[0] - s_lookDragX) * 0.035f;
+        else if (joyGetButtonsPressedThisFrame(PLAYER_1, A_BUTTON | Z_TRIG)
+                 && s_panelPointX[0] >= s_lookViewBox[0] && s_panelPointX[0] < s_lookViewBox[2]
+                 && s_panelPointY[0] >= s_lookViewBox[1] && s_panelPointY[0] < s_lookViewBox[3])
+        {
+            s_lookDrag = 1;
+        }
+        s_lookDragX = s_panelPointX[0];
+    }
+    else s_lookDrag = 0;
+    while (s_lookPreviewTurn >= M_TAU_F) s_lookPreviewTurn -= M_TAU_F;
+    while (s_lookPreviewTurn < 0.0f) s_lookPreviewTurn += M_TAU_F;
+    turning = s_lookPreviewTurn != was || s_lookDrag;
+    if (s_lookTurning && !turning)
+        sysLogPrintf(LOG_NOTE, "face: preview turned to %d degrees", (s32)(s_lookPreviewTurn * (180.0f / M_PI_F) + 0.5f));
+    s_lookTurning = turning;
+}
+
+/*
+ * The FACE page's line-up (6b): the picked picture in a square box, the square
+ * gevr_photo.c keeps. The stick, the d-pad and a drag inside the box move the
+ * picture; R zooms in, L out. Guides: the face's oval (what the head takes) and
+ * the eye line at two fifths down for a front photo, a cross for the side's ear.
+ */
+static s32 s_lineDrag;
+static s32 s_lineDragX;
+static s32 s_lineDragY;
+
+void frontPhotoLineupInput(void)
+{
+    const s8 sx = joyGetStickX(PLAYER_1);
+    const s8 sy = joyGetStickY(PLAYER_1);
+    const u16 held = joyGetButtons(PLAYER_1, U_JPAD | D_JPAD | L_JPAD | R_JPAD | L_TRIG | R_TRIG);
+    const f32 boxw = (f32)(s_lookViewBox[2] - s_lookViewBox[0] > 0 ? s_lookViewBox[2] - s_lookViewBox[0] : 1);
+    const f32 boxh = (f32)(s_lookViewBox[3] - s_lookViewBox[1] > 0 ? s_lookViewBox[3] - s_lookViewBox[1] : 1);
+    f32 dx = 0.0f;
+    f32 dy = 0.0f;
+
+    if (sx > 8 || sx < -8) dx += sx * (0.012f / 80.0f);
+    if (sy > 8 || sy < -8) dy -= sy * (0.012f / 80.0f);   /* up moves the picture up */
+    if (held & R_JPAD) dx += 0.006f;
+    if (held & L_JPAD) dx -= 0.006f;
+    if (held & D_JPAD) dy += 0.006f;
+    if (held & U_JPAD) dy -= 0.006f;
+    if (held & R_TRIG) gevrPhotoLineupZoom(1.015f);
+    if (held & L_TRIG) gevrPhotoLineupZoom(1.0f / 1.015f);
+    if (s_panelPointing[0] && joyGetButtons(PLAYER_1, A_BUTTON | Z_TRIG))
+    {
+        if (s_lineDrag)
+        {
+            dx += (s_panelPointX[0] - s_lineDragX) / boxw;
+            dy += (s_panelPointY[0] - s_lineDragY) / boxh;
+        }
+        else if (joyGetButtonsPressedThisFrame(PLAYER_1, A_BUTTON | Z_TRIG)
+                 && s_panelPointX[0] >= s_lookViewBox[0] && s_panelPointX[0] < s_lookViewBox[2]
+                 && s_panelPointY[0] >= s_lookViewBox[1] && s_panelPointY[0] < s_lookViewBox[3])
+        {
+            s_lineDrag = 1;
+        }
+        s_lineDragX = s_panelPointX[0];
+        s_lineDragY = s_panelPointY[0];
+    }
+    else s_lineDrag = 0;
+    if (dx != 0.0f || dy != 0.0f) gevrPhotoLineupMove(dx, dy);
+}
+
+Gfx *frontPhotoLineupDraw(Gfx *DL, s32 l, s32 t, s32 r, s32 b, s32 side)
+{
+    f32 u0;
+    f32 v0;
+    f32 u1;
+    f32 v1;
+    const s32 w = r - l;
+    const s32 h = b - t;
+
+    if (!gevrPhotoLineupActive()) return DL;
+    s_lookViewBox[0] = l;
+    s_lookViewBox[1] = t;
+    s_lookViewBox[2] = r;
+    s_lookViewBox[3] = b;
+    s_lookViewHit = 1;   /* a press on it drags, choosing nothing (frontFolderTabsEnd) */
+    gevrPhotoLineupView(&u0, &v0, &u1, &v1);
+    DL = frontPhotoDraw(DL, GEVR_PHOTO_STANDIN_LINEUP, l, t, r, b, u0, v0, u1, v1, 0xFF);
+    /* the frame and the guides, thin and light */
+    DL = microcode_constructor_related_to_menus(DL, l - 1, t - 1, r + 1, t, 0x202020FF);
+    DL = microcode_constructor_related_to_menus(DL, l - 1, b, r + 1, b + 1, 0x202020FF);
+    DL = microcode_constructor_related_to_menus(DL, l - 1, t, l, b, 0x202020FF);
+    DL = microcode_constructor_related_to_menus(DL, r, t, r + 1, b, 0x202020FF);
+    {
+        /* the face's oval in dots (what the head takes, gevr_photohead.c), and the eye line or the ear's cross */
+        const f32 rx = side ? GEVR_PHOTO_OVAL_SIDE_RX : GEVR_PHOTO_OVAL_RX;
+        const f32 ry = side ? GEVR_PHOTO_OVAL_SIDE_RY : GEVR_PHOTO_OVAL_RY;
+        s32 i;
+
+        for (i = 0; i < 72; i++)
+        {
+            const f32 a = i * (M_TAU_F / 72.0f);
+            const s32 x = l + (s32)(w * (0.5f + rx * cosf(a)));
+            const s32 y = t + (s32)(h * (GEVR_PHOTO_OVAL_CY + ry * sinf(a)));
+
+            DL = microcode_constructor_related_to_menus(DL, x, y, x + 1, y + 1, 0xFFFFFFE0);
+        }
+    }
+    if (side)
+    {
+        DL = microcode_constructor_related_to_menus(DL, l + w / 2, t + h / 2 - 5, l + w / 2 + 1, t + h / 2 + 5, 0xFFFFFFC0);
+        DL = microcode_constructor_related_to_menus(DL, l + w / 2 - 5, t + h / 2, l + w / 2 + 5, t + h / 2 + 1, 0xFFFFFFC0);
+    }
+    else DL = microcode_constructor_related_to_menus(DL, l + w / 5, t + h * 2 / 5, r - w / 5, t + h * 2 / 5 + 1, 0xFFFFFF90);
+    return microcode_constructor(DL);
+}
+
+static void frontLookPreviewLoad(s32 body, s32 head)
+{
+    struct texpool pool;
+    struct coord3d zero = { 0.0f, 0.0f, 0.0f };
+    ModelFileHeader *headheader = NULL;
+    u8 *at;
+    s32 left = LOOK_PREVIEW_MODEL_BYTES;
+    s32 size;
+
+    frontLookPreviewRelease();
+    if (s_lookPreviewBuf == NULL) s_lookPreviewBuf = malloc(LOOK_PREVIEW_TEXTURE_BYTES + LOOK_PREVIEW_MODEL_BYTES + 64);
+    if (s_lookPreviewBuf == NULL) return;
+    at = (u8 *)ALIGN64_V1((uintptr_t)s_lookPreviewBuf);
+    texInitPool(&pool, at, LOOK_PREVIEW_TEXTURE_BYTES);
+    at += LOOK_PREVIEW_TEXTURE_BYTES;
+    load_object_fill_header(c_item_entries[body].header, c_item_entries[body].filename, at, left, &pool);
+    size = ALIGN64_V2(get_pc_buffer_remaining_value(c_item_entries[body].filename));
+    at += size;
+    left -= size;
+    if (head >= 0 && !c_item_entries[body].hasHead)
+    {
+        headheader = c_item_entries[head].header;
+        load_object_fill_header(headheader, c_item_entries[head].filename, at, left, &pool);
+    }
+    else head = -1;
+    s_lookPreview = setup_chr_instance(body, head, c_item_entries[body].header, headheader, 0);
+    if (s_lookPreview == NULL) return;
+    s_lookPreviewRootY = 0.0f;
+    s_lookPreviewDraws = 0;
+    setsuboffset(s_lookPreview, &zero);
+    setsubroty(s_lookPreview, s_lookPreviewTurn);
+    modelSetAnimPlaySpeed(s_lookPreview, 0.5f, 0);
+    modelSetAnimation(s_lookPreview, animation_table_ptrs1[ANIM_idle_unarmed], 0, 0.0f, 1.0f, 0.0f);
+    modelSetAnimLooping(s_lookPreview, 0.0f, 0.0f);
+}
+
+/* body and head (gevrLookModels) over l..r x t..b, screen pixels */
+static s32 s_lookPreviewPhotos = -1;   /* the seat whose photos the preview wears (gevr_photohead.c), or -1 */
+
+void frontLookPreviewPhotos(s32 seat)
+{
+    s_lookPreviewPhotos = seat;
+}
+
+Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 b)
+{
+    const s32 key = body | (c_item_entries[body].hasHead ? 0xFF : head & 0xFF) << 8;
+    const f32 aspect = (f32)(r - l) / (f32)(b - t);
+    const s32 boxed = portNativeAspect() > 1.3334f && (gevrLocalViewCount() < 2 || current_menu != MENU_MP_LOBBY);
+    ModelRenderData renderdata = cast_renderdata_default;
+    ModelHitEntry *entry;
+    struct coord3d stand;
+    struct coord3d root;
+    Light *light;
+    Mtx lookatmtx;
+    Mtx *proj;
+    Mtx *ident;
+    Vp *viewport;
+    Mtxf view;
+    Mtxf copy;
+    u16 norm;
+    s32 i;
+
+    if (body < 0 || r <= l || b <= t) return DL;
+    if (key != s_lookPreviewKey)
+    {
+        frontLookPreviewLoad(body, head);
+        s_lookPreviewKey = key;
+        sysLogPrintf(LOG_NOTE, "face: preview body %d, head %d", body, c_item_entries[body].hasHead ? -1 : head);
+    }
+    if (s_lookPreview == NULL) return DL;
+    gevrPhotoHeadPreview(s_lookPreview, s_lookPreviewPhotos);
+
+    s_lookViewBox[0] = l;   /* the folder's pixels, before the pillarbox's mapping below */
+    s_lookViewBox[1] = t;
+    s_lookViewBox[2] = r;
+    s_lookViewBox[3] = b;
+    s_lookViewHit = 1;
+    /* in place (the idle's steps don't walk it off), at the height it stands */
+    stand.x = 0.0f;
+    stand.y = s_lookPreviewRootY;
+    stand.z = 0.0f;
+    setsuboffset(s_lookPreview, &stand);
+    setsubroty(s_lookPreview, s_lookPreviewTurn);
+    modelTickAnim(s_lookPreview, g_ClockTimer, 1);
+
+    /* the box: its own viewport and projection. A front end pillarboxed on a wide
+     * screen (menu_jump_constructor_handler's centre mode) squeezes its 2D draws
+     * and vertices into the 4:3 middle, but not a viewport, which stretches over
+     * the whole width: with the mode off, the box goes where the paper is drawn
+     * (the projection's aspect is the box's own either way) */
+    if (boxed)
+    {
+        const f32 k = (4.0f / 3.0f) / portNativeAspect();
+        const f32 mid = viGetX() * 0.5f;
+
+        l = (s32)(mid + (l - mid) * k);
+        r = (s32)(mid + (r - mid) * k + 0.999f);
+        gSPHudAspectEXT(DL++, GE_HUD_ASPECT_NONE);
+    }
+    viewport = dynAllocate(sizeof(Vp));
+    viewport->vp.vscale[0] = (r - l) * 2;
+    viewport->vp.vscale[1] = (b - t) * 2;
+    viewport->vp.vscale[2] = G_MAXZ / 2;
+    viewport->vp.vscale[3] = 0;
+    viewport->vp.vtrans[0] = (l + r) * 2;
+    viewport->vp.vtrans[1] = (t + b) * 2;
+    viewport->vp.vtrans[2] = G_MAXZ / 2;
+    viewport->vp.vtrans[3] = 0;
+    proj = dynAllocate(sizeof(Mtx));
+    ident = dynAllocate(sizeof(Mtx));
+    guPerspective(proj, &norm, 30.0f, aspect, 10.0f, 10000.0f, 1.0f);
+    guTranslate(ident, 0.0f, 0.0f, 0.0f);
+
+    gDPPipeSync(DL++);
+    gDPSetScissor(DL++, G_SC_NON_INTERLACE, l, t, r, b);
+    gSPViewport(DL++, osVirtualToPhysical(viewport));
+    gSPPerspNormalize(DL++, norm);
+    gSPMatrix(DL++, osVirtualToPhysical(proj), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
+    gSPMatrix(DL++, osVirtualToPhysical(ident), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+    gSPClearGeometryMode(DL++, G_ZBUFFER);
+    DL = combiner_bayer_lod_perspective(DL);
+    gDPSetCombineMode(DL++, G_CC_SHADE, G_CC_SHADE);
+    gDPSetRenderMode(DL++, G_RM_AA_OPA_SURF, G_RM_AA_OPA_SURF2);
+    light = dynAllocateLights(2);
+    guLookAtReflect(&lookatmtx, (LookAt *)light, 0.0f, 0.0f, 4000.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f);
+    gSPNumLights(DL++, 1);
+    gSPLight(DL++, &gelogolight.l[0], 1);
+    gSPLight(DL++, &gelogolight, 2);
+    gSPLookAt(DL++, light);
+
+    /* the camera: in front, level with the chest, the whole figure in the box */
+    modelSetDistanceDisabled(1);
+    sub_GAME_7F073FC8(0);
+    subcalcpos(s_lookPreview);
+    getsuboffset(s_lookPreview, &root);   /* where the animation stands the figure: the camera on it */
+    if (s_lookPreviewDraws < 60) s_lookPreviewDraws++;
+    else if (fabsf(root.y - s_lookPreviewRootY) > 4.0f)   /* settled, it doesn't bob (test_face_photo_bean) */
+        sysLogPrintf(LOG_NOTE, "face: preview root jumped from %.1f to %.1f", s_lookPreviewRootY, root.y);
+    s_lookPreviewRootY = root.y;
+    matrix_4x4_set_lookat_target(&view, root.x, LOOK_PREVIEW_EYE_Y, root.z + LOOK_PREVIEW_DIST, root.x, LOOK_PREVIEW_EYE_Y,
+                                 root.z, 0.0f, 1.0f, 0.0f);
+    renderdata.basemtx = &view;
+    renderdata.mtxlist = dynAllocate(s_lookPreview->obj->numMatrices << 6);
+    subcalcmatrices(&renderdata, s_lookPreview);
+    entry = sub_GAME_7F06B120(NULL, s_lookPreview);
+    sub_GAME_7F06B29C(entry);
+    entry = sub_GAME_7F06BB28(entry);
+    renderdata.PropType = 7;
+    renderdata.zbufferenabled = FALSE;
+    renderdata.gdl = DL;
+    renderdata.flags = 1;
+    drawjointlist(&renderdata, entry);
+    renderdata.flags = 2;
+    drawjointlist(&renderdata, entry);
+    DL = renderdata.gdl;
+    modelSetDistanceDisabled(0);
+    sub_GAME_7F06B248(entry);
+    for (i = 0; i < s_lookPreview->obj->numMatrices; i++)
+    {
+        matrix_4x4_copy((Mtxf *)&((s8 *)s_lookPreview->render_pos)[i * sizeof(Mtxf)], &copy);
+        matrix_4x4_f32_to_s32(&copy, &((Mtxf *)s_lookPreview->render_pos)[i]);
+    }
+
+    /* the screen's whole viewport back, and the text's state */
+    viewport = dynAllocate(sizeof(Vp));
+    viewport->vp.vscale[0] = viewport->vp.vtrans[0] = viGetX() * 2;
+    viewport->vp.vscale[1] = viewport->vp.vtrans[1] = viGetY() * 2;
+    viewport->vp.vscale[2] = viewport->vp.vtrans[2] = G_MAXZ / 2;
+    viewport->vp.vscale[3] = viewport->vp.vtrans[3] = 0;
+    gDPPipeSync(DL++);
+    gSPViewport(DL++, osVirtualToPhysical(viewport));
+    if (boxed) gSPHudAspectEXT(DL++, GE_HUD_ASPECT_CENTER);
+    gDPSetScissor(DL++, G_SC_NON_INTERLACE, 0, 0, viGetX(), viGetY());
+    return microcode_constructor(DL);
+}
 #endif
 
 
@@ -9429,6 +10208,16 @@ void interface_menu0A_briefing(void)
     set_item_visibility_in_objinstance(walletinst[0], SW_OHMSS, 1);
     set_item_visibility_in_objinstance(walletinst[0], SW_CLASSIFIED, 1);
     frontUpdateControlStickPosition();
+#ifdef GEVR
+    {
+        /* a ghost-race or speedrun run that won't count: asked first, in the panel
+         * (vr_menus.cpp gevrUnrankedAsk; the launcher's START asked it before) */
+        extern int gevrUnrankedAsk(void);
+        extern int gevrUnrankedGo(void);
+        if (gevrUnrankedGo()) tab_next_selected = TRUE;
+        else if (tab_next_selected && gevrUnrankedAsk()) tab_next_selected = FALSE;
+    }
+#endif
     if (tab_next_selected)
     {
         frontChangeMenu(MENU_RUN_STAGE, TRUE);
@@ -11526,9 +12315,6 @@ void menu_init(void)
     if (gevrToOnline && !gevrInMatchLobby())
     {
         gevrToOnline = FALSE;
-#ifdef GEVR_FLAT
-        gevrModePickOpen = FALSE;
-#endif
         gevrOnlineFolderOpen();
         if (current_menu != MENU_MP_OPTIONS) menu_update = MENU_MP_OPTIONS;
     }

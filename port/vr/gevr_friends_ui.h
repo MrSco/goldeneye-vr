@@ -176,7 +176,11 @@ inline void gevrFriendsSidebar(GevrFriendsUiState &ui, const GevrFriendsUiContex
         }
     }
     // a link to pass on anywhere (Discord chat, a message): goldeneyevr.com/join opens the game into this lobby
-    if (ctx.lobby[0]) ImGui::TextDisabled("Share: goldeneyevr.com/join?c=%s", ctx.lobby);
+    if (ctx.lobby[0]) {   // wrapped: the narrow panel (a phone's browser) cut the code off
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("Share: goldeneyevr.com/join?c=%s", ctx.lobby);
+        ImGui::PopStyleColor();
+    }
     if (ctx.message[0]) ImGui::TextWrapped("%s", ctx.message);
     ImGui::Separator();
 

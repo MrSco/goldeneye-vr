@@ -172,7 +172,7 @@ static void testMods()
     CHECK(sameVersion("2026-10-19", "2026.10.19"));
     CHECK(sameVersion("V2025.12.30", "v2025.12.30"));
     CHECK(!sameVersion("1.1", "1.2"));
-    // the status line's fields, as vr_launcher.cpp splits them
+    // the status line's fields, as vr_menus.cpp splits them
     ModManager &m = mods();
     const std::string status = m.status();
     CHECK(status.find("oddjob-hat\tOddjob's hat\tEurocom / EA (007 Nightfire), GoldenEye VR\tgithub.com/MrSco/goldeneye-vr-mods\t1.1\t0\tnone\t-1\t\t") != std::string::npos);
@@ -318,6 +318,16 @@ static void testReports()
     CHECK(unexpectedExit(markerAt, INSTALL, 0, markerAt - 60000, 0));
     CHECK(!unexpectedExit(markerAt, INSTALL, 0, 0, markerAt + 1000));   // a restart of the PC since
     CHECK(unexpectedExit(markerAt, INSTALL, 0, 0, markerAt - 1000));
+
+    // the device line names the GPU and its driver once GL is up (reports #55)
+    {
+        const std::string bare = device();
+        CHECK(bare.rfind("PC ", 0) == 0 && bare.find("GL ") == std::string::npos);
+        pcReportSetGpu("Test GPU/PCIe/SSE2, GL 4.6.0 NVIDIA 999.99");
+        CHECK(device() == bare + ", Test GPU/PCIe/SSE2, GL 4.6.0 NVIDIA 999.99");
+        pcReportSetGpu("");
+        CHECK(device() == bare);
+    }
 
     // LogReporter.redact's two patterns
     CHECK(redact("peer 192.168.1.20:5000 and 10.0.0.5") == "peer [redacted address]:5000 and [redacted address]");

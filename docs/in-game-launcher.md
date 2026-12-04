@@ -66,14 +66,14 @@ and options live in the game's menus. One release at the end.
    `tools/gevr_fit_playtest.py` plays it.
 5. Boot into the game, then delete the launcher.
    - **Done: the boot.** Every platform boots to the title; the launcher opens
-     only for what still needs it (`vr_launcher.cpp` launcherWanted): no
+     only for what still needs it (`vr_menus.cpp` launcherWanted): no
      good ROM, a restart back to it (`gevr_resume.h`, the panel's Back to
      launcher), a crash report to offer, a newer save on another device (the
      START save check, run at boot, asks only then), or `--launcher`.
      `port/tests/test_boot_straight.py` plays each.
    - **Done: Options.** The file select's top right (`front.c`,
      gevrOnOptions) opens the in-game panel, which at the title draws the
-     launcher's tabs but Online (`vr_launcher.cpp` gevrOptionsDraw, the one
+     launcher's tabs but Online (`vr_menus.cpp` gevrOptionsDraw, the one
      page dispatch gevrOptionsPage both call). Options > Mods has the
      campaign and its hack ROMs (gevrCampaignCombo, gevrCampaignsTick,
      shared with the START row).
@@ -83,7 +83,7 @@ and options live in the game's menus. One release at the end.
      (`gevrRestartTo(GEVR_RESUME_OPTIONS)`); the new run opens at the file
      select with Options open.
    - **Done: the online engine.** The launcher's online tick is
-     `gevrOnlineTick` (`vr_launcher.cpp`): the lobby service's events, the
+     `gevrOnlineTick` (`vr_menus.cpp`): the lobby service's events, the
      list, Quick Play, hosting, a join by code, friends' joins, the web
      page's ?join/?watch and the ICE exchange. The launcher's pages and the
      game drive the same one (`port/include/gevr_online.h`); at the title
@@ -91,9 +91,8 @@ and options live in the game's menus. One release at the end.
      begins. A match it starts loads as round resets do (bossNetLoadRound:
      the config applied at the load, not mid-frame).
    - **Done: the Online folder** (`src/game/gevr_online.c`): Multiplayer's
-     third choice on a flat game (Versus, Co-op, Online), Multiplayer itself
-     on a headset. Sheets drawn by the MP options' folder renderer
-     (frontMpOptionsDraw): Quick Play, Host a Game (mode, who can join,
+     Online Multiplayer (see the Coop and Local folders below). Sheets drawn
+     on the folder's paper (`frontFolderOptionsDraw`): Quick Play, Host a Game (mode, who can join,
      lobby first, VR only, hand reload only, spectators), Open Games (the
      list, Join on A, Watch on START), Join with a Code (typed: the game's
      text box, a keyboard or a phone's), Your Name, Voice (the settings
@@ -125,14 +124,483 @@ and options live in the game's menus. One release at the end.
      code on the resume marker (`gevrResumeSetArg`, "join:CODE"); the new
      run joins at the title, the folder open. Without the ROM the info line
      says to add it in Options > Mods.
-   - Next in the folders: the soft keyboard on visionOS (`vosKeyboardOpen`
-     for the game's text boxes) and the mobile web, and the Coop and Local
-     folders.
-   - Then delete the launcher frame (what remains: Add your ROM and the
-     save check's question), rename the rest of `vr_launcher.cpp`.
-   - Not yet in the game: the unranked warning at START (ghost race, the
-     speedrun timer), the failed-campaign note, the crash report offer.
-6. Custom characters and photos.
+   - **Done: the soft keyboard.** One call opens the platform's keyboard
+     for every text box, the game's and the panels' (`input.c`
+     inputKeyboardShow): SDL's on Android, iPhone and the Quest; Vision
+     Pro's window (`vosKeyboardOpen`, whose whole text replaces the box's,
+     inputTextReplace); in a phone's browser a hidden field the touch
+     focuses (`app.js` gevrKeyboard), its edits sent as SDL key and text
+     events (`web_host.c` gevrWebType). `tools/webtest/touch_playtest.mjs`
+     taps into Join with a Code and types one.
+   - **Done: the Coop and Local folders.** Multiplayer opens one folder on
+     every platform, its first page GE32's three: 1. Coop Campaign,
+     2. Online Multiplayer, 3. Local Multiplayer (`gevr_online.c`, the same
+     sheets, drawer and input as Online; front.c's own pick and its drawing
+     are gone).
+     - **Coop Campaign:** Play: This Screen or Online. This Screen is couch
+       co-op: START opens the join page (others join with START), then the
+       party's mission select. Online has the Host rows that apply to co-op
+       (who can join, VR players only, hand reload only, spectators), Open
+       Games, Join with a Code and Voice; HOST hosts co-op, and the host
+       picks the missions in the game's own mission select. Play starts on
+       This Screen when a second controller is in, else Online, and keeps
+       what the player chose. A headset's co-op is online, so no Play row.
+     - **Local Multiplayer:** versus on this screen, the join page as
+       before. Dim on a headset ("needs a flat screen") and with one device.
+     - PREVIOUS goes back to the page a page came from (the Coop page's Open
+       Games back to the Coop page), and from the first page out to the mode
+       select. A join page's PREVIOUS comes back to the Coop page, or the
+       first page on Local Multiplayer.
+     - `port/tests/test_online_folder.py` cases o, p and q play them.
+   - **Done: Names.** The first page's fourth row (GE32 has the name on its
+     multiplayer pages; ours also has three more players on a screen): Your
+     Name, and on a flat game Player 2 to 4, the names the split-screen
+     guests get when they join (`VrGuestName`, which the launcher's local
+     players table typed; empty is "<Your Name> (2)", net_core's own). Saved
+     at once and handed to the seats (`vrSyncGuestSeatConfigs`). Your Name is
+     on the Coop page too, as GE32's. A box being typed into has GE32's dim
+     "Type, Enter" row under it. Return is the keyboard's A, so a box just
+     closed waits for its key to be let go before the page takes A again (it
+     had opened again at once). `test_online_folder.py` case r types both,
+     and player 2 joins couch co-op with the name.
+   - **Done: Hosting (co-op), and copying the code** (GE32's host page). An
+     online co-op host gets a Hosting page right after HOST (the save is
+     the one chosen on the way to Multiplayer, so not the folders again):
+     Code (A or a click copies it, "copied" beside it), Players (who is in,
+     the host marked), Voice, Choose the Mission, Stop Hosting; START goes
+     on to the party's mission select (`front.c` GEVR_MPFOLDER_MISSIONS),
+     whose PREVIOUS comes back to Hosting; Hosting's PREVIOUS goes to the
+     folders, still hosting. Stop Hosting ends it as every exit does
+     (gevrLeaveMatch: a restart to the folder). The others see only the
+     mission screens mirrored (`net_coop_menu.c`), so the host's folder
+     pages are the host's own. Anywhere online, the pause window's and the
+     lobby's header code copies on a click, tap or the laser
+     (`gevr_pause_widgets.h` gevrPauseHeader, GEVR_PAUSE_COPY_CODE). The
+     copy is `input.c` inputCopyText: SDL's clipboard, the browser's on
+     the web; a test's run writes it to GEVR_TEST_CLIPBOARD's file, not the
+     owner's clipboard. `test_online_folder.py` case s plays it with the
+     fake lobby service's code.
+   - **Done: Practice** (GE32's, owner 2026-12-03: eight players at most,
+     so up to seven bots). The first page's fifth row: Scenario, Level,
+     Bots (1 to 7; a team scenario's size caps them), Bot Skill, Weapons,
+     Length, then START. The choices are the Host page's own saved ones
+     (scenario, map, weapons, length, bot count and skill), stepped by the
+     host's rules (`net_core.c` netPracticeStep: a scenario's own weapons
+     and length); Practice keeps the Host page's player count, bot mode,
+     lobby and warmup as they were, the pause window's changes included.
+     It is hosted like couch co-op (the loopback, never listed or
+     joinable) as a deathmatch with Fixed bots, no lobby and no warmup:
+     START loads the map once, straight into play (netPracticeLaunch, a
+     round reset that starts on load), and every next round does the same
+     (the match's end, the pause window's Restart match, which replaces
+     Next warmup there; no Request votes, no Return to lobby). Leave match
+     restarts onto the Practice page (gevr_resume "online", arg
+     "practice"). Found on the way, for every online match: clicks in the
+     pause window counted as the keyboard playing, so a pad player's next
+     START joined a second player instead of pausing (`input.c`
+     inputOnlineTickDropIn now ignores presses made under the window).
+     Its seventh row, Cheats, opens GE32's page: DK Mode, Paintball,
+     Turbo mode, No radar, each On or Off, saved as `PracticeCheats`
+     apart from the Host page's rules (`MpFunFlags`). The first, second
+     and fourth are the match's own rules; Turbo mode is GoldenEye's
+     fast Bond (`lv.c`, each stage's start; the stage's end turns it off
+     as it does a cheat's). `test_online_folder.py` case t plays all of
+     it, Cheats included. In the browser the stage's load restarted
+     forever, with no error (it never got past the loading screen's fade,
+     which waits on the page's thread): on the web the fade now
+     draws one picture and never waits (`gevr_loading.cpp`), and
+     `touch_playtest.mjs` plays Practice by touch into the match, the
+     stage loaded once, on both web builds. The Music row is the match's
+     music (below). Practice never idles out (the 5-minute kick is for a
+     seat someone else could take; `test_idle_activity.py`).
+   - **Done: Gun Game** (GE32's scenario list; its ladder is not in its
+     page's strings, so the ladder is ours, `net_match.c` s_gun_game:
+     RC-P90, AR33, KF7 Soviet, ZMG, D5K, Klobb, Automatic Shotgun, Grenade
+     Launcher, Sniper Rifle, Cougar Magnum, PP7, Golden Gun).
+     Scenario 10 (`net_rules.h` NET_SCENARIO_GUN_GAME, deathmatch rules).
+     A player's rung is their points (a kill +1, a suicide -1), so it
+     needs no new message: kills are synced already. The rung's gun is the
+     loadout's first (`net_core.c` netActiveLoadoutItem: given at each
+     spawn, preloaded); `mp_weapon.c` gevrGunGameTick hands over the next
+     gun mid-life on the machine that owns the player (its own humans, the
+     host's bots), tops up its ammo and takes the others away. The point
+     limit is the ladder's length (`front.c` get_mp_pointlimit), so the
+     game's own first-to-N ends the match on the last gun's kill. The
+     pads stay empty (weapon set 0); lengths are time limits only
+     (netScenarioWeaponSet, netScenarioLengthCount: the Host page, the
+     pause window's rows and Practice share them). Found on the way, for
+     every match with bots: a bot's thrown or launched item never left
+     its hand (grenade launcher, rockets, grenades, throwing knives; the
+     launch is in `gunUpdateAndFire`, which runs for a drawn view only):
+     a Gun Game bot reloaded the empty launcher for four minutes.
+     `gunfire.c` gevrUnseenHandFire launches theirs from their pass
+     (`lv.c` gevrViewPass) and lets a fired rocket go;
+     `test_bot_projectiles.py` plays each item against seven bots.
+   - **Done: Watch bots, Watch gun game** (GE32's scenario list): the
+     Practice page's Scenario row has each after its scenario (Normal, Gun
+     Game). The host's own seat watches from the first round as #396's
+     host spectator (the Diorama, following the bots), the bot count the
+     players. A Practice choice saved with its Cheats (`PracticeCheats`
+     0x200, `net_rules.h` NET_PRACTICE_WATCH), no match rule, so no
+     protocol change. `net_core_native` test_core_practice_watch steps the
+     row; `test_watch_bots_play.py` plays Watch gun game.
+   - **Done: Oddjob Hats** (GE32: hats thrown like knives, hitting
+     players, picked up again; Dab's Mod has no such scenario). Scenario
+     11 (`net_rules.h` NET_SCENARIO_ODDJOB_HATS): the game's Normal rules
+     on the throwing knives (weapon set 2, netScenarioWeaponSet; the
+     Weapons row shows "Oddjob's hats" and does not step), every spawn
+     starting with them (`net_core.c` netActiveLoadoutItem, the pads'
+     count of 10). The hat, owner 2026-12-04: the cartridge's own with
+     Bean off, Bean's Oddjob's with Bean on, the Nightfire pack (Mods >
+     Oddjob's hat) over either; outside the scenario only the pack draws.
+     Built at run time from the player's own files, nothing shipped: see
+     docs/oddjob-hat.md, "Oddjob Hats". The starting hats are my choice
+     (GE32 does not say; reversible: the loadout line). Found on the way,
+     for every match with bots: a bot never threw its second knife (the
+     knife leaves the hand on the trigger's release, and bots held it) and
+     held grenades until they went off; `gevr_bot.c` gevrBotCanFire lets
+     go once wound up, and bots throw knives from 2-15 m with two or more
+     in hand (Dab's Mod's rule). `test_bot_projectiles.py` now needs a
+     third launch; `test_oddjob_hats_play.py` plays all four hat cases
+     against seven bots.
+   - **Done: Catch Oddjob** (GE32's; Dab's Mod has none). Scenario 12,
+     the game's Normal with the host's weapons, time limits only. GE32's
+     strings give its look ("ROUND %d    ODDJOB: %s", "YOU ARE ODDJOB",
+     "ODDJOB %dm %s    %d:%02d", "%s CAUGHT ODDJOB", "ODDJOB ESCAPED",
+     "ODDJOB IS DOWN"); the rules beyond them are mine (`net_rules.h`):
+     rounds of 60 s, the next player in slot order is Oddjob, redressed as
+     Oddjob (his body follows as a changed character does:
+     `gevrNetSlotChr`) and unarmed; only he can be hurt, by the hunters,
+     after a 5 s head start; a kill is the catch and the hunter's point, the
+     clock running out his escape and his point (`get_points_for_mp_player`).
+     The host runs the rounds (`gevr_catch.c` gevrCatchHostTick) and sends
+     them (NET_MSG_CATCH_STATE, on each change and every 2 s); the line
+     along the top is the round notice's place (`net_player_sync.c`). Bot
+     hunters go after Oddjob alone (`gevrNetBotFoes`); a bot Oddjob runs to
+     the start pad farthest from the nearest hunter, as with the flag.
+     Found on the way, for every match: a copy whose owner reported it dead
+     is killed through `record_damage_kills`, which applied this machine's
+     damage rules; a rule changed since (the next round, Horde's setup
+     break) refused it and the copy stood, retried each frame. An owner's
+     death now passes them (`g_gevrNetOwnerDeath`). Tests:
+     `net_core_native` test_core_catch_oddjob, `test_catch_oddjob_play.py`
+     (seven bots; an escape), `test_catch_oddjob_sync.py` (two copies).
+   - **Done: Capture the flag** (GE32's; the rules its strings do not
+     give are PD's Capture the Case, Dab's Mod `capturethecase.inc` and
+     `scenarios.c`). Scenario 13 (`net_rules.h` NET_SCENARIO_CTF), the
+     game's team play (game scenario 5) with captures as the score
+     (`netTeamScore`, so First to N counts captures). The sides keep the
+     lobby's Red and Blue, the flags tinted to match, not GE32's MI6 and
+     JANUS (its "MI6 %d - %d JANUS"): every other team scenario here says
+     Red and Blue. The sides split the host's player count, red the odd
+     one; a side of one is enough to START; the game places each human
+     (below). The bases are the two start
+     pads farthest apart; each side starts and respawns on the pads nearer
+     its base (a respawn: the first with no foe within 10 m). The rules
+     (`net_ctf.h`, pure): touch the other side's flag to take it, bring it
+     to your own base while your flag is there to score; a carrier who
+     dies, leaves or changes side drops it; your side's touch returns
+     yours, and a dropped flag goes home after 30 s by itself; the carrier
+     keeps their guns. The host runs them (`gevr_ctf.c` gevrCtfHostTick)
+     and sends the state (NET_MSG_CTF_STATE, on each change and every 2 s).
+     The flag is GoldenEye's own Flag Tag flag (PflagZ, 1.5 times its
+     size), stood upright (the model lies on its side), turning once in
+     8 s at rest so its flat cloth shows from every side, on the carrier's
+     back while carried. The line along the top gives GE32's words ("%s
+     took the %s flag", "YOU HAVE THE FLAG", "%s HAS YOUR FLAG", "YOUR
+     FLAG IS DOWN") with the way and distance (`gevrHudDirection`, shared
+     with Catch). Bots: PD's (home with the flag; after their own flag's
+     carrier; to their own flag down; every third of a side defends, the
+     rest attack, home when a teammate carries), armed first. Found on the
+     way: a team scenario's Practice left the host on no side (the host
+     is red now). Test hooks: the warp file's "slot N reach" stands behind
+     a player, the net hook's "team N" asks for a side. Tests:
+     `net_core_native` test_core_ctf (the rules, sizes, the message),
+     `test_ctf_play.py` (seven bots; a warped take and capture, both
+     flags' colours counted in shots, a bot seen carrying),
+     `test_ctf_sync.py` (two copies: the joiner's take and capture as the
+     host has them, every event on both).
+   - **Done: the sides balance themselves** (owner, 2026-12-04: "all
+     team mode should auto balance and also let players choose their
+     sides, but only if it doesn't unbalance"). Every team scenario
+     online: the host places each human with no side on the side with
+     the most room (a side's size less its humans; a tie goes to the
+     side with fewer humans, then red), at the join, at Teams' NONE and
+     every host tick. A human may pick the other side on Teams only if
+     that side has room and it stays even: its room plus the humans not
+     yet placed must be at least the other side's room (`net_rules.h`
+     netTeamPickAllowed); a refused pick keeps the side and the Teams
+     panel says "THAT TEAM IS FULL" or "THE TEAMS WOULD BE UNEVEN". When
+     players leave and one side has two or more fewer humans than its
+     share, the host moves the latest joiner across (never the host
+     unless alone there) and clears their READY. A late joiner takes a
+     bot's side only if that keeps it even. Tests: `net_core_native`
+     test_core_team_balance, `test_ctf_sync.py` (the two copies are
+     placed red and blue, the joiner's ask for red is refused).
+   - **Done: Search and destroy** (GE32's strings: plant at A or B,
+     defuse, rounds; the rest is ours). Scenario 14 (`net_rules.h`
+     NET_SCENARIO_SND), team play like Capture the flag, with rounds won
+     as the score (`netTeamScore`). Red attacks and blue defends every
+     round, so the sides never swap. The sides, starts and respawns are
+     CTF's (`gevrSidesBases`, `gevrSidesPads`, shared). The sites are the
+     two start pads farthest apart on the defenders' half, A the one
+     nearer red. If that half has fewer than two pads, any two pads except
+     red's base are used. The online pad list grows with the player count,
+     so the sites change with it but agree on every machine. The rules
+     (`net_snd.h`, pure): 3 s to get ready (no plant, nobody eliminated),
+     120 s to plant, 40 s on the bomb, 5 s on the result. Red wins when
+     blue is all dead (planted or not) or the bomb goes off. Blue wins
+     when red is all dead before a plant, the time runs out unplanted, or
+     the bomb is defused. A side with nobody on it is never eliminated.
+     Holding the use button (the game's B: E on the keyboard, B on a pad
+     or Touch, USE on the web pad) plants within 3 m of a site, taking 3 s,
+     or defuses within 1.5 m of the bomb, taking 6 s. The hold is timed on
+     the player's own machine. A joiner's machine then asks the host
+     (NET_MSG_SND_ACT), which checks its own copy of that player with
+     1.5 times the reach. The host's players and bots act at once. The
+     host sends the state (NET_MSG_SND_STATE, on each change and every
+     2 s). The dead wait for the next round: at its start each machine
+     respawns the players it owns, on their side. The bomb is GoldenEye's
+     bomb case (PchrbombcaseZ, twice its size, lying on the floor, its
+     bounds lifting it out). When it goes off, the grenade's blast plays
+     on every screen with its damage off, since the round is already
+     decided. The line along the top: "ROUND 2    RED 1 - 0 BLUE", then the
+     side's task, the clock with the sites' way and distance, "HOLD B TO
+     PLANT", "PLANTING 48%", "BOMB PLANTED AT A 0:34 3m AHEAD", "ROUND
+     LOST - bomb defused", "DEAD - you're back next round". Bots: the
+     attackers make for the round's site (B in odd rounds, A in even) and stand on
+     it to plant, then guard the bomb. Each defender guards one site; once
+     the bomb is down they go to it and stand on it to defuse. Test hook:
+     the script's "pad b MS" holds B. Tests: `net_core_native`
+     test_core_snd (the rules, the message sizes), `test_multiplayer.py`
+     test_snd_rules, `test_snd_play.py` (seven bots for three rounds in
+     order, scored, everyone back each round, nobody twice; a warped plant
+     at A, the bomb drawn, the round over, the host back), and
+     `test_snd_sync.py` (two copies: the host plants, the joiner defuses
+     through the host, every event on both). Found on the way: the online
+     sync tests' "the host hosts" check passed on the title demo's stage
+     load when hosting had failed (port 27007 taken). They now need the
+     host's "hosted on port" line.
+   - **Done: the match's music** (GE32's Music row: "Level's own",
+     "Random", a track by name; Perfect Dark's Soundtrack, Dab's Mod
+     `mplayer.c` mpChooseTrack). The tracks are GoldenEye's own
+     multiplayer pool, the 43 of `music_0D2720.c` random_tracks, listed in
+     mission order with GE32's names (`src/game/gevr_mpmusic.c`). Practice's
+     row is "Music:"; the host's pause menu has SOUNDTRACK in the MATCH
+     group (MUSIC is already the volume). The choice is the match config's
+     `music` byte (0 the level's own, 1 Random, 2 and up a track; saved as
+     MpMusic; a server's `--list` names them), so every machine plays the
+     same. Random walks the pool from the launch's seed by the round's
+     epoch (`net_core.c` netActiveMusicTrack): 43 is prime, so every
+     track plays once before any comes again and two rounds never repeat.
+     Only an online deathmatch's stage changes (Practice is one); co-op,
+     Horde and the pre-match lobby keep their music. The hook is the top
+     of getmusictrack_or_randomtrack. Logs: "mpmusic: stage 27 plays
+     Citadel (track 6, chosen)" and `music.c`'s "music: track 1 plays N".
+     Tests: `net_core_native` test_core_music (the row's wrap and save,
+     clamping, offline and co-op keep their own, Random's 43-round walk for
+     many seeds), `test_mpmusic_tracks.py` (the list is exactly the pool,
+     each once, named), `test_mpmusic_play.py` (Practice on Bunker II with
+     Citadel, Random and the level's own: the track that really starts).
+   - **Done: the launcher frame deleted (2026-12-04).**
+     - Add your ROM (decision 5) is the one screen before the game, only
+       while there is no good ROM: the ROM box and PLAY under it. Its
+       tabs, Online page, START row, friends sidebar and update line are
+       gone. `vr_launcher.cpp` is `vr_menus.cpp` (the online engine,
+       Options' pages, the notices, Add your ROM).
+     - What it asked is asked in the panel at the title (stage 90), one
+       notice at a time, in place of Options (`gevrTitleNoticeDraw`):
+       the crash report offer, a newer save elsewhere (the save check,
+       asked at boot; closing keeps this one), a campaign that failed to
+       load (`gevr_campaign_failed.txt` in the base folder), and Options'
+       Send debug log. B or Resume lets a notice go. Logs: "notice: the
+       campaign failed", "notice: closed", "notice: answered".
+     - The unranked warning (ghost race or the speedrun timer with a rule
+       that doesn't count): the solo briefing's START asks it in the panel
+       (`front.c`, `gevrUnrankedAsk`); "Start anyway" or "Turn off and
+       start" starts the mission, B stays at the briefing.
+     - The update line and Send debug log sit under Options' pages. The
+       panel's header says "Options"; its leave button in a mission is
+       "Back to title" (a restart to the title, `GEVR_RESUME_TITLE`).
+       Leaving a match goes back to Multiplayer's folder, couch co-op too.
+     - Tests: `test_boot_straight.py` (c: a restart to the title; h: a
+       failed campaign's notice opens the panel, B lets it go, the file is
+       used up; i: the briefing's START asks twice with Ghost race and
+       Teleport on, B stays, and with the original rules it starts with
+       nothing asked), `test_options_fit.py` (was `test_launcher_frame`:
+       every Options page in the panel, 98 in seven states, and the bar
+       under them; it found Spectating, Game rules and Cheats 15 px too
+       tall and a long update note under Send debug log, both fixed).
+   - **Next:** the web page down to ROM + PLAY (decision 6), then sync on
+     the web (step 7).
+6. **Custom characters and photos** (decision 7; GE32's FACE, HEAD and
+   OUTFIT pages, from the owner's screenshots). A player's *look* is an
+   outfit and a head on top of their character: "Outfit: Custom" and
+   "Head: Custom" keep the character's own until a photo is set.
+   - **The lists are ours** (GE32's rules aren't in its strings). Outfits:
+     the 33 bodies GoldenEye's multiplayer characters wear, in the
+     character table's order, each named and pictured as its first
+     character ("Mishkin", the "?" silhouette when it has no portrait).
+     Heads: the heads of characters whose body has none (33), named
+     for the model ("Dave", "Brosnan (Boiler)"). An outfit that carries
+     its own head (Natalya, Jaws, ...; hasHead) shows "Head: Outfit's
+     own". Height and voice follow the outfit's character; a head
+     changes only the head.
+   - **6a: Head and Outfit. Done (2026-12-04).**
+     - The lists (`src/game/gevr_look.c`): outfits are the distinct bodies
+       in the character table's order (33 in GoldenEye). Heads are the
+       distinct heads of characters whose body has none (33). They are
+       named from the model file ("CheadbrosnanboilerZ": Brosnan (Boiler)),
+       and a hack's own table gives its own lists. 0, "Custom", keeps
+       the character's own until 6b's photo is set.
+     - Saved per seat (MpOutfit, MpHead; Guest2Outfit...), synced with
+       the settings.
+     - Online, the look travels in the lobby slot (two bytes; the lobby
+       state is now 538 bytes at eight players). A client asks the host
+       once per change (NET_MSG_LOBBY_LOOK, 73; the release bumps the
+       protocol). A change mid-match rebuilds the body as a character
+       change does (`gevrNetBodyFollowsCharacter`).
+     - `front.c` get_player_mp_char_body/head/height/gender read it, so
+       every mode that dresses players from the character table wears it:
+       online and local split screen (each seat its own). Your own body
+       wears your look in every match, alone or not (owner, 2026-12-04):
+       a match always has four player slots or more (Practice always
+       has bots), so `bondview2.c` dresses it as multiplayer, never as
+       the solo Bond. Solo missions dress Bond as the mission does.
+       Horde loads its stage at START with no lobby, so the host puts its
+       own look in its slot as the match launches
+       (`netLobbyHostLaunchMatch` netSyncLocalLooks); its first spawn
+       wore no look before.
+     - Pages: the first page's **Face** row opens FACE (Player when
+       several seats, Head, Outfit). It has a 3D preview: the look stands
+       unarmed (ANIM_idle_unarmed), facing you, framed as GE32's: head
+       to hips, and cut by the screen's foot (owner, 2026-12-04: ours
+       floated small in a box above the info line; `gevr_online.c`
+       LOOK_BOX_*, front.c LOOK_PREVIEW_EYE_Y/DIST). No hint line under
+       it (GE32's page has none); a note (the picture window, an outfit
+       with its own head) goes on the left, clear of the figure
+       (`frontFolderInfoBefore`). Loaded as the cast screen loads its actor
+       and drawn as title.c's Bond (`frontLookPreviewDraw`). The root keeps
+       its height from draw to draw: reset to the floor, each loop of the
+       idle blended it back in and dropped the figure a hip's height for
+       two frames ("face: preview root jumped" if it ever moves again). It turns only when asked
+       (owner, 2026-12-04), with controls free on every platform: L and
+       R held (shoulders; F/X and the right mouse button on a keyboard),
+       or a press on the figure dragged sideways (mouse, touch, VR laser;
+       `frontLookPreviewInput`, FRONT_HIT_VIEW). The d-pad, C buttons and
+       stick stay the rows'. Head and Outfit open GE32's grids: 8 by 3
+       portraits a page, the Custom tile first with GoldenEye's "?" until
+       a photo is set (the character's own portrait there looked like a
+       second Bond), the pointed one's name below, "More 1/2".
+     - Traps found: the portraits are intensity textures (drawn with
+       FADEA their darks were see-through); a draw that sets its own
+       combiner must hand the text's back (`microcode_constructor`); on a
+       wide screen the pillarboxed front end squeezes 2D draws and
+       vertices but not a viewport, so the preview maps its box into the
+       4:3 middle with the aspect mode off.
+     - Tests: `test_look.py` (the lists, names, models, seats and slots
+       on a small table), `net_core_native` test_core_look (the slot,
+       the message, its refusals, the client's ask once per change),
+       `test_face_page.py` (the pages played: the preview, both grids,
+       the saved choices, clean labels, the figure centred on 16:9, the
+       Custom tile's "?", no turn by itself, L/R and drag turns),
+       `test_look_sync.py` (two copies: the joiner's look on both, the
+       body changed, each player dressed the same), `test_look_own.py`
+       (alone in a deathmatch and in Horde you wear your look; a solo
+       mission dresses Bond).
+     - Not yet: co-op's partner unchecked.
+   - **6b: Photos** (Perfect Dark's Perfect Head: a front and a side
+     photo on the head). Choose a picture with the platform's picker
+     (the ROM picker's). Line the face up (move, zoom, PD's camdraw
+     page), then keep it as two small full-colour images in the save
+     folder. Drawn by projecting the front photo onto the head's
+     front-facing triangles and the side photo onto its sides, in
+     place of the head's own texture (fast3d texture override).
+     - The front photo is your **portrait** wherever your look is
+       pictured: the FACE page, the grids' Custom tile, the
+       character page's tile and the lobby. Without a photo, the
+       character's own portrait (or GoldenEye's "?").
+     - The photos **sync with the settings** (owner, 2026-12-04): the
+       cross-platform sync (Drive) and iCloud carry them as they carry
+       the saves. Head and Outfit are settings lines (MpOutfit, MpHead)
+       and sync already.
+   - **6b done (2026-12-04).**
+     - FACE has Front photo and Side photo rows (Set/None), and Remove
+       photos when one is set. A row opens the platform's picker, polled
+       (`gevrPhotoPickOpen`): Android/Quest `MainActivity.openPhotoPicker`,
+       Klepton's own (native services), the PC's file chooser, the web's
+       file input. The picture opens the line-up page: the stick moves it,
+       L and R zoom, the front's face in the oval with the eyes on the line,
+       the side facing left with the ear on the cross. Keep cuts the square
+       into `$S/photos/player<N>.png` (256 x 128: front left, side right)
+       and sets the head to Custom; a photo needs the Custom head and an
+       outfit without its own head (`gevrLookPhotoShows`).
+     - On the head (`port/src/gevr_photohead.c`): each list of an N64 head
+       is copied once per photo change, its triangles that face forward
+       (and those facing up or down well inside the face: the nose, the
+       lips) drawn with the front photo, the sides' with the side photo,
+       inside the line-up's oval; the rest keep the head's texture. The
+       frame: the head's height, the chin nine tenths down the photo, the
+       ear halfway. Bean's heads (the XBLA art) are skinned and drawn by the
+       GPU, so the same triangles are drawn over the head after it, with
+       its matrix loaded, pushed out a hundredth from its middle
+       (`gevrPhotoHeadOverlay`, `gevr_bean_pose.inc.h` beanPhotoOver); a
+       corner that also follows the back is posed again at each draw. A cut
+       head wears none.
+     - The pictures reach fast3d as 16 x 16 stand-ins (`gevrPhotoPicture`)
+       with a version in the texture key, so a new photo is a new upload.
+       Traps: fast3d adds half a stand-in texel to filtered triangles
+       (`gevrPhotoTexel` takes it back), and the strip's portraits draw with
+       texture persp off, which halves s and t (G_TP_PERSP set).
+     - The portrait: FACE, the grids' Custom tile, the Select Character
+       strip and the lobby (`frontRenderCharacterPortrait`; a bot never
+       wears a seat's photo).
+     - Sync: Drive device records carry each photo (base64 and its time),
+       a removal as a record with no data, newest wins; iCloud keeps
+       `photo2:playerN.png` ({d, t}; up to 256 KB) merged at launch against
+       `last-photos.txt`.
+     - Tests: `test_photo.py` (+ `photo_native.c`: the file, the cut, the
+       stand-ins), `test_face_photo.py` (pick, line-up, keep, the Custom tile,
+       red on the N64 head, the side turned, removal), `test_face_photo_bean.py`
+       (the same photos on a Bean head, none without them),
+       `test_photo_portrait.py` (the strip and the lobby), `sync_native`
+       testPhotos and `test_sync.py` (Drive: newest wins, removal, joiners).
+     - Not checked yet: the Apple builds (iCloud code and the picker on
+       iOS/tvOS/visionOS), photos in VR on the headset.
+   - **6c: Photos over the match connection.** Chunked reliable
+     messages when a player joins or changes them, cached per slot,
+     never stored on a server. "Others' faces: Show" (default) or Hide
+     (others' photos not drawn, their heads their own).
+   - **6c done (2026-12-04).**
+     - A seat's photos go only while its player wears them (the Custom head
+       on an outfit without its own: `gevrPhotoShared`), packed as one JPEG
+       of the 256 x 128 picture (`gevrPhotoPack`, stb_image_write, quality
+       85 down to 30 until it fits 48 KB; a real face is about 10 KB) and a
+       byte of which halves are set.
+     - NET_MSG_LOBBY_PHOTO (74; the release bumps the protocol) carries it
+       in reliable chunks of 1000 bytes (`port/src/net/net_photo.h`: id, the
+       hash of the bytes; total, 0 for a removal; offset; halves). A client
+       sends its seats' to the host once per change; the host takes chunks
+       only for slots the sender owns and sends every slot's to each peer
+       but the peer's own, once per change and again to a new connection.
+       A slot that leaves goes as a removal. Every machine keeps them all in
+       memory, so a new host after a migration has them to send; a client
+       forgets them when it leaves. A server relays them and draws none.
+     - Others' photos are ids 5..12 (`GEVR_PHOTO_OTHER(slot)`) beside the
+       seats' and the line-up's: the same stand-ins, heads and portraits.
+       `gevrPhotoIdOfPlayer` picks a player's: this screen's seat, else the
+       slot's while Others' faces shows them.
+     - FACE's last row, **Others' faces: Show/Hide** (`OthersFaces` in the
+       ini, synced with the settings). Hide draws others' heads and
+       portraits as their own; the photos still arrive.
+     - Local split screen needs nothing sent: each seat wears its own.
+     - Tests: `net_core_native` test_core_photo (the chunks put together,
+       out of place, damaged, too big; a client's upload once per change and
+       its removal; the host's refusals, relay once per peer and never back,
+       a new connection, a slot leaving; a server relays without drawing),
+       `test_photo_sync.py` (two copies: each photo reaches the other, the
+       joiner sees the host's red photo on their face, the host hiding
+       others' faces sees none, the joiner gone the host forgets it).
 7. **Sync on the web** (owner, 2026-12-03: every platform has the same
    features): the cross-platform sync's Google Drive, which the web build
    lacks (`gevr_sync.h` stubs it out), with a browser transport.

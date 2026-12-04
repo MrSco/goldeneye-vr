@@ -1034,6 +1034,7 @@ void musicTrack1Play(s32 track)
 #endif
 
 #ifdef GEVR
+    sysLogPrintf(LOG_NOTE, "music: track 1 plays %d", track);
     gevrMusicLoadSequence(track, g_musicXTrack1SeqData);
 #else
     romAddress = g_musicDataTable->seqArray[g_musicXTrack1CurrentTrackNum].address;

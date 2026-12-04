@@ -26,6 +26,12 @@
  * strings the port's tables point at change in place, and the tables it
  * copied out are read again (gevrRomWindowChanged). The rest are the port's
  * own variables, by what the N64 code keeps there (below).
+ *
+ * Tomorrow Never Dies 64's lists run their 2B FE and 2B FC here too, but only
+ * those the binder kept as the game's (gevrRomAiPrepareSetup): its check of
+ * Bond's right hand (Party's bouncer, #400), its take of an item and its moves
+ * of a setup record's runtime_pos. Its Girl Power Mode's pokes are dropped,
+ * and nothing else in this file runs for it (gevrRomFootsteps() is 0).
  */
 
 #include <ultra64.h>
@@ -43,6 +49,7 @@
 #include "system.h"
 #include "gevr_romlayout.h"
 #include "gevr_footsteps.h"
+#include "loadobjectmodel.h"
 
 extern s32 selected_stage;                 /* front.c, 0x8002A8F4 */
 extern u16 mTrack2Vol;                     /* options.c, 0x80040B58 */
@@ -53,6 +60,13 @@ void bondviewKillCurrentPlayer(void);
 /* g_CurrentPlayer's value as the scripts see it: they add its N64 field offsets */
 #define VM_PLAYER 0x9f000000u
 #define VM_PLAYER_SPAN 0x3000u
+/*
+ * Tomorrow Never Dies 64's g_CurrentSetup objects (0x80075D0C) as its scripts
+ * see them: the binder rewrote each offset to the record's index << 8 | its
+ * field (gevrRomAiPrepareSetup), the port's records being another size
+ */
+#define VM_RECORDS 0x9e000000u
+#define VM_RECORDS_SPAN 0x1000000u
 
 /*
  * Mario Characters keeps its own flag in the high half of each objective's
@@ -84,7 +98,10 @@ static const struct {
     { 0x0f8, 4, 0, offsetof(struct player, healthshowtime) },
     { 0x1c8, 4, 0, offsetof(struct player, watch_animation_state) },
     { 0x41c, 4, 0, offsetof(struct player, bondtype) },
+    /* hands[0].weaponnum: Tomorrow Never Dies 64's Party bouncer (#400) */
+    { 0x870, 4, 0, offsetof(struct player, hands[0].weaponnum) },
 };
+typedef char gevr_weaponnum_is_a_word[sizeof(ITEM_IDS) == 4 ? 1 : -1];
 
 static int g_Unmapped;
 
@@ -131,6 +148,34 @@ static int vmByte(u32 a, u8 *out, int write, u8 value)
             }
         }
         noteUnmapped(0x80000000u | off, "player field");
+        return 0;
+    }
+    /* a setup record's runtime_pos, where GoldenEye draws the object from (Bazaar's jet) */
+    if (gevrRomAiHooks() && a >= 0x80075d0cu && a < 0x80075d10u) {
+        if (!write) {
+            *out = (u8)(VM_RECORDS >> (8 * (3 - (a - 0x80075d0cu))));
+        }
+        return 1;
+    }
+    if (gevrRomAiHooks() && a >= VM_RECORDS && a < VM_RECORDS + VM_RECORDS_SPAN) {
+        const u32 off = a - VM_RECORDS, field = off & 0xff;
+        ObjectRecord *obj = setupGetPtrToCommandByIndex((s32)(off >> 8));
+
+        if (obj && obj->prop && field >= 0x58 && field < 0x64) {
+            u8 *word = (u8 *)&obj->runtime_pos.f[(field - 0x58) / 4];
+            const u32 shift = 8 * (3 - (field & 3));
+            u32 v;
+
+            memcpy(&v, word, 4);
+            if (!write) {
+                *out = (u8)(v >> shift);
+            } else {
+                v = (v & ~(0xffu << shift)) | ((u32)value << shift);
+                memcpy(word, &v, 4);
+            }
+            return 1;
+        }
+        noteUnmapped(a, "setup record");
         return 0;
     }
     /* Cheat Options' on and off, by cheat (0x800696A0, front.c): Play as Luigi is 8 */

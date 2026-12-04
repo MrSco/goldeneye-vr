@@ -43,7 +43,7 @@ import java.util.concurrent.Executors;
 
 /**
  * Update check against this repo's GitHub releases, for the in-VR launcher
- * (port/vr/vr_launcher.cpp talks to it through MainActivity.updaterStatus and
+ * (port/vr/vr_menus.cpp talks to it through MainActivity.updaterStatus and
  * MainActivity.updaterCommand).
  *
  * Check: GET /repos/MrSco/goldeneye-vr/releases, pick the newest release (and,
@@ -73,7 +73,7 @@ final class UpdateChecker {
     /** Whose APK a release offers this build: the Quest's, the phone/tablet's or the Frame's. */
     private static final String DEVICE = UpdateVersion.deviceForFlavor(BuildConfig.FLAVOR);
 
-    // States the launcher shows (vr_launcher.cpp keeps the same names).
+    // States the launcher shows (vr_menus.cpp keeps the same names).
     static final String IDLE = "idle";
     static final String CHECKING = "checking";
     static final String UP_TO_DATE = "uptodate";

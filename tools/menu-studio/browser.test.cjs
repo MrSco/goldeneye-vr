@@ -10,7 +10,7 @@ const chromiumPath = process.env.MENU_STUDIO_CHROMIUM || "/usr/bin/chromium";
 
 async function main() {
   await fs.mkdir(OUT, { recursive: true });
-  const browser = await chromium.launch({ executablePath: chromiumPath, headless: true, args: ["--no-sandbox"] });
+  const browser = await chromium.launch({ executablePath: chromiumPath, headless: true, args: ["--no-sandbox", "--mute-audio"] });
   try {
     const page = await browser.newPage({ viewport:{ width:1600,height:1000 }, acceptDownloads:true });
     const errors=[]; page.on("pageerror",e => errors.push(e.message));

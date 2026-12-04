@@ -2,7 +2,7 @@
  * Browser platform services bridge (port/pc/pc_services.cpp counterpart).
  * Routes lobby commands (list, create, join, offer, answer, refresh, phase,
  * devices, reload, quickplay, stop, leave) to browser fetch() + WebSocket via
- * JS in app.js, and buffers incoming one-line events for vr_launcher.cpp.
+ * JS in app.js, and buffers incoming one-line events for vr_menus.cpp.
  */
 #include <cstring>
 #include <deque>

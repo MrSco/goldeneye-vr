@@ -51,6 +51,11 @@ static const char *const s_weapon_sets[] = {
 static const char *const s_scenarios[] = {
     "Normal", "You Only Live Twice", "The Living Daylights", "The Man With The Golden Gun", "Licence To Kill", "Team 2v2", "Team 3v1", "Team 2v1",
     "Team 3v3", "Team 4v4",   /* net_rules.h: online only, by the game's 2v2 rules */
+    "Gun Game",               /* GE32's: each kill, the ladder's next gun (below) */
+    "Oddjob Hats",            /* GE32's: the throwing knives, drawn as Oddjob's hat */
+    "Catch Oddjob",           /* GE32's: rounds, one player Oddjob, the rest after him */
+    "Capture the Flag",       /* GE32's: two sides, a flag each (net_ctf.h) */
+    "Search and Destroy",     /* GE32's: rounds, red plants a bomb at A or B, blue defuses it (net_snd.h) */
 };
 
 /* front.c multi_game_lengths */
@@ -107,6 +112,15 @@ static const NetMatchItem s_items[] = {
     { "Remote Mine",        ITEM_REMOTEMINE },
     { "Timed Mine",         ITEM_TIMEDMINE },
     { "Proximity Mine",     ITEM_PROXIMITYMINE },
+};
+
+/* Gun Game's ladder: a player holds the gun of their points (each kill one, a
+ * suicide one back), the last one's kill wins. GE32's own ladder cannot be read
+ * from its game, so this one is ours: the automatics down to the pistols, the
+ * Golden Gun last. */
+static const uint8_t s_gun_game[] = {
+    ITEM_FNP90, ITEM_M16, ITEM_AK47, ITEM_UZI, ITEM_MP5K, ITEM_SKORPION,
+    ITEM_AUTOSHOT, ITEM_GRENADELAUNCH, ITEM_SNIPERRIFLE, ITEM_RUGER, ITEM_WPPK, ITEM_GOLDENGUN,
 };
 
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
@@ -193,6 +207,8 @@ int netItemIndexOf(int item) {
         if (s_items[i].item == item) return i;
     return -1;
 }
+int netGunGameRungs(void) { return COUNT(s_gun_game); }
+int netGunGameItem(int rung) { return s_gun_game[rung < 0 ? 0 : rung >= COUNT(s_gun_game) ? COUNT(s_gun_game) - 1 : rung]; }
 const char *netItemName(int item) {
     int idx = netItemIndexOf(item);
     return idx >= 0 ? s_items[idx].name : "";

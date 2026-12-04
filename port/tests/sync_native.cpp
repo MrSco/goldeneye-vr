@@ -22,6 +22,7 @@
 namespace gsync {
 void launchAt(const std::string &root, const std::string &kind, const std::string &gameDir);
 void pushForTest();
+void fileSaved(const std::string &path);   // gevrSyncFileSaved's work (not in this build)
 #ifdef GEVR_SYNC_DRIVE
 std::string filesPassForTest();
 #endif
@@ -84,6 +85,15 @@ static Outcome launch(Dev &d, StoreMap &store, long long now)
         d.local.saves[w.name] = w.data;
         d.local.saveTimes[w.name] = w.t;
     }
+    for (const PhotoWrite &w : o.photos) {
+        if (w.data.empty()) {
+            d.local.photos.erase(w.name);
+            d.local.photoTimes.erase(w.name);
+        } else {
+            d.local.photos[w.name] = w.data;
+            d.local.photoTimes[w.name] = w.t;
+        }
+    }
     for (const std::string &m : o.messages) d.messages.push_back(m);
     d.base = o.base;
     d.mine = o.mine;
@@ -94,7 +104,7 @@ static Outcome launch(Dev &d, StoreMap &store, long long now)
 static void push(Dev &d, StoreMap &store, long long now)
 {
     Outcome o = sync(d.mine, {}, d.local, d.base, now + d.offset, false);
-    CHECK(o.saves.empty() && !o.fileChanged[0] && !o.fileChanged[1]);
+    CHECK(o.saves.empty() && o.photos.empty() && !o.fileChanged[0] && !o.fileChanged[1]);
     d.base = o.base;
     if (o.mineChanged) {
         d.mine = o.mine;
@@ -115,6 +125,18 @@ static void writeSave(Dev &d, const std::string &name, const std::string &data, 
 {
     d.local.saves[name] = data;
     d.local.saveTimes[name] = t + d.offset;
+}
+
+/* a seat's photos file set (data) or removed ("") on the device */
+static void writePhoto(Dev &d, const std::string &name, const std::string &data, long long t)
+{
+    if (data.empty()) {
+        d.local.photos.erase(name);
+        d.local.photoTimes.erase(name);
+    } else {
+        d.local.photos[name] = data;
+        d.local.photoTimes[name] = t + d.offset;
+    }
 }
 
 /* ------------------------------------------------------------- the cases */
@@ -312,6 +334,75 @@ static void testSaves()
     CHECK(!a.backups.count("eeprom-hack1.bin"));
 }
 
+/* the players' photos (docs/in-game-launcher.md 6b): the newest file wins, and a
+ * removal travels as a change of its own */
+static void testPhotos()
+{
+    StoreMap store;
+    const long long T = 1764000000000LL;
+    const std::string n = "photos/player1.png", n2 = "photos/player2.png";
+    Dev a("aaaa", "quest"), b("bbbb", "pc");
+    writePhoto(a, n, "front1", T);
+    launch(a, store, T + 1000);
+    launch(b, store, T + 2000);
+    CHECK(b.local.photos[n] == "front1");
+
+    // changed on b and pushed: a takes it at its next launch
+    writePhoto(b, n, "front2", T + 3000);
+    push(b, store, T + 3000);
+    launch(a, store, T + 4000);
+    CHECK(a.local.photos[n] == "front2");
+
+    // unchanged since: nothing goes up, nothing comes down
+    Outcome o = launch(a, store, T + 5000);
+    CHECK(!o.mineChanged && o.photos.empty());
+
+    // removed on a: it goes from b too, and b's older record never brings it back
+    writePhoto(a, n, "", 0);
+    push(a, store, T + 6000);
+    launch(b, store, T + 7000);
+    CHECK(!b.local.photos.count(n));
+    Outcome again = launch(a, store, T + 8000);
+    CHECK(!a.local.photos.count(n) && again.photos.empty());
+    Outcome quiet = launch(b, store, T + 8500);
+    CHECK(!quiet.mineChanged && quiet.photos.empty());
+
+    // set again after the removal: the newer wins
+    writePhoto(b, n, "front3", T + 9000);
+    push(b, store, T + 9000);
+    launch(a, store, T + 10000);
+    CHECK(a.local.photos[n] == "front3");
+
+    // a device joining with an older photo of its own takes the newer; one joining
+    // with a photo nobody has gives it to the others
+    Dev c("cccc", "tv");
+    writePhoto(c, n, "old", T + 500);
+    launch(c, store, T + 11000);
+    CHECK(c.local.photos[n] == "front3");
+    Dev d("dddd", "ios");
+    writePhoto(d, n2, "second", T + 12000);
+    launch(d, store, T + 12500);
+    launch(a, store, T + 13000);
+    CHECK(a.local.photos[n2] == "second" && a.local.photos[n] == "front3");
+
+    // the record and the memory of the last sync, a removal among them
+    DeviceRecord r;
+    r.id = "x";
+    r.photos[n] = PhotoRec{ 5, std::string("\0\x89PNG", 5) };
+    r.photos[n2] = PhotoRec{ 6, std::string() };
+    DeviceRecord p;
+    CHECK(recordParse(recordText(r), &p));
+    CHECK(p.photos[n].data == r.photos[n].data && p.photos[n].t == 5);
+    CHECK(p.photos.count(n2) && p.photos[n2].data.empty() && p.photos[n2].t == 6);
+    Baseline bl;
+    bl.photoHash[n] = "-";
+    bl.photoHash[n2] = hashText("x");
+    Baseline q;
+    CHECK(baselineParse(baselineText(bl), &q) && q.photoHash[n] == "-" && q.photoHash[n2] == hashText("x"));
+    CHECK(isPhotoName(n) && isPhotoName("photos/player4.png") && !isPhotoName("photos/player5.png") &&
+          !isPhotoName("player1.png") && !isPhotoName("photos/player1.png.sync-tmp") && !isPhotoName("photos/x/player1.png"));
+}
+
 static void testRecordText()
 {
     DeviceRecord r;
@@ -375,8 +466,16 @@ int main(int argc, char **argv)
         testChangesAndClocks();
         testKindSwitch();
         testSaves();
+        testPhotos();
         if (s_fail) return 1;
         printf("sync core: ok\n");
+        return 0;
+    }
+    // the game saved a file (gevrSyncFileSaved's work, as config.c and gevr_photo.c call it): its push follows
+    if (argc >= 5 && !strcmp(argv[1], "saved")) {
+        gsync::launchAt(argv[2], argv[3], gameDir());
+        gsync::fileSaved(argv[4]);
+        std::this_thread::sleep_for(std::chrono::milliseconds(3000));   // it gathers for 1.5 s, then uploads
         return 0;
     }
     if (argc >= 4 && (!strcmp(argv[1], "launch") || !strcmp(argv[1], "push"))) {

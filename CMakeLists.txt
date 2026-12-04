@@ -454,7 +454,7 @@ list(FILTER SRC_PORT EXCLUDE REGEX ".*(preprocess|pdmain|pdsched|communityart|mp
 # GoldenEye. port/src/gevr_romload.c stands in for them; see that file for what
 # a GoldenEye replacement has to do.
 list(FILTER SRC_PORT EXCLUDE REGEX "port/src/(romdata|mod)\.c$")
-# port/vr/vr_pause_menu.cpp added 2026-10-03; port/vr/vr_screen.cpp added 2026-09-20; gevr_setup.c 2026-09-20; port/fast3d/gevr_texpack.cpp 2026-09-25; port/vr/vr_haptics.cpp 2026-09-29; src/game/gevr_heldgun.c 2026-10-04; port/src/gevr_gex.c, gevr_gexmodel.c, gevr_pdanim.c 2026-10-04; src/game/gevr_bot.c, gevr_sndpath.c 2026-10-07; port/src/gevr_bodyslot.c, src/game/gevr_bodyslots.c 2026-10-08; port/src/gevr_touch_model_data.c, src/game/gevr_touch.c 2026-10-09; port/src/gevr_bean.c, gevr_bean_load.c, gevr_bean_tex.c, gevr_bean_logic.c, gevr_bean_world.c 2026-10-11; port/src/gevr_romlayout.c, gevr_romcampaign.c 2026-10-11; port/src/gevr_speedboat.c, src/game/gevr_dam_boat.c 2026-10-11; port/src/gevr_bean_folder.c, gevr_bean_font.c, gevr_bean_images.c 2026-10-11; port/src/gevr_bean_import.c 2026-10-12; port/src/gevr_bean_ce.c 2026-10-19; src/game/gevr_footsteps.c 2026-11-16; port/src/gevr_beanmag.c 2026-11-18; port/src/gevr_n64mag.c 2026-11-21; port/src/gevr_romimport.c 2026-11-26 (touching this line makes the glob re-run)
+# port/vr/vr_pause_menu.cpp added 2026-10-03; port/vr/vr_screen.cpp added 2026-09-20; gevr_setup.c 2026-09-20; port/fast3d/gevr_texpack.cpp 2026-09-25; port/vr/vr_haptics.cpp 2026-09-29; src/game/gevr_heldgun.c 2026-10-04; port/src/gevr_gex.c, gevr_gexmodel.c, gevr_pdanim.c 2026-10-04; src/game/gevr_bot.c, gevr_sndpath.c 2026-10-07; port/src/gevr_bodyslot.c, src/game/gevr_bodyslots.c 2026-10-08; port/src/gevr_touch_model_data.c, src/game/gevr_touch.c 2026-10-09; port/src/gevr_bean.c, gevr_bean_load.c, gevr_bean_tex.c, gevr_bean_logic.c, gevr_bean_world.c 2026-10-11; port/src/gevr_romlayout.c, gevr_romcampaign.c 2026-10-11; port/src/gevr_speedboat.c, src/game/gevr_dam_boat.c 2026-10-11; port/src/gevr_bean_folder.c, gevr_bean_font.c, gevr_bean_images.c 2026-10-11; port/src/gevr_bean_import.c 2026-10-12; port/src/gevr_bean_ce.c 2026-10-19; src/game/gevr_footsteps.c 2026-11-16; port/src/gevr_beanmag.c 2026-11-18; port/src/gevr_n64mag.c 2026-11-21; port/src/gevr_romimport.c 2026-11-26; port/src/gevr_photo.c, gevr_photohead.c 2026-12-04 (touching this line makes the glob re-run)
 # src/game/gevr_ally.c added 2026-10-17 (refresh the game source glob).
 # port/src/gevr_pull.c, src/game/gevr_forcepull.c added 2026-11-05 (force pull).
 # src/game/gevr_thirdperson.c added 2026-11-05 (third person, #230).
@@ -493,7 +493,7 @@ if(GEVR_MOBILE)
   list(APPEND SRC_PORT_CXX
     "${CMAKE_SOURCE_DIR}/port/vr/vr_settings.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_screen.cpp"
-    "${CMAKE_SOURCE_DIR}/port/vr/vr_launcher.cpp"
+    "${CMAKE_SOURCE_DIR}/port/vr/vr_menus.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_friends.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_ghosts.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_discord.cpp"
@@ -524,7 +524,7 @@ if(GEVR_PC)
   list(APPEND SRC_PORT_CXX "${CMAKE_SOURCE_DIR}/port/vr/vr_screen.cpp")
   # the Quest's launcher and friends list in the window (port/pc/pc_launcher.cpp)
   list(APPEND SRC_PORT_CXX
-    "${CMAKE_SOURCE_DIR}/port/vr/vr_launcher.cpp"
+    "${CMAKE_SOURCE_DIR}/port/vr/vr_menus.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_friends.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_ghosts.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_discord.cpp"
@@ -884,7 +884,7 @@ if(GEVR_PC)
       -sMODULARIZE=1
       -sEXPORT_NAME=createGevrModule
       "-sEXPORTED_RUNTIME_METHODS=['callMain','FS','IDBFS','ccall','cwrap','UTF8ToString','stringToUTF8','lengthBytesUTF8','HEAPU8','HEAPU32','HEAP16']"
-      "-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_gevrWebAudioInfo','_gevrWebMenuMode','_gevrWebOnRomReady','_gevrWebSetJoinCode','_gevrWebSetWatchCode','_gevrWebNetPush','_gevrWebNetState','_gevrWebNetSdp','_gevrWebLobbyPushEvent','_gevrWebSpecPush']"
+      "-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_gevrWebAudioInfo','_gevrWebMenuMode','_gevrWebOnRomReady','_gevrWebSetJoinCode','_gevrWebSetWatchCode','_gevrWebNetPush','_gevrWebNetState','_gevrWebNetSdp','_gevrWebLobbyPushEvent','_gevrWebSpecPush','_gevrWebType']"
       "SHELL:--preload-file \"${CMAKE_SOURCE_DIR}/port/pc/package/gevr_logo.rgba@/gevr_logo.rgba\""
       "SHELL:--preload-file \"${CMAKE_SOURCE_DIR}/port/pc/package/gevr_icon.rgba@/gevr_icon.rgba\""
     )

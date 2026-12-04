@@ -2,7 +2,7 @@
 #define GEVR_ONLINE_H
 
 /*
- * The online engine (port/vr/vr_launcher.cpp gevrOnlineTick): the lobby
+ * The online engine (port/vr/vr_menus.cpp gevrOnlineTick): the lobby
  * service's list, Quick Play, hosting and a join by code, and the ICE
  * exchange until a match is joined. The launcher's Online pages and the
  * game's Online folder (src/game/gevr_online.c, docs/in-game-launcher.md)
@@ -39,6 +39,8 @@ void gevrOnlineListRefresh(void);
 void gevrOnlineQuickPlay(void);
 /* hosting, into the match: the pre-match lobby, Horde's setup break or co-op's missions */
 void gevrOnlineHost(void);
+/* Practice: a deathmatch against bots on this machine (the saved choices), into the match; 0 failed */
+int gevrOnlinePractice(void);
 /* a lobby's code, to play or to watch */
 void gevrOnlineJoinCode(const char *code, int spectate);
 /* a listed game (gevrOnlineGameGet), to play or to watch: its code joined, or for another

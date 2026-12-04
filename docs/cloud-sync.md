@@ -271,7 +271,7 @@ and a handoff both ways, and it can't be tried end to end on a simulator.
 - `.gevr-sync/` also holds `files-mine.txt`, `files-state.txt`, `ready/`,
   `work/`, `packs.txt`, `name.txt` and `use-save.txt`.
 - Hooks: main.c (launch), config.c and vr_settings.cpp (settings written),
-  libultra.c (EEPROM written), vr_launcher.cpp (the note under START, the
+  libultra.c (EEPROM written), vr_menus.cpp (the note under START, the
   progress bar, the ROM list after a ROM came, gevrSyncKick when a ROM is
   chosen), gevr_bean_import.c (gevrSyncKick after a pack import).
 - Builds: PC flat and VR, Linux, Apple (port/pc globbed), Quest and Frame

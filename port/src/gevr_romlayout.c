@@ -805,7 +805,127 @@ uint32_t gevrRomAiListLength(const uint8_t *code, uint32_t max)
 	return 0;
 }
 
+/* Eight characters as hex (upper case, as the hack spells them), -1 if they are not */
+static int64_t gevrHex8(const uint8_t *s)
+{
+	int64_t v = 0;
+	int i;
+
+	for (i = 0; i < 8; i++) {
+		const uint8_t c = s[i];
+
+		if (c >= '0' && c <= '9') {
+			v = v << 4 | (c - '0');
+		} else if (c >= 'A' && c <= 'F') {
+			v = v << 4 | (c - 'A' + 10);
+		} else {
+			return -1;
+		}
+	}
+	return v;
+}
+
+static void gevrPutHex(uint8_t *s, uint32_t v, int digits)
+{
+	static const char hex[] = "0123456789ABCDEF";
+	int i;
+
+	for (i = digits - 1; i >= 0; i--, v >>= 4) {
+		s[i] = (uint8_t)hex[v & 15];
+	}
+}
+
+/* "+Rxx": two hex characters */
+static int gevrHexLabel(const uint8_t *s)
+{
+	const uint8_t text[8] = { '0', '0', '0', '0', '0', '0', s[0], s[1] };
+
+	return (int)gevrHex8(text);
+}
+
+/*
+ * One Tomorrow Never Dies 64 hook (2B FB-FE) at code, its PRINT's text at
+ * text (n characters), both moved to where the list now writes. Rewrites them
+ * in place when they are the game's (gevrRomAiPrepareSetup).
+ */
+enum { GEVR_HOOK_DROP, GEVR_HOOK_KEEP, GEVR_HOOK_GOTO };
+
+static int gevrTndHookKeep(uint8_t *code, uint8_t *text, uint32_t n,
+		const struct gevrRomSetupRecords *recs)
+{
+	int64_t base, off, v;
+	uint8_t op;
+
+	/* 2B FC "ii": item ii is taken from Bond (City's tank shells); "ff" takes all */
+	if (code[1] == 0xfc) {
+		const uint8_t hex[8] = { '0', '0', '0', '0', '0', '0', text[0], n >= 2 ? text[1] : 0 };
+		const int64_t item = n == 2 ? gevrHex8(hex) : -1;
+
+		if (item < 0) {
+			return GEVR_HOOK_DROP;
+		}
+		if (item != 0xff) {
+			gevrPutHex(text, (uint32_t)gevrRomItemHost((int)item) & 0xff, 2);
+		}
+		return GEVR_HOOK_KEEP;
+	}
+	/* 2B FE "AAAAAAAA+Poooooooo+<op>vvvvvvvv...": one pointer step, the two the game's */
+	if (code[1] != 0xfe || n < 28 || (base = gevrHex8(text)) < 0
+			|| text[8] != '+' || text[9] != 'P' || (off = gevrHex8(text + 10)) < 0
+			|| text[18] != '+' || (v = gevrHex8(text + 20)) < 0) {
+		return GEVR_HOOK_DROP;
+	}
+	op = text[19];
+	/* g_CurrentPlayer->hands[0].weaponnum: Party's bouncer (#400) */
+	if (base == 0x8007a0b0 && off == 0x870 && op == 'E' && n == 32
+			&& text[28] == '+' && text[29] == 'R' && gevrHexLabel(text + 30) >= 0) {
+		gevrPutHex(text + 20, (uint32_t)gevrRomItemHost((int)v), 8);
+		return GEVR_HOOK_KEEP;
+	}
+	/* g_CurrentSetup's objects: a record by its offset */
+	if (base == 0x80075d0c && recs && recs->file && recs->start && recs->count) {
+		const uint64_t at = (uint64_t)recs->start[0] + (uint64_t)off;
+		uint32_t i;
+
+		for (i = 0; i < recs->count; i++) {
+			const uint32_t start = recs->start[i];
+			const uint32_t field = (uint32_t)(at - start);
+
+			if (at < start || at >= recs->start[i + 1]) {
+				continue;
+			}
+			/* its header (model, pad): true of the file, so decided here */
+			if (op == 'E' && field + 4 <= 12 && n == 32 && text[28] == '+' && text[29] == 'R'
+					&& gevrHexLabel(text + 30) >= 0 && start + field + 4 <= recs->size) {
+				const uint8_t *w = recs->file + start + field;
+				const uint32_t word = (uint32_t)w[0] << 24 | (uint32_t)w[1] << 16 | (uint32_t)w[2] << 8 | w[3];
+
+				if (word != (uint32_t)v) {
+					return GEVR_HOOK_DROP;
+				}
+				code[0] = 0x00;   /* GotoNext */
+				code[1] = (uint8_t)gevrHexLabel(text + 30);
+				return GEVR_HOOK_GOTO;
+			}
+			/* a float added to or taken from runtime_pos, which GoldenEye draws it from */
+			if ((op == 'A' || op == 'S') && n >= 29 && text[28] == 'F'
+					&& (field == 0x58 || field == 0x5c || field == 0x60) && i <= 0xffff) {
+				gevrPutHex(text + 10, i << 8 | field, 8);
+				return GEVR_HOOK_KEEP;
+			}
+			return GEVR_HOOK_DROP;
+		}
+	}
+	return GEVR_HOOK_DROP;
+}
+
 uint32_t gevrRomAiPrepare(uint8_t *code, uint32_t len, int dropHooks)
+{
+	return gevrRomAiPrepareSetup(code, len, dropHooks, NULL);
+}
+
+uint32_t gevrRomAiPrepareSetup(uint8_t *code, uint32_t len, int dropHooks,
+		const struct gevrRomSetupRecords *recs)
 {
 	uint32_t r = 0;
 	uint32_t w = 0;
@@ -822,6 +942,23 @@ uint32_t gevrRomAiPrepare(uint8_t *code, uint32_t len, int dropHooks)
 		}
 		if (dropHooks && code[r] == 0x2b && n >= 2
 				&& code[r + 1] >= 0xfb && code[r + 1] <= 0xfe) {
+			uint32_t pn = 0;
+			int kept;
+
+			if (r + n < len && code[r + n] == 0xad) {
+				pn = gevrAiLen(code, len, r + n);
+				if (!pn || r + n + pn > len) {
+					pn = 0;
+				}
+			}
+			if (pn) {
+				/* the hook and its PRINT, moved first: the text is edited where it now is */
+				memmove(code + w, code + r, n + pn);
+				kept = gevrTndHookKeep(code + w, code + w + n + 1, pn - 2, recs);
+				w += kept == GEVR_HOOK_KEEP ? n + pn : kept == GEVR_HOOK_GOTO ? 2 : 0;
+				r += n + pn;
+				continue;
+			}
 			drop = 1;
 		}
 		if (!drop) {

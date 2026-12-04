@@ -12,6 +12,8 @@
 #include "gevr_spectator.h"
 #include <string.h>
 #include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <ctype.h>
 #include <SDL.h>
 #include <PR/ultratypes.h>
@@ -386,10 +388,10 @@ extern s32 gevrWeaponPanelLeft;            /* bondview2.c, issue #56: the left h
 extern s32 gevrLeftPanelAvailable(void);
 extern void gevrCycleHandWeapon(s32 hand, s32 dir);
 #define GEVR_WEAPON_PANEL_HOLD_MS 350
-extern void gevrRestartToLauncher(void);   /* vr_launcher.cpp */
+extern void gevrRestartToTitle(void);   /* vr_menus.cpp */
 /* src/game/gevr_speedrun.c (#280): restart this solo mission; 1 if it will */
 extern s32 gevrSpeedrunRestartRequest(void);
-extern void gevrLobbySessionStopped(void); /* vr_launcher.cpp: leave the online game */
+extern void gevrLobbySessionStopped(void); /* vr_menus.cpp: leave the online game */
 extern bool netIsActive(void);
 extern s32 gevrDualWielding(void);
 extern int VrMotionThrowing;
@@ -1713,6 +1715,10 @@ static void inputOnlineTickDropIn(void)
     /* the pre-match lobby takes a new pad's START as a match does: its seat gets a folder */
     if (stage == LEVELID_TITLE ? !gevrInMatchLobby() : gevrNativePauseOpen()) {   /* the lobby's window is always up */
         for (s32 k = 0; k < INPUT_MAX_CONTROLLERS; ++k) s_onlinePadHeld[k] = 0;
+        /* the menus' clicks and keys are not the keyboard playing: a pad player who
+         * clicked the pause window (Restart match) pauses with START again, not a
+         * second player joining (2026-12-03) */
+        s_onlineOwnBase = s_ownPresses;
     } else {
         for (s32 k = 0; k < INPUT_MAX_CONTROLLERS; ++k) {
             SDL_GameController *pad = pads[k];
@@ -4671,6 +4677,15 @@ void inputUpdate(void)
 #endif
         // inputUpdateMouse(); Removed for VR
     }
+#if defined(GEVR_PC) && !defined(GEVR_PC_FLAT)
+    /* a headset build (PC VR, Vision Pro) has no flat window's mouse to give
+     * a test script: its clock, keys, pads and text run here */
+    if (pcTestInputActive()) {
+        s32 dx = 0, dy = 0, lock = -1;
+        u32 b = 0;
+        pcTestInputFrame(&dx, &dy, &b, &lock);
+    }
+#endif
 }
 
 s32 inputControllerConnected(s32 idx)
@@ -6476,12 +6491,65 @@ s32 inputGetLastKey(void)
     return lastKey;
 }
 
-void inputStartTextInput(void)
+#ifdef GEVR_VISIONOS
+extern void vosKeyboardOpen(const char *text, int multiline);   /* port/visionos/VosApp.swift */
+extern void vosKeyboardClose(void);
+#endif
+#ifdef GEVR_WEB
+extern void gevrWebKeyboard(int on, const char *text);   /* port/web/web_host.c */
+#endif
+
+static s32 s_keyboardShown;
+
+s32 inputKeyboardShown(void)
 {
+    return s_keyboardShown;
+}
+
+void inputKeyboardShow(s32 on, const char *text, s32 multiline)
+{
+    s_keyboardShown = on;
+#ifdef GEVR_VISIONOS
+    if (on) vosKeyboardOpen(text ? text : "", multiline);
+    else vosKeyboardClose();
+#else
+    (void)multiline;
+    if (on) SDL_StartTextInput();
+    else SDL_StopTextInput();
+#endif
+#ifdef GEVR_WEB
+    gevrWebKeyboard(on, text ? text : "");
+#endif
+}
+
+/* the whole text a keyboard window sent (inputTextReplace), taken by inputTextHandler; that
+ * window's thread is not the game's */
+static SDL_mutex *s_textLock;
+static char s_textWhole[64];
+static s32 s_textWholePending, s_textSubmit;
+
+void inputTextReplace(const char *utf8, s32 submit)
+{
+    if (!s_textLock) return;
+    SDL_LockMutex(s_textLock);
+    if (utf8) {
+        snprintf(s_textWhole, sizeof(s_textWhole), "%s", utf8);
+        s_textWholePending = 1;
+    }
+    if (submit) s_textSubmit = 1;
+    SDL_UnlockMutex(s_textLock);
+}
+
+void inputStartTextInput(const char *text)
+{
+    if (!s_textLock) s_textLock = SDL_CreateMutex();
+    SDL_LockMutex(s_textLock);
+    s_textWholePending = s_textSubmit = 0;
+    SDL_UnlockMutex(s_textLock);
     s_textTail = s_textHead;
     lastKey = 0;
     textInput = 1;
-    SDL_StartTextInput();
+    inputKeyboardShow(1, text, 0);
 }
 
 void inputClearLastTextChar(void)
@@ -6508,6 +6576,24 @@ static inline s32 filterChar(const char ch)
 s32 inputTextHandler(char *out, const u32 outSize, s32 *curCol, s32 oskCharsOnly)
 {
     const s32 ctrlHeld = inputGetKeyModState() & KM_CTRL;
+
+    if (s_textLock) {   /* a keyboard window's whole text, then its Return */
+        s32 submit;
+        SDL_LockMutex(s_textLock);
+        if (s_textWholePending) {
+            s32 n = 0;
+            for (const char *c = s_textWhole; *c && n < (s32)outSize - 1; c++) {
+                if (oskCharsOnly ? filterChar(*c) : isprint((u8)*c)) out[n++] = *c;
+            }
+            out[n] = '\0';
+            *curCol = n;
+            s_textWholePending = 0;
+        }
+        submit = s_textSubmit;
+        s_textSubmit = 0;
+        SDL_UnlockMutex(s_textLock);
+        if (submit) return out[0] && *curCol ? 1 : -1;
+    }
 
     if (!ctrlHeld) {
         char chr;
@@ -6561,6 +6647,32 @@ void inputClearClipboard(void)
     }
 }
 
+/* the system's clipboard gets text (a lobby's code): the browser's on the web, which
+ * SDL's does not reach (web_host.c gevrWebCopyText: navigator.clipboard) */
+void inputCopyText(const char *text)
+{
+    const char *testFile = getenv("GEVR_TEST_CLIPBOARD");   /* a test's: the owner's clipboard left alone */
+
+    if (text == NULL || text[0] == 0) return;
+    if (testFile != NULL && testFile[0])
+    {
+        FILE *f = fopen(testFile, "wb");
+
+        if (f != NULL)
+        {
+            fputs(text, f);
+            fclose(f);
+        }
+        return;
+    }
+#ifdef GEVR_WEB
+    extern void gevrWebCopyText(const char *text);
+    gevrWebCopyText(text);
+#else
+    SDL_SetClipboardText(text);
+#endif
+}
+
 const char *inputGetClipboard(void)
 {
     if (!clipboardText) {
@@ -6580,7 +6692,7 @@ const char *inputGetClipboard(void)
 
 void inputStopTextInput(void)
 {
-    SDL_StopTextInput();
+    inputKeyboardShow(0, NULL, 0);
     textInput = 0;
 }
 

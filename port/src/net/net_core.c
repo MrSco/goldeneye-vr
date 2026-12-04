@@ -33,6 +33,9 @@
 #include "system.h"
 #include "gevr_house_level.h"   /* "Your House": a scan to play in */
 #include "gevr_romlayout.h"   /* the campaign: the content check and co-op in a hack (gevrCampaignCoop) */
+#include "gevr_photo.h"       /* players' photos (step 6c): packed to send, set as they arrive */
+#include "gevr_photohead.h"   /* gevrPhotoShared: what of a seat's photos goes */
+#include "net_photo.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -121,6 +124,12 @@ typedef struct {
 static int s_local_desired_count = 1;
 static int s_local_count = 1;
 static int s_local_slots[GEVR_MAX_LOCAL_PLAYERS] = { 0, -1, -1, -1 };
+static int s_look_asked[GEVR_MAX_LOCAL_PLAYERS] = { -1, -1, -1, -1 };   /* netSyncLocalLooks: the look each seat last asked for */
+struct netbuf;
+static void netReceiveLobbyLook(ENetPeer *peer, int slot_id, struct netbuf *buf, size_t size);
+static void netSyncLocalLooks(void);
+static void netReceiveLobbyPhoto(ENetPeer *peer, int slot_id, const uint8_t *data, size_t size);
+static void netPhotoResetAll(void);
 static NetLocalSeatConfig s_local_seat_cfg[GEVR_MAX_LOCAL_PLAYERS];
 static char s_local_guest_notice[96];
 
@@ -493,6 +502,10 @@ void netHostEqualizationText(char *text, unsigned size)
             used += snprintf(text+used,size-used," P%d=%ums",i+1,netGetSlotHostDelayMs(i));
 }
 
+static void netCatchReset(void);
+static void netCtfReset(void);
+static void netSndReset(void);
+static void netBroadcastBuf(struct netbuf *buf, uint8_t channel, uint32_t flags, ENetPeer *except);
 /* Reset at the actual warmup -> match boundary, after every player has loaded.
  * A late join's in-progress snapshot must retain the existing round scores. */
 static void netTransitionRoundPhase(NetPhase phase)
@@ -510,7 +523,7 @@ static void netTransitionRoundPhase(NetPhase phase)
         }
         s_round.departed_score[0]=s_round.departed_score[1]=0;
     }
-    if (phase != s_phase) netClearHostHits();
+    if (phase != s_phase) { netClearHostHits(); netCatchReset(); netCtfReset(); netSndReset(); }
     s_phase=phase;
 }
 
@@ -527,6 +540,7 @@ static int netConfigSlots(const NetMatchConfig *c) {
 }
 
 static bool netUpdateBots(bool next_round);
+static bool netBalanceSides(void);
 /*
  * The health a lobby slot will play with (protocol 29, net_rules.h): its own
  * or the host's pick, else the match's. Deathmatch only: co-op's difficulty
@@ -544,6 +558,7 @@ static void netRetireWatchers(void);
 static void netLatchRoundSettings(void) {
     netRetireWatchers();   /* a player who asked to watch does from the next round */
     netAdmitWatchers();    /* a watcher who readied plays the next round, room allowing */
+    netBalanceSides();     /* the sides even before the bots fill them */
     netUpdateBots(true);   /* the next round's bots, before its roster is frozen */
     s_round.config = s_lobby_state.config;
     if (netModePve(s_round.config.mode)) {
@@ -625,7 +640,389 @@ int netActiveDualWield(void) { return netIsActive() ? s_round.config.dual_wield 
  * makes the pair. Not in the missions (co-op, Horde): the original gives ammo
  * there, and a pair only from linked guns (bondinv.c bondinvAddWeaponByProp, #365). */
 int netActiveCopiesPair(void) { return netActiveDualWield() && !netModePve(s_round.config.mode); }
+/* Gun Game (net_match.c's ladder): the round plays it */
+int netGunGameActive(void) {
+    return netIsActive() && s_state == NET_STATE_INGAME && !s_round.lobby && s_round.config.mode == NET_MODE_DEATHMATCH &&
+           s_round.config.scenario == NET_SCENARIO_GUN_GAME;
+}
+/* Oddjob Hats: the round plays it, so its throwing knives draw as Oddjob's hat
+ * (gevr_oddjobhat.c), in every view of it, a spectator's too */
+int netOddjobHatsActive(void) {
+    return netIsActive() && s_state == NET_STATE_INGAME && !s_round.lobby && s_round.config.mode == NET_MODE_DEATHMATCH &&
+           s_round.config.scenario == NET_SCENARIO_ODDJOB_HATS;
+}
+/*
+ * Catch Oddjob (net_rules.h): the host's round, which every machine plays by.
+ * The host decides it (gevr_catch.c gevrCatchHostTick: who is Oddjob, caught,
+ * escaped) and sends it on each change and every two seconds, so a late
+ * joiner has it within two; the clock goes as milliseconds left, so no
+ * machine's own clock matters. The escapes are points (mpmenu.c
+ * get_points_for_mp_player); a catch is a kill, which is synced already.
+ */
+static struct {
+    uint16_t round;
+    uint8_t oddjob, result, catcher;
+    uint8_t escapes[GEVR_MAX_PLAYERS];
+    uint64_t end_us;       /* this machine's clock at the round's end */
+    uint64_t sent_us;      /* the host: its last send */
+} s_catch = { .oddjob = NET_CATCH_NONE, .catcher = NET_CATCH_NONE };
+static void netCatchReset(void) {
+    memset(&s_catch, 0, sizeof(s_catch));
+    s_catch.oddjob = s_catch.catcher = NET_CATCH_NONE;
+}
+int netCatchScenario(void) {
+    return netIsActive() && s_state == NET_STATE_INGAME && !s_round.lobby && s_round.config.mode == NET_MODE_DEATHMATCH &&
+           s_round.config.scenario == NET_SCENARIO_CATCH_ODDJOB;
+}
+/* the rounds run while the match is on (not in its warmup) */
+int netCatchPlaying(void) { return netCatchScenario() && s_phase == NET_PHASE_IN_PROGRESS; }
+int netCatchOddjob(void) { return netCatchScenario() ? s_catch.oddjob : NET_CATCH_NONE; }
+int netCatchRound(void) { return s_catch.round; }
+int netCatchResult(int *catcher) { if (catcher) *catcher = s_catch.catcher == NET_CATCH_NONE ? -1 : s_catch.catcher; return s_catch.result; }
+int netCatchEscapes(int slot) { return netCatchScenario() && slot >= 0 && slot < GEVR_MAX_PLAYERS ? s_catch.escapes[slot] : 0; }
+int netCatchMsLeft(void) {
+    const uint64_t now = sysGetMicroseconds();
+    if (netCatchOddjob() == NET_CATCH_NONE || s_catch.end_us <= now) return 0;
+    return (int)((s_catch.end_us - now) / 1000);
+}
+int netCatchMsIn(void) {
+    const int left = netCatchMsLeft();
+    return netCatchOddjob() == NET_CATCH_NONE ? 0 : (int)NET_CATCH_ROUND_MS - (left > 0 ? left : 0);
+}
+int netCatchHeadStart(void) { return netCatchOddjob() != NET_CATCH_NONE && netCatchMsIn() < (int)NET_CATCH_HEAD_START_MS; }
+static void netCatchSend(void) {
+    if (!netIsHost() || s_state != NET_STATE_INGAME) return;
+    u8 raw[32];
+    struct netbuf buf = { .data = raw, .size = sizeof(raw) };
+    netbufStartWrite(&buf);
+    netbufWriteU32(&buf, GEVR_NET_MAGIC);
+    netbufWriteU16(&buf, GEVR_NET_VERSION);
+    netbufWriteU8(&buf, NET_MSG_CATCH_STATE);
+    netbufWriteU8(&buf, (uint8_t)s_host_slot);
+    netbufWriteU16(&buf, s_catch.round);
+    netbufWriteU8(&buf, s_catch.oddjob);
+    netbufWriteU8(&buf, s_catch.result);
+    netbufWriteU8(&buf, s_catch.catcher);
+    netbufWriteU32(&buf, (uint32_t)netCatchMsLeft());
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) netbufWriteU8(&buf, s_catch.escapes[i]);
+    netBroadcastBuf(&buf, NET_CHAN_RELIABLE, ENET_PACKET_FLAG_RELIABLE, NULL);
+    s_catch.sent_us = sysGetMicroseconds();
+}
+static void netCatchReceive(ENetPeer *peer, struct netbuf *buf) {
+    if (netIsHost() || peer != s_server_peer || s_state != NET_STATE_INGAME) return;
+    const uint16_t round = netbufReadU16(buf);
+    const uint8_t oddjob = netbufReadU8(buf), result = netbufReadU8(buf), catcher = netbufReadU8(buf);
+    const uint32_t ms = netbufReadU32(buf);
+    uint8_t escapes[GEVR_MAX_PLAYERS];
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) escapes[i] = netbufReadU8(buf);
+    if (buf->error || netbufReadLeft(buf) || ms > NET_CATCH_ROUND_MS || result > NET_CATCH_RESULT_DOWN ||
+        (oddjob != NET_CATCH_NONE && oddjob >= GEVR_MAX_PLAYERS) || (catcher != NET_CATCH_NONE && catcher >= GEVR_MAX_PLAYERS)) return;
+    if (round != s_catch.round || oddjob != s_catch.oddjob)
+        NET_LOG("catch: round %u, slot %d is Oddjob (%u ms)", round, oddjob == NET_CATCH_NONE ? -1 : oddjob, ms);
+    s_catch.round = round;
+    s_catch.oddjob = oddjob;
+    s_catch.result = result;
+    s_catch.catcher = catcher;
+    memcpy(s_catch.escapes, escapes, sizeof(escapes));
+    s_catch.end_us = sysGetMicroseconds() + (uint64_t)ms * 1000;
+}
+/* The host (gevr_catch.c): a new round with this Oddjob, after the last one's result */
+void netCatchHostRound(int oddjob, int result, int catcher) {
+    if (!netIsHost()) return;
+    const int last = s_catch.oddjob < GEVR_MAX_PLAYERS ? s_catch.oddjob : -1;
+    if (result == NET_CATCH_RESULT_ESCAPED && last >= 0 && s_catch.escapes[last] < 255) s_catch.escapes[last]++;
+    s_catch.result = (uint8_t)result;
+    s_catch.catcher = catcher >= 0 && catcher < GEVR_MAX_PLAYERS ? (uint8_t)catcher : NET_CATCH_NONE;
+    s_catch.oddjob = oddjob >= 0 && oddjob < GEVR_MAX_PLAYERS ? (uint8_t)oddjob : NET_CATCH_NONE;
+    if (s_catch.oddjob != NET_CATCH_NONE) s_catch.round++;
+    s_catch.end_us = s_catch.oddjob == NET_CATCH_NONE ? 0 : sysGetMicroseconds() + (uint64_t)NET_CATCH_ROUND_MS * 1000;
+    NET_LOG("catch: round %u, slot %d is Oddjob (last: slot %d, result %d, catcher %d, escapes %d)", s_catch.round,
+            oddjob, last, result, catcher, last >= 0 ? s_catch.escapes[last] : 0);
+    netCatchSend();
+}
+/* The host, each frame: the state again every two seconds (a late joiner's) */
+void netCatchHostKeepSending(void) {
+    if (netIsHost() && netCatchScenario() && sysGetMicroseconds() - s_catch.sent_us > 2000000) netCatchSend();
+}
+/*
+ * Capture the flag (net_ctf.h): the host's flags and score, which every
+ * machine plays by. The host steps the rules with the players as it has them
+ * (gevr_ctf.c, on its own player's tick) and sends the state on each change
+ * and every two seconds; a carried flag's place on screen is its carrier's
+ * (gevr_ctf.c), so the message need not follow him. The score is the sides'
+ * captures (netTeamScore).
+ */
+static NetCtfState s_ctf;
+static uint64_t s_ctf_sent_us, s_ctf_step_us;
+static void netCtfReset(void) {
+    netCtfClear(&s_ctf);
+    s_ctf_sent_us = s_ctf_step_us = 0;
+}
+int netCtfScenario(void) {
+    return netIsActive() && s_state == NET_STATE_INGAME && !s_round.lobby && s_round.config.mode == NET_MODE_DEATHMATCH &&
+           s_round.config.scenario == NET_SCENARIO_CTF;
+}
+/* the flags are in play while the match is on (not in its warmup) */
+int netCtfPlaying(void) { return netCtfScenario() && s_phase == NET_PHASE_IN_PROGRESS; }
+const NetCtfState *netCtfState(void) { return &s_ctf; }
+static const char *const s_ctf_event_words[] = { "-", "took", "dropped", "returned", "CAPTURED", "went home:" };
+static void netCtfLogEvent(const char *who) {
+    if (s_ctf.ev == NET_CTF_EV_NONE || s_ctf.ev > NET_CTF_EV_WENT_HOME) return;
+    NET_LOG("ctf%s: event %u: slot %d %s the %s flag (score %u-%u)", who, s_ctf.seq,
+            s_ctf.ev_slot == NET_CTF_NONE ? -1 : s_ctf.ev_slot, s_ctf_event_words[s_ctf.ev],
+            s_ctf.ev_flag == 0 ? "red" : "blue", s_ctf.captures[0], s_ctf.captures[1]);
+}
+static void netCtfSend(void) {
+    if (!netIsHost() || s_state != NET_STATE_INGAME) return;
+    u8 raw[128];
+    struct netbuf buf = { .data = raw, .size = sizeof(raw) };
+    netbufStartWrite(&buf);
+    netbufWriteU32(&buf, GEVR_NET_MAGIC);
+    netbufWriteU16(&buf, GEVR_NET_VERSION);
+    netbufWriteU8(&buf, NET_MSG_CTF_STATE);
+    netbufWriteU8(&buf, (uint8_t)s_host_slot);
+    netbufWriteU8(&buf, s_ctf.bases);
+    for (int t = 0; t < 2; t++)
+        for (int k = 0; k < 3; k++) netbufWriteF32(&buf, s_ctf.base[t][k]);
+    for (int f = 0; f < 2; f++) {
+        netbufWriteU8(&buf, s_ctf.flag[f].state);
+        netbufWriteU8(&buf, s_ctf.flag[f].carrier);
+        for (int k = 0; k < 3; k++) netbufWriteF32(&buf, s_ctf.flag[f].pos[k]);
+        netbufWriteU32(&buf, s_ctf.flag[f].back_ms);
+    }
+    for (int t = 0; t < 2; t++) netbufWriteU16(&buf, s_ctf.captures[t]);
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) netbufWriteU8(&buf, s_ctf.caps[i]);
+    netbufWriteU16(&buf, s_ctf.seq);
+    netbufWriteU8(&buf, s_ctf.ev);
+    netbufWriteU8(&buf, s_ctf.ev_slot);
+    netbufWriteU8(&buf, s_ctf.ev_flag);
+    netBroadcastBuf(&buf, NET_CHAN_RELIABLE, ENET_PACKET_FLAG_RELIABLE, NULL);
+    s_ctf_sent_us = sysGetMicroseconds();
+}
+static void netCtfReceive(ENetPeer *peer, struct netbuf *buf) {
+    if (netIsHost() || peer != s_server_peer || s_state != NET_STATE_INGAME) return;
+    NetCtfState in;
+    netCtfClear(&in);
+    in.bases = netbufReadU8(buf);
+    for (int t = 0; t < 2; t++)
+        for (int k = 0; k < 3; k++) in.base[t][k] = netbufReadF32(buf);
+    for (int f = 0; f < 2; f++) {
+        in.flag[f].state = netbufReadU8(buf);
+        in.flag[f].carrier = netbufReadU8(buf);
+        for (int k = 0; k < 3; k++) in.flag[f].pos[k] = netbufReadF32(buf);
+        in.flag[f].back_ms = netbufReadU32(buf);
+    }
+    for (int t = 0; t < 2; t++) in.captures[t] = netbufReadU16(buf);
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) in.caps[i] = netbufReadU8(buf);
+    in.seq = netbufReadU16(buf);
+    in.ev = netbufReadU8(buf);
+    in.ev_slot = netbufReadU8(buf);
+    in.ev_flag = netbufReadU8(buf);
+    if (buf->error || netbufReadLeft(buf) || in.bases > 1 || !netCtfValid(&in)) return;
+    for (int t = 0; t < 2; t++)
+        for (int k = 0; k < 3; k++)
+            if (!isfinite(in.base[t][k]) || !isfinite(in.flag[t].pos[k])) return;
+    if (!in.bases) return;   /* the host has none yet: keep this machine's own */
+    const bool news = in.seq != s_ctf.seq;
+    s_ctf = in;
+    if (news) netCtfLogEvent(" rx");
+}
+/* Any machine, at a stage's start: its own bases until the host says its */
+void netCtfOfferBases(const float red[3], const float blue[3]) {
+    if (!netCtfScenario() || s_ctf.bases) return;
+    netCtfSetBases(&s_ctf, red, blue);
+    NET_LOG("ctf: bases at %.0f %.0f %.0f and %.0f %.0f %.0f", red[0], red[1], red[2], blue[0], blue[1], blue[2]);
+}
+/* The host, each frame of play (gevr_ctf.c): the rules' step, sent on a change and every two seconds */
+void netCtfHostStep(const NetCtfPlayer *players, int n) {
+    if (!netIsHost() || !netCtfPlaying()) return;
+    const uint64_t now = sysGetMicroseconds();
+    const uint32_t dt = s_ctf_step_us && now > s_ctf_step_us ? (uint32_t)((now - s_ctf_step_us) / 1000) : 0;
+    const uint16_t seq = s_ctf.seq;
+    s_ctf_step_us = now - (now - s_ctf_step_us) % 1000;   /* the part of a millisecond left over carries */
+    const bool changed = netCtfStep(&s_ctf, players, n, dt) != 0;
+    if (s_ctf.seq != seq) netCtfLogEvent("");
+    if (changed || now - s_ctf_sent_us > 2000000) netCtfSend();
+}
+/*
+ * Search and destroy (net_snd.h): the host's round, which every machine plays
+ * by. The host steps the rules with the players as it has them (gevr_snd.c,
+ * on its own player's tick) and sends the state on each change and every two
+ * seconds; a client counts the time left down from the last it was sent. A
+ * plant or defuse is held on the player's own machine: the host's own at once
+ * (netSndHostAct), a client's asked (NET_MSG_SND_ACT) and ruled on the host's
+ * next step by its own copy of them. The score is the sides' rounds
+ * (netTeamScore).
+ */
+static NetSndState s_snd;
+static uint64_t s_snd_sent_us, s_snd_step_us, s_snd_rx_us;
+static uint8_t s_snd_asks[GEVR_MAX_PLAYERS];   /* the host: each slot's asked plant or defuse */
+static void netSndReset(void) {
+    netSndClear(&s_snd);
+    s_snd_sent_us = s_snd_step_us = s_snd_rx_us = 0;
+    memset(s_snd_asks, 0, sizeof(s_snd_asks));
+}
+int netSndScenario(void) {
+    return netIsActive() && s_state == NET_STATE_INGAME && !s_round.lobby && s_round.config.mode == NET_MODE_DEATHMATCH &&
+           s_round.config.scenario == NET_SCENARIO_SND;
+}
+/* the rounds run while the match is on (not in its warmup) */
+int netSndPlaying(void) { return netSndScenario() && s_phase == NET_PHASE_IN_PROGRESS; }
+const NetSndState *netSndState(void) { return &s_snd; }
+/* the phase's time left: the host's own, a client's counted down from the last state */
+uint32_t netSndMsLeft(void) {
+    if (netIsHost() || !s_snd_rx_us) return s_snd.ms;
+    const uint64_t gone = (sysGetMicroseconds() - s_snd_rx_us) / 1000;
+    return gone >= s_snd.ms ? 0 : s_snd.ms - (uint32_t)gone;
+}
+static const char *const s_snd_results[] = { "-", "attackers eliminated", "defenders eliminated", "bomb defused",
+                                             "the bomb went off", "time is up" };
+static void netSndLogEvent(const char *who) {
+    const int slot = s_snd.ev_slot == NET_SND_NONE ? -1 : s_snd.ev_slot;
+    if (s_snd.ev == NET_SND_EV_ROUND)
+        NET_LOG("snd%s: event %u: round %u begins (score %u-%u)", who, s_snd.seq, s_snd.round, s_snd.wins[0], s_snd.wins[1]);
+    else if (s_snd.ev == NET_SND_EV_PLANTED)
+        NET_LOG("snd%s: event %u: slot %d planted at %c (score %u-%u)", who, s_snd.seq, slot,
+                s_snd.bomb_site < 2 ? 'A' + s_snd.bomb_site : '?', s_snd.wins[0], s_snd.wins[1]);
+    else if (s_snd.ev == NET_SND_EV_END)
+        NET_LOG("snd%s: event %u: round %u to %s: %s, slot %d (score %u-%u)", who, s_snd.seq, s_snd.round,
+                s_snd.winner == 0 ? "red" : s_snd.winner == 1 ? "blue" : "-",
+                s_snd.result <= NET_SND_R_TIME ? s_snd_results[s_snd.result] : "?", slot, s_snd.wins[0], s_snd.wins[1]);
+}
+static void netSndSend(void) {
+    if (!netIsHost() || s_state != NET_STATE_INGAME) return;
+    u8 raw[128];
+    struct netbuf buf = { .data = raw, .size = sizeof(raw) };
+    netbufStartWrite(&buf);
+    netbufWriteU32(&buf, GEVR_NET_MAGIC);
+    netbufWriteU16(&buf, GEVR_NET_VERSION);
+    netbufWriteU8(&buf, NET_MSG_SND_STATE);
+    netbufWriteU8(&buf, (uint8_t)s_host_slot);
+    netbufWriteU16(&buf, s_snd.round);
+    netbufWriteU8(&buf, s_snd.phase);
+    netbufWriteU32(&buf, s_snd.ms);
+    netbufWriteU8(&buf, s_snd.sites);
+    for (int k = 0; k < 2; k++)
+        for (int j = 0; j < 3; j++) netbufWriteF32(&buf, s_snd.site[k][j]);
+    netbufWriteU8(&buf, s_snd.bomb_site);
+    for (int j = 0; j < 3; j++) netbufWriteF32(&buf, s_snd.bomb[j]);
+    netbufWriteU8(&buf, s_snd.result);
+    netbufWriteU8(&buf, s_snd.winner);
+    for (int t = 0; t < 2; t++) netbufWriteU16(&buf, s_snd.wins[t]);
+    netbufWriteU16(&buf, s_snd.seq);
+    netbufWriteU8(&buf, s_snd.ev);
+    netbufWriteU8(&buf, s_snd.ev_slot);
+    netBroadcastBuf(&buf, NET_CHAN_RELIABLE, ENET_PACKET_FLAG_RELIABLE, NULL);
+    s_snd_sent_us = sysGetMicroseconds();
+}
+static void netSndReceive(ENetPeer *peer, struct netbuf *buf) {
+    if (netIsHost() || peer != s_server_peer || s_state != NET_STATE_INGAME) return;
+    NetSndState in;
+    netSndClear(&in);
+    in.round = netbufReadU16(buf);
+    in.phase = netbufReadU8(buf);
+    in.ms = netbufReadU32(buf);
+    in.sites = netbufReadU8(buf);
+    for (int k = 0; k < 2; k++)
+        for (int j = 0; j < 3; j++) in.site[k][j] = netbufReadF32(buf);
+    in.bomb_site = netbufReadU8(buf);
+    for (int j = 0; j < 3; j++) in.bomb[j] = netbufReadF32(buf);
+    in.result = netbufReadU8(buf);
+    in.winner = netbufReadU8(buf);
+    for (int t = 0; t < 2; t++) in.wins[t] = netbufReadU16(buf);
+    in.seq = netbufReadU16(buf);
+    in.ev = netbufReadU8(buf);
+    in.ev_slot = netbufReadU8(buf);
+    if (buf->error || netbufReadLeft(buf) || !netSndValid(&in)) return;
+    for (int j = 0; j < 3; j++)
+        if (!isfinite(in.site[0][j]) || !isfinite(in.site[1][j]) || !isfinite(in.bomb[j])) return;
+    if (!in.sites) return;   /* the host has none yet: keep this machine's own */
+    const bool news = in.seq != s_snd.seq;
+    s_snd = in;
+    s_snd_rx_us = sysGetMicroseconds();
+    if (news) netSndLogEvent(" rx");
+}
+/* Any machine, at a stage's start: its own sites until the host says its */
+void netSndOfferSites(const float a[3], const float b[3]) {
+    if (!netSndScenario() || s_snd.sites) return;
+    netSndSetSites(&s_snd, a, b);
+    NET_LOG("snd: sites at %.0f %.0f %.0f and %.0f %.0f %.0f", a[0], a[1], a[2], b[0], b[1], b[2]);
+}
+/* The host, each frame of play (gevr_snd.c): the rules' step, sent on a change and every two seconds */
+void netSndHostStep(const NetSndPlayer *players, int n) {
+    if (!netIsHost() || !netSndPlaying()) return;
+    const uint64_t now = sysGetMicroseconds();
+    const uint32_t dt = s_snd_step_us && now > s_snd_step_us ? (uint32_t)((now - s_snd_step_us) / 1000) : 0;
+    const uint16_t seq = s_snd.seq;
+    s_snd_step_us = now - (now - s_snd_step_us) % 1000;   /* the part of a millisecond left over carries */
+    const bool changed = netSndStep(&s_snd, players, n, dt) != 0;
+    if (s_snd.seq != seq) netSndLogEvent("");
+    if (changed || now - s_snd_sent_us > 2000000) netSndSend();
+}
+/* The host's ruling on a done plant or defuse (its own players' and bots' at once, a client's by its
+ * copy of them): planted or defused, sent at once; 1 when it counted */
+int netSndHostAct(int slot, int team, int act, const float pos[3], float slack) {
+    if (!netIsHost() || !netSndPlaying() || slot < 0 || slot >= GEVR_MAX_PLAYERS) return 0;
+    const int ok = act == NET_SND_ACT_PLANT ? netSndPlant(&s_snd, slot, team, pos, slack)
+                 : act == NET_SND_ACT_DEFUSE ? netSndDefuse(&s_snd, slot, team, pos, slack) : 0;
+    if (!ok) {
+        NET_LOG("snd: slot %d's %s refused (phase %u, side %d, at %.0f %.0f %.0f)", slot,
+                act == NET_SND_ACT_PLANT ? "plant" : "defuse", s_snd.phase, team, pos[0], pos[1], pos[2]);
+        return 0;
+    }
+    netSndLogEvent("");
+    netSndSend();
+    return 1;
+}
+/* A client's done plant or defuse, asked of the host (the slot its own, or its split screen's) */
+void netSndAsk(int slot, int act, const float pos[3]) {
+    if (netIsHost() || !s_server_peer || !netSndPlaying() || slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
+    if (slot != s_local_slot && !netSlotIsLocalHuman(slot)) return;
+    u8 raw[32];
+    struct netbuf buf = { .data = raw, .size = sizeof(raw) };
+    netbufStartWrite(&buf);
+    netbufWriteU32(&buf, GEVR_NET_MAGIC);
+    netbufWriteU16(&buf, GEVR_NET_VERSION);
+    netbufWriteU8(&buf, NET_MSG_SND_ACT);
+    netbufWriteU8(&buf, (uint8_t)slot);
+    netbufWriteU8(&buf, (uint8_t)act);
+    for (int j = 0; j < 3; j++) netbufWriteF32(&buf, pos[j]);
+    netBroadcastBuf(&buf, NET_CHAN_RELIABLE, ENET_PACKET_FLAG_RELIABLE, NULL);
+    NET_LOG("snd: slot %d asks the host to %s at %.0f %.0f %.0f", slot, act == NET_SND_ACT_PLANT ? "plant" : "defuse",
+            pos[0], pos[1], pos[2]);
+}
+/* The host's next step: a slot's asked plant or defuse, taken (0 none) */
+int netSndTakeAsk(int slot) {
+    if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return 0;
+    const int act = s_snd_asks[slot];
+    s_snd_asks[slot] = 0;
+    return act;
+}
+static void netSndReceiveAsk(ENetPeer *peer, int slot, struct netbuf *buf, size_t size) {
+    const uint8_t act = netbufReadU8(buf);
+    float pos[3];
+    for (int j = 0; j < 3; j++) pos[j] = netbufReadF32(buf);
+    if (!netIsHost() || buf->error || size != 8 + 1 + 12 || slot < 0 || slot >= GEVR_MAX_PLAYERS ||
+        !netPeerOwnsSlot(peer, slot) || (act != NET_SND_ACT_PLANT && act != NET_SND_ACT_DEFUSE) || !netSndPlaying()) return;
+    if (!isfinite(pos[0]) || !isfinite(pos[1]) || !isfinite(pos[2])) return;
+    s_snd_asks[slot] = act;
+    NET_LOG("snd: slot %d asked to %s (at %.0f %.0f %.0f on its machine)", slot, act == NET_SND_ACT_PLANT ? "plant" : "defuse",
+            pos[0], pos[1], pos[2]);
+}
+/* A player's rung: their points (each kill one, a suicide one back), as every
+ * machine counts them (the kills are synced), so no message says it */
+int netGunGameRung(int slot) {
+    extern s32 get_points_for_mp_player(s32 playernum);
+    if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return 0;
+    const int points = get_points_for_mp_player(slot);
+    return points < 0 ? 0 : points >= netGunGameRungs() ? netGunGameRungs() - 1 : points;
+}
 int netActiveLoadoutItem(int slot, int k) {
+    if (netGunGameActive())   /* the rung's gun, as a loadout's first: given at each spawn and preloaded */
+        return slot >= 0 && slot < GEVR_MAX_PLAYERS && k == 0 ? netGunGameItem(netGunGameRung(slot)) : 0;
+    if (netOddjobHatsActive())   /* each spawn holds a hat (the pads' count of throwing knives); the pads have more */
+        return slot >= 0 && slot < GEVR_MAX_PLAYERS && k == 0 ? ITEM_THROWKNIFE : 0;
+    if (slot >= 0 && slot == netCatchOddjob()) return 0;   /* Catch Oddjob: Oddjob is unarmed */
     return netIsActive() && s_round.config.loadouts && slot >= 0 && slot < GEVR_MAX_PLAYERS &&
            k >= 0 && k < 4 && netItemIndexOf(s_round.loadout[slot][k]) >= 0 ? s_round.loadout[slot][k] : 0;
 }
@@ -664,6 +1061,8 @@ int netDamageAllowed(int attacker, int target) {
     if (attacker < 0) return 1; /* Environmental damage has no player attacker. */
     /* co-op: the guards are the enemy; a teammate hurts only with friendly fire on */
     if (netModePve(s_round.config.mode)) return attacker == target || s_round.config.friendly_fire;
+    /* Catch Oddjob: only Oddjob is hurt, by the hunters, once his head start is over */
+    if (netCatchScenario() && !netCatchDamageAllowed(netCatchOddjob(), attacker, target, netCatchHeadStart())) return 0;
     return netTeamDamageAllowed(s_round.config.scenario, s_round.config.friendly_fire,
         attacker == target, s_round.team[attacker], s_round.team[target]);
 }
@@ -766,8 +1165,12 @@ static void netForgetPlayerScore(int slot) {
     g_playerPlayerData[slot].kill_count = 0;
 }
 
+/* The host's character for each place's bot (#397), + 1; 0: none, the leads' order */
+static uint8_t s_bot_chr_pick[GEVR_MAX_PLAYERS];
+
 static void netResetLobbyState(void) {
     s_sessions++;
+    memset(s_bot_chr_pick, 0, sizeof(s_bot_chr_pick));
     netClearHostHits();
     if(netIsHost())netResetCombatEpoch();
     else {s_combat_epoch=0;memset(s_hit_life,0,sizeof(s_hit_life));memset(s_clock_sync,0,sizeof(s_clock_sync));}
@@ -1000,6 +1403,123 @@ bool netCouchCoopStart(int seats) {
     return true;
 }
 
+/*
+ * Practice (2026-12-03, GE32's): a deathmatch against the host's bots on this
+ * machine only, hosted as couch co-op is (the loopback, in no list). The
+ * Multiplayer folder's Practice page sets the scenario, map, bots, their
+ * skill and the weapons (goldeneye-vr.ini's Mp choices, the Host page's own);
+ * its START loads the map once, straight into the match: no pre-match lobby,
+ * no warmup. Eight players at most, as online (the owner, 2026-12-03).
+ * netPracticeHost first, then the player's character and loadout
+ * (the engine's), then netPracticeLaunch.
+ */
+static bool s_practice;
+static void netBeginRoundReset(bool start);
+
+int netPracticeActive(void) { return s_practice && netIsActive(); }
+
+/* The config Practice plays: the saved deathmatch choices, Fixed bots */
+NetMatchConfig netPracticeConfig(void) {
+    extern int VrMpMode;
+    const int mode = VrMpMode;
+    VrMpMode = NET_MODE_DEATHMATCH;   /* the deathmatch fields, whatever the Host page last hosted */
+    NetMatchConfig c = netMatchConfigFromSettings();
+    VrMpMode = mode;
+    c.mode = NET_MODE_DEATHMATCH;
+    c.bot_mode = NET_BOT_FIXED;
+    if (c.bot_count < 1) c.bot_count = 1;
+    if (c.bot_count > GEVR_MAX_PLAYERS - 1) c.bot_count = GEVR_MAX_PLAYERS - 1;
+    c.max_players = (uint8_t)(c.bot_count + 1);   /* a team scenario's size wins (netConfigSlots) */
+    c.lobby = 0;
+    c.warmup = NET_WARMUP_RULE_OFF;
+    c.spectators = 0;
+    {
+        extern int VrPracticeCheats;   /* its Cheats page's, not the Host page's */
+        c.fun_flags = (uint8_t)((c.fun_flags & ~NET_PRACTICE_FUN) | (VrPracticeCheats & NET_PRACTICE_FUN));
+    }
+    return c;
+}
+
+/* Turbo mode in Practice (cheat.c cheatIsActive: lv.c turns it on as a stage starts, and
+ * the stage's end off, as the game's cheats) */
+int netPracticeTurbo(void) {
+    extern int VrPracticeCheats;
+    return netPracticeActive() && (VrPracticeCheats & NET_PRACTICE_TURBO) != 0;
+}
+
+static void netSetSlotWatch(int slot, int want);
+/* Watch bots / Watch gun game: the saved choice, on a scenario that has it */
+static bool netPracticeWatchFor(int scenario) {
+    extern int VrPracticeCheats;
+    return (VrPracticeCheats & NET_PRACTICE_WATCH) && netScenarioWatchable(scenario);
+}
+int netPracticeWatching(void) { return netPracticeWatchFor(netPracticeConfig().scenario); }
+const char *netPracticeScenarioName(void) {
+    const int scenario = netPracticeConfig().scenario;
+    if (netPracticeWatchFor(scenario)) return scenario == NET_SCENARIO_GUN_GAME ? "Watch Gun Game" : "Watch Bots";
+    return netScenarioName(scenario);
+}
+
+/* The Cheats page's toggles (gevr_online.c): one of NET_PRACTICE_CHEATS, saved by the caller */
+int netPracticeCheat(int bit) {
+    extern int VrPracticeCheats;
+    return (VrPracticeCheats & bit) != 0;
+}
+void netPracticeToggleCheat(int bit) {
+    extern int VrPracticeCheats;
+    VrPracticeCheats = (VrPracticeCheats ^ bit) & NET_PRACTICE_CHEATS;
+}
+
+/* The bots a Practice config plays with: a team scenario's size caps them */
+int netPracticeBotCount(const NetMatchConfig *c) {
+    const int room = netConfigMaxPlayers(c) - 1;
+    return c->bot_count > room ? room : c->bot_count;
+}
+
+int netPracticeHost(void) {
+    if (netIsActive()) return 0;
+    netSetLocalDesiredCount(1);
+    if (!netHostStartOn("127.0.0.1", 0)) return 0;
+    s_practice = true;
+    const NetMatchConfig c = netPracticeConfig();
+    netLobbySetConfig(&c);
+    if (netGetMatchConfig()->mode != NET_MODE_DEATHMATCH || netGetMatchConfig()->bot_mode != NET_BOT_FIXED) {
+        NET_ERR("practice: the config was refused");
+        netDisconnect();
+        return 0;
+    }
+    /* Watch bots: the host's own seat watches from the first round (#396, the roster's
+     * latch takes the request), its place kept, the bots the players */
+    if (netPracticeWatchFor(c.scenario)) netSetSlotWatch(s_local_slot, 1);
+    /* a team scenario: the player on red, the bots filling both sides (netUpdateBots);
+     * on no side they were everyone's foe and the bots one short a side */
+    else if (netScenarioHasTeams(c.scenario) && s_local_slot >= 0 && s_local_slot < GEVR_MAX_PLAYERS)
+        s_lobby_state.slots[s_local_slot].team = NET_TEAM_RED;
+    return 1;
+}
+
+int netPracticeLaunch(void) {
+    if (!s_practice || !netIsHost()) return 0;
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
+        if (s_lobby_state.slots[i].connected) s_lobby_state.slots[i].ready = 1;
+    if (!netLobbyHostLaunchMatch()) {
+        NET_ERR("practice: the match could not start");
+        netDisconnect();
+        return 0;
+    }
+    /* the map's load is the round's: into play once loaded (netReadyProgress), as a lobby's START */
+    netBeginRoundReset(true);
+    const NetMatchConfig *c = &s_round.config;
+    {
+        extern int VrPracticeCheats;
+        NET_LOG("practice: %s, %s, %d bot(s) (%s), %s, rules 0x%02x%s%s", netStageName(netStageIndexOf(c->stage)), netScenarioName(c->scenario),
+                netPracticeBotCount(c), netBotDifficultyName(c->bot_difficulty), netWeaponSetName(c->weapon_set), c->fun_flags,
+                (VrPracticeCheats & NET_PRACTICE_TURBO) ? ", Turbo mode" : "",
+                netLocalIsSpectator() ? ", the host watches" : "");
+    }
+    return 1;
+}
+
 bool netConnect(const char *host_addr, uint16_t port) {
     if (!s_initialized && !netInit()) return false;
     /* To the new host after the old one left (netHostLost): the slot, the
@@ -1064,7 +1584,9 @@ bool netResolveHost(const char *name, char *ip, size_t cap) {
 }
 
 void netDisconnect(void) {
+    netPhotoResetAll();
     s_couch_coop = false;
+    s_practice = false;
     netClearHostHits();s_combat_epoch=0;memset(s_clock_sync,0,sizeof(s_clock_sync));
     netVoiceReset();
     s_waiting_for_match_snapshot = false;
@@ -1262,7 +1784,7 @@ uint8_t netGetLobbyStage(void) {
 
 uint8_t netGetLobbyWeaponSet(void) {
     const NetMatchConfig *c = netListedConfig();
-    /* co-op lists its difficulty here, Horde its map (vr_launcher.cpp listedGameLabel) */
+    /* co-op lists its difficulty here, Horde its map (vr_menus.cpp listedGameLabel) */
     return c->mode == NET_MODE_COOP ? c->difficulty : c->mode == NET_MODE_HORDE ? c->stage : c->weapon_set;
 }
 
@@ -1335,12 +1857,14 @@ static void netReleaseBotSlot(int slot) {
     s_lobby_state.slots[slot].ping_ms = NET_PING_UNKNOWN;
 }
 
-/* A bot takes an empty slot: one of the eight leads no one plays, or the
- * body the loaded stage already has for the slot (a warmup refill) */
+/* A bot takes an empty slot: the body the loaded stage already has for the
+ * slot (a warmup refill), the host's pick for the place, or one of the eight
+ * leads no one plays */
 static void netAddBot(int slot, bool in_level) {
     NetLobbySlot *s = &s_lobby_state.slots[slot];
     bool taken[64] = { false };
     int chr = in_level ? s_round.character[slot] : -1;
+    if (chr < 0 && s_bot_chr_pick[slot] && s_bot_chr_pick[slot] - 1 < netCharacterCount()) chr = s_bot_chr_pick[slot] - 1;
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
         if (s_lobby_state.slots[i].connected && s_lobby_state.slots[i].chr_id < 64) taken[s_lobby_state.slots[i].chr_id] = true;
     for (int n = 0; chr < 0 && netBotCharacter(n) >= 0; n++)
@@ -1364,6 +1888,26 @@ static void netAddBot(int slot, bool in_level) {
     s_slot_app_version[slot][0] = '\0';
     s_slot_friend_code[slot][0] = '\0';
     s_slot_reload[slot] = NET_RELOAD_UNKNOWN;
+}
+
+/*
+ * The host: a bot's character (#397: the Select Character screen on a bot), and
+ * its name with it. The place keeps the pick for its next bots (netAddBot). A
+ * body in the stage takes it as a player's change does (bondview2.c
+ * gevrNetBodyFollowsCharacter); the lobby state carries it, so nothing new on
+ * the wire.
+ */
+static void netBroadcastLobbyState(void);
+int netHostSetBotCharacter(int slot, int chr_id) {
+    if (!netIsHost() || !netSlotIsBot(slot) || chr_id < 0 || chr_id >= netCharacterCount()) return 0;
+    NetLobbySlot *s = &s_lobby_state.slots[slot];
+    s_bot_chr_pick[slot] = (uint8_t)(chr_id + 1);
+    if (s->chr_id == chr_id) return 1;
+    s->chr_id = (uint8_t)chr_id;
+    snprintf(s->name, sizeof(s->name), "%s (Bot)", netCharacterName(chr_id));
+    NET_LOG("bot %d: the host chose %s", slot, netCharacterName(chr_id));
+    netBroadcastLobbyState();
+    return 1;
 }
 
 /*
@@ -1405,8 +1949,8 @@ static bool netUpdateBots(bool next_round) {
     const bool teams = c->mode == NET_MODE_DEATHMATCH && netScenarioHasTeams(c->scenario);
     int room_on[2] = { 0, 0 };
     if (teams) {
-        room_on[0] = netTeamCapacity(c->scenario, 0);
-        room_on[1] = netTeamCapacity(c->scenario, 1);
+        room_on[0] = netTeamCapacity(c->scenario, c->max_players, 0);
+        room_on[1] = netTeamCapacity(c->scenario, c->max_players, 1);
         for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
             if (s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && !netSlotIsPermanentSpectator(i) && s_lobby_state.slots[i].team < 2)
                 room_on[s_lobby_state.slots[i].team]--;
@@ -1437,12 +1981,29 @@ static int netBotPoints(int slot) {
     return points;
 }
 
-/* The humans on a side of the next round's teams (the lobby's), as netSetSlotTeam counts them */
-static int netTeamHumans(int team) {
+/* A human who plays on a side: connected, not a bot, not a watcher (nor a dedicated server's seat) */
+static bool netSideHuman(int i) {
+    return s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && !netSlotIsPermanentSpectator(i);
+}
+/* The humans on a side of the next round's teams (the lobby's), but one slot (-1: all) */
+static int netTeamHumansBut(int team, int except) {
     int count = 0;
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
-        if (s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && !netSlotIsPermanentSpectator(i) && s_lobby_state.slots[i].team == team) count++;
+        if (i != except && netSideHuman(i) && s_lobby_state.slots[i].team == team) count++;
     return count;
+}
+static int netTeamHumans(int team) { return netTeamHumansBut(team, -1); }
+/* Whether a slot may take a side for the next round (net_rules.h netTeamPickAllowed): NET_SIDE_OK,
+ * _FULL or _UNEVEN; no side (the game places them) is always allowed. The menus show the same. */
+int netSlotSideChoice(int slot, int team) {
+    const NetMatchConfig *c = &s_lobby_state.config;
+    if (team > 1 || slot < 0 || slot >= GEVR_MAX_PLAYERS || !netScenarioHasTeams(c->scenario) ||
+        s_lobby_state.slots[slot].team == team) return NET_SIDE_OK;
+    int unplaced = 0;
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
+        if (i != slot && netSideHuman(i) && s_lobby_state.slots[i].team > 1) unplaced++;
+    return netTeamPickAllowed(c->scenario, c->max_players, team, netTeamHumansBut(team, slot), netTeamHumansBut(1 - team, slot),
+                              unplaced);
 }
 
 /* The bot a joiner replaces when every place is taken: in a team match one
@@ -1459,8 +2020,8 @@ static int netBotToReplace(void) {
         if (netSlotIsBot(i) && t < 2) bots_on[t]++;
     }
     if (netScenarioHasTeams(c->scenario) && bots_on[0] + bots_on[1] > 0) {
-        const int room0 = netTeamCapacity(c->scenario, 0) - netTeamHumans(0);
-        const int room1 = netTeamCapacity(c->scenario, 1) - netTeamHumans(1);
+        const int room0 = netTeamCapacity(c->scenario, c->max_players, 0) - netTeamHumans(0);
+        const int room1 = netTeamCapacity(c->scenario, c->max_players, 1) - netTeamHumans(1);
         if (!bots_on[0] || !bots_on[1]) side = bots_on[1] ? 1 : 0;
         else side = room1 != room0 ? (room1 > room0 ? 1 : 0) : bots_on[1] > bots_on[0] ? 1 : 0;
     }
@@ -1649,7 +2210,7 @@ static uint8_t netLocalInputClass(void) {
 #endif
 }
 
-/* The same for the lobby service (vr_launcher.cpp): a flat player's list leaves
+/* The same for the lobby service (vr_menus.cpp): a flat player's list leaves
  * out "VR players only" games, and the Worker refuses its join to one. */
 int gevrNetLocalInputClass(void) { return netLocalInputClass(); }
 
@@ -2089,9 +2650,57 @@ static int netHostRemoveOldForNoRadar(void) {
     return removed;
 }
 
+/* One slot of the lobby state, as netBroadcastLobbyState writes it and the
+ * NET_MSG_LOBBY_STATE handler reads it (false: a value no build sends) */
+static void netWriteLobbySlot(struct netbuf *buf, const NetLobbySlot *slot) {
+    netbufWriteU8(buf, slot->connected);
+    netbufWriteU8(buf, slot->ready);
+    netbufWriteU8(buf, slot->loaded);
+    netbufWriteU8(buf, slot->chr_id);
+    netbufWriteU8(buf, slot->spectator);
+    netbufWriteU8(buf, slot->team);
+    netbufWriteU8(buf, slot->eliminated);
+    netbufWriteU8(buf, slot->is_bot);
+    netbufWriteU8(buf, slot->owner_slot);
+    netbufWriteU8(buf, slot->handicap);
+    netbufWriteU8(buf, slot->watch_next);
+    netbufWriteU16(buf, slot->ping_ms);
+    for (int k = 0; k < 4; k++) netbufWriteU8(buf, slot->loadout[k]);
+    netbufWriteU8(buf, slot->outfit);
+    netbufWriteU8(buf, slot->head);
+    netbufWriteStr(buf, slot->name);
+}
+static bool netReadLobbySlot(struct netbuf *buf, NetLobbySlot *slot) {
+    bool valid = true;
+    slot->connected = netbufReadU8(buf);
+    slot->ready = netbufReadU8(buf);
+    slot->loaded = netbufReadU8(buf);
+    slot->chr_id = netbufReadU8(buf);
+    slot->spectator = netbufReadU8(buf);
+    slot->team = netbufReadU8(buf);
+    slot->eliminated = netbufReadU8(buf);
+    slot->is_bot = netbufReadU8(buf);
+    slot->owner_slot = netbufReadU8(buf);
+    slot->handicap = netbufReadU8(buf);
+    slot->watch_next = netbufReadU8(buf);
+    slot->ping_ms = netbufReadU16(buf);
+    if (!netHandicapValid(slot->handicap, netHealthCount()) || slot->watch_next > 1) valid = false;
+    if (slot->connected > 1 || slot->ready > 1 || slot->loaded > 1 || slot->spectator > NET_SPECTATOR_PERMANENT || slot->eliminated > 1 || slot->is_bot > 1 || slot->team > NET_TEAM_NONE || slot->chr_id >= netCharacterCount() || (slot->owner_slot >= GEVR_MAX_PLAYERS && slot->owner_slot != 0xFF)) valid = false;
+    for (int k = 0; k < 4; k++) {
+        slot->loadout[k] = netbufReadU8(buf);
+        if (slot->loadout[k] && netItemIndexOf(slot->loadout[k]) < 0) valid = false;
+    }
+    slot->outfit = netbufReadU8(buf);
+    slot->head = netbufReadU8(buf);
+    if (slot->outfit > NET_LOOK_MAX || slot->head > NET_LOOK_MAX) valid = false;
+    char *name = netbufReadStr(buf);
+    if (name) netCleanName(slot->name, name, (const char *)buf->data + buf->rp);
+    return valid;
+}
+
 static uint64_t s_lobby_received_us, s_last_latency_us;
 static void netBroadcastLobbyState(void) {
-    u8 raw[640];
+    u8 raw[640];   /* 538 bytes at eight players with full names */
     struct netbuf buf = { .data = raw, .size = sizeof(raw) };
     netbufStartWrite(&buf);
     netbufWriteU32(&buf, GEVR_NET_MAGIC);
@@ -2103,29 +2712,14 @@ static void netBroadcastLobbyState(void) {
     netbufWriteU8(&buf, s_lobby_open);
     netbufWriteU8(&buf, s_start_after_load);
     netbufWriteU8(&buf, s_lobby_state.countdown_secs);
-    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
-        netbufWriteU8(&buf, s_lobby_state.slots[i].connected);
-        netbufWriteU8(&buf, s_lobby_state.slots[i].ready);
-        netbufWriteU8(&buf, s_lobby_state.slots[i].loaded);
-        netbufWriteU8(&buf, s_lobby_state.slots[i].chr_id);
-        netbufWriteU8(&buf, s_lobby_state.slots[i].spectator);
-        netbufWriteU8(&buf, s_lobby_state.slots[i].team);
-        netbufWriteU8(&buf, s_lobby_state.slots[i].eliminated);
-        netbufWriteU8(&buf, s_lobby_state.slots[i].is_bot);
-        netbufWriteU8(&buf, s_lobby_state.slots[i].owner_slot);
-        netbufWriteU8(&buf, s_lobby_state.slots[i].handicap);
-        netbufWriteU8(&buf, s_lobby_state.slots[i].watch_next);
-        netbufWriteU16(&buf, s_lobby_state.slots[i].ping_ms);
-        for (int k = 0; k < 4; k++) netbufWriteU8(&buf, s_lobby_state.slots[i].loadout[k]);
-        netbufWriteStr(&buf, s_lobby_state.slots[i].name);
-    }
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) netWriteLobbySlot(&buf, &s_lobby_state.slots[i]);
     netBroadcastBuf(&buf, NET_CHAN_RELIABLE, ENET_PACKET_FLAG_RELIABLE, NULL);
 }
 
 static void netTakeSpecialItem(int slot, int item);
 
 static void netSendMatchSnapshot(ENetPeer *peer) {
-    u8 raw[1024];   /* 90 + 50N + 4N^2 bytes: 746 at eight players */
+    u8 raw[1024];   /* 92 + 50N + 4N^2 bytes: 748 at eight players */
     struct netbuf buf = { .data = raw, .size = sizeof(raw) };
     netbufStartWrite(&buf);
     netbufWriteU32(&buf, GEVR_NET_MAGIC);
@@ -2734,6 +3328,7 @@ static void netBeginRoundReset(bool start) {
 void netHostRoundEnded(void) {
     if (!netIsHost() || s_state != NET_STATE_INGAME || s_phase != NET_PHASE_IN_PROGRESS || s_match_ended) return;
     s_match_ended = true;
+    NET_LOG("round: the match ended");
     for (int i=0;i<GEVR_MAX_PLAYERS;i++) netVoiceForgetSlot((uint8_t)i);
     s_results_deadline_us = sysGetMicroseconds() + 30000000ull;
     u8 raw[8];
@@ -2906,6 +3501,14 @@ static void netTryHostStartRequest(void) {
         !netRoundRosterReady() || !netAllLoaded() || !netCombatClocksReady()) return;
     s_rotate_next = s_match_ended;
     netResolveVotes();
+    if (s_practice) {
+        /* Practice: every next round (the match's end, the host's Restart match) loads
+         * straight into play, as its first did: no warmup, no countdown */
+        NET_LOG("practice: the next round%s", s_match_ended ? " (the match ended)" : "");
+        netLatchRoundSettings();
+        netBeginRoundReset(true);
+        return;
+    }
     if (s_round.lobby) {
         /* the lobby: a short countdown there, then the map loads (netHostRoundTick) */
         s_start_requested = s_vote_requested = false;
@@ -2980,6 +3583,7 @@ static void netReadyProgress(void) {
             s_start_after_load = false;
             s_lobby_open = false;
             netBroadcastRoundPhase(NET_PHASE_IN_PROGRESS);
+            NET_LOG("round: loaded, into play (%d players)", netGetContenderCount());
         } else s_lobby_open = true;
         netBroadcastLobbyState();
     }
@@ -3168,12 +3772,17 @@ NetMatchConfig netMatchConfigFromSettings(void) {
     c.stage = (uint8_t)(netStageIndexOf((uint8_t)VrMpStage) >= 0 ? VrMpStage : 27);
     c.scenario = (uint8_t)netClampChoice(VrMpScenario, netScenarioCount(), 0);
     c.weapon_set = (uint8_t)netClampChoice(VrMpWeaponSet, netWeaponSetCount(), 4);
+    if (netScenarioWeaponSet(c.scenario) >= 0) c.weapon_set = (uint8_t)netScenarioWeaponSet(c.scenario);   /* its own */
     c.game_length = (uint8_t)netClampChoice(VrMpLength, 7, 2);
     c.health = (uint8_t)netClampChoice(VrMpHealth, netHealthCount(), 5);
     c.handicaps = VrMpHandicaps ? 1 : 0;
     {
         extern int VrMpAllowSpectators;
         c.spectators = VrMpAllowSpectators ? 1 : 0;
+    }
+    {
+        extern int VrMpMusic;
+        c.music = (uint8_t)netClampChoice(VrMpMusic, NET_MUSIC_CHOICES, NET_MUSIC_OWN);
     }
     c.lobby = VrMpLobby ? 1 : 0;
     c.warmup = (uint8_t)netClampChoice(VrMpWarmup, NET_WARMUP_RULE_COUNT, NET_WARMUP_RULE_OFF);
@@ -3527,10 +4136,12 @@ void netApplyMatchConfig(void) {
     if (c->scenario == SCENARIO_YOLT) {
         game_length = 7;   /* last one standing, as reset_mp_options_for_scenario forces */
     } else {
-        int limit = c->scenario == SCENARIO_TLD ? 3 : 6;   /* the game's own caps per scenario */
+        const int limit = netScenarioLengthCount(c->scenario) - 1;   /* the game's own caps per scenario */
         game_length = c->game_length <= limit ? c->game_length : 2;
     }
-    if (c->scenario != SCENARIO_MWTGG) {   /* the Golden Gun scenario keeps its set */
+    if (netScenarioWeaponSet(c->scenario) >= 0) {   /* the Golden Gun's, Gun Game's empty pads */
+        setMPWeaponSet(netScenarioWeaponSet(c->scenario));
+    } else {
         if (c->weapon_set == NET_WEAPON_SET_CUSTOM) {
             mpBuildCustomWeaponSet(c->custom_set);
             setMPWeaponSet(MP_WEAPON_SET_CUSTOM);
@@ -3603,7 +4214,7 @@ int netTeamRosterReady(void) {
      * for the sides was the latch that would have filled them (2026-12-03 report,
      * Team 4v4 after a player left). */
     for (int i=0;i<GEVR_MAX_PLAYERS;i++) { connected[i]=s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && !netSlotIsPermanentSpectator(i); team[i]=s_lobby_state.slots[i].team; }
-    return netTeamRosterComplete(s_lobby_state.config.scenario, GEVR_MAX_PLAYERS, connected, team, netTeamPlacesHeld(), netBotsAtLatch());
+    return netTeamRosterComplete(s_lobby_state.config.scenario, s_lobby_state.config.max_players, GEVR_MAX_PLAYERS, connected, team, netTeamPlacesHeld(), netBotsAtLatch());
 }
 /* The bots netUpdateBots(true) keeps or adds for the next round: its target,
  * inside the places no human holds */
@@ -3628,7 +4239,7 @@ int netTeamPlacesHeld(void) {
     if (slots > GEVR_MAX_PLAYERS) slots = GEVR_MAX_PLAYERS;
     for (int i = 0; i < slots; i++)
         if (s_lobby_state.slots[i].connected && netSlotIsPermanentSpectator(i)) watchers++;
-    const int held = netTeamRequiredPlayers(c->scenario) - (slots - watchers);
+    const int held = netTeamRequiredPlayers(c->scenario, c->max_players) - (slots - watchers);
     return held > 0 ? held : 0;
 }
 int netGetSlotTeam(int slot) { return slot >= 0 && slot < GEVR_MAX_PLAYERS ? s_lobby_state.slots[slot].team : NET_TEAM_NONE; }
@@ -3659,6 +4270,8 @@ int netVoiceSameGroup(int a, int b) {
 }
 int netTeamScore(int team) {
     if (team < 0 || team > 1) return 0;
+    if (netCtfScenario()) return s_ctf.captures[team];   /* Capture the flag: the captures alone */
+    if (netSndScenario()) return s_snd.wins[team];       /* Search and destroy: the rounds won */
     int points = s_round.departed_score[team];
     for (int i=0;i<GEVR_MAX_PLAYERS;i++) if (netPlayerInRound(i) && s_round.team[i] == team) {
         points += g_playerPlayerData[i].gevr_score_bank;
@@ -3666,16 +4279,58 @@ int netTeamScore(int team) {
     }
     return points;
 }
+/*
+ * The host keeps the sides even (net_rules.h, owner 2026-12-04): every human
+ * with no side is placed where there is more room, and a side left with two
+ * fewer places than the other (a player left, or watchers came in) gives its
+ * latest human over. The lobby's teams are the next round's, so a round in
+ * play keeps its own. Each frame of the host's, and at a round's latch.
+ */
+static bool netBalanceSides(void) {
+    const NetMatchConfig *c = &s_lobby_state.config;
+    if (!netIsHost() || c->mode != NET_MODE_DEATHMATCH || !netScenarioHasTeams(c->scenario)) return false;
+    const int cap0 = netTeamCapacity(c->scenario, c->max_players, 0), cap1 = netTeamCapacity(c->scenario, c->max_players, 1);
+    bool changed = false;
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
+        if (!netSideHuman(i) || s_lobby_state.slots[i].team < 2) continue;
+        const int side = netTeamBalancedSide(c->scenario, c->max_players, netTeamHumans(0), netTeamHumans(1));
+        if (side > 1) break;
+        s_lobby_state.slots[i].team = (uint8_t)side;
+        NET_LOG("teams: %s (slot %d) placed on %s", s_lobby_state.slots[i].name, i, side ? "blue" : "red");
+        changed = true;
+    }
+    for (int moves = 0; moves < GEVR_MAX_PLAYERS; moves++) {
+        const int room0 = cap0 - netTeamHumans(0), room1 = cap1 - netTeamHumans(1);
+        const int from = room0 + 2 <= room1 ? 0 : room1 + 2 <= room0 ? 1 : -1;
+        if (from < 0) break;
+        int mover = -1;
+        for (int i = GEVR_MAX_PLAYERS - 1; i >= 0; i--)
+            if (netSideHuman(i) && s_lobby_state.slots[i].team == from && (mover < 0 || mover == s_host_slot)) mover = i;
+        if (mover < 0) break;
+        s_lobby_state.slots[mover].team = (uint8_t)(1 - from);
+        s_lobby_state.slots[mover].ready = 0;
+        NET_LOG("teams: %s (slot %d) moved to %s: the sides were uneven", s_lobby_state.slots[mover].name, mover,
+                from ? "red" : "blue");
+        changed = true;
+    }
+    if (changed) {
+        netUpdateBots(false);   /* a bot on a side a human took moves over */
+        netBroadcastLobbyState();
+    }
+    return changed;
+}
 static bool netSetSlotTeam(int slot, uint8_t team) {
     if (slot < 0 || slot >= GEVR_MAX_PLAYERS || !s_lobby_state.slots[slot].connected ||
         netSlotIsPermanentSpectator(slot) || team > NET_TEAM_NONE || !netScenarioHasTeams(s_lobby_state.config.scenario)) return false;
-    if (team < 2) {
-        int count=0;
-        for (int i=0;i<GEVR_MAX_PLAYERS;i++) if (i != slot && s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot && s_lobby_state.slots[i].team == team) count++;
-        if (count >= netTeamCapacity(s_lobby_state.config.scenario, team)) return false;
-    }
     if (s_lobby_state.slots[slot].team == team) return true;
+    const int why = netSlotSideChoice(slot, team);
+    if (why != NET_SIDE_OK) {
+        NET_LOG("teams: %s (slot %d) may not join %s: %s", s_lobby_state.slots[slot].name, slot, team ? "blue" : "red",
+                why == NET_SIDE_FULL ? "it is full" : "the sides would be uneven");
+        return false;
+    }
     s_lobby_state.slots[slot].team = team;
+    if (team > 1) netBalanceSides();   /* no side: the game places them */
     s_lobby_state.slots[slot].ready = 0; // Next-round consent never changes the loaded active player.
     netCancelRound();
     netUpdateBots(false);   /* a bot on the side picked moves over */
@@ -3776,8 +4431,17 @@ bool netLocalIsPermanentSpectator(void) {
     return netIsActive() && netSlotIsPermanentSpectator(s_local_slot);
 }
 
-int gevrNetConfigGet(int field) {
-    const NetMatchConfig *c = &s_lobby_state.config;
+static int netConfigFieldOf(const NetMatchConfig *c, int field);
+int gevrNetConfigGet(int field) { return netConfigFieldOf(&s_lobby_state.config, field); }
+/* The Practice page's values (gevr_online.c): the config it would play; the stage as its
+ * list index, the bots as many as it seats (a team scenario's size caps them) */
+int netPracticeValue(int field) {
+    const NetMatchConfig c = netPracticeConfig();
+    if (field == CFG_STAGE) return netStageIndexOf(c.stage);
+    if (field == CFG_BOT_COUNT) return netPracticeBotCount(&c);
+    return netConfigFieldOf(&c, field);
+}
+static int netConfigFieldOf(const NetMatchConfig *c, int field) {
     switch (field) {
     case CFG_STAGE: return c->stage;
     case CFG_SCENARIO: return c->scenario;
@@ -3803,16 +4467,61 @@ int gevrNetConfigGet(int field) {
     case CFG_HORDE_STAGE: return c->mode == NET_MODE_HORDE ? (int)netStageLevelId(c->stage) : 0;
     case CFG_HORDE_HOUSE: return c->mode == NET_MODE_HORDE && netStageIsHouse(c->stage);
     case CFG_HORDE_START_WAVE: return c->mode == NET_MODE_HORDE ? c->horde_start_wave : 0;
+    case CFG_MUSIC: return c->mode == NET_MODE_DEATHMATCH ? c->music : NET_MUSIC_OWN;
     default: return field >= CFG_CUSTOM0 && field <= CFG_CUSTOM3 ? c->custom_set[field-CFG_CUSTOM0] : 0;
     }
 }
 /* a scenario's own weapons and length, as the host chooses it */
 static void netConfigTakeScenario(NetMatchConfig *c, int value) {
     c->scenario = value;
-    if (value == SCENARIO_MWTGG) c->weapon_set = 13;
+    if (netScenarioWeaponSet(value) >= 0) c->weapon_set = (uint8_t)netScenarioWeaponSet(value);
     if (value == SCENARIO_LTK) c->weapon_set = 1;
     if (value == SCENARIO_YOLT) c->game_length = 7;
-    else if (c->game_length > (value == SCENARIO_TLD ? 3 : 6)) c->game_length = 2;
+    else if (c->game_length >= netScenarioLengthCount(value)) c->game_length = 2;
+}
+static int netCycle(int v, int dir, int count) { v += dir; return v < 0 ? count - 1 : v >= count ? 0 : v; }
+/* The Practice page's left and right (gevr_online.c): a choice stepped by the host's
+ * rules (a scenario's own weapons and length), saved; whether it changed */
+int netPracticeStep(int field, int dir) {
+    NetMatchConfig c = netPracticeConfig();
+    const NetMatchConfig was = c;
+    const int stage = netStageIndexOf(c.stage);
+    switch (field) {
+    case CFG_STAGE: c.stage = netStage(netCycle(stage < 0 ? 0 : stage, dir, netStageCount()))->level_id; break;
+    case CFG_SCENARIO: {
+        /* each scenario, and after Normal and Gun Game their Watch (GE32's Watch bots, Watch gun game) */
+        extern int VrPracticeCheats;
+        const int count = 2 * netScenarioCount();
+        int pos = 2 * c.scenario + (netPracticeWatchFor(c.scenario) ? 1 : 0);
+        do pos = netCycle(pos, dir, count); while ((pos & 1) && !netScenarioWatchable(pos >> 1));
+        netConfigTakeScenario(&c, pos >> 1);
+        if (!netValidConfig(&c)) return 0;
+        const bool watch_changed = ((VrPracticeCheats & NET_PRACTICE_WATCH) != 0) != ((pos & 1) != 0);
+        VrPracticeCheats = (VrPracticeCheats & ~NET_PRACTICE_WATCH) | ((pos & 1) ? NET_PRACTICE_WATCH : 0);
+        if (watch_changed && !memcmp(&c, &was, sizeof(c))) return 1;
+        break;
+    }
+    case CFG_WEAPON_SET:
+        if (netScenarioWeaponSet(c.scenario) >= 0) return 0;
+        c.weapon_set = (uint8_t)netCycle(c.weapon_set, dir, netWeaponSetCount());
+        break;
+    case CFG_GAME_LENGTH:
+        if (c.scenario == SCENARIO_YOLT) return 0;
+        c.game_length = (uint8_t)netCycle(c.game_length, dir, netScenarioLengthCount(c.scenario));
+        break;
+    case CFG_BOT_COUNT: c.bot_count = (uint8_t)(1 + netCycle(c.bot_count - 1, dir, GEVR_MAX_PLAYERS - 1)); break;
+    case CFG_BOT_DIFFICULTY: c.bot_difficulty = (uint8_t)netCycle(c.bot_difficulty, dir, NET_BOT_DIFF_COUNT); break;
+    case CFG_MUSIC: c.music = (uint8_t)netCycle(c.music, dir, NET_MUSIC_CHOICES); break;
+    default: return 0;
+    }
+    if (!netValidConfig(&c) || !memcmp(&c, &was, sizeof(c))) return 0;
+    VrMpStage = c.stage; VrMpScenario = c.scenario; VrMpWeaponSet = c.weapon_set;
+    VrMpLength = c.game_length; VrMpBotCount = c.bot_count; VrMpBotDifficulty = c.bot_difficulty;
+    {
+        extern int VrMpMusic;
+        VrMpMusic = c.music;
+    }
+    return 1;
 }
 /* whether the host's setter takes scenario now: valid, and the party fits its sides (netLobbySetConfig) */
 int gevrNetScenarioAccepted(int scenario) {
@@ -3827,10 +4536,12 @@ int gevrNetScenarioAccepted(int scenario) {
 void gevrNetConfigSet(int field, int value) {
     if (!netIsHost() || value < 0 || value > 255) return;
     NetMatchConfig c = s_lobby_state.config;
+    const int old_max_players = VrMpMaxPlayers, old_bot_mode = VrMpBotMode, old_lobby = VrMpLobby, old_warmup = VrMpWarmup;
+    const int old_fun_flags = VrMpFunFlags;
     switch (field) {
     case CFG_STAGE: if (!netStageEligible(value)) return; c.stage = netStage(value)->level_id; break;
     case CFG_SCENARIO: netConfigTakeScenario(&c, value); break;
-    case CFG_WEAPON_SET: if (c.scenario == SCENARIO_MWTGG) return; c.weapon_set = value; break;
+    case CFG_WEAPON_SET: if (netScenarioWeaponSet(c.scenario) >= 0) return; c.weapon_set = value; break;
     case CFG_GAME_LENGTH: c.game_length = value; break;
     case CFG_HEALTH: c.health = value; break;
     case CFG_DUAL_WIELD: c.dual_wield = value; break;
@@ -3855,6 +4566,8 @@ void gevrNetConfigSet(int field, int value) {
     case CFG_HANDICAPS: if (c.mode != NET_MODE_DEATHMATCH) return; c.handicaps = value; break;
     case CFG_LOBBY: if (c.mode != NET_MODE_DEATHMATCH || value > 1) return; c.lobby = (uint8_t)value; break;
     case CFG_WARMUP: if (c.mode != NET_MODE_DEATHMATCH || value >= NET_WARMUP_RULE_COUNT) return; c.warmup = (uint8_t)value; break;
+    /* the next round's (the stage's load picks its track, gevr_mpmusic.c) */
+    case CFG_MUSIC: if (c.mode != NET_MODE_DEATHMATCH || value >= NET_MUSIC_CHOICES) return; c.music = (uint8_t)value; break;
     /* Horde's map (the setter takes its list position, as CFG_STAGE) and first wave:
      * the next run's; a new wave in the setup break applies at once (below) */
     case CFG_HORDE_STAGE: if (c.mode != NET_MODE_HORDE || value >= netHordeStageCount()) return;
@@ -3877,7 +4590,14 @@ void gevrNetConfigSet(int field, int value) {
         VrMpLoadouts=c.loadouts; VrMpNextRound=c.next_round; VrMpMaxPlayers=c.max_players;
         VrMpBotMode=c.bot_mode; VrMpBotCount=c.bot_count; VrMpBotDifficulty=c.bot_difficulty;
     }
-    if (c.mode == NET_MODE_DEATHMATCH) { VrMpHandicaps=c.handicaps; VrMpLobby=c.lobby; VrMpWarmup=c.warmup; }
+    if (c.mode == NET_MODE_DEATHMATCH) {
+        extern int VrMpMusic;
+        VrMpHandicaps=c.handicaps; VrMpLobby=c.lobby; VrMpWarmup=c.warmup; VrMpMusic=c.music;
+    }
+    if (s_practice) {
+        /* Practice's own (netPracticeConfig): the Host page's player count, bots, lobby and warmup stay as they were */
+        VrMpMaxPlayers=old_max_players; VrMpBotMode=old_bot_mode; VrMpLobby=old_lobby; VrMpWarmup=old_warmup;
+    }
     VrMpVoiceMode=c.voice_mode;
     if(c.mode==NET_MODE_HORDE) VrHordeFriendlyFire=c.friendly_fire; else VrMpFriendlyFire=c.friendly_fire;
     if (c.mode == NET_MODE_HORDE) {
@@ -3892,6 +4612,12 @@ void gevrNetConfigSet(int field, int value) {
     VrMpFunFlags=c.fun_flags & NET_FUN_MASK; VrMpGunSize=c.gun_size;
     VrMpMovementSpeed=c.movement_speed;
     if (c.mode == NET_MODE_COOP) VrCoopFastReinforcements = (c.fun_flags & NET_COOP_FAST_REINFORCEMENTS) != 0;
+    if (s_practice) {
+        /* the pause window's DK Mode, Paintball, No radar: Practice's Cheats, not the Host page's rules */
+        extern int VrPracticeCheats;
+        VrPracticeCheats = (VrPracticeCheats & NET_PRACTICE_TURBO) | (c.fun_flags & NET_PRACTICE_FUN);
+        VrMpFunFlags = old_fun_flags;
+    }
     for (int k=0;k<4;k++) VrMpCustom[k]=c.custom_set[k];
     vrSettingsSave();
 }
@@ -3899,6 +4625,8 @@ int gevrNetSlotIsBot(int slot) { return netSlotIsBot(slot); }
 /* A bot's foes: everyone else, or the other side in a team round */
 int gevrNetBotFoes(int a, int b) {
     if (a == b || a < 0 || b < 0 || a >= GEVR_MAX_PLAYERS || b >= GEVR_MAX_PLAYERS) return 0;
+    /* Catch Oddjob: the hunters are after Oddjob, and he runs from them */
+    if (netCatchOddjob() != NET_CATCH_NONE) return a == netCatchOddjob() || b == netCatchOddjob();
     return !netScenarioHasTeams(s_round.config.scenario) || s_round.team[a] != s_round.team[b];
 }
 int gevrNetBotDifficulty(void) { return s_round.config.bot_difficulty < NET_BOT_DIFF_COUNT ? s_round.config.bot_difficulty : NET_BOT_NORMAL; }
@@ -3907,7 +4635,23 @@ int gevrNetBotRowsEditable(void) {
     return netIsHost() && s_lobby_state.config.mode == NET_MODE_DEATHMATCH &&
            !(s_state == NET_STATE_INGAME && s_phase == NET_PHASE_IN_PROGRESS);
 }
-int gevrNetSlotChr(int slot) { return slot >= 0 && slot < GEVR_MAX_PLAYERS ? s_lobby_state.slots[slot].chr_id : 0; }
+/* the character a slot's body wears: its own, or Oddjob for the round's Oddjob
+ * (Catch Oddjob; the body follows as a changed character does, bondview2.c
+ * gevrNetBodyFollowsCharacter) */
+int gevrNetSlotChr(int slot) {
+    extern int gevrCatchOddjobChr(void);
+    if (slot >= 0 && slot == netCatchOddjob() && gevrCatchOddjobChr() >= 0) return gevrCatchOddjobChr();
+    return slot >= 0 && slot < GEVR_MAX_PLAYERS ? s_lobby_state.slots[slot].chr_id : 0;
+}
+/* the slot's look (gevr_look.c); Catch Oddjob's Oddjob wears Oddjob, nothing over him */
+int gevrNetSlotLook(int slot, int *outfit, int *head) {
+    *outfit = *head = 0;
+    if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return 0;
+    if (slot == netCatchOddjob()) return 0;
+    *outfit = s_lobby_state.slots[slot].outfit;
+    *head = s_lobby_state.slots[slot].head;
+    return *outfit || *head;
+}
 int gevrNetSlotLoadout(int slot, int k) { return slot >= 0 && slot < GEVR_MAX_PLAYERS && k >= 0 && k < 4 ? s_lobby_state.slots[slot].loadout[k] : 0; }
 unsigned char gevrNetItemAt(int idx) { return netItem(idx)->item; }
 
@@ -3967,6 +4711,27 @@ int netActiveFunFlags(void) { return s_round.config.fun_flags; }
 int netActiveLineMode(void) { return netIsActive() && (s_round.config.fun_flags & NET_FUN_LINE) != 0; }
 int netActiveGunSize(void) { return s_round.config.gun_size; }
 int netActiveMovementSpeed(void) { return s_round.config.movement_speed; }
+/* The round's music choice (gevr_mpmusic.c): the level's own outside an online deathmatch */
+int netActiveMusic(void) {
+    return netIsActive() && s_round.config.mode == NET_MODE_DEATHMATCH && s_round.config.music < NET_MUSIC_CHOICES
+         ? s_round.config.music : NET_MUSIC_OWN;
+}
+/* The round's track, an index into GoldenEye's pool (gevr_mpmusic.c, NET_MUSIC_TRACKS
+ * of them), or -1 for the level's own. Random walks the pool by a step the match's
+ * seed chooses, a round at a time (the round's epoch counts up from the seed): the
+ * same on every machine, never one round's track twice in a row (the pool's size is
+ * prime, so any step reaches every track before one comes again; PD's rule only
+ * kept the last one out). */
+int netActiveMusicTrack(void) {
+    const int choice = netActiveMusic();
+    if (choice == NET_MUSIC_OWN) return -1;
+    if (choice >= NET_MUSIC_FIRST_TRACK) return choice - NET_MUSIC_FIRST_TRACK;
+    uint32_t x = s_rng_seed ^ 0x6d757369u;
+    x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;
+    const uint64_t round = (uint32_t)(s_round.world_epoch - s_rng_seed);
+    const uint64_t step = 1 + (x >> 8) % (NET_MUSIC_TRACKS - 1);
+    return (int)((x % NET_MUSIC_TRACKS + round * step) % NET_MUSIC_TRACKS);
+}
 
 bool netLobbyHostLaunchMatch(void) {
     if (!netLobbyCanLaunch()) return false;
@@ -3978,6 +4743,10 @@ bool netLobbyHostLaunchMatch(void) {
     extern void randomSetSeed(u32);
     randomSetSeed(s_rng_seed);
     
+    /* this machine's seats' looks into their slots before the match's state goes out: a
+     * mode straight into its stage (Horde) loaded before netPoll's sync, the first
+     * spawn in the character's own look and a rebuild a second later */
+    netSyncLocalLooks();
     netLatchRoundSettings();
     /* the Lobby rule: the party gathers on the title stage first (docs/match-lobby.md) */
     s_round.lobby = netLobbyRule(&s_round.config);
@@ -4492,10 +5261,13 @@ static void netReceiveRespawn(ENetPeer *peer,int slot,struct netbuf *b,const u8 
  * human, else the other side with room, else none (they choose on Teams) */
 static uint8_t netJoinerSide(uint8_t bot_team) {
     const int scenario = s_lobby_state.config.scenario;
-    if (bot_team > 1 || s_lobby_state.config.mode != NET_MODE_DEATHMATCH || !netScenarioHasTeams(scenario)) return bot_team;
-    if (netTeamHumans(bot_team) < netTeamCapacity(scenario, bot_team)) return bot_team;
-    if (netTeamHumans(1 - bot_team) < netTeamCapacity(scenario, 1 - bot_team)) return (uint8_t)(1 - bot_team);
-    return NET_TEAM_NONE;
+    if (s_lobby_state.config.mode != NET_MODE_DEATHMATCH || !netScenarioHasTeams(scenario)) return bot_team;
+    const int players = s_lobby_state.config.max_players;
+    const int h0 = netTeamHumans(0), h1 = netTeamHumans(1);
+    /* the bot's side while that keeps the sides even, else the side with more room */
+    if (bot_team < 2 && netTeamPickAllowed(scenario, players, bot_team, bot_team ? h1 : h0, bot_team ? h0 : h1, 0) == NET_SIDE_OK)
+        return bot_team;
+    return (uint8_t)netTeamBalancedSide(scenario, players, h0, h1);
 }
 
 /*
@@ -4540,7 +5312,6 @@ static void netAdmitWatchers(void) {
             netReleaseBotSlot(bot);
         }
         if (c->mode == NET_MODE_DEATHMATCH && netScenarioHasTeams(c->scenario)) {
-            if (side > 1) side = netTeamHumans(0) <= netTeamHumans(1) ? 0 : 1;
             side = netJoinerSide(side);
         } else {
             side = NET_TEAM_NONE;
@@ -4786,7 +5557,7 @@ int netRequestAddLocalGuest(const char *name, uint8_t chr_id, uint8_t input_clas
     if (netIsHost()) {
         extern int VrMpVrOnly;
         /* "VR players only" is an online host's rule: a couch party is this screen's pads */
-        if (VrMpVrOnly && netInputIsFlat(input_class) && !s_couch_coop && !s_couch_starting) {
+        if (VrMpVrOnly && netInputIsFlat(input_class) && !s_couch_coop && !s_couch_starting && !s_practice) {
             snprintf(s_local_guest_notice, sizeof(s_local_guest_notice), "Cannot add guest: VR players only.");
             return -1;
         }
@@ -5189,6 +5960,8 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
                 s_lobby_state.slots[slot].ready = 0;
                 s_lobby_state.slots[slot].loaded = 0;
                 s_lobby_state.slots[slot].watch_next = 0;   /* not the seat's last player's */
+                s_lobby_state.slots[slot].outfit = 0;       /* the joiner sends its own (NET_MSG_LOBBY_LOOK) */
+                s_lobby_state.slots[slot].head = 0;
                 s_lobby_state.slots[slot].chr_id = seat_chrs[s];
                 s_lobby_state.slots[slot].owner_slot = (uint8_t)assigned_slots[0];
                 if (!s_slot_grace_us[slot]) {
@@ -5348,6 +6121,7 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             if (s_local_friend_code[0]) netSendFriendCode(s_server_peer, s_local_slot, s_local_friend_code);
             s_slot_reload[s_local_slot] = s_local_reload;
             if (s_local_reload != NET_RELOAD_UNKNOWN) netSendReloadMode(s_server_peer, s_local_slot, s_local_reload);
+            for (int e = 0; e < GEVR_MAX_LOCAL_PLAYERS; e++) s_look_asked[e] = -1;   /* the host reset the looks: ask again */
             uint8_t saved_items[4];
             for (int k = 0; k < 4; k++) saved_items[k] = netItemIndexOf(VrMpLoadout[k]) >= 0 ? VrMpLoadout[k] : netItem(0)->item;
             netLobbySetLoadout(saved_items);
@@ -5371,29 +6145,8 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             bool start_after_load = netbufReadU8(&buf) != 0;
             next.countdown_secs = netbufReadU8(&buf);
             bool valid = true;
-            for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
-                NetLobbySlot *slot = &next.slots[i];
-                slot->connected = netbufReadU8(&buf);
-                slot->ready = netbufReadU8(&buf);
-                slot->loaded = netbufReadU8(&buf);
-                slot->chr_id = netbufReadU8(&buf);
-                slot->spectator = netbufReadU8(&buf);
-                slot->team = netbufReadU8(&buf);
-                slot->eliminated = netbufReadU8(&buf);
-                slot->is_bot = netbufReadU8(&buf);
-                slot->owner_slot = netbufReadU8(&buf);
-                slot->handicap = netbufReadU8(&buf);
-                slot->watch_next = netbufReadU8(&buf);
-                slot->ping_ms = netbufReadU16(&buf);
-                if (!netHandicapValid(slot->handicap, netHealthCount()) || slot->watch_next > 1) valid = false;
-                if (slot->connected > 1 || slot->ready > 1 || slot->loaded > 1 || slot->spectator > NET_SPECTATOR_PERMANENT || slot->eliminated > 1 || slot->is_bot > 1 || slot->team > NET_TEAM_NONE || slot->chr_id >= netCharacterCount() || (slot->owner_slot >= GEVR_MAX_PLAYERS && slot->owner_slot != 0xFF)) valid = false;
-                for (int k = 0; k < 4; k++) {
-                    slot->loadout[k] = netbufReadU8(&buf);
-                    if (slot->loadout[k] && netItemIndexOf(slot->loadout[k]) < 0) valid = false;
-                }
-                char *name = netbufReadStr(&buf);
-                if (name) netCleanName(slot->name, name, (const char *)buf.data + buf.rp);
-            }
+            for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
+                if (!netReadLobbySlot(&buf, &next.slots[i])) valid = false;
             if (buf.error || netbufReadLeft(&buf) || !valid) break;
             for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
                 if (s_lobby_state.slots[i].spectator != next.slots[i].spectator ||
@@ -5536,7 +6289,7 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             uint8_t kind = netbufReadU8(&buf);
             uint8_t vote = netbufReadU8(&buf);
             if (buf.error || kind >= NET_BALLOT_COUNT || !netAcceptPlayerEvent(peer, slot)) break;
-            if (kind == NET_BALLOT_WEAPONS && s_lobby_state.config.scenario == SCENARIO_MWTGG) break;
+            if (kind == NET_BALLOT_WEAPONS && netScenarioWeaponSet(s_lobby_state.config.scenario) >= 0) break;
             s_vote[kind][slot] = vote < netBallotSize(kind) ? (int8_t)vote : -1;
             netBroadcastVotes(kind);
             break;
@@ -5551,6 +6304,12 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             }
             break;
         }
+        case NET_MSG_LOBBY_LOOK:
+            netReceiveLobbyLook(peer, slot_id, &buf, size);
+            break;
+        case NET_MSG_LOBBY_PHOTO:
+            netReceiveLobbyPhoto(peer, slot_id, data, size);
+            break;
         case NET_MSG_LOBBY_LOADOUT: {
             /* a player's four spawn guns (config.loadouts); the lobby state carries them */
             if (!netIsHost() || size != 12) break;
@@ -5675,6 +6434,18 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
         }
         case NET_MSG_ROUND_NOTICE:
             netReceiveRoundNotice(peer, &buf, size);
+            break;
+        case NET_MSG_CATCH_STATE:
+            netCatchReceive(peer, &buf);
+            break;
+        case NET_MSG_CTF_STATE:
+            netCtfReceive(peer, &buf);
+            break;
+        case NET_MSG_SND_STATE:
+            netSndReceive(peer, &buf);
+            break;
+        case NET_MSG_SND_ACT:
+            netSndReceiveAsk(peer, slot_id, &buf, size);
             break;
         case NET_MSG_MATCH_END: {
             if (netIsHost() || peer != s_server_peer || size != 8 ||
@@ -6171,7 +6942,7 @@ void netSetVoteSlot(int slot, int kind, int idx) {
         (slot != s_local_slot && !netSlotIsLocalHuman(slot)) ||
         kind < 0 || kind >= NET_BALLOT_COUNT) return;
     if (s_lobby_state.config.next_round != NET_NEXT_VOTE || netModePve(s_lobby_state.config.mode) ||
-        (kind == NET_BALLOT_WEAPONS && s_lobby_state.config.scenario == SCENARIO_MWTGG)) return;
+        (kind == NET_BALLOT_WEAPONS && netScenarioWeaponSet(s_lobby_state.config.scenario) >= 0)) return;
     if (idx < -1 || idx >= netBallotSize(kind)) idx = -1;
     s_vote[kind][slot] = (int8_t)idx;
     if (netIsHost()) {
@@ -6262,7 +7033,8 @@ static void netResolveVotes(void) {
     s_rotate_next = false;
     if (stage >= 0 && netStageEligible(stage)) s_lobby_state.config.stage = netStage(stage)->level_id;
     if (!netStageEligible(netStageIndexOf(s_lobby_state.config.stage))) s_lobby_state.config.stage = s_round.config.stage;
-    if (s_lobby_state.config.scenario == SCENARIO_MWTGG) s_lobby_state.config.weapon_set = 13;
+    if (netScenarioWeaponSet(s_lobby_state.config.scenario) >= 0)
+        s_lobby_state.config.weapon_set = (uint8_t)netScenarioWeaponSet(s_lobby_state.config.scenario);
     else if (set >= 0) s_lobby_state.config.weapon_set = (uint8_t)set;
     NET_LOG("Next map: %s", netStageName(netStageIndexOf(s_lobby_state.config.stage)));
     NET_LOG("Next weapons: %s", netWeaponSetName(s_lobby_state.config.weapon_set));
@@ -6382,6 +7154,7 @@ void netTouchLocalActivity(void) {
  * state machine, shared by manual starts and automatic warmup expiry. */
 static void netHostRoundTick(uint64_t now) {
     if (!netIsHost() || s_state != NET_STATE_INGAME) return;
+    netBalanceSides();
     if (s_next_round_at_us && (!netRoundRosterReady() || !netAllLoaded())) {
         /* A newly connected player joins the ready check immediately. */
         netCancelRound();
@@ -6459,9 +7232,10 @@ static void netRoundTick(void) {
         uint64_t now = sysGetMicroseconds();
         /* co-op (#94): the party's menus are no place to idle out (a teammate follows the host's, input-less);
          * nor a dedicated server, whose seat nobody holds; nor a late joiner watching
-         * the round out (kicked after 5 min of spectating, 2026-10-29) */
+         * the round out (kicked after 5 min of spectating, 2026-10-29); nor Practice, whose
+         * seats are this machine's alone (the host who watches the bots, 2026-12-03) */
         if (s_last_local_activity_us == 0 || (netCoopSession() && bossGetStageNum() == LEVELID_TITLE) || netInMatchLobby() || s_dedicated
-            || netLocalIsSpectator())
+            || netLocalIsSpectator() || s_practice)
             s_last_local_activity_us = now;
         uint64_t idle_us = now - s_last_local_activity_us;
         if (idle_us >= 270ULL * 1000000ULL && idle_us < 300ULL * 1000000ULL) {
@@ -6567,7 +7341,7 @@ void netMigrationGiveUp(void) {
 
 /*
  * The host is gone mid-match. The lowest remaining slot takes over; the
- * others look for it (vr_launcher.cpp gevrLobbyGameTick rejoins through the
+ * others look for it (vr_menus.cpp gevrLobbyGameTick rejoins through the
  * same internet lobby or the LAN beacon under the same name). Alone, the
  * survivor hosts the warmup.
  */
@@ -6845,7 +7619,7 @@ int netHostKickPlayer(int slot) {
         for (int i = 0; i < GEVR_MAX_PLAYERS; i++) if (netSlotIsBot(i)) left++;
         s_lobby_state.config.bot_mode = left ? NET_BOT_FIXED : NET_BOT_OFF;
         if (left) s_lobby_state.config.bot_count = (uint8_t)left;
-        VrMpBotMode = s_lobby_state.config.bot_mode;
+        if (!s_practice) VrMpBotMode = s_lobby_state.config.bot_mode;   /* Practice's are always Fixed */
         VrMpBotCount = s_lobby_state.config.bot_count;
         vrSettingsSave();
         netBroadcastLobbyState();
@@ -6952,8 +7726,193 @@ static void netNoteStall(void) {
     s_last_poll_us = now;
 }
 
+/* a player's outfit and head (gevr_look.c), for a slot the sender owns; the lobby state carries them */
+static void netReceiveLobbyLook(ENetPeer *peer, int slot_id, struct netbuf *buf, size_t size) {
+    if (!netIsHost() || size != 10) return;
+    if (slot_id < 0 || slot_id >= s_max_players || !netPeerOwnsSlot(peer, slot_id)) return;
+    const uint8_t outfit = netbufReadU8(buf);
+    const uint8_t head = netbufReadU8(buf);
+    if (buf->error || outfit > NET_LOOK_MAX || head > NET_LOOK_MAX) return;
+    s_lobby_state.slots[slot_id].outfit = outfit;
+    s_lobby_state.slots[slot_id].head = head;
+    netBroadcastLobbyState();
+}
+
+/* Each seat on this machine wears the look its player chose (VrMpOutfit and
+ * VrMpHead, gevr_look.c's FACE page). A host sets its own slots; a client asks
+ * the host (NET_MSG_LOBBY_LOOK) when the lobby's look differs from the choice
+ * and the choice changed since it last asked: the answer is the lobby state. */
+static void netSyncLocalLooks(void) {
+    extern int VrMpOutfit[4], VrMpHead[4];
+    const bool host = netIsHost() && (s_state == NET_STATE_HOSTING_LOBBY || s_state == NET_STATE_INGAME);
+    const bool client = !netIsHost() && s_server_peer && (s_state == NET_STATE_CLIENT_LOBBY || s_state == NET_STATE_INGAME);
+    if ((!host && !client) || s_dedicated) return;
+    for (int seat = 0; seat < s_local_count && seat < GEVR_MAX_LOCAL_PLAYERS; seat++) {
+        const int slot = netSlotOfLocalSeat(seat);
+        if (slot < 0) continue;
+        const uint8_t outfit = (uint8_t)netClampChoice(VrMpOutfit[seat], NET_LOOK_MAX + 1, 0);
+        const uint8_t head = (uint8_t)netClampChoice(VrMpHead[seat], NET_LOOK_MAX + 1, 0);
+        const int want = outfit | head << 8;
+        NetLobbySlot *ls = &s_lobby_state.slots[slot];
+        if (ls->outfit == outfit && ls->head == head) { s_look_asked[seat] = want; continue; }
+        if (host) {
+            ls->outfit = outfit;
+            ls->head = head;
+            s_look_asked[seat] = want;
+            netBroadcastLobbyState();
+            continue;
+        }
+        if (s_look_asked[seat] == want) continue;
+        s_look_asked[seat] = want;
+        u8 raw[16];
+        struct netbuf buf = { .data = raw, .size = sizeof(raw) };
+        netbufStartWrite(&buf);
+        netbufWriteU32(&buf, GEVR_NET_MAGIC);
+        netbufWriteU16(&buf, GEVR_NET_VERSION);
+        netbufWriteU8(&buf, NET_MSG_LOBBY_LOOK);
+        netbufWriteU8(&buf, (uint8_t)slot);
+        netbufWriteU8(&buf, outfit);
+        netbufWriteU8(&buf, head);
+        netBroadcastBuf(&buf, NET_CHAN_RELIABLE, ENET_PACKET_FLAG_RELIABLE, NULL);
+        NET_LOG("look: seat %d (slot %d) asks for outfit %d, head %d", seat, slot, outfit, head);
+    }
+}
+
+/*
+ * Players' photos (docs/in-game-launcher.md step 6c, net_photo.h): each machine
+ * packs its seats' (only while they wear them, gevrPhotoShared) into s_photo at
+ * their slots; a client sends its own to the host, the host sends every slot's to
+ * each peer but the peer's own, and a slot that leaves goes as a removal. Every
+ * machine keeps them all (a new host after a migration has them to send) and sets
+ * the others' for drawing (gevrPhotoOtherSet); none are saved, a server's either.
+ */
+static NetPhoto s_photo[GEVR_MAX_PLAYERS];
+static uint32_t s_photo_local_ver[GEVR_MAX_LOCAL_PLAYERS];   /* gevrPhotoShared at the last pack */
+static int s_photo_local_slot[GEVR_MAX_LOCAL_PLAYERS] = { -1, -1, -1, -1 };
+static uint32_t s_photo_up[GEVR_MAX_LOCAL_PLAYERS];          /* a client: the id each seat's last went up as */
+static ENetPeer *s_photo_up_peer;                            /* ... to this host */
+static uint32_t s_photo_sent[GEVR_MAX_PLAYERS][GEVR_MAX_PLAYERS];   /* the host: [peer's index][slot] id sent */
+static ENetPeer *s_photo_sent_peer[GEVR_MAX_PLAYERS];
+static int s_photo_chunks_sent;                              /* tests: chunks sent since the start */
+
+static void netPhotoResetAll(void) {
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) netPhotoClear(&s_photo[i]);
+    memset(s_photo_local_ver, 0, sizeof(s_photo_local_ver));
+    for (int i = 0; i < GEVR_MAX_LOCAL_PLAYERS; i++) s_photo_local_slot[i] = -1;
+    memset(s_photo_up, 0, sizeof(s_photo_up));
+    s_photo_up_peer = NULL;
+    memset(s_photo_sent, 0, sizeof(s_photo_sent));
+    memset(s_photo_sent_peer, 0, sizeof(s_photo_sent_peer));
+    gevrPhotoOthersClear();
+}
+
+/* a slot's photo as it is now, for drawing here (not this machine's own seats', nor on a server) */
+static void netPhotoApply(int slot) {
+    if (s_dedicated || netLocalSeatOfSlot(slot) >= 0) return;
+    gevrPhotoOtherSet(slot, s_photo[slot].id ? s_photo[slot].data : NULL, s_photo[slot].id ? (s32)s_photo[slot].size : 0,
+                      s_photo[slot].halves);
+    NET_LOG("photo: slot %d %s (%u bytes)", slot, s_photo[slot].id ? "arrived" : "removed", (unsigned)s_photo[slot].size);
+}
+
+struct netPhotoTo { ENetPeer *peer; int slot; };
+static void netPhotoPut(void *ctx, const uint8_t *chunk, uint32_t size) {
+    const struct netPhotoTo *to = (const struct netPhotoTo *)ctx;
+    u8 raw[8 + NET_PHOTO_HEAD + NET_PHOTO_CHUNK];
+    struct netbuf buf = { .data = raw, .size = sizeof(raw) };
+    netbufStartWrite(&buf);
+    netbufWriteU32(&buf, GEVR_NET_MAGIC);
+    netbufWriteU16(&buf, GEVR_NET_VERSION);
+    netbufWriteU8(&buf, NET_MSG_LOBBY_PHOTO);
+    netbufWriteU8(&buf, (uint8_t)to->slot);
+    netbufWriteData(&buf, chunk, size);
+    if (buf.error) return;
+    enet_peer_send(to->peer, NET_CHAN_RELIABLE, enet_packet_create(buf.data, buf.wp, ENET_PACKET_FLAG_RELIABLE));
+    s_photo_chunks_sent++;
+}
+static void netPhotoSendTo(ENetPeer *peer, int slot) {
+    struct netPhotoTo to = { peer, slot };
+    netPhotoChunks(&s_photo[slot], netPhotoPut, &to);
+}
+
+/* a slot's photo, a chunk at a time: a client's own to the host, the host's relay to a client */
+static void netReceiveLobbyPhoto(ENetPeer *peer, int slot_id, const uint8_t *data, size_t size) {
+    uint32_t id, total, offset, len;
+    uint8_t halves;
+    const uint8_t *bytes;
+    if (size < 8 || slot_id < 0 || slot_id >= s_max_players) return;
+    if (!netPhotoReadChunk(data + 8, (uint32_t)(size - 8), &id, &total, &offset, &halves, &bytes, &len)) return;
+    if (netIsHost() ? !netPeerOwnsSlot(peer, slot_id) : (peer != s_server_peer || netLocalSeatOfSlot(slot_id) >= 0)) return;
+    const int r = netPhotoChunk(&s_photo[slot_id], id, total, offset, halves, bytes, len);
+    if (r < 0) NET_ERR("photo: slot %d's chunk at %u refused", slot_id, (unsigned)offset);
+    if (r == 1) netPhotoApply(slot_id);
+}
+
+static void netSyncLocalPhotos(void) {
+    const bool host = netIsHost() && (s_state == NET_STATE_HOSTING_LOBBY || s_state == NET_STATE_INGAME);
+    const bool client = !netIsHost() && s_server_peer && (s_state == NET_STATE_CLIENT_LOBBY || s_state == NET_STATE_INGAME);
+    if (!host && !client) return;
+    /* this machine's seats: packed again when what goes changes */
+    for (int seat = 0; seat < s_local_count && seat < GEVR_MAX_LOCAL_PLAYERS && !s_dedicated; seat++) {
+        const int slot = netSlotOfLocalSeat(seat);
+        if (slot < 0 || slot >= GEVR_MAX_PLAYERS) continue;
+        const uint32_t ver = gevrPhotoShared(seat);
+        if (ver == s_photo_local_ver[seat] && slot == s_photo_local_slot[seat]) continue;
+        const int was = s_photo_local_slot[seat];
+        if (was >= 0 && was != slot && was < GEVR_MAX_PLAYERS && netLocalSeatOfSlot(was) < 0) netPhotoClear(&s_photo[was]);
+        s_photo_local_ver[seat] = ver;
+        s_photo_local_slot[seat] = slot;
+        u8 *packed = NULL;
+        s32 packed_size = 0;
+        u8 halves = 0;
+        if (ver && gevrPhotoPack(seat, &packed, &packed_size, &halves)) {
+            netPhotoTake(&s_photo[slot], packed, (uint32_t)packed_size, halves);
+            NET_LOG("photo: seat %d (slot %d) packed, %d bytes", seat, slot, (int)packed_size);
+        } else {
+            netPhotoClear(&s_photo[slot]);
+        }
+        free(packed);
+    }
+    if (client) {
+        if (s_photo_up_peer != s_server_peer) {   /* a new host (a migration): it hears them again */
+            s_photo_up_peer = s_server_peer;
+            memset(s_photo_up, 0, sizeof(s_photo_up));
+        }
+        for (int seat = 0; seat < s_local_count && seat < GEVR_MAX_LOCAL_PLAYERS; seat++) {
+            const int slot = netSlotOfLocalSeat(seat);
+            if (slot < 0 || slot >= GEVR_MAX_PLAYERS || s_photo_up[seat] == s_photo[slot].id) continue;
+            s_photo_up[seat] = s_photo[slot].id;
+            netPhotoSendTo(s_server_peer, slot);
+        }
+        return;
+    }
+    /* the host: a slot nobody holds now has no photo */
+    for (int slot = 0; slot < GEVR_MAX_PLAYERS; slot++) {
+        if (!s_photo[slot].id && !s_photo[slot].in_data) continue;
+        if (slot < s_max_players && s_lobby_state.slots[slot].connected) continue;
+        netPhotoClear(&s_photo[slot]);
+        netPhotoApply(slot);
+    }
+    /* each peer, once, the slots' it has not got (never its own) */
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
+        ENetPeer *peer = s_client_peers[i];
+        if (netSlotIsLocalHuman(i) || i == s_local_slot || !peer || peer->state != ENET_PEER_STATE_CONNECTED) continue;
+        if (netPeerSeenBefore(i, peer)) continue;
+        if (s_photo_sent_peer[i] != peer) {
+            s_photo_sent_peer[i] = peer;
+            memset(s_photo_sent[i], 0, sizeof(s_photo_sent[i]));
+        }
+        for (int slot = 0; slot < GEVR_MAX_PLAYERS; slot++) {
+            if (netPeerOwnsSlot(peer, slot) || s_photo_sent[i][slot] == s_photo[slot].id) continue;
+            s_photo_sent[i][slot] = s_photo[slot].id;
+            netPhotoSendTo(peer, slot);
+        }
+    }
+}
+
 void netPoll(void) {
     netHordeTick();
+    netSyncLocalLooks();
+    netSyncLocalPhotos();
     static uint64_t last_ammo_us;
     uint64_t ammo_now=sysGetMicroseconds();
     if (netIsHost() && s_state == NET_STATE_INGAME && !s_round_reset_loading && netPlayersWereTicked() &&

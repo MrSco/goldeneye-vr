@@ -56,11 +56,11 @@ final class LobbyClient {
     private int vrOnly = -1;
     /** How many of the players play flat, as the host last counted them; -1 not known. */
     private int flatPlayers = -1;
-    /** reload|handOnly|buttonPlayers (vr_launcher.cpp): "Hand reload only" (1, 0, -1 not known)
+    /** reload|handOnly|buttonPlayers (vr_menus.cpp): "Hand reload only" (1, 0, -1 not known)
      *  and how many reload with the button (-1 not known), for the Join list's filter. */
     private int handOnly = -1;
     private int buttonPlayers = -1;
-    // devices|key@build,...: what each person runs (vr_launcher.cpp); null not said since create/resume
+    // devices|key@build,...: what each person runs (vr_menus.cpp); null not said since create/resume
     private String devices = null;
     private boolean open = true;
     private String phase = "waiting";

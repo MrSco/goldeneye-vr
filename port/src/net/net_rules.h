@@ -11,6 +11,12 @@
  * neither bit, so v0.4.14 is protocol 20. */
 enum { NET_FUN_DK = 1, NET_FUN_PAINTBALL = 2, NET_FUN_LINE = 4, NET_FUN_NO_RADAR = 16, NET_FUN_HIT_IMMUNITY = 32,
        NET_FUN_HIT_EVERY = 64, NET_FUN_NO_TELEPORT = 128, NET_FUN_MASK = 247 };
+/* Practice's Cheats page (GE32's: DK Mode, Paintball, Turbo mode, No radar; VrPracticeCheats):
+ * the match's own fun bits, and GoldenEye's Turbo mode cheat, which is no match rule (the
+ * machine's fast Bond, cheat.c CHEAT_TURBO_MODE: Practice is on one machine) */
+#define NET_PRACTICE_TURBO 0x100
+#define NET_PRACTICE_FUN (NET_FUN_DK | NET_FUN_PAINTBALL | NET_FUN_NO_RADAR)
+#define NET_PRACTICE_CHEATS (NET_PRACTICE_FUN | NET_PRACTICE_TURBO)
 #define NET_HIT_SHORT_TICKS 15
 /* 0 every hit counts, 1 short, 2 GoldenEye's */
 static inline int netHitImmunity(int flags) {
@@ -61,21 +67,108 @@ static inline int netSameNameIsReconnect(uint32_t last_receive, uint32_t now) {
     return !last_receive || (uint32_t)(now-last_receive) > 2000;
 }
 /* The scenarios: the game's own eight (MPSCENARIOS, 0..7: 5..7 its 2v2, 3v1
- * and 2v1), then two online team sizes past four players (protocol 16). */
-enum { NET_SCENARIO_3V3 = 8, NET_SCENARIO_4V4 = 9 };
-static inline int netScenarioHasTeams(int scenario) { return scenario >= 5 && scenario <= NET_SCENARIO_4V4; }
-/* The game's scenario for a net one: 3v3 and 4v4 play by its 2v2 rules (teams
- * set per player, set_players_team_or_scenario_item_flag); the sizes are ours. */
+ * and 2v1), then two online team sizes past four players (protocol 16), then
+ * GE32's: Gun Game (each kill the next gun of a ladder, net_match.c), Oddjob
+ * Hats (throwing knives drawn as Oddjob's hat, gevr_oddjobhat.c), Catch
+ * Oddjob (rounds, one player Oddjob, the rest after him, gevr_catch.c),
+ * Capture the flag (two sides, a flag each, net_ctf.h and gevr_ctf.c) and
+ * Search and destroy (rounds: red plants a bomb, blue defuses it, net_snd.h
+ * and gevr_snd.c). */
+enum { NET_SCENARIO_MWTGG_RULE = 3, NET_SCENARIO_TLD_RULE = 2, NET_SCENARIO_3V3 = 8, NET_SCENARIO_4V4 = 9,
+       NET_SCENARIO_GUN_GAME = 10, NET_SCENARIO_ODDJOB_HATS = 11, NET_SCENARIO_CATCH_ODDJOB = 12,
+       NET_SCENARIO_CTF = 13, NET_SCENARIO_SND = 14 };
+/* The match's music (NetMatchConfig.music; GE32's Music row, PD's Soundtrack):
+ * the level's own (GoldenEye's way, the default), random (a track each round,
+ * the same on every machine, never the last round's again), or one track of
+ * GoldenEye's multiplayer pool (music_0D2720.c random_tracks, 43 tracks; the
+ * names and order are gevr_mpmusic.c's). */
+enum { NET_MUSIC_OWN = 0, NET_MUSIC_RANDOM = 1, NET_MUSIC_FIRST_TRACK = 2 };
+#define NET_MUSIC_TRACKS 43
+#define NET_MUSIC_CHOICES (NET_MUSIC_FIRST_TRACK + NET_MUSIC_TRACKS)
+/* the mp_weapon.c set of Oddjob Hats: the throwing knives */
+#define NET_WEAPON_SET_KNIVES 2
+/* 2v2 .. 4v4: a size of their own; Capture the flag's and Search and destroy's
+ * sides split the match's players */
+static inline int netScenarioFixedTeams(int scenario) { return scenario >= 5 && scenario <= NET_SCENARIO_4V4; }
+static inline int netScenarioSplitsSides(int scenario) { return scenario == NET_SCENARIO_CTF || scenario == NET_SCENARIO_SND; }
+static inline int netScenarioHasTeams(int scenario) { return netScenarioFixedTeams(scenario) || netScenarioSplitsSides(scenario); }
+/* The game's scenario for a net one: 3v3, 4v4 and the split sides play by its
+ * 2v2 rules (teams set per player, set_players_team_or_scenario_item_flag);
+ * the sizes are ours. Gun Game and Oddjob Hats are the game's Normal with
+ * their own weapons. */
 static inline int netGameScenario(int scenario) {
-    return scenario == NET_SCENARIO_3V3 || scenario == NET_SCENARIO_4V4 ? 5 : scenario;
+    return scenario == NET_SCENARIO_3V3 || scenario == NET_SCENARIO_4V4 || netScenarioSplitsSides(scenario) ? 5
+         : scenario == NET_SCENARIO_GUN_GAME || scenario == NET_SCENARIO_ODDJOB_HATS ||
+           scenario == NET_SCENARIO_CATCH_ODDJOB ? 0 : scenario;
 }
-static inline int netTeamCapacity(int scenario, int team) {
+/* A scenario's own weapon set (the mp_weapon.c index), -1 when the host chooses:
+ * the Golden Gun's (13), Gun Game's ladder with nothing on the pads (0, Slappers
+ * only), Oddjob Hats' throwing knives (2). Every weapons choice, row and ballot
+ * goes by this. */
+static inline int netScenarioWeaponSet(int scenario) {
+    return scenario == NET_SCENARIO_MWTGG_RULE ? 13 : scenario == NET_SCENARIO_GUN_GAME ? 0
+         : scenario == NET_SCENARIO_ODDJOB_HATS ? NET_WEAPON_SET_KNIVES : -1;
+}
+/* The lengths a scenario takes, the first n of front.c's eight: The Living
+ * Daylights the time limits only, as the game's own menu has it; Gun Game too,
+ * the ladder's top being its point limit; Catch Oddjob, played in rounds */
+static inline int netScenarioLengthCount(int scenario) {
+    return scenario == NET_SCENARIO_TLD_RULE || scenario == NET_SCENARIO_GUN_GAME ||
+           scenario == NET_SCENARIO_CATCH_ODDJOB ? 4 : 7;
+}
+/*
+ * Catch Oddjob (GE32's; the rules are ours where its strings do not say):
+ * rounds of NET_CATCH_ROUND_MS, each with one player redressed as Oddjob,
+ * unarmed, and the rest hunting him. A hunter who kills him has caught him
+ * (the kill is the point); if the clock runs out he has escaped (a point of
+ * his own). For the first NET_CATCH_HEAD_START_MS nobody can hurt him. Only
+ * Oddjob can be hurt, and he hurts no one. The next round's Oddjob is the
+ * next player after the last, in slot order. The host runs the rounds and
+ * says them (NET_MSG_CATCH_STATE); NET_CATCH_NONE: no round.
+ */
+#define NET_CATCH_ROUND_MS 60000u
+#define NET_CATCH_HEAD_START_MS 5000u
+#define NET_CATCH_NONE 0xFF
+enum { NET_CATCH_RESULT_NONE, NET_CATCH_RESULT_CAUGHT, NET_CATCH_RESULT_ESCAPED, NET_CATCH_RESULT_DOWN };
+/* the next Oddjob: the first player after prev (slot order, round the end) in
+ * eligible, a bit per slot; NET_CATCH_NONE if fewer than two can play */
+static inline int netCatchNextOddjob(int prev, unsigned eligible, int slots) {
+    int n = 0;
+    for (int i = 0; i < slots; i++) n += (eligible >> i) & 1;
+    if (n < 2) return NET_CATCH_NONE;
+    for (int k = 1; k <= slots; k++) {
+        const int s = ((prev < 0 || prev >= slots ? -1 : prev) + k + slots) % slots;
+        if ((eligible >> s) & 1) return s;
+    }
+    return NET_CATCH_NONE;
+}
+/* whether attacker may hurt target in a round with this Oddjob (attacker < 0:
+ * the world, which hurts anyone; in its head start Oddjob is hurt by nothing) */
+static inline int netCatchDamageAllowed(int oddjob, int attacker, int target, int head_start) {
+    if (oddjob == NET_CATCH_NONE) return 1;
+    if (attacker < 0) return target != oddjob || !head_start;
+    return target == oddjob && attacker != oddjob && !head_start;
+}
+/* Practice's Scenario row also offers GE32's Watch bots and Watch gun game: the
+ * deathmatch or Gun Game with the host's own seat watching (#396's spectator,
+ * net_core.c netPracticeHost), the bot count the players. Practice's own choice,
+ * saved with its Cheats (VrPracticeCheats); no match rule. */
+#define NET_PRACTICE_WATCH 0x200
+#define NET_PRACTICE_SAVED (NET_PRACTICE_CHEATS | NET_PRACTICE_WATCH)
+static inline int netScenarioWatchable(int scenario) { return scenario == 0 || scenario == NET_SCENARIO_GUN_GAME; }
+/* A side's places: the scenario's own, or a split scenario's half of the
+ * match's players (the host's count, 2..8; red takes the odd one) */
+static inline int netTeamCapacity(int scenario, int players, int team) {
     static const unsigned char caps[][2] = { {2,2}, {3,1}, {2,1}, {3,3}, {4,4} };   /* red, blue */
     if (!netScenarioHasTeams(scenario) || team < 0 || team > 1) return 0;
+    if (netScenarioSplitsSides(scenario)) {
+        players = players < 2 ? 2 : players > 8 ? 8 : players;
+        return team == 0 ? (players + 1) / 2 : players / 2;
+    }
     return caps[scenario - 5][team];
 }
-static inline int netTeamRequiredPlayers(int scenario) {
-    return netTeamCapacity(scenario, 0) + netTeamCapacity(scenario, 1);
+static inline int netTeamRequiredPlayers(int scenario, int players) {
+    return netTeamCapacity(scenario, players, 0) + netTeamCapacity(scenario, players, 1);
 }
 /*
  * The sides are full: each holds its scenario's count. held: the places a
@@ -88,21 +181,47 @@ static inline int netTeamRequiredPlayers(int scenario) {
  */
 /* fill: bots still to come (the next round's latch, net_core.c netUpdateBots),
  * each to the side with more room, as netUpdateBots places them */
-static inline int netTeamRosterComplete(int scenario, int slots, const uint8_t *connected, const uint8_t *team, int held, int fill) {
+/* A split scenario (players: the host's count) needs a player a side, not every place */
+static inline int netTeamRosterComplete(int scenario, int players, int slots, const uint8_t *connected, const uint8_t *team, int held, int fill) {
     int counts[2] = {0,0};
     if (!netScenarioHasTeams(scenario)) return 1;
     for (int i=0;i<slots;i++) if (connected[i]) {
         if (team[i] > 1) return 0;
         counts[team[i]]++;
     }
-    const int cap0 = netTeamCapacity(scenario,0), cap1 = netTeamCapacity(scenario,1);
+    const int cap0 = netTeamCapacity(scenario,players,0), cap1 = netTeamCapacity(scenario,players,1);
     if (counts[0] > cap0 || counts[1] > cap1) return 0;
     for (; fill > 0 && counts[0] + counts[1] < cap0 + cap1; fill--) {
         if (cap0 - counts[0] >= cap1 - counts[1]) counts[0]++;
         else counts[1]++;
     }
+    if (netScenarioSplitsSides(scenario)) return counts[0] > 0 && counts[1] > 0;
     if (held <= 0) return counts[0] == cap0 && counts[1] == cap1;
     return counts[0] > 0 && counts[1] > 0 && (cap0 - counts[0]) + (cap1 - counts[1]) <= held;
+}
+/*
+ * Even sides (owner, 2026-12-04: "all team mode should auto balance and also
+ * let players choose their sides, but only if it doesn't unbalance"). A side's
+ * room is its capacity less its humans (bots fill what is left), so a 3v1's
+ * sides are even at their own sizes. A human with no side goes where there is
+ * more room (the fewer humans on a tie, then red); a human's own pick stands
+ * when that side has room and is left with no less room than the other, the
+ * humans not yet placed counted toward evening it. The humans are counted
+ * without the one placed or picking.
+ */
+enum { NET_SIDE_OK, NET_SIDE_FULL, NET_SIDE_UNEVEN };
+static inline int netTeamBalancedSide(int scenario, int players, int humans0, int humans1) {
+    const int room0 = netTeamCapacity(scenario, players, 0) - humans0;
+    const int room1 = netTeamCapacity(scenario, players, 1) - humans1;
+    if (room0 <= 0 && room1 <= 0) return NET_TEAM_NONE;
+    if (room0 != room1) return room0 > room1 ? 0 : 1;
+    return humans1 < humans0 ? 1 : 0;
+}
+static inline int netTeamPickAllowed(int scenario, int players, int team, int humans_there, int humans_other, int unplaced) {
+    const int room = netTeamCapacity(scenario, players, team) - humans_there;
+    if (room <= 0) return NET_SIDE_FULL;
+    /* the humans not yet on a side go where there is more room: they can even it out */
+    return room + unplaced < netTeamCapacity(scenario, players, 1 - team) - humans_other ? NET_SIDE_UNEVEN : NET_SIDE_OK;
 }
 /* Proximity: full volume to 8 m, a cubic fade to silence at 25 m (world units are cm).
  * The old 30 m / 60 m curve with a 10% floor carried voices across whole MP maps. */

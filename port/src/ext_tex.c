@@ -205,22 +205,30 @@ static void extTexEnqueueLoad(u8 type, u16 id, s32 texnum)
 // TEXTURE LOOKUP & PATH RESOLUTION
 // ============================================================================
 
+/*
+ * A pack's picture is named <hex number>.<extension of 1-4 letters> (0a3b.png,
+ * 00012.png): findTruePackRoot's rule. Anything else in a pack's folder is not
+ * one: 1. The install's own marker (.gevr-pack, ModManager.java and
+ * pc_mods.cpp) read as a picture with the nine-letter extension "gevr-pack";
+ * its first five letters were copied with no end, and setTex's strcpy then ran
+ * on through the stack, the folder's path, over the next picture's pointer,
+ * which the next texture-cache clear freed (reports #53, #54: every Android
+ * phone with a pack crashed at start, free() of "rage/emu").
+ */
 s32 fileInfo(const char *filename, s32 *texNum, char extension[5])
 {
-    char *ext = strrchr(filename, '.');
+    const char *dot = strrchr(filename, '.');
+    if (!dot || dot == filename) return 1;
 
-    // No extension
-    if (!ext) return 1;
+    const size_t baselen = (size_t)(dot - filename), extlen = strlen(dot + 1);
+    if (baselen > 7 || extlen < 1 || extlen > 4) return 1;   // 7 hex digits fit an s32
+    for (size_t i = 0; i < baselen; ++i) {
+        const char c = filename[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return 1;
+    }
 
-    ++ext;
-    strncpy(extension, ext, 5);
-
-    // Get the filename without extension
-    char basename[256] = { 0 };
-    memcpy(basename, filename, strlen(filename) - strlen(ext) - 1);
-
-    *texNum = strtol(basename, NULL, 16);
-
+    memcpy(extension, dot + 1, extlen + 1);
+    *texNum = (s32)strtol(filename, NULL, 16);   // stops at the dot
     return 0;
 }
 
@@ -256,14 +264,17 @@ struct ExtTexture *getExtTexture(u8 type, u16 id, s32 texnum)
         case G_TEXTYPE_NONE:
             return NULL;
         case G_TEXTYPE_GENERAL:
-            return &extTextures[texnum];
+            return texnum >= 0 && texnum < MAX_EXT_TEX ? &extTextures[texnum] : NULL;
         case G_TEXTYPE_MODEL:
             return lookupModelTex(id, texnum);
         case G_TEXTYPE_FONT: {
+            const u16 font = id & ~IDMASK_FONT_OUTLINE;
+            if (font >= NUM_FONTS || texnum < 0 || texnum >= NCHARS)
+                return NULL;
             if (id & IDMASK_FONT_OUTLINE)
-                return &fontOutlineExtTextures[id & ~IDMASK_FONT_OUTLINE][texnum];
+                return &fontOutlineExtTextures[font][texnum];
 
-            return &fontExtTextures[id][texnum];
+            return &fontExtTextures[font][texnum];
         }
         default:
             sysLogPrintf(LOG_WARNING, "Invalid Texture type: %d, texnum: %04x", type, texnum);
@@ -291,12 +302,14 @@ char *resolveFontname(const u8 fontId)
 
 u8 getTexPath(char *dst, u8 type, u16 id, s32 texnum)
 {
-    struct ExtTexture *tex;
+    /* the same checks as a lookup: a number past its table, or a model the pack lost, has no path */
+    struct ExtTexture *tex = getExtTexture(type, id, texnum);
     const char *name;
+
+    if (!tex) return 1;
 
     switch (type) {
         case G_TEXTYPE_GENERAL: {
-            tex = &extTextures[texnum];
             snprintf(dst, FS_MAXPATH, "%s/%04x.%s", extTexPath, texnum, tex->extension);
             return 0;
         }
@@ -304,18 +317,15 @@ u8 getTexPath(char *dst, u8 type, u16 id, s32 texnum)
             name = resolveFontname(id & ~IDMASK_FONT_OUTLINE);
 
             if (id & IDMASK_FONT_OUTLINE) {
-                tex = &fontOutlineExtTextures[id & ~IDMASK_FONT_OUTLINE][texnum];
                 snprintf(dst, FS_MAXPATH, "%s/%s/" FONT_OUTLINES_DIR "/%02x.%s", extTexPath, name, texnum, tex->extension);
                 return 0;
             }
 
-            tex = &fontExtTextures[id][texnum];
             snprintf(dst, FS_MAXPATH, "%s/%s/%02x.%s", extTexPath, name, texnum, tex->extension);
             return 0;
         }
         case G_TEXTYPE_MODEL: {
             name = romdataFileGetName(id);
-            tex = lookupModelTex(id, texnum);
             snprintf(dst, FS_MAXPATH, "%s/%s/%05x.%s", extTexPath, name, texnum, tex->extension);
             return 0;
         }
@@ -446,11 +456,17 @@ u8 resolveFontID(const char *fontname)
     return 0xff;
 }
 
-void setTex(struct ExtTexture *texlist, s32 index, s32 texNum, char extension[5])
+/* texlist[index] of count entries, or nothing: a pack's 2000.png is no picture
+ * of the 8192 general ones, nor a font's 7f.png of its 94 characters */
+void setTex(struct ExtTexture *texlist, s32 count, s32 index, s32 texNum, const char extension[5])
 {
+    if (index < 0 || index >= count) {
+        sysLogPrintf(LOG_WARNING, "ext_tex: picture %x is past its table (%d), left out", texNum, count);
+        return;
+    }
     struct ExtTexture *tex = &texlist[index];
     tex->texnum = texNum;
-    strcpy(tex->extension, extension);
+    snprintf(tex->extension, sizeof(tex->extension), "%s", extension);
 }
 
 void readModelTextures(const char *path, s16 fileNum, s32 *modelOffset, struct ModelTextures *modelTex)
@@ -482,14 +498,16 @@ void readModelTextures(const char *path, s16 fileNum, s32 *modelOffset, struct M
         // No extension: skip
         if (err) continue;
 
-        setTex(modelTex->textures, modelTex->numTextures, texNum, extension);
-        modelTex->numTextures++;
-
-        // Allocate more memory for model textures if needed
-        if (modelTex->numTextures > MAX_TEX) {
+        // Room for one more first: the seventeenth picture was written past the sixteen
+        if (modelTex->numTextures >= MAX_TEX) {
+            struct ExtTexture *grown = sysMemRealloc(modelTex->textures, MAX_TEX * 2 * sizeof(struct ExtTexture));
+            if (!grown) break;
+            modelTex->textures = grown;
             MAX_TEX *= 2;
-            modelTex->textures = sysMemRealloc(modelTex->textures, MAX_TEX * sizeof(struct ExtTexture));
         }
+
+        setTex(modelTex->textures, MAX_TEX, modelTex->numTextures, texNum, extension);
+        modelTex->numTextures++;
     }
     closedir(dr);
 
@@ -513,11 +531,16 @@ void readFontTextures(const char *path, const char *fontName)
     char extension[5] = { 0 };
 
     char outlinesPath[FS_MAXPATH];
-    sprintf(outlinesPath, "%s/" FONT_OUTLINES_DIR, path);
+    snprintf(outlinesPath, sizeof(outlinesPath), "%s/" FONT_OUTLINES_DIR, path);
     u8 outlines = false;
 
     /* The font's directory itself is missing: nothing to read. */
     if (dr == NULL) {
+        return;
+    }
+    /* a folder named f... that is no font (extTexInit reads every one): its row would be the 256th */
+    if (fontID >= NUM_FONTS) {
+        closedir(dr);
         return;
     }
 
@@ -549,9 +572,9 @@ void readFontTextures(const char *path, const char *fontName)
         if (err) continue;
 
         if (outlines)
-            setTex(fontOutlineExtTextures[fontID], texNum, texNum, extension);
+            setTex(fontOutlineExtTextures[fontID], NCHARS, texNum, texNum, extension);
         else
-            setTex(fontExtTextures[fontID], texNum, texNum, extension);
+            setTex(fontExtTextures[fontID], NCHARS, texNum, texNum, extension);
     }
 
     /* dr may be NULL here if opening the outlines directory failed:
@@ -695,6 +718,25 @@ static int findTruePackRoot(char *currentPath)
 // SYSTEM INITIALIZATION
 // ============================================================================
 
+/* The last read's model lists, with their pictures: a reload read them anew and lost these.
+ * The decoder stops first, as it may be writing into one (it starts again at the next load). */
+static void extTexDropModels(void)
+{
+    if (numModels > 0)
+        extTexAsyncShutdown();
+    for (int i = 0; i < numModels; ++i) {
+        struct ModelTextures *modelTex = &modelTextures[i];
+        for (int j = 0; j < modelTex->numTextures; ++j) {
+            if (modelTex->textures[j].texdata)
+                stbi_image_free(modelTex->textures[j].texdata);
+        }
+        sysMemFree(modelTex->textures);
+        modelTex->textures = NULL;
+        modelTex->numTextures = 0;
+    }
+    numModels = 0;
+}
+
 s32 extTexInit(void)
 {
     // 1. Add $S/ to force creation next to the executable
@@ -742,7 +784,7 @@ s32 extTexInit(void)
     DIR *dr = opendir(extTexPath);
     char filepath[FS_MAXPATH];
     s32 modelOffset = 0;
-    numModels = 0;
+    extTexDropModels();
 
     // 5. Initial allocation of the memory block (only once)
     if (g_CurrentMaxModels == 0) {
@@ -756,7 +798,7 @@ s32 extTexInit(void)
             if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
 
             struct stat stbuf;
-            sprintf(filepath, "%s/%s", extTexPath, de->d_name);
+            if (snprintf(filepath, sizeof(filepath), "%s/%s", extTexPath, de->d_name) >= (int)sizeof(filepath)) continue;
             if (stat(filepath, &stbuf) == -1) continue;
 
             if (S_ISDIR(stbuf.st_mode)) {
@@ -780,7 +822,7 @@ s32 extTexInit(void)
                 s32 texNum = 0;
                 char extension[5] = { 0 };
                 if (!fileInfo(name, &texNum, extension)) {
-                    setTex(extTextures, texNum, texNum, extension);
+                    setTex(extTextures, MAX_EXT_TEX, texNum, texNum, extension);
                 }
             }
         }
@@ -821,7 +863,7 @@ void extTexSetPack(const char *newPackName)
         }
     }
 
-    numModels = 0;               // Reset the models
+    extTexDropModels();          // Reset the models
     g_IsExtTexFirstInit = false; // Prevent extTexInit from overwriting our reset
 
     // 5. Load the new pack

@@ -511,8 +511,13 @@ extern "C" void vrSettingsSave(void)
     for (int g = 0; g < 3; g++) {
         iniPrintf(f, "Guest%dName=%s\n", g + 2, VrGuestName[g]);
         iniPrintf(f, "Guest%dChr=%d\n", g + 2, VrGuestChr[g]);
+        iniPrintf(f, "Guest%dOutfit=%d\nGuest%dHead=%d\n", g + 2, VrMpOutfit[g + 1], g + 2, VrMpHead[g + 1]);
         for (int k = 0; k < 4; k++) iniPrintf(f, "Guest%dLoadout%d=%d\n", g + 2, k + 1, VrGuestLoadout[g][k]);
     }
+    iniPrintf(f, "; Your look over your character: 0 the character's own, else an outfit or a head of the FACE page's lists.\n");
+    iniPrintf(f, "MpOutfit=%d\nMpHead=%d\n", VrMpOutfit[0], VrMpHead[0]);
+    iniPrintf(f, "; Other players' photos on their heads and portraits: 1 shown, 0 hidden (their heads their own).\n");
+    iniPrintf(f, "OthersFaces=%d\n", VrOthersFaces);
     iniPrintf(f, "; The multiplayer page's last choices. MpStage is the level id; the sets,\n");
     iniPrintf(f, "; scenario, length and health are the launcher's list positions; the guns are\n");
     iniPrintf(f, "; item ids; the favorites are bitmasks over the stage and weapon-set lists.\n");
@@ -527,6 +532,7 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "; The host's Lobby rule: 1 gathers everyone in the pre-match lobby before each match, 0 drops them into the warmup.\n"
             "; MpWarmup: the practice after the lobby's START, 0 off, 1 30 s, 2 60 s, 3 2 min.\nMpLobby=%d\nMpWarmup=%d\n",
             VrMpLobby ? 1 : 0, VrMpWarmup);
+    iniPrintf(f, "; The host's music: 0 the level's own, 1 random, 2 and up a track (a server's --list names them).\nMpMusic=%d\n", VrMpMusic);
     iniPrintf(f, "FriendsShowDetail=%d\nFriendsAppearOffline=%d\nFriendsRestoreNoted=%d\n",
             VrFriendsShowDetail, VrFriendsAppearOffline, VrFriendsRestoreNoted);
     iniPrintf(f, "FriendsSidebar=%d\nFriendsSearchable=%d\n", VrFriendsSidebar, VrFriendsSearchable);
@@ -537,6 +543,7 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "HordeHouse=%d\n", VrHordeHouse);
     iniPrintf(f, "HostEqualization=%d\nHostLatencyCapMs=%d\n", VrHostEqualization, VrHostLatencyCapMs);
     iniPrintf(f, "MpFunFlags=%d\nMpGunSize=%d\nMpMaxPlayers=%d\n", VrMpFunFlags, VrMpGunSize, VrMpMaxPlayers);
+    iniPrintf(f, "PracticeCheats=%d\n", VrPracticeCheats);   /* the Practice page's Cheats and Watch (net_rules.h NET_PRACTICE_SAVED) */
     iniPrintf(f, "MpBotMode=%d\nMpBotCount=%d\nMpBotDifficulty=%d\n", VrMpBotMode, VrMpBotCount, VrMpBotDifficulty);
     iniPrintf(f, "; 1 = guards and other players hold the detailed first-person gun models, 0 = the game's own.\n");
     iniPrintf(f, "DetailedGuns=%d\n", VrDetailedGuns ? 1 : 0);
@@ -1163,6 +1170,9 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "MpStage") == 0) VrMpStage = ival;
             else if (strcmp(key, "MpWeaponSet") == 0) VrMpWeaponSet = ival;
             else if (strcmp(key, "MpChr") == 0) VrMpChr = ival;
+            else if (strcmp(key, "MpOutfit") == 0) VrMpOutfit[0] = ival >= 0 && ival <= 64 ? ival : 0;
+            else if (strcmp(key, "MpHead") == 0) VrMpHead[0] = ival >= 0 && ival <= 64 ? ival : 0;
+            else if (strcmp(key, "OthersFaces") == 0) VrOthersFaces = ival != 0;
             else if (strcmp(key, "MpVisibility") == 0) VrMpVisibility = ival < 0 ? 0 : ival > 2 ? 2 : ival;
             else if (strcmp(key, "MpVrOnly") == 0) VrMpVrOnly = ival != 0;
             else if (strcmp(key, "MpHideFlat") == 0) VrMpHideFlat = ival != 0;
@@ -1183,6 +1193,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "HordeStartWave") == 0) VrHordeStartWave = ival < 1 ? 1 : ival > 50 ? 50 : ival;
             else if (strcmp(key, "HordeHouse") == 0) VrHordeHouse = ival != 0;
             else if (strcmp(key, "MpFunFlags") == 0) VrMpFunFlags = ival >= 0 && !(ival & ~NET_FUN_MASK) ? ival : 0;
+            else if (strcmp(key, "PracticeCheats") == 0) VrPracticeCheats = ival & NET_PRACTICE_SAVED;
             else if (strcmp(key, "MpGunSize") == 0) VrMpGunSize = ival >= 0 && ival <= 2 ? ival : 0;
             else if (strcmp(key, "MpMaxPlayers") == 0) VrMpMaxPlayers = ival >= 2 && ival <= 8 ? ival : 4;
             else if (strcmp(key, "MpBotMode") == 0) VrMpBotMode = ival >= 0 && ival <= 2 ? ival : 0;
@@ -1201,6 +1212,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "MpHandicaps") == 0) VrMpHandicaps = ival != 0;
             else if (strcmp(key, "MpLobby") == 0) VrMpLobby = ival != 0;
             else if (strcmp(key, "MpWarmup") == 0) VrMpWarmup = ival >= 0 && ival <= 3 ? ival : 0;
+            else if (strcmp(key, "MpMusic") == 0) VrMpMusic = ival >= 0 && ival < NET_MUSIC_CHOICES ? ival : 0;
             else if (strcmp(key, "MpNextRound") == 0) VrMpNextRound = ival;
             else if (strcmp(key, "MpFavStages") == 0) VrMpFavStages = strtoull(eq + 1, NULL, 10); /* past 32 bits */
             else if (strcmp(key, "MpFavSets") == 0) VrMpFavSets = (unsigned)ival;
@@ -1218,6 +1230,10 @@ extern "C" void vrSettingsLoad(void)
                     VrGuestName[g][strcspn(VrGuestName[g], "\r\n")] = '\0';
                 } else if (strcmp(rest, "Chr") == 0) {
                     VrGuestChr[g] = ival >= 0 ? ival : 0;
+                } else if (strcmp(rest, "Outfit") == 0) {
+                    VrMpOutfit[g + 1] = ival >= 0 && ival <= 64 ? ival : 0;
+                } else if (strcmp(rest, "Head") == 0) {
+                    VrMpHead[g + 1] = ival >= 0 && ival <= 64 ? ival : 0;
                 } else if (strncmp(rest, "Loadout", 7) == 0 && rest[7] >= '1' && rest[7] <= '4') {
                     VrGuestLoadout[g][rest[7] - '1'] = ival;
                 }

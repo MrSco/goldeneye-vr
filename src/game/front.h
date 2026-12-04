@@ -357,6 +357,10 @@ void set_players_team_or_scenario_item_flag(int player, s32 flag);
 void frontCharSelectBegin(s32 slot, s32 chr, s32 count);
 s32 frontCharSelectTick(s32 slot, s32 count);
 s32 frontCharSelectShown(s32 slot);
+void frontCharSelectSetWhose(s32 slot, const char *whose, s32 steps);
+/* whose photo the slot's screen shows on the character they have (6b): a local seat 0..3, -1 none */
+void frontCharSelectSetPhotoSeat(s32 slot, s32 seat);
+s32 frontCharSelectChoosing(s32 slot);
 Gfx *frontCharSelectDraw(Gfx *DL, s32 slot, s32 count, s32 vx, s32 vy, s32 vw, s32 vh);
 /* The Select Stage photo grid for one match slot (online, mpmenu.c): a tile
  * per stage the caller offers, filled each frame. level: the LEVELID, -1 the
@@ -392,6 +396,7 @@ void frontPanelChosenSound(void);
 #define FRONT_HIT_RIGHT 1003   /* and > */
 #define FRONT_HIT_UP    1004   /* the Select Stage grid's scroll arrows */
 #define FRONT_HIT_DOWN  1005
+#define FRONT_HIT_VIEW  1006   /* the FACE page's figure (a press there turns it) */
 #define FRONT_HIT_ROW   2000   /* + a Handicap entry */
 #define FRONT_HIT_TEAM  3000   /* + 0 Red, 1 Blue, 2 neither */
 s32 frontPanelPointer(s32 slot, s32 *id, s32 *click);
@@ -440,6 +445,43 @@ Gfx *frontMpOptionsDraw(Gfx *DL, s32 slot, const char *title, const FrontOptionR
                         const char *start, s32 startdim, const char *info, s32 vx, s32 vy, s32 vw, s32 vh);
 Gfx *frontScenarioSelectDraw(Gfx *DL, s32 slot, const char *const *names, const u8 *eligible, s32 count, s32 cursor,
                              s32 current, const char *info, s32 vx, s32 vy, s32 vw, s32 vh);
+/* the rows on the title's folder, written as its own pages are (the Online folder);
+ * title NULL: the folder's first page */
+Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *rows, s32 count, s32 cursor,
+                            const char *start, s32 startdim, const char *info);
+/* the next page's info line on the left, ending at right, in up to two lines (the FACE
+ * page's figure stands where it goes) */
+void frontFolderInfoBefore(s32 right);
+/* a page of portraits on the folder (GE32's HEAD and OUTFIT pages): chrs[i] pictures entry i,
+ * chosen has the band under it, label is the info line's; the pointer's hits FRONT_HIT_ROW + i,
+ * FRONT_HIT_DOWN on "More" */
+Gfx *frontFolderGridDraw(Gfx *DL, const char *title, const s16 *chrs, s32 count, s32 cursor, s32 chosen,
+                         const char *label);
+void frontFolderPortraitsLoad(void);
+Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 b);
+void frontLookPreviewFree(void);
+void frontLookPreviewInput(void);
+void frontLookPreviewPhotos(s32 seat);   /* the preview wears seat's photos (-1: none) */
+/* the FACE page's photos (6b): a kept picture drawn (gevr_photo.h's stand-ins), the line-up page */
+Gfx *frontPhotoDraw(Gfx *DL, s32 which, s32 l, s32 t, s32 r, s32 b, f32 u0, f32 v0, f32 u1, f32 v1, s32 shade);
+void frontPhotoLineupInput(void);
+Gfx *frontPhotoLineupDraw(Gfx *DL, s32 l, s32 t, s32 r, s32 b, s32 side);
+/* The Multiplayer folder (gevr_online.c): what its tick hands front.c */
+enum {
+    GEVR_MPFOLDER_OUT = -1,   /* PREVIOUS out of Multiplayer: the mode select */
+    GEVR_MPFOLDER_STAY = 0,
+    GEVR_MPFOLDER_MATCH = 1,  /* hosted or joined: the lobby, the match or the party's menus next */
+    GEVR_MPFOLDER_LOCAL = 2,  /* Local Multiplayer: the join page, versus */
+    GEVR_MPFOLDER_COUCH = 3,  /* Coop Campaign on this screen: the join page, co-op */
+    GEVR_MPFOLDER_MISSIONS = 4,   /* hosting co-op, START: the party's mission select */
+    GEVR_MPFOLDER_FILES = 5       /* hosting co-op, PREVIOUS: the folders (the save played) */
+};
+void gevrMpFolderOpen(void);
+void gevrMpFolderOpenCoop(void);
+/* hosting online co-op: its page (the code, the players, voice, stop), before the missions */
+void gevrMpFolderOpenHosting(void);
+/* once, after a co-op game hosted from the folder: the party's first file select goes to it */
+s32 gevrMpFolderTakeHosting(void);
 #endif
 
 #endif

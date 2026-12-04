@@ -26,6 +26,7 @@
 #include "net_match.h"   /* NET_COOP_RESULT_* */
 #include "net_game.h"
 #include "gevr_touch.h"  /* the Controls page's Touch controllers */
+#include <string.h>      /* memcpy: each player's watch (#399) */
 /*
 #include "gevr_footsteps.h"
  * Co-op (#94): the watch reads this headset's own controller. Online the
@@ -428,6 +429,10 @@ void init_watch_at_start_of_stage(int stage)
 #ifdef GEVR
     /* the Footsteps patch's level start (gevr_footsteps.c; its code at 7F0A4A84) */
     gevrFootstepsStageStart(stage);
+    {   /* every local player's watch starts from these (#399) */
+        extern void gevrWatchStateStageStart(void);
+        gevrWatchStateStageStart();
+    }
 #endif
     mission_failed_or_aborted = FALSE;
 }
@@ -1136,6 +1141,93 @@ void game_options_fx_volume_navigation(void)
 static int s_watchNavHoldDir = 0;    /* -1 up, +1 down, 0 none */
 static int s_watchNavHoldFrames = 0;
 
+#ifdef GEVR
+/*
+ * Each player's own watch (#399). The cartridge's watch is one set of globals
+ * (its page, cursor, selected item, stick latches, the static's scanline and
+ * colours), as one player ever had a watch. In couch co-op every local player
+ * opens theirs, in their own view: they shared one cursor (player 2's watch
+ * showed and moved player 1's, and closing it equipped the item player 1 had
+ * hovered), and with both open its animations stepped twice a frame. Every
+ * global below is the current player's: set_cur_player swaps them (player.c),
+ * and a player who has not had a watch yet this stage starts from the stage
+ * start's values (init_watch_at_start_of_stage).
+ */
+#define GEVR_WATCH_VAR(v) { &(v), sizeof(v) }
+static const struct { void *addr; u32 size; } s_gevrWatchVars[] = {
+    GEVR_WATCH_VAR(D_80040990), GEVR_WATCH_VAR(watch_screen_index), GEVR_WATCH_VAR(controller_options_index),
+    GEVR_WATCH_VAR(game_options_index), GEVR_WATCH_VAR(mission_brief_index), GEVR_WATCH_VAR(D_800409A4),
+    GEVR_WATCH_VAR(watch_item_is_actively_selected), GEVR_WATCH_VAR(D_800409AC), GEVR_WATCH_VAR(watch_inventory_text_y),
+    GEVR_WATCH_VAR(watch_inventory_text_target_y), GEVR_WATCH_VAR(g_curWatchItemIndex), GEVR_WATCH_VAR(watch_inventory_cursor_pos),
+    GEVR_WATCH_VAR(watch_inventory_text_is_settled), GEVR_WATCH_VAR(D_800409C4), GEVR_WATCH_VAR(D_800409C8),
+    GEVR_WATCH_VAR(D_800409CC), GEVR_WATCH_VAR(D_800409D0), GEVR_WATCH_VAR(D_800409D4), GEVR_WATCH_VAR(D_800409D8),
+    GEVR_WATCH_VAR(controlstick_lr_enabled), GEVR_WATCH_VAR(watch_stick_y_nav_ready), GEVR_WATCH_VAR(watch_stick_y_prev_active),
+    GEVR_WATCH_VAR(D_80040AE8), GEVR_WATCH_VAR(D_80040AEC), GEVR_WATCH_VAR(D_80040AF0), GEVR_WATCH_VAR(D_80040AF4),
+    GEVR_WATCH_VAR(D_80040AF8), GEVR_WATCH_VAR(D_80040AFC), GEVR_WATCH_VAR(D_80040B00), GEVR_WATCH_VAR(g_WatchBackgroundGreen),
+    GEVR_WATCH_VAR(g_WatchStaticScanlineAlpha), GEVR_WATCH_VAR(D_80040B0C), GEVR_WATCH_VAR(D_80040B10), GEVR_WATCH_VAR(D_80040B14),
+    GEVR_WATCH_VAR(D_80040B18), GEVR_WATCH_VAR(D_80040B1C), GEVR_WATCH_VAR(g_WatchControllerPitch),
+    GEVR_WATCH_VAR(g_WatchControllerSpinAngle), GEVR_WATCH_VAR(g_WatchControllerSpinSpeed), GEVR_WATCH_VAR(D_80040B2C),
+    GEVR_WATCH_VAR(D_80040B30), GEVR_WATCH_VAR(D_80040B34), GEVR_WATCH_VAR(D_80040B38), GEVR_WATCH_VAR(D_80040B3C),
+    GEVR_WATCH_VAR(g_WatchStaticScanlineY), GEVR_WATCH_VAR(D_80040B44), GEVR_WATCH_VAR(D_80040B48), GEVR_WATCH_VAR(D_80040B4C),
+    GEVR_WATCH_VAR(D_80040B50), GEVR_WATCH_VAR(D_80040B54), GEVR_WATCH_VAR(s_watchNavHoldDir), GEVR_WATCH_VAR(s_watchNavHoldFrames),
+};
+#undef GEVR_WATCH_VAR
+#define GEVR_WATCH_VAR_COUNT ((s32)(sizeof(s_gevrWatchVars) / sizeof(s_gevrWatchVars[0])))
+#define GEVR_WATCH_STATE_BYTES 256
+
+static u8 s_gevrWatchStart[GEVR_WATCH_STATE_BYTES];                 /* the stage start's values */
+static u8 s_gevrWatchSaved[MAX_PLAYER_COUNT][GEVR_WATCH_STATE_BYTES];
+static u8 s_gevrWatchHas[MAX_PLAYER_COUNT];
+static s32 s_gevrWatchLive = -1;   /* whose watch the globals hold */
+static s32 s_gevrWatchStarted;
+
+static void gevrWatchStateCopy(u8 *buf, s32 save)
+{
+    s32 i, at = 0;
+
+    for (i = 0; i < GEVR_WATCH_VAR_COUNT; i++)
+    {
+        if (save) memcpy(buf + at, s_gevrWatchVars[i].addr, s_gevrWatchVars[i].size);
+        else      memcpy(s_gevrWatchVars[i].addr, buf + at, s_gevrWatchVars[i].size);
+        at += s_gevrWatchVars[i].size;
+    }
+}
+
+/* the stage start (init_watch_at_start_of_stage): every player's watch starts again from these */
+void gevrWatchStateStageStart(void)
+{
+    s32 i;
+
+    gevrWatchStateCopy(s_gevrWatchStart, TRUE);
+    s_gevrWatchStarted = TRUE;
+    for (i = 0; i < MAX_PLAYER_COUNT; i++) s_gevrWatchHas[i] = FALSE;
+    s_gevrWatchLive = get_cur_playernum();
+}
+
+/* set_cur_player (player.c), before it changes the player: the globals become playernum's watch */
+void gevrWatchStateSwitchPlayer(s32 playernum)
+{
+    if (playernum == s_gevrWatchLive || playernum < 0 || playernum >= MAX_PLAYER_COUNT || !s_gevrWatchStarted) return;
+    if (s_gevrWatchLive >= 0)
+    {
+        gevrWatchStateCopy(s_gevrWatchSaved[s_gevrWatchLive], TRUE);
+        s_gevrWatchHas[s_gevrWatchLive] = TRUE;
+    }
+    gevrWatchStateCopy(s_gevrWatchHas[playernum] ? s_gevrWatchSaved[playernum] : s_gevrWatchStart, FALSE);
+    s_gevrWatchLive = playernum;
+}
+
+/* tests: the bytes the swap keeps per player, to fit GEVR_WATCH_STATE_BYTES */
+s32 gevrWatchStateBytes(void)
+{
+    s32 i, n = 0;
+
+    for (i = 0; i < GEVR_WATCH_VAR_COUNT; i++) n += s_gevrWatchVars[i].size;
+    return n;
+}
+typedef char gevr_watch_state_fits[(sizeof(s_gevrWatchVars) / sizeof(s_gevrWatchVars[0])) * 4 <= GEVR_WATCH_STATE_BYTES ? 1 : -1];   /* every one is 4 bytes or less */
+#endif
+
 static s32 gevrWatchStickFastStep(void)
 {
     int dir = 0;
@@ -1167,9 +1259,17 @@ static s32 gevrWatchStickFastStep(void)
 }
 #define GEVR_WATCH_STICK_FASTUP(pad)   0
 #define GEVR_WATCH_STICK_FASTDOWN(pad) 0
+/*
+ * #399: on a flat pad, a menu's d-pad press is both a C button and a full
+ * stick (port/src/input.c inputFlatPadSticks), so the two lists that step on
+ * the button and again on the stick's latch moved two items a press: from
+ * UNARMED, d-pad down went past the PP7. A frame's button step is its only one.
+ */
+#define GEVR_WATCH_NO_BUTTON_STEP() (!joyGetButtonsPressedThisFrame(PLAYER_1, U_JPAD | U_CBUTTONS | D_JPAD | D_CBUTTONS))
 #else
 #define GEVR_WATCH_STICK_FASTUP(pad)   (joyGetStickY(pad) >= 0x47)
 #define GEVR_WATCH_STICK_FASTDOWN(pad) (joyGetStickY(pad) < -0x46)
+#define GEVR_WATCH_NO_BUTTON_STEP() 1
 #endif
 
 void game_options_inventory_navigation(void)
@@ -1239,11 +1339,11 @@ after_updown:
         watch_inventory_cursor_pos -= (f32) joyGetStickY(PLAYER_1) / 300.0f;
     }
 
-    if (watch_stick_y_pressed_up() && g_curWatchItemIndex > 0 && !watch_item_is_actively_selected)
+    if (GEVR_WATCH_NO_BUTTON_STEP() && watch_stick_y_pressed_up() && g_curWatchItemIndex > 0 && !watch_item_is_actively_selected)
     {
         watch_inventory_cursor_pos -= 1.0f;
     }
-    else if (watch_stick_y_pressed_down() && g_curWatchItemIndex < count - 1 && !watch_item_is_actively_selected)
+    else if (GEVR_WATCH_NO_BUTTON_STEP() && watch_stick_y_pressed_down() && g_curWatchItemIndex < count - 1 && !watch_item_is_actively_selected)
     {
         watch_inventory_cursor_pos += 1.0f;
     }
@@ -1369,11 +1469,11 @@ void sub_GAME_7F0A611C(f32 *arg0, s32 *arg1, s32 arg2, s32 *arg3, s32 *arg4, s32
         *arg0 -= (f32)joyGetStickY(PLAYER_1) / 300.0f;
     }
 
-    if (watch_stick_y_pressed_up() && *arg1 > 0 && arg7)
+    if (GEVR_WATCH_NO_BUTTON_STEP() && watch_stick_y_pressed_up() && *arg1 > 0 && arg7)
     {
         *arg0 -= 1.0f;
     }
-    else if (watch_stick_y_pressed_down() && *arg1 < arg2 - 1 && arg7)
+    else if (GEVR_WATCH_NO_BUTTON_STEP() && watch_stick_y_pressed_down() && *arg1 < arg2 - 1 && arg7)
     {
         *arg0 += 1.0f;
     }

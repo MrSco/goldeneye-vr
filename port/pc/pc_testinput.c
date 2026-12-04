@@ -23,7 +23,9 @@
  *   30400 mouse 500 250      the free mouse over the game's window, in
  *                            thousandths of its width and height (the front
  *                            end's pointer, input.c inputMenuPointer)
- *   31000 text ABCD1234      typed into whatever text box has the focus (one word)
+ *   31000 text ABCD1234      typed into whatever text box has the focus (one word;
+ *                            on Vision Pro into its keyboard window, whose field
+ *                            `key Return` ends while it is up)
  *   30500 rclick 400         right button held 400 ms (aims)
  *   31000 move 15 0 40       15, 0 counts a frame for 40 frames
  *   32000 key Up 1200        hold a key (an SDL scancode name, spaces written
@@ -46,7 +48,7 @@
  *                            a new device as a real pad's reconnect is (#393)
  *   40000 quit
  *   40000 crash              a deliberate access violation (the crash report test)
- *   40000 restart            the launcher's restart (gevrRestartToLauncher), once:
+ *   40000 restart            the restart to the title (gevrRestartToTitle), once:
  *                            it leaves restart.done in the folder, and the new
  *                            run, playing the same script, skips it then
  *   35000 pick C:/x/y z.zip  the answer of the next file picker (pc_launcher.cpp
@@ -67,6 +69,10 @@
 #include <PR/ultratypes.h>
 
 #include "system.h"
+#ifdef GEVR_VISIONOS
+extern void vosKeyboardTestType(const char *utf8);   /* port/visionos/VosApp.swift */
+extern s32 inputKeyboardShown(void);                 /* input.h */
+#endif
 
 /*
  * "windowdump <name>": a hack campaign's window (its data segment and
@@ -329,6 +335,27 @@ s32 pcTestInputPadAllowed(s32 jidx)
 }
 
 /*
+ * The script's pad as it is held now: buttons a bit each (SDL's numbers),
+ * axes -1..1 as SDL has them. Vision Pro's runtime plays it as its pad
+ * (port/visionos/vos_input.mm): SDL has no virtual pads there.
+ */
+s32 pcTestInputPadState(s32 pad, u32 *buttons, f32 *axes)
+{
+	u32 now;
+
+	if (!pcTestInputActive() || !s_started || pad < 0 || pad >= TI_PADS) return 0;
+	now = (u32)(SDL_GetTicks64() - s_start);
+	*buttons = 0;
+	for (s32 i = 0; i < SDL_CONTROLLER_BUTTON_MAX; i++) {
+		if (now < s_padUntil[pad][i]) *buttons |= 1u << i;
+	}
+	for (s32 i = 0; i < SDL_CONTROLLER_AXIS_MAX; i++) {
+		axes[i] = now < s_axisUntil[pad][i] ? s_axisValue[pad][i] : 0.0f;
+	}
+	return 1;
+}
+
+/*
  * Once a frame from inputUpdate: this frame's scripted mouse motion and
  * buttons replace the real ones. *lock is set to 1 or 0 when the script
  * captures or releases the mouse, and left alone otherwise.
@@ -354,6 +381,11 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		case TI_RCLICK: s_rightUntil = now + (u32)c->a; break;
 		case TI_MOVE: s_moveDx = c->a; s_moveDy = c->b; s_moveFrames = c->c; break;
 		case TI_KEY:
+#ifdef GEVR_VISIONOS
+			/* Vision Pro's keyboard is its window (input.c inputKeyboardShow): Return
+			 * there while it is up, a menu's otherwise */
+			if (c->a == SDL_SCANCODE_RETURN && inputKeyboardShown()) { vosKeyboardTestType("\n"); break; }
+#endif
 			if (c->a > 0 && c->a < SDL_NUM_SCANCODES) {
 				SDL_Event e;
 				s_keyUntil[c->a] = now + (u32)(c->b > 0 ? c->b : 100);
@@ -378,6 +410,10 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		case TI_TEXT: {
 			/* as a keyboard types it: SDL's text event (the launcher's keyboardWatch reads it) */
 			SDL_Event e;
+#ifdef GEVR_VISIONOS
+			vosKeyboardTestType(c->name);   /* into the keyboard window's field */
+			break;
+#endif
 			memset(&e, 0, sizeof(e));
 			e.type = SDL_TEXTINPUT;
 			snprintf(e.text.text, sizeof(e.text.text), "%s", c->name);
@@ -420,8 +456,8 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 			}
 			if ((done = fopen("restart.done", "wb")) != NULL) fclose(done);
 			sysLogPrintf(LOG_NOTE, "input script: restart");
-			extern void gevrRestartToLauncher(void);   /* port/vr/vr_launcher.cpp */
-			gevrRestartToLauncher();
+			extern void gevrRestartToTitle(void);   /* port/vr/vr_menus.cpp */
+			gevrRestartToTitle();
 			break;
 		}
 		}
@@ -429,6 +465,9 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 	}
 
 	for (s32 k = 0; k < TI_PADS; k++) {
+#ifdef GEVR_VISIONOS
+		break;   /* no SDL virtual pads: the runtime reads the script's (pcTestInputPadState) */
+#endif
 		if ((s_wantPads & (1 << k)) && !s_pad[k]) {
 			/* SDL's virtual game controller, attached once the game has its
 			 * controller subsystem: input.c sees it as a pad plugged in, the

@@ -133,7 +133,7 @@ found with the user in the headset, and what the game does about it
   (`vr_openxr.cpp vr_eye_fbo_own_image_completes`), and logs the GPU and what GL
   makes of the image. Not tested on such a PC: the next report from one settles it.
 
-**Launcher:** `port/vr/vr_launcher.cpp` itself, the Quest's, drawn in the
+**Launcher:** `port/vr/vr_menus.cpp` itself, the Quest's, drawn in the
 window (`port/pc/pc_launcher.cpp`: its texture letterboxed into the window,
 mouse mapped onto its canvas, arrows/Return/Escape/Tab and a pad for ImGui
 navigation). The seven calls it makes into Java have PC bodies beside the
@@ -379,7 +379,7 @@ We need clang too: GCC can't build our tree (token pasting; see
 | Renderer (`port/fast3d`) | GLES `300 es` and desktop `330 core` shader paths, glad | Small, except stereo without `GL_OVR_multiview2` |
 | OpenXR (`port/vr/vr_openxr.cpp`, 5,680 lines) | Android EGL + `XR_KHR_opengl_es_enable` | Medium: port PDVR's WGL + `XR_KHR_opengl_enable` binding (`other_projects/pdvr/port/vr/vr_openxr.cpp` 747) |
 | Platform interface | `port/server/server_headset.c` stubs every `vr_*`/`gfx_*` call the game makes | Make it a header and give it a flat implementation |
-| Launcher | ImGui (`vr_launcher.cpp`), `imgui_impl_sdl2` already vendored | Small: draw to the window in flat mode |
+| Launcher | ImGui (`vr_menus.cpp`), `imgui_impl_sdl2` already vendored | Small: draw to the window in flat mode |
 | Java-only parts | LobbyClient (HTTPS polling), Bean/CE import by fd, updater, LogReporter, restart | Medium: C lobby client over WinHTTP, path-based import |
 | Steam Audio | `android-armv8/libphonon.so` only | Small: SDK's Windows/Linux libraries |
 | Controllers | Touch profile | Add Index, Vive, WMR, simple profiles |

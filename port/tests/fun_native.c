@@ -24,6 +24,9 @@ int gevrCoopThrownMissionItem(int weapon) { (void)weapon;return 0; }
 int netActiveFunFlags(void) { return flags; }
 int netActiveGunSize(void) { return gun; }
 s32 get_cur_playernum(void) { return 0; }
+static int practiceTurbo, fastBond;   /* Practice's Turbo mode (net_core.c), the game's fast Bond */
+int netPracticeTurbo(void) { return practiceTurbo; }
+s32 get_debug_fast_bond_flag(void) { return fastBond; }
 /* INSERT_CHEAT_QUERY */
 /* INSERT_LINE_QUERY */
 /* INSERT_GUN_QUERY */
@@ -82,6 +85,12 @@ EXPORT int test_fun_visuals(void) {
         }
         if(creations!=6) return 11;
     }
+    /* online, Turbo mode is Practice's alone, and on while the stage's fast Bond is (its end turns it off) */
+    for(int n=0;n<4;n++) {
+        practiceTurbo=n&1;fastBond=(n&2)!=0;
+        if(cheatIsActive(CHEAT_TURBO_MODE)!=(n==3)) return 12;
+    }
+    practiceTurbo=fastBond=0;
     online=0;VrGunSizeCheat=1;if(gevrGunSizeFactor()!=.2f || !get_debug_VisCVG_flag() || !cheatIsActive(CHEAT_DK_MODE)) return 6;
     return 0;
 }

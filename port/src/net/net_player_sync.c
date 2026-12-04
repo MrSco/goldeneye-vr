@@ -398,8 +398,11 @@ void netPlayerSyncBeforeTick(s32 playernum) {
                     s32 prev = get_cur_playernum();
                     s32 killer = netLastAttacker(playernum);
                     sysLogPrintf(LOG_NOTE, "net: copy %d: owner dead, copy alive (health %.2f): killing, credit %d", playernum, pl->bondhealth, killer);
+                    extern s32 g_gevrNetOwnerDeath;   /* bondview2.c: the owner's death, past the damage rules */
                     set_cur_player(playernum);
+                    g_gevrNetOwnerDeath = 1;
                     record_damage_kills(1000.0f, 0.0f, 1.0f, killer, 1);
+                    g_gevrNetOwnerDeath = 0;
                     set_cur_player(prev);
                     s_copy_dead_since_us[playernum] = now;
                 } else if (!m->dead && pl->bonddead && m->health > 0.0f && now - s_copy_dead_since_us[playernum] > 1500000) {
@@ -677,6 +680,21 @@ void netPlayerSyncAfterTick(s32 playernum) {
             static u64 next_notice_us;
             char notice[128];u64 now=sysGetMicroseconds();
             netRoundNoticeTextFit(notice,sizeof(notice),gevrLocalViewCount()>=3);
+            if(!notice[0]) {
+                /* Catch Oddjob's line: the round, Oddjob's distance, the clock (gevr_catch.c) */
+                extern void gevrCatchHudText(s32 slot, char *text, u32 size, s32 narrow);
+                gevrCatchHudText(local_slot,notice,sizeof(notice),gevrLocalViewCount()>=3);
+            }
+            if(!notice[0]) {
+                /* Capture the flag's: its events, the carrier's way home, the score (gevr_ctf.c) */
+                extern void gevrCtfHudText(s32 slot, char *text, u32 size, s32 narrow);
+                gevrCtfHudText(local_slot,notice,sizeof(notice),gevrLocalViewCount()>=3);
+            }
+            if(!notice[0]) {
+                /* Search and destroy's: the round, the hold, the bomb's clock, the way to the sites (gevr_snd.c) */
+                extern void gevrSndHudText(s32 slot, char *text, u32 size, s32 narrow);
+                gevrSndHudText(local_slot,notice,sizeof(notice),gevrLocalViewCount()>=3);
+            }
             {
                 /* the headset has no START: its Menu opens the Multiplayer Options folder in the warmup */
                 extern s32 g_gevrStereo;

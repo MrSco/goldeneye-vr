@@ -12,6 +12,7 @@
 #include "gevr_keybinds_ui.h"
 #endif
 #include "gevr_resume.h"   /* a match left: the Online folder */
+extern "C" void inputCopyText(const char *text);   /* port/src/input.c: the clipboard (the browser's on the web) */
 #include "imgui/imgui_impl_opengl3.h"
 #include "vr_screen.h"
 #include "vr_log.h"
@@ -28,7 +29,7 @@
 #include "net_coop.h"
 #include "net_horde.h"
 extern "C" {
-void gevrRestartToLauncher(void);int bossGetStageNum(void);
+void gevrRestartToTitle(void);int bossGetStageNum(void);
 int gevrPanelIsOpen(void);                       /* input.c: hold Menu */
 int lvlGetSelectedDifficulty(void);
 }
@@ -47,9 +48,11 @@ extern "C" void gevrTeamSelOpen(int slot);                // mpmenu.c: the Teams
 extern "C" void gevrMpOptionsFromPause(int slot);         // mpmenu.c: the Multiplayer Options folder in the view (stereo: the HUD)
 extern "C" int gevrMpOptionsAvailable(int slot);
 extern "C" int gevrInMatchLobby(void);                    // mpmenu.c: the pre-match lobby, where this window is the screen
-// vr_launcher.cpp: the headset keyboard for text boxes, as in the launcher
+// vr_menus.cpp: the headset keyboard for text boxes, as in the launcher
 void gevrTextInputBegin();void gevrTextInputFeed(ImGuiIO&);void gevrTextInputShow(const ImGuiIO&);void gevrTextInputEnd();
-void gevrOptionsDraw(float footerH);   // vr_launcher.cpp: Options, the launcher's tabs but Online
+void gevrOptionsDraw(float footerH);   // vr_menus.cpp: Options, the launcher's tabs but Online
+extern "C" int gevrTitleNoticePending(void);   // vr_menus.cpp: a question at the title (a crash report, a newer save...)
+extern "C" int gevrTitleNoticeDraw(void);
 namespace {
 ImGuiContext* context=nullptr;
 GLuint texture=0,framebuffer=0,icon=0;
@@ -102,10 +105,10 @@ bool confirmJoin() {
     }
     return leave;
 }
-/* a match left for the Online folder, a mission for the launcher (gevr_resume.h) */
-void leaveToLauncher() {
+/* a match left for the Online folder, a mission for the title (gevr_resume.h) */
+void leaveGame() {
     gevrNativePauseResume();
-    if(netIsActive())gevrLeaveMatch();else gevrRestartToLauncher();
+    if(netIsActive())gevrLeaveMatch();else gevrRestartToTitle();
 }
 /* a friend's lobby: the join saved (gevrFriendsSavePendingJoin), the new run's Online folder makes it */
 void leaveForFriend() {
@@ -152,9 +155,12 @@ int panelFrame() {
     if(v.online) {
         snprintf(v.session,sizeof(v.session),"%s",netCoopActive()?gevrCoopStageLabel((uint8_t)stage):netStageName(netStageIndexOf((uint8_t)netGetLobbyStage())));
         snprintf(v.status,sizeof(v.status),"%s",netCoopActive()?netDifficultyName(netGetMatchConfig()->difficulty):"Match continues while this menu is open");
-    } else if(stage==90) {   /* LEVELID_TITLE: Options, every setting (docs/in-game-launcher.md) */
-        snprintf(v.session,sizeof(v.session),"In the menus");
-        v.drawOptions=gevrOptionsDraw;
+    } else if(stage==90) {   /* LEVELID_TITLE: Options, every setting (docs/in-game-launcher.md), or a question */
+        v.menus=true;
+        /* the header names it: the page below has no heading of its own (every row it has) */
+        if(gevrTitleNoticePending())v.drawNotice=gevrTitleNoticeDraw;
+        else v.drawOptions=gevrOptionsDraw;
+        snprintf(v.session,sizeof(v.session),"%s",v.drawOptions?"Options":"In the menus");
     }
     else {
         const char*mission=gevrCoopStageLabel((uint8_t)stage);
@@ -162,10 +168,10 @@ int panelFrame() {
         snprintf(v.status,sizeof(v.status),"%s",netDifficultyName(lvlGetSelectedDifficulty()));
     }
 #ifdef GEVR_IOS
-    /* iOS: the app closes, and opening it again shows the launcher */
-    snprintf(v.note,sizeof(v.note),"%s",v.online?"Leaving closes the game; open it again for the launcher.":stage==90?"Closing the game: open it again for the launcher.":"Closing does not save this mission; open it again for the launcher.");
+    /* iOS: the app closes, and opening it again comes back at the title */
+    snprintf(v.note,sizeof(v.note),"%s",v.online?"Leaving closes the game; open it again to play on.":stage==90?"":"Closing does not save this mission.");
 #else
-    snprintf(v.note,sizeof(v.note),"%s",v.online?"Leaving disconnects you from this match.":stage==90?"":"Going back to the launcher does not save this mission.");
+    snprintf(v.note,sizeof(v.note),"%s",v.online?"Leaving disconnects you from this match.":stage==90?"":"Leaving does not save this mission.");
 #endif
     return gevrDrawPanelWindow(v,panelUi,(ImTextureID)(intptr_t)icon);
 }
@@ -224,7 +230,7 @@ extern "C" void gevrNativePauseRender(void) {
     } else {
     GevrPauseView view;view.horde=netHordeActive()!=0;view.hordeDefeated=gevrHordeDefeated()!=0;view.coop=netCoopActive()!=0;view.host=netIsHost();view.capacity=view.coop?4:netGetMaxPlayers();
     view.canStart=!view.coop&&gevrPauseActionAvailable("START MATCH");
-    view.soloWarmup=!view.coop&&netGetContenderCount()==1;
+    view.soloWarmup=!view.coop&&netGetContenderCount()==1;view.practice=netPracticeActive()!=0;
     view.startRequested=netHostStartRequested()!=0;view.rosterReady=netRoundRosterReady()!=0;
     view.voting=gevrNetConfigGet(CFG_NEXT_ROUND)==NET_NEXT_VOTE;view.warmup=netGetPhase()==NET_PHASE_WARMUP;
     view.canReturn=!view.coop&&gevrPauseActionAvailable("RETURN TO LOBBY");view.countdown=netCountdownSecondsLeft();view.localReady=netLocalReady()!=0;
@@ -326,7 +332,7 @@ extern "C" void gevrNativePauseRender(void) {
     vr_pointer_draw();ImGui::SetCurrentContext(previous);
     if(joinFriend){leaveForFriend();return;}
     if(panelAction==GEVR_PANEL_RESUME)gevrNativePauseResume();
-    if(panelAction==GEVR_PANEL_LAUNCHER){vr_log("panel: back to the launcher");leaveToLauncher();return;}
+    if(panelAction==GEVR_PANEL_LEAVE){vr_log("panel: back to the title");leaveGame();return;}
 #ifdef GEVR_FLAT
     if(panelAction==GEVR_PANEL_TOUCH_LAYOUT){vr_log("panel: touch layout editor");flatTouchEditBegin();}
 #endif
@@ -343,7 +349,8 @@ extern "C" void gevrNativePauseRender(void) {
     if(action==GEVR_PAUSE_TEAMSEL){gevrNativePauseResume();gevrTeamSelOpen(netGetLocalSlot());}
     /* the folder; its PREVIOUS comes back to this window */
     if(action==GEVR_PAUSE_SETUP){gevrNativePauseResume();gevrMpOptionsFromPause(netGetLocalSlot());}
-    if(action==GEVR_PAUSE_LEAVE)leaveToLauncher();
+    if(action==GEVR_PAUSE_LEAVE)leaveGame();
+    if(action==GEVR_PAUSE_COPY_CODE){inputCopyText(netGetLobbyCode());vr_log("pause: code %s copied",netGetLobbyCode());}
     if(action==GEVR_PAUSE_ABORT&&netIsHost()&&netCoopActive()){gevrNativePauseResume();netCoopMissionEnded(NET_COOP_RESULT_ABORTED);}
     if(action==GEVR_PAUSE_REQUEST_VOTES)netHostRequestVotes();
     if(action>=GEVR_PAUSE_KICK_BASE && action<GEVR_PAUSE_KICK_BASE+8)netHostKickPlayer(action-GEVR_PAUSE_KICK_BASE);

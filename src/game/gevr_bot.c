@@ -26,6 +26,8 @@
 #include "gun.h"
 #include "gevr_bot.h"
 #include "net_game.h"
+#include "gevr_ctf.h"
+#include "gevr_snd.h"
 
 extern bool netIsActive(void);
 extern bool netIsHost(void);
@@ -637,6 +639,18 @@ static s32 gevrBotAmmo(struct player *pl, s32 item)
 }
 
 /*
+ * Dab's Mod's knife rule (botinv.c botinvTick): a bot with two or more
+ * throwing knives throws them from range rather than closing to stab, and
+ * keeps its distance as with a gun (the knife's throw is its DEFAULT
+ * distance config). With the last one it closes in as before.
+ */
+static s32 gevrBotThrowsKnife(struct player *pl, GevrBot *bot)
+{
+    return bot->weapon == ITEM_THROWKNIFE && pl->hands[GUNRIGHT].weaponnum == ITEM_THROWKNIFE &&
+           gevrBotAmmo(pl, ITEM_THROWKNIFE) >= 2;
+}
+
+/*
  * PD's botinvTick, simplified to GoldenEye's one inventory: the best scored
  * gun it has with ammo, swapped in the game's own way (the draw animation
  * plays), not again for a second.
@@ -695,6 +709,25 @@ static s32 gevrBotCanFire(struct player *pl, GevrBot *bot)
                                hand->weapon_action_state <= GUN_ANIM_STATE_RELOAD_RAISE))
     {
         return FALSE;
+    }
+    /* Thrown items leave the hand when the trigger is let go (gunfire.c:
+     * THROWKNIFE_DRAW waits for the release; a grenade in TRIGGER_PRESS
+     * cooks until it, or goes off in the hand after four seconds), and each
+     * is a one-round magazine the next fills once the trigger is up. Bots
+     * held the trigger: knives stood drawn back for good (Oddjob Hats,
+     * 2026-12-04: 7 bots, 1 kill in 75 s) and grenades blew up their
+     * throwers. Wound up, the bot lets go. */
+    if ((item == ITEM_THROWKNIFE || item == ITEM_GRENADE) &&
+        (hand->weapon_ammo_in_magazine <= 0 ||
+         hand->weapon_action_state == (item == ITEM_THROWKNIFE ? GUN_ANIM_STATE_THROWKNIFE_DRAW
+                                                                : GUN_ANIM_STATE_TRIGGER_PRESS)))
+    {
+        return FALSE;
+    }
+    if (gevrBotThrowsKnife(pl, bot) && bot->target >= 0 && bot->distance[bot->target] > 200.0f &&
+        bot->distance[bot->target] < 1500.0f)
+    {
+        return TRUE;
     }
     if (item <= ITEM_KNIFE || gevrBotWeaponPref(item)->distconfig == BOT_DISTCFG_CLOSE)
     {
@@ -874,9 +907,10 @@ static void gevrBotFlee(s32 slot, struct player *pl, GevrBot *bot)
 }
 
 /* PD's botcmdTickDistMode (botcmd.c), the distances by the gun in hand */
-static s32 gevrBotDistMode(GevrBot *bot, s32 diff)
+static s32 gevrBotDistMode(struct player *pl, GevrBot *bot, s32 diff)
 {
-    const f32 *limits = s_distconfigs[gevrBotWeaponPref(bot->weapon)->distconfig];
+    const f32 *limits = s_distconfigs[gevrBotThrowsKnife(pl, bot) ? BOT_DISTCFG_DEFAULT
+                                                                  : gevrBotWeaponPref(bot->weapon)->distconfig];
     f32 mindist = limits[0];
     f32 maxdist = limits[1];
     f32 dist = bot->distance[bot->target];
@@ -1202,6 +1236,29 @@ static void gevrBotAvoidPlayers(s32 slot, struct player *pl, GevrBot *bot, OSCon
 }
 
 /* The bot's controller and view for this tick */
+/* Along its route; a foe in sight, it shoots back while it walks (fetching
+ * under fire, or Capture the flag's runs) */
+static void gevrBotWalkFighting(s32 slot, struct player *pl, GevrBot *bot, OSContPad *pad, s32 diff)
+{
+    if (bot->target >= 0 && bot->targetinsight)
+    {
+        struct player *op = g_playerPointers[bot->target];
+        f32 heading = gevrBotHeading(&pl->prop->pos, &op->prop->pos) + bot->extraangle * (180.0f / M_PI_F);
+        f32 off = gevrBotTurnTo(bot, heading, BOT_TURN_PER_TICK);
+
+        if (bot->shootdelaytimer60 >= s_difficulties[diff].shootdelay && off < 45.0f && off > -45.0f &&
+            gevrBotCanFire(pl, bot))
+        {
+            pad->button |= Z_TRIG;
+        }
+        gevrBotWalkRoute(slot, pl, bot, pad, FALSE);
+    }
+    else
+    {
+        gevrBotWalkRoute(slot, pl, bot, pad, TRUE);
+    }
+}
+
 static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *pad)
 {
     s32 diff = gevrNetBotDifficulty();
@@ -1215,9 +1272,122 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
     bot->frame60 += g_ClockTimer;
     bot->routeticks += g_ClockTimer;
     gevrBotChooseTarget(slot, pl, bot, diff);
-    gevrBotChooseWeapon(pl, bot);
-    gevrBotReload(slot, pl, bot, pad);
+    if (slot != netCatchOddjob())   /* Catch Oddjob's Oddjob stays unarmed (gevr_catch.c) */
+    {
+        gevrBotChooseWeapon(pl, bot);
+        gevrBotReload(slot, pl, bot, pad);
+    }
 
+    if (slot == netCatchOddjob())
+    {
+        /* Catch Oddjob's Oddjob: unarmed, he runs, as the flag's holder does, to
+         * the start pad farthest from the nearest hunter, again every three
+         * seconds or sooner with one within 8 m */
+        s32 near = 0;
+        s32 i;
+
+        for (i = 0; i < MAX_PLAYER_COUNT; i++)
+        {
+            if (gevrBotFoe(slot, i) && bot->distance[i] < 800.0f) near = 1;
+        }
+        bot->fleettl60 -= g_ClockTimer;
+        if (bot->route.count == 0 || bot->fleettl60 <= 0 || (near && bot->fleettl60 < 60 * 2))
+        {
+            gevrBotFlee(slot, pl, bot);
+            bot->fleettl60 = 60 * 3;
+        }
+        bot->gotoprop = NULL;
+        gevrBotWalkRoute(slot, pl, bot, pad, TRUE);
+        gevrBotUnstick(slot, pl, bot, pad);
+        return;
+    }
+    if (netSndPlaying() && bot->weapon > ITEM_FIST)
+    {
+        /*
+         * Search and destroy (gevr_snd.c gevrSndBotGoal, GE32's bots): to the
+         * round's site or the bomb, armed first; standing on it, the host
+         * counts its plant or defuse while it fights from there.
+         */
+        coord3d goal;
+        StandTile *goalstan = NULL;
+        const s32 go = gevrSndBotGoal(slot, &goal, &goalstan);
+
+        if (go == 2)
+        {
+            bot->route.count = 0;
+            bot->gotoprop = NULL;
+            bot->distmode = BOT_DIST_NONE;
+            gevrBotWalkFighting(slot, pl, bot, pad, diff);
+            return;
+        }
+        if (go == 1)
+        {
+            bot->fleettl60 -= g_ClockTimer;
+            if (bot->route.count == 0 || bot->fleettl60 <= 0)
+            {
+                gevrBotNavPlan(&bot->route, pl->prop->stan, &pl->prop->pos, goalstan, &goal);
+                bot->routeticks = 0;
+                bot->fleettl60 = 60 * 2;
+            }
+            bot->gotoprop = NULL;
+            bot->distmode = BOT_DIST_NONE;
+            if (bot->route.count == 0)
+            {
+                gevrBotTurnTo(bot, gevrBotHeading(&pl->prop->pos, &goal), BOT_TURN_PER_TICK * 2.0f);
+                gevrBotMoveToward(pl, bot, &goal, pad);
+            }
+            else
+            {
+                gevrBotWalkFighting(slot, pl, bot, pad, diff);
+            }
+            gevrBotAvoidPlayers(slot, pl, bot, pad);
+            gevrBotUnstick(slot, pl, bot, pad);
+            return;
+        }
+    }
+    if (netCtfPlaying() && (bot->weapon > ITEM_FIST || gevrCtfCarries(slot)))
+    {
+        /*
+         * Capture the flag (gevr_ctf.c gevrCtfBotGoal, PD's Capture the Case
+         * bots): home with the flag, after its own flag's carrier, to its own
+         * flag down, or for the other flag; armed first (a bot with no gun
+         * fetches one as in a deathmatch). The route again every two seconds,
+         * the goal moving; shooting back on the way.
+         */
+        coord3d goal;
+        StandTile *goalstan = NULL;
+        s32 chase = -1;
+
+        if (gevrCtfBotGoal(slot, &goal, &goalstan, &chase))
+        {
+            if (chase >= 0 && gevrBotFoe(slot, chase))
+            {
+                gevrBotSetTarget(bot, chase);
+            }
+            bot->fleettl60 -= g_ClockTimer;
+            if (bot->route.count == 0 || bot->fleettl60 <= 0)
+            {
+                gevrBotNavPlan(&bot->route, pl->prop->stan, &pl->prop->pos, goalstan, &goal);
+                bot->routeticks = 0;
+                bot->fleettl60 = 60 * 2;
+            }
+            bot->gotoprop = NULL;
+            bot->distmode = BOT_DIST_NONE;
+            if (bot->route.count == 0)
+            {
+                /* no floor to it from here: straight at it */
+                gevrBotTurnTo(bot, gevrBotHeading(&pl->prop->pos, &goal), BOT_TURN_PER_TICK * 2.0f);
+                gevrBotMoveToward(pl, bot, &goal, pad);
+            }
+            else
+            {
+                gevrBotWalkFighting(slot, pl, bot, pad, diff);
+            }
+            gevrBotAvoidPlayers(slot, pl, bot, pad);
+            gevrBotUnstick(slot, pl, bot, pad);
+            return;
+        }
+    }
     if (prizeitem != ITEM_UNARMED)
     {
         prize = gevrBotPrize(prizeitem, &holder);
@@ -1287,24 +1457,7 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
 
     if (bot->gotoprop != NULL)
     {
-        if (bot->target >= 0 && bot->targetinsight)
-        {
-            /* fetching under fire: shoot back while it walks */
-            struct player *op = g_playerPointers[bot->target];
-            f32 heading = gevrBotHeading(&pl->prop->pos, &op->prop->pos) + bot->extraangle * (180.0f / M_PI_F);
-            f32 off = gevrBotTurnTo(bot, heading, BOT_TURN_PER_TICK);
-
-            if (bot->shootdelaytimer60 >= s_difficulties[diff].shootdelay && off < 45.0f && off > -45.0f &&
-                gevrBotCanFire(pl, bot))
-            {
-                pad->button |= Z_TRIG;
-            }
-            gevrBotWalkRoute(slot, pl, bot, pad, FALSE);
-        }
-        else
-        {
-            gevrBotWalkRoute(slot, pl, bot, pad, TRUE);
-        }
+        gevrBotWalkFighting(slot, pl, bot, pad, diff);
         if (bot->route.count == 0)
         {
             bot->gotoprop = NULL;
@@ -1313,7 +1466,7 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
     else if (bot->target >= 0)
     {
         struct player *op = g_playerPointers[bot->target];
-        s32 mode = gevrBotDistMode(bot, diff);
+        s32 mode = gevrBotDistMode(pl, bot, diff);
 
         if (bot->targetinsight)
         {

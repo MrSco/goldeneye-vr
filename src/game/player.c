@@ -555,6 +555,12 @@ void set_cur_player(s32 playernum)
     assert(players[num]!=NULL); //player.c
 #endif
 
+#ifdef GEVR
+    {   /* the watch's globals are the current player's (options.c, #399) */
+        extern void gevrWatchStateSwitchPlayer(s32 playernum);
+        gevrWatchStateSwitchPlayer(playernum);
+    }
+#endif
     player_num = playernum;
     g_CurrentPlayer = g_playerPointers[playernum];
     g_playerPerm = &g_playerPlayerData[playernum];

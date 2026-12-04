@@ -82,7 +82,7 @@ void bossNetSessionForget(void)
 }
 static bool s_net_config_on_load;   /* a round reset's settings wait for its stage's load */
 
-/* A match joined or hosted from the front end (vr_launcher.cpp gevrMpLoadMatch): its
+/* A match joined or hosted from the front end (vr_menus.cpp gevrMpLoadMatch): its
  * stage, and its settings with it, as a round reset loads one (below): the title's
  * frame never runs on the match's globals */
 void bossNetLoadRound(void)

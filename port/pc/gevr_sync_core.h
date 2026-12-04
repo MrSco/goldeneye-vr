@@ -39,6 +39,7 @@ extern const char *const kFileTags[FILE_COUNT];
 
 Scope keyScope(FileId f, const std::string &key);
 bool isSaveName(const std::string &name);   // eeprom*.bin, no folders
+bool isPhotoName(const std::string &name);  // photos/player1.png .. player4.png (a seat's photos, gevr_photo.h)
 
 /* ---- settings files (goldeneye.ini's keys are "Section.key") ---- */
 
@@ -62,11 +63,19 @@ struct SaveRec {
     std::string data;
 };
 
+/* A seat's photos file (docs/in-game-launcher.md 6b): the newest wins, a removal
+ * too (data empty), so a photo removed on one device goes from the others. */
+struct PhotoRec {
+    long long t = 0;
+    std::string data;       // "": removed
+};
+
 struct DeviceRecord {
     std::string id, name, kind, version;
     long long seen = 0;     // its last sync (ms)
     Stamped files[FILE_COUNT];
     std::map<std::string, SaveRec> saves;
+    std::map<std::string, PhotoRec> photos;
 };
 
 std::string recordName(const std::string &id);                  // "device-<id>.txt"
@@ -82,6 +91,7 @@ struct Baseline {
     std::map<std::string, std::string> files[FILE_COUNT];   // synced keys as they were then
     std::map<std::string, std::string> saveHash;            // the saves as they were then
     std::map<std::string, long long> saveT;                 // and which save each was (its t)
+    std::map<std::string, std::string> photoHash;           // the photos files as they were then ("-": none)
 };
 
 std::string baselineText(const Baseline &b);
@@ -94,6 +104,8 @@ struct LocalState {
     std::string text[FILE_COUNT];
     std::map<std::string, std::string> saves;      // name -> bytes
     std::map<std::string, long long> saveTimes;    // name -> written (ms)
+    std::map<std::string, std::string> photos;     // "photos/player1.png" -> bytes, the ones there
+    std::map<std::string, long long> photoTimes;
 };
 
 struct SaveWrite {
@@ -103,11 +115,18 @@ struct SaveWrite {
     std::string fromDevice; // whose it is (its name, for the log)
 };
 
+struct PhotoWrite {
+    std::string name, data;   // data "": remove the file
+    long long t = 0;
+    std::string fromDevice;
+};
+
 struct Outcome {
     bool fileChanged[FILE_COUNT] = { false, false };
     std::string text[FILE_COUNT];
     int settingsTaken = 0;              // values that came from other devices
     std::vector<SaveWrite> saves;
+    std::vector<PhotoWrite> photos;
     Baseline base;                      // to keep for the next sync
     DeviceRecord mine;                  // this device's record as it is now
     bool mineChanged = false;           // to upload

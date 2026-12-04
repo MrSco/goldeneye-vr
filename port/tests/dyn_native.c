@@ -40,6 +40,16 @@ void *mempAllocBytesInBank(u32 size, u8 bank)
     return p;
 }
 u64 sysGetMicroseconds(void) { return clockUs; }
+/* the renderer's side (video.c -> gfx_pc.cpp): which aux buffer starts over (reports #56) */
+static int reusedCount, reusedIndex = -1;
+static const void *reusedStart, *reusedEnd;
+void videoFrameMemoryReused(s32 index, const void *start, const void *end)
+{
+    reusedCount++;
+    reusedIndex = index;
+    reusedStart = start;
+    reusedEnd = end;
+}
 void sysLogPrintf(s32 level, const char *fmt, ...)
 {
     va_list args;
@@ -117,6 +127,27 @@ static int observedLists(void)
             CHECK((u8 *)gdl - (u8 *)start == used);
             dynSwapBuffers();
         }
+    }
+    return 0;
+}
+
+/* reports #56: a picture drawn from an aux buffer (the death blood mask)
+ * must leave the renderer's cache when that buffer starts over. Each swap
+ * names the buffer it starts, exactly the range dynAllocate hands out from. */
+static int swapsNameTheReusedBuffer(void)
+{
+    init(1, LEVELID_FACILITY, "70", "50");
+    for (int swap = 0; swap < 4; swap++)
+    {
+        const int before = reusedCount;
+        dynSwapBuffers();
+        const int index = g_GfxActiveBufferIndex;
+        CHECK(reusedCount == before + 1);
+        CHECK(reusedIndex == index);
+        CHECK(reusedStart == g_VtxBuffers[index]);
+        CHECK(reusedEnd == g_VtxBuffers[index + 1]);
+        u8 *picture = dynAllocate(80 * 96);
+        CHECK(picture >= (u8 *)reusedStart && picture + 80 * 96 <= (u8 *)reusedEnd);
     }
     return 0;
 }
@@ -308,7 +339,8 @@ int main(int argc, char **argv)
     struct { const char *name; int (*test)(void); } cases[] = {
         {"observed_lists", observedLists}, {"budgets_and_reloads", budgetsAndReloads},
         {"auxiliary_allocations", auxiliaryAllocations}, {"exact_capacity_and_failures", exactCapacityAndFailures},
-        {"completed_lists", completedLists}, {"peak_logging", peakLogging}, {"invalid_budgets", invalidBudgets}
+        {"completed_lists", completedLists}, {"peak_logging", peakLogging}, {"invalid_budgets", invalidBudgets},
+        {"swaps_name_the_reused_buffer", swapsNameTheReusedBuffer}
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
     {

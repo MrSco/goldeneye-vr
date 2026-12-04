@@ -9,7 +9,11 @@
 //   - the game's own touch controls show from the start (flat_touch.cpp asks the page);
 //   - taps get through the intro to the file select (menu 5);
 //   - a drag over a folder only moves the crosshair: still the file select;
-//   - a tap on a folder opens it: the mode select (menu 6).
+//   - a tap on a folder opens it: the mode select (menu 6);
+//   - Multiplayer, Online, Join with a Code and its box by taps: the page's keyboard field
+//     takes the focus (app.js gevrKeyboard, the phone's keyboard), and what it types,
+//     a Backspace and Return included, joins that code once (?lobby= a dead address);
+//   - PREVIOUS twice, Practice, its START tab: against bots on this machine, into play.
 // The front end's menu comes from the engine's menu-pump log lines (?debuglog=1).
 // Exit 0 when every step held.
 import { spawn } from 'node:child_process';
@@ -39,7 +43,8 @@ const server = spawn(process.env.PYTHON || 'python', [join(ROOT, 'tools', 'serve
 await sleep(1500);
 const browser = await puppeteer.launch({
   executablePath: CHROME, headless: 'new',
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'],
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required',
+         '--mute-audio'],   // owner, 2026-12-04: tests make no sound on the desktop
 });
 let menu = -1;
 const lines = [];
@@ -47,6 +52,7 @@ try {
   const page = await browser.newPage();
   await page.emulate({ viewport: { width: W, height: H, deviceScaleFactor: 1, isMobile: true, hasTouch: true, isLandscape: true },
     userAgent: KnownDevices['iPhone 13 landscape'].userAgent });
+  page.on('pageerror', (e) => lines.push('PAGEERROR ' + e.message));
   page.on('console', (m) => {
     const t = m.text();
     lines.push(t);
@@ -56,8 +62,12 @@ try {
   const shot = async (name) => { if (shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: join(shots, name + '.png') }); } };
   const waitFor = async (pred, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (pred()) return true; await sleep(250); } return pred(); };
   const tap = (fx, fy) => page.touchscreen.tap(Math.round(fx * W), Math.round(fy * H));
+  // a spot given as the PC tests give it (thousandths of a 16:9 window, the game's 4:3 picture
+  // in its middle, 80 to 560 of 640), on the phone, where the 4:3 picture fills the height
+  const PW = H * 4 / 3;
+  const gameTap = (fx, fy) => page.touchscreen.tap(Math.round((W - PW) / 2 + (fx * 640 - 80) / 480 * PW), Math.round(fy * H));
 
-  await page.goto(`http://localhost:${port}/?debuglog=1${wasm64 ? '' : '&compat=1'}`, { waitUntil: 'load' });
+  await page.goto(`http://localhost:${port}/?debuglog=1&lobby=http://127.0.0.1:9/v1/lobbies${wasm64 ? '' : '&compat=1'}`, { waitUntil: 'load' });
   const script = wasm64 ? 'gevr.js' : 'gevr-compat.js';
   check(await waitFor(() => lines.some((l) => l.includes('[web] loading ' + script)), 20000), 'the page loads ' + script);
   await page.waitForFunction(() => !!document.querySelector('#rom-file-input'), { timeout: 30000 });
@@ -88,6 +98,55 @@ try {
   await tap(0.31, 0.59);
   check(await waitFor(() => menu === 6, 8000), 'a tap on a folder opens it (the mode select)');
   await shot('4-folder');
+  // the Online folder's code box (port/tests/test_online_folder.py's spots), by taps
+  await gameTap(0.490, 0.780);   // Multiplayer
+  await sleep(2000);
+  await shot('4b-after-multiplayer');
+  await gameTap(0.290, 0.370);   // Online Multiplayer (Multiplayer's first page, its second row)
+  check(await waitFor(() => lines.some((l) => l.includes('online: folder open')), 8000), 'taps open the Online folder');
+  await sleep(1000);
+  await gameTap(0.300, 0.570);   // Join with a Code (the Online page's fourth row)
+  await sleep(1500);
+  await gameTap(0.300, 0.388);   // its box
+  await sleep(1500);
+  await shot('5-typing');
+  check(await page.evaluate(() => window.gevrKeyboardShown && window.gevrKeyboardShown()),
+    "the box takes the page's keyboard field (the phone's keyboard)");
+  await page.keyboard.type('abcd23456', { delay: 60 });
+  await page.keyboard.press('Backspace');
+  await sleep(300);
+  await page.keyboard.press('Enter');
+  if (process.env.TOUCH_DEBUG) {
+    console.log(await page.evaluate(() => JSON.stringify({ v: document.getElementById('gevr-keyboard').value, active: document.activeElement && document.activeElement.id })));
+    console.log(lines.slice(-25).join(String.fromCharCode(10)));
+  }
+  check(await waitFor(() => lines.some((l) => l.includes('online: join ABCD2345')), 8000),
+    'what it types, a Backspace and Return joins that code: ' + (lines.find((l) => l.includes('online: join')) || 'no join'));
+  check(await page.evaluate(() => !window.gevrKeyboardShown()), 'and the keyboard goes once the box is done');
+  // Practice in the browser (platform parity): PREVIOUS twice (the code's join fails, no lobby
+  // service), Practice (the first page's fifth row), its START tab: bots on this machine, into play
+  await sleep(3000);
+  await gameTap(0.797, 0.848);   // the folder's PREVIOUS: the Online page
+  await sleep(1200);
+  await gameTap(0.797, 0.848);   // again: Multiplayer's first page
+  await sleep(1200);
+  await gameTap(0.290, 0.548);   // Practice
+  await sleep(1500);
+  await shot('6-practice');
+  await gameTap(0.810, 0.260);   // the START tab
+  const inPlay = await waitFor(() => lines.some((l) => l.includes('round: loaded, into play')), 45000);
+  check(inPlay, 'Practice by touch: against bots, into play: ' + (lines.find((l) => l.includes('practice:')) || 'no practice'));
+  // the stage loads once: a wait on the page's thread in the loading screen restarted the load
+  // over and over, without an error (gevr_loading.cpp fadeTo)
+  const from = lines.findIndex((l) => l.includes('practice: start'));
+  const loads = lines.slice(from).filter((l) => l.includes('stage: front-load')).length;
+  check(loads === 1, `the stage loaded once (${loads} front-loads)`);
+  if (!inPlay) {
+    console.log([...new Set(lines.slice(from).filter((l) => !/gunpreload|^LOG\|(font|dyn|model|spawn|left buffer|n64 magazine):/.test(l)))]
+      .slice(0, 120).join(String.fromCharCode(10)));
+  }
+  await sleep(4000);
+  await shot('7-practice-match');
 } catch (e) {
   check(false, 'no error: ' + e.message);
 } finally {

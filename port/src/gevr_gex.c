@@ -36,7 +36,7 @@ static s32 s_tried;
 static u32 s_numFiles;
 static u32 s_fileOfs[GEX_MAX_FILES + 1];
 /* where it is looked for, the game folder first as for every ROM (gevr_romload.c): a
- * ROM picked in Options is put there (vr_launcher.cpp) and must be the one loaded */
+ * ROM picked in Options is put there (vr_menus.cpp) and must be the one loaded */
 static const char *const s_names[] = { "gex.z64", "data/gex.z64" };
 static const char *s_fileName[GEX_MAX_FILES];
 

@@ -142,6 +142,12 @@ extern void gfx_vr_hud_capture_end_P(void);
 // turns into front-face culling (the arm showed only its inside faces).
 #define VR_CULL_MIRROR_BEGIN 0x56580000
 #define VR_CULL_MIRROR_END   0x56580001
+// GoldenEye (#399): the watch in one view of a split screen. Its pages' screen
+// rectangles (text, bars) and scissors are laid out for the whole 320x240
+// screen; between these, fast3d scales them into the view set last, about its
+// centre (bondview2.c bondviewRenderWatch).
+#define VR_SCREEN_BOX_BEGIN 0x566A0000
+#define VR_SCREEN_BOX_END   0x566A0001
 // GoldenEye: between these, fast3d draws both faces (the stereo first-person
 // hands, guns and watch arm, as Perfect Dark VR draws its gun models).
 #define VR_CULL_OFF_BEGIN 0x565B0000

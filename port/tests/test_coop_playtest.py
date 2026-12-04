@@ -8,6 +8,7 @@ GoldenEyeVR.exe (python tools/build_pc.py prints it); the ROM is GEVR_GE_ROM,
 or the main checkout's "007 - GoldenEye.z64". Windows only: the frame rate is
 read from the hidden windows' titles. About a minute.
 """
+# gevr_run_tests: hosts on the game's port
 import os
 import subprocess
 import sys

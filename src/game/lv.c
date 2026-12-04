@@ -6,6 +6,8 @@
 #include "gevr_interp.h"
 #endif
 #include "system.h"
+#include <stdio.h>    /* snprintf: the play test's players line */
+#include <string.h>
 #include <ultra64.h>
 #include <math.h>
 #include <os_extension.h>
@@ -880,6 +882,12 @@ static void gevrViewPass(s32 playernum, s32 hand)
         g_gevrShotHand = -1;
     }
     gevrSetCopyTrace(FALSE);
+    if (gevrNetSlotIsBot(playernum) && gevrNetOwnsSlot(playernum))
+    {
+        extern void gevrUnseenHandFire(s32 hand);
+
+        gevrUnseenHandFire(hand);   /* its grenades, rockets, knives and mines (gunfire.c) */
+    }
     if (hand == GUNRIGHT && gevrNetSlotIsBot(playernum) && gevrNetOwnsSlot(playernum))
     {
         /* The host's bot: what the head pass does for the local player, its
@@ -1146,6 +1154,17 @@ Gfx* lvlRender(Gfx* DL)
              * (docs/high-refresh.md; gevrInterpCamera names it, bondview2.c) */
             gDPNoOpTag(DL++, GEVR_INTERP_TAG_VIEW(playernum));
             g_gevrInterpDrawView = (u32)playernum;   /* the pools' first draws (gevrInterpFirstShow) */
+            /*
+             * Every view starts from the state the frame starts the first one with
+             * (above): depth testing on. The frame set it once, so whatever a view
+             * drew last leaked into the next view of a split screen. The watch's dial
+             * turns depth off (options.c) and left it off: under player 1's watch,
+             * player 2's level drew with no depth test, its farther rooms painted
+             * over the nearer walls (#399, see-through walls). The radar and the
+             * gauges had each been patched to turn it back on (bondview2.c).
+             */
+            gSPDisplayList(DL++, &dlFastPipelineSetup);
+            gSPDisplayList(DL++, &dlZBufferGeometry);
 #endif
 
             DL = viClearZBufCurrentPlayer(DL);
@@ -1649,6 +1668,51 @@ void lvlManageMpGame(void)
             g_gevrTestGuardTicks = g_gevrTestGuardAdvances = 0;
             testNext = g_GlobalTimer + 600;
         }
+        /* ... and its players (#399), when they change: each one's right hand, what its
+         * body holds there, its watch, and the music's state (the watch's music) */
+        if (testTicks && g_CurrentStageToLoad != LEVELID_TITLE)
+        {
+            static char last[160];
+            char line[160];
+            s32 i, n = snprintf(line, sizeof(line), "music %d", (int)get_mission_state());
+
+            for (i = 0; i < getPlayerCount() && i < 4 && n > 0 && n < (s32)sizeof(line); i++)
+            {
+                struct player *p = g_playerPointers[i];
+                ChrRecord *c = p != NULL && p->prop != NULL ? p->prop->chr : NULL;
+                PropRecord *held = c != NULL ? c->weapons_held[GUNRIGHT] : NULL;
+
+                if (p == NULL) continue;
+                n += snprintf(line + n, sizeof(line) - n, " p%d hand %d body %d watch %d", i, p->hands[GUNRIGHT].weaponnum,
+                              held != NULL && held->weapon != NULL ? held->weapon->weaponnum : -1, p->watch_animation_state);
+            }
+            if (strcmp(line, last) != 0)
+            {
+                sysLogPrintf(LOG_NOTE, "test-players: game %d %s", g_GlobalTimer, line);
+                strcpy(last, line);
+            }
+        }
+        /* ... and their health, when it changes (#400: a guard that should stand by fought) */
+        if (testTicks && g_CurrentStageToLoad != LEVELID_TITLE)
+        {
+            static char lastHealth[96];
+            char line[96] = "";
+            s32 i, n = 0;
+
+            for (i = 0; i < getPlayerCount() && i < 4 && n >= 0 && n < (s32)sizeof(line); i++)
+            {
+                struct player *p = g_playerPointers[i];
+
+                if (p == NULL) continue;
+                n += snprintf(line + n, sizeof(line) - n, " p%d %d%s", i, (int)(p->bondhealth * 100.0f + 0.5f),
+                              p->bonddead ? " dead" : "");
+            }
+            if (strcmp(line, lastHealth) != 0)
+            {
+                sysLogPrintf(LOG_NOTE, "test-health: game %d%s", g_GlobalTimer, line);
+                strcpy(lastHealth, line);
+            }
+        }
     }
     gevrVrStatsSimulation((unsigned)g_ClockTimer);
     gevrRagdollTick(g_ClockTimer);
@@ -1674,6 +1738,22 @@ void lvlManageMpGame(void)
                 }
             }
         }
+#ifdef GEVR
+        {
+            /* Practice's Turbo mode (net_core.c): the game's own fast Bond, for the stage;
+             * its end turns it off as it does a cheat's (cheatDisableAllCheats) */
+            extern int netPracticeTurbo(void);
+            extern void set_debug_fast_bond_flag(s32 flag);
+
+            extern void sysLogPrintf(s32 level, const char *fmt, ...);
+
+            if (netIsActive() && netPracticeTurbo())
+            {
+                set_debug_fast_bond_flag(TRUE);
+                sysLogPrintf(LOG_NOTE, "practice: turbo mode on");
+            }
+        }
+#endif
     }
 
     /* Warmup runs no clock, point limit or YOLT tracking, but a death in it

@@ -1666,7 +1666,8 @@ void                   ai(PropDefHeaderRecord *Entityp, PROP_TYPE EntityType)
                     AiTRYFindCoverRecord *ai = AiListp + Offset;
 #ifdef GEVR
                     /* the Footsteps patch's pokes (gevr_footsteps.c; its code at 7F0360A0) */
-                    if (gevrRomFootsteps())
+                    /* and Tomorrow Never Dies 64's that the binder kept (gevrRomAiPrepareSetup, #400) */
+                    if (gevrRomFootsteps() || (gevrRomAiHooks() && (ai->GOTOLABEL == 0xfc || ai->GOTOLABEL == 0xfe)))
                     {
                         s32 gevrLabel = gevrFootstepsCommandIn((const u8 *)AiListp, (const u8 *)ai);
 

@@ -22,6 +22,8 @@ int get_cur_playernum(){return currentSlot;}
 int get_player_position_in_shuffled(int){return shuffled;}
 float modelGetAnimFrame(Model*m){return m->frame;}
 float modelGetAnimEndFrame(Model*m){return m->end;}
+bool sndHoldsDead;   /* Search and destroy: the dead wait for the next round */
+s32 gevrSndHoldsDead(){return sndHoldsDead;}
 /* INSERT_POSE */
 /* INSERT_OWNER */
 /* INSERT_RESPAWN */
@@ -61,6 +63,7 @@ int main() {
     dead.startnewbonddie=0;dead.model.frame=0;assert(!gevrOnlineRespawnReady(&dead));
     dead.model.frame=29;assert(!gevrOnlineRespawnReady(&dead));
     dead.model.frame=30;assert(gevrOnlineRespawnReady(&dead));
+    sndHoldsDead=true;assert(!gevrOnlineRespawnReady(&dead));sndHoldsDead=false;
     dead.bonddead=0;assert(!gevrOnlineRespawnReady(&dead));
     dead.bonddead=1;dead.model={0,0};assert(!gevrOnlineRespawnReady(&dead));
     puts("PASS: online animation frame ownership, rendered heading, pose restoration and death-skip gate");

@@ -150,12 +150,13 @@ void load_object_fill_header(struct ModelFileHeader *objheader, u8 *name, u8* ds
     /* Clear stale registrations even when GE-X or an unmapped file takes this slot. */
     gevrBeanForgetModel(objheader);
     gevrBeanForgetModelStorage(filedata, (u32)get_pc_remaining_buffer_for_index(fileGetIndex((char *)name)));
-    /* Converted GE-X first-person rigs retain their arms, guns and reloads. */
-    if (!gevrGexPendingFile) gevrBeanModelApply(objheader, (const char *)name);
+    /* Converted GE-X first-person rigs retain their arms, guns and reloads. A
+     * private copy kept to one texture (gevr_model.h gevrModelKeepHeader) is no one's to draw. */
+    if (!gevrGexPendingFile && objheader != gevrModelKeepHeader) gevrBeanModelApply(objheader, (const char *)name);
     /* GoldenEye's own guns' magazines, to take out by hand (gevr_n64mag.h): the cartridge's art only */
     gevrN64MagForget(objheader);
     gevrN64MagForgetStorage(filedata, (u32)get_pc_remaining_buffer_for_index(fileGetIndex((char *)name)));
-    if (!gevrGexPendingFile && gevrRomRetailArt()) gevrN64MagApply(objheader, (const char *)name);
+    if (!gevrGexPendingFile && gevrRomRetailArt() && objheader != gevrModelKeepHeader) gevrN64MagApply(objheader, (const char *)name);
 }
 
 

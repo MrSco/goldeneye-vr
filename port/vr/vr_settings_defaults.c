@@ -43,6 +43,8 @@ float VrVoiceVolume       = 1.0f;   /* multiplayer voice chat volume (0..1) */
 float VrSfxVolume         = 1.0f;   /* multiplayer sound effects volume (0..1) */
 char VrPlayerName[16]     = "";     /* multiplayer name; the launcher makes one up when empty */
 char VrGuestName[3][16]   = { "", "", "" }; /* online split-screen seats 2..4; empty -> "<PlayerName> (2)..(4)" */
+int VrMpOutfit[4] = { 0 }, VrMpHead[4] = { 0 };
+int VrOthersFaces = 1;   /* FACE's Others' faces: other players' photos drawn (step 6c; owner: Show by default) */
 int VrGuestChr[3]         = { 1, 2, 3 };
 int VrGuestLoadout[3][4]  = { { 4, 8, 15, 26 }, { 4, 8, 15, 26 }, { 4, 8, 15, 26 } };
 /* The multiplayer page's choices (vr_settings.h): Bunker II, Power Weapons,
@@ -54,6 +56,7 @@ int VrMpVrOnly = 0;   /* host: "VR players only" (net_core.c turns flat joiners 
 int VrMpHideFlat = 0; /* a VR player's public list: hide games with flat players in them */
 int VrMpHandReloadOnly = 0;   /* host: "Hand reload only" (net_core.c turns button-reload joiners away) */
 int VrMpHideButton = 0;       /* the Join list: hide games where someone reloads with the button */
+int VrMpMusic = 0;            /* host: the match's music (NetMatchConfig.music, net_rules.h NET_MUSIC_*): the level's own */
 int VrMpAllowSpectators = 1;  /* host: "Allow spectators" (default on; net_core.c refuses permanent spectators when off) */
 int VrMpServerFilter = 0;      /* the public list: 0 all games, 1 dedicated servers, 2 player-hosted, 3 a custom server */
 char VrMpCustomServers[512] = "";   /* custom dedicated servers, "host[:port]" joined by ';', newest first */
@@ -66,6 +69,7 @@ int VrHordeStartWave = 1;     /* Horde's first wave, 1..50 */
 int VrHordeHouse = 0;         /* Horde in the scanned home, the map its theme (net_match.h NET_STAGE_HOUSE) */
 int VrHostEqualization = 1, VrHostLatencyCapMs = 50;
 int VrMpFunFlags = 0, VrMpGunSize = 0;
+int VrPracticeCheats = 0;   /* the Practice page's Cheats (net_rules.h NET_PRACTICE_CHEATS) */
 int VrMpMaxPlayers = 4;
 int VrMpBotMode = 0, VrMpBotCount = 3, VrMpBotDifficulty = 2;   /* off; three bots at Normal when on */
 int VrDetailedGuns = 1;     /* guards and other players hold the first-person gun models (gevr_heldgun.c) */

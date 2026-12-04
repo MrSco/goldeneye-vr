@@ -94,6 +94,7 @@ static uint8_t s_beanNodePrimA;   // prim alpha before a cut-out batch zeroed it
 static float s_beanRoomFogLine[2];
 static unsigned s_beanPaintUploads, s_beanPaintHits;
 extern "C" int gevrStatsPicture(const void *addr, const uint8_t **rgba, int *w, int *h);   // bondview2.c
+extern "C" int gevrPhotoPicture(const void *addr, const uint8_t **rgba, int *w, int *h, uint32_t *version);   // gevr_photo.c
 #include "gevr_bean.h"
 #include "gevr_romlayout.h"
 #include "gevr_oddjobhat.h"
@@ -1013,6 +1014,46 @@ void gfx_texture_cache_clear() {
 	extTexFree();
 }
 
+/*
+ * reports #56: the game's per-frame memory - dyn.c's two aux buffers, each
+ * started over every other frame - holds a picture for a frame or two: the
+ * death blood mask (blood_animation.c) takes a fresh buffer at every step of
+ * its run. The cache keeps an upload for each address a picture was read
+ * from, and nothing dropped the ones left behind: about 120 a death, never
+ * drawn again. With an HD pack matching the mask each was an HD upload, and a
+ * Quest 2's graphics memory ran out in ten minutes of a bots match (the
+ * game's own memory flat, then the watchdog's 8 s stall). A buffer that starts
+ * over drops what was read from it - only when something was, so most frames
+ * cost two compares at a miss and none at a hit.
+ */
+struct GfxFrameMemory {
+    const uint8_t *lo = nullptr, *hi = nullptr;
+    bool read = false;
+};
+static GfxFrameMemory s_tcFrameMemory[2];
+
+/* a miss read its picture from a buffer: drop it when that buffer starts over */
+static void gfx_frame_memory_note(GfxFrameMemory *slots, int count, const uint8_t *at) {
+    for (int i = 0; i < count; i++) {
+        if (at >= slots[i].lo && at < slots[i].hi) {
+            slots[i].read = true;
+        }
+    }
+}
+
+/* the buffer in `slot` starts over at [lo, hi): true with the range to drop
+ * (its last one: a new stage's buffers may lie elsewhere) when a picture was read from it */
+static bool gfx_frame_memory_reuse(GfxFrameMemory &slot, const uint8_t *lo, const uint8_t *hi,
+                                   const uint8_t **dropLo, const uint8_t **dropHi) {
+    const bool drop = slot.read;
+    *dropLo = slot.lo;
+    *dropHi = slot.hi;
+    slot.lo = lo;
+    slot.hi = hi;
+    slot.read = false;
+    return drop;
+}
+
 static bool gfx_texture_cache_lookup(int i, const TextureCacheKey& key) {
     GevrProfileSection profile(GEVR_TIME_TEX_LOOKUP);
     TextureCacheMap::iterator it = gfx_texture_cache.map.find(key);
@@ -1049,6 +1090,7 @@ static bool gfx_texture_cache_lookup(int i, const TextureCacheKey& key) {
     }
 #ifdef GEVR
     s_gevrTcMisses++;
+    gfx_frame_memory_note(s_tcFrameMemory, 2, key.texture_addr);   // reports #56: from per-frame memory?
     gevrFrameTimingCounters(0,0,1,0,0,1);
 #endif
 
@@ -1196,6 +1238,18 @@ void gfx_texture_cache_delete_range(const uint8_t *lo, const uint8_t *hi) {
                                      [&](const std::pair<int, TpJob> &up) { return inside(up.second.key.texture_addr); }),
                       s_tpUploads.end());
 #endif
+}
+
+/* dyn.c's aux buffer `index` starts over at [lo, hi) (dynSwapBuffers): the
+ * pictures read from it are gone (reports #56, s_tcFrameMemory above) */
+void gfx_texture_cache_frame_memory(int index, const uint8_t *lo, const uint8_t *hi) {
+    const uint8_t *dropLo, *dropHi;
+    if (index < 0 || index >= 2) {
+        return;
+    }
+    if (gfx_frame_memory_reuse(s_tcFrameMemory[index], lo, hi, &dropLo, &dropHi)) {
+        gfx_texture_cache_delete_range(dropLo, dropHi);
+    }
 }
 
 
@@ -1762,6 +1816,9 @@ void gevr_tlut_note(uint32_t palofs, uint32_t count, const void *base) {
     memcpy(s_filterPalette + 8 + at, img, n);
 }
 static uint32_t s_tpSkipLoad, s_tpSkipSize;
+/* while a stage's gun warm-up runs (gevrTexpackWarmDl): the gun's buffer, the only memory a lookup may read */
+static const uint8_t *s_tpReadLo, *s_tpReadHi;
+static int s_tpWarmOutside;
 
 extern "C" int g_StageNum;   // src/boss.c
 static std::unordered_set<std::string> s_tdSeen;
@@ -1848,6 +1905,15 @@ static int gevr_texpack_lookup(int tile, const LoadedTexture &lt, uint32_t *hw, 
     if (w <= 0 || h <= 0 || ((w << size) >> 1) < 4 || h > 1024 || w > 1024) {
         ++s_tpSkipSize;
         return -1;
+    }
+    // a warm-up's reads stay in its gun's buffer (gevrTexpackWarmDl); tp_byte reads a word's 4 bytes swizzled
+    if (s_tpReadHi != nullptr) {
+        const uint8_t* first = base + (start & ~(intptr_t)3);
+        const uint8_t* last = base + ((start + (intptr_t)(h - 1) * bpl + ((w << size) >> 1) - 1) | 3);
+        if (bpl < 0 || first < s_tpReadLo || last >= s_tpReadHi) {
+            ++s_tpWarmOutside;
+            return -1;
+        }
     }
 
     s_tpSwap = lt.img_siz == G_IM_SIZ_32b ? 0 : 3;
@@ -1991,7 +2057,7 @@ extern "C" int gevrTexpackToggle(void) {
 }
 
 /*
- * The launcher's Start (vr_launcher.cpp), once the pack is chosen: index it
+ * The launcher's Start (vr_menus.cpp), once the pack is chosen: index it
  * while the game boots. Started at the first frame on a low-priority thread,
  * the index was ready only around the file select, and clearing the texture
  * cache then to look everything up again was a visible hitch (user).
@@ -2356,10 +2422,20 @@ static void import_texture(int i, int tile, bool is_rect) {
     {   // the Show stats readout, drawn as one picture (bondview2.c gevrDrawStatsText)
         const uint8_t *picture = nullptr;
         int pictureW = 0, pictureH = 0;
-        if (gevrStatsPicture(orig_addr, &picture, &pictureW, &pictureH)) {
+        uint32_t pictureVersion = 0;
+        // or a player's photos, or the FACE page's line-up picture (gevr_photo.c)
+        const bool stats = gevrStatsPicture(orig_addr, &picture, &pictureW, &pictureH) != 0;
+        const bool photo = !stats && gevrPhotoPicture(orig_addr, &picture, &pictureW, &pictureH, &pictureVersion);
+        if (stats || photo) {
             TextureCacheKey key = { orig_addr, {}, G_IM_FMT_RGBA, G_IM_SIZ_32b, 0, 0, 0 };
             key.width = (uint32_t)pictureW;
             key.height = (uint32_t)pictureH;
+            // a photo's version is in its key: a changed one is a new upload, whatever draws it
+            // (a head's list, a portrait), its older ones let go
+            key.ext_key = pictureVersion;
+            if (photo && gfx_texture_cache.map.find(key) == gfx_texture_cache.map.end()) {
+                gfx_texture_cache_delete(orig_addr);
+            }
             if (!gfx_texture_cache_lookup(i, key)) {
                 gfx_rapi->upload_texture(picture, (uint32_t)pictureW, (uint32_t)pictureH);
             }
@@ -4213,6 +4289,29 @@ static void gfx_sp_extra_geometry_mode(uint32_t clear, uint32_t set) {
     gfx_update_aspect_mode();
 }
 
+/* #399: the watch in one view of a split screen (VR_SCREEN_BOX_BEGIN/END,
+ * bondview2.c bondviewRenderWatch). Its pages' screen rectangles and scissors are
+ * laid out for the whole screen; in the box they are scaled into the view the game
+ * set last, about its centre, at the view's height over the screen's, as the
+ * watch's models are by their projections (options.c gevrWatchViewShape). Before,
+ * the text kept its full-screen size and place: it ran off a half view's watch. */
+static bool s_screenBox;
+static float s_screenBoxScale = 1.0f, s_screenBoxCx, s_screenBoxCy;   // 10.2 fixed point
+static float s_gameVpLeft, s_gameVpTop, s_gameVpWidth, s_gameVpHeight;   // the game's last viewport, native pixels
+
+static void gfx_screen_box_begin(void) {
+    s_screenBox = s_gameVpWidth > 0.0f && s_gameVpHeight > 0.0f;
+    s_screenBoxScale = s_gameVpHeight / (float)SCREEN_HEIGHT;
+    s_screenBoxCx = (s_gameVpLeft + s_gameVpWidth * 0.5f) * 4.0f;
+    s_screenBoxCy = (s_gameVpTop + s_gameVpHeight * 0.5f) * 4.0f;
+}
+
+static void gfx_screen_box_map(int32_t& x, int32_t& y) {
+    if (!s_screenBox) return;
+    x = (int32_t)lroundf(s_screenBoxCx + ((float)x - 2.0f * SCREEN_WIDTH) * s_screenBoxScale);
+    y = (int32_t)lroundf(s_screenBoxCy + ((float)y - 2.0f * SCREEN_HEIGHT) * s_screenBoxScale);
+}
+
 static void gfx_adjust_viewport_or_scissor(XYWidthHeight* area, bool preserve_aspect = false) {
     if (gevr_screen_pass && gevr_target_width() * 3 > gevr_target_height() * 4 + 4) {
         // The 2D screen wider than 4:3 (Screen shape 16:9): the canvas is
@@ -4281,6 +4380,11 @@ static void gfx_calc_and_set_viewport(const Vp_t* viewport) {
     float height = 2.0f * viewport->vscale[1] / 4.0f;
     float x = viewport->vtrans[0] / 4.0f - width / 2.0f;
     float y = viewport->vtrans[1] / 4.0f + height / 2.0f;
+
+    s_gameVpLeft = x;
+    s_gameVpTop = y - height;
+    s_gameVpWidth = width;
+    s_gameVpHeight = height;
 
     if (gevr_screen_pass) {
         // The screen target is laid out in the game's own native units.
@@ -4367,6 +4471,13 @@ static void gfx_sp_texture(uint16_t sc, uint16_t tc, uint8_t level, uint8_t tile
 
 
 static void gfx_dp_set_scissor(uint32_t mode, uint32_t ulx, uint32_t uly, uint32_t lrx, uint32_t lry) {
+    if (s_screenBox) {   // #399: a watch page's clip, into its view
+        int32_t x0 = (int32_t)ulx, y0 = (int32_t)uly, x1 = (int32_t)lrx, y1 = (int32_t)lry;
+        gfx_screen_box_map(x0, y0);
+        gfx_screen_box_map(x1, y1);
+        ulx = (uint32_t)std::max(x0, 0); uly = (uint32_t)std::max(y0, 0);
+        lrx = (uint32_t)std::max(x1, 0); lry = (uint32_t)std::max(y1, 0);
+    }
     float x = ulx / 4.0f;
     float y = lry / 4.0f;
     float width = lrx > ulx ? (lrx - ulx) / 4.0f : 0.0f;
@@ -4765,6 +4876,9 @@ static void gfx_draw_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lr
     if (cycle_type == G_CYC_COPY) {
         rdp.other_mode_h = (rdp.other_mode_h & ~(3U << G_MDSFT_TEXTFILT)) | G_TF_POINT;
     }
+
+    gfx_screen_box_map(ulx, uly);   // #399: a watch page's text and bars, into its view
+    gfx_screen_box_map(lrx, lry);
 
     ulx += rdp.subpixel_ofs_x;
     lrx += rdp.subpixel_ofs_x;
@@ -5982,6 +6096,14 @@ static void gfx_run_dl(Gfx* cmd) {
                         gevrCullMirror = false;
                         break;
 
+                    case VR_SCREEN_BOX_BEGIN:
+                        gfx_screen_box_begin();
+                        break;
+
+                    case VR_SCREEN_BOX_END:
+                        s_screenBox = false;
+                        break;
+
                     case VR_CULL_OFF_BEGIN:
                     case VR_CULL_OFF_END: {
                         extern bool gevrGunDl;   // gfx_opengl.cpp: its decals' narrow band
@@ -6584,7 +6706,7 @@ extern "C" void gfx_sdl_get_mirror_dimensions(int* w, int* h);
 #ifdef GEVR_PCVR
 extern "C" void gfx_sdl_mirror_present(void);   // gfx_sdl2.cpp: the mirror window's events, toolbar and swap
 
-// The in-VR launcher's frames (vr_launcher.cpp): the mirror window, as the game's frames update it
+// The in-VR launcher's frames (vr_menus.cpp): the mirror window, as the game's frames update it
 extern "C" void gfx_pc_mirror_frame(void)
 {
     int mw = 0, mh = 0;
@@ -6717,17 +6839,37 @@ static int gevr_warm_dl(const Gfx* cmd, std::unordered_set<int>& ids, int depth)
     return found;
 }
 
-/* seg5: the model file the lists' segment-5 references are offsets into */
-extern "C" int gevrTexpackWarmDl(const void* dl, const void* seg5) {
+/*
+ * seg5: the model file the lists' segment-5 references are offsets into.
+ * buf, len: the buffer the gun was loaded into, its model and its texture
+ * pool (bondview_r.c gevrPreloadStageGuns, gevr_heldgun.c): every texture
+ * the gun's lists load is in it, so the checksum reads nothing outside it.
+ *
+ * Reports #52 (PC 0.5.33, Bean: Dam, the title, then Facility's gun preload)
+ * was an access violation in tp_rice here. A real draw reads only the tiles
+ * its combiner uses, sized by what its load filled; this walk reads both
+ * tiles at every triangle, and it borrows the last frames' RDP state, whose
+ * loads point into the stage before's memory. So the borrowed loads are
+ * dropped (only what the list loads is looked up), and each read is held to
+ * the gun's buffer (a tile load sized past its image, masks past the pool).
+ */
+extern "C" int gevrTexpackWarmDl(const void* dl, const void* seg5, const void* buf, int len) {
     static std::unordered_set<int> s_ids;
     if (dl == nullptr) {   /* a new stage */
         s_ids.clear();
+        s_tpWarmOutside = 0;
         gevrtp::stageBegin();
         return 0;
     }
-    if (!s_tpActive) return 0;
+    if (!s_tpActive || buf == nullptr || len <= 0) return 0;
     static RDP saved;
     saved = rdp;
+    for (LoadedTexture& lt : rdp.loaded_texture) {
+        lt.load_type = 0;
+        lt.img_addr = nullptr;
+    }
+    s_tpReadLo = (const uint8_t*)buf;
+    s_tpReadHi = (const uint8_t*)buf + len;
     uint8_t palette[sizeof(s_filterPalette)];
     memcpy(palette, s_filterPalette, sizeof(palette));
     const uint32_t tlutEnd = s_gevrTlutEnd;
@@ -6737,12 +6879,18 @@ extern "C" int gevrTexpackWarmDl(const void* dl, const void* seg5) {
     segmentPointers[5] = (uintptr_t)seg5;
     rdp.textures_changed[0] = rdp.textures_changed[1] = true;
     const int found = gevr_warm_dl((const Gfx*)dl, s_ids, 0);
+    s_tpReadLo = s_tpReadHi = nullptr;
     segmentPointers[5] = seg;
     s_tdOn = dump;
     s_gevrTlutEnd = tlutEnd;
     memcpy(s_filterPalette, palette, sizeof(palette));
     rdp = saved;
     return found;
+}
+
+/* the stage's warm-ups so far: textures left unread for reaching outside their gun's buffer (the gunpreload log) */
+extern "C" int gevrTexpackWarmOutside(void) {
+    return s_tpWarmOutside;
 }
 #endif
 
@@ -6782,6 +6930,7 @@ extern "C" void gfx_run(Gfx* commands) {
         }
     }
     gfx_sp_reset();
+    s_screenBox = false;   // #399: a box never outlives the frame that opened it
 
 #ifdef GEVR
     gevr_texpack_frame();

@@ -332,6 +332,31 @@
         }
     }
 
+    // a picture for the FACE page's photos (web_launcher.cpp pcPhotoPickOpen):
+    // read here, written to /data/photo-pick for the game; never uploaded
+    const photoInput = document.createElement('input');
+    photoInput.type = 'file';
+    photoInput.accept = 'image/*';
+    photoInput.style.display = 'none';
+    document.body.appendChild(photoInput);
+    window.gevrPhotoPickState = 0;
+    photoInput.addEventListener('change', async () => {
+        const file = photoInput.files && photoInput.files[0];
+        if (!file || !mod || !mod.FS) { window.gevrPhotoPickState = -1; return; }
+        try {
+            mod.FS.writeFile('/data/photo-pick', new Uint8Array(await file.arrayBuffer()));
+            window.gevrPhotoPickState = 1;
+        } catch (_e) {
+            window.gevrPhotoPickState = -1;
+        }
+    });
+    photoInput.addEventListener('cancel', () => { window.gevrPhotoPickState = -1; });
+    window.gevrOpenPhotoPicker = () => {
+        window.gevrPhotoPickState = 0;
+        photoInput.value = '';
+        photoInput.click();
+    };
+
     window.gevrOpenRomPicker = (destName) => {
         pendingPickDest = destName || 'picked.z64';
         romFileInput.value = '';
@@ -751,6 +776,66 @@
         // no page scroll, pull-to-refresh or pinch zoom under the game
         document.addEventListener('touchmove', (e) => { if (gameStarted) e.preventDefault(); }, { passive: false });
         document.addEventListener('gesturestart', (e) => e.preventDefault());
+    }
+
+    // ---- The phone's keyboard for the game's text boxes ---------------------------------
+    // A browser shows no keyboard for SDL's text input. While the game wants text (input.c
+    // inputKeyboardShow: the Online folder's code, a panel's name or search box) a hidden
+    // field has the focus, which brings the phone's keyboard up, and what it types goes to
+    // the game as SDL's keys and text would (gevrWebType). iOS shows the keyboard only for
+    // a focus inside a touch, and the game opens its box a frame after the tap that asked
+    // for it, so a touch while the game wants text focuses the field. A desktop keeps SDL's.
+    const kbd = document.createElement('input');
+    kbd.type = 'text';
+    kbd.id = 'gevr-keyboard';
+    for (const [k, v] of [['autocomplete', 'off'], ['autocorrect', 'off'], ['autocapitalize', 'off'],
+                          ['spellcheck', 'false'], ['enterkeyhint', 'done'], ['aria-hidden', 'true']]) {
+        kbd.setAttribute(k, v);
+    }
+    // 16px: iOS zooms the page into a smaller field; off screen but focusable
+    kbd.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;font-size:16px;border:0;padding:0;';
+    document.body.appendChild(kbd);
+    let kbdWanted = false, kbdSent = '';
+
+    function kbdType(text, backspaces, key) {
+        if (mod && mod.ccall) mod.ccall('gevrWebType', null, ['string', 'number', 'number'], [text, backspaces, key]);
+    }
+    function kbdFocus() {
+        if (document.activeElement !== kbd) kbd.focus({ preventScroll: true });
+    }
+    window.gevrKeyboard = (on, text) => {
+        if (!touchDevice) return;
+        kbdWanted = !!on;
+        if (kbdWanted) {
+            kbd.value = kbdSent = text || '';
+            kbdFocus();
+        } else if (document.activeElement === kbd) {
+            kbd.blur();
+        }
+    };
+    window.gevrKeyboardShown = () => kbdWanted && document.activeElement === kbd;   // tests
+    document.addEventListener('touchend', () => { if (kbdWanted) kbdFocus(); }, true);
+    // what changed since the last send: Backspace for what went, then what came (a word the
+    // keyboard corrected, a composition finished: one diff)
+    function kbdSync() {
+        const v = kbd.value;
+        let same = 0;
+        while (same < v.length && same < kbdSent.length && v[same] === kbdSent[same]) same++;
+        const back = kbdSent.length - same, add = v.slice(same);
+        kbdSent = v;
+        if (back || add) kbdType(add, back, 0);
+    }
+    kbd.addEventListener('input', (e) => { if (!e.isComposing) kbdSync(); });
+    kbd.addEventListener('compositionend', kbdSync);
+    // the field's keys are its own: SDL's listeners on the window would type them twice
+    for (const ev of ['keydown', 'keypress', 'keyup']) {
+        kbd.addEventListener(ev, (e) => {
+            e.stopPropagation();
+            if (ev !== 'keydown') return;
+            if (e.key === 'Enter') { e.preventDefault(); kbdSync(); kbdType('', 0, 1); }
+            else if (e.key === 'Escape') { e.preventDefault(); kbdType('', 0, 2); }
+            else if (e.key === 'Backspace' && kbd.value === '') kbdType('', 1, 0);   // past what the field holds
+        });
     }
     // Full screen where the browser has it for a page (Android); iOS Safari has none, but
     // the page added to the Home Screen opens full screen, so say how once.

@@ -33,6 +33,8 @@ extern int netLocalSlotCount(void);
 extern int netLocalSeatOfSlot(int slot);
 extern int gevrNetSlotIsLocalHuman(int slot);
 extern void netLobbySetCharacterSlot(int slot, u8 chr_id);
+extern int netHostSetBotCharacter(int slot, int chr_id);
+extern int gevrNetSlotIsBot(int slot);
 void gevrCharSelOpen(s32 slot, s32 dropin);
 void gevrStageSelOpen(s32 slot, s32 vote);
 void gevrMpOptionsOpen(s32 slot, s32 from);
@@ -85,6 +87,8 @@ extern int netVoiceHasPermission(void);
 extern int netVoiceCaptureFailed(void);
 #include "net_game.h"
 #include "gevr_mpoptions.h"
+#include "gevr_mpmusic.h"
+#include "gevr_photohead.h"   /* gevrPhotoIdOfPlayer: a player's photo on their portrait */
 #include "assets/obseg/text/LtitleE.h"
 #include "../../port/vr/gevr_pause_menu.h"
 #include "glass.h"
@@ -233,10 +237,11 @@ static const GevrMenuRow s_pauseRows[] = {
 
 /* ---- LOBBY: the match ---- */
 static s32 lobbyVoting(void) { return gevrNetConfigGet(CFG_NEXT_ROUND) == NET_NEXT_VOTE_ROW; }
-static s32 lobbyNotGoldenGun(void) { return gevrNetConfigGet(CFG_SCENARIO) != NET_SCENARIO_MWTGG; }
+/* the host chooses the weapons: not a scenario with its own (net_rules.h: the Golden Gun, Gun Game) */
+static s32 lobbyChoosesWeapons(void) { return netScenarioWeaponSet(gevrNetConfigGet(CFG_SCENARIO)) < 0; }
 static s32 lobbyNotYolt(void) { return gevrNetConfigGet(CFG_SCENARIO) != NET_SCENARIO_YOLT; }
-static s32 lobbyCustomSet(void) { return lobbyNotGoldenGun() && gevrNetConfigGet(CFG_WEAPON_SET) == NET_WEAPON_SET_CUSTOM_ROW; }
-static s32 lobbyWeaponVote(void) { return lobbyVoting() && lobbyNotGoldenGun(); }
+static s32 lobbyCustomSet(void) { return lobbyChoosesWeapons() && gevrNetConfigGet(CFG_WEAPON_SET) == NET_WEAPON_SET_CUSTOM_ROW; }
+static s32 lobbyWeaponVote(void) { return lobbyVoting() && lobbyChoosesWeapons(); }
 static s32 lobbyLoadouts(void) { return gevrNetConfigGet(CFG_LOADOUTS) != 0; }
 static s32 lobbyCanStart(void) { return netHostCanStartRound(); }
 /* a round, a countdown (the lobby's too: there RETURN cancels it), or the Lobby rule's practice */
@@ -309,8 +314,8 @@ static void rowScenarioStep(s32 dir)
 static void rowLengthValue(char *b, s32 n) { snprintf(b, n, "%s", netGameLengthName(gevrNetConfigGet(CFG_GAME_LENGTH))); }
 static void rowLengthStep(s32 dir)
 {
-    /* The Living Daylights takes the time limits only, as the game's own menu has it */
-    s32 count = gevrNetConfigGet(CFG_SCENARIO) == NET_SCENARIO_TLD ? 4 : 7;
+    /* The Living Daylights and Gun Game take the time limits only (net_rules.h) */
+    s32 count = netScenarioLengthCount(gevrNetConfigGet(CFG_SCENARIO));
     gevrNetConfigSet(CFG_GAME_LENGTH, gevrCycled(gevrNetConfigGet(CFG_GAME_LENGTH), dir, count));
 }
 static void rowHealthValue(char *b, s32 n) { snprintf(b, n, "%s", netHealthName(gevrNetConfigGet(CFG_HEALTH))); }
@@ -434,6 +439,9 @@ static void rowLobbyValue(char *b, s32 n) { snprintf(b, n, "%s", gevrNetConfigGe
 static void rowLobbyStep(s32 dir) { (void)dir; gevrNetConfigSet(CFG_LOBBY, !gevrNetConfigGet(CFG_LOBBY)); }
 static void rowWarmupValue(char *b, s32 n) { snprintf(b, n, "%s", netWarmupRuleName(gevrNetConfigGet(CFG_WARMUP))); }
 static void rowWarmupStep(s32 dir) { gevrNetConfigSet(CFG_WARMUP, gevrCycled(gevrNetConfigGet(CFG_WARMUP), dir, NET_WARMUP_RULE_COUNT)); }
+/* the match's music (gevr_mpmusic.c; GE32's Music, PD's Soundtrack): the next round's */
+static void rowSoundtrackValue(char *b, s32 n) { snprintf(b, n, "%s", gevrMpMusicName(gevrNetConfigGet(CFG_MUSIC))); }
+static void rowSoundtrackStep(s32 dir) { gevrNetConfigSet(CFG_MUSIC, gevrCycled(gevrNetConfigGet(CFG_MUSIC), dir, gevrMpMusicCount())); }
 /* Leave: A twice within 3 s (the first asks), as the watch's quit asks first */
 extern u64 sysGetMicroseconds(void);
 static u64 s_leaveAskedAt[MAX_PLAYER_COUNT];
@@ -458,7 +466,8 @@ static void rowLeaveStep(s32 dir)
     gevrLeaveMatch();
 }
 static s32 lobbyTeams(void) { return netScenarioHasTeams(gevrNetConfigGet(CFG_SCENARIO)); }
-static s32 lobbyNoTeams(void) { return !lobbyTeams(); }   /* a team scenario takes its own size */
+/* a team scenario takes its own size; Capture the flag splits the host's count */
+static s32 lobbyNoTeams(void) { return !netScenarioFixedTeams(gevrNetConfigGet(CFG_SCENARIO)); }
 static void rowPlayersValue(char *b,s32 n) { snprintf(b,n,"%d",gevrNetConfigGet(CFG_MAX_PLAYERS)); }
 static void rowPlayersStep(s32 dir)
 {
@@ -475,7 +484,9 @@ static void rowPlayersStep(s32 dir)
     }
 }
 static void rowTeamValue(char *b,s32 n) { snprintf(b,n,"%s",netTeamName(netGetSlotTeam(menuActingSlot()))); }
-static void rowTeamStep(s32 dir) { s32 me = menuActingSlot(); netLobbySetTeamSlot(me, (u8)gevrCycled(netGetSlotTeam(me),dir,3)); }
+/* red or blue: a player with neither is placed by the game (net_core.c netBalanceSides); a side that
+ * would leave the teams uneven is refused, and the row stays */
+static void rowTeamStep(s32 dir) { s32 me = menuActingSlot(); (void)dir; netLobbySetTeamSlot(me, (u8)(netGetSlotTeam(me) == NET_TEAM_RED ? NET_TEAM_BLUE : NET_TEAM_RED)); }
 /* Per-player health (protocol 29): the host's rule, and each player's own (the match's unless set) */
 static s32 lobbyDeathmatch(void) { return netIsActive() && !gevrNetConfigPve(); }
 static void rowHandicapsValue(char *b,s32 n) { snprintf(b,n,"%s",gevrNetConfigGet(CFG_HANDICAPS) ? "ON" : "OFF"); }
@@ -601,13 +612,14 @@ static const GevrMenuRow s_lobbyRows[] = {
     { "BOTS",            GEVR_ROW_VALUE,  1, lobbyBots,         rowBotModeValue,    rowBotModeStep,     "R-STICK:PICK" },
     { "BOT COUNT",       GEVR_ROW_VALUE,  1, lobbyBotsFixed,    rowBotCountValue,   rowBotCountStep,    "R-STICK:PICK" },
     { "BOT DIFFICULTY",  GEVR_ROW_VALUE,  1, lobbyBotsOn,       rowBotDiffValue,    rowBotDiffStep,     "R-STICK:PICK" },
-    { "WEAPONS",         GEVR_ROW_VALUE,  1, lobbyNotGoldenGun, rowWeaponsValue,    rowWeaponsStep,     "R-STICK:PICK" },
+    { "WEAPONS",         GEVR_ROW_VALUE,  1, lobbyChoosesWeapons, rowWeaponsValue,    rowWeaponsStep,     "R-STICK:PICK" },
     { "CUSTOM 1",        GEVR_ROW_VALUE,  1, lobbyCustomSet,    rowCustom0Value,    rowCustom0Step,     "R-STICK:PICK" },
     { "CUSTOM 2",        GEVR_ROW_VALUE,  1, lobbyCustomSet,    rowCustom1Value,    rowCustom1Step,     "R-STICK:PICK" },
     { "CUSTOM 3",        GEVR_ROW_VALUE,  1, lobbyCustomSet,    rowCustom2Value,    rowCustom2Step,     "R-STICK:PICK" },
     { "CUSTOM 4",        GEVR_ROW_VALUE,  1, lobbyCustomSet,    rowCustom3Value,    rowCustom3Step,     "R-STICK:PICK" },
     { "SCENARIO",        GEVR_ROW_VALUE,  1, NULL,              rowScenarioValue,   rowScenarioStep,    "R-STICK:PICK" },
     { "LENGTH",          GEVR_ROW_VALUE,  1, lobbyNotYolt,      rowLengthValue,     rowLengthStep,      "R-STICK:PICK" },
+    { "SOUNDTRACK",      GEVR_ROW_VALUE,  1, lobbyDeathmatch,   rowSoundtrackValue, rowSoundtrackStep,  "R-STICK:PICK" },
     { "HEALTH",          GEVR_ROW_VALUE,  1, NULL,              rowHealthValue,     rowHealthStep,      "R-STICK:PICK" },
     { "HANDICAPS",       GEVR_ROW_VALUE,  1, lobbyDeathmatch,   rowHandicapsValue,  rowHandicapsStep,   "R-STICK:ON/OFF" },
     { "DUAL WIELD",      GEVR_ROW_VALUE,  1, NULL,              rowDualValue,       rowDualStep,        "R-STICK:PICK" },
@@ -966,6 +978,8 @@ static void gevrSeatHide(s32 slot)
 
 static s32 s_charSelDropIn[MAX_PLAYER_COUNT];
 static s32 s_charSelArmed[MAX_PLAYER_COUNT];
+static s32 s_charSelFor[MAX_PLAYER_COUNT];     /* whose character: the seat's own, or a bot's (the host's seat, #397) */
+static s32 s_charSelStick[MAX_PLAYER_COUNT];   /* the stick was off centre: up or down steps once a push */
 /* a game screen opened from the Multiplayer Options folder (MENU_SETUP) goes back to it, else to the LOBBY page */
 static s32 s_panelToSetup[MAX_PLAYER_COUNT];
 static s32 s_setupArmed[MAX_PLAYER_COUNT];
@@ -989,11 +1003,79 @@ s32 gevrMenuRowsOpen(s32 slot)
     return pl != NULL && pl->mpmenuon && gevrMenuPageIdx(pl->mpmenumode) >= 0;
 }
 
+/*
+ * The host's seat chooses its bots' characters on the same screen (#397: telling
+ * them from players, no two the same): up and down, or the pointer on the
+ * header's ^ and v, step from its own to each bot's; the header names the bot.
+ */
+static s32 gevrCharSelHostSeat(s32 slot) { return netIsHost() && slot == netGetLocalSlot(); }
+
+/* the screen on whose character: the strip at theirs, the header naming a bot */
+static void gevrCharSelShowFor(s32 slot, s32 whose)
+{
+    s32 bots = 0;
+    s32 i;
+
+    for (i = 0; gevrCharSelHostSeat(slot) && i < MAX_PLAYER_COUNT; i++)
+        if (gevrNetSlotIsBot(i)) bots++;
+    s_charSelFor[slot] = whose;
+    frontCharSelectBegin(slot, gevrNetSlotChr(whose), netCharacterCount());
+    frontCharSelectSetWhose(slot, whose == slot ? NULL : netGetSlotName(whose), bots > 0);
+    /* the player's front photo on the character they have: a seat of this screen's, or
+     * another's as the match brought it (Others' faces: Show; a bot has none) */
+    frontCharSelectSetPhotoSeat(slot, gevrPhotoIdOfPlayer(whose));
+}
+
+/* the seat's own or a bot's, the next one dir (1 down, -1 up) round the slots */
+static s32 gevrCharSelNext(s32 slot, s32 dir)
+{
+    s32 at = s_charSelFor[slot];
+    s32 k;
+
+    for (k = 0; k < MAX_PLAYER_COUNT; k++)
+    {
+        at = (at + dir + MAX_PLAYER_COUNT) % MAX_PLAYER_COUNT;
+        if (at == slot || gevrNetSlotIsBot(at)) return at;
+    }
+    return slot;
+}
+
+/* up, down or the header's ^ and v: the host's seat's next one */
+static void gevrCharSelStepFor(s32 slot)
+{
+    const u16 up = U_JPAD | U_CBUTTONS;
+    const u16 down = D_JPAD | D_CBUTTONS;
+    s32 sy = joyGetStickY(slot);
+    s32 dir = 0;
+    s32 id;
+    s32 click;
+
+    if (!gevrCharSelHostSeat(slot) || !frontCharSelectChoosing(slot)) return;
+    if (joyGetButtonsPressedThisFrame(slot, up)) dir = -1;
+    else if (joyGetButtonsPressedThisFrame(slot, down)) dir = 1;
+    else if (frontPanelPointer(slot, &id, &click) && click && (id == FRONT_HIT_UP || id == FRONT_HIT_DOWN))
+        dir = id == FRONT_HIT_UP ? -1 : 1;
+    else if (!s_charSelStick[slot] && (sy > 50 || sy < -50) && !joyGetButtons(slot, up | down))
+        dir = sy > 0 ? -1 : 1;   /* the stick's up is positive */
+    s_charSelStick[slot] = sy > 30 || sy < -30;
+    if (dir != 0)
+    {
+        s32 next = gevrCharSelNext(slot, dir);
+
+        if (next != s_charSelFor[slot])
+        {
+            gevrCharSelShowFor(slot, next);
+            mpwatchPlayBeep();
+        }
+    }
+}
+
 void gevrCharSelOpen(s32 slot, s32 dropin)
 {
     if (!netIsActive() || slot < 0 || slot >= MAX_PLAYER_COUNT || !gevrNetSlotIsLocalHuman(slot)) return;
     if (!gevrSeatShow(slot, MENU_CHARSEL)) return;
-    frontCharSelectBegin(slot, gevrNetSlotChr(slot), netCharacterCount());
+    gevrCharSelShowFor(slot, slot);
+    s_charSelStick[slot] = 1;   /* a stick already pushed (the row's) is not a step */
     s_panelToSetup[slot] = 0;
     s_charSelDropIn[slot] = dropin;
     s_charSelArmed[slot] = 0;
@@ -1035,10 +1117,14 @@ static s32 gevrCharSelTick(s32 player_num)
         if (joyGetButtons(player_num, opener) || joyGetButtonsPressedThisFrame(player_num, opener)) return 1;
         s_charSelArmed[player_num] = 1;
     }
+    gevrCharSelStepFor(player_num);
     result = frontCharSelectTick(player_num, netCharacterCount());
     if (result > 0)
     {
-        netLobbySetCharacterSlot(player_num, (u8)frontCharSelectShown(player_num));
+        s32 chr = frontCharSelectShown(player_num);
+
+        if (s_charSelFor[player_num] != player_num) netHostSetBotCharacter(s_charSelFor[player_num], chr);
+        else netLobbySetCharacterSlot(player_num, (u8)chr);
         gevrCharSelClose(player_num);
     }
     else if (result < 0)
@@ -1552,16 +1638,18 @@ static s32 gevrTeamSelPlayers(s32 slot, s32 team)
     }
     return count;
 }
-/* a side is full at its capacity (net_core.c netSetSlotTeam refuses more) */
+/* a side closed to this player: full, or one more there would leave the sides uneven
+ * (net_core.c netSlotSideChoice, the host's own rule): NET_SIDE_OK when it is open */
+extern int netSlotSideChoice(int slot, int team);
 static s32 gevrTeamSelFull(s32 slot, s32 team)
 {
-    if (team != NET_TEAM_RED && team != NET_TEAM_BLUE) return 0;
-    return gevrTeamSelPlayers(slot, team) >= netTeamCapacity(gevrNetConfigGet(CFG_SCENARIO), team);
+    if (team != NET_TEAM_RED && team != NET_TEAM_BLUE) return NET_SIDE_OK;
+    return netSlotSideChoice(slot, team);
 }
 /* more on a side than it takes (a joiner takes a bot's place and its side): the round waits for a change */
 static s32 gevrTeamSelOver(s32 team)
 {
-    return gevrTeamSelPlayers(-1, team) > netTeamCapacity(gevrNetConfigGet(CFG_SCENARIO), team);
+    return gevrTeamSelPlayers(-1, team) > netTeamCapacity(gevrNetConfigGet(CFG_SCENARIO), gevrNetConfigGet(CFG_MAX_PLAYERS), team);
 }
 
 void gevrTeamSelOpen(s32 slot)
@@ -1648,12 +1736,14 @@ static Gfx *gevrTeamSelDraw(Gfx *gdl, s32 slot)
     s32 y;
     s32 w;
     s32 h;
-    const char *note = pick != netGetSlotTeam(slot) && gevrTeamSelFull(slot, pick) ? "THAT TEAM IS FULL"
+    const s32 closed = pick != netGetSlotTeam(slot) ? gevrTeamSelFull(slot, pick) : NET_SIDE_OK;
+    const char *note = closed == NET_SIDE_FULL ? "THAT TEAM IS FULL" : closed == NET_SIDE_UNEVEN ? "THE TEAMS WOULD BE UNEVEN"
                        : gevrTeamSelOver(NET_TEAM_RED) || gevrTeamSelOver(NET_TEAM_BLUE) ? "TOO MANY ON A TEAM" : "NEXT ROUND";
 
     gevrMenuPanelRect(&x, &y, &w, &h);
 
-    return frontTeamSelectDraw(gdl, slot, e, n, pick, netTeamCapacity(scenario, NET_TEAM_RED), netTeamCapacity(scenario, NET_TEAM_BLUE),
+    return frontTeamSelectDraw(gdl, slot, e, n, pick, netTeamCapacity(scenario, gevrNetConfigGet(CFG_MAX_PLAYERS), NET_TEAM_RED),
+                               netTeamCapacity(scenario, gevrNetConfigGet(CFG_MAX_PLAYERS), NET_TEAM_BLUE),
                                note, x, y, w, h);
 }
 
@@ -1747,7 +1837,7 @@ static s32 gevrSetupRows(s32 slot, u8 *ids, u8 *hostonly)
     s.teams = lobbyTeams();
     /* the lobby's first gathering is the host's choice; after a match it is the vote's */
     s.voting = lobbyVoting() && (!gevrInMatchLobby() || netVoteRequested());
-    s.goldengun = !lobbyNotGoldenGun();
+    s.own_weapons = !lobbyChoosesWeapons();
     s.yolt = !lobbyNotYolt();
     s.custom = lobbyCustomSet();
     s.loadouts = lobbyLoadouts();
@@ -2840,6 +2930,7 @@ static int gevrPauseGroup(const GevrMenuRow *r)
     const char *n=r->name;
     if (!strcmp(n,"NEXT ROUND") || !strcmp(n,"NEXT MAP") || !strcmp(n,"NEXT WEAPONS") || !strcmp(n,"MAP") || !strcmp(n,"WEAPONS") || !strcmp(n,"SCENARIO")) return GEVR_PAUSE_MATCH;
     if (!strcmp(n,"HORDE MAP") || !strcmp(n,"YOUR HOUSE") || !strcmp(n,"STARTING WAVE")) return GEVR_PAUSE_MATCH;
+    if (!strcmp(n,"SOUNDTRACK")) return GEVR_PAUSE_MATCH;
     if (!strcmp(n,"NEXT ROUND READY") || !strcmp(n,"WATCH NEXT ROUND") || !strcmp(n,"YOUR TEAM") || !strcmp(n,"YOUR HEALTH") || !strcmp(n,"CHARACTER") || !strncmp(n,"LOADOUT ",8) || !strcmp(n,"FAV MAP") || !strcmp(n,"FAV SET")) return GEVR_PAUSE_PLAYER;
     if (!strcmp(n,"MUSIC") || !strcmp(n,"SFX") || !strcmp(n,"VOICE") || !strcmp(n,"VOICE MODE") || !strcmp(n,"MIC")) return GEVR_PAUSE_AUDIO;
     return GEVR_PAUSE_RULES;
@@ -2871,11 +2962,12 @@ static int gevrPauseChoiceInfo(const GevrMenuRow *r, int *selected)
     if (!strncmp(n,"CUSTOM ",7)) { *selected=netItemIndexOf(gevrNetConfigGet(CFG_CUSTOM0+n[7]-'1')); return netItemCount(); }
     if (!strcmp(n,"WEAPONS")) {field=CFG_WEAPON_SET;count=netWeaponSetCount();}
     if (!strcmp(n,"SCENARIO")) {field=CFG_SCENARIO;count=netScenarioCount();}
-    if (!strcmp(n,"LENGTH")) {field=CFG_GAME_LENGTH;count=gevrNetConfigGet(CFG_SCENARIO)==NET_SCENARIO_TLD?4:7;}
+    if (!strcmp(n,"LENGTH")) {field=CFG_GAME_LENGTH;count=netScenarioLengthCount(gevrNetConfigGet(CFG_SCENARIO));}
     if (!strcmp(n,"HEALTH")) {field=CFG_HEALTH;count=netHealthCount();}
     if (!strcmp(n,"DUAL WIELD")) {field=CFG_DUAL_WIELD;count=3;}
     if (!strcmp(n,"NEXT ROUND")) {field=CFG_NEXT_ROUND;count=3;}
     if (!strcmp(n,"WARMUP")) {field=CFG_WARMUP;count=NET_WARMUP_RULE_COUNT;}
+    if (!strcmp(n,"SOUNDTRACK")) {field=CFG_MUSIC;count=gevrMpMusicCount();}
     if (!strcmp(n,"VOICE MODE")) {field=CFG_VOICE_MODE;count=2;}
     if (!strcmp(n,"MOVEMENT SPEED")) { *selected=(netMovementSpeedPercent(netActiveMovementSpeed())-50)/25;return 7; }
     if (!strcmp(n,"GUN SIZE")) {field=CFG_GUN_SIZE;count=3;}
@@ -2945,6 +3037,7 @@ const char *gevrPauseChoice(int id,int index)
     if(!strcmp(n,"DUAL WIELD"))return netDualWieldName(index);
     if(!strcmp(n,"NEXT ROUND"))return netNextRoundName(index);
     if(!strcmp(n,"WARMUP"))return netWarmupRuleName(index);
+    if(!strcmp(n,"SOUNDTRACK"))return gevrMpMusicName(index);
     if(!strcmp(n,"VOICE MODE"))return netVoiceModeName(index);
     if(!strcmp(n,"CHARACTER"))return netCharacterName(index);
     if(!strcmp(n,"YOUR TEAM"))return netTeamName(index);
@@ -2977,6 +3070,7 @@ void gevrPauseSelect(int id,int index)
     else if(!strcmp(r->name,"BOT COUNT"))gevrNetConfigSet(CFG_BOT_COUNT,index+1);
     else if(!strcmp(r->name,"BOT DIFFICULTY"))gevrNetConfigSet(CFG_BOT_DIFFICULTY,index);
     else if(!strcmp(r->name,"WARMUP"))gevrNetConfigSet(CFG_WARMUP,index);
+    else if(!strcmp(r->name,"SOUNDTRACK"))gevrNetConfigSet(CFG_MUSIC,index);
     else r->step(index-current);
     mpwatchPlayBeep();
 }
@@ -4012,6 +4106,8 @@ s32 get_points_for_mp_player(s32 playernum)
 
             /* the score bank: kills against players who have left (net_core.c netForgetPlayerScore) */
             points += g_playerPlayerData[playernum].gevr_score_bank;
+            /* Catch Oddjob: each escape is a point (a catch is the kill) */
+            points += netCatchEscapes(playernum);
 
             points += g_playerPlayerData[playernum].killed_gg_owner_count * (netMpPlayerCount(player_count) - 2);
             break;

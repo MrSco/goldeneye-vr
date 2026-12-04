@@ -27,6 +27,9 @@
 #include "objecthandler.h"
 #include "quaternion.h"
 #include "random.h"
+#ifdef GEVR
+#include "gevr_photohead.h"
+#endif
 
 
 typedef struct ModelGroupMtxBuildArg {
@@ -225,6 +228,9 @@ Model *modelmgrInstantiateModelWithAnim(ModelFileHeader *modelFileHeader)
 void modelAttachHead(Model *model, ModelNode *node,  ModelFileHeader *head)
 {
     modelAttachPart(model,model->obj,node,head);
+#ifdef GEVR
+    gevrPhotoHeadAttached(head);   /* a player's photos may be drawn on it (gevr_photohead.c) */
+#endif
 #ifdef DEBUG
     if (model->numRecords > 140 && g_ModelDistanceScale == 0) osSyncPrintf("WARNING: increase OASAVESIZE to %d!\n", *(model + 0x14));
 #endif
@@ -4413,6 +4419,9 @@ void modelRenderNodeGundl(ModelRenderData* renderdata, Model* model, ModelNode* 
     {
         shownPrimary = (Gfx *)gevrN64MagGdl(arg1, shownPrimary, 0);
         shownSecondary = (Gfx *)gevrN64MagGdl(arg1, shownSecondary, 1);
+        /* a player's photos on their Custom head (gevr_photohead.c) */
+        shownPrimary = (Gfx *)gevrPhotoHeadGdl(arg1, model, shownPrimary, 0);
+        shownSecondary = (Gfx *)gevrPhotoHeadGdl(arg1, model, shownSecondary, 1);
     }
 #else
     Gfx *shownPrimary = rodata->Primary;
@@ -4756,7 +4765,9 @@ void modelRenderNodeDl(ModelRenderData *renderdata, Model *model, ModelNode *nod
                     const s32 pass = shownGdl != rwdata->DisplayListCollisions.gdl ? gevrBeanPassSplit(node, model, renderdata->flags) : 0;
                     if (shownGdl != rwdata->DisplayListCollisions.gdl) gevrBeanNoteOpaque(model);
                     if (pass) renderdata->gdl = gevrBeanPassMark(renderdata->gdl, pass);
-                    gSPDisplayList(renderdata->gdl++, shownGdl);
+                    /* a player's photos on their Custom head (gevr_photohead.c): GoldenEye's own list only */
+                    gSPDisplayList(renderdata->gdl++, shownGdl == rwdata->DisplayListCollisions.gdl
+                                                          ? (Gfx *)gevrPhotoHeadGdl(node, model, shownGdl, 0) : shownGdl);
                     if (pass) renderdata->gdl = gevrBeanPassMark(renderdata->gdl, 0);
                     if (inside) renderdata->gdl = gevrBeanCullMark(renderdata->gdl, 0);
                     if (nodeType != shownType) renderdata->gdl = gevrBeanNodeMark(renderdata->gdl, 0);
@@ -4770,7 +4781,11 @@ void modelRenderNodeDl(ModelRenderData *renderdata, Model *model, ModelNode *nod
                 if (shownType == 3 && rodata->DisplayListCollisions.Secondary)
                 {
                     modelApplyRenderModeType3(renderdata, FALSE);
+#ifdef GEVR
+                    gSPDisplayList(renderdata->gdl++, (Gfx *)gevrPhotoHeadGdl(node, model, rodata->DisplayListCollisions.Secondary, 1));
+#else
                     gSPDisplayList(renderdata->gdl++, rodata->DisplayListCollisions.Secondary);
+#endif
                 }
             }
         }

@@ -471,6 +471,9 @@ def main():
             c.press('start')
         elif c.menu == 5:
             c.press('a', every=2.0)
+        elif c.menu == 14:
+            # the host's Hosting page (gevr_online.c, after its folder): START, the missions
+            c.press('start', every=2.0)
 
     def join(c):
         c.start(env)

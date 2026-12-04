@@ -111,7 +111,7 @@ static const char *const gevrRomNames[] = {
  * The cartridge this machine plays: GoldenEye's, or in a hack campaign the
  * hack's (romdataInit hashes whichever it loads). Asked for before the game
  * has loaded it too: multiplayer joins and hosts start in the launcher
- * (vr_launcher.cpp, port/server), ahead of romdataInit, with the launcher's
+ * (vr_menus.cpp, port/server), ahead of romdataInit, with the launcher's
  * campaign (VrCampaign). Then the file romdataInit will load is read and
  * hashed, again only if the launcher's campaign changes.
  * 0 when there is none (the join check skips an unknown part).
@@ -393,7 +393,7 @@ s32 romdataInit(void)
 		sysLogPrintf(LOG_ERROR, "rom: %s is not installed or did not bind. Starting GoldenEye.",
 				want ? want->name : "hack");
 		{
-			/* The launcher says so next time (vr_launcher.cpp). */
+			/* The launcher says so next time (vr_menus.cpp). */
 			FILE *f = fsFileOpenWrite(GEVR_CAMPAIGN_FAILED_FILE);
 
 			if (f) {

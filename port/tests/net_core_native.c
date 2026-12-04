@@ -23,12 +23,31 @@ void set_cur_player(s32 slot) { (void)slot; }
 void mp_respawn_handler_net(s32 pad,float theta) { (void)pad;(void)theta;respawn_calls++; }
 
 int bondinvHasInvItem(ITEM_IDS item) { (void)item; return 0; }
+static s32 fixture_points[MAX_PLAYER_COUNT];   /* mpmenu.c's, a player's points (Gun Game's rung) */
+s32 get_points_for_mp_player(s32 playernum) { return playernum>=0 && playernum<MAX_PLAYER_COUNT ? fixture_points[playernum] : 0; }
+int gevrCatchOddjobChr(void) { return 10; }   /* gevr_catch.c: front.c's Oddjob row */
 int VrMpStage,VrMpWeaponSet,VrMpChr,VrMpScenario,VrMpLength,VrMpHealth;
 int VrGuestChr[3];
 int VrMpDual,VrMpLoadouts,VrMpNextRound,VrMpCustom[4],VrMpLoadout[4],VrMpVoiceMode,VrMpFriendlyFire,VrMpFunFlags,VrMpGunSize,VrMpMaxPlayers;
+int VrPracticeCheats, VrMpMode;
 int VrMpMovementSpeed;
 int VrMpHandicaps;
-int VrMpLobby, VrMpWarmup;
+int VrMpLobby, VrMpWarmup, VrMpMusic;
+int VrMpOutfit[4], VrMpHead[4];
+/* players' photos (gevr_photo.c, gevr_photohead.c): a seat's packed photo and what arrived */
+static uint32_t photo_shared[4];
+static unsigned char photo_packed[2500];
+static int photo_set_calls,photo_set_slot,photo_set_size,photo_set_halves,photo_set_first,photo_clears;
+u32 gevrPhotoShared(s32 seat) { return seat>=0 && seat<4 ? photo_shared[seat] : 0; }
+s32 gevrPhotoPack(s32 seat,u8 **data,s32 *size,u8 *halves) {
+    (void)seat;*data=(u8 *)malloc(sizeof(photo_packed));memcpy(*data,photo_packed,sizeof(photo_packed));
+    *size=(s32)sizeof(photo_packed);*halves=3;return 1;
+}
+s32 gevrPhotoOtherSet(s32 slot,const u8 *data,s32 size,u8 halves) {
+    photo_set_calls++;photo_set_slot=slot;photo_set_size=data ? size : 0;photo_set_halves=halves;photo_set_first=data && size ? data[0] : -1;
+    return 1;
+}
+void gevrPhotoOthersClear(void) { photo_clears++; }
 /* front.c's MP_handicap_table damage modifiers, filled from front.c by test_multiplayer.py */
 static const float s_mp_damage[11] = { /* MP_HANDICAP_TABLE */ };
 s32 player_handicap[MAX_PLAYER_COUNT];
@@ -77,8 +96,9 @@ void vrSettingsSave(void) {}
 void netVoiceForgetSlot(uint8_t slot) { (void)slot;voice_resets++; }
 void netCoopHostLost(int oldhost,int elected) { (void)oldhost;(void)elected; }
 static int sent_peer_count;
+static void (*sent_tap)(ENetPeer *peer,const unsigned char *data,size_t size);   /* a test's: each packet a peer is sent */
 ENetPacket *enet_packet_create(const void *data,size_t size,uint32_t flags) { (void)flags;if(size<=sizeof(sent_data)) { memcpy(sent_data,data,size);sent_size=size; }return NULL; }
-int enet_peer_send(ENetPeer *peer,uint8_t channel,ENetPacket *packet) { (void)peer;(void)channel;(void)packet;sent_peer_count++;return 0; }
+int enet_peer_send(ENetPeer *peer,uint8_t channel,ENetPacket *packet) { (void)channel;(void)packet;sent_peer_count++;if(sent_tap)sent_tap(peer,sent_data,sent_size);return 0; }
 int enet_address_get_ip(const ENetAddress *address,char *buffer,size_t size) { (void)address;snprintf(buffer,size,"127.0.0.1");return 0; }
 static ENetPeer *disconnected_peer;
 static uint32_t disconnect_reason;
@@ -107,8 +127,8 @@ void netSpectatorReset(void) {}
 void netPlayersTickedReset(void) {}
 void netVoiceReset(void) { voice_resets++; }
 void gevrLobbySessionStopped(void) { launcher_stops++; }
-void gevrRestartToLauncher(void) { launcher_restarts++; }
-void gevrLeaveMatch(void) { gevrLobbySessionStopped(); gevrRestartToLauncher(); }
+void gevrRestartToTitle(void) { launcher_restarts++; }
+void gevrLeaveMatch(void) { gevrLobbySessionStopped(); gevrRestartToTitle(); }
 static int hud_messages;
 void hudmsgTopShow(char *mess) { (void)mess; hud_messages++; }
 /* #393: what the screens are told when a player drops (net_coop.c netShowLocalNotice) */
@@ -375,18 +395,63 @@ EXPORT int test_core_teams(void) {
     if(!netSetSlotTeam(2,1) || !netSetSlotTeam(3,1) || !netTeamRosterReady()) return 4;
     if(netSetSlotTeam(1,255)) return 5;
     netLobbySetReady(true);if(!s_lobby_state.slots[0].ready) return 11;
-    netSetSlotTeam(0,NET_TEAM_NONE);netLobbySetReady(true);
-    if(s_lobby_state.slots[0].ready) return 12;
-    netSetSlotTeam(0,NET_TEAM_RED);netLobbySetReady(true);
+    /* no side asked for: the game places them at once, and the change takes READY back */
+    netSetSlotTeam(0,NET_TEAM_NONE);
+    if(s_lobby_state.slots[0].team!=NET_TEAM_RED || s_lobby_state.slots[0].ready) return 12;
+    netLobbySetReady(true);
     netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_IN_PROGRESS;
     for(int i=0;i<4;i++) s_lobby_state.slots[i].ready=1;
     if(!netVoiceSameGroup(0,1) || !netVoiceSameGroup(0,2) ||
        netVoiceModeForPair(0,1)!=NET_VOICE_COUCH || netVoiceModeForPair(0,2)!=NET_VOICE_PROXIMITY) return 6;
     if(!netSetSlotTeam(1,NET_TEAM_NONE) || s_round.team[1] != 0 || s_lobby_state.slots[1].ready || !s_lobby_state.slots[1].loaded) return 7;
-    if(!netVoiceSameGroup(0,1) || netTeamRosterReady() || netVoiceModeForPair(0,1)!=NET_VOICE_COUCH) return 8;
+    /* placed again at once (red has the room): the roster stays whole */
+    if(!netVoiceSameGroup(0,1) || !netTeamRosterReady() || s_lobby_state.slots[1].team!=NET_TEAM_RED || netVoiceModeForPair(0,1)!=NET_VOICE_COUCH) return 8;
     s_lobby_state.slots[0].eliminated=1;s_lobby_state.slots[2].spectator=1;
     if(!netVoiceSameGroup(0,2) || netVoiceSameGroup(0,1)) return 9;
     voice_resets=0;netHostRoundEnded();if(!netVoiceSameGroup(0,1) || voice_resets!=GEVR_MAX_PLAYERS) return 10;
+    return 0;
+}
+/* Even sides (owner 2026-12-04, net_rules.h): the game places a human with no side, a
+ * pick that leaves the sides uneven is refused, and a side two places short gets a human */
+EXPORT int test_core_team_balance(void) {
+    /* the rule alone: a side's room is its size less its humans */
+    CHECK(netTeamBalancedSide(NET_SCENARIO_4V4,8,0,0)==NET_TEAM_RED && netTeamBalancedSide(NET_SCENARIO_4V4,8,1,0)==NET_TEAM_BLUE);
+    CHECK(netTeamBalancedSide(NET_SCENARIO_4V4,8,2,1)==NET_TEAM_BLUE && netTeamBalancedSide(NET_SCENARIO_4V4,8,4,4)==NET_TEAM_NONE);
+    CHECK(netTeamBalancedSide(6,8,0,0)==NET_TEAM_RED && netTeamBalancedSide(6,8,2,0)==NET_TEAM_BLUE);   /* 3v1: even at its own sizes */
+    CHECK(netTeamBalancedSide(6,8,3,1)==NET_TEAM_NONE && netTeamBalancedSide(NET_SCENARIO_CTF,5,1,1)==NET_TEAM_RED);
+    CHECK(netTeamPickAllowed(NET_SCENARIO_4V4,8,NET_TEAM_RED,1,0,0)==NET_SIDE_UNEVEN);
+    CHECK(netTeamPickAllowed(NET_SCENARIO_4V4,8,NET_TEAM_RED,1,1,0)==NET_SIDE_OK);
+    CHECK(netTeamPickAllowed(NET_SCENARIO_4V4,8,NET_TEAM_RED,4,0,0)==NET_SIDE_FULL);
+    CHECK(netTeamPickAllowed(NET_SCENARIO_4V4,8,NET_TEAM_RED,1,0,1)==NET_SIDE_OK);   /* one not yet placed evens it */
+    CHECK(netTeamPickAllowed(6,8,NET_TEAM_RED,1,0,0)==NET_SIDE_OK && netTeamPickAllowed(6,8,NET_TEAM_BLUE,0,1,0)==NET_SIDE_UNEVEN);
+    CHECK(netTeamPickAllowed(6,8,NET_TEAM_BLUE,0,2,0)==NET_SIDE_OK);
+
+    /* the host: four humans in a 4v4 placed in turn, two a side; even, nothing more to do */
+    fixture(NET_SCENARIO_4V4);
+    CHECK(netBalanceSides());
+    CHECK(s_lobby_state.slots[0].team==NET_TEAM_RED && s_lobby_state.slots[1].team==NET_TEAM_BLUE);
+    CHECK(s_lobby_state.slots[2].team==NET_TEAM_RED && s_lobby_state.slots[3].team==NET_TEAM_BLUE);
+    CHECK(!netBalanceSides());
+    /* a pick that leaves three against one is refused, as the menus show it */
+    CHECK(netSlotSideChoice(1,NET_TEAM_RED)==NET_SIDE_UNEVEN && !netSetSlotTeam(1,NET_TEAM_RED) && s_lobby_state.slots[1].team==NET_TEAM_BLUE);
+    /* a fifth human is placed; crossing over keeps the sides even, so it stands */
+    s_lobby_state.slots[4].connected=1;CHECK(netBalanceSides() && s_lobby_state.slots[4].team==NET_TEAM_RED);
+    CHECK(netSlotSideChoice(4,NET_TEAM_BLUE)==NET_SIDE_OK && netSetSlotTeam(4,NET_TEAM_BLUE));
+    /* no side asked for: the game places them */
+    CHECK(netSetSlotTeam(4,NET_TEAM_NONE) && s_lobby_state.slots[4].team==NET_TEAM_RED);
+    /* the blue side leaves: red's latest human goes over, not the host */
+    s_lobby_state.slots[1].connected=s_lobby_state.slots[3].connected=0;
+    CHECK(netBalanceSides() && s_lobby_state.slots[4].team==NET_TEAM_BLUE);
+    CHECK(s_lobby_state.slots[0].team==NET_TEAM_RED && s_lobby_state.slots[2].team==NET_TEAM_RED && !netBalanceSides());
+    s_lobby_state.slots[4].connected=0;
+    CHECK(netBalanceSides() && s_lobby_state.slots[2].team==NET_TEAM_BLUE && s_lobby_state.slots[0].team==NET_TEAM_RED);
+    /* a joiner taking a bot's place: the bot's side while that is even, else the other */
+    s_lobby_state.slots[3].connected=1;s_lobby_state.slots[3].team=NET_TEAM_RED;   /* red 2, blue 1 */
+    CHECK(netJoinerSide(NET_TEAM_RED)==NET_TEAM_BLUE && netJoinerSide(NET_TEAM_BLUE)==NET_TEAM_BLUE);
+    CHECK(netJoinerSide(NET_TEAM_NONE)==NET_TEAM_BLUE);
+    /* no teams: nobody placed */
+    fixture(0);
+    CHECK(!netBalanceSides() && s_lobby_state.slots[1].team==NET_TEAM_NONE);
     return 0;
 }
 /*
@@ -1213,6 +1278,723 @@ EXPORT int test_core_match_lobby(void) {
     }
     return 0;
 }
+/* Practice (net_core.c): the Host page's saved choices as a deathmatch with Fixed bots, no lobby or
+ * warmup, its own Cheats; the Host page's player count, bots, lobby, warmup and rules never
+ * written by it; every next round straight into play */
+static int practiceChecks(void) {
+    fixture(0);
+    VrMpMode=NET_MODE_COOP;VrMpMaxPlayers=6;VrMpBotMode=NET_BOT_FILL;VrMpBotCount=4;VrMpLobby=1;VrMpWarmup=NET_WARMUP_RULE_30;
+    VrMpFunFlags=NET_FUN_DK;VrPracticeCheats=NET_FUN_NO_RADAR|NET_PRACTICE_TURBO;VrMpScenario=0;VrMpStage=34;
+    NetMatchConfig c=netPracticeConfig();
+    CHECK(c.mode==NET_MODE_DEATHMATCH && c.bot_mode==NET_BOT_FIXED && c.bot_count==4 && c.max_players==5);
+    CHECK(!c.lobby && c.warmup==NET_WARMUP_RULE_OFF && !c.spectators && VrMpMode==NET_MODE_COOP);
+    CHECK((c.fun_flags&NET_FUN_NO_RADAR) && !(c.fun_flags&NET_FUN_DK) && netValidConfig(&c));   /* its Cheats, not the host's */
+    CHECK(netPracticeBotCount(&c)==4 && netPracticeValue(CFG_BOT_COUNT)==4 && netPracticeValue(CFG_STAGE)==netStageIndexOf(34));
+    /* the bots step 1..7 round; a team scenario's size caps them */
+    for(int i=0;i<3;i++) CHECK(netPracticeStep(CFG_BOT_COUNT,1));
+    CHECK(VrMpBotCount==7 && netPracticeStep(CFG_BOT_COUNT,1) && VrMpBotCount==1 && netPracticeStep(CFG_BOT_COUNT,-1) && VrMpBotCount==7);
+    VrMpScenario=5;c=netPracticeConfig();CHECK(netPracticeBotCount(&c)==netConfigMaxPlayers(&c)-1);
+    /* a scenario takes its own weapons: The Man With The Golden Gun's are fixed */
+    VrMpScenario=2;CHECK(netPracticeStep(CFG_SCENARIO,1) && VrMpScenario==3 && VrMpWeaponSet==13 && !netPracticeStep(CFG_WEAPON_SET,1));
+    VrMpScenario=0;
+    /* the Cheats page toggles its own bits only */
+    netPracticeToggleCheat(NET_FUN_PAINTBALL);CHECK(netPracticeCheat(NET_FUN_PAINTBALL) && netPracticeCheat(NET_PRACTICE_TURBO));
+    netPracticeToggleCheat(NET_FUN_PAINTBALL);CHECK(!netPracticeCheat(NET_FUN_PAINTBALL) && VrMpFunFlags==NET_FUN_DK);
+    /* hosting it: the pause window's changes keep the Host page's own, its rules go to the Cheats */
+    s_practice=true;c=netPracticeConfig();
+    for(int i=1;i<GEVR_MAX_PLAYERS;i++)memset(&s_lobby_state.slots[i],0,sizeof(s_lobby_state.slots[i]));   /* the host alone, as Practice is */
+    netLobbySetConfig(&c);CHECK(s_lobby_state.config.bot_mode==NET_BOT_FIXED && !s_lobby_state.config.lobby);
+    { int bots=0;for(int i=0;i<GEVR_MAX_PLAYERS;i++)bots+=netSlotIsBot(i);CHECK(bots==VrMpBotCount && bots==7 && netGetContenderCount()==8); }
+    CHECK(netPracticeTurbo());
+    gevrNetConfigSet(CFG_GAME_LENGTH,(gevrNetConfigGet(CFG_GAME_LENGTH)+1)%4);
+    CHECK(VrMpMaxPlayers==6 && VrMpBotMode==NET_BOT_FILL && VrMpLobby==1 && VrMpWarmup==NET_WARMUP_RULE_30);
+    gevrNetConfigSet(CFG_FUN_FLAGS,NET_FUN_PAINTBALL);
+    CHECK(VrMpFunFlags==NET_FUN_DK && VrPracticeCheats==(NET_FUN_PAINTBALL|NET_PRACTICE_TURBO));
+    /* every next round loads straight into play: Restart match, and the match's end */
+    for(int i=0;i<GEVR_MAX_PLAYERS;i++)s_lobby_state.slots[i].ready=1;
+    CHECK(netLobbyHostLaunchMatch());
+    for(int i=0;i<GEVR_MAX_PLAYERS;i++)s_lobby_state.slots[i].loaded=1;   /* the map loaded */
+    s_phase=NET_PHASE_IN_PROGRESS;s_round_reset_loading=false;
+    netHostStartRoundNow();
+    CHECK(s_round_reset_loading && s_start_after_load && !s_next_round_at_us && !s_round.lobby);
+    s_round_reset_loading=false;s_phase=NET_PHASE_IN_PROGRESS;
+    /* loaded, and READY (in Practice the host is the only human: no READY to wait for) */
+    for(int i=0;i<GEVR_MAX_PLAYERS;i++){s_lobby_state.slots[i].loaded=1;s_lobby_state.slots[i].ready=1;}
+    netHostRoundEnded();CHECK(s_match_ended);netHostContinue();
+    CHECK(s_round_reset_loading && s_start_after_load && !s_next_round_at_us && !s_match_ended);
+    s_practice=false;CHECK(!netPracticeTurbo());
+    return 0;
+}
+EXPORT int test_core_practice(void) {
+    /* the settings and Practice as they were, whatever line failed (the next tests share them) */
+    const int mode=VrMpMode,maxp=VrMpMaxPlayers,botMode=VrMpBotMode,botCount=VrMpBotCount,lobby=VrMpLobby,warmup=VrMpWarmup,
+              fun=VrMpFunFlags,scenario=VrMpScenario,weapons=VrMpWeaponSet,stage=VrMpStage,cheats=VrPracticeCheats;
+    const int r=practiceChecks();
+    s_practice=false;
+    VrMpMode=mode;VrMpMaxPlayers=maxp;VrMpBotMode=botMode;VrMpBotCount=botCount;VrMpLobby=lobby;VrMpWarmup=warmup;
+    VrMpFunFlags=fun;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpStage=stage;VrPracticeCheats=cheats;
+    return r;
+}
+/* Gun Game (net_rules.h, net_match.c): its own weapons (nothing on the pads) and the time
+ * limits only, every weapons choice refused; a player's gun is their points' rung,
+ * clamped to the ladder, the Golden Gun last, and nothing else in the loadout */
+EXPORT int test_core_gun_game(void) {
+    extern int VrMpMode;
+    const int mode=VrMpMode,scenario=VrMpScenario,weapons=VrMpWeaponSet,length=VrMpLength,stage=VrMpStage;
+    fixture(0);
+    VrMpMode=NET_MODE_DEATHMATCH;VrMpScenario=NET_SCENARIO_ODDJOB_HATS;VrMpWeaponSet=4;VrMpLength=5;VrMpStage=34;
+    /* the Practice page: back from Oddjob Hats, its set, a points length back to 10 minutes */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_GUN_GAME && !strcmp(netScenarioName(VrMpScenario),"Gun Game"));
+    CHECK(VrMpWeaponSet==0 && VrMpLength==2 && !netPracticeStep(CFG_WEAPON_SET,1));
+    VrMpLength=3;CHECK(netPracticeStep(CFG_GAME_LENGTH,1) && VrMpLength==0);
+    /* the host's setter: the same */
+    gevrNetConfigSet(CFG_GAME_LENGTH,5);gevrNetConfigSet(CFG_WEAPON_SET,4);
+    gevrNetConfigSet(CFG_SCENARIO,NET_SCENARIO_GUN_GAME);
+    CHECK(s_lobby_state.config.scenario==NET_SCENARIO_GUN_GAME && s_lobby_state.config.weapon_set==0 && s_lobby_state.config.game_length==2);
+    gevrNetConfigSet(CFG_WEAPON_SET,4);CHECK(s_lobby_state.config.weapon_set==0);
+    /* in the round: the rung's gun */
+    s_state=NET_STATE_INGAME;s_round.config=s_lobby_state.config;s_round.lobby=0;
+    CHECK(netGunGameActive() && netGunGameRungs()==12);
+    fixture_points[1]=0;CHECK(netActiveLoadoutItem(1,0)==ITEM_FNP90 && !netActiveLoadoutItem(1,1));
+    fixture_points[1]=3;CHECK(netActiveLoadoutItem(1,0)==ITEM_UZI && netGunGameRung(1)==3);
+    fixture_points[1]=-2;CHECK(netActiveLoadoutItem(1,0)==ITEM_FNP90);   /* suicides below the first gun */
+    fixture_points[1]=11;CHECK(netActiveLoadoutItem(1,0)==ITEM_GOLDENGUN);
+    fixture_points[1]=40;CHECK(netActiveLoadoutItem(1,0)==ITEM_GOLDENGUN);
+    /* another scenario: no gun of its own (no loadouts in this match) */
+    s_round.config.scenario=0;CHECK(!netGunGameActive() && !netActiveLoadoutItem(1,0));
+    s_round.config.scenario=NET_SCENARIO_GUN_GAME;s_round.lobby=1;CHECK(!netGunGameActive());   /* the pre-match lobby */
+    memset(fixture_points,0,sizeof(fixture_points));
+    VrMpMode=mode;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpLength=length;VrMpStage=stage;
+    return 0;
+}
+/* Oddjob Hats (net_rules.h): the game's Normal with the throwing knives, every weapons
+ * choice refused, any length; in the round only (not its pre-match lobby, not another
+ * scenario) its knives draw as the hat (netOddjobHatsActive, gevr_oddjobhat.c) */
+EXPORT int test_core_oddjob_hats(void) {
+    extern int VrMpMode;
+    const int mode=VrMpMode,scenario=VrMpScenario,weapons=VrMpWeaponSet,length=VrMpLength,stage=VrMpStage,cheats=VrPracticeCheats;
+    fixture(0);
+    VrMpMode=NET_MODE_DEATHMATCH;VrMpScenario=0;VrMpWeaponSet=4;VrMpLength=5;VrMpStage=34;VrPracticeCheats=0;
+    /* the Practice page: before Catch Oddjob, Capture the flag and Search and destroy, the scenarios' last; the knives, the length kept */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_SND);
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_CTF);
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_CATCH_ODDJOB);
+    VrMpLength=5;VrMpWeaponSet=4;
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_ODDJOB_HATS && !strcmp(netScenarioName(VrMpScenario),"Oddjob Hats"));
+    CHECK(VrMpWeaponSet==NET_WEAPON_SET_KNIVES && !strcmp(netWeaponSetName(VrMpWeaponSet),"Throwing Knives"));
+    CHECK(VrMpLength==5 && !netPracticeStep(CFG_WEAPON_SET,1) && netScenarioLengthCount(NET_SCENARIO_ODDJOB_HATS)==7);
+    CHECK(netGameScenario(NET_SCENARIO_ODDJOB_HATS)==0 && !netScenarioHasTeams(NET_SCENARIO_ODDJOB_HATS));
+    CHECK(!netScenarioWatchable(NET_SCENARIO_ODDJOB_HATS));
+    /* the host's setter: the same */
+    gevrNetConfigSet(CFG_WEAPON_SET,4);gevrNetConfigSet(CFG_SCENARIO,NET_SCENARIO_ODDJOB_HATS);
+    CHECK(s_lobby_state.config.scenario==NET_SCENARIO_ODDJOB_HATS && s_lobby_state.config.weapon_set==NET_WEAPON_SET_KNIVES);
+    gevrNetConfigSet(CFG_WEAPON_SET,4);CHECK(s_lobby_state.config.weapon_set==NET_WEAPON_SET_KNIVES);
+    /* in the round: the hats, each spawn holding one (a loadout of the knives alone); no Gun Game */
+    s_state=NET_STATE_INGAME;s_round.config=s_lobby_state.config;s_round.lobby=0;
+    CHECK(netOddjobHatsActive() && !netGunGameActive());
+    CHECK(netActiveLoadoutItem(1,0)==ITEM_THROWKNIFE && !netActiveLoadoutItem(1,1) && !netActiveLoadoutItem(GEVR_MAX_PLAYERS,0));
+    s_round.lobby=1;CHECK(!netOddjobHatsActive());   /* the pre-match lobby */
+    s_round.lobby=0;s_round.config.scenario=0;CHECK(!netOddjobHatsActive());
+    s_round.config.scenario=NET_SCENARIO_ODDJOB_HATS;s_round.config.mode=NET_MODE_COOP;CHECK(!netOddjobHatsActive());
+    VrMpMode=mode;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpLength=length;VrMpStage=stage;VrPracticeCheats=cheats;
+    return 0;
+}
+/* Catch Oddjob (net_rules.h): the rules, the host's rounds, and its message read by a client */
+EXPORT int test_core_catch_oddjob(void) {
+    extern int VrMpMode;
+    const int mode=VrMpMode,scenario=VrMpScenario,weapons=VrMpWeaponSet,length=VrMpLength,stage=VrMpStage,cheats=VrPracticeCheats;
+    fixture(0);
+    VrMpMode=NET_MODE_DEATHMATCH;VrMpScenario=0;VrMpWeaponSet=4;VrMpLength=5;VrMpStage=34;VrPracticeCheats=0;
+    /* the Practice page: before Capture the flag and Search and destroy, the scenarios' last; the host's weapons, time limits only */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_SND);
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_CTF);
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_CATCH_ODDJOB && !strcmp(netScenarioName(VrMpScenario),"Catch Oddjob"));
+    CHECK(VrMpWeaponSet==4 && netPracticeStep(CFG_WEAPON_SET,1) && VrMpWeaponSet!=4);
+    CHECK(netScenarioLengthCount(NET_SCENARIO_CATCH_ODDJOB)==4 && VrMpLength<4);
+    CHECK(netGameScenario(NET_SCENARIO_CATCH_ODDJOB)==0 && !netScenarioHasTeams(NET_SCENARIO_CATCH_ODDJOB));
+    CHECK(!netScenarioWatchable(NET_SCENARIO_CATCH_ODDJOB) && netScenarioWeaponSet(NET_SCENARIO_CATCH_ODDJOB)<0);
+    /* the next Oddjob: after the last, in slot order, round the end; none with fewer than two */
+    CHECK(netCatchNextOddjob(-1,0x0b,8)==0 && netCatchNextOddjob(0,0x0b,8)==1 && netCatchNextOddjob(1,0x0b,8)==3);
+    CHECK(netCatchNextOddjob(3,0x0b,8)==0 && netCatchNextOddjob(5,0x0b,8)==0 && netCatchNextOddjob(7,0x81,8)==0);
+    CHECK(netCatchNextOddjob(2,0x04,8)==NET_CATCH_NONE && netCatchNextOddjob(-1,0,8)==NET_CATCH_NONE);
+    /* who hurts whom: only Oddjob is hurt, by a hunter or the world, after his head start */
+    CHECK(netCatchDamageAllowed(2,1,2,0) && !netCatchDamageAllowed(2,1,2,1) && !netCatchDamageAllowed(2,2,1,0));
+    CHECK(!netCatchDamageAllowed(2,1,3,0) && !netCatchDamageAllowed(2,2,2,0) && netCatchDamageAllowed(2,-1,3,0));
+    CHECK(netCatchDamageAllowed(2,-1,2,0) && !netCatchDamageAllowed(2,-1,2,1) && netCatchDamageAllowed(NET_CATCH_NONE,1,3,0));
+    /* the match: no round in its warmup; the host's first */
+    gevrNetConfigSet(CFG_SCENARIO,NET_SCENARIO_CATCH_ODDJOB);
+    s_state=NET_STATE_INGAME;s_round.config=s_lobby_state.config;s_round.lobby=0;s_phase=NET_PHASE_WARMUP;
+    netCatchReset();
+    CHECK(netCatchScenario() && !netCatchPlaying() && netCatchOddjob()==NET_CATCH_NONE && !netGunGameActive());
+    CHECK(netDamageAllowed(1,3));   /* no round: the deathmatch's rule */
+    netTransitionRoundPhase(NET_PHASE_IN_PROGRESS);CHECK(netCatchPlaying());
+    static ENetHost catch_host;ENetPeer client={0};s_host=&catch_host;s_client_peers[2]=&client;
+    sent_size=0;netCatchHostRound(2,NET_CATCH_RESULT_NONE,-1);
+    CHECK(netCatchOddjob()==2 && netCatchRound()==1 && netCatchHeadStart() && netCatchMsLeft()==(int)NET_CATCH_ROUND_MS);
+    CHECK(sent_size==8+5+4+GEVR_MAX_PLAYERS && sent_data[6]==NET_MSG_CATCH_STATE);
+    /* the head start: nobody hurts him; then only the hunters; he hurts nobody */
+    CHECK(!netDamageAllowed(1,2) && !netDamageAllowed(1,3) && !netDamageAllowed(2,1));
+    clock_us+=NET_CATCH_HEAD_START_MS*1000ull;
+    CHECK(!netCatchHeadStart() && netDamageAllowed(1,2) && !netDamageAllowed(1,3) && !netDamageAllowed(2,1) && netDamageAllowed(-1,3));
+    /* his body is Oddjob's, his hands empty; the bots hunt him alone */
+    s_lobby_state.slots[1].chr_id=4;s_lobby_state.slots[2].chr_id=5;
+    CHECK(gevrNetSlotChr(2)==10 && gevrNetSlotChr(1)==4 && !netActiveLoadoutItem(2,0));
+    CHECK(gevrNetBotFoes(1,2) && gevrNetBotFoes(2,1) && !gevrNetBotFoes(1,3));
+    /* the clock runs out: an escape, his point; the next round's Oddjob */
+    clock_us+=(NET_CATCH_ROUND_MS-NET_CATCH_HEAD_START_MS)*1000ull;CHECK(netCatchMsLeft()==0);
+    netCatchHostRound(3,NET_CATCH_RESULT_ESCAPED,-1);
+    int catcher=0;
+    CHECK(netCatchOddjob()==3 && netCatchRound()==2 && netCatchEscapes(2)==1 && !netCatchEscapes(3));
+    CHECK(netCatchResult(&catcher)==NET_CATCH_RESULT_ESCAPED && catcher==-1 && gevrNetSlotChr(2)==5);
+    clock_us+=7000000;netCatchHostRound(0,NET_CATCH_RESULT_CAUGHT,1);
+    CHECK(netCatchResult(&catcher)==NET_CATCH_RESULT_CAUGHT && catcher==1 && netCatchEscapes(3)==0 && netCatchRound()==3);
+    /* the host's message, read on a client: the same round, its clock from the milliseconds left */
+    clock_us+=10000000;netCatchHostKeepSending();CHECK(sent_data[6]==NET_MSG_CATCH_STATE);
+    unsigned char wire[64];const size_t wire_size=sent_size;memcpy(wire,sent_data,wire_size);
+    netCatchReset();s_local_slot=2;s_server_peer=&client;CHECK(!netIsHost());
+    struct netbuf b;netbufStartReadData(&b,wire+8,wire_size-8);netCatchReceive(&client,&b);
+    CHECK(netCatchOddjob()==0 && netCatchRound()==3 && netCatchEscapes(2)==1);
+    CHECK(netCatchMsLeft()==(int)NET_CATCH_ROUND_MS-10000 && !netCatchHeadStart());
+    CHECK(netCatchResult(&catcher)==NET_CATCH_RESULT_CAUGHT && catcher==1);
+    /* a short or bad message changes nothing; nor does one from a peer not the host */
+    wire[8+2]=GEVR_MAX_PLAYERS;netbufStartReadData(&b,wire+8,wire_size-8);netCatchReceive(&client,&b);CHECK(netCatchOddjob()==0);
+    wire[8+2]=1;netbufStartReadData(&b,wire+8,wire_size-9);netCatchReceive(&client,&b);CHECK(netCatchOddjob()==0);
+    ENetPeer other={0};netbufStartReadData(&b,wire+8,wire_size-8);netCatchReceive(&other,&b);CHECK(netCatchOddjob()==0);
+    /* the next match phase starts afresh; out of the scenario nothing is Oddjob */
+    s_server_peer=NULL;s_local_slot=0;
+    netTransitionRoundPhase(NET_PHASE_WARMUP);CHECK(netCatchOddjob()==NET_CATCH_NONE && netCatchRound()==0);
+    netCatchHostRound(1,NET_CATCH_RESULT_NONE,-1);s_round.config.scenario=0;
+    CHECK(!netCatchScenario() && netCatchOddjob()==NET_CATCH_NONE && !netCatchEscapes(1) && gevrNetSlotChr(1)==4);
+    s_host=NULL;s_client_peers[2]=NULL;
+    VrMpMode=mode;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpLength=length;VrMpStage=stage;VrPracticeCheats=cheats;
+    return 0;
+}
+/* Capture the flag (net_ctf.h): the rules' steps, the sides' sizes, the host's message read by a client */
+static NetCtfPlayer ctf_at(int team, float x, float y, float z) {
+    NetCtfPlayer p; memset(&p,0,sizeof(p)); p.in=1; p.team=(uint8_t)team; p.pos[0]=x; p.pos[1]=y; p.pos[2]=z; return p;
+}
+EXPORT int test_core_ctf(void) {
+    extern int VrMpMode;
+    const int mode=VrMpMode,scenario=VrMpScenario,weapons=VrMpWeaponSet,length=VrMpLength,stage=VrMpStage,cheats=VrPracticeCheats;
+    fixture(0);
+    VrMpMode=NET_MODE_DEATHMATCH;VrMpScenario=0;VrMpWeaponSet=4;VrMpLength=0;VrMpStage=27;VrPracticeCheats=0;
+    /* the Practice page: before Search and destroy, the scenarios' last; teams, a deathmatch's lengths */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_SND);
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_CTF && !strcmp(netScenarioName(VrMpScenario),"Capture the Flag"));
+    CHECK(netScenarioHasTeams(NET_SCENARIO_CTF) && !netScenarioFixedTeams(NET_SCENARIO_CTF) && netGameScenario(NET_SCENARIO_CTF)==5);
+    /* the sides: the host's count halved, red the odd one; a side of one is enough */
+    CHECK(netTeamCapacity(NET_SCENARIO_CTF,5,0)==3 && netTeamCapacity(NET_SCENARIO_CTF,5,1)==2);
+    CHECK(netTeamCapacity(NET_SCENARIO_CTF,8,0)==4 && netTeamCapacity(NET_SCENARIO_CTF,8,1)==4);
+    CHECK(netTeamCapacity(NET_SCENARIO_CTF,1,0)==1 && netTeamCapacity(NET_SCENARIO_CTF,12,1)==4);
+    CHECK(netTeamRequiredPlayers(NET_SCENARIO_CTF,6)==6 && netTeamRequiredPlayers(NET_SCENARIO_CTF,2)==2);
+
+    /* the rules alone */
+    NetCtfState s; netCtfClear(&s);
+    const float red[3]={0,100,0}, blue[3]={5000,100,0};
+    NetCtfPlayer p[4]={ctf_at(0,2500,100,0),ctf_at(1,2500,100,500),ctf_at(0,2500,100,900),ctf_at(1,2500,100,1300)};
+    CHECK(!netCtfStep(&s,p,4,16));   /* no bases: nothing */
+    netCtfSetBases(&s,red,blue);
+    CHECK(s.bases && s.flag[0].state==NET_CTF_HOME && s.flag[1].pos[0]==5000 && netCtfValid(&s));
+    CHECK(!netCtfStep(&s,p,4,16) && s.seq==0);
+    /* a touch from below (another floor) or a step away takes nothing; a touch takes it */
+    p[0]=ctf_at(0,5000,-200,0);CHECK(!netCtfStep(&s,p,4,16));
+    p[0]=ctf_at(0,5130,100,0);CHECK(!netCtfStep(&s,p,4,16));
+    p[0]=ctf_at(0,5100,150,50);CHECK(netCtfStep(&s,p,4,16));
+    CHECK(s.flag[1].state==NET_CTF_CARRIED && s.flag[1].carrier==0 && s.ev==NET_CTF_EV_TOOK && s.ev_slot==0 && s.ev_flag==1);
+    CHECK(netCtfCarried(&s,0)==1 && netCtfCarried(&s,1)<0 && netCtfValid(&s));
+    /* its own side's touch does not take it back off a carrier; it rides along */
+    p[1]=ctf_at(1,5100,150,50);p[0]=ctf_at(0,4000,100,0);
+    CHECK(!netCtfStep(&s,p,4,16) && s.flag[1].pos[0]==4000 && s.flag[1].carrier==0);
+    /* blue takes red's: then red's carrier cannot score with its flag away */
+    p[1]=ctf_at(1,0,100,0);CHECK(netCtfStep(&s,p,4,16) && s.flag[0].carrier==1);
+    p[1]=ctf_at(1,2500,100,0);p[0]=ctf_at(0,0,100,0);
+    CHECK(!netCtfStep(&s,p,4,16) && s.captures[0]==0 && s.flag[1].state==NET_CTF_CARRIED);
+    /* blue's carrier dies: red's flag falls where they were, and red's touch sends it home */
+    p[1].in=0;CHECK(netCtfStep(&s,p,4,16) && s.flag[0].state==NET_CTF_DROPPED && s.flag[0].pos[0]==2500);
+    CHECK(s.ev==NET_CTF_EV_DROPPED && s.ev_slot==1 && s.ev_flag==0 && s.flag[0].back_ms==NET_CTF_RETURN_MS);
+    p[2]=ctf_at(0,2550,100,40);CHECK(netCtfStep(&s,p,4,16) && s.flag[0].state==NET_CTF_HOME && s.flag[0].pos[0]==0);
+    CHECK(s.ev==NET_CTF_EV_RETURNED && s.ev_slot==2 && s.ev_flag==0);
+    /* now red's carrier at home scores: blue's flag goes home */
+    p[2]=ctf_at(0,2500,100,900);
+    CHECK(netCtfStep(&s,p,4,16) && s.captures[0]==1 && s.captures[1]==0 && s.caps[0]==1);
+    CHECK(s.flag[1].state==NET_CTF_HOME && s.flag[1].pos[0]==5000 && s.ev==NET_CTF_EV_CAPTURED && s.ev_slot==0 && s.ev_flag==1);
+    /* a dropped flag a foe touches is theirs again; left alone it goes home in thirty seconds */
+    p[0]=ctf_at(0,3000,100,0);p[3]=ctf_at(1,0,100,60);CHECK(netCtfStep(&s,p,4,16) && s.flag[0].carrier==3);
+    p[3]=ctf_at(1,1000,100,0);CHECK(!netCtfStep(&s,p,4,16) && s.flag[0].pos[0]==1000);
+    p[3]=ctf_at(0,2000,100,0);   /* changed side: dropped where they were */
+    CHECK(netCtfStep(&s,p,4,16) && s.flag[0].state==NET_CTF_DROPPED && s.flag[0].pos[0]==1000);
+    p[3]=ctf_at(1,1000,100,0);CHECK(netCtfStep(&s,p,4,16) && s.flag[0].state==NET_CTF_CARRIED && s.flag[0].carrier==3);
+    CHECK(netCtfStep(&s,p,3,16) && s.flag[0].state==NET_CTF_DROPPED);   /* left the match */
+    p[3]=ctf_at(1,2500,100,1300);
+    CHECK(!netCtfStep(&s,p,4,NET_CTF_RETURN_MS-1) && s.flag[0].state==NET_CTF_DROPPED && s.flag[0].back_ms==1);
+    CHECK(netCtfStep(&s,p,4,1) && s.flag[0].state==NET_CTF_HOME && s.ev==NET_CTF_EV_WENT_HOME && s.ev_slot==NET_CTF_NONE);
+    /* two events at once (a carrier killed on a defender's spot): a step ends at
+     * the first, so each is the state's event once, in order (test_ctf_play's
+     * event 5, 2026-12-04: dropped and returned in one step, the drop never seen) */
+    {
+        unsigned short seq;
+
+        p[3]=ctf_at(1,0,100,0);CHECK(netCtfStep(&s,p,4,16) && s.flag[0].carrier==3);
+        p[3]=ctf_at(1,2000,100,0);p[2]=ctf_at(0,2000,100,30);
+        CHECK(!netCtfStep(&s,p,4,16) && s.flag[0].pos[0]==2000);   /* a defender beside the carrier */
+        seq=s.seq;p[3].in=0;
+        CHECK(netCtfStep(&s,p,4,16) && s.seq==(unsigned short)(seq+1) && s.ev==NET_CTF_EV_DROPPED && s.ev_slot==3);
+        CHECK(s.flag[0].state==NET_CTF_DROPPED);
+        CHECK(netCtfStep(&s,p,4,16) && s.seq==(unsigned short)(seq+2) && s.ev==NET_CTF_EV_RETURNED && s.ev_slot==2);
+        CHECK(s.flag[0].state==NET_CTF_HOME && !netCtfStep(&s,p,4,16) && s.seq==(unsigned short)(seq+2));
+    }
+    /* a bad state is refused: states, carriers, the event */
+    NetCtfState bad=s;bad.flag[0].state=3;CHECK(!netCtfValid(&bad));
+    bad=s;bad.flag[0].state=NET_CTF_CARRIED;CHECK(!netCtfValid(&bad));   /* carried by nobody */
+    bad=s;bad.flag[1].carrier=2;CHECK(!netCtfValid(&bad));                /* home, yet carried */
+    bad=s;bad.flag[0].state=bad.flag[1].state=NET_CTF_CARRIED;bad.flag[0].carrier=bad.flag[1].carrier=2;CHECK(!netCtfValid(&bad));
+    bad=s;bad.flag[0].state=NET_CTF_DROPPED;bad.flag[0].back_ms=NET_CTF_RETURN_MS+1;CHECK(!netCtfValid(&bad));
+    bad=s;bad.ev=NET_CTF_EV_WENT_HOME+1;CHECK(!netCtfValid(&bad));
+    bad=s;bad.ev_flag=2;CHECK(!netCtfValid(&bad));
+
+    /* the match: bases offered, nothing played in its warmup */
+    gevrNetConfigSet(CFG_SCENARIO,NET_SCENARIO_CTF);
+    s_state=NET_STATE_INGAME;s_round.config=s_lobby_state.config;s_round.lobby=0;s_phase=NET_PHASE_WARMUP;
+    netCtfReset();
+    CHECK(netCtfScenario() && !netCtfPlaying() && !netCtfState()->bases);
+    netCtfOfferBases(red,blue);CHECK(netCtfState()->bases && netCtfState()->flag[1].pos[0]==5000);
+    const float elsewhere[3]={1,2,3};netCtfOfferBases(elsewhere,elsewhere);CHECK(netCtfState()->base[0][0]==0);   /* the first kept */
+    static ENetHost ctf_host;ENetPeer client={0};s_host=&ctf_host;s_client_peers[2]=&client;
+    p[0]=ctf_at(0,5000,100,0);sent_size=0;netCtfHostStep(p,4);CHECK(sent_size==0 && netCtfState()->seq==0);   /* warmup */
+    netTransitionRoundPhase(NET_PHASE_IN_PROGRESS);CHECK(netCtfPlaying() && !netCtfState()->bases);   /* afresh */
+    netCtfOfferBases(red,blue);
+    /* the host steps: a take is sent at once; the score is the captures */
+    sent_size=0;netCtfHostStep(p,4);
+    CHECK(netCtfState()->flag[1].carrier==0 && sent_size==86 && sent_data[6]==NET_MSG_CTF_STATE);
+    sent_size=0;clock_us+=100000;p[0]=ctf_at(0,4000,100,0);netCtfHostStep(p,4);CHECK(sent_size==0);   /* only a move */
+    clock_us+=2000000;netCtfHostStep(p,4);CHECK(sent_size==86);   /* every two seconds anyway */
+    p[0]=ctf_at(0,0,100,0);netCtfHostStep(p,4);
+    CHECK(netCtfState()->captures[0]==1 && netTeamScore(NET_TEAM_RED)==1 && netTeamScore(NET_TEAM_BLUE)==0);
+    /* the host's message, read on a client */
+    unsigned char wire[128];const size_t wire_size=sent_size;memcpy(wire,sent_data,wire_size);
+    const NetCtfState sent=*netCtfState();
+    netCtfReset();s_local_slot=2;s_server_peer=&client;CHECK(!netIsHost() && netTeamScore(NET_TEAM_RED)==0);
+    struct netbuf b;netbufStartReadData(&b,wire+8,wire_size-8);netCtfReceive(&client,&b);
+    CHECK(!memcmp(netCtfState(),&sent,sizeof(sent)) && netTeamScore(NET_TEAM_RED)==1);
+    /* the client's own step does nothing: the host's rules alone */
+    p[1]=ctf_at(1,0,100,0);netCtfHostStep(p,4);CHECK(netCtfState()->flag[0].state==NET_CTF_HOME);
+    /* a short, bad or stray message changes nothing */
+    netCtfReset();
+    netbufStartReadData(&b,wire+8,wire_size-9);netCtfReceive(&client,&b);CHECK(!netCtfState()->bases);
+    wire[8+1+24]=7;netbufStartReadData(&b,wire+8,wire_size-8);netCtfReceive(&client,&b);CHECK(!netCtfState()->bases);
+    wire[8+1+24]=NET_CTF_HOME;
+    ENetPeer other={0};netbufStartReadData(&b,wire+8,wire_size-8);netCtfReceive(&other,&b);CHECK(!netCtfState()->bases);
+    memset(wire+8+1,0xff,4);netbufStartReadData(&b,wire+8,wire_size-8);netCtfReceive(&client,&b);
+    CHECK(!netCtfState()->bases);
+    /* out of the scenario: no flags, the team score the kills' */
+    s_server_peer=NULL;s_local_slot=0;s_round.config.scenario=0;CHECK(!netCtfScenario() && !netCtfPlaying());
+    s_host=NULL;s_client_peers[2]=NULL;
+    VrMpMode=mode;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpLength=length;VrMpStage=stage;VrPracticeCheats=cheats;
+    return 0;
+}
+/* Search and destroy (net_snd.h): the rules alone, then the host's round, its message and a client's ask */
+static NetSndPlayer snd_at(int team,float x,float y,float z) { NetSndPlayer p={1,1,(uint8_t)team,{x,y,z}};return p; }
+/* the step past a round's first seconds, everyone in */
+static void snd_to_play(NetSndState *s,NetSndPlayer *p) {
+    for (int i=0;i<4;i++) p[i].in=p[i].member=1;
+    if (s->phase==NET_SND_END) netSndStep(s,p,4,NET_SND_END_MS);
+    netSndStep(s,p,4,NET_SND_START_MS);
+}
+EXPORT int test_core_snd(void) {
+    extern int VrMpMode;
+    const int mode=VrMpMode,scenario=VrMpScenario,weapons=VrMpWeaponSet,length=VrMpLength,stage=VrMpStage,cheats=VrPracticeCheats;
+    fixture(0);
+    VrMpMode=NET_MODE_DEATHMATCH;VrMpScenario=0;VrMpWeaponSet=4;VrMpLength=0;VrMpStage=27;VrPracticeCheats=0;
+    /* the Practice page: the scenarios' last; teams split as Capture the flag's, a deathmatch's lengths */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_SND && !strcmp(netScenarioName(VrMpScenario),"Search and Destroy"));
+    CHECK(netScenarioHasTeams(NET_SCENARIO_SND) && !netScenarioFixedTeams(NET_SCENARIO_SND) && netScenarioSplitsSides(NET_SCENARIO_SND));
+    CHECK(netGameScenario(NET_SCENARIO_SND)==5 && netScenarioLengthCount(NET_SCENARIO_SND)==7 && netScenarioWeaponSet(NET_SCENARIO_SND)<0);
+    CHECK(netTeamCapacity(NET_SCENARIO_SND,5,0)==3 && netTeamCapacity(NET_SCENARIO_SND,5,1)==2 && netTeamRequiredPlayers(NET_SCENARIO_SND,2)==2);
+
+    /* the rules alone: no sites, nothing; then round 1's first seconds */
+    NetSndState s;netSndClear(&s);
+    const float A[3]={4000,100,-1000},B[3]={4000,100,1000};
+    NetSndPlayer p[4]={snd_at(0,0,100,0),snd_at(1,4000,100,0),snd_at(0,0,100,300),snd_at(1,4000,100,300)};
+    CHECK(!netSndStep(&s,p,4,16) && s.round==0 && s.phase==NET_SND_WAIT);
+    netSndSetSites(&s,A,B);
+    CHECK(netSndStep(&s,p,4,16) && s.round==1 && s.phase==NET_SND_START && s.ms==NET_SND_START_MS && s.ev==NET_SND_EV_ROUND);
+    CHECK(netSndValid(&s) && s.bomb_site==NET_SND_NONE && s.winner==NET_SND_NONE);
+    /* the first seconds: nobody is eliminated (the dead are still coming back), nothing planted */
+    p[1].in=p[3].in=0;CHECK(!netSndStep(&s,p,4,1000) && s.phase==NET_SND_START && s.ms==NET_SND_START_MS-1000);
+    CHECK(!netSndPlant(&s,0,NET_SND_ATTACK,A,1.0f) && netSndActionAt(&s,NET_SND_ATTACK,A)==0);
+    p[1].in=p[3].in=1;
+    CHECK(netSndStep(&s,p,4,2000) && s.phase==NET_SND_PLAY && s.ms==NET_SND_ROUND_MS);
+    /* where an attacker may plant: in a site's reach, on its floor; a defender never */
+    const float nearA[3]={4200,150,-1100},out[3]={4310,100,-1000},below[3]={4000,-200,-1000};
+    CHECK(netSndActionAt(&s,NET_SND_ATTACK,nearA)==NET_SND_ACT_PLANT && netSndActionAt(&s,NET_SND_DEFEND,nearA)==0);
+    CHECK(netSndActionAt(&s,NET_SND_ATTACK,B)==NET_SND_ACT_PLANT && netSndSiteAt(&s,B,1.0f)==1);
+    CHECK(netSndActionAt(&s,NET_SND_ATTACK,out)==0 && netSndActionAt(&s,NET_SND_ATTACK,below)==0);
+    CHECK(!netSndPlant(&s,1,NET_SND_DEFEND,nearA,1.0f) && !netSndPlant(&s,0,NET_SND_ATTACK,out,1.0f) && s.phase==NET_SND_PLAY);
+    CHECK(netSndSiteAt(&s,out,NET_SND_SLACK)==0);   /* the host's check: its copy a little behind still counts */
+    /* planted at A: the bomb's clock, once a round, defusable by a defender beside it */
+    CHECK(netSndPlant(&s,2,NET_SND_ATTACK,nearA,1.0f) && s.phase==NET_SND_PLANTED && s.bomb_site==0 && s.ms==NET_SND_BOMB_MS);
+    CHECK(s.ev==NET_SND_EV_PLANTED && s.ev_slot==2 && s.bomb[0]==4200 && s.bomb[1]==150 && netSndValid(&s));
+    CHECK(!netSndPlant(&s,0,NET_SND_ATTACK,B,1.0f) && s.bomb_site==0);
+    CHECK(netSndActionAt(&s,NET_SND_DEFEND,nearA)==NET_SND_ACT_DEFUSE && netSndActionAt(&s,NET_SND_ATTACK,nearA)==0);
+    /* the attackers all dead: the bomb runs on */
+    p[0].in=p[2].in=0;CHECK(!netSndStep(&s,p,4,1000) && s.phase==NET_SND_PLANTED && s.ms==NET_SND_BOMB_MS-1000);
+    /* out of the bomb's reach, or an attacker: no defuse; a defender beside it: blue's round */
+    const float bombnear[3]={4300,150,-1100};
+    CHECK(!netSndDefuse(&s,1,NET_SND_DEFEND,A,1.0f) && !netSndDefuse(&s,0,NET_SND_ATTACK,bombnear,1.0f));
+    CHECK(netSndDefuse(&s,3,NET_SND_DEFEND,bombnear,1.0f) && s.phase==NET_SND_END && s.ms==NET_SND_END_MS);
+    CHECK(s.winner==NET_SND_DEFEND && s.result==NET_SND_R_DEFUSED && s.wins[1]==1 && s.wins[0]==0 && s.ev==NET_SND_EV_END && s.ev_slot==3);
+    CHECK(!netSndDefuse(&s,3,NET_SND_DEFEND,bombnear,1.0f) && s.wins[1]==1);   /* once */
+    /* the result shows, then round 2 begins */
+    CHECK(!netSndStep(&s,p,4,NET_SND_END_MS-1) && s.phase==NET_SND_END);
+    CHECK(netSndStep(&s,p,4,1) && s.round==2 && s.phase==NET_SND_START && s.bomb_site==NET_SND_NONE && s.ev==NET_SND_EV_ROUND);
+    snd_to_play(&s,p);CHECK(s.phase==NET_SND_PLAY);
+    /* the defenders all dead: red's round */
+    p[1].in=p[3].in=0;
+    CHECK(netSndStep(&s,p,4,16) && s.winner==NET_SND_ATTACK && s.result==NET_SND_R_DEFENDERS_DEAD && s.wins[0]==1 && s.ev_slot==NET_SND_NONE);
+    /* round 3: the attackers all dead before a plant: blue's */
+    snd_to_play(&s,p);CHECK(s.round==3 && s.phase==NET_SND_PLAY);
+    p[0].in=p[2].in=0;CHECK(netSndStep(&s,p,4,16) && s.winner==NET_SND_DEFEND && s.result==NET_SND_R_ATTACKERS_DEAD && s.wins[1]==2);
+    /* round 4: the clock runs out unplanted: blue's */
+    snd_to_play(&s,p);
+    CHECK(!netSndStep(&s,p,4,NET_SND_ROUND_MS-1) && s.phase==NET_SND_PLAY && s.ms==1);
+    CHECK(netSndStep(&s,p,4,1) && s.winner==NET_SND_DEFEND && s.result==NET_SND_R_TIME && s.wins[1]==3);
+    /* round 5: planted at B and left: it goes off, red's */
+    snd_to_play(&s,p);CHECK(netSndPlant(&s,0,NET_SND_ATTACK,B,1.0f) && s.bomb_site==1);
+    CHECK(!netSndStep(&s,p,4,NET_SND_BOMB_MS-1) && s.phase==NET_SND_PLANTED);
+    CHECK(netSndStep(&s,p,4,1) && s.winner==NET_SND_ATTACK && s.result==NET_SND_R_EXPLODED && s.wins[0]==2 && s.bomb_site==1);
+    /* round 6: planted, then the defenders all dead: red's at once */
+    snd_to_play(&s,p);CHECK(netSndPlant(&s,2,NET_SND_ATTACK,A,1.0f));
+    p[1].in=p[3].in=0;CHECK(netSndStep(&s,p,4,16) && s.result==NET_SND_R_DEFENDERS_DEAD && s.wins[0]==3);
+    /* round 7: a side with nobody on it is never eliminated: the clock runs */
+    snd_to_play(&s,p);p[1].member=p[3].member=p[1].in=p[3].in=0;
+    CHECK(!netSndStep(&s,p,4,16) && s.phase==NET_SND_PLAY && s.round==7);
+    /* a bad state is refused */
+    NetSndState bad=s;bad.phase=NET_SND_END+1;CHECK(!netSndValid(&bad));
+    bad=s;bad.phase=NET_SND_PLANTED;bad.bomb_site=NET_SND_NONE;CHECK(!netSndValid(&bad));   /* planted nowhere */
+    bad=s;bad.bomb_site=2;CHECK(!netSndValid(&bad));
+    bad=s;bad.ms=NET_SND_ROUND_MS+1;CHECK(!netSndValid(&bad));
+    bad=s;bad.winner=2;CHECK(!netSndValid(&bad));
+    bad=s;bad.result=NET_SND_R_TIME+1;CHECK(!netSndValid(&bad));
+    bad=s;bad.ev=NET_SND_EV_END+1;CHECK(!netSndValid(&bad));
+    bad=s;bad.ev_slot=8;CHECK(!netSndValid(&bad));
+
+    /* the match: sites offered, nothing played in its warmup */
+    gevrNetConfigSet(CFG_SCENARIO,NET_SCENARIO_SND);
+    s_state=NET_STATE_INGAME;s_round.config=s_lobby_state.config;s_round.lobby=0;s_phase=NET_PHASE_WARMUP;
+    netSndReset();
+    CHECK(netSndScenario() && !netSndPlaying() && !netSndState()->sites && !netCtfScenario());
+    netSndOfferSites(A,B);CHECK(netSndState()->sites && netSndState()->site[1][2]==1000);
+    const float elsewhere[3]={1,2,3};netSndOfferSites(elsewhere,elsewhere);CHECK(netSndState()->site[0][0]==4000);   /* the first kept */
+    static ENetHost snd_host;ENetPeer client={0};client.data=(void *)(uintptr_t)(1u<<2);s_host=&snd_host;s_client_peers[2]=&client;
+    for (int i=0;i<4;i++) p[i]=snd_at(i&1,0,100,i*300.0f);
+    sent_size=0;netSndHostStep(p,4);CHECK(sent_size==0 && netSndState()->round==0);   /* warmup */
+    CHECK(!netSndHostAct(0,NET_SND_ATTACK,NET_SND_ACT_PLANT,A,1.0f));
+    netTransitionRoundPhase(NET_PHASE_IN_PROGRESS);CHECK(netSndPlaying() && !netSndState()->sites);   /* afresh */
+    netSndOfferSites(A,B);
+    /* the host steps: round 1 sent at once; its clock not, but every two seconds anyway */
+    sent_size=0;netSndHostStep(p,4);
+    CHECK(netSndState()->round==1 && sent_size==63 && sent_data[6]==NET_MSG_SND_STATE);
+    sent_size=0;clock_us+=100000;netSndHostStep(p,4);CHECK(sent_size==0 && netSndMsLeft()==NET_SND_START_MS-100);
+    clock_us+=3000000;netSndHostStep(p,4);CHECK(sent_size==63 && netSndState()->phase==NET_SND_PLAY);
+    /* the host's own plant counts at once and is sent; a wrong one changes nothing */
+    sent_size=0;CHECK(!netSndHostAct(1,NET_SND_DEFEND,NET_SND_ACT_PLANT,nearA,1.0f) && sent_size==0);
+    CHECK(netSndHostAct(0,NET_SND_ATTACK,NET_SND_ACT_PLANT,nearA,1.0f) && sent_size==63 && netSndState()->phase==NET_SND_PLANTED);
+    /* a client's ask: its own slot only, kept for the host's next step */
+    unsigned char ask[32];struct netbuf b;
+    struct netbuf w={.data=ask,.size=sizeof(ask)};netbufStartWrite(&w);
+    netbufWriteU32(&w,GEVR_NET_MAGIC);netbufWriteU16(&w,GEVR_NET_VERSION);netbufWriteU8(&w,NET_MSG_SND_ACT);netbufWriteU8(&w,2);
+    netbufWriteU8(&w,NET_SND_ACT_DEFUSE);netbufWriteF32(&w,4300);netbufWriteF32(&w,150);netbufWriteF32(&w,-1100);
+    CHECK(w.wp==21);
+    netbufStartReadData(&b,ask+8,w.wp-8);netSndReceiveAsk(&client,2,&b,w.wp);
+    CHECK(netSndTakeAsk(2)==NET_SND_ACT_DEFUSE && netSndTakeAsk(2)==0);
+    ENetPeer stray={0};netbufStartReadData(&b,ask+8,w.wp-8);netSndReceiveAsk(&stray,2,&b,w.wp);CHECK(netSndTakeAsk(2)==0);
+    netbufStartReadData(&b,ask+8,w.wp-8);netSndReceiveAsk(&client,1,&b,w.wp);CHECK(netSndTakeAsk(1)==0);   /* not its slot */
+    ask[8]=3;netbufStartReadData(&b,ask+8,w.wp-8);netSndReceiveAsk(&client,2,&b,w.wp);CHECK(netSndTakeAsk(2)==0);   /* no such act */
+    ask[8]=NET_SND_ACT_DEFUSE;
+    /* ruled by the host's copy: blue's round, the score its rounds */
+    CHECK(netSndHostAct(3,NET_SND_DEFEND,NET_SND_ACT_DEFUSE,bombnear,NET_SND_SLACK) && netSndState()->phase==NET_SND_END);
+    CHECK(netTeamScore(NET_TEAM_BLUE)==1 && netTeamScore(NET_TEAM_RED)==0);
+    /* the host's message, read on a client, whose clock counts down from it */
+    unsigned char wire[128];const size_t wire_size=sent_size;memcpy(wire,sent_data,wire_size);
+    const NetSndState sent=*netSndState();
+    netSndReset();s_local_slot=2;s_server_peer=&client;CHECK(!netIsHost() && netTeamScore(NET_TEAM_BLUE)==0);
+    netbufStartReadData(&b,wire+8,wire_size-8);netSndReceive(&client,&b);
+    CHECK(!memcmp(netSndState(),&sent,sizeof(sent)) && netTeamScore(NET_TEAM_BLUE)==1 && netSndMsLeft()==NET_SND_END_MS);
+    clock_us+=1000000;CHECK(netSndMsLeft()==NET_SND_END_MS-1000);
+    clock_us+=9000000;CHECK(netSndMsLeft()==0);
+    /* the client's own step and rulings do nothing: the host's rules alone */
+    netSndHostStep(p,4);CHECK(netSndState()->round==1 && netSndState()->phase==NET_SND_END);
+    CHECK(!netSndHostAct(2,NET_SND_ATTACK,NET_SND_ACT_PLANT,A,1.0f));
+    /* the client asks; the host's slot it does not own it may not */
+    s_snd.phase=NET_SND_PLAY;
+    sent_size=0;netSndAsk(2,NET_SND_ACT_PLANT,A);CHECK(sent_size==21 && sent_data[6]==NET_MSG_SND_ACT && sent_data[7]==2 && sent_data[8]==NET_SND_ACT_PLANT);
+    sent_size=0;netSndAsk(0,NET_SND_ACT_PLANT,A);CHECK(sent_size==0);
+    /* a short, bad or stray message changes nothing */
+    netSndReset();
+    netbufStartReadData(&b,wire+8,wire_size-9);netSndReceive(&client,&b);CHECK(!netSndState()->sites);
+    wire[8+2]=NET_SND_END+1;netbufStartReadData(&b,wire+8,wire_size-8);netSndReceive(&client,&b);CHECK(!netSndState()->sites);
+    wire[8+2]=NET_SND_END;
+    netbufStartReadData(&b,wire+8,wire_size-8);netSndReceive(&stray,&b);CHECK(!netSndState()->sites);
+    memset(wire+8+8,0xff,4);netbufStartReadData(&b,wire+8,wire_size-8);netSndReceive(&client,&b);CHECK(!netSndState()->sites);   /* a NaN site */
+    /* out of the scenario: no rounds */
+    s_server_peer=NULL;s_local_slot=0;s_round.config.scenario=0;CHECK(!netSndScenario() && !netSndPlaying());
+    s_host=NULL;s_client_peers[2]=NULL;
+    VrMpMode=mode;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpLength=length;VrMpStage=stage;VrPracticeCheats=cheats;
+    return 0;
+}
+/* Practice's Scenario row: GE32's Watch bots after Normal, Watch gun game after Gun Game */
+/* A player's look (gevr_look.c): the host sets its own slots from the saved
+ * choice, a client asks once per change and the host takes it for the slots
+ * the client owns, within NET_LOOK_MAX; the lobby state carries it to everyone */
+static void lookReceive(ENetPeer *peer, int slot, int outfit, int head, size_t cut) {
+    u8 raw[32];struct netbuf buf={.data=raw,.size=sizeof(raw)};
+    netbufStartWrite(&buf);
+    netbufWriteU32(&buf,GEVR_NET_MAGIC);netbufWriteU16(&buf,GEVR_NET_VERSION);
+    netbufWriteU8(&buf,NET_MSG_LOBBY_LOOK);netbufWriteU8(&buf,(uint8_t)slot);
+    netbufWriteU8(&buf,(uint8_t)outfit);netbufWriteU8(&buf,(uint8_t)head);
+    const size_t size=buf.wp-cut;
+    netbufStartReadData(&buf,raw,size);
+    netbufReadU32(&buf);netbufReadU16(&buf);netbufReadU8(&buf);netbufReadU8(&buf);   /* the header, as netHandlePacket reads it */
+    netReceiveLobbyLook(peer,slot,&buf,size);
+}
+EXPORT int test_core_look(void) {
+    fixture(0);
+    CHECK(!s_lobby_state.slots[0].outfit && !s_lobby_state.slots[0].head);
+    /* the host: its own slot from the saved choice */
+    VrMpOutfit[0]=3;VrMpHead[0]=5;netSyncLocalLooks();
+    CHECK(s_lobby_state.slots[0].outfit==3 && s_lobby_state.slots[0].head==5);
+    int o,h;CHECK(gevrNetSlotLook(0,&o,&h) && o==3 && h==5);
+    /* a joiner's message, for its own slot; another's slot, a value past the lists, a short packet: refused */
+    s_max_players=8;ENetPeer peer={0};netPeerAttachSlot(&peer,1);
+    lookReceive(&peer,1,7,9,0);CHECK(s_lobby_state.slots[1].outfit==7 && s_lobby_state.slots[1].head==9);
+    lookReceive(&peer,2,4,4,0);CHECK(!s_lobby_state.slots[2].outfit);
+    lookReceive(&peer,1,NET_LOOK_MAX+1,1,0);CHECK(s_lobby_state.slots[1].outfit==7);
+    lookReceive(&peer,1,NET_LOOK_MAX,0,1);CHECK(s_lobby_state.slots[1].outfit==7);
+    lookReceive(&peer,1,0,0,0);CHECK(!s_lobby_state.slots[1].outfit && !gevrNetSlotLook(1,&o,&h));
+    lookReceive(&peer,1,NET_LOOK_MAX,NET_LOOK_MAX,0);CHECK(gevrNetSlotLook(1,&o,&h) && o==NET_LOOK_MAX && h==NET_LOOK_MAX);
+    /* the lobby state carries it: a slot written and read back; a look past the lists is no slot a build sends */
+    snprintf(s_lobby_state.slots[0].name,sizeof(s_lobby_state.slots[0].name),"Boris");
+    u8 raw[96];struct netbuf buf={.data=raw,.size=sizeof(raw)};
+    NetLobbySlot out=s_lobby_state.slots[0],in;memset(&in,0,sizeof(in));
+    netbufStartWrite(&buf);netWriteLobbySlot(&buf,&out);
+    netbufStartReadData(&buf,raw,buf.wp);CHECK(netReadLobbySlot(&buf,&in) && !buf.error && !netbufReadLeft(&buf));
+    CHECK(in.outfit==3 && in.head==5 && in.chr_id==out.chr_id && !strcmp(in.name,out.name));
+    out.head=NET_LOOK_MAX+1;netbufStartWrite(&buf);netWriteLobbySlot(&buf,&out);
+    netbufStartReadData(&buf,raw,buf.wp);CHECK(!netReadLobbySlot(&buf,&in));
+    /* eight slots with full names fit the lobby state's buffer */
+    for (int i=0;i<GEVR_MAX_PLAYERS;i++) memset(s_lobby_state.slots[i].name,'W',GEVR_MAX_NAME_LEN-1);
+    ENetHost enethost;memset(&enethost,0,sizeof(enethost));s_host=&enethost;   /* netBroadcastPacket sends through a host */
+    sent_size=0;netBroadcastLobbyState();CHECK(sent_size>500 && sent_size<=640);
+    netResetLobbyState();CHECK(!s_lobby_state.slots[1].outfit && !s_lobby_state.slots[1].head);
+    /* a client asks for its seat's choice once per change: not again while the answer is on its way */
+    ENetPeer host={0};
+    s_state=NET_STATE_CLIENT_LOBBY;s_local_slot=1;s_local_slots[0]=1;s_host_slot=0;s_server_peer=&host;
+    VrMpOutfit[0]=2;VrMpHead[0]=0;memset(s_look_asked,0xff,sizeof(s_look_asked));
+    sent_size=0;netSyncLocalLooks();
+    CHECK(sent_size==10 && sent_data[6]==NET_MSG_LOBBY_LOOK && sent_data[7]==1 && sent_data[8]==2 && sent_data[9]==0);
+    sent_size=0;netSyncLocalLooks();CHECK(sent_size==0);
+    s_lobby_state.slots[1].outfit=2;s_lobby_state.slots[1].head=0;sent_size=0;netSyncLocalLooks();CHECK(sent_size==0);
+    /* a saved value past NET_LOOK_MAX is the character's own */
+    VrMpOutfit[0]=NET_LOOK_MAX+5;sent_size=0;netSyncLocalLooks();CHECK(sent_size==10 && sent_data[8]==0);
+    VrMpOutfit[0]=VrMpHead[0]=0;s_host=NULL;s_server_peer=NULL;
+    return 0;
+}
+/* Players' photos (net_photo.h, step 6c): a client sends its seat's photo up once per
+ * change, in chunks; the host takes chunks only for a slot the sender owns, sets it for
+ * drawing, sends every slot's to each peer but the peer's own, once, and a slot that
+ * leaves as a removal; a client takes chunks only from its host, never for its own seat */
+static ENetPeer *photo_wire_peer[64];
+static unsigned char photo_wire[64][8+NET_PHOTO_HEAD+NET_PHOTO_CHUNK];
+static size_t photo_wire_size[64];
+static int photo_wires;
+static void photoTap(ENetPeer *peer,const unsigned char *data,size_t size) {
+    if(photo_wires>=64 || size<8 || data[6]!=NET_MSG_LOBBY_PHOTO) return;
+    photo_wire_peer[photo_wires]=peer;memcpy(photo_wire[photo_wires],data,size);photo_wire_size[photo_wires++]=size;
+}
+static void photoPut(void *ctx,const uint8_t *chunk,uint32_t size) {
+    (void)ctx;memcpy(photo_wire[photo_wires]+8,chunk,size);photo_wire_size[photo_wires++]=8+size;
+}
+EXPORT int test_core_photo(void) {
+    NetPhoto a,b;memset(&a,0,sizeof(a));memset(&b,0,sizeof(b));
+    for(size_t i=0;i<sizeof(photo_packed);i++) photo_packed[i]=(unsigned char)(i*7+1);
+    /* the pure part: a photo's chunks put together again; out of place, damaged, too big: refused */
+    CHECK(netPhotoTake(&a,photo_packed,sizeof(photo_packed),3)==1 && a.id);
+    CHECK(netPhotoTake(&a,photo_packed,sizeof(photo_packed),3)==0);
+    photo_wires=0;CHECK(netPhotoChunks(&a,photoPut,NULL)==3 && photo_wire_size[2]==8+NET_PHOTO_HEAD+500);
+    uint32_t id,total,offset,len;uint8_t halves;const uint8_t *bytes;
+    for(int i=0;i<3;i++) {
+        CHECK(netPhotoReadChunk(photo_wire[i]+8,(uint32_t)photo_wire_size[i]-8,&id,&total,&offset,&halves,&bytes,&len));
+        CHECK(netPhotoChunk(&b,id,total,offset,halves,bytes,len)==(i==2));
+    }
+    CHECK(b.id==a.id && b.size==a.size && b.halves==3 && !memcmp(b.data,a.data,a.size) && !b.in_data);
+    CHECK(!netPhotoReadChunk(photo_wire[0]+8,(uint32_t)photo_wire_size[0]-9,&id,&total,&offset,&halves,&bytes,&len));
+    netPhotoReadChunk(photo_wire[1]+8,(uint32_t)photo_wire_size[1]-8,&id,&total,&offset,&halves,&bytes,&len);
+    CHECK(netPhotoChunk(&b,id,total,offset,halves,bytes,len)==-1 && b.id==a.id);   /* the middle first */
+    netPhotoReadChunk(photo_wire[0]+8,(uint32_t)photo_wire_size[0]-8,&id,&total,&offset,&halves,&bytes,&len);
+    CHECK(netPhotoChunk(&b,id,total,offset,halves,bytes,len)==0);
+    netPhotoReadChunk(photo_wire[2]+8,(uint32_t)photo_wire_size[2]-8,&id,&total,&offset,&halves,&bytes,&len);
+    CHECK(netPhotoChunk(&b,id,total,offset,halves,bytes,len)==-1 && !b.in_data);   /* a chunk skipped */
+    for(int i=0;i<3;i++) {
+        netPhotoReadChunk(photo_wire[i]+8,(uint32_t)photo_wire_size[i]-8,&id,&total,&offset,&halves,&bytes,&len);
+        if(i==2) photo_wire[i][8+NET_PHOTO_HEAD+7]^=1;
+        netPhotoReadChunk(photo_wire[i]+8,(uint32_t)photo_wire_size[i]-8,&id,&total,&offset,&halves,&bytes,&len);
+        CHECK(netPhotoChunk(&b,id,total,offset,halves,bytes,len)==(i==2 ? -1 : 0));   /* damaged: not the id */
+    }
+    CHECK(netPhotoChunk(&b,1,NET_PHOTO_MAX+1,0,1,photo_packed,10)==-1);
+    CHECK(netPhotoChunk(&b,1,100,95,1,photo_packed,10)==-1);
+    CHECK(netPhotoChunk(&b,0,0,0,0,NULL,0)==1 && !b.id && !b.data);
+    netPhotoClear(&a);
+    netPhotoResetAll();
+
+    /* a client: its seat's photo goes up once, again when it changes, a removal when it stops */
+    fixture(0);s_max_players=8;
+    ENetPeer host={0};host.state=ENET_PEER_STATE_CONNECTED;
+    s_state=NET_STATE_CLIENT_LOBBY;s_local_slot=1;s_local_slots[0]=1;s_host_slot=0;s_server_peer=&host;
+    photo_shared[0]=5;photo_wires=0;sent_tap=photoTap;
+    netSyncLocalPhotos();
+    CHECK(photo_wires==3 && photo_wire_peer[0]==&host && photo_wire[0][7]==1);
+    netSyncLocalPhotos();CHECK(photo_wires==3);
+    photo_shared[0]=0;netSyncLocalPhotos();
+    CHECK(photo_wires==4 && photo_wire_size[3]==8+NET_PHOTO_HEAD && !s_photo[1].id);
+    photo_shared[0]=6;netSyncLocalPhotos();CHECK(photo_wires==7);
+    /* a client takes chunks from its host for others' slots; not from anyone else, not for its own seat */
+    ENetPeer stray={0};
+    photo_set_calls=0;
+    for(int i=0;i<3;i++) netReceiveLobbyPhoto(&stray,3,photo_wire[i],photo_wire_size[i]);
+    CHECK(!photo_set_calls && !s_photo[3].id);
+    for(int i=0;i<3;i++) netReceiveLobbyPhoto(&host,1,photo_wire[i],photo_wire_size[i]);
+    netReceiveLobbyPhoto(&host,1,photo_wire[3],photo_wire_size[3]);   /* a removal of its own: kept */
+    CHECK(!photo_set_calls && s_photo[1].id);
+    for(int i=0;i<3;i++) netReceiveLobbyPhoto(&host,3,photo_wire[i],photo_wire_size[i]);
+    CHECK(photo_set_calls==1 && photo_set_slot==3 && photo_set_size==2500 && photo_set_halves==3 && photo_set_first==1);
+    /* leaving forgets them all */
+    photo_clears=0;netPhotoResetAll();CHECK(photo_clears==1 && !s_photo[3].id && !s_photo[1].id);
+
+    /* the host: a joiner's chunks for its own slot are taken and set; for another's, refused */
+    fixture(0);s_max_players=8;photo_shared[0]=0;
+    ENetPeer joiner={0},other={0};joiner.state=other.state=ENET_PEER_STATE_CONNECTED;
+    netPeerAttachSlot(&joiner,1);netPeerAttachSlot(&other,2);
+    s_lobby_state.slots[1].connected=s_lobby_state.slots[2].connected=1;
+    photo_set_calls=0;
+    for(int i=4;i<7;i++) netReceiveLobbyPhoto(&other,1,photo_wire[i],photo_wire_size[i]);
+    CHECK(!photo_set_calls && !s_photo[1].id);
+    for(int i=4;i<7;i++) netReceiveLobbyPhoto(&joiner,1,photo_wire[i],photo_wire_size[i]);
+    CHECK(photo_set_calls==1 && photo_set_slot==1 && s_photo[1].id && s_photo[1].size==2500);
+    /* ... and sent to the other peer once, never back to the joiner; the host's own too */
+    photo_shared[0]=9;photo_wires=0;
+    netSyncLocalPhotos();
+    int to_joiner=0,to_other_1=0,to_other_0=0;
+    for(int i=0;i<photo_wires;i++) {
+        if(photo_wire_peer[i]==&joiner) { to_joiner++;CHECK(photo_wire[i][7]==0); }
+        if(photo_wire_peer[i]==&other) { if(photo_wire[i][7]==1) to_other_1++; if(photo_wire[i][7]==0) to_other_0++; }
+    }
+    CHECK(to_joiner==3 && to_other_1==3 && to_other_0==3 && photo_wires==9);
+    photo_wires=0;netSyncLocalPhotos();CHECK(photo_wires==0);
+    /* a peer that comes back as a new connection gets them again */
+    s_photo_sent_peer[2]=NULL;netSyncLocalPhotos();CHECK(photo_wires==6);
+    /* the joiner leaves: its photo is gone here and goes as a removal to the other */
+    photo_wires=0;photo_set_calls=0;
+    netPeerDetachSlot(&joiner,1);s_lobby_state.slots[1].connected=0;
+    netSyncLocalPhotos();
+    CHECK(!s_photo[1].id && photo_set_calls==1 && photo_set_slot==1 && photo_set_size==0);
+    CHECK(photo_wires==1 && photo_wire_peer[0]==&other && photo_wire[0][7]==1 && photo_wire_size[0]==8+NET_PHOTO_HEAD);
+    /* a server relays but draws none */
+    netPeerAttachSlot(&joiner,1);s_lobby_state.slots[1].connected=1;s_dedicated=true;photo_set_calls=0;
+    photo_shared[0]=5;netSyncLocalPhotos();
+    photo_shared[0]=6;photo_wires=0;
+    s_state=NET_STATE_CLIENT_LOBBY;s_dedicated=false;s_local_slot=1;s_local_slots[0]=1;s_server_peer=&host;
+    netPhotoResetAll();netSyncLocalPhotos();CHECK(photo_wires==3);   /* (a fresh upload to use) */
+    s_state=NET_STATE_HOSTING_LOBBY;s_local_slot=0;s_local_slots[0]=0;s_server_peer=NULL;s_dedicated=true;
+    netPhotoResetAll();
+    for(int i=0;i<3;i++) netReceiveLobbyPhoto(&joiner,1,photo_wire[i],photo_wire_size[i]);
+    CHECK(s_photo[1].id && !photo_set_calls);
+    photo_wires=0;netSyncLocalPhotos();CHECK(photo_wires==3 && photo_wire_peer[0]==&other);
+    s_dedicated=false;sent_tap=NULL;memset(photo_shared,0,sizeof(photo_shared));netPhotoResetAll();
+    s_client_peers[1]=s_client_peers[2]=NULL;
+    return 0;
+}
+/* The match's music (NetMatchConfig.music, gevr_mpmusic.c): the Practice page's and the host's row
+ * step through the level's own, Random and GoldenEye's 43 tracks, saved; only an online deathmatch
+ * plays it; Random is the same on every machine (the seed and the round's epoch), never one round's
+ * track twice in a row, and every track before any comes again */
+EXPORT int test_core_music(void) {
+    extern int VrMpMode;
+    const int mode=VrMpMode,music=VrMpMusic,scenario=VrMpScenario,stage=VrMpStage;
+    fixture(0);
+    VrMpMode=NET_MODE_DEATHMATCH;VrMpScenario=0;VrMpStage=27;VrMpMusic=NET_MUSIC_OWN;
+    CHECK(NET_MUSIC_CHOICES==45 && netPracticeValue(CFG_MUSIC)==NET_MUSIC_OWN);
+    /* the Practice row wraps both ways and saves */
+    CHECK(netPracticeStep(CFG_MUSIC,-1) && VrMpMusic==NET_MUSIC_CHOICES-1 && netPracticeValue(CFG_MUSIC)==NET_MUSIC_CHOICES-1);
+    CHECK(netPracticeStep(CFG_MUSIC,1) && VrMpMusic==NET_MUSIC_OWN);
+    CHECK(netPracticeStep(CFG_MUSIC,1) && VrMpMusic==NET_MUSIC_RANDOM && netPracticeConfig().music==NET_MUSIC_RANDOM);
+    /* a saved choice past the list is the level's own */
+    VrMpMusic=NET_MUSIC_CHOICES;CHECK(netMatchConfigFromSettings().music==NET_MUSIC_OWN);
+    VrMpMusic=NET_MUSIC_FIRST_TRACK+5;CHECK(netMatchConfigFromSettings().music==NET_MUSIC_FIRST_TRACK+5);
+    /* offline: the level's own, whatever was chosen */
+    s_state=NET_STATE_OFFLINE;s_round.config.music=NET_MUSIC_FIRST_TRACK+5;
+    CHECK(netActiveMusic()==NET_MUSIC_OWN && netActiveMusicTrack()==-1);
+    /* the host's row: in the lobby, the next round's; saved; a value past the list refused */
+    s_state=NET_STATE_HOSTING_LOBBY;s_local_slot=s_host_slot=0;s_lobby_state.config=netMatchConfigFromSettings();
+    s_lobby_state.config.mode=NET_MODE_DEATHMATCH;
+    gevrNetConfigSet(CFG_MUSIC,NET_MUSIC_FIRST_TRACK+9);CHECK(gevrNetConfigGet(CFG_MUSIC)==NET_MUSIC_FIRST_TRACK+9 && VrMpMusic==NET_MUSIC_FIRST_TRACK+9);
+    gevrNetConfigSet(CFG_MUSIC,NET_MUSIC_CHOICES);CHECK(gevrNetConfigGet(CFG_MUSIC)==NET_MUSIC_FIRST_TRACK+9);
+    /* in a deathmatch: a chosen track plays; co-op and Horde keep their own */
+    s_state=NET_STATE_INGAME;s_round.config=s_lobby_state.config;
+    CHECK(netActiveMusic()==NET_MUSIC_FIRST_TRACK+9 && netActiveMusicTrack()==9);
+    s_round.config.mode=NET_MODE_COOP;CHECK(netActiveMusicTrack()==-1);
+    s_round.config.mode=NET_MODE_HORDE;CHECK(netActiveMusicTrack()==-1);
+    s_round.config.mode=NET_MODE_DEATHMATCH;s_round.config.music=NET_MUSIC_OWN;CHECK(netActiveMusicTrack()==-1);
+    /* Random: from the seed and the round alone; 43 rounds play every track once, never one twice running */
+    s_round.config.music=NET_MUSIC_RANDOM;
+    for (uint32_t seed=1; seed<4000000000u; seed+=397000013u) {
+        int seen[NET_MUSIC_TRACKS]={0},last=-1;
+        s_rng_seed=seed;s_round.world_epoch=seed;
+        for (int round=0; round<NET_MUSIC_TRACKS; round++, s_round.world_epoch++) {
+            const int t=netActiveMusicTrack();
+            CHECK(t>=0 && t<NET_MUSIC_TRACKS && t!=last && !seen[t] && netActiveMusicTrack()==t);
+            seen[t]=1;last=t;
+        }
+        CHECK(netActiveMusicTrack()!=last);   /* the 44th round: a new walk round, still not the last */
+    }
+    /* another seed walks another way */
+    s_rng_seed=11;s_round.world_epoch=11;const int a0=netActiveMusicTrack();s_round.world_epoch++;const int a1=netActiveMusicTrack();
+    s_rng_seed=12;s_round.world_epoch=12;const int b0=netActiveMusicTrack();s_round.world_epoch++;const int b1=netActiveMusicTrack();
+    CHECK(a0!=b0 || a1!=b1);
+    s_state=NET_STATE_OFFLINE;
+    VrMpMode=mode;VrMpMusic=music;VrMpScenario=scenario;VrMpStage=stage;
+    return 0;
+}
+EXPORT int test_core_practice_watch(void) {
+    extern int VrMpMode;
+    const int mode=VrMpMode,scenario=VrMpScenario,weapons=VrMpWeaponSet,length=VrMpLength,stage=VrMpStage,cheats=VrPracticeCheats;
+    fixture(0);
+    VrMpMode=NET_MODE_DEATHMATCH;VrMpScenario=0;VrMpWeaponSet=4;VrMpLength=0;VrMpStage=34;VrPracticeCheats=NET_PRACTICE_TURBO;
+    CHECK(!netPracticeWatching() && !strcmp(netPracticeScenarioName(),netScenarioName(0)));
+    CHECK(netPracticeStep(CFG_SCENARIO,1) && VrMpScenario==0 && netPracticeWatching() && !strcmp(netPracticeScenarioName(),"Watch Bots"));
+    CHECK(VrPracticeCheats==(NET_PRACTICE_TURBO|NET_PRACTICE_WATCH));   /* the Cheats kept */
+    CHECK(netPracticeStep(CFG_SCENARIO,1) && VrMpScenario==1 && !netPracticeWatching());   /* You Only Live Twice: no Watch */
+    CHECK(!strcmp(netPracticeScenarioName(),netScenarioName(1)) && !(VrPracticeCheats&NET_PRACTICE_WATCH));
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==0 && netPracticeWatching());   /* back: Watch Bots */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==0 && !netPracticeWatching());   /* Normal */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_SND && !netPracticeWatching());   /* wraps to the last */
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_CTF && !netPracticeWatching());
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_CATCH_ODDJOB && !netPracticeWatching());
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_ODDJOB_HATS && !netPracticeWatching());
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_GUN_GAME && netPracticeWatching());
+    CHECK(!strcmp(netPracticeScenarioName(),"Watch Gun Game") && VrMpWeaponSet==0);
+    CHECK(netPracticeStep(CFG_SCENARIO,-1) && VrMpScenario==NET_SCENARIO_GUN_GAME && !netPracticeWatching());
+    CHECK(!strcmp(netPracticeScenarioName(),"Gun Game"));
+    /* a watch saved, a scenario without one: the scenario's own name */
+    VrPracticeCheats|=NET_PRACTICE_WATCH;VrMpScenario=1;CHECK(!netPracticeWatching());
+    /* every scenario reached once, each watchable one twice, either way round */
+    for (int dir=-1;dir<=1;dir+=2) {
+        int seen=0;VrMpScenario=0;VrPracticeCheats=0;
+        for (int i=0;i<64 && seen<netScenarioCount()+2;i++) { CHECK(netPracticeStep(CFG_SCENARIO,dir));seen++;if(VrMpScenario==0&&!netPracticeWatching())break; }
+        CHECK(seen==netScenarioCount()+2);
+    }
+    VrMpMode=mode;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpLength=length;VrMpStage=stage;VrPracticeCheats=cheats;
+    return 0;
+}
 EXPORT int test_core_round_prompts(void) {
     fixture(0);netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_WARMUP;
     s_lobby_state.slots[3].ready=0;netHostStartRoundNow();
@@ -1621,11 +2403,11 @@ EXPORT int test_core_eight_slots(void) {
     g_playerPlayerData[7].kill_counts[0]=2;g_playerPlayerData[4].kill_counts[5]=1;
     CHECK(netTeamScore(NET_TEAM_BLUE)==1 && netTeamScore(NET_TEAM_RED)==0);
 
-    /* the late-join snapshot: 90 + 50N + 4N^2 bytes (two match configs with co-op's mode and difficulty, the bots, Horde's start wave, the Handicaps rule, the lobby's two rules and Allow spectators; each player's handicap; the round's lobby byte), past the old 512 */
+    /* the late-join snapshot: 92 + 50N + 4N^2 bytes (two match configs with co-op's mode and difficulty, the bots, Horde's start wave, the Handicaps rule, the lobby's two rules, Allow spectators and the music; each player's handicap; the round's lobby byte), past the old 512 */
     s_lobby_state.slots[7].eliminated=1;s_lobby_state.slots[7].ping_ms=77;g_playerPlayerData[7].order_out_in_yolt=GEVR_MAX_PLAYERS;
     g_playerPlayerData[6].kill_counts[7]=5;g_playerPlayerData[7].gevr_score_bank=9;
     sent_size=0;netSendMatchSnapshot(NULL);
-    CHECK(sent_size==90+50*GEVR_MAX_PLAYERS+4*GEVR_MAX_PLAYERS*GEVR_MAX_PLAYERS && sent_size>512);
+    CHECK(sent_size==92+50*GEVR_MAX_PLAYERS+4*GEVR_MAX_PLAYERS*GEVR_MAX_PLAYERS && sent_size>512);
     struct netbuf b;NetRoundSettings r;NetMatchConfig pending;
     netbufStartReadData(&b,sent_data,sent_size);
     netbufReadU32(&b);netbufReadU16(&b);netbufReadU8(&b);netbufReadU8(&b);netbufReadU8(&b);netbufReadU32(&b);
@@ -1730,6 +2512,31 @@ EXPORT int test_core_bot_roster(void) {
     s_lobby_state.config.mode=NET_MODE_DEATHMATCH;VrMpBotMode=0;
     return 0;
 }
+/* #397: the host sets a bot's character and its name with it; the place's next bot
+ * keeps the pick; a player's slot, a character off the list and a client are refused;
+ * a new session forgets it */
+EXPORT int test_core_bot_character(void) {
+    char want[GEVR_MAX_NAME_LEN];
+    botFixture(0);gevrNetConfigSet(CFG_BOT_MODE,NET_BOT_FILL);CHECK(botsIn()==3);
+    CHECK(!netHostSetBotCharacter(0,5) && s_lobby_state.slots[0].chr_id==0);   /* the host's own seat */
+    CHECK(!netHostSetBotCharacter(2,netCharacterCount()) && !netHostSetBotCharacter(2,-1) && !netHostSetBotCharacter(GEVR_MAX_PLAYERS,7));
+    CHECK(netHostSetBotCharacter(2,7) && s_lobby_state.slots[2].chr_id==7);
+    snprintf(want,sizeof(want),"%s (Bot)",netCharacterName(7));
+    CHECK(!strcmp(s_lobby_state.slots[2].name,want));
+    /* the place's next bot is the host's pick, the others take the leads no one has */
+    gevrNetConfigSet(CFG_MAX_PLAYERS,2);CHECK(!s_lobby_state.slots[2].connected);
+    gevrNetConfigSet(CFG_MAX_PLAYERS,4);CHECK(netSlotIsBot(2) && s_lobby_state.slots[2].chr_id==7 && !strcmp(s_lobby_state.slots[2].name,want));
+    CHECK(s_lobby_state.slots[3].chr_id==2);   /* the lead the pick left free: no two the same */
+    /* the next round loads it */
+    netLatchRoundSettings();CHECK(s_round.character[2]==7);
+    /* a client is not the host */
+    s_state=NET_STATE_CLIENT_LOBBY;CHECK(!netHostSetBotCharacter(3,9) && s_lobby_state.slots[3].chr_id==2);
+    s_state=NET_STATE_HOSTING_LOBBY;
+    /* a new session forgets the picks */
+    botFixture(0);gevrNetConfigSet(CFG_BOT_MODE,NET_BOT_FILL);CHECK(s_lobby_state.slots[2].chr_id==2);
+    return 0;
+}
+
 /* Joins: a bot gives its place up (the lowest score), a leaver's comes back to the bots between rounds */
 EXPORT int test_core_bot_join(void) {
     bool rb;uint8_t team,side;
@@ -1785,15 +2592,18 @@ EXPORT int test_core_bot_join_teams(void) {
         CHECK(netTeamHumans(NET_TEAM_RED)<=2 && netTeamHumans(NET_TEAM_BLUE)<=2);
     }
     CHECK(netTeamHumans(NET_TEAM_RED)==2 && netTeamHumans(NET_TEAM_BLUE)==2 && botsIn()==0);
-    /* mid-round the joiner plays the bot's side now and a side with room next round */
+    /* two humans on red, none on blue: the latch evens the sides (net_rules.h, owner 2026-12-04);
+     * mid-round a joiner plays the bot's side now, and next round too while that is even
+     * (a bot's side that would be uneven: test_core_team_balance) */
     botFixture(5);gevrNetConfigSet(CFG_BOT_MODE,NET_BOT_FILL);
     netSetSlotTeam(0,NET_TEAM_RED);
     for(int i=1;i<4;i++) if(netSlotIsBot(i)) s_lobby_state.slots[i].team=NET_TEAM_RED;
     s_lobby_state.slots[1].connected=1;s_lobby_state.slots[1].is_bot=0;s_lobby_state.slots[1].team=NET_TEAM_RED;
     netLatchRoundSettings();s_state=NET_STATE_INGAME;s_phase=NET_PHASE_IN_PROGRESS;
+    CHECK(s_lobby_state.slots[1].team==NET_TEAM_BLUE && s_lobby_state.slots[0].team==NET_TEAM_RED);
     for(int i=0;i<4;i++) s_round.team[i]=NET_TEAM_RED;
     int slot=netJoinSlot(0xFF,"Late",&rb,&team,&side);
-    CHECK(slot>1 && rb && team==NET_TEAM_RED && side==NET_TEAM_BLUE);
+    CHECK(slot>1 && rb && team==NET_TEAM_RED && side==NET_TEAM_RED);
     s_state=NET_STATE_HOSTING_LOBBY;s_phase=NET_PHASE_WAITING;VrMpBotMode=0;
     return 0;
 }

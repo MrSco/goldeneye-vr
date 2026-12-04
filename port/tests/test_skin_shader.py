@@ -419,8 +419,11 @@ def reflection_pixels(gl,program,coupled=False,cpu=False,soft=False,coloured=Fal
 
 if __name__ == "__main__":
     if os.name == "nt":
-        print("SKIP: GLES shader execution requires Mesa under WSL/Linux")
-        raise SystemExit(0)
+        # Mesa's GLES is WSL's: the same test there (GEVR_WSL_DISTRO, Ubuntu by default)
+        here = Path(__file__).resolve()
+        linux = "/mnt/" + here.drive[0].lower() + here.as_posix()[2:]
+        distro = os.environ.get("GEVR_WSL_DISTRO", "Ubuntu")
+        raise SystemExit(subprocess.call(["wsl", "-d", distro, "--", "python3", linux]))
     gl = GLES()
     with tempfile.TemporaryDirectory(prefix="gevr-skin-shader-") as tmp:
         count = 0

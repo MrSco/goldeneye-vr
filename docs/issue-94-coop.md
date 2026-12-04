@@ -97,7 +97,7 @@ asks for a second. Co-op opens the join page headed CO-OP, where one
 player is enough: START plays; B goes back to Versus or Co-op. That starts this party on this machine only
 (net_core.c `netCouchCoopStart`): the ENet host listens on the loopback at a
 port the system picks, and nothing lists it (no LAN beacon, lobby service,
-ICE; friends presence says "local", never joinable; vr_launcher.cpp skips the
+ICE; friends presence says "local", never joinable; vr_menus.cpp skips the
 lobby keepalive). The joined players become its local seats with the devices
 they joined with (input.c `inputCouchCoopAdopt`), and the party's menus open
 at mission select with player 1 driving. Everything after is online co-op's

@@ -84,7 +84,8 @@ int netWeaponSetCount(void);
 const char *netWeaponSetName(int idx);
 
 /* Scenarios: the five for any party size, SCENARIO_NORMAL..SCENARIO_LTK, then
- * the team ones: the game's 2v2, 3v1 and 2v1 and online 3v3 and 4v4 (net_rules.h) */
+ * the team ones: the game's 2v2, 3v1 and 2v1 and online 3v3 and 4v4, then Gun
+ * Game and Oddjob Hats (net_rules.h) */
 int netScenarioCount(void);
 const char *netScenarioName(int idx);
 
@@ -106,6 +107,9 @@ int netItemCount(void);
 const NetMatchItem *netItem(int idx);
 int netItemIndexOf(int item);              /* -1 not offered */
 const char *netItemName(int item);         /* by item id; "" when not offered */
+/* Gun Game's ladder: its length, and a rung's gun (clamped to the ladder) */
+int netGunGameRungs(void);
+int netGunGameItem(int rung);
 
 /* The modes of the lobby's DUAL WIELD and NEXT ROUND rows */
 enum { NET_DUAL_OFF = 0, NET_DUAL_DOUBLES = 1, NET_DUAL_ANY = 2 };

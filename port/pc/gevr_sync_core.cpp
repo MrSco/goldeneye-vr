@@ -35,6 +35,12 @@ bool isSaveName(const std::string &n)
            n.find('/') == std::string::npos && n.find('\\') == std::string::npos;
 }
 
+bool isPhotoName(const std::string &n)
+{
+    return n.size() == 18 && startsWith(n, "photos/player") && n[13] >= '1' && n[13] <= '4' &&
+           n.compare(14, 4, ".png") == 0;
+}
+
 /* ------------------------------------------------------------------- ini */
 
 static std::string trimEol(const std::string &s)
@@ -280,6 +286,11 @@ std::string recordText(const DeviceRecord &r)
         o += "save\t" + esc(kv.first) + "\t" + std::to_string(kv.second.t) + "\t" + (kv.second.progress ? "1" : "0") +
              "\t" + base64Encode(kv.second.data) + "\t" + std::to_string(kv.second.based) + "\n";
     }
+    // a removed photo is "-" (base64 has none)
+    for (const auto &kv : r.photos) {
+        o += "photo\t" + esc(kv.first) + "\t" + std::to_string(kv.second.t) + "\t" +
+             (kv.second.data.empty() ? std::string("-") : base64Encode(kv.second.data)) + "\n";
+    }
     return o;
 }
 
@@ -303,6 +314,11 @@ bool recordParse(const std::string &text, DeviceRecord *out)
             s.progress = f[3] == "1";
             s.based = f.size() == 6 ? toLL(f[5]) : 0;
             if (isSaveName(name) && base64Decode(f[4], &s.data)) out->saves[name] = s;
+        } else if (f.size() == 4 && tag == "photo") {
+            const std::string name = unesc(f[1]);
+            PhotoRec p;
+            p.t = toLL(f[2]);
+            if (isPhotoName(name) && (f[3] == "-" || base64Decode(f[3], &p.data))) out->photos[name] = p;
         } else if (f.size() == 4) {
             for (int fi = 0; fi < FILE_COUNT; fi++) {
                 if (tag == kFileTags[fi]) {
@@ -330,6 +346,7 @@ std::string baselineText(const Baseline &b)
     }
     for (const auto &kv : b.saveHash) o += "save\t" + esc(kv.first) + "\t" + kv.second + "\n";
     for (const auto &kv : b.saveT) o += "savet\t" + esc(kv.first) + "\t" + std::to_string(kv.second) + "\n";
+    for (const auto &kv : b.photoHash) o += "photo\t" + esc(kv.first) + "\t" + kv.second + "\n";
     return o;
 }
 
@@ -344,6 +361,7 @@ bool baselineParse(const std::string &text, Baseline *out)
         else if (f.size() == 2 && f[0] == "clock") out->clock = toLL(f[1]);
         else if (f.size() == 3 && f[0] == "save") out->saveHash[unesc(f[1])] = f[2];
         else if (f.size() == 3 && f[0] == "savet") out->saveT[unesc(f[1])] = toLL(f[2]);
+        else if (f.size() == 3 && f[0] == "photo") out->photoHash[unesc(f[1])] = f[2];
         else if (f.size() == 3) {
             for (int fi = 0; fi < FILE_COUNT; fi++) {
                 if (f[0] == kFileTags[fi]) out->files[fi][unesc(f[1])] = unesc(f[2]);
@@ -425,6 +443,7 @@ Outcome sync(const DeviceRecord &mineIn, const std::vector<DeviceRecord> &others
             for (const auto &kv : r.files[f]) seen = std::max(seen, kv.second.t);
         }
         for (const auto &kv : r.saves) seen = std::max(seen, kv.second.t);
+        for (const auto &kv : r.photos) seen = std::max(seen, kv.second.t);
     };
     see(mine);
     if (apply) {
@@ -606,6 +625,64 @@ Outcome sync(const DeviceRecord &mineIn, const std::vector<DeviceRecord> &others
             out.base.saveHash[n] = hashText(finalData);
             if (finalT) out.base.saveT[n] = finalT;
         }
+    }
+
+    // ---- photos: the newest file (or removal) of each, every device the same
+    std::set<std::string> photoNames;
+    for (const auto &kv : local.photos) {
+        if (isPhotoName(kv.first)) photoNames.insert(kv.first);
+    }
+    for (const auto &kv : mine.photos) photoNames.insert(kv.first);
+    for (const auto &kv : base.photoHash) photoNames.insert(kv.first);
+    if (apply) {
+        for (const DeviceRecord *r : others) {
+            for (const auto &kv : r->photos) photoNames.insert(kv.first);
+        }
+    }
+    for (const std::string &n : photoNames) {
+        auto l = local.photos.find(n);
+        const bool haveLocal = l != local.photos.end();
+        const std::string h = haveLocal ? hashText(l->second) : std::string("-");
+        auto b = base.photoHash.find(n);
+        auto m = mine.photos.find(n);
+        // set, changed or removed here since the last sync (a device that never had it: nothing to say)
+        const bool sameAsMine = m != mine.photos.end() && (haveLocal ? m->second.data == l->second : m->second.data.empty());
+        const bool editedHere = h != (b == base.photoHash.end() ? std::string("-") : b->second) && !sameAsMine;
+        if (editedHere) {
+            auto tm = local.photoTimes.find(n);
+            PhotoRec p;
+            p.t = std::max(haveLocal && tm != local.photoTimes.end() ? tm->second : now, base.clock + 1);
+            p.data = haveLocal ? l->second : std::string();
+            mine.photos[n] = p;
+            newest = std::max(newest, p.t);
+            out.mineChanged = true;
+        }
+        std::string finalHash = h;
+        if (apply) {
+            const PhotoRec *best = nullptr;
+            const DeviceRecord *bestRec = nullptr;
+            auto offer = [&](const DeviceRecord &r) {
+                auto p = r.photos.find(n);
+                if (p == r.photos.end()) return;
+                if (!best || p->second.t > best->t || (p->second.t == best->t && r.id > bestRec->id)) {
+                    best = &p->second;
+                    bestRec = &r;
+                }
+            };
+            offer(mine);
+            for (const DeviceRecord *r : others) offer(*r);
+            const bool differs = best && (best->data.empty() ? haveLocal : !haveLocal || best->data != l->second);
+            if (differs) {
+                PhotoWrite w;
+                w.name = n;
+                w.data = best->data;
+                w.t = best->t;
+                w.fromDevice = deviceLabel(*bestRec);
+                out.photos.push_back(w);
+                finalHash = best->data.empty() ? std::string("-") : hashText(best->data);
+            }
+        }
+        out.base.photoHash[n] = finalHash;
     }
 
     out.base.clock = std::max(newest, apply ? seen : base.clock);

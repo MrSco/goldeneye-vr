@@ -1,10 +1,13 @@
-// The launcher's frame (docs/launcher-unify.md) at Quest font size, with the
-// real settings table (port/src/gevr_settings.c, stubbed by
-// settings_table_stubs.h) and the production pages, update line and START
-// row cut from vr_launcher.cpp by test_launcher_frame.py: every tab and
-// sub-tab drawn at its fullest fits with no scrolling, every label fits its
-// column, both tab rows fit, and START and the hint stay on the canvas.
+// Options (docs/in-game-launcher.md) in the in-game panel at the title
+// (gevr_panel_ui.h), at Quest font size, with the real settings table
+// (port/src/gevr_settings.c, stubbed by settings_table_stubs.h) and the
+// production pages, update line and Send debug log cut from vr_menus.cpp
+// (gevrOptionsDraw) by test_options_fit.py: every tab and sub-tab drawn at its
+// fullest fits with no scrolling, every label fits its column, the tab rows
+// fit, and the bar under the pages stays in the panel, the update line clear
+// of Send debug log.
 #include "gevr_launcher_ui.h"
+#include "gevr_panel_ui.h"
 #include "gevr_settings_ui.h"
 #include "gevr_romlayout.h"
 #include "gevr_ghosts_ui.h"
@@ -60,18 +63,23 @@ static void check(bool ok, const char *what) {
     if (!ok) { std::fprintf(stderr, "FAIL: %s\n", what); std::exit(1); }
 }
 
-// what the cut code reads from vr_launcher.cpp
+// what the cut code reads from vr_menus.cpp
 struct UpdateStatus { std::string state, offered, message, installed; int progress = -1; bool testBuilds = false; };
 static UpdateStatus upd;
 static void gevrUpdaterCommand(const char *) {}
-static UpdateStatus gevrUpdaterStatus() { return upd; }   // the pages' own poll (gevrOptionsPage)
+static UpdateStatus gevrUpdaterStatus() { return upd; }   // the update line's and the pages' own polls
 typedef unsigned Uint32;   // SDL's, in the pages' signature
+static Uint32 SDL_GetTicks() { static Uint32 t; return t += 300; }   // the update line polls each frame
+static void gevrDebugLogAsk() {}
+#define GEVR_RESUME_OPTIONS "options"
+static void gevrRestartTo(const char *) {}
+static bool s_testRestart = true;   // a choice only a fresh boot applies: Restart now, the bar's fullest
 static void gevrCampaignRow(Uint32, const ImVec4 &, const ImVec4 &) {}   // Options' Mods tab: the campaign
 static unsigned long long VrCheatMask = ~0ULL;   // every cheat ticked
 static int VrUnlockAll = 1;
 static int customPages;
 static void gevrHapticsPage(const ImVec4 &, const ImVec4 &, const ImVec4 &) { customPages++; }
-/* SPECTATE */   // Controls > Spectating: the real page, from vr_launcher.cpp
+/* SPECTATE */   // Controls > Spectating: the real page, from vr_menus.cpp
 static void gevrModsPage(unsigned, const ImVec4 &, const ImVec4 &, const ImVec4 &) { customPages++; }
 // Play's LiveSplit row at its fullest: on, the longest address, the longest status
 int VrLiveSplit = 1;
@@ -101,98 +109,29 @@ static void gevrGhostsPage(const ImVec4 &gold, const ImVec4 &good, const ImVec4 
     v.messageBad = true;
     gevrGhostsPageDraw(v, gold, good, bad);
 }
-// Multiplayer: its Host > Fun and Audio pages, cut from gevrMultiplayerPage, in
-// its body (gevrLauncherBeginBody) above its status line and buttons
-struct NetMatchConfig { int mode, scenario; };
-static NetMatchConfig s_config;
-static const NetMatchConfig *netGetMatchConfig() { return &s_config; }
-static int VrMpMode, VrMpScenario, s_phase;
-enum { NET_PHASE_WARMUP, NET_PHASE_IN_PROGRESS };
-static int netGetPhase() { return s_phase; }
-static int netVoiceHasPermission() { return 1; }
-static int netVoiceCaptureFailed() { return 1; }   // the longest status
-static bool netModePve(int mode) { return mode == 1 || mode == 2; }
-static bool gevrConfigHasTeams(int, int scenario) { return scenario != 0; }
-static bool gevrLobbyHasTeams(const NetMatchConfig *c) { return gevrConfigHasTeams(c->mode, c->scenario); }
-static float mpBottom, mpLimit, mpRight, mpLimitX, mpButtons;
-/* Host > Advanced's live column (vr_launcher.cpp gevrMatchLiveOptions) as drawn: the movement
- * speed's slider and Reset, host hit equalization, the delay cap's label and slider */
-static void gevrMatchLiveOptions() {
-    ImGui::TextUnformatted("Movement speed");
-    const float resetWidth = ImGui::CalcTextSize("Reset").x + ImGui::GetStyle().FramePadding.x * 2;
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - resetWidth - ImGui::GetStyle().ItemSpacing.x);
-    int percent = 100;
-    ImGui::SliderInt("##MovementSpeed", &percent, 50, 200, "%d%% (default)");
-    ImGui::SameLine();
-    ImGui::Button("Reset##MovementSpeed");
-    bool equalized = true;
-    ImGui::Checkbox("Host hit equalization", &equalized);
-    int limit = 80;
-    ImGui::TextUnformatted("Host delay cap (ms)");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(-1.0f);
-    ImGui::SliderInt("##HostDelayCap", &limit, 0, 80);
-}
-/* ADVANCED_OPTIONS */
-static void gevrMultiplayerPage(int sub, bool &, bool, const ImVec4 &, const ImVec4 &, const ImVec4 &) {
-    customPages++;
-    /* AUDIO_OPTIONS */
-    gevrLauncherBeginBody("##mpbody");
-    if (sub == GEVR_LSUB_HOST) {
-        ImGui::Dummy(ImVec2(0, ImGui::GetFrameHeight()));   // the Game and Advanced tabs
-        /* FUN_PAGE */
-    } else if (sub == GEVR_LSUB_AUDIO) {
-        audioOptions();
-    }
-    ImGuiWindow *w = ImGui::GetCurrentWindow();
-    mpBottom = w->DC.CursorMaxPos.y; mpLimit = w->ClipRect.Max.y; mpRight = w->DC.CursorMaxPos.x; mpLimitX = w->ClipRect.Max.x;
-    ImGui::EndChild();
-    ImGui::Separator();
-    gevrLauncherStatus("Host goes straight into the match; it is set up there.");
-    ImGui::Button("Host", ImVec2(ImGui::GetFontSize() * 8.0f, ImGui::GetFrameHeight() * 1.5f));
-    mpButtons = ImGui::GetItemRectMax().y;
-}
-
 /* CHEATS */
-/* START_ROW */
 
-static GevrLauncherTabs launcherTabs;
-static float s_launcherFooterH;   // vr_launcher.cpp's, measured as it does below
-static float pageBottom, pageLimit, pageRight, pageLimitX, pageWidth, startBottom, hintBottom;
+static GevrLauncherTabs launcherTabs;   // gevrOptionsDraw's (its static, made this)
+static float pageBottom, pageLimit, pageRight, pageLimitX, pageWidth;
+static float barBottom, barLimit, updRight, debugLeft;
 static int pageTab = -1, pageSub = -1;
-
+/* OPTIONS_DRAW */
+static GevrPanelUi panelUi;
 static void frame() {
-    const ImVec4 gold(.88f, .69f, .25f, 1), good(.5f, .9f, .5f, 1), bad(.95f, .5f, .4f, 1);
-    bool start = false;
-    const bool romReady = true;
-    const unsigned now = 1000;
     ImGui::NewFrame();
-    ImGui::SetNextWindowPos(ImVec2(0, 0));
-    ImGui::SetNextWindowSize(ImVec2(1280, 960));
-    ImGui::Begin("##launcher", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    // vr_launcher.cpp's header: the icon's height, then the ROM header, collapsed
-    ImGui::Dummy(ImVec2(0, ImGui::GetTextLineHeight() * 2.2f));
-    ImGui::Separator();
-    ImGui::SetNextItemOpen(false, ImGuiCond_Always);
-    ImGui::CollapsingHeader("ROM: GoldenEye 007 (USA) ok###rom");
-    ImGui::Separator();
+    GevrPanelView v;   // the title (vr_pause_menu.cpp): Options, no mission to leave
+    v.menus = true;
+    snprintf(v.session, sizeof(v.session), "Options");
+    v.drawOptions = gevrOptionsDraw;
     pageTab = pageSub = -1;
-    float footerTop = -1.0f;
-    /* FRAME */
-    ImGui::TextDisabled("Point and pull the trigger, or use the stick and A.");
-    hintBottom = ImGui::GetItemRectMax().y;
-    if (footerTop >= 0.0f) s_launcherFooterH = ImGui::GetCursorPosY() - footerTop;
-    ImGui::End();
+    gevrDrawPanelWindow(v, panelUi);
     ImGui::Render();
-    (void)start;
 }
-
 static int sweep(const char *state) {
     const GevrSettingsApi api = gevrSettingsLive();
     int pages = 0;
     for (int tab = 0; tab < GEVR_LTAB_COUNT; tab++) {
-        if (!gevrLauncherTabVisible(tab)) continue;
+        if (!gevrLauncherTabVisible(tab) || tab == GEVR_LTAB_ONLINE) continue;   // Online is the game's folder
         const int subs = gevrLauncherSubCount(tab);
         const int count = subs > 0 ? subs : 1;
         for (int si = 0; si < count; si++) {
@@ -200,21 +139,14 @@ static int sweep(const char *state) {
             launcherTabs.open(tab, sub);
             frame(); frame(); frame();
             check(launcherTabs.top == tab && (sub < 0 || launcherTabs.sub[tab] == sub), "each tab and sub-tab opens");
-            check(startBottom <= 960 - 4 || tab == GEVR_LTAB_ONLINE, "START stays on the canvas");
-            check(hintBottom <= 960 - 4, "the hint line stays on the canvas");
-            if (tab == GEVR_LTAB_ONLINE && (sub == GEVR_LSUB_HOST || sub == GEVR_LSUB_AUDIO)) {
-                char what[160];
-                std::snprintf(what, sizeof(what), "%s: Online > %s fits its body (content %.0f, body %.0f)", state,
-                              gevrLauncherSubNameById(tab, sub), mpBottom, mpLimit);
-                check(mpBottom <= mpLimit && mpRight <= mpLimitX + 1, what);
-                check(mpButtons <= 960 - 4, "Online's buttons stay on the canvas");
-                settingsFitControls(api, sub == GEVR_LSUB_HOST ? GEVR_LSEC_MP_FUN : GEVR_LSEC_MP_AUDIO, GEVR_SET_LAUNCHER,
-                              1280 - ImGui::GetStyle().WindowPadding.x * 2, state);
-                pages++;
-                continue;
-            }
-            if (tab == GEVR_LTAB_ONLINE || (tab == GEVR_LTAB_CONTROLS && sub == GEVR_LSUB_HAPTICS) || tab == GEVR_LTAB_MODS)
-                continue;   // their own pages (launcher_compact, the haptics box, test_launcher_mods)
+            char bar[200];
+            std::snprintf(bar, sizeof(bar), "%s: the bar under %s stays in the panel's Options (bottom %.0f, limit %.0f)",
+                          state, gevrLauncherTabName(tab), barBottom, barLimit);
+            check(barBottom > 0 && barBottom <= barLimit, bar);
+            std::snprintf(bar, sizeof(bar), "%s: the update line ends before Send debug log (%.0f, %.0f)", state, updRight, debugLeft);
+            check(updRight <= debugLeft, bar);
+            if ((tab == GEVR_LTAB_CONTROLS && sub == GEVR_LSUB_HAPTICS) || tab == GEVR_LTAB_MODS)
+                continue;   // their own pages (the haptics box, test_launcher_mods)
             pages++;
             char what[160];
             std::snprintf(what, sizeof(what), "%s: %s%s%s fits without scrolling (content %.0f, page %.0f)", state, gevrLauncherTabName(tab),
@@ -274,18 +206,28 @@ int main() {
     pages += sweep("diorama, dollhouse");
     VrMixedReality = 0;
     // online: a co-op host (the live rules), a deathmatch joiner (the host's, greyed with their reason)
-    VrPlayMode = 0; s_net = 1; s_host = 1; s_coop = 1; s_config.mode = 1; s_phase = NET_PHASE_IN_PROGRESS;
+    VrPlayMode = 0; s_net = 1; s_host = 1; s_coop = 1;
     pages += sweep("co-op host");
-    s_host = 0; s_coop = 0; s_config.mode = 0; s_config.scenario = 1; s_netSpeed = 4;
+    s_host = 0; s_coop = 0; s_netSpeed = 4;
     pages += sweep("deathmatch joiner");
     // an Apple build signed for iCloud: Play > Sync asks which sync first (Drive linked, its fullest)
     s_net = 0; s_testICloud = 1;
     pages += sweep("Apple, iCloud or Google Drive");
     s_testDriveWaiting = 1;
     pages += sweep("Apple, signing in to Google Drive");
-    // 16 a state: Comfort & display > Graphics and Mixed reality keep General and Graphics uncrowded,
+    // 14 a state: Comfort & display > Graphics and Mixed reality keep General and Graphics uncrowded,
     // Play > Sync (Google Drive) joined Play's sub-tabs, Controls > Spectating (docs/spectator.md)
-    check(pages == 7 * 16, "every settings page, Ghosts, Sync, and Multiplayer's Fun and Audio, in seven states");
+    check(pages == 7 * 14, "every settings page, Ghosts and Sync, in seven states");
+    // the update line's other long states stop before Send debug log too
+    for (const char *state : {"error", "installing", ""}) {
+        upd.state = state;
+        upd.message = std::string("Could not reach the update server; check the headset's connection and try ") + state +
+                      " again in a while, a line far longer than the room beside Send debug log.";
+        frame(); frame();
+        char what[160];
+        std::snprintf(what, sizeof(what), "the update line (%s) ends before Send debug log (%.0f, %.0f)", state, updRight, debugLeft);
+        check(updRight <= debugLeft, what);
+    }
     // both tab rows fit without shrinking
     ImGuiContext &g = *ImGui::GetCurrentContext();
     int bars = 0;
@@ -296,6 +238,6 @@ int main() {
         }
     check(bars >= 3, "the top row and the Controls and Rules rows were drawn");
     ImGui::DestroyContext();
-    std::printf("PASS: launcher frame: %d pages (flat, stereo, co-op host, joiner, Apple), their controls and reasons, "
-                "the tab rows, the update line and START fit at Quest font size\n", pages);
+    std::printf("PASS: options fit: %d pages (flat, stereo, co-op host, joiner, Apple), their controls and reasons, "
+                "the tab rows, the update line and Send debug log fit the panel at Quest font size\n", pages);
 }

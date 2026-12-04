@@ -3,7 +3,7 @@
  * android/app/src/main/java/com/gevr/port/UpdateChecker.java and
  * UpdateVersion.java.
  *
- * The launcher (port/vr/vr_launcher.cpp gevrUpdaterStatus/gevrUpdaterCommand)
+ * The launcher (port/vr/vr_menus.cpp gevrUpdaterStatus/gevrUpdaterCommand)
  * reads updaterStatus and sends updaterCommand through pc_services.cpp:
  *
  *   status: state \t offered version \t progress \t message \t test builds (0/1) \t installed version

@@ -7,6 +7,7 @@
 #include "bondinv.h"
 #include "gun.h"
 #include "bondview.h"
+#include "system.h"
 #endif
 #include "assets/obseg/text/LmpweaponsE.h"
 // data
@@ -290,6 +291,10 @@ void mpBuildCustomWeaponSet(const u8 items[4])
 void gevrPreloadOnlineLoadouts(void)
 {
     extern u32 weaponLoadProjectileModels(ITEM_IDS item);
+    if (netGunGameActive()) {   /* every rung: a kill hands the next gun at once */
+        for (int rung = 0; rung < netGunGameRungs(); rung++) weaponLoadProjectileModels((ITEM_IDS)netGunGameItem(rung));
+        return;
+    }
     for (int slot = 0; slot < MAX_PLAYER_COUNT; slot++) for (int k = 0; k < 4; k++) {
         int item = netActiveLoadoutItem(slot, k);
         if (item) weaponLoadProjectileModels((ITEM_IDS)item);
@@ -323,6 +328,44 @@ void gevrGiveOnlineLoadout(void)
             add_ammo_to_weapon((ITEM_IDS)item, preset ? preset->ammoamount : 50);
     }
     gevrEquipOnlineLoadout();
+}
+
+/*
+ * Gun Game (net_core.c netGunGameRung), each tick of a player this machine owns
+ * (its own, the host's bots): the gun follows the rung mid-life too, a kill
+ * the next gun at once and a suicide the one before. The new gun goes into the
+ * inventory and the hand before the old ones leave it (never a held gun taken
+ * away), the left hand stays empty, and the ammo never runs out.
+ */
+void gevrGunGameTick(void)
+{
+    extern bool netSlotOwned(int slot);
+    extern s32 get_ammo_type_for_weapon(ITEM_IDS weapon);
+    extern s32 get_ammo_count_for_weapon(ITEM_IDS item);
+    const int slot = get_cur_playernum();
+    int want, rung;
+
+    if (!netGunGameActive() || !netSlotOwned(slot) || netPlayerIsSpectator(slot) || g_CurrentPlayer->bonddead) return;
+    want = netActiveLoadoutItem(slot, 0);
+    if (!want) return;
+    if (!bondinvHasInvItem((ITEM_IDS)want)) {
+        bondinvAddInvItem((ITEM_IDS)want);
+        sysLogPrintf(LOG_NOTE, "gungame: player %d holds %s, gun %d of %d", slot, netItemName(want),
+                     netGunGameRung(slot) + 1, netGunGameRungs());
+    }
+    if (get_ammo_type_for_weapon((ITEM_IDS)want) > 0 && get_ammo_count_for_weapon((ITEM_IDS)want) < 20) {
+        const struct s_mp_weapon_set *preset = mpPresetEntryForItem(want);
+        add_ammo_to_weapon((ITEM_IDS)want, preset ? preset->ammoamount : 50);
+    }
+    if (g_CurrentPlayer->hands[GUNRIGHT].weaponnum != want && g_CurrentPlayer->hands[GUNRIGHT].weapon_next_weapon != want)
+        currentPlayerEquipWeaponWrapper(GUNRIGHT, want);
+    if (g_CurrentPlayer->hands[GUNLEFT].weaponnum != ITEM_UNARMED && g_CurrentPlayer->hands[GUNLEFT].weapon_next_weapon != ITEM_UNARMED)
+        currentPlayerEquipWeaponWrapper(GUNLEFT, ITEM_UNARMED);
+    if (g_CurrentPlayer->hands[GUNRIGHT].weaponnum != want) return;
+    for (rung = 0; rung < netGunGameRungs(); rung++) {
+        const int item = netGunGameItem(rung);
+        if (item != want && bondinvHasInvItem((ITEM_IDS)item)) bondinvRemoveItemByID((ITEM_IDS)item);
+    }
 }
 #endif
 

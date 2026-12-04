@@ -2,7 +2,7 @@
  * The internet lobby for the PC game (docs/pc-platforms.md P3): a port of the
  * Quest's android/app/src/main/java/com/gevr/port/LobbyClient.java.
  *
- * The launcher (port/vr/vr_launcher.cpp) sends it one-line commands and reads
+ * The launcher (port/vr/vr_menus.cpp) sends it one-line commands and reads
  * one-line events, through pc_services.cpp as it reaches Java on the Quest:
  *
  *   create|visibility|name|version|stage|weapons|maxPlayers[|vrOnly[|campaign[|transport]]]   CREATED|code|ownerToken
