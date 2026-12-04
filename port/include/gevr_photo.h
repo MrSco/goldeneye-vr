@@ -1,0 +1,108 @@
+#ifndef GEVR_PHOTO_INCLUDED
+#define GEVR_PHOTO_INCLUDED
+/* A player's photos (docs/in-game-launcher.md step 6b): a front and a side
+ * picture of their face, lined up on the FACE page and kept per seat as one
+ * 256 x 128 PNG in the save folder ($S/photos/player<N>.png): the front on
+ * the left half, the side on the right; a half not set is clear (alpha 0).
+ * The front is the seat's portrait; the head draws both (projected). */
+#include <PR/ultratypes.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define GEVR_PHOTO_SIZE 128            /* each half, square */
+#define GEVR_PHOTO_W (GEVR_PHOTO_SIZE * 2)
+#define GEVR_PHOTO_H GEVR_PHOTO_SIZE
+#define GEVR_PHOTO_SEATS 4
+#define GEVR_PHOTO_SOURCE_MAX 1024     /* a picked picture is scaled down to this on its long side */
+
+enum { GEVR_PHOTO_FRONT = 0, GEVR_PHOTO_SIDE = 1 };
+
+/* The face's oval in a photo (0..1 across and down): the line-up draws it, the
+ * head takes the photo only inside it. The front's runs from the hairline to
+ * the chin (nine tenths down), the eyes on its two-fifths line; the side's is
+ * rounder, about the ear in the middle. */
+#define GEVR_PHOTO_OVAL_CY 0.5f
+#define GEVR_PHOTO_OVAL_RX 0.34f
+#define GEVR_PHOTO_OVAL_RY 0.42f
+#define GEVR_PHOTO_OVAL_SIDE_RX 0.44f
+#define GEVR_PHOTO_OVAL_SIDE_RY 0.44f
+
+typedef struct GevrImage {
+    s32 w;
+    s32 h;
+    u8 *rgba;   /* w * h * 4, malloc'd */
+} GevrImage;
+
+/* any picture stb_image reads (JPEG, PNG, BMP, GIF, ...), turned upright by its
+ * EXIF orientation (a phone's JPEG), scaled down to GEVR_PHOTO_SOURCE_MAX: 1, or
+ * 0 (unreadable; *out cleared) */
+s32 gevrPhotoDecodeFile(const char *path, GevrImage *out);
+s32 gevrPhotoDecodeMem(const u8 *data, s32 size, GevrImage *out);
+void gevrImageFree(GevrImage *img);
+
+/* the line-up: the square of source pixels centred on (cx, cy), span across, into
+ * dst (GEVR_PHOTO_SIZE square, RGBA, row pitch GEVR_PHOTO_W * 4 so it can be a
+ * half of the seat's image); beyond the picture's edges, its edge pixels */
+void gevrPhotoCrop(const GevrImage *src, f32 cx, f32 cy, f32 span, u8 *dst, s32 pitch);
+/* where a picture starts on the line-up: centred, the square its short side */
+void gevrPhotoFit(const GevrImage *src, f32 *cx, f32 *cy, f32 *span);
+
+/* the seat's photos, GEVR_PHOTO_W x GEVR_PHOTO_H RGBA (NULL: none set); the
+ * version changes with every change (a texture's key) */
+const u8 *gevrPhotoSeat(s32 seat);
+u32 gevrPhotoVersion(s32 seat);
+s32 gevrPhotoHas(s32 seat, s32 half);
+/* sets a half from a line-up (pixels NULL clears it), saves, syncs: 1 or 0 */
+s32 gevrPhotoSet(s32 seat, s32 half, const u8 *pixels, s32 pitch);
+/* forgets what was read: the next ask reads the file again (a sync brought it) */
+void gevrPhotoReload(void);
+
+/* The line-up page: the picked picture (read from path; a phone's JPEG turned
+ * upright), a square of it moved and zoomed, kept as a seat's half. */
+s32 gevrPhotoLineupOpen(const char *path);
+void gevrPhotoLineupClose(void);
+s32 gevrPhotoLineupActive(void);
+/* dx, dy: the box's widths; positive moves the picture right and down in the box */
+void gevrPhotoLineupMove(f32 dx, f32 dy);
+/* by > 1 zooms in (a smaller square of the picture) */
+void gevrPhotoLineupZoom(f32 by);
+/* the box's corners in the picture, 0..1 of its width and height (beyond them: its edges) */
+void gevrPhotoLineupView(f32 *u0, f32 *v0, f32 *u1, f32 *v1);
+s32 gevrPhotoLineupKeep(s32 seat, s32 half);
+
+/* Drawing them (fast3d, gfx_pc.cpp): a 16x16 stand-in a display list loads,
+ * drawn as the picture behind it: 0..3 the seats' photos, 4 the line-up's
+ * picture. Its version changes with the picture and is part of fast3d's
+ * texture key, so whatever draws it (the front end, a head) gets the new one
+ * uploaded with nothing to say. */
+#define GEVR_PHOTO_STANDIN_LINEUP GEVR_PHOTO_SEATS
+const void *gevrPhotoStandin(s32 which);
+u32 gevrPhotoStandinVersion(s32 which);
+int gevrPhotoPicture(const void *addr, const u8 **rgba, int *w, int *h, u32 *version);
+/* a triangle's texture coordinate on a stand-in, u 0..1 across (or down) the picture:
+ * 10.5 texels of the stand-in's 16. fast3d adds half a texel to a filtered
+ * triangle's (gfx_pc.cpp uvCentre), a texel of the stand-in being a sixteenth of
+ * the picture: it is taken back here. */
+static inline s16 gevrPhotoTexel(f32 u)
+{
+    const f32 s = u * 16.0f * 32.0f - 16.0f;
+    return (s16)(s < -32000.0f ? -32000.0f : s > 32000.0f ? 32000.0f : s);
+}
+
+/* the platform's picker for a picture (vr_launcher.cpp): 1 opened (or answered
+ * at once), 0 none here; the poll: 0 still open, 1 chosen (path: the file to
+ * read), -1 none chosen or it failed */
+s32 gevrPhotoPickOpen(void);
+s32 gevrPhotoPickPoll(char *path, s32 size);
+
+/* "photos/player<N>.png", the save folder's relative name */
+const char *gevrPhotoFileName(s32 seat);
+/* PNG, 8-bit RGBA: 1 or 0 */
+s32 gevrPngWrite(const char *path, const u8 *rgba, s32 w, s32 h);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

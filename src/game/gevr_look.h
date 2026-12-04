@@ -15,6 +15,9 @@ const char *gevrLookHeadName(s32 head);       /* 0: "Custom" (the character's ow
 s32 gevrLookOutfitPhoto(s32 outfit);          /* the character whose portrait pictures it (mp_chr_setup's index) */
 s32 gevrLookHeadPhoto(s32 head);
 s32 gevrLookOutfitHasHead(s32 outfit);        /* the outfit carries its own head: the Head row is the outfit's own */
+/* the player's photo is chr's face with this look (6b): the Custom head, worn on a
+ * body without a head of its own (the head the photos are drawn on) */
+s32 gevrLookPhotoShows(s32 chr, s32 outfit, s32 head);
 
 /* the player's look: online the lobby slot's, else this screen's seat's (VrMpOutfit, VrMpHead) */
 void gevrLookOf(s32 player, s32 *outfit, s32 *head);

@@ -1013,6 +1013,8 @@ static void gevrCharSelShowFor(s32 slot, s32 whose)
     s_charSelFor[slot] = whose;
     frontCharSelectBegin(slot, gevrNetSlotChr(whose), netCharacterCount());
     frontCharSelectSetWhose(slot, whose == slot ? NULL : netGetSlotName(whose), bots > 0);
+    /* a player of this screen: their front photo on the character they have (a bot's, another's: none) */
+    frontCharSelectSetPhotoSeat(slot, netIsActive() ? netLocalSeatOfSlot(whose) : whose < 4 ? whose : -1);
 }
 
 /* the seat's own or a bot's, the next one dir (1 down, -1 up) round the slots */

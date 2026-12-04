@@ -358,6 +358,8 @@ void frontCharSelectBegin(s32 slot, s32 chr, s32 count);
 s32 frontCharSelectTick(s32 slot, s32 count);
 s32 frontCharSelectShown(s32 slot);
 void frontCharSelectSetWhose(s32 slot, const char *whose, s32 steps);
+/* whose photo the slot's screen shows on the character they have (6b): a local seat 0..3, -1 none */
+void frontCharSelectSetPhotoSeat(s32 slot, s32 seat);
 s32 frontCharSelectChoosing(s32 slot);
 Gfx *frontCharSelectDraw(Gfx *DL, s32 slot, s32 count, s32 vx, s32 vy, s32 vw, s32 vh);
 /* The Select Stage photo grid for one match slot (online, mpmenu.c): a tile
@@ -456,6 +458,11 @@ void frontFolderPortraitsLoad(void);
 Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 b);
 void frontLookPreviewFree(void);
 void frontLookPreviewInput(void);
+void frontLookPreviewPhotos(s32 seat);   /* the preview wears seat's photos (-1: none) */
+/* the FACE page's photos (6b): a kept picture drawn (gevr_photo.h's stand-ins), the line-up page */
+Gfx *frontPhotoDraw(Gfx *DL, s32 which, s32 l, s32 t, s32 r, s32 b, f32 u0, f32 v0, f32 u1, f32 v1, s32 shade);
+void frontPhotoLineupInput(void);
+Gfx *frontPhotoLineupDraw(Gfx *DL, s32 l, s32 t, s32 r, s32 b, s32 side);
 /* The Multiplayer folder (gevr_online.c): what its tick hands front.c */
 enum {
     GEVR_MPFOLDER_OUT = -1,   /* PREVIOUS out of Multiplayer: the mode select */

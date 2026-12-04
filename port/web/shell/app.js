@@ -332,6 +332,31 @@
         }
     }
 
+    // a picture for the FACE page's photos (web_launcher.cpp pcPhotoPickOpen):
+    // read here, written to /data/photo-pick for the game; never uploaded
+    const photoInput = document.createElement('input');
+    photoInput.type = 'file';
+    photoInput.accept = 'image/*';
+    photoInput.style.display = 'none';
+    document.body.appendChild(photoInput);
+    window.gevrPhotoPickState = 0;
+    photoInput.addEventListener('change', async () => {
+        const file = photoInput.files && photoInput.files[0];
+        if (!file || !mod || !mod.FS) { window.gevrPhotoPickState = -1; return; }
+        try {
+            mod.FS.writeFile('/data/photo-pick', new Uint8Array(await file.arrayBuffer()));
+            window.gevrPhotoPickState = 1;
+        } catch (_e) {
+            window.gevrPhotoPickState = -1;
+        }
+    });
+    photoInput.addEventListener('cancel', () => { window.gevrPhotoPickState = -1; });
+    window.gevrOpenPhotoPicker = () => {
+        window.gevrPhotoPickState = 0;
+        photoInput.value = '';
+        photoInput.click();
+    };
+
     window.gevrOpenRomPicker = (destName) => {
         pendingPickDest = destName || 'picked.z64';
         romFileInput.value = '';

@@ -148,6 +148,18 @@ s32 gevrLookOutfitHasHead(s32 outfit)
     return outfit >= 1 && outfit <= s_outfits && c_item_entries[mp_chr_setup[s_outfitChr[outfit - 1]].body].hasHead;
 }
 
+s32 gevrLookPhotoShows(s32 chr, s32 outfit, s32 head)
+{
+    s32 wearer;
+
+    lookBuild();
+    if (head >= 1 && head <= s_heads) return 0;
+    if (chr < 0 || chr >= lookRows()) chr = 0;
+    /* as gevrLookModels: the outfit's character's body, else chr's own */
+    wearer = outfit >= 1 && outfit <= s_outfits ? s_outfitChr[outfit - 1] : chr;
+    return !c_item_entries[mp_chr_setup[wearer].body].hasHead;
+}
+
 void gevrLookOf(s32 player, s32 *outfit, s32 *head)
 {
     int o = 0;

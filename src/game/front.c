@@ -40,6 +40,8 @@
 #include "game/bondwalk2.h"
 #include "options.h"
 #include "gevr_look.h"
+#include "gevr_photo.h"
+#include "gevr_photohead.h"
 
 #ifdef GEVR
 /* The front end's music and effects: the player's Music and Sound effects
@@ -5702,6 +5704,18 @@ static s32 s_charSelPointerAte;
  * frontCharSelectSetWhose), and whether ^ and v step to the next one */
 static char s_charSelWhose[MAX_PLAYER_COUNT][32];
 static s32 s_charSelSteps[MAX_PLAYER_COUNT];
+/*
+ * A player's front photo is their portrait (6b): the strip's tile of the
+ * character they have (frontCharSelectBegin's, then the one chosen) shows it
+ * when their look puts the photo on that character's head. Per slot, the seat
+ * + 1 (0: none, a bot's) and the character + 1; while a panel draws, the
+ * seat and character frontRenderCharacterPortrait pictures so.
+ */
+static s32 s_charSelPhotoSeat[MAX_PLAYER_COUNT];
+static s32 s_charSelHasChr[MAX_PLAYER_COUNT];
+static s32 s_portraitPhotoSeat = -1;
+static s32 s_portraitPhotoChr = -1;
+extern int VrMpOutfit[4], VrMpHead[4];   /* the look over each seat's character (gevr_look.c) */
 #define CHARSEL_X(x) (s_charSelOffX + (s32)((x) * s_charSelScale))
 #define CHARSEL_Y(y) (s_charSelOffY + (s32)((y) * s_charSelScale))
 #else
@@ -6193,6 +6207,46 @@ Gfx *frontRenderCharacterPortrait(Gfx *DL, s32 arg1, s32 arg2, s32 arg3, s32 arg
      * out in flat colours (one texel a quarter, 2026-11-25). Say it first.
      */
     gSPTexture(DL++, 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
+    if (s_portraitPhotoSeat >= 0 && arg5 == s_portraitPhotoChr)
+    {
+        /*
+         * The player's front photo (6b), its middle 3:4 as the grids' tiles show it.
+         * The portraits' four quarters are stored bottom row first; the photo is one
+         * picture, upright: each corner's place in the portrait, from its row and
+         * column (the middle ones shared) and its s, cut at the fade as above.
+         */
+        for (i = 0; i < 4; i++)
+        {
+            for (j = 0; j < 4; j++)
+            {
+                Vertex *c = &spCC[i * 4 + j];
+                const f32 u = ((j >= 2 ? 1.0f : 0.0f) + c->s / 4096.0f) * 0.5f;
+                const f32 v = 1.0f - ((i >= 2) ? i - 1 : i) * 0.5f;
+
+                c->s = gevrPhotoTexel((1.0f + 6.0f * u) / 16.0f);
+                c->t = gevrPhotoTexel(v);
+            }
+        }
+        gSPVertex(DL++, spCC, 16, 0);
+        gDPPipeSync(DL++);
+        gDPSetCycleType(DL++, G_CYC_1CYCLE);
+        gDPSetTexturePersp(DL++, G_TP_PERSP);   /* the strip's is off: its s and t count double (fast3d uvHalf) */
+        gDPSetTextureLUT(DL++, G_TT_NONE);
+        gDPSetTextureFilter(DL++, G_TF_BILERP);
+        gDPSetCombineLERP(DL++, TEXEL0, 0, SHADE, 0, 0, 0, 0, SHADE, TEXEL0, 0, SHADE, 0, 0, 0, 0, SHADE);
+        gDPLoadTextureBlock(DL++, gevrPhotoStandin(s_portraitPhotoSeat), G_IM_FMT_I, G_IM_SIZ_8b, 16, 16, 0,
+                            G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK,
+                            G_TX_NOLOD, G_TX_NOLOD);
+        gSP1Triangle(DL++, 0, 1, 4, 0);
+        gSP1Triangle(DL++, 4, 1, 5, 0);
+        gSP1Triangle(DL++, 2, 3, 6, 0);
+        gSP1Triangle(DL++, 6, 3, 7, 0);
+        gSP1Triangle(DL++, 8, 9, 12, 0);
+        gSP1Triangle(DL++, 12, 9, 13, 0);
+        gSP1Triangle(DL++, 10, 11, 14, 0);
+        gSP1Triangle(DL++, 14, 11, 15, 0);
+        return microcode_constructor(DL);   /* the strip's own state back */
+    }
 #endif
     gSPVertex(DL++, spCC, 16, 0);
 
@@ -6287,6 +6341,23 @@ static Gfx *frontCharSelectPanel(Gfx *DL, s32 playernum, s32 panel_left, s32 pan
     name_y = CHARSEL_Y((portrait_y_base + 0x46) + 0x32);
     DL = microcode_constructor(DL);
     DL = frontPrintText(DL, &name_x, &name_y, (s8 *) text, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+#ifdef GEVR
+    {
+        /* the player's photo on the character they have: the screen's own player in GoldenEye's
+         * Select Character, else the seat frontCharSelectSetPhotoSeat named */
+        const s32 seat = s_charSelAnyone ? s_charSelPhotoSeat[playernum] - 1 : playernum < 4 ? playernum : -1;
+        const s32 chosen = player_has_selected_char[playernum] || size_mp_select_image_player[playernum];
+        const s32 chr = chosen ? mp_char_cur_select_player[playernum] : s_charSelAnyone ? s_charSelHasChr[playernum] - 1 : -1;
+
+        s_portraitPhotoSeat = -1;
+        if (seat >= 0 && seat < GEVR_PHOTO_SEATS && chr >= 0 && gevrPhotoHas(seat, GEVR_PHOTO_FRONT)
+            && gevrLookPhotoShows(chr, VrMpOutfit[seat], VrMpHead[seat]))
+        {
+            s_portraitPhotoSeat = seat;
+            s_portraitPhotoChr = chr;
+        }
+    }
+#endif
     DL = frontRenderCharacterPortrait(DL, panel_left + 0xD, (panel_left + panel_width) - 0xE, panel_center_x - mp_char_select_scroll_offset[playernum], portrait_y_base + 0x46, mp_char_prev_select_player[playernum], size_mp_select_image_player[playernum]);
 #ifdef GEVR
     if (s_charSelAnyone && !player_has_selected_char[playernum] && size_mp_select_image_player[playernum] == 0)
@@ -6434,6 +6505,8 @@ void frontCharSelectBegin(s32 slot, s32 chr, s32 count)
     size_mp_select_image_player[slot] = 0;
     s_charSelWhose[slot][0] = '\0';
     s_charSelSteps[slot] = 0;
+    s_charSelHasChr[slot] = chr + 1;
+    s_charSelPhotoSeat[slot] = 0;
 }
 
 /* The screen's header: whose character it chooses (NULL: its own player's,
@@ -6443,6 +6516,12 @@ void frontCharSelectSetWhose(s32 slot, const char *whose, s32 steps)
     if (slot < 0 || slot >= MAX_PLAYER_COUNT) return;
     snprintf(s_charSelWhose[slot], sizeof(s_charSelWhose[slot]), "%s", whose != NULL ? whose : "");
     s_charSelSteps[slot] = steps;
+}
+
+void frontCharSelectSetPhotoSeat(s32 slot, s32 seat)
+{
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT) return;
+    s_charSelPhotoSeat[slot] = seat >= 0 && seat < GEVR_PHOTO_SEATS ? seat + 1 : 0;
 }
 
 /* A frame of the slot's panel: 1 chosen (frontCharSelectShown has it), -1 B
@@ -8856,14 +8935,50 @@ void frontFolderPortraitsLoad(void)
 }
 
 void draw_textured_rectangle(Gfx **gdlptr, f32 *position, f32 *size, s32 width, s32 height, s32 flipXY, s32 flipX, s32 flipY);
+/*
+ * A picture gevr_photo.c keeps (which: 0..3 a seat's photos, the front on the
+ * left half; GEVR_PHOTO_STANDIN_LINEUP the line-up's picture) over l..r x t..b,
+ * screen pixels, its u0..u1 x v0..v1 (0..1; beyond them its edges), shade
+ * 0..255. fast3d draws the picture in place of a 16x16 stand-in
+ * (gevrPhotoPicture; a changed picture is a new upload there).
+ */
+Gfx *frontPhotoDraw(Gfx *DL, s32 which, s32 l, s32 t, s32 r, s32 b, f32 u0, f32 v0, f32 u1, f32 v1, s32 shade)
+{
+    const void *standin = gevrPhotoStandin(which);
+
+    if (r <= l || b <= t || which < 0 || which > GEVR_PHOTO_STANDIN_LINEUP) return DL;
+    gDPPipeSync(DL++);
+    gDPSetCycleType(DL++, G_CYC_1CYCLE);
+    gDPSetTexturePersp(DL++, G_TP_NONE);
+    gDPSetTextureFilter(DL++, G_TF_BILERP);
+    gDPSetTextureLUT(DL++, G_TT_NONE);
+    gDPSetEnvColor(DL++, shade, shade, shade, 0xFF);
+    gDPSetCombineLERP(DL++, TEXEL0, 0, ENVIRONMENT, 0, 0, 0, 0, ENVIRONMENT, TEXEL0, 0, ENVIRONMENT, 0, 0, 0, 0, ENVIRONMENT);
+    gDPLoadTextureBlock(DL++, standin, G_IM_FMT_I, G_IM_SIZ_8b, 16, 16, 0, G_TX_NOMIRROR | G_TX_CLAMP,
+                        G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+    /* s, t: 10.5 texels of the 16 the stand-in has; their steps 5.10 a pixel */
+    gSPTextureRectangle(DL++, l << 2, t << 2, r << 2, b << 2, G_TX_RENDERTILE, (s32)(u0 * 16 * 32), (s32)(v0 * 16 * 32),
+                        (s32)((u1 - u0) * 16 * 1024 / (r - l)), (s32)((v1 - v0) * 16 * 1024 / (b - t)));
+    return microcode_constructor(DL);   /* the text's own combiner back */
+}
+
 /* chr's portrait (its four parts, top left first) over l..l+w x t..t+h, screen pixels, shade 0..255;
- * below 0, GoldenEye's "?" one (IMG_MPC_RANDOM) */
+ * -1, GoldenEye's "?" one (IMG_MPC_RANDOM); -2 - seat, that seat's front photo
+ * (its middle, a portrait's 3:4), or the "?" while it has none */
 static Gfx *frontFolderPortrait(Gfx *DL, s32 chr, s32 l, s32 t, s32 w, s32 h, s32 shade)
 {
     struct sImageTableEntry *simage;
     s32 q;
 
     if (chr >= gevrMpCharRows) return DL;
+    if (chr <= -2)
+    {
+        const s32 seat = -2 - chr;
+
+        if (gevrPhotoHas(seat, GEVR_PHOTO_FRONT))
+            return frontPhotoDraw(DL, seat, l, t, l + w, t + h, 1.0f / 16, 0.0f, 7.0f / 16, 1.0f, shade);
+        chr = -1;
+    }
     simage = &mpcharselimages[(chr < 0 ? IMG_MPC_RANDOM : mp_chr_setup[chr].select_photo) * 4];
     for (q = 0; q < 4; q++)
     {
@@ -9018,6 +9133,100 @@ void frontLookPreviewInput(void)
     s_lookTurning = turning;
 }
 
+/*
+ * The FACE page's line-up (6b): the picked picture in a square box, the square
+ * gevr_photo.c keeps. The stick, the d-pad and a drag inside the box move the
+ * picture; R zooms in, L out. Guides: the face's oval (what the head takes) and
+ * the eye line at two fifths down for a front photo, a cross for the side's ear.
+ */
+static s32 s_lineDrag;
+static s32 s_lineDragX;
+static s32 s_lineDragY;
+
+void frontPhotoLineupInput(void)
+{
+    const s8 sx = joyGetStickX(PLAYER_1);
+    const s8 sy = joyGetStickY(PLAYER_1);
+    const u16 held = joyGetButtons(PLAYER_1, U_JPAD | D_JPAD | L_JPAD | R_JPAD | L_TRIG | R_TRIG);
+    const f32 boxw = (f32)(s_lookViewBox[2] - s_lookViewBox[0] > 0 ? s_lookViewBox[2] - s_lookViewBox[0] : 1);
+    const f32 boxh = (f32)(s_lookViewBox[3] - s_lookViewBox[1] > 0 ? s_lookViewBox[3] - s_lookViewBox[1] : 1);
+    f32 dx = 0.0f;
+    f32 dy = 0.0f;
+
+    if (sx > 8 || sx < -8) dx += sx * (0.012f / 80.0f);
+    if (sy > 8 || sy < -8) dy -= sy * (0.012f / 80.0f);   /* up moves the picture up */
+    if (held & R_JPAD) dx += 0.006f;
+    if (held & L_JPAD) dx -= 0.006f;
+    if (held & D_JPAD) dy += 0.006f;
+    if (held & U_JPAD) dy -= 0.006f;
+    if (held & R_TRIG) gevrPhotoLineupZoom(1.015f);
+    if (held & L_TRIG) gevrPhotoLineupZoom(1.0f / 1.015f);
+    if (s_panelPointing[0] && joyGetButtons(PLAYER_1, A_BUTTON | Z_TRIG))
+    {
+        if (s_lineDrag)
+        {
+            dx += (s_panelPointX[0] - s_lineDragX) / boxw;
+            dy += (s_panelPointY[0] - s_lineDragY) / boxh;
+        }
+        else if (joyGetButtonsPressedThisFrame(PLAYER_1, A_BUTTON | Z_TRIG)
+                 && s_panelPointX[0] >= s_lookViewBox[0] && s_panelPointX[0] < s_lookViewBox[2]
+                 && s_panelPointY[0] >= s_lookViewBox[1] && s_panelPointY[0] < s_lookViewBox[3])
+        {
+            s_lineDrag = 1;
+        }
+        s_lineDragX = s_panelPointX[0];
+        s_lineDragY = s_panelPointY[0];
+    }
+    else s_lineDrag = 0;
+    if (dx != 0.0f || dy != 0.0f) gevrPhotoLineupMove(dx, dy);
+}
+
+Gfx *frontPhotoLineupDraw(Gfx *DL, s32 l, s32 t, s32 r, s32 b, s32 side)
+{
+    f32 u0;
+    f32 v0;
+    f32 u1;
+    f32 v1;
+    const s32 w = r - l;
+    const s32 h = b - t;
+
+    if (!gevrPhotoLineupActive()) return DL;
+    s_lookViewBox[0] = l;
+    s_lookViewBox[1] = t;
+    s_lookViewBox[2] = r;
+    s_lookViewBox[3] = b;
+    s_lookViewHit = 1;   /* a press on it drags, choosing nothing (frontFolderTabsEnd) */
+    gevrPhotoLineupView(&u0, &v0, &u1, &v1);
+    DL = frontPhotoDraw(DL, GEVR_PHOTO_STANDIN_LINEUP, l, t, r, b, u0, v0, u1, v1, 0xFF);
+    /* the frame and the guides, thin and light */
+    DL = microcode_constructor_related_to_menus(DL, l - 1, t - 1, r + 1, t, 0x202020FF);
+    DL = microcode_constructor_related_to_menus(DL, l - 1, b, r + 1, b + 1, 0x202020FF);
+    DL = microcode_constructor_related_to_menus(DL, l - 1, t, l, b, 0x202020FF);
+    DL = microcode_constructor_related_to_menus(DL, r, t, r + 1, b, 0x202020FF);
+    {
+        /* the face's oval in dots (what the head takes, gevr_photohead.c), and the eye line or the ear's cross */
+        const f32 rx = side ? GEVR_PHOTO_OVAL_SIDE_RX : GEVR_PHOTO_OVAL_RX;
+        const f32 ry = side ? GEVR_PHOTO_OVAL_SIDE_RY : GEVR_PHOTO_OVAL_RY;
+        s32 i;
+
+        for (i = 0; i < 72; i++)
+        {
+            const f32 a = i * (M_TAU_F / 72.0f);
+            const s32 x = l + (s32)(w * (0.5f + rx * cosf(a)));
+            const s32 y = t + (s32)(h * (GEVR_PHOTO_OVAL_CY + ry * sinf(a)));
+
+            DL = microcode_constructor_related_to_menus(DL, x, y, x + 1, y + 1, 0xFFFFFFE0);
+        }
+    }
+    if (side)
+    {
+        DL = microcode_constructor_related_to_menus(DL, l + w / 2, t + h / 2 - 5, l + w / 2 + 1, t + h / 2 + 5, 0xFFFFFFC0);
+        DL = microcode_constructor_related_to_menus(DL, l + w / 2 - 5, t + h / 2, l + w / 2 + 5, t + h / 2 + 1, 0xFFFFFFC0);
+    }
+    else DL = microcode_constructor_related_to_menus(DL, l + w / 5, t + h * 2 / 5, r - w / 5, t + h * 2 / 5 + 1, 0xFFFFFF90);
+    return microcode_constructor(DL);
+}
+
 static void frontLookPreviewLoad(s32 body, s32 head)
 {
     struct texpool pool;
@@ -9053,6 +9262,13 @@ static void frontLookPreviewLoad(s32 body, s32 head)
 }
 
 /* body and head (gevrLookModels) over l..r x t..b, screen pixels */
+static s32 s_lookPreviewPhotos = -1;   /* the seat whose photos the preview wears (gevr_photohead.c), or -1 */
+
+void frontLookPreviewPhotos(s32 seat)
+{
+    s_lookPreviewPhotos = seat;
+}
+
 Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 b)
 {
     const s32 key = body | (c_item_entries[body].hasHead ? 0xFF : head & 0xFF) << 8;
@@ -9080,6 +9296,7 @@ Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 
         sysLogPrintf(LOG_NOTE, "face: preview body %d, head %d", body, c_item_entries[body].hasHead ? -1 : head);
     }
     if (s_lookPreview == NULL) return DL;
+    gevrPhotoHeadPreview(s_lookPreview, s_lookPreviewPhotos);
 
     s_lookViewBox[0] = l;   /* the folder's pixels, before the pillarbox's mapping below */
     s_lookViewBox[1] = t;

@@ -40,6 +40,40 @@ extern "C" EMSCRIPTEN_KEEPALIVE void gevrWebOnRomReady(void)
     gevrLauncherWebRescanRom();
 }
 
+/* A picture for the FACE page's photos (vr_launcher.cpp gevrPhotoPickOpen): the
+ * page's own file input (app.js gevrOpenPhotoPicker) writes /data/photo-pick and
+ * sets window.gevrPhotoPickState to 1, or -1 when nothing was chosen. The
+ * browser opens a file input only soon after a click or a key, which the row's
+ * A is. */
+EM_JS(int, gevr_js_open_photo_picker, (void), {
+    if (typeof window !== 'undefined' && typeof window.gevrOpenPhotoPicker === 'function') {
+        window.gevrOpenPhotoPicker();
+        return 1;
+    }
+    return 0;
+});
+
+EM_JS(int, gevr_js_photo_pick_state, (void), {
+    if (typeof window === 'undefined') return -1;
+    const s = window.gevrPhotoPickState | 0;
+    if (s !== 0) window.gevrPhotoPickState = 0;
+    return s;
+});
+
+extern "C" int pcPhotoPickOpen(void)
+{
+    const int ok = gevr_js_open_photo_picker();
+    sysLogPrintf(0, "face: photo picker %s", ok ? "opened" : "not available");
+    return ok;
+}
+
+extern "C" int pcPhotoPickPoll(char *path, int size)
+{
+    const int s = gevr_js_photo_pick_state();
+    if (s == 1) snprintf(path, (size_t)size, "/data/photo-pick");
+    return s;
+}
+
 std::string pcTakePickResult(void)
 {
     std::string out;

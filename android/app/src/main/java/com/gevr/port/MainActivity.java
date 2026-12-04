@@ -279,6 +279,38 @@ public class MainActivity extends SDLActivity {
         openDocument(REQUEST_PICK_CE);
     }
 
+    // --- a picture for the FACE page's photos (src/game/gevr_online.c, port/src/gevr_photo.c) ---
+    private static final int REQUEST_PICK_PHOTO = 0x73;
+
+    /**
+     * The system picker for one picture, copied to data/photo-pick; then
+     * data/photo-pick.state holds "1" (copied) or "-1" (none, or it failed),
+     * which the game polls (vr_launcher.cpp gevrPhotoPickPoll).
+     */
+    public void openPhotoPicker() {
+        File data = new File(getExternalFilesDir(null), "data");
+        new File(data, "photo-pick.state").delete();
+        runOnUiThread(() -> {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            try {
+                startActivityForResult(intent, REQUEST_PICK_PHOTO);
+            } catch (Exception e) {
+                Log.e(TAG, "No picture picker available", e);
+                photoPickState(data, "-1");
+            }
+        });
+    }
+
+    private void photoPickState(File data, String state) {
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(new File(data, "photo-pick.state"))) {
+            out.write(state.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        } catch (java.io.IOException e) {
+            Log.e(TAG, "photo pick state", e);
+        }
+    }
+
     private void openDocument(int request) {
         openDocument(request, false);
     }
@@ -317,6 +349,25 @@ public class MainActivity extends SDLActivity {
             // the Mods page shows the import's progress; no pick, nothing to do
             if (resultCode == RESULT_OK && data != null && data.getData() != null && mods != null) {
                 mods.importOwn("ge007-bean", data.getData());
+            }
+            comeBackToVr();
+            return;
+        }
+        if (requestCode == REQUEST_PICK_PHOTO) {
+            final File dir = new File(getExternalFilesDir(null), "data");
+            final Uri picked = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            if (picked == null) {
+                photoPickState(dir, "-1");
+            } else {
+                new Thread(() -> {
+                    try {
+                        copyUri(picked, new File(dir, "photo-pick"));
+                        photoPickState(dir, "1");
+                    } catch (Exception e) {
+                        Log.e(TAG, "photo pick copy", e);
+                        photoPickState(dir, "-1");
+                    }
+                }).start();
             }
             comeBackToVr();
             return;

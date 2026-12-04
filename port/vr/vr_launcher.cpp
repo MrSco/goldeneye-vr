@@ -653,6 +653,87 @@ bool gevrOpenRomPicker()
     return gevrOpenPicker("openRomPicker");
 }
 
+/*
+ * A picture for the FACE page's photos (gevr_photo.h): the platform's picker,
+ * polled. Android: MainActivity.openPhotoPicker copies the pick to
+ * data/photo-pick and writes data/photo-pick.state ("1" or "-1"); without
+ * MainActivity, Klepton's import does the same copy. Elsewhere the PC's
+ * chooser (Windows, Linux, the Apple builds) or the browser's file input
+ * (pc_launcher.cpp, web_launcher.cpp pcPhotoPick*).
+ */
+#ifdef ANDROID
+static int s_photoKlTicket;
+
+extern "C" s32 gevrPhotoPickOpen(void)
+{
+    const std::string dir = dataDir();
+    remove((dir + "/photo-pick").c_str());
+    remove((dir + "/photo-pick.state").c_str());
+    if (!gevrAndroidJava) {
+#ifdef GEVR_NATIVE_SERVICES
+        static int (*imp)(const char *, const char *, const char *);
+        if (!imp) imp = (int (*)(const char *, const char *, const char *))dlsym(RTLD_DEFAULT, "klepton_import_file");
+        if (imp) {
+            s_photoKlTicket = imp("Choose a picture of your face", "jpg,jpeg,png,bmp,gif,webp",
+                                  (dir + "/photo-pick").c_str());
+            vr_log("face: photo picker %s", s_photoKlTicket > 0 ? "asked of Klepton" : "not available");
+            return s_photoKlTicket > 0;
+        }
+#endif
+        vr_log("face: photo picker not available");
+        return 0;
+    }
+    JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
+    jobject activity = (jobject)SDL_AndroidGetActivity();
+    if (env == nullptr || activity == nullptr) return 0;
+    jclass cls = env->GetObjectClass(activity);
+    jmethodID m = env->GetMethodID(cls, "openPhotoPicker", "()V");
+    bool ok = false;
+    if (m != nullptr) {
+        env->CallVoidMethod(activity, m);
+        ok = !env->ExceptionCheck();
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+    vr_log("face: photo picker %s", ok ? "opened" : "failed");
+    return ok;
+}
+
+extern "C" s32 gevrPhotoPickPoll(char *path, s32 size)
+{
+    const std::string dir = dataDir();
+    int state = 0;
+#ifdef GEVR_NATIVE_SERVICES
+    if (s_photoKlTicket > 0) {
+        static int (*st)(int);
+        if (!st) st = (int (*)(int))dlsym(RTLD_DEFAULT, "klepton_import_status");
+        const int k = st ? st(s_photoKlTicket) : -1;
+        if (k == 0) return 0;
+        s_photoKlTicket = 0;
+        state = k == 1 ? 1 : -1;
+    }
+#endif
+    if (state == 0) {
+        FILE *f = fopen((dir + "/photo-pick.state").c_str(), "rb");
+        char buf[8] = "";
+        if (!f) return 0;
+        const size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+        fclose(f);
+        buf[n] = 0;
+        remove((dir + "/photo-pick.state").c_str());
+        state = atoi(buf) == 1 ? 1 : -1;
+    }
+    snprintf(path, (size_t)size, "%s/photo-pick", dir.c_str());
+    return state;
+}
+#else
+extern "C" s32 pcPhotoPickOpen(void);
+extern "C" s32 pcPhotoPickPoll(char *path, s32 size);
+extern "C" s32 gevrPhotoPickOpen(void) { return pcPhotoPickOpen(); }
+extern "C" s32 gevrPhotoPickPoll(char *path, s32 size) { return pcPhotoPickPoll(path, size); }
+#endif
+
 static bool hackHeaderOk(const std::string &path, const char *tag)
 {
     FILE *f = fopen(path.c_str(), "rb");

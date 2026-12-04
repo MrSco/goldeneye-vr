@@ -94,6 +94,7 @@ static uint8_t s_beanNodePrimA;   // prim alpha before a cut-out batch zeroed it
 static float s_beanRoomFogLine[2];
 static unsigned s_beanPaintUploads, s_beanPaintHits;
 extern "C" int gevrStatsPicture(const void *addr, const uint8_t **rgba, int *w, int *h);   // bondview2.c
+extern "C" int gevrPhotoPicture(const void *addr, const uint8_t **rgba, int *w, int *h, uint32_t *version);   // gevr_photo.c
 #include "gevr_bean.h"
 #include "gevr_romlayout.h"
 #include "gevr_oddjobhat.h"
@@ -2368,10 +2369,20 @@ static void import_texture(int i, int tile, bool is_rect) {
     {   // the Show stats readout, drawn as one picture (bondview2.c gevrDrawStatsText)
         const uint8_t *picture = nullptr;
         int pictureW = 0, pictureH = 0;
-        if (gevrStatsPicture(orig_addr, &picture, &pictureW, &pictureH)) {
+        uint32_t pictureVersion = 0;
+        // or a player's photos, or the FACE page's line-up picture (gevr_photo.c)
+        const bool stats = gevrStatsPicture(orig_addr, &picture, &pictureW, &pictureH) != 0;
+        const bool photo = !stats && gevrPhotoPicture(orig_addr, &picture, &pictureW, &pictureH, &pictureVersion);
+        if (stats || photo) {
             TextureCacheKey key = { orig_addr, {}, G_IM_FMT_RGBA, G_IM_SIZ_32b, 0, 0, 0 };
             key.width = (uint32_t)pictureW;
             key.height = (uint32_t)pictureH;
+            // a photo's version is in its key: a changed one is a new upload, whatever draws it
+            // (a head's list, a portrait), its older ones let go
+            key.ext_key = pictureVersion;
+            if (photo && gfx_texture_cache.map.find(key) == gfx_texture_cache.map.end()) {
+                gfx_texture_cache_delete(orig_addr);
+            }
             if (!gfx_texture_cache_lookup(i, key)) {
                 gfx_rapi->upload_texture(picture, (uint32_t)pictureW, (uint32_t)pictureH);
             }

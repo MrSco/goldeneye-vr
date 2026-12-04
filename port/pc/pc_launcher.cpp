@@ -307,6 +307,39 @@ static void pcTakeMainPick(const std::vector<std::string> &files)
 }
 
 /*
+ * A picture for the FACE page's photos (vr_launcher.cpp gevrPhotoPickOpen): the
+ * chooser above, answered at once; the poll hands the answer over. Read where
+ * it is: gevr_photo.c only reads it.
+ */
+static int s_photoPick;            /* 0 none waiting, 1 chosen, -1 cancelled */
+static std::string s_photoPickPath;
+
+extern "C" s32 pcPhotoPickOpen(void)
+{
+#ifdef _WIN32
+    std::wstring file;
+    const PickResult r = pcChooseFile(L"Pictures (JPEG, PNG, BMP, GIF)\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tga\0All files\0*.*\0",
+                                      L"Choose a picture of your face", &file);
+    if (r == PICK_CHOSEN) s_photoPickPath = pcNarrow(file);
+#else
+    std::string file;
+    const PickResult r = pcChooseFile("Choose a picture of your face", "*.jpg *.jpeg *.png *.bmp *.gif *.tga", &file);
+    if (r == PICK_CHOSEN) s_photoPickPath = file;
+#endif
+    s_photoPick = r == PICK_CHOSEN ? 1 : -1;
+    sysLogPrintf(0, "face: photo picker %s", r == PICK_CHOSEN ? "chose a file" : r == PICK_CANCELLED ? "cancelled" : "failed");
+    return r != PICK_FAILED;
+}
+
+extern "C" s32 pcPhotoPickPoll(char *path, s32 size)
+{
+    const int r = s_photoPick;
+    s_photoPick = 0;
+    if (r == 1) snprintf(path, (size_t)size, "%s", s_photoPickPath.c_str());
+    return r;
+}
+
+/*
  * The Quest's file pickers (MainActivity.openRomPicker and friends) copy the
  * chosen file to data/picked*.z64, which the launcher adopts. Here Windows'
  * Open dialog does the same, at once.
