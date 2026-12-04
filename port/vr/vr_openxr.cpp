@@ -1938,6 +1938,8 @@ static void vr_scene_extract_surfaces(XrTime time)
     }
 }
 
+extern "C" int VrHordeHouse;   // vr_settings: Horde's YOUR HOUSE (docs/house-mixed-reality.md)
+
 static void vr_scene_tick(XrTime time)
 {
     if (!g_sceneSupported || !g_vrState.sessionRunning) return;
@@ -1945,6 +1947,11 @@ static void vr_scene_tick(XrTime time)
         if (g_sceneRetryFrames > 0) { g_sceneRetryFrames--; return; }
         // house mode asks for the room too; so does the dump switch (data/gevr_house_scan.txt, checked every 2 s)
         static int s_houseSwitchFrames = 0;
+        // YOUR HOUSE left on: the rooms now, before a Horde host reads them (gevr_house_level.c)
+        if (VrHordeHouse && !gevrHouseScanRequested()) {
+            LOGI("house: Your House is on; asking for the room");
+            gevrHouseRequestScan();
+        }
         if (!gevrHouseScanRequested() && ++s_houseSwitchFrames >= 144) {
             s_houseSwitchFrames = 0;
             if (FILE* f = std::fopen("gevr_house_scan.txt", "rb")) {
@@ -4997,6 +5004,9 @@ extern "C" void gevrVrHeadPosCm(float out[3])
     out[1] = gHeadPos.y;
     out[2] = gHeadPos.z;
 }
+/* the yaw vr_align_with_game_angle adds to the play space: "Your House" keeps the body
+ * yaw 180 degrees from it, so the house lines up with the room (bondview2.c) */
+extern "C" float gevrVrYawOffset(void) { return g_yawOffsetDegrees; }
 extern "C" float gevrVrAspect(void) { return XrAspect; }
 
 // Game units per metre: scales the eye separation (vr_get_eye_view_offset).

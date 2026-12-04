@@ -463,6 +463,7 @@ const char *gevrHmdName(void) { return "desktop"; }
 float gevrVrAspect(void) { return XrAspect; }
 float gevrVrFov(void) { return 90.0f; }
 void gevrVrHeadPosCm(float out[3]) { out[0] = out[1] = out[2] = 0.0f; }
+float gevrVrYawOffset(void) { return 0.0f; }
 void gevrVrHeadQuat(float out[4]) { out[0] = 1.0f; out[1] = out[2] = out[3] = 0.0f; }
 void gevrVrSetWorldScale(float unitsPerMetre) { (void)unitsPerMetre; }
 void gevrVrSnapshotCameraPose(void) { }

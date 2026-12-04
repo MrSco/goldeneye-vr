@@ -18,6 +18,9 @@ s32 gevrHouseSetupFirstWaypoint(void);
  * pad count; 0 with no house. */
 s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpawn, s32 *spawnCount,
                        s32 *insidePads, s32 maxInside, s32 *insideCount);
+/* bondview2.c, Bond is the head: the headset's spot in the house, world cm; 0 when this
+ * is no Your House round or the head is unknown */
+s32 gevrHouseHeadWorld(f32 out[3]);
 /* lv.c, every game tick: the GEVR_HOUSE_WALK test (a guard sent across the house) */
 void gevrHouseTestTick(s32 ticks);
 

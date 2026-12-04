@@ -73,7 +73,11 @@ static const GevrHouse *houseSource(void)
 {
     houseArgs();
     if (s_hasFile) return &s_file;
-    return gevrHouseLive()->roomCount > 0 ? gevrHouseLive() : NULL;
+    if (gevrHouseLive()->roomCount > 0) return gevrHouseLive();
+    /* none yet: ask the headset for its rooms (vr_openxr.cpp's scene pass, a few seconds;
+     * the YOUR HOUSE row shows once they arrive). Elsewhere the request does nothing. */
+    gevrHouseRequestScan();
+    return NULL;
 }
 
 int gevrHouseLevelAvailable(void) { return houseSource() != NULL; }
@@ -161,6 +165,7 @@ int gevrHouseRoomTableSize(int levelRooms)
 }
 
 int gevrHouseLevelLoaded(void) { return s_loaded; }
+int gevrHouseRoundLive(void) { return s_loaded && netRoundHouse(); }
 int gevrHouseLevelIsRoom(int room)
 {
     return s_loaded && room >= s_place.firstRoom && room < s_place.firstRoom + s_place.rooms;

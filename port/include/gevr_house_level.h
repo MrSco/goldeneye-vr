@@ -48,6 +48,8 @@ int  gevrHouseRoomTableSize(int levelRooms);
 
 /* the house went into this level's stan */
 int  gevrHouseLevelLoaded(void);
+/* a Your House round with the house in the level: played over passthrough (vr_mr.cpp) */
+int  gevrHouseRoundLive(void);
 /* room is one of the house's (stan room ids; no BG, no portals) */
 int  gevrHouseLevelIsRoom(int room);
 const GevrHouse *gevrHouseLevelHouse(void);

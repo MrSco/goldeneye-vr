@@ -281,7 +281,13 @@ extern "C" int vr_mr_active(void) {
     return ((g_gevrStereo != 0 || s_specFlat) && vr_mr_mode() != GEVR_MR_OFF) ? 1 : 0;
 }
 
+/* "Your House" (docs/house-mixed-reality.md): a Horde round in the scanned home is
+ * played over the real room, whatever the Diorama and Passthrough rows say */
+extern "C" int gevrHouseRoundLive(void);   /* gevr_house_level.c */
+static int mr_house_round(void) { return g_gevrStereo != 0 && gevrHouseRoundLive(); }
+
 extern "C" int vr_mr_wants_passthrough(void) {
+    if (mr_house_round()) return 1;
     /* Respect the user's Passthrough toggle (VrScreenPassthrough): when on,
      * keep passthrough live in the Diorama and on pause panels; when off,
      * render over a clean black void. */
@@ -289,11 +295,11 @@ extern "C" int vr_mr_wants_passthrough(void) {
 }
 
 extern "C" int vr_mr_needs_transparent_eye(void) {
-    return vr_mr_active();
+    return vr_mr_active() || mr_house_round();
 }
 
 extern "C" int vr_mr_skip_sky(void) {
-    return vr_mr_diorama_active();
+    return vr_mr_diorama_active() || mr_house_round();
 }
 
 extern "C" int vr_mr_diorama_active(void) {

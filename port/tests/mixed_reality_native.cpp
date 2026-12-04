@@ -24,6 +24,9 @@ int VrThirdPerson       = 0;
 int VrScreenPassthrough = 1;
 
 int vr_passthrough_supported(void) { return s_passthrough; }
+/* gevr_house_level.c: a "Your House" Horde round is loaded (test_house_round) */
+static int s_houseRound = 0;
+int gevrHouseRoundLive(void) { return s_houseRound; }
 int vr_headset_class(void) { return s_hmdClass; }
 int gevrVrGripPosePlay(int hand, float pos[3], float quat[4]) {
     if (!s_gripValid || hand < 0 || hand > 1) return 0;
@@ -104,6 +107,27 @@ static void test_window_scrapped() {
     VrMixedReality = GEVR_MR_DIORAMA;
     check(vr_mr_mode() == GEVR_MR_DIORAMA && vr_mr_active() == 1, "The Diorama is unchanged");
     VrMixedReality = GEVR_MR_OFF;
+}
+
+/* "Your House" (docs/house-mixed-reality.md): its Horde round is played over the real
+ * room in the headset, whatever the Diorama and Passthrough rows say, and never flat */
+static void test_house_round() {
+    VrPlayMode = 1;
+    VrMixedReality = GEVR_MR_OFF;
+    VrScreenPassthrough = 0;
+    g_gevrStereo = 1;
+    check(vr_mr_wants_passthrough() == 0 && vr_mr_needs_transparent_eye() == 0 && vr_mr_skip_sky() == 0,
+          "No house round: Stereo VR as it is");
+    s_houseRound = 1;
+    check(vr_mr_wants_passthrough() == 1, "A house round: passthrough, the Passthrough row off");
+    check(vr_mr_needs_transparent_eye() == 1 && vr_mr_skip_sky() == 1, "...a clear eye and no sky");
+    check(vr_mr_active() == 0 && vr_mr_suppress_head_walk() == 0, "...and no Diorama (Bond is the head)");
+    g_gevrStereo = 0;
+    check(vr_mr_wants_passthrough() == 0 && vr_mr_needs_transparent_eye() == 0 && vr_mr_skip_sky() == 0,
+          "...but a flat screen draws it as it is");
+    g_gevrStereo = 1;
+    s_houseRound = 0;
+    VrScreenPassthrough = 1;
 }
 
 static void test_diorama_camera_and_cutaway() {
@@ -1042,6 +1066,7 @@ static void test_spectator_any_screen() {
 int main() {
     test_gating_and_backends();
     test_window_scrapped();
+    test_house_round();
     test_diorama_camera_and_cutaway();
     test_scene_surfaces();
     test_pluck_room_diorama();

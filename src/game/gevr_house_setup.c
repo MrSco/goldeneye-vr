@@ -199,6 +199,20 @@ void gevrHouseSetupLevel(void)
     houseSetupFurniture(pl);
 }
 
+/* Bond is the head (bondview2.c): where the headset is, in the house's world cm. The
+ * scan and the head are both in the play space, and the house went in unrotated
+ * (gevrHouseToWorld), so this is the head's own spot; only in a Your House round. */
+extern int netRoundHouse(void);
+extern int vr_mr_head_play(float out[3]);
+s32 gevrHouseHeadWorld(f32 out[3])
+{
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    float head[3];
+    if (!pl || !netRoundHouse() || !vr_mr_head_play(head)) return 0;
+    gevrHouseToWorld(pl, head, out);
+    return 1;
+}
+
 s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpawn, s32 *spawnCount,
                        s32 *insidePads, s32 maxInside, s32 *insideCount)
 {

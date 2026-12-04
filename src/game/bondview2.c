@@ -714,6 +714,81 @@ static void gevrSoftPlayerCollision(struct coord3d *move_offset)
     move_offset->z += pz;
 }
 
+/*
+ * "Your House" (docs/house-mixed-reality.md): Bond is the head. In a house round in
+ * the headset he stands where the player's head is in the scanned home
+ * (gevr_house_setup.c), placed each tick with no collision to push him, no stick
+ * moves and no turns: the house is the real room, and a wrong scan must never shove
+ * the player. The view lines up with the room while the body yaw stays 180 degrees
+ * from the play space's yaw offset (gevrVrYawOffset; the head's raw X and Z are
+ * negated, a half turn).
+ */
+extern s32 gevrHouseHeadWorld(f32 out[3]);   /* gevr_house_setup.c */
+extern f32 gevrVrYawOffset(void);            /* vr_openxr.cpp */
+static s32 s_gevrHouseHeadSeated;
+static f32 s_gevrHouseHeadLast[3];
+
+static s32 gevrHouseHeadLock(f32 at[3])
+{
+    f32 spare[3];
+    return g_gevrStereo && g_CurrentPlayer != NULL && !g_CurrentPlayer->bonddead
+        && !gevrSpectating() && !gevrCoopLocalDowned()
+        && !(netIsActive() && get_cur_playernum() != netGetLocalSlot())
+        && gevrHouseHeadWorld(at != NULL ? at : spare);
+}
+
+/* MoveBond, after the floor height and before the position fields (as the Dam boat's seat) */
+static void gevrHouseHeadSeat(void)
+{
+    struct player *pl = g_CurrentPlayer;
+    struct StandTile *found;
+    struct coord3d probe;
+    f32 at[3], groundy = 0.0f;
+    s32 incentre = 0;
+
+    if (!gevrHouseHeadLock(at))
+    {
+        s_gevrHouseHeadSeated = FALSE;
+        return;
+    }
+    if (s_gevrHouseHeadSeated)
+    {
+        /* the camera's smoothing takes the step as tracked, as the head walk's (gevr_locomotion.c) */
+        s_gevrPhysicalWalk[0] += at[0] - s_gevrHouseHeadLast[0];
+        s_gevrPhysicalWalk[2] += at[2] - s_gevrHouseHeadLast[2];
+    }
+    else
+    {
+        gevrNotifyTeleport();
+        s_gevrHouseHeadSeated = TRUE;
+        sysLogPrintf(LOG_NOTE, "house: Bond is the head, at %.0f %.0f %.0f", at[0], at[1], at[2]);
+    }
+    s_gevrHouseHeadLast[0] = at[0];
+    s_gevrHouseHeadLast[1] = at[1];
+    s_gevrHouseHeadLast[2] = at[2];
+    pl->field_488.collision_position.f[0] = at[0];
+    pl->field_488.collision_position.f[2] = at[2];
+    pl->speedforwards = 0.0f;
+    pl->speedsideways = 0.0f;
+    probe.x = at[0];
+    probe.y = at[1];
+    probe.z = at[2];
+    found = stanFindGroundAtCyl(&probe, 0.0f, NULL, pl->field_488.current_tile_ptr, &groundy, &incentre);
+    if (found != NULL && incentre)
+    {
+        /* off the scan (a step outside it) he keeps the last tile */
+        pl->field_70 = groundy;
+        pl->stanHeight = groundy;
+        pl->field_7C = 0.0f;
+        if (found != pl->field_488.current_tile_ptr)
+        {
+            pl->field_488.current_tile_ptr = found;
+            bondviewUpdatePlayerRoom(pl);
+            objectivestatusCheckRoomEntered(found->room);
+        }
+    }
+}
+
 void gevrStereoHeadWalk(struct coord3d *move_offset)
 {
     s_gevrPhysicalStep[0] = s_gevrPhysicalStep[1] = s_gevrPhysicalStep[2] = 0;
@@ -759,6 +834,12 @@ void gevrStereoHeadWalk(struct coord3d *move_offset)
     s_gevrLastHead[1] = head[1];
     s_gevrLastHead[2] = head[2];
 
+    /* Your House: placed, not walked (gevrHouseHeadSeat) */
+    if (gevrHouseHeadLock(NULL))
+    {
+        return;
+    }
+
     /* the watch is up: the game is paused, leaning to read it moves nobody */
     if (g_CurrentPlayer->watch_animation_state != 0 ||
         (netIsActive() && g_CurrentPlayer->mpmenuon))
@@ -793,7 +874,8 @@ static f32 gevrStereoHeadHeight(void)
     f32 dy;
 
     if (!g_gevrStereo || !s_gevrHeadValid || vr_mr_suppress_head_walk() ||
-        (netIsActive() && get_cur_playernum() != netGetLocalSlot()))
+        (netIsActive() && get_cur_playernum() != netGetLocalSlot()) ||
+        gevrHouseHeadLock(NULL))   /* Your House: the eye is the head itself */
     {
         return 0.0f;
     }
@@ -2459,6 +2541,11 @@ void gevrStereoFrame(s32 inlevel)
             s_gevrSnapArmed = TRUE;
         }
         s_gevrBaseYaw = gevrWrapDegrees(s_gevrBaseYaw);
+        /* Your House: no turning; the house keeps lined up with the room (gevrHouseHeadSeat) */
+        if (gevrHouseHeadLock(NULL))
+        {
+            s_gevrBaseYaw = gevrWrapDegrees(gevrVrYawOffset() + 180.0f);
+        }
 
         /* Pausing stops body movement, but never the six-degree head pose.
          * Keep this view offset separate from the collision/replicated body. */
@@ -8095,7 +8182,10 @@ static void gevrStereoApplyHead(void)
     }
 
     /* Anything else that turned the player since (a teleport, a scripted facing) turns the body. */
-    s_gevrBaseYaw = gevrWrapDegrees(s_gevrBaseYaw + (g_CurrentPlayer->vv_theta - s_gevrLastTheta));
+    if (!gevrHouseHeadLock(NULL))   /* Your House: the body never turns from the room */
+    {
+        s_gevrBaseYaw = gevrWrapDegrees(s_gevrBaseYaw + (g_CurrentPlayer->vv_theta - s_gevrLastTheta));
+    }
 
     /*
      * In the tank (issue #28) the tank code sets vv_theta itself every tick
@@ -13374,10 +13464,16 @@ void bondviewUpdatePlayerCollisionPositionFields(void)
          * now (bondviewUpdateCameraMatrices' caller), the duck being in here.
          */
         f32 duck = gevrStereoHeadHeight();
+        f32 head[3];
 
         if (duck < 0.0f)
         {
             phi_f0 += duck;
+        }
+        /* Your House: the eye is the real head, over the real floor (gevrHouseHeadSeat) */
+        if (gevrHouseHeadLock(head))
+        {
+            phi_f0 = head[1] - g_CurrentPlayer->field_70;
         }
     }
 #endif
@@ -17301,6 +17397,7 @@ void MoveBond(s8 stick_x, s8 stick_y, u16 buttons, u16 oldbuttons)
     bondviewUpdatePlayerY(use_stanHeight, sp390);
 #ifdef GEVR
     gevrDamBoatApplySeat();
+    gevrHouseHeadSeat();   /* Your House: Bond is the head */
 #endif
     bondviewUpdatePlayerCollisionPositionFields();
     bondviewUpdatePlayerCollisionBounds();
