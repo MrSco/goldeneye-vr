@@ -63,8 +63,12 @@ Music row, the host's SOUNDTRACK: the level's own, Random, or one of GoldenEye's
 page's Head and Outfit over the character, a 3D preview, the look in the lobby
 slot and NET_MSG_LOBBY_LOOK), photos on the head and portrait (FACE's Front and
 Side photo; synced by Drive and iCloud) and over the match connection
-(NET_MSG_LOBBY_PHOTO, 74), Others' faces Show/Hide. Next: delete the launcher
-frame (docs/in-game-launcher.md step 5).
+(NET_MSG_LOBBY_PHOTO, 74), Others' faces Show/Hide, and no launcher frame:
+Add your ROM is the one screen before the game; its questions (the crash
+report, the save check, a failed campaign, an unranked run's START) are asked
+in the panel at the title; vr_launcher.cpp is vr_menus.cpp. Next: the web page
+down to ROM + PLAY, then Google Drive sync on the web (in-game-launcher.md
+step 5).
 
 **Not headset-verified in 0.5.34:** the VR spectator's beam, statue hold and
 arms (the arm has one open pose, no grip curl; Bean's HD arm may keep the
@@ -111,7 +115,7 @@ the room Diorama on a Quest 2, gesture throws by a real arm.
 - gevr_player.json sits in external app storage on Android.
 - SteamVR through Virtual Desktop: the left Menu tap also opens SteamVR's
   dashboard; no curved screen there.
-- iOS: no Steam Audio, no LAN discovery, "Restart to launcher" closes the app.
+- iOS: no Steam Audio, no LAN discovery, the panel's "Close the game" closes the app.
 - Older: #216, #164, #161-#163, #95, bots on a client, #88 at 5+ headsets,
   Runway autoguns after a timed mine, #30 water lines, #85 Egypt door.
 

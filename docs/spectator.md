@@ -207,6 +207,6 @@ show a pad's binds in its own names too.
   match, then its READY and START bring it back into play; screenshots of both kept
   with `--keep`.
 - `port/tests/test_pc_keybinds.py`: the pause's binds pages fit with either table.
-- `port/tests/test_launcher_frame.py`: Controls > Spectating fits without scrolling.
+- `port/tests/test_options_fit.py`: Controls > Spectating fits Options in the in-game panel without scrolling.
 - Live: two hidden PC copies on the loopback (a bot deathmatch host and a
   spectator) with scripted clicks and keys and screenshots.

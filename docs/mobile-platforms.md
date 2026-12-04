@@ -150,7 +150,7 @@ Shared pieces every new target reuses, in the order PC creates them:
   same virtual controller that `port/src/input.c` (SDL2 GameController, 27
   call sites) already reads.
 - The C services layer (below), which replaces `gevrJavaCommand` /
-  `gevrJavaString` in `vr_launcher.cpp` 505-560.
+  `gevrJavaString` in `vr_menus.cpp` 505-560.
 
 ## Per target
 
@@ -420,7 +420,7 @@ services; **new** = needs work here; **n/a**.
 
 Today the launcher talks to Java over one-line commands (`lobbyCommand`,
 `lobbyEvent`, `modsCommand`, `modsStatus`, `reportCommand`, `reportStatus`,
-`updaterCommand`, `updaterStatus`, `friendsCommand`; `vr_launcher.cpp`
+`updaterCommand`, `updaterStatus`, `friendsCommand`; `vr_menus.cpp`
 505-560 and call sites). The dedicated server already replaces Java with
 pipes to `tools/gevr_lobby_bridge.py` using the same lines
 (`port/server/server_lobby.c` header). Keep the line protocol and move the
@@ -484,7 +484,7 @@ crash/log upload". Do it once, in P3, with the backends above in mind.
     (every older client) is let through, as the host's own check does.
   - The game sends them: `create|...|vrOnly`, `refresh|...|vrOnly`,
     `list|version|inputClass`, `join|code|version|inputClass`
-    (`vr_launcher.cpp`, `LobbyClient.java`, `pc_lobby.cpp`).
+    (`vr_menus.cpp`, `LobbyClient.java`, `pc_lobby.cpp`).
   - Flat players (2026-11-10, Worker version ea914842, also backwards
     compatible): the heartbeat takes `flatPlayers` (0 to `players`; without
     it the last count stays, lowered to `players`), the reads return it,
@@ -518,7 +518,7 @@ crash/log upload". Do it once, in P3, with the backends above in mind.
     games with any button-reload player. A button-reload player never sees "Hand reload
     only" games. Each game's note says "hand reload only" or "N button reload".
   - Online, the game sends `reload|handOnly|buttonPlayers` with the heartbeat
-    (`vr_launcher.cpp`, `LobbyClient.java`, `pc_lobby.cpp`). The dedicated server sends it
+    (`vr_menus.cpp`, `LobbyClient.java`, `pc_lobby.cpp`). The dedicated server sends it
     through `gevr_lobby_bridge.py`. The lobby service keeps and lists `handReloadOnly` and
     `buttonPlayers` (-1 until the host says). On LAN, the beacon gets a tail tagged 'R'.
 - **Aim data:**

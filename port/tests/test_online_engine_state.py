@@ -1,4 +1,4 @@
-"""The online engine's hold on a session (port/vr/vr_launcher.cpp): whatever makes the
+"""The online engine's hold on a session (port/vr/vr_menus.cpp): whatever makes the
 Online folder show a join under way (gevrOnlineJoining) is let go by one step,
 gevrMpForgetSession, and every way a session ends comes through it: a disconnect,
 Cancel, and a session stopped (a match left, a host migration given up). A migration
@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
-src = (root / 'port/vr/vr_launcher.cpp').read_text(encoding='utf-8')
+src = (root / 'port/vr/vr_menus.cpp').read_text(encoding='utf-8')
 
 
 def function(signature):

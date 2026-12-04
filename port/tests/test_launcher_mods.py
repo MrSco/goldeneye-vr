@@ -2,7 +2,7 @@
 from pathlib import Path
 import shutil, subprocess, tempfile
 root = Path(__file__).resolve().parents[2]
-source = (root / 'port/vr/vr_launcher.cpp').read_text()
+source = (root / 'port/vr/vr_menus.cpp').read_text()
 start = source.index('struct ModPack {')
 end = source.index('// Names: printable ASCII', start)
 page = source[start:end]

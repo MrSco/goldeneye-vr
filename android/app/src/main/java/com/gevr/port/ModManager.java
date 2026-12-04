@@ -23,7 +23,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * The launcher's Mods page (port/vr/vr_launcher.cpp, through
+ * The launcher's Mods page (port/vr/vr_menus.cpp, through
  * MainActivity.modsStatus and MainActivity.modsCommand): fan-made texture
  * packs, downloaded when the player asks (from their authors' site, or our
  * GitHub fork for the AI-filled one) and
@@ -145,7 +145,7 @@ final class ModManager {
                 16626L, "MrSco/goldeneye-vr-mods", "oddjob-hat-", "oddjob-hat-", ".zip", "oddjob_hat.bin"),
     };
 
-    // Per-pack states the launcher shows (vr_launcher.cpp keeps the same names).
+    // Per-pack states the launcher shows (vr_menus.cpp keeps the same names).
     static final String NONE = "none";
     static final String DOWNLOADING = "downloading";
     static final String INSTALLING = "installing";

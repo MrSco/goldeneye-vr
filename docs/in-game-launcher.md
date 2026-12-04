@@ -66,14 +66,14 @@ and options live in the game's menus. One release at the end.
    `tools/gevr_fit_playtest.py` plays it.
 5. Boot into the game, then delete the launcher.
    - **Done: the boot.** Every platform boots to the title; the launcher opens
-     only for what still needs it (`vr_launcher.cpp` launcherWanted): no
+     only for what still needs it (`vr_menus.cpp` launcherWanted): no
      good ROM, a restart back to it (`gevr_resume.h`, the panel's Back to
      launcher), a crash report to offer, a newer save on another device (the
      START save check, run at boot, asks only then), or `--launcher`.
      `port/tests/test_boot_straight.py` plays each.
    - **Done: Options.** The file select's top right (`front.c`,
      gevrOnOptions) opens the in-game panel, which at the title draws the
-     launcher's tabs but Online (`vr_launcher.cpp` gevrOptionsDraw, the one
+     launcher's tabs but Online (`vr_menus.cpp` gevrOptionsDraw, the one
      page dispatch gevrOptionsPage both call). Options > Mods has the
      campaign and its hack ROMs (gevrCampaignCombo, gevrCampaignsTick,
      shared with the START row).
@@ -83,7 +83,7 @@ and options live in the game's menus. One release at the end.
      (`gevrRestartTo(GEVR_RESUME_OPTIONS)`); the new run opens at the file
      select with Options open.
    - **Done: the online engine.** The launcher's online tick is
-     `gevrOnlineTick` (`vr_launcher.cpp`): the lobby service's events, the
+     `gevrOnlineTick` (`vr_menus.cpp`): the lobby service's events, the
      list, Quick Play, hosting, a join by code, friends' joins, the web
      page's ?join/?watch and the ICE exchange. The launcher's pages and the
      game drive the same one (`port/include/gevr_online.h`); at the title
@@ -402,12 +402,37 @@ and options live in the game's menus. One release at the end.
      many seeds), `test_mpmusic_tracks.py` (the list is exactly the pool,
      each once, named), `test_mpmusic_play.py` (Practice on Bunker II with
      Citadel, Random and the level's own: the track that really starts).
-   - **Next:** delete the launcher frame; Head and Outfit (6a), the photos
-     (6b) and photos over the match connection (6c) are done.
-   - Then delete the launcher frame (what remains: Add your ROM and the
-     save check's question), rename the rest of `vr_launcher.cpp`.
-   - Not yet in the game: the unranked warning at START (ghost race, the
-     speedrun timer), the failed-campaign note, the crash report offer.
+   - **Done: the launcher frame deleted (2026-12-04).**
+     - Add your ROM (decision 5) is the one screen before the game, only
+       while there is no good ROM: the ROM box and PLAY under it. Its
+       tabs, Online page, START row, friends sidebar and update line are
+       gone. `vr_launcher.cpp` is `vr_menus.cpp` (the online engine,
+       Options' pages, the notices, Add your ROM).
+     - What it asked is asked in the panel at the title (stage 90), one
+       notice at a time, in place of Options (`gevrTitleNoticeDraw`):
+       the crash report offer, a newer save elsewhere (the save check,
+       asked at boot; closing keeps this one), a campaign that failed to
+       load (`gevr_campaign_failed.txt` in the base folder), and Options'
+       Send debug log. B or Resume lets a notice go. Logs: "notice: the
+       campaign failed", "notice: closed", "notice: answered".
+     - The unranked warning (ghost race or the speedrun timer with a rule
+       that doesn't count): the solo briefing's START asks it in the panel
+       (`front.c`, `gevrUnrankedAsk`); "Start anyway" or "Turn off and
+       start" starts the mission, B stays at the briefing.
+     - The update line and Send debug log sit under Options' pages. The
+       panel's header says "Options"; its leave button in a mission is
+       "Back to title" (a restart to the title, `GEVR_RESUME_TITLE`).
+       Leaving a match goes back to Multiplayer's folder, couch co-op too.
+     - Tests: `test_boot_straight.py` (c: a restart to the title; h: a
+       failed campaign's notice opens the panel, B lets it go, the file is
+       used up; i: the briefing's START asks twice with Ghost race and
+       Teleport on, B stays, and with the original rules it starts with
+       nothing asked), `test_options_fit.py` (was `test_launcher_frame`:
+       every Options page in the panel, 98 in seven states, and the bar
+       under them; it found Spectating, Game rules and Cheats 15 px too
+       tall and a long update note under Send debug log, both fixed).
+   - **Next:** the web page down to ROM + PLAY (decision 6), then sync on
+     the web (step 7).
 6. **Custom characters and photos** (decision 7; GE32's FACE, HEAD and
    OUTFIT pages, from the owner's screenshots). A player's *look* is an
    outfit and a head on top of their character: "Outfit: Custom" and

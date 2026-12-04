@@ -32,7 +32,7 @@ namespace {
 
 ImGuiContext *s_imgui;
 
-/* the game's own gold, the menus' (vr_launcher.cpp gold) */
+/* the game's own gold, the menus' (vr_menus.cpp gold) */
 const ImU32 kGold = IM_COL32(244, 204, 74, 255);
 const ImU32 kWhite = IM_COL32(240, 240, 236, 255);
 const ImU32 kDim = IM_COL32(170, 172, 176, 255);

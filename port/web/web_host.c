@@ -100,7 +100,7 @@ static void webKey(SDL_Keycode sym, SDL_Scancode code)
 }
 
 /* app.js: what the page's field typed, as SDL's own keyboard would send it to the game's
- * text boxes and the panels' (input.c, vr_launcher.cpp keyboardWatch): Backspace so many
+ * text boxes and the panels' (input.c, vr_menus.cpp keyboardWatch): Backspace so many
  * times, then the text, then key 1 Return or 2 Escape */
 EMSCRIPTEN_KEEPALIVE void gevrWebType(const char *text, int backspaces, int key)
 {

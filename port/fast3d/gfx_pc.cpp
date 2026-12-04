@@ -2004,7 +2004,7 @@ extern "C" int gevrTexpackToggle(void) {
 }
 
 /*
- * The launcher's Start (vr_launcher.cpp), once the pack is chosen: index it
+ * The launcher's Start (vr_menus.cpp), once the pack is chosen: index it
  * while the game boots. Started at the first frame on a low-priority thread,
  * the index was ready only around the file select, and clearing the texture
  * cache then to look everything up again was a visible hitch (user).
@@ -6647,7 +6647,7 @@ extern "C" void gfx_sdl_get_mirror_dimensions(int* w, int* h);
 #ifdef GEVR_PCVR
 extern "C" void gfx_sdl_mirror_present(void);   // gfx_sdl2.cpp: the mirror window's events, toolbar and swap
 
-// The in-VR launcher's frames (vr_launcher.cpp): the mirror window, as the game's frames update it
+// The in-VR launcher's frames (vr_menus.cpp): the mirror window, as the game's frames update it
 extern "C" void gfx_pc_mirror_frame(void)
 {
     int mw = 0, mh = 0;

@@ -1,6 +1,6 @@
 /* What the settings table (port/src/gevr_settings.c) reads, stubbed: the
  * goldeneye-vr.ini globals, the headset's answers and the net layer's. For
- * one test file each (settings_table_native.c, launcher_frame_native.cpp);
+ * one test file each (settings_table_native.c, options_fit_native.cpp);
  * port/tests/settings_stub_dir.py writes the net headers it includes. */
 #ifndef GEVR_SETTINGS_TABLE_STUBS_H
 #define GEVR_SETTINGS_TABLE_STUBS_H

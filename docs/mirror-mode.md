@@ -92,7 +92,6 @@ built through the project's installed Android toolchain.
 ```sh
 python3 port/tests/test_mirror_mode.py
 python3 port/tests/test_romlayout.py
-python3 port/tests/test_launcher_start_row.py
 python3 port/tests/test_campaign_progression.py
 python3 port/tests/test_room_heap.py
 python3 port/tests/test_vr_display.py

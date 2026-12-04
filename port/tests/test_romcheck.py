@@ -187,7 +187,7 @@ typedef int32_t s32;
             blob = compressed(b"test")
             assert len(blob) <= file.size
             rom[file.offset:file.offset + len(blob)] = blob
-    launcher = (ROOT / "port/vr/vr_launcher.cpp").read_text()
+    launcher = (ROOT / "port/vr/vr_menus.cpp").read_text()
     probe = build_probe(directory, launcher, "probe")
     path = directory / "synthetic.z64"
     error = C.create_string_buffer(256)
@@ -217,7 +217,7 @@ typedef int32_t s32;
     check(damaged_later, 0)
     print("launcher: synthetic valid USA z64/v64/n64 accepted; damaged and malformed assets rejected")
     if verify_baseline:
-        baseline = subprocess.check_output(["git", "show", "869d9b8:port/vr/vr_launcher.cpp"],
+        baseline = subprocess.check_output(["git", "show", "869d9b8:port/vr/vr_menus.cpp"],
                                            cwd=ROOT, text=True)
         old_probe = build_probe(directory, baseline, "baseline")
         path.write_bytes(damaged)

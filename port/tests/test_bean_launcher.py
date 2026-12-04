@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-source = (ROOT / "port/vr/vr_launcher.cpp").read_text()
+source = (ROOT / "port/vr/vr_menus.cpp").read_text()
 start = source.index("static std::vector<std::string> gevrSplit(")
 end = source.index("// Names: printable ASCII", start)
 page = source[start:end].replace("ImGui::RadioButton(", "radio(").replace("ImGui::Button(label)", "download(label)")

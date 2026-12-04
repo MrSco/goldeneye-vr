@@ -492,7 +492,7 @@ if(GEVR_MOBILE)
   list(APPEND SRC_PORT_CXX
     "${CMAKE_SOURCE_DIR}/port/vr/vr_settings.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_screen.cpp"
-    "${CMAKE_SOURCE_DIR}/port/vr/vr_launcher.cpp"
+    "${CMAKE_SOURCE_DIR}/port/vr/vr_menus.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_friends.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_ghosts.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_discord.cpp"
@@ -523,7 +523,7 @@ if(GEVR_PC)
   list(APPEND SRC_PORT_CXX "${CMAKE_SOURCE_DIR}/port/vr/vr_screen.cpp")
   # the Quest's launcher and friends list in the window (port/pc/pc_launcher.cpp)
   list(APPEND SRC_PORT_CXX
-    "${CMAKE_SOURCE_DIR}/port/vr/vr_launcher.cpp"
+    "${CMAKE_SOURCE_DIR}/port/vr/vr_menus.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_friends.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_ghosts.cpp"
     "${CMAKE_SOURCE_DIR}/port/vr/vr_discord.cpp"

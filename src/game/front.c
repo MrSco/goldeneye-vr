@@ -10149,6 +10149,16 @@ void interface_menu0A_briefing(void)
     set_item_visibility_in_objinstance(walletinst[0], SW_OHMSS, 1);
     set_item_visibility_in_objinstance(walletinst[0], SW_CLASSIFIED, 1);
     frontUpdateControlStickPosition();
+#ifdef GEVR
+    {
+        /* a ghost-race or speedrun run that won't count: asked first, in the panel
+         * (vr_menus.cpp gevrUnrankedAsk; the launcher's START asked it before) */
+        extern int gevrUnrankedAsk(void);
+        extern int gevrUnrankedGo(void);
+        if (gevrUnrankedGo()) tab_next_selected = TRUE;
+        else if (tab_next_selected && gevrUnrankedAsk()) tab_next_selected = FALSE;
+    }
+#endif
     if (tab_next_selected)
     {
         frontChangeMenu(MENU_RUN_STAGE, TRUE);

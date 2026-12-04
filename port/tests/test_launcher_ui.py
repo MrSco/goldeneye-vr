@@ -3,7 +3,7 @@ from pathlib import Path
 import shutil, subprocess, tempfile
 root=Path(__file__).resolve().parents[2]
 out=Path(tempfile.gettempdir())/"gevr-launcher-ui-test.exe"
-launcher=(root/'port/vr/vr_launcher.cpp').read_text(encoding='utf-8')
+launcher=(root/'port/vr/vr_menus.cpp').read_text(encoding='utf-8')
 fixture=(root/'port/tests/launcher_ui_native.cpp').read_text(encoding='utf-8')
 generated=Path(tempfile.gettempdir())/'gevr-launcher-ui-test.cpp'
 generated.write_text(fixture,encoding='utf-8')
@@ -19,21 +19,10 @@ def function(signature):
         depth+=(launcher[end]=='{')-(launcher[end]=='}');end+=1
     return launcher[start:end]
 
-# the Host page (Game, Advanced) and the Favorites page: the match itself is set up in the game
-# (docs/in-game-match-setup.md), so no match, roster or co-op rules pages are left to check
-launcher_host=launcher[launcher.index('void gevrMultiplayerPage('):launcher.index('/* The launcher is no longer pumping')]
-for gone in ('BeginTabItem("Match")','BeginTabItem("Lobby")','gevrLobbyRoster','"Ready"','"Start Hosting"','loadoutRows'):
-    assert gone not in launcher, gone+': the in-game setup replaced it'
-assert 'BeginTabItem("Game")' in launcher_host and 'BeginTabItem("Advanced")' in launcher_host
-# Host: hosting and into the match, the one helper the game's Online folder calls too (gevrOnlineHost)
-assert 'ImGui::Button("Host"' in launcher_host and 'gevrMpHost(startMatch);' in launcher_host
+# no Online page before the game: the match is set up and hosted in the game's Multiplayer
+# folder (docs/in-game-match-setup.md, docs/in-game-launcher.md), which calls the one helper
+for gone in ('gevrMultiplayerPage', 'BeginTabItem("Match")', 'BeginTabItem("Lobby")', 'gevrLobbyRoster', '"Ready"',
+             '"Start Hosting"', 'loadoutRows', 'gevrLauncherStartRow'):
+    assert gone not in launcher, gone + ': the in-game setup replaced it'
 assert 'gevrMpStartHosting();\n    gevrMpLaunch(startMatch);' in function('static void gevrMpHost(')
-fixture=(root/'port/tests/launcher_compact_native.cpp').read_text(encoding='utf-8')
-generated.write_text(fixture.replace('/* INSERT_OPTIONS */','\n'.join(function(signature) for signature in
-    ('static void gevrMovementSpeedOptions(bool', 'static void gevrMatchLiveOptions() {', 'static void gevrHostAdvancedOptions(',
-     'static void gevrFavoriteOptions(', 'static void gevrHostLobbyOptions('))),encoding='utf-8')
-obj=Path(tempfile.gettempdir())/'gevr-launcher-net-match.o'
-subprocess.run([shutil.which('gcc') or 'gcc','-O2','-D_LANGUAGE_C','-Wno-builtin-declaration-mismatch','-I.','-Iport/include','-Iinclude','-Isrc',
-                '-c','port/src/net/net_match.c','-o',str(obj)],cwd=root,check=True)
-subprocess.run(args[:-2]+['-Iport/src/net',str(obj),'-o',str(out)],cwd=root,check=True)
-subprocess.run([str(out)],cwd=root,check=True)
+assert 'extern "C" void gevrOnlineHost(void) { gevrMpHost(s_onlineStart); }' in launcher

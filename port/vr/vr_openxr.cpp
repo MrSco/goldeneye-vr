@@ -508,7 +508,7 @@ static float g_sessionRefreshPreference = 0.0f;
  */
 extern int VrRefreshRate;
 static void vr_request_refresh_rate(void);
-/* the launcher's Start (vr_launcher.cpp): the session began before it was shown */
+/* the launcher's Start (vr_menus.cpp): the session began before it was shown */
 extern "C" void vr_apply_refresh_rate(void) { vr_request_refresh_rate(); }
 static bool vr_cache_refresh_rates(void)
 {
@@ -2240,7 +2240,7 @@ static void vr_spacewarp_create(void)
     if (wanted) vr_spacewarp_make();
 }
 
-/* vr_launcher.cpp: the toggle is offered where the runtime has the extension. */
+/* vr_menus.cpp: the toggle is offered where the runtime has the extension. */
 extern "C" int vr_spacewarp_supported(void)
 {
     return g_spaceWarpSupported && use_multiview && g_spaceWarpWidth >= 16 && g_spaceWarpHeight >= 16;
@@ -4109,7 +4109,7 @@ extern "C" bool vr_screen_present(unsigned int srcArrayTex, int w, int h)
     return vr_screen_present_common(srcArrayTex, false, w, h);
 }
 
-// The same from a plain 2D texture (the in-VR launcher, vr_launcher.cpp).
+// The same from a plain 2D texture (the in-VR launcher, vr_menus.cpp).
 extern "C" bool vr_screen_present_tex2d(unsigned int srcTex, int w, int h)
 {
     return vr_screen_present_common(srcTex, true, w, h);
@@ -4859,7 +4859,7 @@ extern "C" float gevrVrAspect(void) { return XrAspect; }
 // Game units per metre: scales the eye separation (vr_get_eye_view_offset).
 extern "C" void gevrVrSetWorldScale(float unitsPerMetre) { vr_world_scale = unitsPerMetre; }
 
-/* vr_launcher.cpp: Anti-aliasing is offered where the driver can multisample
+/* vr_menus.cpp: Anti-aliasing is offered where the driver can multisample
  * the multiview eye images. */
 #ifdef GEVR_XR_ES
 extern "C" int vr_eye_msaa_supported(void) { return use_multiview && pfnFramebufferTextureMultisampleMultiviewOVR != nullptr; }

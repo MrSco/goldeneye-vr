@@ -1783,7 +1783,7 @@ uint8_t netGetLobbyStage(void) {
 
 uint8_t netGetLobbyWeaponSet(void) {
     const NetMatchConfig *c = netListedConfig();
-    /* co-op lists its difficulty here, Horde its map (vr_launcher.cpp listedGameLabel) */
+    /* co-op lists its difficulty here, Horde its map (vr_menus.cpp listedGameLabel) */
     return c->mode == NET_MODE_COOP ? c->difficulty : c->mode == NET_MODE_HORDE ? c->stage : c->weapon_set;
 }
 
@@ -2202,7 +2202,7 @@ static uint8_t netLocalInputClass(void) {
 #endif
 }
 
-/* The same for the lobby service (vr_launcher.cpp): a flat player's list leaves
+/* The same for the lobby service (vr_menus.cpp): a flat player's list leaves
  * out "VR players only" games, and the Worker refuses its join to one. */
 int gevrNetLocalInputClass(void) { return netLocalInputClass(); }
 
@@ -7327,7 +7327,7 @@ void netMigrationGiveUp(void) {
 
 /*
  * The host is gone mid-match. The lowest remaining slot takes over; the
- * others look for it (vr_launcher.cpp gevrLobbyGameTick rejoins through the
+ * others look for it (vr_menus.cpp gevrLobbyGameTick rejoins through the
  * same internet lobby or the LAN beacon under the same name). Alone, the
  * survivor hosts the warmup.
  */

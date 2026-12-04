@@ -949,14 +949,14 @@ static void gevrCheatProbe(s32 inlevel)
             sysSleep(70000000);
             continue;
         }
-        /* "relaunch": the menu-hold restart into the launcher (issue #16) */
+        /* "relaunch": the menu-hold restart, back to the title (issue #16) */
         if (strcasecmp(word, "relaunch") == 0)
         {
-            extern void gevrRestartToLauncher(void);
+            extern void gevrRestartToTitle(void);
 
             fclose(fp);
             unlink(path);
-            gevrRestartToLauncher();
+            gevrRestartToTitle();
             return;
         }
         /* "ghostsave": keep the run so far as this mission's ghost (gevr_ghost.c) */

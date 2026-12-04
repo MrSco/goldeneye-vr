@@ -3,7 +3,7 @@
  * Quest's android/app/src/main/java/com/gevr/port/ModManager.java and
  * ModArchive.java.
  *
- * The launcher (port/vr/vr_launcher.cpp) reads modsStatus and sends
+ * The launcher (port/vr/vr_menus.cpp) reads modsStatus and sends
  * modsCommand through pc_services.cpp, as it reaches MainActivity on the Quest:
  *
  *   status: one line per pack, id \t title \t by \t site \t version \t size MB \t

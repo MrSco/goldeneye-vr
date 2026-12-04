@@ -18,22 +18,27 @@ struct GevrPanelView {
     char status[128] = "";       // under it: the difficulty, or the match's state
     char note[128] = "";         // what leaving costs ("... does not save this mission.")
     bool online = false;         // leaving says goodbye to the match
+    bool menus = false;          // at the title (Options, a notice): no mission to leave
     bool touchLayout = false;    // a touch screen: "Edit touch layout" (flat_touch.cpp)
     GevrPauseGaugeVertex gauges[92]{};
     GevrPauseRadarView radar{};
     GevrSettingsApi settings;    // the VR settings: the table, or a test's rows
     // Options at the file select (docs/in-game-launcher.md): every setting, the
-    // launcher's tabs but Online (vr_launcher.cpp gevrOptionsDraw), in place of
+    // launcher's tabs but Online (vr_menus.cpp gevrOptionsDraw), in place of
     // the in-game sections; null in a mission or a match
     void (*drawOptions)(float footerH) = nullptr;
+    // a question the game asks at the title (vr_menus.cpp gevrTitleNoticeDraw: a crash
+    // report, a newer save, a failed campaign, a run that won't count): drawn in place of
+    // the settings; it returns 0 once answered
+    int (*drawNotice)(void) = nullptr;
 };
 struct GevrPanelUi {
-    bool focusLauncher = true;   // hold Menu then A still goes back to the launcher
+    bool focusLeave = true;      // hold Menu then A still leaves (the mission, the match)
     int openSection = -1;        // >= 0: bring that tab up on the next frame (the layout test's)
 };
 // HD textures is the Mods/Fun tab's row now, and Reset sound (#229's crunchy sound) is gone
 // with the bug (owner, 2026-11-23)
-enum { GEVR_PANEL_NONE, GEVR_PANEL_RESUME, GEVR_PANEL_LAUNCHER, GEVR_PANEL_TOUCH_LAYOUT };
+enum { GEVR_PANEL_NONE, GEVR_PANEL_RESUME, GEVR_PANEL_LEAVE, GEVR_PANEL_TOUCH_LAYOUT };
 
 inline int gevrDrawPanelWindow(const GevrPanelView &v, GevrPanelUi &ui, ImTextureID icon = 0) {
     int action = GEVR_PANEL_NONE;
@@ -48,9 +53,10 @@ inline int gevrDrawPanelWindow(const GevrPanelView &v, GevrPanelUi &ui, ImTextur
     // The VR settings, a tab per section, across the whole surface.
     ImGui::SetCursorPos(ImVec2(18, 112));
     ImGui::BeginChild("##panel-settings", ImVec2(1244, 700));
-    if (v.drawOptions) {
-        ImGui::TextColored(gold, "OPTIONS");
-        v.drawOptions(0.0f);
+    if (v.drawNotice) {
+        if (!v.drawNotice()) action = GEVR_PANEL_RESUME;
+    } else if (v.drawOptions) {
+        v.drawOptions(0.0f);   // "Options" in the header: its tabs take the whole height
     } else {
 #ifdef GEVR_FLAT
         ImGui::TextColored(gold, "SETTINGS");
@@ -73,25 +79,29 @@ inline int gevrDrawPanelWindow(const GevrPanelView &v, GevrPanelUi &ui, ImTextur
     ImGui::Separator();
     ImGui::SetCursorPos(ImVec2(18, 886));
     if (ImGui::Button("Resume", ImVec2(244, 52))) action = GEVR_PANEL_RESUME;
+    if (v.menus) {   // at the title there is nothing to go back to: no leave button
+        ImGui::End();
+        return action;
+    }
     ImGui::SetCursorPos(ImVec2(948, 886));
     ImGui::PushStyleColor(ImGuiCol_Text, bad);
 #ifdef GEVR_IOS
-    // an iOS app cannot start itself again: going back to the launcher closes it
+    // an iOS app cannot start itself again: leaving the mission closes it
     const char *leaveBtn = v.online ? "Leave and close" : "Close the game";
     const char *confirmTitle = v.online ? "Leave and close?" : "Close the game?";
     const char *confirmBtn = v.online ? "Leave" : "Close";
 #else
-    const char *leaveBtn = v.online ? "Leave match" : "Back to launcher";
-    const char *confirmTitle = v.online ? "Leave session?" : "Return to launcher?";
-    const char *confirmBtn = v.online ? "Leave" : "Return";
+    const char *leaveBtn = v.online ? "Leave match" : "Back to title";
+    const char *confirmTitle = v.online ? "Leave session?" : "Back to the title?";
+    const char *confirmBtn = v.online ? "Leave" : "Leave mission";
 #endif
     if (ImGui::Button(leaveBtn, ImVec2(314, 52))) ImGui::OpenPopup(confirmTitle);
     ImGui::PopStyleColor();
-    if (ui.focusLauncher) { ImGui::SetItemDefaultFocus(); ImGui::SetKeyboardFocusHere(-1); ui.focusLauncher = false; }
+    if (ui.focusLeave) { ImGui::SetItemDefaultFocus(); ImGui::SetKeyboardFocusHere(-1); ui.focusLeave = false; }
     const char *confirmMsg = v.online
         ? "Disconnect from this match?"
-        : (v.note[0] ? v.note : "Return to the launcher?");
-    if (gevrConfirmModal(confirmTitle, confirmMsg, confirmBtn) == 1) action = GEVR_PANEL_LAUNCHER;
+        : (v.note[0] ? v.note : "Leave this mission for the title?");
+    if (gevrConfirmModal(confirmTitle, confirmMsg, confirmBtn) == 1) action = GEVR_PANEL_LEAVE;
     ImGui::End();
     return action;
 }

@@ -110,7 +110,7 @@ static inline s16 gevrPhotoTexel(f32 u)
     return (s16)(s < -32000.0f ? -32000.0f : s > 32000.0f ? 32000.0f : s);
 }
 
-/* the platform's picker for a picture (vr_launcher.cpp): 1 opened (or answered
+/* the platform's picker for a picture (vr_menus.cpp): 1 opened (or answered
  * at once), 0 none here; the poll: 0 still open, 1 chosen (path: the file to
  * read), -1 none chosen or it failed */
 s32 gevrPhotoPickOpen(void);

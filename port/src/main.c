@@ -583,7 +583,7 @@ int main(int argc, const char **argv)
 #endif
 #if defined(ANDROID) || defined(GEVR_HEADLESS) || defined(GEVR_PC)
     /*
-     * The in-VR launcher (port/vr/vr_launcher.cpp): ROM, stereo or screen,
+     * The in-VR launcher (port/vr/vr_menus.cpp): ROM, stereo or screen,
      * turning and comfort, then Start - before the ROM is loaded, so a ROM
      * picked there is the one the game reads. Like VirtualBoyGo, the options
      * live inside VR; a 2D launcher activity hangs a vr_only app.

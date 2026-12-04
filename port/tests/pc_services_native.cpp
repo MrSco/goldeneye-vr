@@ -172,7 +172,7 @@ static void testMods()
     CHECK(sameVersion("2026-10-19", "2026.10.19"));
     CHECK(sameVersion("V2025.12.30", "v2025.12.30"));
     CHECK(!sameVersion("1.1", "1.2"));
-    // the status line's fields, as vr_launcher.cpp splits them
+    // the status line's fields, as vr_menus.cpp splits them
     ModManager &m = mods();
     const std::string status = m.status();
     CHECK(status.find("oddjob-hat\tOddjob's hat\tEurocom / EA (007 Nightfire), GoldenEye VR\tgithub.com/MrSco/goldeneye-vr-mods\t1.1\t0\tnone\t-1\t\t") != std::string::npos);

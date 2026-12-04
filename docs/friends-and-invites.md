@@ -50,7 +50,7 @@ Decisions so far (user, 2026-11-04):
 - **Lobby client** (`android/.../LobbyClient.java`): a worker thread fed
   text commands (`lobbyCommand`) and drained of text events (`lobbyEvent`)
   by the native launcher.
-- **Launcher** (`port/vr/vr_launcher.cpp`): ImGui pages; the Multiplayer page
+- **Launcher** (`port/vr/vr_menus.cpp`): ImGui pages; the Multiplayer page
   (`gevrMultiplayerPage`) hosts, lists and joins by code.
 - **Back to the launcher** (`port/src/input.c`): the menu-hold prompt calls
   `gevrRestartToLauncher()`, which restarts the app into the launcher; an

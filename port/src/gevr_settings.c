@@ -1284,7 +1284,7 @@ static const Row s_rows[] = {
                                          "The launcher's Mods page picks the pack.", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_MODS, .where = GEVR_SET_INGAME, .def = NAN, .shown = texpackShown,
       .cpositions = texpackPositions, .cget = texpackGet, .cset = texpackSet, .ctext = texpackText, .cdefault = 1 },
-    /* the launcher's Mods tab draws these with their packs (vr_launcher.cpp gevrModsPage) */
+    /* the launcher's Mods tab draws these with their packs (vr_menus.cpp gevrModsPage) */
     { .label = "GoldenEye X", .tooltip = "GoldenEye X's guns, hands and reloads.", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_MODS, .where = GEVR_SET_INGAME, .ivar = &VrGexGuns, .def = NAN, .blocked = blockedGex },
     { .label = "Gun size", .headset = 1, .tooltip = "Tiny or big guns, as the cheat.", .kind = GEVR_SET_CHOICE,

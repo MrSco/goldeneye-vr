@@ -3,7 +3,7 @@
  * Quest's android/app/src/main/java/com/gevr/port/LogReporter.java and
  * CrashExitPolicy.java.
  *
- * The launcher (port/vr/vr_launcher.cpp gevrReportPage) reads reportStatus
+ * The launcher (port/vr/vr_menus.cpp gevrReportPage) reads reportStatus
  * ("idle", "offer" after a crash, "sending", "sent", "error:why") and sends
  * reportCommand ("offered", "send|note64|player64|build") through
  * pc_services.cpp, as it reaches MainActivity on the Quest.

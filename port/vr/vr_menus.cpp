@@ -178,6 +178,8 @@ void vr_end_eye_render();
 // Options > Mods' campaign state (defined after this namespace), for the online engine in it
 static void gevrCampaignsTick(Uint32 nowMs);
 static void gevrCampaignChoose(int campaign);
+static void gevrNoticesAtBoot(const std::string &dir);   // the title's notices (below), raised at boot
+extern "C" void gevrTitleNoticesTick(void);               // ... and the panel opened for them at the title
 
 namespace {
 
@@ -469,14 +471,13 @@ extern "C" void gevrQuitApp(void)
 }
 #endif
 
-// The game boots straight in now (docs/in-game-launcher.md): back to the launcher is a restart to it.
-extern "C" void gevrRestartToLauncher(void) { gevrRestartTo(GEVR_RESUME_LAUNCHER); }
+// A mission left (the panel's Back to title): a restart, the game's front end again.
+extern "C" void gevrRestartToTitle(void) { gevrRestartTo(GEVR_RESUME_TITLE); }
 extern "C" void gevrLeaveMatch(void)
 {
-    const bool couch = netCouchCoopActive() != 0;   // before the goodbye ends it
     if (netPracticeActive()) gevrResumeSetArg("practice");   // back on the Practice page (gevr_online.c)
     gevrLobbySessionStopped();
-    gevrRestartTo(couch ? GEVR_RESUME_LAUNCHER : GEVR_RESUME_ONLINE);
+    gevrRestartTo(GEVR_RESUME_ONLINE);   // Multiplayer's folder (couch co-op's Coop Campaign is there too)
 }
 
 #if defined(ANDROID) && defined(GEVR_NATIVE_SERVICES)
@@ -1352,27 +1353,6 @@ static int gevrCampaignCombo(int *campaign, const bool installed[GEVR_CAMPAIGN_C
     return action;
 }
 
-static int gevrLauncherStartRow(int *campaign, bool gfGood, bool tndGood, bool mirrorGood, bool marioGood, bool ready,
-                                bool focus, const char *startLabel = "START", bool online = false)
-{
-    const float startH = ImGui::GetFrameHeight() * 1.6f;
-    const float rowY = ImGui::GetCursorPosY();
-
-    ImGui::SetCursorPosY(rowY + (startH - ImGui::GetFrameHeight()) * 0.5f);
-    const bool installed[] = { true, gfGood, tndGood, mirrorGood, marioGood };
-    int action = gevrCampaignCombo(campaign, installed, online, ImGui::GetContentRegionAvail().x * 0.38f);
-    ImGui::SameLine();
-    ImGui::SetCursorPosY(rowY);
-    ImGui::BeginDisabled(!ready);
-    if (ImGui::Button(startLabel, ImVec2(-1, startH)))
-        action = GEVR_START_ROW_START;
-    if (focus) {
-        ImGui::SetItemDefaultFocus();
-        ImGui::SetKeyboardFocusHere(-1);
-    }
-    ImGui::EndDisabled();
-    return action;
-}
 
 static void gevrModsPage(Uint32 now, const ImVec4 &gold, const ImVec4 &good, const ImVec4 &bad)
 {
@@ -1888,42 +1868,6 @@ static void gevrFlatNote(char *out, size_t cap, bool vrOnly, int flat, bool hand
     else if (button > 0 && button != 0xFF) snprintf(out + n, cap - n, ", %d button reload", button);
 }
 
-/* Join's "Hide games with flat players" (a VR player's choice, MpHideFlat).
- * Returns true when it changed. */
-static bool gevrHideFlatCheckbox(void)
-{
-    if (!gevrLocalPlaysVr()) return false;
-    bool hideFlat = VrMpHideFlat != 0;
-    const bool changed = ImGui::Checkbox("Hide games with flat players", &hideFlat);
-    if (changed) {
-        VrMpHideFlat = hideFlat ? 1 : 0;
-        vrSettingsSave();
-    }
-    if (ImGui::IsItemHovered())
-        gevrTooltip("Only games where everyone plays in VR: none on a PC, phone or tablet, or a headset's flat screen.");
-    return changed;
-}
-
-/* Join's "Hide games with button reload" (MpHideButton, off: every game shows), beside the
- * flat filter when it fits. Returns true when it changed. */
-static bool gevrHideButtonCheckbox(void)
-{
-    const char *label = "Hide games with button reload";
-    if (gevrLocalPlaysVr()) {
-        ImGui::SameLine();
-        const float need = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
-        if (ImGui::GetContentRegionAvail().x < need) ImGui::NewLine();
-    }
-    bool hide = VrMpHideButton != 0;
-    const bool changed = ImGui::Checkbox(label, &hide);
-    if (changed) {
-        VrMpHideButton = hide ? 1 : 0;
-        vrSettingsSave();
-    }
-    if (ImGui::IsItemHovered())
-        gevrTooltip("Only games where everyone reloads by hand (Hand reload, in VR). Games from older builds still show.");
-    return changed;
-}
 
 static std::string gevrLobbyCreateCommand(const std::string &name, int stage, int set, int max)
 {
@@ -1933,17 +1877,6 @@ static std::string gevrLobbyCreateCommand(const std::string &name, int stage, in
         "|" + gevrLobbyTransport();
 }
 
-// The multiplayer page's shared widgets. net_match.c is the one list of the
-// stages, sets, scenarios, characters and guns, and the choices live in the
-// settings (VrMp*, goldeneye-vr.ini), so they survive the restart into the
-// launcher.
-//
-// A combo over a named list, tall enough to show it whole: the stick steps
-// rows, and a popup that scrolled hid them (user). A long list (the 64
-// characters, the guns) keeps ImGui's larger popup and follows the focus.
-static bool namedCombo(const char *id, int count, const char *(*name)(int), int *sel, bool longList = false) {
-    return gevrNamedCombo(id, count, name, sel, longList, [](int) { return false; });
-}
 
 static const char *stageNameById(int levelId) { return netStageName(netStageIndexOf((uint8_t)levelId)); }
 
@@ -1966,58 +1899,6 @@ static std::string listedGameLabel(int stage, int weapons) {
 // The host's match config from the saved choices (net_core.c, shared with the dedicated server).
 static NetMatchConfig gevrLauncherConfig() { return netMatchConfigFromSettings(); }
 
-// Co-op carries the host's deathmatch scenario along unused: never teams.
-static bool gevrConfigHasTeams(int mode, int scenario) {
-    return mode == NET_MODE_DEATHMATCH && netScenarioHasTeams(scenario);
-}
-static bool gevrLobbyHasTeams(const NetMatchConfig *c) { return gevrConfigHasTeams(c->mode, c->scenario); }
-
-// A host choice changed: saved, and told to the lobby when one is up.
-static void gevrHostChoiceChanged() {
-    if (!netIsHost()) {
-        vrSettingsSave();
-        return;
-    }
-    const NetMatchConfig c = gevrLauncherConfig();
-    netLobbySetConfig(&c);
-    const NetMatchConfig *accepted = netGetMatchConfig();
-    VrMpMode = accepted->mode;
-    if (accepted->mode == NET_MODE_DEATHMATCH)
-        VrMpStage = accepted->stage;
-    if (accepted->mode != NET_MODE_HORDE) {
-    VrMpScenario = accepted->scenario;
-    VrMpWeaponSet = accepted->weapon_set;
-    VrMpLength = accepted->game_length;
-    VrMpHealth = accepted->health;
-    if (accepted->mode == NET_MODE_DEATHMATCH)
-        VrMpHandicaps = accepted->handicaps;
-    VrMpDual = accepted->dual_wield;
-    VrMpLoadouts = accepted->loadouts;
-    VrMpNextRound = accepted->next_round;
-    }
-    VrMpVoiceMode = accepted->voice_mode;
-    if (accepted->mode == NET_MODE_HORDE) {
-        VrHordeFriendlyFire = accepted->friendly_fire;
-        VrHordeStage = accepted->stage;
-        VrHordeStartWave = accepted->horde_start_wave;
-    }
-    else VrMpFriendlyFire = accepted->friendly_fire;
-    VrMpFunFlags = accepted->fun_flags & NET_FUN_MASK;
-    if (accepted->mode == NET_MODE_COOP)
-        VrCoopFastReinforcements = (accepted->fun_flags & NET_COOP_FAST_REINFORCEMENTS) != 0;
-    VrMpGunSize = accepted->gun_size;
-    VrMpMovementSpeed = accepted->movement_speed;
-    if (accepted->mode == NET_MODE_DEATHMATCH) // co-op's four is not the deathmatch count
-        VrMpMaxPlayers = accepted->max_players;
-    if (accepted->mode != NET_MODE_HORDE) {
-    VrMpBotMode = accepted->bot_mode;
-    VrMpBotCount = accepted->bot_count;
-    VrMpBotDifficulty = accepted->bot_difficulty;
-    }
-    for (int k = 0; k < 4; k++)
-        VrMpCustom[k] = accepted->custom_set[k];
-    vrSettingsSave();
-}
 
 static void gevrSendLoadout() {
     uint8_t items[4];
@@ -2026,130 +1907,6 @@ static void gevrSendLoadout() {
     netLobbySetLoadout(items);
 }
 
-// A wrapping grid of favorite toggles over a bitmask: measures the left pane's
-// available width so checkboxes never spill past the pane into Friends.
-template <typename Mask>
-static bool favoriteRow(const char *label, int count, const char *(*name)(int), Mask *mask, int maxCols) {
-    ImGui::TextColored(ImVec4(1.0f, 0.84f, 0.47f, 1.0f), "%s", label);
-    const int n = count < (int)(8 * sizeof(Mask)) ? count : (int)(8 * sizeof(Mask));
-    char gridId[64];
-    snprintf(gridId, sizeof(gridId), "##favgrid_%s", label);
-    return gevrCheckGrid(
-        gridId, n,
-        [&](int i) { return name(i); },
-        [&](int i) { return ((*mask >> i) & 1u) != 0; },
-        [&](int i, bool on) { *mask = on ? (*mask | (Mask(1) << i)) : (*mask & ~(Mask(1) << i)); },
-        maxCols);
-}
-
-// The favorite maps and weapon sets (Online > Favorites): this headset's, for
-// Shuffle and Playlist when it hosts. The match itself is set up in the game
-// (Multiplayer Options, docs/in-game-match-setup.md).
-static void gevrFavoriteOptions() {
-    bool changed = favoriteRow("FAVORITE MAPS", netStageCount(), netStageName, &VrMpFavStages, 6);
-    ImGui::Spacing();
-    changed |= favoriteRow("FAVORITE WEAPON SETS", netWeaponSetCount(), netWeaponSetName, &VrMpFavSets, 5);
-    if (changed)
-        gevrHostChoiceChanged();
-}
-
-static void gevrMovementSpeedOptions(bool hostPage) {
-    bool online = netIsActive();
-    int mode = online ? netGetMatchConfig()->movement_speed
-                      : hostPage ? VrMpMovementSpeed : VrMovementSpeed;
-    int percent = netMovementSpeedPercent(mode);
-    ImGui::BeginDisabled(online && !netIsHost());
-    ImGui::TextUnformatted("Movement speed");
-    const float resetWidth = ImGui::CalcTextSize("Reset").x + ImGui::GetStyle().FramePadding.x * 2;
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - resetWidth - ImGui::GetStyle().ItemSpacing.x);
-    bool changed = ImGui::SliderInt("##MovementSpeed", &percent, 50, 200,
-                                   percent == 100 ? "%d%% (default)" : "%d%%", ImGuiSliderFlags_AlwaysClamp);
-    bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
-    ImGui::SameLine();
-    if (ImGui::Button("Reset##MovementSpeed")) { percent = 100; changed = true; }
-    hovered |= ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
-    if (changed) {
-        mode = netMovementSpeedMode(percent);
-        if (online) gevrNetConfigSet(CFG_MOVEMENT_SPEED, mode);
-        else {
-            (hostPage ? VrMpMovementSpeed : VrMovementSpeed) = mode;
-            vrSettingsSave();
-        }
-    }
-    ImGui::EndDisabled();
-    if (hovered) gevrTooltip("%s", online || hostPage
-        ? "100% is the default. Reset restores it for everyone. Host changes apply immediately. Room-scale walking keeps its normal speed."
-        : "Solo stick movement, 100% is normal. Room-scale walking keeps its normal speed.");
-}
-
-static void gevrMatchLiveOptions() {
-    gevrMovementSpeedOptions(true);
-    ImGui::BeginDisabled(netIsActive() && !netIsHost());
-    unsigned cap; bool equalized = netGetHostEqualization(&cap) != 0;
-    if (ImGui::Checkbox("Host hit equalization", &equalized)) netSetHostEqualization(equalized, cap);
-    if (ImGui::IsItemHovered()) gevrTooltip("Delay host hits to balance latency with guests.");
-    int limit = (int)cap;
-    ImGui::TextUnformatted("Host delay cap (ms)");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::SliderInt("##HostDelayCap", &limit, 0, 80)) netSetHostEqualization(equalized, (unsigned)limit);
-    ImGui::EndDisabled();
-    char delays[128]; netHostEqualizationText(delays, sizeof(delays));
-    if (delays[0] && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) gevrTooltip("%s", delays);
-}
-
-// The Host page's Advanced tab: the host's fun rules and the live settings
-// (movement speed, host hit equalization), which the game's folder leaves out.
-static void gevrHostAdvancedOptions(const ImVec4 &gold) {
-    if (ImGui::BeginTable("host-advanced", 2, ImGuiTableFlags_SizingStretchSame)) {
-        ImGui::TableNextColumn();
-        gevrSectionHeader(gold, "FUN RULES");
-        // the host's; online the match's, live (the settings table's rows)
-        ImGui::TextDisabled(netIsActive() && netGetPhase() == NET_PHASE_IN_PROGRESS
-                                ? "Pending: applies next round" : "Applies when the round loads");
-        gevrSettingsSection(gevrSettingsLive(), GEVR_LSEC_MP_FUN, GEVR_SET_LAUNCHER);
-        ImGui::TableNextColumn();
-        gevrSectionHeader(gold, "LIVE SETTINGS");
-        gevrMatchLiveOptions();
-        ImGui::Spacing();
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextWrapped("Favorite maps and weapon sets, for Shuffle and Playlist: the Favorites page.");
-        ImGui::PopStyleColor();
-        ImGui::EndTable();
-    }
-}
-
-/*
- * A host's launcher idle (gevrMultiplayerPage): idle since, on the wall clock, so
- * a sleeping headset's time counts. The page runs only while it is on screen;
- * launcher frames it missed (another page) or a match (gevrLobbyGameTick) start
- * the clock again. A sleep draws no frames at all, so it counts.
- */
-static uint64_t s_launcherHostActMs = 0;
-static uint64_t s_launcherFrame = 0;       // gevrLauncherRun: one per launcher frame
-// The START footer's height as drawn last frame (the update line and its note
-// can wrap): the open page takes the rest, so neither scrolls nor clips.
-static float s_launcherFooterH = 0.0f;
-static uint64_t s_launcherHostFrame = 0;   // the launcher frame the page last ran in, 0 never
-#define GEVR_LAUNCHER_HOST_IDLE_MS (10ull * 60 * 1000)
-
-/* One page frame at nowMs (wall clock, ms): true when the host's 10 minutes ran out.
- * The idle time so far is judged before this frame's activity: waking the headset
- * moves the pointer, and that must not wipe out the sleep before it. */
-static bool gevrLauncherHostIdleTick(uint64_t nowMs, bool hosting, bool act)
-{
-    if (!hosting || s_launcherHostFrame + 1 != s_launcherFrame)
-        s_launcherHostActMs = 0;   // a new hosting session, or back from another page or a match
-    s_launcherHostFrame = s_launcherFrame;
-    if (!hosting) return false;
-    if (s_launcherHostActMs == 0) s_launcherHostActMs = nowMs;
-    if (nowMs - s_launcherHostActMs >= GEVR_LAUNCHER_HOST_IDLE_MS) {
-        s_launcherHostActMs = 0;
-        return true;
-    }
-    if (act) s_launcherHostActMs = nowMs;
-    return false;
-}
 
 #ifdef GEVR_FLAT
 extern "C" int inputJoinDeviceCount(void);   // input.c: pads and the own controls
@@ -2163,89 +1920,10 @@ extern "C" int inputJoinDeviceCount(void);   // input.c: pads and the own contro
  */
 static const int s_localDesired = 1;
 
-static void gevrLocalSplitScreenStrip(const ImVec4 &gold, const char *idSuffix) {
-    const int devices = inputJoinDeviceCount();
-    const int lc = netIsActive() ? netLocalSlotCount() : 1;
-    if (devices < 2 && lc < 2) return;
-    ImGui::PushID(idSuffix);
-    ImGui::Separator();
-    ImGui::TextColored(gold, "LOCAL PLAYERS (SPLIT SCREEN)");
-    ImGui::TextWrapped("Another controller joins by pressing START in the match, up to 4 on this screen. "
-                       "A player leaves from their own pause menu (Drop out).");
-    if (!netIsActive()) {
-        const int rows = devices - 1 < 1 ? 1 : devices - 1 > 3 ? 3 : devices - 1;
-        if (ImGui::BeginTable("##guest-pre", 3, ImGuiTableFlags_SizingStretchProp)) {
-            ImGui::TableSetupColumn("Seat", ImGuiTableColumnFlags_WidthFixed, 34.0f);
-            ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-            ImGui::TableSetupColumn("Character", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-            for (int g = 0; g < rows; g++) {
-                char ph[32];
-                snprintf(ph, sizeof(ph), "%s (%d)", VrPlayerName[0] ? VrPlayerName : "Player", g + 2);
-                ImGui::PushID(g);
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::AlignTextToFramePadding();
-                ImGui::Text("P%d", g + 2);
-                ImGui::TableNextColumn();
-                ImGui::SetNextItemWidth(-1);
-                ImGui::InputTextWithHint("##gname", ph, VrGuestName[g], sizeof(VrGuestName[g]),
-                                         ImGuiInputTextFlags_CallbackCharFilter, nameCharFilter);
-                if (ImGui::IsItemDeactivatedAfterEdit()) {
-                    vrSettingsSave();
-                    vrSyncGuestSeatConfigs();
-                }
-                ImGui::TableNextColumn();
-                ImGui::SetNextItemWidth(-1);
-                if (namedCombo("##gchr", netCharacterCount(), netCharacterName, &VrGuestChr[g], true)) {
-                    vrSettingsSave();
-                    vrSyncGuestSeatConfigs();
-                }
-                ImGui::PopID();
-            }
-            ImGui::EndTable();
-        }
-    } else if (lc > 1) {
-        const bool teams = gevrLobbyHasTeams(netGetMatchConfig());
-        if (ImGui::BeginTable("##guest-live", teams ? 4 : 3, ImGuiTableFlags_SizingStretchProp)) {
-            for (int s = 1; s < lc; s++) {
-                int sl = netSlotOfLocalSeat(s);
-                if (sl < 0) continue;
-                int g = s - 1;
-                ImGui::PushID(sl);
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::AlignTextToFramePadding();
-                ImGui::Text("P%d: %s", s + 1, netGetSlotName(sl));
-                ImGui::TableNextColumn();
-                ImGui::SetNextItemWidth(-1);
-                int chr = netGetLobbyState()->slots[sl].chr_id;
-                if (namedCombo("##lgchr", netCharacterCount(), netCharacterName, &chr, true)) {
-                    if (g >= 0 && g < 3) { VrGuestChr[g] = chr; vrSettingsSave(); }
-                    netLobbySetCharacterSlot(sl, (uint8_t)chr);
-                }
-                if (teams) {
-                    ImGui::TableNextColumn();
-                    ImGui::SetNextItemWidth(-1);
-                    int tm = netGetSlotTeam(sl);
-                    if (namedCombo("##lgtm", 3, netTeamName, &tm, false)) {
-                        netLobbySetTeamSlot(sl, (uint8_t)tm);
-                    }
-                }
-                ImGui::TableNextColumn();
-                if (ImGui::SmallButton("Remove")) {
-                    netRequestRemoveLocalGuest(sl);
-                }
-                ImGui::PopID();
-            }
-            ImGui::EndTable();
-        }
-    }
-    ImGui::PopID();
-}
 #endif
 
 /* the open slots a join needs: one per player on this screen (online split screen
- * joins one and drops the others in, gevrLocalSplitScreenStrip) */
+ * joins one and drops the others in) */
 static int gevrLocalNeed(void)
 {
 #ifdef GEVR_FLAT
@@ -2255,189 +1933,11 @@ static int gevrLocalNeed(void)
 #endif
 }
 
-/*
- * The Host page's Game tab (docs/in-game-match-setup.md): who may join and
- * the mode. Host goes straight into the match, and the game sets up the rest:
- * a deathmatch's warmup and a Horde run's setup break open Multiplayer Options
- * (GoldenEye's folder, every player's), co-op the party's mission select.
- * The last choices made there are kept (VrMp*, VrHorde*) and start the next
- * match. visibility: the lobby's own when it differs from the setting (one
- * hosted to invite into).
- */
-static void gevrHostLobbyOptions(const ImVec4 &gold, bool hosting, const std::string &code, const char *visibility = nullptr) {
-    if (ImGui::BeginTable("host-lobby-options", 2, ImGuiTableFlags_SizingStretchSame)) {
-        ImGui::TableNextColumn();
-        gevrSectionHeader(gold, "WHO CAN JOIN");
-        if (!hosting) {
-            if (ImGui::RadioButton("Public", VrMpVisibility == 0)) { VrMpVisibility=0;vrSettingsSave(); }
-            if (ImGui::IsItemHovered()) gevrTooltip("Listed for everyone under Join > Public.");
-            ImGui::SameLine();
-            if (ImGui::RadioButton("Friends", VrMpVisibility == 2)) { VrMpVisibility=2;vrSettingsSave(); }
-            if (ImGui::IsItemHovered()) gevrTooltip("Not listed. Your friends can join from their Friends page; anyone else needs the code.");
-            ImGui::SameLine();
-            if (ImGui::RadioButton("Private", VrMpVisibility == 1)) { VrMpVisibility=1;vrSettingsSave(); }
-            if (ImGui::IsItemHovered()) gevrTooltip("Not listed. Players join with the code or an invite.");
-            bool vrOnly = VrMpVrOnly != 0;
-            if (ImGui::Checkbox("VR players only", &vrOnly)) { VrMpVrOnly = vrOnly ? 1 : 0; vrSettingsSave(); }
-            if (ImGui::IsItemHovered()) gevrTooltip("Only players in VR can join: not a PC, phone or tablet, or a headset's flat screen.");
-            // "Hand reload only" beside it, on a row of its own when the column is too narrow
-            ImGui::SameLine();
-            const float needHand = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x +
-                                   ImGui::CalcTextSize("Hand reload only").x;
-            if (ImGui::GetContentRegionAvail().x < needHand) ImGui::NewLine();
-            bool handOnly = VrMpHandReloadOnly != 0;
-            if (ImGui::Checkbox("Hand reload only", &handOnly)) { VrMpHandReloadOnly = handOnly ? 1 : 0; vrSettingsSave(); }
-            if (ImGui::IsItemHovered()) gevrTooltip("Only players who reload by hand can join (Hand reload, in VR).");
-            ImGui::SameLine();
-            const float needSpec = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x +
-                                   ImGui::CalcTextSize("Allow spectators").x;
-            if (ImGui::GetContentRegionAvail().x < needSpec) ImGui::NewLine();
-            bool allowSpec = VrMpAllowSpectators != 0;
-            if (ImGui::Checkbox("Allow spectators", &allowSpec)) { VrMpAllowSpectators = allowSpec ? 1 : 0; vrSettingsSave(); }
-            if (ImGui::IsItemHovered()) gevrTooltip("Allow players to join as permanent spectators (supports VR Diorama tabletop viewing).");
-        } else {
-            if (!code.empty()) {
-                const char *shown=visibility?visibility:VrMpVisibility==2?"friends":VrMpVisibility?"private":"public";
-                ImGui::TextColored(gold,"%s: %s",!strcmp(shown,"friends")?"FRIENDS":!strcmp(shown,"private")?"PRIVATE":"PUBLIC",code.c_str());
-                ImGui::SameLine();
-                static double s_inviteCopiedUntil = 0.0;
-                const double nowSec = ImGui::GetTime();
-                if (ImGui::SmallButton(nowSec < s_inviteCopiedUntil ? "Copied!##invlink" : "Copy Invite Link##invlink")) {
-                    const std::string link = "https://play.goldeneyevr.com/?join=" + code;
-#ifdef GEVR_WEB
-                    gevrWebCopyText(link.c_str());
-#else
-                    ImGui::SetClipboardText(link.c_str());
-#endif
-                    s_inviteCopiedUntil = nowSec + 2.5;
-                }
-                if (ImGui::IsItemHovered())
-                    gevrTooltip("Copy https://play.goldeneyevr.com/?join=%s so friends can join with one click.", code.c_str());
-                ImGui::SameLine();
-            }
-            const int specCount = netGetSpectatorCount();
-            if (specCount > 0)
-                ImGui::TextColored(gold,"PLAYERS (%d/%d)  SPEC: %d",netGetConnectedPlayerCount(),netGetMaxPlayers(),specCount);
-            else
-                ImGui::TextColored(gold,"PLAYERS (%d/%d)",netGetConnectedPlayerCount(),netGetMaxPlayers());
-            if (VrMpVrOnly || VrMpHandReloadOnly || !VrMpAllowSpectators) {
-                char rules[96] = "";
-                auto addRule = [&](const char *s) {
-                    if (rules[0]) strncat(rules, ", ", sizeof(rules) - strlen(rules) - 1);
-                    strncat(rules, s, sizeof(rules) - strlen(rules) - 1);
-                };
-                if (VrMpVrOnly) addRule("VR players only");
-                if (VrMpHandReloadOnly) addRule("hand reload only");
-                if (!VrMpAllowSpectators) addRule("no spectators");
-                ImGui::TextDisabled("%s", rules);
-                if (ImGui::IsItemHovered()) gevrTooltip("Stop hosting to change it.");
-            }
-        }
-        ImGui::Spacing();
-        gevrSectionHeader(gold, "MODE");
-        const bool hackCoopOnly = VrCampaign != GEVR_CAMPAIGN_GE;   // a hack campaign: co-op only
-        ImGui::BeginDisabled(hosting);   // a mode is a session's: stop hosting to change it
-        ImGui::BeginDisabled(hackCoopOnly);
-        if (ImGui::RadioButton("Deathmatch", VrMpMode == NET_MODE_DEATHMATCH)) { VrMpMode=NET_MODE_DEATHMATCH;gevrHostChoiceChanged(); }
-        ImGui::EndDisabled();
-        if (hackCoopOnly && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) gevrTooltip("GoldenEye's multiplayer: choose GoldenEye beside START.");
-        ImGui::SameLine();
-        if (ImGui::RadioButton("Co-op", VrMpMode == NET_MODE_COOP)) { VrMpMode=NET_MODE_COOP;gevrHostChoiceChanged(); }
-        ImGui::SameLine();
-        ImGui::BeginDisabled(hackCoopOnly);
-        if (ImGui::RadioButton("Horde", VrMpMode == NET_MODE_HORDE)) { VrMpMode=NET_MODE_HORDE;gevrHostChoiceChanged(); }
-        ImGui::EndDisabled();
-        if (hackCoopOnly && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) gevrTooltip("GoldenEye's multiplayer: choose GoldenEye beside START.");
-        ImGui::EndDisabled();
-        if (VrMpMode == NET_MODE_HORDE)
-            ImGui::TextWrapped("Endless waves of armed guards, with Oddjob swarms and bosses. Solo or up to 4 players.");
-        else if (VrMpMode == NET_MODE_COOP)
-            ImGui::TextWrapped("The campaign together: up to %d players. Players can join or leave any time.", NET_COOP_MAX_PLAYERS);
-        else
-            ImGui::TextWrapped("GoldenEye's multiplayer: 2 to %d players, bots fill in.", GEVR_MAX_PLAYERS);
-        ImGui::TableNextColumn();
-        gevrSectionHeader(gold, "SET UP IN THE GAME");
-        if (VrMpMode == NET_MODE_HORDE) {
-            ImGui::TextWrapped("Host goes straight into the run's setup break, where Multiplayer Options sets "
-                               "the map, the starting wave, friendly fire, the AI ally and each player's character. "
-                               "START WAVE begins the first wave.");
-            ImGui::TextDisabled("Last run: %s, from wave %d", netHordeStageName((unsigned)VrHordeStage), VrHordeStartWave);
-        } else if (VrMpMode == NET_MODE_COOP) {
-            ImGui::TextWrapped("Host takes the party to the mission select. Each player picks a folder; "
-                               "the host picks the mission and the difficulty. The rules are in the pause menu.");
-        } else {
-            if (VrMpLobby)
-                ImGui::TextWrapped("Host opens the pre-match lobby, the match's menu (a split screen's: each "
-                                   "player's Multiplayer Options): the map, scenario, players, weapons, length, health "
-                                   "and bots, and each player's own character, team and loadout. Everyone readies up "
-                                   "there; the host's Start match loads the map.");
-            else
-                ImGui::TextWrapped("Host goes straight into the warmup, where Multiplayer Options sets the match: "
-                                   "the map, scenario, players, weapons, length, health and bots, and each player's "
-                                   "own character, team and loadout.");
-            // the Lobby rule (docs/match-lobby.md): also a row of the match menu's Rules and of the folder
-            bool lobby = VrMpLobby != 0;
-            if (ImGui::Checkbox("Lobby before each match", &lobby)) {
-                VrMpLobby = lobby ? 1 : 0;
-                if (netIsActive() && netIsHost()) gevrNetConfigSet(CFG_LOBBY, VrMpLobby);
-                else vrSettingsSave();
-            }
-            if (ImGui::IsItemHovered())
-                gevrTooltip("On: everyone gathers in a quiet lobby, no map loaded, and readies up before the "
-                            "match; after it, back to the lobby. Off: straight into a live warmup.");
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            ImGui::TextWrapped("Last match: %s, %s%s%s", stageNameById(VrMpStage), netScenarioName(VrMpScenario),
-                               netScenarioWeaponSet(VrMpScenario) < 0 ? ", " : "", netScenarioWeaponSet(VrMpScenario) < 0 ? netWeaponSetName(VrMpWeaponSet) : "");
-            ImGui::PopStyleColor();
-        }
-        ImGui::EndTable();
-    }
-    // a split screen's guests: the Player page (they join in the match with START)
-}
 
-// Friends (docs/friends-and-invites.md): a sidebar to the right of the
-// launcher, open from the start and folded to a strip on request (user,
-// 2026-11-04). It is its own window beyond the launcher's 1280 pixels: the
-// canvas and the screen quad grow by its width (vr_screen_set_width_scale), so
-// no launcher page gets narrower. Joining and the lobby hosted for an invite go
-// through the Multiplayer page (gevrLauncherRun opens it).
-static void gevrFriendsSidebarWindow(bool onlineGame, const ImVec4 &gold, const ImVec4 &good, const ImVec4 &bad)
-{
-    static GevrFriendsUiState ui;
-    const char *lobby = netIsActive() ? netGetLobbyCode() : "";
-    GevrFriendsUiContext ctx;
-    ctx.canJoin = onlineGame && !netIsActive();
-    ctx.joinHint = !onlineGame ? "Online play needs the chosen campaign's ROM installed."
-                               : "Leave your lobby to join another.";
-    ctx.canInvite = onlineGame && (!netIsActive() || lobby[0]);
-    ctx.inviteHint = !onlineGame ? "Online play needs the chosen campaign's ROM installed."
-                     : lobby[0] ? "Invite them into your lobby."
-                     : netIsActive() ? "This game has no internet lobby to invite into."
-                     : "Starts a private lobby and invites them into it.";
-    ctx.lobby = lobby;
-    ctx.netVersion = GEVR_NET_VERSION;
-    ctx.message = gevrFriendsFreshMessage();
-    ctx.canRename = !netIsActive();   // as the Multiplayer page's name box
-    gevrFriendsSidePanel(ui, ctx, gold, good, bad);
-}
-
-// The newest invite, above the launcher's page while the sidebar is folded.
-static void gevrFriendsInviteBanner(bool canJoin, const ImVec4 &gold)
-{
-    const GevrFriendsModel &m = gevrFriends();
-    if (m.invites.empty() || VrFriendsSidebar) return;
-    GevrFriendsUiContext ctx;
-    ctx.canJoin = canJoin;
-    ctx.joinHint = "Leave your lobby, and choose the GoldenEye ROM, to join.";
-    ctx.netVersion = GEVR_NET_VERSION;
-    gevrFriendsInviteCard(m.invites.front(), ctx, gold);
-    ImGui::Separator();
-}
-
-// The Multiplayer tab (docs/launcher-unify.md, phase 3). The lobby service's
-// events, the connections, the host's heartbeat and idle stop and a client's
-// match starting run every launcher frame, whichever tab is open
-// (gevrMultiplayerTick); the tab only draws (gevrMultiplayerPage).
+// Online (docs/in-game-launcher.md): the lobby service's events, the connections,
+// the host's heartbeat and a client's match starting, run by the game's front end
+// (gevrLobbyGameTick, gevrOnlineTick); the game's Multiplayer folder draws it
+// (gevr_online.c).
 struct GevrOnlineLobby {
     std::string code, name, phase;
     int stage, weapons, players, maxPlayers;
@@ -2604,7 +2104,7 @@ static void gevrMpJoinLan(const NetDiscoveredServer *srv, bool spectate)
 
 /* Joins a server by its address (Direct IP, or a custom server, which is
  * remembered). The name is looked up off the frame thread;
- * gevrMultiplayerTick connects when it has the IP. Returns false when the
+ * gevrOnlineTick connects when it has the IP. Returns false when the
  * address does not parse. */
 static bool gevrJoinAddress(const std::string &text, bool remember = false, bool spectate = false)
 {
@@ -2868,8 +2368,7 @@ static void gevrMpQuickPlay()
 /*
  * The online engine: the lobby service's events, a join by code, address,
  * invite or link, Quick Play, and the ICE offers and answers until a match is
- * joined. The launcher's Online pages tick it (gevrMultiplayerTick), as does
- * the game's front end before a session (gevrLobbyGameTick). Returns the page
+ * joined. The game's front end ticks it before a session (gevrLobbyGameTick). Returns the page
  * a join or a Quick Play host brings up; startMatch: the match is ready.
  */
 enum GevrOnlineShow { GEVR_ONLINE_SHOW_NONE, GEVR_ONLINE_SHOW_JOIN, GEVR_ONLINE_SHOW_HOST };
@@ -3081,540 +2580,6 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
     return show;
 }
 
-/* The launcher's Online pages: the engine, the page it brings up, and a host's
- * idle stop and lobby heartbeat while it waits in the launcher */
-void gevrMultiplayerTick(GevrLauncherTabs &tabs, bool &startMatch, bool romReady) {
-    auto &hostedCode = s_mp.hostedCode;
-    auto &onlineMessage = s_mp.onlineMessage;
-    auto &hostJoinIds = s_mp.hostJoinIds;
-    auto &lastHeartbeatMs = s_mp.lastHeartbeatMs;
-    switch (gevrOnlineTick(startMatch, romReady)) {
-    case GEVR_ONLINE_SHOW_JOIN: tabs.open(GEVR_LTAB_ONLINE, GEVR_LSUB_JOIN); break;
-    case GEVR_ONLINE_SHOW_HOST: tabs.open(GEVR_LTAB_ONLINE, GEVR_LSUB_HOST); break;
-    default: break;
-    }
-    if (!gevrCampaignCoop(VrCampaign) && !netIsActive()) return;
-    // Launcher idle kick: if host is inactive for 10 minutes, stop hosting.
-    // Wall clock: SDL_GetTicks stops while the headset sleeps, so a host who slept
-    // or left the headset kept the lobby listed forever. A sleep counts as idle.
-    if (!netIsHost()) gevrLauncherHostIdleTick(0, false, false);
-    if (netIsHost()) {
-        static float s_last_px = 0.0f, s_last_py = 0.0f;
-        ImGuiIO &io = ImGui::GetIO();
-        bool act =
-            io.MouseDown[0] || fabsf(io.MousePos.x - s_last_px) > 2.0f || fabsf(io.MousePos.y - s_last_py) > 2.0f;
-        s_last_px = io.MousePos.x;
-        s_last_py = io.MousePos.y;
-        if (get_button_state(0, "thumbstick_click") || get_button_state(1, "thumbstick_click") ||
-            get_button_state(0, "a") || get_button_state(0, "b") || get_button_state(0, "x") ||
-            get_button_state(0, "y") || get_button_state(1, "a") || get_button_state(1, "b") ||
-            get_button_state(1, "x") || get_button_state(1, "y") || get_button_state(0, "trigger") ||
-            get_button_state(1, "trigger") || get_button_state(0, "grip") || get_button_state(1, "grip")) {
-            act = true;
-        }
-        if (gevrLauncherHostIdleTick(sysGetMicroseconds() / 1000, true, act)) {
-            gevrJavaCommand("lobbyCommand", "stop");
-            netDiscoveryStopBroadcasting();
-            netDisconnect();
-            netIceStop();
-            hostedCode.clear();
-            hostJoinIds.clear();
-            onlineMessage = "Hosting stopped due to inactivity (10 min idle)";
-        }
-
-        int pCount = netGetHumanPlayerCount();   // a joiner takes a bot's place
-        const uint32_t heartbeatNow = SDL_GetTicks();
-        if (netIsHost() && (heartbeatNow - lastHeartbeatMs > 5000 || lastHeartbeatMs == 0)) {
-            lastHeartbeatMs = heartbeatNow;
-            // the count too: the host may change it after registering the lobby
-            gevrJavaCommand("lobbyCommand", gevrLobbyDevicesCommand().c_str());
-            gevrJavaCommand("lobbyCommand", gevrLobbyReloadCommand(pCount).c_str());
-            gevrJavaCommand("lobbyCommand", gevrLobbyRefreshCommand(pCount).c_str());
-        }
-    }
-}
-
-void gevrMultiplayerPage(int sub, bool &startMatch, bool romReady, const ImVec4 &gold, const ImVec4 &good, const ImVec4 &bad) {
-    auto &joinMethod = s_mp.joinMethod;
-    auto &directIp = s_mp.directIp;
-    auto &privateCode = s_mp.privateCode;
-    auto &customServer = s_mp.customServer;
-    auto &hostedCode = s_mp.hostedCode;
-    auto &onlineMessage = s_mp.onlineMessage;
-    auto &clientJoinId = s_mp.clientJoinId;
-    auto &hostJoinIds = s_mp.hostJoinIds;
-    auto &onlineLobbies = s_mp.onlineLobbies;
-    auto &listLoading = s_mp.listLoading;
-    auto &lastListMs = s_mp.lastListMs;
-    auto &lastHeartbeatMs = s_mp.lastHeartbeatMs;
-    // the player's name and a split screen's guests; the character and the guns are chosen
-    // in the game (Select Character, Your Loadout), the last ones kept
-    auto playerOptions = [&]() {
-        const float avail = ImGui::GetContentRegionAvail().x;
-        const float labelW = ImGui::CalcTextSize("Your name").x + ImGui::GetStyle().CellPadding.x * 2.0f + 12.0f;
-        const float ctrlW = std::min(ImGui::GetFontSize() * 16.0f, std::max(120.0f, avail - labelW - 16.0f));
-        if (ImGui::BeginTable("##player-rows", 2, ImGuiTableFlags_SizingFixedFit)) {
-            ImGui::TableSetupColumn(nullptr, ImGuiTableColumnFlags_WidthFixed, labelW);
-            ImGui::TableSetupColumn(nullptr, ImGuiTableColumnFlags_WidthFixed, ctrlW + 8.0f);
-            gevrSettingRow("Your name", ctrlW, [&](float w) {
-                ImGui::BeginDisabled(netIsActive());
-                ImGui::SetNextItemWidth(w);
-                ImGui::InputText("##playername", VrPlayerName, sizeof(VrPlayerName),
-                                 ImGuiInputTextFlags_CallbackCharFilter, nameCharFilter);
-                if (ImGui::IsItemDeactivatedAfterEdit()) {
-                    size_t n = strlen(VrPlayerName);
-                    while (n > 0 && VrPlayerName[n - 1] == ' ')
-                        VrPlayerName[--n] = '\0';
-                    if (VrPlayerName[0] == ' ')
-                        memmove(VrPlayerName, VrPlayerName + strspn(VrPlayerName, " "), n + 1);
-                    vrEnsurePlayerName();
-                    vrSettingsSave();
-                }
-                ImGui::EndDisabled();
-            });
-            ImGui::EndTable();
-        }
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextWrapped("Your character, team, health and loadout are chosen in the match, on Multiplayer Options. "
-                           "The last ones you chose are kept.");
-        ImGui::PopStyleColor();
-#ifdef GEVR_FLAT
-        gevrLocalSplitScreenStrip(gold, "playeropts");
-#endif
-    };
-    // the mic, the volumes and the voice mode: the settings table's rows (gevr_settings.c)
-    auto audioOptions = [&]() {
-        gevrSettingsSection(gevrSettingsLive(), GEVR_LSEC_MP_AUDIO, GEVR_SET_LAUNCHER);
-        const bool micMuted = netVoiceIsMuted() != 0;
-        // Teammates are always full volume, so the mode only matters for
-        // free-for-all opponents: Horde, co-op and team battles ignore it.
-        const int voiceGameMode = netIsActive() ? netGetMatchConfig()->mode : VrMpMode;
-        const bool voiceTeams = netIsActive() ? gevrLobbyHasTeams(netGetMatchConfig()) : gevrConfigHasTeams(VrMpMode, VrMpScenario);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextWrapped("%s. %s", micMuted                   ? "Mic muted"
-                                  : !netVoiceHasPermission() ? "No mic access (listen only)"
-                                  : netVoiceCaptureFailed()  ? "Mic unavailable (listen only)"
-                                                             : "Mic active",
-                           netModePve(voiceGameMode) ? "Voice mode not used: everyone is a teammate, full volume."
-                           : voiceTeams ? "Voice mode not used: teammates full volume, opponents proximity."
-                           : "Proximity: 10% floor; couch: full volume.");
-        ImGui::PopStyleColor();
-    };
-    gevrLauncherBeginBody("##mpbody");
-    switch (sub) {
-    case GEVR_LSUB_HOST:
-        if (netIsActive() && !netIsHost())
-            ImGui::TextWrapped("Disconnect before hosting another game.");
-        else if (ImGui::BeginTabBar("##hostpages")) {
-            if (ImGui::BeginTabItem("Game")) {
-                gevrHostLobbyOptions(gold, netIsHost(), hostedCode, s_hostVisibility);
-                ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem("Advanced")) {
-                gevrHostAdvancedOptions(gold);
-                ImGui::EndTabItem();
-            }
-            ImGui::EndTabBar();
-        }
-        break;
-    case GEVR_LSUB_JOIN: {
-        const bool connected = netIsActive() && !netIsHost() && netGetState() != NET_STATE_CONNECTING;
-        if (ImGui::BeginTabBar("##joinpages")) {
-            const char *titles[] = {connected ? "Lobby###publicpane" : "Public###publicpane",
-                                    "Private",
-                                    "LAN",
-                                    "Direct IP"};
-            for (int pane = 0; pane < 4; pane++) {
-                if (!ImGui::BeginTabItem(titles[pane]))
-                    continue;
-                joinMethod = pane;
-                if (netIsHost())
-                    ImGui::TextWrapped("Stop hosting before joining another game.");
-                else if (netGetState() == NET_STATE_CONNECTING)
-                    ImGui::TextUnformatted("Connecting to host...");
-                else if (connected) {
-                    const NetMatchConfig *cfg = netGetMatchConfig();
-                    if (cfg->mode == NET_MODE_HORDE) {
-                        ImGui::TextDisabled("Horde: %s, starting at wave %d",netHordeStageName(cfg->stage),
-                                            cfg->horde_start_wave ? cfg->horde_start_wave : 1);
-                    } else if (cfg->mode == NET_MODE_COOP) {
-                        ImGui::Text("Co-op campaign: the host picks the missions");
-                        ImGui::TextDisabled("Fast reinforcements: %s (host chooses)",
-                            cfg->fun_flags & NET_COOP_FAST_REINFORCEMENTS ? "On" : "Off");
-                    } else
-                        ImGui::Text("%s / %s / %s", stageNameById(cfg->stage), netWeaponSetName(cfg->weapon_set),
-                                    netScenarioName(cfg->scenario));
-#ifdef GEVR_FLAT
-                    gevrLocalSplitScreenStrip(gold, "clientlobby");
-#endif
-                    // the host is in the match: a join goes straight in (gevrMultiplayerTick)
-                    ImGui::TextDisabled("Joining the match. It is set up there, on Multiplayer Options.");
-                } else {
-                    const bool joiningOnline = !clientJoinId.empty() || (s_mp.resolving.valid() && s_mp.resolveWanted);
-                    if (!clientJoinId.empty()) {
-                        if (ImGui::SmallButton("Cancel internet join")) {
-                            gevrJavaCommand("lobbyCommand", "stop");
-                            netIceStop();
-                            clientJoinId.clear();
-                            onlineMessage.clear();
-                        }
-                    }
-                    if (!onlineMessage.empty())
-                        ImGui::TextWrapped("%s", onlineMessage.c_str());
-
-                    if (joiningOnline)
-                        ImGui::BeginDisabled();
-#ifdef GEVR_FLAT
-                    gevrLocalSplitScreenStrip(gold, "prejoin");
-                    ImGui::Separator();
-#endif
-
-                    // 1. Public Internet Games: every game, dedicated servers or player-hosted
-                    // ones (MpServerFilter), or a custom server joined by its address
-                    if (joinMethod == 0) {
-                        static const char *const filters[] = {"All games", "Dedicated servers", "Player-hosted games",
-                                                              "Custom server"};
-                        const int filter = VrMpServerFilter >= 0 && VrMpServerFilter <= GEVR_SERVERS_CUSTOM ? VrMpServerFilter : 0;
-                        ImGui::AlignTextToFramePadding();
-                        ImGui::TextUnformatted("Servers");
-                        ImGui::SameLine();
-                        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5f);
-                        if (ImGui::BeginCombo("##serverfilter", filters[filter])) {
-                            for (int i = 0; i <= GEVR_SERVERS_CUSTOM; i++) {
-                                if (ImGui::Selectable(filters[i], filter == i) && i != filter) {
-                                    VrMpServerFilter = i;
-                                    vrSettingsSave();
-                                }
-                            }
-                            ImGui::EndCombo();
-                        }
-                        if (ImGui::IsItemHovered())
-                            gevrTooltip("Dedicated servers run all the time, hosted by the project or the community. "
-                                        "Custom server joins one by its name or IP address.");
-                    }
-                    if (joinMethod == 0 && VrMpServerFilter == GEVR_SERVERS_CUSTOM) {
-                        ImGui::TextWrapped("A dedicated server's name or IP address, with :port if it is not %d.",
-                                           GEVR_DEFAULT_PORT);
-                        ImGui::SetNextItemWidth(-1);
-                        const bool enter = ImGui::InputText("##customserver", customServer, sizeof(customServer),
-                                                            ImGuiInputTextFlags_EnterReturnsTrue);
-                        const float specW = ImGui::CalcTextSize("Spectate").x + ImGui::GetStyle().FramePadding.x * 2.0f;
-                        const float joinW = ImGui::GetContentRegionAvail().x - specW - ImGui::GetStyle().ItemSpacing.x;
-                        if (ImGui::Button("Join server", ImVec2(joinW, 0)) || enter)
-                            gevrJoinAddress(customServer, true, false);
-                        ImGui::SameLine();
-                        if (ImGui::Button("Spectate##customspec", ImVec2(specW, 0)))
-                            gevrJoinAddress(customServer, true, true);
-                        if (ImGui::IsItemHovered())
-                            gevrTooltip("Join as a permanent spectator (supports VR Diorama tabletop viewing).");
-                        const std::vector<std::string> saved = gevrCustomServers();
-                        if (!saved.empty()) {
-                            ImGui::Spacing();
-                            ImGui::TextDisabled("Recent servers");
-                            int forget = -1;
-                            const float forgetW = ImGui::CalcTextSize("Forget").x + ImGui::GetStyle().FramePadding.x * 2;
-                            for (int i = 0; i < (int)saved.size(); i++) {
-                                ImGui::PushID(i);
-                                const float joinW = ImGui::GetContentRegionAvail().x - forgetW - ImGui::GetStyle().ItemSpacing.x;
-                                if (ImGui::Button(saved[i].c_str(), ImVec2(joinW, 0)))
-                                    gevrJoinAddress(saved[i], true);
-                                ImGui::SameLine();
-                                if (ImGui::Button("Forget"))
-                                    forget = i;
-                                ImGui::PopID();
-                            }
-                            if (forget >= 0) {
-                                std::vector<std::string> kept = saved;
-                                kept.erase(kept.begin() + forget);
-                                gevrSaveCustomServers(kept);
-                            }
-                        }
-                        ImGui::Spacing();
-                        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-                        ImGui::TextWrapped("Run a server? Ask for a server key on GitHub to be listed under Dedicated servers.");
-                        ImGui::PopStyleColor();
-                    }
-                    if (joinMethod == 0 && VrMpServerFilter != GEVR_SERVERS_CUSTOM) {
-                        const uint32_t listNow = SDL_GetTicks();
-                        if (gevrHideFlatCheckbox())
-                            lastListMs = 0;   // the list again, now
-                        gevrHideButtonCheckbox();   // filters the list as it is
-                        if (listNow - lastListMs > 8000 || lastListMs == 0) {
-                            lastListMs = listNow;
-                            listLoading = true;
-                            gevrJavaCommand("lobbyCommand", gevrLobbyListCommand().c_str());
-                        }
-                        if (ImGui::SmallButton("Refresh list")) {
-                            listLoading = true;
-                            gevrJavaCommand("lobbyCommand", gevrLobbyListCommand().c_str());
-                        }
-                        ImGui::SameLine();
-                        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.42f, 0.14f, 0.90f));
-                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.72f, 0.56f, 0.20f, 0.95f));
-                        if (ImGui::SmallButton("Quick Play##quickplay"))
-                            gevrMpQuickPlay();
-                        ImGui::PopStyleColor(2);
-                        if (ImGui::IsItemHovered())
-                            gevrTooltip("Jump into the best open room right away, or auto-host a public warmup room with bots so the next player matches with you.");
-                        // MpServerFilter: 1 dedicated servers only, 2 player-hosted games only
-                        auto listed = [](const GevrOnlineLobby &game) {
-                            if (!gevrReloadListed(game.handOnly, game.buttonPlayers)) return false;
-                            return VrMpServerFilter == GEVR_SERVERS_DEDICATED ? game.dedicated
-                                 : VrMpServerFilter == GEVR_SERVERS_PLAYER    ? !game.dedicated
-                                                                              : true;
-                        };
-                        const bool anyListed = std::any_of(onlineLobbies.begin(), onlineLobbies.end(), listed);
-                        if (listLoading)
-                            ImGui::TextDisabled("Loading internet games...");
-                        else if (!anyListed && VrMpServerFilter == GEVR_SERVERS_DEDICATED)
-                            ImGui::TextWrapped("No dedicated servers are online right now. To join one by its address, "
-                                               "choose Custom server.");
-                        else if (!anyListed && VrMpServerFilter == GEVR_SERVERS_PLAYER)
-                            ImGui::TextDisabled("No player-hosted games found.");
-                        else if (!anyListed)
-                            ImGui::TextDisabled("No open internet games found.");
-                        for (const GevrOnlineLobby &game : onlineLobbies) {
-                            if (!listed(game))
-                                continue;
-                            char label[300], flat[72];
-                            gevrFlatNote(flat, sizeof(flat), game.vrOnly, game.flatPlayers, game.handOnly, game.buttonPlayers);
-                            // A ROM hack's co-op game: its campaign, not GoldenEye's mission names for its
-                            // stages. Another campaign is switched to first if its ROM is installed.
-                            const bool hack = game.campaign != GEVR_CAMPAIGN_GE;
-                            const bool otherCampaign = game.campaign != VrCampaign;
-                            const bool canSwitch = game.campaign >= 0 && game.campaign < GEVR_CAMPAIGN_COUNT &&
-                                                   s_campaignInstalled[game.campaign] && gevrCampaignCoop(game.campaign);
-                            const std::string where = hack ? std::string("Co-op in ") + gevrCampaignTitle(game.campaign)
-                                                           : listedGameLabel(game.stage, game.weapons);
-                            snprintf(label, sizeof(label), "%s%s  -  %s  -  %d/%d players%s%s##online%s",
-                                     game.name.c_str(), game.dedicated ? " [Dedicated]" : "", where.c_str(),
-                                     game.players, game.maxPlayers, flat,
-                                     game.phase == "lobby"         ? " (in lobby)"
-                                     : game.phase == "warmup"      ? " (warmup)"
-                                     : game.phase == "in_progress" ? " (in progress)"
-                                                                   : "",
-                                     game.code.c_str());
-                            const int localNeed = gevrLocalNeed();
-                            const bool noRoom = (game.maxPlayers - game.players) < localNeed;
-                            const bool noSpecRoom = (game.maxPlayers - game.players) < 1;
-                            const float specW = ImGui::CalcTextSize("Spectate").x + ImGui::GetStyle().FramePadding.x * 2.0f;
-                            const float joinW = ImGui::GetContentRegionAvail().x - specW - ImGui::GetStyle().ItemSpacing.x;
-                            ImGui::BeginDisabled((otherCampaign && !canSwitch) || noRoom);
-                            const bool join = ImGui::Button(label, ImVec2(joinW, 0));
-                            ImGui::EndDisabled();
-                            if (noRoom && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                                gevrTooltip("Needs %d open slots for %d local players.", localNeed, localNeed);
-                            } else if (otherCampaign && !canSwitch && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                                gevrTooltip("This party plays %s. Add its ROM in the campaign dropdown beside START to join.",
-                                            gevrCampaignTitle(game.campaign));
-                            } else if (ImGui::IsItemHovered()) {
-                                gevrTooltip(
-                                    "Game: %s\nHost: %s\nRoom Code: %s\nPhase: %s\nPlayers: %d/%d%s\nProtocol: %d",
-                                    game.name.c_str(), game.dedicated ? "a dedicated server" : "a player",
-                                    game.code.c_str(), game.phase.c_str(), game.players,
-                                    game.maxPlayers,
-                                    game.vrOnly ? " (VR players only)"
-                                    : game.flatPlayers > 0 ? (game.flatPlayers == 1 ? " (1 plays flat)" : " (some play flat)")
-                                                           : "",
-                                    GEVR_NET_VERSION);
-                            }
-                            ImGui::SameLine();
-                            char specLabel[64];
-                            snprintf(specLabel, sizeof(specLabel), "Spectate##spec_%s", game.code.c_str());
-                            ImGui::BeginDisabled((otherCampaign && !canSwitch) || noSpecRoom);
-                            const bool spectate = ImGui::Button(specLabel, ImVec2(specW, 0));
-                            ImGui::EndDisabled();
-                            if (noSpecRoom && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                                gevrTooltip("No open slot available to spectate.");
-                            } else if (ImGui::IsItemHovered()) {
-                                gevrTooltip("Join as a permanent spectator (supports VR Diorama tabletop viewing; never joins combat).");
-                            }
-                            if (join || spectate) {
-                                if (otherCampaign) {
-                                    // the join check compares campaign and ROM (net_core.c): play the party's
-                                    VrCampaign = game.campaign;
-                                    gevrRomCampaignSet(VrCampaign);
-                                    vrSettingsSave();
-                                }
-                                gevrMpJoinCode(game.code, spectate,
-                                               otherCampaign ? "Switched to " + std::string(gevrCampaignTitle(game.campaign)) +
-                                                                   (spectate ? ". Spectating " : ". Joining ") + game.name + "..."
-                                                             : std::string(spectate ? "Spectating " : "Joining ") + game.name + "...");
-                            }
-                        }
-                    }
-
-                    // 2. Private Room Code
-                    if (joinMethod == 1) {
-                        ImGui::Text("Enter host's private code:");
-                        ImGui::SetNextItemWidth(-1);
-                        ImGui::InputText("##privatecode", privateCode, sizeof(privateCode));
-                        const float specW = ImGui::CalcTextSize("Spectate").x + ImGui::GetStyle().FramePadding.x * 2.0f;
-                        const float joinW = ImGui::GetContentRegionAvail().x - specW - ImGui::GetStyle().ItemSpacing.x;
-                        const bool joinCode = ImGui::Button("Join by code", ImVec2(joinW, 0));
-                        ImGui::SameLine();
-                        const bool specCode = ImGui::Button("Spectate##privspec", ImVec2(specW, 0));
-                        if (ImGui::IsItemHovered())
-                            gevrTooltip("Join as a permanent spectator (supports VR Diorama tabletop viewing).");
-                        if (joinCode || specCode)
-                            gevrMpJoinCode(privateCode, specCode,
-                                           specCode ? "Looking up private game to spectate..." : "Looking up private game...");
-                    }
-
-                    // 3. LAN Games Discovered
-                    netDiscoveryInit();
-                    int count = netDiscoveryGetServerCount();
-                    char lanLabel[80];
-                    snprintf(lanLabel, sizeof(lanLabel), "LAN Games Discovered (%d)###acc_lan", count);
-                    if (joinMethod == 2) {
-                        gevrHideFlatCheckbox();
-                        gevrHideButtonCheckbox();
-                        int shown = 0;
-                        for (int i = 0; i < count; i++) {
-                            const NetDiscoveredServer *srv = netDiscoveryGetServer(i);
-                            shown += gevrLanGameListed(srv->vr_only, srv->flat_players, srv->hand_only, srv->button_players);
-                        }
-                        if (count == 0) {
-                            ImGui::TextDisabled("Searching your Wi-Fi network for GoldenEye VR hosts...");
-                        } else if (shown == 0) {
-                            ImGui::TextDisabled("No LAN games for you: the ones found are hidden by the rules above.");
-                        } else {
-                            for (int i = 0; i < count; i++) {
-                                const NetDiscoveredServer *srv = netDiscoveryGetServer(i);
-                                if (!gevrLanGameListed(srv->vr_only, srv->flat_players, srv->hand_only, srv->button_players))
-                                    continue;
-                                const int cap = srv->max_players;
-                                const int localNeed = gevrLocalNeed();
-                                const bool noRoom = (cap - srv->player_count) < localNeed;
-                                const bool noSpecRoom = (cap - srv->player_count) < 1;
-                                const bool full = !srv->joinable || noRoom;
-                                const bool specFull = !srv->joinable || noSpecRoom;
-                                char label[260], flat[72];
-                                gevrFlatNote(flat, sizeof(flat), srv->vr_only, srv->flat_players, srv->hand_only, srv->button_players);
-                                snprintf(label, sizeof(label), "%s  -  %s  -  %d/%d players%s%s##srv%d",
-                                         srv->server_name,
-                                         listedGameLabel(srv->stage_num, srv->weapon_set).c_str(),
-                                         srv->player_count, cap, flat,
-                                         full                                  ? " (full)"
-                                         : srv->phase == NET_PHASE_WARMUP      ? " (warmup)"
-                                         : srv->phase == NET_PHASE_IN_PROGRESS ? " (in progress)"
-                                                                               : "",
-                                         i);
-                                const float specW = ImGui::CalcTextSize("Spectate").x + ImGui::GetStyle().FramePadding.x * 2.0f;
-                                const float joinW = ImGui::GetContentRegionAvail().x - specW - ImGui::GetStyle().ItemSpacing.x;
-                                if (full)
-                                    ImGui::BeginDisabled();
-                                const bool joinLan = ImGui::Button(label, ImVec2(joinW, 0));
-                                if (full) {
-                                    ImGui::EndDisabled();
-                                    if (noRoom && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                                        gevrTooltip("Needs %d open slots for %d local players.", localNeed, localNeed);
-                                }
-                                ImGui::SameLine();
-                                char specLanLabel[32];
-                                snprintf(specLanLabel, sizeof(specLanLabel), "Spectate##lanspec%d", i);
-                                ImGui::BeginDisabled(specFull);
-                                const bool specLan = ImGui::Button(specLanLabel, ImVec2(specW, 0));
-                                ImGui::EndDisabled();
-                                if (specFull && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                                    gevrTooltip("No open slot available to spectate.");
-                                else if (ImGui::IsItemHovered())
-                                    gevrTooltip("Join as a permanent spectator (supports VR Diorama tabletop viewing).");
-                                if (joinLan || specLan)
-                                    gevrMpJoinLan(srv, specLan);
-                            }
-                        }
-                    }
-
-                    // 4. Connect Directly via IP
-                    if (joinMethod == 3) {
-                        ImGui::Text("Enter host IP address (or name, :port optional):");
-                        ImGui::SetNextItemWidth(-1);
-                        ImGui::InputText("##directip", directIp, sizeof(directIp));
-                        const float specW = ImGui::CalcTextSize("Spectate").x + ImGui::GetStyle().FramePadding.x * 2.0f;
-                        const float joinW = ImGui::GetContentRegionAvail().x - specW - ImGui::GetStyle().ItemSpacing.x;
-                        if (ImGui::Button("Connect", ImVec2(joinW, 0)))
-                            gevrJoinAddress(directIp, false, false);
-                        ImGui::SameLine();
-                        if (ImGui::Button("Spectate##ipspec", ImVec2(specW, 0)))
-                            gevrJoinAddress(directIp, false, true);
-                        if (ImGui::IsItemHovered())
-                            gevrTooltip("Join as a permanent spectator (supports VR Diorama tabletop viewing).");
-                    }
-                    if (joiningOnline)
-                        ImGui::EndDisabled();
-                }
-                ImGui::EndTabItem();
-            }
-            ImGui::EndTabBar();
-        }
-        break;
-    }
-    case GEVR_LSUB_PLAYER:
-        playerOptions();
-        break;
-    case GEVR_LSUB_AUDIO:
-        audioOptions();
-        if (netIsActive() && !netIsHost() && netGetState() != NET_STATE_CONNECTING) {
-            // the host's Fun, to read
-            ImGui::Separator();
-            gevrSettingsSection(gevrSettingsLive(), GEVR_LSEC_MP_FUN, GEVR_SET_LAUNCHER);
-        }
-        break;
-    default:
-        gevrFavoriteOptions();
-        break;
-    }
-    ImGui::EndChild();
-    ImGui::Separator();
-    // Fixed footer: popups and status messages cannot push it away.
-    gevrLauncherStatus(onlineMessage.empty()
-                           ? (!romReady ? "Choose a GoldenEye ROM before hosting or joining a match."
-                                        : (netIsHost() ? "Hosting: Launch goes into the match."
-                                                       : sub == GEVR_LSUB_JOIN ? "Choose a game or connection method."
-                                                       : VrMpMode == NET_MODE_DEATHMATCH && VrMpLobby
-                                                           ? "Host opens the lobby; the match is set up there."
-                                                           : "Host goes straight into the match; it is set up there."))
-                           : onlineMessage.c_str());
-    float h = ImGui::GetFrameHeight() * 1.5f;
-    if (netIsHost()) {
-        // hosting in the launcher (Host failed to load, or a match was left still hosting): into the match
-        ImGui::BeginDisabled(!netLobbyCanLaunch() || !romReady);
-        if (ImGui::Button("Launch", ImVec2(0, h)))
-            gevrMpLaunch(startMatch);
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (ImGui::Button("Stop Hosting", ImVec2(0, h))) {
-
-            gevrJavaCommand("lobbyCommand", "stop");
-            netDiscoveryStopBroadcasting();
-            netDisconnect();
-            netIceStop();
-            hostedCode.clear();
-            hostJoinIds.clear();
-        }
-        ImGui::SameLine();
-    } else if (netIsActive()) {
-        if (ImGui::Button("Disconnect", ImVec2(0, h)))
-            gevrMpDisconnect();
-        ImGui::SameLine();
-    } else if (!clientJoinId.empty()) {
-        if (ImGui::Button("Cancel Join", ImVec2(0, h))) { gevrMpDisconnect(); onlineMessage.clear(); }
-        ImGui::SameLine();
-    } else if (sub != GEVR_LSUB_JOIN) {
-        // one button: hosting and the launch together (in-game match setup)
-        ImGui::BeginDisabled(!romReady);
-        if (ImGui::Button("Host", ImVec2(ImGui::GetFontSize() * 8.0f, h)))
-            gevrMpHost(startMatch);
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            gevrTooltip(VrMpMode == NET_MODE_DEATHMATCH && VrMpLobby
-                            ? "Starts hosting and opens the pre-match lobby."
-                            : "Starts hosting and goes into the match: the warmup (Deathmatch), the setup break (Horde) "
-                              "or the mission select (Co-op).");
-        ImGui::SameLine();
-    }
-}
 
 /*
  * The engine for the game's Online folder (port/include/gevr_online.h,
@@ -3866,7 +2831,7 @@ extern "C" void gevrLobbyGameTick(void)
     static bool keepalivePaused = false;
     static std::vector<std::string> pendingAnswers;
     const Uint32 now = SDL_GetTicks();
-    s_launcherHostFrame = 0;   // in a match: the launcher's idle clock starts again on return
+    if (g_StageNum == LEVELID_TITLE && !netIsActive()) gevrTitleNoticesTick();   // the launcher's questions, in the panel
     const bool front = gevrOnlineFrontTick();   // at the title, before a session: the online engine
     if (now - lastTick < 250) return;
     lastTick = now;
@@ -4275,35 +3240,6 @@ void gevrTextInputEnd()
     if (s_kbdLock) SDL_UnlockMutex(s_kbdLock);
 }
 
-/*
- * What the game starts with, on START (user, test.21: the old first page's
- * "Mods... (Bean on)" and "Cheats... (3 on)" showed it before launching; the
- * tabbed launcher had lost it). Cheats count as the old page did: the gun
- * size, Unlock all, and the ticked cheats with GoldenEye's campaign only.
- * The chosen campaign's, not the last run's: a hack turns GoldenEye X off
- * (gevr_romload.c), and Bean, HD packs and Oddjob's hat are fitted to
- * GoldenEye's own models, which only Mirror Mode keeps (gevr_bean.c,
- * gfx_pc.cpp, gevr_oddjobhat.c; Goldfinger 64, TND and Mario Characters
- * ship their own knives). The START label listed them all in Mario's.
- */
-static void gevrLauncherLoadout(char *buf, size_t size)
-{
-    std::string parts;
-    int cheats = (VrGunSizeCheat ? 1 : 0) + (VrUnlockAll ? 1 : 0);
-    const bool retailArt = gevrCampaignRetailArt(VrCampaign);
-
-    for (int b = 0; b < 64 && VrCampaign == GEVR_CAMPAIGN_GE; b++) cheats += (int)((VrCheatMask >> b) & 1ULL);
-    if (retailArt && gevrBeanIsEnabled()) parts = "Bean";
-    else if (retailArt && g_ActiveExtTexPack[0]) parts = "HD";
-    if (VrGexGuns && VrCampaign == GEVR_CAMPAIGN_GE) parts += parts.empty() ? "GE-X" : ", GE-X";
-    if (retailArt && VrOddjobHat && gevrHatAvailable()) parts += parts.empty() ? "Oddjob's hat" : ", Oddjob's hat";
-    if (cheats) {
-        char n[32];
-        snprintf(n, sizeof(n), "%d cheat%s", cheats, cheats == 1 ? "" : "s");
-        parts += parts.empty() ? n : std::string(", ") + n;
-    }
-    snprintf(buf, size, parts.empty() ? "START###start" : "START  (%s)###start", parts.c_str());
-}
 
 /*
  * The Bean import and the Community Edition's apply, for the Play page: the
@@ -4734,14 +3670,9 @@ struct GevrLauncherRunState {
     struct ImportResult { std::string summary; int filed = 0; int gotGe = 0; };
     ImGuiIO *ioPtr = nullptr;
     GLuint iconTex = 0, tex = 0, fbo = 0;
-    std::string active, message, campaignFail;
+    std::string active, message;
     std::string footerNote;
     bool footerBad = false;
-    // the campaigns, shared with Options' Mods tab (gevrCampaignsTick)
-    bool &gfGood = s_campaigns.gfGood, &tndGood = s_campaigns.tndGood;
-    bool &mirrorGood = s_campaigns.mirrorGood, &marioGood = s_campaigns.marioGood;
-    std::string &gfNote = s_campaigns.gfNote, &tndNote = s_campaigns.tndNote;
-    std::string &mirrorNote = s_campaigns.mirrorNote, &marioNote = s_campaigns.marioNote;
     RomInfo activeInfo;
     std::vector<RomInfo> others;
     bool pickerPending = false;
@@ -4750,50 +3681,24 @@ struct GevrLauncherRunState {
     std::future<ImportResult> importJob;
     bool importSummaryShown = false;
     std::string pickOutcome;
-    bool settingsRead = false;
-    bool focusStart = true;
     bool start = false;
     Uint32 last = 0;
     std::string appVersion;
-    UpdateStatus upd;
-    Uint32 lastUpdPoll = 0;
-    bool reportPage = false;
-    bool reportCrash = false;
-    GevrLauncherTabs launcherTabs;
-    Uint32 lastReportPoll = 0;
-    bool askSaves = false;   // opened for the save check's question: it asks at once
 
     /*
      * Boot into the game (docs/in-game-launcher.md): the game starts at its own
-     * front end, and this launcher opens only for what still needs it before the
-     * game's menus take it over: a first run without a good ROM, a restart back
-     * to it (the panel's Back to launcher), a crash report to offer, or a save
-     * on another device to ask about. Called once the ini is loaded. A match
-     * left restarts to the Online folder, and a join waiting (an invite, a
-     * link, the web page's ?join= or ?watch=) is the game's online engine's,
-     * at the title (gevrOnlineFrontTick), which opens the folder for it.
+     * front end. Only a first run without a good ROM opens this window first, the
+     * one screen before the game (owner decision 5: Add your ROM). What it asked
+     * besides (a crash report, a newer save elsewhere, a failed campaign) is the
+     * game's now, in its panel at the title (gevrNoticesAtBoot). Called once the
+     * ini is loaded. A join waiting (an invite, a link, the web page's ?join= or
+     * ?watch=) is the game's online engine's, at the title (gevrOnlineFrontTick).
      */
     bool launcherWanted() {
-        if (active.empty() || !activeInfo.good) return true;
 #ifdef GEVR_PC
-        if (sysArgCheck("--launcher")) return true;   // tools that drive it (its net hook, its pointer)
+        if (sysArgCheck("--launcher")) return true;   // tools that drive the ROM screen
 #endif
-        if (gevrResumeIs(GEVR_RESUME_LAUNCHER)) return true;
-        if (gevrJavaString("reportStatus") == "offer") return true;
-        if (gevrSyncSaveCheckNeeded()) {
-            /* the START check, at boot: asked only when there's something to ask;
-             * a slow look is let go, as its Play now would */
-            gevrSyncSaveCheckBegin();
-            GevrSyncSaveCheck chk;
-            int st = GEVR_SAVECHECK_CHECKING;
-            for (int i = 0; i < 60 && (st = gevrSyncSaveCheckPoll(&chk)) == GEVR_SAVECHECK_CHECKING; i++) SDL_Delay(50);
-            if (st == GEVR_SAVECHECK_NEWER || st == GEVR_SAVECHECK_FAILED) {
-                askSaves = true;
-                return true;
-            }
-            gevrSyncSaveCheckDone();
-        }
-        return false;
+        return active.empty() || !activeInfo.good;
     }
 
     /* what the launcher's run does for the game without it (init, step's first
@@ -4807,6 +3712,7 @@ struct GevrLauncherRunState {
         vr_apply_refresh_rate();
         gevrTexpackStartEarly();   // index the chosen pack while the game boots
         gevrBootChoiceRemember();
+        gevrNoticesAtBoot(dataDir());
         vr_log("launcher: not needed, v%s build %s booting into the game (rom %s)", appVersion.c_str(), gevrBuildId,
                active.c_str());
     }
@@ -4967,18 +3873,6 @@ struct GevrLauncherRunState {
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-        {
-            const std::string failed = dataDir() + "/" + GEVR_CAMPAIGN_FAILED_FILE;
-            FILE *f = fopen(failed.c_str(), "rb");
-            if (f) {
-                char text[160] = {};
-                fread(text, 1, sizeof(text) - 1, f);
-                fclose(f);
-                remove(failed.c_str());
-                campaignFail = text;
-            }
-        }
-
         last = SDL_GetTicks();
         appVersion = gevrUpdaterStatus().installed;
         {
@@ -4997,20 +3891,7 @@ struct GevrLauncherRunState {
     bool step() {
         if (start) return false;
         ImGuiIO &io = *ioPtr;
-        // SDL's native thread may reach the launcher before MainActivity has
-        // finished constructing the reporter. Poll after startup too.
-        Uint32 reportNow = SDL_GetTicks();
-        if (!lastReportPoll || reportNow - lastReportPoll >= 500) {
-            lastReportPoll = reportNow;
-            if (gevrJavaString("reportStatus") == "offer") {
-                reportPage = true;
-                reportCrash = true;
-            }
-        }
         SDL_PumpEvents();
-
-        netPoll();
-        netDiscoveryUpdate(SDL_GetTicks());
 
 #ifdef GEVR_FLAT
         gevrVrPumpBegin();   // no headset: every frame is the launcher's (and loads the ini the first time)
@@ -5018,23 +3899,9 @@ struct GevrLauncherRunState {
 #else
         if (!gevrVrPumpBegin()) {
 #endif
-            // The Quest menu can suppress rendering without stopping XR.
-            // Keep the hosted lobby alive while that session still runs.
-            static Uint32 lastNoFrameRefresh = 0;
-            const Uint32 now = SDL_GetTicks();
-            if (netIsHost() && gevrVrSessionRunning() &&
-                (lastNoFrameRefresh == 0 || now - lastNoFrameRefresh >= 5000)) {
-                lastNoFrameRefresh = now;
-                gevrJavaCommand("lobbyCommand", gevrLobbyRefreshCommand(netGetHumanPlayerCount()).c_str());
-            }
+            // the Quest menu can suppress rendering without stopping XR
             SDL_Delay(5);
             return true;
-        }
-
-        // The pump's first begin loads goldeneye-vr.ini; take the choices then.
-        if (!settingsRead) {
-            settingsRead = true;
-            gevrFriendsLoadPendingJoin();   // an invite accepted in a mission, before the restart
         }
 
         Uint32 now = SDL_GetTicks();
@@ -5097,13 +3964,12 @@ struct GevrLauncherRunState {
             feedKeyboard(io);
         }
 
-        // the launcher's 1280 pixels, and the friends sidebar beyond them
-        const int canvasW = gevrSurfaceCanvasW();
+        // the screen's 1280 pixels (no Friends panel before the game)
+        const int canvasW = kTexW;
         io.DisplaySize = ImVec2((float)canvasW, (float)kTexH);
-        vr_screen_set_width_scale((float)canvasW / (float)kTexW);
+        vr_screen_set_width_scale(1.0f);
         ImGui_ImplOpenGL3_NewFrame();
         ImGui::NewFrame();
-        gevrFriendsNavCross();   // a pad or the remote into the Friends panel and back
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(ImVec2((float)kTexW, (float)kTexH));
         ImGui::Begin("##launcher", nullptr,
@@ -5115,7 +3981,7 @@ struct GevrLauncherRunState {
         const ImVec4 bad(0.95f, 0.5f, 0.4f, 1.0f);
 
         // header: the logo left (the title in text without it), build stamp
-        // and report button stacked right
+        // and Quit stacked right
         const float headerY = ImGui::GetCursorPosY();
         const float headerH = ImGui::GetTextLineHeight() * 2.2f;
         if (iconTex) {
@@ -5132,18 +3998,11 @@ struct GevrLauncherRunState {
             }
             const float w = ImGui::CalcTextSize(build).x;
             const float padX = ImGui::GetStyle().FramePadding.x * 2.0f;
-            const float debugW = ImGui::CalcTextSize("Send debug log").x + padX;
             const float quitW = ImGui::CalcTextSize("Quit").x + padX;
-            const float gapX = ImGui::GetStyle().ItemSpacing.x;
             const float right = ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x;
             const float btnY = headerY + ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y;
             ImGui::SetCursorPos(ImVec2(right - w, headerY));
             ImGui::TextDisabled("%s", build);
-            ImGui::SetCursorPos(ImVec2(right - quitW - gapX - debugW, btnY));
-            if (gevrLauncherDebugButton(launcherSession)) {
-                reportPage = true;
-                reportCrash = false;
-            }
             ImGui::SetCursorPos(ImVec2(right - quitW, btnY));
             ImGui::PushStyleColor(ImGuiCol_Text, bad);
             if (ImGui::SmallButton("Quit")) {
@@ -5159,12 +4018,11 @@ struct GevrLauncherRunState {
         if (ImGui::GetCursorPosY() < iconBottom) ImGui::SetCursorPosY(iconBottom);
         ImGui::Separator();
 
-        // A good ROM starts collapsed. A failed pick opens it even if the old ROM is valid.
+        // Add your ROM (owner decision 5): the one screen before the game, the
+        // ROM box open; PLAY under it once the ROM is good
         const bool romReady = !active.empty() && activeInfo.good;
-        const std::string romLabel = romError ? "ROM: selection error###rom" :
-            active.empty() ? "ROM: choose a file###rom" : "ROM: " + activeInfo.status + "###rom";
-        const bool romOpen = gevrLauncherRomHeader(launcherSession, romReady, romError, romLabel.c_str());
-        if (romOpen) {
+        ImGui::TextColored(gold, "ADD YOUR ROM");
+        {
             gevrLauncherBeginRomDetails();
             if (active.empty()) {
                 ImGui::TextColored(bad, "No ROM yet.");
@@ -5249,299 +4107,37 @@ struct GevrLauncherRunState {
             ImGui::EndChild();
         }
         {
-            // shown with the ROM section shut too: a Bean import takes minutes
-            if (!romOpen && !pickOutcome.empty()) ImGui::TextWrapped("%s", pickOutcome.c_str());
+            // a Bean import takes minutes
             const std::string bean = gevrBeanImportLine(now);
             if (!bean.empty()) ImGui::TextWrapped("%s", bean.c_str());
         }
 
-        // Poll updater status for the scrollable settings area above START.
-        if (now - lastUpdPoll > 250 || lastUpdPoll == 0) {
-            lastUpdPoll = now;
-            upd = gevrUpdaterStatus();
-        }
         ImGui::Separator();
-
-        s_launcherFrame++;   // the host's idle clock (gevrMultiplayerPage) sees frames it missed
-        // Friends: presence and the list, every frame (vr_friends.cpp sends at most once a second).
-        gevrFriendsTick(0);
-        const bool onlineGame = romReady && gevrCampaignCoop(VrCampaign);
-        if (gevrFriendsJoinPending() && !onlineGame) {
-            vr_log("launcher: friend's lobby %s not joined: this campaign has no online play", gevrFriendsTakeJoin().c_str());
-        }
-        // the lobby and its connections, whichever tab is open; a friend's lobby,
-        // an invite, or a lobby to host for an invite brings up Multiplayer
-        gevrMultiplayerTick(launcherTabs, start, romReady);
-        if (!reportPage) gevrFriendsInviteBanner(onlineGame && !netIsActive(), gold);
         {
-            // About once a second, not every frame: each check opens a 16-24 MB
-            // file on the headset's shared storage. A pick lands as
-            // data/picked-*.z64 and is adopted here.
-            const Uint32 nowMs = SDL_GetTicks();
-            gevrCampaignsTick(nowMs);
+            const ImVec2 size(-1, ImGui::GetFrameHeight() * 1.8f);
+            ImGui::BeginDisabled(!romReady || pickerPending);
+            if (ImGui::Button("PLAY", size) || (s_injectStart && romReady && !pickerPending)) start = true;
+            ImGui::EndDisabled();
+            s_injectStart = false;
         }
-        float footerTop = -1.0f;   // where the START footer starts, measured to the hint's end
-        if (reportPage) {
-            gevrReportPage(reportPage, reportCrash, gold, good, bad);
-        } else {
-        // The frame (docs/launcher-unify.md): the tab rows, the open page, and
-        // under it the update line, START and the campaign. Multiplayer draws
-        // its own buttons in START's place. Settings are the table's rows
-        // (port/src/gevr_settings.c), the in-game screen's too.
-#ifdef GEVR_IOS
-        // an iPhone or iPad app cannot replace itself (a sideloaded one is
-        // updated by installing it again, or by AltStore): no update line
-        const bool updLine = false;
-#else
-        const bool updLine = upd.state == "available" || upd.state == "downloading"
-            || upd.state == "permission" || upd.state == "installing"
-            || upd.state == "error" || !upd.message.empty();
-#endif
-        const float footerH = s_launcherFooterH > 0.0f ? s_launcherFooterH
-            : gevrLauncherFooterHeight() + (updLine ? ImGui::GetTextLineHeightWithSpacing() : 0.0f);
-        gevrLauncherTabRows(launcherTabs, [&](int tab, int sub) {
-            if (tab == GEVR_LTAB_ONLINE) {
-                // Online play: GoldenEye's every mode, a hack campaign's co-op (gevrCampaignCoop).
-                // A join compares the campaign and its ROM (net_core.c NET_CONTENT_*), so both
-                // sides load the same game.
-                gevrMultiplayerPage(sub, start, romReady, gold, good, bad);
-                return;
-            }
-            gevrLauncherBeginPage("launcher-page", footerH);
-            gevrOptionsPage(tab, sub, now, gold, good, bad);
-            ImGui::EndChild();
-        });
-#ifdef GEVR_FLAT
-        if (launcherTabs.top != GEVR_LTAB_CONTROLS) {
-            inputSetBindingCapture(0);
-        }
-#endif
-        if (launcherTabs.top != GEVR_LTAB_ONLINE) footerTop = ImGui::GetCursorPosY();
-        if (launcherTabs.top != GEVR_LTAB_ONLINE) {
-        ImGui::Separator();
-        // Update line: only when there is something to say, so an
-        // up-to-date launcher looks as it always has.
-        if (updLine) {
-            if (upd.state == "available") {
-                ImGui::TextColored(gold, "Update available: v%s", upd.offered.c_str());
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Update")) gevrUpdaterCommand("update");
-                if (!upd.message.empty()) {
-                    // wrapped: the row ends at the panel's edge
-                    ImGui::SameLine();
-                    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-                    ImGui::TextWrapped("%s", upd.message.c_str());
-                    ImGui::PopStyleColor();
-                }
-            } else if (upd.state == "downloading") {
-                // Cancel on the left of every busy line: a prompt closed from the
-                // shell may never report back, and this is the way out of it.
-                if (ImGui::SmallButton("Cancel##update")) gevrUpdaterCommand("cancel");
-                ImGui::SameLine();
-                if (upd.progress >= 0) {
-                    ImGui::TextColored(gold, "Downloading v%s... %d%%", upd.offered.c_str(), upd.progress);
-                } else {
-                    ImGui::TextColored(gold, "Downloading v%s...", upd.offered.c_str());
-                }
-            } else if (upd.state == "permission" || upd.state == "installing") {
-                if (ImGui::SmallButton("Cancel##update")) gevrUpdaterCommand("cancel");
-                ImGui::SameLine();
-                ImGui::PushStyleColor(ImGuiCol_Text, gold);
-                ImGui::TextWrapped("%s", upd.message.c_str());
-                ImGui::PopStyleColor();
-            } else if (upd.state == "error") {
-                if (ImGui::SmallButton("Retry##update")) gevrUpdaterCommand("retry");
-                ImGui::SameLine();
-                ImGui::PushStyleColor(ImGuiCol_Text, bad);
-                ImGui::TextWrapped("%s", upd.message.c_str());
-                ImGui::PopStyleColor();
-            } else if (!upd.message.empty()) {
-                ImGui::PushStyleColor(ImGuiCol_Text, good);
-                ImGui::TextWrapped("%s", upd.message.c_str());   // "Updated to v0.1.13."
-                ImGui::PopStyleColor();
-            }
-        }
-        const bool campaignReady = VrCampaign == GEVR_CAMPAIGN_GE
-            || (VrCampaign == GEVR_CAMPAIGN_GF64 && gfGood)
-            || (VrCampaign == GEVR_CAMPAIGN_TND64 && tndGood)
-            || (VrCampaign == GEVR_CAMPAIGN_MIRROR && mirrorGood)
-            || (VrCampaign == GEVR_CAMPAIGN_MARIO && marioGood);
-        char startLabel[160];
-        gevrLauncherLoadout(startLabel, sizeof(startLabel));   /* "START  (Bean, GE-X, 3 cheats)" */
-        const int action = gevrLauncherStartRow(&VrCampaign, gfGood, tndGood, mirrorGood, marioGood,
-                                                !active.empty() && activeInfo.good && campaignReady, focusStart, startLabel,
-                                                netIsActive());
-        switch (action) {
-        case GEVR_START_ROW_START:
-            /* a ghost-race or speedrun-timer run that would not count: say so first */
-            if ((VrGhostRace || VrSpeedrunTimer) && !netIsActive() && !gevrUnrankedOn().empty())
-                ImGui::OpenPopup("This run won't count");
-            else
-                start = true;
-            break;
-        case GEVR_START_ROW_CAMPAIGN:
-            campaignFail.clear();
-            gevrCampaignAction(GEVR_START_ROW_CAMPAIGN, VrCampaign);
-            break;
-        default:
-            gevrCampaignAction(action, VrCampaign);   // a hack ROM to add
-            break;
-        }
-        /*
-         * The ghost boards and their races rank only the original rules (gevr_ghost.h
-         * GEVR_GHF_UNRANKED): a run with teleport movement, force pull, the AI ally or a
-         * changed movement speed is kept but never ranked, nor takes a ranked best's place
-         * (owner, 2026-11-22: "it really shouldn't let them start the game ... a warning
-         * saying ... it's not going to count"). The test hook's START (s_injectStart)
-         * is not asked: it starts the benchmark with whatever the player had.
-         */
-        if (ImGui::BeginPopupModal("This run won't count", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            const std::string on = gevrUnrankedOn();
-            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.0f);
-            ImGui::TextWrapped("%s %s on. Ghost race and the speedrun timer rank only the original rules, "
-                               "so this run won't count.", on.c_str(), on.find(',') != std::string::npos ? "are" : "is");
-            ImGui::TextDisabled("It is still kept, but never replaces a ranked best or goes on the ghost boards.");
-            ImGui::PopTextWrapPos();
-            // as wide as the longest label: 9 font sizes cut "Turn off and start" off (owner, 2026-11-23)
-            const float labelW = std::max({ImGui::CalcTextSize("Turn off and start").x,
-                                           ImGui::CalcTextSize("Start anyway").x, ImGui::CalcTextSize("Back").x});
-            const ImVec2 size(labelW + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetFontSize(),
-                              ImGui::GetFrameHeight() * 1.4f);
-            if (ImGui::Button("Turn off and start", size)) {
-                VrTeleport = 0;
-                VrForcePull = 0;
-                VrAlly = 0;
-                VrMovementSpeed = 0;   /* net_rules.h NET_MOVE_NORMAL */
-                vrSettingsSave();
-                start = true;
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Start anyway", size)) {
-                start = true;
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Back", size)) ImGui::CloseCurrentPopup();
-            ImGui::EndPopup();
-        }
-        if (s_injectStart && !active.empty() && activeInfo.good && campaignReady) {
-            start = true;
-        }
-        /*
-         * The save check at START (gevr_sync.h, docs/cloud-sync.md): a save another
-         * device wrote since this launch hasn't come down yet, and the game is about
-         * to read this device's (owner, 2026-11-25: "maybe they want that save... and
-         * then it makes another save"). Off the launcher's thread; Play now skips it.
-         * The test hook's START (s_injectStart) isn't asked.
-         */
         {
-            static bool s_saveChecked = false;   // asked once per START
-            if (askSaves) {   // opened at boot for this question
-                askSaves = false;
-                start = true;
-            }
-            if (start && !s_injectStart && !s_saveChecked && gevrSyncSaveCheckNeeded()) {
-                start = false;
-                s_saveChecked = true;
-                gevrSyncSaveCheckBegin();
-                ImGui::OpenPopup("Your saves");
-            }
-            if (ImGui::BeginPopupModal("Your saves", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-                GevrSyncSaveCheck chk;
-                const int st = gevrSyncSaveCheckPoll(&chk);
-                const float labelW = std::max({ImGui::CalcTextSize("Keep this one").x, ImGui::CalcTextSize("Play anyway").x,
-                                               ImGui::CalcTextSize("Try again").x});
-                const ImVec2 size(labelW + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetFontSize(),
-                                  ImGui::GetFrameHeight() * 1.4f);
-                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.0f);
-                if (st == GEVR_SAVECHECK_CHECKING) {
-                    ImGui::TextUnformatted("Checking your other devices' saves...");
-                    ImGui::ProgressBar(-1.0f * (float)ImGui::GetTime(), ImVec2(-1, ImGui::GetTextLineHeight()), "");
-                    if (ImGui::Button("Play now", size)) {
-                        gevrSyncSaveCheckDone();
-                        start = true;
-                        ImGui::CloseCurrentPopup();
-                    }
-                } else if (st == GEVR_SAVECHECK_NEWER) {
-                    ImGui::TextWrapped("Your save from %s is newer (%s).", chk.from, chk.when);
-                    ImGui::TextDisabled("Use it to carry on from there; this device's save is kept aside. Keep this one plays it as it is.");
-                    if (ImGui::Button("Use it", size)) {
-                        gevrSyncSaveCheckUse();
-                        start = true;
-                        ImGui::CloseCurrentPopup();
-                    }
-                    ImGui::SameLine();
-                    if (ImGui::Button("Keep this one", size)) {
-                        gevrSyncSaveCheckDone();
-                        start = true;
-                        ImGui::CloseCurrentPopup();
-                    }
-                } else if (st == GEVR_SAVECHECK_FAILED) {
-                    ImGui::TextWrapped("Couldn't check your other devices for a newer save.");
-                    if (ImGui::Button("Play anyway", size)) {
-                        gevrSyncSaveCheckDone();
-                        start = true;
-                        ImGui::CloseCurrentPopup();
-                    }
-                    ImGui::SameLine();
-                    if (ImGui::Button("Try again", size)) gevrSyncSaveCheckBegin();
-                } else {   // nothing newer: straight in
-                    gevrSyncSaveCheckDone();
-                    start = true;
-                    ImGui::CloseCurrentPopup();
-                }
-                ImGui::PopTextWrapPos();
-                ImGui::EndPopup();
-            }
-            if (start) s_saveChecked = false;   // a launcher run again (back from a match) asks again
-        }
-        s_injectStart = false;
-        focusStart = false;
-        // the line under START: a campaign's news if there is any, its terms if
-        // a hack is chosen, the hint otherwise (one line, so the page keeps its height)
-        footerNote = !campaignFail.empty() ? campaignFail : !gfNote.empty() ? gfNote : !tndNote.empty() ? tndNote : !mirrorNote.empty() ? mirrorNote
-                   : !marioNote.empty() ? marioNote
-                   : VrCampaign == GEVR_CAMPAIGN_GE ? std::string()
-                   : VrCampaign == GEVR_CAMPAIGN_MIRROR ? "Solo or co-op online, with its own save. GoldenEye X is off."
-                   : gevrCampaignCoop(VrCampaign) ? "Solo or co-op online, its own save. GoldenEye X, Bean and HD packs are off."
-                   : "Solo, with its own save. Online play, GoldenEye X, Bean and HD packs are off.";
-        footerBad = !campaignFail.empty();
-        {
-            // iCloud on the Apple builds (port/ios/ios_icloud.mm), on the line under
-            // START, which is always in view: a ROM or pack that came, a failure (for
-            // a few seconds), or a transfer's bar. The ROM box may be folded.
+            // iCloud and the cross-platform sync: a ROM that came down is looked for again;
+            // their notes on the line at the foot (a transfer's bar there too)
             static std::string s_cloudNote;
             static Uint32 s_cloudNoteUntil = 0;
-            char cloud[192];
+            char cloud[512];
             if (gevrCloudTakeMessage(cloud, sizeof(cloud))) {
                 s_cloudNote = cloud;
                 s_cloudNoteUntil = SDL_GetTicks() + 8000;
-                scan();   // a ROM that came down
+                scan();
             }
-            // the cross-platform sync (port/pc/gevr_sync.cpp): what the launch brought
-            // from the other devices (once), and any note since (a save conflict, a
-            // ROM or pack that came: the ROM list looks again), a little longer
-            static bool s_syncTold = false;
-            char sync[512];
-            const bool note = gevrSyncTakeMessage(sync, sizeof(sync)) != 0;
-            if (note) {
-                s_cloudNote = sync;
+            if (gevrSyncTakeMessage(cloud, sizeof(cloud))) {
+                s_cloudNote = cloud;
                 s_cloudNoteUntil = SDL_GetTicks() + 15000;
-                s_syncTold = true;
-            } else if (!s_syncTold) {
-                s_syncTold = true;
-                gevrSyncStatus(sync, sizeof(sync));
-                if (sync[0] && !strstr(sync, "up to date")) {
-                    s_cloudNote = sync;
-                    s_cloudNoteUntil = SDL_GetTicks() + 8000;
-                }
             }
             if (gevrSyncTakeRomArrived()) scan();
-            if (footerNote.empty() && !s_cloudNote.empty() && SDL_GetTicks() < s_cloudNoteUntil) footerNote = s_cloudNote;
+            if (!s_cloudNote.empty() && SDL_GetTicks() < s_cloudNoteUntil) footerNote = s_cloudNote;
         }
-        }   // the START footer
-        }   // reportPage
         float cloudDone = 0;
         char cloudLine[192];
         if (footerNote.empty() && (gevrCloudProgress(&cloudDone, cloudLine, sizeof(cloudLine)) ||
@@ -5565,9 +4161,7 @@ struct GevrLauncherRunState {
             ImGui::PopStyleColor();
             footerNote.clear();
         }
-        if (footerTop >= 0.0f) s_launcherFooterH = ImGui::GetCursorPosY() - footerTop;
         ImGui::End();
-        gevrFriendsSidebarWindow(onlineGame, gold, good, bad);
         ImGui::Render();
         showKeyboard(io);
 
@@ -5603,6 +4197,7 @@ struct GevrLauncherRunState {
                VrUseSnapTurn, VrComfortVignette);
         gevrTexpackStartEarly();   // index the chosen pack while the game boots
         gevrBootChoiceRemember();
+        gevrNoticesAtBoot(dataDir());
 
 #ifdef GEVR_FLAT
         flatLauncherShutdown();
@@ -5629,6 +4224,254 @@ extern "C" void gevrLauncherRun(void)
 }
 
 /*
+ * The title's notices (docs/in-game-launcher.md, the launcher frame deleted): what
+ * the launcher asked before the game, now asked in the in-game panel over the
+ * game's own menus. Raised at boot (a crash report to offer, a newer save on
+ * another device, a campaign that would not load), from the briefing (a ghost-race
+ * or speedrun run that would not count) or by Options' Send debug log; the title's
+ * tick (gevrTitleNoticesTick) opens the panel for them, one at a time.
+ */
+enum {
+    GEVR_NOTICE_REPORT = 1 << 0,     // the crash report offer, or a debug log asked for
+    GEVR_NOTICE_SAVES = 1 << 1,      // the save check: a newer save elsewhere, or no answer
+    GEVR_NOTICE_CAMPAIGN = 1 << 2,   // the chosen campaign failed to load (gevr_romload.c)
+    GEVR_NOTICE_UNRANKED = 1 << 3,   // a run that won't count (the briefing's START)
+};
+static unsigned s_notices;
+static bool s_noticeCrash;            // the report is the crash's (else a debug log)
+static bool s_noticeOpened;           // the panel was opened for them
+static std::string s_noticeCampaign;  // what failed
+static int s_unrankedGo;              // the briefing may start: 1 once, after Start anyway or Turn off
+
+static unsigned gevrNoticeFirst() { return s_notices & (0u - s_notices); }
+
+static void gevrNoticeRaise(unsigned which)
+{
+    s_notices |= which;
+    vr_log("notice: %s", which == GEVR_NOTICE_REPORT ? (s_noticeCrash ? "crash report offer" : "debug log")
+                         : which == GEVR_NOTICE_SAVES ? "your saves"
+                         : which == GEVR_NOTICE_CAMPAIGN ? "the campaign failed"
+                         : "this run won't count");
+}
+
+/* the boot's: the crash report offer, the failed campaign, the save check (asked
+ * only when there's something to ask; a slow look is let go, as Play now did) */
+static void gevrNoticesAtBoot(const std::string &dir)
+{
+    if (gevrJavaString("reportStatus") == "offer") {
+        s_noticeCrash = true;
+        gevrNoticeRaise(GEVR_NOTICE_REPORT);
+    }
+    {
+        const std::string failed = dir + "/" + GEVR_CAMPAIGN_FAILED_FILE;
+        FILE *f = fopen(failed.c_str(), "rb");
+        if (f) {
+            char text[160] = {};
+            fread(text, 1, sizeof(text) - 1, f);
+            fclose(f);
+            remove(failed.c_str());
+            s_noticeCampaign = text;
+            gevrNoticeRaise(GEVR_NOTICE_CAMPAIGN);
+        }
+    }
+    if (gevrSyncSaveCheckNeeded()) {
+        gevrSyncSaveCheckBegin();
+        GevrSyncSaveCheck chk;
+        int st = GEVR_SAVECHECK_CHECKING;
+        for (int i = 0; i < 60 && (st = gevrSyncSaveCheckPoll(&chk)) == GEVR_SAVECHECK_CHECKING; i++) SDL_Delay(50);
+        if (st == GEVR_SAVECHECK_NEWER || st == GEVR_SAVECHECK_FAILED) gevrNoticeRaise(GEVR_NOTICE_SAVES);
+        else gevrSyncSaveCheckDone();
+    }
+}
+
+extern "C" int gevrTitleNoticePending(void) { return s_notices != 0; }
+
+/* the title's every frame: the panel opened for a notice; closed (Resume, B) the
+ * notice is let go as its Back would */
+#if (defined(ANDROID) && !defined(GEVR_MOBILE)) || defined(GEVR_PCVR) || defined(GEVR_FLAT)   /* input.c's panel */
+extern "C" void gevrNativePauseOpenPanel(void);
+extern "C" int gevrNativePauseOpen(void);
+#else
+static void gevrNativePauseOpenPanel(void) {}
+static int gevrNativePauseOpen(void) { return 1; }   /* no panel: nothing asks */
+#endif
+extern "C" void gevrTitleNoticesTick(void)
+{
+    const bool open = gevrNativePauseOpen() != 0;
+    if (s_noticeOpened && !open) {   // closed without an answer
+        s_noticeOpened = false;
+        const unsigned first = gevrNoticeFirst();
+        if (first == GEVR_NOTICE_SAVES) gevrSyncSaveCheckDone();   // Keep this one
+        s_notices &= ~first;
+        vr_log("notice: closed");
+    }
+    if (s_notices && !open) {
+        s_noticeOpened = true;
+        gevrNativePauseOpenPanel();
+    }
+}
+
+/* front.c, the briefing's START in a solo mission: 0 start now; 1 asked (the panel
+ * opened with the question), the briefing waits for gevrUnrankedGo */
+extern "C" int gevrUnrankedAsk(void)
+{
+    if (!(VrGhostRace || VrSpeedrunTimer) || netIsActive() || gevrUnrankedOn().empty()) return 0;
+    gevrNoticeRaise(GEVR_NOTICE_UNRANKED);
+    return 1;
+}
+extern "C" int gevrUnrankedGo(void)
+{
+    const int go = s_unrankedGo;
+    s_unrankedGo = 0;
+    return go;
+}
+
+/* Options' Send debug log */
+static void gevrDebugLogAsk() { s_noticeCrash = false; gevrNoticeRaise(GEVR_NOTICE_REPORT); }
+
+/* the first notice, in the panel (gevr_panel_ui.h drawNotice): 1 still up, 0 answered */
+extern "C" int gevrTitleNoticeDraw(void)
+{
+    const ImVec4 gold(0.88f, 0.69f, 0.25f, 1.0f), good(0.5f, 0.9f, 0.5f, 1.0f), bad(0.95f, 0.5f, 0.4f, 1.0f);
+    const unsigned first = gevrNoticeFirst();
+    bool done = false;
+    const float labelW = std::max({ImGui::CalcTextSize("Turn off and start").x, ImGui::CalcTextSize("Keep this one").x,
+                                   ImGui::CalcTextSize("Start anyway").x});
+    const ImVec2 size(labelW + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetFontSize(), ImGui::GetFrameHeight() * 1.4f);
+    ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
+    if (first == GEVR_NOTICE_REPORT) {
+        bool open = true;
+        gevrReportPage(open, s_noticeCrash, gold, good, bad);
+        done = !open;
+    } else if (first == GEVR_NOTICE_SAVES) {
+        /*
+         * The save check (gevr_sync.h, docs/cloud-sync.md): a save another device
+         * wrote hasn't come down yet (owner, 2026-11-25: "maybe they want that
+         * save... and then it makes another save"). Use it restarts, so the game
+         * reads it from the start.
+         */
+        ImGui::TextColored(gold, "YOUR SAVES");
+        GevrSyncSaveCheck chk;
+        const int st = gevrSyncSaveCheckPoll(&chk);
+        if (st == GEVR_SAVECHECK_CHECKING) {
+            ImGui::TextUnformatted("Checking your other devices' saves...");
+            ImGui::ProgressBar(-1.0f * (float)ImGui::GetTime(), ImVec2(-1, ImGui::GetTextLineHeight()), "");
+            if (ImGui::Button("Play now", size)) { gevrSyncSaveCheckDone(); done = true; }
+        } else if (st == GEVR_SAVECHECK_NEWER) {
+            ImGui::TextWrapped("Your save from %s is newer (%s).", chk.from, chk.when);
+            ImGui::TextDisabled("Use it to carry on from there; this device's save is kept aside and the game "
+                                "restarts with it. Keep this one plays it as it is.");
+            if (ImGui::Button("Use it", size)) {
+                gevrSyncSaveCheckUse();
+                vr_log("notice: the newer save used; restarting");
+                gevrRestartTo(GEVR_RESUME_TITLE);
+                done = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Keep this one", size)) { gevrSyncSaveCheckDone(); done = true; }
+        } else if (st == GEVR_SAVECHECK_FAILED) {
+            ImGui::TextWrapped("Couldn't check your other devices for a newer save.");
+            if (ImGui::Button("Play anyway", size)) { gevrSyncSaveCheckDone(); done = true; }
+            ImGui::SameLine();
+            if (ImGui::Button("Try again", size)) gevrSyncSaveCheckBegin();
+        } else {   // nothing newer after all
+            gevrSyncSaveCheckDone();
+            done = true;
+        }
+    } else if (first == GEVR_NOTICE_CAMPAIGN) {
+        ImGui::TextColored(bad, "THE CAMPAIGN DID NOT LOAD");
+        ImGui::TextWrapped("%s", s_noticeCampaign.c_str());
+        ImGui::TextDisabled("GoldenEye 007 is loaded instead. Options > Mods chooses the campaign.");
+        if (ImGui::Button("OK", size)) done = true;
+    } else if (first == GEVR_NOTICE_UNRANKED) {
+        /*
+         * The ghost boards and their races rank only the original rules (gevr_ghost.h
+         * GEVR_GHF_UNRANKED): a run with teleport movement, force pull, the AI ally or a
+         * changed movement speed is kept but never ranked, nor takes a ranked best's place
+         * (owner, 2026-11-22: "it really shouldn't let them start the game ... a warning
+         * saying ... it's not going to count").
+         */
+        const std::string on = gevrUnrankedOn();
+        ImGui::TextColored(gold, "THIS RUN WON'T COUNT");
+        ImGui::TextWrapped("%s %s on. Ghost race and the speedrun timer rank only the original rules, "
+                           "so this run won't count.", on.c_str(), on.find(',') != std::string::npos ? "are" : "is");
+        ImGui::TextDisabled("It is still kept, but never replaces a ranked best or goes on the ghost boards.");
+        if (ImGui::Button("Turn off and start", size)) {
+            VrTeleport = 0;
+            VrForcePull = 0;
+            VrAlly = 0;
+            VrMovementSpeed = 0;   /* net_rules.h NET_MOVE_NORMAL */
+            vrSettingsSave();
+            s_unrankedGo = 1;
+            done = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Start anyway", size)) { s_unrankedGo = 1; done = true; }
+        ImGui::SameLine();
+        if (ImGui::Button("Back", size)) done = true;
+    } else {
+        done = true;
+    }
+    ImGui::PopTextWrapPos();
+    if (!done) return 1;
+    vr_log("notice: answered");
+    s_notices &= ~first;
+    if (!s_notices) s_noticeOpened = false;
+    return s_notices ? 1 : 0;
+}
+
+/* the updater's line (the launcher's, under its START): only when there's something to say.
+ * right: where it stops (Send debug log beside it); a longer note ends in "...", whole on hover */
+static void gevrUpdateLine(const ImVec4 &gold, const ImVec4 &good, const ImVec4 &bad, float right)
+{
+#ifndef GEVR_IOS   // an iPhone or iPad app cannot replace itself
+    auto text = [right](const ImVec4 &colour, const std::string &note) {
+        const float room = right - ImGui::GetCursorPosX();
+        std::string shown = note;
+        if (ImGui::CalcTextSize(shown.c_str()).x > room) {
+            while (!shown.empty() && ImGui::CalcTextSize((shown + "...").c_str()).x > room) shown.pop_back();
+            shown += "...";
+        }
+        ImGui::TextColored(colour, "%s", shown.c_str());
+        if (shown != note && ImGui::IsItemHovered()) gevrTooltip(note.c_str());
+    };
+    static Uint32 lastPoll;
+    static UpdateStatus upd;
+    const Uint32 now = SDL_GetTicks();
+    if (!lastPoll || now - lastPoll > 250) {
+        lastPoll = now;
+        upd = gevrUpdaterStatus();
+    }
+    if (upd.state == "available") {
+        ImGui::TextColored(gold, "Update available: v%s", upd.offered.c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Update")) gevrUpdaterCommand("update");
+        if (!upd.message.empty()) {
+            ImGui::SameLine();
+            text(ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), upd.message);
+        }
+    } else if (upd.state == "downloading") {
+        if (ImGui::SmallButton("Cancel##update")) gevrUpdaterCommand("cancel");
+        ImGui::SameLine();
+        if (upd.progress >= 0) ImGui::TextColored(gold, "Downloading v%s... %d%%", upd.offered.c_str(), upd.progress);
+        else ImGui::TextColored(gold, "Downloading v%s...", upd.offered.c_str());
+    } else if (upd.state == "permission" || upd.state == "installing") {
+        if (ImGui::SmallButton("Cancel##update")) gevrUpdaterCommand("cancel");
+        ImGui::SameLine();
+        text(gold, upd.message);
+    } else if (upd.state == "error") {
+        if (ImGui::SmallButton("Retry##update")) gevrUpdaterCommand("retry");
+        ImGui::SameLine();
+        text(bad, upd.message);
+    } else if (!upd.message.empty()) {
+        text(good, upd.message);   // "Updated to v0.1.13."
+    }
+#else
+    (void)gold; (void)good; (void)bad; (void)right;
+#endif
+}
+
+/*
  * Options (docs/in-game-launcher.md): every setting, as the launcher's tabs
  * (gevr_launcher_ui.h) but Online, in the in-game panel opened from the file
  * select (vr_pause_menu.cpp, gevr_panel_ui.h). footerH: the room the caller
@@ -5642,7 +4485,9 @@ void gevrOptionsDraw(float footerH)
     const ImVec4 bad(0.95f, 0.5f, 0.4f, 1.0f);
     // a choice only a fresh boot applies: Restart Game, back here (gevr_resume.h)
     const bool restart = gevrBootChoiceNow() != s_bootChoice;
-    const float bar = restart ? ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y : 0.0f;
+    // the bottom row: the updater's line and Send debug log; Restart Game's above it
+    const float row = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
+    const float bar = row + (restart ? row : 0.0f);
     gevrLauncherTabRows(tabs, [&](int tab, int sub) {
         gevrLauncherBeginPage("options-page", footerH + bar);
         gevrOptionsPage(tab, sub, SDL_GetTicks(), gold, good, bad);
@@ -5665,6 +4510,16 @@ void gevrOptionsDraw(float footerH)
             vrSettingsSave();
             gevrRestartTo(GEVR_RESUME_OPTIONS);
         }
+    }
+    {
+        // the launcher's update line, and its Send debug log (both its, until the frame went)
+        const ImGuiStyle &st = ImGui::GetStyle();
+        const float debugW = ImGui::CalcTextSize("Send debug log").x + st.FramePadding.x * 2.0f;
+        const float y = ImGui::GetCursorPosY();
+        const float debugX = ImGui::GetWindowContentRegionMax().x - debugW;
+        gevrUpdateLine(gold, good, bad, debugX - st.ItemSpacing.x);
+        ImGui::SetCursorPos(ImVec2(debugX, y));
+        if (ImGui::SmallButton("Send debug log")) gevrDebugLogAsk();
     }
 }
 

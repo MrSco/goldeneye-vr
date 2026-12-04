@@ -199,7 +199,7 @@ void netSetLocalVote(int kind, int idx);    /* -1: no vote */
 void netSetVoteSlot(int slot, int kind, int idx);
 int netGetVote(int kind, int slot);         /* -1 none */
 
-/* Host migration (vr_launcher.cpp gevrLobbyGameTick drives the transports) */
+/* Host migration (vr_menus.cpp gevrLobbyGameTick drives the transports) */
 void netSetGameName(const char *name);              /* the LAN beacon's name, shared with the clients */
 void netSetLobbyHandoff(const char *code, const char *token);   /* the internet lobby, shared with the clients */
 const char *netGetGameName(void);

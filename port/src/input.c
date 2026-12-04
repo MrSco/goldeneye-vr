@@ -388,10 +388,10 @@ extern s32 gevrWeaponPanelLeft;            /* bondview2.c, issue #56: the left h
 extern s32 gevrLeftPanelAvailable(void);
 extern void gevrCycleHandWeapon(s32 hand, s32 dir);
 #define GEVR_WEAPON_PANEL_HOLD_MS 350
-extern void gevrRestartToLauncher(void);   /* vr_launcher.cpp */
+extern void gevrRestartToTitle(void);   /* vr_menus.cpp */
 /* src/game/gevr_speedrun.c (#280): restart this solo mission; 1 if it will */
 extern s32 gevrSpeedrunRestartRequest(void);
-extern void gevrLobbySessionStopped(void); /* vr_launcher.cpp: leave the online game */
+extern void gevrLobbySessionStopped(void); /* vr_menus.cpp: leave the online game */
 extern bool netIsActive(void);
 extern s32 gevrDualWielding(void);
 extern int VrMotionThrowing;

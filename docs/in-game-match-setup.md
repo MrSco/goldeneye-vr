@@ -166,7 +166,7 @@ before.
 
 ## The launcher (plan commit 8)
 
-**Host** goes straight into the match (`vr_launcher.cpp gevrMpLaunch`): a
+**Host** goes straight into the match (`vr_menus.cpp gevrMpLaunch`): a
 deathmatch's warmup, a Horde run's setup break, co-op's mission select; a
 friend's "host to invite" does the same. The lobby service's registration
 completes in the game (`gevrLobbyGameTick` resends the phase once it is
@@ -252,7 +252,7 @@ popup for a bot offered only Health and Kick.
   (`inputHordeStart`).
 - `port/vr/gevr_pause_widgets.h`, `vr_pause_menu.cpp`: `GEVR_PAUSE_SETUP`;
   the Match and Player tabs' Multiplayer Options buttons.
-- `port/vr/vr_launcher.cpp`: the Host page (`gevrHostLobbyOptions`,
+- `port/vr/vr_menus.cpp`: the Host page (`gevrHostLobbyOptions`,
   `gevrHostAdvancedOptions`, `gevrMpLaunch`).
 
 ## Tests
@@ -274,8 +274,8 @@ popup for a bot offered only Health and Kick.
   Select Character from the lobby window, steps down to the first bot and
   chooses: only that bot changes, and the host's own character stays.
 - `port/tests/test_panel_names.py`: names cut alike.
-- `test_launcher_ui`, `test_launcher_frame`: the Host page's Game and
-  Advanced tabs fit at Quest size; the removed pages stay gone.
+- `test_launcher_ui`: the removed pages stay gone (the launcher's Online
+  page went with its frame on 2026-12-04, docs/in-game-launcher.md).
 - `test_ingame_fit`: the pause window's Rules and Player tabs at their
   fullest after the folder's rows left them.
 - `pause_input_native.cpp`: the headset's Menu in a warmup opens the folder

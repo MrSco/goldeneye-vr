@@ -125,8 +125,8 @@ void netSpectatorReset(void) {}
 void netPlayersTickedReset(void) {}
 void netVoiceReset(void) { voice_resets++; }
 void gevrLobbySessionStopped(void) { launcher_stops++; }
-void gevrRestartToLauncher(void) { launcher_restarts++; }
-void gevrLeaveMatch(void) { gevrLobbySessionStopped(); gevrRestartToLauncher(); }
+void gevrRestartToTitle(void) { launcher_restarts++; }
+void gevrLeaveMatch(void) { gevrLobbySessionStopped(); gevrRestartToTitle(); }
 static int hud_messages;
 void hudmsgTopShow(char *mess) { (void)mess; hud_messages++; }
 /* #393: what the screens are told when a player drops (net_coop.c netShowLocalNotice) */

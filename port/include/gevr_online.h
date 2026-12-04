@@ -2,7 +2,7 @@
 #define GEVR_ONLINE_H
 
 /*
- * The online engine (port/vr/vr_launcher.cpp gevrOnlineTick): the lobby
+ * The online engine (port/vr/vr_menus.cpp gevrOnlineTick): the lobby
  * service's list, Quick Play, hosting and a join by code, and the ICE
  * exchange until a match is joined. The launcher's Online pages and the
  * game's Online folder (src/game/gevr_online.c, docs/in-game-launcher.md)

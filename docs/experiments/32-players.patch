@@ -59,10 +59,10 @@ index 9a48f536..4e0967d4 100644
 + * +X right, +Y up, -Z forward. Centered sources bypass the HRTF. */
 +void netSpatialSample(unsigned slot, float sample, const float direction[3], int positioned, float *left, float *right);
 +#endif
-diff --git a/port/vr/vr_launcher.cpp b/port/vr/vr_launcher.cpp
+diff --git a/port/vr/vr_menus.cpp b/port/vr/vr_menus.cpp
 index 6f8fcb12..2ff3973e 100644
---- a/port/vr/vr_launcher.cpp
-+++ b/port/vr/vr_launcher.cpp
+--- a/port/vr/vr_menus.cpp
++++ b/port/vr/vr_menus.cpp
 @@ -2551,7 +2551,7 @@ static void gevrMpLaunch(bool &startMatch)
      startMatch = true;
  }

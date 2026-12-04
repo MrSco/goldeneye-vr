@@ -1,5 +1,5 @@
 """A campaign chosen in a running game (Options > Mods, a hack ROM added) waits for
-the next start (port/vr/vr_launcher.cpp gevrCampaignChoose): the running game keeps
+the next start (port/vr/vr_menus.cpp gevrCampaignChoose): the running game keeps
 the campaign it booted, whose ROM and tables are loaded, and Restart Game applies
 the choice. It switched the ROM layout and VrCampaign at once before (found in
 review), under the loaded ROM and the online engine.
@@ -17,7 +17,7 @@ import tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
-launcher = (root / 'port/vr/vr_launcher.cpp').read_text(encoding='utf-8')
+launcher = (root / 'port/vr/vr_menus.cpp').read_text(encoding='utf-8')
 settings = (root / 'port/vr/vr_settings.cpp').read_text(encoding='utf-8')
 
 
@@ -97,8 +97,8 @@ def main():
     # the class: who switches the ROM layout
     others = [launcher.count('\n', 0, m.start()) + 1 for m in re.finditer(r'gevrRomCampaignSet\((?!VrCampaign\);)', launcher)]
     allowed = launcher.count('gevrRomCampaignSet(VrCampaign);')
-    check('the ROM layout switched only by gevrCampaignChoose and the launcher\'s other-campaign join',
-          allowed == 2 and not others, f'{allowed} gevrRomCampaignSet(VrCampaign), others at lines {others}')
+    check('the ROM layout switched only by gevrCampaignChoose',
+          allowed == 1 and not others, f'{allowed} gevrRomCampaignSet(VrCampaign), others at lines {others}')
     # the in-game combo shows the chosen campaign, not the running one
     row = block('static void gevrCampaignRow(', 'static void gevrCampaignRow(')
     check('Options > Mods shows and sets the chosen campaign',

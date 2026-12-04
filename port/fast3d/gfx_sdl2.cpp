@@ -62,7 +62,7 @@ static bool mirror_sbs = false;  // false = one eye, true = side by side
 static bool imgui_initialized  = false;
 #ifndef ANDROID
 // The mirror window's toolbar has its own ImGui context. The in-VR launcher and
-// pause panel make and destroy theirs (port/vr/vr_launcher.cpp destroys its
+// pause panel make and destroy theirs (port/vr/vr_menus.cpp destroys its
 // context at Start, leaving none current), so every use here selects this one
 // and puts back whatever was current.
 static ImGuiContext *mirror_imgui = nullptr;
@@ -759,7 +759,7 @@ extern "C" void mirror_apply_size(bool enabled) {
 static void gfx_sdl_mirror_toolbar_and_swap(void);
 
 /*
- * The in-VR launcher's frames (vr_launcher.cpp, through gfx_pc.cpp
+ * The in-VR launcher's frames (vr_menus.cpp, through gfx_pc.cpp
  * gfx_pc_mirror_frame): the mirror window's events, toolbar and swap, which
  * otherwise come only with the game's frames.
  */

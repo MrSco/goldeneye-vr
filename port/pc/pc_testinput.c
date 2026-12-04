@@ -48,7 +48,7 @@
  *                            a new device as a real pad's reconnect is (#393)
  *   40000 quit
  *   40000 crash              a deliberate access violation (the crash report test)
- *   40000 restart            the launcher's restart (gevrRestartToLauncher), once:
+ *   40000 restart            the restart to the title (gevrRestartToTitle), once:
  *                            it leaves restart.done in the folder, and the new
  *                            run, playing the same script, skips it then
  *   35000 pick C:/x/y z.zip  the answer of the next file picker (pc_launcher.cpp
@@ -456,8 +456,8 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 			}
 			if ((done = fopen("restart.done", "wb")) != NULL) fclose(done);
 			sysLogPrintf(LOG_NOTE, "input script: restart");
-			extern void gevrRestartToLauncher(void);   /* port/vr/vr_launcher.cpp */
-			gevrRestartToLauncher();
+			extern void gevrRestartToTitle(void);   /* port/vr/vr_menus.cpp */
+			gevrRestartToTitle();
 			break;
 		}
 		}

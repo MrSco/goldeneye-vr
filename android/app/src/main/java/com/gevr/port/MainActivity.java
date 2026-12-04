@@ -52,7 +52,7 @@ public class MainActivity extends SDLActivity {
         Log.i(TAG, "MainActivity onCreate");
 
         // The app never leaves VR, even without a ROM: the in-VR launcher
-        // (port/vr/vr_launcher.cpp) shows where to copy one and picks it up.
+        // (port/vr/vr_menus.cpp) shows where to copy one and picks it up.
         // A 2D activity here stranded Quest's shell in the loading space. Make
         // the folder now so it is there to copy into over USB.
         File dataDir = new File(getExternalFilesDir(null), "data");
@@ -106,7 +106,7 @@ public class MainActivity extends SDLActivity {
     static final int REQUEST_INSTALLER = 0x70;
     private UpdateChecker updater;
 
-    /** Tab-separated state for port/vr/vr_launcher.cpp; see UpdateChecker.status. */
+    /** Tab-separated state for port/vr/vr_menus.cpp; see UpdateChecker.status. */
     public String updaterStatus() {
         return updater != null ? updater.status() : "";
     }
@@ -159,7 +159,7 @@ public class MainActivity extends SDLActivity {
     public String friendsEvent() { return friends != null ? friends.event() : ""; }
     public void friendsCommand(String cmd) { if (friends != null) friends.command(cmd); }
 
-    /** One tab-separated line per pack for port/vr/vr_launcher.cpp; see ModManager.status. */
+    /** One tab-separated line per pack for port/vr/vr_menus.cpp; see ModManager.status. */
     public String modsStatus() {
         return mods != null ? mods.status() : "";
     }
@@ -204,7 +204,7 @@ public class MainActivity extends SDLActivity {
         });
     }
 
-    // --- ROM file picker (called from the in-VR launcher, port/vr/vr_launcher.cpp) ---
+    // --- ROM file picker (called from the in-VR launcher, port/vr/vr_menus.cpp) ---
     private static final int REQUEST_PICK_ROM = 0x6e;
     private static final int REQUEST_PICK_XBLA = 0x71;
     private static final int REQUEST_PICK_CE = 0x72;
@@ -285,7 +285,7 @@ public class MainActivity extends SDLActivity {
     /**
      * The system picker for one picture, copied to data/photo-pick; then
      * data/photo-pick.state holds "1" (copied) or "-1" (none, or it failed),
-     * which the game polls (vr_launcher.cpp gevrPhotoPickPoll).
+     * which the game polls (vr_menus.cpp gevrPhotoPickPoll).
      */
     public void openPhotoPicker() {
         File data = new File(getExternalFilesDir(null), "data");
@@ -523,7 +523,7 @@ public class MainActivity extends SDLActivity {
         }
         // Handed on before the pick ends, so what could not be is said with the
         // ROMs: a note goes in with them for the sort's summary. Their progress
-        // is on the Play page beside the ROM (vr_launcher.cpp gevrBeanImportLine).
+        // is on the Play page beside the ROM (vr_menus.cpp gevrBeanImportLine).
         boolean bean = false, ceStarted = false;
         if (xbla != null && mods != null) {
             bean = mods.importOwn("ge007-bean", xbla);

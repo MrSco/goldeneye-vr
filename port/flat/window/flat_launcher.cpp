@@ -1,5 +1,5 @@
 /*
- * The Quest launcher (port/vr/vr_launcher.cpp) in a flat game's window: the
+ * The Quest launcher (port/vr/vr_menus.cpp) in a flat game's window: the
  * PC's flat game and the Android phone/tablet APK (docs/pc-platforms.md,
  * docs/mobile-platforms.md).
  *
@@ -126,7 +126,7 @@ extern "C" bool vr_screen_present_tex2d(unsigned int srcTex, int w, int h)
 /*
  * The in-game panel's input (vr_pause_menu.cpp): the launcher's own, the
  * mouse or a finger on the canvas, the keyboard and a pad. The headset's
- * version points the controllers instead (vr_launcher.cpp).
+ * version points the controllers instead (vr_menus.cpp).
  */
 void flatLauncherInit(ImGuiIO &io);
 void flatLauncherFeedInput(ImGuiIO &io);

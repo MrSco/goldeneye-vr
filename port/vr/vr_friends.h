@@ -12,7 +12,7 @@ extern "C" {
 
 /* Every launcher frame (inGame 0) and every game tick (inGame 1, gevrLobbyGameTick). */
 void gevrFriendsTick(int inGame);
-/* vr_launcher.cpp: the hosted lobby's visibility ("public", "private", "friends"), or "" when not hosting. */
+/* vr_menus.cpp: the hosted lobby's visibility ("public", "private", "friends"), or "" when not hosting. */
 const char *gevrHostedLobbyVisibility(void);
 /* A new invite's line for the bottom of the view in a mission, for a few seconds; NULL otherwise. */
 const char *gevrFriendsNotice(void);

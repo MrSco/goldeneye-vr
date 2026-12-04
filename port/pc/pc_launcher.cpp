@@ -1,5 +1,5 @@
 /*
- * The Quest launcher (port/vr/vr_launcher.cpp) in the PC window
+ * The Quest launcher (port/vr/vr_menus.cpp) in the PC window
  * (docs/pc-platforms.md, P1).
  *
  * The launcher draws itself with ImGui into a texture and hands it to the
@@ -288,7 +288,7 @@ static void pcTakeMainPick(const std::vector<std::string> &files)
     }
     // Handed on before the pick ends, so what could not be is said with the
     // ROMs: a note goes in with them for the sort's summary. Their progress is
-    // on the Play page beside the ROM (vr_launcher.cpp gevrBeanImportLine).
+    // on the Play page beside the ROM (vr_menus.cpp gevrBeanImportLine).
     const bool bean = !xbla.empty() && pcModsImportOwn("ge007-bean", xbla);
     if (!xbla.empty() && !bean) gevrRomImportTakeNote(data.c_str(), xbla.c_str(), GEVR_ROM_IMPORT_NOTE_MODS_BUSY);
     const int ceResult = ce.empty() ? -1 : pcModsApplyCeWhenReady(ce);   // drops a picked-ce.zip it can't use
@@ -307,7 +307,7 @@ static void pcTakeMainPick(const std::vector<std::string> &files)
 }
 
 /*
- * A picture for the FACE page's photos (vr_launcher.cpp gevrPhotoPickOpen): the
+ * A picture for the FACE page's photos (vr_menus.cpp gevrPhotoPickOpen): the
  * chooser above, answered at once; the poll hands the answer over. Read where
  * it is: gevr_photo.c only reads it.
  */

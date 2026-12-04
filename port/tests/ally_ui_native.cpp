@@ -1,7 +1,7 @@
 // The AI ally's settings (#194) through goldeneye-vr.ini: vr_settings.cpp's
 // save and load lines, cut by test_ally_ui.py, round trip and clamp. Its rows
 // (Rules > AI ally) are the settings table's: port/tests/test_settings_table.py
-// checks when they can change, test_launcher_frame.py that the page fits.
+// checks when they can change, test_options_fit.py that the page fits.
 #include <cassert>
 #include <cstdio>
 #include <cstring>
