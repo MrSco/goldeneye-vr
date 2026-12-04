@@ -4236,6 +4236,29 @@ static void gfx_sp_extra_geometry_mode(uint32_t clear, uint32_t set) {
     gfx_update_aspect_mode();
 }
 
+/* #399: the watch in one view of a split screen (VR_SCREEN_BOX_BEGIN/END,
+ * bondview2.c bondviewRenderWatch). Its pages' screen rectangles and scissors are
+ * laid out for the whole screen; in the box they are scaled into the view the game
+ * set last, about its centre, at the view's height over the screen's, as the
+ * watch's models are by their projections (options.c gevrWatchViewShape). Before,
+ * the text kept its full-screen size and place: it ran off a half view's watch. */
+static bool s_screenBox;
+static float s_screenBoxScale = 1.0f, s_screenBoxCx, s_screenBoxCy;   // 10.2 fixed point
+static float s_gameVpLeft, s_gameVpTop, s_gameVpWidth, s_gameVpHeight;   // the game's last viewport, native pixels
+
+static void gfx_screen_box_begin(void) {
+    s_screenBox = s_gameVpWidth > 0.0f && s_gameVpHeight > 0.0f;
+    s_screenBoxScale = s_gameVpHeight / (float)SCREEN_HEIGHT;
+    s_screenBoxCx = (s_gameVpLeft + s_gameVpWidth * 0.5f) * 4.0f;
+    s_screenBoxCy = (s_gameVpTop + s_gameVpHeight * 0.5f) * 4.0f;
+}
+
+static void gfx_screen_box_map(int32_t& x, int32_t& y) {
+    if (!s_screenBox) return;
+    x = (int32_t)lroundf(s_screenBoxCx + ((float)x - 2.0f * SCREEN_WIDTH) * s_screenBoxScale);
+    y = (int32_t)lroundf(s_screenBoxCy + ((float)y - 2.0f * SCREEN_HEIGHT) * s_screenBoxScale);
+}
+
 static void gfx_adjust_viewport_or_scissor(XYWidthHeight* area, bool preserve_aspect = false) {
     if (gevr_screen_pass && gevr_target_width() * 3 > gevr_target_height() * 4 + 4) {
         // The 2D screen wider than 4:3 (Screen shape 16:9): the canvas is
@@ -4298,29 +4321,6 @@ static void gfx_adjust_viewport_or_scissor(XYWidthHeight* area, bool preserve_as
 }
 
 
-
-/* #399: the watch in one view of a split screen (VR_SCREEN_BOX_BEGIN/END,
- * bondview2.c bondviewRenderWatch). Its pages' screen rectangles and scissors are
- * laid out for the whole screen; in the box they are scaled into the view the game
- * set last, about its centre, at the view's height over the screen's, as the
- * watch's models are by their projections (options.c gevrWatchViewShape). Before,
- * the text kept its full-screen size and place: it ran off a half view's watch. */
-static bool s_screenBox;
-static float s_screenBoxScale = 1.0f, s_screenBoxCx, s_screenBoxCy;   // 10.2 fixed point
-static float s_gameVpLeft, s_gameVpTop, s_gameVpWidth, s_gameVpHeight;   // the game's last viewport, native pixels
-
-static void gfx_screen_box_begin(void) {
-    s_screenBox = s_gameVpWidth > 0.0f && s_gameVpHeight > 0.0f;
-    s_screenBoxScale = s_gameVpHeight / (float)SCREEN_HEIGHT;
-    s_screenBoxCx = (s_gameVpLeft + s_gameVpWidth * 0.5f) * 4.0f;
-    s_screenBoxCy = (s_gameVpTop + s_gameVpHeight * 0.5f) * 4.0f;
-}
-
-static void gfx_screen_box_map(int32_t& x, int32_t& y) {
-    if (!s_screenBox) return;
-    x = (int32_t)lroundf(s_screenBoxCx + ((float)x - 2.0f * SCREEN_WIDTH) * s_screenBoxScale);
-    y = (int32_t)lroundf(s_screenBoxCy + ((float)y - 2.0f * SCREEN_HEIGHT) * s_screenBoxScale);
-}
 
 static void gfx_calc_and_set_viewport(const Vp_t* viewport) {
     float width  = 2.0f * viewport->vscale[0] / 4.0f;
