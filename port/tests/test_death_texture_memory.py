@@ -97,10 +97,22 @@ def main():
                 p.wait()
         log = (folder / 'gevr.log').read_text(errors='replace')   # not logs(): out.txt repeats its lines
     finally:
-        for at in links:
+        for at in links:   # first, always: a delete must never reach the XBLA files or the pack
             unlink(at)
+    result = verdict(log)
+    if result:
+        # kept for a look, its links already gone: which pack folder the game chose and why
+        print(f'run folder kept: {folder}')
+        for line in log.splitlines():
+            if re.search(r'texpack:|launcher:|ActiveTexturePack|gevr bean: (enabled|available|missing)', line):
+                print('  ' + line[:200])
+    else:
         shutil.rmtree(folder, ignore_errors=True)
+    return result
 
+
+def verdict(log):
+    """the checks on the run's gevr.log: 0 when they pass"""
     deaths = [seconds(m) for m in re.finditer(STAMP + r'net: kill: player \d+ killed player 0:', log)]
     bloods = len(re.findall(r'blood: arg=1 offset=\d+/\d+ finished=1', log))
     cache = [(seconds(m), int(m.group(4))) for m in re.finditer(STAMP + r'texcache: (\d+) entries', log)]
