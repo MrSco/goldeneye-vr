@@ -2303,6 +2303,7 @@ static void gevrNetHookProbe(bool &startMatch, bool romReady)
  * PLAY NEXT ROUND), "start" the host's START, "team N" its side, "wave" Horde's START WAVE. Any other word stays for the
  * launcher's probe.
  */
+extern "C" void gevrHordeHouseToggle(void);   // mpmenu.c: the Horde lobby's YOUR HOUSE row
 static void gevrNetHookGameProbe(void)
 {
     static unsigned tick;   // a quarter second, as the launcher's probe: no file check every frame
@@ -2331,6 +2332,10 @@ static void gevrNetHookGameProbe(void)
         vr_log("nethook: start wave%s (can start %d, restart pending %d)", netIsHost() ? "" : " ignored: not the host",
                netHordeHostCanStart(), netHordeRestartPending());
         if (netIsHost()) netHordeHostStart();
+    } else if (n >= 1 && strcmp(word, "house") == 0) {
+        /* the Horde lobby's YOUR HOUSE row (test_house_warning.py) */
+        gevrHordeHouseToggle();
+        vr_log("nethook: your house %s", gevrNetConfigGet(CFG_HORDE_HOUSE) ? "on" : "off");
     } else {
         return;
     }
@@ -4244,8 +4249,10 @@ enum {
     GEVR_NOTICE_SAVES = 1 << 1,      // the save check: a newer save elsewhere, or no answer
     GEVR_NOTICE_CAMPAIGN = 1 << 2,   // the chosen campaign failed to load (gevr_romload.c)
     GEVR_NOTICE_UNRANKED = 1 << 3,   // a run that won't count (the briefing's START)
+    GEVR_NOTICE_HOUSE = 1 << 4,      // Your House's safety warning, before it is first played
 };
 static unsigned s_notices;
+static bool s_houseButtonsLogged;     // the warning's buttons, said once (test_house_warning.py clicks them)
 static bool s_noticeCrash;            // the report is the crash's (else a debug log)
 static bool s_noticeOpened;           // the panel was opened for them
 static std::string s_noticeCampaign;  // what failed
@@ -4259,6 +4266,7 @@ static void gevrNoticeRaise(unsigned which)
     vr_log("notice: %s", which == GEVR_NOTICE_REPORT ? (s_noticeCrash ? "crash report offer" : "debug log")
                          : which == GEVR_NOTICE_SAVES ? "your saves"
                          : which == GEVR_NOTICE_CAMPAIGN ? "the campaign failed"
+                         : which == GEVR_NOTICE_HOUSE ? "your house's safety warning"
                          : "this run won't count");
 }
 
@@ -4333,6 +4341,24 @@ extern "C" int gevrUnrankedGo(void)
     s_unrankedGo = 0;
     return go;
 }
+
+/*
+ * Your House's safety warning (docs/house-mixed-reality.md, safety): the first time YOUR HOUSE
+ * is turned on (the Horde lobby's row, mpmenu.c), and again after Options > Mixed reality's
+ * Safety warning is turned back on. The guards run through your real rooms with the boundary
+ * off; I understand keeps it on and never asks again, Not now turns it off.
+ */
+extern "C" int gevrHouseWarnAsk(void)
+{
+    if (VrHouseWarned) return 0;
+    s_houseButtonsLogged = false;
+    gevrNoticeRaise(GEVR_NOTICE_HOUSE);
+    s_noticeOpened = true;
+    gevrNativePauseOpenPanel();
+    return 1;
+}
+/* the online pause (vr_pause_menu.cpp): only this notice is asked in a lobby */
+extern "C" int gevrHouseNoticePending(void) { return (s_notices & GEVR_NOTICE_HOUSE) != 0; }
 
 /* Options' Send debug log */
 static void gevrDebugLogAsk() { s_noticeCrash = false; gevrNoticeRaise(GEVR_NOTICE_REPORT); }
@@ -4417,6 +4443,43 @@ extern "C" int gevrTitleNoticeDraw(void)
         if (ImGui::Button("Start anyway", size)) { s_unrankedGo = 1; done = true; }
         ImGui::SameLine();
         if (ImGui::Button("Back", size)) done = true;
+    } else if (first == GEVR_NOTICE_HOUSE) {
+        ImGui::TextColored(gold, "YOUR HOUSE: BEFORE YOU PLAY");
+        ImGui::TextWrapped("GoldenEye's guards come into your real home. You walk and duck through your own rooms "
+                           "with the headset's boundary off, so:");
+        // BulletText does not wrap: a bullet, then wrapped text beside it
+        for (const char *line : { "Clear the floor: toys, cables, bags. Close doors to rooms you won't play in.",
+                                  "Keep pets and people out of the rooms while you play.",
+                                  "Walk, never run. Stairs and steps down glow amber ahead of your feet when the room "
+                                  "scan has a mesh; take them slowly, or not at all.",
+                                  "Take the headset off whenever you are unsure where you are." }) {
+            ImGui::Bullet();
+            ImGui::TextWrapped("%s", line);
+        }
+        ImGui::TextDisabled("Options > Comfort & display > Mixed reality shows this again and scans the house again.");
+        const bool understood = ImGui::Button("I understand", size);
+        const ImVec2 ua = ImGui::GetItemRectMin(), ub = ImGui::GetItemRectMax();
+        if (understood) {
+            VrHouseWarned = 1;
+            vrSettingsSave();
+            vr_log("house: the safety warning accepted");
+            done = true;
+        }
+        ImGui::SameLine();
+        const bool notNow = ImGui::Button("Not now", size);
+        if (!s_houseButtonsLogged) {
+            const ImVec2 na = ImGui::GetItemRectMin(), nb = ImGui::GetItemRectMax();
+            vr_log("house: the safety warning's buttons at %.0f %.0f and %.0f %.0f", 0.5f * (ua.x + ub.x),
+                   0.5f * (ua.y + ub.y), 0.5f * (na.x + nb.x), 0.5f * (na.y + nb.y));
+            s_houseButtonsLogged = true;
+        }
+        if (notNow) {
+            if (netIsActive() && gevrNetConfigGet(CFG_HORDE_HOUSE)) gevrNetConfigSet(CFG_HORDE_HOUSE, 0);
+            VrHordeHouse = 0;
+            vrSettingsSave();
+            vr_log("house: the safety warning declined; Your House off");
+            done = true;
+        }
     } else {
         done = true;
     }

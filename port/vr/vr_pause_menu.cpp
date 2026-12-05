@@ -51,6 +51,7 @@ extern "C" int gevrInMatchLobby(void);                    // mpmenu.c: the pre-m
 // vr_menus.cpp: the headset keyboard for text boxes, as in the launcher
 void gevrTextInputBegin();void gevrTextInputFeed(ImGuiIO&);void gevrTextInputShow(const ImGuiIO&);void gevrTextInputEnd();
 void gevrOptionsDraw(float footerH);   // vr_menus.cpp: Options, the launcher's tabs but Online
+extern "C" int gevrHouseNoticePending(void);   // vr_menus.cpp: Your House's safety warning, asked in the lobby too
 extern "C" int gevrTitleNoticePending(void);   // vr_menus.cpp: a question at the title (a crash report, a newer save...)
 extern "C" int gevrTitleNoticeDraw(void);
 namespace {
@@ -153,6 +154,7 @@ int panelFrame() {
     gevrPauseLocalRadar(&v.radar);
     const int stage=bossGetStageNum();
     if(v.online) {
+        if(gevrHouseNoticePending())v.drawNotice=gevrTitleNoticeDraw;
         snprintf(v.session,sizeof(v.session),"%s",netCoopActive()?gevrCoopStageLabel((uint8_t)stage):netStageName(netStageIndexOf((uint8_t)netGetLobbyStage())));
         snprintf(v.status,sizeof(v.status),"%s",netCoopActive()?netDifficultyName(netGetMatchConfig()->difficulty):"Match continues while this menu is open");
     } else if(stage==90) {   /* LEVELID_TITLE: Options, every setting (docs/in-game-launcher.md), or a question */
@@ -190,7 +192,8 @@ extern "C" void gevrNativePauseRender(void) {
     }
     /* hold Menu: solo, the panel; online, the match screen on its Settings tab (one screen) */
     const bool hold=gevrPanelIsOpen()!=0;
-    const bool panel=hold&&!netIsActive();
+    /* Your House's safety warning takes the panel online too (asked in the Horde lobby) */
+    const bool panel=(hold&&!netIsActive())||gevrHouseNoticePending();
     GLint drawFbo,readFbo,viewport[4],scissor[4],boundTexture;GLfloat clear[4];
     const bool scissorOn=glIsEnabled(GL_SCISSOR_TEST);
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&drawFbo);glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&readFbo);

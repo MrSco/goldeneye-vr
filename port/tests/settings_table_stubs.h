@@ -66,6 +66,11 @@ float g_gevrDisplayHz;     /* vr_settings_defaults.c: the display's rate as it r
 int VrScreenPassthrough, VrRefreshRate, VrSpaceWarp = -1;
 float VrScreenCurve;
 int VrMixedReality, VrMrDioramaRoofCut = 1, VrMrSpectatorCleanHud = 0, VrMrDioramaAimLine = 1;
+int VrHouseDepth = 1, VrHouseStairs = 1, VrHouseWarned;   /* Your House's rows */
+static int s_houseRescan;
+void gevrHouseRequestRescan(int on) { s_houseRescan = on; }
+int gevrHouseRescanPending(void) { return s_houseRescan; }
+int gevrHouseRescanSupported(void) { return 1; }
 float VrMrDioramaScale = 30.0f, VrMrDioramaRadius = 1.15f, VrMrDioramaRoofHeight = 2.5f;
 int VrPlayMode = 1, VrCampaign;
 int VrAlly, VrAllyWeapon, VrAllyAggression = 1, VrAllyHealth = 100, VrAllyDamage = 100, VrAllyInvincible;

@@ -543,9 +543,9 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "HordeHouse=%d\n", VrHordeHouse);
     iniPrintf(f, "; The house: 1 = the headset's depth of the room hides guards behind people, pets and moved things.\n");
     iniPrintf(f, "HouseDepth=%d\n", VrHouseDepth ? 1 : 0);
-iniPrintf(f, "; The house: 1 = a glow where the real floor drops away ahead of the feet (stairs, a landing).\n");
-iniPrintf(f, "HouseStairs=%d\n", VrHouseStairs ? 1 : 0);
-iniPrintf(f, "HouseWarned=%d\n", VrHouseWarned ? 1 : 0);
+    iniPrintf(f, "; The house: 1 = a glow where the real floor drops away ahead of the feet (stairs, a landing).\n");
+    iniPrintf(f, "HouseStairs=%d\n", VrHouseStairs ? 1 : 0);
+    iniPrintf(f, "HouseWarned=%d\n", VrHouseWarned ? 1 : 0);
     iniPrintf(f, "HostEqualization=%d\nHostLatencyCapMs=%d\n", VrHostEqualization, VrHostLatencyCapMs);
     iniPrintf(f, "MpFunFlags=%d\nMpGunSize=%d\nMpMaxPlayers=%d\n", VrMpFunFlags, VrMpGunSize, VrMpMaxPlayers);
     iniPrintf(f, "PracticeCheats=%d\n", VrPracticeCheats);   /* the Practice page's Cheats and Watch (net_rules.h NET_PRACTICE_SAVED) */

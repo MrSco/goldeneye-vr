@@ -113,6 +113,13 @@ void gevrHouseSetLive(const GevrHouse *h);  /* copies it */
 /* ask the platform reader to read the room (house mode, the dump switch) */
 void gevrHouseRequestScan(void);
 int  gevrHouseScanRequested(void);
+/* Options > Mixed reality's Scan the house again: the platform runs its room setup (Quest's
+ * Space Setup) and reads the rooms again after it. The reader says whether it can. */
+void gevrHouseRequestRescan(int on);         /* 0 takes back one not yet taken */
+int  gevrHouseRescanPending(void);
+int  gevrHouseTakeRescan(void);              /* the reader's: 1 once per request */
+void gevrHouseSetRescanSupported(int on);
+int  gevrHouseRescanSupported(void);
 
 /* The play space moves under the scan: a recentre or a Guardian change puts its origin
  * somewhere else (OpenXR's reference-space-change event). A frame maps a point in the play

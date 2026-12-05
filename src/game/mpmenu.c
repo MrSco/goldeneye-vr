@@ -571,7 +571,15 @@ static void rowHordeMapStep(s32 dir)
 extern int gevrHouseLevelAvailable(void);
 static s32 lobbyHordeHouse(void) { return netHordeActive() && gevrHouseLevelAvailable(); }
 static void rowHordeHouseValue(char *b, s32 n) { snprintf(b, n, "%s", gevrNetConfigGet(CFG_HORDE_HOUSE) ? "ON" : "OFF"); }
-static void rowHordeHouseStep(s32 dir) { (void)dir; gevrNetConfigSet(CFG_HORDE_HOUSE, !gevrNetConfigGet(CFG_HORDE_HOUSE)); }
+extern int gevrHouseWarnAsk(void);   /* vr_menus.cpp: the safety warning, the first time it is turned on */
+/* YOUR HOUSE on or off; on, the safety warning until it is accepted (also the net hook's
+ * "house", test_house_warning.py) */
+void gevrHordeHouseToggle(void)
+{
+    gevrNetConfigSet(CFG_HORDE_HOUSE, !gevrNetConfigGet(CFG_HORDE_HOUSE));
+    if (gevrNetConfigGet(CFG_HORDE_HOUSE)) gevrHouseWarnAsk();
+}
+static void rowHordeHouseStep(s32 dir) { (void)dir; gevrHordeHouseToggle(); }
 static void rowHordeWaveValue(char *b, s32 n) { snprintf(b, n, "%d", gevrNetConfigGet(CFG_HORDE_START_WAVE)); }
 static void rowHordeWaveStep(s32 dir)
 {

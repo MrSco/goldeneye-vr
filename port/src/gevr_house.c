@@ -466,3 +466,10 @@ float gevrHousePlayToScanYaw(const GevrHouseFrame *scan) { return s_playFrame.ya
 
 void gevrHouseRequestScan(void) { s_scanRequested = 1; }
 int  gevrHouseScanRequested(void) { return s_scanRequested; }
+
+static int s_rescanWanted, s_rescanSupported;
+void gevrHouseRequestRescan(int on) { s_rescanWanted = on != 0; }
+int  gevrHouseRescanPending(void) { return s_rescanWanted; }
+int  gevrHouseTakeRescan(void) { const int w = s_rescanWanted; s_rescanWanted = 0; return w; }
+void gevrHouseSetRescanSupported(int on) { s_rescanSupported = on != 0; }
+int  gevrHouseRescanSupported(void) { return s_rescanSupported; }
