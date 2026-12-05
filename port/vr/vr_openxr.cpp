@@ -887,6 +887,9 @@ static bool vr_create_instance(const std::vector<const char*>& extensions)
     }
 
     LOGI("OpenXR instance created successfully");
+    // the house's re-scan row (gevr_settings.c "Scan now") reads this before any scene query
+    // runs, which is only once a Diorama or a house wants the rooms (review, 2026-12-05)
+    gevrHouseSetRescanSupported(g_sceneCaptureSupported ? 1 : 0);
 #if !defined(ANDROID) && !defined(GEVR_VISIONOS)
     {
         // PC VR: every exit() ends the session first, also the launcher's (its

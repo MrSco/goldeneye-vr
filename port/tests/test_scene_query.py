@@ -3,7 +3,8 @@ against a mock runtime, as test_vr_display.py does.
 
 A whole house holds more entities than one XrSpaceQueryInfoFB returns (its maxResultCount, 64):
 the rooms' entities load in batches until every one is in, so no room is silently dropped
-(review, 2026-12-05).
+(review, 2026-12-05). And the re-scan row knows the headset can re-scan as soon as the instance
+is made, not only once a scene query has run.
 """
 from pathlib import Path
 import re
@@ -139,6 +140,13 @@ def main():
         subprocess.run([compiler, '-std=c++17', '-O1', '-I' + str(root / 'OpenXR/Include'), str(cpp), '-o', str(exe)], check=True)
         subprocess.run([str(exe)], cwd=temp, check=True)
 
+    # the re-scan row: the instance's own extension list says, right after it is made
+    create = engine[engine.index('xrCreateInstance(&ci, &g_vrState.instance)'):]
+    create = create[:create.index('\n}\n')]
+    if 'gevrHouseSetRescanSupported(g_sceneCaptureSupported' not in create:
+        print('FAIL: the re-scan row learns the headset can re-scan only once a scene query runs')
+        return 1
+    print('PASS: the re-scan row knows as the instance is made')
     return 0
 
 
