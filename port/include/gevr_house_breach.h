@@ -51,6 +51,12 @@ int gevrHouseBreachesForWave(unsigned wave, int count);
 #define GEVR_HOUSE_WINDOW_WIDTH 0.50f
 int gevrHouseWindowEntrance(const GevrHouse *h, int opening);
 
+/* The free stretches of a wall standing on its room's floor: clear of its ends and of its
+ * openings (that floor's) by frame, and of the furniture standing within front of it, each
+ * widened 0.2 m. spans: (start, end) in metres along the wall from (x0, z0), in order; out:
+ * the unit normal out of its room (x, z). How many; 0 for an open side or another floor's. */
+int gevrHouseWallFree(const GevrHouse *h, int wall, float frame, float front, float (*spans)[2], int max, float out[2]);
+
 /* an opening's middle at its floor, and the way out of its room (unit, x and z) */
 void gevrHouseOpeningFrame(const GevrHouse *h, int opening, float mid[3], float out[2]);
 

@@ -65,6 +65,8 @@ void gevrLoadingEnd(void) { }
 void gevrLoadingBehind(void (*work)(void *), void *arg) { work(arg); }
 /* port/src/input.c (a screen's builds): the full pause window mpmenu.c opens has no screen here */
 void gevrNativePauseOpenPanel(void) { }
+/* port/vr/vr_menus.cpp: Your House's safety warning, asked in a headset's panel */
+int gevrHouseWarnAsk(void) { return 0; }
 int gfx_prewarm_shaders(void) { return 0; }
 int gfx_create_framebuffer(uint32_t width, uint32_t height, int upscale, int autoresize)
 {

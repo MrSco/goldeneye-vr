@@ -4,7 +4,10 @@ The host's Horde with the house on (HordeHouse=1 in the ini, the fixture house g
 loads its theme level, Facility, with the house in it: Bond starts on a house pad and every guard
 comes in at a house entrance, at most 8 alive. Breaches (step 5) stay shut until their wave: wave 5
 blows two open, and guards come in by them, never by a shut one. The kitchen window is a way in
-too: its glass breaks (GoldenEye's shatter) the first time a guard climbs in. Wave 5 is a swarm round, whose usual cap for
+too: its glass breaks (GoldenEye's shatter) the first time a guard climbs in. The wall buys and the
+box's spots (step 6) go on the clear walls of the rooms Bond can walk to; one carried to the
+kitchen's far wall in the setup break (the GEVR_HOUSE_MOVE hook, as a hand would) is there again
+in the next run. Wave 5 is a swarm round, whose usual cap for
 one player is 12, so the run starts there. The same Horde with the house off plays Facility
 as it is. START WAVE comes from the gevr_net.txt hook; the one-player pause window that the
 setup break opens is closed with its Resume button. Needs a PC build and the ROM, found as
@@ -27,11 +30,16 @@ ROOT = Path(__file__).resolve().parents[2]
 RESUME = '1000 point 130 885\n1500 point 133 891\n2000 click 80\n'
 
 
-def horde(build, rom, folder, house, wave=5):
-    cmd, env, flags = prepare(build, rom, folder, '0 axis leftx 0 1\n300000 quit\n', {'gevr_net.txt': 'host horde\n'})
+def horde(build, rom, folder, house, wave=5, env_extra=None):
+    cmd, env, flags = prepare(build, rom, folder, '0 axis leftx 0 1\n300000 quit\n', {'gevr_net.txt': 'host horde\n'},
+                              env_extra)
     (Path(folder) / 'goldeneye-vr.ini').write_text(
         f'[VR]\nFrameRate=60\nHordeStage=34\nHordeHouse={house}\nHordeStartWave={wave}\n')
     cmd += ['--house', str(ROOT / 'port/tests/house_fixture.txt')]
+    # a run again in the same folder: the last run's logs would read as this one's (its station
+    # pads line sends 'wave' over the host hook before the game reads it)
+    for name in ('gevr.log', 'gevr.prev.log', 'vr_debug.txt'):
+        (Path(folder) / name).unlink(missing_ok=True)
     hook = Path(folder) / 'gevr_net.txt'
     with open(Path(folder) / 'out.txt', 'wb') as out:
         game = subprocess.Popen(cmd, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
@@ -122,6 +130,37 @@ def main():
     broken = re.findall(r'house: a guard breaks the window \(opening (\d+)\)', this_load)
     check('a guard comes in by the window', len(used) == 1, f'{len(used)} windows used')
     check('its glass breaks once, the first time', sorted(broken) == sorted(windows[p] for p in used), str(broken))
+    # wall buys and the box (step 6): in the two rooms downstairs (no stairs reach the bedroom),
+    # the wall buys on their clear walls, the box (a crate) on the open floor (the fixture has no
+    # table), spread over both, each its own spot (the small fixture runs short of spots 1.2 m
+    # apart, so some are 0.6 m apart); the stations are placed again when the run starts, so the
+    # last 12
+    stations = re.findall(r'house: (box spot|wall buy) (\d+) on the (wall|table|floor) in room (\d+) at '
+                          r'(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) \(pad (\d+)\)', this_load)[-12:]
+    check('four box spots and eight wall buys', [s[0] for s in stations].count('box spot') == 4
+          and [s[0] for s in stations].count('wall buy') == 8, f'{len(stations)} stations')
+    check('all downstairs', bool(stations) and all(s[3] in ('0', '1') for s in stations), str(stations[:1]))
+    walls = [s for s in stations if s[0] == 'wall buy' and s[2] == 'wall']
+    check('the wall buys on the walls', len(walls) >= 5, str(len(walls)))
+    check('the box on the floor', bool(stations) and stations[0][2] == 'floor', str(stations[:1]))
+    check('spread over both rooms', {s[3] for s in stations} == {'0', '1'})
+    check('wall buys at chest height', bool(walls) and all(abs(float(s[5]) - 1.25) < 0.01 for s in walls))
+    check('each its own spot', len({s[4:7] for s in stations}) >= 10, f'{len({s[4:7] for s in stations})} spots')
+    check('Horde stands its markers there', 'horde: station markers placed' in this_load)
+
+    # moving one in the setup break: carried to the kitchen's far wall, let go, it hangs there and
+    # is kept for this scan; the next run in the same house finds it there
+    move = {'GEVR_HOUSE_MOVE': '4 7.75 1.4 0.8'}
+    log = horde(build, rom, temp / 'move', 1, env_extra=move)
+    put = re.search(r'house: station 4 put down on the wall in room 1 at 7\.70 1\.40 0\.80', log)
+    check('a wall buy carried to the kitchen wall hangs on it', put is not None,
+          ''.join(re.findall(r'house: station 4 [^\n]*', log)[-1:]))
+    check('its marker moves with it', 'horde: station markers placed again' in log)
+    check('the spot is kept', (temp / 'move' / 'gevr_house_stations.txt').exists())
+    log = horde(build, rom, temp / 'move', 1)
+    check('the next run has it where it was put',
+          re.search(r'house: station 4 where a player put it: the wall in room 1 at 7\.70 1\.40 0\.80', log) is not None)
+    check('and Horde uses it', re.search(r'house: wall buy 0 on the wall in room 1 at 7\.70 1\.40 0\.80', log) is not None)
 
     # a boss wave (10): every breach open (gevrHouseBreachesForWave(10) = 6, the fixture has 4),
     # and the bosses come in by doors and breaches, never the window

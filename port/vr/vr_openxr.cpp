@@ -487,6 +487,7 @@ static bool g_passthroughSupported = false;
 static bool g_envDepthSupported = false;    // XR_META_environment_depth: the room's depth each frame (Quest 3/3S)
 static bool g_sceneSupported = false;
 static bool g_sceneStorageSupported = false;   // XR_FB_spatial_entity_storage: queries name where the room is kept (local)
+static bool g_sceneCaptureSupported = false;   // XR_FB_scene_capture: Space Setup started from the game (the house's re-scan)
 static bool g_sceneMeshSupported = false;   // XR_META_spatial_entity_mesh: the room's scanned mesh (Quest 3)
 // Application SpaceWarp (XR_FB_space_warp): the runtime synthesizes every
 // other displayed frame from the app's motion vectors and depth, so the app
@@ -792,6 +793,7 @@ static std::vector<const char*> vr_enumerate_extensions()
             if (std::strcmp(ext.extensionName, XR_FB_SPATIAL_ENTITY_QUERY_EXTENSION_NAME) == 0) hasSpQuery = true;
             if (std::strcmp(ext.extensionName, XR_FB_SPATIAL_ENTITY_CONTAINER_EXTENSION_NAME) == 0) hasSpCont = true;
             if (std::strcmp(ext.extensionName, XR_FB_SCENE_EXTENSION_NAME) == 0) hasScene = true;
+            if (std::strcmp(ext.extensionName, XR_FB_SCENE_CAPTURE_EXTENSION_NAME) == 0) g_sceneCaptureSupported = true;
         }
         if (hasSpEnt && hasSpQuery && hasSpCont && hasScene) {
             enabledExts.push_back(XR_FB_SPATIAL_ENTITY_EXTENSION_NAME);
@@ -800,6 +802,10 @@ static std::vector<const char*> vr_enumerate_extensions()
             enabledExts.push_back(XR_FB_SCENE_EXTENSION_NAME);
             g_sceneSupported = true;
             LOGI("Extensions enabled: XR_FB_scene + spatial entity query/container");
+            if (g_sceneCaptureSupported) {
+                enabledExts.push_back(XR_FB_SCENE_CAPTURE_EXTENSION_NAME);
+                LOGI("Extension enabled: %s", XR_FB_SCENE_CAPTURE_EXTENSION_NAME);
+            }
             if (hasStorage) {
                 enabledExts.push_back(XR_FB_SPATIAL_ENTITY_STORAGE_EXTENSION_NAME);
                 g_sceneStorageSupported = true;
@@ -810,6 +816,8 @@ static std::vector<const char*> vr_enumerate_extensions()
                 g_sceneMeshSupported = true;
                 LOGI("Extension enabled: %s", XR_META_SPATIAL_ENTITY_MESH_EXTENSION_NAME);
             }
+        } else {
+            g_sceneCaptureSupported = false;
         }
     }
 
@@ -1594,6 +1602,7 @@ static void vr_passthrough_set_active(bool active)
 // META QUEST SCENE API (XR_FB_scene) - Real Furniture, Tables & Walls
 // ============================================================================
 static PFN_xrQuerySpacesFB                 pfnQuerySpacesFB                 = nullptr;
+static PFN_xrRequestSceneCaptureFB         pfnRequestSceneCaptureFB         = nullptr;
 static PFN_xrRetrieveSpaceQueryResultsFB   pfnRetrieveSpaceQueryResultsFB   = nullptr;
 static PFN_xrSetSpaceComponentStatusFB     pfnSetSpaceComponentStatusFB     = nullptr;
 static PFN_xrGetSpaceComponentStatusFB     pfnGetSpaceComponentStatusFB     = nullptr;
@@ -1672,6 +1681,10 @@ static void vr_scene_init_procs()
     if (g_sceneMeshSupported) {
         pfnGetSpaceTriangleMeshMETA = (PFN_xrGetSpaceTriangleMeshMETA)load("xrGetSpaceTriangleMeshMETA");
     }
+    if (g_sceneCaptureSupported) {
+        pfnRequestSceneCaptureFB = (PFN_xrRequestSceneCaptureFB)load("xrRequestSceneCaptureFB");
+    }
+    gevrHouseSetRescanSupported(pfnRequestSceneCaptureFB != nullptr);
     if (!pfnQuerySpacesFB || !pfnRetrieveSpaceQueryResultsFB || !pfnGetSpaceSemanticLabelsFB) {
         g_sceneSupported = false;
     }
@@ -1753,6 +1766,14 @@ static void vr_scene_enable_locatable(XrSpace sp)
 static void vr_scene_on_event(const XrEventDataBaseHeader* baseEvent)
 {
     if (!g_sceneSupported || !baseEvent) return;
+    if (baseEvent->type == XR_TYPE_EVENT_DATA_SCENE_CAPTURE_COMPLETE_FB) {
+        // Space Setup closed (the house's re-scan): the rooms are read again, as at the start
+        const auto* ev = reinterpret_cast<const XrEventDataSceneCaptureCompleteFB*>(baseEvent);
+        LOGI("house: Space Setup done (%d); reading the rooms again", (int)ev->result);
+        vr_scene_destroy();
+        gevrHouseRequestScan();
+        return;
+    }
     if (baseEvent->type == XR_TYPE_EVENT_DATA_SPACE_QUERY_RESULTS_AVAILABLE_FB) {
         const auto* ev = reinterpret_cast<const XrEventDataSpaceQueryResultsAvailableFB*>(baseEvent);
         if (ev->requestId != g_sceneReqId || !pfnRetrieveSpaceQueryResultsFB) return;
@@ -2087,6 +2108,15 @@ extern "C" int VrHordeHouse;   // vr_settings: Horde's YOUR HOUSE (docs/house-mi
 static void vr_scene_tick(XrTime time)
 {
     if (!g_sceneSupported || !g_vrState.sessionRunning) return;
+    // Options > Mixed reality's Scan the house again: Meta's Space Setup, over the game
+    if (gevrHouseTakeRescan()) {
+        vr_scene_init_procs();
+        XrSceneCaptureRequestInfoFB info{ XR_TYPE_SCENE_CAPTURE_REQUEST_INFO_FB };
+        XrAsyncRequestIdFB req = 0;
+        const XrResult r = pfnRequestSceneCaptureFB ? pfnRequestSceneCaptureFB(g_vrState.session, &info, &req)
+                                                    : XR_ERROR_FUNCTION_UNSUPPORTED;
+        LOGI("house: Space Setup asked for (%d)", (int)r);
+    }
     if (g_sceneState == SCENE_IDLE) {
         if (g_sceneRetryFrames > 0) { g_sceneRetryFrames--; return; }
         // house mode asks for the room too; so does the dump switch (data/gevr_house_scan.txt, checked every 2 s)

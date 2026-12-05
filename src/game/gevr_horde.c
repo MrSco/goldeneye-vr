@@ -25,6 +25,7 @@
 #include "gevr_arena.h"
 #include "gevr_bot.h"
 #include "gevr_house_setup.h"
+#include "gevr_house_stations.h"
 #include "propobj.h"
 #include "lv.h"
 
@@ -56,7 +57,9 @@ extern void netSendHostDoorState(ObjectRecord *door, s32 state);
 extern bool doorIsPadlockFree(DoorRecord *door);
 extern unsigned netHordeStartWave(void);
 
-#define HORDE_INTERACT_RANGE 220.0f
+#define HORDE_INTERACT_RANGE_LEVEL 220.0f
+/* a house's rooms are small and its stations near each other (step 6): the player's own reach */
+#define HORDE_INTERACT_RANGE (s_house?100.0f:HORDE_INTERACT_RANGE_LEVEL)
 /* a station's pad at least this far from a door's, past the reach of B at the door */
 #define HORDE_STATION_DOOR_CLEAR 320.0f
 
@@ -151,6 +154,8 @@ static ObjectRecord *s_box_marker, *s_wall_marker[HORDE_WALL_COUNT];
  * gevrCreateItemInstanceIn): box, wall buys, ammo drops, power drops */
 static WeaponObjRecord s_marker_rec[1+HORDE_WALL_COUNT+HORDE_AMMO_DROPS+HORDE_POWER_DROPS];
 static s32 s_markers_placed, s_marker_spot;
+static u32 s_marker_revision;   /* the house's stations as the markers were last placed */
+static s32 s_carry[2];          /* the house (step 6): the station pad + 1 each hand carries */
 static f32 s_marker_yaw;
 static const s32 s_wall_models[HORDE_WALL_COUNT] = {
     PROP_CHRSKORPION, PROP_CHRSHOTGUN, PROP_CHRKALASH, PROP_CHRMP5K, PROP_CHRM16, PROP_BODYARMOUR, PROP_CHRGRENADE, PROP_CHRPROXIMITYMINE };
@@ -255,6 +260,9 @@ static void hordeStationPads(void)
      * Archives' body armour in front of a door, the KF7 over the
      * interrogation room's), so pads near any door are left to the guards. */
     coord3d doors[64];
+    /* the house (step 6): on its clear walls and table tops, where a player moved them */
+    if (s_house && gevrHouseHordeStations(s_start_pad,s_box_pads,(s32)HORDE_BOX_SPOTS,s_wall_pads,(s32)HORDE_WALL_COUNT))
+        return;
     s32 ndoors=0, pads=0;
     if (g_CurrentSetup.pads) while (g_CurrentSetup.pads[pads].plink) pads++;
     for (PropDefHeaderRecord *p=g_CurrentSetup.propDefs;p && p->type!=PROPDEF_END && ndoors<64;
@@ -398,7 +406,7 @@ void gevrHordeStageLoaded(void)
     s_shown_phase=~0u;s_shown_wave=~0u;s_shown_secs=~0u;
     memset(s_prompt,0,sizeof(s_prompt));memset(s_prompt_ticks,0,sizeof(s_prompt_ticks));
     s_box_marker=NULL;memset(s_wall_marker,0,sizeof(s_wall_marker));   /* the stage's objects went with it */
-    s_markers_placed=FALSE;s_marker_spot=-1;s_marker_yaw=0.0f;
+    s_markers_placed=FALSE;s_marker_spot=-1;s_marker_yaw=0.0f;s_carry[0]=s_carry[1]=0;
     if (netHordeActive()) {
         gevrBotNavForget();
         hordeOpenDoors();
@@ -570,7 +578,7 @@ int gevrHordeHandleAction(int slot, unsigned action, unsigned item)
 
 /* B: the player standing at a station. The grip: the hand reaching it, so a
  * grip meant for a holster, a pickup or a door beside one buys nothing. */
-#define HORDE_HAND_RANGE 110.0f
+#define HORDE_HAND_RANGE (s_house?50.0f:110.0f)
 static int hordeUseFor(s32 me, const f32 *hand)
 {
     if (!netHordeRunning()) return 0;
@@ -641,9 +649,41 @@ static unsigned hordeHoldTargetFor(s32 me, const f32 *hand)
     for (unsigned w=0;w<HORDE_WALL_COUNT;w++) if (hordeNearPadAt(at,s_wall_pads[w],range)) return w+1;
     return 0;
 }
+/* The house's setup break (step 6): the grip takes a station's thing and carries it; let go,
+ * it lands on the wall, table top or floor there (gevr_house_station.c). The host's, until
+ * co-op shares where they stand. */
+static int hordeHouseGrab(int ctrl, const f32 hand[3])
+{
+    if (!s_house || !hand || ctrl<0 || ctrl>1 || !hordeInSetup(&s_state) || !netIsHost()) return 0;
+    s32 pads[1+HORDE_WALL_COUNT];
+    pads[0]=s_box_pads[s_state.box_spot%HORDE_BOX_SPOTS];
+    for (unsigned w=0;w<HORDE_WALL_COUNT;w++) pads[1+w]=s_wall_pads[w];
+    for (unsigned i=0;i<1+HORDE_WALL_COUNT;i++) {
+        if (s_carry[ctrl^1]==pads[i]+1 || !gevrHouseStationGrabbable(pads[i],hand)) continue;
+        s_carry[ctrl]=pads[i]+1;
+        gevrHouseStationCarry(pads[i],hand);
+        return 1;
+    }
+    return 0;
+}
+static void hordeHouseCarryTick(void)
+{
+    extern void gevrHouseStationTestMove(void);
+    const s32 setup=hordeInSetup(&s_state);
+    for (int c=0;c<2;c++) if (s_carry[c] && !setup) {   /* the wave started: it lands where it is */
+        gevrHouseStationLetGo(s_carry[c]-1);s_carry[c]=0;
+    }
+    if (setup && netIsHost()) gevrHouseStationTestMove();
+}
 void gevrHordeHoldInput(int channel, int pressed, int held, const float *hand, unsigned ticks)
 {
     if (channel<0 || channel>=3) return;
+    if (channel>=1 && s_carry[channel-1]) {
+        s32 pad=s_carry[channel-1]-1;
+        if (held && hand) gevrHouseStationCarry(pad,hand);
+        else if (!held) { gevrHouseStationLetGo(pad);s_carry[channel-1]=0; }
+        return;
+    }
     s32 me=hordeActingLocalSlot();
     if (me<0 || me>=4) return;
     unsigned target=hordeHoldTargetFor(me,hand);
@@ -662,6 +702,7 @@ int gevrHordeOnUse(void)
 int gevrHordeOnGrip(int ctrl, const f32 hand[3])
 {
     s32 me=netGetLocalSlot();
+    if (hordeHouseGrab(ctrl,hand)) return 1;
     if (ctrl<0 || ctrl>1 || !hordeHoldTargetFor(me,hand)) return 0;
     gevrHordeHoldInput(ctrl+1,1,1,hand,0);return 1;
 }
@@ -969,12 +1010,27 @@ static s32 hordeSpawnFrom(const s32 *spawn,s32 count)
     /* the house: a boss comes in by a door or a blown breach, not a window */
     const s32 boss_next=hordeEnemyKind(s_state.wave,s_state.next_id,hordeWaveSpawned(&s_state),
         s_state.players?s_state.players:1)==HORDE_ENEMY_BOSS;
+    /* The pads in turn from a random one. In the house, in a shuffled order instead: from a
+     * random start, a pad after a run of ruled-out ones (in sight, too near) won nearly every
+     * time, so a just-blown breach could see no guard all wave. Its own generator: Horde's
+     * stays as every machine has it. */
+    s32 order[128];
+    if (count>128) count=128;
+    for (s32 n=0;n<count;n++) order[n]=spawn[(first+n)%count];
+    if (s_house) {
+        static u32 s_shuffle=0x9E3779B9u;
+        for (s32 n=count-1;n>0;n--) {
+            s_shuffle^=s_shuffle<<13; s_shuffle^=s_shuffle>>17; s_shuffle^=s_shuffle<<5;
+            const s32 k=(s32)(s_shuffle%(u32)(n+1)), t=order[n];
+            order[n]=order[k]; order[k]=t;
+        }
+    }
     for (s32 n=0;n<count;n++) {
-        PadRecord *pad=&g_CurrentSetup.pads[spawn[(first+n)%count]];
+        PadRecord *pad=&g_CurrentSetup.pads[order[n]];
         s32 safe=TRUE, reachable=FALSE;
         /* the house's breaches stay walls until the wave blows them open */
-        if (s_house && gevrHouseSpawnPadShut(spawn[(first+n)%count])) continue;
-        if (s_house && boss_next && gevrHouseWindowPad(spawn[(first+n)%count])) continue;
+        if (s_house && gevrHouseSpawnPadShut(order[n])) continue;
+        if (s_house && boss_next && gevrHouseWindowPad(order[n])) continue;
         waypoint *from=chrlvStanPathRelated(&pad->pos,pad->stan);
         for (s32 p=0;p<4 && safe;p++) if(netLobbySlotConnected(p) && !netPlayerIsSpectator(p)
             && g_playerPointers[p] && g_playerPointers[p]->prop && !gevrCoopDowned(p)) {
@@ -1035,10 +1091,10 @@ static s32 hordeSpawnFrom(const s32 *spawn,s32 count)
         gevrHordeDecorateGuard(chr,body);
         if (!s_state.next_id || s_state.next_id==GEVR_ALLY_HORDE_ID) s_state.next_id=1;
         gevrCoopChrSpawned(chr,ai,0); /* announce only the fully configured guard */
-        if (s_house) gevrHouseGuardCameIn(spawn[(first+n)%count]);
+        if (s_house) gevrHouseGuardCameIn(order[n]);
         /* alive counts him once hordeSpawned runs */
         sysLogPrintf(LOG_NOTE,"horde: wave %u guard at pad %d (room %d), %u alive%s",
-            s_state.wave,spawn[(first+n)%count],pad->stan?(s32)pad->stan->room:-1,s_state.alive+1,
+            s_state.wave,order[n],pad->stan?(s32)pad->stan->room:-1,s_state.alive+1,
             kind==HORDE_ENEMY_BOSS?", a boss":"");
         return TRUE;
     }
@@ -1140,6 +1196,10 @@ static s32 hordeUpdateStationPrompt(s32 me, s32 ticks, unsigned breakSecs)
         s_prompt[me][0]=0;
         return FALSE;
     }
+    if (s_house && hordeInSetup(&s_state) && netIsHost()) {
+        char *grip=strstr(prompt,"HOLD B/GRIP 1.5s");
+        if (grip) snprintf(grip,sizeof(prompt)-(size_t)(grip-prompt),"HOLD B; GRIP MOVES IT");
+    }
     for (unsigned i=0;i<3;i++) if (s_purchase_hold[me][i].target && s_purchase_hold[me][i].ticks) {
         snprintf(prompt,sizeof(prompt),"HOLD TO BUY: %u%%",s_purchase_hold[me][i].ticks*100/HORDE_HOLD_TICKS);break;
     }
@@ -1170,7 +1230,17 @@ static void hordeMarkerPlace(ObjectRecord *obj, s32 pad_id, f32 lift, f32 yaw, s
     if (!obj || !obj->prop || !obj->model || !g_CurrentSetup.pads || pad_id<0) return;
     PadRecord *pad=&g_CurrentSetup.pads[pad_id];
     coord3d pos=obj->prop->pos;   /* turning in place: where it stands already */
-    if (rooms) {
+    f32 shown[3], face=0.0f;
+    s32 kind=-1;
+    if (rooms && s_house && gevrHouseStationWorld(pad_id,shown,&face,&kind)) {
+        /* the house (step 6): hung on its wall, on its table top or floor; the box stands on
+         * the floor below a wall spot; in a hand while carried (kind -1) */
+        pos.x=shown[0];pos.y=shown[1];pos.z=shown[2];
+        if (obj==s_box_marker) { if (kind==GEVR_STATION_WALL) pos.y=pad->pos.y; }
+        else if (kind==GEVR_STATION_TABLE) pos.y+=lift*0.25f;   /* lying on it */
+        else if (kind==GEVR_STATION_FLOOR) pos.y+=lift;          /* over the floor, as on a level's pad */
+        if (yaw==0.0f) yaw=face;
+    } else if (rooms) {
         coord3d probe=pad->pos;
         f32 floor=pad->pos.y;
         pos=pad->pos;
@@ -1191,7 +1261,7 @@ static void hordeUpdateMarkers(s32 ticks)
 {
     if (!s_pad_count || !g_CurrentSetup.pads) return;
     if (!s_markers_placed) {
-        s_markers_placed=TRUE;
+        s_markers_placed=TRUE;s_marker_revision=gevrHouseStationRevision();
         s_box_marker=hordeMarkerCreate(0,PROP_AMMO_CRATE5,ITEM_UNARMED,1.0f);
         for (unsigned w=0;w<HORDE_WALL_COUNT;w++)
             s_wall_marker[w]=hordeMarkerCreate(1+w,s_wall_models[w],s_wall_items[w].item,w<5?2.5f:1.5f);
@@ -1204,6 +1274,17 @@ static void hordeUpdateMarkers(s32 ticks)
         }
         sysLogPrintf(LOG_NOTE,"horde: station markers placed (box %s, %u wall buys)",
             s_box_marker?"yes":"no",HORDE_WALL_COUNT);
+    }
+    if (s_house) {
+        hordeHouseCarryTick();
+        if (s_marker_revision!=gevrHouseStationRevision()) {
+            s_marker_revision=gevrHouseStationRevision();
+            for (unsigned w=0;w<HORDE_WALL_COUNT;w++) if (s_wall_marker[w])
+                hordeMarkerPlace(s_wall_marker[w],s_wall_pads[w],60.0f,w<5?s_marker_yaw:0.0f,TRUE);
+            s_marker_spot=-1;   /* the box too, below */
+            if (!s_carry[0] && !s_carry[1])
+                sysLogPrintf(LOG_NOTE,"horde: station markers placed again (the house's stations moved)");
+        }
     }
     if (s_box_marker && s_marker_spot!=(s32)s_state.box_spot) {
         s_marker_spot=s_state.box_spot;

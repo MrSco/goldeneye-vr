@@ -75,6 +75,10 @@ extern float VrScreenDistance, VrScreenFov;
 extern int VrScreenPassthrough;
 extern float VrScreenCurve;
 extern int VrMixedReality, VrMrDioramaRoofCut, VrMrSpectatorCleanHud, VrMrDioramaAimLine;
+extern int VrHouseDepth, VrHouseStairs, VrHouseWarned;   /* Your House (docs/house-mixed-reality.md) */
+void gevrHouseRequestRescan(int on);                     /* gevr_house.h */
+int  gevrHouseRescanPending(void);
+int  gevrHouseRescanSupported(void);
 extern float VrMrDioramaScale, VrMrDioramaRadius, VrMrDioramaRoofHeight;
 extern int vr_mr_supported(void);
 extern const char *vr_mr_blocked_reason(void);
@@ -245,6 +249,20 @@ static const char *blockedAllyHealth(void)
 
 static int shownThirdPerson(void) { return VrThirdPerson != 0 && !VrPlayMode; }
 static int shownMrDiorama(void) { return mrAllowedNow() && VrPlayMode != 0 && VrMixedReality == 2; }
+/* Your House: the safety warning shown again (the next time YOUR HOUSE is turned on), and a
+ * re-scan (Quest's Space Setup, over the game; the rooms are read again after it) */
+static const char *const s_houseWarnNames[] = { "Accepted", "Show again" };
+static int houseWarnPositions(void) { return 2; }
+static int houseWarnGet(void) { return !VrHouseWarned; }
+static void houseWarnSet(int i) { VrHouseWarned = !i; }
+static void houseWarnText(int i, char *b, int n) { snprintf(b, n, "%s", s_houseWarnNames[i ? 1 : 0]); }
+static const char *const s_houseScanNames[] = { "Keep it", "Scan now" };
+static int houseScanPositions(void) { return 2; }
+/* Scan now reads back until the headset takes it (the next frame) */
+static int houseScanGet(void) { return gevrHouseRescanPending(); }
+static void houseScanSet(int i) { gevrHouseRequestRescan(i); }
+static void houseScanText(int i, char *b, int n) { snprintf(b, n, "%s", s_houseScanNames[i ? 1 : 0]); }
+static const char *blockedHouseScan(void) { return gevrHouseRescanSupported() ? NULL : "Not on this headset"; }
 static int shownMrDioramaDollhouse(void) { return shownMrDiorama() && VrMrDioramaRoofCut == 1; }
 static int shownMrSpectator(void) { return netIsActive() ? netLocalIsPermanentSpectator() : shownMrDiorama(); }
 static const int s_mrRoofCutVals[] = { 0, 1, 2 };
@@ -1116,6 +1134,27 @@ static const Row s_rows[] = {
       .tooltip = "Hides spectator labels, HUD notices, stats, crosshair and nameplates for clean recording. Toggle live with Y.",
       .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_BOTH,
       .ivar = &VrMrSpectatorCleanHud, .def = 0, .shown = shownMrSpectator },
+    /* Your House (docs/house-mixed-reality.md): Horde's guards in the scanned home */
+    { .label = "House: depth", .headset = 1,
+      .tooltip = "Your House: the headset's view of the room hides guards behind people, pets and things "
+                 "moved since the scan. Costs a little GPU.",
+      .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_LAUNCHER,
+      .ivar = &VrHouseDepth, .def = 1 },
+    { .label = "House: stairs warning", .headset = 1,
+      .tooltip = "Your House: an amber glow along the edge where the real floor drops away ahead of your feet "
+                 "(stairs going down, a landing). Needs a room scan with a mesh (Quest 3).",
+      .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_BOTH,
+      .ivar = &VrHouseStairs, .def = 1 },
+    { .label = "House: safety warning", .headset = 1,
+      .tooltip = "Your House: Show again shows the safety warning the next time YOUR HOUSE is turned on.",
+      .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_LAUNCHER, .def = NAN,
+      .cpositions = houseWarnPositions, .cget = houseWarnGet, .cset = houseWarnSet, .ctext = houseWarnText, .cdefault = 1 },
+    { .label = "House: room scan", .headset = 1,
+      .tooltip = "Your House: Scan now opens the headset's Space Setup to scan your rooms again (add a room, "
+                 "moved furniture); the game reads them again when it closes.",
+      .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_LAUNCHER, .def = NAN,
+      .cpositions = houseScanPositions, .cget = houseScanGet, .cset = houseScanSet, .ctext = houseScanText, .cdefault = -1,
+      .blocked = blockedHouseScan },
     /* Refresh and SpaceWarp: the launcher's with the other graphics rows (Comfort & display >
      * Graphics), General having run out of room */
     { .label = "Refresh", .tooltip = "The headset's display rate. Auto leaves it to the headset.", .kind = GEVR_SET_CHOICE,

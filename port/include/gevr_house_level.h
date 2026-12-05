@@ -57,6 +57,10 @@ float gevrHouseLevelYawFromPlay(void);
 /* room is one of the house's (stan room ids; no BG, no portals) */
 int  gevrHouseLevelIsRoom(int room);
 const GevrHouse *gevrHouseLevelHouse(void);
+/* the mesh's heights for the stairs warning (gevr_house_drop.h), made when first asked; NULL with
+ * no mesh */
+struct GevrHouseHeights;
+const struct GevrHouseHeights *gevrHouseLevelHeights(void);
 const GevrHouseStanPlace *gevrHouseLevelPlace(void);
 int  gevrHouseLevelFloors(void);
 const GevrHouseTiles *gevrHouseLevelFloor(int floor);

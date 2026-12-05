@@ -3,6 +3,7 @@
  */
 #include "gevr_house_level.h"
 #include "gevr_house_breach.h"
+#include "gevr_house_drop.h"
 #include "gevr_stage.h"
 #include "system.h"
 
@@ -27,6 +28,8 @@ static GevrHousePads s_pads;
 /* the breaches (gevr_house_breach.h): openings s_breachFirst.. of s_chosen, s_breachOpen open */
 static int s_breachFirst, s_breachCount, s_breachOpen;
 static unsigned s_breachRevision;
+static GevrHouseHeights s_heights;   /* the stairs warning's (gevr_house_drop.h), made when first asked */
+static int s_heightsTried;
 
 void gevrHouseLevelChoose(const GevrHouse *h)
 {
@@ -49,6 +52,8 @@ static void levelForget(void)
     s_loaded = 0;
     s_breachOpen = 0;
     s_breachRevision++;
+    gevrHouseHeightsFree(&s_heights);
+    s_heightsTried = 0;
 }
 
 /* --house <file>: the PC build's scan (tests, flat play); read once */
@@ -199,6 +204,19 @@ int gevrHouseLevelIsRoom(int room)
     return s_loaded && room >= s_place.firstRoom && room < s_place.firstRoom + s_place.rooms;
 }
 const GevrHouse *gevrHouseLevelHouse(void) { return s_loaded ? &s_chosen : NULL; }
+
+const GevrHouseHeights *gevrHouseLevelHeights(void)
+{
+    if (!s_loaded) return NULL;
+    if (!s_heightsTried) {
+        s_heightsTried = 1;
+        if (gevrHouseHeightsBuild(&s_heights, &s_chosen) == 0)
+            sysLogPrintf(LOG_NOTE, "house: the mesh's heights for the stairs warning, %d x %d cells", s_heights.nx, s_heights.nz);
+        else
+            sysLogPrintf(LOG_NOTE, "house: no mesh, no stairs warning");
+    }
+    return s_heights.level ? &s_heights : NULL;
+}
 
 int gevrHouseLevelBreachCount(void) { return s_loaded ? s_breachCount : 0; }
 int gevrHouseLevelBreachesOpen(void) { return s_loaded ? s_breachOpen : 0; }
