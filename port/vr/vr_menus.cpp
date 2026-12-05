@@ -1838,10 +1838,10 @@ static std::string gevrLobbyQuickPlayCommand(void)
 
 /* The same rules for a LAN game, which the lobby service never sees: a VR player
  * who chose to is not shown one with flat players (flat 0xFF: an older host did not
- * say). A flat player is shown a "VR players only" game to watch only, as online. */
-/* The reload rules, a listed game's (online or LAN): a "Hand reload only" game is not
- * shown to a player who reloads with the button (it would turn them away), and a player
- * who chose "Hide games with button reload" is not shown one where someone does (button
+ * say). A game the host's rules keep this player from playing ("VR players only" to a
+ * flat player, "Hand reload only" to one who reloads with the button) is shown to watch
+ * only, online and on LAN, where the host takes watchers. A player who chose "Hide games
+ * with button reload" is not shown one where someone reloads with the button (button
  * below 0 or 0xFF: an older host did not say, and it shows). Off, everything shows
  * (owner, 2026-11-23: "a filter ... it's gonna show everybody"). */
 /* What the host's rules (net_core.c's join checks) let this player do in a listed game, the
