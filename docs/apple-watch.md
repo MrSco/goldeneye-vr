@@ -127,14 +127,11 @@ Development builds sign automatically (team 449Y259APN). The two watch App
 IDs are registered (2026-12-05, through the App Store Connect API with the
 team key) with HealthKit and App Groups on; the iOS App ID has HealthKit.
 
-The App Group itself is the one step left for a person: the App Store
-Connect API cannot create one, and Xcode's attempt with the API key fails
-("Authentication failed ... bearer token"). In the developer portal
-(Certificates, Identifiers & Profiles > Identifiers > App Groups), add
-`group.com.mrsco.goldeneyevr`, then tick it under App Groups on both watch
-App IDs. Until then a signed build works only without the
-`com.apple.security.application-groups` entitlement on the watch targets
-(the complications then show standby data).
+The App Group `group.com.mrsco.goldeneyevr` was made by hand in the developer
+portal (2026-12-05) and ticked on both watch App IDs: the App Store Connect
+API cannot create one, and Xcode's attempt with the API key fails
+("Authentication failed ... bearer token"). With it there, automatic signing
+makes both watch profiles with the group.
 
 The TestFlight archive signs manually with one profile, so it needs a
 profile for each of the two new ids. Those are for the release scripts.
@@ -148,9 +145,9 @@ profile for each of the two new ids. Those are for the release scripts.
   hidden PC game and the Quest (v0.6.0 batch + this branch) through the
   iPhone app's relay to the watch. The simulator's Bonjour record stays on
   the Mac, so a stand-in `dns-sd -R` record pointed the LAN at it.
-- Real watch: a signed development build installs and launches on the Ultra
-  (without the App Group). The iPhone was out of reach that day, so the
-  phone half on hardware is still to do.
+- Real watch: the signed development build (with the App Group) installs and
+  launches on the Ultra. The iPhone was out of reach that day, so the phone
+  half on hardware is still to do.
 
 ## Not done
 
