@@ -4160,6 +4160,29 @@ struct GevrLauncherRunState {
             const std::string bean = gevrBeanImportLine(now);
             if (!bean.empty()) ImGui::TextWrapped("%s", bean.c_str());
         }
+        if (!romReady) {
+            // or from the player's other devices, as v0.5.34's Play > Sync was here before a ROM:
+            // Google Drive's sign-in (Apple: iCloud's choice too), then the restart whose sync
+            // brings the ROM down; this screen finds it when it comes (gevrSyncTakeRomArrived)
+            ImGui::Separator();
+            bool restart = false;
+#if defined(GEVR_IOS) && !defined(GEVR_HEADLESS)
+            if (gevrCloudAvailable()) {
+                char status[160];
+                gevrCloudStatus(status, sizeof(status));
+                const GevrSyncICloud icloud = { &VrICloudSync, &VrICloudPacks, [] {
+                                                    gevrCloudSetOptions(VrICloudSync, VrICloudPacks);
+                                                    vrSettingsSave();
+                                                }, status };
+                restart = gevrSyncRomBox(gold, bad, &icloud);
+            } else
+#endif
+                restart = gevrSyncRomBox(gold, bad);
+            if (restart) {
+                vr_log("launcher: Google Drive linked: restarting to bring the ROM");
+                gevrRestartTo(GEVR_RESUME_ROM);
+            }
+        }
 
         ImGui::Separator();
         {
