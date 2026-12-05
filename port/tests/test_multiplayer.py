@@ -340,6 +340,7 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_ctf_rules(self): self.assertEqual(self.core.test_core_ctf(),0)
     def test_team_balance(self): self.assertEqual(self.core.test_core_team_balance(),0)
     def test_snd_rules(self): self.assertEqual(self.core.test_core_snd(),0)
+    def test_kill_feed_dead_code(self): self.assertEqual(self.core.test_core_dead_code(),0)
     def test_music_choice(self): self.assertEqual(self.core.test_core_music(),0)
     def test_look(self): self.assertEqual(self.core.test_core_look(),0)
     def test_photo(self): self.assertEqual(self.core.test_core_photo(),0)

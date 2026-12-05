@@ -1602,6 +1602,29 @@ EXPORT int test_core_ctf(void) {
     VrMpMode=mode;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpLength=length;VrMpStage=stage;VrPracticeCheats=cheats;
     return 0;
 }
+/* The kill feed (gevr_killfeed.c): the owner names its killer in the state's dead byte
+ * (net_rules.h netDeadCode), so every machine credits and announces the same death */
+EXPORT int test_core_dead_code(void) {
+    int none=0;
+    CHECK(netDeadCode(0,3,0)==0 && netDeadKiller(0,&none)==-1 && !none);                 /* alive: nothing */
+    CHECK(netDeadCode(1,3,0)&1);                                                       /* dead stays true */
+    CHECK(netDeadKiller(netDeadCode(1,3,0),&none)==3 && !none);                         /* killed by slot 3 */
+    CHECK(netDeadKiller(netDeadCode(1,0,0),&none)==0 && !none);                         /* by slot 0 (themselves, if 0) */
+    CHECK(netDeadKiller(netDeadCode(1,7,0),&none)==7 && !none);
+    CHECK(netDeadKiller(netDeadCode(1,-1,1),&none)==-1 && none);                        /* no attacker: died */
+    CHECK(netDeadKiller(netDeadCode(1,5,1),&none)==-1 && none);                         /* no attacker wins */
+    CHECK(netDeadKiller(1,&none)==-1 && !none);                                         /* an older word: dead, unsaid */
+    CHECK(netDeadCode(1,-1,0)==1);                                                      /* unknown killer: unsaid */
+    /* through the wire: a player state's byte, written and read back */
+    struct netplayermove out,in;memset(&out,0,sizeof(out));memset(&in,0,sizeof(in));
+    out.dead=(u8)netDeadCode(1,6,0);
+    static u8 raw[1024];struct netbuf buf={.data=raw,.size=sizeof(raw)};
+    netbufStartWrite(&buf);netbufWritePlayerMove(&buf,&out);
+    netbufStartReadData(&buf,raw,buf.wp);netbufReadPlayerMove(&buf,&in);
+    CHECK(!buf.error && in.dead && netDeadKiller(in.dead,&none)==6 && !none);
+    return 0;
+}
+
 /* Search and destroy (net_snd.h): the rules alone, then the host's round, its message and a client's ask */
 static NetSndPlayer snd_at(int team,float x,float y,float z) { NetSndPlayer p={1,1,(uint8_t)team,{x,y,z}};return p; }
 /* the step past a round's first seconds, everyone in */

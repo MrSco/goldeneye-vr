@@ -44,6 +44,7 @@ extern s32 gevrCrouchToggled(void); // port/src/input.c
 #include "hudaspect.h"   /* Screen shape 16:9: HUD anchors (gepc-ref D335) */
 #include "gevr_textflow.h"   /* the top message's hanging-indent wrap (#392) */
 #include "gevr_look.h"   /* a player's outfit and head (docs/in-game-launcher.md step 6) */
+#include "gevr_killfeed.h"   /* "X killed Y" in each view's corner (GE32's) */
 #endif
 #include "bg.h"
 #include "bgfog.h"
@@ -1459,6 +1460,21 @@ static void gevrCheatProbe(s32 inlevel)
             extern void gevrLogTagged(s32 tag);
 
             gevrLogTagged(atoi(word + 3));
+            continue;
+        }
+        /* "die": this machine's player dies with no attacker (a fall's death);
+         * "suicide": by their own hand; "killedby<N>": player N kills them. The kill
+         * feed's three lines (gevr_killfeed.c), for a test script */
+        if (strcasecmp(word, "die") == 0 || strcasecmp(word, "suicide") == 0 || strncasecmp(word, "killedby", 8) == 0)
+        {
+            const s32 prev = get_cur_playernum();
+            const s32 me = netIsActive() ? netGetLocalSlot() : prev;
+            const s32 by = (word[0] | 0x20) == 'd' ? -1 : (word[0] | 0x20) == 's' ? me : atoi(word + 8);
+
+            set_cur_player(me);
+            record_damage_kills(100.0f, 0.0f, 0.0f, by, TRUE);
+            set_cur_player(prev);
+            sysLogPrintf(LOG_NOTE, "cheathook: %s: player %d, by %d", word, me, by);
             continue;
         }
         /* "kill<R>": every guard within R units of Bond (600 if none) dies as a
@@ -19891,10 +19907,13 @@ static Gfx *gevrDrawStatsText(Gfx *gdl, s32 x, s32 y, const char *text)
     return gdl;
 }
 
+static s32 s_gevrStatsFoot;   /* this view's stats box's foot, 0 none: the kill feed goes under it */
 static Gfx *gevrDrawStats(Gfx *gdl)
 {
     char buf[1024];
     s32 x, y, w = 0, h = 0;
+
+    s_gevrStatsFoot = 0;
 
     extern int VrMrSpectatorCleanHud;
     if (!VrShowStats || (gevrSpectating() && VrMrSpectatorCleanHud)
@@ -19935,6 +19954,7 @@ static Gfx *gevrDrawStats(Gfx *gdl)
         y = viGetViewTop() + 10;
     }
     gdl = microcode_constructor_related_to_menus(gdl, x - 3, y - 2, x + w + 3, y + h + 2, 0x000000A0);
+    s_gevrStatsFoot = y + h + 6;
     gdl = gevrDrawStatsText(gdl, x, y, buf);
     gdl = combiner_bayer_lod_perspective(gdl);
     if (g_gevrStereo)
@@ -25005,6 +25025,7 @@ Gfx *maybe_mp_interface(Gfx *gdl)
         PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
         PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_LEFT);   /* the stats in the top-left corner keep their shape */
         gdl = gevrDrawStats(gdl);
+        gdl = gevrKillFeedDraw(gdl, s_gevrStatsFoot);   /* under the stats, the same corner */
         PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
         gdl = gevrDrawGunFit(gdl);
         gdl = gevrDrawSpectatorLabel(gdl);
@@ -25303,6 +25324,8 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
      * the victim's own, as SubDrag and Zoinkity's co-op patch has it
      * (GoldenEye 007 Plus; #94, #95).
      */
+    /* the kill feed's "died" (gevr_killfeed.c): no player did it */
+    const s32 gevrNoAttacker = playerid < 0 || playerid >= getPlayerCount();
     if (playerid < 0 || playerid >= getPlayerCount())
     {
         playerid = get_cur_playernum();
@@ -25465,7 +25488,14 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
 
                                     gevrCatchNoteKill(playerid, sp2C);
                                 }
+                                {
+                                    /* the owner names its killer in its state (net_rules.h netDeadCode) */
+                                    extern void gevrNetNoteDeathCause(s32 victim, s32 killer, s32 no_attacker);
+
+                                    gevrNetNoteDeathCause(sp2C, playerid, gevrNoAttacker);
+                                }
                             }
+                            gevrKillFeedNote(playerid, sp2C, gevrNoAttacker);
 #endif
                         }
 

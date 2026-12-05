@@ -107,6 +107,16 @@ f32 gevrNetRemoteGround(PropRecord *prop, f32 ground) {
     return s_remote_ground[slot];
 }
 
+/* who killed each player this machine owns, as it counted the death (bondview2.c
+ * record_damage_kills): sent in the state's dead byte (net_rules.h netDeadCode) */
+static s8 s_death_killer[GEVR_MAX_PLAYERS] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+static u8 s_death_unowned[GEVR_MAX_PLAYERS];
+void gevrNetNoteDeathCause(s32 victim, s32 killer, s32 no_attacker) {
+    if (victim < 0 || victim >= GEVR_MAX_PLAYERS) return;
+    s_death_killer[victim] = (s8)killer;
+    s_death_unowned[victim] = no_attacker ? 1 : 0;
+}
+
 static int s_follow_slot[GEVR_MAX_LOCAL_PLAYERS] = { -1, -1, -1, -1 };
 static bool s_spectator_entered[GEVR_MAX_LOCAL_PLAYERS];
 static bool s_follow_a[GEVR_MAX_LOCAL_PLAYERS], s_follow_b[GEVR_MAX_LOCAL_PLAYERS];
@@ -396,7 +406,11 @@ void netPlayerSyncBeforeTick(s32 playernum) {
                 if (m->dead && !pl->bonddead && now - s_owner_dead_since_us[playernum] > 100000
                     && now - s_copy_alive_since_us[playernum] > 500000) {
                     s32 prev = get_cur_playernum();
-                    s32 killer = netLastAttacker(playernum);
+                    /* the owner's own count of who killed them (net_rules.h netDeadCode): the
+                     * same credit and kill feed line on every machine; unsaid, the last
+                     * damage seen here, as before */
+                    s32 none = 0, named = netDeadKiller(m->dead, &none);
+                    s32 killer = none ? -1 : named >= 0 && named < getPlayerCount() ? named : netLastAttacker(playernum);
                     sysLogPrintf(LOG_NOTE, "net: copy %d: owner dead, copy alive (health %.2f): killing, credit %d", playernum, pl->bondhealth, killer);
                     extern s32 g_gevrNetOwnerDeath;   /* bondview2.c: the owner's death, past the damage rules */
                     set_cur_player(playernum);
@@ -594,7 +608,7 @@ static void netSyncSendBotMove(int slot) {
     move.crouchpos = (s8)pl->crouchpos;
     move.health = pl->bondhealth;
     move.armour = pl->bondarmour;
-    move.dead = pl->bonddead ? 1 : 0;
+    move.dead = (u8)netDeadCode(pl->bonddead, s_death_killer[slot], s_death_unowned[slot]);
     move.pos = pl->prop ? pl->prop->pos : pl->pos;
     netSendOwnedMove(slot, &move);
 }
@@ -834,7 +848,7 @@ void netPlayerSyncAfterTick(s32 playernum) {
     move.crouchpos = (s8)pl->crouchpos;
     move.health = pl->bondhealth;
     move.armour = pl->bondarmour;
-    move.dead = pl->bonddead ? 1 : 0;
+    move.dead = (u8)netDeadCode(pl->bonddead, s_death_killer[playernum], s_death_unowned[playernum]);
     
     if (pl->prop) {
         move.pos = pl->prop->pos;

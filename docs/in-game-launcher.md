@@ -673,6 +673,21 @@ and options live in the game's menus. One release at the end.
      (tools/gevr_coop_playtest.py reads it); the tab is set by `web_host.c`
      gevrWebSetTitle and goes back to the page's own offline. Tests:
      `test_window_title.py`, `touch_playtest.mjs`'s last check.
+   - **K2, the kill feed** (GE32's "%s killed %s", "%s killed themselves", "%s
+     died"): up to four lines in each view's top-left corner for 5 s (under the
+     stats when they show; a headset's HUD panel, upper left), every mode with
+     match rules, every screen; gold when you made the kill, red when you died
+     (`src/game/gevr_killfeed.c`). Noted where the game counts the death
+     (`record_damage_kills`): the owner for its players and the host's bots,
+     every other machine when the owner reports it. The owner names its killer
+     in its state's dead byte (`net_rules.h` netDeadCode: bit 0 dead, above it
+     0 unsaid, 1 no attacker, 2 + the killer's slot; a payload change, same
+     size), so every machine credits and words the death as the owner counted
+     it; before, a copy credited the last damage it had seen, which could be a
+     shot from an earlier life. Test hooks: gevr_cheat.txt "die", "suicide",
+     "killedby<N>". Tests: `net_core_native` test_core_dead_code,
+     `test_kill_feed_sync.py` (two copies: the three lines on both, in order,
+     the copy credited as the owner named it, shots).
 
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 
