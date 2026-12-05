@@ -588,6 +588,11 @@ void lvlStageLoad(s32 stage)
 
             gevrPreloadStageGuns();
         }
+        {
+            extern void gevrPressStartArm(void);   /* gevr_pressstart.c: a match's PRESS START (GE32's) */
+
+            gevrPressStartArm();
+        }
 #endif
     }
 

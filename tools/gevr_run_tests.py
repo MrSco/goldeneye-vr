@@ -148,6 +148,9 @@ def test_env(build, problems):
     # and no sound on the desktop (owner, 2026-12-04); a scripted game run is silent by
     # itself too (port/src/main.c), this covers anything started some other way
     env["SDL_AUDIODRIVER"] = "dummy"
+    # a match's PRESS START (src/game/gevr_pressstart.c) off: the play tests drive the match
+    # from its first frame; test_press_start.py turns it back on for its own run
+    env.setdefault("GEVR_TEST_NO_PRESS_START", "1")
     assets = Path(os.environ.get("GEVR_TEST_ASSETS") or Path.home() / "OneDrive" / "GoldenEyeVR")
     for var, name in ASSETS.items():
         if not env.get(var) and (assets / name).is_file():

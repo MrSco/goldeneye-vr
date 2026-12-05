@@ -688,6 +688,20 @@ and options live in the game's menus. One release at the end.
      "killedby<N>". Tests: `net_core_native` test_core_dead_code,
      `test_kill_feed_sync.py` (two copies: the three lines on both, in order,
      the copy credited as the owner named it, shots).
+   - **K3, PRESS START** (GE32's "Press Start"; GoldenEye's own match start has
+     only the swirl round Bond, and its "press start" is the death screen's): when
+     a stage with match rules loads (`lv.c`), each of this machine's players
+     waits behind a pulsing "PRESS <START's key>" ("PRESS TRIGGER" in a headset),
+     standing still, firing nothing and taking no harm, until a new press of
+     START, A or the trigger, made after every button was let go
+     (`src/game/gevr_pressstart.c`, read in `input.c`). That press is the
+     prompt's alone (START opens no pause). Online only the local players wait;
+     the match and the others go on; after 15 s a player goes by itself, so
+     nobody away from the screen holds up a round. Not in the match lobby or the
+     menus. The tests' runner turns it off (`GEVR_TEST_NO_PRESS_START=1`, its
+     `test_env`) so the play tests drive a match from its first frame. Test:
+     `test_press_start.py` (the stick held moves nothing, START lets go once,
+     then it walks; no bot waits; a shot of the prompt).
 
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 

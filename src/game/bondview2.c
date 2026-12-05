@@ -45,6 +45,7 @@ extern s32 gevrCrouchToggled(void); // port/src/input.c
 #include "gevr_textflow.h"   /* the top message's hanging-indent wrap (#392) */
 #include "gevr_look.h"   /* a player's outfit and head (docs/in-game-launcher.md step 6) */
 #include "gevr_killfeed.h"   /* "X killed Y" in each view's corner (GE32's) */
+#include "gevr_pressstart.h"   /* a match's PRESS START (GE32's) */
 #endif
 #include "bg.h"
 #include "bgfog.h"
@@ -25029,6 +25030,7 @@ Gfx *maybe_mp_interface(Gfx *gdl)
         PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
         gdl = gevrDrawGunFit(gdl);
         gdl = gevrDrawSpectatorLabel(gdl);
+        gdl = gevrPressStartDraw(gdl);   /* a match's PRESS START (gevr_pressstart.c) */
         if (!cleanHud)
         {
             gunDrawSight(&gdl);
@@ -25324,6 +25326,8 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
      * the victim's own, as SubDrag and Zoinkity's co-op patch has it
      * (GoldenEye 007 Plus; #94, #95).
      */
+    /* a player still at the match's PRESS START takes no harm (gevr_pressstart.c) */
+    if (gevrPressStartWaiting(get_cur_playernum())) return;
     /* the kill feed's "died" (gevr_killfeed.c): no player did it */
     const s32 gevrNoAttacker = playerid < 0 || playerid >= getPlayerCount();
     if (playerid < 0 || playerid >= getPlayerCount())
