@@ -43,6 +43,15 @@ s32 gevrHouseHordePads(s32 *floorPads,s32 maxFloor,s32 *spawnPads,s32 maxSpawn,s
 void gevrHouseGuardCameIn(s32 pad) {(void)pad;}
 s32 gevrHouseWindowPad(s32 pad) {(void)pad;return 0;}
 s32 gevrHouseSpawnPadShut(s32 pad) {(void)pad;return 0;}
+/* the house's stations (gevr_house_station.c, step 6): no house here */
+s32 gevrHouseHordeStations(s32 startPad,s32 *box,s32 boxCount,s32 *wall,s32 wallCount)
+{(void)startPad;(void)box;(void)boxCount;(void)wall;(void)wallCount;return 0;}
+s32 gevrHouseStationWorld(s32 pad,f32 out[3],f32 *yaw,s32 *kind) {(void)pad;(void)out;(void)yaw;(void)kind;return 0;}
+u32 gevrHouseStationRevision(void) {return 0;}
+s32 gevrHouseStationGrabbable(s32 pad,const f32 hand[3]) {(void)pad;(void)hand;return 0;}
+void gevrHouseStationCarry(s32 pad,const f32 hand[3]) {(void)pad;(void)hand;}
+void gevrHouseStationLetGo(s32 pad) {(void)pad;}
+void gevrHouseStationTestMove(void) {}
 static f32 unreachable_x=-1;
 s32 gevrBotNavCanReach(StandTile *a,const coord3d *from,StandTile *b,const coord3d *to)
 {(void)a;(void)from;(void)b;return to->x!=unreachable_x;}
