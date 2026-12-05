@@ -1,0 +1,33 @@
+/*
+ * The house in a few bytes, for the match connection (docs/house-mixed-reality.md, step 8):
+ * the host's scan goes to every joiner and spectator, so they load the round in the same
+ * house (its tiles, pads, breaches and stations come from it the same way on every machine).
+ *
+ * Rooms, walls, openings (not breaches: every machine adds those itself) and furniture, as
+ * little-endian floats; no mesh (it is the host headset's own: the occlusion and the stairs
+ * warning). Platform-neutral, so the native tests check it.
+ */
+#ifndef GEVR_HOUSE_PACK_H
+#define GEVR_HOUSE_PACK_H
+
+#include "gevr_house.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* the most a pack can take (every room, wall, opening and box full) */
+#define GEVR_HOUSE_PACK_MAX (8 + GEVR_HOUSE_MAX_ROOMS * (9 + GEVR_HOUSE_MAX_POLY * 8) + \
+                             GEVR_HOUSE_MAX_WALLS * 26 + GEVR_HOUSE_MAX_OPENINGS * 28 + \
+                             GEVR_HOUSE_MAX_BOXES * (30 + GEVR_HOUSE_LABEL))
+
+/* its bytes in out[max]: how many, or -1 (too small) */
+int gevrHousePack(const GevrHouse *h, unsigned char *out, int max);
+/* back into h (emptied first, no mesh): 0, or -1 (not a pack; h then empty) */
+int gevrHouseUnpack(GevrHouse *h, const unsigned char *data, int size);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

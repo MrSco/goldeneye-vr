@@ -168,8 +168,18 @@ extern s_impacttype g_ImpactTypes[];   /* explosion.c */
 
 /* a list replaced by a breach blowing open: the frames already built (and the in-between
  * frames' replays) still draw it, so it goes a few ticks later */
-typedef struct HouseOccOld { GevrStaticMesh *mesh; Gfx *wrap, *dl; Vtx *vtx; float *ray; s32 ticks; } HouseOccOld;
+typedef struct HouseOccOld { GevrStaticMesh *mesh; Gfx *wrap, *dl; Vtx *vtx; float *ray; Vtx *solidVtx; Gfx *solidDl; s32 ticks; } HouseOccOld;
 static HouseOccOld s_occOld[4];
+
+/* The house drawn plain where nothing shows the real one (step 8): a flat screen, a headset
+ * without passthrough, a spectator, the browser. Its walls (less their doors, windows and
+ * open breaches), floors and ceilings, shaded by which way each faces; the furniture is
+ * already the level's boxes (gevrHouseHidesProp). One list: the walls and floors, then the
+ * ceilings from s_solidCeil on, left off in the Diorama so its table view looks in. */
+static Vtx *s_solidVtx;
+static Gfx *s_solidDl;
+static Gfx *s_solidCeil;
+extern int vr_mr_diorama_active(void);   /* vr_mr.cpp */
 
 static void houseOccOldFree(HouseOccOld *o)
 {
@@ -178,6 +188,8 @@ static void houseOccOldFree(HouseOccOld *o)
     free(o->vtx);
     free(o->dl);
     free(o->ray);
+    free(o->solidVtx);
+    free(o->solidDl);
     memset(o, 0, sizeof(*o));
 }
 
@@ -188,18 +200,112 @@ static void houseFreeOccluders(void)
     free(s_occVtx);
     free(s_occDl);
     free(s_occRay);
+    free(s_solidVtx);
+    free(s_solidDl);
     s_occMesh = NULL;
     s_occWrap = NULL;
     s_occVtx = NULL;
     s_occDl = NULL;
     s_occRay = NULL;
     s_occTris = 0;
+    s_solidVtx = NULL;
+    s_solidDl = s_solidCeil = NULL;
 }
 
 static s16 houseOccCm(float metres)
 {
     const float cm = metres * 100.0f;
     return (s16)(cm > 32000.0f ? 32000.0f : cm < -32000.0f ? -32000.0f : cm);
+}
+
+/* a ceiling: level, at a room's ceiling over a point of that room */
+static s32 houseSolidCeiling(const GevrHouse *h, const float *t)
+{
+    const float x = (t[0] + t[3] + t[6]) / 3.0f, y = (t[1] + t[4] + t[7]) / 3.0f, z = (t[2] + t[5] + t[8]) / 3.0f;
+    s32 r;
+    if (fabsf(t[1] - t[4]) > 0.01f || fabsf(t[1] - t[7]) > 0.01f) return 0;
+    for (r = 0; r < h->roomCount; r++)
+        if (fabsf(y - h->rooms[r].ceilY) < 0.15f && gevrHousePointInRoom(h, r, x, z)) return 1;
+    return 0;
+}
+
+static void houseBuildSolid(const GevrHouse *h)
+{
+    GevrHouse *bare = malloc(sizeof(GevrHouse));
+    float *tris = NULL;
+    s32 n = 0, i, k, pass, out = 0, loads, ceilFrom = 0;
+    Gfx *g;
+    if (!bare) return;
+    /* the walls, floors and ceilings alone: no furniture, no mesh */
+    memcpy(bare, h, sizeof(GevrHouse));
+    bare->boxCount = 0;
+    bare->meshVerts = NULL;
+    bare->meshIdx = NULL;
+    bare->meshVertCount = bare->meshIdxCount = 0;
+    n = gevrHouseOccluders(bare, NULL, 0);
+    tris = n > 0 ? malloc((size_t)n * 9 * sizeof(float)) : NULL;
+    if (tris) n = gevrHouseOccluders(bare, tris, n);
+    loads = (n + HOUSE_OCCLUDE_TRIS_PER_LOAD - 1) / HOUSE_OCCLUDE_TRIS_PER_LOAD;
+    s_solidVtx = tris ? calloc((size_t)n * 3, sizeof(Vtx)) : NULL;
+    s_solidDl = tris ? calloc((size_t)(loads * (1 + HOUSE_OCCLUDE_TRIS_PER_LOAD) + 4), sizeof(Gfx)) : NULL;
+    if (!s_solidVtx || !s_solidDl) {
+        free(s_solidVtx);
+        free(s_solidDl);
+        s_solidVtx = NULL;
+        s_solidDl = NULL;
+        free(tris);
+        free(bare);
+        return;
+    }
+    /* the walls and floors first, the ceilings after (pass 1) */
+    for (pass = 0; pass < 2; pass++) {
+        for (i = 0; i < n; i++) {
+            const float *t = &tris[i * 9];
+            const s32 ceiling = houseSolidCeiling(bare, t);
+            float e1[3], e2[3], nx, ny, nz, len;
+            u8 rgb[3];
+            if (ceiling != pass) continue;
+            for (k = 0; k < 3; k++) { e1[k] = t[3 + k] - t[k]; e2[k] = t[6 + k] - t[k]; }
+            nx = e1[1] * e2[2] - e1[2] * e2[1];
+            ny = e1[2] * e2[0] - e1[0] * e2[2];
+            nz = e1[0] * e2[1] - e1[1] * e2[0];
+            len = sqrtf(nx * nx + ny * ny + nz * nz);
+            if (len > 0.0f) { nx /= len; ny /= len; nz /= len; }
+            if (ceiling) {
+                rgb[0] = 205; rgb[1] = 203; rgb[2] = 198;
+            } else if (fabsf(ny) > 0.7f) {   /* a floor */
+                rgb[0] = 112; rgb[1] = 106; rgb[2] = 100;
+            } else {                         /* a wall: lit from one side, so its corners read */
+                const float lit = 0.68f + 0.32f * fabsf(nx * 0.6f + nz * 0.8f);
+                rgb[0] = (u8)(182.0f * lit); rgb[1] = (u8)(178.0f * lit); rgb[2] = (u8)(170.0f * lit);
+            }
+            for (k = 0; k < 3; k++) {
+                Vtx *v = &s_solidVtx[out * 3 + k];
+                v->v.ob[0] = houseOccCm(t[k * 3 + 0]);
+                v->v.ob[1] = houseOccCm(t[k * 3 + 1]);
+                v->v.ob[2] = houseOccCm(t[k * 3 + 2]);
+                v->v.cn[0] = rgb[0]; v->v.cn[1] = rgb[1]; v->v.cn[2] = rgb[2]; v->v.cn[3] = 0xff;
+            }
+            out++;
+        }
+        if (pass == 0) ceilFrom = out;   /* where the ceilings start */
+    }
+    /* the list: runs of a few triangles, the walls and floors, then the ceilings */
+    g = s_solidDl;
+    for (pass = 0; pass < 2; pass++) {
+        const s32 from = pass ? ceilFrom : 0, to = pass ? out : ceilFrom;
+        if (pass) s_solidCeil = g;
+        for (i = from; i < to; i += HOUSE_OCCLUDE_TRIS_PER_LOAD) {
+            const s32 batch = to - i < HOUSE_OCCLUDE_TRIS_PER_LOAD ? to - i : HOUSE_OCCLUDE_TRIS_PER_LOAD;
+            s32 t;
+            gSPVertex(g++, osVirtualToPhysical(&s_solidVtx[i * 3]), batch * 3, 0);
+            for (t = 0; t < batch; t++) gSP1Triangle(g++, t * 3, t * 3 + 1, t * 3 + 2, 0);
+        }
+        gSPEndDisplayList(g++);
+    }
+    sysLogPrintf(LOG_NOTE, "house: drawn plain where there is no passthrough: %d triangles (%d ceilings)", out, out - ceilFrom);
+    free(tris);
+    free(bare);
 }
 
 static void houseBuildOccluders(void)
@@ -210,6 +316,7 @@ static void houseBuildOccluders(void)
     s32 n = 0, i, v, loads;
     Gfx *g;
     if (!h) return;
+    houseBuildSolid(h);
     tris = gevrHouseOccludersMake(h, HOUSE_OCCLUDE_BUDGET, &n, &st);
     if (!tris || n <= 0) {
         free(tris);
@@ -417,12 +524,37 @@ static s32 houseViewMatrix(const GevrHouseStanPlace *pl, Mtxf *mf)
     return 1;
 }
 
+/* the house drawn plain (s_solidDl), opaque, before the level */
+static Gfx *houseDrawSolid(Gfx *gdl, Mtxf *mf)
+{
+    Mtx *mv = dynAllocateMatrix();
+    if (!mv) return gdl;
+    guMtxF2L(mf->m, mv);
+    gSPMatrix(gdl++, osVirtualToPhysical((void *) currentPlayerGetProjectionMatrix()), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
+    gSPMatrix(gdl++, osVirtualToPhysical(mv), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+    gDPPipeSync(gdl++);
+    gSPClearGeometryMode(gdl++, G_LIGHTING | G_FOG | G_CULL_BOTH | G_TEXTURE_GEN | G_TEXTURE_GEN_LINEAR);
+    gSPSetGeometryMode(gdl++, G_SHADE | G_ZBUFFER);
+    gDPSetCycleType(gdl++, G_CYC_1CYCLE);
+    gDPSetRenderMode(gdl++, G_RM_ZB_OPA_SURF, G_RM_ZB_OPA_SURF2);
+    gSPTexture(gdl++, 0, 0, 0, G_TX_RENDERTILE, G_OFF);
+    gDPSetCombineMode(gdl++, G_CC_SHADE, G_CC_SHADE);
+    gSPDisplayList(gdl++, osVirtualToPhysical(s_solidDl));
+    if (s_solidCeil && !vr_mr_diorama_active()) gSPDisplayList(gdl++, osVirtualToPhysical(s_solidCeil));
+    gDPPipeSync(gdl++);
+    return gdl;
+}
+
 Gfx *gevrHouseOccludeDepth(Gfx *gdl)
 {
     const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
     Mtxf mf;
     Mtx *mv;
-    if (!s_occDl || !pl || !vr_mr_house_holes() || !houseViewMatrix(pl, &mf)) return gdl;
+    if (!vr_mr_house_holes()) {
+        if (s_solidDl && pl && houseViewMatrix(pl, &mf)) gdl = houseDrawSolid(gdl, &mf);
+        return gdl;
+    }
+    if (!s_occDl || !pl || !houseViewMatrix(pl, &mf)) return gdl;
     mv = dynAllocateMatrix();
     if (!mv) return gdl;
     guMtxF2L(mf.m, mv);
@@ -518,14 +650,18 @@ static unsigned s_occBreachRevision;
 static void houseRebuildOccluders(void)
 {
     s32 i, slot = 0;
-    for (i = 0; i < 4; i++) if (!s_occOld[i].dl && !s_occOld[i].ray) { slot = i; break; }
-    if (s_occOld[slot].dl || s_occOld[slot].ray) houseOccOldFree(&s_occOld[slot]);
+    for (i = 0; i < 4; i++) if (!s_occOld[i].dl && !s_occOld[i].ray && !s_occOld[i].solidDl) { slot = i; break; }
+    if (s_occOld[slot].dl || s_occOld[slot].ray || s_occOld[slot].solidDl) houseOccOldFree(&s_occOld[slot]);
     s_occOld[slot].mesh = s_occMesh;
     s_occOld[slot].wrap = s_occWrap;
     s_occOld[slot].dl = s_occDl;
     s_occOld[slot].vtx = s_occVtx;
     s_occOld[slot].ray = s_occRay;
+    s_occOld[slot].solidVtx = s_solidVtx;
+    s_occOld[slot].solidDl = s_solidDl;
     s_occOld[slot].ticks = 30;
+    s_solidVtx = NULL;
+    s_solidDl = s_solidCeil = NULL;
     s_occMesh = NULL;
     s_occWrap = NULL;
     s_occDl = NULL;

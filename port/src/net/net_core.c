@@ -32,6 +32,7 @@
 #include "snd.h"
 #include "system.h"
 #include "gevr_house_level.h"   /* "Your House": a scan to play in */
+#include "gevr_house_pack.h"    /* ...and the host's, packed for its peers */
 #include "gevr_romlayout.h"   /* the campaign: the content check and co-op in a hack (gevrCampaignCoop) */
 #include "gevr_photo.h"       /* players' photos (step 6c): packed to send, set as they arrive */
 #include "gevr_photohead.h"   /* gevrPhotoShared: what of a seat's photos goes */
@@ -130,6 +131,8 @@ static void netReceiveLobbyLook(ENetPeer *peer, int slot_id, struct netbuf *buf,
 static void netSyncLocalLooks(void);
 static void netReceiveLobbyPhoto(ENetPeer *peer, int slot_id, const uint8_t *data, size_t size);
 static void netPhotoResetAll(void);
+static void netReceiveHouse(ENetPeer *peer, const uint8_t *data, size_t size);
+static void netHouseBeforeStart(ENetPeer *only);
 static NetLocalSeatConfig s_local_seat_cfg[GEVR_MAX_LOCAL_PLAYERS];
 static char s_local_guest_notice[96];
 
@@ -4658,6 +4661,7 @@ unsigned char gevrNetItemAt(int idx) { return netItem(idx)->item; }
 static void netSendMatchStartTo(ENetPeer *peer) {
     u8 raw[256];
     struct netbuf buf = { .data = raw, .size = sizeof(raw) };
+    netHouseBeforeStart(peer);   /* "Your House": its load needs the host's house first */
     netbufStartWrite(&buf);
     netbufWriteU32(&buf, GEVR_NET_MAGIC);
     netbufWriteU16(&buf, GEVR_NET_VERSION);
@@ -6310,6 +6314,9 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
         case NET_MSG_LOBBY_PHOTO:
             netReceiveLobbyPhoto(peer, slot_id, data, size);
             break;
+        case NET_MSG_HOUSE:
+            netReceiveHouse(peer, data, size);
+            break;
         case NET_MSG_LOBBY_LOADOUT: {
             /* a player's four spawn guns (config.loadouts); the lobby state carries them */
             if (!netIsHost() || size != 12) break;
@@ -7787,6 +7794,11 @@ static void netSyncLocalLooks(void) {
  * the others' for drawing (gevrPhotoOtherSet); none are saved, a server's either.
  */
 static NetPhoto s_photo[GEVR_MAX_PLAYERS];
+/* "Your House" (step 8): the host's scan, packed (gevr_house_pack.h), in net_photo.h's chunks */
+static NetPhoto s_house;
+static uint32_t s_house_sent[GEVR_MAX_PLAYERS];        /* the host: the id each peer has */
+static ENetPeer *s_house_sent_peer[GEVR_MAX_PLAYERS];
+static unsigned s_house_tick;
 static uint32_t s_photo_local_ver[GEVR_MAX_LOCAL_PLAYERS];   /* gevrPhotoShared at the last pack */
 static int s_photo_local_slot[GEVR_MAX_LOCAL_PLAYERS] = { -1, -1, -1, -1 };
 static uint32_t s_photo_up[GEVR_MAX_LOCAL_PLAYERS];          /* a client: the id each seat's last went up as */
@@ -7797,6 +7809,12 @@ static int s_photo_chunks_sent;                              /* tests: chunks se
 
 static void netPhotoResetAll(void) {
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++) netPhotoClear(&s_photo[i]);
+    if (s_house.id || s_house.in_data) {
+        netPhotoClear(&s_house);
+        gevrHouseLevelSetNet(NULL, 0);
+    }
+    memset(s_house_sent, 0, sizeof(s_house_sent));
+    memset(s_house_sent_peer, 0, sizeof(s_house_sent_peer));
     memset(s_photo_local_ver, 0, sizeof(s_photo_local_ver));
     for (int i = 0; i < GEVR_MAX_LOCAL_PLAYERS; i++) s_photo_local_slot[i] = -1;
     memset(s_photo_up, 0, sizeof(s_photo_up));
@@ -7845,6 +7863,77 @@ static void netReceiveLobbyPhoto(ENetPeer *peer, int slot_id, const uint8_t *dat
     const int r = netPhotoChunk(&s_photo[slot_id], id, total, offset, halves, bytes, len);
     if (r < 0) NET_ERR("photo: slot %d's chunk at %u refused", slot_id, (unsigned)offset);
     if (r == 1) netPhotoApply(slot_id);
+}
+
+/* a client in a match plays "Your House" in the host's house (gevr_house_level.c) */
+int netHouseFromHost(void) {
+    return !netIsHost() && s_server_peer && (s_state == NET_STATE_CLIENT_LOBBY || s_state == NET_STATE_INGAME);
+}
+
+static void netHousePut(void *ctx, const uint8_t *chunk, uint32_t size) {
+    ENetPeer *peer = (ENetPeer *)ctx;
+    u8 raw[8 + NET_PHOTO_HEAD + NET_PHOTO_CHUNK];
+    struct netbuf buf = { .data = raw, .size = sizeof(raw) };
+    netbufStartWrite(&buf);
+    netbufWriteU32(&buf, GEVR_NET_MAGIC);
+    netbufWriteU16(&buf, GEVR_NET_VERSION);
+    netbufWriteU8(&buf, NET_MSG_HOUSE);
+    netbufWriteU8(&buf, 0);
+    netbufWriteData(&buf, chunk, size);
+    if (buf.error) return;
+    enet_peer_send(peer, NET_CHAN_RELIABLE, enet_packet_create(buf.data, buf.wp, ENET_PACKET_FLAG_RELIABLE));
+}
+
+/* the host's house, a chunk at a time: whole, the client's rounds play in it */
+static void netReceiveHouse(ENetPeer *peer, const uint8_t *data, size_t size) {
+    uint32_t id, total, offset, len;
+    uint8_t halves;
+    const uint8_t *bytes;
+    if (netIsHost() || peer != s_server_peer || size < 8) return;
+    if (!netPhotoReadChunk(data + 8, (uint32_t)(size - 8), &id, &total, &offset, &halves, &bytes, &len)) return;
+    const int r = netPhotoChunk(&s_house, id, total, offset, halves, bytes, len);
+    if (r < 0) NET_ERR("house: the chunk at %u refused", (unsigned)offset);
+    if (r == 1) gevrHouseLevelSetNet(s_house.id ? s_house.data : NULL, s_house.id ? (int)s_house.size : 0);
+}
+
+/* the host: its house packed while a "Your House" round is set; none, the peers let theirs go */
+static void netHousePack(void) {
+    static u8 packed[GEVR_HOUSE_NET_MAX];
+    const int size = netStageIsHouse(s_lobby_state.config.stage) && !s_dedicated
+                     ? gevrHouseLevelPackSource(packed, (int)sizeof(packed)) : 0;
+    if (netPhotoTake(&s_house, size > 0 ? packed : NULL, size > 0 ? (uint32_t)size : 0, 0) == 1)
+        NET_LOG("house: %s (%d bytes)", s_house.id ? "packed for the peers" : "none now", size > 0 ? size : 0);
+}
+
+/* each peer (or only one) sent the host's house once per change */
+static void netHouseSend(ENetPeer *only) {
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++) {
+        ENetPeer *peer = s_client_peers[i];
+        if (netSlotIsLocalHuman(i) || i == s_local_slot || !peer || peer->state != ENET_PEER_STATE_CONNECTED) continue;
+        if (netPeerSeenBefore(i, peer) || (only && peer != only)) continue;
+        if (s_house_sent_peer[i] != peer) {
+            s_house_sent_peer[i] = peer;
+            s_house_sent[i] = 0;
+        }
+        if (s_house_sent[i] == s_house.id) continue;
+        s_house_sent[i] = s_house.id;
+        netPhotoChunks(&s_house, netHousePut, peer);
+    }
+}
+
+/* the match start (to all, or a late joiner): the house goes first on the same reliable
+ * channel, so a peer has it before its load asks (a second's wait loaded the level bare) */
+static void netHouseBeforeStart(ENetPeer *only) {
+    if (!netIsHost()) return;
+    netHousePack();
+    netHouseSend(only);
+}
+
+/* the host: repacked each second (the stations a player moves go too), sent on a change */
+static void netSyncHouse(void) {
+    if (!netIsHost() || (s_state != NET_STATE_HOSTING_LOBBY && s_state != NET_STATE_INGAME)) return;
+    if (s_house_tick++ % 60 == 0) netHousePack();
+    netHouseSend(NULL);
 }
 
 static void netSyncLocalPhotos(void) {
@@ -7913,6 +8002,7 @@ void netPoll(void) {
     netHordeTick();
     netSyncLocalLooks();
     netSyncLocalPhotos();
+    netSyncHouse();
     static uint64_t last_ammo_us;
     uint64_t ammo_now=sysGetMicroseconds();
     if (netIsHost() && s_state == NET_STATE_INGAME && !s_round_reset_loading && netPlayersWereTicked() &&

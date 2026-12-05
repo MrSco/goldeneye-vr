@@ -1,0 +1,83 @@
+/* port/src/gevr_house_pack.c: the house in a few bytes for the match connection
+ * (docs/house-mixed-reality.md, step 8), on the test house (house_fixture.inc.h): every room,
+ * wall, opening and box back as they were, not the breaches (each machine adds those), not the
+ * mesh; a cut-short or foreign pack is refused and leaves the house empty. */
+#include "gevr_house_pack.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int s_failed;
+#define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); s_failed++; } } while (0)
+
+#include "house_fixture.inc.h"
+
+static int sameOpening(const GevrHouseOpening *a, const GevrHouseOpening *b)
+{
+    return a->room == b->room && a->kind == b->kind && a->x0 == b->x0 && a->z0 == b->z0 && a->x1 == b->x1 &&
+           a->z1 == b->z1 && a->y0 == b->y0 && a->y1 == b->y1 && a->closed == b->closed;
+}
+
+int main(void)
+{
+    static unsigned char buf[GEVR_HOUSE_PACK_MAX];
+    GevrHouse h, back;
+    int size, i, k, breach, plain = 0;
+    const float tri[9] = { 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    const unsigned idx[3] = { 0, 1, 2 };
+    build(&h, 1);
+    CHECK(gevrHouseAddMesh(&h, tri, 3, idx, 3) == 0);   /* a mesh: not sent */
+    breach = gevrHouseAddOpening(&h, 0, GEVR_HOUSE_BREACH, 0, 1, 0, 2.1f, 0, 2);
+    CHECK(breach >= 0);
+    gevrHouseInit(&back);
+    size = gevrHousePack(&h, buf, (int)sizeof(buf));
+    printf("house_pack_native: the fixture in %d bytes\n", size);
+    CHECK(size > 12 && size < 4096);
+    CHECK(gevrHouseUnpack(&back, buf, size) == 0);
+    CHECK(back.roomCount == h.roomCount && back.wallCount == h.wallCount && back.boxCount == h.boxCount);
+    for (i = 0; i < h.roomCount && i < back.roomCount; i++) {
+        CHECK(back.rooms[i].floorY == h.rooms[i].floorY && back.rooms[i].ceilY == h.rooms[i].ceilY);
+        CHECK(back.rooms[i].polyCount == h.rooms[i].polyCount);
+        for (k = 0; k < h.rooms[i].polyCount; k++)
+            CHECK(back.rooms[i].poly[k][0] == h.rooms[i].poly[k][0] && back.rooms[i].poly[k][1] == h.rooms[i].poly[k][1]);
+    }
+    for (i = 0; i < h.wallCount && i < back.wallCount; i++)
+        CHECK(memcmp(&back.walls[i], &h.walls[i], sizeof(GevrHouseWall)) == 0);
+    for (i = 0; i < h.openingCount; i++) {
+        if (h.openings[i].kind == GEVR_HOUSE_BREACH) continue;
+        CHECK(plain < back.openingCount && sameOpening(&back.openings[plain], &h.openings[i]));
+        plain++;
+    }
+    CHECK(back.openingCount == plain && plain == h.openingCount - 1);   /* the breach stays behind */
+    for (i = 0; i < h.boxCount && i < back.boxCount; i++) {
+        CHECK(strcmp(back.boxes[i].label, h.boxes[i].label) == 0 && back.boxes[i].room == h.boxes[i].room);
+        CHECK(back.boxes[i].cx == h.boxes[i].cx && back.boxes[i].cz == h.boxes[i].cz && back.boxes[i].yaw == h.boxes[i].yaw);
+        CHECK(back.boxes[i].hx == h.boxes[i].hx && back.boxes[i].hz == h.boxes[i].hz);
+        CHECK(back.boxes[i].y0 == h.boxes[i].y0 && back.boxes[i].y1 == h.boxes[i].y1);
+    }
+    CHECK(back.meshVerts == NULL && back.meshVertCount == 0);
+    /* packed again, the same bytes */
+    {
+        static unsigned char again[GEVR_HOUSE_PACK_MAX];
+        CHECK(gevrHousePack(&back, again, (int)sizeof(again)) == size && memcmp(again, buf, (size_t)size) == 0);
+    }
+    /* refused: cut short anywhere, a byte too many, another magic, another version; too small to write */
+    for (k = 0; k < size; k += size / 37 + 1) {
+        CHECK(gevrHouseUnpack(&back, buf, k) == -1);
+        CHECK(back.roomCount == 0 && back.wallCount == 0);
+    }
+    buf[size] = 0;
+    CHECK(gevrHouseUnpack(&back, buf, size + 1) == -1);
+    buf[0] = 'X';
+    CHECK(gevrHouseUnpack(&back, buf, size) == -1);
+    buf[0] = 'G';
+    buf[4] = 99;
+    CHECK(gevrHouseUnpack(&back, buf, size) == -1);
+    CHECK(gevrHousePack(&h, buf, size - 1) == -1);
+    gevrHouseFree(&back);
+    gevrHouseFree(&h);
+    if (s_failed) return 1;
+    printf("house_pack_native: ok\n");
+    return 0;
+}

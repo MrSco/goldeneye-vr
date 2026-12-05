@@ -4,6 +4,7 @@
 #include "gevr_house_level.h"
 #include "gevr_house_breach.h"
 #include "gevr_house_drop.h"
+#include "gevr_house_pack.h"
 #include "gevr_stage.h"
 #include "system.h"
 
@@ -80,8 +81,84 @@ static void houseArgs(void)
     }
 }
 
-/* the scan "Your House" plays in: --house's, else the headset's own */
+/* online: the host's house (step 8), as it arrived, and its stations */
+static GevrHouse s_net;
+static int s_hasNet;
+static unsigned char s_netPack[GEVR_HOUSE_PACK_MAX];   /* the house's bytes, to see a change */
+static int s_netPackSize;
+static char s_netStations[GEVR_HOUSE_STATIONS_TEXT];
+extern int netHouseFromHost(void);   /* net_core.c: a client in a match (the host's house is the one) */
+
+void gevrHouseLevelSetNet(const unsigned char *pack, int size)
+{
+    char line[256];
+    int houseSize, textSize;
+    if (!pack || size <= 0) {
+        s_hasNet = 0;
+        s_netPackSize = 0;
+        s_netStations[0] = 0;
+        gevrHouseFree(&s_net);
+        sysLogPrintf(LOG_NOTE, "house: the host's house let go");
+        return;
+    }
+    houseSize = size >= 4 ? (int)(pack[0] | (pack[1] << 8) | (pack[2] << 16) | ((unsigned)pack[3] << 24)) : -1;
+    textSize = size - 4 - houseSize;
+    if (houseSize <= 0 || houseSize > GEVR_HOUSE_PACK_MAX || textSize < 0 || textSize >= GEVR_HOUSE_STATIONS_TEXT) {
+        sysLogPrintf(LOG_WARNING, "house: the host's house did not read (%d bytes)", size);
+        return;
+    }
+    memcpy(s_netStations, pack + 4 + houseSize, (size_t)textSize);
+    s_netStations[textSize] = 0;
+    /* the same house, its stations moved: the house stays as it is (a round may be in it) */
+    if (s_hasNet && houseSize == s_netPackSize && memcmp(s_netPack, pack + 4, (size_t)houseSize) == 0) {
+        sysLogPrintf(LOG_NOTE, "house: the host's stations arrived (%d bytes)", textSize);
+        gevrHouseStationsNetChanged();
+        return;
+    }
+    s_hasNet = 0;
+    s_netPackSize = 0;
+    if (gevrHouseUnpack(&s_net, pack + 4, houseSize) != 0 || s_net.roomCount <= 0) {
+        sysLogPrintf(LOG_WARNING, "house: the host's house did not read (%d bytes)", size);
+        return;
+    }
+    memcpy(s_netPack, pack + 4, (size_t)houseSize);
+    s_netPackSize = houseSize;
+    s_hasNet = 1;
+    gevrHouseDescribe(&s_net, line, sizeof(line));
+    sysLogPrintf(LOG_NOTE, "house: the host's house arrived (%d bytes): %s", size, line);
+    gevrHouseStationsNetChanged();
+}
+
+const char *gevrHouseLevelNetStations(void)
+{
+    return netHouseFromHost() && s_hasNet && s_netStations[0] ? s_netStations : NULL;
+}
+
+static const GevrHouse *houseSourceOwn(void);
+
+/* the scan "Your House" plays in: a client's, the host's; else --house's, else the headset's own */
 static const GevrHouse *houseSource(void)
+{
+    if (netHouseFromHost()) return s_hasNet ? &s_net : NULL;
+    return houseSourceOwn();
+}
+
+int gevrHouseLevelPackSource(unsigned char *out, int max)
+{
+    const GevrHouse *h = houseSourceOwn();
+    int n, text;
+    if (!h) return 0;
+    if (max < 4) return -1;
+    n = gevrHousePack(h, out + 4, max - 4);
+    if (n <= 0) return n;
+    out[0] = (unsigned char)n; out[1] = (unsigned char)(n >> 8);
+    out[2] = (unsigned char)(n >> 16); out[3] = (unsigned char)(n >> 24);
+    text = max - 4 - n > GEVR_HOUSE_STATIONS_TEXT - 1 ? GEVR_HOUSE_STATIONS_TEXT - 1 : max - 4 - n;
+    text = text > 0 ? gevrHouseStationsText(h, (char *)out + 4 + n, text + 1) : 0;
+    return 4 + n + text;
+}
+
+static const GevrHouse *houseSourceOwn(void)
 {
     houseArgs();
     if (s_hasFile) return &s_file;

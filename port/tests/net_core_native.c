@@ -58,6 +58,8 @@ int VrCoopFastReinforcements;
 int VrHordeFriendlyFire, VrHordeStage, VrHordeStartWave, VrHordeHouse;
 /* gevr_house_level.c: "Your House" needs a scan; the fixture has none */
 int gevrHouseLevelAvailable(void) { return 0; }
+int gevrHouseLevelPackSource(unsigned char *out, int max) { (void)out; (void)max; return 0; }
+void gevrHouseLevelSetNet(const unsigned char *pack, int size) { (void)pack; (void)size; }
 int VrMpVrOnly,VrMpHandReloadOnly,VrMpAllowSpectators=1;
 unsigned long long VrMpFavStages;
 unsigned VrMpFavSets;
