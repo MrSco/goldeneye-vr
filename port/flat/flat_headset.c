@@ -473,6 +473,7 @@ int gevrVrGripUsable(int hand) { (void)hand; return 0; }
 int gevrVrGripPoseCamera(int hand, float pos[3], float q[4]) { (void)hand; (void)pos; (void)q; return 0; }
 int gevrVrGripPosePlay(int hand, float pos[3], float quat[4]) { (void)hand; (void)pos; (void)quat; return 0; }
 int gevrVrWatchGesture(void) { return 0; }
+int gevrVrTalkGesture(int which) { (void)which; return 0; }
 #ifdef GEVR_PC_FLAT
 /* the mouse over the window's picture, where the headset has its laser:
  * front.c's folder cursor follows it (port/src/input.c) */

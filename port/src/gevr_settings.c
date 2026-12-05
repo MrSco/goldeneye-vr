@@ -623,6 +623,9 @@ static const char *const s_steadyNames[] = { "Off", "Low", "High" };
 static const char *const s_gunSizeNames[] = { "Normal", "Tiny", "Big" };
 static const char *const s_slotSizeNames[] = { "Small", "Normal", "Large" };
 static const int s_touch[] = { 0, 1, 2, 3, 4 };
+static const int s_talkGesture[] = { 0, 1, 2, 3 };
+static const char *const s_talkGestureNames[] = { "Off hand", "Gun hand", "Either hand", "None" };
+extern int VrTalkGesture;
 static const char *const s_touchNames[] = { "Auto", "Quest", "Quest 2", "Plus", "Pro" };
 #ifdef GEVR_PCVR
 /* PC VR: a desktop GPU takes 4x for little, and 8x, the most the eye images take
@@ -1075,6 +1078,9 @@ static const Row s_rows[] = {
 
     /* Gestures */
     TOGGLE(GEVR_SEC_GESTURES, "Watch gesture", VrWatchGesturePause, "Raise your watch to open it."),
+    CHOICE(GEVR_SEC_GESTURES, "Talk gesture", VrTalkGesture, s_talkGesture, s_talkGestureNames,
+           "Voice chat's Talk (Push to talk or Toggle) in a headset: hold that hand at your mouth, as a radio. "
+           "The buttons all have their jobs in play; the keyboard's T works too."),
     TOGGLE(GEVR_SEC_GESTURES, "Body slots WIP", VrBodySlots, "Holsters on your body: reach and grip to draw or put away."),
     { .label = "Slot size", .headset = 1, .tooltip = "How far from a slot your hand still reaches it.", .kind = GEVR_SET_CHOICE,
       .section = GEVR_SEC_GESTURES, .where = GEVR_SET_BOTH, .ivar = &VrBodySlotSize, .ivalues = s_three,
@@ -1370,8 +1376,9 @@ static const Row s_rows[] = {
     { .label = "Mute mic", .tooltip = "Mute your microphone; you still hear the others.", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_RULES, .lsection = L(GEVR_LSEC_MP_AUDIO), .where = GEVR_SET_LAUNCHER, .def = NAN,
       .cpositions = twoPositions, .cget = micGet, .cset = micSet, .ctext = onOffText, .cdefault = -1 },
-    { .label = "Talk", .tooltip = "Open mic: your mic sends whenever it hears you. Push to talk: only while you hold Talk "
-                                  "(T on a keyboard; rebind it in Controls). Toggle: press Talk to start, again to stop.",
+    { .label = "Talk", .tooltip = "Open mic: your mic sends whenever it hears you. Push to talk: only while you hold Talk: "
+                                  "T, a pad's left stick click (rebind both in Controls), the touch screen's TALK, or in a "
+                                  "headset your off hand at your mouth (Gestures). Toggle: press Talk to start, again to stop.",
       .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_RULES, .lsection = L(GEVR_LSEC_MP_AUDIO), .where = GEVR_SET_LAUNCHER,
       .def = NAN, .cpositions = threePositions, .cget = talkGet, .cset = talkSet, .ctext = talkText, .cdefault = 0 },
     /* Music and Sound effects here are also what the match's pause panel

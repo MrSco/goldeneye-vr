@@ -504,6 +504,8 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "MicMuted=%d\n", VrMicMuted ? 1 : 0);
     iniPrintf(f, "; Voice chat: 0 open mic, 1 push to talk (hold Talk), 2 toggle (press Talk, again to stop).\n");
     iniPrintf(f, "VoiceTalk=%d\n", VrVoiceTalk);
+    iniPrintf(f, "; A headset's Talk: a hand held at the mouth. 0 the off hand, 1 the gun hand, 2 either, 3 none.\n");
+    iniPrintf(f, "TalkGesture=%d\n", VrTalkGesture);
     iniPrintf(f, "MasterVolume=%.2f\n", VrMasterVolume);
     iniPrintf(f, "MusicVolume=%.2f\n", VrMusicVolume);
     iniPrintf(f, "VoiceVolume=%.2f\n", VrVoiceVolume);
@@ -1175,6 +1177,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "DismemberDamage") == 0) VrDismemberDamage = ival < 1 ? 0.5f : ival > 10 ? 10.0f : (float)ival;
             else if (strcmp(key, "MicMuted") == 0) VrMicMuted = ival != 0;
             else if (strcmp(key, "VoiceTalk") == 0) VrVoiceTalk = ival < 0 || ival > 2 ? 0 : ival;
+            else if (strcmp(key, "TalkGesture") == 0) VrTalkGesture = ival < 0 || ival > 3 ? 0 : ival;
             else if (strcmp(key, "MpStage") == 0) VrMpStage = ival;
             else if (strcmp(key, "MpWeaponSet") == 0) VrMpWeaponSet = ival;
             else if (strcmp(key, "MpChr") == 0) VrMpChr = ival;

@@ -17,7 +17,7 @@ int VrMovementSpeed, VrSmoothTurnSpeed = 120, VrWatchFaceStatus, VrAimSteady, Vr
 int VrMotionThrowing, VrGestureGripUse, VrGestureMineGrab;
 int VrForcePull, VrBodySlots, VrBodySlotSize, VrBodySlotShow = 1;
 int VrTeleport;
-int VrVoiceTalk;   /* Options > Voice, Talk */
+int VrVoiceTalk, VrTalkGesture;   /* Options > Voice, Talk; a headset's Talk gesture */
 int VrWatchGesturePause, VrManualReloading, VrPerWeaponRecoil, VrNoKnockback, VrNoHitstun, VrDamageFlash;
 int VrThirdPerson, VrThirdPersonDist = 150, VrThirdPersonHeight = 20, VrThirdPersonSide = 35;
 int VrLeftHandedMode, VrSwapJoysticks, VrGunFitArmed, VrShowStats, VrGunSizeCheat, VrSpeedrunTimer, VrGhostRace;

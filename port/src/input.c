@@ -64,6 +64,7 @@ extern unsigned flatTouchPoll(int menu, int pointMenu, float *sx, float *sy);
 extern int flatTouchTakeCrouch(void);
 extern int flatTouchTakePanel(void);
 extern int flatTouchTakeLookDeg(float *yaw, float *pitch);
+extern int flatTouchTalkHeld(void);
 #endif
 
 /*
@@ -747,6 +748,8 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
             { CK_SPEC_BACK,   SDL_CONTROLLER_BUTTON_B        },
             { CK_SPEC_HUD,    SDL_CONTROLLER_BUTTON_BACK     },
             { CK_SPEC_FLOOR,  SDL_CONTROLLER_BUTTON_X        },
+            /* voice chat: the one button play and watching leave free (Back is the panel's) */
+            { CK_TALK,        SDL_CONTROLLER_BUTTON_LEFTSTICK },
     };
 #else
     static const u32 pckbbinds[][3] = {
@@ -2524,18 +2527,32 @@ static inline s32 inputBindPressed(const s32 idx, const u32 ck)
 
 /*
  * Talk (net_voice.c, Options > Voice): the binding held this frame, on any of this
- * machine's devices (one mic for the couch). Not while a text box takes the keys or
- * a binds page waits for one.
+ * machine's devices (one mic for the couch): a key or pad button bound to Talk, the
+ * touch screen's TALK, a headset's hand at the mouth (s_talkVr, inputReadController).
+ * Not while a text box takes the keys or a binds page waits for one.
  */
+static s32 s_talkVr;
+
 static void inputTalkTick(void)
 {
     extern void netVoiceSetTalk(int held);
     s32 held = 0;
     if (!textInput && !inputIsBindingCapture()) {
         for (s32 k = 0; k < INPUT_MAX_CONTROLLERS && !held; ++k) {
-            held = inputBindPressed(k, CK_TALK);
+            for (s32 b = 0; b < INPUT_MAX_BINDS && !held; ++b) {
+                const u32 vk = binds[k][CK_TALK][b];
+                if (!vk) continue;
+#if (defined(ANDROID) && !defined(GEVR_MOBILE)) || defined(GEVR_PCVR)   /* the headset build: a pad there is the Touch pair (inputPadVrState) */
+                if (vk >= VK_JOY_BEGIN && vk < VK_VR_BEGIN) continue;
+#endif
+                held = inputKeyPressed(vk);
+            }
         }
     }
+#ifdef GEVR_FLAT
+    if (flatTouchTalkHeld()) held = 1;
+#endif
+    if (s_talkVr) held = 1;
     {
         static s32 was;
         if (held != was) sysLogPrintf(LOG_NOTE, "input: talk %s", held ? "held" : "let go");
@@ -3932,7 +3949,14 @@ s32 inputReadController(s32 idx, OSContPad *npad)
             // watch laser or the detonator - aiming them raises the wrist too.
             // It re-arms only once the arm comes down, as after a press.
             const bool reading = gevrVrWatchGesture() != 0;
-            const bool blocked = menu || !g_gevrStereo || mrFlatCtrl || gevrStereoWatchGrip() || gevrStereoTwoHandGrip();
+            /* Talk: a hand held at the mouth (vr_input.cpp gevrVrTalkGesture, net_voice.c), never
+             * while the watch is read; the watch's raise waits while it talks */
+            {
+                extern int gevrVrTalkGesture(int which);
+                extern int VrTalkGesture;
+                s_talkVr = gevrVrTalkGesture(reading ? 3 : VrTalkGesture) != 0;
+            }
+            const bool blocked = menu || !g_gevrStereo || mrFlatCtrl || gevrStereoWatchGrip() || gevrStereoTwoHandGrip() || s_talkVr;
             if (!VrWatchGesturePause) g_gevrWatchGesturePending = 0;
             if (gevrWatchGestureTick(&gesture, now, VrWatchGesturePause, reading, blocked)) {
                 LOGI("input: watch gesture -> pause\n");

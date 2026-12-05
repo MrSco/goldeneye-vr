@@ -38,6 +38,7 @@ int  VrAimNoLean          = 0;      /* aiming keeps the move stick moving: no le
 int  VrAimSight           = 1;      /* stereo: the crosshair shows while a grip aims; 0 never (user) */
 int  VrMicMuted           = 0;      /* persist multiplayer microphone mute */
 int  VrVoiceTalk          = 0;      /* Options > Voice, Talk: 0 open mic, 1 push to talk, 2 toggle (net_voice.c) */
+int  VrTalkGesture        = 0;      /* a headset's Talk: 0 the off hand at the mouth, 1 the gun hand, 2 either, 3 none */
 float VrMasterVolume      = 1.0f;   /* the whole output (0..1), under audio.c's fixed headroom */
 float VrMusicVolume       = 1.0f;   /* music volume (0..1) */
 float VrVoiceVolume       = 1.0f;   /* multiplayer voice chat volume (0..1) */

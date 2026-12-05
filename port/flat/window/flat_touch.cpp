@@ -76,9 +76,10 @@ enum {
     TOUCH_CROUCH = 1 << 4,
     TOUCH_WEAPON = 1 << 5,
     TOUCH_START = 1 << 6,
+    TOUCH_TALK = 1 << 7,     // voice chat's Talk: flatTouchTalkHeld, never a pad bit
 };
 
-enum Glyph { G_FIRE, G_AIM, G_USE, G_RELOAD, G_CROUCH, G_WEAPON, G_START };
+enum Glyph { G_FIRE, G_AIM, G_USE, G_RELOAD, G_CROUCH, G_WEAPON, G_START, G_TALK };
 
 struct TouchButton {
     const char *name;
@@ -100,6 +101,10 @@ static const TouchButton kButtons[] = {
     { "CROUCH", TOUCH_CROUCH, 0.9443f, 0.9175f, 28.0f, false, G_CROUCH },
     { "WEAPON", TOUCH_WEAPON, 0.9554f, 0.7214f, 28.0f, false, G_WEAPON },
     { "START",  TOUCH_START,  0.9400f, 0.0992f, 20.0f, true,  G_START },
+    /* voice chat's Talk (push to talk / toggle, net_voice.c): only while a mode needs it in
+     * an online match; under START, clear of it, the right thumb's buttons and the layout
+     * editor's bar on a phone, a tablet and a wide window (port/tests/test_talk_binds.py) */
+    { "TALK",   TOUCH_TALK,   0.9400f, 0.3000f, 22.0f, false, G_TALK },
 };
 static const int kCount = (int)(sizeof(kButtons) / sizeof(kButtons[0]));
 static const int kLeftFire = kCount;   // the aim-mode left FIRE's index
@@ -199,9 +204,12 @@ static void touchMeasure(void)
     s_ptPx = pt;
 }
 
+extern "C" int netVoiceTalkWanted(void);   // net_voice.c: Push to talk or Toggle, online, a mic to send
+
 static bool buttonVisible(int i)
 {
     if (i == kLeftFire) return !s_menu && aimHeld();
+    if (kButtons[i].action == TOUCH_TALK) return !s_menu && netVoiceTalkWanted();
     return s_menu ? kButtons[i].inMenu : true;
 }
 
@@ -867,7 +875,17 @@ extern "C" unsigned flatTouchPoll(int menu, int pointMenu, float *sx, float *sy)
     if (held & TOUCH_START) startUntil = now + 100;
     if ((Sint32)(startUntil - now) > 0) held |= TOUCH_START;
     stickResponse(sx, sy);
-    return held;
+    return held & ~(unsigned)TOUCH_TALK;   // Talk is no pad button: flatTouchTalkHeld
+}
+
+/* TALK held (voice chat's push to talk; a press of it toggles with Toggle): input.c inputTalkTick */
+extern "C" int flatTouchTalkHeld(void)
+{
+    if (!shown() || s_editing || gevrNativePauseOpen()) return 0;
+    for (int i = 0; i < kCount; i++) {
+        if (kButtons[i].action == TOUCH_TALK) return buttonVisible(i) && buttonHeld(i) ? 1 : 0;
+    }
+    return 0;
 }
 
 /*
@@ -1023,6 +1041,15 @@ static void drawGlyph(ImDrawList *dl, Glyph g, ImVec2 c, float r, ImU32 col)
         dl->AddLine(ImVec2(c.x - w, y2), ImVec2(c.x + w, y2), col, t);
         dl->AddLine(ImVec2(c.x - w + s, y2 - s), ImVec2(c.x - w, y2), col, t);
         dl->AddLine(ImVec2(c.x - w + s, y2 + s), ImVec2(c.x - w, y2), col, t);
+        break;
+    }
+    case G_TALK: {   // a microphone: its head, the cradle under it and the stand
+        const float hw = r * 0.16f, top = c.y - r * 0.46f, bot = c.y + r * 0.06f;
+        dl->AddRectFilled(ImVec2(c.x - hw, top), ImVec2(c.x + hw, bot), col, hw);
+        dl->PathArcTo(ImVec2(c.x, c.y - r * 0.06f), r * 0.28f, 0.0f, kPi, 20);
+        dl->PathStroke(col, 0, t);
+        dl->AddLine(ImVec2(c.x, c.y + r * 0.22f), ImVec2(c.x, c.y + r * 0.40f), col, t);
+        dl->AddLine(ImVec2(c.x - r * 0.18f, c.y + r * 0.42f), ImVec2(c.x + r * 0.18f, c.y + r * 0.42f), col, t);
         break;
     }
     case G_START: {   // the menu's three lines
