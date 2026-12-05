@@ -342,7 +342,14 @@ void gevrHouseFiguresTick(f32 dt)
             continue;
         }
         if (!f->landed) {
-            if (!dead) figureLand(i, &a, chr);   /* a body carried about stays vr_mr.cpp's */
+            /* a body carried about stays vr_mr.cpp's, and goes after a while; one stood on a palm
+             * waits there, still, until he is put on the floor */
+            if (dead && a.entityId != 0 && (f->deadFor += dt) > 12.0f) {
+                vr_mr_room_release(i);
+                figureForget(f);
+            } else if (!dead && !a.onPalm) {
+                figureLand(i, &a, chr);
+            }
             continue;
         }
         if (a.entityId != 0 && (chr->hidden & CHRHIDDEN_REMOVE)) {

@@ -86,6 +86,10 @@ int  gevrHouseAddOpening(GevrHouse *h, int room, int kind, float x0, float z0, f
                          float z1, float y0, float y1);
 int  gevrHouseAddBox(GevrHouse *h, int room, const char *label, float cx, float cz, float yaw,
                      float hx, float hz, float y0, float y1);
+/* the play area as a one-room house, a square of half `half` m about the origin on the floor
+ * (the Diorama's figures' room when there is no scan): 0, or -1 */
+#define GEVR_HOUSE_PLAY_AREA_HALF 2.0f
+int  gevrHousePlayArea(GevrHouse *h, float half);
 /* adds a mesh's triangles (another room's mesh appends): 0, or -1 out of memory */
 int  gevrHouseAddMesh(GevrHouse *h, const float *xyz, int verts, const unsigned *idx, int indices);
 /* a deep copy (the mesh too): 0, or -1 out of memory (dst then empty) */

@@ -1636,111 +1636,6 @@ extern "C" int vr_mr_scene_platform_count(void) { return s_platformCount; }
 extern "C" int vr_mr_scene_wall_count(void)     { return s_wallCount; }
 extern "C" unsigned int vr_mr_scene_version(void) { return s_sceneVersion; }
 
-extern "C" int vr_mr_scene_export_mesh(float unitsPerPlayM,
-                                       float *outVerts, int maxVerts,
-                                       int *outIndices, int maxTris,
-                                       int *outVertCount, int *outTriCount) {
-    if (!outVerts || !outIndices || !outVertCount || !outTriCount || unitsPerPlayM <= 1e-3f) {
-        return 0;
-    }
-    int nv = 0, nt = 0;
-    auto pushQuad = [&](const float a[3], const float b[3], const float c[3], const float d[3]) {
-        if (nv + 4 > maxVerts || nt + 2 > maxTris) return;
-        const int base = nv;
-        const float *pts[4] = { a, b, c, d };
-        for (int k = 0; k < 4; k++) {
-            outVerts[(nv + k) * 3 + 0] = pts[k][0] * unitsPerPlayM;
-            outVerts[(nv + k) * 3 + 1] = pts[k][1] * unitsPerPlayM;
-            outVerts[(nv + k) * 3 + 2] = pts[k][2] * unitsPerPlayM;
-        }
-        nv += 4;
-        outIndices[nt * 3 + 0] = base + 0;
-        outIndices[nt * 3 + 1] = base + 1;
-        outIndices[nt * 3 + 2] = base + 2;
-        nt++;
-        outIndices[nt * 3 + 0] = base + 0;
-        outIndices[nt * 3 + 1] = base + 2;
-        outIndices[nt * 3 + 2] = base + 3;
-        nt++;
-    };
-
-    /* Always emit a wide physical room floor plane so Jolt ragdolls always land cleanly */
-    const float fx = s_headValid ? s_headPos[0] : 0.0f;
-    const float fz = s_headValid ? s_headPos[2] : 0.0f;
-    const float fExt = 8.0f;
-    const float fa[3] = { fx - fExt, s_sceneFloorY, fz - fExt };
-    const float fb[3] = { fx - fExt, s_sceneFloorY, fz + fExt };
-    const float fc[3] = { fx + fExt, s_sceneFloorY, fz + fExt };
-    const float fd[3] = { fx + fExt, s_sceneFloorY, fz - fExt };
-    pushQuad(fa, fb, fc, fd);
-
-    /* The scanned room mesh within 3 m of the player, in place of the boxes and walls */
-    if (mr_mesh_present()) {
-        const float range = 3.0f;
-        for (const MrMeshTri &t : s_meshTris) {
-            if (nv + 3 > maxVerts || nt + 1 > maxTris) break;
-            if (t.maxX < fx - range || t.minX > fx + range || t.maxZ < fz - range || t.minZ > fz + range) continue;
-            for (int k = 0; k < 3; k++) {
-                outVerts[(nv + k) * 3 + 0] = t.v[k][0] * unitsPerPlayM;
-                outVerts[(nv + k) * 3 + 1] = t.v[k][1] * unitsPerPlayM;
-                outVerts[(nv + k) * 3 + 2] = t.v[k][2] * unitsPerPlayM;
-                outIndices[nt * 3 + k] = nv + k;
-            }
-            nv += 3;
-            nt++;
-        }
-        *outVertCount = nv;
-        *outTriCount  = nt;
-        return nt > 0 ? 1 : 0;
-    }
-
-    /* Export Quest Space Setup furniture boxes (desks, tables, couches, beds) */
-    for (int i = 0; i < s_platformCount; i++) {
-        const MrScenePlatform &p = s_platforms[i];
-        const float yTop = p.topY;
-        const float yBot = p.topY - (p.height > 0.02f ? p.height : 0.05f);
-        auto corner = [&](float sx, float sz, float y, float out[3]) {
-            const float lx = sx * p.halfX;
-            const float lz = sz * p.halfZ;
-            out[0] = p.cx + lx * p.cosY - lz * p.sinY;
-            out[1] = y;
-            out[2] = p.cz + lx * p.sinY + lz * p.cosY;
-        };
-        float t0[3], t1[3], t2[3], t3[3];
-        corner(-1.0f, -1.0f, yTop, t0);
-        corner(-1.0f,  1.0f, yTop, t1);
-        corner( 1.0f,  1.0f, yTop, t2);
-        corner( 1.0f, -1.0f, yTop, t3);
-        pushQuad(t0, t1, t2, t3);
-
-        if (!p.isFloor) {
-            float b0[3], b1[3], b2[3], b3[3];
-            corner(-1.0f, -1.0f, yBot, b0);
-            corner(-1.0f,  1.0f, yBot, b1);
-            corner( 1.0f,  1.0f, yBot, b2);
-            corner( 1.0f, -1.0f, yBot, b3);
-            pushQuad(b0, b1, t1, t0);
-            pushQuad(b1, b2, t2, t1);
-            pushQuad(b2, b3, t3, t2);
-            pushQuad(b3, b0, t0, t3);
-        }
-    }
-
-    /* Export Quest Space Setup room walls */
-    for (int i = 0; i < s_wallCount; i++) {
-        const MrSceneWall &w = s_walls[i];
-        const float wa[3] = { w.x0, w.minY, w.z0 };
-        const float wb[3] = { w.x1, w.minY, w.z1 };
-        const float wc[3] = { w.x1, w.maxY, w.z1 };
-        const float wd[3] = { w.x0, w.maxY, w.z0 };
-        pushQuad(wa, wb, wc, wd);
-    }
-
-    *outVertCount = nv;
-    *outTriCount  = nt;
-    return nt > 0 ? 1 : 0;
-}
-
 static float mr_scene_support_room(float x, float z, float footY, float maxStepUp);
 
 /* Open, level palms are platforms (docs/mixed-reality.md "Standing on your palm"): a
@@ -1941,7 +1836,6 @@ extern "C" void vr_mr_scene_resolve_walls(float pos[3], float radius, float maxS
  * Plucked Room-Space Characters (Bond + Enemies) & Visual Tracers
  * ============================================================================ */
 static constexpr int MR_MAX_CANDIDATES = 48;
-static constexpr int MR_MAX_TRACERS    = 16;
 
 struct MrPluckCandidate {
     int   entityId;
@@ -1951,16 +1845,9 @@ struct MrPluckCandidate {
     int   hasPlayPos;
 };
 
-struct MrRoomTracer {
-    float a[3], b[3];
-    float r, g, colB;
-    float ttl, maxTtl;
-};
-
 static GevrMrRoomActor s_roomActors[VR_MR_ROOM_MAX_ACTORS];
 static MrPluckCandidate s_cands[MR_MAX_CANDIDATES];
 static int              s_candCount = 0;
-static MrRoomTracer     s_tracers[MR_MAX_TRACERS];
 
 static float s_prevTip[2][3];
 static bool  s_prevTipValid[2] = { false, false };
@@ -1982,29 +1869,6 @@ static float s_actorHoldAge[VR_MR_ROOM_MAX_ACTORS] = {};
 static float s_actorHoldQuat[VR_MR_ROOM_MAX_ACTORS][4] = {};
 static float s_actorGrabRelQuat[VR_MR_ROOM_MAX_ACTORS][4] = {};
 static bool  s_actorUseQuat[VR_MR_ROOM_MAX_ACTORS] = {};
-static float s_actorMuzzlePos[VR_MR_ROOM_MAX_ACTORS][3] = {};
-static bool  s_actorMuzzleValid[VR_MR_ROOM_MAX_ACTORS] = {};
-struct MrGuardWeapon {
-    int   isAuto;
-    float shotInterval;
-    int   burstMin;
-    int   burstMax;
-    float burstPause;
-    int   magSize;
-    int   ammoInMag;
-    int   burstLeft;
-    int   burstSeed;
-    float actionTimer;
-    int   actionMode; /* VR_MR_GUARD_ACT_* */
-    float rollDirX, rollDirZ;
-};
-static MrGuardWeapon s_guardWep[VR_MR_ROOM_MAX_ACTORS] = {};
-static unsigned int  s_mrCombatRng = 0x51a7c3d9u;
-static inline unsigned int mr_rng_next(void) {
-    s_mrCombatRng = s_mrCombatRng * 1664525u + 1013904223u;
-    return s_mrCombatRng >> 8;
-}
-static float s_pluckAimStick[2] = { 0.0f, 0.0f };
 static unsigned int s_roomClearCount = 0u;
 static float s_offHandCurl       = 0.0f; /* 0 = open, 0.45 = hover pinch, 1 = gripping/holding */
 
@@ -2106,24 +1970,9 @@ extern "C" int vr_mr_pluck_take_haptic(int hand, float *ampOut, float *durOut) {
     return 1;
 }
 
-static void mr_spawn_tracer(const float a[3], const float b[3], float r, float g, float bl, float ttl) {
-    int slot = 0;
-    float minTtl = 1e9f;
-    for (int i = 0; i < MR_MAX_TRACERS; i++) {
-        if (s_tracers[i].ttl <= 0.0f) { slot = i; break; }
-        if (s_tracers[i].ttl < minTtl) { minTtl = s_tracers[i].ttl; slot = i; }
-    }
-    MrRoomTracer &tr = s_tracers[slot];
-    tr.a[0] = a[0]; tr.a[1] = a[1]; tr.a[2] = a[2];
-    tr.b[0] = b[0]; tr.b[1] = b[1]; tr.b[2] = b[2];
-    tr.r = r; tr.g = g; tr.colB = bl;
-    tr.ttl = ttl; tr.maxTtl = ttl;
-}
-
 extern "C" void vr_mr_room_clear(void) {
     std::memset(s_roomActors, 0, sizeof(s_roomActors));
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) s_roomActors[i].heldHand = -1;
-    std::memset(s_tracers, 0, sizeof(s_tracers));
     s_candCount = 0;
     s_hoverKind[0] = s_hoverKind[1] = 0;
     s_hoverIdx[0]  = s_hoverIdx[1]  = -1;
@@ -2133,8 +1982,6 @@ extern "C" void vr_mr_room_clear(void) {
     s_gripPluckDone[0] = s_gripPluckDone[1] = false;
     std::memset(s_actorHoldAge, 0, sizeof(s_actorHoldAge));
     std::memset(s_actorUseQuat, 0, sizeof(s_actorUseQuat));
-    std::memset(s_actorMuzzleValid, 0, sizeof(s_actorMuzzleValid));
-    std::memset(s_guardWep, 0, sizeof(s_guardWep));
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
         s_actorHoldQuat[i][0] = s_actorHoldQuat[i][1] = s_actorHoldQuat[i][2] = 0.0f;
         s_actorHoldQuat[i][3] = 1.0f;
@@ -2162,36 +2009,6 @@ extern "C" void vr_mr_reset_scene(void) {
     s_dioSpecAutoFitDone = false;
     mr_queue_haptic(0, 0.45f, 0.05f);
     MR_LOGI("mr_room: scene reset (all plucked characters returned & diorama spin cleared)");
-}
-
-extern "C" void vr_mr_pluck_set_aim(float aimX, float aimY) {
-    s_pluckAimStick[0] = aimX;
-    s_pluckAimStick[1] = aimY;
-}
-
-extern "C" void vr_mr_room_set_muzzle(int slot, const float muzzlePlay[3]) {
-    if (slot < 0 || slot >= VR_MR_ROOM_MAX_ACTORS || !muzzlePlay) return;
-    s_actorMuzzlePos[slot][0] = muzzlePlay[0];
-    s_actorMuzzlePos[slot][1] = muzzlePlay[1];
-    s_actorMuzzlePos[slot][2] = muzzlePlay[2];
-    s_actorMuzzleValid[slot] = true;
-}
-
-extern "C" void vr_mr_room_set_guard_weapon(int slot, int isAuto, float shotIntervalSec,
-                                            int burstMin, int burstMax, float burstPauseSec,
-                                            int magSize) {
-    if (slot < 0 || slot >= VR_MR_ROOM_MAX_ACTORS) return;
-    MrGuardWeapon &w = s_guardWep[slot];
-    const int wantMag = magSize > 0 ? magSize : 30;
-    if (w.magSize != wantMag) {
-        w.magSize   = wantMag;
-        w.ammoInMag = wantMag;
-    }
-    w.isAuto       = isAuto ? 1 : 0;
-    w.shotInterval = mr_clamp(shotIntervalSec, 0.05f, 1.50f);
-    w.burstMin     = burstMin > 0 ? burstMin : 1;
-    w.burstMax     = burstMax >= w.burstMin ? burstMax : w.burstMin;
-    w.burstPause   = mr_clamp(burstPauseSec, 0.40f, 3.0f);
 }
 
 extern "C" int vr_mr_world_to_play(const float worldPos[3], float outPlay[3]) {
@@ -2305,9 +2122,6 @@ static int mr_alloc_room_actor(int entityId, int isBond, int hand, const float p
     a.pos[1] = pos[1] - a.heightM * 0.65f;
     a.pos[2] = pos[2];
     a.hp = 100.0f;
-    a.strafeDir = (slot & 1) ? 1.0f : -1.0f;
-    a.aiTimer = 0.6f + 0.25f * (float)(slot % 3);
-    a.fireCooldown = 0.7f + 0.2f * (float)(slot % 4);
     /* Face viewer when plucked */
     if (s_headValid) {
         const float dx = s_headPos[0] - a.pos[0];
@@ -2318,15 +2132,9 @@ static int mr_alloc_room_actor(int entityId, int isBond, int hand, const float p
     return slot;
 }
 
-extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
-                                  float moveX, float moveY, float turnX, int fireBtn,
-                                  float dt) {
+extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
     if (dt <= 0.0f || dt > 0.1f) dt = 1.0f / 60.0f;
 
-    /* Tick tracers */
-    for (int i = 0; i < MR_MAX_TRACERS; i++) {
-        if (s_tracers[i].ttl > 0.0f) s_tracers[i].ttl -= dt;
-    }
 
     if (s_mrReadOnly || !vr_mr_active() || vr_mr_mode() != GEVR_MR_DIORAMA) {
         s_prevGrip[0] = s_prevGrip[1] = 0;
@@ -2410,9 +2218,6 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
                 a.yaw = mr_atan2(-fwdPlay[0], fwdPlay[2]);
             }
             a.vel[0] = a.vel[1] = a.vel[2] = 0.0f;
-            a.moveSpeed = 0.0f;
-            a.moveFwd = 0.0f;
-            a.moveSide = 0.0f;
             s_heldOverReturn[h] = mr_point_in_return_zone(holdTip);
 
             if (!grips[h] || bothGrips) {
@@ -2655,32 +2460,12 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
 
     mr_update_palms(grips, dt);
 
-    /* 2. Simulate all plucked actors in room space (physics, Bond controls, guard AI, combat) */
-    int bondSlot = -1;
-    for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-        if (s_roomActors[i].active && s_roomActors[i].isBond) {
-            bondSlot = i;
-            break;
-        }
-    }
-
-    float headFwdX = 0.0f, headFwdZ = -1.0f;
-    if (s_headValid) mr_head_forward_xz(headFwdX, headFwdZ);
-    const float headRightX = -headFwdZ;
-    const float headRightZ =  headFwdX;
-
+    /* 2. Plucked figures in the room: held, thrown, falling, on a palm. Landed on the floor,
+     * a figure is the game's own: gevr_house_figures.c puts his level chr in the room's house
+     * and his AI plays him there (step 7); none is played here. */
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
         GevrMrRoomActor &a = s_roomActors[i];
         if (!a.active) continue;
-        a.firing = 0;
-        a.justDamaged = 0;
-        a.justDied = 0;
-        a.justLostHat = 0;
-        a.justReloaded = 0;
-        a.justHitBond = 0;
-        if (a.hitFlash > 0.0f) a.hitFlash = std::max(0.0f, a.hitFlash - dt);
-        if (a.fireCooldown > 0.0f) a.fireCooldown = std::max(0.0f, a.fireCooldown - dt);
-        if (a.fireAnim > 0.0f) a.fireAnim = std::max(0.0f, a.fireAnim - dt);
 
         if (a.state == VR_MR_ROOM_ACTOR_HELD) {
             s_actorOnPalm[i] = 0;
@@ -2748,298 +2533,9 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
         /* a figure on the game's own AI: its level chr walks, aims and fires (step 7) */
         if (a.real) continue;
 
-        /* ON_SURFACE: Bond twin-stick control or Guard combat AI */
-        if (a.isBond) {
-            /* Right stick aims Bond in 360 degrees relative to your view (twin-stick!) */
-            const float aimX = s_pluckAimStick[0];
-            const float aimY = s_pluckAimStick[1];
-            const float aimMag = std::sqrt(aimX * aimX + aimY * aimY);
-            if (aimMag > 0.20f) {
-                const float ax = headRightX * (aimX / aimMag) + headFwdX * (aimY / aimMag);
-                const float az = headRightZ * (aimX / aimMag) + headFwdZ * (aimY / aimMag);
-                const float targetYaw = mr_atan2(-ax, az);
-                float d = targetYaw - a.yaw;
-                while (d >  MR_PI) d -= 2.0f * MR_PI;
-                while (d < -MR_PI) d += 2.0f * MR_PI;
-                a.yaw += d * mr_clamp(dt * 18.0f, 0.0f, 1.0f);
-            } else if (std::fabs(turnX) > 0.15f) {
-                a.yaw += turnX * 2.8f * dt;
-            }
-
-            /* Left stick runs Bond across your real room relative to your headset look */
-            const float mag = std::sqrt(moveX * moveX + moveY * moveY);
-            if (mag > 0.15f) {
-                const float clamped = mag > 1.0f ? 1.0f : mag;
-                const float nx = moveX / mag, ny = moveY / mag;
-                const float wx = headRightX * nx + headFwdX * ny;
-                const float wz = headRightZ * nx + headFwdZ * ny;
-                const float speed = 0.95f * clamped;
-                a.pos[0] += wx * speed * dt;
-                a.pos[2] += wz * speed * dt;
-                a.moveSpeed = clamped;
-                if (aimMag <= 0.20f && std::fabs(turnX) < 0.15f) {
-                    const float moveYaw = mr_atan2(-wx, wz);
-                    float d = moveYaw - a.yaw;
-                    while (d >  MR_PI) d -= 2.0f * MR_PI;
-                    while (d < -MR_PI) d += 2.0f * MR_PI;
-                    a.yaw += d * mr_clamp(dt * 12.0f, 0.0f, 1.0f);
-                }
-                const float bFwdX   = -std::sin(a.yaw);
-                const float bFwdZ   =  std::cos(a.yaw);
-                const float bRightX = -std::cos(a.yaw);
-                const float bRightZ = -std::sin(a.yaw);
-                a.moveFwd  = (wx * bFwdX   + wz * bFwdZ)   * clamped;
-                a.moveSide = (wx * bRightX + wz * bRightZ) * clamped;
-            } else {
-                a.moveSpeed = 0.0f;
-                a.moveFwd   = 0.0f;
-                a.moveSide  = 0.0f;
-            }
-
-            /* Fire weapon in room! Auto-aims at nearest living plucked guard */
-            if (fireBtn && a.fireCooldown <= 0.0f) {
-                a.fireCooldown = 0.18f;
-                a.fireAnim = 0.45f;
-                a.firing = 1;
-                float fwdX = -std::sin(a.yaw);
-                float fwdZ =  std::cos(a.yaw);
-                int bestGuard = -1;
-                float bestDist = 4.0f;
-                for (int j = 0; j < VR_MR_ROOM_MAX_ACTORS; j++) {
-                    if (j == i || !s_roomActors[j].active || s_roomActors[j].isBond ||
-                        s_roomActors[j].state == VR_MR_ROOM_ACTOR_DEAD) continue;
-                    const float gx = s_roomActors[j].pos[0] - a.pos[0];
-                    const float gz = s_roomActors[j].pos[2] - a.pos[2];
-                    const float gd = std::sqrt(gx * gx + gz * gz);
-                    if (gd < 0.05f || gd > bestDist) continue;
-                    const float dot = (gx * fwdX + gz * fwdZ) / gd;
-                    if (dot > 0.35f || gd < 1.2f) {
-                        bestDist = gd;
-                        bestGuard = j;
-                    }
-                }
-                if (bestGuard >= 0) {
-                    const GevrMrRoomActor &g = s_roomActors[bestGuard];
-                    a.yaw = mr_atan2(-(g.pos[0] - a.pos[0]), g.pos[2] - a.pos[2]);
-                    fwdX = -std::sin(a.yaw);
-                    fwdZ =  std::cos(a.yaw);
-                }
-                /* Prefer real gun-barrel muzzle captured from GoldenEye's animated weapon node */
-                float muzzle[3];
-                if (s_actorMuzzleValid[i]) {
-                    muzzle[0] = s_actorMuzzlePos[i][0];
-                    muzzle[1] = s_actorMuzzlePos[i][1];
-                    muzzle[2] = s_actorMuzzlePos[i][2];
-                } else {
-                    const float rightX = -std::cos(a.yaw);
-                    const float rightZ = -std::sin(a.yaw);
-                    const float gunReach = a.heightM * 0.44f;
-                    const float gunSide  = a.heightM * 0.13f;
-                    muzzle[0] = a.pos[0] + fwdX * gunReach + rightX * gunSide;
-                    muzzle[1] = a.pos[1] + a.heightM * 0.74f;
-                    muzzle[2] = a.pos[2] + fwdZ * gunReach + rightZ * gunSide;
-                }
-                if (bestGuard >= 0) {
-                    GevrMrRoomActor &g = s_roomActors[bestGuard];
-                    const float tgt[3] = { g.pos[0], g.pos[1] + g.heightM * 0.62f, g.pos[2] };
-                    mr_spawn_tracer(muzzle, tgt, 1.0f, 0.85f, 0.25f, 0.10f);
-                    const float sdx = tgt[0] - muzzle[0];
-                    const float sdy = tgt[1] - muzzle[1];
-                    const float sdz = tgt[2] - muzzle[2];
-                    const float slen = std::sqrt(sdx * sdx + sdy * sdy + sdz * sdz);
-                    if (slen > 1e-4f) {
-                        g.shotDir[0] = sdx / slen;
-                        g.shotDir[1] = sdy / slen;
-                        g.shotDir[2] = sdz / slen;
-                    }
-                    g.hp -= 35.0f;
-                    g.hitFlash = 0.18f;
-                    g.justDamaged = 1;
-                    if (g.hp <= 0.0f) {
-                        g.hp = 0.0f;
-                        g.state = VR_MR_ROOM_ACTOR_DEAD;
-                        g.deadTimer = 0.0f;
-                        g.justDied = 1;
-                    }
-                } else {
-                    const float endPt[3] = { muzzle[0] + fwdX * 1.8f, muzzle[1], muzzle[2] + fwdZ * 1.8f };
-                    mr_spawn_tracer(muzzle, endPt, 1.0f, 0.85f, 0.25f, 0.09f);
-                }
-            }
-        } else {
-            /* Enemy Guard AI in your room: full GoldenEye combat routine (kneel/stand bursts,
-             * combat dive rolls, mag reloads, strafing, and real accuracy-checked hits on Bond). */
-            float targetPos[3];
-            bool targetIsBond = false;
-            bool targetMoving = false;
-            if (bondSlot >= 0 && s_roomActors[bondSlot].state != VR_MR_ROOM_ACTOR_DEAD) {
-                targetPos[0] = s_roomActors[bondSlot].pos[0];
-                targetPos[1] = s_roomActors[bondSlot].pos[1] + s_roomActors[bondSlot].heightM * 0.65f;
-                targetPos[2] = s_roomActors[bondSlot].pos[2];
-                targetIsBond = true;
-                targetMoving = (s_roomActors[bondSlot].moveSpeed > 0.25f);
-            } else {
-                targetPos[0] = s_headPos[0];
-                targetPos[1] = s_headPos[1] - 0.15f;
-                targetPos[2] = s_headPos[2];
-            }
-            const float dx = targetPos[0] - a.pos[0];
-            const float dz = targetPos[2] - a.pos[2];
-            const float dist = std::sqrt(dx * dx + dz * dz);
-            MrGuardWeapon &w = s_guardWep[i];
-            if (w.shotInterval <= 0.0f) {
-                w.isAuto = 1;
-                w.shotInterval = 0.11f;
-                w.burstMin = 3;
-                w.burstMax = 6;
-                w.burstPause = 1.05f;
-                w.magSize = 30;
-                w.ammoInMag = 30;
-            }
-
-            if (dist > 0.03f) {
-                const float nx = dx / dist, nz = dz / dist;
-                a.yaw = mr_atan2(-nx, nz);
-
-                /* Active reload or combat dodge roll takes priority over normal movement */
-                if (w.actionTimer > 0.0f) {
-                    w.actionTimer = std::max(0.0f, w.actionTimer - dt);
-                    if (w.actionMode == VR_MR_GUARD_ACT_ROLL_LEFT || w.actionMode == VR_MR_GUARD_ACT_ROLL_RIGHT) {
-                        a.guardAction = w.actionMode;
-                        a.pos[0] += w.rollDirX * 0.65f * dt;
-                        a.pos[2] += w.rollDirZ * 0.65f * dt;
-                        a.moveSpeed = 0.0f;
-                        a.moveFwd = 0.0f;
-                        a.moveSide = 0.0f;
-                    } else if (w.actionMode == VR_MR_GUARD_ACT_RELOAD) {
-                        a.guardAction = VR_MR_GUARD_ACT_RELOAD;
-                        a.moveSpeed = 0.0f;
-                        a.moveFwd = 0.0f;
-                        a.moveSide = 0.0f;
-                        if (w.actionTimer <= 0.0f) {
-                            w.ammoInMag = (w.magSize > 0) ? w.magSize : 30;
-                            w.actionMode = VR_MR_GUARD_ACT_IDLE;
-                        }
-                    } else if (w.actionMode == VR_MR_GUARD_ACT_FIRE_CROUCH) {
-                        a.guardAction = VR_MR_GUARD_ACT_FIRE_CROUCH;
-                        a.moveSpeed = 0.0f;
-                        a.moveFwd = 0.0f;
-                        a.moveSide = 0.0f;
-                    }
-                    if (w.actionTimer <= 0.0f && w.actionMode != VR_MR_GUARD_ACT_RELOAD) {
-                        w.actionMode = VR_MR_GUARD_ACT_IDLE;
-                    }
-                } else {
-                    a.aiTimer -= dt;
-                    if (a.aiTimer <= 0.0f) {
-                        a.aiTimer = 1.1f + 0.35f * (float)((i * 7 + (int)(dist * 10.0f)) % 4);
-                        a.strafeDir = -a.strafeDir;
-                        /* Occasional classic GoldenEye tactical combat roll sideways! */
-                        if (dist < 2.8f && (mr_rng_next() % 100u) < 22u) {
-                            const bool rollLeft = (a.strafeDir < 0.0f);
-                            w.actionMode = rollLeft ? VR_MR_GUARD_ACT_ROLL_LEFT : VR_MR_GUARD_ACT_ROLL_RIGHT;
-                            w.actionTimer = 0.85f;
-                            w.rollDirX = -nz * (rollLeft ? -1.0f : 1.0f);
-                            w.rollDirZ =  nx * (rollLeft ? -1.0f : 1.0f);
-                            w.burstLeft = 0;
-                            a.fireCooldown = 0.90f;
-                            a.guardAction = w.actionMode;
-                        }
-                    }
-                    if (w.actionTimer <= 0.0f) {
-                        const float desiredDist = targetIsBond ? 0.90f : 1.15f;
-                        float mx = -nz * a.strafeDir * 0.32f;
-                        float mz =  nx * a.strafeDir * 0.32f;
-                        if (dist > desiredDist + 0.25f) { mx += nx * 0.52f; mz += nz * 0.52f; }
-                        else if (dist < desiredDist - 0.25f) { mx -= nx * 0.40f; mz -= nz * 0.40f; }
-                        const float mlen = std::sqrt(mx * mx + mz * mz);
-                        /* Pause feet briefly while actively firing a burst like GoldenEye guards */
-                        const float moveGain = (a.fireAnim > 0.05f) ? 0.20f : 1.0f;
-                        a.pos[0] += mx * moveGain * dt;
-                        a.pos[2] += mz * moveGain * dt;
-                        a.moveSpeed = mr_clamp((mlen * moveGain) / 0.65f, 0.0f, 1.0f);
-                        {
-                            const float gFwdX   = -std::sin(a.yaw);
-                            const float gFwdZ   =  std::cos(a.yaw);
-                            const float gRightX = -std::cos(a.yaw);
-                            const float gRightZ = -std::sin(a.yaw);
-                            a.moveFwd  = mr_clamp((mx * moveGain * gFwdX   + mz * moveGain * gFwdZ)   / 0.65f, -1.0f, 1.0f);
-                            a.moveSide = mr_clamp((mx * moveGain * gRightX + mz * moveGain * gRightZ) / 0.65f, -1.0f, 1.0f);
-                        }
-                        a.guardAction = (a.fireAnim > 0.0f) ? VR_MR_GUARD_ACT_FIRE_STAND
-                                      : (a.moveSpeed > 0.10f ? VR_MR_GUARD_ACT_RUN : VR_MR_GUARD_ACT_IDLE);
-                    }
-                }
-
-                /* Fire weapon when not rolling or reloading */
-                const bool canShoot = (w.actionMode != VR_MR_GUARD_ACT_ROLL_LEFT &&
-                                       w.actionMode != VR_MR_GUARD_ACT_ROLL_RIGHT &&
-                                       w.actionMode != VR_MR_GUARD_ACT_RELOAD);
-                if (canShoot && a.fireCooldown <= 0.0f && dist < 3.5f) {
-                    if (w.ammoInMag <= 0) {
-                        /* Empty mag -> real GoldenEye reload pause + SFX! */
-                        w.actionMode = VR_MR_GUARD_ACT_RELOAD;
-                        w.actionTimer = 1.25f;
-                        w.burstLeft = 0;
-                        a.guardAction = VR_MR_GUARD_ACT_RELOAD;
-                        a.justReloaded = 1;
-                    } else {
-                        if (w.burstLeft <= 0) {
-                            w.burstSeed++;
-                            const int span = w.burstMax - w.burstMin + 1;
-                            w.burstLeft = w.burstMin + ((w.burstSeed * 5 + i * 3) % (span > 0 ? span : 1));
-                            if (w.burstLeft > w.ammoInMag) w.burstLeft = w.ammoInMag;
-                            /* ~35% of bursts kneel/crouch to fire just like GoldenEye guards */
-                            if ((mr_rng_next() % 100u) < 35u) {
-                                w.actionMode = VR_MR_GUARD_ACT_FIRE_CROUCH;
-                                w.actionTimer = w.burstLeft * w.shotInterval + 0.45f;
-                            } else {
-                                w.actionMode = VR_MR_GUARD_ACT_FIRE_STAND;
-                                w.actionTimer = 0.0f;
-                            }
-                        }
-                        a.firing = 1;
-                        a.fireAnim = w.isAuto ? (w.shotInterval + 0.20f) : 0.44f;
-                        a.guardAction = (w.actionMode == VR_MR_GUARD_ACT_FIRE_CROUCH)
-                            ? VR_MR_GUARD_ACT_FIRE_CROUCH : VR_MR_GUARD_ACT_FIRE_STAND;
-                        w.burstLeft--;
-                        w.ammoInMag--;
-                        if (w.burstLeft > 0 && w.ammoInMag > 0) {
-                            a.fireCooldown = w.shotInterval;
-                        } else {
-                            a.fireCooldown = w.burstPause + 0.18f * (float)((i + w.burstSeed) % 3);
-                        }
-
-                        /* Accuracy-checked hit against plucked Bond (real GoldenEye damage!) */
-                        if (targetIsBond && bondSlot >= 0) {
-                            const unsigned int hitPct = targetMoving ? 24u : 42u;
-                            if ((mr_rng_next() % 100u) < hitPct) {
-                                GevrMrRoomActor &b = s_roomActors[bondSlot];
-                                const float sx = b.pos[0] - a.pos[0];
-                                const float sz = b.pos[2] - a.pos[2];
-                                const float sl = std::sqrt(sx * sx + sz * sz);
-                                const float ux = sl > 1e-4f ? (sx / sl) : 0.0f;
-                                const float uz = sl > 1e-4f ? (sz / sl) : 1.0f;
-                                a.justHitBond = 1;
-                                a.hitBondDir[0] = ux;
-                                a.hitBondDir[1] = 0.0f;
-                                a.hitBondDir[2] = uz;
-                                b.justDamaged = 1;
-                                b.lastHitPart = 15; /* HIT_CHEST */
-                                b.shotDir[0] = ux; b.shotDir[1] = 0.0f; b.shotDir[2] = uz;
-                                b.woundPos[0] = b.pos[0] - ux * 0.04f;
-                                b.woundPos[1] = b.pos[1] + b.heightM * 0.64f;
-                                b.woundPos[2] = b.pos[2] - uz * 0.04f;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        /* Keep actor on scanned furniture/floor or let them step off a desk edge and fall!
-         * On a palm, the hand carries it first; a palm tilted past 35 degrees, or closed,
-         * holds nothing, and the figure slides off downhill. */
+        /* Not landed in the house yet (on a palm, or the frame he lands): he stands still. On a
+         * palm, the hand carries him; a palm tilted past 35 degrees, or closed, holds nothing,
+         * and he slides off downhill. */
         mr_carry_on_palm(i, a);
         vr_mr_scene_resolve_walls(a.pos, actorRad, stepUp);
         const float supY = vr_mr_scene_support_y(a.pos[0], a.pos[2], a.pos[1], stepUp);
@@ -3063,145 +2559,6 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
     }
 }
 
-static void mr_apply_bond_shot_to_guard(int bondSlot, int guardSlot, float damage) {
-    GevrMrRoomActor &a = s_roomActors[bondSlot];
-    GevrMrRoomActor &g = s_roomActors[guardSlot];
-    a.yaw = mr_atan2(-(g.pos[0] - a.pos[0]), g.pos[2] - a.pos[2]);
-
-    /* Pick a real GoldenEye hit zone (HIT_HEAD=8, HIT_CHEST=15, shoulders/arms/legs)
-     * with authentic damage multipliers, wound position, and hat knockoff. */
-    const unsigned int roll = mr_rng_next() % 100u;
-    int hitPart = 15; /* HIT_CHEST */
-    float hFrac = 0.65f;
-    float sideOff = 0.0f;
-    float dmgMult = 1.0f;
-    if (roll < 22u) {
-        hitPart = 8; /* HIT_HEAD */
-        hFrac = 0.88f;
-        dmgMult = 2.2f;
-        if (!g.hatShotOff) {
-            g.hatShotOff = 1;
-            g.justLostHat = 1;
-        }
-    } else if (roll < 58u) {
-        hitPart = 15; /* HIT_CHEST */
-        hFrac = 0.65f;
-    } else if (roll < 70u) {
-        hitPart = 11; /* HIT_LEFT_SHOULDER */
-        hFrac = 0.72f;
-        sideOff = -0.05f;
-        dmgMult = 0.85f;
-    } else if (roll < 82u) {
-        hitPart = 14; /* HIT_RIGHT_SHOULDER */
-        hFrac = 0.72f;
-        sideOff = 0.05f;
-        dmgMult = 0.85f;
-    } else if (roll < 88u) {
-        hitPart = 10; /* HIT_LEFT_ARM */
-        hFrac = 0.60f;
-        sideOff = -0.07f;
-        dmgMult = 0.75f;
-    } else if (roll < 94u) {
-        hitPart = 13; /* HIT_RIGHT_ARM */
-        hFrac = 0.60f;
-        sideOff = 0.07f;
-        dmgMult = 0.75f;
-    } else if (roll < 97u) {
-        hitPart = 3; /* HIT_LEFT_THIGH */
-        hFrac = 0.34f;
-        sideOff = -0.04f;
-        dmgMult = 0.75f;
-    } else {
-        hitPart = 6; /* HIT_RIGHT_THIGH */
-        hFrac = 0.34f;
-        sideOff = 0.04f;
-        dmgMult = 0.75f;
-    }
-
-    const float muzzle[3] = {
-        s_actorMuzzleValid[bondSlot] ? s_actorMuzzlePos[bondSlot][0] : a.pos[0],
-        s_actorMuzzleValid[bondSlot] ? s_actorMuzzlePos[bondSlot][1] : (a.pos[1] + a.heightM * 0.72f),
-        s_actorMuzzleValid[bondSlot] ? s_actorMuzzlePos[bondSlot][2] : a.pos[2]
-    };
-    const float gRightX = -std::cos(g.yaw);
-    const float gRightZ = -std::sin(g.yaw);
-    const float tgt[3] = {
-        g.pos[0] + gRightX * sideOff,
-        g.pos[1] + g.heightM * hFrac,
-        g.pos[2] + gRightZ * sideOff
-    };
-    const float sdx = tgt[0] - muzzle[0];
-    const float sdy = tgt[1] - muzzle[1];
-    const float sdz = tgt[2] - muzzle[2];
-    const float slen = std::sqrt(sdx * sdx + sdy * sdy + sdz * sdz);
-    if (slen > 1e-4f) {
-        g.shotDir[0] = sdx / slen;
-        g.shotDir[1] = sdy / slen;
-        g.shotDir[2] = sdz / slen;
-    }
-    g.woundPos[0] = tgt[0];
-    g.woundPos[1] = tgt[1];
-    g.woundPos[2] = tgt[2];
-    g.lastHitPart = hitPart;
-    g.hp -= (damage > 1.0f ? damage : 35.0f) * dmgMult;
-    g.justDamaged = 1;
-    if (g.hp <= 0.0f) {
-        g.hp = 0.0f;
-        g.state = VR_MR_ROOM_ACTOR_DEAD;
-        g.deadTimer = 0.0f;
-        g.justDied = 1;
-    }
-}
-
-extern "C" void vr_mr_room_bond_fire_shot(float damage) {
-    int bondSlot = -1;
-    for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-        if (s_roomActors[i].active && s_roomActors[i].isBond &&
-            s_roomActors[i].state == VR_MR_ROOM_ACTOR_GROUND) {
-            bondSlot = i;
-            break;
-        }
-    }
-    if (bondSlot < 0) return;
-
-    GevrMrRoomActor &a = s_roomActors[bondSlot];
-    a.fireAnim = 0.35f;
-    a.firing = 1;
-    float fwdX = -std::sin(a.yaw);
-    float fwdZ =  std::cos(a.yaw);
-
-    int bestGuard = -1;
-    float bestDist = 4.5f;
-    for (int j = 0; j < VR_MR_ROOM_MAX_ACTORS; j++) {
-        if (j == bondSlot || !s_roomActors[j].active || s_roomActors[j].isBond || s_roomActors[j].real ||
-            s_roomActors[j].state == VR_MR_ROOM_ACTOR_DEAD) continue;
-        const float gx = s_roomActors[j].pos[0] - a.pos[0];
-        const float gz = s_roomActors[j].pos[2] - a.pos[2];
-        const float gd = std::sqrt(gx * gx + gz * gz);
-        if (gd < 0.05f || gd > bestDist) continue;
-        const float dot = (gx * fwdX + gz * fwdZ) / gd;
-        if (dot > 0.35f || gd < 1.2f) {
-            bestDist = gd;
-            bestGuard = j;
-        }
-    }
-    if (bestGuard >= 0) {
-        mr_apply_bond_shot_to_guard(bondSlot, bestGuard, damage);
-    }
-}
-
-extern "C" void vr_mr_room_kill_bond(void) {
-    for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-        if (s_roomActors[i].active && s_roomActors[i].isBond &&
-            s_roomActors[i].state != VR_MR_ROOM_ACTOR_DEAD) {
-            s_roomActors[i].hp = 0.0f;
-            s_roomActors[i].state = VR_MR_ROOM_ACTOR_DEAD;
-            s_roomActors[i].deadTimer = 0.0f;
-            s_roomActors[i].justDied = 1;
-        }
-    }
-}
-
 extern "C" int vr_mr_room_actor_count(void) {
     int n = 0;
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
@@ -3210,8 +2567,8 @@ extern "C" int vr_mr_room_actor_count(void) {
     return n;
 }
 
-/* Bond held, thrown or played by the room AI here; a Bond landed in the room's house plays
- * as himself there (step 7: playerTick, his own controls and gunfire), so not "active" */
+/* Bond held or thrown here; a Bond landed in the room's house plays as himself there (step 7:
+ * playerTick, his own controls and gunfire), so not "active" */
 static bool mr_room_bond_live(void) {
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
         const GevrMrRoomActor &a = s_roomActors[i];
@@ -3285,6 +2642,7 @@ extern "C" int vr_mr_room_is_plucked(int entityId) {
 extern "C" int vr_mr_room_get_actor(int slot, GevrMrRoomActor *out) {
     if (slot < 0 || slot >= VR_MR_ROOM_MAX_ACTORS || !s_roomActors[slot].active || !out) return 0;
     *out = s_roomActors[slot];
+    out->onPalm = s_actorOnPalm[slot] != 0;
     return 1;
 }
 

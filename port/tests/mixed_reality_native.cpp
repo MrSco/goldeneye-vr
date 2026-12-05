@@ -315,13 +315,6 @@ static void test_scene_surfaces() {
     float sidePos[3] = { 0.52f, 0.0f, -0.8f };
     vr_mr_scene_resolve_walls(sidePos, 0.06f, 0.08f);
     check(sidePos[0] >= 0.56f - 1e-3f, "Desk side blocks actor walking on floor into it");
-
-    /* Scene collision mesh export for Jolt Physics MR ragdolls */
-    float verts[512 * 3];
-    int indices[512 * 3];
-    int nv = 0, nt = 0;
-    check(vr_mr_scene_export_mesh(600.0f, verts, 512, indices, 512, &nv, &nt) == 1, "Exported room collision mesh");
-    check(nv >= 28 && nt >= 14, "Exported floor + desk box + wall triangles for Jolt ragdolls");
 }
 
 static void test_pluck_room_diorama() {
@@ -359,7 +352,7 @@ static void test_pluck_room_diorama() {
     for (int f = 0; f < 6; f++) {
         vr_mr_pluck_begin_frame();
         vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
-        vr_mr_pluck_input(0, 1, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+        vr_mr_pluck_input(0, 1, 0.016f);
     }
     check(vr_mr_room_actor_count() == 0, "Main-hand grip never plucks (reserved for aiming)");
 
@@ -368,11 +361,11 @@ static void test_pluck_room_diorama() {
     for (int f = 0; f < 2; f++) {
         vr_mr_pluck_begin_frame();
         vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
-        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+        vr_mr_pluck_input(1, 0, 0.016f);
     }
     vr_mr_pluck_begin_frame();
     vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
-    vr_mr_pluck_input(1, 1, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    vr_mr_pluck_input(1, 1, 0.016f);
     check(vr_mr_room_actor_count() == 0, "Staggered two-hand grip never plucks a character");
 
     /* Verify two-hand twist rotates Diorama tabletop smoothly */
@@ -399,11 +392,11 @@ static void test_pluck_room_diorama() {
     /* Release grips, then hold off-hand (left) grip past 65ms debounce -> plucks Bond! */
     vr_mr_pluck_begin_frame();
     vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
-    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    vr_mr_pluck_input(0, 0, 0.016f);
     for (int f = 0; f < 5; f++) {
         vr_mr_pluck_begin_frame();
         vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
-        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+        vr_mr_pluck_input(1, 0, 0.016f);
     }
     check(vr_mr_room_bond_active() == 1, "Off-hand grip plucks Bond from Diorama");
     check(vr_mr_room_is_plucked(0) == 1, "Bond entityId=0 marked plucked");
@@ -415,7 +408,7 @@ static void test_pluck_room_diorama() {
     /* Roll off-hand 90 deg around world Z: delta=(0,0,s,s) * old=(s,0,0,s) = (0.5,0.5,0.5,0.5) */
     s_gripQuat[0][0] = 0.5f; s_gripQuat[0][1] = 0.5f; s_gripQuat[0][2] = 0.5f; s_gripQuat[0][3] = 0.5f;
     vr_mr_pluck_begin_frame();
-    vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    vr_mr_pluck_input(1, 0, 0.016f);
     check(vr_mr_room_actor_view_mtx(0, heldMtxTilted) == 1, "Held actor view mtx after hand tilt");
     /* Local +Y axis (row 1: m[4..6]) must tilt away from pure vertical +Y */
     check(std::fabs(heldMtxTilted[5] - heldMtxBefore[5]) > 0.5f, "Tilting hand rotates held figurine 1:1");
@@ -428,15 +421,15 @@ static void test_pluck_room_diorama() {
     s_gripPos[0][2] = -0.68f; /* holdTip = gpos + (0,0,-0.12) == (0.70, 1.05, -0.80) */
     for (int f = 0; f < 12; f++) {
         vr_mr_pluck_begin_frame();
-        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+        vr_mr_pluck_input(1, 0, 0.016f);
     }
     vr_mr_pluck_begin_frame();
-    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    vr_mr_pluck_input(0, 0, 0.016f);
 
     /* Simulate falling onto the desk (0.75m high) */
     for (int f = 0; f < 60; f++) {
         vr_mr_pluck_begin_frame();
-        vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+        vr_mr_pluck_input(0, 0, 0.016f);
     }
     GevrMrRoomActor bondAct;
     check(vr_mr_room_get_actor(0, &bondAct) == 1, "Bond actor still active after landing");
@@ -453,7 +446,8 @@ static void test_pluck_room_diorama() {
     const float basisScale = std::sqrt(viewMtx[4] * viewMtx[4] + viewMtx[5] * viewMtx[5] + viewMtx[6] * viewMtx[6]);
     check(nearf(basisScale, (0.30f / 1.80f) * (unscaledPerM / 100.0f), 1e-2f), "View mtx scales Bond to 30cm tall");
 
-    /* Pluck a guard too, drop him on the desk in front of Bond, and shoot him down! */
+    /* Pluck a guard too and drop him on the desk in front of Bond: he stands there still (the
+     * game's own AI plays him once he is in the room's house: gevr_house_figures.c) */
     float guardPlay[3];
     check(vr_mr_world_to_play(guardW, guardPlay) == 1, "Guard diorama play pos");
     s_gripPos[0][0] = guardPlay[0];
@@ -462,7 +456,7 @@ static void test_pluck_room_diorama() {
     for (int f = 0; f < 5; f++) {
         vr_mr_pluck_begin_frame();
         vr_mr_pluck_add_candidate(7, 0, guardW, nullptr, 1.0f);
-        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+        vr_mr_pluck_input(1, 0, 0.016f);
     }
     check(vr_mr_room_actor_count() == 2, "Guard plucked alongside Bond");
     /* Place guard on desk 0.30m in front of Bond, hold steady, and release */
@@ -471,59 +465,28 @@ static void test_pluck_room_diorama() {
     s_gripPos[0][2] = -0.38f;
     for (int f = 0; f < 12; f++) {
         vr_mr_pluck_begin_frame();
-        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+        vr_mr_pluck_input(1, 0, 0.016f);
     }
     vr_mr_pluck_begin_frame();
-    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    vr_mr_pluck_input(0, 0, 0.016f);
     for (int f = 0; f < 45; f++) {
         vr_mr_pluck_begin_frame();
-        vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+        vr_mr_pluck_input(0, 0, 0.016f);
     }
 
-    /* Verify plucked guard with automatic weapon (AK-47) fires multi-round bursts,
-     * reloads when its magazine empties, and lands accuracy-checked hits! */
-    vr_mr_room_set_guard_weapon(1, 1, 0.10f, 3, 5, 0.60f, 6);
-    int guardShots = 0;
-    int guardReloaded = 0;
-    for (int f = 0; f < 160; f++) {
+    GevrMrRoomActor guardAct;
+    check(vr_mr_room_get_actor(1, &guardAct) == 1 && guardAct.state == VR_MR_ROOM_ACTOR_GROUND
+          && nearf(guardAct.pos[1], vr_mr_scene_support_y(guardAct.pos[0], guardAct.pos[2], guardAct.pos[1] + 0.05f, 0.08f), 0.02f),
+          "The guard stands on what is under him");
+    check(guardAct.real == 0 && guardAct.onPalm == 0, "...still, no AI of the room's own");
+    for (int f = 0; f < 60; f++) {
         vr_mr_pluck_begin_frame();
-        vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
-        GevrMrRoomActor gAct;
-        if (vr_mr_room_get_actor(1, &gAct)) {
-            if (gAct.firing) guardShots++;
-            if (gAct.justReloaded) guardReloaded++;
-        }
+        vr_mr_pluck_input(0, 0, 0.016f);
     }
-    check(guardShots >= 3, "Plucked guard with AK-47 fires multi-round automatic bursts");
-    check(guardReloaded >= 1, "Plucked guard reloads when magazine runs dry");
-
-    /* Fire repeatedly via real vr_mr_room_bond_fire_shot() until the room guard is defeated
-     * and verify real GoldenEye hit zones (lastHitPart) + woundPos are populated! */
-    bool killed = false;
-    bool gotHitPart = false;
-    for (int f = 0; f < 40; f++) {
-        vr_mr_pluck_begin_frame();
-        vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
-        vr_mr_room_bond_fire_shot(35.0f);
-        GevrMrRoomActor gAct;
-        if (vr_mr_room_get_actor(1, &gAct)) {
-            if (gAct.lastHitPart > 0) gotHitPart = true;
-            if (gAct.state == VR_MR_ROOM_ACTOR_DEAD) {
-                killed = true;
-                break;
-            }
-        }
-    }
-    check(gotHitPart, "Bond shots record real GoldenEye body-part hit zones for blood & flinches");
-    check(killed, "Plucked Bond shoots and defeats plucked guard in real room");
-
-    /* Walk Bond off the edge of the desk (X > 1.05m) so he falls to the real floor y = 0 */
-    for (int f = 0; f < 140; f++) {
-        vr_mr_pluck_begin_frame();
-        vr_mr_pluck_input(0, 0, 1.0f, 0.0f, 0.0f, 0, 0.016f);
-    }
-    check(vr_mr_room_get_actor(0, &bondAct) == 1, "Bond still active after stepping off desk");
-    check(nearf(bondAct.pos[1], 0.0f, 0.03f), "Bond falls from desk edge down to real floor y = 0");
+    GevrMrRoomActor guardLater;
+    check(vr_mr_room_get_actor(1, &guardLater) == 1 && nearf(guardLater.pos[0], guardAct.pos[0], 1e-4f)
+          && nearf(guardLater.pos[2], guardAct.pos[2], 1e-4f) && nearf(guardLater.yaw, guardAct.yaw, 1e-4f),
+          "...a second later he has neither moved nor turned");
 
     /* Grab Bond with off-hand and drop him back inside the Diorama to return him */
     s_gripPos[0][0] = bondAct.pos[0];
@@ -531,16 +494,16 @@ static void test_pluck_room_diorama() {
     s_gripPos[0][2] = bondAct.pos[2] + 0.06f;
     for (int f = 0; f < 5; f++) {
         vr_mr_pluck_begin_frame();
-        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+        vr_mr_pluck_input(1, 0, 0.016f);
     }
     /* Move hand inside diorama center (0, 0.98, -0.80) and release */
     s_gripPos[0][0] = 0.0f;
     s_gripPos[0][1] = 0.98f;
     s_gripPos[0][2] = -0.68f;
     vr_mr_pluck_begin_frame();
-    vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    vr_mr_pluck_input(1, 0, 0.016f);
     vr_mr_pluck_begin_frame();
-    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    vr_mr_pluck_input(0, 0, 0.016f);
     check(vr_mr_room_bond_active() == 0, "Dropping Bond back inside Diorama returns him to level");
 
     vr_mr_reset_scene();
@@ -607,7 +570,7 @@ static void test_spectator_read_only_and_overview() {
     for (int f = 0; f < 6; f++) {
         vr_mr_pluck_begin_frame();
         vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
-        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+        vr_mr_pluck_input(1, 0, 0.016f);
     }
     check(vr_mr_room_actor_count() == 0 && vr_mr_room_bond_active() == 0,
           "Read-only online mode completely disables Diorama character plucking");
@@ -685,13 +648,6 @@ static void test_room_mesh() {
     float onTop[3] = { -0.45f, 0.75f, -0.70f };
     vr_mr_scene_resolve_walls(onTop, 0.066f, 0.08f);
     check(nearf(onTop[0], -0.45f, 1e-4f), "The table's own sides leave a figure on its top alone");
-
-    /* the ragdolls' room is the mesh */
-    static float verts[4096 * 3];
-    static int indices[4096 * 3];
-    int nv = 0, nt = 0;
-    check(vr_mr_scene_export_mesh(600.0f, verts, 4096, indices, 4096, &nv, &nt) == 1, "The mesh exports for the ragdolls");
-    check(nt == 2 + vr_mr_scene_mesh_tri_count(), "...the floor and every triangle near the player");
 
     /* two rooms a floor apart: the floor is ours, not the one downstairs */
     vr_mr_scene_clear();
@@ -773,15 +729,15 @@ static void test_table_snap() {
     s_gripPos[0][0] = start[0] + rr; s_gripPos[0][1] = start[1] + 0.03f; s_gripPos[0][2] = start[2];
     s_gripPos[1][0] = 1.5f; s_gripPos[1][1] = 1.0f; s_gripPos[1][2] = 0.5f;
     vr_mr_pluck_begin_frame();
-    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    vr_mr_pluck_input(0, 0, 0.016f);
     for (int f = 0; f <= 10; f++) {
         s_gripPos[0][0] = start[0] + rr - 0.02f * (float)f;
         vr_mr_pluck_begin_frame();
-        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+        vr_mr_pluck_input(1, 0, 0.016f);
     }
     check(vr_mr_pluck_grip_busy() == 1, "A grip on the base ring holds it");
     vr_mr_pluck_begin_frame();
-    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    vr_mr_pluck_input(0, 0, 0.016f);
     vr_mr_diorama_base(base, &onTable);
     check(nearf(base[0], start[0] - 0.20f, 0.01f) && nearf(base[2], start[2], 0.01f), "...and slides it with the hand");
     check(onTable == 1 && nearf(base[1], 0.72f, 1e-3f), "...along the top");
@@ -821,10 +777,10 @@ static void test_palm() {
 
     /* a fist is not a platform; an open level palm is, and drops land on it */
     vr_mr_pluck_begin_frame();
-    vr_mr_pluck_input(0, 1, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    vr_mr_pluck_input(0, 1, 0.016f);
     check(nearf(vr_mr_scene_support_y(0.30f, -0.50f, 1.10f, 0.08f), 0.72f, 1e-3f), "A closed fist (grip) is not a platform");
     vr_mr_pluck_begin_frame();
-    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    vr_mr_pluck_input(0, 0, 0.016f);
     check(nearf(vr_mr_scene_support_y(0.30f, -0.50f, 1.10f, 0.08f), palmY, 1e-3f), "An open level palm is ground");
     check(nearf(vr_mr_scene_support_y(0.42f, -0.50f, 1.10f, 0.08f), 0.72f, 1e-3f), "...palm-sized");
 
@@ -837,24 +793,24 @@ static void test_palm() {
     s_gripPos[0][0] = bondPlay[0]; s_gripPos[0][1] = bondPlay[1]; s_gripPos[0][2] = bondPlay[2] + 0.04f;
     vr_mr_pluck_begin_frame();
     vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
-    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+    vr_mr_pluck_input(0, 0, 0.016f);
     for (int f = 0; f < 5; f++) {
         vr_mr_pluck_begin_frame();
         vr_mr_pluck_add_candidate(0, 1, bondW, nullptr, 1.0f);
-        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+        vr_mr_pluck_input(1, 0, 0.016f);
     }
     check(vr_mr_room_bond_active() == 1, "Bond plucked");
     s_gripPos[0][0] = 0.30f; s_gripPos[0][1] = 1.30f; s_gripPos[0][2] = -0.50f;
     for (int f = 0; f < 10; f++) {
         vr_mr_pluck_begin_frame();
-        vr_mr_pluck_input(1, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+        vr_mr_pluck_input(1, 0, 0.016f);
     }
     vr_mr_pluck_begin_frame();
-    vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);   /* the off hand lets go */
+    vr_mr_pluck_input(0, 0, 0.016f);   /* the off hand lets go */
     s_gripPos[0][0] = -0.60f; s_gripPos[0][1] = 1.30f; s_gripPos[0][2] = 0.40f;   /* and moves away */
     for (int f = 0; f < 60; f++) {
         vr_mr_pluck_begin_frame();
-        vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+        vr_mr_pluck_input(0, 0, 0.016f);
     }
     GevrMrRoomActor b;
     check(vr_mr_room_get_actor(0, &b) == 1 && b.state == VR_MR_ROOM_ACTOR_GROUND, "Bond lands");
@@ -866,7 +822,7 @@ static void test_palm() {
         s_gripPos[1][0] = 0.30f + 0.01f * (float)f;
         s_gripPos[1][1] = 1.00f + 0.005f * (float)f;
         vr_mr_pluck_begin_frame();
-        vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+        vr_mr_pluck_input(0, 0, 0.016f);
     }
     check(vr_mr_room_get_actor(0, &b) == 1 && b.state == VR_MR_ROOM_ACTOR_GROUND, "Bond rides the moving palm");
     check(nearf(b.pos[0], x0 + 0.10f, 0.01f) && nearf(b.pos[1], palmY + 0.05f, 0.01f), "...moved with it");
@@ -875,7 +831,7 @@ static void test_palm() {
         const float qy[4] = { 0.0f, std::sin(ang * 0.5f), 0.0f, std::cos(ang * 0.5f) };
         quat_mul(qy, level, s_gripQuat[1]);
         vr_mr_pluck_begin_frame();
-        vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+        vr_mr_pluck_input(0, 0, 0.016f);
     }
     vr_mr_room_get_actor(0, &b);
     float dyaw = b.yaw - yaw0;
@@ -889,7 +845,7 @@ static void test_palm() {
     for (int k = 0; k < 4; k++) s_gripQuat[1][k] = tilt[k];
     for (int f = 0; f < 90; f++) {
         vr_mr_pluck_begin_frame();
-        vr_mr_pluck_input(0, 0, 0.0f, 0.0f, 0.0f, 0, 0.016f);
+        vr_mr_pluck_input(0, 0, 0.016f);
     }
     check(vr_mr_room_get_actor(0, &b) == 1 && b.state == VR_MR_ROOM_ACTOR_GROUND, "A tilted palm drops him");
     check(nearf(b.pos[1], 0.72f, 1e-3f), "...to the table below");
@@ -1080,6 +1036,6 @@ int main() {
     test_palm();
     test_spectator_read_only_and_overview();
     test_spectator_any_screen();
-    std::printf("PASS: Mixed Reality (Quest 3 gating, Diorama, the Window scrapped, Space Setup surfaces, the room mesh, the table snap, the palm, Pluck & Room Combat, Spectator Read-Only & Overview, a spectator's Diorama on any screen)\n");
+    std::printf("PASS: Mixed Reality (Quest 3 gating, Diorama, the Window scrapped, Space Setup surfaces, the room mesh, the table snap, the palm, the pluck (no AI of the room's own), Spectator Read-Only & Overview, a spectator's Diorama on any screen)\n");
     return 0;
 }

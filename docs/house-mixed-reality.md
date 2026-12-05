@@ -178,7 +178,8 @@ existing 25 cm grid (vr_mr.cpp).
 7. The Diorama's plucking moves to the shared house level and real AI (with the
    launcher thread).
 8. Spectators, then same-house co-op.
-9. Other platforms: visionOS, Android XR, Pico, the manual trace fallback.
+9. Other platforms: visionOS, Android XR, Pico, the manual trace fallback. **On hold**
+   (owner, 2026-12-04): the house mode is Quest only for now.
 
 Every step adds class tests per the owner's rule, and a real-game play test on the
 PC rig with a fixture house where one is possible.
@@ -669,9 +670,19 @@ player's floor (the owner's fallback). Joining floors needs a ramp the tiles can
   scanned floor, he warps home to where he was plucked from. A dead guard's slot frees after
   12 s. A stage change forgets them all.
 
-**The room AI stays as the fallback** where there is no figure house: no room scan (Space
-Setup never run, a Quest 2 without one), and visionOS, Android XR and Pico until step 9 brings
-them a house. With a scan, every plucked figure plays on the game's own AI.
+**No room AI** (owner, 2026-12-04: "we want real enemy AI from the game to be used and reused
+everywhere"). The Diorama's own room AI (Bond's twin-stick walk, the guards' strafe and fire,
+tracers, room blood, hats, dropped guns and room ragdolls) is deleted. Every pluck lands as
+his level chr:
+- with a scan, in the scan;
+- without one (Space Setup never run, a Quest 2 without it), in the play area: one room, a
+  4 m square about the play space's origin on the floor, walled round
+  (`gevrHousePlayArea`, `GEVR_HOUSE_PLAY_AREA_HALF`);
+- where no figure house loads (online, Horde, a house too big for the stage), plucking is off
+  (`gevrMrRoomTick` checks `gevrHouseLevelFigures`).
+
+A figure in a hand, falling, or standing on a palm is still (`vr_mr.cpp`): he lands in the
+house only once he reaches the floor.
 
 **Tests:** `house_stan_native` checks the figures' scale on Bunker and Runway, including the
 "too big" refusal. `test_house_figures` covers the PC rig (`GEVR_HOUSE_FIGURES` loads the
