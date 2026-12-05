@@ -8,9 +8,11 @@
  *   create|visibility|name|version|stage|weapons|maxPlayers[|vrOnly[|campaign[|transport]]]   CREATED|code|ownerToken
  *   resume|code|ownerToken|maxPlayers|phase|players[|name]     CREATED|code|ownerToken
  *   refresh|players|open[|maxPlayers[|vrOnly[|flatPlayers]]]   devices|key@build,...   reload|handOnly|buttonPlayers
+ *   spectators|allow   (the host's "Allow spectators": allowSpectators with the heartbeat)
  *   phase|warmup|players   stop   leave
  *   list|version[|inputClass[|hideFlat[|transport]]]
- *       LIST_BEGIN, LOBBY|code|name|stage|weapons|players|max|phase|flatPlayers|vrOnly|campaign|dedicated|handOnly|buttonPlayers, LIST_END
+ *       LIST_BEGIN, LOBBY|code|name|stage|weapons|players|max|phase|flatPlayers|vrOnly|campaign|dedicated|handOnly|buttonPlayers|spectators, LIST_END
+ *       (spectators: the row's allowSpectators, 1 or 0; -1 an older service did not say)
  *   join|code|version[|inputClass]   JOINED|joinId|user|credential|hostTransport|code
  *   quickplay|version|inputClass[|hideFlat[|campaign[|transport]]]   QUICKPLAY_JOIN|code|name, QUICKPLAY_HOST
  * (vrOnly and inputClass: "VR players only"; a flat player neither sees nor joins one.
@@ -244,6 +246,7 @@ private:
             flatPlayers_ = -1;
             handOnly_ = -1;
             buttonPlayers_ = -1;
+            spectators_ = -1;
             devicesKnown_ = false;
             if (vrOnly_ >= 0) pendingCreate_ += std::string(",\"vrOnly\":") + (vrOnly_ ? "true" : "false");
             // the game's campaign (gevr_romlayout.h GEVR_CAMPAIGN_*): a ROM hack's co-op game says which
@@ -269,6 +272,7 @@ private:
             flatPlayers_ = -1;
             handOnly_ = -1;
             buttonPlayers_ = -1;
+            spectators_ = -1;
             devicesKnown_ = false;
             phase_ = f[4];
             players_ = atoi(f[5].c_str());
@@ -309,6 +313,15 @@ private:
                     nextHeartbeat_ = 0;
                 }
             }
+        } else if (c == "spectators") {
+            // the host's "Allow spectators": passed on when it changes
+            if (f.size() == 2) {
+                const int next = f[1] == "1" ? 1 : 0;
+                if (next != spectators_) {
+                    spectators_ = next;
+                    nextHeartbeat_ = 0;
+                }
+            }
         } else if (c == "devices") {
             // what each person runs: passed on with the next heartbeat when it changes
             const std::string next = f.size() >= 2 ? f[1] : "";
@@ -331,7 +344,7 @@ private:
             if (f.size() > 3 && f[3] == "1") input += "&hideFlat=1";
             if (f.size() > 4 && validTransport(f[4])) input += "&transport=" + f[4];
             const std::string reply = http("GET", base() + "?version=" + std::to_string(version) + input, nullptr, "");
-            jspan obj, rows, row;
+            jspan obj, rows, row, field;
             jsonParse(reply, &obj);
             push("LIST_BEGIN");
             int listed = 0;
@@ -345,7 +358,8 @@ private:
                          + "|" + std::to_string(jsonGetInt(row, "campaign", 0))
                          + "|" + (jsonGetBool(row, "dedicated", false) ? "1" : "0")
                          + "|" + (jsonGetBool(row, "handReloadOnly", false) ? "1" : "0")
-                         + "|" + std::to_string(jsonGetInt(row, "buttonPlayers", -1)));
+                         + "|" + std::to_string(jsonGetInt(row, "buttonPlayers", -1))
+                         + "|" + (!jsonGet(row, "allowSpectators", &field) ? "-1" : jsonGetBool(row, "allowSpectators", true) ? "1" : "0"));
                 }
             }
             push("LIST_END");
@@ -484,6 +498,7 @@ private:
                     if (flatPlayers_ >= 0) state += ",\"flatPlayers\":" + std::to_string(std::min(flatPlayers_, players_));
                     if (handOnly_ >= 0) state += std::string(",\"handReloadOnly\":") + (handOnly_ ? "true" : "false");
                     if (buttonPlayers_ >= 0) state += ",\"buttonPlayers\":" + std::to_string(std::min(buttonPlayers_, players_));
+                    if (spectators_ >= 0) state += std::string(",\"allowSpectators\":") + (spectators_ ? "true" : "false");
                     if (devicesKnown_) state += ",\"devices\":" + devicesJson(devices_);
                     if (!name_.empty()) state += ",\"name\":" + q(name_);
                     state += "}";
@@ -736,6 +751,7 @@ private:
     int flatPlayers_ = -1;   // how many play flat, as the host last counted them; -1 not known
     int handOnly_ = -1;      // "Hand reload only" as the host last sent it; -1 not known
     int buttonPlayers_ = -1; // how many reload with the button; -1 not known
+    int spectators_ = -1;    // "Allow spectators" as the host last sent it; -1 not known
     std::string devices_;     // devices|key@build,... as the host last sent it
     bool devicesKnown_ = false;
     long long nextHeartbeat_ = 0, nextRequests_ = 0, lastKeepalive_ = 0;

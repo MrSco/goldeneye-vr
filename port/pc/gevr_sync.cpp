@@ -1208,8 +1208,10 @@ extern "C" void gevrSyncSaveCheckBegin(void)
 extern "C" int gevrSyncSaveCheckPoll(GevrSyncSaveCheck *out)
 {
     std::lock_guard<std::mutex> hold(gsync::g_lock);
-    // no answer in time (a slow network): as good as none
-    if (gsync::g_checkState == GEVR_SAVECHECK_CHECKING && gsync::steadyMs() - gsync::g_checkStarted > 8000) {
+    // no answer in time (a slow network): as good as none. A test's longer time
+    // (GEVR_SYNC_SAVECHECK_TIMEOUT_MS) keeps it looking while the player goes on
+    static const long long timeoutMs = getenv("GEVR_SYNC_SAVECHECK_TIMEOUT_MS") ? atoll(getenv("GEVR_SYNC_SAVECHECK_TIMEOUT_MS")) : 8000;
+    if (gsync::g_checkState == GEVR_SAVECHECK_CHECKING && gsync::steadyMs() - gsync::g_checkStarted > timeoutMs) {
         gsync::g_checkAttempt++;
         gsync::g_checkState = GEVR_SAVECHECK_FAILED;
     }

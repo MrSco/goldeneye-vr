@@ -521,6 +521,14 @@ crash/log upload". Do it once, in P3, with the backends above in mind.
     (`vr_menus.cpp`, `LobbyClient.java`, `pc_lobby.cpp`). The dedicated server sends it
     through `gevr_lobby_bridge.py`. The lobby service keeps and lists `handReloadOnly` and
     `buttonPlayers` (-1 until the host says). On LAN, the beacon gets a tail tagged 'R'.
+- **Allow spectators** (2026-12-05, additive, no protocol bump). Can play (VR players only,
+  Hand reload only) and can watch (the host's `MpAllowSpectators`) are decided apart: a game
+  is listed when either holds, and "Watch only" is offered only where the host takes watchers.
+  - Online, the game (and `server_lobby.c`) sends `spectators|allow` with the heartbeat;
+    `LobbyClient.java`, `pc_lobby.cpp`, `app.js` and `gevr_lobby_bridge.py` put
+    `allowSpectators` (bool) in it. The lobby service is to keep it and list it per game as
+    `allowSpectators`; the clients make it LOBBY's 15th field (1, 0, or -1 when not listed,
+    taken as allowed, the host default). On LAN, the beacon gets a tail tagged 'S'.
 - **Aim data:**
   - Flat clients already have to fill `PLAYER_STATE`'s barrel
     (`UCMD_AIMVALID`) from the camera ray so VR peers draw them aiming

@@ -352,6 +352,12 @@ static s32 onlinePage(s32 sheet, s32 total, s32 n, s32 *end)
     return page * ONLINE_PAGE;
 }
 
+/* why a listed game is to watch only (GevrOnlineGame.watchOnly) */
+static const char *onlineWatchOnlyWhy(s32 why)
+{
+    return why == GEVR_WATCH_ONLY_HAND_RELOAD ? "Hand reload only" : "VR players only";
+}
+
 /* "More" after a list's page when there are more (the HEAD and OUTFIT pages' More): the next page */
 static void onlineMoreRow(OnlineRow *rows, s32 *n, s32 sheet)
 {
@@ -1536,7 +1542,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
             if (g.otherCampaign >= 0)
                 snprintf(info, sizeof(info), "%s", g.canSwitch ? "Another campaign's: A restarts into it and joins"
                                                                : "Another campaign's: add its ROM in Options > Mods");
-            else if (g.watchOnly) snprintf(info, sizeof(info), "VR players only. A or START: Watch");
+            else if (g.watchOnly) snprintf(info, sizeof(info), "%s. A or START: Watch", onlineWatchOnlyWhy(g.watchOnly));
             else snprintf(info, sizeof(info), "%s%s%s  A: Join  START: Watch", g.dedicated ? "Server. " : "", g.note,
                           g.note[0] ? "." : "");
         }
@@ -1557,7 +1563,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         GevrOnlineGame g;
 
         if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.watchOnly)
-            snprintf(info, sizeof(info), "VR players only. A or START: Watch");
+            snprintf(info, sizeof(info), "%s. A or START: Watch", onlineWatchOnlyWhy(g.watchOnly));
         else if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.note[0])
             snprintf(info, sizeof(info), "%s.  A: Join  START: Watch", g.note[0] == ',' ? g.note + 2 : g.note);
     }

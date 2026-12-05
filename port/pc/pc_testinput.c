@@ -26,6 +26,9 @@
  *   31000 text ABCD1234      typed into whatever text box has the focus (one word;
  *                            on Vision Pro into its keyboard window, whose field
  *                            `key Return` ends while it is up)
+ *   31000 keyboard a.b:27007 the rest of the line as a keyboard window's whole text
+ *                            (input.c inputTextReplace, as Vision Pro's window and
+ *                            the web page's field hand it to the game's own box)
  *   30500 rclick 400         right button held 400 ms (aims)
  *   31000 move 15 0 40       15, 0 counts a frame for 40 frames
  *   32000 key Up 1200        hold a key (an SDL scancode name, spaces written
@@ -73,6 +76,7 @@
 extern void vosKeyboardTestType(const char *utf8);   /* port/visionos/VosApp.swift */
 extern s32 inputKeyboardShown(void);                 /* input.h */
 #endif
+extern void inputTextReplace(const char *utf8, s32 submit);   /* input.h */
 
 /*
  * "windowdump <name>": a hack campaign's window (its data segment and
@@ -118,7 +122,7 @@ static void windowDump(const char *name)
 
 #define TI_MAX 512
 
-enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART, TI_UNPLUG, TI_BURST };
+enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART, TI_UNPLUG, TI_BURST, TI_WHOLE };
 
 struct ticmd {
 	u32 at;
@@ -165,6 +169,9 @@ static char s_picks[TI_MAXPICKS][400];   /* pick commands' paths */
 static s32 s_pickCount;
 static char s_pickPending[400];
 static s32 s_pickWaiting;
+#define TI_MAXWHOLE 8
+static char s_whole[TI_MAXWHOLE][256];   /* keyboard commands' texts */
+static s32 s_wholeCount;
 
 /*
  * Script lines from f, each at base + its time, into the commands still to
@@ -236,6 +243,21 @@ static void tiReadLines(FILE *f, u32 base)
 			c->kind = TI_PICK;
 			c->a = s_pickCount;
 			memcpy(s_picks[s_pickCount++], rest, len + 1);
+		}
+		else if (!strcmp(word, "keyboard")) {
+			/* the rest of the line, as pick's */
+			char *rest = strstr(line, "keyboard") + 8;
+			size_t len;
+			while (*rest == ' ' || *rest == '\t') rest++;
+			len = strlen(rest);
+			while (len > 0 && (rest[len - 1] == '\n' || rest[len - 1] == '\r' || rest[len - 1] == ' ')) rest[--len] = '\0';
+			if (s_wholeCount >= TI_MAXWHOLE || len >= sizeof(s_whole[0])) {
+				sysLogPrintf(LOG_ERROR, "input script: keyboard takes at most %d texts of %d", TI_MAXWHOLE, (s32)sizeof(s_whole[0]) - 1);
+				continue;
+			}
+			c->kind = TI_WHOLE;
+			c->a = s_wholeCount;
+			memcpy(s_whole[s_wholeCount++], rest, len + 1);
 		}
 		else if (!strcmp(word, "point")) { c->kind = TI_POINT; c->a = atoi(arg); c->b = atoi(extra); }
 		else if (!strcmp(word, "mouse")) { c->kind = TI_MOUSE; c->a = atoi(arg); c->b = atoi(extra); }
@@ -420,6 +442,13 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 			SDL_PushEvent(&e);
 			break;
 		}
+		case TI_WHOLE:
+#ifdef GEVR_VISIONOS
+			vosKeyboardTestType(s_whole[c->a]);   /* the window's field sends its whole text */
+#else
+			inputTextReplace(s_whole[c->a], 0);
+#endif
+			break;
 		case TI_AXIS: s_axisUntil[c->pad][c->a] = now + (u32)c->b; s_axisValue[c->pad][c->a] = c->value; break;
 		case TI_UNPLUG: {
 			SDL_Joystick *js = s_pad[c->pad];
