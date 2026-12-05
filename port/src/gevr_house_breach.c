@@ -74,29 +74,28 @@ static int cmpFloat2(const void *a, const void *b)
     return x < y ? -1 : x > y;
 }
 
-/* the widest stretch of a wall clear of its openings, its ends and the furniture against it,
- * when it is an outside wall at its room's floor: 1 and the stretch's middle, or 0 */
-static int breachOnWall(const GevrHouse *h, int wi, float *mid)
+int gevrHouseWallFree(const GevrHouse *h, int wi, float frame, float front, float (*spans)[2], int max, float out[2])
 {
-    const GevrHouseWall *w = &h->walls[wi];
-    const GevrHouseRoom *room;
-    const float dx = w->x1 - w->x0, dz = w->z1 - w->z0;
-    const float len = sqrtf(dx * dx + dz * dz);
-    float ux, uz, nx, nz, floorY, cx, cz, best = 0.0f, at = 0.0f, d;
+    const GevrHouseWall *w;
+    float floorY, ux, uz, nx, nz, cx, cz, dx, dz, len;
     float block[2 * (GEVR_HOUSE_MAX_OPENINGS + GEVR_HOUSE_MAX_BOXES + 2)];
-    int n = 0, i, k, found = 0;
-    if (w->invisible || w->room < 0 || w->room >= h->roomCount || len < GEVR_HOUSE_BREACH_WIDTH + 2 * GEVR_HOUSE_BREACH_FRAME)
-        return 0;
-    room = &h->rooms[w->room];
-    floorY = room->floorY;
+    int n = 0, i, k, count = 0;
+    if (!h || wi < 0 || wi >= h->wallCount) return 0;
+    w = &h->walls[wi];
+    dx = w->x1 - w->x0;
+    dz = w->z1 - w->z0;
+    len = sqrtf(dx * dx + dz * dz);
+    if (w->invisible || w->room < 0 || w->room >= h->roomCount || len < 2 * frame + 1e-3f) return 0;
+    floorY = h->rooms[w->room].floorY;
     if (w->y0 > floorY + 0.15f || w->y1 < floorY + 1.9f) return 0;   /* not a wall standing on this floor */
     ux = dx / len; uz = dz / len;
     nx = -uz; nz = ux;
     cx = w->x0 + 0.5f * dx; cz = w->z0 + 0.5f * dz;
     if (gevrHousePointInRoom(h, w->room, cx + nx * 0.1f, cz + nz * 0.1f)) { nx = -nx; nz = -nz; }   /* n: out */
+    if (out) { out[0] = nx; out[1] = nz; }
     /* the ends: a corner, and the next wall's thickness */
-    block[n++] = -1e9f; block[n++] = GEVR_HOUSE_BREACH_FRAME;
-    block[n++] = len - GEVR_HOUSE_BREACH_FRAME; block[n++] = 1e9f;
+    block[n++] = -1e9f; block[n++] = frame;
+    block[n++] = len - frame; block[n++] = 1e9f;
     for (i = 0; i < h->openingCount; i++) {
         const GevrHouseOpening *o = &h->openings[i];
         const float ax = o->x0 - w->x0, az = o->z0 - w->z0, bx = o->x1 - w->x0, bz = o->z1 - w->z0;
@@ -104,8 +103,8 @@ static int breachOnWall(const GevrHouse *h, int wi, float *mid)
         if (fabsf(ax * uz - az * ux) > BREACH_ON_WALL || fabsf(bx * uz - bz * ux) > BREACH_ON_WALL) continue;
         if (o->y1 < floorY + 0.1f || o->y0 > w->y1) continue;   /* another floor's, on the same line */
         if (ta > tb) { const float s = ta; ta = tb; tb = s; }
-        block[n++] = ta - GEVR_HOUSE_BREACH_FRAME;
-        block[n++] = tb + GEVR_HOUSE_BREACH_FRAME;
+        block[n++] = ta - frame;
+        block[n++] = tb + frame;
     }
     /* furniture in front of it, on this floor (a rug does not count) */
     for (i = 0; i < h->boxCount; i++) {
@@ -122,34 +121,59 @@ static int breachOnWall(const GevrHouse *h, int wi, float *mid)
             if (din < dmin) dmin = din;
             if (din > dmax) dmax = din;
         }
-        if (dmin >= GEVR_HOUSE_BREACH_FRONT || dmax < -0.3f) continue;
+        if (dmin >= front || dmax < -0.3f) continue;
         block[n++] = tmin - 0.2f;
         block[n++] = tmax + 0.2f;
     }
     /* the free stretches between the blocks, sorted by their starts */
     {
-        float spans[GEVR_HOUSE_MAX_OPENINGS + GEVR_HOUSE_MAX_BOXES + 2][2];
+        float sorted[GEVR_HOUSE_MAX_OPENINGS + GEVR_HOUSE_MAX_BOXES + 2][2];
         const int m = n / 2;
         float reach;
-        for (i = 0; i < m; i++) { spans[i][0] = block[2 * i]; spans[i][1] = block[2 * i + 1]; }
-        qsort(spans, (size_t)m, sizeof(spans[0]), cmpFloat2);
-        reach = spans[0][1];
+        for (i = 0; i < m; i++) { sorted[i][0] = block[2 * i]; sorted[i][1] = block[2 * i + 1]; }
+        qsort(sorted, (size_t)m, sizeof(sorted[0]), cmpFloat2);
+        reach = sorted[0][1];
         for (i = 1; i < m; i++) {
-            const float gap = spans[i][0] - reach;
-            if (gap >= GEVR_HOUSE_BREACH_WIDTH && gap > best) {
-                best = gap;
-                at = reach + 0.5f * gap;
-                found = 1;
+            if (sorted[i][0] > reach + 1e-4f && count < max) {
+                spans[count][0] = reach;
+                spans[count][1] = sorted[i][0];
+                count++;
             }
-            if (spans[i][1] > reach) reach = spans[i][1];
+            if (sorted[i][1] > reach) reach = sorted[i][1];
+        }
+    }
+    return count;
+}
+
+/* the widest stretch of a wall clear of its openings, its ends and the furniture against it,
+ * when it is an outside wall at its room's floor: 1 and the stretch's middle, or 0 */
+static int breachOnWall(const GevrHouse *h, int wi, float *mid)
+{
+    const GevrHouseWall *w = &h->walls[wi];
+    const float dx = w->x1 - w->x0, dz = w->z1 - w->z0;
+    const float len = sqrtf(dx * dx + dz * dz);
+    float spans[GEVR_HOUSE_MAX_OPENINGS + GEVR_HOUSE_MAX_BOXES + 2][2], out[2];
+    float ux, uz, floorY, best = 0.0f, at = 0.0f, d;
+    int n, i, k, found = 0;
+    if (len < GEVR_HOUSE_BREACH_WIDTH + 2 * GEVR_HOUSE_BREACH_FRAME) return 0;
+    n = gevrHouseWallFree(h, wi, GEVR_HOUSE_BREACH_FRAME, GEVR_HOUSE_BREACH_FRONT, spans,
+                          (int)(sizeof(spans) / sizeof(spans[0])), out);
+    for (i = 0; i < n; i++) {
+        const float gap = spans[i][1] - spans[i][0];
+        if (gap >= GEVR_HOUSE_BREACH_WIDTH && gap > best) {
+            best = gap;
+            at = spans[i][0] + 0.5f * gap;
+            found = 1;
         }
     }
     if (!found) return 0;
+    ux = dx / len; uz = dz / len;
+    floorY = h->rooms[w->room].floorY;
     /* an outside wall: nothing scanned behind it, along the breach's width and the stub's depth */
     for (d = 0.3f; d <= GEVR_HOUSE_BREACH_BEHIND + 1e-3f; d += 0.4f) {
         for (k = -1; k <= 1; k++) {
             const float t = at + k * 0.5f * GEVR_HOUSE_BREACH_WIDTH;
-            if (breachInside(h, floorY, w->x0 + ux * t + nx * d, w->z0 + uz * t + nz * d)) return 0;
+            if (breachInside(h, floorY, w->x0 + ux * t + out[0] * d, w->z0 + uz * t + out[1] * d)) return 0;
         }
     }
     *mid = at;

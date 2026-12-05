@@ -650,11 +650,12 @@ void gevrHouseSetupLevel(void)
     if (g_CurrentSetup.pathwaypoints) while (g_CurrentSetup.pathwaypoints[oldWays].padID >= 0) oldWays++;
     if (g_CurrentSetup.waypointgroups) while (g_CurrentSetup.waypointgroups[oldGroups].neighbours) oldGroups++;
     /* pads from 10000 are the engine's bound-pad encoding */
-    if (oldPads + n >= 9000) {
+    if (oldPads + n + GEVR_HOUSE_STATION_PADS >= 9000) {
         sysLogPrintf(LOG_WARNING, "house: %d pads after the level's %d pass the pad ids; no house pads", n, oldPads);
         return;
     }
-    pads = houseAlloc((size_t)(oldPads + n + 1) * sizeof(*pads));
+    /* and after them, Horde's stations' (gevr_house_station.c places them) */
+    pads = houseAlloc((size_t)(oldPads + n + GEVR_HOUSE_STATION_PADS + 1) * sizeof(*pads));
     ways = houseAlloc((size_t)(oldWays + n + 1) * sizeof(*ways));
     groups = houseAlloc((size_t)(oldGroups + n + 1) * sizeof(*groups));
     lists = houseAlloc((size_t)(2 * (hp->linkCount + n)) * sizeof(*lists));
@@ -687,6 +688,11 @@ void gevrHouseSetupLevel(void)
         group->waypoints = &members[2 * i];
         members[2 * i] = oldWays + i;
         members[2 * i + 1] = -1;
+    }
+    for (i = 0; i < GEVR_HOUSE_STATION_PADS; i++) {
+        PadRecord *pad = &pads[oldPads + n + i];
+        *pad = pads[oldPads];   /* on the first house pad until placed */
+        pad->plink = "house station";
     }
     ways[oldWays + n].padID = -1;
     groups[oldGroups + n].neighbours = NULL;
@@ -1118,5 +1124,9 @@ void gevrHouseTestTick(s32 ticks)
 }
 
 s32 gevrHouseSetupFirstPad(void) { return s_firstPad; }
+s32 gevrHouseSetupStationPad(s32 k)
+{
+    return s_firstPad >= 0 && k >= 0 && k < GEVR_HOUSE_STATION_PADS ? s_firstPad + s_count + k : -1;
+}
 s32 gevrHouseSetupPadCount(void) { return s_count; }
 s32 gevrHouseSetupFirstWaypoint(void) { return s_firstWay; }

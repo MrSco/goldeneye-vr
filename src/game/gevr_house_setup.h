@@ -11,6 +11,24 @@ void gevrHouseSetupLevel(void);
 s32 gevrHouseSetupFirstPad(void);
 s32 gevrHouseSetupPadCount(void);
 s32 gevrHouseSetupFirstWaypoint(void);
+/* Horde's stations (wall buys and the box's spots) in the house, step 6: GEVR_HOUSE_STATION_PADS
+ * pads after the house's, no waypoints; station k's pad id, or -1 */
+#define GEVR_HOUSE_STATION_PADS 16
+s32 gevrHouseSetupStationPad(s32 k);
+/* gevr_house_station.c. Places Horde's stations on the walls and table tops of the rooms the
+ * start pad's walk reaches (or where the player moved them for this scan): box[] then wall[]
+ * get their pads. 0 with no house or no spot, and Horde places them its own way. */
+s32 gevrHouseHordeStations(s32 startPad, s32 *box, s32 boxCount, s32 *wall, s32 wallCount);
+/* where a station pad's thing shows (world units), the way it faces (yaw, radians) and its
+ * GEVR_STATION_* kind; 0 when the pad is no house station. While carried: the hand. */
+s32 gevrHouseStationWorld(s32 pad, f32 out[3], f32 *yaw, s32 *kind);
+/* bumped whenever a station moves (Horde places its markers again) */
+u32 gevrHouseStationRevision(void);
+/* moving one in the setup break: a hand (world units) close enough to grab its thing;
+ * carried along; let go where gevrHouseStationDrop puts it (kept for this scan). */
+s32 gevrHouseStationGrabbable(s32 pad, const f32 hand[3]);
+void gevrHouseStationCarry(s32 pad, const f32 hand[3]);
+void gevrHouseStationLetGo(s32 pad);
 /* Horde in the house (gevr_horde.c): its floor pads as setup pad ids, the most open
  * first (the players' start; stations go on the rest), and the pads guards come in at
  * (the doors out of the scan; with none, the doorways between its rooms), and the floor
