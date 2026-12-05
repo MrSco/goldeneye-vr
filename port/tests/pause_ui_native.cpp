@@ -1,5 +1,6 @@
 #include "gevr_pause_widgets.h"
 #include "gevr_pause_input.h"
+#include "gevr_online.h"   /* gevrInviteLink */
 #include "imgui/imgui_internal.h"
 #include <cstdio>
 #include <cstdlib>
@@ -118,6 +119,13 @@ int main(){
         ui.tab=0;view.lobby=lobby;frame();frame();action=0;
         click((ui.codeMin.x+ui.codeMax.x)/2,(ui.codeMin.y+ui.codeMax.y)/2);
         check(action==GEVR_PAUSE_COPY_CODE,"a click on the header's code copies it");action=0;
+    }
+    /* what it copies is the invite link (v0.5.34's Copy Invite Link), and saying so still fits */
+    {
+        char link[96];gevrInviteLink("ABCDEFGH",link,sizeof(link));
+        check(!strcmp(link,"https://play.goldeneyevr.com/?join=ABCDEFGH"),"the invite link is the web game's ?join=CODE");
+        frame();
+        check(ui.codeMax.x>ui.codeMin.x && ui.codeMax.x<=440,"LINK COPIED fits between the logo and the health arc");
     }
     ui.tab=0;view.lobby=false;frame();frame();
     auto*window=ImGui::FindWindowByName("##match-window");auto*table=ImGui::GetCurrentContext()->Tables.GetByKey(window->GetID("players"));

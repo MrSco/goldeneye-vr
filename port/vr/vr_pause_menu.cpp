@@ -12,6 +12,7 @@
 #include "gevr_keybinds_ui.h"
 #endif
 #include "gevr_resume.h"   /* a match left: the Online folder */
+#include "gevr_online.h"   /* gevrInviteLink: what the header's code copies */
 extern "C" void inputCopyText(const char *text);   /* port/src/input.c: the clipboard (the browser's on the web) */
 #include "imgui/imgui_impl_opengl3.h"
 #include "vr_screen.h"
@@ -362,7 +363,10 @@ extern "C" void gevrNativePauseRender(void) {
     /* the folder; its PREVIOUS comes back to this window */
     if(action==GEVR_PAUSE_SETUP){gevrNativePauseResume();gevrMpOptionsFromPause(netGetLocalSlot());}
     if(action==GEVR_PAUSE_LEAVE)leaveGame();
-    if(action==GEVR_PAUSE_COPY_CODE){inputCopyText(netGetLobbyCode());vr_log("pause: code %s copied",netGetLobbyCode());}
+    if(action==GEVR_PAUSE_COPY_CODE){   /* the invite link, as v0.5.34's Copy Invite Link */
+        char link[96];gevrInviteLink(netGetLobbyCode(),link,sizeof(link));
+        inputCopyText(link);vr_log("pause: invite link %s copied",link);
+    }
     if(action==GEVR_PAUSE_ABORT&&netIsHost()&&netCoopActive()){gevrNativePauseResume();netCoopMissionEnded(NET_COOP_RESULT_ABORTED);}
     if(action==GEVR_PAUSE_REQUEST_VOTES)netHostRequestVotes();
     if(action>=GEVR_PAUSE_KICK_BASE && action<GEVR_PAUSE_KICK_BASE+8)netHostKickPlayer(action-GEVR_PAUSE_KICK_BASE);

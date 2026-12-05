@@ -394,7 +394,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             const s32 players = netGetLivePlayerCount();
 
             /* no code: the lobby service is not reached (a game on the network still finds it) */
-            if (code != NULL && code[0]) snprintf(text, sizeof(text), "%s%s", code, s_copiedFrames > 0 ? "  copied" : "");
+            if (code != NULL && code[0]) snprintf(text, sizeof(text), "%s", s_copiedFrames > 0 ? "Link copied" : code);
             add(rows, &n, ROW_HOST_CODE, "Code:", code != NULL && code[0] ? text : "None", code == NULL || !code[0], 0);
             snprintf(text, sizeof(text), "%d of %d", players, 4);
             add(rows, &n, ROW_HOST_PLAYERS, "Players:", text, 0, 1);
@@ -819,10 +819,15 @@ static void onlineChoose(const OnlineRow *r)
             break;
         case ROW_PRACTICE_CHEATS: onlineOpenSheet(ONLINE_CHEATS); break;
         case ROW_HOST_CODE:
-            inputCopyText(netGetLobbyCode());
+        {
+            char link[96];
+
+            gevrInviteLink(netGetLobbyCode(), link, sizeof(link));   /* the link, as v0.5.34's Copy Invite Link */
+            inputCopyText(link);
             s_copiedFrames = 150;
-            vr_log("coop: code %s copied", netGetLobbyCode());
+            vr_log("coop: invite link %s copied", link);
             break;
+        }
         case ROW_HOST_PLAYERS: onlineOpenSheet(ONLINE_PLAYERS); break;
         case ROW_HOST_MISSIONS:
             vr_log("coop: to the missions");
