@@ -17,6 +17,8 @@ living guard over the living room's floor, as a hand would. Checked:
   g. without the room, no figures: the level loads as it is;
   h. with no scan at all, the play area is the figures' room: a guard let go there lands in it
      as his own level chr (no room-only AI anywhere).
+  i. a restart of the same mission with a guard down in the room forgets him: the old run's
+     put-back never reaches the fresh stage's guard in his slot.
 
 The window stays hidden and silent. Needs a PC build and the ROM.
 """
@@ -37,7 +39,7 @@ WATCH = (4.2, 2.6)   # Bond, across the room from him
 ATTACK = {8, 9, 10, 11, 12, 13, 18}   # ACT_ATTACK .. ACT_RUNPOS, ACT_SURPRISED (bondconstants.h)
 
 
-def play(build, rom, folder, figures=True, back=None, seconds=70, who=0, house=True, drop=DROP, watch=WATCH):
+def play(build, rom, folder, figures=True, back=None, seconds=70, who=0, house=True, drop=DROP, watch=WATCH, restart=False):
     cmd, env, flags = prepare(build, rom, folder, '5000 pad start 100\n6500 pad start 100\n%d quit\n' % (seconds * 1000))
     cmd += ['--no-launcher', '--boot-stage', '34']
     if house:
@@ -54,13 +56,23 @@ def play(build, rom, folder, figures=True, back=None, seconds=70, who=0, house=T
             env['GEVR_FIGURE_WATCH'] = f'{watch[0]} {watch[1]}'
         if back is not None:
             env['GEVR_FIGURE_BACK'] = str(back)
+    if restart:
+        # the mission's restart (Backspace, a speedrunner's reset: the timer on allows it)
+        with open(Path(folder) / 'goldeneye-vr.ini', 'a') as ini:
+            ini.write('SpeedrunTimer=1\n')
     warp = Path(folder) / 'gevr_warp.txt'
     with open(Path(folder) / 'out.txt', 'wb') as out:
         game = subprocess.Popen(cmd, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
-        start, warped = time.time(), False
+        start, warped, restarted = time.time(), False, 0.0
         try:
             while game.poll() is None and time.time() - start < seconds + 30:
                 text = logs(folder)
+                if restart and not restarted and 'lands in the room at' in text:
+                    (Path(folder) / 'gevr_script.txt').write_bytes(b'500 key Backspace 300\n')
+                    restarted = time.time()
+                # the restarted stage's first seconds, past the old run's put-back time
+                if restarted and time.time() - restarted > back + 10:
+                    break
                 watch = re.search(r'figures test: watch (at -?\d+ -?\d+ -?\d+ -?\d+)', text)
                 if watch and not warped:
                     warp.write_bytes(watch.group(1).encode() + b'\n')   # the game deletes it once read
@@ -133,6 +145,18 @@ def main():
     check("g. without the figures' room, the house is life size", "for the Diorama's figures" not in log
           and 'house: chosen: 3 rooms on 2 floors' in log)
     check('g. nothing is dropped', 'figures test' not in log and 'figures: guard' not in log)
+
+    # a restart of the same mission with a guard down in the room: the stage loads fresh under the
+    # same stage number, and the figure he was belongs to the stage just freed; the old put-back
+    # must not reach the fresh guard in his slot (with the old load's home tile)
+    log = play(build, rom, temp / 'restart', back=12, watch=None, seconds=60, restart=True)
+    again = log.find('speedrun: restarting stage')
+    check('i. a guard lands, then the mission restarts', 'lands in the room at' in log and again >= 0)
+    after = log[again:] if again >= 0 else ''
+    check('i. the restart forgets the figures', "figures: the stage's figures forgotten for the new load" in after)
+    stale = re.search(r'figures: guard \d+ (back on the table|found no room)[^\n]*', after)
+    check('i. nothing of the old run reaches the fresh stage', again >= 0 and stale is None,
+          stale.group(0) if stale else '')
 
     area = (0.5, -0.8)
     log = play(build, rom, temp / 'area', back=12, house=False, drop=area, watch=None, seconds=40)

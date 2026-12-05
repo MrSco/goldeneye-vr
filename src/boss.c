@@ -618,6 +618,12 @@ void bossMainloop(void)
          * A real stage sets it again in load_bg_file.
          */
         g_BgPortals = NULL;
+        {
+            /* the Diorama's plucked figures belong to the stage just freed, a restart of the
+             * same one too (gevrMrRoomTick only sees a stage number change) */
+            extern void gevrMrStageReset(void);
+            gevrMrStageReset();
+        }
 #endif
         obBlankResourcesLoadedInBank(MEMPOOL_STAGE);
         if (tokenFind(1, "-ma"))

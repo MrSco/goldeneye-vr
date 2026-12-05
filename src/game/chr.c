@@ -37,6 +37,7 @@
 #include "gevr_avatar.h"
 #include "gevr_blood.h"
 #include "../../port/vr/vr_mr.h"
+#include "system.h"   /* sysLogPrintf */
 #endif
 #include "propobj.h"
 #include "stan.h"
@@ -4560,6 +4561,14 @@ static void gevrMrWorldToView(const Mtxf *m, const f32 w[3], f32 out[3])
     out[0] = w[0] * m->m[0][0] + w[1] * m->m[1][0] + w[2] * m->m[2][0] + m->m[3][0];
     out[1] = w[0] * m->m[0][1] + w[1] * m->m[1][1] + w[2] * m->m[2][1] + m->m[3][1];
     out[2] = w[0] * m->m[0][2] + w[1] * m->m[1][2] + w[2] * m->m[2][2] + m->m[3][2];
+}
+
+/* boss.c, as each stage load frees the last one's pool: no figure or room actor outlives it */
+void gevrMrStageReset(void)
+{
+    if (vr_mr_room_actor_count() > 0) vr_mr_room_clear();
+    gevrHouseFiguresForget();
+    sysLogPrintf(LOG_NOTE, "figures: the stage's figures forgotten for the new load");
 }
 
 void gevrMrRoomTick(void)
