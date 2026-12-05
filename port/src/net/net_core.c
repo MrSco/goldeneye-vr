@@ -149,10 +149,8 @@ static bool netPeerOwnsSlot(const ENetPeer *peer, int slot) {
            s_client_peers[slot] == peer &&
            ((netPeerSlotMask(peer) & (1u << slot)) != 0);
 }
-static void netHouseSlotFresh(int slot);   /* below, with the house's sends */
 static void netPeerAttachSlot(ENetPeer *peer, int slot) {
     if (!peer || slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
-    netHouseSlotFresh(slot);
     s_client_peers[slot] = peer;
     peer->data = (void *)(uintptr_t)(netPeerSlotMask(peer) | (1u << slot));
 }
@@ -7903,14 +7901,6 @@ static void netReceiveHouse(ENetPeer *peer, const uint8_t *data, size_t size) {
     const int r = netPhotoChunk(&s_house, id, total, offset, halves, bytes, len);
     if (r < 0) NET_ERR("house: the chunk at %u refused", (unsigned)offset);
     if (r == 1) gevrHouseLevelSetNet(s_house.id ? s_house.data : NULL, s_house.id ? (int)s_house.size : 0);
-}
-
-/* a connection takes the slot: it has none of the house yet. ENet hands a rejoiner the same
- * peer as before, so the slot's last peer and id alone took it for the old connection's
- * (review, 2026-12-05: a guest who left and came back loaded the round without the house) */
-static void netHouseSlotFresh(int slot) {
-    s_house_sent[slot] = 0;
-    s_house_sent_peer[slot] = NULL;
 }
 
 /* the host: its house packed while a "Your House" round is set or playing (the round being

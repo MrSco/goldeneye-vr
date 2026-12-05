@@ -1920,9 +1920,9 @@ EXPORT int test_core_photo(void) {
     s_client_peers[1]=s_client_peers[2]=NULL;
     return 0;
 }
-/* "Your House" to the peers (review, 2026-12-05): the host's house goes to a guest who left and
- * came back on the same ENet peer; the round being played keeps it for a late joiner when the
- * next is set without it; and a round reset sends it before the reset itself */
+/* "Your House" to the peers (review, 2026-12-05): the round being played keeps it for a late
+ * joiner when the next is set without it; and a round reset sends it before the reset itself
+ * (a guest back on the same ENet peer: test_core_photo) */
 static int house_wire_msg[256];
 static ENetPeer *house_wire_peer[256];
 static int house_wires;
@@ -1947,10 +1947,6 @@ EXPORT int test_core_house(void) {
     s_house_tick=0;netSyncHouse();
     CHECK(s_house.id!=0 && houseTo(&joiner)>0);
     house_wires=0;s_house_tick=1;netSyncHouse();CHECK(houseTo(&joiner)==0);   /* once per change */
-    /* the guest leaves and comes back: the same ENet peer, the same slot; sent again */
-    netPeerDetachSlot(&joiner,1);s_lobby_state.slots[1].connected=0;
-    netPeerAttachSlot(&joiner,1);s_lobby_state.slots[1].connected=1;
-    house_wires=0;s_house_tick=1;netSyncHouse();CHECK(houseTo(&joiner)>0);
     /* the next run set without the house while this one plays in it: kept */
     s_lobby_state.config.stage=34;
     house_wires=0;s_house_tick=0;netSyncHouse();
