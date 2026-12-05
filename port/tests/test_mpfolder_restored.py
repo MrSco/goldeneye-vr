@@ -14,7 +14,9 @@ games and is refused their join):
   5. Host a Game's Favorites page (the launcher's): each map, then each weapon set, A marks
      one for Shuffle and Playlist, More to the next page; saved (MpFavStages, MpFavSets).
   6. Join by Address takes a 125-character hostname:port whole: typed, joined, kept among the
-     recent servers, and joined whole from there (the launcher's Custom server took 127).
+     recent servers, and joined whole from there (the launcher's Custom server took 127);
+     and handed over whole by a keyboard window (Vision Pro's, the web page's field:
+     input.c inputTextReplace), not through a buffer shorter than the box.
   7. Open Games pages its list (More, 16 games a page): forty games, the 33rd watched.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them. Nothing goes
 online (127.0.0.1, GEVR_TEST_LOOPBACK).
@@ -219,7 +221,13 @@ def long_address(build, rom, folder):
                     {'goldeneye-vr.ini': f'[VR]\nFrameRate=60\nMpCustomServers={LONG_ADDRESS}\n'})
     joined = re.findall(r'online: join address (\S+)', own(folder / 'recent', 'vr_debug.txt'))
     assert joined == [LONG_ADDRESS], f'the recent server was not joined whole (exit {code}): {joined}'
-    return f'a {len(LONG_ADDRESS)}-character address typed, joined, kept and joined again from the recents, whole'
+    # a keyboard window's whole text (Vision Pro's, the mobile web page's field), then its Return
+    lines = TO_ADDRESS + ['25000 pad a 100', f'26000 keyboard {LONG_ADDRESS}', '27500 key Return 100', '30000 quit']
+    code, log = run(build, rom, folder / 'window', script(lines))
+    joined = re.findall(r'online: join address (\S+)', own(folder / 'window', 'vr_debug.txt'))
+    assert joined == [LONG_ADDRESS], f'the keyboard window\'s address was not joined whole (exit {code}): {joined}'
+    return (f'a {len(LONG_ADDRESS)}-character address typed, joined, kept and joined again from the recents, '
+            'and handed over whole by a keyboard window')
 
 
 def paging(build, rom, folder, lobby):

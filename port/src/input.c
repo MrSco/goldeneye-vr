@@ -552,9 +552,10 @@ static f32 mouseSensY = 2.5f;
 
 static s32 lastKey = 0;
 /* typed text (SDL_TEXTINPUT) for inputTextHandler: a queue, as a phone's keyboard
- * commits a whole word at once; on Android it arrives on the UI thread (one writer,
- * the game the one reader) */
-#define INPUT_TEXT_QUEUE 64
+ * commits a whole word at once (or a paste, a whole address: the Online folder's takes
+ * 127 characters); on Android it arrives on the UI thread (one writer, the game the
+ * one reader) */
+#define INPUT_TEXT_QUEUE 256
 static char s_textQueue[INPUT_TEXT_QUEUE];
 static volatile u32 s_textHead, s_textTail;
 static s32 textInput = 0;
@@ -6509,9 +6510,10 @@ void inputKeyboardShow(s32 on, const char *text, s32 multiline)
 }
 
 /* the whole text a keyboard window sent (inputTextReplace), taken by inputTextHandler; that
- * window's thread is not the game's */
+ * window's thread is not the game's. As long as the longest box it feeds: the Online
+ * folder's server address, 127 characters (gevr_online.c ONLINE_ADDRESS_MAX) */
 static SDL_mutex *s_textLock;
-static char s_textWhole[64];
+static char s_textWhole[256];
 static s32 s_textWholePending, s_textSubmit;
 
 void inputTextReplace(const char *utf8, s32 submit)
