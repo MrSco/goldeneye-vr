@@ -325,29 +325,15 @@ static void houseBuildOccluders(void)
     const s32 raysOnly = !gevrHouseRoundLive() && !getenv("GEVR_HOUSE_HOLES");
     if (!h) return;
     if (!raysOnly) houseBuildSolid(h);
-    tris = gevrHouseOccludersMake(h, HOUSE_OCCLUDE_BUDGET, &n, &st);
+    /* the figures' house: its floors and ceilings on the real ones (see-through, they stand a
+     * little off so a guard's feet are not cut, but here they only take marks, and a pool 3 cm
+     * under the carpet showed sunk into it) */
+    tris = gevrHouseOccludersMakeAt(h, raysOnly ? 0.0f : GEVR_HOUSE_OCCLUDE_FLOOR_DROP, HOUSE_OCCLUDE_BUDGET, &n, &st);
     if (!tris || n <= 0) {
         free(tris);
         return;
     }
     if (raysOnly) {
-        /* Its floors and ceilings on the real ones: see-through, they stand a little off so a
-         * guard's feet are not cut, but here they only take marks, and a pool 3 cm under the
-         * carpet shows sunk into it */
-        for (i = 0; i < st.surfaces && i < n; i++) {
-            f32 *t = &tris[i * 9];
-            s32 r;
-            if (fabsf(t[1] - t[4]) > 1e-4f || fabsf(t[1] - t[7]) > 1e-4f) continue;
-            for (r = 0; r < h->roomCount; r++) {
-                f32 to = t[1];
-                if (fabsf(t[1] - (h->rooms[r].floorY - GEVR_HOUSE_OCCLUDE_FLOOR_DROP)) < 1e-4f) to = h->rooms[r].floorY;
-                else if (fabsf(t[1] - (h->rooms[r].ceilY + GEVR_HOUSE_OCCLUDE_FLOOR_DROP)) < 1e-4f) to = h->rooms[r].ceilY;
-                if (to != t[1]) {
-                    t[1] = t[4] = t[7] = to;
-                    break;
-                }
-            }
-        }
         s_occRay = tris;
         s_occTris = n;
         s_occShared = st.surfaces < n ? st.surfaces : n;

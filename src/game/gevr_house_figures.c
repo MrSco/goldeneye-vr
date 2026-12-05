@@ -226,8 +226,8 @@ void gevrHouseFiguresForget(void)
 
 /* Test hook (PC build, port/tests/test_house_figures.py): GEVR_FIGURE_DROP="<entity> <x> <z> [floor]"
  * (entity 0: the first living guard, -1: Bond; house metres on the ground floor) drops him
- * there once the level plays, as a hand would let go; GEVR_FIGURE_WATCH="<x> <z>" logs a
- * gevr_warp.txt "at" line for Bond there facing him (the test writes it); with
+ * there once the level plays, as a hand would let go; GEVR_FIGURE_WATCH="<x> <z> [floor]" logs
+ * a gevr_warp.txt "at" line for Bond there facing him (the test writes it); with
  * GEVR_FIGURE_BACK="<seconds>" he is put back on the table that long after he lands. The
  * headset has no environment: there files/gevr_figure.txt holds the drop line (read, then
  * deleted; each new line is another drop), and the saved Diorama setting loads the room. */
@@ -308,9 +308,9 @@ static void figuresTest(f32 dt)
     }
     for (i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) if (s_fig[i].landed) break;
     if (i == VR_MR_ROOM_MAX_ACTORS) return;
-    if (!watched && getenv("GEVR_FIGURE_WATCH") && sscanf(getenv("GEVR_FIGURE_WATCH"), "%f %f", &x, &z) == 2) {
+    if (!watched && getenv("GEVR_FIGURE_WATCH") && sscanf(getenv("GEVR_FIGURE_WATCH"), "%f %f %d", &x, &z, &floor) >= 2) {
         ChrRecord *chr = figureChr(s_fig[i].entity);
-        const f32 house[3] = { x, gevrHouseLevelFloorY(0), z };
+        const f32 house[3] = { x, gevrHouseLevelFloorY(floor), z };
         f32 world[3];
         watched = 1;
         gevrHouseToWorld(gevrHouseLevelPlace(), house, world);

@@ -9,7 +9,8 @@
  *
  *  - walls: each scanned face, with its doors, windows and open doorways cut out;
  *  - floors a little under the floor and ceilings a little over the ceiling, so
- *    a guard's feet on the floor are not cut;
+ *    a guard's feet on the floor are not cut; open where a stair comes up through
+ *    them, as the walk tiles are, and the stair's walk itself (its tiles);
  *  - furniture: each box's top and sides (not a flat one, a rug);
  *  - the scanned mesh where there is one, without what lies on a scanned wall, floor
  *    or ceiling (the surfaces above stand in for it), merged down to a frame's budget.
@@ -37,6 +38,9 @@ extern "C" {
  * (nine floats each: three corners' x, y, z) to tris and returns how many the house has;
  * tris may be NULL to count them. */
 int gevrHouseOccluders(const GevrHouse *h, float *tris, int maxTris);
+/* the same with the floors that far under the scanned ones and the ceilings over (0: on them,
+ * as a body lies and a mark sits; the see-through ones keep a guard's feet whole) */
+int gevrHouseOccludersAt(const GevrHouse *h, float drop, float *tris, int maxTris);
 
 typedef struct GevrHouseOccludeStats {
     int   surfaces;      /* walls, floors, ceilings and furniture */
@@ -52,6 +56,7 @@ typedef struct GevrHouseOccludeStats {
  * a full room holds (a Quest 3 room mesh: 150 000 triangles), far more than a frame can draw.
  * With the surfaces alone at the budget, the mesh is left out. NULL when there is nothing. */
 float *gevrHouseOccludersMake(const GevrHouse *h, int budget, int *count, GevrHouseOccludeStats *stats);
+float *gevrHouseOccludersMakeAt(const GevrHouse *h, float drop, int budget, int *count, GevrHouseOccludeStats *stats);
 
 #ifdef __cplusplus
 }
