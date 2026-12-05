@@ -69,7 +69,17 @@ report, the save check, a failed campaign, an unranked run's START) are asked
 in the panel at the title; vr_launcher.cpp is vr_menus.cpp; the web page is the
 ROM and PLAY (a ?join=/?watch= link's code goes to the game, which opens that
 lobby); Google Drive sync runs in the browser too (in-game-launcher.md
-step 7). Next: the owner's test of the whole batch.
+step 7). Since then (steps 8-9): the regressions against 0.5.34 restored, and
+the GE32 audit: Host Options on the folder paper (the host's Faces rule, a
+match config byte), the mode on Open Games rows, the late-join notice, the
+kill feed (the killer in the dead byte), PRESS START, the lobby in the window
+title, the dead watching as spectators in every mode, GE32's first page and
+GoldenEye's flat pause page, hints named for the input, the web stop card,
+controller picker, zip and dropped ROMs, phones' full screen and upright play,
+ten saved faces with GE32's photo line-up, bots in saved faces with
+personalities and names, and push-to-talk with a Talk binding everywhere.
+The lobby service needs goldeneyevr.com branch t3/lobby-spectators-scenario
+deployed at release. Next: the owner's test of the whole batch.
 
 **Not headset-verified in 0.5.34:** the VR spectator's beam, statue hold and
 arms (the arm has one open pose, no grip curl; Bean's HD arm may keep the
