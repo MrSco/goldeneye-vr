@@ -36,6 +36,7 @@ typedef struct {
     int canWatch;        /* room for a spectator, and this campaign */
     int otherCampaign;   /* another campaign's party: its GEVR_CAMPAIGN_* (Restart Game into it); -1 this one's */
     int canSwitch;       /* that campaign installed and online: a join restarts into it (gevrOnlineJoinGame) */
+    int watchOnly;       /* VR players only, and this player plays flat: listed to watch (A watches too) */
 } GevrOnlineGame;
 
 /* the last word from the service or a join ("Lobby online", "Finding a connection to host...") */
@@ -46,6 +47,8 @@ int gevrOnlineGameGet(int i, GevrOnlineGame *out);
 int gevrOnlineListLoading(void);
 void gevrOnlineListTick(void);
 void gevrOnlineListRefresh(void);
+/* this player plays in stereo VR: Open Games' and LAN Games' "Hide Flat Players" is theirs (MpHideFlat) */
+int gevrOnlineLocalPlaysVr(void);
 /* the best open game, or a public one hosted with bots for the next player */
 void gevrOnlineQuickPlay(void);
 /* hosting, into the match: the pre-match lobby, Horde's setup break or co-op's missions */

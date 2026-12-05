@@ -219,10 +219,33 @@ static s32 rowEqualizationHost(void) { return netIsHost(); }
 static void rowEqualizationValue(char *b,s32 n) { snprintf(b,n,"%s",netGetHostEqualization(NULL) ? "ON" : "OFF"); }
 static void rowEqualizationStep(s32 dir) { unsigned cap; int on=netGetHostEqualization(&cap);netSetHostEqualization(!on,cap); }
 static void rowEqualizationCapValue(char *b,s32 n) { unsigned cap;netGetHostEqualization(&cap);snprintf(b,n,"%ums",cap); }
+/* the host delay cap's choices: 0 (no delay) to 80 ms (net_core.c's range) in 5 ms steps,
+ * and a saved cap between two (the launcher's slider took any) among them, so it shows
+ * and stays until stepped; out has room for 18 */
+static int hostCapChoices(unsigned *out)
+{
+    unsigned cap,v;int n=0;
+    netGetHostEqualization(&cap);
+    for(v=0;v<=80;v+=5) {
+        if(cap%5 && cap<v && cap+5>v) out[n++]=cap;
+        out[n++]=v;
+    }
+    return n;
+}
+static int hostCapIndex(const unsigned *caps,int n)
+{
+    unsigned cap;int i;
+    netGetHostEqualization(&cap);
+    for(i=0;i<n;i++) if(caps[i]==cap) return i;
+    return 0;
+}
+/* left or right a choice, stopping at 0 and 80 as the slider did (a pick in the pause
+ * window's list comes as the steps between: gevrPauseSelect) */
 static void rowEqualizationCapStep(s32 dir) {
-    const unsigned caps[]={20,40,50,60,80}; unsigned cap;int on=netGetHostEqualization(&cap),i=0;
-    for(int k=0;k<5;k++) if(cap>=caps[k]) i=k;
-    netSetHostEqualization(on,caps[gevrCycled(i,dir,5)]);
+    unsigned caps[18];const int on=netGetHostEqualization(NULL),n=hostCapChoices(caps);int i=hostCapIndex(caps,n)+dir;
+    if(i<0) i=0;
+    if(i>=n) i=n-1;
+    netSetHostEqualization(on,caps[i]);
 }
 static const GevrMenuRow s_pauseRows[] = {
     { "HOST EQUALIZATION", GEVR_ROW_VALUE, 1, rowEqualizationHost, rowEqualizationValue, rowEqualizationStep, "R-STICK:ON/OFF" },
@@ -2982,9 +3005,9 @@ static int gevrPauseChoiceInfo(const GevrMenuRow *r, int *selected)
     if (!strcmp(n,"GUN SIZE")) {field=CFG_GUN_SIZE;count=3;}
     if (!strcmp(n,"HIT IMMUNITY")) { *selected=netHitImmunity(gevrNetConfigGet(CFG_FUN_FLAGS)); return 3; }
     if (!strcmp(n,"HOST DELAY CAP")) {
-        unsigned cap;const unsigned caps[]={20,40,50,60,80};netGetHostEqualization(&cap);*selected=0;
-        for(int i=0;i<5;i++) if(cap>=caps[i]) *selected=i;
-        return 5;
+        unsigned caps[18];const int count=hostCapChoices(caps);
+        *selected=hostCapIndex(caps,count);
+        return count;
     }
     if(field>=0) *selected=gevrNetConfigGet(field);
     return count;
@@ -3060,7 +3083,7 @@ const char *gevrPauseChoice(int id,int index)
     if(!strcmp(n,"MOVEMENT SPEED")) {const char*names[]={"50%","75%","100% (default)","125%","150%","175%","200%"};return names[index];}
     if(!strcmp(n,"GUN SIZE")) {const char*names[]={"Normal","Tiny","Big"};return names[index];}
     if(!strcmp(n,"HIT IMMUNITY")) {const char*names[]={"None: every hit counts","Short: a quarter second","GoldenEye: up to a second"};return names[index];}
-    if(!strcmp(n,"HOST DELAY CAP")) {const char*names[]={"20 ms","40 ms","50 ms","60 ms","80 ms"};return names[index];}
+    if(!strcmp(n,"HOST DELAY CAP")) {static char ms[16];unsigned caps[18];hostCapChoices(caps);snprintf(ms,sizeof(ms),"%u ms",caps[index]);return ms;}
     return "";
 }
 void gevrPauseSelect(int id,int index)

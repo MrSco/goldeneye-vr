@@ -20,8 +20,9 @@
  *   the lobby's code (A or a click copies it), the players, voice, Stop
  *   hosting; START goes on to the party's mission select (front.c).
  * - Face (GE32's FACE, HEAD and OUTFIT pages): an outfit and a head over the
- *   player's character, each from a page of portraits (gevr_look.c); on a flat
- *   game players 2 to 4's too.
+ *   player's character, each from a page of portraits (gevr_look.c), and that
+ *   character (MpChr); on a flat game players 2 to 4's too (Guest2Chr..., the
+ *   launcher's guest table's), saved for when they join.
  * - Practice (GE32's): a deathmatch against up to seven bots on this machine,
  *   the scenario, map, bots, their skill, weapons, length and music, and its Cheats
  *   page (DK Mode, Paintball, Turbo mode, No radar); START plays
@@ -87,8 +88,10 @@ extern s32 inputTextHandler(char *out, const u32 outSize, s32 *curCol, s32 oskCh
 extern char VrPlayerName[16];
 extern char VrGuestName[3][16];   /* players 2 to 4 on this screen; empty: "<VrPlayerName> (n)" */
 extern int VrMpMode, VrMpVisibility, VrMpLobby, VrMpVrOnly, VrMpHandReloadOnly, VrMpAllowSpectators, VrMpServerFilter;
+extern int VrMpHideFlat, VrMpHideButton;   /* Open Games' and LAN Games' filters */
 extern int VrCampaign;
 extern int VrMpOutfit[4], VrMpHead[4];   /* the look over each seat's character (gevr_look.c) */
+extern int VrMpChr, VrGuestChr[3];       /* each seat's character: this player's, players 2 to 4's */
 extern int VrOthersFaces;                /* other players' photos drawn (step 6c) */
 
 /* ONLINE_PICK is Multiplayer's first page (GE32's three: Coop Campaign, Online
@@ -99,6 +102,7 @@ enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_
        ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_PHOTO, ONLINE_SHEETS };
 enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST };
 #define ONLINE_ROWS 24
+#define ONLINE_PAGE 16   /* a list's items a page (Open Games, LAN Games): the rest behind More */
 
 typedef struct {
     char label[48];
@@ -120,6 +124,7 @@ enum {
     ROW_HOST_CODE, ROW_HOST_PLAYERS, ROW_HOST_MISSIONS, ROW_HOST_STOP, ROW_PLAYERNAME, ROW_PICK_PRACTICE,
     ROW_PRACTICE_CHEATS, ROW_PICK_FACE, ROW_FACE_SEAT, ROW_FACE_HEAD, ROW_FACE_OUTFIT,
     ROW_FACE_FRONT, ROW_FACE_SIDE, ROW_FACE_REMOVE, ROW_FACE_OTHERS, ROW_PHOTO_KEEP, ROW_PHOTO_CANCEL,
+    ROW_HIDEFLAT, ROW_HIDEBUTTON, ROW_FACE_CHR, ROW_MORE,
     ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
     ROW_CHEAT = 1700,    /* + a NET_PRACTICE_CHEATS bit's index (s_cheats) */
     ROW_SETTING = 2000,  /* + a settings table row (Voice) */
@@ -144,6 +149,9 @@ static char s_address[64];
 static s32 s_addressLen;
 static s32 s_pointerRow = -1;
 static s32 s_back[ONLINE_SHEETS];   /* the sheet PREVIOUS goes back to */
+static s32 s_page[ONLINE_SHEETS];   /* a list's page (More) */
+static s32 s_pages[ONLINE_SHEETS];  /* its pages, as onlineRows last made them */
+static s32 s_pageTop[ONLINE_SHEETS];/* the row of its page's first item */
 static s32 s_coopHere;              /* Coop Campaign's Play: this screen (couch), else online */
 static s32 s_coopChosen;            /* Play was stepped this run: kept, not guessed from the controllers */
 static s32 s_handoff;               /* the tick's answer for front.c: GEVR_MPFOLDER_* */
@@ -317,6 +325,40 @@ static void add(OnlineRow *rows, s32 *n, s32 id, const char *label, const char *
     r->more = (u8)(more != 0);
 }
 
+/* a list of total items on the sheet: the page shown, its items first to *end (the page
+ * kept in range as the list changes); its first item's row is *n's */
+static s32 onlinePage(s32 sheet, s32 total, s32 n, s32 *end)
+{
+    const s32 pages = total > ONLINE_PAGE ? (total + ONLINE_PAGE - 1) / ONLINE_PAGE : 1;
+    s32 page = s_page[sheet];
+
+    if (page >= pages) page = pages - 1;
+    if (page < 0) page = 0;
+    s_page[sheet] = page;
+    s_pages[sheet] = pages;
+    s_pageTop[sheet] = n;
+    *end = (page + 1) * ONLINE_PAGE < total ? (page + 1) * ONLINE_PAGE : total;
+    return page * ONLINE_PAGE;
+}
+
+/* "More" after a list's page when there are more (the HEAD and OUTFIT pages' More): the next page */
+static void onlineMoreRow(OnlineRow *rows, s32 *n, s32 sheet)
+{
+    char text[16];
+
+    if (s_pages[sheet] < 2) return;
+    snprintf(text, sizeof(text), "%d/%d", (int)s_page[sheet] + 1, (int)s_pages[sheet]);
+    add(rows, n, ROW_MORE, "More", text, 0, 0);
+}
+
+/* Open Games' and LAN Games' filters, the launcher's two boxes: games with flat players
+ * left out (a VR player's choice), games where someone reloads with the button left out */
+static void onlineFilterRows(OnlineRow *rows, s32 *n)
+{
+    if (gevrOnlineLocalPlaysVr()) add(rows, n, ROW_HIDEFLAT, "Hide Flat Players:", VrMpHideFlat ? "On" : "Off", 0, 0);
+    add(rows, n, ROW_HIDEBUTTON, "Hide Button Reload:", VrMpHideButton ? "On" : "Off", 0, 0);
+}
+
 /* the sheet's rows now; the START tab's word in *start (NULL: none), the info line in info */
 /* the first page's Face value: what the seat's look changes ("Custom": nothing yet) */
 static const char *onlineFaceSummary(s32 seat, char *out, s32 size)
@@ -471,6 +513,8 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 add(rows, &n, ROW_FACE_REMOVE, "Remove photos", "", 0, 0);
             /* last, the rows above keep their places */
             add(rows, &n, ROW_FACE_OTHERS, "Others' faces:", VrOthersFaces ? "Show" : "Hide", 0, 0);
+            /* the character the look goes over (the launcher's guest table had players 2 to 4's) */
+            add(rows, &n, ROW_FACE_CHR, "Character:", netCharacterName(onlineSeatChr(seat)), 0, 0);
             /* what happened, else the controls (GE32's page has no hint; ours keeps it,
              * on the left beside the figure, owner 2026-12-04) */
             snprintf(info, infosize, "%s", s_photoPick ? "Choose a picture in the window that opened."
@@ -536,18 +580,21 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
         case ONLINE_LIST:
         {
             const s32 games = gevrOnlineGameCount();
+            s32 end;
 
             add(rows, &n, ROW_SERVERS, "Servers:",
                 s_serverNames[VrMpServerFilter >= 0 && VrMpServerFilter < 3 ? VrMpServerFilter : 0], 0, 0);
-            for (i = 0; i < games && n < ONLINE_ROWS - 1; i++)
+            onlineFilterRows(rows, &n);
+            for (i = onlinePage(sheet, games, n, &end); i < end && n < ONLINE_ROWS - 2; i++)
             {
                 GevrOnlineGame g;
                 char value[48];
 
                 if (!gevrOnlineGameGet(i, &g)) continue;
-                snprintf(value, sizeof(value), "%d/%d %s", g.players, g.maxPlayers, g.where);
+                snprintf(value, sizeof(value), "%s%d/%d %s", g.watchOnly ? "Watch only, " : "", g.players, g.maxPlayers, g.where);
                 add(rows, &n, i, g.name, value, !g.canJoin && !g.canWatch, 0);
             }
+            onlineMoreRow(rows, &n, sheet);
             add(rows, &n, ROW_REFRESH, "Refresh", NULL, 0, 0);
             *start = "WATCH";
             if (msg[0]) snprintf(info, infosize, "%s", msg);
@@ -567,16 +614,19 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
         case ONLINE_LAN:
         {
             const s32 games = gevrOnlineLanCount();
+            s32 end;
 
-            for (i = 0; i < games && n < ONLINE_ROWS; i++)
+            onlineFilterRows(rows, &n);
+            for (i = onlinePage(sheet, games, n, &end); i < end && n < ONLINE_ROWS - 1; i++)
             {
                 GevrOnlineGame g;
                 char value[48];
 
                 if (!gevrOnlineLanGet(i, &g)) continue;
-                snprintf(value, sizeof(value), "%d/%d %s", g.players, g.maxPlayers, g.where);
+                snprintf(value, sizeof(value), "%s%d/%d %s", g.watchOnly ? "Watch only, " : "", g.players, g.maxPlayers, g.where);
                 add(rows, &n, ROW_LANGAME + i, g.name, value, !g.canJoin && !g.canWatch, 0);
             }
+            onlineMoreRow(rows, &n, sheet);
             *start = "WATCH";
             if (msg[0]) snprintf(info, infosize, "%s", msg);
             else if (games == 0) snprintf(info, infosize, "Looking for games on your network...");
@@ -679,6 +729,16 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
             vr_log("face: others' faces %s", VrOthersFaces ? "shown" : "hidden");
             break;
         case ROW_HANDONLY: VrMpHandReloadOnly = !VrMpHandReloadOnly; break;
+        case ROW_HIDEFLAT:
+            VrMpHideFlat = !VrMpHideFlat;
+            vr_log("online: hide games with flat players %s", VrMpHideFlat ? "on" : "off");
+            vrSettingsSave();
+            if (s_sheet == ONLINE_LIST) gevrOnlineListRefresh();   /* the lobby service leaves them out: asked again */
+            return 1;
+        case ROW_HIDEBUTTON:
+            VrMpHideButton = !VrMpHideButton;   /* the lists filter as they are (vr_menus.cpp gevrReloadListed) */
+            vr_log("online: hide games with button reload %s", VrMpHideButton ? "on" : "off");
+            break;
         case ROW_SPECTATORS: VrMpAllowSpectators = !VrMpAllowSpectators; break;
         case ROW_SERVERS:
             VrMpServerFilter = onlineCycle(VrMpServerFilter >= 0 && VrMpServerFilter < 3 ? VrMpServerFilter : 0, dir, 3);
@@ -690,6 +750,18 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
         case ROW_FACE_SEAT:
             s_faceSeat = onlineCycle(s_faceSeat, dir, 4);
             return 1;
+        case ROW_FACE_CHR:
+        {
+            const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+            const s32 chr = onlineCycle(onlineSeatChr(seat), dir, netCharacterCount());
+
+            if (seat == 0) VrMpChr = chr;
+            else VrGuestChr[seat - 1] = chr;
+            vrSettingsSave();
+            vrSyncGuestSeatConfigs();   /* a guest's seat takes it when they join */
+            vr_log("face: player %d's character is %s", seat + 1, netCharacterName(chr));
+            return 1;
+        }
         case ROW_FACE_HEAD:
         case ROW_FACE_OUTFIT:
         {
@@ -730,6 +802,7 @@ static void onlineOpenSheet(s32 sheet)
     if (sheet != s_sheet) s_back[sheet] = s_sheet;   /* PREVIOUS comes back here (Coop's Open Games: to Coop) */
     s_sheet = sheet;
     s_cursor[sheet] = 0;
+    s_page[sheet] = 0;
     s_pointerRow = -1;
     if (sheet == ONLINE_LIST) gevrOnlineListRefresh();
     if (sheet == ONLINE_ADDRESS && s_address[0] == '\0' && gevrOnlineRecentGet(0, s_address, sizeof(s_address)))
@@ -873,6 +946,13 @@ static void onlineChoose(const OnlineRow *r)
             break;
         case ROW_CANCEL: gevrOnlineCancel(); break;
         case ROW_REFRESH: gevrOnlineListRefresh(); break;
+        case ROW_MORE:
+            /* the next page, the first after the last; the cursor on its first item */
+            s_page[s_sheet] = (s_page[s_sheet] + 1) % (s_pages[s_sheet] > 1 ? s_pages[s_sheet] : 1);
+            s_cursor[s_sheet] = s_pageTop[s_sheet];
+            s_pointerRow = -1;
+            vr_log("online: page %d of %d", (int)s_page[s_sheet] + 1, (int)s_pages[s_sheet]);
+            break;
         case ROW_JOIN:
         case ROW_WATCH:
             gevrOnlineJoinCode(s_code, r->id == ROW_WATCH);
@@ -882,7 +962,9 @@ static void onlineChoose(const OnlineRow *r)
             {
                 GevrOnlineGame g;
 
-                if (gevrOnlineGameGet(r->id, &g) && g.canJoin) gevrOnlineJoinGame(r->id, 0);
+                if (!gevrOnlineGameGet(r->id, &g)) mpwatchPlayBeep();
+                else if (g.canJoin) gevrOnlineJoinGame(r->id, 0);
+                else if (g.watchOnly && g.canWatch) gevrOnlineJoinGame(r->id, 1);   /* VR players only: watched */
                 else mpwatchPlayBeep();
             }
             else if (r->id >= ROW_RECENT)
@@ -900,7 +982,9 @@ static void onlineChoose(const OnlineRow *r)
             {
                 GevrOnlineGame g;
 
-                if (gevrOnlineLanGet(r->id - ROW_LANGAME, &g) && g.canJoin) gevrOnlineLanJoin(r->id - ROW_LANGAME, 0);
+                if (!gevrOnlineLanGet(r->id - ROW_LANGAME, &g)) mpwatchPlayBeep();
+                else if (g.canJoin) gevrOnlineLanJoin(r->id - ROW_LANGAME, 0);
+                else if (g.watchOnly && g.canWatch) gevrOnlineLanJoin(r->id - ROW_LANGAME, 1);
                 else mpwatchPlayBeep();
             }
             else
@@ -1083,7 +1167,6 @@ static s32 onlineFolderTick(void);
 /* the seat's character (VrMpChr, players 2 to 4's VrGuestChr) */
 static s32 onlineSeatChr(s32 seat)
 {
-    extern int VrMpChr, VrGuestChr[3];
     const s32 chr = seat == 0 ? VrMpChr : VrGuestChr[seat - 1];
 
     return chr >= 0 && chr < netCharacterCount() ? chr : 0;
@@ -1390,17 +1473,27 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
             if (g.otherCampaign >= 0)
                 snprintf(info, sizeof(info), "%s", g.canSwitch ? "Another campaign's: A restarts into it and joins"
                                                                : "Another campaign's: add its ROM in Options > Mods");
+            else if (g.watchOnly) snprintf(info, sizeof(info), "VR players only. A or START: Watch");
             else snprintf(info, sizeof(info), "%s%s%s  A: Join  START: Watch", g.dedicated ? "Server. " : "", g.note,
                           g.note[0] ? "." : "");
         }
     }
+    if (cursor < count && rows[cursor].id == ROW_MORE) snprintf(info, sizeof(info), "A: the next page.");
+    if ((s_sheet == ONLINE_LIST || s_sheet == ONLINE_LAN) && cursor < count
+        && (rows[cursor].id == ROW_HIDEFLAT || rows[cursor].id == ROW_HIDEBUTTON))
+        snprintf(info, sizeof(info), "%s", rows[cursor].id == ROW_HIDEFLAT ? "Only games where everyone plays in VR."
+                                                                          : "Only games where everyone reloads by hand.");
     if (s_sheet == ONLINE_LAN && cursor < count && rows[cursor].id >= ROW_LANGAME)
     {
         GevrOnlineGame g;
 
-        if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.note[0])
+        if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.watchOnly)
+            snprintf(info, sizeof(info), "VR players only. A or START: Watch");
+        else if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.note[0])
             snprintf(info, sizeof(info), "%s.  A: Join  START: Watch", g.note[0] == ',' ? g.note + 2 : g.note);
     }
+    if (s_sheet == ONLINE_FACE && cursor < count && rows[cursor].id == ROW_FACE_CHR && !s_photoPick && !s_photoNote[0])
+        snprintf(info, sizeof(info), "The character the head and outfit go over.");
     if (s_sheet == ONLINE_PICK && cursor < count)
     {
         /* Multiplayer's first page: what the row under the cursor is */

@@ -1,0 +1,223 @@
+"""Jobs the v0.5.34 launcher did that the Multiplayer folder (src/game/gevr_online.c) does
+again, played on the hidden PC build with a player's pad, against a fake lobby service
+that keeps the real one's rules (services/lobbies: a flat input class leaves out VR-only
+games and is refused their join):
+
+  1. Open Games' "Hide Button Reload" row: a saved On hides a game where someone reloads
+     with the button; the row turns it Off, the game shows, A joins it. LAN Games has the
+     same rows; a VR player also gets "Hide Flat Players" (MpHideFlat) on both.
+  2. A flat player's Open Games lists a VR-only game (asked with no input class, 255),
+     marked to watch only; A watches it, the join sent with no class, so the service
+     lets the watcher in (as the web page's Spectate did).
+  3. FACE's Character row: Player 2 chosen, Character stepped: Guest2Chr saved (the
+     launcher's guest table's), the seat's config handed on for their join.
+  7. Open Games pages its list (More, 16 games a page): forty games, the 33rd watched.
+Needs a PC build and the ROM, found as test_split_playtest.py finds them. Nothing goes
+online (127.0.0.1, GEVR_TEST_LOOPBACK).
+"""
+import http.server
+import json
+import re
+import shutil
+import sys
+import tempfile
+import threading
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from test_boot_straight import run
+from test_online_folder import FIRST, TO_FOLDER, TO_MULTIPLAYER, kill_copies, script
+from test_split_playtest import find_build, find_rom
+
+ROOT = Path(__file__).resolve().parents[2]
+# Open Games (the main sheet's third row), from Online's pages
+TO_LIST = TO_FOLDER + ['21000 pad dpdown 100', '21500 pad dpdown 100', '22300 pad a 100']
+
+
+class FakeLobby(http.server.BaseHTTPRequestHandler):
+    """the lobby service: the list of LOBBIES, a join answered; the real one's rules for
+    "VR players only" (a flat inputClass, 1 to 3: no VR-only game listed, its join refused)"""
+
+    LOBBIES = []
+    seen = []     # "METHOD path", every request
+    bodies = {}   # path: the JSON a POST sent
+
+    def reply(self, body, status=200):
+        data = body.encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    @staticmethod
+    def flat(value):
+        return value is not None and str(value) in ('1', '2', '3')
+
+    def do_GET(self):
+        FakeLobby.seen.append(f'{self.command} {self.path}')
+        query = parse_qs(urlparse(self.path).query)
+        flat = self.flat((query.get('inputClass') or [None])[0])
+        games = [g for g in FakeLobby.LOBBIES if not (g.get('vrOnly') and flat)]
+        self.reply(json.dumps({'lobbies': games}))
+
+    def do_POST(self):
+        FakeLobby.seen.append(f'{self.command} {self.path}')
+        raw = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        try:
+            body = json.loads(raw or b'{}')
+        except ValueError:
+            body = {}
+        FakeLobby.bodies[urlparse(self.path).path] = body
+        if self.path.endswith('/joins'):
+            code = urlparse(self.path).path.split('/')[-2]
+            game = next((g for g in FakeLobby.LOBBIES if g['code'] == code), None)
+            if game and game.get('vrOnly') and self.flat(body.get('inputClass')):
+                self.reply('{"error":"This game is for VR players only"}', 403)
+            else:
+                self.reply('{"id":"j1","joinToken":"t1"}')
+        elif self.path.endswith('/quickplay'):
+            self.reply('{"action":"host"}')
+        else:
+            self.reply('{}')
+
+    do_PUT = do_POST
+    do_DELETE = do_GET
+
+    def log_message(self, *args):
+        pass
+
+
+class QuietServer(http.server.ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        pass
+
+
+def fake_lobby():
+    server = QuietServer(('127.0.0.1', 0), FakeLobby)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, {'GEVR_LOBBY_URL': f'http://127.0.0.1:{server.server_address[1]}/v1/lobbies'}
+
+
+def game(code, **extra):
+    return dict({'code': code, 'name': code.title(), 'stage': 0, 'weapons': 0, 'players': 1, 'maxPlayers': 8,
+                 'phase': 'waiting'}, **extra)
+
+
+def own(folder, name):
+    p = Path(folder) / name
+    return p.read_text(errors='replace') if p.exists() else ''
+
+
+def start(lobbies):
+    FakeLobby.LOBBIES = lobbies
+    FakeLobby.seen.clear()
+    FakeLobby.bodies.clear()
+
+
+def filters(build, rom, folder, lobby):
+    """1. Hide Button Reload: saved On, the button game hidden; the row turns it Off, A joins it"""
+    start([game('BUTTON01', buttonPlayers=2)])
+    lines = TO_LIST + ['25000 pad dpdown 100', '26000 pad a 100', '27500 pad dpdown 100', '28500 pad a 100', '32000 quit']
+    code, log = run(build, rom, folder, script(lines), {'goldeneye-vr.ini': '[VR]\nFrameRate=60\nMpHideButton=1\n'},
+                    env_extra=lobby)
+    vr = own(folder, 'vr_debug.txt')
+    assert 'online: hide games with button reload off' in vr, f'the row did not turn it off (exit {code})'
+    assert re.search(r'^MpHideButton=0$', own(folder, 'goldeneye-vr.ini'), re.M), 'MpHideButton=0 not saved'
+    assert 'POST /v1/lobbies/BUTTON01/joins' in FakeLobby.seen, f'the shown game was not joined: {FakeLobby.seen}'
+    # the VR player's other box, and LAN Games' rows (a flat PC has neither the VR row nor a LAN game here)
+    source = (ROOT / 'src/game/gevr_online.c').read_text(encoding='utf-8')
+    rows = source[source.index('static void onlineFilterRows'):]
+    rows = rows[:rows.index('\n}\n')]
+    assert re.search(r'if \(gevrOnlineLocalPlaysVr\(\)\) add\(rows, n, ROW_HIDEFLAT', rows), 'no VR-only Hide Flat Players row'
+    for sheet in ('ONLINE_LIST', 'ONLINE_LAN'):
+        case = source[source.index(f'case {sheet}:', source.index('static s32 onlineRows')):]
+        case = case[:case.index('break;')]
+        assert 'onlineFilterRows(rows, &n);' in case, f'{sheet} has no filter rows'
+    return 'the saved filter shown and turned off, the game joined; the VR row and LAN Games have them'
+
+
+def watch_vr_only(build, rom, folder, lobby):
+    """2. a VR-only game on a flat PC: listed, A watches it, the join not refused"""
+    start([game('VRONLY01', vrOnly=True)])
+    lines = TO_LIST + ['25000 pad dpdown 100', '25500 pad dpdown 100', '26500 pad a 100', '31000 quit']
+    code, log = run(build, rom, folder, script(lines), env_extra=lobby)
+    lists = [r for r in FakeLobby.seen if r.startswith('GET /v1/lobbies?')]
+    assert lists and all('inputClass=255' in r for r in lists), f'the list asked as a flat player: {lists}'
+    assert 'online: watch VRONLY01' in log, f'A did not watch the VR-only game (exit {code}): {FakeLobby.seen}'
+    body = FakeLobby.bodies.get('/v1/lobbies/VRONLY01/joins')
+    assert body is not None and not FakeLobby.flat(body.get('inputClass')), f'the watch join sent a flat class: {body}'
+    return 'listed to a flat player, A watches it, the service lets the watcher in'
+
+
+def guest_character(build, rom, folder):
+    """3. FACE: Player 2, then Character stepped: saved as Guest2Chr"""
+    face = FIRST['practice'] + (FIRST['practice'] - FIRST['names'])   # the first page's sixth row
+    # FACE's rows (window thousandths): Player the first, Character the seventh (no photos: no Remove)
+    player, character = 383, 747
+    lines = TO_MULTIPLAYER + [f'18500 mouse 290 {face}', f'18800 mouse 291 {face + 1}', '19500 pad a 100',
+                              f'21000 mouse 290 {player}', f'21300 mouse 291 {player + 1}', '22000 pad dpright 100',
+                              f'23000 mouse 290 {character}', f'23300 mouse 291 {character + 1}', '24000 pad dpright 100',
+                              '25500 quit']
+    ini = '[VR]\nFrameRate=60\nGuest2Chr=1\n'
+    code, log = run(build, rom, folder, script(lines), {'goldeneye-vr.ini': ini})
+    vr = own(folder, 'vr_debug.txt')
+    assert "face: player 2's character is" in vr, f'no Character row stepped for player 2 (exit {code})'
+    saved = own(folder, 'goldeneye-vr.ini')
+    assert re.search(r'^Guest2Chr=2$', saved, re.M), 'Guest2Chr=2 not saved: ' + ' '.join(re.findall(r'Guest\dChr=\d+', saved))
+    return "player 2's character chosen on FACE and saved"
+
+
+def paging(build, rom, folder, lobby):
+    """7. forty open games: More pages through them, the 33rd watched from page 3"""
+    start([game(f'GAME{k:04d}') for k in range(1, 41)])
+    # rows: Servers, Hide Button Reload, a page of 16 games, More, Refresh, then the START tab:
+    # up three is More; A pages on (the cursor on the page's first game); up five is More again
+    ups = [f'{25000 + 400 * k} pad dpup 100' for k in range(3)]
+    ups2 = [f'{28000 + 400 * k} pad dpup 100' for k in range(5)]
+    lines = TO_LIST + ups + ['26500 pad a 100'] + ups2 + ['30500 pad a 100', '32000 pad start 100', '36000 quit']
+    code, log = run(build, rom, folder, script(lines), env_extra=lobby)
+    vr = own(folder, 'vr_debug.txt')
+    assert 'online: page 2 of 3' in vr and 'online: page 3 of 3' in vr, f'More did not page on (exit {code})'
+    assert 'online: watch GAME0033' in log, 'the 33rd game was not watched: ' + ' | '.join(
+        l for l in log.splitlines() if 'online: watch' in l or 'online: join' in l)
+    assert 'POST /v1/lobbies/GAME0033/joins' in FakeLobby.seen, f'no join asked for it: {FakeLobby.seen}'
+    return 'every open game reachable: More to page 3, its first game (the 33rd) watched'
+
+
+def main():
+    build, rom = find_build(), find_rom()
+    if not build or not rom:
+        print('SKIP: needs a PC build and the ROM (GEVR_PC_BUILD, GEVR_GE_ROM)')
+        return 0
+    temp = Path(tempfile.mkdtemp(prefix='gevr-mpfolder-'))
+    failed = []
+
+    def check(name, fn, *args):
+        try:
+            detail = fn(*args)
+            print(f'PASS {name}. {detail}', flush=True)
+        except AssertionError as e:
+            print(f'FAIL {name}. {e}', flush=True)
+            failed.append(name)
+        finally:
+            kill_copies(temp)
+
+    server, lobby = fake_lobby()
+    try:
+        check('1', filters, build, rom, temp / 'filters', lobby)
+        check('2', watch_vr_only, build, rom, temp / 'vronly', lobby)
+        check('3', guest_character, build, rom, temp / 'guestchr')
+        check('7', paging, build, rom, temp / 'paging', lobby)
+    finally:
+        server.shutdown()
+    if failed:
+        print(f'run folders kept: {temp}')
+    else:
+        shutil.rmtree(temp, ignore_errors=True)
+    print('FAIL' if failed else 'PASS: the Multiplayer folder does the launcher\'s jobs again')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -127,7 +127,8 @@ PRACTICE = TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["practice"]}', f'18800 mou
 DOWN = ['21000 pad dpdown 100', '21500 pad dpdown 100', '22000 pad dpdown 100', '22500 pad dpdown 100']
 ADDRESS = TO_FOLDER + DOWN + ['23000 pad dpdown 100', '23800 pad a 100', '25000 pad a 100', '26000 text 127.0.0.1',
                               '26500 key Return 100', '40000 quit']
-LAN = TO_FOLDER + DOWN + ['23800 pad a 100', '30000 shot lan', '30500 pad a 100', '42000 quit']
+# LAN Games: the first game is under the Hide Button Reload row (a flat game's one filter row)
+LAN = TO_FOLDER + DOWN + ['23800 pad a 100', '30000 shot lan', '30300 pad dpdown 100', '30800 pad a 100', '42000 quit']
 JOINED = 'net: Connected! Assigned local slot'
 # Quick Play (the main sheet's first row) and B at once: Cancel; a code's Return, then B
 # twice (the code's sheet, then Cancel on the main one)
@@ -221,9 +222,9 @@ def find_gf():
     return None
 
 
-# Open Games (the main sheet's third row), then the first game (below Servers) and A
+# Open Games (the main sheet's third row), then the first game (below Servers and Hide Button Reload) and A
 OTHER = TO_FOLDER + ['21000 pad dpdown 100', '21500 pad dpdown 100', '22300 pad a 100', '25000 pad dpdown 100',
-                     '26000 pad a 100', '45000 quit']
+                     '25500 pad dpdown 100', '26000 pad a 100', '45000 quit']
 
 
 def kill_copies(folder):
