@@ -3423,7 +3423,9 @@ static void gevrCampaignRow(Uint32 now, const ImVec4 &gold, const ImVec4 &bad)
     ImGui::TextColored(gold, "CAMPAIGN");
     ImGui::SameLine();
     int chosen = gevrCampaignChosen();
-    gevrCampaignAction(gevrCampaignCombo(&chosen, installed, netIsActive(), ImGui::GetFontSize() * 16.0f), chosen);
+    // the combo writes chosen: its own statement, so the action reads the new value
+    const int action = gevrCampaignCombo(&chosen, installed, netIsActive(), ImGui::GetFontSize() * 16.0f);
+    gevrCampaignAction(action, chosen);
     const std::string &news = !c.gfNote.empty() ? c.gfNote : !c.tndNote.empty() ? c.tndNote
                             : !c.mirrorNote.empty() ? c.mirrorNote : c.marioNote;
     if (!news.empty()) {
