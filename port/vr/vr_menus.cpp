@@ -3480,6 +3480,13 @@ static void gevrBootChoiceRemember()
     s_gameBooted = true;
 }
 
+#ifdef GEVR_FLAT
+/* Options' Keyboard & mouse and Gamepad pages' binds (their capture ends with the
+ * page: gevrOptionsKeybindFrameEnd, called by the panel every frame, drawn or closed) */
+static GevrKeybindUiState s_kbUi;
+void gevrOptionsKeybindFrameEnd() { gevrKeybindFrameEnd(gevrKeybindLive(), s_kbUi); }
+#endif
+
 /*
  * The launcher's pages but Online (docs/in-game-launcher.md): the launcher's
  * tabs draw them, and Options in the game (the in-game panel at the title,
@@ -3595,7 +3602,6 @@ static void gevrOptionsPage(int tab, int sub, Uint32 now, const ImVec4 &gold, co
         }
 #ifdef GEVR_FLAT
         {
-            static GevrKeybindUiState s_kbUi;
             const GevrKeybindApi kbApi = gevrKeybindLive();
             if (sub == GEVR_LSUB_KBM) {
                 gevrDrawKbmPage(kbApi, s_kbUi, VrCampaign);

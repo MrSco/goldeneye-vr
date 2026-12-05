@@ -65,6 +65,9 @@ GevrPanelUi panelUi;
 GevrFriendsUiState friendsUi;
 #ifdef GEVR_FLAT
 GevrKeybindUiState keybindUi;
+}
+void gevrOptionsKeybindFrameEnd();   // vr_menus.cpp: Options' binds pages' capture
+namespace {
 /* the pause has room for one binds table: the spectator's while watching a match (docs/spectator.md) */
 extern "C" int gevrSpecActive(void);
 void drawPauseKbm() {
@@ -185,6 +188,7 @@ extern "C" void gevrNativePauseRender(void) {
         if(wasOpen){
 #ifdef GEVR_FLAT
             gevrKeybindCancelCapture(gevrKeybindLive(), keybindUi);
+            gevrOptionsKeybindFrameEnd();
 #endif
             vr_screen_set_width_scale(1.0f);gevrTextInputEnd();
         }   /* the game's own screen is 4:3 */
@@ -324,6 +328,11 @@ extern "C" void gevrNativePauseRender(void) {
         ImGui::GetForegroundDrawList()->AddCircleFilled(io.MousePos,8,IM_COL32(255,214,120,255));
         ImGui::GetForegroundDrawList()->AddCircle(io.MousePos,11,IM_COL32(255,255,255,255));
     }
+#endif
+#ifdef GEVR_FLAT
+    /* a binds page not drawn this frame (another tab, another window) ends its capture */
+    gevrKeybindFrameEnd(gevrKeybindLive(), keybindUi);
+    gevrOptionsKeybindFrameEnd();
 #endif
     ImGui::Render();gevrTextInputShow(io);glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);glViewport(0,0,canvasW,kGevrSurfaceH);glDisable(GL_SCISSOR_TEST);
     glClearColor(.06f,.06f,.06f,1);glClear(GL_COLOR_BUFFER_BIT);ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());

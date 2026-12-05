@@ -116,6 +116,7 @@ struct GevrKeybindUiState {
      * table); the in-game pause, which has room for one, the one for what is being done
      * (gevrKeybindSpectatorOnly: watching a match) */
     int tables = GEVR_KEYBIND_TABLES_BOTH;
+    bool drawn = false;   // its page drew this frame (gevrKeybindFrameEnd)
 };
 
 // Campaign-aware game action labels (GE, Goldfinger 64, TND, Mirror, Mario).
@@ -241,6 +242,16 @@ inline void gevrKeybindCancelCapture(const GevrKeybindApi &api, GevrKeybindUiSta
         if (api.setCapture) api.setCapture(false);
         if (api.clearLastKey) api.clearLastKey();
     }
+}
+
+// A capture belongs to the page that started it: the page marks its state drawn each
+// frame (gevrDrawKbmPage, gevrDrawGamepadPage) and the state's owner calls this once a
+// frame after drawing, and every frame its window is closed. A frame without the page
+// (the window closed, another tab or page) ends the capture, which would otherwise eat
+// the input or bind the next key to the unfinished edit.
+inline void gevrKeybindFrameEnd(const GevrKeybindApi &api, GevrKeybindUiState &ui) {
+    if (!ui.drawn) gevrKeybindCancelCapture(api, ui);
+    ui.drawn = false;
 }
 
 // Poll for a captured key/button/wheel while capture mode is active.
@@ -460,6 +471,7 @@ inline void gevrDrawBindTable(const char *id, const GevrKeybindApi &api, GevrKey
 
 // Keyboard & mouse page: mouse settings (and Restart) + 16-action bind table (no scrolling).
 inline void gevrDrawKbmPage(const GevrKeybindApi &api, GevrKeybindUiState &ui, int campaign) {
+    ui.drawn = true;
     float mx = 2.5f, my = 2.5f;
     if (api.getMouseSpeed) api.getMouseSpeed(&mx, &my);
     bool invertY = my < 0.0f;
@@ -596,6 +608,7 @@ inline void gevrDrawSpectatorBinds(const GevrKeybindApi &api, GevrKeybindUiState
 
 // Gamepad page: stick deadzones/scales, swap sticks, vibration, look & trigger feedback + pad bind table.
 inline void gevrDrawGamepadPage(const GevrKeybindApi &api, GevrKeybindUiState &ui, int campaign) {
+    ui.drawn = true;
     const ImGuiStyle &style = ImGui::GetStyle();
     bool swapped = api.getSwapSticks ? (api.getSwapSticks() == 0) : false;   // default 1 = L move / R look
     float moveDz = api.getMoveDeadzone ? api.getMoveDeadzone() : 0.125f;
