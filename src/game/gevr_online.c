@@ -443,6 +443,18 @@ static void onlineFaceSet(s32 sheet, s32 value)
     vrSettingsSave();
 }
 
+/* A listed game's row value, GE32's "Ops CTF Streets 0/16" past the name: the mode in a few
+ * letters, the map, the count (an older host's row: the map and the set, as before) */
+static void onlineGameValue(char *out, s32 size, const GevrOnlineGame *g)
+{
+    const char *watch = g->watchOnly ? "Watch, " : "";
+
+    if (g->map[0])
+        snprintf(out, size, "%s%s%s%s %d/%d", watch, g->mode, g->mode[0] ? " " : "", g->map, g->players, g->maxPlayers);
+    else
+        snprintf(out, size, "%s%d/%d %s", watch, g->players, g->maxPlayers, g->where);
+}
+
 static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info, s32 infosize)
 {
     const s32 joining = gevrOnlineJoining();
@@ -727,7 +739,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 char value[48];
 
                 if (!gevrOnlineGameGet(i, &g)) continue;
-                snprintf(value, sizeof(value), "%s%d/%d %s", g.watchOnly ? "Watch only, " : "", g.players, g.maxPlayers, g.where);
+                onlineGameValue(value, sizeof(value), &g);
                 add(rows, &n, i, g.name, value, !g.canJoin && !g.canWatch, 0);
             }
             onlineMoreRow(rows, &n, sheet);
@@ -759,7 +771,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 char value[48];
 
                 if (!gevrOnlineLanGet(i, &g)) continue;
-                snprintf(value, sizeof(value), "%s%d/%d %s", g.watchOnly ? "Watch only, " : "", g.players, g.maxPlayers, g.where);
+                onlineGameValue(value, sizeof(value), &g);
                 add(rows, &n, ROW_LANGAME + i, g.name, value, !g.canJoin && !g.canWatch, 0);
             }
             onlineMoreRow(rows, &n, sheet);
@@ -1662,8 +1674,8 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
                 snprintf(info, sizeof(info), "%s", g.canSwitch ? "Another campaign's: A restarts into it and joins"
                                                                : "Another campaign's: add its ROM in Options > Mods");
             else if (g.watchOnly) snprintf(info, sizeof(info), "%s. A or START: Watch", onlineWatchOnlyWhy(g.watchOnly));
-            else snprintf(info, sizeof(info), "%s%s%s  A: Join  START: Watch", g.dedicated ? "Server. " : "", g.note,
-                          g.note[0] ? "." : "");
+            else snprintf(info, sizeof(info), "%s%s%s%s%s  A: Join  START: Watch", g.weapons, g.weapons[0] ? ". " : "",
+                          g.dedicated ? "Server. " : "", g.note, g.note[0] ? "." : "");
         }
     }
     if (cursor < count && rows[cursor].id == ROW_MORE) snprintf(info, sizeof(info), "A: the next page.");
@@ -1685,8 +1697,9 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
 
         if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.watchOnly)
             snprintf(info, sizeof(info), "%s. A or START: Watch", onlineWatchOnlyWhy(g.watchOnly));
-        else if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.note[0])
-            snprintf(info, sizeof(info), "%s.  A: Join  START: Watch", g.note[0] == ',' ? g.note + 2 : g.note);
+        else if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && (g.note[0] || g.weapons[0]))
+            snprintf(info, sizeof(info), "%s%s%s%s  A: Join  START: Watch", g.weapons, g.weapons[0] && g.note[0] ? ". " : "",
+                     g.note[0] == ',' ? g.note + 2 : g.note, g.weapons[0] || g.note[0] ? "." : "");
     }
     if (s_sheet == ONLINE_FACE && cursor < count && rows[cursor].id == ROW_FACE_CHR && !s_photoPick && !s_photoNote[0])
         snprintf(info, sizeof(info), "The character the head and outfit go over.");

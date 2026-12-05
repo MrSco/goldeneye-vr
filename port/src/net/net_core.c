@@ -1802,6 +1802,13 @@ uint8_t netGetLobbyWeaponSet(void) {
     return c->mode == NET_MODE_COOP ? c->difficulty : c->mode == NET_MODE_HORDE ? c->stage : c->weapon_set;
 }
 
+/* a deathmatch's scenario for the lists (the "match" command, the LAN beacon's tail); 0xFF co-op
+ * and Horde, whose stage byte says their mode */
+uint8_t netGetLobbyScenario(void) {
+    const NetMatchConfig *c = netListedConfig();
+    return c->mode == NET_MODE_DEATHMATCH ? c->scenario : 0xFF;
+}
+
 /* gevr_horde.c: the run's first wave, from the latched round's config. */
 unsigned netHordeStartWave(void) {
     unsigned wave = s_round.config.horde_start_wave;

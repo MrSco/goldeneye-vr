@@ -88,6 +88,7 @@ const char *netWeaponSetName(int idx);
  * Game and Oddjob Hats (net_rules.h) */
 int netScenarioCount(void);
 const char *netScenarioName(int idx);
+const char *netScenarioShortName(int idx);   /* "CTF", "DM": a games list's row */
 
 /* Game lengths: front.c multi_game_lengths, 0 unlimited .. 7 last one standing */
 int netGameLengthCount(void);

@@ -190,6 +190,13 @@ const char *netWeaponSetName(int idx) { return idx >= 0 && idx < COUNT(s_weapon_
 
 int netScenarioCount(void) { return COUNT(s_scenarios); }
 const char *netScenarioName(int idx) { return idx >= 0 && idx < COUNT(s_scenarios) ? s_scenarios[idx] : ""; }
+/* a scenario in a few letters, for a games list's row (GE32's "Ops CTF Streets 0/16") */
+const char *netScenarioShortName(int idx) {
+    static const char *const names[] = { "DM", "YOLT", "Flag Tag", "Golden Gun", "LTK", "2v2", "3v1", "2v1", "3v3", "4v4",
+                                         "Gun Game", "Hats", "Catch", "CTF", "S&D" };
+    _Static_assert(COUNT(names) == COUNT(s_scenarios), "a short name for every scenario");
+    return idx >= 0 && idx < COUNT(names) ? names[idx] : "";
+}
 
 int netGameLengthCount(void) { return COUNT(s_lengths); }
 const char *netGameLengthName(int idx) { return idx >= 0 && idx < COUNT(s_lengths) ? s_lengths[idx] : ""; }

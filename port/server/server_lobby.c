@@ -273,6 +273,9 @@ void serverLobbyTick(void)
 			/* "Allow spectators" (vr_menus.cpp gevrLobbySpectatorsCommand): Watch offered only where taken */
 			snprintf(line, sizeof(line), "spectators|%d", VrMpAllowSpectators ? 1 : 0);
 			lobbyCommand(line);
+			/* the game as it is now (vr_menus.cpp gevrLobbyMatchCommand): the list's mode and map */
+			snprintf(line, sizeof(line), "match|%d|%d|%d", netGetLobbyStage(), netGetLobbyWeaponSet(), netGetLobbyScenario());
+			lobbyCommand(line);
 			const int flat = netGetFlatPlayerCount();
 			/* "VR players only" and how many play flat, as the launcher's heartbeat */
 			snprintf(line, sizeof(line), "refresh|%d|%d|%d|%d|%d", players, players < max ? 1 : 0, max,

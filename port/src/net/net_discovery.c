@@ -73,6 +73,14 @@ typedef struct {
     uint8_t spectators_tag;
     uint8_t spectators;
 } NetDiscoveryBeaconSpectators;
+/* Additive, no bump: after the spectators tail, a deathmatch's scenario, for the list's mode
+ * column (GE32's "Ops CTF Streets 0/16"); 0xFF co-op and Horde. An older build reads up to the above. */
+#define NET_BEACON_SCENARIO_TAG 0x43u   /* 'C' */
+typedef struct {
+    NetDiscoveryBeaconSpectators spectators;
+    uint8_t scenario_tag;
+    uint8_t scenario;
+} NetDiscoveryBeaconScenario;
 #pragma pack(pop)
 
 extern int VrMpVrOnly;   /* the host's "VR players only" (vr_settings_defaults.c) */
@@ -217,6 +225,10 @@ void netDiscoveryUpdate(uint32_t current_time_ms) {
         sentAll.reload = sentReload;
         sentAll.spectators_tag = NET_BEACON_SPECTATORS_TAG;
         sentAll.spectators = VrMpAllowSpectators ? 1 : 0;
+        NetDiscoveryBeaconScenario sentScenario;
+        sentScenario.spectators = sentAll;
+        sentScenario.scenario_tag = NET_BEACON_SCENARIO_TAG;
+        sentScenario.scenario = netGetLobbyScenario();
         
         struct sockaddr_in broadcast_addr;
         memset(&broadcast_addr, 0, sizeof(broadcast_addr));
@@ -224,10 +236,10 @@ void netDiscoveryUpdate(uint32_t current_time_ms) {
         broadcast_addr.sin_port = htons(GEVR_DISCOVERY_PORT);
         broadcast_addr.sin_addr.s_addr = INADDR_BROADCAST;
         
-        sendto(s_disc_socket, (const char *)&sentAll, sizeof(sentAll), 0,
+        sendto(s_disc_socket, (const char *)&sentScenario, sizeof(sentScenario), 0,
                (struct sockaddr *)&broadcast_addr, sizeof(broadcast_addr));
         if (s_also_to.sin_family == AF_INET) {
-            sendto(s_disc_socket, (const char *)&sentAll, sizeof(sentAll), 0,
+            sendto(s_disc_socket, (const char *)&sentScenario, sizeof(sentScenario), 0,
                    (struct sockaddr *)&s_also_to, sizeof(s_also_to));
         }
     }
@@ -296,6 +308,11 @@ void netDiscoveryUpdate(uint32_t current_time_ms) {
                 } else {
                     srv->spectators = 0xFF;   /* an older host: not said */
                 }
+                if (bytes >= (int)sizeof(NetDiscoveryBeaconScenario) &&
+                    ((const NetDiscoveryBeaconScenario *)buffer)->scenario_tag == NET_BEACON_SCENARIO_TAG)
+                    srv->scenario = ((const NetDiscoveryBeaconScenario *)buffer)->scenario;
+                else
+                    srv->scenario = 0xFF;   /* an older host: not said */
                 srv->last_seen_ms = current_time_ms;
             }
         }
