@@ -4568,6 +4568,10 @@ void gevrMrStageReset(void)
 {
     if (vr_mr_room_actor_count() > 0) vr_mr_room_clear();
     gevrHouseFiguresForget();
+    {
+        extern void gevrHouseLevelStageGone(void);
+        gevrHouseLevelStageGone();
+    }
     sysLogPrintf(LOG_NOTE, "figures: the stage's figures forgotten for the new load");
 }
 

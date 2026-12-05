@@ -16,6 +16,7 @@ static GevrHouse s_chosen;
 static int s_isChosen;
 static GevrHouseFrame s_chosenFrame;   /* the play space it was scanned in (gevr_house.h) */
 static int s_figures;                  /* the Diorama's figures' room, GEVR_HOUSE_FIGURE_CM */
+static int s_stageSolo;                /* a solo stage is loaded (the figures' room can go in) */
 
 /* this load's */
 static float s_levelScale;
@@ -191,6 +192,7 @@ void gevrHouseLevelPrepare(float levelScale, int bgRooms)
     const GevrHouse *want = NULL;
     houseArgs();
     s_figures = 0;
+    s_stageSolo = !netIsActive() && !netHordeActive();
     /* a "Your House" Horde round; outside Horde, --house puts every stage in it (tests) */
     if (netRoundHouse()) {
         want = houseSource();
@@ -314,6 +316,10 @@ int gevrHouseLevelLoaded(void) { return s_loaded; }
 void gevrHouseLevelFromPlay(const float play[3], float house[3]) { gevrHousePlayToScan(&s_chosenFrame, play, house); }
 void gevrHouseLevelToPlay(const float house[3], float play[3]) { gevrHouseScanToPlay(&s_chosenFrame, house, play); }
 int gevrHouseLevelFigures(void) { return s_loaded && s_figures; }
+/* the figures' room goes in as a stage loads: a Diorama turned on mid-mission plucks only after a
+ * restart, which its toast says (review, 2026-12-05: it silently plucked nothing) */
+int gevrHouseLevelPluckAfterRestart(void) { return s_stageSolo && !gevrHouseLevelFigures(); }
+void gevrHouseLevelStageGone(void) { s_stageSolo = 0; }
 float gevrHouseLevelYawFromPlay(void) { return gevrHousePlayToScanYaw(&s_chosenFrame); }
 int gevrHouseRoundLive(void) { return s_loaded && netRoundHouse(); }
 int gevrHouseLevelIsRoom(int room)
