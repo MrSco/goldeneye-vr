@@ -49,6 +49,7 @@ extern int VrDismemberment;
 extern float VrDismemberDamage;
 extern int VrDismemberChance;
 extern int VrMicMuted;
+extern int VrVoiceTalk;        // Talk: 0 open mic, 1 push to talk, 2 toggle (net_voice.c)
 extern float VrMasterVolume;   // the whole output, 0..1, under audio.c's fixed headroom
 extern float VrMusicVolume;
 extern float VrVoiceVolume;

@@ -163,8 +163,8 @@ int main() {
             int ids[48];
             const int n = rows.sectionRows(tab, GEVR_SET_INGAME, ids, 48);
             std::snprintf(what, sizeof(what), "%s: its rows (%d)", state, n);
-            /* Rules: mpmenu.c's 8 less its three fun copies, and the table's seven fun rows; Audio: the table's five */
-            settingsFitFail(n == (tab == GEVR_PAUSE_RULES ? 5 + 7 : tab == GEVR_PAUSE_PLAYER ? 4 : 5), what);
+            /* Rules: mpmenu.c's 8 less its three fun copies, and the table's seven fun rows; Audio: the table's six (Talk) */
+            settingsFitFail(n == (tab == GEVR_PAUSE_RULES ? 5 + 7 : tab == GEVR_PAUSE_PLAYER ? 4 : 6), what);
             online++;
         }
     }

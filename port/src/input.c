@@ -603,7 +603,8 @@ static const char *ckNames[CK_TOTAL_COUNT] = {
         "SPEC_PREV",
         "SPEC_BACK",
         "SPEC_HUD",
-        "SPEC_FLOOR"
+        "SPEC_FLOOR",
+        "TALK"
 };
 
 static const char *vkPunctNames[] = {
@@ -718,6 +719,9 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
             { CK_SPEC_BACK,     SDL_SCANCODE_BACKSPACE, VK_MOUSE_X1      },
             { CK_SPEC_HUD,      SDL_SCANCODE_H,      0                   },
             { CK_SPEC_FLOOR,    SDL_SCANCODE_F,      0                   },
+            /* voice chat: read playing and watching, so free in both tables (V is the spectator's;
+             * port/tests/test_talk_binds.py checks every platform's defaults) */
+            { CK_TALK,          SDL_SCANCODE_T,      0                   },
     };
 
     static const u32 pcjoybinds[][2] = {
@@ -766,7 +770,8 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
             { CK_STICK_YPOS,    SDL_SCANCODE_UP,     0                   },
             { CK_4000,          SDL_SCANCODE_LSHIFT, 0                   },
             { CK_2000,          SDL_SCANCODE_LCTRL,  0                   },
-            { CK_RESTART,       SDL_SCANCODE_BACKSPACE, 0                }
+            { CK_RESTART,       SDL_SCANCODE_BACKSPACE, 0                },
+            { CK_TALK,          SDL_SCANCODE_T,      0                   }
     };
 
     static const u32 pcjoybinds[][2] = {
@@ -2515,6 +2520,28 @@ static inline s32 inputBindPressed(const s32 idx, const u32 ck)
         }
     }
     return 0;
+}
+
+/*
+ * Talk (net_voice.c, Options > Voice): the binding held this frame, on any of this
+ * machine's devices (one mic for the couch). Not while a text box takes the keys or
+ * a binds page waits for one.
+ */
+static void inputTalkTick(void)
+{
+    extern void netVoiceSetTalk(int held);
+    s32 held = 0;
+    if (!textInput && !inputIsBindingCapture()) {
+        for (s32 k = 0; k < INPUT_MAX_CONTROLLERS && !held; ++k) {
+            held = inputBindPressed(k, CK_TALK);
+        }
+    }
+    {
+        static s32 was;
+        if (held != was) sysLogPrintf(LOG_NOTE, "input: talk %s", held ? "held" : "let go");
+        was = held;
+    }
+    netVoiceSetTalk(held);
 }
 
 static inline s32 inputAxisScale(s32 x, const s32 deadzone, const f32 scale)
@@ -4673,6 +4700,7 @@ void inputUpdate(void)
         pcTestInputFrame(&dx, &dy, &b, &lock);
     }
 #endif
+    inputTalkTick();
 }
 
 s32 inputControllerConnected(s32 idx)

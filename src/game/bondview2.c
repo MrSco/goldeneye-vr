@@ -25064,7 +25064,9 @@ Gfx *maybe_mp_interface(Gfx *gdl)
     PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
     {
         extern Gfx *gevrSpeedrunTimerRender(Gfx *gdl);   /* gevr_speedrun.c: the mission time, lower left */
+        extern Gfx *gevrTalkIndicatorRender(Gfx *gdl);   /* gevr_talk.c: push to talk's "talking", over it */
         gdl = gevrSpeedrunTimerRender(gdl);
+        gdl = gevrTalkIndicatorRender(gdl);
     }
 #endif
 #ifdef GEVR
