@@ -75,9 +75,10 @@ step 7). Next: the owner's test of the whole batch.
 (unpushed; docs/apple-watch.md): the HUD on a watch app inside the iOS app,
 Bond's Watch page, complications, taps, the Action Button for the in-game
 watch, a workout that keeps the phone's LAN relay up for a Quest/PC/TV game.
-Works on the simulators (iPhone direct; PC and Quest through the relay); the
-signed watch app is on the Ultra. Left: the iPhone half on hardware (the phone
-on the Mac's Wi-Fi).
+Works on the simulators (iPhone direct; PC and Quest through the relay) and
+on the owner's iPhone + Ultra (iPhone direct; PC through a locked phone's
+background relay). Left: the Quest on the real relay, taps and the Action
+Button by hand, the TestFlight profiles for the two watch ids.
 
 **Not headset-verified in 0.5.34:** the VR spectator's beam, statue hold and
 arms (the arm has one open pose, no grip curl; Bean's HD arm may keep the

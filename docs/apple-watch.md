@@ -154,9 +154,15 @@ profile for each of the two new ids. Those are for the release scripts.
   hidden PC game and the Quest (v0.6.0 batch + this branch) through the
   iPhone app's relay to the watch. The simulator's Bonjour record stays on
   the Mac, so a stand-in `dns-sd -R` record pointed the LAN at it.
-- Real watch: the signed development build (with the App Group) installs and
-  launches on the Ultra. The iPhone was out of reach that day, so the phone
-  half on hardware is still to do.
+- Hardware (2026-12-05, iPhone 16 Pro Max + Apple Watch Ultra, signed
+  development builds): the iPhone game in Dam to the watch directly (the
+  mission clock, PP7 and its ammo, the heart rate from the workout); the
+  hidden PC game through the relay of a locked iPhone, whose app HealthKit
+  had started in the background for the watch's workout (found in 0.5 s, the
+  watch turned to Bond's Watch at the level and back to standby after it).
+  With the workout ended, the suspended phone app's relay is silent, as
+  expected. The Quest on the real phone's relay is not run yet (the same LAN
+  way as the PC; on the simulators it worked).
 
 ## Not done
 
