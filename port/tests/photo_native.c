@@ -11,7 +11,17 @@
 #endif
 
 #include "gevr_photo.h"
+/* the module's decodes counted: a peer's photo is checked before any */
+#include "external/stb_image.h"
+static s32 s_decodes;
+static stbi_uc *countedLoad(const stbi_uc *b, int n, int *w, int *h, int *c, int r)
+{
+    s_decodes++;
+    return stbi_load_from_memory(b, n, w, h, c, r);
+}
+#define stbi_load_from_memory countedLoad
 #include "../src/gevr_photo.c"
+#undef stbi_load_from_memory
 /* the decoder, as ext_tex.c builds it in the game */
 #define STB_IMAGE_IMPLEMENTATION
 #include "external/stb_image.h"
@@ -142,6 +152,19 @@ int main(int argc, char **argv)
         }
         printf("decoded %dx%d\n", img.w, img.h);
         return gevrPngWrite(argv[3], img.rgba, img.w, img.h) ? 0 : 1;
+    }
+    if (argc == 4 && strcmp(argv[1], "peer") == 0)
+    {
+        /* a peer's packed photo as it arrived: set (1) or refused (0), and the decodes it took */
+        FILE *f = fopen(argv[2], "rb");
+        static u8 data[1 << 20];
+        const s32 size = f ? (s32)fread(data, 1, sizeof(data), f) : 0;
+        s32 set;
+
+        if (f) fclose(f);
+        set = gevrPhotoOtherSet(2, data, size, (u8)atoi(argv[3]));
+        printf("set=%d decodes=%d\n", set, s_decodes);
+        return set ? 0 : 1;
     }
     if (argc == 3 && strcmp(argv[1], "seat") == 0)
     {

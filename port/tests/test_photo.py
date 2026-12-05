@@ -78,6 +78,25 @@ def main():
         run = subprocess.run([str(exe), 'decode', str(bad), str(tmp / 'bad.png')], capture_output=True, text=True)
         check('decoding: not a picture is refused', run.returncode != 0)
 
+        # a peer's packed photo (gevrPhotoOtherSet): a 256x128 JPEG with halves 1..3 is set;
+        # anything else is refused from its header, before a decode (a huge one would
+        # take the memory and the time first)
+        def peer(name, img, fmt, halves, **kw):
+            path = tmp / name
+            img.save(path, fmt, **kw)
+            run = subprocess.run([str(exe), 'peer', str(path), str(halves)], capture_output=True, text=True)
+            return run.returncode == 0, run.stdout.strip(), path.stat().st_size
+        face = Image.new('RGB', (256, 128), (120, 80, 60))
+        ok, out, _ = peer('peer-ok.jpg', face, 'JPEG', 3, quality=85)
+        check('peer: a 256x128 JPEG is set', ok and 'decodes=1' in out, out)
+        ok, out, size = peer('peer-big.jpg', Image.new('RGB', (1024, 512), (120, 80, 60)), 'JPEG', 3, quality=30)
+        check('peer: a bigger JPEG is refused without decoding it', size <= 48 * 1024 and not ok and 'decodes=0' in out,
+              f'{out}, {size} bytes')
+        ok, out, _ = peer('peer.png', face, 'PNG', 3)
+        check('peer: a PNG is refused without decoding it', not ok and 'decodes=0' in out, out)
+        ok, out, _ = peer('peer-halves.jpg', face, 'JPEG', 7, quality=85)
+        check('peer: halves beyond the two are refused', not ok and 'decodes=0' in out, out)
+
         seat = tmp / 'save'
         seat.mkdir()
         run = subprocess.run([str(exe), 'seat', str(seat)], capture_output=True, text=True)

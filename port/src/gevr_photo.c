@@ -468,6 +468,17 @@ s32 gevrPhotoPack(s32 seat, u8 **data, s32 *size, u8 *halves)
     return 0;
 }
 
+s32 gevrPhotoPackValid(const u8 *data, s32 size, u8 halves)
+{
+    s32 w, h, comp;
+
+    /* the header's size before any decoding: a peer's picture of any size would be
+     * decoded whole (memory, time) only to be refused after */
+    return data && size > 3 && size <= GEVR_PHOTO_PACK_MAX && halves >= 1 && halves <= 3 &&
+           data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF &&
+           stbi_info_from_memory(data, size, &w, &h, &comp) && w == GEVR_PHOTO_W && h == GEVR_PHOTO_H;
+}
+
 s32 gevrPhotoOtherSet(s32 slot, const u8 *data, s32 size, u8 halves)
 {
     const s32 id = GEVR_PHOTO_OTHER(slot);
@@ -481,6 +492,12 @@ s32 gevrPhotoOtherSet(s32 slot, const u8 *data, s32 size, u8 halves)
         s_seat[id].has = 0;
         memset(s_seat[id].px, 0, sizeof(s_seat[id].px));
         return 1;
+    }
+    if (!gevrPhotoPackValid(data, size, halves))
+    {
+        sysLogPrintf(LOG_WARNING, "photo: slot %d's photos refused (%d bytes, not a %dx%d JPEG)", slot, size,
+                     GEVR_PHOTO_W, GEVR_PHOTO_H);
+        return 0;
     }
     px = stbi_load_from_memory(data, size, &w, &h, &comp, 4);
     if (!px || w != GEVR_PHOTO_W || h != GEVR_PHOTO_H)

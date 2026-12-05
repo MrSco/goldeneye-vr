@@ -7862,6 +7862,13 @@ static void netReceiveLobbyPhoto(ENetPeer *peer, int slot_id, const uint8_t *dat
     if (netIsHost() ? !netPeerOwnsSlot(peer, slot_id) : (peer != s_server_peer || netLocalSeatOfSlot(slot_id) >= 0)) return;
     const int r = netPhotoChunk(&s_photo[slot_id], id, total, offset, halves, bytes, len);
     if (r < 0) NET_ERR("photo: slot %d's chunk at %u refused", slot_id, (unsigned)offset);
+    if (r == 1 && s_photo[slot_id].id &&
+        !gevrPhotoPackValid(s_photo[slot_id].data, (s32)s_photo[slot_id].size, s_photo[slot_id].halves)) {
+        /* not a photo as gevrPhotoPack makes them: neither drawn nor kept to relay (the slot has none) */
+        NET_ERR("photo: slot %d's photo refused (%u bytes, halves %u)", slot_id, (unsigned)s_photo[slot_id].size,
+                (unsigned)s_photo[slot_id].halves);
+        netPhotoClear(&s_photo[slot_id]);
+    }
     if (r == 1) netPhotoApply(slot_id);
 }
 

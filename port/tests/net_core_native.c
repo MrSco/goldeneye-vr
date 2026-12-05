@@ -48,6 +48,8 @@ s32 gevrPhotoOtherSet(s32 slot,const u8 *data,s32 size,u8 halves) {
     return 1;
 }
 void gevrPhotoOthersClear(void) { photo_clears++; }
+static int photo_invalid;   /* gevrPhotoPackValid says no (the real one reads a JPEG's header) */
+s32 gevrPhotoPackValid(const u8 *data,s32 size,u8 halves) { return data && size>0 && halves>=1 && halves<=3 && !photo_invalid; }
 /* front.c's MP_handicap_table damage modifiers, filled from front.c by test_multiplayer.py */
 static const float s_mp_damage[11] = { /* MP_HANDICAP_TABLE */ };
 s32 player_handicap[MAX_PLAYER_COUNT];
@@ -1869,6 +1871,11 @@ EXPORT int test_core_photo(void) {
     CHECK(!photo_set_calls && s_photo[1].id);
     for(int i=0;i<3;i++) netReceiveLobbyPhoto(&host,3,photo_wire[i],photo_wire_size[i]);
     CHECK(photo_set_calls==1 && photo_set_slot==3 && photo_set_size==2500 && photo_set_halves==3 && photo_set_first==1);
+    /* one that is not a photo (gevrPhotoPackValid): not kept, the slot shown none */
+    photo_invalid=1;photo_set_calls=0;
+    for(int i=0;i<3;i++) netReceiveLobbyPhoto(&host,3,photo_wire[i],photo_wire_size[i]);
+    CHECK(!s_photo[3].id && !s_photo[3].data && photo_set_calls==1 && photo_set_slot==3 && photo_set_size==0);
+    photo_invalid=0;
     /* leaving forgets them all */
     photo_clears=0;netPhotoResetAll();CHECK(photo_clears==1 && !s_photo[3].id && !s_photo[1].id);
 
@@ -1911,6 +1918,12 @@ EXPORT int test_core_photo(void) {
     for(int i=0;i<3;i++) netReceiveLobbyPhoto(&joiner,1,photo_wire[i],photo_wire_size[i]);
     CHECK(s_photo[1].id && !photo_set_calls);
     photo_wires=0;netSyncLocalPhotos();CHECK(photo_wires==3 && photo_wire_peer[0]==&other);
+    /* the host keeps none to relay that is not a photo */
+    netPhotoResetAll();photo_invalid=1;
+    for(int i=0;i<3;i++) netReceiveLobbyPhoto(&joiner,1,photo_wire[i],photo_wire_size[i]);
+    CHECK(!s_photo[1].id);
+    photo_wires=0;netSyncLocalPhotos();CHECK(photo_wires==0);
+    photo_invalid=0;
     s_dedicated=false;sent_tap=NULL;memset(photo_shared,0,sizeof(photo_shared));netPhotoResetAll();
     s_client_peers[1]=s_client_peers[2]=NULL;
     return 0;
