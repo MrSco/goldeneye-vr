@@ -831,6 +831,14 @@
         } else if (initialWatchCode) {
             mod.ccall('gevrWebSetWatchCode', null, ['string'], [initialWatchCode]);
         }
+        // the link's code is the game's now: a restart's reload (a match left, web_launcher.cpp
+        // gevr_js_restart_page) must not offer it again. The other parameters stay (?env=).
+        if (urlParams.has('join') || urlParams.has('watch')) {
+            const kept = new URL(location.href);
+            kept.searchParams.delete('join');
+            kept.searchParams.delete('watch');
+            try { history.replaceState(history.state, '', kept.href); } catch (_e) {}
+        }
 
         appendLog('[web] calling main([])');
         mod.callMain([]);

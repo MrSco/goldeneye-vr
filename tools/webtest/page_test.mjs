@@ -12,6 +12,8 @@
 //   c. ?watch=CODE, the ROM kept from b (IndexedDB): PLAY is ready at once and the game
 //      watches that code ("online: watch CODE");
 //   d. no code: PLAY is just PLAY and the game joins nothing.
+//   b, c: once PLAY hands the code over, the address loses ?join= / ?watch= (and keeps
+//      the rest): a restart's reload (a match left) is plain PLAY, not the invite again.
 //   e. the page's lobby commands, against a fake lobby service here whose first join
 //      answers late: join A, leave (a cancel), join B. They run one at a time (B's
 //      requests after A's join answered), and only B's JOINED reaches the game, naming
@@ -120,6 +122,13 @@ try {
     await sleep(5000);
     await shot('2-join-in-game');
     check(errors(lines).length === 0, 'b. no page errors: ' + errors(lines).slice(0, 3).join(' | '));
+    const search = await page.evaluate(() => location.search);
+    check(!/[?&]join=/.test(search) && /[?&]env=/.test(search) && /[?&]debuglog=1/.test(search),
+      'b. the link\'s code handed over: the address keeps the rest, not ?join=: ' + search);
+    // leaving a match reloads the page (gevr_js_restart_page): PLAY, not the invite again
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForFunction(() => !/Checking/.test(document.getElementById('rom-status').textContent), { timeout: 60000 });
+    check(await label(page) === 'PLAY', 'b. a restart\'s reload: plain PLAY: ' + await label(page));
     await page.close();
   }
   // c
@@ -130,6 +139,8 @@ try {
     await press(page);
     check(await waitLine(/online: watch XYZ789/, 90000), 'c. the game watches it: ' +
       (lines.find((l) => /online: (join|watch)/.test(l)) || 'no watch'));
+    const watchSearch = await page.evaluate(() => location.search);
+    check(!/[?&]watch=/.test(watchSearch) && /[?&]env=/.test(watchSearch), 'c. and the address loses ?watch=: ' + watchSearch);
     check(await waitLine(/127\.0\.0\.1:9\/v1\/lobbies\/XYZ789/, 30000), 'c. and asks the lobby service for it');
     await sleep(5000);
     check(errors(lines).length === 0, 'c. no page errors: ' + errors(lines).slice(0, 3).join(' | '));
