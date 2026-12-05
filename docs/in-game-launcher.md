@@ -663,6 +663,43 @@ and options live in the game's menus. One release at the end.
    Diorama's own room AI (plucked guards run the real AI; their ragdoll,
    hat, gun and blood now stay in the room), unbalanced team picks.
 
+9. **GE32 audit items (2026-12-05).**
+   - Hosting and the online list:
+     - **Host Options** (GE32's HOST OPTIONS) is Host a Game's page on the
+       folder paper: Mode; for a deathmatch Scenario, Level, Game Length,
+       Weapons (Custom adds a Custom Weapons row: its WEAPONS page sets the
+       four guns, `MpCustom1..4`), Music, Cheats (DK Mode, Paintball, No
+       radar, Line mode, No teleport), Players, Bots (Off, Fill, 1..), Bot
+       Skill, Bot Looks; Horde its Level; then Faces, Who Can Join, Lobby
+       First, VR Players Only, Hand Reload Only, Spectators, Favorites and
+       Start Hosting, START hosts too. Every choice is saved
+       (`net_core.c netHostStep`) and the match that starts is the one set
+       up (`online: hosting ...` and `config applied: ...` say the same
+       line). Bot Looks waits for the bot editor
+       (`gevrOnlineOpenBotEditor`, a stub). The pause window keeps its
+       match rows. Test: `test_host_options.py`; `test_multiplayer.py`
+       host options page.
+     - **Open Games and LAN Games say the mode**: a row is GE32's
+       "name, mode, map, count" ("Ops  CTF Streets 0/8"; Co-op and its
+       mission, Horde and its map), the weapon set (a co-op game's
+       difficulty) on the info line. The host sends the game as it is now
+       with each heartbeat (`match|stage|weapons|scenario`: PC, Apple,
+       Quest, web and the dedicated server's bridge) and LAN beacons carry
+       a scenario tail ('C'). The lobby Worker must store `stage`,
+       `weapons` and `scenario` from the heartbeat and list `scenario`;
+       until it does, rows show the map only, as before. Test:
+       `test_open_games_mode.py` (4:3 and 16:9 shots), `test_pc_lobby.py`,
+       `LobbyClientTest`.
+     - **Late joiners are told**: once in, the top message says
+       "JOINED IN PROGRESS, 3:20 LEFT", or "3:20 LEFT - YOU PLAY NEXT
+       ROUND" while they watch; co-op and Horde's wave have their own
+       words. Test: `test_late_join_notice.py`.
+     - **Faces** (host rule, default On): Off shows no player's photo face
+       to anyone in the room; the photos still travel, so On brings them
+       back at once. In Host Options, the Hosting page and the pause
+       window's rules (`MpFaces`, `NetMatchConfig.faces_off`). Test:
+       `test_host_faces_sync.py`.
+
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 
 - Touch is an HTML pad presented as a standard gamepad in slot 3.
