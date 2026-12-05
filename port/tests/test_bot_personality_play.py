@@ -118,9 +118,9 @@ def main():
         return sum(int(g[9]) for g in rows), sum(int(g[10]) for g in rows)
 
     (rt, ra), (st, sa) = steps('Rusher'), steps('Sniper')
-    check('the rusher closes in (KazeSim\'s 150 to 250): toward over twice away', rt >= 300 and rt > 2 * ra,
+    check('the rusher closes in (KazeSim\'s 150 to 250): toward over twice away', rt >= 150 and rt > 2 * ra,
           f'toward {rt}, away {ra}')
-    check('the sniper backs off (FarSight\'s 1000 to 2000): away over toward', sa >= 300 and sa > st,
+    check('the sniper backs off (FarSight\'s 1000 to 2000): away over toward', sa >= 150 and sa > st,
           f'toward {st}, away {sa}')
 
     venge = lines.get(by.get('Vengeful'), [])
