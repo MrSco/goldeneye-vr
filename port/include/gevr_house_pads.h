@@ -7,6 +7,10 @@
  * never under furniture. Two pads on one floor link when a guard fits along the line
  * between them: clear on the walkable grid (gevr_house_nav.h) and walkable on the floor
  * triangles (gevr_house_tiles.h) along the line and a body's width to each side.
+ *
+ * A pad on a stair stands at the tread's height (gevrHouseTileY). Pads on two floors link
+ * when that walk crosses from one floor's triangles to the other's where a stair joins them
+ * (gevrHouseTilesWalkFloors), both ways.
  */
 #ifndef GEVR_HOUSE_PADS_H
 #define GEVR_HOUSE_PADS_H

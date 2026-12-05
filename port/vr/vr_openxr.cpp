@@ -123,6 +123,7 @@
 #include "gevr_hud_bounds.h"
 #include "gevr_settings.h"                           // the graphics defaults' Auto (gevrAutoRefreshHz ...)
 #include "gevr_house.h"                              // the scene pass's whole house, room by room (docs/house-mixed-reality.md)
+#include "gevr_house_stairs.h"                       // its stairs, found in the mesh
 #include "gevr_envdepth.h"                           // the room's depth hiding the game (XR_META_environment_depth)
 extern "C" int VrHouseDepth;                         // vr_settings: the house's Depth occlusion
 
@@ -2094,6 +2095,12 @@ static void vr_scene_extract_surfaces(XrTime time)
             LOGI("house: room %d floor %.2f m, ceiling %.2f m, %d corners, %.1f m2%s", ri, hr.floorY, hr.ceilY,
                  hr.polyCount, gevrHouseRoomArea(&s_house, ri), roomHasFloor[ri] ? "" : " (no floor found)");
         }
+        // stairs: Space Setup labels none; the mesh shows them (gevr_house_stairs.h), and the
+        // house carries them to the PC build and to peers
+        gevrHouseFindStairs(&s_house);
+        for (int si = 0; si < s_house.stairCount; si++)
+            LOGI("house: stair %d from %.2f m up to %.2f m, %d x %d cells at %.2f %.2f", si, s_house.stairs[si].lo,
+                 s_house.stairs[si].hi, s_house.stairs[si].nx, s_house.stairs[si].nz, s_house.stairs[si].x0, s_house.stairs[si].z0);
         char desc[256];
         gevrHouseDescribe(&s_house, desc, (int)sizeof(desc));
         gevrHouseSetLive(&s_house);

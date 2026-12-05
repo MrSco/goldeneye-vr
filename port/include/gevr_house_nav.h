@@ -6,6 +6,11 @@
  * furniture, and two neighbouring cells link when no wall stands between their
  * centres, except where a door or an open gap is. Windows never link.
  *
+ * A stair found in the mesh (gevr_house.h's GevrHouseStair) belongs to one floor per cell
+ * (gevrHouseStairLeaves): its cells stand at their treads' heights, step to each other by a
+ * tread and onto a floor at either end; furniture and walls are tested at the height a guard
+ * walks there.
+ *
  * GoldenEye's collision tiles and pads for the house are made from this grid.
  */
 #ifndef GEVR_HOUSE_NAV_H
@@ -58,9 +63,12 @@ int  gevrNavFurnitureAt(const GevrHouse *h, float floorY, float x, float z, floa
 
 /* Opening oi as a walkway on the floor at floorY: 1 two rooms' frames of one door joined
  * (q[0..1] this frame, q[2..3] the other's, *other its opening), 2 a frame with nothing
- * scanned behind it (q reaching 0.6 m out of its room, *other -1), 0 not a walkway (a
- * window, a hatch, another floor). other may be NULL. */
+ * scanned behind it (q reaching 0.6 m out of its room, *other -1), 3 a stairwell's door up at
+ * a landing joined to a frame on the landing's floor (as 1; the other frame then says 0), 0
+ * not a walkway (a window, a hatch, another floor). other may be NULL. */
 int  gevrHouseDoorway(const GevrHouse *h, int oi, float floorY, float q[4][2], int *other);
+/* the height a guard walks through opening oi at: a stair's just inside it, else its room's floor */
+float gevrHouseDoorWalkY(const GevrHouse *h, int oi);
 
 #ifdef __cplusplus
 }

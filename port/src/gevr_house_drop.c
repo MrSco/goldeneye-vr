@@ -126,6 +126,37 @@ int gevrHouseHeightsBuild(GevrHouseHeights *hf, const GevrHouse *h)
     return 0;
 }
 
+void gevrHouseHeightsAddDense(GevrHouseHeights *hf, const GevrHouse *h)
+{
+    int t;
+    if (!hf || !hf->level || !h || !h->meshVerts) return;
+    for (t = 0; t + 2 < h->meshIdxCount; t += 3) {
+        const unsigned ia = h->meshIdx[t], ib = h->meshIdx[t + 1], ic = h->meshIdx[t + 2];
+        const float *a, *b, *p;
+        float ux, uy, uz, vx, vy, vz, ny, len, edge;
+        int m, u, v;
+        if (ia >= (unsigned)h->meshVertCount || ib >= (unsigned)h->meshVertCount || ic >= (unsigned)h->meshVertCount) continue;
+        a = &h->meshVerts[3 * ia]; b = &h->meshVerts[3 * ib]; p = &h->meshVerts[3 * ic];
+        ux = b[0] - a[0]; uy = b[1] - a[1]; uz = b[2] - a[2];
+        vx = p[0] - a[0]; vy = p[1] - a[1]; vz = p[2] - a[2];
+        ny = uz * vx - ux * vz;
+        len = sqrtf((uy * vz - uz * vy) * (uy * vz - uz * vy) + ny * ny + (ux * vy - uy * vx) * (ux * vy - uy * vx));
+        if (len < 1e-9f || ny / len < UPWARD) continue;
+        /* points over it 4 cm apart at most: every cell it reaches gets its height */
+        edge = fmaxf(sqrtf(ux * ux + uz * uz), fmaxf(sqrtf(vx * vx + vz * vz),
+                     sqrtf((p[0] - b[0]) * (p[0] - b[0]) + (p[2] - b[2]) * (p[2] - b[2]))));
+        m = (int)(edge / 0.04f) + 1;
+        if (m > 400) m = 400;
+        for (u = 0; u <= m; u++)
+            for (v = 0; v <= m - u; v++) {
+                const float s = (float)u / (float)m, q = (float)v / (float)m;
+                const float x = a[0] + s * ux + q * vx, z = a[2] + s * uz + q * vz;
+                const int i = (int)floorf((x - hf->x0) / CELL), j = (int)floorf((z - hf->z0) / CELL);
+                if (i >= 0 && j >= 0 && i < hf->nx && j < hf->nz) cellAdd(hf, i, j, a[1] + s * uy + q * vy);
+            }
+    }
+}
+
 static int cellOf(const GevrHouseHeights *hf, float x, float z, int *i, int *j)
 {
     if (!hf || !hf->level) return 0;

@@ -5,6 +5,7 @@
 #include "gevr_house_breach.h"
 #include "gevr_house_drop.h"
 #include "gevr_house_pack.h"
+#include "gevr_house_stairs.h"
 #include "gevr_stage.h"
 #include "system.h"
 
@@ -73,6 +74,12 @@ static void houseArgs(void)
     gevrHouseInit(&s_file);
     if (gevrHouseLoad(&s_file, path) == 0 && s_file.roomCount > 0) {
         char line[256];
+        int s;
+        gevrHouseFindStairs(&s_file);   /* a scan saved before stairs were found: its mesh's */
+        for (s = 0; s < s_file.stairCount; s++)
+            sysLogPrintf(LOG_NOTE, "house: stair %d from %.2f m up to %.2f m, %d x %d cells at %.2f %.2f", s,
+                         s_file.stairs[s].lo, s_file.stairs[s].hi, s_file.stairs[s].nx, s_file.stairs[s].nz,
+                         s_file.stairs[s].x0, s_file.stairs[s].z0);
         gevrHouseDescribe(&s_file, line, sizeof(line));
         s_hasFile = 1;
         sysLogPrintf(LOG_NOTE, "house: --house %s: %s", path, line);
@@ -268,6 +275,10 @@ size_t gevrHouseLevelStan(uint8_t *data, size_t size, size_t capacity)
         if (gevrHouseTilesBuild(&s_floors[f], &s_chosen, s_levels[f]) != 0) memset(&s_floors[f], 0, sizeof(s_floors[f]));
         total += s_floors[f].count;
     }
+    /* up and down the stairs: the floors joined where they meet (gevr_house_tiles.h) */
+    if (s_chosen.stairCount > 0)
+        sysLogPrintf(LOG_NOTE, "house: %d stairs, %d joins between floors", s_chosen.stairCount,
+                     gevrHouseTilesCrossLink(s_floors, s_floorCount));
     s_tileOffsets = (size_t *)malloc(sizeof(size_t) * (size_t)(total + 1));
     if (!s_tileOffsets) { levelForget(); return size; }
     grown = gevrHouseStanAppend(data, size, capacity, s_floors, s_floorCount, &s_place, s_tileOffsets);

@@ -118,8 +118,13 @@ def main():
     open_pads = {breach_pads[str(i)] for i in range(len(blown)) if str(i) in breach_pads}
     shut = [s for s in spawns if s[1] in breach_pads.values() and s[1] not in open_pads]
     check('no guard comes in by a breach still shut', not shut, str(shut[:1]))
-    by_breach = [s for s in spawns if s[1] in open_pads]
-    check('guards come in by an open breach', len(by_breach) > 0, f'{len(by_breach)} of {len(spawns)}')
+    # Bond never fires, so the alive count only climbs: one that fell meant a guard came in on
+    # a breach as it blew, into its blast (its pad stays shut while the blast burns)
+    alive = [int(n) for n in re.findall(r'horde: wave \d+ guard at pad \d+ \(room -?\d+\), (\d+) alive', log[last_load:])]
+    check('no guard dies as he comes in', alive == sorted(alive) and len(set(alive)) == len(alive), str(alive))
+    # one open breach is on a floor Bond can walk to (breach 0 is in the bedroom, which has no
+    # stairs), so it is one of a few spawn pads and the 8 a run lets in are a small sample: the
+    # count is taken over the three wave 5 runs and the wave 10 run below
     # windows (step 5): the fixture's kitchen window is low and on an outside wall; a guard can
     # climb in at the pad inside it, and the glass breaks the first time one does
     this_load = log[last_load:]
@@ -152,15 +157,21 @@ def main():
     # is kept for this scan; the next run in the same house finds it there
     move = {'GEVR_HOUSE_MOVE': '4 7.75 1.4 0.8'}
     log = horde(build, rom, temp / 'move', 1, env_extra=move)
+    runs = [log]
     put = re.search(r'house: station 4 put down on the wall in room 1 at 7\.70 1\.40 0\.80', log)
     check('a wall buy carried to the kitchen wall hangs on it', put is not None,
           ''.join(re.findall(r'house: station 4 [^\n]*', log)[-1:]))
     check('its marker moves with it', 'horde: station markers placed again' in log)
     check('the spot is kept', (temp / 'move' / 'gevr_house_stations.txt').exists())
     log = horde(build, rom, temp / 'move', 1)
+    runs.append(log)
     check('the next run has it where it was put',
           re.search(r'house: station 4 where a player put it: the wall in room 1 at 7\.70 1\.40 0\.80', log) is not None)
     check('and Horde uses it', re.search(r'house: wall buy 0 on the wall in room 1 at 7\.70 1\.40 0\.80', log) is not None)
+    for again in runs:
+        load = again[again.rfind('house: breach 0 on pad'):]
+        spawns += re.findall(r'horde: wave (\d+) guard at pad (\d+) \(room (-?\d+)\), (\d+) alive', load)
+    by_breach = [s for s in spawns if s[1] in open_pads]
 
     # a boss wave (10): every breach open (gevrHouseBreachesForWave(10) = 6, the fixture has 4),
     # and the bosses come in by doors and breaches, never the window
@@ -172,6 +183,11 @@ def main():
     bosses = re.findall(r'horde: wave 10 guard at pad (\d+) \(room -?\d+\), \d+ alive, a boss', this_load)
     check('bosses come', len(bosses) > 0, f'{len(bosses)}')
     check('no boss climbs in by a window', not [b for b in bosses if b in windows], str(bosses))
+    # and the wave 10 run, every breach open: its guards (bosses too) by any breach
+    boss_spawns = re.findall(r'horde: wave (\d+) guard at pad (\d+) \(room (-?\d+)\), (\d+) alive', this_load)
+    by_breach += [s for s in boss_spawns if s[1] in breach_pads.values()]
+    check('guards come in by an open breach', len(by_breach) > 0,
+          f'{len(by_breach)} of {len(spawns) + len(boss_spawns)} in four runs')
 
     log = horde(build, rom, temp / 'level', 0)
     check('with the house off, no house', 'house: chosen:' not in log and 'horde: in the house' not in log)
