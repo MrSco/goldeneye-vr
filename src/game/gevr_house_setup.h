@@ -21,6 +21,10 @@ s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpaw
 /* bondview2.c, Bond is the head: the headset's spot in the house, world cm; 0 when this
  * is no Your House round or the head is unknown */
 s32 gevrHouseHeadWorld(f32 out[3]);
+/* gevr_horde.c, a guard spawned at a house pad: a window's breaks as he climbs in */
+void gevrHouseGuardCameIn(s32 pad);
+/* the pad inside a window guards climb in by (bosses come in by doors and breaches) */
+s32 gevrHouseWindowPad(s32 pad);
 /* a spawn pad on a breach not yet blown open: no guard comes in by it */
 s32 gevrHouseSpawnPadShut(s32 pad);
 /* lv.c, every game tick: the wave's breaches blown open (gevr_house_breach.h), and the

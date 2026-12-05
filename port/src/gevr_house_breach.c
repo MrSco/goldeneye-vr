@@ -47,6 +47,27 @@ void gevrHouseOpeningFrame(const GevrHouse *h, int opening, float mid[3], float 
     out[1] = nz;
 }
 
+int gevrHouseWindowEntrance(const GevrHouse *h, int opening)
+{
+    const GevrHouseOpening *o;
+    float mid[3], out[2], len, d;
+    int k;
+    if (!h || opening < 0 || opening >= h->openingCount) return 0;
+    o = &h->openings[opening];
+    if (o->kind != GEVR_HOUSE_WINDOW || o->room < 0 || o->room >= h->roomCount) return 0;
+    len = sqrtf((o->x1 - o->x0) * (o->x1 - o->x0) + (o->z1 - o->z0) * (o->z1 - o->z0));
+    if (len < GEVR_HOUSE_WINDOW_WIDTH || o->y0 > h->rooms[o->room].floorY + GEVR_HOUSE_WINDOW_SILL) return 0;
+    gevrHouseOpeningFrame(h, opening, mid, out);
+    for (d = 0.3f; d <= GEVR_HOUSE_BREACH_BEHIND + 1e-3f; d += 0.4f)
+        for (k = -1; k <= 1; k++) {
+            const float t = k * 0.4f;
+            const float x = mid[0] + out[0] * d + (o->x1 - o->x0) / len * t * len * 0.5f;
+            const float z = mid[2] + out[1] * d + (o->z1 - o->z0) / len * t * len * 0.5f;
+            if (breachInside(h, mid[1], x, z)) return 0;
+        }
+    return 1;
+}
+
 static int cmpFloat2(const void *a, const void *b)
 {
     const float x = *(const float *)a, y = *(const float *)b;

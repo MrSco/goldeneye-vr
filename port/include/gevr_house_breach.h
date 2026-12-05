@@ -45,6 +45,12 @@ int gevrHouseBreachSites(GevrHouse *h, int max);
  * machine opens the same ones from the wave alone. */
 int gevrHouseBreachesForWave(unsigned wave, int count);
 
+/* Windows guards come in by (step 5): on an outside wall (nothing scanned within
+ * GEVR_HOUSE_BREACH_BEHIND behind it), the sill low enough to climb, wide enough for a body. */
+#define GEVR_HOUSE_WINDOW_SILL  1.30f   /* the sill at most this far over its floor (metres) */
+#define GEVR_HOUSE_WINDOW_WIDTH 0.50f
+int gevrHouseWindowEntrance(const GevrHouse *h, int opening);
+
 /* an opening's middle at its floor, and the way out of its room (unit, x and z) */
 void gevrHouseOpeningFrame(const GevrHouse *h, int opening, float mid[3], float out[2]);
 

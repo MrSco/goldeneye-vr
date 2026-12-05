@@ -28,6 +28,7 @@
 #include "image_bank.h"
 #include "othermodemicrocode.h"
 #include "random.h"
+#include "glass.h"
 
 static s32 s_firstPad = -1, s_firstWay = -1, s_count;
 /* the furniture objects in the setup's prop stream, and whether they were logged */
@@ -455,6 +456,52 @@ Gfx *gevrHouseOccludeDraw(Gfx *gdl)
 
 /* chrprop.c: the furniture boxes stand in for the real furniture as solid objects; over
  * passthrough the real furniture is seen instead, so they are not drawn */
+/* ---- windows (gevr_house_breach.h gevrHouseWindowEntrance): guards climb in ---- */
+#define HOUSE_WINDOWS_MAX 16
+typedef struct HouseWindow { s32 pad, opening, broken; } HouseWindow;
+static HouseWindow s_windows[HOUSE_WINDOWS_MAX];
+static s32 s_windowCount;
+
+/* GoldenEye's own glass shatter (glass.c, as a shot glass prop breaks) over the real window */
+static void houseWindowBreak(s32 opening)
+{
+    const GevrHouse *h = gevrHouseLevelHouse();
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    const GevrHouseOpening *o;
+    float a[3], w[3];
+    coord3d pos, xa, ya, za;
+    f32 len;
+    if (!h || !pl || opening < 0 || opening >= h->openingCount) return;
+    o = &h->openings[opening];
+    a[0] = o->x0; a[1] = o->y0; a[2] = o->z0;
+    gevrHouseToWorld(pl, a, w);
+    pos.x = w[0]; pos.y = w[1]; pos.z = w[2];
+    len = sqrtf((o->x1 - o->x0) * (o->x1 - o->x0) + (o->z1 - o->z0) * (o->z1 - o->z0));
+    xa.x = (o->x1 - o->x0) / len; xa.y = 0.0f; xa.z = (o->z1 - o->z0) / len;
+    ya.x = 0.0f; ya.y = 1.0f; ya.z = 0.0f;
+    za.x = -xa.z; za.y = 0.0f; za.z = xa.x;
+    sub_GAME_7F0A1DA0(&pos, &xa, &ya, &za, 0.0f, len * 100.0f, 0.0f, (o->y1 - o->y0) * 100.0f, -1.0f, 1.0f);
+    sysLogPrintf(LOG_NOTE, "house: a guard breaks the window (opening %d) in room %d", opening, o->room);
+}
+
+s32 gevrHouseWindowPad(s32 pad)
+{
+    s32 i;
+    for (i = 0; i < s_windowCount; i++) if (s_windows[i].pad == pad) return 1;
+    return 0;
+}
+
+void gevrHouseGuardCameIn(s32 pad)
+{
+    s32 i;
+    for (i = 0; i < s_windowCount; i++) {
+        if (s_windows[i].pad != pad) continue;
+        if (!s_windows[i].broken) houseWindowBreak(s_windows[i].opening);
+        s_windows[i].broken = 1;   /* broken for the run: the next come in quietly */
+        return;
+    }
+}
+
 /* ---- breaches (gevr_house_breach.h): the walls the guards blow their way through ---- */
 
 static unsigned s_occBreachRevision;
@@ -707,6 +754,35 @@ s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpaw
     for (kind = GEVR_PAD_ENTRANCE; kind >= GEVR_PAD_DOOR && !spawns; kind--)
         for (i = 0; i < hp->count && spawns < maxSpawn; i++)
             if (hp->pads[i].kind == kind) spawnPads[spawns++] = s_firstPad + i;
+    /* and the windows (step 5): the floor pad just inside each one a guard can climb in by;
+     * the glass breaks when one does (gevrHouseGuardCameIn) */
+    s_windowCount = 0;
+    {
+        const GevrHouse *h = gevrHouseLevelHouse();
+        s32 o;
+        for (o = 0; h && o < h->openingCount && spawns < maxSpawn && s_windowCount < HOUSE_WINDOWS_MAX; o++) {
+            float mid[3], out[2], in[2], bestD = 1.5f * 1.5f;
+            s32 best = -1;
+            if (!gevrHouseWindowEntrance(h, o)) continue;
+            gevrHouseOpeningFrame(h, o, mid, out);
+            in[0] = mid[0] - out[0] * 0.7f;
+            in[1] = mid[2] - out[1] * 0.7f;
+            for (i = 0; i < hp->count && i < s_count; i++) {
+                const GevrHousePad *p = &hp->pads[i];
+                const float dx = p->x - in[0], dz = p->z - in[1];
+                if (p->kind != GEVR_PAD_FLOOR || fabsf(p->y - mid[1]) > 0.5f || dx * dx + dz * dz >= bestD) continue;
+                bestD = dx * dx + dz * dz;
+                best = i;
+            }
+            if (best < 0) continue;
+            s_windows[s_windowCount].pad = s_firstPad + best;
+            s_windows[s_windowCount].opening = o;
+            s_windows[s_windowCount].broken = 0;
+            s_windowCount++;
+            spawnPads[spawns++] = s_firstPad + best;
+            sysLogPrintf(LOG_NOTE, "house: window (opening %d) in room %d: guards climb in at pad %d", o, h->openings[o].room, s_firstPad + best);
+        }
+    }
     /* the start (the first floor pad): in the part of the house the most ways in reach (not
      * a room cut off upstairs with one), the pad there farthest from every way in, so the
      * guards walk in rather than crowd a door beside Bond; in VR he is where the player stands */
