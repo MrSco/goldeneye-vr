@@ -9,6 +9,8 @@ games and is refused their join):
   2. A flat player's Open Games lists a VR-only game (asked with no input class, 255),
      marked to watch only; A watches it, the join sent with no class, so the service
      lets the watcher in (as the web page's Spectate did).
+  3. FACE's Character row: Player 2 chosen, Character stepped: Guest2Chr saved (the
+     launcher's guest table's), the seat's config handed on for their join.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them. Nothing goes
 online (127.0.0.1, GEVR_TEST_LOOPBACK).
 """
@@ -23,7 +25,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from test_boot_straight import run
-from test_online_folder import TO_FOLDER, kill_copies, script
+from test_online_folder import FIRST, TO_FOLDER, TO_MULTIPLAYER, kill_copies, script
 from test_split_playtest import find_build, find_rom
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -147,6 +149,24 @@ def watch_vr_only(build, rom, folder, lobby):
     return 'listed to a flat player, A watches it, the service lets the watcher in'
 
 
+def guest_character(build, rom, folder):
+    """3. FACE: Player 2, then Character stepped: saved as Guest2Chr"""
+    face = FIRST['practice'] + (FIRST['practice'] - FIRST['names'])   # the first page's sixth row
+    # FACE's rows (window thousandths): Player the first, Character the seventh (no photos: no Remove)
+    player, character = 383, 747
+    lines = TO_MULTIPLAYER + [f'18500 mouse 290 {face}', f'18800 mouse 291 {face + 1}', '19500 pad a 100',
+                              f'21000 mouse 290 {player}', f'21300 mouse 291 {player + 1}', '22000 pad dpright 100',
+                              f'23000 mouse 290 {character}', f'23300 mouse 291 {character + 1}', '24000 pad dpright 100',
+                              '25500 quit']
+    ini = '[VR]\nFrameRate=60\nGuest2Chr=1\n'
+    code, log = run(build, rom, folder, script(lines), {'goldeneye-vr.ini': ini})
+    vr = own(folder, 'vr_debug.txt')
+    assert "face: player 2's character is" in vr, f'no Character row stepped for player 2 (exit {code})'
+    saved = own(folder, 'goldeneye-vr.ini')
+    assert re.search(r'^Guest2Chr=2$', saved, re.M), 'Guest2Chr=2 not saved: ' + ' '.join(re.findall(r'Guest\dChr=\d+', saved))
+    return "player 2's character chosen on FACE and saved"
+
+
 def main():
     build, rom = find_build(), find_rom()
     if not build or not rom:
@@ -169,6 +189,7 @@ def main():
     try:
         check('1', filters, build, rom, temp / 'filters', lobby)
         check('2', watch_vr_only, build, rom, temp / 'vronly', lobby)
+        check('3', guest_character, build, rom, temp / 'guestchr')
     finally:
         server.shutdown()
     if failed:

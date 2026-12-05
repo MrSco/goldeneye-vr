@@ -20,8 +20,9 @@
  *   the lobby's code (A or a click copies it), the players, voice, Stop
  *   hosting; START goes on to the party's mission select (front.c).
  * - Face (GE32's FACE, HEAD and OUTFIT pages): an outfit and a head over the
- *   player's character, each from a page of portraits (gevr_look.c); on a flat
- *   game players 2 to 4's too.
+ *   player's character, each from a page of portraits (gevr_look.c), and that
+ *   character (MpChr); on a flat game players 2 to 4's too (Guest2Chr..., the
+ *   launcher's guest table's), saved for when they join.
  * - Practice (GE32's): a deathmatch against up to seven bots on this machine,
  *   the scenario, map, bots, their skill, weapons, length and music, and its Cheats
  *   page (DK Mode, Paintball, Turbo mode, No radar); START plays
@@ -90,6 +91,7 @@ extern int VrMpMode, VrMpVisibility, VrMpLobby, VrMpVrOnly, VrMpHandReloadOnly, 
 extern int VrMpHideFlat, VrMpHideButton;   /* Open Games' and LAN Games' filters */
 extern int VrCampaign;
 extern int VrMpOutfit[4], VrMpHead[4];   /* the look over each seat's character (gevr_look.c) */
+extern int VrMpChr, VrGuestChr[3];       /* each seat's character: this player's, players 2 to 4's */
 extern int VrOthersFaces;                /* other players' photos drawn (step 6c) */
 
 /* ONLINE_PICK is Multiplayer's first page (GE32's three: Coop Campaign, Online
@@ -121,7 +123,7 @@ enum {
     ROW_HOST_CODE, ROW_HOST_PLAYERS, ROW_HOST_MISSIONS, ROW_HOST_STOP, ROW_PLAYERNAME, ROW_PICK_PRACTICE,
     ROW_PRACTICE_CHEATS, ROW_PICK_FACE, ROW_FACE_SEAT, ROW_FACE_HEAD, ROW_FACE_OUTFIT,
     ROW_FACE_FRONT, ROW_FACE_SIDE, ROW_FACE_REMOVE, ROW_FACE_OTHERS, ROW_PHOTO_KEEP, ROW_PHOTO_CANCEL,
-    ROW_HIDEFLAT, ROW_HIDEBUTTON,
+    ROW_HIDEFLAT, ROW_HIDEBUTTON, ROW_FACE_CHR,
     ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
     ROW_CHEAT = 1700,    /* + a NET_PRACTICE_CHEATS bit's index (s_cheats) */
     ROW_SETTING = 2000,  /* + a settings table row (Voice) */
@@ -481,6 +483,8 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 add(rows, &n, ROW_FACE_REMOVE, "Remove photos", "", 0, 0);
             /* last, the rows above keep their places */
             add(rows, &n, ROW_FACE_OTHERS, "Others' faces:", VrOthersFaces ? "Show" : "Hide", 0, 0);
+            /* the character the look goes over (the launcher's guest table had players 2 to 4's) */
+            add(rows, &n, ROW_FACE_CHR, "Character:", netCharacterName(onlineSeatChr(seat)), 0, 0);
             /* what happened, else the controls (GE32's page has no hint; ours keeps it,
              * on the left beside the figure, owner 2026-12-04) */
             snprintf(info, infosize, "%s", s_photoPick ? "Choose a picture in the window that opened."
@@ -712,6 +716,18 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
         case ROW_FACE_SEAT:
             s_faceSeat = onlineCycle(s_faceSeat, dir, 4);
             return 1;
+        case ROW_FACE_CHR:
+        {
+            const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+            const s32 chr = onlineCycle(onlineSeatChr(seat), dir, netCharacterCount());
+
+            if (seat == 0) VrMpChr = chr;
+            else VrGuestChr[seat - 1] = chr;
+            vrSettingsSave();
+            vrSyncGuestSeatConfigs();   /* a guest's seat takes it when they join */
+            vr_log("face: player %d's character is %s", seat + 1, netCharacterName(chr));
+            return 1;
+        }
         case ROW_FACE_HEAD:
         case ROW_FACE_OUTFIT:
         {
@@ -1104,7 +1120,6 @@ static s32 onlineFolderTick(void);
 /* the seat's character (VrMpChr, players 2 to 4's VrGuestChr) */
 static s32 onlineSeatChr(s32 seat)
 {
-    extern int VrMpChr, VrGuestChr[3];
     const s32 chr = seat == 0 ? VrMpChr : VrGuestChr[seat - 1];
 
     return chr >= 0 && chr < netCharacterCount() ? chr : 0;
@@ -1429,6 +1444,8 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         else if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.note[0])
             snprintf(info, sizeof(info), "%s.  A: Join  START: Watch", g.note[0] == ',' ? g.note + 2 : g.note);
     }
+    if (s_sheet == ONLINE_FACE && cursor < count && rows[cursor].id == ROW_FACE_CHR && !s_photoPick && !s_photoNote[0])
+        snprintf(info, sizeof(info), "The character the head and outfit go over.");
     if (s_sheet == ONLINE_PICK && cursor < count)
     {
         /* Multiplayer's first page: what the row under the cursor is */
