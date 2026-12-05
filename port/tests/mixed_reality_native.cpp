@@ -131,6 +131,11 @@ static void test_house_round() {
           "...but a flat screen draws it as it is");
     check(vr_mr_house_holes() == 0, "...with nothing cut");
     g_gevrStereo = 1;
+    s_passthrough = 0;
+    check(vr_mr_wants_passthrough() == 0 && vr_mr_needs_transparent_eye() == 0 && vr_mr_skip_sky() == 0,
+          "...a headset without passthrough draws it as it is, not a black void");
+    check(vr_mr_house_holes() == 0, "...the house plain and opaque, nothing cut");
+    s_passthrough = 1;
     s_houseRound = 0;
     VrScreenPassthrough = 1;
 }

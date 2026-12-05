@@ -287,7 +287,10 @@ extern "C" int vr_mr_active(void) {
 extern "C" int gevrHouseRoundLive(void);   /* gevr_house_level.c */
 extern "C" int gevrHouseLevelLoaded(void);  /* the house went into this level (--house too) */
 extern "C" void gevrHouseLevelFromPlay(const float play[3], float house[3]);
-static int mr_house_round(void) { return g_gevrStereo != 0 && gevrHouseRoundLive(); }
+/* ...and only where the headset has passthrough: a stereo guest without it (PC VR) draws the
+ * house plain and opaque with the sky, as a flat screen does, not guards in a black void
+ * (review, 2026-12-05) */
+static int mr_house_round(void) { return g_gevrStereo != 0 && gevrHouseRoundLive() && vr_passthrough_supported(); }
 
 extern "C" int vr_mr_wants_passthrough(void) {
     if (mr_house_round()) return 1;
