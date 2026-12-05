@@ -149,6 +149,7 @@ static s32 s_coopChosen;            /* Play was stepped this run: kept, not gues
 static s32 s_handoff;               /* the tick's answer for front.c: GEVR_MPFOLDER_* */
 static s32 s_faceSeat;              /* whose look the FACE page shows: 0 this player, 1 to 3 players 2 to 4 */
 static s32 s_photoPick;             /* the picker is open for a photo: GEVR_PHOTO_FRONT + 1 or GEVR_PHOTO_SIDE + 1 */
+static s32 s_photoPickSeat;         /* whose photo the picker is for: the FACE seat when it opened */
 static s32 s_photoHalf;             /* the line-up's photo: GEVR_PHOTO_FRONT or GEVR_PHOTO_SIDE */
 static char s_photoNote[64];        /* what came of a pick, on FACE's info line */
 
@@ -299,6 +300,7 @@ void gevrOnlineFolderClose(void)
     onlineStopTyping();
     s_open = 0;
     s_hosting = 0;
+    s_photoPickSeat = -1;   /* FACE left: a picker's late answer is no one's */
     vr_log("online: folder closed");
 }
 
@@ -782,6 +784,7 @@ static void onlineChoose(const OnlineRow *r)
         case ROW_FACE_SIDE:
             /* the platform's picker; the tick polls it (onlinePhotoPoll) */
             s_photoNote[0] = '\0';
+            s_photoPickSeat = onlineHasLocal() ? s_faceSeat : 0;
             if (gevrPhotoPickOpen()) s_photoPick = (r->id == ROW_FACE_FRONT ? GEVR_PHOTO_FRONT : GEVR_PHOTO_SIDE) + 1;
             else snprintf(s_photoNote, sizeof(s_photoNote), "No picture picker here.");
             break;
@@ -999,6 +1002,13 @@ static void onlinePhotoPoll(void)
         vr_log("face: no picture chosen");
         return;
     }
+    /* a picker can answer late (the web reads the file after it is chosen): by then the
+     * player may have left FACE or turned to another seat, whose photo Keep would replace */
+    if (!s_open || s_sheet != ONLINE_FACE || (onlineHasLocal() ? s_faceSeat : 0) != s_photoPickSeat)
+    {
+        vr_log("face: the picture came after its FACE page was left; not used");
+        return;
+    }
     if (!gevrPhotoLineupOpen(path))
     {
         snprintf(s_photoNote, sizeof(s_photoNote), "That is not a picture this reads (JPEG, PNG).");
@@ -1012,6 +1022,7 @@ static s32 onlineBack(void)
 {
     mpwatchPlayBeep();
     if (s_sheet == ONLINE_PHOTO) gevrPhotoLineupClose();
+    if (s_sheet == ONLINE_FACE) s_photoPickSeat = -1;   /* FACE left: as the folder's close */
     if (gevrOnlineJoining() && (s_sheet == ONLINE_MAIN || s_sheet == ONLINE_COOP)) gevrOnlineCancel();
     else if (s_back[s_sheet] >= 0) s_sheet = s_back[s_sheet];
     else if (s_sheet == ONLINE_HOSTING)
