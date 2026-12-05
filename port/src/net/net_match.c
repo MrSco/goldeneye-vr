@@ -1,5 +1,6 @@
 #include "net_match.h"
 #include "net_rules.h"
+#include <stdio.h>
 #include <ultra64.h>
 #include <bondtypes.h>
 #include "bondconstants.h"
@@ -196,6 +197,27 @@ const char *netScenarioShortName(int idx) {
                                          "Gun Game", "Hats", "Catch", "CTF", "S&D" };
     _Static_assert(COUNT(names) == COUNT(s_scenarios), "a short name for every scenario");
     return idx >= 0 && idx < COUNT(names) ? names[idx] : "";
+}
+
+void netLateJoinText(char *out, int size, int mode, int watching, int over, const char *clock, unsigned wave) {
+    char when[24];
+    int i = 0;
+    if (!out || size <= 0) return;
+    for (; clock && clock[i] && i < (int)sizeof(when) - 1; i++)
+        when[i] = clock[i] >= 'a' && clock[i] <= 'z' ? (char)(clock[i] - 'a' + 'A') : clock[i];
+    when[i] = '\0';
+    if (over)
+        snprintf(out, size, "MATCH OVER - YOU PLAY THE NEXT ONE");
+    else if (mode == NET_MODE_COOP)
+        snprintf(out, size, "JOINED THE MISSION IN PROGRESS");
+    else if (mode == NET_MODE_HORDE && watching)
+        snprintf(out, size, wave ? "WAVE %u UNDER WAY - YOU PLAY AFTER IT" : "WAVE UNDER WAY - YOU PLAY AFTER IT", wave);
+    else if (mode == NET_MODE_HORDE)
+        snprintf(out, size, wave ? "JOINED IN PROGRESS - WAVE %u" : "JOINED IN PROGRESS", wave);
+    else if (watching)
+        snprintf(out, size, "%s%sYOU PLAY NEXT ROUND", when[0] ? when : "MATCH UNDER WAY", " - ");
+    else
+        snprintf(out, size, "JOINED IN PROGRESS%s%s", when[0] ? ", " : "", when);
 }
 
 int netGameLengthCount(void) { return COUNT(s_lengths); }

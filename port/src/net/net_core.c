@@ -311,6 +311,9 @@ static NetMsgPlayerState s_remote_players[GEVR_MAX_PLAYERS];
 static bool s_remote_active[GEVR_MAX_PLAYERS];
 static GevrPoseHistory s_avatar_history[GEVR_MAX_PLAYERS];
 static bool s_waiting_for_match_snapshot = false;
+/* this client came into a running match (not back after a host change): told so once its
+ * stage is in (netTakeJoinedInProgress) */
+static bool s_joined_in_progress = false;
 static bool s_hello_sent = false;   /* this join's HELLO went out: a reasonless turn-away after it is the host's */
 static bool s_stage_ready_sent = false;
 static int s_loaded_map = -1; /* the round's stage code as loaded: Facility and Facility (Full) share a LEVELID (PR #224) */
@@ -1604,6 +1607,7 @@ void netDisconnect(void) {
     netClearHostHits();s_combat_epoch=0;memset(s_clock_sync,0,sizeof(s_clock_sync));
     netVoiceReset();
     s_waiting_for_match_snapshot = false;
+    s_joined_in_progress = false;
     s_stage_ready_sent = false;
     if (!s_host) return;
     
@@ -3942,6 +3946,18 @@ static bool netJoinStartsSpectating(void) {
         return s_lobby_state.slots[s_host_slot].loaded && (phase == HORDE_WAVE || phase == HORDE_DEFEAT);
     }
     return true;
+}
+/* The joiner, once: 1 when it came into a running match and has it now (the match
+ * snapshot in, its stage loaded); *watching: it waits for the next round (or Horde's
+ * break), *over: the match had ended. net_player_sync.c tells the player (#J3). */
+int netTakeJoinedInProgress(int *watching, int *over) {
+    if (!s_joined_in_progress || s_waiting_for_match_snapshot || netIsHost() || s_local_slot < 0 ||
+        s_local_slot >= GEVR_MAX_PLAYERS || !s_lobby_state.slots[s_local_slot].loaded)
+        return 0;
+    s_joined_in_progress = false;
+    if (watching) *watching = s_lobby_state.slots[s_local_slot].spectator == NET_SPECTATOR_LATE_JOIN;
+    if (over) *over = s_match_ended;
+    return 1;
 }
 /* A late joiner spectates until the next break; its load must not pause the waves. */
 static bool netAllPlayersLoaded(void) {
@@ -6408,6 +6424,7 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             /* A late joiner stays in warmup until the reliable match snapshot arrives. */
             s_phase = phase == NET_PHASE_IN_PROGRESS ? NET_PHASE_WARMUP : (NetPhase)phase;
             s_waiting_for_match_snapshot = phase == NET_PHASE_IN_PROGRESS;
+            s_joined_in_progress = phase == NET_PHASE_IN_PROGRESS && !s_rejoining;
             s_stage_ready_sent = false;
             for (int seat = 0; seat < s_local_count && seat < GEVR_MAX_LOCAL_PLAYERS; seat++) {
                 int ls = seat == 0 ? s_local_slot : s_local_slots[seat];

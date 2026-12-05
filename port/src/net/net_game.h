@@ -15,6 +15,7 @@ enum { CFG_STAGE, CFG_SCENARIO, CFG_WEAPON_SET, CFG_GAME_LENGTH, CFG_HEALTH,
 /* the host's Faces rule (NetMatchConfig.faces_off): 1 while players' photo faces are drawn in this
  * session (always offline) */
 int netMatchFacesShown(void);
+int netTakeJoinedInProgress(int *watching, int *over);   /* the joiner, once: came into a running match */
 /* The Host Options page (gevr_online.c): the saved match hosting starts with, a row's value and its
  * step by the host's rules, saved (net_core.c netHostStep: CFG_BOT_COUNT is the Bots row, 0 Off,
  * 1 Fill, 2.. a fixed count; CFG_CUSTOM0..3 an item's list position; CFG_HORDE_STAGE Horde's map) */

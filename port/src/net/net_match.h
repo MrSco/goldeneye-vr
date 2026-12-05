@@ -89,6 +89,9 @@ const char *netWeaponSetName(int idx);
 int netScenarioCount(void);
 const char *netScenarioName(int idx);
 const char *netScenarioShortName(int idx);   /* "CTF", "DM": a games list's row */
+/* What a player who came into a running match is told (net_player_sync.c): how long is left
+ * (clock: the pause menu's "3:20 left", "" untimed), that the next round is theirs, Horde's wave */
+void netLateJoinText(char *out, int size, int mode, int watching, int over, const char *clock, unsigned wave);
 
 /* Game lengths: front.c multi_game_lengths, 0 unlimited .. 7 last one standing */
 int netGameLengthCount(void);
