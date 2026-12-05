@@ -210,7 +210,10 @@ if(GEVR_HEADLESS OR GEVR_PC)
     # desktop game with GLES 3 / WebGL2 shaders and browser JS/WebRTC services.
     add_definitions(-DGEVR_PC=1 -DGEVR_PC_FLAT=1 -DGEVR_FLAT=1 -DGEVR_WEB=1
       -DGEVR_GLES=1 -D_GNU_SOURCE -DSDL_MAIN_HANDLED -DIMGUI_IMPL_OPENGL_ES3)
-    add_compile_options(-pthread -msimd128 -sMEMORY64=1 -sUSE_SDL=2 -sUSE_ZLIB=1)
+    # -fwasm-exceptions: C++ exceptions. Without it every throw aborts the game, the
+    # HttpError the friends client and the sync catch too (a 429 from the lobby
+    # service ended the browser game); test_web_page.py plays one.
+    add_compile_options(-pthread -msimd128 -fwasm-exceptions -sMEMORY64=1 -sUSE_SDL=2 -sUSE_ZLIB=1)
   elseif(WIN32)
     # LLVM-MinGW (UCRT): winpthreads gives the POSIX threads and clocks, and
     # _USE_MATH_DEFINES the M_PI the NDK and glibc define by default
@@ -552,7 +555,13 @@ if(GEVR_PC)
     list(APPEND SRC_WEB
       "${CMAKE_SOURCE_DIR}/port/pc/pc_http.cpp"
       "${CMAKE_SOURCE_DIR}/port/pc/pc_files.cpp"
-      "${CMAKE_SOURCE_DIR}/port/pc/pc_friends.cpp")
+      "${CMAKE_SOURCE_DIR}/port/pc/pc_friends.cpp"
+      # the cross-platform sync (Google Drive), on its own threads: the browser's
+      # HTTP blocks only there (docs/cloud-sync.md)
+      "${CMAKE_SOURCE_DIR}/port/pc/gevr_sync.cpp"
+      "${CMAKE_SOURCE_DIR}/port/pc/gevr_sync_core.cpp"
+      "${CMAKE_SOURCE_DIR}/port/pc/gevr_sync_drive.cpp"
+      "${CMAKE_SOURCE_DIR}/port/pc/gevr_sync_files.cpp")
     list(APPEND SRC_PORT ${SRC_FLAT} ${SRC_FLAT_WINDOW} ${SRC_WEB})
   else()
     list(APPEND SRC_PORT ${SRC_FLAT} ${SRC_FLAT_WINDOW} ${SRC_PC})
@@ -862,6 +871,7 @@ if(GEVR_PC)
     target_link_options(${web_target} PRIVATE
       -pthread
       -msimd128
+      -fwasm-exceptions
       -sMEMORY64=${GEVR_WEB_MEMORY64}
       -sUSE_SDL=2
       -sUSE_ZLIB=1
@@ -883,7 +893,7 @@ if(GEVR_PC)
       -sNO_EXIT_RUNTIME=1
       -sMODULARIZE=1
       -sEXPORT_NAME=createGevrModule
-      "-sEXPORTED_RUNTIME_METHODS=['callMain','FS','IDBFS','ccall','cwrap','UTF8ToString','stringToUTF8','lengthBytesUTF8','HEAPU8','HEAPU32','HEAP16']"
+      "-sEXPORTED_RUNTIME_METHODS=['callMain','FS','IDBFS','ENV','ccall','cwrap','UTF8ToString','stringToUTF8','lengthBytesUTF8','HEAPU8','HEAPU32','HEAP16']"
       "-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_gevrWebAudioInfo','_gevrWebMenuMode','_gevrWebOnRomReady','_gevrWebSetJoinCode','_gevrWebSetWatchCode','_gevrWebNetPush','_gevrWebNetState','_gevrWebNetSdp','_gevrWebLobbyPushEvent','_gevrWebSpecPush','_gevrWebType']"
       "SHELL:--preload-file \"${CMAKE_SOURCE_DIR}/port/pc/package/gevr_logo.rgba@/gevr_logo.rgba\""
       "SHELL:--preload-file \"${CMAKE_SOURCE_DIR}/port/pc/package/gevr_icon.rgba@/gevr_icon.rgba\""

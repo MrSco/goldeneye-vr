@@ -189,6 +189,18 @@ std::string tailFile(const std::string &path, size_t max)
     return out;
 }
 
+#ifdef GEVR_WEB
+/* the browser keeps /data (the game's folder) in IndexedDB only once it syncs, and
+ * FS.syncfs runs on the page's thread (port/web/shell/app.js gevrSyncFs): asked, not
+ * waited for */
+void webStoreFilesSoon()
+{
+    MAIN_THREAD_ASYNC_EM_ASM({
+        if (typeof window !== 'undefined' && typeof window.gevrSyncFs === 'function') window.gevrSyncFs();
+    });
+}
+#endif
+
 bool writeFileAtomic(const std::string &path, const std::string &data)
 {
     const std::string tmp = path + ".tmp";
@@ -197,7 +209,7 @@ bool writeFileAtomic(const std::string &path, const std::string &data)
     const bool ok = fwrite(data.data(), 1, data.size(), f) == data.size() && fflush(f) == 0;
 #ifdef _WIN32
     if (ok) FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f)));   // out.getFD().sync()
-#else
+#elif !defined(GEVR_WEB)   // the browser's: webStoreFilesSoon below (pc_http.h)
     if (ok) fsync(fileno(f));
 #endif
     fclose(f);
@@ -206,12 +218,8 @@ bool writeFileAtomic(const std::string &path, const std::string &data)
         return false;
     }
 #ifdef GEVR_WEB
-    /* the browser keeps /data (the game's folder) in IndexedDB only once it syncs,
-     * and FS.syncfs runs on the page's thread (port/web/shell/app.js gevrSyncFs):
-     * the friends worker's gevr_player.json was lost with the tab otherwise */
-    MAIN_THREAD_ASYNC_EM_ASM({
-        if (typeof window !== 'undefined' && typeof window.gevrSyncFs === 'function') window.gevrSyncFs();
-    });
+    /* the friends worker's gevr_player.json was lost with the tab otherwise */
+    webStoreFilesSoon();
 #endif
     return true;
 }

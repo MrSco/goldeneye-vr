@@ -49,7 +49,10 @@ typedef struct GevrSyncSaveCheck {
     char when[32];       /* NEWER: when it was written, "2026-11-25 20:14" */
 } GevrSyncSaveCheck;
 
-#if (defined(GEVR_PC) || defined(GEVR_NATIVE_SERVICES)) && !defined(GEVR_HEADLESS) && !defined(GEVR_WEB)
+/* the browser too (owner, 2026-12-03: every platform has the same features): Google's
+ * sign-in and Drive answer play.goldeneyevr.com with CORS, and port/web/web_http.cpp is
+ * its HTTP (docs/cloud-sync.md) */
+#if (defined(GEVR_PC) || defined(GEVR_NATIVE_SERVICES)) && !defined(GEVR_HEADLESS)
 
 /* main: after the save folder is known (and after gevrCloudLaunch), before
  * goldeneye.ini and goldeneye-vr.ini are read. The other devices' settings and

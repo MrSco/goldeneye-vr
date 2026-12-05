@@ -101,7 +101,19 @@ extern void bossEntry(void);
 
 #ifdef GEVR_WEB
 #include <emscripten.h>
+#include <pthread.h>
 #include <sys/stat.h>
+
+/* The cross-platform sync's launch (port/pc/gevr_sync.cpp) on a thread of its own:
+ * the browser's HTTP blocks only off the page's thread (port/web/web_http.cpp). The
+ * page waits for it, as every other platform's launch does; its file calls come back
+ * to this thread, which the wait runs. */
+static void *gevrSyncLaunchThread(void *arg)
+{
+    (void)arg;
+    gevrSyncLaunch();
+    return NULL;
+}
 #endif
 
 #ifdef ANDROID
@@ -540,7 +552,18 @@ int main(int argc, const char **argv)
     gevrCloudLaunch();
     /* then the cross-platform sync, once a store is linked (port/pc/gevr_sync.cpp):
      * after iCloud, so what iCloud brought goes on to the other devices */
+#ifdef GEVR_WEB
+    {
+        pthread_t sync;
+        if (pthread_create(&sync, NULL, gevrSyncLaunchThread, NULL) == 0) {
+            pthread_join(sync, NULL);
+        } else {
+            sysLogPrintf(LOG_WARNING, "sync: no thread for the launch, nothing synced");
+        }
+    }
+#else
     gevrSyncLaunch();
+#endif
     __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "configInit starting");
     configInit();
     __android_log_print(ANDROID_LOG_INFO, "GoldenEye", "SDL2 init starting");

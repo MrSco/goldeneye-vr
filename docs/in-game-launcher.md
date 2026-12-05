@@ -431,8 +431,17 @@ and options live in the game's menus. One release at the end.
        every Options page in the panel, 98 in seven states, and the bar
        under them; it found Spectating, Game rules and Cheats 15 px too
        tall and a long update note under Send debug log, both fixed).
-   - **Next:** the web page down to ROM + PLAY (decision 6), then sync on
-     the web (step 7).
+   - **Done: the web page is the ROM and PLAY (decision 6, 2026-12-04).**
+     The card (`port/web/shell/index.html`) has the ROM box and one PLAY;
+     its lobby list, code box, Quick Play, Join and Spectate are gone (the
+     game's Online folder has them). A `?join=CODE` or `?watch=CODE` link
+     names its game on the button ("PLAY: join game CODE", the code cleaned
+     to letters and digits), and PLAY hands the code to the game
+     (`gevrWebSetJoinCode` / `gevrWebSetWatchCode`), which joins or watches
+     it from the title ("online: join CODE"). Test: `test_web_page.py`
+     (`tools/webtest/page_test.mjs`, headless Chrome: the card, a join link
+     before and after the ROM, a watch link with the ROM kept, no code).
+   - **Done: sync on the web (step 7, 2026-12-04)**, below.
 6. **Custom characters and photos** (decision 7; GE32's FACE, HEAD and
    OUTFIT pages, from the owner's screenshots). A player's *look* is an
    outfit and a head on top of their character: "Outfit: Custom" and
@@ -603,7 +612,20 @@ and options live in the game's menus. One release at the end.
        others' faces sees none, the joiner gone the host forgets it).
 7. **Sync on the web** (owner, 2026-12-03: every platform has the same
    features): the cross-platform sync's Google Drive, which the web build
-   lacks (`gevr_sync.h` stubs it out), with a browser transport.
+   lacked (`gevr_sync.h` stubbed it out), with a browser transport.
+   - **Done (2026-12-04).** The PC's sync code, unchanged, over the
+     browser's HTTP (`port/web/web_http.cpp`, a synchronous request, which
+     only a worker may send): the launch's sync runs on a thread the page
+     waits for (`port/src/main.c`), the rest on the sync's own threads.
+     Google's sign-in and Drive answer the page with CORS; Drive's upload
+     hides `Location`, so the resumable session's address is made from
+     `X-GUploader-UploadID`. The device is a "Browser"; its files are
+     `/data`'s, in IndexedDB. Two traps on the way, both fixed for the
+     whole web build: no C++ exceptions (every throw aborted the game) and
+     fsync (it waits for the page's thread: the launch hung), in
+     `docs/web-platform.md`. Details in `docs/cloud-sync.md`. Test:
+     `test_web_sync.py` (two browsers, one account, against
+     `fake_google.py` with Google's CORS).
 
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 

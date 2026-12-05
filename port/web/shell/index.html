@@ -56,11 +56,13 @@
         <canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
 
         <section id="overlay">
+            <!-- the ROM and PLAY: the rest (online play, a code, the open games, Options)
+                 is the game's own, as on every other platform (docs/in-game-launcher.md) -->
             <div class="card">
-                <h1>GoldenEye VR — Browser Play</h1>
+                <h1>GoldenEye VR</h1>
                 <p class="subtitle">
-                    Zero-install WebGL2 port with cross-play across Quest VR, PC, Mobile, Apple, and Web.
-                    Your GoldenEye 007 (USA / NGEE) ROM stays 100% local in browser IndexedDB and is never uploaded.
+                    Play in your browser, with Quest, PC, phone and Apple players.
+                    Your ROM stays on this device; it is never uploaded.
                 </p>
 
                 <div id="iso-warning" class="warn-banner">
@@ -76,21 +78,7 @@
                 </div>
 
                 <div class="action-row">
-                    <button id="btn-play" class="primary" disabled>Play (Launcher)</button>
-                    <button id="btn-quickplay" disabled title="Join the most active match or auto-host with warmup bots">Quick Play</button>
-                    <input id="invite-code" type="text" maxlength="8" placeholder="6-DIGIT CODE">
-                    <button id="btn-join-code" disabled>Join Code</button>
-                    <button id="btn-watch-code" disabled title="Watch the game with this code without playing">Spectate</button>
-                </div>
-
-                <div class="lobbies-box">
-                    <div class="lobbies-head">
-                        <h2>Public Lobbies (lobbies.goldeneyevr.com)</h2>
-                        <button id="btn-refresh-lobbies" type="button">Refresh</button>
-                    </div>
-                    <div id="lobby-list" class="lobby-list">
-                        <div class="lobby-meta">Loading public lobbies...</div>
-                    </div>
+                    <button id="btn-play" class="primary" disabled>PLAY</button>
                 </div>
             </div>
         </section>

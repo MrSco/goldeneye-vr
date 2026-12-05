@@ -125,11 +125,16 @@ static bool writeFileAtomic(const std::string &path, const std::string &data)
     if (!f) return false;
     bool ok = fwrite(data.data(), 1, data.size(), f) == data.size();
     ok = fflush(f) == 0 && ok;
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(GEVR_WEB)   // the browser's: webStoreFilesSoon (pc_http.h)
     ok = fsync(fileno(f)) == 0 && ok;
 #endif
     ok = fclose(f) == 0 && ok;
-    if (ok && replaceFile(tmp, path)) return true;
+    if (ok && replaceFile(tmp, path)) {
+#ifdef GEVR_WEB
+        pcnet::webStoreFilesSoon();
+#endif
+        return true;
+    }
     removeFile(tmp);
     return false;
 }
@@ -411,6 +416,8 @@ const char *buildKind()
     return "quest";
 #elif defined(GEVR_PCVR)
     return "pcvr";
+#elif defined(GEVR_WEB)
+    return "web";
 #else
     return "pc";
 #endif
@@ -425,6 +432,7 @@ const char *kindLabel(const std::string &k)
     if (k == "ios") return "iPhone or iPad";
     if (k == "tv") return "Apple TV";
     if (k == "vision") return "Vision Pro";
+    if (k == "web") return "Browser";
     return "Device";
 }
 
