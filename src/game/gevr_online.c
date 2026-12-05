@@ -422,6 +422,31 @@ static void onlineFaceSet(s32 sheet, s32 value)
     vrSettingsSave();
 }
 
+/* FACE's and the line-up's hint lines: every word they say is here, one function a sheet, so
+ * the hint for the input in use (keys, pad, touch, VR) can switch them over in one place.
+ * What happened (the picker open, a note) comes first, then the row's own, then the controls.
+ * GE32's pages have no hint; ours keep it, beside the figure (owner, 2026-12-04) */
+static const char *onlineFaceHint(s32 row)
+{
+    const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+
+    if (s_photoPick) return "Choose a picture in the window that opened.";
+    if (s_photoNote[0]) return s_photoNote;
+    if (row == ROW_FACE_CHR) return "The character the head and outfit go over.";
+    /* the body the look resolves to (Custom: the character's own) has its head built in */
+    if (!gevrLookBodyTakesHead(onlineSeatChr(seat), VrMpOutfit[seat]))
+        return VrMpOutfit[seat] ? "This outfit has its own head." : "This character has its own head.";
+    return "A: choose.  L, R or drag: turn.";
+}
+
+static const char *onlinePhotoHint(void)
+{
+    if (s_photoPick) return "Choose a picture in the window that opened.";
+    if (s_photoNote[0]) return s_photoNote;
+    if (s_markNext >= 0) return "Click it, or stick and A.  B: stop.";
+    return "Stick or drag: move.  L, R: size.";
+}
+
 static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info, s32 infosize)
 {
     const s32 joining = gevrOnlineJoining();
@@ -565,12 +590,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             add(rows, &n, ROW_FACE_OTHERS, "Others' faces:", VrOthersFaces ? "Show" : "Hide", 0, 0);
             /* the character the look goes over (the launcher's guest table had players 2 to 4's) */
             add(rows, &n, ROW_FACE_CHR, "Character:", netCharacterName(onlineSeatChr(seat)), 0, 0);
-            /* what happened, else the controls (GE32's page has no hint; ours keeps it,
-             * on the left beside the figure, owner 2026-12-04) */
-            snprintf(info, infosize, "%s", s_photoPick ? "Choose a picture in the window that opened."
-                                          : s_photoNote[0] ? s_photoNote
-                                          : ownHead ? (VrMpOutfit[seat] ? "This outfit has its own head." : "This character has its own head.")
-                                          : "A: choose.  L, R or drag: turn.");
+            snprintf(info, infosize, "%s", onlineFaceHint(s_cursor[ONLINE_FACE] < n ? rows[s_cursor[ONLINE_FACE]].id : -1));
             break;
         }
         case ONLINE_PHOTO:
@@ -584,10 +604,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 add(rows, &n, ROW_PHOTO_MIRROR, "Mirror:", gevrPhotoLineupMirror() ? "On" : "Off", s_markNext >= 0, 0);
             add(rows, &n, ROW_PHOTO_CHOOSE, "Photo:", "Choose", s_markNext >= 0, 0);
             add(rows, &n, ROW_PHOTO_KEEP, "Done", "", s_markNext >= 0, 0);
-            snprintf(info, infosize, "%s", s_photoPick ? "Choose a picture in the window that opened."
-                                          : s_photoNote[0] ? s_photoNote
-                                          : s_markNext >= 0 ? "Click it, or stick and A.  B: stop."
-                                          : "Stick or drag: move.  L, R: size.");
+            snprintf(info, infosize, "%s", onlinePhotoHint());
             break;
         case ONLINE_NAMES:
             snprintf(text, sizeof(text), "%s%s", s_typing == TYPE_NAME ? s_name : VrPlayerName, s_typing == TYPE_NAME ? "_" : "");
@@ -1739,8 +1756,6 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         else if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.note[0])
             snprintf(info, sizeof(info), "%s.  A: Join  START: Watch", g.note[0] == ',' ? g.note + 2 : g.note);
     }
-    if (s_sheet == ONLINE_FACE && cursor < count && rows[cursor].id == ROW_FACE_CHR && !s_photoPick && !s_photoNote[0])
-        snprintf(info, sizeof(info), "The character the head and outfit go over.");
     if (s_sheet == ONLINE_PICK && cursor < count)
     {
         /* Multiplayer's first page: what the row under the cursor is */
