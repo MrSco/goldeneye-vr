@@ -206,9 +206,34 @@ s32 gevrPhotoDecodeMem(const u8 *data, s32 size, GevrImage *out)
     return 1;
 }
 
+#ifdef _WIN32
+#include <wchar.h>
+/* kernel32's (windows.h is kept out of the game's types); the same as the ROM import's */
+__declspec(dllimport) int __stdcall MultiByteToWideChar(unsigned int cp, unsigned long flags, const char *s, int n,
+                                                        wchar_t *w, int wn);
+#endif
+
+/* a picker's path is UTF-8 (pc_launcher.cpp pcNarrow): Windows' fopen reads the ANSI code
+ * page, where a picture in a folder named in Japanese is not found. As the ROM import
+ * (gevr_romimport.c gevrRomImportReplace): UTF-8 first, else the path as fopen reads it */
+static FILE *photoOpenRead(const char *path)
+{
+#ifdef _WIN32
+    wchar_t w[1100];
+
+    if (MultiByteToWideChar(65001 /* CP_UTF8 */, 8 /* MB_ERR_INVALID_CHARS */, path, -1, w, 1100))
+    {
+        FILE *f = _wfopen(w, L"rb");
+
+        if (f) return f;
+    }
+#endif
+    return fopen(path, "rb");
+}
+
 s32 gevrPhotoDecodeFile(const char *path, GevrImage *out)
 {
-    FILE *f = fopen(path, "rb");
+    FILE *f = photoOpenRead(path);
     u8 *data;
     long size;
     s32 ok;

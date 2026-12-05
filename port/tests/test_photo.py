@@ -74,6 +74,18 @@ def main():
         size = Image.open(out).size if out.exists() else (0, 0)
         check('decoding: a big picture scaled to 1024 at most', 0 < max(size) <= 1024 and size[0] > size[1], f'{size}')
 
+        # a picture in a folder named in Japanese, its path in UTF-8 as the PC's picker hands it on
+        # (Windows' fopen reads the ANSI code page: not found there)
+        cjk = tmp / '写真 フォルダ'
+        cjk.mkdir()
+        base.save(cjk / '顔.png')
+        listing = tmp / 'pick.txt'
+        listing.write_bytes(str(cjk / '顔.png').encode('utf-8'))
+        out = tmp / 'cjk-out.png'
+        run = subprocess.run([str(exe), 'decodelist', str(listing), str(out)], capture_output=True, text=True)
+        check('decoding: a picture in a folder named in Japanese (a UTF-8 path)', run.returncode == 0 and out.exists(),
+              run.stdout.strip())
+
         bad = tmp / 'bad.jpg'
         bad.write_bytes(b'not a picture')
         run = subprocess.run([str(exe), 'decode', str(bad), str(tmp / 'bad.png')], capture_output=True, text=True)

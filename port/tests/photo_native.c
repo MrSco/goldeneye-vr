@@ -153,6 +153,25 @@ int main(int argc, char **argv)
         printf("decoded %dx%d\n", img.w, img.h);
         return gevrPngWrite(argv[3], img.rgba, img.w, img.h) ? 0 : 1;
     }
+    if (argc == 4 && strcmp(argv[1], "decodelist") == 0)
+    {
+        /* decode, the picture's path read from LIST as UTF-8 (a picker's, pcNarrow): Windows'
+         * argv is the ANSI code page, where a folder named in Japanese has no spelling */
+        char path[1024] = "";
+        FILE *list = fopen(argv[2], "rb");
+        GevrImage img;
+        size_t n = list ? fread(path, 1, sizeof(path) - 1, list) : 0;
+
+        if (list) fclose(list);
+        path[n] = '\0';
+        if (!gevrPhotoDecodeFile(path, &img))
+        {
+            printf("FAIL decode (from the list)\n");
+            return 1;
+        }
+        printf("decoded %dx%d\n", img.w, img.h);
+        return gevrPngWrite(argv[3], img.rgba, img.w, img.h) ? 0 : 1;
+    }
     if (argc == 4 && strcmp(argv[1], "peer") == 0)
     {
         /* a peer's packed photo as it arrived: set (1) or refused (0), and the decodes it took */
