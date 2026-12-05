@@ -87,6 +87,7 @@ extern s32 inputTextHandler(char *out, const u32 outSize, s32 *curCol, s32 oskCh
 extern char VrPlayerName[16];
 extern char VrGuestName[3][16];   /* players 2 to 4 on this screen; empty: "<VrPlayerName> (n)" */
 extern int VrMpMode, VrMpVisibility, VrMpLobby, VrMpVrOnly, VrMpHandReloadOnly, VrMpAllowSpectators, VrMpServerFilter;
+extern int VrMpHideFlat, VrMpHideButton;   /* Open Games' and LAN Games' filters */
 extern int VrCampaign;
 extern int VrMpOutfit[4], VrMpHead[4];   /* the look over each seat's character (gevr_look.c) */
 extern int VrOthersFaces;                /* other players' photos drawn (step 6c) */
@@ -120,6 +121,7 @@ enum {
     ROW_HOST_CODE, ROW_HOST_PLAYERS, ROW_HOST_MISSIONS, ROW_HOST_STOP, ROW_PLAYERNAME, ROW_PICK_PRACTICE,
     ROW_PRACTICE_CHEATS, ROW_PICK_FACE, ROW_FACE_SEAT, ROW_FACE_HEAD, ROW_FACE_OUTFIT,
     ROW_FACE_FRONT, ROW_FACE_SIDE, ROW_FACE_REMOVE, ROW_FACE_OTHERS, ROW_PHOTO_KEEP, ROW_PHOTO_CANCEL,
+    ROW_HIDEFLAT, ROW_HIDEBUTTON,
     ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
     ROW_CHEAT = 1700,    /* + a NET_PRACTICE_CHEATS bit's index (s_cheats) */
     ROW_SETTING = 2000,  /* + a settings table row (Voice) */
@@ -315,6 +317,14 @@ static void add(OnlineRow *rows, s32 *n, s32 id, const char *label, const char *
     snprintf(r->value, sizeof(r->value), "%s", value != NULL ? value : "");
     r->dim = (u8)(dim != 0);
     r->more = (u8)(more != 0);
+}
+
+/* Open Games' and LAN Games' filters, the launcher's two boxes: games with flat players
+ * left out (a VR player's choice), games where someone reloads with the button left out */
+static void onlineFilterRows(OnlineRow *rows, s32 *n)
+{
+    if (gevrOnlineLocalPlaysVr()) add(rows, n, ROW_HIDEFLAT, "Hide Flat Players:", VrMpHideFlat ? "On" : "Off", 0, 0);
+    add(rows, n, ROW_HIDEBUTTON, "Hide Button Reload:", VrMpHideButton ? "On" : "Off", 0, 0);
 }
 
 /* the sheet's rows now; the START tab's word in *start (NULL: none), the info line in info */
@@ -539,6 +549,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
 
             add(rows, &n, ROW_SERVERS, "Servers:",
                 s_serverNames[VrMpServerFilter >= 0 && VrMpServerFilter < 3 ? VrMpServerFilter : 0], 0, 0);
+            onlineFilterRows(rows, &n);
             for (i = 0; i < games && n < ONLINE_ROWS - 1; i++)
             {
                 GevrOnlineGame g;
@@ -568,6 +579,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
         {
             const s32 games = gevrOnlineLanCount();
 
+            onlineFilterRows(rows, &n);
             for (i = 0; i < games && n < ONLINE_ROWS; i++)
             {
                 GevrOnlineGame g;
@@ -679,6 +691,16 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
             vr_log("face: others' faces %s", VrOthersFaces ? "shown" : "hidden");
             break;
         case ROW_HANDONLY: VrMpHandReloadOnly = !VrMpHandReloadOnly; break;
+        case ROW_HIDEFLAT:
+            VrMpHideFlat = !VrMpHideFlat;
+            vr_log("online: hide games with flat players %s", VrMpHideFlat ? "on" : "off");
+            vrSettingsSave();
+            if (s_sheet == ONLINE_LIST) gevrOnlineListRefresh();   /* the lobby service leaves them out: asked again */
+            return 1;
+        case ROW_HIDEBUTTON:
+            VrMpHideButton = !VrMpHideButton;   /* the lists filter as they are (vr_menus.cpp gevrReloadListed) */
+            vr_log("online: hide games with button reload %s", VrMpHideButton ? "on" : "off");
+            break;
         case ROW_SPECTATORS: VrMpAllowSpectators = !VrMpAllowSpectators; break;
         case ROW_SERVERS:
             VrMpServerFilter = onlineCycle(VrMpServerFilter >= 0 && VrMpServerFilter < 3 ? VrMpServerFilter : 0, dir, 3);
@@ -1389,6 +1411,10 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
                           g.note[0] ? "." : "");
         }
     }
+    if ((s_sheet == ONLINE_LIST || s_sheet == ONLINE_LAN) && cursor < count
+        && (rows[cursor].id == ROW_HIDEFLAT || rows[cursor].id == ROW_HIDEBUTTON))
+        snprintf(info, sizeof(info), "%s", rows[cursor].id == ROW_HIDEFLAT ? "Only games where everyone plays in VR."
+                                                                          : "Only games where everyone reloads by hand.");
     if (s_sheet == ONLINE_LAN && cursor < count && rows[cursor].id >= ROW_LANGAME)
     {
         GevrOnlineGame g;

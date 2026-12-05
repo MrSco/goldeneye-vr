@@ -35,6 +35,8 @@ int gevrOnlineGameGet(int i, GevrOnlineGame *out);
 int gevrOnlineListLoading(void);
 void gevrOnlineListTick(void);
 void gevrOnlineListRefresh(void);
+/* this player plays in stereo VR: Open Games' and LAN Games' "Hide Flat Players" is theirs (MpHideFlat) */
+int gevrOnlineLocalPlaysVr(void);
 /* the best open game, or a public one hosted with bots for the next player */
 void gevrOnlineQuickPlay(void);
 /* hosting, into the match: the pre-match lobby, Horde's setup break or co-op's missions */

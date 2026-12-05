@@ -1,0 +1,166 @@
+"""Jobs the v0.5.34 launcher did that the Multiplayer folder (src/game/gevr_online.c) does
+again, played on the hidden PC build with a player's pad, against a fake lobby service
+that keeps the real one's rules (services/lobbies: a flat input class leaves out VR-only
+games and is refused their join):
+
+  1. Open Games' "Hide Button Reload" row: a saved On hides a game where someone reloads
+     with the button; the row turns it Off, the game shows, A joins it. LAN Games has the
+     same rows; a VR player also gets "Hide Flat Players" (MpHideFlat) on both.
+Needs a PC build and the ROM, found as test_split_playtest.py finds them. Nothing goes
+online (127.0.0.1, GEVR_TEST_LOOPBACK).
+"""
+import http.server
+import json
+import re
+import shutil
+import sys
+import tempfile
+import threading
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from test_boot_straight import run
+from test_online_folder import TO_FOLDER, kill_copies, script
+from test_split_playtest import find_build, find_rom
+
+ROOT = Path(__file__).resolve().parents[2]
+# Open Games (the main sheet's third row), from Online's pages
+TO_LIST = TO_FOLDER + ['21000 pad dpdown 100', '21500 pad dpdown 100', '22300 pad a 100']
+
+
+class FakeLobby(http.server.BaseHTTPRequestHandler):
+    """the lobby service: the list of LOBBIES, a join answered; the real one's rules for
+    "VR players only" (a flat inputClass, 1 to 3: no VR-only game listed, its join refused)"""
+
+    LOBBIES = []
+    seen = []     # "METHOD path", every request
+    bodies = {}   # path: the JSON a POST sent
+
+    def reply(self, body, status=200):
+        data = body.encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    @staticmethod
+    def flat(value):
+        return value is not None and str(value) in ('1', '2', '3')
+
+    def do_GET(self):
+        FakeLobby.seen.append(f'{self.command} {self.path}')
+        query = parse_qs(urlparse(self.path).query)
+        flat = self.flat((query.get('inputClass') or [None])[0])
+        games = [g for g in FakeLobby.LOBBIES if not (g.get('vrOnly') and flat)]
+        self.reply(json.dumps({'lobbies': games}))
+
+    def do_POST(self):
+        FakeLobby.seen.append(f'{self.command} {self.path}')
+        raw = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        try:
+            body = json.loads(raw or b'{}')
+        except ValueError:
+            body = {}
+        FakeLobby.bodies[urlparse(self.path).path] = body
+        if self.path.endswith('/joins'):
+            code = urlparse(self.path).path.split('/')[-2]
+            game = next((g for g in FakeLobby.LOBBIES if g['code'] == code), None)
+            if game and game.get('vrOnly') and self.flat(body.get('inputClass')):
+                self.reply('{"error":"This game is for VR players only"}', 403)
+            else:
+                self.reply('{"id":"j1","joinToken":"t1"}')
+        elif self.path.endswith('/quickplay'):
+            self.reply('{"action":"host"}')
+        else:
+            self.reply('{}')
+
+    do_PUT = do_POST
+    do_DELETE = do_GET
+
+    def log_message(self, *args):
+        pass
+
+
+class QuietServer(http.server.ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        pass
+
+
+def fake_lobby():
+    server = QuietServer(('127.0.0.1', 0), FakeLobby)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, {'GEVR_LOBBY_URL': f'http://127.0.0.1:{server.server_address[1]}/v1/lobbies'}
+
+
+def game(code, **extra):
+    return dict({'code': code, 'name': code.title(), 'stage': 0, 'weapons': 0, 'players': 1, 'maxPlayers': 8,
+                 'phase': 'waiting'}, **extra)
+
+
+def own(folder, name):
+    p = Path(folder) / name
+    return p.read_text(errors='replace') if p.exists() else ''
+
+
+def start(lobbies):
+    FakeLobby.LOBBIES = lobbies
+    FakeLobby.seen.clear()
+    FakeLobby.bodies.clear()
+
+
+def filters(build, rom, folder, lobby):
+    """1. Hide Button Reload: saved On, the button game hidden; the row turns it Off, A joins it"""
+    start([game('BUTTON01', buttonPlayers=2)])
+    lines = TO_LIST + ['25000 pad dpdown 100', '26000 pad a 100', '27500 pad dpdown 100', '28500 pad a 100', '32000 quit']
+    code, log = run(build, rom, folder, script(lines), {'goldeneye-vr.ini': '[VR]\nFrameRate=60\nMpHideButton=1\n'},
+                    env_extra=lobby)
+    vr = own(folder, 'vr_debug.txt')
+    assert 'online: hide games with button reload off' in vr, f'the row did not turn it off (exit {code})'
+    assert re.search(r'^MpHideButton=0$', own(folder, 'goldeneye-vr.ini'), re.M), 'MpHideButton=0 not saved'
+    assert 'POST /v1/lobbies/BUTTON01/joins' in FakeLobby.seen, f'the shown game was not joined: {FakeLobby.seen}'
+    # the VR player's other box, and LAN Games' rows (a flat PC has neither the VR row nor a LAN game here)
+    source = (ROOT / 'src/game/gevr_online.c').read_text(encoding='utf-8')
+    rows = source[source.index('static void onlineFilterRows'):]
+    rows = rows[:rows.index('\n}\n')]
+    assert re.search(r'if \(gevrOnlineLocalPlaysVr\(\)\) add\(rows, n, ROW_HIDEFLAT', rows), 'no VR-only Hide Flat Players row'
+    for sheet in ('ONLINE_LIST', 'ONLINE_LAN'):
+        case = source[source.index(f'case {sheet}:', source.index('static s32 onlineRows')):]
+        case = case[:case.index('break;')]
+        assert 'onlineFilterRows(rows, &n);' in case, f'{sheet} has no filter rows'
+    return 'the saved filter shown and turned off, the game joined; the VR row and LAN Games have them'
+
+
+def main():
+    build, rom = find_build(), find_rom()
+    if not build or not rom:
+        print('SKIP: needs a PC build and the ROM (GEVR_PC_BUILD, GEVR_GE_ROM)')
+        return 0
+    temp = Path(tempfile.mkdtemp(prefix='gevr-mpfolder-'))
+    failed = []
+
+    def check(name, fn, *args):
+        try:
+            detail = fn(*args)
+            print(f'PASS {name}. {detail}', flush=True)
+        except AssertionError as e:
+            print(f'FAIL {name}. {e}', flush=True)
+            failed.append(name)
+        finally:
+            kill_copies(temp)
+
+    server, lobby = fake_lobby()
+    try:
+        check('1', filters, build, rom, temp / 'filters', lobby)
+    finally:
+        server.shutdown()
+    if failed:
+        print(f'run folders kept: {temp}')
+    else:
+        shutil.rmtree(temp, ignore_errors=True)
+    print('FAIL' if failed else 'PASS: the Multiplayer folder does the launcher\'s jobs again')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

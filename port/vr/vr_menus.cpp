@@ -2668,6 +2668,7 @@ extern "C" int gevrOnlineGameGet(int i, GevrOnlineGame *out)
 }
 
 extern "C" int gevrOnlineListLoading(void) { return s_mp.listLoading ? 1 : 0; }
+extern "C" int gevrOnlineLocalPlaysVr(void) { return gevrLocalPlaysVr() ? 1 : 0; }
 
 extern "C" void gevrOnlineListRefresh(void)
 {
