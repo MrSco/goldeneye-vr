@@ -205,6 +205,14 @@ void gevrIosFatalError(const char *msg)
 /* Before SDL starts (port/src/main.c) */
 void gevrIosPrepare(void)
 {
+#if !TARGET_OS_TV
+    {
+        // the Apple Watch link (ios_watch.mm): HealthKit's handler for the watch's
+        // workout has to be set before the app finishes launching
+        extern void gevrIosWatchStart(void);
+        gevrIosWatchStart();
+    }
+#endif
     SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_HIDAPI, "0", SDL_HINT_OVERRIDE);
     SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_HIDAPI_STEAM, "0", SDL_HINT_OVERRIDE);
     // the keyboard (a lobby name, a friend code) goes away on Return

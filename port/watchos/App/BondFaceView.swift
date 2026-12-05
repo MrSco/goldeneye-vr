@@ -1,0 +1,149 @@
+// Bond's watch: the first page, and the closest watchOS lets an app come to a
+// watch face (docs/apple-watch.md). An LCD clock between GoldenEye's two arcs.
+// In a game the arcs are your health and armor; outside one, "health" is your
+// Move ring and "armor" the watch's battery. Four corners hold the readings a
+// face's complications would. With the game's workout running it stays up,
+// dimmed, when the wrist goes down (Always On).
+import SwiftUI
+import WatchKit
+
+struct BondFaceView: View {
+    @EnvironmentObject var link: CompanionLink
+    @EnvironmentObject var workout: WorkoutManager
+    @Environment(\.isLuminanceReduced) private var dim
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: dim ? 60 : 1)) { context in
+            GeometryReader { geo in
+                let w = geo.size.width, h = geo.size.height
+                ZStack {
+                    arcs(w: w, h: h)
+                    VStack(spacing: h * 0.018) {
+                        Text(topLine)
+                            .font(.system(size: h * 0.05, weight: .semibold, design: .monospaced))
+                            .tracking(1.5)
+                            .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.5 : 0.8))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                        clock(context.date, h: h)
+                        Text(dateLine(context.date))
+                            .font(.system(size: h * 0.06, weight: .medium, design: .monospaced))
+                            .tracking(2)
+                            .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.45 : 0.85))
+                        if link.inGame, let hand = link.state.hands.first, !dim {
+                            Text(hand.weapon.uppercased() + (ammoText(hand).isEmpty ? "" : "  " + ammoText(hand)))
+                                .font(.system(size: h * 0.048, weight: .regular, design: .monospaced))
+                                .foregroundStyle(BondPalette.lcd.opacity(0.7))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.5)
+                        }
+                    }
+                    .frame(width: w * 0.66)
+                    corners(w: w, h: h)
+                }
+                .frame(width: w, height: h)
+            }
+        }
+        .background(BondPalette.bezel.gradient)
+        .ignoresSafeArea()
+    }
+
+    // ---- the arcs ----
+
+    private var leftValue: Double { link.inGame ? link.state.health : min(workout.moveProgress, 1) }
+    private var rightValue: Double { link.inGame ? link.state.armor : Double(max(0, WKInterfaceDevice.current().batteryLevel)) }
+
+    private func arcs(w: CGFloat, h: CGFloat) -> some View {
+        // drawn in a square the width of the screen, then stretched to its height:
+        // the arcs follow the tall display's sides
+        ZStack {
+            BondArc(side: -1, value: leftValue, dim: dim, span: 120, thickness: 0.085)
+            BondArc(side: 1, value: rightValue, dim: dim, span: 120, thickness: 0.085)
+        }
+        .frame(width: w * 0.97, height: w * 0.97)
+        .scaleEffect(x: 1, y: h / w * 0.97)
+        .frame(width: w, height: h)
+    }
+
+    // ---- the middle ----
+
+    private var topLine: String {
+        if link.inGame {
+            return link.state.dead ? "K.I.A." : link.state.mode.title.uppercased()
+        }
+        return link.connected ? "GOLDENEYE VR · READY" : "GOLDENEYE VR"
+    }
+
+    private func clock(_ date: Date, h: CGFloat) -> some View {
+        let parts = Calendar.current.dateComponents([.hour, .minute, .second], from: date)
+        let hour24 = parts.hour ?? 0
+        let twelve = !DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)!.contains("H")
+        let hour = twelve ? (hour24 % 12 == 0 ? 12 : hour24 % 12) : hour24
+        let hm = String(format: twelve ? "%2d:%02d" : "%02d:%02d", hour, parts.minute ?? 0)
+        return HStack(alignment: .bottom, spacing: h * 0.02) {
+            SevenSegmentText(text: hm, height: h * 0.2)
+                .opacity(dim ? 0.6 : 1)
+            if !dim {
+                SevenSegmentText(text: String(format: "%02d", parts.second ?? 0), height: h * 0.085)
+                    .padding(.bottom, h * 0.004)
+            }
+        }
+    }
+
+    private func dateLine(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("EEE d MMM")
+        return f.string(from: date).uppercased()
+    }
+
+    // ---- the four corners: what a face's complications would hold ----
+
+    private func corners(w: CGFloat, h: CGFloat) -> some View {
+        let inset = w * 0.16
+        return ZStack {
+            corner(symbol: "heart.fill", value: workout.heartRate > 0 ? "\(workout.heartRate)" : "--",
+                   label: "BPM", tint: BondPalette.health, h: h)
+                .position(x: inset, y: h * 0.1)
+            corner(symbol: link.inGame ? "timer" : "battery.75", value: topRight, label: topRightLabel,
+                   tint: BondPalette.armorHot, h: h)
+                .position(x: w - inset, y: h * 0.1)
+            corner(symbol: link.inGame ? "scope" : "flame.fill", value: bottomLeft, label: bottomLeftLabel,
+                   tint: BondPalette.healthHot, h: h)
+                .position(x: inset, y: h * 0.9)
+            corner(symbol: link.inGame ? "shield.lefthalf.filled" : "iphone", value: bottomRight, label: bottomRightLabel,
+                   tint: BondPalette.armor, h: h)
+                .position(x: w - inset, y: h * 0.9)
+        }
+        .opacity(dim ? 0.55 : 1)
+    }
+
+    private var topRight: String {
+        link.inGame ? clockText(link.state.clockSeconds)
+            : "\(Int((max(0, WKInterfaceDevice.current().batteryLevel) * 100).rounded()))%"
+    }
+    private var topRightLabel: String { link.inGame ? (link.state.clockCountsDown ? "LEFT" : "TIME") : "BATT" }
+    private var bottomLeft: String { link.inGame ? "\(link.state.kills)" : "\(Int((workout.moveProgress * 100).rounded()))%" }
+    private var bottomLeftLabel: String { link.inGame ? "KILLS" : "MOVE" }
+    private var bottomRight: String {
+        link.inGame ? "\(Int((link.state.armor * 100).rounded()))%" : (link.phoneReachable ? "ON" : "OFF")
+    }
+    private var bottomRightLabel: String { link.inGame ? "ARMOR" : "PHONE" }
+
+    private func corner(symbol: String, value: String, label: String, tint: Color, h: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 2) {
+                Image(systemName: symbol).font(.system(size: h * 0.045)).foregroundStyle(tint)
+                Text(value)
+                    .font(.system(size: h * 0.06, weight: .semibold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            Text(label)
+                .font(.system(size: h * 0.034, weight: .bold, design: .monospaced))
+                .tracking(1)
+                .foregroundStyle(BondPalette.lcd.opacity(0.6))
+        }
+        .frame(width: h * 0.26)
+    }
+}

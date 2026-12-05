@@ -444,6 +444,9 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "; at LiveSplitHost (empty: this computer; on a headset, the PC's address).\n");
     iniPrintf(f, "LiveSplit=%d\n", VrLiveSplit ? 1 : 0);
     iniPrintf(f, "LiveSplitHost=%s\n", VrLiveSplitHost);
+    iniPrintf(f, "; 1 = health, armor, radar, ammo and objectives to the GoldenEye VR app on an Apple Watch\n");
+    iniPrintf(f, "; (an iPhone's own watch; elsewhere through the iPhone app on this network).\n");
+    iniPrintf(f, "WatchCompanion=%d\n", VrWatchCompanion ? 1 : 0);
     iniPrintf(f, "; 1 = Application SpaceWarp: the game renders at half the display rate and the\n");
     iniPrintf(f, "; headset makes the frames between from motion vectors. 0 = off, -1 = on with Bean.\n");
     iniPrintf(f, "SpaceWarp=%d\n", VrSpaceWarp < 0 ? -1 : VrSpaceWarp ? 1 : 0);
@@ -1170,6 +1173,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "SpeedrunTimer") == 0) VrSpeedrunTimer = (ival != 0);
             else if (strcmp(key, "GhostRace") == 0) VrGhostRace = (ival != 0);
             else if (strcmp(key, "LiveSplit") == 0) VrLiveSplit = (ival != 0);
+            else if (strcmp(key, "WatchCompanion") == 0) VrWatchCompanion = (ival != 0);
             else if (strcmp(key, "SpaceWarp") == 0) VrSpaceWarp = ival < 0 ? -1 : ival != 0;
 #ifdef GEVR_PCVR
             else if (strcmp(key, "EyeMsaa") == 0) VrEyeMsaa = ival >= 8 ? 8 : ival >= 4 ? 4 : ival >= 2 ? 2 : 1;

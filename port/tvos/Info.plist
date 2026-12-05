@@ -91,6 +91,12 @@
 	     games on the same network (LAN lobbies, direct connect) -->
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>GoldenEye VR uses the local network to receive your ROM from a phone or computer, and to find and join multiplayer games.</string>
+	<!-- the Apple Watch relay (docs/apple-watch.md): the iPhone app advertises it,
+	     every other device finds it -->
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_gevr-watch._udp</string>
+	</array>
 	<!-- Never prompted for (SDL's Steam BLE backend is off, port/ios/ios_app.m) -->
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>GoldenEye VR can connect to Bluetooth game controllers.</string>

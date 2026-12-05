@@ -1,0 +1,150 @@
+#ifndef GEVR_COMPANION_H
+#define GEVR_COMPANION_H
+/*
+ * The watch companion (docs/apple-watch.md): what this player's HUD shows,
+ * a few times a second, for an Apple Watch.
+ *
+ * The game reads its own state at the HUD (src/game/gevr_companion_game.c,
+ * the local player's HUD pass only) into a GevrCompanionState and posts it
+ * here (port/src/gevr_companion.c). From here it goes:
+ * - on iPhone and iPad, to the watch app in the same bundle, through
+ *   WatchConnectivity (port/ios/ios_watch.mm);
+ * - everywhere else (Quest, PC, Apple TV, Vision Pro), over the LAN to an
+ *   iPhone running the GoldenEye VR app, which passes it on to the watch.
+ *   The game finds the phone by Bonjour (_gevr-watch._udp, one mDNS query in
+ *   legacy unicast form: no multicast socket, lock or entitlement on any
+ *   platform) and sends it UDP packets; the phone answers with the watch's
+ *   heart rate and button presses.
+ *
+ * The packets are little-endian and packed. The watch app reads the same
+ * layout (port/watchos/CompanionPacket.swift); test_companion.py holds both
+ * to these offsets. A new field goes at the end of its packet and the
+ * readers take what they get; a change to an existing field bumps
+ * GEVR_COMPANION_VERSION.
+ */
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define GEVR_COMPANION_MAGIC   0x43574547u   /* "GEWC" in memory order */
+#define GEVR_COMPANION_VERSION 1
+#define GEVR_COMPANION_SERVICE "_gevr-watch._udp"
+
+enum {
+    GEVR_COMP_STATE      = 1,   /* game -> watch: GevrCompanionState */
+    GEVR_COMP_OBJECTIVES = 2,   /* game -> watch: GevrCompanionObjectives, when they change */
+    GEVR_COMP_FROM_WATCH = 3,   /* watch -> game: GevrCompanionFromWatch, also the relay's hello */
+};
+
+/* GevrCompanionState.mode */
+enum {
+    GEVR_COMP_MODE_IDLE = 0,    /* menus, the title, loading: nothing to show */
+    GEVR_COMP_MODE_SOLO = 1,    /* a mission, offline */
+    GEVR_COMP_MODE_COOP = 2,    /* a mission, online */
+    GEVR_COMP_MODE_MP   = 3,    /* multiplayer, online or split screen */
+    GEVR_COMP_MODE_SPECTATE = 4,
+};
+
+/* GevrCompanionState.flags */
+enum {
+    GEVR_COMP_DEAD       = 1 << 0,
+    GEVR_COMP_RADAR      = 1 << 1,  /* the radar is there to show (multiplayer, not No radar) */
+    GEVR_COMP_CLOCK_LEFT = 1 << 2,  /* clock60 counts down: time left in the match */
+    GEVR_COMP_TWO_GUNS   = 1 << 3,  /* the left hand holds a weapon of its own */
+    GEVR_COMP_VR         = 1 << 4,  /* played in a headset */
+};
+
+/* GevrCompanionFromWatch.command */
+enum {
+    GEVR_COMP_CMD_NONE = 0,
+    GEVR_COMP_CMD_WATCH = 1,        /* open (or close) the in-game watch: the Action Button */
+};
+
+#define GEVR_COMP_BLIPS 8
+#define GEVR_COMP_NAME 20
+#define GEVR_COMP_OBJECTIVES_MAX 10
+#define GEVR_COMP_OBJECTIVE_TEXT 60
+
+#pragma pack(push, 1)
+typedef struct {
+    uint32_t magic;         /* GEVR_COMPANION_MAGIC */
+    uint8_t  version;       /* GEVR_COMPANION_VERSION */
+    uint8_t  kind;          /* GEVR_COMP_* */
+    uint16_t seq;           /* per sender, to drop stale UDP */
+} GevrCompanionHeader;      /* 8 bytes */
+
+typedef struct {
+    int8_t  x, y;           /* heading-relative, -127..127 is the radar's edge; +y ahead */
+    uint8_t r, g, b, a;     /* the game's radar colour */
+} GevrCompanionBlip;        /* 6 bytes */
+
+typedef struct {
+    GevrCompanionHeader h;
+    uint8_t  mode;          /* GEVR_COMP_MODE_* */
+    uint8_t  flags;         /* GEVR_COMP_* flags */
+    uint8_t  health;        /* 0..255 of the game's 0..1 */
+    uint8_t  armor;
+    int16_t  magazine[2];   /* right, left hand; -1: no magazine */
+    int16_t  spare[2];      /* rounds in the inventory; -1: the weapon takes none */
+    char     weapon[2][GEVR_COMP_NAME];  /* ASCII, NUL padded; "" for an empty hand */
+    int32_t  clock60;       /* the mission clock or the match clock, in sixtieths */
+    int16_t  points, kills, deaths;      /* multiplayer: the pause page's numbers; solo: kills */
+    uint16_t hits;          /* counts up once per sample that lost health or armor */
+    uint16_t killEvents;    /* counts up with each kill */
+    uint16_t deathEvents;   /* counts up with each death */
+    uint16_t objectivesHash;/* the current GevrCompanionObjectives' hash, 0: none */
+    uint16_t objectivesDone;/* bit i: objective i is complete */
+    uint8_t  objectiveCount;
+    uint8_t  stage;         /* LEVELID */
+    uint8_t  blipCount;     /* blips[0] is this player */
+    GevrCompanionBlip blips[GEVR_COMP_BLIPS];
+} GevrCompanionState;
+
+typedef struct {
+    uint8_t status;         /* 0 incomplete, 1 complete, 2 failed (objective_status.c) */
+    char    text[GEVR_COMP_OBJECTIVE_TEXT];
+} GevrCompanionObjective;
+
+typedef struct {
+    GevrCompanionHeader h;
+    uint16_t hash;
+    uint8_t  count;
+    GevrCompanionObjective items[GEVR_COMP_OBJECTIVES_MAX];
+} GevrCompanionObjectives;
+
+typedef struct {
+    GevrCompanionHeader h;
+    uint8_t  heartRate;     /* beats a minute, 0: not measured */
+    uint8_t  commandSeq;    /* counts up per press: a resent packet runs it once */
+    uint8_t  command;       /* GEVR_COMP_CMD_* */
+    uint8_t  reserved;
+} GevrCompanionFromWatch;
+#pragma pack(pop)
+
+/* the game, at the local player's HUD: fills the state, returns 0 when there
+ * is nothing to post this frame (src/game/gevr_companion_game.c) */
+int gevrCompanionGather(GevrCompanionState *state, GevrCompanionObjectives *objectives);
+
+/* the HUD's hook: at most ten posts a second, nothing at all with the watch off */
+void gevrCompanionFrame(void);
+/* once a second from the menus (idle), so the watch knows the game is there */
+void gevrCompanionIdle(void);
+/* the newest heart rate from the watch, 0: none in the last 10 s */
+int gevrCompanionHeartRate(void);
+/* a press of the watch's Action Button not yet acted on: returns it once */
+int gevrCompanionTakeCommand(void);
+/* for the settings line: "Watch: iPhone at 192.168.1.20", "Looking for a phone", "" */
+const char *gevrCompanionStatus(void);
+
+/* the platform's way to the watch: 1 when it took the packet. iOS has it
+ * (port/ios/ios_watch.mm); elsewhere a weak stand-in says no, and the LAN
+ * relay is used. */
+int gevrCompanionPlatformPost(const void *packet, int size);
+/* the platform passes what the watch sent (ios_watch.mm), as the relay would */
+void gevrCompanionFromWatch(const void *packet, int size);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

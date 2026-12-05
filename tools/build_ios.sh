@@ -69,12 +69,23 @@ if [ "$APP" = 1 ]; then
     export GEVR_ICLOUD=NO GEVR_ENTITLEMENTS=""
     GEVR_ICLOUD_EXPORT=''
   fi
+  # a signed build has HealthKit too (the Apple Watch workout, port/ios/ios_watch.mm);
+  # with iCloud, gevr-ios-icloud.entitlements (both)
+  if [ -n "${GEVR_SIGN:-}" ] || [ -n "${ARCHIVE:-}" ]; then
+    if [ "$GEVR_ICLOUD" = YES ]; then
+      export GEVR_ENTITLEMENTS="$ROOT/port/ios/gevr-ios-icloud.entitlements"
+    else
+      export GEVR_ENTITLEMENTS="$ROOT/port/ios/gevr-ios.entitlements"
+    fi
+  fi
   ( cd port/ios && xcodegen generate --quiet )
   DEST="generic/platform=iOS Simulator"
   [ "$KIND" = device ] && DEST="generic/platform=iOS"
   if [ -z "$ARCHIVE" ]; then
+    # no -sdk: it would hold the Apple Watch app (port/watchos) to the iPhone's SDK
+    # too; the destination picks each target's own
     xcodebuild -project port/ios/GoldenEyeVR.xcodeproj -scheme GoldenEyeVR -configuration Release \
-      -sdk "$SYSROOT" -destination "$DEST" -derivedDataPath "$BUILD/dd" \
+      -destination "$DEST" -derivedDataPath "$BUILD/dd" \
       CONFIGURATION_BUILD_DIR="$ROOT/$BUILD/app" ${GEVR_SIGN:-CODE_SIGNING_ALLOWED=NO} build
     echo "app: $BUILD/app/GoldenEyeVR.app"
     exit 0

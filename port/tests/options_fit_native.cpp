@@ -88,6 +88,9 @@ int VrLiveSplit = 1;
 char VrLiveSplitHost[64] = "speedrun-pc.example.local";
 static const char *gevrLiveSplitStatus(void) { return "No LiveSplit server at speedrun-pc.example.local (LiveSplit: Control > Start TCP Server)"; }
 static int gevrLiveSplitConnected(void) { return 0; }
+// and its Apple Watch row: on, the longest status (gevr_companion.c)
+int VrWatchCompanion = 1;
+static const char *gevrCompanionStatus(void) { return "Looking for the iPhone app"; }
 // the Ghosts tab (gevr_ghosts_ui.h) at its fullest: a page of the board with the
 // longest names the Friends service allows, your run ranked and refused, a
 // downloaded run raced with the setting off, and a message that wraps

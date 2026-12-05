@@ -1,0 +1,129 @@
+// GoldenEye VR on the Apple Watch (docs/apple-watch.md): pages turned with
+// the Digital Crown or a swipe, the player's own pick and order of them, and
+// Settings at the end.
+import SwiftUI
+import WatchKit
+
+@main
+struct GEVRWatchApp: App {
+    @StateObject private var link = CompanionLink.shared
+    @StateObject private var workout = WorkoutManager.shared
+    @StateObject private var settings = WatchSettings.shared
+
+    init() {
+        WKInterfaceDevice.current().isBatteryMonitoringEnabled = true
+        CompanionLink.shared.start()
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(link)
+                .environmentObject(workout)
+                .environmentObject(settings)
+                .task { await workout.requestAuthorization() }
+        }
+    }
+}
+
+struct RootView: View {
+    @EnvironmentObject var link: CompanionLink
+    @EnvironmentObject var settings: WatchSettings
+    @State private var selection: Page = .bond
+    @State private var showSettings = false
+
+    var body: some View {
+        let pages = settings.pages(for: link.state.mode, connected: link.inGame)
+        NavigationStack {
+            TabView(selection: $selection) {
+                ForEach(pages) { page in
+                    view(for: page)
+                        .tag(page)
+                        .containerBackground(page == .bond ? BondPalette.bezel.gradient : Color.black.gradient, for: .tabView)
+                }
+            }
+            .tabViewStyle(.verticalPage)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    // double tap (Series 9 / Ultra 2 and later) or a touch: Bond's watch in the game
+                    Button { link.pressWatchButton() } label: { Image(systemName: "applewatch.radiowaves.left.and.right") }
+                        .handGestureShortcut(.primaryAction)
+                        .disabled(!link.inGame)
+                }
+            }
+            .sheet(isPresented: $showSettings) { SettingsView() }
+        }
+        .onChange(of: pages) { _, now in
+            if !now.contains(selection), let first = now.first { selection = first }
+        }
+    }
+
+    @ViewBuilder
+    private func view(for page: Page) -> some View {
+        switch page {
+        case .bond: BondFaceView()
+        case .radar: RadarPage()
+        case .weapon: WeaponPage()
+        case .objectives: ObjectivesPage()
+        case .match: MatchPage()
+        case .heart: HeartPage()
+        }
+    }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject var settings: WatchSettings
+    @EnvironmentObject var link: CompanionLink
+    @EnvironmentObject var workout: WorkoutManager
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(settings.order) { page in
+                    HStack {
+                        Toggle(isOn: Binding(get: { page == .bond || settings.isOn(page) },
+                                             set: { settings.setOn(page, $0) })) {
+                            Label(page.title, systemImage: page.symbol)
+                        }
+                        .disabled(page == .bond)
+                    }
+                    .swipeActions(edge: .leading) {
+                        Button { settings.move(page, by: -1) } label: { Image(systemName: "arrow.up") }.tint(.blue)
+                    }
+                    .swipeActions(edge: .trailing) {
+                        Button { settings.move(page, by: 1) } label: { Image(systemName: "arrow.down") }.tint(.blue)
+                    }
+                }
+                Toggle("Only the mode's pages", isOn: $settings.fitPages)
+            } header: {
+                Text("Pages")
+            } footer: {
+                Text("Swipe a page right to move it up, left to move it down. The radar and score show in multiplayer, the objectives in missions.")
+            }
+            Section("Taps") {
+                Toggle("When hit", isOn: $settings.tapHit)
+                Toggle("Low health", isOn: $settings.tapLowHealth)
+                Toggle("A kill", isOn: $settings.tapKill)
+                Toggle("Killed", isOn: $settings.tapDeath)
+            }
+            Section {
+                Toggle("Workout with a game", isOn: $settings.autoWorkout)
+                if workout.running {
+                    Button("End workout", role: .destructive) { workout.end() }
+                }
+            } header: {
+                Text("Workout")
+            } footer: {
+                Text("A game starts a Fitness Gaming workout: the app stays up, your heart rate is measured, and the iPhone app relays a Quest or a PC to the watch with the phone locked.")
+            }
+            Section("Link") {
+                LabeledContent("iPhone", value: link.phoneReachable ? "Connected" : "Not reachable")
+                LabeledContent("Game", value: link.inGame ? link.state.mode.title : (link.connected ? "In the menus" : "None"))
+            }
+        }
+        .navigationTitle("Settings")
+    }
+}

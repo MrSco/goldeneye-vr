@@ -8,6 +8,7 @@
 #include "gevr_scope.h"
 #include "gevr_gexweapon.h"
 #include "gevr_bodyslot.h"
+#include "gevr_companion.h"   /* the Apple Watch's Action Button (inputCompanionStart) */
 #endif
 #include "gevr_spectator.h"
 #include <string.h>
@@ -355,6 +356,16 @@ int s_gevrPanel;
 static int s_gevrPanelPaused;   /* it opened the watch to pause a solo mission */
 static u32 s_gevrStartUntil;    /* a START pulse until then (a Menu tap, or the panel's pause) */
 int gevrPanelIsOpen(void) { return s_gevrPanel; }
+/* The Apple Watch's Action Button (gevr_companion.c, docs/apple-watch.md):
+ * the in-game watch, as a Menu tap opens it; never in a cutscene, where START
+ * would skip it. */
+static void inputCompanionStart(u32 t)
+{
+    extern s32 lvlGetControlsLockedFlag(void);
+    if (gevrCompanionTakeCommand() == GEVR_COMP_CMD_WATCH && bossGetStageNum() != LEVELID_TITLE
+        && !lvlGetControlsLockedFlag())
+        s_gevrStartUntil = t + 100;
+}
 void gevrPanelClose(void) { s_gevrPanel = 0; }
 extern int gevrTexpackToggle(void);        /* gfx_pc.cpp: 1 on now, 0 off now, -1 no pack */
 extern int gevrTexpackState(void);         /* gfx_pc.cpp: 1 on, 0 off, -1 no pack */
@@ -3100,6 +3111,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 npad->button = 0;
                 npad->stick_x = npad->stick_y = 0;
             }
+            inputCompanionStart(t);
             if (t < s_gevrStartUntil) npad->button |= START_BUTTON;
         }
     } else if ((isLocalOnline && localSeat >= 1 && devSlot >= 0 && devSlot < INPUT_MAX_CONTROLLERS)
@@ -3797,6 +3809,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 if (downat && !consumed) s_gevrStartUntil = t + 100;
                 downat = 0;
             }
+            inputCompanionStart(t);
             if (t < s_gevrStartUntil) npad->button |= START_BUTTON;
         }
         const bool rightGrip = get_button_state(1, "grip");
