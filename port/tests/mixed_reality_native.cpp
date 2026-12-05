@@ -24,6 +24,8 @@ int VrThirdPerson       = 0;
 int VrScreenPassthrough = 1;
 
 int vr_passthrough_supported(void) { return s_passthrough; }
+static int s_vrReady = 1;   /* vr_openxr.cpp: a headset session */
+int gevrVrReady(void) { return s_vrReady; }
 /* gevr_house_level.c: a "Your House" Horde round is loaded (test_house_round) */
 static int s_houseRound = 0;
 int gevrHouseRoundLive(void) { return s_houseRound; }
@@ -114,6 +116,21 @@ static void test_window_scrapped() {
 
 /* "Your House" (docs/house-mixed-reality.md): its Horde round is played over the real
  * room in the headset, whatever the Diorama and Passthrough rows say, and never flat */
+/* the Diorama's figures' room goes into every solo headset stage (gevr_house_level.c), so a
+ * Diorama switched on mid-mission plucks at once: reachable in a headset, never in multiplayer */
+extern "C" int vr_mr_diorama_reachable(void);
+static void test_diorama_reachable() {
+    VrMixedReality = GEVR_MR_OFF;
+    s_vrReady = 1;
+    check(vr_mr_diorama_reachable() == 1, "A headset with the Diorama off can switch to it mid-mission");
+    vr_mr_set_multiplayer(1);
+    check(vr_mr_diorama_reachable() == 0, "...not in multiplayer");
+    vr_mr_set_multiplayer(0);
+    s_vrReady = 0;
+    check(vr_mr_diorama_reachable() == 0, "...nor without a headset");
+    s_vrReady = 1;
+}
+
 static void test_house_round() {
     VrPlayMode = 1;
     VrMixedReality = GEVR_MR_OFF;
@@ -1071,6 +1088,7 @@ int main() {
     test_house_round();
     test_diorama_camera_and_cutaway();
     test_scene_surfaces();
+    test_diorama_reachable();
     test_pluck_room_diorama();
     test_room_mesh();
     test_table_snap();

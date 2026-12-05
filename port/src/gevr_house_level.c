@@ -16,7 +16,6 @@ static GevrHouse s_chosen;
 static int s_isChosen;
 static GevrHouseFrame s_chosenFrame;   /* the play space it was scanned in (gevr_house.h) */
 static int s_figures;                  /* the Diorama's figures' room, GEVR_HOUSE_FIGURE_CM */
-static int s_stageSolo;                /* a solo stage is loaded (the figures' room can go in) */
 
 /* this load's */
 static float s_levelScale;
@@ -186,18 +185,33 @@ extern int netRoundHouse(void);   /* net_core.c: a Horde round in the house */
 extern int netHordeActive(void);
 extern int netIsActive(void);
 extern int vr_mr_diorama_chosen(void);   /* vr_mr.cpp: solo's Diorama (set while the stage loads) */
+extern int vr_mr_diorama_reachable(void);   /* vr_mr.cpp: one can be switched to mid-mission */
+extern int getPlayerCount(void);         /* player.c */
+
+/* the Diorama's figures' room goes in as a solo stage loads wherever the Diorama can be turned on,
+ * not only where it is on already: the stan has no room to grow mid-mission (it is converted in
+ * place in the stage's pool, and its tiles are pointed at by every prop, pad and chr), so a
+ * Diorama switched on later finds it ready (owner, 2026-12-05: plucking mid-mission worked in
+ * 0.5.34). Nothing of it draws or runs until a figure lands in it. GEVR_HOUSE_FIGURES: the PC
+ * rig's, which has no Diorama ("live": as a headset with the Diorama off at the load) */
+static int houseFiguresWanted(void)
+{
+    const char *e = getenv("GEVR_HOUSE_FIGURES");
+    if (netIsActive() || netHordeActive() || getPlayerCount() > 1) return 0;
+    if (e && strcmp(e, "live") != 0) return 1;
+    return vr_mr_diorama_chosen() || vr_mr_diorama_reachable();
+}
 
 void gevrHouseLevelPrepare(float levelScale, int bgRooms)
 {
     const GevrHouse *want = NULL;
     houseArgs();
     s_figures = 0;
-    s_stageSolo = !netIsActive() && !netHordeActive();
     /* a "Your House" Horde round; outside Horde, --house puts every stage in it (tests) */
     if (netRoundHouse()) {
         want = houseSource();
         if (!want) sysLogPrintf(LOG_WARNING, "house: a Your House round, but no scan; the level plays as it is");
-    } else if (!netIsActive() && !netHordeActive() && (vr_mr_diorama_chosen() || getenv("GEVR_HOUSE_FIGURES"))) {
+    } else if (houseFiguresWanted()) {
         /* the Diorama, solo: the room its figures are plucked into (step 7; GEVR_HOUSE_FIGURES:
          * the PC rig's, which has no Diorama) */
         want = houseSourceOwn();
@@ -316,10 +330,6 @@ int gevrHouseLevelLoaded(void) { return s_loaded; }
 void gevrHouseLevelFromPlay(const float play[3], float house[3]) { gevrHousePlayToScan(&s_chosenFrame, play, house); }
 void gevrHouseLevelToPlay(const float house[3], float play[3]) { gevrHouseScanToPlay(&s_chosenFrame, house, play); }
 int gevrHouseLevelFigures(void) { return s_loaded && s_figures; }
-/* the figures' room goes in as a stage loads: a Diorama turned on mid-mission plucks only after a
- * restart, which its toast says (review, 2026-12-05: it silently plucked nothing) */
-int gevrHouseLevelPluckAfterRestart(void) { return s_stageSolo && !gevrHouseLevelFigures(); }
-void gevrHouseLevelStageGone(void) { s_stageSolo = 0; }
 float gevrHouseLevelYawFromPlay(void) { return gevrHousePlayToScanYaw(&s_chosenFrame); }
 int gevrHouseRoundLive(void) { return s_loaded && netRoundHouse(); }
 int gevrHouseLevelIsRoom(int room)

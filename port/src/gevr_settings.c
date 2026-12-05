@@ -83,7 +83,6 @@ extern float VrMrDioramaScale, VrMrDioramaRadius, VrMrDioramaRoofHeight;
 extern int vr_mr_supported(void);
 extern const char *vr_mr_blocked_reason(void);
 extern void gevrNotifyModeChange(const char *label);
-extern int gevrHouseLevelPluckAfterRestart(void);   /* gevr_house_level.c */
 extern int VrScreenShape;   /* vr_settings.cpp: every flat mode's 2D screen, 4:3 or 16:9 */
 extern int VrScreenFit;     /* vr_settings.cpp: a flat window's Fit window */
 extern int VrTouchHaptics, VrGyroAim;   /* vr_settings.cpp: a phone's touch controls */
@@ -195,8 +194,7 @@ static void playModeSet(int i) {
     if (playModeGet() != prev) {
         static const char *const toast[3] = { "View: Flat screen", "View: Stereo VR", "View: Diorama" };
         int cur = playModeGet();
-        if (cur == 2 && gevrHouseLevelPluckAfterRestart()) gevrNotifyModeChange("View: Diorama (pluck after a restart)");
-        else if (cur >= 0 && cur < 3) gevrNotifyModeChange(toast[cur]);
+        if (cur >= 0 && cur < 3) gevrNotifyModeChange(toast[cur]);
     }
 }
 static void playModeText(int i, char *b, int n) {

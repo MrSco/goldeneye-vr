@@ -60,8 +60,6 @@ int s_texpack = 1;         /* gfx_pc.cpp: the texture pack 1 on, 0 off, -1 none 
 int gevrTexpackToggleMsg;  /* input.c: bondview2.c says it in play */
 const char *s_lastToast;   /* input.c: the toast the last row change put up */
 void gevrNotifyModeChange(const char *label) { s_lastToast = label; }
-int s_pluckLater;          /* gevr_house_level.c: a solo stage loaded without the figures' room */
-int gevrHouseLevelPluckAfterRestart(void) { return s_pluckLater; }
 int gevrTexpackState(void) { return s_texpack; }
 int gevrTexpackToggle(void) { if (s_texpack < 0) return -1; s_texpack ^= 1; return s_texpack; }
 int vr_headset_class(void) { return s_hmdClass; }

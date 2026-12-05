@@ -3928,7 +3928,6 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 if (!fired && !spoilt && now - downat >= 1000) {
                     extern int VrMixedReality;
                     extern void vr_mr_recenter(void);
-                    extern int gevrHouseLevelPluckAfterRestart(void);   /* the figures' room goes in as a stage loads */
                     const bool mpBlocked = netIsActive() ? !netLocalIsPermanentSpectator() : (getPlayerCount() > 1);
                     const char *modeName;
                     const char *toastLabel;
@@ -3947,7 +3946,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                         VrMixedReality = 2;
                         vr_mr_recenter();
                         modeName = "diorama";
-                        toastLabel = gevrHouseLevelPluckAfterRestart() ? "View: Diorama (pluck after a restart)" : "View: Diorama";
+                        toastLabel = "View: Diorama";
                     } else {
                         VrPlayMode = 0;
                         VrMixedReality = 0;
