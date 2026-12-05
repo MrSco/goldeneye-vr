@@ -732,6 +732,22 @@ his level chr:
 A figure in a hand, falling, or standing on a palm is still (`vr_mr.cpp`): he lands in the
 house only once he reaches the floor.
 
+**What a death leaves in the room** (owner, 2026-12-05: 0.5.34's room AI had them, so losing
+them is a regression). The level's own systems make them in the house. The room pass draws
+what lies in the house's rooms (`gevrHouseFiguresRoomDraw`, after the figures): the house's
+world laid on the real floor, world cm to play metres (`figuresWorldToPlay`) to the view.
+- **Ragdolls:** the house's walls, floors, ceilings and furniture go into the bodies'
+  collision as one wall group under its first room (`gevr_ragdoll_house.c`). They are the
+  occluder's surfaces, with blown breaches cut out, and are rebuilt when one opens. A body in
+  any house room collides with all of them, since house rooms have no portals. This applies
+  life size in a house round too. A body in the figures' house is drawn by the room pass, not
+  the level's.
+
+`test_house_figure_effects` (PC): Bond, warped into the room, shoots the guard let go there.
+`GEVR_FIGURE_ROOMPASS` runs the figures' part of the room pass on the flat PC into a list that
+is thrown away, and logs what it drew. Checked: the body dies in a room with walls, rests on
+the room's floor, and is drawn.
+
 **Tests:** `house_stan_native` checks the figures' scale on Bunker and Runway, including the
 "too big" refusal. `test_house_figures` covers the PC rig (`GEVR_HOUSE_FIGURES` loads the
 fixture at figure scale, and `GEVR_FIGURE_DROP` stands in for the hand):

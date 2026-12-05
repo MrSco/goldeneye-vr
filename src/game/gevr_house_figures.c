@@ -379,3 +379,74 @@ void gevrHouseFiguresTick(f32 dt)
         }
     }
 }
+
+/* world cm in the figures' house -> play-space metres (row vectors, v' = v * M): the house's
+ * world (GEVR_HOUSE_FIGURE_CM to the metre) laid on the real room's floor as its scan is */
+static s32 figuresWorldToPlay(Mtxf *out)
+{
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    const f32 zero[3] = { 0.0f, 0.0f, 0.0f };
+    f32 p0[3], e[3], pe[3], per;
+    s32 k, j;
+    if (!gevrHouseLevelFigures() || pl == NULL) return 0;
+    per = 1.0f / gevrHousePlaceCm(pl);
+    gevrHouseLevelToPlay(zero, p0);
+    for (k = 0; k < 3; k++) {
+        e[0] = e[1] = e[2] = 0.0f;
+        e[k] = 1.0f;
+        gevrHouseLevelToPlay(e, pe);
+        for (j = 0; j < 3; j++) out->m[k][j] = (pe[j] - p0[j]) * per;
+        out->m[k][3] = 0.0f;
+    }
+    for (j = 0; j < 3; j++)
+        out->m[3][j] = p0[j] - (pl->origin[0] * out->m[0][j] + pl->origin[1] * out->m[1][j] + pl->origin[2] * out->m[2][j]);
+    out->m[3][3] = 1.0f;
+    return 1;
+}
+
+/*
+ * The room pass's part for the figures' house (chr.c gevrMrRoomRender, after the figures): what
+ * lies in the house's rooms beside the level, which the level's own pass never draws, through
+ * the house's world laid on the real floor (playToView: vr_mr_room_space_to_view_mtx at one
+ * unit a metre). The bodies with Ragdolls on (owner, 2026-12-05: a guard shot in the room
+ * vanished as he died).
+ */
+Gfx *gevrHouseFiguresRoomDraw(Gfx *gdl, const f32 playToView[16])
+{
+    extern Gfx *gevrRagdollRenderRoom(Gfx *gdl, const void *worldToView, int *drawn);
+    static s32 lastBodies = -1;
+    Mtxf toPlay, view;
+    s32 r, c, k, bodies = 0;
+    if (!figuresWorldToPlay(&toPlay)) return gdl;
+    for (r = 0; r < 4; r++)
+        for (c = 0; c < 4; c++) {
+            f32 sum = 0.0f;
+            for (k = 0; k < 4; k++) sum += toPlay.m[r][k] * playToView[k * 4 + c];
+            view.m[r][c] = sum;
+        }
+    gdl = gevrRagdollRenderRoom(gdl, &view, &bodies);
+    if (bodies != lastBodies) {
+        lastBodies = bodies;
+        sysLogPrintf(LOG_NOTE, "figures' room pass: %d bodies", bodies);
+    }
+    return gdl;
+}
+
+/* PC play tests (GEVR_FIGURE_ROOMPASS): a flat screen has no room pass, so lv.c runs its
+ * figures' part here each frame, the head at the play space's origin, into a list that is
+ * thrown away; what it drew goes to the log */
+#define FIGURES_TEST_GFX 65536
+Gfx *gevrHouseFiguresRoomTest(Gfx *gdl)
+{
+    static Gfx *scratch;
+    static const f32 headAtOrigin[16] = { 100, 0, 0, 0, 0, 100, 0, 0, 0, 0, 100, 0, 0, 0, 0, 1 };
+    Gfx *end;
+    if (g_gevrStereo || !gevrHouseLevelFigures() || !getenv("GEVR_FIGURE_ROOMPASS")) return gdl;
+    if (scratch == NULL && (scratch = malloc(FIGURES_TEST_GFX * sizeof(Gfx))) == NULL) return gdl;
+    end = gevrHouseFiguresRoomDraw(scratch, headAtOrigin);
+    if (end - scratch > FIGURES_TEST_GFX) {
+        sysLogPrintf(LOG_ERROR, "figures test: the room pass ran past its list (%d commands)", (s32)(end - scratch));
+        abort();
+    }
+    return gdl;
+}

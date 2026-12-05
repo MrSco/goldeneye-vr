@@ -79,6 +79,7 @@ typedef struct RdBody {
     unsigned lastpush;
     float colroompos[3];
     int asleep, onscreen, crossed;
+    int restlogged;         /* its rest in the figures' house logged (rdHouseRestLog) */
     /* each part's place last tick, and how long each cut piece has lain still (rdRest) */
     float restpos[RD_PARTS][3];
     float still[RD_PARTS];
@@ -165,6 +166,13 @@ void rdWorldReset(void);
 void rdWorldStats(int room, int *walled, int *flooronly, int *tris, int *state);
 void rdMoversUpdate(float dt, RdBody *bodies, int count);
 void rdMoversReset(void);
+/* the scanned home's walls (gevr_ragdoll_house.c) */
+void rdHouseReset(void);
+void rdHouseUpdate(void);
+int  rdHouseRoomWalled(int room);
+void rdHouseRooms(const unsigned char *include, unsigned char *nearby);
+int  rdHouseFigureRoom(int room);
+void rdHouseRestLog(unsigned serial, const float world[3]);
 int rdCopyMeshes(RdBody *rd);
 int rdCut(RdBody *rd, int part);
 u32 rdPaintColour(void);

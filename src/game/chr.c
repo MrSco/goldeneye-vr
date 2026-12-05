@@ -4884,6 +4884,17 @@ Gfx *gevrMrRoomRender(Gfx *gdl)
         }
     }
 
+    {
+        /* what lies in the Diorama's figures' house: the bodies of guards who died there */
+        extern Gfx *gevrHouseFiguresRoomDraw(Gfx *gdl, const f32 playToView[16]);
+        extern int gevrHouseLevelFigures(void);
+        f32 playToView[16];
+        if (gevrHouseLevelFigures() && vr_mr_room_space_to_view_mtx(1.0f, playToView))
+        {
+            gdl = gevrHouseFiguresRoomDraw(gdl, playToView);
+        }
+    }
+
     g_gevrMrRoomRendering = 0;
     /* Render James Bond's real 3D left hand at the user's physical off-hand pose */
     gdl = gevrMrRenderOffHand(gdl);

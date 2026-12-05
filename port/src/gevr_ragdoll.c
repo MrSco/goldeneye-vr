@@ -487,6 +487,7 @@ static void rdRooms(RdBody *body)
         int a=g_BgPortals[i].connectedRoom1,b=g_BgPortals[i].connectedRoom2;
         if(a<MAXROOMCOUNT && b<MAXROOMCOUNT) { if(include[a])nearby[b]=1; if(include[b])nearby[a]=1; }
     }
+    rdHouseRooms(include,nearby);   /* a house's rooms have no portals: all of its walls */
     /* And the rooms whose walls are near it, portal or not: a body a blast
      * threw at 600 units/s through Dam's room 111 went through a wall of room
      * 119, which no portal joins to it, and fell out of the level (headset
@@ -1131,7 +1132,10 @@ void gevrRagdollTick(int ticks60)
         float before[3];memcpy(before,b->joints[b->root].m[3],sizeof(before));
         if(!(b->asleep && asleep))pdphysRagdollGetJoints(b->handle,(float (*)[16])b->joints);
         if(b->asleep && !asleep)rdRewakeLog(b);
-        if(!b->asleep && asleep)b->rewakefrom=b->age;
+        if(!b->asleep && asleep) {
+            b->rewakefrom=b->age;
+            if(!b->restlogged && rdHouseFigureRoom(b->rooms[0])) { b->restlogged=1; rdHouseRestLog(b->serial,b->joints[b->root].m[3]); }
+        }
         b->asleep=asleep;
         rdRest(b,dt,asleep);
         rdCrossCheck(b,before,dt);
@@ -1428,8 +1432,10 @@ int gevrRagdollCutFrom(const Model *model, int piece, int *own)
     }
     return -1;
 }
-/* the body gevrRagdollRender is drawing: its render_pos is this view's */
+/* the body gevrRagdollRender is drawing: its render_pos is this view's, from the world
+ * through s_capWorldToView (the level's camera, or the Diorama room's) */
 static const RdBody *s_capView;
+static const Mtxf *s_capWorldToView;
 /* Bean's skin found a hole's rim (gevr_bean_caps.inc.h): drawn after the body */
 void gevrRagdollBeanCap(const Model *model,int matrix,const s16 (*rim)[2][3],int nedges,int piece,int other)
 {
@@ -1503,7 +1509,7 @@ void gevrRagdollBeanCap(const Model *model,int matrix,const s16 (*rim)[2][3],int
             gevrBeanAnchorAsDrawn(b->model.render_pos[matrix].pos.m,drawn.m);
             drawn.m[0][3]=drawn.m[1][3]=drawn.m[2][3]=0; drawn.m[3][3]=1;
             hashub=rdInverse(&drawn,&local);
-            if(hashub){memcpy(hub,joint,sizeof(hub));rdTransform(camGetWorldToScreenMtxf(),hub,1);rdTransform(&local,hub,1);}
+            if(hashub){memcpy(hub,joint,sizeof(hub));rdTransform(s_capWorldToView,hub,1);rdTransform(&local,hub,1);}
         } else {
             hashub=rdInverse(&world,&local);
             if(hashub){memcpy(hub,joint,sizeof(hub));rdTransform(&local,hub,1);}
@@ -1533,64 +1539,108 @@ int gevrRagdollRemap(const Model *model,int owner,int matrix,float p[3],float n[
     return owner;
 }
 
-Gfx *gevrRagdollRender(Gfx *gdl)
+/* One body through worldToView. In the level (room 0) fogged and faded by distance as the
+ * living guard was, and paired with itself a tick earlier for the frames between ticks; in
+ * the Diorama's room (room 1) lit as the room's figures are (chr.c gevrMrRoomRender). */
+static Gfx *rdDrawBody(Gfx *gdl, RdBody *b, int i, const Mtxf *worldToView, int room)
 {
-    if(!VrRagdolls || !pdphysIsReady())return gdl;
-    gdl=bgScissorCurrentPlayerViewDefault(gdl);
-    sub_GAME_7F073FC8(0); /* the native upright shadow does not follow a falling rig */
-    for(int i=0;i<RD_BODIES;i++) {
-        RdBody *b=&s_bodies[i]; if(!b->used)continue;
-        /* Rooms and camera are now those of the view being drawn. */
-        b->onscreen=rdOnScreen(b);
-        if(!b->onscreen)continue;
-        b->model.render_pos=dynAllocate(b->matrices*sizeof(RenderPosView));
-        if(!b->model.render_pos)continue;
-        for(int j=0;j<b->matrices;j++) {
-            Mtxf world;
-            rdMul(&b->offset[j],&b->joints[b->owner[j]],&world);
-            rdMul(&world,camGetWorldToScreenMtxf(),&b->model.render_pos[j].pos);
-        }
-        b->nbean=0; /* this view's Bean rims arrive during subdraw */
-        ModelRenderData render=D_8002CCBC;
-        render.gdl=gdl; render.flags=3;
+    b->model.render_pos=dynAllocate(b->matrices*sizeof(RenderPosView));
+    if(!b->model.render_pos)return gdl;
+    for(int j=0;j<b->matrices;j++) {
+        Mtxf world;
+        rdMul(&b->offset[j],&b->joints[b->owner[j]],&world);
+        rdMul(&world,worldToView,&b->model.render_pos[j].pos);
+    }
+    b->nbean=0; /* this view's Bean rims arrive during subdraw */
+    ModelRenderData render=D_8002CCBC;
+    render.gdl=gdl; render.flags=3;
+    s32 alpha;
+    if(room) {
+        alpha=(s32)b->alpha;
+        if(alpha<=0)return gdl;
+        render.fogcolour.word=0xE6E6E600u;   /* chr.c's room shade, 230 230 230 0 */
+    } else {
         /* Fogged as the living guard was (chr.c): the root's depth through the
          * game's prop fog. Unfogged, a body shot in fog showed its textures the
          * moment it fell (Surface 2, 2026-10-26). */
         const f32 depth=-b->model.render_pos[0].pos.m[3][2];   /* the chr's zDepth (sub_GAME_7F06C768) */
         rgba_f32 fog;
         const s32 fogged=gevrFogDepthColor(depth,&fog);
-        if(!fogged)continue;
+        if(!fogged)return gdl;
         /* And faded by distance as he was (chrRenderProp's chrobjFogVisRangeRelated,
          * which reads only the prop's zDepth): a guard faint in the distance came
          * in solid the moment he fell (player report, Jungle and Surface 2). The
          * corpse's own fade (b->alpha) on top. */
         PropRecord at; memset(&at,0,sizeof(at)); at.zDepth=depth;
         const f32 range=chrobjFogVisRangeRelated(&at,getinstsize(&b->model));
-        const s32 alpha=(s32)(range*b->alpha);
-        if(alpha<=0)continue;
-        render.PropType=alpha<255?8:7;
-        render.envcolour.word=0x5a000000u|(alpha<255?(u8)alpha:0);
+        alpha=(s32)(range*b->alpha);
+        if(alpha<=0)return gdl;
         rgba_s32 shade={.r=b->shade.r,.g=b->shade.g,.b=b->shade.b,.a=b->shade.a};
         lerp_rgba_s32_with_rgba_f32(&shade,fogged,&fog);
         render.fogcolour.word=((u32)shade.r<<24)|((u32)shade.g<<16)|((u32)shade.b<<8)|(u32)shade.a;
-        /* VR_FADE_DEPTH as chrRenderProp: fading, his solid pixels write depth */
-        if(alpha<255)gDPNoOpTag(render.gdl++,0x56620000u|(u8)alpha);
-        /* frames between ticks (docs/high-refresh.md): a falling body is this body,
-         * paired with itself a tick earlier, joint by joint */
-        render.gdl=rdInterpTag(render.gdl,i);
-        s_capView=b;
-        subdraw(&render,&b->model);
-        s_capView=NULL;
-        if(alpha<255)gDPNoOpTag(render.gdl++,0x56620000u|0xFFu);
-        {
-            /* the cut caps fade with the body (gevr_ragdoll_mesh.c reads b->alpha) */
-            const f32 own=b->alpha;
-            b->alpha=(f32)alpha;
-            gdl=rdDrawCaps(b,render.gdl);
-            b->alpha=own;
-        }
-        gDPNoOpTag(gdl++,GEVR_INTERP_TAG_NONE);
-        bondviewTransformManyPosToViewMatrix(b->model.render_pos,b->matrices);
+    }
+    render.PropType=alpha<255?8:7;
+    render.envcolour.word=0x5a000000u|(alpha<255?(u8)alpha:0);
+    /* VR_FADE_DEPTH as chrRenderProp: fading, his solid pixels write depth */
+    if(alpha<255)gDPNoOpTag(render.gdl++,0x56620000u|(u8)alpha);
+    /* frames between ticks (docs/high-refresh.md): a falling body is this body,
+     * paired with itself a tick earlier, joint by joint. Not in the room, whose
+     * view moves with the head each frame. */
+    if(room) { gDPNoOpTag(render.gdl++,GEVR_INTERP_TAG_NONE); }
+    else render.gdl=rdInterpTag(render.gdl,i);
+    s_capView=b; s_capWorldToView=worldToView;
+    subdraw(&render,&b->model);
+    s_capView=NULL;
+    if(alpha<255)gDPNoOpTag(render.gdl++,0x56620000u|0xFFu);
+    {
+        /* the cut caps fade with the body (gevr_ragdoll_mesh.c reads b->alpha) */
+        const f32 own=b->alpha;
+        b->alpha=(f32)alpha;
+        gdl=rdDrawCaps(b,render.gdl);
+        b->alpha=own;
+    }
+    gDPNoOpTag(gdl++,GEVR_INTERP_TAG_NONE);
+    bondviewTransformManyPosToViewMatrix(b->model.render_pos,b->matrices);
+    return gdl;
+}
+
+Gfx *gevrRagdollRender(Gfx *gdl)
+{
+    extern int vr_mr_active(void);
+    if(!VrRagdolls || !pdphysIsReady())return gdl;
+    gdl=bgScissorCurrentPlayerViewDefault(gdl);
+    sub_GAME_7F073FC8(0); /* the native upright shadow does not follow a falling rig */
+    for(int i=0;i<RD_BODIES;i++) {
+        RdBody *b=&s_bodies[i]; if(!b->used)continue;
+        /* a body in the Diorama's figures' house is the room pass's (gevrRagdollRenderRoom) */
+        if(vr_mr_active() && rdHouseFigureRoom(b->rooms[0]))continue;
+        /* Rooms and camera are now those of the view being drawn. */
+        b->onscreen=rdOnScreen(b);
+        if(!b->onscreen)continue;
+        gdl=rdDrawBody(gdl,b,i,camGetWorldToScreenMtxf(),0);
+    }
+    return gdl;
+}
+
+/*
+ * The Diorama's figures' house (gevr_house_figures.c): a guard who died there lies in its
+ * rooms beside the level, which the level never draws. The room pass draws the bodies there
+ * through worldToView, the house's world on the real room's floor at figure size (owner,
+ * 2026-12-05: with Ragdolls on, a guard shot in the room vanished as he died). *drawn: how
+ * many.
+ */
+Gfx *gevrRagdollRenderRoom(Gfx *gdl, const void *view, int *drawn)
+{
+    const Mtxf *worldToView=view;
+    *drawn=0;
+    if(!VrRagdolls || !pdphysIsReady())return gdl;
+    sub_GAME_7F073FC8(0);
+    for(int i=0;i<RD_BODIES;i++) {
+        RdBody *b=&s_bodies[i];
+        if(!b->used || !rdHouseFigureRoom(b->rooms[0]))continue;
+        b->onscreen=1;
+        gdl=rdDrawBody(gdl,b,i,worldToView,1);
+        (*drawn)++;
     }
     return gdl;
 }

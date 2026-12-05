@@ -1420,6 +1420,7 @@ Gfx* lvlRender(Gfx* DL)
                  */
                 extern Gfx *gevrDrawNameTags(Gfx *gdl);
                 extern Gfx *gevrMrRoomRender(Gfx *gdl);
+                extern Gfx *gevrHouseFiguresRoomTest(Gfx *gdl);
                 extern Gfx *gevrSpecHeldRender(Gfx *gdl);
                 extern Gfx *gevrHouseOccludeDraw(Gfx *gdl);
 
@@ -1428,6 +1429,7 @@ Gfx* lvlRender(Gfx* DL)
                 DL = gevrHouseOccludeDraw(DL);
                 DL = gevrDrawNameTags(DL);
                 DL = gevrMrRoomRender(DL);
+                DL = gevrHouseFiguresRoomTest(DL);   /* PC play tests: the figures' part of it */
                 DL = gevrSpecHeldRender(DL);   /* a spectator's plucked player, in the hand */
             }
 #endif

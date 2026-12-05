@@ -23,6 +23,15 @@ void setsuboffset(Model *objinst, coord3d *offset) { (void)objinst; (void)offset
 f32 getsubroty(Model *objinst) { (void)objinst; return 0; }
 void setsubroty(Model *model, f32 angle) { (void)model; (void)angle; }
 
+/* no scanned home here (gevr_ragdoll_house.c), no Diorama */
+void rdHouseReset(void) {}
+void rdHouseUpdate(void) {}
+int rdHouseRoomWalled(int room) { (void)room; return 0; }
+void rdHouseRooms(const unsigned char *include, unsigned char *nearby) { (void)include; (void)nearby; }
+int rdHouseFigureRoom(int room) { (void)room; return 0; }
+void rdHouseRestLog(unsigned serial, const float world[3]) { (void)serial; (void)world; }
+int vr_mr_active(void) { return 0; }
+
 int VrRagdolls, VrDismemberment, VrBodiesStay, VrDismemberChance=40;
 static int hordeOn;
 int netHordeActive(void) { return hordeOn; }
