@@ -618,7 +618,14 @@ void launchSync()
         if (w.backup && l != local.saves.end()) backupSave(w.name, l->second);
         if (!writeFileAtomic(path, w.data)) {
             syncLog("could not write %s", w.name.c_str());
-            o.base.saveHash.erase(w.name);   // compared again next time
+            // the file stays as it was, and so does the baseline: the save here, as last
+            // synced, so the next launch tries the download again. None would make the old
+            // save this device's edit, stamped newer than the download, and send it back.
+            if (l != local.saves.end()) o.base.saveHash[w.name] = hashText(l->second);
+            else o.base.saveHash.erase(w.name);
+            auto wasT = g_base.saveT.find(w.name);
+            if (wasT != g_base.saveT.end()) o.base.saveT[w.name] = wasT->second;
+            else o.base.saveT.erase(w.name);
             continue;
         }
         setFileTimeMs(path, w.t);
@@ -640,7 +647,10 @@ void launchSync()
         }
         if (!ok) {
             syncLog("could not %s %s", w.data.empty() ? "remove" : "write", w.name.c_str());
-            o.base.photoHash.erase(w.name);   // compared again next time
+            // the file stays as it was, and so does the baseline (as the saves' above): the
+            // next launch tries again, never sending the old photo back as this device's edit
+            auto l = local.photos.find(w.name);
+            o.base.photoHash[w.name] = l != local.photos.end() ? hashText(l->second) : std::string("-");
             continue;
         }
         syncLog("%s %s from %s (%lld)", w.name.c_str(), w.data.empty() ? "removed" : "written", w.fromDevice.c_str(), w.t);

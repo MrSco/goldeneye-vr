@@ -152,4 +152,35 @@ with tempfile.TemporaryDirectory(prefix="gevr-sync-") as temp:
     check(not (a / "photos" / "player1.png").exists() and not (a / "player1.png").exists(),
           "a player1.png outside photos/ never travels")
 
+    # a download that can't be put in place (the file in use) is tried again at the next
+    # launch, and the old file never goes back as this device's edit (found in review): the
+    # Quest has the TV's photo and save, the TV changes both, the Quest's install fails
+    # (a folder where its .sync-tmp would go), then works
+    png1, png2 = png + b"one", png + b"two"
+    (b / "photos" / "player2.png").write_bytes(png1)
+    run(exe, "saved", b, "tv", store, extra=[b / "photos" / "player2.png"])
+    run(exe, "launch", a, "quest", store)
+    run(exe, "launch", b, "tv", store)
+    check((a / "photos" / "player2.png").read_bytes() == png1 and (a / "eeprom.bin").read_bytes() == progress(4),
+          "the Quest has the TV's photo and save")
+    time.sleep(1.2)
+    (b / "photos" / "player2.png").write_bytes(png2)
+    run(exe, "saved", b, "tv", store, extra=[b / "photos" / "player2.png"])
+    (b / "eeprom.bin").write_bytes(progress(5))
+    run(exe, "push", b, "tv", store)
+    blockers = [a / "photos" / "player2.png.sync-tmp", a / "eeprom.bin.sync-tmp"]
+    for x in blockers:
+        x.mkdir()
+    run(exe, "launch", a, "quest", store)
+    check((a / "photos" / "player2.png").read_bytes() == png1 and (a / "eeprom.bin").read_bytes() == progress(4),
+          "an install that fails leaves the old photo and save")
+    for x in blockers:
+        x.rmdir()
+    run(exe, "launch", a, "quest", store)
+    check((a / "photos" / "player2.png").read_bytes() == png2, "the next launch puts the newer photo in place")
+    check((a / "eeprom.bin").read_bytes() == progress(5), "and the newer save")
+    run(exe, "launch", b, "tv", store)
+    check((b / "photos" / "player2.png").read_bytes() == png2 and (b / "eeprom.bin").read_bytes() == progress(5),
+          "the old photo and save never went back to the others")
+
 print("sync: ok")
