@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <cerrno>
 #include <cassert>
 #include <chrono>
 #include <cstdio>
@@ -2084,15 +2085,24 @@ extern "C" void gevrTexpackStartEarly(void) {
             char rel[320];
             struct stat st;
             snprintf(rel, sizeof(rel), "$S/texture-packs/%s/GOLDENEYE", pack);
-            if (stat(fsFullPath(rel), &st) == 0 && S_ISDIR(st.st_mode)) {
+            const int got = stat(fsFullPath(rel), &st);
+            if (got == 0 && S_ISDIR(st.st_mode)) {
                 snprintf(rel, sizeof(rel), "$S/texture-packs/%s", pack);
                 normal = fsFullPath(rel);
                 s_tpFillOnly = true;
                 break;
             }
+            /* which one was looked for and why it was not taken: a missing pack is the
+             * usual answer, anything else (a link not followed, access) is a fault */
+            sysLogPrintf(LOG_NOTE, "texpack: no %s to fill Bean's gaps (%s: %s)", pack, fsFullPath(rel),
+                         got == 0 ? "not a folder" : strerror(errno));
         }
     }
     s_tpHasPack = !normal.empty();
+    if (!s_tpHasPack) {
+        sysLogPrintf(LOG_NOTE, "texpack: none at boot (pack \"%s\", campaign %d, retail art %d, Bean %d)",
+                     g_ActiveExtTexPack, VrCampaign, (int)retailArt, gevrBeanIsEnabled());
+    }
     /*
      * No catalog for Bean: its pictures are the release's own, read from the
      * player's copy (gevr_bean_images.c), and the ROM's where it has none, as
