@@ -304,11 +304,16 @@ public class MainActivity extends SDLActivity {
     }
 
     private void photoPickState(File data, String state) {
-        try (java.io.FileOutputStream out = new java.io.FileOutputStream(new File(data, "photo-pick.state"))) {
+        // written whole, then renamed into place: the game polls from its own thread, and
+        // a state file seen before its byte was written read as empty, a cancel
+        File tmp = new File(data, "photo-pick.state.tmp");
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
             out.write(state.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
         } catch (java.io.IOException e) {
             Log.e(TAG, "photo pick state", e);
+            return;
         }
+        if (!tmp.renameTo(new File(data, "photo-pick.state"))) Log.e(TAG, "photo pick state: rename failed");
     }
 
     private void openDocument(int request) {

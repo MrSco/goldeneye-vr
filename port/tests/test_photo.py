@@ -9,6 +9,7 @@ photo_native.c runs the module on its own.
   b-d. the seat's file: a front saved as the left half, read back, the side
      beside it, one cleared, both cleared removes the file.
 """
+import re
 import shutil
 import subprocess
 import sys
@@ -96,6 +97,20 @@ def main():
         check('peer: a PNG is refused without decoding it', not ok and 'decodes=0' in out, out)
         ok, out, _ = peer('peer-halves.jpg', face, 'JPEG', 7, quality=85)
         check('peer: halves beyond the two are refused', not ok and 'decodes=0' in out, out)
+
+        # Android's picker answers from another thread through data/photo-pick.state: written
+        # whole and renamed into place, never seen empty (an empty read was taken for a cancel);
+        # the poll asks again on an empty one
+        java = (ROOT / 'android/app/src/main/java/com/gevr/port/MainActivity.java').read_text(errors='replace')
+        state = re.search(r'private void photoPickState\(File data, String state\) \{(.*?)\n    \}', java, re.S)
+        body = state.group(1) if state else ''
+        menus = (ROOT / 'port/vr/vr_menus.cpp').read_text(errors='replace')
+        poll = re.search(r'extern "C" s32 gevrPhotoPickPoll\(char \*path, s32 size\)\n\{(.*?)\n\}', menus, re.S)
+        check('picker: Android\'s state file is renamed into place, written whole',
+              'photo-pick.state.tmp' in body and '.renameTo(new File(data, "photo-pick.state"))' in body
+              and 'new FileOutputStream(new File(data, "photo-pick.state"))' not in body.replace('java.io.', ''))
+        check('picker: an empty state file is not taken for a cancel',
+              poll is not None and re.search(r'if \(n == 0\) return 0;', poll.group(1)) is not None)
 
         seat = tmp / 'save'
         seat.mkdir()
