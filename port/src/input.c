@@ -552,9 +552,10 @@ static f32 mouseSensY = 2.5f;
 
 static s32 lastKey = 0;
 /* typed text (SDL_TEXTINPUT) for inputTextHandler: a queue, as a phone's keyboard
- * commits a whole word at once; on Android it arrives on the UI thread (one writer,
- * the game the one reader) */
-#define INPUT_TEXT_QUEUE 64
+ * commits a whole word at once (or a paste, a whole address: the Online folder's takes
+ * 127 characters); on Android it arrives on the UI thread (one writer, the game the
+ * one reader) */
+#define INPUT_TEXT_QUEUE 256
 static char s_textQueue[INPUT_TEXT_QUEUE];
 static volatile u32 s_textHead, s_textTail;
 static s32 textInput = 0;
@@ -912,6 +913,11 @@ static inline void inputInitController(const s32 cidx, const s32 jidx)
         SDL_JoystickGetGUIDString(guid, guidStr, sizeof(guidStr));
         sysLogPrintf(LOG_NOTE, "input: GUID for controller %d: %s", jidx, guidStr);
     }
+#ifdef GEVR_WEB
+    /* the page says "Controller ready: ..." (app.js gevrPadOpened) */
+    extern void gevrWebPadOpened(const char *name);
+    gevrWebPadOpened(joy ? SDL_JoystickName(joy) : "");
+#endif
 }
 
 static void inputTriggerRelease(s32 slot);   /* below, with the trigger feedback */
@@ -924,6 +930,10 @@ static inline void inputCloseController(const s32 cidx)
     // reset player LEDs
     SDL_GameControllerSetPlayerIndex(pads[cidx], -1);
     inputTriggerRelease(cidx);
+#ifdef GEVR_WEB
+    extern void gevrWebPadClosed(const char *name);
+    gevrWebPadClosed(SDL_JoystickName(SDL_GameControllerGetJoystick(pads[cidx])));
+#endif
 
     SDL_GameControllerClose(pads[cidx]);
 
@@ -1977,6 +1987,42 @@ static inline void inputInitAllControllers(void)
     }
 }
 
+#ifdef GEVR_WEB
+/*
+ * The page's controller picker changed (app.js, web_host.c gevrWebPadRescan):
+ * a pad it no longer allows goes, one it allows now comes in. Which it allows
+ * is inputPadIgnored's question to the page (pcTestInputPadAllowed).
+ */
+void inputPadsRescan(void)
+{
+    SDL_GameControllerUpdate();
+    for (s32 i = 0; i < INPUT_MAX_CONTROLLERS; ++i) {
+        if (pads[i]) {
+            const s32 jidx = inputDeviceIndexFromId(inputControllerGetId(pads[i]));
+            if (jidx < 0 || inputPadIgnored(jidx)) {
+                inputCloseController(i);
+                padsCfg[i].deviceIndex = -1;
+            }
+        }
+    }
+    numJoysticks = SDL_NumJoysticks();
+    for (s32 jidx = 0; jidx < numJoysticks; ++jidx) {
+        if (!SDL_IsGameController(jidx) || inputPadIgnored(jidx)
+                || inputControllerGetIndexById(SDL_JoystickGetDeviceInstanceID(jidx)) >= 0) {
+            continue;
+        }
+        for (s32 cidx = firstController; cidx < INPUT_MAX_CONTROLLERS; ++cidx) {
+            if (cidx == 0 && s_ownSeated) {
+                continue;   /* the own controls' slot in a split screen (inputSeatsCommit) */
+            }
+            if (inputTryController(cidx, jidx)) {
+                break;
+            }
+        }
+    }
+}
+#endif
+
 #ifdef GEVR_IOS
 /*
  * The iPad app on Vision Pro: visionOS also turns a connected pad into key
@@ -2437,8 +2483,14 @@ s32 inputInit(void)
         SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "1");
         SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT_CORRELATE_XINPUT, "1");
     }
-    if (!SDL_WasInit(SDL_INIT_GAMECONTROLLER | SDL_INIT_HAPTIC)) {
-        SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER | SDL_INIT_HAPTIC);
+    /* each on its own: the browser's SDL has no haptics, the pair failed, and SDL
+     * took the controllers back down with it: no pad ever opened in the web game
+     * (found 2026-12-05). A pad's rumble needs no haptics. */
+    if (!SDL_WasInit(SDL_INIT_GAMECONTROLLER) && SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0) {
+        sysLogPrintf(LOG_WARNING, "input: no game controllers: %s", SDL_GetError());
+    }
+    if (!SDL_WasInit(SDL_INIT_HAPTIC) && SDL_InitSubSystem(SDL_INIT_HAPTIC) != 0) {
+        sysLogPrintf(LOG_NOTE, "input: no haptics: %s", SDL_GetError());
     }
     // a controller db beside the game adds pads SDL doesn't know
     if (fsFileSize("$S/" CONTROLLERDB_FNAME) >= 0) {
@@ -2627,8 +2679,15 @@ s32 inputConsumePrevWeapon(s32 player)
     return hit;
 }
 
+/* START's name on the device in hand, for a match's PRESS START (gevr_pressstart.c) */
+const char *gevrPressStartKey(void)
+{
+    return inputPromptName(CK_START);
+}
+
 s32 inputReadController(s32 idx, OSContPad *npad)
 {
+    const s32 gevrPlayerIdx = idx;   /* the game's player, before a split screen's device slot */
     extern bool netIsActive(void);
     extern int netGetLocalSlot(void);
     extern int netLocalSeatOfSlot(int slot);
@@ -4084,7 +4143,9 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 static bool mrChanged = false;
                 static bool specViewKeyWas = false;
                 static bool specToggleCleanWas = false;
-                const bool permSpec = netIsActive() && netLocalIsPermanentSpectator();
+                /* a spectator, or out of the round (docs/spectator.md): the Diorama's controls */
+                extern int gevrLocalWatches(void);
+                const bool permSpec = netIsActive() && gevrLocalWatches();
                 const bool mrAllowed = netIsActive() ? permSpec : (getPlayerCount() <= 1);
                 vr_mr_set_multiplayer(mrAllowed ? 0 : 1);
                 vr_mr_set_read_only(netIsActive() ? 1 : 0);
@@ -4337,6 +4398,26 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         } else if(blockFire) {npad->button&=~(Z_TRIG|R_TRIG);gevrVrTriggerDown[0]=gevrVrTriggerDown[1]=0;}
     }
 #endif
+    /* PRESS START after a multiplayer stage's load (gevr_pressstart.c, GE32's): nothing
+     * moves or fires until a new press (START, A or the trigger; a headset's trigger),
+     * so a stick still held from the menus does not run the player off; that press is
+     * the prompt's alone (START opens no pause) */
+    {
+        extern s32 gevrPressStartWaiting(s32 slot);
+        extern s32 gevrPressStartInput(s32 slot, s32 pressed, s32 anyHeld);
+        const s32 waiting = gevrPressStartWaiting(gevrPlayerIdx);
+        const s32 trigger = gevrVrTriggerDown[0] || gevrVrTriggerDown[1];
+        const s32 pressed = (npad->button & (START_BUTTON | A_BUTTON | Z_TRIG)) != 0 || trigger;
+        if (gevrPressStartInput(gevrPlayerIdx, pressed, npad->button != 0 || trigger)) {
+            npad->button = 0;
+            gevrVrTriggerDown[0] = gevrVrTriggerDown[1] = 0;
+            if (waiting) {
+                npad->stick_x = npad->stick_y = npad->rstick_x = npad->rstick_y = 0;
+                gevrTurnAxis = 0;
+                gevrMoveStickX = gevrMoveStickY = 0.0f;
+            }
+        }
+    }
     /* a spectator, or (co-op, #94) a downed player waiting for a teammate: looks, no more */
     if ((gevrSpectating() || gevrCoopLocalDowned()) && g_CurrentPlayer && !g_CurrentPlayer->mpmenuon) {
         npad->stick_x = npad->stick_y = npad->rstick_x = npad->rstick_y = 0;
@@ -4725,8 +4806,11 @@ s32 inputRumbleSupported(s32 idx) {
 static void inputPadRumble(s32 idx, f32 amp, f32 seconds)
 {
 #ifdef GEVR_WEB
-    extern void gevrWebPadRumble(int idx, float amp, unsigned int durationMs);
-    gevrWebPadRumble((int)idx, (float)amp, (unsigned int)(seconds * 1000.f));
+    extern void gevrWebPadRumble(const char *name, float amp, unsigned int durationMs);
+    /* by the pad's name: the page's list of pads is not the game's slots (app.js) */
+    if (pads[idx]) {
+        gevrWebPadRumble(SDL_JoystickName(SDL_GameControllerGetJoystick(pads[idx])), (float)amp, (unsigned int)(seconds * 1000.f));
+    }
     return;
 #endif
     static SDL_GameController *refused[INPUT_MAX_CONTROLLERS];
@@ -6509,9 +6593,10 @@ void inputKeyboardShow(s32 on, const char *text, s32 multiline)
 }
 
 /* the whole text a keyboard window sent (inputTextReplace), taken by inputTextHandler; that
- * window's thread is not the game's */
+ * window's thread is not the game's. As long as the longest box it feeds: the Online
+ * folder's server address, 127 characters (gevr_online.c ONLINE_ADDRESS_MAX) */
 static SDL_mutex *s_textLock;
-static char s_textWhole[64];
+static char s_textWhole[256];
 static s32 s_textWholePending, s_textSubmit;
 
 void inputTextReplace(const char *utf8, s32 submit)

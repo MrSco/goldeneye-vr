@@ -36,6 +36,7 @@ enum {
     GEVR_SETUP_WARMUP,         /* the host's Warmup rule: the practice after the lobby's START */
     GEVR_SETUP_LEAVE,          /* in the lobby: this machine leaves the match (a split screen's guest: Drop Out) */
     GEVR_SETUP_WATCH,          /* a player's Watch Next Round: a spectator from the next round (docs/spectator.md) */
+    GEVR_SETUP_FACES,          /* the host's Faces rule: players' photo faces drawn in the room (live) */
     GEVR_SETUP_ROW_COUNT
 };
 enum { GEVR_SETUP_MODE_DEATHMATCH, GEVR_SETUP_MODE_COOP, GEVR_SETUP_MODE_HORDE };

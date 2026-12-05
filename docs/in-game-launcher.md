@@ -546,7 +546,8 @@ and options live in the game's menus. One release at the end.
        file input. The picture opens the line-up page: the stick moves it,
        L and R zoom, the front's face in the oval with the eyes on the line,
        the side facing left with the ear on the cross. Keep cuts the square
-       into `$S/photos/player<N>.png` (256 x 128: front left, side right)
+       into `$S/photos/player<N>.png` (256 x 128: front left, side right;
+       a saved face's `face<i>.png` since, below)
        and sets the head to Custom; a photo needs the Custom head and an
        outfit without its own head (`gevrLookPhotoShows`).
      - On the head (`port/src/gevr_photohead.c`): each list of an N64 head
@@ -581,6 +582,49 @@ and options live in the game's menus. One release at the end.
        testPhotos and `test_sync.py` (Drive: newest wins, removal, joiners).
      - Not checked yet: the Apple builds (iCloud code and the picker on
        iOS/tvOS/visionOS), photos in VR on the headset.
+   - **6b line-up as GE32's (2026-12-05).** FACE's photo rows read Line up
+     (or Choose without a photo) and open LINE UP FRONT/SIDE again at any
+     time: Mark points, Size < n >, Turn < n >, Mirror (side), Photo:
+     Choose, Done. A new picture asks for its points at once, one click
+     each ("Click the mouth"): the eyes, nose and mouth; the side's ear,
+     nose tip and chin. A similarity fit (`gevrPhotoFitMarks`) places the
+     square, and the coloured crosses stay drawn. Mouse, touch and the VR
+     laser click; a pad moves a cross and places it with A; Size/Turn step
+     with left/right (held: repeats), L/R zoom, the stick or a drag moves.
+     The box shows a dark checkerboard where the picture ends; beside it a
+     still 3D preview wears the live cut (`GEVR_PHOTO_LIVE`; front at 20
+     degrees, side in profile: `frontLookPreviewHold`). Done keeps the
+     picture (`face<i>-front.jpg` / `-side.jpg`) and its fit (`.txt`,
+     with the cut's CRC) beside the cut; sync and matches still carry only
+     the 256 x 128 cut. Our targets are anthropometric (GE32's own weren't
+     readable); the oval guide and the hints stay. Tests:
+     `photo_native.c` (fit, crop, keep, reopen), `test_face_lineup.py`.
+   - **Saved faces (2026-12-05, owner: ten).** GE32 keeps one face ("My
+     face"); ours is a library of `GEVR_FACES` 10 (`port/src/gevr_photo.c`).
+     Face i is `$S/photos/face<i>.png` (the cut) with its line-ups' pictures
+     and fits beside it, and `Face<i>Name/Chr/Outfit/Head` in the ini (an
+     empty name is a free place). Each seat wears one (`MpFace`,
+     `Guest2Face`..`Guest4Face`, -1 none): its photos are that face's cut,
+     choosing one puts its look on the seat, and the look the seat changes
+     stays on it. A photo kept for a seat wearing none makes a face. FACE's
+     last row, Face: < name >, steps them (None among them); A opens the
+     Faces page: New face, Name (typed), Remove photos, Delete face (A
+     twice), No face, then each face to wear. An older build's
+     `photos/player<N>.png` becomes a face its seat wears, once the settings
+     are read (a cut a face has already is that face). API for others (bots):
+     `gevrFaceUsed/Name/Look/Path` in `gevr_photo.h`.
+     - Sync: the cuts travel as the seat photos did (Drive records, iCloud
+       `photo2:face<i>.png`); `isPhotoName`/`isPhotoFile` now take
+       `face0..9.png` and no longer `player<N>.png`, so an older build and a
+       newer one each keep their own (no removal is sent for a migrated
+       file). The keys sync as settings (Face*, MpFace shared; Guest*Face
+       stay on the device as the other Guest keys). iCloud's key-value
+       store is 1 MB in all: ten photo cuts may not all fit (unchecked on
+       Apple).
+     - Matches still carry the worn cut alone (6c); the library is never
+       sent.
+     - Tests: `photo_native.c` k-r, `sync_native` testPhotos (old names),
+       `test_sync.py`, `test_face_library.py`, `test_face_photo.py`.
    - **6c: Photos over the match connection.** Chunked reliable
      messages when a player joins or changes them, cached per slot,
      never stored on a server. "Others' faces: Show" (default) or Hide
@@ -642,8 +686,9 @@ and options live in the game's menus. One release at the end.
        leaves takes its photo with it. After a host migration the new host keeps
        relaying the bot's photo it has and the slot keeps its look; it does not
        re-dress the bot. A server has no library: no faces there.
-     - `port/src/gevr_faces_stub.c` stands in for the library's four calls until
-       it merges (reads the ini's Face<i>Name/Chr/Outfit/Head once, and the cuts).
+     - The library is the saved faces' (`gevr_photo.h` gevrFaceUsed, gevrFaceName,
+       gevrFaceLook, gevrFacePath: the ini's Face<i>Name/Chr/Outfit/Head and the
+       cuts in $S/photos/face<i>.png).
      - Tests: `net_core_native` test_core_bot_face (the slot's look, name and photo,
        two bots in one face, the relay to a joiner and to a late one, the place
        keeping it, a character pick taking it off, Bot Looks on and off, a leaving
@@ -734,6 +779,134 @@ and options live in the game's menus. One release at the end.
    Deliberate (owner): the launcher frame, the old web lobby controls, the
    Diorama's own room AI (plucked guards run the real AI; their ragdoll,
    hat, gun and blood now stay in the room), unbalanced team picks.
+
+9. **GE32 audit items (2026-12-05).**
+   - Web, the game stops: Emscripten's abort (`onAbort`) or a WebAssembly
+     trap (an uncaught `RuntimeError`) shows a stop card, "GoldenEye VR
+     stopped: ...", with RELOAD, and opens the log. No WebGL draw 25 s after
+     PLAY (the first `drawArrays`/`drawElements`, then the methods go back)
+     opens the log by itself. The log has Copy log (all of it) and Hide.
+     A local page's `?env=GEVR_WEB_TEST_CRASH=abort|trap|stall` stands in
+     for a crash (`web_host.c`); `test_web_page.py` g.
+   - Web controllers (GE32's picker and notes): under PLAY, "Controller:
+     press any button", and after 5 s with none "Not showing? Restart your
+     browser (chrome://restart)"; the picker skips headsets, keyboards,
+     receivers and Corsair devices, and moves beside Fullscreen in the game.
+     The game asks the page for each pad it would open (`web_host.c`
+     pcTestInputPadAllowed) and rescans on a change (`input.c`
+     inputPadsRescan). Auto takes every real controller (couch split
+     screen), a pick that one alone (kept in the browser). Notes: "Controller
+     ready: X", "X connected (not the chosen controller)", "Controller seen,
+     not picked up by the game". Rumble goes to the pad the game names.
+     Found on the way: the web game never opened any pad (SDL's controllers
+     and haptics were started together, the browser's SDL has no haptics,
+     and the failure took the controllers down too); now each starts on its
+     own. `test_web_page.py` h (made-up browser gamepads).
+   - Web ROM: dropped anywhere on the page (the box lights while a file is
+     dragged over), and a `.zip` of it opened on the page: the largest
+     .z64/.v64/.n64/.rom/.bin inside, stored or deflated (the browser's
+     `DecompressionStream`, else a small inflate in `app.js` for Safari
+     before 16.4). "Forget my ROM" under the box deletes `/data/ge.z64`
+     (and a game's `picked.z64`) and syncs IndexedDB. `test_web_page.py` i.
+   - Web on phones: the card's "Full screen (no browser bar)" shows an
+     iPhone or iPad in Safari the Share > Add to Home Screen steps, and on
+     Android opens the browser's install prompt once it offers one
+     (`beforeinstallprompt`; the manifest is the site repo's, which already
+     asks for fullscreen and landscape). Held upright, the stage is turned a
+     quarter (GE32's way) instead of "Turn your phone sideways": the canvas
+     reports its own landscape box (`getBoundingClientRect`), and a touch on
+     it is handed to SDL as a copy in the turned stage's coordinates. The
+     screen's safe area pads the stage, turned with it, so the touch
+     controls clear the notch and home bar. `test_web_touch_playtest.py`'s
+     third run (upright) and `test_web_page.py` j.
+   - **K4, the title names the lobby** (GE32's "GE32 lobby - 2/8 - mode - map -
+     starting in 10 s"): online the PC window's and the browser tab's title is
+     "GoldenEye VR lobby - 2/8 - Normal - Bunker II", then where the match is
+     (joining, lobby, warmup, waiting for players, starting in 10 s, watching;
+     nothing more in play, as GE32's), "practice" for Practice (`net_core.c`
+     netLobbyTitleText). The PC window keeps its frame rate after it
+     (tools/gevr_coop_playtest.py reads it); the tab is set by `web_host.c`
+     gevrWebSetTitle and goes back to the page's own offline. Tests:
+     `test_window_title.py`, `touch_playtest.mjs`'s last check.
+   - **K2, the kill feed** (GE32's "%s killed %s", "%s killed themselves", "%s
+     died"): up to four lines in each view's top-left corner for 5 s (under the
+     stats when they show; a headset's HUD panel, upper left), every mode with
+     match rules, every screen; gold when you made the kill, red when you died
+     (`src/game/gevr_killfeed.c`). Noted where the game counts the death
+     (`record_damage_kills`): the owner for its players and the host's bots,
+     every other machine when the owner reports it. The owner names its killer
+     in its state's dead byte (`net_rules.h` netDeadCode: bit 0 dead, above it
+     0 unsaid, 1 no attacker, 2 + the killer's slot; a payload change, same
+     size), so every machine credits and words the death as the owner counted
+     it; before, a copy credited the last damage it had seen, which could be a
+     shot from an earlier life. Test hooks: gevr_cheat.txt "die", "suicide",
+     "killedby<N>". Tests: `net_core_native` test_core_dead_code,
+     `test_kill_feed_sync.py` (two copies: the three lines on both, in order,
+     the copy credited as the owner named it, shots).
+   - **K3, PRESS START** (GE32's "Press Start"; GoldenEye's own match start has
+     only the swirl round Bond, and its "press start" is the death screen's): when
+     a stage with match rules loads (`lv.c`), each of this machine's players
+     waits behind a pulsing "PRESS <START's key>" ("PRESS TRIGGER" in a headset),
+     standing still, firing nothing and taking no harm, until a new press of
+     START, A or the trigger, made after every button was let go
+     (`src/game/gevr_pressstart.c`, read in `input.c`). That press is the
+     prompt's alone (START opens no pause). Online only the local players wait;
+     the match and the others go on; after 15 s a player goes by itself, so
+     nobody away from the screen holds up a round. Not in the match lobby or the
+     menus. The tests' runner turns it off (`GEVR_TEST_NO_PRESS_START=1`, its
+     `test_env`) so the play tests drive a match from its first frame. Test:
+     `test_press_start.py` (the stick held moves nothing, START lets go once,
+     then it walks; no bot waits; a shot of the prompt).
+   - **K1, the dead watch** (GE32's: whoever waits spectates): a player out of
+     the round (`bondview2.c` gevrSlotOut: Search and destroy's dead till the
+     next round, You Only Live Twice's out of lives) and a late joiner waiting
+     for the next round get the whole spectator suite once the fall's fade is
+     done: the Diorama first, the players with the spectator's keys, pad and
+     Touch buttons, their eyes and back, the death screen's black and its green
+     PRESS START gone (`net_core.c` gevrLocalWatches, `gevr_spectator.c`,
+     `net_player_sync.c` netSpectatorFrame). In a team game the out follow their
+     own side only and their Diorama hides the other side's figures and names
+     (netCanFollow, netSpectatorHides); their own body rides along unseen here
+     and stays where it fell on other machines. Flat and headset (stereo stays
+     on for the Diorama while dead). docs/spectator.md has it. Test:
+     `test_spectate_out.py` (S&D: the side shown and hidden, steps through
+     teammates only, their eyes and back, back in play at round 2; YOLT: out of
+     lives, anyone; shots).
+   - Hosting and the online list:
+     - **Host Options** (GE32's HOST OPTIONS) is Host a Game's page on the
+       folder paper: Mode; for a deathmatch Scenario, Level, Game Length,
+       Weapons (Custom adds a Custom Weapons row: its WEAPONS page sets the
+       four guns, `MpCustom1..4`), Music, Cheats (DK Mode, Paintball, No
+       radar, Line mode, No teleport), Players, Bots (Off, Fill, 1..), Bot
+       Skill, Bot Looks; Horde its Level; then Faces, Who Can Join, Lobby
+       First, VR Players Only, Hand Reload Only, Spectators, Favorites and
+       Start Hosting, START hosts too. Every choice is saved
+       (`net_core.c netHostStep`) and the match that starts is the one set
+       up (`online: hosting ...` and `config applied: ...` say the same
+       line). Bot Looks waits for the bot editor
+       (`gevrOnlineOpenBotEditor`, a stub). The pause window keeps its
+       match rows. Test: `test_host_options.py`; `test_multiplayer.py`
+       host options page.
+     - **Open Games and LAN Games say the mode**: a row is GE32's
+       "name, mode, map, count" ("Ops  CTF Streets 0/8"; Co-op and its
+       mission, Horde and its map), the weapon set (a co-op game's
+       difficulty) on the info line. The host sends the game as it is now
+       with each heartbeat (`match|stage|weapons|scenario`: PC, Apple,
+       Quest, web and the dedicated server's bridge) and LAN beacons carry
+       a scenario tail ('C'). The lobby Worker must store `stage`,
+       `weapons` and `scenario` from the heartbeat and list `scenario`;
+       until it does, rows show the map only, as before. Test:
+       `test_open_games_mode.py` (4:3 and 16:9 shots), `test_pc_lobby.py`,
+       `LobbyClientTest`.
+     - **Late joiners are told**: once in, the top message says
+       "JOINED IN PROGRESS, 3:20 LEFT", or "3:20 LEFT - YOU PLAY NEXT
+       ROUND" while they watch; co-op and Horde's wave have their own
+       words. Test: `test_late_join_notice.py`.
+     - **Faces** (host rule, default On): Off shows no player's photo face
+       to anyone in the room; the photos still travel, so On brings them
+       back at once. In Host Options, the Hosting page and the pause
+       window's rules (`MpFaces`, `NetMatchConfig.faces_off`). Test:
+       `test_host_faces_sync.py`.
 
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 

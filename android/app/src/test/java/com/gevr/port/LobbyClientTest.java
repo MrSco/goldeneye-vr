@@ -216,8 +216,8 @@ public class LobbyClientTest {
         command("list|26|0|1");
         assertEquals("version=26&inputClass=0&hideFlat=1", requests.get(0).getURL().getQuery());
         assertEquals("LIST_BEGIN", client.event());
-        assertEquals("LOBBY|ABCDEFGH|A|1|2|2|4|warmup|1|0|1|1|0|-1", client.event());   // Goldfinger 64's co-op on a dedicated server
-        assertEquals("LOBBY|BCDEFGHJ|B|1|2|1|4|waiting|-1|1|0|0|0|-1", client.event());   // an older Worker's row: GoldenEye, player-hosted
+        assertEquals("LOBBY|ABCDEFGH|A|1|2|2|4|warmup|1|0|1|1|0|-1|-1|-1", client.event());   // Goldfinger 64's co-op on a dedicated server
+        assertEquals("LOBBY|BCDEFGHJ|B|1|2|1|4|waiting|-1|1|0|0|0|-1|-1|-1", client.event());   // an older Worker's row: GoldenEye, player-hosted
         assertEquals("LIST_END", client.event());
         requests.clear();
         command("list|26|0|0");
@@ -246,7 +246,53 @@ public class LobbyClientTest {
                 + "\"maxPlayers\":4,\"phase\":\"warmup\",\"handReloadOnly\":true,\"buttonPlayers\":0}]";
         command("list|26|0");
         assertEquals("LIST_BEGIN", client.event());
-        assertEquals("LOBBY|ABCDEFGH|A|1|2|2|4|warmup|-1|0|0|0|1|0", client.event());
+        assertEquals("LOBBY|ABCDEFGH|A|1|2|2|4|warmup|-1|0|0|0|1|0|-1|-1", client.event());
+        assertEquals("LIST_END", client.event());
+    }
+
+    @Test public void spectatorsGoWithTheHeartbeatAndTheList() throws Exception {
+        resume();
+        command("refresh|3|1|4|0|0");
+        poll();
+        assertFalse(new JSONObject(requests.get(0).body.toString("UTF-8")).has("allowSpectators"));   // not said yet
+        requests.clear();
+        command("spectators|0");   // the host's "Allow spectators" off
+        command("refresh|3|1|4|0|0");
+        poll();
+        assertFalse(new JSONObject(requests.get(0).body.toString("UTF-8")).getBoolean("allowSpectators"));
+        requests.clear();
+        listedLobbies = "[{\"code\":\"ABCDEFGH\",\"name\":\"A\",\"stage\":1,\"weapons\":2,\"players\":2,"
+                + "\"maxPlayers\":4,\"vrOnly\":true,\"allowSpectators\":false},"
+                + "{\"code\":\"BCDEFGHJ\",\"name\":\"B\",\"stage\":1,\"weapons\":2,\"players\":1,"
+                + "\"maxPlayers\":4,\"allowSpectators\":true}]";
+        command("list|26|255");
+        assertEquals("LIST_BEGIN", client.event());
+        assertEquals("LOBBY|ABCDEFGH|A|1|2|2|4|waiting|-1|1|0|0|0|-1|0|-1", client.event());
+        assertEquals("LOBBY|BCDEFGHJ|B|1|2|1|4|waiting|-1|0|0|0|0|-1|1|-1", client.event());
+        assertEquals("LIST_END", client.event());
+    }
+
+    @Test public void matchGoesWithTheHeartbeatAndTheScenarioWithTheList() throws Exception {
+        resume();
+        command("refresh|3|1|4|0|0");
+        poll();
+        assertFalse(new JSONObject(requests.get(0).body.toString("UTF-8")).has("scenario"));   // not said yet
+        requests.clear();
+        command("match|27|14|13");   // Streets, Custom, Capture the flag
+        command("refresh|3|1|4|0|0");
+        poll();
+        JSONObject beat = new JSONObject(requests.get(0).body.toString("UTF-8"));
+        assertEquals(27, beat.getInt("stage"));
+        assertEquals(14, beat.getInt("weapons"));
+        assertEquals(13, beat.getInt("scenario"));
+        requests.clear();
+        listedLobbies = "[{\"code\":\"ABCDEFGH\",\"name\":\"A\",\"stage\":27,\"weapons\":14,\"players\":2,"
+                + "\"maxPlayers\":4,\"scenario\":13},"
+                + "{\"code\":\"BCDEFGHJ\",\"name\":\"B\",\"stage\":1,\"weapons\":2,\"players\":1,\"maxPlayers\":4}]";
+        command("list|26|255");
+        assertEquals("LIST_BEGIN", client.event());
+        assertEquals("LOBBY|ABCDEFGH|A|27|14|2|4|waiting|-1|0|0|0|0|-1|-1|13", client.event());
+        assertEquals("LOBBY|BCDEFGHJ|B|1|2|1|4|waiting|-1|0|0|0|0|-1|-1|-1", client.event());   // an older Worker's row
         assertEquals("LIST_END", client.event());
     }
 

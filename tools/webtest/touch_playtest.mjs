@@ -1,6 +1,6 @@
 // The browser build on a phone, played by touch (docs/in-game-launcher.md, step 2).
 //
-//   node tools/webtest/touch_playtest.mjs <build-web dir> <ROM.z64> [--wasm64] [--shots DIR]
+//   node tools/webtest/touch_playtest.mjs <build-web dir> <ROM.z64> [--wasm64] [--portrait] [--shots DIR]
 //
 // Serves the build with COOP/COEP (tools/serve_web.py), opens it in headless Chrome as a
 // phone held sideways (touch, a coarse pointer, an iPhone's user agent) and, unless
@@ -15,6 +15,10 @@
 //     a Backspace, two letters selected and typed over, and Return included, joins the
 //     code the field shows, once (?lobby= a dead address);
 //   - PREVIOUS twice, Practice, its START tab: against bots on this machine, into play.
+// --portrait: the phone held upright. The page turns the game sideways (app.js fit, style.css):
+// the canvas is drawn landscape, and every touch below lands on the turned stage, so the same
+// steps play through it; then a notch's safe area (a stand-in on the page's probe) pads the
+// stage on its turned side.
 // The front end's menu comes from the engine's menu-pump log lines (?debuglog=1).
 // Exit 0 when every step held.
 import { spawn } from 'node:child_process';
@@ -27,11 +31,15 @@ import puppeteer, { KnownDevices } from 'puppeteer-core';
 const args = process.argv.slice(2);
 const [buildDir, rom] = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--shots');
 const wasm64 = args.includes('--wasm64');
-const shots = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : null;
+const portrait = args.includes('--portrait');
+// GEVR_WEBTEST_SHOTS: the shots' folder when the test runner starts it
+const shots = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : process.env.GEVR_WEBTEST_SHOTS || null;
 if (!buildDir || !rom) { console.error('usage: touch_playtest.mjs <build-web dir> <ROM.z64> [--wasm64] [--shots DIR]'); process.exit(2); }
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CHROME = process.env.GEVR_CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-const W = 844, H = 390;   // an iPhone 13 sideways, CSS pixels
+const W = 844, H = 390;   // an iPhone 13 sideways, CSS pixels: the game's stage
+// a point on the stage, on the screen: upright, the stage is turned a quarter clockwise
+const toScreen = (x, y) => (portrait ? [Math.round(H - y), Math.round(x)] : [Math.round(x), Math.round(y)]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const freePort = () => new Promise((ok) => { const s = createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => ok(p)); }); });
@@ -51,7 +59,7 @@ let menu = -1;
 const lines = [];
 try {
   const page = await browser.newPage();
-  await page.emulate({ viewport: { width: W, height: H, deviceScaleFactor: 1, isMobile: true, hasTouch: true, isLandscape: true },
+  await page.emulate({ viewport: { width: portrait ? H : W, height: portrait ? W : H, deviceScaleFactor: 1, isMobile: true, hasTouch: true, isLandscape: !portrait },
     userAgent: KnownDevices['iPhone 13 landscape'].userAgent });
   page.on('pageerror', (e) => lines.push('PAGEERROR ' + e.message));
   page.on('console', (m) => {
@@ -62,11 +70,11 @@ try {
   });
   const shot = async (name) => { if (shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: join(shots, name + '.png') }); } };
   const waitFor = async (pred, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (pred()) return true; await sleep(250); } return pred(); };
-  const tap = (fx, fy) => page.touchscreen.tap(Math.round(fx * W), Math.round(fy * H));
+  const tap = (fx, fy) => page.touchscreen.tap(...toScreen(fx * W, fy * H));
   // a spot given as the PC tests give it (thousandths of a 16:9 window, the game's 4:3 picture
   // in its middle, 80 to 560 of 640), on the phone, where the 4:3 picture fills the height
   const PW = H * 4 / 3;
-  const gameTap = (fx, fy) => page.touchscreen.tap(Math.round((W - PW) / 2 + (fx * 640 - 80) / 480 * PW), Math.round(fy * H));
+  const gameTap = (fx, fy) => page.touchscreen.tap(...toScreen((W - PW) / 2 + (fx * 640 - 80) / 480 * PW, fy * H));
 
   await page.goto(`http://localhost:${port}/?debuglog=1&lobby=http://127.0.0.1:9/v1/lobbies${wasm64 ? '' : '&compat=1'}`, { waitUntil: 'load' });
   const script = wasm64 ? 'gevr.js' : 'gevr-compat.js';
@@ -79,6 +87,16 @@ try {
   const box = await play.boundingBox();
   await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
   check(await waitFor(() => lines.some((l) => /calling main/.test(l)), 30000), 'PLAY starts the game');
+  if (portrait) {
+    await sleep(3000);
+    const g = await page.evaluate(() => {
+      const st = document.getElementById('stage').getBoundingClientRect(), cv = document.getElementById('canvas');
+      return { stageW: Math.round(st.width), stageH: Math.round(st.height), bufW: cv.width, bufH: cv.height, cssW: cv.clientWidth, cssH: cv.clientHeight };
+    });
+    check(g.stageW === H && g.stageH === W && g.cssW === W && g.cssH === H && g.bufW > g.bufH,
+      'upright: the stage turned sideways, the game drawn landscape: ' + JSON.stringify(g));
+    check(lines.some((l) => /upright: the game turned sideways/.test(l)), 'and the log says so');
+  }
   await sleep(15000);   // the launcher
   await shot('1-launcher');
   await page.keyboard.press('Enter');   // the launcher's START (it goes once the launcher is in the game: step 5)
@@ -89,8 +107,8 @@ try {
   await shot('2-file-select');
   check(menu === 5, 'taps reach the file select');
   // a drag across the first folder: the crosshair follows, nothing is chosen
-  await page.touchscreen.touchStart(Math.round(0.36 * W), Math.round(0.85 * H));
-  for (let i = 1; i <= 10; i++) { await page.touchscreen.touchMove(Math.round((0.36 - 0.05 * i / 10) * W), Math.round((0.85 - 0.26 * i / 10) * H)); await sleep(40); }
+  await page.touchscreen.touchStart(...toScreen(0.36 * W, 0.85 * H));
+  for (let i = 1; i <= 10; i++) { await page.touchscreen.touchMove(...toScreen((0.36 - 0.05 * i / 10) * W, (0.85 - 0.26 * i / 10) * H)); await sleep(40); }
   await page.touchscreen.touchEnd();
   await sleep(2500);
   await shot('3-after-drag');
@@ -154,6 +172,21 @@ try {
   }
   await sleep(4000);
   await shot('7-practice-match');
+  if (portrait) {
+    // a notch: the screen's top inset (upright) pads the turned stage's left side
+    const pad = await page.evaluate(() => {
+      document.getElementById('safe-probe').style.padding = '47px 0px 34px 0px';
+      window.gevrFit();
+      const cs = getComputedStyle(document.getElementById('stage'));
+      return [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].join(' ');
+    });
+    await sleep(1500);
+    check(pad === '0px 34px 0px 47px', 'a notch upright: the turned stage keeps clear of it (top inset on its left): ' + pad);
+    await shot('8-portrait-notch');
+  }
+  // the tab's title names the lobby, as GE32's does (flat_window.cpp, web_host.c gevrWebSetTitle)
+  const tabTitle = await page.title();
+  check(/^GoldenEye VR practice - \d\/\d - [^-]+ - [^-]+( - (warmup|starting in \d+ s))?$/.test(tabTitle), 'the tab names the lobby: ' + tabTitle);
 } catch (e) {
   check(false, 'no error: ' + e.message);
 } finally {

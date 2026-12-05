@@ -7,7 +7,18 @@ photo_native.c runs the module on its own.
   a. the line-up: centred on the short side, the crop's pixels, the edges
      held, zoom;
   b-d. the seat's file: a front saved as the left half, read back, the side
-     beside it, one cleared, both cleared removes the file.
+     beside it, one cleared, both cleared removes the file;
+  e-j. GE32's line-up: Size (100 the picture's height, the side's 1.15, 4% a step,
+     20 to 800), the points' fit (where, how big, turned; the eyes in either order;
+     a side looking right mirrored), the cut turned and mirrored, the fit as text,
+     Done keeping the picture and the fit beside the cut, Line up opening them
+     again (a cut changed elsewhere opens as itself), a removal taking them, the
+     live photos made again as the fit changes;
+  k-r. the saved faces (owner, 2026-12-05): the old seat files (photos/player<N>.png)
+     made faces once the settings are read (a cut some face has already is that face),
+     the cut's path, a new face (a free place, a cut left in one taken last), one
+     chosen (its photos and look on the seat), renamed, the look kept on it, deleted,
+     all ten used.
 """
 import re
 import shutil
@@ -129,6 +140,11 @@ def main():
         run = subprocess.run([str(exe), 'seat', str(seat)], capture_output=True, text=True)
         print(run.stdout.strip())
         check('the line-up and the seat file', run.returncode == 0)
+        faces = tmp / 'faces'
+        faces.mkdir()
+        run = subprocess.run([str(exe), 'faces', str(faces)], capture_output=True, text=True)
+        print(run.stdout.strip())
+        check('the saved faces', run.returncode == 0)
 
     print('PASS' if not failed else f'FAIL: {", ".join(failed)}')
     return 1 if failed else 0

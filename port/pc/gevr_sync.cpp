@@ -935,7 +935,7 @@ void fileSaved(const std::string &path)
     const std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
     bool interesting = isSaveName(name);
     for (int f = 0; f < FILE_COUNT; f++) interesting = interesting || name == kFileNames[f];
-    // a player's photos (photos/player<N>.png)
+    // a saved face's photos (photos/face<i>.png)
     if (slash != std::string::npos && isPhotoName("photos/" + name)) {
         const std::string dir = path.substr(0, slash);
         const size_t up = dir.find_last_of("/\\");
@@ -1208,8 +1208,10 @@ extern "C" void gevrSyncSaveCheckBegin(void)
 extern "C" int gevrSyncSaveCheckPoll(GevrSyncSaveCheck *out)
 {
     std::lock_guard<std::mutex> hold(gsync::g_lock);
-    // no answer in time (a slow network): as good as none
-    if (gsync::g_checkState == GEVR_SAVECHECK_CHECKING && gsync::steadyMs() - gsync::g_checkStarted > 8000) {
+    // no answer in time (a slow network): as good as none. A test's longer time
+    // (GEVR_SYNC_SAVECHECK_TIMEOUT_MS) keeps it looking while the player goes on
+    static const long long timeoutMs = getenv("GEVR_SYNC_SAVECHECK_TIMEOUT_MS") ? atoll(getenv("GEVR_SYNC_SAVECHECK_TIMEOUT_MS")) : 8000;
+    if (gsync::g_checkState == GEVR_SAVECHECK_CHECKING && gsync::steadyMs() - gsync::g_checkStarted > timeoutMs) {
         gsync::g_checkAttempt++;
         gsync::g_checkState = GEVR_SAVECHECK_FAILED;
     }

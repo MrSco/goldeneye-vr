@@ -28,6 +28,9 @@ typedef struct {
     char code[16];
     char name[48];
     char where[64];      /* "Dam - Slappers Only", "Co-op in Goldfinger 64" */
+    char mode[16];       /* the scenario in a few letters ("CTF", "DM"), "Co-op", "Horde"; "" not said (an older host) */
+    char map[40];        /* the map ("Streets"), a co-op mission, Horde's map */
+    char weapons[40];    /* the weapon set, a co-op game's difficulty; "" none */
     char note[72];       /* "(warmup)", ", 2 play flat"... */
     int players;
     int maxPlayers;
@@ -36,8 +39,10 @@ typedef struct {
     int canWatch;        /* room for a spectator, and this campaign */
     int otherCampaign;   /* another campaign's party: its GEVR_CAMPAIGN_* (Restart Game into it); -1 this one's */
     int canSwitch;       /* that campaign installed and online: a join restarts into it (gevrOnlineJoinGame) */
-    int watchOnly;       /* VR players only, and this player plays flat: listed to watch (A watches too) */
+    int watchOnly;       /* the host's rules refuse this player a seat (GEVR_WATCH_ONLY_*): listed to watch (A watches too) */
 } GevrOnlineGame;
+#define GEVR_WATCH_ONLY_VR          1   /* VR players only, and this player plays flat */
+#define GEVR_WATCH_ONLY_HAND_RELOAD 2   /* Hand reload only, and this player reloads with the button */
 
 /* the last word from the service or a join ("Lobby online", "Finding a connection to host...") */
 const char *gevrOnlineMessage(void);
@@ -84,9 +89,9 @@ int gevrOnlineJoinAddress(const char *address, int spectate);
 int gevrOnlineRecentCount(void);
 int gevrOnlineRecentGet(int i, char *out, int size);
 void gevrOnlineRecentForget(int i);
-/* the folder's BOTS page (GE32's, each bot's look and personality): the host's
- * options and Practice open it (gevr_online.c) */
-void gevrOnlineOpenBotEditor(void);
+/* the folder's BOTS page (GE32's, each bot's look and personality): Host Options'
+ * Bot Looks row and Practice's Bots row open it (gevr_online.c); 1 when it is open */
+int gevrOnlineOpenBotEditor(void);
 
 #ifdef __cplusplus
 }

@@ -172,7 +172,7 @@ void rdHouseUpdate(void);
 int  rdHouseRoomWalled(int room);
 void rdHouseRooms(const unsigned char *include, unsigned char *nearby);
 int  rdHouseFigureRoom(int room);
-void rdHouseRestLog(unsigned serial, const float world[3]);
+void rdHouseRestLog(unsigned serial, const float world[3], const char *how);
 int rdCopyMeshes(RdBody *rd);
 int rdCut(RdBody *rd, int part);
 u32 rdPaintColour(void);

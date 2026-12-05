@@ -4,8 +4,10 @@
  * yet" for good. Its walls (doors, windows and blown breaches cut out), floors, ceilings and
  * furniture, the surfaces the passthrough occluder draws (gevr_house_occlude.h), go in as one
  * wall group under the house's first room, and a body in any house room collides with all of
- * them (the house's rooms have no portals for rdRooms to follow). Rebuilt when a breach
- * opens. Life size in a house round, six times it in the Diorama's figures' house. */
+ * them (the house's rooms have no portals for rdRooms to follow): open where a stair comes up
+ * through a floor, with the stair's walk the guards stand on (review R4). Rebuilt when a breach
+ * opens. Life size in a house round, six times it in the Diorama's figures' house, from a
+ * figure's first landing there. */
 #include "gevr_ragdoll_internal.h"
 #include "system.h"
 #include "gevr_house_level.h"
@@ -21,19 +23,21 @@ void rdHouseUpdate(void)
 {
     const GevrHouse *h = gevrHouseLevelHouse();
     const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
-    if (!h || !pl || pl->rooms < 1) return;
+    /* the Diorama's figures' house from its first use (a figure lands in it), not at every load
+     * where it sits unused (review R7) */
+    if (!h || !pl || pl->rooms < 1 || !gevrHouseLevelUsed()) return;
     const unsigned revision = gevrHouseLevelBreachRevision();
     if (s_room == pl->firstRoom && revision == s_revision) return;
     if (s_room >= 0) pdphysLevelRemoveRoomGroup(s_room, 1);
     s_room = pl->firstRoom;
     s_revision = revision;
     s_tris = 0;
-    int n = gevrHouseOccluders(h, NULL, 0);
+    int n = gevrHouseOccludersAt(h, 0.0f, NULL, 0);   /* on the floors a body lies on */
     float *tris = n > 0 ? malloc((size_t)n * 9 * sizeof(float)) : NULL;
     float *v = n > 0 ? malloc((size_t)n * 9 * sizeof(float)) : NULL;
     int *ix = n > 0 ? malloc((size_t)n * 3 * sizeof(int)) : NULL;
     if (tris && v && ix) {
-        n = gevrHouseOccluders(h, tris, n);
+        n = gevrHouseOccludersAt(h, 0.0f, tris, n);
         for (int i = 0; i < n * 3; i++) {
             gevrHouseToWorld(pl, &tris[i * 3], &v[i * 3]);
             ix[i] = i;
@@ -64,12 +68,13 @@ void rdHouseRooms(const unsigned char *include, unsigned char *nearby)
 /* the Diorama's figures' house: drawn by the room pass, not the level's */
 int rdHouseFigureRoom(int room) { return gevrHouseLevelFigures() && gevrHouseLevelIsRoom(room); }
 
-/* a body come to rest in the house, in house metres (the play tests read it) */
-void rdHouseRestLog(unsigned serial, const float world[3])
+/* where a body in the house lay: come to rest, or fading before it did ("lies still", "fades"),
+ * in house metres (the play tests read it) */
+void rdHouseRestLog(unsigned serial, const float world[3], const char *how)
 {
     const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
     float house[3];
     if (!pl) return;
     gevrHouseFromWorld(pl, world, house);
-    sysLogPrintf(LOG_NOTE, "ragdoll: body %u lies still in the house at %.2f %.2f %.2f", serial, house[0], house[1], house[2]);
+    sysLogPrintf(LOG_NOTE, "ragdoll: body %u %s in the house at %.2f %.2f %.2f", serial, how, house[0], house[1], house[2]);
 }

@@ -1787,6 +1787,23 @@ static std::string gevrLobbyReloadCommand(int players)
     return std::string("reload|") + (VrMpHandReloadOnly ? "1" : "0") + "|" + std::to_string(button);
 }
 
+/* spectators|allow: the host's "Allow spectators" (net_core.c turns a watcher away without
+ * it), listed so a player is offered Watch only where the host takes one. Its own command,
+ * as reload: an older lobby client ignores it, and an older service the field it sends. */
+static std::string gevrLobbySpectatorsCommand(void)
+{
+    return std::string("spectators|") + (VrMpAllowSpectators ? "1" : "0");
+}
+
+/* match|stage|weapons|scenario: the game as it is now (the map and set the host changed in the
+ * lobby, the scenario the list's row shows, GE32's "Ops CTF Streets 0/16"). Its own command, as
+ * spectators: an older lobby client ignores it, an older service the fields it sends. */
+static std::string gevrLobbyMatchCommand(void)
+{
+    return "match|" + std::to_string(netGetLobbyStage()) + "|" + std::to_string(netGetLobbyWeaponSet()) + "|" +
+           std::to_string(netGetLobbyScenario());
+}
+
 /* devices|key@build,...: what each person in the game runs (net_core.c
  * netGetSlotDeviceKey, netGetSlotBuild), for the lobby service's live board
  * and its platform and build totals. Its own command: an older lobby client
@@ -1830,24 +1847,38 @@ static std::string gevrLobbyQuickPlayCommand(void)
 
 /* The same rules for a LAN game, which the lobby service never sees: a VR player
  * who chose to is not shown one with flat players (flat 0xFF: an older host did not
- * say). A flat player is shown a "VR players only" game to watch only, as online. */
-/* The reload rules, a listed game's (online or LAN): a "Hand reload only" game is not
- * shown to a player who reloads with the button (it would turn them away), and a player
- * who chose "Hide games with button reload" is not shown one where someone does (button
+ * say). A game the host's rules keep this player from playing ("VR players only" to a
+ * flat player, "Hand reload only" to one who reloads with the button) is shown to watch
+ * only, online and on LAN, where the host takes watchers. A player who chose "Hide games
+ * with button reload" is not shown one where someone reloads with the button (button
  * below 0 or 0xFF: an older host did not say, and it shows). Off, everything shows
  * (owner, 2026-11-23: "a filter ... it's gonna show everybody"). */
-static bool gevrReloadListed(bool handOnly, int button)
+/* What the host's rules (net_core.c's join checks) let this player do in a listed game, the
+ * two apart: play (not "VR players only" to a flat player, not "Hand reload only" to one who
+ * reloads with the button: GEVR_WATCH_ONLY_* why not), and watch ("Allow spectators"; a
+ * watcher plays no seat, so neither of the others turns one away). spectators -1 or 0xFF:
+ * an older host or service did not say, and the host took watchers then by default. */
+static int gevrPlayRefused(bool vrOnly, bool handOnly)
 {
-    if (handOnly && netGetLocalReloadMode() == NET_RELOAD_BUTTON) return false;
+    if (vrOnly && gevrLocalPlaysFlat()) return GEVR_WATCH_ONLY_VR;
+    if (handOnly && netGetLocalReloadMode() == NET_RELOAD_BUTTON) return GEVR_WATCH_ONLY_HAND_RELOAD;
+    return 0;
+}
+static bool gevrWatchAllowed(int spectators) { return spectators != 0; }
+
+/* listed: what the player can play, or else watch; a player who chose "Hide games with
+ * button reload" is not shown one where someone reloads with the button */
+static bool gevrReloadListed(bool vrOnly, bool handOnly, int button, int spectators)
+{
+    if (gevrPlayRefused(vrOnly, handOnly) && !gevrWatchAllowed(spectators)) return false;
     if (VrMpHideButton && button > 0 && button != 0xFF) return false;
     return true;
 }
 
-static bool gevrLanGameListed(bool vrOnly, int flat, bool handOnly = false, int button = -1)
+static bool gevrLanGameListed(bool vrOnly, int flat, bool handOnly, int button, int spectators)
 {
-    (void)vrOnly;   // listed to a flat player too, to watch (gevrOnlineLanGet)
     if (gevrLocalPlaysVr() && VrMpHideFlat && flat > 0 && flat != 0xFF) return false;
-    return gevrReloadListed(handOnly, button);
+    return gevrReloadListed(vrOnly, handOnly, button, spectators);
 }
 
 /* the LAN games heard (netDiscovery's beacons) that the rules above show */
@@ -1857,7 +1888,7 @@ static std::vector<const NetDiscoveredServer *> gevrLanListed(void)
     netDiscoveryInit();
     for (int i = 0, n = netDiscoveryGetServerCount(); i < n; i++) {
         const NetDiscoveredServer *srv = netDiscoveryGetServer(i);
-        if (srv && gevrLanGameListed(srv->vr_only, srv->flat_players, srv->hand_only, srv->button_players))
+        if (srv && gevrLanGameListed(srv->vr_only, srv->flat_players, srv->hand_only, srv->button_players, srv->spectators))
             out.push_back(srv);
     }
     return out;
@@ -1904,6 +1935,29 @@ static std::string listedGameLabel(int stage, int weapons) {
         return std::string("Co-op campaign: ") + netCoopStageName(where) + ", " + netDifficultyName(weapons);
     }
     return std::string(stageNameById(stage)) + ", " + netWeaponSetName(weapons);
+}
+
+// The same entry in parts, for the folder's row (GE32's "name, mode, map, count"): the mode in a
+// few letters, the map, and the set (a co-op game's difficulty) for the info line
+static void listedGameParts(int stage, int weapons, int scenario, GevrOnlineGame *out) {
+    out->mode[0] = out->map[0] = out->weapons[0] = '\0';
+    if (stage == NET_LOBBY_HORDE_STAGE) {
+        snprintf(out->mode, sizeof(out->mode), "Horde");
+        if (netHordeStageValid((unsigned)weapons))
+            snprintf(out->map, sizeof(out->map), "%s%s", netHordeStageName((unsigned)weapons),
+                     netStageIsHouse((unsigned)weapons) ? " (House)" : "");
+        return;
+    }
+    if (stage & NET_LOBBY_COOP_STAGE) {
+        const uint8_t where = (uint8_t)(stage & 0x7F);
+        snprintf(out->mode, sizeof(out->mode), "Co-op");
+        snprintf(out->map, sizeof(out->map), "%s", where == NET_COOP_FRONT_STAGE ? "Menus" : netCoopStageName(where));
+        if (where != NET_COOP_FRONT_STAGE) snprintf(out->weapons, sizeof(out->weapons), "%s", netDifficultyName(weapons));
+        return;
+    }
+    if (scenario >= 0 && scenario < netScenarioCount()) snprintf(out->mode, sizeof(out->mode), "%s", netScenarioShortName(scenario));
+    snprintf(out->map, sizeof(out->map), "%s", stageNameById(stage));
+    snprintf(out->weapons, sizeof(out->weapons), "%s", netWeaponSetName(weapons));
 }
 
 // The host's match config from the saved choices (net_core.c, shared with the dedicated server).
@@ -1957,6 +2011,8 @@ struct GevrOnlineLobby {
     bool dedicated = false; // a dedicated server with a key from the project (the lobby service says)
     bool handOnly = false;  // the host's "Hand reload only"
     int buttonPlayers = -1; // how many reload with the button; -1: the service did not say
+    int spectators = -1;    // the host's "Allow spectators"; -1: the service did not say
+    int scenario = -1;      // a deathmatch's scenario (the host's "match" command); -1 or 255: not said, or PvE
 };
 
 // Which campaigns' ROMs are installed (the main frame's header checks, about once a
@@ -1971,6 +2027,17 @@ static const char *gevrCampaignTitle(int campaign)
     static_assert(sizeof(names) / sizeof(names[0]) == GEVR_CAMPAIGN_COUNT, "a name for every campaign");
     return campaign >= 0 && campaign < GEVR_CAMPAIGN_COUNT ? names[campaign] : "another campaign";
 }
+
+// A listed game's mode, map and set for the folder's row (another campaign's co-op: its title)
+static void lobbyGameParts(const GevrOnlineLobby &game, GevrOnlineGame *out)
+{
+    if (game.campaign != GEVR_CAMPAIGN_GE) {
+        out->weapons[0] = '\0';
+        snprintf(out->mode, sizeof(out->mode), "Co-op");
+        snprintf(out->map, sizeof(out->map), "%s", gevrCampaignTitle(game.campaign));
+    } else
+        listedGameParts(game.stage, game.weapons, game.scenario, out);
+}
 static struct {
     int joinMethod = 0;   // 0 = Public Internet, 1 = Private Code, 2 = LAN Games, 3 = Direct IP
     char directIp[64] = "192.168.1.";
@@ -1978,6 +2045,10 @@ static struct {
     std::string hostedCode, onlineMessage, clientJoinId;
     std::vector<std::string> hostJoinIds;
     std::vector<GevrOnlineLobby> onlineLobbies;
+    // the list coming in (LIST_BEGIN, LOBBY...): shown whole at LIST_END, so a refresh that
+    // spans frames never shows part of it (the Open Games page kept to the list half read)
+    std::vector<GevrOnlineLobby> listIncoming;
+    std::string listLogged;   // the games last logged (code, stage, set, scenario): a new list logs its rows once
     bool listLoading = false;
     uint32_t lastListMs = 0, lastHeartbeatMs = 0;
     int sentSlot = -1;
@@ -2199,7 +2270,10 @@ static void gevrMpStartHosting()
         gevrSendLoadout();
         {
             const NetMatchConfig c = gevrLauncherConfig();
+            char text[256];
             netLobbySetConfig(&c);
+            netMatchConfigText(netGetMatchConfig(), text, sizeof(text));
+            vr_log("online: hosting %s", text);   /* the Host Options page's match, as the lobby took it */
         }
         hostedCode.clear();
         hostJoinIds.clear();
@@ -2326,7 +2400,8 @@ static void gevrNetHookProbe(bool &startMatch, bool romReady)
  * The test hook's words in a match (gevrLobbyGameTick), the Player tab's rows
  * (tools/gevr_spectate_playtest.py --host-watches plays #396 with them):
  * "watch" the local player's WATCH NEXT ROUND, "play" its READY (a watcher's
- * PLAY NEXT ROUND), "start" the host's START, "team N" its side, "wave" Horde's START WAVE. Any other word stays for the
+ * PLAY NEXT ROUND), "start" the host's START, "team N" its side, "wave" Horde's START WAVE, "faces N" the host's
+ * Faces rule. Any other word stays for the
  * launcher's probe.
  */
 extern "C" void gevrHordeHouseToggle(void);   // mpmenu.c: the Horde lobby's YOUR HOUSE row
@@ -2358,6 +2433,10 @@ static void gevrNetHookGameProbe(void)
         vr_log("nethook: start wave%s (can start %d, restart pending %d)", netIsHost() ? "" : " ignored: not the host",
                netHordeHostCanStart(), netHordeRestartPending());
         if (netIsHost()) netHordeHostStart();
+    } else if (n >= 1 && strcmp(word, "faces") == 0) {
+        /* "faces N": the host's Faces rule, live (test_host_faces_sync.py) */
+        if (netIsHost() && (side == 0 || side == 1)) gevrNetConfigSet(CFG_FACES, side);
+        vr_log("nethook: faces %d%s", side, netIsHost() ? "" : " ignored: not the host");
     } else if (n >= 1 && strcmp(word, "house") == 0) {
         /* the Horde lobby's YOUR HOUSE row (test_house_warning.py) */
         gevrHordeHouseToggle();
@@ -2456,13 +2535,33 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
                                                                    netGetLobbyWeaponSet(), netGetMaxPlayers())
                                                 .c_str());
         } else if (f[0] == "LIST_BEGIN") {
-            onlineLobbies.clear();
+            s_mp.listIncoming.clear();
             listLoading = true;
         } else if (f[0] == "LIST_END") {
+            onlineLobbies.swap(s_mp.listIncoming);
+            s_mp.listIncoming.clear();
             listLoading = false;
+            // each game's mode and map as its row shows them, once per changed list (the
+            // folder's tests read them; a refresh of the same games logs nothing)
+            std::string seen;
+            for (const GevrOnlineLobby &game : onlineLobbies)
+                seen += game.code + ":" + std::to_string(game.stage) + "/" + std::to_string(game.weapons) + "/" +
+                        std::to_string(game.scenario) + "/" + std::to_string(game.campaign) + ",";
+            if (seen != s_mp.listLogged) {
+                s_mp.listLogged = seen;
+                for (size_t i = 0; i < onlineLobbies.size() && i < 16; i++) {
+                    GevrOnlineGame parts;
+                    memset(&parts, 0, sizeof(parts));
+                    lobbyGameParts(onlineLobbies[i], &parts);
+                    vr_log("online: listed %s: mode \"%s\" map \"%s\" set \"%s\"", onlineLobbies[i].code.c_str(), parts.mode,
+                           parts.map, parts.weapons);
+                }
+            }
         } else if (f[0] == "LOBBY" && f.size() >= 8) {
-            // LOBBY|code|name|stage|weapons|players|max|phase[|flatPlayers|vrOnly[|campaign[|dedicated[|handOnly|buttonPlayers]]]]
+            // LOBBY|code|name|stage|weapons|players|max|phase[|flatPlayers|vrOnly[|campaign[|dedicated[|handOnly|buttonPlayers[|spectators[|scenario]]]]]]
             GevrOnlineLobby game{f[1], f[2], f[7], atoi(f[3].c_str()), atoi(f[4].c_str()), atoi(f[5].c_str()), atoi(f[6].c_str())};
+            if (f.size() >= 16) game.scenario = atoi(f[15].c_str());
+            if (f.size() >= 15) game.spectators = f[14] == "1" ? 1 : f[14] == "0" ? 0 : -1;
             if (f.size() >= 14) {
                 game.handOnly = f[12] == "1";
                 game.buttonPlayers = atoi(f[13].c_str());
@@ -2473,7 +2572,7 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
                 game.flatPlayers = atoi(f[8].c_str());
                 game.vrOnly = f[9] == "1";
             }
-            onlineLobbies.push_back(game);
+            s_mp.listIncoming.push_back(game);
         } else if (f[0] == "JOINED" && f.size() >= 4 && gevrJoinedIsStale(f)) {
             // the cancel's stop, queued behind the join, takes its entry away; a stop here
             // could end a game hosted since. A join since (another code) waits for its own.
@@ -2637,7 +2736,7 @@ static std::vector<const GevrOnlineLobby *> gevrOnlineListed()
 {
     std::vector<const GevrOnlineLobby *> out;
     for (const GevrOnlineLobby &game : s_mp.onlineLobbies) {
-        if (!gevrReloadListed(game.handOnly, game.buttonPlayers)) continue;
+        if (!gevrReloadListed(game.vrOnly, game.handOnly, game.buttonPlayers, game.spectators)) continue;
         if (VrMpServerFilter == GEVR_SERVERS_DEDICATED && !game.dedicated) continue;
         if (VrMpServerFilter == GEVR_SERVERS_PLAYER && game.dedicated) continue;
         out.push_back(&game);
@@ -2660,6 +2759,7 @@ extern "C" int gevrOnlineGameGet(int i, GevrOnlineGame *out)
     const std::string where = game.campaign != GEVR_CAMPAIGN_GE ? std::string("Co-op in ") + gevrCampaignTitle(game.campaign)
                                                                 : listedGameLabel(game.stage, game.weapons);
     snprintf(out->where, sizeof(out->where), "%s", where.c_str());
+    lobbyGameParts(game, out);
     gevrFlatNote(flat, sizeof(flat), game.vrOnly, game.flatPlayers, game.handOnly, game.buttonPlayers);
     snprintf(out->note, sizeof(out->note), "%s%s",
              game.phase == "lobby" ? "In lobby" : game.phase == "warmup" ? "Warmup" : game.phase == "in_progress" ? "In progress" : "",
@@ -2673,10 +2773,11 @@ extern "C" int gevrOnlineGameGet(int i, GevrOnlineGame *out)
     out->otherCampaign = same ? -1 : game.campaign;
     out->canSwitch = !same && game.campaign >= 0 && game.campaign < GEVR_CAMPAIGN_COUNT &&
                      s_campaignInstalled[game.campaign] && gevrCampaignCoop(game.campaign);
-    // VR players only, and this player plays flat: listed to watch (the host takes a watcher)
-    out->watchOnly = game.vrOnly && gevrLocalPlaysFlat();
+    // the host's rules turn this player away (VR players only, Hand reload only): listed to
+    // watch, when the host takes watchers
+    out->watchOnly = gevrPlayRefused(game.vrOnly, game.handOnly);
     out->canJoin = (same || out->canSwitch) && game.maxPlayers - game.players >= localNeed && !out->watchOnly;
-    out->canWatch = (same || out->canSwitch) && game.maxPlayers - game.players >= 1;
+    out->canWatch = (same || out->canSwitch) && game.maxPlayers - game.players >= 1 && gevrWatchAllowed(game.spectators);
     return 1;
 }
 
@@ -2781,15 +2882,16 @@ extern "C" int gevrOnlineLanGet(int i, GevrOnlineGame *out)
     snprintf(out->code, sizeof(out->code), "%s", "");
     snprintf(out->name, sizeof(out->name), "%s", srv.server_name);
     snprintf(out->where, sizeof(out->where), "%s", listedGameLabel(srv.stage_num, srv.weapon_set).c_str());
+    listedGameParts(srv.stage_num, srv.weapon_set, srv.scenario == 0xFF ? -1 : srv.scenario, out);
     gevrFlatNote(flat, sizeof(flat), srv.vr_only, srv.flat_players, srv.hand_only, srv.button_players);
     snprintf(out->note, sizeof(out->note), "%s%s",
              srv.phase == NET_PHASE_WARMUP ? "Warmup" : srv.phase == NET_PHASE_IN_PROGRESS ? "In progress" : "", flat);
     out->players = srv.player_count;
     out->maxPlayers = srv.max_players;
     out->otherCampaign = -1;   // a beacon does not say: a join of another campaign's game is turned away by the host
-    out->watchOnly = srv.vr_only && gevrLocalPlaysFlat();
+    out->watchOnly = gevrPlayRefused(srv.vr_only, srv.hand_only);
     out->canJoin = srv.joinable && srv.max_players - srv.player_count >= gevrLocalNeed() && !out->watchOnly;
-    out->canWatch = srv.joinable && srv.max_players - srv.player_count >= 1;
+    out->canWatch = srv.joinable && srv.max_players - srv.player_count >= 1 && gevrWatchAllowed(srv.spectators);
     return 1;
 }
 
@@ -2880,7 +2982,9 @@ extern "C" void gevrLobbyGameTick(void)
     static std::vector<std::string> pendingAnswers;
     const Uint32 now = SDL_GetTicks();
     if (g_StageNum == LEVELID_TITLE && !netIsActive()) gevrTitleNoticesTick();   // the launcher's questions, in the panel
-    else gevrSaveCheckLetGo();
+    // a session (hosting, joined) or a mission lets the save check go; a join still
+    // connecting keeps it: refused or timed out, it is back at the title to be answered
+    else if (g_StageNum != LEVELID_TITLE || netGetState() != NET_STATE_CONNECTING) gevrSaveCheckLetGo();
     const bool front = gevrOnlineFrontTick();   // at the title, before a session: the online engine
     if (now - lastTick < 250) return;
     lastTick = now;
@@ -2973,6 +3077,8 @@ extern "C" void gevrLobbyGameTick(void)
                 // change must find the lobby open
                 gevrJavaCommand("lobbyCommand", gevrLobbyDevicesCommand().c_str());
                 gevrJavaCommand("lobbyCommand", gevrLobbyReloadCommand(netGetLivePlayerCount()).c_str());
+                gevrJavaCommand("lobbyCommand", gevrLobbySpectatorsCommand().c_str());
+                gevrJavaCommand("lobbyCommand", gevrLobbyMatchCommand().c_str());
                 gevrJavaCommand("lobbyCommand", gevrLobbyRefreshCommand(netGetLivePlayerCount()).c_str());
             }
         }

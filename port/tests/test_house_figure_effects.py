@@ -83,7 +83,7 @@ def play(build, rom, folder, seconds=120):
                     script.write_bytes(b'100 click 600\n')
                     fired += 1
                 # the body at rest, and where the gun he dropped lies logged since
-                if not still and 'lies still in the house' in text:
+                if not still and re.search(r'(lies still|fades) in the house', text):
                     still = time.time()
                 if still and time.time() - still > 5:
                     break
@@ -120,7 +120,7 @@ def main():
           walls.group(0) if walls else 'none')
     check('a. so he dies in a room with walls', death is not None and death.group(3) == 'walls',
           death.group(3) if death else '?')
-    rest = re.search(r'ragdoll: body (\d+) lies still in the house at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)', log)
+    rest = re.search(r'ragdoll: body (\d+) (?:lies still|fades) in the house at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)', log)
     on_floor = rest is not None and abs(float(rest.group(3))) < 0.1 \
         and -0.1 <= float(rest.group(2)) <= 8.1 and -0.1 <= float(rest.group(4)) <= 4.1
     check("b. the body comes to rest on the room's floor", on_floor, rest.group(0) if rest else 'never at rest')

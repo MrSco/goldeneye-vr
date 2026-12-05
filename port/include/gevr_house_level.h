@@ -78,6 +78,10 @@ float gevrHouseLevelYawFromPlay(void);
  * with the game's own AI and gunfire. */
 #define GEVR_HOUSE_FIGURE_CM 600.0f
 int   gevrHouseLevelFigures(void);
+/* the house's rays and the bodies' walls are wanted: a house round's from its load, the
+ * figures' room's from a figure's first landing in it (gevrHouseLevelUse: 1 the first time) */
+int   gevrHouseLevelUsed(void);
+int   gevrHouseLevelUse(void);
 /* room is one of the house's (stan room ids; no BG, no portals) */
 int  gevrHouseLevelIsRoom(int room);
 const GevrHouse *gevrHouseLevelHouse(void);

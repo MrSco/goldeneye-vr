@@ -48,6 +48,20 @@ void gevrWebCopyText(const char *text)
     if (text && text[0]) gevr_js_copy_text(text);
 }
 
+/* ---- The tab's title (flat_window.cpp: the lobby online, GE32's) --------- */
+
+EM_JS(void, gevr_js_set_title, (const char *text), {
+    if (typeof document === 'undefined') return;
+    if (typeof window.gevrPageTitle !== 'string') window.gevrPageTitle = document.title;
+    var t = UTF8ToString(Number(text));
+    document.title = t ? t : window.gevrPageTitle;
+});
+
+void gevrWebSetTitle(const char *title)
+{
+    gevr_js_set_title(title ? title : "");
+}
+
 /* ---- Pointer Lock & Gamepad Rumble bridges ------------------------------ */
 
 EM_JS(void, gevr_js_set_pointer_lock_want, (int want), {
@@ -61,15 +75,56 @@ void gevrWebSetPointerLockWant(int want)
     gevr_js_set_pointer_lock_want(want);
 }
 
-EM_JS(void, gevr_js_pad_rumble, (int idx, float amp, unsigned int durationMs), {
+EM_JS(void, gevr_js_pad_rumble, (const char *name, float amp, unsigned int durationMs), {
     if (typeof window !== 'undefined' && typeof window.gevrPadRumble === 'function') {
-        window.gevrPadRumble(idx, amp, durationMs);
+        window.gevrPadRumble(UTF8ToString(Number(name)), amp, durationMs);
     }
 });
 
-void gevrWebPadRumble(int idx, float amp, unsigned int durationMs)
+void gevrWebPadRumble(const char *name, float amp, unsigned int durationMs)
 {
-    gevr_js_pad_rumble(idx, amp, durationMs);
+    gevr_js_pad_rumble(name ? name : "", amp, durationMs);
+}
+
+/* ---- Which controllers the game takes (app.js, GE32's picker) ------------
+ * The browser lists every device that says it is a gamepad: a USB headset
+ * (Corsair's) took the game. The page's picker answers for each pad the game
+ * would open (input.c inputPadIgnored); a change rescans. */
+
+EM_JS(int, gevr_js_pad_allowed, (const char *name), {
+    if (typeof window !== 'undefined' && typeof window.gevrPadAllowed === 'function') {
+        return window.gevrPadAllowed(UTF8ToString(Number(name))) ? 1 : 0;
+    }
+    return 1;
+});
+
+EM_JS(void, gevr_js_pad_opened, (const char *name), {
+    if (typeof window !== 'undefined' && typeof window.gevrPadOpened === 'function') {
+        window.gevrPadOpened(UTF8ToString(Number(name)));
+    }
+});
+
+void gevrWebPadOpened(const char *name)
+{
+    gevr_js_pad_opened(name ? name : "");
+}
+
+EM_JS(void, gevr_js_pad_closed, (const char *name), {
+    if (typeof window !== 'undefined' && typeof window.gevrPadClosed === 'function') {
+        window.gevrPadClosed(UTF8ToString(Number(name)));
+    }
+});
+
+void gevrWebPadClosed(const char *name)
+{
+    gevr_js_pad_closed(name ? name : "");
+}
+
+void inputPadsRescan(void);
+
+EMSCRIPTEN_KEEPALIVE void gevrWebPadRescan(void)
+{
+    inputPadsRescan();
 }
 
 /* ---- The phone's keyboard (input.c inputKeyboardShow) ------------------- */
@@ -145,6 +200,26 @@ EMSCRIPTEN_KEEPALIVE int gevrWebMenuMode(void)
     return 0;
 }
 
+/* ---- A test page's stand-in crash (app.js: the stop card, the log) ---------
+ * GEVR_WEB_TEST_CRASH, which only a local page can set (?env=): "stall" never
+ * runs a frame, "abort" calls abort() and "trap" hits a WebAssembly trap once
+ * the game has run 120 ticks. Returns 1 for a tick to skip. */
+int gevrWebTestCrashTick(void)
+{
+    static int mode = -1, ticks;
+    if (mode < 0) {
+        const char *v = getenv("GEVR_WEB_TEST_CRASH");
+        mode = !v ? 0 : !strcmp(v, "stall") ? 1 : !strcmp(v, "abort") ? 2 : !strcmp(v, "trap") ? 3 : 0;
+        if (mode) sysLogPrintf(LOG_NOTE, "web: test crash '%s'", v);
+    }
+    if (mode == 1) return 1;
+    if (mode >= 2 && ++ticks == 120) {
+        if (mode == 2) abort();
+        __builtin_trap();
+    }
+    return 0;
+}
+
 /* ---- URL ?join=CODE and ?watch=CODE deep-link state --------------------- */
 
 static char s_joinCode[16];
@@ -181,8 +256,8 @@ void gevrWebClearWatchCode(void) { s_watchCode[0] = '\0'; }
 s32 pcTestInputActive(void) { return 0; }
 s32 pcTestInputPadAllowed(s32 jidx)
 {
-    (void)jidx;
-    return 1;
+    const char *name = SDL_JoystickNameForIndex(jidx);
+    return gevr_js_pad_allowed(name ? name : "");
 }
 void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 {

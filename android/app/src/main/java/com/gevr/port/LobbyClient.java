@@ -60,6 +60,10 @@ final class LobbyClient {
      *  and how many reload with the button (-1 not known), for the Join list's filter. */
     private int handOnly = -1;
     private int buttonPlayers = -1;
+    /** spectators|allow (vr_menus.cpp): the host's "Allow spectators" (1, 0, -1 not known). */
+    private int spectators = -1;
+    /** match|stage|weapons|scenario (vr_menus.cpp): the game as it is now; -1 not said. */
+    private int matchStage = -1, matchWeapons = -1, matchScenario = -1;
     // devices|key@build,...: what each person runs (vr_menus.cpp); null not said since create/resume
     private String devices = null;
     private boolean open = true;
@@ -115,6 +119,8 @@ final class LobbyClient {
                 flatPlayers = -1;
                 handOnly = -1;
                 buttonPlayers = -1;
+                spectators = -1;
+                matchStage = matchWeapons = matchScenario = -1;
                 devices = null;
                 if (vrOnly >= 0) pendingCreate.put("vrOnly", vrOnly == 1);
                 // the game's campaign (gevr_romlayout.h GEVR_CAMPAIGN_*): a ROM hack's co-op game says which
@@ -140,6 +146,8 @@ final class LobbyClient {
                 flatPlayers = -1;
                 handOnly = -1;
                 buttonPlayers = -1;
+                spectators = -1;
+                matchStage = matchWeapons = matchScenario = -1;
                 devices = null;
                 phase = fields[4];
                 players = Integer.parseInt(fields[5]);
@@ -188,6 +196,28 @@ final class LobbyClient {
                 }
                 break;
             }
+            case "spectators": {
+                // spectators|allow: sent before each refresh, passed on when it changes
+                if (fields.length != 2) return;
+                int next = "1".equals(fields[1]) ? 1 : 0;
+                if (next != spectators) {
+                    spectators = next;
+                    nextHeartbeat = 0;
+                }
+                break;
+            }
+            case "match": {
+                // match|stage|weapons|scenario: sent before each refresh, passed on when it changes
+                if (fields.length != 4) return;
+                int stage = clampByte(fields[1]), weapons = clampByte(fields[2]), scenario = clampByte(fields[3]);
+                if (stage != matchStage || weapons != matchWeapons || scenario != matchScenario) {
+                    matchStage = stage;
+                    matchWeapons = weapons;
+                    matchScenario = scenario;
+                    nextHeartbeat = 0;
+                }
+                break;
+            }
             case "devices": {
                 // devices|key@build,...: sent before each refresh, passed on when it changes
                 String next = fields.length >= 2 ? fields[1] : "";
@@ -225,7 +255,9 @@ final class LobbyClient {
                             + row.optString("phase", "waiting") + "|"
                             + row.optInt("flatPlayers", -1) + "|" + (row.optBoolean("vrOnly", false) ? "1" : "0") + "|"
                             + row.optInt("campaign", 0) + "|" + (row.optBoolean("dedicated", false) ? "1" : "0") + "|"
-                            + (row.optBoolean("handReloadOnly", false) ? "1" : "0") + "|" + row.optInt("buttonPlayers", -1));
+                            + (row.optBoolean("handReloadOnly", false) ? "1" : "0") + "|" + row.optInt("buttonPlayers", -1) + "|"
+                            + (!row.has("allowSpectators") ? "-1" : row.optBoolean("allowSpectators", true) ? "1" : "0") + "|"
+                            + row.optInt("scenario", -1));
                 }
                 events.add("LIST_END");
                 break;
@@ -361,6 +393,8 @@ final class LobbyClient {
                     if (flatPlayers >= 0) state.put("flatPlayers", Math.min(flatPlayers, players));
                     if (handOnly >= 0) state.put("handReloadOnly", handOnly == 1);
                     if (buttonPlayers >= 0) state.put("buttonPlayers", Math.min(buttonPlayers, players));
+                    if (spectators >= 0) state.put("allowSpectators", spectators == 1);
+                    if (matchStage >= 0) state.put("stage", matchStage).put("weapons", matchWeapons).put("scenario", matchScenario);
                     if (devices != null) state.put("devices", devicesJson(devices));
                     if (!name.isEmpty()) state.put("name", name);
                     boolean sent = false;
@@ -629,6 +663,11 @@ final class LobbyClient {
     private void error(String message) {
         Log.w(TAG, message);
         events.add("ERROR|" + clean(message));
+    }
+
+    /** A command's number field as a byte (0..255); a bad number is 0. */
+    private static int clampByte(String value) {
+        try { return Math.max(0, Math.min(Integer.parseInt(value.trim()), 255)); } catch (NumberFormatException e) { return 0; }
     }
 
     private static String clean(String value) { return value.replace('|', ' ').replace('\n', ' ').replace('\r', ' ').replace('\t', ' '); }

@@ -767,6 +767,42 @@ Checked:
 - the stand-in boxes are not drawn;
 - the blood pools on the floor under the body and is drawn.
 
+**Stairs** (review R4, 2026-12-05): the surfaces are the walk tiles' house. Where a stair comes
+up through a floor, that floor and the ceiling under it are cut on the stair's grid
+(`roomSurface`: the cells under its top step, as `gevrHouseStairLeaves` cuts the upper floor's
+tiles), and the stair's walk is its tiles' own slope (`stairWalk`). The rooms' whole outlines
+had left a slab no one sees over the stairwell: a body pushed off the landing lay on it, and a
+shot or a spray down the stairwell stopped there. Stepped treads were tried and dropped, because
+a guard stands on the tiles' slope with his feet inside the treads, and a body dying there was
+thrown out of the stair. A body falling into the stairwell slides down the slope to its foot.
+The floor under a stair stays whole. The bodies and the figures' rays take the surfaces with no
+drop (`gevrHouseOccludersAt(h, 0)`); the see-through ones keep the 3 cm. In the game, a shot
+down the stairwell still ends where the bedroom's walk tiles end: GoldenEye's own shot walk
+stops at a tile edge with no neighbour, before it reaches the house's surfaces. Tests:
+`house_occlude_native` `test_stairwell` puts rays down and up the stairwell, beside it and
+along the stair's foot. `test_house_figure_stairwell` (PC) kills a guard at the stairwell's
+edge; his body falls down it, and on the old surfaces it lay over the stairwell at 2.79 m.
+
+**Cost while unused** (review R7, 2026-12-05): the figures' house goes in at every solo load
+where the Diorama can be turned on, so it must cost nothing until a figure is put in it.
+- At the load it keeps only what a live switch needs: the rooms, walls, doors, furniture and
+  stairs, with their tiles, pads and stan. It does not keep the scan's mesh (`houseChooseBare`).
+  The see-through surfaces and the stairs warning of a house round use the mesh. In the figures'
+  house only blood sprays used it (shots never did); they now land on the walls, floors, ceilings
+  and furniture, as the shots do.
+- The surfaces for shots, sprays and blasts, and the bodies' walls (`rdHouseUpdate`), are made
+  when a figure first lands (`gevrHouseFiguresUse`, `gevrHouseLevelUsed`).
+- A ray tests the triangles only if it comes into their box (`houseRayNearSurfaces`). Shots in
+  the level, far from the house, test none of them.
+- The room pass does nothing until the house is first used. It draws loose objects from the
+  house rooms' own prop lists, not the level's whole active list.
+
+`test_house_figure_unused` (PC) covers both cases:
+- With no figure: no mesh is copied, no surfaces or walls are made, the room pass draws
+  nothing, and no ray tests the house.
+- With a guard dropped in: the surfaces and walls are made when he lands, Bond's Facility shots
+  pass the house's box by, and once Bond is in the house the rays test its triangles.
+
 **Tests:** `house_stan_native` checks the figures' scale on Bunker and Runway, including the
 "too big" refusal. `test_house_figures` covers the PC rig (`GEVR_HOUSE_FIGURES` loads the
 fixture at figure scale, and `GEVR_FIGURE_DROP` stands in for the hand):

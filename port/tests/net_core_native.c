@@ -17,6 +17,7 @@ static unsigned char sent_data[1024];   /* an eight-player match snapshot is 739
 static size_t sent_size;
 static int fixture_cur=-1;   /* the player ticking, when not the local one (a bot) */
 s32 get_cur_playernum(void) { return fixture_cur>=0 ? fixture_cur : s_local_slot; }
+s32 gevrSlotOut(s32 slot) { (void)slot; return 0; }   /* bondview2.c: out of the round */
 s32 getPlayerCount(void) { return s_max_players; }
 static int respawn_calls;
 void set_cur_player(s32 slot) { (void)slot; }
@@ -90,6 +91,7 @@ int gevrHouseLevelPackSource(unsigned char *out, int max) {
 }
 void gevrHouseLevelSetNet(const unsigned char *pack, int size) { (void)pack; (void)size; }
 int VrMpVrOnly,VrMpHandReloadOnly,VrMpAllowSpectators=1;
+int VrMpFaces=1;
 unsigned long long VrMpFavStages;
 unsigned VrMpFavSets;
 char VrPlayerName[16]="Test";
@@ -1623,6 +1625,29 @@ EXPORT int test_core_ctf(void) {
     VrMpMode=mode;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpLength=length;VrMpStage=stage;VrPracticeCheats=cheats;
     return 0;
 }
+/* The kill feed (gevr_killfeed.c): the owner names its killer in the state's dead byte
+ * (net_rules.h netDeadCode), so every machine credits and announces the same death */
+EXPORT int test_core_dead_code(void) {
+    int none=0;
+    CHECK(netDeadCode(0,3,0)==0 && netDeadKiller(0,&none)==-1 && !none);                 /* alive: nothing */
+    CHECK(netDeadCode(1,3,0)&1);                                                       /* dead stays true */
+    CHECK(netDeadKiller(netDeadCode(1,3,0),&none)==3 && !none);                         /* killed by slot 3 */
+    CHECK(netDeadKiller(netDeadCode(1,0,0),&none)==0 && !none);                         /* by slot 0 (themselves, if 0) */
+    CHECK(netDeadKiller(netDeadCode(1,7,0),&none)==7 && !none);
+    CHECK(netDeadKiller(netDeadCode(1,-1,1),&none)==-1 && none);                        /* no attacker: died */
+    CHECK(netDeadKiller(netDeadCode(1,5,1),&none)==-1 && none);                         /* no attacker wins */
+    CHECK(netDeadKiller(1,&none)==-1 && !none);                                         /* an older word: dead, unsaid */
+    CHECK(netDeadCode(1,-1,0)==1);                                                      /* unknown killer: unsaid */
+    /* through the wire: a player state's byte, written and read back */
+    struct netplayermove out,in;memset(&out,0,sizeof(out));memset(&in,0,sizeof(in));
+    out.dead=(u8)netDeadCode(1,6,0);
+    static u8 raw[1024];struct netbuf buf={.data=raw,.size=sizeof(raw)};
+    netbufStartWrite(&buf);netbufWritePlayerMove(&buf,&out);
+    netbufStartReadData(&buf,raw,buf.wp);netbufReadPlayerMove(&buf,&in);
+    CHECK(!buf.error && in.dead && netDeadKiller(in.dead,&none)==6 && !none);
+    return 0;
+}
+
 /* Search and destroy (net_snd.h): the rules alone, then the host's round, its message and a client's ask */
 static NetSndPlayer snd_at(int team,float x,float y,float z) { NetSndPlayer p={1,1,(uint8_t)team,{x,y,z}};return p; }
 /* the step past a round's first seconds, everyone in */
@@ -2131,6 +2156,91 @@ EXPORT int test_core_music(void) {
     VrMpMode=mode;VrMpMusic=music;VrMpScenario=scenario;VrMpStage=stage;
     return 0;
 }
+/* the host's Faces rule (J4): saved, in the config every mode, on the wire, refused past 1, live */
+EXPORT int test_core_faces(void) {
+    extern int VrMpMode;
+    const int mode=VrMpMode,faces=VrMpFaces;
+    fixture(0);
+    s_state=NET_STATE_OFFLINE;
+    CHECK(netMatchFacesShown());   /* offline: always the seats' own */
+    for (int m=NET_MODE_DEATHMATCH;m<=NET_MODE_HORDE;m++) {
+        VrMpMode=m;VrMpFaces=1;CHECK(netMatchConfigFromSettings().faces_off==0);
+        VrMpFaces=0;CHECK(netMatchConfigFromSettings().faces_off==1);
+    }
+    VrMpMode=NET_MODE_DEATHMATCH;VrMpFaces=0;
+    NetMatchConfig c=netMatchConfigFromSettings(),back;
+    CHECK(netMatchConfigValid(&c) && c.faces_off==1);
+    {
+        u8 raw[256];struct netbuf w={.data=raw,.size=sizeof(raw)},r;
+        netbufStartWrite(&w);CHECK(!netbufWriteMatchConfig(&w,&c));
+        netbufStartReadData(&r,raw,w.wp);memset(&back,0,sizeof(back));
+        CHECK(!netbufReadMatchConfig(&r,&back) && back.faces_off==1 && !memcmp(&back,&c,sizeof(c)));
+    }
+    c.faces_off=2;CHECK(!netMatchConfigValid(&c));
+    /* the host's row: live, saved, every mode */
+    s_state=NET_STATE_HOSTING_LOBBY;s_local_slot=s_host_slot=0;VrMpFaces=1;s_lobby_state.config=netMatchConfigFromSettings();
+    CHECK(gevrNetConfigGet(CFG_FACES)==1 && netMatchFacesShown());
+    gevrNetConfigSet(CFG_FACES,0);CHECK(gevrNetConfigGet(CFG_FACES)==0 && VrMpFaces==0 && !netMatchFacesShown());
+    gevrNetConfigSet(CFG_FACES,2);CHECK(gevrNetConfigGet(CFG_FACES)==0);
+    gevrNetConfigSet(CFG_FACES,1);CHECK(gevrNetConfigGet(CFG_FACES)==1 && VrMpFaces==1 && netMatchFacesShown());
+    VrMpMode=NET_MODE_COOP;s_lobby_state.config=netMatchConfigFromSettings();
+    gevrNetConfigSet(CFG_FACES,0);CHECK(s_lobby_state.config.faces_off==1 && !netMatchFacesShown());
+    s_state=NET_STATE_OFFLINE;CHECK(netMatchFacesShown());
+    VrMpMode=mode;VrMpFaces=faces;
+    return 0;
+}
+/* the Host Options page (J1) and its Custom set's guns (J5): the saved match hosting starts with */
+EXPORT int test_core_host_options(void) {
+    extern int VrMpMode;
+    const int mode=VrMpMode,scenario=VrMpScenario,stage=VrMpStage,weapons=VrMpWeaponSet,length=VrMpLength,max=VrMpMaxPlayers;
+    const int botmode=VrMpBotMode,bots=VrMpBotCount,skill=VrMpBotDifficulty,horde=VrHordeStage;
+    int custom[4];for(int k=0;k<4;k++)custom[k]=VrMpCustom[k];
+    fixture(0);
+    s_state=NET_STATE_OFFLINE;
+    VrMpMode=NET_MODE_COOP;   /* the page's deathmatch rows whatever the Mode row says */
+    VrMpScenario=0;VrMpStage=27;VrMpWeaponSet=4;VrMpLength=2;VrMpMaxPlayers=4;VrMpBotMode=NET_BOT_OFF;VrMpBotCount=3;VrMpBotDifficulty=2;
+    for(int k=0;k<4;k++)VrMpCustom[k]=netItem(k)->item;
+    CHECK(netHostValue(CFG_SCENARIO)==0 && netHostValue(CFG_STAGE)==netStageIndexOf(27) && netHostValue(CFG_BOT_COUNT)==0);
+    /* Scenario: the next one, saved; a team one sizes the players and the Players row will not step */
+    CHECK(netHostStep(CFG_SCENARIO,1) && VrMpScenario==1);
+    VrMpScenario=NET_SCENARIO_3V3-1;CHECK(netHostStep(CFG_SCENARIO,1) && VrMpScenario==NET_SCENARIO_3V3);
+    CHECK(netHostValue(CFG_MAX_PLAYERS)==6 && !netHostStep(CFG_MAX_PLAYERS,1));
+    VrMpScenario=0;
+    /* Level and Players wrap and save */
+    CHECK(netHostStep(CFG_STAGE,1) && netHostValue(CFG_STAGE)==netStageIndexOf(27)+1 && VrMpStage==netStage(netStageIndexOf(27)+1)->level_id);
+    VrMpMaxPlayers=8;CHECK(netHostStep(CFG_MAX_PLAYERS,1) && VrMpMaxPlayers==2 && netHostStep(CFG_MAX_PLAYERS,-1) && VrMpMaxPlayers==8);
+    /* Bots: Off, Fill, then a fixed 1..7, round again; their skill only with bots */
+    CHECK(!netHostStep(CFG_BOT_DIFFICULTY,1));
+    CHECK(netHostStep(CFG_BOT_COUNT,1) && VrMpBotMode==NET_BOT_FILL && netHostValue(CFG_BOT_COUNT)==1);
+    CHECK(netHostStep(CFG_BOT_COUNT,1) && VrMpBotMode==NET_BOT_FIXED && VrMpBotCount==1);
+    for(int i=2;i<=7;i++) CHECK(netHostStep(CFG_BOT_COUNT,1) && VrMpBotMode==NET_BOT_FIXED && VrMpBotCount==i);
+    CHECK(netHostStep(CFG_BOT_COUNT,1) && VrMpBotMode==NET_BOT_OFF);
+    CHECK(netHostStep(CFG_BOT_COUNT,-1) && VrMpBotMode==NET_BOT_FIXED && VrMpBotCount==7);
+    CHECK(netHostStep(CFG_BOT_DIFFICULTY,1) && VrMpBotDifficulty==3);
+    /* Weapons: a scenario with its own refuses; Custom's four guns step through the list, wrap, save */
+    VrMpWeaponSet=NET_WEAPON_SET_CUSTOM-1;CHECK(netHostStep(CFG_WEAPON_SET,1) && VrMpWeaponSet==NET_WEAPON_SET_CUSTOM);
+    CHECK(netHostValue(CFG_CUSTOM0+2)==2 && netHostStep(CFG_CUSTOM0+2,1) && VrMpCustom[2]==netItem(3)->item && netHostValue(CFG_CUSTOM0+2)==3);
+    CHECK(netHostStep(CFG_CUSTOM0,-1) && VrMpCustom[0]==netItem(netItemCount()-1)->item);
+    {
+        const NetMatchConfig c=netMatchConfigFromSettings();
+        CHECK(c.weapon_set==NET_WEAPON_SET_CUSTOM && c.custom_set[0]==netItem(netItemCount()-1)->item && c.custom_set[2]==netItem(3)->item);
+    }
+    VrMpScenario=NET_SCENARIO_GUN_GAME;CHECK(!netHostStep(CFG_WEAPON_SET,1));
+    VrMpScenario=SCENARIO_YOLT;CHECK(!netHostStep(CFG_GAME_LENGTH,1));
+    VrMpScenario=0;
+    CHECK(netHostStep(CFG_MUSIC,1) && netHostValue(CFG_MUSIC)==VrMpMusic);
+    /* Horde's map: its list, wrapping */
+    VrHordeStage=netStage(netHordeStageCount()-1)->level_id;
+    CHECK(netHostStep(CFG_HORDE_STAGE,1) && VrHordeStage==netStage(0)->level_id && netHostValue(CFG_HORDE_STAGE)==0);
+    {
+        char text[256];
+        NetMatchConfig c=netMatchConfigFromSettings();c.mode=NET_MODE_DEATHMATCH;
+        netMatchConfigText(&c,text,sizeof(text));CHECK(strstr(text,"bots Fixed count 7")!=NULL && strstr(text,"faces on")!=NULL);
+    }
+    VrMpMode=mode;VrMpScenario=scenario;VrMpStage=stage;VrMpWeaponSet=weapons;VrMpLength=length;VrMpMaxPlayers=max;
+    VrMpBotMode=botmode;VrMpBotCount=bots;VrMpBotDifficulty=skill;VrHordeStage=horde;for(int k=0;k<4;k++)VrMpCustom[k]=custom[k];
+    return 0;
+}
 EXPORT int test_core_practice_watch(void) {
     extern int VrMpMode;
     const int mode=VrMpMode,scenario=VrMpScenario,weapons=VrMpWeaponSet,length=VrMpLength,stage=VrMpStage,cheats=VrPracticeCheats;
@@ -2570,11 +2680,11 @@ EXPORT int test_core_eight_slots(void) {
     g_playerPlayerData[7].kill_counts[0]=2;g_playerPlayerData[4].kill_counts[5]=1;
     CHECK(netTeamScore(NET_TEAM_BLUE)==1 && netTeamScore(NET_TEAM_RED)==0);
 
-    /* the late-join snapshot: 92 + 50N + 4N^2 bytes (two match configs with co-op's mode and difficulty, the bots, Horde's start wave, the Handicaps rule, the lobby's two rules, Allow spectators and the music; each player's handicap; the round's lobby byte), past the old 512 */
+    /* the late-join snapshot: 94 + 50N + 4N^2 bytes (two match configs with co-op's mode and difficulty, the bots, Horde's start wave, the Handicaps rule, the lobby's two rules, Allow spectators, the music and the Faces rule; each player's handicap; the round's lobby byte), past the old 512 */
     s_lobby_state.slots[7].eliminated=1;s_lobby_state.slots[7].ping_ms=77;g_playerPlayerData[7].order_out_in_yolt=GEVR_MAX_PLAYERS;
     g_playerPlayerData[6].kill_counts[7]=5;g_playerPlayerData[7].gevr_score_bank=9;
     sent_size=0;netSendMatchSnapshot(NULL);
-    CHECK(sent_size==92+50*GEVR_MAX_PLAYERS+4*GEVR_MAX_PLAYERS*GEVR_MAX_PLAYERS && sent_size>512);
+    CHECK(sent_size==94+50*GEVR_MAX_PLAYERS+4*GEVR_MAX_PLAYERS*GEVR_MAX_PLAYERS && sent_size>512);
     struct netbuf b;NetRoundSettings r;NetMatchConfig pending;
     netbufStartReadData(&b,sent_data,sent_size);
     netbufReadU32(&b);netbufReadU16(&b);netbufReadU8(&b);netbufReadU8(&b);netbufReadU8(&b);netbufReadU32(&b);

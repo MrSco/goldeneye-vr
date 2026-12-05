@@ -113,6 +113,7 @@ static void lobbyCommand(const char *line)
 
 extern int VrMpVrOnly;   /* goldeneye-vr.ini MpVrOnly: net_core.c turns flat joiners away */
 extern int VrMpHandReloadOnly;   /* MpHandReloadOnly: net_core.c turns button-reload joiners away */
+extern int VrMpAllowSpectators;  /* MpAllowSpectators: net_core.c turns watchers away without it */
 
 static void lobbyCreate(void)
 {
@@ -268,6 +269,12 @@ void serverLobbyTick(void)
 			 * gevrLobbyReloadCommand): the Join list's reload filter */
 			const int button = netGetButtonReloadCount();
 			snprintf(line, sizeof(line), "reload|%d|%d", VrMpHandReloadOnly ? 1 : 0, button < players ? button : players);
+			lobbyCommand(line);
+			/* "Allow spectators" (vr_menus.cpp gevrLobbySpectatorsCommand): Watch offered only where taken */
+			snprintf(line, sizeof(line), "spectators|%d", VrMpAllowSpectators ? 1 : 0);
+			lobbyCommand(line);
+			/* the game as it is now (vr_menus.cpp gevrLobbyMatchCommand): the list's mode and map */
+			snprintf(line, sizeof(line), "match|%d|%d|%d", netGetLobbyStage(), netGetLobbyWeaponSet(), netGetLobbyScenario());
 			lobbyCommand(line);
 			const int flat = netGetFlatPlayerCount();
 			/* "VR players only" and how many play flat, as the launcher's heartbeat */

@@ -9,7 +9,10 @@ notice when it comes:
 
   a. another device saves while this one's check is slow (6 s, GEVR_SYNC_SAVECHECK_SLOW_MS): the
      "your saves" notice comes up at the title, and the file select said it was checking;
-  b. no answer in the sync's 8 s (the store slower still): the notice comes up to try again.
+  b. no answer in the sync's 8 s (the store slower still): the notice comes up to try again;
+  c. a join tried while it looks (Join by Address to a closed port) fails back to the title: the
+     check is kept through the connection attempt (only a session or a mission lets it go), and
+     its answer still comes there (its time stretched: GEVR_SYNC_SAVECHECK_TIMEOUT_MS).
 
 Needs a PC build and the ROM (GEVR_PC_BUILD, GEVR_GE_ROM), and g++ for the other device
 (port/tests/sync_native.cpp, as test_sync.py builds it).
@@ -24,6 +27,7 @@ from pathlib import Path
 
 from test_split_playtest import find_build, find_rom
 from test_boot_straight import prepare, logs
+from test_mpfolder_restored import TO_ADDRESS
 
 ROOT = Path(__file__).resolve().parents[2]
 # START through the intros to the file select (menu 5), a picture there, then quit
@@ -55,9 +59,11 @@ def save(level):
     return bytes(b)
 
 
-def play(build, rom, folder, store, slow_ms, while_checking=None, script=TO_FILES):
+def play(build, rom, folder, store, slow_ms, while_checking=None, script=TO_FILES, timeout_ms=None):
     """the game against the store, its check slowed; while_checking runs once it has begun"""
     env = {'GEVR_SYNC_DIR': str(store), 'GEVR_SYNC_SAVECHECK_AGE_MS': '0', 'GEVR_SYNC_SAVECHECK_SLOW_MS': str(slow_ms)}
+    if timeout_ms:
+        env['GEVR_SYNC_SAVECHECK_TIMEOUT_MS'] = str(timeout_ms)
     cmd, env, flags = prepare(build, rom, folder, script, env_extra=env)
     vr = Path(folder) / 'vr_debug.txt'
     with open(Path(folder) / 'out.txt', 'wb') as out:
@@ -118,6 +124,15 @@ def main():
           'title: info line "Checking your other devices\' saves..."' in log)
     check('b. no answer in 8 s: the notice offers to try again', 'notice: your saves' in log
           and 'save check: eeprom.bin' not in log)
+    # c. the Online folder's Join by Address, a port nobody answers on, while the check looks (40 s)
+    lines = TO_ADDRESS + ['25000 pad a 100', '26000 text 127.0.0.1:27999', '27000 key Return 100', '55000 quit']
+    log = play(build, rom, temp / 'join', store, 60000, script='\n'.join(lines) + '\n', timeout_ms=40000)
+    vr = (temp / 'join' / 'vr_debug.txt').read_text(errors='replace')
+    joined, noticed = vr.find('online: join address 127.0.0.1:27999'), vr.find('notice: your saves')
+    check('c. the join was tried while the check looked', 'Connecting to 127.0.0.1:27999' in log
+          and 0 <= joined and (noticed < 0 or joined < noticed), f'join at {joined}, notice at {noticed}')
+    check('c. a failed connection does not let the check go', 'notice: the save check let go' not in log)
+    check('c. back at the title its answer still comes (Try again)', 'notice: your saves' in log)
     if failed:
         print(f'run folders kept: {temp}')
     else:

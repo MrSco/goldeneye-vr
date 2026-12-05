@@ -44,6 +44,8 @@ extern s32 gevrCrouchToggled(void); // port/src/input.c
 #include "hudaspect.h"   /* Screen shape 16:9: HUD anchors (gepc-ref D335) */
 #include "gevr_textflow.h"   /* the top message's hanging-indent wrap (#392) */
 #include "gevr_look.h"   /* a player's outfit and head (docs/in-game-launcher.md step 6) */
+#include "gevr_killfeed.h"   /* "X killed Y" in each view's corner (GE32's) */
+#include "gevr_pressstart.h"   /* a match's PRESS START (GE32's) */
 #endif
 #include "bg.h"
 #include "bgfog.h"
@@ -294,6 +296,9 @@ extern float VrGunOffX, VrGunOffY, VrGunOffZ;   /* goldeneye-vr.ini grip trim, c
 extern float VrGexGunOff[3];        /* the same for GoldenEye X's models (GexGunOff) */
 extern s32 gevrGexHeld(s32 hand);   /* gun.c: the hand's gun is a GoldenEye X model */
 extern int VrNoKnockback, VrNoHitstun, VrDamageFlash;   /* launcher Comfort: being hit in stereo (#95) */
+extern int gevrLocalWatches(void);          /* net_core.c: a spectator, or out of the round (gevrSlotOut) */
+extern int netSpectatorHides(int slot);     /* net_player_sync.c: the other side, from an out player's Diorama */
+extern int gevrSpecDioramaWanted(void);     /* gevr_spectator.c */
 
 s32 g_gevrStereo;                       /* this frame is drawn in stereo (fr.c, input.c) */
 
@@ -315,6 +320,35 @@ int gevrSpecPlayerPos(int slot, float eye[3], float *feetY, int *alive)
 int gevrSpecLocalReady(void)
 {
     return g_CurrentPlayer != NULL && g_CurrentPlayer->prop != NULL;
+}
+/*
+ * A player of this machine out of the round (GE32's, 2026-12-05 audit): dead, the
+ * fall and its fade done, and not coming back in it: Search and destroy's dead wait
+ * for the next round (gevr_snd.c), You Only Live Twice's are out of lives. They
+ * watch as a spectator does (docs/spectator.md): the Diorama, the players (their own
+ * side's alone in a team game: net_player_sync.c netCanFollow), their eyes.
+ */
+extern s32 gevrSndHoldsDead(void);
+s32 gevrSlotOut(s32 slot)
+{
+    extern int gevrNetSlotIsLocalHuman(int slot);
+    struct player *pl;
+    s32 i, deaths = 0;
+    if (!netIsActive() || slot < 0 || slot >= MAX_PLAYER_COUNT || slot >= getPlayerCount()
+        || !gevrNetSlotIsLocalHuman(slot) || netPlayerIsSpectator(slot)) return 0;
+    pl = g_playerPointers[slot];
+    if (pl == NULL || pl->prop == NULL || !pl->bonddead || !pl->deathanimfinished || pl->colourfadetimemax60 >= 0.0f
+        || g_stopPlayFlag || g_gameOverFlag) return 0;
+    if (gevrSndHoldsDead()) return 1;
+    if (get_scenario() != SCENARIO_YOLT) return 0;
+    for (i = 0; i < getPlayerCount(); i++) deaths += g_playerPlayerData[i].kill_counts[slot];
+    return deaths >= 2;
+}
+/* why this machine's player watches, for its label and the spectator's note; NULL: in play */
+const char *gevrSlotOutText(void)
+{
+    if (!gevrSlotOut(netGetLocalSlot())) return NULL;
+    return gevrSndHoldsDead() ? "BACK NEXT ROUND" : "OUT OF LIVES";
 }
 s32 g_gevrFlatScreen = 1;               /* the game is played on a flat screen: no headset, or its screen mode
                                          * (not a pause, a cutscene or a death, which leave stereo for a moment) */
@@ -1480,6 +1514,21 @@ static void gevrCheatProbe(s32 inlevel)
             gevrLogTagged(atoi(word + 3));
             continue;
         }
+        /* "die": this machine's player dies with no attacker (a fall's death);
+         * "suicide": by their own hand; "killedby<N>": player N kills them. The kill
+         * feed's three lines (gevr_killfeed.c), for a test script */
+        if (strcasecmp(word, "die") == 0 || strcasecmp(word, "suicide") == 0 || strncasecmp(word, "killedby", 8) == 0)
+        {
+            const s32 prev = get_cur_playernum();
+            const s32 me = netIsActive() ? netGetLocalSlot() : prev;
+            const s32 by = (word[0] | 0x20) == 'd' ? -1 : (word[0] | 0x20) == 's' ? me : atoi(word + 8);
+
+            set_cur_player(me);
+            record_damage_kills(100.0f, 0.0f, 0.0f, by, TRUE);
+            set_cur_player(prev);
+            sysLogPrintf(LOG_NOTE, "cheathook: %s: player %d, by %d", word, me, by);
+            continue;
+        }
         /* "kill<R>": every guard within R units of Bond (600 if none) dies as a
          * blast would kill him (chrlvExplosionDamage), to pile up bodies -
          * ragdolls, with BodiesStay - for a test script */
@@ -2401,7 +2450,7 @@ void gevrStereoFrame(s32 inlevel)
         && (g_CameraMode == CAMERAMODE_FP || (netIsActive() && g_CameraMode == CAMERAMODE_NONE))
         && pl->cameramode != 1
         && (pl->pause_state == 0 || opening)
-        && !pl->bonddead;
+        && (!pl->bonddead || gevrSpecDioramaWanted());   /* out of the round: the Diorama (gevrSlotOut) */
 
     if (want && !s_gevrStereoWas)
     {
@@ -13545,6 +13594,14 @@ void bondviewUpdatePlayerCollisionPositionFields(void)
     }
 
     g_CurrentPlayer->field_488.collision_position.f[1] = g_CurrentPlayer->field_70 + phi_f0;
+#ifdef GEVR
+    /* out of the round, riding along a player (net_player_sync.c netSpectatorFrame):
+     * their eye, where the prop was put, not the head of the body on the floor */
+    if (g_CurrentPlayer->bonddead && gevrSlotOut(get_cur_playernum()))
+    {
+        g_CurrentPlayer->field_488.collision_position.f[1] = g_CurrentPlayer->prop->pos.f[1];
+    }
+#endif
 
     if (((g_CameraMode != CAMERAMODE_DEATH_CAM_SP) && (g_CameraMode != CAMERAMODE_DEATH_CAM_MP) && (g_CameraMode != CAMERAMODE_POSEND))
         || (g_CurrentPlayer->bodyModel == 0))
@@ -18461,7 +18518,7 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
             {
                 vr_mr_diorama_set_stage_bounds(sMinX, sMaxX, sMinZ, sMaxZ);
             }
-            vr_mr_diorama_set_spectator_overview(gevrLocalIsPermanentSpectator());
+            vr_mr_diorama_set_spectator_overview(gevrLocalWatches());
             vr_mr_diorama_set_focus(g_CurrentPlayer->field_488.pos.f, floorY, isIndoor, s_gevrBaseYaw);
             if (vr_mr_diorama_camera(cam_pos.f, cam_look.f, cam_up.f, &dioramaUnitsPerM))
             {
@@ -19913,10 +19970,13 @@ static Gfx *gevrDrawStatsText(Gfx *gdl, s32 x, s32 y, const char *text)
     return gdl;
 }
 
+static s32 s_gevrStatsFoot;   /* this view's stats box's foot, 0 none: the kill feed goes under it */
 static Gfx *gevrDrawStats(Gfx *gdl)
 {
     char buf[1024];
     s32 x, y, w = 0, h = 0;
+
+    s_gevrStatsFoot = 0;
 
     extern int VrMrSpectatorCleanHud;
     if (!VrShowStats || (gevrSpectating() && VrMrSpectatorCleanHud)
@@ -19957,6 +20017,7 @@ static Gfx *gevrDrawStats(Gfx *gdl)
         y = viGetViewTop() + 10;
     }
     gdl = microcode_constructor_related_to_menus(gdl, x - 3, y - 2, x + w + 3, y + h + 2, 0x000000A0);
+    s_gevrStatsFoot = y + h + 6;
     gdl = gevrDrawStatsText(gdl, x, y, buf);
     gdl = combiner_bayer_lod_perspective(gdl);
     if (g_gevrStereo)
@@ -20013,7 +20074,7 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
     if (gevrSpecActive() && !g_gevrStereo && !gevrVrReady()) return gdl;
     extern bool netSlotOccupied(int slot);
     const char *name = netGetSlotName(netSpectatorTarget());
-    if (gevrLocalIsPermanentSpectator())
+    if (gevrLocalWatches())
     {
         /* a headset (docs/spectator.md): the controls of the view it is in; at the table
          * the standings stand on their own board beside it (vr_mr.cpp, the browser's
@@ -20027,7 +20088,9 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
             extern int gevrSpecVrPointed(void);
             extern int netSlotReady(int slot);
             extern int netGetLocalSlot(void);
-            const char *join = netSlotReady(netGetLocalSlot()) ? "PLAYING THE NEXT ROUND" : "MENU: PLAY NEXT ROUND";
+            const char *out = gevrSlotOutText();   /* out of the round: why, not the menu's PLAY */
+            const char *join = out ? out : !gevrLocalIsPermanentSpectator() ? "YOU PLAY NEXT ROUND"   /* late for the round */
+                : netSlotReady(netGetLocalSlot()) ? "PLAYING THE NEXT ROUND" : "MENU: PLAY NEXT ROUND";
             extern int gevrSpecFloorText(char *out, int size);
             char floor[24];
             const int floors = gevrSpecFloorText(floor, sizeof(floor));
@@ -24886,6 +24949,11 @@ Gfx *maybe_mp_interface(Gfx *gdl)
         for (s32 j=0;j<getPlayerCount();j++) deaths += g_playerPlayerData[j].kill_counts[get_cur_playernum()];
         if (get_scenario() != SCENARIO_YOLT || deaths < 2) mp_respawn_handler();
     }
+    /* out of the round (gevrSlotOut): the death screen's black lifts off the watch */
+    if (gevrSlotOut(get_cur_playernum()))
+    {
+        g_CurrentPlayer->colourscreenfrac = 0.0f;
+    }
 #endif
     if (g_CurrentPlayer->bonddead != 0)
     {
@@ -25027,9 +25095,11 @@ Gfx *maybe_mp_interface(Gfx *gdl)
         PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
         PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_LEFT);   /* the stats in the top-left corner keep their shape */
         gdl = gevrDrawStats(gdl);
+        gdl = gevrKillFeedDraw(gdl, s_gevrStatsFoot);   /* under the stats, the same corner */
         PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
         gdl = gevrDrawGunFit(gdl);
         gdl = gevrDrawSpectatorLabel(gdl);
+        gdl = gevrPressStartDraw(gdl);   /* a match's PRESS START (gevr_pressstart.c) */
         if (!cleanHud)
         {
             gunDrawSight(&gdl);
@@ -25325,6 +25395,10 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
      * the victim's own, as SubDrag and Zoinkity's co-op patch has it
      * (GoldenEye 007 Plus; #94, #95).
      */
+    /* a player still at the match's PRESS START takes no harm (gevr_pressstart.c) */
+    if (gevrPressStartWaiting(get_cur_playernum())) return;
+    /* the kill feed's "died" (gevr_killfeed.c): no player did it */
+    const s32 gevrNoAttacker = playerid < 0 || playerid >= getPlayerCount();
     if (playerid < 0 || playerid >= getPlayerCount())
     {
         playerid = get_cur_playernum();
@@ -25489,7 +25563,14 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
                                     gevrCatchNoteKill(playerid, sp2C);
                                     gevrBotNoteKill(playerid, sp2C);
                                 }
+                                {
+                                    /* the owner names its killer in its state (net_rules.h netDeadCode) */
+                                    extern void gevrNetNoteDeathCause(s32 victim, s32 killer, s32 no_attacker);
+
+                                    gevrNetNoteDeathCause(sp2C, playerid, gevrNoAttacker);
+                                }
                             }
+                            gevrKillFeedNote(playerid, sp2C, gevrNoAttacker);
 #endif
                         }
 
@@ -27359,6 +27440,7 @@ s32 playerTick(PropRecord *prop)
     {
         extern int vr_mr_diorama_active(void);
         if (netPlayerIsSpectator(index) || (gevrSpectating() && index == netSpectatorTarget() && !g_gevrExtraPass && !vr_mr_diorama_active())
+            || gevrSlotOut(index) || (vr_mr_diorama_active() && netSpectatorHides(index))   /* out of the round */
             || gevrCoopCinemaHides(index))   /* co-op (#94): out of a scripted cutscene's shot */
             goto clear_and_return;
     }

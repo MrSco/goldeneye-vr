@@ -21,12 +21,33 @@
 //   f. the FACE page's photo picker (app.js gevrOpenPhotoPicker): asked with no click or
 //      key on the page (a pad's A) it opens nothing and says so at once (-2: the game asks
 //      for a click), never left waiting; asked just after one, the file chooser opens.
+//   g. the game stops (web_host.c GEVR_WEB_TEST_CRASH): abort() and a WebAssembly trap
+//      show the stop card ("GoldenEye VR stopped: ...", RELOAD, which reloads the page)
+//      and open the log; a game that never draws opens the log by itself 25 s after PLAY
+//      (not before), with Copy log (the whole log) and Hide; one that draws (d) does not.
+//   h. controllers (made-up browser gamepads, which the game's SDL takes as real): none,
+//      "Controller: press any button" and after 5 s "Not showing? Restart your browser";
+//      a Corsair headset and an Xbox pad: the picker lists the pad only, and the game
+//      takes the pad alone ("Controller ready: ..."); in the game the picker sits beside
+//      Fullscreen. Auto takes a second pad too (split screen); picking the Xbox pad lets
+//      the other go and passes a new one over ("... connected (not the chosen
+//      controller)"); back to Auto takes it. Rumble goes to the pad the game names, and a
+//      pad past the game's slots says "Controller seen, not picked up by the game".
+//   i. the ROM: "Forget my ROM" takes it out of the browser (a reload finds none); a .zip
+//      dropped anywhere on the page (the box lights up) gives the ROM in it: deflated
+//      (DecompressionStream, then without it the page's own inflate, the same bytes),
+//      stored (a byte-swapped .n64), and a zip with no ROM says so.
+//   j. a phone's "Full screen (no browser bar)": Android shows it once the browser offers to
+//      install the page and opens that prompt; an iPhone in Safari shows it and its
+//      Share > Add to Home Screen steps.
 // Every step: no page errors. The friends client's server is a dead address too
 // (GEVR_FRIENDS_URL), so its requests fail and throw: a caught C++ exception must not
 // end the game (the web build had none: every throw aborted it, a 429 included).
 // The engine's lines come from ?debuglog=1. Exit 0 when every step held.
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { crc32, deflateRawSync } from 'node:zlib';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
@@ -35,7 +56,8 @@ import puppeteer from 'puppeteer-core';
 
 const args = process.argv.slice(2);
 const [buildDir, rom] = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--shots');
-const shots = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : null;
+// GEVR_WEBTEST_SHOTS: the shots' folder when the test runner starts it
+const shots = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : process.env.GEVR_WEBTEST_SHOTS || null;
 if (!buildDir || !rom) { console.error('usage: page_test.mjs <build-web dir> <ROM.z64> [--shots DIR]'); process.exit(2); }
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CHROME = process.env.GEVR_CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -69,8 +91,9 @@ const browser = await puppeteer.launch({
 });
 
 // one page: its console lines, a wait on them, a shot
-async function open(query, lobby = DEAD_LOBBY) {
+async function open(query, lobby = DEAD_LOBBY, setup = null) {
   const page = await browser.newPage();
+  if (setup) await page.evaluateOnNewDocument(setup);   // before the page's own scripts
   await page.setViewport({ width: 1280, height: 800 });
   const lines = [];
   page.on('pageerror', (e) => lines.push('PAGEERROR ' + e.message));
@@ -101,7 +124,8 @@ try {
   // a, b
   {
     const { page, lines, waitLine, shot } = await open('&join=ab-c1%3C23');
-    const buttons = await page.$$eval('#overlay button', (bs) => bs.map((b) => b.id));
+    // what shows (a phone's Full screen shows on a phone only: j)
+    const buttons = await page.$$eval('#overlay button', (bs) => bs.filter((b) => b.offsetParent !== null).map((b) => b.id));
     check(JSON.stringify(buttons) === JSON.stringify(['btn-pick-rom', 'btn-play']),
       'a. the card has the ROM box and PLAY only: ' + buttons.join(', '));
     const gone = await page.evaluate(() => ['lobby-list', 'invite-code', 'btn-quickplay', 'btn-join-code', 'btn-watch-code',
@@ -154,12 +178,19 @@ try {
     const { page, lines, waitLine } = await open('');
     check(await label(page) === 'PLAY', 'd. no code: PLAY is just PLAY: ' + await label(page));
     await press(page);
+    const playedAt = Date.now();
     check(await waitLine(/calling main/, 30000), 'd. PLAY starts the game');
     check(await waitLine(/menu-pump: after menu=/, 60000), 'd. the game reaches its menus');
     await sleep(5000);
     check(!lines.some((l) => /online: (join|watch) /.test(l) || /queued (auto-join|spectator)/.test(l)),
       'd. and joins nothing');
     check(errors(lines).length === 0, 'd. no page errors: ' + errors(lines).slice(0, 3).join(' | '));
+    // g's other half: a game that draws keeps the log shut past the 25 s
+    const since = lines.findIndex((l) => /calling main/.test(l));
+    await sleep(Math.max(0, 27000 - (Date.now() - playedAt)));
+    check(since >= 0 && !await page.$eval('#log-panel', (p) => p.classList.contains('open'))
+      && !await page.$eval('#stop-card', (c) => c.classList.contains('on')),
+      'g. a game that draws: no log by itself 25 s after PLAY, no stop card');
     await page.close();
   }
   // e
@@ -219,6 +250,258 @@ try {
     const chooser = await chooserB.catch(() => null);
     check(clicked === 0 && chooser, `f. asked after a click: the chooser opens (state ${clicked})`);
     if (chooser) await chooser.cancel();
+    await page.close();
+  }
+  // g. the game stops (abort, a trap) or never draws (web_host.c GEVR_WEB_TEST_CRASH)
+  for (const how of ['abort', 'trap']) {
+    const { page, lines, shot } = await open('&env=' + encodeURIComponent('GEVR_WEB_TEST_CRASH=' + how));
+    await press(page);
+    const card = await page.waitForFunction(() => document.getElementById('stop-card').classList.contains('on'), { timeout: 90000 }).then(() => true, () => false);
+    const msg = await page.$eval('#stop-msg', (m) => m.textContent);
+    check(card && /^GoldenEye VR stopped: .+/.test(msg) && (how === 'abort' ? /abort\(\)/.test(msg) : /RuntimeError: unreachable/.test(msg)),
+      `g. ${how}: the stop card says the game stopped: ${msg}`);
+    check(await page.$eval('#btn-reload', (b) => b.offsetWidth > 0 && b.textContent.trim() === 'RELOAD'), `g. ${how}: with RELOAD`);
+    check(await page.$eval('#log-panel', (p) => p.classList.contains('open')) && /\[web\] stopped/.test(await page.$eval('#log-text', (t) => t.textContent)),
+      `g. ${how}: and the log opens with it`);
+    await shot('g-stopped-' + how);
+    if (how === 'abort') {
+      await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.click('#btn-reload')]);
+      await page.waitForFunction(() => !/Checking/.test(document.getElementById('rom-status').textContent), { timeout: 60000 });
+      check(!await page.$eval('#stop-card', (c) => c.classList.contains('on')) && await playReady(page), 'g. RELOAD: the page again, PLAY ready');
+    }
+    // the game's own death is a page error (a trap: "unreachable"); nothing else may be
+    check(!errors(lines).some((l) => !/RuntimeError|Aborted|unreachable/.test(l)), `g. ${how}: no other page errors: ` + errors(lines).slice(0, 3).join(' | '));
+    await page.close();
+  }
+  {
+    const { page, lines, shot } = await open('&env=' + encodeURIComponent('GEVR_WEB_TEST_CRASH=stall'));
+    await browser.defaultBrowserContext().overridePermissions(`http://localhost:${port}`, ['clipboard-read', 'clipboard-write', 'clipboard-sanitized-write']);
+    await press(page);
+    await sleep(15000);
+    check(!await page.$eval('#log-panel', (p) => p.classList.contains('open')), 'g. stalled: the log waits its 25 s');
+    const opened = await page.waitForFunction(() => document.getElementById('log-panel').classList.contains('open'), { timeout: 20000 }).then(() => true, () => false);
+    const text = await page.$eval('#log-text', (t) => t.textContent);
+    check(opened && /no frame drawn 25 s after PLAY/.test(text), 'g. stalled: no frame 25 s after PLAY, the log opens by itself');
+    check(!await page.$eval('#stop-card', (c) => c.classList.contains('on')), 'g. stalled: no stop card (the game may yet come)');
+    await shot('g-stalled-log');
+    await page.click('#log-copy');
+    await sleep(500);
+    const copied = await page.evaluate(() => navigator.clipboard.readText()).catch((e) => 'ERR ' + e);
+    check(/no frame drawn 25 s after PLAY/.test(copied) && /calling main/.test(copied), 'g. Copy log copies the whole log: ' + copied.length + ' characters');
+    await page.click('#log-hide');
+    check(!await page.$eval('#log-panel', (p) => p.classList.contains('open')), 'g. Hide shuts it');
+    check(errors(lines).length === 0, 'g. stalled: no page errors: ' + errors(lines).slice(0, 3).join(' | '));
+    await page.close();
+  }
+  // h. controllers: browser gamepads made up in the page (navigator.getGamepads and the
+  // gamepadconnected event, which the game's SDL reads as a real pad's)
+  {
+    const fakePads = () => {
+      window.__pads = [];
+      window.__rumbles = [];
+      navigator.getGamepads = () => { const l = window.__pads.slice(); while (l.length < 4) l.push(null); return l; };
+      window.__connect = (id) => {
+        const pad = { id, index: window.__pads.length, connected: true, mapping: 'standard', timestamp: performance.now(),
+          axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })),
+          vibrationActuator: { playEffect: (t, o) => { window.__rumbles.push([id, o.strongMagnitude]); return Promise.resolve('complete'); } } };
+        window.__pads.push(pad);
+        const ev = new Event('gamepadconnected');
+        ev.gamepad = pad;
+        window.dispatchEvent(ev);
+      };
+    };
+    const HEADSET = 'Corsair HS80 RGB Wireless Gaming Headset (Vendor: 1b1c Product: 0a6b)';
+    const XBOX = 'Xbox 360 Controller (XInput STANDARD GAMEPAD)';
+    const LOGI = 'Logitech Dual Action (STANDARD GAMEPAD Vendor: 046d Product: c216)';
+    const BITDO = '8BitDo Pro 2 (STANDARD GAMEPAD Vendor: 2dc8 Product: 6006)';
+    const { page, lines, waitLine, shot } = await open('', DEAD_LOBBY, fakePads);
+    const ui = () => page.evaluate(() => ({
+      text: document.getElementById('pad-text').textContent,
+      help: getComputedStyle(document.getElementById('pad-help')).display !== 'none',
+      shown: !document.getElementById('pad-select').hidden,
+      options: Array.from(document.getElementById('pad-select').options).map((o) => [o.value, o.textContent]),
+      note: document.getElementById('pad-note').classList.contains('on') ? document.getElementById('pad-note').textContent : '',
+    }));
+    await sleep(5600);
+    let u = await ui();
+    check(u.text === 'Controller: press any button' && !u.shown, 'h. no controller: "Controller: press any button", no picker: ' + JSON.stringify(u));
+    check(u.help && /chrome:\/\/restart/.test(await page.$eval('#pad-help', (h) => h.textContent)),
+      'h. 5 s with no controller: "Not showing? Restart your browser (chrome://restart)"');
+    await page.evaluate((a, b) => { window.__connect(a); window.__connect(b); }, HEADSET, XBOX);
+    await sleep(600);
+    u = await ui();
+    check(u.text === 'Controller:' && u.shown && !u.help, 'h. a controller: the picker shows, the help goes: ' + JSON.stringify(u));
+    check(JSON.stringify(u.options) === JSON.stringify([['', 'Auto: Xbox 360 Controller'], [XBOX, 'Xbox 360 Controller']]),
+      'h. the picker skips the Corsair headset: ' + JSON.stringify(u.options));
+    await shot('h-1-card-controller');
+    await press(page);
+    check(await waitLine(/input: assigned controller/, 60000) && await waitLine(/\[pad\] Controller ready: Xbox 360 Controller$/, 10000),
+      'h. PLAY: the game takes the Xbox pad and says "Controller ready: Xbox 360 Controller"');
+    await sleep(3000);
+    check(!lines.some((l) => /Controller ready: Corsair/.test(l)) && lines.filter((l) => /input: assigned controller/.test(l)).length === 1,
+      'h. never the headset (one pad taken)');
+    check(await page.evaluate(() => { const s = document.getElementById('pad-select'); return s.parentElement.classList.contains('controls') && s.nextElementSibling && s.nextElementSibling.id === 'btn-fullscreen'; }),
+      'h. in the game the picker sits beside Fullscreen');
+    await shot('h-2-in-game');
+    // Auto: every controller (a couch split screen's second pad)
+    await page.evaluate((a) => window.__connect(a), LOGI);
+    check(await waitLine(/\[pad\] Controller ready: Logitech Dual Action$/, 10000), 'h. Auto: a second controller joins too');
+    // a pick: that one alone; the others go, a new one is passed over
+    await page.select('#pad-select', XBOX);
+    check(await waitLine(/\[pad\] the game let go of Logitech Dual Action$/, 10000) && !lines.some((l) => /let go of Xbox/.test(l)),
+      'h. the Xbox pad picked: the game lets the Logitech go, keeps the Xbox pad');
+    await page.evaluate((a) => window.__connect(a), BITDO);
+    check(await waitLine(/\[pad\] 8BitDo Pro 2 connected \(not the chosen controller\)$/, 5000),
+      'h. a new pad: "8BitDo Pro 2 connected (not the chosen controller)"');
+    await shot('h-3-not-chosen');
+    await sleep(3500);
+    check(!lines.some((l) => /Controller ready: 8BitDo/.test(l)), 'h. and the game leaves it');
+    check(await page.evaluate(() => { try { return localStorage.getItem('gevrPad'); } catch (_e) { return null; } }) === XBOX, 'h. the pick is kept in this browser');
+    await page.select('#pad-select', '');
+    check(await waitLine(/\[pad\] Controller ready: 8BitDo Pro 2$/, 10000), 'h. back to Auto: the game takes the 8BitDo');
+    // the game's Rumble Pak: on the pad it names (the game's name: 63 characters at most)
+    const rumbled = await page.evaluate((x) => { window.gevrPadRumble(x.slice(0, 63), 0.5, 100); return window.__rumbles; }, LOGI);
+    check(rumbled.length === 1 && rumbled[0][0] === LOGI, 'h. rumble goes to the pad the game names: ' + JSON.stringify(rumbled));
+    // more pads than the game has slots: one it can't take
+    await page.evaluate(() => { for (let i = 1; i <= 4; i++) window.__connect(`Extra Pad ${i} (STANDARD GAMEPAD Vendor: 1234 Product: 000${i})`); });
+    check(await waitLine(/\[pad\] Controller seen, not picked up by the game$/, 8000), 'h. a pad the game can\'t take: "Controller seen, not picked up by the game"');
+    check(errors(lines).length === 0, 'h. no page errors: ' + errors(lines).slice(0, 3).join(' | '));
+    await page.evaluate(() => { try { localStorage.removeItem('gevrPad'); } catch (_e) {} });
+    await page.close();
+  }
+  // i. the ROM: Forget my ROM, a .zip of it (deflated: the browser's DecompressionStream,
+  // then the page's own inflate; stored), dropped anywhere on the page
+  {
+    const romBytes = readFileSync(rom);
+    const zipDir = mkdtempSync(join(tmpdir(), 'gevr-zip-'));
+    const zipOf = (entries) => {   // local headers, then the central directory and its end
+      const locals = [], centrals = [];
+      let at = 0;
+      for (const { name, data, method } of entries) {
+        const packed = method === 8 ? deflateRawSync(data, { level: 6 }) : data;
+        const nm = Buffer.from(name);
+        const head = Buffer.alloc(30);
+        head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4); head.writeUInt16LE(method, 8);
+        head.writeUInt32LE(crc32(data), 14); head.writeUInt32LE(packed.length, 18); head.writeUInt32LE(data.length, 22);
+        head.writeUInt16LE(nm.length, 26);
+        const cen = Buffer.alloc(46);
+        cen.writeUInt32LE(0x02014b50, 0); cen.writeUInt16LE(20, 4); cen.writeUInt16LE(20, 6); cen.writeUInt16LE(method, 10);
+        cen.writeUInt32LE(crc32(data), 16); cen.writeUInt32LE(packed.length, 20); cen.writeUInt32LE(data.length, 24);
+        cen.writeUInt16LE(nm.length, 28); cen.writeUInt32LE(at, 42);
+        locals.push(head, nm, packed);
+        centrals.push(cen, nm);
+        at += 30 + nm.length + packed.length;
+      }
+      const cd = Buffer.concat(centrals);
+      const end = Buffer.alloc(22);
+      end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
+      end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(at, 16);
+      return Buffer.concat([...locals, cd, end]);
+    };
+    const readme = Buffer.from('GoldenEye 007 (USA)\n'.repeat(4000));
+    const zips = {
+      deflated: zipOf([{ name: 'readme.txt', data: readme, method: 8 }, { name: 'GoldenEye 007 (USA)/007 - GoldenEye.z64', data: romBytes, method: 8 }]),
+      stored: zipOf([{ name: 'GoldenEye 007 (USA).n64', data: (() => { const b = Buffer.from(romBytes); for (let i = 0; i + 3 < b.length; i += 4) b.writeUInt32LE(b.readUInt32BE(i), i); return b; })(), method: 0 }]),
+      noRom: zipOf([{ name: 'readme.txt', data: readme, method: 8 }]),
+    };
+    for (const [k, v] of Object.entries(zips)) writeFileSync(join(zipDir, k + '.zip'), v);
+    const { page, lines, shot } = await open('');
+    const romState = () => page.evaluate(() => ({
+      ready: !document.getElementById('btn-play').disabled,
+      forget: !document.getElementById('rom-forget').hidden,
+      status: document.getElementById('rom-status').textContent,
+      saved: (() => { try { return window.gevrTestFs.stat('/data/ge.z64').size; } catch (_e) { return 0; } })(),
+    }));
+    let s = await romState();
+    check(s.ready && s.forget, 'i. a saved ROM: PLAY, and "Forget my ROM": ' + JSON.stringify(s));
+    await shot('i-1-forget-link');
+    await page.click('#rom-forget');
+    await page.waitForFunction(() => document.getElementById('btn-play').disabled, { timeout: 10000 }).catch(() => {});
+    await sleep(1500);   // the IndexedDB sync
+    s = await romState();
+    check(!s.ready && !s.forget && !s.saved && /anywhere on the page/.test(s.status), 'i. Forget my ROM: gone, the drop box asks again: ' + JSON.stringify(s));
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForFunction(() => !/Checking/.test(document.getElementById('rom-status').textContent), { timeout: 60000 });
+    s = await romState();
+    check(!s.ready && !s.saved, 'i. and gone from this browser (a reload finds none)');
+    await shot('i-2-forgotten');
+    // a drop anywhere: a file put through a stand-in input, then dropped on the card's title
+    const drop = async (file, hideDecompression) => {
+      await page.evaluate(() => { const i = document.createElement('input'); i.type = 'file'; i.id = 'zz-file'; i.style.display = 'none'; document.body.appendChild(i); });
+      await (await page.$('#zz-file')).uploadFile(file);
+      await page.evaluate((hide) => {
+        if (hide) window.DecompressionStream = undefined;
+        const i = document.getElementById('zz-file');
+        const dt = new DataTransfer();
+        dt.items.add(i.files[0]);
+        const at = document.querySelector('.card h1');
+        at.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, bubbles: true, cancelable: true }));
+        window.__lit = document.getElementById('rom-drop').classList.contains('dragover');
+        at.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+        i.remove();
+      }, !!hideDecompression);
+      await page.waitForFunction(() => !/Unzipping/.test(document.getElementById('rom-status').textContent), { timeout: 60000 }).catch(() => {});
+      await sleep(1500);
+      return romState();
+    };
+    s = await drop(join(zipDir, 'noRom.zip'));
+    check(!s.ready && /GoldenEye|N64 ROM|ROM size/i.test(s.status), 'i. a zip with no ROM: said so: ' + s.status);
+    s = await drop(join(zipDir, 'deflated.zip'));
+    check(await page.evaluate(() => window.__lit), 'i. a file dragged over the page lights the drop box');
+    check(s.ready && s.saved === 12582912 && lines.some((l) => /a zip: taking GoldenEye 007 \(USA\)\/007 - GoldenEye\.z64/.test(l)),
+      'i. a deflated zip dropped on the card\'s title (not the box): the ROM in it, ready: ' + JSON.stringify(s));
+    await shot('i-3-zip-dropped');
+    await page.click('#rom-forget');
+    await sleep(1500);
+    s = await drop(join(zipDir, 'deflated.zip'), true);
+    check(s.ready && s.saved === 12582912 && lines.some((l) => /unzipping on the page/.test(l)),
+      'i. no DecompressionStream: the page\'s own inflate opens it: ' + JSON.stringify(s));
+    const sameRom = await page.evaluate((n) => { const d = window.gevrTestFs.readFile('/data/ge.z64'); let h = 0; for (let i = 0; i < d.length; i += 4093) h = (h * 31 + d[i]) >>> 0; return h + ':' + d.length; });
+    let want = 0;
+    for (let i = 0; i < romBytes.length; i += 4093) want = (want * 31 + romBytes[i]) >>> 0;
+    check(sameRom === want + ':' + romBytes.length, 'i. and the ROM is the same bytes');
+    await page.click('#rom-forget');
+    await sleep(1500);
+    s = await drop(join(zipDir, 'stored.zip'));
+    check(s.ready && s.saved === 12582912, 'i. a stored zip of a .n64 (byte-swapped): ready: ' + JSON.stringify(s));
+    check(errors(lines).length === 0, 'i. no page errors: ' + errors(lines).slice(0, 3).join(' | '));
+    await page.close();
+    rmSync(zipDir, { recursive: true, force: true });
+  }
+  // j. a phone's Full screen: Android's install prompt (a made-up beforeinstallprompt), and
+  // an iPhone's Home Screen steps (?touch=1 and an iPhone's user agent)
+  {
+    const { page, lines } = await open('&touch=1');
+    const homeShown = () => page.$eval('#btn-home', (b) => b.offsetParent !== null);
+    check(!await homeShown(), 'j. Android before the browser offers to install: no Full screen button');
+    await page.evaluate(() => {
+      const e = new Event('beforeinstallprompt', { cancelable: true });
+      e.prompt = () => { window.__prompted = (window.__prompted || 0) + 1; return Promise.resolve(); };
+      e.userChoice = Promise.resolve({ outcome: 'accepted' });
+      window.dispatchEvent(e);
+    });
+    check(await homeShown(), 'j. Android, once it offers: "Full screen (no browser bar)" on the card');
+    await page.click('#btn-home');
+    await sleep(500);
+    check(await page.evaluate(() => window.__prompted) === 1 && lines.some((l) => /\[web\] install: accepted/.test(l)),
+      'j. which opens the browser\'s install prompt');
+    check(errors(lines).length === 0, 'j. Android: no page errors: ' + errors(lines).slice(0, 3).join(' | '));
+    await page.close();
+  }
+  {
+    const iphone = () => {
+      Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1' });
+    };
+    const { page, lines, shot } = await open('&touch=1', DEAD_LOBBY, iphone);
+    check(await page.$eval('#btn-home', (b) => b.offsetParent !== null), 'j. iPhone in Safari: "Full screen (no browser bar)" on the card');
+    await shot('j-1-iphone-card');
+    await page.click('#btn-home');
+    const steps = await page.$eval('#how-full', (h) => (h.classList.contains('on') ? h.textContent.replace(/\s+/g, ' ') : ''));
+    check(/Share/.test(steps) && /Add to Home Screen/.test(steps) && /Home Screen/.test(steps), 'j. which shows the Share, Add to Home Screen steps: ' + steps.slice(0, 120));
+    await shot('j-2-iphone-steps');
+    await page.click('#how-close');
+    check(!await page.$eval('#how-full', (h) => h.classList.contains('on')), 'j. OK closes them');
+    check(errors(lines).length === 0, 'j. iPhone: no page errors: ' + errors(lines).slice(0, 3).join(' | '));
     await page.close();
   }
 } catch (e) {

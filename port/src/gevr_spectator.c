@@ -31,6 +31,9 @@
 #endif
 extern bool netIsActive(void);
 extern bool netLocalIsPermanentSpectator(void);
+extern int gevrLocalWatches(void);          /* a spectator, or out of the round (net_core.c) */
+extern int netSpectatorHides(int slot);     /* the other side, from an out player's Diorama */
+extern const char *gevrSlotOutText(void);   /* bondview2.c: why this player is out, or NULL */
 extern bool netSlotOccupied(int slot);
 extern bool netSlotIsSpectator(int slot);
 extern const char *netGetSlotName(int slot);
@@ -142,9 +145,11 @@ static void specToast(const char *text) {
     s_toastUs = sysGetMicroseconds();
 }
 
-/* this machine's permanent spectator, in a level (not the menus, not the lobby) */
+/* this machine's spectator (for good, or late for the round) or its player out of the
+ * round (bondview2.c gevrSlotOut: S&D's dead, YOLT's out of lives), in a level (not the
+ * menus, not the lobby): the whole of watching (GE32's audit, 2026-12-05) */
 static int specLive(void) {
-    if (!netIsActive() || !netLocalIsPermanentSpectator()) return 0;
+    if (!netIsActive() || !gevrLocalWatches()) return 0;
     if (bossGetStageNum() == LEVELID_TITLE_STAGE) return 0;
     return gevrSpecLocalReady();
 }
@@ -966,7 +971,7 @@ static void specTrackPlayers(void) {
 extern int gevrSpectating(void);
 static void specWaitingInput(void) {
     GevrSpecInput in;
-    if (g_gevrStereo || gevrNativePauseOpen() || !netIsActive() || netLocalIsPermanentSpectator() || !gevrSpectating()) return;
+    if (g_gevrStereo || gevrNativePauseOpen() || !netIsActive() || specLive() || !gevrSpectating()) return;
     inputSpecRead(&in);
     if (SPEC_PRESSED(&in, CK_SPEC_NEXT) || SPEC_PRESSED(&in, CK_SPEC_SELECT)) netSpectatorStep(1);
     if (SPEC_PRESSED(&in, CK_SPEC_PREV)) netSpectatorStep(-1);
@@ -1016,6 +1021,21 @@ void gevrSpecFrame(void) {
         s_floorsStage = -1;
         s_rightConsumed = 0;
         vr_mr_spectator_session(1);   /* its own table size, roofs and placement */
+        const char *out = gevrSlotOutText();
+        if (out) {
+            /* the reason, a moment on the screen; and who it may watch, and see */
+            char text[48], shown[40] = "", hidden[40] = "";
+            snprintf(text, sizeof(text), "Out: %s", out);
+            for (char *c = text + 6; *c; c++) if (*c >= 'A' && *c <= 'Z') *c = (char)(*c - 'A' + 'a');
+            specToast(text);
+            for (int slot = 0; slot < GEVR_MAX_PLAYERS; slot++) {
+                if (!netSlotOccupied(slot) || netSlotIsSpectator(slot)) continue;
+                char *list = netSpectatorHides(slot) ? hidden : shown;
+                const size_t n = strlen(list);
+                snprintf(list + n, 40 - n, " %d", slot);
+            }
+            sysLogPrintf(LOG_NOTE, "spectator: out of the round (%s): shows slots%s, hides slots%s", out, shown, hidden[0] ? hidden : " none");
+        }
         sysLogPrintf(LOG_NOTE, "spectator: watching, from the Diorama (%s)", g_gevrStereo ? "headset" : "flat screen");
     }
     /* a headset's, also while its virtual screen shows a player's eyes: back at the
@@ -1130,7 +1150,7 @@ void gevrSpecHudGet(GevrSpecHud *h) {
         r->alive = 0;
         if (gevrSpecPlayerPos(slot, eye, &feetY, &r->alive)) {
             const float over[3] = { eye[0], eye[1] + 45.0f, eye[2] };
-            r->shown = s_view == GEVR_SPEC_DIORAMA && r->alive && gevrSpecProject(over, &r->u, &r->v);
+            r->shown = s_view == GEVR_SPEC_DIORAMA && r->alive && !netSpectatorHides(slot) && gevrSpecProject(over, &r->u, &r->v);
             r->above = s_view == GEVR_SPEC_DIORAMA && specAboveCut(feetY);
         }
     }

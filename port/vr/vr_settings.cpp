@@ -341,6 +341,12 @@ extern "C" void vrSettingsAsyncSaves(int on)
     s_asyncSaves = on != 0;
 }
 
+// the player's file has been read (gevr_photo.c's saved faces wait for it)
+extern "C" int vrSettingsLoaded(void)
+{
+    return s_settingsLoaded ? 1 : 0;
+}
+
 extern "C" void vrSettingsSave(void)
 {
     if (!s_settingsLoaded) return;
@@ -512,18 +518,26 @@ extern "C" void vrSettingsSave(void)
         iniPrintf(f, "Guest%dName=%s\n", g + 2, VrGuestName[g]);
         iniPrintf(f, "Guest%dChr=%d\n", g + 2, VrGuestChr[g]);
         iniPrintf(f, "Guest%dOutfit=%d\nGuest%dHead=%d\n", g + 2, VrMpOutfit[g + 1], g + 2, VrMpHead[g + 1]);
+        iniPrintf(f, "Guest%dFace=%d\n", g + 2, VrSeatFace[g + 1]);
         for (int k = 0; k < 4; k++) iniPrintf(f, "Guest%dLoadout%d=%d\n", g + 2, k + 1, VrGuestLoadout[g][k]);
     }
     iniPrintf(f, "; Your look over your character: 0 the character's own, else an outfit or a head of the FACE page's lists.\n");
     iniPrintf(f, "MpOutfit=%d\nMpHead=%d\n", VrMpOutfit[0], VrMpHead[0]);
     iniPrintf(f, "; Other players' photos on their heads and portraits: 1 shown, 0 hidden (their heads their own).\n");
     iniPrintf(f, "OthersFaces=%d\n", VrOthersFaces);
+    iniPrintf(f, "; Saved faces (FACE > Face): a name (empty: a free place), the character, outfit and head they\n");
+    iniPrintf(f, "; wear; their photos are photos/face<N>.png. MpFace: the face you wear, -1 none.\n");
+    for (int i = 0; i < VR_FACES; i++)
+        iniPrintf(f, "Face%dName=%s\nFace%dChr=%d\nFace%dOutfit=%d\nFace%dHead=%d\n", i, VrFaceName[i], i, VrFaceChr[i], i,
+                  VrFaceOutfit[i], i, VrFaceHead[i]);
+    iniPrintf(f, "MpFace=%d\n", VrSeatFace[0]);
     iniPrintf(f, "; The multiplayer page's last choices. MpStage is the level id; the sets,\n");
     iniPrintf(f, "; scenario, length and health are the launcher's list positions; the guns are\n");
     iniPrintf(f, "; item ids; the favorites are bitmasks over the stage and weapon-set lists.\n");
     iniPrintf(f, "MpStage=%d\nMpWeaponSet=%d\nMpChr=%d\nMpVisibility=%d\nMpVrOnly=%d\nMpHideFlat=%d\n", VrMpStage, VrMpWeaponSet, VrMpChr, VrMpVisibility, VrMpVrOnly, VrMpHideFlat);
     iniPrintf(f, "; The host's \"Hand reload only\", and the Join list's \"Hide games with button reload\".\n");
     iniPrintf(f, "MpHandReloadOnly=%d\nMpHideButton=%d\nMpAllowSpectators=%d\n", VrMpHandReloadOnly ? 1 : 0, VrMpHideButton ? 1 : 0, VrMpAllowSpectators ? 1 : 0);
+    iniPrintf(f, "MpFaces=%d\n", VrMpFaces ? 1 : 0);
     iniPrintf(f, "MpServerFilter=%d\nMpCustomServers=%s\n", VrMpServerFilter, VrMpCustomServers);
     iniPrintf(f, "MpScenario=%d\nMpLength=%d\nMpHealth=%d\nMpDual=%d\nMpLoadouts=%d\nMpNextRound=%d\n",
             VrMpScenario, VrMpLength, VrMpHealth, VrMpDual, VrMpLoadouts, VrMpNextRound);
@@ -1074,6 +1088,14 @@ extern "C" void vrSettingsLoad(void)
             VrPlayerName[strcspn(VrPlayerName, "\r\n")] = '\0';
             continue;
         }
+        if (strncmp(line, "Face", 4) == 0 && line[4] >= '0' && line[4] - '0' < VR_FACES &&
+            strncmp(line + 5, "Name=", 5) == 0) {   /* a saved face's name: text, as PlayerName */
+            const int i = line[4] - '0';
+            strncpy(VrFaceName[i], line + 10, sizeof(VrFaceName[i]) - 1);
+            VrFaceName[i][sizeof(VrFaceName[i]) - 1] = '\0';
+            VrFaceName[i][strcspn(VrFaceName[i], "\r\n")] = '\0';
+            continue;
+        }
 
         // Custom Haptics line (Intensity,Duration)
         char kbuf[64] = {}, vbuf[128] = {};
@@ -1181,12 +1203,26 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "MpOutfit") == 0) VrMpOutfit[0] = ival >= 0 && ival <= 64 ? ival : 0;
             else if (strcmp(key, "MpHead") == 0) VrMpHead[0] = ival >= 0 && ival <= 64 ? ival : 0;
             else if (strcmp(key, "OthersFaces") == 0) VrOthersFaces = ival != 0;
+            else if (strcmp(key, "MpFace") == 0) VrSeatFace[0] = ival >= 0 && ival < VR_FACES ? ival : -1;
+            else if (strncmp(key, "Face", 4) == 0 && key[4] >= '0' && key[4] - '0' < VR_FACES) {
+                /* the saved faces (gevr_photo.c): Face<N>Name, Chr, Outfit, Head */
+                const int i = key[4] - '0';
+                const char *rest = key + 5;
+                if (strcmp(rest, "Chr") == 0) {   /* the name is read above, as text */
+                    VrFaceChr[i] = ival >= 0 ? ival : 0;
+                } else if (strcmp(rest, "Outfit") == 0) {
+                    VrFaceOutfit[i] = ival >= 0 && ival <= 64 ? ival : 0;
+                } else if (strcmp(rest, "Head") == 0) {
+                    VrFaceHead[i] = ival >= 0 && ival <= 64 ? ival : 0;
+                }
+            }
             else if (strcmp(key, "MpVisibility") == 0) VrMpVisibility = ival < 0 ? 0 : ival > 2 ? 2 : ival;
             else if (strcmp(key, "MpVrOnly") == 0) VrMpVrOnly = ival != 0;
             else if (strcmp(key, "MpHideFlat") == 0) VrMpHideFlat = ival != 0;
             else if (strcmp(key, "MpHandReloadOnly") == 0) VrMpHandReloadOnly = ival != 0;
             else if (strcmp(key, "MpHideButton") == 0) VrMpHideButton = ival != 0;
             else if (strcmp(key, "MpAllowSpectators") == 0) VrMpAllowSpectators = ival != 0;
+            else if (strcmp(key, "MpFaces") == 0) VrMpFaces = ival != 0;
             else if (strcmp(key, "MpServerFilter") == 0) VrMpServerFilter = ival < 0 || ival > 3 ? 0 : ival;
             else if (strcmp(key, "FriendsShowDetail") == 0) VrFriendsShowDetail = ival != 0;
             else if (strcmp(key, "FriendsAppearOffline") == 0) VrFriendsAppearOffline = ival != 0;
@@ -1251,6 +1287,8 @@ extern "C" void vrSettingsLoad(void)
                     VrMpOutfit[g + 1] = ival >= 0 && ival <= 64 ? ival : 0;
                 } else if (strcmp(rest, "Head") == 0) {
                     VrMpHead[g + 1] = ival >= 0 && ival <= 64 ? ival : 0;
+                } else if (strcmp(rest, "Face") == 0) {
+                    VrSeatFace[g + 1] = ival >= 0 && ival < VR_FACES ? ival : -1;
                 } else if (strncmp(rest, "Loadout", 7) == 0 && rest[7] >= '1' && rest[7] <= '4') {
                     VrGuestLoadout[g][rest[7] - '1'] = ival;
                 }

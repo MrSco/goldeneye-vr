@@ -819,7 +819,9 @@ static void gevrWebMainLoopTick(void)
 {
     extern int gevrLauncherWebStep(void);
     extern void bossWebStep(void);
+    extern int gevrWebTestCrashTick(void);
 
+    if (gevrWebTestCrashTick()) return;   /* a test page's stand-in crash (web_host.c) */
     if (s_webLoopPhase < 0) {
         extern void gevrLauncherWebInit(void);
         /* the files the sync brings are in place before anything reads them */

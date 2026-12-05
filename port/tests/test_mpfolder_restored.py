@@ -9,13 +9,19 @@ games and is refused their join):
   2. A flat player's Open Games lists a VR-only game (asked with no input class, 255),
      marked to watch only; A watches it, the join sent with no class, so the service
      lets the watcher in (as the web page's Spectate did).
+  2b. Play and watch are the host's two rules apart: a VR-only, hand-reload-only game whose host
+     takes watchers is listed to a flat player who reloads with the button, and watched; a
+     VR-only game whose host turns watchers away (allowSpectators false) is not offered.
   3. FACE's Character row: Player 2 chosen, Character stepped: Guest2Chr saved (the
      launcher's guest table's), the seat's config handed on for their join.
   5. Host a Game's Favorites page (the launcher's): each map, then each weapon set, A marks
      one for Shuffle and Playlist, More to the next page; saved (MpFavStages, MpFavSets).
   6. Join by Address takes a 125-character hostname:port whole: typed, joined, kept among the
-     recent servers, and joined whole from there (the launcher's Custom server took 127).
-  7. Open Games pages its list (More, 16 games a page): forty games, the 33rd watched.
+     recent servers, and joined whole from there (the launcher's Custom server took 127);
+     and handed over whole by a keyboard window (Vision Pro's, the web page's field:
+     input.c inputTextReplace), not through a buffer shorter than the box.
+  7. Open Games pages its list (More, 16 games a page): forty games, the 33rd watched,
+     after the list's automatic refreshes (the same forty) have kept page 3.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them. Nothing goes
 online (127.0.0.1, GEVR_TEST_LOOPBACK).
 """
@@ -154,6 +160,20 @@ def watch_vr_only(build, rom, folder, lobby):
     return 'listed to a flat player, A watches it, the service lets the watcher in'
 
 
+def watch_rules(build, rom, folder, lobby):
+    """2b. can play and can watch apart: the hand-reload-only VR game watched, the one that
+    takes no watchers not offered"""
+    start([game('NOWATCH1', vrOnly=True, allowSpectators=False),
+           game('HANDVR01', vrOnly=True, handReloadOnly=True, allowSpectators=True)])
+    lines = TO_LIST + ['25000 pad dpdown 100', '25500 pad dpdown 100', '26500 pad a 100', '31000 quit']
+    code, log = run(build, rom, folder, script(lines), env_extra=lobby)
+    watched = re.findall(r'online: (?:watch|join) (\S+)', log)
+    assert 'POST /v1/lobbies/NOWATCH1/joins' not in FakeLobby.seen, f'offered a game that takes no watchers: {watched}'
+    assert 'online: watch HANDVR01' in log, f'the hand-reload-only VR game was not watched (exit {code}): {watched}'
+    assert 'POST /v1/lobbies/HANDVR01/joins' in FakeLobby.seen, f'no watch join asked for it: {FakeLobby.seen}'
+    return 'the game that takes watchers listed and watched past its reload rule; the one that takes none not offered'
+
+
 def guest_character(build, rom, folder):
     """3. FACE: Player 2, then Character stepped: saved as Guest2Chr"""
     face = FIRST['practice'] + (FIRST['practice'] - FIRST['names'])   # the first page's sixth row
@@ -174,16 +194,19 @@ def guest_character(build, rom, folder):
 
 def favorites(build, rom, folder):
     """5. Host a Game's Favorites: a map marked on its first page, a weapon set on the next"""
-    host, fav = 448, 747   # the main sheet's Host a Game; the Host page's seventh row, Favorites (deathmatch)
+    host, seventh = 448, 747   # the main sheet's Host a Game; a page's seventh row
+    # Host Options (docs/in-game-launcher.md step 9): the pointer that chose Host leaves the cursor on
+    # Scenario and is moved off; up twice is the START tab, up again Start Hosting, up again Favorites
     lines = TO_FOLDER + [f'21000 mouse 300 {host}', f'21300 mouse 301 {host + 1}', '22000 pad a 100',
-                         f'23000 mouse 300 {fav}', f'23300 mouse 301 {fav + 1}', '24000 pad a 100',
-                         # the pointer on the page's seventh row (the seventh map): A marks it
-                         '25500 pad a 100']
+                         '22600 mouse 30 960'] + [f'{23000 + 400 * k} pad dpup 100' for k in range(4)] + [
+                         '24800 pad a 100',
+                         # the pointer on the Favorites page's seventh row (the seventh map): A marks it
+                         f'25300 mouse 300 {seventh}', f'25600 mouse 301 {seventh + 1}', '26000 pad a 100']
     # up seven: past the first map to the page's last row, More; A: page 2 on its first item;
     # up: More again, A: page 3 (the 33 maps' last, then the weapon sets); down: the first set, A
-    lines += [f'{26500 + 400 * k} pad dpup 100' for k in range(7)] + ['29500 pad a 100', '30500 pad dpup 100',
-                                                                       '31300 pad a 100', '32300 pad dpdown 100',
-                                                                       '33000 pad a 100', '34500 quit']
+    lines += [f'{27000 + 400 * k} pad dpup 100' for k in range(7)] + ['30000 pad a 100', '31000 pad dpup 100',
+                                                                       '31800 pad a 100', '32800 pad dpdown 100',
+                                                                       '33500 pad a 100', '35000 quit']
     code, log = run(build, rom, folder, script(lines), {'goldeneye-vr.ini': '[VR]\nFrameRate=60\nMpMode=0\n'})
     vr = own(folder, 'vr_debug.txt')
     marked = re.findall(r'favorites: (map|weapon set) (.+) on', vr)
@@ -219,24 +242,35 @@ def long_address(build, rom, folder):
                     {'goldeneye-vr.ini': f'[VR]\nFrameRate=60\nMpCustomServers={LONG_ADDRESS}\n'})
     joined = re.findall(r'online: join address (\S+)', own(folder / 'recent', 'vr_debug.txt'))
     assert joined == [LONG_ADDRESS], f'the recent server was not joined whole (exit {code}): {joined}'
-    return f'a {len(LONG_ADDRESS)}-character address typed, joined, kept and joined again from the recents, whole'
+    # a keyboard window's whole text (Vision Pro's, the mobile web page's field), then its Return
+    lines = TO_ADDRESS + ['25000 pad a 100', f'26000 keyboard {LONG_ADDRESS}', '27500 key Return 100', '30000 quit']
+    code, log = run(build, rom, folder / 'window', script(lines))
+    joined = re.findall(r'online: join address (\S+)', own(folder / 'window', 'vr_debug.txt'))
+    assert joined == [LONG_ADDRESS], f'the keyboard window\'s address was not joined whole (exit {code}): {joined}'
+    return (f'a {len(LONG_ADDRESS)}-character address typed, joined, kept and joined again from the recents, '
+            'and handed over whole by a keyboard window')
 
 
 def paging(build, rom, folder, lobby):
-    """7. forty open games: More pages through them, the 33rd watched from page 3"""
+    """7. forty open games: More pages through them; the list refreshed (the same forty, read
+    over more than one frame: 32 lobby events a frame) keeps page 3; the 33rd watched there"""
     start([game(f'GAME{k:04d}') for k in range(1, 41)])
     # rows: Servers, Hide Button Reload, a page of 16 games, More, Refresh, then the START tab:
     # up three is More; A pages on (the cursor on the page's first game); up five is More again
     ups = [f'{25000 + 400 * k} pad dpup 100' for k in range(3)]
     ups2 = [f'{28000 + 400 * k} pad dpup 100' for k in range(5)]
-    lines = TO_LIST + ups + ['26500 pad a 100'] + ups2 + ['30500 pad a 100', '32000 pad start 100', '36000 quit']
+    # START after two of the list's automatic refreshes (every 8 s) on page 3
+    lines = TO_LIST + ups + ['26500 pad a 100'] + ups2 + ['30500 pad a 100', '50000 pad start 100', '54000 quit']
     code, log = run(build, rom, folder, script(lines), env_extra=lobby)
     vr = own(folder, 'vr_debug.txt')
     assert 'online: page 2 of 3' in vr and 'online: page 3 of 3' in vr, f'More did not page on (exit {code})'
-    assert 'online: watch GAME0033' in log, 'the 33rd game was not watched: ' + ' | '.join(
+    lists = [r for r in FakeLobby.seen if r.startswith('GET /v1/lobbies?')]
+    assert len(lists) >= 4, f'the list was not refreshed on page 3: {lists}'
+    assert 'online: watch GAME0033' in log, 'the 33rd game was not watched after the refreshes: ' + ' | '.join(
         l for l in log.splitlines() if 'online: watch' in l or 'online: join' in l)
     assert 'POST /v1/lobbies/GAME0033/joins' in FakeLobby.seen, f'no join asked for it: {FakeLobby.seen}'
-    return 'every open game reachable: More to page 3, its first game (the 33rd) watched'
+    return (f'every open game reachable: More to page 3, kept through {len(lists) - 1} refreshes of the same forty, '
+            'its first game (the 33rd) watched')
 
 
 def main():
@@ -261,6 +295,7 @@ def main():
     try:
         check('1', filters, build, rom, temp / 'filters', lobby)
         check('2', watch_vr_only, build, rom, temp / 'vronly', lobby)
+        check('2b', watch_rules, build, rom, temp / 'watchrules', lobby)
         check('3', guest_character, build, rom, temp / 'guestchr')
         check('5', favorites, build, rom, temp / 'favorites')
         check('6', long_address, build, rom, temp / 'address')

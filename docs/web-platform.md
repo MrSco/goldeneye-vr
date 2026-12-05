@@ -99,3 +99,4 @@ The lobby Worker (`lobbies.goldeneyevr.com`) lives in the separate `goldeneyevr.
    - *(Note: Both native `pc_lobby.cpp` and browser `app.js` fall back cleanly to `GET /v1/lobbies` client-side matching until this endpoint is deployed.)*
 5. **Clickable "Play in Browser" buttons on `goldeneyevr.com` lobby cards**:
    - For any non-`vrOnly` lobby card, link directly to `https://play.goldeneyevr.com/?join=<CODE>`.
+6. **The game as it is now in the heartbeat** (docs/in-game-launcher.md step 9): hosts send optional `stage`, `weapons` (0..255) and `scenario` (0..14, 255 for co-op and Horde) with each heartbeat (`PUT /v1/lobbies/:code` and the socket's `state`). Store them (a heartbeat without them keeps the last), and return `scenario` in `GET /v1/lobbies` rows and the lookup by code; `stage` and `weapons` replace the create's. Until then the Open Games rows show the map the game was created with and no mode.

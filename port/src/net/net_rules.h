@@ -287,4 +287,21 @@ static inline int netTeamDamageAllowed(int scenario, int friendly_fire, int self
         attacker_team == NET_TEAM_NONE || target_team == NET_TEAM_NONE ||
         attacker_team != target_team;
 }
+/*
+ * A player state's dead byte (2026-12-05, the kill feed): bit 0 the owner's player
+ * is dead; above it who killed them as the owner counted it, so every machine
+ * credits and announces the owner's own: 0 not said, 1 no attacker (a fall, gas),
+ * 2 + the killer's slot (their own slot: they killed themselves). Receivers that
+ * test the byte for a death still do.
+ */
+static inline int netDeadCode(int dead, int killer, int no_attacker) {
+    if (!dead) return 0;
+    return 1 | ((no_attacker ? 1 : killer >= 0 && killer < 100 ? 2 + killer : 0) << 1);
+}
+/* the killer a dead byte names: their slot, -1 for none (*no_attacker set) or unsaid */
+static inline int netDeadKiller(int code, int *no_attacker) {
+    const int who = (code & 0xff) >> 1;
+    if (no_attacker) *no_attacker = (code & 1) && who == 1;
+    return (code & 1) && who >= 2 ? who - 2 : -1;
+}
 #endif
