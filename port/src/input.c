@@ -4275,16 +4275,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 if (left.y >  0.25f) npad->button |= U_CBUTTONS;
             }
         }
-        /* Mixed Reality room-pluck raw controls (chr.c gevrMrRoomTick): when Bond is
-         * plucked out into the user's real room, route sticks & trigger to room-Bond
-         * and freeze level-Bond so he doesn't walk off a ledge inside the level. */
+        /* Mixed Reality pluck (chr.c gevrMrRoomTick): the off hand's grip plucks; while Bond is
+         * held or thrown his sticks rest, so he doesn't walk off a ledge in the level. */
         {
             extern int vr_mr_room_bond_active(void);
             extern int g_gevrMrRawGrips[2];
-            extern float g_gevrMrRawMove[2];
-            extern float g_gevrMrRawAim[2];
-            extern float g_gevrMrRawTurn;
-            extern int g_gevrMrRawFire;
             /* Only off-hand (hand 0, left by default) plucks characters; main-hand grip
              * stays 100% free for aiming/crosshairs (R_TRIG). Off-hand Grip + Y quick-resets
              * plucked characters & Diorama spin without moving the tabletop. */
@@ -4302,16 +4297,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 }
                 offResetWas = offReset;
             }
-            g_gevrMrRawMove[0]  = (!menu && !adjusting) ? left.x : 0.0f;
-            g_gevrMrRawMove[1]  = (!menu && !adjusting) ? left.y : 0.0f;
-            g_gevrMrRawAim[0]   = (!menu && !adjusting && !panelOnTurnStick) ? right.x : 0.0f;
-            g_gevrMrRawAim[1]   = (!menu && !adjusting && !panelOnTurnStick) ? right.y : 0.0f;
-            g_gevrMrRawTurn     = (!menu && !adjusting) ? gevrTurnAxis : 0.0f;
-            g_gevrMrRawFire     = (!menu && !adjusting && (get_button_state(1, "trigger") || get_button_state(0, "trigger"))) ? 1 : 0;
             if (mrFlatCtrl && !menu && vr_mr_room_bond_active()) {
-                /* Freeze level-Bond movement while plucked into room space, but keep Z_TRIG
-                 * and weapon switching/reloading live so GoldenEye's REAL gun system drives
-                 * ammo, reloads, fire rate, SFX, and barrel muzzle flashes! */
                 npad->button &= ~(L_CBUTTONS | R_CBUTTONS | U_CBUTTONS | D_CBUTTONS);
                 gevrTurnAxis = 0.0f;
                 gevrMoveStickX = gevrMoveStickY = 0.0f;

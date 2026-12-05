@@ -14,7 +14,9 @@ living guard over the living room's floor, as a hand would. Checked:
   e. put back on the table (GEVR_FIGURE_BACK), he stands where he was plucked from;
   f. Bond plucked and let go over the room lands in it the same way and plays there as
      himself, and goes home when put back;
-  g. without the room, no figures: the level loads as it is.
+  g. without the room, no figures: the level loads as it is;
+  h. with no scan at all, the play area is the figures' room: a guard let go there lands in it
+     as his own level chr (no room-only AI anywhere).
 
 The window stays hidden and silent. Needs a PC build and the ROM.
 """
@@ -35,9 +37,11 @@ WATCH = (4.2, 2.6)   # Bond, across the room from him
 ATTACK = {8, 9, 10, 11, 12, 13, 18}   # ACT_ATTACK .. ACT_RUNPOS, ACT_SURPRISED (bondconstants.h)
 
 
-def play(build, rom, folder, figures=True, back=None, seconds=70, who=0):
+def play(build, rom, folder, figures=True, back=None, seconds=70, who=0, house=True, drop=DROP, watch=WATCH):
     cmd, env, flags = prepare(build, rom, folder, '5000 pad start 100\n6500 pad start 100\n%d quit\n' % (seconds * 1000))
-    cmd += ['--no-launcher', '--boot-stage', '34', '--house', str(ROOT / 'port/tests/house_fixture.txt')]
+    cmd += ['--no-launcher', '--boot-stage', '34']
+    if house:
+        cmd += ['--house', str(ROOT / 'port/tests/house_fixture.txt')]
     if who == -1:
         # Bond needs his body to stand in the room: the Diorama always plays him in third
         # person, the PC's flat third person stands in for it
@@ -45,9 +49,9 @@ def play(build, rom, folder, figures=True, back=None, seconds=70, who=0):
             ini.write('ThirdPerson=1\n')
     if figures:
         env['GEVR_HOUSE_FIGURES'] = '1'
-        env['GEVR_FIGURE_DROP'] = f'{who} {DROP[0]} {DROP[1]}'
-        if who == 0:
-            env['GEVR_FIGURE_WATCH'] = f'{WATCH[0]} {WATCH[1]}'
+        env['GEVR_FIGURE_DROP'] = f'{who} {drop[0]} {drop[1]}'
+        if who == 0 and watch:
+            env['GEVR_FIGURE_WATCH'] = f'{watch[0]} {watch[1]}'
         if back is not None:
             env['GEVR_FIGURE_BACK'] = str(back)
     warp = Path(folder) / 'gevr_warp.txt'
@@ -129,6 +133,15 @@ def main():
     check("g. without the figures' room, the house is life size", "for the Diorama's figures" not in log
           and 'house: chosen: 3 rooms on 2 floors' in log)
     check('g. nothing is dropped', 'figures test' not in log and 'figures: guard' not in log)
+
+    area = (0.5, -0.8)
+    log = play(build, rom, temp / 'area', back=12, house=False, drop=area, watch=None, seconds=40)
+    check("h. no scan: the play area is the figures' room", "house: no scan; the figures' room is the play area" in log
+          and "house: chosen for the Diorama's figures: 1 rooms on 1 floors" in log)
+    land = re.search(r'figures: guard (\d+) lands in the room at house (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) ', log)
+    check('h. a guard let go there lands in it', land is not None and abs(float(land.group(2)) - area[0]) < 0.05
+          and abs(float(land.group(4)) - area[1]) < 0.05, land.group(0) if land else 'no landing')
+    check('h. and goes home when put back', re.search(r'figures: guard \d+ back on the table at', log) is not None)
 
     if failed:
         print(f'run folder kept: {temp}')

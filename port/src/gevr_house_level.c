@@ -190,6 +190,17 @@ void gevrHouseLevelPrepare(float levelScale, int bgRooms)
         /* the Diorama, solo: the room its figures are plucked into (step 7; GEVR_HOUSE_FIGURES:
          * the PC rig's, which has no Diorama) */
         want = houseSourceOwn();
+        if (!want) {
+            /* no scan (Space Setup never run): the play area is the room, so a plucked guard
+             * still lands as his own level chr (the owner: the game's AI everywhere, none of
+             * the room's own) */
+            static GevrHouse s_playArea;
+            if (s_playArea.roomCount > 0 || gevrHousePlayArea(&s_playArea, GEVR_HOUSE_PLAY_AREA_HALF) == 0) {
+                want = &s_playArea;
+                sysLogPrintf(LOG_NOTE, "house: no scan; the figures' room is the play area (%.1f m square)",
+                             2.0f * GEVR_HOUSE_PLAY_AREA_HALF);
+            }
+        }
         s_figures = want != NULL;
     } else if (s_hasFile && !netHordeActive()) {
         want = &s_file;

@@ -13,14 +13,7 @@
 #include "cheat.h"
 #include "gevr_ragdoll.c"
 
-/* Mixed Reality's room (vr_mr.cpp) and the pose capture it takes from chr.c/model.c:
- * no room here, so no room mesh and no capture. */
-unsigned int vr_mr_scene_version(void) { return 0; }
-int vr_mr_scene_export_mesh(float unitsPerPlayM, float *outVerts, int maxVerts,
-                            int *outIndices, int maxTris, int *outVertCount, int *outTriCount)
-{ (void)unitsPerPlayM; (void)outVerts; (void)maxVerts; (void)outIndices; (void)maxTris;
-  if (outVertCount) *outVertCount = 0; if (outTriCount) *outTriCount = 0; return 0; }
-int vr_mr_room_space_to_view_mtx(float unitsPerPlayM, float outMtx[16]) { (void)unitsPerPlayM; (void)outMtx; return 0; }
+/* the pose capture it takes from chr.c/model.c: none here */
 void chrHandleJointPositioned(enum CHR_RENDER_PART bodypart, Mtxf *matrix) { (void)bodypart; (void)matrix; }
 void (*g_ModelJointPositionedFunc)(enum CHR_RENDER_PART, Mtxf *);
 ChrRecord *g_CurModelChr;

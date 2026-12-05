@@ -49,6 +49,26 @@ static int houseRoomOk(const GevrHouse *h, int room)
     return room >= -1 && room < h->roomCount;   /* -1: not known to belong to a room */
 }
 
+/* The play area as a one-room house (no scan to read): a square of half `half` m about the play
+ * space's origin, on its floor (y 0), walled round. The Diorama's figures land in it when the
+ * headset has no Space Setup rooms, so a plucked guard still plays on his own level AI. */
+int gevrHousePlayArea(GevrHouse *h, float half)
+{
+    float xz[8];
+    int room, i;
+    gevrHouseFree(h);
+    if (!houseFinite(half) || half < 0.5f) return -1;
+    xz[0] = -half; xz[1] = -half; xz[2] = half; xz[3] = -half;
+    xz[4] = half;  xz[5] = half;  xz[6] = -half; xz[7] = half;
+    room = gevrHouseAddRoom(h, 0.0f, 2.4f, xz, 4);
+    if (room < 0) return -1;
+    for (i = 0; i < 4; i++) {
+        const int j = (i + 1) & 3;
+        gevrHouseAddWall(h, room, xz[i * 2], xz[i * 2 + 1], xz[j * 2], xz[j * 2 + 1], 0.0f, 2.4f, 0);
+    }
+    return 0;
+}
+
 int gevrHouseAddWall(GevrHouse *h, int room, float x0, float z0, float x1, float z1,
                      float y0, float y1, int invisible)
 {

@@ -114,14 +114,6 @@ s32 g_NumChrSlots = 0;
 #ifdef GEVR
 s32 g_gevrMrRoomRendering = 0;
 int g_gevrMrRawGrips[2] = { 0, 0 };
-float g_gevrMrRawMove[2] = { 0.0f, 0.0f };
-float g_gevrMrRawAim[2] = { 0.0f, 0.0f };
-float g_gevrMrRawTurn = 0.0f;
-int g_gevrMrRawFire = 0;
-static s32 s_mrSlotEntity[VR_MR_ROOM_MAX_ACTORS];
-static s32 s_mrSlotRagdolled[VR_MR_ROOM_MAX_ACTORS];
-static s32 s_mrSlotDeathAnim[VR_MR_ROOM_MAX_ACTORS];
-static f32 s_mrSlotFlinch[VR_MR_ROOM_MAX_ACTORS];
 
 extern void gevrHouseFiguresTick(f32 dt);   /* gevr_house_figures.c */
 extern void gevrHouseFiguresHomeAll(void);
@@ -4570,240 +4562,13 @@ static void gevrMrWorldToView(const Mtxf *m, const f32 w[3], f32 out[3])
     out[2] = w[0] * m->m[0][2] + w[1] * m->m[1][2] + w[2] * m->m[2][2] + m->m[3][2];
 }
 
-/* Room-space flying hats & dropped guard weapons (rendered with GoldenEye's real 3D models) */
-#define MR_MAX_LOOSE_PROPS 8
-typedef struct MrLooseProp {
-    s32      active;
-    Model   *model;
-    ITEM_IDS weaponItem;
-    f32      pos[3];
-    f32      vel[3];
-    f32      yaw, pitch, roll;
-    f32      spinY, spinX;
-    f32      heightM;
-    f32      age;
-    s32      grounded;
-} MrLooseProp;
-
-static MrLooseProp s_mrHats[MR_MAX_LOOSE_PROPS];
-static MrLooseProp s_mrDrops[MR_MAX_LOOSE_PROPS];
-static u32         s_mrPoolSerial[24];
-static u8          s_mrPoolCount[24];
-static f32         s_mrPoolTimer[24];
-
-extern void gevrMrBloodReset(void);
-extern void gevrMrBloodSpawnHit(const f32 woundPlay[3], const f32 shotDirPlay[3], s32 hitpart);
-extern void gevrMrBloodSpawnPool(const f32 bodyPlay[3]);
-extern void gevrMrBloodTick(f32 dt);
-extern Gfx *gevrMrBloodRender(Gfx *gdl);
-
-static void gevrMrResetExtras(void)
-{
-    s32 i;
-    gevrMrBloodReset();
-    for (i = 0; i < MR_MAX_LOOSE_PROPS; i++)
-    {
-        s_mrHats[i].active = 0;
-        s_mrDrops[i].active = 0;
-    }
-    for (i = 0; i < 24; i++)
-    {
-        s_mrPoolSerial[i] = 0;
-        s_mrPoolCount[i] = 0;
-        s_mrPoolTimer[i] = 0.0f;
-    }
-}
-
-static void gevrMrApplyBloodStain(ChrRecord *chr, s32 hitpart)
-{
-    extern ModelNode *gevrWoundChest(ModelNode *node, s32 part);
-    ModelNode *node;
-    coord3d local;
-    if (chr == NULL || chr->model == NULL || chr->model->obj == NULL || chr->model->obj->RootNode == NULL)
-    {
-        return;
-    }
-    node = gevrWoundChest(chr->model->obj->RootNode, hitpart);
-    if (node == NULL)
-    {
-        hitpart = HIT_CHEST;
-        node = gevrWoundChest(chr->model->obj->RootNode, hitpart);
-    }
-    if (node != NULL && node->Data != NULL)
-    {
-        const struct bbox *box = &node->Data->BoundingBox.Bounds;
-        local.x = (box->xmin + box->xmax) * 0.5f;
-        local.y = (box->ymin + box->ymax) * 0.5f;
-        local.z = box->zmax;
-        chrCreateBloodStain(chr->model, hitpart, node, &local);
-        local.z = box->zmin;
-        chrCreateBloodStain(chr->model, hitpart, node, &local);
-    }
-}
-
-static struct ChrHitReaction *gevrMrFindHitReaction(s32 hitpart, s32 wantDeath)
-{
-    s32 pass;
-    for (pass = 0; pass < 3; pass++)
-    {
-        s32 want = (pass == 0 && hitpart > 0) ? hitpart : (pass == 1 ? HIT_CHEST : 7);
-        s32 ri;
-        for (ri = 0; g_HitReactionTable[ri].hitpart != -1; ri++)
-        {
-            if (g_HitReactionTable[ri].hitpart == want)
-            {
-                if (wantDeath && g_HitReactionTable[ri].deathAnims != NULL && g_HitReactionTable[ri].deathAnimCount > 0)
-                {
-                    return &g_HitReactionTable[ri];
-                }
-                if (!wantDeath && g_HitReactionTable[ri].flinchAnims != NULL && g_HitReactionTable[ri].flinchAnimCount > 0)
-                {
-                    return &g_HitReactionTable[ri];
-                }
-            }
-        }
-    }
-    return NULL;
-}
-
-static void gevrMrSpawnLooseProp(MrLooseProp *pool, Model *mdl, ITEM_IDS wepItem,
-                                 const f32 pos[3], const f32 vel[3], f32 yaw, f32 heightM, s32 isWeapon)
-{
-    s32 i, slot = 0;
-    f32 oldest = -1.0f;
-    if (mdl == NULL || mdl->obj == NULL) return;
-    for (i = 0; i < MR_MAX_LOOSE_PROPS; i++)
-    {
-        if (!pool[i].active) { slot = i; break; }
-        if (pool[i].age > oldest) { oldest = pool[i].age; slot = i; }
-    }
-    pool[slot].active = 1;
-    pool[slot].model = mdl;
-    pool[slot].weaponItem = wepItem;
-    pool[slot].pos[0] = pos[0]; pool[slot].pos[1] = pos[1]; pool[slot].pos[2] = pos[2];
-    pool[slot].vel[0] = vel[0]; pool[slot].vel[1] = vel[1]; pool[slot].vel[2] = vel[2];
-    pool[slot].yaw = yaw;
-    pool[slot].pitch = isWeapon ? 1.5707963f : 0.0f;
-    pool[slot].roll = 0.0f;
-    pool[slot].spinY = isWeapon ? 3.5f : 7.0f;
-    pool[slot].spinX = isWeapon ? 2.0f : 5.5f;
-    pool[slot].heightM = heightM > 0.05f ? heightM : 0.30f;
-    pool[slot].age = 0.0f;
-    pool[slot].grounded = 0;
-}
-
-static void gevrMrTickLooseProps(MrLooseProp *pool, f32 dt, f32 maxAge)
-{
-    s32 i;
-    for (i = 0; i < MR_MAX_LOOSE_PROPS; i++)
-    {
-        MrLooseProp *p = &pool[i];
-        if (!p->active) continue;
-        p->age += dt;
-        if (p->age > maxAge) { p->active = 0; continue; }
-        if (!p->grounded)
-        {
-            f32 supY;
-            p->vel[1] -= 9.8f * dt;
-            p->pos[0] += p->vel[0] * dt;
-            p->pos[1] += p->vel[1] * dt;
-            p->pos[2] += p->vel[2] * dt;
-            p->yaw   += p->spinY * dt;
-            p->pitch += p->spinX * dt;
-            vr_mr_scene_resolve_walls(p->pos, 0.03f, 0.06f);
-            supY = vr_mr_scene_support_y(p->pos[0], p->pos[2], p->pos[1] + 0.04f, 0.06f);
-            if (p->pos[1] <= supY + 0.008f && p->vel[1] <= 0.0f)
-            {
-                p->pos[1] = supY + 0.008f;
-                if (p->vel[1] < -1.1f)
-                {
-                    p->vel[0] *= 0.40f;
-                    p->vel[1] = -p->vel[1] * 0.28f;
-                    p->vel[2] *= 0.40f;
-                    p->spinY *= 0.5f;
-                    p->spinX *= 0.5f;
-                }
-                else
-                {
-                    p->vel[0] = p->vel[1] = p->vel[2] = 0.0f;
-                    p->grounded = 1;
-                    p->pitch = (p->weaponItem != 0) ? 1.5707963f : 0.0f;
-                    p->roll = 0.0f;
-                }
-            }
-        }
-    }
-}
-
-static Gfx *gevrMrRenderLooseProps(Gfx *gdl, MrLooseProp *pool)
-{
-    s32 i;
-    for (i = 0; i < MR_MAX_LOOSE_PROPS; i++)
-    {
-        MrLooseProp *p = &pool[i];
-        Mtxf mrToView, local, base;
-        ModelRenderData rd;
-        RenderPosView *origRP;
-        f32 unitsPerPlayM, cy, sy, cp, sp;
-        s32 r, c;
-        if (!p->active || p->model == NULL || p->model->obj == NULL) continue;
-        unitsPerPlayM = 180.0f / p->heightM;
-        if (!vr_mr_room_space_to_view_mtx(unitsPerPlayM, &mrToView.m[0][0])) continue;
-
-        cy = cosf(p->yaw); sy = sinf(p->yaw);
-        cp = cosf(p->pitch); sp = sinf(p->pitch);
-        /* Row-major local transform: pitch X then yaw Y + play-space translation */
-        local.m[0][0] = cy;        local.m[0][1] = 0.0f; local.m[0][2] = -sy;       local.m[0][3] = 0.0f;
-        local.m[1][0] = sy * sp;   local.m[1][1] = cp;   local.m[1][2] = cy * sp;   local.m[1][3] = 0.0f;
-        local.m[2][0] = sy * cp;   local.m[2][1] = -sp;  local.m[2][2] = cy * cp;   local.m[2][3] = 0.0f;
-        local.m[3][0] = p->pos[0] * unitsPerPlayM;
-        local.m[3][1] = p->pos[1] * unitsPerPlayM;
-        local.m[3][2] = p->pos[2] * unitsPerPlayM;
-        local.m[3][3] = 1.0f;
-
-        for (r = 0; r < 4; r++)
-        {
-            for (c = 0; c < 4; c++)
-            {
-                base.m[r][c] = local.m[r][0] * mrToView.m[0][c]
-                             + local.m[r][1] * mrToView.m[1][c]
-                             + local.m[r][2] * mrToView.m[2][c]
-                             + local.m[r][3] * mrToView.m[3][c];
-            }
-        }
-
-        origRP = p->model->render_pos;
-        rd = D_8002CC6C;
-        rd.basemtx = &base;
-        rd.mtxlist = dynAllocate(p->model->obj->numMatrices * sizeof(Mtxf));
-        if (rd.mtxlist == NULL) continue;
-        instcalcmatrices(&rd, p->model);
-        bondviewTransformManyPosToViewMatrix(p->model->render_pos, p->model->obj->numMatrices);
-
-        rd = D_8002CCBC;
-        rd.gdl = gdl;
-        rd.flags = 3;
-        rd.PropType = 7;
-        rd.envcolour.word = 0x5a000000u;
-        rd.fogcolour.word = 0xe6e6e600u;
-        subdraw(&rd, p->model);
-        gdl = rd.gdl;
-        p->model->render_pos = origRP;
-    }
-    return gdl;
-}
-
 void gevrMrRoomTick(void)
 {
     extern s32 g_gevrStereo;
     extern f32 D_800364CC;
-    extern ALBank *g_musicSfxBufferPtr;
     extern LEVELID bossGetStageNum(void);
-    extern ITEM_IDS getCurrentPlayerWeaponId(GUNHAND hand);
-    extern u16 bondwalkItemGetSound(ITEM_IDS item);
     extern s32 trigger_haptic_vibration_c(int hand_index, float amplitude, float duration);
     static s32 s_lastStage = -1;
-    static u32 s_hitSfxIdx = 0;
     static unsigned int s_lastClearCount = 0;
     const Mtxf *camMtx;
     s32 i, h, curStage;
@@ -4814,15 +4579,6 @@ void gevrMrRoomTick(void)
     {
         s_lastClearCount = clearCount;
         gevrHouseFiguresHomeAll();
-        gevrRagdollClearMrRoom();
-        gevrMrResetExtras();
-        for (i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++)
-        {
-            s_mrSlotEntity[i] = -1;
-            s_mrSlotRagdolled[i] = 0;
-            s_mrSlotDeathAnim[i] = 0;
-            s_mrSlotFlinch[i] = 0.0f;
-        }
     }
 
     extern _Bool netIsActive(void);
@@ -4833,22 +4589,17 @@ void gevrMrRoomTick(void)
         gevrHouseFiguresTick(g_GlobalTimerDelta / 60.0f);
         return;
     }
-    if (!g_gevrStereo || !vr_mr_active() || netIsActive() || vr_mr_is_read_only() || g_CurrentPlayer == NULL || g_CurrentPlayer->bonddead)
+    /* a pluck lands in the level's figure house (gevr_house_level.c: the scan, else the play
+     * area); a level without one (online, Horde, a house too big for the stage) plucks nothing */
+    extern int gevrHouseLevelFigures(void);
+    if (!g_gevrStereo || !vr_mr_active() || netIsActive() || !gevrHouseLevelFigures() || vr_mr_is_read_only()
+        || g_CurrentPlayer == NULL || g_CurrentPlayer->bonddead)
     {
         if (vr_mr_room_actor_count() > 0)
         {
             vr_mr_room_clear();
         }
         gevrHouseFiguresHomeAll();
-        gevrRagdollClearMrRoom();
-        gevrMrResetExtras();
-        for (i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++)
-        {
-            s_mrSlotEntity[i] = -1;
-            s_mrSlotRagdolled[i] = 0;
-            s_mrSlotDeathAnim[i] = 0;
-            s_mrSlotFlinch[i] = 0.0f;
-        }
         s_lastStage = -1;
         return;
     }
@@ -4858,15 +4609,6 @@ void gevrMrRoomTick(void)
     {
         vr_mr_room_clear();
         gevrHouseFiguresForget();
-        gevrRagdollClearMrRoom();
-        gevrMrResetExtras();
-        for (i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++)
-        {
-            s_mrSlotEntity[i] = -1;
-            s_mrSlotRagdolled[i] = 0;
-            s_mrSlotDeathAnim[i] = 0;
-            s_mrSlotFlinch[i] = 0.0f;
-        }
         s_lastStage = curStage;
     }
 
@@ -4921,85 +4663,10 @@ void gevrMrRoomTick(void)
     if (dt < 0.004f) dt = 0.004f;
     if (dt > 0.05f)  dt = 0.05f;
 
-    /* Sync each plucked guard's real equipped weapon fire rate, burst profile & mag size
-     * from GoldenEye's weapon stats (AK-47/SMGs fire rapid bursts & reload when dry). */
-    for (i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++)
-    {
-        GevrMrRoomActor actor;
-        if (!vr_mr_room_get_actor(i, &actor) || actor.isBond)
-        {
-            continue;
-        }
-        if (actor.entityId >= 1 && g_ChrSlots != NULL && actor.entityId <= g_NumChrSlots)
-        {
-            ChrRecord *gc = &g_ChrSlots[actor.entityId - 1];
-            ITEM_IDS item = ITEM_AK47;
-            WeaponStats *ws;
-            s32 magSize = 30;
-            s8 autoRate;
-            if (gc->weapons_held[GUNRIGHT] != NULL && gc->weapons_held[GUNRIGHT]->weapon != NULL)
-            {
-                item = gc->weapons_held[GUNRIGHT]->weapon->weaponnum;
-            }
-            ws = get_ptr_item_statistics(item);
-            if (ws != NULL && ws->MagSize > 0) magSize = (s32)ws->MagSize;
-            autoRate = bondwalkItemGetAutomaticFiringRate(item);
-            if (autoRate > 0)
-            {
-                f32 interval = (f32)autoRate / 60.0f;
-                if (interval < 0.075f) interval = 0.075f;
-                if (interval > 0.25f)  interval = 0.25f;
-                vr_mr_room_set_guard_weapon(i, 1, interval, 3, 6, 0.95f, magSize);
-            }
-            else if (bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_ONLY_1_HANDED))
-            {
-                vr_mr_room_set_guard_weapon(i, 0, 0.28f, 1, 2, 1.05f, magSize);
-            }
-            else
-            {
-                vr_mr_room_set_guard_weapon(i, 0, 0.45f, 1, 1, 1.35f, magSize);
-            }
-        }
-    }
-
-    vr_mr_pluck_set_aim(g_gevrMrRawAim[0], g_gevrMrRawAim[1]);
-    /* Pass fireBtn=0 here: Bond's real gun system (gun.c/chrprop.c) drives real ammo,
-     * reloads, fire rate, SFX, and calls vr_mr_room_bond_fire_shot() on each real round! */
-    vr_mr_pluck_input(g_gevrMrRawGrips[0], g_gevrMrRawGrips[1],
-                      g_gevrMrRawMove[0], g_gevrMrRawMove[1],
-                      g_gevrMrRawTurn, 0, dt);
-    gevrHouseFiguresTick(dt);   /* landed guards into the room's house, on their own AI */
-
-    /* Tick room-space blood puffs/splats, flying hats, and dropped weapon pickups */
-    gevrMrBloodTick(dt);
-    gevrMrTickLooseProps(s_mrHats,  dt, 14.0f);
-    gevrMrTickLooseProps(s_mrDrops, dt, 25.0f);
-
-    /* Bleed growing Blood Patch pools right underneath resting MR Jolt ragdolls */
-    for (i = 0; i < 24; i++)
-    {
-        f32 restPos[3];
-        u32 serial = 0;
-        if (gevrRagdollMrRoomRestPos(i, restPos, &serial))
-        {
-            if (s_mrPoolSerial[i] != serial)
-            {
-                s_mrPoolSerial[i] = serial;
-                s_mrPoolCount[i] = 0;
-                s_mrPoolTimer[i] = 0.0f;
-            }
-            if (s_mrPoolCount[i] < 4)
-            {
-                s_mrPoolTimer[i] -= dt;
-                if (s_mrPoolTimer[i] <= 0.0f)
-                {
-                    gevrMrBloodSpawnPool(restPos);
-                    s_mrPoolCount[i]++;
-                    s_mrPoolTimer[i] = 0.55f;
-                }
-            }
-        }
-    }
+    /* the hands pluck, hold and let go; a figure let go over the floor lands in the room's house
+     * and plays on there with the game's own AI (gevr_house_figures.c) */
+    vr_mr_pluck_input(g_gevrMrRawGrips[0], g_gevrMrRawGrips[1], dt);
+    gevrHouseFiguresTick(dt);
 
     for (h = 0; h < 2; h++)
     {
@@ -5009,158 +4676,12 @@ void gevrMrRoomTick(void)
             trigger_haptic_vibration_c(h, amp, dur);
         }
     }
-
-    for (i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++)
-    {
-        GevrMrRoomActor actor;
-        ChrRecord *actorChr = NULL;
-        ITEM_IDS guardItem = ITEM_AK47;
-        if (!vr_mr_room_get_actor(i, &actor))
-        {
-            continue;
-        }
-        if (actor.isBond && g_CurrentPlayer->prop != NULL)
-        {
-            actorChr = g_CurrentPlayer->prop->chr;
-        }
-        else if (!actor.isBond && actor.entityId >= 1 && g_ChrSlots != NULL && actor.entityId <= g_NumChrSlots)
-        {
-            actorChr = &g_ChrSlots[actor.entityId - 1];
-            if (actorChr->weapons_held[GUNRIGHT] != NULL && actorChr->weapons_held[GUNRIGHT]->weapon != NULL)
-            {
-                guardItem = actorChr->weapons_held[GUNRIGHT]->weapon->weaponnum;
-            }
-        }
-
-        /* Plucked guards play their equipped weapon's gunshot SFX; Bond's real gun plays its own. */
-        if (!actor.isBond && actor.firing)
-        {
-            u16 sfx = bondwalkItemGetSound(guardItem);
-            if (sfx != 0)
-            {
-                sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, sfx, NULL);
-            }
-        }
-        if (!actor.isBond && actor.justReloaded)
-        {
-            sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, EMPTY_GUN_FIRE_SFX, NULL);
-        }
-        if (!actor.isBond && actor.justHitBond && !g_CurrentPlayer->bonddead)
-        {
-            extern void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 playerid, s32 affects_armor);
-            f32 dmg = gunItemGetDestructionAmount(guardItem) * 0.22f;
-            if (dmg < 0.14f) dmg = 0.14f;
-            if (dmg > 0.85f) dmg = 0.85f;
-            record_damage_kills(dmg, actor.hitBondDir[0], actor.hitBondDir[2], -1, TRUE);
-            if (g_CurrentPlayer->bonddead)
-            {
-                vr_mr_room_kill_bond();
-            }
-        }
-        if (actor.justDamaged)
-        {
-            s32 hp = (actor.lastHitPart > 0) ? actor.lastHitPart : HIT_CHEST;
-            s16 yelp = (s16)(GET_HIT_MALE0_SFX + (s_hitSfxIdx++ % 5U));
-            sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, yelp, NULL);
-            if (actorChr != NULL)
-            {
-                ITEM_IDS hitWep = actor.isBond ? ITEM_AK47 : getCurrentPlayerWeaponId(GUNRIGHT);
-                if (actorChr->prop != NULL)
-                {
-                    recall_joy2_hits_edit_detail_edit_flag(hitWep, actorChr->prop, -1);
-                }
-                gevrMrApplyBloodStain(actorChr, hp);
-            }
-            gevrMrBloodSpawnHit(actor.woundPos, actor.shotDir, hp);
-        }
-        if (!actor.isBond && actor.justLostHat && actorChr != NULL
-            && actorChr->handle_positiondata_hat != NULL
-            && actorChr->handle_positiondata_hat->obj != NULL
-            && actorChr->handle_positiondata_hat->obj->model != NULL)
-        {
-            f32 hPos[3], hVel[3];
-            hPos[0] = actor.pos[0];
-            hPos[1] = actor.pos[1] + actor.heightM * 0.92f;
-            hPos[2] = actor.pos[2];
-            hVel[0] = actor.shotDir[0] * 1.15f;
-            hVel[1] = 1.65f;
-            hVel[2] = actor.shotDir[2] * 1.15f;
-            gevrMrSpawnLooseProp(s_mrHats, actorChr->handle_positiondata_hat->obj->model, 0,
-                                 hPos, hVel, actor.yaw, actor.heightM, 0);
-        }
-        if (actor.justDied)
-        {
-            s16 thud = (s16)(0x7B + (s_hitSfxIdx++ % 4U));
-            sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, thud, NULL);
-            gevrMrBloodSpawnPool(actor.pos);
-            /* Drop the guard's real 3D weapon onto your physical desk/floor as a real ammo pickup! */
-            if (!actor.isBond && actorChr != NULL
-                && actorChr->weapons_held[GUNRIGHT] != NULL
-                && actorChr->weapons_held[GUNRIGHT]->obj != NULL
-                && actorChr->weapons_held[GUNRIGHT]->obj->model != NULL)
-            {
-                f32 wPos[3], wVel[3];
-                wPos[0] = actor.pos[0];
-                wPos[1] = actor.pos[1] + actor.heightM * 0.55f;
-                wPos[2] = actor.pos[2];
-                wVel[0] = actor.shotDir[0] * 0.45f + 0.25f;
-                wVel[1] = 1.15f;
-                wVel[2] = actor.shotDir[2] * 0.45f;
-                gevrMrSpawnLooseProp(s_mrDrops, actorChr->weapons_held[GUNRIGHT]->obj->model, guardItem,
-                                     wPos, wVel, actor.yaw, actor.heightM, 1);
-            }
-        }
-        /* Check if plucked Bond walks over any dropped guard weapon to collect real ammo! */
-        if (actor.isBond && actor.state == VR_MR_ROOM_ACTOR_GROUND)
-        {
-            s32 d;
-            for (d = 0; d < MR_MAX_LOOSE_PROPS; d++)
-            {
-                MrLooseProp *dp = &s_mrDrops[d];
-                f32 dx, dy, dz;
-                if (!dp->active || dp->age < 0.35f) continue;
-                dx = dp->pos[0] - actor.pos[0];
-                dy = dp->pos[1] - actor.pos[1];
-                dz = dp->pos[2] - actor.pos[2];
-                if (dx * dx + dz * dz < 0.18f * 0.18f && dy > -0.15f && dy < 0.30f)
-                {
-                    extern s32 get_ammo_type_for_weapon(ITEM_IDS item);
-                    extern s32 check_cur_player_ammo_amount_in_inventory(s32 ammo_type);
-                    extern s32 get_max_ammo_for_type(s32 ammo_type);
-                    extern void give_cur_player_ammo(s32 ammo_type, s32 ammo_amount);
-                    extern void display_text_when_ammo_collected(s32 ammo_type, s32 amount);
-                    s32 ammoType = get_ammo_type_for_weapon(dp->weaponItem);
-                    if (ammoType > 0)
-                    {
-                        WeaponStats *ws = get_ptr_item_statistics(dp->weaponItem);
-                        s32 pickupQty = (ws != NULL && ws->MagSize > 0) ? ((s32)ws->MagSize / 2) : 10;
-                        s32 held = check_cur_player_ammo_amount_in_inventory(ammoType);
-                        s32 maxA = get_max_ammo_for_type(ammoType);
-                        if (pickupQty < 4) pickupQty = 4;
-                        if (held < maxA)
-                        {
-                            give_cur_player_ammo(ammoType, held + pickupQty);
-                            display_text_when_ammo_collected(ammoType, pickupQty);
-                            sndPlaySfx((struct ALBankAlt_s *) g_musicSfxBufferPtr, PICKUP_AMMO_SFX, NULL);
-                            dp->active = 0;
-                        }
-                    }
-                    else
-                    {
-                        dp->active = 0;
-                    }
-                }
-            }
-        }
-    }
 }
 
 Gfx *gevrMrRoomRender(Gfx *gdl)
 {
     extern s32 g_gevrStereo;
     extern Gfx *gevrMrRenderOffHand(Gfx *gdl);
-    extern struct weapon_firing_animation_table *gevrPlayerBodyChooseAnim(struct player *pl, ChrRecord *chr, s32 crouchpos);
-    extern ITEM_IDS getCurrentPlayerWeaponId(GUNHAND hand);
     s32 slot;
     s32 actorCount;
 
@@ -5185,7 +4706,7 @@ Gfx *gevrMrRoomRender(Gfx *gdl)
         Mtxf roomBase;
         ModelRenderData renderdata;
         coord3d origOff, roomOff;
-        f32 origRotY, feetOffset, roomRotY = 0.0f;
+        f32 origRotY, feetOffset;
         RenderPosView *origRenderPos;
         RenderPosView *origRightRP = NULL;
         RenderPosView *origLeftRP  = NULL;
@@ -5194,31 +4715,8 @@ Gfx *gevrMrRoomRender(Gfx *gdl)
         u8 origFade;
         u32 origChrFlags;
         rgba_u8 origShade;
-        s32 animTicks = (g_ClockTimer > 0) ? g_ClockTimer : 1;
-        f32 dt = g_GlobalTimerDelta / 60.0f;
-        if (dt < 0.004f) dt = 0.004f;
-        if (dt > 0.05f)  dt = 0.05f;
 
         if (!vr_mr_room_get_actor(slot, &actor))
-        {
-            s_mrSlotEntity[slot] = -1;
-            s_mrSlotRagdolled[slot] = 0;
-            s_mrSlotDeathAnim[slot] = 0;
-            s_mrSlotFlinch[slot] = 0.0f;
-            continue;
-        }
-
-        if (s_mrSlotEntity[slot] != actor.entityId ||
-            (actor.state != VR_MR_ROOM_ACTOR_DEAD && (s_mrSlotRagdolled[slot] || s_mrSlotDeathAnim[slot])))
-        {
-            s_mrSlotEntity[slot] = actor.entityId;
-            s_mrSlotRagdolled[slot] = 0;
-            s_mrSlotDeathAnim[slot] = 0;
-            s_mrSlotFlinch[slot] = 0.0f;
-        }
-
-        /* Once a dead plucked actor has handed off to a live Jolt ragdoll, skip the static mesh. */
-        if (s_mrSlotRagdolled[slot])
         {
             continue;
         }
@@ -5267,250 +4765,12 @@ Gfx *gevrMrRoomRender(Gfx *gdl)
         {
             origLeftRP = chr->weapons_held[GUNLEFT]->obj->model->render_pos;
         }
-        if (!actor.hatShotOff && chr->handle_positiondata_hat != NULL && chr->handle_positiondata_hat->obj != NULL
+        if (chr->handle_positiondata_hat != NULL && chr->handle_positiondata_hat->obj != NULL
             && chr->handle_positiondata_hat->obj->model != NULL)
         {
             origHatRP = chr->handle_positiondata_hat->obj->model->render_pos;
         }
 
-        /* Reuse GoldenEye's REAL native animation state machines & Jolt ragdolls! A figure
-         * on its own AI (actor.real) is already animated by its chrTick. */
-        if (ptr_animation_table != NULL && !actor.real)
-        {
-            if (actor.isBond)
-            {
-                /* Keep Bond's real 3D held weapons synced with his currently equipped items
-                 * (playerTick yields while Bond is plucked, so mirror chrTick's weapon GC + equip). */
-                extern void sub_GAME_7F09B398(enum GUNHAND hand);
-                s32 wh;
-                for (wh = 0; wh < 2; wh++)
-                {
-                    ITEM_IDS curItem = getCurrentPlayerWeaponId((enum GUNHAND)wh);
-                    PropRecord *wp = chr->weapons_held[wh];
-                    if (wp != NULL && wp->obj != NULL)
-                    {
-                        s32 stale = (wp->obj->runtime_bitflags & RUNTIMEBITFLAG_REMOVE) != 0;
-                        if (!stale && wp->weapon != NULL && wp->weapon->weaponnum != curItem)
-                        {
-                            stale = 1;
-                        }
-                        if (stale)
-                        {
-                            objFreePermanently(wp->obj, 1);
-                            chr->weapons_held[wh] = NULL;
-                            if (wh == GUNRIGHT) origRightRP = NULL;
-                            else origLeftRP = NULL;
-                        }
-                    }
-                    if (chr->weapons_held[wh] == NULL)
-                    {
-                        sub_GAME_7F09B398((enum GUNHAND)wh);
-                        if (chr->weapons_held[wh] != NULL && chr->weapons_held[wh]->obj != NULL
-                            && chr->weapons_held[wh]->obj->model != NULL)
-                        {
-                            if (wh == GUNRIGHT) origRightRP = chr->weapons_held[wh]->obj->model->render_pos;
-                            else origLeftRP = chr->weapons_held[wh]->obj->model->render_pos;
-                        }
-                    }
-                }
-
-                /* Plucked Bond: run GoldenEye's real gevrPlayerBodyChooseAnim (handles 1H/2H/dual
-                 * weapons, unarmed, walk/run/strafe/backpedal, aiming shoulders & recoil!). */
-                struct player *pl = g_CurrentPlayer;
-                f32 savedFwd = pl->speedforwards;
-                f32 savedSide = pl->speedsideways;
-                f32 savedTheta = pl->speedtheta;
-                f32 saved2A08 = pl->field_2A08;
-                f32 saved2A0C = pl->field_2A0C;
-                s32 savedDead = pl->bonddead;
-                s32 savedHeadAnim = pl->headanim;
-                struct weapon_firing_animation_table *ft;
-
-                pl->speedforwards = actor.moveFwd;
-                pl->speedsideways = actor.moveSide;
-                pl->speedtheta = 0.0f;
-                pl->field_2A08 = 0.0f;
-                pl->field_2A0C = 0.0f;
-                pl->bonddead = (actor.state == VR_MR_ROOM_ACTOR_DEAD) ? TRUE : FALSE;
-                pl->headanim = (actor.moveSpeed >= 0.45f) ? 1 : 0;
-
-                ft = gevrPlayerBodyChooseAnim(pl, chr, 2);
-                chr->actiontype = ACT_BONDMULTI;
-                chr->act_bondmulti.unk2c = (f32 *)ft;
-                chrUpdateAimProperties(chr);
-                /* Drive GoldenEye's REAL barrel muzzle flash directly from Bond's real gun state! */
-                chrSetFiring(chr, GUNRIGHT, pl->hands[GUNRIGHT].field_87D);
-                chrSetFiring(chr, GUNLEFT,  pl->hands[GUNLEFT].field_87D);
-                modelTickAnim(model, animTicks, 0);
-                roomRotY = (pl->field_1280 * M_TAU_F) / 360.0f;
-
-                pl->speedforwards = savedFwd;
-                pl->speedsideways = savedSide;
-                pl->speedtheta = savedTheta;
-                pl->field_2A08 = saved2A08;
-                pl->field_2A0C = saved2A0C;
-                pl->bonddead = savedDead;
-                pl->headanim = savedHeadAnim;
-            }
-            else if (actor.state == VR_MR_ROOM_ACTOR_DEAD)
-            {
-                /* Plucked Guard died: spawn a REAL Jolt Physics ragdoll on the scanned room
-                 * furniture/floor/walls (or play GoldenEye's real motion-captured death
-                 * animation from g_HitReactionTable when VrRagdolls is off!). */
-                chrSetFiring(chr, GUNRIGHT, 0);
-                chrSetFiring(chr, GUNLEFT, 0);
-                if (!s_mrSlotRagdolled[slot] && !s_mrSlotDeathAnim[slot])
-                {
-                    ITEM_IDS wep = getCurrentPlayerWeaponId(GUNRIGHT);
-                    s32 hitPart = (actor.lastHitPart > 0) ? actor.lastHitPart : HIT_CHEST;
-                    if (gevrRagdollCaptureMrRoom(chr, actor.pos, actor.yaw, actor.heightM, actor.shotDir, (int)wep, hitPart))
-                    {
-                        s_mrSlotRagdolled[slot] = 1;
-                        setsuboffset(model, &origOff);
-                        setsubroty(model, origRotY);
-                        model->render_pos = origRenderPos;
-                        chr->field_20     = origField20;
-                        chr->fadealpha    = origFade;
-                        chr->chrflags     = origChrFlags;
-                        chr->shadecol     = origShade;
-                        continue;
-                    }
-                    else
-                    {
-                        /* Fallback when VrRagdolls is off: real hit-part GoldenEye death animation */
-                        struct ChrHitReaction *hr = gevrMrFindHitReaction(hitPart, 1);
-                        struct StruckAnim *da = NULL;
-                        if (hr != NULL && hr->deathAnims != NULL && hr->deathAnimCount > 0)
-                        {
-                            u32 pick = randomGetNext() % (u32)hr->deathAnimCount;
-                            da = &hr->deathAnims[pick];
-                        }
-                        if (da != NULL && da->struck_anim != NULL)
-                        {
-                            modelSetAnimationWithMerge(model, da->struck_anim, da->flip, 0.0f, da->speed, 12.0f, TRUE);
-                            if (da->endframe >= 0.0f)
-                            {
-                                modelSetAnimEndFrame(model, da->endframe);
-                            }
-                        }
-                        s_mrSlotDeathAnim[slot] = 1;
-                    }
-                }
-                modelTickAnim(model, animTicks, 0);
-            }
-            else
-            {
-                /* Living Plucked Guard: real GoldenEye body-part flinches, combat dive rolls,
-                 * kneeling & standing weapon-specific firing stances, 2H/1H running, & reloads. */
-                s32 twoHanded = FALSE;
-                if (chr->weapons_held[GUNRIGHT] != NULL && chr->weapons_held[GUNRIGHT]->weapon != NULL)
-                {
-                    twoHanded = bondwalkItemCheckBitflags(chr->weapons_held[GUNRIGHT]->weapon->weaponnum, WEAPONSTATBITFLAG_ONLY_1_HANDED) == 0;
-                }
-                if (actor.justDamaged)
-                {
-                    struct ChrHitReaction *hr = gevrMrFindHitReaction(actor.lastHitPart, 0);
-                    struct StruckAnim *fa = NULL;
-                    if (hr != NULL && hr->flinchAnims != NULL && hr->flinchAnimCount > 0)
-                    {
-                        u32 pick = randomGetNext() % (u32)hr->flinchAnimCount;
-                        fa = &hr->flinchAnims[pick];
-                    }
-                    if (fa != NULL && fa->struck_anim != NULL)
-                    {
-                        modelSetAnimationWithMerge(model, fa->struck_anim, fa->flip, 0.0f, fa->speed, 12.0f, TRUE);
-                        if (fa->endframe >= 0.0f)
-                        {
-                            modelSetAnimEndFrame(model, fa->endframe);
-                        }
-                        s_mrSlotFlinch[slot] = 0.45f;
-                    }
-                }
-
-                if (s_mrSlotFlinch[slot] > 0.0f)
-                {
-                    s_mrSlotFlinch[slot] -= dt;
-                    chrSetFiring(chr, GUNRIGHT, 0);
-                    modelTickAnim(model, animTicks, 0);
-                }
-                else if (actor.guardAction == VR_MR_GUARD_ACT_ROLL_LEFT || actor.guardAction == VR_MR_GUARD_ACT_ROLL_RIGHT)
-                {
-                    struct weapon_firing_animation_table *ft = (actor.guardAction == VR_MR_GUARD_ACT_ROLL_LEFT)
-                        ? &D_80030078[0] : &D_80030078[1];
-                    ModelAnimation *wantAnim = (ModelAnimation *)ft->anim.anim;
-                    chr->aimendrshoulder = 0.0f;
-                    chr->aimendlshoulder = 0.0f;
-                    chr->aimendback = 0.0f;
-                    chr->aimendcount = 8;
-                    chrUpdateAimProperties(chr);
-                    if (wantAnim != NULL && objecthandlerGetModelAnim(model) != wantAnim)
-                    {
-                        modelSetAnimationWithMerge(model, wantAnim, 0, 0.0f, 0.7f, 10.0f, TRUE);
-                    }
-                    chrSetFiring(chr, GUNRIGHT, 0);
-                    modelTickAnim(model, animTicks, 0);
-                }
-                else if (actor.guardAction == VR_MR_GUARD_ACT_FIRE_CROUCH || actor.guardAction == VR_MR_GUARD_ACT_FIRE_STAND || actor.fireAnim > 0.0f)
-                {
-                    s32 crouched = (actor.guardAction == VR_MR_GUARD_ACT_FIRE_CROUCH);
-                    struct weapon_firing_animation_table *ft = crouched
-                        ? (twoHanded ? &crouched_rifle_firing_animation_group1[0] : &crouched_pistol_firing_animation_group1[0])
-                        : (twoHanded ? &rifle_firing_animation_group1[0]         : &pistol_firing_animation_group1[0]);
-                    ModelAnimation *wantAnim = (ModelAnimation *)ft->anim.anim;
-                    chr->hidden &= ~CHRHIDDEN_0400;
-                    chrlvUpdateAimendbackShoulders(chr, ft, 0, 1, 0.0f);
-                    chr->aimendcount = 6;
-                    chrUpdateAimProperties(chr);
-                    if (wantAnim != NULL && objecthandlerGetModelAnim(model) != wantAnim)
-                    {
-                        f32 startF = (ft->start_frame > 0.0f) ? ft->start_frame : 0.0f;
-                        modelSetAnimationWithMerge(model, wantAnim, 0, startF, 0.5f, 8.0f, TRUE);
-                    }
-                    else if (wantAnim != NULL && actor.firing && !twoHanded)
-                    {
-                        f32 startF = (ft->start_frame > 0.0f) ? ft->start_frame : 0.0f;
-                        modelSetAnimationWithMerge(model, wantAnim, 0, startF, 0.5f, 3.0f, TRUE);
-                    }
-                    chrSetFiring(chr, GUNRIGHT, (actor.firing || actor.fireAnim > 0.22f) ? 1 : 0);
-                    modelTickAnim(model, animTicks, 0);
-                }
-                else if (actor.moveSpeed > 0.1f && actor.guardAction != VR_MR_GUARD_ACT_RELOAD)
-                {
-                    ModelAnimation *wantAnim = twoHanded
-                        ? (ModelAnimation *)D_80030660[1].anim.anim
-                        : (ModelAnimation *)&ptr_animation_table->data[(uintptr_t)&ANIM_DATA_running_one_handed_weapon];
-                    chr->aimendrshoulder = 0.0f;
-                    chr->aimendlshoulder = 0.0f;
-                    chr->aimendback = 0.0f;
-                    chr->aimendcount = 8;
-                    chrUpdateAimProperties(chr);
-                    if (wantAnim != NULL && objecthandlerGetModelAnim(model) != wantAnim)
-                    {
-                        modelSetAnimationWithMerge(model, wantAnim, 0, 0.0f, 0.5f, 12.0f, TRUE);
-                    }
-                    chrSetFiring(chr, GUNRIGHT, 0);
-                    modelTickAnim(model, animTicks, 0);
-                }
-                else
-                {
-                    ModelAnimation *wantAnim = (ModelAnimation *)&ptr_animation_table->data[(uintptr_t)&ANIM_DATA_idle];
-                    chr->aimendrshoulder = 0.0f;
-                    chr->aimendlshoulder = 0.0f;
-                    chr->aimendback = 0.0f;
-                    chr->aimendcount = 8;
-                    chrUpdateAimProperties(chr);
-                    if (objecthandlerGetModelAnim(model) != wantAnim)
-                    {
-                        modelSetAnimationWithMerge(model, wantAnim, 0, 0.0f, 0.5f, 12.0f, TRUE);
-                    }
-                    chrSetFiring(chr, GUNRIGHT, 0);
-                    if (g_GlobalTimer & 1)
-                    {
-                        modelTickAnim(model, 1, 0);
-                    }
-                }
-            }
-        }
 
         feetOffset = origOff.y - chr->ground;
         if (feetOffset < 55.0f || feetOffset > 130.0f)
@@ -5522,7 +4782,7 @@ Gfx *gevrMrRoomRender(Gfx *gdl)
         roomOff.y = feetOffset;
         roomOff.z = 0.0f;
         setsuboffset(model, &roomOff);
-        setsubroty(model, roomRotY);
+        setsubroty(model, 0.0f);   /* the room's matrix turns him (vr_mr_room_actor_view_mtx) */
 
         /* Align GoldenEye's native depth-tested character shadow right at y=0 under
          * the soles of the boots when grounded, and hide it while held/falling/dead. */
@@ -5550,16 +4810,6 @@ Gfx *gevrMrRoomRender(Gfx *gdl)
         chr->shadecol.b = 230;
         chr->shadecol.a = 0;
 
-        if (actor.state == VR_MR_ROOM_ACTOR_DEAD && actor.deadTimer > 7.0f)
-        {
-            f32 alpha = 1.0f - (actor.deadTimer - 7.0f) / 2.0f;
-            if (alpha < 0.0f) alpha = 0.0f;
-            chr->fadealpha = (u8)(alpha * 255.0f);
-        }
-        else
-        {
-            chr->fadealpha = 0xFF;
-        }
         chr->chrflags &= ~CHRFLAG_HIDDEN;
         if (actor.state == VR_MR_ROOM_ACTOR_GROUND)
         {
@@ -5574,24 +4824,8 @@ Gfx *gevrMrRoomRender(Gfx *gdl)
         chrRenderHeldWeapon(prop, GUNRIGHT, (Gfx **)(&chr->field_20));
         chrRenderHeldWeapon(prop, GUNLEFT,  (Gfx **)(&chr->field_20));
 
-        /* Capture real 3D gun barrel muzzle tip from the animated weapon matrix so room
-         * shot tracers originate straight out of the barrel instead of the chest. */
-        if (chr->weapons_held[GUNRIGHT] != NULL && chr->weapons_held[GUNRIGHT]->obj != NULL
-            && chr->weapons_held[GUNRIGHT]->obj->model != NULL
-            && chr->weapons_held[GUNRIGHT]->obj->model->render_pos != NULL)
-        {
-            const Mtxf *wm = &chr->weapons_held[GUNRIGHT]->obj->model->render_pos[0].pos;
-            f32 mv[3], mp[3];
-            mv[0] = wm->m[3][0] + wm->m[2][0] * 14.0f;
-            mv[1] = wm->m[3][1] + wm->m[2][1] * 14.0f;
-            mv[2] = wm->m[3][2] + wm->m[2][2] * 14.0f;
-            if (vr_mr_view_to_play(mv, mp))
-            {
-                vr_mr_room_set_muzzle(slot, mp);
-            }
-        }
 
-        if (!actor.hatShotOff && chr->handle_positiondata_hat != NULL && chr->handle_positiondata_hat->obj != NULL
+        if (chr->handle_positiondata_hat != NULL && chr->handle_positiondata_hat->obj != NULL
             && chr->handle_positiondata_hat->obj->model != NULL)
         {
             Model *hatmodel = chr->handle_positiondata_hat->obj->model;
@@ -5634,19 +4868,12 @@ Gfx *gevrMrRoomRender(Gfx *gdl)
         {
             chr->weapons_held[GUNLEFT]->obj->model->render_pos = origLeftRP;
         }
-        if (!actor.hatShotOff && chr->handle_positiondata_hat != NULL && chr->handle_positiondata_hat->obj != NULL
+        if (chr->handle_positiondata_hat != NULL && chr->handle_positiondata_hat->obj != NULL
             && chr->handle_positiondata_hat->obj->model != NULL)
         {
             chr->handle_positiondata_hat->obj->model->render_pos = origHatRP;
         }
     }
-
-    /* Render real GoldenEye blood splats/pools/puffs, knocked-off 3D hats, dropped 3D weapons,
-     * and live Jolt Physics ragdolls on your physical furniture/floor! */
-    gdl = gevrMrBloodRender(gdl);
-    gdl = gevrMrRenderLooseProps(gdl, s_mrHats);
-    gdl = gevrMrRenderLooseProps(gdl, s_mrDrops);
-    gdl = gevrRagdollRenderMrRoom(gdl);
 
     g_gevrMrRoomRendering = 0;
     /* Render James Bond's real 3D left hand at the user's physical off-hand pose */

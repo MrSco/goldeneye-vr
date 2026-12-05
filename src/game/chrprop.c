@@ -1649,22 +1649,6 @@ void chraiDefaultWeaponFireHandler(s32 hand)
     hittile = 0;
     gotbghit = 0;
     bestroom = 0;
-#ifdef GEVR
-    /* When Bond is plucked out into MR room space, route GoldenEye's real gun shots
-     * (after real ammo, reload, fire-rate, SFX, and muzzle flash) into room combat! */
-    {
-        extern int vr_mr_room_bond_active(void);
-        extern void vr_mr_room_bond_fire_shot(float damage);
-        if (vr_mr_room_bond_active())
-        {
-            ITEM_IDS wep = getCurrentPlayerWeaponId(hand);
-            f32 dmg = gunItemGetDestructionAmount(wep) * 28.0f;
-            if (dmg < 18.0f) dmg = 18.0f;
-            vr_mr_room_bond_fire_shot(dmg);
-            return;
-        }
-    }
-#endif
     playerprop = getCurrentPlayerProp();
     fromtile = playerprop->stan;
     numhits = 0;
