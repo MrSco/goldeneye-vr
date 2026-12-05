@@ -399,6 +399,7 @@ void frontPanelChosenSound(void);
 #define FRONT_HIT_VIEW  1006   /* the FACE page's figure (a press there turns it) */
 #define FRONT_HIT_ROW   2000   /* + a Handicap entry */
 #define FRONT_HIT_TEAM  3000   /* + 0 Red, 1 Blue, 2 neither */
+#define FRONT_HIT_STEP  4000   /* + 2 * a folder row: its "< 88 >" value's left half; + 1 its right */
 s32 frontPanelPointer(s32 slot, s32 *id, s32 *click);
 typedef struct {
     const char *name;
@@ -453,6 +454,8 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
  * page's figure stands where it goes) */
 void frontFolderInfoBefore(s32 right);
 void frontFolderUnnumbered(void);
+/* the next page's rows end at right (their pointer's hits too): a box beside them */
+void frontFolderRowsBefore(s32 right);
 /* a page of portraits on the folder (GE32's HEAD and OUTFIT pages): chrs[i] pictures entry i,
  * chosen has the band under it, label is the info line's; the pointer's hits FRONT_HIT_ROW + i,
  * FRONT_HIT_DOWN on "More" */
@@ -463,10 +466,16 @@ Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 
 void frontLookPreviewFree(void);
 void frontLookPreviewInput(void);
 void frontLookPreviewPhotos(s32 seat);   /* the preview wears seat's photos (-1: none) */
+/* the line-up's: the preview held still, turned degrees from facing the player, its head framed (on 0) */
+void frontLookPreviewHold(s32 on, f32 degrees);
 /* the FACE page's photos (6b): a kept picture drawn (gevr_photo.h's stand-ins), the line-up page */
 Gfx *frontPhotoDraw(Gfx *DL, s32 which, s32 l, s32 t, s32 r, s32 b, f32 u0, f32 v0, f32 u1, f32 v1, s32 shade);
-void frontPhotoLineupInput(void);
-Gfx *frontPhotoLineupDraw(Gfx *DL, s32 l, s32 t, s32 r, s32 b, s32 side);
+/* the line-up's tick: marking, 1 when a point is placed (u, v: 0..1 of the box); else the
+ * stick, a drag and L, R move and size the picture (0) */
+s32 frontPhotoLineupInput(s32 marking, f32 *u, f32 *v);
+/* its box: the cut's view and the points' crosses; next: the point being marked, -1 none */
+Gfx *frontPhotoLineupDraw(Gfx *DL, s32 l, s32 t, s32 r, s32 b, s32 side, s32 next);
+void frontPhotoLineupMarkStart(void);
 /* The Multiplayer folder (gevr_online.c): what its tick hands front.c */
 enum {
     GEVR_MPFOLDER_OUT = -1,   /* PREVIOUS out of Multiplayer: the mode select */

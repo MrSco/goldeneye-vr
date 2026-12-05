@@ -108,8 +108,8 @@ extern unsigned VrMpFavSets;             /* the favorite weapon sets, a bit each
  * screen (couch) or online */
 enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_LAN, ONLINE_ADDRESS,
        ONLINE_PICK, ONLINE_COOP, ONLINE_NAMES, ONLINE_HOSTING, ONLINE_PLAYERS, ONLINE_PRACTICE, ONLINE_CHEATS,
-       ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_PHOTO, ONLINE_FAVORITES, ONLINE_SHEETS };
-enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST };
+       ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_PHOTO, ONLINE_FAVORITES, ONLINE_FACES, ONLINE_SHEETS };
+enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST, TYPE_FACE };
 #define ONLINE_ROWS 24
 #define ONLINE_ADDRESS_MAX 128   /* a server's address, 127 characters (the launcher's Custom server box) */
 #define ONLINE_PAGE 16   /* a list's items a page (Open Games, LAN Games, Favorites): the rest behind More */
@@ -134,7 +134,10 @@ enum {
     ROW_HOST_CODE, ROW_HOST_PLAYERS, ROW_HOST_MISSIONS, ROW_HOST_STOP, ROW_PLAYERNAME, ROW_PICK_PRACTICE,
     ROW_PRACTICE_CHEATS, ROW_PICK_FACE, ROW_FACE_SEAT, ROW_FACE_HEAD, ROW_FACE_OUTFIT,
     ROW_FACE_FRONT, ROW_FACE_SIDE, ROW_FACE_REMOVE, ROW_FACE_OTHERS, ROW_PHOTO_KEEP, ROW_PHOTO_CANCEL,
+    ROW_PHOTO_MARK, ROW_PHOTO_SIZE, ROW_PHOTO_TURN, ROW_PHOTO_MIRROR, ROW_PHOTO_CHOOSE,
     ROW_HIDEFLAT, ROW_HIDEBUTTON, ROW_FACE_CHR, ROW_MORE, ROW_FAVORITES,
+    ROW_FACE_FACE, ROW_FACES_NEW, ROW_FACES_NAME, ROW_FACES_DELETE, ROW_FACES_NONE,
+    ROW_FACES_ITEM, ROW_FACES_ITEM_LAST = ROW_FACES_ITEM + GEVR_FACES - 1,   /* + a saved face's place */
     ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
     ROW_CHEAT = 1700,    /* + a NET_PRACTICE_CHEATS bit's index (s_cheats) */
     ROW_SETTING = 2000,  /* + a settings table row (Voice) */
@@ -150,7 +153,9 @@ static s32 s_typing;
 static s32 s_typingLen;
 static char s_code[16];
 static s32 s_codeLen;
-static char s_name[16];             /* the name typed: Your Name, or a guest's (TYPE_GUEST) */
+static char s_name[16];             /* the name typed: Your Name, or a guest's (TYPE_GUEST), or a face's (TYPE_FACE) */
+static s32 s_faceTyped = -1;        /* the face being renamed (TYPE_FACE) */
+static s32 s_faceDeleteArm;         /* Faces' Delete face chosen once: the next A deletes */
 static s32 s_guest;                 /* the guest typed for, VrGuestName's index */
 static s32 s_typedHeld;             /* a box just closed: A, START and B wait to be let go (Return is A too) */
 static s32 s_hosting;               /* the Hosting page is up: the session keeps the folder open */
@@ -171,6 +176,9 @@ static s32 s_photoPick;             /* the picker is open for a photo: GEVR_PHOT
 static s32 s_photoPickSeat;         /* whose photo the picker is for: the FACE seat when it opened */
 static s32 s_photoHalf;             /* the line-up's photo: GEVR_PHOTO_FRONT or GEVR_PHOTO_SIDE */
 static char s_photoNote[64];        /* what came of a pick, on FACE's info line */
+static s32 s_markNext = -1;         /* Mark points: the point the next click places, -1 not marking */
+static GevrPhotoFit s_markBefore;   /* the fit before it, back if B stops it */
+static s32 s_photoStepHeld;         /* the d-pad held left or right on Size or Turn: frames, for its repeat */
 
 static const char *const s_modeNames[3] = { "Deathmatch", "Co-op", "Horde" };   /* NET_MODE_* */
 static const char *const s_whoNames[3] = { "Public", "Private", "Friends" };   /* VrMpVisibility */
@@ -301,6 +309,12 @@ static void onlineStopTyping(void)
             vr_log("names: you are \"%s\"", VrPlayerName);
         }
     }
+    if (s_typing == TYPE_FACE)
+    {
+        /* empty changes nothing: a face always has a name (an empty one is a free place) */
+        gevrFaceRename(s_faceTyped, onlineTrimName());
+        vr_log("face: face %d is \"%s\"", s_faceTyped, gevrFaceName(s_faceTyped));
+    }
     if (s_typing == TYPE_GUEST)
     {
         /* empty is allowed: the guest is "<Your Name> (n)" again */
@@ -320,6 +334,13 @@ void gevrOnlineFolderClose(void)
     s_open = 0;
     s_hosting = 0;
     s_photoPickSeat = -1;   /* FACE left: a picker's late answer is no one's */
+    if (s_sheet == ONLINE_PHOTO)
+    {
+        /* a line-up left as it was */
+        gevrPhotoLineupClose();
+        s_markNext = -1;
+        s_sheet = ONLINE_FACE;
+    }
     vr_log("online: folder closed");
 }
 
@@ -412,9 +433,47 @@ static void onlineFaceSet(s32 sheet, s32 value)
 
     if (sheet == ONLINE_HEADS) VrMpHead[seat] = value;
     else VrMpOutfit[seat] = value;
+    gevrFaceLookChanged(seat);   /* the face worn keeps it */
     vr_log("face: player %d's %s is %s", seat + 1, sheet == ONLINE_HEADS ? "head" : "outfit",
            sheet == ONLINE_HEADS ? gevrLookHeadName(value) : gevrLookOutfitName(value));
     vrSettingsSave();
+}
+
+/* FACE's and the line-up's hint lines: every word they say is here, one function a sheet, so
+ * the hint for the input in use (keys, pad, touch, VR) can switch them over in one place.
+ * What happened (the picker open, a note) comes first, then the row's own, then the controls.
+ * GE32's pages have no hint; ours keep it, beside the figure (owner, 2026-12-04) */
+static const char *onlineFaceHint(s32 row)
+{
+    const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+
+    if (s_photoPick) return "Choose a picture in the window that opened.";
+    if (s_photoNote[0]) return s_photoNote;
+    if (row == ROW_FACE_CHR) return "The character the head and outfit go over.";
+    /* the body the look resolves to (Custom: the character's own) has its head built in */
+    if (!gevrLookBodyTakesHead(onlineSeatChr(seat), VrMpOutfit[seat]))
+        return VrMpOutfit[seat] ? "This outfit has its own head." : "This character has its own head.";
+    return "A: choose.  L, R or drag: turn.";
+}
+
+/* the saved faces' page */
+static const char *onlineFacesHint(s32 row)
+{
+    if (s_typing == TYPE_FACE) return "The face's name.";
+    if (s_faceDeleteArm) return "A again deletes it and its photos.  B: keep it.";
+    if (row == ROW_FACES_NEW)
+        return gevrFaceCount() >= GEVR_FACES ? "All 10 are used: delete a face first." : "A new face from your look, worn now.";
+    if (row == ROW_FACES_NONE) return "The character's own face, no photos.";
+    if (row >= ROW_FACES_ITEM && row <= ROW_FACES_ITEM_LAST) return "A: wear it (its look too).";
+    return "A: choose.";
+}
+
+static const char *onlinePhotoHint(void)
+{
+    if (s_photoPick) return "Choose a picture in the window that opened.";
+    if (s_photoNote[0]) return s_photoNote;
+    if (s_markNext >= 0) return "Click it, or stick and A.  B: stop.";
+    return "Stick or drag: move.  L, R: size.";
 }
 
 static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info, s32 infosize)
@@ -551,27 +610,57 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             }
             add(rows, &n, ROW_FACE_HEAD, "Head:", ownHead ? "Outfit's own" : gevrLookHeadName(VrMpHead[seat]), ownHead, 1);
             add(rows, &n, ROW_FACE_OUTFIT, "Outfit:", gevrLookOutfitName(VrMpOutfit[seat]), 0, 1);
-            add(rows, &n, ROW_FACE_FRONT, "Front photo:", gevrPhotoHas(seat, GEVR_PHOTO_FRONT) ? "Set" : "None", ownHead, 0);
-            add(rows, &n, ROW_FACE_SIDE, "Side photo:", gevrPhotoHas(seat, GEVR_PHOTO_SIDE) ? "Set" : "None", ownHead, 0);
-            if (gevrPhotoHas(seat, GEVR_PHOTO_FRONT) || gevrPhotoHas(seat, GEVR_PHOTO_SIDE))
-                add(rows, &n, ROW_FACE_REMOVE, "Remove photos", "", 0, 0);
+            /* GE32's: a photo set opens its line-up (to move, size, turn it), else the picker */
+            add(rows, &n, ROW_FACE_FRONT, "Front photo:", gevrPhotoHas(seat, GEVR_PHOTO_FRONT) ? "Line up" : "Choose", ownHead, 1);
+            add(rows, &n, ROW_FACE_SIDE, "Side photo:", gevrPhotoHas(seat, GEVR_PHOTO_SIDE) ? "Line up" : "Choose", ownHead, 1);
             /* last, the rows above keep their places */
             add(rows, &n, ROW_FACE_OTHERS, "Others' faces:", VrOthersFaces ? "Show" : "Hide", 0, 0);
             /* the character the look goes over (the launcher's guest table had players 2 to 4's) */
             add(rows, &n, ROW_FACE_CHR, "Character:", netCharacterName(onlineSeatChr(seat)), 0, 0);
-            /* what happened, else the controls (GE32's page has no hint; ours keeps it,
-             * on the left beside the figure, owner 2026-12-04) */
-            snprintf(info, infosize, "%s", s_photoPick ? "Choose a picture in the window that opened."
-                                          : s_photoNote[0] ? s_photoNote
-                                          : ownHead ? (VrMpOutfit[seat] ? "This outfit has its own head." : "This character has its own head.")
-                                          : "A: choose.  L, R or drag: turn.");
+            /* the saved face worn (its photos, its look): left, right step them, A opens Faces */
+            add(rows, &n, ROW_FACE_FACE, "Face:", gevrFaceOfSeat(seat) >= 0 ? gevrFaceName(gevrFaceOfSeat(seat)) : "None", 0, 1);
+            snprintf(info, infosize, "%s", onlineFaceHint(s_cursor[ONLINE_FACE] < n ? rows[s_cursor[ONLINE_FACE]].id : -1));
+            break;
+        }
+        case ONLINE_FACES:
+        {
+            /* the saved faces (owner, 2026-12-05; GE32 keeps one, "My face"): a new one, the
+             * worn one's name, photos and deletion, then each to wear */
+            const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+            const s32 worn = gevrFaceOfSeat(seat);
+            const s32 used = gevrFaceCount();
+
+            snprintf(text, sizeof(text), "%d of %d", used, GEVR_FACES);
+            add(rows, &n, ROW_FACES_NEW, "New face", text, used >= GEVR_FACES, 0);
+            if (worn >= 0)
+            {
+                snprintf(text, sizeof(text), "%s%s", s_typing == TYPE_FACE ? s_name : gevrFaceName(worn),
+                         s_typing == TYPE_FACE ? "_" : "");
+                add(rows, &n, ROW_FACES_NAME, "Name:", text, 0, 0);
+                if (gevrPhotoHas(seat, GEVR_PHOTO_FRONT) || gevrPhotoHas(seat, GEVR_PHOTO_SIDE))
+                    add(rows, &n, ROW_FACE_REMOVE, "Remove photos", "", 0, 0);
+                add(rows, &n, ROW_FACES_DELETE, "Delete face", s_faceDeleteArm ? "A again" : "", 0, 0);
+            }
+            add(rows, &n, ROW_FACES_NONE, "No face", worn < 0 ? "Wearing" : "", 0, 0);
+            for (i = 0; i < GEVR_FACES; i++)
+            {
+                if (gevrFaceUsed(i)) add(rows, &n, ROW_FACES_ITEM + i, gevrFaceName(i), i == worn ? "Wearing" : "", 0, 0);
+            }
+            snprintf(info, infosize, "%s", onlineFacesHint(s_cursor[ONLINE_FACES] < n ? rows[s_cursor[ONLINE_FACES]].id : -1));
             break;
         }
         case ONLINE_PHOTO:
-            add(rows, &n, ROW_PHOTO_KEEP, "Keep", "", 0, 0);
-            add(rows, &n, ROW_PHOTO_CANCEL, "Cancel", "", 0, 0);
-            snprintf(info, infosize, "%s", s_photoHalf == GEVR_PHOTO_SIDE ? "Facing left, ear on the cross.  Stick: move  L, R: zoom"
-                                                                        : "Face in the oval, eyes on the line.  Stick: move  L, R: zoom");
+            /* GE32's LINE UP FRONT / SIDE page */
+            add(rows, &n, ROW_PHOTO_MARK, "Mark points", "", s_markNext >= 0, 0);
+            snprintf(text, sizeof(text), "< %d >", (int)gevrPhotoLineupSize());
+            add(rows, &n, ROW_PHOTO_SIZE, "Size:", text, s_markNext >= 0, 0);
+            snprintf(text, sizeof(text), "< %d >", (int)gevrPhotoLineupTurn());
+            add(rows, &n, ROW_PHOTO_TURN, "Turn:", text, s_markNext >= 0, 0);
+            if (s_photoHalf == GEVR_PHOTO_SIDE)
+                add(rows, &n, ROW_PHOTO_MIRROR, "Mirror:", gevrPhotoLineupMirror() ? "On" : "Off", s_markNext >= 0, 0);
+            add(rows, &n, ROW_PHOTO_CHOOSE, "Photo:", "Choose", s_markNext >= 0, 0);
+            add(rows, &n, ROW_PHOTO_KEEP, "Done", "", s_markNext >= 0, 0);
+            snprintf(info, infosize, "%s", onlinePhotoHint());
             break;
         case ONLINE_NAMES:
             snprintf(text, sizeof(text), "%s%s", s_typing == TYPE_NAME ? s_name : VrPlayerName, s_typing == TYPE_NAME ? "_" : "");
@@ -730,6 +819,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
          * after it move down one while it shows; nothing chooses there then) */
         const s32 id = s_typing == TYPE_NAME  ? ROW_NAME
                      : s_typing == TYPE_GUEST ? ROW_GUEST + s_guest
+                     : s_typing == TYPE_FACE  ? ROW_FACES_NAME
                      : s_typing == TYPE_CODE  ? ROW_CODEVALUE
                                               : ROW_ADDRVALUE;
 
@@ -776,6 +866,16 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
             break;
         case ROW_LOBBY: VrMpLobby = !VrMpLobby; break;
         case ROW_VRONLY: VrMpVrOnly = !VrMpVrOnly; break;
+        case ROW_PHOTO_SIZE:
+            gevrPhotoLineupZoom(dir > 0 ? GEVR_PHOTO_SIZE_STEP : 1.0f / GEVR_PHOTO_SIZE_STEP);
+            return 1;
+        case ROW_PHOTO_TURN:
+            gevrPhotoLineupTurnBy((f32)(dir > 0 ? GEVR_PHOTO_TURN_STEP : -GEVR_PHOTO_TURN_STEP));
+            return 1;
+        case ROW_PHOTO_MIRROR:
+            gevrPhotoLineupSetMirror(!gevrPhotoLineupMirror());
+            vr_log("face: the side photo's mirror %s", gevrPhotoLineupMirror() ? "on" : "off");
+            return 1;
         case ROW_FACE_OTHERS:
             VrOthersFaces = !VrOthersFaces;
             vr_log("face: others' faces %s", VrOthersFaces ? "shown" : "hidden");
@@ -802,6 +902,24 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
         case ROW_FACE_SEAT:
             s_faceSeat = onlineCycle(s_faceSeat, dir, 4);
             return 1;
+        case ROW_FACE_FACE:
+        {
+            const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+            s32 face = gevrFaceOfSeat(seat);
+            s32 k;
+
+            for (k = 0; k <= GEVR_FACES; k++)
+            {
+                face += dir;
+                if (face >= GEVR_FACES) face = -1;
+                if (face < -1) face = GEVR_FACES - 1;
+                if (face < 0 || gevrFaceUsed(face)) break;
+            }
+            gevrFaceChoose(seat, face);
+            vrSyncGuestSeatConfigs();   /* a guest's seat takes the face's character */
+            vr_log("face: player %d wears %s", seat + 1, face >= 0 ? gevrFaceName(face) : "no face");
+            return 1;
+        }
         case ROW_FACE_CHR:
         {
             const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
@@ -809,6 +927,7 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
 
             if (seat == 0) VrMpChr = chr;
             else VrGuestChr[seat - 1] = chr;
+            gevrFaceLookChanged(seat);
             vrSettingsSave();
             vrSyncGuestSeatConfigs();   /* a guest's seat takes it when they join */
             vr_log("face: player %d's character is %s", seat + 1, netCharacterName(chr));
@@ -880,6 +999,12 @@ static void onlineBeginTyping(s32 what)
         snprintf(s_name, sizeof(s_name), "%s", what == TYPE_NAME ? VrPlayerName : VrGuestName[s_guest]);
         s_typingLen = (s32)strlen(s_name);
     }
+    else if (what == TYPE_FACE)
+    {
+        s_faceTyped = gevrFaceOfSeat(onlineHasLocal() ? s_faceSeat : 0);
+        snprintf(s_name, sizeof(s_name), "%s", gevrFaceName(s_faceTyped));
+        s_typingLen = (s32)strlen(s_name);
+    }
     else
     {
         s_typingLen = what == TYPE_ADDRESS ? s_addressLen : s_codeLen;
@@ -887,6 +1012,16 @@ static void onlineBeginTyping(s32 what)
     inputStartTextInput(onlineTypingBuf());
     inputTextPadDone();   /* the pads' B and the mouse as they are now: a press from here counts */
     inputTextClick();
+}
+
+/* the platform's picker for a seat's half (FACE's row with none set, the line-up's Photo:
+ * Choose); the tick polls it (onlinePhotoPoll) */
+static void onlinePhotoPick(s32 seat, s32 half)
+{
+    s_photoNote[0] = '\0';
+    s_photoPickSeat = seat;
+    if (gevrPhotoPickOpen()) s_photoPick = half + 1;
+    else snprintf(s_photoNote, sizeof(s_photoNote), "No picture picker here.");
 }
 
 /* A on a row (or a click on it) */
@@ -898,9 +1033,40 @@ static void onlineChoose(const OnlineRow *r)
         return;
     }
     frontPanelChosenSound();
+    if (r->id != ROW_FACES_DELETE) s_faceDeleteArm = 0;
     switch (r->id)
     {
         case ROW_PICK_COOP: onlineOpenSheet(ONLINE_COOP); break;
+        case ROW_FACE_FACE: onlineOpenSheet(ONLINE_FACES); break;
+        case ROW_FACES_NEW:
+        {
+            const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+
+            if (gevrFaceNew(seat) >= 0)
+            {
+                vr_log("face: player %d made a new face, \"%s\"", seat + 1, gevrFaceName(gevrFaceOfSeat(seat)));
+                s_sheet = ONLINE_FACE;   /* its photos next */
+            }
+            break;
+        }
+        case ROW_FACES_NAME: onlineBeginTyping(TYPE_FACE); break;
+        case ROW_FACES_DELETE:
+        {
+            const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+            const s32 face = gevrFaceOfSeat(seat);
+
+            if (!s_faceDeleteArm)
+            {
+                s_faceDeleteArm = 1;   /* asked once: the next A deletes */
+                vr_log("face: delete face %d? A again", face);
+                break;
+            }
+            s_faceDeleteArm = 0;
+            vr_log("face: player %d deleted face %d, \"%s\"", seat + 1, face, gevrFaceName(face));
+            gevrFaceDelete(face);
+            s_cursor[s_sheet] = 0;
+            break;
+        }
         case ROW_PICK_NAMES: onlineOpenSheet(ONLINE_NAMES); break;
         case ROW_PICK_PRACTICE: onlineOpenSheet(ONLINE_PRACTICE); break;
         case ROW_PICK_FACE: onlineOpenSheet(ONLINE_FACE); break;
@@ -918,11 +1084,47 @@ static void onlineChoose(const OnlineRow *r)
         }
         case ROW_FACE_FRONT:
         case ROW_FACE_SIDE:
-            /* the platform's picker; the tick polls it (onlinePhotoPoll) */
+        {
+            const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+            const s32 half = r->id == ROW_FACE_FRONT ? GEVR_PHOTO_FRONT : GEVR_PHOTO_SIDE;
+
             s_photoNote[0] = '\0';
-            s_photoPickSeat = onlineHasLocal() ? s_faceSeat : 0;
-            if (gevrPhotoPickOpen()) s_photoPick = (r->id == ROW_FACE_FRONT ? GEVR_PHOTO_FRONT : GEVR_PHOTO_SIDE) + 1;
-            else snprintf(s_photoNote, sizeof(s_photoNote), "No picture picker here.");
+            if (gevrFaceOfSeat(seat) < 0 && gevrFaceCount() >= GEVR_FACES)
+            {
+                /* a photo makes a face: no place for one */
+                snprintf(s_photoNote, sizeof(s_photoNote), "All 10 faces are used: delete one in Face.");
+                break;
+            }
+            if (gevrPhotoHas(seat, half))
+            {
+                /* Line up: the photo as it was lined up, to change it */
+                s_photoHalf = half;
+                if (gevrPhotoLineupOpenKept(seat, half))
+                {
+                    vr_log("face: lining up the %s photo again", half == GEVR_PHOTO_SIDE ? "side" : "front");
+                    s_markNext = -1;
+                    onlineOpenSheet(ONLINE_PHOTO);
+                }
+                break;
+            }
+            onlinePhotoPick(seat, half);
+            break;
+        }
+        case ROW_PHOTO_MARK:
+            /* GE32's: the whole picture in the box, then a click on each point in turn */
+            gevrPhotoLineupGetFit(&s_markBefore);
+            gevrPhotoLineupWhole();
+            s_markNext = 0;
+            frontPhotoLineupMarkStart();
+            vr_log("face: marking the %s photo's points", s_photoHalf == GEVR_PHOTO_SIDE ? "side" : "front");
+            break;
+        case ROW_PHOTO_SIZE:
+        case ROW_PHOTO_TURN:
+        case ROW_PHOTO_MIRROR:
+            onlineStep(r, 1);
+            break;
+        case ROW_PHOTO_CHOOSE:
+            onlinePhotoPick(onlineHasLocal() ? s_faceSeat : 0, s_photoHalf);
             break;
         case ROW_FACE_REMOVE:
         {
@@ -946,11 +1148,13 @@ static void onlineChoose(const OnlineRow *r)
             }
             else snprintf(s_photoNote, sizeof(s_photoNote), "Could not save the photo.");
             gevrPhotoLineupClose();
+            frontLookPreviewHold(0, 0.0f);
             s_sheet = ONLINE_FACE;
             break;
         }
         case ROW_PHOTO_CANCEL:
             gevrPhotoLineupClose();
+            frontLookPreviewHold(0, 0.0f);
             s_sheet = ONLINE_FACE;
             break;
         case ROW_PRACTICE_CHEATS: onlineOpenSheet(ONLINE_CHEATS); break;
@@ -1054,6 +1258,17 @@ static void onlineChoose(const OnlineRow *r)
                 else if (g.canJoin) gevrOnlineLanJoin(r->id - ROW_LANGAME, 0);
                 else if (g.watchOnly && g.canWatch) gevrOnlineLanJoin(r->id - ROW_LANGAME, 1);
                 else mpwatchPlayBeep();
+            }
+            else if (r->id == ROW_FACES_NONE || (r->id >= ROW_FACES_ITEM && r->id <= ROW_FACES_ITEM_LAST))
+            {
+                /* a saved face worn (its look on the seat too), or none: back on FACE */
+                const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+                const s32 face = r->id == ROW_FACES_NONE ? -1 : r->id - ROW_FACES_ITEM;
+
+                gevrFaceChoose(seat, face);
+                vrSyncGuestSeatConfigs();   /* a guest's seat takes the face's character */
+                vr_log("face: player %d wears %s", seat + 1, face >= 0 ? gevrFaceName(face) : "no face");
+                s_sheet = ONLINE_FACE;
             }
             else
             {
@@ -1166,26 +1381,52 @@ static void onlinePhotoPoll(void)
         return;
     }
     /* a picker can answer late (the web reads the file after it is chosen): by then the
-     * player may have left FACE or turned to another seat, whose photo Keep would replace */
-    if (!s_open || s_sheet != ONLINE_FACE || (onlineHasLocal() ? s_faceSeat : 0) != s_photoPickSeat)
+     * player may have left FACE (or the line-up it was opened from) or turned to another
+     * seat, whose photo Keep would replace */
+    if (!s_open || (s_sheet != ONLINE_FACE && s_sheet != ONLINE_PHOTO) || (onlineHasLocal() ? s_faceSeat : 0) != s_photoPickSeat)
     {
         vr_log("face: the picture came after its FACE page was left; not used");
         return;
     }
+    gevrPhotoLineupFor(s_photoPickSeat, s_photoHalf);
     if (!gevrPhotoLineupOpen(path))
     {
         snprintf(s_photoNote, sizeof(s_photoNote), "That is not a picture this reads (JPEG, PNG).");
         return;
     }
     vr_log("face: lining up the %s photo", s_photoHalf == GEVR_PHOTO_SIDE ? "side" : "front");
-    onlineOpenSheet(ONLINE_PHOTO);
+    if (s_sheet != ONLINE_PHOTO) onlineOpenSheet(ONLINE_PHOTO);
+    /* a new picture: its points marked at once (GE32's) */
+    gevrPhotoLineupGetFit(&s_markBefore);
+    gevrPhotoLineupWhole();
+    s_markNext = 0;
+    frontPhotoLineupMarkStart();
 }
 
 static s32 onlineBack(void)
 {
     mpwatchPlayBeep();
-    if (s_sheet == ONLINE_PHOTO) gevrPhotoLineupClose();
+    if (s_sheet == ONLINE_PHOTO && s_markNext >= 0)
+    {
+        /* marking stopped: the fit as it was */
+        gevrPhotoLineupSetFit(&s_markBefore);
+        s_markNext = -1;
+        vr_log("face: marking stopped");
+        return 0;
+    }
+    if (s_sheet == ONLINE_PHOTO)
+    {
+        /* left unchanged (Done keeps it) */
+        gevrPhotoLineupClose();
+        frontLookPreviewHold(0, 0.0f);
+        s_photoPickSeat = -1;
+    }
     if (s_sheet == ONLINE_FACE) s_photoPickSeat = -1;   /* FACE left: as the folder's close */
+    if (s_sheet == ONLINE_FACES && s_faceDeleteArm)
+    {
+        s_faceDeleteArm = 0;   /* B after Delete face: kept */
+        return 0;
+    }
     if (gevrOnlineJoining() && (s_sheet == ONLINE_MAIN || s_sheet == ONLINE_COOP)) gevrOnlineCancel();
     else if (s_back[s_sheet] >= 0) s_sheet = s_back[s_sheet];
     else if (s_sheet == ONLINE_HOSTING)
@@ -1209,6 +1450,7 @@ static s32 onlineTypingRow(const OnlineRow *rows, s32 count)
 {
     const s32 id = s_typing == TYPE_NAME  ? ROW_NAME
                  : s_typing == TYPE_GUEST ? ROW_GUEST + s_guest
+                 : s_typing == TYPE_FACE  ? ROW_FACES_NAME
                  : s_typing == TYPE_CODE  ? ROW_CODEVALUE
                                           : ROW_ADDRVALUE;
     s32 i;
@@ -1344,6 +1586,7 @@ static s32 onlineFolderTick(void)
     s32 dy;
     s32 id;
     s32 click;
+    s32 stepped = 0;   /* a click on a value's arrows (FRONT_HIT_STEP) */
 
     if (!s_open) return -1;
     if (s_copiedFrames > 0) s_copiedFrames--;
@@ -1436,6 +1679,18 @@ static s32 onlineFolderTick(void)
             if (cursor != s_pointerRow) mpwatchPlayBeep();
             s_pointerRow = cursor;
         }
+        if (id >= FRONT_HIT_STEP && id < FRONT_HIT_STEP + 2 * count)
+        {
+            /* a "< 88 >" value's arrows: its row, and a click steps it */
+            cursor = (id - FRONT_HIT_STEP) / 2;
+            s_pointerRow = cursor;
+            if (click)
+            {
+                dx = (id - FRONT_HIT_STEP) & 1 ? 1 : -1;
+                stepped = 1;
+                click = 0;
+            }
+        }
         if (click)
         {
             if (id == FRONT_HIT_BACK) result = -1;
@@ -1462,10 +1717,46 @@ static s32 onlineFolderTick(void)
     if (s_sheet == ONLINE_FACE) frontLookPreviewInput();   /* L, R or a drag turn the figure */
     if (s_sheet == ONLINE_PHOTO)
     {
-        /* the stick, the d-pad, L and R and a drag move the picture (front.c); A keeps it */
-        frontPhotoLineupInput();
-        dx = 0;
-        dy = 0;
+        const u16 dpad = L_JPAD | R_JPAD | U_JPAD | D_JPAD | L_CBUTTONS | R_CBUTTONS | U_CBUTTONS | D_CBUTTONS;
+        f32 u;
+        f32 v;
+
+        if (frontPhotoLineupInput(s_markNext >= 0, &u, &v) && s_markNext >= 0)
+        {
+            /* a point placed where the box was clicked: on the picture */
+            f32 pu;
+            f32 pv;
+
+            gevrPhotoLineupCutToPicture(u, v, &pu, &pv);
+            frontPanelChosenSound();
+            if (gevrPhotoLineupMark(s_markNext, pu, pv) || s_markNext + 1 >= gevrPhotoMarkCount(s_photoHalf))
+            {
+                s_markNext = -1;
+                vr_log("face: the %s photo's points marked", s_photoHalf == GEVR_PHOTO_SIDE ? "side" : "front");
+            }
+            else s_markNext++;
+        }
+        if (s_markNext >= 0)
+        {
+            /* marking: A and the stick are the cross's; B stops it */
+            if (result > 0) result = 0;
+            dx = 0;
+            dy = 0;
+        }
+        else if (!joyGetButtons(PLAYER_1, dpad) && !stepped)
+        {
+            /* the stick moves the picture, not the rows (the d-pad steps them) */
+            dx = 0;
+            dy = 0;
+        }
+        else if (cursor < count && (rows[cursor].id == ROW_PHOTO_SIZE || rows[cursor].id == ROW_PHOTO_TURN)
+                 && joyGetButtons(PLAYER_1, L_JPAD | R_JPAD | L_CBUTTONS | R_CBUTTONS))
+        {
+            /* held left or right on Size or Turn: on after a moment, as a held stick steps rows */
+            if (++s_photoStepHeld > 18 && (s_photoStepHeld - 18) % 3 == 0)
+                dx = joyGetButtons(PLAYER_1, R_JPAD | R_CBUTTONS) ? 1 : -1;
+        }
+        if (!joyGetButtons(PLAYER_1, L_JPAD | R_JPAD | L_CBUTTONS | R_CBUTTONS)) s_photoStepHeld = 0;
     }
     if (result < 0) return onlineBack();
     if (dy != 0 && total > 0)
@@ -1486,17 +1777,31 @@ static s32 onlineFolderTick(void)
     return 0;
 }
 
-/* FACE's figure: 0xD4..0x17A of the paper, the bottom 195 lines of the screen */
-#define LOOK_BOX_LEFT   0xD4
-#define LOOK_BOX_RIGHT  0x17A
-#define LOOK_BOX_HEIGHT 0xC3
+/* FACE's figure: right of its rows (which stop at 0xFC: the values fit before it), to the
+ * paper's edge, the bottom 170 lines of the screen; its scale is the box's height. Head to
+ * hips it is some 112 lines wide, so it covers neither the values nor the tabs */
+#define FACE_ROWS_RIGHT 0xFC
+#define LOOK_BOX_LEFT   0xFE
+#define LOOK_BOX_RIGHT  0x172
+#define LOOK_BOX_HEIGHT 0xAA
+/* the line-up's: the photo's box beside the rows, the figure's beside it */
+#define PHOTO_BOX_LEFT   0xA8
+#define PHOTO_BOX_TOP    0x76
+#define PHOTO_BOX_SIZE   0x78
+#define PHOTO_VIEW_LEFT  0x124
+#define PHOTO_VIEW_TOP   0x6E
+#define PHOTO_VIEW_BOTTOM 0xF6
+#define PHOTO_VIEW_RIGHT 0x17A
+#define PHOTO_HOLD_FRONT 20.0f    /* degrees from facing the player (GE32's faces them; the owner's a little off) */
+#define PHOTO_HOLD_SIDE  90.0f    /* in profile, facing left as the side photo does */
 
 Gfx *gevrOnlineFolderDraw(Gfx *DL)
 {
     static const char *const titles[ONLINE_SHEETS] = { "Online Multiplayer", "Host a Game", "Open Games", "Join with a Code", "Voice",
                                                        "LAN Games", "Join by Address", NULL, "Coop Campaign", "Names",
                                                        "Hosting", "Players", "Practice", "Cheats", "Face", "Head", "Outfit",
-                                                       NULL, "Favorites" };
+                                                       NULL, "Favorites", "Faces" };
+    char heading[48];
     OnlineRow rows[ONLINE_ROWS];
     FrontOptionRow shown[ONLINE_ROWS];
     const char *start;
@@ -1516,14 +1821,34 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         s32 head;
 
         gevrLookModels(onlineSeatChr(seat), VrMpOutfit[seat], VrMpHead[seat], &body, &head);
-        /* the Custom head wears the seat's photos (gevr_photohead.c) */
+        /* the Custom head wears the seat's photos (gevr_photohead.c); it turns when asked */
         frontLookPreviewPhotos(gevrLookPhotoShows(onlineSeatChr(seat), VrMpOutfit[seat], VrMpHead[seat]) ? seat : -1);
+        frontLookPreviewHold(0, 0.0f);
         DL = frontLookPreviewDraw(DL, body, head, LOOK_BOX_LEFT, viGetY() - LOOK_BOX_HEIGHT, LOOK_BOX_RIGHT, viGetY());
         frontFolderInfoBefore(LOOK_BOX_LEFT - 6);   /* the info line on the left, clear of it */
+        frontFolderRowsBefore(FACE_ROWS_RIGHT);     /* and the rows: nothing under the figure */
         frontFolderUnnumbered();                    /* GE32's FACE rows have no numbers */
     }
+    else if (s_sheet == ONLINE_PHOTO)
+    {
+        /* GE32's line-up: the rows, the photo's box, and the figure wearing it as it is lined
+         * up, held still: the front a little turned (its cheeks read too), the side in profile
+         * as the box has it, facing left */
+        const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+        s32 body;
+        s32 head;
+
+        DL = frontPhotoLineupDraw(DL, PHOTO_BOX_LEFT, PHOTO_BOX_TOP, PHOTO_BOX_LEFT + PHOTO_BOX_SIZE,
+                                  PHOTO_BOX_TOP + PHOTO_BOX_SIZE, s_photoHalf, s_markNext);
+        gevrLookModels(onlineSeatChr(seat), VrMpOutfit[seat], 0, &body, &head);   /* the photo is the Custom head's */
+        frontLookPreviewPhotos(gevrPhotoLineupLive());
+        frontLookPreviewHold(1, s_photoHalf == GEVR_PHOTO_SIDE ? PHOTO_HOLD_SIDE : PHOTO_HOLD_FRONT);
+        DL = frontLookPreviewDraw(DL, body, head, PHOTO_VIEW_LEFT, PHOTO_VIEW_TOP, PHOTO_VIEW_RIGHT, PHOTO_VIEW_BOTTOM);
+        frontFolderInfoBefore(PHOTO_BOX_LEFT - 6);
+        frontFolderRowsBefore(PHOTO_BOX_LEFT - 4);
+        frontFolderUnnumbered();
+    }
     else frontLookPreviewFree();
-    if (s_sheet == ONLINE_PHOTO) DL = frontPhotoLineupDraw(DL, 0xF0, 0x6E, 0x17C, 0xFA, s_photoHalf);
     count = onlineRows(s_sheet, rows, &start, info, sizeof(info));
     for (i = 0; i < count; i++)
     {
@@ -1567,8 +1892,6 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         else if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.note[0])
             snprintf(info, sizeof(info), "%s.  A: Join  START: Watch", g.note[0] == ',' ? g.note + 2 : g.note);
     }
-    if (s_sheet == ONLINE_FACE && cursor < count && rows[cursor].id == ROW_FACE_CHR && !s_photoPick && !s_photoNote[0])
-        snprintf(info, sizeof(info), "The character the head and outfit go over.");
     if (s_sheet == ONLINE_PICK && cursor < count)
     {
         /* Multiplayer's first page: what the row under the cursor is */
@@ -1584,6 +1907,15 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
                  : !onlineHasLocal()     ? "Local Multiplayer needs a flat screen."
                  : rows[cursor].dim      ? "Local Multiplayer needs a second controller."
                                          : "Against each other, on this screen.");
+    }
+    if (s_sheet == ONLINE_PHOTO)
+    {
+        /* GE32's heading: LINE UP FRONT, or the point to click next */
+        const char *name = gevrPhotoMarkName(s_photoHalf, s_markNext);
+
+        if (s_markNext >= 0) snprintf(heading, sizeof(heading), "Click %s", name);
+        else snprintf(heading, sizeof(heading), "Line up %s", s_photoHalf == GEVR_PHOTO_SIDE ? "side" : "front");
+        return frontFolderOptionsDraw(DL, heading, shown, count, cursor, start, 0, info);
     }
     /* the first page is the folder's own (Multiplayer's), a sub-page has its title */
     return frontFolderOptionsDraw(DL, titles[s_sheet], shown, count, cursor, start,
