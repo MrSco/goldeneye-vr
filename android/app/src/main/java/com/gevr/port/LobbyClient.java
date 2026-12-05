@@ -242,13 +242,14 @@ final class LobbyClient {
                 int version = Integer.parseInt(fields[2]);
                 JSONObject body = new JSONObject().put("version", version);
                 if (fields.length == 4 && !fields[3].isEmpty()) body.put("inputClass", Integer.parseInt(fields[3]));
-                // JOINED's last field: what the host speaks, so the launcher picks the link
+                // JOINED's fifth field: what the host speaks, so the launcher picks the link;
+                // its sixth the code asked for, so the game drops a cancelled join's late answer
                 String hostTransport = lobbyTransport(requestedCode, version);
                 JSONObject result = http("POST", BASE + "/" + requestedCode + "/joins", body, "");
                 joinId = result.getString("id");
                 joinToken = result.getString("joinToken");
                 code = requestedCode;
-                events.add("JOINED|" + joinId + "|" + relayCredentials(new JSONObject().put("id", joinId), joinToken) + "|" + hostTransport);
+                events.add("JOINED|" + joinId + "|" + relayCredentials(new JSONObject().put("id", joinId), joinToken) + "|" + hostTransport + "|" + clean(requestedCode));
                 break;
             }
             case "quickplay": {

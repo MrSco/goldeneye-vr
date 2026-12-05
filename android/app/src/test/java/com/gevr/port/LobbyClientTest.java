@@ -330,25 +330,25 @@ public class LobbyClientTest {
         turnStatus = 503;
         failureBody = "{\"error\":\"Monthly relay budget used; direct connections only\"}";
         command("join|abcdefgh|10");
-        assertEquals("JOINED|join-1|||juice", client.event());
+        assertEquals("JOINED|join-1|||juice|ABCDEFGH", client.event());
         assertEquals("", client.event());
         assertEquals("/v1/lobbies/ABCDEFGH/turn", requests.get(2).getURL().getPath());
         turnStatus = 200;
         command("join|abcdefgh|10");
-        assertEquals("JOINED|join-1|relay-user|relay-pass|juice", client.event());
+        assertEquals("JOINED|join-1|relay-user|relay-pass|juice|ABCDEFGH", client.event());
     }
 
     @Test public void joinSaysWhatTheHostSpeaks() throws Exception {
         lookedUpLobby = "{\"code\":\"ABCDEFGH\",\"transport\":\"webrtc\"}";   // a browser host
         command("join|abcdefgh|30|0");
-        assertEquals("JOINED|join-1|relay-user|relay-pass|webrtc", client.event());
+        assertEquals("JOINED|join-1|relay-user|relay-pass|webrtc|ABCDEFGH", client.event());
         assertEquals("version=30", requests.get(0).getURL().getQuery());
         lookedUpLobby = "{\"transport\":\"both\"}";
         command("join|abcdefgh|30|0");
-        assertEquals("JOINED|join-1|relay-user|relay-pass|both", client.event());
+        assertEquals("JOINED|join-1|relay-user|relay-pass|both|ABCDEFGH", client.event());
         getStatus = 404;   // the look-up failed: juice, as every host spoke before
         command("join|abcdefgh|30|0");
-        assertEquals("JOINED|join-1|relay-user|relay-pass|juice", client.event());
+        assertEquals("JOINED|join-1|relay-user|relay-pass|juice|ABCDEFGH", client.event());
     }
 
     @Test public void createAndListCarryTheTransport() throws Exception {
