@@ -663,6 +663,22 @@ and options live in the game's menus. One release at the end.
    Diorama's own room AI (plucked guards run the real AI; their ragdoll,
    hat, gun and blood now stay in the room), unbalanced team picks.
 
+9. **GE32 audit items (2026-12-05).**
+   - **Hints name the keys in use** (GE32: "{A}/Enter: Select"). One helper,
+     `port/src/input.c` gevrHint (gevrHintKeys for a match's player), fills
+     {A} {B} {START} {LR} {STICK} (and the watch pages' {ROW} {VAL}) for the
+     device used last: a pad (its family: A/Cross, Start/Options/+, LB RB),
+     the keyboard and mouse (Click, E, Enter, F and R-Click, the arrows), touch
+     (Tap, PREVIOUS, START), a headset's controllers (A, B, Menu). The
+     keyboard's Enter is START (input.c binds Return to it), so Open Games
+     says "Click: Join  Enter: Watch" there. The folder's lines use it
+     (Practice, Hosting, Open Games, LAN Games, More, Favorites), the watch
+     pages' legends too (`mpmenu.c` gevrWatchKeys: the headset's words as
+     written, a pad's d-pad and stick, W/S and the arrows). FACE and the photo
+     line-up keep their lines for the photo work. The game's own screens'
+     footers ("A:OK  B:BACK") stay: they are the buttons a click or tap
+     presses. `test_folder_hints.py`.
+
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 
 - Touch is an HTML pad presented as a standard gamepad in slot 3.

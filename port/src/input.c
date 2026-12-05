@@ -6362,6 +6362,116 @@ const char *inputPromptName(u32 ck)
     return "";
 }
 
+/*
+ * A hint line's keys, named for the input in use (docs/in-game-launcher.md, step 9;
+ * GE32 writes "{A}/Enter: Select   Left/Right: Change" in a pad's and a keyboard's
+ * words). fmt's tokens:
+ *   {A}      choose (a menu: the mouse's click, a finger's tap; in a match, slot >= 0,
+ *            the key bound to A)
+ *   {B}      back (PREVIOUS)
+ *   {START}  START (the folder's START tab: the keyboard's Enter, a finger's tap on it)
+ *   {LR}     L and R held (turn a figure, zoom a picture)
+ *   {STICK}  move a picture
+ *   {ROW}    a watch page's rows up and down, {VAL} its value stepped (mpmenu.c
+ *            gevrMenuPagesTick: a headset's sticks, a pad's d-pad and stick, W/S and
+ *            the arrows on a keyboard)
+ * slot: a match's player (their screen's device: a split screen's are pads), or -1 for
+ * the menus at the title (player 1's last device). A headset is its controllers'
+ * words. Eight results can be in use at once.
+ */
+static const char *inputHintWord(const char *token, s32 slot)
+{
+    static char lr[48];
+#if defined(GEVR_FLAT) && !defined(GEVR_HEADLESS)
+    s32 device = g_gevrStereo ? -1 : s_promptDevice;
+    /* a split screen's other players play with pads; this one's keyboard is player 1's */
+    if (device >= 0 && slot > 0) device = INPUT_DEVICE_PAD;
+#else
+    const s32 device = -1;   /* a headset: its controllers */
+#endif
+    const s32 family = inputPadFamily();
+
+    if (device == INPUT_DEVICE_KBM) {
+        if (!strcmp(token, "A")) {
+            const char *k = inputPromptName(CK_A);
+            return slot < 0 ? "Click" : k[0] ? k : "Q";
+        }
+        if (!strcmp(token, "B")) {
+            const char *k = inputPromptName(CK_B);
+            return k[0] ? k : "E";
+        }
+        if (!strcmp(token, "START")) return "Enter";
+        if (!strcmp(token, "LR")) {
+            const char *l = inputPromptName(CK_LTRIG);
+            const char *r = inputPromptName(CK_RTRIG);
+            snprintf(lr, sizeof(lr), "%s, %s", l[0] ? l : "F", r[0] ? r : "R-Click");
+            return lr;
+        }
+        if (!strcmp(token, "STICK")) return "Arrows";
+        if (!strcmp(token, "ROW")) return "W/S";
+        if (!strcmp(token, "VAL")) return "Up/Down";
+    } else if (device == INPUT_DEVICE_TOUCH) {
+        if (!strcmp(token, "A")) return "Tap";
+        if (!strcmp(token, "B")) return slot < 0 ? "PREVIOUS" : "B";
+        if (!strcmp(token, "START")) return "START";
+        if (!strcmp(token, "LR")) return "L, R";
+        if (!strcmp(token, "STICK")) return "Drag";
+        if (!strcmp(token, "ROW")) return "D-Pad";
+        if (!strcmp(token, "VAL")) return "Stick";
+    } else if (device == INPUT_DEVICE_PAD) {
+        /* SDL's A is the bottom face button: Cross, and a Nintendo pad's B */
+        if (!strcmp(token, "A")) return family == INPUT_PAD_PLAYSTATION ? "Cross" : family == INPUT_PAD_NINTENDO ? "B" : "A";
+        if (!strcmp(token, "B")) return family == INPUT_PAD_PLAYSTATION ? "Circle" : family == INPUT_PAD_NINTENDO ? "A" : "B";
+        if (!strcmp(token, "START")) return family == INPUT_PAD_PLAYSTATION ? "Options" : family == INPUT_PAD_NINTENDO ? "+" : "Start";
+        if (!strcmp(token, "LR")) return family == INPUT_PAD_PLAYSTATION ? "L1, R1" : family == INPUT_PAD_NINTENDO ? "L, R" : "LB, RB";
+        if (!strcmp(token, "STICK")) return "Stick";
+        if (!strcmp(token, "ROW")) return "D-Pad";
+        if (!strcmp(token, "VAL")) return "Stick";
+    } else {
+        /* the headset's controllers: A and B on the right one, Menu on the left */
+        if (!strcmp(token, "A")) return "A";
+        if (!strcmp(token, "B")) return "B";
+        if (!strcmp(token, "START")) return "Menu";
+        if (!strcmp(token, "LR")) return "L, R";
+        if (!strcmp(token, "STICK")) return "Stick";
+        if (!strcmp(token, "ROW")) return "L-Stick";
+        if (!strcmp(token, "VAL")) return "R-Stick";
+    }
+    return NULL;
+}
+
+const char *gevrHintKeys(s32 slot, const char *fmt)
+{
+    static char out[8][128];
+    static u32 next;
+    char *o = out[next++ & 7];
+    size_t n = 0;
+
+    if (!fmt) fmt = "";
+    while (*fmt && n + 1 < sizeof(out[0])) {
+        const char *close = *fmt == '{' ? strchr(fmt, '}') : NULL;
+        if (close && close - fmt < 16) {
+            char token[16];
+            snprintf(token, sizeof(token), "%.*s", (int)(close - fmt - 1), fmt + 1);
+            const char *word = inputHintWord(token, slot);
+            if (word) {
+                n += (size_t)snprintf(o + n, sizeof(out[0]) - n, "%s", word);
+                if (n >= sizeof(out[0])) n = sizeof(out[0]) - 1;
+                fmt = close + 1;
+                continue;
+            }
+        }
+        o[n++] = *fmt++;
+    }
+    o[n] = '\0';
+    return o;
+}
+
+const char *gevrHint(const char *fmt)
+{
+    return gevrHintKeys(-1, fmt);
+}
+
 /* a spectator's input this frame (gevr_spectator.c): player 1's devices */
 void inputSpecRead(GevrSpecInput *in)
 {

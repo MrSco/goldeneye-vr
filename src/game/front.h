@@ -453,6 +453,11 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
  * page's figure stands where it goes) */
 void frontFolderInfoBefore(s32 right);
 void frontFolderUnnumbered(void);
+/* a hint line's keys named for the input in use: {A} {B} {START} {LR} {STICK}
+ * (port/src/input.c; docs/in-game-launcher.md step 9). gevrHint: the menus' (player 1's
+ * last device); gevrHintKeys: a match's player slot's */
+const char *gevrHint(const char *fmt);
+const char *gevrHintKeys(s32 slot, const char *fmt);
 /* a page of portraits on the folder (GE32's HEAD and OUTFIT pages): chrs[i] pictures entry i,
  * chosen has the band under it, label is the info line's; the pointer's hits FRONT_HIT_ROW + i,
  * FRONT_HIT_DOWN on "More" */

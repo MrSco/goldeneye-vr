@@ -160,6 +160,45 @@ static void gevrUpper(char *b)
     }
 }
 
+/*
+ * A watch line's keys named for the slot's device (docs/in-game-launcher.md, step 9):
+ * the lines are written in the headset's words (A:, B:, L-STICK, R-STICK); a pad
+ * moves the rows with the d-pad and steps with the stick, the keyboard with W/S and
+ * the arrows (gevrMenuPagesTick), so theirs say so. Capitals, as the watch's.
+ */
+static const char *gevrWatchKeys(s32 slot, const char *text)
+{
+    static char out[2][128];
+    static s32 next;
+    char fmt[128];
+    char *o = out[next++ & 1];
+    const char *s = text;
+    size_t n = 0;
+
+    while (*s && n + 8 < sizeof(fmt))
+    {
+        const s32 word = s == text || s[-1] == ' ' || s[-1] == '/';
+
+        if (!strncmp(s, "L-STICK", 7) || !strncmp(s, "R-STICK", 7))
+        {
+            n += (size_t)snprintf(fmt + n, sizeof(fmt) - n, "%s", s[0] == 'L' ? "{ROW}" : "{VAL}");
+            s += 7;
+            continue;
+        }
+        if (word && (s[0] == 'A' || s[0] == 'B') && (s[1] == ':' || s[1] == '/'))
+        {
+            n += (size_t)snprintf(fmt + n, sizeof(fmt) - n, "{%c}", s[0]);
+            s++;
+            continue;
+        }
+        fmt[n++] = *s++;
+    }
+    fmt[n] = '\0';
+    snprintf(o, sizeof(out[0]), "%s", gevrHintKeys(slot, fmt));
+    gevrUpper(o);
+    return o;
+}
+
 static s32 gevrCycled(s32 v, s32 dir, s32 count)
 {
     v += dir;
@@ -2130,7 +2169,7 @@ static void gevrSetupStartPress(s32 slot)
 static void gevrSetupInfo(s32 slot, char *b, s32 n, s32 narrow)
 {
     const char *code = netGetLobbyCode();
-    const char *go = g_gevrStereo ? "START TAB: " : "START: ";
+    const char *go = g_gevrStereo ? "START TAB: " : gevrWatchKeys(slot, "{START}: ");
     char state[64];
     s32 secs = netCountdownSecondsLeft();
 
@@ -2933,14 +2972,16 @@ static Gfx *gevrMenuPagesDraw(Gfx *gdl, s32 menu_top, s32 two_player_x_offset)
     }
     /* the legend: the selected row's hint, the click, and arrows when rows are out of view */
     sel = &page->rows[page->cursor];
-    snprintf(label, sizeof(label), "%sL-STICK:ROW  %s%s", page->scroll > 0 ? "^ " : "",
-             gevrRowEditable(sel) ? sel->hint : "HOST ONLY", page->scroll + shown < nvis ? " v" : "");
+    snprintf(label, sizeof(label), "%s%s", page->scroll > 0 ? "^ " : "",
+             gevrWatchKeys(get_cur_playernum(), "L-STICK:ROW  "));
+    snprintf(label + strlen(label), sizeof(label) - strlen(label), "%s%s",
+             gevrRowEditable(sel) ? gevrWatchKeys(get_cur_playernum(), sel->hint) : "HOST ONLY", page->scroll + shown < nvis ? " v" : "");
     textMeasure(&textheight, &textwidth, label, ptrFontBankGothicChars, ptrFontBankGothic, 0);
     if (textwidth > viGetViewWidth() - 4)
     {
         /* a quarter of the screen holds only the row's own hint (moving the cursor needs none) */
         snprintf(label, sizeof(label), "%s%s%s", page->scroll > 0 ? "^ " : "",
-                 gevrRowEditable(sel) ? sel->hint : "HOST ONLY", page->scroll + shown < nvis ? " v" : "");
+                 gevrRowEditable(sel) ? gevrWatchKeys(get_cur_playernum(), sel->hint) : "HOST ONLY", page->scroll + shown < nvis ? " v" : "");
         textMeasure(&textheight, &textwidth, label, ptrFontBankGothicChars, ptrFontBankGothic, 0);
     }
     x = viGetViewLeft() + two_player_x_offset + 80 - (textwidth >> 1);
@@ -4516,7 +4557,7 @@ Gfx *mp_watch_menu_display(Gfx *gdl)
                     }
                     else
                     {
-                        strcpy(gameover, netIsHost() ? "A:CONTINUE  B:LOBBY" : "WAITING FOR HOST");
+                        snprintf(gameover, sizeof(gameover), "%s", netIsHost() ? gevrWatchKeys(curplayernum, "A:CONTINUE  B:LOBBY") : "WAITING FOR HOST");
                     }
                     text = gameover;
                 }

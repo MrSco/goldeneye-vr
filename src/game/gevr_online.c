@@ -478,7 +478,8 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             add(rows, &n, ROW_HOST_STOP, "Stop Hosting", NULL, 0, 0);
             *start = "START";
             snprintf(info, infosize, "%d/4 - %s", players,
-                     code != NULL && code[0] ? "A on the code copies it - press START" : "press START");
+                     code != NULL && code[0] ? gevrHint("{A} on the code copies it - {START}: the missions")
+                                             : gevrHint("{START}: the missions"));
             break;
         }
         case ONLINE_PLAYERS:
@@ -518,7 +519,8 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 add(rows, &n, ROW_PRACTICE_CHEATS, "Cheats:", text, 0, 1);
             }
             *start = "START";
-            snprintf(info, infosize, "%s", msg[0] ? msg : netPracticeWatching() ? "The bots play; you watch. START plays." : "Against bots, on this screen. START plays.");
+            snprintf(info, infosize, "%s", msg[0] ? msg : netPracticeWatching() ? gevrHint("The bots play; you watch. {START} plays.")
+                                                                             : gevrHint("Against bots, on this screen. {START} plays."));
             break;
         }
         case ONLINE_FAVORITES:
@@ -646,7 +648,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             if (msg[0]) snprintf(info, infosize, "%s", msg);
             else if (gevrOnlineListLoading()) snprintf(info, infosize, "Looking for games...");
             else if (games == 0) snprintf(info, infosize, "No open games. Host one, or Quick Play.");
-            else snprintf(info, infosize, "A: Join  START: Watch");
+            else snprintf(info, infosize, "%s", gevrHint("{A}: Join  {START}: Watch"));
             break;
         }
         case ONLINE_CODE:
@@ -676,7 +678,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             *start = "WATCH";
             if (msg[0]) snprintf(info, infosize, "%s", msg);
             else if (games == 0) snprintf(info, infosize, "Looking for games on your network...");
-            else snprintf(info, infosize, "A: Join  START: Watch");
+            else snprintf(info, infosize, "%s", gevrHint("{A}: Join  {START}: Watch"));
             break;
         }
         case ONLINE_ADDRESS:
@@ -1542,16 +1544,16 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
             if (g.otherCampaign >= 0)
                 snprintf(info, sizeof(info), "%s", g.canSwitch ? "Another campaign's: A restarts into it and joins"
                                                                : "Another campaign's: add its ROM in Options > Mods");
-            else if (g.watchOnly) snprintf(info, sizeof(info), "%s. A or START: Watch", onlineWatchOnlyWhy(g.watchOnly));
-            else snprintf(info, sizeof(info), "%s%s%s  A: Join  START: Watch", g.dedicated ? "Server. " : "", g.note,
-                          g.note[0] ? "." : "");
+            else if (g.watchOnly) snprintf(info, sizeof(info), "%s. %s", onlineWatchOnlyWhy(g.watchOnly), gevrHint("{A} or {START}: Watch"));
+            else snprintf(info, sizeof(info), "%s%s%s  %s", g.dedicated ? "Server. " : "", g.note,
+                          g.note[0] ? "." : "", gevrHint("{A}: Join  {START}: Watch"));
         }
     }
-    if (cursor < count && rows[cursor].id == ROW_MORE) snprintf(info, sizeof(info), "A: the next page.");
+    if (cursor < count && rows[cursor].id == ROW_MORE) snprintf(info, sizeof(info), "%s", gevrHint("{A}: the next page."));
     if (s_sheet == ONLINE_FAVORITES && cursor < count && rows[cursor].id >= ROW_FAV)
         snprintf(info, sizeof(info), "%s", rows[cursor].id - ROW_FAV < onlineFavStages()
-                                           ? "A map for Shuffle and Playlist. A: favorite or not."
-                                           : "A weapon set for Shuffle and Playlist. A: favorite or not.");
+                                           ? gevrHint("A map for Shuffle and Playlist. {A}: favorite or not.")
+                                           : gevrHint("A weapon set for Shuffle and Playlist. {A}: favorite or not."));
     if (s_sheet == ONLINE_HOST && cursor < count && rows[cursor].id == ROW_FAVORITES && !gevrOnlineMessage()[0])
         snprintf(info, sizeof(info), "The maps and weapon sets Shuffle and Playlist play.");
     if ((s_sheet == ONLINE_LIST || s_sheet == ONLINE_LAN) && cursor < count
@@ -1563,9 +1565,9 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         GevrOnlineGame g;
 
         if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.watchOnly)
-            snprintf(info, sizeof(info), "%s. A or START: Watch", onlineWatchOnlyWhy(g.watchOnly));
+            snprintf(info, sizeof(info), "%s. %s", onlineWatchOnlyWhy(g.watchOnly), gevrHint("{A} or {START}: Watch"));
         else if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.note[0])
-            snprintf(info, sizeof(info), "%s.  A: Join  START: Watch", g.note[0] == ',' ? g.note + 2 : g.note);
+            snprintf(info, sizeof(info), "%s.  %s", g.note[0] == ',' ? g.note + 2 : g.note, gevrHint("{A}: Join  {START}: Watch"));
     }
     if (s_sheet == ONLINE_FACE && cursor < count && rows[cursor].id == ROW_FACE_CHR && !s_photoPick && !s_photoNote[0])
         snprintf(info, sizeof(info), "The character the head and outfit go over.");
@@ -1584,6 +1586,16 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
                  : !onlineHasLocal()     ? "Local Multiplayer needs a flat screen."
                  : rows[cursor].dim      ? "Local Multiplayer needs a second controller."
                                          : "Against each other, on this screen.");
+    }
+    {
+        /* what the line says, once a change (a test reads the keys it names: test_folder_hints.py) */
+        static char s_infoLogged[96];
+
+        if (strcmp(s_infoLogged, info) != 0)
+        {
+            snprintf(s_infoLogged, sizeof(s_infoLogged), "%s", info);
+            vr_log("folder: info \"%s\"", info);
+        }
     }
     /* the first page is the folder's own (Multiplayer's), a sub-page has its title */
     return frontFolderOptionsDraw(DL, titles[s_sheet], shown, count, cursor, start,
