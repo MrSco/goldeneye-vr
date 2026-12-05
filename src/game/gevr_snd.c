@@ -389,10 +389,10 @@ void gevrSndTick(void)
     gevrSndDrawBomb(s);
 }
 
-/* The dead wait for the next round (bondview2.c's respawns: the owner's, a bot's) */
+/* The dead wait for the next round (bondview2.c's respawns: the owner's, a bot's), through the match's results too */
 s32 gevrSndHoldsDead(void)
 {
-    return netSndPlaying();
+    return netSndShown();
 }
 
 /* --- the line along the top --- */
@@ -436,7 +436,7 @@ void gevrSndHudText(s32 slot, char *text, u32 size, s32 narrow)
     coord3d b;
 
     text[0] = '\0';
-    if (!netSndPlaying() || !s->sites || s->round == 0 || slot < 0 || slot >= MAX_PLAYER_COUNT)
+    if (!netSndShown() || !s->sites || s->round == 0 || slot < 0 || slot >= MAX_PLAYER_COUNT)
     {
         return;
     }

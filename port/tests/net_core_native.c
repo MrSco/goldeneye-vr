@@ -1725,6 +1725,24 @@ EXPORT int test_core_snd(void) {
     /* ruled by the host's copy: blue's round, the score its rounds */
     CHECK(netSndHostAct(3,NET_SND_DEFEND,NET_SND_ACT_DEFUSE,bombnear,NET_SND_SLACK) && netSndState()->phase==NET_SND_END);
     CHECK(netTeamScore(NET_TEAM_BLUE)==1 && netTeamScore(NET_TEAM_RED)==0);
+    /* the match ended (its results up, the phase still IN_PROGRESS): no next round, no plant, no ask;
+       the last state stays, shown, and the dead stay down */
+    {
+        const NetSndState last=*netSndState();
+        const size_t keep=sent_size;
+        s_match_ended=true;
+        CHECK(!netSndPlaying() && netSndShown() && !netCtfPlaying());
+        sent_size=0;clock_us+=NET_SND_END_MS*1000ull+3000000;netSndHostStep(p,4);
+        CHECK(sent_size==0 && !memcmp(netSndState(),&last,sizeof(last)) && netTeamScore(NET_TEAM_BLUE)==1);
+        CHECK(!netSndHostAct(0,NET_SND_ATTACK,NET_SND_ACT_PLANT,nearA,1.0f));
+        netbufStartReadData(&b,ask+8,w.wp-8);netSndReceiveAsk(&client,2,&b,w.wp);CHECK(netSndTakeAsk(2)==0);
+        s_round.config.scenario=NET_SCENARIO_CTF;CHECK(netCtfScenario() && !netCtfPlaying() && netCtfShown());
+        s_round.config.scenario=NET_SCENARIO_CATCH_ODDJOB;CHECK(netCatchScenario() && !netCatchPlaying());
+        s_match_ended=false;CHECK(netCatchPlaying());
+        s_round.config.scenario=NET_SCENARIO_CTF;CHECK(netCtfPlaying());
+        s_round.config.scenario=NET_SCENARIO_SND;CHECK(netSndPlaying() && netSndShown());
+        sent_size=keep;   /* the defuse's message, read below */
+    }
     /* the host's message, read on a client, whose clock counts down from it */
     unsigned char wire[128];const size_t wire_size=sent_size;memcpy(wire,sent_data,wire_size);
     const NetSndState sent=*netSndState();

@@ -677,8 +677,11 @@ int netCatchScenario(void) {
     return netIsActive() && s_state == NET_STATE_INGAME && !s_round.lobby && s_round.config.mode == NET_MODE_DEATHMATCH &&
            s_round.config.scenario == NET_SCENARIO_CATCH_ODDJOB;
 }
-/* the rounds run while the match is on (not in its warmup) */
-int netCatchPlaying(void) { return netCatchScenario() && s_phase == NET_PHASE_IN_PROGRESS; }
+/* The scenarios' rules step while the match is on: not in its warmup, nor once it has ended (its
+ * results up, the last state kept for them; the phase stays IN_PROGRESS until the next round) */
+static int netScenarioLive(void) { return s_phase == NET_PHASE_IN_PROGRESS && !s_match_ended; }
+/* the rounds run while the match is on (not in its warmup, nor its results) */
+int netCatchPlaying(void) { return netCatchScenario() && netScenarioLive(); }
 int netCatchOddjob(void) { return netCatchScenario() ? s_catch.oddjob : NET_CATCH_NONE; }
 int netCatchRound(void) { return s_catch.round; }
 int netCatchResult(int *catcher) { if (catcher) *catcher = s_catch.catcher == NET_CATCH_NONE ? -1 : s_catch.catcher; return s_catch.result; }
@@ -765,8 +768,10 @@ int netCtfScenario(void) {
     return netIsActive() && s_state == NET_STATE_INGAME && !s_round.lobby && s_round.config.mode == NET_MODE_DEATHMATCH &&
            s_round.config.scenario == NET_SCENARIO_CTF;
 }
-/* the flags are in play while the match is on (not in its warmup) */
-int netCtfPlaying(void) { return netCtfScenario() && s_phase == NET_PHASE_IN_PROGRESS; }
+/* the flags are in play while the match is on (not in its warmup, nor its results) */
+int netCtfPlaying(void) { return netCtfScenario() && netScenarioLive(); }
+/* its line on screen: the match on, and its results (the final score) */
+int netCtfShown(void) { return netCtfScenario() && s_phase == NET_PHASE_IN_PROGRESS; }
 const NetCtfState *netCtfState(void) { return &s_ctf; }
 static const char *const s_ctf_event_words[] = { "-", "took", "dropped", "returned", "CAPTURED", "went home:" };
 static void netCtfLogEvent(const char *who) {
@@ -869,8 +874,10 @@ int netSndScenario(void) {
     return netIsActive() && s_state == NET_STATE_INGAME && !s_round.lobby && s_round.config.mode == NET_MODE_DEATHMATCH &&
            s_round.config.scenario == NET_SCENARIO_SND;
 }
-/* the rounds run while the match is on (not in its warmup) */
-int netSndPlaying(void) { return netSndScenario() && s_phase == NET_PHASE_IN_PROGRESS; }
+/* the rounds run while the match is on (not in its warmup, nor its results) */
+int netSndPlaying(void) { return netSndScenario() && netScenarioLive(); }
+/* its line on screen and the dead held: the match on, and its results (the last round's end) */
+int netSndShown(void) { return netSndScenario() && s_phase == NET_PHASE_IN_PROGRESS; }
 const NetSndState *netSndState(void) { return &s_snd; }
 /* the phase's time left: the host's own, a client's counted down from the last state */
 uint32_t netSndMsLeft(void) {
