@@ -724,7 +724,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
         case ONLINE_HOSTCHEATS:
             for (i = 0; i < 5; i++)
                 add(rows, &n, ROW_HOSTCHEAT + i, s_hostCheats[i].label, (VrMpFunFlags & s_hostCheats[i].bit) ? "On" : "Off", 0, 0);
-            snprintf(info, infosize, "For your match: the pause window changes them later.");
+            snprintf(info, infosize, "Your match's rules. A: on or off.");
             break;
         case ONLINE_LIST:
         {

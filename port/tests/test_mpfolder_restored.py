@@ -194,16 +194,19 @@ def guest_character(build, rom, folder):
 
 def favorites(build, rom, folder):
     """5. Host a Game's Favorites: a map marked on its first page, a weapon set on the next"""
-    host, fav = 448, 747   # the main sheet's Host a Game; the Host page's seventh row, Favorites (deathmatch)
+    host, seventh = 448, 747   # the main sheet's Host a Game; a page's seventh row
+    # Host Options (docs/in-game-launcher.md step 9): the pointer that chose Host leaves the cursor on
+    # Scenario and is moved off; up twice is the START tab, up again Start Hosting, up again Favorites
     lines = TO_FOLDER + [f'21000 mouse 300 {host}', f'21300 mouse 301 {host + 1}', '22000 pad a 100',
-                         f'23000 mouse 300 {fav}', f'23300 mouse 301 {fav + 1}', '24000 pad a 100',
-                         # the pointer on the page's seventh row (the seventh map): A marks it
-                         '25500 pad a 100']
+                         '22600 mouse 30 960'] + [f'{23000 + 400 * k} pad dpup 100' for k in range(4)] + [
+                         '24800 pad a 100',
+                         # the pointer on the Favorites page's seventh row (the seventh map): A marks it
+                         f'25300 mouse 300 {seventh}', f'25600 mouse 301 {seventh + 1}', '26000 pad a 100']
     # up seven: past the first map to the page's last row, More; A: page 2 on its first item;
     # up: More again, A: page 3 (the 33 maps' last, then the weapon sets); down: the first set, A
-    lines += [f'{26500 + 400 * k} pad dpup 100' for k in range(7)] + ['29500 pad a 100', '30500 pad dpup 100',
-                                                                       '31300 pad a 100', '32300 pad dpdown 100',
-                                                                       '33000 pad a 100', '34500 quit']
+    lines += [f'{27000 + 400 * k} pad dpup 100' for k in range(7)] + ['30000 pad a 100', '31000 pad dpup 100',
+                                                                       '31800 pad a 100', '32800 pad dpdown 100',
+                                                                       '33500 pad a 100', '35000 quit']
     code, log = run(build, rom, folder, script(lines), {'goldeneye-vr.ini': '[VR]\nFrameRate=60\nMpMode=0\n'})
     vr = own(folder, 'vr_debug.txt')
     marked = re.findall(r'favorites: (map|weapon set) (.+) on', vr)

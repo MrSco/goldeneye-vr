@@ -34,6 +34,17 @@ INI = ('[VR]\nFrameRate=60\nMpMode=0\nMpScenario=0\nMpStage=27\nMpWeaponSet=13\n
        'MpCustom1=6\nMpCustom2=7\nMpCustom3=8\nMpCustom4=25\n')
 
 
+def keep_shots(folder, tag):
+    """GEVR_KEEP_SHOTS=<dir>: the run's shots copied there (the runner deletes a passing test's temp)"""
+    import os
+    import shutil as _sh
+    out = os.environ.get('GEVR_KEEP_SHOTS')
+    if out and Path(folder).exists():
+        for p in Path(folder).glob('**/shots/*.bmp'):
+            Path(out).mkdir(parents=True, exist_ok=True)
+            _sh.copyfile(p, Path(out) / f'{tag}_{p.parent.parent.name}_{p.name}')
+
+
 def steps(start):
     """the pad's presses down the page, 600 ms apart, from start (ms); the script's lines"""
     t = start
@@ -51,7 +62,8 @@ def steps(start):
         t += 700
 
     shot('host_options')
-    press('dpdown', 2)          # Level
+    press('dpdown')             # Level (the cursor starts on Scenario: the mouse that chose Host
+                                # was over the page's second row, and is moved off it first)
     press('dpright', 2)
     press('dpdown')             # Game Length
     press('dpright')
@@ -98,10 +110,12 @@ def main():
         if not ok:
             failed.append(label)
 
-    script = TO_FOLDER + [f'21000 mouse 300 {ROW["host"]}', f'21300 mouse 301 {ROW["host"] + 1}', '22000 pad a 100']
+    script = TO_FOLDER + [f'21000 mouse 300 {ROW["host"]}', f'21300 mouse 301 {ROW["host"] + 1}', '22000 pad a 100',
+                          '22800 mouse 30 960']
     script += steps(23500)
     code, log = run(build, rom, root, '\n'.join(script) + '\n', {'goldeneye-vr.ini': INI})
     shots = root / 'shots'
+    keep_shots(root, 'host_options')
     for name in ('host_options', 'host_custom_row', 'host_weapons', 'host_cheats', 'host_options_set', 'host_match'):
         check(f'a. shot {name}', (shots / f'{name}.bmp').exists())
     hosted = re.search(r'online: hosting (.*)', log)
