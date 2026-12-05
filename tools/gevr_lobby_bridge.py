@@ -270,6 +270,7 @@ class Lobby:
         self.hand_only = None      # "Hand reload only" as the server last said; None: not said
         self.button_players = None # how many reload with the button; None: not said
         self.spectators = None     # "Allow spectators" as the server last said; None: not said
+        self.match = None          # (stage, weapons, scenario) as the server last said; None: not said
         self.open = True
         self.phase = "waiting"
         self.next_heartbeat = 0.0
@@ -293,6 +294,7 @@ class Lobby:
             self.hand_only = None
             self.button_players = None
             self.spectators = None
+            self.match = None
             self.open = True
             self.phase = "waiting"
             self.pending = {"visibility": f[1], "name": f[2], "version": int(f[3]), "stage": int(f[4]),
@@ -326,6 +328,14 @@ class Lobby:
             spectators = f[1] == "1"
             if spectators != self.spectators:
                 self.spectators = spectators
+                self.next_heartbeat = 0
+        elif f[0] == "match" and len(f) == 4:   # match|stage|weapons|scenario: the list's mode and map
+            try:
+                match = tuple(max(0, min(int(v), 255)) for v in f[1:])
+            except ValueError:
+                match = self.match
+            if match != self.match:
+                self.match = match
                 self.next_heartbeat = 0
         elif f[0] == "devices" and len(f) == 2:   # devices|key@build,...: what each person runs
             devices = devices_json(f[1])
@@ -473,6 +483,8 @@ class Lobby:
                     state["buttonPlayers"] = min(self.button_players, self.players)
                 if self.spectators is not None:
                     state["allowSpectators"] = self.spectators
+                if self.match is not None:
+                    state["stage"], state["weapons"], state["scenario"] = self.match
                 if self.name:
                     state["name"] = self.name
                 sent = False

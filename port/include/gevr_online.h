@@ -28,6 +28,9 @@ typedef struct {
     char code[16];
     char name[48];
     char where[64];      /* "Dam - Slappers Only", "Co-op in Goldfinger 64" */
+    char mode[16];       /* the scenario in a few letters ("CTF", "DM"), "Co-op", "Horde"; "" not said (an older host) */
+    char map[40];        /* the map ("Streets"), a co-op mission, Horde's map */
+    char weapons[40];    /* the weapon set, a co-op game's difficulty; "" none */
     char note[72];       /* "(warmup)", ", 2 play flat"... */
     int players;
     int maxPlayers;

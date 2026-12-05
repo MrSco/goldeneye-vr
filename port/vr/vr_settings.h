@@ -73,6 +73,7 @@ void vrSyncGuestSeatConfigs(void);   // the guests' names, characters and kits t
 // VrMpVisibility: 0 public, 1 private, 2 friends only (listed to the host's friends).
 extern int VrMpStage, VrMpWeaponSet, VrMpChr, VrMpVisibility, VrMpVrOnly, VrMpHideFlat;
 extern int VrMpHandReloadOnly, VrMpHideButton;   // the host's "Hand reload only"; the Join list's filter
+extern int VrMpFaces;                            // host: the Faces rule, players' photo faces drawn (default on)
 extern int VrMpAllowSpectators;                  // host: allow permanent voluntary spectators (default on)
 extern int VrMpMusic;                            // host: the match's music (net_rules.h NET_MUSIC_*), the Practice page's too
 // The Join page's server choice (0 all games, 1 dedicated servers, 2 player-hosted,

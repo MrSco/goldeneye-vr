@@ -5,7 +5,9 @@ flatPlayers, handReloadOnly, buttonPlayers, allowSpectators), joins, SDP escapes
 The native file was written to be built by hand and no test ran it; this one does.
 
 Then the dedicated server's lobby client (tools/gevr_lobby_bridge.py, fed by
-port/server/server_lobby.c): "Allow spectators" goes with its heartbeat once the server says it.
+port/server/server_lobby.c): "Allow spectators" goes with its heartbeat once the server says it, and
+the game as it is now (match|stage|weapons|scenario: the list's mode and map, docs/in-game-launcher.md
+step 9) too.
 """
 import shutil
 import subprocess
@@ -37,14 +39,21 @@ def bridge_heartbeats():
     lobby.command('spectators|0')
     lobby.command('refresh|2|1|4|0|0')
     lobby.poll()
+    lobby.command('match|27|14|13')
+    lobby.command('refresh|2|1|4|0|0')
+    lobby.poll()
     return sent
 
 
 def main():
     beats = bridge_heartbeats()
-    if len(beats) != 2 or 'allowSpectators' in beats[0] or beats[1].get('allowSpectators') is not False:
+    if len(beats) != 3 or 'allowSpectators' in beats[0] or beats[1].get('allowSpectators') is not False:
         print(f'FAIL: the dedicated server\'s bridge did not send "Allow spectators" once said: {beats}')
         return 1
+    if 'scenario' in beats[1] or (beats[2].get('stage'), beats[2].get('weapons'), beats[2].get('scenario')) != (27, 14, 13):
+        print(f'FAIL: the dedicated server\'s bridge did not send the match (stage, weapons, scenario) once said: {beats}')
+        return 1
+    print('PASS: the dedicated server\'s bridge sends the match with its heartbeat once the server says it')
     print('PASS: the dedicated server\'s bridge sends "Allow spectators" with its heartbeat once the server says it')
     gxx = shutil.which('g++')
     if not gxx:

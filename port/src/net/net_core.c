@@ -311,6 +311,9 @@ static NetMsgPlayerState s_remote_players[GEVR_MAX_PLAYERS];
 static bool s_remote_active[GEVR_MAX_PLAYERS];
 static GevrPoseHistory s_avatar_history[GEVR_MAX_PLAYERS];
 static bool s_waiting_for_match_snapshot = false;
+/* this client came into a running match (not back after a host change): told so once its
+ * stage is in (netTakeJoinedInProgress) */
+static bool s_joined_in_progress = false;
 static bool s_hello_sent = false;   /* this join's HELLO went out: a reasonless turn-away after it is the host's */
 static bool s_stage_ready_sent = false;
 static int s_loaded_map = -1; /* the round's stage code as loaded: Facility and Facility (Full) share a LEVELID (PR #224) */
@@ -1604,6 +1607,7 @@ void netDisconnect(void) {
     netClearHostHits();s_combat_epoch=0;memset(s_clock_sync,0,sizeof(s_clock_sync));
     netVoiceReset();
     s_waiting_for_match_snapshot = false;
+    s_joined_in_progress = false;
     s_stage_ready_sent = false;
     if (!s_host) return;
     
@@ -1800,6 +1804,13 @@ uint8_t netGetLobbyWeaponSet(void) {
     const NetMatchConfig *c = netListedConfig();
     /* co-op lists its difficulty here, Horde its map (vr_menus.cpp listedGameLabel) */
     return c->mode == NET_MODE_COOP ? c->difficulty : c->mode == NET_MODE_HORDE ? c->stage : c->weapon_set;
+}
+
+/* a deathmatch's scenario for the lists (the "match" command, the LAN beacon's tail); 0xFF co-op
+ * and Horde, whose stage byte says their mode */
+uint8_t netGetLobbyScenario(void) {
+    const NetMatchConfig *c = netListedConfig();
+    return c->mode == NET_MODE_DEATHMATCH ? c->scenario : 0xFF;
 }
 
 /* gevr_horde.c: the run's first wave, from the latched round's config. */
@@ -3811,6 +3822,20 @@ const NetMatchConfig *netGetMatchConfig(void) {
     return &s_lobby_state.config;
 }
 
+/* The host's Faces rule (Host Options, the pause window's rules): Off draws every player's head as
+ * their own on every screen, as Others' faces: Hide does for one screen. The lobby's config, so a
+ * change applies at once; offline the photos are always the seats' own. */
+int netMatchFacesShown(void) {
+    static int s_last = -1;
+    const int shown = !netIsActive() || !s_lobby_state.config.faces_off;
+    if (netIsActive() && shown != s_last) {
+        if (s_last >= 0 || !shown) NET_LOG("faces: the host's rule shows photo faces %s", shown ? "on" : "off");
+        s_last = shown;
+    }
+    if (!netIsActive()) s_last = -1;
+    return shown;
+}
+
 static int netClampChoice(int v, int n, int dflt) { return v >= 0 && v < n ? v : dflt; }
 
 /* The host's match config from the saved choices (goldeneye-vr.ini), clamped
@@ -3836,6 +3861,10 @@ NetMatchConfig netMatchConfigFromSettings(void) {
         c.music = (uint8_t)netClampChoice(VrMpMusic, NET_MUSIC_CHOICES, NET_MUSIC_OWN);
     }
     c.lobby = VrMpLobby ? 1 : 0;
+    {
+        extern int VrMpFaces;   /* the host's Faces rule, every mode's */
+        c.faces_off = VrMpFaces ? 0 : 1;
+    }
     c.warmup = (uint8_t)netClampChoice(VrMpWarmup, NET_WARMUP_RULE_COUNT, NET_WARMUP_RULE_OFF);
     c.dual_wield = (uint8_t)netClampChoice(VrMpDual, 3, 0);
     c.loadouts = VrMpLoadouts ? 1 : 0;
@@ -3949,6 +3978,18 @@ static bool netJoinStartsSpectating(void) {
         return s_lobby_state.slots[s_host_slot].loaded && (phase == HORDE_WAVE || phase == HORDE_DEFEAT);
     }
     return true;
+}
+/* The joiner, once: 1 when it came into a running match and has it now (the match
+ * snapshot in, its stage loaded); *watching: it waits for the next round (or Horde's
+ * break), *over: the match had ended. net_player_sync.c tells the player (#J3). */
+int netTakeJoinedInProgress(int *watching, int *over) {
+    if (!s_joined_in_progress || s_waiting_for_match_snapshot || netIsHost() || s_local_slot < 0 ||
+        s_local_slot >= GEVR_MAX_PLAYERS || !s_lobby_state.slots[s_local_slot].loaded)
+        return 0;
+    s_joined_in_progress = false;
+    if (watching) *watching = s_lobby_state.slots[s_local_slot].spectator == NET_SPECTATOR_LATE_JOIN;
+    if (over) *over = s_match_ended;
+    return 1;
 }
 /* A late joiner spectates until the next break; its load must not pause the waves. */
 static bool netAllPlayersLoaded(void) {
@@ -4209,6 +4250,11 @@ void netApplyMatchConfig(void) {
     }
     NET_LOG("config applied: stage %d scenario %d set %d length %d health %d dual %d loadouts %d next %d",
             c->stage, c->scenario, getMPWeaponSet(), game_length, c->health, c->dual_wield, c->loadouts, c->next_round);
+    {
+        char text[256];   /* the whole match, as Host Options set it (test_host_options.py) */
+        netMatchConfigText(c, text, sizeof(text));
+        NET_LOG("config applied: %s", text);
+    }
 }
 
 /* Connected players in the round: a spectator (a late join, watching until
@@ -4532,6 +4578,7 @@ static int netConfigFieldOf(const NetMatchConfig *c, int field) {
     case CFG_HORDE_HOUSE: return c->mode == NET_MODE_HORDE && netStageIsHouse(c->stage);
     case CFG_HORDE_START_WAVE: return c->mode == NET_MODE_HORDE ? c->horde_start_wave : 0;
     case CFG_MUSIC: return c->mode == NET_MODE_DEATHMATCH ? c->music : NET_MUSIC_OWN;
+    case CFG_FACES: return !c->faces_off;
     default: return field >= CFG_CUSTOM0 && field <= CFG_CUSTOM3 ? c->custom_set[field-CFG_CUSTOM0] : 0;
     }
 }
@@ -4587,6 +4634,113 @@ int netPracticeStep(int field, int dir) {
     }
     return 1;
 }
+/*
+ * The Host Options page (gevr_online.c, docs/in-game-launcher.md step 9): the match hosting
+ * starts with, before it is hosted (the pause window's rows change it after). The saved choices
+ * (netMatchConfigFromSettings, a deathmatch's whatever the Mode row says), stepped by the host's
+ * rules as Practice's page is, and saved. Its own rows beyond Practice's: CFG_BOT_COUNT is the
+ * Bots row (0 Off, 1 Fill, 2.. a fixed 1..7), CFG_MAX_PLAYERS the player count (a team
+ * scenario's own size shown), CFG_CUSTOM0..3 the Custom set's four guns (an item's list
+ * position), CFG_HORDE_STAGE Horde's map (its list position).
+ */
+static NetMatchConfig netHostOptionsConfig(void) {
+    extern int VrMpMode;
+    const int mode = VrMpMode;
+    VrMpMode = NET_MODE_DEATHMATCH;
+    NetMatchConfig c = netMatchConfigFromSettings();
+    VrMpMode = mode;
+    return c;
+}
+int netHostValue(int field) {
+    const NetMatchConfig c = netHostOptionsConfig();
+    if (field == CFG_STAGE) return netStageIndexOf(c.stage);
+    if (field == CFG_BOT_COUNT) return c.bot_mode == NET_BOT_OFF ? 0 : c.bot_mode == NET_BOT_FILL ? 1 : 1 + c.bot_count;
+    if (field == CFG_MAX_PLAYERS) return netConfigMaxPlayers(&c);
+    if (field >= CFG_CUSTOM0 && field <= CFG_CUSTOM3) return netItemIndexOf(c.custom_set[field - CFG_CUSTOM0]);
+    if (field == CFG_HORDE_STAGE) {
+        extern int VrHordeStage;
+        const int idx = netStageIndexOf((uint8_t)VrHordeStage);
+        return idx >= 0 && idx < netHordeStageCount() ? idx : netStageIndexOf(NET_HORDE_STAGE);
+    }
+    return netConfigFieldOf(&c, field);
+}
+int netHostStep(int field, int dir) {
+    NetMatchConfig c = netHostOptionsConfig();
+    const NetMatchConfig was = c;
+    const int stage = netStageIndexOf(c.stage);
+    switch (field) {
+    case CFG_STAGE: c.stage = netStage(netCycle(stage < 0 ? 0 : stage, dir, netStageCount()))->level_id; break;
+    case CFG_SCENARIO: {
+        int scenario = c.scenario;
+        /* the next scenario the config takes (each is valid on its own; a team one sizes itself) */
+        for (int i = 0; i < netScenarioCount(); i++) {
+            scenario = netCycle(scenario, dir, netScenarioCount());
+            NetMatchConfig t = c;
+            netConfigTakeScenario(&t, scenario);
+            if (netValidConfig(&t)) { c = t; break; }
+        }
+        break;
+    }
+    case CFG_WEAPON_SET:
+        if (netScenarioWeaponSet(c.scenario) >= 0) return 0;
+        c.weapon_set = (uint8_t)netCycle(c.weapon_set, dir, netWeaponSetCount());
+        break;
+    case CFG_GAME_LENGTH:
+        if (c.scenario == SCENARIO_YOLT) return 0;
+        c.game_length = (uint8_t)netCycle(c.game_length, dir, netScenarioLengthCount(c.scenario));
+        break;
+    case CFG_MUSIC: c.music = (uint8_t)netCycle(c.music, dir, NET_MUSIC_CHOICES); break;
+    case CFG_MAX_PLAYERS:
+        if (netScenarioHasTeams(c.scenario)) return 0;   /* the teams' size */
+        c.max_players = (uint8_t)(2 + netCycle(c.max_players - 2, dir, GEVR_MAX_PLAYERS - 1));
+        break;
+    case CFG_BOT_COUNT: {
+        const int pos = netCycle(c.bot_mode == NET_BOT_OFF ? 0 : c.bot_mode == NET_BOT_FILL ? 1 : 1 + c.bot_count, dir, GEVR_MAX_PLAYERS + 1);
+        c.bot_mode = (uint8_t)(pos == 0 ? NET_BOT_OFF : pos == 1 ? NET_BOT_FILL : NET_BOT_FIXED);
+        if (pos >= 2) c.bot_count = (uint8_t)(pos - 1);
+        break;
+    }
+    case CFG_BOT_DIFFICULTY:
+        if (c.bot_mode == NET_BOT_OFF) return 0;
+        c.bot_difficulty = (uint8_t)netCycle(c.bot_difficulty, dir, NET_BOT_DIFF_COUNT);
+        break;
+    case CFG_CUSTOM0: case CFG_CUSTOM1: case CFG_CUSTOM2: case CFG_CUSTOM3: {
+        const int k = field - CFG_CUSTOM0, idx = netItemIndexOf(c.custom_set[k]);
+        c.custom_set[k] = netItem(netCycle(idx < 0 ? 0 : idx, dir, netItemCount()))->item;
+        break;
+    }
+    case CFG_HORDE_STAGE: {
+        extern int VrHordeStage;
+        const int idx = netCycle(netHostValue(CFG_HORDE_STAGE), dir, netHordeStageCount());
+        VrHordeStage = (int)netStage(idx)->level_id;
+        return 1;
+    }
+    default: return 0;
+    }
+    if (!netValidConfig(&c) || !memcmp(&c, &was, sizeof(c))) return 0;
+    VrMpStage = c.stage; VrMpScenario = c.scenario; VrMpWeaponSet = c.weapon_set; VrMpLength = c.game_length;
+    VrMpMaxPlayers = c.max_players; VrMpBotMode = c.bot_mode; VrMpBotCount = c.bot_count; VrMpBotDifficulty = c.bot_difficulty;
+    for (int k = 0; k < 4; k++) VrMpCustom[k] = c.custom_set[k];
+    {
+        extern int VrMpMusic;
+        VrMpMusic = c.music;
+    }
+    return 1;
+}
+/* the host's match config, one line for the log: what hosting and each load play */
+void netMatchConfigText(const NetMatchConfig *c, char *out, int size) {
+    if (!c || !out || size <= 0) return;
+    if (c->mode != NET_MODE_DEATHMATCH) {
+        snprintf(out, (size_t)size, "%s, stage %d, faces %s", c->mode == NET_MODE_COOP ? "co-op" : "horde", c->stage,
+                 c->faces_off ? "off" : "on");
+        return;
+    }
+    snprintf(out, (size_t)size, "%s on %s, %s (%s %s %s %s), %s, players %d, bots %s %d %s, music %d, rules 0x%02x, faces %s",
+             netScenarioName(c->scenario), netStageName(netStageIndexOf(c->stage)), netWeaponSetName(c->weapon_set),
+             netItemName(c->custom_set[0]), netItemName(c->custom_set[1]), netItemName(c->custom_set[2]), netItemName(c->custom_set[3]),
+             netGameLengthName(c->game_length), netConfigMaxPlayers(c), netBotModeName(c->bot_mode), c->bot_count,
+             netBotDifficultyName(c->bot_difficulty), c->music, c->fun_flags, c->faces_off ? "off" : "on");
+}
 /* whether the host's setter takes scenario now: valid, and the party fits its sides (netLobbySetConfig) */
 int gevrNetScenarioAccepted(int scenario) {
     if (!netIsHost() || scenario < 0 || scenario > 255) return 0;
@@ -4632,6 +4786,8 @@ void gevrNetConfigSet(int field, int value) {
     case CFG_WARMUP: if (c.mode != NET_MODE_DEATHMATCH || value >= NET_WARMUP_RULE_COUNT) return; c.warmup = (uint8_t)value; break;
     /* the next round's (the stage's load picks its track, gevr_mpmusic.c) */
     case CFG_MUSIC: if (c.mode != NET_MODE_DEATHMATCH || value >= NET_MUSIC_CHOICES) return; c.music = (uint8_t)value; break;
+    /* the host's Faces rule: every mode, live (gevr_photohead.c reads the lobby's config) */
+    case CFG_FACES: if (value > 1) return; c.faces_off = (uint8_t)!value; break;
     /* Horde's map (the setter takes its list position, as CFG_STAGE) and first wave:
      * the next run's; a new wave in the setup break applies at once (below) */
     case CFG_HORDE_STAGE: if (c.mode != NET_MODE_HORDE || value >= netHordeStageCount()) return;
@@ -4663,6 +4819,10 @@ void gevrNetConfigSet(int field, int value) {
         VrMpMaxPlayers=old_max_players; VrMpBotMode=old_bot_mode; VrMpLobby=old_lobby; VrMpWarmup=old_warmup;
     }
     VrMpVoiceMode=c.voice_mode;
+    {
+        extern int VrMpFaces;
+        VrMpFaces = !c.faces_off;
+    }
     if(c.mode==NET_MODE_HORDE) VrHordeFriendlyFire=c.friendly_fire; else VrMpFriendlyFire=c.friendly_fire;
     if (c.mode == NET_MODE_HORDE) {
         VrHordeStage = (int)netStageLevelId(c.stage); VrHordeHouse = netStageIsHouse(c.stage); VrHordeStartWave = c.horde_start_wave;
@@ -6308,6 +6468,7 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             /* A late joiner stays in warmup until the reliable match snapshot arrives. */
             s_phase = phase == NET_PHASE_IN_PROGRESS ? NET_PHASE_WARMUP : (NetPhase)phase;
             s_waiting_for_match_snapshot = phase == NET_PHASE_IN_PROGRESS;
+            s_joined_in_progress = phase == NET_PHASE_IN_PROGRESS && !s_rejoining;
             s_stage_ready_sent = false;
             for (int seat = 0; seat < s_local_count && seat < GEVR_MAX_LOCAL_PLAYERS; seat++) {
                 int ls = seat == 0 ? s_local_slot : s_local_slots[seat];

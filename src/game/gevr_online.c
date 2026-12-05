@@ -96,6 +96,9 @@ extern char VrPlayerName[16];
 extern char VrGuestName[3][16];   /* players 2 to 4 on this screen; empty: "<VrPlayerName> (n)" */
 extern int VrMpMode, VrMpVisibility, VrMpLobby, VrMpVrOnly, VrMpHandReloadOnly, VrMpAllowSpectators, VrMpServerFilter;
 extern int VrMpHideFlat, VrMpHideButton;   /* Open Games' and LAN Games' filters */
+extern int VrMpFaces;                      /* the host's Faces rule: players' photo faces in the room (J4) */
+extern int netIsActive(void);
+extern int netIsHost(void);
 extern int VrCampaign;
 extern int VrMpOutfit[4], VrMpHead[4];   /* the look over each seat's character (gevr_look.c) */
 extern int VrMpChr, VrGuestChr[3];       /* each seat's character: this player's, players 2 to 4's */
@@ -108,7 +111,8 @@ extern unsigned VrMpFavSets;             /* the favorite weapon sets, a bit each
  * screen (couch) or online */
 enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_LAN, ONLINE_ADDRESS,
        ONLINE_PICK, ONLINE_COOP, ONLINE_NAMES, ONLINE_HOSTING, ONLINE_PLAYERS, ONLINE_PRACTICE, ONLINE_CHEATS,
-       ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_PHOTO, ONLINE_FAVORITES, ONLINE_FACES, ONLINE_SHEETS };
+       ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_PHOTO, ONLINE_FAVORITES, ONLINE_FACES, ONLINE_WEAPONS,
+       ONLINE_HOSTCHEATS, ONLINE_SHEETS };
 enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST, TYPE_FACE };
 #define ONLINE_ROWS 24
 #define ONLINE_ADDRESS_MAX 128   /* a server's address, 127 characters (the launcher's Custom server box) */
@@ -135,11 +139,14 @@ enum {
     ROW_PRACTICE_CHEATS, ROW_PICK_FACE, ROW_FACE_SEAT, ROW_FACE_HEAD, ROW_FACE_OUTFIT,
     ROW_FACE_FRONT, ROW_FACE_SIDE, ROW_FACE_REMOVE, ROW_FACE_OTHERS, ROW_PHOTO_KEEP, ROW_PHOTO_CANCEL,
     ROW_PHOTO_MARK, ROW_PHOTO_SIZE, ROW_PHOTO_TURN, ROW_PHOTO_MIRROR, ROW_PHOTO_CHOOSE,
-    ROW_HIDEFLAT, ROW_HIDEBUTTON, ROW_FACE_CHR, ROW_MORE, ROW_FAVORITES,
+    ROW_HIDEFLAT, ROW_HIDEBUTTON, ROW_FACE_CHR, ROW_MORE, ROW_FAVORITES, ROW_FACES,
+    ROW_CUSTOM_GUNS, ROW_HOST_CHEATS, ROW_BOT_LOOKS, ROW_HOST_START, ROW_PRACTICE_GUNS,
     ROW_FACE_FACE, ROW_FACES_NEW, ROW_FACES_NAME, ROW_FACES_DELETE, ROW_FACES_NONE,
     ROW_FACES_ITEM, ROW_FACES_ITEM_LAST = ROW_FACES_ITEM + GEVR_FACES - 1,   /* + a saved face's place */
     ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
+    ROW_HOSTOPT = 1600,  /* + a CFG_* choice on the Host Options page (net_core.c netHostStep) */
     ROW_CHEAT = 1700,    /* + a NET_PRACTICE_CHEATS bit's index (s_cheats) */
+    ROW_HOSTCHEAT = 1750,/* + a host's rule's index (s_hostCheats) */
     ROW_SETTING = 2000,  /* + a settings table row (Voice) */
     ROW_LANGAME = 3000,  /* + a LAN game's index */
     ROW_RECENT = 4000,   /* + a recent server's index */
@@ -179,6 +186,7 @@ static char s_photoNote[64];        /* what came of a pick, on FACE's info line 
 static s32 s_markNext = -1;         /* Mark points: the point the next click places, -1 not marking */
 static GevrPhotoFit s_markBefore;   /* the fit before it, back if B stops it */
 static s32 s_photoStepHeld;         /* the d-pad held left or right on Size or Turn: frames, for its repeat */
+static char s_hostNote[64];         /* what came of a Host Options row (Bot Looks), on its info line */
 
 static const char *const s_modeNames[3] = { "Deathmatch", "Co-op", "Horde" };   /* NET_MODE_* */
 static const char *const s_whoNames[3] = { "Public", "Private", "Friends" };   /* VrMpVisibility */
@@ -189,7 +197,25 @@ static const struct { const char *label; s32 bit; } s_cheats[4] = {
     { "Turbo mode:", NET_PRACTICE_TURBO }, { "No radar:", NET_FUN_NO_RADAR },
 };
 
+/* the Host Options page's Cheats (the match's rules, MpFunFlags): GE32's, then ours */
+static const struct { const char *label; s32 bit; } s_hostCheats[5] = {
+    { "DK Mode:", NET_FUN_DK }, { "Paintball:", NET_FUN_PAINTBALL }, { "No radar:", NET_FUN_NO_RADAR },
+    { "Line mode:", NET_FUN_LINE }, { "No teleport:", NET_FUN_NO_TELEPORT },
+};
+extern int VrMpFunFlags;
+
 static s32 onlineHackCampaign(void) { return VrCampaign != 0; }   /* a ROM hack's campaign: co-op only */
+
+/*
+ * The bot editor's page (each bot's look and personality, All looks, All personalities): another
+ * fixer's (docs/in-game-launcher.md step 9). TODO(bot editor): open its page here; until it lands
+ * the Host Options page's Bot Looks row says so on the info line.
+ */
+s32 gevrOnlineOpenBotEditor(void)
+{
+    vr_log("host: bot looks: no bot editor on this build yet");
+    return 0;
+}
 
 s32 gevrOnlineFolderIsOpen(void) { return s_open; }
 
@@ -476,6 +502,18 @@ static const char *onlinePhotoHint(void)
     return "Stick or drag: move.  L, R: size.";
 }
 
+/* A listed game's row value, GE32's "Ops CTF Streets 0/16" past the name: the mode in a few
+ * letters, the map, the count (an older host's row: the map and the set, as before) */
+static void onlineGameValue(char *out, s32 size, const GevrOnlineGame *g)
+{
+    const char *watch = g->watchOnly ? "Watch, " : "";
+
+    if (g->map[0])
+        snprintf(out, size, "%s%s%s%s %d/%d", watch, g->mode, g->mode[0] ? " " : "", g->map, g->players, g->maxPlayers);
+    else
+        snprintf(out, size, "%s%d/%d %s", watch, g->players, g->maxPlayers, g->where);
+}
+
 static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info, s32 infosize)
 {
     const s32 joining = gevrOnlineJoining();
@@ -515,6 +553,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             }
             snprintf(text, sizeof(text), "%s%s", s_typing == TYPE_NAME ? s_name : VrPlayerName, s_typing == TYPE_NAME ? "_" : "");
             add(rows, &n, ROW_NAME, "Your Name:", text, joining, 0);
+            if (!here) add(rows, &n, ROW_FACES, "Faces:", VrMpFaces ? "On" : "Off", 0, 0);   /* after: the rows above keep their places */
             if (!here && joining) add(rows, &n, ROW_CANCEL, "Cancel", NULL, 0, 0);
             *start = here ? "START" : "HOST";
             snprintf(info, infosize, "%s", msg[0] && !here ? msg
@@ -535,6 +574,8 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             add(rows, &n, ROW_VOICE, "Voice", NULL, 0, 1);
             add(rows, &n, ROW_HOST_MISSIONS, "Choose the Mission", NULL, 0, 1);
             add(rows, &n, ROW_HOST_STOP, "Stop Hosting", NULL, 0, 0);
+            /* last, the rows above keep their places; live: the room's rule */
+            add(rows, &n, ROW_FACES, "Faces:", gevrNetConfigGet(CFG_FACES) ? "On" : "Off", 0, 0);
             *start = "START";
             snprintf(info, infosize, "%d/4 - %s", players,
                      code != NULL && code[0] ? "A on the code copies it - press START" : "press START");
@@ -567,6 +608,8 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             add(rows, &n, ROW_PRACTICE + CFG_WEAPON_SET, "Weapons:", scenario == NET_SCENARIO_GUN_GAME ? "The ladder"
                 : scenario == NET_SCENARIO_ODDJOB_HATS ? "Oddjob's hats"
                 : netWeaponSetName(netPracticeValue(CFG_WEAPON_SET)), 0, 0);
+            if (netScenarioWeaponSet(scenario) < 0 && netPracticeValue(CFG_WEAPON_SET) == NET_WEAPON_SET_CUSTOM)
+                add(rows, &n, ROW_PRACTICE_GUNS, "Custom Weapons", NULL, 0, 1);   /* the host's four (J5), shared */
             add(rows, &n, ROW_PRACTICE + CFG_GAME_LENGTH, "Length:", netGameLengthName(netPracticeValue(CFG_GAME_LENGTH)), 0, 0);
             add(rows, &n, ROW_PRACTICE + CFG_MUSIC, "Music:", gevrMpMusicName(netPracticeValue(CFG_MUSIC)), 0, 0);
             {
@@ -697,20 +740,80 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             snprintf(info, infosize, "%s", msg[0] ? msg : "Play online, or host a game for others.");
             break;
         case ONLINE_HOST:
+        {
+            /* Host Options (GE32's HOST OPTIONS, drawn as Practice's page): the match, then the
+             * room's rules, then Start Hosting; the pause window's rows change them once hosted */
+            const s32 dm = VrMpMode == NET_MODE_DEATHMATCH && !onlineHackCampaign();
+
             add(rows, &n, ROW_MODE, "Mode:", s_modeNames[VrMpMode >= 0 && VrMpMode < 3 ? VrMpMode : 0], onlineHackCampaign(), 0);
+            if (dm)
+            {
+                const s32 scenario = netHostValue(CFG_SCENARIO);
+                const s32 bots = netHostValue(CFG_BOT_COUNT);
+                const s32 own = netScenarioWeaponSet(scenario) >= 0;
+
+                add(rows, &n, ROW_HOSTOPT + CFG_SCENARIO, "Scenario:", netScenarioName(scenario), 0, 0);
+                add(rows, &n, ROW_HOSTOPT + CFG_STAGE, "Level:", netStageName(netHostValue(CFG_STAGE)), 0, 0);
+                add(rows, &n, ROW_HOSTOPT + CFG_GAME_LENGTH, "Game Length:", netGameLengthName(netHostValue(CFG_GAME_LENGTH)),
+                    scenario == SCENARIO_YOLT, 0);
+                add(rows, &n, ROW_HOSTOPT + CFG_WEAPON_SET, "Weapons:", scenario == NET_SCENARIO_GUN_GAME ? "The ladder"
+                    : scenario == NET_SCENARIO_ODDJOB_HATS ? "Oddjob's hats"
+                    : netWeaponSetName(netHostValue(CFG_WEAPON_SET)), own, 0);
+                if (!own && netHostValue(CFG_WEAPON_SET) == NET_WEAPON_SET_CUSTOM)
+                    add(rows, &n, ROW_CUSTOM_GUNS, "Custom Weapons", NULL, 0, 1);
+                add(rows, &n, ROW_HOSTOPT + CFG_MUSIC, "Music:", gevrMpMusicName(netHostValue(CFG_MUSIC)), 0, 0);
+                {
+                    s32 on = 0;
+
+                    for (i = 0; i < 5; i++) on += (VrMpFunFlags & s_hostCheats[i].bit) != 0;
+                    snprintf(text, sizeof(text), on ? "%d on" : "Off", (int)on);
+                    add(rows, &n, ROW_HOST_CHEATS, "Cheats:", text, 0, 1);
+                }
+                snprintf(text, sizeof(text), "%d%s", (int)netHostValue(CFG_MAX_PLAYERS), netScenarioHasTeams(scenario) ? " (the teams' size)" : "");
+                add(rows, &n, ROW_HOSTOPT + CFG_MAX_PLAYERS, "Players:", text, netScenarioHasTeams(scenario), 0);
+                if (bots >= 2) snprintf(text, sizeof(text), "%d", (int)bots - 1);
+                add(rows, &n, ROW_HOSTOPT + CFG_BOT_COUNT, "Bots:", bots == 0 ? "Off" : bots == 1 ? "Fill empty slots" : text, 0, 0);
+                add(rows, &n, ROW_HOSTOPT + CFG_BOT_DIFFICULTY, "Bot Skill:", netBotDifficultyName(netHostValue(CFG_BOT_DIFFICULTY)), bots == 0, 0);
+                add(rows, &n, ROW_BOT_LOOKS, "Bot Looks", NULL, bots == 0, 1);
+            }
+            else if (VrMpMode == NET_MODE_HORDE)
+                add(rows, &n, ROW_HOSTOPT + CFG_HORDE_STAGE, "Level:", netStageName(netHostValue(CFG_HORDE_STAGE)), 0, 0);
+            add(rows, &n, ROW_FACES, "Faces:", VrMpFaces ? "On" : "Off", 0, 0);
             add(rows, &n, ROW_WHO, "Who Can Join:", s_whoNames[VrMpVisibility >= 0 && VrMpVisibility < 3 ? VrMpVisibility : 0], 0, 0);
-            if (VrMpMode == NET_MODE_DEATHMATCH) add(rows, &n, ROW_LOBBY, "Lobby First:", VrMpLobby ? "On" : "Off", 0, 0);
+            if (dm) add(rows, &n, ROW_LOBBY, "Lobby First:", VrMpLobby ? "On" : "Off", 0, 0);
             add(rows, &n, ROW_VRONLY, "VR Players Only:", VrMpVrOnly ? "On" : "Off", 0, 0);
             add(rows, &n, ROW_HANDONLY, "Hand Reload Only:", VrMpHandReloadOnly ? "On" : "Off", 0, 0);
             add(rows, &n, ROW_SPECTATORS, "Spectators:", VrMpAllowSpectators ? "Allowed" : "None", 0, 0);
-            /* last, the rows above keep their places */
-            if (VrMpMode == NET_MODE_DEATHMATCH) add(rows, &n, ROW_FAVORITES, "Favorites", NULL, 0, 1);
+            if (dm) add(rows, &n, ROW_FAVORITES, "Favorites", NULL, 0, 1);
+            add(rows, &n, ROW_HOST_START, "Start Hosting", NULL, joining, 0);
             *start = "HOST";
             snprintf(info, infosize, "%s", msg[0] ? msg
                      : VrMpMode == NET_MODE_COOP  ? "The missions together; the host picks them."
                      : VrMpMode == NET_MODE_HORDE ? "Waves of guards, up to 4 players."
-                     : VrMpLobby             ? "The match is set up in the lobby."
-                                             : "Straight into the warmup; set up there.");
+                     : s_hostNote[0]         ? s_hostNote
+                     : VrMpLobby             ? "Your match; START hosts it, the lobby first."
+                                             : "Your match; START hosts it, into the warmup.");
+            break;
+        }
+        case ONLINE_WEAPONS:
+        {
+            /* the Custom set's four guns (GE32's WEAPONS page, HostCustomW1..4): the host's,
+             * saved (MpCustom1..4), sent in the match config */
+            for (i = 0; i < 4; i++)
+            {
+                char label[16];
+                const s32 idx = netHostValue(CFG_CUSTOM0 + i);
+
+                snprintf(label, sizeof(label), "Weapon %d:", (int)i + 1);
+                add(rows, &n, ROW_HOSTOPT + CFG_CUSTOM0 + i, label, idx >= 0 ? netItem(idx)->name : "", 0, 0);
+            }
+            snprintf(info, infosize, "The Custom set: the four guns on the map's pads.");
+            break;
+        }
+        case ONLINE_HOSTCHEATS:
+            for (i = 0; i < 5; i++)
+                add(rows, &n, ROW_HOSTCHEAT + i, s_hostCheats[i].label, (VrMpFunFlags & s_hostCheats[i].bit) ? "On" : "Off", 0, 0);
+            snprintf(info, infosize, "Your match's rules. A: on or off.");
             break;
         case ONLINE_LIST:
         {
@@ -726,7 +829,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 char value[48];
 
                 if (!gevrOnlineGameGet(i, &g)) continue;
-                snprintf(value, sizeof(value), "%s%d/%d %s", g.watchOnly ? "Watch only, " : "", g.players, g.maxPlayers, g.where);
+                onlineGameValue(value, sizeof(value), &g);
                 add(rows, &n, i, g.name, value, !g.canJoin && !g.canWatch, 0);
             }
             onlineMoreRow(rows, &n, sheet);
@@ -758,7 +861,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 char value[48];
 
                 if (!gevrOnlineLanGet(i, &g)) continue;
-                snprintf(value, sizeof(value), "%s%d/%d %s", g.watchOnly ? "Watch only, " : "", g.players, g.maxPlayers, g.where);
+                onlineGameValue(value, sizeof(value), &g);
                 add(rows, &n, ROW_LANGAME + i, g.name, value, !g.canJoin && !g.canWatch, 0);
             }
             onlineMoreRow(rows, &n, sheet);
@@ -892,6 +995,12 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
             vr_log("online: hide games with button reload %s", VrMpHideButton ? "on" : "off");
             break;
         case ROW_SPECTATORS: VrMpAllowSpectators = !VrMpAllowSpectators; break;
+        case ROW_FACES:
+            /* hosting: the room's rule at once (net_core.c saves it); else the next game's */
+            if (netIsActive() && netIsHost()) gevrNetConfigSet(CFG_FACES, !gevrNetConfigGet(CFG_FACES));
+            else VrMpFaces = !VrMpFaces;
+            vr_log("host: faces %s", VrMpFaces ? "on" : "off");
+            break;
         case ROW_SERVERS:
             VrMpServerFilter = onlineCycle(VrMpServerFilter >= 0 && VrMpServerFilter < 3 ? VrMpServerFilter : 0, dir, 3);
             break;
@@ -963,6 +1072,19 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
                        onlineFavIsOn(item) ? "on" : "off");
                 break;
             }
+            if (r->id >= ROW_HOSTCHEAT && r->id < ROW_HOSTCHEAT + 5)
+            {
+                VrMpFunFlags = (VrMpFunFlags ^ s_hostCheats[r->id - ROW_HOSTCHEAT].bit) & NET_FUN_MASK;
+                vr_log("host: %s %s", s_hostCheats[r->id - ROW_HOSTCHEAT].label,
+                       (VrMpFunFlags & s_hostCheats[r->id - ROW_HOSTCHEAT].bit) ? "On" : "Off");
+                break;
+            }
+            if (r->id >= ROW_HOSTOPT && r->id < ROW_CHEAT)
+            {
+                if (!netHostStep(r->id - ROW_HOSTOPT, dir)) return 0;
+                vr_log("host: %s %s", r->label, "stepped");
+                break;
+            }
             if (r->id >= ROW_PRACTICE && r->id < ROW_SETTING)
             {
                 if (!netPracticeStep(r->id - ROW_PRACTICE, dir)) return 0;
@@ -982,6 +1104,7 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
 static void onlineOpenSheet(s32 sheet)
 {
     if (sheet != s_sheet) s_back[sheet] = s_sheet;   /* PREVIOUS comes back here (Coop's Open Games: to Coop) */
+    s_hostNote[0] = '\0';
     s_sheet = sheet;
     s_cursor[sheet] = 0;
     s_page[sheet] = 0;
@@ -1023,6 +1146,7 @@ static void onlinePhotoPick(s32 seat, s32 half)
     if (gevrPhotoPickOpen()) s_photoPick = half + 1;
     else snprintf(s_photoNote, sizeof(s_photoNote), "No picture picker here.");
 }
+static void onlineStart(const OnlineRow *rows, s32 count, s32 cursor);   /* the START tab (below) */
 
 /* A on a row (or a click on it) */
 static void onlineChoose(const OnlineRow *r)
@@ -1158,6 +1282,13 @@ static void onlineChoose(const OnlineRow *r)
             s_sheet = ONLINE_FACE;
             break;
         case ROW_PRACTICE_CHEATS: onlineOpenSheet(ONLINE_CHEATS); break;
+        case ROW_HOST_CHEATS: onlineOpenSheet(ONLINE_HOSTCHEATS); break;
+        case ROW_CUSTOM_GUNS:
+        case ROW_PRACTICE_GUNS: onlineOpenSheet(ONLINE_WEAPONS); break;
+        case ROW_BOT_LOOKS:
+            if (!gevrOnlineOpenBotEditor()) snprintf(s_hostNote, sizeof(s_hostNote), "Bot looks come with the bot editor.");
+            break;
+        case ROW_HOST_START: onlineStart(NULL, 0, 0); break;
         case ROW_HOST_CODE:
         {
             char link[96];
@@ -1797,10 +1928,10 @@ static s32 onlineFolderTick(void)
 
 Gfx *gevrOnlineFolderDraw(Gfx *DL)
 {
-    static const char *const titles[ONLINE_SHEETS] = { "Online Multiplayer", "Host a Game", "Open Games", "Join with a Code", "Voice",
+    static const char *const titles[ONLINE_SHEETS] = { "Online Multiplayer", "Host Options", "Open Games", "Join with a Code", "Voice",
                                                        "LAN Games", "Join by Address", NULL, "Coop Campaign", "Names",
                                                        "Hosting", "Players", "Practice", "Cheats", "Face", "Head", "Outfit",
-                                                       NULL, "Favorites", "Faces" };
+                                                       NULL, "Favorites", "Faces", "Weapons", "Cheats" };
     char heading[48];
     OnlineRow rows[ONLINE_ROWS];
     FrontOptionRow shown[ONLINE_ROWS];
@@ -1868,8 +1999,8 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
                 snprintf(info, sizeof(info), "%s", g.canSwitch ? "Another campaign's: A restarts into it and joins"
                                                                : "Another campaign's: add its ROM in Options > Mods");
             else if (g.watchOnly) snprintf(info, sizeof(info), "%s. A or START: Watch", onlineWatchOnlyWhy(g.watchOnly));
-            else snprintf(info, sizeof(info), "%s%s%s  A: Join  START: Watch", g.dedicated ? "Server. " : "", g.note,
-                          g.note[0] ? "." : "");
+            else snprintf(info, sizeof(info), "%s%s%s%s%s  A: Join  START: Watch", g.weapons, g.weapons[0] ? ". " : "",
+                          g.dedicated ? "Server. " : "", g.note, g.note[0] ? "." : "");
         }
     }
     if (cursor < count && rows[cursor].id == ROW_MORE) snprintf(info, sizeof(info), "A: the next page.");
@@ -1877,6 +2008,8 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         snprintf(info, sizeof(info), "%s", rows[cursor].id - ROW_FAV < onlineFavStages()
                                            ? "A map for Shuffle and Playlist. A: favorite or not."
                                            : "A weapon set for Shuffle and Playlist. A: favorite or not.");
+    if (cursor < count && rows[cursor].id == ROW_FACES && !gevrOnlineMessage()[0])
+        snprintf(info, sizeof(info), "%s", "Players' photo faces, for everyone in your game.");
     if (s_sheet == ONLINE_HOST && cursor < count && rows[cursor].id == ROW_FAVORITES && !gevrOnlineMessage()[0])
         snprintf(info, sizeof(info), "The maps and weapon sets Shuffle and Playlist play.");
     if ((s_sheet == ONLINE_LIST || s_sheet == ONLINE_LAN) && cursor < count
@@ -1889,8 +2022,9 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
 
         if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.watchOnly)
             snprintf(info, sizeof(info), "%s. A or START: Watch", onlineWatchOnlyWhy(g.watchOnly));
-        else if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.note[0])
-            snprintf(info, sizeof(info), "%s.  A: Join  START: Watch", g.note[0] == ',' ? g.note + 2 : g.note);
+        else if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && (g.note[0] || g.weapons[0]))
+            snprintf(info, sizeof(info), "%s%s%s%s  A: Join  START: Watch", g.weapons, g.weapons[0] && g.note[0] ? ". " : "",
+                     g.note[0] == ',' ? g.note + 2 : g.note, g.weapons[0] || g.note[0] ? "." : "");
     }
     if (s_sheet == ONLINE_PICK && cursor < count)
     {

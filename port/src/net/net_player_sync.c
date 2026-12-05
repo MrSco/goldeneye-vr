@@ -6,6 +6,7 @@
 #include "net_core.h"
 #include "net_coop.h"
 #include "net_game.h"
+#include "net_horde.h"
 #include "net_protocol.h"
 #include "net_voice.h"
 #include "system.h"
@@ -808,6 +809,21 @@ void netPlayerSyncAfterTick(s32 playernum) {
                     snprintf(message, sizeof(message), "%s joined", lobby->slots[slot].name);
                     hudmsgTopShow(message);
                 }
+            }
+        }
+        {
+            /* came into a running match: how long is left, or that the next round is yours */
+            int watching = 0, over = 0;
+            if (netTakeJoinedInProgress(&watching, &over)) {
+                extern int gevrPauseMatchClock(char *text, unsigned size);
+                char message[64], clock[24];
+                const NetMatchConfig *cfg = netGetMatchConfig();
+                clock[0] = '\0';
+                if (cfg->mode == NET_MODE_DEATHMATCH) gevrPauseMatchClock(clock, sizeof(clock));
+                netLateJoinText(message, sizeof(message), cfg->mode, watching, over, clock,
+                                cfg->mode == NET_MODE_HORDE ? gevrHordeState()->wave : 0);
+                hudmsgTopShow(message);
+                sysLogPrintf(LOG_NOTE, "net: late join: %s", message);
             }
         }
         last_phase = phase;

@@ -137,6 +137,7 @@ const char *netGetSlotAppVersion(int slot); /* NULL or empty if not announced */
 const char *netTakeJoinRefusal(void);   /* why the host turned this join away (the content check), once; else NULL */
 uint8_t netGetLobbyStage(void);
 uint8_t netGetLobbyWeaponSet(void);
+uint8_t netGetLobbyScenario(void);   /* a deathmatch's scenario; 0xFF co-op and Horde */
 uint32_t netGetRandomSeed(void);
 uint32_t netGetWorldEpoch(void);
 
@@ -157,6 +158,7 @@ int netLobbyCanLaunch(void);
 const NetMatchConfig *netGetMatchConfig(void);
 const NetMatchConfig *netGetActiveMatchConfig(void);
 NetMatchConfig netMatchConfigFromSettings(void);   /* the host's saved choices: launcher and dedicated server */
+void netMatchConfigText(const NetMatchConfig *c, char *out, int size);   /* one line for the log */
 void netLobbySetConfig(const NetMatchConfig *config);   /* host: kept and told to everyone */
 void netApplyMatchConfig(void);             /* every headset, before each stage load */
 int netGetPlayingCount(void);               /* connected and not spectating */

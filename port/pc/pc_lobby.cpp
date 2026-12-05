@@ -9,10 +9,13 @@
  *   resume|code|ownerToken|maxPlayers|phase|players[|name]     CREATED|code|ownerToken
  *   refresh|players|open[|maxPlayers[|vrOnly[|flatPlayers]]]   devices|key@build,...   reload|handOnly|buttonPlayers
  *   spectators|allow   (the host's "Allow spectators": allowSpectators with the heartbeat)
+ *   match|stage|weapons|scenario   (the game as it is now: stage, weapons and scenario with the
+ *       heartbeat, so the list shows the mode and the map the host changed in the lobby)
  *   phase|warmup|players   stop   leave
  *   list|version[|inputClass[|hideFlat[|transport]]]
- *       LIST_BEGIN, LOBBY|code|name|stage|weapons|players|max|phase|flatPlayers|vrOnly|campaign|dedicated|handOnly|buttonPlayers|spectators, LIST_END
- *       (spectators: the row's allowSpectators, 1 or 0; -1 an older service did not say)
+ *       LIST_BEGIN, LOBBY|code|name|stage|weapons|players|max|phase|flatPlayers|vrOnly|campaign|dedicated|handOnly|buttonPlayers|spectators|scenario, LIST_END
+ *       (spectators: the row's allowSpectators, 1 or 0; -1 an older service did not say;
+ *        scenario: a deathmatch's scenario, -1 not said)
  *   join|code|version[|inputClass]   JOINED|joinId|user|credential|hostTransport|code
  *   quickplay|version|inputClass[|hideFlat[|campaign[|transport]]]   QUICKPLAY_JOIN|code|name, QUICKPLAY_HOST
  * (vrOnly and inputClass: "VR players only"; a flat player neither sees nor joins one.
@@ -247,6 +250,7 @@ private:
             handOnly_ = -1;
             buttonPlayers_ = -1;
             spectators_ = -1;
+            matchStage_ = matchWeapons_ = matchScenario_ = -1;
             devicesKnown_ = false;
             if (vrOnly_ >= 0) pendingCreate_ += std::string(",\"vrOnly\":") + (vrOnly_ ? "true" : "false");
             // the game's campaign (gevr_romlayout.h GEVR_CAMPAIGN_*): a ROM hack's co-op game says which
@@ -273,6 +277,7 @@ private:
             handOnly_ = -1;
             buttonPlayers_ = -1;
             spectators_ = -1;
+            matchStage_ = matchWeapons_ = matchScenario_ = -1;
             devicesKnown_ = false;
             phase_ = f[4];
             players_ = atoi(f[5].c_str());
@@ -322,6 +327,19 @@ private:
                     nextHeartbeat_ = 0;
                 }
             }
+        } else if (c == "match") {
+            // the game as it is now (stage, weapon set, scenario): passed on when it changes
+            if (f.size() == 4) {
+                const int stage = std::max(0, std::min(atoi(f[1].c_str()), 255));
+                const int weapons = std::max(0, std::min(atoi(f[2].c_str()), 255));
+                const int scenario = std::max(0, std::min(atoi(f[3].c_str()), 255));
+                if (stage != matchStage_ || weapons != matchWeapons_ || scenario != matchScenario_) {
+                    matchStage_ = stage;
+                    matchWeapons_ = weapons;
+                    matchScenario_ = scenario;
+                    nextHeartbeat_ = 0;
+                }
+            }
         } else if (c == "devices") {
             // what each person runs: passed on with the next heartbeat when it changes
             const std::string next = f.size() >= 2 ? f[1] : "";
@@ -359,7 +377,8 @@ private:
                          + "|" + (jsonGetBool(row, "dedicated", false) ? "1" : "0")
                          + "|" + (jsonGetBool(row, "handReloadOnly", false) ? "1" : "0")
                          + "|" + std::to_string(jsonGetInt(row, "buttonPlayers", -1))
-                         + "|" + (!jsonGet(row, "allowSpectators", &field) ? "-1" : jsonGetBool(row, "allowSpectators", true) ? "1" : "0"));
+                         + "|" + (!jsonGet(row, "allowSpectators", &field) ? "-1" : jsonGetBool(row, "allowSpectators", true) ? "1" : "0")
+                         + "|" + std::to_string(jsonGetInt(row, "scenario", -1)));
                 }
             }
             push("LIST_END");
@@ -499,6 +518,9 @@ private:
                     if (handOnly_ >= 0) state += std::string(",\"handReloadOnly\":") + (handOnly_ ? "true" : "false");
                     if (buttonPlayers_ >= 0) state += ",\"buttonPlayers\":" + std::to_string(std::min(buttonPlayers_, players_));
                     if (spectators_ >= 0) state += std::string(",\"allowSpectators\":") + (spectators_ ? "true" : "false");
+                    if (matchStage_ >= 0)
+                        state += ",\"stage\":" + std::to_string(matchStage_) + ",\"weapons\":" + std::to_string(matchWeapons_) +
+                                 ",\"scenario\":" + std::to_string(matchScenario_);
                     if (devicesKnown_) state += ",\"devices\":" + devicesJson(devices_);
                     if (!name_.empty()) state += ",\"name\":" + q(name_);
                     state += "}";
@@ -752,6 +774,7 @@ private:
     int handOnly_ = -1;      // "Hand reload only" as the host last sent it; -1 not known
     int buttonPlayers_ = -1; // how many reload with the button; -1 not known
     int spectators_ = -1;    // "Allow spectators" as the host last sent it; -1 not known
+    int matchStage_ = -1, matchWeapons_ = -1, matchScenario_ = -1;   // match|...: the game now; -1 not said
     std::string devices_;     // devices|key@build,... as the host last sent it
     bool devicesKnown_ = false;
     long long nextHeartbeat_ = 0, nextRequests_ = 0, lastKeepalive_ = 0;

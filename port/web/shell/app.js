@@ -942,6 +942,7 @@
                         l.campaign || 0, l.dedicated ? 1 : 0, l.handReloadOnly ? 1 : 0,
                         l.buttonPlayers == null ? -1 : l.buttonPlayers,
                         l.allowSpectators == null ? -1 : l.allowSpectators ? 1 : 0,
+                        l.scenario == null ? -1 : l.scenario,
                     ].join('|'));
                 }
                 pushLobbyEvent('LIST_END');
@@ -1043,6 +1044,9 @@
             } else if (cmd === 'spectators') {
                 // the host's "Allow spectators": with the next heartbeat (refresh, phase)
                 lobbyState.allowSpectators = f[1] === '1';
+            } else if (cmd === 'match') {
+                // the game as it is now: with the next heartbeat (refresh, phase), for the list's mode and map
+                lobbyState.match = { stage: Number(f[1]) || 0, weapons: Number(f[2]) || 0, scenario: Number(f[3]) || 0 };
             } else if (cmd === 'refresh' && lobbyState.code && lobbyState.ownerToken) {
                 lobbyState.players = Number(f[1]) || 1;
                 lobbyState.open = f[2] !== '0';
@@ -1055,6 +1059,7 @@
                     maxPlayers: lobbyState.maxPlayers || 8,
                     name: lobbyState.name || 'Web Lobby',
                     allowSpectators: lobbyState.allowSpectators,   // left out until the host says it
+                    ...(lobbyState.match || {}),
                 }, lobbyState.ownerToken);
             } else if (cmd === 'phase' && lobbyState.code && lobbyState.ownerToken) {
                 lobbyState.phase = f[1] || 'warmup';
@@ -1068,6 +1073,7 @@
                     maxPlayers: lobbyState.maxPlayers || 8,
                     name: lobbyState.name || 'Web Lobby',
                     allowSpectators: lobbyState.allowSpectators,
+                    ...(lobbyState.match || {}),
                 }, lobbyState.ownerToken);
             } else if (cmd === 'stop' || cmd === 'leave') {
                 const code = lobbyState.code;
