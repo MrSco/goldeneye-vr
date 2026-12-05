@@ -632,6 +632,37 @@ and options live in the game's menus. One release at the end.
      `test_web_sync.py` (two browsers, one account, against
      `fake_google.py` with Google's CORS).
 
+8. **Regressions against v0.5.34 restored (2026-12-05).** An audit of the
+   batch against the release (deletions, deleted tests, settings, controls)
+   found 13 jobs the deleted launcher frame did with no new home. Each is
+   back in the game's menus, one commit and one test each:
+   - Add your ROM: Play > Sync's Drive sign-in (and iCloud on Apple), so a
+     fresh device can bring a synced ROM down (`test_sync_rombox.py`).
+   - The boot's save check runs beside the title, never cut short: the file
+     select says it is checking; a newer save or no answer in the sync's 8 s
+     raises the notice, with Try again (`test_savecheck_boot.py`).
+   - Friends' Invite at the title hosts a private lobby with the saved
+     online settings (`test_friends_ui.py`).
+   - Options > Mods: BASE ROM Change... (a restart to `GEVR_RESUME_ROM`, the
+     ROM screen with a good ROM; `test_boot_straight.py` j).
+   - The file select's "Starts with: ..." line (art set, GE-X, Oddjob's hat,
+     cheats; "Next start:" while a campaign waits for Restart Game;
+     `test_boot_straight.py` k).
+   - The host's share copies the invite link (`?join=CODE`), "Link copied".
+   - Open Games and LAN Games: Hide Button Reload, and Hide Flat Players for
+     VR players; 16 games a page with More. Flat clients list VR-only games
+     as Watch only (the old web page did; now every flat client does).
+   - FACE: a Character row for the shown seat (`MpChr`, `Guest2Chr`..).
+   - Host delay cap 0 to 80 ms in 5 ms steps, a saved odd value kept
+     (`test_host_delay_cap.py`).
+   - Host a Game's last row, Favorites: every map, then every weapon set,
+     Yes/No (`MpFavStages`, `MpFavSets`).
+   - Join by Address, recents and the join take 127 characters.
+   Folder tests: `test_mpfolder_restored.py` (1, 2, 3, 5, 6, 7).
+   Deliberate (owner): the launcher frame, the old web lobby controls, the
+   Diorama's own room AI (plucked guards run the real AI; their ragdoll,
+   hat, gun and blood now stay in the room), unbalanced team picks.
+
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 
 - Touch is an HTML pad presented as a standard gamepad in slot 3.
