@@ -29,6 +29,7 @@
 #include "othermodemicrocode.h"
 #include "random.h"
 #include "glass.h"
+#include "propobj.h"   /* sub_GAME_7F0A1DA0, the window's shatter: undeclared, its floats went as doubles */
 
 static s32 s_firstPad = -1, s_firstWay = -1, s_count;
 /* the furniture objects in the setup's prop stream, and whether they were logged */
