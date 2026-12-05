@@ -685,6 +685,12 @@ and options live in the game's menus. One release at the end.
      and haptics were started together, the browser's SDL has no haptics,
      and the failure took the controllers down too); now each starts on its
      own. `test_web_page.py` h (made-up browser gamepads).
+   - Web ROM: dropped anywhere on the page (the box lights while a file is
+     dragged over), and a `.zip` of it opened on the page: the largest
+     .z64/.v64/.n64/.rom/.bin inside, stored or deflated (the browser's
+     `DecompressionStream`, else a small inflate in `app.js` for Safari
+     before 16.4). "Forget my ROM" under the box deletes `/data/ge.z64`
+     (and a game's `picked.z64`) and syncs IndexedDB. `test_web_page.py` i.
 
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 

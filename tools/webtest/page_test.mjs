@@ -33,12 +33,18 @@
 //      the other go and passes a new one over ("... connected (not the chosen
 //      controller)"); back to Auto takes it. Rumble goes to the pad the game names, and a
 //      pad past the game's slots says "Controller seen, not picked up by the game".
+//   i. the ROM: "Forget my ROM" takes it out of the browser (a reload finds none); a .zip
+//      dropped anywhere on the page (the box lights up) gives the ROM in it: deflated
+//      (DecompressionStream, then without it the page's own inflate, the same bytes),
+//      stored (a byte-swapped .n64), and a zip with no ROM says so.
 // Every step: no page errors. The friends client's server is a dead address too
 // (GEVR_FRIENDS_URL), so its requests fail and throw: a caught C++ exception must not
 // end the game (the web build had none: every throw aborted it, a 429 included).
 // The engine's lines come from ?debuglog=1. Exit 0 when every step held.
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { crc32, deflateRawSync } from 'node:zlib';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
@@ -358,6 +364,105 @@ try {
     check(errors(lines).length === 0, 'h. no page errors: ' + errors(lines).slice(0, 3).join(' | '));
     await page.evaluate(() => { try { localStorage.removeItem('gevrPad'); } catch (_e) {} });
     await page.close();
+  }
+  // i. the ROM: Forget my ROM, a .zip of it (deflated: the browser's DecompressionStream,
+  // then the page's own inflate; stored), dropped anywhere on the page
+  {
+    const romBytes = readFileSync(rom);
+    const zipDir = mkdtempSync(join(tmpdir(), 'gevr-zip-'));
+    const zipOf = (entries) => {   // local headers, then the central directory and its end
+      const locals = [], centrals = [];
+      let at = 0;
+      for (const { name, data, method } of entries) {
+        const packed = method === 8 ? deflateRawSync(data, { level: 6 }) : data;
+        const nm = Buffer.from(name);
+        const head = Buffer.alloc(30);
+        head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4); head.writeUInt16LE(method, 8);
+        head.writeUInt32LE(crc32(data), 14); head.writeUInt32LE(packed.length, 18); head.writeUInt32LE(data.length, 22);
+        head.writeUInt16LE(nm.length, 26);
+        const cen = Buffer.alloc(46);
+        cen.writeUInt32LE(0x02014b50, 0); cen.writeUInt16LE(20, 4); cen.writeUInt16LE(20, 6); cen.writeUInt16LE(method, 10);
+        cen.writeUInt32LE(crc32(data), 16); cen.writeUInt32LE(packed.length, 20); cen.writeUInt32LE(data.length, 24);
+        cen.writeUInt16LE(nm.length, 28); cen.writeUInt32LE(at, 42);
+        locals.push(head, nm, packed);
+        centrals.push(cen, nm);
+        at += 30 + nm.length + packed.length;
+      }
+      const cd = Buffer.concat(centrals);
+      const end = Buffer.alloc(22);
+      end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
+      end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(at, 16);
+      return Buffer.concat([...locals, cd, end]);
+    };
+    const readme = Buffer.from('GoldenEye 007 (USA)\n'.repeat(4000));
+    const zips = {
+      deflated: zipOf([{ name: 'readme.txt', data: readme, method: 8 }, { name: 'GoldenEye 007 (USA)/007 - GoldenEye.z64', data: romBytes, method: 8 }]),
+      stored: zipOf([{ name: 'GoldenEye 007 (USA).n64', data: (() => { const b = Buffer.from(romBytes); for (let i = 0; i + 3 < b.length; i += 4) b.writeUInt32LE(b.readUInt32BE(i), i); return b; })(), method: 0 }]),
+      noRom: zipOf([{ name: 'readme.txt', data: readme, method: 8 }]),
+    };
+    for (const [k, v] of Object.entries(zips)) writeFileSync(join(zipDir, k + '.zip'), v);
+    const { page, lines, shot } = await open('');
+    const romState = () => page.evaluate(() => ({
+      ready: !document.getElementById('btn-play').disabled,
+      forget: !document.getElementById('rom-forget').hidden,
+      status: document.getElementById('rom-status').textContent,
+      saved: (() => { try { return window.gevrTestFs.stat('/data/ge.z64').size; } catch (_e) { return 0; } })(),
+    }));
+    let s = await romState();
+    check(s.ready && s.forget, 'i. a saved ROM: PLAY, and "Forget my ROM": ' + JSON.stringify(s));
+    await shot('i-1-forget-link');
+    await page.click('#rom-forget');
+    await page.waitForFunction(() => document.getElementById('btn-play').disabled, { timeout: 10000 }).catch(() => {});
+    await sleep(1500);   // the IndexedDB sync
+    s = await romState();
+    check(!s.ready && !s.forget && !s.saved && /anywhere on the page/.test(s.status), 'i. Forget my ROM: gone, the drop box asks again: ' + JSON.stringify(s));
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForFunction(() => !/Checking/.test(document.getElementById('rom-status').textContent), { timeout: 60000 });
+    s = await romState();
+    check(!s.ready && !s.saved, 'i. and gone from this browser (a reload finds none)');
+    await shot('i-2-forgotten');
+    // a drop anywhere: a file put through a stand-in input, then dropped on the card's title
+    const drop = async (file, hideDecompression) => {
+      await page.evaluate(() => { const i = document.createElement('input'); i.type = 'file'; i.id = 'zz-file'; i.style.display = 'none'; document.body.appendChild(i); });
+      await (await page.$('#zz-file')).uploadFile(file);
+      await page.evaluate((hide) => {
+        if (hide) window.DecompressionStream = undefined;
+        const i = document.getElementById('zz-file');
+        const dt = new DataTransfer();
+        dt.items.add(i.files[0]);
+        const at = document.querySelector('.card h1');
+        at.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, bubbles: true, cancelable: true }));
+        window.__lit = document.getElementById('rom-drop').classList.contains('dragover');
+        at.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+        i.remove();
+      }, !!hideDecompression);
+      await page.waitForFunction(() => !/Unzipping/.test(document.getElementById('rom-status').textContent), { timeout: 60000 }).catch(() => {});
+      await sleep(1500);
+      return romState();
+    };
+    s = await drop(join(zipDir, 'noRom.zip'));
+    check(!s.ready && /GoldenEye|N64 ROM|ROM size/i.test(s.status), 'i. a zip with no ROM: said so: ' + s.status);
+    s = await drop(join(zipDir, 'deflated.zip'));
+    check(await page.evaluate(() => window.__lit), 'i. a file dragged over the page lights the drop box');
+    check(s.ready && s.saved === 12582912 && lines.some((l) => /a zip: taking GoldenEye 007 \(USA\)\/007 - GoldenEye\.z64/.test(l)),
+      'i. a deflated zip dropped on the card\'s title (not the box): the ROM in it, ready: ' + JSON.stringify(s));
+    await shot('i-3-zip-dropped');
+    await page.click('#rom-forget');
+    await sleep(1500);
+    s = await drop(join(zipDir, 'deflated.zip'), true);
+    check(s.ready && s.saved === 12582912 && lines.some((l) => /unzipping on the page/.test(l)),
+      'i. no DecompressionStream: the page\'s own inflate opens it: ' + JSON.stringify(s));
+    const sameRom = await page.evaluate((n) => { const d = window.gevrTestFs.readFile('/data/ge.z64'); let h = 0; for (let i = 0; i < d.length; i += 4093) h = (h * 31 + d[i]) >>> 0; return h + ':' + d.length; });
+    let want = 0;
+    for (let i = 0; i < romBytes.length; i += 4093) want = (want * 31 + romBytes[i]) >>> 0;
+    check(sameRom === want + ':' + romBytes.length, 'i. and the ROM is the same bytes');
+    await page.click('#rom-forget');
+    await sleep(1500);
+    s = await drop(join(zipDir, 'stored.zip'));
+    check(s.ready && s.saved === 12582912, 'i. a stored zip of a .n64 (byte-swapped): ready: ' + JSON.stringify(s));
+    check(errors(lines).length === 0, 'i. no page errors: ' + errors(lines).slice(0, 3).join(' | '));
+    await page.close();
+    rmSync(zipDir, { recursive: true, force: true });
   }
 } catch (e) {
   check(false, 'the run: ' + (e && e.stack || e));

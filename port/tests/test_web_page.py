@@ -16,6 +16,8 @@ checks:
   h. controllers: the picker skips a headset, the game takes the chosen pad (or every
      pad on Auto), with GE32's notes ("Controller ready: ...", "press any button",
      "not the chosen controller", "not picked up by the game").
+  i. the ROM: Forget my ROM, and a .zip of it dropped anywhere on the page (deflated,
+     with and without the browser's DecompressionStream, and stored).
 
 GEVR_WEB_BUILD_DIR names a built web folder (tools/build_web.ps1); the ROM is
 GEVR_GE_ROM or the main checkout's "007 - GoldenEye.z64"; Chrome is GEVR_CHROME or its
