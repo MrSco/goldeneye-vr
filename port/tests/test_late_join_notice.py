@@ -36,6 +36,17 @@ INI = ('[VR]\nFrameRate=60\nMpMode=0\nMpScenario=0\nMpBotMode=2\nMpBotCount=1\nM
 LINE = re.compile(r'net: late join: (.*)')
 
 
+def keep_shots(folder, tag):
+    """GEVR_KEEP_SHOTS=<dir>: the run's shots copied there (the runner deletes a passing test's temp)"""
+    import os
+    import shutil as _sh
+    out = os.environ.get('GEVR_KEEP_SHOTS')
+    if out and Path(folder).exists():
+        for p in Path(folder).glob('**/shots/*.bmp'):
+            Path(out).mkdir(parents=True, exist_ok=True)
+            _sh.copyfile(p, Path(out) / f'{tag}_{p.parent.parent.name}_{p.name}')
+
+
 def words():
     """netLateJoinText for each mode, built from net_match.c with a small C driver"""
     gcc = shutil.which('gcc')
@@ -130,6 +141,7 @@ def main():
         for c in both:
             c.stop()
 
+    keep_shots(root, 'late_join')
     pl, hl = player.log(), host.log()
     check('a. the joiner is told, with the time left', told_at is not None and re.fullmatch(
         r'(JOINED IN PROGRESS, \d+:\d\d LEFT|\d+:\d\d LEFT - YOU PLAY NEXT ROUND)', told_at or '') is not None,

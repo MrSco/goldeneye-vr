@@ -42,6 +42,17 @@ WANT = {
 }
 
 
+def keep_shots(folder, tag):
+    """GEVR_KEEP_SHOTS=<dir>: the run's shots copied there (the runner deletes a passing test's temp)"""
+    import os
+    import shutil as _sh
+    out = os.environ.get('GEVR_KEEP_SHOTS')
+    if out and Path(folder).exists():
+        for p in Path(folder).glob('**/shots/*.bmp'):
+            Path(out).mkdir(parents=True, exist_ok=True)
+            _sh.copyfile(p, Path(out) / f'{tag}_{p.parent.parent.name}_{p.name}')
+
+
 class HostingLobby(FakeLobby):
     """the fake service, and a game hosted: its code (the heartbeats then PUT to it)"""
 
@@ -118,6 +129,7 @@ def main():
         check('host', hosted, build, rom, temp / 'host', lobby)
     finally:
         server.shutdown()
+    keep_shots(temp, 'open_games')
     if failed:
         print(f'run folders kept: {temp}')
     print('FAIL' if failed else f'PASS: Open Games says each game\'s mode and map (shots kept in {temp})')
