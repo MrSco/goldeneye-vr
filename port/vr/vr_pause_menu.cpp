@@ -80,17 +80,15 @@ void drawPauseGamepad() {
     gevrDrawGamepadPage(gevrKeybindLive(), keybindUi, VrCampaign);
 }
 #endif
-// The Friends side panel here: joining leaves the mission (the launcher joins),
-// and inviting needs this match's lobby to be open.
+// The Friends side panel here: joining leaves the mission (the launcher joins);
+// inviting goes into this match's lobby, or at the title hosts a private one for it.
 void drawFriends() {
     const char*lobby=netIsActive()?netGetLobbyCode():"";
-    const bool open=lobby[0]&&netGetLivePlayerCount()<netGetMaxPlayers();
     GevrFriendsUiContext ctx;
     ctx.canJoin=gevrCampaignCoopOk(VrCampaign);   /* co-op in Goldfinger 64, TND and Mirror Mode too */
-    ctx.joinHint="A friend's party plays one campaign: choose theirs beside START in the launcher.";
-    ctx.canInvite=open;
-    ctx.inviteHint=!netIsActive()?"Invite from a lobby: host one on the launcher's Online page."
-        :!lobby[0]?"This game has no internet lobby to invite into.":!open?"This match is full.":"Invite them into this match.";
+    ctx.joinHint="A friend's party plays one campaign: choose theirs in Options > Mods.";
+    gevrFriendsPanelInvite(ctx,netIsActive(),lobby,netGetLivePlayerCount()>=netGetMaxPlayers(),
+                           bossGetStageNum()==90 /* LEVELID_TITLE */,gevrOnlineAvailable()!=0);
     ctx.lobby=lobby;ctx.netVersion=GEVR_NET_VERSION;ctx.message=gevrFriendsFreshMessage();
     ctx.canRename=!netIsActive();
     gevrFriendsSidePanel(friendsUi,ctx,ImVec4(.88f,.69f,.25f,1),ImVec4(.5f,.9f,.5f,1),ImVec4(.95f,.5f,.4f,1));
@@ -230,6 +228,8 @@ extern "C" void gevrNativePauseRender(void) {
         panelAction=panelFrame();
         drawFriends();
         joinFriend=confirmJoin();
+        /* Invite at the title: the private lobby it hosts comes up (gevrOnlineTick), not the panel */
+        if(!netIsActive()&&gevrFriendsHostRequested()){vr_log("friends: inviting from the title: hosting a private lobby");panelAction=GEVR_PANEL_RESUME;}
 #ifdef GEVR_FLAT
         if(!popupWasOpen&&!inputIsBindingCapture()&&ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight))panelAction=GEVR_PANEL_RESUME;
 #else
