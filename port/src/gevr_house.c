@@ -479,6 +479,14 @@ float gevrHouseRoomArea(const GevrHouse *h, int room)
     return fabsf(a) * 0.5f;
 }
 
+int gevrHouseUsable(const GevrHouse *h)
+{
+    int r;
+    for (r = 0; h && r < h->roomCount; r++)
+        if (h->rooms[r].polyCount >= 3 && gevrHouseRoomArea(h, r) >= GEVR_HOUSE_MIN_FLOOR) return 1;
+    return 0;
+}
+
 int gevrHouseFloorLevels(const GevrHouse *h, float *levels, int max)
 {
     float ys[GEVR_HOUSE_MAX_ROOMS];

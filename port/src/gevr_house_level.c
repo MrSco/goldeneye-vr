@@ -147,7 +147,7 @@ static const GevrHouse *houseSourceOwn(void);
 /* the scan "Your House" plays in: a client's, the host's; else --house's, else the headset's own */
 static const GevrHouse *houseSource(void)
 {
-    if (netHouseFromHost()) return s_hasNet ? &s_net : NULL;
+    if (netHouseFromHost()) return s_hasNet && gevrHouseUsable(&s_net) ? &s_net : NULL;
     return houseSourceOwn();
 }
 
@@ -169,8 +169,10 @@ int gevrHouseLevelPackSource(unsigned char *out, int max)
 static const GevrHouse *houseSourceOwn(void)
 {
     houseArgs();
-    if (s_hasFile) return &s_file;
-    if (gevrHouseLive()->roomCount > 0) return gevrHouseLive();
+    /* a scan with no floor a guard can stand on is no house (review, 2026-12-05: its rooms alone
+     * turned YOUR HOUSE on, and the round loaded with no tiles) */
+    if (s_hasFile) return gevrHouseUsable(&s_file) ? &s_file : NULL;
+    if (gevrHouseLive()->roomCount > 0) return gevrHouseUsable(gevrHouseLive()) ? gevrHouseLive() : NULL;
     /* none yet: ask the headset for its rooms (vr_openxr.cpp's scene pass, a few seconds;
      * the YOUR HOUSE row shows once they arrive). Elsewhere the request does nothing. */
     gevrHouseRequestScan();
@@ -279,6 +281,12 @@ size_t gevrHouseLevelStan(uint8_t *data, size_t size, size_t capacity)
     if (s_chosen.stairCount > 0)
         sysLogPrintf(LOG_NOTE, "house: %d stairs, %d joins between floors", s_chosen.stairCount,
                      gevrHouseTilesCrossLink(s_floors, s_floorCount));
+    /* no floor tiles, or no pad on them: no house (the level as it is), before the stan grows */
+    if (total == 0 || gevrHousePadsBuild(&s_pads, &s_chosen, s_floors, s_levels, s_floorCount) != 0 || s_pads.count == 0) {
+        sysLogPrintf(LOG_WARNING, "house: no floor a guard can stand on (%d tiles, %d pads); no house", total, s_pads.count);
+        levelForget();
+        return size;
+    }
     s_tileOffsets = (size_t *)malloc(sizeof(size_t) * (size_t)(total + 1));
     if (!s_tileOffsets) { levelForget(); return size; }
     grown = gevrHouseStanAppend(data, size, capacity, s_floors, s_floorCount, &s_place, s_tileOffsets);
@@ -288,8 +296,6 @@ size_t gevrHouseLevelStan(uint8_t *data, size_t size, size_t capacity)
         levelForget();
         return size;
     }
-    if (gevrHousePadsBuild(&s_pads, &s_chosen, s_floors, s_levels, s_floorCount) != 0)
-        memset(&s_pads, 0, sizeof(s_pads));
     s_stan = data;
     s_loaded = 1;
     sysLogPrintf(LOG_NOTE, "house: %d tiles on %d floors added to the stan at %.0f %.0f %.0f cm, rooms %d..%d, scale %.4f; %d pads, %d links",

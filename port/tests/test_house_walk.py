@@ -30,10 +30,10 @@ LINES = (
 )
 
 
-def walk(build, rom, folder, stage):
+def walk(build, rom, folder, stage, house=ROOT / 'port/tests/house_fixture.txt'):
     # START twice skips the intro (the guard waits for Bond's own view)
     cmd, env, flags = prepare(build, rom, folder, '5000 pad start 100\n6500 pad start 100\n90000 quit\n')
-    cmd += ['--no-launcher', '--boot-stage', str(stage), '--house', str(ROOT / 'port/tests/house_fixture.txt')]
+    cmd += ['--no-launcher', '--boot-stage', str(stage), '--house', str(house)]
     env['GEVR_HOUSE_WALK'] = 'auto'
     env['GEVR_HOUSE_LINES'] = '; '.join(f'{a} {b} {c} {d} {h} {kind}' for (a, b, c, d, h, kind, _) in LINES)
     warp = Path(folder) / 'gevr_warp.txt'
@@ -51,6 +51,8 @@ def walk(build, rom, folder, stage):
                     warped = True
                 if re.search(r'house walk: (arrived|not there|the guard is gone|no guard|chrGoToPad\(\d+\) refused)', text):
                     break
+                if 'stage: loading: first frame waited' in text and 'house walk:' not in text and time.time() - start > 25:
+                    break   # no house in the level: nothing to walk
                 time.sleep(0.5)
         finally:
             game.kill()
@@ -97,6 +99,14 @@ def main():
     if placed and pick:
         other = int(placed.group(1)) + int(pick.group(4))
         check('he crosses into the other house room', f'house walk: room {other} (house room {pick.group(4)})' in log)
+    # a scan whose floors failed to load: rooms with no outline a guard can stand on (one with
+    # none, one a 5 cm sliver) is no house; Facility loads as it is, not with zero tiles
+    bare = temp / 'bare_house.txt'
+    bare.write_text('gevr-house 1\nroom 0.000 2.500 0\nroom 0.000 2.500 3 0.000 0.000 4.000 0.000 4.000 0.050\n')
+    log = walk(build, rom, temp / 'bare', 34, house=bare)
+    check('a scan with no usable floor is no house', 'house: chosen' not in log and 'added to the stan' not in log
+          and 'stage: loading: lvlStageLoad done' in log,
+          next((l for l in log.splitlines() if 'added to the stan' in l or 'house: chosen' in l), ''))
     if failed:
         print(f'run folder kept: {temp}')
     else:

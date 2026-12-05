@@ -135,6 +135,10 @@ int  gevrHouseLoad(GevrHouse *h, const char *path);
 int   gevrHouseRoomAt(const GevrHouse *h, float x, float y, float z);   /* room, or -1 */
 int   gevrHousePointInRoom(const GevrHouse *h, int room, float x, float z);
 float gevrHouseRoomArea(const GevrHouse *h, int room);
+/* a house a round can play in: a room with a floor outline a guard can stand on (a scan whose
+ * floors failed to load has rooms but no outlines) */
+#define GEVR_HOUSE_MIN_FLOOR 0.5f   /* m2 */
+int   gevrHouseUsable(const GevrHouse *h);
 /* the distinct floor heights (rooms within 0.5 m share one), lowest first */
 int   gevrHouseFloorLevels(const GevrHouse *h, float *levels, int max);
 /* one line for the log: rooms, floors, walls, doors, windows, furniture, mesh */
