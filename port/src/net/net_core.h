@@ -101,6 +101,8 @@ void netSendOwnedMove(int slot, const struct netplayermove *input);
 int netGetMaxPlayers(void);
 int netLobbyMinPlayers(void);   /* the fewest players the host can pick with this lobby */
 NetPhase netGetPhase(void);
+/* the window's and the browser tab's title online: "GoldenEye VR lobby - 2/8 - <mode> - <map> - starting in 10 s"; "" offline */
+void netLobbyTitleText(char *out, int size);
 bool netSlotOccupied(int slot);
 bool netTakeRoundReset(void);
 void netStageLoaded(void);

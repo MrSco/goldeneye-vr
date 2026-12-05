@@ -2076,6 +2076,38 @@ NetPhase netGetPhase(void) {
     return s_phase;
 }
 
+/*
+ * The window's and the browser tab's title online (GE32: "GE32 lobby - 2/8 -
+ * <mode> - <map> - starting in 10 s"): who is in of how many, the mode, the
+ * map, and where the match is. "" offline. flat_window.cpp and web_host.c.
+ */
+void netLobbyTitleText(char *out, int size) {
+    if (!out || size <= 0) return;
+    out[0] = '\0';
+    if (!netIsActive()) return;
+    const bool ingame = (s_state == NET_STATE_INGAME || s_state == NET_STATE_MIGRATING) && !netInMatchLobby();
+    const NetMatchConfig *c = ingame ? &s_round.config : &s_lobby_state.config;
+    const char *mode = c->mode == NET_MODE_COOP ? "Co-op" : c->mode == NET_MODE_HORDE ? "Horde"
+                     : netScenarioName(c->scenario);
+    const char *map = c->mode == NET_MODE_COOP ? netCoopStageName(c->stage)
+                    : c->mode == NET_MODE_HORDE ? netHordeStageName(c->stage)
+                    : netStageName(netStageIndexOf(c->stage));
+    const char *where;
+    char clock[32];
+    const int left = netCountdownSecondsLeft();
+    if (left > 0) { snprintf(clock, sizeof(clock), "starting in %d s", left); where = clock; }
+    else if (s_state != NET_STATE_INGAME && s_state != NET_STATE_MIGRATING) where = "joining";
+    else if (netInMatchLobby()) where = "lobby";
+    else if (s_phase == NET_PHASE_WARMUP) where = "warmup";
+    else if (s_phase == NET_PHASE_WAITING) where = "waiting for players";
+    else where = netLocalIsSpectator() ? "watching" : "";   /* in play: GE32 says no more */
+    int players = 0;
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
+        if (s_lobby_state.slots[i].connected && !netDedicatedSeat(i)) players++;
+    snprintf(out, (size_t)size, "GoldenEye VR %s - %d/%d - %s - %s%s%s", s_practice ? "practice" : "lobby",
+             players, netConfigMaxPlayers(c), mode && mode[0] ? mode : "?", map && map[0] ? map : "?", where[0] ? " - " : "", where);
+}
+
 int netPlayerInRound(int slot) {
     return slot >= 0 && slot < s_max_players && s_lobby_state.slots[slot].connected && !netSlotIsSpectator(slot);
 }

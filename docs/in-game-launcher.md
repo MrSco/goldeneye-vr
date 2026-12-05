@@ -663,6 +663,17 @@ and options live in the game's menus. One release at the end.
    Diorama's own room AI (plucked guards run the real AI; their ragdoll,
    hat, gun and blood now stay in the room), unbalanced team picks.
 
+9. **GE32 audit items (2026-12-05).**
+   - **K4, the title names the lobby** (GE32's "GE32 lobby - 2/8 - mode - map -
+     starting in 10 s"): online the PC window's and the browser tab's title is
+     "GoldenEye VR lobby - 2/8 - Normal - Bunker II", then where the match is
+     (joining, lobby, warmup, waiting for players, starting in 10 s, watching;
+     nothing more in play, as GE32's), "practice" for Practice (`net_core.c`
+     netLobbyTitleText). The PC window keeps its frame rate after it
+     (tools/gevr_coop_playtest.py reads it); the tab is set by `web_host.c`
+     gevrWebSetTitle and goes back to the page's own offline. Tests:
+     `test_window_title.py`, `touch_playtest.mjs`'s last check.
+
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 
 - Touch is an HTML pad presented as a standard gamepad in slot 3.

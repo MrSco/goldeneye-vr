@@ -13,6 +13,7 @@ void gevrWebSyncFs(void);
 
 /* Copy text to the browser clipboard (navigator.clipboard.writeText). */
 void gevrWebCopyText(const char *text);
+void gevrWebSetTitle(const char *title);   /* the tab's title; "" the page's own */
 
 /* Pointer lock & gamepad helpers called by input.c. */
 void gevrWebSetPointerLockWant(int want);
