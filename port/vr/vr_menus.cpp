@@ -1978,6 +1978,9 @@ static struct {
     std::string hostedCode, onlineMessage, clientJoinId;
     std::vector<std::string> hostJoinIds;
     std::vector<GevrOnlineLobby> onlineLobbies;
+    // the list coming in (LIST_BEGIN, LOBBY...): shown whole at LIST_END, so a refresh that
+    // spans frames never shows part of it (the Open Games page kept to the list half read)
+    std::vector<GevrOnlineLobby> listIncoming;
     bool listLoading = false;
     uint32_t lastListMs = 0, lastHeartbeatMs = 0;
     int sentSlot = -1;
@@ -2456,9 +2459,11 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
                                                                    netGetLobbyWeaponSet(), netGetMaxPlayers())
                                                 .c_str());
         } else if (f[0] == "LIST_BEGIN") {
-            onlineLobbies.clear();
+            s_mp.listIncoming.clear();
             listLoading = true;
         } else if (f[0] == "LIST_END") {
+            onlineLobbies.swap(s_mp.listIncoming);
+            s_mp.listIncoming.clear();
             listLoading = false;
         } else if (f[0] == "LOBBY" && f.size() >= 8) {
             // LOBBY|code|name|stage|weapons|players|max|phase[|flatPlayers|vrOnly[|campaign[|dedicated[|handOnly|buttonPlayers]]]]
@@ -2473,7 +2478,7 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
                 game.flatPlayers = atoi(f[8].c_str());
                 game.vrOnly = f[9] == "1";
             }
-            onlineLobbies.push_back(game);
+            s_mp.listIncoming.push_back(game);
         } else if (f[0] == "JOINED" && f.size() >= 4 && gevrJoinedIsStale(f)) {
             // the cancel's stop, queued behind the join, takes its entry away; a stop here
             // could end a game hosted since. A join since (another code) waits for its own.

@@ -17,7 +17,8 @@ games and is refused their join):
      recent servers, and joined whole from there (the launcher's Custom server took 127);
      and handed over whole by a keyboard window (Vision Pro's, the web page's field:
      input.c inputTextReplace), not through a buffer shorter than the box.
-  7. Open Games pages its list (More, 16 games a page): forty games, the 33rd watched.
+  7. Open Games pages its list (More, 16 games a page): forty games, the 33rd watched,
+     after the list's automatic refreshes (the same forty) have kept page 3.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them. Nothing goes
 online (127.0.0.1, GEVR_TEST_LOOPBACK).
 """
@@ -231,20 +232,25 @@ def long_address(build, rom, folder):
 
 
 def paging(build, rom, folder, lobby):
-    """7. forty open games: More pages through them, the 33rd watched from page 3"""
+    """7. forty open games: More pages through them; the list refreshed (the same forty, read
+    over more than one frame: 32 lobby events a frame) keeps page 3; the 33rd watched there"""
     start([game(f'GAME{k:04d}') for k in range(1, 41)])
     # rows: Servers, Hide Button Reload, a page of 16 games, More, Refresh, then the START tab:
     # up three is More; A pages on (the cursor on the page's first game); up five is More again
     ups = [f'{25000 + 400 * k} pad dpup 100' for k in range(3)]
     ups2 = [f'{28000 + 400 * k} pad dpup 100' for k in range(5)]
-    lines = TO_LIST + ups + ['26500 pad a 100'] + ups2 + ['30500 pad a 100', '32000 pad start 100', '36000 quit']
+    # START after two of the list's automatic refreshes (every 8 s) on page 3
+    lines = TO_LIST + ups + ['26500 pad a 100'] + ups2 + ['30500 pad a 100', '50000 pad start 100', '54000 quit']
     code, log = run(build, rom, folder, script(lines), env_extra=lobby)
     vr = own(folder, 'vr_debug.txt')
     assert 'online: page 2 of 3' in vr and 'online: page 3 of 3' in vr, f'More did not page on (exit {code})'
-    assert 'online: watch GAME0033' in log, 'the 33rd game was not watched: ' + ' | '.join(
+    lists = [r for r in FakeLobby.seen if r.startswith('GET /v1/lobbies?')]
+    assert len(lists) >= 4, f'the list was not refreshed on page 3: {lists}'
+    assert 'online: watch GAME0033' in log, 'the 33rd game was not watched after the refreshes: ' + ' | '.join(
         l for l in log.splitlines() if 'online: watch' in l or 'online: join' in l)
     assert 'POST /v1/lobbies/GAME0033/joins' in FakeLobby.seen, f'no join asked for it: {FakeLobby.seen}'
-    return 'every open game reachable: More to page 3, its first game (the 33rd) watched'
+    return (f'every open game reachable: More to page 3, kept through {len(lists) - 1} refreshes of the same forty, '
+            'its first game (the 33rd) watched')
 
 
 def main():
