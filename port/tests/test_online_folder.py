@@ -261,7 +261,10 @@ def hosting(build, rom, folder, lobby):
         assert 'online: host (mode 1)' in vr, f'not hosting (exit {code})'
         assert vr.count('coop: hosting: folder open') == 2, 'the Hosting page, then again from the missions: ' \
             f'{vr.count("coop: hosting: folder open")} time(s)'
-        assert 'coop: code HOST4321 copied' in vr and clip.exists() and clip.read_text() == 'HOST4321', 'the code not copied'
+        # the invite link, as v0.5.34's Copy Invite Link: a friend's click joins (the web page's ?join=)
+        link = 'https://play.goldeneyevr.com/?join=HOST4321'
+        assert f'coop: invite link {link} copied' in vr and clip.exists() and clip.read_text() == link, \
+            'the invite link not copied: ' + (clip.read_text() if clip.exists() else 'nothing')
         assert 'coop: to the missions' in vr and 'after menu=7' in log, 'START did not reach the mission select'
         assert 'coop: stop hosting' in vr and 'resume: the next run opens online' in log, 'Stop Hosting did not end it'
     finally:

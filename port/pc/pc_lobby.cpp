@@ -11,7 +11,7 @@
  *   phase|warmup|players   stop   leave
  *   list|version[|inputClass[|hideFlat[|transport]]]
  *       LIST_BEGIN, LOBBY|code|name|stage|weapons|players|max|phase|flatPlayers|vrOnly|campaign|dedicated|handOnly|buttonPlayers, LIST_END
- *   join|code|version[|inputClass]   JOINED|joinId|user|credential|hostTransport
+ *   join|code|version[|inputClass]   JOINED|joinId|user|credential|hostTransport|code
  *   quickplay|version|inputClass[|hideFlat[|campaign[|transport]]]   QUICKPLAY_JOIN|code|name, QUICKPLAY_HOST
  * (vrOnly and inputClass: "VR players only"; a flat player neither sees nor joins one.
  *  flatPlayers and hideFlat: a VR player may hide games with flat players in them.
@@ -370,7 +370,7 @@ private:
             joinId_ = jsonGetStr(obj, "id");
             joinToken_ = jsonGetStr(obj, "joinToken");
             code_ = requested;
-            push("JOINED|" + joinId_ + "|" + relayCredentials("{\"id\":" + q(joinId_) + "}", joinToken_) + "|" + hostTransport);
+            push("JOINED|" + joinId_ + "|" + relayCredentials("{\"id\":" + q(joinId_) + "}", joinToken_) + "|" + hostTransport + "|" + requested);
         } else if (c == "offer") {
             if (f.size() != 2 || joinId_.empty()) return;
             const std::string body = "{\"sdp\":" + q(decode64(f[1])) + "}";

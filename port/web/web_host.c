@@ -99,11 +99,23 @@ static void webKey(SDL_Keycode sym, SDL_Scancode code)
     SDL_PushEvent(&e);
 }
 
-/* app.js: what the page's field typed, as SDL's own keyboard would send it to the game's
- * text boxes and the panels' (input.c, vr_menus.cpp keyboardWatch): Backspace so many
- * times, then the text, then key 1 Return or 2 Escape */
-EMSCRIPTEN_KEEPALIVE void gevrWebType(const char *text, int backspaces, int key)
+s32 inputIsTextInputActive(void);                  /* input.c: the game's own box is taking text */
+void inputTextReplace(const char *utf8, s32 submit);
+
+/* app.js: what the page's field typed, as SDL's own keyboard would send it to the panels'
+ * text boxes (vr_menus.cpp keyboardWatch, which takes the keys in order): Backspace so many
+ * times, then the text, then key 1 Return or 2 Escape. The game's own box (the Online
+ * folder's code: input.c inputTextHandler) keeps one key press a frame and takes it after
+ * the text, so a selection typed over (several Backspaces, then the text) became another
+ * code: it takes the field's whole text instead (inputTextReplace, as Vision Pro's
+ * keyboard window sends it). */
+EMSCRIPTEN_KEEPALIVE void gevrWebType(const char *text, int backspaces, int key, const char *whole)
 {
+    if (whole && inputIsTextInputActive()) {
+        if (backspaces || (text && text[0])) inputTextReplace(whole, 0);
+        backspaces = 0;
+        text = NULL;
+    }
     for (int i = 0; i < backspaces && i < 256; i++) webKey(SDLK_BACKSPACE, SDL_SCANCODE_BACKSPACE);
     for (size_t at = 0, n = text ? strlen(text) : 0; at < n;) {
         SDL_Event e;

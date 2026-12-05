@@ -142,6 +142,25 @@ int main() {
     check(widestItem(sidebar) <= 76 + 1, "the folded strip's label fits it");
     VrFriendsSidebar = 1;
 
+    // Invite in the game's panel (vr_pause_menu.cpp drawFriends): at the title with no session it
+    // hosts a private lobby first (v0.5.34's launcher did), in a match into its lobby while a seat
+    // is free, never from a mission
+    {
+        GevrFriendsUiContext c;
+        gevrFriendsPanelInvite(c, false, "", false, true, true);
+        check(c.canInvite && strstr(c.inviteHint, "private lobby"), "at the title, Invite hosts a private lobby for it");
+        gevrFriendsPanelInvite(c, false, "", false, true, false);
+        check(!c.canInvite && strstr(c.inviteHint, "ROM"), "a campaign with no online play: no lobby to host");
+        gevrFriendsPanelInvite(c, false, "", false, false, true);
+        check(!c.canInvite, "in a mission there is no lobby to host");
+        gevrFriendsPanelInvite(c, true, "ABCDEFGH", false, false, true);
+        check(c.canInvite, "in a match with a seat free, into its lobby");
+        gevrFriendsPanelInvite(c, true, "ABCDEFGH", true, false, true);
+        check(!c.canInvite && strstr(c.inviteHint, "full"), "a full match takes no one");
+        gevrFriendsPanelInvite(c, true, "", false, true, true);
+        check(!c.canInvite, "a LAN game at the title: no code to invite into, nor a second lobby");
+    }
+
     // An invite's Join joins its lobby.
     gevrFriendsAnswerInvite(model.invites[0], true);
     check(joined == "ABCDEFGH", "an invite's Join joins its lobby");

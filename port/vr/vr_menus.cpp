@@ -180,6 +180,7 @@ static void gevrCampaignsTick(Uint32 nowMs);
 static void gevrCampaignChoose(int campaign);
 static void gevrNoticesAtBoot(const std::string &dir);   // the title's notices (below), raised at boot
 extern "C" void gevrTitleNoticesTick(void);               // ... and the panel opened for them at the title
+extern "C" void gevrSaveCheckLetGo(void);                 // ... the save check, when the game goes on without it
 
 namespace {
 
@@ -1984,6 +1985,23 @@ static struct {
  * wanted. Cancel and a disconnect clear it, and a reply that comes after (the
  * service's queue answers the request before the stop) is dropped. */
 static bool s_onlineLookingUp;
+/* the code that join asked for: a JOINED that names another code (the lobby client's
+ * last field, JOINED|id|user|pass|transport|CODE) answers a cancelled join */
+static std::string s_onlineJoinCode;
+
+/* JOINED for a join that is not the one out now: none out (cancelled), or, when the
+ * lobby client names the code (the browser's and the PC's do; the Quest's older 5
+ * fields do not), another code. Codes are upper case on the wire; typed ones may not be. */
+static bool gevrJoinedIsStale(const std::vector<std::string> &f)
+{
+    if (!s_onlineLookingUp) return true;
+    if (f.size() < 6) return false;
+    std::string want = s_onlineJoinCode;
+    for (char &ch : want) ch = (char)toupper((unsigned char)ch);
+    while (!want.empty() && want.back() == ' ') want.pop_back();
+    while (!want.empty() && want.front() == ' ') want.erase(0, 1);
+    return f[5] != want;
+}
 
 /* The engine's hold on a session let go: the requests out, the lobby's codes and joins,
  * an address being looked up. Everything gevrOnlineJoining reads; a disconnect, Cancel
@@ -2362,6 +2380,7 @@ static void gevrMpJoinCode(const std::string &code, bool spectate, const std::st
     netSetJoinAsSpectator(spectate);
     s_mp.onlineMessage = message;
     s_onlineLookingUp = true;
+    s_onlineJoinCode = code;
     gevrJavaCommand("lobbyCommand", ("join|" + code + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
 }
 
@@ -2445,9 +2464,9 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
                 game.vrOnly = f[9] == "1";
             }
             onlineLobbies.push_back(game);
-        } else if (f[0] == "JOINED" && f.size() >= 4 && !s_onlineLookingUp) {
+        } else if (f[0] == "JOINED" && f.size() >= 4 && gevrJoinedIsStale(f)) {
             // the cancel's stop, queued behind the join, takes its entry away; a stop here
-            // could end a game hosted since
+            // could end a game hosted since. A join since (another code) waits for its own.
             vr_log("online: the lobby's late JOINED dropped: the join was cancelled");
         } else if (f[0] == "JOINED" && f.size() >= 4) {
             s_onlineLookingUp = false;
@@ -2472,6 +2491,7 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
             listLoading = false;
             if (!netIsActive() && romReady) {
                 s_onlineLookingUp = true;   // the room's join, out now
+                s_onlineJoinCode = f[1];
                 gevrJavaCommand("requestVoicePermission", "");
                 netDisconnect();
                 netIceStop();
@@ -2846,6 +2866,7 @@ extern "C" void gevrLobbyGameTick(void)
     static std::vector<std::string> pendingAnswers;
     const Uint32 now = SDL_GetTicks();
     if (g_StageNum == LEVELID_TITLE && !netIsActive()) gevrTitleNoticesTick();   // the launcher's questions, in the panel
+    else gevrSaveCheckLetGo();
     const bool front = gevrOnlineFrontTick();   // at the title, before a session: the online engine
     if (now - lastTick < 250) return;
     lastTick = now;
@@ -3424,7 +3445,9 @@ static void gevrCampaignRow(Uint32 now, const ImVec4 &gold, const ImVec4 &bad)
     ImGui::TextColored(gold, "CAMPAIGN");
     ImGui::SameLine();
     int chosen = gevrCampaignChosen();
-    gevrCampaignAction(gevrCampaignCombo(&chosen, installed, netIsActive(), ImGui::GetFontSize() * 16.0f), chosen);
+    // the combo writes chosen: its own statement, so the action reads the new value
+    const int action = gevrCampaignCombo(&chosen, installed, netIsActive(), ImGui::GetFontSize() * 16.0f);
+    gevrCampaignAction(action, chosen);
     const std::string &news = !c.gfNote.empty() ? c.gfNote : !c.tndNote.empty() ? c.tndNote
                             : !c.mirrorNote.empty() ? c.mirrorNote : c.marioNote;
     if (!news.empty()) {
@@ -3459,6 +3482,13 @@ static void gevrBootChoiceRemember()
     s_bootChoice = gevrBootChoiceNow();
     s_gameBooted = true;
 }
+
+#ifdef GEVR_FLAT
+/* Options' Keyboard & mouse and Gamepad pages' binds (their capture ends with the
+ * page: gevrOptionsKeybindFrameEnd, called by the panel every frame, drawn or closed) */
+static GevrKeybindUiState s_kbUi;
+void gevrOptionsKeybindFrameEnd() { gevrKeybindFrameEnd(gevrKeybindLive(), s_kbUi); }
+#endif
 
 /*
  * The launcher's pages but Online (docs/in-game-launcher.md): the launcher's
@@ -3575,7 +3605,6 @@ static void gevrOptionsPage(int tab, int sub, Uint32 now, const ImVec4 &gold, co
         }
 #ifdef GEVR_FLAT
         {
-            static GevrKeybindUiState s_kbUi;
             const GevrKeybindApi kbApi = gevrKeybindLive();
             if (sub == GEVR_LSUB_KBM) {
                 gevrDrawKbmPage(kbApi, s_kbUi, VrCampaign);
@@ -3674,6 +3703,11 @@ static void gevrOptionsPage(int tab, int sub, Uint32 now, const ImVec4 &gold, co
         }
         break;
     case GEVR_LTAB_MODS:
+        // the base ROM, changed at Add your ROM after a restart (v0.5.34's ROM details' Change...)
+        if (gevrBaseRomRow(gold, "GoldenEye 007 (USA)", !netIsActive())) {
+            vr_log("options: base ROM: Change... (restarting at Add your ROM)");
+            gevrRestartTo(GEVR_RESUME_ROM);
+        }
         gevrCampaignRow(now, gold, bad);   // the campaign and its hack ROMs (docs/in-game-launcher.md)
         gevrModsPage(now, gold, good, bad);
         break;
@@ -3712,6 +3746,7 @@ struct GevrLauncherRunState {
 #ifdef GEVR_PC
         if (sysArgCheck("--launcher")) return true;   // tools that drive the ROM screen
 #endif
+        if (gevrResumeIs(GEVR_RESUME_ROM)) return true;   // Options > Mods' Base ROM: Change...
         return active.empty() || !activeInfo.good;
     }
 
@@ -4125,6 +4160,29 @@ struct GevrLauncherRunState {
             const std::string bean = gevrBeanImportLine(now);
             if (!bean.empty()) ImGui::TextWrapped("%s", bean.c_str());
         }
+        if (!romReady) {
+            // or from the player's other devices, as v0.5.34's Play > Sync was here before a ROM:
+            // Google Drive's sign-in (Apple: iCloud's choice too), then the restart whose sync
+            // brings the ROM down; this screen finds it when it comes (gevrSyncTakeRomArrived)
+            ImGui::Separator();
+            bool restart = false;
+#if defined(GEVR_IOS) && !defined(GEVR_HEADLESS)
+            if (gevrCloudAvailable()) {
+                char status[160];
+                gevrCloudStatus(status, sizeof(status));
+                const GevrSyncICloud icloud = { &VrICloudSync, &VrICloudPacks, [] {
+                                                    gevrCloudSetOptions(VrICloudSync, VrICloudPacks);
+                                                    vrSettingsSave();
+                                                }, status };
+                restart = gevrSyncRomBox(gold, bad, &icloud);
+            } else
+#endif
+                restart = gevrSyncRomBox(gold, bad);
+            if (restart) {
+                vr_log("launcher: Google Drive linked: restarting to bring the ROM");
+                gevrRestartTo(GEVR_RESUME_ROM);
+            }
+        }
 
         ImGui::Separator();
         {
@@ -4271,8 +4329,12 @@ static void gevrNoticeRaise(unsigned which)
                          : "this run won't count");
 }
 
+/* the save check begun at boot, answered at the title (gevrTitleNoticesTick): the
+ * game runs meanwhile, as v0.5.34's launcher let the player go on */
+static bool s_saveCheckRunning;
+
 /* the boot's: the crash report offer, the failed campaign, the save check (asked
- * only when there's something to ask; a slow look is let go, as Play now did) */
+ * only when there's something to ask: a newer save, or no answer to try again) */
 static void gevrNoticesAtBoot(const std::string &dir)
 {
     if (gevrJavaString("reportStatus") == "offer") {
@@ -4292,13 +4354,75 @@ static void gevrNoticesAtBoot(const std::string &dir)
         }
     }
     if (gevrSyncSaveCheckNeeded()) {
+        // never waited for here (a slow network, the web's one thread): the title polls it
         gevrSyncSaveCheckBegin();
-        GevrSyncSaveCheck chk;
-        int st = GEVR_SAVECHECK_CHECKING;
-        for (int i = 0; i < 60 && (st = gevrSyncSaveCheckPoll(&chk)) == GEVR_SAVECHECK_CHECKING; i++) SDL_Delay(50);
-        if (st == GEVR_SAVECHECK_NEWER || st == GEVR_SAVECHECK_FAILED) gevrNoticeRaise(GEVR_NOTICE_SAVES);
-        else gevrSyncSaveCheckDone();
+        s_saveCheckRunning = true;
+        vr_log("notice: checking your other devices' saves");
     }
+}
+
+/* the save check's answer, polled at the title: a newer save, or none in the sync's
+ * own time (8 s: Try again), is the notice; nothing newer is let go */
+static void gevrSaveCheckTick()
+{
+    if (!s_saveCheckRunning) return;
+    GevrSyncSaveCheck chk;
+    const int st = gevrSyncSaveCheckPoll(&chk);
+    if (st == GEVR_SAVECHECK_CHECKING) return;
+    s_saveCheckRunning = false;
+    if (st == GEVR_SAVECHECK_NEWER || st == GEVR_SAVECHECK_FAILED) gevrNoticeRaise(GEVR_NOTICE_SAVES);
+    else gevrSyncSaveCheckDone();
+}
+
+/* a mission or a match begun while it still looked: played, as Play now was */
+extern "C" void gevrSaveCheckLetGo(void)
+{
+    if (!s_saveCheckRunning) return;
+    s_saveCheckRunning = false;
+    gevrSyncSaveCheckDone();
+    vr_log("notice: the save check let go (the game went on)");
+}
+
+/*
+ * What the game starts with (v0.5.34's START summary, the old first page's "Mods...
+ * (Bean on)" and "Cheats... (3 on)" before it): the chosen campaign's, not the last
+ * run's: a hack turns GoldenEye X off (gevr_romload.c), and Bean, HD packs and Oddjob's
+ * hat are fitted to GoldenEye's own models, which only Mirror Mode keeps (gevr_bean.c,
+ * gfx_pc.cpp, gevr_oddjobhat.c). Cheats count as the old page did: the gun size, Unlock
+ * all, and the ticked cheats with GoldenEye's campaign only. "" with none of them.
+ */
+static std::string gevrStartsWith(int campaign)
+{
+    std::string parts;
+    int cheats = (VrGunSizeCheat ? 1 : 0) + (VrUnlockAll ? 1 : 0);
+    const bool retailArt = gevrCampaignRetailArt(campaign);
+    for (int b = 0; b < 64 && campaign == GEVR_CAMPAIGN_GE; b++) cheats += (int)((VrCheatMask >> b) & 1ULL);
+    if (retailArt && gevrBeanIsEnabled()) parts = "Bean";
+    else if (retailArt && g_ActiveExtTexPack[0]) parts = "HD";
+    if (VrGexGuns && campaign == GEVR_CAMPAIGN_GE) parts += parts.empty() ? "GE-X" : ", GE-X";
+    if (retailArt && VrOddjobHat && gevrHatAvailable()) parts += parts.empty() ? "Oddjob's hat" : ", Oddjob's hat";
+    if (cheats) parts += (parts.empty() ? "" : ", ") + std::to_string(cheats) + (cheats == 1 ? " cheat" : " cheats");
+    return parts;
+}
+
+/* the file select's line under the folders (front.c), where the player looks before
+ * playing: the save check while it looks, else what the game starts with */
+extern "C" const char *gevrTitleInfoLine(void)
+{
+    static std::string s_line, s_said;
+    if (s_saveCheckRunning) {
+        s_line = "Checking your other devices' saves...";
+    } else {
+        // a campaign chosen for the next start (Options' Restart now) says so
+        const int campaign = gevrCampaignChosen();
+        const std::string parts = gevrStartsWith(campaign);
+        s_line = parts.empty() ? "" : (campaign != VrCampaign ? "Next start: " : "Starts with: ") + parts;
+    }
+    if (s_said != s_line) {
+        s_said = s_line;
+        vr_log("title: info line \"%s\"", s_line.c_str());
+    }
+    return s_line.c_str();
 }
 
 extern "C" int gevrTitleNoticePending(void) { return s_notices != 0; }
@@ -4314,6 +4438,7 @@ static int gevrNativePauseOpen(void) { return 1; }   /* no panel: nothing asks *
 #endif
 extern "C" void gevrTitleNoticesTick(void)
 {
+    gevrSaveCheckTick();
     const bool open = gevrNativePauseOpen() != 0;
     if (s_noticeOpened && !open) {   // closed without an answer
         s_noticeOpened = false;

@@ -223,7 +223,7 @@ inline void gevrPauseRowAt(const GevrSettingsApi &api,int id,float x,float y,flo
  * tab, in the lobby and in the match, so whoever hosts a private game can tell
  * others what to join (the launcher, which showed it, no longer stays open).
  * Its rectangle goes to *codeMin..*codeMax when asked. A click on it (the mouse,
- * a tap, the laser) is true: the caller copies it (GE32's), and "copied" shows.
+ * a tap, the laser) is true: the caller copies its invite link, and "LINK COPIED" shows.
  */
 inline bool gevrPauseHeader(ImTextureID icon,const GevrPauseRadarView& radar,const GevrPauseGaugeVertex* gauges,
                             const char* session,const char* status,const char* clock="",bool clockEnding=false,
@@ -249,7 +249,8 @@ inline bool gevrPauseHeader(ImTextureID icon,const GevrPauseRadarView& radar,con
     bool copy=false;
     if(code && code[0]) {
         static double copiedUntil=0;   /* "copied" a moment after a click */
-        char text[48];snprintf(text,sizeof(text),ImGui::GetTime()<copiedUntil?"CODE %s  copied":"CODE %s",code);
+        /* the invite link is copied (v0.5.34's Copy Invite Link): said in the code's place, which fits */
+        char text[48];snprintf(text,sizeof(text),ImGui::GetTime()<copiedUntil?"LINK COPIED":"CODE %s",code);
         /* beside the logo, before the health arc: the status and session lines are long */
         ImGui::SetCursorPos(ImVec2(226,40));ImGui::TextColored(gold,"%s",text);
         if(codeMin)*codeMin=ImGui::GetItemRectMin();

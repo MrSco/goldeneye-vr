@@ -3183,6 +3183,26 @@ Gfx *constructor_menu05_fileselect(Gfx *DL)
                             folder_selection_screen_option_icon != 0 ? 0x707070FF : gevrOnOptions() ? 0xEBD879FF : -1,
                             viGetX(), viGetY(), 0, 0);
         }
+        {
+            /* a line under the folders (vr_menus.cpp gevrTitleInfoLine): the save check
+             * while it looks (it never holds the game up), as v0.5.34's launcher showed it */
+            extern const char *gevrTitleInfoLine(void);
+            const char *line = gevrTitleInfoLine();
+
+            if (line != NULL && line[0])
+            {
+                s32 lx = 0;
+                s32 ly = 308;
+                s32 lh = 0;
+                s32 lw = 0;
+
+                textMeasure(&lh, &lw, (char *)line, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+                lx = 220 - lw / 2;
+                if (lx < 8) lx = 8;
+                DL = textRender(DL, &lx, &ly, (char *)line, ptrFontBankGothicChars, ptrFontBankGothic, 0xB0B0B0FF,
+                                viGetX(), viGetY(), 0, 0);
+            }
+        }
 #endif
     }
 

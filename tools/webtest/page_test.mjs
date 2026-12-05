@@ -12,12 +12,22 @@
 //   c. ?watch=CODE, the ROM kept from b (IndexedDB): PLAY is ready at once and the game
 //      watches that code ("online: watch CODE");
 //   d. no code: PLAY is just PLAY and the game joins nothing.
+//   b, c: once PLAY hands the code over, the address loses ?join= / ?watch= (and keeps
+//      the rest): a restart's reload (a match left) is plain PLAY, not the invite again.
+//   e. the page's lobby commands, against a fake lobby service here whose first join
+//      answers late: join A, leave (a cancel), join B. They run one at a time (B's
+//      requests after A's join answered), and only B's JOINED reaches the game, naming
+//      B's code: A's late answer would have been taken for B's.
+//   f. the FACE page's photo picker (app.js gevrOpenPhotoPicker): asked with no click or
+//      key on the page (a pad's A) it opens nothing and says so at once (-2: the game asks
+//      for a click), never left waiting; asked just after one, the file chooser opens.
 // Every step: no page errors. The friends client's server is a dead address too
 // (GEVR_FRIENDS_URL), so its requests fail and throw: a caught C++ exception must not
 // end the game (the web build had none: every throw aborted it, a 429 included).
 // The engine's lines come from ?debuglog=1. Exit 0 when every step held.
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,7 +69,7 @@ const browser = await puppeteer.launch({
 });
 
 // one page: its console lines, a wait on them, a shot
-async function open(query) {
+async function open(query, lobby = DEAD_LOBBY) {
   const page = await browser.newPage();
   await page.setViewport({ width: 1280, height: 800 });
   const lines = [];
@@ -71,7 +81,7 @@ async function open(query) {
   lastLines = lines;
   // GEVR_WEBTEST_DUMP=<folder>: each page's console in a file there, at the end
   pages.push(lines);
-  await page.goto(`http://localhost:${port}/?debuglog=1&lobby=${DEAD_LOBBY}&env=${encodeURIComponent('GEVR_FRIENDS_URL=' + DEAD_FRIENDS)}${query}`, { waitUntil: 'load' });
+  await page.goto(`http://localhost:${port}/?debuglog=1&lobby=${lobby}&env=${encodeURIComponent('GEVR_FRIENDS_URL=' + DEAD_FRIENDS)}${query}`, { waitUntil: 'load' });
   const waitLine = async (re, ms) => {
     const end = Date.now() + ms;
     while (Date.now() < end) { if (lines.some((l) => re.test(l))) return true; await sleep(250); }
@@ -115,6 +125,13 @@ try {
     await sleep(5000);
     await shot('2-join-in-game');
     check(errors(lines).length === 0, 'b. no page errors: ' + errors(lines).slice(0, 3).join(' | '));
+    const search = await page.evaluate(() => location.search);
+    check(!/[?&]join=/.test(search) && /[?&]env=/.test(search) && /[?&]debuglog=1/.test(search),
+      'b. the link\'s code handed over: the address keeps the rest, not ?join=: ' + search);
+    // leaving a match reloads the page (gevr_js_restart_page): PLAY, not the invite again
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForFunction(() => !/Checking/.test(document.getElementById('rom-status').textContent), { timeout: 60000 });
+    check(await label(page) === 'PLAY', 'b. a restart\'s reload: plain PLAY: ' + await label(page));
     await page.close();
   }
   // c
@@ -125,6 +142,8 @@ try {
     await press(page);
     check(await waitLine(/online: watch XYZ789/, 90000), 'c. the game watches it: ' +
       (lines.find((l) => /online: (join|watch)/.test(l)) || 'no watch'));
+    const watchSearch = await page.evaluate(() => location.search);
+    check(!/[?&]watch=/.test(watchSearch) && /[?&]env=/.test(watchSearch), 'c. and the address loses ?watch=: ' + watchSearch);
     check(await waitLine(/127\.0\.0\.1:9\/v1\/lobbies\/XYZ789/, 30000), 'c. and asks the lobby service for it');
     await sleep(5000);
     check(errors(lines).length === 0, 'c. no page errors: ' + errors(lines).slice(0, 3).join(' | '));
@@ -141,6 +160,65 @@ try {
     check(!lines.some((l) => /online: (join|watch) /.test(l) || /queued (auto-join|spectator)/.test(l)),
       'd. and joins nothing');
     check(errors(lines).length === 0, 'd. no page errors: ' + errors(lines).slice(0, 3).join(' | '));
+    await page.close();
+  }
+  // e
+  {
+    const seen = [];   // [time, method, path] as each request comes in, and each answer
+    const fake = createHttpServer((req, res) => {
+      const path = req.url.split('?')[0];
+      seen.push([Date.now(), req.method, path]);
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+      const reply = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); seen.push([Date.now(), 'ANSWERED', req.method + ' ' + path]); };
+      if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+      const m = /^\/v1\/lobbies\/([A-Z0-9]+)\/joins$/.exec(path);
+      if (req.method === 'POST' && m) setTimeout(() => reply(200, { id: 'join-' + m[1], joinToken: 't' }), m[1] === 'AAAA2222' ? 2000 : 0);
+      else if (req.method === 'POST' && /\/turn$/.test(path)) reply(200, {});
+      else reply(404, { error: 'no such lobby' });
+    });
+    const fakePort = await freePort();
+    await new Promise((ok) => fake.listen(fakePort, '127.0.0.1', ok));
+    try {
+      const { page } = await open('', `http://127.0.0.1:${fakePort}/v1/lobbies`);
+      const events = await page.evaluate(async () => {
+        const got = [];
+        window.gevrLobbyEventSeen = (line) => got.push(line);
+        window.gevrLobbyCommand('join|aaaa2222|31');
+        window.gevrLobbyCommand('leave');
+        await window.gevrLobbyCommand('join|BBBB3333|31');
+        await new Promise((r) => setTimeout(r, 2500));   // A's answer, had it run beside B
+        return got;
+      });
+      check(JSON.stringify(events) === JSON.stringify(['JOINED|join-BBBB3333|||webrtc|BBBB3333']),
+        'e. join A, leave, join B: only B\'s JOINED, naming its code: ' + JSON.stringify(events));
+      const answeredA = seen.find((s) => s[1] === 'ANSWERED' && s[2] === 'POST /v1/lobbies/AAAA2222/joins');
+      const firstB = seen.find((s) => s[1] !== 'ANSWERED' && s[2].includes('BBBB3333'));
+      check(answeredA && firstB && firstB[0] >= answeredA[0],
+        'e. one command at a time: B asked after A\'s join answered: ' + JSON.stringify(seen.map((s) => s.slice(1).join(' '))));
+      await page.close();
+    } finally {
+      fake.close();
+    }
+  }
+  // f
+  {
+    const { page } = await open('');
+    // puppeteer's evaluate counts as a click: the timer runs once that has worn off (5 s)
+    const chooserA = page.waitForFileChooser({ timeout: 8500 }).then(() => true, () => false);
+    const noClick = await page.evaluate(() => new Promise((r) => setTimeout(() => {
+      window.gevrOpenPhotoPicker();
+      r(window.gevrPhotoPickState);
+    }, 6500)));
+    check(noClick === -2, 'f. the photo picker asked with no click: says it could not open: ' + noClick);
+    check(!await chooserA, 'f. and opens no chooser');
+    const chooserB = page.waitForFileChooser({ timeout: 5000 });
+    await page.mouse.click(5, 5);
+    const clicked = await page.evaluate(() => { window.gevrOpenPhotoPicker(); return window.gevrPhotoPickState; });
+    const chooser = await chooserB.catch(() => null);
+    check(clicked === 0 && chooser, `f. asked after a click: the chooser opens (state ${clicked})`);
+    if (chooser) await chooser.cancel();
     await page.close();
   }
 } catch (e) {

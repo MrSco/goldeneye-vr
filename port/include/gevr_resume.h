@@ -15,6 +15,7 @@
 #define GEVR_RESUME_OPTIONS  "options"    /* the file select, the Options panel open */
 #define GEVR_RESUME_TITLE    "title"      /* the title, as any boot: a mission left, a newer save taken */
 #define GEVR_RESUME_ONLINE   "online"     /* Multiplayer's Online folder: an online match left */
+#define GEVR_RESUME_ROM      "rom"        /* Add your ROM with the ROM in it: Options > Mods' Base ROM, Change... */
 
 #ifdef __cplusplus
 extern "C" {

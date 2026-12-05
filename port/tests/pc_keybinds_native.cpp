@@ -279,6 +279,19 @@ static void checkLayout(const char *label, float winW, float winH, float scale, 
     ImGui::DestroyContext();
 }
 
+/* one frame of the window that owns ui: its binds page drawn or not (another tab, closed),
+ * then the owner's gevrKeybindFrameEnd */
+static void bindsFrame(const GevrKeybindApi &api, GevrKeybindUiState &ui, bool pageShown) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(ImVec2(1280, 960));
+    ImGui::Begin("##owner", nullptr, ImGuiWindowFlags_NoTitleBar);
+    if (pageShown) gevrDrawKbmPage(api, ui, 0);
+    ImGui::End();
+    gevrKeybindFrameEnd(api, ui);
+    ImGui::Render();
+}
+
 } // namespace
 
 int main() {
@@ -394,6 +407,39 @@ int main() {
         checkLayout("Pause overlay (1244x560)", 1280.0f, 960.0f, 2.2f, 1244.0f, 560.0f, true, tables);
         checkLayout("Pause Controls sub-tab (1244x510)", 1280.0f, 960.0f, 2.2f, 1244.0f, 510.0f, false, tables);
         checkLayout("Pause Controls sub-tab (1244x510)", 1280.0f, 960.0f, 2.2f, 1244.0f, 510.0f, true, tables);
+    }
+
+    // 7. A capture ends with its page (found in review: title Options closed with F10 mid-capture
+    // kept the capture, which ate the input or bound the next key to the unfinished edit)
+    {
+        ImGui::CreateContext();
+        auto &io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.DisplaySize = ImVec2(1280, 960);
+        io.DeltaTime = 1.f / 60.f;
+        unsigned char *px; int tw, th;
+        io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+        GevrKeybindUiState page;
+        bindsFrame(api, page, true);
+        page.capturing = true; page.captureGamepad = false; page.captureAction = GEVR_CK_PREV_WEAPON; page.captureSlot = 1;
+        api.setCapture(true);
+        bindsFrame(api, page, true);
+        bindsFrame(api, page, true);
+        check(page.capturing && g_b.capture, "a capture lasts while its page draws");
+        bindsFrame(api, page, false);   // the window closed, or another tab
+        check(!page.capturing && !g_b.capture, "a frame without its page ends the capture");
+        g_b.lastKey = 23;   // the next key: bound to nothing
+        const unsigned before = api.getBind(GEVR_CK_PREV_WEAPON, false, 1);
+        bindsFrame(api, page, true);
+        check(!gevrKeybindPollCapture(api, page) && api.getBind(GEVR_CK_PREV_WEAPON, false, 1) == before,
+              "the page back: the next key binds nothing");
+        g_b.lastKey = 0;
+        // closed: the owner's frame end runs without a frame of the page (vr_pause_menu.cpp's close path)
+        page.capturing = true; api.setCapture(true);
+        bindsFrame(api, page, true);
+        gevrKeybindFrameEnd(api, page);
+        check(!page.capturing && !g_b.capture, "the window closed: the capture ends");
+        ImGui::DestroyContext();
     }
 
     std::printf("PASS: PC keybinds (capture, Esc cancel, Del clear, duplicates, wheel up/down defaults, "

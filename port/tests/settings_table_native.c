@@ -9,6 +9,7 @@
 #include "settings_table_stubs.h"
 #include "net/net_rules.h"
 #include "gevr_screen_fit.h"
+#include "settings_builtins.h"   /* settings_stub_dir.py: the game's own initial values, this flavour's */
 
 static void check(int ok, const char *message) { if (!ok) { fprintf(stderr, "FAIL: %s\n", message); exit(1); } }
 
@@ -33,7 +34,8 @@ static void screenShape(void)
     VrScreenShape = 1; VrScreenFit = 0;
 #ifdef GEVR_FLAT
     char t[64];
-    check(gevrSettingPositions(shape) == 3 && gevrSettingDefault(shape) == 1, "a flat game's screen shape: 4:3, 16:9 (default), Fit window");
+    check(gevrSettingPositions(shape) == 3 && gevrSettingDefault(shape) < 0,
+          "a flat game's screen shape: 4:3, 16:9, Fit window; reset to the built-in (16:9)");
     gevrSettingSet(shape, 2); text(shape, t);
     check(VrScreenFit == 1 && VrScreenShape == 1 && gevrSettingIndex(shape) == 2 && strstr(t, "Fit window"),
           "Fit window keeps ScreenShape at 16:9 for older builds");
@@ -59,11 +61,35 @@ static void screenShape(void)
     VrScreenShape = 0; VrScreenFit = 0;
 }
 
+/* Reset all settings gives a row its named default (Reset's), else its built-in value: on a
+ * fresh start, with the game's own initial values (settings_builtins.h), each named default is
+ * where the row already is, on this flavour; and Reset all settings leaves a fresh start as it
+ * is (found in review: Screen shape's 16:9 on a headset, whose screen starts at 4:3). */
+static void builtInDefaults(void)
+{
+    gevrTestApplyBuiltIns();
+    gevrSettingsReadBuiltIn();   /* vrSettingsLoad's, before the ini (a headset's run read it before) */
+    int wrong = 0;
+    for (int id = 0; id < gevrSettingCount(); id++) {
+        GevrSettingInfo info;
+        const int def = gevrSettingDefault(id);
+        if (def < 0 || !gevrSettingInfo(id, &info) || gevrSettingIndex(id) == def) continue;
+        fprintf(stderr, "  \"%s\": a fresh start at %d, its default %d\n", info.label, gevrSettingIndex(id), def);
+        wrong++;
+    }
+    check(!wrong, "every named default is the built-in value on this flavour");
+    const int shape = find("Screen shape"), fresh = gevrSettingIndex(shape);
+    gevrSettingSet(shape, fresh ? 0 : 1);
+    gevrSettingResetAll();
+    check(gevrSettingIndex(shape) == fresh, "Reset all settings: the screen shape a fresh start has (4:3 in a headset, 16:9 flat)");
+}
+
 int main(void)
 {
     char t[64];
 #ifdef GEVR_FLAT
     screenShape();
+    builtInDefaults();
     (void)t;
     puts("PASS: settings table, a flat game's: Screen shape and Fit window");
     return 0;
@@ -534,6 +560,7 @@ int main(void)
     for (int s = 0; s < GEVR_LSEC_COUNT; s++)
         check(gevrSettingSectionRows(s, GEVR_SET_LAUNCHER, ids, 48) <= 16, "a launcher place fills at most two columns of eight");
     screenShape();
+    builtInDefaults();
     puts("PASS: settings table: every row round-trips, Reset, hidden and blocked rows, the host's online rules, "
          "the launcher's places and the ally, each section fits two columns, Reset all settings");
     return 0;

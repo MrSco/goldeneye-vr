@@ -54,6 +54,22 @@ struct GevrFriendsUiContext {
     bool canRename = true;         // not while in an online game, whose players know you by it
 };
 
+// Invite in the game's panel (vr_pause_menu.cpp): into this match's lobby while it has a
+// seat; at the title with no session, Invite hosts a private lobby first (the player's
+// saved online settings) and the invitation goes into it, as v0.5.34's launcher did
+// (vr_friends.cpp gevrFriendsInvite queues it; the online engine hosts, gevrOnlineTick).
+inline void gevrFriendsPanelInvite(GevrFriendsUiContext &ctx, bool active, const char *lobby, bool full, bool atTitle,
+                                   bool onlineOk) {
+    const bool open = lobby[0] && !full;
+    const bool host = !active && atTitle && onlineOk;
+    ctx.canInvite = open || host;
+    ctx.inviteHint = host ? "Starts a private lobby and invites them into it."
+                   : active ? (!lobby[0] ? "This game has no internet lobby to invite into."
+                               : full ? "This match is full." : "Invite them into this match.")
+                   : atTitle ? "Online play needs the chosen campaign's ROM installed."
+                   : "Invite from a lobby: host one in Multiplayer's Online folder, or from the title.";
+}
+
 inline const char *gevrFriendStateText(const GevrFriend &f) {
     if (f.state == "lobby") return "In a lobby";
     if (f.state == "match") return "In an online match";

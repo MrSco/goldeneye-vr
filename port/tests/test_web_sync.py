@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 WEBTEST = ROOT / "tools" / "webtest"
@@ -42,6 +43,23 @@ def cors_handler(g):
     base = handler_for(g)
 
     class H(base):
+        # GET /__slow?ms=N: every request after waits N ms first (a slow Drive, step d)
+        def slow(self):
+            if g.slow_ms:
+                time.sleep(g.slow_ms / 1000.0)
+
+        def do_POST(self):
+            self.slow()
+            super().do_POST()
+
+        def do_DELETE(self):
+            self.slow()
+            super().do_DELETE()
+
+        def do_PATCH(self):
+            self.slow()
+            super().do_PATCH()
+
         def send_header(self, name, value):
             super().send_header(name, value)
             if name == "Location" and "/upload/session/" in value:
@@ -61,6 +79,7 @@ def cors_handler(g):
             self.end_headers()
 
         def do_PUT(self):
+            self.slow()
             u = urlparse(self.path)
             sid = parse_qs(u.query).get("upload_id", [""])[0]
             if u.path == "/upload/drive/v3/files" and sid:
@@ -70,6 +89,14 @@ def cors_handler(g):
             super().do_PUT()
 
         def do_GET(self):
+            if self.path.startswith("/__slow"):
+                g.slow_ms = int(parse_qs(urlparse(self.path).query).get("ms", ["0"])[0])
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if self.path != "/__state":
+                self.slow()
             if self.path == "/__state":   # the test's look at Drive
                 with g.lock:
                     files = [{"name": f["name"], "role": f["appProperties"].get("gevr", ""), "size": len(f["data"]),
@@ -102,7 +129,8 @@ def main():
 
     g = FakeGoogle()
     g.upload_ids = 0
-    for rt in ("rt-web-a", "rt-web-b"):   # the two browsers' sign-ins (their google.txt)
+    g.slow_ms = 0
+    for rt in ("rt-web-a", "rt-web-b", "rt-web-c"):   # the browsers' sign-ins (their google.txt)
         g.refresh[rt] = 0
     server = ThreadingHTTPServer(("127.0.0.1", 0), cors_handler(g))
     g.base = "http://127.0.0.1:%d" % server.server_address[1]

@@ -18,6 +18,10 @@
      first ("This run won't count", the panel): B goes back to the briefing,
      the mission not started; a second START asks again; with Teleport off
      the same START starts the mission (menu 11) with nothing asked.
+  j. a restart to Options > Mods' Base ROM (Change...): Add your ROM opens with the
+     good ROM in it, as v0.5.34's ROM details' Change... did.
+  k. the file select's line under the folders says what the game starts with (GE-X, the
+     cheats), as v0.5.34's START summary did.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them;
 without them it skips. Nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK).
 """
@@ -115,12 +119,22 @@ def main():
     code, log = run(build, rom, temp / 'straight', TO_FILES)
     check('a. a ROM: no launcher', 'launcher: not needed' in log and 'launcher: open' not in log, f'exit {code}')
     check('a. START reaches the file select', 'menu=5' in log)
+    # what the game starts with, under the folders (v0.5.34's START summary): GE-X, and the gun size
+    # with two ticked cheats (bits 0 and 2) as three
+    code, log = run(build, rom, temp / 'summary', TO_FILES,
+                    {'goldeneye-vr.ini': '[VR]\nFrameRate=60\nGexGuns=1\nGunSizeCheat=1\nCheats=5\n'})
+    check('k. the file select says what the game starts with',
+          'title: info line "Starts with: GE-X, 3 cheats"' in log, f'exit {code}')
     code, log = run(build, None, temp / 'norom', QUICK)
     check('b. no ROM: the launcher opens', 'launcher: open' in log and '(rom none)' in log, f'exit {code}')
     code, log = run(build, rom, temp / 'resume', QUICK, {'gevr_resume.txt': f'title {now}\n'})
     check('c. a restart to the title: straight in', 'launcher: not needed' in log and 'launcher: open' not in log
           and 'resume: restarted to title' in log)
     check('c. the restart file is used up', not (temp / 'resume' / 'gevr_resume.txt').exists())
+    # Options > Mods' Base ROM, Change...: the restart opens Add your ROM though the ROM is good
+    code, log = run(build, rom, temp / 'baserom', QUICK, {'gevr_resume.txt': f'rom {now}\n'})
+    check('j. a restart to Base ROM: Add your ROM opens, the ROM in it', 'resume: restarted to rom' in log
+          and 'launcher: open' in log and '(rom none)' not in log and 'launcher: not needed' not in log, f'exit {code}')
     code, log = run(build, rom, temp / 'join', QUICK, {'gevr_pending_join.txt': f'ABCD2345 {now}\n'})
     check('d. a join waiting: the game takes it, in the Online folder',
           'launcher: open' not in log and 'friends: joining lobby ABCD2345' in log and 'online: folder open' in log

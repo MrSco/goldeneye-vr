@@ -283,3 +283,40 @@ inline void gevrSyncPage(const ImVec4 &gold, const ImVec4 &bad, const GevrSyncIC
         ImGui::EndPopup();
     }
 }
+
+/*
+ * Add your ROM (vr_menus.cpp, the one screen before the game): the sync before a ROM, as
+ * v0.5.34's Play > Sync was there before one. A fresh device signs in to Google Drive (or
+ * chooses iCloud on an Apple build) and its ROM comes from the player's other devices.
+ * The sync runs from a start (the game reads its files after it), so once Drive is linked
+ * the box offers the restart that brings the ROM, settings and saves down; the screen then
+ * finds the ROM when it arrives (gevrSyncTakeRomArrived). True: restart now.
+ */
+inline bool gevrSyncRomBox(const ImVec4 &gold, const ImVec4 &bad, const GevrSyncICloud *icloud = nullptr)
+{
+    GevrSyncDriveInfo drive;
+    const int ds = gevrSyncDrive(&drive);
+    if (ds == GEVR_SYNC_DRIVE_NONE && !icloud) return false;   // no Google client in this build, no iCloud
+    if (ds != GEVR_SYNC_DRIVE_LINKED || icloud) {
+        // the sign-in itself (and on Apple the choice of sync): Play > Sync's page
+        gevrSyncPage(gold, bad, icloud);
+        if (ds != GEVR_SYNC_DRIVE_LINKED) return false;
+    } else {
+        ImGui::TextColored(gold, "FROM YOUR OTHER DEVICES");
+        ImGui::TextWrapped("Linked: %s", drive.account[0] ? drive.account : "Google Drive");
+    }
+    if (drive.syncing) {
+        // this start synced: a ROM on its way shows its bar at the foot
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("A ROM on your other devices comes down by itself. None yet? Add it on one of them, "
+                           "or choose it here.");
+        ImGui::PopStyleColor();
+        return false;
+    }
+    ImGui::TextWrapped("Restart to bring your ROM, settings and saves from your other devices.");
+#ifdef GEVR_IOS
+    return ImGui::Button("Close the game (open it again to sync)##syncrom");
+#else
+    return ImGui::Button("Restart now##syncrom");
+#endif
+}
