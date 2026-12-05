@@ -96,6 +96,9 @@ extern char VrPlayerName[16];
 extern char VrGuestName[3][16];   /* players 2 to 4 on this screen; empty: "<VrPlayerName> (n)" */
 extern int VrMpMode, VrMpVisibility, VrMpLobby, VrMpVrOnly, VrMpHandReloadOnly, VrMpAllowSpectators, VrMpServerFilter;
 extern int VrMpHideFlat, VrMpHideButton;   /* Open Games' and LAN Games' filters */
+extern int VrMpFaces;                      /* the host's Faces rule: players' photo faces in the room (J4) */
+extern int netIsActive(void);
+extern int netIsHost(void);
 extern int VrCampaign;
 extern int VrMpOutfit[4], VrMpHead[4];   /* the look over each seat's character (gevr_look.c) */
 extern int VrMpChr, VrGuestChr[3];       /* each seat's character: this player's, players 2 to 4's */
@@ -134,7 +137,7 @@ enum {
     ROW_HOST_CODE, ROW_HOST_PLAYERS, ROW_HOST_MISSIONS, ROW_HOST_STOP, ROW_PLAYERNAME, ROW_PICK_PRACTICE,
     ROW_PRACTICE_CHEATS, ROW_PICK_FACE, ROW_FACE_SEAT, ROW_FACE_HEAD, ROW_FACE_OUTFIT,
     ROW_FACE_FRONT, ROW_FACE_SIDE, ROW_FACE_REMOVE, ROW_FACE_OTHERS, ROW_PHOTO_KEEP, ROW_PHOTO_CANCEL,
-    ROW_HIDEFLAT, ROW_HIDEBUTTON, ROW_FACE_CHR, ROW_MORE, ROW_FAVORITES,
+    ROW_HIDEFLAT, ROW_HIDEBUTTON, ROW_FACE_CHR, ROW_MORE, ROW_FAVORITES, ROW_FACES,
     ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
     ROW_CHEAT = 1700,    /* + a NET_PRACTICE_CHEATS bit's index (s_cheats) */
     ROW_SETTING = 2000,  /* + a settings table row (Voice) */
@@ -450,6 +453,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 add(rows, &n, ROW_VRONLY, "VR Players Only:", VrMpVrOnly ? "On" : "Off", 0, 0);
                 add(rows, &n, ROW_HANDONLY, "Hand Reload Only:", VrMpHandReloadOnly ? "On" : "Off", 0, 0);
                 add(rows, &n, ROW_SPECTATORS, "Spectators:", VrMpAllowSpectators ? "Allowed" : "None", 0, 0);
+                add(rows, &n, ROW_FACES, "Faces:", VrMpFaces ? "On" : "Off", 0, 0);
                 add(rows, &n, ROW_LIST, "Open Games", NULL, joining, 1);
                 add(rows, &n, ROW_CODE, "Join with a Code", NULL, joining, 1);
                 add(rows, &n, ROW_VOICE, "Voice", NULL, 0, 1);
@@ -474,6 +478,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             snprintf(text, sizeof(text), "%d of %d", players, 4);
             add(rows, &n, ROW_HOST_PLAYERS, "Players:", text, 0, 1);
             add(rows, &n, ROW_VOICE, "Voice", NULL, 0, 1);
+            add(rows, &n, ROW_FACES, "Faces:", gevrNetConfigGet(CFG_FACES) ? "On" : "Off", 0, 0);   /* live: the room's */
             add(rows, &n, ROW_HOST_MISSIONS, "Choose the Mission", NULL, 0, 1);
             add(rows, &n, ROW_HOST_STOP, "Stop Hosting", NULL, 0, 0);
             *start = "START";
@@ -792,6 +797,12 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
             vr_log("online: hide games with button reload %s", VrMpHideButton ? "on" : "off");
             break;
         case ROW_SPECTATORS: VrMpAllowSpectators = !VrMpAllowSpectators; break;
+        case ROW_FACES:
+            /* hosting: the room's rule at once (net_core.c saves it); else the next game's */
+            if (netIsActive() && netIsHost()) gevrNetConfigSet(CFG_FACES, !gevrNetConfigGet(CFG_FACES));
+            else VrMpFaces = !VrMpFaces;
+            vr_log("host: faces %s", VrMpFaces ? "on" : "off");
+            break;
         case ROW_SERVERS:
             VrMpServerFilter = onlineCycle(VrMpServerFilter >= 0 && VrMpServerFilter < 3 ? VrMpServerFilter : 0, dir, 3);
             break;
@@ -1552,6 +1563,8 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         snprintf(info, sizeof(info), "%s", rows[cursor].id - ROW_FAV < onlineFavStages()
                                            ? "A map for Shuffle and Playlist. A: favorite or not."
                                            : "A weapon set for Shuffle and Playlist. A: favorite or not.");
+    if (cursor < count && rows[cursor].id == ROW_FACES && !gevrOnlineMessage()[0])
+        snprintf(info, sizeof(info), "%s", "Players' photo faces, for everyone in your game.");
     if (s_sheet == ONLINE_HOST && cursor < count && rows[cursor].id == ROW_FAVORITES && !gevrOnlineMessage()[0])
         snprintf(info, sizeof(info), "The maps and weapon sets Shuffle and Playlist play.");
     if ((s_sheet == ONLINE_LIST || s_sheet == ONLINE_LAN) && cursor < count

@@ -3779,6 +3779,20 @@ const NetMatchConfig *netGetMatchConfig(void) {
     return &s_lobby_state.config;
 }
 
+/* The host's Faces rule (Host Options, the pause window's rules): Off draws every player's head as
+ * their own on every screen, as Others' faces: Hide does for one screen. The lobby's config, so a
+ * change applies at once; offline the photos are always the seats' own. */
+int netMatchFacesShown(void) {
+    static int s_last = -1;
+    const int shown = !netIsActive() || !s_lobby_state.config.faces_off;
+    if (netIsActive() && shown != s_last) {
+        if (s_last >= 0 || !shown) NET_LOG("faces: the host's rule shows photo faces %s", shown ? "on" : "off");
+        s_last = shown;
+    }
+    if (!netIsActive()) s_last = -1;
+    return shown;
+}
+
 static int netClampChoice(int v, int n, int dflt) { return v >= 0 && v < n ? v : dflt; }
 
 /* The host's match config from the saved choices (goldeneye-vr.ini), clamped
@@ -3804,6 +3818,10 @@ NetMatchConfig netMatchConfigFromSettings(void) {
         c.music = (uint8_t)netClampChoice(VrMpMusic, NET_MUSIC_CHOICES, NET_MUSIC_OWN);
     }
     c.lobby = VrMpLobby ? 1 : 0;
+    {
+        extern int VrMpFaces;   /* the host's Faces rule, every mode's */
+        c.faces_off = VrMpFaces ? 0 : 1;
+    }
     c.warmup = (uint8_t)netClampChoice(VrMpWarmup, NET_WARMUP_RULE_COUNT, NET_WARMUP_RULE_OFF);
     c.dual_wield = (uint8_t)netClampChoice(VrMpDual, 3, 0);
     c.loadouts = VrMpLoadouts ? 1 : 0;
@@ -4488,6 +4506,7 @@ static int netConfigFieldOf(const NetMatchConfig *c, int field) {
     case CFG_HORDE_HOUSE: return c->mode == NET_MODE_HORDE && netStageIsHouse(c->stage);
     case CFG_HORDE_START_WAVE: return c->mode == NET_MODE_HORDE ? c->horde_start_wave : 0;
     case CFG_MUSIC: return c->mode == NET_MODE_DEATHMATCH ? c->music : NET_MUSIC_OWN;
+    case CFG_FACES: return !c->faces_off;
     default: return field >= CFG_CUSTOM0 && field <= CFG_CUSTOM3 ? c->custom_set[field-CFG_CUSTOM0] : 0;
     }
 }
@@ -4588,6 +4607,8 @@ void gevrNetConfigSet(int field, int value) {
     case CFG_WARMUP: if (c.mode != NET_MODE_DEATHMATCH || value >= NET_WARMUP_RULE_COUNT) return; c.warmup = (uint8_t)value; break;
     /* the next round's (the stage's load picks its track, gevr_mpmusic.c) */
     case CFG_MUSIC: if (c.mode != NET_MODE_DEATHMATCH || value >= NET_MUSIC_CHOICES) return; c.music = (uint8_t)value; break;
+    /* the host's Faces rule: every mode, live (gevr_photohead.c reads the lobby's config) */
+    case CFG_FACES: if (value > 1) return; c.faces_off = (uint8_t)!value; break;
     /* Horde's map (the setter takes its list position, as CFG_STAGE) and first wave:
      * the next run's; a new wave in the setup break applies at once (below) */
     case CFG_HORDE_STAGE: if (c.mode != NET_MODE_HORDE || value >= netHordeStageCount()) return;
@@ -4619,6 +4640,10 @@ void gevrNetConfigSet(int field, int value) {
         VrMpMaxPlayers=old_max_players; VrMpBotMode=old_bot_mode; VrMpLobby=old_lobby; VrMpWarmup=old_warmup;
     }
     VrMpVoiceMode=c.voice_mode;
+    {
+        extern int VrMpFaces;
+        VrMpFaces = !c.faces_off;
+    }
     if(c.mode==NET_MODE_HORDE) VrHordeFriendlyFire=c.friendly_fire; else VrMpFriendlyFire=c.friendly_fire;
     if (c.mode == NET_MODE_HORDE) {
         VrHordeStage = (int)netStageLevelId(c.stage); VrHordeHouse = netStageIsHouse(c.stage); VrHordeStartWave = c.horde_start_wave;

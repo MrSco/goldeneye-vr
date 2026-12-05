@@ -514,6 +514,9 @@ static void rowTeamStep(s32 dir) { s32 me = menuActingSlot(); (void)dir; netLobb
 static s32 lobbyDeathmatch(void) { return netIsActive() && !gevrNetConfigPve(); }
 static void rowHandicapsValue(char *b,s32 n) { snprintf(b,n,"%s",gevrNetConfigGet(CFG_HANDICAPS) ? "ON" : "OFF"); }
 static void rowHandicapsStep(s32 dir) { (void)dir; gevrNetConfigSet(CFG_HANDICAPS, !gevrNetConfigGet(CFG_HANDICAPS)); }
+/* the host's Faces rule (every mode, live): players' photo faces drawn in the room, or every head its own */
+static void rowFacesValue(char *b,s32 n) { snprintf(b,n,"%s",gevrNetConfigGet(CFG_FACES) ? "ON" : "OFF"); }
+static void rowFacesStep(s32 dir) { (void)dir; gevrNetConfigSet(CFG_FACES, !gevrNetConfigGet(CFG_FACES)); }
 static void rowMyHealthValue(char *b,s32 n)
 {
     s32 me = menuActingSlot();
@@ -665,6 +668,7 @@ static const GevrMenuRow s_lobbyRows[] = {
     { "LOADOUT 4",       GEVR_ROW_VALUE,  0, lobbyLoadouts,     rowLoadout3Value,   rowLoadout3Step,    "R-STICK:PICK" },
     { "FAV MAP",         GEVR_ROW_VALUE,  0, NULL,              rowFavMapValue,     rowFavMapStep,      "R-STICK:YES/NO" },
     { "FAV SET",         GEVR_ROW_VALUE,  0, NULL,              rowFavSetValue,     rowFavSetStep,      "R-STICK:YES/NO" },
+    { "FACES",           GEVR_ROW_VALUE,  1, NULL,              rowFacesValue,      rowFacesStep,       "R-STICK:ON/OFF" },
 };
 /* The active round uses its latched copy; these controls edit the next round. */
 static void funValue(char *b, s32 n, s32 flag) { snprintf(b,n,"%s",gevrNetConfigGet(CFG_FUN_FLAGS) & flag ? "ON" : "OFF"); }
@@ -1846,6 +1850,7 @@ static const struct { u16 text; const char *label; void (*step)(s32); u8 open; c
     [GEVR_SETUP_WARMUP]        = { 0, "Warmup:", rowWarmupStep, SETUP_OPEN_NONE, "Warmup:" },
     [GEVR_SETUP_LEAVE]         = { 0, "Leave Match", rowLeaveStep, SETUP_OPEN_ACTION, "Leave" },
     [GEVR_SETUP_WATCH]         = { 0, "Watch Next Round:", rowWatchStep, SETUP_OPEN_NONE, "Watch:" },
+    [GEVR_SETUP_FACES]         = { 0, "Faces:", rowFacesStep, SETUP_OPEN_NONE, "Faces:" },
 };
 static s32 s_setupSheet[MAX_PLAYER_COUNT];
 static s32 s_setupCursor[MAX_PLAYER_COUNT][SETUP_SHEET_COUNT];   /* the main sheet: a row id or SETUP_START_TAB; else an index */
@@ -2972,6 +2977,7 @@ static int gevrPauseGroup(const GevrMenuRow *r)
 static int gevrPausePveRow(const GevrMenuRow *r)
 {
     return r->step == rowHordeMapStep || r->step == rowHordeHouseStep || r->step == rowHordeWaveStep || r->step == rowAllyStep ||
+           r->step == rowFacesStep ||   /* the host's Faces rule: every mode's */
            (r->step == rowFriendlyFireStep && r->visible == lobbyFriendlyFire);
 }
 /* field, choice count, and current index for the game's own named choices */

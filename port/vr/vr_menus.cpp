@@ -2352,7 +2352,8 @@ static void gevrNetHookProbe(bool &startMatch, bool romReady)
  * The test hook's words in a match (gevrLobbyGameTick), the Player tab's rows
  * (tools/gevr_spectate_playtest.py --host-watches plays #396 with them):
  * "watch" the local player's WATCH NEXT ROUND, "play" its READY (a watcher's
- * PLAY NEXT ROUND), "start" the host's START, "team N" its side, "wave" Horde's START WAVE. Any other word stays for the
+ * PLAY NEXT ROUND), "start" the host's START, "team N" its side, "wave" Horde's START WAVE, "faces N" the host's
+ * Faces rule. Any other word stays for the
  * launcher's probe.
  */
 extern "C" void gevrHordeHouseToggle(void);   // mpmenu.c: the Horde lobby's YOUR HOUSE row
@@ -2384,6 +2385,10 @@ static void gevrNetHookGameProbe(void)
         vr_log("nethook: start wave%s (can start %d, restart pending %d)", netIsHost() ? "" : " ignored: not the host",
                netHordeHostCanStart(), netHordeRestartPending());
         if (netIsHost()) netHordeHostStart();
+    } else if (n >= 1 && strcmp(word, "faces") == 0) {
+        /* "faces N": the host's Faces rule, live (test_host_faces_sync.py) */
+        if (netIsHost() && (side == 0 || side == 1)) gevrNetConfigSet(CFG_FACES, side);
+        vr_log("nethook: faces %d%s", side, netIsHost() ? "" : " ignored: not the host");
     } else if (n >= 1 && strcmp(word, "house") == 0) {
         /* the Horde lobby's YOUR HOUSE row (test_house_warning.py) */
         gevrHordeHouseToggle();

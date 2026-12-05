@@ -11,7 +11,10 @@ enum { CFG_STAGE, CFG_SCENARIO, CFG_WEAPON_SET, CFG_GAME_LENGTH, CFG_HEALTH,
        CFG_CUSTOM2, CFG_CUSTOM3, CFG_VOICE_MODE, CFG_FRIENDLY_FIRE, CFG_FUN_FLAGS, CFG_GUN_SIZE,
        CFG_MAX_PLAYERS, CFG_FAST_REINFORCEMENTS, CFG_BOT_MODE, CFG_BOT_COUNT, CFG_BOT_DIFFICULTY, CFG_MOVEMENT_SPEED,
        CFG_HANDICAPS, CFG_HORDE_STAGE, CFG_HORDE_START_WAVE, CFG_LOBBY, CFG_WARMUP, CFG_MUSIC,
-       CFG_HORDE_HOUSE };
+       CFG_HORDE_HOUSE, CFG_FACES };
+/* the host's Faces rule (NetMatchConfig.faces_off): 1 while players' photo faces are drawn in this
+ * session (always offline) */
+int netMatchFacesShown(void);
 int gevrNetConfigGet(int field);
 /* The round's music choice (NET_MUSIC_*) and its track in GoldenEye's pool, -1 the level's own (gevr_mpmusic.c) */
 int netActiveMusic(void);

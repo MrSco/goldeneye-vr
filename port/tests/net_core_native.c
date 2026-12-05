@@ -69,6 +69,7 @@ int gevrHouseLevelPackSource(unsigned char *out, int max) {
 }
 void gevrHouseLevelSetNet(const unsigned char *pack, int size) { (void)pack; (void)size; }
 int VrMpVrOnly,VrMpHandReloadOnly,VrMpAllowSpectators=1;
+int VrMpFaces=1;
 unsigned long long VrMpFavStages;
 unsigned VrMpFavSets;
 char VrPlayerName[16]="Test";
@@ -2110,6 +2111,39 @@ EXPORT int test_core_music(void) {
     VrMpMode=mode;VrMpMusic=music;VrMpScenario=scenario;VrMpStage=stage;
     return 0;
 }
+/* the host's Faces rule (J4): saved, in the config every mode, on the wire, refused past 1, live */
+EXPORT int test_core_faces(void) {
+    extern int VrMpMode;
+    const int mode=VrMpMode,faces=VrMpFaces;
+    fixture(0);
+    s_state=NET_STATE_OFFLINE;
+    CHECK(netMatchFacesShown());   /* offline: always the seats' own */
+    for (int m=NET_MODE_DEATHMATCH;m<=NET_MODE_HORDE;m++) {
+        VrMpMode=m;VrMpFaces=1;CHECK(netMatchConfigFromSettings().faces_off==0);
+        VrMpFaces=0;CHECK(netMatchConfigFromSettings().faces_off==1);
+    }
+    VrMpMode=NET_MODE_DEATHMATCH;VrMpFaces=0;
+    NetMatchConfig c=netMatchConfigFromSettings(),back;
+    CHECK(netMatchConfigValid(&c) && c.faces_off==1);
+    {
+        u8 raw[256];struct netbuf w={.data=raw,.size=sizeof(raw)},r;
+        netbufStartWrite(&w);CHECK(!netbufWriteMatchConfig(&w,&c));
+        netbufStartReadData(&r,raw,w.wp);memset(&back,0,sizeof(back));
+        CHECK(!netbufReadMatchConfig(&r,&back) && back.faces_off==1 && !memcmp(&back,&c,sizeof(c)));
+    }
+    c.faces_off=2;CHECK(!netMatchConfigValid(&c));
+    /* the host's row: live, saved, every mode */
+    s_state=NET_STATE_HOSTING_LOBBY;s_local_slot=s_host_slot=0;VrMpFaces=1;s_lobby_state.config=netMatchConfigFromSettings();
+    CHECK(gevrNetConfigGet(CFG_FACES)==1 && netMatchFacesShown());
+    gevrNetConfigSet(CFG_FACES,0);CHECK(gevrNetConfigGet(CFG_FACES)==0 && VrMpFaces==0 && !netMatchFacesShown());
+    gevrNetConfigSet(CFG_FACES,2);CHECK(gevrNetConfigGet(CFG_FACES)==0);
+    gevrNetConfigSet(CFG_FACES,1);CHECK(gevrNetConfigGet(CFG_FACES)==1 && VrMpFaces==1 && netMatchFacesShown());
+    VrMpMode=NET_MODE_COOP;s_lobby_state.config=netMatchConfigFromSettings();
+    gevrNetConfigSet(CFG_FACES,0);CHECK(s_lobby_state.config.faces_off==1 && !netMatchFacesShown());
+    s_state=NET_STATE_OFFLINE;CHECK(netMatchFacesShown());
+    VrMpMode=mode;VrMpFaces=faces;
+    return 0;
+}
 EXPORT int test_core_practice_watch(void) {
     extern int VrMpMode;
     const int mode=VrMpMode,scenario=VrMpScenario,weapons=VrMpWeaponSet,length=VrMpLength,stage=VrMpStage,cheats=VrPracticeCheats;
@@ -2549,11 +2583,11 @@ EXPORT int test_core_eight_slots(void) {
     g_playerPlayerData[7].kill_counts[0]=2;g_playerPlayerData[4].kill_counts[5]=1;
     CHECK(netTeamScore(NET_TEAM_BLUE)==1 && netTeamScore(NET_TEAM_RED)==0);
 
-    /* the late-join snapshot: 92 + 50N + 4N^2 bytes (two match configs with co-op's mode and difficulty, the bots, Horde's start wave, the Handicaps rule, the lobby's two rules, Allow spectators and the music; each player's handicap; the round's lobby byte), past the old 512 */
+    /* the late-join snapshot: 94 + 50N + 4N^2 bytes (two match configs with co-op's mode and difficulty, the bots, Horde's start wave, the Handicaps rule, the lobby's two rules, Allow spectators, the music and the Faces rule; each player's handicap; the round's lobby byte), past the old 512 */
     s_lobby_state.slots[7].eliminated=1;s_lobby_state.slots[7].ping_ms=77;g_playerPlayerData[7].order_out_in_yolt=GEVR_MAX_PLAYERS;
     g_playerPlayerData[6].kill_counts[7]=5;g_playerPlayerData[7].gevr_score_bank=9;
     sent_size=0;netSendMatchSnapshot(NULL);
-    CHECK(sent_size==92+50*GEVR_MAX_PLAYERS+4*GEVR_MAX_PLAYERS*GEVR_MAX_PLAYERS && sent_size>512);
+    CHECK(sent_size==94+50*GEVR_MAX_PLAYERS+4*GEVR_MAX_PLAYERS*GEVR_MAX_PLAYERS && sent_size>512);
     struct netbuf b;NetRoundSettings r;NetMatchConfig pending;
     netbufStartReadData(&b,sent_data,sent_size);
     netbufReadU32(&b);netbufReadU16(&b);netbufReadU8(&b);netbufReadU8(&b);netbufReadU8(&b);netbufReadU32(&b);

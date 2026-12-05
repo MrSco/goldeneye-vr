@@ -35,6 +35,7 @@
 
 extern bool netIsActive(void);   /* net_core.c; bool is s32 here and there (bondtypes.h) */
 extern int netLocalSeatOfSlot(int slot);   /* net_core.h */
+extern int netMatchFacesShown(void);   /* net_core.c: the host's Faces rule */
 extern int VrOthersFaces;   /* vr_settings.cpp: others' photos drawn (FACE's Others' faces), 1 by default */
 extern int VrMpOutfit[4], VrMpHead[4];   /* vr_settings.cpp: each seat's look (gevr_look.c) */
 extern s32 player_char[];                /* front.c: each player's character (get_player_mp_char_body) */
@@ -464,7 +465,8 @@ static Gfx *phBuild(struct phHead *h, struct phList *l, int k, s32 seat)
 
 /* the photos a player's are (gevr_photo.h ids): a seat of this screen's (online,
  * a local slot's seat), else another player's as the match connection brought
- * them while Others' faces shows them (step 6c); -1 none */
+ * them while Others' faces shows them (step 6c); -1 none, and none for anyone
+ * online while the host's Faces rule is Off */
 s32 gevrPhotoIdOfPlayer(s32 player)
 {
 	s32 seat;
@@ -473,6 +475,9 @@ s32 gevrPhotoIdOfPlayer(s32 player)
 		return -1;
 	if (!netIsActive())
 		return player < GEVR_PHOTO_SEATS ? player : -1;
+	/* the host's Faces rule Off: every head its own, this screen's seats too (net_core.c) */
+	if (!netMatchFacesShown())
+		return -1;
 	seat = netLocalSeatOfSlot(player);
 	if (seat >= 0)
 		return seat < GEVR_PHOTO_SEATS ? seat : -1;
