@@ -160,6 +160,12 @@ static s32 s_occTris;
 static s32 s_occShared;
 /* the same triangles in house metres, for shots, sprays and blasts to land on */
 static float *s_occRay;
+/* the box they lie in (house metres, a little wider): a shot that never comes near the house
+ * tests none of them, the figures' house standing far beside the level (review R7) */
+static float s_occBox[6];
+/* rays tested against them this load, and rays that passed their box by: the first of each is
+ * logged (port/tests/test_house_figure_unused.py) */
+static s32 s_occTested, s_occPassed;
 extern int vr_mr_house_holes(void);   /* vr_mr.cpp: a house round over passthrough */
 
 /* Marks on the real house (gevr_house_decal.h): bullet holes, blood, scorches. Each one's
@@ -325,29 +331,28 @@ static void houseBuildOccluders(void)
     const s32 raysOnly = !gevrHouseRoundLive() && !getenv("GEVR_HOUSE_HOLES");
     if (!h) return;
     if (!raysOnly) houseBuildSolid(h);
-    tris = gevrHouseOccludersMake(h, HOUSE_OCCLUDE_BUDGET, &n, &st);
+    /* the figures' house: its floors and ceilings on the real ones (see-through, they stand a
+     * little off so a guard's feet are not cut, but here they only take marks, and a pool 3 cm
+     * under the carpet showed sunk into it) */
+    tris = gevrHouseOccludersMakeAt(h, raysOnly ? 0.0f : GEVR_HOUSE_OCCLUDE_FLOOR_DROP, HOUSE_OCCLUDE_BUDGET, &n, &st);
     if (!tris || n <= 0) {
         free(tris);
         return;
     }
-    if (raysOnly) {
-        /* Its floors and ceilings on the real ones: see-through, they stand a little off so a
-         * guard's feet are not cut, but here they only take marks, and a pool 3 cm under the
-         * carpet shows sunk into it */
-        for (i = 0; i < st.surfaces && i < n; i++) {
-            f32 *t = &tris[i * 9];
-            s32 r;
-            if (fabsf(t[1] - t[4]) > 1e-4f || fabsf(t[1] - t[7]) > 1e-4f) continue;
-            for (r = 0; r < h->roomCount; r++) {
-                f32 to = t[1];
-                if (fabsf(t[1] - (h->rooms[r].floorY - GEVR_HOUSE_OCCLUDE_FLOOR_DROP)) < 1e-4f) to = h->rooms[r].floorY;
-                else if (fabsf(t[1] - (h->rooms[r].ceilY + GEVR_HOUSE_OCCLUDE_FLOOR_DROP)) < 1e-4f) to = h->rooms[r].ceilY;
-                if (to != t[1]) {
-                    t[1] = t[4] = t[7] = to;
-                    break;
-                }
-            }
+    for (i = 0; i < 3; i++) {
+        s_occBox[i] = 1e30f;
+        s_occBox[3 + i] = -1e30f;
+    }
+    for (v = 0; v < n * 3; v++)
+        for (i = 0; i < 3; i++) {
+            if (tris[v * 3 + i] < s_occBox[i]) s_occBox[i] = tris[v * 3 + i];
+            if (tris[v * 3 + i] > s_occBox[3 + i]) s_occBox[3 + i] = tris[v * 3 + i];
         }
+    for (i = 0; i < 3; i++) {
+        s_occBox[i] -= 0.05f;
+        s_occBox[3 + i] += 0.05f;
+    }
+    if (raysOnly) {
         s_occRay = tris;
         s_occTris = n;
         s_occShared = st.surfaces < n ? st.surfaces : n;
@@ -396,6 +401,29 @@ static void houseBuildOccluders(void)
                      st.meshIn, st.meshCovered, st.cell * 100.0f, st.meshKept);
 }
 
+/* the unit ray o + d t, 0 <= t <= reach (house metres), comes into the surfaces' box */
+static s32 houseRayNearSurfaces(const float o[3], const float d[3], float reach)
+{
+    float t0 = 0.0f, t1 = reach;
+    s32 k;
+    for (k = 0; k < 3; k++) {
+        if (fabsf(d[k]) < 1e-9f) {
+            if (o[k] < s_occBox[k] || o[k] > s_occBox[3 + k]) return 0;
+        } else {
+            float a = (s_occBox[k] - o[k]) / d[k], b = (s_occBox[3 + k] - o[k]) / d[k];
+            if (a > b) {
+                const float s = a;
+                a = b;
+                b = s;
+            }
+            if (a > t0) t0 = a;
+            if (b < t1) t1 = b;
+            if (t0 > t1) return 0;
+        }
+    }
+    return 1;
+}
+
 static s32 houseSurfaceHit(s32 tris, const f32 from[3], const f32 dir[3], f32 reach, f32 hit[3], f32 normal[3], s32 *room)
 {
     const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
@@ -409,6 +437,13 @@ static s32 houseSurfaceHit(s32 tris, const f32 from[3], const f32 dir[3], f32 re
     for (k = 0; k < 3; k++) d[k] = dir[k] / len;
     /* world cm to house metres (600 a metre in the figures' house): t comes back in metres
      * along the unit ray */
+    if (!houseRayNearSurfaces(o, d, reach / gevrHousePlaceCm(pl))) {
+        if (!s_occPassed++)
+            sysLogPrintf(LOG_NOTE, "house: a ray first passes the house's surfaces by (from house %.2f %.2f %.2f)", o[0], o[1], o[2]);
+        return 0;
+    }
+    if (!s_occTested++)
+        sysLogPrintf(LOG_NOTE, "house: a ray first tests the house's surfaces (from house %.2f %.2f %.2f)", o[0], o[1], o[2]);
     if (!gevrHouseRayTris(s_occRay, tris, o, d, reach / gevrHousePlaceCm(pl), &t, normal)) return 0;
     for (k = 0; k < 3; k++) p[k] = o[k] + d[k] * t;
     gevrHouseToWorld(pl, p, hit);
@@ -726,6 +761,15 @@ extern s_explosiontype g_ExplosionTypes[];
 
 /* the see-through surfaces again, less the breaches blown open; the old list goes a few
  * ticks later */
+/* The Diorama's figures' house is first used: a figure lands in it (gevr_house_figures.c). Its
+ * surfaces for shots, sprays and blasts, and the bodies' walls (rdHouseUpdate), are made now. */
+void gevrHouseFiguresUse(void)
+{
+    if (!gevrHouseLevelFigures() || !gevrHouseLevelUse()) return;
+    sysLogPrintf(LOG_NOTE, "house: the figures' room is first used");
+    houseBuildOccluders();
+}
+
 static void houseRebuildOccluders(void)
 {
     s32 i, slot = 0;
@@ -944,7 +988,10 @@ void gevrHouseSetupLevel(void)
     houseSetupFurniture(pl);
     for (i = 0; i < gevrHouseLevelBreachCount(); i++)
         sysLogPrintf(LOG_NOTE, "house: breach %d on pad %d", i, s_firstPad + houseOpeningPad(gevrHouseLevelBreachOpening(i)));
-    if (gevrHouseRoundLive() || getenv("GEVR_HOUSE_HOLES") || gevrHouseLevelFigures()) houseBuildOccluders();
+    /* the Diorama's figures' house: when a figure first lands in it (gevrHouseFiguresUse), not at
+     * every solo load where it sits unused (review R7) */
+    if (gevrHouseLevelUsed()) houseBuildOccluders();
+    s_occTested = s_occPassed = 0;
     s_occBreachRevision = gevrHouseLevelBreachRevision();
     memset(s_blastTicks, 0, sizeof(s_blastTicks));
     gevrHouseSliceSetup();

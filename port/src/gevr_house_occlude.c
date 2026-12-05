@@ -1,5 +1,6 @@
 /* The scanned home as see-through surfaces: see gevr_house_occlude.h */
 #include "gevr_house_occlude.h"
+#include "gevr_house_tiles.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -50,7 +51,7 @@ static int uniqueSorted(float *v, int n)
 /* A wall face as cells between its openings' edges, without the cells inside an opening. It
  * reaches down to the floor's surface and up to the ceiling's, which sit a little past the
  * scanned floor and ceiling: no seam between them for a guard to show through. */
-static void wallSurfaces(const GevrHouse *h, const GevrHouseWall *scanned, Out *o)
+static void wallSurfaces(const GevrHouse *h, const GevrHouseWall *scanned, float drop, Out *o)
 {
     GevrHouseWall grown = *scanned;
     const GevrHouseWall *w = &grown;
@@ -60,8 +61,8 @@ static void wallSurfaces(const GevrHouse *h, const GevrHouseWall *scanned, Out *
     float cut[GEVR_HOUSE_MAX_OPENINGS][4];   /* t0, t1, y0, y1 */
     int cuts = 0, nt = 0, ny = 0, i, j, k;
     if (len < 0.01f || w->y1 <= w->y0) return;
-    grown.y0 -= GEVR_HOUSE_OCCLUDE_FLOOR_DROP;
-    grown.y1 += GEVR_HOUSE_OCCLUDE_FLOOR_DROP;
+    grown.y0 -= drop;
+    grown.y1 += drop;
     ux = dx / len; uz = dz / len;
     for (i = 0; i < h->openingCount; i++) {
         const GevrHouseOpening *op = &h->openings[i];
@@ -112,26 +113,29 @@ static int inTri2(const float p[2], const float a[2], const float b[2], const fl
     return (d0 >= 0.0f && d1 >= 0.0f && d2 >= 0.0f) || (d0 <= 0.0f && d1 <= 0.0f && d2 <= 0.0f);
 }
 
-/* a room's floor outline at height y, by ear clipping (an L-shaped room is not convex) */
-static void outlineSurface(const GevrHouseRoom *r, float y, Out *o)
+/* an outline's corners at most: a room's, cut to a rectangle (a stair's hole) */
+#define OCCLUDE_POLY (2 * GEVR_HOUSE_MAX_POLY + 8)
+
+/* a floor outline at height y, by ear clipping (an L-shaped room is not convex) */
+static void polySurface(const float (*poly)[2], int n, float y, Out *o)
 {
-    int idx[GEVR_HOUSE_MAX_POLY], n = r->polyCount, i, guard = 0;
+    int idx[OCCLUDE_POLY], i, guard = 0;
     float area = 0.0f;
-    if (n < 3 || n > GEVR_HOUSE_MAX_POLY) return;
+    if (n < 3 || n > OCCLUDE_POLY) return;
     for (i = 0; i < n; i++) {
-        const float *a = r->poly[i], *b = r->poly[(i + 1) % n];
+        const float *a = poly[i], *b = poly[(i + 1) % n];
         area += a[0] * b[1] - b[0] * a[1];
         idx[i] = i;
     }
     if (fabsf(area) < 1e-4f) return;
-    while (n > 3 && guard++ < 4 * GEVR_HOUSE_MAX_POLY * GEVR_HOUSE_MAX_POLY) {
+    while (n > 3 && guard++ < 4 * OCCLUDE_POLY * OCCLUDE_POLY) {
         int clipped = 0;
         for (i = 0; i < n && !clipped; i++) {
-            const float *a = r->poly[idx[(i + n - 1) % n]], *b = r->poly[idx[i]], *c = r->poly[idx[(i + 1) % n]];
+            const float *a = poly[idx[(i + n - 1) % n]], *b = poly[idx[i]], *c = poly[idx[(i + 1) % n]];
             const float turn = cross2(a, b, c);
             int k, ear = (area > 0.0f) ? turn > 1e-7f : turn < -1e-7f;
             for (k = 0; k < n && ear; k++) {
-                const float *p = r->poly[idx[k]];
+                const float *p = poly[idx[k]];
                 if (k == i || k == (i + n - 1) % n || k == (i + 1) % n) continue;
                 if ((p[0] == a[0] && p[1] == a[1]) || (p[0] == b[0] && p[1] == b[1]) || (p[0] == c[0] && p[1] == c[1])) continue;
                 if (inTri2(p, a, b, c)) ear = 0;
@@ -149,7 +153,7 @@ static void outlineSurface(const GevrHouseRoom *r, float y, Out *o)
             int flat = 0;
             float best = 1e30f;
             for (i = 0; i < n; i++) {
-                const float t = fabsf(cross2(r->poly[idx[(i + n - 1) % n]], r->poly[idx[i]], r->poly[idx[(i + 1) % n]]));
+                const float t = fabsf(cross2(poly[idx[(i + n - 1) % n]], poly[idx[i]], poly[idx[(i + 1) % n]]));
                 if (t < best) { best = t; flat = i; }
             }
             memmove(&idx[flat], &idx[flat + 1], sizeof(int) * (size_t)(n - flat - 1));
@@ -157,11 +161,158 @@ static void outlineSurface(const GevrHouseRoom *r, float y, Out *o)
         }
     }
     if (n == 3) {
-        const float *a = r->poly[idx[0]], *b = r->poly[idx[1]], *c = r->poly[idx[2]];
+        const float *a = poly[idx[0]], *b = poly[idx[1]], *c = poly[idx[2]];
         if (fabsf(cross2(a, b, c)) > 1e-7f) {
             const float pa[3] = { a[0], y, a[1] }, pb[3] = { b[0], y, b[1] }, pc[3] = { c[0], y, c[1] };
             emit(o, pa, pb, pc);
         }
+    }
+}
+
+/* stair s's cell under (x, z): its height in *v, 0 where the stair has none */
+static int stairCellAt(const GevrHouse *h, int s, float x, float z, float *v)
+{
+    const GevrHouseStair *st = &h->stairs[s];
+    *v = gevrHouseStairCell(h, s, (int)floorf(x / GEVR_HOUSE_STAIR_CELL) - (int)lroundf(st->x0 / GEVR_HOUSE_STAIR_CELL),
+                            (int)floorf(z / GEVR_HOUSE_STAIR_CELL) - (int)lroundf(st->z0 / GEVR_HOUSE_STAIR_CELL));
+    return *v == *v;
+}
+
+/* The stairwell over (x, z): a stair's cells under its top step. The floor a stair comes up
+ * to has a hole there (upper 1: the walk tiles' own, gevrHouseStairLeaves), and the floor it
+ * starts on the same hole in its ceiling (upper 0). The floor under a stair stays whole: the
+ * real one runs on under it. floorY is the room's floor. */
+static int stairwell(const GevrHouse *h, float floorY, int upper, float x, float z)
+{
+    int s;
+    float v;
+    for (s = 0; s < h->stairCount; s++) {
+        const GevrHouseStair *st = &h->stairs[s];
+        if (fabsf((upper ? st->hi : st->lo) - floorY) >= 0.5f) continue;
+        if (stairCellAt(h, s, x, z, &v) && v < st->hi - GEVR_HOUSE_STAIR_STEP) return 1;
+    }
+    return 0;
+}
+
+/* one side of a clip rectangle (axis 0 x, 1 z; keep >= v when ge) */
+static int clipSide(const float (*in)[2], int n, float (*out)[2], int axis, float v, int ge)
+{
+    int i, m = 0;
+    for (i = 0; i < n && m < OCCLUDE_POLY - 1; i++) {
+        const float *a = in[i], *b = in[(i + 1) % n];
+        const int ain = ge ? a[axis] >= v : a[axis] <= v, bin = ge ? b[axis] >= v : b[axis] <= v;
+        if (ain) { out[m][0] = a[0]; out[m][1] = a[1]; m++; }
+        if (ain != bin && a[axis] != v && b[axis] != v) {
+            const float t = (v - a[axis]) / (b[axis] - a[axis]);
+            out[m][axis] = v;
+            out[m][1 - axis] = a[1 - axis] + t * (b[1 - axis] - a[1 - axis]);
+            m++;
+        }
+    }
+    return m;
+}
+
+/* room r's outline within x0..x1, z0..z1, at height y */
+static void rectSurface(const GevrHouseRoom *r, float x0, float x1, float z0, float z1, float y, Out *o)
+{
+    float a[OCCLUDE_POLY][2], b[OCCLUDE_POLY][2];
+    int n = clipSide((const float (*)[2])r->poly, r->polyCount, a, 0, x0, 1), k, m;
+    n = clipSide((const float (*)[2])a, n, b, 0, x1, 0);
+    n = clipSide((const float (*)[2])b, n, a, 1, z0, 1);
+    n = clipSide((const float (*)[2])a, n, b, 1, z1, 0);
+    for (k = 0, m = 0; k < n; k++)   /* without repeated corners */
+        if (m == 0 || b[k][0] != b[m - 1][0] || b[k][1] != b[m - 1][1]) { b[m][0] = b[k][0]; b[m][1] = b[k][1]; m++; }
+    if (m > 1 && b[0][0] == b[m - 1][0] && b[0][1] == b[m - 1][1]) m--;
+    polySurface((const float (*)[2])b, m, y, o);
+}
+
+/* Room r's floor (upper 1) or ceiling (upper 0) at height y, less a stairwell through it: cut
+ * in bands on the stairs' grid lines, each band's runs of cells outside the stairwell one
+ * piece, so a room without a stair is its one outline as before. Review R4, 2026-12-05: the
+ * whole outline closed the stairwell to the bodies and shots the walk tiles let through. */
+static void roomSurface(const GevrHouse *h, const GevrHouseRoom *r, float y, int upper, Out *o)
+{
+    float zs[2 + GEVR_HOUSE_MAX_STAIRS * (GEVR_HOUSE_STAIR_CELLS + 1)], xs[2 + GEVR_HOUSE_MAX_STAIRS * (GEVR_HOUSE_STAIR_CELLS + 1)];
+    float bx0 = 1e9f, bx1 = -1e9f, bz0 = 1e9f, bz1 = -1e9f;
+    int nz = 0, s, k, j, any = 0;
+    for (k = 0; k < r->polyCount; k++) {
+        bx0 = fminf(bx0, r->poly[k][0]); bx1 = fmaxf(bx1, r->poly[k][0]);
+        bz0 = fminf(bz0, r->poly[k][1]); bz1 = fmaxf(bz1, r->poly[k][1]);
+    }
+    for (s = 0; s < h->stairCount; s++) {
+        const GevrHouseStair *st = &h->stairs[s];
+        const float sz1 = st->z0 + (float)st->nz * GEVR_HOUSE_STAIR_CELL, sx1 = st->x0 + (float)st->nx * GEVR_HOUSE_STAIR_CELL;
+        if (fabsf((upper ? st->hi : st->lo) - r->floorY) >= 0.5f || sx1 <= bx0 || st->x0 >= bx1 || sz1 <= bz0 || st->z0 >= bz1)
+            continue;
+        any = 1;
+        for (j = 0; j <= st->nz; j++) {
+            const float z = st->z0 + (float)j * GEVR_HOUSE_STAIR_CELL;
+            if (z > bz0 && z < bz1) zs[nz++] = z;
+        }
+    }
+    if (!any) {
+        polySurface((const float (*)[2])r->poly, r->polyCount, y, o);
+        return;
+    }
+    zs[nz++] = bz0;
+    zs[nz++] = bz1;
+    nz = uniqueSorted(zs, nz);
+    for (k = 0; k + 1 < nz; k++) {
+        const float za = zs[k], zb = zs[k + 1], cz = 0.5f * (za + zb);
+        int nx = 0, i, from = -1;
+        for (s = 0; s < h->stairCount; s++) {
+            const GevrHouseStair *st = &h->stairs[s];
+            const float sz1 = st->z0 + (float)st->nz * GEVR_HOUSE_STAIR_CELL;
+            if (fabsf((upper ? st->hi : st->lo) - r->floorY) >= 0.5f || st->z0 >= zb || sz1 <= za) continue;
+            for (j = 0; j <= st->nx; j++) {
+                const float x = st->x0 + (float)j * GEVR_HOUSE_STAIR_CELL;
+                if (x > bx0 && x < bx1) xs[nx++] = x;
+            }
+        }
+        xs[nx++] = bx0;
+        xs[nx++] = bx1;
+        nx = uniqueSorted(xs, nx);
+        for (i = 0; i < nx; i++) {
+            const int open = i + 1 >= nx || stairwell(h, r->floorY, upper, 0.5f * (xs[i] + xs[i + 1]), cz);
+            if (!open && from < 0) from = i;
+            if (open && from >= 0) {
+                rectSurface(r, xs[from], xs[i], za, zb, y, o);
+                from = -1;
+            }
+        }
+    }
+}
+
+/* A stair's walk: the walk tiles' own triangles over it (gevr_house_tiles.c), the ramp a guard
+ * stands on up the treads, so a body dying on the stair lies on what he stood on (stepped treads
+ * under a ramp held his feet inside them, and the body was thrown out of the stair) and a shot up
+ * or down it stops there, on every machine (the scanned mesh is the host's alone). The tiles not
+ * level with their floor; the rest is the rooms' floors. */
+static void stairWalk(const GevrHouse *h, float drop, Out *o)
+{
+    float levels[GEVR_HOUSE_MAX_ROOMS];
+    const int floors = gevrHouseFloorLevels(h, levels, GEVR_HOUSE_MAX_ROOMS);
+    int f, i, k;
+    for (f = 0; f < floors; f++) {
+        GevrHouseTiles t;
+        if (gevrHouseTilesBuild(&t, h, levels[f]) != 0) {
+            gevrHouseTilesFree(&t);
+            continue;
+        }
+        for (i = 0; i < t.count; i++) {
+            const GevrHouseTri *tri = &t.tris[i];
+            float p[3][3];
+            int off = 0;
+            if (tri->kind == GEVR_TRI_STUB) continue;   /* out of the house */
+            for (k = 0; k < 3; k++) {
+                off |= fabsf(tri->p[k][1] - levels[f]) > 0.01f;
+                p[k][0] = tri->p[k][0];
+                p[k][1] = tri->p[k][1] - drop;
+                p[k][2] = tri->p[k][2];
+            }
+            if (off) emit(o, p[0], p[1], p[2]);
+        }
+        gevrHouseTilesFree(&t);
     }
 }
 
@@ -231,8 +382,9 @@ static int onScannedSurface(const GevrHouse *h, const float *p)
     return 0;
 }
 
-/* the walls, floors, ceilings and furniture */
-int gevrHouseOccluders(const GevrHouse *h, float *tris, int maxTris)
+/* the walls, floors, ceilings and furniture, the floors drop under the scanned ones and the
+ * ceilings drop over */
+int gevrHouseOccludersAt(const GevrHouse *h, float drop, float *tris, int maxTris)
 {
     Out o;
     int i;
@@ -241,13 +393,19 @@ int gevrHouseOccluders(const GevrHouse *h, float *tris, int maxTris)
     o.count = 0;
     if (!h) return 0;
     for (i = 0; i < h->wallCount; i++)
-        if (!h->walls[i].invisible) wallSurfaces(h, &h->walls[i], &o);
+        if (!h->walls[i].invisible) wallSurfaces(h, &h->walls[i], drop, &o);
     for (i = 0; i < h->roomCount; i++) {
-        outlineSurface(&h->rooms[i], h->rooms[i].floorY - GEVR_HOUSE_OCCLUDE_FLOOR_DROP, &o);
-        outlineSurface(&h->rooms[i], h->rooms[i].ceilY + GEVR_HOUSE_OCCLUDE_FLOOR_DROP, &o);
+        roomSurface(h, &h->rooms[i], h->rooms[i].floorY - drop, 1, &o);
+        roomSurface(h, &h->rooms[i], h->rooms[i].ceilY + drop, 0, &o);
     }
+    if (h->stairCount > 0) stairWalk(h, drop, &o);
     for (i = 0; i < h->boxCount; i++) boxSurfaces(&h->boxes[i], &o);
     return o.count;
+}
+
+int gevrHouseOccluders(const GevrHouse *h, float *tris, int maxTris)
+{
+    return gevrHouseOccludersAt(h, GEVR_HOUSE_OCCLUDE_FLOOR_DROP, tris, maxTris);
 }
 
 /* Vertex clustering: each mesh vertex a kept triangle uses goes to its grid cell, the cell's
@@ -351,7 +509,7 @@ done:
     return count;
 }
 
-float *gevrHouseOccludersMake(const GevrHouse *h, int budget, int *count, GevrHouseOccludeStats *stats)
+float *gevrHouseOccludersMakeAt(const GevrHouse *h, float drop, int budget, int *count, GevrHouseOccludeStats *stats)
 {
     GevrHouseOccludeStats st;
     unsigned char *keep = NULL;
@@ -361,7 +519,7 @@ float *gevrHouseOccludersMake(const GevrHouse *h, int budget, int *count, GevrHo
     *count = 0;
     if (stats) *stats = st;
     if (!h) return NULL;
-    surfaces = gevrHouseOccluders(h, NULL, 0);
+    surfaces = gevrHouseOccludersAt(h, drop, NULL, 0);
     st.surfaces = surfaces;
     if (h->meshVerts && h->meshIdx && h->meshIdxCount >= 3 && budget > surfaces) {
         const int ntri = h->meshIdxCount / 3;
@@ -392,7 +550,7 @@ float *gevrHouseOccludersMake(const GevrHouse *h, int budget, int *count, GevrHo
     }
     tris = malloc(sizeof(float) * 9 * (size_t)(surfaces + mesh > 0 ? surfaces + mesh : 1));
     if (!tris) { free(keep); return NULL; }
-    gevrHouseOccluders(h, tris, surfaces);
+    gevrHouseOccludersAt(h, drop, tris, surfaces);
     if (mesh > 0) {
         st.meshKept = clusterMesh(h, keep, st.cell, tris + (size_t)surfaces * 9, mesh);
         if (st.meshKept > mesh) st.meshKept = mesh;
@@ -402,4 +560,9 @@ float *gevrHouseOccludersMake(const GevrHouse *h, int budget, int *count, GevrHo
     *count = surfaces + st.meshKept;
     if (stats) *stats = st;
     return tris;
+}
+
+float *gevrHouseOccludersMake(const GevrHouse *h, int budget, int *count, GevrHouseOccludeStats *stats)
+{
+    return gevrHouseOccludersMakeAt(h, GEVR_HOUSE_OCCLUDE_FLOOR_DROP, budget, count, stats);
 }

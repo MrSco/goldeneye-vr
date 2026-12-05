@@ -200,6 +200,7 @@ static void figureLand(s32 slot, const GevrMrRoomActor *a, ChrRecord *chr)
         return;
     }
     f->landed = 1;
+    gevrHouseFiguresUse();   /* the house's surfaces and the bodies' walls, the first time */
     /* real from this tick on: the Diorama's table holds where he was plucked from instead of
      * following his warp for a frame */
     vr_mr_room_set_real_pose(slot, a->pos, a->yaw, 0);
@@ -226,8 +227,8 @@ void gevrHouseFiguresForget(void)
 
 /* Test hook (PC build, port/tests/test_house_figures.py): GEVR_FIGURE_DROP="<entity> <x> <z> [floor]"
  * (entity 0: the first living guard, -1: Bond; house metres on the ground floor) drops him
- * there once the level plays, as a hand would let go; GEVR_FIGURE_WATCH="<x> <z>" logs a
- * gevr_warp.txt "at" line for Bond there facing him (the test writes it); with
+ * there once the level plays, as a hand would let go; GEVR_FIGURE_WATCH="<x> <z> [floor]" logs
+ * a gevr_warp.txt "at" line for Bond there facing him (the test writes it); with
  * GEVR_FIGURE_BACK="<seconds>" he is put back on the table that long after he lands. The
  * headset has no environment: there files/gevr_figure.txt holds the drop line (read, then
  * deleted; each new line is another drop), and the saved Diorama setting loads the room. */
@@ -308,9 +309,9 @@ static void figuresTest(f32 dt)
     }
     for (i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) if (s_fig[i].landed) break;
     if (i == VR_MR_ROOM_MAX_ACTORS) return;
-    if (!watched && getenv("GEVR_FIGURE_WATCH") && sscanf(getenv("GEVR_FIGURE_WATCH"), "%f %f", &x, &z) == 2) {
+    if (!watched && getenv("GEVR_FIGURE_WATCH") && sscanf(getenv("GEVR_FIGURE_WATCH"), "%f %f %d", &x, &z, &floor) >= 2) {
         ChrRecord *chr = figureChr(s_fig[i].entity);
-        const f32 house[3] = { x, gevrHouseLevelFloorY(0), z };
+        const f32 house[3] = { x, gevrHouseLevelFloorY(floor), z };
         f32 world[3];
         watched = 1;
         gevrHouseToWorld(gevrHouseLevelPlace(), house, world);
@@ -441,10 +442,40 @@ extern void sub_GAME_7F04AC20(PropRecord *prop, ModelRenderData *mrData, s32 arg
 extern ModelRenderData D_80031FD0;
 extern s32 gevrHouseFurnitureProp(PropRecord *prop);   /* gevr_house_setup.c */
 
+/* What lies in the house's rooms: their own prop lists (chrprop.c chrpropRegisterRoom), not the
+ * level's whole active list each frame (review R7). A prop in several rooms comes once, from the
+ * first room it lies in. */
+typedef struct FigureProps { s32 room, chunk, slot; } FigureProps;
+
+static PropRecord *figuresNextProp(FigureProps *it)
+{
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    if (!pl || RoomPropListBlockIndices == NULL || RoomPropListBlocks == NULL) return NULL;
+    while (it->room < pl->firstRoom + pl->rooms && it->room < MAXROOMCOUNT) {
+        if (it->chunk == -2) {
+            it->chunk = RoomPropListBlockIndices[it->room];
+            it->slot = 0;
+        }
+        while (it->chunk >= 0) {
+            while (it->slot < 15) {
+                const s32 propnum = RoomPropListBlocks[it->chunk].propnums[it->slot++];
+                if (propnum >= 0 && propnum < MAX_PROPS && g_Props[propnum].rooms[0] == it->room) return &g_Props[propnum];
+            }
+            it->chunk = RoomPropListBlocks[it->chunk].propnums[15];
+            it->slot = 0;
+        }
+        it->room++;
+        it->chunk = -2;
+    }
+    return NULL;
+}
+
 static Gfx *figuresDrawObjects(Gfx *gdl, Mtxf *view, s32 log, s32 *drawn)
 {
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    FigureProps it = { pl ? pl->firstRoom : MAXROOMCOUNT, -2, 0 };
     PropRecord *prop;
-    for (prop = chrpropGetActiveTail(); prop != NULL; prop = prop->prev) {
+    for (prop = figuresNextProp(&it); prop != NULL; prop = figuresNextProp(&it)) {
         ObjectRecord *obj = prop->obj;
         Model *model;
         RenderPosView *saved;
@@ -507,6 +538,8 @@ Gfx *gevrHouseFiguresRoomDraw(Gfx *gdl, const f32 playToView[16])
     static u32 draws;
     Mtxf toPlay, view;
     s32 r, c, k, bodies = 0, objects = 0, marks = 0;
+    /* nothing has been in it yet: no body, object or mark to draw (review R7) */
+    if (!gevrHouseLevelUsed()) return gdl;
     if (!figuresWorldToPlay(&toPlay)) return gdl;
     for (r = 0; r < 4; r++)
         for (c = 0; c < 4; c++) {

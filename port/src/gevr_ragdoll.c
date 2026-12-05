@@ -1134,7 +1134,7 @@ void gevrRagdollTick(int ticks60)
         if(b->asleep && !asleep)rdRewakeLog(b);
         if(!b->asleep && asleep) {
             b->rewakefrom=b->age;
-            if(!b->restlogged && rdHouseFigureRoom(b->rooms[0])) { b->restlogged=1; rdHouseRestLog(b->serial,b->joints[b->root].m[3]); }
+            if(!b->restlogged && rdHouseFigureRoom(b->rooms[0])) { b->restlogged=1; rdHouseRestLog(b->serial,b->joints[b->root].m[3],"lies still"); }
         }
         b->asleep=asleep;
         rdRest(b,dt,asleep);
@@ -1159,7 +1159,11 @@ void gevrRagdollTick(int ticks60)
         }
         if(!VrBodiesStay) {
             b->alpha=fmaxf(0,fminf(255,(5.5f-b->age)*170));
-            if(b->alpha<=0){rdRelease(b);continue;}
+            if(b->alpha<=0) {
+                if(!b->restlogged && rdHouseFigureRoom(b->rooms[0]))rdHouseRestLog(b->serial,b->joints[b->root].m[3],"fades");
+                rdRelease(b);
+                continue;
+            }
         }
         if(b->doorhit) {
             b->doorfade+=dt;

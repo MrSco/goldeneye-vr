@@ -6,7 +6,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "gevr_house_stairs.h"
+#include "gevr_house_tiles.h"
 #include "house_fixture.inc.h"
+#include "house_stair_mesh.inc.h"
 
 static int s_failed;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); s_failed = 1; } } while (0)
@@ -270,6 +273,104 @@ static void test_short_buffer(void)
     gevrHouseFree(&h);
 }
 
+/* the nearest of the triangles along a ray from o along d (a unit): its distance, or -1 */
+static float rayHit(const float o[3], const float d[3])
+{
+    float best = -1.0f;
+    int i;
+    for (i = 0; i < s_count; i++) {
+        const float *a = s_tris + i * 9, *b = a + 3, *c = a + 6;
+        const float e1[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, e2[3] = { c[0] - a[0], c[1] - a[1], c[2] - a[2] };
+        const float p[3] = { d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0] };
+        const float det = e1[0] * p[0] + e1[1] * p[1] + e1[2] * p[2];
+        float s[3], q[3], u, v, t;
+        if (fabsf(det) < 1e-9f) continue;
+        s[0] = o[0] - a[0]; s[1] = o[1] - a[1]; s[2] = o[2] - a[2];
+        u = (s[0] * p[0] + s[1] * p[1] + s[2] * p[2]) / det;
+        if (u < 0.0f || u > 1.0f) continue;
+        q[0] = s[1] * e1[2] - s[2] * e1[1]; q[1] = s[2] * e1[0] - s[0] * e1[2]; q[2] = s[0] * e1[1] - s[1] * e1[0];
+        v = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) / det;
+        if (v < 0.0f || u + v > 1.0f) continue;
+        t = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det;
+        if (t > 1e-5f && (best < 0.0f || t < best)) best = t;
+    }
+    return best;
+}
+
+/* how high a ray straight down (dir -1) or up (+1) from (x, y, z) stops, or NAN */
+static float hitY(float x, float y, float z, float dir)
+{
+    const float o[3] = { x, y, z }, d[3] = { 0.0f, dir, 0.0f };
+    const float t = rayHit(o, d);
+    return t < 0.0f ? NAN : y + dir * t;
+}
+
+/* the walk tiles' height at (x, z): the floor at floorY's, NAN off them */
+static float walkY(const GevrHouse *h, float floorY, float x, float z)
+{
+    GevrHouseTiles t;
+    float y = NAN;
+    if (gevrHouseTilesBuild(&t, h, floorY) == 0) {
+        const int tri = gevrHouseTileAt(&t, x, z);
+        if (tri >= 0) y = gevrHouseTileY(&t, tri, x, z);
+    }
+    gevrHouseTilesFree(&t);
+    return y;
+}
+
+/* Review R4, 2026-12-05: the surfaces a dead guard's body collides with and a shot stops on
+ * (gevr_ragdoll_house.c, gevrHouseShotHit) are the walk tiles' house: open where the tiles
+ * are, the stairwell in the bedroom's floor and in the living room's ceiling under it, with the
+ * stair's walk the guards stand on. The rooms' whole outlines closed the stairwell (a body pushed
+ * off the landing fell onto an unseen slab, a shot down it stopped there) and had no stair (a
+ * body on it fell through to the floor). The stair is the one the game finds in the test mesh. */
+static void test_stairwell(void)
+{
+    GevrHouse h;
+    int pass;
+    build(&h, 1);
+    CHECK(addStairMesh(&h) == 0);
+    CHECK(gevrHouseFindStairs(&h) == 1);
+    /* see-through (a little off the floors) and as a body and a shot meet them (on them) */
+    for (pass = 0; pass < 2; pass++) {
+        const float d = pass ? 0.0f : GEVR_HOUSE_OCCLUDE_FLOOR_DROP;
+        float walk;
+        free(s_tris);
+        s_count = gevrHouseOccludersAt(&h, d, NULL, 0);
+        s_tris = malloc(sizeof(float) * 9 * (size_t)s_count);
+        CHECK(s_tris && gevrHouseOccludersAt(&h, d, s_tris, s_count) == s_count);
+        CHECK(pass || s_count == gevrHouseOccluders(&h, NULL, 0));
+        /* the stairwell (x 3.3..4.8, z 0.9..3.0 on the stair's grid): straight down from over
+         * the bedroom's floor onto the stair's walk there, not the bedroom's floor (2.8) */
+        walk = walkY(&h, 0.0f, 4.0f, 2.0f);
+        CHECK(walk > 1.0f && walk < 2.0f);
+        CHECK(fabsf(hitY(4.0f, 4.0f, 2.0f, -1.0f) - (walk - d)) < 1e-3f);
+        walk = walkY(&h, 0.0f, 3.4f, 0.95f);   /* by the landing's edge: down to the stair a step under it */
+        CHECK(walk > 2.0f && walk < 2.8f - 0.1f);
+        CHECK(fabsf(hitY(3.4f, 4.0f, 0.95f, -1.0f) - (walk - d)) < 1e-3f);
+        /* and up from the stair through the living room's ceiling (2.5) and the bedroom's floor
+         * to the bedroom's ceiling */
+        CHECK(fabsf(hitY(4.0f, walkY(&h, 0.0f, 4.0f, 2.0f) + 0.3f, 2.0f, 1.0f) - (5.3f + d)) < 1e-3f);
+        CHECK(fabsf(hitY(4.0f, 2.45f, 1.5f, 1.0f) - (5.3f + d)) < 1e-3f);
+        /* the floors and ceilings beside it whole */
+        CHECK(fabsf(hitY(1.0f, 4.0f, 3.5f, -1.0f) - (2.8f - d)) < 1e-3f);     /* the bedroom's (the bed is x 1.5..3.5, z 1..3) */
+        CHECK(fabsf(hitY(3.2f, 4.0f, 0.95f, -1.0f) - (2.8f - d)) < 1e-3f);    /* to the stairwell's edge */
+        CHECK(fabsf(hitY(4.0f, 4.0f, 0.75f, -1.0f) - (2.8f - d)) < 1e-3f);    /* the top step, the bedroom's */
+        CHECK(fabsf(hitY(2.0f, 1.0f, 2.0f, 1.0f) - (2.5f + d)) < 1e-3f);      /* the living room's ceiling */
+        CHECK(fabsf(hitY(4.0f, 1.0f, 3.6f, 1.0f) - (2.5f + d)) < 1e-3f);      /* ... in front of the stair */
+        CHECK(fabsf(hitY(4.0f, 0.5f, 3.6f, -1.0f) + d) < 1e-3f);               /* the living room's floor */
+        /* under the stair, the floor runs on: a body off its open side lands on it */
+        CHECK(fabsf(hitY(4.0f, walkY(&h, 0.0f, 4.0f, 2.0f) - 0.05f, 2.0f, -1.0f) + d) < 1e-3f);
+        /* a shot along the floor at the stair's foot stops on its walk */
+        {
+            const float o[3] = { 4.0f, 0.3f, 3.9f }, dz[3] = { 0.0f, 0.0f, -1.0f };
+            const float t = rayHit(o, dz);
+            CHECK(t > 0.5f && t < 1.5f);
+        }
+    }
+    gevrHouseFree(&h);
+}
+
 int main(void)
 {
     test_walls_and_openings();
@@ -279,6 +380,7 @@ int main(void)
     test_mesh();
     test_mesh_budget();
     test_short_buffer();
+    test_stairwell();
     free(s_tris);
     if (s_failed) return 1;
     printf("house_occlude_native: ok\n");
