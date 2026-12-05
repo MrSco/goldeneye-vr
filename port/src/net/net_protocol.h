@@ -148,6 +148,9 @@ typedef enum {
     NET_MSG_LOBBY_LOOK = 73,    /* Client -> host: slot in the header, u8 outfit, u8 head (NetLobbySlot's look) */
     /* A player's photos (net_photo.h, step 6c): a client's own seats' up, the host's every slot's down, in chunks */
     NET_MSG_LOBBY_PHOTO = 74,   /* Both: slot in the header, u32 id, u32 total (0: removed), u32 offset, u8 halves, u16 len, bytes */
+    /* "Your House" (docs/house-mixed-reality.md, step 8): the host's scan (gevr_house_pack.h), so every
+     * joiner and spectator plays the round in the same house; net_photo.h's chunks, halves 0 */
+    NET_MSG_HOUSE = 75,         /* Host -> all: u32 id, u32 total (0: no house round), u32 offset, u8 0, u16 len, bytes */
 } NetMsgType;
 
 /* A player's look (src/game/gevr_look.c): an outfit and a head over their

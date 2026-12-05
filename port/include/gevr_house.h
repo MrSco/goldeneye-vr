@@ -137,6 +137,7 @@ const GevrHouseFrame *gevrHouseLiveFrame(void);   /* the play space's when the l
 /* a point in the play space now, in the metres of a scan taken in `scan`'s play space;
  * and how far that scan's axes are turned from the play space's now (degrees) */
 void  gevrHousePlayToScan(const GevrHouseFrame *scan, const float play[3], float house[3]);
+void  gevrHouseScanToPlay(const GevrHouseFrame *scan, const float house[3], float play[3]);
 float gevrHousePlayToScanYaw(const GevrHouseFrame *scan);
 
 #ifdef __cplusplus

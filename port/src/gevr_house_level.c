@@ -4,6 +4,7 @@
 #include "gevr_house_level.h"
 #include "gevr_house_breach.h"
 #include "gevr_house_drop.h"
+#include "gevr_house_pack.h"
 #include "gevr_stage.h"
 #include "system.h"
 
@@ -13,6 +14,7 @@
 static GevrHouse s_chosen;
 static int s_isChosen;
 static GevrHouseFrame s_chosenFrame;   /* the play space it was scanned in (gevr_house.h) */
+static int s_figures;                  /* the Diorama's figures' room, GEVR_HOUSE_FIGURE_CM */
 
 /* this load's */
 static float s_levelScale;
@@ -80,8 +82,84 @@ static void houseArgs(void)
     }
 }
 
-/* the scan "Your House" plays in: --house's, else the headset's own */
+/* online: the host's house (step 8), as it arrived, and its stations */
+static GevrHouse s_net;
+static int s_hasNet;
+static unsigned char s_netPack[GEVR_HOUSE_PACK_MAX];   /* the house's bytes, to see a change */
+static int s_netPackSize;
+static char s_netStations[GEVR_HOUSE_STATIONS_TEXT];
+extern int netHouseFromHost(void);   /* net_core.c: a client in a match (the host's house is the one) */
+
+void gevrHouseLevelSetNet(const unsigned char *pack, int size)
+{
+    char line[256];
+    int houseSize, textSize;
+    if (!pack || size <= 0) {
+        s_hasNet = 0;
+        s_netPackSize = 0;
+        s_netStations[0] = 0;
+        gevrHouseFree(&s_net);
+        sysLogPrintf(LOG_NOTE, "house: the host's house let go");
+        return;
+    }
+    houseSize = size >= 4 ? (int)(pack[0] | (pack[1] << 8) | (pack[2] << 16) | ((unsigned)pack[3] << 24)) : -1;
+    textSize = size - 4 - houseSize;
+    if (houseSize <= 0 || houseSize > GEVR_HOUSE_PACK_MAX || textSize < 0 || textSize >= GEVR_HOUSE_STATIONS_TEXT) {
+        sysLogPrintf(LOG_WARNING, "house: the host's house did not read (%d bytes)", size);
+        return;
+    }
+    memcpy(s_netStations, pack + 4 + houseSize, (size_t)textSize);
+    s_netStations[textSize] = 0;
+    /* the same house, its stations moved: the house stays as it is (a round may be in it) */
+    if (s_hasNet && houseSize == s_netPackSize && memcmp(s_netPack, pack + 4, (size_t)houseSize) == 0) {
+        sysLogPrintf(LOG_NOTE, "house: the host's stations arrived (%d bytes)", textSize);
+        gevrHouseStationsNetChanged();
+        return;
+    }
+    s_hasNet = 0;
+    s_netPackSize = 0;
+    if (gevrHouseUnpack(&s_net, pack + 4, houseSize) != 0 || s_net.roomCount <= 0) {
+        sysLogPrintf(LOG_WARNING, "house: the host's house did not read (%d bytes)", size);
+        return;
+    }
+    memcpy(s_netPack, pack + 4, (size_t)houseSize);
+    s_netPackSize = houseSize;
+    s_hasNet = 1;
+    gevrHouseDescribe(&s_net, line, sizeof(line));
+    sysLogPrintf(LOG_NOTE, "house: the host's house arrived (%d bytes): %s", size, line);
+    gevrHouseStationsNetChanged();
+}
+
+const char *gevrHouseLevelNetStations(void)
+{
+    return netHouseFromHost() && s_hasNet && s_netStations[0] ? s_netStations : NULL;
+}
+
+static const GevrHouse *houseSourceOwn(void);
+
+/* the scan "Your House" plays in: a client's, the host's; else --house's, else the headset's own */
 static const GevrHouse *houseSource(void)
+{
+    if (netHouseFromHost()) return s_hasNet ? &s_net : NULL;
+    return houseSourceOwn();
+}
+
+int gevrHouseLevelPackSource(unsigned char *out, int max)
+{
+    const GevrHouse *h = houseSourceOwn();
+    int n, text;
+    if (!h) return 0;
+    if (max < 4) return -1;
+    n = gevrHousePack(h, out + 4, max - 4);
+    if (n <= 0) return n;
+    out[0] = (unsigned char)n; out[1] = (unsigned char)(n >> 8);
+    out[2] = (unsigned char)(n >> 16); out[3] = (unsigned char)(n >> 24);
+    text = max - 4 - n > GEVR_HOUSE_STATIONS_TEXT - 1 ? GEVR_HOUSE_STATIONS_TEXT - 1 : max - 4 - n;
+    text = text > 0 ? gevrHouseStationsText(h, (char *)out + 4 + n, text + 1) : 0;
+    return 4 + n + text;
+}
+
+static const GevrHouse *houseSourceOwn(void)
 {
     houseArgs();
     if (s_hasFile) return &s_file;
@@ -96,22 +174,30 @@ int gevrHouseLevelAvailable(void) { return houseSource() != NULL; }
 
 extern int netRoundHouse(void);   /* net_core.c: a Horde round in the house */
 extern int netHordeActive(void);
+extern int netIsActive(void);
+extern int vr_mr_diorama_chosen(void);   /* vr_mr.cpp: solo's Diorama (set while the stage loads) */
 
 void gevrHouseLevelPrepare(float levelScale, int bgRooms)
 {
     const GevrHouse *want = NULL;
     houseArgs();
+    s_figures = 0;
     /* a "Your House" Horde round; outside Horde, --house puts every stage in it (tests) */
     if (netRoundHouse()) {
         want = houseSource();
         if (!want) sysLogPrintf(LOG_WARNING, "house: a Your House round, but no scan; the level plays as it is");
+    } else if (!netIsActive() && !netHordeActive() && (vr_mr_diorama_chosen() || getenv("GEVR_HOUSE_FIGURES"))) {
+        /* the Diorama, solo: the room its figures are plucked into (step 7; GEVR_HOUSE_FIGURES:
+         * the PC rig's, which has no Diorama) */
+        want = houseSourceOwn();
+        s_figures = want != NULL;
     } else if (s_hasFile && !netHordeActive()) {
         want = &s_file;
     }
     if (want) {
         char line[256];
         gevrHouseDescribe(want, line, sizeof(line));
-        sysLogPrintf(LOG_NOTE, "house: chosen: %s", line);
+        sysLogPrintf(LOG_NOTE, "house: chosen%s: %s", s_figures ? " for the Diorama's figures" : "", line);
     }
     gevrHouseLevelChoose(want);
     /* the headset's scan keeps the play space it was read in; a file is taken as now's */
@@ -143,7 +229,8 @@ size_t gevrHouseLevelStan(uint8_t *data, size_t size, size_t capacity)
         sysLogPrintf(LOG_WARNING, "house: the level's stan is not one we know; no house");
         return size;
     }
-    if (gevrHouseStanPlan(&s_chosen, &info, s_levelScale, s_bgRooms, &s_place) != 0) {
+    if (gevrHouseStanPlanScaled(&s_chosen, &info, s_levelScale, s_bgRooms, s_figures ? GEVR_HOUSE_FIGURE_CM : 100.0f,
+                                &s_place) != 0) {
         sysLogPrintf(LOG_WARNING, "house: no room ids or space left beside this level (rooms %d, stan max %d); no house",
                      s_bgRooms, info.maxRoom);
         return size;
@@ -197,6 +284,8 @@ int gevrHouseRoomTableSize(int levelRooms)
 
 int gevrHouseLevelLoaded(void) { return s_loaded; }
 void gevrHouseLevelFromPlay(const float play[3], float house[3]) { gevrHousePlayToScan(&s_chosenFrame, play, house); }
+void gevrHouseLevelToPlay(const float house[3], float play[3]) { gevrHouseScanToPlay(&s_chosenFrame, house, play); }
+int gevrHouseLevelFigures(void) { return s_loaded && s_figures; }
 float gevrHouseLevelYawFromPlay(void) { return gevrHousePlayToScanYaw(&s_chosenFrame); }
 int gevrHouseRoundLive(void) { return s_loaded && netRoundHouse(); }
 int gevrHouseLevelIsRoom(int room)

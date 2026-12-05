@@ -43,6 +43,8 @@ typedef struct GevrHouseStanPlace {
     float levelScale;    /* stan units per world cm */
     int   firstRoom;     /* the GoldenEye room id of house room 0 */
     int   rooms;         /* ids firstRoom .. firstRoom + rooms - 1; house rooms past them share the last */
+    float cm;            /* world cm per house metre: 100 life size; the Diorama's figures (step 7)
+                            stand 30 cm tall, so their house is 6x (gevrHouseStanPlanScaled) */
 } GevrHouseStanPlace;
 
 /* 0, or -1 (not a converted stan) */
@@ -52,6 +54,11 @@ int  gevrStanInfo(const uint8_t *data, size_t size, GevrStanInfo *info);
  * BG room count, g_MaxNumRooms): 0, or -1 (no room id or no space left). */
 int  gevrHouseStanPlan(const GevrHouse *h, const GevrStanInfo *info, float levelScale, int bgRooms,
                        GevrHouseStanPlace *place);
+/* the same at cm world cm per house metre (gevrHouseStanPlan: 100) */
+int  gevrHouseStanPlanScaled(const GevrHouse *h, const GevrStanInfo *info, float levelScale, int bgRooms,
+                             float cm, GevrHouseStanPlace *place);
+/* a place's world cm per house metre (100 for one made before the field) */
+float gevrHousePlaceCm(const GevrHouseStanPlace *place);
 
 /* the GoldenEye room id of house room r */
 int  gevrHouseStanRoom(const GevrHouseStanPlace *place, int r);

@@ -286,6 +286,7 @@ extern "C" int vr_mr_active(void) {
  * played over the real room, whatever the Diorama and Passthrough rows say */
 extern "C" int gevrHouseRoundLive(void);   /* gevr_house_level.c */
 extern "C" int gevrHouseLevelLoaded(void);  /* the house went into this level (--house too) */
+extern "C" void gevrHouseLevelFromPlay(const float play[3], float house[3]);
 static int mr_house_round(void) { return g_gevrStereo != 0 && gevrHouseRoundLive(); }
 
 extern "C" int vr_mr_wants_passthrough(void) {
@@ -971,9 +972,13 @@ extern "C" void vr_mr_diorama_spectator_input(float leftX, float leftY, float ri
     }
 }
 
+static bool mr_room_bond_live(void);
+
 extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
                                         int isIndoor, float worldYawDeg) {
     bool snapped = false;
+    /* Bond plays in the room (step 7): the table keeps showing where he was plucked from */
+    if (mr_room_bond_live() && s_dioFocusValid) return;
     if (!s_dioFocusValid) {
         snapped = true;
     } else {
@@ -1098,6 +1103,21 @@ extern "C" int vr_mr_diorama_viewer_yaw(float *yawDegOut) {
     }
     if (!s_dioPlaced && s_headValid) {
         mr_place_diorama();
+    }
+    /* Bond in the room (step 7): the way the head faces, in the room's house's axes */
+    if (mr_room_bond_live() && s_headValid) {
+        float fx = 0.0f, fz = -1.0f;
+        mr_head_forward_xz(fx, fz);
+        const float a[3] = { s_headPos[0], 0.0f, s_headPos[2] };
+        const float b[3] = { s_headPos[0] + fx, 0.0f, s_headPos[2] + fz };
+        float ha[3], hb[3];
+        gevrHouseLevelFromPlay(a, ha);
+        gevrHouseLevelFromPlay(b, hb);
+        float deg = mr_atan2(-(hb[0] - ha[0]), hb[2] - ha[2]) * (180.0f / MR_PI);
+        while (deg < 0.0f)    deg += 360.0f;
+        while (deg >= 360.0f) deg -= 360.0f;
+        *yawDegOut = deg;
+        return 1;
     }
     /* Direction across the tabletop away from the viewer (head -> diorama center,
      * falling back to headset horizontal forward if leaning directly overhead). */
@@ -2685,7 +2705,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
                 a.pos[1] = supY;
             }
             mr_note_palm(i, a, 0.04f);
-            if (a.deadTimer > 10.0f) {
+            if (a.deadTimer > 10.0f && !a.real) {
                 a.active = 0;
             }
             continue;
@@ -2724,6 +2744,9 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
             continue;
         }
         s_actorUseQuat[i] = false;
+
+        /* a figure on the game's own AI: its level chr walks, aims and fires (step 7) */
+        if (a.real) continue;
 
         /* ON_SURFACE: Bond twin-stick control or Guard combat AI */
         if (a.isBond) {
@@ -3150,7 +3173,7 @@ extern "C" void vr_mr_room_bond_fire_shot(float damage) {
     int bestGuard = -1;
     float bestDist = 4.5f;
     for (int j = 0; j < VR_MR_ROOM_MAX_ACTORS; j++) {
-        if (j == bondSlot || !s_roomActors[j].active || s_roomActors[j].isBond ||
+        if (j == bondSlot || !s_roomActors[j].active || s_roomActors[j].isBond || s_roomActors[j].real ||
             s_roomActors[j].state == VR_MR_ROOM_ACTOR_DEAD) continue;
         const float gx = s_roomActors[j].pos[0] - a.pos[0];
         const float gz = s_roomActors[j].pos[2] - a.pos[2];
@@ -3187,11 +3210,69 @@ extern "C" int vr_mr_room_actor_count(void) {
     return n;
 }
 
+/* Bond held, thrown or played by the room AI here; a Bond landed in the room's house plays
+ * as himself there (step 7: playerTick, his own controls and gunfire), so not "active" */
+static bool mr_room_bond_live(void) {
+    for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
+        const GevrMrRoomActor &a = s_roomActors[i];
+        if (a.active && a.isBond)
+            return a.real && (a.state == VR_MR_ROOM_ACTOR_GROUND || a.state == VR_MR_ROOM_ACTOR_DEAD);
+    }
+    return false;
+}
+
 extern "C" int vr_mr_room_bond_active(void) {
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-        if (s_roomActors[i].active && s_roomActors[i].isBond) return 1;
+        if (s_roomActors[i].active && s_roomActors[i].isBond) return mr_room_bond_live() ? 0 : 1;
     }
     return 0;
+}
+
+extern "C" int vr_mr_diorama_chosen(void) {
+    return !s_specStereo && !s_specFlat && vr_mr_mode() == GEVR_MR_DIORAMA ? 1 : 0;
+}
+
+extern "C" void vr_mr_room_set_real_pose(int slot, const float pos[3], float yaw, int dead) {
+    if (slot < 0 || slot >= VR_MR_ROOM_MAX_ACTORS || !s_roomActors[slot].active || !pos) return;
+    GevrMrRoomActor &a = s_roomActors[slot];
+    if (a.state == VR_MR_ROOM_ACTOR_HELD || a.state == VR_MR_ROOM_ACTOR_FALLING) return;
+    a.real = 1;
+    a.pos[0] = pos[0]; a.pos[1] = pos[1]; a.pos[2] = pos[2];
+    a.vel[0] = a.vel[1] = a.vel[2] = 0.0f;
+    a.yaw = yaw;
+    if (dead && a.state != VR_MR_ROOM_ACTOR_DEAD) {
+        a.state = VR_MR_ROOM_ACTOR_DEAD;
+        a.hp = 0.0f;
+        a.deadTimer = 0.0f;
+    } else if (!dead) {
+        a.state = VR_MR_ROOM_ACTOR_GROUND;
+    }
+}
+
+extern "C" void vr_mr_room_release(int slot) {
+    if (slot < 0 || slot >= VR_MR_ROOM_MAX_ACTORS || !s_roomActors[slot].active) return;
+    MR_LOGI("mr_room: %s (id=%d) let go of", s_roomActors[slot].isBond ? "Bond" : "guard", s_roomActors[slot].entityId);
+    s_roomActors[slot].active = 0;
+}
+
+extern "C" int vr_mr_room_actor_live(int entityId) {
+    for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
+        const GevrMrRoomActor &a = s_roomActors[i];
+        if (a.active && a.entityId == entityId)
+            return a.real && (a.state == VR_MR_ROOM_ACTOR_GROUND || a.state == VR_MR_ROOM_ACTOR_DEAD);
+    }
+    return 0;
+}
+
+extern "C" int vr_mr_room_test_drop(int entityId, int isBond, const float play[3], int falling) {
+    if (!play) return -1;
+    const int slot = mr_alloc_room_actor(entityId, isBond, -1, play);
+    if (slot < 0) return -1;
+    GevrMrRoomActor &a = s_roomActors[slot];
+    a.state = falling ? VR_MR_ROOM_ACTOR_FALLING : VR_MR_ROOM_ACTOR_GROUND;
+    a.heldHand = -1;
+    a.pos[0] = play[0]; a.pos[1] = play[1]; a.pos[2] = play[2];
+    return slot;
 }
 
 extern "C" int vr_mr_room_is_plucked(int entityId) {

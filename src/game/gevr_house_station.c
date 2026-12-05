@@ -74,50 +74,115 @@ static void stationPlacePad(s32 k)
     if (tile) pad->stan = tile;
 }
 
+/* the save file's text: "gevr-house-stations 1 <signature>", then "<k> <station>" a line;
+ * role k's spot from it, for house h's stations 0..count-1 (who: "a player", "the host") */
+static void stationsApply(const GevrHouse *h, s32 count, const char *text, const char *who)
+{
+    const char *at = text, *end;
+    char line[200];
+    unsigned sig = 0;
+    s32 k, first = 1, moved;
+    for (; at && *at; at = *end ? end + 1 : end) {
+        size_t len;
+        GevrHouseStation s;
+        char *rest = NULL;
+        end = strchr(at, '\n');
+        if (!end) end = at + strlen(at);
+        len = (size_t)(end - at) < sizeof(line) - 1 ? (size_t)(end - at) : sizeof(line) - 1;
+        memcpy(line, at, len);
+        line[len] = 0;
+        if (first) {
+            first = 0;
+            if (sscanf(line, "gevr-house-stations 1 %u", &sig) != 1 || sig != gevrHouseSignature(h)) return;
+            continue;
+        }
+        k = (s32)strtol(line, &rest, 10);
+        if (rest == line || k < 0 || k >= count || !gevrHouseStationParse(rest, &s) || s.room >= h->roomCount) continue;
+        /* the text's 2 decimals: the same spot is no move */
+        moved = s.kind != s_station[k].kind || s.room != s_station[k].room || fabsf(s.x - s_station[k].x) > 0.006f
+                || fabsf(s.y - s_station[k].y) > 0.006f || fabsf(s.z - s_station[k].z) > 0.006f;
+        s_station[k] = s;
+        if (moved)
+            sysLogPrintf(LOG_NOTE, "house: station %d where %s put it: the %s in room %d at %.2f %.2f %.2f",
+                         k, who, kindName(s.kind), s.room, s.x, s.y, s.z);
+    }
+}
+
+/* the save file's text, NUL-ended, or 0 */
+static s32 stationsRead(char *out, s32 max)
+{
+    FILE *f = fsFileOpenRead(STATIONS_FILE);
+    size_t n;
+    if (!f) return 0;
+    n = fread(out, 1, (size_t)max - 1, f);
+    fclose(f);
+    out[n] = 0;
+    return (s32)n;
+}
+
 /* the moved stations kept for this scan: role k's spot from the save folder */
 static void stationsLoad(const GevrHouse *h, s32 count)
 {
-    FILE *f = fsFileOpenRead(STATIONS_FILE);
-    char line[200];
+    static char text[GEVR_HOUSE_STATIONS_TEXT];
+    if (stationsRead(text, sizeof(text)) > 0) stationsApply(h, count, text, "a player");
+}
+
+/* the stations as text, for house h (step 8: the host's go to its peers with its house) */
+static s32 stationsFormat(const GevrHouse *h, char *out, s32 max)
+{
+    s32 n, k;
+    n = snprintf(out, (size_t)max, "gevr-house-stations 1 %u\n", gevrHouseSignature(h));
+    for (k = 0; k < s_stationCount && n > 0 && n < max; k++) {
+        char line[160];
+        gevrHouseStationFormat(&s_station[k], line, sizeof(line));
+        n += snprintf(out + n, (size_t)(max - n), "%d %s\n", k, line);
+    }
+    return n > 0 && n < max ? n : 0;
+}
+
+int gevrHouseStationsText(const GevrHouse *h, char *out, int max)
+{
+    const GevrHouse *round = gevrHouseLevelHouse();
     unsigned sig = 0;
-    s32 k, used = 0;
-    if (!f) return;
-    if (!fgets(line, sizeof(line), f) || sscanf(line, "gevr-house-stations 1 %u", &sig) != 1
-        || sig != gevrHouseSignature(h)) {
-        fclose(f);
-        return;
+    if (!h || !out || max <= 1) return 0;
+    out[0] = 0;
+    /* this round's, where they stand now */
+    if (s_stationCount > 0 && round && gevrHouseSignature(round) == gevrHouseSignature(h))
+        return stationsFormat(h, out, max);
+    /* else where a player put them in this house before */
+    if (stationsRead(out, max) <= 0 || sscanf(out, "gevr-house-stations 1 %u", &sig) != 1 || sig != gevrHouseSignature(h)) {
+        out[0] = 0;
+        return 0;
     }
-    while (fgets(line, sizeof(line), f)) {
-        GevrHouseStation s;
-        char *rest = NULL;
-        k = (s32)strtol(line, &rest, 10);
-        if (rest == line || k < 0 || k >= count || !gevrHouseStationParse(rest, &s) || s.room >= h->roomCount) continue;
-        s_station[k] = s;
-        used++;
-        sysLogPrintf(LOG_NOTE, "house: station %d where a player put it: the %s in room %d at %.2f %.2f %.2f",
-                     k, kindName(s.kind), s.room, s.x, s.y, s.z);
-    }
-    fclose(f);
-    (void)used;
+    return (int)strlen(out);
+}
+
+/* a client: the host's moved stations, applied live to this round's */
+void gevrHouseStationsNetChanged(void)
+{
+    const GevrHouse *h = gevrHouseLevelHouse();
+    const char *text = gevrHouseLevelNetStations();
+    s32 k;
+    if (!h || !text || s_stationCount <= 0) return;
+    stationsApply(h, s_stationCount, text, "the host");
+    for (k = 0; k < s_stationCount; k++) stationPlacePad(k);
+    s_revision++;
 }
 
 static void stationsSave(void)
 {
     const GevrHouse *h = gevrHouseLevelHouse();
+    static char text[GEVR_HOUSE_STATIONS_TEXT];
     FILE *f;
-    s32 k;
-    if (!h) return;
-    f = fsFileOpenWrite(STATIONS_FILE);
+    s32 n;
+    if (!h || gevrHouseLevelNetStations()) return;   /* a client's are the host's */
+    n = stationsFormat(h, text, sizeof(text));
+    f = n > 0 ? fsFileOpenWrite(STATIONS_FILE) : NULL;
     if (!f) {
         sysLogPrintf(LOG_WARNING, "house: could not keep the stations' spots (%s)", STATIONS_FILE);
         return;
     }
-    fprintf(f, "gevr-house-stations 1 %u\n", gevrHouseSignature(h));
-    for (k = 0; k < s_stationCount; k++) {
-        char line[160];
-        gevrHouseStationFormat(&s_station[k], line, sizeof(line));
-        fprintf(f, "%d %s\n", k, line);
-    }
+    fwrite(text, 1, (size_t)n, f);
     fclose(f);
 }
 
@@ -158,7 +223,9 @@ s32 gevrHouseHordeStations(s32 startPad, s32 *box, s32 boxCount, s32 *wall, s32 
     if (!used) return 0;
     s_stationCount = boxCount + wallCount;
     for (k = 0; k < s_stationCount; k++) s_station[k] = spots[pick[k]];
-    stationsLoad(h, s_stationCount);
+    /* a client's where the host has them; else where a player put them here before */
+    if (gevrHouseLevelNetStations()) stationsApply(h, s_stationCount, gevrHouseLevelNetStations(), "the host");
+    else stationsLoad(h, s_stationCount);
     for (k = 0; k < s_stationCount; k++) {
         const GevrHouseStation *s = &s_station[k];
         const s32 pad = gevrHouseSetupStationPad(k);

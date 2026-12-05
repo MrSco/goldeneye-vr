@@ -646,6 +646,77 @@ player's floor (the owner's fallback). Joining floors needs a ramp the tiles can
 - a rule from the heightfield (cells at a height other than the room's floor, a run of treads
   between two floors) rather than a table per house.
 
+### Step 7 progress (2026-12-04)
+
+**The Diorama's figures go into the room's house** (`gevr_house_figures.c`):
+- In a solo Diorama round (not online, not Horde), the level loads with the player's own scan at
+  the figures' scale: `GevrHouseStanPlace.cm` is 600 world cm a real metre
+  (`GEVR_HOUSE_FIGURE_CM`), so a 180 cm guard stands 30 cm tall on the real floor. A house
+  round is still life size (`cm` 100).
+- A guard let go over the real floor lands as his own level chr: the game's teleport
+  (chrai.c's `AI_TRYTeleportingChrToPad` recipe) puts him on the house tile under the drop, and
+  from there `chrTick` runs his own AI. He sees Bond, shoots, takes cover and dies with
+  the level's rules. There is no room-only AI for him.
+- `vr_mr.cpp` keeps his slot as a *real* actor: it draws him with the pose the game gives it
+  each tick (`vr_mr_room_set_real_pose`), never moves him itself, and leaves him out of its
+  own AI and its shot targeting. The game's shots find him because a live figure stays on the
+  on-screen list (`headSwitchVisible`); the level pass leaves his drawing to the room pass.
+- Bond plucked and let go over the floor warps in with bondview2.c's warp recipe and plays
+  there as himself: his own controls and gunfire (playerTick runs again once he has landed);
+  the table keeps showing where he was plucked from (`vr_mr_diorama_set_focus` holds), and his
+  stick turns with the head in the house's axes.
+- Picked up again, a figure is still until he lands. Put back on the table, or let go off the
+  scanned floor, he warps home to where he was plucked from. A dead guard's slot frees after
+  12 s. A stage change forgets them all.
+
+**The room AI stays as the fallback** where there is no figure house: no room scan (Space
+Setup never run, a Quest 2 without one), and visionOS, Android XR and Pico until step 9 brings
+them a house. With a scan, every plucked figure plays on the game's own AI.
+
+**Tests:** `house_stan_native` checks the figures' scale on Bunker and Runway, including the
+"too big" refusal. `test_house_figures` covers the PC rig (`GEVR_HOUSE_FIGURES` loads the
+fixture at figure scale, and `GEVR_FIGURE_DROP` stands in for the hand):
+- a guard lands on a room tile, fights Bond with his own attack actions, hurts him, stays on
+  the floor, and goes home when put back;
+- Bond (flat third person standing in for the Diorama's body) lands, stands on the room's
+  floor and goes home;
+- without the figures' room, the house loads life size.
+
+**Not yet (headset):** the pluck and landing by hand, the real-figure draw, Bond's shots
+hitting a room guard, the frozen table focus, and the stick direction.
+
+### Step 8 progress (2026-12-04)
+
+**The host's house to every peer** (`gevr_house_pack.c`, net_core.c `NET_MSG_HOUSE` = 75):
+- While a Your House round is set, the host packs its scan (rooms, walls, openings, furniture;
+  not the breaches, which every machine adds the same way, nor the mesh, which only the host's
+  headset uses): the fixture is 615 bytes. After it, the stations as text (the save file's
+  form): where they stand this round, else where a player put them in that house before.
+- It goes to each peer once per change in net_photo.h's reliable chunks (the photos' code),
+  and always before the match start on the same channel: a peer's load needs it (sent a
+  second later, the joiner had loaded the level bare).
+- The host repacks each second, so a wall buy or the box carried in the setup break moves
+  on every screen (`gevrHouseStationsNetChanged`: the client's markers move, as the host's
+  do). Only the host carries them; a client never saves the host's spots as its own.
+- A client plays every Your House round in the host's house, never its own scan
+  (`netHouseFromHost`), so the tiles, pads, breaches and stations are the same on every
+  machine and the host's guards make sense there.
+- `house_pack_native` (every field back, the same bytes packed again, cut-short and foreign
+  packs refused) and `test_house_net` (two copies: the joiner, with a house of its own, plays
+  in the host's: the same rooms, floor pads, spawn pads and station spots, and a wall buy the
+  host carries to the kitchen wall lands there on the joiner's screen too).
+
+**The house drawn plain** where no passthrough shows the real one (a flat screen, a headset
+without passthrough, a spectator, the browser): its walls (less doors, windows and open
+breaches), floors and ceilings, shaded by facing, opaque before the level; the furniture is
+already the level's boxes. The ceilings are left off in the Diorama, so its table view looks
+in. Rebuilt with the see-through list when a breach opens.
+
+**Not yet:**
+- same-house co-op in two headsets needs a shared anchor (Meta's shared spatial anchors) so
+  both scans line up; until then a second headset plays the host's house over its own room;
+- the spectator Diorama's house is the plain draw above, unchecked on a headset.
+
 ## Open questions and risks
 
 - Tracking over a whole house: how far Quest keeps one play space stable when

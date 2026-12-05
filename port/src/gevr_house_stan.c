@@ -62,26 +62,40 @@ int gevrHouseStanRoom(const GevrHouseStanPlace *place, int r)
     return place->firstRoom + r;
 }
 
+float gevrHousePlaceCm(const GevrHouseStanPlace *place)
+{
+    return place->cm > 0.0f ? place->cm : 100.0f;
+}
+
 void gevrHouseToWorld(const GevrHouseStanPlace *place, const float house[3], float world[3])
 {
+    const float cm = gevrHousePlaceCm(place);
     int j;
-    for (j = 0; j < 3; j++) world[j] = place->origin[j] + 100.0f * house[j];
+    for (j = 0; j < 3; j++) world[j] = place->origin[j] + cm * house[j];
 }
 
 void gevrHouseFromWorld(const GevrHouseStanPlace *place, const float world[3], float house[3])
 {
+    const float per = 1.0f / gevrHousePlaceCm(place);
     int j;
-    for (j = 0; j < 3; j++) house[j] = (world[j] - place->origin[j]) * 0.01f;
+    for (j = 0; j < 3; j++) house[j] = (world[j] - place->origin[j]) * per;
 }
 
 int gevrHouseStanPlan(const GevrHouse *h, const GevrStanInfo *info, float levelScale, int bgRooms,
                       GevrHouseStanPlace *place)
 {
+    return gevrHouseStanPlanScaled(h, info, levelScale, bgRooms, 100.0f, place);
+}
+
+int gevrHouseStanPlanScaled(const GevrHouse *h, const GevrStanInfo *info, float levelScale, int bgRooms,
+                            float cm, GevrHouseStanPlace *place)
+{
     float lo[2] = { 1e30f, 1e30f }, hi[2] = { -1e30f, -1e30f };
     int r, k, side;
     memset(place, 0, sizeof(*place));
-    if (h->roomCount < 1 || levelScale <= 0.0f) return -1;
+    if (h->roomCount < 1 || levelScale <= 0.0f || cm <= 0.0f) return -1;
     place->levelScale = levelScale;
+    place->cm = cm;
     place->firstRoom = info->maxRoom + 1 > bgRooms + 1 ? info->maxRoom + 1 : bgRooms + 1;
     place->rooms = GEVR_STAN_ROOM_LIMIT - place->firstRoom;
     if (place->rooms > h->roomCount) place->rooms = h->roomCount;
@@ -95,7 +109,7 @@ int gevrHouseStanPlan(const GevrHouse *h, const GevrStanInfo *info, float levelS
             if (h->rooms[r].poly[k][1] < lo[1]) lo[1] = h->rooms[r].poly[k][1];
             if (h->rooms[r].poly[k][1] > hi[1]) hi[1] = h->rooms[r].poly[k][1];
         }
-    for (k = 0; k < 2; k++) { lo[k] = (lo[k] - 1.0f) * 100.0f * levelScale; hi[k] = (hi[k] + 1.0f) * 100.0f * levelScale; }
+    for (k = 0; k < 2; k++) { lo[k] = (lo[k] - 1.0f) * cm * levelScale; hi[k] = (hi[k] + 1.0f) * cm * levelScale; }
 
     /* beside the level: +x, -x, +z, -z, the first the house fits in */
     for (side = 0; side < 4; side++) {
@@ -127,7 +141,7 @@ static int stanOrderCmp(const void *a, const void *b)
 
 static int stanUnit(const GevrHouseStanPlace *place, int axis, float metres, int16_t *out)
 {
-    const float u = floorf((place->origin[axis] + 100.0f * metres) * place->levelScale + 0.5f);
+    const float u = floorf((place->origin[axis] + gevrHousePlaceCm(place) * metres) * place->levelScale + 0.5f);
     if (u < -STAN_LIMIT || u > STAN_LIMIT) return -1;
     *out = (int16_t)u;
     return 0;

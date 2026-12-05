@@ -19,6 +19,7 @@
 #include "gevr_house_pads.h"
 #include "gevr_house_stan.h"
 #include "gevr_house_tiles.h"
+#include "gevr_house_pack.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -28,6 +29,22 @@ extern "C" {
 void gevrHouseLevelChoose(const GevrHouse *h);
 /* a house is chosen (the next load adds it) */
 int  gevrHouseLevelChosen(void);
+/* Online (step 8): the house a host plays its rounds in, packed for its peers: a u32 (LE)
+ * length, that many bytes of gevr_house_pack.h's pack, then its stations as text (the wall
+ * buys and box where they stand, gevrHouseStationsText). The size, 0 none, -1 too big; and
+ * a client's, as it arrived (NULL: none). A client plays "Your House" rounds in the host's
+ * house, never its own scan, with the stations where the host put them. */
+#define GEVR_HOUSE_STATIONS_TEXT 4096
+#define GEVR_HOUSE_NET_MAX (4 + GEVR_HOUSE_PACK_MAX + GEVR_HOUSE_STATIONS_TEXT)
+int  gevrHouseLevelPackSource(unsigned char *out, int max);
+void gevrHouseLevelSetNet(const unsigned char *pack, int size);
+/* a client's: the host's stations text (NUL-ended), or NULL (not a client, none came) */
+const char *gevrHouseLevelNetStations(void);
+/* gevr_house_station.c: the stations as text for house h (where they stand this round, else
+ * where a player put them in it before), its length (0 none); and a client's, applied live
+ * once the host's change */
+int  gevrHouseStationsText(const GevrHouse *h, char *out, int max);
+void gevrHouseStationsNetChanged(void);
 /* a scan to play "Your House" in: --house's, or the headset's own (gevrHouseLive) */
 int  gevrHouseLevelAvailable(void);
 
@@ -53,7 +70,14 @@ int  gevrHouseRoundLive(void);
 /* a point in the play space now, in this level's house metres, and how far the house's
  * axes are turned from the play space's (degrees): they part after a recentre */
 void  gevrHouseLevelFromPlay(const float play[3], float house[3]);
+void  gevrHouseLevelToPlay(const float house[3], float play[3]);
 float gevrHouseLevelYawFromPlay(void);
+/* The Diorama's figures (step 7): the room the headset scanned, in a solo level played in
+ * the Diorama, at GEVR_HOUSE_FIGURE_CM world cm per real metre (a 180 cm guard stands 30 cm
+ * tall on the real floor). A guard or Bond plucked off the table goes into it and plays on
+ * with the game's own AI and gunfire. */
+#define GEVR_HOUSE_FIGURE_CM 600.0f
+int   gevrHouseLevelFigures(void);
 /* room is one of the house's (stan room ids; no BG, no portals) */
 int  gevrHouseLevelIsRoom(int room);
 const GevrHouse *gevrHouseLevelHouse(void);

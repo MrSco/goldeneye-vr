@@ -1,0 +1,337 @@
+/*
+ * The Diorama's figures on the game's own AI (docs/house-mixed-reality.md, step 7).
+ *
+ * A solo level played in the Diorama has the headset's room in it as a house
+ * (gevr_house_level.c, GEVR_HOUSE_FIGURE_CM: a 180 cm guard stands 30 cm tall on the real
+ * floor). A guard or Bond plucked off the table is held and thrown by vr_mr.cpp; once he
+ * lands on the room's floor he is moved into that house and plays on there as himself: a
+ * guard with chrTick (his ailist, his walk on the house's tiles and pads, his gunfire), Bond
+ * with playerTick (the Diorama's stick walk, his own guns). Each frame his pose goes back to
+ * vr_mr.cpp (vr_mr_room_set_real_pose) and chr.c's room pass draws him there. Picked up
+ * again he stands still until he lands; put back on the table he goes home to where he was
+ * plucked from.
+ */
+#include <ultra64.h>
+#include <bondtypes.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <math.h>
+#include "chr.h"
+#include "chrai.h"
+#include "chraction.h"
+#include "stan.h"
+#include "model.h"
+#include "player.h"
+#include "gevr_house_level.h"
+#include "gevr_house_setup.h"
+#include "system.h"
+#include "../../port/vr/vr_mr.h"
+
+extern ChrRecord *g_ChrSlots;
+extern s32 g_NumChrSlots;
+extern s32 g_gevrStereo;
+
+#define FIGURE_NONE (-1)
+
+typedef struct Figure {
+    s32 entity;          /* who this slot moved into the house (entityId: 0 Bond), FIGURE_NONE */
+    s32 landed;          /* moved there for this landing */
+    coord3d home;        /* where he was plucked from */
+    StandTile *homeStan;
+    f32 homeYaw;         /* radians, the game's (forward (sin, 0, cos)) */
+    f32 deadFor;         /* seconds dead in the room */
+    s32 logTicks;
+} Figure;
+
+static Figure s_fig[VR_MR_ROOM_MAX_ACTORS] = {
+    { FIGURE_NONE }, { FIGURE_NONE }, { FIGURE_NONE }, { FIGURE_NONE },
+    { FIGURE_NONE }, { FIGURE_NONE }, { FIGURE_NONE }, { FIGURE_NONE },
+};
+
+static const char *figureName(s32 entity) { return entity == 0 ? "Bond" : "guard"; }
+
+extern s32 gevrTpPlayerHasBody(void);
+
+static ChrRecord *figureChr(s32 entity)
+{
+    ChrRecord *chr;
+    if (entity == 0) return g_CurrentPlayer && g_CurrentPlayer->prop ? g_CurrentPlayer->prop->chr : NULL;
+    if (entity < 1 || g_ChrSlots == NULL || entity > g_NumChrSlots) return NULL;
+    chr = &g_ChrSlots[entity - 1];
+    return chr->prop != NULL && chr->model != NULL ? chr : NULL;
+}
+
+static s32 figureDead(s32 entity, const ChrRecord *chr)
+{
+    if (entity == 0) return g_CurrentPlayer == NULL || g_CurrentPlayer->bonddead;
+    return chr->actiontype == ACT_DIE || chr->actiontype == ACT_DEAD;
+}
+
+/* the AI's own teleport (chrai.c AI_TRYTeleportingChrToPad) for a guard, bondview2.c's warp
+ * hook (gevr_warp.txt) for Bond: to a spot and its floor tile */
+static s32 figureWarp(s32 entity, ChrRecord *chr, const coord3d *to, StandTile *stan, f32 yaw)
+{
+    PropRecord *prop = chr->prop;
+    coord3d pos = *to;
+    s32 ok = 0;
+    if (!prop || !stan) return 0;
+    if (entity == 0) {
+        extern void bondviewUpdatePlayerRoom(struct player *pl);
+        extern void gevrNotifyTeleport(void);
+        f32 deg = yaw * (180.0f / M_PI_F);
+        sub_GAME_7F03D058(prop, FALSE);
+        if (!chrAdjustPosForSpawn(&pos, &stan, yaw, TRUE) || stan == NULL) return 0;
+        prop->pos = pos;
+        prop->stan = stan;
+        g_CurrentPlayer->field_488.collision_position = pos;
+        g_CurrentPlayer->field_488.current_tile_ptr = stan;
+        while (deg < 0.0f) deg += 360.0f;
+        while (deg >= 360.0f) deg -= 360.0f;
+        g_CurrentPlayer->vv_theta = deg;
+        bondviewUpdatePlayerRoom(g_CurrentPlayer);
+        gevrNotifyTeleport();
+        return 1;
+    }
+    sub_GAME_7F03D058(prop, FALSE);
+    if (chrAdjustPosForSpawn(&pos, &stan, yaw, TRUE) && stan != NULL) {
+        prop->pos = pos;
+        prop->stan = stan;
+        chr->chrflags |= CHRFLAG_INIT;
+        setsubroty(chr->model, yaw);
+        setsuboffset(chr->model, &pos);
+        chrDetectRooms(chr);
+        ok = 1;
+    }
+    sub_GAME_7F03D058(prop, TRUE);
+    return ok;
+}
+
+/* where a figure stands, its floor tile and facing (Bond: his own, not his body model's) */
+static void figureWhere(s32 entity, const ChrRecord *chr, coord3d *pos, StandTile **stan, f32 *yaw)
+{
+    if (entity == 0) {
+        *pos = g_CurrentPlayer->field_488.collision_position;
+        *stan = g_CurrentPlayer->field_488.current_tile_ptr;
+        *yaw = g_CurrentPlayer->vv_theta * (M_PI_F / 180.0f);
+        return;
+    }
+    *pos = chr->prop->pos;
+    *stan = chr->prop->stan;
+    *yaw = getsubroty(chr->model);
+}
+
+/* a play-space spot and facing (GevrMrRoomActor's yaw: forward (-sin, 0, cos)) in world
+ * cm and the game's yaw (forward (sin, 0, cos)); and back */
+static void figureToWorld(const f32 play[3], f32 yaw, f32 world[3], f32 *worldYaw)
+{
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    f32 ahead[3], house[3], houseAhead[3];
+    ahead[0] = play[0] - sinf(yaw); ahead[1] = play[1]; ahead[2] = play[2] + cosf(yaw);
+    gevrHouseLevelFromPlay(play, house);
+    gevrHouseLevelFromPlay(ahead, houseAhead);
+    gevrHouseToWorld(pl, house, world);
+    *worldYaw = atan2f(houseAhead[0] - house[0], houseAhead[2] - house[2]);
+}
+
+static void figureToPlay(const f32 world[3], f32 worldYaw, f32 play[3], f32 *yaw)
+{
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    f32 house[3], houseAhead[3], ahead[3];
+    gevrHouseFromWorld(pl, world, house);
+    houseAhead[0] = house[0] + sinf(worldYaw); houseAhead[1] = house[1]; houseAhead[2] = house[2] + cosf(worldYaw);
+    gevrHouseLevelToPlay(house, play);
+    gevrHouseLevelToPlay(houseAhead, ahead);
+    *yaw = atan2f(-(ahead[0] - play[0]), ahead[2] - play[2]);
+}
+
+static void figureForget(Figure *f)
+{
+    f->entity = FIGURE_NONE;
+    f->landed = 0;
+    f->deadFor = 0.0f;
+}
+
+static void figureHome(s32 slot)
+{
+    Figure *f = &s_fig[slot];
+    ChrRecord *chr = f->entity != FIGURE_NONE ? figureChr(f->entity) : NULL;
+    if (chr && !figureDead(f->entity, chr) && f->homeStan) {
+        if (figureWarp(f->entity, chr, &f->home, f->homeStan, f->homeYaw))
+            sysLogPrintf(LOG_NOTE, "figures: %s %d back on the table at %.0f %.0f %.0f", figureName(f->entity), f->entity,
+                         chr->prop->pos.x, chr->prop->pos.y, chr->prop->pos.z);
+        else
+            sysLogPrintf(LOG_WARNING, "figures: %s %d found no room to stand back on the table", figureName(f->entity), f->entity);
+    }
+    figureForget(f);
+}
+
+/* landed on the real floor: into the room's house there, or back to the table off it */
+static void figureLand(s32 slot, const GevrMrRoomActor *a, ChrRecord *chr)
+{
+    Figure *f = &s_fig[slot];
+    coord3d probe, to;
+    StandTile *tile;
+    f32 world[3], yaw, y = 0.0f;
+    figureToWorld(a->pos, a->yaw, world, &yaw);
+    /* the floor under him: a figure put down on a table drops to the floor below it (the
+     * house's tiles are its floors; its furniture is cover) */
+    probe.x = world[0]; probe.y = world[1] + 50.0f; probe.z = world[2];
+    tile = stanFindTileBelowPos(&probe, NULL, &y);
+    if (!tile || !gevrHouseLevelIsRoom(tile->room)) {
+        sysLogPrintf(LOG_NOTE, "figures: %s %d landed off the scanned floor; back to the table", figureName(a->entityId), a->entityId);
+        vr_mr_room_release(slot);
+        if (f->entity == a->entityId) figureHome(slot);
+        return;
+    }
+    if (f->entity != a->entityId) {
+        f->entity = a->entityId;
+        figureWhere(a->entityId, chr, &f->home, &f->homeStan, &f->homeYaw);
+        f->deadFor = 0.0f;
+    }
+    to.x = world[0]; to.y = y; to.z = world[2];
+    if (!figureWarp(a->entityId, chr, &to, tile, yaw)) {
+        sysLogPrintf(LOG_NOTE, "figures: %s %d has no room to stand there; back to the table", figureName(a->entityId), a->entityId);
+        vr_mr_room_release(slot);
+        figureHome(slot);
+        return;
+    }
+    f->landed = 1;
+    {
+        f32 house[3];
+        gevrHouseFromWorld(gevrHouseLevelPlace(), world, house);
+        sysLogPrintf(LOG_NOTE, "figures: %s %d lands in the room at house %.2f %.2f %.2f (world %.0f %.0f %.0f, room %d)",
+                     figureName(a->entityId), a->entityId, house[0], house[1], house[2], to.x, to.y, to.z, tile->room);
+    }
+}
+
+void gevrHouseFiguresHomeAll(void)
+{
+    s32 i;
+    for (i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++)
+        if (s_fig[i].entity != FIGURE_NONE) figureHome(i);
+}
+
+void gevrHouseFiguresForget(void)
+{
+    s32 i;
+    for (i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) figureForget(&s_fig[i]);
+}
+
+/* Test hook (PC build, port/tests/test_house_figures.py): GEVR_FIGURE_DROP="<entity> <x> <z>"
+ * (entity 0: the first living guard, -1: Bond; house metres on the ground floor) drops him
+ * there once the level plays, as a hand would let go; GEVR_FIGURE_WATCH="<x> <z>" logs a
+ * gevr_warp.txt "at" line for Bond there facing him (the test writes it); with
+ * GEVR_FIGURE_BACK="<seconds>" he is put back on the table that long after he lands. */
+static void figuresTest(f32 dt)
+{
+    static s32 dropped, backDone, waited, watched;
+    static f32 since;
+    const char *e = getenv("GEVR_FIGURE_DROP");
+    s32 entity = 0, i;
+    f32 x, z;
+    if (!e || backDone) return;
+    if (!dropped) {
+        if (++waited < 120 || sscanf(e, "%d %f %f", &entity, &x, &z) != 3) return;
+        for (i = 0; entity == 0 && g_ChrSlots != NULL && i < g_NumChrSlots; i++) {
+            ChrRecord *c = &g_ChrSlots[i];
+            if (c->model && c->prop && c->prop != g_CurrentPlayer->prop && c->actiontype != ACT_DIE
+                && c->actiontype != ACT_DEAD && !(c->chrflags & CHRFLAG_HIDDEN) && !(c->hidden & CHRHIDDEN_REMOVE))
+                entity = i + 1;
+        }
+        if (entity < 0) {
+            entity = 0;   /* Bond: once he has his own body (third person builds it after the intro's goes) */
+            if (!figureChr(0) || !gevrTpPlayerHasBody()) return;
+        } else if (entity == 0) {
+            entity = FIGURE_NONE;
+        }
+        dropped = 1;
+        if (entity != FIGURE_NONE) {
+            const f32 house[3] = { x, gevrHouseLevelFloorY(0) + 0.2f, z };
+            f32 play[3];
+            gevrHouseLevelToPlay(house, play);
+            sysLogPrintf(LOG_NOTE, "figures test: drop %s %d over house %.2f %.2f (slot %d)", figureName(entity), entity, x, z,
+                         vr_mr_room_test_drop(entity, entity == 0, play, g_gevrStereo != 0));
+        }
+        return;
+    }
+    for (i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) if (s_fig[i].landed) break;
+    if (i == VR_MR_ROOM_MAX_ACTORS) return;
+    if (!watched && getenv("GEVR_FIGURE_WATCH") && sscanf(getenv("GEVR_FIGURE_WATCH"), "%f %f", &x, &z) == 2) {
+        ChrRecord *chr = figureChr(s_fig[i].entity);
+        const f32 house[3] = { x, gevrHouseLevelFloorY(0), z };
+        f32 world[3];
+        watched = 1;
+        gevrHouseToWorld(gevrHouseLevelPlace(), house, world);
+        if (chr)
+            sysLogPrintf(LOG_NOTE, "figures test: watch at %.0f %.0f %.0f %.0f", world[0], world[1], world[2],
+                         atan2f(-(chr->prop->pos.x - world[0]), chr->prop->pos.z - world[2]) * (180.0f / M_PI_F));
+    }
+    if (!getenv("GEVR_FIGURE_BACK")) return;
+    since += dt;
+    if (since < (f32)atof(getenv("GEVR_FIGURE_BACK"))) return;
+    backDone = 1;
+    sysLogPrintf(LOG_NOTE, "figures test: %s %d put back on the table", figureName(s_fig[i].entity), s_fig[i].entity);
+    vr_mr_room_release(i);
+}
+
+/* gevrMrRoomTick, after the hands: each plucked figure into the house as he lands, his pose
+ * out of it while there, home when let go */
+void gevrHouseFiguresTick(f32 dt)
+{
+    s32 i;
+    if (!gevrHouseLevelFigures()) return;
+    figuresTest(dt);
+    for (i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
+        Figure *f = &s_fig[i];
+        GevrMrRoomActor a;
+        ChrRecord *chr;
+        coord3d at;
+        StandTile *stan;
+        s32 dead, have = vr_mr_room_get_actor(i, &a);
+        f32 world[3], play[3], yaw, facing;
+        /* let go of, or another took the slot: back on the table */
+        if (f->entity != FIGURE_NONE && (!have || a.entityId != f->entity)) figureHome(i);
+        if (!have) continue;
+        chr = figureChr(a.entityId);
+        if (!chr && a.entityId == 0) continue;   /* Bond between bodies (the intro's goes, third person's comes) */
+        if (!chr) {
+            vr_mr_room_release(i);
+            figureForget(f);
+            continue;
+        }
+        dead = figureDead(a.entityId, chr);
+        if (a.state == VR_MR_ROOM_ACTOR_HELD || a.state == VR_MR_ROOM_ACTOR_FALLING) {
+            f->landed = 0;   /* picked up again: still until he lands */
+            continue;
+        }
+        if (!f->landed) {
+            if (!dead) figureLand(i, &a, chr);   /* a body carried about stays vr_mr.cpp's */
+            continue;
+        }
+        if (a.entityId != 0 && (chr->hidden & CHRHIDDEN_REMOVE)) {
+            vr_mr_room_release(i);
+            figureForget(f);
+            continue;
+        }
+        /* the pose: where he stands, the way his body faces (Bond's turns with his aim) */
+        figureWhere(a.entityId, chr, &at, &stan, &facing);
+        world[0] = at.x; world[1] = chr->ground; world[2] = at.z;
+        figureToPlay(world, a.entityId == 0 ? g_CurrentPlayer->field_1280 * (M_PI_F / 180.0f) : getsubroty(chr->model),
+                     play, &yaw);
+        vr_mr_room_set_real_pose(i, play, yaw, dead);
+        if (dead && a.entityId != 0) {
+            f->deadFor += dt;
+            if (f->deadFor > 12.0f) {   /* the body has had its fall; the slot is free again */
+                vr_mr_room_release(i);
+                figureForget(f);
+            }
+        }
+        if (++f->logTicks % 120 == 0) {
+            f32 house[3];
+            gevrHouseFromWorld(gevrHouseLevelPlace(), world, house);
+            sysLogPrintf(LOG_NOTE, "figures: %s %d at house %.2f %.2f %.2f, action %d%s; Bond's health %.3f",
+                         figureName(a.entityId), a.entityId, house[0], house[1], house[2], (s32)chr->actiontype,
+                         dead ? ", dead" : "", g_CurrentPlayer ? g_CurrentPlayer->bondhealth : -1.0f);
+        }
+    }
+}

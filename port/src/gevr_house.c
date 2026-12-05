@@ -462,6 +462,13 @@ void gevrHousePlayToScan(const GevrHouseFrame *scan, const float play[3], float 
     gevrHouseFrameUnapply(scan, first, house);
 }
 
+void gevrHouseScanToPlay(const GevrHouseFrame *scan, const float house[3], float play[3])
+{
+    float first[3];
+    gevrHouseFrameApply(scan, house, first);
+    gevrHouseFrameUnapply(&s_playFrame, first, play);
+}
+
 float gevrHousePlayToScanYaw(const GevrHouseFrame *scan) { return s_playFrame.yaw - scan->yaw; }
 
 void gevrHouseRequestScan(void) { s_scanRequested = 1; }

@@ -224,10 +224,25 @@ typedef struct GevrMrRoomActor {
     int   justLostHat;  /* 1 on frame guard's hat was shot off */
     int   justReloaded; /* 1 on frame guard started reloading */
     int   justHitBond;  /* 1 on frame guard bullet actually struck Bond */
+    int   real;         /* 1: a level chr in the room's house plays it (gevr_house_figures.c); its
+                           pose comes from there and none of the room AI here runs for it */
 } GevrMrRoomActor;
 
 void vr_mr_room_clear(void);
 unsigned int vr_mr_room_clear_count(void);
+
+/* The Diorama's figures on the game's own AI (docs/house-mixed-reality.md, step 7).
+ * vr_mr_diorama_chosen: the saved choice (solo, the Diorama), readable while a stage loads
+ * (vr_mr_diorama_active is 0 then). A landed figure's pose from its level chr each frame
+ * (play-space feet, yaw as GevrMrRoomActor's, dead or not); a slot let go (back on the
+ * table); entityId's chr runs its own AI (in the room, on the floor or dead there); a test
+ * hook dropping entityId at play, falling or (the PC rig: no hands, no room physics) stood
+ * there. */
+int  vr_mr_diorama_chosen(void);
+void vr_mr_room_set_real_pose(int slot, const float pos[3], float yaw, int dead);
+void vr_mr_room_release(int slot);
+int  vr_mr_room_actor_live(int entityId);
+int  vr_mr_room_test_drop(int entityId, int isBond, const float play[3], int falling);
 void vr_mr_reset_scene(void);
 void vr_mr_pluck_begin_frame(void);
 void vr_mr_pluck_add_candidate(int entityId, int isBond,
