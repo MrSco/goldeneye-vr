@@ -46,7 +46,7 @@ extern s32 startpadcount;
 extern s32 g_GlobalTimer;
 extern s32 g_ClockTimer;
 extern s32 g_gevrStereo;
-extern s_explosiontype g_ExplosionTypes[];
+extern s32 g_gevrExplosionHarmless;                                            /* explosion.c */
 extern ObjectRecord *gevrCreateItemInstanceIn(WeaponObjRecord *obj, PROP modelnum, s32 weaponid);
 extern void setupUpdateObjectRoomPosition(ObjectRecord *obj);
 extern void chrpropActivate(PropRecord *prop);
@@ -230,7 +230,6 @@ static void gevrSndBlast(const NetSndState *s)
     f32 floor;
     StandTile *tile;
     u8 rooms[2] = { 0xFF, 0xFF };
-    const f32 damage = g_ExplosionTypes[SND_BLAST].damage;
 
     if (s_blown == s->round) return;
     s_blown = s->round;
@@ -242,9 +241,9 @@ static void gevrSndBlast(const NetSndState *s)
     if (tile == NULL) return;
     pos.y = floor + 20.0f;
     if (s_bomb != NULL && s_bomb->prop != NULL) rooms[0] = s_bomb->prop->rooms[0];
-    g_ExplosionTypes[SND_BLAST].damage = 0.0f;
+    g_gevrExplosionHarmless = TRUE;
     explosionCreate(NULL, &pos, tile, SND_BLAST, 1, -1, rooms, 0);
-    g_ExplosionTypes[SND_BLAST].damage = damage;
+    g_gevrExplosionHarmless = FALSE;
     sysLogPrintf(LOG_NOTE, "snd: the bomb went off at %.0f %.0f %.0f (round %u)", pos.x, pos.y, pos.z, s->round);
 }
 
