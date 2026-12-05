@@ -3809,6 +3809,68 @@ void mpCalculateAwards(bool gameoverdelay)
 }
 
 
+#ifdef GEVR
+/*
+ * The flat pause in GoldenEye's own style (docs/in-game-launcher.md, step 9; GE32's):
+ * one player online on a flat screen, START opens the watch's SCORES page ("< PLAY >",
+ * the rank, everyone's scores in two columns, up to sixteen) in place of the pause
+ * window, with OPTIONS under them: A on it, or a click, opens that window
+ * (port/vr/vr_pause_menu.cpp), every one of its functions as before (input.c
+ * gevrNativePauseOpen waits for it). The stick pages the watch as the N64's; START or
+ * B plays on, as a click on PLAY does. A split screen keeps each view's watch (the
+ * N64's, per view), a headset its pause window.
+ */
+static u8 s_pauseFace[MAX_PLAYER_COUNT];
+extern void vr_log(const char *fmt, ...);
+
+static s32 gevrPauseFaceWanted(void)
+{
+#if defined(GEVR_FLAT) && !defined(GEVR_HEADLESS)
+    return !g_gevrStereo && netIsActive() && netLocalSlotCount() == 1 && !netHordeActive() && !gevrCoopActive()
+        && bossGetStageNum() != LEVELID_TITLE;
+#else
+    return 0;
+#endif
+}
+
+/* slot's pause is GoldenEye's page (not the pause window, yet) */
+s32 gevrPauseFaceUp(s32 slot)
+{
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT || !s_pauseFace[slot] || g_playerPointers[slot] == NULL) return 0;
+    return g_playerPointers[slot]->mpmenuon && !g_gameOverFlag && gevrPauseFaceWanted();
+}
+
+/* the page's own presses: OPTIONS (A on SCORES, or a click on it) opens the pause window,
+ * a click on PLAY plays on; whether one was taken */
+static s32 gevrPauseFaceTick(s32 slot)
+{
+    s32 id;
+    s32 click;
+    s32 options = 0;
+
+    if (!gevrPauseFaceUp(slot)) return 0;
+    if (frontPanelPointer(slot, &id, &click) && click)
+    {
+        if (id == FRONT_HIT_BACK)
+        {
+            mpwatchPlayBeep();
+            g_CurrentPlayer->mpmenuon = FALSE;
+            g_CurrentPlayer->healthdisplaytime = (PAL ? 50 : 60);
+            vr_log("pause face: play");
+            return 1;
+        }
+        options = id == FRONT_HIT_OK;
+    }
+    if (g_CurrentPlayer->mpmenumode == MENU_SCORES && joyGetButtonsPressedThisFrame(slot, A_BUTTON)) options = 1;
+    if (!options) return 0;
+    mpwatchPlayBeep();
+    s_pauseFace[slot] = 0;
+    g_CurrentPlayer->mpmenumode = MENU_STATUS;   /* the window's own page under it, as START opened it */
+    vr_log("pause face: options");
+    return 1;
+}
+#endif
+
 void mpwatchMenuTick(void)
 {
     s32 player_num;
@@ -3898,6 +3960,7 @@ void mpwatchMenuTick(void)
             if (g_CurrentPlayer->mpmenuon != FALSE)
             {
 #ifdef GEVR
+                if (gevrPauseFaceTick(player_num)) return;   /* the flat pause page's OPTIONS or PLAY */
                 gevrMenuPagesTick(player_num);
                 if (gevrMpOptionsFromResults(player_num))
                 {
@@ -4065,6 +4128,15 @@ void mpwatchMenuTick(void)
                     (netIsActive() && netLocalSlotCount() > 1) ? MENU_LOBBY : MENU_STATUS;
 #else
                     MENU_SCORES;
+#endif
+#ifdef GEVR
+                /* one player online on a flat screen: GoldenEye's own pause page first (gevrPauseFaceUp) */
+                s_pauseFace[player_num] = (u8)gevrPauseFaceWanted();
+                if (s_pauseFace[player_num])
+                {
+                    g_CurrentPlayer->mpmenumode = MENU_SCORES;
+                    vr_log("pause: face up");
+                }
 #endif
                 g_CurrentPlayer->mpjoywascentre = 1;
                 g_CurrentPlayer->apparenthealth = g_CurrentPlayer->bondhealth;
@@ -4422,6 +4494,124 @@ s32 mpwatchShouldDisplayScore(s32 param_1)
  * @param gdl display list to append to
  * @return the advanced display list pointer
  */
+#ifdef GEVR
+/* a watch row's TEXTCOLORS as RGBA (the online list's) */
+static u32 gevrScoreColour(TEXTCOLORS colour)
+{
+    switch (colour)
+    {
+        case RED_NORMAL: return 0xFF4040B0;
+        case RED_HIGHLIGHT: return 0xFFA0A0F0;
+        case BLUE_NORMAL: return 0x4040FFB0;
+        case BLUE_HIGHLIGHT: return 0xA0A0FFF0;
+        case GREEN_HIGHLIGHT: return 0xA0FFA0F0;
+        default: return 0x00FF00B0;
+    }
+}
+
+/*
+ * The pause page's scores (gevrPauseFaceUp): everyone in the match in two columns of
+ * name, points and ping (GE32's; a split screen's one column is 160 wide), up to
+ * sixteen, then OPTIONS and its keys. The pointer's notes: OPTIONS, and PLAY above.
+ */
+static Gfx *gevrPauseFaceDraw(Gfx *gdl, s32 slot, s32 menu_top, const s32 *scores, s32 count, u32 mine, u32 others)
+{
+    static s32 s_logged = -1;
+    const s32 colw = 150;
+    const s32 step = gevrScoreRowStep();
+    const s32 mid = viGetViewLeft() + viGetViewWidth() / 2;
+    const s32 left = mid - colw - 4;   /* the columns 8 apart */
+    s32 listed[16];
+    s32 n = 0;
+    s32 rows;
+    s32 i;
+    s32 x;
+    s32 y;
+    s32 w;
+    s32 h;
+    char entry[32];
+    char *text;
+
+    for (i = 0; i < count && i < MAX_PLAYER_COUNT && n < 16; i++)
+    {
+        if (netLobbySlotConnected(i)) listed[n++] = i;
+    }
+    rows = n > 1 ? (n + 1) / 2 : 1;
+    if (s_logged != n) vr_log("pause face: %d players, %d a column", (int)n, (int)rows);   /* test_pause_face.py */
+    s_logged = n;
+    frontPanelNoteBegin(slot);
+    /* PLAY, the page's title (drawn above): a click plays on */
+    text = (char *) langGet(getStringID(LMPMENU, MPMENU_STR_15_PLAY));
+    textMeasure(&h, &w, text, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+    y = (menu_top - (h >> 1)) + (22 + MPMENU_YOFF);
+    frontPanelNote(FRONT_HIT_BACK, mid - 40, y - 4, mid + 40, y + 12);   /* a line of the watch's font */
+    for (i = 0; i < 2 && i * rows < n; i++)
+    {
+        const s32 cx = left + i * (colw + 8);
+
+        x = cx + 5;
+        y = menu_top + (65 + MPMENU_YOFF);
+        gdl = textRender(gdl, &x, &y, "NAME", ptrFontBankGothicChars, ptrFontBankGothic, 0x00FF00B0, viGetX(), viGetY(), 0, 0);
+        x = cx + 98;
+        y = menu_top + (65 + MPMENU_YOFF);
+        gdl = textRender(gdl, &x, &y, "PTS", ptrFontBankGothicChars, ptrFontBankGothic, 0x00FF00B0, viGetX(), viGetY(), 0, 0);
+        x = cx + 126;
+        y = menu_top + (65 + MPMENU_YOFF);
+        gdl = textRender(gdl, &x, &y, "MS", ptrFontBankGothicChars, ptrFontBankGothic, 0x00FF00B0, viGetX(), viGetY(), 0, 0);
+    }
+    for (i = 0; i < n; i++)
+    {
+        const s32 s = listed[i];
+        const s32 cx = left + (i / rows) * (colw + 8);
+        const s32 ry = menu_top + (80 + MPMENU_YOFF) + (i % rows) * step;
+        const u32 colour = s == slot ? mine : others;
+        const char *name = netGetSlotName(s);
+        const s32 ping = netGetSlotPing(s);
+
+        snprintf(entry, sizeof(entry), "%.15s", name != NULL && name[0] ? name : "Player");
+        textMeasure(&h, &w, entry, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+        while (w > 72 && strlen(entry) > 1)
+        {
+            entry[strlen(entry) - 1] = '\0';
+            textMeasure(&h, &w, entry, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+        }
+        x = cx + 5;
+        y = ry;
+        gdl = textRender(gdl, &x, &y, entry, ptrFontBankGothicChars, ptrFontBankGothic, colour, viGetX(), viGetY(), 0, 0);
+        if (netVoiceSlotSpeaking((unsigned char)s))
+        {
+            x = cx + 79;
+            y = ry;
+            gdl = textRender(gdl, &x, &y, ">))", ptrFontBankGothicChars, ptrFontBankGothic, colour, viGetX(), viGetY(), 0, 0);
+        }
+        snprintf(entry, sizeof(entry), "%d", (int)scores[s]);
+        textMeasure(&h, &w, entry, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+        x = cx + 117 - w;
+        y = ry;
+        gdl = textRender(gdl, &x, &y, entry, ptrFontBankGothicChars, ptrFontBankGothic, colour, viGetX(), viGetY(), 0, 0);
+        if (ping < 0) snprintf(entry, sizeof(entry), "--");
+        else snprintf(entry, sizeof(entry), "%d", (int)ping);
+        textMeasure(&h, &w, entry, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+        x = cx + 142 - w;
+        y = ry;
+        gdl = textRender(gdl, &x, &y, entry, ptrFontBankGothicChars, ptrFontBankGothic, colour, viGetX(), viGetY(), 0, 0);
+    }
+    /* OPTIONS: the pause window, every function of it */
+    text = "OPTIONS";
+    textMeasure(&h, &w, text, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+    x = mid - (w >> 1);
+    y = menu_top + (80 + MPMENU_YOFF) + rows * step + 6;
+    frontPanelNote(FRONT_HIT_OK, x - 8, y - 4, x + w + 8, y + 12);
+    gdl = textRenderOutlined(gdl, &x, &y, text, ptrFontBankGothicChars, ptrFontBankGothic, 0xa0ffa0f0, 0x007000a0, viGetX(), viGetY(), 0, 0);
+    text = (char *)gevrWatchKeys(slot, "{A}: OPTIONS   {START}: PLAY");
+    textMeasure(&h, &w, text, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+    x = mid - (w >> 1);
+    y = menu_top + (80 + MPMENU_YOFF) + rows * step + 6 + 14;   /* a line under OPTIONS */
+    gdl = textRender(gdl, &x, &y, text, ptrFontBankGothicChars, ptrFontBankGothic, 0x00FF00B0, viGetX(), viGetY(), 0, 0);
+    return gdl;
+}
+#endif
+
 Gfx *mp_watch_menu_display(Gfx *gdl)
 {
 #if defined(GEVR) && ((defined(ANDROID) && !defined(GEVR_MOBILE)) || defined(GEVR_PCVR))
@@ -4775,7 +4965,13 @@ Gfx *mp_watch_menu_display(Gfx *gdl)
                 }
  
 #ifdef GEVR
-                if (netIsActive())
+                if (netIsActive() && gevrPauseFaceUp(curplayernum))
+                {
+                    /* the flat pause page: two columns, then OPTIONS */
+                    gdl = gevrPauseFaceDraw(gdl, curplayernum, menu_top, scores, player_count,
+                                            gevrScoreColour(current_colour), gevrScoreColour(same_team_colour));
+                }
+                else if (netIsActive())
                 {
                     s32 row = 0;
                     x=(viGetViewLeft()+two_player_x_offset)+5; y=menu_top+65+MPMENU_YOFF;

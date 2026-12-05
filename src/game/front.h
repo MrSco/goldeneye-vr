@@ -400,6 +400,9 @@ void frontPanelChosenSound(void);
 #define FRONT_HIT_ROW   2000   /* + a Handicap entry */
 #define FRONT_HIT_TEAM  3000   /* + 0 Red, 1 Blue, 2 neither */
 s32 frontPanelPointer(s32 slot, s32 *id, s32 *click);
+/* a screen drawn outside front.c (mpmenu.c's pause page): slot's notes begin, then each one */
+void frontPanelNoteBegin(s32 slot);
+void frontPanelNote(s32 id, s32 l, s32 t, s32 r, s32 b);
 typedef struct {
     const char *name;
     const char *label;   /* the health's short name ("-1 (Veteran)") */

@@ -39,8 +39,9 @@ the hidden PC build with a player's pad and pointer:
      stepped to 4, Cheats' Turbo mode and No radar on, START: hosted on this machine
      only (nothing to the lobby service), the map loaded once, straight into play, four
      bots, the match's rules No radar, GoldenEye's fast Bond each round; the choices
-     saved, the Host page's own (players, bot mode, lobby, rules) untouched; the pause window's Restart match
-     (clicked) loads it again into play, and the pad's START then pauses again (the
+     saved, the Host page's own (players, bot mode, lobby, rules) untouched; the pause window (START, then A:
+     the pause page's OPTIONS) and its Restart match (clicked) load it again into play, and the pad's START
+     then pauses again (the
      clicks are not the keyboard playing: no second player); Leave match restarts the
      game onto the Practice page.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them; without
@@ -144,9 +145,9 @@ PRACTICE = TO_PRACTICE + ['21000 shot page', f'21500 mouse 300 {ROW["bots"]}', f
                              f'26500 mouse 300 {ROW["turbo"]}', f'26800 mouse 301 {ROW["turbo"] + 1}', '27500 pad a 100',
                              f'28000 mouse 300 {ROW["noradar"]}', f'28300 mouse 301 {ROW["noradar"] + 1}', '29000 pad a 100',
                              '30000 shot cheats', '31000 pad b 100', '32000 shot cheatsback',
-                             '33000 pad start 100', '38500 shot match', '39500 pad start 100', '40500 shot pause',
-                             '41000 point 400 880', '41500 point 432 912', '42000 click 80', '48500 pad start 100',
-                             '50000 point 1000 850', '50500 point 1059 893', '51000 click 80', '52500 point 960 515',
+                             '33000 pad start 100', '38500 shot match', '39500 pad start 100', '40000 pad a 100',
+                             '40500 shot pause', '41000 point 400 880', '41500 point 432 912', '42000 click 80',
+                             '48500 pad start 100', '49200 pad a 100', '50000 point 1000 850', '50500 point 1059 893', '51000 click 80', '52500 point 960 515',
                              '52900 point 966 520', '53500 click 80', '68500 quit']
 # Online's rows by the pad: Join by Address is the ninth, LAN Games the eighth (after Practice, Name, Face)
 DOWN = [f'{20700 + 300 * k} pad dpdown 100' for k in range(7)]

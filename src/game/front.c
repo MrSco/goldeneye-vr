@@ -5833,6 +5833,10 @@ static void frontPanelHit(s32 id, s32 l, s32 t, s32 r, s32 b)
     h->b = (s16)b;
 }
 
+/* a screen drawn outside front.c (mpmenu.c's pause page) notes its own (frontPanelHitsBegin, frontPanelHit) */
+void frontPanelNoteBegin(s32 slot) { frontPanelHitsBegin(slot); }
+void frontPanelNote(s32 id, s32 l, s32 t, s32 r, s32 b) { frontPanelHit(id, l, t, r, b); }
+
 /* the A and B words of a footer ("A:OK  B:BACK") drawn in font from (x, y), lineh tall */
 static void frontPanelHitButtons(const char *text, s32 x, s32 y, s32 lineh, struct fontchar *chars, struct font *font)
 {

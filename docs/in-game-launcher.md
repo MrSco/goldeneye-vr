@@ -695,6 +695,22 @@ and options live in the game's menus. One release at the end.
      back to Practice, with PREVIOUS going to Online.
      `test_mp_first_page.py`; the other tests reach Practice, Names and
      FACE through Online (`test_online_folder.py` to_online_row).
+   - **The flat pause is GoldenEye's MP pause** (`mpmenu.c` gevrPauseFaceUp).
+     It applies to one player online on a flat screen, with no headset
+     stereo, Horde or co-op. START opens the watch's SCORES page instead of
+     the pause window: the green "< PLAY >", "Rank: 1st", SCORES, and
+     everyone in the match in two columns of name, points and ping (up to
+     sixteen). Under them are OPTIONS and its keys ("A: OPTIONS   START:
+     PLAY", named for the input in use). A on SCORES, or a click on OPTIONS,
+     opens the pause window (`port/vr/vr_pause_menu.cpp`), which still has
+     every function: rules, players, Restart match, Leave match, Settings,
+     Friends. The stick pages the watch as the N64's does. START or B plays
+     on, and so does a click on PLAY. `input.c` gevrNativePauseOpen waits
+     while the page is up, and the mouse is free on it (front.c
+     frontPanelNote for the page's own hits). A split screen keeps each
+     view's watch, as before and as the N64's. The headset keeps its pause
+     window. `test_pause_face.py`; `test_online_folder.py`'s Practice opens
+     the window with START then A.
 
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 

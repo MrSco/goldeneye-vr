@@ -76,6 +76,7 @@ extern s32 gevrMenuPanelCancel(s32 slot);   /* mpmenu.c: leaves a game screen in
 extern s32 gevrMpOptionsStartPressed(s32 slot);   /* mpmenu.c: a deathmatch warmup's START opens the Multiplayer Options folder */
 extern s32 gevrMpOptionsIsOpen(s32 slot);
 extern s32 gevrInMatchLobby(void);   /* mpmenu.c: the pre-match lobby on the title stage (docs/match-lobby.md) */
+extern s32 gevrPauseFaceUp(s32 slot);   /* mpmenu.c: GoldenEye's pause page, before the pause window (flat, one player online) */
 extern void gevrMpOptionsQueueStart(s32 slot);   /* mpmenu.c: the folder's START tab, for a START taken here */
 
 #ifdef GEVR_FLAT   /* a PC window, a phone: the pads' START (the headset's Menu: below) */
@@ -1714,7 +1715,8 @@ static void inputOnlineTickDropIn(void)
     const s32 ownUsed = s_ownPresses != s_onlineOwnBase;
     s32 joined = 0;
     /* the pre-match lobby takes a new pad's START as a match does: its seat gets a folder */
-    if (stage == LEVELID_TITLE ? !gevrInMatchLobby() : gevrNativePauseOpen()) {   /* the lobby's window is always up */
+    if (stage == LEVELID_TITLE ? !gevrInMatchLobby()
+                               : gevrNativePauseOpen() || gevrPauseFaceUp(netGetLocalSlot())) {   /* the lobby's window is always up */
         for (s32 k = 0; k < INPUT_MAX_CONTROLLERS; ++k) s_onlinePadHeld[k] = 0;
         /* the menus' clicks and keys are not the keyboard playing: a pad player who
          * clicked the pause window (Restart match) pauses with START again, not a
@@ -4598,7 +4600,8 @@ void inputUpdate(void)
         /* the pause window, or one of the game's screens it opened (Select Character,
          * the photos, Handicap, Teams): the mouse is the pointer on either */
         extern s32 gevrMenuPanelIsOpen(s32 slot);
-        const s32 panel = gevrNativePauseOpen() || (netIsActive() && gevrMenuPanelIsOpen(netGetLocalSlot()));
+        const s32 panel = gevrNativePauseOpen() || (netIsActive() && (gevrMenuPanelIsOpen(netGetLocalSlot())
+                                                                      || gevrPauseFaceUp(netGetLocalSlot())));
         const s32 focused = scripted || SDL_GetKeyboardFocus() != NULL;
         if (scripted) {
             /* A test script drives the mouse (port/pc/pc_testinput.c). The real
@@ -6905,6 +6908,9 @@ int gevrMpMenuOpen(void)
 #if (defined(ANDROID) && !defined(GEVR_MOBILE)) || defined(GEVR_PCVR) || defined(GEVR_FLAT)   /* the headset, a phone, a PC window */
 int gevrNativePauseOpen(void) {
     if(s_gevrPanel)return 1;   /* the in-game panel, solo or online (F10 / Back / P1 Full Menu) */
+    /* GoldenEye's own pause page first, one player online on a flat screen (mpmenu.c
+     * gevrPauseFaceUp): its OPTIONS opens this window */
+    if (netIsActive() && gevrPauseFaceUp(netGetLocalSlot())) return 0;
     if (netIsActive()) {
         extern int netLocalSlotCount(void);
         /* Online split-screen: START opens GoldenEye's per-viewport translucent
