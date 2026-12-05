@@ -588,6 +588,64 @@ view, so the slice is seen on the PC rig only.
 for co-op clients (step 8). The blast already reaches them as the host's world blast; the
 glass shatter does not yet.
 
+### Step 6 progress (2026-12-04)
+
+**Wall buys and the box** (`gevr_house_stations.c`, `src/game/gevr_house_station.c`):
+- Every candidate spot in the house, in a fixed order:
+  - walls: one every 2 m of a clear stretch (clear of the wall's ends, doors, windows and
+    breaches, nothing standing within 0.6 m in front), at chest height (1.25 m), 0.3 m out;
+  - table tops: furniture standing on the floor whose top is 0.55 to 1.15 m up, not a couch,
+    bed, screen, lamp, plant or wall art;
+  - the open floor: a 1.5 m grid, 0.8 m clear of the outline, furniture and doors.
+- Horde's 4 box spots and 8 wall buys take spots in the rooms Bond can walk to: the box on a
+  table, else the floor; a wall buy on a wall, else a table, else the floor. A room with no
+  station yet comes first, then the farthest from those taken (1.2 m apart, then 0.6 m).
+- They stand on 16 extra pads after the house's, so Horde's pad-based stations work as in a
+  level. A house's reach is shorter (1 m, the hand 0.5 m) so neighbours don't steal prompts.
+- **Moving them:** in the setup break the host grabs one with grip (45 cm reach), carries it
+  and lets go. It lands on the table top under the hand, on a wall within 0.45 m (a clear
+  stretch), else the floor; outside every room it goes back. The markers move with it. The
+  spots players moved are kept in `gevr_house_stations.txt` under a signature of the house's
+  shape (rooms, walls, openings), so a re-scan of a changed house starts fresh.
+- The prompt in the setup break reads "HOLD B; GRIP MOVES IT".
+
+**Stairs warning** (`gevr_house_drop.c`, `houseDrawDrops` in `gevr_house_setup.c`):
+- The mesh's upward faces go on a 10 cm grid, up to 6 surfaces per cell. The feet are the
+  common floor at least 1 m under the head.
+- Within 1.2 m of the feet, an edge is where the next cell's highest surface (up to 35 cm
+  above the feet: a step up is no drop) lies more than 15 cm below them. Not:
+  - behind a scanned wall or within 15 cm of one (its thickness, a door's threshold);
+  - under furniture (a top up to 1.2 m above the feet: under a table the scan sees only the
+    storey below);
+  - a hole in the scan: under 0.1 m² anywhere; over a room's floor at the feet's height, under
+    0.5 m² or more than 0.6 m deep.
+- Each edge is an amber quad on the floor, pulsing, brighter nearer the feet, drawn after the
+  world. No mesh, no warning.
+- On the owner's scan (ground floor): only the real small steps, and the landing's edge at
+  the top of the basement stairs.
+- `house_drop_native` (a synthetic stair of 13 treads, a stairwell, a hole, a table) and
+  `test_house_drop` (the fixture with a 30 cm pit: the edge glows; no headset or the kitchen,
+  nothing does).
+
+**Options > Comfort & display > Mixed reality** (VR): House: depth (`HouseDepth`), House:
+stairs warning (`HouseStairs`), House: safety warning (Show again) and House: room scan (Scan
+now opens Quest's Space Setup through `XR_FB_scene_capture`; the rooms are read again when it
+closes).
+
+**Safety warning:** the first time YOUR HOUSE is turned on in the Horde lobby, the panel asks
+(clear the floor, keep pets and people out, walk, the stairs glow, take the headset off when
+unsure). I understand keeps it on (`HouseWarned=1`); Not now turns YOUR HOUSE off.
+
+**Guards on stairs (not done):** each floor is still its own walk, and Horde counts the
+player's floor (the owner's fallback). Joining floors needs a ramp the tiles can link:
+- the owner's stairwell is one Space Setup room whose floor is the basement's, while its top
+  landing is at the ground floor's height and its outline overlaps the basement room;
+- so the room's floor has to be split by the mesh's heights (landing, flight, bottom), and the
+  flight joined to both floors as a ramp quad, edge to edge (GoldenEye's tiles allow no
+  T-junctions);
+- a rule from the heightfield (cells at a height other than the room's floor, a run of treads
+  between two floors) rather than a table per house.
+
 ## Open questions and risks
 
 - Tracking over a whole house: how far Quest keeps one play space stable when

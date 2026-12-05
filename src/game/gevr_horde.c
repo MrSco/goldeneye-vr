@@ -1010,12 +1010,27 @@ static s32 hordeSpawnFrom(const s32 *spawn,s32 count)
     /* the house: a boss comes in by a door or a blown breach, not a window */
     const s32 boss_next=hordeEnemyKind(s_state.wave,s_state.next_id,hordeWaveSpawned(&s_state),
         s_state.players?s_state.players:1)==HORDE_ENEMY_BOSS;
+    /* The pads in turn from a random one. In the house, in a shuffled order instead: from a
+     * random start, a pad after a run of ruled-out ones (in sight, too near) won nearly every
+     * time, so a just-blown breach could see no guard all wave. Its own generator: Horde's
+     * stays as every machine has it. */
+    s32 order[128];
+    if (count>128) count=128;
+    for (s32 n=0;n<count;n++) order[n]=spawn[(first+n)%count];
+    if (s_house) {
+        static u32 s_shuffle=0x9E3779B9u;
+        for (s32 n=count-1;n>0;n--) {
+            s_shuffle^=s_shuffle<<13; s_shuffle^=s_shuffle>>17; s_shuffle^=s_shuffle<<5;
+            const s32 k=(s32)(s_shuffle%(u32)(n+1)), t=order[n];
+            order[n]=order[k]; order[k]=t;
+        }
+    }
     for (s32 n=0;n<count;n++) {
-        PadRecord *pad=&g_CurrentSetup.pads[spawn[(first+n)%count]];
+        PadRecord *pad=&g_CurrentSetup.pads[order[n]];
         s32 safe=TRUE, reachable=FALSE;
         /* the house's breaches stay walls until the wave blows them open */
-        if (s_house && gevrHouseSpawnPadShut(spawn[(first+n)%count])) continue;
-        if (s_house && boss_next && gevrHouseWindowPad(spawn[(first+n)%count])) continue;
+        if (s_house && gevrHouseSpawnPadShut(order[n])) continue;
+        if (s_house && boss_next && gevrHouseWindowPad(order[n])) continue;
         waypoint *from=chrlvStanPathRelated(&pad->pos,pad->stan);
         for (s32 p=0;p<4 && safe;p++) if(netLobbySlotConnected(p) && !netPlayerIsSpectator(p)
             && g_playerPointers[p] && g_playerPointers[p]->prop && !gevrCoopDowned(p)) {
@@ -1076,10 +1091,10 @@ static s32 hordeSpawnFrom(const s32 *spawn,s32 count)
         gevrHordeDecorateGuard(chr,body);
         if (!s_state.next_id || s_state.next_id==GEVR_ALLY_HORDE_ID) s_state.next_id=1;
         gevrCoopChrSpawned(chr,ai,0); /* announce only the fully configured guard */
-        if (s_house) gevrHouseGuardCameIn(spawn[(first+n)%count]);
+        if (s_house) gevrHouseGuardCameIn(order[n]);
         /* alive counts him once hordeSpawned runs */
         sysLogPrintf(LOG_NOTE,"horde: wave %u guard at pad %d (room %d), %u alive%s",
-            s_state.wave,spawn[(first+n)%count],pad->stan?(s32)pad->stan->room:-1,s_state.alive+1,
+            s_state.wave,order[n],pad->stan?(s32)pad->stan->room:-1,s_state.alive+1,
             kind==HORDE_ENEMY_BOSS?", a boss":"");
         return TRUE;
     }

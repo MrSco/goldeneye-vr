@@ -36,6 +36,10 @@ def horde(build, rom, folder, house, wave=5, env_extra=None):
     (Path(folder) / 'goldeneye-vr.ini').write_text(
         f'[VR]\nFrameRate=60\nHordeStage=34\nHordeHouse={house}\nHordeStartWave={wave}\n')
     cmd += ['--house', str(ROOT / 'port/tests/house_fixture.txt')]
+    # a run again in the same folder: the last run's logs would read as this one's (its station
+    # pads line sends 'wave' over the host hook before the game reads it)
+    for name in ('gevr.log', 'gevr.prev.log', 'vr_debug.txt'):
+        (Path(folder) / name).unlink(missing_ok=True)
     hook = Path(folder) / 'gevr_net.txt'
     with open(Path(folder) / 'out.txt', 'wb') as out:
         game = subprocess.Popen(cmd, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
