@@ -527,6 +527,67 @@ Not yet seen on the headset: the desk view never shows a guard's feet.
 **Still to do in step 4:** see the shadows on the headset in a round where a guard
 walks into view on the floor.
 
+### Step 5 progress (2026-12-04)
+
+**Breaches** (`gevr_house_breach.c`, `gevr_house_slice.c`):
+- Up to six sites are chosen on outside walls, on stretches with:
+  - nothing scanned 1.5 m behind them;
+  - room clear of doors and windows (0.4 m each side) and of furniture standing within 1 m
+    of the wall;
+  - a breach's width of 1.1 m (it is 2 m high).
+- A room with no way in comes first. Each next site is the one farthest from the doors and
+  the sites already chosen, at least 2.5 m from them, one a wall.
+- A breach is an opening of a new kind (`GEVR_HOUSE_BREACH`). The tiles, pads and walk treat
+  it as a door out of the scan: a stub and an entrance pad.
+- It starts shut. The see-through surfaces keep the real wall there, and Horde sends no guard
+  through it (`gevrHouseSpawnPadShut`).
+- Waves blow them open: one more every second wave and one per boss wave
+  (`gevrHouseBreachesForWave`). The wave alone decides, so every machine opens the same ones.
+- The host's blast (GoldenEye's medium explosion) goes off just outside the wall, and
+  scorches mark each side of the hole. The surfaces are rebuilt without it, and the old list
+  is freed a few ticks later.
+- **The slice.** The level's portals are its doorways.
+  - Each breach takes an upright one a guard could walk through, whose room beyond reaches
+    at least 3 m.
+  - The portal's bottom middle sits on the hole's, its room turned out of the house.
+  - That room and the neighbours lying wholly past the doorway are drawn with the turn in
+    their matrix, using bg.c's room projection and fog. Through the hole you see the level's
+    own geometry. The surfaces drawn first keep it to the hole.
+- On the PC rig (Facility): a corridor with its tiled floor and wall shows through the hole,
+  and the guard stands in the doorway.
+
+**Windows.** A low window on an outside wall is a way in: the sill no higher than 1.3 m and
+nothing scanned behind it. The floor pad just inside it joins the spawn pads. Spawns stay out
+of sight as GoldenEye's do, so the player hears and sees the glass go: GoldenEye's own
+shatter (`glass.c`, its sound and shards) over the real window. It breaks the first time a
+guard comes in and stays broken for the run.
+- No climb animation: neither Dab's Mod nor GoldenEye has one for a window, and the climb is
+  never seen. GoldenEye's `ANIM_surface_vent_jump` is the candidate if one is wanted.
+
+**Bosses** come in by doors and breaches, never windows. A boss wave blows one more breach.
+
+**Horde's start outside VR** is in the part of the house the most ways in reach. The fixture's
+upstairs room has no stairs and, with its own breach, had become the start.
+
+**Tests:**
+- `house_breach_native`: the fixture's sites (outside walls only, clear of the couch and the
+  cabinet, the doorless upstairs room first), the same order again, the stubs and entrance
+  pads, the wall shut and open, the text form, and the wave rule.
+- `test_house_horde`:
+  - wave 5 blows two open; guards come in by them, never by a shut one;
+  - the kitchen window is a way in, and its glass breaks once;
+  - wave 10 opens every breach; bosses come, none by the window.
+- `test_house_holes`: shut, the breach is the real wall; blown open, Facility's grey tiles
+  show through it.
+
+**Headset** (Quest 3, owner's scan, wave 4): 5 breach sites and 3 climb-in windows; two
+breaches blown; 117 to 121 fps at GPU 0.90. The breaches were not in the resting headset's
+view, so the slice is seen on the PC rig only.
+
+**Still to do in step 5:** see a breach's slice on the headset, and sync windows and breaches
+for co-op clients (step 8). The blast already reaches them as the host's world blast; the
+glass shatter does not yet.
+
 ## Open questions and risks
 
 - Tracking over a whole house: how far Quest keeps one play space stable when

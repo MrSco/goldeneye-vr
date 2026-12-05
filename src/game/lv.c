@@ -1316,6 +1316,13 @@ Gfx* lvlRender(Gfx* DL)
             DL = bgLevelRender(DL);
 #ifdef GEVR
             {
+                /* a house round: the level behind each breach blown in the real wall */
+                extern Gfx *gevrHouseSliceDraw(Gfx *gdl);
+                DL = gevrHouseSliceDraw(DL);
+            }
+#endif
+#ifdef GEVR
+            {
                 extern Gfx *gevrDlightEndView(Gfx *gdl);
                 DL = gevrDlightEndView(DL);
             }

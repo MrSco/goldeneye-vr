@@ -21,7 +21,14 @@ s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpaw
 /* bondview2.c, Bond is the head: the headset's spot in the house, world cm; 0 when this
  * is no Your House round or the head is unknown */
 s32 gevrHouseHeadWorld(f32 out[3]);
-/* lv.c, every game tick: the GEVR_HOUSE_WALK test (a guard sent across the house) */
+/* gevr_horde.c, a guard spawned at a house pad: a window's breaks as he climbs in */
+void gevrHouseGuardCameIn(s32 pad);
+/* the pad inside a window guards climb in by (bosses come in by doors and breaches) */
+s32 gevrHouseWindowPad(s32 pad);
+/* a spawn pad on a breach not yet blown open: no guard comes in by it */
+s32 gevrHouseSpawnPadShut(s32 pad);
+/* lv.c, every game tick: the wave's breaches blown open (gevr_house_breach.h), and the
+ * GEVR_HOUSE_WALK test (a guard sent across the house) */
 void gevrHouseTestTick(s32 ticks);
 
 /* Marks on the real house (gevr_house_decal.h), in a Your House round's level. The nearest
@@ -35,6 +42,10 @@ void gevrHouseMarkAt(const f32 pos[3], const f32 normal[3], f32 w, f32 h, s32 ki
 s32 gevrHouseMarkCount(void);
 /* explosion.c explosionScorchTick: a blast's scorch on the house's floor under pos; 0 if none */
 s32 gevrHouseScorch(const struct coord3d *pos, f32 size);
+/* gevr_house_slice.c: the level's doorways the breaches show (at the setup), and the rooms
+ * past them drawn behind each breach blown open (lv.c, after bgLevelRender) */
+void gevrHouseSliceSetup(void);
+Gfx *gevrHouseSliceDraw(Gfx *gdl);
 /* lv.c, before the level: the see-through surfaces (clear, depth written) */
 Gfx *gevrHouseOccludeDepth(Gfx *gdl);
 /* lv.c, after the world: the marks on the house */

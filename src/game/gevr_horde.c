@@ -162,6 +162,12 @@ static struct {
 } s_intro;
 
 const HordeState *gevrHordeState(void) { return &s_state; }
+/* the wave, and whether it is being fought (gevr_house_setup.c opens its breaches) */
+u32 gevrHordeWaveNow(s32 *active)
+{
+    *active=netHordeActive() && s_state.phase==HORDE_WAVE;
+    return s_state.wave;
+}
 
 /* give_cur_player_ammo sets the pool; Horde's grants add to it, as the
  * game's own pickups do (propobj.c). */
@@ -960,9 +966,15 @@ static s32 hordeSpawn(void)
 static s32 hordeSpawnFrom(const s32 *spawn,s32 count)
 {
     unsigned first=hordeRandom(&s_state)%count;
+    /* the house: a boss comes in by a door or a blown breach, not a window */
+    const s32 boss_next=hordeEnemyKind(s_state.wave,s_state.next_id,hordeWaveSpawned(&s_state),
+        s_state.players?s_state.players:1)==HORDE_ENEMY_BOSS;
     for (s32 n=0;n<count;n++) {
         PadRecord *pad=&g_CurrentSetup.pads[spawn[(first+n)%count]];
         s32 safe=TRUE, reachable=FALSE;
+        /* the house's breaches stay walls until the wave blows them open */
+        if (s_house && gevrHouseSpawnPadShut(spawn[(first+n)%count])) continue;
+        if (s_house && boss_next && gevrHouseWindowPad(spawn[(first+n)%count])) continue;
         waypoint *from=chrlvStanPathRelated(&pad->pos,pad->stan);
         for (s32 p=0;p<4 && safe;p++) if(netLobbySlotConnected(p) && !netPlayerIsSpectator(p)
             && g_playerPointers[p] && g_playerPointers[p]->prop && !gevrCoopDowned(p)) {
@@ -1023,9 +1035,11 @@ static s32 hordeSpawnFrom(const s32 *spawn,s32 count)
         gevrHordeDecorateGuard(chr,body);
         if (!s_state.next_id || s_state.next_id==GEVR_ALLY_HORDE_ID) s_state.next_id=1;
         gevrCoopChrSpawned(chr,ai,0); /* announce only the fully configured guard */
+        if (s_house) gevrHouseGuardCameIn(spawn[(first+n)%count]);
         /* alive counts him once hordeSpawned runs */
-        sysLogPrintf(LOG_NOTE,"horde: wave %u guard at pad %d (room %d), %u alive",
-            s_state.wave,spawn[(first+n)%count],pad->stan?(s32)pad->stan->room:-1,s_state.alive+1);
+        sysLogPrintf(LOG_NOTE,"horde: wave %u guard at pad %d (room %d), %u alive%s",
+            s_state.wave,spawn[(first+n)%count],pad->stan?(s32)pad->stan->room:-1,s_state.alive+1,
+            kind==HORDE_ENEMY_BOSS?", a boss":"");
         return TRUE;
     }
     return FALSE;

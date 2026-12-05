@@ -2,6 +2,7 @@
  * The house in the level being loaded: see port/include/gevr_house_level.h.
  */
 #include "gevr_house_level.h"
+#include "gevr_house_breach.h"
 #include "gevr_stage.h"
 #include "system.h"
 
@@ -23,6 +24,9 @@ static int s_floorCount;
 static size_t *s_tileOffsets;
 static uint8_t *s_stan;
 static GevrHousePads s_pads;
+/* the breaches (gevr_house_breach.h): openings s_breachFirst.. of s_chosen, s_breachOpen open */
+static int s_breachFirst, s_breachCount, s_breachOpen;
+static unsigned s_breachRevision;
 
 void gevrHouseLevelChoose(const GevrHouse *h)
 {
@@ -43,6 +47,8 @@ static void levelForget(void)
     gevrHousePadsFree(&s_pads);
     s_stan = NULL;
     s_loaded = 0;
+    s_breachOpen = 0;
+    s_breachRevision++;
 }
 
 /* --house <file>: the PC build's scan (tests, flat play); read once */
@@ -137,6 +143,23 @@ size_t gevrHouseLevelStan(uint8_t *data, size_t size, size_t capacity)
                      s_bgRooms, info.maxRoom);
         return size;
     }
+    /* a Your House round: where the guards blow their way in (GEVR_HOUSE_BREACHES: the PC tests
+     * outside Horde); added once to this load's copy, all closed */
+    s_breachFirst = s_chosen.openingCount;
+    s_breachCount = 0;
+    for (f = 0; f < s_chosen.openingCount; f++)
+        if (s_chosen.openings[f].kind == GEVR_HOUSE_BREACH) { s_breachFirst = f; break; }
+    if (s_breachFirst < s_chosen.openingCount) {
+        s_breachCount = s_chosen.openingCount - s_breachFirst;
+        for (f = s_breachFirst; f < s_chosen.openingCount; f++) s_chosen.openings[f].closed = 1;
+    } else if (netRoundHouse() || getenv("GEVR_HOUSE_BREACHES")) {
+        s_breachCount = gevrHouseBreachSites(&s_chosen, GEVR_HOUSE_BREACH_MAX);
+    }
+    for (f = s_breachFirst; f < s_breachFirst + s_breachCount; f++) {
+        const GevrHouseOpening *o = &s_chosen.openings[f];
+        sysLogPrintf(LOG_NOTE, "house: breach %d (opening %d) in room %d at %.2f %.2f, %.2f m high",
+                     f - s_breachFirst, f, o->room, 0.5f * (o->x0 + o->x1), 0.5f * (o->z0 + o->z1), o->y1 - o->y0);
+    }
     s_floorCount = gevrHouseFloorLevels(&s_chosen, s_levels, GEVR_HOUSE_MAX_ROOMS);
     for (f = 0; f < s_floorCount; f++) {
         if (gevrHouseTilesBuild(&s_floors[f], &s_chosen, s_levels[f]) != 0) memset(&s_floors[f], 0, sizeof(s_floors[f]));
@@ -176,6 +199,30 @@ int gevrHouseLevelIsRoom(int room)
     return s_loaded && room >= s_place.firstRoom && room < s_place.firstRoom + s_place.rooms;
 }
 const GevrHouse *gevrHouseLevelHouse(void) { return s_loaded ? &s_chosen : NULL; }
+
+int gevrHouseLevelBreachCount(void) { return s_loaded ? s_breachCount : 0; }
+int gevrHouseLevelBreachesOpen(void) { return s_loaded ? s_breachOpen : 0; }
+int gevrHouseLevelBreachOpening(int i)
+{
+    return s_loaded && i >= 0 && i < s_breachCount ? s_breachFirst + i : -1;
+}
+int gevrHouseLevelBreachOpenTo(int n)
+{
+    int opened = -1;
+    if (!s_loaded) return -1;
+    if (n > s_breachCount) n = s_breachCount;
+    while (s_breachOpen < n) {
+        opened = s_breachFirst + s_breachOpen++;
+        s_chosen.openings[opened].closed = 0;
+        s_breachRevision++;
+    }
+    return opened;
+}
+int gevrHouseLevelOpeningClosed(int opening)
+{
+    return s_loaded && opening >= 0 && opening < s_chosen.openingCount && s_chosen.openings[opening].closed;
+}
+unsigned gevrHouseLevelBreachRevision(void) { return s_breachRevision; }
 const GevrHouseStanPlace *gevrHouseLevelPlace(void) { return s_loaded ? &s_place : NULL; }
 int gevrHouseLevelFloors(void) { return s_loaded ? s_floorCount : 0; }
 const GevrHouseTiles *gevrHouseLevelFloor(int floor)

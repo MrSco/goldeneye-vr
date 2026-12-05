@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include "gevr_house_level.h"
+#include "gevr_house_breach.h"
 #include "gevr_house_occlude.h"
 #include "gevr_house_decal.h"
 #include "gevr_static_mesh.h"
@@ -27,6 +28,7 @@
 #include "image_bank.h"
 #include "othermodemicrocode.h"
 #include "random.h"
+#include "glass.h"
 
 static s32 s_firstPad = -1, s_firstWay = -1, s_count;
 /* the furniture objects in the setup's prop stream, and whether they were logged */
@@ -160,6 +162,21 @@ extern int vr_mr_house_holes(void);   /* vr_mr.cpp: a house round over passthrou
 static GevrHouseDecals s_decals;
 static Vtx s_decalVtx[GEVR_HOUSE_DECALS][4];
 extern s_impacttype g_ImpactTypes[];   /* explosion.c */
+
+/* a list replaced by a breach blowing open: the frames already built (and the in-between
+ * frames' replays) still draw it, so it goes a few ticks later */
+typedef struct HouseOccOld { GevrStaticMesh *mesh; Gfx *wrap, *dl; Vtx *vtx; float *ray; s32 ticks; } HouseOccOld;
+static HouseOccOld s_occOld[4];
+
+static void houseOccOldFree(HouseOccOld *o)
+{
+    gevrStaticMeshFree(o->mesh);
+    free(o->wrap);
+    free(o->vtx);
+    free(o->dl);
+    free(o->ray);
+    memset(o, 0, sizeof(*o));
+}
 
 static void houseFreeOccluders(void)
 {
@@ -439,6 +456,169 @@ Gfx *gevrHouseOccludeDraw(Gfx *gdl)
 
 /* chrprop.c: the furniture boxes stand in for the real furniture as solid objects; over
  * passthrough the real furniture is seen instead, so they are not drawn */
+/* ---- windows (gevr_house_breach.h gevrHouseWindowEntrance): guards climb in ---- */
+#define HOUSE_WINDOWS_MAX 16
+typedef struct HouseWindow { s32 pad, opening, broken; } HouseWindow;
+static HouseWindow s_windows[HOUSE_WINDOWS_MAX];
+static s32 s_windowCount;
+
+/* GoldenEye's own glass shatter (glass.c, as a shot glass prop breaks) over the real window */
+static void houseWindowBreak(s32 opening)
+{
+    const GevrHouse *h = gevrHouseLevelHouse();
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    const GevrHouseOpening *o;
+    float a[3], w[3];
+    coord3d pos, xa, ya, za;
+    f32 len;
+    if (!h || !pl || opening < 0 || opening >= h->openingCount) return;
+    o = &h->openings[opening];
+    a[0] = o->x0; a[1] = o->y0; a[2] = o->z0;
+    gevrHouseToWorld(pl, a, w);
+    pos.x = w[0]; pos.y = w[1]; pos.z = w[2];
+    len = sqrtf((o->x1 - o->x0) * (o->x1 - o->x0) + (o->z1 - o->z0) * (o->z1 - o->z0));
+    xa.x = (o->x1 - o->x0) / len; xa.y = 0.0f; xa.z = (o->z1 - o->z0) / len;
+    ya.x = 0.0f; ya.y = 1.0f; ya.z = 0.0f;
+    za.x = -xa.z; za.y = 0.0f; za.z = xa.x;
+    sub_GAME_7F0A1DA0(&pos, &xa, &ya, &za, 0.0f, len * 100.0f, 0.0f, (o->y1 - o->y0) * 100.0f, -1.0f, 1.0f);
+    sysLogPrintf(LOG_NOTE, "house: a guard breaks the window (opening %d) in room %d", opening, o->room);
+}
+
+s32 gevrHouseWindowPad(s32 pad)
+{
+    s32 i;
+    for (i = 0; i < s_windowCount; i++) if (s_windows[i].pad == pad) return 1;
+    return 0;
+}
+
+void gevrHouseGuardCameIn(s32 pad)
+{
+    s32 i;
+    for (i = 0; i < s_windowCount; i++) {
+        if (s_windows[i].pad != pad) continue;
+        if (!s_windows[i].broken) houseWindowBreak(s_windows[i].opening);
+        s_windows[i].broken = 1;   /* broken for the run: the next come in quietly */
+        return;
+    }
+}
+
+/* ---- breaches (gevr_house_breach.h): the walls the guards blow their way through ---- */
+
+static unsigned s_occBreachRevision;
+
+/* the see-through surfaces again, less the breaches blown open; the old list goes a few
+ * ticks later */
+static void houseRebuildOccluders(void)
+{
+    s32 i, slot = 0;
+    for (i = 0; i < 4; i++) if (!s_occOld[i].dl && !s_occOld[i].ray) { slot = i; break; }
+    if (s_occOld[slot].dl || s_occOld[slot].ray) houseOccOldFree(&s_occOld[slot]);
+    s_occOld[slot].mesh = s_occMesh;
+    s_occOld[slot].wrap = s_occWrap;
+    s_occOld[slot].dl = s_occDl;
+    s_occOld[slot].vtx = s_occVtx;
+    s_occOld[slot].ray = s_occRay;
+    s_occOld[slot].ticks = 30;
+    s_occMesh = NULL;
+    s_occWrap = NULL;
+    s_occDl = NULL;
+    s_occVtx = NULL;
+    s_occRay = NULL;
+    s_occTris = 0;
+    houseBuildOccluders();
+}
+
+/* the entrance pad on an opening (house pad index), or -1 */
+static s32 houseOpeningPad(s32 opening)
+{
+    const GevrHousePads *hp = gevrHouseLevelPads();
+    s32 i;
+    for (i = 0; hp && i < hp->count && i < s_count; i++)
+        if (hp->pads[i].kind == GEVR_PAD_ENTRANCE && hp->pads[i].opening == opening) return i;
+    return -1;
+}
+
+extern bool netIsHost(void);
+
+/* a breach blown open: the blast outside the wall (the host's, which is sent to the others
+ * as the world's blasts are), scorches either side of the hole */
+static void houseBreachBlast(s32 opening)
+{
+    static const u8 scorch[4] = { 0x10, 0x10, 0x10, 0xe0 };
+    const GevrHouse *h = gevrHouseLevelHouse();
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    const GevrHouseOpening *o;
+    float mid[3], out[2], p[3], w[3];
+    f32 n[3];
+    s32 pad, side;
+    if (!h || !pl || opening < 0 || opening >= h->openingCount) return;
+    o = &h->openings[opening];
+    gevrHouseOpeningFrame(h, opening, mid, out);
+    pad = houseOpeningPad(opening);
+    sysLogPrintf(LOG_NOTE, "house: breach (opening %d) blown open in room %d at %.2f %.2f", opening, o->room, mid[0], mid[2]);
+    if (pad >= 0 && netIsHost()) {
+        PadRecord *pr = &g_CurrentSetup.pads[s_firstPad + pad];
+        coord3d pos;
+        u8 rooms[2];
+        p[0] = mid[0] + out[0] * 0.5f; p[1] = mid[1] + 1.0f; p[2] = mid[2] + out[1] * 0.5f;
+        gevrHouseToWorld(pl, p, w);
+        pos.x = w[0]; pos.y = w[1]; pos.z = w[2];
+        rooms[0] = pr->stan ? (u8)pr->stan->room : 0;
+        rooms[1] = 255;
+        if (pr->stan) explosionCreate(NULL, &pos, pr->stan, EXPLOSION_MEDIUM2, 0, get_cur_playernum(), rooms, 0);
+    }
+    /* the scorch either side of the hole, on the room's face of the wall */
+    n[0] = -out[0]; n[1] = 0.0f; n[2] = -out[1];
+    for (side = -1; side <= 1; side += 2) {
+        const float ex = o->x1 - o->x0, ez = o->z1 - o->z0, len = sqrtf(ex * ex + ez * ez);
+        const float along = side * (0.5f * len + 0.25f);
+        u8 rgba[4];
+        p[0] = mid[0] + ex / len * along - out[0] * 0.01f;
+        p[1] = mid[1] + 0.5f * (o->y1 - o->y0);
+        p[2] = mid[2] + ez / len * along - out[1] * 0.01f;
+        gevrHouseToWorld(pl, p, w);
+        memcpy(rgba, scorch, sizeof(rgba));
+        gevrHouseMarkAt(w, n, 45.0f, 0.55f * (o->y1 - o->y0) * 100.0f, GEVR_HOUSE_MARK_SCORCH, 0, rgba);
+    }
+}
+
+extern u32 gevrHordeWaveNow(s32 *active);   /* gevr_horde.c: the wave, and whether it is being fought */
+
+/* every tick: the wave's breaches blown open; the surfaces built again when one opens */
+static void houseBreachTick(s32 ticks)
+{
+    const s32 count = gevrHouseLevelBreachCount();
+    s32 i;
+    for (i = 0; i < 4; i++)
+        if ((s_occOld[i].dl || s_occOld[i].ray) && (s_occOld[i].ticks -= ticks) <= 0) houseOccOldFree(&s_occOld[i]);
+    if (count > 0 && (gevrHouseRoundLive() || getenv("GEVR_HOUSE_BREACHES"))) {
+        s32 active = 0;
+        const u32 wave = gevrHordeWaveNow(&active);
+        /* GEVR_HOUSE_BREACHES=<n> (PC tests, outside Horde): the first n blown open once Bond
+         * is in play */
+        const s32 want = !gevrHouseRoundLive() ? (g_CameraMode == CAMERAMODE_FP ? atoi(getenv("GEVR_HOUSE_BREACHES")) : 0)
+                       : active ? gevrHouseBreachesForWave(wave, count) : gevrHouseLevelBreachesOpen();
+        if (want > gevrHouseLevelBreachesOpen()) {
+            /* one a tick, each with its blast */
+            const s32 opened = gevrHouseLevelBreachOpenTo(gevrHouseLevelBreachesOpen() + 1);
+            if (opened >= 0) houseBreachBlast(opened);
+        }
+    }
+    if (s_occBreachRevision != gevrHouseLevelBreachRevision()) {
+        const s32 had = s_occDl != NULL || s_occRay != NULL;
+        s_occBreachRevision = gevrHouseLevelBreachRevision();
+        if (had) houseRebuildOccluders();
+    }
+}
+
+s32 gevrHouseSpawnPadShut(s32 pad)
+{
+    const GevrHousePads *hp = gevrHouseLevelPads();
+    const s32 i = pad - s_firstPad;
+    if (!hp || s_firstPad < 0 || i < 0 || i >= s_count || i >= hp->count) return 0;
+    return hp->pads[i].opening >= 0 && gevrHouseLevelOpeningClosed(hp->pads[i].opening);
+}
+
 s32 gevrHouseHidesProp(PropRecord *prop)
 {
     const u8 *obj;
@@ -462,6 +642,7 @@ void gevrHouseSetupLevel(void)
     s_furniture = NULL;
     s_furnitureCount = 0;
     houseFreeOccluders();
+    for (n = 0; n < 4; n++) houseOccOldFree(&s_occOld[n]);
     gevrHouseDecalsClear(&s_decals);   /* a run's marks last until the level loads again */
     if (!hp || !pl || hp->count <= 0) return;
     n = hp->count;
@@ -521,7 +702,11 @@ void gevrHouseSetupLevel(void)
     sysLogPrintf(LOG_NOTE, "house: %d pads (from %d) and %d links in the setup, %d level waypoints kept",
                  n, oldPads, hp->linkCount / 2, oldWays);
     houseSetupFurniture(pl);
+    for (i = 0; i < gevrHouseLevelBreachCount(); i++)
+        sysLogPrintf(LOG_NOTE, "house: breach %d on pad %d", i, s_firstPad + houseOpeningPad(gevrHouseLevelBreachOpening(i)));
     if (gevrHouseRoundLive() || getenv("GEVR_HOUSE_HOLES")) houseBuildOccluders();
+    s_occBreachRevision = gevrHouseLevelBreachRevision();
+    gevrHouseSliceSetup();
 }
 
 /* Bond is the head (bondview2.c): where the headset is, in the house's world cm. The
@@ -569,14 +754,71 @@ s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpaw
     for (kind = GEVR_PAD_ENTRANCE; kind >= GEVR_PAD_DOOR && !spawns; kind--)
         for (i = 0; i < hp->count && spawns < maxSpawn; i++)
             if (hp->pads[i].kind == kind) spawnPads[spawns++] = s_firstPad + i;
-    /* the start (the first floor pad): the one farthest from every way in, so the guards
-     * walk in rather than crowd a door beside Bond; in VR he is where the player stands */
+    /* and the windows (step 5): the floor pad just inside each one a guard can climb in by;
+     * the glass breaks when one does (gevrHouseGuardCameIn) */
+    s_windowCount = 0;
+    {
+        const GevrHouse *h = gevrHouseLevelHouse();
+        s32 o;
+        for (o = 0; h && o < h->openingCount && spawns < maxSpawn && s_windowCount < HOUSE_WINDOWS_MAX; o++) {
+            float mid[3], out[2], in[2], bestD = 1.5f * 1.5f;
+            s32 best = -1;
+            if (!gevrHouseWindowEntrance(h, o)) continue;
+            gevrHouseOpeningFrame(h, o, mid, out);
+            in[0] = mid[0] - out[0] * 0.7f;
+            in[1] = mid[2] - out[1] * 0.7f;
+            for (i = 0; i < hp->count && i < s_count; i++) {
+                const GevrHousePad *p = &hp->pads[i];
+                const float dx = p->x - in[0], dz = p->z - in[1];
+                if (p->kind != GEVR_PAD_FLOOR || fabsf(p->y - mid[1]) > 0.5f || dx * dx + dz * dz >= bestD) continue;
+                bestD = dx * dx + dz * dz;
+                best = i;
+            }
+            if (best < 0) continue;
+            s_windows[s_windowCount].pad = s_firstPad + best;
+            s_windows[s_windowCount].opening = o;
+            s_windows[s_windowCount].broken = 0;
+            s_windowCount++;
+            spawnPads[spawns++] = s_firstPad + best;
+            sysLogPrintf(LOG_NOTE, "house: window (opening %d) in room %d: guards climb in at pad %d", o, h->openings[o].room, s_firstPad + best);
+        }
+    }
+    /* the start (the first floor pad): in the part of the house the most ways in reach (not
+     * a room cut off upstairs with one), the pad there farthest from every way in, so the
+     * guards walk in rather than crowd a door beside Bond; in VR he is where the player stands */
     if (floors > 1 && spawns > 0) {
-        s32 best = 0, f, s;
+        s32 best = 0, f, s, bestPart = -1, bestWays = -1;
         float bestNear = -1.0f;
+        s32 *part = (s32 *)malloc(sizeof(s32) * (size_t)hp->count);
+        s32 *queue = (s32 *)malloc(sizeof(s32) * (size_t)hp->count);
+        if (part && queue) {
+            s32 parts = 0, i2, head, tail;
+            for (i2 = 0; i2 < hp->count; i2++) part[i2] = -1;
+            for (i2 = 0; i2 < hp->count; i2++) {
+                if (part[i2] >= 0) continue;
+                head = tail = 0;
+                queue[tail++] = i2;
+                part[i2] = parts;
+                while (head < tail) {
+                    const GevrHousePad *at = &hp->pads[queue[head++]];
+                    s32 l;
+                    for (l = 0; l < at->count; l++) {
+                        const s32 to = hp->links[at->first + l];
+                        if (to >= 0 && to < hp->count && part[to] < 0) { part[to] = parts; queue[tail++] = to; }
+                    }
+                }
+                parts++;
+            }
+            for (i2 = 0; i2 < parts; i2++) {
+                s32 ways = 0;
+                for (s = 0; s < spawns; s++) ways += part[spawnPads[s] - s_firstPad] == i2;
+                if (ways > bestWays) { bestWays = ways; bestPart = i2; }
+            }
+        }
         for (f = 0; f < floors; f++) {
             const GevrHousePad *a = &hp->pads[floorPads[f] - s_firstPad];
             float nearest = 1e30f;
+            if (bestPart >= 0 && part[floorPads[f] - s_firstPad] != bestPart) continue;
             for (s = 0; s < spawns; s++) {
                 const GevrHousePad *b = &hp->pads[spawnPads[s] - s_firstPad];
                 float dx = a->x - b->x, dy = a->y - b->y, dz = a->z - b->z;
@@ -585,6 +827,8 @@ s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpaw
             }
             if (nearest > bestNear) { bestNear = nearest; best = f; }
         }
+        free(part);
+        free(queue);
         s = floorPads[0]; floorPads[0] = floorPads[best]; floorPads[best] = s;
     }
     /* in VR Bond is where the player stands (bondview2.c gevrHouseHeadSeat): the start is
@@ -719,6 +963,7 @@ static void houseTestStand(s32 ticks, const GevrHouseStanPlace *pl)
 
 void gevrHouseTestTick(s32 ticks)
 {
+    houseBreachTick(ticks);
     houseTestStand(ticks, gevrHouseLevelPlace());
     static s32 envRead, from = -1, to = -1;
     const GevrHouseStanPlace *pl = gevrHouseLevelPlace();

@@ -32,7 +32,8 @@ extern "C" {
 enum {
     GEVR_HOUSE_DOOR   = 0,   /* DOOR_FRAME: people (and guards) walk through */
     GEVR_HOUSE_WINDOW = 1,   /* WINDOW_FRAME: shots and window entrances only */
-    GEVR_HOUSE_GAP    = 2    /* OPENING: an open doorway with no frame */
+    GEVR_HOUSE_GAP    = 2,   /* OPENING: an open doorway with no frame */
+    GEVR_HOUSE_BREACH = 3    /* not scanned: where guards blow a way in (gevr_house_breach.h) */
 };
 
 typedef struct GevrHouseRoom {
@@ -51,8 +52,9 @@ typedef struct GevrHouseWall {
 
 typedef struct GevrHouseOpening {
     int   room;
-    int   kind;              /* GEVR_HOUSE_DOOR, _WINDOW or _GAP */
+    int   kind;              /* GEVR_HOUSE_DOOR, _WINDOW, _GAP or _BREACH */
     float x0, z0, x1, z1, y0, y1;
+    int   closed;            /* a breach not yet blown open: the wall still stands there */
 } GevrHouseOpening;
 
 /* furniture: a box turned by yaw about +Y, half sizes hx (along its x) and hz */
