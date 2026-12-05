@@ -11,6 +11,8 @@ games and is refused their join):
      lets the watcher in (as the web page's Spectate did).
   3. FACE's Character row: Player 2 chosen, Character stepped: Guest2Chr saved (the
      launcher's guest table's), the seat's config handed on for their join.
+  5. Host a Game's Favorites page (the launcher's): each map, then each weapon set, A marks
+     one for Shuffle and Playlist, More to the next page; saved (MpFavStages, MpFavSets).
   7. Open Games pages its list (More, 16 games a page): forty games, the 33rd watched.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them. Nothing goes
 online (127.0.0.1, GEVR_TEST_LOOPBACK).
@@ -168,6 +170,28 @@ def guest_character(build, rom, folder):
     return "player 2's character chosen on FACE and saved"
 
 
+def favorites(build, rom, folder):
+    """5. Host a Game's Favorites: a map marked on its first page, a weapon set on the next"""
+    host, fav = 448, 747   # the main sheet's Host a Game; the Host page's seventh row, Favorites (deathmatch)
+    lines = TO_FOLDER + [f'21000 mouse 300 {host}', f'21300 mouse 301 {host + 1}', '22000 pad a 100',
+                         f'23000 mouse 300 {fav}', f'23300 mouse 301 {fav + 1}', '24000 pad a 100',
+                         # the pointer on the page's seventh row (the seventh map): A marks it
+                         '25500 pad a 100']
+    # up seven: past the first map to the page's last row, More; A: page 2 on its first item;
+    # up: More again, A: page 3 (the 33 maps' last, then the weapon sets); down: the first set, A
+    lines += [f'{26500 + 400 * k} pad dpup 100' for k in range(7)] + ['29500 pad a 100', '30500 pad dpup 100',
+                                                                       '31300 pad a 100', '32300 pad dpdown 100',
+                                                                       '33000 pad a 100', '34500 quit']
+    code, log = run(build, rom, folder, script(lines), {'goldeneye-vr.ini': '[VR]\nFrameRate=60\nMpMode=0\n'})
+    vr = own(folder, 'vr_debug.txt')
+    marked = re.findall(r'favorites: (map|weapon set) (.+) on', vr)
+    assert [k for k, _ in marked] == ['map', 'weapon set'], f'not a map then a weapon set marked (exit {code}): {marked}'
+    ini = own(folder, 'goldeneye-vr.ini')
+    assert re.search(r'^MpFavStages=64$', ini, re.M), 'the seventh map not saved: ' + ' '.join(re.findall(r'MpFav\w+=\d+', ini))
+    assert re.search(r'^MpFavSets=1$', ini, re.M), 'the first weapon set not saved'
+    return f'marked {marked[0][1]} and {marked[1][1]} before hosting, both saved'
+
+
 def paging(build, rom, folder, lobby):
     """7. forty open games: More pages through them, the 33rd watched from page 3"""
     start([game(f'GAME{k:04d}') for k in range(1, 41)])
@@ -208,6 +232,7 @@ def main():
         check('1', filters, build, rom, temp / 'filters', lobby)
         check('2', watch_vr_only, build, rom, temp / 'vronly', lobby)
         check('3', guest_character, build, rom, temp / 'guestchr')
+        check('5', favorites, build, rom, temp / 'favorites')
         check('7', paging, build, rom, temp / 'paging', lobby)
     finally:
         server.shutdown()
