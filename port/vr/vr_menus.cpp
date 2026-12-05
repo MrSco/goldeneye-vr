@@ -1806,11 +1806,18 @@ static std::string gevrLobbyDevicesCommand(void)
 }
 
 /* list|version|inputClass[|1]: a VR player who chose "Hide games with flat
- * players" asks the service to leave them out. */
+ * players" asks the service to leave them out. A flat player asks with no class
+ * (255, as an older client): the VR-only games come too, listed to watch only
+ * (gevrOnlineGameGet), as the web page's list had them. */
 static bool gevrLocalPlaysVr(void) { return gevrNetLocalInputClass() == 0; }   // NET_INPUT_VR
+static bool gevrLocalPlaysFlat(void)
+{
+    const int c = gevrNetLocalInputClass();
+    return c == NET_INPUT_MOUSE || c == NET_INPUT_PAD || c == NET_INPUT_TOUCH;
+}
 static std::string gevrLobbyListCommand(void)
 {
-    return "list|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField() +
+    return "list|" + std::to_string(GEVR_NET_VERSION) + (gevrLocalPlaysFlat() ? "|255" : gevrInputClassField()) +
            (gevrLocalPlaysVr() && VrMpHideFlat ? "|1|" : "|0|") + gevrLobbyTransport();
 }
 
@@ -1820,9 +1827,9 @@ static std::string gevrLobbyQuickPlayCommand(void)
            (gevrLocalPlaysVr() && VrMpHideFlat ? "|1|" : "|0|") + std::to_string(VrCampaign) + "|" + gevrLobbyTransport();
 }
 
-/* The same rules for a LAN game, which the lobby service never sees: a flat
- * player is not shown a "VR players only" game, and a VR player who chose to
- * is not shown one with flat players (flat 0xFF: an older host did not say). */
+/* The same rules for a LAN game, which the lobby service never sees: a VR player
+ * who chose to is not shown one with flat players (flat 0xFF: an older host did not
+ * say). A flat player is shown a "VR players only" game to watch only, as online. */
 /* The reload rules, a listed game's (online or LAN): a "Hand reload only" game is not
  * shown to a player who reloads with the button (it would turn them away), and a player
  * who chose "Hide games with button reload" is not shown one where someone does (button
@@ -1837,7 +1844,7 @@ static bool gevrReloadListed(bool handOnly, int button)
 
 static bool gevrLanGameListed(bool vrOnly, int flat, bool handOnly = false, int button = -1)
 {
-    if (vrOnly && !gevrLocalPlaysVr() && gevrNetLocalInputClass() != 0xFF) return false;
+    (void)vrOnly;   // listed to a flat player too, to watch (gevrOnlineLanGet)
     if (gevrLocalPlaysVr() && VrMpHideFlat && flat > 0 && flat != 0xFF) return false;
     return gevrReloadListed(handOnly, button);
 }
@@ -2380,7 +2387,10 @@ static void gevrMpJoinCode(const std::string &code, bool spectate, const std::st
     s_mp.onlineMessage = message;
     s_onlineLookingUp = true;
     s_onlineJoinCode = code;
-    gevrJavaCommand("lobbyCommand", ("join|" + code + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
+    // a watcher never plays: no class (255), so the service lets a flat one watch a VR-only
+    // game (it refuses a flat player's join to one; the host's own check is for players)
+    gevrJavaCommand("lobbyCommand", ("join|" + code + "|" + std::to_string(GEVR_NET_VERSION) +
+                                     (spectate ? std::string("|255") : gevrInputClassField())).c_str());
 }
 
 static void gevrMpQuickPlay()
@@ -2662,7 +2672,9 @@ extern "C" int gevrOnlineGameGet(int i, GevrOnlineGame *out)
     out->otherCampaign = same ? -1 : game.campaign;
     out->canSwitch = !same && game.campaign >= 0 && game.campaign < GEVR_CAMPAIGN_COUNT &&
                      s_campaignInstalled[game.campaign] && gevrCampaignCoop(game.campaign);
-    out->canJoin = (same || out->canSwitch) && game.maxPlayers - game.players >= localNeed;
+    // VR players only, and this player plays flat: listed to watch (the host takes a watcher)
+    out->watchOnly = game.vrOnly && gevrLocalPlaysFlat();
+    out->canJoin = (same || out->canSwitch) && game.maxPlayers - game.players >= localNeed && !out->watchOnly;
     out->canWatch = (same || out->canSwitch) && game.maxPlayers - game.players >= 1;
     return 1;
 }
@@ -2774,7 +2786,8 @@ extern "C" int gevrOnlineLanGet(int i, GevrOnlineGame *out)
     out->players = srv.player_count;
     out->maxPlayers = srv.max_players;
     out->otherCampaign = -1;   // a beacon does not say: a join of another campaign's game is turned away by the host
-    out->canJoin = srv.joinable && srv.max_players - srv.player_count >= gevrLocalNeed();
+    out->watchOnly = srv.vr_only && gevrLocalPlaysFlat();
+    out->canJoin = srv.joinable && srv.max_players - srv.player_count >= gevrLocalNeed() && !out->watchOnly;
     out->canWatch = srv.joinable && srv.max_players - srv.player_count >= 1;
     return 1;
 }

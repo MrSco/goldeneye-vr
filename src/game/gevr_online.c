@@ -556,7 +556,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 char value[48];
 
                 if (!gevrOnlineGameGet(i, &g)) continue;
-                snprintf(value, sizeof(value), "%d/%d %s", g.players, g.maxPlayers, g.where);
+                snprintf(value, sizeof(value), "%s%d/%d %s", g.watchOnly ? "Watch only, " : "", g.players, g.maxPlayers, g.where);
                 add(rows, &n, i, g.name, value, !g.canJoin && !g.canWatch, 0);
             }
             add(rows, &n, ROW_REFRESH, "Refresh", NULL, 0, 0);
@@ -586,7 +586,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 char value[48];
 
                 if (!gevrOnlineLanGet(i, &g)) continue;
-                snprintf(value, sizeof(value), "%d/%d %s", g.players, g.maxPlayers, g.where);
+                snprintf(value, sizeof(value), "%s%d/%d %s", g.watchOnly ? "Watch only, " : "", g.players, g.maxPlayers, g.where);
                 add(rows, &n, ROW_LANGAME + i, g.name, value, !g.canJoin && !g.canWatch, 0);
             }
             *start = "WATCH";
@@ -899,7 +899,9 @@ static void onlineChoose(const OnlineRow *r)
             {
                 GevrOnlineGame g;
 
-                if (gevrOnlineGameGet(r->id, &g) && g.canJoin) gevrOnlineJoinGame(r->id, 0);
+                if (!gevrOnlineGameGet(r->id, &g)) mpwatchPlayBeep();
+                else if (g.canJoin) gevrOnlineJoinGame(r->id, 0);
+                else if (g.watchOnly && g.canWatch) gevrOnlineJoinGame(r->id, 1);   /* VR players only: watched */
                 else mpwatchPlayBeep();
             }
             else if (r->id >= ROW_RECENT)
@@ -917,7 +919,9 @@ static void onlineChoose(const OnlineRow *r)
             {
                 GevrOnlineGame g;
 
-                if (gevrOnlineLanGet(r->id - ROW_LANGAME, &g) && g.canJoin) gevrOnlineLanJoin(r->id - ROW_LANGAME, 0);
+                if (!gevrOnlineLanGet(r->id - ROW_LANGAME, &g)) mpwatchPlayBeep();
+                else if (g.canJoin) gevrOnlineLanJoin(r->id - ROW_LANGAME, 0);
+                else if (g.watchOnly && g.canWatch) gevrOnlineLanJoin(r->id - ROW_LANGAME, 1);
                 else mpwatchPlayBeep();
             }
             else
@@ -1407,6 +1411,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
             if (g.otherCampaign >= 0)
                 snprintf(info, sizeof(info), "%s", g.canSwitch ? "Another campaign's: A restarts into it and joins"
                                                                : "Another campaign's: add its ROM in Options > Mods");
+            else if (g.watchOnly) snprintf(info, sizeof(info), "VR players only. A or START: Watch");
             else snprintf(info, sizeof(info), "%s%s%s  A: Join  START: Watch", g.dedicated ? "Server. " : "", g.note,
                           g.note[0] ? "." : "");
         }
@@ -1419,7 +1424,9 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
     {
         GevrOnlineGame g;
 
-        if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.note[0])
+        if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.watchOnly)
+            snprintf(info, sizeof(info), "VR players only. A or START: Watch");
+        else if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.note[0])
             snprintf(info, sizeof(info), "%s.  A: Join  START: Watch", g.note[0] == ',' ? g.note + 2 : g.note);
     }
     if (s_sheet == ONLINE_PICK && cursor < count)

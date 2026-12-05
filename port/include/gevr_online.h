@@ -25,6 +25,7 @@ typedef struct {
     int canWatch;        /* room for a spectator, and this campaign */
     int otherCampaign;   /* another campaign's party: its GEVR_CAMPAIGN_* (Restart Game into it); -1 this one's */
     int canSwitch;       /* that campaign installed and online: a join restarts into it (gevrOnlineJoinGame) */
+    int watchOnly;       /* VR players only, and this player plays flat: listed to watch (A watches too) */
 } GevrOnlineGame;
 
 /* the last word from the service or a join ("Lobby online", "Finding a connection to host...") */

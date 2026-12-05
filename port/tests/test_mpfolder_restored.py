@@ -6,6 +6,9 @@ games and is refused their join):
   1. Open Games' "Hide Button Reload" row: a saved On hides a game where someone reloads
      with the button; the row turns it Off, the game shows, A joins it. LAN Games has the
      same rows; a VR player also gets "Hide Flat Players" (MpHideFlat) on both.
+  2. A flat player's Open Games lists a VR-only game (asked with no input class, 255),
+     marked to watch only; A watches it, the join sent with no class, so the service
+     lets the watcher in (as the web page's Spectate did).
 Needs a PC build and the ROM, found as test_split_playtest.py finds them. Nothing goes
 online (127.0.0.1, GEVR_TEST_LOOPBACK).
 """
@@ -131,6 +134,19 @@ def filters(build, rom, folder, lobby):
     return 'the saved filter shown and turned off, the game joined; the VR row and LAN Games have them'
 
 
+def watch_vr_only(build, rom, folder, lobby):
+    """2. a VR-only game on a flat PC: listed, A watches it, the join not refused"""
+    start([game('VRONLY01', vrOnly=True)])
+    lines = TO_LIST + ['25000 pad dpdown 100', '25500 pad dpdown 100', '26500 pad a 100', '31000 quit']
+    code, log = run(build, rom, folder, script(lines), env_extra=lobby)
+    lists = [r for r in FakeLobby.seen if r.startswith('GET /v1/lobbies?')]
+    assert lists and all('inputClass=255' in r for r in lists), f'the list asked as a flat player: {lists}'
+    assert 'online: watch VRONLY01' in log, f'A did not watch the VR-only game (exit {code}): {FakeLobby.seen}'
+    body = FakeLobby.bodies.get('/v1/lobbies/VRONLY01/joins')
+    assert body is not None and not FakeLobby.flat(body.get('inputClass')), f'the watch join sent a flat class: {body}'
+    return 'listed to a flat player, A watches it, the service lets the watcher in'
+
+
 def main():
     build, rom = find_build(), find_rom()
     if not build or not rom:
@@ -152,6 +168,7 @@ def main():
     server, lobby = fake_lobby()
     try:
         check('1', filters, build, rom, temp / 'filters', lobby)
+        check('2', watch_vr_only, build, rom, temp / 'vronly', lobby)
     finally:
         server.shutdown()
     if failed:
