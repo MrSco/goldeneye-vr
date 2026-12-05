@@ -191,6 +191,48 @@ static inline int netSndActionAt(const NetSndState *s, int team, const float pos
     return 0;
 }
 
+/*
+ * A player's held use button, on their own machine (gevr_snd.c): act what they
+ * may do where they stand (netSndActionAt, 0 nothing), held the button down,
+ * seq the state's event, dt_ms the frame. Let go, moved off or another act, it
+ * starts again (PD's uplink). Done, it is asked of the host (returned); asked,
+ * it waits for the state's event to change. One the host refused (its copy of
+ * them a little behind, still out of reach) changes nothing, so while the same
+ * hold goes on it is asked again every NET_SND_ASK_AGAIN_MS.
+ */
+#define NET_SND_ASK_AGAIN_MS 500u
+typedef struct {
+    uint8_t act;          /* NET_SND_ACT_*, 0 none */
+    uint8_t asked;        /* done and asked of the host: wait for its word */
+    uint16_t seq;         /* the state's event when asked */
+    uint32_t ms;          /* held this long */
+    uint32_t wait;        /* asked this long ago */
+} NetSndHold;
+
+static inline int netSndHoldStep(NetSndHold *h, int act, int held, uint16_t seq, uint32_t dt_ms) {
+    held = held && act != 0;
+    if (!held || h->act != act || (h->asked && h->seq != seq)) {
+        if (!held || h->act != act) h->ms = 0;
+        h->act = (uint8_t)(held ? act : 0);
+        h->asked = 0;
+        if (!held) return 0;
+    }
+    if (h->asked) {
+        h->wait += dt_ms;
+        if (h->wait < NET_SND_ASK_AGAIN_MS) return 0;
+        h->wait = 0;
+        return act;
+    }
+    const uint32_t need = act == NET_SND_ACT_PLANT ? NET_SND_PLANT_MS : NET_SND_DEFUSE_MS;
+    h->ms += dt_ms;
+    if (h->ms < need) return 0;
+    h->ms = need;
+    h->asked = 1;
+    h->seq = seq;
+    h->wait = 0;
+    return act;
+}
+
 /* A player's machine puts them back on their side once a round (gevr_snd.c): a round it has not
  * respawned them for, begun or already live (a machine that stalled through the round's first
  * seconds is sent its START and PLAY together, the later replacing the earlier before it ticks);

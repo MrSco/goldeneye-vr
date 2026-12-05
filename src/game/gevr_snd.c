@@ -140,14 +140,8 @@ static s32 s_drawn;                  /* the bomb's drawn line, once a round */
 static u16 s_seen_round[MAX_PLAYER_COUNT];   /* each owned slot's last round begun (its respawn) */
 static u16 s_blown;                  /* the round whose bomb went off here */
 
-/* the use button held: each owned slot's plant or defuse */
-static struct
-{
-    u8 act;          /* NET_SND_ACT_*, 0 none */
-    u8 asked;        /* done and asked of the host: wait for its word */
-    u16 seq;         /* the state's event when asked */
-    u32 ms;
-} s_hold[MAX_PLAYER_COUNT];
+/* the use button held: each owned slot's plant or defuse (net_snd.h netSndHoldStep) */
+static NetSndHold s_hold[MAX_PLAYER_COUNT];
 
 void gevrSndStageLoaded(void)
 {
@@ -265,7 +259,8 @@ static s32 gevrSndTeam(s32 slot)
  * The current player's hold (a local human, or the host's bot, which holds
  * whenever it stands where it can): the use button down at a site or the
  * bomb; let go, moved off or dead, it starts again (PD's uplink). Done, it is
- * the host's to rule: at once on the host, asked of it otherwise.
+ * the host's to rule: at once on the host, asked of it otherwise; asked again
+ * now and then while it is still held there and nothing has come of it.
  */
 static void gevrSndHoldTick(s32 slot, const NetSndState *s)
 {
@@ -274,27 +269,13 @@ static void gevrSndHoldTick(s32 slot, const NetSndState *s)
     const s32 bot = netIsHost() && netSlotIsBot(slot);
     s32 act = 0;
     s32 held;
-    u32 need;
 
     if (pl->prop != NULL && !pl->bonddead && team >= 0 && !pl->mpmenuon)
     {
         act = netSndActionAt(s, team, pl->prop->pos.f);
     }
     held = act != 0 && (bot || (joyGetButtons(slot, B_BUTTON) & B_BUTTON) != 0);
-    if (!held || s_hold[slot].act != act || (s_hold[slot].asked && s_hold[slot].seq != s->seq))
-    {
-        if (!held || s_hold[slot].act != act) s_hold[slot].ms = 0;
-        s_hold[slot].act = (u8)(held ? act : 0);
-        s_hold[slot].asked = FALSE;
-        if (!held) return;
-    }
-    if (s_hold[slot].asked) return;
-    need = act == NET_SND_ACT_PLANT ? NET_SND_PLANT_MS : NET_SND_DEFUSE_MS;
-    s_hold[slot].ms += (u32)g_ClockTimer * 1000u / 60u;
-    if (s_hold[slot].ms < need) return;
-    s_hold[slot].ms = need;
-    s_hold[slot].asked = TRUE;
-    s_hold[slot].seq = s->seq;
+    if (!netSndHoldStep(&s_hold[slot], act, held, s->seq, (u32)g_ClockTimer * 1000u / 60u)) return;
     sysLogPrintf(LOG_NOTE, "snd: slot %d %s held at %.0f %.0f %.0f", slot, act == NET_SND_ACT_PLANT ? "plant" : "defuse",
                  pl->prop->pos.x, pl->prop->pos.y, pl->prop->pos.z);
     if (netIsHost()) netSndHostAct(slot, team, act, pl->prop->pos.f, 1.0f);

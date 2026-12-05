@@ -1670,6 +1670,24 @@ EXPORT int test_core_snd(void) {
     /* round 7: a side with nobody on it is never eliminated: the clock runs */
     snd_to_play(&s,p);p[1].member=p[3].member=p[1].in=p[3].in=0;
     CHECK(!netSndStep(&s,p,4,16) && s.phase==NET_SND_PLAY && s.round==7);
+    /* a player's held use button: asked once done; refused by the host (its event unchanged), asked again
+       every NET_SND_ASK_AGAIN_MS while the same hold goes on, never more often; let go, it starts again */
+    {
+        NetSndHold h;memset(&h,0,sizeof(h));
+        CHECK(!netSndHoldStep(&h,NET_SND_ACT_PLANT,1,5,NET_SND_PLANT_MS-1) && h.ms==NET_SND_PLANT_MS-1 && !h.asked);
+        CHECK(netSndHoldStep(&h,NET_SND_ACT_PLANT,1,5,16)==NET_SND_ACT_PLANT && h.asked && h.ms==NET_SND_PLANT_MS);
+        CHECK(!netSndHoldStep(&h,NET_SND_ACT_PLANT,1,5,NET_SND_ASK_AGAIN_MS-1));   /* waiting for the host's word */
+        CHECK(netSndHoldStep(&h,NET_SND_ACT_PLANT,1,5,1)==NET_SND_ACT_PLANT);       /* refused: asked again */
+        CHECK(!netSndHoldStep(&h,NET_SND_ACT_PLANT,1,5,16) && h.asked);
+        int asks=0;for (int i=0;i<300;i++) asks+=netSndHoldStep(&h,NET_SND_ACT_PLANT,1,5,10)!=0;
+        CHECK(asks==3000/NET_SND_ASK_AGAIN_MS);                                    /* bounded: once a period */
+        CHECK(!netSndHoldStep(&h,NET_SND_ACT_PLANT,0,5,16) && h.act==0 && h.ms==0 && !h.asked);   /* let go */
+        CHECK(!netSndHoldStep(&h,NET_SND_ACT_PLANT,1,5,16) && h.ms==16);
+        /* the host's word: a new event clears the ask; a done hold still there is asked again at once */
+        h.ms=0;h.asked=0;netSndHoldStep(&h,NET_SND_ACT_DEFUSE,1,6,NET_SND_DEFUSE_MS);CHECK(h.asked && h.seq==6);
+        CHECK(netSndHoldStep(&h,NET_SND_ACT_DEFUSE,1,7,16)==NET_SND_ACT_DEFUSE && h.seq==7);
+        CHECK(!netSndHoldStep(&h,0,1,8,16) && h.act==0 && h.ms==0);                 /* nothing to do here */
+    }
     /* a player's round respawn: once a round, begun or already live (a stalled machine's first state of
        the round can be PLAY), never into a round already over, never before the first */
     {
