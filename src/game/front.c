@@ -8819,6 +8819,13 @@ static s32 s_lookViewHit;      /* drawn this frame: frontFolderTabsEnd notes the
 static s32 s_folderInfoRight;
 /* the next folder page's rows have no numbers (GE32's FACE page has none) */
 static s32 s_folderUnnumbered;
+/* the next folder page's rows end here (0: the paper's edge): a box beside them takes the pointer */
+static s32 s_folderRowsRight;
+
+void frontFolderRowsBefore(s32 right)
+{
+    s_folderRowsRight = right;
+}
 
 void frontFolderInfoBefore(s32 right)
 {
@@ -8838,6 +8845,7 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
     char num[8];
     const s32 top = title != NULL ? FOLDER_ROWS_Y : FOLDER_TITLE_Y;
     const s32 shown = (FOLDER_FOOT_Y - 2 - top) / FOLDER_PITCH;
+    const s32 rowsright = s_folderRowsRight > FOLDER_LEFT ? s_folderRowsRight : FOLDER_RIGHT;
     s32 numw;
     s32 labelx;
     s32 valuex;
@@ -8870,7 +8878,7 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
         textMeasure(&th, &tw, (char *)rows[i].label, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
         if (labelx + tw + 12 > valuex) valuex = labelx + tw + 12;
     }
-    if (valuex > (FOLDER_LEFT + FOLDER_RIGHT) / 2) valuex = (FOLDER_LEFT + FOLDER_RIGHT) / 2;
+    if (valuex > (FOLDER_LEFT + rowsright) / 2) valuex = (FOLDER_LEFT + rowsright) / 2;
 
     for (i = scroll; i < scroll + shown && i < count; i++)
     {
@@ -8879,11 +8887,11 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
         const s32 ty = top + (i - scroll) * FOLDER_PITCH;
         const s32 hasValue = r->value != NULL && r->value[0];
 
-        frontPanelHit(FRONT_HIT_ROW + i, FOLDER_LEFT, ty - 3, FOLDER_RIGHT, ty + FOLDER_PITCH - 3);
-        frontPanelFit(text, sizeof(text), r->label, (hasValue ? valuex - 8 : FOLDER_RIGHT) - labelx,
+        frontPanelHit(FRONT_HIT_ROW + i, FOLDER_LEFT, ty - 3, rowsright, ty + FOLDER_PITCH - 3);
+        frontPanelFit(text, sizeof(text), r->label, (hasValue ? valuex - 8 : rowsright) - labelx,
                       ptrFontZurichBoldChars, ptrFontZurichBold);
         value[0] = '\0';
-        if (hasValue) frontPanelFit(value, sizeof(value), r->value, FOLDER_RIGHT - valuex, ptrFontZurichBoldChars, ptrFontZurichBold);
+        if (hasValue) frontPanelFit(value, sizeof(value), r->value, rowsright - valuex, ptrFontZurichBoldChars, ptrFontZurichBold);
         if (i == cursor)
         {
             /* menu0E's band: around what the row says, not the whole line */
@@ -8905,6 +8913,15 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
             x = valuex;
             y = ty;
             DL = frontPrintText(DL, &x, &y, (s8 *)value, ptrFontZurichBoldChars, ptrFontZurichBold, alpha, viGetX(), viGetY(), 0, 0);
+            if (value[0] == '<' && value[1] == ' ')
+            {
+                /* "< 88 >" (GE32's Size, Turn): a click on its left half steps it down, the right up */
+                s32 vw;
+
+                textMeasure(&th, &vw, value, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+                frontPanelHit(FRONT_HIT_STEP + i * 2, valuex - 6, ty - 3, valuex + vw / 2, ty + FOLDER_PITCH - 3);
+                frontPanelHit(FRONT_HIT_STEP + i * 2 + 1, valuex + vw / 2, ty - 3, valuex + vw + 6, ty + FOLDER_PITCH - 3);
+            }
         }
     }
     /* rows out of view above or below */
@@ -8980,6 +8997,7 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
     }
     s_folderInfoRight = 0;
     s_folderUnnumbered = 0;
+    s_folderRowsRight = 0;
 
     /* the folder's tabs, then the pointer's crosshair on top */
     return frontFolderTabsEnd(DL, start, cursor == count, startdim);
@@ -9193,6 +9211,25 @@ static s32 s_lookPreviewDraws;     /* since the model was loaded: settled after 
 static s32 s_lookDrag;             /* a press on the figure held: the pointer turns it */
 static f32 s_lookDragX;
 static s32 s_lookTurning;
+/* the line-up's: held still at s_lookHoldTurn (degrees from facing the player), the head framed */
+static s32 s_lookHold;
+static f32 s_lookHoldTurn;
+static s32 s_lookHoldLogged = -1000;
+static f32 s_lookHeadY = 160.0f;   /* the highest joint's height (the head's), from the draw before */
+#define LOOK_HOLD_DIST 110.0f      /* the camera from the head: the head and the shoulders in a narrow box */
+
+/* the figure's turn as it is drawn */
+static f32 frontLookPreviewYaw(void)
+{
+    return s_lookHold ? s_lookHoldTurn * (M_PI_F / 180.0f) : s_lookPreviewTurn + LOOK_PREVIEW_POSE_TURN;
+}
+
+void frontLookPreviewHold(s32 on, f32 degrees)
+{
+    s_lookHold = on;
+    s_lookHoldTurn = degrees;
+    if (!on) s_lookHoldLogged = -1000;
+}
 
 static void frontLookPreviewRelease(void)
 {
@@ -9208,6 +9245,7 @@ void frontLookPreviewFree(void)
     s_lookPreviewTurn = 0.0f;
     s_lookDrag = 0;
     s_lookTurning = 0;
+    frontLookPreviewHold(0, 0.0f);
 }
 
 /*
@@ -9247,16 +9285,29 @@ void frontLookPreviewInput(void)
 }
 
 /*
- * The FACE page's line-up (6b): the picked picture in a square box, the square
- * gevr_photo.c keeps. The stick, the d-pad and a drag inside the box move the
- * picture; R zooms in, L out. Guides: the face's oval (what the head takes) and
- * the eye line at two fifths down for a front photo, a cross for the side's ear.
+ * The FACE page's line-up (GE32's LINE UP FRONT / LINE UP SIDE): the box shows the
+ * cut as its fit takes it (gevrPhotoLineupLive's view: a dark checkerboard where
+ * the picture is not), with the face's oval (what the head takes) and the points'
+ * crosses: where the fit puts the eyes, nose and mouth (the ear, nose tip and chin),
+ * or while marking, the ones placed and the cross for the next.
+ *
+ * Not marking, the stick, the d-pad and a drag inside the box move the picture; R
+ * zooms in, L out (Size). Marking (Mark points), a click (a mouse, a finger, the
+ * laser) on the box places the point there; a pad moves the white cross with the
+ * stick or the d-pad and A places it.
  */
 static s32 s_lineDrag;
 static s32 s_lineDragX;
 static s32 s_lineDragY;
+static f32 s_markCursor[2] = { 0.5f, 0.5f };   /* the pad's cross, 0..1 of the box */
+static s32 s_markBlink;
 
-void frontPhotoLineupInput(void)
+static s32 frontPhotoInBox(f32 x, f32 y)
+{
+    return x >= s_lookViewBox[0] && x < s_lookViewBox[2] && y >= s_lookViewBox[1] && y < s_lookViewBox[3];
+}
+
+s32 frontPhotoLineupInput(s32 marking, f32 *u, f32 *v)
 {
     const s8 sx = joyGetStickX(PLAYER_1);
     const s8 sy = joyGetStickY(PLAYER_1);
@@ -9267,11 +9318,38 @@ void frontPhotoLineupInput(void)
     f32 dy = 0.0f;
 
     if (sx > 8 || sx < -8) dx += sx * (0.012f / 80.0f);
-    if (sy > 8 || sy < -8) dy -= sy * (0.012f / 80.0f);   /* up moves the picture up */
+    if (sy > 8 || sy < -8) dy -= sy * (0.012f / 80.0f);   /* up is up */
     if (held & R_JPAD) dx += 0.006f;
     if (held & L_JPAD) dx -= 0.006f;
     if (held & D_JPAD) dy += 0.006f;
     if (held & U_JPAD) dy -= 0.006f;
+    if (marking)
+    {
+        /* the cross: the pointer's place over the box, else the pad's */
+        const s32 pointed = s_panelPointing[0] && frontPhotoInBox(s_panelPointX[0], s_panelPointY[0]);
+
+        s_lineDrag = 0;
+        if (pointed)
+        {
+            s_markCursor[0] = (s_panelPointX[0] - s_lookViewBox[0]) / boxw;
+            s_markCursor[1] = (s_panelPointY[0] - s_lookViewBox[1]) / boxh;
+        }
+        else
+        {
+            s_markCursor[0] += dx;
+            s_markCursor[1] += dy;
+        }
+        s_markCursor[0] = s_markCursor[0] < 0.0f ? 0.0f : s_markCursor[0] > 1.0f ? 1.0f : s_markCursor[0];
+        s_markCursor[1] = s_markCursor[1] < 0.0f ? 0.0f : s_markCursor[1] > 1.0f ? 1.0f : s_markCursor[1];
+        /* A (a click is A): placed where the cross is; a click off the box places nothing */
+        if (joyGetButtonsPressedThisFrame(PLAYER_1, A_BUTTON | Z_TRIG) && (pointed || !s_panelPointing[0]))
+        {
+            *u = s_markCursor[0];
+            *v = s_markCursor[1];
+            return 1;
+        }
+        return 0;
+    }
     if (held & R_TRIG) gevrPhotoLineupZoom(1.015f);
     if (held & L_TRIG) gevrPhotoLineupZoom(1.0f / 1.015f);
     if (s_panelPointing[0] && joyGetButtons(PLAYER_1, A_BUTTON | Z_TRIG))
@@ -9281,9 +9359,7 @@ void frontPhotoLineupInput(void)
             dx += (s_panelPointX[0] - s_lineDragX) / boxw;
             dy += (s_panelPointY[0] - s_lineDragY) / boxh;
         }
-        else if (joyGetButtonsPressedThisFrame(PLAYER_1, A_BUTTON | Z_TRIG)
-                 && s_panelPointX[0] >= s_lookViewBox[0] && s_panelPointX[0] < s_lookViewBox[2]
-                 && s_panelPointY[0] >= s_lookViewBox[1] && s_panelPointY[0] < s_lookViewBox[3])
+        else if (joyGetButtonsPressedThisFrame(PLAYER_1, A_BUTTON | Z_TRIG) && frontPhotoInBox(s_panelPointX[0], s_panelPointY[0]))
         {
             s_lineDrag = 1;
         }
@@ -9292,35 +9368,56 @@ void frontPhotoLineupInput(void)
     }
     else s_lineDrag = 0;
     if (dx != 0.0f || dy != 0.0f) gevrPhotoLineupMove(dx, dy);
+    return 0;
 }
 
-Gfx *frontPhotoLineupDraw(Gfx *DL, s32 l, s32 t, s32 r, s32 b, s32 side)
+/* a point's cross: a plus, its arms 4 pixels, kept inside the box */
+static Gfx *frontPhotoCross(Gfx *DL, s32 l, s32 t, s32 r, s32 b, f32 cu, f32 cv, u32 rgba)
 {
-    f32 u0;
-    f32 v0;
-    f32 u1;
-    f32 v1;
+    const s32 x = l + (s32)((r - l) * cu);
+    const s32 y = t + (s32)((b - t) * cv);
+
+    if (x < l || x >= r || y < t || y >= b) return DL;
+    DL = microcode_constructor_related_to_menus(DL, x - 4 < l ? l : x - 4, y, x + 5 > r ? r : x + 5, y + 1, rgba);
+    return microcode_constructor_related_to_menus(DL, x, y - 4 < t ? t : y - 4, x + 1, y + 5 > b ? b : y + 5, rgba);
+}
+
+/* GE32's: the eyes cyan, the nose yellow, the mouth magenta; the side's ear cyan, nose tip yellow, chin magenta */
+static u32 frontPhotoMarkColour(s32 side, s32 i)
+{
+    static const u32 front[GEVR_PHOTO_MARKS] = { 0x00FFFFFF, 0x00FFFFFF, 0xFFFF00FF, 0xFF00FFFF };
+    static const u32 sideColours[GEVR_PHOTO_MARKS_SIDE] = { 0x00FFFFFF, 0xFFFF00FF, 0xFF00FFFF };
+
+    if (i < 0 || i >= gevrPhotoMarkCount(side)) return 0xFFFFFFFF;
+    return side ? sideColours[i] : front[i];
+}
+
+/* marking: the points before next placed, then the cross for it (-1: not marking) */
+Gfx *frontPhotoLineupDraw(Gfx *DL, s32 l, s32 t, s32 r, s32 b, s32 side, s32 next)
+{
     const s32 w = r - l;
     const s32 h = b - t;
+    GevrPhotoFit fit;
+    s32 i;
 
     if (!gevrPhotoLineupActive()) return DL;
+    gevrPhotoLineupLive();   /* the box's view and the head's live photos, as the fit is now */
     s_lookViewBox[0] = l;
     s_lookViewBox[1] = t;
     s_lookViewBox[2] = r;
     s_lookViewBox[3] = b;
-    s_lookViewHit = 1;   /* a press on it drags, choosing nothing (frontFolderTabsEnd) */
-    gevrPhotoLineupView(&u0, &v0, &u1, &v1);
-    DL = frontPhotoDraw(DL, GEVR_PHOTO_STANDIN_LINEUP, l, t, r, b, u0, v0, u1, v1, 0xFF);
-    /* the frame and the guides, thin and light */
+    s_lookViewHit = 1;   /* a press on it drags or marks, choosing no row (frontFolderTabsEnd) */
+    DL = frontPhotoDraw(DL, GEVR_PHOTO_STANDIN_LINEUP, l, t, r, b, 0.0f, 0.0f, 1.0f, 1.0f, 0xFF);
+    /* the frame */
     DL = microcode_constructor_related_to_menus(DL, l - 1, t - 1, r + 1, t, 0x202020FF);
     DL = microcode_constructor_related_to_menus(DL, l - 1, b, r + 1, b + 1, 0x202020FF);
     DL = microcode_constructor_related_to_menus(DL, l - 1, t, l, b, 0x202020FF);
     DL = microcode_constructor_related_to_menus(DL, r, t, r + 1, b, 0x202020FF);
+    if (next < 0)
     {
-        /* the face's oval in dots (what the head takes, gevr_photohead.c), and the eye line or the ear's cross */
+        /* the face's oval in dots (what the head takes, gevr_photohead.c) */
         const f32 rx = side ? GEVR_PHOTO_OVAL_SIDE_RX : GEVR_PHOTO_OVAL_RX;
         const f32 ry = side ? GEVR_PHOTO_OVAL_SIDE_RY : GEVR_PHOTO_OVAL_RY;
-        s32 i;
 
         for (i = 0; i < 72; i++)
         {
@@ -9328,16 +9425,41 @@ Gfx *frontPhotoLineupDraw(Gfx *DL, s32 l, s32 t, s32 r, s32 b, s32 side)
             const s32 x = l + (s32)(w * (0.5f + rx * cosf(a)));
             const s32 y = t + (s32)(h * (GEVR_PHOTO_OVAL_CY + ry * sinf(a)));
 
-            DL = microcode_constructor_related_to_menus(DL, x, y, x + 1, y + 1, 0xFFFFFFE0);
+            DL = microcode_constructor_related_to_menus(DL, x, y, x + 1, y + 1, 0xFFFFFF90);
         }
+        /* where the fit puts each point */
+        for (i = 0; i < gevrPhotoMarkCount(side); i++)
+        {
+            f32 cu;
+            f32 cv;
+
+            gevrPhotoMarkTarget(side, i, &cu, &cv);
+            DL = frontPhotoCross(DL, l, t, r, b, cu, cv, frontPhotoMarkColour(side, i));
+        }
+        return microcode_constructor(DL);
     }
-    if (side)
+    /* marking: the points placed, where they are on the picture, and the next one's cross */
+    gevrPhotoLineupGetFit(&fit);
+    for (i = 0; i < next && i < fit.marks; i++)
     {
-        DL = microcode_constructor_related_to_menus(DL, l + w / 2, t + h / 2 - 5, l + w / 2 + 1, t + h / 2 + 5, 0xFFFFFFC0);
-        DL = microcode_constructor_related_to_menus(DL, l + w / 2 - 5, t + h / 2, l + w / 2 + 5, t + h / 2 + 1, 0xFFFFFFC0);
+        f32 cu;
+        f32 cv;
+
+        gevrPhotoLineupPictureToCut(fit.mark[i][0], fit.mark[i][1], &cu, &cv);
+        DL = frontPhotoCross(DL, l, t, r, b, cu, cv, frontPhotoMarkColour(side, i));
     }
-    else DL = microcode_constructor_related_to_menus(DL, l + w / 5, t + h * 2 / 5, r - w / 5, t + h * 2 / 5 + 1, 0xFFFFFF90);
+    /* the next one's: its colour and white by turns, so it reads on any picture */
+    s_markBlink++;
+    DL = frontPhotoCross(DL, l, t, r, b, s_markCursor[0], s_markCursor[1],
+                         (s_markBlink & 16) ? 0xFFFFFFFF : frontPhotoMarkColour(side, next));
     return microcode_constructor(DL);
+}
+
+/* a new marking starts its cross in the middle of the box */
+void frontPhotoLineupMarkStart(void)
+{
+    s_markCursor[0] = 0.5f;
+    s_markCursor[1] = 0.5f;
 }
 
 static void frontLookPreviewLoad(s32 body, s32 head)
@@ -9370,7 +9492,7 @@ static void frontLookPreviewLoad(s32 body, s32 head)
     s_lookPreviewRootY = 0.0f;
     s_lookPreviewDraws = 0;
     setsuboffset(s_lookPreview, &zero);
-    setsubroty(s_lookPreview, s_lookPreviewTurn + LOOK_PREVIEW_POSE_TURN);
+    setsubroty(s_lookPreview, frontLookPreviewYaw());
     modelSetAnimPlaySpeed(s_lookPreview, 0.5f, 0);
     /* standing still, arms hanging at the sides, as GE32's FACE figure: the frame where
      * GoldenEye's "adjust the suit" ends at rest, held (speed 0). The unarmed idle
@@ -9404,6 +9526,9 @@ Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 
     Vp *viewport;
     Mtxf view;
     Mtxf copy;
+    f32 eyey;
+    f32 dist;
+    f32 top = 0.0f;
     u16 norm;
     s32 i;
 
@@ -9417,17 +9542,21 @@ Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 
     if (s_lookPreview == NULL) return DL;
     gevrPhotoHeadPreview(s_lookPreview, s_lookPreviewPhotos);
 
-    s_lookViewBox[0] = l;   /* the folder's pixels, before the pillarbox's mapping below */
-    s_lookViewBox[1] = t;
-    s_lookViewBox[2] = r;
-    s_lookViewBox[3] = b;
-    s_lookViewHit = 1;
+    if (!s_lookHold)
+    {
+        /* a drag on it turns it; held still on the line-up, whose box is the photo's */
+        s_lookViewBox[0] = l;   /* the folder's pixels, before the pillarbox's mapping below */
+        s_lookViewBox[1] = t;
+        s_lookViewBox[2] = r;
+        s_lookViewBox[3] = b;
+        s_lookViewHit = 1;
+    }
     /* in place (the idle's steps don't walk it off), at the height it stands */
     stand.x = 0.0f;
     stand.y = s_lookPreviewRootY;
     stand.z = 0.0f;
     setsuboffset(s_lookPreview, &stand);
-    setsubroty(s_lookPreview, s_lookPreviewTurn + LOOK_PREVIEW_POSE_TURN);
+    setsubroty(s_lookPreview, frontLookPreviewYaw());
     modelTickAnim(s_lookPreview, g_ClockTimer, 1);
 
     /* the box: its own viewport and projection. A front end pillarboxed on a wide
@@ -9484,8 +9613,10 @@ Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 
     else if (fabsf(root.y - s_lookPreviewRootY) > 4.0f)   /* settled, it doesn't bob (test_face_photo_bean) */
         sysLogPrintf(LOG_NOTE, "face: preview root jumped from %.1f to %.1f", s_lookPreviewRootY, root.y);
     s_lookPreviewRootY = root.y;
-    matrix_4x4_set_lookat_target(&view, root.x, LOOK_PREVIEW_EYE_Y, root.z + LOOK_PREVIEW_DIST, root.x, LOOK_PREVIEW_EYE_Y,
-                                 root.z, 0.0f, 1.0f, 0.0f);
+    /* the line-up's: level with the head, close (the photo on it is what it is for) */
+    eyey = s_lookHold ? s_lookHeadY + 6.0f : LOOK_PREVIEW_EYE_Y;
+    dist = s_lookHold ? LOOK_HOLD_DIST : LOOK_PREVIEW_DIST;
+    matrix_4x4_set_lookat_target(&view, root.x, eyey, root.z + dist, root.x, eyey, root.z, 0.0f, 1.0f, 0.0f);
     renderdata.basemtx = &view;
     renderdata.mtxlist = dynAllocate(s_lookPreview->obj->numMatrices << 6);
     subcalcmatrices(&renderdata, s_lookPreview);
@@ -9505,7 +9636,15 @@ Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 
     for (i = 0; i < s_lookPreview->obj->numMatrices; i++)
     {
         matrix_4x4_copy((Mtxf *)&((s8 *)s_lookPreview->render_pos)[i * sizeof(Mtxf)], &copy);
+        /* the camera looks level: a joint's height is its y in the view, plus the camera's */
+        if (i == 0 || copy.m[3][1] + eyey > top) top = copy.m[3][1] + eyey;
         matrix_4x4_f32_to_s32(&copy, &((Mtxf *)s_lookPreview->render_pos)[i]);
+    }
+    if (s_lookPreview->obj->numMatrices > 0) s_lookHeadY = top;
+    if (s_lookHold && (s32)s_lookHoldTurn != s_lookHoldLogged)
+    {
+        s_lookHoldLogged = (s32)s_lookHoldTurn;
+        sysLogPrintf(LOG_NOTE, "face: preview held at %d degrees, the head framed at %d", s_lookHoldLogged, (s32)s_lookHeadY);
     }
 
     /* the screen's whole viewport back, and the text's state */

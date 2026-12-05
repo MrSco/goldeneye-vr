@@ -7,7 +7,13 @@ photo_native.c runs the module on its own.
   a. the line-up: centred on the short side, the crop's pixels, the edges
      held, zoom;
   b-d. the seat's file: a front saved as the left half, read back, the side
-     beside it, one cleared, both cleared removes the file.
+     beside it, one cleared, both cleared removes the file;
+  e-j. GE32's line-up: Size (100 the picture's height, the side's 1.15, 4% a step,
+     20 to 800), the points' fit (where, how big, turned; the eyes in either order;
+     a side looking right mirrored), the cut turned and mirrored, the fit as text,
+     Done keeping the picture and the fit beside the cut, Line up opening them
+     again (a cut changed elsewhere opens as itself), a removal taking them, the
+     live photos made again as the fit changes.
 """
 import re
 import shutil
