@@ -23,6 +23,8 @@
  *   player's character, each from a page of portraits (gevr_look.c), and that
  *   character (MpChr); on a flat game players 2 to 4's too (Guest2Chr..., the
  *   launcher's guest table's), saved for when they join.
+ * - Favorites: the maps and weapon sets Shuffle and Playlist play when this player
+ *   hosts (MpFavStages, MpFavSets; the launcher's Favorites page), from Host a Game.
  * - Practice (GE32's): a deathmatch against up to seven bots on this machine,
  *   the scenario, map, bots, their skill, weapons, length and music, and its Cheats
  *   page (DK Mode, Paintball, Turbo mode, No radar); START plays
@@ -93,16 +95,19 @@ extern int VrCampaign;
 extern int VrMpOutfit[4], VrMpHead[4];   /* the look over each seat's character (gevr_look.c) */
 extern int VrMpChr, VrGuestChr[3];       /* each seat's character: this player's, players 2 to 4's */
 extern int VrOthersFaces;                /* other players' photos drawn (step 6c) */
+extern unsigned long long VrMpFavStages; /* the favorite maps, a bit per stage (net_match.c's list) */
+extern unsigned VrMpFavSets;             /* the favorite weapon sets, a bit each */
 
 /* ONLINE_PICK is Multiplayer's first page (GE32's three: Coop Campaign, Online
  * Multiplayer, Local Multiplayer); ONLINE_COOP the co-op campaign's, on this
  * screen (couch) or online */
 enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_LAN, ONLINE_ADDRESS,
        ONLINE_PICK, ONLINE_COOP, ONLINE_NAMES, ONLINE_HOSTING, ONLINE_PLAYERS, ONLINE_PRACTICE, ONLINE_CHEATS,
-       ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_PHOTO, ONLINE_SHEETS };
+       ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_PHOTO, ONLINE_FAVORITES, ONLINE_SHEETS };
 enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST };
 #define ONLINE_ROWS 24
-#define ONLINE_PAGE 16   /* a list's items a page (Open Games, LAN Games): the rest behind More */
+#define ONLINE_ADDRESS_MAX 128   /* a server's address, 127 characters (the launcher's Custom server box) */
+#define ONLINE_PAGE 16   /* a list's items a page (Open Games, LAN Games, Favorites): the rest behind More */
 
 typedef struct {
     char label[48];
@@ -124,12 +129,13 @@ enum {
     ROW_HOST_CODE, ROW_HOST_PLAYERS, ROW_HOST_MISSIONS, ROW_HOST_STOP, ROW_PLAYERNAME, ROW_PICK_PRACTICE,
     ROW_PRACTICE_CHEATS, ROW_PICK_FACE, ROW_FACE_SEAT, ROW_FACE_HEAD, ROW_FACE_OUTFIT,
     ROW_FACE_FRONT, ROW_FACE_SIDE, ROW_FACE_REMOVE, ROW_FACE_OTHERS, ROW_PHOTO_KEEP, ROW_PHOTO_CANCEL,
-    ROW_HIDEFLAT, ROW_HIDEBUTTON, ROW_FACE_CHR, ROW_MORE,
+    ROW_HIDEFLAT, ROW_HIDEBUTTON, ROW_FACE_CHR, ROW_MORE, ROW_FAVORITES,
     ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
     ROW_CHEAT = 1700,    /* + a NET_PRACTICE_CHEATS bit's index (s_cheats) */
     ROW_SETTING = 2000,  /* + a settings table row (Voice) */
     ROW_LANGAME = 3000,  /* + a LAN game's index */
-    ROW_RECENT = 4000    /* + a recent server's index */
+    ROW_RECENT = 4000,   /* + a recent server's index */
+    ROW_FAV = 5000       /* + a Favorites item: the maps', then the weapon sets' */
 };
 
 static s32 s_open;
@@ -145,7 +151,7 @@ static s32 s_typedHeld;             /* a box just closed: A, START and B wait to
 static s32 s_hosting;               /* the Hosting page is up: the session keeps the folder open */
 static s32 s_hostedCoop;            /* co-op hosted from the folder: the party's first file select goes to Hosting */
 static s32 s_copiedFrames;          /* "copied" beside the code, a moment */
-static char s_address[64];
+static char s_address[ONLINE_ADDRESS_MAX];
 static s32 s_addressLen;
 static s32 s_pointerRow = -1;
 static s32 s_back[ONLINE_SHEETS];   /* the sheet PREVIOUS goes back to */
@@ -351,6 +357,22 @@ static void onlineMoreRow(OnlineRow *rows, s32 *n, s32 sheet)
     add(rows, n, ROW_MORE, "More", text, 0, 0);
 }
 
+/* the Favorites page's items: the maps (the bits MpFavStages has), then the weapon sets */
+static s32 onlineFavStages(void) { return netStageCount() < 64 ? netStageCount() : 64; }
+static s32 onlineFavCount(void) { return onlineFavStages() + (netWeaponSetCount() < 32 ? netWeaponSetCount() : 32); }
+static s32 onlineFavIsOn(s32 i)
+{
+    const s32 stages = onlineFavStages();
+
+    return i < stages ? (s32)((VrMpFavStages >> i) & 1ull) : (s32)((VrMpFavSets >> (i - stages)) & 1u);
+}
+static const char *onlineFavName(s32 i)
+{
+    const s32 stages = onlineFavStages();
+
+    return i < stages ? netStageName(i) : netWeaponSetName(i - stages);
+}
+
 /* Open Games' and LAN Games' filters, the launcher's two boxes: games with flat players
  * left out (a VR player's choice), games where someone reloads with the button left out */
 static void onlineFilterRows(OnlineRow *rows, s32 *n)
@@ -488,6 +510,17 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             snprintf(info, infosize, "%s", msg[0] ? msg : netPracticeWatching() ? "The bots play; you watch. START plays." : "Against bots, on this screen. START plays.");
             break;
         }
+        case ONLINE_FAVORITES:
+        {
+            /* the launcher's Favorites page: each map, then each weapon set, marked; A marks it */
+            s32 end;
+
+            for (i = onlinePage(sheet, onlineFavCount(), n, &end); i < end && n < ONLINE_ROWS - 1; i++)
+                add(rows, &n, ROW_FAV + i, onlineFavName(i), onlineFavIsOn(i) ? "Yes" : "No", 0, 0);
+            onlineMoreRow(rows, &n, sheet);
+            snprintf(info, infosize, "Shuffle and Playlist play your favorites when you host.");
+            break;
+        }
         case ONLINE_CHEATS:
             for (i = 0; i < 4; i++)
                 add(rows, &n, ROW_CHEAT + i, s_cheats[i].label, netPracticeCheat(s_cheats[i].bit) ? "On" : "Off", 0, 0);
@@ -570,6 +603,8 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             add(rows, &n, ROW_VRONLY, "VR Players Only:", VrMpVrOnly ? "On" : "Off", 0, 0);
             add(rows, &n, ROW_HANDONLY, "Hand Reload Only:", VrMpHandReloadOnly ? "On" : "Off", 0, 0);
             add(rows, &n, ROW_SPECTATORS, "Spectators:", VrMpAllowSpectators ? "Allowed" : "None", 0, 0);
+            /* last, the rows above keep their places */
+            if (VrMpMode == NET_MODE_DEATHMATCH) add(rows, &n, ROW_FAVORITES, "Favorites", NULL, 0, 1);
             *start = "HOST";
             snprintf(info, infosize, "%s", msg[0] ? msg
                      : VrMpMode == NET_MODE_COOP  ? "The missions together; the host picks them."
@@ -637,14 +672,20 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
         {
             const s32 recent = gevrOnlineRecentCount();
 
-            snprintf(text, sizeof(text), "%s%s", s_address, s_typing == TYPE_ADDRESS ? "_" : "");
+            {
+                /* a long one by its end, where the typing is */
+                const size_t len = strlen(s_address);
+
+                snprintf(text, sizeof(text), "%s%s%s", len > 40 ? "..." : "", len > 40 ? s_address + len - 40 : s_address,
+                         s_typing == TYPE_ADDRESS ? "_" : "");
+            }
             add(rows, &n, ROW_ADDRVALUE, "Address:", text[0] ? text : "(choose to type)", joining, 0);
             add(rows, &n, ROW_ADDRJOIN, "Join", NULL, joining || s_address[0] == '\0', 0);
             add(rows, &n, ROW_ADDRWATCH, "Watch", NULL, joining || s_address[0] == '\0', 0);
             if (joining) add(rows, &n, ROW_CANCEL, "Cancel", NULL, 0, 0);
             for (i = 0; i < recent && n < ONLINE_ROWS; i++)
             {
-                char server[64];
+                char server[ONLINE_ADDRESS_MAX];
 
                 if (gevrOnlineRecentGet(i, server, sizeof(server)))
                     add(rows, &n, ROW_RECENT + i, server, i == 0 ? "Recent" : "", joining, 0);
@@ -779,6 +820,17 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
                 netPracticeToggleCheat(s_cheats[r->id - ROW_CHEAT].bit);
                 vr_log("practice: %s %s", s_cheats[r->id - ROW_CHEAT].label,
                        netPracticeCheat(s_cheats[r->id - ROW_CHEAT].bit) ? "On" : "Off");
+                break;
+            }
+            if (r->id >= ROW_FAV)
+            {
+                const s32 item = r->id - ROW_FAV;
+                const s32 stages = onlineFavStages();
+
+                if (item < stages) VrMpFavStages ^= 1ull << item;
+                else VrMpFavSets ^= 1u << (item - stages);
+                vr_log("favorites: %s %s %s", item < stages ? "map" : "weapon set", onlineFavName(item),
+                       onlineFavIsOn(item) ? "on" : "off");
                 break;
             }
             if (r->id >= ROW_PRACTICE && r->id < ROW_SETTING)
@@ -932,6 +984,7 @@ static void onlineChoose(const OnlineRow *r)
             break;
         case ROW_QUICKPLAY: gevrOnlineQuickPlay(); break;
         case ROW_HOST: onlineOpenSheet(ONLINE_HOST); break;
+        case ROW_FAVORITES: onlineOpenSheet(ONLINE_FAVORITES); break;
         case ROW_LIST: onlineOpenSheet(ONLINE_LIST); break;
         case ROW_CODE: onlineOpenSheet(ONLINE_CODE); break;
         case ROW_VOICE: onlineOpenSheet(ONLINE_VOICE); break;
@@ -967,9 +1020,13 @@ static void onlineChoose(const OnlineRow *r)
                 else if (g.watchOnly && g.canWatch) gevrOnlineJoinGame(r->id, 1);   /* VR players only: watched */
                 else mpwatchPlayBeep();
             }
+            else if (r->id >= ROW_FAV)
+            {
+                onlineStep(r, 1);   /* a favorite marked or not */
+            }
             else if (r->id >= ROW_RECENT)
             {
-                char server[64];
+                char server[ONLINE_ADDRESS_MAX];
 
                 if (gevrOnlineRecentGet(r->id - ROW_RECENT, server, sizeof(server)))
                 {
@@ -1427,7 +1484,8 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
 {
     static const char *const titles[ONLINE_SHEETS] = { "Online Multiplayer", "Host a Game", "Open Games", "Join with a Code", "Voice",
                                                        "LAN Games", "Join by Address", NULL, "Coop Campaign", "Names",
-                                                       "Hosting", "Players", "Practice", "Cheats", "Face", "Head", "Outfit" };
+                                                       "Hosting", "Players", "Practice", "Cheats", "Face", "Head", "Outfit",
+                                                       NULL, "Favorites" };
     OnlineRow rows[ONLINE_ROWS];
     FrontOptionRow shown[ONLINE_ROWS];
     const char *start;
@@ -1479,6 +1537,12 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         }
     }
     if (cursor < count && rows[cursor].id == ROW_MORE) snprintf(info, sizeof(info), "A: the next page.");
+    if (s_sheet == ONLINE_FAVORITES && cursor < count && rows[cursor].id >= ROW_FAV)
+        snprintf(info, sizeof(info), "%s", rows[cursor].id - ROW_FAV < onlineFavStages()
+                                           ? "A map for Shuffle and Playlist. A: favorite or not."
+                                           : "A weapon set for Shuffle and Playlist. A: favorite or not.");
+    if (s_sheet == ONLINE_HOST && cursor < count && rows[cursor].id == ROW_FAVORITES && !gevrOnlineMessage()[0])
+        snprintf(info, sizeof(info), "The maps and weapon sets Shuffle and Playlist play.");
     if ((s_sheet == ONLINE_LIST || s_sheet == ONLINE_LAN) && cursor < count
         && (rows[cursor].id == ROW_HIDEFLAT || rows[cursor].id == ROW_HIDEBUTTON))
         snprintf(info, sizeof(info), "%s", rows[cursor].id == ROW_HIDEFLAT ? "Only games where everyone plays in VR."
