@@ -37,21 +37,19 @@ static void checkWellFormed(const GevrHouseTiles *t)
     }
 }
 
-/* every doorway and stub triangle joins a room triangle (its ends are in the outline) */
+/* every doorway and stub joins a room triangle (its ends are in the outline): its strip of
+ * triangles (a quad, or cut where a stair's grid crosses it) */
 static void checkWaysJoin(const GevrHouseTiles *t)
 {
     int i;
     for (i = 0; i < t->count; i++) {
-        int j, joined = 0;
+        int j, m, joined = 0;
         if (t->tris[i].kind == GEVR_TRI_ROOM) continue;
-        for (j = 0; j < 3; j++) {
-            int n = t->tris[i].link[j];
-            if (n >= 0 && t->tris[n].kind == GEVR_TRI_ROOM) joined = 1;
-            /* the quad's other half joins for it */
-            if (n >= 0 && t->tris[n].opening == t->tris[i].opening) {
-                int k;
-                for (k = 0; k < 3; k++)
-                    if (t->tris[n].link[k] >= 0 && t->tris[t->tris[n].link[k]].kind == GEVR_TRI_ROOM) joined = 1;
+        for (m = 0; m < t->count && !joined; m++) {
+            if (t->tris[m].kind != t->tris[i].kind || t->tris[m].opening != t->tris[i].opening) continue;
+            for (j = 0; j < 3; j++) {
+                const int n = t->tris[m].link[j];
+                if (n >= 0 && t->tris[n].kind == GEVR_TRI_ROOM) joined = 1;
             }
         }
         if (!joined) fprintf(stderr, "  triangle %d (opening %d) joins no room\n", i, t->tris[i].opening);

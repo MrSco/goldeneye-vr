@@ -13,23 +13,7 @@ static int s_failed;
 
 #include "house_fixture.inc.h"
 
-static float s_v[3 * 4 * 64];
-static unsigned s_i[6 * 64];
-static int s_nv, s_ni;
-
-/* a level rectangle at y, its faces up */
-static void rect(float x0, float z0, float x1, float z1, float y)
-{
-    const unsigned b = (unsigned)s_nv;
-    const float c[4][2] = { { x0, z0 }, { x0, z1 }, { x1, z1 }, { x1, z0 } };
-    int k;
-    for (k = 0; k < 4; k++) {
-        s_v[3 * s_nv] = c[k][0]; s_v[3 * s_nv + 1] = y; s_v[3 * s_nv + 2] = c[k][1];
-        s_nv++;
-    }
-    s_i[s_ni++] = b; s_i[s_ni++] = b + 1; s_i[s_ni++] = b + 2;
-    s_i[s_ni++] = b; s_i[s_ni++] = b + 2; s_i[s_ni++] = b + 3;
-}
+#include "house_stair_mesh.inc.h"
 
 static int near(const float *seg, int n, float x0, float z0, float x1, float z1)
 {
@@ -46,25 +30,10 @@ int main(void)
     GevrHouse h;
     GevrHouseHeights hf;
     float seg[6 * 512], depth[512];
-    int n, k, i;
+    int n, i;
     build(&h, 1);
     CHECK(gevrHouseHeightsBuild(&hf, &h) == -1);   /* no mesh: no heights, no warning */
-    /* downstairs: the living room and kitchen floors, a table */
-    rect(0, 0, 5, 4, 0.0f);
-    rect(5.12f, 0, 8, 4, 0.0f);
-    rect(1, 1, 2, 2, 0.75f);
-    /* upstairs: the bedroom's floor round the stairwell (x 3.5..4.5, z 0.7..3.3) and a hole
-     * (x 1..1.3, z 1..1.3) the scan missed */
-    rect(0, 0, 1, 4, 2.8f);
-    rect(1, 0, 1.3f, 1, 2.8f);
-    rect(1, 1.3f, 1.3f, 4, 2.8f);
-    rect(1.3f, 0, 3.5f, 4, 2.8f);
-    rect(3.5f, 0, 4.5f, 0.7f, 2.8f);
-    rect(3.5f, 3.3f, 4.5f, 4, 2.8f);
-    rect(4.5f, 0, 5, 4, 2.8f);
-    /* the stair: tread k at 0.2 k, the top one (2.6) at z 0.7..0.9, the first at z 3.1..3.3 */
-    for (k = 1; k <= 13; k++) rect(3.5f, 3.3f - 0.2f * (float)k, 4.5f, 3.5f - 0.2f * (float)k, 0.2f * (float)k);
-    CHECK(gevrHouseAddMesh(&h, s_v, s_nv, s_i, s_ni) == 0);
+    CHECK(addStairMesh(&h) == 0);
     CHECK(gevrHouseHeightsBuild(&hf, &h) == 0);
     /* the feet: upstairs by the stair's top; downstairs under the bedroom; by the table */
     {

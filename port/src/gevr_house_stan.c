@@ -201,7 +201,11 @@ size_t gevrHouseStanAppend(uint8_t *data, size_t size, size_t capacity,
         put16(d + 6, STAN_TRIANGLE);
         for (k = 0; k < 3; k++) {
             const float *p = t->p[pick[k]];
-            const int link = t->link[2 - k];
+            /* across the edge: a triangle of this floor, else another floor's (a stair's foot
+             * or top, a landing's doorway: gevrHouseTilesCrossLink) */
+            const int link = t->link[2 - k] >= 0 ? floorBase[order[n].floor] + t->link[2 - k]
+                           : t->xfloor[2 - k] >= 0 && t->xfloor[2 - k] < floorCount ? floorBase[t->xfloor[2 - k]] + t->xlink[2 - k]
+                           : -1;
             int16_t x, y, z;
             uint16_t l = 0;
             if (stanUnit(place, 0, p[0], &x) || stanUnit(place, 1, p[1], &y) || stanUnit(place, 2, p[2], &z)) {
@@ -209,7 +213,7 @@ size_t gevrHouseStanAppend(uint8_t *data, size_t size, size_t capacity,
                 return 0;
             }
             if (link >= 0) {
-                const size_t at = info.end + (size_t)slotOf[floorBase[order[n].floor] + link] * STAN_TILE_BYTES;
+                const size_t at = info.end + (size_t)slotOf[link] * STAN_TILE_BYTES;
                 l = (uint16_t)((at - info.first + 0x80) >> 3);
             }
             put16(d + 8 + 8 * k + 0, (uint16_t)x);

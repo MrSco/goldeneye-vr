@@ -6,10 +6,12 @@
  *   walls:    u8 room, f32 x0 z0 x1 z1 y0 y1, u8 invisible
  *   openings: u8 room, u8 kind, f32 x0 z0 x1 z1 y0 y1, u8 closed
  *   boxes:    u8 room, u8 label length, the label, f32 cx cz yaw hx hz y0 y1
+ *   u8 stairs, each: f32 lo hi x0 z0, u16 nx nz, nx * nz s16 heights in mm (-32768 none)
  * A room index is a byte (GEVR_HOUSE_MAX_ROOMS is 16), -1 written as 255.
  */
 #include "gevr_house_pack.h"
 
+#include <math.h>
 #include <string.h>
 
 #define PACK_VERSION 1
@@ -98,6 +100,17 @@ int gevrHousePack(const GevrHouse *h, unsigned char *out, int max)
         putF32(&o, b->cx); putF32(&o, b->cz); putF32(&o, b->yaw); putF32(&o, b->hx); putF32(&o, b->hz);
         putF32(&o, b->y0); putF32(&o, b->y1);
     }
+    putU8(&o, (unsigned)h->stairCount);
+    for (i = 0; i < h->stairCount; i++) {
+        const GevrHouseStair *s = &h->stairs[i];
+        putF32(&o, s->lo); putF32(&o, s->hi); putF32(&o, s->x0); putF32(&o, s->z0);
+        putU16(&o, (unsigned)s->nx); putU16(&o, (unsigned)s->nz);
+        for (k = 0; k < s->nx * s->nz; k++) {
+            const float v = s->y[k];
+            const long mm = v == v ? lroundf(v * 1000.0f) : -32768L;
+            putU16(&o, (unsigned)(mm < -32767L ? -32768L : (mm > 32767L ? 32767L : mm)) & 0xffffu);
+        }
+    }
     return o.bad ? -1 : o.n;
 }
 
@@ -152,6 +165,22 @@ int gevrHouseUnpack(GevrHouse *h, const unsigned char *data, int size)
             const float cx = getF32(&in), cz = getF32(&in), yaw = getF32(&in), hx = getF32(&in), hz = getF32(&in);
             const float y0 = getF32(&in), y1 = getF32(&in);
             if (!in.bad && gevrHouseAddBox(h, room, label, cx, cz, yaw, hx, hz, y0, y1) < 0) in.bad = 1;
+        }
+    }
+    {
+        const unsigned stairs = getU8(&in);
+        if (stairs > GEVR_HOUSE_MAX_STAIRS) in.bad = 1;
+        for (i = 0; i < stairs && !in.bad; i++) {
+            static float y[GEVR_HOUSE_STAIR_CELLS];
+            const float lo = getF32(&in), hi = getF32(&in), x0 = getF32(&in), z0 = getF32(&in);
+            const unsigned nx = getU16(&in), nz = getU16(&in);
+            unsigned k;
+            if (nx * nz > GEVR_HOUSE_STAIR_CELLS) { in.bad = 1; break; }
+            for (k = 0; k < nx * nz; k++) {
+                const int mm = (int)(short)getU16(&in);
+                y[k] = mm == -32768 ? NAN : (float)mm / 1000.0f;
+            }
+            if (!in.bad && gevrHouseAddStair(h, lo, hi, x0, z0, (int)nx, (int)nz, y) < 0) in.bad = 1;
         }
     }
     if (in.bad || in.n != size) {

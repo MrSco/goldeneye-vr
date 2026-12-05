@@ -42,6 +42,9 @@ typedef struct GevrHouseHeights {
 /* from the house's mesh: 0, or -1 (no mesh, out of memory) */
 int  gevrHouseHeightsBuild(GevrHouseHeights *hf, const GevrHouse *h);
 void gevrHouseHeightsFree(GevrHouseHeights *hf);
+/* more of the mesh's surfaces: every cell an upward face reaches any part of (not only its
+ * middle), for a walk over a broken-up scan (gevr_house_stairs.h) */
+void gevrHouseHeightsAddDense(GevrHouseHeights *hf, const GevrHouse *h);
 /* the highest surface over (x, z) at most up above y: its height, or NAN */
 float gevrHouseHeightsBelow(const GevrHouseHeights *hf, float x, float y, float z, float up);
 /* where the feet are under a head at (x, y, z): the highest surface at least 1 m below it; NAN */

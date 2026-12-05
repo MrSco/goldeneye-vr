@@ -1106,6 +1106,13 @@ s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpaw
  * own chrGoToPad, logging the tiles and house rooms he crosses and whether he gets there. */
 extern PropRecord *chrSpawnAtCoord(s32 body, s32 head, coord3d *pos, StandTile *stan, f32 angle, AIRecord *ai, s32 flags);
 extern bool chrGoToPad(ChrRecord *self, s32 padid, SPEED speed);
+/* the house pad of the guard's k-th waypoint on his way, -1 none (-2 a level pad) */
+static s32 houseWayPad(ChrRecord *chr, s32 k)
+{
+    const waypoint *w = chr->act_gopos.waypoints[k];
+    if (!w) return -1;
+    return w->padID >= s_firstPad && w->padID < s_firstPad + s_count ? w->padID - s_firstPad : -2;
+}
 
 
 /* GEVR_HOUSE_LINES="ax az bx bz height kind; ...": the game's own line test
@@ -1211,10 +1218,15 @@ void gevrHouseTestTick(s32 ticks)
         envRead = 1;
         if (!e || sscanf(e, "%d %d", &from, &to) != 2) from = to = -1;
         if (e && strcmp(e, "auto") == 0) from = -2;
+        if (e && strcmp(e, "floors") == 0) from = -3;
     }
-    if (from == -2 && s_count > 0) {
-        /* "auto": the farthest apart pads in different rooms of one floor that link up */
+    if (from <= -2 && s_count > 0) {
+        /* "auto": the farthest apart pads in different rooms of one floor that link up;
+         * "floors": a ground floor pad and a pad upstairs the fewest links apart (up a stair),
+         * the farthest apart of those */
         const GevrHousePads *hp = gevrHouseLevelPads();
+        const s32 floors = from == -3;
+        s32 bestDepth = 0;
         s32 *depth = malloc(sizeof(s32) * (size_t)hp->count), *queue = malloc(sizeof(s32) * (size_t)hp->count);
         s32 head = 0, tail = 0, i, k;
         from = to = -1;
@@ -1232,12 +1244,18 @@ void gevrHouseTestTick(s32 ticks)
                     if (depth[n] < 0) { depth[n] = depth[at] + 1; queue[tail++] = n; }
                 }
             }
-            for (a = 0; a < hp->count; a++)
-                if (depth[a] > 0 && hp->pads[a].room != hp->pads[i].room && hp->pads[a].floor == hp->pads[i].floor
-                    && (to < 0 || padDist2(&hp->pads[a], &hp->pads[i]) > padDist2(&hp->pads[to], &hp->pads[from]))) {
+            for (a = 0; a < hp->count; a++) {
+                if (depth[a] <= 0 || hp->pads[a].room == hp->pads[i].room) continue;
+                if (floors ? !(hp->pads[i].floor == 0 && hp->pads[a].floor > 0 && hp->pads[i].kind == GEVR_PAD_FLOOR
+                               && hp->pads[i].y < gevrHouseLevelFloorY(0) + 0.05f)
+                           : hp->pads[a].floor != hp->pads[i].floor) continue;
+                if (to < 0 || (floors && depth[a] < bestDepth)
+                    || ((!floors || depth[a] == bestDepth) && padDist2(&hp->pads[a], &hp->pads[i]) > padDist2(&hp->pads[to], &hp->pads[from]))) {
                     from = i;
                     to = a;
+                    bestDepth = depth[a];
                 }
+            }
         }
         sysLogPrintf(LOG_NOTE, "house walk: auto picks house pad %d (room %d) to %d (room %d), %.1f m apart",
                      from, from >= 0 ? hp->pads[from].room : -1, to, to >= 0 ? hp->pads[to].room : -1,
@@ -1338,12 +1356,15 @@ void gevrHouseTestTick(s32 ticks)
     dz = chr->prop->pos.z - target->pos.z;
     if (s_walk.sent && s_walk.ticks >= s_walk.next) {
         s_walk.next = s_walk.ticks + 30;
-        sysLogPrintf(LOG_NOTE, "house walk: at %.0f %.0f %.0f (ground %.0f), %.0f cm to go, action %d", chr->prop->pos.x,
-                     chr->prop->pos.y, chr->prop->pos.z, chr->ground, sqrtf(dx * dx + dz * dz), chr->actiontype);
+        sysLogPrintf(LOG_NOTE, "house walk: at %.0f %.0f %.0f (ground %.0f), %.0f cm to go, action %d, ways %d %d %d (at %d), mode %d",
+                     chr->prop->pos.x, chr->prop->pos.y, chr->prop->pos.z, chr->ground, sqrtf(dx * dx + dz * dz), chr->actiontype,
+                     houseWayPad(chr, 0), houseWayPad(chr, 1), houseWayPad(chr, 2), chr->act_gopos.curindex,
+                     chr->act_gopos.waydata.mode);
     }
     if (s_walk.sent && dx * dx + dz * dz < 60.0f * 60.0f) {
-        sysLogPrintf(LOG_NOTE, "house walk: arrived at house pad %d at tick %d, %d steps off the house",
-                     to, s_walk.ticks, s_walk.offHouse);
+        sysLogPrintf(LOG_NOTE, "house walk: arrived at house pad %d at tick %d, %d steps off the house, at %.0f %.0f %.0f (ground %.0f, pad %.0f)",
+                     to, s_walk.ticks, s_walk.offHouse, chr->prop->pos.x, chr->prop->pos.y, chr->prop->pos.z, chr->ground,
+                     target->pos.y);
         s_walk.done = 1;
     } else if (s_walk.ticks > 120 + 60 * 60) {
         sysLogPrintf(LOG_WARNING, "house walk: not there after 60 s: %.0f %.0f %.0f, %.0f cm short, action %d",

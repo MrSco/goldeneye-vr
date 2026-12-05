@@ -40,7 +40,8 @@ with tempfile.TemporaryDirectory(prefix="gevr-house-") as temp:
         ("house_drop_native", ["port/src/gevr_house.c", "port/src/gevr_house_drop.c", "port/tests/house_drop_native.c"], []),
         ("house_pack_native", ["port/src/gevr_house.c", "port/src/gevr_house_pack.c", "port/tests/house_pack_native.c"], []),
         ("house_pads_native", ["port/src/gevr_house.c", "port/src/gevr_house_nav.c", "port/src/gevr_house_tiles.c",
-                               "port/src/gevr_house_pads.c", "port/tests/house_pads_native.c"],
+                               "port/src/gevr_house_pads.c", "port/src/gevr_house_drop.c", "port/src/gevr_house_stairs.c",
+                               "port/tests/house_pads_native.c"],
          [os.environ["GEVR_HOUSE_PRIVATE"]] if os.environ.get("GEVR_HOUSE_PRIVATE") else []),
     ):
         exe = Path(temp) / name
@@ -77,6 +78,7 @@ with tempfile.TemporaryDirectory(prefix="gevr-house-") as temp:
     game += sanitize("-fsanitize=address,undefined", "-fno-sanitize-recover=all")
     subprocess.run([cc, *game, str(source), *[str(ROOT / s) for s in (
         "port/src/gevr_stage.c", "port/src/gevr_house.c", "port/src/gevr_house_nav.c",
-        "port/src/gevr_house_tiles.c", "port/src/gevr_house_stan.c")], "-lm", "-o", str(exe)], check=True)
+        "port/src/gevr_house_tiles.c", "port/src/gevr_house_stan.c", "port/src/gevr_house_drop.c",
+        "port/src/gevr_house_stairs.c")], "-lm", "-o", str(exe)], check=True)
     subprocess.run([str(exe), *([os.environ["GEVR_HOUSE_PRIVATE"]] if os.environ.get("GEVR_HOUSE_PRIVATE") else [])],
                    check=True, timeout=120)

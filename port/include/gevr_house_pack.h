@@ -19,7 +19,8 @@ extern "C" {
 /* the most a pack can take (every room, wall, opening and box full) */
 #define GEVR_HOUSE_PACK_MAX (8 + GEVR_HOUSE_MAX_ROOMS * (9 + GEVR_HOUSE_MAX_POLY * 8) + \
                              GEVR_HOUSE_MAX_WALLS * 26 + GEVR_HOUSE_MAX_OPENINGS * 28 + \
-                             GEVR_HOUSE_MAX_BOXES * (30 + GEVR_HOUSE_LABEL))
+                             GEVR_HOUSE_MAX_BOXES * (30 + GEVR_HOUSE_LABEL) + \
+                             1 + GEVR_HOUSE_MAX_STAIRS * (20 + GEVR_HOUSE_STAIR_CELLS * 2))
 
 /* its bytes in out[max]: how many, or -1 (too small) */
 int gevrHousePack(const GevrHouse *h, unsigned char *out, int max);

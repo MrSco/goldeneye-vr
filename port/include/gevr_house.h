@@ -27,6 +27,9 @@ extern "C" {
 #define GEVR_HOUSE_MAX_OPENINGS 128
 #define GEVR_HOUSE_MAX_BOXES    256
 #define GEVR_HOUSE_LABEL        24
+#define GEVR_HOUSE_MAX_STAIRS   4
+#define GEVR_HOUSE_STAIR_CELL   0.30f  /* a stair's grid (cells on multiples of it from 0, 0) */
+#define GEVR_HOUSE_STAIR_CELLS  1024   /* the most cells one stair's grid has */
 
 /* kinds of opening in a wall */
 enum {
@@ -64,12 +67,28 @@ typedef struct GevrHouseBox {
     float cx, cz, yaw, hx, hz, y0, y1;
 } GevrHouseBox;
 
+/* A stair between two floors (Space Setup has no stairs: gevr_house_stairs.h finds them in the
+ * mesh): where a guard walks above the lower floor, its treads, landings and a landing at the
+ * upper floor's height that only the lower floor's room covers. A grid of cells
+ * GEVR_HOUSE_STAIR_CELL wide, its corner (x0, z0) on a multiple of it: y[j * nx + i] is the
+ * walk's height over cell (i, j), NAN where the lower floor's own floor is (or nothing). The
+ * rooms of the lower floor take these heights under the stair (gevr_house_tiles.h). */
+#define GEVR_HOUSE_STAIR_STEP   0.25f   /* the highest step a guard takes (and the finder's walk) */
+#define GEVR_HOUSE_STAIR_JOIN   0.60f   /* a stair cell and its own floor this near in height meet */
+typedef struct GevrHouseStair {
+    float lo, hi;            /* the floors it joins */
+    float x0, z0;
+    int   nx, nz;
+    float y[GEVR_HOUSE_STAIR_CELLS];
+} GevrHouseStair;
+
 typedef struct GevrHouse {
-    int roomCount, wallCount, openingCount, boxCount;
+    int roomCount, wallCount, openingCount, boxCount, stairCount;
     GevrHouseRoom    rooms[GEVR_HOUSE_MAX_ROOMS];
     GevrHouseWall    walls[GEVR_HOUSE_MAX_WALLS];
     GevrHouseOpening openings[GEVR_HOUSE_MAX_OPENINGS];
     GevrHouseBox     boxes[GEVR_HOUSE_MAX_BOXES];
+    GevrHouseStair   stairs[GEVR_HOUSE_MAX_STAIRS];
     /* the scanned mesh (all rooms'), play space; owned (malloc), NULL when none */
     float    *meshVerts;     /* xyz per vertex */
     unsigned *meshIdx;       /* three per triangle */
@@ -90,6 +109,17 @@ int  gevrHouseAddBox(GevrHouse *h, int room, const char *label, float cx, float 
  * (the Diorama's figures' room when there is no scan): 0, or -1 */
 #define GEVR_HOUSE_PLAY_AREA_HALF 2.0f
 int  gevrHousePlayArea(GevrHouse *h, float half);
+/* a stair (heights nx * nz, NAN none; x0, z0 snapped to the grid): its index, or -1 */
+int  gevrHouseAddStair(GevrHouse *h, float lo, float hi, float x0, float z0, int nx, int nz, const float *y);
+/* the stair walk's height over (x, z) on the floor at floorY (a stair's lo within 0.5 m), its
+ * cell's: NAN where no stair is */
+float gevrHouseStairY(const GevrHouse *h, float floorY, float x, float z);
+/* the grid cell's height of stair s (NAN outside it or none) */
+float gevrHouseStairCell(const GevrHouse *h, int s, int i, int j);
+/* Where a stair is, the floor at floorY has no floor at (x, z) (1): the hole a stair comes up
+ * through on its upper floor, or on its lower floor the top of the stair (a step below the upper
+ * floor at most) that an upper room covers, which is the upper floor's. Else 0. */
+int  gevrHouseStairLeaves(const GevrHouse *h, float floorY, float x, float z);
 /* adds a mesh's triangles (another room's mesh appends): 0, or -1 out of memory */
 int  gevrHouseAddMesh(GevrHouse *h, const float *xyz, int verts, const unsigned *idx, int indices);
 /* a deep copy (the mesh too): 0, or -1 out of memory (dst then empty) */

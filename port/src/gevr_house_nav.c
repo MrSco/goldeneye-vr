@@ -81,34 +81,64 @@ static float navSegDist(float px, float pz, float ax, float az, float bx, float 
     return sqrtf(dx * dx + dz * dz);
 }
 
+/* frame p faces frame o across one door: parallel, overlapping along it, gap apart */
+static int navFramesPair(const GevrHouseOpening *o, const GevrHouseOpening *p, float *gapOut)
+{
+    const float ex = o->x1 - o->x0, ez = o->z1 - o->z0, len = sqrtf(ex * ex + ez * ez);
+    const float nx = -ez / len, nz = ex / len;
+    const float px = 0.5f * (p->x0 + p->x1), pz = 0.5f * (p->z0 + p->z1);
+    const float plen = sqrtf((p->x1 - p->x0) * (p->x1 - p->x0) + (p->z1 - p->z0) * (p->z1 - p->z0));
+    const float gap = fabsf((px - o->x0) * nx + (pz - o->z0) * nz);
+    const float dot = fabsf(((p->x1 - p->x0) * ex + (p->z1 - p->z0) * ez) / (len * (plen + 1e-6f)));
+    const float along0 = ((p->x0 - o->x0) * ex + (p->z0 - o->z0) * ez) / len;
+    const float along1 = ((p->x1 - o->x0) * ex + (p->z1 - o->z0) * ez) / len;
+    if (len < 1e-4f || dot < 0.9f || gap >= NAV_PAIR_GAP) return 0;
+    if ((along0 < 0.0f && along1 < 0.0f) || (along0 > len && along1 > len)) return 0;
+    *gapOut = gap;
+    return 1;
+}
+
+float gevrHouseDoorWalkY(const GevrHouse *h, int oi)
+{
+    const GevrHouseOpening *o = &h->openings[oi];
+    const float ex = o->x1 - o->x0, ez = o->z1 - o->z0, len = sqrtf(ex * ex + ez * ez);
+    const float mx = 0.5f * (o->x0 + o->x1), mz = 0.5f * (o->z0 + o->z1);
+    float nx, nz, y, floorY;
+    if (o->room < 0 || o->room >= h->roomCount) return o->y0;
+    floorY = h->rooms[o->room].floorY;
+    if (len < 1e-4f || h->stairCount == 0) return floorY;
+    nx = -ez / len;
+    nz = ex / len;
+    if (!gevrHousePointInRoom(h, o->room, mx + nx * 0.1f, mz + nz * 0.1f)) { nx = -nx; nz = -nz; }
+    y = gevrHouseStairY(h, floorY, mx + nx * 0.15f, mz + nz * 0.15f);
+    return y == y ? y : floorY;
+}
+
 /* (gevr_house_nav.h) */
 int gevrHouseDoorway(const GevrHouse *h, int oi, float floorY, float q[4][2], int *other)
 {
     const GevrHouseOpening *o = &h->openings[oi];
     const float ex = o->x1 - o->x0, ez = o->z1 - o->z0;
     const float len = sqrtf(ex * ex + ez * ez);
-    float nx, nz;
-    int j, best = -1;
+    float nx, nz, walkY;
+    int j, best = -1, cross;
     float bestGap = NAV_PAIR_GAP;
     if (o->kind == GEVR_HOUSE_WINDOW || len < 0.3f || !navOpeningOnFloor(h, o, floorY)) return 0;
-    if (o->y0 > floorY + 0.3f) return 0;   /* a hatch up the wall, not a door */
+    /* a stairwell's door up at a landing opens onto that landing's floor (gevr_house.h stairs) */
+    walkY = o->room >= 0 ? gevrHouseDoorWalkY(h, oi) : floorY;
+    cross = fabsf(walkY - floorY) >= NAV_SAME_FLOOR;
+    if (o->y0 > walkY + 0.3f) return 0;   /* a hatch up the wall, not a door */
     nx = -ez / len;
     nz = ex / len;
     if (other) *other = -1;
-    /* the other side's frame: parallel, facing, overlapping along the door */
+    /* the other side's frame: parallel, facing, overlapping along the door; for a landing's
+     * door, a frame on the landing's floor */
     for (j = 0; j < h->openingCount; j++) {
         const GevrHouseOpening *p = &h->openings[j];
-        float px, pz, gap, along0, along1, dot;
-        if (j == oi || p->kind == GEVR_HOUSE_WINDOW || p->room == o->room || !navOpeningOnFloor(h, p, floorY)) continue;
-        px = 0.5f * (p->x0 + p->x1);
-        pz = 0.5f * (p->z0 + p->z1);
-        gap = fabsf((px - o->x0) * nx + (pz - o->z0) * nz);
-        dot = fabsf(((p->x1 - p->x0) * ex + (p->z1 - p->z0) * ez)
-                    / (len * (sqrtf((p->x1 - p->x0) * (p->x1 - p->x0) + (p->z1 - p->z0) * (p->z1 - p->z0)) + 1e-6f)));
-        along0 = ((p->x0 - o->x0) * ex + (p->z0 - o->z0) * ez) / len;
-        along1 = ((p->x1 - o->x0) * ex + (p->z1 - o->z0) * ez) / len;
-        if (dot < 0.9f || gap >= bestGap) continue;
-        if ((along0 < 0.0f && along1 < 0.0f) || (along0 > len && along1 > len)) continue;
+        float gap;
+        if (j == oi || p->kind == GEVR_HOUSE_WINDOW || p->room == o->room) continue;
+        if (cross ? !(p->room >= 0 && navOnFloor(h, p->room, walkY)) : !navOpeningOnFloor(h, p, floorY)) continue;
+        if (!navFramesPair(o, p, &gap) || gap >= bestGap) continue;
         best = j;
         bestGap = gap;
     }
@@ -121,8 +151,17 @@ int gevrHouseDoorway(const GevrHouse *h, int oi, float floorY, float q[4][2], in
         q[2][0] = same ? p->x1 : p->x0; q[2][1] = same ? p->z1 : p->z0;
         q[3][0] = same ? p->x0 : p->x1; q[3][1] = same ? p->z0 : p->z1;
         if (other) *other = best;
-        return 1;
+        return cross ? 3 : 1;
     }
+    /* the far side of a landing's door on another floor: that door makes the way (3) */
+    if (!cross && h->stairCount > 0)
+        for (j = 0; j < h->openingCount; j++) {
+            const GevrHouseOpening *p = &h->openings[j];
+            float gap;
+            if (j == oi || p->kind == GEVR_HOUSE_WINDOW || p->room < 0 || p->room == o->room
+                || navOnFloor(h, p->room, floorY) || fabsf(gevrHouseDoorWalkY(h, j) - floorY) >= NAV_SAME_FLOOR) continue;
+            if (navFramesPair(p, o, &gap)) return 0;
+        }
     {
         /* out of its room: away from the room's inside */
         const float mx = 0.5f * (o->x0 + o->x1), mz = 0.5f * (o->z0 + o->z1);
@@ -136,7 +175,34 @@ int gevrHouseDoorway(const GevrHouse *h, int oi, float floorY, float q[4][2], in
     }
 }
 
-/* the step between two cell centres goes through a wall (not where a door or gap is) */
+/* the walk's height at a cell centre: a stair's, else the floor's; *stair whether a stair's */
+static float navCellY(const GevrHouse *h, float floorY, float x, float z, int *stair)
+{
+    const float v = h->stairCount ? gevrHouseStairY(h, floorY, x, z) : NAN;
+    *stair = v == v;
+    return v == v ? v : floorY;
+}
+
+/* two neighbouring cells' heights a guard steps between: a stair's cells (gevr_house_tiles.c's
+ * rule), a stair and its floor a scan's high first tread apart, a floor and itself */
+static int navStepBetween(const GevrHouse *h, float floorY, float ax, float az, float bx, float bz)
+{
+    int sa, sb;
+    const float ya = navCellY(h, floorY, ax, az, &sa), yb = navCellY(h, floorY, bx, bz, &sb);
+    if (!sa && !sb) return 1;
+    return fabsf(ya - yb) <= (sa && sb ? 1.6f * GEVR_HOUSE_STAIR_STEP : GEVR_HOUSE_STAIR_JOIN);
+}
+
+/* a guard's feet stepping between two cell centres: the floor, or a stair's height between them */
+static float navFeet(const GevrHouse *h, float floorY, float ax, float az, float bx, float bz)
+{
+    int sa, sb;
+    const float ya = navCellY(h, floorY, ax, az, &sa), yb = navCellY(h, floorY, bx, bz, &sb);
+    return 0.5f * (ya + yb);
+}
+
+/* the step between two cell centres goes through a wall (not where a door or gap is), for feet at
+ * floorY (a stair's height on one: a wall of the floor below ends under a landing) */
 static int navWallBetween(const GevrHouse *h, float floorY, float ax, float az, float bx, float bz)
 {
     int i, k;
@@ -223,7 +289,15 @@ int gevrNavBuild(GevrNavGrid *g, const GevrHouse *h, float floorY, float cell)
         for (i = 0; i < h->openingCount && !door; i++)
             if (quadKind[i] && navInQuad((const float (*)[2])quads[i], x, z)) door = 1;
         if (inRoom < 0 && !door) continue;
-        blocked = gevrNavFurnitureAt(h, floorY, x, z, NAV_BODY) >= 0;
+        /* a stair's hole, or another floor's top (but this floor's doorway onto it) */
+        if (!door && h->stairCount && gevrHouseStairLeaves(h, floorY, x, z)) continue;
+        {
+            /* the furniture where a guard stands there: on a stair, its height's (a landing is
+             * over the floor below's things) */
+            int stair;
+            const float y = navCellY(h, floorY, x, z, &stair);
+            blocked = gevrNavFurnitureAt(h, stair ? y : floorY, x, z, NAV_BODY) >= 0;
+        }
         if (blocked) continue;
         g->flags[c] = GEVR_NAV_WALK | (door ? GEVR_NAV_DOOR : 0);
         g->room[c] = (signed char)inRoom;
@@ -236,11 +310,13 @@ int gevrNavBuild(GevrNavGrid *g, const GevrHouse *h, float floorY, float cell)
         gevrNavCellCentre(g, c, &ax, &az);
         if (ix + 1 < g->nx && (g->flags[c + 1] & GEVR_NAV_WALK)) {
             gevrNavCellCentre(g, c + 1, &bx, &bz);
-            if (!navWallBetween(h, floorY, ax, az, bx, bz)) g->flags[c] |= GEVR_NAV_LINKX;
+            if (!navWallBetween(h, navFeet(h, floorY, ax, az, bx, bz), ax, az, bx, bz) && navStepBetween(h, floorY, ax, az, bx, bz))
+                g->flags[c] |= GEVR_NAV_LINKX;
         }
         if (iz + 1 < g->nz && (g->flags[c + g->nx] & GEVR_NAV_WALK)) {
             gevrNavCellCentre(g, c + g->nx, &bx, &bz);
-            if (!navWallBetween(h, floorY, ax, az, bx, bz)) g->flags[c] |= GEVR_NAV_LINKZ;
+            if (!navWallBetween(h, navFeet(h, floorY, ax, az, bx, bz), ax, az, bx, bz) && navStepBetween(h, floorY, ax, az, bx, bz))
+                g->flags[c] |= GEVR_NAV_LINKZ;
         }
     }
     return 0;

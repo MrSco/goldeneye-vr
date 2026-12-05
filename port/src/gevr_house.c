@@ -147,6 +147,65 @@ int gevrHouseAddMesh(GevrHouse *h, const float *xyz, int verts, const unsigned *
     return 0;
 }
 
+int gevrHouseAddStair(GevrHouse *h, float lo, float hi, float x0, float z0, int nx, int nz, const float *y)
+{
+    GevrHouseStair *s;
+    int i;
+    if (h->stairCount >= GEVR_HOUSE_MAX_STAIRS || nx <= 0 || nz <= 0 || nx * nz > GEVR_HOUSE_STAIR_CELLS
+        || !houseFinite(lo) || !houseFinite(hi) || hi < lo + 0.5f || !houseFinite(x0) || !houseFinite(z0)) return -1;
+    s = &h->stairs[h->stairCount];
+    memset(s, 0, sizeof(*s));
+    s->lo = lo;
+    s->hi = hi;
+    s->x0 = floorf(x0 / GEVR_HOUSE_STAIR_CELL + 0.5f) * GEVR_HOUSE_STAIR_CELL;
+    s->z0 = floorf(z0 / GEVR_HOUSE_STAIR_CELL + 0.5f) * GEVR_HOUSE_STAIR_CELL;
+    s->nx = nx;
+    s->nz = nz;
+    for (i = 0; i < nx * nz; i++) s->y[i] = houseFinite(y[i]) ? y[i] : NAN;
+    return h->stairCount++;
+}
+
+float gevrHouseStairCell(const GevrHouse *h, int s, int i, int j)
+{
+    const GevrHouseStair *st;
+    if (s < 0 || s >= h->stairCount) return NAN;
+    st = &h->stairs[s];
+    if (i < 0 || j < 0 || i >= st->nx || j >= st->nz) return NAN;
+    return st->y[j * st->nx + i];
+}
+
+float gevrHouseStairY(const GevrHouse *h, float floorY, float x, float z)
+{
+    int s;
+    for (s = 0; s < h->stairCount; s++) {
+        const GevrHouseStair *st = &h->stairs[s];
+        float v;
+        if (fabsf(st->lo - floorY) >= 0.5f) continue;
+        v = gevrHouseStairCell(h, s, (int)floorf(x / GEVR_HOUSE_STAIR_CELL) - (int)lroundf(st->x0 / GEVR_HOUSE_STAIR_CELL),
+                               (int)floorf(z / GEVR_HOUSE_STAIR_CELL) - (int)lroundf(st->z0 / GEVR_HOUSE_STAIR_CELL));
+        if (v == v) return v;
+    }
+    return NAN;
+}
+
+int gevrHouseStairLeaves(const GevrHouse *h, float floorY, float x, float z)
+{
+    int s, r;
+    for (s = 0; s < h->stairCount; s++) {
+        const GevrHouseStair *st = &h->stairs[s];
+        const float v = gevrHouseStairCell(h, s, (int)floorf(x / GEVR_HOUSE_STAIR_CELL) - (int)lroundf(st->x0 / GEVR_HOUSE_STAIR_CELL),
+                                           (int)floorf(z / GEVR_HOUSE_STAIR_CELL) - (int)lroundf(st->z0 / GEVR_HOUSE_STAIR_CELL));
+        int upper = 0;
+        if (v != v) continue;
+        if (fabsf(st->hi - floorY) < 0.5f && v < st->hi - GEVR_HOUSE_STAIR_STEP) return 1;
+        if (fabsf(st->lo - floorY) >= 0.5f || v < st->hi - GEVR_HOUSE_STAIR_STEP) continue;
+        for (r = 0; r < h->roomCount && !upper; r++)
+            upper = fabsf(h->rooms[r].floorY - st->hi) < 0.5f && gevrHousePointInRoom(h, r, x, z);
+        if (upper) return 1;
+    }
+    return 0;
+}
+
 int gevrHouseCopy(GevrHouse *dst, const GevrHouse *src)
 {
     if (dst == src) return 0;
@@ -168,6 +227,7 @@ int gevrHouseCopy(GevrHouse *dst, const GevrHouse *src)
  * wall <room> <x0> <z0> <x1> <z1> <y0> <y1> <invisible>
  * opening <room> door|window|gap <x0> <z0> <x1> <z1> <y0> <y1>
  * box <room> <label> <cx> <cz> <yaw> <hx> <hz> <y0> <y1>
+ * stair <lo> <hi> <x0> <z0> <nx> <nz>, then nz "sy" lines of nx heights ("-" none)
  * mesh <vertices> <indices>, then a "v x y z" line per vertex, a "t a b c" per triangle
  */
 static const char *const s_openingNames[] = { "door", "window", "gap", "breach" };
@@ -197,6 +257,20 @@ int gevrHouseWrite(const GevrHouse *h, FILE *f)
         const GevrHouseBox *b = &h->boxes[i];
         fprintf(f, "box %d %s %.3f %.3f %.4f %.3f %.3f %.3f %.3f\n", b->room, b->label, b->cx, b->cz,
                 b->yaw, b->hx, b->hz, b->y0, b->y1);
+    }
+    for (i = 0; i < h->stairCount; i++) {
+        const GevrHouseStair *s = &h->stairs[i];
+        int j;
+        fprintf(f, "stair %.3f %.3f %.3f %.3f %d %d\n", s->lo, s->hi, s->x0, s->z0, s->nx, s->nz);
+        for (j = 0; j < s->nz; j++) {
+            fputs("sy", f);
+            for (k = 0; k < s->nx; k++) {
+                const float v = s->y[j * s->nx + k];
+                if (v == v) fprintf(f, " %.2f", v);
+                else fputs(" -", f);
+            }
+            fputc('\n', f);
+        }
     }
     if (h->meshVertCount > 0 && h->meshIdxCount >= 3) {
         fprintf(f, "mesh %d %d\n", h->meshVertCount, h->meshIdxCount);
@@ -248,6 +322,10 @@ int gevrHouseRead(GevrHouse *h, FILE *f)
 {
     static char line[4096];
     int meshVerts = 0, meshIdx = 0, gotVerts = 0, gotIdx = 0, sawHeader = 0;
+    int stairRows = 0;   /* "sy" lines the last stair still wants */
+    static float stairY[GEVR_HOUSE_STAIR_CELLS];
+    float stairHead[4] = { 0 };
+    int stairNx = 0, stairNz = 0;
     float *verts = NULL;
     unsigned *idx = NULL;
     gevrHouseFree(h);
@@ -285,6 +363,24 @@ int gevrHouseRead(GevrHouse *h, FILE *f)
             char *label;
             if (houseInt(&s, &room) || !(label = houseWord(&s)) || houseFloats(&s, v, 7)
                 || gevrHouseAddBox(h, room, label, v[0], v[1], v[2], v[3], v[4], v[5], v[6]) < 0) goto fail;
+        } else if (!strcmp(kind, "stair")) {
+            if (stairRows || houseFloats(&s, stairHead, 4) || houseInt(&s, &stairNx) || houseInt(&s, &stairNz)
+                || stairNx <= 0 || stairNz <= 0 || stairNx * stairNz > GEVR_HOUSE_STAIR_CELLS) goto fail;
+            stairRows = stairNz;
+        } else if (!strcmp(kind, "sy")) {
+            int k;
+            if (!stairRows) goto fail;
+            for (k = 0; k < stairNx; k++) {
+                char *w = houseWord(&s), *end;
+                float *v = &stairY[(stairNz - stairRows) * stairNx + k];
+                if (!w) goto fail;
+                if (!strcmp(w, "-")) { *v = NAN; continue; }
+                *v = strtof(w, &end);
+                if (*end || !houseFinite(*v)) goto fail;
+            }
+            if (--stairRows == 0
+                && gevrHouseAddStair(h, stairHead[0], stairHead[1], stairHead[2], stairHead[3], stairNx, stairNz, stairY) < 0)
+                goto fail;
         } else if (!strcmp(kind, "mesh")) {
             if (verts || houseInt(&s, &meshVerts) || houseInt(&s, &meshIdx) || meshVerts <= 0
                 || meshIdx < 3 || meshIdx % 3 || meshVerts > 4000000 || meshIdx > 12000000) goto fail;
@@ -304,7 +400,7 @@ int gevrHouseRead(GevrHouse *h, FILE *f)
         }
         /* anything else: a later version's item, skipped */
     }
-    if (!sawHeader || gotVerts != meshVerts || gotIdx != meshIdx) goto fail;
+    if (!sawHeader || gotVerts != meshVerts || gotIdx != meshIdx || stairRows) goto fail;
     if (verts && gevrHouseAddMesh(h, verts, meshVerts, idx, meshIdx) < 0) goto fail;
     free(verts);
     free(idx);

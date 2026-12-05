@@ -637,15 +637,59 @@ closes).
 (clear the floor, keep pets and people out, walk, the stairs glow, take the headset off when
 unsure). I understand keeps it on (`HouseWarned=1`); Not now turns YOUR HOUSE off.
 
-**Guards on stairs (not done):** each floor is still its own walk, and Horde counts the
-player's floor (the owner's fallback). Joining floors needs a ramp the tiles can link:
-- the owner's stairwell is one Space Setup room whose floor is the basement's, while its top
-  landing is at the ground floor's height and its outline overlaps the basement room;
-- so the room's floor has to be split by the mesh's heights (landing, flight, bottom), and the
-  flight joined to both floors as a ramp quad, edge to edge (GoldenEye's tiles allow no
-  T-junctions);
-- a rule from the heightfield (cells at a height other than the room's floor, a run of treads
-  between two floors) rather than a table per house.
+**Guards on stairs** (owner, 2026-12-04: "we should figure that out"). Space Setup has no
+stairs label, so the stairs come from the mesh, by one rule for every house (no table per
+house):
+- **Finding them** (`gevr_house_stairs.c`, `gevrHouseFindStairs`): the mesh's upward faces
+  on the drop warning's 10 cm grid. A walk starts on each upper floor inside a room and goes
+  down surface to surface, at most a tread (`GEVR_HOUSE_STAIR_STEP`, 0.25 m) at a time,
+  until it reaches the lower floor. The surfaces it reaches between the two floors are the
+  treads and landings; a handrail, a table or the floor seen under the flight are more than
+  a step from any tread. A stair is kept when it joins both floors and is at least 0.3 m²,
+  as `GevrHouseStair` (0.3 m cells with their heights). The Quest (`vr_openxr.cpp`) and the
+  PC (`--house` files with a mesh, `gevr_house_level.c`) find it the same way. The house's
+  text form and its pack carry it, so a peer without the mesh builds the same tiles.
+- **Which floor has a cell** (`gevrHouseStairLeaves`): the treads below the top tread's
+  height belong to the lower floor, and the upper floor gives that area up (the stairwell's
+  hole). The top tread belongs to the upper floor, and the lower floor gives up the area
+  under it where an upper room covers it. The tiles and the walkable grid both use this rule.
+- **Tiles** (`gevr_house_tiles.c`): a room over a stair is cut on the stair's grid, each
+  piece clipped to its cell, and each corner takes its tread's height (the corners where
+  treads and floors meet are joined: a tread to its own floor within 0.6 m, to the other
+  floor within a tread). Neighbouring pieces link when their shared edge is at the same
+  height. The two floors' tiles join edge to edge at the stair's top
+  (`gevrHouseTilesCrossLink`), and the stan links them across (`xfloor`, `xlink`). A
+  stairwell door at the landing joins the landing's floor (a kind 3 doorway).
+- **Walkable grid** (`gevr_house_nav.c`): a stair cell stands at its tread's height and
+  steps to the next tread (0.4 m) or a floor (0.6 m). Furniture and walls are tested at
+  the height a guard walks there, so storage under a landing and the lower room's walls
+  don't block the landing.
+- **Pads** (`gevr_house_pads.c`): a pad stands at the height of the tile under it
+  (`gevrHouseTileY`). Pads on two floors link when a body-wide walk crosses from one
+  floor's tiles to the other's (`gevrHouseTilesWalkFloors`), both ways.
+- GoldenEye's own walk does the rest: `chrGoToPad` routes over the links, and the guard
+  climbs on the stan, the ground under him rising with the treads.
+
+Tests:
+- `house_stan_native` (the fixture with a 13-tread stair at three level scales: the tiles
+  walk from the living room to the bedroom, their heights the treads');
+- `house_pads_native` (pads on the stair at their treads, links between the floors);
+- `house_tiles_native` (each doorway strip, cut or not, joins a room);
+- `test_house_stairs` (Facility with the stair house and no stair lines, so the game finds
+  the stair in the mesh; `GEVR_HOUSE_WALK=floors` sends a guard from a ground floor pad to a
+  bedroom pad by `chrGoToPad`, and he climbs to the bedroom's height, never off the house).
+
+On the owner's scan with its stairs: 43 pads, 64 links, 1 link between the floors.
+
+**Limits:**
+- The lower floor under a stair is the stair's, so any room space under a landing is lost
+  (a guard can't stand there).
+- In a corridor narrower than about 0.5 m, the pads' repair links hug a wall (a pad can sit
+  0.12 m from it), and a guard can stick there. This applies to any tight corridor, not only
+  stairs. `GEVR_HOUSE_WALK=floors` picks the climb with the fewest links.
+- The owner's stair foot has no door in the scan, so its basement reaches the stair only
+  where the rooms meet.
+- Not yet checked on the headset.
 
 ### Step 7 progress (2026-12-04)
 

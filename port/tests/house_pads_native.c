@@ -2,6 +2,7 @@
  * (docs/house-mixed-reality.md) */
 #include "gevr_house_pads.h"
 #include "gevr_house_nav.h"
+#include "gevr_house_stairs.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -12,6 +13,7 @@ static int s_failed;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); s_failed++; } } while (0)
 
 #include "house_fixture.inc.h"
+#include "house_stair_mesh.inc.h"
 
 typedef struct Built {
     GevrHouse h;
@@ -26,6 +28,7 @@ static int make(Built *b)
     int l;
     b->nf = gevrHouseFloorLevels(&b->h, b->levels, GEVR_HOUSE_MAX_ROOMS);
     for (l = 0; l < b->nf; l++) if (gevrHouseTilesBuild(&b->floors[l], &b->h, b->levels[l]) != 0) return -1;
+    gevrHouseTilesCrossLink(b->floors, b->nf);
     return gevrHousePadsBuild(&b->p, &b->h, b->floors, b->levels, b->nf);
 }
 
@@ -72,7 +75,8 @@ static void checkPads(const Built *b)
         int box;
         CHECK(a->tri >= 0 && a->tri < t->count);
         CHECK(gevrHouseTileAt(t, a->x, a->z) >= 0);
-        CHECK(fabsf(a->y - b->levels[a->floor]) < 0.5f);
+        CHECK(fabsf(a->y - gevrHouseTileY(t, a->tri, a->x, a->z)) < 1e-3f);   /* on its triangle (a stair's too) */
+        CHECK(b->h.stairCount > 0 || fabsf(a->y - b->levels[a->floor]) < 0.5f);
         CHECK(a->room == t->tris[a->tri].room);
         CHECK((a->kind == GEVR_PAD_FLOOR) == (a->opening < 0));
         /* never in furniture a guard can't stand in */
@@ -87,7 +91,7 @@ static void checkPads(const Built *b)
             const int m = p->links[a->first + k];
             CHECK(m >= 0 && m < p->count && m != i);
             CHECK(gevrHousePadsLinked(p, m, i));                         /* both ways */
-            CHECK(p->pads[m].floor == a->floor);
+            CHECK(p->pads[m].floor == a->floor || b->h.stairCount > 0);  /* up or down a stair */
         }
     }
 }
@@ -195,6 +199,39 @@ static void test_squeeze(void)
     unmake(&b);
 }
 
+/* the test house's stair (house_stair_mesh.inc.h): the bedroom's pads join the ground floor's
+ * up the treads, pads stand on the treads at their heights, none in the stairwell's hole */
+static void test_stairs(void)
+{
+    Built b;
+    int *comp, i, k, living = -1, bedroom = -1, onStair = 0, cross = 0;
+    build(&b.h, 1);
+    CHECK(addStairMesh(&b.h) == 0);
+    CHECK(gevrHouseFindStairs(&b.h) == 1);
+    CHECK(make(&b) == 0);
+    checkPads(&b);
+    comp = (int *)malloc(sizeof(int) * (size_t)b.p.count);
+    components(&b.p, comp);
+    checkJoined(&b, comp, "stairs");
+    for (i = 0; i < b.p.count; i++) {
+        const GevrHousePad *a = &b.p.pads[i];
+        if (a->room == 0 && a->kind == GEVR_PAD_FLOOR && a->y < 0.01f && living < 0) living = i;
+        if (a->room == 2 && bedroom < 0) bedroom = i;
+        if (a->y > 0.3f && a->y < 2.5f) {
+            onStair++;
+            CHECK(a->x > 3.4f && a->x < 4.6f && a->z > 0.6f && a->z < 3.4f);
+        }
+        /* upstairs, nothing over the stairwell below the top step */
+        if (a->room == 2) CHECK(!(a->x > 3.5f && a->x < 4.5f && a->z > 1.2f && a->z < 3.3f));
+        for (k = 0; k < a->count; k++) cross += b.p.pads[b.p.links[a->first + k]].floor != a->floor;
+    }
+    printf("  stairs: %d pads, %d on the stair, %d links between the floors\n", b.p.count, onStair, cross / 2);
+    CHECK(living >= 0 && bedroom >= 0 && onStair >= 1 && cross >= 2);
+    CHECK(comp[living] == comp[bedroom]);
+    free(comp);
+    unmake(&b);
+}
+
 /* every two pads the walkable grid joins, the links join */
 static void checkJoined(const Built *b, const int *comp, const char *what)
 {
@@ -244,7 +281,14 @@ static void test_private_house(const char *path)
         }
         printf("  floor %.2f m: %d pads (%d doorway, %d entrance)\n", b.levels[f], pads, doors, entrances);
     }
-    printf("  %d pads, %d links, %d separate walks\n", b.p.count, b.p.linkCount / 2, nc);
+    {
+        int cross = 0, k;
+        for (i = 0; i < b.p.count; i++)
+            for (k = 0; k < b.p.pads[i].count; k++) cross += b.p.pads[b.p.links[b.p.pads[i].first + k]].floor != b.p.pads[i].floor;
+        printf("  %d pads, %d links (%d between floors, %d stairs), %d separate walks\n", b.p.count, b.p.linkCount / 2,
+               cross / 2, b.h.stairCount, nc);
+        CHECK(b.h.stairCount == 0 || cross > 0);
+    }
     free(comp);
     unmake(&b);
 }
@@ -255,6 +299,7 @@ int main(int argc, char **argv)
     test_no_door();
     test_blocked_door();
     test_squeeze();
+    test_stairs();
     if (argc > 1) test_private_house(argv[1]);
     if (s_failed) {
         fprintf(stderr, "house pads: %d checks failed\n", s_failed);

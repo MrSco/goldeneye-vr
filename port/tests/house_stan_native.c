@@ -11,6 +11,7 @@
 #include <string.h>
 #include "gevr_stage.h"
 #include "gevr_house_stan.h"
+#include "gevr_house_stairs.h"
 
 static int s_failed;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); s_failed++; } } while (0)
@@ -34,6 +35,7 @@ u8 list_of_tilesizes[] = { 0x20, 0x20, 0x20, 0x20, 0x28, 0x30, 0x38, 0x40, 0x48,
 /* INSERT_STAN */
 
 #include "house_fixture.inc.h"
+#include "house_stair_mesh.inc.h"
 
 /* a level of one square floor tile, x and z -2000..2000 stan units, room 1 */
 static size_t levelStan(u8 *buf, size_t capacity)
@@ -121,6 +123,7 @@ static size_t addHouse(u8 *buf, size_t size, size_t capacity, const GevrHouse *h
     if (gevrHouseStanPlan(h, &info, scale, bgRooms, pl) != 0) return 0;
     nl = gevrHouseFloorLevels(h, levels, GEVR_HOUSE_MAX_ROOMS);
     for (l = 0; l < nl; l++) CHECK(gevrHouseTilesBuild(&floors[l], h, levels[l]) == 0);
+    gevrHouseTilesCrossLink(floors, nl);
     *floorCount = nl;
     return gevrHouseStanAppend(buf, size, capacity, floors, nl, pl, NULL);
 }
@@ -278,6 +281,68 @@ static void test_figures(float scale)
     gevrHouseFree(&h);
 }
 
+/* the height in house metres of the tile GoldenEye's walk from a ends on at b */
+static float walkY(const GevrHouseStanPlace *pl, float ax, float az, float bx, float bz, float y, int *ok)
+{
+    StandTile *end = NULL;
+    float b[3] = { bx, 0.0f, bz }, w[3];
+    *ok = walk(pl, ax, az, bx, bz, y, &end) == 1 && end;
+    if (!*ok) return NAN;
+    gevrHouseToWorld(pl, b, w);
+    return (stanGetPositionYValue(end, w[0], w[2]) - pl->origin[1]) / gevrHousePlaceCm(pl);
+}
+
+/* Stairs: the test house's stair (house_stair_mesh.inc.h) found in its mesh, the floors cut on
+ * its grid and joined at its foot and top. GoldenEye walks a guard from the living room up the
+ * treads to the bedroom and back down, the tiles' heights climbing with the treads; not off the
+ * stair's open side, nor across the bedroom over the stairwell. */
+static void test_stairs(float scale)
+{
+    static u8 buf[1 << 18];
+    GevrHouse h;
+    GevrHouseStanPlace pl;
+    GevrHouseTiles floors[GEVR_HOUSE_MAX_ROOMS];
+    StandTile *end = NULL, *tile;
+    int nf = 0, k, ok, climbed = 0;
+    float y, prev = -1.0f;
+    size_t size = levelStan(buf, sizeof(buf)), grown;
+    build(&h, 1);
+    CHECK(addStairMesh(&h) == 0);
+    CHECK(gevrHouseFindStairs(&h) == 1);
+    CHECK(h.stairCount == 1 && fabsf(h.stairs[0].lo) < 0.05f && fabsf(h.stairs[0].hi - 2.8f) < 0.05f);
+    grown = addHouse(buf, size, sizeof(buf), &h, scale, 3, &pl, floors, &nf);
+    CHECK(grown > size && nf == 2);
+    load(buf, scale);
+    /* up from the living room past the stair's foot to the bedroom past its top, and down */
+    CHECK(walk(&pl, 4.0f, 3.8f, 4.0f, 0.3f, 0.0f, &end) == 1 && end && end->room == 6);
+    CHECK(walk(&pl, 4.0f, 0.3f, 4.0f, 3.8f, 2.8f, &end) == 1 && end && end->room == 4);
+    /* the way up: the tiles' height follows the treads (tread k, 0.2 k high, at z 3.3 - 0.2 k
+     * to 3.5 - 0.2 k), never down */
+    for (k = 0; k <= 32; k++) {
+        const float z = 3.75f - 0.1f * (float)k, tread = z > 3.3f ? 0.0f : z < 0.7f ? 2.8f : 0.2f * ceilf((3.3f - z) / 0.2f);
+        y = walkY(&pl, 4.0f, 3.8f, 4.0f, z, 0.0f, &ok);
+        CHECK(ok);
+        if (!ok) continue;
+        if (fabsf(y - tread) > 0.45f) fprintf(stderr, "  scale %.4f: on the stair at z %.2f: tiles %.2f m, tread %.2f m\n", scale, z, y, tread);
+        CHECK(fabsf(y - tread) <= 0.45f);
+        CHECK(y >= prev - 0.02f);
+        if (y > prev + 0.01f) climbed++;
+        prev = y;
+    }
+    CHECK(climbed >= 8);
+    /* halfway up (tread 7, 1.4 m): the open side is a wall, the living room 1.4 m below */
+    CHECK(walk(&pl, 4.0f, 2.0f, 3.0f, 2.0f, 1.4f, NULL) == 0);
+    CHECK(walk(&pl, 4.0f, 2.0f, 4.0f, 2.4f, 1.4f, &end) == 1 && end && end->room == 4);
+    /* the bedroom round the stairwell: not across it */
+    CHECK(walk(&pl, 3.0f, 2.0f, 4.8f, 2.0f, 2.8f, NULL) == 0);
+    CHECK(walk(&pl, 3.0f, 0.3f, 4.8f, 0.3f, 2.8f, NULL) == 1);
+    /* the living room beside the stair, under the bedroom, is still the living room */
+    tile = below(&pl, 2.0f, 1.0f, 2.5f, &y);
+    CHECK(tile && tile->room == 4 && fabsf(y - pl.origin[1]) <= 1.0f / scale);
+    freeFloors(floors, nf);
+    gevrHouseFree(&h);
+}
+
 /* a triangle of room r (a doorway or stub of it too) is under (x, z) */
 static int under(const GevrHouseTiles *t, int r, float x, float z)
 {
@@ -289,6 +354,14 @@ static int under(const GevrHouseTiles *t, int r, float x, float z)
             && (p[2][0] - p[1][0]) * (z - p[1][2]) - (p[2][2] - p[1][2]) * (x - p[1][0]) >= 0.0f
             && (p[0][0] - p[2][0]) * (z - p[2][2]) - (p[0][2] - p[2][2]) * (x - p[2][0]) >= 0.0f) return 1;
     }
+    return 0;
+}
+
+/* ...on any floor (a stair's top: the floor above's room scanned over the stairwell's landing) */
+static int underAny(const GevrHouseTiles *floors, int nf, int r, float x, float z)
+{
+    int f;
+    for (f = 0; f < nf; f++) if (under(&floors[f], r, x, z)) return 1;
     return 0;
 }
 
@@ -317,11 +390,12 @@ static void test_private_house(const char *path, float scale)
             const float area = 0.5f * ((t->p[1][0] - t->p[0][0]) * (t->p[2][2] - t->p[0][2]) - (t->p[1][2] - t->p[0][2]) * (t->p[2][0] - t->p[0][0]));
             StandTile *tile;
             float y = 0.0f;
-            if (area < 0.05f) { flat++; continue; }   /* slivers: a stan unit can flatten them */
+            /* slivers: a stan unit can flatten them (under 8 square units, or 0.01 m2) */
+            if (area < 0.01f || area * (100.0f * scale) * (100.0f * scale) < 8.0f) { flat++; continue; }
             tried++;
             tile = below(&pl, cx, cy + 1.0f, cz, &y);
             if (tile && tile->room == gevrHouseStanRoom(&pl, t->room)) found++;
-            else if (tile && tile->room >= pl.firstRoom && under(&floors[f], tile->room - pl.firstRoom, cx, cz)
+            else if (tile && tile->room >= pl.firstRoom && underAny(floors, nf, tile->room - pl.firstRoom, cx, cz)
                      && y >= pl.origin[1] + 100.0f * cy - 1.0f / scale && y < pl.origin[1] + 100.0f * cy + 50.0f) {
                 found++;
                 overlap++;
@@ -344,6 +418,9 @@ int main(int argc, char **argv)
     test_room_ids();
     test_figures(0.5393f);       /* Bunker */
     test_figures(0.089571431f);  /* Runway */
+    test_stairs(0.5393f);        /* Bunker */
+    test_stairs(1.20648f);       /* Facility */
+    test_stairs(0.089571431f);   /* Runway */
     if (argc > 1) {
         test_private_house(argv[1], 1.20648f);
         test_private_house(argv[1], 0.089571431f);
