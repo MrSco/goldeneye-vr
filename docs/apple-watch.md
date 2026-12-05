@@ -75,8 +75,10 @@ and a long press opens Settings.
   (the workout's, else the newest the watch measured by itself in the last
   hour), the watch's battery top right (under the system clock), kills or
   Move bottom left, and objectives done (missions), points (multiplayer) or
-  the phone link bottom right. The bottom readings keep their symbols on the
-  outside, clear of the arcs' ends. Always On dims it and drops the seconds.
+  today's Exercise minutes bottom right. The bottom readings keep their
+  symbols on the outside, clear of the arcs' ends. A touch on a reading opens
+  its page: the heart rate, objectives, the match (kills, points), and the
+  weapon line the Weapon page. Always On dims it and drops the seconds.
 - **Radar** (multiplayer): the other players round you, in the game's own
   radar colours (radar.c `gevrPauseLocalRadar`).
 - **Weapon:** each hand's weapon and its ammo as the HUD counter shows it

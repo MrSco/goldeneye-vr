@@ -18,6 +18,7 @@ final class WorkoutManager: NSObject, ObservableObject {
     @Published private(set) var calories: Double = 0
     @Published private(set) var startedAt: Date?
     @Published private(set) var moveProgress: Double = 0   // today's Move ring, 0...1+
+    @Published private(set) var exerciseMinutes = 0        // today's Exercise ring
     @Published private(set) var authorized = false
 
     private let store = HKHealthStore()
@@ -126,7 +127,11 @@ final class WorkoutManager: NSObject, ObservableObject {
             let goal = s.activeEnergyBurnedGoal.doubleValue(for: .kilocalorie())
             let burned = s.activeEnergyBurned.doubleValue(for: .kilocalorie())
             let progress = goal > 0 ? burned / goal : 0
-            Task { @MainActor in self.moveProgress = progress }
+            let exercise = Int(s.appleExerciseTime.doubleValue(for: .minute()).rounded())
+            Task { @MainActor in
+                self.moveProgress = progress
+                self.exerciseMinutes = exercise
+            }
         }
         store.execute(query)
     }

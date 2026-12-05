@@ -15,6 +15,8 @@ struct BondFaceView: View {
     @EnvironmentObject var workout: WorkoutManager
     @Environment(\.isLuminanceReduced) private var dim
     var openSettings: () -> Void = {}
+    /// a reading's page (the heart rate, objectives, the match, the weapon)
+    var openPage: (Page) -> Void = { _ in }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: dim ? 60 : 1)) { context in
@@ -40,11 +42,14 @@ struct BondFaceView: View {
                                 .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.45 : 0.85))
                         }
                         if link.inGame, let hand = link.state.hands.first, !dim {
-                            Text(hand.weapon.uppercased() + (ammoText(hand).isEmpty ? "" : "  " + ammoText(hand)))
-                                .font(.system(size: h * 0.048, weight: .regular, design: .monospaced))
-                                .foregroundStyle(BondPalette.lcd.opacity(0.7))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.5)
+                            Button { openPage(.weapon) } label: {
+                                Text(hand.weapon.uppercased() + (ammoText(hand).isEmpty ? "" : "  " + ammoText(hand)))
+                                    .font(.system(size: h * 0.048, weight: .regular, design: .monospaced))
+                                    .foregroundStyle(BondPalette.lcd.opacity(0.7))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.5)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                     .frame(width: w * 0.66)
@@ -123,23 +128,34 @@ struct BondFaceView: View {
 
     // ---- the four readings a face's complications would hold: two up top (the
     // right one under watchOS's clock, which no app can hide), two in the bottom
-    // corners, their symbols on the outside, clear of the arcs' ends
+    // corners, their symbols on the outside, clear of the arcs' ends. A touch on
+    // one opens its page where it has one.
 
     private func corners(w: CGFloat, h: CGFloat) -> some View {
         let inset = w * 0.16
         return ZStack {
-            corner(symbol: "heart.fill", value: heartText, label: "BPM", tint: BondPalette.health, h: h)
+            tappable(corner(symbol: "heart.fill", value: heartText, label: "BPM", tint: BondPalette.health, h: h), .heart)
                 .position(x: w * 0.35, y: h * 0.2)
             corner(symbol: batterySymbol, value: "\(batteryPercent)%", label: "BATT", tint: BondPalette.armorHot, h: h)
                 .position(x: w * 0.65, y: h * 0.2)
-            corner(symbol: link.inGame ? "scope" : "flame.fill", value: bottomLeft, label: bottomLeftLabel,
-                   tint: BondPalette.healthHot, h: h)
+            tappable(corner(symbol: link.inGame ? "scope" : "flame.fill", value: bottomLeft, label: bottomLeftLabel,
+                            tint: BondPalette.healthHot, h: h), link.inGame ? .match : nil)
                 .position(x: inset, y: h * 0.9)
-            corner(symbol: bottomRightSymbol, value: bottomRight, label: bottomRightLabel,
-                   tint: BondPalette.armor, h: h, symbolAfter: true)
+            tappable(corner(symbol: bottomRightSymbol, value: bottomRight, label: bottomRightLabel,
+                            tint: BondPalette.armor, h: h, symbolAfter: true),
+                     !link.inGame ? nil : showsObjectives ? .objectives : .match)
                 .position(x: w - inset, y: h * 0.9)
         }
         .opacity(dim ? 0.55 : 1)
+    }
+
+    @ViewBuilder
+    private func tappable(_ reading: some View, _ page: Page?) -> some View {
+        if let page {
+            Button { openPage(page) } label: { reading }.buttonStyle(.plain)
+        } else {
+            reading
+        }
     }
 
     private var bottomLeft: String { link.inGame ? "\(link.state.kills)" : "\(Int((workout.moveProgress * 100).rounded()))%" }
@@ -155,20 +171,20 @@ struct BondFaceView: View {
         return p > 87 ? "battery.100" : p > 62 ? "battery.75" : p > 37 ? "battery.50" : p > 12 ? "battery.25" : "battery.0"
     }
 
-    // in a game the objectives or the points; outside one the phone (the relay's
-    // way for a Quest or a PC)
+    // in a game the objectives or the points; outside one the Exercise ring's
+    // minutes (the Move ring is the left arc)
     private var showsObjectives: Bool {
         (link.state.mode == .solo || link.state.mode == .coop) && link.state.objectiveCount > 0
     }
     private var bottomRightSymbol: String {
-        !link.inGame ? "iphone" : showsObjectives ? "checklist" : "star.fill"
+        !link.inGame ? "figure.run" : showsObjectives ? "checklist" : "star.fill"
     }
     private var bottomRight: String {
-        if !link.inGame { return link.phoneReachable ? "ON" : "OFF" }
+        if !link.inGame { return "\(workout.exerciseMinutes)" }
         if showsObjectives { return "\(link.state.objectivesDone.nonzeroBitCount)/\(link.state.objectiveCount)" }
         return "\(link.state.points)"
     }
-    private var bottomRightLabel: String { !link.inGame ? "PHONE" : showsObjectives ? "OBJ" : "POINTS" }
+    private var bottomRightLabel: String { !link.inGame ? "EXERCISE" : showsObjectives ? "OBJ" : "POINTS" }
 
     private func corner(symbol: String, value: String, label: String, tint: Color, h: CGFloat,
                         symbolAfter: Bool = false) -> some View {

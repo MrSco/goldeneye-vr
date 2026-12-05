@@ -73,7 +73,13 @@ struct RootView: View {
     @ViewBuilder
     private func view(for page: Page) -> some View {
         switch page {
-        case .bond: BondFaceView(openSettings: { showSettings = true })
+        case .bond:
+            BondFaceView(openSettings: { showSettings = true }, openPage: { page in
+                // only a page that is on (Settings) and fits the mode
+                if settings.pages(for: link.state.mode, connected: link.inGame).contains(page) {
+                    withAnimation { selection = page }
+                }
+            })
         case .radar: RadarPage()
         case .weapon: WeaponPage()
         case .objectives: ObjectivesPage()
