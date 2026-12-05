@@ -44,7 +44,7 @@ struct RootView: View {
             }
             .tabViewStyle(.verticalPage)
             .toolbar {
-                // not on Bond's Watch: its four corners are its own (the clock presses
+                // not on Bond's Watch: its corners are its own (the clock presses
                 // the in-game watch there, a long press opens Settings)
                 if selection != .bond {
                     ToolbarItem(placement: .topBarLeading) {
@@ -62,6 +62,11 @@ struct RootView: View {
         }
         .onChange(of: pages) { _, now in
             if !now.contains(selection), let first = now.first { selection = first }
+        }
+        .onChange(of: link.inGame) { _, playing in
+            // a game starting: its first page (Bond's Watch with health and armor),
+            // wherever the workout was started from
+            if playing, let first = pages.first { selection = first }
         }
     }
 

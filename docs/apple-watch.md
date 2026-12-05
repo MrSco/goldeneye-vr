@@ -61,7 +61,8 @@ someone opens the app. Only the relay runs.
 
 ## The watch app
 
-Turn pages with the Digital Crown or a swipe. On every page but Bond's Watch
+Turn pages with the Digital Crown or a swipe. A game starting turns to the
+first page. On every page but Bond's Watch
 the toolbar has Settings (the gear) and the in-game watch button. Bond's Watch
 keeps its corners for itself: a touch on the clock presses the in-game watch,
 and a long press opens Settings.
