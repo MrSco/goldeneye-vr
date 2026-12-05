@@ -482,12 +482,17 @@ and options live in the game's menus. One release at the end.
        wore no look before.
      - Pages: the first page's **Face** row opens FACE (Player when
        several seats, Head, Outfit). It has a 3D preview: the look stands
-       unarmed (ANIM_idle_unarmed), facing you, framed as GE32's: head
+       as GE32's, turned three quarters (LOOK_PREVIEW_POSE_TURN, 35
+       degrees) with its arms at its sides (frame 155 of
+       ANIM_holster_one_handed_weapon_and_adjust_suit, held; the unarmed
+       idle held its fists up), and its rows have no numbers
+       (`frontFolderUnnumbered`); framed as GE32's: head
        to hips, and cut by the screen's foot (owner, 2026-12-04: ours
        floated small in a box above the info line; `gevr_online.c`
-       LOOK_BOX_*, front.c LOOK_PREVIEW_EYE_Y/DIST). No hint line under
-       it (GE32's page has none); a note (the picture window, an outfit
-       with its own head) goes on the left, clear of the figure
+       LOOK_BOX_*, front.c LOOK_PREVIEW_EYE_Y/DIST). GE32's page has no
+       hint; ours keeps it (owner, 2026-12-04: keep the hints, just fit
+       them): it, or a note (the picture window, an outfit with its own
+       head), goes on the left in up to two lines, clear of the figure
        (`frontFolderInfoBefore`). Loaded as the cast screen loads its actor
        and drawn as title.c's Bond (`frontLookPreviewDraw`). The root keeps
        its height from draw to draw: reset to the floor, each loop of the

@@ -199,6 +199,23 @@ def changed(a, b):
     return frac(ImageChops.difference(a, b).convert('L'), lambda p: p > 40)
 
 
+def changed_blocks(a, b, cell=32, limit=20):
+    """the share of a view's 32-pixel blocks whose mean colours differ: a view that turned a
+    few pixels between the shots (a slow, busy PC) keeps its blocks, a region painted over
+    changes them"""
+    from PIL import Image, ImageChops
+    sa = a.resize((a.size[0] // cell, a.size[1] // cell), Image.BOX)
+    sb = b.resize((b.size[0] // cell, b.size[1] // cell), Image.BOX)
+    return frac_all(ImageChops.difference(sa, sb), lambda p: max(p) > limit)
+
+
+def frac_all(img, test):
+    """frac without the resize: every pixel of an already small image"""
+    w, h = img.size
+    data = img.load()
+    return sum(1 for y in range(h) for x in range(w) if test(data[x, y])) / max(1, w * h)
+
+
 def arc_shape(img):
     """the health arc's width over its height, or None: stretched sideways it grows
     (before #391's fix a half view's was 2.7 times a single screen's)"""
@@ -273,9 +290,12 @@ def main():
         else:
             check('c. the watch keeps its shape in a half view', False, f'health arc not found (split {r_split}, solo {r_solo})')
 
-        moved = changed(pane(s['both_playing'], 2), pane(s['p1_watch'], 2))
-        # 0.004 with the fix, 0.05 without (far rock painted over the near walls, player 1's body gone)
-        check("g. player 1's watch leaves player 2's walls solid", moved < 0.02, f"{moved:.3f} of player 2's view changed")
+        # by blocks, not pixels: under the full suite's load player 2's view turned a few pixels
+        # between the shots, 0.023 of its pixels (the limit was 0.02) but 0.016 of its blocks;
+        # without the fix 0.130 of the blocks (far rock painted over the near walls, player 1's body gone)
+        moved = changed_blocks(pane(s['both_playing'], 2), pane(s['p1_watch'], 2))
+        check("g. player 1's watch leaves player 2's walls solid", moved < 0.06,
+              f"{moved:.3f} of player 2's view's blocks changed")
 
         t_split = text_height(pane(s['p1_watch'], 1))
         t_solo = text_height(sw) if sw is not None else None
