@@ -48,6 +48,20 @@ void gevrWebCopyText(const char *text)
     if (text && text[0]) gevr_js_copy_text(text);
 }
 
+/* ---- The tab's title (flat_window.cpp: the lobby online, GE32's) --------- */
+
+EM_JS(void, gevr_js_set_title, (const char *text), {
+    if (typeof document === 'undefined') return;
+    if (typeof window.gevrPageTitle !== 'string') window.gevrPageTitle = document.title;
+    var t = UTF8ToString(Number(text));
+    document.title = t ? t : window.gevrPageTitle;
+});
+
+void gevrWebSetTitle(const char *title)
+{
+    gevr_js_set_title(title ? title : "");
+}
+
 /* ---- Pointer Lock & Gamepad Rumble bridges ------------------------------ */
 
 EM_JS(void, gevr_js_set_pointer_lock_want, (int want), {

@@ -2679,8 +2679,15 @@ s32 inputConsumePrevWeapon(s32 player)
     return hit;
 }
 
+/* START's name on the device in hand, for a match's PRESS START (gevr_pressstart.c) */
+const char *gevrPressStartKey(void)
+{
+    return inputPromptName(CK_START);
+}
+
 s32 inputReadController(s32 idx, OSContPad *npad)
 {
+    const s32 gevrPlayerIdx = idx;   /* the game's player, before a split screen's device slot */
     extern bool netIsActive(void);
     extern int netGetLocalSlot(void);
     extern int netLocalSeatOfSlot(int slot);
@@ -4136,7 +4143,9 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 static bool mrChanged = false;
                 static bool specViewKeyWas = false;
                 static bool specToggleCleanWas = false;
-                const bool permSpec = netIsActive() && netLocalIsPermanentSpectator();
+                /* a spectator, or out of the round (docs/spectator.md): the Diorama's controls */
+                extern int gevrLocalWatches(void);
+                const bool permSpec = netIsActive() && gevrLocalWatches();
                 const bool mrAllowed = netIsActive() ? permSpec : (getPlayerCount() <= 1);
                 vr_mr_set_multiplayer(mrAllowed ? 0 : 1);
                 vr_mr_set_read_only(netIsActive() ? 1 : 0);
@@ -4389,6 +4398,26 @@ s32 inputReadController(s32 idx, OSContPad *npad)
         } else if(blockFire) {npad->button&=~(Z_TRIG|R_TRIG);gevrVrTriggerDown[0]=gevrVrTriggerDown[1]=0;}
     }
 #endif
+    /* PRESS START after a multiplayer stage's load (gevr_pressstart.c, GE32's): nothing
+     * moves or fires until a new press (START, A or the trigger; a headset's trigger),
+     * so a stick still held from the menus does not run the player off; that press is
+     * the prompt's alone (START opens no pause) */
+    {
+        extern s32 gevrPressStartWaiting(s32 slot);
+        extern s32 gevrPressStartInput(s32 slot, s32 pressed, s32 anyHeld);
+        const s32 waiting = gevrPressStartWaiting(gevrPlayerIdx);
+        const s32 trigger = gevrVrTriggerDown[0] || gevrVrTriggerDown[1];
+        const s32 pressed = (npad->button & (START_BUTTON | A_BUTTON | Z_TRIG)) != 0 || trigger;
+        if (gevrPressStartInput(gevrPlayerIdx, pressed, npad->button != 0 || trigger)) {
+            npad->button = 0;
+            gevrVrTriggerDown[0] = gevrVrTriggerDown[1] = 0;
+            if (waiting) {
+                npad->stick_x = npad->stick_y = npad->rstick_x = npad->rstick_y = 0;
+                gevrTurnAxis = 0;
+                gevrMoveStickX = gevrMoveStickY = 0.0f;
+            }
+        }
+    }
     /* a spectator, or (co-op, #94) a downed player waiting for a teammate: looks, no more */
     if ((gevrSpectating() || gevrCoopLocalDowned()) && g_CurrentPlayer && !g_CurrentPlayer->mpmenuon) {
         npad->stick_x = npad->stick_y = npad->rstick_x = npad->rstick_y = 0;

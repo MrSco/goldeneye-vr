@@ -530,6 +530,7 @@ static void rowMyHealthStep(s32 dir)
 }
 /* a watcher's READY is a request to play the next round (net_core.c netAdmitWatchers) */
 extern int netPlayerIsPermanentSpectator(int slot);
+extern s32 gevrSlotOut(s32 slot);   /* bondview2.c: out of the round, dead (S&D, YOLT) */
 /* READY: a client's; the host's START is its READY, but a host watching (#396) asks to play by it */
 static s32 lobbyReadyShown(void) { return !netIsHost() || netPlayerIsPermanentSpectator(menuActingSlot()); }
 static void rowReadyValue(char *b,s32 n) {
@@ -5220,7 +5221,12 @@ Gfx *mp_watch_menu_display(Gfx *gdl)
             total_kills_against_current += g_playerPlayerData[m].kill_counts[curplayernum];
         }
  
-        if ((get_scenario() != SCENARIO_YOLT) || (total_kills_against_current < 2))
+        if (((get_scenario() != SCENARIO_YOLT) || (total_kills_against_current < 2))
+#ifdef GEVR
+            /* out of the round (bondview2.c gevrSlotOut): it watches, no press brings it back */
+            && !gevrSlotOut(curplayernum)
+#endif
+            )
         {
             gdl = bgScissorCurrentPlayerViewDefault(gdl);
             gdl = microcode_constructor(gdl);

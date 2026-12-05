@@ -165,17 +165,37 @@ extern "C" int flatScreenHz(void)
 #ifdef GEVR_PC_FLAT
 extern "C" unsigned flatTakeTitleRedraws(void);   // flat_headset.c
 
+extern "C" void netLobbyTitleText(char *out, int size);   // net_core.c: "" offline
+#ifdef GEVR_WEB
+extern "C" void gevrWebSetTitle(const char *title);        // web_host.c: the tab's, "" its own again
+#endif
+
 static void flatUpdateTitleBarStats(void)
 {
 #ifdef GEVR_WEB
-    return;
+    {
+        /* the tab's title online (GE32's "lobby - 2/8 - mode - map - starting in 10 s"), twice a second */
+        static Uint32 s_next;
+        static char s_lastWeb[160] = "-";
+        const Uint32 nowMs = SDL_GetTicks();
+        if ((Sint32)(nowMs - s_next) < 0) return;
+        s_next = nowMs + 500;
+        char lobby[160];
+        netLobbyTitleText(lobby, sizeof(lobby));
+        if (strcmp(lobby, s_lastWeb) != 0) {
+            snprintf(s_lastWeb, sizeof(s_lastWeb), "%s", lobby);
+            gevrWebSetTitle(lobby);
+            sysLogPrintf(LOG_NOTE, "window: title: %s", lobby[0] ? lobby : "(the page's own)");
+        }
+        return;
+    }
 #endif
     if (!wnd) return;
     static Uint64 s_since = 0;
     static Uint64 s_last = 0;
     static unsigned s_frames = 0;
     static double s_worstMs = 0.0;
-    static char s_lastTitle[160] = "";
+    static char s_lastTitle[320] = "";
 
     const Uint64 now = SDL_GetPerformanceCounter();
     const double freq = qpc_freq ? (double)qpc_freq : (double)SDL_GetPerformanceFrequency();
@@ -210,15 +230,25 @@ static void flatUpdateTitleBarStats(void)
         return;
     }
 
-    char title[160];
+    /* online, the lobby first (GE32's title: "lobby - 2/8 - mode - map - starting in 10 s"),
+     * then the frame rate as before (tools/gevr_coop_playtest.py reads it) */
+    char lobby[160], title[320];
+    netLobbyTitleText(lobby, sizeof(lobby));
+    {
+        static char s_lastLobby[160] = "-";
+        if (strcmp(lobby, s_lastLobby) != 0) {
+            snprintf(s_lastLobby, sizeof(s_lastLobby), "%s", lobby);
+            sysLogPrintf(LOG_NOTE, "window: title: %s", lobby[0] ? lobby : "GoldenEye VR");
+        }
+    }
     if (redraws > 0) {
         snprintf(title, sizeof(title),
-                 "GoldenEye VR — %.0f FPS (%.0f game + %.0f redraw) | max %.1f ms | %d Hz | %dx%d",
-                 totalFps, gameFps, redrawFps, worstMs, hz, w, h);
+                 "%s — %.0f FPS (%.0f game + %.0f redraw) | max %.1f ms | %d Hz | %dx%d",
+                 lobby[0] ? lobby : "GoldenEye VR", totalFps, gameFps, redrawFps, worstMs, hz, w, h);
     } else {
         snprintf(title, sizeof(title),
-                 "GoldenEye VR — %.0f FPS | max %.1f ms | %d Hz | %dx%d",
-                 totalFps, worstMs, hz, w, h);
+                 "%s — %.0f FPS | max %.1f ms | %d Hz | %dx%d",
+                 lobby[0] ? lobby : "GoldenEye VR", totalFps, worstMs, hz, w, h);
     }
     if (strcmp(title, s_lastTitle) != 0) {
         snprintf(s_lastTitle, sizeof(s_lastTitle), "%s", title);

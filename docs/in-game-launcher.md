@@ -702,6 +702,59 @@ and options live in the game's menus. One release at the end.
      screen's safe area pads the stage, turned with it, so the touch
      controls clear the notch and home bar. `test_web_touch_playtest.py`'s
      third run (upright) and `test_web_page.py` j.
+   - **K4, the title names the lobby** (GE32's "GE32 lobby - 2/8 - mode - map -
+     starting in 10 s"): online the PC window's and the browser tab's title is
+     "GoldenEye VR lobby - 2/8 - Normal - Bunker II", then where the match is
+     (joining, lobby, warmup, waiting for players, starting in 10 s, watching;
+     nothing more in play, as GE32's), "practice" for Practice (`net_core.c`
+     netLobbyTitleText). The PC window keeps its frame rate after it
+     (tools/gevr_coop_playtest.py reads it); the tab is set by `web_host.c`
+     gevrWebSetTitle and goes back to the page's own offline. Tests:
+     `test_window_title.py`, `touch_playtest.mjs`'s last check.
+   - **K2, the kill feed** (GE32's "%s killed %s", "%s killed themselves", "%s
+     died"): up to four lines in each view's top-left corner for 5 s (under the
+     stats when they show; a headset's HUD panel, upper left), every mode with
+     match rules, every screen; gold when you made the kill, red when you died
+     (`src/game/gevr_killfeed.c`). Noted where the game counts the death
+     (`record_damage_kills`): the owner for its players and the host's bots,
+     every other machine when the owner reports it. The owner names its killer
+     in its state's dead byte (`net_rules.h` netDeadCode: bit 0 dead, above it
+     0 unsaid, 1 no attacker, 2 + the killer's slot; a payload change, same
+     size), so every machine credits and words the death as the owner counted
+     it; before, a copy credited the last damage it had seen, which could be a
+     shot from an earlier life. Test hooks: gevr_cheat.txt "die", "suicide",
+     "killedby<N>". Tests: `net_core_native` test_core_dead_code,
+     `test_kill_feed_sync.py` (two copies: the three lines on both, in order,
+     the copy credited as the owner named it, shots).
+   - **K3, PRESS START** (GE32's "Press Start"; GoldenEye's own match start has
+     only the swirl round Bond, and its "press start" is the death screen's): when
+     a stage with match rules loads (`lv.c`), each of this machine's players
+     waits behind a pulsing "PRESS <START's key>" ("PRESS TRIGGER" in a headset),
+     standing still, firing nothing and taking no harm, until a new press of
+     START, A or the trigger, made after every button was let go
+     (`src/game/gevr_pressstart.c`, read in `input.c`). That press is the
+     prompt's alone (START opens no pause). Online only the local players wait;
+     the match and the others go on; after 15 s a player goes by itself, so
+     nobody away from the screen holds up a round. Not in the match lobby or the
+     menus. The tests' runner turns it off (`GEVR_TEST_NO_PRESS_START=1`, its
+     `test_env`) so the play tests drive a match from its first frame. Test:
+     `test_press_start.py` (the stick held moves nothing, START lets go once,
+     then it walks; no bot waits; a shot of the prompt).
+   - **K1, the dead watch** (GE32's: whoever waits spectates): a player out of
+     the round (`bondview2.c` gevrSlotOut: Search and destroy's dead till the
+     next round, You Only Live Twice's out of lives) and a late joiner waiting
+     for the next round get the whole spectator suite once the fall's fade is
+     done: the Diorama first, the players with the spectator's keys, pad and
+     Touch buttons, their eyes and back, the death screen's black and its green
+     PRESS START gone (`net_core.c` gevrLocalWatches, `gevr_spectator.c`,
+     `net_player_sync.c` netSpectatorFrame). In a team game the out follow their
+     own side only and their Diorama hides the other side's figures and names
+     (netCanFollow, netSpectatorHides); their own body rides along unseen here
+     and stays where it fell on other machines. Flat and headset (stereo stays
+     on for the Diorama while dead). docs/spectator.md has it. Test:
+     `test_spectate_out.py` (S&D: the side shown and hidden, steps through
+     teammates only, their eyes and back, back in play at round 2; YOLT: out of
+     lives, anyone; shots).
 
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 

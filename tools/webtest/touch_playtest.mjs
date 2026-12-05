@@ -184,6 +184,9 @@ try {
     check(pad === '0px 34px 0px 47px', 'a notch upright: the turned stage keeps clear of it (top inset on its left): ' + pad);
     await shot('8-portrait-notch');
   }
+  // the tab's title names the lobby, as GE32's does (flat_window.cpp, web_host.c gevrWebSetTitle)
+  const tabTitle = await page.title();
+  check(/^GoldenEye VR practice - \d\/\d - [^-]+ - [^-]+( - (warmup|starting in \d+ s))?$/.test(tabTitle), 'the tab names the lobby: ' + tabTitle);
 } catch (e) {
   check(false, 'no error: ' + e.message);
 } finally {

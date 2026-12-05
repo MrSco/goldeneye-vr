@@ -107,6 +107,16 @@ f32 gevrNetRemoteGround(PropRecord *prop, f32 ground) {
     return s_remote_ground[slot];
 }
 
+/* who killed each player this machine owns, as it counted the death (bondview2.c
+ * record_damage_kills): sent in the state's dead byte (net_rules.h netDeadCode) */
+static s8 s_death_killer[GEVR_MAX_PLAYERS] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+static u8 s_death_unowned[GEVR_MAX_PLAYERS];
+void gevrNetNoteDeathCause(s32 victim, s32 killer, s32 no_attacker) {
+    if (victim < 0 || victim >= GEVR_MAX_PLAYERS) return;
+    s_death_killer[victim] = (s8)killer;
+    s_death_unowned[victim] = no_attacker ? 1 : 0;
+}
+
 static int s_follow_slot[GEVR_MAX_LOCAL_PLAYERS] = { -1, -1, -1, -1 };
 static bool s_spectator_entered[GEVR_MAX_LOCAL_PLAYERS];
 static bool s_follow_a[GEVR_MAX_LOCAL_PLAYERS], s_follow_b[GEVR_MAX_LOCAL_PLAYERS];
@@ -117,17 +127,27 @@ void netSpectatorReset(void) {
         s_follow_a[i] = s_follow_b[i] = false;
     }
 }
+extern s32 gevrSlotOut(s32 slot);   /* bondview2.c: out of the round, dead (S&D, YOLT) */
 int netSpectatorTarget(void) {
     int cur = get_cur_playernum();
     int seat = netLocalSeatOfSlot(cur);
     if (seat < 0) seat = 0;
     int sl = netSlotOfLocalSeat(seat);
-    return (sl >= 0 && netSlotIsSpectator(sl)) ? s_follow_slot[seat] : -1;
+    /* a spectator's, or an out player's (gevrSlotOut): whose body the eyes ride in */
+    return (sl >= 0 && (netSlotIsSpectator(sl) || gevrSlotOut(sl))) ? s_follow_slot[seat] : -1;
 }
 static bool netCanFollow(int self_slot, int slot) {
     return slot >= 0 && slot < getPlayerCount() && slot != self_slot &&
            netSlotOccupied(slot) && !netSlotIsSpectator(slot) && g_playerPointers[slot] &&
-           g_playerPointers[slot]->prop && !g_playerPointers[slot]->bonddead;
+           g_playerPointers[slot]->prop && !g_playerPointers[slot]->bonddead &&
+           /* out of a team game's round: their own side only (GE32's) */
+           !(gevrSlotOut(self_slot) && netSlotsEnemies(self_slot, slot));
+}
+/* an out player's Diorama shows their own side alone: where the other side is stays
+ * the players' own business (bondview2.c's bodies, gevr_spectator.c's names) */
+int netSpectatorHides(int slot) {
+    const int self = netSlotOfLocalSeat(0);
+    return self >= 0 && gevrSlotOut(self) && netSlotsEnemies(self, slot) ? 1 : 0;
 }
 
 /*
@@ -178,14 +198,18 @@ void netSpectatorFrame(void) {
     }
     struct player *pl = g_CurrentPlayer;
     if (!s_spectator_entered[seat]) {
-        currentPlayerEquipWeaponWrapper(GUNRIGHT, ITEM_UNARMED);
-        currentPlayerEquipWeaponWrapper(GUNLEFT, ITEM_UNARMED);
-        pl->cheatBondInvincible = true;
+        /* out of the round (gevrSlotOut): dead, its hands empty already, and its next
+         * life is its own */
+        if (!pl->bonddead) {
+            currentPlayerEquipWeaponWrapper(GUNRIGHT, ITEM_UNARMED);
+            currentPlayerEquipWeaponWrapper(GUNLEFT, ITEM_UNARMED);
+            pl->cheatBondInvincible = true;
+        }
         s_spectator_entered[seat] = true;
     }
     extern int vr_mr_diorama_active(void);
     extern int VrMrSpectatorCleanHud;
-    const bool dioOverview = (seat == 0) && netLocalIsPermanentSpectator() && vr_mr_diorama_active();
+    const bool dioOverview = (seat == 0) && gevrLocalWatches() && vr_mr_diorama_active();
     /* the first seat steps when gevr_spectator.c says (its keys, pad and Touch
      * buttons); a split screen's other spectators have no buttons for it */
     int direction = 0;
@@ -194,7 +218,7 @@ void netSpectatorFrame(void) {
         s_follow_step = 0;
         /* a late joiner waiting for the next round, in a headset: A and B, as before
          * (the permanent spectator's are input.c's, a flat screen's gevr_spectator.c's) */
-        if (!netLocalIsPermanentSpectator()) {
+        if (!gevrLocalWatches()) {
             const bool a = get_button_state(1, "a"), b = get_button_state(1, "b");
             if (!pl->mpmenuon && !direction) direction = a && !s_follow_a[0] ? 1 : b && !s_follow_b[0] ? -1 : 0;
             s_follow_a[0] = a; s_follow_b[0] = b;
@@ -231,7 +255,7 @@ void netSpectatorFrame(void) {
      * the spectator's own hands take it up, never fire (input.c strips the trigger),
      * and their magazines stay full so nothing switches it for want of ammo */
     {
-        const bool eyes = flatEyes && (seat != 0 || gevrSpecView() == 1 /* GEVR_SPEC_PLAYER */);
+        const bool eyes = flatEyes && (seat != 0 || gevrSpecView() == 1 /* GEVR_SPEC_PLAYER */) && !pl->bonddead;
         for (int hand = 0; hand < 2; hand++) {
             const int want = eyes ? target->hands[hand].weaponnum : ITEM_UNARMED;
             if (pl->hands[hand].weaponnum != want && pl->hands[hand].weapon_next_weapon != want)
@@ -396,7 +420,11 @@ void netPlayerSyncBeforeTick(s32 playernum) {
                 if (m->dead && !pl->bonddead && now - s_owner_dead_since_us[playernum] > 100000
                     && now - s_copy_alive_since_us[playernum] > 500000) {
                     s32 prev = get_cur_playernum();
-                    s32 killer = netLastAttacker(playernum);
+                    /* the owner's own count of who killed them (net_rules.h netDeadCode): the
+                     * same credit and kill feed line on every machine; unsaid, the last
+                     * damage seen here, as before */
+                    s32 none = 0, named = netDeadKiller(m->dead, &none);
+                    s32 killer = none ? -1 : named >= 0 && named < getPlayerCount() ? named : netLastAttacker(playernum);
                     sysLogPrintf(LOG_NOTE, "net: copy %d: owner dead, copy alive (health %.2f): killing, credit %d", playernum, pl->bondhealth, killer);
                     extern s32 g_gevrNetOwnerDeath;   /* bondview2.c: the owner's death, past the damage rules */
                     set_cur_player(playernum);
@@ -594,7 +622,7 @@ static void netSyncSendBotMove(int slot) {
     move.crouchpos = (s8)pl->crouchpos;
     move.health = pl->bondhealth;
     move.armour = pl->bondarmour;
-    move.dead = pl->bonddead ? 1 : 0;
+    move.dead = (u8)netDeadCode(pl->bonddead, s_death_killer[slot], s_death_unowned[slot]);
     move.pos = pl->prop ? pl->prop->pos : pl->pos;
     netSendOwnedMove(slot, &move);
 }
@@ -834,7 +862,7 @@ void netPlayerSyncAfterTick(s32 playernum) {
     move.crouchpos = (s8)pl->crouchpos;
     move.health = pl->bondhealth;
     move.armour = pl->bondarmour;
-    move.dead = pl->bonddead ? 1 : 0;
+    move.dead = (u8)netDeadCode(pl->bonddead, s_death_killer[playernum], s_death_unowned[playernum]);
     
     if (pl->prop) {
         move.pos = pl->prop->pos;
