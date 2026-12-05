@@ -2507,6 +2507,7 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
         if (urlCode && urlCode[0]) {
             std::string code(urlCode);
             gevrWebClearJoinCode();
+            vr_log("online: join %s (the page's link)", code.c_str());
             gevrMpJoinCode(code, false, "Joining room " + code + " from invite link...");
             show = GEVR_ONLINE_SHOW_JOIN;
         }
@@ -2516,6 +2517,7 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
         if (clientJoinId.empty() && urlWatch && urlWatch[0]) {
             std::string code(urlWatch);
             gevrWebClearWatchCode();
+            vr_log("online: watch %s (the page's link)", code.c_str());
             gevrMpJoinCode(code, true, "Spectating room " + code + "...");
             show = GEVR_ONLINE_SHOW_JOIN;
         }

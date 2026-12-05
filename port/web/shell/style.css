@@ -151,7 +151,7 @@ button:disabled {
 
 .card {
     width: 100%;
-    max-width: 780px;
+    max-width: 560px;
     background: var(--panel);
     border: 1px solid var(--panel-border);
     border-radius: 12px;
@@ -202,73 +202,15 @@ button:disabled {
 
 .action-row {
     display: flex;
-    gap: 10px;
-    flex-wrap: wrap;
-    align-items: center;
-    margin-bottom: 18px;
+    justify-content: center;
 }
 
-.action-row input[type="text"] {
-    width: 140px;
-    text-transform: uppercase;
-    letter-spacing: 0.12em;
-    font-weight: 700;
-}
-
-.lobbies-box {
-    border-top: 1px solid var(--panel-border);
-    padding-top: 14px;
-}
-
-.lobbies-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 8px;
-}
-
-.lobbies-head h2 {
-    margin: 0;
-    font-size: 15px;
-    color: var(--gold);
-}
-
-.lobby-list {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    max-height: 220px;
-    overflow-y: auto;
-}
-
-.lobby-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 8px 12px;
-    border-radius: 8px;
-    background: #0e121b;
-    border: 1px solid var(--panel-border);
-    font-size: 13px;
-}
-
-.lobby-meta { color: var(--muted); font-size: 12px; }
-
-.lobby-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-}
-
-.tag-vr {
-    font-size: 11px;
-    padding: 2px 6px;
-    border-radius: 4px;
-    background: rgba(255, 107, 107, 0.14);
-    color: var(--bad);
-    border: 1px solid rgba(255, 107, 107, 0.35);
+/* the one thing to press: the game's own menus have the rest */
+#btn-play {
+    min-width: 220px;
+    padding: 12px 28px;
+    font-size: 18px;
+    letter-spacing: 0.08em;
 }
 
 #log-panel {

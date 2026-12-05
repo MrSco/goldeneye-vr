@@ -1,0 +1,157 @@
+// The browser page is the ROM and PLAY (docs/in-game-launcher.md, decision 6).
+//
+//   node tools/webtest/page_test.mjs <build-web dir> <ROM.z64> [--shots DIR]
+//
+// Serves the build with COOP/COEP (tools/serve_web.py) and opens it in headless Chrome:
+//   a. the page's card has the ROM box and PLAY, nothing else to press: no lobby list,
+//      code box, Quick Play, Join or Spectate (the game's Online folder has them);
+//   b. ?join=CODE: PLAY says which game, the code cleaned (letters and digits, upper
+//      case); before a ROM PLAY can't be pressed; after one, PLAY starts the game and the
+//      game joins that code itself ("online: join CODE", the lobby a dead address,
+//      asked for that code);
+//   c. ?watch=CODE, the ROM kept from b (IndexedDB): PLAY is ready at once and the game
+//      watches that code ("online: watch CODE");
+//   d. no code: PLAY is just PLAY and the game joins nothing.
+// Every step: no page errors. The friends client's server is a dead address too
+// (GEVR_FRIENDS_URL), so its requests fail and throw: a caught C++ exception must not
+// end the game (the web build had none: every throw aborted it, a 429 included).
+// The engine's lines come from ?debuglog=1. Exit 0 when every step held.
+import { spawn } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import puppeteer from 'puppeteer-core';
+
+const args = process.argv.slice(2);
+const [buildDir, rom] = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--shots');
+const shots = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : null;
+if (!buildDir || !rom) { console.error('usage: page_test.mjs <build-web dir> <ROM.z64> [--shots DIR]'); process.exit(2); }
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const CHROME = process.env.GEVR_CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const DEAD_LOBBY = 'http://127.0.0.1:9/v1/lobbies';
+const DEAD_FRIENDS = 'http://127.0.0.1:9/v1';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const freePort = () => new Promise((ok) => { const s = createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => ok(p)); }); });
+
+let failed = 0;
+// a failed check prints the open page's last engine lines (what led up to it)
+let lastLines = null;
+const pages = [];
+// every frame's chatter, and the icons a local page has none of
+const NOISE = /menubg: |audio queue: |menu-pump: |frame \d+ presented|status of 404|Manifest fetch/;
+const check = (ok, what) => {
+  console.log((ok ? 'PASS ' : 'FAIL ') + what);
+  if (!ok) {
+    failed++;
+    if (lastLines) console.log(lastLines.filter((l) => !NOISE.test(l)).slice(-40).map((l) => '    | ' + l.slice(0, 220)).join(String.fromCharCode(10)));
+  }
+};
+
+const port = await freePort();
+const server = spawn(process.env.PYTHON || 'python', [join(ROOT, 'tools', 'serve_web.py'), buildDir, String(port)], { stdio: 'ignore' });
+await sleep(1500);
+const browser = await puppeteer.launch({
+  executablePath: CHROME, headless: 'new',
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required',
+         '--mute-audio'],   // owner, 2026-12-04: tests make no sound on the desktop
+});
+
+// one page: its console lines, a wait on them, a shot
+async function open(query) {
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1280, height: 800 });
+  const lines = [];
+  page.on('pageerror', (e) => lines.push('PAGEERROR ' + e.message));
+  page.on('console', (m) => lines.push(m.text()));
+  // a failed load names its address (the console's line does not)
+  page.on('response', (r) => { if (r.status() >= 400) lines.push(`HTTP ${r.status()} ${r.url()}`); });
+  page.on('requestfailed', (r) => lines.push(`REQUESTFAILED ${r.url()} ${(r.failure() || {}).errorText || ''}`));
+  lastLines = lines;
+  // GEVR_WEBTEST_DUMP=<folder>: each page's console in a file there, at the end
+  pages.push(lines);
+  await page.goto(`http://localhost:${port}/?debuglog=1&lobby=${DEAD_LOBBY}&env=${encodeURIComponent('GEVR_FRIENDS_URL=' + DEAD_FRIENDS)}${query}`, { waitUntil: 'load' });
+  const waitLine = async (re, ms) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) { if (lines.some((l) => re.test(l))) return true; await sleep(250); }
+    return lines.some((l) => re.test(l));
+  };
+  const shot = async (name) => { if (shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: join(shots, name + '.png') }); } };
+  // the module and IndexedDB: the ROM box says what it found
+  await page.waitForFunction(() => !/Checking/.test(document.getElementById('rom-status').textContent), { timeout: 60000 });
+  return { page, lines, waitLine, shot };
+}
+const label = (page) => page.$eval('#btn-play', (b) => b.textContent.trim());
+const playReady = (page) => page.$eval('#btn-play', (b) => !b.disabled);
+const press = async (page) => { await page.click('#btn-play'); };
+const errors = (lines) => lines.filter((l) => l.startsWith('PAGEERROR'));
+
+try {
+  // a, b
+  {
+    const { page, lines, waitLine, shot } = await open('&join=ab-c1%3C23');
+    const buttons = await page.$$eval('#overlay button', (bs) => bs.map((b) => b.id));
+    check(JSON.stringify(buttons) === JSON.stringify(['btn-pick-rom', 'btn-play']),
+      'a. the card has the ROM box and PLAY only: ' + buttons.join(', '));
+    const gone = await page.evaluate(() => ['lobby-list', 'invite-code', 'btn-quickplay', 'btn-join-code', 'btn-watch-code',
+      'btn-refresh-lobbies'].filter((id) => document.getElementById(id)));
+    check(gone.length === 0, 'a. no lobby list, code box, Quick Play, Join or Spectate: ' + (gone.join(', ') || 'none'));
+    const fields = await page.$$eval('#overlay input:not([type=file])', (is) => is.length);
+    check(fields === 0, `a. nothing to type on the page (${fields} fields)`);
+    check(await label(page) === 'PLAY: join game ABC123', 'b. PLAY names the link\'s game, cleaned: ' + await label(page));
+    await shot('1-join-link');
+    check(!await playReady(page), 'b. no ROM yet: PLAY can\'t be pressed');
+    await (await page.$('#rom-file-input')).uploadFile(rom);
+    await page.waitForFunction(() => !document.getElementById('btn-play').disabled, { timeout: 60000 }).catch(() => {});
+    check(await playReady(page), 'b. the ROM in: PLAY is ready');
+    await press(page);
+    check(await waitLine(/calling main/, 30000), 'b. PLAY starts the game');
+    check(await waitLine(/web: queued auto-join code 'ABC123'/, 10000), 'b. the code goes to the game');
+    check(await waitLine(/online: join ABC123/, 90000), 'b. the game joins it: ' +
+      (lines.find((l) => /online: (join|watch)/.test(l)) || 'no join'));
+    check(await waitLine(/127\.0\.0\.1:9\/v1\/lobbies\/ABC123/, 30000), 'b. and asks the lobby service for it');
+    check(await waitLine(/127\.0\.0\.1:9\/v1\/players/, 60000), 'b. the friends client tried its server (and failed)');
+    await sleep(5000);
+    await shot('2-join-in-game');
+    check(errors(lines).length === 0, 'b. no page errors: ' + errors(lines).slice(0, 3).join(' | '));
+    await page.close();
+  }
+  // c
+  {
+    const { page, lines, waitLine } = await open('&watch=xyz789');
+    check(await label(page) === 'PLAY: watch game XYZ789', 'c. PLAY names the game to watch: ' + await label(page));
+    check(await playReady(page), 'c. the ROM kept from before: PLAY is ready at once');
+    await press(page);
+    check(await waitLine(/online: watch XYZ789/, 90000), 'c. the game watches it: ' +
+      (lines.find((l) => /online: (join|watch)/.test(l)) || 'no watch'));
+    check(await waitLine(/127\.0\.0\.1:9\/v1\/lobbies\/XYZ789/, 30000), 'c. and asks the lobby service for it');
+    await sleep(5000);
+    check(errors(lines).length === 0, 'c. no page errors: ' + errors(lines).slice(0, 3).join(' | '));
+    await page.close();
+  }
+  // d
+  {
+    const { page, lines, waitLine } = await open('');
+    check(await label(page) === 'PLAY', 'd. no code: PLAY is just PLAY: ' + await label(page));
+    await press(page);
+    check(await waitLine(/calling main/, 30000), 'd. PLAY starts the game');
+    check(await waitLine(/menu-pump: after menu=/, 60000), 'd. the game reaches its menus');
+    await sleep(5000);
+    check(!lines.some((l) => /online: (join|watch) /.test(l) || /queued (auto-join|spectator)/.test(l)),
+      'd. and joins nothing');
+    check(errors(lines).length === 0, 'd. no page errors: ' + errors(lines).slice(0, 3).join(' | '));
+    await page.close();
+  }
+} catch (e) {
+  check(false, 'the run: ' + (e && e.stack || e));
+} finally {
+  await browser.close();
+  server.kill();
+  if (process.env.GEVR_WEBTEST_DUMP) {
+    mkdirSync(process.env.GEVR_WEBTEST_DUMP, { recursive: true });
+    pages.forEach((ls, i) => writeFileSync(join(process.env.GEVR_WEBTEST_DUMP, `page-${i + 1}.log`), ls.join(String.fromCharCode(10))));
+  }
+}
+console.log(failed ? `FAIL: ${failed} checks` : 'PASS: the page is the ROM and PLAY; a link\'s code goes to the game');
+process.exit(failed ? 1 : 0);

@@ -18,12 +18,6 @@
     const btnPickRom = document.getElementById('btn-pick-rom');
     const btnRomBar = document.getElementById('btn-rom-bar');
     const btnPlay = document.getElementById('btn-play');
-    const btnQuickPlay = document.getElementById('btn-quickplay');
-    const btnJoinCode = document.getElementById('btn-join-code');
-    const btnWatchCode = document.getElementById('btn-watch-code');
-    const inviteCodeInput = document.getElementById('invite-code');
-    const btnRefreshLobbies = document.getElementById('btn-refresh-lobbies');
-    const lobbyListEl = document.getElementById('lobby-list');
     const padSelect = document.getElementById('pad-select');
     const btnFullscreen = document.getElementById('btn-fullscreen');
     const btnLog = document.getElementById('btn-log');
@@ -40,11 +34,14 @@
     let syncFsAgain = false;   // a sync asked for while one ran: the files written since need another pass
     let syncFsWaiters = [];    // called once the files are in IndexedDB (a restart's reload)
 
+    // ?join=CODE and ?watch=CODE (an invite, a friend's link, the site's Watch): PLAY says
+    // so, and the game opens that lobby (vr_menus.cpp gevrOnlineTick, gevrWebGetJoinCode)
     const urlParams = new URLSearchParams(location.search);
-    const initialJoinCode = (urlParams.get('join') || '').trim().toUpperCase();
-    const initialWatchCode = (urlParams.get('watch') || '').trim().toUpperCase();
-    if (initialJoinCode) inviteCodeInput.value = initialJoinCode;
-    else if (initialWatchCode) inviteCodeInput.value = initialWatchCode;
+    const linkCode = (k) => (urlParams.get(k) || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+    const initialJoinCode = linkCode('join');
+    const initialWatchCode = initialJoinCode ? '' : linkCode('watch');
+    if (initialJoinCode) btnPlay.textContent = 'PLAY: join game ' + initialJoinCode;
+    else if (initialWatchCode) btnPlay.textContent = 'PLAY: watch game ' + initialWatchCode;
     if (urlParams.has('log')) logPanel.classList.add('open');
 
     // ?debuglog=1: every engine line to the console as it is written, so a page that
@@ -280,17 +277,11 @@
             romStatus.className = 'rom-status ok';
             romStatus.textContent = 'GoldenEye 007 (USA / NGEE) ROM ready in local browser IndexedDB.';
             btnPlay.disabled = false;
-            btnQuickPlay.disabled = false;
-            btnJoinCode.disabled = false;
-            btnWatchCode.disabled = false;
         } else {
             romDrop.classList.remove('ready');
             romStatus.className = 'rom-status';
             romStatus.textContent = 'Drop your GoldenEye 007 (USA) .z64 / .v64 / .n64 ROM here (stored locally, never uploaded).';
             btnPlay.disabled = true;
-            btnQuickPlay.disabled = true;
-            btnJoinCode.disabled = true;
-            btnWatchCode.disabled = true;
         }
     }
 
@@ -709,53 +700,6 @@
         }
     };
 
-    // ---- Web Server Browser on the Pre-Launch Card ---------------------------
-    async function refreshPublicLobbies() {
-        lobbyListEl.innerHTML = '<div class="lobby-meta">Refreshing lobbies...</div>';
-        try {
-            const data = await lobbyFetch('GET', `?version=${NET_VERSION}`);
-            const lobbies = data.lobbies || [];
-            if (!lobbies.length) {
-                lobbyListEl.innerHTML = '<div class="lobby-meta">No public lobbies active right now — hit Quick Play to auto-host with warmup bots!</div>';
-                return;
-            }
-            lobbyListEl.innerHTML = '';
-            for (const l of lobbies) {
-                const row = document.createElement('div');
-                row.className = 'lobby-item';
-                const left = document.createElement('div');
-                left.innerHTML = `<strong>${cleanField(l.name || l.code)}</strong> <span class="lobby-meta">(${cleanField(l.code)} · ${l.players || 0}/${l.maxPlayers || 8} · ${cleanField(l.phase || 'open')})</span>`;
-                row.appendChild(left);
-                const actions = document.createElement('div');
-                actions.className = 'lobby-actions';
-                if (l.vrOnly) {
-                    const badge = document.createElement('span');
-                    badge.className = 'tag-vr';
-                    badge.textContent = 'VR Only';
-                    actions.appendChild(badge);
-                } else {
-                    const btn = document.createElement('button');
-                    btn.textContent = 'Join';
-                    btn.disabled = !romReady;
-                    btn.addEventListener('click', () => launchGame({ joinCode: l.code }));
-                    actions.appendChild(btn);
-                }
-                // a permanent spectator: watches, never plays, so a VR-only game takes
-                // one too (net_core.c); it takes a seat, so not in a full game
-                const spec = document.createElement('button');
-                spec.textContent = 'Spectate';
-                spec.disabled = !romReady || (l.players || 0) >= (l.maxPlayers || 8);
-                spec.title = 'Watch this game without playing';
-                spec.addEventListener('click', () => launchGame({ watchCode: l.code }));
-                actions.appendChild(spec);
-                row.appendChild(actions);
-                lobbyListEl.appendChild(row);
-            }
-        } catch (e) {
-            lobbyListEl.innerHTML = `<div class="lobby-meta">Could not reach lobbies.goldeneyevr.com (${cleanField(e.message)}). Offline play still works!</div>`;
-        }
-    }
-
     // ---- Phones and tablets -------------------------------------------------
     // The game draws its own touch controls (port/flat/window/flat_touch.cpp, the phone
     // apps' overlay) and asks the same question itself. Here: the page around it. A
@@ -857,7 +801,9 @@
     }
 
     // ---- Launch game ---------------------------------------------------------
-    async function launchGame(opts) {
+    // PLAY: the game, at its title. A link's code goes with it, and the game opens that
+    // lobby once it is up (as a join by code in its Online folder).
+    async function launchGame() {
         if (gameStarted || !mod || !romReady) return;
         unlockAudioSync();
         phoneFullScreen();
@@ -865,37 +811,19 @@
         document.body.classList.add('playing');
         overlay.classList.add('hidden');
 
-        if (opts && opts.joinCode) {
-            mod.ccall('gevrWebSetJoinCode', null, ['string'], [opts.joinCode.trim().toUpperCase()]);
-        } else if (opts && opts.watchCode) {
-            mod.ccall('gevrWebSetWatchCode', null, ['string'], [opts.watchCode.trim().toUpperCase()]);
+        if (initialJoinCode) {
+            mod.ccall('gevrWebSetJoinCode', null, ['string'], [initialJoinCode]);
+        } else if (initialWatchCode) {
+            mod.ccall('gevrWebSetWatchCode', null, ['string'], [initialWatchCode]);
         }
 
-        const args = [];
-        if (opts && opts.quickPlay) args.push('--quickplay');
-        if (opts && opts.joinCode) { args.push('--join', opts.joinCode.trim().toUpperCase()); }
-        if (opts && opts.watchCode) { args.push('--watch', opts.watchCode.trim().toUpperCase()); }
-
-        appendLog('[web] calling main(' + JSON.stringify(args) + ')');
-        mod.callMain(args);
+        appendLog('[web] calling main([])');
+        mod.callMain([]);
         await attachAudioWorklet();
-        if (opts && opts.quickPlay) {
-            window.gevrLobbyCommand(`quickplay|${NET_VERSION}|1|0|0`);
-        }
         canvas.focus();
     }
 
-    btnPlay.addEventListener('click', () => launchGame({}));
-    btnQuickPlay.addEventListener('click', () => launchGame({ quickPlay: true }));
-    btnJoinCode.addEventListener('click', () => {
-        const code = inviteCodeInput.value.trim().toUpperCase();
-        if (code) launchGame({ joinCode: code });
-    });
-    btnWatchCode.addEventListener('click', () => {
-        const code = inviteCodeInput.value.trim().toUpperCase();
-        if (code) launchGame({ watchCode: code });
-    });
-    btnRefreshLobbies.addEventListener('click', refreshPublicLobbies);
+    btnPlay.addEventListener('click', () => launchGame());
     btnLog.addEventListener('click', () => logPanel.classList.toggle('open'));
     btnFullscreen.addEventListener('click', () => {
         if (!document.fullscreenElement) {
@@ -935,8 +863,7 @@
         });
     }
 
-    // In place of the ROM picker and the buttons: what is missing and where to play instead.
-    // The public lobbies stay, to see who is playing.
+    // In place of the ROM picker and PLAY: what is missing and where to play instead.
     function showUnsupported(missing) {
         romDrop.style.display = 'none';
         isoWarning.style.display = 'none';
@@ -960,7 +887,6 @@
 
     // ---- Bootstrap Emscripten module + IDBFS ---------------------------------
     async function boot() {
-        refreshPublicLobbies();
         const missing = browserSupport();
         if (missing.length) {
             showUnsupported(missing);
@@ -976,6 +902,17 @@
         mod = await createGevrModule({
             noInitialRun: true,
             canvas,
+            // ?env=GEVR_NAME=value, on a local page only (as ?lobby=): a test's stand-ins,
+            // a fake Google for the sync (GEVR_GOOGLE_OAUTH_URL, GEVR_GOOGLE_API_URL). Set
+            // before the module's start, which reads the environment once.
+            preRun: [(m) => {
+                if (!LOCAL_PAGE) return;
+                for (const kv of urlParams.getAll('env')) {
+                    const at = kv.indexOf('=');
+                    const key = at > 0 ? kv.slice(0, at) : '';
+                    if (/^GEVR_[A-Z0-9_]+$/.test(key)) m.ENV[key] = kv.slice(at + 1);
+                }
+            }],
             print: (t) => appendLog(t),
             printErr: (t) => appendLog('[err] ' + t),
         });
@@ -990,15 +927,14 @@
             });
         });
 
+        // tests (a local page only): the game's files, as IndexedDB gave them, to seed and read
+        if (LOCAL_PAGE) window.gevrTestFs = mod.FS;
+
         romReady = checkSavedRom();
         updateRomUi();
-        refreshPublicLobbies();
 
-        if (romReady && initialJoinCode) {
-            appendLog(`[web] invite link detected (?join=${initialJoinCode}) — click Join Code to enter.`);
-        } else if (romReady && initialWatchCode) {
-            appendLog(`[web] spectator link detected (?watch=${initialWatchCode}) — click Spectate to watch.`);
-        }
+        if (initialJoinCode) appendLog(`[web] invite link (?join=${initialJoinCode}): PLAY joins that game`);
+        else if (initialWatchCode) appendLog(`[web] spectator link (?watch=${initialWatchCode}): PLAY watches that game`);
     }
 
     boot().catch((e) => {

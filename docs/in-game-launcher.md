@@ -431,8 +431,17 @@ and options live in the game's menus. One release at the end.
        every Options page in the panel, 98 in seven states, and the bar
        under them; it found Spectating, Game rules and Cheats 15 px too
        tall and a long update note under Send debug log, both fixed).
-   - **Next:** the web page down to ROM + PLAY (decision 6), then sync on
-     the web (step 7).
+   - **Done: the web page is the ROM and PLAY (decision 6, 2026-12-04).**
+     The card (`port/web/shell/index.html`) has the ROM box and one PLAY;
+     its lobby list, code box, Quick Play, Join and Spectate are gone (the
+     game's Online folder has them). A `?join=CODE` or `?watch=CODE` link
+     names its game on the button ("PLAY: join game CODE", the code cleaned
+     to letters and digits), and PLAY hands the code to the game
+     (`gevrWebSetJoinCode` / `gevrWebSetWatchCode`), which joins or watches
+     it from the title ("online: join CODE"). Test: `test_web_page.py`
+     (`tools/webtest/page_test.mjs`, headless Chrome: the card, a join link
+     before and after the ROM, a watch link with the ROM kept, no code).
+   - **Next:** sync on the web (step 7).
 6. **Custom characters and photos** (decision 7; GE32's FACE, HEAD and
    OUTFIT pages, from the owner's screenshots). A player's *look* is an
    outfit and a head on top of their character: "Outfit: Custom" and
