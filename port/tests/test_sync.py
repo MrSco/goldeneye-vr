@@ -127,60 +127,71 @@ with tempfile.TemporaryDirectory(prefix="gevr-sync-") as temp:
     check("CenterHUD=0" in (q / "goldeneye.ini").read_text() and not (q / "data" / "goldeneye.ini").exists(),
           "and goldeneye.ini in files")
 
-    # a player's photos (docs/in-game-launcher.md 6b): photos/player1.png kept on the TV goes up
+    # a saved face's photos (docs/in-game-launcher.md 6b): photos/face0.png kept on the TV goes up
     # when the game says it saved it, reaches the Quest, and so does its removal
     (b / "photos").mkdir()
     png = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4
-    (b / "photos" / "player1.png").write_bytes(png)
-    run(exe, "saved", b, "tv", store, extra=[b / "photos" / "player1.png"])
-    tv = next(p for p in store.iterdir() if "photo\tphotos/player1.png" in p.read_text())
+    (b / "photos" / "face0.png").write_bytes(png)
+    run(exe, "saved", b, "tv", store, extra=[b / "photos" / "face0.png"])
+    tv = next(p for p in store.iterdir() if "photo\tphotos/face0.png" in p.read_text())
     check(tv is not None, "the saved photo is in the TV's record")
     run(exe, "launch", a, "quest", store)
-    check((a / "photos" / "player1.png").read_bytes() == png, "a photo kept on one device arrives on the other")
-    (b / "photos" / "player1.png").unlink()
-    run(exe, "saved", b, "tv", store, extra=[b / "photos" / "player1.png"])
+    check((a / "photos" / "face0.png").read_bytes() == png, "a photo kept on one device arrives on the other")
+    (b / "photos" / "face0.png").unlink()
+    run(exe, "saved", b, "tv", store, extra=[b / "photos" / "face0.png"])
     run(exe, "launch", a, "quest", store)
-    check(not (a / "photos" / "player1.png").exists(), "its removal arrives too")
+    check(not (a / "photos" / "face0.png").exists(), "its removal arrives too")
     run(exe, "launch", b, "tv", store)
     run(exe, "launch", a, "quest", store)
-    check(not (a / "photos" / "player1.png").exists() and not (b / "photos" / "player1.png").exists(),
+    check(not (a / "photos" / "face0.png").exists() and not (b / "photos" / "face0.png").exists(),
           "and it stays removed")
     # another file of that name elsewhere is not a photo
-    (b / "player1.png").write_bytes(png)
-    run(exe, "saved", b, "tv", store, extra=[b / "player1.png"])
+    (b / "face0.png").write_bytes(png)
+    run(exe, "saved", b, "tv", store, extra=[b / "face0.png"])
     run(exe, "launch", a, "quest", store)
-    check(not (a / "photos" / "player1.png").exists() and not (a / "player1.png").exists(),
-          "a player1.png outside photos/ never travels")
+    check(not (a / "photos" / "face0.png").exists() and not (a / "face0.png").exists(),
+          "a face0.png outside photos/ never travels")
+    # nor an older build's seat photo (photos/player<N>.png, before the saved faces), nor what
+    # a line-up keeps beside a face (its picture and fit)
+    kept = ("player1.png", "face0-front.jpg", "face0-front.txt")
+    for name in kept:
+        (b / "photos" / name).write_bytes(png)
+        run(exe, "saved", b, "tv", store, extra=[b / "photos" / name])
+    run(exe, "launch", a, "quest", store)
+    check(not any((a / "photos" / name).exists() for name in kept),
+          "an older build's player1.png and a line-up's picture and fit never travel")
+    for name in kept:
+        (b / "photos" / name).unlink()
 
     # a download that can't be put in place (the file in use) is tried again at the next
     # launch, and the old file never goes back as this device's edit (found in review): the
     # Quest has the TV's photo and save, the TV changes both, the Quest's install fails
     # (a folder where its .sync-tmp would go), then works
     png1, png2 = png + b"one", png + b"two"
-    (b / "photos" / "player2.png").write_bytes(png1)
-    run(exe, "saved", b, "tv", store, extra=[b / "photos" / "player2.png"])
+    (b / "photos" / "face1.png").write_bytes(png1)
+    run(exe, "saved", b, "tv", store, extra=[b / "photos" / "face1.png"])
     run(exe, "launch", a, "quest", store)
     run(exe, "launch", b, "tv", store)
-    check((a / "photos" / "player2.png").read_bytes() == png1 and (a / "eeprom.bin").read_bytes() == progress(4),
+    check((a / "photos" / "face1.png").read_bytes() == png1 and (a / "eeprom.bin").read_bytes() == progress(4),
           "the Quest has the TV's photo and save")
     time.sleep(1.2)
-    (b / "photos" / "player2.png").write_bytes(png2)
-    run(exe, "saved", b, "tv", store, extra=[b / "photos" / "player2.png"])
+    (b / "photos" / "face1.png").write_bytes(png2)
+    run(exe, "saved", b, "tv", store, extra=[b / "photos" / "face1.png"])
     (b / "eeprom.bin").write_bytes(progress(5))
     run(exe, "push", b, "tv", store)
-    blockers = [a / "photos" / "player2.png.sync-tmp", a / "eeprom.bin.sync-tmp"]
+    blockers = [a / "photos" / "face1.png.sync-tmp", a / "eeprom.bin.sync-tmp"]
     for x in blockers:
         x.mkdir()
     run(exe, "launch", a, "quest", store)
-    check((a / "photos" / "player2.png").read_bytes() == png1 and (a / "eeprom.bin").read_bytes() == progress(4),
+    check((a / "photos" / "face1.png").read_bytes() == png1 and (a / "eeprom.bin").read_bytes() == progress(4),
           "an install that fails leaves the old photo and save")
     for x in blockers:
         x.rmdir()
     run(exe, "launch", a, "quest", store)
-    check((a / "photos" / "player2.png").read_bytes() == png2, "the next launch puts the newer photo in place")
+    check((a / "photos" / "face1.png").read_bytes() == png2, "the next launch puts the newer photo in place")
     check((a / "eeprom.bin").read_bytes() == progress(5), "and the newer save")
     run(exe, "launch", b, "tv", store)
-    check((b / "photos" / "player2.png").read_bytes() == png2 and (b / "eeprom.bin").read_bytes() == progress(5),
+    check((b / "photos" / "face1.png").read_bytes() == png2 and (b / "eeprom.bin").read_bytes() == progress(5),
           "the old photo and save never went back to the others")
 
 print("sync: ok")

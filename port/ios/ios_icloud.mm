@@ -577,8 +577,8 @@ void saveSaved(const std::string &name)
 }
 
 /*
- * The players' photos (docs/in-game-launcher.md 6b): $S/photos/player<N>.png, a
- * seat's front and side photo, whole files as the saves are (the cross-platform
+ * The saved faces' photos (docs/in-game-launcher.md 6b): $S/photos/face<i>.png, a
+ * face's front and side photo, whole files as the saves are (the cross-platform
  * sync's rule, gevr_sync_core.cpp). The newest wins, a removal too: the store
  * keeps a removed one as no bytes with the time it went, and this device
  * remembers what it last had in step with iCloud (last-photos.txt), so a file
@@ -588,9 +588,13 @@ void saveSaved(const std::string &name)
 NSString *const kPhotoPrefix = @"photo2:";
 const size_t kPhotoMax = 256 * 1024;
 
+/* a saved face's cut, face0.png .. face9.png (gevr_photo.h GEVR_FACES). Before the faces a
+ * seat's were player<N>.png: no names now (gevr_sync_core.cpp isPhotoName's rule), so this
+ * device neither takes an older build's nor pushes their removal; an older build reads no
+ * photo2:face key */
 bool isPhotoFile(const char *n)
 {
-    return strlen(n) == 11 && strncmp(n, "player", 6) == 0 && n[6] >= '1' && n[6] <= '4' && strcmp(n + 7, ".png") == 0;
+    return strlen(n) == 9 && strncmp(n, "face", 4) == 0 && n[4] >= '0' && n[4] <= '9' && strcmp(n + 5, ".png") == 0;
 }
 
 std::map<std::string, std::string> photosLast()
@@ -1883,7 +1887,7 @@ extern "C" void gevrCloudFileSaved(const char *path)
             saveSaved(name);
         } else if (isPhotoFile(name) && slash && slash - path >= 6 && !strncmp(slash - 6, "photos", 6) &&
                    (slash - path == 6 || slash[-7] == '/')) {
-            photoSaved(name);   // photos/player<N>.png
+            photoSaved(name);   // photos/face<i>.png
         }
     }
 }

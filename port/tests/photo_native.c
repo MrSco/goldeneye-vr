@@ -2,7 +2,9 @@
  *   photo_native decode IN OUT.png   the picture as the game reads it, written back
  *   photo_native seat DIR            the line-up and the seat's file in DIR, then GE32's
  *                                    line-up: the fit, its marks, Size, Turn, Mirror, the kept
- *                                    picture and fit, the live photos */
+ *                                    picture and fit, the live photos
+ *   photo_native faces DIR           the saved faces: the old seat files made faces once the
+ *                                    settings are read, new, choose, rename, delete, all used */
 #include <stdarg.h>
 #include <stdio.h>
 #include <math.h>
@@ -31,6 +33,18 @@ static stbi_uc *countedLoad(const stbi_uc *b, int n, int *w, int *h, int *c, int
 
 static char s_dir[512];
 static s32 s_fails;
+
+/* vr_settings.cpp's, as the game has them */
+char VrFaceName[GEVR_FACES][GEVR_FACE_NAME];
+int VrFaceChr[GEVR_FACES], VrFaceOutfit[GEVR_FACES], VrFaceHead[GEVR_FACES];
+int VrSeatFace[GEVR_PHOTO_SEATS] = { -1, -1, -1, -1 };
+int VrMpChr, VrGuestChr[3] = { 1, 2, 3 };
+int VrMpOutfit[4], VrMpHead[4];
+char VrPlayerName[16], VrGuestName[3][16];
+static s32 s_loaded = 1;
+static s32 s_saves;
+int vrSettingsLoaded(void) { return s_loaded; }
+void vrSettingsSave(void) { s_saves++; }
 
 const char *fsFullPath(const char *rel)
 {
@@ -116,8 +130,9 @@ static s32 seatTests(void)
         const u32 v0 = gevrPhotoVersion(1);
 
         gevrPhotoCrop(&src, cx, cy, span, half, GEVR_PHOTO_SIZE * 4);
-        check("b. the front is set and saved", gevrPhotoSet(1, GEVR_PHOTO_FRONT, half, GEVR_PHOTO_SIZE * 4)
-                                                 && exists("$S/photos/player2.png"));
+        check("b. the front is set and saved, in a new face the seat wears",
+              gevrPhotoSet(1, GEVR_PHOTO_FRONT, half, GEVR_PHOTO_SIZE * 4) && exists("$S/photos/face0.png")
+              && gevrFaceOfSeat(1) == 0 && strcmp(gevrFaceName(0), "Face 1") == 0);
         check("b. the version moves", gevrPhotoVersion(1) != v0);
         check("b. front, no side", gevrPhotoHas(1, GEVR_PHOTO_FRONT) && !gevrPhotoHas(1, GEVR_PHOTO_SIDE));
     }
@@ -130,12 +145,13 @@ static s32 seatTests(void)
     }
     check("c. the side is set too", gevrPhotoSet(1, GEVR_PHOTO_SIDE, half, GEVR_PHOTO_SIZE * 4)
                                        && gevrPhotoHas(1, GEVR_PHOTO_SIDE) && gevrPhotoHas(1, GEVR_PHOTO_FRONT));
-    check("c. other seats untouched", gevrPhotoSeat(0) == NULL && !exists("$S/photos/player1.png"));
+    check("c. other seats untouched", gevrPhotoSeat(0) == NULL && gevrFaceOfSeat(0) == -1 && gevrFaceCount() == 1);
     gevrPhotoSet(1, GEVR_PHOTO_FRONT, NULL, 0);
     check("d. the front cleared, the side kept", !gevrPhotoHas(1, GEVR_PHOTO_FRONT) && gevrPhotoHas(1, GEVR_PHOTO_SIDE)
-                                                   && exists("$S/photos/player2.png"));
+                                                   && exists("$S/photos/face0.png"));
     gevrPhotoSet(1, GEVR_PHOTO_SIDE, NULL, 0);
-    check("d. both cleared: no file", gevrPhotoSeat(1) == NULL && !exists("$S/photos/player2.png"));
+    check("d. both cleared: no file, the face kept", gevrPhotoSeat(1) == NULL && !exists("$S/photos/face0.png")
+                                                      && gevrFaceOfSeat(1) == 0);
     gevrPhotoReload();
     check("d. and none after a reread", gevrPhotoSeat(1) == NULL);
     gevrImageFree(&src);
@@ -280,7 +296,7 @@ static s32 lineupTests(void)
     gevrPhotoLineupZoom(GEVR_PHOTO_SIZE_STEP);
     check("i. Turn and Size as the page shows them", gevrPhotoLineupTurn() == 10 && gevrPhotoLineupSize() == 104);
     check("i. Done keeps the cut, the picture and the fit beside it", gevrPhotoLineupKeep(2, GEVR_PHOTO_FRONT)
-          && exists("$S/photos/player3.png") && exists("$S/photos/player3-front.jpg") && exists("$S/photos/player3-front.txt"));
+          && exists("$S/photos/face1.png") && exists("$S/photos/face1-front.jpg") && exists("$S/photos/face1-front.txt"));
     gevrPhotoLineupClose();
     check("j. closed, no live photos", gevrPhotoSeat(GEVR_PHOTO_LIVE) == NULL);
     gevrPhotoReload();
@@ -309,9 +325,122 @@ static s32 lineupTests(void)
     }
     gevrPhotoLineupClose();
     gevrPhotoSet(2, GEVR_PHOTO_FRONT, NULL, 0);
-    check("i. the photo removed: its picture and fit go too", !exists("$S/photos/player3-front.jpg")
-          && !exists("$S/photos/player3-front.txt") && !exists("$S/photos/player3.png"));
+    check("i. the photo removed: its picture and fit go too", !exists("$S/photos/face1-front.jpg")
+          && !exists("$S/photos/face1-front.txt") && !exists("$S/photos/face1.png"));
     gevrImageFree(&img);
+    return s_fails;
+}
+
+static void writeFile(const char *rel, const char *text)
+{
+    FILE *f = fopen(fsFullPath(rel), "wb");
+
+    if (f)
+    {
+        fputs(text, f);
+        fclose(f);
+    }
+}
+
+/* a cut, the front one grey, the side clear */
+static void cutWrite(const char *rel, u8 grey)
+{
+    static u8 px[GEVR_PHOTO_W * GEVR_PHOTO_H * 4];
+    s32 y;
+
+    memset(px, 0, sizeof(px));
+    for (y = 0; y < GEVR_PHOTO_H; y++) memset(px + (size_t)y * GEVR_PHOTO_W * 4, grey, GEVR_PHOTO_SIZE * 4);
+    gevrPngWrite(fsFullPath(rel), px, GEVR_PHOTO_W, GEVR_PHOTO_H);
+}
+
+static s32 faceTests(void)
+{
+    char path[600];
+    const u8 *px;
+    s32 i;
+
+    fsCreateDir("$S/photos");
+    /* a face already (another device's migration came first: its cut is player 3's) */
+    snprintf(VrFaceName[0], GEVR_FACE_NAME, "Old");
+    cutWrite("$S/photos/face0.png", 40);
+    snprintf(VrFaceName[4], GEVR_FACE_NAME, "Same");
+    cutWrite("$S/photos/face4.png", 120);
+    VrFaceChr[4] = 7;
+    VrFaceOutfit[4] = 9;
+    VrFaceHead[4] = 0;
+    /* the old seat files: player 1's with its line-up's picture and fit, player 3's */
+    cutWrite("$S/photos/player1.png", 200);
+    writeFile("$S/photos/player1-front.jpg", "picture");
+    writeFile("$S/photos/player1-front.txt", "fit");
+    cutWrite("$S/photos/player3.png", 120);
+    snprintf(VrPlayerName, sizeof(VrPlayerName), "Bond");
+    VrMpChr = 2;
+    VrMpOutfit[0] = 3;
+    VrMpHead[0] = 5;
+
+    s_loaded = 0;
+    check("k. before the settings are read: nothing made", gevrPhotoSeat(0) == NULL && exists("$S/photos/player1.png")
+                                                              && gevrFaceCount() == 2 && s_saves == 0);
+    s_loaded = 1;
+    gevrPhotoReload();
+    px = gevrPhotoSeat(0);
+    check("k. then player 1's photos are a face in the first free place, the seat wearing it",
+          gevrFaceOfSeat(0) == 1 && exists("$S/photos/face1.png") && !exists("$S/photos/player1.png") && px && px[0] == 200);
+    check("k. named and dressed as the seat", strcmp(gevrFaceName(1), "Bond") == 0 && VrFaceChr[1] == 2
+                                                 && VrFaceOutfit[1] == 3 && VrFaceHead[1] == 5);
+    check("k. its line-up's picture and fit go with it", exists("$S/photos/face1-front.jpg") && exists("$S/photos/face1-front.txt")
+                                                           && !exists("$S/photos/player1-front.jpg"));
+    check("k. a cut some face has already is that face", gevrFaceOfSeat(2) == 4 && !exists("$S/photos/player3.png")
+                                                          && gevrFaceCount() == 3);
+    check("k. the settings saved", s_saves > 0);
+
+    check("l. a face's cut path", gevrFacePath(1, path, sizeof(path)) && strstr(path, "photos/face1.png") != NULL);
+    check("l. none for a free place", !gevrFacePath(2, path, sizeof(path)) && path[0] == '\0');
+    {
+        s32 chr;
+        s32 outfit;
+        s32 head;
+
+        check("l. its look", gevrFaceLook(1, &chr, &outfit, &head) && chr == 2 && outfit == 3 && head == 5
+                             && !gevrFaceLook(2, &chr, &outfit, &head));
+    }
+
+    /* a cut left in a free place (another device's face, its name not here yet) is taken last */
+    cutWrite("$S/photos/face2.png", 77);
+    check("m. a new face: a free place with no cut, the seat's name, no photos", gevrFaceNew(1) == 3
+          && gevrFaceOfSeat(1) == 3 && strcmp(gevrFaceName(3), "Face 4") == 0 && gevrPhotoSeat(1) == NULL
+          && !gevrFacePath(3, path, sizeof(path)) && exists("$S/photos/face2.png"));
+
+    gevrFaceChoose(0, 4);
+    px = gevrPhotoSeat(0);
+    check("n. a face chosen: its photos and its look on the seat", gevrFaceOfSeat(0) == 4 && px && px[0] == 120
+          && VrMpChr == 7 && VrMpOutfit[0] == 9 && VrMpHead[0] == 0);
+    gevrFaceChoose(0, 6);
+    check("n. a free place is no face", gevrFaceOfSeat(0) == -1 && gevrPhotoSeat(0) == NULL);
+    gevrFaceChoose(0, 4);
+
+    gevrFaceRename(4, "  Sam\n  ");
+    check("o. renamed, its ends trimmed", strcmp(gevrFaceName(4), "Sam") == 0);
+    gevrFaceRename(4, "   ");
+    check("o. an empty name changes nothing", strcmp(gevrFaceName(4), "Sam") == 0);
+
+    VrMpOutfit[0] = 12;
+    gevrFaceLookChanged(0);
+    check("p. the look the seat changes stays on its face", VrFaceOutfit[4] == 12);
+
+    gevrFaceDelete(4);
+    check("q. deleted: its cut, name and look gone, no seat wears it", !exists("$S/photos/face4.png") && !gevrFaceUsed(4)
+          && gevrFaceOfSeat(0) == -1 && gevrFaceOfSeat(2) == -1 && gevrPhotoSeat(0) == NULL && gevrPhotoSeat(2) == NULL);
+
+    for (i = 0; gevrFaceCount() < GEVR_FACES && i < GEVR_FACES; i++) gevrFaceNew(3);
+    check("r. the cut left in a free place went last", gevrFaceUsed(2) && !exists("$S/photos/face2.png"));
+    {
+        u8 half[GEVR_PHOTO_SIZE * GEVR_PHOTO_SIZE * 4];
+
+        memset(half, 255, sizeof(half));
+        check("r. all ten used: no new face, and no photo for a seat wearing none", gevrFaceNew(0) == -1
+              && !gevrPhotoSet(0, GEVR_PHOTO_FRONT, half, GEVR_PHOTO_SIZE * 4) && gevrFaceOfSeat(0) == -1);
+    }
     return s_fails;
 }
 
@@ -366,6 +495,11 @@ int main(int argc, char **argv)
         snprintf(s_dir, sizeof(s_dir), "%s", argv[2]);
         return seatTests() || lineupTests() ? 1 : 0;
     }
-    printf("usage: photo_native decode IN OUT | seat DIR\n");
+    if (argc == 3 && strcmp(argv[1], "faces") == 0)
+    {
+        snprintf(s_dir, sizeof(s_dir), "%s", argv[2]);
+        return faceTests() ? 1 : 0;
+    }
+    printf("usage: photo_native decode IN OUT | seat DIR | faces DIR\n");
     return 2;
 }

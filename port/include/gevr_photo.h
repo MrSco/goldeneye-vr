@@ -85,6 +85,34 @@ s32 gevrPhotoSet(s32 seat, s32 half, const u8 *pixels, s32 pitch);
 /* forgets what was read: the next ask reads the file again (a sync brought it) */
 void gevrPhotoReload(void);
 
+/* The saved faces (owner, 2026-12-05): up to GEVR_FACES, face i's cut in
+ * $S/photos/face<i>.png (256 x 128: the front left, the side right) with its line-ups'
+ * pictures and fits beside it, its name and look in the ini (Face<i>Name, Chr, Outfit,
+ * Head: an empty name is a free place). Each seat wears one (MpFace, Guest2Face..
+ * Guest4Face; -1 none) and its photos are that face's cut. The sync carries the cuts and
+ * the keys; a match carries the worn cut alone (6c); the library is never sent. */
+#define GEVR_FACES 10
+#define GEVR_FACE_NAME 16                    /* a name's bytes, its end included */
+s32 gevrFaceUsed(s32 face);
+const char *gevrFaceName(s32 face);          /* "" for a free place */
+/* the look the face wears: 1, or 0 for a free place */
+s32 gevrFaceLook(s32 face, s32 *chr, s32 *outfit, s32 *head);
+/* the cut's full path: 1, or 0 when there is none (a free place, or no photo yet) */
+s32 gevrFacePath(s32 face, char *out, s32 size);
+s32 gevrFaceCount(void);                     /* the places used */
+s32 gevrFaceOfSeat(s32 seat);                /* the face the seat wears, -1 none */
+/* a new face in a free place: the seat's look and name (else "Face <n>"), worn by the
+ * seat, no photos. Its place, or -1 when all GEVR_FACES are used. Saves the settings */
+s32 gevrFaceNew(s32 seat);
+/* the seat wears the face (-1: none), and the face's look goes on it. Saves */
+void gevrFaceChoose(s32 seat, s32 face);
+/* names it (spaces at the ends trimmed; an empty name changes nothing). Saves */
+void gevrFaceRename(s32 face, const char *name);
+/* gone: its files, its name and look; a seat that wore it wears none. Saves */
+void gevrFaceDelete(s32 face);
+/* the seat's look changed: the face it wears keeps it (the caller saves) */
+void gevrFaceLookChanged(s32 seat);
+
 /* A half's fit (GE32's LINE UP page): the square of its picture the cut is, turned
  * and mirrored. The points marked set it (gevrPhotoFitMarks); Size, Turn, Mirror and
  * the stick change it after. */
@@ -190,7 +218,9 @@ static inline s16 gevrPhotoTexel(f32 u)
 s32 gevrPhotoPickOpen(void);
 s32 gevrPhotoPickPoll(char *path, s32 size);
 
-/* "photos/player<N>.png", the save folder's relative name */
+/* the cut the seat wears, "photos/face<i>.png" (the save folder's relative name), or
+ * NULL when it wears no face. Before the library a seat's were photos/player<N>.png:
+ * the first ask makes each such file a face, which its seat wears */
 const char *gevrPhotoFileName(s32 seat);
 /* PNG, 8-bit RGBA: 1 or 0 */
 s32 gevrPngWrite(const char *path, const u8 *rgba, s32 w, s32 h);

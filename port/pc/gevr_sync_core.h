@@ -39,7 +39,7 @@ extern const char *const kFileTags[FILE_COUNT];
 
 Scope keyScope(FileId f, const std::string &key);
 bool isSaveName(const std::string &name);   // eeprom*.bin, no folders
-bool isPhotoName(const std::string &name);  // photos/player1.png .. player4.png (a seat's photos, gevr_photo.h)
+bool isPhotoName(const std::string &name);  // photos/face0.png .. face9.png (a saved face's cut, gevr_photo.h)
 
 /* ---- settings files (goldeneye.ini's keys are "Section.key") ---- */
 
@@ -104,7 +104,7 @@ struct LocalState {
     std::string text[FILE_COUNT];
     std::map<std::string, std::string> saves;      // name -> bytes
     std::map<std::string, long long> saveTimes;    // name -> written (ms)
-    std::map<std::string, std::string> photos;     // "photos/player1.png" -> bytes, the ones there
+    std::map<std::string, std::string> photos;     // "photos/face0.png" -> bytes, the ones there
     std::map<std::string, long long> photoTimes;
 };
 

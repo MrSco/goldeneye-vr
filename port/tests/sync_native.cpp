@@ -334,13 +334,13 @@ static void testSaves()
     CHECK(!a.backups.count("eeprom-hack1.bin"));
 }
 
-/* the players' photos (docs/in-game-launcher.md 6b): the newest file wins, and a
+/* the saved faces' photos (docs/in-game-launcher.md 6b): the newest file wins, and a
  * removal travels as a change of its own */
 static void testPhotos()
 {
     StoreMap store;
     const long long T = 1764000000000LL;
-    const std::string n = "photos/player1.png", n2 = "photos/player2.png";
+    const std::string n = "photos/face0.png", n2 = "photos/face1.png";
     Dev a("aaaa", "quest"), b("bbbb", "pc");
     writePhoto(a, n, "front1", T);
     launch(a, store, T + 1000);
@@ -399,8 +399,34 @@ static void testPhotos()
     bl.photoHash[n2] = hashText("x");
     Baseline q;
     CHECK(baselineParse(baselineText(bl), &q) && q.photoHash[n] == "-" && q.photoHash[n2] == hashText("x"));
-    CHECK(isPhotoName(n) && isPhotoName("photos/player4.png") && !isPhotoName("photos/player5.png") &&
-          !isPhotoName("player1.png") && !isPhotoName("photos/player1.png.sync-tmp") && !isPhotoName("photos/x/player1.png"));
+    CHECK(isPhotoName(n) && isPhotoName("photos/face9.png") && !isPhotoName("photos/face10.png") &&
+          !isPhotoName("face0.png") && !isPhotoName("photos/face0.png.sync-tmp") && !isPhotoName("photos/x/face0.png") &&
+          !isPhotoName("photos/face0-front.jpg") && !isPhotoName("photos/face0-front.txt"));
+
+    // an older build's seat photos (photos/player<N>.png, before the faces) are no names: a
+    // device on the faces takes none from an older build's record, and when it made its own
+    // a face (the file gone here, its hash still in the memory of the last sync) it sends no
+    // removal that would take the older build's photo away
+    const std::string old = "photos/player1.png";
+    CHECK(!isPhotoName(old));
+    StoreMap mixed;
+    DeviceRecord oldBuild;
+    oldBuild.id = "old1";
+    oldBuild.kind = "ios";
+    oldBuild.photos[old] = PhotoRec{ T, "seat" };
+    mixed[recordName(oldBuild.id)] = recordText(oldBuild);
+    Dev e("eeee", "pc");
+    e.base.photoHash[old] = hashText("seat");
+    writePhoto(e, n, "face", T + 100);
+    Outcome mixedOut = launch(e, mixed, T + 1000);
+    CHECK(!e.local.photos.count(old) && !e.mine.photos.count(old) && e.mine.photos.count(n));
+    CHECK(mixed[recordName(oldBuild.id)] == recordText(oldBuild) && !mixedOut.base.photoHash.count(old));
+    for (const PhotoWrite &w : mixedOut.photos) CHECK(w.name != old);
+    Baseline withOld;
+    withOld.photoHash[old] = "-";
+    withOld.photoHash[n] = "-";
+    Baseline readBack;
+    CHECK(baselineParse(baselineText(withOld), &readBack) && !readBack.photoHash.count(old) && readBack.photoHash.count(n));
 }
 
 static void testRecordText()

@@ -171,14 +171,14 @@ def main():
     check('1. the points fit it: Size 133, Turn 10 from where they are', fitted is not None and abs(size - 133) <= 3
           and abs(turn - 10) <= 2, fitted.group(0) if fitted else 'no fit logged')
     kept1 = re.search(r'photo: kept the square at (-?\d+),(-?\d+), (\d+) across, turned (-?\d+), mirror off', text)
-    saved = folder / 'photos' / 'player1.png'
+    saved = folder / 'photos' / 'face0.png'
     first = Image.open(saved).convert('RGB').crop((0, 0, 128, 128)) if saved.exists() else None
     found = [centroid(first, c) if first else None for c in FRONT_DOTS]
     want = [(t[0] * 128, t[1] * 128) for t in FRONT_TARGETS]
     check('1. Done keeps a cut with each point where the head wants it',
           all(near(g, w) for g, w in zip(found, want)), f'dots {found}, targets {want}')
-    check('1. kept beside it: the picture and the fit', (folder / 'photos' / 'player1-front.jpg').exists()
-          and (folder / 'photos' / 'player1-front.txt').exists())
+    check('1. kept beside it: the picture and the fit', (folder / 'photos' / 'face0-front.jpg').exists()
+          and (folder / 'photos' / 'face0-front.txt').exists())
     held = re.findall(r'face: preview held at (-?\d+) degrees', text)
     check('1. the figure is held a little off the front', held[:1] == ['20'], f'{held}')
     if 'held0' in shots and 'held1' in shots:

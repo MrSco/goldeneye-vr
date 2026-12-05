@@ -108,8 +108,8 @@ extern unsigned VrMpFavSets;             /* the favorite weapon sets, a bit each
  * screen (couch) or online */
 enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_LAN, ONLINE_ADDRESS,
        ONLINE_PICK, ONLINE_COOP, ONLINE_NAMES, ONLINE_HOSTING, ONLINE_PLAYERS, ONLINE_PRACTICE, ONLINE_CHEATS,
-       ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_PHOTO, ONLINE_FAVORITES, ONLINE_SHEETS };
-enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST };
+       ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_PHOTO, ONLINE_FAVORITES, ONLINE_FACES, ONLINE_SHEETS };
+enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST, TYPE_FACE };
 #define ONLINE_ROWS 24
 #define ONLINE_ADDRESS_MAX 128   /* a server's address, 127 characters (the launcher's Custom server box) */
 #define ONLINE_PAGE 16   /* a list's items a page (Open Games, LAN Games, Favorites): the rest behind More */
@@ -136,6 +136,8 @@ enum {
     ROW_FACE_FRONT, ROW_FACE_SIDE, ROW_FACE_REMOVE, ROW_FACE_OTHERS, ROW_PHOTO_KEEP, ROW_PHOTO_CANCEL,
     ROW_PHOTO_MARK, ROW_PHOTO_SIZE, ROW_PHOTO_TURN, ROW_PHOTO_MIRROR, ROW_PHOTO_CHOOSE,
     ROW_HIDEFLAT, ROW_HIDEBUTTON, ROW_FACE_CHR, ROW_MORE, ROW_FAVORITES,
+    ROW_FACE_FACE, ROW_FACES_NEW, ROW_FACES_NAME, ROW_FACES_DELETE, ROW_FACES_NONE,
+    ROW_FACES_ITEM, ROW_FACES_ITEM_LAST = ROW_FACES_ITEM + GEVR_FACES - 1,   /* + a saved face's place */
     ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
     ROW_CHEAT = 1700,    /* + a NET_PRACTICE_CHEATS bit's index (s_cheats) */
     ROW_SETTING = 2000,  /* + a settings table row (Voice) */
@@ -151,7 +153,9 @@ static s32 s_typing;
 static s32 s_typingLen;
 static char s_code[16];
 static s32 s_codeLen;
-static char s_name[16];             /* the name typed: Your Name, or a guest's (TYPE_GUEST) */
+static char s_name[16];             /* the name typed: Your Name, or a guest's (TYPE_GUEST), or a face's (TYPE_FACE) */
+static s32 s_faceTyped = -1;        /* the face being renamed (TYPE_FACE) */
+static s32 s_faceDeleteArm;         /* Faces' Delete face chosen once: the next A deletes */
 static s32 s_guest;                 /* the guest typed for, VrGuestName's index */
 static s32 s_typedHeld;             /* a box just closed: A, START and B wait to be let go (Return is A too) */
 static s32 s_hosting;               /* the Hosting page is up: the session keeps the folder open */
@@ -305,6 +309,12 @@ static void onlineStopTyping(void)
             vr_log("names: you are \"%s\"", VrPlayerName);
         }
     }
+    if (s_typing == TYPE_FACE)
+    {
+        /* empty changes nothing: a face always has a name (an empty one is a free place) */
+        gevrFaceRename(s_faceTyped, onlineTrimName());
+        vr_log("face: face %d is \"%s\"", s_faceTyped, gevrFaceName(s_faceTyped));
+    }
     if (s_typing == TYPE_GUEST)
     {
         /* empty is allowed: the guest is "<Your Name> (n)" again */
@@ -417,6 +427,7 @@ static void onlineFaceSet(s32 sheet, s32 value)
 
     if (sheet == ONLINE_HEADS) VrMpHead[seat] = value;
     else VrMpOutfit[seat] = value;
+    gevrFaceLookChanged(seat);   /* the face worn keeps it */
     vr_log("face: player %d's %s is %s", seat + 1, sheet == ONLINE_HEADS ? "head" : "outfit",
            sheet == ONLINE_HEADS ? gevrLookHeadName(value) : gevrLookOutfitName(value));
     vrSettingsSave();
@@ -437,6 +448,18 @@ static const char *onlineFaceHint(s32 row)
     if (!gevrLookBodyTakesHead(onlineSeatChr(seat), VrMpOutfit[seat]))
         return VrMpOutfit[seat] ? "This outfit has its own head." : "This character has its own head.";
     return "A: choose.  L, R or drag: turn.";
+}
+
+/* the saved faces' page */
+static const char *onlineFacesHint(s32 row)
+{
+    if (s_typing == TYPE_FACE) return "The face's name.";
+    if (s_faceDeleteArm) return "A again deletes it and its photos.  B: keep it.";
+    if (row == ROW_FACES_NEW)
+        return gevrFaceCount() >= GEVR_FACES ? "All 10 are used: delete a face first." : "A new face from your look, worn now.";
+    if (row == ROW_FACES_NONE) return "The character's own face, no photos.";
+    if (row >= ROW_FACES_ITEM && row <= ROW_FACES_ITEM_LAST) return "A: wear it (its look too).";
+    return "A: choose.";
 }
 
 static const char *onlinePhotoHint(void)
@@ -584,13 +607,40 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             /* GE32's: a photo set opens its line-up (to move, size, turn it), else the picker */
             add(rows, &n, ROW_FACE_FRONT, "Front photo:", gevrPhotoHas(seat, GEVR_PHOTO_FRONT) ? "Line up" : "Choose", ownHead, 1);
             add(rows, &n, ROW_FACE_SIDE, "Side photo:", gevrPhotoHas(seat, GEVR_PHOTO_SIDE) ? "Line up" : "Choose", ownHead, 1);
-            if (gevrPhotoHas(seat, GEVR_PHOTO_FRONT) || gevrPhotoHas(seat, GEVR_PHOTO_SIDE))
-                add(rows, &n, ROW_FACE_REMOVE, "Remove photos", "", 0, 0);
             /* last, the rows above keep their places */
             add(rows, &n, ROW_FACE_OTHERS, "Others' faces:", VrOthersFaces ? "Show" : "Hide", 0, 0);
             /* the character the look goes over (the launcher's guest table had players 2 to 4's) */
             add(rows, &n, ROW_FACE_CHR, "Character:", netCharacterName(onlineSeatChr(seat)), 0, 0);
+            /* the saved face worn (its photos, its look): left, right step them, A opens Faces */
+            add(rows, &n, ROW_FACE_FACE, "Face:", gevrFaceOfSeat(seat) >= 0 ? gevrFaceName(gevrFaceOfSeat(seat)) : "None", 0, 1);
             snprintf(info, infosize, "%s", onlineFaceHint(s_cursor[ONLINE_FACE] < n ? rows[s_cursor[ONLINE_FACE]].id : -1));
+            break;
+        }
+        case ONLINE_FACES:
+        {
+            /* the saved faces (owner, 2026-12-05; GE32 keeps one, "My face"): a new one, the
+             * worn one's name, photos and deletion, then each to wear */
+            const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+            const s32 worn = gevrFaceOfSeat(seat);
+            const s32 used = gevrFaceCount();
+
+            snprintf(text, sizeof(text), "%d of %d", used, GEVR_FACES);
+            add(rows, &n, ROW_FACES_NEW, "New face", text, used >= GEVR_FACES, 0);
+            if (worn >= 0)
+            {
+                snprintf(text, sizeof(text), "%s%s", s_typing == TYPE_FACE ? s_name : gevrFaceName(worn),
+                         s_typing == TYPE_FACE ? "_" : "");
+                add(rows, &n, ROW_FACES_NAME, "Name:", text, 0, 0);
+                if (gevrPhotoHas(seat, GEVR_PHOTO_FRONT) || gevrPhotoHas(seat, GEVR_PHOTO_SIDE))
+                    add(rows, &n, ROW_FACE_REMOVE, "Remove photos", "", 0, 0);
+                add(rows, &n, ROW_FACES_DELETE, "Delete face", s_faceDeleteArm ? "A again" : "", 0, 0);
+            }
+            add(rows, &n, ROW_FACES_NONE, "No face", worn < 0 ? "Wearing" : "", 0, 0);
+            for (i = 0; i < GEVR_FACES; i++)
+            {
+                if (gevrFaceUsed(i)) add(rows, &n, ROW_FACES_ITEM + i, gevrFaceName(i), i == worn ? "Wearing" : "", 0, 0);
+            }
+            snprintf(info, infosize, "%s", onlineFacesHint(s_cursor[ONLINE_FACES] < n ? rows[s_cursor[ONLINE_FACES]].id : -1));
             break;
         }
         case ONLINE_PHOTO:
@@ -763,6 +813,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
          * after it move down one while it shows; nothing chooses there then) */
         const s32 id = s_typing == TYPE_NAME  ? ROW_NAME
                      : s_typing == TYPE_GUEST ? ROW_GUEST + s_guest
+                     : s_typing == TYPE_FACE  ? ROW_FACES_NAME
                      : s_typing == TYPE_CODE  ? ROW_CODEVALUE
                                               : ROW_ADDRVALUE;
 
@@ -845,6 +896,24 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
         case ROW_FACE_SEAT:
             s_faceSeat = onlineCycle(s_faceSeat, dir, 4);
             return 1;
+        case ROW_FACE_FACE:
+        {
+            const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+            s32 face = gevrFaceOfSeat(seat);
+            s32 k;
+
+            for (k = 0; k <= GEVR_FACES; k++)
+            {
+                face += dir;
+                if (face >= GEVR_FACES) face = -1;
+                if (face < -1) face = GEVR_FACES - 1;
+                if (face < 0 || gevrFaceUsed(face)) break;
+            }
+            gevrFaceChoose(seat, face);
+            vrSyncGuestSeatConfigs();   /* a guest's seat takes the face's character */
+            vr_log("face: player %d wears %s", seat + 1, face >= 0 ? gevrFaceName(face) : "no face");
+            return 1;
+        }
         case ROW_FACE_CHR:
         {
             const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
@@ -852,6 +921,7 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
 
             if (seat == 0) VrMpChr = chr;
             else VrGuestChr[seat - 1] = chr;
+            gevrFaceLookChanged(seat);
             vrSettingsSave();
             vrSyncGuestSeatConfigs();   /* a guest's seat takes it when they join */
             vr_log("face: player %d's character is %s", seat + 1, netCharacterName(chr));
@@ -923,6 +993,12 @@ static void onlineBeginTyping(s32 what)
         snprintf(s_name, sizeof(s_name), "%s", what == TYPE_NAME ? VrPlayerName : VrGuestName[s_guest]);
         s_typingLen = (s32)strlen(s_name);
     }
+    else if (what == TYPE_FACE)
+    {
+        s_faceTyped = gevrFaceOfSeat(onlineHasLocal() ? s_faceSeat : 0);
+        snprintf(s_name, sizeof(s_name), "%s", gevrFaceName(s_faceTyped));
+        s_typingLen = (s32)strlen(s_name);
+    }
     else
     {
         s_typingLen = what == TYPE_ADDRESS ? s_addressLen : s_codeLen;
@@ -951,9 +1027,40 @@ static void onlineChoose(const OnlineRow *r)
         return;
     }
     frontPanelChosenSound();
+    if (r->id != ROW_FACES_DELETE) s_faceDeleteArm = 0;
     switch (r->id)
     {
         case ROW_PICK_COOP: onlineOpenSheet(ONLINE_COOP); break;
+        case ROW_FACE_FACE: onlineOpenSheet(ONLINE_FACES); break;
+        case ROW_FACES_NEW:
+        {
+            const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+
+            if (gevrFaceNew(seat) >= 0)
+            {
+                vr_log("face: player %d made a new face, \"%s\"", seat + 1, gevrFaceName(gevrFaceOfSeat(seat)));
+                s_sheet = ONLINE_FACE;   /* its photos next */
+            }
+            break;
+        }
+        case ROW_FACES_NAME: onlineBeginTyping(TYPE_FACE); break;
+        case ROW_FACES_DELETE:
+        {
+            const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+            const s32 face = gevrFaceOfSeat(seat);
+
+            if (!s_faceDeleteArm)
+            {
+                s_faceDeleteArm = 1;   /* asked once: the next A deletes */
+                vr_log("face: delete face %d? A again", face);
+                break;
+            }
+            s_faceDeleteArm = 0;
+            vr_log("face: player %d deleted face %d, \"%s\"", seat + 1, face, gevrFaceName(face));
+            gevrFaceDelete(face);
+            s_cursor[s_sheet] = 0;
+            break;
+        }
         case ROW_PICK_NAMES: onlineOpenSheet(ONLINE_NAMES); break;
         case ROW_PICK_PRACTICE: onlineOpenSheet(ONLINE_PRACTICE); break;
         case ROW_PICK_FACE: onlineOpenSheet(ONLINE_FACE); break;
@@ -976,6 +1083,12 @@ static void onlineChoose(const OnlineRow *r)
             const s32 half = r->id == ROW_FACE_FRONT ? GEVR_PHOTO_FRONT : GEVR_PHOTO_SIDE;
 
             s_photoNote[0] = '\0';
+            if (gevrFaceOfSeat(seat) < 0 && gevrFaceCount() >= GEVR_FACES)
+            {
+                /* a photo makes a face: no place for one */
+                snprintf(s_photoNote, sizeof(s_photoNote), "All 10 faces are used: delete one in Face.");
+                break;
+            }
             if (gevrPhotoHas(seat, half))
             {
                 /* Line up: the photo as it was lined up, to change it */
@@ -1140,6 +1253,17 @@ static void onlineChoose(const OnlineRow *r)
                 else if (g.watchOnly && g.canWatch) gevrOnlineLanJoin(r->id - ROW_LANGAME, 1);
                 else mpwatchPlayBeep();
             }
+            else if (r->id == ROW_FACES_NONE || (r->id >= ROW_FACES_ITEM && r->id <= ROW_FACES_ITEM_LAST))
+            {
+                /* a saved face worn (its look on the seat too), or none: back on FACE */
+                const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+                const s32 face = r->id == ROW_FACES_NONE ? -1 : r->id - ROW_FACES_ITEM;
+
+                gevrFaceChoose(seat, face);
+                vrSyncGuestSeatConfigs();   /* a guest's seat takes the face's character */
+                vr_log("face: player %d wears %s", seat + 1, face >= 0 ? gevrFaceName(face) : "no face");
+                s_sheet = ONLINE_FACE;
+            }
             else
             {
                 onlineStep(r, 1);   /* A on a value steps it, as the original folder's A */
@@ -1292,6 +1416,11 @@ static s32 onlineBack(void)
         s_photoPickSeat = -1;
     }
     if (s_sheet == ONLINE_FACE) s_photoPickSeat = -1;   /* FACE left: as the folder's close */
+    if (s_sheet == ONLINE_FACES && s_faceDeleteArm)
+    {
+        s_faceDeleteArm = 0;   /* B after Delete face: kept */
+        return 0;
+    }
     if (gevrOnlineJoining() && (s_sheet == ONLINE_MAIN || s_sheet == ONLINE_COOP)) gevrOnlineCancel();
     else if (s_back[s_sheet] >= 0) s_sheet = s_back[s_sheet];
     else if (s_sheet == ONLINE_HOSTING)
@@ -1315,6 +1444,7 @@ static s32 onlineTypingRow(const OnlineRow *rows, s32 count)
 {
     const s32 id = s_typing == TYPE_NAME  ? ROW_NAME
                  : s_typing == TYPE_GUEST ? ROW_GUEST + s_guest
+                 : s_typing == TYPE_FACE  ? ROW_FACES_NAME
                  : s_typing == TYPE_CODE  ? ROW_CODEVALUE
                                           : ROW_ADDRVALUE;
     s32 i;
@@ -1664,7 +1794,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
     static const char *const titles[ONLINE_SHEETS] = { "Online Multiplayer", "Host a Game", "Open Games", "Join with a Code", "Voice",
                                                        "LAN Games", "Join by Address", NULL, "Coop Campaign", "Names",
                                                        "Hosting", "Players", "Practice", "Cheats", "Face", "Head", "Outfit",
-                                                       NULL, "Favorites" };
+                                                       NULL, "Favorites", "Faces" };
     char heading[48];
     OnlineRow rows[ONLINE_ROWS];
     FrontOptionRow shown[ONLINE_ROWS];

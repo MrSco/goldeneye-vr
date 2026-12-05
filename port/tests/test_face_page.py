@@ -83,10 +83,11 @@ def at_four_three(line):
 
 def figure_left(path, top):
     """the figure's left edge, window pixels: its dark pixels under the rows and clear of the
-    info line (window lines 290..318 and 338..358 of the paper, which starts at top)"""
+    info line (window lines 302..318 and 338..358 of the paper, which starts at top: the
+    last row, Face, ends at 300)"""
     im = Image.open(path).convert('L')
     px = im.load()
-    ys = [top + y for y in list(range(290, 318)) + list(range(338, 358))]
+    ys = [top + y for y in list(range(302, 318)) + list(range(338, 358))]
     cols = [x for x in range(200, 500) if sum(px[x, y] < 70 for y in ys) > 1]
     return min(cols) if cols else None
 

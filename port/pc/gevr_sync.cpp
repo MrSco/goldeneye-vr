@@ -935,7 +935,7 @@ void fileSaved(const std::string &path)
     const std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
     bool interesting = isSaveName(name);
     for (int f = 0; f < FILE_COUNT; f++) interesting = interesting || name == kFileNames[f];
-    // a player's photos (photos/player<N>.png)
+    // a saved face's photos (photos/face<i>.png)
     if (slash != std::string::npos && isPhotoName("photos/" + name)) {
         const std::string dir = path.substr(0, slash);
         const size_t up = dir.find_last_of("/\\");

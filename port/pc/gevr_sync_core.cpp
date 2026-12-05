@@ -37,8 +37,12 @@ bool isSaveName(const std::string &n)
 
 bool isPhotoName(const std::string &n)
 {
-    return n.size() == 18 && startsWith(n, "photos/player") && n[13] >= '1' && n[13] <= '4' &&
-           n.compare(14, 4, ".png") == 0;
+    // a saved face's cut, photos/face0.png .. face9.png (gevr_photo.h GEVR_FACES). Before the
+    // faces a seat's were photos/player<N>.png: those are no names now, so a device on these
+    // neither takes an older build's nor sends their removal when it makes them faces (an
+    // older build keeps its own; it reads no face record either: its isPhotoName drops them)
+    return n.size() == 16 && startsWith(n, "photos/face") && n[11] >= '0' && n[11] <= '9' &&
+           n.compare(12, 4, ".png") == 0;
 }
 
 /* ------------------------------------------------------------------- ini */
@@ -361,7 +365,9 @@ bool baselineParse(const std::string &text, Baseline *out)
         else if (f.size() == 2 && f[0] == "clock") out->clock = toLL(f[1]);
         else if (f.size() == 3 && f[0] == "save") out->saveHash[unesc(f[1])] = f[2];
         else if (f.size() == 3 && f[0] == "savet") out->saveT[unesc(f[1])] = toLL(f[2]);
-        else if (f.size() == 3 && f[0] == "photo") out->photoHash[unesc(f[1])] = f[2];
+        else if (f.size() == 3 && f[0] == "photo") {
+            if (isPhotoName(unesc(f[1]))) out->photoHash[unesc(f[1])] = f[2];   // not an old build's player<N>.png
+        }
         else if (f.size() == 3) {
             for (int fi = 0; fi < FILE_COUNT; fi++) {
                 if (f[0] == kFileTags[fi]) out->files[fi][unesc(f[1])] = unesc(f[2]);
@@ -455,6 +461,10 @@ Outcome sync(const DeviceRecord &mineIn, const std::vector<DeviceRecord> &others
     const bool joining = !base.joined;
     out.base = base;
     out.base.joined = base.joined || apply;
+    for (auto it = out.base.photoHash.begin(); it != out.base.photoHash.end();) {
+        if (isPhotoName(it->first)) ++it;
+        else it = out.base.photoHash.erase(it);   // an older build's player<N>.png: not ours to remember
+    }
 
     // ---- settings
     for (int fi = 0; fi < FILE_COUNT; fi++) {
@@ -633,7 +643,9 @@ Outcome sync(const DeviceRecord &mineIn, const std::vector<DeviceRecord> &others
         if (isPhotoName(kv.first)) photoNames.insert(kv.first);
     }
     for (const auto &kv : mine.photos) photoNames.insert(kv.first);
-    for (const auto &kv : base.photoHash) photoNames.insert(kv.first);
+    for (const auto &kv : base.photoHash) {
+        if (isPhotoName(kv.first)) photoNames.insert(kv.first);   // not an older build's player<N>.png
+    }
     if (apply) {
         for (const DeviceRecord *r : others) {
             for (const auto &kv : r->photos) photoNames.insert(kv.first);
