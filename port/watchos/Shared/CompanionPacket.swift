@@ -85,6 +85,7 @@ struct GameState: Equatable {
     var clockCountsDown = false
     var twoGuns = false
     var vr = false
+    var paused = false                // the watch held up or the pause page
     var health: Double = 0            // 0...1
     var armor: Double = 0
     var hands: [Hand] = []
@@ -139,6 +140,7 @@ enum Packet {
             s.clockCountsDown = flags & 4 != 0
             s.twoGuns = flags & 8 != 0
             s.vr = flags & 16 != 0
+            s.paused = flags & 32 != 0
             s.health = Double(data.u8(Wire.stateHealth)) / 255
             s.armor = Double(data.u8(Wire.stateArmor)) / 255
             for hand in 0..<2 {

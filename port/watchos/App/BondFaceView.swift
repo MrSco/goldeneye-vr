@@ -85,7 +85,8 @@ struct BondFaceView: View {
 
     private var topLine: String {
         if link.inGame {
-            return link.state.dead ? "K.I.A." : link.state.mode.title.uppercased()
+            if link.state.dead { return "K.I.A." }
+            return link.state.mode.title.uppercased() + (link.state.paused ? " · PAUSED" : "")
         }
         return link.connected ? "GOLDENEYE VR Â· READY" : "GOLDENEYE VR"
     }
@@ -152,7 +153,8 @@ struct BondFaceView: View {
     @ViewBuilder
     private func tappable(_ reading: some View, _ page: Page?) -> some View {
         if let page {
-            Button { openPage(page) } label: { reading }.buttonStyle(.plain)
+            // the whole corner, not only its text: it sits by the screen's curved edge
+            Button { openPage(page) } label: { reading.contentShape(Rectangle()) }.buttonStyle(.plain)
         } else {
             reading
         }
@@ -202,6 +204,9 @@ struct BondFaceView: View {
                 .font(.system(size: h * 0.034, weight: .bold, design: .monospaced))
                 .tracking(1)
                 .foregroundStyle(BondPalette.lcd.opacity(0.6))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .frame(maxWidth: h * 0.17)   // EXERCISE shrinks to stay inside the round corner
         }
         .frame(width: h * 0.26)
     }

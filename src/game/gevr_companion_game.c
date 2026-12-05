@@ -33,6 +33,7 @@ extern s32 g_MpTime;
 extern s32 get_ammo_type_for_weapon(ITEM_IDS weapon);
 extern s32 get_curplay_killcount(void);
 extern int gevrPauseObjective(int index, char *text, unsigned size);
+extern s32 checkGamePaused(void);
 
 /* the previous sample's, for the watch's taps */
 static f32 s_lastHealth = -1.0f, s_lastArmor = -1.0f;
@@ -106,6 +107,26 @@ static uint16_t hashText(uint16_t h, const char *text)
     return h;
 }
 
+/* GoldenEye's pause (the watch held up, the pause page) draws no HUD, so the HUD
+ * pass's hook (bondview2.c) stops, and a second later the watch heard "menus":
+ * standby, and its button that closes the pause greyed out. The level's tick
+ * (lv.c lvlManageMpGame) runs paused too; while paused it posts in its place
+ * (gevrCompanionFrame keeps to its rate, whoever calls it). */
+void gevrCompanionPauseTick(void)
+{
+    const int slot = netIsActive() ? netGetLocalSlot() : 0;
+    struct player *pl;
+
+    if (bossGetStageNum() == LEVELID_TITLE || slot < 0 || slot >= MAX_PLAYER_COUNT)
+        return;
+    pl = g_playerPointers[slot];
+    if (pl == NULL || g_CurrentPlayer != pl)
+        return;
+    if (pl->watch_animation_state == 0 && !pl->mpmenuon && !checkGamePaused())
+        return;
+    gevrCompanionFrame();
+}
+
 int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *objectives)
 {
     const int online = netIsActive();
@@ -139,6 +160,8 @@ int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *objectiv
     s->stage = (uint8_t)stage;
     if (g_gevrStereo)
         s->flags |= GEVR_COMP_VR;
+    if (pl->watch_animation_state != 0 || pl->mpmenuon || checkGamePaused())
+        s->flags |= GEVR_COMP_PAUSED;
     if (s->mode == GEVR_COMP_MODE_SPECTATE)
         return 1;   /* a spectator has no arcs or radar of its own (docs/spectator.md) */
 

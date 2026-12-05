@@ -1648,6 +1648,12 @@ void lvlManageMpGame(void)
         g_ClockTimer = speedgraphframes;
         D_80048380 += 1;
     }
+#ifdef GEVR
+    {
+        extern void gevrCompanionPauseTick(void);   /* gevr_companion_game.c: the Apple Watch while paused */
+        gevrCompanionPauseTick();
+    }
+#endif
 
 #ifdef VERSION_US
     g_GlobalTimerDelta = (f32) g_ClockTimer;

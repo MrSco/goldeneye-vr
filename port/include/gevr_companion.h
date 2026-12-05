@@ -53,6 +53,7 @@ enum {
     GEVR_COMP_CLOCK_LEFT = 1 << 2,  /* clock60 counts down: time left in the match */
     GEVR_COMP_TWO_GUNS   = 1 << 3,  /* the left hand holds a weapon of its own */
     GEVR_COMP_VR         = 1 << 4,  /* played in a headset */
+    GEVR_COMP_PAUSED     = 1 << 5,  /* the watch held up or the pause page: the game waits */
 };
 
 /* GevrCompanionFromWatch.command */
