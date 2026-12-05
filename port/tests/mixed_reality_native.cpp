@@ -131,6 +131,11 @@ static void test_house_round() {
           "...but a flat screen draws it as it is");
     check(vr_mr_house_holes() == 0, "...with nothing cut");
     g_gevrStereo = 1;
+    s_passthrough = 0;
+    check(vr_mr_wants_passthrough() == 0 && vr_mr_needs_transparent_eye() == 0 && vr_mr_skip_sky() == 0,
+          "...a headset without passthrough draws it as it is, not a black void");
+    check(vr_mr_house_holes() == 0, "...the house plain and opaque, nothing cut");
+    s_passthrough = 1;
     s_houseRound = 0;
     VrScreenPassthrough = 1;
 }
@@ -849,6 +854,42 @@ static void test_palm() {
     }
     check(vr_mr_room_get_actor(0, &b) == 1 && b.state == VR_MR_ROOM_ACTOR_GROUND, "A tilted palm drops him");
     check(nearf(b.pos[1], 0.72f, 1e-3f), "...to the table below");
+
+    /* landed in the house, he plays on the game's AI (gevr_house_figures.c); picked up again and
+     * put on the palm, he is off it there, standing still on the hand, not live in the level */
+    for (int k = 0; k < 4; k++) s_gripQuat[1][k] = level[k];
+    s_gripPos[1][0] = 0.30f; s_gripPos[1][1] = 1.00f; s_gripPos[1][2] = -0.50f;
+    vr_mr_room_set_real_pose(0, b.pos, b.yaw, 0);
+    check(vr_mr_room_get_actor(0, &b) == 1 && b.real == 1 && vr_mr_room_bond_active() == 0, "Bond on the game's AI");
+    s_gripPos[0][0] = b.pos[0]; s_gripPos[0][1] = b.pos[1] + b.heightM * 0.5f; s_gripPos[0][2] = b.pos[2] + 0.06f;
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(0, 0, 0.016f);
+    for (int f = 0; f < 5; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(1, 0, 0.016f);
+    }
+    check(vr_mr_room_get_actor(0, &b) == 1 && b.state == VR_MR_ROOM_ACTOR_HELD, "...picked up again");
+    s_gripPos[0][0] = 0.30f; s_gripPos[0][1] = 1.30f; s_gripPos[0][2] = -0.50f;
+    for (int f = 0; f < 10; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(1, 0, 0.016f);
+    }
+    vr_mr_pluck_begin_frame();
+    vr_mr_pluck_input(0, 0, 0.016f);
+    s_gripPos[0][0] = -0.60f; s_gripPos[0][1] = 1.30f; s_gripPos[0][2] = 0.40f;
+    for (int f = 0; f < 60; f++) {
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(0, 0, 0.016f);
+    }
+    check(vr_mr_room_get_actor(0, &b) == 1 && b.state == VR_MR_ROOM_ACTOR_GROUND && nearf(b.pos[1], palmY, 0.01f),
+          "...and put on the palm");
+    check(b.real == 0 && vr_mr_room_bond_active() == 1, "...off the game's AI there, not live in the level");
+    for (int f = 1; f <= 5; f++) {
+        s_gripPos[1][0] = 0.30f + 0.01f * (float)f;
+        vr_mr_pluck_begin_frame();
+        vr_mr_pluck_input(0, 0, 0.016f);
+    }
+    check(vr_mr_room_get_actor(0, &b) == 1 && nearf(b.pos[0], 0.35f, 0.02f), "...and the palm carries him");
 
     for (int k = 0; k < 4; k++) s_gripQuat[1][k] = (k == 0 || k == 3) ? 0.70710678f : 0.0f;
     s_gripPos[0][0] = -0.2f; s_gripPos[0][1] = 1.3f; s_gripPos[0][2] = -0.4f;

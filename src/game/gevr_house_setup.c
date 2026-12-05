@@ -155,6 +155,9 @@ static Gfx *s_occDl;
 static Gfx *s_occWrap;                  /* G_GEVR_MESH, then on into s_occDl */
 static GevrStaticMesh *s_occMesh;
 static s32 s_occTris;
+/* the first of them: the walls, floors, ceilings and furniture, which every machine has (the
+ * mesh is the host's headset's alone, never sent): what a shot stops on (gevrHouseShotHit) */
+static s32 s_occShared;
 /* the same triangles in house metres, for shots, sprays and blasts to land on */
 static float *s_occRay;
 extern int vr_mr_house_holes(void);   /* vr_mr.cpp: a house round over passthrough */
@@ -348,6 +351,7 @@ static void houseBuildOccluders(void)
     }
     gSPEndDisplayList(g++);
     s_occTris = n;
+    s_occShared = st.surfaces < n ? st.surfaces : n;
     s_occMesh = gevrStaticMeshBuild(s_occDl);
     s_occWrap = s_occMesh ? malloc(2 * sizeof(Gfx)) : NULL;
     if (s_occWrap) {
@@ -363,19 +367,19 @@ static void houseBuildOccluders(void)
                      st.meshIn, st.meshCovered, st.cell * 100.0f, st.meshKept);
 }
 
-s32 gevrHouseSurfaceHit(const f32 from[3], const f32 dir[3], f32 reach, f32 hit[3], f32 normal[3], s32 *room)
+static s32 houseSurfaceHit(s32 tris, const f32 from[3], const f32 dir[3], f32 reach, f32 hit[3], f32 normal[3], s32 *room)
 {
     const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
     const GevrHouse *h = gevrHouseLevelHouse();
     float o[3], d[3], t, p[3], len;
     s32 k;
-    if (!s_occRay || !pl || !h || !(reach > 0.0f)) return 0;
+    if (!s_occRay || tris <= 0 || !pl || !h || !(reach > 0.0f)) return 0;
     len = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
     if (!(len > 1e-6f)) return 0;
     gevrHouseFromWorld(pl, from, o);
     for (k = 0; k < 3; k++) d[k] = dir[k] / len;
     /* world units are cm: t comes back in metres along the unit ray */
-    if (!gevrHouseRayTris(s_occRay, s_occTris, o, d, reach * 0.01f, &t, normal)) return 0;
+    if (!gevrHouseRayTris(s_occRay, tris, o, d, reach * 0.01f, &t, normal)) return 0;
     for (k = 0; k < 3; k++) p[k] = o[k] + d[k] * t;
     gevrHouseToWorld(pl, p, hit);
     if (room) {
@@ -384,6 +388,19 @@ s32 gevrHouseSurfaceHit(const f32 from[3], const f32 dir[3], f32 reach, f32 hit[
         *room = r >= 0 ? gevrHouseStanRoom(pl, r) : -1;
     }
     return 1;
+}
+
+s32 gevrHouseSurfaceHit(const f32 from[3], const f32 dir[3], f32 reach, f32 hit[3], f32 normal[3], s32 *room)
+{
+    return houseSurfaceHit(s_occTris, from, dir, reach, hit, normal, room);
+}
+
+/* A shot (chrprop.c): the surfaces every machine has, never the host's mesh alone (review,
+ * 2026-12-05: a guard behind something only the mesh holds was cover on the host and none on
+ * a peer, whose hit the host then took). The same in solo, so the rules are one. */
+s32 gevrHouseShotHit(const f32 from[3], const f32 dir[3], f32 reach, f32 hit[3], f32 normal[3], s32 *room)
+{
+    return houseSurfaceHit(s_occShared, from, dir, reach, hit, normal, room);
 }
 
 void gevrHouseMarkAt(const f32 pos[3], const f32 normal[3], f32 w, f32 h, s32 kind, s32 type, const u8 rgba[4])
@@ -672,7 +689,7 @@ static void houseRebuildOccluders(void)
     s_occDl = NULL;
     s_occVtx = NULL;
     s_occRay = NULL;
-    s_occTris = 0;
+    s_occTris = s_occShared = 0;
     houseBuildOccluders();
 }
 
@@ -1129,7 +1146,8 @@ static s32 houseWayPad(ChrRecord *chr, s32 k)
 /* GEVR_HOUSE_LINES="ax az bx bz height kind; ...": the game's own line test
  * (stanTestLineUnobstructed, as chrCanSeeBond runs it) along each, on the ground floor, in
  * house metres, height cm above the floor; kind "sight" tests what guards' sight tests, "tiles"
- * the tiles alone. Logs each as clear or blocked, and whether it ends on the tile under b. */
+ * the tiles alone, "shot" what a shot stops on in the house (gevrHouseShotHit). Logs each as
+ * clear or blocked, and whether it ends on the tile under b. */
 static void houseTestLines(const GevrHouseStanPlace *pl)
 {
     const char *e = getenv("GEVR_HOUSE_LINES");
@@ -1154,6 +1172,14 @@ static void houseTestLines(const GevrHouseStanPlace *pl)
         end = tb >= 0 ? (StandTile *)gevrHouseLevelTile(0, tb) : NULL;
         if (!tile || !end) {
             sysLogPrintf(LOG_WARNING, "house line %d: an end is off the floor", n++);
+            continue;
+        }
+        if (strcmp(kind, "shot") == 0) {
+            const f32 from[3] = { wa[0], wa[1] + height, wa[2] };
+            const f32 dir[3] = { wb[0] - wa[0], 0.0f, wb[2] - wa[2] };
+            f32 hp[3], hn[3];
+            clear = !gevrHouseShotHit(from, dir, sqrtf(dir[0] * dir[0] + dir[2] * dir[2]), hp, hn, NULL);
+            sysLogPrintf(LOG_NOTE, "house line %d (%s at %.0f cm): %s", n++, kind, height, clear ? "clear" : "blocked");
             continue;
         }
         clear = stanTestLineUnobstructed(&tile, wa[0], wa[2], wb[0], wb[2],

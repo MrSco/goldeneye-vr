@@ -147,6 +147,15 @@ int gevrHouseAddMesh(GevrHouse *h, const float *xyz, int verts, const unsigned *
     return 0;
 }
 
+/* a stair height as every machine has it: whole millimetres (the pack's and the text form's),
+ * so the host builds the same tiles as a peer from its pack (a tread at 2.7496 m under a
+ * floor at 3.0 m fell on the other side of gevrHouseStairLeaves's cut once rounded) */
+static float houseMm(float v)
+{
+    const long mm = lroundf(v * 1000.0f);
+    return (float)(mm < -32767L ? -32767L : (mm > 32767L ? 32767L : mm)) / 1000.0f;
+}
+
 int gevrHouseAddStair(GevrHouse *h, float lo, float hi, float x0, float z0, int nx, int nz, const float *y)
 {
     GevrHouseStair *s;
@@ -155,13 +164,13 @@ int gevrHouseAddStair(GevrHouse *h, float lo, float hi, float x0, float z0, int 
         || !houseFinite(lo) || !houseFinite(hi) || hi < lo + 0.5f || !houseFinite(x0) || !houseFinite(z0)) return -1;
     s = &h->stairs[h->stairCount];
     memset(s, 0, sizeof(*s));
-    s->lo = lo;
-    s->hi = hi;
+    s->lo = houseMm(lo);
+    s->hi = houseMm(hi);
     s->x0 = floorf(x0 / GEVR_HOUSE_STAIR_CELL + 0.5f) * GEVR_HOUSE_STAIR_CELL;
     s->z0 = floorf(z0 / GEVR_HOUSE_STAIR_CELL + 0.5f) * GEVR_HOUSE_STAIR_CELL;
     s->nx = nx;
     s->nz = nz;
-    for (i = 0; i < nx * nz; i++) s->y[i] = houseFinite(y[i]) ? y[i] : NAN;
+    for (i = 0; i < nx * nz; i++) s->y[i] = houseFinite(y[i]) ? houseMm(y[i]) : NAN;
     return h->stairCount++;
 }
 
@@ -468,6 +477,14 @@ float gevrHouseRoomArea(const GevrHouse *h, int room)
     for (i = 0, j = r->polyCount - 1; i < r->polyCount; j = i++)
         a += r->poly[j][0] * r->poly[i][1] - r->poly[i][0] * r->poly[j][1];
     return fabsf(a) * 0.5f;
+}
+
+int gevrHouseUsable(const GevrHouse *h)
+{
+    int r;
+    for (r = 0; h && r < h->roomCount; r++)
+        if (h->rooms[r].polyCount >= 3 && gevrHouseRoomArea(h, r) >= GEVR_HOUSE_MIN_FLOOR) return 1;
+    return 0;
 }
 
 int gevrHouseFloorLevels(const GevrHouse *h, float *levels, int max)

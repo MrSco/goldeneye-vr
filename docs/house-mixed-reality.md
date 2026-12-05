@@ -417,8 +417,8 @@ pause window's Match tab, the ON/OFF value makes it a toggle by itself.
   spawn pads count from his real room. Horde picks pads during the load, before the
   first stereo frame, so the test is the game's stereo test without the in-level
   frame.
-- A house round shows passthrough with a clear eye and no sky
-  (`vr_mr.cpp` `mr_house_round`). Turning YOUR HOUSE on asks the headset for its
+- A house round shows passthrough with a clear eye and no sky on a headset that has
+  passthrough (`vr_mr.cpp` `mr_house_round`); one without draws the house plain. Turning YOUR HOUSE on asks the headset for its
   rooms, and a house round without a scan asks too.
 
 **Headset (Quest 3, owner's scan, 2026-12-03):**
@@ -781,6 +781,31 @@ in. Rebuilt with the see-through list when a breach opens.
 - same-house co-op in two headsets needs a shared anchor (Meta's shared spatial anchors) so
   both scans line up; until then a second headset plays the host's house over its own room;
 - the spectator Diorama's house is the plain draw above, unchecked on a headset.
+
+### Review fixes (2026-12-05)
+
+One commit each, each with a test that fails without it:
+
+1. The host's house is sent before a round reset. The round being played keeps it for late
+   joiners when the next run is set without it (`netHousePack`, `netBeginRoundReset`).
+2. A guest who comes back on the same ENet peer gets the house again (`netHouseSlotFresh`).
+3. A scan with no floor outline of at least 0.5 m² is no house (`gevrHouseUsable`). A load with
+   no tiles or pads leaves the level as it is.
+4. A restart of the same stage forgets the plucked figures (`gevrMrStageReset`, from `boss.c`).
+5. Shots stop only on the surfaces every machine has, never the host's room mesh alone
+   (`gevrHouseShotHit`).
+6. Stair heights round to whole millimetres, so a tread's floor does not change with float
+   noise (`houseMm`).
+7. A house round's passthrough, clear eye and see-through surfaces need a headset with
+   passthrough. Without one (PC VR), the house draws plain.
+8. A Diorama turned on mid-mission says "pluck after a restart". The figures' room goes into
+   the stan as a stage loads, and rebuilding it live is a large change.
+9. A figure picked up again leaves the game's AI until he lands in the house again.
+10. YOUR HOUSE turns on only from the warning's I understand. Nothing is on or saved before
+    the warning is read, and the host and the net rule refuse it unread.
+11. The re-scan row knows about `XR_FB_scene_capture` as soon as the instance is made.
+12. The rooms' entities load 64 at a time until all are in, so a big house loses no rooms
+    (`vr_scene_children_next`, `test_scene_query.py`).
 
 ## Open questions and risks
 

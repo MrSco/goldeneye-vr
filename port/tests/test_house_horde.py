@@ -34,7 +34,7 @@ def horde(build, rom, folder, house, wave=5, env_extra=None):
     cmd, env, flags = prepare(build, rom, folder, '0 axis leftx 0 1\n300000 quit\n', {'gevr_net.txt': 'host horde\n'},
                               env_extra)
     (Path(folder) / 'goldeneye-vr.ini').write_text(
-        f'[VR]\nFrameRate=60\nHordeStage=34\nHordeHouse={house}\nHordeStartWave={wave}\n')
+        f'[VR]\nFrameRate=60\nHordeStage=34\nHordeHouse={house}\nHouseWarned=1\nHordeStartWave={wave}\n')
     cmd += ['--house', str(ROOT / 'port/tests/house_fixture.txt')]
     # a run again in the same folder: the last run's logs would read as this one's (its station
     # pads line sends 'wave' over the host hook before the game reads it)

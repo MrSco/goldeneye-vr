@@ -61,7 +61,12 @@ int VrCoopFastReinforcements;
 int VrHordeFriendlyFire, VrHordeStage, VrHordeStartWave, VrHordeHouse;
 /* gevr_house_level.c: "Your House" needs a scan; the fixture has none */
 int gevrHouseLevelAvailable(void) { return 0; }
-int gevrHouseLevelPackSource(unsigned char *out, int max) { (void)out; (void)max; return 0; }
+static int house_pack_size;   /* test_core_house: the host's packed house, this many bytes */
+int gevrHouseLevelPackSource(unsigned char *out, int max) {
+    if (house_pack_size <= 0 || house_pack_size > max) return 0;
+    for (int i = 0; i < house_pack_size; i++) out[i] = (unsigned char)(i * 3 + 1);
+    return house_pack_size;
+}
 void gevrHouseLevelSetNet(const unsigned char *pack, int size) { (void)pack; (void)size; }
 int VrMpVrOnly,VrMpHandReloadOnly,VrMpAllowSpectators=1;
 unsigned long long VrMpFavStages;
@@ -1986,6 +1991,56 @@ EXPORT int test_core_photo(void) {
     photo_invalid=0;
     s_dedicated=false;sent_tap=NULL;memset(photo_shared,0,sizeof(photo_shared));netPhotoResetAll();
     s_client_peers[1]=s_client_peers[2]=NULL;
+    return 0;
+}
+/* "Your House" to the peers (review, 2026-12-05): the round being played keeps it for a late
+ * joiner when the next is set without it; and a round reset sends it before the reset itself
+ * (a guest back on the same ENet peer: test_core_photo) */
+static int house_wire_msg[256];
+static ENetPeer *house_wire_peer[256];
+static int house_wires;
+static void roundHouseTap(ENetPeer *peer,const unsigned char *data,size_t size) {
+    if(house_wires<256 && size>=8) { house_wire_peer[house_wires]=peer;house_wire_msg[house_wires++]=data[6]; }
+}
+static int roundHouseTo(const ENetPeer *peer) {
+    int n=0;
+    for(int i=0;i<house_wires;i++) if(house_wire_peer[i]==peer && house_wire_msg[i]==NET_MSG_HOUSE) n++;
+    return n;
+}
+EXPORT int test_core_house(void) {
+    static ENetHost house_host;
+    fixture(0);s_max_players=8;s_host=&house_host;
+    s_state=NET_STATE_HOSTING_LOBBY;s_local_slot=0;s_local_slots[0]=0;s_host_slot=0;s_server_peer=NULL;
+    ENetPeer joiner={0};joiner.state=ENET_PEER_STATE_CONNECTED;
+    netPeerAttachSlot(&joiner,1);s_lobby_state.slots[1].connected=1;
+    house_pack_size=600;
+    s_lobby_state.config.mode=NET_MODE_HORDE;s_lobby_state.config.stage=(uint8_t)(34|NET_STAGE_HOUSE);
+    s_round.config=s_lobby_state.config;
+    netPhotoResetAll();house_wires=0;sent_tap=roundHouseTap;
+    s_house_tick=0;netSyncHouse();
+    CHECK(s_house.id!=0 && roundHouseTo(&joiner)>0);
+    house_wires=0;s_house_tick=1;netSyncHouse();CHECK(roundHouseTo(&joiner)==0);   /* once per change */
+    /* the next run set without the house while this one plays in it: kept */
+    s_lobby_state.config.stage=34;
+    house_wires=0;s_house_tick=0;netSyncHouse();
+    CHECK(s_house.id!=0 && roundHouseTo(&joiner)==0);
+    /* neither: none now */
+    s_round.config.stage=34;
+    s_house_tick=0;netSyncHouse();CHECK(s_house.id==0);
+    /* turned on in a setup break and the run restarted at once, the next repack a second off:
+     * the house goes before the reset */
+    s_lobby_state.config.stage=(uint8_t)(34|NET_STAGE_HOUSE);
+    house_wires=0;s_house_tick=1;
+    netLatchRoundSettings();netBeginRoundReset(false);
+    int house_at=-1,reset_at=-1;
+    for(int i=0;i<house_wires;i++) {
+        if(house_wire_peer[i]!=&joiner) continue;
+        if(house_wire_msg[i]==NET_MSG_HOUSE && house_at<0) house_at=i;
+        if(house_wire_msg[i]==NET_MSG_ROUND_RESET && reset_at<0) reset_at=i;
+    }
+    CHECK(reset_at>=0 && house_at>=0 && house_at<reset_at);
+    sent_tap=NULL;house_pack_size=0;netPhotoResetAll();
+    netPeerDetachSlot(&joiner,1);s_lobby_state.slots[1].connected=0;s_host=NULL;
     return 0;
 }
 /* The match's music (NetMatchConfig.music, gevr_mpmusic.c): the Practice page's and the host's row

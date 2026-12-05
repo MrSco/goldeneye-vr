@@ -346,6 +346,7 @@ extern int VrMpVoiceMode, VrMpFriendlyFire, VrMpFunFlags, VrMpGunSize, VrMpMaxPl
 extern int VrMpBotMode, VrMpBotCount, VrMpBotDifficulty;
 extern int VrCoopFastReinforcements;
 extern int VrHordeFriendlyFire, VrHordeStage, VrHordeStartWave, VrHordeHouse;
+extern int VrHouseWarned;   /* Your House's safety warning read (vr_settings_defaults.c) */
 extern unsigned long long VrMpFavStages;
 extern unsigned VrMpFavSets;
 extern void vrSettingsSave(void);
@@ -3324,6 +3325,11 @@ static void netBeginRoundReset(bool start) {
         netVoiceForgetSlot((uint8_t)i);
     }
     netBroadcastLobbyState();
+    /* "Your House": the round's house before the reset on the same reliable channel, as the
+     * match start sends it (YOUR HOUSE turned on in a setup break and the run restarted at
+     * once: the reset came before the next second's repack, and the peers loaded the map
+     * bare) */
+    netHouseBeforeStart(NULL);
     netbufStartWrite(&buf);
     netbufWriteU32(&buf, GEVR_NET_MAGIC);
     netbufWriteU16(&buf, GEVR_NET_VERSION);
@@ -3816,7 +3822,8 @@ NetMatchConfig netMatchConfigFromSettings(void) {
     if (VrMpMode == NET_MODE_HORDE) {
         c.mode=NET_MODE_HORDE;c.difficulty=0;
         c.stage=(uint8_t)(netHordeStageValid((unsigned)VrHordeStage)?VrHordeStage:NET_HORDE_STAGE);
-        if (VrHordeHouse && gevrHouseLevelAvailable()) c.stage|=NET_STAGE_HOUSE;
+        /* a saved YOUR HOUSE counts once its safety warning was read (mpmenu.c gevrHordeHouseToggle) */
+        if (VrHordeHouse && VrHouseWarned && gevrHouseLevelAvailable()) c.stage|=NET_STAGE_HOUSE;
         c.horde_start_wave=(uint8_t)(VrHordeStartWave<1?1:VrHordeStartWave>NET_HORDE_MAX_START_WAVE?NET_HORDE_MAX_START_WAVE:VrHordeStartWave);
         c.friendly_fire=VrHordeFriendlyFire!=0;
         c.max_players=NET_COOP_MAX_PLAYERS;c.bot_mode=NET_BOT_OFF;
@@ -4586,7 +4593,7 @@ void gevrNetConfigSet(int field, int value) {
     case CFG_HORDE_STAGE: if (c.mode != NET_MODE_HORDE || value >= netHordeStageCount()) return;
         c.stage = netStage(value)->level_id | (c.stage & NET_STAGE_HOUSE); break;
     /* "Your House" (docs/house-mixed-reality.md): the map above is its theme */
-    case CFG_HORDE_HOUSE: if (c.mode != NET_MODE_HORDE || value > 1 || (value && !gevrHouseLevelAvailable())) return;
+    case CFG_HORDE_HOUSE: if (c.mode != NET_MODE_HORDE || value > 1 || (value && (!gevrHouseLevelAvailable() || !VrHouseWarned))) return;
         c.stage = (uint8_t)(netStageLevelId(c.stage) | (value ? NET_STAGE_HOUSE : 0)); break;
     case CFG_HORDE_START_WAVE:
         if (c.mode != NET_MODE_HORDE || value < 1 || value > NET_HORDE_MAX_START_WAVE) return;
@@ -7937,10 +7944,14 @@ static void netReceiveHouse(ENetPeer *peer, const uint8_t *data, size_t size) {
     if (r == 1) gevrHouseLevelSetNet(s_house.id ? s_house.data : NULL, s_house.id ? (int)s_house.size : 0);
 }
 
-/* the host: its house packed while a "Your House" round is set; none, the peers let theirs go */
+/* the host: its house packed while a "Your House" round is set or playing (the round being
+ * played keeps it for a late joiner when the next is set without it); none, the peers let
+ * theirs go */
 static void netHousePack(void) {
     static u8 packed[GEVR_HOUSE_NET_MAX];
-    const int size = netStageIsHouse(s_lobby_state.config.stage) && !s_dedicated
+    const int want = netStageIsHouse(s_lobby_state.config.stage) ||
+                     (s_round.config.mode == NET_MODE_HORDE && netStageIsHouse(s_round.config.stage));
+    const int size = want && !s_dedicated
                      ? gevrHouseLevelPackSource(packed, (int)sizeof(packed)) : 0;
     if (netPhotoTake(&s_house, size > 0 ? packed : NULL, size > 0 ? (uint32_t)size : 0, 0) == 1)
         NET_LOG("house: %s (%d bytes)", s_house.id ? "packed for the peers" : "none now", size > 0 ? size : 0);

@@ -40,6 +40,18 @@ static void test_build_and_questions(void)
     CHECK(strcmp(h.boxes[1].label, "kitchen_table") == 0);       /* one word in the text form */
     CHECK(NEAR(gevrHouseRoomArea(&h, 0), 20.0f));
     CHECK(NEAR(gevrHouseRoomArea(&h, 1), 12.0f));
+    CHECK(gevrHouseUsable(&h));
+    {
+        /* rooms whose floors failed to load (no outline, or a sliver): no house */
+        static const float sliver[] = { 0, 0, 4, 0, 4, 0.05f };
+        GevrHouse bare;
+        gevrHouseInit(&bare);
+        CHECK(!gevrHouseUsable(&bare));
+        CHECK(gevrHouseAddRoom(&bare, 0.0f, 2.5f, NULL, 0) == 0);
+        CHECK(gevrHouseAddRoom(&bare, 0.0f, 2.5f, sliver, 3) == 1);
+        CHECK(bare.roomCount == 2 && !gevrHouseUsable(&bare));
+        gevrHouseFree(&bare);
+    }
     /* standing in each room; the head (1.7 m up) is still in the room below the bedroom */
     CHECK(gevrHouseRoomAt(&h, 2.0f, 0.0f, 2.0f) == 0);
     CHECK(gevrHouseRoomAt(&h, 2.0f, 1.7f, 2.0f) == 0);
