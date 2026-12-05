@@ -40,7 +40,7 @@ extern "C" void sysLogPrintf(int level, const char *fmt, ...);
 static GEVRWatchLink *s_link;
 static dispatch_queue_t s_queue;          /* everything below runs on it */
 static HKHealthStore *s_health;
-static HKWorkoutSession *s_mirrored;      /* the watch's workout, mirrored here */
+static id s_mirrored;                     /* the watch's workout, mirrored here (an HKWorkoutSession, iOS 17) */
 static nw_listener_t s_listener;
 static nw_connection_t s_game;            /* the LAN game sending to the relay */
 static CFAbsoluteTime s_gameHeardAt;
@@ -269,11 +269,11 @@ static void relayStart(void)
     dispatch_async(s_queue, ^{ fromWatch(data); });
 }
 
-/* the mirrored workout: nothing to do but keep it (it keeps this app running) */
+/* the mirrored workout (iOS 17): nothing to do but keep it (it keeps this app running) */
 - (void)workoutSession:(HKWorkoutSession *)workoutSession
       didChangeToState:(HKWorkoutSessionState)toState
              fromState:(HKWorkoutSessionState)fromState
-                  date:(NSDate *)date
+                  date:(NSDate *)date API_AVAILABLE(ios(17.0))
 {
     (void)fromState;
     (void)date;
@@ -286,13 +286,14 @@ static void relayStart(void)
     });
 }
 
-- (void)workoutSession:(HKWorkoutSession *)workoutSession didFailWithError:(NSError *)error
+- (void)workoutSession:(HKWorkoutSession *)workoutSession didFailWithError:(NSError *)error API_AVAILABLE(ios(17.0))
 {
     (void)workoutSession;
     sysLogPrintf(0, "watch: workout error %s", error.localizedDescription.UTF8String);
 }
 
 - (void)workoutSession:(HKWorkoutSession *)workoutSession didReceiveDataFromRemoteWorkoutSession:(NSArray<NSData *> *)data
+    API_AVAILABLE(ios(17.0))
 {
     (void)workoutSession;
     dispatch_async(s_queue, ^{

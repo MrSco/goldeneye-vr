@@ -123,6 +123,7 @@ targets:
         CURRENT_PROJECT_VERSION: "${GEVR_BUILD}"
         SWIFT_VERSION: "5.0"
         WATCHOS_DEPLOYMENT_TARGET: "10.0"
+        LIBRARY_SEARCH_PATHS: ""   # the game library is the iPhone app's
         EXCLUDED_ARCHS[sdk=watchsimulator*]: x86_64
     dependencies:
       - target: GoldenEyeVRWidgets
@@ -153,6 +154,7 @@ targets:
         CURRENT_PROJECT_VERSION: "${GEVR_BUILD}"
         SWIFT_VERSION: "5.0"
         WATCHOS_DEPLOYMENT_TARGET: "10.0"
+        LIBRARY_SEARCH_PATHS: ""   # the game library is the iPhone app's
         SKIP_INSTALL: "YES"
         EXCLUDED_ARCHS[sdk=watchsimulator*]: x86_64
     dependencies:

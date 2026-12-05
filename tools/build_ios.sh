@@ -81,6 +81,9 @@ if [ "$APP" = 1 ]; then
   ( cd port/ios && xcodegen generate --quiet )
   DEST="generic/platform=iOS Simulator"
   [ "$KIND" = device ] && DEST="generic/platform=iOS"
+  # one paired iPhone (GEVR_DEST=id=<udid>): a development build for it, so
+  # -allowProvisioningDeviceRegistration can add it to the team's profile
+  DEST="${GEVR_DEST:-$DEST}"
   if [ -z "$ARCHIVE" ]; then
     # no -sdk: it would hold the Apple Watch app (port/watchos) to the iPhone's SDK
     # too; the destination picks each target's own

@@ -148,7 +148,7 @@ struct ObjectivesPage: View {
                     PageTitle(text: "Mission objectives")
                     ForEach(link.objectives) { o in
                         HStack(alignment: .top, spacing: 6) {
-                            Text("\(Character(UnicodeScalar(UInt8(97 + o.id % 26)))).")
+                            Text(String(Character(UnicodeScalar(UInt8(97 + o.id % 26)))) + ".")
                                 .font(.system(size: 13, weight: .bold, design: .monospaced))
                                 .foregroundStyle(BondPalette.lcd.opacity(0.7))
                             Text(o.text)
