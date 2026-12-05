@@ -1815,6 +1815,11 @@ static void photoTap(ENetPeer *peer,const unsigned char *data,size_t size) {
     if(photo_wires>=64 || size<8 || data[6]!=NET_MSG_LOBBY_PHOTO) return;
     photo_wire_peer[photo_wires]=peer;memcpy(photo_wire[photo_wires],data,size);photo_wire_size[photo_wires++]=size;
 }
+static ENetPeer *house_watch;
+static int house_sent_to;   /* NET_MSG_HOUSE packets house_watch was sent */
+static void houseTap(ENetPeer *peer,const unsigned char *data,size_t size) {
+    if(size>=8 && data[6]==NET_MSG_HOUSE && peer==house_watch) house_sent_to++;
+}
 static void photoPut(void *ctx,const uint8_t *chunk,uint32_t size) {
     (void)ctx;memcpy(photo_wire[photo_wires]+8,chunk,size);photo_wire_size[photo_wires++]=8+size;
 }
@@ -1899,8 +1904,15 @@ EXPORT int test_core_photo(void) {
     }
     CHECK(to_joiner==3 && to_other_1==3 && to_other_0==3 && photo_wires==9);
     photo_wires=0;netSyncLocalPhotos();CHECK(photo_wires==0);
-    /* a peer that comes back as a new connection gets them again */
-    s_photo_sent_peer[2]=NULL;netSyncLocalPhotos();CHECK(photo_wires==6);
+    /* a peer that comes back gets them again, the house too: ENet hands the reconnect the
+     * same ENetPeer, so only its slot being given again can say it is a new connection */
+    netPhotoTake(&s_house,photo_packed,sizeof(photo_packed),0);house_watch=&other;house_sent_to=0;sent_tap=houseTap;
+    netHouseSend(NULL);CHECK(house_sent_to==3);netHouseSend(NULL);CHECK(house_sent_to==3);
+    sent_tap=photoTap;
+    netHostDropSingleSlot(2,false);netPeerAttachSlot(&other,2);s_lobby_state.slots[2].connected=1;
+    netSyncLocalPhotos();CHECK(photo_wires==6);
+    sent_tap=houseTap;netHouseSend(NULL);CHECK(house_sent_to==6);
+    sent_tap=photoTap;netPhotoClear(&s_house);
     /* the joiner leaves: its photo is gone here and goes as a removal to the other */
     photo_wires=0;photo_set_calls=0;
     netPeerDetachSlot(&joiner,1);s_lobby_state.slots[1].connected=0;

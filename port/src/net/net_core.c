@@ -132,6 +132,7 @@ static void netSyncLocalLooks(void);
 static void netReceiveLobbyPhoto(ENetPeer *peer, int slot_id, const uint8_t *data, size_t size);
 static void netPhotoResetAll(void);
 static void netPhotoSlotLeft(int slot);
+static void netPhotoSlotAttached(int slot);
 static void netReceiveHouse(ENetPeer *peer, const uint8_t *data, size_t size);
 static void netHouseBeforeStart(ENetPeer *only);
 static NetLocalSeatConfig s_local_seat_cfg[GEVR_MAX_LOCAL_PLAYERS];
@@ -154,6 +155,7 @@ static void netPeerAttachSlot(ENetPeer *peer, int slot) {
     if (!peer || slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
     s_client_peers[slot] = peer;
     peer->data = (void *)(uintptr_t)(netPeerSlotMask(peer) | (1u << slot));
+    netPhotoSlotAttached(slot);
 }
 static void netPeerDetachSlot(ENetPeer *peer, int slot) {
     if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
@@ -7844,6 +7846,17 @@ static void netPhotoSlotLeft(int slot) {
     if (!s_photo[slot].id && !s_photo[slot].in_data) return;
     netPhotoClear(&s_photo[slot]);
     netPhotoApply(slot);
+}
+
+/* the host: a connection given a slot starts with nothing sent at that index. The sent
+ * lists are keyed by the ENetPeer, and ENet hands a reconnect the same one: without
+ * this the client (its cache cleared) would never get the photos or the house again. */
+static void netPhotoSlotAttached(int slot) {
+    if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
+    s_photo_sent_peer[slot] = NULL;
+    memset(s_photo_sent[slot], 0, sizeof(s_photo_sent[slot]));
+    s_house_sent_peer[slot] = NULL;
+    s_house_sent[slot] = 0;
 }
 
 struct netPhotoTo { ENetPeer *peer; int slot; };
