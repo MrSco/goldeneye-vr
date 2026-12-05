@@ -131,6 +131,7 @@ static void netReceiveLobbyLook(ENetPeer *peer, int slot_id, struct netbuf *buf,
 static void netSyncLocalLooks(void);
 static void netReceiveLobbyPhoto(ENetPeer *peer, int slot_id, const uint8_t *data, size_t size);
 static void netPhotoResetAll(void);
+static void netPhotoSlotLeft(int slot);
 static void netReceiveHouse(ENetPeer *peer, const uint8_t *data, size_t size);
 static void netHouseBeforeStart(ENetPeer *only);
 static NetLocalSeatConfig s_local_seat_cfg[GEVR_MAX_LOCAL_PLAYERS];
@@ -7533,6 +7534,7 @@ static void netHostDropSingleSlot(int slot, bool broadcast) {
     if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
     netAnnounceSlotLeft(slot, "DISCONNECTED");
     netPeerDetachSlot(s_client_peers[slot], slot);
+    netPhotoSlotLeft(slot);   /* now: a bot can take the slot before netSyncLocalPhotos looks */
     s_client_can_be_kicked[slot] = false;
     s_client_caps[slot] = 0;
     s_client_caps_known[slot] = false;
@@ -7830,6 +7832,18 @@ static void netPhotoApply(int slot) {
     gevrPhotoOtherSet(slot, s_photo[slot].id ? s_photo[slot].data : NULL, s_photo[slot].id ? (s32)s_photo[slot].size : 0,
                       s_photo[slot].halves);
     NET_LOG("photo: slot %d %s (%u bytes)", slot, s_photo[slot].id ? "arrived" : "removed", (unsigned)s_photo[slot].size);
+}
+
+/* the host: a slot's player left; its photo (and any arriving) goes with them, so the
+ * slot's next holder (a bot filling it at once, a joiner with none) never wears it; the
+ * peers get the removal. A local seat that held the slot packs again when it is back. */
+static void netPhotoSlotLeft(int slot) {
+    if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
+    for (int seat = 0; seat < GEVR_MAX_LOCAL_PLAYERS; seat++)
+        if (s_photo_local_slot[seat] == slot) s_photo_local_slot[seat] = -1;
+    if (!s_photo[slot].id && !s_photo[slot].in_data) return;
+    netPhotoClear(&s_photo[slot]);
+    netPhotoApply(slot);
 }
 
 struct netPhotoTo { ENetPeer *peer; int slot; };

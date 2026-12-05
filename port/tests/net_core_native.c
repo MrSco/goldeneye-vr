@@ -2560,7 +2560,10 @@ EXPORT int test_core_bot_join(void) {
     CHECK(slot==3 && rb && team==NET_TEAM_NONE && !s_lobby_state.slots[3].connected);
     s_lobby_state.slots[3].connected=1;snprintf(s_lobby_state.slots[3].name,GEVR_MAX_NAME_LEN,"Guest");
     netUpdateBots(false);CHECK(botsIn()==2 && netGetHumanPlayerCount()==2);
+    netPhotoTake(&s_photo[3],photo_packed,sizeof(photo_packed),3);   /* the leaver's face */
     netHostDropSlot(3,NULL);CHECK(botsIn()==3 && netSlotIsBot(3));
+    /* the bot filled the slot at once: the leaver's photo went with them (the next holder never wears it) */
+    CHECK(!s_photo[3].id && !s_photo[3].data);
     /* Fixed below the room: a free slot first */
     gevrNetConfigSet(CFG_BOT_MODE,NET_BOT_FIXED);gevrNetConfigSet(CFG_BOT_COUNT,1);CHECK(botsIn()==1);
     slot=netJoinSlot(0xFF,"Guest",&rb,&team,&side);CHECK(slot==2 && !rb);
