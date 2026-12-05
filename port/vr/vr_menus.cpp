@@ -4360,16 +4360,46 @@ extern "C" void gevrSaveCheckLetGo(void)
     vr_log("notice: the save check let go (the game went on)");
 }
 
-/* the file select's line under the folders (front.c): the save check while it looks */
+/*
+ * What the game starts with (v0.5.34's START summary, the old first page's "Mods...
+ * (Bean on)" and "Cheats... (3 on)" before it): the chosen campaign's, not the last
+ * run's: a hack turns GoldenEye X off (gevr_romload.c), and Bean, HD packs and Oddjob's
+ * hat are fitted to GoldenEye's own models, which only Mirror Mode keeps (gevr_bean.c,
+ * gfx_pc.cpp, gevr_oddjobhat.c). Cheats count as the old page did: the gun size, Unlock
+ * all, and the ticked cheats with GoldenEye's campaign only. "" with none of them.
+ */
+static std::string gevrStartsWith(int campaign)
+{
+    std::string parts;
+    int cheats = (VrGunSizeCheat ? 1 : 0) + (VrUnlockAll ? 1 : 0);
+    const bool retailArt = gevrCampaignRetailArt(campaign);
+    for (int b = 0; b < 64 && campaign == GEVR_CAMPAIGN_GE; b++) cheats += (int)((VrCheatMask >> b) & 1ULL);
+    if (retailArt && gevrBeanIsEnabled()) parts = "Bean";
+    else if (retailArt && g_ActiveExtTexPack[0]) parts = "HD";
+    if (VrGexGuns && campaign == GEVR_CAMPAIGN_GE) parts += parts.empty() ? "GE-X" : ", GE-X";
+    if (retailArt && VrOddjobHat && gevrHatAvailable()) parts += parts.empty() ? "Oddjob's hat" : ", Oddjob's hat";
+    if (cheats) parts += (parts.empty() ? "" : ", ") + std::to_string(cheats) + (cheats == 1 ? " cheat" : " cheats");
+    return parts;
+}
+
+/* the file select's line under the folders (front.c), where the player looks before
+ * playing: the save check while it looks, else what the game starts with */
 extern "C" const char *gevrTitleInfoLine(void)
 {
-    static std::string s_said;
-    const char *line = s_saveCheckRunning ? "Checking your other devices' saves..." : "";
-    if (s_said != line) {
-        s_said = line;
-        vr_log("title: info line \"%s\"", line);
+    static std::string s_line, s_said;
+    if (s_saveCheckRunning) {
+        s_line = "Checking your other devices' saves...";
+    } else {
+        // a campaign chosen for the next start (Options' Restart now) says so
+        const int campaign = gevrCampaignChosen();
+        const std::string parts = gevrStartsWith(campaign);
+        s_line = parts.empty() ? "" : (campaign != VrCampaign ? "Next start: " : "Starts with: ") + parts;
     }
-    return line;
+    if (s_said != s_line) {
+        s_said = s_line;
+        vr_log("title: info line \"%s\"", s_line.c_str());
+    }
+    return s_line.c_str();
 }
 
 extern "C" int gevrTitleNoticePending(void) { return s_notices != 0; }
