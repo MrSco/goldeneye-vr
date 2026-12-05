@@ -37,6 +37,9 @@
 //      dropped anywhere on the page (the box lights up) gives the ROM in it: deflated
 //      (DecompressionStream, then without it the page's own inflate, the same bytes),
 //      stored (a byte-swapped .n64), and a zip with no ROM says so.
+//   j. a phone's "Full screen (no browser bar)": Android shows it once the browser offers to
+//      install the page and opens that prompt; an iPhone in Safari shows it and its
+//      Share > Add to Home Screen steps.
 // Every step: no page errors. The friends client's server is a dead address too
 // (GEVR_FRIENDS_URL), so its requests fail and throw: a caught C++ exception must not
 // end the game (the web build had none: every throw aborted it, a 429 included).
@@ -121,7 +124,8 @@ try {
   // a, b
   {
     const { page, lines, waitLine, shot } = await open('&join=ab-c1%3C23');
-    const buttons = await page.$$eval('#overlay button', (bs) => bs.map((b) => b.id));
+    // what shows (a phone's Full screen shows on a phone only: j)
+    const buttons = await page.$$eval('#overlay button', (bs) => bs.filter((b) => b.offsetParent !== null).map((b) => b.id));
     check(JSON.stringify(buttons) === JSON.stringify(['btn-pick-rom', 'btn-play']),
       'a. the card has the ROM box and PLAY only: ' + buttons.join(', '));
     const gone = await page.evaluate(() => ['lobby-list', 'invite-code', 'btn-quickplay', 'btn-join-code', 'btn-watch-code',
@@ -463,6 +467,42 @@ try {
     check(errors(lines).length === 0, 'i. no page errors: ' + errors(lines).slice(0, 3).join(' | '));
     await page.close();
     rmSync(zipDir, { recursive: true, force: true });
+  }
+  // j. a phone's Full screen: Android's install prompt (a made-up beforeinstallprompt), and
+  // an iPhone's Home Screen steps (?touch=1 and an iPhone's user agent)
+  {
+    const { page, lines } = await open('&touch=1');
+    const homeShown = () => page.$eval('#btn-home', (b) => b.offsetParent !== null);
+    check(!await homeShown(), 'j. Android before the browser offers to install: no Full screen button');
+    await page.evaluate(() => {
+      const e = new Event('beforeinstallprompt', { cancelable: true });
+      e.prompt = () => { window.__prompted = (window.__prompted || 0) + 1; return Promise.resolve(); };
+      e.userChoice = Promise.resolve({ outcome: 'accepted' });
+      window.dispatchEvent(e);
+    });
+    check(await homeShown(), 'j. Android, once it offers: "Full screen (no browser bar)" on the card');
+    await page.click('#btn-home');
+    await sleep(500);
+    check(await page.evaluate(() => window.__prompted) === 1 && lines.some((l) => /\[web\] install: accepted/.test(l)),
+      'j. which opens the browser\'s install prompt');
+    check(errors(lines).length === 0, 'j. Android: no page errors: ' + errors(lines).slice(0, 3).join(' | '));
+    await page.close();
+  }
+  {
+    const iphone = () => {
+      Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1' });
+    };
+    const { page, lines, shot } = await open('&touch=1', DEAD_LOBBY, iphone);
+    check(await page.$eval('#btn-home', (b) => b.offsetParent !== null), 'j. iPhone in Safari: "Full screen (no browser bar)" on the card');
+    await shot('j-1-iphone-card');
+    await page.click('#btn-home');
+    const steps = await page.$eval('#how-full', (h) => (h.classList.contains('on') ? h.textContent.replace(/\s+/g, ' ') : ''));
+    check(/Share/.test(steps) && /Add to Home Screen/.test(steps) && /Home Screen/.test(steps), 'j. which shows the Share, Add to Home Screen steps: ' + steps.slice(0, 120));
+    await shot('j-2-iphone-steps');
+    await page.click('#how-close');
+    check(!await page.$eval('#how-full', (h) => h.classList.contains('on')), 'j. OK closes them');
+    check(errors(lines).length === 0, 'j. iPhone: no page errors: ' + errors(lines).slice(0, 3).join(' | '));
+    await page.close();
   }
 } catch (e) {
   check(false, 'the run: ' + (e && e.stack || e));

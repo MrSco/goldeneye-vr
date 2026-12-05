@@ -83,6 +83,8 @@
                 <div id="pad-line"><span id="pad-text">Controller: press any button</span>
                     <select id="pad-select" title="Controller" aria-label="Controller" hidden></select></div>
                 <div id="pad-help">Not showing? Restart your browser (<code>chrome://restart</code>).</div>
+                <!-- phones: the Home Screen steps (iPhone, iPad) or the install prompt (Android) -->
+                <div class="action-row"><button id="btn-home" type="button">Full screen (no browser bar)</button></div>
             </div>
         </section>
 
@@ -102,10 +104,20 @@
                 <div class="action-row"><button id="btn-reload" class="primary" type="button">RELOAD</button></div>
             </div>
         </div>
-        <!-- phones: the game is played sideways (the apps lock it); iOS has no full screen for a page -->
-        <div id="turn-sideways">Turn your phone sideways to play</div>
-        <div id="home-screen-hint">Full screen on iPhone and iPad: tap <b>Share</b>, then <b>Add to Home Screen</b>, and open GoldenEye VR from there.</div>
     </main>
+    <!-- iPhone and iPad: Safari has no full screen for a page; the Home Screen's does -->
+    <div id="how-full">
+        <div class="card">
+            <h1>Full screen</h1>
+            <p class="subtitle">Safari can't hide its bar for a web page, but GoldenEye VR on your Home Screen opens full screen:</p>
+            <ol>
+                <li>Tap <b>Share</b> <svg class="ico" viewBox="0 0 16 18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 1v11M4.5 4.5 8 1l3.5 3.5M5 7H2v10h12V7h-3"/></svg> in Safari's bar (on newer iPhones it's in the <b>&bull;&bull;&bull;</b> menu).</li>
+                <li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li>
+                <li>Open <b>GoldenEye VR</b> from your Home Screen. Add your ROM once more there: it keeps its own storage.</li>
+            </ol>
+            <div class="action-row"><button id="how-close" class="primary" type="button">OK</button></div>
+        </div>
+    </div>
 </div>
 
 <script src="rtc-transport.js"></script>

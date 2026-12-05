@@ -1096,7 +1096,10 @@
         || (window.matchMedia && matchMedia('(pointer: coarse)').matches && 'ontouchstart' in window);
     const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     const homeScreenApp = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
-    if (touchDevice) document.body.classList.add('touch');
+    if (touchDevice) {
+        document.body.classList.add('touch');
+        padUI();   // "Controller: touch controls (or pair a Bluetooth controller)"
+    }
     for (const ev of ['pointerdown', 'touchend', 'keydown']) {
         document.addEventListener(ev, () => {
             if (audioCtx && audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
@@ -1170,23 +1173,105 @@
             else if (e.key === 'Backspace' && kbd.value === '') kbdType('', 1, 0);   // past what the field holds
         });
     }
-    // Full screen where the browser has it for a page (Android); iOS Safari has none, but
-    // the page added to the Home Screen opens full screen, so say how once.
+    // Full screen where the browser has it for a page (Android: on PLAY, held sideways).
     function phoneFullScreen() {
-        if (!touchDevice) return;
+        if (!touchDevice || iOS) return;
         const el = document.documentElement;
-        if (el.requestFullscreen && !iOS) {
-            el.requestFullscreen({ navigationUI: 'hide' }).then(() => {
-                if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
-            }).catch(() => {});
-        } else if (iOS && !homeScreenApp) {
-            appendLog('[web] iOS: Share > Add to Home Screen opens GoldenEye VR full screen');
-            const hint = document.getElementById('home-screen-hint');
-            if (hint) {
-                hint.classList.add('on');
-                setTimeout(() => hint.classList.remove('on'), 9000);
-            }
+        if (!el.requestFullscreen) return;
+        el.requestFullscreen({ navigationUI: 'hide' }).then(() => {
+            if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
+        }).catch(() => {});
+    }
+
+    // The card's "Full screen (no browser bar)", as GE32's: Safari has no full screen for a
+    // page, but the page on the Home Screen opens full screen, so an iPhone or iPad gets the
+    // steps; Android gets the browser's own install prompt once it offers one (the site's
+    // manifest asks for full screen, sideways), else plain full screen.
+    const btnHome = document.getElementById('btn-home');
+    const howFull = document.getElementById('how-full');
+    let installPrompt = null;
+    if (iOS && !homeScreenApp) document.body.classList.add('canfull');
+    window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        installPrompt = e;
+        if (touchDevice && !homeScreenApp) document.body.classList.add('canfull');
+        appendLog('[web] the browser offers to install the page');
+    });
+    window.addEventListener('appinstalled', () => { installPrompt = null; document.body.classList.remove('canfull'); });
+    btnHome.addEventListener('click', () => {
+        if (installPrompt) {
+            const p = installPrompt;
+            installPrompt = null;   // one prompt per event
+            p.prompt();
+            if (p.userChoice) p.userChoice.then((c) => appendLog('[web] install: ' + c.outcome)).catch(() => {});
+            return;
         }
+        if (iOS) howFull.classList.add('on');
+        else phoneFullScreen();
+    });
+    document.getElementById('how-close').addEventListener('click', () => howFull.classList.remove('on'));
+
+    // ---- A phone held upright: the game turned sideways ---------------------------
+    // The game is landscape. Upright, the stage is turned a quarter (style.css), as GE32
+    // does, rather than asking for the phone to be turned. The page's real size (iOS's
+    // 100vh counts the hidden address bar) and the screen's safe area (the notch, the home
+    // bar) go to CSS: the stage keeps the game, its touch controls included, clear of them,
+    // the insets turned with the stage.
+    const safeProbe = document.createElement('div');
+    safeProbe.id = 'safe-probe';
+    safeProbe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
+    document.body.appendChild(safeProbe);
+    const turned = () => document.body.classList.contains('portrait') && gameStarted;
+    function fit() {
+        const w = window.innerWidth, h = window.innerHeight;
+        const root = document.documentElement.style;
+        root.setProperty('--vw', w + 'px');
+        root.setProperty('--vh', h + 'px');
+        document.body.classList.toggle('portrait', touchDevice && h > w);
+        const cs = getComputedStyle(safeProbe), px = (k) => (parseFloat(cs[k]) || 0) + 'px';
+        const t = px('paddingTop'), r = px('paddingRight'), b = px('paddingBottom'), l = px('paddingLeft');
+        const ins = touchDevice && h > w ? [r, b, l, t] : [t, r, b, l];   // the stage's top right bottom left
+        ['--safe-t', '--safe-r', '--safe-b', '--safe-l'].forEach((k, i) => root.setProperty(k, ins[i]));
+    }
+    window.gevrFit = fit;   // tests: after a stand-in safe area
+    fit();
+    window.addEventListener('resize', fit);
+    window.addEventListener('orientationchange', () => setTimeout(fit, 250));
+    // The game sizes its picture, and SDL measures a touch, from the canvas's box on the
+    // screen; turned, that box is the wrong way round: the canvas's own (landscape) size,
+    // from where the box starts.
+    const canvasBox = canvas.getBoundingClientRect.bind(canvas);
+    canvas.getBoundingClientRect = () => {
+        const r = canvasBox();
+        if (!turned()) return r;
+        const w = canvas.clientWidth, h = canvas.clientHeight;
+        return { left: r.left, top: r.top, x: r.left, y: r.top, width: w, height: h, right: r.left + w, bottom: r.top + h };
+    };
+    // A touch on the turned canvas: the same touch in the canvas's own coordinates, given
+    // to SDL as a copy of the event (SDL reads where each touch is from the box above). A
+    // touch at screen (x, y) is at (y - top, right - x) on the turned stage.
+    const turnedCopy = new WeakSet();
+    const turnTouches = (list, r) => Array.from(list || [], (t) => {
+        const x = r.left + (t.clientY - r.top), y = r.top + (r.right - t.clientX);
+        return { identifier: t.identifier, target: canvas, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y,
+                 force: t.force, radiusX: t.radiusY, radiusY: t.radiusX };
+    });
+    for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+        window.addEventListener(type, (e) => {
+            if (turnedCopy.has(e) || e.target !== canvas || !turned()) return;
+            e.stopImmediatePropagation();
+            if (e.cancelable) e.preventDefault();   // no scroll, zoom or made-up mouse
+            const r = canvasBox();
+            const copy = new Event(type, { bubbles: true, cancelable: true });
+            Object.defineProperties(copy, {
+                touches: { value: turnTouches(e.touches, r) },
+                changedTouches: { value: turnTouches(e.changedTouches, r) },
+                targetTouches: { value: turnTouches(e.targetTouches, r) },
+                ctrlKey: { value: e.ctrlKey }, shiftKey: { value: e.shiftKey }, altKey: { value: e.altKey }, metaKey: { value: e.metaKey },
+            });
+            turnedCopy.add(copy);
+            canvas.dispatchEvent(copy);   // in this touch's own handler: iOS's keyboard and audio still count it
+        }, { capture: true, passive: false });
     }
 
     // ---- Launch game ---------------------------------------------------------
@@ -1199,6 +1284,8 @@
         gameStarted = true;
         document.body.classList.add('playing');
         overlay.classList.add('hidden');
+        fit();
+        appendLog(`[web] ${window.innerWidth}x${window.innerHeight}${turned() ? ', upright: the game turned sideways' : ''}`);
         btnFullscreen.before(padSelect);   // the picker comes along, beside Fullscreen
 
         if (initialJoinCode) {

@@ -691,6 +691,17 @@ and options live in the game's menus. One release at the end.
      `DecompressionStream`, else a small inflate in `app.js` for Safari
      before 16.4). "Forget my ROM" under the box deletes `/data/ge.z64`
      (and a game's `picked.z64`) and syncs IndexedDB. `test_web_page.py` i.
+   - Web on phones: the card's "Full screen (no browser bar)" shows an
+     iPhone or iPad in Safari the Share > Add to Home Screen steps, and on
+     Android opens the browser's install prompt once it offers one
+     (`beforeinstallprompt`; the manifest is the site repo's, which already
+     asks for fullscreen and landscape). Held upright, the stage is turned a
+     quarter (GE32's way) instead of "Turn your phone sideways": the canvas
+     reports its own landscape box (`getBoundingClientRect`), and a touch on
+     it is handed to SDL as a copy in the turned stage's coordinates. The
+     screen's safe area pads the stage, turned with it, so the touch
+     controls clear the notch and home bar. `test_web_touch_playtest.py`'s
+     third run (upright) and `test_web_page.py` j.
 
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 

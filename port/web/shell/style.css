@@ -329,16 +329,29 @@ button:disabled {
 html, body { height: 100dvh; }
 body.touch { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
 body.touch.playing .topbar { display: none; }
-body.touch.playing #stage { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-#turn-sideways, #home-screen-hint { display: none; }
-@media (orientation: portrait) {
-    body.touch.playing #turn-sideways {
-        display: flex; position: absolute; inset: 0; z-index: 30; align-items: center; justify-content: center;
-        padding: 24px; text-align: center; font-size: 20px; background: rgba(0, 0, 0, 0.88); color: var(--text);
-    }
+/* the game and its touch controls clear of the notch and the home bar: the screen's safe
+   area, turned with the stage when it's sideways on an upright phone (app.js fit) */
+body.touch.playing #stage { padding: var(--safe-t, 0) var(--safe-r, 0) var(--safe-b, 0) var(--safe-l, 0); }
+/* upright: the stage turned a quarter, so the game is sideways on the screen (GE32's way);
+   --vw / --vh are the page's real size */
+body.touch.playing.portrait #stage {
+    position: fixed;
+    left: 0;
+    top: 0;
+    flex: none;
+    width: var(--vh, 100vh);
+    height: var(--vw, 100vw);
+    transform-origin: 0 0;
+    transform: translateX(var(--vw, 100vw)) rotate(90deg);
 }
-#home-screen-hint.on {
-    display: block; position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 25;
-    max-width: min(92vw, 520px); padding: 10px 14px; border-radius: 8px; font-size: 14px; line-height: 1.4;
-    background: rgba(15, 19, 28, 0.94); border: 1px solid var(--panel-border); color: var(--text); pointer-events: none;
+/* the card's Full screen: an iPhone or iPad in Safari, or Android once it offers to install */
+#btn-home { display: none; margin-top: 12px; }
+body.canfull:not(.playing) #btn-home { display: inline-block; }
+#how-full {
+    display: none; position: fixed; inset: 0; z-index: 40; align-items: center; justify-content: center;
+    padding: 16px; background: rgba(0, 0, 0, 0.88);
 }
+#how-full.on { display: flex; }
+#how-full ol { margin: 10px 0 18px; padding-left: 22px; line-height: 1.45; }
+#how-full li { margin-bottom: 8px; }
+#how-full .ico { display: inline-block; vertical-align: -3px; width: 16px; height: 18px; }
