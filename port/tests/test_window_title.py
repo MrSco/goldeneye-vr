@@ -1,3 +1,4 @@
+# gevr_run_tests: hosts on the game's port
 """The window's title names the lobby online (GE32's "lobby - 2/8 - mode - map - starting in 10 s"),
 played on the hidden PC build.
 

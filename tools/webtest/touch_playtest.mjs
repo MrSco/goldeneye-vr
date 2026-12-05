@@ -14,7 +14,7 @@
 //     takes the focus (app.js gevrKeyboard, the phone's keyboard), and what it types,
 //     a Backspace, two letters selected and typed over, and Return included, joins the
 //     code the field shows, once (?lobby= a dead address);
-//   - PREVIOUS twice, Practice, its START tab: against bots on this machine, into play.
+//   - PREVIOUS, Practice (Online's fifth row), its START tab: against bots on this machine, into play.
 // --portrait: the phone held upright. The page turns the game sideways (app.js fit, style.css):
 // the canvas is drawn landscape, and every touch below lands on the turned stage, so the same
 // steps play through it; then a notch's safe area (a stand-in on the page's probe) pads the
@@ -121,7 +121,7 @@ try {
   await gameTap(0.490, 0.780);   // Multiplayer
   await sleep(2000);
   await shot('4b-after-multiplayer');
-  await gameTap(0.290, 0.370);   // Online Multiplayer (Multiplayer's first page, its second row)
+  await gameTap(0.452, 0.724);   // Online Multiplayer (Multiplayer's first page: GE32's three big rows, its second)
   check(await waitFor(() => lines.some((l) => l.includes('online: folder open')), 8000), 'taps open the Online folder');
   await sleep(1000);
   await gameTap(0.300, 0.570);   // Join with a Code (the Online page's fourth row)
@@ -148,14 +148,12 @@ try {
     'what it types, a Backspace, a selection typed over and Return joins the code the field shows: ' +
     (lines.find((l) => l.includes('online: join')) || 'no join'));
   check(await page.evaluate(() => !window.gevrKeyboardShown()), 'and the keyboard goes once the box is done');
-  // Practice in the browser (platform parity): PREVIOUS twice (the code's join fails, no lobby
-  // service), Practice (the first page's fifth row), its START tab: bots on this machine, into play
+  // Practice in the browser (platform parity): PREVIOUS (the code's join fails, no lobby
+  // service), Practice (the Online page's fifth row), its START tab: bots on this machine, into play
   await sleep(3000);
   await gameTap(0.797, 0.848);   // the folder's PREVIOUS: the Online page
   await sleep(1200);
-  await gameTap(0.797, 0.848);   // again: Multiplayer's first page
-  await sleep(1200);
-  await gameTap(0.290, 0.548);   // Practice
+  await gameTap(0.290, 0.630);   // Practice (test_online_folder.py MAIN['practice'])
   await sleep(1500);
   await shot('6-practice');
   await gameTap(0.810, 0.260);   // the START tab
