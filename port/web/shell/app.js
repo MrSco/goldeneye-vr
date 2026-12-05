@@ -756,8 +756,11 @@
     document.body.appendChild(kbd);
     let kbdWanted = false, kbdSent = '';
 
+    // the field's whole value too: the game's own box takes that (web_host.c gevrWebType)
     function kbdType(text, backspaces, key) {
-        if (mod && mod.ccall) mod.ccall('gevrWebType', null, ['string', 'number', 'number'], [text, backspaces, key]);
+        if (mod && mod.ccall) {
+            mod.ccall('gevrWebType', null, ['string', 'number', 'number', 'string'], [text, backspaces, key, kbd.value]);
+        }
     }
     function kbdFocus() {
         if (document.activeElement !== kbd) kbd.focus({ preventScroll: true });
