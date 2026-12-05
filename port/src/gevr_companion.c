@@ -29,6 +29,13 @@
 #include "gevr_companion.h"
 
 extern int VrWatchCompanion;   /* vr_settings_defaults.c */
+#ifdef GEVR_COMPANION_TEST_RELAY_PORT
+#define compLog(...) (printf(__VA_ARGS__), printf("\n"))   /* test_companion.py: no game log */
+#else
+#include <PR/ultratypes.h>
+#include "system.h"
+#define compLog(...) sysLogPrintf(LOG_NOTE, __VA_ARGS__)   /* the Quest's logcat, the PC's gevr.log */
+#endif
 
 #if defined(GEVR_WEB) || defined(GEVR_HEADLESS)
 void gevrCompanionFrame(void) {}
@@ -264,9 +271,14 @@ const char *gevrCompanionStatus(void)
 
 static void compSetStatus(const char *text)
 {
+    int changed;
+
     SDL_LockMutex(s_lock);
+    changed = strcmp(s_status, text) != 0;
     snprintf(s_status, sizeof(s_status), "%s", text);
     SDL_UnlockMutex(s_lock);
+    if (changed && text[0])
+        compLog("watch: %s", text);
 }
 
 #if defined(__APPLE__) && !defined(GEVR_COMPANION_TEST_RELAY_PORT)
