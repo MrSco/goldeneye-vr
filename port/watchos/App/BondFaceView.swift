@@ -103,17 +103,18 @@ struct BondFaceView: View {
         return f.string(from: date).uppercased()
     }
 
-    // ---- the four corners: what a face's complications would hold ----
+    // ---- the four readings a face's complications would hold: two in the bottom
+    // corners, two up top just under the system clock (watchOS keeps it in the top right)
 
     private func corners(w: CGFloat, h: CGFloat) -> some View {
         let inset = w * 0.16
         return ZStack {
             corner(symbol: "heart.fill", value: workout.heartRate > 0 ? "\(workout.heartRate)" : "--",
                    label: "BPM", tint: BondPalette.health, h: h)
-                .position(x: inset, y: h * 0.1)
+                .position(x: w * 0.32, y: h * 0.19)
             corner(symbol: link.inGame ? "timer" : "battery.75", value: topRight, label: topRightLabel,
                    tint: BondPalette.armorHot, h: h)
-                .position(x: w - inset, y: h * 0.1)
+                .position(x: w * 0.68, y: h * 0.19)
             corner(symbol: link.inGame ? "scope" : "flame.fill", value: bottomLeft, label: bottomLeftLabel,
                    tint: BondPalette.healthHot, h: h)
                 .position(x: inset, y: h * 0.9)
