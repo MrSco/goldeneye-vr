@@ -25,6 +25,10 @@
 #include "gevr_house_level.h"
 #include "gevr_house_setup.h"
 #include "system.h"
+#include "chrai.h"
+#include "propobj.h"
+#include "matrixmath.h"
+#include "dyn.h"
 #include "../../port/vr/vr_mr.h"
 
 extern ChrRecord *g_ChrSlots;
@@ -253,9 +257,19 @@ static const char *figureDropSpec(void)
     return line[0] ? line : NULL;
 }
 
+/* GEVR_FIGURE_HAT: a guard whose hat a shot knocks off (chraction.c: not a helmet, not the moon
+ * suit's) */
+static s32 figureHatOff(const ChrRecord *chr)
+{
+    HATTYPE type;
+    if (chr->handle_positiondata_hat == NULL) return 0;
+    type = get_hat_model(chr->handle_positiondata_hat);
+    return type != HATTYPE_HELMATE && type != HATTYPE_MOON;
+}
+
 static void figuresTest(f32 dt)
 {
-    static s32 dropped, backDone, waited, watched;
+    static s32 dropped, backDone, waited, watched, hatOff;
     static f32 since;
     static u32 lines;
     const char *e = figureDropSpec();
@@ -272,7 +286,8 @@ static void figuresTest(f32 dt)
         for (i = 0; entity == 0 && g_ChrSlots != NULL && i < g_NumChrSlots; i++) {
             ChrRecord *c = &g_ChrSlots[i];
             if (c->model && c->prop && c->prop != g_CurrentPlayer->prop && c->actiontype != ACT_DIE
-                && c->actiontype != ACT_DEAD && !(c->chrflags & CHRFLAG_HIDDEN) && !(c->hidden & CHRHIDDEN_REMOVE))
+                && c->actiontype != ACT_DEAD && !(c->chrflags & CHRFLAG_HIDDEN) && !(c->hidden & CHRHIDDEN_REMOVE)
+                && (!getenv("GEVR_FIGURE_HAT") || figureHatOff(c)))
                 entity = i + 1;
         }
         if (entity < 0) {
@@ -302,6 +317,17 @@ static void figuresTest(f32 dt)
         if (chr)
             sysLogPrintf(LOG_NOTE, "figures test: watch at %.0f %.0f %.0f %.0f", world[0], world[1], world[2],
                          atan2f(-(chr->prop->pos.x - world[0]), chr->prop->pos.z - world[2]) * (180.0f / M_PI_F));
+    }
+    /* the PC can't aim at a hat: knocked off as chraction.c's hat shot does, a second after he lands */
+    if (!hatOff && getenv("GEVR_FIGURE_HAT") && (since += dt) > 1.0f) {
+        ChrRecord *chr = figureChr(s_fig[i].entity);
+        hatOff = 1;
+        since = 0.0f;
+        if (chr && figureHatOff(chr)) {
+            propobjSetDropped(chr->handle_positiondata_hat, DROPTYPE_HAT);
+            chr->hidden |= CHRHIDDEN_DROP_HELD_ITEMS;
+            sysLogPrintf(LOG_NOTE, "figures test: guard %d's hat knocked off", s_fig[i].entity);
+        }
     }
     if (!getenv("GEVR_FIGURE_BACK")) return;
     since += dt;
@@ -405,18 +431,80 @@ static s32 figuresWorldToPlay(Mtxf *out)
 }
 
 /*
+ * The loose objects in the figures' house: a guard's gun dropped as he died, a hat shot off his
+ * head, a grenade thrown there. The game's own: they fall and land on the house's tiles with
+ * its projectile rules. Drawn as the level draws an object (propobj.c: its matrix with its place
+ * through the view, modelUpdateRelationsQuick for its parts, sub_GAME_7F04AC20's two passes),
+ * through view, unfogged as the room's figures are. Returns how many; logs where they lie.
+ */
+extern void sub_GAME_7F04AC20(PropRecord *prop, ModelRenderData *mrData, s32 arg2);
+extern ModelRenderData D_80031FD0;
+extern s32 gevrHouseFurnitureProp(PropRecord *prop);   /* gevr_house_setup.c */
+
+static Gfx *figuresDrawObjects(Gfx *gdl, Mtxf *view, s32 log, s32 *drawn)
+{
+    PropRecord *prop;
+    for (prop = chrpropGetActiveTail(); prop != NULL; prop = prop->prev) {
+        ObjectRecord *obj = prop->obj;
+        Model *model;
+        RenderPosView *saved;
+        Mtxf at, *mtxs;
+        u32 flags;
+        s32 pass;
+        if ((prop->type != PROP_TYPE_OBJ && prop->type != PROP_TYPE_WEAPON) || prop->parent != NULL || obj == NULL
+            || (model = obj->model) == NULL || model->obj == NULL || !gevrHouseLevelIsRoom(prop->rooms[0])
+            || gevrHouseFurnitureProp(prop))   /* the real furniture is seen instead */
+            continue;
+        mtxs = dynAllocate(model->obj->numMatrices * sizeof(Mtxf));
+        if (mtxs == NULL) break;
+        saved = model->render_pos;
+        flags = prop->flags;
+        model->render_pos = (RenderPosView *)mtxs;
+        matrix_4x4_copy(&obj->mtx, &at);
+        matrix_4x4_set_position(&obj->runtime_pos, &at);
+        matrix_4x4_multiply_homogeneous(view, &at, mtxs);
+        modelUpdateRelationsQuick(model, model->obj->RootNode);
+        prop->flags |= PROPFLAG_ONSCREEN;
+        for (pass = 0; pass < 2; pass++) {
+            ModelRenderData rd = D_80031FD0;
+            rd.flags = pass ? 2 : 1;
+            rd.zbufferenabled = 1;
+            rd.PropType = 9;
+            rd.envcolour.word = 0;
+            rd.fogcolour.word = ((u32)obj->shadecol.rgba[0] << 24) | ((u32)obj->shadecol.rgba[1] << 16)
+                              | ((u32)obj->shadecol.rgba[2] << 8) | obj->shadecol.rgba[3];
+            rd.gdl = gdl;
+            sub_GAME_7F04AC20(prop, &rd, pass);   /* the second pass turns its matrices into the GPU's */
+            gdl = rd.gdl;
+        }
+        prop->flags = flags;
+        model->render_pos = saved;
+        (*drawn)++;
+        if (log) {
+            f32 house[3];
+            gevrHouseFromWorld(gevrHouseLevelPlace(), prop->pos.f, house);
+            sysLogPrintf(LOG_NOTE, "figures' room: a %s at house %.2f %.2f %.2f",
+                         prop->type == PROP_TYPE_WEAPON ? "gun" : obj->type == PROPDEF_HAT ? "hat" : "thing",
+                         house[0], house[1], house[2]);
+        }
+    }
+    return gdl;
+}
+
+/*
  * The room pass's part for the figures' house (chr.c gevrMrRoomRender, after the figures): what
  * lies in the house's rooms beside the level, which the level's own pass never draws, through
  * the house's world laid on the real floor (playToView: vr_mr_room_space_to_view_mtx at one
- * unit a metre). The bodies with Ragdolls on (owner, 2026-12-05: a guard shot in the room
- * vanished as he died).
+ * unit a metre). The bodies with Ragdolls on, and the loose objects (owner, 2026-12-05: a guard
+ * shot in the room vanished as he died; his hat and gun were not there).
  */
 Gfx *gevrHouseFiguresRoomDraw(Gfx *gdl, const f32 playToView[16])
 {
     extern Gfx *gevrRagdollRenderRoom(Gfx *gdl, const void *worldToView, int *drawn);
-    static s32 lastBodies = -1;
+    static s32 lastBodies = -1, lastObjects = -1;
+    static u32 draws;
     Mtxf toPlay, view;
-    s32 r, c, k, bodies = 0;
+    s32 r, c, k, bodies = 0, objects = 0;
     if (!figuresWorldToPlay(&toPlay)) return gdl;
     for (r = 0; r < 4; r++)
         for (c = 0; c < 4; c++) {
@@ -425,9 +513,12 @@ Gfx *gevrHouseFiguresRoomDraw(Gfx *gdl, const f32 playToView[16])
             view.m[r][c] = sum;
         }
     gdl = gevrRagdollRenderRoom(gdl, &view, &bodies);
-    if (bodies != lastBodies) {
+    /* where the objects lie, every couple of seconds (one eye's draw of 240) */
+    gdl = figuresDrawObjects(gdl, &view, (++draws % 240) == 0, &objects);
+    if (bodies != lastBodies || objects != lastObjects) {
         lastBodies = bodies;
-        sysLogPrintf(LOG_NOTE, "figures' room pass: %d bodies", bodies);
+        lastObjects = objects;
+        sysLogPrintf(LOG_NOTE, "figures' room pass: %d bodies, %d loose objects", bodies, objects);
     }
     return gdl;
 }

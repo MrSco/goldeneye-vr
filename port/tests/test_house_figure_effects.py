@@ -3,18 +3,23 @@ step 7), played on the hidden PC build.
 
 The room is a house beside the level (GEVR_HOUSE_FIGURES: 600 world cm a metre) that the
 level's own pass never draws; the room pass draws what is in it through the room's matrix.
-A guard let go over the fixture house's living room (GEVR_FIGURE_DROP) lands there, and Bond,
-warped into the room facing him, shoots him dead with Ragdolls on. The PC has no room pass, so
-GEVR_FIGURE_ROOMPASS runs its figures' part each frame into a list thrown away and logs what it
-drew (src/game/gevr_house_figures.c). Checked (owner, 2026-12-05: each lost since 0.5.34):
+A guard wearing a hat is let go over the fixture house's living room (GEVR_FIGURE_DROP) and lands
+there. His hat is knocked off as a shot at it would (GEVR_FIGURE_HAT: the PC can't aim at a hat),
+and Bond, warped into the room and turned to face him before each shot, shoots him dead with
+Ragdolls on. The PC has no room pass, so GEVR_FIGURE_ROOMPASS runs its figures' part each frame
+into a list thrown away and logs what it drew (src/game/gevr_house_figures.c). Checked (owner,
+2026-12-05: each lost since 0.5.34):
 
   a. his ragdoll has the house to fall in: its walls, floors, ceilings and furniture are in the
      bodies' collision, so he dies in a room with walls;
   b. the body comes to rest on the room's floor, inside the house;
-  c. and the room pass draws it there (it vanished as he died).
+  c. and the room pass draws it there (it vanished as he died);
+  d. his hat and the gun he dropped as he died lie on the room's floor, and the room pass draws
+     them there (and not the furniture's stand-in boxes: the real furniture is seen).
 
 The window stays hidden and silent. Needs a PC build and the ROM.
 """
+import math
 import re
 import shutil
 import subprocess
@@ -29,32 +34,55 @@ from test_split_playtest import find_build, find_rom
 ROOT = Path(__file__).resolve().parents[2]
 DROP = (1.2, 1.2)    # the living room, clear of the couch
 WATCH = (4.2, 2.6)   # Bond, across the room from him
+FIGURE_CM = 600.0    # GEVR_HOUSE_FIGURE_CM: world cm a house metre
 
 
-def play(build, rom, folder, seconds=90):
+def face(text, watch):
+    """An "at" warp line: Bond where he was warped, turned to the guard's last logged place."""
+    land = re.search(r'figures: guard \d+ lands in the room at house (-?[\d.]+) -?[\d.]+ (-?[\d.]+) '
+                     r'\(world (-?\d+) -?\d+ (-?\d+)', text)
+    poses = re.findall(r'figures: guard \d+ at house (-?[\d.]+) -?[\d.]+ (-?[\d.]+), action', text)
+    if not land:
+        return None
+    hx, hz = (float(v) for v in (poses[-1] if poses else (land.group(1), land.group(2))))
+    ox = float(land.group(3)) - FIGURE_CM * float(land.group(1))
+    oz = float(land.group(4)) - FIGURE_CM * float(land.group(2))
+    gx, gz = ox + FIGURE_CM * hx, oz + FIGURE_CM * hz
+    wx, wy, wz = (float(v) for v in watch.groups()[:3])
+    yaw = math.degrees(math.atan2(-(gx - wx), gz - wz))
+    return f'at {wx:.0f} {wy:.0f} {wz:.0f} {yaw:.0f}\n'
+
+
+def play(build, rom, folder, seconds=120):
     cmd, env, flags = prepare(build, rom, folder, '5000 pad start 100\n6500 pad start 100\n%d quit\n' % (seconds * 1000))
     cmd += ['--no-launcher', '--boot-stage', '34', '--house', str(ROOT / 'port/tests/house_fixture.txt')]
     with open(Path(folder) / 'goldeneye-vr.ini', 'a') as ini:
         ini.write('Ragdolls=1\nBloodPatch=1\n')
     env.update(GEVR_HOUSE_FIGURES='1', GEVR_FIGURE_DROP=f'0 {DROP[0]} {DROP[1]}',
-               GEVR_FIGURE_WATCH=f'{WATCH[0]} {WATCH[1]}', GEVR_FIGURE_ROOMPASS='1')
+               GEVR_FIGURE_WATCH=f'{WATCH[0]} {WATCH[1]}', GEVR_FIGURE_ROOMPASS='1', GEVR_FIGURE_HAT='1')
+    warp, script = Path(folder) / 'gevr_warp.txt', Path(folder) / 'gevr_script.txt'
     with open(Path(folder) / 'out.txt', 'wb') as out:
         game = subprocess.Popen(cmd, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
         start, warped, fired, still = time.time(), 0.0, 0, 0.0
         try:
             while game.poll() is None and time.time() - start < seconds + 30:
                 text = logs(folder)
-                watch = re.search(r'figures test: watch (at -?\d+ -?\d+ -?\d+ -?\d+)', text)
+                watch = re.search(r'figures test: watch at (-?\d+) (-?\d+) (-?\d+) (-?\d+)', text)
                 if watch and not warped:
-                    (Path(folder) / 'gevr_warp.txt').write_bytes(watch.group(1).encode() + b'\n')
+                    warp.write_bytes(f'at {" ".join(watch.groups())}\n'.encode())   # the game deletes it once read
                     warped = time.time()
-                # Bond fires at him until he is down (the game deletes the script once read)
-                if warped and fired < 16 and 'died in room' not in text and time.time() - warped > 2 + fired * 1.5:
-                    (Path(folder) / 'gevr_script.txt').write_bytes(b'100 click 600\n')
+                # Bond turns to where the guard last stood and fires, until he is down
+                if warped and fired < 40 and 'died in room' not in text and time.time() - warped > 2 + fired * 1.5:
+                    aim = face(text, watch)
+                    if aim and not warp.exists():
+                        warp.write_bytes(aim.encode())
+                        time.sleep(0.3)
+                    script.write_bytes(b'100 click 600\n')
                     fired += 1
+                # the body at rest, and where the gun he dropped lies logged since
                 if not still and 'lies still in the house' in text:
                     still = time.time()
-                if still and time.time() - still > 3:
+                if still and time.time() - still > 5:
                     break
                 time.sleep(0.25)
         finally:
@@ -96,11 +124,24 @@ def main():
     drawn = [int(n) for n in re.findall(r"figures' room pass: (\d+) bodies", log)]
     check('c. the room pass draws the body', bool(drawn) and max(drawn) >= 1, f'bodies drawn {drawn}')
 
+    check('d. his hat is knocked off', re.search(r"figures test: guard \d+'s hat knocked off", log) is not None)
+    lying = {}
+    for kind, x, y, z in re.findall(r"figures' room: an? (\w+) at house (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)", log):
+        lying[kind] = (float(x), float(y), float(z))   # the last place each was drawn at
+    for kind in ('hat', 'gun'):
+        at = lying.get(kind)
+        check(f"d. the room pass draws his {kind} on the room's floor",
+              at is not None and -0.05 <= at[1] < 0.1 and -0.1 <= at[0] <= 8.1 and -0.1 <= at[2] <= 4.1,
+              f'at house {at[0]:.2f} {at[1]:.2f} {at[2]:.2f}' if at else 'not drawn')
+    objects = [int(n) for n in re.findall(r"figures' room pass: \d+ bodies, (\d+) loose objects", log)]
+    check("d. and nothing else: not the furniture's stand-in boxes", bool(objects) and max(objects) == 2,
+          f'loose objects drawn {objects}')
+
     if failed:
         print(f'run folder kept: {temp}')
     else:
         shutil.rmtree(temp, ignore_errors=True)
-    print('FAIL' if failed else "PASS: a guard dead in the figures' room leaves his body there")
+    print('FAIL' if failed else "PASS: a guard dead in the figures' room leaves his body, hat and gun there")
     return 1 if failed else 0
 
 

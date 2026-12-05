@@ -742,11 +742,21 @@ world laid on the real floor, world cm to play metres (`figuresWorldToPlay`) to 
   any house room collides with all of them, since house rooms have no portals. This applies
   life size in a house round too. A body in the figures' house is drawn by the room pass, not
   the level's.
+- **Hats and guns:** a gun dropped as a guard dies, a hat shot off, and a grenade thrown are the
+  game's own objects. They fall and land on the house's tiles under its projectile rules. The
+  room pass draws each free object in a house room as the level draws an object
+  (`figuresDrawObjects`: its matrix through the view, `modelUpdateRelationsQuick`, then
+  `sub_GAME_7F04AC20`'s two passes). It skips the furniture's stand-in boxes
+  (`gevrHouseFurnitureProp`), because the real furniture is seen instead.
 
-`test_house_figure_effects` (PC): Bond, warped into the room, shoots the guard let go there.
-`GEVR_FIGURE_ROOMPASS` runs the figures' part of the room pass on the flat PC into a list that
-is thrown away, and logs what it drew. Checked: the body dies in a room with walls, rests on
-the room's floor, and is drawn.
+`test_house_figure_effects` (PC): a guard wearing a hat is let go in the room.
+`GEVR_FIGURE_HAT` knocks his hat off the way a shot at it does. Bond, warped into the room and
+turned to the guard before each shot, shoots him. `GEVR_FIGURE_ROOMPASS` runs the figures' part
+of the room pass on the flat PC into a list that is thrown away, and logs what it drew.
+Checked:
+- the body dies in a room with walls, rests on the room's floor, and is drawn;
+- the hat and gun are drawn lying on the floor;
+- the stand-in boxes are not drawn.
 
 **Tests:** `house_stan_native` checks the figures' scale on Bunker and Runway, including the
 "too big" refusal. `test_house_figures` covers the PC rig (`GEVR_HOUSE_FIGURES` loads the

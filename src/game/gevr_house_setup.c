@@ -790,12 +790,18 @@ s32 gevrHouseSpawnPadShut(s32 pad)
                                         || (hp->pads[i].opening < GEVR_HOUSE_MAX_OPENINGS && s_blastTicks[hp->pads[i].opening] > 0));
 }
 
-s32 gevrHouseHidesProp(PropRecord *prop)
+/* one of the furniture's stand-in boxes (houseSetupFurniture) */
+s32 gevrHouseFurnitureProp(PropRecord *prop)
 {
     const u8 *obj;
-    if (!s_furniture || prop->type != PROP_TYPE_OBJ || !vr_mr_house_holes()) return 0;
+    if (!s_furniture || prop->type != PROP_TYPE_OBJ) return 0;
     obj = (const u8 *)prop->obj;
     return obj >= s_furniture && obj < s_furniture + (size_t)s_furnitureCount * sizeof(ObjectRecord);
+}
+
+s32 gevrHouseHidesProp(PropRecord *prop)
+{
+    return vr_mr_house_holes() && gevrHouseFurnitureProp(prop);
 }
 
 void gevrHouseSetupLevel(void)
