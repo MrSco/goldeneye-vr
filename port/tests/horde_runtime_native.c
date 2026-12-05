@@ -40,6 +40,9 @@ s32 gevrHouseSetupPadCount(void) {return 0;}
 s32 gevrHouseHordePads(s32 *floorPads,s32 maxFloor,s32 *spawnPads,s32 maxSpawn,s32 *spawnCount,
                        s32 *insidePads,s32 maxInside,s32 *insideCount)
 {(void)floorPads;(void)maxFloor;(void)spawnPads;(void)maxSpawn;(void)insidePads;(void)maxInside;*spawnCount=*insideCount=0;return 0;}
+void gevrHouseGuardCameIn(s32 pad) {(void)pad;}
+s32 gevrHouseWindowPad(s32 pad) {(void)pad;return 0;}
+s32 gevrHouseSpawnPadShut(s32 pad) {(void)pad;return 0;}
 static f32 unreachable_x=-1;
 s32 gevrBotNavCanReach(StandTile *a,const coord3d *from,StandTile *b,const coord3d *to)
 {(void)a;(void)from;(void)b;return to->x!=unreachable_x;}
