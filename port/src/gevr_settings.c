@@ -1143,7 +1143,7 @@ static const Row s_rows[] = {
     { .label = "House: stairs warning", .headset = 1,
       .tooltip = "Your House: an amber glow along the edge where the real floor drops away ahead of your feet "
                  "(stairs going down, a landing). Needs a room scan with a mesh (Quest 3).",
-      .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_BOTH,
+      .kind = GEVR_SET_TOGGLE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_MR), .where = GEVR_SET_LAUNCHER,
       .ivar = &VrHouseStairs, .def = 1 },
     { .label = "House: safety warning", .headset = 1,
       .tooltip = "Your House: Show again shows the safety warning the next time YOUR HOUSE is turned on.",
