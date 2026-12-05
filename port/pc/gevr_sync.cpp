@@ -975,6 +975,8 @@ static bool cloudWatches()
 /* the Drive (or folder) part, on its own thread; the answer only if still wanted */
 static void saveCheckThread(unsigned attempt, DeviceRecord mine, Baseline base)
 {
+    if (const char *slow = getenv("GEVR_SYNC_SAVECHECK_SLOW_MS"))   // a test's slow network: the boot never waits
+        std::this_thread::sleep_for(std::chrono::milliseconds(atoi(slow)));
     std::unique_ptr<Store> store = linkedStore();
     std::vector<DeviceRecord> others;
     std::string why;

@@ -180,6 +180,7 @@ static void gevrCampaignsTick(Uint32 nowMs);
 static void gevrCampaignChoose(int campaign);
 static void gevrNoticesAtBoot(const std::string &dir);   // the title's notices (below), raised at boot
 extern "C" void gevrTitleNoticesTick(void);               // ... and the panel opened for them at the title
+extern "C" void gevrSaveCheckLetGo(void);                 // ... the save check, when the game goes on without it
 
 namespace {
 
@@ -2865,6 +2866,7 @@ extern "C" void gevrLobbyGameTick(void)
     static std::vector<std::string> pendingAnswers;
     const Uint32 now = SDL_GetTicks();
     if (g_StageNum == LEVELID_TITLE && !netIsActive()) gevrTitleNoticesTick();   // the launcher's questions, in the panel
+    else gevrSaveCheckLetGo();
     const bool front = gevrOnlineFrontTick();   // at the title, before a session: the online engine
     if (now - lastTick < 250) return;
     lastTick = now;
@@ -4304,8 +4306,12 @@ static void gevrNoticeRaise(unsigned which)
                          : "this run won't count");
 }
 
+/* the save check begun at boot, answered at the title (gevrTitleNoticesTick): the
+ * game runs meanwhile, as v0.5.34's launcher let the player go on */
+static bool s_saveCheckRunning;
+
 /* the boot's: the crash report offer, the failed campaign, the save check (asked
- * only when there's something to ask; a slow look is let go, as Play now did) */
+ * only when there's something to ask: a newer save, or no answer to try again) */
 static void gevrNoticesAtBoot(const std::string &dir)
 {
     if (gevrJavaString("reportStatus") == "offer") {
@@ -4325,13 +4331,45 @@ static void gevrNoticesAtBoot(const std::string &dir)
         }
     }
     if (gevrSyncSaveCheckNeeded()) {
+        // never waited for here (a slow network, the web's one thread): the title polls it
         gevrSyncSaveCheckBegin();
-        GevrSyncSaveCheck chk;
-        int st = GEVR_SAVECHECK_CHECKING;
-        for (int i = 0; i < 60 && (st = gevrSyncSaveCheckPoll(&chk)) == GEVR_SAVECHECK_CHECKING; i++) SDL_Delay(50);
-        if (st == GEVR_SAVECHECK_NEWER || st == GEVR_SAVECHECK_FAILED) gevrNoticeRaise(GEVR_NOTICE_SAVES);
-        else gevrSyncSaveCheckDone();
+        s_saveCheckRunning = true;
+        vr_log("notice: checking your other devices' saves");
     }
+}
+
+/* the save check's answer, polled at the title: a newer save, or none in the sync's
+ * own time (8 s: Try again), is the notice; nothing newer is let go */
+static void gevrSaveCheckTick()
+{
+    if (!s_saveCheckRunning) return;
+    GevrSyncSaveCheck chk;
+    const int st = gevrSyncSaveCheckPoll(&chk);
+    if (st == GEVR_SAVECHECK_CHECKING) return;
+    s_saveCheckRunning = false;
+    if (st == GEVR_SAVECHECK_NEWER || st == GEVR_SAVECHECK_FAILED) gevrNoticeRaise(GEVR_NOTICE_SAVES);
+    else gevrSyncSaveCheckDone();
+}
+
+/* a mission or a match begun while it still looked: played, as Play now was */
+extern "C" void gevrSaveCheckLetGo(void)
+{
+    if (!s_saveCheckRunning) return;
+    s_saveCheckRunning = false;
+    gevrSyncSaveCheckDone();
+    vr_log("notice: the save check let go (the game went on)");
+}
+
+/* the file select's line under the folders (front.c): the save check while it looks */
+extern "C" const char *gevrTitleInfoLine(void)
+{
+    static std::string s_said;
+    const char *line = s_saveCheckRunning ? "Checking your other devices' saves..." : "";
+    if (s_said != line) {
+        s_said = line;
+        vr_log("title: info line \"%s\"", line);
+    }
+    return line;
 }
 
 extern "C" int gevrTitleNoticePending(void) { return s_notices != 0; }
@@ -4347,6 +4385,7 @@ static int gevrNativePauseOpen(void) { return 1; }   /* no panel: nothing asks *
 #endif
 extern "C" void gevrTitleNoticesTick(void)
 {
+    gevrSaveCheckTick();
     const bool open = gevrNativePauseOpen() != 0;
     if (s_noticeOpened && !open) {   // closed without an answer
         s_noticeOpened = false;
