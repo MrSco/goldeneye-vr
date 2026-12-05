@@ -149,8 +149,10 @@ static bool netPeerOwnsSlot(const ENetPeer *peer, int slot) {
            s_client_peers[slot] == peer &&
            ((netPeerSlotMask(peer) & (1u << slot)) != 0);
 }
+static void netHouseSlotFresh(int slot);   /* below, with the house's sends */
 static void netPeerAttachSlot(ENetPeer *peer, int slot) {
     if (!peer || slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
+    netHouseSlotFresh(slot);
     s_client_peers[slot] = peer;
     peer->data = (void *)(uintptr_t)(netPeerSlotMask(peer) | (1u << slot));
 }
@@ -3315,6 +3317,11 @@ static void netBeginRoundReset(bool start) {
         netVoiceForgetSlot((uint8_t)i);
     }
     netBroadcastLobbyState();
+    /* "Your House": the round's house before the reset on the same reliable channel, as the
+     * match start sends it (YOUR HOUSE turned on in a setup break and the run restarted at
+     * once: the reset came before the next second's repack, and the peers loaded the map
+     * bare) */
+    netHouseBeforeStart(NULL);
     netbufStartWrite(&buf);
     netbufWriteU32(&buf, GEVR_NET_MAGIC);
     netbufWriteU16(&buf, GEVR_NET_VERSION);
@@ -7898,10 +7905,22 @@ static void netReceiveHouse(ENetPeer *peer, const uint8_t *data, size_t size) {
     if (r == 1) gevrHouseLevelSetNet(s_house.id ? s_house.data : NULL, s_house.id ? (int)s_house.size : 0);
 }
 
-/* the host: its house packed while a "Your House" round is set; none, the peers let theirs go */
+/* a connection takes the slot: it has none of the house yet. ENet hands a rejoiner the same
+ * peer as before, so the slot's last peer and id alone took it for the old connection's
+ * (review, 2026-12-05: a guest who left and came back loaded the round without the house) */
+static void netHouseSlotFresh(int slot) {
+    s_house_sent[slot] = 0;
+    s_house_sent_peer[slot] = NULL;
+}
+
+/* the host: its house packed while a "Your House" round is set or playing (the round being
+ * played keeps it for a late joiner when the next is set without it); none, the peers let
+ * theirs go */
 static void netHousePack(void) {
     static u8 packed[GEVR_HOUSE_NET_MAX];
-    const int size = netStageIsHouse(s_lobby_state.config.stage) && !s_dedicated
+    const int want = netStageIsHouse(s_lobby_state.config.stage) ||
+                     (s_round.config.mode == NET_MODE_HORDE && netStageIsHouse(s_round.config.stage));
+    const int size = want && !s_dedicated
                      ? gevrHouseLevelPackSource(packed, (int)sizeof(packed)) : 0;
     if (netPhotoTake(&s_house, size > 0 ? packed : NULL, size > 0 ? (uint32_t)size : 0, 0) == 1)
         NET_LOG("house: %s (%d bytes)", s_house.id ? "packed for the peers" : "none now", size > 0 ? size : 0);
