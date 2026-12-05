@@ -1184,10 +1184,22 @@ static void netForgetPlayerScore(int slot) {
 
 /* The host's character for each place's bot (#397), + 1; 0: none, the leads' order */
 static uint8_t s_bot_chr_pick[GEVR_MAX_PLAYERS];
+/* The host's bots in a saved face (netHostSetBotFace): the face each place's bot is
+ * to wear (+ 1; 0: none, Bots' face), and the face each bot wears now (+ 1) */
+static uint8_t s_bot_face_pick[GEVR_MAX_PLAYERS];
+/* each bot's number (1..7, the editor's "Bot N", 0: not a bot), the smallest free
+ * as it comes in: the place for its own look and personality (VrMpBotLook/Pers) */
+static uint8_t s_bot_number[GEVR_MAX_PLAYERS];
+static int s_bot_names_from = -1;   /* a session's first name in the bots' list */
+static uint8_t s_bot_face_on[GEVR_MAX_PLAYERS];
 
 static void netResetLobbyState(void) {
     s_sessions++;
     memset(s_bot_chr_pick, 0, sizeof(s_bot_chr_pick));
+    memset(s_bot_face_pick, 0, sizeof(s_bot_face_pick));
+    memset(s_bot_number, 0, sizeof(s_bot_number));
+    s_bot_names_from = -1;
+    memset(s_bot_face_on, 0, sizeof(s_bot_face_on));
     netClearHostHits();
     if(netIsHost())netResetCombatEpoch();
     else {s_combat_epoch=0;memset(s_hit_life,0,sizeof(s_hit_life));memset(s_clock_sync,0,sizeof(s_clock_sync));}
@@ -1873,29 +1885,171 @@ int netGetHumanPlayerCount(void) {
     return count;
 }
 
-/* A bot leaves: its kills are kept as a departure's (netForgetPlayerScore) */
+/* A bot leaves: its kills are kept as a departure's (netForgetPlayerScore); a
+ * face it wore goes with it, its photo too (a joiner taking the place never wears it) */
 static void netReleaseBotSlot(int slot) {
     netForgetPlayerScore(slot);
     s_remote_active[slot] = false;
     memset(&s_lobby_state.slots[slot], 0, sizeof(NetLobbySlot));
     s_lobby_state.slots[slot].team = NET_TEAM_NONE;
     s_lobby_state.slots[slot].ping_ms = NET_PING_UNKNOWN;
+    s_bot_face_on[slot] = 0;
+    s_bot_number[slot] = 0;
+    netPhotoSlotLeft(slot);
 }
 
-/* A bot takes an empty slot: the body the loaded stage already has for the
- * slot (a warmup refill), the host's pick for the place, or one of the eight
- * leads no one plays */
-static void netAddBot(int slot, bool in_level) {
-    NetLobbySlot *s = &s_lobby_state.slots[slot];
+/*
+ * Bots' names (owner, 2026-12-05: names of our own in the spirit of GE32's), one
+ * each, none twice in a match; a bot in a saved face has the face's name. A
+ * session starts the list somewhere new.
+ */
+static const char *const s_bot_names[] = {
+    "Major Mayhem", "Agent Biscuit", "Captain Crumpet", "Sergeant Sprocket", "Doctor Dynamo",
+    "Baron Von Boom", "Lady Lockpick", "Professor Plunger", "Corporal Kettle", "Admiral Anchovy",
+    "Count Cufflink", "Madame Mortar", "Private Pickle", "Lieutenant Lint", "Duke Dynamite",
+    "Commander Crouton", "Sister Shrapnel", "General Gumdrop", "Inspector Inkwell", "Brigadier Bunsen",
+    "Captain Kumquat", "Agent Paperclip", "Mister Marmalade", "Countess Caviar", "Sheriff Sardine",
+    "Mechanic Mabel", "Nurse Nitro", "Chef Saboteur", "Viscount Velcro", "Deacon Detonator",
+};
+#define NET_BOT_NAMES ((int)(sizeof(s_bot_names) / sizeof(s_bot_names[0])))
+
+static void netBotName(int slot, char *out, size_t size) {
+    if (s_bot_names_from < 0) s_bot_names_from = (int)((sysGetMicroseconds() / 1000) % NET_BOT_NAMES);
+    for (int k = 0; k < NET_BOT_NAMES; k++) {
+        const char *name = s_bot_names[(s_bot_names_from + k) % NET_BOT_NAMES];
+        bool used = false;
+        for (int i = 0; i < GEVR_MAX_PLAYERS && !used; i++)
+            used = i != slot && s_lobby_state.slots[i].connected && !strcmp(s_lobby_state.slots[i].name, name);
+        if (!used) { snprintf(out, size, "%s", name); return; }
+    }
+    snprintf(out, size, "Bot %d", slot + 1);
+}
+
+/* a bot's character when the host chose none: one of the eight leads no one
+ * plays, else the first character no one plays */
+static int netBotFreeCharacter(int slot) {
     bool taken[64] = { false };
-    int chr = in_level ? s_round.character[slot] : -1;
-    if (chr < 0 && s_bot_chr_pick[slot] && s_bot_chr_pick[slot] - 1 < netCharacterCount()) chr = s_bot_chr_pick[slot] - 1;
+    int chr = -1;
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
-        if (s_lobby_state.slots[i].connected && s_lobby_state.slots[i].chr_id < 64) taken[s_lobby_state.slots[i].chr_id] = true;
+        if (i != slot && s_lobby_state.slots[i].connected && s_lobby_state.slots[i].chr_id < 64)
+            taken[s_lobby_state.slots[i].chr_id] = true;
     for (int n = 0; chr < 0 && netBotCharacter(n) >= 0; n++)
         if (!taken[netBotCharacter(n)]) chr = netBotCharacter(n);
     for (int k = 0; chr < 0 && k < netCharacterCount() && k < 64; k++)
         if (!taken[k]) chr = k;
+    return chr < 0 || chr >= netCharacterCount() ? 0 : chr;
+}
+
+/*
+ * A bot in a saved face (owner, 2026-12-05: fight a face you uploaded; GE32's bot
+ * Look, "My face"): the host dresses a bot as one of the face library's faces
+ * (gevr_photo.h gevrFace*): its character, outfit and head in the lobby slot as a
+ * player's look, its name the face's, and its photo (the face's cut, packed as a
+ * player's) as the bot slot's, which netSyncLocalPhotos sends to every peer as any
+ * slot's, a late joiner too. Nothing new on the wire; only faces a bot wears travel.
+ * Whether the place's bot wears one: a character the host picked for it (#397)
+ * wins, then a face picked for it (netHostSetBotFace), then Bots' face (VrMpBotFace,
+ * netHostSetBotsFace). A server has no library (s_dedicated): none there.
+ */
+#ifndef GEVR_FACES
+#define GEVR_FACES 10   /* the face library's size (gevr_photo.h) */
+#endif
+extern s32 gevrFaceUsed(s32 face);
+extern const char *gevrFaceName(s32 face);
+extern s32 gevrFaceLook(s32 face, s32 *chr, s32 *outfit, s32 *head);
+extern s32 gevrFacePath(s32 face, char *out, s32 size);
+
+static NetPhoto *netPhotoOf(int slot);   /* s_photo[slot], below with the players' photos */
+static void netPhotoApply(int slot);
+
+static int netBotFaceValid(int face) {
+    return !s_dedicated && face >= 0 && face < GEVR_FACES && gevrFaceUsed(face);
+}
+
+/* bot number n's own look (the editor's, VrMpBotLook): -1 none, else a face
+ * (*chr -1) or a character (*chr) */
+static int netBotOwnLook(int number, int *chr) {
+    extern int VrMpBotLook[7];
+    *chr = -1;
+    if (number < 1 || number > 7) return -1;
+    const int look = VrMpBotLook[number - 1];
+    if (look >= 100 && look - 100 < netCharacterCount()) { *chr = look - 100; return -1; }
+    return look >= 1 && look <= GEVR_FACES && netBotFaceValid(look - 1) ? look - 1 : -1;
+}
+
+static int netBotFaceWanted(int slot) {
+    extern int VrMpBotFace;
+    int chr;
+    if (slot < 0 || slot >= GEVR_MAX_PLAYERS || s_bot_chr_pick[slot]) return -1;
+    if (s_bot_face_pick[slot]) return netBotFaceValid(s_bot_face_pick[slot] - 1) ? s_bot_face_pick[slot] - 1 : -1;
+    const int own = netBotOwnLook(s_bot_number[slot], &chr);
+    if (own >= 0) return own;
+    if (chr >= 0) return -1;   /* the bot's own character */
+    return netBotFaceValid(VrMpBotFace - 1) ? VrMpBotFace - 1 : -1;
+}
+
+/* the bot in slot dressed as the face: the slot's look and name, and the face's
+ * photo as the slot's (set here for drawing, sent by netSyncLocalPhotos). Whether
+ * the slot changed. */
+static bool netBotWearFace(int slot, int face) {
+    NetLobbySlot *s = &s_lobby_state.slots[slot];
+    s32 chr = 0, outfit = 0, head = 0;
+    char name[GEVR_MAX_NAME_LEN];
+    char path[512];
+    u8 *packed = NULL;
+    s32 packed_size = 0;
+    u8 halves = 0;
+    if (!netBotFaceValid(face) || !gevrFaceLook(face, &chr, &outfit, &head)) return false;
+    if (chr < 0 || chr >= netCharacterCount()) chr = 0;
+    if (outfit < 0 || outfit > NET_LOOK_MAX) outfit = 0;
+    if (head < 0 || head > NET_LOOK_MAX) head = 0;
+    {
+        const char *fname = gevrFaceName(face);
+        snprintf(name, sizeof(name), "%s", fname && fname[0] ? fname : "Face");
+    }
+    s_bot_face_on[slot] = (uint8_t)(face + 1);
+    if (gevrFacePath(face, path, (s32)sizeof(path)) && gevrPhotoPackFile(path, &packed, &packed_size, &halves) &&
+        netPhotoTake(netPhotoOf(slot), packed, (uint32_t)packed_size, halves) == 1) {
+        NET_LOG("photo: bot %d wears face %d's photo, %d bytes", slot, face, (int)packed_size);
+        netPhotoApply(slot);
+    } else if (!packed && netPhotoTake(netPhotoOf(slot), NULL, 0, 0) == 1) {
+        netPhotoApply(slot);   /* a face with no photo: its look alone */
+    }
+    free(packed);
+    if (s->chr_id == chr && s->outfit == outfit && s->head == head && !strcmp(s->name, name)) return false;
+    s->chr_id = (uint8_t)chr;
+    s->outfit = (uint8_t)outfit;
+    s->head = (uint8_t)head;
+    snprintf(s->name, sizeof(s->name), "%s", name);
+    return true;
+}
+
+/* the bot in slot back in a character of its own: no look, no photo */
+static void netBotTakeOffFace(int slot) {
+    NetLobbySlot *s = &s_lobby_state.slots[slot];
+    s_bot_face_on[slot] = 0;
+    s->outfit = s->head = 0;
+    s->chr_id = (uint8_t)netBotFreeCharacter(slot);
+    netBotName(slot, s->name, sizeof(s->name));
+    if (netPhotoTake(netPhotoOf(slot), NULL, 0, 0) == 1) netPhotoApply(slot);
+}
+
+/* A bot takes an empty slot: the body the loaded stage already has for the
+ * slot (a warmup refill), the host's pick for the place, or one of the eight
+ * leads no one plays; then a saved face, when the place has one (netBotFaceWanted) */
+static void netAddBot(int slot, bool in_level) {
+    NetLobbySlot *s = &s_lobby_state.slots[slot];
+    int number = 1, own = -1;
+    for (bool taken = true; taken && number <= 7; ) {
+        taken = false;
+        for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
+            if (i != slot && s_bot_number[i] == number && netSlotIsBot(i)) { taken = true; number++; break; }
+    }
+    int chr = in_level ? s_round.character[slot] : -1;
+    if (chr < 0 && s_bot_chr_pick[slot] && s_bot_chr_pick[slot] - 1 < netCharacterCount()) chr = s_bot_chr_pick[slot] - 1;
+    if (chr < 0 && !s_bot_face_pick[slot]) netBotOwnLook(number <= 7 ? number : 0, &own);
+    if (chr < 0 && own >= 0) chr = own;
+    if (chr < 0) chr = netBotFreeCharacter(slot);
     if (chr < 0 || chr >= netCharacterCount()) chr = 0;
     memset(s, 0, sizeof(*s));
     s->connected = s->ready = s->is_bot = 1;
@@ -1905,7 +2059,8 @@ static void netAddBot(int slot, bool in_level) {
     s->owner_slot = 0xFF;
     s->ping_ms = NET_PING_UNKNOWN;
     memcpy(s->loadout, s_lobby_state.config.custom_set, 4);
-    snprintf(s->name, sizeof(s->name), "%s (Bot)", netCharacterName(chr));
+    s_bot_number[slot] = (uint8_t)(number <= 7 ? number : 0);
+    netBotName(slot, s->name, sizeof(s->name));
     s_client_peers[slot] = NULL;
     s_remote_active[slot] = false;
     s_slot_grace_us[slot] = 0;
@@ -1913,6 +2068,16 @@ static void netAddBot(int slot, bool in_level) {
     s_slot_app_version[slot][0] = '\0';
     s_slot_friend_code[slot][0] = '\0';
     s_slot_reload[slot] = NET_RELOAD_UNKNOWN;
+    s_bot_face_on[slot] = 0;
+    {
+        const int face = netBotFaceWanted(slot);
+        if (face >= 0) {
+            netBotWearFace(slot, face);
+            NET_LOG("bot %d: in face %d, as %s", slot, face, s->name);
+        }
+    }
+    NET_LOG("bot %d: bot %d, %s, %s, %s", slot, s_bot_number[slot], s->name, netCharacterName(s->chr_id),
+            netBotPersonalityName(netBotPersonality(slot)));
 }
 
 /*
@@ -1920,18 +2085,199 @@ static void netAddBot(int slot, bool in_level) {
  * its name with it. The place keeps the pick for its next bots (netAddBot). A
  * body in the stage takes it as a player's change does (bondview2.c
  * gevrNetBodyFollowsCharacter); the lobby state carries it, so nothing new on
- * the wire.
+ * the wire. A face the bot wore comes off, its photo with it.
  */
 static void netBroadcastLobbyState(void);
 int netHostSetBotCharacter(int slot, int chr_id) {
     if (!netIsHost() || !netSlotIsBot(slot) || chr_id < 0 || chr_id >= netCharacterCount()) return 0;
     NetLobbySlot *s = &s_lobby_state.slots[slot];
+    const bool faced = s_bot_face_on[slot] != 0 || s->outfit || s->head;
     s_bot_chr_pick[slot] = (uint8_t)(chr_id + 1);
-    if (s->chr_id == chr_id) return 1;
+    s_bot_face_pick[slot] = 0;
+    s_bot_face_on[slot] = 0;
+    if (faced && netPhotoTake(netPhotoOf(slot), NULL, 0, 0) == 1) netPhotoApply(slot);
+    if (s_bot_number[slot]) {
+        extern int VrMpBotLook[7];
+        VrMpBotLook[s_bot_number[slot] - 1] = 100 + chr_id;   /* the editor's Bot N shows it */
+    }
+    if (s->chr_id == chr_id && !faced) return 1;
     s->chr_id = (uint8_t)chr_id;
-    snprintf(s->name, sizeof(s->name), "%s (Bot)", netCharacterName(chr_id));
+    s->outfit = s->head = 0;
+    if (faced) netBotName(slot, s->name, sizeof(s->name));
     NET_LOG("bot %d: the host chose %s", slot, netCharacterName(chr_id));
     netBroadcastLobbyState();
+    return 1;
+}
+
+/* The host: a bot in a saved face (netBotWearFace); the place keeps it for its next
+ * bots. 0: not the host, not a bot, no such face. */
+int netHostSetBotFace(int slot, int face) {
+    if (!netIsHost() || !netSlotIsBot(slot) || !netBotFaceValid(face)) return 0;
+    s_bot_chr_pick[slot] = 0;
+    s_bot_face_pick[slot] = (uint8_t)(face + 1);
+    if (s_bot_number[slot]) {
+        extern int VrMpBotLook[7];
+        VrMpBotLook[s_bot_number[slot] - 1] = 1 + face;   /* the editor's Bot N shows it */
+    }
+    if (netBotWearFace(slot, face)) {
+        NET_LOG("bot %d: the host chose face %d, as %s", slot, face, s_lobby_state.slots[slot].name);
+        netBroadcastLobbyState();
+    }
+    return 1;
+}
+
+/* The saved face the host put on the bot in slot, or -1 (none, or not the host:
+ * a joiner sees the slot's photo as any player's) */
+int netBotFaceOf(int slot) {
+    if (!netIsHost() || slot < 0 || slot >= GEVR_MAX_PLAYERS || !s_bot_face_on[slot] || !netSlotIsBot(slot)) return -1;
+    return s_bot_face_on[slot] - 1;
+}
+
+/* Bots' face (GE32's All looks): every bot in one saved face (face), or each in a
+ * character of its own (-1). Saved by the caller (VrMpBotFace); the places' own
+ * face picks give way to it, and a face for all takes the places' character picks
+ * too. Outside a hosted match only the setting changes (the Practice page). */
+int netHostSetBotsFace(int face) {
+    extern int VrMpBotFace, VrMpBotLook[7];
+    if (face < -1 || face >= GEVR_FACES) return 0;
+    VrMpBotFace = face + 1;
+    memset(VrMpBotLook, 0, sizeof(int) * 7);   /* All looks: every bot's own gives way */
+    memset(s_bot_face_pick, 0, sizeof(s_bot_face_pick));
+    if (face >= 0) memset(s_bot_chr_pick, 0, sizeof(s_bot_chr_pick));
+    if (!netIsHost() || s_dedicated || (s_state != NET_STATE_HOSTING_LOBBY && s_state != NET_STATE_INGAME)) return 1;
+    bool changed = false;
+    for (int slot = 0; slot < GEVR_MAX_PLAYERS; slot++) {
+        if (!netSlotIsBot(slot)) continue;
+        if (face >= 0 && netBotFaceWanted(slot) == face) changed |= netBotWearFace(slot, face);
+        else if (face < 0 && s_bot_face_on[slot]) {
+            netBotTakeOffFace(slot);
+            changed = true;
+        }
+    }
+    NET_LOG("bots: %s", face >= 0 ? "in a saved face" : "in their own characters");
+    if (changed) netBroadcastLobbyState();
+    return 1;
+}
+
+/* Bot Looks' choices (the Practice page, the Bots sheet): their own characters, then
+ * each saved face. How many are saved (a server: none); the choice's name; a step
+ * (whether it changed: the caller saves it). */
+int netBotFacesSaved(void) {
+    int n = 0;
+    for (int f = 0; f < GEVR_FACES; f++) n += netBotFaceValid(f) ? 1 : 0;
+    return n;
+}
+const char *netBotsFaceName(void) {
+    extern int VrMpBotFace;
+    return netBotFaceValid(VrMpBotFace - 1) ? gevrFaceName(VrMpBotFace - 1) : "Their own";
+}
+int netBotsFaceStep(int dir) {
+    extern int VrMpBotFace;
+    const int was = netBotFaceValid(VrMpBotFace - 1) ? VrMpBotFace - 1 : -1;
+    int at = was;
+    for (int k = 0; k <= GEVR_FACES; k++) {
+        at += dir < 0 ? -1 : 1;
+        if (at >= GEVR_FACES) at = -1;
+        if (at < -1) at = GEVR_FACES - 1;
+        if (at < 0 || netBotFaceValid(at)) break;
+    }
+    return at != was && netHostSetBotsFace(at);
+}
+
+/*
+ * Personalities (GE32's EDIT BOT; gevr_bot.c plays them): the host's choice
+ * per bot (VrMpBotPers, by the bot's number) or for all (VrMpBotPersonality).
+ * Only the host runs bots, so only the host needs them: nothing on the wire.
+ * After a host migration the new host's bots play its own settings.
+ */
+static const char *const s_bot_personality_names[NET_PERS_COUNT] = {
+    "Normal", "Camper", "Sniper", "Rusher", "Vengeful",
+};
+const char *netBotPersonalityName(int personality) {
+    return personality >= 0 && personality < NET_PERS_COUNT ? s_bot_personality_names[personality] : "Normal";
+}
+int netBotPersonality(int slot) {
+    extern int VrMpBotPersonality, VrMpBotPers[7];
+    if (!netIsHost() || slot < 0 || slot >= GEVR_MAX_PLAYERS || !netSlotIsBot(slot)) return NET_PERS_NORMAL;
+    const int n = s_bot_number[slot];
+    const int p = n >= 1 && n <= 7 && VrMpBotPers[n - 1] ? VrMpBotPers[n - 1] - 1 : VrMpBotPersonality;
+    return p >= 0 && p < NET_PERS_COUNT ? p : NET_PERS_NORMAL;
+}
+const char *netBotsPersonalityName(void) {
+    extern int VrMpBotPersonality;
+    return netBotPersonalityName(VrMpBotPersonality);
+}
+/* All personalities: every bot's own gives way */
+int netBotsPersonalityStep(int dir) {
+    extern int VrMpBotPersonality, VrMpBotPers[7];
+    VrMpBotPersonality = (VrMpBotPersonality + (dir < 0 ? NET_PERS_COUNT - 1 : 1)) % NET_PERS_COUNT;
+    memset(VrMpBotPers, 0, sizeof(int) * 7);
+    NET_LOG("bots: all %s", netBotPersonalityName(VrMpBotPersonality));
+    return 1;
+}
+
+/* The editor's rows: the bots a hosted match has, else the count the match
+ * would play (practice: the Practice page's, else the host's config) */
+int netBotEditorCount(int practice) {
+    int n = 0;
+    if (netIsHost() && (s_state == NET_STATE_HOSTING_LOBBY || s_state == NET_STATE_INGAME))
+        for (int i = 0; i < GEVR_MAX_PLAYERS; i++) n += netSlotIsBot(i) ? 1 : 0;
+    if (n == 0) n = practice ? netPracticeValue(CFG_BOT_COUNT) : gevrNetConfigGet(CFG_BOT_COUNT);
+    return n < 1 ? 1 : n > 7 ? 7 : n;
+}
+static int netBotSlotOfNumber(int number) {
+    if (!netIsHost() || (s_state != NET_STATE_HOSTING_LOBBY && s_state != NET_STATE_INGAME)) return -1;
+    for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
+        if (netSlotIsBot(i) && s_bot_number[i] == number) return i;
+    return -1;
+}
+const char *netBotLookName(int n) {
+    extern int VrMpBotFace;
+    int chr;
+    if (n < 0 || n > 6) return "";
+    const int face = netBotOwnLook(n + 1, &chr);
+    if (face >= 0) return gevrFaceName(face);
+    if (chr >= 0) return netCharacterName(chr);
+    return netBotFaceValid(VrMpBotFace - 1) ? gevrFaceName(VrMpBotFace - 1) : "Any";   /* as All looks */
+}
+const char *netBotPersonalityOf(int n) {
+    extern int VrMpBotPersonality, VrMpBotPers[7];
+    if (n < 0 || n > 6) return "";
+    return netBotPersonalityName(VrMpBotPers[n] ? VrMpBotPers[n] - 1 : VrMpBotPersonality);
+}
+/* Bot n's look: As All looks, each character, each saved face */
+int netBotLookStep(int n, int dir) {
+    extern int VrMpBotLook[7], VrMpBotFace;
+    if (n < 0 || n > 6) return 0;
+    const int chars = netCharacterCount() < 64 ? netCharacterCount() : 64;
+    int at = VrMpBotLook[n];
+    for (int k = 0; k <= chars + GEVR_FACES + 1; k++) {
+        /* the order: 0, 100.., 1.. */
+        if (dir >= 0) at = at == 0 ? 100 : at >= 100 ? (at + 1 < 100 + chars ? at + 1 : 1) : (at + 1 <= GEVR_FACES ? at + 1 : 0);
+        else at = at == 0 ? GEVR_FACES : at >= 100 ? (at > 100 ? at - 1 : 0) : (at > 1 ? at - 1 : 100 + chars - 1);
+        if (at == 0 || at >= 100 || netBotFaceValid(at - 1)) break;
+    }
+    VrMpBotLook[n] = at;
+    const int slot = netBotSlotOfNumber(n + 1);
+    if (slot >= 0) {
+        if (at >= 100) netHostSetBotCharacter(slot, at - 100);
+        else if (at >= 1) netHostSetBotFace(slot, at - 1);
+        else {
+            /* back to All looks: Bots' face, else a character of its own */
+            s_bot_chr_pick[slot] = s_bot_face_pick[slot] = 0;
+            if (netBotFaceValid(VrMpBotFace - 1)) { if (netBotWearFace(slot, VrMpBotFace - 1)) netBroadcastLobbyState(); }
+            else if (s_bot_face_on[slot]) { netBotTakeOffFace(slot); netBroadcastLobbyState(); }
+        }
+    }
+    NET_LOG("bots: bot %d's look %s", n + 1, netBotLookName(n));
+    return 1;
+}
+/* Bot n's personality: As All personalities, then each */
+int netBotPersonalityStep(int n, int dir) {
+    extern int VrMpBotPers[7];
+    if (n < 0 || n > 6) return 0;
+    VrMpBotPers[n] = (VrMpBotPers[n] + (dir < 0 ? NET_PERS_COUNT : 1)) % (NET_PERS_COUNT + 1);
+    NET_LOG("bots: bot %d %s", n + 1, VrMpBotPers[n] ? netBotPersonalityName(VrMpBotPers[n] - 1) : "as all");
     return 1;
 }
 
@@ -8029,6 +8375,7 @@ static ENetPeer *s_photo_up_peer;                            /* ... to this host
 static uint32_t s_photo_sent[GEVR_MAX_PLAYERS][GEVR_MAX_PLAYERS];   /* the host: [peer's index][slot] id sent */
 static ENetPeer *s_photo_sent_peer[GEVR_MAX_PLAYERS];
 static int s_photo_chunks_sent;                              /* tests: chunks sent since the start */
+static NetPhoto *netPhotoOf(int slot) { return &s_photo[slot]; }
 
 static void netPhotoResetAll(void) {
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++) netPhotoClear(&s_photo[i]);

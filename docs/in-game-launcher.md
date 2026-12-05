@@ -659,6 +659,79 @@ and options live in the game's menus. One release at the end.
        `test_photo_sync.py` (two copies: each photo reaches the other, the
        joiner sees the host's red photo on their face, the host hiding
        others' faces sees none, the joiner gone the host forgets it).
+   - **6d: Bots in a saved face (2026-12-05).** Owner: "make sure in our version
+     we can use an uploaded face/character as a bot to fight against too", with
+     the face library (up to ten saved faces, `gevr_photo.h` gevrFace*: a name, a
+     character, outfit and head, and a 256 x 128 cut `$S/photos/face<i>.png`).
+     - GE32 (its wasm's strings, read 2026-12-05): a BOTS page of rows "Bot N:
+       look, personality", an EDIT BOT page with Look and Personality, "All looks"
+       and "All personalities" rows, and "My face" among the looks ("bots' face",
+       `--botfaces`, `GE32.HostFaces`). The bot's name rule isn't in its strings:
+       a bot in a face has the face's name (6e: first "<face name> (Bot)").
+     - The pick: the host's Select Character on a bot (#397's ^ and v) has the
+       saved faces after the characters, one tile each, named for the face and
+       pictured as its character (the bot's own photo on the tile of the face it
+       wears; `front.c` frontCharSelectSetFaces, frontCharSelTile). **Bot Looks**
+       (GE32's All looks; the BOTS page since 6e, the Bots sheet and the
+       lobby's rules) puts one face on every bot, or "Their own" characters
+       (`MpBotFace` in the ini, shown once a face is saved). A character picked for a
+       bot takes its face off; the place keeps its pick for its next bots.
+     - The bot slot takes the face's character, outfit and head as a player's look
+       and the face's cut as its photo (`net_core.c` netBotWearFace:
+       gevrPhotoPackFile packs it as a seat's), drawn on the host as
+       `GEVR_PHOTO_OTHER(slot)` (whatever Others' faces says there: the host chose
+       it) and sent to every peer by the slot photos' own relay, a late joiner
+       too. **Nothing new on the wire** (the lobby slot and NET_MSG_LOBBY_PHOTO as
+       they are); only a face a bot wears travels, never the library. A bot that
+       leaves takes its photo with it. After a host migration the new host keeps
+       relaying the bot's photo it has and the slot keeps its look; it does not
+       re-dress the bot. A server has no library: no faces there.
+     - The library is the saved faces' (`gevr_photo.h` gevrFaceUsed, gevrFaceName,
+       gevrFaceLook, gevrFacePath: the ini's Face<i>Name/Chr/Outfit/Head and the
+       cuts in $S/photos/face<i>.png).
+     - Tests: `net_core_native` test_core_bot_face (the slot's look, name and photo,
+       two bots in one face, the relay to a joiner and to a late one, the place
+       keeping it, a character pick taking it off, Bot Looks on and off, a leaving
+       bot, client and server refused), `test_bot_face_play.py` (Practice offline
+       and a two-copy online match: two bots in two faces, each head its own photo).
+   - **6e: The bot editor, personalities and names (2026-12-05, owner approved).**
+     - GE32's BOTS and EDIT BOT on the folder's paper (`gevr_online.c`
+       ONLINE_BOTS, ONLINE_EDITBOT): "Bot N: look, personality" per bot (the bots a
+       hosted match has, else the count the match would play), All looks and All
+       personalities; A on a bot: its Look (As All looks, each character, each
+       saved face) and Personality (As all, then each). A on Practice's Bots row
+       opens it (left and right still count them), and so does `gevrOnlineOpenBotEditor()` (`gevr_online.h`)
+       for the host's options page. A hosted match takes a change at once. Each
+       bot is numbered as it comes in (the smallest free, `net_core.c`
+       s_bot_number), its look and personality the number's: `MpBot<N>Look`
+       (0 All looks, 1 + a face, 100 + a character), `MpBot<N>Personality` (0 As
+       all, else 1 + one), `MpBotPersonality` for all. The strip's pick on a bot
+       (6d) is written to its number's look too. The in-match lobby's rules and
+       Bots sheet have Bot Personality beside Bot Looks.
+     - Personalities (`gevr_bot.c`'s header; "port, don't invent": Dab's Mod's PD
+       simulant code, `bot.c`, `botcmd.c`, `botinv.c`; Perfect Dark VR isn't on
+       this machine): **Normal** PD's GeneralSim as before; **Rusher** KazeSim
+       (attacks on sight whatever it was fetching, distances 150 to 250);
+       **Sniper** FarSight's distances (1000 to 2000) and RocketSim's weapon
+       weighting moved to the long guns (sniper rifle, AR33, KF7 Soviet, RC-P90);
+       **Vengeful** VengeSim (its target the player who killed it last, seen or
+       not: bondview2.c's kill calls gevrBotNoteKill); **Camper** has no PD type:
+       TurtleSim's pace (3.5 of Normal's 7.6) with PD's distance mode OK held at
+       the spot it stands on once armed, back to it when pushed off, looking round.
+       Only the host runs bots, so only the host needs them: **nothing on the
+       wire**. After a host migration the new host's bots play its own settings.
+     - Names: our own list of thirty (`net_core.c` s_bot_names, in the spirit of
+       GE32's), none twice in a match, a session starting it somewhere new; a
+       character pick keeps the name; a bot in a saved face has the face's name.
+       The pause window's player list fits each name to its column with "..."
+       (`port/vr/gevr_fit_text.h`; a fixed 14-letter cut made "Trevelyan (B").
+     - Tests: `net_core_native` test_core_bot_personality (numbers, each and All
+       personalities, a client's Normal, the editor's looks taken at once, the
+       next bot of a number), `test_bot_personality_play.py` (Practice watching
+       four Hard bots: bot 1 made a Camper on the pages, the others by the ini;
+       the camper holds its spot; with a target 300 to 1000 off the rusher's own
+       steps close in and the sniper's back off; the vengeful bot, killed by the camper through the cheat hook's `kill V K`,
+       chases it; the names our list's), `test_fit_names.py`.
 7. **Sync on the web** (owner, 2026-12-03: every platform has the same
    features): the cross-platform sync's Google Drive, which the web build
    lacked (`gevr_sync.h` stubbed it out), with a browser transport.

@@ -6,10 +6,11 @@ pad, then hosted, and the match that starts is the one set up there.
 From Online Multiplayer's Host a Game: the page's rows from Mode down (the pad's d-pad):
 Level two maps on, Game Length one on, Weapons to Custom, which brings the Custom Weapons
 row; its WEAPONS page's first gun one on; Music to Random; Cheats' DK Mode on; Players 5;
-Bots to a fixed 2; Bot Skill one up; Faces Off; then START hosts. Checked:
+Bots to a fixed 2; Bot Skill one up; A on Bot Looks opens the bot editor (BOTS), B back;
+Faces Off; then START hosts. Checked:
 
   a. the page is drawn (a shot), with the Custom Weapons row once Weapons is Custom, the
-     WEAPONS and Cheats pages too;
+     WEAPONS, Cheats and BOTS pages too; Bot Looks opened the bot editor;
   b. hosting logs the match as set ("online: hosting Normal on <map>, Custom (...), ...,
      players 5, bots Fixed count 2 Hard, music 1, rules 0x01, faces off");
   c. the stage that loads plays exactly that ("config applied: ..." the same line, the
@@ -88,7 +89,11 @@ def steps(start):
     press('dpright', 3)
     press('dpdown')             # Bot Skill: Hard
     press('dpright')
-    press('dpdown', 2)          # (Bot Looks) Faces: Off
+    press('dpdown')             # Bot Looks: A opens the bot editor (BOTS), B back here
+    press('a')
+    shot('host_bots')
+    press('b')
+    press('dpdown')             # Faces: Off
     press('dpright')
     shot('host_options_set')
     press('start')              # HOST
@@ -116,8 +121,10 @@ def main():
     code, log = run(build, rom, root, '\n'.join(script) + '\n', {'goldeneye-vr.ini': INI})
     shots = root / 'shots'
     keep_shots(root, 'host_options')
-    for name in ('host_options', 'host_custom_row', 'host_weapons', 'host_cheats', 'host_options_set', 'host_match'):
+    for name in ('host_options', 'host_custom_row', 'host_weapons', 'host_cheats', 'host_bots', 'host_options_set',
+                 'host_match'):
         check(f'a. shot {name}', (shots / f'{name}.bmp').exists())
+    check('a. Bot Looks opens the bot editor (gevrOnlineOpenBotEditor)', 'bots: editor open' in log)
     hosted = re.search(r'online: hosting (.*)', log)
     check('b. hosting logs the match', hosted is not None, f'log in {root}')
     want = ['Normal on ', 'Custom (', 'players 5', 'bots Fixed count 2 Hard', 'music 1', 'rules 0x01', 'faces off']

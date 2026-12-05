@@ -89,6 +89,9 @@ int gevrOnlineJoinAddress(const char *address, int spectate);
 int gevrOnlineRecentCount(void);
 int gevrOnlineRecentGet(int i, char *out, int size);
 void gevrOnlineRecentForget(int i);
+/* the folder's BOTS page (GE32's, each bot's look and personality): Host Options'
+ * Bot Looks row and Practice's Bots row open it (gevr_online.c); 1 when it is open */
+int gevrOnlineOpenBotEditor(void);
 
 #ifdef __cplusplus
 }

@@ -5759,11 +5759,64 @@ static s32 frontPhotoLookShows(s32 id, s32 chr)
     else gevrLookOf(id - GEVR_PHOTO_OTHER(0), &outfit, &head);
     return gevrLookPhotoShows(chr, outfit, head);
 }
+
+/*
+ * A host's bot's strip ends with the saved faces (2026-12-05, the face library,
+ * gevr_photo.h gevrFace*): after the characters' tiles, one tile a face, named for
+ * it and pictured as its character (with the bot's photo on the face the bot
+ * wears). The callers count the characters; the strip's tiles are those and the
+ * faces (frontCharSelectSetFaces). A tile's portrait is s_portraitTile while it
+ * draws, so the photo goes on a tile, not on every tile of its character.
+ */
+extern s32 gevrFaceUsed(s32 face);
+extern const char *gevrFaceName(s32 face);
+extern s32 gevrFaceLook(s32 face, s32 *chr, s32 *outfit, s32 *head);
+#define CHARSEL_FACES 10   /* GEVR_FACES */
+static s32 s_charSelChars[MAX_PLAYER_COUNT];                  /* the characters' tiles, then the faces' */
+static s32 s_charSelFaceCount[MAX_PLAYER_COUNT];
+static s8 s_charSelFace[MAX_PLAYER_COUNT][CHARSEL_FACES];     /* each face tile's face */
+static s32 s_portraitTile = -1;
+
+/* the tiles of the slot's strip: count characters and its faces */
+static s32 frontCharSelTiles(s32 slot, s32 count)
+{
+    return count + (s_charSelAnyone && slot >= 0 && slot < MAX_PLAYER_COUNT ? s_charSelFaceCount[slot] : 0);
+}
+
+/* the character a tile pictures (a face's own, a character's tile itself) */
+static s32 frontCharSelTileChr(s32 slot, s32 tile)
+{
+    s32 chr = tile;
+
+    if (s_charSelAnyone && slot >= 0 && slot < MAX_PLAYER_COUNT && tile >= s_charSelChars[slot] &&
+        tile < s_charSelChars[slot] + s_charSelFaceCount[slot])
+    {
+        s32 outfit;
+        s32 head;
+
+        chr = 0;
+        if (!gevrFaceLook(s_charSelFace[slot][tile - s_charSelChars[slot]], &chr, &outfit, &head) ||
+            chr < 0 || chr >= s_charSelChars[slot])
+        {
+            chr = 0;
+        }
+    }
+    return chr;
+}
+
+/* a tile about to be drawn: its character, the tile noted for the photo */
+static s32 frontCharSelTile(s32 slot, s32 tile)
+{
+    s_portraitTile = tile;
+    return frontCharSelTileChr(slot, tile);
+}
 #define CHARSEL_X(x) (s_charSelOffX + (s32)((x) * s_charSelScale))
 #define CHARSEL_Y(y) (s_charSelOffY + (s32)((y) * s_charSelScale))
+#define CHARSEL_TILE(p, t) frontCharSelTile(p, t)
 #else
 #define CHARSEL_X(x) (x)
 #define CHARSEL_Y(y) (y)
+#define CHARSEL_TILE(p, t) (t)
 #endif
 
 #ifdef GEVR
@@ -6254,7 +6307,7 @@ Gfx *frontRenderCharacterPortrait(Gfx *DL, s32 arg1, s32 arg2, s32 arg3, s32 arg
      * out in flat colours (one texel a quarter, 2026-11-25). Say it first.
      */
     gSPTexture(DL++, 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
-    if (s_portraitPhotoSeat >= 0 && arg5 == s_portraitPhotoChr)
+    if (s_portraitPhotoSeat >= 0 && (s_portraitTile >= 0 ? s_portraitTile : arg5) == s_portraitPhotoChr)
     {
         /*
          * The player's front photo (6b), its middle 3:4 as the grids' tiles show it.
@@ -6346,6 +6399,9 @@ static Gfx *frontCharSelectPanel(Gfx *DL, s32 playernum, s32 panel_left, s32 pan
     s32 name_y;
 
     gDPSetScissor(DL++, G_SC_NON_INTERLACE, CHARSEL_X(panel_left + 6), CHARSEL_Y(panel_top + 5), CHARSEL_X(panel_left + panel_width - 6), CHARSEL_Y(panel_top + 0x8C - 5));
+#ifdef GEVR
+    count = frontCharSelTiles(playernum, count);   /* a bot's strip: the saved faces after the characters */
+#endif
 
     panel_center_x = (panel_width >> 1) + panel_left;
 
@@ -6381,6 +6437,11 @@ static Gfx *frontCharSelectPanel(Gfx *DL, s32 playernum, s32 panel_left, s32 pan
 #endif
     }
 
+#ifdef GEVR
+    if (s_charSelAnyone && mp_char_cur_select_player[playernum] >= s_charSelChars[playernum])
+        text = (u8 *)gevrFaceName(s_charSelFace[playernum][(mp_char_cur_select_player[playernum] - s_charSelChars[playernum]) % CHARSEL_FACES]);
+    else
+#endif
     text = langGet(mp_chr_setup[mp_char_cur_select_player[playernum]].text_preset);
     textMeasure(&name_height, &name_width, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
     portrait_y_base = panel_top;
@@ -6393,19 +6454,21 @@ static Gfx *frontCharSelectPanel(Gfx *DL, s32 playernum, s32 panel_left, s32 pan
         /* the player's photo on the character they have: the screen's own player in GoldenEye's
          * Select Character, else the seat frontCharSelectSetPhotoSeat named */
         const s32 seat = s_charSelAnyone ? s_charSelPhotoSeat[playernum] - 1 : playernum < 4 ? playernum : -1;
-        const s32 chosen = player_has_selected_char[playernum] || size_mp_select_image_player[playernum];
+        /* (a bot's strip with faces: its photo stays on the tile it wears until the pick is made) */
+        const s32 chosen = (player_has_selected_char[playernum] || size_mp_select_image_player[playernum]) &&
+                           !(s_charSelAnyone && s_charSelFaceCount[playernum] > 0);
         const s32 chr = chosen ? mp_char_cur_select_player[playernum] : s_charSelAnyone ? s_charSelHasChr[playernum] - 1 : -1;
 
         s_portraitPhotoSeat = -1;
         if ((GEVR_PHOTO_IS_SEAT(seat) || GEVR_PHOTO_IS_OTHER(seat)) && chr >= 0 && gevrPhotoHas(seat, GEVR_PHOTO_FRONT)
-            && frontPhotoLookShows(seat, chr))
+            && frontPhotoLookShows(seat, frontCharSelTileChr(playernum, chr)))
         {
             s_portraitPhotoSeat = seat;
-            s_portraitPhotoChr = chr;
+            s_portraitPhotoChr = chr;   /* the tile */
         }
     }
 #endif
-    DL = frontRenderCharacterPortrait(DL, panel_left + 0xD, (panel_left + panel_width) - 0xE, panel_center_x - mp_char_select_scroll_offset[playernum], portrait_y_base + 0x46, mp_char_prev_select_player[playernum], size_mp_select_image_player[playernum]);
+    DL = frontRenderCharacterPortrait(DL, panel_left + 0xD, (panel_left + panel_width) - 0xE, panel_center_x - mp_char_select_scroll_offset[playernum], portrait_y_base + 0x46, CHARSEL_TILE(playernum, mp_char_prev_select_player[playernum]), size_mp_select_image_player[playernum]);
 #ifdef GEVR
     if (s_charSelAnyone && !player_has_selected_char[playernum] && size_mp_select_image_player[playernum] == 0)
     {
@@ -6432,34 +6495,37 @@ static Gfx *frontCharSelectPanel(Gfx *DL, s32 playernum, s32 panel_left, s32 pan
     {
         if (mp_char_prev_select_player[playernum] >= 3)
         {
-            DL = frontRenderCharacterPortrait(DL, panel_left + 0xD, (panel_left + panel_width) - 0xE, (panel_center_x - mp_char_select_scroll_offset[playernum]) - 0xFC, portrait_y_base + 0x46, mp_char_prev_select_player[playernum] - 3, size_mp_select_image_player[playernum]);
+            DL = frontRenderCharacterPortrait(DL, panel_left + 0xD, (panel_left + panel_width) - 0xE, (panel_center_x - mp_char_select_scroll_offset[playernum]) - 0xFC, portrait_y_base + 0x46, CHARSEL_TILE(playernum, mp_char_prev_select_player[playernum] - 3), size_mp_select_image_player[playernum]);
         }
 
         if (mp_char_prev_select_player[playernum] >= 2)
         {
-            DL = frontRenderCharacterPortrait(DL, panel_left + 0xD, (panel_left + panel_width) - 0xE, (panel_center_x - mp_char_select_scroll_offset[playernum]) - 0xA8, portrait_y_base + 0x46, mp_char_prev_select_player[playernum] - 2, size_mp_select_image_player[playernum]);
+            DL = frontRenderCharacterPortrait(DL, panel_left + 0xD, (panel_left + panel_width) - 0xE, (panel_center_x - mp_char_select_scroll_offset[playernum]) - 0xA8, portrait_y_base + 0x46, CHARSEL_TILE(playernum, mp_char_prev_select_player[playernum] - 2), size_mp_select_image_player[playernum]);
         }
 
         if (mp_char_prev_select_player[playernum] >= 1)
         {
-            DL = frontRenderCharacterPortrait(DL, panel_left + 0xD, (panel_left + panel_width) - 0xE, (panel_center_x - mp_char_select_scroll_offset[playernum]) - 0x54, portrait_y_base + 0x46, mp_char_prev_select_player[playernum] - 1, size_mp_select_image_player[playernum]);
+            DL = frontRenderCharacterPortrait(DL, panel_left + 0xD, (panel_left + panel_width) - 0xE, (panel_center_x - mp_char_select_scroll_offset[playernum]) - 0x54, portrait_y_base + 0x46, CHARSEL_TILE(playernum, mp_char_prev_select_player[playernum] - 1), size_mp_select_image_player[playernum]);
         }
 
         if (mp_char_prev_select_player[playernum] < (count - 1))
         {
-            DL = frontRenderCharacterPortrait(DL, panel_left + 0xD, (panel_left + panel_width) - 0xE, (panel_center_x - mp_char_select_scroll_offset[playernum]) + 0x54, portrait_y_base + 0x46, mp_char_prev_select_player[playernum] + 1, size_mp_select_image_player[playernum]);
+            DL = frontRenderCharacterPortrait(DL, panel_left + 0xD, (panel_left + panel_width) - 0xE, (panel_center_x - mp_char_select_scroll_offset[playernum]) + 0x54, portrait_y_base + 0x46, CHARSEL_TILE(playernum, mp_char_prev_select_player[playernum] + 1), size_mp_select_image_player[playernum]);
         }
 
         if (mp_char_prev_select_player[playernum] < (count - 2))
         {
-            DL = frontRenderCharacterPortrait(DL, panel_left + 0xD, (panel_left + panel_width) - 0xE, (panel_center_x - mp_char_select_scroll_offset[playernum]) + 0xA8, portrait_y_base + 0x46, mp_char_prev_select_player[playernum] + 2, size_mp_select_image_player[playernum]);
+            DL = frontRenderCharacterPortrait(DL, panel_left + 0xD, (panel_left + panel_width) - 0xE, (panel_center_x - mp_char_select_scroll_offset[playernum]) + 0xA8, portrait_y_base + 0x46, CHARSEL_TILE(playernum, mp_char_prev_select_player[playernum] + 2), size_mp_select_image_player[playernum]);
         }
 
         if (mp_char_prev_select_player[playernum] < (count - 3))
         {
-            DL = frontRenderCharacterPortrait(DL, panel_left + 0xD, (panel_left + panel_width) - 0xE, (panel_center_x - mp_char_select_scroll_offset[playernum]) + 0xFC, portrait_y_base + 0x46, mp_char_prev_select_player[playernum] + 3, size_mp_select_image_player[playernum]);
+            DL = frontRenderCharacterPortrait(DL, panel_left + 0xD, (panel_left + panel_width) - 0xE, (panel_center_x - mp_char_select_scroll_offset[playernum]) + 0xFC, portrait_y_base + 0x46, CHARSEL_TILE(playernum, mp_char_prev_select_player[playernum] + 3), size_mp_select_image_player[playernum]);
         }
     }
+#ifdef GEVR
+    s_portraitTile = -1;
+#endif
 
     return DL;
 }
@@ -6554,6 +6620,37 @@ void frontCharSelectBegin(s32 slot, s32 chr, s32 count)
     s_charSelSteps[slot] = 0;
     s_charSelHasChr[slot] = chr + 1;
     s_charSelPhotoSeat[slot] = 0;
+    s_charSelChars[slot] = count;
+    s_charSelFaceCount[slot] = 0;
+}
+
+/* The saved faces after the characters (a host's bot, mpmenu.c): n of them, and the
+ * one the bot wears (an index of faces, -1 none) where the strip starts */
+void frontCharSelectSetFaces(s32 slot, s32 n, const s32 *faces, s32 worn)
+{
+    s32 i;
+
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT) return;
+    if (n < 0) n = 0;
+    if (n > CHARSEL_FACES) n = CHARSEL_FACES;
+    for (i = 0; i < n; i++) s_charSelFace[slot][i] = (s8)faces[i];
+    s_charSelFaceCount[slot] = n;
+    if (worn >= 0 && worn < n)
+    {
+        mp_char_cur_select_player[slot] = mp_char_prev_select_player[slot] = s_charSelChars[slot] + worn;
+        s_charSelHasChr[slot] = s_charSelChars[slot] + worn + 1;
+    }
+}
+
+/* the face a tile of the slot's strip is, or -1 (a character's) */
+s32 frontCharSelectFaceAt(s32 slot, s32 tile)
+{
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT || tile < s_charSelChars[slot] ||
+        tile >= s_charSelChars[slot] + s_charSelFaceCount[slot])
+    {
+        return -1;
+    }
+    return s_charSelFace[slot][tile - s_charSelChars[slot]];
 }
 
 /* The screen's header: whose character it chooses (NULL: its own player's,
@@ -6586,6 +6683,7 @@ s32 frontCharSelectTick(s32 slot, s32 count)
     }
     s_charSelAnyone = 1;
     s_charSelPointerAte = 0;
+    count = frontCharSelTiles(slot, count);   /* the saved faces after the characters */
     if (!player_has_selected_char[slot] && size_mp_select_image_player[slot] == 0)
     {
         /* the pointer: a click on a side portrait slides the strip to it, on the centre one chooses it */

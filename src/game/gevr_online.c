@@ -87,6 +87,9 @@ extern int netPracticeValue(int field);
 extern int netPracticeCheat(int bit);
 extern void netPracticeToggleCheat(int bit);
 extern int netPracticeWatching(void);   /* Watch bots / Watch gun game */
+extern int netBotFacesSaved(void);      /* net_core.c: Bot Looks, the saved faces on every bot */
+extern const char *netBotsFaceName(void);
+extern int netBotsFaceStep(int dir);
 extern const char *netPracticeScenarioName(void);
 extern void inputStartTextInput(const char *text);
 extern void inputStopTextInput(void);
@@ -113,7 +116,7 @@ extern unsigned VrMpFavSets;             /* the favorite weapon sets, a bit each
 enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_LAN, ONLINE_ADDRESS,
        ONLINE_PICK, ONLINE_COOP, ONLINE_NAMES, ONLINE_HOSTING, ONLINE_PLAYERS, ONLINE_PRACTICE, ONLINE_CHEATS,
        ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_PHOTO, ONLINE_FAVORITES, ONLINE_FACES, ONLINE_WEAPONS,
-       ONLINE_HOSTCHEATS, ONLINE_SHEETS };
+       ONLINE_HOSTCHEATS, ONLINE_BOTS, ONLINE_EDITBOT, ONLINE_SHEETS };
 enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST, TYPE_FACE };
 #define ONLINE_ROWS 24
 #define ONLINE_ADDRESS_MAX 128   /* a server's address, 127 characters (the launcher's Custom server box) */
@@ -144,10 +147,13 @@ enum {
     ROW_CUSTOM_GUNS, ROW_HOST_CHEATS, ROW_BOT_LOOKS, ROW_HOST_START, ROW_PRACTICE_GUNS,
     ROW_FACE_FACE, ROW_FACES_NEW, ROW_FACES_NAME, ROW_FACES_DELETE, ROW_FACES_NONE,
     ROW_FACES_ITEM, ROW_FACES_ITEM_LAST = ROW_FACES_ITEM + GEVR_FACES - 1,   /* + a saved face's place */
+    ROW_BOT_FACE,   /* BOTS' All looks: every bot in a saved face */
+    ROW_BOT_ALLPERS, ROW_EDIT_LOOK, ROW_EDIT_PERS,   /* BOTS' All personalities; EDIT BOT's two */
     ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
     ROW_HOSTOPT = 1600,  /* + a CFG_* choice on the Host Options page (net_core.c netHostStep) */
     ROW_CHEAT = 1700,    /* + a NET_PRACTICE_CHEATS bit's index (s_cheats) */
     ROW_HOSTCHEAT = 1750,/* + a host's rule's index (s_hostCheats) */
+    ROW_BOT = 1800,      /* + a bot's number - 1 on the BOTS page */
     ROW_SETTING = 2000,  /* + a settings table row (Voice) */
     ROW_LANGAME = 3000,  /* + a LAN game's index */
     ROW_RECENT = 4000,   /* + a recent server's index */
@@ -188,6 +194,7 @@ static s32 s_markNext = -1;         /* Mark points: the point the next click pla
 static GevrPhotoFit s_markBefore;   /* the fit before it, back if B stops it */
 static s32 s_photoStepHeld;         /* the d-pad held left or right on Size or Turn: frames, for its repeat */
 static char s_hostNote[64];         /* what came of a Host Options row (Bot Looks), on its info line */
+static s32 s_editBot;               /* the bot EDIT BOT is for: its number - 1 */
 
 static const char *const s_modeNames[3] = { "Deathmatch", "Co-op", "Horde" };   /* NET_MODE_* */
 static const char *const s_whoNames[3] = { "Public", "Private", "Friends" };   /* VrMpVisibility */
@@ -207,18 +214,8 @@ extern int VrMpFunFlags;
 
 static s32 onlineHackCampaign(void) { return VrCampaign != 0; }   /* a ROM hack's campaign: co-op only */
 
-/*
- * The bot editor's page (each bot's look and personality, All looks, All personalities): another
- * fixer's (docs/in-game-launcher.md step 9). TODO(bot editor): open its page here; until it lands
- * the Host Options page's Bot Looks row says so on the info line.
- */
-s32 gevrOnlineOpenBotEditor(void)
-{
-    vr_log("host: bot looks: no bot editor on this build yet");
-    return 0;
-}
-
 s32 gevrOnlineFolderIsOpen(void) { return s_open; }
+static void onlineOpenSheet(s32 sheet);
 
 static s32 onlineSeatChr(s32 seat);   /* the seat's character, under its look (below) */
 
@@ -292,6 +289,19 @@ void gevrOnlineFolderOpen(void)
     s_resumeTaken = 1;
     onlineFolderOpenAt(ONLINE_MAIN, "online");
 }
+/*
+ * GE32's BOTS page (and its EDIT BOT): each bot's look and personality, All looks
+ * and All personalities. Host Options open it (its Bot Looks row) as Practice
+ * does (A on its Bots row); PREVIOUS goes back there. 1: it is open.
+ */
+s32 gevrOnlineOpenBotEditor(void)
+{
+    if (!s_open) onlineFolderOpenAt(ONLINE_BOTS, "bots");
+    else onlineOpenSheet(ONLINE_BOTS);
+    vr_log("bots: editor open");
+    return s_open && s_sheet == ONLINE_BOTS;
+}
+
 /* hosting online co-op (front.c: after the host's folder, back from its mission select) */
 void gevrMpFolderOpenHosting(void)
 {
@@ -639,6 +649,28 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             snprintf(info, infosize, "Shuffle and Playlist play your favorites when you host.");
             break;
         }
+        case ONLINE_BOTS:
+        {
+            /* GE32's BOTS: "Bot N: look, personality", then the rows for every bot */
+            const s32 bots = netBotEditorCount(s_back[ONLINE_BOTS] == ONLINE_PRACTICE);
+            char label[16];
+
+            for (i = 0; i < bots; i++)
+            {
+                snprintf(text, sizeof(text), "%s, %s", netBotLookName(i), netBotPersonalityOf(i));
+                snprintf(label, sizeof(label), "Bot %d:", (int)(i + 1));
+                add(rows, &n, ROW_BOT + i, label, text, 0, 1);
+            }
+            if (netBotFacesSaved() > 0) add(rows, &n, ROW_BOT_FACE, "All looks:", netBotsFaceName(), 0, 0);
+            add(rows, &n, ROW_BOT_ALLPERS, "All personalities:", netBotsPersonalityName(), 0, 0);
+            snprintf(info, infosize, "A edits a bot. The match takes them.");
+            break;
+        }
+        case ONLINE_EDITBOT:
+            add(rows, &n, ROW_EDIT_LOOK, "Look:", netBotLookName(s_editBot), 0, 0);
+            add(rows, &n, ROW_EDIT_PERS, "Personality:", netBotPersonalityOf(s_editBot), 0, 0);
+            snprintf(info, infosize, "Bot %d. Left and right change it.", (int)(s_editBot + 1));
+            break;
         case ONLINE_CHEATS:
             for (i = 0; i < 4; i++)
                 add(rows, &n, ROW_CHEAT + i, s_cheats[i].label, netPracticeCheat(s_cheats[i].bit) ? "On" : "Off", 0, 0);
@@ -1028,6 +1060,22 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
         case ROW_FACE_SEAT:
             s_faceSeat = onlineCycle(s_faceSeat, dir, 4);
             return 1;
+        case ROW_BOT_FACE:
+            if (!netBotsFaceStep(dir)) return 0;
+            vr_log("bots: all looks %s", netBotsFaceName());
+            break;
+        case ROW_BOT_ALLPERS:
+            if (!netBotsPersonalityStep(dir)) return 0;
+            vr_log("bots: all personalities %s", netBotsPersonalityName());
+            break;
+        case ROW_EDIT_LOOK:
+            if (!netBotLookStep(s_editBot, dir)) return 0;
+            vr_log("bots: bot %d look %s", (int)(s_editBot + 1), netBotLookName(s_editBot));
+            break;
+        case ROW_EDIT_PERS:
+            if (!netBotPersonalityStep(s_editBot, dir)) return 0;
+            vr_log("bots: bot %d personality %s", (int)(s_editBot + 1), netBotPersonalityOf(s_editBot));
+            break;
         case ROW_FACE_FACE:
         {
             const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
@@ -1071,6 +1119,10 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
             return 1;
         }
         default:
+            if (r->id >= ROW_BOT && r->id < ROW_BOT + 7)
+            {
+                return 0;   /* A opens its EDIT BOT */
+            }
             if (r->id >= ROW_CHEAT && r->id < ROW_CHEAT + 4)
             {
                 netPracticeToggleCheat(s_cheats[r->id - ROW_CHEAT].bit);
@@ -1299,11 +1351,16 @@ static void onlineChoose(const OnlineRow *r)
             s_sheet = ONLINE_FACE;
             break;
         case ROW_PRACTICE_CHEATS: onlineOpenSheet(ONLINE_CHEATS); break;
+        case ROW_PRACTICE + CFG_BOT_COUNT:
+            /* A on Practice's Bots: GE32's BOTS page (left and right still count them) */
+            onlineOpenSheet(ONLINE_BOTS);
+            vr_log("bots: editor open");
+            break;
         case ROW_HOST_CHEATS: onlineOpenSheet(ONLINE_HOSTCHEATS); break;
         case ROW_CUSTOM_GUNS:
         case ROW_PRACTICE_GUNS: onlineOpenSheet(ONLINE_WEAPONS); break;
         case ROW_BOT_LOOKS:
-            if (!gevrOnlineOpenBotEditor()) snprintf(s_hostNote, sizeof(s_hostNote), "Bot looks come with the bot editor.");
+            gevrOnlineOpenBotEditor();
             break;
         case ROW_HOST_START: onlineStart(NULL, 0, 0); break;
         case ROW_HOST_CODE:
@@ -1374,7 +1431,13 @@ static void onlineChoose(const OnlineRow *r)
             gevrOnlineJoinCode(s_code, r->id == ROW_WATCH);
             break;
         default:
-            if (r->id >= 0 && r->id < ROW_QUICKPLAY)
+            if (r->id >= ROW_BOT && r->id < ROW_BOT + 7)
+            {
+                s_editBot = r->id - ROW_BOT;
+                onlineOpenSheet(ONLINE_EDITBOT);
+                vr_log("bots: edit bot %d", (int)(s_editBot + 1));
+            }
+            else if (r->id >= 0 && r->id < ROW_QUICKPLAY)
             {
                 GevrOnlineGame g;
 
@@ -1948,7 +2011,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
     static const char *const titles[ONLINE_SHEETS] = { "Online Multiplayer", "Host Options", "Open Games", "Join with a Code", "Voice",
                                                        "LAN Games", "Join by Address", NULL, "Coop Campaign", "Names",
                                                        "Hosting", "Players", "Practice", "Cheats", "Face", "Head", "Outfit",
-                                                       NULL, "Favorites", "Faces", "Weapons", "Cheats" };
+                                                       NULL, "Favorites", "Faces", "Weapons", "Cheats", "Bots", "Edit Bot" };
     char heading[48];
     OnlineRow rows[ONLINE_ROWS];
     FrontOptionRow shown[ONLINE_ROWS];

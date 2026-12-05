@@ -5,6 +5,7 @@
 #include "gevr_tooltip.h"
 #include "gevr_settings_ui.h"
 #include "gevr_add_friend_ui.h"   /* a player's Add friend, as the launcher roster had it */
+#include "gevr_fit_text.h"        /* the players' names fitted to their column */
 #include <cstring>
 #include <cstdio>
 #include <initializer_list>
@@ -413,14 +414,18 @@ inline int gevrDrawPauseWindow(const GevrPauseView& model,GevrPauseUi& ui,ImText
             for(int i=0;i<model.count;i++) {
                 const auto&p=model.players[i];ImGui::TableNextRow(0,40);
                 ImGui::TableNextColumn();
+                /* the name fitted to the column, whole when it fits, else cut with "..." (owner,
+                 * 2026-12-05: "Trevelyan (B" from a fixed 14-letter cut) */
+                char shown[96];gevrFitText(shown,sizeof(shown),p.name,p.host?" *":"",ImGui::GetContentRegionAvail().x,
+                                           [](const char*s){return ImGui::CalcTextSize(s).x;});
                 /* another person's name opens their menu: friend code and Add friend (owner,
                  * 2026-11-23 "click on them and add them as a friend"; the launcher's roster had it) */
                 if(!p.bot && p.friendRelation!=GEVR_RELATION_SELF && p.slot>=0) {
-                    char label[96];snprintf(label,sizeof(label),"%.14s%s##pm%d",p.name,p.host?" *":"",p.slot);
+                    char label[112];snprintf(label,sizeof(label),"%s##pm%d",shown,p.slot);
                     if(ImGui::Selectable(label,ui.playerMenuSlot==p.slot && ImGui::IsPopupOpen("##pause-player"))){ui.playerMenuSlot=p.slot;ui.openPlayerMenu=true;}
                     if(ImGui::IsItemHovered())gevrTooltip("%s%s\nSelect for their friend code and Add friend.",p.name,p.host?" (Host)":"");
                 } else {
-                    ImGui::Text("%.14s%s",p.name,p.host?" *":"");
+                    ImGui::TextUnformatted(shown);
                     if(ImGui::IsItemHovered())gevrTooltip("%s%s",p.name,p.host?" (Host)":"");
                 }
                 ImGui::TableNextColumn();ImGui::TextUnformatted(p.character);

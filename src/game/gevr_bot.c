@@ -14,6 +14,23 @@
  * A bot's pad is 1.1 Honey's (joy.c gevrSlotPad): stick Y walks, C-left and
  * C-right strafe, Z fires, B opens doors and reloads. Its view is set
  * directly, as PD turns a simulant (bot.c botTick).
+ *
+ * Personalities (the host's pick per bot, net_core.c netBotPersonality;
+ * GE32's EDIT BOT), each PD simulant type's own code where PD has one:
+ *  - Normal: PD's GeneralSim, as above.
+ *  - Rusher: PD's KazeSim. It attacks on sight, whatever it was fetching
+ *    (bot.c: "KazeSims will attack on sight"), from KAZE's distances,
+ *    150 to 250 (botcmd.c BOTDISTCFG_KAZE).
+ *  - Sniper: PD's distances with the FarSight, 1000 to 2000
+ *    (BOTDISTCFG_FARSIGHT), whatever is in hand, and RocketSim's weapon
+ *    weighting (botinv.c: extra + 300 down for the kind it favours) given
+ *    to the long guns instead of the explosives.
+ *  - Camper: PD has none; the nearest is TurtleSim, slow (bot.c
+ *    botCalculateMaxSpeed: 3.5 against Normal's 7.6). Armed, it holds the
+ *    spot it stands on: PD's distance mode OK in sight, never Advance or
+ *    Go to, back to its spot when pushed off, turning to look round.
+ *  - Vengeful: PD's VengeSim. Its target is the player who killed it
+ *    last, seen or not (bot.c: "Attack the last player who killed the bot").
  */
 
 #include <ultra64.h>
@@ -188,6 +205,29 @@ typedef struct GevrBot {
 
 static GevrBot s_bots[MAX_PLAYER_COUNT];
 
+/* PD's aibot->lastkilledbyplayernum, for VengeSims: who killed each player last
+ * (gevrBotNoteKill, bondview2.c's kill), -1 none; a stage's start forgets */
+static s8 s_killedby[MAX_PLAYER_COUNT];
+
+/* Per personality (gevr_bot.c's header): the camper's spot, and each bot's
+ * reckoning for the log (gevrBotPersonalityLog) */
+typedef struct GevrBotHold {
+    s32 camped;             /* a camper: its spot is set */
+    coord3d camp;           /* where it holds */
+    s32 log60;              /* to the next log line */
+    f32 farthest;           /* a camper: the farthest it went from its spot, this stretch */
+    f32 distsum;            /* the distance to its target in sight, summed over the ticks */
+    s32 distn;
+    f32 firstdist;          /* the stretch's first and last distance to a target in sight */
+    f32 lastdist;
+    s32 chased;             /* a vengeful bot: ticks its target was its killer, this stretch */
+    coord3d lastpos;        /* where it stood the tick before, */
+    s32 lasttarget;         /* and the target it had in sight then (-1 none) */
+    f32 toward, away;       /* its own steps toward and away from a target in sight 300 to 1000 off */
+} GevrBotHold;
+
+static GevrBotHold s_hold[MAX_PLAYER_COUNT];
+
 /* A stage loaded: the bots start over (their pickups and routes were the last stage's) */
 static PropRecord *s_blockdoor[MAX_PLAYER_COUNT];   /* below: the door each player's moves last ran into */
 static u32 s_blockdoorframe[MAX_PLAYER_COUNT];
@@ -195,6 +235,9 @@ static u32 s_blockdoorframe[MAX_PLAYER_COUNT];
 void gevrBotStageLoaded(void)
 {
     memset(s_bots, 0, sizeof(s_bots));
+    memset(s_killedby, -1, sizeof(s_killedby));
+    memset(s_hold, 0, sizeof(s_hold));
+    for (s32 i = 0; i < MAX_PLAYER_COUNT; i++) s_hold[i].lasttarget = -1;
     memset(s_blockdoor, 0, sizeof(s_blockdoor));
     gevrBotNavForget();
 }
@@ -462,6 +505,16 @@ static s32 gevrBotFoe(s32 slot, s32 other)
     return op != NULL && op->prop != NULL && op->prop->stan != NULL && !op->bonddead;
 }
 
+/* bondview2.c, a player killed another (the owner of the dead one counts it, so the
+ * host for its bots): PD's lastkilledbyplayernum */
+void gevrBotNoteKill(s32 killer, s32 victim)
+{
+    if (victim >= 0 && victim < MAX_PLAYER_COUNT)
+    {
+        s_killedby[victim] = (s8)(killer >= 0 && killer < MAX_PLAYER_COUNT && killer != victim ? killer : -1);
+    }
+}
+
 /*
  * Line of sight, as a guard sees Bond (chraction.c chrCanSeeBond): the
  * floor walks unbroken from eye to eye, past no door, object or opaque
@@ -592,6 +645,12 @@ static void gevrBotChooseTarget(s32 slot, struct player *pl, GevrBot *bot, s32 d
     {
         bot->target = -1;
     }
+    if (netBotPersonality(slot) == NET_PERS_VENGEFUL && gevrBotFoe(slot, s_killedby[slot]))
+    {
+        /* VengeSim: the last player who killed it, whoever else is in sight */
+        gevrBotSetTarget(bot, s_killedby[slot]);
+        return;
+    }
     if (bot->target >= 0 && bot->insight[bot->target])
     {
         gevrBotSetTarget(bot, bot->target);
@@ -619,6 +678,33 @@ static const GevrBotWeapon *gevrBotWeaponPref(s32 item)
     static const GevrBotWeapon none = { 0, BOT_DISTCFG_DEFAULT, 0 };
 
     return item >= 0 && item <= ITEM_REMOTEMINE ? &s_weapons[item] : &none;
+}
+
+/*
+ * The score the bot gives a gun: PD's table's, but a sniper weights the long
+ * guns as PD's RocketSim weights the explosives (botinv.c: the favourite
+ * extra + 300 and down, extra 100 for Meat and 50 for Easy): the sniper
+ * rifle, then the rifles.
+ */
+static s32 gevrBotWeaponScore(s32 slot, s32 item)
+{
+    const s32 score = gevrBotWeaponPref(item)->score;
+
+    if (score > 0 && netBotPersonality(slot) == NET_PERS_SNIPER)
+    {
+        const s32 diff = gevrNetBotDifficulty();
+        const s32 extra = diff == NET_BOT_MEAT ? 100 : diff == NET_BOT_EASY ? 50 : 0;
+
+        switch (item)
+        {
+            case ITEM_SNIPERRIFLE: return extra + 300;
+            case ITEM_M16:         return extra + 299;
+            case ITEM_AK47:        return extra + 280;
+            case ITEM_FNP90:       return extra + 279;
+            default: break;
+        }
+    }
+    return score;
 }
 
 /* The ammo the bot has for a gun: what is loaded and what is carried (none for fists and knives) */
@@ -655,7 +741,7 @@ static s32 gevrBotThrowsKnife(struct player *pl, GevrBot *bot)
  * gun it has with ammo, swapped in the game's own way (the draw animation
  * plays), not again for a second.
  */
-static void gevrBotChooseWeapon(struct player *pl, GevrBot *bot)
+static void gevrBotChooseWeapon(s32 slot, struct player *pl, GevrBot *bot)
 {
     s32 best = ITEM_UNARMED;
     s32 item;
@@ -669,7 +755,7 @@ static void gevrBotChooseWeapon(struct player *pl, GevrBot *bot)
 
     for (item = ITEM_FIST; item <= ITEM_REMOTEMINE; item++)
     {
-        if (s_weapons[item].score == 0 || s_weapons[item].score <= s_weapons[best].score)
+        if (s_weapons[item].score == 0 || gevrBotWeaponScore(slot, item) <= gevrBotWeaponScore(slot, best))
         {
             continue;
         }
@@ -775,7 +861,7 @@ static void gevrBotReload(s32 slot, struct player *pl, GevrBot *bot, OSContPad *
  * what the bot has, or, when it is short of ammo (PD's criticalammopri) or
  * hurt, an ammo crate or body armour; ANY when it has nothing else to do.
  */
-static PropRecord *gevrBotFindPickup(struct player *pl, GevrBot *bot, s32 any)
+static PropRecord *gevrBotFindPickup(s32 slot, struct player *pl, GevrBot *bot, s32 any)
 {
     const GevrBotWeapon *have = gevrBotWeaponPref(bot->weapon);
     s32 short_of_ammo = have->critical > 0 && gevrBotAmmo(pl, bot->weapon) <= have->critical;
@@ -799,7 +885,7 @@ static PropRecord *gevrBotFindPickup(struct player *pl, GevrBot *bot, s32 any)
         {
             s32 item = prop->weapon->weaponnum;
 
-            wanted = gevrBotWeaponPref(item)->score > have->score || any ||
+            wanted = gevrBotWeaponScore(slot, item) > gevrBotWeaponScore(slot, bot->weapon) || any ||
                      (short_of_ammo && item == bot->weapon);
         }
         else if (prop->type == PROP_TYPE_OBJ && prop->obj != NULL)
@@ -906,10 +992,16 @@ static void gevrBotFlee(s32 slot, struct player *pl, GevrBot *bot)
     }
 }
 
-/* PD's botcmdTickDistMode (botcmd.c), the distances by the gun in hand */
-static s32 gevrBotDistMode(struct player *pl, GevrBot *bot, s32 diff)
+/* PD's botcmdTickDistMode (botcmd.c), the distances by the gun in hand; a
+ * KazeSim's by its own (BOTDISTCFG_KAZE), a sniper's the FarSight's */
+static s32 gevrBotDistMode(s32 slot, struct player *pl, GevrBot *bot, s32 diff)
 {
-    const f32 *limits = s_distconfigs[gevrBotThrowsKnife(pl, bot) ? BOT_DISTCFG_DEFAULT
+    static const f32 kaze[2] = { 150, 250 };
+    static const f32 farsight[2] = { 1000, 2000 };
+    const s32 personality = netBotPersonality(slot);
+    const f32 *limits = personality == NET_PERS_RUSHER ? kaze
+                      : personality == NET_PERS_SNIPER && bot->weapon > ITEM_THROWKNIFE ? farsight
+                      : s_distconfigs[gevrBotThrowsKnife(pl, bot) ? BOT_DISTCFG_DEFAULT
                                                                   : gevrBotWeaponPref(bot->weapon)->distconfig];
     f32 mindist = limits[0];
     f32 maxdist = limits[1];
@@ -1259,6 +1351,136 @@ static void gevrBotWalkFighting(s32 slot, struct player *pl, GevrBot *bot, OSCon
     }
 }
 
+/*
+ * A camper (TurtleSim's pace, PD's distance mode OK held): armed, the spot it
+ * stands on is its own until it dies; it fetches nothing more unless its gun
+ * runs dry. Whether it is camping now: armed, with nothing else to fetch.
+ */
+static s32 gevrBotCamping(s32 slot, struct player *pl, GevrBot *bot)
+{
+    GevrBotHold *h = &s_hold[slot];
+
+    if (netBotPersonality(slot) != NET_PERS_CAMPER || bot->weapon <= ITEM_FIST)
+    {
+        h->camped = FALSE;
+        return FALSE;
+    }
+    if (!h->camped && bot->gotoprop == NULL)
+    {
+        h->camped = TRUE;
+        h->camp = pl->prop->pos;
+        h->farthest = 0.0f;
+        sysLogPrintf(1, "bots: slot %d camper: holds %.0f %.0f", slot, h->camp.x, h->camp.z);
+    }
+    return h->camped;
+}
+
+static void gevrBotCamp(s32 slot, struct player *pl, GevrBot *bot, OSContPad *pad, s32 diff)
+{
+    GevrBotHold *h = &s_hold[slot];
+    f32 dx = h->camp.x - pl->prop->pos.x;
+    f32 dz = h->camp.z - pl->prop->pos.z;
+    f32 off = sqrtf(dx * dx + dz * dz);
+
+    bot->distmode = BOT_DIST_OK;
+    bot->route.count = 0;
+    if (bot->target >= 0 && bot->targetinsight)
+    {
+        /* in sight: face it and fire, as Normal does in mode OK */
+        struct player *op = g_playerPointers[bot->target];
+        f32 ddx = op->prop->pos.x - pl->prop->pos.x;
+        f32 ddz = op->prop->pos.z - pl->prop->pos.z;
+        f32 dy = (op->prop->pos.y - 30.0f) - pl->prop->pos.y;
+        f32 flat = sqrtf(ddx * ddx + ddz * ddz);
+        f32 heading = gevrBotHeading(&pl->prop->pos, &op->prop->pos) + bot->extraangle * (180.0f / M_PI_F);
+        f32 turn = gevrBotTurnTo(bot, heading, BOT_TURN_PER_TICK);
+
+        bot->verta = gevrBotWrap(atan2f(dy, flat > 1.0f ? flat : 1.0f) * (180.0f / M_PI_F));
+        if (bot->shootdelaytimer60 >= s_difficulties[diff].shootdelay && turn < 45.0f && turn > -45.0f &&
+            gevrBotCanFire(pl, bot))
+        {
+            pad->button |= Z_TRIG;
+        }
+    }
+    else
+    {
+        /* nothing in sight: look round, a quarter turn every two seconds */
+        if ((bot->frame60 / 120) % 2 == 0) gevrBotTurnTo(bot, bot->theta + 30.0f, BOT_TURN_PER_TICK * 0.5f);
+        bot->verta *= 0.9f;
+    }
+    if (off > 60.0f)
+    {
+        /* pushed off its spot: back, at TurtleSim's pace (3.5 of Normal's 7.6) */
+        gevrBotMoveToward(pl, bot, &h->camp, pad);
+        pad->stick_y = (s8)(pad->stick_y * 35 / 76);
+    }
+    if (off > h->farthest) h->farthest = off;
+}
+
+/*
+ * Every five seconds a line per bot of how its personality played (the
+ * play test reads them): a camper's farthest from its spot, the distance to
+ * a target in sight at the stretch's start and end and on average, the bot's
+ * own steps toward and away from a target in sight between 300 and 1000 off
+ * (past a rusher's 250, short of a sniper's 1000: the one closes, the other
+ * backs off; its own steps, not the target's), and a vengeful bot's killer
+ * and the ticks it went after them.
+ */
+static void gevrBotPersonalityLog(s32 slot, struct player *pl, GevrBot *bot)
+{
+    GevrBotHold *h = &s_hold[slot];
+    const s32 personality = netBotPersonality(slot);
+
+    if (bot->target >= 0 && bot->targetinsight && g_playerPointers[bot->target] != NULL &&
+        g_playerPointers[bot->target]->prop != NULL)
+    {
+        const f32 d = bot->distance[bot->target];
+        const coord3d *at = &g_playerPointers[bot->target]->prop->pos;
+
+        if (h->distn == 0) h->firstdist = d;
+        h->lastdist = d;
+        h->distsum += d;
+        h->distn++;
+        if (h->lasttarget == bot->target && d >= 300.0f && d <= 1000.0f)
+        {
+            const f32 tx = at->x - pl->prop->pos.x;
+            const f32 tz = at->z - pl->prop->pos.z;
+            const f32 len = sqrtf(tx * tx + tz * tz);
+            const f32 step = len > 0.0f ? ((pl->prop->pos.x - h->lastpos.x) * tx + (pl->prop->pos.z - h->lastpos.z) * tz) / len : 0.0f;
+
+            /* a respawn's jump is no step */
+            if (step > 0.0f && step < 100.0f) h->toward += step;
+            if (step < 0.0f && step > -100.0f) h->away -= step;
+        }
+        h->lasttarget = bot->target;
+    }
+    else
+    {
+        h->lasttarget = -1;
+    }
+    h->lastpos = pl->prop->pos;
+    if (personality == NET_PERS_VENGEFUL && bot->target >= 0 && bot->target == s_killedby[slot]) h->chased++;
+    h->log60 -= g_ClockTimer;
+    if (h->log60 > 0)
+    {
+        return;
+    }
+    h->log60 = 60 * 5;
+    if (personality != NET_PERS_NORMAL)
+    {
+        sysLogPrintf(1, "bots: slot %d %s: camped %d, farthest %.0f; target %d, in sight %d ticks at %.0f to %.0f, mean %.0f; toward %.0f, away %.0f; killed by %d, after them %d ticks",
+                     slot, netBotPersonalityName(personality), h->camped, h->farthest, bot->target, h->distn,
+                     h->firstdist, h->lastdist, h->distn > 0 ? h->distsum / h->distn : 0.0f, h->toward, h->away,
+                     s_killedby[slot], h->chased);
+    }
+    h->toward = 0.0f;
+    h->away = 0.0f;
+    h->farthest = 0.0f;
+    h->distsum = 0.0f;
+    h->distn = 0;
+    h->chased = 0;
+}
+
 static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *pad)
 {
     s32 diff = gevrNetBotDifficulty();
@@ -1274,7 +1496,7 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
     gevrBotChooseTarget(slot, pl, bot, diff);
     if (slot != netCatchOddjob())   /* Catch Oddjob's Oddjob stays unarmed (gevr_catch.c) */
     {
-        gevrBotChooseWeapon(pl, bot);
+        gevrBotChooseWeapon(slot, pl, bot);
         gevrBotReload(slot, pl, bot, pad);
     }
 
@@ -1433,9 +1655,11 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
         bot->gotoprop = NULL;
         bot->route.count = 0;
     }
-    if (bot->gotoprop == NULL && (bot->target < 0 || !bot->targetinsight || bot->weapon <= ITEM_FIST))
+    if (bot->gotoprop == NULL && (bot->target < 0 || !bot->targetinsight ||
+                                  (bot->weapon <= ITEM_FIST && netBotPersonality(slot) != NET_PERS_RUSHER)) &&
+        !gevrBotCamping(slot, pl, bot))
     {
-        PropRecord *pickup = gevrBotFindPickup(pl, bot, bot->target < 0);
+        PropRecord *pickup = gevrBotFindPickup(slot, pl, bot, bot->target < 0);
 
         if (pickup != NULL && gevrBotNavPlan(&bot->route, pl->prop->stan, &pl->prop->pos, pickup->stan, &pickup->pos))
         {
@@ -1448,7 +1672,9 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
     if (bot->gotoprop != NULL)
     {
         bot->gotottl60 -= g_ClockTimer;
-        if (bot->gotoprop != prize && bot->target >= 0 && bot->targetinsight && bot->weapon > ITEM_FIST)
+        /* a KazeSim attacks on sight, armed or not (bot.c botTickUnpaused) */
+        if (bot->gotoprop != prize && bot->target >= 0 && bot->targetinsight &&
+            (bot->weapon > ITEM_FIST || netBotPersonality(slot) == NET_PERS_RUSHER))
         {
             bot->gotoprop = NULL;
             bot->route.count = 0;
@@ -1463,10 +1689,14 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
             bot->gotoprop = NULL;
         }
     }
+    else if (gevrBotCamping(slot, pl, bot))
+    {
+        gevrBotCamp(slot, pl, bot, pad, diff);
+    }
     else if (bot->target >= 0)
     {
         struct player *op = g_playerPointers[bot->target];
-        s32 mode = gevrBotDistMode(pl, bot, diff);
+        s32 mode = gevrBotDistMode(slot, pl, bot, diff);
 
         if (bot->targetinsight)
         {
@@ -1534,6 +1764,7 @@ static void gevrBotThink(s32 slot, struct player *pl, GevrBot *bot, OSContPad *p
     }
     gevrBotAvoidPlayers(slot, pl, bot, pad);
     gevrBotUnstick(slot, pl, bot, pad);
+    gevrBotPersonalityLog(slot, pl, bot);
     /* PD's speedtheta: the turn, radians a tick, scaled as bot.c scales it */
     bot->speedtheta = gevrBotWrap(bot->theta - oldtheta) * (M_PI_F / 180.0f) / (g_ClockTimer > 0 ? g_ClockTimer : 1) * 16.236389160156f;
 }
@@ -1582,6 +1813,7 @@ s32 gevrBotTickBegin(s32 slot)
     {
         /* PD's simulant fades out and is back after 90 ticks (chraction.c chrTickDead) */
         bot->deadticks += g_ClockTimer;
+        s_hold[slot].camped = FALSE;   /* a camper finds a new spot where it comes back */
         if (bot->deadticks >= 90)
         {
             gevrBotRespawn();

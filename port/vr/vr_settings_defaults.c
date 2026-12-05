@@ -82,6 +82,9 @@ int VrMpFunFlags = 0, VrMpGunSize = 0;
 int VrPracticeCheats = 0;   /* the Practice page's Cheats (net_rules.h NET_PRACTICE_CHEATS) */
 int VrMpMaxPlayers = 4;
 int VrMpBotMode = 0, VrMpBotCount = 3, VrMpBotDifficulty = 2;   /* off; three bots at Normal when on */
+int VrMpBotFace = 0;   /* Bots' face: their own characters (net_core.c netHostSetBotsFace) */
+int VrMpBotPersonality = 0;   /* All personalities: Normal (net_core.c netBotPersonality) */
+int VrMpBotLook[7] = { 0 }, VrMpBotPers[7] = { 0 };   /* each bot as All looks and All personalities say */
 int VrDetailedGuns = 1;     /* guards and other players hold the first-person gun models (gevr_heldgun.c) */
 int VrGexGuns = 0;          /* GoldenEye X's first-person models: guns, items, hands and the watch arm, on the
                                screen and in the headset (gevr_gexmodel.c, gun.c); off, as the original */

@@ -22,6 +22,20 @@ int netTakeJoinedInProgress(int *watching, int *over);   /* the joiner, once: ca
 int netHostValue(int field);
 int netHostStep(int field, int dir);
 int gevrNetConfigGet(int field);
+/* Bot personalities (GE32's EDIT BOT; gevr_bot.c's header has each one's PD simulant) */
+enum { NET_PERS_NORMAL, NET_PERS_CAMPER, NET_PERS_SNIPER, NET_PERS_RUSHER, NET_PERS_VENGEFUL, NET_PERS_COUNT };
+int netBotPersonality(int slot);              /* the host's bot's, else Normal */
+const char *netBotPersonalityName(int personality);
+/* The bot editor (gevr_online.c's BOTS and EDIT BOT pages): bot n (0-based, the
+ * bots' order) and All looks / All personalities. Names; steps (whether it changed:
+ * the caller saves the settings). A hosted match takes a change at once. */
+int netBotEditorCount(int practice);
+const char *netBotLookName(int n);
+const char *netBotPersonalityOf(int n);
+int netBotLookStep(int n, int dir);
+int netBotPersonalityStep(int n, int dir);
+const char *netBotsPersonalityName(void);
+int netBotsPersonalityStep(int dir);
 /* The round's music choice (NET_MUSIC_*) and its track in GoldenEye's pool, -1 the level's own (gevr_mpmusic.c) */
 int netActiveMusic(void);
 int netActiveMusicTrack(void);
@@ -74,6 +88,12 @@ int netWarmupSettingsPending(void);  /* the host's changes wait for a reload int
 void netLobbySetHandicapSlot(int slot, int value);   /* a local seat's own (the host's seat: the host's) */
 void netHostSetSlotHandicap(int slot, int value);    /* the host: anyone's */
 int netHostSetBotCharacter(int slot, int chr_id);    /* the host: a bot's character (#397) */
+int netHostSetBotFace(int slot, int face);           /* the host: a bot in a saved face (gevr_photo.h gevrFace*) */
+int netHostSetBotsFace(int face);                    /* Bots' face: every bot in face, or -1 their own characters */
+int netBotFaceOf(int slot);                          /* the saved face the host put on a bot, or -1 */
+int netBotFacesSaved(void);                          /* Bot Looks: the saved faces there are (a server: none) */
+const char *netBotsFaceName(void);                   /* ... the choice's name */
+int netBotsFaceStep(int dir);                        /* ... a step through them: whether it changed */
 /* a player's WATCH NEXT ROUND (docs/spectator.md): whether the slot may ask, whether
  * it has (the host's answer, with the lobby), and a local seat's ask */
 int netSlotMayWatch(int slot);

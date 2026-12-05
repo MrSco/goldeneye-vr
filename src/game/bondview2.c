@@ -1210,6 +1210,25 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: down: %d", gevrCoopGoDown());
             continue;
         }
+        /* "kill V K": player V takes a killing shot from player K, through the
+         * game's own damage (record_damage_kills: the kill counts, the drop, the
+         * respawn), so a test knows a Vengeful bot's killer (gevr_bot.c) */
+        if (strcasecmp(word, "kill") == 0)
+        {
+            s32 victim, killer;
+
+            if (fscanf(fp, "%d %d", &victim, &killer) == 2 && victim >= 0 && victim < getPlayerCount() &&
+                killer >= 0 && killer < getPlayerCount() && g_playerPointers[victim] != NULL)
+            {
+                const s32 was = get_cur_playernum();
+
+                set_cur_player(victim);
+                record_damage_kills(1000.0f, 0.0f, 1.0f, killer, FALSE);
+                sysLogPrintf(LOG_NOTE, "cheathook: kill %d by %d: dead %d", victim, killer, g_CurrentPlayer->bonddead);
+                set_cur_player(was);
+            }
+            continue;
+        }
         /* "spawn<N>": N guards (6 if none) standing in rows in front of Bond, a
          * guard of the level's body and head, so kill<R> leaves the pile where
          * he looks */
@@ -2239,16 +2258,19 @@ static void gevrWarpProbe(s32 inlevel)
     {
         word[0] = 0;
     }
-    if (strcmp(word, "slot") == 0 && fscanf(fp, "%d %f", &model, &reach) != 2)
+    if ((strcmp(word, "slot") == 0 || strcmp(word, "front") == 0) && fscanf(fp, "%d %f", &model, &reach) != 2)
     {
         word[0] = 0;
     }
     fclose(fp);
     unlink(path);
-    if (strcmp(word, "slot") == 0)
+    if (strcmp(word, "slot") == 0 || strcmp(word, "front") == 0)
     {
-        /* "slot N reach": that far behind player N (a bot too), facing their back (test_ctf_play.py) */
+        /* "slot N reach": that far behind player N (a bot too), facing their back (test_ctf_play.py);
+         * "front N reach": that far in front, facing their face, in one step (test_bot_face_play.py:
+         * a bot walks on while a second warp waits for the first) */
         struct player *them = model >= 0 && model < MAX_PLAYER_COUNT ? g_playerPointers[model] : NULL;
+        const f32 side = strcmp(word, "front") == 0 ? -1.0f : 1.0f;
         f32 theta;
 
         if (them == NULL || them->prop == NULL || them == g_CurrentPlayer)
@@ -2258,11 +2280,11 @@ static void gevrWarpProbe(s32 inlevel)
         }
         theta = them->vv_theta * (M_PI_F / 180.0f);   /* ahead is (-sin, cos): gevr_catch.c gevrHudDirection */
         dish = them->prop->pos;
-        dish.x += sinf(theta) * reach;
-        dish.z -= cosf(theta) * reach;
-        at = them->vv_theta;
-        sysLogPrintf(LOG_NOTE, "warphook: slot %d at %.0f %.0f %.0f facing %.1f", model, them->prop->pos.x,
-                     them->prop->pos.y, them->prop->pos.z, them->vv_theta);
+        dish.x += sinf(theta) * reach * side;
+        dish.z -= cosf(theta) * reach * side;
+        at = side > 0.0f ? them->vv_theta : them->vv_theta >= 180.0f ? them->vv_theta - 180.0f : them->vv_theta + 180.0f;
+        sysLogPrintf(LOG_NOTE, "warphook: %s %d at %.0f %.0f %.0f facing %.1f", side > 0.0f ? "slot" : "front of slot", model,
+                     them->prop->pos.x, them->prop->pos.y, them->prop->pos.z, them->vv_theta);
         strcpy(word, "at");
     }
     if (strcmp(word, "sevdish") == 0)
@@ -25538,8 +25560,10 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
                                              g_playerPlayerData[playerid].gevr_score_bank, g_playerPlayerData[sp2C].gevr_score_bank);
                                 {
                                     extern void gevrCatchNoteKill(s32 killer, s32 victim);   /* gevr_catch.c: who caught Oddjob */
+                                    extern void gevrBotNoteKill(s32 killer, s32 victim);     /* gevr_bot.c: a VengeSim's killer */
 
                                     gevrCatchNoteKill(playerid, sp2C);
+                                    gevrBotNoteKill(playerid, sp2C);
                                 }
                                 {
                                     /* the owner names its killer in its state (net_rules.h netDeadCode) */
