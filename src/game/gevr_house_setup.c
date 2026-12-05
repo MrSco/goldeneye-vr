@@ -30,7 +30,7 @@
 #include "othermodemicrocode.h"
 #include "random.h"
 #include "glass.h"
-#include "propobj.h"   /* sub_GAME_7F0A1DA0, the glass shatter */
+#include "propobj.h"   /* sub_GAME_7F0A1DA0, the window's shatter: undeclared, its floats went as doubles */
 #include "player.h"    /* get_cur_playernum */
 
 static s32 s_firstPad = -1, s_firstWay = -1, s_count;
