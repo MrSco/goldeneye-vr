@@ -691,6 +691,10 @@ On the owner's scan with its stairs: 43 pads, 64 links, 1 link between the floor
   where the rooms meet.
 - Not yet checked on the headset.
 
+**Breach blasts:** a just-blown breach's pad takes no guard while its blast burns
+(`g_ExplosionTypes[EXPLOSION_MEDIUM2].duration` ticks). Before this, one that came in on it
+as it blew died in the blast (`test_house_horde`: the alive count never falls).
+
 ### Step 7 progress (2026-12-04)
 
 **The Diorama's figures go into the room's house** (`gevr_house_figures.c`):

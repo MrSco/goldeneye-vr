@@ -645,6 +645,10 @@ void gevrHouseGuardCameIn(s32 pad)
 /* ---- breaches (gevr_house_breach.h): the walls the guards blow their way through ---- */
 
 static unsigned s_occBreachRevision;
+/* the ticks each just-blown breach's blast still burns: its pad takes no guard till then (one
+ * that came in on it died in the blast) */
+static s16 s_blastTicks[GEVR_HOUSE_MAX_OPENINGS];
+extern s_explosiontype g_ExplosionTypes[];
 
 /* the see-through surfaces again, less the breaches blown open; the old list goes a few
  * ticks later */
@@ -700,6 +704,7 @@ static void houseBreachBlast(s32 opening)
     gevrHouseOpeningFrame(h, opening, mid, out);
     pad = houseOpeningPad(opening);
     sysLogPrintf(LOG_NOTE, "house: breach (opening %d) blown open in room %d at %.2f %.2f", opening, o->room, mid[0], mid[2]);
+    s_blastTicks[opening] = g_ExplosionTypes[EXPLOSION_MEDIUM2].duration;
     if (pad >= 0 && netIsHost()) {
         PadRecord *pr = &g_CurrentSetup.pads[s_firstPad + pad];
         coord3d pos;
@@ -735,6 +740,10 @@ static void houseBreachTick(s32 ticks)
     s32 i;
     for (i = 0; i < 4; i++)
         if ((s_occOld[i].dl || s_occOld[i].ray) && (s_occOld[i].ticks -= ticks) <= 0) houseOccOldFree(&s_occOld[i]);
+    for (i = 0; i < count; i++) {
+        const s32 opening = gevrHouseLevelBreachOpening(i);
+        if (opening >= 0 && s_blastTicks[opening] > 0) s_blastTicks[opening] = (s16)(s_blastTicks[opening] > ticks ? s_blastTicks[opening] - ticks : 0);
+    }
     if (count > 0 && (gevrHouseRoundLive() || getenv("GEVR_HOUSE_BREACHES"))) {
         s32 active = 0;
         const u32 wave = gevrHordeWaveNow(&active);
@@ -760,7 +769,8 @@ s32 gevrHouseSpawnPadShut(s32 pad)
     const GevrHousePads *hp = gevrHouseLevelPads();
     const s32 i = pad - s_firstPad;
     if (!hp || s_firstPad < 0 || i < 0 || i >= s_count || i >= hp->count) return 0;
-    return hp->pads[i].opening >= 0 && gevrHouseLevelOpeningClosed(hp->pads[i].opening);
+    return hp->pads[i].opening >= 0 && (gevrHouseLevelOpeningClosed(hp->pads[i].opening)
+                                        || (hp->pads[i].opening < GEVR_HOUSE_MAX_OPENINGS && s_blastTicks[hp->pads[i].opening] > 0));
 }
 
 s32 gevrHouseHidesProp(PropRecord *prop)
@@ -856,6 +866,7 @@ void gevrHouseSetupLevel(void)
         sysLogPrintf(LOG_NOTE, "house: breach %d on pad %d", i, s_firstPad + houseOpeningPad(gevrHouseLevelBreachOpening(i)));
     if (gevrHouseRoundLive() || getenv("GEVR_HOUSE_HOLES")) houseBuildOccluders();
     s_occBreachRevision = gevrHouseLevelBreachRevision();
+    memset(s_blastTicks, 0, sizeof(s_blastTicks));
     gevrHouseSliceSetup();
 }
 
