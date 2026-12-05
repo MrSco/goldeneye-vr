@@ -55,6 +55,7 @@ static const char *g_Tokens[35];
 /* TOKENS */
 static u32 g_CurentMaMallocValue, allocated, room_bytes;
 static s32 g_StageNum, g_DebugAndUpdateStageFlag = 1, players, coop;
+void gevrMrStageReset(void) {}   /* chr.c: the Diorama's plucked figures forgotten */
 static void *g_BgPortals;
 static char buffer[8 * 1024 * 1024];
 static const char *override;

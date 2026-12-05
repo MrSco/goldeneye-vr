@@ -57,6 +57,7 @@ struct player *g_CurrentPlayer = &player;
 struct player *g_playerPointers[MAX_PLAYER_COUNT];
 static s32 g_PlayerTickExplodeCreatePosition, g_PlayerInvincible;
 static s32 g_gevrNetExplosionRx;
+static s32 g_gevrExplosionHarmless;   /* explosion.c: a blast to see, not to hurt (S&D's bomb) */
 static ObjectRecord *g_gevrExplodingObj;
 s_explosiontype g_ExplosionTypes[32];
 static int created, last_owner, guard_explosive, guard_blast;
