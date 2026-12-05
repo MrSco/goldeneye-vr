@@ -9,7 +9,8 @@ the hidden PC build with a player's pad and pointer, as Bond (MpChr=0) with no l
      It stands as GE32's: head to hips, cut by the screen's foot (owner,
      2026-12-04: ours floated in a box above the info line), and settled it
      never bobs (the idle's every loop dropped it a hip's height for two
-     frames: "face: preview root jumped");
+     frames: "face: preview root jumped"). Its rows have no numbers and it stands
+     three quarters turned, arms at its sides (GE32's, owner 2026-12-04);
   b. Head opens the head grid, its first tile the Custom one, drawn with
      GoldenEye's "?" until a photo is set (owner, 2026-12-04), its cursor on the second tile (the pointer,
      left where the Head row was, points at it); two right, one down and A
@@ -57,6 +58,7 @@ PREVIEW = (311, 150, 492, 358)                     # gevr_online.c LOOK_BOX_*: 0
 FOOT = (311, 345, 492, 360)                        # its last lines: the screen's foot
 LABEL, MORE, PREVIOUS_TAB = (140, 316, 290, 334), (410, 316, 485, 334), (505, 255, 522, 335)
 INFO = (138, 306, 305, 336)                        # FACE's info line, on the left beside the figure
+NUMBERS = (154, 130, 166, 255)                     # where a numbered page's rows have the gap after "1."
 
 
 def dark(path, box):
@@ -108,6 +110,10 @@ def main():
     check('a. the preview loads Bond as himself', bond[1] >= 0, f'{previews}')
     check('a. it draws the figure', dark(shots['face'], PREVIEW) > 0.05, f'{dark(shots["face"], PREVIEW):.3f} dark')
     check('a. cut by the screen\'s foot, as GE32\'s', dark(shots['face'], FOOT) > 0.3, f'{dark(shots["face"], FOOT):.3f} dark')
+    # GE32's FACE rows have no numbers (owner, 2026-12-04): the labels start where the numbers
+    # stood, so the gap a numbered page has after them holds letters (numbered: 0.001)
+    check('a. its rows have no numbers, as GE32\'s', dark(shots['face'], NUMBERS) > 0.02,
+          f'{dark(shots["face"], NUMBERS):.3f} dark where the numbers end')
     check('a. settled, it never bobs', 'face: preview root jumped' not in gevr,
           [l for l in gevr.splitlines() if 'root jumped' in l][:2])
     # the box is the paper's 0xD4..0x17A: x 402 in the window's 4:3 middle (480 of 640 wide)

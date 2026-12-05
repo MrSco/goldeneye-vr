@@ -466,10 +466,11 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 add(rows, &n, ROW_FACE_REMOVE, "Remove photos", "", 0, 0);
             /* last, the rows above keep their places */
             add(rows, &n, ROW_FACE_OTHERS, "Others' faces:", VrOthersFaces ? "Show" : "Hide", 0, 0);
-            /* no hint (GE32's page has none): what happened, beside the figure */
+            /* what happened, else the controls (GE32's page has no hint; ours keeps it,
+             * on the left beside the figure, owner 2026-12-04) */
             snprintf(info, infosize, "%s", s_photoPick ? "Choose a picture in the window that opened."
                                           : s_photoNote[0] ? s_photoNote
-                                          : ownHead ? "This outfit has its own head." : "");
+                                          : ownHead ? "This outfit has its own head." : "A: choose.  L, R or drag: turn.");
             break;
         }
         case ONLINE_PHOTO:
@@ -1341,6 +1342,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         frontLookPreviewPhotos(VrMpHead[seat] == 0 && !gevrLookOutfitHasHead(VrMpOutfit[seat]) ? seat : -1);
         DL = frontLookPreviewDraw(DL, body, head, LOOK_BOX_LEFT, viGetY() - LOOK_BOX_HEIGHT, LOOK_BOX_RIGHT, viGetY());
         frontFolderInfoBefore(LOOK_BOX_LEFT - 6);   /* the info line on the left, clear of it */
+        frontFolderUnnumbered();                    /* GE32's FACE rows have no numbers */
     }
     else frontLookPreviewFree();
     if (s_sheet == ONLINE_PHOTO) DL = frontPhotoLineupDraw(DL, 0xF0, 0x6E, 0x17C, 0xFA, s_photoHalf);
