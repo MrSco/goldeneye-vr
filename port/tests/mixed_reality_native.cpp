@@ -28,6 +28,8 @@ int vr_passthrough_supported(void) { return s_passthrough; }
 static int s_houseRound = 0;
 int gevrHouseRoundLive(void) { return s_houseRound; }
 int gevrHouseLevelLoaded(void) { return s_houseRound; }
+/* the figures' house (step 7): none here, so no Bond plays in the room */
+void gevrHouseLevelFromPlay(const float play[3], float house[3]) { house[0] = play[0]; house[1] = play[1]; house[2] = play[2]; }
 int vr_headset_class(void) { return s_hmdClass; }
 int gevrVrGripPosePlay(int hand, float pos[3], float quat[4]) {
     if (!s_gripValid || hand < 0 || hand > 1) return 0;

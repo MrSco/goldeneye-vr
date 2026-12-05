@@ -646,6 +646,45 @@ player's floor (the owner's fallback). Joining floors needs a ramp the tiles can
 - a rule from the heightfield (cells at a height other than the room's floor, a run of treads
   between two floors) rather than a table per house.
 
+### Step 7 progress (2026-12-04)
+
+**The Diorama's figures go into the room's house** (`gevr_house_figures.c`):
+- In a solo Diorama round (not online, not Horde), the level loads with the player's own scan at
+  the figures' scale: `GevrHouseStanPlace.cm` is 600 world cm a real metre
+  (`GEVR_HOUSE_FIGURE_CM`), so a 180 cm guard stands 30 cm tall on the real floor. A house
+  round is still life size (`cm` 100).
+- A guard let go over the real floor lands as his own level chr: the game's teleport
+  (chrai.c's `AI_TRYTeleportingChrToPad` recipe) puts him on the house tile under the drop, and
+  from there `chrTick` runs his own AI. He sees Bond, shoots, takes cover and dies with
+  the level's rules. There is no room-only AI for him.
+- `vr_mr.cpp` keeps his slot as a *real* actor: it draws him with the pose the game gives it
+  each tick (`vr_mr_room_set_real_pose`), never moves him itself, and leaves him out of its
+  own AI and its shot targeting. The game's shots find him because a live figure stays on the
+  on-screen list (`headSwitchVisible`); the level pass leaves his drawing to the room pass.
+- Bond plucked and let go over the floor warps in with bondview2.c's warp recipe and plays
+  there as himself: his own controls and gunfire (playerTick runs again once he has landed);
+  the table keeps showing where he was plucked from (`vr_mr_diorama_set_focus` holds), and his
+  stick turns with the head in the house's axes.
+- Picked up again, a figure is still until he lands. Put back on the table, or let go off the
+  scanned floor, he warps home to where he was plucked from. A dead guard's slot frees after
+  12 s. A stage change forgets them all.
+
+**The room AI stays as the fallback** where there is no figure house: no room scan (Space
+Setup never run, a Quest 2 without one), and visionOS, Android XR and Pico until step 9 brings
+them a house. With a scan, every plucked figure plays on the game's own AI.
+
+**Tests:** `house_stan_native` checks the figures' scale on Bunker and Runway, including the
+"too big" refusal. `test_house_figures` covers the PC rig (`GEVR_HOUSE_FIGURES` loads the
+fixture at figure scale, and `GEVR_FIGURE_DROP` stands in for the hand):
+- a guard lands on a room tile, fights Bond with his own attack actions, hurts him, stays on
+  the floor, and goes home when put back;
+- Bond (flat third person standing in for the Diorama's body) lands, stands on the room's
+  floor and goes home;
+- without the figures' room, the house loads life size.
+
+**Not yet (headset):** the pluck and landing by hand, the real-figure draw, Bond's shots
+hitting a room guard, the frozen table focus, and the stick direction.
+
 ### Step 8 progress (2026-12-04)
 
 **The host's house to every peer** (`gevr_house_pack.c`, net_core.c `NET_MSG_HOUSE` = 75):
