@@ -21,6 +21,9 @@ static int s_figures;                  /* the Diorama's figures' room, GEVR_HOUS
 static float s_levelScale;
 static int s_bgRooms = -1;
 static int s_loaded;
+/* the house's rays and the bodies' walls are wanted: from the load in a house round, from a
+ * figure's first landing in the Diorama's figures' room (review R7, 2026-12-05) */
+static int s_used;
 static GevrHouseStanPlace s_place;
 static GevrHouseTiles s_floors[GEVR_HOUSE_MAX_ROOMS];
 static float s_levels[GEVR_HOUSE_MAX_ROOMS];
@@ -43,6 +46,28 @@ void gevrHouseLevelChoose(const GevrHouse *h)
 
 int gevrHouseLevelChosen(void) { return s_isChosen; }
 
+/* The Diorama's figures' room goes in at every solo load where the Diorama can be turned on,
+ * mostly to sit unused: it keeps what a live switch needs then (the rooms, walls, doors,
+ * furniture and stairs: its tiles, pads and stan), not the scan's mesh (a Quest room mesh,
+ * 150 000 triangles, copied at every load). The see-through surfaces and the stairs warning of a
+ * house round use it; here only blood sprays did, and they now land on the walls, floors,
+ * ceilings and furniture as the shots do (review R7, 2026-12-05) */
+static void houseChooseBare(const GevrHouse *h)
+{
+    GevrHouse *bare = h ? (GevrHouse *)malloc(sizeof(GevrHouse)) : NULL;
+    if (!bare) {
+        gevrHouseLevelChoose(h);
+        return;
+    }
+    memcpy(bare, h, sizeof(GevrHouse));
+    bare->meshVerts = NULL;
+    bare->meshIdx = NULL;
+    bare->meshVertCount = bare->meshIdxCount = 0;
+    gevrHouseLevelChoose(bare);
+    free(bare);
+    sysLogPrintf(LOG_NOTE, "house: the figures' room keeps no scan mesh (%d triangles left out)", h->meshIdxCount / 3);
+}
+
 static void levelForget(void)
 {
     int f;
@@ -53,6 +78,7 @@ static void levelForget(void)
     gevrHousePadsFree(&s_pads);
     s_stan = NULL;
     s_loaded = 0;
+    s_used = 0;
     s_breachOpen = 0;
     s_breachRevision++;
     gevrHouseHeightsFree(&s_heights);
@@ -235,7 +261,8 @@ void gevrHouseLevelPrepare(float levelScale, int bgRooms)
         gevrHouseDescribe(want, line, sizeof(line));
         sysLogPrintf(LOG_NOTE, "house: chosen%s: %s", s_figures ? " for the Diorama's figures" : "", line);
     }
-    gevrHouseLevelChoose(want);
+    if (s_figures) houseChooseBare(want);
+    else gevrHouseLevelChoose(want);
     /* the headset's scan keeps the play space it was read in; a file is taken as now's */
     s_chosenFrame = want == gevrHouseLive() ? *gevrHouseLiveFrame() : *gevrHousePlayFrame();
     levelForget();
@@ -314,6 +341,7 @@ size_t gevrHouseLevelStan(uint8_t *data, size_t size, size_t capacity)
     }
     s_stan = data;
     s_loaded = 1;
+    s_used = !s_figures;
     sysLogPrintf(LOG_NOTE, "house: %d tiles on %d floors added to the stan at %.0f %.0f %.0f cm, rooms %d..%d, scale %.4f; %d pads, %d links",
                  total, s_floorCount, s_place.origin[0], s_place.origin[1], s_place.origin[2], s_place.firstRoom,
                  s_place.firstRoom + s_place.rooms - 1, s_levelScale, s_pads.count, s_pads.linkCount / 2);
@@ -330,6 +358,13 @@ int gevrHouseLevelLoaded(void) { return s_loaded; }
 void gevrHouseLevelFromPlay(const float play[3], float house[3]) { gevrHousePlayToScan(&s_chosenFrame, play, house); }
 void gevrHouseLevelToPlay(const float house[3], float play[3]) { gevrHouseScanToPlay(&s_chosenFrame, house, play); }
 int gevrHouseLevelFigures(void) { return s_loaded && s_figures; }
+int gevrHouseLevelUsed(void) { return s_loaded && s_used; }
+int gevrHouseLevelUse(void)
+{
+    if (!s_loaded || s_used) return 0;
+    s_used = 1;
+    return 1;
+}
 float gevrHouseLevelYawFromPlay(void) { return gevrHousePlayToScanYaw(&s_chosenFrame); }
 int gevrHouseRoundLive(void) { return s_loaded && netRoundHouse(); }
 int gevrHouseLevelIsRoom(int room)

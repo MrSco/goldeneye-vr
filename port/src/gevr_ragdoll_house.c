@@ -6,7 +6,8 @@
  * wall group under the house's first room, and a body in any house room collides with all of
  * them (the house's rooms have no portals for rdRooms to follow): open where a stair comes up
  * through a floor, with the stair's walk the guards stand on (review R4). Rebuilt when a breach
- * opens. Life size in a house round, six times it in the Diorama's figures' house. */
+ * opens. Life size in a house round, six times it in the Diorama's figures' house, from a
+ * figure's first landing there. */
 #include "gevr_ragdoll_internal.h"
 #include "system.h"
 #include "gevr_house_level.h"
@@ -22,7 +23,9 @@ void rdHouseUpdate(void)
 {
     const GevrHouse *h = gevrHouseLevelHouse();
     const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
-    if (!h || !pl || pl->rooms < 1) return;
+    /* the Diorama's figures' house from its first use (a figure lands in it), not at every load
+     * where it sits unused (review R7) */
+    if (!h || !pl || pl->rooms < 1 || !gevrHouseLevelUsed()) return;
     const unsigned revision = gevrHouseLevelBreachRevision();
     if (s_room == pl->firstRoom && revision == s_revision) return;
     if (s_room >= 0) pdphysLevelRemoveRoomGroup(s_room, 1);
