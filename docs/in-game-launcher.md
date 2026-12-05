@@ -615,6 +615,40 @@ and options live in the game's menus. One release at the end.
        `test_photo_sync.py` (two copies: each photo reaches the other, the
        joiner sees the host's red photo on their face, the host hiding
        others' faces sees none, the joiner gone the host forgets it).
+   - **6d: Bots in a saved face (2026-12-05).** Owner: "make sure in our version
+     we can use an uploaded face/character as a bot to fight against too", with
+     the face library (up to ten saved faces, `gevr_photo.h` gevrFace*: a name, a
+     character, outfit and head, and a 256 x 128 cut `$S/photos/face<i>.png`).
+     - GE32 (its wasm's strings, read 2026-12-05): a BOTS page of rows "Bot N:
+       look, personality", an EDIT BOT page with Look and Personality, "All looks"
+       and "All personalities" rows, and "My face" among the looks ("bots' face",
+       `--botfaces`, `GE32.HostFaces`). The bot's name rule isn't in its strings:
+       ours is "<face name> (Bot)".
+     - The pick: the host's Select Character on a bot (#397's ^ and v) has the
+       saved faces after the characters, one tile each, named for the face and
+       pictured as its character (the bot's own photo on the tile of the face it
+       wears; `front.c` frontCharSelectSetFaces, frontCharSelTile). **Bot Looks**
+       (GE32's All looks; the Practice page under Bot Skill, the Bots sheet and the
+       lobby's rules) puts one face on every bot, or "Their own" characters
+       (`MpBotFace` in the ini, shown once a face is saved). A character picked for a
+       bot takes its face off; the place keeps its pick for its next bots.
+     - The bot slot takes the face's character, outfit and head as a player's look
+       and the face's cut as its photo (`net_core.c` netBotWearFace:
+       gevrPhotoPackFile packs it as a seat's), drawn on the host as
+       `GEVR_PHOTO_OTHER(slot)` (whatever Others' faces says there: the host chose
+       it) and sent to every peer by the slot photos' own relay, a late joiner
+       too. **Nothing new on the wire** (the lobby slot and NET_MSG_LOBBY_PHOTO as
+       they are); only a face a bot wears travels, never the library. A bot that
+       leaves takes its photo with it. After a host migration the new host keeps
+       relaying the bot's photo it has and the slot keeps its look; it does not
+       re-dress the bot. A server has no library: no faces there.
+     - `port/src/gevr_faces_stub.c` stands in for the library's four calls until
+       it merges (reads the ini's Face<i>Name/Chr/Outfit/Head once, and the cuts).
+     - Tests: `net_core_native` test_core_bot_face (the slot's look, name and photo,
+       two bots in one face, the relay to a joiner and to a late one, the place
+       keeping it, a character pick taking it off, Bot Looks on and off, a leaving
+       bot, client and server refused), `test_bot_face_play.py` (Practice offline
+       and a two-copy online match: two bots in two faces, each head its own photo).
 7. **Sync on the web** (owner, 2026-12-03: every platform has the same
    features): the cross-platform sync's Google Drive, which the web build
    lacked (`gevr_sync.h` stubbed it out), with a browser transport.

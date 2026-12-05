@@ -86,6 +86,9 @@ extern int netPracticeValue(int field);
 extern int netPracticeCheat(int bit);
 extern void netPracticeToggleCheat(int bit);
 extern int netPracticeWatching(void);   /* Watch bots / Watch gun game */
+extern int netBotFacesSaved(void);      /* net_core.c: Bot Looks, the saved faces on every bot */
+extern const char *netBotsFaceName(void);
+extern int netBotsFaceStep(int dir);
 extern const char *netPracticeScenarioName(void);
 extern void inputStartTextInput(const char *text);
 extern void inputStopTextInput(void);
@@ -135,6 +138,7 @@ enum {
     ROW_PRACTICE_CHEATS, ROW_PICK_FACE, ROW_FACE_SEAT, ROW_FACE_HEAD, ROW_FACE_OUTFIT,
     ROW_FACE_FRONT, ROW_FACE_SIDE, ROW_FACE_REMOVE, ROW_FACE_OTHERS, ROW_PHOTO_KEEP, ROW_PHOTO_CANCEL,
     ROW_HIDEFLAT, ROW_HIDEBUTTON, ROW_FACE_CHR, ROW_MORE, ROW_FAVORITES,
+    ROW_BOT_FACE,   /* Practice's Bot Looks: every bot in a saved face */
     ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
     ROW_CHEAT = 1700,    /* + a NET_PRACTICE_CHEATS bit's index (s_cheats) */
     ROW_SETTING = 2000,  /* + a settings table row (Voice) */
@@ -499,6 +503,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             snprintf(text, sizeof(text), "%d%s", (int)bots, netScenarioHasTeams(scenario) ? " (the teams' size)" : "");
             add(rows, &n, ROW_PRACTICE + CFG_BOT_COUNT, "Bots:", text, 0, 0);
             add(rows, &n, ROW_PRACTICE + CFG_BOT_DIFFICULTY, "Bot Skill:", netBotDifficultyName(netPracticeValue(CFG_BOT_DIFFICULTY)), 0, 0);
+            if (netBotFacesSaved() > 0) add(rows, &n, ROW_BOT_FACE, "Bot Looks:", netBotsFaceName(), 0, 0);
             add(rows, &n, ROW_PRACTICE + CFG_WEAPON_SET, "Weapons:", scenario == NET_SCENARIO_GUN_GAME ? "The ladder"
                 : scenario == NET_SCENARIO_ODDJOB_HATS ? "Oddjob's hats"
                 : netWeaponSetName(netPracticeValue(CFG_WEAPON_SET)), 0, 0);
@@ -796,6 +801,10 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
         case ROW_FACE_SEAT:
             s_faceSeat = onlineCycle(s_faceSeat, dir, 4);
             return 1;
+        case ROW_BOT_FACE:
+            if (!netBotsFaceStep(dir)) return 0;
+            vr_log("practice: bot looks %s", netBotsFaceName());
+            break;
         case ROW_FACE_CHR:
         {
             const s32 seat = onlineHasLocal() ? s_faceSeat : 0;

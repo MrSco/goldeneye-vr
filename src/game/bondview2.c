@@ -2190,16 +2190,19 @@ static void gevrWarpProbe(s32 inlevel)
     {
         word[0] = 0;
     }
-    if (strcmp(word, "slot") == 0 && fscanf(fp, "%d %f", &model, &reach) != 2)
+    if ((strcmp(word, "slot") == 0 || strcmp(word, "front") == 0) && fscanf(fp, "%d %f", &model, &reach) != 2)
     {
         word[0] = 0;
     }
     fclose(fp);
     unlink(path);
-    if (strcmp(word, "slot") == 0)
+    if (strcmp(word, "slot") == 0 || strcmp(word, "front") == 0)
     {
-        /* "slot N reach": that far behind player N (a bot too), facing their back (test_ctf_play.py) */
+        /* "slot N reach": that far behind player N (a bot too), facing their back (test_ctf_play.py);
+         * "front N reach": that far in front, facing their face, in one step (test_bot_face_play.py:
+         * a bot walks on while a second warp waits for the first) */
         struct player *them = model >= 0 && model < MAX_PLAYER_COUNT ? g_playerPointers[model] : NULL;
+        const f32 side = strcmp(word, "front") == 0 ? -1.0f : 1.0f;
         f32 theta;
 
         if (them == NULL || them->prop == NULL || them == g_CurrentPlayer)
@@ -2209,11 +2212,11 @@ static void gevrWarpProbe(s32 inlevel)
         }
         theta = them->vv_theta * (M_PI_F / 180.0f);   /* ahead is (-sin, cos): gevr_catch.c gevrHudDirection */
         dish = them->prop->pos;
-        dish.x += sinf(theta) * reach;
-        dish.z -= cosf(theta) * reach;
-        at = them->vv_theta;
-        sysLogPrintf(LOG_NOTE, "warphook: slot %d at %.0f %.0f %.0f facing %.1f", model, them->prop->pos.x,
-                     them->prop->pos.y, them->prop->pos.z, them->vv_theta);
+        dish.x += sinf(theta) * reach * side;
+        dish.z -= cosf(theta) * reach * side;
+        at = side > 0.0f ? them->vv_theta : them->vv_theta >= 180.0f ? them->vv_theta - 180.0f : them->vv_theta + 180.0f;
+        sysLogPrintf(LOG_NOTE, "warphook: %s %d at %.0f %.0f %.0f facing %.1f", side > 0.0f ? "slot" : "front of slot", model,
+                     them->prop->pos.x, them->prop->pos.y, them->prop->pos.z, them->vv_theta);
         strcpy(word, "at");
     }
     if (strcmp(word, "sevdish") == 0)

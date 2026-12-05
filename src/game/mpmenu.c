@@ -34,6 +34,12 @@ extern int netLocalSeatOfSlot(int slot);
 extern int gevrNetSlotIsLocalHuman(int slot);
 extern void netLobbySetCharacterSlot(int slot, u8 chr_id);
 extern int netHostSetBotCharacter(int slot, int chr_id);
+extern int netHostSetBotFace(int slot, int face);
+extern int netBotFaceOf(int slot);
+extern int netBotFacesSaved(void);
+extern const char *netBotsFaceName(void);
+extern int netBotsFaceStep(int dir);
+extern s32 gevrFaceUsed(s32 face);
 extern int gevrNetSlotIsBot(int slot);
 void gevrCharSelOpen(s32 slot, s32 dropin);
 void gevrStageSelOpen(s32 slot, s32 vote);
@@ -569,6 +575,11 @@ static void rowBotCountValue(char *b,s32 n) { snprintf(b,n,"%d",gevrNetConfigGet
 static void rowBotCountStep(s32 dir) { gevrNetConfigSet(CFG_BOT_COUNT,gevrCycled(gevrNetConfigGet(CFG_BOT_COUNT)-1,dir,MAX_PLAYER_COUNT-1)+1); }
 static void rowBotDiffValue(char *b,s32 n) { snprintf(b,n,"%s",netBotDifficultyName(gevrNetConfigGet(CFG_BOT_DIFFICULTY))); }
 static void rowBotDiffStep(s32 dir) { gevrNetConfigSet(CFG_BOT_DIFFICULTY,gevrCycled(gevrNetConfigGet(CFG_BOT_DIFFICULTY),dir,NET_BOT_DIFF_COUNT)); }
+/* Bot Looks (GE32's All looks): every bot in one saved face, or their own characters;
+ * shown once a face is saved (a server has none) */
+static s32 lobbyBotFaces(void) { return lobbyBotsOn() && netBotFacesSaved() > 0; }
+static void rowBotFaceValue(char *b,s32 n) { snprintf(b,n,"%s",netBotsFaceName()); }
+static void rowBotFaceStep(s32 dir) { if (netBotsFaceStep(dir)) vrSettingsSave(); }
 /*
  * Horde (owner, 2026-11-24): the run arrives in a setup break and its first
  * wave waits for the host (net_core.c netHordeHostStart). The host's map
@@ -644,6 +655,7 @@ static const GevrMenuRow s_lobbyRows[] = {
     { "BOTS",            GEVR_ROW_VALUE,  1, lobbyBots,         rowBotModeValue,    rowBotModeStep,     "R-STICK:PICK" },
     { "BOT COUNT",       GEVR_ROW_VALUE,  1, lobbyBotsFixed,    rowBotCountValue,   rowBotCountStep,    "R-STICK:PICK" },
     { "BOT DIFFICULTY",  GEVR_ROW_VALUE,  1, lobbyBotsOn,       rowBotDiffValue,    rowBotDiffStep,     "R-STICK:PICK" },
+    { "BOT LOOKS",       GEVR_ROW_VALUE,  1, lobbyBotFaces,     rowBotFaceValue,    rowBotFaceStep,     "R-STICK:PICK" },
     { "WEAPONS",         GEVR_ROW_VALUE,  1, lobbyChoosesWeapons, rowWeaponsValue,    rowWeaponsStep,     "R-STICK:PICK" },
     { "CUSTOM 1",        GEVR_ROW_VALUE,  1, lobbyCustomSet,    rowCustom0Value,    rowCustom0Step,     "R-STICK:PICK" },
     { "CUSTOM 2",        GEVR_ROW_VALUE,  1, lobbyCustomSet,    rowCustom1Value,    rowCustom1Step,     "R-STICK:PICK" },
@@ -1054,8 +1066,24 @@ static void gevrCharSelShowFor(s32 slot, s32 whose)
     frontCharSelectBegin(slot, gevrNetSlotChr(whose), netCharacterCount());
     frontCharSelectSetWhose(slot, whose == slot ? NULL : netGetSlotName(whose), bots > 0);
     /* the player's front photo on the character they have: a seat of this screen's, or
-     * another's as the match brought it (Others' faces: Show; a bot has none) */
+     * another's as the match brought it (Others' faces: Show), a bot's in a saved face */
     frontCharSelectSetPhotoSeat(slot, gevrPhotoIdOfPlayer(whose));
+    if (whose != slot)
+    {
+        /* a bot's: the saved faces after the characters (GE32's bot Look), starting at the one it wears */
+        s32 faces[10];
+        s32 n = 0;
+        s32 worn = -1;
+        s32 f;
+
+        for (f = 0; f < 10; f++)
+        {
+            if (!gevrFaceUsed(f)) continue;
+            if (f == netBotFaceOf(whose)) worn = n;
+            faces[n++] = f;
+        }
+        frontCharSelectSetFaces(slot, n, faces, worn);
+    }
 }
 
 /* the seat's own or a bot's, the next one dir (1 down, -1 up) round the slots */
@@ -1154,8 +1182,10 @@ static s32 gevrCharSelTick(s32 player_num)
     if (result > 0)
     {
         s32 chr = frontCharSelectShown(player_num);
+        s32 face = frontCharSelectFaceAt(player_num, chr);
 
-        if (s_charSelFor[player_num] != player_num) netHostSetBotCharacter(s_charSelFor[player_num], chr);
+        if (s_charSelFor[player_num] != player_num && face >= 0) netHostSetBotFace(s_charSelFor[player_num], face);
+        else if (s_charSelFor[player_num] != player_num) netHostSetBotCharacter(s_charSelFor[player_num], chr);
         else netLobbySetCharacterSlot(player_num, (u8)chr);
         gevrCharSelClose(player_num);
     }
@@ -1971,8 +2001,8 @@ static s32 gevrSetupLines(s32 slot, s32 sheet, GevrSetupLine *out)
 {
     static void (*const customs[4])(s32) = { rowCustom0Step, rowCustom1Step, rowCustom2Step, rowCustom3Step };
     static void (*const loadouts[4])(s32) = { rowLoadout0Step, rowLoadout1Step, rowLoadout2Step, rowLoadout3Step };
-    static void (*const bots[3])(s32) = { rowBotModeStep, rowBotCountStep, rowBotDiffStep };
-    static const char *const botLabels[3] = { "Bots:", "Bot Count:", "Difficulty:" };
+    static void (*const bots[4])(s32) = { rowBotModeStep, rowBotCountStep, rowBotDiffStep, rowBotFaceStep };
+    static const char *const botLabels[4] = { "Bots:", "Bot Count:", "Difficulty:", "Bot Looks:" };
     const s32 host = gevrSetupHostSeat(slot);
     char label[40];
     s32 n = 0;
@@ -1997,7 +2027,7 @@ static s32 gevrSetupLines(s32 slot, s32 sheet, GevrSetupLine *out)
             }
             return n;
         case SETUP_SHEET_BOTS:
-            for (i = 0; i < 3; i++)
+            for (i = 0; i < 4; i++)
             {
                 const GevrMenuRow *r = gevrLobbyRowOf(bots[i]);
                 if (r != NULL && gevrRowVisible(r)) gevrSetupLine(&out[n++], i, botLabels[i], r->value, r->step, host, SETUP_OPEN_NONE);

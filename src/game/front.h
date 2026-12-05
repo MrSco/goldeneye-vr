@@ -360,6 +360,8 @@ s32 frontCharSelectShown(s32 slot);
 void frontCharSelectSetWhose(s32 slot, const char *whose, s32 steps);
 /* whose photo the slot's screen shows on the character they have (6b): a local seat 0..3, -1 none */
 void frontCharSelectSetPhotoSeat(s32 slot, s32 seat);
+void frontCharSelectSetFaces(s32 slot, s32 n, const s32 *faces, s32 worn);
+s32 frontCharSelectFaceAt(s32 slot, s32 tile);
 s32 frontCharSelectChoosing(s32 slot);
 Gfx *frontCharSelectDraw(Gfx *DL, s32 slot, s32 count, s32 vx, s32 vy, s32 vw, s32 vh);
 /* The Select Stage photo grid for one match slot (online, mpmenu.c): a tile
