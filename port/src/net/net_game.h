@@ -13,6 +13,20 @@ enum { CFG_STAGE, CFG_SCENARIO, CFG_WEAPON_SET, CFG_GAME_LENGTH, CFG_HEALTH,
        CFG_HANDICAPS, CFG_HORDE_STAGE, CFG_HORDE_START_WAVE, CFG_LOBBY, CFG_WARMUP, CFG_MUSIC,
        CFG_HORDE_HOUSE };
 int gevrNetConfigGet(int field);
+/* Bot personalities (GE32's EDIT BOT; gevr_bot.c's header has each one's PD simulant) */
+enum { NET_PERS_NORMAL, NET_PERS_CAMPER, NET_PERS_SNIPER, NET_PERS_RUSHER, NET_PERS_VENGEFUL, NET_PERS_COUNT };
+int netBotPersonality(int slot);              /* the host's bot's, else Normal */
+const char *netBotPersonalityName(int personality);
+/* The bot editor (gevr_online.c's BOTS and EDIT BOT pages): bot n (0-based, the
+ * bots' order) and All looks / All personalities. Names; steps (whether it changed:
+ * the caller saves the settings). A hosted match takes a change at once. */
+int netBotEditorCount(int practice);
+const char *netBotLookName(int n);
+const char *netBotPersonalityOf(int n);
+int netBotLookStep(int n, int dir);
+int netBotPersonalityStep(int n, int dir);
+const char *netBotsPersonalityName(void);
+int netBotsPersonalityStep(int dir);
 /* The round's music choice (NET_MUSIC_*) and its track in GoldenEye's pool, -1 the level's own (gevr_mpmusic.c) */
 int netActiveMusic(void);
 int netActiveMusicTrack(void);

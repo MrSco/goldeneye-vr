@@ -78,7 +78,10 @@ def build_core():
     keep.update({"netLocalPlatform","netSlotPlatformNow","netReceivePlatforms","netGetSlotPlatform","netDeviceKey","netGetSlotDeviceKey",
                  "netGetLocalDeviceKey","netGetSlotDeviceName","netBuildOf","netGetSlotBuild","netGetLocalBuild","netGetSlotAppVersion"})
     keep.update({"netSlotOwned","gevrNetOwnsSlot","netActingSlot","netSendHitReportAs","netSendOwnedMove","netIsRemotePlayerActive","netRemoteTrigger","netSlotIsBot","netGetHumanPlayerCount","netReleaseBotSlot","netAddBot","netUpdateBots","netBotPoints","netBotToReplace","netTeamHumans","netTeamHumansBut","netSideHuman","netSlotSideChoice","netBalanceSides","netJoinerSide","netJoinSlot","gevrNetSlotIsBot","gevrNetBotRowsEditable","netHostSetBotCharacter",
-                 "netBotFreeCharacter","netBotFaceValid","netBotFaceWanted","netBotWearFace","netBotTakeOffFace","netHostSetBotFace","netBotFaceOf","netHostSetBotsFace","netPhotoOf"})
+                 "netBotFreeCharacter","netBotFaceValid","netBotFaceWanted","netBotWearFace","netBotTakeOffFace","netHostSetBotFace","netBotFaceOf","netHostSetBotsFace","netPhotoOf",
+                 "netBotName","netBotOwnLook","netBotPersonality","netBotPersonalityName","netBotsPersonalityName",
+                 "netBotsPersonalityStep","netBotEditorCount","netBotSlotOfNumber","netBotLookName","netBotPersonalityOf",
+                 "netBotLookStep","netBotPersonalityStep"})
     keep.update({"netMapShotTime","netResetCombatEpoch","netWriteCombatIdentity","netReadCombatIdentity","netImportCombatIdentity","netSendClockTo","netClockTick","netReceiveClock","netExplosiveWeapon","netAcceptHit","netReceiveHitReport","netBeginLocalShot","netEndLocalShot","netMakeLocalHit","netNextLife","netAcceptRespawn","netSendRespawnEvent","netSendLocalPlayerMove","netLocalIsSpectator","netReceiveDamageEvent","netReceiveRespawn","netCombatClocksReady","netPveLoadGraceOver"})
     keep.update({"netLobbyRule","netTeamPlacesHeld","netBotsAtLatch","netHostStartWaitReason","netInMatchLobby","netLobbyRuleOn","netHostEnterLobby","netHostCanEnterLobby","netHostIdleReset","netLobbyReadyCount","netWarmupClockSeconds"})
     keep.update({"netSlotHandicapIndex","netSetSlotHandicap","netGetSlotHandicap","netRoundHandicapIndex","netSlotHandicapEditable","netLobbySetHandicapSlot","netHostSetSlotHandicap","netSyncRoundHandicaps","netSlotHandicapJoined","netGetActiveSlotTeam"})
@@ -426,6 +429,7 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_bot_roster(self): self.assertEqual(self.core.test_core_bot_roster(),0)
     def test_bot_character_host_pick(self): self.assertEqual(self.core.test_core_bot_character(),0)
     def test_bot_in_a_saved_face(self): self.assertEqual(self.core.test_core_bot_face(),0)
+    def test_bot_personalities_and_editor(self): self.assertEqual(self.core.test_core_bot_personality(),0)
     def test_bot_join_and_election(self): self.assertEqual(self.core.test_core_bot_join(),0)
     def test_bot_join_keeps_teams_within_capacity(self): self.assertEqual(self.core.test_core_bot_join_teams(),0)
     def test_bot_owner(self): self.assertEqual(self.core.test_core_bot_owner(),0)

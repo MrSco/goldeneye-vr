@@ -39,6 +39,8 @@ extern int netBotFaceOf(int slot);
 extern int netBotFacesSaved(void);
 extern const char *netBotsFaceName(void);
 extern int netBotsFaceStep(int dir);
+extern const char *netBotsPersonalityName(void);
+extern int netBotsPersonalityStep(int dir);
 extern s32 gevrFaceUsed(s32 face);
 extern int gevrNetSlotIsBot(int slot);
 void gevrCharSelOpen(s32 slot, s32 dropin);
@@ -580,6 +582,9 @@ static void rowBotDiffStep(s32 dir) { gevrNetConfigSet(CFG_BOT_DIFFICULTY,gevrCy
 static s32 lobbyBotFaces(void) { return lobbyBotsOn() && netBotFacesSaved() > 0; }
 static void rowBotFaceValue(char *b,s32 n) { snprintf(b,n,"%s",netBotsFaceName()); }
 static void rowBotFaceStep(s32 dir) { if (netBotsFaceStep(dir)) vrSettingsSave(); }
+/* Bot Personality (GE32's All personalities; gevr_bot.c's header) */
+static void rowBotPersValue(char *b,s32 n) { snprintf(b,n,"%s",netBotsPersonalityName()); }
+static void rowBotPersStep(s32 dir) { if (netBotsPersonalityStep(dir)) vrSettingsSave(); }
 /*
  * Horde (owner, 2026-11-24): the run arrives in a setup break and its first
  * wave waits for the host (net_core.c netHordeHostStart). The host's map
@@ -656,6 +661,7 @@ static const GevrMenuRow s_lobbyRows[] = {
     { "BOT COUNT",       GEVR_ROW_VALUE,  1, lobbyBotsFixed,    rowBotCountValue,   rowBotCountStep,    "R-STICK:PICK" },
     { "BOT DIFFICULTY",  GEVR_ROW_VALUE,  1, lobbyBotsOn,       rowBotDiffValue,    rowBotDiffStep,     "R-STICK:PICK" },
     { "BOT LOOKS",       GEVR_ROW_VALUE,  1, lobbyBotFaces,     rowBotFaceValue,    rowBotFaceStep,     "R-STICK:PICK" },
+    { "BOT PERSONALITY", GEVR_ROW_VALUE,  1, lobbyBotsOn,       rowBotPersValue,    rowBotPersStep,     "R-STICK:PICK" },
     { "WEAPONS",         GEVR_ROW_VALUE,  1, lobbyChoosesWeapons, rowWeaponsValue,    rowWeaponsStep,     "R-STICK:PICK" },
     { "CUSTOM 1",        GEVR_ROW_VALUE,  1, lobbyCustomSet,    rowCustom0Value,    rowCustom0Step,     "R-STICK:PICK" },
     { "CUSTOM 2",        GEVR_ROW_VALUE,  1, lobbyCustomSet,    rowCustom1Value,    rowCustom1Step,     "R-STICK:PICK" },
@@ -2001,8 +2007,8 @@ static s32 gevrSetupLines(s32 slot, s32 sheet, GevrSetupLine *out)
 {
     static void (*const customs[4])(s32) = { rowCustom0Step, rowCustom1Step, rowCustom2Step, rowCustom3Step };
     static void (*const loadouts[4])(s32) = { rowLoadout0Step, rowLoadout1Step, rowLoadout2Step, rowLoadout3Step };
-    static void (*const bots[4])(s32) = { rowBotModeStep, rowBotCountStep, rowBotDiffStep, rowBotFaceStep };
-    static const char *const botLabels[4] = { "Bots:", "Bot Count:", "Difficulty:", "Bot Looks:" };
+    static void (*const bots[5])(s32) = { rowBotModeStep, rowBotCountStep, rowBotDiffStep, rowBotFaceStep, rowBotPersStep };
+    static const char *const botLabels[5] = { "Bots:", "Bot Count:", "Difficulty:", "Bot Looks:", "Personality:" };
     const s32 host = gevrSetupHostSeat(slot);
     char label[40];
     s32 n = 0;
@@ -2027,7 +2033,7 @@ static s32 gevrSetupLines(s32 slot, s32 sheet, GevrSetupLine *out)
             }
             return n;
         case SETUP_SHEET_BOTS:
-            for (i = 0; i < 4; i++)
+            for (i = 0; i < 5; i++)
             {
                 const GevrMenuRow *r = gevrLobbyRowOf(bots[i]);
                 if (r != NULL && gevrRowVisible(r)) gevrSetupLine(&out[n++], i, botLabels[i], r->value, r->step, host, SETUP_OPEN_NONE);

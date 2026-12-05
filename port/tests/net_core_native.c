@@ -56,6 +56,7 @@ static const float s_mp_damage[11] = { /* MP_HANDICAP_TABLE */ };
 s32 player_handicap[MAX_PLAYER_COUNT];
 f32 get_player_mp_handicap(s32 player) { return s_mp_damage[player_handicap[player]]; }
 int VrMpBotMode,VrMpBotCount=3,VrMpBotDifficulty=2,VrMpBotFace;
+int VrMpBotPersonality,VrMpBotLook[7],VrMpBotPers[7];
 /* the face library (gevr_photo.h gevrFace*): two saved faces, 0 with a photo, 2 without */
 static const char *face_names[10]={"Red Face",NULL,"Blue Face"};
 static int face_chr[10]={5,0,9},face_outfit[10]={0,0,3},face_head[10]={0,0,2};
@@ -2613,8 +2614,14 @@ EXPORT int test_core_eight_slots(void) {
 
 /* Bots: the host's roster follows the config (Fill, Fixed, the count, teams) */
 static int botsIn(void) { int n=0;for(int i=0;i<GEVR_MAX_PLAYERS;i++) if(netSlotIsBot(i)) n++;return n; }
+/* a bot's name from our list (s_bot_names), whole */
+static int botNameListed(const char *name) {
+    for(int i=0;i<NET_BOT_NAMES;i++) if(!strcmp(name,s_bot_names[i])) return 1;
+    return 0;
+}
 static void botFixture(int scenario) {
     fixture(scenario);
+    VrMpBotPersonality=0;memset(VrMpBotLook,0,sizeof(VrMpBotLook));memset(VrMpBotPers,0,sizeof(VrMpBotPers));
     for(int i=1;i<GEVR_MAX_PLAYERS;i++) memset(&s_lobby_state.slots[i],0,sizeof(s_lobby_state.slots[i]));
     for(int i=1;i<GEVR_MAX_PLAYERS;i++) {s_lobby_state.slots[i].team=NET_TEAM_NONE;s_lobby_state.slots[i].ping_ms=NET_PING_UNKNOWN;}
     s_lobby_state.slots[0].chr_id=0;
@@ -2625,9 +2632,11 @@ EXPORT int test_core_bot_roster(void) {
     CHECK(s_max_players==4 && botsIn()==0 && netLobbyMinPlayers()==2);
     gevrNetConfigSet(CFG_BOT_MODE,NET_BOT_FILL);
     CHECK(VrMpBotMode==NET_BOT_FILL && botsIn()==3 && netGetHumanPlayerCount()==1 && netGetConnectedPlayerCount()==4);
-    /* the leads by their own names, ready, outside the human counts */
-    CHECK(s_lobby_state.slots[1].chr_id==1 && !strcmp(s_lobby_state.slots[1].name,"Natalya (Bot)"));
-    CHECK(s_lobby_state.slots[2].chr_id==2 && !strcmp(s_lobby_state.slots[2].name,"Trevelyan (Bot)"));
+    /* the leads, ready, outside the human counts, named from our list, none twice */
+    CHECK(s_lobby_state.slots[1].chr_id==1 && botNameListed(s_lobby_state.slots[1].name));
+    CHECK(s_lobby_state.slots[2].chr_id==2 && botNameListed(s_lobby_state.slots[2].name));
+    CHECK(strcmp(s_lobby_state.slots[1].name,s_lobby_state.slots[2].name) && strcmp(s_lobby_state.slots[2].name,s_lobby_state.slots[3].name)
+          && strcmp(s_lobby_state.slots[1].name,s_lobby_state.slots[3].name) && !strstr(s_lobby_state.slots[1].name,"(Bot)"));
     CHECK(s_lobby_state.slots[3].chr_id==3 && s_lobby_state.slots[3].ready && !s_lobby_state.slots[3].loaded);
     CHECK(netLobbyMinPlayers()==2 && netLobbyCanLaunch() && netRoundRosterReady());
     /* a config change clears consent; a bot gives it again */
@@ -2686,12 +2695,12 @@ EXPORT int test_core_bot_character(void) {
     botFixture(0);gevrNetConfigSet(CFG_BOT_MODE,NET_BOT_FILL);CHECK(botsIn()==3);
     CHECK(!netHostSetBotCharacter(0,5) && s_lobby_state.slots[0].chr_id==0);   /* the host's own seat */
     CHECK(!netHostSetBotCharacter(2,netCharacterCount()) && !netHostSetBotCharacter(2,-1) && !netHostSetBotCharacter(GEVR_MAX_PLAYERS,7));
+    snprintf(want,sizeof(want),"%s",s_lobby_state.slots[2].name);
     CHECK(netHostSetBotCharacter(2,7) && s_lobby_state.slots[2].chr_id==7);
-    snprintf(want,sizeof(want),"%s (Bot)",netCharacterName(7));
-    CHECK(!strcmp(s_lobby_state.slots[2].name,want));
+    CHECK(!strcmp(s_lobby_state.slots[2].name,want));   /* a character pick keeps the bot's name */
     /* the place's next bot is the host's pick, the others take the leads no one has */
     gevrNetConfigSet(CFG_MAX_PLAYERS,2);CHECK(!s_lobby_state.slots[2].connected);
-    gevrNetConfigSet(CFG_MAX_PLAYERS,4);CHECK(netSlotIsBot(2) && s_lobby_state.slots[2].chr_id==7 && !strcmp(s_lobby_state.slots[2].name,want));
+    gevrNetConfigSet(CFG_MAX_PLAYERS,4);CHECK(netSlotIsBot(2) && s_lobby_state.slots[2].chr_id==7 && botNameListed(s_lobby_state.slots[2].name));
     CHECK(s_lobby_state.slots[3].chr_id==2);   /* the lead the pick left free: no two the same */
     /* the next round loads it */
     netLatchRoundSettings();CHECK(s_round.character[2]==7);
@@ -2715,13 +2724,13 @@ EXPORT int test_core_bot_face(void) {
     photo_set_calls=0;face_packs=0;
     CHECK(netHostSetBotFace(2,0) && netBotFaceOf(2)==0 && netBotFaceOf(1)<0);
     CHECK(s_lobby_state.slots[2].chr_id==5 && !s_lobby_state.slots[2].outfit && !s_lobby_state.slots[2].head);
-    CHECK(!strcmp(s_lobby_state.slots[2].name,"Red Face (Bot)"));
+    CHECK(!strcmp(s_lobby_state.slots[2].name,"Red Face"));   /* the face's name */
     /* its photo: the slot's, drawn here */
     CHECK(face_packs==1 && s_photo[2].id && s_photo[2].size==100 && s_photo[2].halves==1);
     CHECK(photo_set_calls==1 && photo_set_slot==2 && photo_set_size==100 && photo_set_first==200);
     /* a face without a photo: its look alone, the photo gone */
     CHECK(netHostSetBotFace(3,2) && s_lobby_state.slots[3].chr_id==9 && s_lobby_state.slots[3].outfit==3 && s_lobby_state.slots[3].head==2);
-    CHECK(!strcmp(s_lobby_state.slots[3].name,"Blue Face (Bot)") && !s_photo[3].id);
+    CHECK(!strcmp(s_lobby_state.slots[3].name,"Blue Face") && !s_photo[3].id);
     /* two bots may wear the same face */
     CHECK(netHostSetBotFace(1,0) && s_photo[1].id==s_photo[2].id && s_lobby_state.slots[1].chr_id==5);
     /* the lobby state carries the look: a joiner reads it as a player's */
@@ -2750,7 +2759,7 @@ EXPORT int test_core_bot_face(void) {
     /* the place keeps it: the next bot there wears it */
     gevrNetConfigSet(CFG_MAX_PLAYERS,2);CHECK(!s_lobby_state.slots[2].connected && !s_photo[2].id);
     gevrNetConfigSet(CFG_MAX_PLAYERS,4);
-    CHECK(netSlotIsBot(2) && netBotFaceOf(2)==0 && !strcmp(s_lobby_state.slots[2].name,"Red Face (Bot)") && s_photo[2].id);
+    CHECK(netSlotIsBot(2) && netBotFaceOf(2)==0 && !strcmp(s_lobby_state.slots[2].name,"Red Face") && s_photo[2].id);
     /* the round loads it */
     netLatchRoundSettings();CHECK(s_round.character[2]==5);
     /* a character picked for it takes the face off, the photo with it */
@@ -2759,10 +2768,7 @@ EXPORT int test_core_bot_face(void) {
     CHECK(!s_lobby_state.slots[2].outfit && !s_lobby_state.slots[2].head && !s_photo[2].id && photo_set_calls==1 && photo_set_size==0);
     /* the same character as the face's: still taken off */
     CHECK(netHostSetBotCharacter(1,5) && !s_photo[1].id && netBotFaceOf(1)<0);
-    {
-        char want[GEVR_MAX_NAME_LEN];snprintf(want,sizeof(want),"%s (Bot)",netCharacterName(5));
-        CHECK(!strcmp(s_lobby_state.slots[1].name,want));
-    }
+    CHECK(botNameListed(s_lobby_state.slots[1].name));   /* the face's name gone: one from our list */
     /* Bots' face: every bot in it, the places' character picks given up; off, each its own character again */
     CHECK(netHostSetBotsFace(0) && VrMpBotFace==1);
     for(int i=1;i<4;i++) CHECK(netBotFaceOf(i)==0 && s_lobby_state.slots[i].chr_id==5 && s_photo[i].id);
@@ -2783,6 +2789,48 @@ EXPORT int test_core_bot_face(void) {
     VrMpBotFace=0;netPhotoResetAll();botFixture(0);gevrNetConfigSet(CFG_BOT_MODE,NET_BOT_FILL);   /* (leaving forgets the photos) */
     CHECK(netBotFaceOf(2)<0 && !s_photo[2].id && s_lobby_state.slots[2].chr_id==2);
     netPhotoResetAll();VrMpBotMode=0;
+    return 0;
+}
+
+/* Personalities and the bot editor (2026-12-05, GE32's BOTS and EDIT BOT): each bot
+ * numbered as it comes in; its personality its own, else All personalities, the
+ * host's only; the editor's look and personality per bot number, a hosted match
+ * taking them at once, the next bot of the number too */
+EXPORT int test_core_bot_personality(void) {
+    botFixture(0);VrMpBotFace=0;gevrNetConfigSet(CFG_BOT_MODE,NET_BOT_FILL);CHECK(botsIn()==3);
+    CHECK(s_bot_number[1]==1 && s_bot_number[2]==2 && s_bot_number[3]==3 && !s_bot_number[0]);
+    CHECK(netBotPersonality(1)==NET_PERS_NORMAL && netBotPersonality(0)==NET_PERS_NORMAL);
+    /* bot 2's own; then All personalities, every bot's own giving way */
+    CHECK(netBotPersonalityStep(1,1) && netBotPersonalityStep(1,1) && netBotPersonalityStep(1,1) && VrMpBotPers[1]==1+NET_PERS_SNIPER);
+    CHECK(netBotPersonality(2)==NET_PERS_SNIPER && netBotPersonality(1)==NET_PERS_NORMAL && !strcmp(netBotPersonalityOf(1),"Sniper"));
+    CHECK(netBotsPersonalityStep(-1) && VrMpBotPersonality==NET_PERS_VENGEFUL && !VrMpBotPers[1]);
+    for(int i=1;i<4;i++) CHECK(netBotPersonality(i)==NET_PERS_VENGEFUL);
+    CHECK(!strcmp(netBotsPersonalityName(),"Vengeful") && !strcmp(netBotPersonalityOf(2),"Vengeful"));
+    CHECK(netBotPersonalityStep(0,-1) && VrMpBotPers[0]==NET_PERS_COUNT && netBotPersonality(1)==NET_PERS_VENGEFUL);
+    CHECK(netBotPersonalityStep(0,-1) && netBotPersonality(1)==NET_PERS_RUSHER && netBotPersonality(2)==NET_PERS_VENGEFUL);
+    /* a client runs no bots: Normal there */
+    s_state=NET_STATE_CLIENT_LOBBY;CHECK(netBotPersonality(1)==NET_PERS_NORMAL);s_state=NET_STATE_HOSTING_LOBBY;
+    /* the editor: its rows the match's bots */
+    CHECK(netBotEditorCount(1)==3 && netBotEditorCount(0)==3);
+    /* bot 1's look: a character, taken at once, its name kept */
+    char name[GEVR_MAX_NAME_LEN];snprintf(name,sizeof(name),"%s",s_lobby_state.slots[1].name);
+    CHECK(netBotLookStep(0,1) && VrMpBotLook[0]==100 && s_lobby_state.slots[1].chr_id==0 && !strcmp(s_lobby_state.slots[1].name,name));
+    CHECK(!strcmp(netBotLookName(0),netCharacterName(0)));
+    /* back to All looks, then down past it to the last saved face (Blue Face, face 2): worn, named for it */
+    CHECK(netBotLookStep(0,-1) && VrMpBotLook[0]==0 && !strcmp(netBotLookName(0),"Any"));
+    CHECK(netBotLookStep(0,-1) && VrMpBotLook[0]==3 && netBotFaceOf(1)==2 && !strcmp(s_lobby_state.slots[1].name,"Blue Face"));
+    CHECK(!strcmp(netBotLookName(0),"Blue Face"));
+    /* the strip's pick shows on the editor's row */
+    CHECK(netHostSetBotCharacter(1,6) && VrMpBotLook[0]==106 && botNameListed(s_lobby_state.slots[1].name));
+    /* All looks: every bot's own gives way */
+    CHECK(netHostSetBotsFace(0) && !VrMpBotLook[0] && !strcmp(netBotLookName(0),"Red Face"));
+    netHostSetBotsFace(-1);
+    /* the next bot of a number takes its look: bot 3 a character */
+    VrMpBotLook[2]=100+9;
+    gevrNetConfigSet(CFG_MAX_PLAYERS,3);CHECK(botsIn()==2 && !s_bot_number[3]);
+    gevrNetConfigSet(CFG_MAX_PLAYERS,4);CHECK(netSlotIsBot(3) && s_bot_number[3]==3 && s_lobby_state.slots[3].chr_id==9);
+    /* outside a match the editor counts the match it would make */
+    VrMpBotMode=0;VrMpBotPersonality=0;memset(VrMpBotLook,0,sizeof(VrMpBotLook));memset(VrMpBotPers,0,sizeof(VrMpBotPers));
     return 0;
 }
 

@@ -94,6 +94,8 @@ extern int VrPracticeCheats;   /* the Practice page's Cheats: NET_FUN_DK/PAINTBA
 extern int VrMpMaxPlayers; // the host's player count, 2..8 on any stage
 extern int VrMpBotMode, VrMpBotCount, VrMpBotDifficulty; // bots: NET_BOT_OFF/FILL/FIXED, 1..7, NET_BOT_MEAT..DARK
 extern int VrMpBotFace;                  // Bots' face: 0 their own characters, else every bot in saved face N - 1
+extern int VrMpBotPersonality;           // All personalities: NET_PERS_NORMAL..NET_PERS_VENGEFUL (net_game.h)
+extern int VrMpBotLook[7], VrMpBotPers[7]; // bot N's own: 0 All looks/All personalities; a look 1 + a face or 100 + a character; 1 + a personality
 extern int VrDetailedGuns;   // guards and other players hold the first-person gun models (#95); 0 = the game's own
 extern int VrGexGuns;        // GoldenEye X's first-person models (guns, items, hands, the watch arm) from data/gex.z64
 extern int VrCampaign;       // 0 GoldenEye, 1 Goldfinger 64, 2 Tomorrow Never Dies, 3 Mirror Mode, 4 Mario Characters. The retail ROM stays put.

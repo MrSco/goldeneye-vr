@@ -1176,6 +1176,25 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: down: %d", gevrCoopGoDown());
             continue;
         }
+        /* "kill V K": player V takes a killing shot from player K, through the
+         * game's own damage (record_damage_kills: the kill counts, the drop, the
+         * respawn), so a test knows a Vengeful bot's killer (gevr_bot.c) */
+        if (strcasecmp(word, "kill") == 0)
+        {
+            s32 victim, killer;
+
+            if (fscanf(fp, "%d %d", &victim, &killer) == 2 && victim >= 0 && victim < getPlayerCount() &&
+                killer >= 0 && killer < getPlayerCount() && g_playerPointers[victim] != NULL)
+            {
+                const s32 was = get_cur_playernum();
+
+                set_cur_player(victim);
+                record_damage_kills(1000.0f, 0.0f, 1.0f, killer, FALSE);
+                sysLogPrintf(LOG_NOTE, "cheathook: kill %d by %d: dead %d", victim, killer, g_CurrentPlayer->bonddead);
+                set_cur_player(was);
+            }
+            continue;
+        }
         /* "spawn<N>": N guards (6 if none) standing in rows in front of Bond, a
          * guard of the level's body and head, so kill<R> leaves the pile where
          * he looks */
@@ -25465,8 +25484,10 @@ void record_damage_kills(f32 damage_amount, f32 vectorx, f32 vectorz, s32 player
                                              g_playerPlayerData[playerid].gevr_score_bank, g_playerPlayerData[sp2C].gevr_score_bank);
                                 {
                                     extern void gevrCatchNoteKill(s32 killer, s32 victim);   /* gevr_catch.c: who caught Oddjob */
+                                    extern void gevrBotNoteKill(s32 killer, s32 victim);     /* gevr_bot.c: a VengeSim's killer */
 
                                     gevrCatchNoteKill(playerid, sp2C);
+                                    gevrBotNoteKill(playerid, sp2C);
                                 }
                             }
 #endif
