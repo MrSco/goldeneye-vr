@@ -1627,6 +1627,11 @@ static int                  g_sceneLocateFrames = 0;
 static std::vector<XrUuidEXT> g_sceneChildUuids;
 static std::vector<std::pair<XrUuidEXT, int>> g_sceneUuidRoom;
 static std::vector<XrUuidEXT> g_sceneRoomFloor, g_sceneRoomCeiling;
+// Every room's entities, loaded a batch at a time: one XrSpaceQueryInfoFB returns at most
+// its maxResultCount, so a whole house of them in one query lost rooms (review, 2026-12-05)
+static std::vector<XrUuidEXT> g_sceneChildPending;
+static size_t                g_sceneChildNext = 0;
+static const uint32_t        kSceneQueryBatch = 64;
 
 static bool vr_scene_uuid_eq(const XrUuidEXT& a, const XrUuidEXT& b)
 {
@@ -1649,6 +1654,8 @@ static void vr_scene_clear_spaces()
     g_sceneUuidRoom.clear();
     g_sceneRoomFloor.clear();
     g_sceneRoomCeiling.clear();
+    g_sceneChildPending.clear();
+    g_sceneChildNext = 0;
 }
 
 static void vr_scene_destroy()
@@ -1721,27 +1728,53 @@ static void vr_scene_start_query()
     }
 }
 
-static void vr_scene_query_children_or_volumes(const std::vector<XrUuidEXT>& uuids)
+// The next batch of the rooms' entities (g_sceneChildPending): false when none is left, or
+// the query failed
+static bool vr_scene_children_next()
 {
-    if (!g_sceneSupported || !pfnQuerySpacesFB || g_vrState.session == XR_NULL_HANDLE) return;
+    if (g_sceneChildNext >= g_sceneChildPending.size() || !pfnQuerySpacesFB || g_vrState.session == XR_NULL_HANDLE) return false;
+    const size_t left = g_sceneChildPending.size() - g_sceneChildNext;
+    const uint32_t count = left < kSceneQueryBatch ? (uint32_t)left : kSceneQueryBatch;
     XrSpaceQueryInfoFB query{ XR_TYPE_SPACE_QUERY_INFO_FB };
     query.queryAction = XR_SPACE_QUERY_ACTION_LOAD_FB;
-    query.maxResultCount = 64;
+    query.maxResultCount = count;
     query.timeout = 0;
     XrSpaceStorageLocationFilterInfoFB local{ XR_TYPE_SPACE_STORAGE_LOCATION_FILTER_INFO_FB };
     local.location = XR_SPACE_STORAGE_LOCATION_LOCAL_FB;
     XrSpaceUuidFilterInfoFB uuidFilter{ XR_TYPE_SPACE_UUID_FILTER_INFO_FB };
-    XrSpaceComponentFilterInfoFB compFilter{ XR_TYPE_SPACE_COMPONENT_FILTER_INFO_FB };
     uuidFilter.next = g_sceneStorageSupported ? &local : nullptr;
-    compFilter.next = g_sceneStorageSupported ? &local : nullptr;
-    if (!uuids.empty()) {
-        uuidFilter.uuidCount = (uint32_t)uuids.size();
-        uuidFilter.uuids = const_cast<XrUuidEXT*>(uuids.data());
-        query.filter = reinterpret_cast<const XrSpaceFilterInfoBaseHeaderFB*>(&uuidFilter);
-    } else {
-        compFilter.componentType = XR_SPACE_COMPONENT_TYPE_BOUNDED_3D_FB;
-        query.filter = reinterpret_cast<const XrSpaceFilterInfoBaseHeaderFB*>(&compFilter);
+    uuidFilter.uuidCount = count;
+    uuidFilter.uuids = g_sceneChildPending.data() + g_sceneChildNext;
+    query.filter = reinterpret_cast<const XrSpaceFilterInfoBaseHeaderFB*>(&uuidFilter);
+    const XrResult r = pfnQuerySpacesFB(g_vrState.session, reinterpret_cast<const XrSpaceQueryInfoBaseHeaderFB*>(&query), &g_sceneReqId);
+    if (XR_FAILED(r)) {
+        LOGI("scene: room entities %zu..%zu query failed (%d)", g_sceneChildNext, g_sceneChildNext + count, (int)r);
+        return false;
     }
+    g_sceneChildNext += count;
+    g_sceneState = SCENE_QUERY_CHILDREN;
+    return true;
+}
+
+static void vr_scene_query_children_or_volumes(const std::vector<XrUuidEXT>& uuids)
+{
+    if (!g_sceneSupported || !pfnQuerySpacesFB || g_vrState.session == XR_NULL_HANDLE) return;
+    g_sceneChildPending = uuids;
+    g_sceneChildNext = 0;
+    if (!uuids.empty()) {
+        if (!vr_scene_children_next()) g_sceneState = SCENE_DONE;
+        return;
+    }
+    XrSpaceQueryInfoFB query{ XR_TYPE_SPACE_QUERY_INFO_FB };
+    query.queryAction = XR_SPACE_QUERY_ACTION_LOAD_FB;
+    query.maxResultCount = kSceneQueryBatch;
+    query.timeout = 0;
+    XrSpaceStorageLocationFilterInfoFB local{ XR_TYPE_SPACE_STORAGE_LOCATION_FILTER_INFO_FB };
+    local.location = XR_SPACE_STORAGE_LOCATION_LOCAL_FB;
+    XrSpaceComponentFilterInfoFB compFilter{ XR_TYPE_SPACE_COMPONENT_FILTER_INFO_FB };
+    compFilter.next = g_sceneStorageSupported ? &local : nullptr;
+    compFilter.componentType = XR_SPACE_COMPONENT_TYPE_BOUNDED_3D_FB;
+    query.filter = reinterpret_cast<const XrSpaceFilterInfoBaseHeaderFB*>(&compFilter);
     XrResult r = pfnQuerySpacesFB(g_vrState.session, reinterpret_cast<const XrSpaceQueryInfoBaseHeaderFB*>(&query), &g_sceneReqId);
     if (XR_SUCCEEDED(r)) {
         g_sceneState = SCENE_QUERY_CHILDREN;
@@ -1833,9 +1866,10 @@ static void vr_scene_on_event(const XrEventDataBaseHeader* baseEvent)
             LOGI("scene: %zu rooms hold %zu entities", g_sceneRoomSpaces.size(), childUuids.size());
             vr_scene_query_children_or_volumes(childUuids);
         } else if (g_sceneState == SCENE_QUERY_CHILDREN) {
+            if (vr_scene_children_next()) return;   // the next batch, then the rest
             g_sceneState = SCENE_LOCATE;
             g_sceneLocateFrames = 0;
-            LOGI("scene: retrieved %zu room entities", g_sceneChildSpaces.size());
+            LOGI("scene: retrieved %zu room entities (of %zu listed)", g_sceneChildSpaces.size(), g_sceneChildPending.size());
         }
     }
 }
