@@ -1,0 +1,128 @@
+# Apple Watch
+
+GoldenEye VR's iPhone app carries a watch app. In a game it shows what the
+HUD shows (health, armor, the radar, ammo, objectives, the clock and the
+score), taps your wrist when you are hit, and its Action Button opens the
+watch in the game. Outside a game its first page is Bond's watch: an LCD
+clock between GoldenEye's two arcs. It works with every version of the
+game, not only the iPhone's: a Quest, a PC, an Apple TV or a Vision Pro
+reaches the watch through the iPhone app on the same network.
+
+## Pieces
+
+| Where | What |
+| --- | --- |
+| `src/game/gevr_companion_game.c` | Reads the HUD at the local player's HUD pass (bondview2.c, beside the speedrun timer) into a `GevrCompanionState`. |
+| `port/include/gevr_companion.h` | The packets: state, objectives, and the watch's answer. Little-endian, packed. |
+| `port/src/gevr_companion.c` | At most ten states a second: to the platform's own watch first, else to the iPhone relay on the LAN (a thread of its own). |
+| `port/ios/ios_watch.mm` | iPhone: WatchConnectivity to the watch, the LAN relay (UDP 27009, Bonjour `_gevr-watch._udp`), the mirrored workout. |
+| `port/watchos/App` | The watch app (SwiftUI, watchOS 10): pages, settings, taps, workout, Action Button. |
+| `port/watchos/Widgets` | The complications (WidgetKit). |
+| `port/watchos/Shared` | The packet reader, Bond's drawing (arcs, LCD digits) and the snapshot the complications read. |
+| `port/tests/test_companion.py` | The C layout against the Swift reader; the LAN way against a mock phone. |
+
+## The way to the watch
+
+**iPhone game:** `gevrCompanionPlatformPost` (ios_watch.mm) sends each state to
+the watch with `sendMessageData`: five a second, and at once when a hit, a
+kill, a death or a mode change happened. At most two are in flight. The
+watch replies to each with its own packet.
+
+**Any other device:** with Play > General > Apple Watch on, the game looks
+for the iPhone app on the LAN.
+- On Apple (Apple TV, Vision Pro, an iPad) it uses the system's dns_sd
+  browse and resolve. Sending to the mDNS group from a socket of our own
+  would need Apple's multicast entitlement.
+- Elsewhere (Quest, PC, Linux) it sends one mDNS PTR question to
+  224.0.0.251:5353 from an ordinary UDP socket. Because the source port is
+  not 5353, this is a *legacy unicast* query (RFC 6762 6.7): the phone's
+  responder answers that socket directly, so no multicast receive and no
+  Android MulticastLock are needed. The answer's source address is the phone.
+
+The game then sends its states to the phone's UDP 27009. The phone passes
+them to the watch, and sends back the watch's packet at least twice a second,
+and at once on a press. Ten seconds of silence and the game looks again.
+
+**Keeping the phone up:** the watch app's workout is mirrored to the iPhone
+app (HealthKit, iOS 17). HealthKit launches the iPhone app in the background
+for it and keeps it running while the workout lasts, so the relay works with
+the phone locked in a pocket. On such a launch `gevrIosWatchWaitForeground`
+(main.c) holds the game itself, with its SDL window and GL context, until
+someone opens the app. Only the relay runs.
+
+## The watch app
+
+Turn pages with the Digital Crown or a swipe. Settings is the gear button.
+- **Bond's Watch** (always there): the time as LCD digits, the date, and the
+  two arcs. In a game the arcs are health (left) and armor (right). Outside a
+  game, "health" is today's Move ring and "armor" the watch's battery. The
+  corners hold heart rate, the clock or battery, kills or Move, and armor or
+  the phone link. Always On dims it and drops the seconds.
+- **Radar** (multiplayer): the other players round you, in the game's own
+  radar colours (radar.c `gevrPauseLocalRadar`).
+- **Weapon:** each hand's weapon and its ammo as the HUD counter shows it
+  (gunfire.c `generate_ammo_total_microcode`'s rules).
+- **Objectives** (missions): the list, ticked or failed, from
+  objective_status.c `gevrPauseObjective`.
+- **Match:** the match clock (time left or played), points, kills and deaths.
+  In a mission: the mission clock, kills and objectives done.
+- **Heart rate:** BPM, the workout's time and calories, Start/End.
+
+Settings: each page on or off, its place (swipe a row), "Only the mode's
+pages" (radar and score in multiplayer, objectives in missions); taps on hit,
+low health (under 25%, once on crossing), a kill, being killed; Workout with
+a game.
+
+**Taps:** hits closer than half a second apart are one tap. A death replaces
+the other taps. A tap costs far less battery than the screen and the heart
+rate sensor; each kind can be turned off.
+
+**Workout:** when a game starts and the app is in front, a Fitness Gaming
+workout starts (Settings: Workout with a game). It keeps the app up with the
+wrist down, measures the heart rate (sent to the game:
+`gevrCompanionHeartRate`, unused there so far), saves to Fitness, and is
+mirrored to the iPhone. Five minutes without a game end a workout a game
+started.
+
+**Action Button** (Ultra): pick GoldenEye VR in the watch's Settings >
+Action Button. The first press starts the workout (`StartGameWorkoutIntent`).
+During it, each press opens or closes the in-game watch
+(`OpenGameWatchIntent`, donated when the workout starts). The game takes it
+as a START pulse (input.c `inputCompanionStart`), never in a cutscene, where
+START would skip it. Double tap (Series 9 / Ultra 2 and later) presses the
+toolbar's watch button.
+
+**Complications** ("Bond's Watch", any face and the Smart Stack): round (both
+arcs, kills or the battery in the middle), corner (a gauge), rectangular (both
+arcs as bars, the mode, the weapon and its ammo) and inline. The app writes
+their snapshot to the App Group `group.com.mrsco.goldeneyevr` and reloads them
+when a game starts or ends; the battery they read themselves.
+
+watchOS has no third-party watch faces. Bond's Watch page plus watchOS's
+Settings > General > Return to Clock > GoldenEye VR (return to the app) is as
+close as Apple allows; the complications put the arcs on Apple's faces.
+
+## Building and signing
+
+`tools/build_ios.sh` builds the watch app and its extension into the iPhone
+app (port/ios/project.yml: `GoldenEyeVRWatch`, `GoldenEyeVRWidgets`; the watch
+app goes in the bundle's Watch folder). The app build no longer passes `-sdk`,
+which would force the iPhone SDK on the watch targets.
+
+| Bundle id | Entitlements |
+| --- | --- |
+| com.mrsco.goldeneyevr | HealthKit (port/ios/gevr-ios.entitlements, or gevr-ios-icloud.entitlements with GEVR_ICLOUD=1) |
+| com.mrsco.goldeneyevr.watchkitapp | HealthKit, App Group group.com.mrsco.goldeneyevr |
+| com.mrsco.goldeneyevr.watchkitapp.widgets | App Group group.com.mrsco.goldeneyevr |
+
+Development builds sign automatically (team 449Y259APN). The TestFlight
+archive signs manually with one profile, so it needs a profile for each of
+the two new ids, and the iOS App ID needs HealthKit. Those are for the
+release scripts.
+
+## Not done
+
+- No Wear OS app. The packets and the relay don't care which watch reads them.
+- The game doesn't show the heart rate.
+- The iPhone game doesn't open the watch app by itself
+  (`HKHealthStore startWatchApp`). The workout starts from the watch.

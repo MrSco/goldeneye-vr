@@ -172,19 +172,35 @@ extension CompanionLink: WCSessionDelegate {
     }
 }
 
-/// What the player picked on the Settings page (kept on the watch).
+/// What the player picked on the Settings page (kept on the watch, in UserDefaults).
 @MainActor
 final class WatchSettings: ObservableObject {
     static let shared = WatchSettings()
+    private static let store = UserDefaults.standard
 
-    @AppStorage("pageOrder") var pageOrder = Page.allCases.map(\.rawValue).joined(separator: ",")
-    @AppStorage("pagesOff") var pagesOff = ""
-    @AppStorage("fitPages") var fitPages = true          // hide the pages a mode has nothing for
-    @AppStorage("tapHit") var tapHit = true
-    @AppStorage("tapLowHealth") var tapLowHealth = true
-    @AppStorage("tapKill") var tapKill = true
-    @AppStorage("tapDeath") var tapDeath = true
-    @AppStorage("autoWorkout") var autoWorkout = true    // a game starts the workout (and keeps the app up)
+    @Published var pageOrder: String { didSet { Self.store.set(pageOrder, forKey: "pageOrder") } }
+    @Published var pagesOff: String { didSet { Self.store.set(pagesOff, forKey: "pagesOff") } }
+    @Published var fitPages: Bool { didSet { Self.store.set(fitPages, forKey: "fitPages") } }     // hide the pages a mode has nothing for
+    @Published var tapHit: Bool { didSet { Self.store.set(tapHit, forKey: "tapHit") } }
+    @Published var tapLowHealth: Bool { didSet { Self.store.set(tapLowHealth, forKey: "tapLowHealth") } }
+    @Published var tapKill: Bool { didSet { Self.store.set(tapKill, forKey: "tapKill") } }
+    @Published var tapDeath: Bool { didSet { Self.store.set(tapDeath, forKey: "tapDeath") } }
+    @Published var autoWorkout: Bool { didSet { Self.store.set(autoWorkout, forKey: "autoWorkout") } }  // a game starts the workout
+
+    private init() {
+        let s = Self.store
+        s.register(defaults: ["pageOrder": Page.allCases.map(\.rawValue).joined(separator: ","), "pagesOff": "",
+                              "fitPages": true, "tapHit": true, "tapLowHealth": true, "tapKill": true,
+                              "tapDeath": true, "autoWorkout": true])
+        pageOrder = s.string(forKey: "pageOrder") ?? ""
+        pagesOff = s.string(forKey: "pagesOff") ?? ""
+        fitPages = s.bool(forKey: "fitPages")
+        tapHit = s.bool(forKey: "tapHit")
+        tapLowHealth = s.bool(forKey: "tapLowHealth")
+        tapKill = s.bool(forKey: "tapKill")
+        tapDeath = s.bool(forKey: "tapDeath")
+        autoWorkout = s.bool(forKey: "autoWorkout")
+    }
 
     var order: [Page] {
         var list = pageOrder.split(separator: ",").compactMap { Page(rawValue: String($0)) }
@@ -198,7 +214,6 @@ final class WatchSettings: ObservableObject {
         var off = Set(pagesOff.split(separator: ",").map(String.init))
         if on { off.remove(p.rawValue) } else { off.insert(p.rawValue) }
         pagesOff = off.sorted().joined(separator: ",")
-        objectWillChange.send()
     }
 
     func move(_ p: Page, by step: Int) {
@@ -207,7 +222,6 @@ final class WatchSettings: ObservableObject {
         let j = min(max(i + step, 0), list.count - 1)
         list.swapAt(i, j)
         pageOrder = list.map(\.rawValue).joined(separator: ",")
-        objectWillChange.send()
     }
 
     /// the pages to show now: the player's, in their order, less those this mode has nothing for

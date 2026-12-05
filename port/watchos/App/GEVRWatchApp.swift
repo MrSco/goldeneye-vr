@@ -50,7 +50,7 @@ struct RootView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     // double tap (Series 9 / Ultra 2 and later) or a touch: Bond's watch in the game
                     Button { link.pressWatchButton() } label: { Image(systemName: "applewatch.radiowaves.left.and.right") }
-                        .handGestureShortcut(.primaryAction)
+                        .modifier(DoubleTapPresses())
                         .disabled(!link.inGame)
                 }
             }
@@ -125,5 +125,16 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Settings")
+    }
+}
+
+/// double tap (watchOS 11, Series 9 / Ultra 2 and later) presses the button
+private struct DoubleTapPresses: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(watchOS 11.0, *) {
+            content.handGestureShortcut(.primaryAction)
+        } else {
+            content
+        }
     }
 }

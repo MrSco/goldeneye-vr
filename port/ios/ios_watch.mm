@@ -28,7 +28,7 @@
 #import <Network/Network.h>
 #include <os/lock.h>
 
-void sysLogPrintf(int level, const char *fmt, ...);
+extern "C" void sysLogPrintf(int level, const char *fmt, ...);
 
 #define GEVR_COMPANION_PORT_TEXT "27009"   /* gevr_companion.c's GEVR_COMPANION_PORT */
 #define WATCH_STATE_EVERY 0.2              /* five states a second; an event goes at once */
@@ -82,11 +82,11 @@ static void fromWatch(NSData *data)
 {
     if (data.length < sizeof(GevrCompanionFromWatch))
         return;
-    const GevrCompanionFromWatch *in = (const GevrCompanionFromWatch *)data.bytes;
-    if (in->h.magic != GEVR_COMPANION_MAGIC || in->h.kind != GEVR_COMP_FROM_WATCH)
+    const GevrCompanionFromWatch *answer = (const GevrCompanionFromWatch *)data.bytes;
+    if (answer->h.magic != GEVR_COMPANION_MAGIC || answer->h.kind != GEVR_COMP_FROM_WATCH)
         return;
     BOOL news = s_fromWatch == nil || s_fromWatch.length < sizeof(GevrCompanionFromWatch) ||
-                ((const GevrCompanionFromWatch *)s_fromWatch.bytes)->commandSeq != in->commandSeq;
+                ((const GevrCompanionFromWatch *)s_fromWatch.bytes)->commandSeq != answer->commandSeq;
     s_fromWatch = data;
     gevrCompanionFromWatch(data.bytes, (int)data.length);
     if (news)
