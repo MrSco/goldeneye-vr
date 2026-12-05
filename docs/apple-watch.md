@@ -46,6 +46,12 @@ The game then sends its states to the phone's UDP 27009. The phone passes
 them to the watch, and sends back the watch's packet at least twice a second,
 and at once on a press. Ten seconds of silence and the game looks again.
 
+**Two games at once:** the watch follows one. The iPhone's own game wins while
+it is in a level; otherwise a LAN game that is talking does (its menus say so
+once a second), so the phone's menus never cut into a Quest's states
+(`gevrCompanionPickSource`, gevr_companion.h). A LAN game the phone ignores
+hears nothing and looks again after its ten seconds.
+
 **Keeping the phone up:** the watch app's workout is mirrored to the iPhone
 app (HealthKit, iOS 17). HealthKit launches the iPhone app in the background
 for it and keeps it running while the workout lasts, so the relay works with

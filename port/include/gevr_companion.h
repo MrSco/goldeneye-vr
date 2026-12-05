@@ -144,6 +144,24 @@ int gevrCompanionPlatformPost(const void *packet, int size);
 /* the platform passes what the watch sent (ios_watch.mm), as the relay would */
 void gevrCompanionFromWatch(const void *packet, int size);
 
+/* The iPhone app's watch has two sources (ios_watch.mm): the phone's own game
+ * and a game on the LAN through the relay. It follows one: the phone's own
+ * game while that is in a level, else the LAN game while it talks (its menus
+ * say so once a second too), else the phone's own. Without this, the phone's
+ * menus' once-a-second standby cut into a Quest's states, and two games in
+ * levels took turns on the watch. Ages in seconds since each source last said
+ * so; negative: never. */
+enum { GEVR_COMP_SOURCE_PHONE = 0, GEVR_COMP_SOURCE_LAN = 1 };
+#define GEVR_COMP_SOURCE_HOLD 2.0   /* seconds a source keeps the watch after its last word */
+static inline int gevrCompanionPickSource(double phonePlayingAge, double lanAge)
+{
+    if (phonePlayingAge >= 0 && phonePlayingAge < GEVR_COMP_SOURCE_HOLD)
+        return GEVR_COMP_SOURCE_PHONE;
+    if (lanAge >= 0 && lanAge < GEVR_COMP_SOURCE_HOLD)
+        return GEVR_COMP_SOURCE_LAN;
+    return GEVR_COMP_SOURCE_PHONE;
+}
+
 #ifdef __cplusplus
 }
 #endif

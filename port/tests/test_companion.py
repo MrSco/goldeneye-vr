@@ -10,6 +10,8 @@
    watch's heart rate and an Action Button press, the press reaches the game
    once, the hits count up, and a game in its menus says so once a second.
    On the test's own ports on 127.0.0.1, never a real phone's.
+3. The iPhone's two sources (gevrCompanionPickSource): its own game in a level
+   wins, else a LAN game that talks, so neither's standby cuts into the other.
 """
 from pathlib import Path
 import re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
@@ -114,6 +116,27 @@ with tempfile.TemporaryDirectory() as tmp:
         fail('the magic is not "GEWC" in memory order')
     print(f'layout: {len(fields)} offsets and sizes agree (state {c["stateSize"]} bytes, '
           f'objectives {c["objectivesSize"]}, from the watch {c["fromSize"]})')
+
+    # ---- 3. the iPhone's two sources ----
+
+    cases = [
+        # (the phone's game last in a level, s ago; the LAN game last heard, s ago; who has the watch)
+        (-1, -1, 'PHONE'),    # nothing yet: the phone's menus
+        (-1, 0.2, 'LAN'),     # a Quest through the relay, the phone app at its menus
+        (0.1, 0.2, 'PHONE'),  # both in levels: the phone in hand
+        (5.0, 0.3, 'LAN'),    # the phone's game left its level: the Quest again
+        (1.5, 0.3, 'PHONE'),  # ...but not on a moment's gap in the phone's states
+        (5.0, 9.0, 'PHONE'),  # the Quest went quiet: the phone's menus
+        (-1, 2.5, 'PHONE'),
+    ]
+    body = '\n'.join(f'    printf("%d\\n", gevrCompanionPickSource({p}, {l}));' for p, l, _ in cases)
+    exe = build(work, 'source', '#include <stdio.h>\n#include "gevr_companion.h"\n'
+                'int main(void) {\n' + body + '\n    return 0;\n}\n')
+    got = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout.split()
+    for (p, l, want), g in zip(cases, got):
+        if ('PHONE', 'LAN')[int(g)] != want:
+            fail(f"the phone's game {p} s ago, the LAN game {l} s ago: the watch should follow {want}")
+    print(f"sources: {len(cases)} cases, the phone's game in a level first, then a LAN game that talks")
 
     # ---- 2. the LAN way, against a mock phone ----
 

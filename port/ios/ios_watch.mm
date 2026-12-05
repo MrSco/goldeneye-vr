@@ -44,6 +44,7 @@ static id s_mirrored;                     /* the watch's workout, mirrored here 
 static nw_listener_t s_listener;
 static nw_connection_t s_game;            /* the LAN game sending to the relay */
 static CFAbsoluteTime s_gameHeardAt;
+static CFAbsoluteTime s_phonePlayingAt;   /* this phone's game last posted a state from a level */
 static CFAbsoluteTime s_answeredGameAt;
 static NSData *s_fromWatch;               /* the watch's newest packet */
 static int s_inflight;
@@ -54,6 +55,13 @@ static os_unfair_lock s_canLock = OS_UNFAIR_LOCK_INIT;
 static int s_canPost;                     /* paired, the watch app installed (cached for the game thread) */
 
 static void watchSend(NSData *packet, BOOL force);
+
+/* which game the watch follows now (gevrCompanionPickSource) */
+static int watchSource(CFAbsoluteTime now)
+{
+    return gevrCompanionPickSource(s_phonePlayingAt > 0 ? now - s_phonePlayingAt : -1,
+                                   s_game != nil && s_gameHeardAt > 0 ? now - s_gameHeardAt : -1);
+}
 
 static void relayAnswerGame(void)
 {
@@ -89,7 +97,7 @@ static void fromWatch(NSData *data)
                 ((const GevrCompanionFromWatch *)s_fromWatch.bytes)->commandSeq != answer->commandSeq;
     s_fromWatch = data;
     gevrCompanionFromWatch(data.bytes, (int)data.length);
-    if (news)
+    if (news && watchSource(CFAbsoluteTimeGetCurrent()) == GEVR_COMP_SOURCE_LAN)
         relayAnswerGame();   /* a press goes to the LAN game now, not with the next state */
 }
 
@@ -180,9 +188,14 @@ static void relayReceive(nw_connection_t connection)
                 sysLogPrintf(0, "watch: a game on the LAN is sending (relay)");
             }
             s_gameHeardAt = CFAbsoluteTimeGetCurrent();
-            watchPacket(packet);
-            if (s_gameHeardAt - s_answeredGameAt > 0.5)
-                relayAnswerGame();
+            /* while this phone's own game is in a level the watch is its: the LAN
+             * game hears nothing and, after its ten seconds, looks again */
+            if (watchSource(s_gameHeardAt) == GEVR_COMP_SOURCE_LAN)
+            {
+                watchPacket(packet);
+                if (s_gameHeardAt - s_answeredGameAt > 0.5)
+                    relayAnswerGame();
+            }
         }
         if (error == nil)
             relayReceive(connection);
@@ -371,7 +384,15 @@ extern "C" int gevrCompanionPlatformPost(const void *packet, int size)
     if (!can || s_queue == nil)
         return 0;   /* an iPad, or no watch app: the LAN relay's way, to a phone that has one */
     NSData *data = [NSData dataWithBytes:packet length:(NSUInteger)size];
-    dispatch_async(s_queue, ^{ watchPacket(data); });
+    dispatch_async(s_queue, ^{
+        CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+        const GevrCompanionHeader *h = (const GevrCompanionHeader *)data.bytes;
+        if (data.length >= sizeof(GevrCompanionState) && h->kind == GEVR_COMP_STATE &&
+            ((const GevrCompanionState *)data.bytes)->mode != GEVR_COMP_MODE_IDLE)
+            s_phonePlayingAt = now;
+        if (watchSource(now) == GEVR_COMP_SOURCE_PHONE)
+            watchPacket(data);   /* else a LAN game has the watch and this is the menus' standby */
+    });
     return 1;
 }
 
