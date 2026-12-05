@@ -155,6 +155,7 @@ int netLobbyCanLaunch(void);
 const NetMatchConfig *netGetMatchConfig(void);
 const NetMatchConfig *netGetActiveMatchConfig(void);
 NetMatchConfig netMatchConfigFromSettings(void);   /* the host's saved choices: launcher and dedicated server */
+void netMatchConfigText(const NetMatchConfig *c, char *out, int size);   /* one line for the log */
 void netLobbySetConfig(const NetMatchConfig *config);   /* host: kept and told to everyone */
 void netApplyMatchConfig(void);             /* every headset, before each stage load */
 int netGetPlayingCount(void);               /* connected and not spectating */

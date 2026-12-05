@@ -2225,7 +2225,10 @@ static void gevrMpStartHosting()
         gevrSendLoadout();
         {
             const NetMatchConfig c = gevrLauncherConfig();
+            char text[256];
             netLobbySetConfig(&c);
+            netMatchConfigText(netGetMatchConfig(), text, sizeof(text));
+            vr_log("online: hosting %s", text);   /* the Host Options page's match, as the lobby took it */
         }
         hostedCode.clear();
         hostJoinIds.clear();

@@ -4195,6 +4195,11 @@ void netApplyMatchConfig(void) {
     }
     NET_LOG("config applied: stage %d scenario %d set %d length %d health %d dual %d loadouts %d next %d",
             c->stage, c->scenario, getMPWeaponSet(), game_length, c->health, c->dual_wield, c->loadouts, c->next_round);
+    {
+        char text[256];   /* the whole match, as Host Options set it (test_host_options.py) */
+        netMatchConfigText(c, text, sizeof(text));
+        NET_LOG("config applied: %s", text);
+    }
 }
 
 /* Connected players in the round: a spectator (a late join, watching until
@@ -4561,6 +4566,113 @@ int netPracticeStep(int field, int dir) {
         VrMpMusic = c.music;
     }
     return 1;
+}
+/*
+ * The Host Options page (gevr_online.c, docs/in-game-launcher.md step 9): the match hosting
+ * starts with, before it is hosted (the pause window's rows change it after). The saved choices
+ * (netMatchConfigFromSettings, a deathmatch's whatever the Mode row says), stepped by the host's
+ * rules as Practice's page is, and saved. Its own rows beyond Practice's: CFG_BOT_COUNT is the
+ * Bots row (0 Off, 1 Fill, 2.. a fixed 1..7), CFG_MAX_PLAYERS the player count (a team
+ * scenario's own size shown), CFG_CUSTOM0..3 the Custom set's four guns (an item's list
+ * position), CFG_HORDE_STAGE Horde's map (its list position).
+ */
+static NetMatchConfig netHostOptionsConfig(void) {
+    extern int VrMpMode;
+    const int mode = VrMpMode;
+    VrMpMode = NET_MODE_DEATHMATCH;
+    NetMatchConfig c = netMatchConfigFromSettings();
+    VrMpMode = mode;
+    return c;
+}
+int netHostValue(int field) {
+    const NetMatchConfig c = netHostOptionsConfig();
+    if (field == CFG_STAGE) return netStageIndexOf(c.stage);
+    if (field == CFG_BOT_COUNT) return c.bot_mode == NET_BOT_OFF ? 0 : c.bot_mode == NET_BOT_FILL ? 1 : 1 + c.bot_count;
+    if (field == CFG_MAX_PLAYERS) return netConfigMaxPlayers(&c);
+    if (field >= CFG_CUSTOM0 && field <= CFG_CUSTOM3) return netItemIndexOf(c.custom_set[field - CFG_CUSTOM0]);
+    if (field == CFG_HORDE_STAGE) {
+        extern int VrHordeStage;
+        const int idx = netStageIndexOf((uint8_t)VrHordeStage);
+        return idx >= 0 && idx < netHordeStageCount() ? idx : netStageIndexOf(NET_HORDE_STAGE);
+    }
+    return netConfigFieldOf(&c, field);
+}
+int netHostStep(int field, int dir) {
+    NetMatchConfig c = netHostOptionsConfig();
+    const NetMatchConfig was = c;
+    const int stage = netStageIndexOf(c.stage);
+    switch (field) {
+    case CFG_STAGE: c.stage = netStage(netCycle(stage < 0 ? 0 : stage, dir, netStageCount()))->level_id; break;
+    case CFG_SCENARIO: {
+        int scenario = c.scenario;
+        /* the next scenario the config takes (each is valid on its own; a team one sizes itself) */
+        for (int i = 0; i < netScenarioCount(); i++) {
+            scenario = netCycle(scenario, dir, netScenarioCount());
+            NetMatchConfig t = c;
+            netConfigTakeScenario(&t, scenario);
+            if (netValidConfig(&t)) { c = t; break; }
+        }
+        break;
+    }
+    case CFG_WEAPON_SET:
+        if (netScenarioWeaponSet(c.scenario) >= 0) return 0;
+        c.weapon_set = (uint8_t)netCycle(c.weapon_set, dir, netWeaponSetCount());
+        break;
+    case CFG_GAME_LENGTH:
+        if (c.scenario == SCENARIO_YOLT) return 0;
+        c.game_length = (uint8_t)netCycle(c.game_length, dir, netScenarioLengthCount(c.scenario));
+        break;
+    case CFG_MUSIC: c.music = (uint8_t)netCycle(c.music, dir, NET_MUSIC_CHOICES); break;
+    case CFG_MAX_PLAYERS:
+        if (netScenarioHasTeams(c.scenario)) return 0;   /* the teams' size */
+        c.max_players = (uint8_t)(2 + netCycle(c.max_players - 2, dir, GEVR_MAX_PLAYERS - 1));
+        break;
+    case CFG_BOT_COUNT: {
+        const int pos = netCycle(c.bot_mode == NET_BOT_OFF ? 0 : c.bot_mode == NET_BOT_FILL ? 1 : 1 + c.bot_count, dir, GEVR_MAX_PLAYERS + 1);
+        c.bot_mode = (uint8_t)(pos == 0 ? NET_BOT_OFF : pos == 1 ? NET_BOT_FILL : NET_BOT_FIXED);
+        if (pos >= 2) c.bot_count = (uint8_t)(pos - 1);
+        break;
+    }
+    case CFG_BOT_DIFFICULTY:
+        if (c.bot_mode == NET_BOT_OFF) return 0;
+        c.bot_difficulty = (uint8_t)netCycle(c.bot_difficulty, dir, NET_BOT_DIFF_COUNT);
+        break;
+    case CFG_CUSTOM0: case CFG_CUSTOM1: case CFG_CUSTOM2: case CFG_CUSTOM3: {
+        const int k = field - CFG_CUSTOM0, idx = netItemIndexOf(c.custom_set[k]);
+        c.custom_set[k] = netItem(netCycle(idx < 0 ? 0 : idx, dir, netItemCount()))->item;
+        break;
+    }
+    case CFG_HORDE_STAGE: {
+        extern int VrHordeStage;
+        const int idx = netCycle(netHostValue(CFG_HORDE_STAGE), dir, netHordeStageCount());
+        VrHordeStage = (int)netStage(idx)->level_id;
+        return 1;
+    }
+    default: return 0;
+    }
+    if (!netValidConfig(&c) || !memcmp(&c, &was, sizeof(c))) return 0;
+    VrMpStage = c.stage; VrMpScenario = c.scenario; VrMpWeaponSet = c.weapon_set; VrMpLength = c.game_length;
+    VrMpMaxPlayers = c.max_players; VrMpBotMode = c.bot_mode; VrMpBotCount = c.bot_count; VrMpBotDifficulty = c.bot_difficulty;
+    for (int k = 0; k < 4; k++) VrMpCustom[k] = c.custom_set[k];
+    {
+        extern int VrMpMusic;
+        VrMpMusic = c.music;
+    }
+    return 1;
+}
+/* the host's match config, one line for the log: what hosting and each load play */
+void netMatchConfigText(const NetMatchConfig *c, char *out, int size) {
+    if (!c || !out || size <= 0) return;
+    if (c->mode != NET_MODE_DEATHMATCH) {
+        snprintf(out, (size_t)size, "%s, stage %d, faces %s", c->mode == NET_MODE_COOP ? "co-op" : "horde", c->stage,
+                 c->faces_off ? "off" : "on");
+        return;
+    }
+    snprintf(out, (size_t)size, "%s on %s, %s (%s %s %s %s), %s, players %d, bots %s %d %s, music %d, rules 0x%02x, faces %s",
+             netScenarioName(c->scenario), netStageName(netStageIndexOf(c->stage)), netWeaponSetName(c->weapon_set),
+             netItemName(c->custom_set[0]), netItemName(c->custom_set[1]), netItemName(c->custom_set[2]), netItemName(c->custom_set[3]),
+             netGameLengthName(c->game_length), netConfigMaxPlayers(c), netBotModeName(c->bot_mode), c->bot_count,
+             netBotDifficultyName(c->bot_difficulty), c->music, c->fun_flags, c->faces_off ? "off" : "on");
 }
 /* whether the host's setter takes scenario now: valid, and the party fits its sides (netLobbySetConfig) */
 int gevrNetScenarioAccepted(int scenario) {
