@@ -340,4 +340,22 @@ inline void gevrLauncherBeginPage(const char *id, float footerH) {
     ImGui::BeginChild(id, ImVec2(0, std::fmax(1.0f, ImGui::GetContentRegionAvail().y - footerH)), false,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 }
+
+/* Options > Mods' Base ROM row (v0.5.34's ROM details offered Change... with a good ROM too):
+ * true when Change... is chosen, and the caller restarts at Add your ROM (gevr_resume.h
+ * GEVR_RESUME_ROM), where the ROM is picked as on a first run, every platform's picker */
+inline bool gevrBaseRomRow(const ImVec4 &gold, const char *rom, bool canChange) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(gold, "BASE ROM");
+    ImGui::SameLine();
+    ImGui::TextUnformatted(rom);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!canChange);
+    const bool change = ImGui::SmallButton("Change...##baserom");
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        gevrTooltip(canChange ? "Restarts at the Add your ROM screen to choose another GoldenEye 007 (USA) ROM file."
+                              : "Not during an online game.");
+    return change;
+}
 #endif

@@ -3701,6 +3701,11 @@ static void gevrOptionsPage(int tab, int sub, Uint32 now, const ImVec4 &gold, co
         }
         break;
     case GEVR_LTAB_MODS:
+        // the base ROM, changed at Add your ROM after a restart (v0.5.34's ROM details' Change...)
+        if (gevrBaseRomRow(gold, "GoldenEye 007 (USA)", !netIsActive())) {
+            vr_log("options: base ROM: Change... (restarting at Add your ROM)");
+            gevrRestartTo(GEVR_RESUME_ROM);
+        }
         gevrCampaignRow(now, gold, bad);   // the campaign and its hack ROMs (docs/in-game-launcher.md)
         gevrModsPage(now, gold, good, bad);
         break;
@@ -3739,6 +3744,7 @@ struct GevrLauncherRunState {
 #ifdef GEVR_PC
         if (sysArgCheck("--launcher")) return true;   // tools that drive the ROM screen
 #endif
+        if (gevrResumeIs(GEVR_RESUME_ROM)) return true;   // Options > Mods' Base ROM: Change...
         return active.empty() || !activeInfo.good;
     }
 

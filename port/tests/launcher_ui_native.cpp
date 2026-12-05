@@ -202,6 +202,37 @@ static void settingsChecks() {
     session.updateDebugCombo(false, false); session.updateDebugCombo(true, true);
     check(session.debugUnlocked, "fresh combo unlocks the next launcher session");
 }
+/* Options > Mods' Base ROM row (gevrBaseRomRow): its Change... restarts at Add your ROM, as
+ * v0.5.34's ROM details offered with a good ROM; not during an online game */
+static bool baseRomFrame(bool canChange, ImVec2 *at) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(ImVec2(800, 600));
+    ImGui::Begin("Mods", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings);
+    const bool change = gevrBaseRomRow(ImVec4(1, 1, 0, 1), "GoldenEye 007 (USA)", canChange);
+    *at = ImVec2((ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) / 2, (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) / 2);
+    ImGui::End();
+    ImGui::Render();
+    return change;
+}
+static void testBaseRomRow() {
+    for (bool canChange : {true, false}) {
+        reset();
+        auto &io = ImGui::GetIO();
+        ImVec2 at;
+        baseRomFrame(canChange, &at);
+        check(at.x > 0 && at.y > 0, "the Base ROM row has a Change... button");
+        io.AddMousePosEvent(at.x, at.y);
+        bool chosen = baseRomFrame(canChange, &at);
+        io.AddMouseButtonEvent(0, true);
+        chosen |= baseRomFrame(canChange, &at);
+        io.AddMouseButtonEvent(0, false);
+        chosen |= baseRomFrame(canChange, &at);
+        chosen |= baseRomFrame(canChange, &at);
+        check(chosen == canChange, canChange ? "Base ROM's Change... is chosen with a click" : "no Change... during an online game");
+    }
+}
+
 int main() {
     ImGui::CreateContext();
     for (int which = 0; which < 3; which++) {
@@ -280,6 +311,7 @@ int main() {
         ImGui::Render();
     }
     settingsChecks();
+    testBaseRomRow();
     ImGui::DestroyContext();
     std::puts("PASS: launcher UI (combo clicks/navigation, pointer routing, footer bounds, settings tabs, "
               "ROM collapse/error recovery, the tab rows and sub-tabs, debug combo and session reset)");
