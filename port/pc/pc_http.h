@@ -130,6 +130,12 @@ std::vector<std::string> listDir(const std::string &path);   // names, without .
 bool readFile(const std::string &path, std::string *out, size_t max);
 std::string tailFile(const std::string &path, size_t max);   // LogReporter.tail: the last max bytes
 bool writeFileAtomic(const std::string &path, const std::string &data);   // a new file renamed over the old
+#ifdef GEVR_WEB
+/* The browser: the page stores /data (IndexedDB) soon, in place of an fsync. An fsync
+ * there syncs the whole mount to IndexedDB and waits for the page's thread: a thread
+ * the page waits on (the sync at launch, port/src/main.c) never got its answer. */
+void webStoreFilesSoon();
+#endif
 long long freeSpace(const std::string &path);       // bytes free on path's volume, -1 unknown
 std::string exeDir();                               // the folder GoldenEyeVR.exe runs from
 FILE *openFile(const std::string &path, const char *mode);   // fopen with a UTF-8 path
