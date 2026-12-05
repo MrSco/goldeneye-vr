@@ -1787,6 +1787,14 @@ static std::string gevrLobbyReloadCommand(int players)
     return std::string("reload|") + (VrMpHandReloadOnly ? "1" : "0") + "|" + std::to_string(button);
 }
 
+/* spectators|allow: the host's "Allow spectators" (net_core.c turns a watcher away without
+ * it), listed so a player is offered Watch only where the host takes one. Its own command,
+ * as reload: an older lobby client ignores it, and an older service the field it sends. */
+static std::string gevrLobbySpectatorsCommand(void)
+{
+    return std::string("spectators|") + (VrMpAllowSpectators ? "1" : "0");
+}
+
 /* devices|key@build,...: what each person in the game runs (net_core.c
  * netGetSlotDeviceKey, netGetSlotBuild), for the lobby service's live board
  * and its platform and build totals. Its own command: an older lobby client
@@ -1836,18 +1844,32 @@ static std::string gevrLobbyQuickPlayCommand(void)
  * who chose "Hide games with button reload" is not shown one where someone does (button
  * below 0 or 0xFF: an older host did not say, and it shows). Off, everything shows
  * (owner, 2026-11-23: "a filter ... it's gonna show everybody"). */
-static bool gevrReloadListed(bool handOnly, int button)
+/* What the host's rules (net_core.c's join checks) let this player do in a listed game, the
+ * two apart: play (not "VR players only" to a flat player, not "Hand reload only" to one who
+ * reloads with the button: GEVR_WATCH_ONLY_* why not), and watch ("Allow spectators"; a
+ * watcher plays no seat, so neither of the others turns one away). spectators -1 or 0xFF:
+ * an older host or service did not say, and the host took watchers then by default. */
+static int gevrPlayRefused(bool vrOnly, bool handOnly)
 {
-    if (handOnly && netGetLocalReloadMode() == NET_RELOAD_BUTTON) return false;
+    if (vrOnly && gevrLocalPlaysFlat()) return GEVR_WATCH_ONLY_VR;
+    if (handOnly && netGetLocalReloadMode() == NET_RELOAD_BUTTON) return GEVR_WATCH_ONLY_HAND_RELOAD;
+    return 0;
+}
+static bool gevrWatchAllowed(int spectators) { return spectators != 0; }
+
+/* listed: what the player can play, or else watch; a player who chose "Hide games with
+ * button reload" is not shown one where someone reloads with the button */
+static bool gevrReloadListed(bool vrOnly, bool handOnly, int button, int spectators)
+{
+    if (gevrPlayRefused(vrOnly, handOnly) && !gevrWatchAllowed(spectators)) return false;
     if (VrMpHideButton && button > 0 && button != 0xFF) return false;
     return true;
 }
 
-static bool gevrLanGameListed(bool vrOnly, int flat, bool handOnly = false, int button = -1)
+static bool gevrLanGameListed(bool vrOnly, int flat, bool handOnly, int button, int spectators)
 {
-    (void)vrOnly;   // listed to a flat player too, to watch (gevrOnlineLanGet)
     if (gevrLocalPlaysVr() && VrMpHideFlat && flat > 0 && flat != 0xFF) return false;
-    return gevrReloadListed(handOnly, button);
+    return gevrReloadListed(vrOnly, handOnly, button, spectators);
 }
 
 /* the LAN games heard (netDiscovery's beacons) that the rules above show */
@@ -1857,7 +1879,7 @@ static std::vector<const NetDiscoveredServer *> gevrLanListed(void)
     netDiscoveryInit();
     for (int i = 0, n = netDiscoveryGetServerCount(); i < n; i++) {
         const NetDiscoveredServer *srv = netDiscoveryGetServer(i);
-        if (srv && gevrLanGameListed(srv->vr_only, srv->flat_players, srv->hand_only, srv->button_players))
+        if (srv && gevrLanGameListed(srv->vr_only, srv->flat_players, srv->hand_only, srv->button_players, srv->spectators))
             out.push_back(srv);
     }
     return out;
@@ -1957,6 +1979,7 @@ struct GevrOnlineLobby {
     bool dedicated = false; // a dedicated server with a key from the project (the lobby service says)
     bool handOnly = false;  // the host's "Hand reload only"
     int buttonPlayers = -1; // how many reload with the button; -1: the service did not say
+    int spectators = -1;    // the host's "Allow spectators"; -1: the service did not say
 };
 
 // Which campaigns' ROMs are installed (the main frame's header checks, about once a
@@ -2466,8 +2489,9 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
             s_mp.listIncoming.clear();
             listLoading = false;
         } else if (f[0] == "LOBBY" && f.size() >= 8) {
-            // LOBBY|code|name|stage|weapons|players|max|phase[|flatPlayers|vrOnly[|campaign[|dedicated[|handOnly|buttonPlayers]]]]
+            // LOBBY|code|name|stage|weapons|players|max|phase[|flatPlayers|vrOnly[|campaign[|dedicated[|handOnly|buttonPlayers[|spectators]]]]]
             GevrOnlineLobby game{f[1], f[2], f[7], atoi(f[3].c_str()), atoi(f[4].c_str()), atoi(f[5].c_str()), atoi(f[6].c_str())};
+            if (f.size() >= 15) game.spectators = f[14] == "1" ? 1 : f[14] == "0" ? 0 : -1;
             if (f.size() >= 14) {
                 game.handOnly = f[12] == "1";
                 game.buttonPlayers = atoi(f[13].c_str());
@@ -2642,7 +2666,7 @@ static std::vector<const GevrOnlineLobby *> gevrOnlineListed()
 {
     std::vector<const GevrOnlineLobby *> out;
     for (const GevrOnlineLobby &game : s_mp.onlineLobbies) {
-        if (!gevrReloadListed(game.handOnly, game.buttonPlayers)) continue;
+        if (!gevrReloadListed(game.vrOnly, game.handOnly, game.buttonPlayers, game.spectators)) continue;
         if (VrMpServerFilter == GEVR_SERVERS_DEDICATED && !game.dedicated) continue;
         if (VrMpServerFilter == GEVR_SERVERS_PLAYER && game.dedicated) continue;
         out.push_back(&game);
@@ -2678,10 +2702,11 @@ extern "C" int gevrOnlineGameGet(int i, GevrOnlineGame *out)
     out->otherCampaign = same ? -1 : game.campaign;
     out->canSwitch = !same && game.campaign >= 0 && game.campaign < GEVR_CAMPAIGN_COUNT &&
                      s_campaignInstalled[game.campaign] && gevrCampaignCoop(game.campaign);
-    // VR players only, and this player plays flat: listed to watch (the host takes a watcher)
-    out->watchOnly = game.vrOnly && gevrLocalPlaysFlat();
+    // the host's rules turn this player away (VR players only, Hand reload only): listed to
+    // watch, when the host takes watchers
+    out->watchOnly = gevrPlayRefused(game.vrOnly, game.handOnly);
     out->canJoin = (same || out->canSwitch) && game.maxPlayers - game.players >= localNeed && !out->watchOnly;
-    out->canWatch = (same || out->canSwitch) && game.maxPlayers - game.players >= 1;
+    out->canWatch = (same || out->canSwitch) && game.maxPlayers - game.players >= 1 && gevrWatchAllowed(game.spectators);
     return 1;
 }
 
@@ -2792,9 +2817,9 @@ extern "C" int gevrOnlineLanGet(int i, GevrOnlineGame *out)
     out->players = srv.player_count;
     out->maxPlayers = srv.max_players;
     out->otherCampaign = -1;   // a beacon does not say: a join of another campaign's game is turned away by the host
-    out->watchOnly = srv.vr_only && gevrLocalPlaysFlat();
+    out->watchOnly = gevrPlayRefused(srv.vr_only, srv.hand_only);
     out->canJoin = srv.joinable && srv.max_players - srv.player_count >= gevrLocalNeed() && !out->watchOnly;
-    out->canWatch = srv.joinable && srv.max_players - srv.player_count >= 1;
+    out->canWatch = srv.joinable && srv.max_players - srv.player_count >= 1 && gevrWatchAllowed(srv.spectators);
     return 1;
 }
 
@@ -2978,6 +3003,7 @@ extern "C" void gevrLobbyGameTick(void)
                 // change must find the lobby open
                 gevrJavaCommand("lobbyCommand", gevrLobbyDevicesCommand().c_str());
                 gevrJavaCommand("lobbyCommand", gevrLobbyReloadCommand(netGetLivePlayerCount()).c_str());
+                gevrJavaCommand("lobbyCommand", gevrLobbySpectatorsCommand().c_str());
                 gevrJavaCommand("lobbyCommand", gevrLobbyRefreshCommand(netGetLivePlayerCount()).c_str());
             }
         }

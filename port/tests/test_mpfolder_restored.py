@@ -9,6 +9,9 @@ games and is refused their join):
   2. A flat player's Open Games lists a VR-only game (asked with no input class, 255),
      marked to watch only; A watches it, the join sent with no class, so the service
      lets the watcher in (as the web page's Spectate did).
+  2b. Play and watch are the host's two rules apart: a VR-only, hand-reload-only game whose host
+     takes watchers is listed to a flat player who reloads with the button, and watched; a
+     VR-only game whose host turns watchers away (allowSpectators false) is not offered.
   3. FACE's Character row: Player 2 chosen, Character stepped: Guest2Chr saved (the
      launcher's guest table's), the seat's config handed on for their join.
   5. Host a Game's Favorites page (the launcher's): each map, then each weapon set, A marks
@@ -157,6 +160,20 @@ def watch_vr_only(build, rom, folder, lobby):
     return 'listed to a flat player, A watches it, the service lets the watcher in'
 
 
+def watch_rules(build, rom, folder, lobby):
+    """2b. can play and can watch apart: the hand-reload-only VR game watched, the one that
+    takes no watchers not offered"""
+    start([game('NOWATCH1', vrOnly=True, allowSpectators=False),
+           game('HANDVR01', vrOnly=True, handReloadOnly=True, allowSpectators=True)])
+    lines = TO_LIST + ['25000 pad dpdown 100', '25500 pad dpdown 100', '26500 pad a 100', '31000 quit']
+    code, log = run(build, rom, folder, script(lines), env_extra=lobby)
+    watched = re.findall(r'online: (?:watch|join) (\S+)', log)
+    assert 'POST /v1/lobbies/NOWATCH1/joins' not in FakeLobby.seen, f'offered a game that takes no watchers: {watched}'
+    assert 'online: watch HANDVR01' in log, f'the hand-reload-only VR game was not watched (exit {code}): {watched}'
+    assert 'POST /v1/lobbies/HANDVR01/joins' in FakeLobby.seen, f'no watch join asked for it: {FakeLobby.seen}'
+    return 'the game that takes watchers listed and watched past its reload rule; the one that takes none not offered'
+
+
 def guest_character(build, rom, folder):
     """3. FACE: Player 2, then Character stepped: saved as Guest2Chr"""
     face = FIRST['practice'] + (FIRST['practice'] - FIRST['names'])   # the first page's sixth row
@@ -275,6 +292,7 @@ def main():
     try:
         check('1', filters, build, rom, temp / 'filters', lobby)
         check('2', watch_vr_only, build, rom, temp / 'vronly', lobby)
+        check('2b', watch_rules, build, rom, temp / 'watchrules', lobby)
         check('3', guest_character, build, rom, temp / 'guestchr')
         check('5', favorites, build, rom, temp / 'favorites')
         check('6', long_address, build, rom, temp / 'address')
