@@ -1,6 +1,6 @@
 /*
  * The HUD's "talking" (Options > Voice, Talk: Push to talk or Toggle): while
- * the mic sends, a green ">)) TALKING" in the lower left, over the speedrun
+ * the mic sends, a green "<)) TALKING" in the lower left, over the speedrun
  * clock's line (gevr_speedrun.c), so the player knows the others hear them.
  * Nothing with Open mic, as before (net_voice.c netVoiceTalking).
  *
@@ -27,7 +27,7 @@ extern s32 g_gevrStereo;
 
 Gfx *gevrTalkIndicatorRender(Gfx *gdl)
 {
-    static char text[] = ">)) TALKING\n";
+    static char text[] = "<)) TALKING\n";
     s32 x;
     s32 y;
     s32 w = 0;

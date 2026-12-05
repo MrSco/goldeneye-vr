@@ -9344,7 +9344,7 @@ static Gfx *gevrDrawViewTagMode(Gfx *gdl, const char *name, const f32 at[3], f32
         /* Keep x (the name's width), top and bottom unchanged when speaking. */
         if (speaking) {
             s32 icon_x=x+6;
-            for (c=">))"; *c && n<20; c++) {
+            for (c="<))"; *c && n<20; c++) {
                 struct fontchar *ch=&chars[*c-0x21];
                 glyph[n]=ch; gx[n++]=icon_x; icon_x+=ch->width+1;
             }

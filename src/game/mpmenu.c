@@ -4589,7 +4589,7 @@ static Gfx *gevrPauseFaceDraw(Gfx *gdl, s32 slot, s32 menu_top, const s32 *score
         {
             x = cx + 79;
             y = ry;
-            gdl = textRender(gdl, &x, &y, ">))", ptrFontBankGothicChars, ptrFontBankGothic, colour, viGetX(), viGetY(), 0, 0);
+            gdl = textRender(gdl, &x, &y, "<))", ptrFontBankGothicChars, ptrFontBankGothic, colour, viGetX(), viGetY(), 0, 0);
         }
         snprintf(entry, sizeof(entry), "%d", (int)scores[s]);
         textMeasure(&h, &w, entry, ptrFontBankGothicChars, ptrFontBankGothic, 0);
@@ -5021,7 +5021,7 @@ Gfx *mp_watch_menu_display(Gfx *gdl)
                         gdl = textRender(gdl, &x, &y, entry, ptrFontBankGothicChars,
                                          ptrFontBankGothic, row_colour, viewleft, h1, 0, 0);
                         x=(viGetViewLeft()+two_player_x_offset)+97; y=row_y;
-                        gdl=textRender(gdl,&x,&y,netVoiceSlotSpeaking((unsigned char)i) ? ">))" : "",ptrFontBankGothicChars,ptrFontBankGothic,row_colour,viewleft,h1,0,0);
+                        gdl=textRender(gdl,&x,&y,netVoiceSlotSpeaking((unsigned char)i) ? "<))" : "",ptrFontBankGothicChars,ptrFontBankGothic,row_colour,viewleft,h1,0,0);
                         snprintf(entry,sizeof(entry),"%d",scores[i]);
                         textMeasure(&name_height,&name_width,entry,ptrFontBankGothicChars,ptrFontBankGothic,0);
                         x=(viGetViewLeft()+two_player_x_offset)+137-name_width; y=row_y;
