@@ -546,7 +546,8 @@ and options live in the game's menus. One release at the end.
        file input. The picture opens the line-up page: the stick moves it,
        L and R zoom, the front's face in the oval with the eyes on the line,
        the side facing left with the ear on the cross. Keep cuts the square
-       into `$S/photos/player<N>.png` (256 x 128: front left, side right)
+       into `$S/photos/player<N>.png` (256 x 128: front left, side right;
+       a saved face's `face<i>.png` since, below)
        and sets the head to Custom; a photo needs the Custom head and an
        outfit without its own head (`gevrLookPhotoShows`).
      - On the head (`port/src/gevr_photohead.c`): each list of an N64 head
@@ -593,11 +594,37 @@ and options live in the game's menus. One release at the end.
      The box shows a dark checkerboard where the picture ends; beside it a
      still 3D preview wears the live cut (`GEVR_PHOTO_LIVE`; front at 20
      degrees, side in profile: `frontLookPreviewHold`). Done keeps the
-     picture (`player<N>-front.jpg` / `-side.jpg`) and its fit (`.txt`,
+     picture (`face<i>-front.jpg` / `-side.jpg`) and its fit (`.txt`,
      with the cut's CRC) beside the cut; sync and matches still carry only
      the 256 x 128 cut. Our targets are anthropometric (GE32's own weren't
      readable); the oval guide and the hints stay. Tests:
      `photo_native.c` (fit, crop, keep, reopen), `test_face_lineup.py`.
+   - **Saved faces (2026-12-05, owner: ten).** GE32 keeps one face ("My
+     face"); ours is a library of `GEVR_FACES` 10 (`port/src/gevr_photo.c`).
+     Face i is `$S/photos/face<i>.png` (the cut) with its line-ups' pictures
+     and fits beside it, and `Face<i>Name/Chr/Outfit/Head` in the ini (an
+     empty name is a free place). Each seat wears one (`MpFace`,
+     `Guest2Face`..`Guest4Face`, -1 none): its photos are that face's cut,
+     choosing one puts its look on the seat, and the look the seat changes
+     stays on it. A photo kept for a seat wearing none makes a face. FACE's
+     last row, Face: < name >, steps them (None among them); A opens the
+     Faces page: New face, Name (typed), Remove photos, Delete face (A
+     twice), No face, then each face to wear. An older build's
+     `photos/player<N>.png` becomes a face its seat wears, once the settings
+     are read (a cut a face has already is that face). API for others (bots):
+     `gevrFaceUsed/Name/Look/Path` in `gevr_photo.h`.
+     - Sync: the cuts travel as the seat photos did (Drive records, iCloud
+       `photo2:face<i>.png`); `isPhotoName`/`isPhotoFile` now take
+       `face0..9.png` and no longer `player<N>.png`, so an older build and a
+       newer one each keep their own (no removal is sent for a migrated
+       file). The keys sync as settings (Face*, MpFace shared; Guest*Face
+       stay on the device as the other Guest keys). iCloud's key-value
+       store is 1 MB in all: ten photo cuts may not all fit (unchecked on
+       Apple).
+     - Matches still carry the worn cut alone (6c); the library is never
+       sent.
+     - Tests: `photo_native.c` k-r, `sync_native` testPhotos (old names),
+       `test_sync.py`, `test_face_library.py`, `test_face_photo.py`.
    - **6c: Photos over the match connection.** Chunked reliable
      messages when a player joins or changes them, cached per slot,
      never stored on a server. "Others' faces: Show" (default) or Hide
