@@ -2910,7 +2910,9 @@ extern "C" void gevrLobbyGameTick(void)
     static std::vector<std::string> pendingAnswers;
     const Uint32 now = SDL_GetTicks();
     if (g_StageNum == LEVELID_TITLE && !netIsActive()) gevrTitleNoticesTick();   // the launcher's questions, in the panel
-    else gevrSaveCheckLetGo();
+    // a session (hosting, joined) or a mission lets the save check go; a join still
+    // connecting keeps it: refused or timed out, it is back at the title to be answered
+    else if (g_StageNum != LEVELID_TITLE || netGetState() != NET_STATE_CONNECTING) gevrSaveCheckLetGo();
     const bool front = gevrOnlineFrontTick();   // at the title, before a session: the online engine
     if (now - lastTick < 250) return;
     lastTick = now;
