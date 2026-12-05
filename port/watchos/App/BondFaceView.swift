@@ -129,9 +129,9 @@ struct BondFaceView: View {
         let inset = w * 0.16
         return ZStack {
             corner(symbol: "heart.fill", value: heartText, label: "BPM", tint: BondPalette.health, h: h)
-                .position(x: w * 0.32, y: h * 0.19)
+                .position(x: w * 0.35, y: h * 0.2)
             corner(symbol: batterySymbol, value: "\(batteryPercent)%", label: "BATT", tint: BondPalette.armorHot, h: h)
-                .position(x: w * 0.68, y: h * 0.19)
+                .position(x: w * 0.65, y: h * 0.2)
             corner(symbol: link.inGame ? "scope" : "flame.fill", value: bottomLeft, label: bottomLeftLabel,
                    tint: BondPalette.healthHot, h: h)
                 .position(x: inset, y: h * 0.9)

@@ -43,7 +43,6 @@ struct RootView: View {
                 }
             }
             .tabViewStyle(.verticalPage)
-            .toolbar(selection == .bond ? .hidden : .automatic, for: .navigationBar)
             .toolbar {
                 // not on Bond's Watch: its corners are its own (the clock presses
                 // the in-game watch there, a long press opens Settings)
