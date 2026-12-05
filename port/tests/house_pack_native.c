@@ -77,6 +77,25 @@ int main(void)
     CHECK(gevrHousePack(&h, buf, size - 1) == -1);
     gevrHouseFree(&back);
     gevrHouseFree(&h);
+    /* a stair: a peer gets the host's own heights, so every cell is owned by the same floor on
+     * both (a tread a hair under the cut at hi - STEP stays under it) */
+    {
+        float y[4] = { 2.7496f, 2.7504f, 1.2f, 3.0f };
+        int s2;
+        build(&h, 1);
+        CHECK(gevrHouseAddStair(&h, 0.0f, 3.0f, 3.6f, 0.6f, 2, 2, y) == 0);
+        gevrHouseInit(&back);
+        size = gevrHousePack(&h, buf, (int)sizeof(buf));
+        CHECK(size > 0 && gevrHouseUnpack(&back, buf, size) == 0 && back.stairCount == 1);
+        for (s2 = 0; s2 < 4 && back.stairCount == 1; s2++) {
+            const float x = 3.6f + 0.3f * (float)(s2 % 2) + 0.15f, z = 0.6f + 0.3f * (float)(s2 / 2) + 0.15f;
+            CHECK(back.stairs[0].y[s2] == h.stairs[0].y[s2]);
+            CHECK(gevrHouseStairLeaves(&back, 3.0f, x, z) == gevrHouseStairLeaves(&h, 3.0f, x, z));
+        }
+        CHECK(back.stairs[0].lo == h.stairs[0].lo && back.stairs[0].hi == h.stairs[0].hi);
+        gevrHouseFree(&back);
+        gevrHouseFree(&h);
+    }
     if (s_failed) return 1;
     printf("house_pack_native: ok\n");
     return 0;
