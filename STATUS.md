@@ -71,6 +71,14 @@ ROM and PLAY (a ?join=/?watch= link's code goes to the game, which opens that
 lobby); Google Drive sync runs in the browser too (in-game-launcher.md
 step 7). Next: the owner's test of the whole batch.
 
+**Apple Watch companion:** t3/apple-watch-game-companion, on top of the batch
+(unpushed; docs/apple-watch.md): the HUD on a watch app inside the iOS app,
+Bond's Watch page, complications, taps, the Action Button for the in-game
+watch, a workout that keeps the phone's LAN relay up for a Quest/PC/TV game.
+Works on the simulators (iPhone direct; PC and Quest through the relay). Left:
+the App Group in the developer portal (the API can't), then the iPhone + Ultra
+on hardware.
+
 **Not headset-verified in 0.5.34:** the VR spectator's beam, statue hold and
 arms (the arm has one open pose, no grip curl; Bean's HD arm may keep the
 watch on the mirrored arm); spectator sound (unit-tested only); Curve to 180

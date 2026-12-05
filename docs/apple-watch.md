@@ -38,6 +38,9 @@ for the iPhone app on the LAN.
   not 5353, this is a *legacy unicast* query (RFC 6762 6.7): the phone's
   responder answers that socket directly, so no multicast receive and no
   Android MulticastLock are needed. The answer's source address is the phone.
+  The question goes out of every IPv4 interface that is up and multicasts
+  (`compAskEveryInterface`). Left to the routing table, a PC with Hyper-V or a
+  VPN adapter sent it out of one of those, and the LAN never heard it.
 
 The game then sends its states to the phone's UDP 27009. The phone passes
 them to the watch, and sends back the watch's packet at least twice a second,
@@ -52,12 +55,17 @@ someone opens the app. Only the relay runs.
 
 ## The watch app
 
-Turn pages with the Digital Crown or a swipe. Settings is the gear button.
+Turn pages with the Digital Crown or a swipe. On every page but Bond's Watch
+the toolbar has Settings (the gear) and the in-game watch button. Bond's Watch
+keeps its corners for itself: a touch on the clock presses the in-game watch,
+and a long press opens Settings.
 - **Bond's Watch** (always there): the time as LCD digits, the date, and the
   two arcs. In a game the arcs are health (left) and armor (right). Outside a
-  game, "health" is today's Move ring and "armor" the watch's battery. The
-  corners hold heart rate, the clock or battery, kills or Move, and armor or
-  the phone link. Always On dims it and drops the seconds.
+  game, "health" is today's Move ring and "armor" the watch's battery. Four
+  readings: heart rate and the clock or battery up top (just under the system
+  clock, which watchOS keeps in the top right of every app), kills or Move
+  and armor or the phone link in the bottom corners. Always On dims it and
+  drops the seconds.
 - **Radar** (multiplayer): the other players round you, in the game's own
   radar colours (radar.c `gevrPauseLocalRadar`).
 - **Weapon:** each hand's weapon and its ammo as the HUD counter shows it
@@ -89,8 +97,8 @@ Action Button. The first press starts the workout (`StartGameWorkoutIntent`).
 During it, each press opens or closes the in-game watch
 (`OpenGameWatchIntent`, donated when the workout starts). The game takes it
 as a START pulse (input.c `inputCompanionStart`), never in a cutscene, where
-START would skip it. Double tap (Series 9 / Ultra 2 and later) presses the
-toolbar's watch button.
+START would skip it. Double tap (Series 9 / Ultra 2 and later, watchOS 11)
+presses the watch button: the clock on Bond's Watch, the toolbar's elsewhere.
 
 **Complications** ("Bond's Watch", any face and the Smart Stack): round (both
 arcs, kills or the battery in the middle), corner (a gauge), rectangular (both
@@ -115,10 +123,34 @@ which would force the iPhone SDK on the watch targets.
 | com.mrsco.goldeneyevr.watchkitapp | HealthKit, App Group group.com.mrsco.goldeneyevr |
 | com.mrsco.goldeneyevr.watchkitapp.widgets | App Group group.com.mrsco.goldeneyevr |
 
-Development builds sign automatically (team 449Y259APN). The TestFlight
-archive signs manually with one profile, so it needs a profile for each of
-the two new ids, and the iOS App ID needs HealthKit. Those are for the
-release scripts.
+Development builds sign automatically (team 449Y259APN). The two watch App
+IDs are registered (2026-12-05, through the App Store Connect API with the
+team key) with HealthKit and App Groups on; the iOS App ID has HealthKit.
+
+The App Group itself is the one step left for a person: the App Store
+Connect API cannot create one, and Xcode's attempt with the API key fails
+("Authentication failed ... bearer token"). In the developer portal
+(Certificates, Identifiers & Profiles > Identifiers > App Groups), add
+`group.com.mrsco.goldeneyevr`, then tick it under App Groups on both watch
+App IDs. Until then a signed build works only without the
+`com.apple.security.application-groups` entitlement on the watch targets
+(the complications then show standby data).
+
+The TestFlight archive signs manually with one profile, so it needs a
+profile for each of the two new ids. Those are for the release scripts.
+
+## Tested
+
+- port/tests/test_companion.py: the C packets against the Swift offsets, and
+  the LAN way against a mock iPhone (question, rate, objectives, idle, press,
+  heart rate, status).
+- Simulators (2026-12-05): the iPhone game in Dam to the watch directly; the
+  hidden PC game and the Quest (v0.6.0 batch + this branch) through the
+  iPhone app's relay to the watch. The simulator's Bonjour record stays on
+  the Mac, so a stand-in `dns-sd -R` record pointed the LAN at it.
+- Real watch: a signed development build installs and launches on the Ultra
+  (without the App Group). The iPhone was out of reach that day, so the
+  phone half on hardware is still to do.
 
 ## Not done
 
