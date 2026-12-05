@@ -1670,6 +1670,15 @@ EXPORT int test_core_snd(void) {
     /* round 7: a side with nobody on it is never eliminated: the clock runs */
     snd_to_play(&s,p);p[1].member=p[3].member=p[1].in=p[3].in=0;
     CHECK(!netSndStep(&s,p,4,16) && s.phase==NET_SND_PLAY && s.round==7);
+    /* a player's round respawn: once a round, begun or already live (a stalled machine's first state of
+       the round can be PLAY), never into a round already over, never before the first */
+    {
+        NetSndState r=s;r.round=8;r.phase=NET_SND_START;CHECK(netSndRoundRespawn(&r,7) && !netSndRoundRespawn(&r,8));
+        r.phase=NET_SND_PLAY;CHECK(netSndRoundRespawn(&r,7) && !netSndRoundRespawn(&r,8));
+        r.phase=NET_SND_PLANTED;CHECK(netSndRoundRespawn(&r,7) && !netSndRoundRespawn(&r,8));
+        r.phase=NET_SND_END;CHECK(!netSndRoundRespawn(&r,7));
+        r.round=0;r.phase=NET_SND_WAIT;CHECK(!netSndRoundRespawn(&r,7));
+    }
     /* a bad state is refused */
     NetSndState bad=s;bad.phase=NET_SND_END+1;CHECK(!netSndValid(&bad));
     bad=s;bad.phase=NET_SND_PLANTED;bad.bomb_site=NET_SND_NONE;CHECK(!netSndValid(&bad));   /* planted nowhere */

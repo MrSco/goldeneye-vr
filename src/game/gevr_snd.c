@@ -346,7 +346,7 @@ void gevrSndTick(void)
     s = netSndState();
     if (netSndPlaying() && slot >= 0 && slot < MAX_PLAYER_COUNT && gevrSndOwns(slot))
     {
-        if (s->round != 0 && s->round != s_seen_round[slot] && s->phase == NET_SND_START)
+        if (netSndRoundRespawn(s, s_seen_round[slot]))
         {
             /* a new round: back on their side, alive and fresh, as every round begins */
             s_seen_round[slot] = s->round;

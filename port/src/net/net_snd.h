@@ -191,6 +191,15 @@ static inline int netSndActionAt(const NetSndState *s, int team, const float pos
     return 0;
 }
 
+/* A player's machine puts them back on their side once a round (gevr_snd.c): a round it has not
+ * respawned them for, begun or already live (a machine that stalled through the round's first
+ * seconds is sent its START and PLAY together, the later replacing the earlier before it ticks);
+ * not one already over */
+static inline int netSndRoundRespawn(const NetSndState *s, uint16_t seen) {
+    return s->round != 0 && s->round != seen &&
+           (s->phase == NET_SND_START || s->phase == NET_SND_PLAY || s->phase == NET_SND_PLANTED);
+}
+
 /* A received state is whole and sane */
 static inline int netSndValid(const NetSndState *s) {
     if (s->phase > NET_SND_END || s->sites > 1 || s->result > NET_SND_R_TIME || s->ev > NET_SND_EV_END) return 0;
