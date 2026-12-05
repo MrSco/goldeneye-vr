@@ -196,6 +196,9 @@ static void figureLand(s32 slot, const GevrMrRoomActor *a, ChrRecord *chr)
         return;
     }
     f->landed = 1;
+    /* real from this tick on: the Diorama's table holds where he was plucked from instead of
+     * following his warp for a frame */
+    vr_mr_room_set_real_pose(slot, a->pos, a->yaw, 0);
     {
         f32 house[3];
         gevrHouseFromWorld(gevrHouseLevelPlace(), world, house);
@@ -217,21 +220,55 @@ void gevrHouseFiguresForget(void)
     for (i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) figureForget(&s_fig[i]);
 }
 
-/* Test hook (PC build, port/tests/test_house_figures.py): GEVR_FIGURE_DROP="<entity> <x> <z>"
+/* Test hook (PC build, port/tests/test_house_figures.py): GEVR_FIGURE_DROP="<entity> <x> <z> [floor]"
  * (entity 0: the first living guard, -1: Bond; house metres on the ground floor) drops him
  * there once the level plays, as a hand would let go; GEVR_FIGURE_WATCH="<x> <z>" logs a
  * gevr_warp.txt "at" line for Bond there facing him (the test writes it); with
- * GEVR_FIGURE_BACK="<seconds>" he is put back on the table that long after he lands. */
+ * GEVR_FIGURE_BACK="<seconds>" he is put back on the table that long after he lands. The
+ * headset has no environment: there files/gevr_figure.txt holds the drop line (read, then
+ * deleted; each new line is another drop), and the saved Diorama setting loads the room. */
+static u32 s_dropLines;
+
+static const char *figureDropSpec(void)
+{
+    static char line[64];
+    static u32 tick;
+    const char *e = getenv("GEVR_FIGURE_DROP");
+    if (e) return e;
+#ifndef GEVR_PC
+    if ((++tick % 30) == 0) {
+        static const char path[] = "/sdcard/Android/data/com.gevr.port/files/gevr_figure.txt";
+        FILE *fp = fopen(path, "r");
+        if (fp) {
+            if (!fgets(line, sizeof(line), fp)) line[0] = '\0';
+            fclose(fp);
+            remove(path);
+            if (line[0]) {
+                s_dropLines++;
+                sysLogPrintf(LOG_NOTE, "figures test: gevr_figure.txt: %s", line);
+            }
+        }
+    }
+#endif
+    return line[0] ? line : NULL;
+}
+
 static void figuresTest(f32 dt)
 {
     static s32 dropped, backDone, waited, watched;
     static f32 since;
-    const char *e = getenv("GEVR_FIGURE_DROP");
-    s32 entity = 0, i;
+    static u32 lines;
+    const char *e = figureDropSpec();
+    s32 entity = 0, floor = 0, i;
     f32 x, z;
+    if (lines != s_dropLines) {   /* another line from the file: another drop */
+        lines = s_dropLines;
+        dropped = backDone = 0;
+        since = 0.0f;
+    }
     if (!e || backDone) return;
     if (!dropped) {
-        if (++waited < 120 || sscanf(e, "%d %f %f", &entity, &x, &z) != 3) return;
+        if (++waited < 120 || sscanf(e, "%d %f %f %d", &entity, &x, &z, &floor) < 3) return;
         for (i = 0; entity == 0 && g_ChrSlots != NULL && i < g_NumChrSlots; i++) {
             ChrRecord *c = &g_ChrSlots[i];
             if (c->model && c->prop && c->prop != g_CurrentPlayer->prop && c->actiontype != ACT_DIE
@@ -246,7 +283,7 @@ static void figuresTest(f32 dt)
         }
         dropped = 1;
         if (entity != FIGURE_NONE) {
-            const f32 house[3] = { x, gevrHouseLevelFloorY(0) + 0.2f, z };
+            const f32 house[3] = { x, gevrHouseLevelFloorY(floor) + 0.2f, z };
             f32 play[3];
             gevrHouseLevelToPlay(house, play);
             sysLogPrintf(LOG_NOTE, "figures test: drop %s %d over house %.2f %.2f (slot %d)", figureName(entity), entity, x, z,

@@ -682,8 +682,14 @@ fixture at figure scale, and `GEVR_FIGURE_DROP` stands in for the hand):
   floor and goes home;
 - without the figures' room, the house loads life size.
 
-**Not yet (headset):** the pluck and landing by hand, the real-figure draw, Bond's shots
-hitting a room guard, the frozen table focus, and the stick direction.
+**Headset (2026-12-04, the owner's scan, Facility):** files/gevr_figure.txt (`<entity> <x> <z>
+[floor]`, one drop a line) stands in for the hand. A guard landed in the office, drew at figure
+size, and attacked a dropped Bond on his own AI, moving across the room as he fought. The table
+focus first jumped to Bond's place in the house for a frame; a figure is now real from the
+landing tick, and the table holds.
+
+**Not yet (headset):** the pluck by hand, Bond's shots hitting a room guard (aiming needs the
+controllers), and the stick direction.
 
 ### Step 8 progress (2026-12-04)
 
