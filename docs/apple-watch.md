@@ -112,7 +112,7 @@ During it, each press opens or closes the in-game watch
 as a START pulse (input.c `inputCompanionStart`), never in a cutscene, where
 START would skip it. While the game is paused its HUD isn't drawn, so the
 level's tick (lv.c, `gevrCompanionPauseTick`) keeps the watch in the game,
-flagged paused ("MISSION · PAUSED"); the next press closes the pause. Double tap (Series 9 / Ultra 2 and later, watchOS 11)
+flagged paused ("MISSION Â· PAUSED"); the next press closes the pause. Double tap (Series 9 / Ultra 2 and later, watchOS 11)
 presses the watch button: the clock on Bond's Watch, the toolbar's elsewhere.
 
 **Complications** ("Bond's Watch", any face and the Smart Stack): round (both

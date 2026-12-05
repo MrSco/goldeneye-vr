@@ -86,7 +86,7 @@ struct BondFaceView: View {
     private var topLine: String {
         if link.inGame {
             if link.state.dead { return "K.I.A." }
-            return link.state.mode.title.uppercased() + (link.state.paused ? " � PAUSED" : "")
+            return link.state.mode.title.uppercased() + (link.state.paused ? " · PAUSED" : "")
         }
         return link.connected ? "GOLDENEYE VR · READY" : "GOLDENEYE VR"
     }
