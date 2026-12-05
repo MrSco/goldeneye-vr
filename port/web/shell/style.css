@@ -218,21 +218,57 @@ button:disabled {
     left: 10px;
     right: 10px;
     bottom: 10px;
-    height: 180px;
+    height: 220px;
+    max-height: 60%;
     background: rgba(8, 10, 14, 0.92);
     border: 1px solid var(--panel-border);
     border-radius: 8px;
-    padding: 8px;
+    padding: 6px 8px 8px;
+    z-index: 30;
+    display: none;
+    flex-direction: column;
+}
+
+#log-panel.open { display: flex; }
+
+.log-bar {
+    display: flex;
+    gap: 8px;
+    padding-bottom: 6px;
+    flex-shrink: 0;
+}
+
+.log-bar button { padding: 4px 10px; font-size: 12px; }
+
+#log-text {
+    flex: 1;
+    margin: 0;
+    overflow-y: auto;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 11px;
     color: #cdd6f4;
-    overflow-y: auto;
-    z-index: 30;
-    display: none;
     white-space: pre-wrap;
+    word-break: break-all;
+    -webkit-user-select: text;
+    user-select: text;
 }
 
-#log-panel.open { display: block; }
+/* the game stopped: over the game, under the log (which opens with it) */
+#stop-card {
+    position: absolute;
+    inset: 0;
+    z-index: 25;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(0, 0, 0, 0.85);
+}
+
+#stop-card.on { display: flex; }
+#stop-card .card { max-width: 480px; }
+#stop-card .subtitle { word-break: break-word; }
+#btn-reload { min-width: 220px; padding: 12px 28px; font-size: 18px; letter-spacing: 0.08em; }
 
 .warn-banner {
     background: rgba(255, 107, 107, 0.14);

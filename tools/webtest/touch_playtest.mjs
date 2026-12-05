@@ -27,7 +27,8 @@ import puppeteer, { KnownDevices } from 'puppeteer-core';
 const args = process.argv.slice(2);
 const [buildDir, rom] = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--shots');
 const wasm64 = args.includes('--wasm64');
-const shots = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : null;
+// GEVR_WEBTEST_SHOTS: the shots' folder when the test runner starts it
+const shots = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : process.env.GEVR_WEBTEST_SHOTS || null;
 if (!buildDir || !rom) { console.error('usage: touch_playtest.mjs <build-web dir> <ROM.z64> [--wasm64] [--shots DIR]'); process.exit(2); }
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CHROME = process.env.GEVR_CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';

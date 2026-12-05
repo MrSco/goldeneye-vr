@@ -83,7 +83,20 @@
             </div>
         </section>
 
-        <pre id="log-panel"></pre>
+        <!-- the log: the top bar's Log, ?log, or by itself when the game stops or draws
+             nothing 25 s after PLAY (a phone has no console) -->
+        <div id="log-panel">
+            <div class="log-bar"><button id="log-copy" type="button">Copy log</button><button id="log-hide" type="button">Hide</button></div>
+            <pre id="log-text"></pre>
+        </div>
+        <!-- the game stopped (Emscripten's abort, a WebAssembly trap): say so, and RELOAD -->
+        <div id="stop-card">
+            <div class="card">
+                <h1>GoldenEye VR</h1>
+                <p class="subtitle" id="stop-msg">GoldenEye VR stopped.</p>
+                <div class="action-row"><button id="btn-reload" class="primary" type="button">RELOAD</button></div>
+            </div>
+        </div>
         <!-- phones: the game is played sideways (the apps lock it); iOS has no full screen for a page -->
         <div id="turn-sideways">Turn your phone sideways to play</div>
         <div id="home-screen-hint">Full screen on iPhone and iPad: tap <b>Share</b>, then <b>Add to Home Screen</b>, and open GoldenEye VR from there.</div>

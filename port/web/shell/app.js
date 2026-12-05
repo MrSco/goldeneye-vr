@@ -22,6 +22,9 @@
     const btnFullscreen = document.getElementById('btn-fullscreen');
     const btnLog = document.getElementById('btn-log');
     const logPanel = document.getElementById('log-panel');
+    const logText = document.getElementById('log-text');
+    const stopCard = document.getElementById('stop-card');
+    const stopMsg = document.getElementById('stop-msg');
 
     let mod = null;
     let gameStarted = false;
@@ -42,20 +45,100 @@
     const initialWatchCode = initialJoinCode ? '' : linkCode('watch');
     if (initialJoinCode) btnPlay.textContent = 'PLAY: join game ' + initialJoinCode;
     else if (initialWatchCode) btnPlay.textContent = 'PLAY: watch game ' + initialWatchCode;
-    if (urlParams.has('log')) logPanel.classList.add('open');
-
     // ?debuglog=1: every engine line to the console as it is written, so a page that
     // hangs mid-frame still shows its last lines (the panel shows them only after)
     const debugLog = new URLSearchParams(location.search).get('debuglog') === '1';
+    // The log: kept here, drawn only while it shows (the top bar's Log, ?log, or by itself
+    // when the game stops or draws nothing: how a phone's problems get seen). Copy log
+    // takes all of it.
+    const logLines = [];
+    let logDirty = false;
+    function logDraw() {
+        if (!logDirty) return;
+        logDirty = false;
+        logText.textContent = logLines.join('\n');
+        logText.scrollTop = logText.scrollHeight;
+    }
     function appendLog(line) {
         if (!line) return;
         if (debugLog) console.log('LOG|' + line);
-        const text = logPanel.textContent;
-        const lines = text ? text.split('\n') : [];
-        lines.push(line);
-        if (lines.length > 400) lines.splice(0, lines.length - 400);
-        logPanel.textContent = lines.join('\n');
-        logPanel.scrollTop = logPanel.scrollHeight;
+        logLines.push(line);
+        if (logLines.length > 600) logLines.splice(0, logLines.length - 600);
+        if (logPanel.classList.contains('open') && !logDirty) {
+            logDirty = true;
+            requestAnimationFrame(logDraw);
+            setTimeout(logDraw, 500);   // a stopped game's page draws no frames
+        }
+    }
+    function showLog(on) {
+        logPanel.classList.toggle('open', on);
+        if (on) { logDirty = true; logDraw(); }
+    }
+    if (urlParams.has('log')) showLog(true);
+    document.getElementById('log-hide').addEventListener('click', () => showLog(false));
+    const logCopy = document.getElementById('log-copy');
+    logCopy.addEventListener('click', () => {
+        const t = logLines.join('\n');
+        (navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(t) : Promise.reject()).then(
+            () => { logCopy.textContent = 'Copied'; },
+            () => { logCopy.textContent = 'Select the text to copy'; });
+        setTimeout(() => { logCopy.textContent = 'Copy log'; }, 3000);
+    });
+
+    // ---- The game stopped, or never drew --------------------------------------
+    // Emscripten's abort (onAbort, below) and a WebAssembly trap (an uncaught RuntimeError:
+    // the main loop is gone) stop the game for good: the stop card says so, with RELOAD,
+    // and the log opens. A page error that isn't the game's is only logged.
+    let stopped = false;
+    function stopGame(what) {
+        if (stopped) return;
+        stopped = true;
+        // C's abort() gives Emscripten no reason
+        stopMsg.textContent = 'GoldenEye VR stopped: ' + (String(what || '').trim() || 'the game called abort()') + '.';
+        stopCard.classList.add('on');
+        overlay.classList.add('hidden');
+        try { if (document.pointerLockElement) document.exitPointerLock(); } catch (_e) {}
+        appendLog('[web] stopped: ' + (what || 'abort'));
+        showLog(true);
+    }
+    window.gevrStopped = () => stopped;   // tests
+    const GAME_DEATH_RE = /RuntimeError|Aborted\(|unreachable|memory access out of bounds|worker sent an error/;
+    window.addEventListener('error', (e) => {
+        const msg = String((e.error && String(e.error)) || e.message || '').replace(/\. Build with -s.*$/, '');
+        appendLog('[page error] ' + msg + (e.filename ? ' @' + e.filename + ':' + e.lineno : ''));
+        if (gameStarted && ((typeof WebAssembly === 'object' && e.error instanceof WebAssembly.RuntimeError) || GAME_DEATH_RE.test(msg))) {
+            stopGame(msg);
+        }
+    });
+    window.addEventListener('unhandledrejection', (e) => {
+        const r = e.reason;
+        appendLog('[page rejection] ' + (r && (r.stack || r.message) || r));
+        if (gameStarted && typeof WebAssembly === 'object' && r instanceof WebAssembly.RuntimeError) stopGame(r.message);
+    });
+    document.getElementById('btn-reload').addEventListener('click', () => location.reload());
+
+    // A frame drawn: the first WebGL draw call, then the methods go back as they were (no
+    // cost per draw). None 25 s after PLAY (a load that hangs, a game that never starts):
+    // the log opens by itself. GE32 does the same.
+    let framesDrawn = false;
+    (function watchFirstDraw() {
+        const proto = window.WebGL2RenderingContext && WebGL2RenderingContext.prototype;
+        if (!proto) return;
+        const orig = { drawArrays: proto.drawArrays, drawElements: proto.drawElements };
+        const seen = function () {
+            framesDrawn = true;
+            proto.drawArrays = orig.drawArrays;
+            proto.drawElements = orig.drawElements;
+        };
+        proto.drawArrays = function () { seen(); return orig.drawArrays.apply(this, arguments); };
+        proto.drawElements = function () { seen(); return orig.drawElements.apply(this, arguments); };
+    })();
+    function watchStall() {
+        setTimeout(() => {
+            if (framesDrawn || stopped) return;
+            appendLog('[web] no frame drawn 25 s after PLAY');
+            showLog(true);
+        }, 25000);
     }
 
     if (!self.crossOriginIsolated) {
@@ -857,13 +940,14 @@
         }
 
         appendLog('[web] calling main([])');
+        watchStall();
         mod.callMain([]);
         await attachAudioWorklet();
         canvas.focus();
     }
 
     btnPlay.addEventListener('click', () => launchGame());
-    btnLog.addEventListener('click', () => logPanel.classList.toggle('open'));
+    btnLog.addEventListener('click', () => showLog(!logPanel.classList.contains('open')));
     btnFullscreen.addEventListener('click', () => {
         if (!document.fullscreenElement) {
             document.getElementById('stage').requestFullscreen().catch(() => {});
@@ -954,6 +1038,7 @@
             }],
             print: (t) => appendLog(t),
             printErr: (t) => appendLog('[err] ' + t),
+            onAbort: (what) => stopGame(what),
         });
         window.GevrRtc.bindModule(mod);
 

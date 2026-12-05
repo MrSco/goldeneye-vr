@@ -145,6 +145,26 @@ EMSCRIPTEN_KEEPALIVE int gevrWebMenuMode(void)
     return 0;
 }
 
+/* ---- A test page's stand-in crash (app.js: the stop card, the log) ---------
+ * GEVR_WEB_TEST_CRASH, which only a local page can set (?env=): "stall" never
+ * runs a frame, "abort" calls abort() and "trap" hits a WebAssembly trap once
+ * the game has run 120 ticks. Returns 1 for a tick to skip. */
+int gevrWebTestCrashTick(void)
+{
+    static int mode = -1, ticks;
+    if (mode < 0) {
+        const char *v = getenv("GEVR_WEB_TEST_CRASH");
+        mode = !v ? 0 : !strcmp(v, "stall") ? 1 : !strcmp(v, "abort") ? 2 : !strcmp(v, "trap") ? 3 : 0;
+        if (mode) sysLogPrintf(LOG_NOTE, "web: test crash '%s'", v);
+    }
+    if (mode == 1) return 1;
+    if (mode >= 2 && ++ticks == 120) {
+        if (mode == 2) abort();
+        __builtin_trap();
+    }
+    return 0;
+}
+
 /* ---- URL ?join=CODE and ?watch=CODE deep-link state --------------------- */
 
 static char s_joinCode[16];

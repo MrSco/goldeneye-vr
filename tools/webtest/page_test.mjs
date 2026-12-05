@@ -21,6 +21,10 @@
 //   f. the FACE page's photo picker (app.js gevrOpenPhotoPicker): asked with no click or
 //      key on the page (a pad's A) it opens nothing and says so at once (-2: the game asks
 //      for a click), never left waiting; asked just after one, the file chooser opens.
+//   g. the game stops (web_host.c GEVR_WEB_TEST_CRASH): abort() and a WebAssembly trap
+//      show the stop card ("GoldenEye VR stopped: ...", RELOAD, which reloads the page)
+//      and open the log; a game that never draws opens the log by itself 25 s after PLAY
+//      (not before), with Copy log (the whole log) and Hide; one that draws (d) does not.
 // Every step: no page errors. The friends client's server is a dead address too
 // (GEVR_FRIENDS_URL), so its requests fail and throw: a caught C++ exception must not
 // end the game (the web build had none: every throw aborted it, a 429 included).
@@ -35,7 +39,8 @@ import puppeteer from 'puppeteer-core';
 
 const args = process.argv.slice(2);
 const [buildDir, rom] = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--shots');
-const shots = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : null;
+// GEVR_WEBTEST_SHOTS: the shots' folder when the test runner starts it
+const shots = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : process.env.GEVR_WEBTEST_SHOTS || null;
 if (!buildDir || !rom) { console.error('usage: page_test.mjs <build-web dir> <ROM.z64> [--shots DIR]'); process.exit(2); }
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CHROME = process.env.GEVR_CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -154,12 +159,19 @@ try {
     const { page, lines, waitLine } = await open('');
     check(await label(page) === 'PLAY', 'd. no code: PLAY is just PLAY: ' + await label(page));
     await press(page);
+    const playedAt = Date.now();
     check(await waitLine(/calling main/, 30000), 'd. PLAY starts the game');
     check(await waitLine(/menu-pump: after menu=/, 60000), 'd. the game reaches its menus');
     await sleep(5000);
     check(!lines.some((l) => /online: (join|watch) /.test(l) || /queued (auto-join|spectator)/.test(l)),
       'd. and joins nothing');
     check(errors(lines).length === 0, 'd. no page errors: ' + errors(lines).slice(0, 3).join(' | '));
+    // g's other half: a game that draws keeps the log shut past the 25 s
+    const since = lines.findIndex((l) => /calling main/.test(l));
+    await sleep(Math.max(0, 27000 - (Date.now() - playedAt)));
+    check(since >= 0 && !await page.$eval('#log-panel', (p) => p.classList.contains('open'))
+      && !await page.$eval('#stop-card', (c) => c.classList.contains('on')),
+      'g. a game that draws: no log by itself 25 s after PLAY, no stop card');
     await page.close();
   }
   // e
@@ -219,6 +231,47 @@ try {
     const chooser = await chooserB.catch(() => null);
     check(clicked === 0 && chooser, `f. asked after a click: the chooser opens (state ${clicked})`);
     if (chooser) await chooser.cancel();
+    await page.close();
+  }
+  // g. the game stops (abort, a trap) or never draws (web_host.c GEVR_WEB_TEST_CRASH)
+  for (const how of ['abort', 'trap']) {
+    const { page, lines, shot } = await open('&env=' + encodeURIComponent('GEVR_WEB_TEST_CRASH=' + how));
+    await press(page);
+    const card = await page.waitForFunction(() => document.getElementById('stop-card').classList.contains('on'), { timeout: 90000 }).then(() => true, () => false);
+    const msg = await page.$eval('#stop-msg', (m) => m.textContent);
+    check(card && /^GoldenEye VR stopped: .+/.test(msg) && (how === 'abort' ? /abort\(\)/.test(msg) : /RuntimeError: unreachable/.test(msg)),
+      `g. ${how}: the stop card says the game stopped: ${msg}`);
+    check(await page.$eval('#btn-reload', (b) => b.offsetWidth > 0 && b.textContent.trim() === 'RELOAD'), `g. ${how}: with RELOAD`);
+    check(await page.$eval('#log-panel', (p) => p.classList.contains('open')) && /\[web\] stopped/.test(await page.$eval('#log-text', (t) => t.textContent)),
+      `g. ${how}: and the log opens with it`);
+    await shot('g-stopped-' + how);
+    if (how === 'abort') {
+      await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.click('#btn-reload')]);
+      await page.waitForFunction(() => !/Checking/.test(document.getElementById('rom-status').textContent), { timeout: 60000 });
+      check(!await page.$eval('#stop-card', (c) => c.classList.contains('on')) && await playReady(page), 'g. RELOAD: the page again, PLAY ready');
+    }
+    // the game's own death is a page error (a trap: "unreachable"); nothing else may be
+    check(!errors(lines).some((l) => !/RuntimeError|Aborted|unreachable/.test(l)), `g. ${how}: no other page errors: ` + errors(lines).slice(0, 3).join(' | '));
+    await page.close();
+  }
+  {
+    const { page, lines, shot } = await open('&env=' + encodeURIComponent('GEVR_WEB_TEST_CRASH=stall'));
+    await browser.defaultBrowserContext().overridePermissions(`http://localhost:${port}`, ['clipboard-read', 'clipboard-write', 'clipboard-sanitized-write']);
+    await press(page);
+    await sleep(15000);
+    check(!await page.$eval('#log-panel', (p) => p.classList.contains('open')), 'g. stalled: the log waits its 25 s');
+    const opened = await page.waitForFunction(() => document.getElementById('log-panel').classList.contains('open'), { timeout: 20000 }).then(() => true, () => false);
+    const text = await page.$eval('#log-text', (t) => t.textContent);
+    check(opened && /no frame drawn 25 s after PLAY/.test(text), 'g. stalled: no frame 25 s after PLAY, the log opens by itself');
+    check(!await page.$eval('#stop-card', (c) => c.classList.contains('on')), 'g. stalled: no stop card (the game may yet come)');
+    await shot('g-stalled-log');
+    await page.click('#log-copy');
+    await sleep(500);
+    const copied = await page.evaluate(() => navigator.clipboard.readText()).catch((e) => 'ERR ' + e);
+    check(/no frame drawn 25 s after PLAY/.test(copied) && /calling main/.test(copied), 'g. Copy log copies the whole log: ' + copied.length + ' characters');
+    await page.click('#log-hide');
+    check(!await page.$eval('#log-panel', (p) => p.classList.contains('open')), 'g. Hide shuts it');
+    check(errors(lines).length === 0, 'g. stalled: no page errors: ' + errors(lines).slice(0, 3).join(' | '));
     await page.close();
   }
 } catch (e) {

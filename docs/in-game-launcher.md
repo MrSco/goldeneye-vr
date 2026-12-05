@@ -663,6 +663,15 @@ and options live in the game's menus. One release at the end.
    Diorama's own room AI (plucked guards run the real AI; their ragdoll,
    hat, gun and blood now stay in the room), unbalanced team picks.
 
+9. **GE32 audit items (2026-12-05).**
+   - Web, the game stops: Emscripten's abort (`onAbort`) or a WebAssembly
+     trap (an uncaught `RuntimeError`) shows a stop card, "GoldenEye VR
+     stopped: ...", with RELOAD, and opens the log. No WebGL draw 25 s after
+     PLAY (the first `drawArrays`/`drawElements`, then the methods go back)
+     opens the log by itself. The log has Copy log (all of it) and Hide.
+     A local page's `?env=GEVR_WEB_TEST_CRASH=abort|trap|stall` stands in
+     for a crash (`web_host.c`); `test_web_page.py` g.
+
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 
 - Touch is an HTML pad presented as a standard gamepad in slot 3.
