@@ -2,7 +2,9 @@
 
 tools/webtest/touch_playtest.mjs serves a built web game, opens it in headless
 Chrome as a phone held sideways and plays the front end by touch: the game's
-touch controls show from the start, taps get through the intro, a drag over a
+touch controls show from the start, taps get through the intro (a finger put down
+on the logo and lifted once the logo has gone on to the file select by itself chooses
+nothing there: a tap chooses on its own screen), a drag over a
 folder only moves the crosshair, a tap on a folder opens it, the Online folder's
 code box types by the phone's keyboard, and Practice plays against bots, its stage
 loaded once (a loading screen's wait once restarted it forever). It runs twice:

@@ -99,6 +99,13 @@ launcher.
   its phase asked each poll, as perfect-dark-ios's D-034 watchdog does; a new
   finger also takes over the stick or a held button, and the oldest gives
   way when all ten slots are taken (Android too).
+- **A tap chooses on its own screen** (every touch screen: phones, tablets,
+  the browser): in a menu a tap's A goes in 120 ms after the lift, once the
+  crosshair is there. If the screen changes first, the tap chooses nothing:
+  GoldenEye's logo goes on to the file select by itself, and a tap on the
+  logo just then put its A into the file select's first frame, where the
+  cursor starts on folder 1, so folder 1 opened
+  (`flat_touch.cpp` flatTouchScreen; `test_web_touch_playtest.py`).
 - **Online against a Quest** (user, 2026-11-09: the Quest on test.32
   hosting, the iPhone joining by code): play, look and aim, voice both
   ways, the match's volume rows. Two bugs found and fixed for every flat
