@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 REVIEWED = {
     "port/src/input.c": 6,               # offline couch pads; the gun-fit chord; trigger feel (offline seats); MR offline (net-paired)
+    "port/src/gevr_house_level.c": 1,    # the Diorama's figures' room: solo only, by design
     "port/src/net/net_objects.c": 1,     # ammo crates are networked when the match has players
     "src/game/bondinv.c": 5,             # All Guns' doubling: multiplayer rules
     "src/game/bondview.c": 2,
