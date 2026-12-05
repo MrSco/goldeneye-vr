@@ -210,7 +210,10 @@ if(GEVR_HEADLESS OR GEVR_PC)
     # desktop game with GLES 3 / WebGL2 shaders and browser JS/WebRTC services.
     add_definitions(-DGEVR_PC=1 -DGEVR_PC_FLAT=1 -DGEVR_FLAT=1 -DGEVR_WEB=1
       -DGEVR_GLES=1 -D_GNU_SOURCE -DSDL_MAIN_HANDLED -DIMGUI_IMPL_OPENGL_ES3)
-    add_compile_options(-pthread -msimd128 -sMEMORY64=1 -sUSE_SDL=2 -sUSE_ZLIB=1)
+    # -fwasm-exceptions: C++ exceptions. Without it every throw aborts the game, the
+    # HttpError the friends client and the sync catch too (a 429 from the lobby
+    # service ended the browser game); test_web_page.py plays one.
+    add_compile_options(-pthread -msimd128 -fwasm-exceptions -sMEMORY64=1 -sUSE_SDL=2 -sUSE_ZLIB=1)
   elseif(WIN32)
     # LLVM-MinGW (UCRT): winpthreads gives the POSIX threads and clocks, and
     # _USE_MATH_DEFINES the M_PI the NDK and glibc define by default
@@ -862,6 +865,7 @@ if(GEVR_PC)
     target_link_options(${web_target} PRIVATE
       -pthread
       -msimd128
+      -fwasm-exceptions
       -sMEMORY64=${GEVR_WEB_MEMORY64}
       -sUSE_SDL=2
       -sUSE_ZLIB=1
