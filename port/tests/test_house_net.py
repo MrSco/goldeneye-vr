@@ -34,6 +34,18 @@ OWN = ('gevr-house 1\nroom 0.000 2.500 4 0.000 0.000 3.000 0.000 3.000 3.000 0.0
        'opening 0 door 1.000 0.000 1.900 0.000 0.000 2.000\n')
 
 
+def final_spots(log, moved):
+    """station k -> (kind, room, x, y, z) as it stands at the end of the last round in log"""
+    picks = re.findall(r'house: (box spot|wall buy) (\d+) on the (\w+) in room (\d+) at ([\d.-]+) ([\d.-]+) ([\d.-]+)', log)[-12:]
+    spots = {}
+    for i, (_, _, kind, room, x, y, z) in enumerate(picks):
+        spots[i] = (kind, room, x, y, z)
+    last = log.rfind('house: box spot 0 on the')
+    for k, kind, room, x, y, z in re.findall(r'house: station (\d+) ' + moved + r' the (\w+) in room (\d+) at ([\d.-]+) ([\d.-]+) ([\d.-]+)', log[max(last, 0):]):
+        spots[int(k)] = (kind, room, x, y, z)
+    return spots
+
+
 def main():
     build, rom = find_build(), find_rom()
     if not build or not rom:
@@ -70,11 +82,13 @@ def main():
         joined = wait(lambda: player.has('Connected! Assigned local slot'), 60, both)
         check('the player joins', joined)
         if joined:
-            size = re.search(r'net: house: packed for the peers \((\d+) bytes\)', host.log())
+            # the host packs again as its stations change (the round picks them, a player moves
+            # one): what arrives is one of its packs, whole
             arrived = wait(lambda: re.search(r"house: the host's house arrived \((\d+) bytes\)", player.log()), 30, both)
+            sizes = re.findall(r'net: house: packed for the peers \((\d+) bytes\)', host.log())
             got = re.search(r"house: the host's house arrived \((\d+) bytes\)", player.log())
-            check("a. the joiner gets all of it", arrived and size and got and got.group(1) == size.group(1),
-                  f"{size.group(1) if size else '?'} -> {got.group(1) if got else 'none'}")
+            check("a. the joiner gets all of it", bool(arrived and got) and got.group(1) in sizes,
+                  f"{sizes} -> {got.group(1) if got else 'none'}")
             time.sleep(3)
             player.net('play')
             time.sleep(2)
@@ -90,15 +104,20 @@ def main():
             check("b. not the joiner's own one-room house", not any('1 rooms on 1 floors' in m for m in mine), str(mine))
             hp, pp = re.findall(pads, host.log()), re.findall(pads, player.log())
             check('b. the same floor and spawn pads there', bool(pp) and bool(hp) and pp[-1] == hp[-1], f'{pp[-1:]} vs {hp[-1:]}')
-            spots = r'house: (?:box spot|wall buy) \d+ on the [^\n]*'
-            hs, ps = re.findall(spots, host.log())[-12:], re.findall(spots, player.log())[-12:]
-            check('b. the wall buys and box on the same spots', len(hs) == 12 and hs == ps, f'{len(hs)} vs {len(ps)}')
-            moved = r'house: station 4 where the host put it: the wall in room 1 at 7\.70 1\.40 0\.80'
+            # where each station stands at the end on each screen: the round's pick (12 lines, the
+            # box spots then the wall buys), then each move the host made or sent; the joiner may
+            # load after the move and pick it up with the rest, or get it live
             put = wait(lambda: re.search(r'house: station 4 put down on the wall in room 1 at 7\.70 1\.40 0\.80', host.log()), 60, both)
             check('c. the host carries a wall buy to the kitchen wall', put is not None)
-            check("c. it goes there on the joiner's screen too", wait(lambda: re.search(moved, player.log()), 30, both) is not None,
-                  ''.join(re.findall(r"house: (?:the host's stations arrived[^\n]*|station 4 [^\n]*)", player.log())[-2:]))
-            check("c. the joiner's markers move with it", wait(lambda: player.log().count('horde: station markers placed again') > 0, 10, both))
+            time.sleep(3)
+            hf, pf = final_spots(host.log(), 'put down on'), final_spots(player.log(), 'where the host put it:')
+            check('b. the wall buys and box on the same spots', len(hf) == 12 and hf == pf,
+                  ', '.join(f'{k}: {hf.get(k)} vs {pf.get(k)}' for k in range(12) if hf.get(k) != pf.get(k)))
+            check("c. it goes there on the joiner's screen too", pf.get(4) == ('wall', '1', '7.70', '1.40', '0.80'), str(pf.get(4)))
+            # the joiner's markers stand where its stations are: placed after the move came, or again
+            log = player.log()
+            came = max(log.rfind("house: station 4 where the host put it"), log.rfind('house: wall buy 0 on the wall in room 1 at 7.70 1.40 0.80'))
+            check("c. the joiner's markers move with it", came >= 0 and log.rfind('horde: station markers placed') > came)
         check('d. both copies ran to the end', host.alive() and player.alive())
     finally:
         for c in both:

@@ -81,7 +81,7 @@ static void stationsApply(const GevrHouse *h, s32 count, const char *text, const
     const char *at = text, *end;
     char line[200];
     unsigned sig = 0;
-    s32 k, first = 1;
+    s32 k, first = 1, moved;
     for (; at && *at; at = *end ? end + 1 : end) {
         size_t len;
         GevrHouseStation s;
@@ -98,9 +98,13 @@ static void stationsApply(const GevrHouse *h, s32 count, const char *text, const
         }
         k = (s32)strtol(line, &rest, 10);
         if (rest == line || k < 0 || k >= count || !gevrHouseStationParse(rest, &s) || s.room >= h->roomCount) continue;
+        /* the text's 2 decimals: the same spot is no move */
+        moved = s.kind != s_station[k].kind || s.room != s_station[k].room || fabsf(s.x - s_station[k].x) > 0.006f
+                || fabsf(s.y - s_station[k].y) > 0.006f || fabsf(s.z - s_station[k].z) > 0.006f;
         s_station[k] = s;
-        sysLogPrintf(LOG_NOTE, "house: station %d where %s put it: the %s in room %d at %.2f %.2f %.2f",
-                     k, who, kindName(s.kind), s.room, s.x, s.y, s.z);
+        if (moved)
+            sysLogPrintf(LOG_NOTE, "house: station %d where %s put it: the %s in room %d at %.2f %.2f %.2f",
+                         k, who, kindName(s.kind), s.room, s.x, s.y, s.z);
     }
 }
 
