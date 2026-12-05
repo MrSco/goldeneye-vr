@@ -2596,6 +2596,17 @@ extern "C" int vr_mr_diorama_chosen(void) {
     return !s_specStereo && !s_specFlat && vr_mr_mode() == GEVR_MR_DIORAMA ? 1 : 0;
 }
 
+/* a solo player can switch to the Diorama mid-mission: in a headset (the Play mode row and the
+ * stick hold are the headset's), outside multiplayer. GEVR_HOUSE_FIGURES=live: the PC rig's
+ * stand-in for a headset whose Diorama is off at the load (test_house_figures.py) */
+extern "C" int gevrVrReady(void);
+extern "C" int vr_mr_diorama_reachable(void) {
+    if (s_mrBlockedMp || s_specStereo || s_specFlat) return 0;
+    if (gevrVrReady()) return 1;
+    const char *e = getenv("GEVR_HOUSE_FIGURES");
+    return e && std::strcmp(e, "live") == 0;
+}
+
 extern "C" void vr_mr_room_set_real_pose(int slot, const float pos[3], float yaw, int dead) {
     if (slot < 0 || slot >= VR_MR_ROOM_MAX_ACTORS || !s_roomActors[slot].active || !pos) return;
     GevrMrRoomActor &a = s_roomActors[slot];

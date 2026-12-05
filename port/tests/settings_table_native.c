@@ -329,14 +329,9 @@ int main(void)
         check(gevrSettingPositions(pm) == 3, "Play mode has 3 views: Flat screen, Stereo VR, Diorama");
         gevrSettingSet(pm, 2);
         check(VrPlayMode == 1 && VrMixedReality == 2, "Play mode 2 selects Diorama");
-        check(s_lastToast && !strcmp(s_lastToast, "View: Diorama"), "...and says so");
-        /* mid-mission, the stage loaded without the figures' room: the toast says plucking waits for
-         * a restart (review, 2026-12-05: it silently plucked nothing) */
-        gevrSettingSet(pm, 1);
-        s_pluckLater = 1;
-        gevrSettingSet(pm, 2);
-        check(s_lastToast && strstr(s_lastToast, "after a restart"), "A Diorama turned on mid-mission says it plucks after a restart");
-        s_pluckLater = 0;
+        /* mid-mission too: the figures' room is in every solo headset stage (gevr_house_level.c),
+         * so the switch plucks at once and says nothing of a restart */
+        check(s_lastToast && !strcmp(s_lastToast, "View: Diorama"), "...and says just that");
         check(gevrSettingBlocked(find("Third person")) != NULL, "Diorama is third person by itself (the row is flat-screen only)");
         VrMixedReality = 1;
         check(gevrSettingIndex(pm) == 1, "A saved Window shows as Stereo VR");

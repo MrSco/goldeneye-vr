@@ -19,6 +19,9 @@ living guard over the living room's floor, as a hand would. Checked:
      as his own level chr (no room-only AI anywhere).
   i. a restart of the same mission with a guard down in the room forgets him: the old run's
      put-back never reaches the fresh stage's guard in his slot.
+  j. the Diorama off as the mission loads, in a headset (GEVR_HOUSE_FIGURES=live stands in for
+     one): the room is there all the same, so a Diorama switched on mid-mission plucks at once,
+     and the guard let go lands and fights on his own AI.
 
 The window stays hidden and silent. Needs a PC build and the ROM.
 """
@@ -39,7 +42,8 @@ WATCH = (4.2, 2.6)   # Bond, across the room from him
 ATTACK = {8, 9, 10, 11, 12, 13, 18}   # ACT_ATTACK .. ACT_RUNPOS, ACT_SURPRISED (bondconstants.h)
 
 
-def play(build, rom, folder, figures=True, back=None, seconds=70, who=0, house=True, drop=DROP, watch=WATCH, restart=False):
+def play(build, rom, folder, figures=True, back=None, seconds=70, who=0, house=True, drop=DROP, watch=WATCH, restart=False,
+         live=False):
     cmd, env, flags = prepare(build, rom, folder, '5000 pad start 100\n6500 pad start 100\n%d quit\n' % (seconds * 1000))
     cmd += ['--no-launcher', '--boot-stage', '34']
     if house:
@@ -50,12 +54,16 @@ def play(build, rom, folder, figures=True, back=None, seconds=70, who=0, house=T
         with open(Path(folder) / 'goldeneye-vr.ini', 'a') as ini:
             ini.write('ThirdPerson=1\n')
     if figures:
-        env['GEVR_HOUSE_FIGURES'] = '1'
+        env['GEVR_HOUSE_FIGURES'] = 'live' if live else '1'
         env['GEVR_FIGURE_DROP'] = f'{who} {drop[0]} {drop[1]}'
         if who == 0 and watch:
             env['GEVR_FIGURE_WATCH'] = f'{watch[0]} {watch[1]}'
         if back is not None:
             env['GEVR_FIGURE_BACK'] = str(back)
+    if live:
+        # the Diorama off as the stage loads: switched on mid-mission
+        with open(Path(folder) / 'goldeneye-vr.ini', 'a') as ini:
+            ini.write('MixedReality=0\n')
     if restart:
         # the mission's restart (Backspace, a speedrunner's reset: the timer on allows it)
         with open(Path(folder) / 'goldeneye-vr.ini', 'a') as ini:
@@ -166,6 +174,17 @@ def main():
     check('h. a guard let go there lands in it', land is not None and abs(float(land.group(2)) - area[0]) < 0.05
           and abs(float(land.group(4)) - area[1]) < 0.05, land.group(0) if land else 'no landing')
     check('h. and goes home when put back', re.search(r'figures: guard \d+ back on the table at', log) is not None)
+
+    # the Diorama off at the load, switched on mid-mission (owner, 2026-12-05: it plucked in 0.5.34)
+    log = play(build, rom, temp / 'live', back=25, live=True)
+    check("j. the Diorama off at the load: the figures' room is there all the same",
+          "house: chosen for the Diorama's figures: 3 rooms on 2 floors" in log)
+    land = re.search(r'figures: guard (\d+) lands in the room at house (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) ', log)
+    check('j. a guard let go mid-mission lands in it', land is not None and abs(float(land.group(2)) - DROP[0]) < 0.05,
+          land.group(0) if land else 'no landing')
+    poses = re.findall(r'figures: guard \d+ at house (-?[\d.]+) (-?[\d.]+) (-?[\d.]+), action (\d+)', log)
+    actions = {int(p[3]) for p in poses}
+    check('j. and fights Bond on his own AI (chrTick)', bool(actions & ATTACK), f'actions {sorted(actions)}')
 
     if failed:
         print(f'run folder kept: {temp}')

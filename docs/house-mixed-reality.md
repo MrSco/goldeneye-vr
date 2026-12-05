@@ -798,8 +798,11 @@ One commit each, each with a test that fails without it:
    noise (`houseMm`).
 7. A house round's passthrough, clear eye and see-through surfaces need a headset with
    passthrough. Without one (PC VR), the house draws plain.
-8. A Diorama turned on mid-mission says "pluck after a restart". The figures' room goes into
-   the stan as a stage loads, and rebuilding it live is a large change.
+8. A Diorama turned on mid-mission plucks at once. The stan cannot grow mid-mission (it is
+   converted in place in the stage's pool, and props, pads and chrs point at its tiles), so the
+   figures' room goes in behind the loading screen on every solo headset stage, not only when
+   the Diorama is already on. Nothing of it draws or runs until a figure lands in it. With the
+   owner's scan it adds no measurable load time on the PC.
 9. A figure picked up again leaves the game's AI until he lands in the house again.
 10. YOUR HOUSE turns on only from the warning's I understand. Nothing is on or saved before
     the warning is read, and the host and the net rule refuse it unread.
