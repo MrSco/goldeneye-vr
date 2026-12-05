@@ -437,7 +437,7 @@ int main(int argc, const char **argv)
     /* Everything lives beside the exe, as in Time Crisis II VR's PC build: the
      * ROM, goldeneye-vr.ini, saves and logs. A shortcut or a double click may
      * start it anywhere. */
-#if defined(GEVR_IOS) && !defined(GEVR_TVOS)
+#if defined(GEVR_IOS) && !defined(GEVR_TVOS) && !defined(GEVR_VISIONOS)
     {
         /* HealthKit may launch the app in the background for the Apple Watch's
          * workout (port/ios/ios_watch.mm, the relay): no game, no GL context,
