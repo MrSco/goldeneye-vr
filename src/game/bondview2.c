@@ -19490,6 +19490,16 @@ static void mp_respawn_handler_internal(s32 forced_pad, f32 forced_theta)
 
 void mp_respawn_handler(void)
 {
+#ifdef GEVR
+    extern s32 gevrSndHoldsDead(void);
+
+    /* Search and destroy's dead wait for the next round (gevr_snd.c), whatever asks: the death
+     * screen's own respawn, a button there or after the fall, a bot's. The round's is mp_respawn_handler_round. */
+    if (g_CurrentPlayer->bonddead && gevrSndHoldsDead())
+    {
+        return;
+    }
+#endif
     mp_respawn_handler_internal(-1, 0.0f);
 }
 
