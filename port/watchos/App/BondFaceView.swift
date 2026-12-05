@@ -3,8 +3,8 @@
 // In a game the arcs are your health and armor and the LCD is the game's clock
 // (watchOS shows the time of day in the top right anyway); outside one,
 // "health" is your Move ring, "armor" the watch's battery and the LCD the
-// time. Three readings sit where a face's complications would; the fourth
-// corner is watchOS's own clock. With the game's workout running it stays up,
+// time. Four readings sit where a face's complications would, the top right
+// one under watchOS's own clock. With the game's workout running it stays up,
 // dimmed, when the wrist goes down (Always On). A touch on the clock (or a
 // double tap) presses Bond's watch in the game; a long press opens Settings.
 import SwiftUI
@@ -121,20 +121,22 @@ struct BondFaceView: View {
         return f.string(from: date).uppercased()
     }
 
-    // ---- the readings a face's complications would hold: the heart rate up top
-    // (the top right is watchOS's clock), two in the bottom corners
+    // ---- the four readings a face's complications would hold: two up top (the
+    // right one under watchOS's clock, which no app can hide), two in the bottom
+    // corners, their symbols on the outside, clear of the arcs' ends
 
     private func corners(w: CGFloat, h: CGFloat) -> some View {
         let inset = w * 0.16
         return ZStack {
-            corner(symbol: "heart.fill", value: workout.heartRate > 0 ? "\(workout.heartRate)" : "--",
-                   label: "BPM", tint: BondPalette.health, h: h)
+            corner(symbol: "heart.fill", value: heartText, label: "BPM", tint: BondPalette.health, h: h)
                 .position(x: w * 0.32, y: h * 0.19)
+            corner(symbol: batterySymbol, value: "\(batteryPercent)%", label: "BATT", tint: BondPalette.armorHot, h: h)
+                .position(x: w * 0.68, y: h * 0.19)
             corner(symbol: link.inGame ? "scope" : "flame.fill", value: bottomLeft, label: bottomLeftLabel,
                    tint: BondPalette.healthHot, h: h)
                 .position(x: inset, y: h * 0.9)
             corner(symbol: bottomRightSymbol, value: bottomRight, label: bottomRightLabel,
-                   tint: BondPalette.armor, h: h)
+                   tint: BondPalette.armor, h: h, symbolAfter: true)
                 .position(x: w - inset, y: h * 0.9)
         }
         .opacity(dim ? 0.55 : 1)
@@ -142,30 +144,43 @@ struct BondFaceView: View {
 
     private var bottomLeft: String { link.inGame ? "\(link.state.kills)" : "\(Int((workout.moveProgress * 100).rounded()))%" }
     private var bottomLeftLabel: String { link.inGame ? "KILLS" : "MOVE" }
-    // the right arc's own number only outside a game (the battery); in a game the
-    // arcs speak for themselves and the corner holds the objectives or the points
+    /// the workout's live heart rate, else the newest the watch measured by itself
+    private var heartText: String {
+        let bpm = workout.heartRate > 0 ? workout.heartRate : workout.lastHeartRate
+        return bpm > 0 ? "\(bpm)" : "--"
+    }
+    private var batteryPercent: Int { Int((max(0, WKInterfaceDevice.current().batteryLevel) * 100).rounded()) }
+    private var batterySymbol: String {
+        let p = batteryPercent
+        return p > 87 ? "battery.100" : p > 62 ? "battery.75" : p > 37 ? "battery.50" : p > 12 ? "battery.25" : "battery.0"
+    }
+
+    // in a game the objectives or the points; outside one the phone (the relay's
+    // way for a Quest or a PC)
     private var showsObjectives: Bool {
         (link.state.mode == .solo || link.state.mode == .coop) && link.state.objectiveCount > 0
     }
     private var bottomRightSymbol: String {
-        !link.inGame ? "battery.75" : showsObjectives ? "checklist" : "star.fill"
+        !link.inGame ? "iphone" : showsObjectives ? "checklist" : "star.fill"
     }
     private var bottomRight: String {
-        if !link.inGame { return "\(Int((max(0, WKInterfaceDevice.current().batteryLevel) * 100).rounded()))%" }
+        if !link.inGame { return link.phoneReachable ? "ON" : "OFF" }
         if showsObjectives { return "\(link.state.objectivesDone.nonzeroBitCount)/\(link.state.objectiveCount)" }
         return "\(link.state.points)"
     }
-    private var bottomRightLabel: String { !link.inGame ? "BATT" : showsObjectives ? "OBJ" : "POINTS" }
+    private var bottomRightLabel: String { !link.inGame ? "PHONE" : showsObjectives ? "OBJ" : "POINTS" }
 
-    private func corner(symbol: String, value: String, label: String, tint: Color, h: CGFloat) -> some View {
+    private func corner(symbol: String, value: String, label: String, tint: Color, h: CGFloat,
+                        symbolAfter: Bool = false) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
-                Image(systemName: symbol).font(.system(size: h * 0.045)).foregroundStyle(tint)
+                if !symbolAfter { Image(systemName: symbol).font(.system(size: h * 0.045)).foregroundStyle(tint) }
                 Text(value)
                     .font(.system(size: h * 0.06, weight: .semibold, design: .rounded).monospacedDigit())
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
+                if symbolAfter { Image(systemName: symbol).font(.system(size: h * 0.045)).foregroundStyle(tint) }
             }
             Text(label)
                 .font(.system(size: h * 0.034, weight: .bold, design: .monospaced))

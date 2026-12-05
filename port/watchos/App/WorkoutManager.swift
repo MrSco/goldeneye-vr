@@ -13,6 +13,8 @@ final class WorkoutManager: NSObject, ObservableObject {
 
     @Published private(set) var running = false
     @Published private(set) var heartRate = 0
+    /// the newest heart rate the watch measured on its own (no workout): Bond's Watch shows it
+    @Published private(set) var lastHeartRate = 0
     @Published private(set) var calories: Double = 0
     @Published private(set) var startedAt: Date?
     @Published private(set) var moveProgress: Double = 0   // today's Move ring, 0...1+
@@ -24,6 +26,7 @@ final class WorkoutManager: NSObject, ObservableObject {
     private var quietSince: Date?
     private var startedByGame = false
     private var moveQueriedAt = Date.distantPast
+    private var heartQueriedAt = Date.distantPast
 
     /// a game that has been gone this long ends the workout it started
     private let endAfterQuiet: TimeInterval = 5 * 60
@@ -81,6 +84,7 @@ final class WorkoutManager: NSObject, ObservableObject {
     /// once a second (CompanionLink.tick): a game starts it, a long quiet ends the one it started
     func gameTick(inGame: Bool) {
         refreshMove(force: false)
+        refreshLastHeart()
         if inGame {
             quietSince = nil
             if !running, WatchSettings.shared.autoWorkout,
@@ -91,6 +95,22 @@ final class WorkoutManager: NSObject, ObservableObject {
             if quietSince == nil { quietSince = Date() }
             if let q = quietSince, Date().timeIntervalSince(q) > endAfterQuiet { end() }
         }
+    }
+
+    /// the watch measures the heart rate every few minutes by itself: its newest
+    /// sample of the last hour, once a minute, for the face out of a workout
+    private func refreshLastHeart() {
+        guard authorized, !running, Date().timeIntervalSince(heartQueriedAt) > 60 else { return }
+        heartQueriedAt = Date()
+        let hourAgo = HKQuery.predicateForSamples(withStart: Date().addingTimeInterval(-3600), end: nil)
+        let newest = NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)
+        let query = HKSampleQuery(sampleType: HKQuantityType(.heartRate), predicate: hourAgo, limit: 1,
+                                  sortDescriptors: [newest]) { _, samples, _ in
+            let bpm = (samples?.first as? HKQuantitySample)?.quantity
+                .doubleValue(for: HKUnit.count().unitDivided(by: .minute())) ?? 0
+            Task { @MainActor in self.lastHeartRate = Int(bpm.rounded()) }
+        }
+        store.execute(query)
     }
 
     /// today's Move ring, every 5 minutes (the watch face's left arc out of a game)

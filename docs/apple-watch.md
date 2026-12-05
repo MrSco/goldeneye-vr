@@ -71,10 +71,12 @@ and a long press opens Settings.
   "armor" the watch's battery. In a game the arcs are health (left) and armor
   (right) and the digits are the game's clock (mission time, or the match's
   time left), since watchOS already shows the time of day in the top right of
-  every app and an app cannot hide it. Three readings: the heart rate up top,
-  kills or Move bottom left, and objectives done (missions), points
-  (multiplayer) or the battery bottom right. Always On dims it and drops the
-  seconds.
+  every app and an app cannot hide it. Four readings: the heart rate top left
+  (the workout's, else the newest the watch measured by itself in the last
+  hour), the watch's battery top right (under the system clock), kills or
+  Move bottom left, and objectives done (missions), points (multiplayer) or
+  the phone link bottom right. The bottom readings keep their symbols on the
+  outside, clear of the arcs' ends. Always On dims it and drops the seconds.
 - **Radar** (multiplayer): the other players round you, in the game's own
   radar colours (radar.c `gevrPauseLocalRadar`).
 - **Weapon:** each hand's weapon and its ammo as the HUD counter shows it
