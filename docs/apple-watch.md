@@ -59,13 +59,15 @@ Turn pages with the Digital Crown or a swipe. On every page but Bond's Watch
 the toolbar has Settings (the gear) and the in-game watch button. Bond's Watch
 keeps its corners for itself: a touch on the clock presses the in-game watch,
 and a long press opens Settings.
-- **Bond's Watch** (always there): the time as LCD digits, the date, and the
-  two arcs. In a game the arcs are health (left) and armor (right). Outside a
-  game, "health" is today's Move ring and "armor" the watch's battery. Four
-  readings: heart rate and the clock or battery up top (just under the system
-  clock, which watchOS keeps in the top right of every app), kills or Move
-  and armor or the phone link in the bottom corners. Always On dims it and
-  drops the seconds.
+- **Bond's Watch** (always there): LCD digits between the two arcs. Outside
+  a game they are the time and the date, "health" is today's Move ring and
+  "armor" the watch's battery. In a game the arcs are health (left) and armor
+  (right) and the digits are the game's clock (mission time, or the match's
+  time left), since watchOS already shows the time of day in the top right of
+  every app and an app cannot hide it. Three readings: the heart rate up top,
+  kills or Move bottom left, and objectives done (missions), points
+  (multiplayer) or the battery bottom right. Always On dims it and drops the
+  seconds.
 - **Radar** (multiplayer): the other players round you, in the game's own
   radar colours (radar.c `gevrPauseLocalRadar`).
 - **Weapon:** each hand's weapon and its ammo as the HUD counter shows it
