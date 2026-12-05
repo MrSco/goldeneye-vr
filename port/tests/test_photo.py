@@ -9,6 +9,7 @@ photo_native.c runs the module on its own.
   b-d. the seat's file: a front saved as the left half, read back, the side
      beside it, one cleared, both cleared removes the file.
 """
+import re
 import shutil
 import subprocess
 import sys
@@ -73,10 +74,55 @@ def main():
         size = Image.open(out).size if out.exists() else (0, 0)
         check('decoding: a big picture scaled to 1024 at most', 0 < max(size) <= 1024 and size[0] > size[1], f'{size}')
 
+        # a picture in a folder named in Japanese, its path in UTF-8 as the PC's picker hands it on
+        # (Windows' fopen reads the ANSI code page: not found there)
+        cjk = tmp / '写真 フォルダ'
+        cjk.mkdir()
+        base.save(cjk / '顔.png')
+        listing = tmp / 'pick.txt'
+        listing.write_bytes(str(cjk / '顔.png').encode('utf-8'))
+        out = tmp / 'cjk-out.png'
+        run = subprocess.run([str(exe), 'decodelist', str(listing), str(out)], capture_output=True, text=True)
+        check('decoding: a picture in a folder named in Japanese (a UTF-8 path)', run.returncode == 0 and out.exists(),
+              run.stdout.strip())
+
         bad = tmp / 'bad.jpg'
         bad.write_bytes(b'not a picture')
         run = subprocess.run([str(exe), 'decode', str(bad), str(tmp / 'bad.png')], capture_output=True, text=True)
         check('decoding: not a picture is refused', run.returncode != 0)
+
+        # a peer's packed photo (gevrPhotoOtherSet): a 256x128 JPEG with halves 1..3 is set;
+        # anything else is refused from its header, before a decode (a huge one would
+        # take the memory and the time first)
+        def peer(name, img, fmt, halves, **kw):
+            path = tmp / name
+            img.save(path, fmt, **kw)
+            run = subprocess.run([str(exe), 'peer', str(path), str(halves)], capture_output=True, text=True)
+            return run.returncode == 0, run.stdout.strip(), path.stat().st_size
+        face = Image.new('RGB', (256, 128), (120, 80, 60))
+        ok, out, _ = peer('peer-ok.jpg', face, 'JPEG', 3, quality=85)
+        check('peer: a 256x128 JPEG is set', ok and 'decodes=1' in out, out)
+        ok, out, size = peer('peer-big.jpg', Image.new('RGB', (1024, 512), (120, 80, 60)), 'JPEG', 3, quality=30)
+        check('peer: a bigger JPEG is refused without decoding it', size <= 48 * 1024 and not ok and 'decodes=0' in out,
+              f'{out}, {size} bytes')
+        ok, out, _ = peer('peer.png', face, 'PNG', 3)
+        check('peer: a PNG is refused without decoding it', not ok and 'decodes=0' in out, out)
+        ok, out, _ = peer('peer-halves.jpg', face, 'JPEG', 7, quality=85)
+        check('peer: halves beyond the two are refused', not ok and 'decodes=0' in out, out)
+
+        # Android's picker answers from another thread through data/photo-pick.state: written
+        # whole and renamed into place, never seen empty (an empty read was taken for a cancel);
+        # the poll asks again on an empty one
+        java = (ROOT / 'android/app/src/main/java/com/gevr/port/MainActivity.java').read_text(errors='replace')
+        state = re.search(r'private void photoPickState\(File data, String state\) \{(.*?)\n    \}', java, re.S)
+        body = state.group(1) if state else ''
+        menus = (ROOT / 'port/vr/vr_menus.cpp').read_text(errors='replace')
+        poll = re.search(r'extern "C" s32 gevrPhotoPickPoll\(char \*path, s32 size\)\n\{(.*?)\n\}', menus, re.S)
+        check('picker: Android\'s state file is renamed into place, written whole',
+              'photo-pick.state.tmp' in body and '.renameTo(new File(data, "photo-pick.state"))' in body
+              and 'new FileOutputStream(new File(data, "photo-pick.state"))' not in body.replace('java.io.', ''))
+        check('picker: an empty state file is not taken for a cancel',
+              poll is not None and re.search(r'if \(n == 0\) return 0;', poll.group(1)) is not None)
 
         seat = tmp / 'save'
         seat.mkdir()

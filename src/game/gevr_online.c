@@ -149,6 +149,7 @@ static s32 s_coopChosen;            /* Play was stepped this run: kept, not gues
 static s32 s_handoff;               /* the tick's answer for front.c: GEVR_MPFOLDER_* */
 static s32 s_faceSeat;              /* whose look the FACE page shows: 0 this player, 1 to 3 players 2 to 4 */
 static s32 s_photoPick;             /* the picker is open for a photo: GEVR_PHOTO_FRONT + 1 or GEVR_PHOTO_SIDE + 1 */
+static s32 s_photoPickSeat;         /* whose photo the picker is for: the FACE seat when it opened */
 static s32 s_photoHalf;             /* the line-up's photo: GEVR_PHOTO_FRONT or GEVR_PHOTO_SIDE */
 static char s_photoNote[64];        /* what came of a pick, on FACE's info line */
 
@@ -164,6 +165,8 @@ static const struct { const char *label; s32 bit; } s_cheats[4] = {
 static s32 onlineHackCampaign(void) { return VrCampaign != 0; }   /* a ROM hack's campaign: co-op only */
 
 s32 gevrOnlineFolderIsOpen(void) { return s_open; }
+
+static s32 onlineSeatChr(s32 seat);   /* the seat's character, under its look (below) */
 
 /* this build plays two on one screen (the join page, front.c): a flat game's */
 static s32 onlineHasLocal(void)
@@ -297,6 +300,7 @@ void gevrOnlineFolderClose(void)
     onlineStopTyping();
     s_open = 0;
     s_hosting = 0;
+    s_photoPickSeat = -1;   /* FACE left: a picker's late answer is no one's */
     vr_log("online: folder closed");
 }
 
@@ -318,7 +322,7 @@ static void add(OnlineRow *rows, s32 *n, s32 id, const char *label, const char *
 static const char *onlineFaceSummary(s32 seat, char *out, s32 size)
 {
     const s32 outfit = VrMpOutfit[seat];
-    const s32 head = gevrLookOutfitHasHead(outfit) ? 0 : VrMpHead[seat];
+    const s32 head = gevrLookBodyTakesHead(onlineSeatChr(seat), outfit) ? VrMpHead[seat] : 0;
 
     if (outfit > 0 && head > 0) snprintf(out, size, "%s, %s", gevrLookHeadName(head), gevrLookOutfitName(outfit));
     else if (outfit > 0) snprintf(out, size, "%s", gevrLookOutfitName(outfit));
@@ -450,7 +454,8 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
         case ONLINE_FACE:
         {
             const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
-            const s32 ownHead = gevrLookOutfitHasHead(VrMpOutfit[seat]);
+            /* the body the look resolves to (Custom: the character's own) has its head built in */
+            const s32 ownHead = !gevrLookBodyTakesHead(onlineSeatChr(seat), VrMpOutfit[seat]);
 
             if (onlineHasLocal())
             {
@@ -470,7 +475,8 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
              * on the left beside the figure, owner 2026-12-04) */
             snprintf(info, infosize, "%s", s_photoPick ? "Choose a picture in the window that opened."
                                           : s_photoNote[0] ? s_photoNote
-                                          : ownHead ? "This outfit has its own head." : "A: choose.  L, R or drag: turn.");
+                                          : ownHead ? (VrMpOutfit[seat] ? "This outfit has its own head." : "This character has its own head.")
+                                          : "A: choose.  L, R or drag: turn.");
             break;
         }
         case ONLINE_PHOTO:
@@ -778,6 +784,7 @@ static void onlineChoose(const OnlineRow *r)
         case ROW_FACE_SIDE:
             /* the platform's picker; the tick polls it (onlinePhotoPoll) */
             s_photoNote[0] = '\0';
+            s_photoPickSeat = onlineHasLocal() ? s_faceSeat : 0;
             if (gevrPhotoPickOpen()) s_photoPick = (r->id == ROW_FACE_FRONT ? GEVR_PHOTO_FRONT : GEVR_PHOTO_SIDE) + 1;
             else snprintf(s_photoNote, sizeof(s_photoNote), "No picture picker here.");
             break;
@@ -799,7 +806,7 @@ static void onlineChoose(const OnlineRow *r)
             {
                 vr_log("face: player %d's %s photo kept", seat + 1, s_photoHalf == GEVR_PHOTO_SIDE ? "side" : "front");
                 /* a photo is the Custom head's: the look wears it */
-                if (VrMpHead[seat] != 0 && !gevrLookOutfitHasHead(VrMpOutfit[seat])) onlineFaceSet(ONLINE_HEADS, 0);
+                if (VrMpHead[seat] != 0 && gevrLookBodyTakesHead(onlineSeatChr(seat), VrMpOutfit[seat])) onlineFaceSet(ONLINE_HEADS, 0);
             }
             else snprintf(s_photoNote, sizeof(s_photoNote), "Could not save the photo.");
             gevrPhotoLineupClose();
@@ -995,6 +1002,13 @@ static void onlinePhotoPoll(void)
         vr_log("face: no picture chosen");
         return;
     }
+    /* a picker can answer late (the web reads the file after it is chosen): by then the
+     * player may have left FACE or turned to another seat, whose photo Keep would replace */
+    if (!s_open || s_sheet != ONLINE_FACE || (onlineHasLocal() ? s_faceSeat : 0) != s_photoPickSeat)
+    {
+        vr_log("face: the picture came after its FACE page was left; not used");
+        return;
+    }
     if (!gevrPhotoLineupOpen(path))
     {
         snprintf(s_photoNote, sizeof(s_photoNote), "That is not a picture this reads (JPEG, PNG).");
@@ -1008,6 +1022,7 @@ static s32 onlineBack(void)
 {
     mpwatchPlayBeep();
     if (s_sheet == ONLINE_PHOTO) gevrPhotoLineupClose();
+    if (s_sheet == ONLINE_FACE) s_photoPickSeat = -1;   /* FACE left: as the folder's close */
     if (gevrOnlineJoining() && (s_sheet == ONLINE_MAIN || s_sheet == ONLINE_COOP)) gevrOnlineCancel();
     else if (s_back[s_sheet] >= 0) s_sheet = s_back[s_sheet];
     else if (s_sheet == ONLINE_HOSTING)
@@ -1339,7 +1354,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
 
         gevrLookModels(onlineSeatChr(seat), VrMpOutfit[seat], VrMpHead[seat], &body, &head);
         /* the Custom head wears the seat's photos (gevr_photohead.c) */
-        frontLookPreviewPhotos(VrMpHead[seat] == 0 && !gevrLookOutfitHasHead(VrMpOutfit[seat]) ? seat : -1);
+        frontLookPreviewPhotos(gevrLookPhotoShows(onlineSeatChr(seat), VrMpOutfit[seat], VrMpHead[seat]) ? seat : -1);
         DL = frontLookPreviewDraw(DL, body, head, LOOK_BOX_LEFT, viGetY() - LOOK_BOX_HEIGHT, LOOK_BOX_RIGHT, viGetY());
         frontFolderInfoBefore(LOOK_BOX_LEFT - 6);   /* the info line on the left, clear of it */
         frontFolderUnnumbered();                    /* GE32's FACE rows have no numbers */

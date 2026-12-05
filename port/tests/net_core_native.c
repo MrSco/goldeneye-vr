@@ -38,7 +38,8 @@ int VrMpOutfit[4], VrMpHead[4];
 static uint32_t photo_shared[4];
 static unsigned char photo_packed[2500];
 static int photo_set_calls,photo_set_slot,photo_set_size,photo_set_halves,photo_set_first,photo_clears;
-u32 gevrPhotoShared(s32 seat) { return seat>=0 && seat<4 ? photo_shared[seat] : 0; }
+static int photo_shared_chr=-1;   /* the character gevrPhotoShared was last asked about */
+u32 gevrPhotoShared(s32 seat,s32 chr) { photo_shared_chr=chr;return seat>=0 && seat<4 ? photo_shared[seat] : 0; }
 s32 gevrPhotoPack(s32 seat,u8 **data,s32 *size,u8 *halves) {
     (void)seat;*data=(u8 *)malloc(sizeof(photo_packed));memcpy(*data,photo_packed,sizeof(photo_packed));
     *size=(s32)sizeof(photo_packed);*halves=3;return 1;
@@ -48,6 +49,8 @@ s32 gevrPhotoOtherSet(s32 slot,const u8 *data,s32 size,u8 halves) {
     return 1;
 }
 void gevrPhotoOthersClear(void) { photo_clears++; }
+static int photo_invalid;   /* gevrPhotoPackValid says no (the real one reads a JPEG's header) */
+s32 gevrPhotoPackValid(const u8 *data,s32 size,u8 halves) { return data && size>0 && halves>=1 && halves<=3 && !photo_invalid; }
 /* front.c's MP_handicap_table damage modifiers, filled from front.c by test_multiplayer.py */
 static const float s_mp_damage[11] = { /* MP_HANDICAP_TABLE */ };
 s32 player_handicap[MAX_PLAYER_COUNT];
@@ -1858,6 +1861,11 @@ static void photoTap(ENetPeer *peer,const unsigned char *data,size_t size) {
     if(photo_wires>=64 || size<8 || data[6]!=NET_MSG_LOBBY_PHOTO) return;
     photo_wire_peer[photo_wires]=peer;memcpy(photo_wire[photo_wires],data,size);photo_wire_size[photo_wires++]=size;
 }
+static ENetPeer *house_watch;
+static int house_sent_to;   /* NET_MSG_HOUSE packets house_watch was sent */
+static void houseTap(ENetPeer *peer,const unsigned char *data,size_t size) {
+    if(size>=8 && data[6]==NET_MSG_HOUSE && peer==house_watch) house_sent_to++;
+}
 static void photoPut(void *ctx,const uint8_t *chunk,uint32_t size) {
     (void)ctx;memcpy(photo_wire[photo_wires]+8,chunk,size);photo_wire_size[photo_wires++]=8+size;
 }
@@ -1898,8 +1906,10 @@ EXPORT int test_core_photo(void) {
     ENetPeer host={0};host.state=ENET_PEER_STATE_CONNECTED;
     s_state=NET_STATE_CLIENT_LOBBY;s_local_slot=1;s_local_slots[0]=1;s_host_slot=0;s_server_peer=&host;
     photo_shared[0]=5;photo_wires=0;sent_tap=photoTap;
+    s_lobby_state.slots[1].chr_id=4;photo_shared_chr=-1;
     netSyncLocalPhotos();
     CHECK(photo_wires==3 && photo_wire_peer[0]==&host && photo_wire[0][7]==1);
+    CHECK(photo_shared_chr==4);   /* whether it is worn: on the slot's character, under the look */
     netSyncLocalPhotos();CHECK(photo_wires==3);
     photo_shared[0]=0;netSyncLocalPhotos();
     CHECK(photo_wires==4 && photo_wire_size[3]==8+NET_PHOTO_HEAD && !s_photo[1].id);
@@ -1914,6 +1924,11 @@ EXPORT int test_core_photo(void) {
     CHECK(!photo_set_calls && s_photo[1].id);
     for(int i=0;i<3;i++) netReceiveLobbyPhoto(&host,3,photo_wire[i],photo_wire_size[i]);
     CHECK(photo_set_calls==1 && photo_set_slot==3 && photo_set_size==2500 && photo_set_halves==3 && photo_set_first==1);
+    /* one that is not a photo (gevrPhotoPackValid): not kept, the slot shown none */
+    photo_invalid=1;photo_set_calls=0;
+    for(int i=0;i<3;i++) netReceiveLobbyPhoto(&host,3,photo_wire[i],photo_wire_size[i]);
+    CHECK(!s_photo[3].id && !s_photo[3].data && photo_set_calls==1 && photo_set_slot==3 && photo_set_size==0);
+    photo_invalid=0;
     /* leaving forgets them all */
     photo_clears=0;netPhotoResetAll();CHECK(photo_clears==1 && !s_photo[3].id && !s_photo[1].id);
 
@@ -1937,8 +1952,15 @@ EXPORT int test_core_photo(void) {
     }
     CHECK(to_joiner==3 && to_other_1==3 && to_other_0==3 && photo_wires==9);
     photo_wires=0;netSyncLocalPhotos();CHECK(photo_wires==0);
-    /* a peer that comes back as a new connection gets them again */
-    s_photo_sent_peer[2]=NULL;netSyncLocalPhotos();CHECK(photo_wires==6);
+    /* a peer that comes back gets them again, the house too: ENet hands the reconnect the
+     * same ENetPeer, so only its slot being given again can say it is a new connection */
+    netPhotoTake(&s_house,photo_packed,sizeof(photo_packed),0);house_watch=&other;house_sent_to=0;sent_tap=houseTap;
+    netHouseSend(NULL);CHECK(house_sent_to==3);netHouseSend(NULL);CHECK(house_sent_to==3);
+    sent_tap=photoTap;
+    netHostDropSingleSlot(2,false);netPeerAttachSlot(&other,2);s_lobby_state.slots[2].connected=1;
+    netSyncLocalPhotos();CHECK(photo_wires==6);
+    sent_tap=houseTap;netHouseSend(NULL);CHECK(house_sent_to==6);
+    sent_tap=photoTap;netPhotoClear(&s_house);
     /* the joiner leaves: its photo is gone here and goes as a removal to the other */
     photo_wires=0;photo_set_calls=0;
     netPeerDetachSlot(&joiner,1);s_lobby_state.slots[1].connected=0;
@@ -1956,6 +1978,12 @@ EXPORT int test_core_photo(void) {
     for(int i=0;i<3;i++) netReceiveLobbyPhoto(&joiner,1,photo_wire[i],photo_wire_size[i]);
     CHECK(s_photo[1].id && !photo_set_calls);
     photo_wires=0;netSyncLocalPhotos();CHECK(photo_wires==3 && photo_wire_peer[0]==&other);
+    /* the host keeps none to relay that is not a photo */
+    netPhotoResetAll();photo_invalid=1;
+    for(int i=0;i<3;i++) netReceiveLobbyPhoto(&joiner,1,photo_wire[i],photo_wire_size[i]);
+    CHECK(!s_photo[1].id);
+    photo_wires=0;netSyncLocalPhotos();CHECK(photo_wires==0);
+    photo_invalid=0;
     s_dedicated=false;sent_tap=NULL;memset(photo_shared,0,sizeof(photo_shared));netPhotoResetAll();
     s_client_peers[1]=s_client_peers[2]=NULL;
     return 0;
@@ -2592,7 +2620,10 @@ EXPORT int test_core_bot_join(void) {
     CHECK(slot==3 && rb && team==NET_TEAM_NONE && !s_lobby_state.slots[3].connected);
     s_lobby_state.slots[3].connected=1;snprintf(s_lobby_state.slots[3].name,GEVR_MAX_NAME_LEN,"Guest");
     netUpdateBots(false);CHECK(botsIn()==2 && netGetHumanPlayerCount()==2);
+    netPhotoTake(&s_photo[3],photo_packed,sizeof(photo_packed),3);   /* the leaver's face */
     netHostDropSlot(3,NULL);CHECK(botsIn()==3 && netSlotIsBot(3));
+    /* the bot filled the slot at once: the leaver's photo went with them (the next holder never wears it) */
+    CHECK(!s_photo[3].id && !s_photo[3].data);
     /* Fixed below the room: a free slot first */
     gevrNetConfigSet(CFG_BOT_MODE,NET_BOT_FIXED);gevrNetConfigSet(CFG_BOT_COUNT,1);CHECK(botsIn()==1);
     slot=netJoinSlot(0xFF,"Guest",&rb,&team,&side);CHECK(slot==2 && !rb);

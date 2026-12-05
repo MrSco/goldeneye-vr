@@ -101,7 +101,27 @@ def side_picture(path):
     im.save(path)
 
 
+def late_answer_guard():
+    """A picker can answer late (the web reads the file after it is chosen; the PC's answers
+    at once, so the play run below cannot show it): the seat is taken when the picker opens,
+    and an answer after FACE was left (another seat, another page, the folder closed) is
+    dropped before the line-up opens, else Keep would replace the other seat's photo."""
+    src = (Path(__file__).resolve().parents[2] / 'src/game/gevr_online.c').read_text(errors='replace')
+    poll = re.search(r'static void onlinePhotoPoll\(void\)\n\{(.*?)\n\}', src, re.S)
+    body = poll.group(1) if poll else ''
+    guard = re.search(r'if \(!s_open \|\| s_sheet != ONLINE_FACE \|\| \(onlineHasLocal\(\) \? s_faceSeat : 0\) != '
+                      r's_photoPickSeat\)\s*\{[^}]*return;', body)
+    opened = re.search(r's_photoPickSeat = onlineHasLocal\(\) \? s_faceSeat : 0;\s*\n\s*if \(gevrPhotoPickOpen\(\)\)', src)
+    closed = re.search(r'void gevrOnlineFolderClose\(void\)\n\{[^}]*s_photoPickSeat = -1;', src)
+    back = re.search(r'static s32 onlineBack\(void\)\n\{[^}]*if \(s_sheet == ONLINE_FACE\) s_photoPickSeat = -1;', src)
+    return bool(guard and body.find(guard.group(0)) < body.find('gevrPhotoLineupOpen(') and opened and closed and back)
+
+
 def main():
+    if not late_answer_guard():
+        print('FAIL: a late picker answer is not tied to the seat that opened it (gevr_online.c onlinePhotoPoll)')
+        return 1
+    print('PASS a late picker answer goes to the seat that opened it, or nowhere', flush=True)
     build, rom = find_build(), find_rom()
     if not build or not rom:
         print('FAIL: needs a PC build and the ROM (GEVR_PC_BUILD, GEVR_GE_ROM)')
