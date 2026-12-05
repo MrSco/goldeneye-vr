@@ -150,12 +150,12 @@ int main()
         CHECK(join.body == "{\"version\":26,\"inputClass\":1}");
         CHECK(waitCall([](const Call &x) { return x.method == "GET" && x.url == base() + "/ABCDEFGH?version=26"; }).method == "GET");
         const std::string ev = joined();
-        CHECK(ev.size() > 7 && ev.substr(ev.size() - 7) == "|webrtc");   // a browser host: the launcher starts WebRTC
+        CHECK(ev.size() > 16 && ev.substr(ev.size() - 16) == "|webrtc|ABCDEFGH");   // a browser host: the launcher starts WebRTC
         clearCalls();
         c.command("join|bcdefghj|26");
         CHECK(waitCall([](const Call &x) { return x.method == "POST" && x.url.find("/joins") != std::string::npos; }).body == "{\"version\":26}");
         const std::string ev2 = joined();
-        CHECK(ev2.size() > 6 && ev2.substr(ev2.size() - 6) == "|juice");   // no transport said: juice, as before
+        CHECK(ev2.size() > 15 && ev2.substr(ev2.size() - 15) == "|juice|BCDEFGHJ");   // no transport said: juice, as before
         clearCalls();
         c.command("create|public|A's game|26|1|2|4");   // the old command: no field
         created = waitCall([](const Call &x) { return x.method == "POST" && x.url == base(); });

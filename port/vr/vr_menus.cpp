@@ -1984,6 +1984,23 @@ static struct {
  * wanted. Cancel and a disconnect clear it, and a reply that comes after (the
  * service's queue answers the request before the stop) is dropped. */
 static bool s_onlineLookingUp;
+/* the code that join asked for: a JOINED that names another code (the lobby client's
+ * last field, JOINED|id|user|pass|transport|CODE) answers a cancelled join */
+static std::string s_onlineJoinCode;
+
+/* JOINED for a join that is not the one out now: none out (cancelled), or, when the
+ * lobby client names the code (the browser's and the PC's do; the Quest's older 5
+ * fields do not), another code. Codes are upper case on the wire; typed ones may not be. */
+static bool gevrJoinedIsStale(const std::vector<std::string> &f)
+{
+    if (!s_onlineLookingUp) return true;
+    if (f.size() < 6) return false;
+    std::string want = s_onlineJoinCode;
+    for (char &ch : want) ch = (char)toupper((unsigned char)ch);
+    while (!want.empty() && want.back() == ' ') want.pop_back();
+    while (!want.empty() && want.front() == ' ') want.erase(0, 1);
+    return f[5] != want;
+}
 
 /* The engine's hold on a session let go: the requests out, the lobby's codes and joins,
  * an address being looked up. Everything gevrOnlineJoining reads; a disconnect, Cancel
@@ -2362,6 +2379,7 @@ static void gevrMpJoinCode(const std::string &code, bool spectate, const std::st
     netSetJoinAsSpectator(spectate);
     s_mp.onlineMessage = message;
     s_onlineLookingUp = true;
+    s_onlineJoinCode = code;
     gevrJavaCommand("lobbyCommand", ("join|" + code + "|" + std::to_string(GEVR_NET_VERSION) + gevrInputClassField()).c_str());
 }
 
@@ -2445,9 +2463,9 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
                 game.vrOnly = f[9] == "1";
             }
             onlineLobbies.push_back(game);
-        } else if (f[0] == "JOINED" && f.size() >= 4 && !s_onlineLookingUp) {
+        } else if (f[0] == "JOINED" && f.size() >= 4 && gevrJoinedIsStale(f)) {
             // the cancel's stop, queued behind the join, takes its entry away; a stop here
-            // could end a game hosted since
+            // could end a game hosted since. A join since (another code) waits for its own.
             vr_log("online: the lobby's late JOINED dropped: the join was cancelled");
         } else if (f[0] == "JOINED" && f.size() >= 4) {
             s_onlineLookingUp = false;
@@ -2472,6 +2490,7 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
             listLoading = false;
             if (!netIsActive() && romReady) {
                 s_onlineLookingUp = true;   // the room's join, out now
+                s_onlineJoinCode = f[1];
                 gevrJavaCommand("requestVoicePermission", "");
                 netDisconnect();
                 netIceStop();
@@ -3424,7 +3443,9 @@ static void gevrCampaignRow(Uint32 now, const ImVec4 &gold, const ImVec4 &bad)
     ImGui::TextColored(gold, "CAMPAIGN");
     ImGui::SameLine();
     int chosen = gevrCampaignChosen();
-    gevrCampaignAction(gevrCampaignCombo(&chosen, installed, netIsActive(), ImGui::GetFontSize() * 16.0f), chosen);
+    // the combo writes chosen: its own statement, so the action reads the new value
+    const int action = gevrCampaignCombo(&chosen, installed, netIsActive(), ImGui::GetFontSize() * 16.0f);
+    gevrCampaignAction(action, chosen);
     const std::string &news = !c.gfNote.empty() ? c.gfNote : !c.tndNote.empty() ? c.tndNote
                             : !c.mirrorNote.empty() ? c.mirrorNote : c.marioNote;
     if (!news.empty()) {
@@ -3459,6 +3480,13 @@ static void gevrBootChoiceRemember()
     s_bootChoice = gevrBootChoiceNow();
     s_gameBooted = true;
 }
+
+#ifdef GEVR_FLAT
+/* Options' Keyboard & mouse and Gamepad pages' binds (their capture ends with the
+ * page: gevrOptionsKeybindFrameEnd, called by the panel every frame, drawn or closed) */
+static GevrKeybindUiState s_kbUi;
+void gevrOptionsKeybindFrameEnd() { gevrKeybindFrameEnd(gevrKeybindLive(), s_kbUi); }
+#endif
 
 /*
  * The launcher's pages but Online (docs/in-game-launcher.md): the launcher's
@@ -3575,7 +3603,6 @@ static void gevrOptionsPage(int tab, int sub, Uint32 now, const ImVec4 &gold, co
         }
 #ifdef GEVR_FLAT
         {
-            static GevrKeybindUiState s_kbUi;
             const GevrKeybindApi kbApi = gevrKeybindLive();
             if (sub == GEVR_LSUB_KBM) {
                 gevrDrawKbmPage(kbApi, s_kbUi, VrCampaign);

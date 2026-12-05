@@ -43,8 +43,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE void gevrWebOnRomReady(void)
 /* A picture for the FACE page's photos (vr_menus.cpp gevrPhotoPickOpen): the
  * page's own file input (app.js gevrOpenPhotoPicker) writes /data/photo-pick and
  * sets window.gevrPhotoPickState to 1, or -1 when nothing was chosen. The
- * browser opens a file input only soon after a click or a key, which the row's
- * A is. */
+ * browser opens a file input only soon after a click or a key on the page: after
+ * a pad's A it opens nothing, and the state is -2 at once. */
 EM_JS(int, gevr_js_open_photo_picker, (void), {
     if (typeof window !== 'undefined' && typeof window.gevrOpenPhotoPicker === 'function') {
         window.gevrOpenPhotoPicker();

@@ -14,6 +14,10 @@
 //   b. device B, signed in, no name of its own: PLAY, and A's name is in its
 //      goldeneye-vr.ini when the game starts;
 //   c. B's page loaded again: the name was kept (IndexedDB).
+//   d. device C, Drive slow (each request waits 2.5 s): while the launch syncs, the page's
+//      thread keeps running (the frame loop starts at once: main.c runs the rest of the
+//      start once the sync is done), and the sync's files are still in place before the
+//      game reads them (A's name in C's goldeneye-vr.ini once the game is up).
 // The engine's lines come from ?debuglog=1. Exit 0 when every step held.
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -92,7 +96,7 @@ async function open(ctx) {
 }
 
 // a browser signed in to the fake (its refresh token), its own settings, the ROM, PLAY
-async function device(ctx, refresh, ini) {
+async function device(ctx, refresh, ini, waitPlay = true) {
   const d = await open(ctx);
   await d.page.evaluate((rt, text) => {
     const FS = window.gevrTestFs;
@@ -102,7 +106,10 @@ async function device(ctx, refresh, ini) {
   }, refresh, ini);
   await (await d.page.$('#rom-file-input')).uploadFile(rom);
   await d.page.waitForFunction(() => !document.getElementById('btn-play').disabled, { timeout: 60000 }).catch(() => {});
-  await d.page.click('#btn-play');
+  // the click's handler runs main: with waitPlay false, not waited on (a blocked page thread)
+  const play = d.page.click('#btn-play');
+  if (waitPlay) await play;
+  else play.catch(() => {});
   return d;
 }
 const noPageHttp = (d) => !d.line(/HTTP on the page's thread/);
@@ -144,6 +151,35 @@ try {
   const iniC = await c.read('/data/goldeneye-vr.ini');
   check(/PlayerName=Web Agent A/.test(iniC || ''), "c. loaded again, B kept A's name: " + ((iniC || '').match(/PlayerName=.*/) || ['none'])[0]);
   await ctxB.close();
+
+  // d
+  await fetch(fake + '/__slow?ms=2500');
+  const ctxD = await browser.createBrowserContext();
+  const d = await device(ctxD, 'rt-web-c', '', false);
+  let probes = 0, stalls = 0;
+  const probeEnd = Date.now() + 6000;
+  while (Date.now() < probeEnd) {
+    const t0 = Date.now();
+    const drew = await Promise.race([
+      d.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(true)))).catch(() => false),
+      sleep(1500).then(() => false)]);
+    probes++;
+    if (!drew) stalls++;
+    await sleep(Math.max(0, 300 - (Date.now() - t0)));
+  }
+  const stillSyncing = !d.line(/sync: .*other devices/);
+  check(stillSyncing, 'd. the probes ran while the slow launch synced: ' + (d.line(/sync: .*other devices/) || 'still syncing'));
+  check(stalls === 0, `d. the page's thread ran while Drive was slow: ${probes - stalls} of ${probes} frames came`);
+  check(await d.waitLine(/sync: .*from your other devices/, 120000), 'd. the slow sync finishes: ' +
+    (d.line(/sync: .*other devices/) || d.line(/sync: /) || 'no sync line'));
+  await fetch(fake + '/__slow?ms=0');
+  check(await d.waitLine(/menu-pump: after menu=/, 90000), 'd. the game starts after it');
+  await sleep(3000);
+  const iniD = await d.read('/data/goldeneye-vr.ini');
+  check(/PlayerName=Web Agent A/.test(iniD || ''), "d. the sync's settings were read, not written over: " +
+    ((iniD || '').match(/PlayerName=.*/) || ['none'])[0]);
+  check(errors(d).length === 0, 'd. no page errors: ' + errors(d).slice(0, 3).join(' | '));
+  await ctxD.close();
 } catch (e) {
   check(false, 'the run: ' + (e && e.stack || e));
 } finally {

@@ -997,6 +997,12 @@ static void onlinePhotoPoll(void)
     if (r == 0) return;
     s_photoHalf = s_photoPick - 1;
     s_photoPick = 0;
+    if (r == -2)
+    {
+        vr_log("face: the picker could not open");
+        snprintf(s_photoNote, sizeof(s_photoNote), "Click the page, then choose again.");
+        return;
+    }
     if (r < 0)
     {
         vr_log("face: no picture chosen");

@@ -68,6 +68,45 @@ int main()
 '''
 
 
+# The row itself (found in review): gevrCampaignAction(gevrCampaignCombo(&chosen, ...), chosen)
+# read chosen in one argument while the other wrote it, so the order of evaluation
+# (g++ goes right to left) saved the old campaign. Played: the combo picks campaign 3.
+ROW_FIXTURE = r'''
+#include <cassert>
+#include <cstdio>
+#include <string>
+typedef unsigned int Uint32;
+struct ImVec4 { float x, y, z, w; };
+enum { ImGuiCol_TextDisabled };
+namespace ImGui {
+static void AlignTextToFramePadding() {}
+static void SameLine() {}
+static void TextColored(const ImVec4 &, const char *, ...) {}
+static float GetFontSize() { return 16.0f; }
+static ImVec4 GetStyleColorVec4(int) { return ImVec4(); }
+}
+enum { GEVR_START_ROW_NONE, GEVR_START_ROW_CAMPAIGN };
+struct GevrCampaigns { bool gfGood = true, tndGood = true, mirrorGood = true, marioGood = true;
+                       std::string gfNote, tndNote, mirrorNote, marioNote; };
+static GevrCampaigns s_campaigns;
+static void gevrCampaignsTick(Uint32) {}
+static bool netIsActive() { return false; }
+static int gevrCampaignChosen() { return 0; }
+static int gevrCampaignCombo(int *campaign, const bool *, bool, float) { *campaign = 3; return GEVR_START_ROW_CAMPAIGN; }
+static int s_action = -1, s_campaign = -1;
+static void gevrCampaignAction(int action, int campaign) { s_action = action; s_campaign = campaign; }
+%s
+int main()
+{
+    gevrCampaignRow(1, ImVec4(), ImVec4());
+    std::printf("action %%d campaign %%d\n", s_action, s_campaign);
+    assert(s_action == GEVR_START_ROW_CAMPAIGN && s_campaign == 3);
+    std::puts("ok");
+    return 0;
+}
+'''
+
+
 def main():
     gxx = shutil.which('g++')
     if not gxx:
@@ -103,6 +142,15 @@ def main():
     row = block('static void gevrCampaignRow(', 'static void gevrCampaignRow(')
     check('Options > Mods shows and sets the chosen campaign',
           'int chosen = gevrCampaignChosen();' in row and '&VrCampaign' not in row)
+    # the row played: the action gets the campaign the combo just chose, at -O0 and -O2
+    (tmp / 'row.cpp').write_text(ROW_FIXTURE % row, encoding='utf-8')
+    for opt in ('-O0', '-O2'):
+        rowexe = tmp / f'row{opt}.exe'
+        built = subprocess.run([gxx, '-std=c++17', opt, str(tmp / 'row.cpp'), '-o', str(rowexe)], capture_output=True, text=True)
+        ran = subprocess.run([str(rowexe)], capture_output=True, text=True) if built.returncode == 0 else None
+        check(f'Options > Mods saves the campaign the combo chose ({opt})',
+              ran is not None and ran.returncode == 0 and 'ok' in ran.stdout,
+              built.stderr[-600:] if ran is None else (ran.stdout + ran.stderr)[-300:])
     shutil.rmtree(tmp, ignore_errors=True)
     print('FAIL' if failed else 'PASS: a campaign chosen in the game waits for Restart Game')
     return 1 if failed else 0

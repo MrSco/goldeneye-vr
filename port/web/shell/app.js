@@ -342,7 +342,14 @@
         }
     });
     photoInput.addEventListener('cancel', () => { window.gevrPhotoPickState = -1; });
+    // the browser opens it only soon after a click or a key on the page: a pad's press is
+    // neither, and the picker never opened, so the game waited on it for good (found in
+    // review). -2 tells the game to ask for a click.
     window.gevrOpenPhotoPicker = () => {
+        if (navigator.userActivation && !navigator.userActivation.isActive) {
+            window.gevrPhotoPickState = -2;
+            return;
+        }
         window.gevrPhotoPickState = 0;
         photoInput.value = '';
         photoInput.click();
@@ -388,6 +395,7 @@
     };
 
     function pushLobbyEvent(line) {
+        if (window.gevrLobbyEventSeen) window.gevrLobbyEventSeen(line);   // tests
         if (mod && mod.ccall) {
             mod.ccall('gevrWebLobbyPushEvent', null, ['string'], [line]);
         }
@@ -544,9 +552,22 @@
         }
     };
 
-    window.gevrLobbyCommand = async (raw) => {
+    // One command at a time, in order, as the Quest's and the PC's lobby clients run them
+    // on one thread: a cancel's stop or leave runs after the join it cancels. A join's or
+    // Quick Play's answer that comes after a newer join, Quick Play, create, stop or leave
+    // was asked for is dropped: the game would take it for the newer one's.
+    let lobbyChain = Promise.resolve();
+    let lobbyAsk = 0;
+    window.gevrLobbyCommand = (raw) => {
+        if (/^(join|quickplay|create|stop|leave)(\||$)/.test(String(raw || ''))) lobbyAsk++;
+        const ask = lobbyAsk;
+        lobbyChain = lobbyChain.then(() => lobbyCommand(raw, ask));
+        return lobbyChain;
+    };
+    async function lobbyCommand(raw, ask) {
         const f = String(raw || '').split('|');
         const cmd = f[0];
+        const answer = (line) => { if (ask === lobbyAsk) pushLobbyEvent(line); };
         try {
             if (cmd === 'list') {
                 const qs = new URLSearchParams();
@@ -597,7 +618,7 @@
                 try {
                     const info = await lobbyFetch('GET', `/${encodeURIComponent(code)}?version=${Number(f[2]) || NET_VERSION}`);
                     if (info && info.transport === 'juice') {
-                        pushLobbyEvent('ERROR|This game\'s host is on an older version that browser players can\'t join');
+                        answer('ERROR|This game\'s host is on an older version that browser players can\'t join');
                         return;
                     }
                 } catch (_e) {}
@@ -610,7 +631,8 @@
                 lobbyState.joinId = data.id || data.joinId || '';
                 lobbyState.joinToken = data.joinToken || '';
                 const turn = await fetchTurnCreds(code, { id: lobbyState.joinId }, lobbyState.joinToken);
-                pushLobbyEvent(`JOINED|${cleanField(lobbyState.joinId)}|${turn.user}|${turn.pass}`);
+                // the code last (pc_lobby.cpp's too): the game takes only its own join's
+                answer(`JOINED|${cleanField(lobbyState.joinId)}|${turn.user}|${turn.pass}|webrtc|${cleanField(code)}`);
             } else if (cmd === 'quickplay') {
                 // quickplay|version|inputClass|hideFlat|campaign
                 const version = Number(f[1]) || NET_VERSION;
@@ -623,10 +645,10 @@
                         version, inputClass, hideFlat, campaign, transport: 'webrtc',
                     });
                     if (data.action === 'join' && data.code) {
-                        pushLobbyEvent(`QUICKPLAY_JOIN|${cleanField(data.code)}|${cleanField(data.name || '')}`);
+                        answer(`QUICKPLAY_JOIN|${cleanField(data.code)}|${cleanField(data.name || '')}`);
                         matched = true;
                     } else if (data.action === 'host') {
-                        pushLobbyEvent('QUICKPLAY_HOST');
+                        answer('QUICKPLAY_HOST');
                         matched = true;
                     }
                 } catch (_e) {
@@ -646,8 +668,8 @@
                         const score = players * 100 + (l.dedicated ? 25 : 0) + (l.phase === 'warmup' || l.phase === 'lobby' ? 10 : 0);
                         if (score > bestScore) { bestScore = score; best = l; }
                     }
-                    if (best) pushLobbyEvent(`QUICKPLAY_JOIN|${cleanField(best.code)}|${cleanField(best.name || '')}`);
-                    else pushLobbyEvent('QUICKPLAY_HOST');
+                    if (best) answer(`QUICKPLAY_JOIN|${cleanField(best.code)}|${cleanField(best.name || '')}`);
+                    else answer('QUICKPLAY_HOST');
                 }
             } else if (cmd === 'offer' && lobbyState.code && lobbyState.joinId) {
                 const sdp = decodeUrl64(f[1] || '');
@@ -696,9 +718,9 @@
                 }
             }
         } catch (err) {
-            pushLobbyEvent('ERROR|' + cleanField(err.message || String(err)));
+            (cmd === 'join' || cmd === 'quickplay' ? answer : pushLobbyEvent)('ERROR|' + cleanField(err.message || String(err)));
         }
-    };
+    }
 
     // ---- Phones and tablets -------------------------------------------------
     // The game draws its own touch controls (port/flat/window/flat_touch.cpp, the phone
@@ -741,8 +763,11 @@
     document.body.appendChild(kbd);
     let kbdWanted = false, kbdSent = '';
 
+    // the field's whole value too: the game's own box takes that (web_host.c gevrWebType)
     function kbdType(text, backspaces, key) {
-        if (mod && mod.ccall) mod.ccall('gevrWebType', null, ['string', 'number', 'number'], [text, backspaces, key]);
+        if (mod && mod.ccall) {
+            mod.ccall('gevrWebType', null, ['string', 'number', 'number', 'string'], [text, backspaces, key, kbd.value]);
+        }
     }
     function kbdFocus() {
         if (document.activeElement !== kbd) kbd.focus({ preventScroll: true });
@@ -815,6 +840,14 @@
             mod.ccall('gevrWebSetJoinCode', null, ['string'], [initialJoinCode]);
         } else if (initialWatchCode) {
             mod.ccall('gevrWebSetWatchCode', null, ['string'], [initialWatchCode]);
+        }
+        // the link's code is the game's now: a restart's reload (a match left, web_launcher.cpp
+        // gevr_js_restart_page) must not offer it again. The other parameters stay (?env=).
+        if (urlParams.has('join') || urlParams.has('watch')) {
+            const kept = new URL(location.href);
+            kept.searchParams.delete('join');
+            kept.searchParams.delete('watch');
+            try { history.replaceState(history.state, '', kept.href); } catch (_e) {}
         }
 
         appendLog('[web] calling main([])');

@@ -12,7 +12,8 @@
 //   - a tap on a folder opens it: the mode select (menu 6);
 //   - Multiplayer, Online, Join with a Code and its box by taps: the page's keyboard field
 //     takes the focus (app.js gevrKeyboard, the phone's keyboard), and what it types,
-//     a Backspace and Return included, joins that code once (?lobby= a dead address);
+//     a Backspace, two letters selected and typed over, and Return included, joins the
+//     code the field shows, once (?lobby= a dead address);
 //   - PREVIOUS twice, Practice, its START tab: against bots on this machine, into play.
 // The front end's menu comes from the engine's menu-pump log lines (?debuglog=1).
 // Exit 0 when every step held.
@@ -115,13 +116,19 @@ try {
   await page.keyboard.type('abcd23456', { delay: 60 });
   await page.keyboard.press('Backspace');
   await sleep(300);
+  // a mistyped pair selected and typed over (found in review: the batch of Backspaces and the
+  // new text reached the game's box out of order, and it joined another code)
+  await page.evaluate(() => document.getElementById('gevr-keyboard').setSelectionRange(2, 4));
+  await page.keyboard.type('xy', { delay: 120 });
+  await sleep(300);
   await page.keyboard.press('Enter');
   if (process.env.TOUCH_DEBUG) {
     console.log(await page.evaluate(() => JSON.stringify({ v: document.getElementById('gevr-keyboard').value, active: document.activeElement && document.activeElement.id })));
     console.log(lines.slice(-25).join(String.fromCharCode(10)));
   }
-  check(await waitFor(() => lines.some((l) => l.includes('online: join ABCD2345')), 8000),
-    'what it types, a Backspace and Return joins that code: ' + (lines.find((l) => l.includes('online: join')) || 'no join'));
+  check(await waitFor(() => lines.some((l) => l.includes('online: join ABXY2345')), 8000),
+    'what it types, a Backspace, a selection typed over and Return joins the code the field shows: ' +
+    (lines.find((l) => l.includes('online: join')) || 'no join'));
   check(await page.evaluate(() => !window.gevrKeyboardShown()), 'and the keyboard goes once the box is done');
   // Practice in the browser (platform parity): PREVIOUS twice (the code's join fails, no lobby
   // service), Practice (the first page's fifth row), its START tab: bots on this machine, into play

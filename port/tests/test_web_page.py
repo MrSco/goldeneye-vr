@@ -8,7 +8,9 @@ checks:
   b. ?join=CODE: PLAY names the game (the code cleaned), waits for a ROM, then starts
      the game, which joins that code itself ("online: join CODE");
   c. ?watch=CODE with the ROM kept: PLAY is ready at once and the game watches it;
-  d. no code: PLAY, and the game joins nothing.
+  d. no code: PLAY, and the game joins nothing;
+  f. the FACE page's photo picker, asked with no click on the page (a pad's A), opens
+     nothing and says so at once, and the game asks for a click (picker_note here).
 
 GEVR_WEB_BUILD_DIR names a built web folder (tools/build_web.ps1); the ROM is
 GEVR_GE_ROM or the main checkout's "007 - GoldenEye.z64"; Chrome is GEVR_CHROME or its
@@ -25,7 +27,19 @@ ROOT = Path(__file__).resolve().parents[2]
 WEBTEST = ROOT / "tools" / "webtest"
 
 
+def picker_note():
+    """f's other half: the game shows the picker's -2 (app.js) as a note, not a wait."""
+    src = (ROOT / "src" / "game" / "gevr_online.c").read_text(encoding="utf-8")
+    poll = src[src.index("static void onlinePhotoPoll(void)"):]
+    poll = poll[:poll.index("\n}")]
+    ok = "r == -2" in poll and "Click the page, then choose again." in poll
+    print(("PASS" if ok else "FAIL") + ": the FACE page says to click when the picker could not open")
+    return ok
+
+
 def main():
+    if not picker_note():
+        return 1
     build = os.environ.get("GEVR_WEB_BUILD_DIR")
     if not build or not shutil.which("node"):
         print("SKIP: set GEVR_WEB_BUILD_DIR to a built web folder (and have node) to check the browser page")
