@@ -441,7 +441,7 @@ and options live in the game's menus. One release at the end.
      it from the title ("online: join CODE"). Test: `test_web_page.py`
      (`tools/webtest/page_test.mjs`, headless Chrome: the card, a join link
      before and after the ROM, a watch link with the ROM kept, no code).
-   - **Next:** sync on the web (step 7).
+   - **Done: sync on the web (step 7, 2026-12-04)**, below.
 6. **Custom characters and photos** (decision 7; GE32's FACE, HEAD and
    OUTFIT pages, from the owner's screenshots). A player's *look* is an
    outfit and a head on top of their character: "Outfit: Custom" and
@@ -612,7 +612,20 @@ and options live in the game's menus. One release at the end.
        others' faces sees none, the joiner gone the host forgets it).
 7. **Sync on the web** (owner, 2026-12-03: every platform has the same
    features): the cross-platform sync's Google Drive, which the web build
-   lacks (`gevr_sync.h` stubs it out), with a browser transport.
+   lacked (`gevr_sync.h` stubbed it out), with a browser transport.
+   - **Done (2026-12-04).** The PC's sync code, unchanged, over the
+     browser's HTTP (`port/web/web_http.cpp`, a synchronous request, which
+     only a worker may send): the launch's sync runs on a thread the page
+     waits for (`port/src/main.c`), the rest on the sync's own threads.
+     Google's sign-in and Drive answer the page with CORS; Drive's upload
+     hides `Location`, so the resumable session's address is made from
+     `X-GUploader-UploadID`. The device is a "Browser"; its files are
+     `/data`'s, in IndexedDB. Two traps on the way, both fixed for the
+     whole web build: no C++ exceptions (every throw aborted the game) and
+     fsync (it waits for the page's thread: the launch hung), in
+     `docs/web-platform.md`. Details in `docs/cloud-sync.md`. Test:
+     `test_web_sync.py` (two browsers, one account, against
+     `fake_google.py` with Google's CORS).
 
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 

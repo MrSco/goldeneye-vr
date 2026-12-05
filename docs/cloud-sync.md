@@ -275,8 +275,23 @@ and a handoff both ways, and it can't be tried end to end on a simulator.
   progress bar, the ROM list after a ROM came, gevrSyncKick when a ROM is
   chosen), gevr_bean_import.c (gevrSyncKick after a pack import).
 - Builds: PC flat and VR, Linux, Apple (port/pc globbed), Quest and Frame
-  APKs (listed in CMakeLists.txt). Not the Android phone APK (no native
-  services there yet) or the server.
+  APKs (listed in CMakeLists.txt), and the browser (2026-12-04, below). Not
+  the Android phone APK (no native services there yet) or the server.
+- **The browser** (`GEVR_WEB`, play.goldeneyevr.com): the same code, its HTTP
+  the browser's (`port/web/web_http.cpp`: a synchronous XMLHttpRequest, which
+  only a worker may send, so everything that talks to Google runs on a
+  thread; the launch on one the page waits for, `port/src/main.c`). Google's
+  sign-in (`oauth2.googleapis.com`: device/code, token, revoke) and Drive
+  (`www.googleapis.com`, uploads included) answer the page's origin with CORS
+  (checked 2026-12-04, a device code asked for with the page's Origin: 200).
+  Drive's upload hides `Location` from a page (it exposes only
+  `X-GUploader-UploadID`), so web_http makes the resumable session's address
+  from the request and that id. The device is a "Browser" (kind `web`); its
+  files are `/data`'s, kept in IndexedDB. The sign-in is the device code, as
+  everywhere; Open in the browser opens google.com/device in a new tab. The
+  OAuth client's ID and secret are in the release's wasm, as they are in
+  every app (installed-app secrets aren't confidential by Google's rules).
+  A local page takes `?env=GEVR_NAME=value` (app.js) for a test's stand-ins.
 - Tests: `python port/tests/test_sync.py` (simulated devices with their own
   clocks, then the real glue launching save folders as separate processes);
   `python port/tests/test_sync_drive.py` (the Drive store and sign-in against
@@ -285,7 +300,11 @@ and a handoff both ways, and it can't be tried end to end on a simulator.
   sign-in, unlink; then ROMs and packs: a ROM in resumable pieces, a pack
   zipped and unpacked, already here stays, a changed ROM waiting for the
   next launch, the old blob removed, a folder store; the device name in
-  the record, a save set aside used again).
+  the record, a save set aside used again; `fake_google.py` is the stand-in);
+  `python port/tests/test_web_sync.py` (the browser game in headless Chrome,
+  two browsers against the stand-in with Google's CORS: one's launch syncs
+  as a Browser, its record and ROM go up by the made upload address, the
+  other starts with its name, kept after a reload).
 - Try it by hand: `GEVR_SYNC_DIR=<a folder>` (or that path in
   `.gevr-sync/folder.txt`) makes a folder the store; two PC run folders
   pointed at one folder sync with each other.

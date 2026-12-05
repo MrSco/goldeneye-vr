@@ -555,7 +555,13 @@ if(GEVR_PC)
     list(APPEND SRC_WEB
       "${CMAKE_SOURCE_DIR}/port/pc/pc_http.cpp"
       "${CMAKE_SOURCE_DIR}/port/pc/pc_files.cpp"
-      "${CMAKE_SOURCE_DIR}/port/pc/pc_friends.cpp")
+      "${CMAKE_SOURCE_DIR}/port/pc/pc_friends.cpp"
+      # the cross-platform sync (Google Drive), on its own threads: the browser's
+      # HTTP blocks only there (docs/cloud-sync.md)
+      "${CMAKE_SOURCE_DIR}/port/pc/gevr_sync.cpp"
+      "${CMAKE_SOURCE_DIR}/port/pc/gevr_sync_core.cpp"
+      "${CMAKE_SOURCE_DIR}/port/pc/gevr_sync_drive.cpp"
+      "${CMAKE_SOURCE_DIR}/port/pc/gevr_sync_files.cpp")
     list(APPEND SRC_PORT ${SRC_FLAT} ${SRC_FLAT_WINDOW} ${SRC_WEB})
   else()
     list(APPEND SRC_PORT ${SRC_FLAT} ${SRC_FLAT_WINDOW} ${SRC_PC})

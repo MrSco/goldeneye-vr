@@ -416,6 +416,8 @@ const char *buildKind()
     return "quest";
 #elif defined(GEVR_PCVR)
     return "pcvr";
+#elif defined(GEVR_WEB)
+    return "web";
 #else
     return "pc";
 #endif
@@ -430,6 +432,7 @@ const char *kindLabel(const std::string &k)
     if (k == "ios") return "iPhone or iPad";
     if (k == "tv") return "Apple TV";
     if (k == "vision") return "Vision Pro";
+    if (k == "web") return "Browser";
     return "Device";
 }
 

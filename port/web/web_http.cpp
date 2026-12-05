@@ -32,6 +32,7 @@ EM_JS(int, gevr_js_http_send, (const char *method, const char *url, const char *
     var g = globalThis;
     g.__gevrHttpReply = null;
     g.__gevrHttpError = '';
+    g.__gevrHttpLocation = '';
     try {
         var xhr = new XMLHttpRequest();
         xhr.open(UTF8ToString(Number(method)), UTF8ToString(Number(url)), false);
@@ -48,6 +49,17 @@ EM_JS(int, gevr_js_http_send, (const char *method, const char *url, const char *
         }
         xhr.send(payload);
         g.__gevrHttpReply = new Uint8Array(xhr.response || new ArrayBuffer(0));
+        // Location (Drive's resumable upload: where its pieces go). A cross-origin reply
+        // shows only the headers it lists, and Google's upload lists X-GUploader-UploadID,
+        // not Location: the session's address is the request's with that id (Drive's
+        // "resumable upload" docs), so it is made from that when Location is hidden.
+        var loc = xhr.getResponseHeader('Location') || '';
+        var up = xhr.getResponseHeader('X-GUploader-UploadID') || '';
+        var asked = UTF8ToString(Number(url));
+        if (!loc && up && asked.indexOf('uploadType=resumable') >= 0 && asked.indexOf('upload_id=') < 0) {
+            loc = asked + '&upload_id=' + encodeURIComponent(up);
+        }
+        g.__gevrHttpLocation = loc;
         return xhr.status | 0;
     } catch (e) {
         g.__gevrHttpError = String((e && (e.name || e.message)) || e);
@@ -65,6 +77,15 @@ EM_JS(void, gevr_js_http_reply_take, (char *out, int n), {
     var r = globalThis.__gevrHttpReply;
     if (r && n > 0) HEAPU8.set(r.subarray(0, n), Number(out));
     globalThis.__gevrHttpReply = null;
+});
+
+EM_JS(int, gevr_js_http_location_length, (void), {
+    return lengthBytesUTF8(globalThis.__gevrHttpLocation || '');
+});
+
+EM_JS(void, gevr_js_http_location_take, (char *out, int size), {
+    stringToUTF8(globalThis.__gevrHttpLocation || '', Number(out), size);
+    globalThis.__gevrHttpLocation = '';
 });
 
 EM_JS(int, gevr_js_http_error_length, (void), {
@@ -94,6 +115,12 @@ HttpReply httpSendWeb(const HttpRequest &r)
     }
     HttpReply reply;
     reply.status = status;
+    if (const int n = gevr_js_http_location_length()) {
+        std::string loc((size_t)n + 1, '\0');
+        gevr_js_http_location_take(&loc[0], n + 1);
+        loc.resize((size_t)n);
+        reply.location = loc;
+    }
     const int length = gevr_js_http_reply_length();
     reply.length = length;
     std::string body((size_t)length, '\0');

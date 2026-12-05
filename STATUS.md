@@ -68,7 +68,8 @@ Add your ROM is the one screen before the game; its questions (the crash
 report, the save check, a failed campaign, an unranked run's START) are asked
 in the panel at the title; vr_launcher.cpp is vr_menus.cpp; the web page is the
 ROM and PLAY (a ?join=/?watch= link's code goes to the game, which opens that
-lobby). Next: Google Drive sync on the web (in-game-launcher.md step 5).
+lobby); Google Drive sync runs in the browser too (in-game-launcher.md
+step 7). Next: the owner's test of the whole batch.
 
 **Not headset-verified in 0.5.34:** the VR spectator's beam, statue hold and
 arms (the arm has one open pose, no grip curl; Bean's HD arm may keep the
