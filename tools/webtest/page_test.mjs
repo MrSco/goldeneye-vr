@@ -25,6 +25,14 @@
 //      show the stop card ("GoldenEye VR stopped: ...", RELOAD, which reloads the page)
 //      and open the log; a game that never draws opens the log by itself 25 s after PLAY
 //      (not before), with Copy log (the whole log) and Hide; one that draws (d) does not.
+//   h. controllers (made-up browser gamepads, which the game's SDL takes as real): none,
+//      "Controller: press any button" and after 5 s "Not showing? Restart your browser";
+//      a Corsair headset and an Xbox pad: the picker lists the pad only, and the game
+//      takes the pad alone ("Controller ready: ..."); in the game the picker sits beside
+//      Fullscreen. Auto takes a second pad too (split screen); picking the Xbox pad lets
+//      the other go and passes a new one over ("... connected (not the chosen
+//      controller)"); back to Auto takes it. Rumble goes to the pad the game names, and a
+//      pad past the game's slots says "Controller seen, not picked up by the game".
 // Every step: no page errors. The friends client's server is a dead address too
 // (GEVR_FRIENDS_URL), so its requests fail and throw: a caught C++ exception must not
 // end the game (the web build had none: every throw aborted it, a 429 included).
@@ -74,8 +82,9 @@ const browser = await puppeteer.launch({
 });
 
 // one page: its console lines, a wait on them, a shot
-async function open(query, lobby = DEAD_LOBBY) {
+async function open(query, lobby = DEAD_LOBBY, setup = null) {
   const page = await browser.newPage();
+  if (setup) await page.evaluateOnNewDocument(setup);   // before the page's own scripts
   await page.setViewport({ width: 1280, height: 800 });
   const lines = [];
   page.on('pageerror', (e) => lines.push('PAGEERROR ' + e.message));
@@ -272,6 +281,82 @@ try {
     await page.click('#log-hide');
     check(!await page.$eval('#log-panel', (p) => p.classList.contains('open')), 'g. Hide shuts it');
     check(errors(lines).length === 0, 'g. stalled: no page errors: ' + errors(lines).slice(0, 3).join(' | '));
+    await page.close();
+  }
+  // h. controllers: browser gamepads made up in the page (navigator.getGamepads and the
+  // gamepadconnected event, which the game's SDL reads as a real pad's)
+  {
+    const fakePads = () => {
+      window.__pads = [];
+      window.__rumbles = [];
+      navigator.getGamepads = () => { const l = window.__pads.slice(); while (l.length < 4) l.push(null); return l; };
+      window.__connect = (id) => {
+        const pad = { id, index: window.__pads.length, connected: true, mapping: 'standard', timestamp: performance.now(),
+          axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })),
+          vibrationActuator: { playEffect: (t, o) => { window.__rumbles.push([id, o.strongMagnitude]); return Promise.resolve('complete'); } } };
+        window.__pads.push(pad);
+        const ev = new Event('gamepadconnected');
+        ev.gamepad = pad;
+        window.dispatchEvent(ev);
+      };
+    };
+    const HEADSET = 'Corsair HS80 RGB Wireless Gaming Headset (Vendor: 1b1c Product: 0a6b)';
+    const XBOX = 'Xbox 360 Controller (XInput STANDARD GAMEPAD)';
+    const LOGI = 'Logitech Dual Action (STANDARD GAMEPAD Vendor: 046d Product: c216)';
+    const BITDO = '8BitDo Pro 2 (STANDARD GAMEPAD Vendor: 2dc8 Product: 6006)';
+    const { page, lines, waitLine, shot } = await open('', DEAD_LOBBY, fakePads);
+    const ui = () => page.evaluate(() => ({
+      text: document.getElementById('pad-text').textContent,
+      help: getComputedStyle(document.getElementById('pad-help')).display !== 'none',
+      shown: !document.getElementById('pad-select').hidden,
+      options: Array.from(document.getElementById('pad-select').options).map((o) => [o.value, o.textContent]),
+      note: document.getElementById('pad-note').classList.contains('on') ? document.getElementById('pad-note').textContent : '',
+    }));
+    await sleep(5600);
+    let u = await ui();
+    check(u.text === 'Controller: press any button' && !u.shown, 'h. no controller: "Controller: press any button", no picker: ' + JSON.stringify(u));
+    check(u.help && /chrome:\/\/restart/.test(await page.$eval('#pad-help', (h) => h.textContent)),
+      'h. 5 s with no controller: "Not showing? Restart your browser (chrome://restart)"');
+    await page.evaluate((a, b) => { window.__connect(a); window.__connect(b); }, HEADSET, XBOX);
+    await sleep(600);
+    u = await ui();
+    check(u.text === 'Controller:' && u.shown && !u.help, 'h. a controller: the picker shows, the help goes: ' + JSON.stringify(u));
+    check(JSON.stringify(u.options) === JSON.stringify([['', 'Auto: Xbox 360 Controller'], [XBOX, 'Xbox 360 Controller']]),
+      'h. the picker skips the Corsair headset: ' + JSON.stringify(u.options));
+    await shot('h-1-card-controller');
+    await press(page);
+    check(await waitLine(/input: assigned controller/, 60000) && await waitLine(/\[pad\] Controller ready: Xbox 360 Controller$/, 10000),
+      'h. PLAY: the game takes the Xbox pad and says "Controller ready: Xbox 360 Controller"');
+    await sleep(3000);
+    check(!lines.some((l) => /Controller ready: Corsair/.test(l)) && lines.filter((l) => /input: assigned controller/.test(l)).length === 1,
+      'h. never the headset (one pad taken)');
+    check(await page.evaluate(() => { const s = document.getElementById('pad-select'); return s.parentElement.classList.contains('controls') && s.nextElementSibling && s.nextElementSibling.id === 'btn-fullscreen'; }),
+      'h. in the game the picker sits beside Fullscreen');
+    await shot('h-2-in-game');
+    // Auto: every controller (a couch split screen's second pad)
+    await page.evaluate((a) => window.__connect(a), LOGI);
+    check(await waitLine(/\[pad\] Controller ready: Logitech Dual Action$/, 10000), 'h. Auto: a second controller joins too');
+    // a pick: that one alone; the others go, a new one is passed over
+    await page.select('#pad-select', XBOX);
+    check(await waitLine(/\[pad\] the game let go of Logitech Dual Action$/, 10000) && !lines.some((l) => /let go of Xbox/.test(l)),
+      'h. the Xbox pad picked: the game lets the Logitech go, keeps the Xbox pad');
+    await page.evaluate((a) => window.__connect(a), BITDO);
+    check(await waitLine(/\[pad\] 8BitDo Pro 2 connected \(not the chosen controller\)$/, 5000),
+      'h. a new pad: "8BitDo Pro 2 connected (not the chosen controller)"');
+    await shot('h-3-not-chosen');
+    await sleep(3500);
+    check(!lines.some((l) => /Controller ready: 8BitDo/.test(l)), 'h. and the game leaves it');
+    check(await page.evaluate(() => { try { return localStorage.getItem('gevrPad'); } catch (_e) { return null; } }) === XBOX, 'h. the pick is kept in this browser');
+    await page.select('#pad-select', '');
+    check(await waitLine(/\[pad\] Controller ready: 8BitDo Pro 2$/, 10000), 'h. back to Auto: the game takes the 8BitDo');
+    // the game's Rumble Pak: on the pad it names (the game's name: 63 characters at most)
+    const rumbled = await page.evaluate((x) => { window.gevrPadRumble(x.slice(0, 63), 0.5, 100); return window.__rumbles; }, LOGI);
+    check(rumbled.length === 1 && rumbled[0][0] === LOGI, 'h. rumble goes to the pad the game names: ' + JSON.stringify(rumbled));
+    // more pads than the game has slots: one it can't take
+    await page.evaluate(() => { for (let i = 1; i <= 4; i++) window.__connect(`Extra Pad ${i} (STANDARD GAMEPAD Vendor: 1234 Product: 000${i})`); });
+    check(await waitLine(/\[pad\] Controller seen, not picked up by the game$/, 8000), 'h. a pad the game can\'t take: "Controller seen, not picked up by the game"');
+    check(errors(lines).length === 0, 'h. no page errors: ' + errors(lines).slice(0, 3).join(' | '));
+    await page.evaluate(() => { try { localStorage.removeItem('gevrPad'); } catch (_e) {} });
     await page.close();
   }
 } catch (e) {

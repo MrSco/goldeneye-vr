@@ -16,7 +16,9 @@ void gevrWebCopyText(const char *text);
 
 /* Pointer lock & gamepad helpers called by input.c. */
 void gevrWebSetPointerLockWant(int want);
-void gevrWebPadRumble(int idx, float amp, unsigned int durationMs);
+void gevrWebPadRumble(const char *name, float amp, unsigned int durationMs);
+void gevrWebPadOpened(const char *name);
+void gevrWebPadClosed(const char *name);
 
 /* Exported to JS shell: returns 1 while in launcher / title menus (for mobile touch mode). */
 int gevrWebMenuMode(void);

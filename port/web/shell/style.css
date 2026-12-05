@@ -213,6 +213,46 @@ button:disabled {
     letter-spacing: 0.08em;
 }
 
+/* the controller line under PLAY; the picker moves beside Fullscreen in the game */
+#pad-line {
+    margin-top: 14px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 13.5px;
+}
+
+#pad-select { max-width: 100%; margin-left: 4px; padding: 3px 6px; }
+#pad-select[hidden] { display: none; }
+.controls #pad-select { max-width: 240px; margin-left: 0; padding: 6px 8px; }
+
+#pad-help {
+    display: none;
+    margin-top: 4px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 12.5px;
+}
+
+#pad-help.on { display: block; }
+#pad-help code { color: var(--gold); }
+
+#pad-note {
+    display: none;
+    position: absolute;
+    left: 12px;
+    bottom: 10px;
+    z-index: 26;
+    padding: 5px 10px;
+    font-size: 13px;
+    color: var(--text);
+    background: rgba(0, 0, 0, 0.65);
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+    pointer-events: none;
+}
+
+#pad-note.on { display: block; }
+
 #log-panel {
     position: absolute;
     left: 10px;

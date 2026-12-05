@@ -61,15 +61,56 @@ void gevrWebSetPointerLockWant(int want)
     gevr_js_set_pointer_lock_want(want);
 }
 
-EM_JS(void, gevr_js_pad_rumble, (int idx, float amp, unsigned int durationMs), {
+EM_JS(void, gevr_js_pad_rumble, (const char *name, float amp, unsigned int durationMs), {
     if (typeof window !== 'undefined' && typeof window.gevrPadRumble === 'function') {
-        window.gevrPadRumble(idx, amp, durationMs);
+        window.gevrPadRumble(UTF8ToString(Number(name)), amp, durationMs);
     }
 });
 
-void gevrWebPadRumble(int idx, float amp, unsigned int durationMs)
+void gevrWebPadRumble(const char *name, float amp, unsigned int durationMs)
 {
-    gevr_js_pad_rumble(idx, amp, durationMs);
+    gevr_js_pad_rumble(name ? name : "", amp, durationMs);
+}
+
+/* ---- Which controllers the game takes (app.js, GE32's picker) ------------
+ * The browser lists every device that says it is a gamepad: a USB headset
+ * (Corsair's) took the game. The page's picker answers for each pad the game
+ * would open (input.c inputPadIgnored); a change rescans. */
+
+EM_JS(int, gevr_js_pad_allowed, (const char *name), {
+    if (typeof window !== 'undefined' && typeof window.gevrPadAllowed === 'function') {
+        return window.gevrPadAllowed(UTF8ToString(Number(name))) ? 1 : 0;
+    }
+    return 1;
+});
+
+EM_JS(void, gevr_js_pad_opened, (const char *name), {
+    if (typeof window !== 'undefined' && typeof window.gevrPadOpened === 'function') {
+        window.gevrPadOpened(UTF8ToString(Number(name)));
+    }
+});
+
+void gevrWebPadOpened(const char *name)
+{
+    gevr_js_pad_opened(name ? name : "");
+}
+
+EM_JS(void, gevr_js_pad_closed, (const char *name), {
+    if (typeof window !== 'undefined' && typeof window.gevrPadClosed === 'function') {
+        window.gevrPadClosed(UTF8ToString(Number(name)));
+    }
+});
+
+void gevrWebPadClosed(const char *name)
+{
+    gevr_js_pad_closed(name ? name : "");
+}
+
+void inputPadsRescan(void);
+
+EMSCRIPTEN_KEEPALIVE void gevrWebPadRescan(void)
+{
+    inputPadsRescan();
 }
 
 /* ---- The phone's keyboard (input.c inputKeyboardShow) ------------------- */
@@ -201,8 +242,8 @@ void gevrWebClearWatchCode(void) { s_watchCode[0] = '\0'; }
 s32 pcTestInputActive(void) { return 0; }
 s32 pcTestInputPadAllowed(s32 jidx)
 {
-    (void)jidx;
-    return 1;
+    const char *name = SDL_JoystickNameForIndex(jidx);
+    return gevr_js_pad_allowed(name ? name : "");
 }
 void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 {

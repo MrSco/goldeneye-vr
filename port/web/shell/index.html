@@ -43,9 +43,6 @@
             <span class="badge">WEBGL2</span>
         </div>
         <div class="controls">
-            <select id="pad-select" title="Controller">
-                <option value="auto">Gamepad: Auto</option>
-            </select>
             <button id="btn-rom-bar" title="Choose or replace local ge.z64 ROM">ROM</button>
             <button id="btn-fullscreen" title="Toggle Fullscreen (Alt+Enter)">Fullscreen</button>
             <button id="btn-log" title="Toggle Engine Log">Log</button>
@@ -80,6 +77,11 @@
                 <div class="action-row">
                     <button id="btn-play" class="primary" disabled>PLAY</button>
                 </div>
+
+                <!-- which controller the game takes; in the game the picker sits beside Fullscreen -->
+                <div id="pad-line"><span id="pad-text">Controller: press any button</span>
+                    <select id="pad-select" title="Controller" aria-label="Controller" hidden></select></div>
+                <div id="pad-help">Not showing? Restart your browser (<code>chrome://restart</code>).</div>
             </div>
         </section>
 
@@ -89,6 +91,8 @@
             <div class="log-bar"><button id="log-copy" type="button">Copy log</button><button id="log-hide" type="button">Hide</button></div>
             <pre id="log-text"></pre>
         </div>
+        <!-- a controller seen, taken or passed over (5 s) -->
+        <div id="pad-note"></div>
         <!-- the game stopped (Emscripten's abort, a WebAssembly trap): say so, and RELOAD -->
         <div id="stop-card">
             <div class="card">

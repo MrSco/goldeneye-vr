@@ -13,6 +13,9 @@ checks:
      nothing and says so at once, and the game asks for a click (picker_note here).
   g. the game stopping (abort, a trap) shows the stop card with RELOAD and the log;
      no frame 25 s after PLAY opens the log by itself (Copy log, Hide).
+  h. controllers: the picker skips a headset, the game takes the chosen pad (or every
+     pad on Auto), with GE32's notes ("Controller ready: ...", "press any button",
+     "not the chosen controller", "not picked up by the game").
 
 GEVR_WEB_BUILD_DIR names a built web folder (tools/build_web.ps1); the ROM is
 GEVR_GE_ROM or the main checkout's "007 - GoldenEye.z64"; Chrome is GEVR_CHROME or its

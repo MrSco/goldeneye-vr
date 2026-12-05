@@ -671,6 +671,20 @@ and options live in the game's menus. One release at the end.
      opens the log by itself. The log has Copy log (all of it) and Hide.
      A local page's `?env=GEVR_WEB_TEST_CRASH=abort|trap|stall` stands in
      for a crash (`web_host.c`); `test_web_page.py` g.
+   - Web controllers (GE32's picker and notes): under PLAY, "Controller:
+     press any button", and after 5 s with none "Not showing? Restart your
+     browser (chrome://restart)"; the picker skips headsets, keyboards,
+     receivers and Corsair devices, and moves beside Fullscreen in the game.
+     The game asks the page for each pad it would open (`web_host.c`
+     pcTestInputPadAllowed) and rescans on a change (`input.c`
+     inputPadsRescan). Auto takes every real controller (couch split
+     screen), a pick that one alone (kept in the browser). Notes: "Controller
+     ready: X", "X connected (not the chosen controller)", "Controller seen,
+     not picked up by the game". Rumble goes to the pad the game names.
+     Found on the way: the web game never opened any pad (SDL's controllers
+     and haptics were started together, the browser's SDL has no haptics,
+     and the failure took the controllers down too); now each starts on its
+     own. `test_web_page.py` h (made-up browser gamepads).
 
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 

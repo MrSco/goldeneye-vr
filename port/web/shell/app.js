@@ -7,7 +7,8 @@
     const LOBBY_API = (LOCAL_PAGE && new URLSearchParams(location.search).get('lobby')) || 'https://lobbies.goldeneyevr.com/v1/lobbies';
     const LOBBY_WS = LOBBY_API.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:');
     const NET_VERSION = 31;
-    const NOTPAD_RE = /headset|microphone|audio|dac|dongle|receiver|keyboard|mouse|corsair|steelseries|razer\s+(kraken|blackshark|barracuda)|1b1c/i;
+    // not a game controller, though the browser lists it as a gamepad (GE32's list and ours)
+    const NOTPAD_RE = /head ?set|headphone|earbud|audio|speaker|micro?phone|webcam|camera|\bdac\b|dongle|receiver|keyboard|mouse|corsair|steelseries|arctis|kraken|barracuda|blackshark|virtuoso|\bvoid\b|\bhs\d{2}\b|cloud (ii|alpha|flight|stinger)|astro a\d|1b1c/i;
 
     const canvas = document.getElementById('canvas');
     const overlay = document.getElementById('overlay');
@@ -193,32 +194,107 @@
         }
     };
 
-    // ---- Gamepad selector & USB-headset blocklist + dual-rumble --------------
-    function refreshGamepads() {
-        const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-        const prev = padSelect.value;
-        padSelect.innerHTML = '<option value="auto">Gamepad: Auto</option>';
-        for (let i = 0; i < pads.length; i++) {
-            const p = pads[i];
-            if (!p) continue;
-            if ((p.buttons && p.buttons.length < 4) || NOTPAD_RE.test(p.id || '')) continue;
-            const opt = document.createElement('option');
-            opt.value = String(i);
-            opt.textContent = `#${i}: ${(p.id || 'Controller').slice(0, 36)}`;
-            padSelect.appendChild(opt);
-        }
-        if (Array.from(padSelect.options).some((o) => o.value === prev)) {
-            padSelect.value = prev;
-        }
+    // ---- Which controllers the game takes (GE32's picker) ----------------------
+    // The browser lists every device that says it is a gamepad: a Corsair headset came
+    // first and took the game. The game asks here for each pad it would open (web_host.c
+    // pcTestInputPadAllowed) and rescans when the choice changes. Auto: every controller
+    // (the couch split screen's pads too), never a headset, keyboard, receiver or a
+    // Corsair device. A pick (kept in this browser): that one alone, while it's plugged in.
+    // A browser shows a pad to the page only after a button press, and a long-running
+    // Chrome can stop showing any until it restarts: the card says both.
+    const padText = document.getElementById('pad-text');
+    const padHelp = document.getElementById('pad-help');
+    const padNote = document.getElementById('pad-note');
+    const padVendor = (id) => ((id.match(/Vendor: ([0-9a-f]{4})/i) || id.match(/^([0-9a-f]{4})-[0-9a-f]{4}-/i) || [])[1] || '').toLowerCase();
+    const notPad = (p) => NOTPAD_RE.test(p.id || '') || padVendor(p.id || '') === '1b1c' || !p.buttons || p.buttons.length < 4;
+    const padName = (id) => String(id).replace(/\s*\(.*$/, '').replace(/^[0-9a-f]{4}-[0-9a-f]{4}-/i, '').trim() || String(id);
+    const padList = () => (navigator.getGamepads ? Array.from(navigator.getGamepads()) : []).filter((p) => p && p.connected !== false);
+    // the game's name for a pad: SDL keeps 63 characters of its id (EmscriptenGamepadEvent),
+    // spaces trimmed and runs of them made one (SDL_CreateJoystickName)
+    const sdlName = (id) => String(id).slice(0, 63).replace(/\s+/g, ' ').trim();
+    const sameId = (id, name) => sdlName(id) === sdlName(name);
+    let padChoice = '';
+    try { padChoice = localStorage.getItem('gevrPad') || ''; } catch (_e) {}
+    const padPicked = () => padChoice && padList().some((p) => p.id === padChoice);
+    window.gevrPadAllowed = (name) => {
+        const p = padList().find((q) => sameId(q.id, name));
+        if (padPicked()) return sameId(padChoice, name);
+        return !(p ? notPad(p) : NOTPAD_RE.test(name) || padVendor(name) === '1b1c');
+    };
+    let noteTimer = 0;
+    function note(t) {
+        padNote.textContent = t;
+        padNote.classList.add('on');
+        clearTimeout(noteTimer);
+        noteTimer = setTimeout(() => padNote.classList.remove('on'), 5000);
+        appendLog('[pad] ' + t);
     }
-    window.addEventListener('gamepadconnected', refreshGamepads);
-    window.addEventListener('gamepaddisconnected', refreshGamepads);
-    refreshGamepads();
+    const padsOpened = new Set();
+    window.gevrPadOpened = (name) => {
+        padsOpened.add(sdlName(name));
+        note('Controller ready: ' + padName(name));
+    };
+    window.gevrPadClosed = (name) => {
+        padsOpened.delete(sdlName(name));
+        appendLog('[pad] the game let go of ' + padName(name));
+    };
+    function padUI() {
+        const pads = padList().filter((p) => !notPad(p));
+        const key = pads.map((p) => p.id).join('|') + '#' + padChoice;
+        if (padSelect.dataset.key !== key) {
+            padSelect.dataset.key = key;
+            padSelect.textContent = '';
+            const add = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; padSelect.appendChild(o); };
+            add('', pads.length > 1 ? 'Auto: every controller' : 'Auto' + (pads.length ? ': ' + padName(pads[0].id) : ''));
+            for (const p of pads) add(p.id, padName(p.id));
+            if (padChoice && !pads.some((p) => p.id === padChoice)) add(padChoice, padName(padChoice) + ' (not plugged in)');
+            padSelect.value = padChoice;
+        }
+        padSelect.hidden = !pads.length;
+        padText.textContent = pads.length ? 'Controller:' : document.body.classList.contains('touch')
+            ? 'Controller: touch controls (or pair a Bluetooth controller)' : 'Controller: press any button';
+    }
+    const padRescan = () => {
+        if (gameStarted && mod && mod._gevrWebPadRescan) mod._gevrWebPadRescan();
+    };
+    padSelect.addEventListener('change', () => {
+        padChoice = padSelect.value;
+        try { if (padChoice) localStorage.setItem('gevrPad', padChoice); else localStorage.removeItem('gevrPad'); } catch (_e) {}
+        appendLog('[pad] chosen: ' + (padChoice || 'Auto'));
+        padUI();
+        padRescan();
+        padSelect.blur();   // the game keeps the keys
+        if (gameStarted) canvas.focus();
+    });
+    const padSince = Date.now();
+    (function padCheck() {
+        padUI();
+        if (!gameStarted) {
+            const none = !padList().some((p) => !notPad(p)) && !document.body.classList.contains('touch');
+            padHelp.classList.toggle('on', none && Date.now() - padSince > 5000);
+        }
+        setTimeout(padCheck, 400);
+    })();
+    window.addEventListener('gamepadconnected', (e) => {
+        const p = e.gamepad;
+        appendLog(`[pad] the browser sees "${p.id}" (mapping "${p.mapping}")`);
+        padUI();
+        padRescan();
+        if (!gameStarted) return;
+        if (!window.gevrPadAllowed(p.id)) { note(padName(p.id) + ' connected (not the chosen controller)'); return; }
+        const name = sdlName(p.id);
+        if (!padsOpened.has(name)) note('Controller: ' + padName(p.id));
+        setTimeout(() => { if (!padsOpened.has(name)) note('Controller seen, not picked up by the game'); }, 3000);
+    });
+    window.addEventListener('gamepaddisconnected', (e) => {
+        if (e.gamepad) padsOpened.delete(sdlName(e.gamepad.id));
+        padUI();
+        padRescan();
+    });
 
-    window.gevrPadRumble = (idx, amp, durationMs) => {
-        const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-        const sel = padSelect.value === 'auto' ? idx : Number(padSelect.value);
-        const p = pads[sel] || pads[0];
+    // the game's Rumble Pak, on the pad it names (Chrome and Edge have it)
+    window.gevrPadRumble = (name, amp, durationMs) => {
+        const p = padList().find((q) => sameId(q.id, name));
         if (!p || !p.vibrationActuator || typeof p.vibrationActuator.playEffect !== 'function') return;
         const clamped = Math.max(0, Math.min(1, amp));
         p.vibrationActuator.playEffect('dual-rumble', {
@@ -924,6 +1000,7 @@
         gameStarted = true;
         document.body.classList.add('playing');
         overlay.classList.add('hidden');
+        btnFullscreen.before(padSelect);   // the picker comes along, beside Fullscreen
 
         if (initialJoinCode) {
             mod.ccall('gevrWebSetJoinCode', null, ['string'], [initialJoinCode]);
