@@ -54,6 +54,8 @@ void gevrHouseTestTick(s32 ticks);
  * (world units; dir any length): 1 with its point, its normal turned toward from, and the
  * GoldenEye room it is in (-1 outside the rooms) when room is given; 0 with none. */
 s32 gevrHouseSurfaceHit(const f32 from[3], const f32 dir[3], f32 reach, f32 hit[3], f32 normal[3], s32 *room);
+/* ... a shot's: the surfaces every machine has, not the host's mesh alone */
+s32 gevrHouseShotHit(const f32 from[3], const f32 dir[3], f32 reach, f32 hit[3], f32 normal[3], s32 *room);
 /* a mark at pos (world units) on the surface with normal: half sides w, h (world units),
  * GEVR_HOUSE_MARK_IMPACT with an impact picture (explosion.c g_ImpactTypes) or _SCORCH */
 void gevrHouseMarkAt(const f32 pos[3], const f32 normal[3], f32 w, f32 h, s32 kind, s32 type, const u8 rgba[4]);

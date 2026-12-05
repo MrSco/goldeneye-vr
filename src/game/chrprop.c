@@ -1827,7 +1827,7 @@ void chraiDefaultWeaponFireHandler(s32 hand)
                 const f32 dx = to->x - shotdata.gunpos.x, dy = to->y - shotdata.gunpos.y, dz = to->z - shotdata.gunpos.z;
                 reach = sqrtf(dx * dx + dy * dy + dz * dz) + (gotbghit ? 0.0f : 30.0f);
             }
-            if (gevrHouseSurfaceHit(shotdata.gunpos.f, shotdata.dir.f, reach, hp, hn, &hroom))
+            if (gevrHouseShotHit(shotdata.gunpos.f, shotdata.dir.f, reach, hp, hn, &hroom))
             {
                 gevrHouseHit = 1;
                 gotbghit = 1;

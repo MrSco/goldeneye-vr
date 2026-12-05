@@ -30,12 +30,26 @@ LINES = (
 )
 
 
-def walk(build, rom, folder, stage, house=ROOT / 'port/tests/house_fixture.txt'):
+# a free-standing panel in the living room that only the room mesh holds (no scanned wall or
+# furniture box): x 2.0, z 0.5..1.5, 2 m high
+PANEL = ('mesh 4 6\nv 2.000 0.000 0.500\nv 2.000 2.000 0.500\nv 2.000 2.000 1.500\nv 2.000 0.000 1.500\n'
+         't 0 1 2\nt 0 2 3\n')
+# what a shot stops on (review 5): the surfaces every machine has, not the host's mesh alone
+SHOTS = (
+    (1.0, 1.0, 3.0, 1.0, 100, 'shot', 'clear'),       # through the mesh-only panel
+    (4.0, 0.7, 6.0, 0.7, 150, 'shot', 'blocked'),     # through the wall between rooms 0 and 1
+    (4.0, 1.95, 6.0, 1.95, 150, 'shot', 'clear'),     # through their door
+)
+
+
+def walk(build, rom, folder, stage, house=ROOT / 'port/tests/house_fixture.txt', lines=LINES, holes=False):
     # START twice skips the intro (the guard waits for Bond's own view)
     cmd, env, flags = prepare(build, rom, folder, '5000 pad start 100\n6500 pad start 100\n90000 quit\n')
     cmd += ['--no-launcher', '--boot-stage', str(stage), '--house', str(house)]
     env['GEVR_HOUSE_WALK'] = 'auto'
-    env['GEVR_HOUSE_LINES'] = '; '.join(f'{a} {b} {c} {d} {h} {kind}' for (a, b, c, d, h, kind, _) in LINES)
+    env['GEVR_HOUSE_LINES'] = '; '.join(f'{a} {b} {c} {d} {h} {kind}' for (a, b, c, d, h, kind, _) in lines)
+    if holes:
+        env['GEVR_HOUSE_HOLES'] = '1'   # the see-through surfaces, which shots stop on
     warp = Path(folder) / 'gevr_warp.txt'
     with open(Path(folder) / 'out.txt', 'wb') as out:
         game = subprocess.Popen(cmd, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
@@ -107,6 +121,16 @@ def main():
     check('a scan with no usable floor is no house', 'house: chosen' not in log and 'added to the stan' not in log
           and 'stage: loading: lvlStageLoad done' in log,
           next((l for l in log.splitlines() if 'added to the stan' in l or 'house: chosen' in l), ''))
+    # shots: the host's room mesh is never sent, so a peer has none of it; a shot stops only on what
+    # both have (the panel is in the see-through surfaces all the same)
+    meshed = temp / 'meshed_house.txt'
+    meshed.write_text((ROOT / 'port/tests/house_fixture.txt').read_text() + PANEL)
+    log = walk(build, rom, temp / 'shots', 34, house=meshed, lines=SHOTS, holes=True)
+    kept = re.search(r'house: the room mesh\'s \d+ triangles: \d+ on the scanned surfaces, .* to (\d+)', log)
+    check('the panel is in the room mesh drawn', kept is not None and int(kept.group(1)) > 0, kept.group(0) if kept else '')
+    for i, (*_, height, kind, want) in enumerate(SHOTS):
+        got = re.search(rf'house line {i} \({kind} at {height} cm\): (clear|blocked)', log)
+        check(f'shot line {i} is {want}', got is not None and got.group(1) == want, got.group(0) if got else 'no line')
     if failed:
         print(f'run folder kept: {temp}')
     else:
