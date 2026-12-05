@@ -106,6 +106,7 @@ enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_
        ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_PHOTO, ONLINE_FAVORITES, ONLINE_SHEETS };
 enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST };
 #define ONLINE_ROWS 24
+#define ONLINE_ADDRESS_MAX 128   /* a server's address, 127 characters (the launcher's Custom server box) */
 #define ONLINE_PAGE 16   /* a list's items a page (Open Games, LAN Games, Favorites): the rest behind More */
 
 typedef struct {
@@ -150,7 +151,7 @@ static s32 s_typedHeld;             /* a box just closed: A, START and B wait to
 static s32 s_hosting;               /* the Hosting page is up: the session keeps the folder open */
 static s32 s_hostedCoop;            /* co-op hosted from the folder: the party's first file select goes to Hosting */
 static s32 s_copiedFrames;          /* "copied" beside the code, a moment */
-static char s_address[64];
+static char s_address[ONLINE_ADDRESS_MAX];
 static s32 s_addressLen;
 static s32 s_pointerRow = -1;
 static s32 s_back[ONLINE_SHEETS];   /* the sheet PREVIOUS goes back to */
@@ -671,14 +672,20 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
         {
             const s32 recent = gevrOnlineRecentCount();
 
-            snprintf(text, sizeof(text), "%s%s", s_address, s_typing == TYPE_ADDRESS ? "_" : "");
+            {
+                /* a long one by its end, where the typing is */
+                const size_t len = strlen(s_address);
+
+                snprintf(text, sizeof(text), "%s%s%s", len > 40 ? "..." : "", len > 40 ? s_address + len - 40 : s_address,
+                         s_typing == TYPE_ADDRESS ? "_" : "");
+            }
             add(rows, &n, ROW_ADDRVALUE, "Address:", text[0] ? text : "(choose to type)", joining, 0);
             add(rows, &n, ROW_ADDRJOIN, "Join", NULL, joining || s_address[0] == '\0', 0);
             add(rows, &n, ROW_ADDRWATCH, "Watch", NULL, joining || s_address[0] == '\0', 0);
             if (joining) add(rows, &n, ROW_CANCEL, "Cancel", NULL, 0, 0);
             for (i = 0; i < recent && n < ONLINE_ROWS; i++)
             {
-                char server[64];
+                char server[ONLINE_ADDRESS_MAX];
 
                 if (gevrOnlineRecentGet(i, server, sizeof(server)))
                     add(rows, &n, ROW_RECENT + i, server, i == 0 ? "Recent" : "", joining, 0);
@@ -1014,7 +1021,7 @@ static void onlineChoose(const OnlineRow *r)
             }
             else if (r->id >= ROW_RECENT)
             {
-                char server[64];
+                char server[ONLINE_ADDRESS_MAX];
 
                 if (gevrOnlineRecentGet(r->id - ROW_RECENT, server, sizeof(server)))
                 {

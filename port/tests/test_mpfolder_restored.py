@@ -13,6 +13,8 @@ games and is refused their join):
      launcher's guest table's), the seat's config handed on for their join.
   5. Host a Game's Favorites page (the launcher's): each map, then each weapon set, A marks
      one for Shuffle and Playlist, More to the next page; saved (MpFavStages, MpFavSets).
+  6. Join by Address takes a 125-character hostname:port whole: typed, joined, kept among the
+     recent servers, and joined whole from there (the launcher's Custom server took 127).
   7. Open Games pages its list (More, 16 games a page): forty games, the 33rd watched.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them. Nothing goes
 online (127.0.0.1, GEVR_TEST_LOOPBACK).
@@ -192,6 +194,34 @@ def favorites(build, rom, folder):
     return f'marked {marked[0][1]} and {marked[1][1]} before hosting, both saved'
 
 
+# a dedicated server's long name and port: 125 characters (the launcher's box took 127)
+LONG_ADDRESS = 'g' * 55 + '.' + 'h' * 55 + '.invalid:27999'
+# Join by Address: the main sheet's sixth row
+TO_ADDRESS = TO_FOLDER + ['21000 pad dpdown 100', '21500 pad dpdown 100', '22000 pad dpdown 100', '22500 pad dpdown 100',
+                          '23000 pad dpdown 100', '23800 pad a 100']
+
+
+def long_address(build, rom, folder):
+    """6. a 125-character server address: typed whole, joined whole, kept whole among the
+    recent servers; a run with it saved joins it whole from the recents"""
+    chunks = [LONG_ADDRESS[i:i + 25] for i in range(0, len(LONG_ADDRESS), 25)]   # an SDL text event holds 31
+    lines = TO_ADDRESS + ['25000 pad a 100'] + [f'{26000 + 300 * k} text {c}' for k, c in enumerate(chunks)] + [
+        '28500 key Return 100', '31000 quit']
+    code, log = run(build, rom, folder / 'typed', script(lines))
+    joined = re.findall(r'online: join address (\S+)', own(folder / 'typed', 'vr_debug.txt'))
+    assert joined == [LONG_ADDRESS], f'the typed address was not joined whole (exit {code}): {joined}'
+    saved = re.search(r'^MpCustomServers=(.*)$', own(folder / 'typed', 'goldeneye-vr.ini'), re.M)
+    assert saved and saved.group(1) == LONG_ADDRESS, f'not kept whole among the recent servers: {saved and saved.group(1)}'
+    # the next run: the recent server (Address, Join, Watch, then it), A joins it
+    lines = TO_ADDRESS + ['25000 pad dpdown 100', '25500 pad dpdown 100', '26000 pad dpdown 100', '27000 pad a 100',
+                          '30000 quit']
+    code, log = run(build, rom, folder / 'recent', script(lines),
+                    {'goldeneye-vr.ini': f'[VR]\nFrameRate=60\nMpCustomServers={LONG_ADDRESS}\n'})
+    joined = re.findall(r'online: join address (\S+)', own(folder / 'recent', 'vr_debug.txt'))
+    assert joined == [LONG_ADDRESS], f'the recent server was not joined whole (exit {code}): {joined}'
+    return f'a {len(LONG_ADDRESS)}-character address typed, joined, kept and joined again from the recents, whole'
+
+
 def paging(build, rom, folder, lobby):
     """7. forty open games: More pages through them, the 33rd watched from page 3"""
     start([game(f'GAME{k:04d}') for k in range(1, 41)])
@@ -233,6 +263,7 @@ def main():
         check('2', watch_vr_only, build, rom, temp / 'vronly', lobby)
         check('3', guest_character, build, rom, temp / 'guestchr')
         check('5', favorites, build, rom, temp / 'favorites')
+        check('6', long_address, build, rom, temp / 'address')
         check('7', paging, build, rom, temp / 'paging', lobby)
     finally:
         server.shutdown()
