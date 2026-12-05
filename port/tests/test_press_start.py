@@ -22,11 +22,10 @@ import time
 from pathlib import Path
 
 from test_boot_straight import logs, prepare
-from test_online_folder import FIRST, TO_MULTIPLAYER, script
+from test_online_folder import TO_PRACTICE, script
 from test_split_playtest import find_build, find_rom
 
-PLAY = TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["practice"]}', f'18800 mouse 291 {FIRST["practice"] + 1}',
-                         '19500 pad a 100', '22500 pad start 100', '90000 quit']
+PLAY = TO_PRACTICE + ['22500 pad start 100', '90000 quit']
 INI = '[VR]\nFrameRate=60\nMpScenario=0\nMpBotCount=3\nMpBotDifficulty=0\nMpStage=27\nMpLength=1\nMpWarmup=0\n'
 WHERE_RX = r'cheathook: where: at (-?\d+) (-?\d+) (-?\d+)'
 

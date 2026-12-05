@@ -1180,6 +1180,7 @@ extern void gevrOnlineFolderOpen(void);
 extern void gevrOnlineFolderClose(void);
 extern s32 gevrOnlineFolderTick(void);
 extern Gfx *gevrOnlineFolderDraw(Gfx *DL);
+extern s32 gevrMpFolderFirstPage(void);   /* Multiplayer's first page: the Bond photo beside it */
 extern int gevrOnlineAvailable(void);
 extern int gevrOnlineInSession(void);
 extern int gevrOnlineShowPending(void);
@@ -4968,6 +4969,12 @@ void interface_menu0E_mpoptions(void)
         set_item_visibility_in_objinstance(walletinst[0], SW_PAPER, 1);
         set_item_visibility_in_objinstance(walletinst[0], SW_OHMSS, 1);
         set_item_visibility_in_objinstance(walletinst[0], SW_CONFIDENTIAL2, 1);
+        if (gevrMpFolderFirstPage())
+        {
+            /* the first page beside the paper-clipped Bond photo, as the mode select's */
+            select_load_bond_picture(walletinst[0], fileGetBondForFolder(selected_folder_num));
+            set_item_visibility_in_objinstance(walletinst[0], SW_PHOTOBOND, 1);
+        }
         if (gevrOnlineEntering)
         {
             /* hosted or joined: the stage or the lobby's screen is on its way; a session that ended stays here */
@@ -5825,6 +5832,10 @@ static void frontPanelHit(s32 id, s32 l, s32 t, s32 r, s32 b)
     h->r = (s16)r;
     h->b = (s16)b;
 }
+
+/* a screen drawn outside front.c (mpmenu.c's pause page) notes its own (frontPanelHitsBegin, frontPanelHit) */
+void frontPanelNoteBegin(s32 slot) { frontPanelHitsBegin(slot); }
+void frontPanelNote(s32 id, s32 l, s32 t, s32 r, s32 b) { frontPanelHit(id, l, t, r, b); }
 
 /* the A and B words of a footer ("A:OK  B:BACK") drawn in font from (x, y), lineh tall */
 static void frontPanelHitButtons(const char *text, s32 x, s32 y, s32 lineh, struct fontchar *chars, struct font *font)
@@ -9010,6 +9021,67 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
 
     /* the folder's tabs, then the pointer's crosshair on top */
     return frontFolderTabsEnd(DL, start, cursor == count, startdim);
+}
+
+/*
+ * Multiplayer's first page (gevr_online.c), as GE32's and the mode select's
+ * (constructor_menu06_modesel): big numbered rows beside the folder's
+ * paper-clipped Bond photo (the wallet's SW_PHOTOBOND, shown by
+ * interface_menu0E_mpoptions), "1." at 0x96, the row's words at 0xAA, the
+ * band around the words; a dim row at 0x70. The mode select's rows (0x20
+ * apart from 0xDC) move up to 0x1C apart from 0xCC, under the photo, so the
+ * info line keeps the folder's foot, as its other pages'. The pointer's hits
+ * are the rows' (FRONT_HIT_ROW + i) and the PREVIOUS tab.
+ */
+#define FIRSTPAGE_NUM_X 0x96
+#define FIRSTPAGE_TEXT_X 0xAA
+#define FIRSTPAGE_TOP 0xCC
+#define FIRSTPAGE_PITCH 0x1C
+Gfx *frontFolderFirstPageDraw(Gfx *DL, const FrontOptionRow *rows, s32 count, s32 cursor, const char *info)
+{
+    char text[96];
+    char num[8];
+    s32 th;
+    s32 tw;
+    s32 x;
+    s32 y;
+    s32 i;
+
+    if (count > 3) count = 3;   /* the page holds three, as the mode select */
+    frontPanelHitsBegin(0);
+    for (i = 0; i < count; i++)
+    {
+        const s32 ty = FIRSTPAGE_TOP + i * FIRSTPAGE_PITCH;
+        const s32 alpha = rows[i].dim ? 0x70 : 0xFF;
+
+        frontPanelHit(FRONT_HIT_ROW + i, FIRSTPAGE_NUM_X - 4, ty - 6, FOLDER_RIGHT, ty + FIRSTPAGE_PITCH - 6);
+        frontPanelFit(text, sizeof(text), rows[i].label, FOLDER_RIGHT - FIRSTPAGE_TEXT_X, ptrFontZurichBoldChars, ptrFontZurichBold);
+        if (i == cursor)
+        {
+            /* the mode select's band: 0x94 to past the words, 0x10 high */
+            textMeasure(&th, &tw, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+            DL = microcode_constructor_related_to_menus(DL, FIRSTPAGE_NUM_X - 2, ty - 2, FIRSTPAGE_TEXT_X + tw + 5, ty + 0xE, 0x32);
+        }
+        snprintf(num, sizeof(num), "%d.", i + 1);
+        x = FIRSTPAGE_NUM_X;
+        y = ty;
+        DL = frontPrintText(DL, &x, &y, (s8 *)num, ptrFontZurichBoldChars, ptrFontZurichBold, alpha, viGetX(), viGetY(), 0, 0);
+        x = FIRSTPAGE_TEXT_X;
+        y = ty;
+        DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, alpha, viGetX(), viGetY(), 0, 0);
+    }
+    if (info != NULL && info[0])
+    {
+        /* the folder's foot, centred, as its other pages' */
+        frontPanelFit(text, sizeof(text), info, FOLDER_RIGHT - FOLDER_LEFT - 4, ptrFontBankGothicChars, ptrFontBankGothic);
+        textMeasure(&th, &tw, text, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+        x = FOLDER_LEFT + (FOLDER_RIGHT - FOLDER_LEFT - tw) / 2;
+        y = FOLDER_FOOT_Y;
+        DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetX(), viGetY(), 0, 0);
+    }
+    s_folderInfoRight = 0;
+    s_folderUnnumbered = 0;
+    return frontFolderTabsEnd(DL, NULL, 0, 0);
 }
 
 /* the folder's tabs (START when start is given, PREVIOUS), then the pointer's crosshair on top */

@@ -25,10 +25,9 @@ from PIL import Image
 
 from test_boot_straight import run
 from test_face_photo import head_count, red
-from test_online_folder import TO_MULTIPLAYER, script
+from test_online_folder import TO_FACE, script
 from test_split_playtest import find_build, find_rom
 
-FACE = 606                     # the first page's sixth row (thousandths)
 FACE_ROW = 813                 # FACE's last row, Face (Player, Head, Outfit, the photos, Others', Character)
 # the Faces page's rows: New face, Name, (Remove photos), Delete face, No face, then each face
 NEW, NAME = 388, 448
@@ -54,8 +53,7 @@ def main():
         return 1
     folder = Path(tempfile.mkdtemp(prefix='gevr-face-library-')) / 'copy'
     old_photos(folder / 'photos' / 'player1.png')
-    lines = (TO_MULTIPLAYER + [f'18500 mouse 290 {FACE}', f'18800 mouse 291 {FACE + 1}', '19500 pad a 100',
-                               '21000 shot old']
+    lines = (TO_FACE + ['21000 shot old']
              + row(21500, FACE_ROW) + ['23000 shot faces']
              + row(23500, NEW) + ['25500 shot new']
              + [f'26000 mouse 300 {FACE_ROW}', f'26300 mouse 301 {FACE_ROW + 1}', '27000 pad dpright 100',

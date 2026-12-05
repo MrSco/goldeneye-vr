@@ -27,13 +27,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_boot_straight import prepare  # noqa: E402
-from test_online_folder import FIRST, TO_MULTIPLAYER, script  # noqa: E402
+from test_online_folder import TO_PRACTICE, script  # noqa: E402
 from test_split_playtest import find_build, find_rom  # noqa: E402
 
 SECONDS = 480   # at most; the run ends once DEATHS are in (about 2.5 minutes alone)
 DEATHS = 4
-PLAY = TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["practice"]}', f'18800 mouse 291 {FIRST["practice"] + 1}',
-                         '19500 pad a 100', '22500 pad start 100', f'{SECONDS * 1000} quit']
+PLAY = TO_PRACTICE + ['22500 pad start 100', f'{SECONDS * 1000} quit']
 # the reporter's match (reports #56): Power Weapons, seven bots, Complex
 INI = ('[VR]\nFrameRate=60\nXblaVisualsMode=1\nActiveTexturePack=ge007-bean\n'
        'MpScenario=0\nMpBotCount=7\nMpBotDifficulty=2\nMpBotMode=2\nMpStage=31\nMpLength=0\n'

@@ -39,8 +39,9 @@ the hidden PC build with a player's pad and pointer:
      stepped to 4, Cheats' Turbo mode and No radar on, START: hosted on this machine
      only (nothing to the lobby service), the map loaded once, straight into play, four
      bots, the match's rules No radar, GoldenEye's fast Bond each round; the choices
-     saved, the Host page's own (players, bot mode, lobby, rules) untouched; the pause window's Restart match
-     (clicked) loads it again into play, and the pad's START then pauses again (the
+     saved, the Host page's own (players, bot mode, lobby, rules) untouched; the pause window (START, then A:
+     the pause page's OPTIONS) and its Restart match (clicked) load it again into play, and the pad's START
+     then pauses again (the
      clicks are not the keyboard playing: no second player); Leave match restarts the
      game onto the Practice page.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them; without
@@ -66,13 +67,40 @@ from test_split_playtest import find_build, find_rom
 # page (Coop Campaign, Online Multiplayer, Local Multiplayer)
 TO_MULTIPLAYER = ['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12000 pad start 100',
                   '14000 pad start 100', '16000 mouse 490 780', '16300 mouse 491 781', '17000 pad a 100']
-# the folder's rows, y in thousandths: menu0E's places (front.c frontFolderOptionsDraw), the
-# first page's from 0x5f, a sub-page's under its title from 0x79, 0x14 apart, of 330
-FIRST = {'coop': 300, 'online': 370, 'local': 430, 'names': 492, 'practice': 548}
+# the first page's three big rows (front.c frontFolderFirstPageDraw, the mode select's places:
+# 0xCC, 0x1C apart, of 330), under the Bond photo; window thousandths
+FIRST_X = 452
+FIRST = {'coop': 639, 'online': 724, 'local': 809}
+# a sub-page's rows: menu0E's places (front.c frontFolderOptionsDraw), under its title from
+# 0x79, 0x14 apart. Online's fifth to seventh are GE32's Practice, Name and Face
+MAIN = {'practice': 630, 'name': 691, 'face': 752}
 ROW = {'host': 448, 'code': 570, 'box': 388, 'bots': 509, 'cheats': 813,   # Practice's eighth row (after Music)
        'turbo': 509, 'noradar': 570}   # the Cheats page's third and fourth
-# then Online Multiplayer (the first page's second row): the pointer there and A; window thousandths
-TO_FOLDER = TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["online"]}', f'18800 mouse 291 {FIRST["online"] + 1}', '19500 pad a 100']
+# then Online Multiplayer (the first page's second row): the pointer there and A; window thousandths.
+# The pointer, still pointing, takes the next page's row under it: it goes where the pages
+# had it before the first page's rows grew (Online's first row, Quick Play)
+PARK = 370
+
+
+def park(at, y=PARK):
+    return [f'{at} mouse 290 {y}', f'{at + 200} mouse 291 {y + 1}']
+
+
+TO_FOLDER = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["online"]}', f'18800 mouse {FIRST_X + 1} {FIRST["online"] + 1}',
+                              '19500 pad a 100'] + park(19800)
+
+
+def to_online_row(y, parked):
+    """Online's row at y (thousandths) chosen, the pad's A at 19500 as TO_FOLDER's; the pointer
+    then parked at parked (the first page's old row's place: the next page's row there as before)"""
+    return TO_MULTIPLAYER + [f'17800 mouse {FIRST_X} {FIRST["online"]}', f'18000 mouse {FIRST_X + 1} {FIRST["online"] + 1}',
+                             '18300 pad a 100', f'19000 mouse 290 {y}', f'19200 mouse 291 {y + 1}', '19500 pad a 100'] + park(19800, parked)
+
+
+# Practice's, Names' and FACE's pages, through Online
+TO_PRACTICE = to_online_row(MAIN['practice'], 548)
+TO_NAMES = to_online_row(MAIN['name'], 492)
+TO_FACE = to_online_row(MAIN['face'], 606)
 PREVIOUS = (797, 848)   # the folder's own PREVIOUS tab, bottom right
 HOST = TO_FOLDER + [f'21000 mouse 300 {ROW["host"]}', f'21300 mouse 301 {ROW["host"] + 1}', '22000 pad a 100',
                     '23500 pad start 100', '30000 quit']
@@ -83,23 +111,22 @@ CODE = TO_FOLDER + [f'21000 mouse 300 {ROW["code"]}', f'21300 mouse 301 {ROW["co
 BACK = TO_FOLDER + ['21500 pad b 100', '22500 pad b 100', '24000 quit']
 # Coop Campaign: Play on This Screen (the test pad and the keyboard: two devices, so it starts
 # there), START: couch co-op's join page; B: back on the Coop page; B, B: out
-COUCH = TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["coop"]}', f'18800 mouse 291 {FIRST["coop"] + 1}', '19500 pad a 100',
+COUCH = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["coop"]}', f'18800 mouse {FIRST_X + 1} {FIRST["coop"] + 1}', '19500 pad a 100',
                           '21000 pad start 100', '23000 pad b 100', '24500 pad b 100', '25500 pad b 100', '27000 quit']
 # Coop Campaign, Play stepped to Online, START (HOST): hosting co-op
-COOP_HOST = TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["coop"]}', f'18800 mouse 291 {FIRST["coop"] + 1}', '19500 pad a 100',
+COOP_HOST = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["coop"]}', f'18800 mouse {FIRST_X + 1} {FIRST["coop"] + 1}', '19500 pad a 100',
                               '20500 pad dpright 100', '21500 pad start 100', '30000 quit']
 # Local Multiplayer: the join page (versus); B: back on Multiplayer's page; B: out
-LOCAL = TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["local"]}', f'18800 mouse 291 {FIRST["local"] + 1}', '19500 pad a 100',
+LOCAL = TO_MULTIPLAYER + [f'18500 mouse {FIRST_X} {FIRST["local"]}', f'18800 mouse {FIRST_X + 1} {FIRST["local"] + 1}', '19500 pad a 100',
                           '21000 pad b 100', '22500 pad b 100', '24000 quit']
-# Names (the first page's fourth row): Your Name typed (after the name there), Return, the pad down to Player 2,
-# A, typed, Return (Return is the keyboard's A: a closed box must not open again); B to
-# the first page, Coop Campaign on This Screen, START, pad 2 joins, START: the party
-NAMES = (['0 axis2 leftx 0 1'] + TO_MULTIPLAYER
-         + [f'18500 mouse 290 {FIRST["names"]}', f'18800 mouse 291 {FIRST["names"] + 1}', '19500 pad a 100',
-            f'21000 mouse 300 {ROW["box"]}', f'21300 mouse 301 {ROW["box"] + 1}', '22000 pad a 100',
+# Names (Online's Name row, on a flat game its page): Your Name typed (after the name there), Return, the pad
+# down to Player 2, A, typed, Return (Return is the keyboard's A: a closed box must not open again); B to
+# Online, B to the first page, Coop Campaign on This Screen, START, pad 2 joins, START: the party
+NAMES = (['0 axis2 leftx 0 1'] + TO_NAMES
+         + [f'21000 mouse 300 {ROW["box"]}', f'21300 mouse 301 {ROW["box"] + 1}', '22000 pad a 100',
             '22800 text Bond', '23500 key Return 100', '24500 pad dpdown 100', '25500 pad a 100',
-            '26500 text Moneypenny', '27500 key Return 100', '28500 pad b 100',
-            f'29500 mouse 290 {FIRST["coop"]}', f'29800 mouse 291 {FIRST["coop"] + 1}', '30500 pad a 100',
+            '26500 text Moneypenny', '27500 key Return 100', '28500 pad b 100', '29000 pad b 100',
+            f'29500 mouse {FIRST_X} {FIRST["coop"]}', f'29800 mouse {FIRST_X + 1} {FIRST["coop"] + 1}', '30500 pad a 100',
             '32000 pad start 100', '34000 pad2 a 100', '36000 pad start 100', '40000 quit'])
 # Coop Campaign, Play: Online, HOST: the Hosting page (Code, Players, Voice, Choose the
 # Mission, Stop Hosting); A copies the code; Players and back; START: the mission select;
@@ -109,22 +136,21 @@ HOSTING = COOP_HOST[:-1] + ['27000 shot hosting', '28000 pad a 100', '29000 shot
                             '34000 pad start 100', '37000 shot missions', '38000 pad b 100', '40000 shot back',
                             '41000 pad dpdown 100', '41500 pad dpdown 100', '42000 pad dpdown 100',
                             '42500 pad dpdown 100', '43500 pad a 100', '60000 quit']
-# Practice (the first page's fifth row): the pointer on Bots (the third row), right: 4; Cheats (the
+# Practice (Online's fifth row): the pointer on Bots (the third row), right: 4; Cheats (the
 # seventh), Turbo mode and No radar on, B back; START plays. In the match: START opens the pause
 # window, its Restart match (canvas units, as LEAVE's) is clicked; START again, Leave match... and
 # the question's Leave
-PRACTICE = TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["practice"]}', f'18800 mouse 291 {FIRST["practice"] + 1}', '19500 pad a 100',
-                             '21000 shot page', f'21500 mouse 300 {ROW["bots"]}', f'21800 mouse 301 {ROW["bots"] + 1}', '22500 pad dpright 100',
+PRACTICE = TO_PRACTICE + ['21000 shot page', f'21500 mouse 300 {ROW["bots"]}', f'21800 mouse 301 {ROW["bots"] + 1}', '22500 pad dpright 100',
                              '23500 shot bots', f'24000 mouse 300 {ROW["cheats"]}', f'24300 mouse 301 {ROW["cheats"] + 1}', '25000 pad a 100',
                              f'26500 mouse 300 {ROW["turbo"]}', f'26800 mouse 301 {ROW["turbo"] + 1}', '27500 pad a 100',
                              f'28000 mouse 300 {ROW["noradar"]}', f'28300 mouse 301 {ROW["noradar"] + 1}', '29000 pad a 100',
                              '30000 shot cheats', '31000 pad b 100', '32000 shot cheatsback',
-                             '33000 pad start 100', '38500 shot match', '39500 pad start 100', '40500 shot pause',
-                             '41000 point 400 880', '41500 point 432 912', '42000 click 80', '48500 pad start 100',
-                             '50000 point 1000 850', '50500 point 1059 893', '51000 click 80', '52500 point 960 515',
+                             '33000 pad start 100', '38500 shot match', '39500 pad start 100', '40000 pad a 100',
+                             '40500 shot pause', '41000 point 400 880', '41500 point 432 912', '42000 click 80',
+                             '48500 pad start 100', '49200 pad a 100', '50000 point 1000 850', '50500 point 1059 893', '51000 click 80', '52500 point 960 515',
                              '52900 point 966 520', '53500 click 80', '68500 quit']
-# the main sheet's rows by the pad: Join by Address is the sixth, LAN Games the fifth
-DOWN = ['21000 pad dpdown 100', '21500 pad dpdown 100', '22000 pad dpdown 100', '22500 pad dpdown 100']
+# Online's rows by the pad: Join by Address is the ninth, LAN Games the eighth (after Practice, Name, Face)
+DOWN = [f'{20700 + 300 * k} pad dpdown 100' for k in range(7)]
 ADDRESS = TO_FOLDER + DOWN + ['23000 pad dpdown 100', '23800 pad a 100', '25000 pad a 100', '26000 text 127.0.0.1',
                               '26500 key Return 100', '40000 quit']
 # LAN Games: the first game is under the Hide Button Reload row (a flat game's one filter row)

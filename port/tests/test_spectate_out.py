@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 from test_boot_straight import logs, prepare
-from test_online_folder import FIRST, TO_MULTIPLAYER, script
+from test_online_folder import TO_PRACTICE, script
 from test_split_playtest import find_build, find_rom
 
 FOLLOW_RX = r'spectator \(seat 0 slot 0\): following slot (\d+)'
@@ -33,8 +33,7 @@ STEPS = ['0 key E 120', '900 key E 120', '1800 key E 120', '2700 key Q 120', '36
 
 
 def play_script(quit_ms):
-    return script(TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["practice"]}', f'18800 mouse 291 {FIRST["practice"] + 1}',
-                                    '19500 pad a 100', '22500 pad start 100', f'{quit_ms} quit'])
+    return script(TO_PRACTICE + ['22500 pad start 100', f'{quit_ms} quit'])
 
 
 def ini(scenario, bots, difficulty):

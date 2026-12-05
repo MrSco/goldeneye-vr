@@ -834,6 +834,53 @@ and options live in the game's menus. One release at the end.
        back at once. In Host Options, the Hosting page and the pause
        window's rules (`MpFaces`, `NetMatchConfig.faces_off`). Test:
        `test_host_faces_sync.py`.
+   - **Hints name the keys in use** (GE32: "{A}/Enter: Select"). One helper,
+     `port/src/input.c` gevrHint (gevrHintKeys for a match's player), fills
+     {A} {B} {START} {LR} {STICK} (and the watch pages' {ROW} {VAL}) for the
+     device used last: a pad (its family: A/Cross, Start/Options/+, LB RB),
+     the keyboard and mouse (Click, E, Enter, F and R-Click, the arrows), touch
+     (Tap, PREVIOUS, START), a headset's controllers (A, B, Menu). The
+     keyboard's Enter is START (input.c binds Return to it), so Open Games
+     says "Click: Join  Enter: Watch" there. The folder's lines use it
+     (Practice, Hosting, Open Games, LAN Games, More, Favorites), the watch
+     pages' legends too (`mpmenu.c` gevrWatchKeys: the headset's words as
+     written, a pad's d-pad and stick, W/S and the arrows). FACE and the photo
+     line-up keep their lines for the photo work. The game's own screens'
+     footers ("A:OK  B:BACK") stay: they are the buttons a click or tap
+     presses. `test_folder_hints.py`.
+   - **Multiplayer's first page is GE32's** (gevr_online.c ONLINE_PICK, drawn
+     by `front.c` frontFolderFirstPageDraw). It has three big numbered rows:
+     1. Coop Campaign, 2. Online Multiplayer, 3. Local Multiplayer. They use
+     the mode select's font, numbers and band, under the folder's
+     paper-clipped Bond photo (the wallet's SW_PHOTOBOND, the file's own
+     Bond, as the mode select shows it). The rows sit 0x1C apart from 0xCC,
+     where the mode select has 0x20 from 0xDC, so the info line keeps the
+     folder's foot. Local is dim with one controller ("needs a second
+     controller"). Practice, Name and Face moved to Online, after its
+     online rows, as GE32's Online page: Quick Play, Host a Game, Open
+     Games, Join with a Code, Practice, Name, Face, then LAN Games, Join by
+     Address, Voice. Name opens the Names page on a flat screen (players
+     2 to 4's too); a headset types it in place. Online always opens, and
+     with no network only its online rows are dim. A practice left comes
+     back to Practice, with PREVIOUS going to Online.
+     `test_mp_first_page.py`; the other tests reach Practice, Names and
+     FACE through Online (`test_online_folder.py` to_online_row).
+   - **The flat pause is GoldenEye's MP pause** (`mpmenu.c` gevrPauseFaceUp).
+     It applies to one player online on a flat screen, with no headset
+     stereo, Horde or co-op. START opens the watch's SCORES page instead of
+     the pause window: the green "< PLAY >", "Rank: 1st", SCORES, and
+     everyone in the match in two columns of name, points and ping (up to
+     sixteen). Under them are OPTIONS and its keys ("A: OPTIONS   START:
+     PLAY", named for the input in use). A on SCORES, or a click on OPTIONS,
+     opens the pause window (`port/vr/vr_pause_menu.cpp`), which still has
+     every function: rules, players, Restart match, Leave match, Settings,
+     Friends. The stick pages the watch as the N64's does. START or B plays
+     on, and so does a click on PLAY. `input.c` gevrNativePauseOpen waits
+     while the page is up, and the mouse is free on it (front.c
+     frontPanelNote for the page's own hits). A split screen keeps each
+     view's watch, as before and as the N64's. The headset keeps its pause
+     window. `test_pause_face.py`; `test_online_folder.py`'s Practice opens
+     the window with START then A.
 
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 

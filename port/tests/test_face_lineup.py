@@ -37,10 +37,9 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from test_boot_straight import run
-from test_online_folder import TO_MULTIPLAYER, script
+from test_online_folder import TO_FACE, script
 from test_split_playtest import find_build, find_rom
 
-FACE = 606                                         # the first page's sixth row (thousandths)
 FRONT, SIDE = 570, 631                             # FACE's Front photo and Side photo rows
 # the line-up's rows: Mark points, Size, Turn, (the side's Mirror,) Photo, Done
 MARK, SIZE, TURN, MIRROR = 388, 448, 509, 570
@@ -102,7 +101,7 @@ def row(at, y):
 
 
 def to_face():
-    return TO_MULTIPLAYER + [f'18500 mouse 290 {FACE}', f'18800 mouse 291 {FACE + 1}', '19500 pad a 100']
+    return TO_FACE
 
 
 def centroid(im, colour, tol=60):

@@ -76,6 +76,7 @@ extern s32 gevrMenuPanelCancel(s32 slot);   /* mpmenu.c: leaves a game screen in
 extern s32 gevrMpOptionsStartPressed(s32 slot);   /* mpmenu.c: a deathmatch warmup's START opens the Multiplayer Options folder */
 extern s32 gevrMpOptionsIsOpen(s32 slot);
 extern s32 gevrInMatchLobby(void);   /* mpmenu.c: the pre-match lobby on the title stage (docs/match-lobby.md) */
+extern s32 gevrPauseFaceUp(s32 slot);   /* mpmenu.c: GoldenEye's pause page, before the pause window (flat, one player online) */
 extern void gevrMpOptionsQueueStart(s32 slot);   /* mpmenu.c: the folder's START tab, for a START taken here */
 
 #ifdef GEVR_FLAT   /* a PC window, a phone: the pads' START (the headset's Menu: below) */
@@ -1723,7 +1724,8 @@ static void inputOnlineTickDropIn(void)
     const s32 ownUsed = s_ownPresses != s_onlineOwnBase;
     s32 joined = 0;
     /* the pre-match lobby takes a new pad's START as a match does: its seat gets a folder */
-    if (stage == LEVELID_TITLE ? !gevrInMatchLobby() : gevrNativePauseOpen()) {   /* the lobby's window is always up */
+    if (stage == LEVELID_TITLE ? !gevrInMatchLobby()
+                               : gevrNativePauseOpen() || gevrPauseFaceUp(netGetLocalSlot())) {   /* the lobby's window is always up */
         for (s32 k = 0; k < INPUT_MAX_CONTROLLERS; ++k) s_onlinePadHeld[k] = 0;
         /* the menus' clicks and keys are not the keyboard playing: a pad player who
          * clicked the pause window (Restart match) pauses with START again, not a
@@ -4678,7 +4680,8 @@ void inputUpdate(void)
         /* the pause window, or one of the game's screens it opened (Select Character,
          * the photos, Handicap, Teams): the mouse is the pointer on either */
         extern s32 gevrMenuPanelIsOpen(s32 slot);
-        const s32 panel = gevrNativePauseOpen() || (netIsActive() && gevrMenuPanelIsOpen(netGetLocalSlot()));
+        const s32 panel = gevrNativePauseOpen() || (netIsActive() && (gevrMenuPanelIsOpen(netGetLocalSlot())
+                                                                      || gevrPauseFaceUp(netGetLocalSlot())));
         const s32 focused = scripted || SDL_GetKeyboardFocus() != NULL;
         if (scripted) {
             /* A test script drives the mouse (port/pc/pc_testinput.c). The real
@@ -6445,6 +6448,116 @@ const char *inputPromptName(u32 ck)
     return "";
 }
 
+/*
+ * A hint line's keys, named for the input in use (docs/in-game-launcher.md, step 9;
+ * GE32 writes "{A}/Enter: Select   Left/Right: Change" in a pad's and a keyboard's
+ * words). fmt's tokens:
+ *   {A}      choose (a menu: the mouse's click, a finger's tap; in a match, slot >= 0,
+ *            the key bound to A)
+ *   {B}      back (PREVIOUS)
+ *   {START}  START (the folder's START tab: the keyboard's Enter, a finger's tap on it)
+ *   {LR}     L and R held (turn a figure, zoom a picture)
+ *   {STICK}  move a picture
+ *   {ROW}    a watch page's rows up and down, {VAL} its value stepped (mpmenu.c
+ *            gevrMenuPagesTick: a headset's sticks, a pad's d-pad and stick, W/S and
+ *            the arrows on a keyboard)
+ * slot: a match's player (their screen's device: a split screen's are pads), or -1 for
+ * the menus at the title (player 1's last device). A headset is its controllers'
+ * words. Eight results can be in use at once.
+ */
+static const char *inputHintWord(const char *token, s32 slot)
+{
+    static char lr[48];
+#if defined(GEVR_FLAT) && !defined(GEVR_HEADLESS)
+    s32 device = g_gevrStereo ? -1 : s_promptDevice;
+    /* a split screen's other players play with pads; this one's keyboard is player 1's */
+    if (device >= 0 && slot > 0) device = INPUT_DEVICE_PAD;
+#else
+    const s32 device = -1;   /* a headset: its controllers */
+#endif
+    const s32 family = inputPadFamily();
+
+    if (device == INPUT_DEVICE_KBM) {
+        if (!strcmp(token, "A")) {
+            const char *k = inputPromptName(CK_A);
+            return slot < 0 ? "Click" : k[0] ? k : "Q";
+        }
+        if (!strcmp(token, "B")) {
+            const char *k = inputPromptName(CK_B);
+            return k[0] ? k : "E";
+        }
+        if (!strcmp(token, "START")) return "Enter";
+        if (!strcmp(token, "LR")) {
+            const char *l = inputPromptName(CK_LTRIG);
+            const char *r = inputPromptName(CK_RTRIG);
+            snprintf(lr, sizeof(lr), "%s, %s", l[0] ? l : "F", r[0] ? r : "R-Click");
+            return lr;
+        }
+        if (!strcmp(token, "STICK")) return "Arrows";
+        if (!strcmp(token, "ROW")) return "W/S";
+        if (!strcmp(token, "VAL")) return "Up/Down";
+    } else if (device == INPUT_DEVICE_TOUCH) {
+        if (!strcmp(token, "A")) return "Tap";
+        if (!strcmp(token, "B")) return slot < 0 ? "PREVIOUS" : "B";
+        if (!strcmp(token, "START")) return "START";
+        if (!strcmp(token, "LR")) return "L, R";
+        if (!strcmp(token, "STICK")) return "Drag";
+        if (!strcmp(token, "ROW")) return "D-Pad";
+        if (!strcmp(token, "VAL")) return "Stick";
+    } else if (device == INPUT_DEVICE_PAD) {
+        /* SDL's A is the bottom face button: Cross, and a Nintendo pad's B */
+        if (!strcmp(token, "A")) return family == INPUT_PAD_PLAYSTATION ? "Cross" : family == INPUT_PAD_NINTENDO ? "B" : "A";
+        if (!strcmp(token, "B")) return family == INPUT_PAD_PLAYSTATION ? "Circle" : family == INPUT_PAD_NINTENDO ? "A" : "B";
+        if (!strcmp(token, "START")) return family == INPUT_PAD_PLAYSTATION ? "Options" : family == INPUT_PAD_NINTENDO ? "+" : "Start";
+        if (!strcmp(token, "LR")) return family == INPUT_PAD_PLAYSTATION ? "L1, R1" : family == INPUT_PAD_NINTENDO ? "L, R" : "LB, RB";
+        if (!strcmp(token, "STICK")) return "Stick";
+        if (!strcmp(token, "ROW")) return "D-Pad";
+        if (!strcmp(token, "VAL")) return "Stick";
+    } else {
+        /* the headset's controllers: A and B on the right one, Menu on the left */
+        if (!strcmp(token, "A")) return "A";
+        if (!strcmp(token, "B")) return "B";
+        if (!strcmp(token, "START")) return "Menu";
+        if (!strcmp(token, "LR")) return "L, R";
+        if (!strcmp(token, "STICK")) return "Stick";
+        if (!strcmp(token, "ROW")) return "L-Stick";
+        if (!strcmp(token, "VAL")) return "R-Stick";
+    }
+    return NULL;
+}
+
+const char *gevrHintKeys(s32 slot, const char *fmt)
+{
+    static char out[8][128];
+    static u32 next;
+    char *o = out[next++ & 7];
+    size_t n = 0;
+
+    if (!fmt) fmt = "";
+    while (*fmt && n + 1 < sizeof(out[0])) {
+        const char *close = *fmt == '{' ? strchr(fmt, '}') : NULL;
+        if (close && close - fmt < 16) {
+            char token[16];
+            snprintf(token, sizeof(token), "%.*s", (int)(close - fmt - 1), fmt + 1);
+            const char *word = inputHintWord(token, slot);
+            if (word) {
+                n += (size_t)snprintf(o + n, sizeof(out[0]) - n, "%s", word);
+                if (n >= sizeof(out[0])) n = sizeof(out[0]) - 1;
+                fmt = close + 1;
+                continue;
+            }
+        }
+        o[n++] = *fmt++;
+    }
+    o[n] = '\0';
+    return o;
+}
+
+const char *gevrHint(const char *fmt)
+{
+    return gevrHintKeys(-1, fmt);
+}
+
 /* a spectator's input this frame (gevr_spectator.c): player 1's devices */
 void inputSpecRead(GevrSpecInput *in)
 {
@@ -6878,6 +6991,9 @@ int gevrMpMenuOpen(void)
 #if (defined(ANDROID) && !defined(GEVR_MOBILE)) || defined(GEVR_PCVR) || defined(GEVR_FLAT)   /* the headset, a phone, a PC window */
 int gevrNativePauseOpen(void) {
     if(s_gevrPanel)return 1;   /* the in-game panel, solo or online (F10 / Back / P1 Full Menu) */
+    /* GoldenEye's own pause page first, one player online on a flat screen (mpmenu.c
+     * gevrPauseFaceUp): its OPTIONS opens this window */
+    if (netIsActive() && gevrPauseFaceUp(netGetLocalSlot())) return 0;
     if (netIsActive()) {
         extern int netLocalSlotCount(void);
         /* Online split-screen: START opens GoldenEye's per-viewport translucent

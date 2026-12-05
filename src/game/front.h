@@ -401,6 +401,9 @@ void frontPanelChosenSound(void);
 #define FRONT_HIT_TEAM  3000   /* + 0 Red, 1 Blue, 2 neither */
 #define FRONT_HIT_STEP  4000   /* + 2 * a folder row: its "< 88 >" value's left half; + 1 its right */
 s32 frontPanelPointer(s32 slot, s32 *id, s32 *click);
+/* a screen drawn outside front.c (mpmenu.c's pause page): slot's notes begin, then each one */
+void frontPanelNoteBegin(s32 slot);
+void frontPanelNote(s32 id, s32 l, s32 t, s32 r, s32 b);
 typedef struct {
     const char *name;
     const char *label;   /* the health's short name ("-1 (Veteran)") */
@@ -450,12 +453,20 @@ Gfx *frontScenarioSelectDraw(Gfx *DL, s32 slot, const char *const *names, const 
  * title NULL: the folder's first page */
 Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *rows, s32 count, s32 cursor,
                             const char *start, s32 startdim, const char *info);
+/* Multiplayer's first page: up to three big numbered rows, the mode select's, beside
+ * Bond's photo (GE32's Coop Campaign, Online and Local Multiplayer) */
+Gfx *frontFolderFirstPageDraw(Gfx *DL, const FrontOptionRow *rows, s32 count, s32 cursor, const char *info);
 /* the next page's info line on the left, ending at right, in up to two lines (the FACE
  * page's figure stands where it goes) */
 void frontFolderInfoBefore(s32 right);
 void frontFolderUnnumbered(void);
 /* the next page's rows end at right (their pointer's hits too): a box beside them */
 void frontFolderRowsBefore(s32 right);
+/* a hint line's keys named for the input in use: {A} {B} {START} {LR} {STICK}
+ * (port/src/input.c; docs/in-game-launcher.md step 9). gevrHint: the menus' (player 1's
+ * last device); gevrHintKeys: a match's player slot's */
+const char *gevrHint(const char *fmt);
+const char *gevrHintKeys(s32 slot, const char *fmt);
 /* a page of portraits on the folder (GE32's HEAD and OUTFIT pages): chrs[i] pictures entry i,
  * chosen has the band under it, label is the info line's; the pointer's hits FRONT_HIT_ROW + i,
  * FRONT_HIT_DOWN on "More" */

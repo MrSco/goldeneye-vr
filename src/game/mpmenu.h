@@ -51,6 +51,8 @@ void gevrStageSelOpen(s32 slot, s32 vote);
 s32 gevrStageSelIsOpen(s32 slot);
 /* online: any of the game's own screens above is up for slot; leave it as B would (whether one was) */
 s32 gevrMenuPanelIsOpen(s32 slot);
+/* one player online on a flat screen: START's GoldenEye pause page is up for slot (its OPTIONS: the pause window) */
+s32 gevrPauseFaceUp(s32 slot);
 s32 gevrMenuPanelCancel(s32 slot);
 /* where the current player's panel is drawn: their view, or in stereo the head-locked HUD's canvas */
 void gevrMenuPanelRect(s32 *x, s32 *y, s32 *w, s32 *h);

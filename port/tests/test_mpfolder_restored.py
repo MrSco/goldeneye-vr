@@ -36,7 +36,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from test_boot_straight import run
-from test_online_folder import FIRST, TO_FOLDER, TO_MULTIPLAYER, kill_copies, script
+from test_online_folder import TO_FACE, TO_FOLDER, kill_copies, script
 from test_split_playtest import find_build, find_rom
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -176,11 +176,9 @@ def watch_rules(build, rom, folder, lobby):
 
 def guest_character(build, rom, folder):
     """3. FACE: Player 2, then Character stepped: saved as Guest2Chr"""
-    face = FIRST['practice'] + (FIRST['practice'] - FIRST['names'])   # the first page's sixth row
     # FACE's rows (window thousandths): Player the first, Character the seventh (no photos: no Remove)
     player, character = 383, 747
-    lines = TO_MULTIPLAYER + [f'18500 mouse 290 {face}', f'18800 mouse 291 {face + 1}', '19500 pad a 100',
-                              f'21000 mouse 290 {player}', f'21300 mouse 291 {player + 1}', '22000 pad dpright 100',
+    lines = TO_FACE + [f'21000 mouse 290 {player}', f'21300 mouse 291 {player + 1}', '22000 pad dpright 100',
                               f'23000 mouse 290 {character}', f'23300 mouse 291 {character + 1}', '24000 pad dpright 100',
                               '25500 quit']
     ini = '[VR]\nFrameRate=60\nGuest2Chr=1\n'
@@ -219,9 +217,8 @@ def favorites(build, rom, folder):
 
 # a dedicated server's long name and port: 125 characters (the launcher's box took 127)
 LONG_ADDRESS = 'g' * 55 + '.' + 'h' * 55 + '.invalid:27999'
-# Join by Address: the main sheet's sixth row
-TO_ADDRESS = TO_FOLDER + ['21000 pad dpdown 100', '21500 pad dpdown 100', '22000 pad dpdown 100', '22500 pad dpdown 100',
-                          '23000 pad dpdown 100', '23800 pad a 100']
+# Join by Address: Online's ninth row
+TO_ADDRESS = TO_FOLDER + [f'{20700 + 300 * k} pad dpdown 100' for k in range(8)] + ['23800 pad a 100']
 
 
 def long_address(build, rom, folder):

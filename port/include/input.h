@@ -346,6 +346,10 @@ s32 inputPadFamily(void);
 /* the first key or button bound to ck on the device last used, as a prompt
  * names it ("L-Click", "Cross", "RB"); "" when nothing is bound there */
 const char *inputPromptName(u32 ck);
+/* a hint line with {A} {B} {START} {LR} {STICK} named for the input in use
+ * (docs/in-game-launcher.md step 9); slot -1: the menus, else a match's player */
+const char *gevrHint(const char *fmt);
+const char *gevrHintKeys(s32 slot, const char *fmt);
 
 // rising-edge check for CK_PREV_WEAPON (consumed once per press)
 s32 inputConsumePrevWeapon(s32 player);

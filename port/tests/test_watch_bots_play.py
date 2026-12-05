@@ -16,11 +16,10 @@ import tempfile
 from pathlib import Path
 
 from test_boot_straight import run
-from test_online_folder import FIRST, TO_MULTIPLAYER, script
+from test_online_folder import TO_PRACTICE, script
 from test_split_playtest import find_build, find_rom
 
-PLAY = TO_MULTIPLAYER + [f'18500 mouse 290 {FIRST["practice"]}', f'18800 mouse 291 {FIRST["practice"] + 1}',
-                         '19500 pad a 100', '22500 pad start 100', '80000 quit']
+PLAY = TO_PRACTICE + ['22500 pad start 100', '80000 quit']
 INI = ('[VR]\nFrameRate=60\nMpScenario=10\nPracticeCheats=512\nMpBotCount=7\nMpBotDifficulty=3\n'
        'MpStage=27\nMpLength=0\n')
 
