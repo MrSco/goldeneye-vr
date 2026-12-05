@@ -1102,7 +1102,7 @@ static const Row s_rows[] = {
                  "hold both grips to move/spin/scale, R-stick = table size, L-stick = ceiling height, L-grip+Y = reset.",
       .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_DISPLAY, .lsection = L(GEVR_LSEC_PLAY), .where = GEVR_SET_BOTH,
       .cpositions = playModePositions, .cget = playModeGet, .cset = playModeSet, .ctext = playModeText,
-      .cdefault = 1, .def = NAN },
+      .cdefault = -1, .def = NAN },   /* the built-in: Stereo VR in a headset, the flat screen in a flat game */
     /* Diorama tuning rows: in-game right under Play mode (Display), and in the launcher's
      * Comfort & display > Mixed reality sub-tab so neither Play > General nor Graphics ever scrolls. */
     { .label = "Diorama scale", .headset = 1,
@@ -1159,7 +1159,8 @@ static const Row s_rows[] = {
      * Graphics), General having run out of room */
     { .label = "Refresh", .tooltip = "The headset's display rate. Auto leaves it to the headset.", .kind = GEVR_SET_CHOICE,
       .section = GEVR_SEC_GRAPHICS, .lsection = L(GEVR_LSEC_GRAPHICS), .where = GEVR_SET_BOTH, .def = NAN,
-      .cpositions = refreshPositions, .cget = refreshGet, .cset = refreshSet, .ctext = refreshText, .cdefault = 0, .headset = 1 },
+      .cpositions = refreshPositions, .cget = refreshGet, .cset = refreshSet, .ctext = refreshText, .headset = 1,
+      .cdefault = -1 },   /* the built-in: Auto on a Quest, 90 Hz on PC VR (vr_settings_defaults.c) */
     { .label = "SpaceWarp", .headset = 1, .tooltip = "Draws half the frames and has the headset make the rest. "
                                        "On by default with Bean at 120 Hz.", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_GRAPHICS, .lsection = L(GEVR_LSEC_GRAPHICS), .where = GEVR_SET_BOTH, .def = NAN, .blocked = blockedSpaceWarp,
@@ -1220,7 +1221,8 @@ static const Row s_rows[] = {
                                           "Fit window (not in a headset): a window wider than 16:9, an ultrawide monitor or a phone held sideways, "
                                           "is filled edge to edge, up to 21:9.",
       .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_GRAPHICS, .lsection = L(GEVR_LSEC_GRAPHICS), .where = GEVR_SET_BOTH,
-      .def = NAN, .cpositions = shapePositions, .cget = shapeGet, .cset = shapeSet, .ctext = shapeText, .cdefault = 1 },
+      .def = NAN, .cpositions = shapePositions, .cget = shapeGet, .cset = shapeSet, .ctext = shapeText,
+      .cdefault = -1 },   /* the built-in: 16:9 on a flat screen, 4:3 in a headset (vr_settings.cpp) */
     { .label = "Anti-aliasing", .flatgame = 1,
       .tooltip = "Smooths jagged edges. Changes right away; higher costs GPU time.",
       .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_GRAPHICS, .lsection = L(GEVR_LSEC_GRAPHICS), .where = GEVR_SET_BOTH,
