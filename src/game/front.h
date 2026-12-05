@@ -452,6 +452,7 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
 /* the next page's info line on the left, ending at right, in up to two lines (the FACE
  * page's figure stands where it goes) */
 void frontFolderInfoBefore(s32 right);
+void frontFolderUnnumbered(void);
 /* a page of portraits on the folder (GE32's HEAD and OUTFIT pages): chrs[i] pictures entry i,
  * chosen has the band under it, label is the info line's; the pointer's hits FRONT_HIT_ROW + i,
  * FRONT_HIT_DOWN on "More" */

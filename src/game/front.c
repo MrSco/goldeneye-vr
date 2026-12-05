@@ -8797,10 +8797,17 @@ static s32 s_lookViewBox[4];   /* the FACE page's figure, where it was drawn (l 
 static s32 s_lookViewHit;      /* drawn this frame: frontFolderTabsEnd notes the box as FRONT_HIT_VIEW */
 /* the next folder page's info line ends here, on the left (0: across the paper, centred) */
 static s32 s_folderInfoRight;
+/* the next folder page's rows have no numbers (GE32's FACE page has none) */
+static s32 s_folderUnnumbered;
 
 void frontFolderInfoBefore(s32 right)
 {
     s_folderInfoRight = right;
+}
+
+void frontFolderUnnumbered(void)
+{
+    s_folderUnnumbered = 1;
 }
 
 Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *rows, s32 count, s32 cursor,
@@ -8835,7 +8842,7 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
 
     /* the numbers' column, the labels', and the values' past the longest label */
     textMeasure(&th, &numw, count >= 10 ? "88." : "8.", ptrFontZurichBoldChars, ptrFontZurichBold, 0);
-    labelx = FOLDER_LEFT + 2 + numw + 8;
+    labelx = s_folderUnnumbered ? FOLDER_LEFT + 2 : FOLDER_LEFT + 2 + numw + 8;
     valuex = FOLDER_VALUE_X;
     for (i = scroll; i < scroll + shown && i < count; i++)
     {
@@ -8863,10 +8870,13 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
             textMeasure(&th, &tw, hasValue ? value : text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
             DL = microcode_constructor_related_to_menus(DL, FOLDER_LEFT, ty - 1, (hasValue ? valuex : labelx) + tw + 3, ty + 0xe, 50);
         }
-        snprintf(num, sizeof(num), "%d.", i + 1);
-        x = FOLDER_LEFT + 2;
-        y = ty;
-        DL = frontPrintText(DL, &x, &y, (s8 *)num, ptrFontZurichBoldChars, ptrFontZurichBold, alpha, viGetX(), viGetY(), 0, 0);
+        if (!s_folderUnnumbered)
+        {
+            snprintf(num, sizeof(num), "%d.", i + 1);
+            x = FOLDER_LEFT + 2;
+            y = ty;
+            DL = frontPrintText(DL, &x, &y, (s8 *)num, ptrFontZurichBoldChars, ptrFontZurichBold, alpha, viGetX(), viGetY(), 0, 0);
+        }
         x = labelx;
         y = ty;
         DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, alpha, viGetX(), viGetY(), 0, 0);
@@ -8913,6 +8923,19 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
                 if (tw > w) break;
                 cut = s;
             }
+            /* two sentences that each fit a line: the break between them */
+            {
+                const char *two = strstr(info, "  ");
+                s32 tw2;
+
+                if (two != NULL)
+                {
+                    snprintf(text, sizeof(text), "%.*s", (int)(two - info), info);
+                    textMeasure(&th, &tw, text, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+                    textMeasure(&th, &tw2, (char *)two + 2, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+                    if (tw <= w && tw2 <= w) cut = two + 1;
+                }
+            }
             if (cut != NULL)
             {
                 snprintf(text, sizeof(text), "%.*s", (int)(cut - info), info);
@@ -8936,6 +8959,7 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
         DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontBankGothicChars, ptrFontBankGothic, 0xFF, viGetX(), viGetY(), 0, 0);
     }
     s_folderInfoRight = 0;
+    s_folderUnnumbered = 0;
 
     /* the folder's tabs, then the pointer's crosshair on top */
     return frontFolderTabsEnd(DL, start, cursor == count, startdim);
@@ -9133,6 +9157,10 @@ Gfx *frontFolderGridDraw(Gfx *DL, const char *title, const s16 *chrs, s32 count,
 #define LOOK_PREVIEW_MODEL_BYTES   0xC0000
 #define LOOK_PREVIEW_EYE_Y         141.0f   /* the camera's height over the model's root (its feet): GE32's framing, */
 #define LOOK_PREVIEW_DIST          176.0f   /* the head's top to the hips in the box's height (30 degrees) */
+/* GE32's figure stands turned three quarters to the folder's right: the player's turn
+ * (s_lookPreviewTurn, what the page logs) is from there */
+#define LOOK_PREVIEW_POSE_TURN     (35.0f * (M_PI_F / 180.0f))
+#define LOOK_PREVIEW_REST_FRAME    155.0f   /* ANIM_holster_one_handed_weapon_and_adjust_suit, 161 frames */
 static u8 *s_lookPreviewBuf;
 static Model *s_lookPreview;
 static s32 s_lookPreviewKey = -1;
@@ -9322,9 +9350,13 @@ static void frontLookPreviewLoad(s32 body, s32 head)
     s_lookPreviewRootY = 0.0f;
     s_lookPreviewDraws = 0;
     setsuboffset(s_lookPreview, &zero);
-    setsubroty(s_lookPreview, s_lookPreviewTurn);
+    setsubroty(s_lookPreview, s_lookPreviewTurn + LOOK_PREVIEW_POSE_TURN);
     modelSetAnimPlaySpeed(s_lookPreview, 0.5f, 0);
-    modelSetAnimation(s_lookPreview, animation_table_ptrs1[ANIM_idle_unarmed], 0, 0.0f, 1.0f, 0.0f);
+    /* standing still, arms hanging at the sides, as GE32's FACE figure: the frame where
+     * GoldenEye's "adjust the suit" ends at rest, held (speed 0). The unarmed idle
+     * held its fists up; the intro's listener keeps a hand at the waist */
+    modelSetAnimation(s_lookPreview, animation_table_ptrs1[ANIM_holster_one_handed_weapon_and_adjust_suit], 0,
+                      LOOK_PREVIEW_REST_FRAME, 0.0f, 0.0f);
     modelSetAnimLooping(s_lookPreview, 0.0f, 0.0f);
 }
 
@@ -9375,7 +9407,7 @@ Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 
     stand.y = s_lookPreviewRootY;
     stand.z = 0.0f;
     setsuboffset(s_lookPreview, &stand);
-    setsubroty(s_lookPreview, s_lookPreviewTurn);
+    setsubroty(s_lookPreview, s_lookPreviewTurn + LOOK_PREVIEW_POSE_TURN);
     modelTickAnim(s_lookPreview, g_ClockTimer, 1);
 
     /* the box: its own viewport and projection. A front end pillarboxed on a wide
