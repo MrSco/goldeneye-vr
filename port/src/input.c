@@ -913,6 +913,11 @@ static inline void inputInitController(const s32 cidx, const s32 jidx)
         SDL_JoystickGetGUIDString(guid, guidStr, sizeof(guidStr));
         sysLogPrintf(LOG_NOTE, "input: GUID for controller %d: %s", jidx, guidStr);
     }
+#ifdef GEVR_WEB
+    /* the page says "Controller ready: ..." (app.js gevrPadOpened) */
+    extern void gevrWebPadOpened(const char *name);
+    gevrWebPadOpened(joy ? SDL_JoystickName(joy) : "");
+#endif
 }
 
 static void inputTriggerRelease(s32 slot);   /* below, with the trigger feedback */
@@ -925,6 +930,10 @@ static inline void inputCloseController(const s32 cidx)
     // reset player LEDs
     SDL_GameControllerSetPlayerIndex(pads[cidx], -1);
     inputTriggerRelease(cidx);
+#ifdef GEVR_WEB
+    extern void gevrWebPadClosed(const char *name);
+    gevrWebPadClosed(SDL_JoystickName(SDL_GameControllerGetJoystick(pads[cidx])));
+#endif
 
     SDL_GameControllerClose(pads[cidx]);
 
@@ -1978,6 +1987,42 @@ static inline void inputInitAllControllers(void)
     }
 }
 
+#ifdef GEVR_WEB
+/*
+ * The page's controller picker changed (app.js, web_host.c gevrWebPadRescan):
+ * a pad it no longer allows goes, one it allows now comes in. Which it allows
+ * is inputPadIgnored's question to the page (pcTestInputPadAllowed).
+ */
+void inputPadsRescan(void)
+{
+    SDL_GameControllerUpdate();
+    for (s32 i = 0; i < INPUT_MAX_CONTROLLERS; ++i) {
+        if (pads[i]) {
+            const s32 jidx = inputDeviceIndexFromId(inputControllerGetId(pads[i]));
+            if (jidx < 0 || inputPadIgnored(jidx)) {
+                inputCloseController(i);
+                padsCfg[i].deviceIndex = -1;
+            }
+        }
+    }
+    numJoysticks = SDL_NumJoysticks();
+    for (s32 jidx = 0; jidx < numJoysticks; ++jidx) {
+        if (!SDL_IsGameController(jidx) || inputPadIgnored(jidx)
+                || inputControllerGetIndexById(SDL_JoystickGetDeviceInstanceID(jidx)) >= 0) {
+            continue;
+        }
+        for (s32 cidx = firstController; cidx < INPUT_MAX_CONTROLLERS; ++cidx) {
+            if (cidx == 0 && s_ownSeated) {
+                continue;   /* the own controls' slot in a split screen (inputSeatsCommit) */
+            }
+            if (inputTryController(cidx, jidx)) {
+                break;
+            }
+        }
+    }
+}
+#endif
+
 #ifdef GEVR_IOS
 /*
  * The iPad app on Vision Pro: visionOS also turns a connected pad into key
@@ -2438,8 +2483,14 @@ s32 inputInit(void)
         SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "1");
         SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT_CORRELATE_XINPUT, "1");
     }
-    if (!SDL_WasInit(SDL_INIT_GAMECONTROLLER | SDL_INIT_HAPTIC)) {
-        SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER | SDL_INIT_HAPTIC);
+    /* each on its own: the browser's SDL has no haptics, the pair failed, and SDL
+     * took the controllers back down with it: no pad ever opened in the web game
+     * (found 2026-12-05). A pad's rumble needs no haptics. */
+    if (!SDL_WasInit(SDL_INIT_GAMECONTROLLER) && SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0) {
+        sysLogPrintf(LOG_WARNING, "input: no game controllers: %s", SDL_GetError());
+    }
+    if (!SDL_WasInit(SDL_INIT_HAPTIC) && SDL_InitSubSystem(SDL_INIT_HAPTIC) != 0) {
+        sysLogPrintf(LOG_NOTE, "input: no haptics: %s", SDL_GetError());
     }
     // a controller db beside the game adds pads SDL doesn't know
     if (fsFileSize("$S/" CONTROLLERDB_FNAME) >= 0) {
@@ -4726,8 +4777,11 @@ s32 inputRumbleSupported(s32 idx) {
 static void inputPadRumble(s32 idx, f32 amp, f32 seconds)
 {
 #ifdef GEVR_WEB
-    extern void gevrWebPadRumble(int idx, float amp, unsigned int durationMs);
-    gevrWebPadRumble((int)idx, (float)amp, (unsigned int)(seconds * 1000.f));
+    extern void gevrWebPadRumble(const char *name, float amp, unsigned int durationMs);
+    /* by the pad's name: the page's list of pads is not the game's slots (app.js) */
+    if (pads[idx]) {
+        gevrWebPadRumble(SDL_JoystickName(SDL_GameControllerGetJoystick(pads[idx])), (float)amp, (unsigned int)(seconds * 1000.f));
+    }
     return;
 #endif
     static SDL_GameController *refused[INPUT_MAX_CONTROLLERS];

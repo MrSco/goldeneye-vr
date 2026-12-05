@@ -11,7 +11,11 @@ the 32-bit-memory build Safari gets (gevr-compat) and the wasm64 one.
 GEVR_WEB_BUILD_DIR names a built web folder (tools/build_web.ps1); the ROM is
 GEVR_GE_ROM or the main checkout's "007 - GoldenEye.z64"; Chrome is GEVR_CHROME
 or its usual Windows place. Node fetches puppeteer-core into tools/webtest the
-first time. About two minutes.
+first time. About two minutes a run.
+
+A third run holds the phone upright (--portrait): the page turns the game sideways
+rather than asking for the phone to be turned (GE32's way), so the same touches play
+through the turned stage, and a notch's safe area pads the stage on its turned side.
 """
 import os
 import shutil
@@ -36,8 +40,8 @@ def main():
     if not (WEBTEST / "node_modules" / "puppeteer-core").exists():
         subprocess.check_call("npm install --no-audit --no-fund --silent", cwd=WEBTEST, shell=True)
     failed = 0
-    for extra in ([], ["--wasm64"]):
-        print("== touch play test", "wasm64" if extra else "compat (Safari's build)", flush=True)
+    for extra in ([], ["--wasm64"], ["--portrait"]):
+        print("== touch play test", {"--wasm64": "wasm64", "--portrait": "compat, upright"}.get(extra[0] if extra else "", "compat (Safari's build)"), flush=True)
         failed += subprocess.call(["node", str(WEBTEST / "touch_playtest.mjs"), build, rom] + extra, cwd=ROOT) != 0
     return failed
 

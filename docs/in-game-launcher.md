@@ -663,6 +663,46 @@ and options live in the game's menus. One release at the end.
    Diorama's own room AI (plucked guards run the real AI; their ragdoll,
    hat, gun and blood now stay in the room), unbalanced team picks.
 
+9. **GE32 audit items (2026-12-05).**
+   - Web, the game stops: Emscripten's abort (`onAbort`) or a WebAssembly
+     trap (an uncaught `RuntimeError`) shows a stop card, "GoldenEye VR
+     stopped: ...", with RELOAD, and opens the log. No WebGL draw 25 s after
+     PLAY (the first `drawArrays`/`drawElements`, then the methods go back)
+     opens the log by itself. The log has Copy log (all of it) and Hide.
+     A local page's `?env=GEVR_WEB_TEST_CRASH=abort|trap|stall` stands in
+     for a crash (`web_host.c`); `test_web_page.py` g.
+   - Web controllers (GE32's picker and notes): under PLAY, "Controller:
+     press any button", and after 5 s with none "Not showing? Restart your
+     browser (chrome://restart)"; the picker skips headsets, keyboards,
+     receivers and Corsair devices, and moves beside Fullscreen in the game.
+     The game asks the page for each pad it would open (`web_host.c`
+     pcTestInputPadAllowed) and rescans on a change (`input.c`
+     inputPadsRescan). Auto takes every real controller (couch split
+     screen), a pick that one alone (kept in the browser). Notes: "Controller
+     ready: X", "X connected (not the chosen controller)", "Controller seen,
+     not picked up by the game". Rumble goes to the pad the game names.
+     Found on the way: the web game never opened any pad (SDL's controllers
+     and haptics were started together, the browser's SDL has no haptics,
+     and the failure took the controllers down too); now each starts on its
+     own. `test_web_page.py` h (made-up browser gamepads).
+   - Web ROM: dropped anywhere on the page (the box lights while a file is
+     dragged over), and a `.zip` of it opened on the page: the largest
+     .z64/.v64/.n64/.rom/.bin inside, stored or deflated (the browser's
+     `DecompressionStream`, else a small inflate in `app.js` for Safari
+     before 16.4). "Forget my ROM" under the box deletes `/data/ge.z64`
+     (and a game's `picked.z64`) and syncs IndexedDB. `test_web_page.py` i.
+   - Web on phones: the card's "Full screen (no browser bar)" shows an
+     iPhone or iPad in Safari the Share > Add to Home Screen steps, and on
+     Android opens the browser's install prompt once it offers one
+     (`beforeinstallprompt`; the manifest is the site repo's, which already
+     asks for fullscreen and landscape). Held upright, the stage is turned a
+     quarter (GE32's way) instead of "Turn your phone sideways": the canvas
+     reports its own landscape box (`getBoundingClientRect`), and a touch on
+     it is handed to SDL as a copy in the turned stage's coordinates. The
+     screen's safe area pads the stage, turned with it, so the touch
+     controls clear the notch and home bar. `test_web_touch_playtest.py`'s
+     third run (upright) and `test_web_page.py` j.
+
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 
 - Touch is an HTML pad presented as a standard gamepad in slot 3.
