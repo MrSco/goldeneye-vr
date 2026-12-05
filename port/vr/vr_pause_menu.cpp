@@ -28,6 +28,7 @@ extern "C" void inputCopyText(const char *text);   /* port/src/input.c: the clip
 #include "net_core.h"
 #include "net_game.h"
 #include "net_coop.h"
+#include "net_voice.h"   /* Mute everyone */
 #include "net_horde.h"
 extern "C" {
 void gevrRestartToTitle(void);int bossGetStageNum(void);
@@ -253,6 +254,7 @@ extern "C" void gevrNativePauseRender(void) {
     view.portraits=true;   /* the game's own screens: in the view, or in stereo on the head-locked HUD (mpmenu.c) */
     view.lobby=!view.coop&&gevrInMatchLobby()!=0;
     snprintf(view.code,sizeof(view.code),"%s",netGetLobbyCode());   /* every online game's, private ones above all */
+    view.voice=!view.practice;view.muteOthers=netVoiceMuteOthers()!=0;   /* Practice's others are bots */
     view.friendsReady=gevrFriends().status=="ready";   /* Add friend / Accept on a player's name (as the ghosts page) */
     /* a split screen's setup is each player's folder; one player's is this window (mpmenu.c gevrMpOptionsAsMenu) */
     view.setup=gevrMpOptionsAvailable(netGetLocalSlot())!=0 && netLocalSlotCount()>1;
@@ -367,6 +369,7 @@ extern "C" void gevrNativePauseRender(void) {
         char link[96];gevrInviteLink(netGetLobbyCode(),link,sizeof(link));
         inputCopyText(link);vr_log("pause: invite link %s copied",link);
     }
+    if(action==GEVR_PAUSE_MUTE_OTHERS)netVoiceSetMuteOthers(!netVoiceMuteOthers());
     if(action==GEVR_PAUSE_ABORT&&netIsHost()&&netCoopActive()){gevrNativePauseResume();netCoopMissionEnded(NET_COOP_RESULT_ABORTED);}
     if(action==GEVR_PAUSE_REQUEST_VOTES)netHostRequestVotes();
     if(action>=GEVR_PAUSE_KICK_BASE && action<GEVR_PAUSE_KICK_BASE+8)netHostKickPlayer(action-GEVR_PAUSE_KICK_BASE);

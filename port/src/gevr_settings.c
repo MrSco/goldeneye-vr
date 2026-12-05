@@ -61,6 +61,8 @@ extern int VrMpFunFlags, VrMpGunSize, VrMpVoiceMode;
 extern float VrMasterVolume, VrMusicVolume, VrSfxVolume, VrVoiceVolume;
 extern int netVoiceIsMuted(void);
 extern void netVoiceSetMuted(int muted);
+extern int netVoiceMuteOthers(void);
+extern void netVoiceSetMuteOthers(int muted);
 extern const char *netVoiceModeName(int mode);
 extern unsigned short get_mTrack2Vol(void);
 extern void set_mTrack2Vol(unsigned short volume);
@@ -959,6 +961,8 @@ static void mpGunText(int i, char *b, int n) { snprintf(b, n, "%s", s_gunSizeNam
 /* Audio: the microphone, the volumes (5% steps), and the voice mode (the host's) */
 static int micGet(void) { return netVoiceIsMuted() != 0; }
 static void micSet(int i) { netVoiceSetMuted(i); }
+static int muteOthersGet(void) { return netVoiceMuteOthers() != 0; }
+static void muteOthersSet(int i) { netVoiceSetMuteOthers(i); }
 /* Talk (GE32's push to talk): open mic, push to talk, toggle (net_voice.c voiceTalkGate) */
 extern int VrVoiceTalk;
 static int talkGet(void) { return VrVoiceTalk < 0 || VrVoiceTalk > 2 ? 0 : VrVoiceTalk; }
@@ -1376,6 +1380,10 @@ static const Row s_rows[] = {
     { .label = "Mute mic", .tooltip = "Mute your microphone; you still hear the others.", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_RULES, .lsection = L(GEVR_LSEC_MP_AUDIO), .where = GEVR_SET_LAUNCHER, .def = NAN,
       .cpositions = twoPositions, .cget = micGet, .cset = micSet, .ctext = onOffText, .cdefault = -1 },
+    { .label = "Mute everyone", .tooltip = "Silence every other player's voice on this machine; they still hear you. "
+                                           "The match's pause panel has it beside the players too.", .kind = GEVR_SET_TOGGLE,
+      .section = GEVR_SEC_RULES, .lsection = L(GEVR_LSEC_MP_AUDIO), .where = GEVR_SET_LAUNCHER, .def = NAN,
+      .cpositions = twoPositions, .cget = muteOthersGet, .cset = muteOthersSet, .ctext = onOffText, .cdefault = 0 },
     { .label = "Talk", .tooltip = "Open mic: your mic sends whenever it hears you. Push to talk: only while you hold Talk: "
                                   "T, a pad's left stick click (rebind both in Controls), the touch screen's TALK, or in a "
                                   "headset your off hand at your mouth (Gestures). Toggle: press Talk to start, again to stop.",

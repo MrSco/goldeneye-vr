@@ -127,6 +127,21 @@ int main(){
         frame();
         check(ui.codeMax.x>ui.codeMin.x && ui.codeMax.x<=440,"LINK COPIED fits between the logo and the health arc");
     }
+    /* Mute everyone (GE32's): right of the players' header, clear of its words and the table; a click asks for it */
+    ui.tab=0;view.lobby=false;frame();frame();
+    check(ui.muteMax.x==0,"no voice chat (Practice): no Mute everyone");
+    view.voice=true;
+    for(bool lobby:{false,true})for(int spectators:{0,3}) {
+        view.lobby=lobby;view.spectators=spectators;frame();frame();
+        char words[96];snprintf(words,sizeof(words),"%s  (%d / %d, %d spectators)",lobby?"PLAYERS":"PLAYERS & SCORES",view.count,view.capacity,spectators);
+        check(ui.muteMax.x>ui.muteMin.x,"Mute everyone shows with voice chat");
+        check(ui.muteMin.x>18+ImGui::CalcTextSize(words).x+8,"Mute everyone clears the players' header");
+        check(ui.muteMax.x<=1262 && ui.muteMin.y>=262 && ui.muteMax.y<=320,"Mute everyone keeps above the players' table, in the window");
+    }
+    view.lobby=false;view.spectators=0;frame();frame();action=0;
+    click((ui.muteMin.x+ui.muteMax.x)/2,(ui.muteMin.y+ui.muteMax.y)/2);
+    check(action==GEVR_PAUSE_MUTE_OTHERS,"a click on Mute everyone asks for it");action=0;
+    view.voice=false;
     ui.tab=0;view.lobby=false;frame();frame();
     auto*window=ImGui::FindWindowByName("##match-window");auto*table=ImGui::GetCurrentContext()->Tables.GetByKey(window->GetID("players"));
     check(table && table->CurrentRow==8 && table->ColumnsCount==9,"host sees eight connected rows, including spectators/loading, plus device and kick columns");

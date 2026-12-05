@@ -32,6 +32,7 @@
 
 extern int VrMicMuted;
 extern int VrVoiceTalk;   /* Options' Talk: 0 open mic, 1 push to talk, 2 toggle (vr_settings_defaults.c) */
+extern int VrMuteOthers;  /* Mute everyone: the others' voices silent here (Options > Voice, the pause panel's players) */
 extern float VrVoiceVolume;
 extern void vrSettingsSave(void);
 extern void audioVoiceIdleTick(void);
@@ -155,10 +156,14 @@ static void micNote(const int16_t *pcm, int sent) {
     }
 }
 
+static SDL_atomic_t s_heardPeak;   /* the loudest sample of the others' voices mixed in (netVoiceMix, the audio thread) */
+
 static void micStatsTick(void) {
     const uint32_t now = SDL_GetTicks();
     if (!s_micStats.since) s_micStats.since = now;
     if (now - s_micStats.since < 10000) return;
+    sysLogPrintf(LOG_NOTE, "voice: heard the others at peak %d%s", SDL_AtomicSet(&s_heardPeak, 0),
+                 VrMuteOthers ? " (Mute everyone)" : "");
     sysLogPrintf(LOG_NOTE, "voice: mic %u frames encoded, %u sent, %u queue clears, peak %d in %u ms (50 a second expected)",
                  s_micStats.taken, s_micStats.sent, s_micStats.cleared, s_micStats.peak, (unsigned)(now - s_micStats.since));
     s_micStats.since = now;
@@ -272,6 +277,14 @@ void netVoiceSetMuted(int muted) {
     if (muted) voiceCloseCapture();
 }
 void netVoiceToggleMuted(void) { netVoiceSetMuted(!VrMicMuted); }
+int netVoiceMuteOthers(void) { return VrMuteOthers != 0; }
+void netVoiceSetMuteOthers(int muted) {
+    muted = muted != 0;
+    if (VrMuteOthers == muted) return;
+    VrMuteOthers = muted;
+    vrSettingsSave();
+    sysLogPrintf(LOG_NOTE, "voice: %s", muted ? "everyone muted" : "everyone heard again");
+}
 void netVoicePause(void) { SDL_AtomicSet(&paused, 1); }
 void netVoiceResume(void) { SDL_AtomicSet(&paused, 0); }
 
@@ -573,7 +586,7 @@ void netVoiceMix(int16_t *stereo, size_t frames) {
         if (!same_group) {
             netVoiceForgetSlot((uint8_t)slot);
         } else {
-            gain[slot]=VrVoiceVolume;
+            gain[slot]=VrMuteOthers ? 0.0f : VrVoiceVolume;   /* Mute everyone: still decoded, never heard */
             if (netGetState() == NET_STATE_INGAME && players_ticked && !netSlotIsSpectator(slot)) {
                 int count=getPlayerCount();
                 struct player *b=(int)slot < count ? g_playerPointers[slot] : NULL;
@@ -620,6 +633,7 @@ void netVoiceMix(int16_t *stereo, size_t frames) {
         }
         step[slot]=frames ? (gain[slot]-streams[slot].applied_gain)/(float)frames : 0;
     }
+    float heard=0;
     for (size_t i=0;i<frames;i++) {
         float l=stereo[2*i],r=stereo[2*i+1];
         for (unsigned slot=0;slot<GEVR_MAX_PLAYERS;slot++) {
@@ -628,8 +642,11 @@ void netVoiceMix(int16_t *stereo, size_t frames) {
             netSpatialSample(slot,streamSample(&streams[slot]),direction[slot],positioned[slot],&vl,&vr);
             float g=streams[slot].applied_gain+step[slot]*(float)(i+1);
             l+=vl*g;r+=vr*g;
+            if (fabsf(vl*g) > heard) heard=fabsf(vl*g);
+            if (fabsf(vr*g) > heard) heard=fabsf(vr*g);
         }
         stereo[2*i]=clampSample(l);stereo[2*i+1]=clampSample(r);
     }
+    if ((int)heard > SDL_AtomicGet(&s_heardPeak)) SDL_AtomicSet(&s_heardPeak, (int)heard);
     for(unsigned slot=0;slot<GEVR_MAX_PLAYERS;slot++) streams[slot].applied_gain=gain[slot];
 }

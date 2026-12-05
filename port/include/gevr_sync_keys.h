@@ -53,7 +53,7 @@ inline KeyScope iniKeyScope(const std::string &k)
         "MrDioramaScale", "MrDioramaRadius", "MrDioramaRoofCut", "MrDioramaRoofHeight", "MrDioramaAimLine",
         "TouchControls", "TouchLayout", "TouchHaptics", "PlayMode", "SeatedMode", "PlayerHeight",
         "MatchCharacterHeight", "WorldScale", "HudDistance", "StereoCrosshair", "PadDefaults",
-        "LookUprightFolders", "MicMuted", "VoiceTalk", "LiveSplit", "LiveSplitHost",
+        "LookUprightFolders", "MicMuted", "VoiceTalk", "MuteOthers", "LiveSplit", "LiveSplitHost",
         "MasterVolume",   // a phone's speaker and a living room's TV want their own
         // what the device's chip and screen can carry: a PC's eye resolution on a Quest
         // would cost it its frame rate
