@@ -8849,6 +8849,8 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
     s32 numw;
     s32 labelx;
     s32 valuex;
+    s32 valuew = 0;
+    s32 cap;
     s32 scroll;
     s32 th;
     s32 tw;
@@ -8877,8 +8879,15 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
         if (rows[i].value == NULL || !rows[i].value[0]) continue;
         textMeasure(&th, &tw, (char *)rows[i].label, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
         if (labelx + tw + 12 > valuex) valuex = labelx + tw + 12;
+        textMeasure(&th, &tw, (char *)rows[i].value, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+        if (tw > valuew) valuew = tw;
     }
-    if (valuex > (FOLDER_LEFT + rowsright) / 2) valuex = (FOLDER_LEFT + rowsright) / 2;
+    /* the values keep at least half the line; rows that stop short of the paper (FACE beside
+     * its figure) give the labels what short values leave */
+    cap = (FOLDER_LEFT + rowsright) / 2;
+    if (s_folderRowsRight > FOLDER_LEFT && rowsright - (valuew < 80 ? valuew : 80) - 4 > cap)
+        cap = rowsright - (valuew < 80 ? valuew : 80) - 4;
+    if (valuex > cap) valuex = cap;
 
     for (i = scroll; i < scroll + shown && i < count; i++)
     {

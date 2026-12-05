@@ -22,6 +22,9 @@ the hidden PC build with a player's pad and pointer, as Bond (MpChr=0) with no l
   f. the figure stands still facing the player; R held turns it, and a press
      on it dragged sideways turns it on, choosing nothing (owner, 2026-12-04:
      no auto-turn, a turn by controls that work everywhere: L and R, a drag);
+  g. nothing is covered (GE32 audit, 2026-12-05: the figure hid "Character: James
+     Bon..."): the rows stop at 0xFC and the figure stands right of them, at 16:9
+     and in a 4:3 window;
   e. the grid's labels (the cursor's name, "More 1/2") and the PREVIOUS tab,
      drawn after the portraits, and the FACE page's info line, drawn after the
      preview, are on clear paper: no dark boxes. A portrait or the preview that
@@ -54,8 +57,9 @@ STEPS = TO_MULTIPLAYER + [
     '38800 shot dragged', '39500 quit']
 INI = '[VR]\nFrameRate=60\nMpChr=0\nMpOutfit=0\nMpHead=0\n'
 # 640 x 360 window pixels: the preview's box, the grid's foot line and PREVIOUS tab, FACE's info line
-PREVIEW = (311, 150, 492, 358)                     # gevr_online.c LOOK_BOX_*: 0xD4..0x17A, the bottom 195 lines
-FOOT = (311, 345, 492, 360)                        # its last lines: the screen's foot
+PREVIEW = (357, 175, 484, 358)                     # gevr_online.c LOOK_BOX_*: 0xFE..0x172, the bottom 170 lines
+FOOT = (357, 345, 484, 360)                        # its last lines: the screen's foot
+ROWS_RIGHT = 80 + 0xFC * 480 / 440                 # FACE_ROWS_RIGHT: where the rows' values stop
 LABEL, MORE, PREVIOUS_TAB = (140, 316, 290, 334), (410, 316, 485, 334), (505, 255, 522, 335)
 INFO = (138, 306, 305, 336)                        # FACE's info line, on the left beside the figure
 NUMBERS = (154, 130, 166, 255)                     # where a numbered page's rows have the gap after "1."
@@ -67,6 +71,24 @@ def dark(path, box):
     px = im.load()
     w, h = im.size
     return sum(px[x, y] < 70 for x in range(w) for y in range(h)) / float(w * h)
+
+
+def at_four_three(line):
+    """a script line for a 640 x 480 window, whose paper is 360 high from y 60"""
+    p = line.split()
+    if p[1] == 'mouse':
+        p[3] = str(round((int(p[3]) * 360 / 1000 + 60) / 480 * 1000))
+    return ' '.join(p)
+
+
+def figure_left(path, top):
+    """the figure's left edge, window pixels: its dark pixels under the rows and clear of the
+    info line (window lines 290..318 and 338..358 of the paper, which starts at top)"""
+    im = Image.open(path).convert('L')
+    px = im.load()
+    ys = [top + y for y in list(range(290, 318)) + list(range(338, 358))]
+    cols = [x for x in range(200, 500) if sum(px[x, y] < 70 for y in ys) > 1]
+    return min(cols) if cols else None
 
 
 def centre_x(path, box):
@@ -116,8 +138,8 @@ def main():
           f'{dark(shots["face"], NUMBERS):.3f} dark where the numbers end')
     check('a. settled, it never bobs', 'face: preview root jumped' not in gevr,
           [l for l in gevr.splitlines() if 'root jumped' in l][:2])
-    # the box is the paper's 0xD4..0x17A: x 402 in the window's 4:3 middle (480 of 640 wide)
-    mid = 80 + (0xD4 + 0x17A) / 2 * 480 / 440
+    # the box is the paper's 0xFE..0x172: x 420 in the window's 4:3 middle (480 of 640 wide)
+    mid = 80 + (0xFE + 0x172) / 2 * 480 / 440
     xs = [centre_x(shots[n], (PREVIEW[0] - 15, PREVIEW[1], PREVIEW[2] + 15, PREVIEW[3])) for n in ('face', 'face2', 'face3')]
     check('a. the figure stands in the middle of its box', all(x is not None and abs(x - mid) < 15 for x in xs),
           f'{[round(x or 0) for x in xs]}, the box middle {mid:.0f}')
@@ -157,6 +179,19 @@ def main():
                             ('the PREVIOUS tab', 'outfits', PREVIOUS_TAB), ('FACE\'s info line', 'face3', INFO)):
         share = dark(shots[shot], box)
         check(f'e. {name} on clear paper', share < 0.15, f'{share:.3f} dark')
+    left = figure_left(shots['face'], 0)
+    check('g. the figure stands right of the rows (16:9)', left is not None and left >= ROWS_RIGHT,
+          f'its left edge at {left}, the rows end at {ROWS_RIGHT:.0f}')
+    # a 4:3 window: the paper 360 high from y 60, the same x (the pointer's rows moved with it)
+    four = Path(tempfile.mkdtemp(prefix='gevr-face43-')) / 'copy'
+    steps = [at_four_three(line) for line in TO_MULTIPLAYER + [f'18500 mouse 290 {FACE}', f'18800 mouse 291 {FACE + 1}',
+                                                       '19500 pad a 100', '21000 shot face', '21500 quit']]
+    code, log = run(build, rom, four, script(steps),
+                    {'goldeneye-vr.ini': INI, 'goldeneye.ini': '[Video]\nDefaultWidth=640\nDefaultHeight=480\nDefaultFullscreen=0\n'})
+    shot = four / 'shots' / 'face.bmp'
+    left = figure_left(shot, 60) if shot.exists() else None
+    check('g. the figure stands right of the rows (4:3)', left is not None and left >= ROWS_RIGHT,
+          f'exit {code}, its left edge at {left}; log in {four}')
     print('PASS' if not failed else f'FAIL: {", ".join(failed)} (log in {folder})')
     return 1 if failed else 0
 

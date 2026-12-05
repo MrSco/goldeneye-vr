@@ -1624,10 +1624,13 @@ static s32 onlineFolderTick(void)
     return 0;
 }
 
-/* FACE's figure: 0xD4..0x17A of the paper, the bottom 195 lines of the screen */
-#define LOOK_BOX_LEFT   0xD4
-#define LOOK_BOX_RIGHT  0x17A
-#define LOOK_BOX_HEIGHT 0xC3
+/* FACE's figure: right of its rows (which stop at 0xFC: the values fit before it), to the
+ * paper's edge, the bottom 170 lines of the screen; its scale is the box's height. Head to
+ * hips it is some 112 lines wide, so it covers neither the values nor the tabs */
+#define FACE_ROWS_RIGHT 0xFC
+#define LOOK_BOX_LEFT   0xFE
+#define LOOK_BOX_RIGHT  0x172
+#define LOOK_BOX_HEIGHT 0xAA
 /* the line-up's: the photo's box beside the rows, the figure's beside it */
 #define PHOTO_BOX_LEFT   0xA8
 #define PHOTO_BOX_TOP    0x76
@@ -1635,6 +1638,7 @@ static s32 onlineFolderTick(void)
 #define PHOTO_VIEW_LEFT  0x124
 #define PHOTO_VIEW_TOP   0x6E
 #define PHOTO_VIEW_BOTTOM 0xF6
+#define PHOTO_VIEW_RIGHT 0x17A
 #define PHOTO_HOLD_FRONT 20.0f    /* degrees from facing the player (GE32's faces them; the owner's a little off) */
 #define PHOTO_HOLD_SIDE  90.0f    /* in profile, facing left as the side photo does */
 
@@ -1669,6 +1673,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         frontLookPreviewHold(0, 0.0f);
         DL = frontLookPreviewDraw(DL, body, head, LOOK_BOX_LEFT, viGetY() - LOOK_BOX_HEIGHT, LOOK_BOX_RIGHT, viGetY());
         frontFolderInfoBefore(LOOK_BOX_LEFT - 6);   /* the info line on the left, clear of it */
+        frontFolderRowsBefore(FACE_ROWS_RIGHT);     /* and the rows: nothing under the figure */
         frontFolderUnnumbered();                    /* GE32's FACE rows have no numbers */
     }
     else if (s_sheet == ONLINE_PHOTO)
@@ -1685,7 +1690,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         gevrLookModels(onlineSeatChr(seat), VrMpOutfit[seat], 0, &body, &head);   /* the photo is the Custom head's */
         frontLookPreviewPhotos(gevrPhotoLineupLive());
         frontLookPreviewHold(1, s_photoHalf == GEVR_PHOTO_SIDE ? PHOTO_HOLD_SIDE : PHOTO_HOLD_FRONT);
-        DL = frontLookPreviewDraw(DL, body, head, PHOTO_VIEW_LEFT, PHOTO_VIEW_TOP, LOOK_BOX_RIGHT, PHOTO_VIEW_BOTTOM);
+        DL = frontLookPreviewDraw(DL, body, head, PHOTO_VIEW_LEFT, PHOTO_VIEW_TOP, PHOTO_VIEW_RIGHT, PHOTO_VIEW_BOTTOM);
         frontFolderInfoBefore(PHOTO_BOX_LEFT - 6);
         frontFolderRowsBefore(PHOTO_BOX_LEFT - 4);
         frontFolderUnnumbered();
