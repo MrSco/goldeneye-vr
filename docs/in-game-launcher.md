@@ -581,6 +581,23 @@ and options live in the game's menus. One release at the end.
        testPhotos and `test_sync.py` (Drive: newest wins, removal, joiners).
      - Not checked yet: the Apple builds (iCloud code and the picker on
        iOS/tvOS/visionOS), photos in VR on the headset.
+   - **6b line-up as GE32's (2026-12-05).** FACE's photo rows read Line up
+     (or Choose without a photo) and open LINE UP FRONT/SIDE again at any
+     time: Mark points, Size < n >, Turn < n >, Mirror (side), Photo:
+     Choose, Done. A new picture asks for its points at once, one click
+     each ("Click the mouth"): the eyes, nose and mouth; the side's ear,
+     nose tip and chin. A similarity fit (`gevrPhotoFitMarks`) places the
+     square, and the coloured crosses stay drawn. Mouse, touch and the VR
+     laser click; a pad moves a cross and places it with A; Size/Turn step
+     with left/right (held: repeats), L/R zoom, the stick or a drag moves.
+     The box shows a dark checkerboard where the picture ends; beside it a
+     still 3D preview wears the live cut (`GEVR_PHOTO_LIVE`; front at 20
+     degrees, side in profile: `frontLookPreviewHold`). Done keeps the
+     picture (`player<N>-front.jpg` / `-side.jpg`) and its fit (`.txt`,
+     with the cut's CRC) beside the cut; sync and matches still carry only
+     the 256 x 128 cut. Our targets are anthropometric (GE32's own weren't
+     readable); the oval guide and the hints stay. Tests:
+     `photo_native.c` (fit, crop, keep, reopen), `test_face_lineup.py`.
    - **6c: Photos over the match connection.** Chunked reliable
      messages when a player joins or changes them, cached per slot,
      never stored on a server. "Others' faces: Show" (default) or Hide
