@@ -61,6 +61,8 @@ extern int VrMpFunFlags, VrMpGunSize, VrMpVoiceMode;
 extern float VrMasterVolume, VrMusicVolume, VrSfxVolume, VrVoiceVolume;
 extern int netVoiceIsMuted(void);
 extern void netVoiceSetMuted(int muted);
+extern int netVoiceMuteOthers(void);
+extern void netVoiceSetMuteOthers(int muted);
 extern const char *netVoiceModeName(int mode);
 extern unsigned short get_mTrack2Vol(void);
 extern void set_mTrack2Vol(unsigned short volume);
@@ -623,6 +625,9 @@ static const char *const s_steadyNames[] = { "Off", "Low", "High" };
 static const char *const s_gunSizeNames[] = { "Normal", "Tiny", "Big" };
 static const char *const s_slotSizeNames[] = { "Small", "Normal", "Large" };
 static const int s_touch[] = { 0, 1, 2, 3, 4 };
+static const int s_talkGesture[] = { 0, 1, 2, 3 };
+static const char *const s_talkGestureNames[] = { "Off hand", "Gun hand", "Either hand", "None" };
+extern int VrTalkGesture;
 static const char *const s_touchNames[] = { "Auto", "Quest", "Quest 2", "Plus", "Pro" };
 #ifdef GEVR_PCVR
 /* PC VR: a desktop GPU takes 4x for little, and 8x, the most the eye images take
@@ -956,6 +961,17 @@ static void mpGunText(int i, char *b, int n) { snprintf(b, n, "%s", s_gunSizeNam
 /* Audio: the microphone, the volumes (5% steps), and the voice mode (the host's) */
 static int micGet(void) { return netVoiceIsMuted() != 0; }
 static void micSet(int i) { netVoiceSetMuted(i); }
+static int muteOthersGet(void) { return netVoiceMuteOthers() != 0; }
+static void muteOthersSet(int i) { netVoiceSetMuteOthers(i); }
+/* Talk (GE32's push to talk): open mic, push to talk, toggle (net_voice.c voiceTalkGate) */
+extern int VrVoiceTalk;
+static int talkGet(void) { return VrVoiceTalk < 0 || VrVoiceTalk > 2 ? 0 : VrVoiceTalk; }
+static void talkSet(int i) { VrVoiceTalk = i < 0 || i > 2 ? 0 : i; }
+static void talkText(int i, char *b, int n)
+{
+    static const char *const names[] = { "Open mic", "Push to talk", "Toggle" };
+    snprintf(b, n, "%s", names[i < 0 ? 0 : i > 2 ? 2 : i]);
+}
 static int volumePositions(void) { return 21; }
 static int musicGet(void)
 {
@@ -1066,6 +1082,9 @@ static const Row s_rows[] = {
 
     /* Gestures */
     TOGGLE(GEVR_SEC_GESTURES, "Watch gesture", VrWatchGesturePause, "Raise your watch to open it."),
+    CHOICE(GEVR_SEC_GESTURES, "Talk gesture", VrTalkGesture, s_talkGesture, s_talkGestureNames,
+           "Voice chat's Talk (Push to talk or Toggle) in a headset: hold that hand at your mouth, as a radio. "
+           "The buttons all have their jobs in play; the keyboard's T works too."),
     TOGGLE(GEVR_SEC_GESTURES, "Body slots WIP", VrBodySlots, "Holsters on your body: reach and grip to draw or put away."),
     { .label = "Slot size", .headset = 1, .tooltip = "How far from a slot your hand still reaches it.", .kind = GEVR_SET_CHOICE,
       .section = GEVR_SEC_GESTURES, .where = GEVR_SET_BOTH, .ivar = &VrBodySlotSize, .ivalues = s_three,
@@ -1361,6 +1380,15 @@ static const Row s_rows[] = {
     { .label = "Mute mic", .tooltip = "Mute your microphone; you still hear the others.", .kind = GEVR_SET_TOGGLE,
       .section = GEVR_SEC_RULES, .lsection = L(GEVR_LSEC_MP_AUDIO), .where = GEVR_SET_LAUNCHER, .def = NAN,
       .cpositions = twoPositions, .cget = micGet, .cset = micSet, .ctext = onOffText, .cdefault = -1 },
+    { .label = "Mute everyone", .tooltip = "Silence every other player's voice on this machine; they still hear you. "
+                                           "The match's pause panel has it beside the players too.", .kind = GEVR_SET_TOGGLE,
+      .section = GEVR_SEC_RULES, .lsection = L(GEVR_LSEC_MP_AUDIO), .where = GEVR_SET_LAUNCHER, .def = NAN,
+      .cpositions = twoPositions, .cget = muteOthersGet, .cset = muteOthersSet, .ctext = onOffText, .cdefault = 0 },
+    { .label = "Talk", .tooltip = "Open mic: your mic sends whenever it hears you. Push to talk: only while you hold Talk: "
+                                  "T, a pad's left stick click (rebind both in Controls), the touch screen's TALK, or in a "
+                                  "headset your off hand at your mouth (Gestures). Toggle: press Talk to start, again to stop.",
+      .kind = GEVR_SET_CHOICE, .section = GEVR_SEC_RULES, .lsection = L(GEVR_LSEC_MP_AUDIO), .where = GEVR_SET_LAUNCHER,
+      .def = NAN, .cpositions = threePositions, .cget = talkGet, .cset = talkSet, .ctext = talkText, .cdefault = 0 },
     /* Music and Sound effects here are also what the match's pause panel
      * shows (gevr_pause_widgets.h lists this section): players turn them down
      * mid-match. The Play tab has the same two settings for every game. */

@@ -31,6 +31,8 @@
 #define VOICE_RELAX_MS 15000
 
 extern int VrMicMuted;
+extern int VrVoiceTalk;   /* Options' Talk: 0 open mic, 1 push to talk, 2 toggle (vr_settings_defaults.c) */
+extern int VrMuteOthers;  /* Mute everyone: the others' voices silent here (Options > Voice, the pause panel's players) */
 extern float VrVoiceVolume;
 extern void vrSettingsSave(void);
 extern void audioVoiceIdleTick(void);
@@ -154,10 +156,14 @@ static void micNote(const int16_t *pcm, int sent) {
     }
 }
 
+static SDL_atomic_t s_heardPeak;   /* the loudest sample of the others' voices mixed in (netVoiceMix, the audio thread) */
+
 static void micStatsTick(void) {
     const uint32_t now = SDL_GetTicks();
     if (!s_micStats.since) s_micStats.since = now;
     if (now - s_micStats.since < 10000) return;
+    sysLogPrintf(LOG_NOTE, "voice: heard the others at peak %d%s", SDL_AtomicSet(&s_heardPeak, 0),
+                 VrMuteOthers ? " (Mute everyone)" : "");
     sysLogPrintf(LOG_NOTE, "voice: mic %u frames encoded, %u sent, %u queue clears, peak %d in %u ms (50 a second expected)",
                  s_micStats.taken, s_micStats.sent, s_micStats.cleared, s_micStats.peak, (unsigned)(now - s_micStats.since));
     s_micStats.since = now;
@@ -180,6 +186,59 @@ static int voiceSession(void) {
     NetState state = netGetState();
     return state == NET_STATE_HOSTING_LOBBY || state == NET_STATE_CLIENT_LOBBY ||
            state == NET_STATE_INGAME;
+}
+
+/*
+ * Talk (Options > Voice, GE32's push to talk): with Open mic the mic sends
+ * whenever it hears you, as before. With Push to talk it sends only while the
+ * Talk binding is held (input.c inputTalkTick: T, the pad's left stick click,
+ * the touch screen's TALK, a headset's hand at the mouth), and a quarter
+ * second after, so the last word is not cut. Toggle: a press turns it on, the
+ * next off. The mic stays open meanwhile (no wait to reopen it at a press);
+ * what it hears with the gate shut is thrown away, never encoded.
+ */
+#define VOICE_TALK_TAIL_MS 250
+static int s_talkHeld;          /* the binding, as input.c last said */
+static int s_talkLatched;       /* Toggle: on since the last press */
+static uint32_t s_talkUntil;    /* Push to talk: the tail after the release (0: none) */
+static int s_talkGateWas = -1;
+static unsigned s_talkSent;     /* frames sent since the gate opened */
+
+static int voiceTalkGate(void) {
+    switch (VrVoiceTalk) {
+    case 1: return s_talkHeld || (s_talkUntil && (int32_t)(s_talkUntil - SDL_GetTicks()) > 0);
+    case 2: return s_talkLatched;
+    default: return 1;
+    }
+}
+
+void netVoiceSetTalk(int held) {
+    held = held != 0;
+    if (held && !s_talkHeld && VrVoiceTalk == 2) s_talkLatched = !s_talkLatched;
+    if (!held && s_talkHeld) s_talkUntil = (SDL_GetTicks() + VOICE_TALK_TAIL_MS) | 1;
+    s_talkHeld = held;
+}
+
+/* the mic is sending by Push to talk or Toggle: the HUD's "talking" */
+int netVoiceTalking(void) {
+    return VrVoiceTalk != 0 && voiceSession() && !VrMicMuted && capture != 0 && voiceTalkGate();
+}
+
+/* a mode that needs the Talk binding, in a voice session, with a mic to send: the
+ * touch screen's TALK button shows */
+int netVoiceTalkWanted(void) {
+    return VrVoiceTalk != 0 && voiceSession() && !VrMicMuted && SDL_AtomicGet(&permission);
+}
+
+/* a test's mic (GEVR_TEST_MIC_TONE): the dummy audio driver's capture is silence, which
+ * the codec's DTX never sends; a tone in its place, and DTX off (a steady tone is no speech
+ * to it), sends every frame */
+static void voiceTestTone(int16_t *pcm) {
+    static int on = -1;
+    static uint32_t phase;
+    if (on < 0) on = SDL_getenv("GEVR_TEST_MIC_TONE") != NULL;
+    if (!on) return;
+    for (int i = 0; i < VOICE_FRAME; i++, phase++) pcm[i] = (int16_t)(8000.0 * sin(phase * (2.0 * 3.14159265358979 * 440.0 / VOICE_RATE)));
 }
 
 static void voiceCloseCapture(void) {
@@ -218,6 +277,14 @@ void netVoiceSetMuted(int muted) {
     if (muted) voiceCloseCapture();
 }
 void netVoiceToggleMuted(void) { netVoiceSetMuted(!VrMicMuted); }
+int netVoiceMuteOthers(void) { return VrMuteOthers != 0; }
+void netVoiceSetMuteOthers(int muted) {
+    muted = muted != 0;
+    if (VrMuteOthers == muted) return;
+    VrMuteOthers = muted;
+    vrSettingsSave();
+    sysLogPrintf(LOG_NOTE, "voice: %s", muted ? "everyone muted" : "everyone heard again");
+}
 void netVoicePause(void) { SDL_AtomicSet(&paused, 1); }
 void netVoiceResume(void) { SDL_AtomicSet(&paused, 0); }
 
@@ -241,6 +308,9 @@ void netVoiceReset(void) {
     capture_failed = 0;
     players_ticked = 0;
     stage_ticked = 0;
+    s_talkLatched = 0;   /* a Toggle left on ends with the session */
+    s_talkUntil = 0;
+    s_talkGateWas = -1;
 }
 
 void netVoicePlayersTick(void) { players_ticked = 1; stage_ticked = 1; }
@@ -273,7 +343,8 @@ void netVoiceTick(void) {
                 return;
             }
             opus_encoder_ctl(encoder, OPUS_SET_BITRATE(24000));
-            opus_encoder_ctl(encoder, OPUS_SET_DTX(1));
+            /* the test tone (voiceTestTone) is no speech to DTX's ear: it would send one frame in 20 */
+            opus_encoder_ctl(encoder, OPUS_SET_DTX(SDL_getenv("GEVR_TEST_MIC_TONE") ? 0 : 1));
             opus_encoder_ctl(encoder, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));
             /* Each packet also carries a coarse copy of the frame before it, so
              * one lost packet is rebuilt from the next (netVoiceReceive). Older
@@ -341,20 +412,41 @@ void netVoiceTick(void) {
                 SDL_AudioStreamClear(s_micConv);
                 s_micStats.cleared++;
             }
+            /* Push to talk / Toggle: the gate. Opening, what was waiting is old
+             * (heard before the press) and the codec starts afresh. */
+            const int gate = voiceTalkGate();
+            if (gate != s_talkGateWas) {
+                if (gate) {
+                    SDL_AudioStreamClear(s_micConv);
+                    opus_encoder_ctl(encoder, OPUS_RESET_STATE);
+                    s_talkSent = 0;
+                }
+                /* the packet number: none goes out between a talk's off and the next on */
+                if (VrVoiceTalk != 0 && s_talkGateWas >= 0) {
+                    if (gate) sysLogPrintf(LOG_NOTE, "voice: talk on (%s) at packet %u", VrVoiceTalk == 2 ? "toggle" : "push to talk", send_sequence);
+                    else sysLogPrintf(LOG_NOTE, "voice: talk off, %u frames sent, at packet %u", s_talkSent, send_sequence);
+                } else if (VrVoiceTalk != 0 && !gate) {
+                    sysLogPrintf(LOG_NOTE, "voice: talk waits for its key (%s) at packet %u", VrVoiceTalk == 2 ? "toggle" : "push to talk", send_sequence);
+                }
+                s_talkGateWas = gate;
+            }
             int16_t raw[2048];
             Uint32 got;
             while ((got = SDL_DequeueAudio(capture, raw, sizeof(raw))) > 0) {
                 micMeasure(got / sizeof(int16_t));
-                SDL_AudioStreamPut(s_micConv, raw, (int)got);
+                if (gate) SDL_AudioStreamPut(s_micConv, raw, (int)got);
             }
             for (int i = 0; i < 4 && SDL_AudioStreamAvailable(s_micConv) >= (int)(VOICE_FRAME * sizeof(int16_t)); i++) {
                 int16_t pcm[VOICE_FRAME];
                 uint8_t encoded[GEVR_VOIP_MAX_BYTES];
                 if (SDL_AudioStreamGet(s_micConv, pcm, sizeof(pcm)) != (int)sizeof(pcm)) break;
+                voiceTestTone(pcm);
                 int bytes = opus_encode(encoder, pcm, VOICE_FRAME, encoded, sizeof(encoded));
                 const int sent = bytes > 2 && bytes <= GEVR_VOIP_MAX_BYTES;
-                if (sent)
+                if (sent) {
                     netSendVoipChunk(send_sequence++, encoded, (uint16_t)bytes);
+                    s_talkSent++;
+                }
                 micNote(pcm, sent);
             }
             micStatsTick();
@@ -494,7 +586,7 @@ void netVoiceMix(int16_t *stereo, size_t frames) {
         if (!same_group) {
             netVoiceForgetSlot((uint8_t)slot);
         } else {
-            gain[slot]=VrVoiceVolume;
+            gain[slot]=VrMuteOthers ? 0.0f : VrVoiceVolume;   /* Mute everyone: still decoded, never heard */
             if (netGetState() == NET_STATE_INGAME && players_ticked && !netSlotIsSpectator(slot)) {
                 int count=getPlayerCount();
                 struct player *b=(int)slot < count ? g_playerPointers[slot] : NULL;
@@ -541,6 +633,7 @@ void netVoiceMix(int16_t *stereo, size_t frames) {
         }
         step[slot]=frames ? (gain[slot]-streams[slot].applied_gain)/(float)frames : 0;
     }
+    float heard=0;
     for (size_t i=0;i<frames;i++) {
         float l=stereo[2*i],r=stereo[2*i+1];
         for (unsigned slot=0;slot<GEVR_MAX_PLAYERS;slot++) {
@@ -549,8 +642,11 @@ void netVoiceMix(int16_t *stereo, size_t frames) {
             netSpatialSample(slot,streamSample(&streams[slot]),direction[slot],positioned[slot],&vl,&vr);
             float g=streams[slot].applied_gain+step[slot]*(float)(i+1);
             l+=vl*g;r+=vr*g;
+            if (fabsf(vl*g) > heard) heard=fabsf(vl*g);
+            if (fabsf(vr*g) > heard) heard=fabsf(vr*g);
         }
         stereo[2*i]=clampSample(l);stereo[2*i+1]=clampSample(r);
     }
+    if ((int)heard > SDL_AtomicGet(&s_heardPeak)) SDL_AtomicSet(&s_heardPeak, (int)heard);
     for(unsigned slot=0;slot<GEVR_MAX_PLAYERS;slot++) streams[slot].applied_gain=gain[slot];
 }

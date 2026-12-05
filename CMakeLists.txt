@@ -465,6 +465,7 @@ list(FILTER SRC_PORT EXCLUDE REGEX "port/src/(romdata|mod)\.c$")
 # src/game/gevr_speedrun.c added 2026-11-11 (speedrun timer).
 # src/game/gevr_ghost.c added 2026-11-11 (ghost race).
 # src/game/gevr_mpoptions.c added 2026-11-24 (the in-match Multiplayer Options folder).
+# src/game/gevr_talk.c added 2026-12-05 (push to talk's HUD "talking").
 # port/src/gevr_settings.c added 2026-11-05 (the settings table, docs/launcher-unify.md).
 # port/src/gevr_volumetric.c added 2026-11-23 (volumetric smoke & explosions, #249).
 # port/src/gevr_dlight.c, src/game/gevr_dlights.c added 2026-11-30 (dynamic lights, #386).

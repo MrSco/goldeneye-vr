@@ -881,6 +881,24 @@ and options live in the game's menus. One release at the end.
      view's watch, as before and as the N64's. The headset keeps its pause
      window. `test_pause_face.py`; `test_online_folder.py`'s Practice opens
      the window with START then A.
+   - Voice chat's Talk (Options > Voice, beside Mute mic): Open mic (the
+     default, unchanged), Push to talk (sends while Talk is held, a quarter
+     second's tail) or Toggle. The capture stays open; unsent audio is
+     dropped before the encoder. The HUD (and the VR HUD) says TALKING
+     while it sends. Ini `VoiceTalk`, synced (`test_talk_play.py`).
+   - Talk is a binding everywhere, defaults free of every other: T, a pad's
+     left stick click (Back is the panel's), the touch screen's TALK under
+     START (only while a Talk mode needs it online; movable in the layout
+     editor), and in a headset a hand held at the mouth (Gestures > Talk
+     gesture: off hand, gun hand, either, none; `TalkGesture`), since every
+     Touch button is play's; the watch's raise and it exclude each other.
+     The Siri Remote has no free button; Apple TV pads use L3. The web
+     reads the key and the touch button but has no mic yet (listen only)
+     (`test_talk_binds.py`, `pc_keybinds_native.cpp`).
+   - Mute everyone (GE32's): the other players' voices silent on this
+     machine (they still hear you), in Options > Voice and beside the
+     pause panel's players header. Ini `MuteOthers`, synced
+     (`test_mute_everyone_play.py`, `pause_ui_native.cpp`).
 
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 

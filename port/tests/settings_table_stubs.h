@@ -17,6 +17,7 @@ int VrMovementSpeed, VrSmoothTurnSpeed = 120, VrWatchFaceStatus, VrAimSteady, Vr
 int VrMotionThrowing, VrGestureGripUse, VrGestureMineGrab;
 int VrForcePull, VrBodySlots, VrBodySlotSize, VrBodySlotShow = 1;
 int VrTeleport;
+int VrVoiceTalk, VrTalkGesture, VrMuteOthers;   /* Options > Voice, Talk; a headset's Talk gesture */
 int VrWatchGesturePause, VrManualReloading, VrPerWeaponRecoil, VrNoKnockback, VrNoHitstun, VrDamageFlash;
 int VrThirdPerson, VrThirdPersonDist = 150, VrThirdPersonHeight = 20, VrThirdPersonSide = 35;
 int VrLeftHandedMode, VrSwapJoysticks, VrGunFitArmed, VrShowStats, VrGunSizeCheat, VrSpeedrunTimer, VrGhostRace;
@@ -111,6 +112,9 @@ int netActiveMovementSpeed(void) { return s_netSpeed; }
 int gevrNetConfigGet(int field) { return field >= 0 && field < 64 ? s_cfg[field] : 0; }
 int netVoiceIsMuted(void) { return s_muted; }
 void netVoiceSetMuted(int muted) { s_muted = muted; }
+static int s_muteOthers;
+int netVoiceMuteOthers(void) { return s_muteOthers; }
+void netVoiceSetMuteOthers(int muted) { s_muteOthers = muted; }
 const char *netVoiceModeName(int mode) { return mode ? "Couch" : "Proximity"; }
 unsigned short get_mTrack2Vol(void) { return s_music; }
 void set_mTrack2Vol(unsigned short v) { s_music = v; }

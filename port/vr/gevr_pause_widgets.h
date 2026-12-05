@@ -43,6 +43,7 @@ struct GevrPauseView {
     bool teams=false;       /* and with teams its Teams screen (in stereo on the HUD) */
     bool setup=false;       /* an online deathmatch: the Match tab opens the game's Multiplayer Options folder */
     bool lobby=false;       /* the pre-match lobby (docs/match-lobby.md): the window is the screen, no Resume, no scores yet */
+    bool voice=false,muteOthers=false;   /* voice chat with others: Mute everyone (GE32's) beside the players' header */
 };
 struct GevrPauseUi {
     int tab=0;
@@ -54,10 +55,11 @@ struct GevrPauseUi {
     int playerMenuSlot=-1;   /* the player whose menu (friend code, Add friend) is open */
     bool openPlayerMenu=false;
     ImVec2 codeMin{},codeMax{};   /* where the header drew the lobby code (the layout tests); zero when none */
+    ImVec2 muteMin{},muteMax{};   /* where Mute everyone is (the layout tests); zero when not shown */
 };
 /* HD textures is the Mods/Fun section's row now, and Reset sound gone with #229 (owner, 2026-11-23) */
 enum { GEVR_PAUSE_NONE,GEVR_PAUSE_RESUME,GEVR_PAUSE_LEAVE,GEVR_PAUSE_ABORT,GEVR_PAUSE_REQUEST_VOTES,GEVR_PAUSE_HORDE_RETRY,
-       GEVR_PAUSE_CHARSEL,GEVR_PAUSE_STAGESEL,GEVR_PAUSE_STAGEVOTE,GEVR_PAUSE_HANDICAP,GEVR_PAUSE_TEAMSEL,GEVR_PAUSE_HORDE_START,GEVR_PAUSE_SETUP,GEVR_PAUSE_COPY_CODE,GEVR_PAUSE_KICK_BASE=100,GEVR_PAUSE_FRIEND_BASE=200 };
+       GEVR_PAUSE_CHARSEL,GEVR_PAUSE_STAGESEL,GEVR_PAUSE_STAGEVOTE,GEVR_PAUSE_HANDICAP,GEVR_PAUSE_TEAMSEL,GEVR_PAUSE_HORDE_START,GEVR_PAUSE_SETUP,GEVR_PAUSE_COPY_CODE,GEVR_PAUSE_MUTE_OTHERS,GEVR_PAUSE_KICK_BASE=100,GEVR_PAUSE_FRIEND_BASE=200 };
 inline void gevrPauseRadarWidget(const GevrPauseRadarView& radar) {
     if(!radar.visible)return;
     auto* draw=ImGui::GetWindowDrawList();const ImVec2 origin=ImGui::GetWindowPos();
@@ -379,6 +381,16 @@ inline int gevrDrawPauseWindow(const GevrPauseView& model,GevrPauseUi& ui,ImText
             ImGui::TextColored(gold,"%s  (%d / %d, %d %s)",model.coop?"PARTY":model.lobby?"PLAYERS":"PLAYERS & SCORES",model.count,model.capacity,model.spectators,model.spectators==1?"spectator":"spectators");
         else
             ImGui::TextColored(gold,"%s  (%d / %d)",model.coop?"PARTY":model.lobby?"PLAYERS":"PLAYERS & SCORES",model.count,model.capacity);
+        ui.muteMin=ui.muteMax=ImVec2(0,0);
+        if(model.voice) {   /* Mute everyone (GE32's): the others' voices, here only; right of the header, over the table */
+            const ImGuiStyle&st=ImGui::GetStyle();
+            const float wide=ImGui::GetFrameHeight()+st.ItemInnerSpacing.x+ImGui::CalcTextSize("Mute everyone").x;
+            ImGui::SetCursorPos(ImVec2(1262-wide,276+(ImGui::GetTextLineHeight()-ImGui::GetFrameHeight())*.5f));
+            bool muted=model.muteOthers;
+            if(ImGui::Checkbox("Mute everyone##mute-others",&muted))action=GEVR_PAUSE_MUTE_OTHERS;
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("Silence the other players' voices here; they still hear you.");
+            ui.muteMin=ImGui::GetItemRectMin();ui.muteMax=ImGui::GetItemRectMax();
+        }
         ImGui::SetCursorPos(ImVec2(18,320));
         const bool kicks=model.host && !model.coop;
         const bool scores=!model.coop && !model.lobby;   /* the lobby: no match played yet */

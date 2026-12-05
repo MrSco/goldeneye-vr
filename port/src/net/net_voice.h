@@ -16,6 +16,11 @@ int netVoiceIsMuted(void);
 int netVoiceSlotSpeaking(uint8_t slot);
 void netVoiceSetMuted(int muted);
 void netVoiceToggleMuted(void);
+int netVoiceMuteOthers(void);              /* Mute everyone (GE32's): the other players' voices silent here */
+void netVoiceSetMuteOthers(int muted);
+void netVoiceSetTalk(int held);   /* the Talk binding held this frame (input.c) */
+int netVoiceTalking(void);        /* Push to talk / Toggle is sending: the HUD's indicator */
+int netVoiceTalkWanted(void);     /* a mode that needs the binding, in a voice session, with a mic */
 void netVoicePause(void);
 void netVoiceResume(void);
 void netVoiceReset(void);
