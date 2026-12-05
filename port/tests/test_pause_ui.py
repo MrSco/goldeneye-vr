@@ -70,3 +70,9 @@ extern "C" int testPauseGaugeVisibility(int open,int menu,int mode,int gameOver,
     args += ['port/vr/imgui/'+s for s in ('imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp')]
     subprocess.run(args+['-o',str(output)],cwd=root,check=True)
     subprocess.run([str(output)],cwd=root,check=True)
+# the header's code copies the invite link (v0.5.34's Copy Invite Link), not the bare code
+menu_src=(root/'port/vr/vr_pause_menu.cpp').read_text(encoding='utf-8')
+handler=menu_src[menu_src.index('if(action==GEVR_PAUSE_COPY_CODE)'):]
+handler=handler[:handler.index('if(action==GEVR_PAUSE_ABORT')]
+assert 'gevrInviteLink(netGetLobbyCode()' in handler and 'inputCopyText(link)' in handler, handler
+assert 'inputCopyText(netGetLobbyCode())' not in menu_src, 'a bare code copied'

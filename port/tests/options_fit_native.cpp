@@ -72,6 +72,8 @@ typedef unsigned Uint32;   // SDL's, in the pages' signature
 static Uint32 SDL_GetTicks() { static Uint32 t; return t += 300; }   // the update line polls each frame
 static void gevrDebugLogAsk() {}
 #define GEVR_RESUME_OPTIONS "options"
+#define GEVR_RESUME_ROM "rom"   // Options > Mods' Base ROM row (drawn, measured)
+static void vr_log(const char *, ...) {}
 static void gevrRestartTo(const char *) {}
 static bool s_testRestart = true;   // a choice only a fresh boot applies: Restart now, the bar's fullest
 static void gevrCampaignRow(Uint32, const ImVec4 &, const ImVec4 &) {}   // Options' Mods tab: the campaign

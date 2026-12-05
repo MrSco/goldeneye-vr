@@ -9,9 +9,20 @@
  * drive the same one.
  */
 
+#include <stdio.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* A lobby's invite link (v0.5.34's Copy Invite Link): the web game opens it and
+ * joins that lobby (?join=CODE, port/web/shell), so a friend joins with one click.
+ * What the host's share copies, the pause header's code and co-op's Hosting page. */
+#define GEVR_INVITE_LINK_BASE "https://play.goldeneyevr.com/?join="
+static inline void gevrInviteLink(const char *code, char *out, int size)
+{
+    snprintf(out, (size_t)size, "%s%s", GEVR_INVITE_LINK_BASE, code ? code : "");
+}
 
 typedef struct {
     char code[16];

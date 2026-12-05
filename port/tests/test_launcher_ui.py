@@ -26,3 +26,9 @@ for gone in ('gevrMultiplayerPage', 'BeginTabItem("Match")', 'BeginTabItem("Lobb
     assert gone not in launcher, gone + ': the in-game setup replaced it'
 assert 'gevrMpStartHosting();\n    gevrMpLaunch(startMatch);' in function('static void gevrMpHost(')
 assert 'extern "C" void gevrOnlineHost(void) { gevrMpHost(s_onlineStart); }' in launcher
+# Options > Mods' Base ROM: Change... restarts at Add your ROM (v0.5.34's ROM details offered it
+# with a good ROM too), and that restart opens the ROM screen though the ROM is good
+mods=launcher[launcher.index('    case GEVR_LTAB_MODS:'):]
+mods=mods[:mods.index('break;')]
+assert 'if (gevrBaseRomRow(gold, ' in mods and 'gevrRestartTo(GEVR_RESUME_ROM);' in mods, mods
+assert 'if (gevrResumeIs(GEVR_RESUME_ROM)) return true;' in function('    bool launcherWanted() {'), 'the ROM screen is skipped'
