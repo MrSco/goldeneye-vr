@@ -214,7 +214,7 @@ void gevrHouseLevelPrepare(float levelScale, int bgRooms)
         }
         s_figures = want != NULL;
     } else if (s_hasFile && !netHordeActive()) {
-        want = &s_file;
+        want = gevrHouseUsable(&s_file) ? &s_file : NULL;   /* as houseSourceOwn */
     }
     if (want) {
         char line[256];
