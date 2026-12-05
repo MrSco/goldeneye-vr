@@ -11,6 +11,7 @@ games and is refused their join):
      lets the watcher in (as the web page's Spectate did).
   3. FACE's Character row: Player 2 chosen, Character stepped: Guest2Chr saved (the
      launcher's guest table's), the seat's config handed on for their join.
+  7. Open Games pages its list (More, 16 games a page): forty games, the 33rd watched.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them. Nothing goes
 online (127.0.0.1, GEVR_TEST_LOOPBACK).
 """
@@ -167,6 +168,23 @@ def guest_character(build, rom, folder):
     return "player 2's character chosen on FACE and saved"
 
 
+def paging(build, rom, folder, lobby):
+    """7. forty open games: More pages through them, the 33rd watched from page 3"""
+    start([game(f'GAME{k:04d}') for k in range(1, 41)])
+    # rows: Servers, Hide Button Reload, a page of 16 games, More, Refresh, then the START tab:
+    # up three is More; A pages on (the cursor on the page's first game); up five is More again
+    ups = [f'{25000 + 400 * k} pad dpup 100' for k in range(3)]
+    ups2 = [f'{28000 + 400 * k} pad dpup 100' for k in range(5)]
+    lines = TO_LIST + ups + ['26500 pad a 100'] + ups2 + ['30500 pad a 100', '32000 pad start 100', '36000 quit']
+    code, log = run(build, rom, folder, script(lines), env_extra=lobby)
+    vr = own(folder, 'vr_debug.txt')
+    assert 'online: page 2 of 3' in vr and 'online: page 3 of 3' in vr, f'More did not page on (exit {code})'
+    assert 'online: watch GAME0033' in log, 'the 33rd game was not watched: ' + ' | '.join(
+        l for l in log.splitlines() if 'online: watch' in l or 'online: join' in l)
+    assert 'POST /v1/lobbies/GAME0033/joins' in FakeLobby.seen, f'no join asked for it: {FakeLobby.seen}'
+    return 'every open game reachable: More to page 3, its first game (the 33rd) watched'
+
+
 def main():
     build, rom = find_build(), find_rom()
     if not build or not rom:
@@ -190,6 +208,7 @@ def main():
         check('1', filters, build, rom, temp / 'filters', lobby)
         check('2', watch_vr_only, build, rom, temp / 'vronly', lobby)
         check('3', guest_character, build, rom, temp / 'guestchr')
+        check('7', paging, build, rom, temp / 'paging', lobby)
     finally:
         server.shutdown()
     if failed:

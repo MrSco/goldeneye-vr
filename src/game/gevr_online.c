@@ -102,6 +102,7 @@ enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_
        ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_PHOTO, ONLINE_SHEETS };
 enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST };
 #define ONLINE_ROWS 24
+#define ONLINE_PAGE 16   /* a list's items a page (Open Games, LAN Games): the rest behind More */
 
 typedef struct {
     char label[48];
@@ -123,7 +124,7 @@ enum {
     ROW_HOST_CODE, ROW_HOST_PLAYERS, ROW_HOST_MISSIONS, ROW_HOST_STOP, ROW_PLAYERNAME, ROW_PICK_PRACTICE,
     ROW_PRACTICE_CHEATS, ROW_PICK_FACE, ROW_FACE_SEAT, ROW_FACE_HEAD, ROW_FACE_OUTFIT,
     ROW_FACE_FRONT, ROW_FACE_SIDE, ROW_FACE_REMOVE, ROW_FACE_OTHERS, ROW_PHOTO_KEEP, ROW_PHOTO_CANCEL,
-    ROW_HIDEFLAT, ROW_HIDEBUTTON, ROW_FACE_CHR,
+    ROW_HIDEFLAT, ROW_HIDEBUTTON, ROW_FACE_CHR, ROW_MORE,
     ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
     ROW_CHEAT = 1700,    /* + a NET_PRACTICE_CHEATS bit's index (s_cheats) */
     ROW_SETTING = 2000,  /* + a settings table row (Voice) */
@@ -148,6 +149,9 @@ static char s_address[64];
 static s32 s_addressLen;
 static s32 s_pointerRow = -1;
 static s32 s_back[ONLINE_SHEETS];   /* the sheet PREVIOUS goes back to */
+static s32 s_page[ONLINE_SHEETS];   /* a list's page (More) */
+static s32 s_pages[ONLINE_SHEETS];  /* its pages, as onlineRows last made them */
+static s32 s_pageTop[ONLINE_SHEETS];/* the row of its page's first item */
 static s32 s_coopHere;              /* Coop Campaign's Play: this screen (couch), else online */
 static s32 s_coopChosen;            /* Play was stepped this run: kept, not guessed from the controllers */
 static s32 s_handoff;               /* the tick's answer for front.c: GEVR_MPFOLDER_* */
@@ -319,6 +323,32 @@ static void add(OnlineRow *rows, s32 *n, s32 id, const char *label, const char *
     snprintf(r->value, sizeof(r->value), "%s", value != NULL ? value : "");
     r->dim = (u8)(dim != 0);
     r->more = (u8)(more != 0);
+}
+
+/* a list of total items on the sheet: the page shown, its items first to *end (the page
+ * kept in range as the list changes); its first item's row is *n's */
+static s32 onlinePage(s32 sheet, s32 total, s32 n, s32 *end)
+{
+    const s32 pages = total > ONLINE_PAGE ? (total + ONLINE_PAGE - 1) / ONLINE_PAGE : 1;
+    s32 page = s_page[sheet];
+
+    if (page >= pages) page = pages - 1;
+    if (page < 0) page = 0;
+    s_page[sheet] = page;
+    s_pages[sheet] = pages;
+    s_pageTop[sheet] = n;
+    *end = (page + 1) * ONLINE_PAGE < total ? (page + 1) * ONLINE_PAGE : total;
+    return page * ONLINE_PAGE;
+}
+
+/* "More" after a list's page when there are more (the HEAD and OUTFIT pages' More): the next page */
+static void onlineMoreRow(OnlineRow *rows, s32 *n, s32 sheet)
+{
+    char text[16];
+
+    if (s_pages[sheet] < 2) return;
+    snprintf(text, sizeof(text), "%d/%d", (int)s_page[sheet] + 1, (int)s_pages[sheet]);
+    add(rows, n, ROW_MORE, "More", text, 0, 0);
 }
 
 /* Open Games' and LAN Games' filters, the launcher's two boxes: games with flat players
@@ -550,11 +580,12 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
         case ONLINE_LIST:
         {
             const s32 games = gevrOnlineGameCount();
+            s32 end;
 
             add(rows, &n, ROW_SERVERS, "Servers:",
                 s_serverNames[VrMpServerFilter >= 0 && VrMpServerFilter < 3 ? VrMpServerFilter : 0], 0, 0);
             onlineFilterRows(rows, &n);
-            for (i = 0; i < games && n < ONLINE_ROWS - 1; i++)
+            for (i = onlinePage(sheet, games, n, &end); i < end && n < ONLINE_ROWS - 2; i++)
             {
                 GevrOnlineGame g;
                 char value[48];
@@ -563,6 +594,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 snprintf(value, sizeof(value), "%s%d/%d %s", g.watchOnly ? "Watch only, " : "", g.players, g.maxPlayers, g.where);
                 add(rows, &n, i, g.name, value, !g.canJoin && !g.canWatch, 0);
             }
+            onlineMoreRow(rows, &n, sheet);
             add(rows, &n, ROW_REFRESH, "Refresh", NULL, 0, 0);
             *start = "WATCH";
             if (msg[0]) snprintf(info, infosize, "%s", msg);
@@ -582,9 +614,10 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
         case ONLINE_LAN:
         {
             const s32 games = gevrOnlineLanCount();
+            s32 end;
 
             onlineFilterRows(rows, &n);
-            for (i = 0; i < games && n < ONLINE_ROWS; i++)
+            for (i = onlinePage(sheet, games, n, &end); i < end && n < ONLINE_ROWS - 1; i++)
             {
                 GevrOnlineGame g;
                 char value[48];
@@ -593,6 +626,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 snprintf(value, sizeof(value), "%s%d/%d %s", g.watchOnly ? "Watch only, " : "", g.players, g.maxPlayers, g.where);
                 add(rows, &n, ROW_LANGAME + i, g.name, value, !g.canJoin && !g.canWatch, 0);
             }
+            onlineMoreRow(rows, &n, sheet);
             *start = "WATCH";
             if (msg[0]) snprintf(info, infosize, "%s", msg);
             else if (games == 0) snprintf(info, infosize, "Looking for games on your network...");
@@ -768,6 +802,7 @@ static void onlineOpenSheet(s32 sheet)
     if (sheet != s_sheet) s_back[sheet] = s_sheet;   /* PREVIOUS comes back here (Coop's Open Games: to Coop) */
     s_sheet = sheet;
     s_cursor[sheet] = 0;
+    s_page[sheet] = 0;
     s_pointerRow = -1;
     if (sheet == ONLINE_LIST) gevrOnlineListRefresh();
     if (sheet == ONLINE_ADDRESS && s_address[0] == '\0' && gevrOnlineRecentGet(0, s_address, sizeof(s_address)))
@@ -906,6 +941,13 @@ static void onlineChoose(const OnlineRow *r)
             break;
         case ROW_CANCEL: gevrOnlineCancel(); break;
         case ROW_REFRESH: gevrOnlineListRefresh(); break;
+        case ROW_MORE:
+            /* the next page, the first after the last; the cursor on its first item */
+            s_page[s_sheet] = (s_page[s_sheet] + 1) % (s_pages[s_sheet] > 1 ? s_pages[s_sheet] : 1);
+            s_cursor[s_sheet] = s_pageTop[s_sheet];
+            s_pointerRow = -1;
+            vr_log("online: page %d of %d", (int)s_page[s_sheet] + 1, (int)s_pages[s_sheet]);
+            break;
         case ROW_JOIN:
         case ROW_WATCH:
             gevrOnlineJoinCode(s_code, r->id == ROW_WATCH);
@@ -1431,6 +1473,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
                           g.note[0] ? "." : "");
         }
     }
+    if (cursor < count && rows[cursor].id == ROW_MORE) snprintf(info, sizeof(info), "A: the next page.");
     if ((s_sheet == ONLINE_LIST || s_sheet == ONLINE_LAN) && cursor < count
         && (rows[cursor].id == ROW_HIDEFLAT || rows[cursor].id == ROW_HIDEBUTTON))
         snprintf(info, sizeof(info), "%s", rows[cursor].id == ROW_HIDEFLAT ? "Only games where everyone plays in VR."
