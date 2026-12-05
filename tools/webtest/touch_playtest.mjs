@@ -7,6 +7,9 @@
 // --wasm64, with ?compat=1: the 32-bit-memory build Safari gets. Then, by touch alone
 // after the launcher's Return:
 //   - the game's own touch controls show from the start (flat_touch.cpp asks the page);
+//   - taps get through the intro to GoldenEye's logo (menu 4);
+//   - a finger put down on the logo and lifted once the logo has gone on to the file
+//     select by itself chooses nothing there: a tap chooses on its own screen;
 //   - taps get through the intro to the file select (menu 5);
 //   - a drag over a folder only moves the crosshair: still the file select;
 //   - a tap on a folder opens it: the mode select (menu 6);
@@ -102,8 +105,27 @@ try {
   await page.keyboard.press('Enter');   // the launcher's START (it goes once the launcher is in the game: step 5)
   check(await waitFor(() => lines.some((l) => l.includes("touch: a touch screen's browser, controls shown")), 30000),
     'the touch controls show without a finger first');
-  // the intro: a tap anywhere is A
-  for (let i = 0; i < 40 && menu !== 5; i++) { await tap(0.5, 0.5); await sleep(1500); }
+  // the intro: a tap anywhere is A, up to GoldenEye's logo (menu 4)
+  for (let i = 0; i < 40 && menu !== 4 && menu !== 5; i++) { await tap(0.5, 0.5); await waitFor(() => menu === 4 || menu === 5, 1500); }
+  check(menu === 4, `taps reach GoldenEye's logo (menu ${menu})`);
+  // A tap chooses on the screen it was made on (flat_touch.cpp flatTouchScreen). The logo goes
+  // on to the file select by itself (front.c interface_menu04_goldeneyelogo), and a tap made on
+  // it just then put its A (120 ms after the lift) into the file select's first frame, where
+  // the cursor starts on folder 1: it opened (this test's upright run, 3 of 3 under load). A
+  // finger put down on the logo and lifted once the file select is up chooses nothing there:
+  // no A from it (the game logs each tap's A), and still the file select.
+  if (menu === 4) {
+    const from = lines.length;
+    await page.touchscreen.touchStart(...toScreen(0.5 * W, 0.5 * H));
+    const toFiles = await waitFor(() => menu === 5, 8000);
+    await sleep(400);
+    await page.touchscreen.touchEnd();
+    await sleep(1500);
+    const chose = lines.slice(from).filter((l) => l.includes('touch: a tap chooses'));
+    check(toFiles && menu === 5 && !chose.length,
+      `a finger put down on the logo and lifted on the file select chooses nothing there (menu ${menu}${chose.length ? ', ' + chose[0] : ''})`);
+  }
+  for (let i = 0; i < 10 && menu !== 5; i++) { await tap(0.5, 0.5); await sleep(1500); }
   await shot('2-file-select');
   check(menu === 5, 'taps reach the file select');
   // a drag across the first folder: the crosshair follows, nothing is chosen
@@ -114,8 +136,10 @@ try {
   await shot('3-after-drag');
   check(menu === 5, 'a drag only moves the crosshair (still the file select)');
   // a tap on the first folder opens it
+  const tapFrom = lines.length;
   await tap(0.31, 0.59);
   check(await waitFor(() => menu === 6, 8000), 'a tap on a folder opens it (the mode select)');
+  check(lines.slice(tapFrom).some((l) => l.includes('touch: a tap chooses (screen 5)')), "and the game logs that tap's A (the logo's check above reads it)");
   await shot('4-folder');
   // the Online folder's code box (port/tests/test_online_folder.py's spots), by taps
   await gameTap(0.490, 0.780);   // Multiplayer

@@ -161,6 +161,8 @@ static int s_pointFinger = -1;
 static float s_pointX, s_pointY, s_pointOX, s_pointOY;   // pixels; where it landed
 static Uint32 s_pointTapAt;          // when the tap's A goes in (0: none due)
 static Uint32 s_pointHoldUntil;      // the spot is still reported until then
+static bool s_pointNoTap;            // the screen changed under the pointing finger: its lift chooses nothing
+static int s_screen = -1;            // the screen the game shows (flatTouchScreen)
 static const Uint32 kPointTapDelayMs = 120;   // GE32 waits 250; two of our ticks are plenty
 static const float kPointTapSlop = 18.0f;     // points: further is a drag, not a tap
 #if (defined(GEVR_MOBILE) || defined(GEVR_IOS)) && !defined(GEVR_TVOS)
@@ -397,6 +399,7 @@ static void releaseAll(void)
     s_pointFinger = -1;
     s_pointTapAt = 0;
     s_pointHoldUntil = 0;
+    s_pointNoTap = false;
 }
 
 static void fingerUp(const SDL_TouchFingerEvent &e);
@@ -501,6 +504,7 @@ static void fingerDown(const SDL_TouchFingerEvent &e)
         if (s_pointFinger >= 0 && s_pointFinger != idx) dropFinger(s_pointFinger, "a new finger on the menu");
         f.role = R_POINT;
         s_pointFinger = idx;
+        s_pointNoTap = false;
         s_pointX = s_pointOX = f.x;
         s_pointY = s_pointOY = f.y;
         s_pointTapAt = 0;
@@ -560,7 +564,7 @@ static void fingerUp(const SDL_TouchFingerEvent &e)
         s_pointFinger = -1;
         const float dx = (s_pointX - s_pointOX) / s_ptPx, dy = (s_pointY - s_pointOY) / s_ptPx;
         const Uint32 now = SDL_GetTicks();
-        if (dx * dx + dy * dy <= kPointTapSlop * kPointTapSlop) {
+        if (!s_pointNoTap && dx * dx + dy * dy <= kPointTapSlop * kPointTapSlop) {
             s_pointTapAt = now + kPointTapDelayMs;
             if (!s_pointTapAt) s_pointTapAt = 1;
         }
@@ -855,6 +859,7 @@ extern "C" unsigned flatTouchPoll(int menu, int pointMenu, float *sx, float *sy)
     if (s_pointTapAt && (Sint32)(now - s_pointTapAt) >= 0) {
         s_pointTapAt = 0;
         held |= TOUCH_FIRE;
+        sysLogPrintf(LOG_NOTE, "touch: a tap chooses (screen %d)", s_screen);
     }
     for (Finger &f : s_fingers) {
         if (!f.active || f.role != R_BUTTON) continue;
@@ -899,6 +904,34 @@ extern "C" int flatTouchMenuPointer(float *fx, float *fy)
     *fx = s_pointX / (float)s_winW;
     *fy = s_pointY / (float)s_winH;
     return 1;
+}
+
+/*
+ * The screen the game shows (input.c: the front end's menu on the title stage,
+ * else -1), each poll. A tap chooses on the screen it was made on: when the
+ * screen changes, a finger already pointing lifts without choosing, and an A
+ * still waiting for its moment (kPointTapDelayMs after the lift) is dropped.
+ * GoldenEye's logo goes on to the file select by itself (front.c
+ * interface_menu04_goldeneyelogo: 1.5 s after a press on it, 3 s after one
+ * earlier in the intro), and a tap on it just then put its A into the file
+ * select's first frame, where the cursor starts on folder 1: folder 1 opened
+ * (port/tests/test_web_touch_playtest.py).
+ */
+extern "C" void flatTouchScreen(int screen)
+{
+    static bool known;
+    if (known && screen == s_screen) return;
+    const bool changed = known;
+    known = true;
+    s_screen = screen;
+    if (!changed) return;
+    if (s_pointTapAt || s_pointFinger >= 0) {
+        sysLogPrintf(LOG_NOTE, "touch: the screen changed under a tap (%s): it chooses nothing there",
+                     s_pointFinger >= 0 ? "a finger down" : "its A waiting");
+    }
+    s_pointTapAt = 0;
+    s_pointHoldUntil = 0;
+    if (s_pointFinger >= 0) s_pointNoTap = true;
 }
 
 /* START held down long enough: open the in-game panel (once a press). */

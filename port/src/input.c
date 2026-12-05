@@ -65,6 +65,8 @@ extern int flatTouchTakeCrouch(void);
 extern int flatTouchTakePanel(void);
 extern int flatTouchTakeLookDeg(float *yaw, float *pitch);
 extern int flatTouchTalkHeld(void);
+extern void flatTouchScreen(int screen);
+extern MENU get_currentmenu(void);   /* front.c */
 #endif
 
 /*
@@ -3014,6 +3016,9 @@ s32 inputReadController(s32 idx, OSContPad *npad)
              * match lobby and the online menus, front.c): a finger points
              * and a tap chooses there, as the mouse and the VR laser do */
             const bool pointMenu = bossGetStageNum() == LEVELID_TITLE || (netIsActive() && me && me->mpmenuon);
+            /* a tap chooses on the screen it was made on (the front end's menus change
+             * by themselves too: the logo goes on to the file select) */
+            flatTouchScreen(bossGetStageNum() == LEVELID_TITLE ? (int)get_currentmenu() : -1);
             const unsigned touch = flatTouchPoll(menu, pointMenu, &tx, &ty);
             if (touch & TOUCH_FIRE) npad->button |= menu ? A_BUTTON : Z_TRIG;
             if (touch & TOUCH_AIM) npad->button |= R_TRIG;
