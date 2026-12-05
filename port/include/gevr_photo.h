@@ -112,7 +112,8 @@ static inline s16 gevrPhotoTexel(f32 u)
 
 /* the platform's picker for a picture (vr_menus.cpp): 1 opened (or answered
  * at once), 0 none here; the poll: 0 still open, 1 chosen (path: the file to
- * read), -1 none chosen or it failed */
+ * read), -1 none chosen or it failed, -2 it could not open (a browser opens it
+ * only after a click or a key on the page, not a pad's press) */
 s32 gevrPhotoPickOpen(void);
 s32 gevrPhotoPickPoll(char *path, s32 size);
 

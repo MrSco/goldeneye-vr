@@ -342,7 +342,14 @@
         }
     });
     photoInput.addEventListener('cancel', () => { window.gevrPhotoPickState = -1; });
+    // the browser opens it only soon after a click or a key on the page: a pad's press is
+    // neither, and the picker never opened, so the game waited on it for good (found in
+    // review). -2 tells the game to ask for a click.
     window.gevrOpenPhotoPicker = () => {
+        if (navigator.userActivation && !navigator.userActivation.isActive) {
+            window.gevrPhotoPickState = -2;
+            return;
+        }
         window.gevrPhotoPickState = 0;
         photoInput.value = '';
         photoInput.click();

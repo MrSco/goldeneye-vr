@@ -18,6 +18,9 @@
 //      answers late: join A, leave (a cancel), join B. They run one at a time (B's
 //      requests after A's join answered), and only B's JOINED reaches the game, naming
 //      B's code: A's late answer would have been taken for B's.
+//   f. the FACE page's photo picker (app.js gevrOpenPhotoPicker): asked with no click or
+//      key on the page (a pad's A) it opens nothing and says so at once (-2: the game asks
+//      for a click), never left waiting; asked just after one, the file chooser opens.
 // Every step: no page errors. The friends client's server is a dead address too
 // (GEVR_FRIENDS_URL), so its requests fail and throw: a caught C++ exception must not
 // end the game (the web build had none: every throw aborted it, a 429 included).
@@ -198,6 +201,25 @@ try {
     } finally {
       fake.close();
     }
+  }
+  // f
+  {
+    const { page } = await open('');
+    // puppeteer's evaluate counts as a click: the timer runs once that has worn off (5 s)
+    const chooserA = page.waitForFileChooser({ timeout: 8500 }).then(() => true, () => false);
+    const noClick = await page.evaluate(() => new Promise((r) => setTimeout(() => {
+      window.gevrOpenPhotoPicker();
+      r(window.gevrPhotoPickState);
+    }, 6500)));
+    check(noClick === -2, 'f. the photo picker asked with no click: says it could not open: ' + noClick);
+    check(!await chooserA, 'f. and opens no chooser');
+    const chooserB = page.waitForFileChooser({ timeout: 5000 });
+    await page.mouse.click(5, 5);
+    const clicked = await page.evaluate(() => { window.gevrOpenPhotoPicker(); return window.gevrPhotoPickState; });
+    const chooser = await chooserB.catch(() => null);
+    check(clicked === 0 && chooser, `f. asked after a click: the chooser opens (state ${clicked})`);
+    if (chooser) await chooser.cancel();
+    await page.close();
   }
 } catch (e) {
   check(false, 'the run: ' + (e && e.stack || e));
