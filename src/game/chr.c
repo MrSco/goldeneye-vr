@@ -2730,7 +2730,11 @@ after_position_update:
 #ifdef GEVR
     /* The snapshot draws independently. Retained native actors still need
      * death/cleanup ticks, but no second pose, attachment or hit-list build. */
-    if (gevrRagdollSuppress(chr) || gevrMrPlucked) headSwitchVisible = 0;
+    /* a figure on its own AI in the room (step 7) is on screen for the game: Bond's shots
+     * and aim look for him in the on-screen list; chrRenderProp still leaves his drawing to
+     * the room pass */
+    if (gevrMrPlucked && vr_mr_room_actor_live(gevrMrEid) && !gevrRagdollSuppress(chr)) headSwitchVisible = 1;
+    else if (gevrRagdollSuppress(chr) || gevrMrPlucked) headSwitchVisible = 0;
     else if (gevrRagdollNeedsPose(chr)) headSwitchVisible = 1;
 #endif
     if (headSwitchVisible)

@@ -12,7 +12,9 @@ living guard over the living room's floor, as a hand would. Checked:
      (an attack action, Bond's health falls): no room-only AI;
   d. the guard stays on the room's floor while he fights;
   e. put back on the table (GEVR_FIGURE_BACK), he stands where he was plucked from;
-  f. without the room, no figures: the level loads as it is.
+  f. Bond plucked and let go over the room lands in it the same way and plays there as
+     himself, and goes home when put back;
+  g. without the room, no figures: the level loads as it is.
 
 The window stays hidden and silent. Needs a PC build and the ROM.
 """
@@ -33,13 +35,19 @@ WATCH = (4.2, 2.6)   # Bond, across the room from him
 ATTACK = {8, 9, 10, 11, 12, 13, 18}   # ACT_ATTACK .. ACT_RUNPOS, ACT_SURPRISED (bondconstants.h)
 
 
-def play(build, rom, folder, figures=True, back=None, seconds=70):
+def play(build, rom, folder, figures=True, back=None, seconds=70, who=0):
     cmd, env, flags = prepare(build, rom, folder, '5000 pad start 100\n6500 pad start 100\n%d quit\n' % (seconds * 1000))
     cmd += ['--no-launcher', '--boot-stage', '34', '--house', str(ROOT / 'port/tests/house_fixture.txt')]
+    if who == -1:
+        # Bond needs his body to stand in the room: the Diorama always plays him in third
+        # person, the PC's flat third person stands in for it
+        with open(Path(folder) / 'goldeneye-vr.ini', 'a') as ini:
+            ini.write('ThirdPerson=1\n')
     if figures:
         env['GEVR_HOUSE_FIGURES'] = '1'
-        env['GEVR_FIGURE_DROP'] = f'0 {DROP[0]} {DROP[1]}'
-        env['GEVR_FIGURE_WATCH'] = f'{WATCH[0]} {WATCH[1]}'
+        env['GEVR_FIGURE_DROP'] = f'{who} {DROP[0]} {DROP[1]}'
+        if who == 0:
+            env['GEVR_FIGURE_WATCH'] = f'{WATCH[0]} {WATCH[1]}'
         if back is not None:
             env['GEVR_FIGURE_BACK'] = str(back)
     warp = Path(folder) / 'gevr_warp.txt'
@@ -53,7 +61,7 @@ def play(build, rom, folder, figures=True, back=None, seconds=70):
                 if watch and not warped:
                     warp.write_bytes(watch.group(1).encode() + b'\n')   # the game deletes it once read
                     warped = True
-                if back is not None and 'figures: guard' in text and 'back on the table' in text:
+                if back is not None and 'back on the table at' in text:
                     time.sleep(2)
                     break
                 if not figures and 'stage: loading: lvlStageLoad done' in text:
@@ -107,10 +115,20 @@ def main():
     home = re.search(r'figures: guard (\d+) back on the table at (-?\d+) (-?\d+) (-?\d+)', log)
     check('e. put back, he goes home', home is not None, home.group(0) if home else 'not back')
 
+    log = play(build, rom, temp / 'bond', back=8, who=-1, seconds=40)
+    land = re.search(r'figures: Bond 0 lands in the room at house (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) \(world .* room (\d+)\)', log)
+    placed = re.search(r'house: \d+ tiles on \d+ floors added to the stan at .*rooms (\d+)\.\.(\d+)', log)
+    check('f. Bond lands in the room', land is not None and placed is not None
+          and int(placed.group(1)) <= int(land.group(4)) <= int(placed.group(2)), land.group(0) if land else 'no landing')
+    poses = re.findall(r'figures: Bond 0 at house (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)', log)
+    check('f. and stands on its floor', bool(poses) and all(-0.1 <= float(p[0]) <= 8.1 and -0.1 <= float(p[2]) <= 4.1 for p in poses),
+          f'{len(poses)} poses')
+    check('f. put back, he goes home', re.search(r'figures: Bond 0 back on the table at', log) is not None)
+
     log = play(build, rom, temp / 'plain', figures=False, seconds=25)
-    check("f. without the figures' room, the house is life size", "for the Diorama's figures" not in log
+    check("g. without the figures' room, the house is life size", "for the Diorama's figures" not in log
           and 'house: chosen: 3 rooms on 2 floors' in log)
-    check('f. nothing is dropped', 'figures test' not in log and 'figures: guard' not in log)
+    check('g. nothing is dropped', 'figures test' not in log and 'figures: guard' not in log)
 
     if failed:
         print(f'run folder kept: {temp}')

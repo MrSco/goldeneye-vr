@@ -286,6 +286,7 @@ extern "C" int vr_mr_active(void) {
  * played over the real room, whatever the Diorama and Passthrough rows say */
 extern "C" int gevrHouseRoundLive(void);   /* gevr_house_level.c */
 extern "C" int gevrHouseLevelLoaded(void);  /* the house went into this level (--house too) */
+extern "C" void gevrHouseLevelFromPlay(const float play[3], float house[3]);
 static int mr_house_round(void) { return g_gevrStereo != 0 && gevrHouseRoundLive(); }
 
 extern "C" int vr_mr_wants_passthrough(void) {
@@ -971,9 +972,13 @@ extern "C" void vr_mr_diorama_spectator_input(float leftX, float leftY, float ri
     }
 }
 
+static bool mr_room_bond_live(void);
+
 extern "C" void vr_mr_diorama_set_focus(const float bondPos[3], float floorY,
                                         int isIndoor, float worldYawDeg) {
     bool snapped = false;
+    /* Bond plays in the room (step 7): the table keeps showing where he was plucked from */
+    if (mr_room_bond_live() && s_dioFocusValid) return;
     if (!s_dioFocusValid) {
         snapped = true;
     } else {
@@ -1098,6 +1103,21 @@ extern "C" int vr_mr_diorama_viewer_yaw(float *yawDegOut) {
     }
     if (!s_dioPlaced && s_headValid) {
         mr_place_diorama();
+    }
+    /* Bond in the room (step 7): the way the head faces, in the room's house's axes */
+    if (mr_room_bond_live() && s_headValid) {
+        float fx = 0.0f, fz = -1.0f;
+        mr_head_forward_xz(fx, fz);
+        const float a[3] = { s_headPos[0], 0.0f, s_headPos[2] };
+        const float b[3] = { s_headPos[0] + fx, 0.0f, s_headPos[2] + fz };
+        float ha[3], hb[3];
+        gevrHouseLevelFromPlay(a, ha);
+        gevrHouseLevelFromPlay(b, hb);
+        float deg = mr_atan2(-(hb[0] - ha[0]), hb[2] - ha[2]) * (180.0f / MR_PI);
+        while (deg < 0.0f)    deg += 360.0f;
+        while (deg >= 360.0f) deg -= 360.0f;
+        *yawDegOut = deg;
+        return 1;
     }
     /* Direction across the tabletop away from the viewer (head -> diorama center,
      * falling back to headset horizontal forward if leaning directly overhead). */
@@ -3190,9 +3210,20 @@ extern "C" int vr_mr_room_actor_count(void) {
     return n;
 }
 
+/* Bond held, thrown or played by the room AI here; a Bond landed in the room's house plays
+ * as himself there (step 7: playerTick, his own controls and gunfire), so not "active" */
+static bool mr_room_bond_live(void) {
+    for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
+        const GevrMrRoomActor &a = s_roomActors[i];
+        if (a.active && a.isBond)
+            return a.real && (a.state == VR_MR_ROOM_ACTOR_GROUND || a.state == VR_MR_ROOM_ACTOR_DEAD);
+    }
+    return false;
+}
+
 extern "C" int vr_mr_room_bond_active(void) {
     for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
-        if (s_roomActors[i].active && s_roomActors[i].isBond) return 1;
+        if (s_roomActors[i].active && s_roomActors[i].isBond) return mr_room_bond_live() ? 0 : 1;
     }
     return 0;
 }
