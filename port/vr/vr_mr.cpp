@@ -2414,6 +2414,10 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip, float dt) {
                 if (bestKind == 2) {
                     GevrMrRoomActor &a = s_roomActors[bestIdx];
                     a.state = VR_MR_ROOM_ACTOR_HELD;
+                    /* off the game's AI until he lands in the house again (gevr_house_figures.c
+                     * sets it back): put on a palm, he stands still there, not walking and
+                     * firing from the floor he left (review, 2026-12-05) */
+                    a.real = 0;
                     a.heldHand = h;
                     s_actorHoldAge[bestIdx] = 0.0f;
                     grabbedSlot = bestIdx;
