@@ -44,14 +44,18 @@ struct RootView: View {
             }
             .tabViewStyle(.verticalPage)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    // double tap (Series 9 / Ultra 2 and later) or a touch: Bond's watch in the game
-                    Button { link.pressWatchButton() } label: { Image(systemName: "applewatch.radiowaves.left.and.right") }
-                        .modifier(DoubleTapPresses())
-                        .disabled(!link.inGame)
+                // not on Bond's Watch: its four corners are its own (the clock presses
+                // the in-game watch there, a long press opens Settings)
+                if selection != .bond {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        // double tap (Series 9 / Ultra 2 and later) or a touch: Bond's watch in the game
+                        Button { link.pressWatchButton() } label: { Image(systemName: "applewatch.radiowaves.left.and.right") }
+                            .modifier(DoubleTapPresses())
+                            .disabled(!link.inGame)
+                    }
                 }
             }
             .sheet(isPresented: $showSettings) { SettingsView() }
@@ -64,7 +68,7 @@ struct RootView: View {
     @ViewBuilder
     private func view(for page: Page) -> some View {
         switch page {
-        case .bond: BondFaceView()
+        case .bond: BondFaceView(openSettings: { showSettings = true })
         case .radar: RadarPage()
         case .weapon: WeaponPage()
         case .objectives: ObjectivesPage()
@@ -129,7 +133,7 @@ struct SettingsView: View {
 }
 
 /// double tap (watchOS 11, Series 9 / Ultra 2 and later) presses the button
-private struct DoubleTapPresses: ViewModifier {
+struct DoubleTapPresses: ViewModifier {
     func body(content: Content) -> some View {
         if #available(watchOS 11.0, *) {
             content.handGestureShortcut(.primaryAction)

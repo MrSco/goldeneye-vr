@@ -3,7 +3,8 @@
 // In a game the arcs are your health and armor; outside one, "health" is your
 // Move ring and "armor" the watch's battery. Four corners hold the readings a
 // face's complications would. With the game's workout running it stays up,
-// dimmed, when the wrist goes down (Always On).
+// dimmed, when the wrist goes down (Always On). A touch on the clock (or a
+// double tap) presses Bond's watch in the game; a long press opens Settings.
 import SwiftUI
 import WatchKit
 
@@ -11,6 +12,7 @@ struct BondFaceView: View {
     @EnvironmentObject var link: CompanionLink
     @EnvironmentObject var workout: WorkoutManager
     @Environment(\.isLuminanceReduced) private var dim
+    var openSettings: () -> Void = {}
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: dim ? 60 : 1)) { context in
@@ -25,7 +27,10 @@ struct BondFaceView: View {
                             .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.5 : 0.8))
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
-                        clock(context.date, h: h)
+                        Button { link.pressWatchButton() } label: { clock(context.date, h: h) }
+                            .buttonStyle(.plain)
+                            .modifier(DoubleTapPresses())
+                            .disabled(!link.inGame)
                         Text(dateLine(context.date))
                             .font(.system(size: h * 0.06, weight: .medium, design: .monospaced))
                             .tracking(2)
@@ -46,6 +51,8 @@ struct BondFaceView: View {
         }
         .background(BondPalette.bezel.gradient)
         .ignoresSafeArea()
+        .contentShape(Rectangle())
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in openSettings() })
     }
 
     // ---- the arcs ----
