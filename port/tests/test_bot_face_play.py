@@ -27,10 +27,12 @@ import tempfile
 import time
 from pathlib import Path
 
+from PIL import Image
+
 from test_boot_straight import logs, run
 from test_catch_oddjob_sync import Copy, wait
 from test_online_folder import HOST, TO_PRACTICE, script
-from test_photo_sync import BLUE, RED, count, photos, put
+from test_photo_sync import BLUE, RED, photos, put
 from test_split_playtest import find_build, find_rom
 
 FACES = ('Face0Name=Red\nFace0Chr=0\nFace0Outfit=0\nFace0Head=0\n'
@@ -52,8 +54,19 @@ def strip_to_blue(t):
     return out
 
 
-def look_at(copy, slot, name, copies, tries=8, me=0):
+def face_count(path, colour):
+    """pixels near the colour, the shot's width but its edges (the warp leaves the bot off to
+    the right, outside test_photo_sync's middle half), below the radar and above the gun"""
+    im = Image.open(path).convert('RGB')
+    w, h = im.size
+    im = im.crop((w // 16, h // 6, w * 15 // 16, h * 5 // 6))
+    r0, g0, b0 = colour
+    return sum(1 for r, g, b in im.get_flattened_data() if abs(r - r0) < 70 and abs(g - g0) < 70 and abs(b - b0) < 70)
+
+
+def look_at(copy, slot, name, copies, tries=16, me=0):
     """stand REACH in front of the slot's player facing them, and shoot the window: the shots.
+    The bots keep moving: about one try in four finds the face square on, so sixteen.
     The bots fight: shot dead (the screen red, PRESS START), the copy presses START first."""
     shots = []
     seen = len(copy.log())
@@ -91,7 +104,7 @@ def main():
             failed.append(label)
 
     def colours(shots):
-        return [(count(s, RED), count(s, BLUE)) for s in shots]
+        return [(face_count(s, RED), face_count(s, BLUE)) for s in shots]
 
     # 1. offline: Practice, two bots; START, the pause window's Player tab and Select Character
     ini = ('[VR]\nFrameRate=60\nMpScenario=0\nMpBotCount=2\nMpBotDifficulty=0\nMpStage=27\nMpLength=0\n'
@@ -107,7 +120,13 @@ def main():
         picked = wait(lambda: practice.has('the host chose face 1'), 120, [practice])
         check('1. Practice: the host gives a bot the Blue face on its strip', picked)
         if picked:
-            time.sleep(4)
+            # the bots fight: the one looking can't die, or its shots are the death screen's red
+            put(practice, 'gevr_cheat.txt', 'invincible')
+            time.sleep(2)
+            # the pause window is still open after the strip's pick: B closes it (the window takes
+            # every pad button, START too); a death's respawn used to, before the looker was invincible
+            put(practice, 'gevr_script.txt', '0 pad b 100')
+            time.sleep(2)
             log = practice.log()
             bots = sorted({int(s) for s in re.findall(r'bot (\d+): in face 0', log)})
             blue = sorted({int(s) for s in re.findall(r'bot (\d+): the host chose face 1', log)})
@@ -122,7 +141,7 @@ def main():
                 own = [r if colour == RED else b for r, b in c]
                 other = [b if colour == RED else r for r, b in c]
                 check(f'1. in front of the {name} bot (slot {slot}): its colour on its face',
-                      any(o > 150 and x < 40 for o, x in zip(own, other)), f'{c}')
+                      any(o > 150 and x * 10 < o for o, x in zip(own, other)), f'{c}')
             log = practice.log()
             for slot in [s for s in (red_slot, blue[0] if blue else None) if s is not None]:
                 check(f'1. a head wears bot {slot}\'s photos ({5 + slot})', f'a head wears photos {5 + slot} (' in log)
@@ -165,13 +184,15 @@ def main():
             time.sleep(2)
             host.net('start')
             time.sleep(20)   # the match loads on both
+            put(player, 'gevr_cheat.txt', 'invincible')   # as Practice's: the bots can't kill the one looking
+            time.sleep(2)
             for slot, colour, name in ((blue, BLUE, 'blue'), (red, RED, 'red')):
                 shots = look_at(player, slot, f'player_{name}', both, me=me)
                 c = colours(shots)
                 own = [r if colour == RED else b for r, b in c]
                 other = [b if colour == RED else r for r, b in c]
                 check(f'2. the player in front of the {name} bot (slot {slot}): its colour on its face',
-                      any(o > 150 and x < 40 for o, x in zip(own, other)), f'{c}')
+                      any(o > 150 and x * 10 < o for o, x in zip(own, other)), f'{c}')
                 check(f'2. a head on the player\'s screen wears bot {slot}\'s photos ({5 + slot})',
                       f'a head wears photos {5 + slot} (another player\'s)' in player.log())
         check('2. both copies ran to the end', host.alive() and player.alive())
