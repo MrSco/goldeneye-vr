@@ -495,16 +495,18 @@ static Gfx *figuresDrawObjects(Gfx *gdl, Mtxf *view, s32 log, s32 *drawn)
  * The room pass's part for the figures' house (chr.c gevrMrRoomRender, after the figures): what
  * lies in the house's rooms beside the level, which the level's own pass never draws, through
  * the house's world laid on the real floor (playToView: vr_mr_room_space_to_view_mtx at one
- * unit a metre). The bodies with Ragdolls on, and the loose objects (owner, 2026-12-05: a guard
- * shot in the room vanished as he died; his hat and gun were not there).
+ * unit a metre). The bodies with Ragdolls on, the loose objects and the marks on its surfaces
+ * (owner, 2026-12-05: a guard shot in the room vanished as he died; his hat, his gun and his
+ * blood were not there).
  */
 Gfx *gevrHouseFiguresRoomDraw(Gfx *gdl, const f32 playToView[16])
 {
     extern Gfx *gevrRagdollRenderRoom(Gfx *gdl, const void *worldToView, int *drawn);
-    static s32 lastBodies = -1, lastObjects = -1;
+    extern Gfx *gevrHouseMarksDraw(Gfx *gdl, const Mtxf *worldToView, s32 *drawn);
+    static s32 lastBodies = -1, lastObjects = -1, lastMarks = -1;
     static u32 draws;
     Mtxf toPlay, view;
-    s32 r, c, k, bodies = 0, objects = 0;
+    s32 r, c, k, bodies = 0, objects = 0, marks = 0;
     if (!figuresWorldToPlay(&toPlay)) return gdl;
     for (r = 0; r < 4; r++)
         for (c = 0; c < 4; c++) {
@@ -515,10 +517,13 @@ Gfx *gevrHouseFiguresRoomDraw(Gfx *gdl, const f32 playToView[16])
     gdl = gevrRagdollRenderRoom(gdl, &view, &bodies);
     /* where the objects lie, every couple of seconds (one eye's draw of 240) */
     gdl = figuresDrawObjects(gdl, &view, (++draws % 240) == 0, &objects);
-    if (bodies != lastBodies || objects != lastObjects) {
+    /* the blood, bullet holes and scorches on its surfaces (gevr_house_decal.h) */
+    gdl = gevrHouseMarksDraw(gdl, &view, &marks);
+    if (bodies != lastBodies || objects != lastObjects || marks != lastMarks) {
         lastBodies = bodies;
         lastObjects = objects;
-        sysLogPrintf(LOG_NOTE, "figures' room pass: %d bodies, %d loose objects", bodies, objects);
+        lastMarks = marks;
+        sysLogPrintf(LOG_NOTE, "figures' room pass: %d bodies, %d loose objects, %d marks", bodies, objects, marks);
     }
     return gdl;
 }

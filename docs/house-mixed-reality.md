@@ -748,6 +748,14 @@ world laid on the real floor, world cm to play metres (`figuresWorldToPlay`) to 
   (`figuresDrawObjects`: its matrix through the view, `modelUpdateRelationsQuick`, then
   `sub_GAME_7F04AC20`'s two passes). It skips the furniture's stand-in boxes
   (`gevrHouseFurnitureProp`), because the real furniture is seen instead.
+- **Blood, bullet holes and scorches:** the figures' house gets the house round's surfaces for
+  shots, sprays and blasts (`houseBuildOccluders`), as rays only. It is never drawn in the
+  level, plain or see-through. Its floors and ceilings sit on the real ones, not 3 cm off, so a
+  pool does not show sunk into the carpet. A splat or pool that finds no level geometry lands
+  on them (`gevr_blood.c` to `gevrHouseMarkAt`), as in a house round. Bond's shots stop on
+  them too and leave holes (chrprop.c), so a wall is now cover there. The room pass draws the
+  marks (`gevrHouseMarksDraw`). Metres from world units now go through `gevrHousePlaceCm`
+  (600 here), not a fixed 100.
 
 `test_house_figure_effects` (PC): a guard wearing a hat is let go in the room.
 `GEVR_FIGURE_HAT` knocks his hat off the way a shot at it does. Bond, warped into the room and
@@ -756,7 +764,8 @@ of the room pass on the flat PC into a list that is thrown away, and logs what i
 Checked:
 - the body dies in a room with walls, rests on the room's floor, and is drawn;
 - the hat and gun are drawn lying on the floor;
-- the stand-in boxes are not drawn.
+- the stand-in boxes are not drawn;
+- the blood pools on the floor under the body and is drawn.
 
 **Tests:** `house_stan_native` checks the figures' scale on Bunker and Runway, including the
 "too big" refusal. `test_house_figures` covers the PC rig (`GEVR_HOUSE_FIGURES` loads the

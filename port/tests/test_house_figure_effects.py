@@ -15,7 +15,9 @@ into a list thrown away and logs what it drew (src/game/gevr_house_figures.c). C
   b. the body comes to rest on the room's floor, inside the house;
   c. and the room pass draws it there (it vanished as he died);
   d. his hat and the gun he dropped as he died lie on the room's floor, and the room pass draws
-     them there (and not the furniture's stand-in boxes: the real furniture is seen).
+     them there (and not the furniture's stand-in boxes: the real furniture is seen);
+  e. with the Blood patch, his blood pools on the room's floor under the body (the house's own
+     surfaces and marks, gevr_house_decal.h), and the room pass draws it.
 
 The window stays hidden and silent. Needs a PC build and the ROM.
 """
@@ -35,6 +37,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DROP = (1.2, 1.2)    # the living room, clear of the couch
 WATCH = (4.2, 2.6)   # Bond, across the room from him
 FIGURE_CM = 600.0    # GEVR_HOUSE_FIGURE_CM: world cm a house metre
+BLOOD_TYPE = 16      # GEVR_BLOOD_IMPACT_TYPE (src/game/gevr_blood.h)
 
 
 def face(text, watch):
@@ -137,11 +140,24 @@ def main():
     check("d. and nothing else: not the furniture's stand-in boxes", bool(objects) and max(objects) == 2,
           f'loose objects drawn {objects}')
 
+    surfaces = re.search(r"house: (\d+) surfaces for the figures' shots and marks", log)
+    check("e. the house's surfaces are there for blood to land on", surfaces is not None and int(surfaces.group(1)) > 0,
+          surfaces.group(0) if surfaces else 'none')
+    # each mark once (the log is read from both the game's log and its output)
+    blood = sorted({m[0]: tuple(float(v) for v in m[1:]) for m in
+                    re.findall(rf'house: mark (\d+) \(impact {BLOOD_TYPE}\) at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) facing',
+                               log)}.values())
+    under = rest is not None and any(abs(b[1]) < 0.01 and math.hypot(b[0] - float(rest.group(2)), b[2] - float(rest.group(4))) < 0.3
+                                     for b in blood)
+    check('e. his blood pools on the floor under the body', under, f'{len(blood)} blood marks, the first {blood[:2]}')
+    marks = [int(n) for n in re.findall(r"figures' room pass: \d+ bodies, \d+ loose objects, (\d+) marks", log)]
+    check('e. and the room pass draws it', bool(marks) and bool(blood) and max(marks) >= len(blood), f'marks drawn {marks[-3:]}')
+
     if failed:
         print(f'run folder kept: {temp}')
     else:
         shutil.rmtree(temp, ignore_errors=True)
-    print('FAIL' if failed else "PASS: a guard dead in the figures' room leaves his body, hat and gun there")
+    print('FAIL' if failed else "PASS: a guard dead in the figures' room leaves his body, hat, gun and blood there")
     return 1 if failed else 0
 
 

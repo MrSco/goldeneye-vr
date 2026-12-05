@@ -319,11 +319,40 @@ static void houseBuildOccluders(void)
     float *tris;
     s32 n = 0, i, v, loads;
     Gfx *g;
+    /* The Diorama's figures' house: only the surfaces for shots, sprays and blasts to land on.
+     * Its marks are drawn by the room pass (gevrHouseMarksDraw), and the house itself is never
+     * drawn in the level, plain or see-through: it stands beside the level, six times life size. */
+    const s32 raysOnly = !gevrHouseRoundLive() && !getenv("GEVR_HOUSE_HOLES");
     if (!h) return;
-    houseBuildSolid(h);
+    if (!raysOnly) houseBuildSolid(h);
     tris = gevrHouseOccludersMake(h, HOUSE_OCCLUDE_BUDGET, &n, &st);
     if (!tris || n <= 0) {
         free(tris);
+        return;
+    }
+    if (raysOnly) {
+        /* Its floors and ceilings on the real ones: see-through, they stand a little off so a
+         * guard's feet are not cut, but here they only take marks, and a pool 3 cm under the
+         * carpet shows sunk into it */
+        for (i = 0; i < st.surfaces && i < n; i++) {
+            f32 *t = &tris[i * 9];
+            s32 r;
+            if (fabsf(t[1] - t[4]) > 1e-4f || fabsf(t[1] - t[7]) > 1e-4f) continue;
+            for (r = 0; r < h->roomCount; r++) {
+                f32 to = t[1];
+                if (fabsf(t[1] - (h->rooms[r].floorY - GEVR_HOUSE_OCCLUDE_FLOOR_DROP)) < 1e-4f) to = h->rooms[r].floorY;
+                else if (fabsf(t[1] - (h->rooms[r].ceilY + GEVR_HOUSE_OCCLUDE_FLOOR_DROP)) < 1e-4f) to = h->rooms[r].ceilY;
+                if (to != t[1]) {
+                    t[1] = t[4] = t[7] = to;
+                    break;
+                }
+            }
+        }
+        s_occRay = tris;
+        s_occTris = n;
+        s_occShared = st.surfaces < n ? st.surfaces : n;
+        sysLogPrintf(LOG_NOTE, "house: %d surfaces for the figures' shots and marks (walls, floors, ceilings, furniture: %d)",
+                     n, st.surfaces);
         return;
     }
     loads = (n + HOUSE_OCCLUDE_TRIS_PER_LOAD - 1) / HOUSE_OCCLUDE_TRIS_PER_LOAD;
@@ -378,8 +407,9 @@ static s32 houseSurfaceHit(s32 tris, const f32 from[3], const f32 dir[3], f32 re
     if (!(len > 1e-6f)) return 0;
     gevrHouseFromWorld(pl, from, o);
     for (k = 0; k < 3; k++) d[k] = dir[k] / len;
-    /* world units are cm: t comes back in metres along the unit ray */
-    if (!gevrHouseRayTris(s_occRay, tris, o, d, reach * 0.01f, &t, normal)) return 0;
+    /* world cm to house metres (600 a metre in the figures' house): t comes back in metres
+     * along the unit ray */
+    if (!gevrHouseRayTris(s_occRay, tris, o, d, reach / gevrHousePlaceCm(pl), &t, normal)) return 0;
     for (k = 0; k < 3; k++) p[k] = o[k] + d[k] * t;
     gevrHouseToWorld(pl, p, hit);
     if (room) {
@@ -411,7 +441,8 @@ void gevrHouseMarkAt(const f32 pos[3], const f32 normal[3], f32 w, f32 h, s32 ki
     if (!pl || !s_occRay) return;
     if (kind == GEVR_HOUSE_MARK_IMPACT && (type < 0 || type >= IMPACT_TYPE_LEN)) return;
     gevrHouseFromWorld(pl, pos, p);
-    slot = gevrHouseDecalAdd(&s_decals, p, normal, w * 0.01f, h * 0.01f, RANDOMFRAC() * M_TAU_F, kind, type, rgba);
+    slot = gevrHouseDecalAdd(&s_decals, p, normal, w / gevrHousePlaceCm(pl), h / gevrHousePlaceCm(pl), RANDOMFRAC() * M_TAU_F,
+                             kind, type, rgba);
     if (slot < 0) return;
     gevrHouseDecalCorners(&s_decals.d[slot], 0.0f, c);
     if (kind == GEVR_HOUSE_MARK_IMPACT) {
@@ -507,6 +538,32 @@ static Gfx *houseDrawDecals(Gfx *gdl, const Mtxf *house)
     gDPPipeSync(gdl++);
     gSPTexture(gdl++, 0, 0, 0, G_TX_RENDERTILE, G_OFF);
     return gdl;
+}
+
+/* The figures' house's marks, for the room pass (gevr_house_figures.c): through worldToView,
+ * the house's world laid on the real floor. The marks are kept in house cm (houseDrawDecals'
+ * vertices); the figures' house has gevrHousePlaceCm world cm to the metre. */
+Gfx *gevrHouseMarksDraw(Gfx *gdl, const Mtxf *worldToView, s32 *drawn)
+{
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    const f32 s = D_800364CC > 1e-6f ? D_800364CC : 1.0f;
+    Mtxf toWorld, mf;
+    s32 r, c, k;
+    *drawn = gevrHouseDecalCount(&s_decals);
+    if (!pl || *drawn == 0) return gdl;
+    matrix_4x4_set_identity(&toWorld);
+    for (k = 0; k < 3; k++) {
+        toWorld.m[k][k] = gevrHousePlaceCm(pl) * 0.01f;
+        toWorld.m[3][k] = pl->origin[k];
+    }
+    /* row vectors: house cm -> world -> view, in the fixed-point matrix's units as houseViewMatrix */
+    for (r = 0; r < 4; r++)
+        for (c = 0; c < 4; c++) {
+            f32 sum = 0.0f;
+            for (k = 0; k < 4; k++) sum += toWorld.m[r][k] * worldToView->m[k][c];
+            mf.m[r][c] = c < 3 ? sum * s : sum;
+        }
+    return houseDrawDecals(gdl, &mf);
 }
 
 /* Drawn first, before the level: the modulate blend below writes clear over the empty eye,
@@ -887,7 +944,7 @@ void gevrHouseSetupLevel(void)
     houseSetupFurniture(pl);
     for (i = 0; i < gevrHouseLevelBreachCount(); i++)
         sysLogPrintf(LOG_NOTE, "house: breach %d on pad %d", i, s_firstPad + houseOpeningPad(gevrHouseLevelBreachOpening(i)));
-    if (gevrHouseRoundLive() || getenv("GEVR_HOUSE_HOLES")) houseBuildOccluders();
+    if (gevrHouseRoundLive() || getenv("GEVR_HOUSE_HOLES") || gevrHouseLevelFigures()) houseBuildOccluders();
     s_occBreachRevision = gevrHouseLevelBreachRevision();
     memset(s_blastTicks, 0, sizeof(s_blastTicks));
     gevrHouseSliceSetup();
