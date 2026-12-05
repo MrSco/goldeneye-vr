@@ -62,6 +62,8 @@ typedef SOCKET comp_socket;
 #include <fcntl.h>
 #include <unistd.h>
 #include <errno.h>
+#include <net/if.h>
+#include <ifaddrs.h>
 typedef int comp_socket;
 #define COMP_INVALID (-1)
 #define comp_close close
@@ -381,6 +383,61 @@ static int compIsDiscoveryAnswer(const unsigned char *buf, int n, const struct s
     return 0;
 }
 #else
+#ifndef GEVR_COMPANION_TEST_RELAY_PORT
+/* The question on each IPv4 interface that is up and multicasts. Left to the
+ * routing table, a PC with Hyper-V or a VPN adapter sends it out of one of
+ * those (or loopback) and the LAN never hears it; a Quest has one interface. */
+static void compAskEveryInterface(comp_socket s, const unsigned char *q, int n, const struct sockaddr_in *group)
+{
+    struct in_addr any;
+    int sent = 0;
+
+#ifdef _WIN32
+    INTERFACE_INFO list[32];
+    DWORD bytes = 0;
+
+    if (WSAIoctl(s, SIO_GET_INTERFACE_LIST, NULL, 0, list, sizeof(list), &bytes, NULL, NULL) == 0)
+    {
+        for (DWORD i = 0; i < bytes / sizeof(INTERFACE_INFO); i++)
+        {
+            u_long flags = list[i].iiFlags;
+            struct in_addr a = list[i].iiAddress.AddressIn.sin_addr;
+
+            if (!(flags & IFF_UP) || (flags & IFF_LOOPBACK) || !(flags & IFF_MULTICAST))
+                continue;
+            if (setsockopt(s, IPPROTO_IP, IP_MULTICAST_IF, (const char *)&a, sizeof(a)) == 0 &&
+                sendto(s, (const char *)q, n, 0, (const struct sockaddr *)group, sizeof(*group)) == n)
+                sent++;
+        }
+    }
+#else
+    struct ifaddrs *list = NULL;
+
+    if (getifaddrs(&list) == 0)
+    {
+        for (struct ifaddrs *i = list; i; i = i->ifa_next)
+        {
+            struct in_addr a;
+
+            if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET)
+                continue;
+            if (!(i->ifa_flags & IFF_UP) || (i->ifa_flags & IFF_LOOPBACK) || !(i->ifa_flags & IFF_MULTICAST))
+                continue;
+            a = ((const struct sockaddr_in *)i->ifa_addr)->sin_addr;
+            if (setsockopt(s, IPPROTO_IP, IP_MULTICAST_IF, (const char *)&a, sizeof(a)) == 0 &&
+                sendto(s, (const char *)q, n, 0, (const struct sockaddr *)group, sizeof(*group)) == n)
+                sent++;
+        }
+        freeifaddrs(list);
+    }
+#endif
+    any.s_addr = htonl(INADDR_ANY);
+    setsockopt(s, IPPROTO_IP, IP_MULTICAST_IF, (const char *)&any, sizeof(any));
+    if (!sent)   /* no list: the routing table's pick */
+        sendto(s, (const char *)q, n, 0, (const struct sockaddr *)group, sizeof(*group));
+}
+#endif
+
 /* one PTR question for _gevr-watch._udp.local, sent from our own socket */
 #define COMP_QUERY_ID 0x4757u
 static int compDiscover(comp_socket s, struct sockaddr_in *to)
@@ -410,7 +467,11 @@ static int compDiscover(comp_socket s, struct sockaddr_in *to)
     group.sin_family = AF_INET;
     group.sin_port = htons(COMP_MDNS_PORT);
     group.sin_addr.s_addr = inet_addr(COMP_MDNS_ADDR);
+#ifdef GEVR_COMPANION_TEST_RELAY_PORT
     sendto(s, (const char *)q, n, 0, (struct sockaddr *)&group, sizeof(group));
+#else
+    compAskEveryInterface(s, q, n, &group);
+#endif
     return 0;   /* the answer arrives on the socket (compIsDiscoveryAnswer) */
 }
 
