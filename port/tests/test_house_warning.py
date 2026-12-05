@@ -40,12 +40,26 @@ def click(folder, x, y):
     (Path(folder) / 'gevr_script.txt').write_bytes(f'500 point {x} {y}\n900 point {x + 2} {y + 2}\n1400 click 80\n'.encode())
 
 
-def run(build, rom, folder, warned, answer):
-    """hosts Horde, turns YOUR HOUSE on (and off and on again); answer 'yes', 'no' or None (it
-    is not asked): the log and the ini the game saved"""
+def toggles(folder):
+    return len(re.findall(r'nethook: your house (on|off)', logs(folder)))
+
+
+def toggle(game, folder):
+    """the row's toggle once, waiting for the game to take it"""
+    had = toggles(folder)
+    hook(folder, 'house')
+    end = time.time() + 20
+    while game.poll() is None and time.time() < end and toggles(folder) == had:
+        time.sleep(0.25)
+
+
+def run(build, rom, folder, warned, answer, saved_on=0):
+    """hosts Horde, turns YOUR HOUSE on (and off and on again); answer 'yes', 'no', 'quit' (the
+    game closed at the prompt), None (it is not asked) or 'none' (no toggling at all): the log
+    and the ini the game saved"""
     cmd, env, flags = prepare(build, rom, folder, '0 axis leftx 0 1\n240000 quit\n', {'gevr_net.txt': 'host horde\n'})
     (Path(folder) / 'goldeneye-vr.ini').write_text(
-        f'[VR]\nFrameRate=60\nHordeStage=34\nHordeHouse=0\nHouseWarned={warned}\n')
+        f'[VR]\nFrameRate=60\nHordeStage=34\nHordeHouse={saved_on}\nHouseWarned={warned}\n')
     cmd += ['--house', str(ROOT / 'port/tests/house_fixture.txt')]
     with open(Path(folder) / 'out.txt', 'wb') as out:
         game = subprocess.Popen(cmd, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
@@ -62,25 +76,26 @@ def run(build, rom, folder, warned, answer):
                     break
                 time.sleep(0.5)
             time.sleep(2)
-            hook(folder, 'house')
-            wait_for(game, folder, r'nethook: your house', 20)
+            if answer == 'none':
+                time.sleep(3)
+                return logs(folder), ''
+            toggle(game, folder)
             if answer:
                 buttons = wait_for(game, folder, r'house: the safety warning\'s buttons at (\d+) (\d+) and (\d+) (\d+)', 20)
-                if buttons:
+                if buttons and answer == 'quit':
+                    time.sleep(1)
+                    game.kill()   # gone at the prompt, unanswered
+                elif buttons:
                     x, y = (int(buttons.group(1)), int(buttons.group(2))) if answer == 'yes' else \
                            (int(buttons.group(3)), int(buttons.group(4)))
                     click(folder, x, y)
                     wait_for(game, folder, r'house: the safety warning (accepted|declined)', 20)
             else:
                 time.sleep(3)
-            if answer != 'no':
+            if answer in ('yes', None):
                 # off and on again: asked no more
-                hook(folder, 'house')
-                wait_for(game, folder, r'nethook: your house off', 20)
-                hook(folder, 'house')
-                end = time.time() + 20
-                while game.poll() is None and time.time() < end and logs(folder).count('nethook: your house on') < 2:
-                    time.sleep(0.25)
+                toggle(game, folder)
+                toggle(game, folder)
                 time.sleep(3)
         finally:
             game.kill()
@@ -103,19 +118,31 @@ def main():
             failed.append(name)
 
     log, ini = run(build, rom, temp / 'yes', 0, 'yes')
-    check('YOUR HOUSE on', 'nethook: your house on' in log)
+    said = re.findall(r'nethook: your house (on|off)', log)
     check('the first time, the panel asks', log.count("notice: your house's safety warning") == 1
           and 'panel: open' in log)
-    check('I understand keeps it', 'house: the safety warning accepted' in log
+    check('YOUR HOUSE stays off until it is read', said[:1] == ['off'], str(said))
+    check('I understand turns it on', 'house: the safety warning accepted; Your House on' in log
           and 'Your House off' not in log)
-    check('it is saved', re.search(r'^HouseWarned=1', ini, re.M) is not None)
-    check('turned on again, asked no more', log.count('nethook: your house on') == 2
-          and log.count("notice: your house's safety warning") == 1, str(log.count('nethook: your house on')))
+    check('it is saved', re.search(r'^HouseWarned=1', ini, re.M) is not None
+          and re.search(r'^HordeHouse=1', ini, re.M) is not None)
+    check('turned off and on again, asked no more', said == ['off', 'off', 'on']
+          and log.count("notice: your house's safety warning") == 1, str(said))
 
     log, ini = run(build, rom, temp / 'no', 0, 'no')
-    check('Not now turns YOUR HOUSE off', 'house: the safety warning declined; Your House off' in log
+    check('Not now leaves YOUR HOUSE off', 'house: the safety warning declined; Your House off' in log
           and re.search(r'^HordeHouse=0', ini, re.M) is not None)
     check('not saved as read', re.search(r'^HouseWarned=0', ini, re.M) is not None)
+
+    # gone at the prompt: nothing saved on, so the next Horde is not in the house
+    log, ini = run(build, rom, temp / 'quit', 0, 'quit')
+    check('left at the prompt, YOUR HOUSE is not saved on', 'nethook: your house on' not in log
+          and re.search(r'^HordeHouse=1', ini, re.M) is None, ''.join(re.findall(r'HordeHouse=\d', ini)))
+    # a YOUR HOUSE saved on with the warning never read (an older version's ini): Horde plays the
+    # map as it is
+    log, _ = run(build, rom, temp / 'unread', 0, 'none', saved_on=1)
+    check('saved on but never read: no house', re.search(r'horde: \d+ reachable station pads', log) is not None
+          and 'horde: in the house' not in log)
 
     log, ini = run(build, rom, temp / 'read', 1, None)
     check('read before: never asked', 'nethook: your house on' in log

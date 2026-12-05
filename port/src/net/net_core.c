@@ -343,6 +343,7 @@ extern int VrMpVoiceMode, VrMpFriendlyFire, VrMpFunFlags, VrMpGunSize, VrMpMaxPl
 extern int VrMpBotMode, VrMpBotCount, VrMpBotDifficulty;
 extern int VrCoopFastReinforcements;
 extern int VrHordeFriendlyFire, VrHordeStage, VrHordeStartWave, VrHordeHouse;
+extern int VrHouseWarned;   /* Your House's safety warning read (vr_settings_defaults.c) */
 extern unsigned long long VrMpFavStages;
 extern unsigned VrMpFavSets;
 extern void vrSettingsSave(void);
@@ -3806,7 +3807,8 @@ NetMatchConfig netMatchConfigFromSettings(void) {
     if (VrMpMode == NET_MODE_HORDE) {
         c.mode=NET_MODE_HORDE;c.difficulty=0;
         c.stage=(uint8_t)(netHordeStageValid((unsigned)VrHordeStage)?VrHordeStage:NET_HORDE_STAGE);
-        if (VrHordeHouse && gevrHouseLevelAvailable()) c.stage|=NET_STAGE_HOUSE;
+        /* a saved YOUR HOUSE counts once its safety warning was read (mpmenu.c gevrHordeHouseToggle) */
+        if (VrHordeHouse && VrHouseWarned && gevrHouseLevelAvailable()) c.stage|=NET_STAGE_HOUSE;
         c.horde_start_wave=(uint8_t)(VrHordeStartWave<1?1:VrHordeStartWave>NET_HORDE_MAX_START_WAVE?NET_HORDE_MAX_START_WAVE:VrHordeStartWave);
         c.friendly_fire=VrHordeFriendlyFire!=0;
         c.max_players=NET_COOP_MAX_PLAYERS;c.bot_mode=NET_BOT_OFF;
@@ -4576,7 +4578,7 @@ void gevrNetConfigSet(int field, int value) {
     case CFG_HORDE_STAGE: if (c.mode != NET_MODE_HORDE || value >= netHordeStageCount()) return;
         c.stage = netStage(value)->level_id | (c.stage & NET_STAGE_HOUSE); break;
     /* "Your House" (docs/house-mixed-reality.md): the map above is its theme */
-    case CFG_HORDE_HOUSE: if (c.mode != NET_MODE_HORDE || value > 1 || (value && !gevrHouseLevelAvailable())) return;
+    case CFG_HORDE_HOUSE: if (c.mode != NET_MODE_HORDE || value > 1 || (value && (!gevrHouseLevelAvailable() || !VrHouseWarned))) return;
         c.stage = (uint8_t)(netStageLevelId(c.stage) | (value ? NET_STAGE_HOUSE : 0)); break;
     case CFG_HORDE_START_WAVE:
         if (c.mode != NET_MODE_HORDE || value < 1 || value > NET_HORDE_MAX_START_WAVE) return;

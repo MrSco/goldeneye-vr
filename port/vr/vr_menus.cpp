@@ -4346,7 +4346,8 @@ extern "C" int gevrUnrankedGo(void)
  * Your House's safety warning (docs/house-mixed-reality.md, safety): the first time YOUR HOUSE
  * is turned on (the Horde lobby's row, mpmenu.c), and again after Options > Mixed reality's
  * Safety warning is turned back on. The guards run through your real rooms with the boundary
- * off; I understand keeps it on and never asks again, Not now turns it off.
+ * off; I understand turns it on and never asks again, Not now (or leaving it unanswered)
+ * leaves it off. 1: asked (YOUR HOUSE waits for the answer).
  */
 extern "C" int gevrHouseWarnAsk(void)
 {
@@ -4461,8 +4462,11 @@ extern "C" int gevrTitleNoticeDraw(void)
         const ImVec2 ua = ImGui::GetItemRectMin(), ub = ImGui::GetItemRectMax();
         if (understood) {
             VrHouseWarned = 1;
+            /* read: YOUR HOUSE on now, as the row asked */
+            if (netIsActive()) gevrNetConfigSet(CFG_HORDE_HOUSE, 1);
+            else VrHordeHouse = 1;
             vrSettingsSave();
-            vr_log("house: the safety warning accepted");
+            vr_log("house: the safety warning accepted; Your House %s", gevrNetConfigGet(CFG_HORDE_HOUSE) || VrHordeHouse ? "on" : "off");
             done = true;
         }
         ImGui::SameLine();

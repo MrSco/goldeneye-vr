@@ -572,12 +572,13 @@ extern int gevrHouseLevelAvailable(void);
 static s32 lobbyHordeHouse(void) { return netHordeActive() && gevrHouseLevelAvailable(); }
 static void rowHordeHouseValue(char *b, s32 n) { snprintf(b, n, "%s", gevrNetConfigGet(CFG_HORDE_HOUSE) ? "ON" : "OFF"); }
 extern int gevrHouseWarnAsk(void);   /* vr_menus.cpp: the safety warning, the first time it is turned on */
-/* YOUR HOUSE on or off; on, the safety warning until it is accepted (also the net hook's
- * "house", test_house_warning.py) */
+/* YOUR HOUSE on or off (also the net hook's "house", test_house_warning.py). Not yet read, the
+ * safety warning asks first and its I understand turns it on: nothing is on or saved before
+ * (review, 2026-12-05: leaving at the prompt kept it on, and the next Horde played the house) */
 void gevrHordeHouseToggle(void)
 {
+    if (!gevrNetConfigGet(CFG_HORDE_HOUSE) && gevrHouseWarnAsk()) return;
     gevrNetConfigSet(CFG_HORDE_HOUSE, !gevrNetConfigGet(CFG_HORDE_HOUSE));
-    if (gevrNetConfigGet(CFG_HORDE_HOUSE)) gevrHouseWarnAsk();
 }
 static void rowHordeHouseStep(s32 dir) { (void)dir; gevrHordeHouseToggle(); }
 static void rowHordeWaveValue(char *b, s32 n) { snprintf(b, n, "%d", gevrNetConfigGet(CFG_HORDE_START_WAVE)); }
