@@ -14,6 +14,7 @@
 #include <math.h>
 #include "gevr_house_level.h"
 #include "gevr_house_breach.h"
+#include "gevr_house_drop.h"
 #include "gevr_house_occlude.h"
 #include "gevr_house_decal.h"
 #include "gevr_static_mesh.h"
@@ -29,6 +30,8 @@
 #include "othermodemicrocode.h"
 #include "random.h"
 #include "glass.h"
+#include "propobj.h"   /* sub_GAME_7F0A1DA0, the glass shatter */
+#include "player.h"    /* get_cur_playernum */
 
 static s32 s_firstPad = -1, s_firstWay = -1, s_count;
 /* the furniture objects in the setup's prop stream, and whether they were logged */
@@ -445,13 +448,17 @@ Gfx *gevrHouseOccludeDepth(Gfx *gdl)
     return gdl;
 }
 
+static Gfx *houseDrawDrops(Gfx *gdl, const Mtxf *house);
+
 Gfx *gevrHouseOccludeDraw(Gfx *gdl)
 {
     const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    const s32 holes = vr_mr_house_holes();
     Mtxf mf;
-    if (!pl || !vr_mr_house_holes() || !houseViewMatrix(pl, &mf)) return gdl;
+    if (!pl || (!holes && !getenv("GEVR_HOUSE_DROP")) || !houseViewMatrix(pl, &mf)) return gdl;
     gSPMatrix(gdl++, osVirtualToPhysical((void *) currentPlayerGetProjectionMatrix()), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
-    return houseDrawDecals(gdl, &mf);
+    if (holes) gdl = houseDrawDecals(gdl, &mf);
+    return houseDrawDrops(gdl, &mf);
 }
 
 /* chrprop.c: the furniture boxes stand in for the real furniture as solid objects; over
@@ -480,7 +487,7 @@ static void houseWindowBreak(s32 opening)
     xa.x = (o->x1 - o->x0) / len; xa.y = 0.0f; xa.z = (o->z1 - o->z0) / len;
     ya.x = 0.0f; ya.y = 1.0f; ya.z = 0.0f;
     za.x = -xa.z; za.y = 0.0f; za.z = xa.x;
-    sub_GAME_7F0A1DA0(&pos, &xa, &ya, &za, 0.0f, len * 100.0f, 0.0f, (o->y1 - o->y0) * 100.0f, -1.0f, 1.0f);
+    sub_GAME_7F0A1DA0((f32 *)&pos, (f32 *)&xa, (f32 *)&ya, (f32 *)&za, 0.0f, len * 100.0f, 0.0f, (o->y1 - o->y0) * 100.0f, -1.0f, 1.0f);
     sysLogPrintf(LOG_NOTE, "house: a guard breaks the window (opening %d) in room %d", opening, o->room);
 }
 
@@ -734,6 +741,91 @@ static s32 houseHeadPlay(float head[3])
           && netRoundHouse() && vr_mr_head_play(play))) return 0;
     gevrHouseLevelFromPlay(play, head);   /* the same after a recentre */
     return 1;
+}
+
+/* ---- the stairs warning (gevr_house_drop.h): a glow where the real floor drops away ahead ---- */
+#define HOUSE_DROP_RADIUS 1.2f   /* edges this near the feet show (metres) */
+#define HOUSE_DROP_MAX    192
+#define HOUSE_DROP_WIDE   0.03f  /* the glow's half width either side of the edge (metres) */
+extern int VrHouseStairs;        /* vr_settings: Options > Mixed reality > Stairs warning */
+static s32 s_dropShown = -1;     /* the edge count last logged */
+static u32 s_dropFrame;
+
+/* the head the warning looks from, in house metres: the headset's in a VR house round; on the PC
+ * GEVR_HOUSE_DROP="x y z" (house metres) for the tests */
+static s32 houseDropHead(float head[3])
+{
+    const char *e = getenv("GEVR_HOUSE_DROP");
+    if (e) return sscanf(e, "%f %f %f", &head[0], &head[1], &head[2]) == 3;
+    return VrHouseStairs && houseHeadPlay(head);
+}
+
+/* After the world, with the marks: each edge within reach a strip lying on the real floor's
+ * edge, amber, brightest nearest the feet and breathing slowly so it is seen without staring */
+static Gfx *houseDrawDrops(Gfx *gdl, const Mtxf *house)
+{
+    static float seg[6 * HOUSE_DROP_MAX], depth[HOUSE_DROP_MAX];
+    const GevrHouseHeights *hf = gevrHouseLevelHeights();
+    Mtxf mf = *house;
+    Mtx *mv;
+    Vtx *v;
+    float head[3], feet, pulse;
+    s32 n, i, j, k;
+    if (!hf || !houseDropHead(head)) return gdl;
+    feet = gevrHouseHeightsFeet(hf, head);
+    if (isnan(feet)) return gdl;
+    n = gevrHouseDropEdges(hf, gevrHouseLevelHouse(), head[0], feet, head[2], HOUSE_DROP_RADIUS, seg, depth, HOUSE_DROP_MAX);
+    if ((n > 0) != (s_dropShown > 0)) {
+        sysLogPrintf(LOG_NOTE, "house: stairs warning: %d edges within %.1f m of the feet (%.2f %.2f %.2f)",
+                     n, HOUSE_DROP_RADIUS, head[0], feet, head[2]);
+        s_dropShown = n;
+    }
+    if (n <= 0) return gdl;
+    v = dynAllocateVertices(4 * n);
+    mv = dynAllocateMatrix();
+    if (!v || !mv) return gdl;
+    for (i = 0; i < 3; i++)
+        for (j = 0; j < 3; j++) mf.m[i][j] /= HOUSE_DECAL_FINE;
+    guMtxF2L(mf.m, mv);
+    s_dropFrame++;
+    pulse = 0.7f + 0.3f * sinf((f32)s_dropFrame * 0.08f);
+    for (i = 0; i < n; i++) {
+        const float *a = &seg[6 * i];
+        const float dx = a[3] - a[0], dz = a[5] - a[2], len = sqrtf(dx * dx + dz * dz);
+        const float px = len > 1e-6f ? -dz / len * HOUSE_DROP_WIDE : 0.0f, pz = len > 1e-6f ? dx / len * HOUSE_DROP_WIDE : 0.0f;
+        const float mx = 0.5f * (a[0] + a[3]) - head[0], mz = 0.5f * (a[2] + a[5]) - head[2];
+        float near = 1.0f - sqrtf(mx * mx + mz * mz) / HOUSE_DROP_RADIUS;
+        const float c[4][3] = { { a[0] - px, a[1] + 0.01f, a[2] - pz }, { a[0] + px, a[1] + 0.01f, a[2] + pz },
+                                { a[3] + px, a[4] + 0.01f, a[5] + pz }, { a[3] - px, a[4] + 0.01f, a[5] - pz } };
+        if (near < 0.0f) near = 0.0f;
+        for (j = 0; j < 4; j++) {
+            Vtx *q = &v[4 * i + j];
+            memset(q, 0, sizeof(*q));
+            for (k = 0; k < 3; k++) {
+                const float at = c[j][k] * 100.0f * HOUSE_DECAL_FINE;
+                q->v.ob[k] = (s16)(fabsf(at) < 32000.0f ? lroundf(at) : 0);
+            }
+            q->v.cn[0] = 255;
+            q->v.cn[1] = 176;
+            q->v.cn[2] = 32;
+            q->v.cn[3] = (u8)(255.0f * pulse * (0.55f + 0.45f * near));
+        }
+    }
+    gDPPipeSync(gdl++);
+    gSPMatrix(gdl++, osVirtualToPhysical(mv), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+    gSPClearGeometryMode(gdl++, G_LIGHTING | G_FOG | G_CULL_BOTH | G_TEXTURE_GEN | G_TEXTURE_GEN_LINEAR);
+    gSPSetGeometryMode(gdl++, G_SHADE | G_SHADING_SMOOTH | G_ZBUFFER);
+    gSPTexture(gdl++, 0, 0, 0, G_TX_RENDERTILE, G_OFF);
+    gDPSetCycleType(gdl++, G_CYC_1CYCLE);
+    gDPSetRenderMode(gdl++, G_RM_ZB_XLU_SURF, G_RM_ZB_XLU_SURF2);
+    gDPSetAlphaCompare(gdl++, G_AC_NONE);
+    gDPSetCombineMode(gdl++, G_CC_SHADE, G_CC_SHADE);
+    for (i = 0; i < n; i++) {
+        gSPVertex(gdl++, osVirtualToPhysical(&v[4 * i]), 4, 0);
+        gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
+    }
+    gDPPipeSync(gdl++);
+    return gdl;
 }
 
 s32 gevrHouseHeadWorld(f32 out[3])
