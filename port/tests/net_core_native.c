@@ -1705,6 +1705,22 @@ EXPORT int test_core_snd(void) {
         r.phase=NET_SND_END;CHECK(!netSndRoundRespawn(&r,7));
         r.round=0;r.phase=NET_SND_WAIT;CHECK(!netSndRoundRespawn(&r,7));
     }
+    /* a side's last member whose machine stalled through the round's first seconds (the host has not
+       seen them back yet): waited for through play's first NET_SND_BACK_MS, then counted dead */
+    {
+        NetSndState r=s;NetSndPlayer q[4];memcpy(q,p,sizeof(q));
+        for (int i=0;i<4;i++) {q[i].member=q[i].in=1;q[i].back=0;}
+        r.phase=NET_SND_END;r.ms=0;snd_to_play(&r,q);CHECK(r.phase==NET_SND_PLAY && r.ms==NET_SND_ROUND_MS);
+        q[1].in=q[3].in=0;q[1].back=q[3].back=1;
+        CHECK(!netSndStep(&r,q,4,16) && r.phase==NET_SND_PLAY);
+        CHECK(!netSndStep(&r,q,4,NET_SND_BACK_MS-16) && r.phase==NET_SND_PLAY);
+        CHECK(netSndStep(&r,q,4,16) && r.phase==NET_SND_END && r.result==NET_SND_R_DEFENDERS_DEAD);
+        /* not back after the wait: dead as before */
+        r=s;for (int i=0;i<4;i++) {q[i].in=1;q[i].back=0;}
+        r.phase=NET_SND_END;r.ms=0;snd_to_play(&r,q);netSndStep(&r,q,4,NET_SND_BACK_MS);
+        q[1].in=q[3].in=0;q[1].back=q[3].back=1;
+        CHECK(netSndStep(&r,q,4,16) && r.result==NET_SND_R_DEFENDERS_DEAD);
+    }
     /* a bad state is refused */
     NetSndState bad=s;bad.phase=NET_SND_END+1;CHECK(!netSndValid(&bad));
     bad=s;bad.phase=NET_SND_PLANTED;bad.bomb_site=NET_SND_NONE;CHECK(!netSndValid(&bad));   /* planted nowhere */

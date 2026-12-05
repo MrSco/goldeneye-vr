@@ -37,6 +37,7 @@
 #define NET_SND_BOMB_CM 150.0f      /* across: the bomb's, to defuse it */
 #define NET_SND_HIGH_CM 220.0f      /* up or down: the same floor, not the one below */
 #define NET_SND_SLACK 1.5f          /* the host's check: its copy of a player is a little behind */
+#define NET_SND_BACK_MS 5000u       /* play's first seconds: a member not seen back yet still counts alive */
 #define NET_SND_NONE 0xFF
 enum { NET_SND_ATTACK = 0, NET_SND_DEFEND = 1 };   /* the sides: red, blue */
 enum { NET_SND_WAIT, NET_SND_START, NET_SND_PLAY, NET_SND_PLANTED, NET_SND_END };
@@ -64,6 +65,9 @@ typedef struct {
     uint8_t in;               /* and alive */
     uint8_t team;
     float pos[3];
+    uint8_t back;             /* a member the host has not seen alive this round yet: their machine's
+                                 respawn is still on its way (a headset taken off, a hidden browser tab,
+                                 a slow network stalled it through the round's first seconds) */
 } NetSndPlayer;
 
 static inline void netSndClear(NetSndState *s) {
@@ -124,10 +128,12 @@ static inline int netSndStep(NetSndState *s, const NetSndPlayer *p, int n, uint3
     int members[2] = { 0, 0 }, alive[2] = { 0, 0 };
     if (!s->sites) return 0;
     if (n > 8) n = 8;
+    /* one not back yet is waited for through play's first seconds, then counted dead */
+    const int waiting = s->phase == NET_SND_PLAY && NET_SND_ROUND_MS - s->ms < NET_SND_BACK_MS;
     for (int i = 0; i < n; i++) {
         if (!p[i].member || p[i].team > 1) continue;
         members[p[i].team]++;
-        if (p[i].in) alive[p[i].team]++;
+        if (p[i].in || (p[i].back && waiting)) alive[p[i].team]++;
     }
     const int attackers_dead = members[NET_SND_ATTACK] > 0 && alive[NET_SND_ATTACK] == 0;
     const int defenders_dead = members[NET_SND_DEFEND] > 0 && alive[NET_SND_DEFEND] == 0;

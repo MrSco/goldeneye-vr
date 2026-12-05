@@ -138,6 +138,7 @@ static s32 s_seqat = -100000;
 static s32 s_said;                   /* the sites' log line, once a stage */
 static s32 s_drawn;                  /* the bomb's drawn line, once a round */
 static u16 s_seen_round[MAX_PLAYER_COUNT];   /* each owned slot's last round begun (its respawn) */
+static u16 s_alive_round[MAX_PLAYER_COUNT];  /* the host's: the last round it saw each slot alive in */
 static u16 s_blown;                  /* the round whose bomb went off here */
 
 /* the use button held: each owned slot's plant or defuse (net_snd.h netSndHoldStep) */
@@ -151,6 +152,7 @@ void gevrSndStageLoaded(void)
     s_drawn = 0;
     s_blown = 0;
     memset(s_seen_round, 0, sizeof(s_seen_round));
+    memset(s_alive_round, 0, sizeof(s_alive_round));
     memset(s_hold, 0, sizeof(s_hold));
 }
 
@@ -287,6 +289,7 @@ static void gevrSndHoldTick(s32 slot, const NetSndState *s)
 static void gevrSndHostTick(void)
 {
     NetSndPlayer p[MAX_PLAYER_COUNT];
+    const NetSndState *s = netSndState();
     s32 i;
 
     for (i = 0; i < MAX_PLAYER_COUNT; i++)
@@ -297,6 +300,8 @@ static void gevrSndHostTick(void)
 
         p[i].member = netSlotOccupied(i) && !netPlayerIsSpectator(i) && team >= 0 && pl != NULL;
         p[i].in = p[i].member && pl->prop != NULL && !pl->bonddead;
+        if (p[i].in) s_alive_round[i] = s->round;
+        p[i].back = p[i].member && !p[i].in && s_alive_round[i] != s->round;
         p[i].team = (u8)(team >= 0 ? team : 0xFF);
         p[i].pos[0] = p[i].in ? pl->prop->pos.x : 0.0f;
         p[i].pos[1] = p[i].in ? pl->prop->pos.y : 0.0f;
