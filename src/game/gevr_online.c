@@ -488,13 +488,13 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 add(rows, &n, ROW_VRONLY, "VR Players Only:", VrMpVrOnly ? "On" : "Off", 0, 0);
                 add(rows, &n, ROW_HANDONLY, "Hand Reload Only:", VrMpHandReloadOnly ? "On" : "Off", 0, 0);
                 add(rows, &n, ROW_SPECTATORS, "Spectators:", VrMpAllowSpectators ? "Allowed" : "None", 0, 0);
-                add(rows, &n, ROW_FACES, "Faces:", VrMpFaces ? "On" : "Off", 0, 0);
                 add(rows, &n, ROW_LIST, "Open Games", NULL, joining, 1);
                 add(rows, &n, ROW_CODE, "Join with a Code", NULL, joining, 1);
                 add(rows, &n, ROW_VOICE, "Voice", NULL, 0, 1);
             }
             snprintf(text, sizeof(text), "%s%s", s_typing == TYPE_NAME ? s_name : VrPlayerName, s_typing == TYPE_NAME ? "_" : "");
             add(rows, &n, ROW_NAME, "Your Name:", text, joining, 0);
+            if (!here) add(rows, &n, ROW_FACES, "Faces:", VrMpFaces ? "On" : "Off", 0, 0);   /* after: the rows above keep their places */
             if (!here && joining) add(rows, &n, ROW_CANCEL, "Cancel", NULL, 0, 0);
             *start = here ? "START" : "HOST";
             snprintf(info, infosize, "%s", msg[0] && !here ? msg
@@ -513,9 +513,10 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             snprintf(text, sizeof(text), "%d of %d", players, 4);
             add(rows, &n, ROW_HOST_PLAYERS, "Players:", text, 0, 1);
             add(rows, &n, ROW_VOICE, "Voice", NULL, 0, 1);
-            add(rows, &n, ROW_FACES, "Faces:", gevrNetConfigGet(CFG_FACES) ? "On" : "Off", 0, 0);   /* live: the room's */
             add(rows, &n, ROW_HOST_MISSIONS, "Choose the Mission", NULL, 0, 1);
             add(rows, &n, ROW_HOST_STOP, "Stop Hosting", NULL, 0, 0);
+            /* last, the rows above keep their places; live: the room's rule */
+            add(rows, &n, ROW_FACES, "Faces:", gevrNetConfigGet(CFG_FACES) ? "On" : "Off", 0, 0);
             *start = "START";
             snprintf(info, infosize, "%d/4 - %s", players,
                      code != NULL && code[0] ? "A on the code copies it - press START" : "press START");
