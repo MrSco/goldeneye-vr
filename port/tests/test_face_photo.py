@@ -28,10 +28,9 @@ from PIL import Image, ImageDraw
 
 from test_boot_straight import run
 from test_face_page import tile
-from test_online_folder import TO_MULTIPLAYER, script
+from test_online_folder import TO_FACE, script
 from test_split_playtest import find_build, find_rom
 
-FACE = 606                                         # the first page's sixth row (thousandths)
 HEAD, FRONT, SIDE, REMOVE = 448, 570, 631, 692     # FACE's rows: Head, Outfit, Front photo, Side photo, Remove
 KEEP = 448                                         # the line-up's first row
 BOX = (346, 124, 490, 268)                         # the line-up's box, 640 x 360 window pixels
@@ -39,8 +38,7 @@ INI = '[VR]\nFrameRate=60\nMpChr=0\nMpOutfit=0\nMpHead=11\n'
 
 
 def steps(picture):
-    return TO_MULTIPLAYER + [
-        f'18500 mouse 290 {FACE}', f'18800 mouse 291 {FACE + 1}', '19500 pad a 100',
+    return TO_FACE + [
         f'20500 pick {picture}', f'21000 mouse 300 {FRONT}', f'21300 mouse 301 {FRONT + 1}', '22000 pad a 100',
         '23500 shot lineup0',
         '24000 pad rightshoulder 1000', '25500 pad dpright 500', '26500 shot lineup1',
@@ -52,8 +50,7 @@ def steps(picture):
 # the same copy again, its photo kept: a picker closed with nothing chosen, a side photo, the
 # figure turned (dragged), then Remove photos and the figure turned back
 def again(side):
-    return TO_MULTIPLAYER + [
-        f'18500 mouse 290 {FACE}', f'18800 mouse 291 {FACE + 1}', '19500 pad a 100',
+    return TO_FACE + [
         '20500 pick -', f'21000 mouse 300 {SIDE}', f'21300 mouse 301 {SIDE + 1}', '22000 pad a 100',
         f'23000 pick {side}', f'23500 mouse 300 {SIDE}', f'23800 mouse 301 {SIDE + 1}', '24500 pad a 100',
         f'26000 mouse 300 {KEEP}', f'26300 mouse 301 {KEEP + 1}', '27000 pad a 100',

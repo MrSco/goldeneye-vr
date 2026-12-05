@@ -59,6 +59,7 @@ void gevrOnlineFolderOpen(void) { }
 void gevrMpFolderOpen(void) { }
 void gevrMpFolderOpenCoop(void) { }
 void gevrMpFolderOpenLocal(void) { }
+s32 gevrMpFolderFirstPage(void) { return 0; }
 void gevrMpFolderOpenHosting(void) { }
 s32 gevrMpFolderTakeHosting(void) { return 0; }
 void gevrOnlineFolderClose(void) { }
@@ -238,6 +239,8 @@ void gevrMpFolderOpenLocal(void)
     onlineFolderOpenAt(ONLINE_PICK, "multiplayer");
     s_cursor[ONLINE_PICK] = 2;
 }
+/* Multiplayer's first page up (front.c: Bond's photo on the folder beside it) */
+s32 gevrMpFolderFirstPage(void) { return s_open && s_sheet == ONLINE_PICK; }
 /* the Coop Campaign page (back from couch co-op's join page) */
 void gevrMpFolderOpenCoop(void) { onlineFolderOpenAt(ONLINE_COOP, "coop"); }
 /* Online Multiplayer (a match left, an invite, a link); Practice for a practice left */
@@ -249,6 +252,7 @@ void gevrOnlineFolderOpen(void)
     {
         s_resumeTaken = 1;
         onlineFolderOpenAt(ONLINE_PRACTICE, "practice");
+        s_back[ONLINE_PRACTICE] = ONLINE_MAIN;   /* Practice is Online's row */
         return;
     }
     s_resumeTaken = 1;
@@ -430,13 +434,12 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
     switch (sheet)
     {
         case ONLINE_PICK:
+            /* GE32's three, big and numbered beside Bond's photo (front.c frontFolderFirstPageDraw);
+             * Online holds Practice, the names and the face (they need no network) */
             add(rows, &n, ROW_PICK_COOP, "Coop Campaign", NULL, !gevrOnlineAvailable() && !onlineHasLocal(), 1);
-            add(rows, &n, ROW_PICK_ONLINE, "Online Multiplayer", NULL, !gevrOnlineAvailable(), 1);
+            add(rows, &n, ROW_PICK_ONLINE, "Online Multiplayer", NULL, 0, 1);
             add(rows, &n, ROW_PICK_LOCAL, "Local Multiplayer", NULL, !onlineHasLocal() || onlineLocalDevices() < 2, 0);
-            add(rows, &n, ROW_PICK_NAMES, "Names", NULL, 0, 1);
-            add(rows, &n, ROW_PICK_PRACTICE, "Practice", NULL, 0, 1);
-            add(rows, &n, ROW_PICK_FACE, "Face:", onlineFaceSummary(0, text, sizeof(text)), 0, 1);
-            /* the info line: the row under the cursor's (onlinePickInfo) */
+            /* the info line: the row under the cursor's (gevrOnlineFolderDraw) */
             break;
         case ONLINE_COOP:
         {
@@ -595,20 +598,32 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                                                              : "The name others see online.");
             break;
         case ONLINE_MAIN:
-            add(rows, &n, ROW_QUICKPLAY, "Quick Play", NULL, joining, 0);
-            add(rows, &n, ROW_HOST, "Host a Game", NULL, joining, 1);
-            add(rows, &n, ROW_LIST, "Open Games", NULL, joining, 1);
-            add(rows, &n, ROW_CODE, "Join with a Code", NULL, joining, 1);
+        {
+            /* GE32's Online page: the online rows, then Practice, Name and Face; no network
+             * here dims the online rows only */
+            const s32 off = joining || !gevrOnlineAvailable();
+
+            add(rows, &n, ROW_QUICKPLAY, "Quick Play", NULL, off, 0);
+            add(rows, &n, ROW_HOST, "Host a Game", NULL, off, 1);
+            add(rows, &n, ROW_LIST, "Open Games", NULL, off, 1);
+            add(rows, &n, ROW_CODE, "Join with a Code", NULL, off, 1);
+            add(rows, &n, ROW_PICK_PRACTICE, "Practice", NULL, 0, 1);
+            snprintf(text, sizeof(text), "%s%s", s_typing == TYPE_NAME ? s_name : VrPlayerName[0] ? VrPlayerName : "Player",
+                     s_typing == TYPE_NAME ? "_" : "");
+            /* a flat game's Name opens the names page (players 2 to 4's too); a headset types it here */
+            if (onlineHasLocal()) add(rows, &n, ROW_PICK_NAMES, "Name:", text, 0, 1);
+            else add(rows, &n, ROW_NAME, "Name:", text, joining, 0);
+            add(rows, &n, ROW_PICK_FACE, "Face:", onlineFaceSummary(0, text, sizeof(text)), 0, 1);
 #ifndef GEVR_WEB
-            add(rows, &n, ROW_LAN, "LAN Games", NULL, joining, 1);
-            add(rows, &n, ROW_ADDRESS, "Join by Address", NULL, joining, 1);
+            add(rows, &n, ROW_LAN, "LAN Games", NULL, off, 1);
+            add(rows, &n, ROW_ADDRESS, "Join by Address", NULL, off, 1);
 #endif
-            snprintf(text, sizeof(text), "%s%s", s_typing == TYPE_NAME ? s_name : VrPlayerName, s_typing == TYPE_NAME ? "_" : "");
-            add(rows, &n, ROW_NAME, "Your Name:", text, joining, 0);
             add(rows, &n, ROW_VOICE, "Voice", NULL, 0, 1);
             if (joining) add(rows, &n, ROW_CANCEL, "Cancel", NULL, 0, 0);
-            snprintf(info, infosize, "%s", msg[0] ? msg : "Play online, or host a game for others.");
+            snprintf(info, infosize, "%s", msg[0] ? msg : gevrOnlineAvailable() ? "Play online, or host a game for others."
+                                                                                : "Offline: Practice, your name and face.");
             break;
+        }
         case ONLINE_HOST:
             add(rows, &n, ROW_MODE, "Mode:", s_modeNames[VrMpMode >= 0 && VrMpMode < 3 ? VrMpMode : 0], onlineHackCampaign(), 0);
             add(rows, &n, ROW_WHO, "Who Can Join:", s_whoNames[VrMpVisibility >= 0 && VrMpVisibility < 3 ? VrMpVisibility : 0], 0, 0);
@@ -1578,14 +1593,21 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
 
         snprintf(info, sizeof(info), "%s",
                  id == ROW_PICK_COOP   ? "The missions, together: on this screen or online."
-                 : id == ROW_PICK_ONLINE ? "Play over the internet, or host a game."
-                 : id == ROW_PICK_NAMES  ? (onlineHasLocal() ? "Your name, and players 2 to 4's on this screen."
-                                                             : "Your name, as others see it.")
-                 : id == ROW_PICK_PRACTICE ? "Against bots, on this screen."
-                 : id == ROW_PICK_FACE     ? "An outfit and a head over your character."
+                 : id == ROW_PICK_ONLINE ? "Play over the internet; Practice, your name and face."
                  : !onlineHasLocal()     ? "Local Multiplayer needs a flat screen."
                  : rows[cursor].dim      ? "Local Multiplayer needs a second controller."
                                          : "Against each other, on this screen.");
+    }
+    if (s_sheet == ONLINE_MAIN && cursor < count && !gevrOnlineMessage()[0] && !s_typing)
+    {
+        /* Online's offline rows (the first page had them): what each is */
+        const s32 id = rows[cursor].id;
+
+        if (id == ROW_PICK_NAMES || id == ROW_NAME)
+            snprintf(info, sizeof(info), "%s", onlineHasLocal() ? "Your name, and players 2 to 4's on this screen."
+                                                                : "Your name, as others see it.");
+        else if (id == ROW_PICK_PRACTICE) snprintf(info, sizeof(info), "Against bots, on this screen.");
+        else if (id == ROW_PICK_FACE) snprintf(info, sizeof(info), "An outfit and a head over your character.");
     }
     {
         /* what the line says, once a change (a test reads the keys it names: test_folder_hints.py) */
@@ -1597,7 +1619,16 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
             vr_log("folder: info \"%s\"", info);
         }
     }
-    /* the first page is the folder's own (Multiplayer's), a sub-page has its title */
+    /* the first page is the folder's own (Multiplayer's): GE32's three big rows beside
+     * Bond's photo, as the mode select's; a sub-page has its title */
+    if (s_sheet == ONLINE_PICK)
+    {
+        static s32 s_pickLogged;
+
+        if (s_pickLogged != count) vr_log("folder: first page, %d rows", (int)count);   /* test_mp_first_page.py */
+        s_pickLogged = count;
+        return frontFolderFirstPageDraw(DL, shown, count, cursor, info);
+    }
     return frontFolderOptionsDraw(DL, titles[s_sheet], shown, count, cursor, start,
                                   (s_sheet == ONLINE_HOST || (s_sheet == ONLINE_COOP && !s_coopHere)) && gevrOnlineJoining(), info);
 }

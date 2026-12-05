@@ -23,15 +23,14 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from test_boot_straight import run
-from test_face_photo import FACE, HEAD_BOX, blue, head_count, red
+from test_face_photo import HEAD_BOX, blue, head_count, red
 from test_oddjob_hats_play import bean_files
-from test_online_folder import TO_MULTIPLAYER, script
+from test_online_folder import TO_FACE, script
 from test_split_playtest import find_build, find_rom
 
 INI = '[VR]\nFrameRate=60\nMpChr=0\nMpOutfit=0\nMpHead=0\n'
 
-STEPS = TO_MULTIPLAYER + [
-    f'18500 mouse 290 {FACE}', f'18800 mouse 291 {FACE + 1}', '19500 pad a 100',
+STEPS = TO_FACE + [
     '21500 shot front',
     # a press on the figure dragged right 78 thousandths of the window: about 90 degrees (test_face_photo)
     '22000 mouse 650 550', '22300 mouse 651 551', '22500 click 1300', '22800 mouse 690 551', '23100 mouse 729 551',

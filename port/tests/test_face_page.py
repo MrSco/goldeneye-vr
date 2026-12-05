@@ -38,12 +38,12 @@ from pathlib import Path
 from PIL import Image
 
 from test_boot_straight import run
-from test_online_folder import TO_MULTIPLAYER, script
+from test_online_folder import TO_FACE, script
 from test_split_playtest import find_build, find_rom
 
-FACE, HEAD, OUTFIT = 606, 448, 509   # the first page's sixth row; FACE's second and third (thousandths)
-STEPS = TO_MULTIPLAYER + [
-    f'18500 mouse 290 {FACE}', f'18800 mouse 291 {FACE + 1}', '19500 pad a 100', '20200 shot face0', '21000 shot face',
+HEAD, OUTFIT = 448, 509   # FACE's second and third rows (thousandths); FACE is Online's seventh (TO_FACE)
+STEPS = TO_FACE + [
+    '20200 shot face0', '21000 shot face',
     f'21500 mouse 300 {HEAD}', f'21800 mouse 301 {HEAD + 1}', '22500 pad a 100', '24000 shot heads',
     '24500 pad dpright 100', '25000 pad dpright 100', '25500 pad dpdown 100', '26500 shot heads2',
     '27000 pad a 100', '28500 shot face2', f'29000 mouse 300 {OUTFIT}', f'29300 mouse 301 {OUTFIT + 1}',

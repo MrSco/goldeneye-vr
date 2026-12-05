@@ -449,6 +449,9 @@ Gfx *frontScenarioSelectDraw(Gfx *DL, s32 slot, const char *const *names, const 
  * title NULL: the folder's first page */
 Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *rows, s32 count, s32 cursor,
                             const char *start, s32 startdim, const char *info);
+/* Multiplayer's first page: up to three big numbered rows, the mode select's, beside
+ * Bond's photo (GE32's Coop Campaign, Online and Local Multiplayer) */
+Gfx *frontFolderFirstPageDraw(Gfx *DL, const FrontOptionRow *rows, s32 count, s32 cursor, const char *info);
 /* the next page's info line on the left, ending at right, in up to two lines (the FACE
  * page's figure stands where it goes) */
 void frontFolderInfoBefore(s32 right);

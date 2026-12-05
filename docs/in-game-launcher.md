@@ -678,6 +678,23 @@ and options live in the game's menus. One release at the end.
      line-up keep their lines for the photo work. The game's own screens'
      footers ("A:OK  B:BACK") stay: they are the buttons a click or tap
      presses. `test_folder_hints.py`.
+   - **Multiplayer's first page is GE32's** (gevr_online.c ONLINE_PICK, drawn
+     by `front.c` frontFolderFirstPageDraw). It has three big numbered rows:
+     1. Coop Campaign, 2. Online Multiplayer, 3. Local Multiplayer. They use
+     the mode select's font, numbers and band, under the folder's
+     paper-clipped Bond photo (the wallet's SW_PHOTOBOND, the file's own
+     Bond, as the mode select shows it). The rows sit 0x1C apart from 0xCC,
+     where the mode select has 0x20 from 0xDC, so the info line keeps the
+     folder's foot. Local is dim with one controller ("needs a second
+     controller"). Practice, Name and Face moved to Online, after its
+     online rows, as GE32's Online page: Quick Play, Host a Game, Open
+     Games, Join with a Code, Practice, Name, Face, then LAN Games, Join by
+     Address, Voice. Name opens the Names page on a flat screen (players
+     2 to 4's too); a headset types it in place. Online always opens, and
+     with no network only its online rows are dim. A practice left comes
+     back to Practice, with PREVIOUS going to Online.
+     `test_mp_first_page.py`; the other tests reach Practice, Names and
+     FACE through Online (`test_online_folder.py` to_online_row).
 
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 
