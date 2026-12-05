@@ -702,6 +702,21 @@ and options live in the game's menus. One release at the end.
      `test_env`) so the play tests drive a match from its first frame. Test:
      `test_press_start.py` (the stick held moves nothing, START lets go once,
      then it walks; no bot waits; a shot of the prompt).
+   - **K1, the dead watch** (GE32's: whoever waits spectates): a player out of
+     the round (`bondview2.c` gevrSlotOut: Search and destroy's dead till the
+     next round, You Only Live Twice's out of lives) and a late joiner waiting
+     for the next round get the whole spectator suite once the fall's fade is
+     done: the Diorama first, the players with the spectator's keys, pad and
+     Touch buttons, their eyes and back, the death screen's black and its green
+     PRESS START gone (`net_core.c` gevrLocalWatches, `gevr_spectator.c`,
+     `net_player_sync.c` netSpectatorFrame). In a team game the out follow their
+     own side only and their Diorama hides the other side's figures and names
+     (netCanFollow, netSpectatorHides); their own body rides along unseen here
+     and stays where it fell on other machines. Flat and headset (stereo stays
+     on for the Diorama while dead). docs/spectator.md has it. Test:
+     `test_spectate_out.py` (S&D: the side shown and hidden, steps through
+     teammates only, their eyes and back, back in play at round 2; YOLT: out of
+     lives, anyone; shots).
 
 ## GE32 reference (play.ge32.net, read 2026-12-03)
 

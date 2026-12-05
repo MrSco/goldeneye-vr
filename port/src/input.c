@@ -4092,7 +4092,9 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 static bool mrChanged = false;
                 static bool specViewKeyWas = false;
                 static bool specToggleCleanWas = false;
-                const bool permSpec = netIsActive() && netLocalIsPermanentSpectator();
+                /* a spectator, or out of the round (docs/spectator.md): the Diorama's controls */
+                extern int gevrLocalWatches(void);
+                const bool permSpec = netIsActive() && gevrLocalWatches();
                 const bool mrAllowed = netIsActive() ? permSpec : (getPlayerCount() <= 1);
                 vr_mr_set_multiplayer(mrAllowed ? 0 : 1);
                 vr_mr_set_read_only(netIsActive() ? 1 : 0);

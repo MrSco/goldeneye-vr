@@ -18,8 +18,17 @@ Spectate, or `play.goldeneyevr.com/?watch=CODE`) has two views, on every platfor
   Back out a step at a time: their eyes, then the Diorama following them, then the
   whole arena.
 
-A late joiner waiting for the next round (a temporary spectator) still follows
-players in first person, as before; the Diorama is for the permanent spectator.
+Everyone who waits watches the same way (GE32's, 2026-12-05 audit): a late joiner
+waiting for the next round (a temporary spectator), and a player out of the round
+(`bondview2.c` gevrSlotOut): Search and destroy's dead, who come back next round,
+and You Only Live Twice's out of lives. Once the fall and its fade are done they
+start at the Diorama, the death screen's black lifted, with the same keys, pad and
+Touch buttons, their eyes and back (`net_core.c` gevrLocalWatches). Out of a team
+game's round they follow their own side only (`net_player_sync.c` netCanFollow),
+and their Diorama hides the other side's figures and names (netSpectatorHides);
+through a teammate's eyes they see what the teammate sees. Their own body, ridden
+along with the player followed, is never drawn on this machine; other machines
+keep it where it fell (a dead copy takes no moves). Respawned, the watch ends.
 
 **Joining in**: a spectator's READY (the match folder's START tab, PLAY NEXT ROUND, or
 its NEXT ROUND READY row) asks to play the next round. When that round's roster is

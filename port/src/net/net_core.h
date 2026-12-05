@@ -168,6 +168,8 @@ bool netSlotIsSpectator(int slot);
 bool netLocalIsSpectator(void);
 bool netSlotIsPermanentSpectator(int slot);
 bool netLocalIsPermanentSpectator(void);
+int gevrLocalWatches(void);          /* a spectator, or out of the round (bondview2.c gevrSlotOut) */
+int netSlotsEnemies(int a, int b);   /* opposite sides of a team game in play */
 int  netGetSpectatorCount(void);
 int  netGetLeadSpectatorSlot(void);
 bool netLocalIsLeadSpectator(void);

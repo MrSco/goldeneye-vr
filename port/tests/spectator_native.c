@@ -54,6 +54,9 @@ int VrMrSpectatorCleanHud;
 bool netIsActive(void) { return true; }
 static int s_permanent = 1;
 bool netLocalIsPermanentSpectator(void) { return s_permanent; }
+int gevrLocalWatches(void) { return s_permanent; }
+int netSpectatorHides(int slot) { (void)slot; return 0; }
+const char *gevrSlotOutText(void) { return NULL; }
 int gevrSpectating(void) { return 1; }
 s32 bossGetStageNum(void) { return 27; }
 int gevrSpecLocalReady(void) { return 1; }

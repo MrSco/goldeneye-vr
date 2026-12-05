@@ -127,17 +127,27 @@ void netSpectatorReset(void) {
         s_follow_a[i] = s_follow_b[i] = false;
     }
 }
+extern s32 gevrSlotOut(s32 slot);   /* bondview2.c: out of the round, dead (S&D, YOLT) */
 int netSpectatorTarget(void) {
     int cur = get_cur_playernum();
     int seat = netLocalSeatOfSlot(cur);
     if (seat < 0) seat = 0;
     int sl = netSlotOfLocalSeat(seat);
-    return (sl >= 0 && netSlotIsSpectator(sl)) ? s_follow_slot[seat] : -1;
+    /* a spectator's, or an out player's (gevrSlotOut): whose body the eyes ride in */
+    return (sl >= 0 && (netSlotIsSpectator(sl) || gevrSlotOut(sl))) ? s_follow_slot[seat] : -1;
 }
 static bool netCanFollow(int self_slot, int slot) {
     return slot >= 0 && slot < getPlayerCount() && slot != self_slot &&
            netSlotOccupied(slot) && !netSlotIsSpectator(slot) && g_playerPointers[slot] &&
-           g_playerPointers[slot]->prop && !g_playerPointers[slot]->bonddead;
+           g_playerPointers[slot]->prop && !g_playerPointers[slot]->bonddead &&
+           /* out of a team game's round: their own side only (GE32's) */
+           !(gevrSlotOut(self_slot) && netSlotsEnemies(self_slot, slot));
+}
+/* an out player's Diorama shows their own side alone: where the other side is stays
+ * the players' own business (bondview2.c's bodies, gevr_spectator.c's names) */
+int netSpectatorHides(int slot) {
+    const int self = netSlotOfLocalSeat(0);
+    return self >= 0 && gevrSlotOut(self) && netSlotsEnemies(self, slot) ? 1 : 0;
 }
 
 /*
@@ -188,14 +198,18 @@ void netSpectatorFrame(void) {
     }
     struct player *pl = g_CurrentPlayer;
     if (!s_spectator_entered[seat]) {
-        currentPlayerEquipWeaponWrapper(GUNRIGHT, ITEM_UNARMED);
-        currentPlayerEquipWeaponWrapper(GUNLEFT, ITEM_UNARMED);
-        pl->cheatBondInvincible = true;
+        /* out of the round (gevrSlotOut): dead, its hands empty already, and its next
+         * life is its own */
+        if (!pl->bonddead) {
+            currentPlayerEquipWeaponWrapper(GUNRIGHT, ITEM_UNARMED);
+            currentPlayerEquipWeaponWrapper(GUNLEFT, ITEM_UNARMED);
+            pl->cheatBondInvincible = true;
+        }
         s_spectator_entered[seat] = true;
     }
     extern int vr_mr_diorama_active(void);
     extern int VrMrSpectatorCleanHud;
-    const bool dioOverview = (seat == 0) && netLocalIsPermanentSpectator() && vr_mr_diorama_active();
+    const bool dioOverview = (seat == 0) && gevrLocalWatches() && vr_mr_diorama_active();
     /* the first seat steps when gevr_spectator.c says (its keys, pad and Touch
      * buttons); a split screen's other spectators have no buttons for it */
     int direction = 0;
@@ -204,7 +218,7 @@ void netSpectatorFrame(void) {
         s_follow_step = 0;
         /* a late joiner waiting for the next round, in a headset: A and B, as before
          * (the permanent spectator's are input.c's, a flat screen's gevr_spectator.c's) */
-        if (!netLocalIsPermanentSpectator()) {
+        if (!gevrLocalWatches()) {
             const bool a = get_button_state(1, "a"), b = get_button_state(1, "b");
             if (!pl->mpmenuon && !direction) direction = a && !s_follow_a[0] ? 1 : b && !s_follow_b[0] ? -1 : 0;
             s_follow_a[0] = a; s_follow_b[0] = b;
@@ -241,7 +255,7 @@ void netSpectatorFrame(void) {
      * the spectator's own hands take it up, never fire (input.c strips the trigger),
      * and their magazines stay full so nothing switches it for want of ammo */
     {
-        const bool eyes = flatEyes && (seat != 0 || gevrSpecView() == 1 /* GEVR_SPEC_PLAYER */);
+        const bool eyes = flatEyes && (seat != 0 || gevrSpecView() == 1 /* GEVR_SPEC_PLAYER */) && !pl->bonddead;
         for (int hand = 0; hand < 2; hand++) {
             const int want = eyes ? target->hands[hand].weaponnum : ITEM_UNARMED;
             if (pl->hands[hand].weaponnum != want && pl->hands[hand].weapon_next_weapon != want)

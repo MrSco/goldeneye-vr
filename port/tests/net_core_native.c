@@ -17,6 +17,7 @@ static unsigned char sent_data[1024];   /* an eight-player match snapshot is 739
 static size_t sent_size;
 static int fixture_cur=-1;   /* the player ticking, when not the local one (a bot) */
 s32 get_cur_playernum(void) { return fixture_cur>=0 ? fixture_cur : s_local_slot; }
+s32 gevrSlotOut(s32 slot) { (void)slot; return 0; }   /* bondview2.c: out of the round */
 s32 getPlayerCount(void) { return s_max_players; }
 static int respawn_calls;
 void set_cur_player(s32 slot) { (void)slot; }

@@ -4251,9 +4251,21 @@ int netGetLeadSpectatorSlot(void) {
 bool netLocalIsLeadSpectator(void) {
     return netIsActive() && s_local_slot >= 0 && netGetLeadSpectatorSlot() == s_local_slot;
 }
+extern s32 gevrSlotOut(s32 slot);   /* bondview2.c: out of the round, dead (S&D, YOLT) */
 int gevrSpectating(void) {
     int cur = get_cur_playernum();
-    return netSlotIsLocalHuman(cur) && netSlotIsSpectator(cur);
+    return netSlotIsLocalHuman(cur) && (netSlotIsSpectator(cur) || gevrSlotOut(cur));
+}
+/* this machine's player watches: a spectator (late or for good), or out of the round
+ * (docs/spectator.md): the Diorama, the players, their eyes */
+int gevrLocalWatches(void) {
+    return netIsActive() && (netSlotIsSpectator(s_local_slot) || gevrSlotOut(s_local_slot)) ? 1 : 0;
+}
+/* two players on opposite sides of a team game in play */
+int netSlotsEnemies(int a, int b) {
+    if (s_round.config.mode != NET_MODE_DEATHMATCH || !netScenarioHasTeams(s_round.config.scenario)) return 0;
+    const int ta = netGetActiveSlotTeam(a), tb = netGetActiveSlotTeam(b);
+    return (ta == NET_TEAM_RED || ta == NET_TEAM_BLUE) && (tb == NET_TEAM_RED || tb == NET_TEAM_BLUE) && ta != tb;
 }
 static int netBotsAtLatch(void);
 int netTeamRosterReady(void) {
