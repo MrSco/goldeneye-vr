@@ -6,6 +6,7 @@
 #include <random.h>
 #include <snd.h>
 #include <math.h>
+#include <stdlib.h>
 #include "bondaicommands.h"
 #include "bg.h"
 #include "cheat.h"
@@ -121,6 +122,10 @@ static s32 s_mrSlotEntity[VR_MR_ROOM_MAX_ACTORS];
 static s32 s_mrSlotRagdolled[VR_MR_ROOM_MAX_ACTORS];
 static s32 s_mrSlotDeathAnim[VR_MR_ROOM_MAX_ACTORS];
 static f32 s_mrSlotFlinch[VR_MR_ROOM_MAX_ACTORS];
+
+extern void gevrHouseFiguresTick(f32 dt);   /* gevr_house_figures.c */
+extern void gevrHouseFiguresHomeAll(void);
+extern void gevrHouseFiguresForget(void);
 
 static s32 gevrMrPropEntityId(PropRecord *prop)
 {
@@ -2482,7 +2487,10 @@ s32 chrTick(PropRecord *prop)
     extern s32 g_gevrRepeatView;   /* lv.c: a split screen's second, third or fourth view */
     const s32 gevrMrEid = vr_mr_active() ? gevrMrPropEntityId(prop) : -1;
     const s32 gevrMrPlucked = (gevrMrEid >= 0 && vr_mr_room_is_plucked(gevrMrEid));
-    const s32 gevrStill = ((g_gevrExtraPass || g_gevrRepeatView) && prop->type == PROP_TYPE_CHR) || gevrMrPlucked;
+    /* a plucked figure stands still in the hand; landed in the room's house he plays on
+     * there with his own AI (gevr_house_figures.c, docs/house-mixed-reality.md step 7) */
+    const s32 gevrStill = ((g_gevrExtraPass || g_gevrRepeatView) && prop->type == PROP_TYPE_CHR)
+                          || (gevrMrPlucked && !vr_mr_room_actor_live(gevrMrEid));
     {
         extern s32 g_gevrTestGuardTicks, g_gevrTestGuardAdvances;   /* lv.c: the split-screen play test */
         if (prop->type == PROP_TYPE_CHR) { g_gevrTestGuardTicks++; if (!gevrStill) g_gevrTestGuardAdvances++; }
@@ -4801,6 +4809,7 @@ void gevrMrRoomTick(void)
     if (clearCount != s_lastClearCount)
     {
         s_lastClearCount = clearCount;
+        gevrHouseFiguresHomeAll();
         gevrRagdollClearMrRoom();
         gevrMrResetExtras();
         for (i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++)
@@ -4813,12 +4822,20 @@ void gevrMrRoomTick(void)
     }
 
     extern _Bool netIsActive(void);
+    if (!g_gevrStereo && getenv("GEVR_HOUSE_FIGURES") && g_CurrentPlayer != NULL)
+    {
+        /* the PC rig (port/tests/test_house_figures.py): no hands and no Diorama, the
+         * figures' own part alone */
+        gevrHouseFiguresTick(g_GlobalTimerDelta / 60.0f);
+        return;
+    }
     if (!g_gevrStereo || !vr_mr_active() || netIsActive() || vr_mr_is_read_only() || g_CurrentPlayer == NULL || g_CurrentPlayer->bonddead)
     {
         if (vr_mr_room_actor_count() > 0)
         {
             vr_mr_room_clear();
         }
+        gevrHouseFiguresHomeAll();
         gevrRagdollClearMrRoom();
         gevrMrResetExtras();
         for (i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++)
@@ -4836,6 +4853,7 @@ void gevrMrRoomTick(void)
     if (curStage != s_lastStage)
     {
         vr_mr_room_clear();
+        gevrHouseFiguresForget();
         gevrRagdollClearMrRoom();
         gevrMrResetExtras();
         for (i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++)
@@ -4946,6 +4964,7 @@ void gevrMrRoomTick(void)
     vr_mr_pluck_input(g_gevrMrRawGrips[0], g_gevrMrRawGrips[1],
                       g_gevrMrRawMove[0], g_gevrMrRawMove[1],
                       g_gevrMrRawTurn, 0, dt);
+    gevrHouseFiguresTick(dt);   /* landed guards into the room's house, on their own AI */
 
     /* Tick room-space blood puffs/splats, flying hats, and dropped weapon pickups */
     gevrMrBloodTick(dt);
@@ -5250,8 +5269,9 @@ Gfx *gevrMrRoomRender(Gfx *gdl)
             origHatRP = chr->handle_positiondata_hat->obj->model->render_pos;
         }
 
-        /* Reuse GoldenEye's REAL native animation state machines & Jolt ragdolls! */
-        if (ptr_animation_table != NULL)
+        /* Reuse GoldenEye's REAL native animation state machines & Jolt ragdolls! A figure
+         * on its own AI (actor.real) is already animated by its chrTick. */
+        if (ptr_animation_table != NULL && !actor.real)
         {
             if (actor.isBond)
             {

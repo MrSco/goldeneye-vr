@@ -70,7 +70,14 @@ int  gevrHouseRoundLive(void);
 /* a point in the play space now, in this level's house metres, and how far the house's
  * axes are turned from the play space's (degrees): they part after a recentre */
 void  gevrHouseLevelFromPlay(const float play[3], float house[3]);
+void  gevrHouseLevelToPlay(const float house[3], float play[3]);
 float gevrHouseLevelYawFromPlay(void);
+/* The Diorama's figures (step 7): the room the headset scanned, in a solo level played in
+ * the Diorama, at GEVR_HOUSE_FIGURE_CM world cm per real metre (a 180 cm guard stands 30 cm
+ * tall on the real floor). A guard or Bond plucked off the table goes into it and plays on
+ * with the game's own AI and gunfire. */
+#define GEVR_HOUSE_FIGURE_CM 600.0f
+int   gevrHouseLevelFigures(void);
 /* room is one of the house's (stan room ids; no BG, no portals) */
 int  gevrHouseLevelIsRoom(int room);
 const GevrHouse *gevrHouseLevelHouse(void);

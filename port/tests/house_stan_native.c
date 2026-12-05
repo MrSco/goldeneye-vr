@@ -237,6 +237,47 @@ static void test_room_ids(void)
     gevrHouseFree(&h);
 }
 
+/* The Diorama's figures (step 7): the same house at 600 world cm a metre (a 30 cm figure is
+ * a 180 cm guard): it still fits beside the level, its floors are where that puts them, and
+ * GoldenEye walks a guard through its door */
+static void test_figures(float scale)
+{
+    static u8 buf[1 << 16];
+    GevrHouse h;
+    GevrHouseStanPlace pl;
+    GevrHouseTiles floors[GEVR_HOUSE_MAX_ROOMS];
+    GevrStanInfo info;
+    StandTile *tile, *end = NULL;
+    float levels[GEVR_HOUSE_MAX_ROOMS], y, back[3], w[3];
+    const float spot[3] = { 2.5f, 0.0f, 1.0f };
+    int nf, l;
+    size_t size = levelStan(buf, sizeof(buf)), grown;
+    build(&h, 1);
+    CHECK(gevrStanInfo(buf, size, &info) == 0);
+    CHECK(gevrHouseStanPlanScaled(&h, &info, scale, 3, 600.0f, &pl) == 0);
+    CHECK(gevrHousePlaceCm(&pl) == 600.0f);
+    gevrHouseToWorld(&pl, spot, w);
+    CHECK(fabsf(w[0] - (pl.origin[0] + 1500.0f)) < 0.01f && fabsf(w[2] - (pl.origin[2] + 600.0f)) < 0.01f);
+    gevrHouseFromWorld(&pl, w, back);
+    CHECK(fabsf(back[0] - spot[0]) < 1e-4f && fabsf(back[2] - spot[2]) < 1e-4f);
+    nf = gevrHouseFloorLevels(&h, levels, GEVR_HOUSE_MAX_ROOMS);
+    for (l = 0; l < nf; l++) CHECK(gevrHouseTilesBuild(&floors[l], &h, levels[l]) == 0);
+    grown = gevrHouseStanAppend(buf, size, sizeof(buf), floors, nf, &pl, NULL);
+    CHECK(grown > size);
+    load(buf, scale);
+    tile = below(&pl, 2.5f, 1.0f, 1.0f, &y);
+    CHECK(tile && tile->room == 4);
+    CHECK(fabsf(y - pl.origin[1]) <= 1.0f / scale);
+    tile = below(&pl, 2.5f, 3.5f, 1.0f, &y);                    /* upstairs: 2.8 m is 16.8 m */
+    CHECK(tile && tile->room == 6);
+    CHECK(fabsf(y - (pl.origin[1] + 1680.0f)) <= 1.0f / scale);
+    CHECK(walk(&pl, 2.5f, 1.0f, 6.5f, 2.0f, 0.0f, &end) == 1 && end && end->room == 5);
+    freeFloors(floors, nf);
+    /* a figure house bigger than the level's stan units can hold is refused, not wrapped */
+    CHECK(gevrHouseStanPlanScaled(&h, &info, scale, 3, 600.0f * 400.0f, &pl) == -1);
+    gevrHouseFree(&h);
+}
+
 /* a triangle of room r (a doorway or stub of it too) is under (x, z) */
 static int under(const GevrHouseTiles *t, int r, float x, float z)
 {
@@ -301,6 +342,8 @@ int main(int argc, char **argv)
     test_fixture(1.20648f);      /* Facility, the largest scale */
     test_fixture(0.089571431f);  /* Runway, the smallest: 11 cm a unit */
     test_room_ids();
+    test_figures(0.5393f);       /* Bunker */
+    test_figures(0.089571431f);  /* Runway */
     if (argc > 1) {
         test_private_house(argv[1], 1.20648f);
         test_private_house(argv[1], 0.089571431f);

@@ -14,6 +14,7 @@
 static GevrHouse s_chosen;
 static int s_isChosen;
 static GevrHouseFrame s_chosenFrame;   /* the play space it was scanned in (gevr_house.h) */
+static int s_figures;                  /* the Diorama's figures' room, GEVR_HOUSE_FIGURE_CM */
 
 /* this load's */
 static float s_levelScale;
@@ -173,22 +174,30 @@ int gevrHouseLevelAvailable(void) { return houseSource() != NULL; }
 
 extern int netRoundHouse(void);   /* net_core.c: a Horde round in the house */
 extern int netHordeActive(void);
+extern int netIsActive(void);
+extern int vr_mr_diorama_chosen(void);   /* vr_mr.cpp: solo's Diorama (set while the stage loads) */
 
 void gevrHouseLevelPrepare(float levelScale, int bgRooms)
 {
     const GevrHouse *want = NULL;
     houseArgs();
+    s_figures = 0;
     /* a "Your House" Horde round; outside Horde, --house puts every stage in it (tests) */
     if (netRoundHouse()) {
         want = houseSource();
         if (!want) sysLogPrintf(LOG_WARNING, "house: a Your House round, but no scan; the level plays as it is");
+    } else if (!netIsActive() && !netHordeActive() && (vr_mr_diorama_chosen() || getenv("GEVR_HOUSE_FIGURES"))) {
+        /* the Diorama, solo: the room its figures are plucked into (step 7; GEVR_HOUSE_FIGURES:
+         * the PC rig's, which has no Diorama) */
+        want = houseSourceOwn();
+        s_figures = want != NULL;
     } else if (s_hasFile && !netHordeActive()) {
         want = &s_file;
     }
     if (want) {
         char line[256];
         gevrHouseDescribe(want, line, sizeof(line));
-        sysLogPrintf(LOG_NOTE, "house: chosen: %s", line);
+        sysLogPrintf(LOG_NOTE, "house: chosen%s: %s", s_figures ? " for the Diorama's figures" : "", line);
     }
     gevrHouseLevelChoose(want);
     /* the headset's scan keeps the play space it was read in; a file is taken as now's */
@@ -220,7 +229,8 @@ size_t gevrHouseLevelStan(uint8_t *data, size_t size, size_t capacity)
         sysLogPrintf(LOG_WARNING, "house: the level's stan is not one we know; no house");
         return size;
     }
-    if (gevrHouseStanPlan(&s_chosen, &info, s_levelScale, s_bgRooms, &s_place) != 0) {
+    if (gevrHouseStanPlanScaled(&s_chosen, &info, s_levelScale, s_bgRooms, s_figures ? GEVR_HOUSE_FIGURE_CM : 100.0f,
+                                &s_place) != 0) {
         sysLogPrintf(LOG_WARNING, "house: no room ids or space left beside this level (rooms %d, stan max %d); no house",
                      s_bgRooms, info.maxRoom);
         return size;
@@ -274,6 +284,8 @@ int gevrHouseRoomTableSize(int levelRooms)
 
 int gevrHouseLevelLoaded(void) { return s_loaded; }
 void gevrHouseLevelFromPlay(const float play[3], float house[3]) { gevrHousePlayToScan(&s_chosenFrame, play, house); }
+void gevrHouseLevelToPlay(const float house[3], float play[3]) { gevrHouseScanToPlay(&s_chosenFrame, house, play); }
+int gevrHouseLevelFigures(void) { return s_loaded && s_figures; }
 float gevrHouseLevelYawFromPlay(void) { return gevrHousePlayToScanYaw(&s_chosenFrame); }
 int gevrHouseRoundLive(void) { return s_loaded && netRoundHouse(); }
 int gevrHouseLevelIsRoom(int room)

@@ -2685,7 +2685,7 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
                 a.pos[1] = supY;
             }
             mr_note_palm(i, a, 0.04f);
-            if (a.deadTimer > 10.0f) {
+            if (a.deadTimer > 10.0f && !a.real) {
                 a.active = 0;
             }
             continue;
@@ -2724,6 +2724,9 @@ extern "C" void vr_mr_pluck_input(int leftGrip, int rightGrip,
             continue;
         }
         s_actorUseQuat[i] = false;
+
+        /* a figure on the game's own AI: its level chr walks, aims and fires (step 7) */
+        if (a.real) continue;
 
         /* ON_SURFACE: Bond twin-stick control or Guard combat AI */
         if (a.isBond) {
@@ -3150,7 +3153,7 @@ extern "C" void vr_mr_room_bond_fire_shot(float damage) {
     int bestGuard = -1;
     float bestDist = 4.5f;
     for (int j = 0; j < VR_MR_ROOM_MAX_ACTORS; j++) {
-        if (j == bondSlot || !s_roomActors[j].active || s_roomActors[j].isBond ||
+        if (j == bondSlot || !s_roomActors[j].active || s_roomActors[j].isBond || s_roomActors[j].real ||
             s_roomActors[j].state == VR_MR_ROOM_ACTOR_DEAD) continue;
         const float gx = s_roomActors[j].pos[0] - a.pos[0];
         const float gz = s_roomActors[j].pos[2] - a.pos[2];
@@ -3192,6 +3195,53 @@ extern "C" int vr_mr_room_bond_active(void) {
         if (s_roomActors[i].active && s_roomActors[i].isBond) return 1;
     }
     return 0;
+}
+
+extern "C" int vr_mr_diorama_chosen(void) {
+    return !s_specStereo && !s_specFlat && vr_mr_mode() == GEVR_MR_DIORAMA ? 1 : 0;
+}
+
+extern "C" void vr_mr_room_set_real_pose(int slot, const float pos[3], float yaw, int dead) {
+    if (slot < 0 || slot >= VR_MR_ROOM_MAX_ACTORS || !s_roomActors[slot].active || !pos) return;
+    GevrMrRoomActor &a = s_roomActors[slot];
+    if (a.state == VR_MR_ROOM_ACTOR_HELD || a.state == VR_MR_ROOM_ACTOR_FALLING) return;
+    a.real = 1;
+    a.pos[0] = pos[0]; a.pos[1] = pos[1]; a.pos[2] = pos[2];
+    a.vel[0] = a.vel[1] = a.vel[2] = 0.0f;
+    a.yaw = yaw;
+    if (dead && a.state != VR_MR_ROOM_ACTOR_DEAD) {
+        a.state = VR_MR_ROOM_ACTOR_DEAD;
+        a.hp = 0.0f;
+        a.deadTimer = 0.0f;
+    } else if (!dead) {
+        a.state = VR_MR_ROOM_ACTOR_GROUND;
+    }
+}
+
+extern "C" void vr_mr_room_release(int slot) {
+    if (slot < 0 || slot >= VR_MR_ROOM_MAX_ACTORS || !s_roomActors[slot].active) return;
+    MR_LOGI("mr_room: %s (id=%d) let go of", s_roomActors[slot].isBond ? "Bond" : "guard", s_roomActors[slot].entityId);
+    s_roomActors[slot].active = 0;
+}
+
+extern "C" int vr_mr_room_actor_live(int entityId) {
+    for (int i = 0; i < VR_MR_ROOM_MAX_ACTORS; i++) {
+        const GevrMrRoomActor &a = s_roomActors[i];
+        if (a.active && a.entityId == entityId)
+            return a.real && (a.state == VR_MR_ROOM_ACTOR_GROUND || a.state == VR_MR_ROOM_ACTOR_DEAD);
+    }
+    return 0;
+}
+
+extern "C" int vr_mr_room_test_drop(int entityId, int isBond, const float play[3], int falling) {
+    if (!play) return -1;
+    const int slot = mr_alloc_room_actor(entityId, isBond, -1, play);
+    if (slot < 0) return -1;
+    GevrMrRoomActor &a = s_roomActors[slot];
+    a.state = falling ? VR_MR_ROOM_ACTOR_FALLING : VR_MR_ROOM_ACTOR_GROUND;
+    a.heldHand = -1;
+    a.pos[0] = play[0]; a.pos[1] = play[1]; a.pos[2] = play[2];
+    return slot;
 }
 
 extern "C" int vr_mr_room_is_plucked(int entityId) {

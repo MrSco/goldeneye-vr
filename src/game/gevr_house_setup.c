@@ -61,6 +61,7 @@ extern void gevrArenaPropsMoved(const void *from, void *to);   /* gevr_arena.c *
 static void houseSetupFurniture(const GevrHouseStanPlace *pl)
 {
     const GevrHouse *h = gevrHouseLevelHouse();
+    const float cm = gevrHousePlaceCm(pl);
     PropDefHeaderRecord *def;
     BoundPadRecord *bpads;
     u8 *stream;
@@ -113,9 +114,9 @@ static void houseSetupFurniture(const GevrHouseStanPlace *pl)
         pad->look.x = -s; pad->look.z = c;
         pad->plink = "housebox";
         pad->stan = (StandTile *)tile;
-        pad->bbox.xmin = -box->hx * 100.0f; pad->bbox.xmax = box->hx * 100.0f;
-        pad->bbox.ymin = 0.0f;               pad->bbox.ymax = (box->y1 - box->y0) * 100.0f;
-        pad->bbox.zmin = -box->hz * 100.0f; pad->bbox.zmax = box->hz * 100.0f;
+        pad->bbox.xmin = -box->hx * cm; pad->bbox.xmax = box->hx * cm;
+        pad->bbox.ymin = 0.0f;          pad->bbox.ymax = (box->y1 - box->y0) * cm;
+        pad->bbox.zmin = -box->hz * cm; pad->bbox.zmax = box->hz * cm;
         obj->extrascale = 0x100;
         obj->type = PROPDEF_PROP;
         obj->obj = HOUSE_FURNITURE_MODEL;
