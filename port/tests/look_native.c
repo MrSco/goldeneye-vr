@@ -54,6 +54,13 @@ int main(void)
     gevrLookModels(2, 2, 2, &body, &head); CHECK(body == 1);                /* an outfit with its own head keeps it */
     gevrLookModels(9, 0, 0, &body, &head); CHECK(body == 0 && head == 3);   /* no such character: the first */
 
+    /* whether the resolved body takes a separate head (the Head and photo rows, the preview,
+     * the portrait, what goes online): Custom is the character's own body, Natalya's has hers */
+    CHECK(gevrLookBodyTakesHead(0, 0) && !gevrLookBodyTakesHead(1, 0));      /* Custom: the character's body */
+    CHECK(gevrLookBodyTakesHead(1, 1) && !gevrLookBodyTakesHead(0, 2));      /* an outfit: its wearer's body */
+    CHECK(gevrLookPhotoShows(0, 0, 0) && !gevrLookPhotoShows(1, 0, 0));      /* Natalya, Custom: no photo */
+    CHECK(gevrLookPhotoShows(1, 1, 0) && !gevrLookPhotoShows(0, 1, 2));      /* in the tuxedo: hers; a head chosen: none */
+
     /* this screen's seats: their saved look, a value past the lists the character's own */
     VrMpOutfit[1] = 2; VrMpHead[1] = 0;
     CHECK(gevrLookBody(1, 0) == 1 && gevrLookHeight(1, 0) == 0.96f && gevrLookGender(1, 0) == 1);

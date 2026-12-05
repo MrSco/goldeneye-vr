@@ -7978,7 +7978,7 @@ static void netSyncLocalPhotos(void) {
     for (int seat = 0; seat < s_local_count && seat < GEVR_MAX_LOCAL_PLAYERS && !s_dedicated; seat++) {
         const int slot = netSlotOfLocalSeat(seat);
         if (slot < 0 || slot >= GEVR_MAX_PLAYERS) continue;
-        const uint32_t ver = gevrPhotoShared(seat);
+        const uint32_t ver = gevrPhotoShared(seat, s_lobby_state.slots[slot].chr_id);   /* on the slot's character */
         if (ver == s_photo_local_ver[seat] && slot == s_photo_local_slot[seat]) continue;
         const int was = s_photo_local_slot[seat];
         if (was >= 0 && was != slot && was < GEVR_MAX_PLAYERS && netLocalSeatOfSlot(was) < 0) netPhotoClear(&s_photo[was]);

@@ -21,8 +21,9 @@ s32 gevrPhotoHeadChrSeat(struct ChrRecord *chr);
  * them (Others' faces: Show), or -1 */
 s32 gevrPhotoIdOfPlayer(s32 player);
 /* a seat's photos as the match connection carries them (net_core.c): their version
- * while the seat's player wears them (Custom head, an outfit without its own), else 0 */
-u32 gevrPhotoShared(s32 seat);
+ * while the seat's player wears them on chr, their character (gevrLookPhotoShows:
+ * the Custom head on a body without its own), else 0 */
+u32 gevrPhotoShared(s32 seat, s32 chr);
 /* where a skinned head's corners are at this draw (gevrPhotoHeadOverlay) */
 struct GevrPhotoHeadPose {
 	/* corner c (an index into corner[]) now, in the head's frame */

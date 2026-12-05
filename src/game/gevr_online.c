@@ -165,6 +165,8 @@ static s32 onlineHackCampaign(void) { return VrCampaign != 0; }   /* a ROM hack'
 
 s32 gevrOnlineFolderIsOpen(void) { return s_open; }
 
+static s32 onlineSeatChr(s32 seat);   /* the seat's character, under its look (below) */
+
 /* this build plays two on one screen (the join page, front.c): a flat game's */
 static s32 onlineHasLocal(void)
 {
@@ -318,7 +320,7 @@ static void add(OnlineRow *rows, s32 *n, s32 id, const char *label, const char *
 static const char *onlineFaceSummary(s32 seat, char *out, s32 size)
 {
     const s32 outfit = VrMpOutfit[seat];
-    const s32 head = gevrLookOutfitHasHead(outfit) ? 0 : VrMpHead[seat];
+    const s32 head = gevrLookBodyTakesHead(onlineSeatChr(seat), outfit) ? VrMpHead[seat] : 0;
 
     if (outfit > 0 && head > 0) snprintf(out, size, "%s, %s", gevrLookHeadName(head), gevrLookOutfitName(outfit));
     else if (outfit > 0) snprintf(out, size, "%s", gevrLookOutfitName(outfit));
@@ -450,7 +452,8 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
         case ONLINE_FACE:
         {
             const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
-            const s32 ownHead = gevrLookOutfitHasHead(VrMpOutfit[seat]);
+            /* the body the look resolves to (Custom: the character's own) has its head built in */
+            const s32 ownHead = !gevrLookBodyTakesHead(onlineSeatChr(seat), VrMpOutfit[seat]);
 
             if (onlineHasLocal())
             {
@@ -470,7 +473,8 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
              * on the left beside the figure, owner 2026-12-04) */
             snprintf(info, infosize, "%s", s_photoPick ? "Choose a picture in the window that opened."
                                           : s_photoNote[0] ? s_photoNote
-                                          : ownHead ? "This outfit has its own head." : "A: choose.  L, R or drag: turn.");
+                                          : ownHead ? (VrMpOutfit[seat] ? "This outfit has its own head." : "This character has its own head.")
+                                          : "A: choose.  L, R or drag: turn.");
             break;
         }
         case ONLINE_PHOTO:
@@ -799,7 +803,7 @@ static void onlineChoose(const OnlineRow *r)
             {
                 vr_log("face: player %d's %s photo kept", seat + 1, s_photoHalf == GEVR_PHOTO_SIDE ? "side" : "front");
                 /* a photo is the Custom head's: the look wears it */
-                if (VrMpHead[seat] != 0 && !gevrLookOutfitHasHead(VrMpOutfit[seat])) onlineFaceSet(ONLINE_HEADS, 0);
+                if (VrMpHead[seat] != 0 && gevrLookBodyTakesHead(onlineSeatChr(seat), VrMpOutfit[seat])) onlineFaceSet(ONLINE_HEADS, 0);
             }
             else snprintf(s_photoNote, sizeof(s_photoNote), "Could not save the photo.");
             gevrPhotoLineupClose();
@@ -1339,7 +1343,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
 
         gevrLookModels(onlineSeatChr(seat), VrMpOutfit[seat], VrMpHead[seat], &body, &head);
         /* the Custom head wears the seat's photos (gevr_photohead.c) */
-        frontLookPreviewPhotos(VrMpHead[seat] == 0 && !gevrLookOutfitHasHead(VrMpOutfit[seat]) ? seat : -1);
+        frontLookPreviewPhotos(gevrLookPhotoShows(onlineSeatChr(seat), VrMpOutfit[seat], VrMpHead[seat]) ? seat : -1);
         DL = frontLookPreviewDraw(DL, body, head, LOOK_BOX_LEFT, viGetY() - LOOK_BOX_HEIGHT, LOOK_BOX_RIGHT, viGetY());
         frontFolderInfoBefore(LOOK_BOX_LEFT - 6);   /* the info line on the left, clear of it */
         frontFolderUnnumbered();                    /* GE32's FACE rows have no numbers */

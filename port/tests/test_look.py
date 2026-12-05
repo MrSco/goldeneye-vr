@@ -31,7 +31,20 @@ def main():
             return 1
         run = subprocess.run([str(exe)], capture_output=True, text=True)
         print(run.stdout.strip() or run.stderr.strip())
-        return run.returncode
+        if run.returncode:
+            return run.returncode
+    # a seat's head choices and photos follow the body the look resolves to (Custom: the
+    # character's own; Jaws's has his head built in): only gevr_look.c's own tests may ask
+    # whether an outfit carries a head, every other decision goes through
+    # gevrLookBodyTakesHead / gevrLookPhotoShows
+    users = [p.relative_to(ROOT).as_posix() for d in ('src/game', 'port/src', 'port/vr', 'port/pc')
+             for p in sorted((ROOT / d).rglob('*.c*'))
+             if p.name != 'gevr_look.c' and 'gevrLookOutfitHasHead(' in p.read_text(encoding='utf-8', errors='replace')]
+    if users:
+        print('FAIL: decided by the outfit alone, not the resolved body (gevrLookBodyTakesHead): ' + ', '.join(users))
+        return 1
+    print('PASS: every head and photo decision follows the resolved body')
+    return 0
 
 
 if __name__ == '__main__':

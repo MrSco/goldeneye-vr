@@ -38,7 +38,8 @@ int VrMpOutfit[4], VrMpHead[4];
 static uint32_t photo_shared[4];
 static unsigned char photo_packed[2500];
 static int photo_set_calls,photo_set_slot,photo_set_size,photo_set_halves,photo_set_first,photo_clears;
-u32 gevrPhotoShared(s32 seat) { return seat>=0 && seat<4 ? photo_shared[seat] : 0; }
+static int photo_shared_chr=-1;   /* the character gevrPhotoShared was last asked about */
+u32 gevrPhotoShared(s32 seat,s32 chr) { photo_shared_chr=chr;return seat>=0 && seat<4 ? photo_shared[seat] : 0; }
 s32 gevrPhotoPack(s32 seat,u8 **data,s32 *size,u8 *halves) {
     (void)seat;*data=(u8 *)malloc(sizeof(photo_packed));memcpy(*data,photo_packed,sizeof(photo_packed));
     *size=(s32)sizeof(photo_packed);*halves=3;return 1;
@@ -1860,8 +1861,10 @@ EXPORT int test_core_photo(void) {
     ENetPeer host={0};host.state=ENET_PEER_STATE_CONNECTED;
     s_state=NET_STATE_CLIENT_LOBBY;s_local_slot=1;s_local_slots[0]=1;s_host_slot=0;s_server_peer=&host;
     photo_shared[0]=5;photo_wires=0;sent_tap=photoTap;
+    s_lobby_state.slots[1].chr_id=4;photo_shared_chr=-1;
     netSyncLocalPhotos();
     CHECK(photo_wires==3 && photo_wire_peer[0]==&host && photo_wire[0][7]==1);
+    CHECK(photo_shared_chr==4);   /* whether it is worn: on the slot's character, under the look */
     netSyncLocalPhotos();CHECK(photo_wires==3);
     photo_shared[0]=0;netSyncLocalPhotos();
     CHECK(photo_wires==4 && photo_wire_size[3]==8+NET_PHOTO_HEAD && !s_photo[1].id);
