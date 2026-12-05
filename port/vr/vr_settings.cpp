@@ -550,6 +550,7 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "MpFunFlags=%d\nMpGunSize=%d\nMpMaxPlayers=%d\n", VrMpFunFlags, VrMpGunSize, VrMpMaxPlayers);
     iniPrintf(f, "PracticeCheats=%d\n", VrPracticeCheats);   /* the Practice page's Cheats and Watch (net_rules.h NET_PRACTICE_SAVED) */
     iniPrintf(f, "MpBotMode=%d\nMpBotCount=%d\nMpBotDifficulty=%d\n", VrMpBotMode, VrMpBotCount, VrMpBotDifficulty);
+    iniPrintf(f, "MpBotFace=%d\n", VrMpBotFace);
     iniPrintf(f, "; 1 = guards and other players hold the detailed first-person gun models, 0 = the game's own.\n");
     iniPrintf(f, "DetailedGuns=%d\n", VrDetailedGuns ? 1 : 0);
     iniPrintf(f, "; 1 = GoldenEye X's first-person guns from data/gex.z64 (experimental, docs/gex-weapons.md).\n");
@@ -1205,6 +1206,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "MpGunSize") == 0) VrMpGunSize = ival >= 0 && ival <= 2 ? ival : 0;
             else if (strcmp(key, "MpMaxPlayers") == 0) VrMpMaxPlayers = ival >= 2 && ival <= 8 ? ival : 4;
             else if (strcmp(key, "MpBotMode") == 0) VrMpBotMode = ival >= 0 && ival <= 2 ? ival : 0;
+            else if (strcmp(key, "MpBotFace") == 0) VrMpBotFace = ival >= 0 && ival <= 10 ? ival : 0;
             else if (strcmp(key, "MpBotCount") == 0) VrMpBotCount = ival >= 1 && ival <= 7 ? ival : 3;
             else if (strcmp(key, "MpBotDifficulty") == 0) VrMpBotDifficulty = ival >= 0 && ival <= 5 ? ival : 2;
             else if (strcmp(key, "DetailedGuns") == 0) VrDetailedGuns = ival != 0;

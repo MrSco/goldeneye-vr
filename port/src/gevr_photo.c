@@ -493,6 +493,68 @@ s32 gevrPhotoPack(s32 seat, u8 **data, s32 *size, u8 *halves)
     return 0;
 }
 
+/* a picture file (a saved face's cut, GEVR_PHOTO_W x GEVR_PHOTO_H) packed as
+ * gevrPhotoPack packs a seat's: the bots in a saved face (net_core.c netBotWearFace) */
+s32 gevrPhotoPackFile(const char *path, u8 **data, s32 *size, u8 *halves)
+{
+    static const s32 qualities[] = { 85, 70, 50, 30 };
+    GevrImage img;
+    u8 *rgb;
+    u32 q;
+    s32 i;
+
+    *data = NULL;
+    *size = 0;
+    *halves = 0;
+    if (!path || !gevrPhotoDecodeFile(path, &img)) return 0;
+    if (img.w != GEVR_PHOTO_W || img.h != GEVR_PHOTO_H)
+    {
+        sysLogPrintf(LOG_WARNING, "photo: %s is %dx%d, not %dx%d; not packed", path, img.w, img.h, GEVR_PHOTO_W, GEVR_PHOTO_H);
+        gevrImageFree(&img);
+        return 0;
+    }
+    /* as gevrPhotoHas: a set half is opaque at its middle */
+    for (i = 0; i < 2; i++)
+        if (img.rgba[((size_t)(GEVR_PHOTO_H / 2) * GEVR_PHOTO_W + i * GEVR_PHOTO_SIZE + GEVR_PHOTO_SIZE / 2) * 4 + 3])
+            *halves |= (u8)(1 << i);
+    rgb = *halves ? (u8 *)malloc((size_t)GEVR_PHOTO_W * GEVR_PHOTO_H * 3) : NULL;
+    if (!rgb)
+    {
+        gevrImageFree(&img);
+        *halves = 0;
+        return 0;
+    }
+    for (i = 0; i < GEVR_PHOTO_W * GEVR_PHOTO_H; i++)
+    {
+        const s32 set = img.rgba[i * 4 + 3] != 0;
+        rgb[i * 3 + 0] = set ? img.rgba[i * 4 + 0] : 0;
+        rgb[i * 3 + 1] = set ? img.rgba[i * 4 + 1] : 0;
+        rgb[i * 3 + 2] = set ? img.rgba[i * 4 + 2] : 0;
+    }
+    gevrImageFree(&img);
+    for (q = 0; q < sizeof(qualities) / sizeof(qualities[0]); q++)
+    {
+        struct packOut o;
+
+        o.cap = 16 * 1024;
+        o.size = 0;
+        o.data = (u8 *)malloc((size_t)o.cap);
+        if (!o.data) break;
+        if (stbi_write_jpg_to_func(packWrite, &o, GEVR_PHOTO_W, GEVR_PHOTO_H, 3, rgb, qualities[q]) && o.data &&
+            o.size > 0 && o.size <= GEVR_PHOTO_PACK_MAX)
+        {
+            free(rgb);
+            *data = o.data;
+            *size = o.size;
+            return 1;
+        }
+        free(o.data);
+    }
+    free(rgb);
+    *halves = 0;
+    return 0;
+}
+
 s32 gevrPhotoPackValid(const u8 *data, s32 size, u8 halves)
 {
     s32 w, h, comp;

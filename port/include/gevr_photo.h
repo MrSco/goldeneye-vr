@@ -69,6 +69,9 @@ s32 gevrPhotoHas(s32 seat, s32 half);
  * picture (malloc'd, at most GEVR_PHOTO_PACK_MAX) and the halves set (bit 0
  * the front, bit 1 the side). 1, or 0 with none set */
 s32 gevrPhotoPack(s32 seat, u8 **data, s32 *size, u8 *halves);
+/* the same of a picture file of GEVR_PHOTO_W x GEVR_PHOTO_H (a saved face's cut,
+ * its halves set where opaque): 1, or 0 (unreadable, the wrong size, none set) */
+s32 gevrPhotoPackFile(const char *path, u8 **data, s32 *size, u8 *halves);
 /* a packed photo as gevrPhotoPack makes them, read from its header only (nothing
  * decoded): a JPEG of GEVR_PHOTO_W x GEVR_PHOTO_H, at most GEVR_PHOTO_PACK_MAX
  * bytes, halves 1..3. 1 or 0: a peer's that is not goes no further */

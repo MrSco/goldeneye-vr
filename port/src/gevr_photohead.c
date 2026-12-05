@@ -35,6 +35,7 @@
 
 extern bool netIsActive(void);   /* net_core.c; bool is s32 here and there (bondtypes.h) */
 extern int netLocalSeatOfSlot(int slot);   /* net_core.h */
+extern int netBotFaceOf(int slot);         /* net_core.c: the saved face the host put on a bot */
 extern int VrOthersFaces;   /* vr_settings.cpp: others' photos drawn (FACE's Others' faces), 1 by default */
 extern int VrMpOutfit[4], VrMpHead[4];   /* vr_settings.cpp: each seat's look (gevr_look.c) */
 extern s32 player_char[];                /* front.c: each player's character (get_player_mp_char_body) */
@@ -476,7 +477,8 @@ s32 gevrPhotoIdOfPlayer(s32 player)
 	seat = netLocalSeatOfSlot(player);
 	if (seat >= 0)
 		return seat < GEVR_PHOTO_SEATS ? seat : -1;
-	return VrOthersFaces ? GEVR_PHOTO_OTHER(player) : -1;
+	/* a bot the host put in a saved face: shown on the host even with others' hidden */
+	return VrOthersFaces || netBotFaceOf(player) >= 0 ? GEVR_PHOTO_OTHER(player) : -1;
 }
 
 /* what the match connection carries of a seat's photos (net_core.c, step 6c): only

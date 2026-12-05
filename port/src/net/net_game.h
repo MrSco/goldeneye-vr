@@ -65,6 +65,12 @@ int netWarmupSettingsPending(void);  /* the host's changes wait for a reload int
 void netLobbySetHandicapSlot(int slot, int value);   /* a local seat's own (the host's seat: the host's) */
 void netHostSetSlotHandicap(int slot, int value);    /* the host: anyone's */
 int netHostSetBotCharacter(int slot, int chr_id);    /* the host: a bot's character (#397) */
+int netHostSetBotFace(int slot, int face);           /* the host: a bot in a saved face (gevr_photo.h gevrFace*) */
+int netHostSetBotsFace(int face);                    /* Bots' face: every bot in face, or -1 their own characters */
+int netBotFaceOf(int slot);                          /* the saved face the host put on a bot, or -1 */
+int netBotFacesSaved(void);                          /* Bot Looks: the saved faces there are (a server: none) */
+const char *netBotsFaceName(void);                   /* ... the choice's name */
+int netBotsFaceStep(int dir);                        /* ... a step through them: whether it changed */
 /* a player's WATCH NEXT ROUND (docs/spectator.md): whether the slot may ask, whether
  * it has (the host's answer, with the lobby), and a local seat's ask */
 int netSlotMayWatch(int slot);

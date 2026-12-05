@@ -55,7 +55,27 @@ s32 gevrPhotoPackValid(const u8 *data,s32 size,u8 halves) { return data && size>
 static const float s_mp_damage[11] = { /* MP_HANDICAP_TABLE */ };
 s32 player_handicap[MAX_PLAYER_COUNT];
 f32 get_player_mp_handicap(s32 player) { return s_mp_damage[player_handicap[player]]; }
-int VrMpBotMode,VrMpBotCount=3,VrMpBotDifficulty=2;
+int VrMpBotMode,VrMpBotCount=3,VrMpBotDifficulty=2,VrMpBotFace;
+/* the face library (gevr_photo.h gevrFace*): two saved faces, 0 with a photo, 2 without */
+static const char *face_names[10]={"Red Face",NULL,"Blue Face"};
+static int face_chr[10]={5,0,9},face_outfit[10]={0,0,3},face_head[10]={0,0,2};
+static int face_packs;   /* gevrPhotoPackFile calls */
+s32 gevrFaceUsed(s32 face) { return face>=0 && face<10 && face_names[face]!=NULL; }
+const char *gevrFaceName(s32 face) { return gevrFaceUsed(face) ? face_names[face] : ""; }
+s32 gevrFaceLook(s32 face,s32 *chr,s32 *outfit,s32 *head) {
+    if(!gevrFaceUsed(face)) return 0;
+    *chr=face_chr[face];*outfit=face_outfit[face];*head=face_head[face];return 1;
+}
+s32 gevrFacePath(s32 face,char *out,s32 size) {
+    if(!gevrFaceUsed(face) || face==2) { if(size>0) out[0]='\0'; return 0; }
+    snprintf(out,(size_t)size,"face%d.png",(int)face);return 1;
+}
+s32 gevrPhotoPackFile(const char *path,u8 **data,s32 *size,u8 *halves) {
+    face_packs++;
+    if(strcmp(path,"face0.png")) return 0;
+    *data=(u8 *)malloc(100);for(int i=0;i<100;i++) (*data)[i]=(u8)(200+i);
+    *size=100;*halves=1;return 1;
+}
 int VrHostEqualization=1,VrHostLatencyCapMs=50;
 int VrCoopFastReinforcements;
 int VrHordeFriendlyFire, VrHordeStage, VrHordeStartWave, VrHordeHouse;
@@ -2680,6 +2700,89 @@ EXPORT int test_core_bot_character(void) {
     s_state=NET_STATE_HOSTING_LOBBY;
     /* a new session forgets the picks */
     botFixture(0);gevrNetConfigSet(CFG_BOT_MODE,NET_BOT_FILL);CHECK(s_lobby_state.slots[2].chr_id==2);
+    return 0;
+}
+
+/* Bots in a saved face (2026-12-05): the host puts a library face on a bot: its
+ * character, look and name, and its photo as the slot's, sent to every peer as a
+ * player's; the place keeps it; Bots' face puts one on every bot; a character pick
+ * takes it off; a server, a client and a free face are refused; a bot that leaves
+ * takes its photo with it */
+EXPORT int test_core_bot_face(void) {
+    botFixture(0);VrMpBotFace=0;gevrNetConfigSet(CFG_BOT_MODE,NET_BOT_FILL);CHECK(botsIn()==3);
+    CHECK(!netHostSetBotFace(0,0));            /* the host's own seat */
+    CHECK(!netHostSetBotFace(2,1) && !netHostSetBotFace(2,10) && !netHostSetBotFace(2,-1));   /* free, past the library */
+    photo_set_calls=0;face_packs=0;
+    CHECK(netHostSetBotFace(2,0) && netBotFaceOf(2)==0 && netBotFaceOf(1)<0);
+    CHECK(s_lobby_state.slots[2].chr_id==5 && !s_lobby_state.slots[2].outfit && !s_lobby_state.slots[2].head);
+    CHECK(!strcmp(s_lobby_state.slots[2].name,"Red Face (Bot)"));
+    /* its photo: the slot's, drawn here */
+    CHECK(face_packs==1 && s_photo[2].id && s_photo[2].size==100 && s_photo[2].halves==1);
+    CHECK(photo_set_calls==1 && photo_set_slot==2 && photo_set_size==100 && photo_set_first==200);
+    /* a face without a photo: its look alone, the photo gone */
+    CHECK(netHostSetBotFace(3,2) && s_lobby_state.slots[3].chr_id==9 && s_lobby_state.slots[3].outfit==3 && s_lobby_state.slots[3].head==2);
+    CHECK(!strcmp(s_lobby_state.slots[3].name,"Blue Face (Bot)") && !s_photo[3].id);
+    /* two bots may wear the same face */
+    CHECK(netHostSetBotFace(1,0) && s_photo[1].id==s_photo[2].id && s_lobby_state.slots[1].chr_id==5);
+    /* the lobby state carries the look: a joiner reads it as a player's */
+    {
+        u8 raw[96];struct netbuf buf={.data=raw,.size=sizeof(raw)};NetLobbySlot in;memset(&in,0,sizeof(in));
+        netbufStartWrite(&buf);netWriteLobbySlot(&buf,&s_lobby_state.slots[3]);
+        netbufStartReadData(&buf,raw,buf.wp);CHECK(netReadLobbySlot(&buf,&in) && in.outfit==3 && in.head==2 && in.chr_id==9);
+    }
+    /* ... and the photo goes to a peer as the bot slot's, a late joiner's too */
+    {
+        ENetPeer joiner={0},late={0};joiner.state=late.state=ENET_PEER_STATE_CONNECTED;
+        gevrNetConfigSet(CFG_BOT_MODE,NET_BOT_FIXED);gevrNetConfigSet(CFG_BOT_COUNT,3);gevrNetConfigSet(CFG_MAX_PLAYERS,5);
+        CHECK(botsIn()==3 && !s_lobby_state.slots[4].connected && netBotFaceOf(2)==0);
+        s_lobby_state.slots[4].connected=1;netPeerAttachSlot(&joiner,4);
+        sent_tap=photoTap;photo_wires=0;netSyncLocalPhotos();
+        int to1=0,to2=0,to3=0;
+        for(int i=0;i<photo_wires;i++) if(photo_wire_peer[i]==&joiner) { to1+=photo_wire[i][7]==1;to2+=photo_wire[i][7]==2;to3+=photo_wire[i][7]==3; }
+        CHECK(to1==1 && to2==1 && to3==0 && photo_wires==2);
+        photo_wires=0;netSyncLocalPhotos();CHECK(photo_wires==0);   /* once */
+        /* a joiner arriving later gets them as well */
+        netHostDropSingleSlot(4,false);netPeerAttachSlot(&late,4);s_lobby_state.slots[4].connected=1;
+        photo_wires=0;netSyncLocalPhotos();CHECK(photo_wires==2 && photo_wire_peer[0]==&late);
+        netHostDropSingleSlot(4,false);memset(&s_lobby_state.slots[4],0,sizeof(NetLobbySlot));s_client_peers[4]=NULL;sent_tap=NULL;
+        gevrNetConfigSet(CFG_MAX_PLAYERS,4);gevrNetConfigSet(CFG_BOT_MODE,NET_BOT_FILL);CHECK(botsIn()==3 && netBotFaceOf(2)==0);
+    }
+    /* the place keeps it: the next bot there wears it */
+    gevrNetConfigSet(CFG_MAX_PLAYERS,2);CHECK(!s_lobby_state.slots[2].connected && !s_photo[2].id);
+    gevrNetConfigSet(CFG_MAX_PLAYERS,4);
+    CHECK(netSlotIsBot(2) && netBotFaceOf(2)==0 && !strcmp(s_lobby_state.slots[2].name,"Red Face (Bot)") && s_photo[2].id);
+    /* the round loads it */
+    netLatchRoundSettings();CHECK(s_round.character[2]==5);
+    /* a character picked for it takes the face off, the photo with it */
+    photo_set_calls=0;
+    CHECK(netHostSetBotCharacter(2,7) && netBotFaceOf(2)<0 && s_lobby_state.slots[2].chr_id==7);
+    CHECK(!s_lobby_state.slots[2].outfit && !s_lobby_state.slots[2].head && !s_photo[2].id && photo_set_calls==1 && photo_set_size==0);
+    /* the same character as the face's: still taken off */
+    CHECK(netHostSetBotCharacter(1,5) && !s_photo[1].id && netBotFaceOf(1)<0);
+    {
+        char want[GEVR_MAX_NAME_LEN];snprintf(want,sizeof(want),"%s (Bot)",netCharacterName(5));
+        CHECK(!strcmp(s_lobby_state.slots[1].name,want));
+    }
+    /* Bots' face: every bot in it, the places' character picks given up; off, each its own character again */
+    CHECK(netHostSetBotsFace(0) && VrMpBotFace==1);
+    for(int i=1;i<4;i++) CHECK(netBotFaceOf(i)==0 && s_lobby_state.slots[i].chr_id==5 && s_photo[i].id);
+    CHECK(netHostSetBotsFace(-1) && VrMpBotFace==0);
+    for(int i=1;i<4;i++) CHECK(netBotFaceOf(i)<0 && !s_photo[i].id && !s_lobby_state.slots[i].outfit && strstr(s_lobby_state.slots[i].name,"Red Face")==NULL);
+    CHECK(s_lobby_state.slots[1].chr_id!=s_lobby_state.slots[2].chr_id && s_lobby_state.slots[2].chr_id!=s_lobby_state.slots[3].chr_id);
+    /* Bots' face saved: new bots wear it */
+    netHostSetBotsFace(0);gevrNetConfigSet(CFG_MAX_PLAYERS,2);gevrNetConfigSet(CFG_MAX_PLAYERS,4);
+    CHECK(netBotFaceOf(3)==0 && s_photo[3].id);
+    /* a bot that leaves for a joiner takes its photo with it */
+    netReleaseBotSlot(3);CHECK(!s_photo[3].id && netBotFaceOf(3)<0);
+    /* a client sets no bots and has no faces of its own on them */
+    s_state=NET_STATE_CLIENT_LOBBY;CHECK(!netHostSetBotFace(2,0) && netBotFaceOf(2)<0);
+    s_state=NET_STATE_HOSTING_LOBBY;
+    /* a server has no library */
+    s_dedicated=true;CHECK(!netHostSetBotFace(2,0));s_dedicated=false;
+    /* a new session forgets the places' picks */
+    VrMpBotFace=0;netPhotoResetAll();botFixture(0);gevrNetConfigSet(CFG_BOT_MODE,NET_BOT_FILL);   /* (leaving forgets the photos) */
+    CHECK(netBotFaceOf(2)<0 && !s_photo[2].id && s_lobby_state.slots[2].chr_id==2);
+    netPhotoResetAll();VrMpBotMode=0;
     return 0;
 }
 
