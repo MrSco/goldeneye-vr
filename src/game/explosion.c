@@ -467,6 +467,9 @@ static Mtxf *gevrBillboardFacing(Mtxf *v2w, const coord3d *eye, f32 x, f32 y, f3
 #ifdef GEVR
 /* set while explosionCreate runs for an explosion received from its owner */
 static s32 g_gevrNetExplosionRx = 0;
+/* set while explosionCreate makes one to see only (Search and destroy's bomb going off after the round is
+ * decided, gevr_snd.c): it hurts no player, guard or object for its whole life and is sent to no one */
+s32 g_gevrExplosionHarmless = 0;
 /* the object propobj.c propExplode is blowing up (its explosion has no source prop) */
 ObjectRecord *g_gevrExplodingObj = NULL;
 #endif
@@ -519,7 +522,7 @@ explosionCreate(PropRecord *arg0, struct coord3d *target_pos, StandTile *target_
         return;
 #endif
     }
-    if (sp44->damage > 0.0f && !g_gevrNetExplosionRx && player < 0 && gevrCoopPuppets())
+    if (sp44->damage > 0.0f && !g_gevrNetExplosionRx && !g_gevrExplosionHarmless && player < 0 && gevrCoopPuppets())
     {
 #if defined(VERSION_JP) || defined(VERSION_EU)
         return 0;
@@ -527,7 +530,7 @@ explosionCreate(PropRecord *arg0, struct coord3d *target_pos, StandTile *target_
         return;
 #endif
     }
-    if (sp44->damage > 0.0f && !g_gevrNetExplosionRx &&
+    if (sp44->damage > 0.0f && !g_gevrNetExplosionRx && !g_gevrExplosionHarmless &&
         (gevrCoopGuardExplosive(arg0 != NULL ? arg0->obj : g_gevrExplodingObj) || gevrCoopGuardBlastNow() ||
          (player < 0 && gevrCoopHostGuards())))
     {
@@ -537,7 +540,7 @@ explosionCreate(PropRecord *arg0, struct coord3d *target_pos, StandTile *target_
         netSendExplosion(explosion_type, target_pos, rooms, arg4, arg7);
     }
 
-    if (sp44->damage > 0.0f && !g_gevrNetExplosionRx)
+    if (sp44->damage > 0.0f && !g_gevrNetExplosionRx && !g_gevrExplosionHarmless)
     {
         extern bool netIsActive(void);
         extern int netGetLocalSlot(void);
@@ -630,6 +633,9 @@ explosionCreate(PropRecord *arg0, struct coord3d *target_pos, StandTile *target_
             sp40->prop = sp30;
             sp40->source = arg0;
             sp40->player = (s8) player;
+#ifdef GEVR
+            sp40->harmless = (s8) (g_gevrExplosionHarmless != 0);
+#endif
 
             if (arg4 != 0)
             {
@@ -900,6 +906,13 @@ void explosionInflictDamage(PropRecord *arg0, f32 horiz_range, f32 vert_range)
         if (temp_s2->unk3CA < 0)
         {
             gevrRagdollBlast(&arg0->pos, temp_s6->dmg_range, temp_s6->damage);
+        }
+        if (temp_s2->harmless)
+        {
+            /* to see only: its damage is read here each pulse, so a type's damage zeroed at its creation
+             * alone came back for the rest of its life */
+            temp_s2->unk3CA = temp_s2->age + (temp_s6->duration >> 2);
+            return;
         }
 #endif
         chraiGetPropRoomIds(arg0, &spE0[0]);

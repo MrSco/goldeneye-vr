@@ -136,6 +136,7 @@ void netCatchHostKeepSending(void);
 #include "net_ctf.h"
 int netCtfScenario(void);
 int netCtfPlaying(void);
+int netCtfShown(void);
 const NetCtfState *netCtfState(void);
 void netCtfOfferBases(const float red[3], const float blue[3]);
 void netCtfHostStep(const NetCtfPlayer *players, int n);
@@ -146,6 +147,7 @@ void netCtfHostStep(const NetCtfPlayer *players, int n);
 #include "net_snd.h"
 int netSndScenario(void);
 int netSndPlaying(void);
+int netSndShown(void);
 const NetSndState *netSndState(void);
 uint32_t netSndMsLeft(void);
 void netSndOfferSites(const float a[3], const float b[3]);

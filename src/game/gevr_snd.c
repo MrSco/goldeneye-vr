@@ -46,7 +46,7 @@ extern s32 startpadcount;
 extern s32 g_GlobalTimer;
 extern s32 g_ClockTimer;
 extern s32 g_gevrStereo;
-extern s_explosiontype g_ExplosionTypes[];
+extern s32 g_gevrExplosionHarmless;                                            /* explosion.c */
 extern ObjectRecord *gevrCreateItemInstanceIn(WeaponObjRecord *obj, PROP modelnum, s32 weaponid);
 extern void setupUpdateObjectRoomPosition(ObjectRecord *obj);
 extern void chrpropActivate(PropRecord *prop);
@@ -140,14 +140,8 @@ static s32 s_drawn;                  /* the bomb's drawn line, once a round */
 static u16 s_seen_round[MAX_PLAYER_COUNT];   /* each owned slot's last round begun (its respawn) */
 static u16 s_blown;                  /* the round whose bomb went off here */
 
-/* the use button held: each owned slot's plant or defuse */
-static struct
-{
-    u8 act;          /* NET_SND_ACT_*, 0 none */
-    u8 asked;        /* done and asked of the host: wait for its word */
-    u16 seq;         /* the state's event when asked */
-    u32 ms;
-} s_hold[MAX_PLAYER_COUNT];
+/* the use button held: each owned slot's plant or defuse (net_snd.h netSndHoldStep) */
+static NetSndHold s_hold[MAX_PLAYER_COUNT];
 
 void gevrSndStageLoaded(void)
 {
@@ -230,7 +224,6 @@ static void gevrSndBlast(const NetSndState *s)
     f32 floor;
     StandTile *tile;
     u8 rooms[2] = { 0xFF, 0xFF };
-    const f32 damage = g_ExplosionTypes[SND_BLAST].damage;
 
     if (s_blown == s->round) return;
     s_blown = s->round;
@@ -242,9 +235,9 @@ static void gevrSndBlast(const NetSndState *s)
     if (tile == NULL) return;
     pos.y = floor + 20.0f;
     if (s_bomb != NULL && s_bomb->prop != NULL) rooms[0] = s_bomb->prop->rooms[0];
-    g_ExplosionTypes[SND_BLAST].damage = 0.0f;
+    g_gevrExplosionHarmless = TRUE;
     explosionCreate(NULL, &pos, tile, SND_BLAST, 1, -1, rooms, 0);
-    g_ExplosionTypes[SND_BLAST].damage = damage;
+    g_gevrExplosionHarmless = FALSE;
     sysLogPrintf(LOG_NOTE, "snd: the bomb went off at %.0f %.0f %.0f (round %u)", pos.x, pos.y, pos.z, s->round);
 }
 
@@ -266,7 +259,8 @@ static s32 gevrSndTeam(s32 slot)
  * The current player's hold (a local human, or the host's bot, which holds
  * whenever it stands where it can): the use button down at a site or the
  * bomb; let go, moved off or dead, it starts again (PD's uplink). Done, it is
- * the host's to rule: at once on the host, asked of it otherwise.
+ * the host's to rule: at once on the host, asked of it otherwise; asked again
+ * now and then while it is still held there and nothing has come of it.
  */
 static void gevrSndHoldTick(s32 slot, const NetSndState *s)
 {
@@ -275,27 +269,13 @@ static void gevrSndHoldTick(s32 slot, const NetSndState *s)
     const s32 bot = netIsHost() && netSlotIsBot(slot);
     s32 act = 0;
     s32 held;
-    u32 need;
 
     if (pl->prop != NULL && !pl->bonddead && team >= 0 && !pl->mpmenuon)
     {
         act = netSndActionAt(s, team, pl->prop->pos.f);
     }
     held = act != 0 && (bot || (joyGetButtons(slot, B_BUTTON) & B_BUTTON) != 0);
-    if (!held || s_hold[slot].act != act || (s_hold[slot].asked && s_hold[slot].seq != s->seq))
-    {
-        if (!held || s_hold[slot].act != act) s_hold[slot].ms = 0;
-        s_hold[slot].act = (u8)(held ? act : 0);
-        s_hold[slot].asked = FALSE;
-        if (!held) return;
-    }
-    if (s_hold[slot].asked) return;
-    need = act == NET_SND_ACT_PLANT ? NET_SND_PLANT_MS : NET_SND_DEFUSE_MS;
-    s_hold[slot].ms += (u32)g_ClockTimer * 1000u / 60u;
-    if (s_hold[slot].ms < need) return;
-    s_hold[slot].ms = need;
-    s_hold[slot].asked = TRUE;
-    s_hold[slot].seq = s->seq;
+    if (!netSndHoldStep(&s_hold[slot], act, held, s->seq, (u32)g_ClockTimer * 1000u / 60u)) return;
     sysLogPrintf(LOG_NOTE, "snd: slot %d %s held at %.0f %.0f %.0f", slot, act == NET_SND_ACT_PLANT ? "plant" : "defuse",
                  pl->prop->pos.x, pl->prop->pos.y, pl->prop->pos.z);
     if (netIsHost()) netSndHostAct(slot, team, act, pl->prop->pos.f, 1.0f);
@@ -346,7 +326,7 @@ void gevrSndTick(void)
     s = netSndState();
     if (netSndPlaying() && slot >= 0 && slot < MAX_PLAYER_COUNT && gevrSndOwns(slot))
     {
-        if (s->round != 0 && s->round != s_seen_round[slot] && s->phase == NET_SND_START)
+        if (netSndRoundRespawn(s, s_seen_round[slot]))
         {
             /* a new round: back on their side, alive and fresh, as every round begins */
             s_seen_round[slot] = s->round;
@@ -390,10 +370,10 @@ void gevrSndTick(void)
     gevrSndDrawBomb(s);
 }
 
-/* The dead wait for the next round (bondview2.c's respawns: the owner's, a bot's) */
+/* The dead wait for the next round (bondview2.c's respawns: the owner's, a bot's), through the match's results too */
 s32 gevrSndHoldsDead(void)
 {
-    return netSndPlaying();
+    return netSndShown();
 }
 
 /* --- the line along the top --- */
@@ -437,7 +417,7 @@ void gevrSndHudText(s32 slot, char *text, u32 size, s32 narrow)
     coord3d b;
 
     text[0] = '\0';
-    if (!netSndPlaying() || !s->sites || s->round == 0 || slot < 0 || slot >= MAX_PLAYER_COUNT)
+    if (!netSndShown() || !s->sites || s->round == 0 || slot < 0 || slot >= MAX_PLAYER_COUNT)
     {
         return;
     }

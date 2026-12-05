@@ -14,7 +14,10 @@ const char *gevrLookOutfitName(s32 outfit);   /* 0: "Custom" (the character's ow
 const char *gevrLookHeadName(s32 head);       /* 0: "Custom" (the character's own, a photo once set: 6b) */
 s32 gevrLookOutfitPhoto(s32 outfit);          /* the character whose portrait pictures it (mp_chr_setup's index) */
 s32 gevrLookHeadPhoto(s32 head);
-s32 gevrLookOutfitHasHead(s32 outfit);        /* the outfit carries its own head: the Head row is the outfit's own */
+s32 gevrLookOutfitHasHead(s32 outfit);        /* the outfit carries its own head (its tile; not a seat's look: below) */
+/* the body chr wears with this outfit (Custom: chr's own) takes a separate head: the
+ * one test for the Head and photo rows, the preview, the portrait and what goes online */
+s32 gevrLookBodyTakesHead(s32 chr, s32 outfit);
 /* the player's photo is chr's face with this look (6b): the Custom head, worn on a
  * body without a head of its own (the head the photos are drawn on) */
 s32 gevrLookPhotoShows(s32 chr, s32 outfit, s32 head);

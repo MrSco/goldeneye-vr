@@ -206,9 +206,34 @@ s32 gevrPhotoDecodeMem(const u8 *data, s32 size, GevrImage *out)
     return 1;
 }
 
+#ifdef _WIN32
+#include <wchar.h>
+/* kernel32's (windows.h is kept out of the game's types); the same as the ROM import's */
+__declspec(dllimport) int __stdcall MultiByteToWideChar(unsigned int cp, unsigned long flags, const char *s, int n,
+                                                        wchar_t *w, int wn);
+#endif
+
+/* a picker's path is UTF-8 (pc_launcher.cpp pcNarrow): Windows' fopen reads the ANSI code
+ * page, where a picture in a folder named in Japanese is not found. As the ROM import
+ * (gevr_romimport.c gevrRomImportReplace): UTF-8 first, else the path as fopen reads it */
+static FILE *photoOpenRead(const char *path)
+{
+#ifdef _WIN32
+    wchar_t w[1100];
+
+    if (MultiByteToWideChar(65001 /* CP_UTF8 */, 8 /* MB_ERR_INVALID_CHARS */, path, -1, w, 1100))
+    {
+        FILE *f = _wfopen(w, L"rb");
+
+        if (f) return f;
+    }
+#endif
+    return fopen(path, "rb");
+}
+
 s32 gevrPhotoDecodeFile(const char *path, GevrImage *out)
 {
-    FILE *f = fopen(path, "rb");
+    FILE *f = photoOpenRead(path);
     u8 *data;
     long size;
     s32 ok;
@@ -468,6 +493,17 @@ s32 gevrPhotoPack(s32 seat, u8 **data, s32 *size, u8 *halves)
     return 0;
 }
 
+s32 gevrPhotoPackValid(const u8 *data, s32 size, u8 halves)
+{
+    s32 w, h, comp;
+
+    /* the header's size before any decoding: a peer's picture of any size would be
+     * decoded whole (memory, time) only to be refused after */
+    return data && size > 3 && size <= GEVR_PHOTO_PACK_MAX && halves >= 1 && halves <= 3 &&
+           data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF &&
+           stbi_info_from_memory(data, size, &w, &h, &comp) && w == GEVR_PHOTO_W && h == GEVR_PHOTO_H;
+}
+
 s32 gevrPhotoOtherSet(s32 slot, const u8 *data, s32 size, u8 halves)
 {
     const s32 id = GEVR_PHOTO_OTHER(slot);
@@ -481,6 +517,12 @@ s32 gevrPhotoOtherSet(s32 slot, const u8 *data, s32 size, u8 halves)
         s_seat[id].has = 0;
         memset(s_seat[id].px, 0, sizeof(s_seat[id].px));
         return 1;
+    }
+    if (!gevrPhotoPackValid(data, size, halves))
+    {
+        sysLogPrintf(LOG_WARNING, "photo: slot %d's photos refused (%d bytes, not a %dx%d JPEG)", slot, size,
+                     GEVR_PHOTO_W, GEVR_PHOTO_H);
+        return 0;
     }
     px = stbi_load_from_memory(data, size, &w, &h, &comp, 4);
     if (!px || w != GEVR_PHOTO_W || h != GEVR_PHOTO_H)

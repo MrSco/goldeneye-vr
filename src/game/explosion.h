@@ -97,7 +97,11 @@ struct Explosion {
     s8 explosion_type;
     s8 unk3CD;
     s8 player;
+#ifdef GEVR
+    s8 harmless;   /* to see, not to hurt (g_gevrExplosionHarmless): its tick damages nothing */
+#else
     s8 unk3CF;
+#endif
 
     struct coord3d pos;
     s16 room;

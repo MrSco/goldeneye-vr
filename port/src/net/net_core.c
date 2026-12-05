@@ -131,6 +131,8 @@ static void netReceiveLobbyLook(ENetPeer *peer, int slot_id, struct netbuf *buf,
 static void netSyncLocalLooks(void);
 static void netReceiveLobbyPhoto(ENetPeer *peer, int slot_id, const uint8_t *data, size_t size);
 static void netPhotoResetAll(void);
+static void netPhotoSlotLeft(int slot);
+static void netPhotoSlotAttached(int slot);
 static void netReceiveHouse(ENetPeer *peer, const uint8_t *data, size_t size);
 static void netHouseBeforeStart(ENetPeer *only);
 static NetLocalSeatConfig s_local_seat_cfg[GEVR_MAX_LOCAL_PLAYERS];
@@ -153,6 +155,7 @@ static void netPeerAttachSlot(ENetPeer *peer, int slot) {
     if (!peer || slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
     s_client_peers[slot] = peer;
     peer->data = (void *)(uintptr_t)(netPeerSlotMask(peer) | (1u << slot));
+    netPhotoSlotAttached(slot);
 }
 static void netPeerDetachSlot(ENetPeer *peer, int slot) {
     if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
@@ -678,8 +681,11 @@ int netCatchScenario(void) {
     return netIsActive() && s_state == NET_STATE_INGAME && !s_round.lobby && s_round.config.mode == NET_MODE_DEATHMATCH &&
            s_round.config.scenario == NET_SCENARIO_CATCH_ODDJOB;
 }
-/* the rounds run while the match is on (not in its warmup) */
-int netCatchPlaying(void) { return netCatchScenario() && s_phase == NET_PHASE_IN_PROGRESS; }
+/* The scenarios' rules step while the match is on: not in its warmup, nor once it has ended (its
+ * results up, the last state kept for them; the phase stays IN_PROGRESS until the next round) */
+static int netScenarioLive(void) { return s_phase == NET_PHASE_IN_PROGRESS && !s_match_ended; }
+/* the rounds run while the match is on (not in its warmup, nor its results) */
+int netCatchPlaying(void) { return netCatchScenario() && netScenarioLive(); }
 int netCatchOddjob(void) { return netCatchScenario() ? s_catch.oddjob : NET_CATCH_NONE; }
 int netCatchRound(void) { return s_catch.round; }
 int netCatchResult(int *catcher) { if (catcher) *catcher = s_catch.catcher == NET_CATCH_NONE ? -1 : s_catch.catcher; return s_catch.result; }
@@ -766,8 +772,10 @@ int netCtfScenario(void) {
     return netIsActive() && s_state == NET_STATE_INGAME && !s_round.lobby && s_round.config.mode == NET_MODE_DEATHMATCH &&
            s_round.config.scenario == NET_SCENARIO_CTF;
 }
-/* the flags are in play while the match is on (not in its warmup) */
-int netCtfPlaying(void) { return netCtfScenario() && s_phase == NET_PHASE_IN_PROGRESS; }
+/* the flags are in play while the match is on (not in its warmup, nor its results) */
+int netCtfPlaying(void) { return netCtfScenario() && netScenarioLive(); }
+/* its line on screen: the match on, and its results (the final score) */
+int netCtfShown(void) { return netCtfScenario() && s_phase == NET_PHASE_IN_PROGRESS; }
 const NetCtfState *netCtfState(void) { return &s_ctf; }
 static const char *const s_ctf_event_words[] = { "-", "took", "dropped", "returned", "CAPTURED", "went home:" };
 static void netCtfLogEvent(const char *who) {
@@ -870,8 +878,10 @@ int netSndScenario(void) {
     return netIsActive() && s_state == NET_STATE_INGAME && !s_round.lobby && s_round.config.mode == NET_MODE_DEATHMATCH &&
            s_round.config.scenario == NET_SCENARIO_SND;
 }
-/* the rounds run while the match is on (not in its warmup) */
-int netSndPlaying(void) { return netSndScenario() && s_phase == NET_PHASE_IN_PROGRESS; }
+/* the rounds run while the match is on (not in its warmup, nor its results) */
+int netSndPlaying(void) { return netSndScenario() && netScenarioLive(); }
+/* its line on screen and the dead held: the match on, and its results (the last round's end) */
+int netSndShown(void) { return netSndScenario() && s_phase == NET_PHASE_IN_PROGRESS; }
 const NetSndState *netSndState(void) { return &s_snd; }
 /* the phase's time left: the host's own, a client's counted down from the last state */
 uint32_t netSndMsLeft(void) {
@@ -7540,6 +7550,7 @@ static void netHostDropSingleSlot(int slot, bool broadcast) {
     if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
     netAnnounceSlotLeft(slot, "DISCONNECTED");
     netPeerDetachSlot(s_client_peers[slot], slot);
+    netPhotoSlotLeft(slot);   /* now: a bot can take the slot before netSyncLocalPhotos looks */
     s_client_can_be_kicked[slot] = false;
     s_client_caps[slot] = 0;
     s_client_caps_known[slot] = false;
@@ -7839,6 +7850,29 @@ static void netPhotoApply(int slot) {
     NET_LOG("photo: slot %d %s (%u bytes)", slot, s_photo[slot].id ? "arrived" : "removed", (unsigned)s_photo[slot].size);
 }
 
+/* the host: a slot's player left; its photo (and any arriving) goes with them, so the
+ * slot's next holder (a bot filling it at once, a joiner with none) never wears it; the
+ * peers get the removal. A local seat that held the slot packs again when it is back. */
+static void netPhotoSlotLeft(int slot) {
+    if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
+    for (int seat = 0; seat < GEVR_MAX_LOCAL_PLAYERS; seat++)
+        if (s_photo_local_slot[seat] == slot) s_photo_local_slot[seat] = -1;
+    if (!s_photo[slot].id && !s_photo[slot].in_data) return;
+    netPhotoClear(&s_photo[slot]);
+    netPhotoApply(slot);
+}
+
+/* the host: a connection given a slot starts with nothing sent at that index. The sent
+ * lists are keyed by the ENetPeer, and ENet hands a reconnect the same one: without
+ * this the client (its cache cleared) would never get the photos or the house again. */
+static void netPhotoSlotAttached(int slot) {
+    if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
+    s_photo_sent_peer[slot] = NULL;
+    memset(s_photo_sent[slot], 0, sizeof(s_photo_sent[slot]));
+    s_house_sent_peer[slot] = NULL;
+    s_house_sent[slot] = 0;
+}
+
 struct netPhotoTo { ENetPeer *peer; int slot; };
 static void netPhotoPut(void *ctx, const uint8_t *chunk, uint32_t size) {
     const struct netPhotoTo *to = (const struct netPhotoTo *)ctx;
@@ -7869,6 +7903,13 @@ static void netReceiveLobbyPhoto(ENetPeer *peer, int slot_id, const uint8_t *dat
     if (netIsHost() ? !netPeerOwnsSlot(peer, slot_id) : (peer != s_server_peer || netLocalSeatOfSlot(slot_id) >= 0)) return;
     const int r = netPhotoChunk(&s_photo[slot_id], id, total, offset, halves, bytes, len);
     if (r < 0) NET_ERR("photo: slot %d's chunk at %u refused", slot_id, (unsigned)offset);
+    if (r == 1 && s_photo[slot_id].id &&
+        !gevrPhotoPackValid(s_photo[slot_id].data, (s32)s_photo[slot_id].size, s_photo[slot_id].halves)) {
+        /* not a photo as gevrPhotoPack makes them: neither drawn nor kept to relay (the slot has none) */
+        NET_ERR("photo: slot %d's photo refused (%u bytes, halves %u)", slot_id, (unsigned)s_photo[slot_id].size,
+                (unsigned)s_photo[slot_id].halves);
+        netPhotoClear(&s_photo[slot_id]);
+    }
     if (r == 1) netPhotoApply(slot_id);
 }
 
@@ -7955,7 +7996,7 @@ static void netSyncLocalPhotos(void) {
     for (int seat = 0; seat < s_local_count && seat < GEVR_MAX_LOCAL_PLAYERS && !s_dedicated; seat++) {
         const int slot = netSlotOfLocalSeat(seat);
         if (slot < 0 || slot >= GEVR_MAX_PLAYERS) continue;
-        const uint32_t ver = gevrPhotoShared(seat);
+        const uint32_t ver = gevrPhotoShared(seat, s_lobby_state.slots[slot].chr_id);   /* on the slot's character */
         if (ver == s_photo_local_ver[seat] && slot == s_photo_local_slot[seat]) continue;
         const int was = s_photo_local_slot[seat];
         if (was >= 0 && was != slot && was < GEVR_MAX_PLAYERS && netLocalSeatOfSlot(was) < 0) netPhotoClear(&s_photo[was]);

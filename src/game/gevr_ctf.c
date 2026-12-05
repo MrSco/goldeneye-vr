@@ -511,7 +511,7 @@ void gevrCtfHudText(s32 slot, char *text, u32 size, s32 narrow)
     coord3d at;
 
     text[0] = '\0';
-    if (!netCtfPlaying() || !s->bases || slot < 0 || slot >= MAX_PLAYER_COUNT)
+    if (!netCtfShown() || !s->bases || slot < 0 || slot >= MAX_PLAYER_COUNT)
     {
         return;
     }

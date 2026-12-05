@@ -721,6 +721,7 @@ extern "C" s32 gevrPhotoPickPoll(char *path, s32 size)
         if (!f) return 0;
         const size_t n = fread(buf, 1, sizeof(buf) - 1, f);
         fclose(f);
+        if (n == 0) return 0;   /* not written yet (MainActivity renames it in whole): asked again */
         buf[n] = 0;
         remove((dir + "/photo-pick.state").c_str());
         state = atoi(buf) == 1 ? 1 : -1;

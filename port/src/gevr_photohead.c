@@ -37,6 +37,7 @@ extern bool netIsActive(void);   /* net_core.c; bool is s32 here and there (bond
 extern int netLocalSeatOfSlot(int slot);   /* net_core.h */
 extern int VrOthersFaces;   /* vr_settings.cpp: others' photos drawn (FACE's Others' faces), 1 by default */
 extern int VrMpOutfit[4], VrMpHead[4];   /* vr_settings.cpp: each seat's look (gevr_look.c) */
+extern s32 player_char[];                /* front.c: each player's character (get_player_mp_char_body) */
 
 #define PH_MAX_HEADS 32       /* head files indexed: the players', the previews' */
 #define PH_MAX_LISTS 8        /* a head's lists */
@@ -481,11 +482,12 @@ s32 gevrPhotoIdOfPlayer(s32 player)
 /* what the match connection carries of a seat's photos (net_core.c, step 6c): only
  * while the seat's player wears them, the Custom head on an outfit without its own
  * (a photo nobody sees here goes nowhere): the photos' version (never 0), or 0 */
-u32 gevrPhotoShared(s32 seat)
+u32 gevrPhotoShared(s32 seat, s32 chr)
 {
 	u32 version;
 
-	if (!GEVR_PHOTO_IS_SEAT(seat) || VrMpHead[seat] != 0 || gevrLookOutfitHasHead(VrMpOutfit[seat]))
+	/* the body the look resolves to: Natalya in her own (Custom) outfit has her head built in */
+	if (!GEVR_PHOTO_IS_SEAT(seat) || !gevrLookPhotoShows(chr, VrMpOutfit[seat], VrMpHead[seat]))
 		return 0;
 	if (!gevrPhotoHas(seat, GEVR_PHOTO_FRONT) && !gevrPhotoHas(seat, GEVR_PHOTO_SIDE))
 		return 0;
@@ -510,7 +512,8 @@ s32 gevrPhotoHeadChrSeat(struct ChrRecord *chr)
 		seat = gevrPhotoIdOfPlayer(i);
 		if (seat < 0) return -1;
 		gevrLookOf(i, &outfit, &head);
-		return head == 0 && !gevrLookOutfitHasHead(outfit) ? seat : -1;
+		/* as the body is built (front.c get_player_mp_char_body): the player's character under the look */
+		return gevrLookPhotoShows(player_char[i] < 0 ? i : player_char[i], outfit, head) ? seat : -1;
 	}
 	return -1;
 }
