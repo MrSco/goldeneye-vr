@@ -1294,13 +1294,26 @@ static void gevrGexCollapse(Mtxf *m)
     }
 }
 
-static ModelFileHeader *s_gevrGexPanelHdr;            /* the weapon panel's (below) */
-static const GexWeaponDef *s_gevrGexPanelDef;
+/* the own copies of an item's model (below): the weapon panel's and the Apple Watch's
+ * (gevr_companion_game.c), each with its header and its GE-X model, so loading one never
+ * leaves the other unposed */
+#define GEVR_GEX_PANEL_SLOTS 2
+static struct { ModelFileHeader *hdr; const GexWeaponDef *def; } s_gevrGexPanel[GEVR_GEX_PANEL_SLOTS];
+static s32 s_gevrGexPanelPending = -1;   /* the slot gevrGexPanelPrepare filled, for gevrGexPanelDone */
+
+static const GexWeaponDef *gevrGexPanelDefFor(ModelFileHeader *hdr)
+{
+    s32 i;
+    for (i = 0; hdr != NULL && i < GEVR_GEX_PANEL_SLOTS; i++)
+        if (s_gevrGexPanel[i].hdr == hdr) return s_gevrGexPanel[i].def;
+    return NULL;
+}
 
 static const GexWeaponDef *gevrGexForHeader(ModelFileHeader *hdr)
 {
     s32 hand;
-    if (hdr != NULL && hdr == s_gevrGexPanelHdr && s_gevrGexPanelDef != NULL) return s_gevrGexPanelDef;
+    const GexWeaponDef *panel = gevrGexPanelDefFor(hdr);
+    if (panel != NULL) return panel;
     for (hand = 0; hand < 2; hand++)
         if (hdr == &g_CurrentPlayer->copy_of_body_obj_header[hand]) return gevrGexWeaponForHand(hand);
     return gevrGexWeaponForHand(GUNRIGHT);
@@ -5233,9 +5246,15 @@ s32 gevrGexPanelPrepare(s32 item, ModelFileHeader *hdr)
     s32 i;
     const s32 n = hdr->numSwitches;
     const GexWeaponDef *def = gevrGexWeaponGet(item);
+    s32 slot;
 
-    s_gevrGexPanelHdr = NULL;
-    s_gevrGexPanelDef = NULL;
+    /* this copy's slot from before, else a free one, else the last */
+    for (slot = 0; slot < GEVR_GEX_PANEL_SLOTS && s_gevrGexPanel[slot].hdr != hdr; slot++) {}
+    if (slot == GEVR_GEX_PANEL_SLOTS)
+        for (slot = 0; slot < GEVR_GEX_PANEL_SLOTS - 1 && s_gevrGexPanel[slot].hdr != NULL; slot++) {}
+    s_gevrGexPanel[slot].hdr = NULL;
+    s_gevrGexPanel[slot].def = NULL;
+    s_gevrGexPanelPending = slot;
     if (!VrGexGuns || def == NULL || n < 0 || n + def->numParts > 64)
     {
         return FALSE;
@@ -5264,8 +5283,8 @@ s32 gevrGexPanelPrepare(s32 item, ModelFileHeader *hdr)
     hdr->numMatrices = mtx;
     hdr->numtextures = tex;
     g_gevrHandPatchSkip = TRUE;
-    s_gevrGexPanelHdr = hdr;
-    s_gevrGexPanelDef = def;
+    s_gevrGexPanel[slot].hdr = hdr;
+    s_gevrGexPanel[slot].def = def;
     return TRUE;
 }
 
@@ -5273,20 +5292,21 @@ s32 gevrGexPanelPrepare(s32 item, ModelFileHeader *hdr)
 void gevrGexPanelDone(s32 loaded)
 {
     gevrGexGunDone();
-    if (!loaded)
+    if (!loaded && s_gevrGexPanelPending >= 0)
     {
-        s_gevrGexPanelHdr = NULL;
-        s_gevrGexPanelDef = NULL;
+        s_gevrGexPanel[s_gevrGexPanelPending].hdr = NULL;
+        s_gevrGexPanel[s_gevrGexPanelPending].def = NULL;
     }
+    s_gevrGexPanelPending = -1;
 }
 
 /* gunfire.c, the panel's draw: TRUE when this is GE-X's model, posed here */
 s32 gevrGexPanelPose(ModelFileHeader *hdr, Model *model, Mtxf *rwmtx)
 {
-    const GexWeaponDef *def = s_gevrGexPanelDef;
+    const GexWeaponDef *def = gevrGexPanelDefFor(hdr);
     s32 i;
 
-    if (hdr == NULL || hdr != s_gevrGexPanelHdr || def == NULL)
+    if (def == NULL)
     {
         return FALSE;
     }
