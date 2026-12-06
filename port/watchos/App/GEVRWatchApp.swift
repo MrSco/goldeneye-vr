@@ -109,7 +109,7 @@ struct RootView: View {
             .padding(.bottom, bond ? 0 : screen.height * 0.05)
             .frame(width: screen.width)
             .frame(minHeight: screen.height, maxHeight: grows ? nil : screen.height)
-            .background(bond ? AnyShapeStyle(BondPalette.bezel.gradient) : AnyShapeStyle(Color.black))
+            .background(bond ? settings.faceFill : AnyShapeStyle(Color.black))
             .background(GeometryReader { g in Color.clear.preference(key: PageHeights.self, value: [page: g.size.height]) })
             .id(page)
     }
@@ -169,6 +169,9 @@ struct SettingsView: View {
                     LabeledContent("Bottom line", value: settings.line(inGame: false).title)
                 }
                 ForEach([FaceSlot.bottomLeft, .bottomRight]) { slotLink($0) }
+                Picker("Background", selection: $settings.faceBackground) {
+                    ForEach(FaceBackground.allCases) { Text($0.title).tag($0) }
+                }
                 Button("Default readings") { settings.face = [:] }
             } header: {
                 Text("Bond's Watch")

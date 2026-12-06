@@ -46,7 +46,7 @@ struct BondFaceView: View {
                 .frame(width: w, height: h)
             }
         }
-        .background(BondPalette.bezel.gradient)
+        .background(settings.faceFill)
         .ignoresSafeArea()
         .contentShape(Rectangle())
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in openSettings() })

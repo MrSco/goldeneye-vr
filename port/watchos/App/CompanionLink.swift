@@ -206,6 +206,9 @@ final class WatchSettings: ObservableObject {
     /// "header.*" -> a FaceHeader;
     /// a slot left out shows its default
     @Published var face: [String: String] { didSet { Self.store.set(face, forKey: "face") } }
+    @Published var faceBackground: FaceBackground {
+        didSet { Self.store.set(faceBackground.rawValue, forKey: "faceBackground") }
+    }
 
     private init() {
         let s = Self.store
@@ -221,6 +224,7 @@ final class WatchSettings: ObservableObject {
         tapDeath = s.bool(forKey: "tapDeath")
         autoWorkout = s.bool(forKey: "autoWorkout")
         face = s.dictionary(forKey: "face") as? [String: String] ?? [:]
+        faceBackground = s.string(forKey: "faceBackground").flatMap(FaceBackground.init(rawValue:)) ?? .black
     }
 
     private static func faceKey(_ name: String, _ inGame: Bool) -> String { name + (inGame ? ".game" : ".standby") }
@@ -231,6 +235,11 @@ final class WatchSettings: ObservableObject {
     }
 
     func setReading(_ slot: FaceSlot, inGame: Bool, _ r: Reading) { face[Self.faceKey(slot.rawValue, inGame)] = r.rawValue }
+
+    /// Bond's Watch's background
+    var faceFill: AnyShapeStyle {
+        faceBackground == .black ? AnyShapeStyle(Color.black) : AnyShapeStyle(BondPalette.bezel.gradient)
+    }
 
     func line(inGame: Bool) -> FaceLine { face[Self.faceKey("line", inGame)].flatMap(FaceLine.init(rawValue:)) ?? .event }
 

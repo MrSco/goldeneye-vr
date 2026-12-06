@@ -97,6 +97,14 @@ enum FaceHeader: String, CaseIterable, Identifiable {
     }
 }
 
+/// behind Bond's Watch: plain black (owner, 2026-12-06), or the dark green
+/// gradient it had at first
+enum FaceBackground: String, CaseIterable, Identifiable {
+    case black, gradient
+    var id: String { rawValue }
+    var title: String { self == .black ? "Black" : "Gradient" }
+}
+
 /// the line along the bottom, over the arrow to the next page
 enum FaceLine: String, CaseIterable, Identifiable {
     case none, event, date

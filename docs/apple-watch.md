@@ -121,7 +121,8 @@ watch, and a long press opens Settings.
   reading opens its page where it has one: the heart rate (heart rate), the
   match (kills, deaths, points), objectives, the weapon (ammo); the weapon
   line under the digits opens the Weapon page. Always On dims it and drops
-  the seconds.
+  the seconds. The background is plain black by default, or the first
+  design's dark green gradient (Settings, Background).
 
   watchOS's own clock is hidden on this page, since the face shows the time
   itself. No public API hides it: an invisible `VideoPlayer` does in a bare
