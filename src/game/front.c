@@ -1619,6 +1619,16 @@ static Gfx *frontTabWord(Gfx *DL, char *word, s32 top, s32 bottom, s32 lit, s32 
     textWidth = 0;
     //text is sideways so textWidth and textHeight are flipped
     textMeasure(&textWidth, &textHeight, word, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+#ifdef GEVR
+    if (textWidth == 0)
+    {
+        /* our own words ("START", "HOST", "WATCH") end in no line break, so they measure no
+         * line at all: the word sat a half line right, at the tab's edge, and its band was empty.
+         * One line's height, as the game's own "START\n" measures */
+        s32 unused = 0;
+        textMeasure(&textWidth, &unused, "H\n", ptrFontBankGothicChars, ptrFontBankGothic, 0);
+    }
+#endif
     h = TABS_RIGHT_EDGE - (textWidth / 2);
 
     if (lit)
