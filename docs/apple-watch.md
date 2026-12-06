@@ -69,8 +69,9 @@ and a long press opens Settings.
 - **Bond's Watch** (always there): LCD digits between the two arcs. Outside
   a game they are the time and the date, "health" is today's Move ring and
   "armor" the watch's battery. In a game the arcs are health (left) and armor
-  (right) and the digits are the game's clock (mission time, or the match's
-  time left), since watchOS already shows the time of day in the top right of
+  (right), the digits are the game's clock (mission time, or the match's
+  time left) and the line over them the stage's name (the game's own,
+  net_match.c; "· PAUSED" while paused), since watchOS already shows the time of day in the top right of
   every app and an app cannot hide it. Four readings: the heart rate top left
   (the workout's, else the newest the watch measured by itself in the last
   hour), the watch's battery top right (under the system clock), kills or

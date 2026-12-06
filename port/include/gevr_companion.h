@@ -100,6 +100,7 @@ typedef struct {
     uint8_t  stage;         /* LEVELID */
     uint8_t  blipCount;     /* blips[0] is this player */
     GevrCompanionBlip blips[GEVR_COMP_BLIPS];
+    char     stageName[GEVR_COMP_NAME];  /* "Dam", "Temple": the game's own (net_match.c), ASCII */
 } GevrCompanionState;
 
 typedef struct {

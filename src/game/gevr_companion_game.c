@@ -34,6 +34,9 @@ extern s32 get_ammo_type_for_weapon(ITEM_IDS weapon);
 extern s32 get_curplay_killcount(void);
 extern int gevrPauseObjective(int index, char *text, unsigned size);
 extern s32 checkGamePaused(void);
+extern const char *netCoopStageName(uint8_t level_id);   /* net_match.c: the missions' names */
+extern const char *netStageName(int idx);                /* and the multiplayer maps' */
+extern int netStageIndexOf(uint8_t level_id);
 
 /* the previous sample's, for the watch's taps */
 static f32 s_lastHealth = -1.0f, s_lastArmor = -1.0f;
@@ -158,6 +161,13 @@ int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *objectiv
     else
         s->mode = GEVR_COMP_MODE_SOLO;
     s->stage = (uint8_t)stage;
+    {
+        /* the watch's title: the mission's name, else the multiplayer map's */
+        const char *name = netCoopStageName((uint8_t)stage);
+        if (name == NULL || name[0] == 0 || strcmp(name, "in the menus") == 0)
+            name = netStageName(netStageIndexOf((uint8_t)stage));
+        asciiCopy(s->stageName, GEVR_COMP_NAME, name != NULL ? name : "");
+    }
     if (g_gevrStereo)
         s->flags |= GEVR_COMP_VR;
     if (pl->watch_animation_state != 0 || pl->mpmenuon || checkGamePaused())
