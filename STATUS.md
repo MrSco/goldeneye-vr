@@ -78,6 +78,8 @@ GoldenEye's flat pause page, hints named for the input, the web stop card,
 controller picker, zip and dropped ROMs, phones' full screen and upright play,
 ten saved faces with GE32's photo line-up, bots in saved faces with
 personalities and names, and push-to-talk with a Talk binding everywhere.
+Also folded in: PR #402 (#401, no black wedges at the screen edges in the flat
+high refresh: the sky built past the edges, the turn kept within what was drawn).
 The lobby service needs goldeneyevr.com branch t3/lobby-spectators-scenario
 deployed at release. Next: the owner's test of the whole batch.
 
