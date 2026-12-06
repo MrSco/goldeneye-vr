@@ -40,8 +40,8 @@ enum FaceSlot: String, CaseIterable, Identifiable {
         case .topLeft: return (.none, .kcal)
         case .topRight: return (.none, .time)
         case .top1: return (.heart, .heart)
-        case .top2: return (.battery, .ammo)
-        case .top3: return (.phone, .battery)
+        case .top2: return (.phone, .ammo)
+        case .top3: return (.battery, .battery)   // at the right, by the arc that is the battery standing by
         case .bottom1: return (.move, .kills)
         case .bottom2: return (.exercise, .none)
         case .bottom3: return (.steps, .score)

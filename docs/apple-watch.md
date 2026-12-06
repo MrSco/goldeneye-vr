@@ -109,7 +109,7 @@ watch, and a long press opens Settings.
   | --- | --- | --- |
   | top pair, left | nothing | calories |
   | top pair, right | nothing | time |
-  | top row | heart rate, battery, phone | heart rate, ammo, battery |
+  | top row | heart rate, phone, battery | heart rate, ammo, battery |
   | over the clock | status | status (the stage) |
   | bottom row | Move, Exercise, steps | kills, (nothing), score |
   | bottom pair, left | Stand | nothing |
