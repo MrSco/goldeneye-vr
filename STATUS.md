@@ -55,7 +55,8 @@ updaters read its -quest1.apk suffix; four APKs, 10 files); deploy the lobby
 service (goldeneyevr.com t3/lobby-spectators-scenario); after the GitHub
 release, deploy goldeneyevr.com 9f4f077 (the Quest 1 button) and redeploy the
 play page (protocol bump); close as MrSco, naming the release: reports #58
-(06fa5cd5), main #403 (e2efdf0b) and #400 (TND64 hooks).
+(06fa5cd5), main #403 (e2efdf0b), #400 (TND64 hooks), #401 (374b46ff) and
+PR #402 (in the batch, so redundant unless GitHub marks it merged).
 
 **Batch in progress:** t3/mobile-safari-touch-support (unpushed; plan and
 decisions in docs/in-game-launcher.md): Safari, web touch, the launcher in the
