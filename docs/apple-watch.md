@@ -74,9 +74,9 @@ and a long press opens Settings.
   every app and an app cannot hide it. Four readings: the heart rate top left
   (the workout's, else the newest the watch measured by itself in the last
   hour), the watch's battery top right (under the system clock), kills or
-  Move bottom left, and objectives done (missions), points (multiplayer) or
-  today's Exercise minutes bottom right. The bottom readings keep their
-  symbols on the outside, clear of the arcs' ends. A touch on a reading opens
+  Move lower left, and objectives done (missions), points (multiplayer) or
+  today's Exercise minutes lower right. All four sit inside the arcs,
+  two above the LCD and two below it. A touch on a reading opens
   its page: the heart rate, objectives, the match (kills, points), and the
   weapon line the Weapon page. Always On dims it and drops the seconds.
 - **Radar** (multiplayer): the other players round you, in the game's own

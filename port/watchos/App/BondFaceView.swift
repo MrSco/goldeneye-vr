@@ -127,25 +127,24 @@ struct BondFaceView: View {
         return f.string(from: date).uppercased()
     }
 
-    // ---- the four readings a face's complications would hold: two up top (the
-    // right one under watchOS's clock, which no app can hide), two in the bottom
-    // corners, their symbols on the outside, clear of the arcs' ends. A touch on
-    // one opens its page where it has one.
+    // ---- the four readings a face's complications would hold, all inside the
+    // arcs: two up top (the right one under watchOS's clock, which no app can
+    // hide) and two below the LCD, mirrored. A touch on one opens its page where
+    // it has one.
 
     private func corners(w: CGFloat, h: CGFloat) -> some View {
-        let inset = w * 0.16
-        return ZStack {
+        ZStack {
             tappable(corner(symbol: "heart.fill", value: heartText, label: "BPM", tint: BondPalette.health, h: h), .heart)
                 .position(x: w * 0.35, y: h * 0.2)
             corner(symbol: batterySymbol, value: "\(batteryPercent)%", label: "BATT", tint: BondPalette.armorHot, h: h)
                 .position(x: w * 0.65, y: h * 0.2)
             tappable(corner(symbol: link.inGame ? "scope" : "flame.fill", value: bottomLeft, label: bottomLeftLabel,
                             tint: BondPalette.healthHot, h: h), link.inGame ? .match : nil)
-                .position(x: inset, y: h * 0.9)
+                .position(x: w * 0.35, y: h * 0.8)
             tappable(corner(symbol: bottomRightSymbol, value: bottomRight, label: bottomRightLabel,
-                            tint: BondPalette.armor, h: h, symbolAfter: true),
+                            tint: BondPalette.armor, h: h),
                      !link.inGame ? nil : showsObjectives ? .objectives : .match)
-                .position(x: w - inset, y: h * 0.9)
+                .position(x: w * 0.65, y: h * 0.8)
         }
         .opacity(dim ? 0.55 : 1)
     }
@@ -153,7 +152,7 @@ struct BondFaceView: View {
     @ViewBuilder
     private func tappable(_ reading: some View, _ page: Page?) -> some View {
         if let page {
-            // the whole corner, not only its text: it sits by the screen's curved edge
+            // the whole reading, not only its text
             Button { openPage(page) } label: { reading.contentShape(Rectangle()) }.buttonStyle(.plain)
         } else {
             reading
@@ -188,17 +187,15 @@ struct BondFaceView: View {
     }
     private var bottomRightLabel: String { !link.inGame ? "EXERCISE" : showsObjectives ? "OBJ" : "POINTS" }
 
-    private func corner(symbol: String, value: String, label: String, tint: Color, h: CGFloat,
-                        symbolAfter: Bool = false) -> some View {
+    private func corner(symbol: String, value: String, label: String, tint: Color, h: CGFloat) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
-                if !symbolAfter { Image(systemName: symbol).font(.system(size: h * 0.045)).foregroundStyle(tint) }
+                Image(systemName: symbol).font(.system(size: h * 0.045)).foregroundStyle(tint)
                 Text(value)
                     .font(.system(size: h * 0.06, weight: .semibold, design: .rounded).monospacedDigit())
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                if symbolAfter { Image(systemName: symbol).font(.system(size: h * 0.045)).foregroundStyle(tint) }
             }
             Text(label)
                 .font(.system(size: h * 0.034, weight: .bold, design: .monospaced))
@@ -206,7 +203,7 @@ struct BondFaceView: View {
                 .foregroundStyle(BondPalette.lcd.opacity(0.6))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-                .frame(maxWidth: h * 0.17)   // EXERCISE shrinks to stay inside the round corner
+                .frame(maxWidth: h * 0.2)   // EXERCISE shrinks to its column
         }
         .frame(width: h * 0.26)
     }
