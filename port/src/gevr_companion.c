@@ -44,6 +44,7 @@ int gevrCompanionTakeCommand(void) { return 0; }
 int gevrCompanionTakeGameCommand(int *arg, int *argItem) { (void)arg; (void)argItem; return 0; }
 const char *gevrCompanionStatus(void) { return ""; }
 void gevrCompanionFromWatch(const void *packet, int size) { (void)packet; (void)size; }
+void gevrCompanionPostModel(int item, const void *data, int size) { (void)item; (void)data; (void)size; }
 #else
 
 #ifdef _WIN32
@@ -163,6 +164,10 @@ static char s_status[96];
 static Uint32 s_lastGather;
 static uint16_t s_seq;
 static int s_platformHasWatch;      /* the platform took the last packet */
+/* an item's 3D model in parts (GEVR_COMP_MODEL): the newest, for the LAN thread, under s_lock */
+#define COMP_MODEL_PARTS (GEVR_COMP_MODEL_MAX / GEVR_COMP_MODEL_PART)
+static GevrCompanionModel s_modelOut[COMP_MODEL_PARTS];
+static int s_modelOutParts;         /* parts not yet sent, 0: none */
 
 static int compWorker(void *arg);
 
@@ -194,6 +199,51 @@ static void compHeader(GevrCompanionHeader *h, int kind)
     h->seq = ++s_seq;
 }
 
+#define COMP_MODEL_HEAD ((int)offsetof(GevrCompanionModel, data))
+
+void gevrCompanionPostModel(int item, const void *data, int size)
+{
+    static GevrCompanionModel parts[COMP_MODEL_PARTS];
+    const uint8_t *bytes = (const uint8_t *)data;
+    uint32_t hash = 2166136261u;
+    int count;
+
+    if (size <= 0 || size > GEVR_COMP_MODEL_MAX)
+        return;
+    for (int i = 0; i < size; i++)
+        hash = (hash ^ bytes[i]) * 16777619u;
+    count = (size + GEVR_COMP_MODEL_PART - 1) / GEVR_COMP_MODEL_PART;
+    for (int i = 0; i < count; i++)
+    {
+        GevrCompanionModel *m = &parts[i];
+        const int at = i * GEVR_COMP_MODEL_PART;
+        const int n = size - at < GEVR_COMP_MODEL_PART ? size - at : GEVR_COMP_MODEL_PART;
+
+        compHeader(&m->h, GEVR_COMP_MODEL);
+        m->item = (uint8_t)item;
+        m->part = (uint8_t)i;
+        m->parts = (uint8_t)count;
+        m->reserved = 0;
+        m->hash = (uint16_t)(hash ^ (hash >> 16));
+        m->size = (uint16_t)n;
+        memcpy(m->data, bytes + at, (size_t)n);
+    }
+    compLog("watch model: item %d to the watch, %d bytes in %d parts", item, size, count);
+    /* the platform's own watch first (an iPhone), the LAN otherwise */
+    if (s_platformHasWatch)
+    {
+        for (int i = 0; i < count; i++)
+            gevrCompanionPlatformPost(&parts[i], COMP_MODEL_HEAD + parts[i].size);
+        return;
+    }
+    if (s_lock == NULL)
+        return;
+    SDL_LockMutex(s_lock);
+    memcpy(s_modelOut, parts, sizeof(parts[0]) * (size_t)count);
+    s_modelOutParts = count;
+    SDL_UnlockMutex(s_lock);
+}
+
 void gevrCompanionFrame(void)
 {
     static GevrCompanionState state;
@@ -203,6 +253,18 @@ void gevrCompanionFrame(void)
     if (!VrWatchCompanion)
         return;
     compConfigure();
+#ifndef GEVR_COMPANION_TEST_RELAY_PORT
+    {
+        /* an item's model the renderer captured for the watch (gfx_pc.cpp) */
+        extern int gfx_watch_model_take(int *item, uint8_t *out, int cap);
+        static uint8_t model[GEVR_COMP_MODEL_MAX];
+        int item = 0;
+        const int size = gfx_watch_model_take(&item, model, (int)sizeof(model));
+
+        if (size > 0)
+            gevrCompanionPostModel(item, model, size);
+    }
+#endif
     now = SDL_GetTicks();
     if (s_lastGather && now - s_lastGather < COMP_EVERY_MS)
         return;
@@ -626,6 +688,8 @@ static int compWorker(void *arg)
     static GevrCompanionObjectives objectives;
     static GevrCompanionInventory inventory;
     static GevrCompanionBriefing briefing;
+    static GevrCompanionModel model[COMP_MODEL_PARTS];
+    int modelParts = 0;
     void *const side[COMP_SIDES] = { &objectives, &inventory, &briefing };
     unsigned char buf[1500];
 
@@ -659,6 +723,12 @@ static int compWorker(void *arg)
             memcpy(side[i], s_sideOut[i], (size_t)have[i]);
             s_sideFresh[i] = 0;
             pending[i] = 1;
+        }
+        if (s_modelOutParts)
+        {
+            modelParts = s_modelOutParts;
+            memcpy(model, s_modelOut, sizeof(model[0]) * (size_t)modelParts);
+            s_modelOutParts = 0;
         }
         SDL_UnlockMutex(s_lock);
         platform = s_platformHasWatch;
@@ -733,6 +803,16 @@ static int compWorker(void *arg)
                 sendto(s, (const char *)side[i], have[i], 0, (struct sockaddr *)&relay, sizeof(relay));
                 pending[i] = 0;
             }
+            /* a model the watch asked for: asked for again if a part is lost.
+             * Paced, a millisecond a part: the Touch pair is 23 parts, 134 KB,
+             * more than a receiver's buffer (Windows' 64 KB) takes at once */
+            for (int i = 0; i < modelParts; i++)
+            {
+                if (i > 0)
+                    SDL_Delay(1);
+                sendto(s, (const char *)&model[i], COMP_MODEL_HEAD + model[i].size, 0, (struct sockaddr *)&relay, sizeof(relay));
+            }
+            modelParts = 0;
         }
         /* answers: the phone's mDNS answer, the relay's word from the watch */
         for (;;)

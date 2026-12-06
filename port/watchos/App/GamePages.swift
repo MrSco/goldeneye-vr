@@ -187,7 +187,13 @@ struct WeaponPage: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(Array(link.state.hands.enumerated()), id: \.offset) { i, hand in
+                    let one = link.state.hands.count == 1
                     VStack(spacing: 4) {
+                        // the item turning, as GoldenEye's watch shows it (asked for, ItemModel)
+                        if i < link.state.handItems.count, link.state.handItems[i] > 1 {
+                            ItemModelView(item: link.state.handItems[i])
+                                .frame(height: one ? 62 : 34)
+                        }
                         if link.state.hands.count > 1 {
                             Text(i == 0 ? "RIGHT" : "LEFT")
                                 .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -198,7 +204,7 @@ struct WeaponPage: View {
                             .foregroundStyle(BondPalette.lcd)
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
-                        ammo(hand, big: link.state.hands.count == 1)
+                        ammo(hand, big: one)
                         if let size = hand.magazineSize, let loaded = hand.magazine {
                             AmmoBar(loaded: loaded, size: size,
                                     color: loaded == 0 ? BondPalette.health : BondPalette.lcd)
@@ -223,7 +229,7 @@ struct WeaponPage: View {
 
     @ViewBuilder
     private func ammo(_ hand: Hand, big: Bool) -> some View {
-        let height: CGFloat = big ? 56 : 34
+        let height: CGFloat = big ? 46 : 30
         if let m = hand.magazine {
             HStack(alignment: .bottom, spacing: 6) {
                 SevenSegmentText(text: String(m), color: m == 0 ? BondPalette.health : BondPalette.lcd, height: height)
@@ -241,37 +247,71 @@ struct WeaponPage: View {
     }
 }
 
-/// The inventory as GoldenEye's watch lists it: a touch equips the line, as A
-/// does there (the game checks it still holds that item). The crown scrolls it.
+/// The inventory as GoldenEye's watch lists it: the line the crown has
+/// stopped on turns above the list, as the game's page shows its highlighted
+/// item; a touch equips the line, as A does there (the game checks it still
+/// holds that item).
 struct InventorySheet: View {
     @EnvironmentObject var link: CompanionLink
     @Environment(\.dismiss) private var dismiss
+    @State private var focused: Int?
 
     var body: some View {
         NavigationStack {
-            List(link.inventory) { line in
-                let inHand = line.item != 0 && link.state.handItems.contains(line.item)
-                Button {
-                    link.equip(line)
-                    dismiss()
-                } label: {
-                    HStack {
-                        Text(line.name.uppercased())
-                            .font(.system(size: 14, weight: .bold, design: .monospaced))
-                            .foregroundStyle(inHand ? BondPalette.lcd : .white)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-                        Spacer(minLength: 4)
-                        if inHand { Image(systemName: "checkmark").foregroundStyle(BondPalette.lcd) }
-                    }
+            VStack(spacing: 2) {
+                if let line = link.inventory.first(where: { $0.id == (focused ?? -1) }), line.item > 1 {
+                    ItemModelView(item: line.item).frame(height: 62)
                 }
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        ForEach(link.inventory) { line in
+                            row(line).id(line.id)
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollPosition(id: $focused, anchor: .center)
             }
             .navigationTitle("Inventory")
+            .onAppear {
+                // the hand's line first, and every line's model asked for in turn
+                focused = link.inventory.first(where: { link.state.handItems.contains($0.item) })?.id ?? link.inventory.first?.id
+                for line in link.inventory { link.wantModel(line.item) }
+            }
         }
+    }
+
+    private func row(_ line: InventoryItem) -> some View {
+        let inHand = line.item != 0 && link.state.handItems.contains(line.item)
+        return Button {
+            link.equip(line)
+            dismiss()
+        } label: {
+            HStack {
+                Text(line.name.uppercased())
+                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                    .foregroundStyle(inHand ? BondPalette.lcd : .white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Spacer(minLength: 4)
+                if inHand { Image(systemName: "checkmark").foregroundStyle(BondPalette.lcd) }
+            }
+            .padding(.vertical, 6)
+            .padding(.horizontal, 10)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(line.id == focused ? 0.16 : 0.07)))
+        }
+        .buttonStyle(.plain)
     }
 }
 
 // ---- controls: the controller style (GoldenEye's third watch page) ----
+
+/// the controller the game's Controls page draws: the Touch pair in a headset
+/// (gevr_companion.h GEVR_COMP_MODEL_TOUCH), GoldenEye's N64 controller
+/// (ITEM_JOYPAD) otherwise
+enum ControllerModel {
+    static let touch = 0xFE, joypad = 0x55
+}
 
 struct ControlsPage: View {
     @EnvironmentObject var link: CompanionLink
@@ -279,16 +319,15 @@ struct ControlsPage: View {
     var body: some View {
         let s = link.state
         if link.inGame, s.hasPages {
-            VStack(spacing: 8) {
+            VStack(spacing: 4) {
                 PageTitle(text: "Control style")
                 Text(s.controlStyleName.isEmpty ? "—" : s.controlStyleName.uppercased())
-                    .font(.system(size: 22, weight: .heavy, design: .monospaced))
+                    .font(.system(size: 20, weight: .heavy, design: .monospaced))
                     .foregroundStyle(BondPalette.lcd)
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
-                Image(systemName: s.vr ? "hand.raised.fingers.spread.fill" : "gamecontroller.fill")
-                    .font(.system(size: 30))
-                    .foregroundStyle(BondPalette.lcd.opacity(0.6))
+                ItemModelView(item: s.vr ? ControllerModel.touch : ControllerModel.joypad)
+                    .frame(height: 86)
                 Text(s.vr ? "TOUCH CONTROLLERS" : "CONTROLLER")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundStyle(.secondary)

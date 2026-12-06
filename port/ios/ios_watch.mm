@@ -154,7 +154,8 @@ static void watchPacket(NSData *packet)
     /* an older game's state ends before magSize (GEVR_COMP_STATE_MIN): pass it on whole all the same */
     if (h->kind == GEVR_COMP_STATE && packet.length >= GEVR_COMP_STATE_MIN)
         watchSendState(packet);
-    else if (h->kind == GEVR_COMP_OBJECTIVES || h->kind == GEVR_COMP_INVENTORY || h->kind == GEVR_COMP_BRIEFING)
+    else if (h->kind == GEVR_COMP_OBJECTIVES || h->kind == GEVR_COMP_INVENTORY || h->kind == GEVR_COMP_BRIEFING ||
+             h->kind == GEVR_COMP_MODEL)
         watchSend(packet, YES);   /* sent when they change (and now and then again): each goes */
 }
 

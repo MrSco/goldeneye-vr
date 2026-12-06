@@ -4655,6 +4655,13 @@ Gfx *draw_watch_current_page(Gfx *gdl, Mtx *arg1, s32 watch_transitioning)
         set_BONDdata_outside_watch_menu_flag(TRUE);
         gdl = draw_background_health_and_armor_transitioning(gdl, arg1);
     }
+#ifdef GEVR
+    {
+        /* the Apple Watch's asked-for model while the game waits with its watch up (the HUD draws none) */
+        extern Gfx *gevrCompanionModelDraw(Gfx *gdl);
+        gdl = gevrCompanionModelDraw(gdl);
+    }
+#endif
 
     return gdl;
 }

@@ -45,6 +45,7 @@
 #include "glad/glad.h"
 
 #include <atomic>
+#include <mutex>
 extern "C" void gfx_opengl_set_mr_room_pass(int active);
 #include <menuimage.h>
 
@@ -517,6 +518,62 @@ static struct RDP {
     int16_t subpixel_ofs_x;
     int16_t subpixel_ofs_y;
 } rdp;
+
+#ifdef GEVR
+/*
+ * The Apple Watch's 3D items (docs/apple-watch.md, gevr_companion_game.c
+ * gevrCompanionModelDraw): a model drawn between the tags 0x5743SSII (begin:
+ * serial SS, item II) and 0x57440000 (end) is recorded, not drawn - its
+ * triangles as the RSP leaves them (positions in the capture's own view
+ * space, the shade colour with the game's lighting in it, the UVs normalised
+ * as gfx_sp_tri1 does) and each texture decoded natively. The RSP and RDP
+ * state is put back at the end, so the frame goes on as if the model were
+ * never there. A replay of the same serial (an interpolated frame) records
+ * nothing again but still draws nothing.
+ */
+struct GevrCapTex { uint32_t hash; uint16_t w, h; uint8_t flags; std::vector<uint8_t> rgba; };
+struct GevrCapVert { float x, y, z, u, v; uint8_t c[4]; int16_t tex; };
+static bool s_gevrCapture;          // between the tags: nothing is drawn
+static bool s_gevrCapRecord;        // ... and this serial is new: record it
+static bool s_gevrCapDecode;        // a capture's texture decode: uploads come here instead
+static int s_gevrCapSerial = -1, s_gevrCapItem;
+static int s_gevrCapTexNow = -1;    // the texture the decode just gave
+static uint8_t s_gevrCapTexFlags;
+static std::vector<GevrCapTex> s_gevrCapTex;
+static std::vector<GevrCapVert> s_gevrCapVerts;
+static struct RSP s_gevrCapRsp;
+static struct RDP s_gevrCapRdp;
+#define GEVR_CAP_MAX_VERTS (3 * 6000)
+#define GEVR_CAP_MAX_TEXTURES 32
+#define GEVR_CAP_TEX_SIDE 64        // bigger pictures are shrunk to this on their longer side
+
+static void gevr_capture_texture(const uint8_t *rgba, uint32_t w, uint32_t h) {
+    s_gevrCapTexNow = -1;
+    if (rgba == nullptr || w == 0 || h == 0) return;
+    uint32_t step = 1;
+    while (w / step > GEVR_CAP_TEX_SIDE || h / step > GEVR_CAP_TEX_SIDE) step++;
+    const uint32_t ow = std::max(1u, w / step), oh = std::max(1u, h / step);
+    std::vector<uint8_t> px((size_t)ow * oh * 4);
+    for (uint32_t y = 0; y < oh; y++)
+        for (uint32_t x = 0; x < ow; x++)
+            memcpy(&px[((size_t)y * ow + x) * 4], rgba + ((size_t)(y * step) * w + x * step) * 4, 4);
+    uint32_t hash = 2166136261u ^ (ow << 16) ^ oh ^ ((uint32_t)s_gevrCapTexFlags << 24);
+    for (uint8_t b : px) hash = (hash ^ b) * 16777619u;
+    for (size_t i = 0; i < s_gevrCapTex.size(); i++) {
+        if (s_gevrCapTex[i].hash == hash) { s_gevrCapTexNow = (int)i; return; }
+    }
+    if (s_gevrCapTex.size() >= GEVR_CAP_MAX_TEXTURES) return;
+    s_gevrCapTex.push_back({ hash, (uint16_t)ow, (uint16_t)oh, s_gevrCapTexFlags, std::move(px) });
+    s_gevrCapTexNow = (int)s_gevrCapTex.size() - 1;
+}
+#define GEVR_UPLOAD(px, w, h) do { if (s_gevrCapDecode) gevr_capture_texture((px), (w), (h)); \
+                                   else gfx_rapi->upload_texture((px), (w), (h)); } while (0)
+#define GEVR_UPLOAD_HD(px, w, h) do { if (s_gevrCapDecode) gevr_capture_texture((px), (w), (h)); \
+                                      else gfx_rapi->upload_texture_hd((px), (w), (h)); } while (0)
+#else
+#define GEVR_UPLOAD(px, w, h) gfx_rapi->upload_texture((px), (w), (h))
+#define GEVR_UPLOAD_HD(px, w, h) gfx_rapi->upload_texture_hd((px), (w), (h))
+#endif
 
 static struct RenderingState {
     uint16_t depth_mode;   /* gfx_sp_tri1: with zmode >> 6, its pull level too */
@@ -1056,6 +1113,9 @@ static bool gfx_frame_memory_reuse(GfxFrameMemory &slot, const uint8_t *lo, cons
 }
 
 static bool gfx_texture_cache_lookup(int i, const TextureCacheKey& key) {
+#ifdef GEVR
+    if (s_gevrCapDecode) return false;   // a capture's decode: the pixels, the cache untouched
+#endif
     GevrProfileSection profile(GEVR_TIME_TEX_LOOKUP);
     TextureCacheMap::iterator it = gfx_texture_cache.map.find(key);
     TextureCacheNode** n = &rendering_state.textures[i];
@@ -1308,6 +1368,10 @@ static void gevr_upload_native(uint32_t width, uint32_t height) {
                 memcpy(tex_upload_buffer + (size_t)y * width * 4, tex_upload_buffer + (size_t)(ch - 1) * width * 4, (size_t)width * 4);
             }
         }
+    }
+    if (s_gevrCapDecode) {   // the watch's capture: the decoded picture, no upload
+        gevr_capture_texture(tex_upload_buffer, width, height);
+        return;
     }
     if (s_td.pending) {
         s_td.pending = false;
@@ -2296,7 +2360,7 @@ static void import_texture(int i, int tile, bool is_rect) {
             /* mipmapped and trilinear like a pack image: Bean's foliage drawn far
              * smaller than its pictures sparkled and stair-stepped in the headset,
              * which no Anti-aliasing setting touched (2026-10-17) */
-            gfx_rapi->upload_texture_hd(beanRgba, (uint32_t)beanW, (uint32_t)beanH);
+            GEVR_UPLOAD_HD(beanRgba, (uint32_t)beanW, (uint32_t)beanH);
             loaded_texture.id_mask = 0;
             return;
         }
@@ -2447,7 +2511,7 @@ static void import_texture(int i, int tile, bool is_rect) {
                 gfx_texture_cache_delete(orig_addr);
             }
             if (!gfx_texture_cache_lookup(i, key)) {
-                gfx_rapi->upload_texture(picture, (uint32_t)pictureW, (uint32_t)pictureH);
+                GEVR_UPLOAD(picture, (uint32_t)pictureW, (uint32_t)pictureH);
             }
             loaded_texture.id_mask = 0;
             return;
@@ -2481,7 +2545,7 @@ static void import_texture(int i, int tile, bool is_rect) {
                 return;
             }
             ++s_beanPaintUploads;
-            gfx_rapi->upload_texture(paint, (uint32_t)paintW, (uint32_t)paintH);
+            GEVR_UPLOAD(paint, (uint32_t)paintW, (uint32_t)paintH);
             loaded_texture.id_mask = 0;
             return;
         }
@@ -2501,7 +2565,7 @@ static void import_texture(int i, int tile, bool is_rect) {
         }
 
         // 3. Otherwise, upload it to OpenGL
-        gfx_rapi->upload_texture(hdImage, menuImgW, menuImgH);
+        GEVR_UPLOAD(hdImage, menuImgW, menuImgH);
         menuImageFreeReplacement(hdImage);
         loaded_texture.id_mask = 0;
         return;
@@ -2565,16 +2629,16 @@ static void import_texture(int i, int tile, bool is_rect) {
                 // safety check: if even the native fallback doesn't have a valid address
                 tex_upload_buffer[0] = 255; tex_upload_buffer[1] = 0;
                 tex_upload_buffer[2] = 255; tex_upload_buffer[3] = 255;
-                gfx_rapi->upload_texture(tex_upload_buffer, 1, 1);
+                GEVR_UPLOAD(tex_upload_buffer, 1, 1);
             }
             return;
         }
-        gfx_rapi->upload_texture(addr, width, height);
+        GEVR_UPLOAD(addr, width, height);
         return;
 	}
 
 #ifdef GEVR
-    if (gevr_texpack_import(tile, loaded_texture, key)) {
+    if (!s_gevrCapDecode && gevr_texpack_import(tile, loaded_texture, key)) {   // a capture: the native picture
         return;
     }
 #endif
@@ -2813,7 +2877,7 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
     }
 
     gfx_matrix_mul(rsp.MP_matrix, rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1], rsp.P_matrix);
-    gevr_interp_matrix(parameters, addr);
+    if (!s_gevrCapture) gevr_interp_matrix(parameters, addr);   // a watch capture moves nothing
     {
         /*
          * gfx_opengl.cpp's decal band scales a view-space distance by the
@@ -3596,7 +3660,92 @@ static int gevr_n64_fog_tri(LoadedVertex* const in3[3], LoadedVertex out[8]) {
     return n;
 }
 
+#ifdef GEVR
+static int s_gevrCapTexCur = -2;    // the capture's texture for the next triangles, -2: decode it
+
+/* one triangle of the watch's capture (s_gevrCapture): its texture decoded
+ * natively when it changed, and its UVs as gfx_sp_tri1 normalises them */
+static void gevr_capture_tri(const LoadedVertex *const v[3]) {
+    if (s_gevrCapVerts.size() + 3 > GEVR_CAP_MAX_VERTS) return;
+    {   // none of a part hidden by a collapsed matrix (the Touch pair's): it draws nothing, but its point would set the bounds
+        const float ax = v[1]->x - v[0]->x, ay = v[1]->y - v[0]->y, az = v[1]->z - v[0]->z;
+        const float bx = v[2]->x - v[0]->x, by = v[2]->y - v[0]->y, bz = v[2]->z - v[0]->z;
+        const float cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+        if (cx * cx + cy * cy + cz * cz == 0.0f) return;
+    }
+    ColorCombinerKey key;
+    key.combine_mode = rdp.combine_mode;
+    key.options = 0;
+    const ColorCombiner *comb = gfx_lookup_or_create_color_combiner(key);
+    int tex = -1;
+    float scale[2] = { 0, 0 }, origin[2] = { 0, 0 }, size[2] = { 1, 1 };
+    bool uvHalf = false, uvCentre = false;
+    if (comb->used_textures[0]) {
+        const uint32_t tile = rdp.first_tile_index + gfx_lod_tile_offset(0);
+        if (rdp.textures_changed[0] || s_gevrCapTexCur == -2) {
+            const auto &t = rdp.texture_tile[tile];
+            s_gevrCapTexFlags = ((t.cms & G_TX_CLAMP) ? 1 : 0) | ((t.cmt & G_TX_CLAMP) ? 2 : 0)
+                              | ((t.cms & G_TX_MIRROR) ? 4 : 0) | ((t.cmt & G_TX_MIRROR) ? 8 : 0);
+            s_gevrCapDecode = true;
+            s_gevrCapTexNow = -1;
+            import_texture(0, tile, false);
+            s_gevrCapDecode = false;
+            rdp.textures_changed[0] = false;
+            s_gevrCapTexCur = s_gevrCapTexNow;
+        }
+        tex = s_gevrCapTexCur;
+        const auto &t = rdp.texture_tile[tile];
+        uint32_t line = t.line_size_bytes ? t.line_size_bytes : 1;
+        uint32_t th = rdp.loaded_texture[t.tmem].orig_size_bytes / line;
+        switch (t.siz) {
+            case G_IM_SIZ_4b: line <<= 1; break;
+            case G_IM_SIZ_8b: break;
+            case G_IM_SIZ_16b: line /= G_IM_SIZ_16b_LINE_BYTES; break;
+            case G_IM_SIZ_32b: line /= G_IM_SIZ_32b_LINE_BYTES; th /= 2; break;
+        }
+        uint32_t tw = line;
+        if (t.from_block) gevr_cap_to_mask(t.masks, t.maskt, tw, th);
+        size[0] = (float)(t.from_block ? tw : (uint32_t)(t.lrs - t.uls + 4) / 4);
+        size[1] = (float)(t.from_block ? th : (uint32_t)(t.lrt - t.ult + 4) / 4);
+        if (size[0] <= 0) size[0] = 1;
+        if (size[1] <= 0) size[1] = 1;
+        const int shift[2] = { t.shifts, t.shiftt };
+        for (int a = 0; a < 2; a++) {
+            float k = 1.0f / 32.0f;
+            if (shift[a] != 0) k = shift[a] <= 10 ? k / (float)(1 << shift[a]) : k * (float)(1 << (16 - shift[a]));
+            scale[a] = k;
+        }
+        origin[0] = t.uls / 4.0f;
+        origin[1] = t.ult / 4.0f;
+        uvHalf = !(rdp.other_mode_h & G_TP_PERSP);
+        uvCentre = (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT;
+    }
+    for (int i = 0; i < 3; i++) {
+        GevrCapVert c;
+        c.x = v[i]->x; c.y = v[i]->y; c.z = v[i]->z;
+        float u = v[i]->u * scale[0] - origin[0], w = v[i]->v * scale[1] - origin[1];
+        if (uvHalf) { u *= 0.5f; w *= 0.5f; }
+        if (uvCentre) { u += 0.5f; w += 0.5f; }
+        c.u = u / size[0];
+        c.v = w / size[1];
+        c.c[0] = v[i]->color.r; c.c[1] = v[i]->color.g; c.c[2] = v[i]->color.b; c.c[3] = v[i]->color.a;
+        c.tex = (int16_t)tex;
+        s_gevrCapVerts.push_back(c);
+    }
+}
+#endif
+
 static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bool is_rect) {
+#ifdef GEVR
+    if (s_gevrCapture) {   // the watch's capture: recorded, never drawn
+        if (s_gevrCapRecord && !is_rect) {
+            const LoadedVertex *const v[3] = { &rsp.loaded_vertices[vtx1_idx], &rsp.loaded_vertices[vtx2_idx],
+                                               &rsp.loaded_vertices[vtx3_idx] };
+            gevr_capture_tri(v);
+        }
+        return;
+    }
+#endif
     GevrProfileSection profile(GEVR_TIME_CLIP);
     if (gevrMenuTrace) ++gevrMenuTriangles;
     struct LoadedVertex* v1 = &rsp.loaded_vertices[vtx1_idx];
@@ -5918,6 +6067,118 @@ static void gevrMaybeCrashTest(void) {
     }
 }
 
+#ifdef GEVR
+/* the watch's capture, encoded for gevr_companion.c (layout in gevr_companion.h,
+ * GEVR_COMP_MODEL), and taken from there once */
+static std::mutex s_gevrCapOutLock;
+static std::vector<uint8_t> s_gevrCapOut;
+static int s_gevrCapOutItem = -1;
+
+static void gevr_cap_put(std::vector<uint8_t> &o, const void *p, size_t n) {
+    o.insert(o.end(), (const uint8_t *)p, (const uint8_t *)p + n);
+}
+
+static void gevr_capture_begin(uint32_t tag) {
+    const int serial = (int)((tag >> 8) & 0xFF);
+    s_gevrCapture = true;
+    s_gevrCapRecord = serial != s_gevrCapSerial;
+    s_gevrCapSerial = serial;
+    s_gevrCapItem = (int)(tag & 0xFF);
+    s_gevrCapRsp = rsp;
+    s_gevrCapRdp = rdp;
+    s_gevrCapTexCur = -2;
+    s_gevrCapTex.clear();
+    s_gevrCapVerts.clear();
+}
+
+static void gevr_capture_end(void) {
+    if (!s_gevrCapture) return;
+    rsp = s_gevrCapRsp;   // as if the model had never been there
+    rdp = s_gevrCapRdp;
+    s_gevrCapture = false;
+    if (!s_gevrCapRecord) return;
+    s_gevrCapRecord = false;
+    const size_t n = s_gevrCapVerts.size();
+    if (n == 0) {
+        sysLogPrintf(LOG_NOTE, "watch model: item %d drew no triangles", s_gevrCapItem);
+        return;
+    }
+    float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+    for (const GevrCapVert &c : s_gevrCapVerts) {
+        const float p[3] = { c.x, c.y, c.z };
+        for (int a = 0; a < 3; a++) { lo[a] = std::min(lo[a], p[a]); hi[a] = std::max(hi[a], p[a]); }
+    }
+    float centre[3], radius = 0;
+    for (int a = 0; a < 3; a++) {
+        centre[a] = (lo[a] + hi[a]) * 0.5f;
+        radius = std::max(radius, (hi[a] - lo[a]) * 0.5f);
+    }
+    if (radius <= 0) radius = 1;
+
+    std::vector<uint8_t> o;
+    const uint8_t head[4] = { 1, (uint8_t)s_gevrCapItem, (uint8_t)s_gevrCapTex.size(), 0 };
+    gevr_cap_put(o, head, 4);   // the group count is filled in below
+    gevr_cap_put(o, centre, sizeof(centre));
+    gevr_cap_put(o, &radius, sizeof(radius));
+    for (const GevrCapTex &t : s_gevrCapTex) {
+        bool twoAlphas = true;
+        for (size_t i = 3; i < t.rgba.size(); i += 4) twoAlphas &= t.rgba[i] == 0 || t.rgba[i] == 255;
+        const uint8_t th[4] = { (uint8_t)t.w, (uint8_t)t.h, (uint8_t)(t.flags | (twoAlphas ? 0 : 0x10)), 0 };
+        gevr_cap_put(o, th, 4);
+        for (size_t i = 0; i < t.rgba.size(); i += 4) {
+            const uint8_t *p = &t.rgba[i];
+            const uint16_t px = twoAlphas
+                ? (uint16_t)(((p[0] >> 3) << 11) | ((p[1] >> 3) << 6) | ((p[2] >> 3) << 1) | (p[3] >= 128 ? 1 : 0))
+                : (uint16_t)(((p[0] >> 4) << 12) | ((p[1] >> 4) << 8) | ((p[2] >> 4) << 4) | (p[3] >> 4));
+            gevr_cap_put(o, &px, 2);
+        }
+    }
+    uint8_t groups = 0;
+    for (int tex = -1; tex < (int)s_gevrCapTex.size(); tex++) {
+        uint16_t count = 0;
+        for (size_t i = 0; i < n; i += 3) count += s_gevrCapVerts[i].tex == tex ? 3 : 0;
+        if (count == 0) continue;
+        const uint8_t gh[2] = { (uint8_t)(tex < 0 ? 0xFF : tex), 0 };
+        gevr_cap_put(o, gh, 2);
+        gevr_cap_put(o, &count, 2);
+        for (size_t i = 0; i < n; i++) {
+            const GevrCapVert &c = s_gevrCapVerts[i];
+            if (c.tex != tex) continue;
+            const float p[3] = { c.x, c.y, c.z };
+            int16_t q[5];
+            for (int a = 0; a < 3; a++) q[a] = (int16_t)lrintf(std::clamp((p[a] - centre[a]) / radius, -1.0f, 1.0f) * 32767.0f);
+            q[3] = (int16_t)lrintf(std::clamp(c.u * 512.0f, -32767.0f, 32767.0f));
+            q[4] = (int16_t)lrintf(std::clamp(c.v * 512.0f, -32767.0f, 32767.0f));
+            gevr_cap_put(o, q, sizeof(q));
+            gevr_cap_put(o, c.c, 4);
+        }
+        groups++;
+    }
+    o[3] = groups;
+    sysLogPrintf(LOG_NOTE, "watch model: item %d, %zu triangles, %zu textures, %zu bytes",
+                 s_gevrCapItem, n / 3, s_gevrCapTex.size(), o.size());
+    std::lock_guard<std::mutex> lock(s_gevrCapOutLock);
+    s_gevrCapOut = std::move(o);
+    s_gevrCapOutItem = s_gevrCapItem;
+}
+
+/* gevr_companion.c: the newest capture, once: its bytes (up to cap) and item */
+extern "C" int gfx_watch_model_take(int *item, uint8_t *out, int cap) {
+    std::lock_guard<std::mutex> lock(s_gevrCapOutLock);
+    if (s_gevrCapOutItem < 0 || s_gevrCapOut.empty()) return 0;
+    const int size = (int)s_gevrCapOut.size();
+    if (size > cap) {
+        sysLogPrintf(LOG_WARNING, "watch model: item %d is %d bytes, more than %d", s_gevrCapOutItem, size, cap);
+        s_gevrCapOutItem = -1;
+        return 0;
+    }
+    memcpy(out, s_gevrCapOut.data(), (size_t)size);
+    *item = s_gevrCapOutItem;
+    s_gevrCapOutItem = -1;
+    return size;
+}
+#endif
+
 static void gfx_run_dl(Gfx* cmd) {
     GevrProfileSection profile(GEVR_TIME_DL);
     // puts("dl");
@@ -5979,6 +6240,15 @@ static void gfx_run_dl(Gfx* cmd) {
                         rdp.viewport_or_scissor_changed = false;
                     }
                     gfx_opengl_draw_volumetric((int)(tag_w1 & 0xFFFFu));
+                    break;
+                }
+                if ((tag_w1 & 0xFFFF0000u) == 0x57430000u) {
+                    // the Apple Watch's 3D item (gevr_companion_game.c gevrCompanionModelDraw)
+                    gevr_capture_begin(tag_w1);
+                    break;
+                }
+                if (tag_w1 == 0x57440000u) {
+                    gevr_capture_end();
                     break;
                 }
                 if ((tag_w1 & GEVR_INTERP_TAG_MASK) == GEVR_INTERP_TAG_PREFIX) {
@@ -6271,7 +6541,7 @@ static void gfx_run_dl(Gfx* cmd) {
                 if (mesh != nullptr && meshRun < mesh->numRuns && mesh->runs[meshRun].start == (const void*)cmd) {
                     const GevrStaticMeshRun* run = &mesh->runs[meshRun++];
                     fallbackRun = run;
-                    if (gevr_mesh_draw_run(mesh, run, skin)) {
+                    if (!s_gevrCapture && gevr_mesh_draw_run(mesh, run, skin)) {   // a capture takes the triangles
                         cmd = (Gfx*)run->end - 1;   // past the run (++cmd below)
                         break;
                     }
@@ -6926,6 +7196,7 @@ static void gevr_flat_mesh_report(void) {
 
 extern "C" void gfx_run(Gfx* commands) {
     ++num_dls;
+    s_gevrCapture = s_gevrCapRecord = false;   // a watch capture never runs past its frame
     s_surfaceSampleFrame = false;
     if (gevrSurfaceProbeEnabled()) {
         static uint64_t nextLog;

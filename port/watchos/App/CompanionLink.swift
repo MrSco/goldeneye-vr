@@ -16,6 +16,8 @@ final class CompanionLink: NSObject, ObservableObject {
     /// the game's inventory and the mission's briefing (GoldenEye's own watch pages)
     @Published private(set) var inventory: [InventoryItem] = []
     @Published private(set) var briefing: Briefing?
+    /// items' 3D models as the game draws them on its watch, asked for as pages show them
+    @Published private(set) var models: [Int: ItemModel] = [:]
     @Published private(set) var lastHeard = Date.distantPast
     @Published private(set) var phoneReachable = false
     /// the mission that ended last: Bond's Watch's line outside a game
@@ -28,6 +30,10 @@ final class CompanionLink: NSObject, ObservableObject {
     private var command: UInt8 = 0
     private var arg: UInt8 = 0
     private var argItem: UInt8 = 0
+    private var pressAt = Date.distantPast
+    private var wantedModels: [Int] = []          // asked for by the pages, in order
+    private var modelAsked = -1, modelAskedAt = Date.distantPast
+    private var modelParts: [Int: (hash: UInt16, parts: Int, got: [Int: Data])] = [:]
     private var seq: UInt16 = 0
     private var lastHitTap = Date.distantPast
     private var lowWarned = false
@@ -72,8 +78,45 @@ final class CompanionLink: NSObject, ObservableObject {
         WKInterfaceDevice.current().play(.stop)
     }
 
+    /// a page shows an item: its model, asked for unless it is here (one at a time, see askModel)
+    func wantModel(_ item: Int) {
+        guard item > 1, models[item] == nil, !wantedModels.contains(item) else { return }   // 0 none, 1 unarmed
+        wantedModels.append(item)
+        askModel()
+    }
+
+    /// The game draws one asked-for model at a time, and the relay passes on only the newest
+    /// press: so one ask at a time, again after 3 s if it never came, and never within 0.6 s
+    /// of a real press (an equip must reach the game before an ask takes its place).
+    private func askModel() {
+        guard inGame, let item = wantedModels.first(where: { models[$0] == nil }) else { return }
+        let now = Date()
+        guard now.timeIntervalSince(pressAt) > 0.6 else { return }
+        if modelAsked == item && now.timeIntervalSince(modelAskedAt) < 3 { return }
+        modelAsked = item
+        modelAskedAt = now
+        commandSeq &+= 1
+        command = WatchCommand.model.rawValue
+        arg = 0
+        argItem = UInt8(clamping: item)
+        send()
+    }
+
+    private func modelPart(item: Int, part: Int, parts: Int, hash: UInt16, data: Data) {
+        var entry = modelParts[item] ?? (hash, parts, [:])
+        if entry.hash != hash || entry.parts != parts { entry = (hash, parts, [:]) }   // a newer capture
+        entry.got[part] = data
+        guard entry.got.count == parts else { modelParts[item] = entry; return }
+        modelParts[item] = nil
+        let whole = (0..<parts).reduce(into: Data()) { $0.append(entry.got[$1] ?? Data()) }
+        if let model = ItemModel(whole) { models[item] = model }
+        if modelAsked == item { modelAsked = -1 }
+        askModel()
+    }
+
     /// a new press: sent now, and again with every answer until the next (the game runs each once)
     private func run(_ c: WatchCommand, arg: UInt8 = 0, item: UInt8 = 0) {
+        pressAt = Date()
         commandSeq &+= 1
         command = c.rawValue
         self.arg = arg
@@ -107,6 +150,7 @@ final class CompanionLink: NSObject, ObservableObject {
             send()
         }
         workout.gameTick(inGame: inGame)
+        askModel()
         saveSnapshot(force: false)
     }
 
@@ -122,6 +166,10 @@ final class CompanionLink: NSObject, ObservableObject {
                 if !objectives.isEmpty { objectives = [] }
                 if !inventory.isEmpty { inventory = [] }
                 if briefing != nil { briefing = nil }
+                // another game, another stage or art set: models asked for afresh
+                if !models.isEmpty { models = [:] }
+                wantedModels = []
+                modelParts = [:]
             }
         case .objectives(_, var list):
             #if targetEnvironment(simulator)
@@ -138,6 +186,8 @@ final class CompanionLink: NSObject, ObservableObject {
             if list != inventory { inventory = list }
         case .briefing(_, let b):
             if b != briefing { briefing = b }
+        case .model(let item, let part, let parts, let hash, let data):
+            modelPart(item: item, part: part, parts: parts, hash: hash, data: data)
         }
         saveSnapshot(force: false)
     }

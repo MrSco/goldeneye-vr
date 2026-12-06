@@ -38,6 +38,7 @@ enum {
     GEVR_COMP_FROM_WATCH = 3,   /* watch -> game: GevrCompanionFromWatch, also the relay's hello */
     GEVR_COMP_INVENTORY  = 4,   /* game -> watch: GevrCompanionInventory, when it changes */
     GEVR_COMP_BRIEFING   = 5,   /* game -> watch: GevrCompanionBriefing, a mission's */
+    GEVR_COMP_MODEL      = 6,   /* game -> watch: GevrCompanionModel, a part of an item's 3D model, asked for */
 };
 
 /* GevrCompanionState.mode */
@@ -66,7 +67,14 @@ enum {
     GEVR_COMP_CMD_PAGE  = 2,        /* the game's watch to page arg (WATCH_INDEX_*), while it is up */
     GEVR_COMP_CMD_EQUIP = 3,        /* equip inventory line arg, if it still holds item argItem */
     GEVR_COMP_CMD_ABORT = 4,        /* abort the mission (the watch asked to confirm first) */
+    GEVR_COMP_CMD_MODEL = 5,        /* send the 3D model of item argItem (GEVR_COMP_MODEL) */
 };
+
+/* GEVR_COMP_CMD_MODEL's argItem past the game's items: the Touch controller
+ * pair the game's Controls page draws in a headset (gevr_touch.c). Out of a
+ * headset the watch asks for the N64 controller, item ITEM_JOYPAD (0x55),
+ * the model GoldenEye's own Controls page draws. */
+#define GEVR_COMP_MODEL_TOUCH 0xFE
 
 /* GevrCompanionState.watchPage: GoldenEye's watch pages (options.h WATCH_INDEX_*) */
 enum {
@@ -95,6 +103,8 @@ enum {
 #define GEVR_COMP_OBJECTIVE_TEXT 60
 #define GEVR_COMP_INVENTORY_MAX 40
 #define GEVR_COMP_BRIEFING_TEXT 7000
+#define GEVR_COMP_MODEL_PART 6000      /* bytes of a model in one packet */
+#define GEVR_COMP_MODEL_MAX (32 * GEVR_COMP_MODEL_PART)   /* the Touch pair, ~3200 triangles, is the biggest */
 
 #pragma pack(push, 1)
 typedef struct {
@@ -191,13 +201,38 @@ typedef struct {
     char     text[GEVR_COMP_BRIEFING_TEXT];
 } GevrCompanionBriefing;
 
+/*
+ * An item's 3D model, as GoldenEye draws it on its watch's inventory page
+ * (gevr_companion_game.c gevrCompanionModelDraw, fast3d's capture in
+ * gfx_pc.cpp): in parts of up to GEVR_COMP_MODEL_PART bytes, each sent up to
+ * data + size; the watch puts the parts of one hash together. The model:
+ *   u8 version (1), u8 item, u8 textures, u8 groups
+ *   f32 centre[3], f32 radius     the positions below are centre + q / 32767 * radius
+ *   textures: u8 w, u8 h, u8 flags, u8 0, then w*h u16 texels, rows top down;
+ *     flags 1/2 clamp s/t, 4/8 mirror s/t, 16: RGBA4444 (else RGBA5551)
+ *   groups: u8 texture (0xFF none), u8 0, u16 vertices (three a triangle), then
+ *     each vertex s16 x, y, z, s16 u, v (texels / 512 of the texture), u8 r, g, b, a
+ *     (the game's shade, its lighting in it)
+ * y is up; the game's watch spins it about y.
+ */
+typedef struct {
+    GevrCompanionHeader h;
+    uint8_t  item;
+    uint8_t  part;          /* 0 .. parts - 1 */
+    uint8_t  parts;
+    uint8_t  reserved;
+    uint16_t hash;          /* the whole model's: parts of one model have the same */
+    uint16_t size;          /* bytes of data in this part */
+    uint8_t  data[GEVR_COMP_MODEL_PART];
+} GevrCompanionModel;
+
 typedef struct {
     GevrCompanionHeader h;
     uint8_t  heartRate;     /* beats a minute, 0: not measured */
     uint8_t  commandSeq;    /* counts up per press: a resent packet runs it once */
     uint8_t  command;       /* GEVR_COMP_CMD_* */
     uint8_t  arg;           /* the command's: a page, an inventory line (0 before 2026-12-06) */
-    uint8_t  argItem;       /* GEVR_COMP_CMD_EQUIP: the line's item on the watch (added 2026-12-06) */
+    uint8_t  argItem;       /* GEVR_COMP_CMD_EQUIP: the line's item on the watch, GEVR_COMP_CMD_MODEL the item (added 2026-12-06) */
 } GevrCompanionFromWatch;
 #pragma pack(pop)
 
@@ -221,6 +256,9 @@ int gevrCompanionTakeCommand(void);
 /* the watch's newest page, equip or abort not yet acted on: returns it once
  * (GEVR_COMP_CMD_*, 0: none) with its arguments */
 int gevrCompanionTakeGameCommand(int *arg, int *argItem);
+/* an item's 3D model for the watch (GEVR_COMP_MODEL, the layout above): split
+ * into parts and sent, to the platform's watch or the LAN's */
+void gevrCompanionPostModel(int item, const void *data, int size);
 /* for the settings line: "Watch: iPhone at 192.168.1.20", "Looking for a phone", "" */
 const char *gevrCompanionStatus(void);
 

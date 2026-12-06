@@ -11,6 +11,7 @@ enum Wire {
     static let kindFromWatch: UInt8 = 3
     static let kindInventory: UInt8 = 4
     static let kindBriefing: UInt8 = 5
+    static let kindModel: UInt8 = 6
 
     // GevrCompanionState
     static let stateMode = 8
@@ -75,6 +76,15 @@ enum Wire {
     static let briefingText = 12
     static let briefingTextMax = 7000
 
+    // GevrCompanionModel: one part of an item's 3D model, sent up to its data's end
+    static let modelItem = 8
+    static let modelPart = 9
+    static let modelParts = 10
+    static let modelHash = 12
+    static let modelPartSize = 14
+    static let modelData = 16
+    static let modelPartMax = 6000
+
     // GevrCompanionFromWatch
     static let fromHeartRate = 8
     static let fromCommandSeq = 9
@@ -86,7 +96,7 @@ enum Wire {
 
 /// GevrCompanionFromWatch.command
 enum WatchCommand: UInt8 {
-    case none = 0, watch = 1, page = 2, equip = 3, abort = 4
+    case none = 0, watch = 1, page = 2, equip = 3, abort = 4, model = 5
 }
 
 enum GameMode: UInt8 {
@@ -224,6 +234,7 @@ enum Packet {
     case objectives(hash: UInt16, [Objective])
     case inventory(hash: UInt16, [InventoryItem])
     case briefing(hash: UInt16, Briefing)
+    case model(item: Int, part: Int, parts: Int, hash: UInt16, Data)
 
     static func kind(of data: Data) -> UInt8? {
         guard data.count >= 8, data.u32(0) == Wire.magic, data.u8(4) == Wire.version else { return nil }
@@ -320,6 +331,12 @@ enum Packet {
                 if !text.isEmpty { sections.append(.init(name: name, text: text)) }
             }
             return .briefing(hash: data.u16(Wire.briefingHash), Briefing(title: title, sections: sections))
+        case Wire.kindModel where data.count >= Wire.modelData:
+            let size = min(Int(data.u16(Wire.modelPartSize)), data.count - Wire.modelData, Wire.modelPartMax)
+            let parts = Int(data.u8(Wire.modelParts)), part = Int(data.u8(Wire.modelPart))
+            guard part < parts else { return nil }
+            let bytes = Data(data[(data.startIndex + Wire.modelData)..<(data.startIndex + Wire.modelData + size)])
+            return .model(item: Int(data.u8(Wire.modelItem)), part: part, parts: parts, hash: data.u16(Wire.modelHash), bytes)
         default:
             return nil
         }

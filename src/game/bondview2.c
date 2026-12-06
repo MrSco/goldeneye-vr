@@ -25164,7 +25164,9 @@ Gfx *maybe_mp_interface(Gfx *gdl)
         gdl = gevrTalkIndicatorRender(gdl);
         {
             extern void gevrCompanionFrame(void);   /* gevr_companion.c: this HUD to the Apple Watch */
+            extern Gfx *gevrCompanionModelDraw(Gfx *gdl);   /* gevr_companion_game.c: a model it asked for */
             gevrCompanionFrame();
+            gdl = gevrCompanionModelDraw(gdl);
         }
     }
 #endif

@@ -111,6 +111,13 @@ fields = {
     'briefingTextSize': 'offsetof(GevrCompanionBriefing, size)',
     'briefingText': 'offsetof(GevrCompanionBriefing, text)',
     'briefingTextMax': 'GEVR_COMP_BRIEFING_TEXT',
+    'modelItem': 'offsetof(GevrCompanionModel, item)',
+    'modelPart': 'offsetof(GevrCompanionModel, part)',
+    'modelParts': 'offsetof(GevrCompanionModel, parts)',
+    'modelHash': 'offsetof(GevrCompanionModel, hash)',
+    'modelPartSize': 'offsetof(GevrCompanionModel, size)',
+    'modelData': 'offsetof(GevrCompanionModel, data)',
+    'modelPartMax': 'GEVR_COMP_MODEL_PART',
     'fromHeartRate': 'offsetof(GevrCompanionFromWatch, heartRate)',
     'fromCommandSeq': 'offsetof(GevrCompanionFromWatch, commandSeq)',
     'fromCommand': 'offsetof(GevrCompanionFromWatch, command)',
@@ -123,6 +130,7 @@ fields = {
     'kindFromWatch': 'GEVR_COMP_FROM_WATCH',
     'kindInventory': 'GEVR_COMP_INVENTORY',
     'kindBriefing': 'GEVR_COMP_BRIEFING',
+    'kindModel': 'GEVR_COMP_MODEL',
 }
 missing = [k for k in fields if k not in wire]
 if missing:
@@ -191,7 +199,7 @@ with tempfile.TemporaryDirectory() as tmp:
     relay = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     relay.bind(('127.0.0.1', 0))
     mdns_port, relay_port = mdns.getsockname()[1], relay.getsockname()[1]
-    seen = {'questions': [], 'states': [], 'objectives': 0, 'idle': 0, 'inventory': [], 'briefing': []}
+    seen = {'questions': [], 'states': [], 'objectives': 0, 'idle': 0, 'inventory': [], 'briefing': [], 'model': []}
     stop = threading.Event()
 
     def phone_mdns():
@@ -220,7 +228,7 @@ with tempfile.TemporaryDirectory() as tmp:
         new_answer = False
         while not stop.is_set():
             try:
-                p, addr = relay.recvfrom(1500)
+                p, addr = relay.recvfrom(65536)   # a model's parts are 6 KB
             except socket.timeout:
                 continue
             magic, version, kind = struct.unpack('<IBB', p[:6])
@@ -243,6 +251,10 @@ with tempfile.TemporaryDirectory() as tmp:
             elif kind == 5:
                 size = struct.unpack('<H', p[10:12])[0]
                 seen['briefing'].append((len(p), size, p[12:12 + size].split(b'\0')))
+            elif kind == 6:
+                item, part, parts = p[8], p[9], p[10]
+                mhash, size = struct.unpack('<HH', p[12:16])
+                seen['model'].append((len(p), item, part, parts, mhash, size, p[16:16 + size]))
             if new_answer:
                 # GEVR_COMP_CMD_PAGE to page 3 (Options), item 0x21; a newer commandSeq
                 relay.sendto(struct.pack('<IBBHBBBBB', 0x43574547, 1, 3, 1, 99, 2, 2, 3, 0x21), addr)
@@ -294,6 +306,11 @@ int main(void)
         int game = gevrCompanionTakeGameCommand(&arg, &item);
         if (game) { turns++; printf("command %d arg %d item %d\n", game, arg, item); }
         if (gevrCompanionHeartRate()) heart = gevrCompanionHeartRate();
+        if (i == 150) {                      /* a model the watch asked for: 15000 bytes, three parts */
+            static unsigned char model[15000];
+            for (int k = 0; k < (int)sizeof(model); k++) model[k] = (unsigned char)(k * 7 + k / 256);
+            gevrCompanionPostModel(0x21, model, (int)sizeof(model));
+        }
         SDL_Delay(10);
     }
     s_menus = 1;                             /* the menus: no HUD */
@@ -342,6 +359,15 @@ int main(void)
         fail(f'the briefing came as {blen} bytes ({bsize} of text): {bparts}')
     if len(seen['briefing']) > 1:
         fail(f'the briefing came {len(seen["briefing"])} times in 3 s (once, then every 20 s)')
+    # the model: three parts in order, one hash, each sent up to its data's end, the whole as posted
+    model = bytes((k * 7 + k // 256) & 0xFF for k in range(15000))
+    parts = seen['model']
+    if [(p[2], p[3], p[1], p[5]) for p in parts] != [(0, 3, 0x21, 6000), (1, 3, 0x21, 6000), (2, 3, 0x21, 3000)]:
+        fail(f'the model came as {[(p[2], p[3], p[1], p[5]) for p in parts]}, not three parts of item 0x21')
+    if len({p[4] for p in parts}) != 1 or any(p[0] != wire['modelData'] + p[5] for p in parts):
+        fail(f'the model\'s parts differ in hash or are not sent up to their data\'s end: {[(p[0], p[4]) for p in parts]}')
+    if b''.join(p[6] for p in parts) != model:
+        fail('the model\'s parts do not put back together as the game posted it')
     if not re.search(r'^command 2 arg 3 item 33$', r.stdout, re.M) or 'turns 1' not in r.stdout:
         fail('the page turn (13-byte answer) did not reach the game\'s commands once with page 3, item 0x21')
     m = re.search(r'presses (\d+) heart (\d+) status (.*)', r.stdout)
@@ -355,5 +381,5 @@ int main(void)
         fail(f'the status line says "{m.group(3)}"')
     print(f'LAN: question {seen["questions"][0][0]}, {len(states)} states at {rate:.1f}/s, {seen["objectives"]} objective packets, '
           f'{len(seen["inventory"])} inventory, {len(seen["briefing"])} briefing ({blen} bytes), {seen["idle"]} idle, '
-          f'one press (old answer), one page turn (new answer), heart 99, "{m.group(3)}"')
+          f'one press (old answer), one page turn (new answer), a model in {len(parts)} parts, heart 99, "{m.group(3)}"')
 print('PASS')

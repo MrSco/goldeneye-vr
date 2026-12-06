@@ -23,6 +23,15 @@
 #include "bondinv.h"
 #include "language.h"
 #include "system.h"
+#include <stdlib.h>
+#include <math.h>
+#include "dyn.h"
+#include "lv.h"
+#include "model.h"
+#include "image.h"
+#include "matrixmath.h"
+#include "objecthandler.h"
+#include "hudaspect.h"
 #include "../../port/include/gevr_companion.h"
 #include "../../port/vr/gevr_pause_menu.h"
 
@@ -238,6 +247,8 @@ static void gatherBriefing(GevrCompanionState *s, GevrCompanionBriefing *b)
     s->briefingHash = s_briefHash;
 }
 
+static s32 s_modelWant = -1;   /* the item whose model the watch asked for, -1: none */
+
 /* the watch's page, equip and abort, for this player (the HUD's or the pause's
  * tick, gevrCompanionGather): the page only while the game's watch is up, the
  * abort only in a mission */
@@ -260,6 +271,11 @@ static void runCommands(const GevrCompanionState *s, const struct player *pl)
             if (!pl->bonddead && s->mode != GEVR_COMP_MODE_SPECTATE)
                 sysLogPrintf(LOG_NOTE, "watch: equip line %d (item %d) from the Apple Watch: %s", arg, item,
                              gevrWatchEquipLine(arg, item) ? "equipped" : "the line holds another item now");
+            break;
+        case GEVR_COMP_CMD_MODEL:
+            /* drawn and captured at the next HUD or watch draw (gevrCompanionModelDraw) */
+            if ((item > ITEM_UNARMED && item < ITEM_IDS_MAX) || item == GEVR_COMP_MODEL_TOUCH)
+                s_modelWant = item;
             break;
         case GEVR_COMP_CMD_ABORT:
             if (mission)
@@ -467,5 +483,198 @@ int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *objectiv
     s->killEvents = s_killEvents;
     s->deathEvents = s_deathEvents;
     return 1;
+}
+
+/* ---- the watch's 3D items ----
+ *
+ * The Apple Watch asks for an item's model (GEVR_COMP_CMD_MODEL) and gets it
+ * as GoldenEye's watch draws it on its inventory page: the model drawn here,
+ * between fast3d's capture tags, is recorded rather than drawn (gfx_pc.cpp
+ * gevr_capture_begin), and gevr_companion.c sends what was recorded. The model
+ * is loaded into a buffer of its own, as the stereo weapon panel's is
+ * (bondview2.c gevrWeaponPanelModel), so the gun in the hand and the panel's
+ * never change; GoldenEye X's models the same way. It turns as the watch turns
+ * it (the item's own angles); the projection is none, so the positions are the
+ * model's in that frame, y up.
+ */
+extern int VrWatchCompanion;
+extern int VrGexGuns;
+extern GunModelFileRecord gitem_structs[];
+extern ModelFileHeader *g_gevrItemModelOverride;     /* gunfire.c */
+extern Gfx *sub_GAME_7F0A6EE8(Gfx *DL);              /* options.c: the watch item's RDP setup */
+extern f32 get_xrotation_solo_watch_menu_for_item(ITEM_IDS item);
+extern f32 get_yrotation_solo_watch_menu_for_item(ITEM_IDS item);
+extern s32 gevrGexPanelPrepare(s32 item, ModelFileHeader *hdr);
+extern void gevrGexPanelDone(s32 loaded);
+extern Gfx *gevrTouchRender(Gfx *gdl, Mtxf *basemtx, s32 alpha);   /* gevr_touch.c */
+extern coord3d g_ControllerPos;                                    /* options.c */
+extern void matrix_4x4_7F058C64(void);
+extern void matrix_4x4_7F058C88(void);
+
+#define COMP_MODEL_SIZE 0x40000
+#define COMP_MODEL_BUF  0x70000
+static u8 *s_modelBuf;
+static struct texpool s_modelPool;
+static ModelFileHeader s_modelHeader;
+static s32 s_modelItem = -1, s_modelStage = -1, s_modelGex = -1, s_modelOk;
+static s32 s_modelSerial;
+static u32 s_modelPasses, s_modelDrawnAt;   /* passes here: g_GlobalTimer stops while paused */
+
+static ModelFileHeader *companionItemModel(s32 item)
+{
+    ModelFileHeader *tmpl;
+    char *name;
+    s32 gex;
+
+    if (item == s_modelItem && s_modelStage == bossGetStageNum() && s_modelGex == VrGexGuns)
+        return s_modelOk ? &s_modelHeader : NULL;
+    s_modelItem = item;
+    s_modelStage = bossGetStageNum();
+    s_modelGex = VrGexGuns;
+    s_modelOk = FALSE;
+    tmpl = gitem_structs[item].item_header;
+    name = (char *) gitem_structs[item].item_file_name;
+    if (tmpl == NULL || name == NULL)
+        return NULL;
+    if (s_modelBuf == NULL && (s_modelBuf = malloc(COMP_MODEL_BUF)) == NULL)
+        return NULL;
+    s_modelHeader = *tmpl;
+    gex = gevrGexPanelPrepare(item, &s_modelHeader);
+    texInitPool(&s_modelPool, s_modelBuf + COMP_MODEL_SIZE, COMP_MODEL_BUF - COMP_MODEL_SIZE);
+    load_object_fill_header(&s_modelHeader, (u8 *) name, s_modelBuf, COMP_MODEL_SIZE, &s_modelPool);
+    if (gex)
+        gevrGexPanelDone(s_modelHeader.RootNode != NULL);
+    modelCalculateRwDataLen(&s_modelHeader);
+    if (s_modelHeader.RootNode == NULL)
+    {
+        sysLogPrintf(LOG_ERROR, "watch model: item %d (%s) did not load", item, name);
+        return NULL;
+    }
+    s_modelOk = TRUE;
+    return &s_modelHeader;
+}
+
+/* the Controls page's controller as the game's page shows it (options.c
+ * draw_watch_controller), unturned: its view, with no projection */
+static void companionControllerView(Mtxf *out)
+{
+    Mtxf tilt, at, view;
+
+    matrix_4x4_set_rotation_around_x(-0.78539819f, &tilt);
+    matrix_4x4_set_identity_and_position(&g_ControllerPos, &at);
+    matrix_4x4_multiply(&at, &tilt, out);
+    matrix_4x4_set_lookat_target(&view, -5.0f, 2000.0f, -168.0f, -5.0f, 0.0f, -168.0f, 0.0f, 0.0f, -1.0f);
+    matrix_4x4_multiply_in_place(&view, out);
+}
+
+/* the N64 controller from our own copy (companionItemModel): its parts where
+ * GoldenEye's watch puts them (gunfire.c watchRenderController's first pass,
+ * which draws the copy in the hand), the stick and buttons at rest */
+static Gfx *companionJoypadDraw(Gfx *gdl, ModelFileHeader *hdr, Mtxf *base)
+{
+    ModelRenderData renderdata = {0};
+    Model inst;
+    u32 rwdata[128];
+    Mtxf *matrices, part;
+    s32 i;
+
+    modelCalculateRwDataLen(hdr);
+    if ((u32) hdr->numRecords > ARRAYCOUNT(rwdata) || hdr->numMatrices < 13)
+    {
+        sysLogPrintf(LOG_ERROR, "watch model: the controller has %d records, %d matrices", (s32) hdr->numRecords,
+                     (s32) hdr->numMatrices);
+        return gdl;
+    }
+    matrices = dynAllocate(hdr->numMatrices * (s32) sizeof(Mtxf));
+    for (i = 0; i < hdr->numMatrices; i++)
+        matrix_4x4_copy(base, &matrices[i]);
+    modelInit(&inst, hdr, rwdata);
+    inst.render_pos = (RenderPosView *) matrices;
+    for (i = 1; i < 13; i++)
+    {
+        if (hdr->Switches[i] == NULL)
+            continue;
+        matrix_4x4_set_identity_and_position((coord3d *) hdr->Switches[i]->Data, &part);
+        matrix_4x4_multiply(base, &part, &matrices[i]);
+    }
+    modelUpdateNodeRelations(&inst);
+    renderdata.zbufferenabled = TRUE;
+    renderdata.flags = 3;
+    renderdata.PropType = PROP_TYPE_OBJ;
+    renderdata.gdl = gdl;
+    subdraw(&renderdata, &inst);
+    gdl = renderdata.gdl;
+    matrix_4x4_7F058C64();
+    for (i = 0; i < hdr->numMatrices; i++)
+    {
+        matrix_4x4_copy(&matrices[i], &part);
+        matrix_4x4_f32_to_s32(part.m, (s32 (*)[4]) &matrices[i]);
+    }
+    matrix_4x4_7F058C88();
+    return gdl;
+}
+
+/* the HUD's pass (bondview2.c) and GoldenEye's watch (options.c, the game
+ * paused with it up): the asked-for model, between the capture tags. One in
+ * 20 passes at most (counted here, as the game's timer stops while paused):
+ * the frame before still reads the buffer. */
+Gfx *gevrCompanionModelDraw(Gfx *gdl)
+{
+    const s32 item = s_modelWant;
+    ModelFileHeader *model;
+    Mtx *proj;
+    Mtxf rot, cam;
+
+    s_modelPasses++;
+    if (item < 0 || !VrWatchCompanion)
+        return gdl;
+    if (s_modelDrawnAt != 0 && s_modelPasses - s_modelDrawnAt < 20)
+        return gdl;
+    s_modelWant = -1;
+    s_modelDrawnAt = s_modelPasses;
+    if (item == GEVR_COMP_MODEL_TOUCH || item == ITEM_JOYPAD)
+    {
+        /* the Controls page's controllers: the Touch pair in a headset, GoldenEye's own otherwise */
+        Mtxf base;
+
+        model = item == ITEM_JOYPAD ? companionItemModel(item) : NULL;
+        if (item == ITEM_JOYPAD && model == NULL)
+            return gdl;
+        sysLogPrintf(LOG_NOTE, "watch model: %s drawn for the Apple Watch",
+                     model != NULL ? "the N64 controller" : "the Touch controllers");
+        companionControllerView(&base);
+        proj = dynAllocateMatrix();
+        guMtxIdent(proj);
+        s_modelSerial = (s_modelSerial + 1) & 0xFF;
+        gDPNoOpTag(gdl++, 0x57430000u | ((u32) s_modelSerial << 8) | (u32) item);
+        PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
+        gSPMatrix(gdl++, osVirtualToPhysical(proj), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
+        gdl = sub_GAME_7F0A6EE8(gdl);
+        gdl = model != NULL ? companionJoypadDraw(gdl, model, &base) : gevrTouchRender(gdl, &base, 0xff);
+        gDPNoOpTag(gdl++, 0x57440000u);
+        return gdl;
+    }
+    model = companionItemModel(item);
+    if (model == NULL)
+        return gdl;
+    sysLogPrintf(LOG_NOTE, "watch model: item %d drawn for the Apple Watch", item);
+    proj = dynAllocateMatrix();
+    guMtxIdent(proj);
+    /* the item's angles on the watch's inventory page (draw_watch_inventory_page) */
+    matrix_4x4_set_rotation_around_y((get_yrotation_solo_watch_menu_for_item(item) * M_TAU_F) / 360.0f, &rot);
+    matrix_4x4_set_rotation_around_z(M_TAU_F - ((get_xrotation_solo_watch_menu_for_item(item) * M_TAU_F) / 360.0f), &cam);
+    matrix_4x4_multiply_in_place(&cam, &rot);
+
+    s_modelSerial = (s_modelSerial + 1) & 0xFF;
+    gDPNoOpTag(gdl++, 0x57430000u | ((u32) s_modelSerial << 8) | (u32) item);   /* gfx_pc.cpp: record, don't draw */
+    PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
+    gSPMatrix(gdl++, osVirtualToPhysical(proj), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
+    gdl = sub_GAME_7F0A6EE8(gdl);
+    g_gevrItemModelOverride = model;
+    /* the in-hand colours, as the weapon panel's (bondview2.c), not the watch's green: the Apple Watch tints */
+    gdl = set_enviro_fog_for_items_in_solo_watch_menu(gdl, item, &rot, 0xFF, 0x64DC6428);
+    g_gevrItemModelOverride = NULL;
+    gDPNoOpTag(gdl++, 0x57440000u);   /* the end: fast3d puts its state back */
+    return gdl;
 }
 #endif
