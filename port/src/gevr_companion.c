@@ -158,6 +158,8 @@ static int s_heartRate;
 static Uint32 s_heartAt;
 static int s_command;
 static int s_gameCommand, s_gameArg, s_gameArgItem;
+static Uint32 s_gameCommandAt;      /* when it came: a command the game's tick doesn't take soon is dropped */
+#define COMP_GAME_COMMAND_MS 1000
 static int s_lastCommandSeq = -1;
 static char s_status[96];
 /* the game's thread */
@@ -344,6 +346,7 @@ void gevrCompanionFromWatch(const void *packet, int size)
                 s_gameCommand = in->command;
                 s_gameArg = in->arg;
                 s_gameArgItem = size >= (int)sizeof(*in) ? in->argItem : 0;
+                s_gameCommandAt = SDL_GetTicks();
             }
         }
         s_lastCommandSeq = in->commandSeq;
@@ -392,6 +395,15 @@ int gevrCompanionTakeGameCommand(int *arg, int *argItem)
     *arg = s_gameArg;
     *argItem = s_gameArgItem;
     s_gameCommand = 0;
+    /* the game's tick takes commands only in play (gevr_companion_game.c): one that
+     * waited through a cutscene, the debrief and the menus (an Abort as a mission
+     * ended) must not act on the next mission's first frame */
+    if (command && SDL_GetTicks() - s_gameCommandAt > COMP_GAME_COMMAND_MS)
+    {
+        compLog("watch: command %d from the Apple Watch dropped, %u ms old", command,
+                (unsigned)(SDL_GetTicks() - s_gameCommandAt));
+        command = 0;
+    }
     SDL_UnlockMutex(s_lock);
     return command;
 }
