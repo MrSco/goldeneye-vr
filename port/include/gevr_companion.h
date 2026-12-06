@@ -268,6 +268,10 @@ const char *gevrCompanionStatus(void);
 int gevrCompanionPlatformPost(const void *packet, int size);
 /* the platform passes what the watch sent (ios_watch.mm), as the relay would */
 void gevrCompanionFromWatch(const void *packet, int size);
+/* the same, from a relay whose watch may follow another game (the iPhone app
+ * relaying for a LAN game): with forThisGame 0 a press is only counted as
+ * seen, never run here; the heart rate is taken either way */
+void gevrCompanionFromWatchFor(const void *packet, int size, int forThisGame);
 
 /* The iPhone app's watch has two sources (ios_watch.mm): the phone's own game
  * and a game on the LAN through the relay. It follows one: the phone's own

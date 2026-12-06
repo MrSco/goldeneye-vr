@@ -44,6 +44,7 @@ int gevrCompanionTakeCommand(void) { return 0; }
 int gevrCompanionTakeGameCommand(int *arg, int *argItem) { (void)arg; (void)argItem; return 0; }
 const char *gevrCompanionStatus(void) { return ""; }
 void gevrCompanionFromWatch(const void *packet, int size) { (void)packet; (void)size; }
+void gevrCompanionFromWatchFor(const void *packet, int size, int forThisGame) { (void)packet; (void)size; (void)forThisGame; }
 void gevrCompanionPostModel(int item, const void *data, int size) { (void)item; (void)data; (void)size; }
 #else
 
@@ -318,6 +319,22 @@ void gevrCompanionFrame(void)
 
 void gevrCompanionFromWatch(const void *packet, int size)
 {
+    gevrCompanionFromWatchFor(packet, size, 1);
+}
+
+/* a new relay, or one found again: its watch's last press is old news (the
+ * first word from it sets the count, as at the start) */
+static void compForgetPresses(void)
+{
+    if (s_lock == NULL)
+        return;
+    SDL_LockMutex(s_lock);
+    s_lastCommandSeq = -1;
+    SDL_UnlockMutex(s_lock);
+}
+
+void gevrCompanionFromWatchFor(const void *packet, int size, int forThisGame)
+{
     const GevrCompanionFromWatch *in = (const GevrCompanionFromWatch *)packet;
 
     if (size < (int)GEVR_COMP_FROM_WATCH_MIN || in->h.magic != GEVR_COMPANION_MAGIC || in->h.kind != GEVR_COMP_FROM_WATCH)
@@ -333,7 +350,7 @@ void gevrCompanionFromWatch(const void *packet, int size)
     /* a press is a new commandSeq; the relay resends its last one with each answer */
     if (in->command != GEVR_COMP_CMD_NONE && in->commandSeq != s_lastCommandSeq)
     {
-        if (s_lastCommandSeq >= 0)
+        if (s_lastCommandSeq >= 0 && forThisGame)
         {
             /* the Action Button for the input's START (input.c); the pages, the
              * equip and the abort for the game's own tick (gevr_companion_game.c) */
@@ -351,9 +368,12 @@ void gevrCompanionFromWatch(const void *packet, int size)
         }
         s_lastCommandSeq = in->commandSeq;
     }
-    else if (in->command == GEVR_COMP_CMD_NONE && s_lastCommandSeq < 0)
+    else if (in->command == GEVR_COMP_CMD_NONE)
     {
-        s_lastCommandSeq = in->commandSeq;   /* the first word from a relay: its count so far is old news */
+        /* no press yet from this watch app: the first word from a relay, or an
+         * app started again with its count back at 0 (a press with the count
+         * we had last would be lost) */
+        s_lastCommandSeq = in->commandSeq;
     }
     SDL_UnlockMutex(s_lock);
 }
@@ -839,6 +859,7 @@ static int compWorker(void *arg)
             {
                 if (!haveRelay || relay.sin_addr.s_addr != from.sin_addr.s_addr)
                 {
+                    compForgetPresses();
                     for (int i = 0; i < COMP_SIDES; i++)
                         pending[i] = have[i] != 0;   /* a new phone has none yet */
                     relay = from;

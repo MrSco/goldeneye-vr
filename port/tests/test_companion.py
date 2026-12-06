@@ -12,7 +12,9 @@
    The inventory and the briefing go beside the states (the briefing only up
    to its text's end); an older watch app's 12-byte answer still presses, and
    a newer one's page turn reaches the game's own commands once, with its
-   arguments, never as a press.
+   arguments, never as a press. Through the platform (the iPhone app), a
+   press for the LAN game it relays for never runs here, and a watch app
+   started again (its count back at 0) has its first press run.
    On the test's own ports on 127.0.0.1, never a real phone's.
 3. The iPhone's two sources (gevrCompanionPickSource): its own game in a level
    wins, else a LAN game that talks, so neither's standby cuts into the other.
@@ -382,4 +384,52 @@ int main(void)
     print(f'LAN: question {seen["questions"][0][0]}, {len(states)} states at {rate:.1f}/s, {seen["objectives"]} objective packets, '
           f'{len(seen["inventory"])} inventory, {len(seen["briefing"])} briefing ({blen} bytes), {seen["idle"]} idle, '
           f'one press (old answer), one page turn (new answer), a model in {len(parts)} parts, heart 99, "{m.group(3)}"')
+
+    # ---- 4. the watch's presses through the platform (the iPhone app, ios_watch.mm) ----
+    # A watch app started again counts its presses from 0, so its first press may
+    # carry the count the game saw last; a press for the LAN game the phone relays
+    # for is that game's alone, never run by the phone's own (and never later).
+    presses = r"""
+#include <stdio.h>
+#include <string.h>
+#include "SDL.h"
+#include "gevr_companion.h"
+int VrWatchCompanion = 1;
+int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *o,
+                        GevrCompanionInventory *inv, GevrCompanionBriefing *b)
+{ (void)o; (void)inv; (void)b; s->mode = GEVR_COMP_MODE_SOLO; return 1; }
+static void word(int seq, int command, int forThisGame, const char *what)
+{
+    GevrCompanionFromWatch w;
+    memset(&w, 0, sizeof(w));
+    w.h.magic = GEVR_COMPANION_MAGIC; w.h.version = 1; w.h.kind = GEVR_COMP_FROM_WATCH;
+    w.commandSeq = (uint8_t)seq; w.command = (uint8_t)command;
+    gevrCompanionFromWatchFor(&w, (int)sizeof(w), forThisGame);
+    printf("%s %d\n", what, gevrCompanionTakeCommand());
+}
+int main(void)
+{
+    gevrCompanionFrame();                    /* the companion on */
+    word(0, GEVR_COMP_CMD_NONE, 1, "launch");
+    word(1, GEVR_COMP_CMD_WATCH, 1, "press");
+    word(1, GEVR_COMP_CMD_WATCH, 1, "resent");
+    word(2, GEVR_COMP_CMD_WATCH, 0, "lan");          /* the watch follows the LAN game */
+    word(2, GEVR_COMP_CMD_WATCH, 1, "lan-resent");   /* ...and back on the phone's */
+    word(0, GEVR_COMP_CMD_NONE, 1, "restart");
+    word(1, GEVR_COMP_CMD_WATCH, 1, "first");
+    word(0, GEVR_COMP_CMD_NONE, 1, "restart");
+    word(1, GEVR_COMP_CMD_WATCH, 1, "same-count");   /* the count the game saw last */
+    return 0;
+}
+"""
+    exe = build(work, 'presses', presses, [str(root / 'port/src/gevr_companion.c'),
+                f'-DGEVR_COMPANION_TEST_RELAY_PORT={relay_port}', f'-DGEVR_COMPANION_TEST_MDNS_PORT={mdns_port}'])
+    out = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30, check=True).stdout.split('\n')
+    want = [('launch', 0), ('press', 1), ('resent', 0), ('lan', 0), ('lan-resent', 0),
+            ('restart', 0), ('first', 1), ('restart', 0), ('same-count', 1)]
+    lines = [tuple(line.split()) for line in out if line.strip()]
+    if [(a, int(b)) for a, b in lines] != want:
+        fail(f'the platform presses ran as {lines}, not {want} (a LAN press runs here, '
+             'or a restarted watch app\'s first press is lost)')
+    print('platform: a press runs once, a LAN game\'s press never here, a restarted watch app\'s first press runs')
 print('PASS')

@@ -97,7 +97,11 @@ static void fromWatch(NSData *data)
     BOOL news = s_fromWatch == nil || s_fromWatch.length < GEVR_COMP_FROM_WATCH_MIN ||
                 ((const GevrCompanionFromWatch *)s_fromWatch.bytes)->commandSeq != answer->commandSeq;
     s_fromWatch = data;
-    gevrCompanionFromWatch(data.bytes, (int)data.length);
+    /* this phone's game takes the presses only while the watch follows it: an
+     * Abort or Equip for the Quest the phone relays for is the Quest's alone
+     * (counted here as seen, so it never runs later either) */
+    gevrCompanionFromWatchFor(data.bytes, (int)data.length,
+                              watchSource(CFAbsoluteTimeGetCurrent()) != GEVR_COMP_SOURCE_LAN);
     if (news && watchSource(CFAbsoluteTimeGetCurrent()) == GEVR_COMP_SOURCE_LAN)
         relayAnswerGame();   /* a press goes to the LAN game now, not with the next state */
 }
