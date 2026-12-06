@@ -98,11 +98,18 @@ enum FaceHeader: String, CaseIterable, Identifiable {
 }
 
 /// behind Bond's Watch: plain black (owner, 2026-12-06), or the dark green
-/// gradient it had at first
+/// gradient it had at first; or the whole app on GoldenEye's own watch screen,
+/// green with the models as holograms (owner, 2026-12-06: Game watch)
 enum FaceBackground: String, CaseIterable, Identifiable {
-    case black, gradient
+    case black, gradient, gameWatch
     var id: String { rawValue }
-    var title: String { self == .black ? "Black" : "Gradient" }
+    var title: String {
+        switch self {
+        case .black: return "Black"
+        case .gradient: return "Gradient"
+        case .gameWatch: return "Game watch"
+        }
+    }
 }
 
 /// the line along the top, over the arcs' ends (the bottom line until the

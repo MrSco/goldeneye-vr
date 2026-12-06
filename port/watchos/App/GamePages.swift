@@ -17,7 +17,7 @@ struct WaitingView: View {
             Text(text)
                 .font(.footnote)
                 .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(BondPalette.dim)
         }
         .padding()
     }
@@ -140,7 +140,7 @@ struct StatusPage: View {
                 PageTitle(text: "Mission status")
                 Text(missionLine(s))
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(BondPalette.dim)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                 Text(complete ? "COMPLETE" : "INCOMPLETE")
@@ -184,7 +184,7 @@ struct WeaponPage: View {
                 if link.state.hands.isEmpty {
                     Text("EMPTY HANDED")
                         .font(.system(size: 15, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(BondPalette.dim)
                 }
                 ForEach(Array(link.state.hands.enumerated()), id: \.offset) { i, hand in
                     let one = link.state.hands.count == 1
@@ -197,7 +197,7 @@ struct WeaponPage: View {
                         if link.state.hands.count > 1 {
                             Text(i == 0 ? "RIGHT" : "LEFT")
                                 .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(BondPalette.dim)
                         }
                         Text(hand.weapon.uppercased())
                             .font(.system(size: 15, weight: .bold, design: .monospaced))
@@ -236,13 +236,13 @@ struct WeaponPage: View {
                 if let s = hand.spare {
                     Text("/ \(s)")
                         .font(.system(size: height * 0.38, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(BondPalette.dim)
                 }
             }
         } else if let s = hand.spare {
             SevenSegmentText(text: String(s), color: s == 0 ? BondPalette.health : BondPalette.lcd, height: height)
         } else {
-            Text("—").font(.title3).foregroundStyle(.secondary)
+            Text("—").font(.title3).foregroundStyle(BondPalette.dim)
         }
     }
 }
@@ -273,6 +273,7 @@ struct InventorySheet: View {
                 .scrollPosition(id: $focused, anchor: .center)
             }
             .navigationTitle("Inventory")
+            .modifier(GameWatchSheet())
             .onAppear {
                 // the hand's line first, and every line's model asked for in turn
                 focused = link.inventory.first(where: { link.state.handItems.contains($0.item) })?.id ?? link.inventory.first?.id
@@ -283,6 +284,9 @@ struct InventorySheet: View {
 
     private func row(_ line: InventoryItem) -> some View {
         let inHand = line.item != 0 && link.state.handItems.contains(line.item)
+        // the game watch's list: green lines, the one in focus white on its bar
+        let colour: Color = BondPalette.gameWatch ? (line.id == focused ? .white : BondPalette.lcd)
+                                                  : (inHand ? BondPalette.lcd : .white)
         return Button {
             link.equip(line)
             dismiss()
@@ -290,7 +294,7 @@ struct InventorySheet: View {
             HStack {
                 Text(line.name.uppercased())
                     .font(.system(size: 14, weight: .bold, design: .monospaced))
-                    .foregroundStyle(inHand ? BondPalette.lcd : .white)
+                    .foregroundStyle(colour)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                 Spacer(minLength: 4)
@@ -298,7 +302,7 @@ struct InventorySheet: View {
             }
             .padding(.vertical, 6)
             .padding(.horizontal, 10)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(line.id == focused ? 0.16 : 0.07)))
+            .background(RoundedRectangle(cornerRadius: 8).fill(BondPalette.row(line.id == focused)))
         }
         .buttonStyle(.plain)
     }
@@ -330,7 +334,7 @@ struct ControlsPage: View {
                     .frame(height: 86)
                 Text(s.vr ? "TOUCH CONTROLLERS" : "CONTROLLER")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(BondPalette.dim)
             }
         } else {
             WaitingView(symbol: "gamecontroller", text: "Your control style, in a mission.")
@@ -372,7 +376,7 @@ struct OptionsPage: View {
         HStack(spacing: 6) {
             Text(label)
                 .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(BondPalette.dim)
                 .frame(width: 40, alignment: .leading)
             AmmoBar(loaded: Int((level * 20).rounded()), size: 20, color: BondPalette.lcd)
                 .frame(height: 6)
@@ -381,7 +385,7 @@ struct OptionsPage: View {
 
     private func value(_ label: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(label).font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
+            Text(label).font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(BondPalette.dim)
             Text(text).font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(BondPalette.lcd)
                 .lineLimit(1).minimumScaleFactor(0.7)
         }
@@ -410,7 +414,7 @@ struct ObjectivesPage: View {
                         Text(o.text)
                             .font(.system(size: 12).lowercaseSmallCaps())   // the game's text is lower case, its font small capitals
                             .lineSpacing(-1)
-                            .foregroundStyle(o.status == .open ? .white : .secondary)
+                            .foregroundStyle(o.status == .open ? Color.white : BondPalette.dim)
                             .strikethrough(o.status == .complete, color: BondPalette.lcd)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
@@ -418,7 +422,7 @@ struct ObjectivesPage: View {
                                           : o.status == .failed ? "xmark.octagon.fill" : "circle")
                             .font(.system(size: 12))
                             .foregroundStyle(o.status == .complete ? BondPalette.lcd
-                                             : o.status == .failed ? BondPalette.health : .secondary)
+                                             : o.status == .failed ? BondPalette.health : BondPalette.dim)
                     }
                 }
                 if let briefing = link.briefing, !briefing.sections.isEmpty {
@@ -462,6 +466,18 @@ struct BriefingSheet: View {
                 .padding(.horizontal, 8)   // inside the screen's curve
             }
             .navigationTitle("Briefing")
+            .modifier(GameWatchSheet())
+        }
+    }
+}
+
+/// a sheet on the Game watch look: the game watch's green screen behind it too
+struct GameWatchSheet: ViewModifier {
+    func body(content: Content) -> some View {
+        if BondPalette.gameWatch {
+            content.containerBackground(BondPalette.screen, for: .navigation)
+        } else {
+            content
         }
     }
 }
@@ -485,7 +501,7 @@ struct MatchPage: View {
                     } else {
                         stat("KILLS", link.state.kills, BondPalette.healthHot)
                         stat("DONE", link.state.objectivesDone.nonzeroBitCount, BondPalette.lcd)
-                        stat("OF", link.state.objectiveCount, .secondary)
+                        stat("OF", link.state.objectiveCount, BondPalette.dim)
                     }
                 }
             }
@@ -521,19 +537,19 @@ struct HeartPage: View {
                     .onAppear { beat = true }
                 Text(workout.heartRate > 0 ? "\(workout.heartRate)" : "--")
                     .font(.system(size: 44, weight: .semibold, design: .rounded).monospacedDigit())
-                Text("BPM").font(.footnote.bold()).foregroundStyle(.secondary)
+                Text("BPM").font(.footnote.bold()).foregroundStyle(BondPalette.dim)
             }
             if workout.running {
                 if let start = workout.startedAt {
                     Text(start, style: .timer).font(.system(.body, design: .monospaced)).foregroundStyle(BondPalette.lcd)
                 }
-                Text("\(Int(workout.calories)) kcal").font(.footnote).foregroundStyle(.secondary)
+                Text("\(Int(workout.calories)) kcal").font(.footnote).foregroundStyle(BondPalette.dim)
                 Button(role: .destructive) { workout.end() } label: { Label("End workout", systemImage: "stop.fill") }
             } else {
                 Text("Keeps the app up in a game, reads your heart rate and lets a Quest or a PC reach the watch through your iPhone.")
                     .font(.caption2)
                     .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(BondPalette.dim)
                 Button { workout.start(byGame: false) } label: {
                     Label("Start workout", systemImage: "figure.run").lineLimit(1).minimumScaleFactor(0.7)
                 }

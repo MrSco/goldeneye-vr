@@ -186,8 +186,9 @@ struct RootView: View {
                     .padding(.bottom, bottom)
             }
         }
+        .id(settings.faceBackground)   // a new look draws the page anew (BondPalette reads it)
         .frame(width: screen.width, height: screen.height)
-        .background(bond ? settings.faceFill : AnyShapeStyle(Color.black))
+        .background(bond ? settings.faceFill : settings.pageFill)
         .id(page)
     }
 
@@ -247,14 +248,20 @@ struct SettingsView: View {
                 }
                 ForEach([FaceSlot.bottom1, .bottom2, .bottom3]) { slotLink($0) }
                 ForEach([FaceSlot.bottomLeft, .bottomRight]) { slotLink($0) }
-                Picker("Background", selection: $settings.faceBackground) {
-                    ForEach(FaceBackground.allCases) { Text($0.title).tag($0) }
-                }
                 Button("Default readings") { settings.face = [:] }
             } header: {
                 Text("Bond's Watch")
             } footer: {
                 Text("What each reading shows standing by and in a game. A row with Nothing in a slot closes up; the pairs are small, between the arcs' ends. A long press on the face opens these settings.")
+            }
+            Section {
+                Picker("Background", selection: $settings.faceBackground) {
+                    ForEach(FaceBackground.allCases) { Text($0.title).tag($0) }
+                }
+            } header: {
+                Text("Look")
+            } footer: {
+                Text("Black or Gradient behind Bond's Watch. Game watch puts every page on the green screen of GoldenEye's own watch, with the guns and controllers as holograms.")
             }
             Section {
                 ForEach(settings.order) { page in

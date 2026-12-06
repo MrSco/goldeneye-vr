@@ -114,6 +114,21 @@ final class ItemModel {
         return m
     }
 
+    /// on the Game watch look, as GoldenEye's watch shows its items: the model
+    /// in the screen's green, its shading kept. Opaque: see-through, a model's
+    /// inner faces (both sides drawn) muddied it into a blob.
+    private static func hologram(_ geometry: SCNGeometry) -> SCNGeometry {
+        guard let copy = geometry.copy() as? SCNGeometry else { return geometry }
+        copy.materials = geometry.materials.map { m in
+            let h = (m.copy() as? SCNMaterial) ?? m
+            h.multiply.contents = UIColor(red: 0.36, green: 0.86, blue: 0.32, alpha: 1)   // a white controller not past full green
+            h.emission.contents = UIColor(red: 0.0, green: 0.35, blue: 0.02, alpha: 1)
+            h.emission.intensity = 0.12
+            return h
+        }
+        return copy
+    }
+
     private static func image(_ rgba: [UInt8], _ w: Int, _ h: Int) -> UIImage? {
         guard let provider = CGDataProvider(data: Data(rgba) as CFData),
               let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
@@ -129,9 +144,10 @@ final class ItemModel {
     /// aspect) lets it be at every turn
     func makeScene(aspect: CGFloat) -> (scene: SCNScene, camera: SCNNode) {
         let scene = SCNScene()
-        scene.background.contents = UIColor.black
+        let hologram = BondPalette.gameWatch
+        scene.background.contents = hologram ? UIColor(BondPalette.screen) : UIColor.black   // SceneView draws opaque
         let turn = SCNNode()
-        let model = SCNNode(geometry: geometry)
+        let model = SCNNode(geometry: hologram ? ItemModel.hologram(geometry) : geometry)
         // a gun's barrel across the screen at first; a controller face on, as the game's page has it
         let controller = item == ControllerModel.touch || item == ControllerModel.joypad
         model.eulerAngles.y = controller ? 0 : .pi / 2

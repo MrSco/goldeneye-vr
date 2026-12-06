@@ -257,6 +257,18 @@ button is a third of a 40 mm screen.
   In a mission: the mission clock, kills and objectives done.
 - **Heart rate:** BPM, the workout's time and calories, Start/End.
 
+**Look** (Settings, owner 2026-12-06): Black or Gradient behind Bond's
+Watch, the other pages on black; or **Game watch**, the whole app on the
+green screen of GoldenEye's own watch: Bond's Watch with the game's green disc
+inside its arcs, the pages and sheets on that green, the lists green with the
+line in focus white on a brighter bar (the game's 0xAA00B0 / 0x3000B0), the
+models in the screen's green with their shading. The screen is one green
+(0, 64, 4), the middle of the game's 54..74, because a model's SceneView
+draws opaque on watchOS and takes it as its background; and the models are
+opaque, as see-through ones showed their inner faces. `BondPalette.gameWatch`
+holds the look (the complications never set it); a page is drawn anew when
+it changes.
+
 Settings: each page on or off, its place (swipe a row), "Only the mode's
 pages" (the game watch's pages in missions, radar and score in multiplayer;
 Controls and Options only from a game that sends them); taps on hit,

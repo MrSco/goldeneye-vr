@@ -14,6 +14,22 @@ enum BondPalette {
     static let armor = Color(red: 0.22, green: 0.56, blue: 1.0)
     static let armorHot = Color(red: 0.45, green: 0.86, blue: 1.0)
     static let bezel = Color(red: 0.05, green: 0.06, blue: 0.05)
+
+    /// the Game watch look (Settings, WatchSettings.faceBackground): the pages on
+    /// the green screen of GoldenEye's own watch, the models on it as holograms.
+    /// The game's is green 24..64 top to bottom at 0xB0 over the world (glass2.c),
+    /// measured off the game at 54..74 (2026-12-06); here one green, the middle,
+    /// as a model's SceneView can't be clear on watchOS and takes it as its
+    /// background. The app sets it; the complications don't.
+    static var gameWatch = false
+    static let screen = Color(red: 0.0, green: 0.25, blue: 0.015)
+    /// labels and the less important figures: grey on black, a pale green on the green screen
+    static var dim: Color { gameWatch ? Color(red: 0.5, green: 0.8, blue: 0.46) : .secondary }
+    /// a list's row, and the one in focus (the game's brighter bar, options.c 0x3000B0)
+    static func row(_ focused: Bool) -> Color {
+        gameWatch ? Color(red: 0.05, green: 0.62, blue: 0.05).opacity(focused ? 0.62 : 0.22)
+                  : Color.white.opacity(focused ? 0.16 : 0.07)
+    }
 }
 
 /// One arc of segments: `side` -1 is the left (health), +1 the right (armor).
