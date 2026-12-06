@@ -358,21 +358,26 @@ struct ObjectivesPage: View {
 
     var body: some View {
         if link.inGame, !link.objectives.isEmpty {
-            // a long list shrinks to fit (RootView's FitHeight): no page scrolls
-            VStack(alignment: .leading, spacing: 8) {
+            // compact rows, and a long list shrinks to fit (RootView's FitHeight):
+            // no page scrolls, the crown turns the pages (owner 2026-12-06: four
+            // of Dam's two-line rows ran up under the clock)
+            VStack(alignment: .leading, spacing: 5) {
                 PageTitle(text: "Mission objectives")
                 ForEach(link.objectives) { o in
-                    HStack(alignment: .top, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
                         Text(String(Character(UnicodeScalar(UInt8(97 + o.id % 26)))) + ".")
-                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .font(.system(size: 12, weight: .bold, design: .monospaced))
                             .foregroundStyle(BondPalette.lcd.opacity(0.7))
                         Text(o.text)
-                            .font(.system(size: 13).lowercaseSmallCaps())   // the game's text is lower case, its font small capitals
+                            .font(.system(size: 12).lowercaseSmallCaps())   // the game's text is lower case, its font small capitals
+                            .lineSpacing(-1)
                             .foregroundStyle(o.status == .open ? .white : .secondary)
                             .strikethrough(o.status == .complete, color: BondPalette.lcd)
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                         Image(systemName: o.status == .complete ? "checkmark.circle.fill"
                                           : o.status == .failed ? "xmark.octagon.fill" : "circle")
+                            .font(.system(size: 12))
                             .foregroundStyle(o.status == .complete ? BondPalette.lcd
                                              : o.status == .failed ? BondPalette.health : .secondary)
                     }

@@ -123,7 +123,16 @@ final class CompanionLink: NSObject, ObservableObject {
                 if !inventory.isEmpty { inventory = [] }
                 if briefing != nil { briefing = nil }
             }
-        case .objectives(_, let list):
+        case .objectives(_, var list):
+            #if targetEnvironment(simulator)
+            // size checks: SIMCTL_CHILD_GEVR_WATCH_OBJECTIVES=6 pads the mission's list
+            // with long rows to that many (the most a mission has)
+            let want = Int(ProcessInfo.processInfo.environment["GEVR_WATCH_OBJECTIVES"] ?? "") ?? 0
+            while list.count < want {
+                list.append(Objective(id: list.count, status: list.count % 3 == 1 ? .complete : .open,
+                                      text: "obtain the long-named covert item from the depot"))
+            }
+            #endif
             if list != objectives { objectives = list }
         case .inventory(_, let list):
             if list != inventory { inventory = list }

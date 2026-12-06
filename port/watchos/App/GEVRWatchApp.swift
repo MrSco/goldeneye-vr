@@ -171,7 +171,10 @@ struct RootView: View {
     /// objectives list)
     private func pageView(_ page: Page, screen: CGSize) -> some View {
         let bond = page == .bond
-        let room = screen.height * 0.7
+        // below the toolbar's buttons, which reach a fifth of the way down
+        // (a tall page's title went under them), and above the strip
+        let top = screen.height * 0.2, bottom = screen.height * 0.14
+        let room = screen.height - top - bottom
         return Group {
             if bond {
                 view(for: page)
@@ -179,8 +182,8 @@ struct RootView: View {
                 view(for: page)
                     .modifier(FitHeight(height: room))
                     .padding(.horizontal, screen.width * 0.07)   // inside the screen's curve
-                    .padding(.top, screen.height * 0.15)
-                    .padding(.bottom, screen.height * 0.15)
+                    .padding(.top, top)
+                    .padding(.bottom, bottom)
             }
         }
         .frame(width: screen.width, height: screen.height)
