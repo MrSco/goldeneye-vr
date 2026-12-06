@@ -103,9 +103,16 @@ complications, taps, the pause from the watch, the Action Button for the
 in-game watch, a workout that keeps the phone's LAN relay up for a
 Quest/PC/TV game. Owner-tested on an iPhone + Ultra (iPhone direct; PC through
 a locked phone's background relay). Bond's Watch hides watchOS's clock with
-SwiftUI's private `_statusBarHidden` (owner's call, App Review risk). Left:
-the Quest on the real relay, the Action Button by hand, the TestFlight
-profiles for the two watch ids.
+SwiftUI's private `_statusBarHidden` (owner's call, App Review risk). Then
+(8fbe4890 and the three before it): pages side by side under a tab strip at
+the bottom, the crown a page a click, the magazine as a bar, one battery
+percent everywhere, and GoldenEye's own watch pages after Bond's Watch
+(status + abort, weapons + equip from the inventory, controls, options,
+objectives + briefing), turned together with the game's watch both ways
+(test_companion_pages.py; on the owner's iPhone + Ultra, not yet tried there).
+Next: the guns and the controller as 3D models. Left: the Quest on the real
+relay, the Action Button by hand, the TestFlight profiles for the two watch
+ids.
 
 **Not headset-verified in 0.5.34:** the VR spectator's beam, statue hold and
 arms (the arm has one open pose, no grip curl; Bean's HD arm may keep the
