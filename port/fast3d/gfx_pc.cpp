@@ -543,6 +543,7 @@ static std::vector<GevrCapTex> s_gevrCapTex;
 static std::vector<GevrCapVert> s_gevrCapVerts;
 static struct RSP s_gevrCapRsp;
 static struct RDP s_gevrCapRdp;
+static float s_gevrCapDecalZ;      // gfx_decal_proj_z: the model's own P may set it
 #define GEVR_CAP_MAX_VERTS (3 * 6000)
 #define GEVR_CAP_MAX_TEXTURES 32
 #define GEVR_CAP_TEX_SIDE 64        // bigger pictures are shrunk to this on their longer side
@@ -6086,6 +6087,8 @@ static void gevr_capture_begin(uint32_t tag) {
     s_gevrCapItem = (int)(tag & 0xFF);
     s_gevrCapRsp = rsp;
     s_gevrCapRdp = rdp;
+    extern float gfx_decal_proj_z;
+    s_gevrCapDecalZ = gfx_decal_proj_z;
     s_gevrCapTexCur = -2;
     s_gevrCapTex.clear();
     s_gevrCapVerts.clear();
@@ -6095,6 +6098,8 @@ static void gevr_capture_end(void) {
     if (!s_gevrCapture) return;
     rsp = s_gevrCapRsp;   // as if the model had never been there
     rdp = s_gevrCapRdp;
+    extern float gfx_decal_proj_z;
+    gfx_decal_proj_z = s_gevrCapDecalZ;   // the decals after it keep the level's bias
     s_gevrCapture = false;
     if (!s_gevrCapRecord) return;
     s_gevrCapRecord = false;
