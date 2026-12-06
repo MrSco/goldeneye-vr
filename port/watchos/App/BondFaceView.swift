@@ -1,14 +1,16 @@
 // Bond's watch: the first page, and the closest watchOS lets an app come to a
-// watch face (docs/apple-watch.md). An LCD clock between GoldenEye's two arcs.
-// In a game the arcs are your health and armor and the LCD is the game's clock;
-// outside one, "health" is your Move ring, "armor" the watch's battery and the
-// LCD the time. watchOS's own clock is hidden on this page (RootView's
-// _statusBarHidden), so the face holds eight readings of its own, picked on the
-// Settings page (FaceReadings.swift): four inside the arcs, four small in the
-// corners, and a line along the bottom. With the game's workout running it
-// stays up, dimmed, when the wrist goes down (Always On). A touch on the clock
-// (or a double tap) presses Bond's watch in the game; a long press opens
-// Settings.
+// watch face (docs/apple-watch.md). An LCD clock between GoldenEye's two arcs,
+// laid out after the designer's face (2026-12-06). In a game the arcs are your
+// health and armor and the LCD is the game's clock; outside one, "health" is
+// your Move ring, "armor" the watch's battery and the LCD the time. watchOS's
+// own clock is hidden on this page (RootView's _statusBarHidden), so the face
+// holds its own readings, picked on the Settings page (FaceReadings.swift): a
+// row of up to three above the LCD and one below it, inside the arcs, four
+// small ones in the screen's corners, the line over the LCD (the status or a
+// crosshair) and the line along the bottom (the next calendar event) over the
+// arrow to the next page. With the game's workout running it stays up, dimmed,
+// when the wrist goes down (Always On). A touch on the clock (or a double tap)
+// presses Bond's watch in the game; a long press opens Settings.
 import SwiftUI
 import WatchKit
 
@@ -21,6 +23,8 @@ struct BondFaceView: View {
     var openSettings: () -> Void = {}
     /// a reading's page (the heart rate, objectives, the match, the weapon)
     var openPage: (Page) -> Void = { _ in }
+    /// the arrow at the bottom: the page under this one
+    var openNext: () -> Void = {}
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: dim ? 60 : 1)) { context in
@@ -28,35 +32,15 @@ struct BondFaceView: View {
                 let w = geo.size.width, h = geo.size.height
                 ZStack {
                     arcs(w: w, h: h)
-                    VStack(spacing: h * 0.018) {
-                        Text(topLine)
-                            .font(.system(size: h * 0.05, weight: .semibold, design: .monospaced))
-                            .tracking(1.5)
-                            .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.5 : 0.8))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-                        Button { link.pressWatchButton() } label: { clock(context.date, h: h) }
-                            .buttonStyle(.plain)
-                            .modifier(DoubleTapPresses())
-                            .disabled(!link.inGame)
-                        if let line = dateLine(context.date) {
-                            Text(line)
-                                .font(.system(size: h * 0.06, weight: .medium, design: .monospaced))
-                                .tracking(2)
-                                .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.45 : 0.85))
-                        }
-                        if link.inGame, let hand = link.state.hands.first, !dim {
-                            Button { openPage(.weapon) } label: {
-                                Text(hand.weapon.uppercased() + (ammoText(hand).isEmpty ? "" : "  " + ammoText(hand)))
-                                    .font(.system(size: h * 0.048, weight: .regular, design: .monospaced))
-                                    .foregroundStyle(BondPalette.lcd.opacity(0.7))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.5)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .frame(width: w * 0.66)
+                    header(w: w, h: h)
+                        .position(x: w * 0.5, y: h * 0.3)
+                    Button { link.pressWatchButton() } label: { clock(context.date, h: h) }
+                        .buttonStyle(.plain)
+                        .modifier(DoubleTapPresses())
+                        .disabled(!link.inGame)
+                        .position(x: w * 0.5, y: h * 0.435)
+                    underClock(context.date, w: w, h: h)
+                        .position(x: w * 0.5, y: h * 0.595)
                     readings(context.date, w: w, h: h)
                 }
                 .frame(width: w, height: h)
@@ -87,7 +71,39 @@ struct BondFaceView: View {
 
     // ---- the middle ----
 
-    private var topLine: String {
+    /// over the LCD: the status, a crosshair, or nothing (Settings)
+    @ViewBuilder
+    private func header(w: CGFloat, h: CGFloat) -> some View {
+        switch settings.header(inGame: link.inGame) {
+        case .status:
+            Text(statusLine)
+                .font(.system(size: h * 0.05, weight: .bold, design: .monospaced))
+                .tracking(1)
+                .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.5 : 0.9))
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .frame(width: w * 0.72)
+        case .crosshair:
+            divider(symbol: "scope", w: w, h: h)
+        case .none:
+            EmptyView()
+        }
+    }
+
+    /// a thin line with a symbol in its middle (the crosshair, the arrow down)
+    private func divider(symbol: String, w: CGFloat, h: CGFloat) -> some View {
+        HStack(spacing: w * 0.025) {
+            Rectangle().fill(BondPalette.lcd.opacity(0.45)).frame(height: 1)
+            Image(systemName: symbol)
+                .font(.system(size: h * 0.05, weight: .light))
+                .foregroundStyle(BondPalette.lcd.opacity(0.9))
+            Rectangle().fill(BondPalette.lcd.opacity(0.45)).frame(height: 1)
+        }
+        .frame(width: w * 0.5)
+        .opacity(dim ? 0.5 : 1)
+    }
+
+    private var statusLine: String {
         if link.inGame {
             if link.state.dead { return "K.I.A." }
             // the stage's name ("DAM"), the mode's while there is none; a spectator says so
@@ -99,6 +115,44 @@ struct BondFaceView: View {
         if link.connected { return "GAME READY" }   // a game at its menus is talking to the watch
         if workout.running { return link.phoneReachable ? "PHONE READY" : "NO PHONE" }   // the relay's way
         return link.lastMission?.line ?? "GOLDENEYE VR"
+    }
+
+    /// under the LCD: the date; in a game what its clock counts and the weapon
+    private func underClock(_ date: Date, w: CGFloat, h: CGFloat) -> some View {
+        VStack(spacing: h * 0.012) {
+            if !link.inGame {
+                Text(dateText(date))
+                    .font(.system(size: h * 0.06, weight: .semibold, design: .monospaced))
+                    .tracking(3)
+                    .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.45 : 0.85))
+            } else {
+                if link.state.clockCountsDown {
+                    Text("TIME LEFT")
+                        .font(.system(size: h * 0.04, weight: .semibold, design: .monospaced))
+                        .tracking(2)
+                        .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.45 : 0.75))
+                }
+                if let hand = link.state.hands.first, !dim {
+                    Button { openPage(.weapon) } label: {
+                        Text(hand.weapon.uppercased() + (ammoText(hand).isEmpty ? "" : "   " + ammoText(hand)))
+                            .font(.system(size: h * 0.05, weight: .medium, design: .monospaced))
+                            .foregroundStyle(BondPalette.lcd.opacity(0.85))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .frame(width: w * 0.7)
+    }
+
+    /// "SUN • DEC 6"
+    private func dateText(_ date: Date) -> String {
+        let day = DateFormatter(), month = DateFormatter()
+        day.setLocalizedDateFormatFromTemplate("EEE")
+        month.setLocalizedDateFormatFromTemplate("MMMd")
+        return (day.string(from: date) + " • " + month.string(from: date)).uppercased()
     }
 
     private func clock(_ date: Date, h: CGFloat) -> some View {
@@ -129,45 +183,84 @@ struct BondFaceView: View {
         return (hm, String(format: "%02d", parts.second ?? 0))
     }
 
-    /// Under the LCD: the date, or in a game what its clock counts
-    private func dateLine(_ date: Date) -> String? {
-        if link.inGame { return link.state.clockCountsDown ? "TIME LEFT" : nil }
-        let f = DateFormatter()
-        f.setLocalizedDateFormatFromTemplate("EEE d MMM")
-        return f.string(from: date).uppercased()
-    }
+    // ---- the readings a face's complications would hold: a row above the LCD
+    // and one below it inside the arcs, a small one in each screen corner, and
+    // the line between the arcs' bottom ends over the arrow to the next page.
+    // A touch on one opens its page where it has one.
 
-    // ---- the readings a face's complications would hold: four big ones inside
-    // the arcs, four small ones in the screen's corners outside them, and the
-    // line between the arcs' bottom ends. A touch on one opens its page where it
-    // has one.
-
-    private static let places: [FaceSlot: (x: CGFloat, y: CGFloat)] = [
+    private static let corners: [FaceSlot: (x: CGFloat, y: CGFloat)] = [
         .topLeft: (0.14, 0.085), .topRight: (0.86, 0.085),
-        .upperLeft: (0.35, 0.2), .upperRight: (0.65, 0.2),
-        .lowerLeft: (0.35, 0.8), .lowerRight: (0.65, 0.8),
         .bottomLeft: (0.14, 0.915), .bottomRight: (0.86, 0.915),
     ]
 
     private func readings(_ date: Date, w: CGFloat, h: CGFloat) -> some View {
         ZStack {
-            ForEach(FaceSlot.allCases) { slot in
-                if let r = info(settings.reading(slot, inGame: link.inGame), date), let at = Self.places[slot] {
-                    tappable(slot.big ? AnyView(corner(r, h: h)) : AnyView(small(r, h: h)), r.page)
+            ForEach(FaceSlot.allCases.filter(\.corner)) { slot in
+                if let r = info(settings.reading(slot, inGame: link.inGame), date), let at = Self.corners[slot] {
+                    tappable(small(r, h: h), r.page)
                         .position(x: w * at.x, y: h * at.y)
                 }
             }
+            row(FaceSlot.topRow, labels: false, date, w: w, h: h)
+                .position(x: w * 0.5, y: h * 0.19)
+            // in a game the lower row says what its numbers are (the designer's face)
+            row(FaceSlot.bottomRow, labels: link.inGame, date, w: w, h: h)
+                .position(x: w * 0.5, y: h * 0.74)
             if let line = bottomLine(date) {
                 Text(line)
                     .font(.system(size: h * 0.042, weight: .medium, design: .monospaced))
                     .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.45 : 0.75))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                    .frame(width: w * 0.44)
-                    .position(x: w * 0.5, y: h * 0.915)
+                    .frame(width: w * 0.46)
+                    .position(x: w * 0.5, y: h * 0.85)
             }
+            Button(action: openNext) {
+                divider(symbol: "arrowtriangle.down.fill", w: w * 0.85, h: h * 0.7).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .position(x: w * 0.5, y: h * 0.915)
         }
         .opacity(dim ? 0.55 : 1)
+    }
+
+    /// up to three readings side by side, a thin line between each two
+    private func row(_ slots: [FaceSlot], labels: Bool, _ date: Date, w: CGFloat, h: CGFloat) -> some View {
+        let items = slots.compactMap { info(settings.reading($0, inGame: link.inGame), date) }
+        return HStack(spacing: w * 0.03) {
+            ForEach(Array(items.enumerated()), id: \.offset) { i, r in
+                if i > 0 {
+                    Rectangle().fill(BondPalette.lcd.opacity(0.35)).frame(width: 1, height: h * (labels ? 0.09 : 0.055))
+                }
+                tappable(inline(r, label: labels, h: h), r.page)
+            }
+        }
+        .frame(maxWidth: w * 0.64)
+    }
+
+    /// a reading in a row: its symbol and value, and in the lower row in a game its label under them
+    private func inline(_ r: ReadingInfo, label: Bool, h: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: h * 0.008) {
+                Image(systemName: r.symbol)
+                    .font(.system(size: h * 0.048))
+                    .foregroundStyle(r.tint)
+                Text(r.value)
+                    .font(.system(size: h * 0.062, weight: .semibold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(r.valueTint ?? .white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+            }
+            if label {
+                Text(r.label)
+                    .font(.system(size: h * 0.034, weight: .bold, design: .monospaced))
+                    .tracking(1.5)
+                    .foregroundStyle(BondPalette.lcd.opacity(0.75))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func bottomLine(_ date: Date) -> String? {
@@ -184,6 +277,7 @@ struct BondFaceView: View {
     struct ReadingInfo {
         var symbol: String, value: String, label: String, tint: Color
         var page: Page? = nil
+        var valueTint: Color? = nil     // white unless it says something (the phone off)
     }
 
     /// what a reading shows now; nothing for a game's reading outside one
@@ -197,7 +291,7 @@ struct BondFaceView: View {
         case .move:
             return ReadingInfo(symbol: "flame.fill", value: "\(Int((workout.moveProgress * 100).rounded()))%", label: "MOVE",
                                tint: BondPalette.healthHot)
-        case .exercise: return ReadingInfo(symbol: "figure.run", value: "\(workout.exerciseMinutes)", label: "EXER", tint: BondPalette.armor)
+        case .exercise: return ReadingInfo(symbol: "figure.run", value: "\(workout.exerciseMinutes)m", label: "EXER", tint: BondPalette.armor)
         case .stand: return ReadingInfo(symbol: "figure.stand", value: "\(workout.standHours)", label: "STAND", tint: BondPalette.armor)
         case .steps: return ReadingInfo(symbol: "shoeprints.fill", value: stepsText, label: "STEPS", tint: BondPalette.armor)
         case .kcal: return ReadingInfo(symbol: "bolt.heart.fill", value: "\(workout.activeCalories)", label: "KCAL", tint: BondPalette.healthHot)
@@ -210,8 +304,10 @@ struct BondFaceView: View {
             return ReadingInfo(symbol: "calendar", value: "\(Calendar.current.component(.day, from: date))",
                                label: f.string(from: date).uppercased(), tint: BondPalette.lcd)
         case .phone:
-            return ReadingInfo(symbol: link.phoneReachable ? "iphone" : "iphone.slash", value: link.phoneReachable ? "ON" : "OFF",
-                               label: "PHONE", tint: BondPalette.lcd)
+            return link.phoneReachable
+                ? ReadingInfo(symbol: "iphone", value: "ON", label: "PHONE", tint: BondPalette.lcd)
+                : ReadingInfo(symbol: "iphone.slash", value: "OFF", label: "PHONE", tint: BondPalette.health,
+                              valueTint: .white.opacity(0.6))
         case .health: return ReadingInfo(symbol: "cross.fill", value: percent(s.health), label: "HEALTH", tint: BondPalette.health)
         case .armor: return ReadingInfo(symbol: "shield.fill", value: percent(s.armor), label: "ARMOR", tint: BondPalette.armor)
         case .ammo:
@@ -285,27 +381,5 @@ struct BondFaceView: View {
     /// a mission's objectives; else the points
     private var showsObjectives: Bool {
         (link.state.mode == .solo || link.state.mode == .coop) && link.state.objectiveCount > 0
-    }
-
-    /// a reading inside the arcs: its symbol and value over its label
-    private func corner(_ r: ReadingInfo, h: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 2) {
-                Image(systemName: r.symbol).font(.system(size: h * 0.045)).foregroundStyle(r.tint)
-                Text(r.value)
-                    .font(.system(size: h * 0.06, weight: .semibold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-            }
-            Text(r.label)
-                .font(.system(size: h * 0.034, weight: .bold, design: .monospaced))
-                .tracking(1)
-                .foregroundStyle(BondPalette.lcd.opacity(0.6))
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .frame(maxWidth: h * 0.2)   // a long label shrinks to its column
-        }
-        .frame(width: h * 0.26)
     }
 }

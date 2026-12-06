@@ -62,8 +62,12 @@ someone opens the app. Only the relay runs.
 
 ## The watch app
 
-Turn pages with the Digital Crown or a swipe. A game starting turns to the
-first page. On every page but Bond's Watch the toolbar has Settings (the
+Turn pages with the Digital Crown or a swipe, or the ▼ at the bottom of
+Bond's Watch. The pager is the app's own (a paging ScrollView, RootView's
+`PageTurns`): watchOS's vertical TabView draws page dots over the right arc
+and has no public way to hide them. A page taller than the screen (a long
+objectives list, Heart Rate's workout button) scrolls to its end before the
+next page comes. A game starting turns to the first page. On every page but Bond's Watch the toolbar has Settings (the
 gear) and the in-game watch button, under watchOS's clock. Bond's Watch hides
 both and keeps the whole screen: a touch on the clock presses the in-game
 watch, and a long press opens Settings.
@@ -79,27 +83,33 @@ watch, and a long press opens Settings.
   them the stage's name (the game's own, net_match.c; "· PAUSED" while
   paused).
 
-  Eight readings, each picked on the Settings page (Bond's Watch section)
-  for standing by and for a game: four inside the arcs, two above the LCD
-  and two below it, and four small ones in the screen's corners outside the
-  arcs. The choices: heart rate (the workout's, else the newest the watch
-  measured by itself in the last hour), battery, Move, Exercise, Stand,
-  steps, today's active calories, the time, the date, the iPhone link, and in
-  a game health, armor, ammo, kills, deaths and the score (objectives done in
-  a mission, points in multiplayer). By default:
+  The layout is the designer's (2026-12-06): a row of up to three readings
+  above the LCD and one below it, inside the arcs, with thin lines between
+  them (a middle slot set to Nothing closes the row up), four small readings
+  in the screen's corners outside the arcs, the line over the LCD (the status
+  above, or a crosshair, or nothing; standing by and in a game each), the
+  date ("SUN • DEC 6") or, in a game, the weapon and its ammo under the LCD,
+  and the bottom line over the ▼. The rows show a symbol and a value; the
+  lower row in a game adds labels (KILLS, OBJ). The LCD keeps its faint
+  unlit segments and the small seconds. Every slot is picked on the Settings
+  page (Bond's Watch section, in the face's order) for standing by and for a
+  game. The choices: heart rate (the workout's, else the newest the watch
+  measured by itself in the last hour), battery, Move, Exercise ("12m"),
+  Stand, steps, today's active calories, the time, the date, the iPhone link
+  (OFF in red), and in a game health, armor, ammo, kills, deaths and the
+  score (objectives done in a mission, points in multiplayer). By default:
 
   | Slot | Standing by | In a game |
   | --- | --- | --- |
-  | top left corner | phone | calories |
-  | top right corner | calories | time |
-  | upper left | heart rate | heart rate |
-  | upper right | battery | battery |
-  | lower left | Move | kills |
-  | lower right | Exercise | score |
+  | top left corner | nothing | calories |
+  | top right corner | nothing | time |
+  | top row | heart rate, battery, phone | heart rate, ammo, battery |
+  | over the clock | status | status (the stage) |
+  | bottom row | Move, Exercise, steps | kills, (nothing), score |
   | bottom left corner | Stand | nothing |
-  | bottom right corner | steps | nothing |
+  | bottom right corner | calories | nothing |
 
-  The bottom line, between the arcs' ends, is the next timed calendar event
+  The bottom line, between the arcs' ends over the ▼, is the next timed calendar event
   of the coming 36 hours by default ("9:00 AM · DENTIST", "NOW · ..."; the
   watch asks for calendar access once), or the date, or nothing. A touch on a
   reading opens its page where it has one: the heart rate (heart rate), the

@@ -1,41 +1,51 @@
 // Bond's Watch's readings: what each slot on the face shows, standing by and
-// in a game, as picked on the Settings page (docs/apple-watch.md). The four
-// big ones sit inside the arcs, the four small ones in the screen's corners
-// outside them, and a line runs along the bottom.
+// in a game, as picked on the Settings page (docs/apple-watch.md). Two rows of
+// up to three inside the arcs (above and below the LCD), four small readings in
+// the screen's corners outside them, the line over the LCD and the line along
+// the bottom.
 import Foundation
 
 enum FaceSlot: String, CaseIterable, Identifiable {
-    case topLeft, topRight, upperLeft, upperRight, lowerLeft, lowerRight, bottomLeft, bottomRight
+    case topLeft, topRight
+    case top1, top2, top3
+    case bottom1, bottom2, bottom3
+    case bottomLeft, bottomRight
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .topLeft: return "Top left corner"
         case .topRight: return "Top right corner"
-        case .upperLeft: return "Upper left"
-        case .upperRight: return "Upper right"
-        case .lowerLeft: return "Lower left"
-        case .lowerRight: return "Lower right"
+        case .top1: return "Top row, left"
+        case .top2: return "Top row, middle"
+        case .top3: return "Top row, right"
+        case .bottom1: return "Bottom row, left"
+        case .bottom2: return "Bottom row, middle"
+        case .bottom3: return "Bottom row, right"
         case .bottomLeft: return "Bottom left corner"
         case .bottomRight: return "Bottom right corner"
         }
     }
 
-    /// inside the arcs; the corners outside them are small
-    var big: Bool { ![.topLeft, .topRight, .bottomLeft, .bottomRight].contains(self) }
+    /// a small reading in a screen corner, outside the arcs
+    var corner: Bool { [.topLeft, .topRight, .bottomLeft, .bottomRight].contains(self) }
 
-    /// what a new watch shows: the face as it was before slots, plus the time of
-    /// day up top in a game (watchOS's own clock is hidden on this page)
+    static let topRow: [FaceSlot] = [.top1, .top2, .top3]
+    static let bottomRow: [FaceSlot] = [.bottom1, .bottom2, .bottom3]
+
+    /// what a new watch shows (the designer's face, 2026-12-06)
     var defaults: (standby: Reading, game: Reading) {
         switch self {
-        case .topLeft: return (.phone, .kcal)
-        case .topRight: return (.kcal, .time)
-        case .upperLeft: return (.heart, .heart)
-        case .upperRight: return (.battery, .battery)
-        case .lowerLeft: return (.move, .kills)
-        case .lowerRight: return (.exercise, .score)
+        case .topLeft: return (.none, .kcal)
+        case .topRight: return (.none, .time)
+        case .top1: return (.heart, .heart)
+        case .top2: return (.battery, .ammo)
+        case .top3: return (.phone, .battery)
+        case .bottom1: return (.move, .kills)
+        case .bottom2: return (.exercise, .none)
+        case .bottom3: return (.steps, .score)
         case .bottomLeft: return (.stand, .none)
-        case .bottomRight: return (.steps, .none)
+        case .bottomRight: return (.kcal, .none)
         }
     }
 }
@@ -73,7 +83,20 @@ enum Reading: String, CaseIterable, Identifiable {
     static func choices(inGame: Bool) -> [Reading] { allCases.filter { inGame || !$0.gameOnly } }
 }
 
-/// the line along the bottom, between the arcs' ends
+/// the line over the LCD
+enum FaceHeader: String, CaseIterable, Identifiable {
+    case status, crosshair, none
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .status: return "Status"        // GAME READY, the last mission; the stage in a game
+        case .crosshair: return "Crosshair"
+        case .none: return "Nothing"
+        }
+    }
+}
+
+/// the line along the bottom, over the arrow to the next page
 enum FaceLine: String, CaseIterable, Identifiable {
     case none, event, date
     var id: String { rawValue }

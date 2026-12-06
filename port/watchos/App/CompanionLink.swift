@@ -202,7 +202,8 @@ final class WatchSettings: ObservableObject {
     @Published var tapKill: Bool { didSet { Self.store.set(tapKill, forKey: "tapKill") } }
     @Published var tapDeath: Bool { didSet { Self.store.set(tapDeath, forKey: "tapDeath") } }
     @Published var autoWorkout: Bool { didSet { Self.store.set(autoWorkout, forKey: "autoWorkout") } }  // a game starts the workout
-    /// Bond's Watch's picks: "<slot>.standby" / "<slot>.game" -> a Reading, "line.*" -> a FaceLine;
+    /// Bond's Watch's picks: "<slot>.standby" / "<slot>.game" -> a Reading, "line.*" -> a FaceLine,
+    /// "header.*" -> a FaceHeader;
     /// a slot left out shows its default
     @Published var face: [String: String] { didSet { Self.store.set(face, forKey: "face") } }
 
@@ -234,6 +235,10 @@ final class WatchSettings: ObservableObject {
     func line(inGame: Bool) -> FaceLine { face[Self.faceKey("line", inGame)].flatMap(FaceLine.init(rawValue:)) ?? .event }
 
     func setLine(inGame: Bool, _ l: FaceLine) { face[Self.faceKey("line", inGame)] = l.rawValue }
+
+    func header(inGame: Bool) -> FaceHeader { face[Self.faceKey("header", inGame)].flatMap(FaceHeader.init(rawValue:)) ?? .status }
+
+    func setHeader(inGame: Bool, _ h: FaceHeader) { face[Self.faceKey("header", inGame)] = h.rawValue }
 
     var order: [Page] {
         var list = pageOrder.split(separator: ",").compactMap { Page(rawValue: String($0)) }

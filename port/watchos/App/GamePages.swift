@@ -143,28 +143,27 @@ struct ObjectivesPage: View {
 
     var body: some View {
         if link.inGame, !link.objectives.isEmpty {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    PageTitle(text: "Mission objectives")
-                    ForEach(link.objectives) { o in
-                        HStack(alignment: .top, spacing: 6) {
-                            Text(String(Character(UnicodeScalar(UInt8(97 + o.id % 26)))) + ".")
-                                .font(.system(size: 13, weight: .bold, design: .monospaced))
-                                .foregroundStyle(BondPalette.lcd.opacity(0.7))
-                            Text(o.text)
-                                .font(.system(size: 13))
-                                .foregroundStyle(o.status == .open ? .white : .secondary)
-                                .strikethrough(o.status == .complete, color: BondPalette.lcd)
-                            Spacer(minLength: 0)
-                            Image(systemName: o.status == .complete ? "checkmark.circle.fill"
-                                              : o.status == .failed ? "xmark.octagon.fill" : "circle")
-                                .foregroundStyle(o.status == .complete ? BondPalette.lcd
-                                                 : o.status == .failed ? BondPalette.health : .secondary)
-                        }
+            // the pager (RootView) scrolls a long list, then turns the page
+            VStack(alignment: .leading, spacing: 8) {
+                PageTitle(text: "Mission objectives")
+                ForEach(link.objectives) { o in
+                    HStack(alignment: .top, spacing: 6) {
+                        Text(String(Character(UnicodeScalar(UInt8(97 + o.id % 26)))) + ".")
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .foregroundStyle(BondPalette.lcd.opacity(0.7))
+                        Text(o.text)
+                            .font(.system(size: 13))
+                            .foregroundStyle(o.status == .open ? .white : .secondary)
+                            .strikethrough(o.status == .complete, color: BondPalette.lcd)
+                        Spacer(minLength: 0)
+                        Image(systemName: o.status == .complete ? "checkmark.circle.fill"
+                                          : o.status == .failed ? "xmark.octagon.fill" : "circle")
+                            .foregroundStyle(o.status == .complete ? BondPalette.lcd
+                                             : o.status == .failed ? BondPalette.health : .secondary)
                     }
                 }
-                .padding(.horizontal, 4)
             }
+            .padding(.horizontal, 4)
         } else {
             WaitingView(symbol: "checklist", text: "The mission's objectives, ticked off as you go.")
         }
@@ -215,36 +214,35 @@ struct HeartPage: View {
     @State private var beat = false
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: "heart.fill")
-                        .foregroundStyle(BondPalette.health)
-                        .scaleEffect(beat ? 1.15 : 0.95)
-                        .animation(workout.heartRate > 0
-                                   ? .easeInOut(duration: 30 / Double(max(workout.heartRate, 40))).repeatForever() : .default,
-                                   value: beat)
-                        .onAppear { beat = true }
-                    Text(workout.heartRate > 0 ? "\(workout.heartRate)" : "--")
-                        .font(.system(size: 44, weight: .semibold, design: .rounded).monospacedDigit())
-                    Text("BPM").font(.footnote.bold()).foregroundStyle(.secondary)
-                }
-                if workout.running {
-                    if let start = workout.startedAt {
-                        Text(start, style: .timer).font(.system(.body, design: .monospaced)).foregroundStyle(BondPalette.lcd)
-                    }
-                    Text("\(Int(workout.calories)) kcal").font(.footnote).foregroundStyle(.secondary)
-                    Button(role: .destructive) { workout.end() } label: { Label("End workout", systemImage: "stop.fill") }
-                } else {
-                    Text("A workout keeps this app up during a game, measures your heart rate and lets a Quest or a PC reach the watch through your iPhone.")
-                        .font(.caption2)
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.secondary)
-                    Button { workout.start(byGame: false) } label: { Label("Start workout", systemImage: "figure.run") }
-                        .tint(BondPalette.lcd)
-                }
+        // the pager (RootView) scrolls it when it is taller than the screen
+        VStack(spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "heart.fill")
+                    .foregroundStyle(BondPalette.health)
+                    .scaleEffect(beat ? 1.15 : 0.95)
+                    .animation(workout.heartRate > 0
+                               ? .easeInOut(duration: 30 / Double(max(workout.heartRate, 40))).repeatForever() : .default,
+                               value: beat)
+                    .onAppear { beat = true }
+                Text(workout.heartRate > 0 ? "\(workout.heartRate)" : "--")
+                    .font(.system(size: 44, weight: .semibold, design: .rounded).monospacedDigit())
+                Text("BPM").font(.footnote.bold()).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 4)
+            if workout.running {
+                if let start = workout.startedAt {
+                    Text(start, style: .timer).font(.system(.body, design: .monospaced)).foregroundStyle(BondPalette.lcd)
+                }
+                Text("\(Int(workout.calories)) kcal").font(.footnote).foregroundStyle(.secondary)
+                Button(role: .destructive) { workout.end() } label: { Label("End workout", systemImage: "stop.fill") }
+            } else {
+                Text("A workout keeps this app up during a game, measures your heart rate and lets a Quest or a PC reach the watch through your iPhone.")
+                    .font(.caption2)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                Button { workout.start(byGame: false) } label: { Label("Start workout", systemImage: "figure.run") }
+                    .tint(BondPalette.lcd)
+            }
         }
+        .padding(.horizontal, 4)
     }
 }
