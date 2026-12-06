@@ -1514,6 +1514,30 @@ static void gevrCheatProbe(s32 inlevel)
             gevrLogTagged(atoi(word + 3));
             continue;
         }
+        /* "hurt<N>": this machine's player takes N hundredths of damage from no
+         * one, a hit's flash with it; "fade": the screen's colour fade in the log
+         * (#404's frozen flash, for a test script) */
+        if (strncasecmp(word, "hurt", 4) == 0 && word[4] >= '0' && word[4] <= '9')
+        {
+            const s32 prev = get_cur_playernum();
+            const s32 me = netIsActive() ? netGetLocalSlot() : prev;
+
+            set_cur_player(me);
+            record_damage_kills((f32) atoi(word + 4) / 100.0f, 0.0f, 0.0f, -1, TRUE);
+            sysLogPrintf(LOG_NOTE, "cheathook: hurt %d: player %d, health %.2f, show time %d", atoi(word + 4), me,
+                         (double) g_CurrentPlayer->bondhealth, (s32) g_CurrentPlayer->damageshowtime);
+            set_cur_player(prev);
+            continue;
+        }
+        if (strcasecmp(word, "fade") == 0)
+        {
+            sysLogPrintf(LOG_NOTE, "cheathook: fade %d,%d,%d %.3f, show time %d, dead %d, red blood %d, fading %d",
+                         (s32) g_CurrentPlayer->colourscreenred, (s32) g_CurrentPlayer->colourscreengreen,
+                         (s32) g_CurrentPlayer->colourscreenblue, (double) g_CurrentPlayer->colourscreenfrac,
+                         (s32) g_CurrentPlayer->damageshowtime, (s32) g_CurrentPlayer->bonddead,
+                         (s32) g_CurrentPlayer->redbloodfinished, g_CurrentPlayer->colourfadetimemax60 >= 0.0f);
+            continue;
+        }
         /* "die": this machine's player dies with no attacker (a fall's death);
          * "suicide": by their own hand; "killedby<N>": player N kills them. The kill
          * feed's three lines (gevr_killfeed.c), for a test script */
@@ -15698,6 +15722,20 @@ void bondviewPlayerTickDamageAndHealth(void)
             }
 #ifdef VERSION_US
             }
+#ifdef GEVR
+            /*
+             * #404: the cartridge stops drawing the flash at death but keeps
+             * its show time running, so a kill landing mid-flash (online a
+             * hit counts 15 ticks after the last, gevrNetHitCounts; the
+             * cartridge waited out the flash) froze the last hit's white over
+             * the dying view until the show time ran out, then it vanished.
+             * Dead and no death fade yet: no flash.
+             */
+            else if (!g_CurrentPlayer->redbloodfinished && g_CurrentPlayer->colourfadetimemax60 < 0.0f)
+            {
+                currentPlayerSetFadeColour(0xFF, 0xFF, 0xFF, 0);
+            }
+#endif
 #endif
 
             if (g_CurrentPlayer->watch_animation_state == WATCH_ANIMATION_0x0)

@@ -1035,9 +1035,10 @@ static const Row s_rows[] = {
     { .label = "Vignette", .headset = 1, .tooltip = "Darkens the edges of your view while you move or turn.", .kind = GEVR_SET_RANGE,
       .section = GEVR_SEC_COMFORT, .where = GEVR_SET_BOTH, .fvar = &VrComfortVignette,
       .lo = 0, .hi = 1, .step = 0.1f, .scale = 1, .fmt = "%.1f", .zero = "Off", .def = 0 },
-    TOGGLE(GEVR_SEC_COMFORT, "No knockback", VrNoKnockback, "Hits don't push you around."),
-    TOGGLE(GEVR_SEC_COMFORT, "No hitstun", VrNoHitstun, "Hits don't stop you moving."),
-    TOGGLE(GEVR_SEC_COMFORT, "Hit flash", VrDamageFlash, "The screen flashes red when you're hit."),
+    /* #404: these three act only in the headset (bondview2.c g_gevrStereo), so a flat game doesn't show them */
+    TOGGLE_VR(GEVR_SEC_COMFORT, "No knockback", VrNoKnockback, "Hits don't push you around."),
+    TOGGLE_VR(GEVR_SEC_COMFORT, "No hitstun", VrNoHitstun, "Your gun still fires while a hit shows, in solo missions."),
+    TOGGLE_VR(GEVR_SEC_COMFORT, "Hit flash", VrDamageFlash, "The screen flashes white when you're hit."),
     TOGGLE(GEVR_SEC_COMFORT, "Head bob", VrHeadBob, "The view bobs as Bond walks, on a flat screen. The headset never bobs."),
 
     /* Controls */
