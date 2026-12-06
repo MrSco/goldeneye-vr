@@ -202,6 +202,9 @@ final class WatchSettings: ObservableObject {
     @Published var tapKill: Bool { didSet { Self.store.set(tapKill, forKey: "tapKill") } }
     @Published var tapDeath: Bool { didSet { Self.store.set(tapDeath, forKey: "tapDeath") } }
     @Published var autoWorkout: Bool { didSet { Self.store.set(autoWorkout, forKey: "autoWorkout") } }  // a game starts the workout
+    /// Bond's Watch's picks: "<slot>.standby" / "<slot>.game" -> a Reading, "line.*" -> a FaceLine;
+    /// a slot left out shows its default
+    @Published var face: [String: String] { didSet { Self.store.set(face, forKey: "face") } }
 
     private init() {
         let s = Self.store
@@ -216,7 +219,21 @@ final class WatchSettings: ObservableObject {
         tapKill = s.bool(forKey: "tapKill")
         tapDeath = s.bool(forKey: "tapDeath")
         autoWorkout = s.bool(forKey: "autoWorkout")
+        face = s.dictionary(forKey: "face") as? [String: String] ?? [:]
     }
+
+    private static func faceKey(_ name: String, _ inGame: Bool) -> String { name + (inGame ? ".game" : ".standby") }
+
+    func reading(_ slot: FaceSlot, inGame: Bool) -> Reading {
+        face[Self.faceKey(slot.rawValue, inGame)].flatMap(Reading.init(rawValue:))
+            ?? (inGame ? slot.defaults.game : slot.defaults.standby)
+    }
+
+    func setReading(_ slot: FaceSlot, inGame: Bool, _ r: Reading) { face[Self.faceKey(slot.rawValue, inGame)] = r.rawValue }
+
+    func line(inGame: Bool) -> FaceLine { face[Self.faceKey("line", inGame)].flatMap(FaceLine.init(rawValue:)) ?? .event }
+
+    func setLine(inGame: Bool, _ l: FaceLine) { face[Self.faceKey("line", inGame)] = l.rawValue }
 
     var order: [Page] {
         var list = pageOrder.split(separator: ",").compactMap { Page(rawValue: String($0)) }

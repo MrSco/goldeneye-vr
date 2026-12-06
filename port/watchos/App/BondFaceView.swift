@@ -1,18 +1,21 @@
 // Bond's watch: the first page, and the closest watchOS lets an app come to a
 // watch face (docs/apple-watch.md). An LCD clock between GoldenEye's two arcs.
-// In a game the arcs are your health and armor and the LCD is the game's clock
-// (watchOS shows the time of day in the top right anyway); outside one,
-// "health" is your Move ring, "armor" the watch's battery and the LCD the
-// time. Four readings sit where a face's complications would, the top right
-// one under watchOS's own clock. With the game's workout running it stays up,
-// dimmed, when the wrist goes down (Always On). A touch on the clock (or a
-// double tap) presses Bond's watch in the game; a long press opens Settings.
+// In a game the arcs are your health and armor and the LCD is the game's clock;
+// outside one, "health" is your Move ring, "armor" the watch's battery and the
+// LCD the time. watchOS's own clock is hidden on this page (HidesSystemClock), so the
+// face holds eight readings of its own, picked on the Settings page
+// (FaceReadings.swift): four inside the arcs, four small in the corners, and a
+// line along the bottom. With the game's workout running it stays up, dimmed,
+// when the wrist goes down (Always On). A touch on the clock (or a double tap)
+// presses Bond's watch in the game; a long press opens Settings.
+import AVKit
 import SwiftUI
 import WatchKit
 
 struct BondFaceView: View {
     @EnvironmentObject var link: CompanionLink
     @EnvironmentObject var workout: WorkoutManager
+    @EnvironmentObject var settings: WatchSettings
     @Environment(\.isLuminanceReduced) private var dim
     @ObservedObject private var events = NextEvent.shared
     var openSettings: () -> Void = {}
@@ -54,12 +57,12 @@ struct BondFaceView: View {
                         }
                     }
                     .frame(width: w * 0.66)
-                    corners(w: w, h: h)
-                    bottom(w: w, h: h)
+                    readings(context.date, w: w, h: h)
                 }
                 .frame(width: w, height: h)
             }
         }
+        .background(HidesSystemClock())
         .background(BondPalette.bezel.gradient)
         .ignoresSafeArea()
         .contentShape(Rectangle())
@@ -135,35 +138,28 @@ struct BondFaceView: View {
         return f.string(from: date).uppercased()
     }
 
-    // ---- the four readings a face's complications would hold, all inside the
-    // arcs: two up top (the right one under watchOS's clock, which no app can
-    // hide) and two below the LCD, mirrored. A touch on one opens its page where
-    // it has one.
+    // ---- the readings a face's complications would hold: four big ones inside
+    // the arcs, four small ones in the screen's corners outside them, and the
+    // line between the arcs' bottom ends. A touch on one opens its page where it
+    // has one.
 
-    private func corners(w: CGFloat, h: CGFloat) -> some View {
+    private static let places: [FaceSlot: (x: CGFloat, y: CGFloat)] = [
+        .topLeft: (0.14, 0.085), .topRight: (0.86, 0.085),
+        .upperLeft: (0.35, 0.2), .upperRight: (0.65, 0.2),
+        .lowerLeft: (0.35, 0.8), .lowerRight: (0.65, 0.8),
+        .bottomLeft: (0.14, 0.915), .bottomRight: (0.86, 0.915),
+    ]
+
+    private func readings(_ date: Date, w: CGFloat, h: CGFloat) -> some View {
         ZStack {
-            tappable(corner(symbol: "heart.fill", value: heartText, label: "BPM", tint: BondPalette.health, h: h), .heart)
-                .position(x: w * 0.35, y: h * 0.2)
-            corner(symbol: batterySymbol, value: "\(batteryPercent)%", label: "BATT", tint: BondPalette.armorHot, h: h)
-                .position(x: w * 0.65, y: h * 0.2)
-            tappable(corner(symbol: link.inGame ? "scope" : "flame.fill", value: bottomLeft, label: bottomLeftLabel,
-                            tint: BondPalette.healthHot, h: h), link.inGame ? .match : nil)
-                .position(x: w * 0.35, y: h * 0.8)
-            tappable(corner(symbol: bottomRightSymbol, value: bottomRight, label: bottomRightLabel,
-                            tint: BondPalette.armor, h: h),
-                     !link.inGame ? nil : showsObjectives ? .objectives : .match)
-                .position(x: w * 0.65, y: h * 0.8)
-        }
-        .opacity(dim ? 0.55 : 1)
-    }
-
-    // ---- the bottom: the next calendar event between the arcs' ends, and
-    // outside a game two small readings in the corners under them
-
-    private func bottom(w: CGFloat, h: CGFloat) -> some View {
-        ZStack {
-            if !events.line.isEmpty {
-                Text(events.line)
+            ForEach(FaceSlot.allCases) { slot in
+                if let r = info(settings.reading(slot, inGame: link.inGame), date), let at = Self.places[slot] {
+                    tappable(slot.big ? AnyView(corner(r, h: h)) : AnyView(small(r, h: h)), r.page)
+                        .position(x: w * at.x, y: h * at.y)
+                }
+            }
+            if let line = bottomLine(date) {
+                Text(line)
                     .font(.system(size: h * 0.042, weight: .medium, design: .monospaced))
                     .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.45 : 0.75))
                     .lineLimit(1)
@@ -171,14 +167,79 @@ struct BondFaceView: View {
                     .frame(width: w * 0.44)
                     .position(x: w * 0.5, y: h * 0.915)
             }
-            if !link.inGame {
-                small(value: "\(workout.standHours)", label: "STAND", h: h)
-                    .position(x: w * 0.14, y: h * 0.915)
-                small(value: stepsText, label: "STEPS", h: h)
-                    .position(x: w * 0.86, y: h * 0.915)
-            }
         }
         .opacity(dim ? 0.55 : 1)
+    }
+
+    private func bottomLine(_ date: Date) -> String? {
+        switch settings.line(inGame: link.inGame) {
+        case .none: return nil
+        case .event: return events.line.isEmpty ? nil : events.line
+        case .date:
+            let f = DateFormatter()
+            f.setLocalizedDateFormatFromTemplate("EEE d MMM")
+            return f.string(from: date).uppercased()
+        }
+    }
+
+    struct ReadingInfo {
+        var symbol: String, value: String, label: String, tint: Color
+        var page: Page? = nil
+    }
+
+    /// what a reading shows now; nothing for a game's reading outside one
+    private func info(_ r: Reading, _ date: Date) -> ReadingInfo? {
+        if r.gameOnly && !link.inGame { return nil }
+        let s = link.state
+        switch r {
+        case .none: return nil
+        case .heart: return ReadingInfo(symbol: "heart.fill", value: heartText, label: "BPM", tint: BondPalette.health, page: .heart)
+        case .battery: return ReadingInfo(symbol: batterySymbol, value: "\(batteryPercent)%", label: "BATT", tint: BondPalette.armorHot)
+        case .move:
+            return ReadingInfo(symbol: "flame.fill", value: "\(Int((workout.moveProgress * 100).rounded()))%", label: "MOVE",
+                               tint: BondPalette.healthHot)
+        case .exercise: return ReadingInfo(symbol: "figure.run", value: "\(workout.exerciseMinutes)", label: "EXERCISE", tint: BondPalette.armor)
+        case .stand: return ReadingInfo(symbol: "figure.stand", value: "\(workout.standHours)", label: "STAND", tint: BondPalette.armor)
+        case .steps: return ReadingInfo(symbol: "shoeprints.fill", value: stepsText, label: "STEPS", tint: BondPalette.armor)
+        case .kcal: return ReadingInfo(symbol: "bolt.heart.fill", value: "\(workout.activeCalories)", label: "KCAL", tint: BondPalette.healthHot)
+        case .time:
+            let (hm, half) = shortTime(date)
+            return ReadingInfo(symbol: "clock", value: hm, label: half, tint: BondPalette.lcd)
+        case .date:
+            let f = DateFormatter()
+            f.setLocalizedDateFormatFromTemplate("EEE")
+            return ReadingInfo(symbol: "calendar", value: "\(Calendar.current.component(.day, from: date))",
+                               label: f.string(from: date).uppercased(), tint: BondPalette.lcd)
+        case .phone:
+            return ReadingInfo(symbol: link.phoneReachable ? "iphone" : "iphone.slash", value: link.phoneReachable ? "ON" : "OFF",
+                               label: "PHONE", tint: BondPalette.lcd)
+        case .health: return ReadingInfo(symbol: "cross.fill", value: percent(s.health), label: "HEALTH", tint: BondPalette.health)
+        case .armor: return ReadingInfo(symbol: "shield.fill", value: percent(s.armor), label: "ARMOR", tint: BondPalette.armor)
+        case .ammo:
+            let text = s.hands.first.map(ammoText) ?? ""
+            return ReadingInfo(symbol: "circle.grid.cross.fill", value: text.isEmpty ? "--" : text, label: "AMMO",
+                               tint: BondPalette.armorHot, page: .weapon)
+        case .kills: return ReadingInfo(symbol: "scope", value: "\(s.kills)", label: "KILLS", tint: BondPalette.healthHot, page: .match)
+        case .deaths: return ReadingInfo(symbol: "xmark.circle", value: "\(s.deaths)", label: "DEATHS", tint: BondPalette.health, page: .match)
+        case .score:
+            if showsObjectives {
+                return ReadingInfo(symbol: "checklist", value: "\(s.objectivesDone.nonzeroBitCount)/\(s.objectiveCount)", label: "OBJ",
+                                   tint: BondPalette.armor, page: .objectives)
+            }
+            return ReadingInfo(symbol: "star.fill", value: "\(s.points)", label: "POINTS", tint: BondPalette.armor, page: .match)
+        }
+    }
+
+    private func percent(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
+
+    /// "3:42" with "PM" under it, or "15:42" with "TIME"
+    private func shortTime(_ date: Date) -> (String, String) {
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+        let hour24 = parts.hour ?? 0
+        let twelve = !DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)!.contains("H")
+        guard twelve else { return (String(format: "%02d:%02d", hour24, parts.minute ?? 0), "TIME") }
+        let hour = hour24 % 12 == 0 ? 12 : hour24 % 12
+        return (String(format: "%d:%02d", hour, parts.minute ?? 0), hour24 < 12 ? "AM" : "PM")
     }
 
     private var stepsText: String {
@@ -186,12 +247,13 @@ struct BondFaceView: View {
         return n >= 10_000 ? String(format: "%.1fK", Double(n) / 1000) : "\(n)"
     }
 
-    private func small(value: String, label: String, h: CGFloat) -> some View {
+    /// a corner's reading outside the arcs: the value over its label
+    private func small(_ r: ReadingInfo, h: CGFloat) -> some View {
         VStack(spacing: 0) {
-            Text(value)
+            Text(r.value)
                 .font(.system(size: h * 0.045, weight: .semibold, design: .rounded).monospacedDigit())
                 .foregroundStyle(.white.opacity(0.85))
-            Text(label)
+            Text(r.label)
                 .font(.system(size: h * 0.026, weight: .bold, design: .monospaced))
                 .foregroundStyle(BondPalette.lcd.opacity(0.55))
         }
@@ -210,8 +272,6 @@ struct BondFaceView: View {
         }
     }
 
-    private var bottomLeft: String { link.inGame ? "\(link.state.kills)" : "\(Int((workout.moveProgress * 100).rounded()))%" }
-    private var bottomLeftLabel: String { link.inGame ? "KILLS" : "MOVE" }
     /// the workout's live heart rate, else the newest the watch measured by itself
     private var heartText: String {
         let bpm = workout.heartRate > 0 ? workout.heartRate : workout.lastHeartRate
@@ -223,32 +283,23 @@ struct BondFaceView: View {
         return p > 87 ? "battery.100" : p > 62 ? "battery.75" : p > 37 ? "battery.50" : p > 12 ? "battery.25" : "battery.0"
     }
 
-    // in a game the objectives or the points; outside one the Exercise ring's
-    // minutes (the Move ring is the left arc)
+    /// a mission's objectives; else the points
     private var showsObjectives: Bool {
         (link.state.mode == .solo || link.state.mode == .coop) && link.state.objectiveCount > 0
     }
-    private var bottomRightSymbol: String {
-        !link.inGame ? "figure.run" : showsObjectives ? "checklist" : "star.fill"
-    }
-    private var bottomRight: String {
-        if !link.inGame { return "\(workout.exerciseMinutes)" }
-        if showsObjectives { return "\(link.state.objectivesDone.nonzeroBitCount)/\(link.state.objectiveCount)" }
-        return "\(link.state.points)"
-    }
-    private var bottomRightLabel: String { !link.inGame ? "EXERCISE" : showsObjectives ? "OBJ" : "POINTS" }
 
-    private func corner(symbol: String, value: String, label: String, tint: Color, h: CGFloat) -> some View {
+    /// a reading inside the arcs: its symbol and value over its label
+    private func corner(_ r: ReadingInfo, h: CGFloat) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
-                Image(systemName: symbol).font(.system(size: h * 0.045)).foregroundStyle(tint)
-                Text(value)
+                Image(systemName: r.symbol).font(.system(size: h * 0.045)).foregroundStyle(r.tint)
+                Text(r.value)
                     .font(.system(size: h * 0.06, weight: .semibold, design: .rounded).monospacedDigit())
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }
-            Text(label)
+            Text(r.label)
                 .font(.system(size: h * 0.034, weight: .bold, design: .monospaced))
                 .tracking(1)
                 .foregroundStyle(BondPalette.lcd.opacity(0.6))
@@ -257,5 +308,20 @@ struct BondFaceView: View {
                 .frame(maxWidth: h * 0.2)   // EXERCISE shrinks to its column
         }
         .frame(width: h * 0.26)
+    }
+}
+
+/// watchOS hides its clock while a video player is on screen, and no API hides
+/// it otherwise (statusBarHidden is unavailable on watchOS). So: a player with
+/// nothing to play, invisible, untouchable and silent to VoiceOver, behind the
+/// face. Public API only; the clock comes back on the other pages.
+struct HidesSystemClock: View {
+    var body: some View {
+        VideoPlayer(player: nil)
+            .focusable(false)
+            .disabled(true)
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

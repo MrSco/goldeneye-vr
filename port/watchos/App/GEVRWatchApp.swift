@@ -59,7 +59,7 @@ struct RootView: View {
                     }
                 }
             }
-            .sheet(isPresented: $showSettings) { SettingsView() }
+            .sheet(isPresented: $showSettings) { NavigationStack { SettingsView() } }
         }
         .onChange(of: pages) { _, now in
             if !now.contains(selection), let first = now.first { selection = first }
@@ -119,6 +119,25 @@ struct SettingsView: View {
             } footer: {
                 Text("Swipe a page right to move it up, left to move it down. The radar and score show in multiplayer, the objectives in missions.")
             }
+            Section {
+                ForEach(FaceSlot.allCases) { slot in
+                    NavigationLink {
+                        FaceSlotSettings(slot: slot)
+                    } label: {
+                        LabeledContent(slot.title, value: summary(slot))
+                    }
+                }
+                NavigationLink {
+                    FaceLineSettings()
+                } label: {
+                    LabeledContent("Bottom line", value: settings.line(inGame: false).title)
+                }
+                Button("Default readings") { settings.face = [:] }
+            } header: {
+                Text("Bond's Watch")
+            } footer: {
+                Text("What each reading shows standing by and in a game. The four corners are small, outside the arcs.")
+            }
             Section("Taps") {
                 Toggle("When hit", isOn: $settings.tapHit)
                 Toggle("Low health", isOn: $settings.tapLowHealth)
@@ -141,6 +160,50 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Settings")
+    }
+
+    /// "Heart rate" or "Move / Kills"
+    private func summary(_ slot: FaceSlot) -> String {
+        let standby = settings.reading(slot, inGame: false), game = settings.reading(slot, inGame: true)
+        return standby == game ? standby.title : standby.title + " / " + game.title
+    }
+}
+
+/// one reading's picks: standing by, and in a game
+struct FaceSlotSettings: View {
+    @EnvironmentObject var settings: WatchSettings
+    let slot: FaceSlot
+
+    var body: some View {
+        List {
+            Picker("Standing by", selection: Binding(get: { settings.reading(slot, inGame: false) },
+                                                     set: { settings.setReading(slot, inGame: false, $0) })) {
+                ForEach(Reading.choices(inGame: false)) { Text($0.title).tag($0) }
+            }
+            Picker("In a game", selection: Binding(get: { settings.reading(slot, inGame: true) },
+                                                   set: { settings.setReading(slot, inGame: true, $0) })) {
+                ForEach(Reading.choices(inGame: true)) { Text($0.title).tag($0) }
+            }
+        }
+        .navigationTitle(slot.title)
+    }
+}
+
+struct FaceLineSettings: View {
+    @EnvironmentObject var settings: WatchSettings
+
+    var body: some View {
+        List {
+            Picker("Standing by", selection: Binding(get: { settings.line(inGame: false) },
+                                                     set: { settings.setLine(inGame: false, $0) })) {
+                ForEach(FaceLine.allCases) { Text($0.title).tag($0) }
+            }
+            Picker("In a game", selection: Binding(get: { settings.line(inGame: true) },
+                                                   set: { settings.setLine(inGame: true, $0) })) {
+                ForEach(FaceLine.allCases) { Text($0.title).tag($0) }
+            }
+        }
+        .navigationTitle("Bottom line")
     }
 }
 

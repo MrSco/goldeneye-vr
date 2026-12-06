@@ -21,6 +21,7 @@ final class WorkoutManager: NSObject, ObservableObject {
     @Published private(set) var exerciseMinutes = 0        // today's Exercise ring
     @Published private(set) var standHours = 0             // today's Stand ring
     @Published private(set) var steps = 0                  // today's
+    @Published private(set) var activeCalories = 0         // today's Move ring, in kcal
     @Published private(set) var authorized = false
 
     private let store = HKHealthStore()
@@ -134,6 +135,7 @@ final class WorkoutManager: NSObject, ObservableObject {
             let stand = Int(s.appleStandHours.doubleValue(for: .count()).rounded())
             Task { @MainActor in
                 self.moveProgress = progress
+                self.activeCalories = Int(burned.rounded())
                 self.exerciseMinutes = exercise
                 self.standHours = stand
             }
