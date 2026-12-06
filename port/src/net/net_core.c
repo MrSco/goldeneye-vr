@@ -4653,7 +4653,17 @@ int gevrSpectating(void) {
 /* this machine's player watches: a spectator (late or for good), or out of the round
  * (docs/spectator.md): the Diorama, the players, their eyes */
 int gevrLocalWatches(void) {
-    return netIsActive() && (netSlotIsSpectator(s_local_slot) || gevrSlotOut(s_local_slot)) ? 1 : 0;
+    if (!netIsActive()) return 0;
+    if (netSlotIsSpectator(s_local_slot)) return 1;
+    /* out of the round: every seat of this machine. A split screen's seat out while
+     * another plays follows a player in its own view (net_player_sync.c, per seat); the
+     * machine's Diorama, its controls and its hiding of the other side wait for the last */
+    const int seats = s_local_count > 0 ? s_local_count : 1;
+    for (int seat = 0; seat < seats && seat < GEVR_MAX_LOCAL_PLAYERS; seat++) {
+        const int ls = seat == 0 ? s_local_slot : s_local_slots[seat];
+        if (ls < 0 || ls >= GEVR_MAX_PLAYERS || !gevrSlotOut(ls)) return 0;
+    }
+    return 1;
 }
 /* two players on opposite sides of a team game in play */
 int netSlotsEnemies(int a, int b) {

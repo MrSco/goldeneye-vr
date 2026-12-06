@@ -148,7 +148,8 @@ static bool netCanFollow(int self_slot, int slot) {
  * the players' own business (bondview2.c's bodies, gevr_spectator.c's names) */
 int netSpectatorHides(int slot) {
     const int self = netSlotOfLocalSeat(0);
-    return self >= 0 && gevrSlotOut(self) && netSlotsEnemies(self, slot) ? 1 : 0;
+    /* only while this machine watches: a split screen's playing seat sees the other side */
+    return self >= 0 && gevrLocalWatches() && gevrSlotOut(self) && netSlotsEnemies(self, slot) ? 1 : 0;
 }
 
 /*
