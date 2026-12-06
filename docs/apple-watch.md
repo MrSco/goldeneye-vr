@@ -90,7 +90,11 @@ watch, and a long press opens Settings.
   above, or a crosshair, or nothing; standing by and in a game each), the
   date ("SUN • DEC 6") or, in a game, the weapon and its ammo under the LCD,
   and the bottom line over the ▼. The rows show a symbol and a value; the
-  lower row in a game adds labels (KILLS, OBJ). The LCD keeps its faint
+  lower row in a game adds labels (KILLS, OBJ). Nothing may cross the
+  screen's curve or the arcs: the rows shrink to the gap between the arcs,
+  and the corners sit where the Ultra 3's curve (the simulator's
+  framebuffer mask) leaves room, a long value shrinking to the corner's
+  width (checked with 1234 kcal, 12:57, 189 bpm and 100%). The LCD keeps its faint
   unlit segments and the small seconds. Every slot is picked on the Settings
   page (Bond's Watch section, in the face's order) for standing by and for a
   game. The choices: heart rate (the workout's, else the newest the watch

@@ -188,23 +188,32 @@ struct BondFaceView: View {
     // the line between the arcs' bottom ends over the arrow to the next page.
     // A touch on one opens its page where it has one.
 
+    /// The corner readings, inside the screen's curve and clear of the arcs'
+    /// ends. The Ultra 3's curve (the simulator's framebuffer mask, 422x514 px)
+    /// starts 144 px in and 148 px down and crosses the diagonal at 33.5 px.
+    /// A reading's value is narrow and its label wide: up top the value meets
+    /// the curve, so 0.14 of the width in is enough; at the bottom the label
+    /// does, and there it clipped STAND's S (owner, 2026-12-06), so the bottom
+    /// pair sits further in and up. A long value (1,234 kcal, 12:57) shrinks to
+    /// the corner's width rather than run into the curve.
     private static let corners: [FaceSlot: (x: CGFloat, y: CGFloat)] = [
-        .topLeft: (0.14, 0.085), .topRight: (0.86, 0.085),
-        .bottomLeft: (0.14, 0.915), .bottomRight: (0.86, 0.915),
+        .topLeft: (0.15, 0.09), .topRight: (0.85, 0.09),
+        .bottomLeft: (0.16, 0.885), .bottomRight: (0.84, 0.885),
     ]
 
     private func readings(_ date: Date, w: CGFloat, h: CGFloat) -> some View {
         ZStack {
             ForEach(FaceSlot.allCases.filter(\.corner)) { slot in
                 if let r = info(settings.reading(slot, inGame: link.inGame), date), let at = Self.corners[slot] {
-                    tappable(small(r, h: h), r.page)
+                    tappable(small(r, h: h).modifier(FitWidth(width: w * 0.13)), r.page)
                         .position(x: w * at.x, y: h * at.y)
                 }
             }
-            row(FaceSlot.topRow, labels: false, date, w: w, h: h)
-                .position(x: w * 0.5, y: h * 0.19)
+            // between the arcs: the top row low enough that they have curved away
+            row(FaceSlot.topRow, labels: false, date, width: w * 0.54, h: h)
+                .position(x: w * 0.5, y: h * 0.222)
             // in a game the lower row says what its numbers are (the designer's face)
-            row(FaceSlot.bottomRow, labels: link.inGame, date, w: w, h: h)
+            row(FaceSlot.bottomRow, labels: link.inGame, date, width: w * 0.6, h: h)
                 .position(x: w * 0.5, y: h * 0.74)
             if let line = bottomLine(date) {
                 Text(line)
@@ -224,10 +233,11 @@ struct BondFaceView: View {
         .opacity(dim ? 0.55 : 1)
     }
 
-    /// up to three readings side by side, a thin line between each two
-    private func row(_ slots: [FaceSlot], labels: Bool, _ date: Date, w: CGFloat, h: CGFloat) -> some View {
+    /// up to three readings side by side, a thin line between each two; a row
+    /// wider than the gap between the arcs shrinks whole, never cuts a value
+    private func row(_ slots: [FaceSlot], labels: Bool, _ date: Date, width: CGFloat, h: CGFloat) -> some View {
         let items = slots.compactMap { info(settings.reading($0, inGame: link.inGame), date) }
-        return HStack(spacing: w * 0.03) {
+        return HStack(spacing: h * 0.025) {
             ForEach(Array(items.enumerated()), id: \.offset) { i, r in
                 if i > 0 {
                     Rectangle().fill(BondPalette.lcd.opacity(0.35)).frame(width: 1, height: h * (labels ? 0.09 : 0.055))
@@ -235,7 +245,7 @@ struct BondFaceView: View {
                 tappable(inline(r, label: labels, h: h), r.page)
             }
         }
-        .frame(maxWidth: w * 0.64)
+        .modifier(FitWidth(width: width))
     }
 
     /// a reading in a row: its symbol and value, and in the lower row in a game its label under them
@@ -248,19 +258,16 @@ struct BondFaceView: View {
                 Text(r.value)
                     .font(.system(size: h * 0.062, weight: .semibold, design: .rounded).monospacedDigit())
                     .foregroundStyle(r.valueTint ?? .white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
             }
             if label {
                 Text(r.label)
                     .font(.system(size: h * 0.034, weight: .bold, design: .monospaced))
                     .tracking(1.5)
                     .foregroundStyle(BondPalette.lcd.opacity(0.75))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
             }
         }
-        .fixedSize(horizontal: false, vertical: true)
+        .lineLimit(1)
+        .fixedSize()
     }
 
     private func bottomLine(_ date: Date) -> String? {
@@ -353,8 +360,7 @@ struct BondFaceView: View {
                 .foregroundStyle(BondPalette.lcd.opacity(0.55))
         }
         .lineLimit(1)
-        .minimumScaleFactor(0.6)
-        .frame(width: h * 0.13)
+        .fixedSize()
     }
 
     @ViewBuilder
@@ -381,5 +387,24 @@ struct BondFaceView: View {
     /// a mission's objectives; else the points
     private var showsObjectives: Bool {
         (link.state.mode == .solo || link.state.mode == .coop) && link.state.objectiveCount > 0
+    }
+}
+
+/// Lays its content out at its own size, then scales it down (never up) to fit
+/// the width: a row of readings shrinks whole instead of cutting a value short.
+struct FitWidth: ViewModifier {
+    var width: CGFloat
+    @State private var natural: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .fixedSize()
+            .background(GeometryReader { g in
+                Color.clear
+                    .onAppear { natural = g.size.width }
+                    .onChange(of: g.size.width) { _, now in natural = now }
+            })
+            .scaleEffect(natural > width ? width / natural : 1)
+            .frame(width: width)
     }
 }
