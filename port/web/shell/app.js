@@ -967,6 +967,7 @@
                 lobbyState.players = 1;
                 lobbyState.phase = 'waiting';
                 lobbyState.open = true;
+                lobbyState.match = null;   // the last game's mode and map: this one's come with its 'match'
                 lobbyState.lastHeartbeat = Date.now();
                 pushLobbyEvent(`CREATED|${cleanField(lobbyState.code)}|${cleanField(lobbyState.ownerToken)}`);
                 if (lobbyState.code && lobbyState.ownerToken) openHostSocket(lobbyState.code, lobbyState.ownerToken);
