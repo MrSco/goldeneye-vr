@@ -593,6 +593,11 @@ void lvlStageLoad(s32 stage)
 
             gevrPressStartArm();
         }
+        {
+            extern void gevrKillFeedClear(void);   /* gevr_killfeed.c: the last round's kills stay behind */
+
+            gevrKillFeedClear();
+        }
 #endif
     }
 
