@@ -80,6 +80,9 @@ ten saved faces with GE32's photo line-up, bots in saved faces with
 personalities and names, and push-to-talk with a Talk binding everywhere.
 Also folded in: PR #402 (#401, no black wedges at the screen edges in the flat
 high refresh: the sky built past the edges, the turn kept within what was drawn).
+Also: real multiview only with GL_OVR_multiview2 listed (reports #58-#61), and an
+unsupported Quest 1 APK, the quest1 flavor (#403; release scripts and the site
+button 9f4f077 are ready outside the repo).
 The lobby service needs goldeneyevr.com branch t3/lobby-spectators-scenario
 deployed at release. Next: the owner's test of the whole batch.
 
