@@ -13804,6 +13804,7 @@ struct GevrFlatLook
     f32 yawPerDeg, pitchPerDeg;
     f32 yawRate, pitchRate;   /* degrees a sixtieth */
     u64 stampUs;
+    f32 tanX, tanY;           /* the view's half width and height a unit ahead (#401) */
 };
 struct GevrFlatLook g_gevrFlatLook;
 extern s32 VrThirdPerson;
@@ -13868,6 +13869,8 @@ static void gevrFlatLookRecord(void)
     l->yawPerDeg = aim ? 0.0f : ratio;
     l->pitchPerDeg = aim ? 0.0f : (get_cur_player_look_vertical_inverted() == 0 ? ratio : -ratio);   /* as moveData.invertPitch */
     l->stampUs = sysGetMicroseconds();
+    l->tanX = g_CurrentPlayer->c_halfwidth * g_CurrentPlayer->c_scalex;
+    l->tanY = g_CurrentPlayer->c_halfheight * g_CurrentPlayer->c_scaley;
     lastTheta = g_CurrentPlayer->vv_theta;
     lastVerta = g_CurrentPlayer->vv_verta;
     have = 1;

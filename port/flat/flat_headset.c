@@ -137,7 +137,7 @@ void vr_poll_events(void) { }
  * players' views) falls back on the 60 Hz clock until the next tick.
  */
 #ifndef GEVR_HEADLESS
-struct GevrFlatLook { s32 ok; f32 pitchDeg; f32 yawPerDeg, pitchPerDeg; f32 yawRate, pitchRate; u64 stampUs; };
+struct GevrFlatLook { s32 ok; f32 pitchDeg; f32 yawPerDeg, pitchPerDeg; f32 yawRate, pitchRate; u64 stampUs; f32 tanX, tanY; };
 extern struct GevrFlatLook g_gevrFlatLook;                   /* bondview2.c: the last tick's */
 extern int flatHighRefreshWanted(void);                      /* flat_window.cpp */
 extern int flatScreenHz(void);                               /* flat_window.cpp */
@@ -338,6 +338,46 @@ int flatInterpViewMoves(int redraw, float out[GEVR_INTERP_VIEWS * 16])
 	return (int)mask;
 }
 
+/* #401: whether a turned view (delta, flatLookDelta's) shows only what the game frame
+ * drew: each screen corner's ray, turned back into the frame's camera, lands inside the
+ * frame's view widened by what the game draws past its edges for these frames (an eighth
+ * of the view each way: the portal test, bg.c; the sky, sky.c; fast3d's clip margin is
+ * more). A yaw while looking up or down turns the picture about its middle as well, which
+ * carries the corners further than the 7 degree clamp allows for. tx, ty: the frame's
+ * half view a unit ahead. */
+#define FLAT_REDRAW_REACH 1.2f   /* of the half view; drawn to 1.25 */
+static int flatTurnCovered(const float delta[16], float tx, float ty)
+{
+	for (int i = 0; i < 4; i++) {
+		const float d[3] = { (i & 1) ? tx : -tx, (i & 2) ? ty : -ty, -1.0f };
+		float s[3];
+		/* delta takes the frame's camera space to the turned one (a GL matrix); its
+		 * rotation's transpose takes the turned view's ray back */
+		for (int r = 0; r < 3; r++) {
+			s[r] = delta[r * 4 + 0] * d[0] + delta[r * 4 + 1] * d[1] + delta[r * 4 + 2] * d[2];
+		}
+		if (s[2] > -1e-4f) return 0;
+		if (fabsf(s[0] / (-s[2] * tx)) > FLAT_REDRAW_REACH) return 0;
+		if (fabsf(s[1] / (-s[2] * ty)) > FLAT_REDRAW_REACH) return 0;
+	}
+	return 1;
+}
+
+/* the share of a look turn a frame between ticks can show (flatTurnCovered), 0 to 1 */
+float flatTurnShare(float yaw, float pitch, float tx, float ty)
+{
+	float delta[16], lo = 0.0f, hi = 1.0f;
+	if (!(tx > 0.0f) || !(ty > 0.0f)) return 1.0f;
+	flatLookDelta(yaw, pitch, delta);
+	if (flatTurnCovered(delta, tx, ty)) return 1.0f;
+	for (int i = 0; i < 10; i++) {
+		const float mid = 0.5f * (lo + hi);
+		flatLookDelta(yaw * mid, pitch * mid, delta);
+		if (flatTurnCovered(delta, tx, ty)) lo = mid; else hi = mid;
+	}
+	return lo;
+}
+
 /* whether the frame pump can ask for frames between ticks */
 static int flatRedrawable(void)
 {
@@ -378,6 +418,12 @@ int flatRedrawFrame(void)
 		if (pitch < -most) pitch = -most;
 		if (l->pitchDeg + pitch > 90.0f) pitch = 90.0f - l->pitchDeg;
 		if (l->pitchDeg + pitch < -90.0f) pitch = -90.0f - l->pitchDeg;
+		{
+			/* and no corner past what the frame drew (#401) */
+			const float share = flatTurnShare(yaw, pitch, l->tanX, l->tanY);
+			yaw *= share;
+			pitch *= share;
+		}
 		flatLookDelta(yaw, pitch, delta);
 		flatApplyLocomotion(delta);
 		if (gfx_flat_redraw_frame(delta)) {

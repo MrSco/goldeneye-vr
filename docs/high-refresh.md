@@ -287,6 +287,27 @@ with alpha and the look delta. The look delta code (mouse peek, pad rate,
 7 degree clamp to what the game drew past the edges) is kept: it is what keeps
 mouse look at zero added latency.
 
+### What the frame draws past the edges (#401)
+
+A look refresh can show only what the game frame drew. Everything drawn for
+the screen reaches an eighth of the view past each edge while these frames
+are wanted: the portal test (`bg.c`), fast3d's clip margin (0.3, more), and
+the sky, which the game builds in screen space to the screen's edges exactly.
+`skyRender` (`sky.c`) widens the player's screen fields by
+`GEVR_SKY_OVERSCAN` for the sky pass (same centre, same pixels a degree) and
+turns pixels into clip space against the real screen (`SKY_REAL_*`); the box
+below the horizon is drawn as the stereo one is (`skyPortRenderFill`), so it
+turns too. Without it every turn showed black wedges past the sky's edges.
+
+The 7 degree clamp alone let corners past that reach: a yaw while looking up
+or down also turns the picture about its middle, and on a wide view 7 degrees
+of yaw carries the edge more than an eighth. `flatTurnShare`
+(`flat_headset.c`) cuts the turn until every corner of the turned view lands
+within `FLAT_REDRAW_REACH` (1.2 half views) of the frame's; the next game
+frame takes the camera the rest. `port/tests/test_flat_redraw_reach.py`
+checks the clamp over pitches and views, and that each margin covers the
+reach.
+
 ## Tests
 
 - `port/tests/interp_native.c` (+ `test_interp.py`): tag encoding (and its
