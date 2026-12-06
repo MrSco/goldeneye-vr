@@ -259,8 +259,9 @@ button is a third of a 40 mm screen.
 
 **Look** (Settings, owner 2026-12-06): Black or Gradient behind Bond's
 Watch, the other pages on black; or **Game watch**, the whole app on the
-green screen of GoldenEye's own watch: Bond's Watch with the game's green disc
-inside its arcs, the pages and sheets on that green, the lists green with the
+green screen of GoldenEye's own watch: every page, Bond's Watch too (the
+whole screen; owner: no disc inside the arcs), and the sheets on that green,
+the arcs' unlit segments dark on it, the lists green with the
 line in focus white on a brighter bar (the game's 0xAA00B0 / 0x3000B0), the
 models in the screen's green with their shading. The screen is one green
 (0, 64, 4), the middle of the game's 54..74, because a model's SceneView

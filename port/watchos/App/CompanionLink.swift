@@ -344,10 +344,14 @@ final class WatchSettings: ObservableObject {
 
     func setReading(_ slot: FaceSlot, inGame: Bool, _ r: Reading) { face[Self.faceKey(slot.rawValue, inGame)] = r.rawValue }
 
-    /// Bond's Watch's background (with Game watch the screen is a disc inside
-    /// the arcs, BondFaceView, and black round it as the watch's bezel)
+    /// Bond's Watch's background (Game watch: the whole screen green, as every
+    /// page; owner 2026-12-06, no disc inside the arcs)
     var faceFill: AnyShapeStyle {
-        faceBackground == .gradient ? AnyShapeStyle(BondPalette.bezel.gradient) : AnyShapeStyle(Color.black)
+        switch faceBackground {
+        case .black: return AnyShapeStyle(Color.black)
+        case .gradient: return AnyShapeStyle(BondPalette.bezel.gradient)
+        case .gameWatch: return AnyShapeStyle(BondPalette.screen)
+        }
     }
 
     /// the other pages' background: black, or the game watch's green screen

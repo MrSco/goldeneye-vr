@@ -86,7 +86,9 @@ struct BondArc: View {
         let hot = side < 0 ? BondPalette.healthHot : BondPalette.armorHot
         ZStack {
             SegmentArc(side: side, from: 0, to: count, count: count, span: span, thickness: thickness)
-                .fill(base.opacity(dim ? 0.10 : 0.16))
+                // the unlit segments: a shade of the arc's colour, or dark on the
+                // Game watch's green, where that shade turned brown and teal
+                .fill(BondPalette.gameWatch ? Color.black.opacity(dim ? 0.2 : 0.32) : base.opacity(dim ? 0.10 : 0.16))
             SegmentArc(side: side, from: 0, to: lit, count: count, span: span, thickness: thickness)
                 .fill(LinearGradient(colors: [base, hot], startPoint: .bottom, endPoint: .top))
                 .opacity(dim ? 0.55 : 1)

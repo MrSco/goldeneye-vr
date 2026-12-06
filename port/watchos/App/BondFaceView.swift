@@ -59,14 +59,6 @@ struct BondFaceView: View {
         // drawn in a square the width of the screen, then stretched to its height:
         // the arcs follow the tall display's sides
         ZStack {
-            if settings.faceBackground == .gameWatch {
-                // the game watch's screen: its green disc inside the arcs, as the
-                // game draws it inside its bezel (options.c, glass2.c)
-                Circle()
-                    .fill(BondPalette.screen)
-                    .padding(w * 0.97 / 2 * 0.12)
-                    .opacity(dim ? 0.5 : 1)
-            }
             BondArc(side: -1, value: leftValue, dim: dim, span: 120, thickness: 0.085)
             BondArc(side: 1, value: rightValue, dim: dim, span: 120, thickness: 0.085)
         }
