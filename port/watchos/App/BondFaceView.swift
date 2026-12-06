@@ -197,7 +197,7 @@ struct BondFaceView: View {
         case .move:
             return ReadingInfo(symbol: "flame.fill", value: "\(Int((workout.moveProgress * 100).rounded()))%", label: "MOVE",
                                tint: BondPalette.healthHot)
-        case .exercise: return ReadingInfo(symbol: "figure.run", value: "\(workout.exerciseMinutes)", label: "EXERCISE", tint: BondPalette.armor)
+        case .exercise: return ReadingInfo(symbol: "figure.run", value: "\(workout.exerciseMinutes)", label: "EXER", tint: BondPalette.armor)
         case .stand: return ReadingInfo(symbol: "figure.stand", value: "\(workout.standHours)", label: "STAND", tint: BondPalette.armor)
         case .steps: return ReadingInfo(symbol: "shoeprints.fill", value: stepsText, label: "STEPS", tint: BondPalette.armor)
         case .kcal: return ReadingInfo(symbol: "bolt.heart.fill", value: "\(workout.activeCalories)", label: "KCAL", tint: BondPalette.healthHot)
@@ -304,7 +304,7 @@ struct BondFaceView: View {
                 .foregroundStyle(BondPalette.lcd.opacity(0.6))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-                .frame(maxWidth: h * 0.2)   // EXERCISE shrinks to its column
+                .frame(maxWidth: h * 0.2)   // a long label shrinks to its column
         }
         .frame(width: h * 0.26)
     }
