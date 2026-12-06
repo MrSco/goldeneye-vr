@@ -54,16 +54,16 @@ enum Reading: String, CaseIterable, Identifiable {
         case .exercise: return "Exercise"
         case .stand: return "Stand"
         case .steps: return "Steps"
-        case .kcal: return "Active calories"
+        case .kcal: return "Calories"
         case .time: return "Time"
         case .date: return "Date"
-        case .phone: return "iPhone link"
+        case .phone: return "Phone"
         case .health: return "Health"
         case .armor: return "Armor"
         case .ammo: return "Ammo"
         case .kills: return "Kills"
         case .deaths: return "Deaths"
-        case .score: return "Objectives / points"
+        case .score: return "Score"
         }
     }
 

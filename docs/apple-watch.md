@@ -62,10 +62,10 @@ someone opens the app. Only the relay runs.
 ## The watch app
 
 Turn pages with the Digital Crown or a swipe. A game starting turns to the
-first page. On every page but Bond's Watch
-the toolbar has Settings (the gear) and the in-game watch button. Bond's Watch
-keeps its corners for itself: a touch on the clock presses the in-game watch,
-and a long press opens Settings.
+first page. On every page but Bond's Watch the toolbar has Settings (the
+gear) and the in-game watch button, under watchOS's clock. Bond's Watch hides
+both and keeps the whole screen: a touch on the clock presses the in-game
+watch, and a long press opens Settings.
 - **Bond's Watch** (always there): LCD digits between the two arcs. Outside
   a game they are the time and the date, "health" is today's Move ring and
   "armor" the watch's battery. The line over the digits says what stands
@@ -73,20 +73,47 @@ and a long press opens Settings.
   menus is talking to the watch; with a workout running, PHONE READY or NO
   PHONE for the relay), and otherwise the last mission: "DAM · AGENT · 0:52",
   "FACILITY · K.I.A." or "· ABORTED" when it was left with objectives to do.
-  Under the arcs: the next timed calendar event of the coming 36 hours ("9:00
-  AM · DENTIST", "NOW · ..."; the watch asks for calendar access once), and
-  outside a game today's Stand hours and steps in the bottom corners. In a game the arcs are health (left) and armor
-  (right), the digits are the game's clock (mission time, or the match's
-  time left) and the line over them the stage's name (the game's own,
-  net_match.c; "· PAUSED" while paused), since watchOS already shows the time of day in the top right of
-  every app and an app cannot hide it. Four readings: the heart rate top left
-  (the workout's, else the newest the watch measured by itself in the last
-  hour), the watch's battery top right (under the system clock), kills or
-  Move lower left, and objectives done (missions), points (multiplayer) or
-  today's Exercise minutes lower right. All four sit inside the arcs,
-  two above the LCD and two below it. A touch on a reading opens
-  its page: the heart rate, objectives, the match (kills, points), and the
-  weapon line the Weapon page. Always On dims it and drops the seconds.
+  In a game the arcs are health (left) and armor (right), the digits are the
+  game's clock (mission time, or the match's time left) and the line over
+  them the stage's name (the game's own, net_match.c; "· PAUSED" while
+  paused).
+
+  Eight readings, each picked on the Settings page (Bond's Watch section)
+  for standing by and for a game: four inside the arcs, two above the LCD
+  and two below it, and four small ones in the screen's corners outside the
+  arcs. The choices: heart rate (the workout's, else the newest the watch
+  measured by itself in the last hour), battery, Move, Exercise, Stand,
+  steps, today's active calories, the time, the date, the iPhone link, and in
+  a game health, armor, ammo, kills, deaths and the score (objectives done in
+  a mission, points in multiplayer). By default:
+
+  | Slot | Standing by | In a game |
+  | --- | --- | --- |
+  | top left corner | phone | calories |
+  | top right corner | calories | time |
+  | upper left | heart rate | heart rate |
+  | upper right | battery | battery |
+  | lower left | Move | kills |
+  | lower right | Exercise | score |
+  | bottom left corner | Stand | nothing |
+  | bottom right corner | steps | nothing |
+
+  The bottom line, between the arcs' ends, is the next timed calendar event
+  of the coming 36 hours by default ("9:00 AM · DENTIST", "NOW · ..."; the
+  watch asks for calendar access once), or the date, or nothing. A touch on a
+  reading opens its page where it has one: the heart rate (heart rate), the
+  match (kills, deaths, points), objectives, the weapon (ammo); the weapon
+  line under the digits opens the Weapon page. Always On dims it and drops
+  the seconds.
+
+  watchOS's own clock is hidden on this page, since the face shows the time
+  itself. No public API hides it: an invisible `VideoPlayer` does in a bare
+  view (the trick going round), but not inside the app's vertical TabView or
+  its NavigationStack, and a NavigationStack per page crashes UIKit (watchOS
+  27.2). So RootView uses SwiftUI's private `_statusBarHidden`, in every
+  build; Apple's DTS says private API risks an App Review rejection
+  (developer.apple.com/forums/thread/858061). If review objects, delete that
+  one line and the clock comes back over the top right corner.
 - **Radar** (multiplayer): the other players round you, in the game's own
   radar colours (radar.c `gevrPauseLocalRadar`).
 - **Weapon:** each hand's weapon and its ammo as the HUD counter shows it

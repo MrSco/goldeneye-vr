@@ -47,20 +47,26 @@ struct RootView: View {
             .toolbar {
                 // not on Bond's Watch: its corners are its own (the clock presses
                 // the in-game watch there, a long press opens Settings)
-                if selection != .bond {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        // double tap (Series 9 / Ultra 2 and later) or a touch: Bond's watch in the game
-                        Button { link.pressWatchButton() } label: { Image(systemName: "applewatch.radiowaves.left.and.right") }
-                            .modifier(DoubleTapPresses())
-                            .disabled(!link.inGame)
-                    }
-                }
+                if selection != .bond { toolbar }
             }
-            .sheet(isPresented: $showSettings) { NavigationStack { SettingsView() } }
+            // nor its bar, nor watchOS's clock: Bond's Watch shows the time itself.
+            // No public API hides that clock (an invisible VideoPlayer does, but
+            // not inside a TabView or NavigationStack; a stack per page crashes
+            // UIKit), so this is SwiftUI's private modifier: App Review may object
+            // (docs/apple-watch.md).
+            .toolbar(selection == .bond ? .hidden : .automatic, for: .navigationBar)
+            ._statusBarHidden(selection == .bond)
         }
+        .sheet(isPresented: $showSettings) { NavigationStack { SettingsView() } }
+        #if targetEnvironment(simulator)
+        // simulator screenshots: SIMCTL_CHILD_GEVR_WATCH_PAGE=heart (a page) or =settings
+        .onAppear {
+            let want = ProcessInfo.processInfo.environment["GEVR_WATCH_PAGE"] ?? ""
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {   // as a swipe would, once it is up
+                if want == "settings" { showSettings = true } else if let page = Page(rawValue: want) { withAnimation { selection = page } }
+            }
+        }
+        #endif
         .onChange(of: pages) { _, now in
             if !now.contains(selection), let first = now.first { selection = first }
         }
@@ -68,6 +74,19 @@ struct RootView: View {
             // a game starting: its first page (Bond's Watch with health and armor),
             // wherever the workout was started from
             if playing, let first = pages.first { selection = first }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button { showSettings = true } label: { Image(systemName: "gearshape") }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            // double tap (Series 9 / Ultra 2 and later) or a touch: Bond's watch in the game
+            Button { link.pressWatchButton() } label: { Image(systemName: "applewatch.radiowaves.left.and.right") }
+                .modifier(DoubleTapPresses())
+                .disabled(!link.inGame)
         }
     }
 
@@ -98,6 +117,25 @@ struct SettingsView: View {
     var body: some View {
         List {
             Section {
+                ForEach(FaceSlot.allCases) { slot in
+                    NavigationLink {
+                        FaceSlotSettings(slot: slot)
+                    } label: {
+                        LabeledContent(slot.title, value: summary(slot))
+                    }
+                }
+                NavigationLink {
+                    FaceLineSettings()
+                } label: {
+                    LabeledContent("Bottom line", value: settings.line(inGame: false).title)
+                }
+                Button("Default readings") { settings.face = [:] }
+            } header: {
+                Text("Bond's Watch")
+            } footer: {
+                Text("What each reading shows standing by and in a game. The four corners are small, outside the arcs. A long press on the face opens these settings.")
+            }
+            Section {
                 ForEach(settings.order) { page in
                     HStack {
                         Toggle(isOn: Binding(get: { page == .bond || settings.isOn(page) },
@@ -118,25 +156,6 @@ struct SettingsView: View {
                 Text("Pages")
             } footer: {
                 Text("Swipe a page right to move it up, left to move it down. The radar and score show in multiplayer, the objectives in missions.")
-            }
-            Section {
-                ForEach(FaceSlot.allCases) { slot in
-                    NavigationLink {
-                        FaceSlotSettings(slot: slot)
-                    } label: {
-                        LabeledContent(slot.title, value: summary(slot))
-                    }
-                }
-                NavigationLink {
-                    FaceLineSettings()
-                } label: {
-                    LabeledContent("Bottom line", value: settings.line(inGame: false).title)
-                }
-                Button("Default readings") { settings.face = [:] }
-            } header: {
-                Text("Bond's Watch")
-            } footer: {
-                Text("What each reading shows standing by and in a game. The four corners are small, outside the arcs.")
             }
             Section("Taps") {
                 Toggle("When hit", isOn: $settings.tapHit)

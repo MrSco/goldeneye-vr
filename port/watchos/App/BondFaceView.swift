@@ -2,13 +2,13 @@
 // watch face (docs/apple-watch.md). An LCD clock between GoldenEye's two arcs.
 // In a game the arcs are your health and armor and the LCD is the game's clock;
 // outside one, "health" is your Move ring, "armor" the watch's battery and the
-// LCD the time. watchOS's own clock is hidden on this page (HidesSystemClock), so the
-// face holds eight readings of its own, picked on the Settings page
-// (FaceReadings.swift): four inside the arcs, four small in the corners, and a
-// line along the bottom. With the game's workout running it stays up, dimmed,
-// when the wrist goes down (Always On). A touch on the clock (or a double tap)
-// presses Bond's watch in the game; a long press opens Settings.
-import AVKit
+// LCD the time. watchOS's own clock is hidden on this page (RootView's
+// _statusBarHidden), so the face holds eight readings of its own, picked on the
+// Settings page (FaceReadings.swift): four inside the arcs, four small in the
+// corners, and a line along the bottom. With the game's workout running it
+// stays up, dimmed, when the wrist goes down (Always On). A touch on the clock
+// (or a double tap) presses Bond's watch in the game; a long press opens
+// Settings.
 import SwiftUI
 import WatchKit
 
@@ -62,7 +62,6 @@ struct BondFaceView: View {
                 .frame(width: w, height: h)
             }
         }
-        .background(HidesSystemClock())
         .background(BondPalette.bezel.gradient)
         .ignoresSafeArea()
         .contentShape(Rectangle())
@@ -308,20 +307,5 @@ struct BondFaceView: View {
                 .frame(maxWidth: h * 0.2)   // EXERCISE shrinks to its column
         }
         .frame(width: h * 0.26)
-    }
-}
-
-/// watchOS hides its clock while a video player is on screen, and no API hides
-/// it otherwise (statusBarHidden is unavailable on watchOS). So: a player with
-/// nothing to play, invisible, untouchable and silent to VoiceOver, behind the
-/// face. Public API only; the clock comes back on the other pages.
-struct HidesSystemClock: View {
-    var body: some View {
-        VideoPlayer(player: nil)
-            .focusable(false)
-            .disabled(true)
-            .opacity(0)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
     }
 }
