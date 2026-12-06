@@ -21,6 +21,9 @@ reaches the watch through the iPhone app on the same network.
 | `port/watchos/Shared` | The packet reader, Bond's drawing (arcs, LCD digits) and the snapshot the complications read. |
 | `port/tests/test_companion.py` | The C layout against the Swift reader; the LAN way against a mock phone. |
 | `port/tests/test_companion_pause.py` | The real PC game in Dam: a press pauses, the next press (watch up) carries on. |
+| `port/tests/test_companion_model.py` | The real PC game in Dam: 3D models of a gun, an item and both controllers, whole. |
+| `port/fast3d/gfx_pc.cpp` | `gevr_capture_*`: records a model drawn between two tags instead of drawing it. |
+| `port/watchos/App/ItemModel.swift` | The watch's SceneKit model from those triangles, turning. |
 
 ## The way to the watch
 
@@ -73,6 +76,43 @@ readers take what they get. A state before magSize is 152 bytes
 (`GEVR_COMP_STATE_PAGES`); an older watch app's answer is 12 bytes
 (`GEVR_COMP_FROM_WATCH_MIN`, no `argItem`). test_companion.py holds all
 three.
+
+**3D models:** the Weapons page, the inventory sheet and the Controls page
+show the models turning, as GoldenEye's watch draws them (owner,
+2026-12-06). The watch asks for one with a press (`GEVR_COMP_CMD_MODEL`,
+`argItem` the item; 0xFE `GEVR_COMP_MODEL_TOUCH` for the Touch pair). The
+game draws it at its next HUD pass or at its own watch (paused, no HUD;
+options.c `draw_watch_current_page`) in gevr_companion_game.c
+`gevrCompanionModelDraw`:
+- an item from a copy loaded into a buffer of its own (never the hand's
+  slot), at the inventory page's angles, with the in-hand colours;
+- the Controls page's controller in the page's view: the Touch pair
+  (gevr_touch.c `gevrTouchRender`) in a headset, otherwise GoldenEye's N64
+  controller (`ITEM_JOYPAD`), its parts placed as gunfire.c
+  `watchRenderController`'s first pass places them.
+
+The draw sits between two `G_NOOP` tags (`0x5743SSII` begins, serial and
+item; `0x57440000` ends). fast3d records the triangles in between instead of
+drawing them, decodes their textures natively (no HD pack), and puts its
+state back at the end; a replay of the same serial records nothing.
+Triangles collapsed to a point (a part hidden by a zero matrix) are left out.
+`gfx_watch_model_take` hands the encoded model to gevr_companion.c, which
+sends it in parts of up to 6000 bytes (`GevrCompanionModel`, up to 32 parts,
+one hash). On the LAN the parts go a millisecond apart: 23 parts at once
+overflowed a receiver's 64 KB buffer.
+
+The model (version 1): item, the textures (RGBA5551, or 4444 with flag 16;
+flags 1/2 clamp and 4/8 mirror s/t), then groups of triangles per texture
+(0xFF none), each vertex 14 bytes: s16 xyz in the radius, s16 uv x512, RGBA,
+the game's shading in the colours. A gun is 8-50 KB, the N64 controller
+46 KB, the Touch pair 134 KB (3200 triangles, vertex colours only).
+
+The game draws one model per 20 passes at most, counted by its draws (the
+game's timer stops while paused); the watch asks for one at a time, again
+after 3 s, and never within 0.6 s of a real press (the press slot holds only
+the newest). The watch's camera fits the model's reach at every turn and
+again when the view changes size; each model's brightening follows how
+dark it is, so a black gun shows and a grey controller isn't blown white.
 
 **Two games at once:** the watch follows one. The iPhone's own game wins while
 it is in a level; otherwise a LAN game that is talking does (its menus say so
@@ -197,7 +237,8 @@ press opens Settings.
   watch's cursor on it), the line in hand ticked. Everywhere, multiplayer too
   (owner, 2026-12-06: equipping is only a weapon switch).
 - **Controls** (missions): the controller style by the game's own name
-  ("1.2 SOLITAIRE") and the controller (Touch controllers in VR).
+  ("1.2 SOLITAIRE") and the controller turning in 3D: the Touch pair in a
+  headset, GoldenEye's N64 controller otherwise.
 - **Options** (missions, read only): the music and effects volumes as bars,
   and the game's switches (look up/down, auto-aim, aim control, sight on
   screen, look ahead, ammo on screen, screen, ratio).
@@ -288,6 +329,16 @@ profile for each of the two new ids. Those are for the release scripts.
   on loopback (`GEVR_WATCH_RELAY=127.0.0.1:port`, no mDNS): a press pauses,
   and five seconds later, with the watch all the way up and the controls
   locked, the next press carries on. It fails without the fix (2026-12-06).
+- port/tests/test_companion_model.py: the hidden PC game in Dam: the hand's
+  gun asked for while playing and back whole (every part, one hash, the
+  layout, textured), the hand unchanged after; with the game's watch up, an
+  inventory item, the N64 controller and the Touch pair (no collapsed
+  triangles in any); the watch down again. The models are written beside the
+  game (model-<item>.bin).
+- Simulators (2026-12-06): the iPhone game in Dam to the Ultra: the PP7
+  turning on the Weapons page and in the inventory sheet's header, the N64
+  controller on the Controls page. The Touch pair on the watch is not seen
+  yet (the PC capture renders right).
 - port/tests/test_companion_pages.py: the hidden PC game in Dam, the test
   playing the iPhone and the watch on loopback: the state's pages fields, the
   inventory and the briefing; a page turn refused with the game's watch down;
@@ -316,9 +367,6 @@ profile for each of the two new ids. Those are for the release scripts.
   way as the PC; on the simulators it worked).
 
 ## Not done
-
-- The guns and the controller as 3D models on the Weapons and Controls pages
-  (owner, 2026-12-06): next.
 
 - No Wear OS app. The packets and the relay don't care which watch reads them.
 - The game doesn't show the heart rate.

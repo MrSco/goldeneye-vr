@@ -110,9 +110,12 @@ percent everywhere, and GoldenEye's own watch pages after Bond's Watch
 (status + abort, weapons + equip from the inventory, controls, options,
 objectives + briefing), turned together with the game's watch both ways
 (test_companion_pages.py; on the owner's iPhone + Ultra, not yet tried there).
-Next: the guns and the controller as 3D models. Left: the Quest on the real
-relay, the Action Button by hand, the TestFlight profiles for the two watch
-ids.
+On the watch branch since (287613fa, 41a4610d; not yet in the batch): long
+objective lists fit, and 3D models captured from the game's own draw (the
+gun on Weapons and in the inventory sheet, the controller on Controls: Touch
+pair in a headset, N64 controller otherwise; test_companion_model.py).
+Left: the Touch pair seen on a watch, the Quest on the real relay, the
+Action Button by hand, the TestFlight profiles for the two watch ids.
 
 **Not headset-verified in 0.5.34:** the VR spectator's beam, statue hold and
 arms (the arm has one open pose, no grip curl; Bean's HD arm may keep the
