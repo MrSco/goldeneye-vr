@@ -7,7 +7,7 @@
 // holds its own readings, picked on the Settings page (FaceReadings.swift): a
 // row of up to three above the LCD and one below it, inside the arcs, a small
 // pair between the arcs' top ends and one between their bottom ends, the line
-// over the LCD (the status or a crosshair) and the line along the bottom (the
+// over the LCD (the status or a crosshair) and the line along the top (the
 // next calendar event) over the arrow to the next page. With the game's workout running it stays up, dimmed,
 // when the wrist goes down (Always On). A touch on the clock (or a double tap)
 // presses Bond's watch in the game; a long press opens Settings.
@@ -204,7 +204,7 @@ struct BondFaceView: View {
     /// the top and bottom edges. A long value (1,234 kcal, 12:57) shrinks to
     /// that width.
     private static let pairs: [FaceSlot: (x: CGFloat, y: CGFloat)] = [
-        .topLeft: (0.385, 0.148), .topRight: (0.615, 0.148),
+        .topLeft: (0.385, 0.135), .topRight: (0.615, 0.135),
         .bottomLeft: (0.385, 0.835), .bottomRight: (0.615, 0.835),
     ]
 
@@ -223,16 +223,16 @@ struct BondFaceView: View {
             // face), and its labels lift it a little over a bottom pair
             row(FaceSlot.bottomRow, labels: link.inGame, date, width: w * 0.6, h: h)
                 .position(x: w * 0.5, y: h * (link.inGame && bottomPair ? 0.718 : 0.74))
-            // the bottom line, under the arcs' ends, the screen's whole width
-            // there (the pages' strip has the top)
-            if let line = bottomLine(date) {
+            // the top line, over the arcs' ends, the screen's whole width there
+            // (the pages' strip has the bottom, as the game watch's tabs do)
+            if let line = topLine(date) {
                 Text(line)
                     .font(.system(size: h * 0.04, weight: .medium, design: .monospaced))
                     .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.45 : 0.75))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .frame(width: w * 0.62)
-                    .position(x: w * 0.5, y: h * 0.925)
+                    .position(x: w * 0.5, y: h * 0.058)
             }
         }
         .opacity(dim ? 0.55 : 1)
@@ -279,7 +279,7 @@ struct BondFaceView: View {
         .fixedSize()
     }
 
-    private func bottomLine(_ date: Date) -> String? {
+    private func topLine(_ date: Date) -> String? {
         switch settings.line(inGame: link.inGame) {
         case .none: return nil
         case .event: return events.line.isEmpty ? nil : events.line

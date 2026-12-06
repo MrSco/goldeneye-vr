@@ -1,4 +1,4 @@
-// The next calendar event for Bond's Watch's bottom line ("9:00 AM · DENTIST",
+// The next calendar event for Bond's Watch's top line ("9:00 AM · DENTIST",
 // "NOW · STANDUP"): the next timed event in the coming 36 hours, from the
 // calendars the watch has (synced from the iPhone). Asks for calendar access
 // once; without it the line stays empty.

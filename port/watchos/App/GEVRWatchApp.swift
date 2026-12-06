@@ -97,15 +97,13 @@ struct RootView: View {
                 // the in-game watch there, a long press opens Settings)
                 if selection != .bond { toolbar }
             }
-            // nor its bar. watchOS's clock is hidden on every page: the pages'
-            // strip has the top (as GoldenEye's watch has its tabs there; owner,
-            // 2026-12-06) and Bond's Watch shows the time itself. No public API
-            // hides that clock (an invisible VideoPlayer does, but not inside a
-            // TabView or NavigationStack; a stack per page crashes UIKit), so this
-            // is SwiftUI's private modifier: App Review may object
+            // nor its bar, nor watchOS's clock: Bond's Watch shows the time itself.
+            // No public API hides that clock (an invisible VideoPlayer does, but
+            // not inside a TabView or NavigationStack; a stack per page crashes
+            // UIKit), so this is SwiftUI's private modifier: App Review may object
             // (docs/apple-watch.md).
             .toolbar(selection == .bond ? .hidden : .automatic, for: .navigationBar)
-            ._statusBarHidden(true)
+            ._statusBarHidden(selection == .bond)
         }
         .sheet(isPresented: $showSettings) { NavigationStack { SettingsView() } }
         #if targetEnvironment(simulator)
@@ -129,12 +127,12 @@ struct RootView: View {
     }
 
     /// one page, the screen's size, on its own background; on every page but
-    /// Bond's Watch under the toolbar's buttons and the pages' strip between
-    /// them, and shrunk to fit there when its content is taller (a long
+    /// Bond's Watch between the toolbar (and watchOS's clock) and the pages'
+    /// strip, and shrunk to fit there when its content is taller (a long
     /// objectives list)
     private func pageView(_ page: Page, screen: CGSize) -> some View {
         let bond = page == .bond
-        let room = screen.height * 0.79
+        let room = screen.height * 0.7
         return Group {
             if bond {
                 view(for: page)
@@ -143,7 +141,7 @@ struct RootView: View {
                     .modifier(FitHeight(height: room))
                     .padding(.horizontal, screen.width * 0.07)   // inside the screen's curve
                     .padding(.top, screen.height * 0.15)
-                    .padding(.bottom, screen.height * 0.06)
+                    .padding(.bottom, screen.height * 0.15)
             }
         }
         .frame(width: screen.width, height: screen.height)
@@ -190,6 +188,11 @@ struct SettingsView: View {
         List {
             Section {
                 // top to bottom, as on the face
+                NavigationLink {
+                    FaceLineSettings()
+                } label: {
+                    LabeledContent("Top line", value: settings.line(inGame: false).title)
+                }
                 ForEach([FaceSlot.topLeft, .topRight, .top1, .top2, .top3]) { slotLink($0) }
                 NavigationLink {
                     FaceHeaderSettings()
@@ -197,11 +200,6 @@ struct SettingsView: View {
                     LabeledContent("Over the clock", value: settings.header(inGame: false).title)
                 }
                 ForEach([FaceSlot.bottom1, .bottom2, .bottom3]) { slotLink($0) }
-                NavigationLink {
-                    FaceLineSettings()
-                } label: {
-                    LabeledContent("Bottom line", value: settings.line(inGame: false).title)
-                }
                 ForEach([FaceSlot.bottomLeft, .bottomRight]) { slotLink($0) }
                 Picker("Background", selection: $settings.faceBackground) {
                     ForEach(FaceBackground.allCases) { Text($0.title).tag($0) }
@@ -326,7 +324,7 @@ struct FaceLineSettings: View {
                 ForEach(FaceLine.allCases) { Text($0.title).tag($0) }
             }
         }
-        .navigationTitle("Bottom line")
+        .navigationTitle("Top line")
     }
 }
 
@@ -360,10 +358,11 @@ struct FitHeight: ViewModifier {
     }
 }
 
-/// The pages' strip along the top of every page, after GoldenEye's own watch's
-/// tabs: a segment a page, the current one lit with its name under it
-/// (owner and the designer, 2026-12-06; the dots it replaces sat over the
-/// arcs). A touch on a segment turns to its page: the first is Bond's Watch.
+/// The pages' strip along the bottom of every page, as GoldenEye's own watch
+/// has its tabs under the screen: a segment a page, the current one lit with
+/// its name under it (owner and the designer, 2026-12-06; the dots it replaces
+/// sat over the arcs). A touch on a segment turns to its page: the first is
+/// Bond's Watch.
 struct PageStrip: View {
     var pages: [Page]
     var current: Page
@@ -394,13 +393,13 @@ struct PageStrip: View {
                 }
                 .frame(width: width)
                 .shadow(color: BondPalette.lcd.opacity(0.5), radius: 2)
-                .position(x: w / 2, y: h * 0.042)
+                .position(x: w / 2, y: h * 0.915)
                 Text(current.tab)
                     .font(.system(size: h * 0.028, weight: .semibold, design: .monospaced))
                     .tracking(1)
                     .fixedSize()
                     .foregroundStyle(BondPalette.lcd.opacity(0.85))
-                    .position(x: markX, y: h * 0.08)
+                    .position(x: markX, y: h * 0.952)
                 .animation(.easeOut(duration: 0.2), value: at)
                 .allowsHitTesting(false)
             }

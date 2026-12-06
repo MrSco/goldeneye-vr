@@ -65,8 +65,8 @@ someone opens the app. Only the relay runs.
 The pages sit side by side, as on GoldenEye's own watch (owner, 2026-12-06):
 a swipe turns one, and so does each click of the Digital Crown (with the
 watch's tick; RootView's `digitalCrownRotation`, since watchOS gives the crown
-only to scrolling up and down). Along the top of every page runs the pages'
-strip, the game watch's tabs: a segment a page, the current one lit with its
+only to scrolling up and down). Along the bottom of every page runs the
+pages' strip, as the game watch has its tabs under its screen: a segment a page, the current one lit with its
 name under it (WATCH, RADAR, WEAPON, OBJECTIVES, MATCH, HEART); a touch on a
 segment turns to that page, so the first is the way home. The pager is the
 app's own (a paging ScrollView): watchOS's TabView draws page dots over the
@@ -74,8 +74,8 @@ arcs and has no public way to hide them. Every page fits the screen (a long
 objectives list shrinks, RootView's `FitHeight`); only Settings scrolls. When
 the mode's pages change (a game found), the page in view stays, else the
 first. A game starting turns to the first page. On every page but Bond's
-Watch the toolbar has Settings (the gear) and the in-game watch button, in
-the top corners either side of the strip. Bond's Watch hides both and keeps
+Watch the toolbar has Settings (the gear) and the in-game watch button,
+under watchOS's clock. Bond's Watch hides all three and keeps
 the whole screen: a touch on the clock presses the in-game watch, and a long
 press opens Settings.
 - **Bond's Watch** (always there): LCD digits between the two arcs. Outside
@@ -99,13 +99,16 @@ press opens Settings.
   date ("SUN • DEC 6") or, in a game, the weapon and its ammo under the LCD
   with the magazine as a bar of segments (the spent ones a ghost, like the
   LCD's unlit segments; at most 20, so a big magazine's segment is a few
-  rounds; red when empty), and the bottom line along the bottom. The rows
+  rounds; red when empty), and the top line over the arcs' top ends. The rows
   show a symbol and a value; the
   lower row in a game adds labels (KILLS, OBJ). Nothing may cross the
   screen's curve or the arcs: the rows shrink to the gap between the arcs,
   and the pairs clear the arcs' tips and the Ultra 3's curve (the
   simulator's framebuffer mask), a long value shrinking to fit (checked with
-  1234 kcal, 12:57, 189 bpm and 100%). The LCD keeps its faint
+  1234 kcal, 12:57, 189 bpm and 100%). Everything is sized from the screen,
+  so the face scales: checked 2026-12-06 on the Ultra 3 (422x514), Series 11
+  42 mm (374x446) and SE 3 40 mm (324x394) against each one's framebuffer
+  mask (the device type's Resources PDF, rasterised with `sips`). The LCD keeps its faint
   unlit segments and the small seconds. Every slot is picked on the Settings
   page (Bond's Watch section, in the face's order) for standing by and for a
   game. The choices: heart rate (the workout's, else the newest the watch
@@ -124,7 +127,7 @@ press opens Settings.
   | bottom pair, left | Stand | nothing |
   | bottom pair, right | calories | nothing |
 
-  The bottom line, under the arcs' bottom ends, is the next timed calendar event
+  The top line, over the arcs' top ends, is the next timed calendar event
   of the coming 36 hours by default ("9:00 AM · DENTIST", "NOW · ..."; the
   watch asks for calendar access once), or the date, or nothing. A touch on a
   reading opens its page where it has one: the heart rate (heart rate), the
@@ -133,14 +136,14 @@ press opens Settings.
   the seconds. The background is plain black by default, or the first
   design's dark green gradient (Settings, Background).
 
-  watchOS's own clock is hidden on every page: the pages' strip has the top,
-  and Bond's Watch shows the time itself. No public API hides it: an invisible `VideoPlayer` does in a bare
+  watchOS's own clock is hidden on this page, since the face shows the time
+  itself. No public API hides it: an invisible `VideoPlayer` does in a bare
   view (the trick going round), but not inside the app's vertical TabView or
   its NavigationStack, and a NavigationStack per page crashes UIKit (watchOS
   27.2). So RootView uses SwiftUI's private `_statusBarHidden`, in every
   build; Apple's DTS says private API risks an App Review rejection
   (developer.apple.com/forums/thread/858061). If review objects, delete that
-  one line and the clock comes back over the strip.
+  one line and the clock comes back over the top line.
 - **Radar** (multiplayer): the other players round you, in the game's own
   radar colours (radar.c `gevrPauseLocalRadar`).
 - **Weapon:** each hand's weapon and its ammo as the HUD counter shows it

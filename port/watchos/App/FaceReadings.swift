@@ -2,7 +2,7 @@
 // in a game, as picked on the Settings page (docs/apple-watch.md). Two rows of
 // up to three inside the arcs (above and below the LCD), a small pair in the gap
 // between the arcs' top ends and one between their bottom ends, the line over
-// the LCD and the line along the bottom.
+// the LCD and the line along the top.
 import Foundation
 
 enum FaceSlot: String, CaseIterable, Identifiable {
@@ -105,7 +105,8 @@ enum FaceBackground: String, CaseIterable, Identifiable {
     var title: String { self == .black ? "Black" : "Gradient" }
 }
 
-/// the line along the bottom, over the arrow to the next page
+/// the line along the top, over the arcs' ends (the bottom line until the
+/// pages' strip took the bottom, 2026-12-06; its saved picks keep the name)
 enum FaceLine: String, CaseIterable, Identifiable {
     case none, event, date
     var id: String { rawValue }
