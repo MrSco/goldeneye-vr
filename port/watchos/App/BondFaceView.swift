@@ -5,10 +5,10 @@
 // your Move ring, "armor" the watch's battery and the LCD the time. watchOS's
 // own clock is hidden on this page (RootView's _statusBarHidden), so the face
 // holds its own readings, picked on the Settings page (FaceReadings.swift): a
-// row of up to three above the LCD and one below it, inside the arcs, four
-// small ones in the screen's corners, the line over the LCD (the status or a
-// crosshair) and the line along the bottom (the next calendar event) over the
-// arrow to the next page. With the game's workout running it stays up, dimmed,
+// row of up to three above the LCD and one below it, inside the arcs, a small
+// pair between the arcs' top ends and one between their bottom ends, the line
+// over the LCD (the status or a crosshair) and the line along the bottom (the
+// next calendar event) over the arrow to the next page. With the game's workout running it stays up, dimmed,
 // when the wrist goes down (Always On). A touch on the clock (or a double tap)
 // presses Bond's watch in the game; a long press opens Settings.
 import SwiftUI
@@ -184,27 +184,28 @@ struct BondFaceView: View {
     }
 
     // ---- the readings a face's complications would hold: a row above the LCD
-    // and one below it inside the arcs, a small one in each screen corner, and
-    // the line between the arcs' bottom ends over the arrow to the next page.
-    // A touch on one opens its page where it has one.
+    // and one below it inside the arcs, a small pair between the arcs' top ends
+    // and one between their bottom ends, and the line over the arrow to the
+    // next page. A touch on one opens its page where it has one.
 
-    /// The corner readings, inside the screen's curve and clear of the arcs'
-    /// ends. The Ultra 3's curve (the simulator's framebuffer mask, 422x514 px)
-    /// starts 144 px in and 148 px down and crosses the diagonal at 33.5 px.
-    /// A reading's value is narrow and its label wide: up top the value meets
-    /// the curve, so 0.14 of the width in is enough; at the bottom the label
-    /// does, and there it clipped STAND's S (owner, 2026-12-06), so the bottom
-    /// pair sits further in and up. A long value (1,234 kcal, 12:57) shrinks to
-    /// the corner's width rather than run into the curve.
-    private static let corners: [FaceSlot: (x: CGFloat, y: CGFloat)] = [
-        .topLeft: (0.15, 0.09), .topRight: (0.85, 0.09),
-        .bottomLeft: (0.16, 0.885), .bottomRight: (0.84, 0.885),
+    /// The small pairs. They sat in the screen's corners, where the curve cut
+    /// STAND's S and a long value crowded the arcs' ends (owner, 2026-12-06);
+    /// the gaps between the arcs' ends are roomier. The arcs' tips are
+    /// 0.26-0.28 of the width in and 0.09-0.13 of the height from the top and
+    /// the bottom (arcs(): a 120-degree span on a 0.97-wide circle stretched to
+    /// the height), so a reading 0.13 wide centred 0.385 in clears them, and the
+    /// Ultra 3's curve (the simulator's framebuffer mask) starts 0.34 in along
+    /// the top and bottom edges. A long value (1,234 kcal, 12:57) shrinks to
+    /// that width.
+    private static let pairs: [FaceSlot: (x: CGFloat, y: CGFloat)] = [
+        .topLeft: (0.385, 0.1), .topRight: (0.615, 0.1),
+        .bottomLeft: (0.385, 0.835), .bottomRight: (0.615, 0.835),
     ]
 
     private func readings(_ date: Date, w: CGFloat, h: CGFloat) -> some View {
         ZStack {
             ForEach(FaceSlot.allCases.filter(\.corner)) { slot in
-                if let r = info(settings.reading(slot, inGame: link.inGame), date), let at = Self.corners[slot] {
+                if let r = info(settings.reading(slot, inGame: link.inGame), date), let at = Self.pairs[slot] {
                     tappable(small(r, h: h).modifier(FitWidth(width: w * 0.13)), r.page)
                         .position(x: w * at.x, y: h * at.y)
                 }
@@ -212,25 +213,42 @@ struct BondFaceView: View {
             // between the arcs: the top row low enough that they have curved away
             row(FaceSlot.topRow, labels: false, date, width: w * 0.54, h: h)
                 .position(x: w * 0.5, y: h * 0.222)
-            // in a game the lower row says what its numbers are (the designer's face)
+            // in a game the lower row says what its numbers are (the designer's
+            // face), and its labels lift it a little over a bottom pair
             row(FaceSlot.bottomRow, labels: link.inGame, date, width: w * 0.6, h: h)
-                .position(x: w * 0.5, y: h * 0.74)
+                .position(x: w * 0.5, y: h * (link.inGame && bottomPair ? 0.725 : 0.74))
+            // the bottom line is the arrow's own: the text with a small arrow
+            // under it (the bottom pair has the room above); else the arrow's lines
             if let line = bottomLine(date) {
-                Text(line)
-                    .font(.system(size: h * 0.042, weight: .medium, design: .monospaced))
-                    .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.45 : 0.75))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                    .frame(width: w * 0.46)
-                    .position(x: w * 0.5, y: h * 0.85)
+                Button(action: openNext) {
+                    VStack(spacing: h * 0.008) {
+                        Text(line)
+                            .font(.system(size: h * 0.04, weight: .medium, design: .monospaced))
+                            .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.45 : 0.75))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                        Image(systemName: "arrowtriangle.down.fill")
+                            .font(.system(size: h * 0.028))
+                            .foregroundStyle(BondPalette.lcd.opacity(0.9))
+                    }
+                    .frame(width: w * 0.4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .position(x: w * 0.5, y: h * 0.92)
+            } else {
+                Button(action: openNext) {
+                    divider(symbol: "arrowtriangle.down.fill", w: w * 0.85, h: h * 0.7).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .position(x: w * 0.5, y: h * 0.915)
             }
-            Button(action: openNext) {
-                divider(symbol: "arrowtriangle.down.fill", w: w * 0.85, h: h * 0.7).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .position(x: w * 0.5, y: h * 0.915)
         }
         .opacity(dim ? 0.55 : 1)
+    }
+
+    private var bottomPair: Bool {
+        [FaceSlot.bottomLeft, .bottomRight].contains { settings.reading($0, inGame: link.inGame) != .none }
     }
 
     /// up to three readings side by side, a thin line between each two; a row
@@ -349,7 +367,7 @@ struct BondFaceView: View {
         return n >= 10_000 ? String(format: "%.1fK", Double(n) / 1000) : "\(n)"
     }
 
-    /// a corner's reading outside the arcs: the value over its label
+    /// a reading of a small pair: the value over its label
     private func small(_ r: ReadingInfo, h: CGFloat) -> some View {
         VStack(spacing: 0) {
             Text(r.value)

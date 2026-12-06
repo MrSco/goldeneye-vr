@@ -173,7 +173,7 @@ struct SettingsView: View {
             } header: {
                 Text("Bond's Watch")
             } footer: {
-                Text("What each reading shows standing by and in a game. A row with Nothing in a slot closes up; the corners are small, outside the arcs. A long press on the face opens these settings.")
+                Text("What each reading shows standing by and in a game. A row with Nothing in a slot closes up; the pairs are small, between the arcs' ends. A long press on the face opens these settings.")
             }
             Section {
                 ForEach(settings.order) { page in

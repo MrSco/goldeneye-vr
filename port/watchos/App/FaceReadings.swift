@@ -1,8 +1,8 @@
 // Bond's Watch's readings: what each slot on the face shows, standing by and
 // in a game, as picked on the Settings page (docs/apple-watch.md). Two rows of
-// up to three inside the arcs (above and below the LCD), four small readings in
-// the screen's corners outside them, the line over the LCD and the line along
-// the bottom.
+// up to three inside the arcs (above and below the LCD), a small pair in the gap
+// between the arcs' top ends and one between their bottom ends, the line over
+// the LCD and the line along the bottom.
 import Foundation
 
 enum FaceSlot: String, CaseIterable, Identifiable {
@@ -14,20 +14,21 @@ enum FaceSlot: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .topLeft: return "Top left corner"
-        case .topRight: return "Top right corner"
+        case .topLeft: return "Top pair, left"
+        case .topRight: return "Top pair, right"
         case .top1: return "Top row, left"
         case .top2: return "Top row, middle"
         case .top3: return "Top row, right"
         case .bottom1: return "Bottom row, left"
         case .bottom2: return "Bottom row, middle"
         case .bottom3: return "Bottom row, right"
-        case .bottomLeft: return "Bottom left corner"
-        case .bottomRight: return "Bottom right corner"
+        case .bottomLeft: return "Bottom pair, left"
+        case .bottomRight: return "Bottom pair, right"
         }
     }
 
-    /// a small reading in a screen corner, outside the arcs
+    /// a small reading in the gap between the arcs' ends (the screen's corners
+    /// until 2026-12-06, hence the slots' names, kept for the saved settings)
     var corner: Bool { [.topLeft, .topRight, .bottomLeft, .bottomRight].contains(self) }
 
     static let topRow: [FaceSlot] = [.top1, .top2, .top3]

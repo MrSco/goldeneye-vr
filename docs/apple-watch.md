@@ -85,16 +85,18 @@ watch, and a long press opens Settings.
 
   The layout is the designer's (2026-12-06): a row of up to three readings
   above the LCD and one below it, inside the arcs, with thin lines between
-  them (a middle slot set to Nothing closes the row up), four small readings
-  in the screen's corners outside the arcs, the line over the LCD (the status
+  them (a middle slot set to Nothing closes the row up), a small pair of
+  readings in the gap between the arcs' top ends and one between their bottom
+  ends (the screen's corners at first; too cramped), the line over the LCD (the status
   above, or a crosshair, or nothing; standing by and in a game each), the
   date ("SUN • DEC 6") or, in a game, the weapon and its ammo under the LCD,
   and the bottom line over the ▼. The rows show a symbol and a value; the
   lower row in a game adds labels (KILLS, OBJ). Nothing may cross the
   screen's curve or the arcs: the rows shrink to the gap between the arcs,
-  and the corners sit where the Ultra 3's curve (the simulator's
-  framebuffer mask) leaves room, a long value shrinking to the corner's
-  width (checked with 1234 kcal, 12:57, 189 bpm and 100%). The LCD keeps its faint
+  and the pairs clear the arcs' tips and the Ultra 3's curve (the
+  simulator's framebuffer mask), a long value shrinking to fit (checked with
+  1234 kcal, 12:57, 189 bpm and 100%). The bottom line, when there is one,
+  carries a small ▼ under it in place of the arrow's lines. The LCD keeps its faint
   unlit segments and the small seconds. Every slot is picked on the Settings
   page (Bond's Watch section, in the face's order) for standing by and for a
   game. The choices: heart rate (the workout's, else the newest the watch
@@ -105,15 +107,15 @@ watch, and a long press opens Settings.
 
   | Slot | Standing by | In a game |
   | --- | --- | --- |
-  | top left corner | nothing | calories |
-  | top right corner | nothing | time |
+  | top pair, left | nothing | calories |
+  | top pair, right | nothing | time |
   | top row | heart rate, battery, phone | heart rate, ammo, battery |
   | over the clock | status | status (the stage) |
   | bottom row | Move, Exercise, steps | kills, (nothing), score |
-  | bottom left corner | Stand | nothing |
-  | bottom right corner | calories | nothing |
+  | bottom pair, left | Stand | nothing |
+  | bottom pair, right | calories | nothing |
 
-  The bottom line, between the arcs' ends over the ▼, is the next timed calendar event
+  The bottom line, between the arcs' bottom ends, is the next timed calendar event
   of the coming 36 hours by default ("9:00 AM · DENTIST", "NOW · ..."; the
   watch asks for calendar access once), or the date, or nothing. A touch on a
   reading opens its page where it has one: the heart rate (heart rate), the
