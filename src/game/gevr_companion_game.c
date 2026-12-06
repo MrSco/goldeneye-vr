@@ -37,6 +37,7 @@ extern s32 checkGamePaused(void);
 extern const char *netCoopStageName(uint8_t level_id);   /* net_match.c: the missions' names */
 extern const char *netStageName(int idx);                /* and the multiplayer maps' */
 extern int netStageIndexOf(uint8_t level_id);
+extern DIFFICULTY lvlGetSelectedDifficulty(void);
 
 /* the previous sample's, for the watch's taps */
 static f32 s_lastHealth = -1.0f, s_lastArmor = -1.0f;
@@ -168,6 +169,8 @@ int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *objectiv
             name = netStageName(netStageIndexOf((uint8_t)stage));
         asciiCopy(s->stageName, GEVR_COMP_NAME, name != NULL ? name : "");
     }
+    s->difficulty = s->mode == GEVR_COMP_MODE_SOLO || s->mode == GEVR_COMP_MODE_COOP
+                        ? (uint8_t)lvlGetSelectedDifficulty() : 0xFF;
     if (g_gevrStereo)
         s->flags |= GEVR_COMP_VR;
     if (pl->watch_animation_state != 0 || pl->mpmenuon || checkGamePaused())

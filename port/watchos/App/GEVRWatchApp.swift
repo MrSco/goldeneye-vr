@@ -13,6 +13,7 @@ struct GEVRWatchApp: App {
     init() {
         WKInterfaceDevice.current().isBatteryMonitoringEnabled = true
         CompanionLink.shared.start()
+        NextEvent.shared.start()
     }
 
     var body: some Scene {

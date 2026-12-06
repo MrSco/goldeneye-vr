@@ -19,6 +19,8 @@ final class WorkoutManager: NSObject, ObservableObject {
     @Published private(set) var startedAt: Date?
     @Published private(set) var moveProgress: Double = 0   // today's Move ring, 0...1+
     @Published private(set) var exerciseMinutes = 0        // today's Exercise ring
+    @Published private(set) var standHours = 0             // today's Stand ring
+    @Published private(set) var steps = 0                  // today's
     @Published private(set) var authorized = false
 
     private let store = HKHealthStore()
@@ -36,7 +38,8 @@ final class WorkoutManager: NSObject, ObservableObject {
         guard HKHealthStore.isHealthDataAvailable() else { return }
         let share: Set<HKSampleType> = [HKQuantityType.workoutType(), HKQuantityType(.activeEnergyBurned)]
         let read: Set<HKObjectType> = [HKQuantityType(.heartRate), HKQuantityType(.activeEnergyBurned),
-                                       HKObjectType.activitySummaryType(), HKQuantityType.workoutType()]
+                                       HKObjectType.activitySummaryType(), HKQuantityType.workoutType(),
+                                       HKQuantityType(.stepCount)]
         do {
             try await store.requestAuthorization(toShare: share, read: read)
             authorized = true
@@ -128,12 +131,23 @@ final class WorkoutManager: NSObject, ObservableObject {
             let burned = s.activeEnergyBurned.doubleValue(for: .kilocalorie())
             let progress = goal > 0 ? burned / goal : 0
             let exercise = Int(s.appleExerciseTime.doubleValue(for: .minute()).rounded())
+            let stand = Int(s.appleStandHours.doubleValue(for: .count()).rounded())
             Task { @MainActor in
                 self.moveProgress = progress
                 self.exerciseMinutes = exercise
+                self.standHours = stand
             }
         }
         store.execute(query)
+        // and today's steps
+        let midnight = Calendar.current.startOfDay(for: Date())
+        let stepsQuery = HKStatisticsQuery(quantityType: HKQuantityType(.stepCount),
+                                           quantitySamplePredicate: HKQuery.predicateForSamples(withStart: midnight, end: nil),
+                                           options: .cumulativeSum) { _, stats, _ in
+            let n = Int((stats?.sumQuantity()?.doubleValue(for: .count()) ?? 0).rounded())
+            Task { @MainActor in self.steps = n }
+        }
+        store.execute(stepsQuery)
     }
 }
 

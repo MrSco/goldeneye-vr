@@ -68,7 +68,14 @@ keeps its corners for itself: a touch on the clock presses the in-game watch,
 and a long press opens Settings.
 - **Bond's Watch** (always there): LCD digits between the two arcs. Outside
   a game they are the time and the date, "health" is today's Move ring and
-  "armor" the watch's battery. In a game the arcs are health (left) and armor
+  "armor" the watch's battery. The line over the digits says what stands
+  between you and a game when something does (GAME READY: a game at its
+  menus is talking to the watch; with a workout running, PHONE READY or NO
+  PHONE for the relay), and otherwise the last mission: "DAM · AGENT · 0:52",
+  "FACILITY · K.I.A." or "· ABORTED" when it was left with objectives to do.
+  Under the arcs: the next timed calendar event of the coming 36 hours ("9:00
+  AM · DENTIST", "NOW · ..."; the watch asks for calendar access once), and
+  outside a game today's Stand hours and steps in the bottom corners. In a game the arcs are health (left) and armor
   (right), the digits are the game's clock (mission time, or the match's
   time left) and the line over them the stage's name (the game's own,
   net_match.c; "· PAUSED" while paused), since watchOS already shows the time of day in the top right of

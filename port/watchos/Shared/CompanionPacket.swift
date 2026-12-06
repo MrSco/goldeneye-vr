@@ -35,7 +35,8 @@ enum Wire {
     static let blipSize = 6
     static let blipsMax = 8
     static let stateStageName = 131    // char[20]
-    static let stateSize = 151
+    static let stateDifficulty = 151   // a mission's 0...3, 255 in multiplayer
+    static let stateSize = 152
 
     // GevrCompanionObjectives
     static let objectivesHash = 8
@@ -98,6 +99,7 @@ struct GameState: Equatable {
     var objectiveCount = 0
     var stage = 0
     var stageName = ""               // "Dam", "Temple"
+    var difficulty = 255             // a mission's 0 Agent ... 3 007
     var blips: [Blip] = []
 
     static let idle = GameState()
@@ -164,6 +166,7 @@ enum Packet {
             s.objectiveCount = Int(data.u8(Wire.stateObjectiveCount))
             s.stage = Int(data.u8(Wire.stateStage))
             s.stageName = data.text(Wire.stateStageName, Wire.nameSize)
+            s.difficulty = Int(data.u8(Wire.stateDifficulty))
             let count = min(Int(data.u8(Wire.stateBlipCount)), Wire.blipsMax)
             for i in 0..<count {
                 let at = Wire.stateBlips + i * Wire.blipSize

@@ -14,6 +14,7 @@ struct BondFaceView: View {
     @EnvironmentObject var link: CompanionLink
     @EnvironmentObject var workout: WorkoutManager
     @Environment(\.isLuminanceReduced) private var dim
+    @ObservedObject private var events = NextEvent.shared
     var openSettings: () -> Void = {}
     /// a reading's page (the heart rate, objectives, the match, the weapon)
     var openPage: (Page) -> Void = { _ in }
@@ -54,6 +55,7 @@ struct BondFaceView: View {
                     }
                     .frame(width: w * 0.66)
                     corners(w: w, h: h)
+                    bottom(w: w, h: h)
                 }
                 .frame(width: w, height: h)
             }
@@ -91,7 +93,10 @@ struct BondFaceView: View {
                 ? link.state.mode.title : link.state.stageName
             return name.uppercased() + (link.state.paused ? " · PAUSED" : "")
         }
-        return link.connected ? "GOLDENEYE VR · READY" : "GOLDENEYE VR"
+        // what stands between you and a game, when something does; else the last mission
+        if link.connected { return "GAME READY" }   // a game at its menus is talking to the watch
+        if workout.running { return link.phoneReachable ? "PHONE READY" : "NO PHONE" }   // the relay's way
+        return link.lastMission?.line ?? "GOLDENEYE VR"
     }
 
     private func clock(_ date: Date, h: CGFloat) -> some View {
@@ -150,6 +155,49 @@ struct BondFaceView: View {
                 .position(x: w * 0.65, y: h * 0.8)
         }
         .opacity(dim ? 0.55 : 1)
+    }
+
+    // ---- the bottom: the next calendar event between the arcs' ends, and
+    // outside a game two small readings in the corners under them
+
+    private func bottom(w: CGFloat, h: CGFloat) -> some View {
+        ZStack {
+            if !events.line.isEmpty {
+                Text(events.line)
+                    .font(.system(size: h * 0.042, weight: .medium, design: .monospaced))
+                    .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.45 : 0.75))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .frame(width: w * 0.44)
+                    .position(x: w * 0.5, y: h * 0.915)
+            }
+            if !link.inGame {
+                small(value: "\(workout.standHours)", label: "STAND", h: h)
+                    .position(x: w * 0.14, y: h * 0.915)
+                small(value: stepsText, label: "STEPS", h: h)
+                    .position(x: w * 0.86, y: h * 0.915)
+            }
+        }
+        .opacity(dim ? 0.55 : 1)
+    }
+
+    private var stepsText: String {
+        let n = workout.steps
+        return n >= 10_000 ? String(format: "%.1fK", Double(n) / 1000) : "\(n)"
+    }
+
+    private func small(value: String, label: String, h: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            Text(value)
+                .font(.system(size: h * 0.045, weight: .semibold, design: .rounded).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.85))
+            Text(label)
+                .font(.system(size: h * 0.026, weight: .bold, design: .monospaced))
+                .foregroundStyle(BondPalette.lcd.opacity(0.55))
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
+        .frame(width: h * 0.13)
     }
 
     @ViewBuilder

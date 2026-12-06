@@ -15,6 +15,8 @@ final class CompanionLink: NSObject, ObservableObject {
     @Published private(set) var objectives: [Objective] = []
     @Published private(set) var lastHeard = Date.distantPast
     @Published private(set) var phoneReachable = false
+    /// the mission that ended last: Bond's Watch's line outside a game
+    @Published private(set) var lastMission = LastMission.load()
 
     let settings = WatchSettings.shared
     let workout = WorkoutManager.shared
@@ -64,8 +66,10 @@ final class CompanionLink: NSObject, ObservableObject {
     private func tick() {
         phoneReachable = WCSession.default.isReachable
         if !connected && state.mode != .idle {
+            missionEnded(state)
             state = .idle   // the game stopped talking: back to the watch face's own arcs
         }
+        NextEvent.shared.refresh(force: false)
         // the heart rate every 5 s while it is measured (the reply to each game packet carries it too)
         if workout.heartRate > 0, Date().timeIntervalSince(heartSentAt) > 5 {
             heartSentAt = Date()
@@ -81,12 +85,24 @@ final class CompanionLink: NSObject, ObservableObject {
         switch packet {
         case .state(let s):
             taps(from: state, to: s)
+            if state.mode.inGame && (!s.mode.inGame || s.stage != state.stage) { missionEnded(state) }
             if s != state { state = s }
             if !s.mode.inGame || s.objectivesHash == 0 { if !objectives.isEmpty && !s.mode.inGame { objectives = [] } }
         case .objectives(_, let list):
             if list != objectives { objectives = list }
         }
         saveSnapshot(force: false)
+    }
+
+    /// a mission's last state, kept for the face (multiplayer and spectating are not missions)
+    private func missionEnded(_ last: GameState) {
+        guard last.mode == .solo || last.mode == .coop, !last.stageName.isEmpty else { return }
+        let mission = LastMission(stage: last.stageName, difficulty: last.difficulty, seconds: last.clockSeconds,
+                                  dead: last.dead,
+                                  complete: last.objectiveCount > 0 && last.objectivesDone.nonzeroBitCount >= last.objectiveCount,
+                                  at: Date())
+        lastMission = mission
+        mission.save()
     }
 
     // ---- the taps ----
@@ -262,5 +278,34 @@ enum Page: String, CaseIterable, Identifiable {
         case .match: return "trophy"
         case .heart: return "heart.fill"
         }
+    }
+}
+
+/// The mission that ended last, as Bond's Watch says it: "DAM · AGENT · 0:52",
+/// "FACILITY · K.I.A.", "RUNWAY · 00 · ABORTED" (left before its objectives).
+struct LastMission: Codable, Equatable {
+    var stage: String
+    var difficulty: Int
+    var seconds: Int
+    var dead: Bool
+    var complete: Bool
+    var at: Date
+
+    private static let key = "lastMission"
+    static func load() -> LastMission? {
+        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(LastMission.self, from: data)
+    }
+    func save() {
+        if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data, forKey: Self.key) }
+    }
+
+    var line: String {
+        let name = stage.uppercased()
+        if dead { return name + " · K.I.A." }
+        let level = ["AGENT", "SECRET", "00", "007"]
+        let parts = [name] + (difficulty >= 0 && difficulty < level.count ? [level[difficulty]] : [])
+            + [complete ? clockText(seconds) : "ABORTED"]
+        return parts.joined(separator: " · ")
     }
 }

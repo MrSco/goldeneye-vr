@@ -32,7 +32,9 @@
 		<string>workout-processing</string>
 	</array>
 	<key>NSHealthShareUsageDescription</key>
-	<string>GoldenEye VR shows your heart rate and your Move ring on Bond's watch.</string>
+	<string>GoldenEye VR shows your heart rate, steps and activity rings on Bond's watch.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>GoldenEye VR shows your next event on Bond's watch.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>GoldenEye VR saves each game as a Fitness Gaming workout.</string>
 </dict>

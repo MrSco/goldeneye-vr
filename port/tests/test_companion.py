@@ -74,6 +74,7 @@ fields = {
     'stateBlipCount': 'offsetof(GevrCompanionState, blipCount)',
     'stateBlips': 'offsetof(GevrCompanionState, blips)',
     'stateStageName': 'offsetof(GevrCompanionState, stageName)',
+    'stateDifficulty': 'offsetof(GevrCompanionState, difficulty)',
     'blipSize': 'sizeof(GevrCompanionBlip)',
     'blipsMax': 'GEVR_COMP_BLIPS',
     'stateSize': 'sizeof(GevrCompanionState)',

@@ -101,6 +101,7 @@ typedef struct {
     uint8_t  blipCount;     /* blips[0] is this player */
     GevrCompanionBlip blips[GEVR_COMP_BLIPS];
     char     stageName[GEVR_COMP_NAME];  /* "Dam", "Temple": the game's own (net_match.c), ASCII */
+    uint8_t  difficulty;    /* a mission's: 0 Agent .. 3 007; 0xFF in multiplayer */
 } GevrCompanionState;
 
 typedef struct {
