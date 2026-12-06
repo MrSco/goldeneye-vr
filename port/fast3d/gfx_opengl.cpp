@@ -1109,22 +1109,20 @@ void gfx_opengl_init_multiview() { // VR
     sysLogPrintf(LOG_NOTE, "GL: flat game: single view");
     return;
 #endif
+    // Every two-view shader asks for GL_OVR_multiview2 ("#extension ... : require"),
+    // so only that name counts. A GL that lists GL_OVR_multiview alone failed them
+    // all: a PC GPU in reports #58-#61, "'GL_OVR_multiview2' is not supported" at
+    // the first shader, and before that, desktop GL's strstr took the shorter name
+    // as support. Such a GL gets the emulation below, like one without either.
     bool found = false;
-    if (gl_es) {
-        GLint numExts = 0;
-        glGetIntegerv(GL_NUM_EXTENSIONS, &numExts);
-        for (GLint i = 0; i < numExts; i++) {
-            const char* e = (const char*)glGetStringi(GL_EXTENSIONS, i);
-            if (e && (strcmp(e, "GL_OVR_multiview2") == 0 ||
-                      strcmp(e, "GL_OVR_multiview") == 0)) {
-                found = true;
-                break;
-            }
+    GLint numExts = 0;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &numExts);
+    for (GLint i = 0; i < numExts; i++) {
+        const char* e = (const char*)glGetStringi(GL_EXTENSIONS, i);
+        if (e && strcmp(e, "GL_OVR_multiview2") == 0) {
+            found = true;
+            break;
         }
-    }
-    else {
-        const char* e = (const char*)glGetString(GL_EXTENSIONS);
-        found = e && strstr(e, "GL_OVR_multiview");
     }
 
     if (!found && glad_glTexStorage3D && glad_glFramebufferTextureLayer) {
