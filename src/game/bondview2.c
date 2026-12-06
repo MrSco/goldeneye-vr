@@ -19380,6 +19380,15 @@ static void mp_respawn_handler_internal(s32 forced_pad, f32 forced_theta)
     g_CurrentPlayer->gunammooff = 0;
     g_CurrentPlayer->gunsightmode = 2;
 #ifdef GEVR
+    /* #404: the new life starts clean, as the body is the last life's */
+    {
+        extern void gevrChrClearBloodStains(Model *model);   /* chr.c */
+
+        if (g_CurrentPlayer->prop != NULL && g_CurrentPlayer->prop->type == PROP_TYPE_CHR && g_CurrentPlayer->prop->chr != NULL)
+        {
+            gevrChrClearBloodStains(g_CurrentPlayer->prop->chr->model);
+        }
+    }
     if (netIsActive() && get_cur_playernum() == netGetLocalSlot() &&
         get_mission_state() == MISSION_STATE_6)
     {

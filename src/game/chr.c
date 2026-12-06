@@ -3783,6 +3783,59 @@ after_opcode:
     chrPaintBloodStainVertices(relatedrodata, relatedrwdata, relatedindex, paintval);
 }
 
+#ifdef GEVR
+/*
+ * #404: a respawn reuses the body (mp_respawn_handler_internal moves the same
+ * chr), so the stains chrCreateBloodStain painted into its vertex copies came
+ * back with the next life, the Bean bruises too. Each stained copy gets the
+ * file's own shade alpha back; the copy itself stays, so the vertex store
+ * never grows with the lives.
+ */
+void gevrChrClearBloodStains(Model *model)
+{
+    extern void gevrBeanForgetWounds(Model *model);   /* gevr_bean_wounds.inc.h */
+    ModelNode *root;
+    ModelNode *node;
+    s32 guard = 0;
+
+    if (model == NULL || model->obj == NULL || model->datas == NULL)
+    {
+        return;
+    }
+    gevrBeanForgetWounds(model);
+    root = model->obj->RootNode;
+    for (node = root; node != NULL && guard++ < 4096; )
+    {
+        if ((node->Opcode & 0xff) == MODELNODE_OPCODE_DLCOLLISION && node->Data != NULL)
+        {
+            const ModelRoData_DisplayList_CollisionRecord *ro = &node->Data->DisplayListCollisions;
+            ModelRwData_DisplayList_CollisionRecord *rw =
+                (ModelRwData_DisplayList_CollisionRecord *) modelGetNodeRwData(model, node);
+
+            if (rw != NULL && rw->Vertices != NULL && ro->Vertices != NULL && rw->Vertices != ro->Vertices)
+            {
+                s32 j;
+
+                for (j = 0; j < ro->numVertices; j++)
+                {
+                    rw->Vertices[j].a = ro->Vertices[j].a;
+                }
+            }
+        }
+        if (node->Child != NULL)
+        {
+            node = node->Child;
+            continue;
+        }
+        while (node != NULL && node != root && node->Next == NULL)
+        {
+            node = node->Parent;
+        }
+        node = (node == NULL || node == root) ? NULL : node->Next;
+    }
+}
+#endif
+
 
 /**
  * 
