@@ -109,7 +109,9 @@ struct s_mp_weapon_set mp_weapon_set_remote_m[] =
     INLINE_S_MP_WEAPON_SET(ITEM_WPPK, PROP_CHRWPPK, 3.0, AMMO_9MM, 0x32, 1),
     INLINE_S_MP_WEAPON_SET(ITEM_UZI, PROP_CHRUZI, 1.5, AMMO_9MM, 0x64, 1),
     INLINE_S_MP_WEAPON_SET(ITEM_UZI, PROP_CHRUZI, 1.5, AMMO_9MM, 0x64, 1),
-#ifdef BUGFIX_R0
+/* GEVR: the AR33 lies on the floor as itself, as the JP/PAL revision fixed (#404;
+ * the custom sets and loadouts take this entry's model too, mpPresetEntryForItem) */
+#if defined(BUGFIX_R0) && !defined(GEVR)
     INLINE_S_MP_WEAPON_SET(ITEM_M16, PROP_CHRKALASH, 1.5, AMMO_RIFLE, 0x64, 1),
     INLINE_S_MP_WEAPON_SET(ITEM_M16, PROP_CHRKALASH, 1.5, AMMO_RIFLE, 0x64, 1),
 #else
@@ -141,7 +143,9 @@ struct s_mp_weapon_set mp_weapon_set_timed_m[] =
     INLINE_S_MP_WEAPON_SET(ITEM_WPPK, PROP_CHRWPPK, 3.0, AMMO_9MM, 0x32, 1),
     INLINE_S_MP_WEAPON_SET(ITEM_UZI, PROP_CHRUZI, 1.5, AMMO_9MM, 0x64, 1),
     INLINE_S_MP_WEAPON_SET(ITEM_UZI, PROP_CHRUZI, 1.5, AMMO_9MM, 0x64, 1),
-#ifdef BUGFIX_R0
+/* GEVR: the AR33 lies on the floor as itself, as the JP/PAL revision fixed (#404;
+ * the custom sets and loadouts take this entry's model too, mpPresetEntryForItem) */
+#if defined(BUGFIX_R0) && !defined(GEVR)
     INLINE_S_MP_WEAPON_SET(ITEM_M16, PROP_CHRKALASH, 1.5, AMMO_RIFLE, 0x64, 1),
     INLINE_S_MP_WEAPON_SET(ITEM_M16, PROP_CHRKALASH, 1.5, AMMO_RIFLE, 0x64, 1),
 #else
