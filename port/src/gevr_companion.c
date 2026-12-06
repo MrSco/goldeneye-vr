@@ -270,14 +270,14 @@ void gevrCompanionFrame(void)
     now = SDL_GetTicks();
     if (s_lastGather && now - s_lastGather < COMP_EVERY_MS)
         return;
-    s_lastGather = now;
     memset(&state, 0, sizeof(state));
     memset(&s_gatherObjectives, 0, sizeof(s_gatherObjectives));
     memset(&s_gatherInventory, 0, sizeof(s_gatherInventory));
     memset(&s_gatherBriefing, 0, offsetof(GevrCompanionBriefing, text) + 1);   /* the text is the game's to fill */
     state.watchPage = GEVR_COMP_PAGE_DOWN;
     if (!gevrCompanionGather(&state, &s_gatherObjectives, &s_gatherInventory, &s_gatherBriefing))
-        return;
+        return;   /* the title, or another split-screen view's pass: the slot stays for ours */
+    s_lastGather = now;
     compHeader(&state.h, GEVR_COMP_STATE);
     for (int i = 0; i < COMP_SIDES; i++)
     {
