@@ -186,6 +186,12 @@ struct AmmoBar: View {
     }
 }
 
+/// A 0...1 value as the percent every reading shows, the app's and the
+/// complications' alike (rounded, as watchOS's own battery reading is; the
+/// complications truncated, so 69.9% read 69 beside the app's 70; owner,
+/// 2026-12-06)
+func percent(_ value: Double) -> Int { Int((min(max(value, 0), 9.99) * 100).rounded()) }
+
 /// The game's clock as LCD digits: m:ss, or h:mm:ss past the hour
 func clockText(_ seconds: Int) -> String {
     let s = max(0, seconds)

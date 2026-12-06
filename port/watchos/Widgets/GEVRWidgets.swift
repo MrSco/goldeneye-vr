@@ -26,7 +26,8 @@ struct BondProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<BondEntry>) -> Void) {
-        // the app reloads them when a game starts or ends; the battery every 15 minutes
+        // the app reloads them when a game starts or ends and, while it runs, when
+        // the battery's percent changes; else every 15 minutes
         completion(Timeline(entries: [entry()], policy: .after(.now.addingTimeInterval(15 * 60))))
     }
 
@@ -54,7 +55,7 @@ struct BondCircular: View {
                     Text("KILLS").font(.system(size: 7, weight: .heavy, design: .monospaced))
                 } else {
                     Text("007").font(.system(size: 14, weight: .black, design: .monospaced))
-                    Text("\(Int(snap.rightArc * 100))%").font(.system(size: 9, weight: .semibold, design: .rounded))
+                    Text("\(percent(snap.rightArc))%").font(.system(size: 9, weight: .semibold, design: .rounded))
                 }
             }
         }
@@ -106,7 +107,7 @@ struct BondRectangular: View {
             Gauge(value: min(max(value, 0), 1)) { EmptyView() }
                 .gaugeStyle(.accessoryLinearCapacity)
                 .tint(tint)
-            Text("\(Int(min(value, 9.99) * 100))%").font(.system(size: 9, weight: .semibold).monospacedDigit())
+            Text("\(percent(value))%").font(.system(size: 9, weight: .semibold).monospacedDigit())
                 .frame(width: 30, alignment: .trailing)
         }
     }
@@ -117,9 +118,9 @@ struct BondInline: View {
     let snap: Snapshot
     var body: some View {
         if snap.liveInGame {
-            Text("007 ♥\(Int(snap.health * 100)) ⛨\(Int(snap.armor * 100))")
+            Text("007 ♥\(percent(snap.health)) ⛨\(percent(snap.armor))")
         } else {
-            Text("007 · Move \(Int(snap.move * 100))%")
+            Text("007 · Move \(percent(snap.move))%")
         }
     }
 }

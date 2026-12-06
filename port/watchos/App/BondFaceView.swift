@@ -383,7 +383,7 @@ struct BondFaceView: View {
         let bpm = workout.heartRate > 0 ? workout.heartRate : workout.lastHeartRate
         return bpm > 0 ? "\(bpm)" : "--"
     }
-    private var batteryPercent: Int { Int((max(0, WKInterfaceDevice.current().batteryLevel) * 100).rounded()) }
+    private var batteryPercent: Int { percent(Double(max(0, WKInterfaceDevice.current().batteryLevel))) }
     private var batterySymbol: String {
         let p = batteryPercent
         return p > 87 ? "battery.100" : p > 62 ? "battery.75" : p > 37 ? "battery.50" : p > 12 ? "battery.25" : "battery.0"

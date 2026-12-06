@@ -28,6 +28,7 @@ final class CompanionLink: NSObject, ObservableObject {
     private var lowWarned = false
     private var snapshotSavedAt = Date.distantPast
     private var reloadedMode: GameMode?
+    private var reloadedBattery = -1
     private var heartSentAt = Date.distantPast
 
     /// a game that has said nothing for 3 s is gone (the phone locked, the game quit)
@@ -150,9 +151,15 @@ final class CompanionLink: NSObject, ObservableObject {
         snap.updated = Date()
         snap.save()
         let mode = inGame ? state.mode : GameMode.idle
-        if mode != reloadedMode {
-            // a game starting or ending changes the complications at once; the rest waits for their timeline
+        let battery = percent(snap.battery)
+        if mode != reloadedMode || battery != reloadedBattery {
+            // a game starting or ending changes the complications at once, and so does
+            // the battery's percent while the app runs (it read a 15 minutes' old
+            // percent beside the app's: owner, 2026-12-06); the rest waits for their
+            // timeline. A reload with a workout running or the app in front is free
+            // of WidgetKit's daily budget, and the snapshot is saved every 15 s at most.
             reloadedMode = mode
+            reloadedBattery = battery
             WidgetCenter.shared.reloadAllTimelines()
         }
     }
