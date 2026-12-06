@@ -176,7 +176,8 @@ static void check_campaign(void)
             assert(starts[i].type == INTROTYPE_SPAWN && starts[i].index >= 0 && starts[i].index < 32);
             for (int j = 0; j < i; j++) assert(starts[i].index != starts[j].index);
         }
-        int guns = 0, ammo = 0, armour = 0, token = 0, command = 0;
+        int guns = 0, ammo = 0, armour = 0, token = 0, command = 0, npads = 0;
+        s32 pads_used[64]; int pads_alone[64];
         for (PropDefHeaderRecord *p = g_CurrentSetup.propDefs; p->type != PROPDEF_END;
              p = (void *)((u32 *)p + sizepropdef(p)), command++) {
             if (command == 0) { assert(gevrArenaSkipProp(p)); continue; }
@@ -189,6 +190,18 @@ static void check_campaign(void)
             }
             if (p->type == PROPDEF_AMMO) { assert(((u32 *)p)[0]); ammo++; }
             if (p->type == PROPDEF_ARMOUR) armour++;
+            /* #404: no pickup on a start (each respawn came armed), and the
+             * armour and the briefcase on spots of their own (armour on a
+             * crate gave both) */
+            if (p->type == PROPDEF_COLLECTABLE || p->type == PROPDEF_AMMO || p->type == PROPDEF_ARMOUR) {
+                const s32 pad = ((ObjectRecord *)p)->pad;
+                for (int i = 0; i < 8; i++) assert(pad != starts[i].index);
+                const int alone = p->type == PROPDEF_ARMOUR
+                    || (p->type == PROPDEF_COLLECTABLE && ((WeaponObjRecord *)p)->weaponnum == ITEM_TOKEN);
+                for (int k = 0; k < npads; k++)
+                    if (pads_used[k] == pad) assert(!alone && !pads_alone[k]);
+                pads_used[npads] = pad; pads_alone[npads++] = alone;
+            }
         }
         assert(guns == 16 && ammo == 16 && armour == 2 && token == 1 && command == 38);
         clear_allocations();

@@ -539,12 +539,30 @@ static void arenaObject(ObjectRecord *obj, s32 type, s32 model, s32 pad)
     obj->maxdamage = 1000;
 }
 
+/* The generated Deathmatch's pickups, in the order they take spots: the 16
+ * guns, the 2 body armours and the Flag Tag briefcase first, so on a small
+ * mission only the ammo crates double up, and only on a gun. */
+#define ARENA_STARTS     8
+#define ARENA_ARMOUR_AT  16
+#define ARENA_TOKEN_AT   18
+#define ARENA_CRATES_AT  19
+#define ARENA_ITEMS      35
+
+/* Item k's pad: never a start while the mission has a spot past them. */
+static s32 arenaItemPad(const s32 *picks, s32 np, s32 k)
+{
+    return np > ARENA_STARTS ? picks[ARENA_STARTS + k % (np - ARENA_STARTS)] : picks[k % np];
+}
+
 static void arenaDeathmatchSetup(void)
 {
     s32 candidates[128], count = gevrArenaPads(candidates, 128);
     if (!count) sysFatalError("arena: campaign has no spawn pads");
-    /* Farthest-point sampling spreads spawns and equipment over the mission. */
-    s32 picks[32], np = count < 32 ? count : 32;
+    /* Farthest-point sampling spreads spawns and equipment over the mission:
+     * the 8 starts first, then each pickup on a spot of its own (#404: a gun on
+     * every start armed each respawn, and armour on a crate made it give both).
+     * Only a mission with fewer spots than pickups shares them, starts never. */
+    s32 picks[ARENA_STARTS + ARENA_ITEMS], np = count < ARENA_STARTS + ARENA_ITEMS ? count : ARENA_STARTS + ARENA_ITEMS;
     picks[0] = candidates[0];
     for (s32 n = 1; n < np; n++) {
         f32 best = -1;
@@ -585,23 +603,23 @@ static void arenaDeathmatchSetup(void)
      * built aligned and copied in (PR #224; UBSan over the decomp's setups). */
     for (s32 i = 0; i < 16; i++) {
         WeaponObjRecord gun = {0};
-        arenaObject((ObjectRecord *)&gun, PROPDEF_COLLECTABLE, PROP_CHRWPPK, picks[i % np]);
+        arenaObject((ObjectRecord *)&gun, PROPDEF_COLLECTABLE, PROP_CHRWPPK, arenaItemPad(picks, np, i));
         gun.weaponnum = (s8)(0xf0 + i % 8); /* retail selected-weapon-set slots */
         memcpy(cursor, &gun, sizeof(gun)); cursor += sizeof(gun);
         MultiAmmoCrateRecord ammo = {0};
-        arenaObject((ObjectRecord *)&ammo, PROPDEF_AMMO, PROP_AMMO_CRATE5, picks[(i + 16) % np]);
+        arenaObject((ObjectRecord *)&ammo, PROPDEF_AMMO, PROP_AMMO_CRATE5, arenaItemPad(picks, np, ARENA_CRATES_AT + i));
         for (s32 a = 0; a < AMMOTYPE_GLOBAL_MAX; a++) ammo.slots[a].modelnum = 0xffff;
         memcpy(cursor, &ammo, sizeof(ammo)); cursor += sizeof(ammo);
     }
     for (s32 i = 0; i < 2; i++) {
         BodyArmourRecord armour = {0};
-        arenaObject((ObjectRecord *)&armour, PROPDEF_ARMOUR, PROP_BODYARMOUR, picks[(i + 24) % np]);
+        arenaObject((ObjectRecord *)&armour, PROPDEF_ARMOUR, PROP_BODYARMOUR, arenaItemPad(picks, np, ARENA_ARMOUR_AT + i));
         /* prop.c converts the cartridge's fixed-point word at load. */
         u32 amount = 65535; memcpy(&armour.initialamount, &amount, sizeof(amount));
         memcpy(cursor, &armour, sizeof(armour)); cursor += sizeof(armour);
     }
     WeaponObjRecord token = {0};
-    arenaObject((ObjectRecord *)&token, PROPDEF_COLLECTABLE, PROP_CHRBRIEFCASE, picks[(np - 1)]);
+    arenaObject((ObjectRecord *)&token, PROPDEF_COLLECTABLE, PROP_CHRBRIEFCASE, arenaItemPad(picks, np, ARENA_TOKEN_AT));
     token.weaponnum = ITEM_TOKEN; /* weaponAssignToHome loads it only for Flag Tag */
     memcpy(cursor, &token, sizeof(token)); cursor += sizeof(token);
     PropDefHeaderRecord last = {0};
