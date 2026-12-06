@@ -1,0 +1,342 @@
+// The watch's side of the companion (docs/apple-watch.md): the game's packets
+// from the iPhone (its own game, or a Quest/PC/TV's through the phone's relay),
+// the taps on the wrist, and the answers back (heart rate, the Action Button).
+import Foundation
+import SwiftUI
+import WatchConnectivity
+import WatchKit
+import WidgetKit
+
+@MainActor
+final class CompanionLink: NSObject, ObservableObject {
+    static let shared = CompanionLink()
+
+    @Published private(set) var state = GameState.idle
+    @Published private(set) var objectives: [Objective] = []
+    @Published private(set) var lastHeard = Date.distantPast
+    @Published private(set) var phoneReachable = false
+    /// the mission that ended last: Bond's Watch's line outside a game
+    @Published private(set) var lastMission = LastMission.load()
+
+    let settings = WatchSettings.shared
+    let workout = WorkoutManager.shared
+
+    private var commandSeq: UInt8 = 0
+    private var command: UInt8 = 0
+    private var seq: UInt16 = 0
+    private var lastHitTap = Date.distantPast
+    private var lowWarned = false
+    private var snapshotSavedAt = Date.distantPast
+    private var reloadedMode: GameMode?
+    private var heartSentAt = Date.distantPast
+
+    /// a game that has said nothing for 3 s is gone (the phone locked, the game quit)
+    var connected: Bool { Date().timeIntervalSince(lastHeard) < 3 }
+    var inGame: Bool { connected && state.mode.inGame }
+
+    func start() {
+        guard WCSession.isSupported() else { return }
+        WCSession.default.delegate = self
+        WCSession.default.activate()
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+    }
+
+    /// the Action Button (or the Watch button on the page): the in-game watch
+    func pressWatchButton() {
+        commandSeq &+= 1
+        command = 1   // GEVR_COMP_CMD_WATCH
+        WKInterfaceDevice.current().play(.click)
+        send()
+    }
+
+    /// to the phone: the heart rate and the newest press
+    private func answer() -> Data {
+        seq &+= 1
+        return Packet.fromWatch(heartRate: workout.heartRate, commandSeq: commandSeq, command: command, seq: seq)
+    }
+
+    private func send() {
+        let session = WCSession.default
+        guard session.activationState == .activated, session.isReachable else { return }
+        session.sendMessageData(answer(), replyHandler: nil, errorHandler: nil)
+    }
+
+    private func tick() {
+        phoneReachable = WCSession.default.isReachable
+        if !connected && state.mode != .idle {
+            missionEnded(state)
+            state = .idle   // the game stopped talking: back to the watch face's own arcs
+        }
+        NextEvent.shared.refresh(force: false)
+        // the heart rate every 5 s while it is measured (the reply to each game packet carries it too)
+        if workout.heartRate > 0, Date().timeIntervalSince(heartSentAt) > 5 {
+            heartSentAt = Date()
+            send()
+        }
+        workout.gameTick(inGame: inGame)
+        saveSnapshot(force: false)
+    }
+
+    fileprivate func received(_ data: Data) {
+        guard let packet = Packet.decode(data) else { return }
+        lastHeard = Date()
+        switch packet {
+        case .state(let s):
+            taps(from: state, to: s)
+            if state.mode.inGame && (!s.mode.inGame || s.stage != state.stage) { missionEnded(state) }
+            if s != state { state = s }
+            if !s.mode.inGame || s.objectivesHash == 0 { if !objectives.isEmpty && !s.mode.inGame { objectives = [] } }
+        case .objectives(_, let list):
+            if list != objectives { objectives = list }
+        }
+        saveSnapshot(force: false)
+    }
+
+    /// a mission's last state, kept for the face (multiplayer and spectating are not missions)
+    private func missionEnded(_ last: GameState) {
+        guard last.mode == .solo || last.mode == .coop, !last.stageName.isEmpty else { return }
+        let mission = LastMission(stage: last.stageName, difficulty: last.difficulty, seconds: last.clockSeconds,
+                                  dead: last.dead,
+                                  complete: last.objectiveCount > 0 && last.objectivesDone.nonzeroBitCount >= last.objectiveCount,
+                                  at: Date())
+        lastMission = mission
+        mission.save()
+    }
+
+    // ---- the taps ----
+
+    private func taps(from old: GameState, to new: GameState) {
+        let device = WKInterfaceDevice.current()
+        guard old.mode == new.mode || old.mode == .idle else { return }   // a new game's counters start anew
+        if settings.tapDeath, new.deathEvents != old.deathEvents, old.mode != .idle {
+            device.play(.failure)
+            return
+        }
+        if settings.tapKill, new.killEvents != old.killEvents, old.mode != .idle {
+            device.play(.success)
+        }
+        if settings.tapHit, new.hits != old.hits, old.mode != .idle,
+           Date().timeIntervalSince(lastHitTap) > 0.5 {   // hits closer than that are one tap
+            lastHitTap = Date()
+            device.play(.directionDown)
+        }
+        let low = !new.dead && new.health > 0 && new.health < 0.25
+        if settings.tapLowHealth, low, !lowWarned {
+            device.play(.retry)
+        }
+        lowWarned = low
+    }
+
+    // ---- the complications ----
+
+    func saveSnapshot(force: Bool) {
+        guard force || Date().timeIntervalSince(snapshotSavedAt) > 15 || reloadedMode != (inGame ? state.mode : .idle) else { return }
+        snapshotSavedAt = Date()
+        var snap = Snapshot.load()
+        snap.inGame = inGame
+        snap.modeTitle = inGame ? state.mode.title : "Standby"
+        if inGame {
+            snap.health = state.health
+            snap.armor = state.armor
+            snap.kills = state.kills
+            snap.weapon = state.hands.first?.weapon ?? ""
+            snap.ammo = state.hands.first.map(ammoText) ?? ""
+        }
+        snap.move = workout.moveProgress
+        snap.battery = Double(max(0, WKInterfaceDevice.current().batteryLevel))
+        snap.heartRate = workout.heartRate
+        snap.updated = Date()
+        snap.save()
+        let mode = inGame ? state.mode : GameMode.idle
+        if mode != reloadedMode {
+            // a game starting or ending changes the complications at once; the rest waits for their timeline
+            reloadedMode = mode
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+}
+
+func ammoText(_ hand: Hand) -> String {
+    switch (hand.magazine, hand.spare) {
+    case let (m?, s?): return "\(m) / \(s)"
+    case let (nil, s?): return "\(s)"
+    default: return ""
+    }
+}
+
+extension CompanionLink: WCSessionDelegate {
+    nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
+        Task { @MainActor in self.phoneReachable = session.isReachable }
+    }
+
+    nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
+        Task { @MainActor in self.phoneReachable = session.isReachable }
+    }
+
+    nonisolated func session(_ session: WCSession, didReceiveMessageData messageData: Data) {
+        Task { @MainActor in self.received(messageData) }
+    }
+
+    /// the phone's packets ask for an answer: the heart rate and the newest press ride back on it
+    nonisolated func session(_ session: WCSession, didReceiveMessageData messageData: Data, replyHandler: @escaping (Data) -> Void) {
+        Task { @MainActor in
+            self.received(messageData)
+            replyHandler(self.answer())
+        }
+    }
+}
+
+/// What the player picked on the Settings page (kept on the watch, in UserDefaults).
+@MainActor
+final class WatchSettings: ObservableObject {
+    static let shared = WatchSettings()
+    private static let store = UserDefaults.standard
+
+    @Published var pageOrder: String { didSet { Self.store.set(pageOrder, forKey: "pageOrder") } }
+    @Published var pagesOff: String { didSet { Self.store.set(pagesOff, forKey: "pagesOff") } }
+    @Published var fitPages: Bool { didSet { Self.store.set(fitPages, forKey: "fitPages") } }     // hide the pages a mode has nothing for
+    @Published var tapHit: Bool { didSet { Self.store.set(tapHit, forKey: "tapHit") } }
+    @Published var tapLowHealth: Bool { didSet { Self.store.set(tapLowHealth, forKey: "tapLowHealth") } }
+    @Published var tapKill: Bool { didSet { Self.store.set(tapKill, forKey: "tapKill") } }
+    @Published var tapDeath: Bool { didSet { Self.store.set(tapDeath, forKey: "tapDeath") } }
+    @Published var autoWorkout: Bool { didSet { Self.store.set(autoWorkout, forKey: "autoWorkout") } }  // a game starts the workout
+    /// Bond's Watch's picks: "<slot>.standby" / "<slot>.game" -> a Reading, "line.*" -> a FaceLine,
+    /// "header.*" -> a FaceHeader;
+    /// a slot left out shows its default
+    @Published var face: [String: String] { didSet { Self.store.set(face, forKey: "face") } }
+    @Published var faceBackground: FaceBackground {
+        didSet { Self.store.set(faceBackground.rawValue, forKey: "faceBackground") }
+    }
+
+    private init() {
+        let s = Self.store
+        s.register(defaults: ["pageOrder": Page.allCases.map(\.rawValue).joined(separator: ","), "pagesOff": "",
+                              "fitPages": true, "tapHit": true, "tapLowHealth": true, "tapKill": true,
+                              "tapDeath": true, "autoWorkout": true])
+        pageOrder = s.string(forKey: "pageOrder") ?? ""
+        pagesOff = s.string(forKey: "pagesOff") ?? ""
+        fitPages = s.bool(forKey: "fitPages")
+        tapHit = s.bool(forKey: "tapHit")
+        tapLowHealth = s.bool(forKey: "tapLowHealth")
+        tapKill = s.bool(forKey: "tapKill")
+        tapDeath = s.bool(forKey: "tapDeath")
+        autoWorkout = s.bool(forKey: "autoWorkout")
+        face = s.dictionary(forKey: "face") as? [String: String] ?? [:]
+        faceBackground = s.string(forKey: "faceBackground").flatMap(FaceBackground.init(rawValue:)) ?? .black
+    }
+
+    private static func faceKey(_ name: String, _ inGame: Bool) -> String { name + (inGame ? ".game" : ".standby") }
+
+    func reading(_ slot: FaceSlot, inGame: Bool) -> Reading {
+        face[Self.faceKey(slot.rawValue, inGame)].flatMap(Reading.init(rawValue:))
+            ?? (inGame ? slot.defaults.game : slot.defaults.standby)
+    }
+
+    func setReading(_ slot: FaceSlot, inGame: Bool, _ r: Reading) { face[Self.faceKey(slot.rawValue, inGame)] = r.rawValue }
+
+    /// Bond's Watch's background
+    var faceFill: AnyShapeStyle {
+        faceBackground == .black ? AnyShapeStyle(Color.black) : AnyShapeStyle(BondPalette.bezel.gradient)
+    }
+
+    func line(inGame: Bool) -> FaceLine { face[Self.faceKey("line", inGame)].flatMap(FaceLine.init(rawValue:)) ?? .event }
+
+    func setLine(inGame: Bool, _ l: FaceLine) { face[Self.faceKey("line", inGame)] = l.rawValue }
+
+    func header(inGame: Bool) -> FaceHeader { face[Self.faceKey("header", inGame)].flatMap(FaceHeader.init(rawValue:)) ?? .status }
+
+    func setHeader(inGame: Bool, _ h: FaceHeader) { face[Self.faceKey("header", inGame)] = h.rawValue }
+
+    var order: [Page] {
+        var list = pageOrder.split(separator: ",").compactMap { Page(rawValue: String($0)) }
+        for p in Page.allCases where !list.contains(p) { list.append(p) }   // a page a newer app added
+        return list
+    }
+
+    func isOn(_ p: Page) -> Bool { !pagesOff.split(separator: ",").contains(Substring(p.rawValue)) }
+
+    func setOn(_ p: Page, _ on: Bool) {
+        var off = Set(pagesOff.split(separator: ",").map(String.init))
+        if on { off.remove(p.rawValue) } else { off.insert(p.rawValue) }
+        pagesOff = off.sorted().joined(separator: ",")
+    }
+
+    func move(_ p: Page, by step: Int) {
+        var list = order
+        guard let i = list.firstIndex(of: p) else { return }
+        let j = min(max(i + step, 0), list.count - 1)
+        list.swapAt(i, j)
+        pageOrder = list.map(\.rawValue).joined(separator: ",")
+    }
+
+    /// the pages to show now: the player's, in their order, less those this mode has nothing for
+    func pages(for mode: GameMode, connected: Bool) -> [Page] {
+        order.filter { p in
+            guard isOn(p) || p == .bond else { return false }   // the watch face is always there
+            guard fitPages, connected else { return true }
+            switch p {
+            case .radar: return mode == .multiplayer
+            case .objectives: return mode == .solo || mode == .coop
+            case .match: return mode == .multiplayer
+            case .weapon: return mode != .spectating && mode != .idle
+            default: return true
+            }
+        }
+    }
+}
+
+enum Page: String, CaseIterable, Identifiable {
+    case bond, radar, weapon, objectives, match, heart
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .bond: return "Bond's Watch"
+        case .radar: return "Radar"
+        case .weapon: return "Weapon"
+        case .objectives: return "Objectives"
+        case .match: return "Match"
+        case .heart: return "Heart Rate"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .bond: return "applewatch"
+        case .radar: return "dot.radiowaves.left.and.right"
+        case .weapon: return "scope"
+        case .objectives: return "checklist"
+        case .match: return "trophy"
+        case .heart: return "heart.fill"
+        }
+    }
+}
+
+/// The mission that ended last, as Bond's Watch says it: "DAM · AGENT · 0:52",
+/// "FACILITY · K.I.A.", "RUNWAY · 00 · ABORTED" (left before its objectives).
+struct LastMission: Codable, Equatable {
+    var stage: String
+    var difficulty: Int
+    var seconds: Int
+    var dead: Bool
+    var complete: Bool
+    var at: Date
+
+    private static let key = "lastMission"
+    static func load() -> LastMission? {
+        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(LastMission.self, from: data)
+    }
+    func save() {
+        if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data, forKey: Self.key) }
+    }
+
+    var line: String {
+        let name = stage.uppercased()
+        if dead { return name + " · K.I.A." }
+        let level = ["AGENT", "SECRET", "00", "007"]
+        let parts = [name] + (difficulty >= 0 && difficulty < level.count ? [level[difficulty]] : [])
+            + [complete ? clockText(seconds) : "ABORTED"]
+        return parts.joined(separator: " · ")
+    }
+}

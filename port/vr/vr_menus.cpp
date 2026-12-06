@@ -123,6 +123,7 @@ void flatLauncherFeedInput(ImGuiIO &io);
 #include "gevr_add_friend_ui.h"                      // the roster's Add friend, as the ghost boards'
 #include "vr_ghosts.h"
 #include "gevr_livesplit.h"
+#include "gevr_companion.h"
 #include "gevr_friends_ui.h"
 
 extern "C" {
@@ -3679,6 +3680,29 @@ static void gevrOptionsPage(int tab, int sub, Uint32 now, const ImVec4 &gold, co
                 ImGui::AlignTextToFramePadding();
                 ImGui::PushStyleColor(ImGuiCol_Text, gevrLiveSplitConnected() ? good : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
                 gevrLauncherStatus(gevrLiveSplitStatus());
+                ImGui::PopStyleColor();
+            }
+        }
+        // the Apple Watch app (port/src/gevr_companion.c, docs/apple-watch.md): this
+        // HUD to the watch, through the iPhone app on the network unless this is the
+        // iPhone. Straight under LiveSplit, no spacing: the page is full (test_options_fit)
+        {
+            bool watch = VrWatchCompanion != 0;
+            if (ImGui::Checkbox("Apple Watch", &watch)) {
+                VrWatchCompanion = watch ? 1 : 0;
+                vrSettingsSave();
+            }
+            if (ImGui::IsItemHovered())
+                gevrTooltip("Health, armor, the radar, ammo and objectives on the GoldenEye VR app on your Apple "
+                            "Watch, which taps your wrist when you are hit. Away from the iPhone, open the GoldenEye "
+                            "VR app on the iPhone on this network once; the watch's workout keeps it going.");
+            if (VrWatchCompanion) {
+                const char *status = gevrCompanionStatus();
+                ImGui::SameLine();
+                ImGui::AlignTextToFramePadding();
+                ImGui::PushStyleColor(ImGuiCol_Text, std::strncmp(status, "Looking", 7) != 0 && status[0]
+                                                         ? good : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                gevrLauncherStatus(status);
                 ImGui::PopStyleColor();
             }
         }

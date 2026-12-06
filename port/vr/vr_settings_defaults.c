@@ -198,6 +198,15 @@ int VrGhostRace = 0;
  * (a headset needs the PC's). */
 int VrLiveSplit = 0;
 char VrLiveSplitHost[64] = "";
+/* The watch companion (port/src/gevr_companion.c, docs/apple-watch.md): health,
+ * armor, radar, ammo and objectives to the GoldenEye VR app on an Apple Watch.
+ * An iPhone talks to its own watch; everything else finds the iPhone app on
+ * the LAN, so it is off there until asked for. */
+#if defined(GEVR_IOS) && !defined(GEVR_TVOS) && !defined(GEVR_VISIONOS)
+int VrWatchCompanion = 1;
+#else
+int VrWatchCompanion = 0;
+#endif
 /* The headset's display, as vr_openxr.cpp last read it (once a second): the actual
  * refresh rate and whether SpaceWarp is drawing; 0 in a flat game. For the debrief's
  * stamp (gevr_speedrun.c). */

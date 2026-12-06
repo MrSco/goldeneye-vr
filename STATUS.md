@@ -86,6 +86,18 @@ button 9f4f077 are ready outside the repo).
 The lobby service needs goldeneyevr.com branch t3/lobby-spectators-scenario
 deployed at release. Next: the owner's test of the whole batch.
 
+**Apple Watch companion:** t3/apple-watch-game-companion, on top of the batch
+(unpushed; docs/apple-watch.md): the HUD on a watch app inside the iOS app,
+Bond's Watch page, complications, taps, the Action Button for the in-game
+watch, a workout that keeps the phone's LAN relay up for a Quest/PC/TV game.
+Works on the simulators (iPhone direct; PC and Quest through the relay) and
+on the owner's iPhone + Ultra (iPhone direct; PC through a locked phone's
+background relay). Bond's Watch hides watchOS's clock with SwiftUI's private
+`_statusBarHidden` (owner's call, App Review risk) and its eight readings are
+picked in Settings. Left: the new face, pause and reading taps on the Ultra,
+the Quest on the real relay, the Action Button by hand, the TestFlight
+profiles for the two watch ids.
+
 **Not headset-verified in 0.5.34:** the VR spectator's beam, statue hold and
 arms (the arm has one open pose, no grip curl; Bean's HD arm may keep the
 watch on the mirrored arm); spectator sound (unit-tested only); Curve to 180

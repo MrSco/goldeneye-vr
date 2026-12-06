@@ -8,6 +8,7 @@
 #include "gevr_scope.h"
 #include "gevr_gexweapon.h"
 #include "gevr_bodyslot.h"
+#include "gevr_companion.h"   /* the Apple Watch's Action Button (inputCompanionStart) */
 #endif
 #include "gevr_spectator.h"
 #include <string.h>
@@ -357,6 +358,26 @@ int s_gevrPanel;
 static int s_gevrPanelPaused;   /* it opened the watch to pause a solo mission */
 static u32 s_gevrStartUntil;    /* a START pulse until then (a Menu tap, or the panel's pause) */
 int gevrPanelIsOpen(void) { return s_gevrPanel; }
+/* The Apple Watch's Action Button (gevr_companion.c, docs/apple-watch.md):
+ * the in-game watch, as a Menu tap opens it, and the next press closes it;
+ * never in a cutscene, where START would skip it. The controls lock covers
+ * both a cutscene and the watch held up (bondview2.c), so a paused game
+ * (gevr_companion_game.c) lets the press through. */
+static void inputCompanionStart(u32 t)
+{
+    extern s32 lvlGetControlsLockedFlag(void);
+    extern int gevrCompanionGamePaused(void);
+    if (gevrCompanionTakeCommand() != GEVR_COMP_CMD_WATCH)
+        return;
+    const s32 locked = lvlGetControlsLockedFlag();
+    const int paused = gevrCompanionGamePaused();
+    const int take = bossGetStageNum() != LEVELID_TITLE && (!locked || paused);
+    /* the game's log on every platform (the phone's too, for a press that seems lost) */
+    sysLogPrintf(LOG_NOTE, "watch: press %s (controls locked %d, paused %d, watch %d)", take ? "-> START" : "refused",
+                 (int)locked, paused, g_CurrentPlayer ? (int)g_CurrentPlayer->watch_animation_state : -1);
+    if (take)
+        s_gevrStartUntil = t + 100;
+}
 void gevrPanelClose(void) { s_gevrPanel = 0; }
 extern int gevrTexpackToggle(void);        /* gfx_pc.cpp: 1 on now, 0 off now, -1 no pack */
 extern int gevrTexpackState(void);         /* gfx_pc.cpp: 1 on, 0 off, -1 no pack */
@@ -3105,6 +3126,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 npad->button = 0;
                 npad->stick_x = npad->stick_y = 0;
             }
+            inputCompanionStart(t);
             if (t < s_gevrStartUntil) npad->button |= START_BUTTON;
         }
     } else if ((isLocalOnline && localSeat >= 1 && devSlot >= 0 && devSlot < INPUT_MAX_CONTROLLERS)
@@ -3802,6 +3824,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 if (downat && !consumed) s_gevrStartUntil = t + 100;
                 downat = 0;
             }
+            inputCompanionStart(t);
             if (t < s_gevrStartUntil) npad->button |= START_BUTTON;
         }
         const bool rightGrip = get_button_state(1, "grip");
