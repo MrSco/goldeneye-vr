@@ -49,6 +49,14 @@ for its item 3 (guards going braindead with players far apart, not reproduced).
 
 **Next numbers:** versionCode 148, TestFlight iOS 158 / visionOS 33 / tvOS 20.
 
+**This batch's release, beyond the README order:** the Quest 1 APK
+GoldenEyeVR-$VER-quest1.apk (win_release.sh builds it; keep the name, the
+updaters read its -quest1.apk suffix; four APKs, 10 files); deploy the lobby
+service (goldeneyevr.com t3/lobby-spectators-scenario); after the GitHub
+release, deploy goldeneyevr.com 9f4f077 (the Quest 1 button) and redeploy the
+play page (protocol bump); close as MrSco, naming the release: reports #58
+(06fa5cd5), main #403 (e2efdf0b) and #400 (TND64 hooks).
+
 **Batch in progress:** t3/mobile-safari-touch-support (unpushed; plan and
 decisions in docs/in-game-launcher.md): Safari, web touch, the launcher in the
 game's menus, Practice, Gun Game, Oddjob Hats, Catch Oddjob, Capture the
