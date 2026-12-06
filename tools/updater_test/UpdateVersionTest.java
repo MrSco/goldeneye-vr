@@ -50,6 +50,14 @@ public class UpdateVersionTest {
     eq(UpdateVersion.apkDevice("GoldenEyeVR-0.5.16-android.apk"), "android", "phone release name");
     eq(UpdateVersion.isPreferredApk("GoldenEyeVR-0.5.16-frame.apk"), false, "older Quest updaters keep the Quest's");
     eq(UpdateVersion.isPreferredApk("GoldenEyeVR-0.5.16-android.apk"), false, "older Quest updaters keep the Quest's (phone)");
+    // the Quest 1's (issue #403): its own APK, never the Quest's, and never taken by a Quest
+    eq(UpdateVersion.apkDevice("GoldenEyeVR-0.6.0-quest1.apk"), "quest1", "Quest 1 release name");
+    eq(UpdateVersion.apkDevice("GoldenEyeVR-0.6.0-test.2-Quest1.APK"), "quest1", "Quest 1 APK, any case");
+    eq(UpdateVersion.deviceForFlavor("quest1"), "quest1", "quest1 flavor");
+    eq(UpdateVersion.isApkFor("GoldenEyeVR-0.6.0-quest1.apk", "quest"), false, "Quest skips the Quest 1's");
+    eq(UpdateVersion.isApkFor("GoldenEye-VR-v0.6.0.apk", "quest1"), false, "Quest 1 skips the Quest's");
+    eq(UpdateVersion.isApkFor("GoldenEyeVR-0.6.0-quest1.apk", "quest1"), true, "Quest 1 takes its own");
+    eq(UpdateVersion.isPreferredApk("GoldenEyeVR-0.6.0-quest1.apk"), false, "older Quest updaters keep the Quest's (Quest 1)");
     System.out.println(runs + " checks, " + fails + " failed");
     System.exit(fails == 0 ? 0 : 1);
   }

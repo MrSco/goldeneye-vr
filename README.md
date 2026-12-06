@@ -275,6 +275,11 @@ ROM, as on the Quest.
   - **Android phones and tablets:** `GoldenEyeVR-X.Y.Z-android.apk` (Android 7 or newer,
     64-bit): touch controls, gyro aim or a gamepad. Hold the on-screen START for the panel.
   - **Steam Frame:** `GoldenEyeVR-X.Y.Z-frame.apk`, the Quest's game for the Frame.
+  - **Quest 1 (unsupported):** `GoldenEyeVR-X.Y.Z-quest1.apk`, the Quest's game for the
+    first Quest, whose system update stopped before the Quest 3 (the Quest's APK closes at
+    once there). A player ran the launcher and levels on one, but it has less power than the
+    Quest 2 and isn't tested here, so it may not hold its frame rate. Bugs that happen only on it
+    may not be fixed. It updates itself to the next Quest 1 APK.
   - **iPhone and iPad:** `GoldenEyeVR-X.Y.Z-ios.ipa`, unsigned: install it with
     [SideStore](https://sidestore.io/).
 - **Crossplay:** flat players (mouse, pad, touch) can join VR players. A host can tick

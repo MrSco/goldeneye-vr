@@ -95,12 +95,13 @@ android {
         }
     }
 
-    // Three APKs from one tree (docs/mobile-platforms.md): the Quest's, the
+    // Four APKs from one tree (docs/mobile-platforms.md): the Quest's, the
     // phone/tablet one (flat, touch and pads, no OpenXR; GEVR_MOBILE in
-    // CMakeLists.txt) and the Steam Frame's (the Quest's game with Khronos's
-    // OpenXR loader, GEVR_FRAME; docs/pc-platforms.md "Steam Frame").
-    // assembleQuestRelease / assembleMobileRelease / assembleFrameRelease; the
-    // APKs land in outputs/apk/<flavor>/<type>/.
+    // CMakeLists.txt), the Steam Frame's (the Quest's game with Khronos's
+    // OpenXR loader, GEVR_FRAME; docs/pc-platforms.md "Steam Frame") and the
+    // Quest 1's (the Quest's game, unsupported; src/quest1/AndroidManifest.xml).
+    // assembleQuestRelease / assembleMobileRelease / assembleFrameRelease /
+    // assembleQuest1Release; the APKs land in outputs/apk/<flavor>/<type>/.
     flavorDimensions 'device'
     productFlavors {
         quest {
@@ -123,6 +124,12 @@ android {
                     arguments "-DGEVR_FRAME=ON"
                 }
             }
+        }
+        // The Quest 1 (issue #403): the Quest's game and package, with only the
+        // device list its frozen runtime knows (it aborts on a newer name). Its
+        // own updates: GoldenEyeVR-X.Y.Z-quest1.apk (UpdateVersion.apkDevice).
+        quest1 {
+            dimension 'device'
         }
     }
 
@@ -152,6 +159,9 @@ android {
         }
         quest {
             jniLibs.srcDirs = ['../../OpenXR/Libs/Android']   // Meta's OpenXR loader: the Quest's only
+        }
+        quest1 {
+            jniLibs.srcDirs = ['../../OpenXR/Libs/Android']   // the Quest 1 too
         }
     }
 }

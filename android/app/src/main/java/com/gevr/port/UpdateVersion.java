@@ -95,14 +95,17 @@ final class UpdateVersion {
     /**
      * Which build an APK asset is for, from the end of its name: the Steam
      * Frame's "GoldenEyeVR-X.Y.Z-frame.apk", the phone/tablet one's
-     * "GoldenEyeVR-X.Y.Z-android.apk", the Quest's anything else (as every
-     * release before). Those two must not start "GoldenEye-VR": an older
-     * Quest updater takes the first APK of that name (isPreferredApk).
+     * "GoldenEyeVR-X.Y.Z-android.apk", the Quest 1's
+     * "GoldenEyeVR-X.Y.Z-quest1.apk", the Quest's anything else (as every
+     * release before). Those must not start "GoldenEye-VR": an older Quest
+     * updater takes the first APK of that name (isPreferredApk), and one
+     * without this check takes the Quest 1's only until it meets the Quest's.
      */
     static String apkDevice(String name) {
         String n = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
         if (n.endsWith("-frame.apk")) return "frame";
         if (n.endsWith("-android.apk")) return "android";
+        if (n.endsWith("-quest1.apk")) return "quest1";
         return "quest";
     }
 
@@ -110,6 +113,7 @@ final class UpdateVersion {
     static String deviceForFlavor(String flavor) {
         if ("frame".equals(flavor)) return "frame";
         if ("mobile".equals(flavor)) return "android";
+        if ("quest1".equals(flavor)) return "quest1";
         return "quest";
     }
 
