@@ -45,7 +45,8 @@ are checked for every run): --level and --difficulty pick the mission.
               the host is through
   outro       a mission's ending scene (--at: the host's warp to where it is set
               off, "pad N" or "x y z degrees"; the objectives count as done):
-              both screens shot, the client's press ends it for both
+              both screens shot, it fades back in on the host and ends the
+              mission for both on its own (#404); else the client's press ends it
   pickup      the client knocks each of three guns and steps onto it as its copy
               flies, slides or lies: it takes it (#380), and the refusals
               logged near a gun are only the expected ones
@@ -1046,12 +1047,32 @@ def main():
         hosts = host.findall(r'coop: host view: .*', mark['host'])
         for v in hosts[-2:]:
             log('  host: ' + v.group(0))
-        since = {c.name: len(c.lines) for c in copies}
-        client.press('b', every=0)
-        wait('the client\'s press ends the scene on the host',
-             lambda: host.find(r'player 1 ends the scene: the screen fades out', since['host']), 10)
-        wait('both leave the mission', lambda: all(c.find(r'stage: switching to', since[c.name]) for c in copies), 30)
-        scheck('7. the client\'s press ends the ending scene for both', True)
+        # #404: Bond's own outro list fades back in (Dam, Surface 1, Bunker 1, Depot, Streets,
+        # Bunker 2) and ends the stage, as solo plays it; before the fix his body stayed
+        # hidden from chr_hide_all, the list never ran, and both screens stayed black for a press
+        def lit():
+            # once the ending camera is on (camera mode 7, CAMERAMODE_POSEND) and has faded to
+            # black, it comes back below 0.1
+            views = [(int(m.group(1)), float(m.group(2))) for m in
+                     host.findall(r'coop: host view: camera mode (\d+), fade ([\d.]+)', mark['host'])]
+            ending = [f for (mode, f) in views if mode == 7]
+            dark = next((k for k, f in enumerate(ending) if f > 0.9), None)
+            return dark is not None and any(f < 0.1 for f in ending[dark:])
+
+        end = time.time() + 45
+        while time.time() < end and not all(c.find(r'stage: switching to', mark[c.name]) for c in copies):
+            pause(0.5)
+        ended = all(c.find(r'stage: switching to', mark[c.name]) for c in copies)
+        for v in host.findall(r'coop: host view: .*', mark['host'])[-4:]:
+            log('  host: ' + v.group(0))
+        scheck('7. the ending scene fades back in on the host', lit())
+        scheck('7. the ending scene ends the mission on its own, for both', ended)
+        if not ended:   # free the run: the client's press still ends it (#379)
+            since = {c.name: len(c.lines) for c in copies}
+            client.press('b', every=0)
+            wait('the client\'s press ends the scene on the host',
+                 lambda: host.find(r'player 1 ends the scene: the screen fades out', since['host']), 10)
+            wait('both leave the mission', lambda: all(c.find(r'stage: switching to', since[c.name]) for c in copies), 30)
 
     def pickup():
         """#380: the client knocks a gun lying near it, then walks onto it as its copy flies,

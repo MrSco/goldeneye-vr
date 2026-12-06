@@ -9433,6 +9433,21 @@ void bondviewSetCameraMode(s32 arg0)
     {
         solo_char_load();
         g_CurrentPlayer->cameratile = NULL;
+#ifdef GEVR
+        /*
+         * #404: the outro's chr_hide_all hid every body, and solo has none to hide
+         * (bondviewRemovePlayerBody after the intro; solo_char_load builds a fresh,
+         * shown one here). With two or more players the body stays all match and
+         * solo_char_load keeps it hidden, and a hidden chr runs no AI list
+         * (chr.c chrTick): Bond's own outro list (jump_to_ai_list CHR_BOND) never
+         * ran. On Dam, Surface 1, Bunker 1, Depot, Streets and Bunker 2 that list
+         * fades back in and ends the stage, so co-op's outro stayed black.
+         */
+        if (g_CurrentPlayer->prop != NULL && g_CurrentPlayer->prop->chr != NULL)
+        {
+            g_CurrentPlayer->prop->chr->chrflags &= ~CHRFLAG_HIDDEN;
+        }
+#endif
     }
     else if (g_CameraMode == CAMERAMODE_FP_NOINPUT)
     {
