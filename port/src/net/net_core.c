@@ -4333,6 +4333,8 @@ int netTakeJoinedInProgress(int *watching, int *over) {
         s_local_slot >= GEVR_MAX_PLAYERS || !s_lobby_state.slots[s_local_slot].loaded)
         return 0;
     s_joined_in_progress = false;
+    /* one who came to watch (Open Games' Watch) never plays: no "joined in progress" for it */
+    if (s_lobby_state.slots[s_local_slot].spectator == NET_SPECTATOR_PERMANENT) return 0;
     if (watching) *watching = s_lobby_state.slots[s_local_slot].spectator == NET_SPECTATOR_LATE_JOIN;
     if (over) *over = s_match_ended;
     return 1;
