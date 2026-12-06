@@ -27,6 +27,8 @@ struct PageTitle: View {
             .font(.system(size: 13, weight: .bold, design: .monospaced))
             .tracking(2)
             .foregroundStyle(BondPalette.lcd.opacity(0.75))
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
     }
 }
 
@@ -107,6 +109,12 @@ struct WeaponPage: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
                         ammo(hand, big: link.state.hands.count == 1)
+                        if let size = hand.magazineSize, let loaded = hand.magazine {
+                            AmmoBar(loaded: loaded, size: size,
+                                    color: loaded == 0 ? BondPalette.health : BondPalette.lcd)
+                                .frame(height: link.state.hands.count == 1 ? 8 : 5)
+                                .padding(.horizontal, 12)
+                        }
                     }
                 }
             }
@@ -143,7 +151,7 @@ struct ObjectivesPage: View {
 
     var body: some View {
         if link.inGame, !link.objectives.isEmpty {
-            // the pager (RootView) scrolls a long list, then turns the page
+            // a long list shrinks to fit (RootView's FitHeight): no page scrolls
             VStack(alignment: .leading, spacing: 8) {
                 PageTitle(text: "Mission objectives")
                 ForEach(link.objectives) { o in
@@ -214,7 +222,6 @@ struct HeartPage: View {
     @State private var beat = false
 
     var body: some View {
-        // the pager (RootView) scrolls it when it is taller than the screen
         VStack(spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: "heart.fill")
@@ -235,7 +242,7 @@ struct HeartPage: View {
                 Text("\(Int(workout.calories)) kcal").font(.footnote).foregroundStyle(.secondary)
                 Button(role: .destructive) { workout.end() } label: { Label("End workout", systemImage: "stop.fill") }
             } else {
-                Text("A workout keeps this app up during a game, measures your heart rate and lets a Quest or a PC reach the watch through your iPhone.")
+                Text("Keeps the app up in a game, reads your heart rate and lets a Quest or a PC reach the watch through your iPhone.")
                     .font(.caption2)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)

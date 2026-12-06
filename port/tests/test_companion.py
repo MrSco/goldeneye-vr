@@ -75,6 +75,7 @@ fields = {
     'stateBlips': 'offsetof(GevrCompanionState, blips)',
     'stateStageName': 'offsetof(GevrCompanionState, stageName)',
     'stateDifficulty': 'offsetof(GevrCompanionState, difficulty)',
+    'stateMagSize': 'offsetof(GevrCompanionState, magSize)',
     'blipSize': 'sizeof(GevrCompanionBlip)',
     'blipsMax': 'GEVR_COMP_BLIPS',
     'stateSize': 'sizeof(GevrCompanionState)',
@@ -108,12 +109,16 @@ with tempfile.TemporaryDirectory() as tmp:
     body = '\n'.join(f'    printf("{k} %d\\n", (int)({v}));' for k, v in fields.items())
     exe = build(work, 'layout', '#include <stdio.h>\n#include <stddef.h>\n#include "gevr_companion.h"\n'
                 'int main(void) {\n' + body + '\n'
-                '    printf("magic %u\\n", (unsigned)GEVR_COMPANION_MAGIC);\n    return 0;\n}\n')
+                '    printf("magic %u\\n", (unsigned)GEVR_COMPANION_MAGIC);\n'
+                '    printf("stateMin %d\\n", (int)GEVR_COMP_STATE_MIN);\n    return 0;\n}\n')
     out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout
     c = dict(line.split() for line in out.splitlines())
     for k in fields:
         if int(c[k]) != wire[k]:
             fail(f'{k}: C says {c[k]}, the watch reads {wire[k]}')
+    # an older game's state (152 bytes, before magSize) is still read and relayed
+    if int(c['stateMin']) != wire['stateMagSize'] or int(c['stateMin']) != 152:
+        fail(f'GEVR_COMP_STATE_MIN is {c["stateMin"]}, not 152 (the first layout, which older games send)')
     if int(c['magic']).to_bytes(4, 'little') != b'GEWC':
         fail('the magic is not "GEWC" in memory order')
     print(f'layout: {len(fields)} offsets and sizes agree (state {c["stateSize"]} bytes, '
@@ -213,7 +218,7 @@ int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *o)
     s->health = (uint8_t)(255 - (s_frame / 4) * 10);
     s->hits = (uint16_t)(s_frame / 4);
     strcpy(s->weapon[0], "PP7");
-    s->magazine[0] = 7; s->spare[0] = 42; s->magazine[1] = s->spare[1] = -1;
+    s->magazine[0] = 7; s->spare[0] = 42; s->magazine[1] = s->spare[1] = -1; s->magSize[0] = 7;
     o->count = 1; o->hash = 0x1234; strcpy(o->items[0].text, "Neutralize all alarms");
     s->objectiveCount = 1; s->objectivesHash = 0x1234;
     return 1;

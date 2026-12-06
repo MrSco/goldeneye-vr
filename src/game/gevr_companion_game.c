@@ -82,6 +82,7 @@ static int gatherHand(GevrCompanionState *s, int index, GUNHAND hand, GUNHAND ot
 
     s->magazine[index] = -1;
     s->spare[index] = -1;
+    s->magSize[index] = 0;
     if (item == ITEM_UNARMED)
         return 0;
     asciiCopy(s->weapon[index], GEVR_COMP_NAME, (const char *)get_ptr_short_watch_text_for_item(item));
@@ -99,6 +100,7 @@ static int gatherHand(GevrCompanionState *s, int index, GUNHAND hand, GUNHAND ot
     else
     {
         s->magazine[index] = (int16_t)g_CurrentPlayer->hands[hand].weapon_ammo_in_magazine;
+        s->magSize[index] = get_ptr_item_statistics(item)->MagSize;
         s->spare[index] = (int16_t)(g_CurrentPlayer->ammoheldarr[type] > 32767 ? 32767 : g_CurrentPlayer->ammoheldarr[type]);
     }
     return 1;

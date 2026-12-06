@@ -22,6 +22,7 @@
  * readers take what they get; a change to an existing field bumps
  * GEVR_COMPANION_VERSION.
  */
+#include <stddef.h>
 #include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
@@ -102,7 +103,14 @@ typedef struct {
     GevrCompanionBlip blips[GEVR_COMP_BLIPS];
     char     stageName[GEVR_COMP_NAME];  /* "Dam", "Temple": the game's own (net_match.c), ASCII */
     uint8_t  difficulty;    /* a mission's: 0 Agent .. 3 007; 0xFF in multiplayer */
+    /* added 2026-12-06, after the first 152 bytes (an older watch reads those
+       and stops): the size of each hand's magazine (the weapon's MagSize), for
+       the watch's ammo bar; 0 where magazine is -1 */
+    int16_t  magSize[2];
 } GevrCompanionState;
+
+/* the shortest state a reader takes: an older game's, which ends before magSize */
+#define GEVR_COMP_STATE_MIN offsetof(GevrCompanionState, magSize)
 
 typedef struct {
     uint8_t status;         /* 0 incomplete, 1 complete, 2 failed (objective_status.c) */

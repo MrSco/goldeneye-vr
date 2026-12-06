@@ -300,6 +300,17 @@ enum Page: String, CaseIterable, Identifiable {
         case .heart: return "Heart Rate"
         }
     }
+    /// the pages' strip (PageStrip), as GoldenEye's own watch names its pages
+    var tab: String {
+        switch self {
+        case .bond: return "WATCH"
+        case .radar: return "RADAR"
+        case .weapon: return "WEAPON"
+        case .objectives: return "OBJECTIVES"
+        case .match: return "MATCH"
+        case .heart: return "HEART"
+        }
+    }
     var symbol: String {
         switch self {
         case .bond: return "applewatch"

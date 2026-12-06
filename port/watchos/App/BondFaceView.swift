@@ -23,8 +23,6 @@ struct BondFaceView: View {
     var openSettings: () -> Void = {}
     /// a reading's page (the heart rate, objectives, the match, the weapon)
     var openPage: (Page) -> Void = { _ in }
-    /// the arrow at the bottom: the page under this one
-    var openNext: () -> Void = {}
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: dim ? 60 : 1)) { context in
@@ -134,11 +132,19 @@ struct BondFaceView: View {
                 }
                 if let hand = link.state.hands.first, !dim {
                     Button { openPage(.weapon) } label: {
-                        Text(hand.weapon.uppercased() + (ammoText(hand).isEmpty ? "" : "   " + ammoText(hand)))
-                            .font(.system(size: h * 0.05, weight: .medium, design: .monospaced))
-                            .foregroundStyle(BondPalette.lcd.opacity(0.85))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.5)
+                        VStack(spacing: h * 0.012) {
+                            Text(hand.weapon.uppercased() + (ammoText(hand).isEmpty ? "" : "   " + ammoText(hand)))
+                                .font(.system(size: h * 0.05, weight: .medium, design: .monospaced))
+                                .foregroundStyle(BondPalette.lcd.opacity(0.85))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.5)
+                            // the magazine, as the game's ammo counter shows it
+                            if let size = hand.magazineSize, let loaded = hand.magazine {
+                                AmmoBar(loaded: loaded, size: size,
+                                        color: loaded == 0 ? BondPalette.health : BondPalette.lcd)
+                                    .frame(width: w * 0.5, height: h * 0.014)
+                            }
+                        }
                     }
                     .buttonStyle(.plain)
                 }
@@ -198,7 +204,7 @@ struct BondFaceView: View {
     /// the top and bottom edges. A long value (1,234 kcal, 12:57) shrinks to
     /// that width.
     private static let pairs: [FaceSlot: (x: CGFloat, y: CGFloat)] = [
-        .topLeft: (0.385, 0.1), .topRight: (0.615, 0.1),
+        .topLeft: (0.385, 0.148), .topRight: (0.615, 0.148),
         .bottomLeft: (0.385, 0.835), .bottomRight: (0.615, 0.835),
     ]
 
@@ -212,36 +218,21 @@ struct BondFaceView: View {
             }
             // between the arcs: the top row low enough that they have curved away
             row(FaceSlot.topRow, labels: false, date, width: w * 0.54, h: h)
-                .position(x: w * 0.5, y: h * 0.222)
+                .position(x: w * 0.5, y: h * 0.238)
             // in a game the lower row says what its numbers are (the designer's
             // face), and its labels lift it a little over a bottom pair
             row(FaceSlot.bottomRow, labels: link.inGame, date, width: w * 0.6, h: h)
-                .position(x: w * 0.5, y: h * (link.inGame && bottomPair ? 0.725 : 0.74))
-            // the bottom line is the arrow's own: the text with a small arrow
-            // under it (the bottom pair has the room above); else the arrow's lines
+                .position(x: w * 0.5, y: h * (link.inGame && bottomPair ? 0.718 : 0.74))
+            // the bottom line, under the arcs' ends, the screen's whole width
+            // there (the pages' strip has the top)
             if let line = bottomLine(date) {
-                Button(action: openNext) {
-                    VStack(spacing: h * 0.008) {
-                        Text(line)
-                            .font(.system(size: h * 0.04, weight: .medium, design: .monospaced))
-                            .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.45 : 0.75))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-                        Image(systemName: "arrowtriangle.down.fill")
-                            .font(.system(size: h * 0.028))
-                            .foregroundStyle(BondPalette.lcd.opacity(0.9))
-                    }
-                    .frame(width: w * 0.4)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .position(x: w * 0.5, y: h * 0.92)
-            } else {
-                Button(action: openNext) {
-                    divider(symbol: "arrowtriangle.down.fill", w: w * 0.85, h: h * 0.7).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .position(x: w * 0.5, y: h * 0.915)
+                Text(line)
+                    .font(.system(size: h * 0.04, weight: .medium, design: .monospaced))
+                    .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.45 : 0.75))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .frame(width: w * 0.62)
+                    .position(x: w * 0.5, y: h * 0.925)
             }
         }
         .opacity(dim ? 0.55 : 1)

@@ -161,6 +161,31 @@ struct SevenSegmentShape: Shape {
     }
 }
 
+/// A magazine as GoldenEye's ammo counter shows it, one segment a round, the
+/// spent ones a faint ghost like the LCD's unlit segments. A big magazine
+/// (the RCP-90's 80) gets at most `most` segments, each a few rounds.
+struct AmmoBar: View {
+    var loaded: Int
+    var size: Int
+    var color: Color = BondPalette.lcd
+    var most = 20
+
+    var body: some View {
+        let per = max(1, Int((Double(size) / Double(most)).rounded(.up)))
+        let count = max(1, Int((Double(size) / Double(per)).rounded(.up)))
+        let lit = Int((Double(max(0, loaded)) / Double(per)).rounded(.up))
+        GeometryReader { g in
+            let gap = max(1, g.size.width * 0.012)
+            HStack(spacing: gap) {
+                ForEach(0..<count, id: \.self) { i in
+                    Rectangle().fill(i < lit ? color : color.opacity(0.12))
+                }
+            }
+        }
+        .shadow(color: color.opacity(0.4), radius: 1.5)
+    }
+}
+
 /// The game's clock as LCD digits: m:ss, or h:mm:ss past the hour
 func clockText(_ seconds: Int) -> String {
     let s = max(0, seconds)

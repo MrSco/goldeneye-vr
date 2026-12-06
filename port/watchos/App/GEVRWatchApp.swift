@@ -1,6 +1,7 @@
-// GoldenEye VR on the Apple Watch (docs/apple-watch.md): pages turned with
-// the Digital Crown or a swipe (our own pager: no page dots), the player's own
-// pick and order of them, and Settings.
+// GoldenEye VR on the Apple Watch (docs/apple-watch.md): pages side by side as
+// on GoldenEye's own watch, turned with the Digital Crown or a swipe, a strip of
+// them along the bottom (no page dots), the player's own pick and order of them,
+// and Settings.
 import SwiftUI
 import WatchKit
 
@@ -32,7 +33,7 @@ struct RootView: View {
     @EnvironmentObject var settings: WatchSettings
     /// the page at the top of the pager (nil only for a moment, between pages)
     @State private var current: Page? = .bond
-    @State private var heights: [Page: CGFloat] = [:]
+    @State private var crown = 0.0
     @State private var showSettings = false
 
     private var selection: Page { current ?? .bond }
@@ -40,40 +41,71 @@ struct RootView: View {
     var body: some View {
         let pages = settings.pages(for: link.state.mode, connected: link.inGame)
         NavigationStack {
-            // The pages one under another, turned with the Digital Crown or a swipe
-            // as watchOS's vertical TabView turns them, but without its page dots
-            // (they sat over Bond's Watch's right arc, and it has no public way to
-            // hide them). A page taller than the screen scrolls to its end first.
+            // The pages side by side, as GoldenEye's own watch has them (owner,
+            // 2026-12-06): a swipe turns one, and so does each click of the Digital
+            // Crown, which watchOS gives only to scrolling up and down. Every page
+            // fits the screen; only Settings scrolls.
             GeometryReader { geo in
                 let screen = geo.size
-                ScrollView(.vertical) {
-                    VStack(spacing: 0) {
-                        ForEach(pages) { page in
-                            pageView(page, screen: screen)
+                ZStack {
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 0) {
+                                ForEach(pages) { page in
+                                    pageView(page, screen: screen)
+                                }
+                            }
+                            .scrollTargetLayout()
+                        }
+                        .scrollIndicators(.hidden)
+                        .scrollPosition(id: $current)
+                        .scrollTargetBehavior(.paging)
+                        .ignoresSafeArea()
+                        // the mode's pages coming or going (a game found, a match):
+                        // the same page stays in view (else the first), and the
+                        // strip and the crown with it; the scroll keeps its offset
+                        // by itself, which would show another page
+                        .onChange(of: pages) { _, now in
+                            let keep = now.contains(selection) ? selection : (now.first ?? .bond)
+                            current = keep
+                            crown = Double(now.firstIndex(of: keep) ?? 0)
+                            DispatchQueue.main.async { proxy.scrollTo(keep, anchor: .leading) }
                         }
                     }
-                    .scrollTargetLayout()
+                    // over every page, as on GoldenEye's own watch: which page this is
+                    // of how many; a touch on one turns to it (the first, home)
+                    PageStrip(pages: pages, current: selection, turn: turn(to:))
+                        .frame(width: screen.width, height: screen.height)
                 }
-                .scrollIndicators(.hidden)
-                .scrollPosition(id: $current, anchor: .top)
-                .scrollTargetBehavior(PageTurns(heights: pages.map { heights[$0] ?? screen.height }))
-                .onPreferenceChange(PageHeights.self) { heights = $0 }
-                .ignoresSafeArea()
             }
             .ignoresSafeArea()
             .background(Color.black)
+            // the crown: a page a click, with the watch's tick
+            .focusable()
+            .digitalCrownRotation($crown, from: 0, through: Double(max(pages.count - 1, 0)), by: 1,
+                                  sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: true)
+            .digitalCrownAccessory(.hidden)
+            .onChange(of: crown) { _, now in
+                let i = min(max(Int(now.rounded()), 0), pages.count - 1)
+                if i >= 0, pages[i] != selection { turn(to: pages[i]) }
+            }
+            .onChange(of: current) { _, now in
+                if let now, let i = pages.firstIndex(of: now), Double(i) != crown { crown = Double(i) }
+            }
             .toolbar {
                 // not on Bond's Watch: its corners are its own (the clock presses
                 // the in-game watch there, a long press opens Settings)
                 if selection != .bond { toolbar }
             }
-            // nor its bar, nor watchOS's clock: Bond's Watch shows the time itself.
-            // No public API hides that clock (an invisible VideoPlayer does, but
-            // not inside a TabView or NavigationStack; a stack per page crashes
-            // UIKit), so this is SwiftUI's private modifier: App Review may object
+            // nor its bar. watchOS's clock is hidden on every page: the pages'
+            // strip has the top (as GoldenEye's watch has its tabs there; owner,
+            // 2026-12-06) and Bond's Watch shows the time itself. No public API
+            // hides that clock (an invisible VideoPlayer does, but not inside a
+            // TabView or NavigationStack; a stack per page crashes UIKit), so this
+            // is SwiftUI's private modifier: App Review may object
             // (docs/apple-watch.md).
             .toolbar(selection == .bond ? .hidden : .automatic, for: .navigationBar)
-            ._statusBarHidden(selection == .bond)
+            ._statusBarHidden(true)
         }
         .sheet(isPresented: $showSettings) { NavigationStack { SettingsView() } }
         #if targetEnvironment(simulator)
@@ -85,9 +117,6 @@ struct RootView: View {
             }
         }
         #endif
-        .onChange(of: pages) { _, now in
-            if !now.contains(selection), let first = now.first { current = first }
-        }
         .onChange(of: link.inGame) { _, playing in
             // a game starting: its first page (Bond's Watch with health and armor),
             // wherever the workout was started from
@@ -99,19 +128,27 @@ struct RootView: View {
         withAnimation { current = page }
     }
 
-    /// one page, a screen high (taller when its content is), on its own background;
-    /// below the toolbar's buttons on every page but Bond's Watch
+    /// one page, the screen's size, on its own background; on every page but
+    /// Bond's Watch under the toolbar's buttons and the pages' strip between
+    /// them, and shrunk to fit there when its content is taller (a long
+    /// objectives list)
     private func pageView(_ page: Page, screen: CGSize) -> some View {
         let bond = page == .bond
-        let grows = page == .objectives || page == .heart
-        return view(for: page)
-            .padding(.top, bond ? 0 : screen.height * 0.15)
-            .padding(.bottom, bond ? 0 : screen.height * 0.05)
-            .frame(width: screen.width)
-            .frame(minHeight: screen.height, maxHeight: grows ? nil : screen.height)
-            .background(bond ? settings.faceFill : AnyShapeStyle(Color.black))
-            .background(GeometryReader { g in Color.clear.preference(key: PageHeights.self, value: [page: g.size.height]) })
-            .id(page)
+        let room = screen.height * 0.79
+        return Group {
+            if bond {
+                view(for: page)
+            } else {
+                view(for: page)
+                    .modifier(FitHeight(height: room))
+                    .padding(.horizontal, screen.width * 0.07)   // inside the screen's curve
+                    .padding(.top, screen.height * 0.15)
+                    .padding(.bottom, screen.height * 0.06)
+            }
+        }
+        .frame(width: screen.width, height: screen.height)
+        .background(bond ? settings.faceFill : AnyShapeStyle(Color.black))
+        .id(page)
     }
 
     @ToolbarContentBuilder
@@ -134,9 +171,6 @@ struct RootView: View {
             BondFaceView(openSettings: { showSettings = true }, openPage: { page in
                 // only a page that is on (Settings) and fits the mode
                 if settings.pages(for: link.state.mode, connected: link.inGame).contains(page) { turn(to: page) }
-            }, openNext: {
-                let pages = settings.pages(for: link.state.mode, connected: link.inGame)
-                if let i = pages.firstIndex(of: .bond), i + 1 < pages.count { turn(to: pages[i + 1]) }
             })
         case .radar: RadarPage()
         case .weapon: WeaponPage()
@@ -307,47 +341,71 @@ struct DoubleTapPresses: ViewModifier {
     }
 }
 
-/// each page's height, measured, for the pager's stops
-struct PageHeights: PreferenceKey {
-    static var defaultValue: [Page: CGFloat] = [:]
-    static func reduce(value: inout [Page: CGFloat], nextValue: () -> [Page: CGFloat]) {
-        value.merge(nextValue()) { $1 }
+/// A page's content at its own height, shrunk whole when that is more than
+/// `height`: the pages fit the screen, none scrolls
+struct FitHeight: ViewModifier {
+    var height: CGFloat
+    @State private var natural: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .fixedSize(horizontal: false, vertical: true)
+            .background(GeometryReader { g in
+                Color.clear
+                    .onAppear { natural = g.size.height }
+                    .onChange(of: g.size.height) { _, now in natural = now }
+            })
+            .scaleEffect(natural > height ? height / natural : 1)
+            .frame(maxHeight: height)
     }
 }
 
-/// Where a crown turn or a swipe comes to rest: a page's top, or (a page taller
-/// than the screen) anywhere in it down to its end, one page at a time.
-struct PageTurns: ScrollTargetBehavior {
-    var heights: [CGFloat]
+/// The pages' strip along the top of every page, after GoldenEye's own watch's
+/// tabs: a segment a page, the current one lit with its name under it
+/// (owner and the designer, 2026-12-06; the dots it replaces sat over the
+/// arcs). A touch on a segment turns to its page: the first is Bond's Watch.
+struct PageStrip: View {
+    var pages: [Page]
+    var current: Page
+    var turn: (Page) -> Void
+    @Environment(\.isLuminanceReduced) private var dim
 
-    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
-        let screen = context.containerSize.height
-        guard screen > 0, !heights.isEmpty else { return }
-        let end = max(0, context.contentSize.height - screen)
-        var stops: [CGFloat] = []      // the tops, and a tall page's last screen
-        var tall: [ClosedRange<CGFloat>] = []
-        var top: CGFloat = 0
-        for h in heights {
-            stops.append(min(top, end))
-            if h > screen + 1 {
-                stops.append(min(top + h - screen, end))
-                tall.append(top...min(top + h - screen, end))
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width, h = g.size.height
+            let width = w * 0.44
+            let gap = w * 0.018
+            let n = max(pages.count, 1)
+            let seg = (width - gap * CGFloat(n - 1)) / CGFloat(n)
+            let at = pages.firstIndex(of: current) ?? 0
+            let markX = w * 0.5 - width / 2 + (seg + gap) * CGFloat(at) + seg / 2
+            ZStack {
+                HStack(spacing: gap) {
+                    ForEach(pages) { page in
+                        Button { turn(page) } label: {
+                            Rectangle()
+                                .fill(BondPalette.lcd.opacity(page == current ? 1 : 0.35))
+                                .frame(height: page == current ? 3 : 1.5)
+                                .frame(maxWidth: .infinity, minHeight: h * 0.09)   // a touch's height
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .frame(width: width)
+                .shadow(color: BondPalette.lcd.opacity(0.5), radius: 2)
+                .position(x: w / 2, y: h * 0.042)
+                Text(current.tab)
+                    .font(.system(size: h * 0.028, weight: .semibold, design: .monospaced))
+                    .tracking(1)
+                    .fixedSize()
+                    .foregroundStyle(BondPalette.lcd.opacity(0.85))
+                    .position(x: markX, y: h * 0.08)
+                .animation(.easeOut(duration: 0.2), value: at)
+                .allowsHitTesting(false)
             }
-            top += h
+            .opacity(dim ? 0.5 : 1)
         }
-        let from = context.originalTarget.rect.minY
-        let y = target.rect.minY
-        // inside a tall page, where the gesture began: rest where it stops
-        if tall.contains(where: { $0.contains(y) && $0.contains(from) }) { return }
-        let v = context.velocity.dy
-        let pick: CGFloat
-        if v > 0 {
-            pick = stops.first { $0 > from + 1 } ?? stops.last ?? 0
-        } else if v < 0 {
-            pick = stops.last { $0 < from - 1 } ?? stops.first ?? 0
-        } else {
-            pick = stops.min { abs($0 - y) < abs($1 - y) } ?? 0
-        }
-        target.rect.origin.y = pick
+        .ignoresSafeArea()
     }
 }

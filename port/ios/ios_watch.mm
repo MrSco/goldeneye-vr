@@ -148,7 +148,8 @@ static void watchPacket(NSData *packet)
     const GevrCompanionHeader *h = (const GevrCompanionHeader *)packet.bytes;
     if (h->magic != GEVR_COMPANION_MAGIC || h->version != GEVR_COMPANION_VERSION)
         return;
-    if (h->kind == GEVR_COMP_STATE && packet.length >= sizeof(GevrCompanionState))
+    /* an older game's state ends before magSize (GEVR_COMP_STATE_MIN): pass it on whole all the same */
+    if (h->kind == GEVR_COMP_STATE && packet.length >= GEVR_COMP_STATE_MIN)
         watchSendState(packet);
     else if (h->kind == GEVR_COMP_OBJECTIVES)
         watchSend(packet, YES);
@@ -387,7 +388,7 @@ extern "C" int gevrCompanionPlatformPost(const void *packet, int size)
     dispatch_async(s_queue, ^{
         CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
         const GevrCompanionHeader *h = (const GevrCompanionHeader *)data.bytes;
-        if (data.length >= sizeof(GevrCompanionState) && h->kind == GEVR_COMP_STATE &&
+        if (data.length >= GEVR_COMP_STATE_MIN && h->kind == GEVR_COMP_STATE &&
             ((const GevrCompanionState *)data.bytes)->mode != GEVR_COMP_MODE_IDLE)
             s_phonePlayingAt = now;
         if (watchSource(now) == GEVR_COMP_SOURCE_PHONE)

@@ -36,7 +36,8 @@ enum Wire {
     static let blipsMax = 8
     static let stateStageName = 131    // char[20]
     static let stateDifficulty = 151   // a mission's 0...3, 255 in multiplayer
-    static let stateSize = 152
+    static let stateMagSize = 152     // int16[2]: a newer game's; an older one's state ends here
+    static let stateSize = 156
 
     // GevrCompanionObjectives
     static let objectivesHash = 8
@@ -78,6 +79,7 @@ struct Hand: Hashable {
     var weapon: String
     var magazine: Int?                // nil: the weapon has no magazine
     var spare: Int?                   // nil: it takes no ammo
+    var magazineSize: Int? = nil      // nil: no magazine, or an older game that does not say
 }
 
 struct GameState: Equatable {
@@ -135,7 +137,7 @@ enum Packet {
 
     static func decode(_ data: Data) -> Packet? {
         switch kind(of: data) {
-        case Wire.kindState where data.count >= Wire.stateSize:
+        case Wire.kindState where data.count >= Wire.stateMagSize:
             var s = GameState()
             s.mode = GameMode(rawValue: data.u8(Wire.stateMode)) ?? .idle
             let flags = data.u8(Wire.stateFlags)
@@ -152,7 +154,9 @@ enum Packet {
                 if name.isEmpty { continue }
                 let magazine = data.s16(Wire.stateMagazine + hand * 2)
                 let spare = data.s16(Wire.stateSpare + hand * 2)
-                s.hands.append(Hand(weapon: name, magazine: magazine < 0 ? nil : magazine, spare: spare < 0 ? nil : spare))
+                let size = data.count >= Wire.stateSize ? data.s16(Wire.stateMagSize + hand * 2) : 0
+                s.hands.append(Hand(weapon: name, magazine: magazine < 0 ? nil : magazine, spare: spare < 0 ? nil : spare,
+                                    magazineSize: magazine < 0 || size <= 0 ? nil : size))
             }
             s.clockSeconds = data.s32(Wire.stateClock60) / 60
             s.points = data.s16(Wire.statePoints)
