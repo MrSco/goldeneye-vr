@@ -509,6 +509,29 @@ static comp_socket compOpenSocket(void)
     return s;
 }
 
+#ifndef GEVR_COMPANION_TEST_RELAY_PORT
+/* GEVR_WATCH_RELAY=127.0.0.1:27009: a relay at that address, no mDNS (the
+ * real-game test, test_companion_pause.py, plays the phone on loopback) */
+static int compRelayFromEnv(struct sockaddr_in *to)
+{
+    const char *env = getenv("GEVR_WATCH_RELAY");
+    char host[64];
+    const char *colon;
+
+    if (env == NULL || (colon = strchr(env, ':')) == NULL || colon - env >= (int)sizeof(host))
+        return 0;
+    memcpy(host, env, (size_t)(colon - env));
+    host[colon - env] = 0;
+    memset(to, 0, sizeof(*to));
+    to->sin_family = AF_INET;
+    to->sin_port = htons((unsigned short)atoi(colon + 1));
+    to->sin_addr.s_addr = inet_addr(host);
+    return to->sin_port != 0;
+}
+#else
+static int compRelayFromEnv(struct sockaddr_in *to) { (void)to; return 0; }
+#endif
+
 static int compWorker(void *arg)
 {
     comp_socket s = COMP_INVALID;
@@ -598,7 +621,7 @@ static int compWorker(void *arg)
         if (!haveRelay && (!queriedAt || now - queriedAt >= COMP_QUERY_MS))
         {
             queriedAt = now;
-            if (compDiscover(s, &relay))
+            if (compRelayFromEnv(&relay) || compDiscover(s, &relay))
             {
                 haveRelay = 1;
                 relayHeardAt = now;

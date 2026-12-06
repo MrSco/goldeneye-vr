@@ -20,6 +20,7 @@ reaches the watch through the iPhone app on the same network.
 | `port/watchos/Widgets` | The complications (WidgetKit). |
 | `port/watchos/Shared` | The packet reader, Bond's drawing (arcs, LCD digits) and the snapshot the complications read. |
 | `port/tests/test_companion.py` | The C layout against the Swift reader; the LAN way against a mock phone. |
+| `port/tests/test_companion_pause.py` | The real PC game in Dam: a press pauses, the next press (watch up) carries on. |
 
 ## The way to the watch
 
@@ -147,7 +148,7 @@ During it, each press opens or closes the in-game watch
 as a START pulse (input.c `inputCompanionStart`), never in a cutscene, where
 START would skip it. While the game is paused its HUD isn't drawn, so the
 level's tick (lv.c, `gevrCompanionPauseTick`) keeps the watch in the game,
-flagged paused ("MISSION · PAUSED"); the next press closes the pause. Double tap (Series 9 / Ultra 2 and later, watchOS 11)
+flagged paused ("DAM · PAUSED"); the next press closes the pause. GoldenEye locks the controls while its watch is up (bondview2.c), the lock that keeps the press out of cutscenes, so a paused game (`gevrCompanionGamePaused`) lets the press through; each press is logged ("watch: press -> START (controls locked 1, paused 1, watch 5)"). Double tap (Series 9 / Ultra 2 and later, watchOS 11)
 presses the watch button: the clock on Bond's Watch, the toolbar's elsewhere.
 
 **Complications** ("Bond's Watch", any face and the Smart Stack): round (both
@@ -191,6 +192,10 @@ profile for each of the two new ids. Those are for the release scripts.
 - port/tests/test_companion.py: the C packets against the Swift offsets, and
   the LAN way against a mock iPhone (question, rate, objectives, idle, press,
   heart rate, status).
+- port/tests/test_companion_pause.py: the hidden PC game in Dam with its relay
+  on loopback (`GEVR_WATCH_RELAY=127.0.0.1:port`, no mDNS): a press pauses,
+  and five seconds later, with the watch all the way up and the controls
+  locked, the next press carries on. It fails without the fix (2026-12-06).
 - Simulators (2026-12-05): the iPhone game in Dam to the watch directly; the
   hidden PC game and the Quest (v0.6.0 batch + this branch) through the
   iPhone app's relay to the watch. The simulator's Bonjour record stays on

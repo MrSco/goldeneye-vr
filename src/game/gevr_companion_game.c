@@ -116,6 +116,25 @@ static uint16_t hashText(uint16_t h, const char *text)
  * standby, and its button that closes the pause greyed out. The level's tick
  * (lv.c lvlManageMpGame) runs paused too; while paused it posts in its place
  * (gevrCompanionFrame keeps to its rate, whoever calls it). */
+/* this player's game is paused: GoldenEye's watch held up (its own, or the
+ * pause page), the multiplayer menu, the match paused */
+static int playerPaused(const struct player *pl)
+{
+    return pl->watch_animation_state != 0 || pl->mpmenuon || checkGamePaused();
+}
+
+/* input.c inputCompanionStart: the watch's press closes the pause. The game
+ * locks the controls while its watch is up (bondview2.c), the lock that also
+ * keeps the press out of cutscenes, so the press asks this first. */
+int gevrCompanionGamePaused(void)
+{
+    const int slot = netIsActive() ? netGetLocalSlot() : 0;
+
+    if (bossGetStageNum() == LEVELID_TITLE || slot < 0 || slot >= MAX_PLAYER_COUNT || g_playerPointers[slot] == NULL)
+        return 0;
+    return playerPaused(g_playerPointers[slot]);
+}
+
 void gevrCompanionPauseTick(void)
 {
     const int slot = netIsActive() ? netGetLocalSlot() : 0;
@@ -126,7 +145,7 @@ void gevrCompanionPauseTick(void)
     pl = g_playerPointers[slot];
     if (pl == NULL || g_CurrentPlayer != pl)
         return;
-    if (pl->watch_animation_state == 0 && !pl->mpmenuon && !checkGamePaused())
+    if (!playerPaused(pl))
         return;
     gevrCompanionFrame();
 }
@@ -173,7 +192,7 @@ int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *objectiv
                         ? (uint8_t)lvlGetSelectedDifficulty() : 0xFF;
     if (g_gevrStereo)
         s->flags |= GEVR_COMP_VR;
-    if (pl->watch_animation_state != 0 || pl->mpmenuon || checkGamePaused())
+    if (playerPaused(pl))
         s->flags |= GEVR_COMP_PAUSED;
     if (s->mode == GEVR_COMP_MODE_SPECTATE)
         return 1;   /* a spectator has no arcs or radar of its own (docs/spectator.md) */
