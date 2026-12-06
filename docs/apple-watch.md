@@ -102,7 +102,7 @@ watch, and a long press opens Settings.
   game. The choices: heart rate (the workout's, else the newest the watch
   measured by itself in the last hour), battery, Move, Exercise ("12m"),
   Stand, steps, today's active calories, the time, the date, the iPhone link
-  (OFF in red), and in a game health, armor, ammo, kills, deaths and the
+  (OFF in red), and in a game ammo, kills, deaths and the
   score (objectives done in a mission, points in multiplayer). By default:
 
   | Slot | Standing by | In a game |

@@ -333,8 +333,6 @@ struct BondFaceView: View {
                 ? ReadingInfo(symbol: "iphone", value: "ON", label: "PHONE", tint: BondPalette.lcd)
                 : ReadingInfo(symbol: "iphone.slash", value: "OFF", label: "PHONE", tint: BondPalette.health,
                               valueTint: .white.opacity(0.6))
-        case .health: return ReadingInfo(symbol: "cross.fill", value: percent(s.health), label: "HEALTH", tint: BondPalette.health)
-        case .armor: return ReadingInfo(symbol: "shield.fill", value: percent(s.armor), label: "ARMOR", tint: BondPalette.armor)
         case .ammo:
             let text = s.hands.first.map(ammoText) ?? ""
             return ReadingInfo(symbol: "circle.grid.cross.fill", value: text.isEmpty ? "--" : text, label: "AMMO",
@@ -349,8 +347,6 @@ struct BondFaceView: View {
             return ReadingInfo(symbol: "star.fill", value: "\(s.points)", label: "POINTS", tint: BondPalette.armor, page: .match)
         }
     }
-
-    private func percent(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
 
     /// "3:42" with "PM" under it, or "15:42" with "TIME"
     private func shortTime(_ date: Date) -> (String, String) {

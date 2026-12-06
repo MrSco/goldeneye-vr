@@ -53,7 +53,9 @@ enum FaceSlot: String, CaseIterable, Identifiable {
 
 enum Reading: String, CaseIterable, Identifiable {
     case none, heart, battery, move, exercise, stand, steps, kcal, time, date, phone
-    case health, armor, ammo, kills, deaths, score
+    // no health or armor: the arcs show them (owner, 2026-12-06); a saved pick
+    // of either reads as unknown and falls back to the slot's default
+    case ammo, kills, deaths, score
     var id: String { rawValue }
 
     var title: String {
@@ -69,8 +71,6 @@ enum Reading: String, CaseIterable, Identifiable {
         case .time: return "Time"
         case .date: return "Date"
         case .phone: return "Phone"
-        case .health: return "Health"
-        case .armor: return "Armor"
         case .ammo: return "Ammo"
         case .kills: return "Kills"
         case .deaths: return "Deaths"
@@ -79,7 +79,7 @@ enum Reading: String, CaseIterable, Identifiable {
     }
 
     /// the game's own readings, which have nothing to show standing by
-    var gameOnly: Bool { [.health, .armor, .ammo, .kills, .deaths, .score].contains(self) }
+    var gameOnly: Bool { [.ammo, .kills, .deaths, .score].contains(self) }
 
     static func choices(inGame: Bool) -> [Reading] { allCases.filter { inGame || !$0.gameOnly } }
 }
