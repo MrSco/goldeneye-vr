@@ -47,6 +47,33 @@ The game then sends its states to the phone's UDP 27009. The phone passes
 them to the watch, and sends back the watch's packet at least twice a second,
 and at once on a press. Ten seconds of silence and the game looks again.
 
+**Beside the states** go the packets that change seldom, each when its hash in
+the state changes and again now and then (for one lost on the way, or a phone
+that came later): the objectives and the inventory every 5 s, the briefing
+every 20 s (gevr_companion.c's `s_side`). The briefing is sent only up to its
+text's end (`offsetof(text) + size`, some 3 KB). The phone passes each kind on
+at once (ios_watch.mm `watchPacket`), and a turn of the game's watch page is
+an event, sent at once like a hit.
+
+**From the watch** comes one packet: the heart rate and the newest press,
+resent with every answer until the next (the game runs each press once, by
+its `commandSeq`). A press is the Action Button (`GEVR_COMP_CMD_WATCH`, the
+input's START), or one for the game itself, run at the local player's HUD or
+pause tick (gevr_companion_game.c `runCommands`): a page turn of the game's
+watch (`PAGE`, only while it is up), an inventory line to equip (`EQUIP`: the
+line and the item it held on the watch; a line that holds another item now is
+refused), or the mission's abort (`ABORT`, missions only; in co-op the
+host's ends it for the party, anyone else's leaves the party, as on the
+game's own page). Each is logged ("watch: page 2 from the Apple Watch
+(turned)").
+
+**Older and newer:** every new field goes at the end of its packet, and
+readers take what they get. A state before magSize is 152 bytes
+(`GEVR_COMP_STATE_MIN`), one before the watch pages 156
+(`GEVR_COMP_STATE_PAGES`); an older watch app's answer is 12 bytes
+(`GEVR_COMP_FROM_WATCH_MIN`, no `argItem`). test_companion.py holds all
+three.
+
 **Two games at once:** the watch follows one. The iPhone's own game wins while
 it is in a level; otherwise a LAN game that is talking does (its menus say so
 once a second), so the phone's menus never cut into a Quest's states
@@ -67,8 +94,17 @@ a swipe turns one, and so does each click of the Digital Crown (with the
 watch's tick; RootView's `digitalCrownRotation`, since watchOS gives the crown
 only to scrolling up and down). Along the bottom of every page runs the
 pages' strip, as the game watch has its tabs under its screen: a segment a page, the current one lit with its
-name under it (WATCH, RADAR, WEAPON, OBJECTIVES, MATCH, HEART); a touch on a
-segment turns to that page, so the first is the way home. The pager is the
+name under it (WATCH, STATUS, WEAPONS, CONTROLS, OPTIONS, BRIEFING, RADAR,
+MATCH, HEART); a touch on a segment turns to that page, so the first is the
+way home.
+
+After Bond's Watch come GoldenEye's own watch's pages, in its order (owner,
+2026-12-06), then ours. While the game's watch is up the two turn together:
+the state says the game's page (`watchPage`), and the watch turns to it when
+it changes; a game page turned on the watch asks the game to turn
+(`turnGamePage`), and the game's states saying the old page for a moment
+after don't turn it back (RootView's `asked`, a second). The game's watch
+coming down brings the watch home to Bond's Watch. The pager is the
 app's own (a paging ScrollView): watchOS's TabView draws page dots over the
 arcs and has no public way to hide them. Every page fits the screen (a long
 objectives list shrinks, RootView's `FitHeight`); only Settings scrolls. When
@@ -146,19 +182,43 @@ press opens Settings.
   one line and the clock comes back over the top line.
 - **Radar** (multiplayer): the other players round you, in the game's own
   radar colours (radar.c `gevrPauseLocalRadar`).
-- **Weapon:** each hand's weapon and its ammo as the HUD counter shows it
+- **Mission status** (missions; the game watch's first page): the mission and
+  its difficulty, COMPLETE or INCOMPLETE (`objectiveIsAllComplete`), the
+  mission clock, and ABORT, which asks CONFIRM or CANCEL as the game does.
+- **Weapons & gadgets** (the game watch's second page; every mode but
+  spectating): each hand's weapon and its ammo as the HUD counter shows it
   (gunfire.c `generate_ammo_total_microcode`'s rules), and the magazine's bar.
   The game sends each hand's magazine size (`GevrCompanionState.magSize`,
   the weapon's `MagSize`) after the first 152 bytes, so an older watch app
   still reads a newer game and a newer one an older game (no bar).
-- **Objectives** (missions): the list, ticked or failed, from
-  objective_status.c `gevrPauseObjective`.
+  INVENTORY opens the game's inventory, line by line as its watch lists it
+  (`GevrCompanionInventory`, bondinv.c's lines); a touch equips the line as
+  A does there (options.c `gevrWatchEquipLine`, which also leaves the game
+  watch's cursor on it), the line in hand ticked. Everywhere, multiplayer too
+  (owner, 2026-12-06: equipping is only a weapon switch).
+- **Controls** (missions): the controller style by the game's own name
+  ("1.2 SOLITAIRE") and the controller (Touch controllers in VR).
+- **Options** (missions, read only): the music and effects volumes as bars,
+  and the game's switches (look up/down, auto-aim, aim control, sight on
+  screen, look ahead, ammo on screen, screen, ratio).
+- **Objectives & briefing** (missions; the game watch's last page): the list,
+  ticked or failed, from objective_status.c `gevrPauseObjective`, and
+  BRIEFING, which opens the mission's briefing (the background, M, Q and
+  Moneypenny, as the game's page has them; `GevrCompanionBriefing`) in a
+  sheet that scrolls. GoldenEye's spaced title ("B Y E L O M O R Y E  D A M")
+  is closed up there, and the sections' numbers dropped.
+
+Every page fits the screen. The two long lists, the inventory and the
+briefing, open in sheets of their own, where the crown scrolls. The pages'
+buttons are small, in the watch's LCD letters (`PageButton`): a full watchOS
+button is a third of a 40 mm screen.
 - **Match:** the match clock (time left or played), points, kills and deaths.
   In a mission: the mission clock, kills and objectives done.
 - **Heart rate:** BPM, the workout's time and calories, Start/End.
 
 Settings: each page on or off, its place (swipe a row), "Only the mode's
-pages" (radar and score in multiplayer, objectives in missions); taps on hit,
+pages" (the game watch's pages in missions, radar and score in multiplayer;
+Controls and Options only from a game that sends them); taps on hit,
 low health (under 25%, once on crossing), a kill, being killed; Workout with
 a game.
 
@@ -228,6 +288,19 @@ profile for each of the two new ids. Those are for the release scripts.
   on loopback (`GEVR_WATCH_RELAY=127.0.0.1:port`, no mDNS): a press pauses,
   and five seconds later, with the watch all the way up and the controls
   locked, the next press carries on. It fails without the fix (2026-12-06).
+- port/tests/test_companion_pages.py: the hidden PC game in Dam, the test
+  playing the iPhone and the watch on loopback: the state's pages fields, the
+  inventory and the briefing; a page turn refused with the game's watch down;
+  the Action Button raising it on mission status, turns from the watch to
+  controls and briefing, the next press lowering it; an equip that changes the
+  hand and a stale one refused; the abort taking the game to its menus.
+- Simulators (2026-12-06): the hidden PC game through the iPhone app's relay
+  to the Ultra watch: the game's watch raised and turned by the pad, the
+  watch's pages following (status, weapons, controls, options, briefing) and
+  coming home when it came down; then a turn from the watch (a timed
+  `GEVR_WATCH_DO` touch, simulator builds only) turning the game's watch to
+  controls, the game's own next turn followed, an equip (Unarmed) and the
+  abort, each logged by the game.
 - Simulators (2026-12-05): the iPhone game in Dam to the watch directly; the
   hidden PC game and the Quest (v0.6.0 batch + this branch) through the
   iPhone app's relay to the watch. The simulator's Bonjour record stays on
@@ -243,6 +316,9 @@ profile for each of the two new ids. Those are for the release scripts.
   way as the PC; on the simulators it worked).
 
 ## Not done
+
+- The guns and the controller as 3D models on the Weapons and Controls pages
+  (owner, 2026-12-06): next.
 
 - No Wear OS app. The packets and the relay don't care which watch reads them.
 - The game doesn't show the heart rate.

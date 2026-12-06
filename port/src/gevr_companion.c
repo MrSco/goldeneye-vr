@@ -41,6 +41,7 @@ extern int VrWatchCompanion;   /* vr_settings_defaults.c */
 void gevrCompanionFrame(void) {}
 int gevrCompanionHeartRate(void) { return 0; }
 int gevrCompanionTakeCommand(void) { return 0; }
+int gevrCompanionTakeGameCommand(int *arg, int *argItem) { (void)arg; (void)argItem; return 0; }
 const char *gevrCompanionStatus(void) { return ""; }
 void gevrCompanionFromWatch(const void *packet, int size) { (void)packet; (void)size; }
 #else
@@ -83,7 +84,8 @@ typedef int comp_socket;
 #define COMP_MDNS_PORT 5353
 #endif
 #define COMP_EVERY_MS      100      /* ten states a second at most */
-#define COMP_OBJ_EVERY_MS  5000     /* the objectives again, for a packet lost on the way */
+#define COMP_OBJ_EVERY_MS  5000     /* the objectives and inventory again, for a packet lost on the way */
+#define COMP_BRIEF_EVERY_MS 20000   /* and the briefing, which is longer and never changes in a mission */
 #define COMP_IDLE_MS       1000     /* no HUD for this long: the menus; say so once a second */
 #define COMP_LOST_MS       10000    /* the relay quiet this long: look for it again */
 #define COMP_QUERY_MS      3000
@@ -100,23 +102,65 @@ int gevrCompanionPlatformPost(const void *packet, int size)
 }
 #endif
 
+/* The packets beside the state: each sent when its hash (in the state) changes,
+ * and again every so often for one lost on the way or a phone that came later. */
+enum { COMP_SIDE_OBJECTIVES, COMP_SIDE_INVENTORY, COMP_SIDE_BRIEFING, COMP_SIDES };
+static GevrCompanionObjectives s_gatherObjectives;
+static GevrCompanionInventory s_gatherInventory;
+static GevrCompanionBriefing s_gatherBriefing;
+static struct {
+    int kind;
+    void *gathered;                 /* the game's thread's copy */
+    int every;                      /* ms between resends */
+    uint16_t sentHash;              /* the game's thread */
+    Uint32 sentAt;
+} s_side[COMP_SIDES] = {
+    { GEVR_COMP_OBJECTIVES, &s_gatherObjectives, COMP_OBJ_EVERY_MS, 0, 0 },
+    { GEVR_COMP_INVENTORY, &s_gatherInventory, COMP_OBJ_EVERY_MS, 0, 0 },
+    { GEVR_COMP_BRIEFING, &s_gatherBriefing, COMP_BRIEF_EVERY_MS, 0, 0 },
+};
+
+/* a side packet's size: the briefing only up to its text's end */
+static int compSideSize(int side, const void *packet)
+{
+    switch (side)
+    {
+        case COMP_SIDE_OBJECTIVES: return (int)sizeof(GevrCompanionObjectives);
+        case COMP_SIDE_INVENTORY: return (int)sizeof(GevrCompanionInventory);
+        default:
+        {
+            const GevrCompanionBriefing *b = (const GevrCompanionBriefing *)packet;
+            int size = b->size > GEVR_COMP_BRIEFING_TEXT ? GEVR_COMP_BRIEFING_TEXT : b->size;
+            return (int)offsetof(GevrCompanionBriefing, text) + size;
+        }
+    }
+}
+
+static uint16_t compSideHash(int side, const GevrCompanionState *s)
+{
+    return side == COMP_SIDE_OBJECTIVES ? s->objectivesHash
+         : side == COMP_SIDE_INVENTORY ? s->inventoryHash : s->briefingHash;
+}
+
 static SDL_mutex *s_lock;
 /* under s_lock */
 static int s_enabled;
 static GevrCompanionState s_state;
 static int s_stateFresh;            /* a state the thread has not sent */
 static GevrCompanionObjectives s_objectives;
-static int s_objectivesFresh;
+static GevrCompanionInventory s_inventory;
+static GevrCompanionBriefing s_briefing;
+static void *const s_sideOut[COMP_SIDES] = { &s_objectives, &s_inventory, &s_briefing };
+static int s_sideFresh[COMP_SIDES];
 static Uint32 s_lastFrameAt;
 static int s_heartRate;
 static Uint32 s_heartAt;
 static int s_command;
+static int s_gameCommand, s_gameArg, s_gameArgItem;
 static int s_lastCommandSeq = -1;
 static char s_status[96];
 /* the game's thread */
 static Uint32 s_lastGather;
-static Uint32 s_objectivesSentAt;
-static uint16_t s_objectivesHashSent;
 static uint16_t s_seq;
 static int s_platformHasWatch;      /* the platform took the last packet */
 
@@ -153,9 +197,8 @@ static void compHeader(GevrCompanionHeader *h, int kind)
 void gevrCompanionFrame(void)
 {
     static GevrCompanionState state;
-    static GevrCompanionObjectives objectives;
     Uint32 now;
-    int send_objectives;
+    int send[COMP_SIDES];
 
     if (!VrWatchCompanion)
         return;
@@ -165,22 +208,31 @@ void gevrCompanionFrame(void)
         return;
     s_lastGather = now;
     memset(&state, 0, sizeof(state));
-    memset(&objectives, 0, sizeof(objectives));
-    if (!gevrCompanionGather(&state, &objectives))
+    memset(&s_gatherObjectives, 0, sizeof(s_gatherObjectives));
+    memset(&s_gatherInventory, 0, sizeof(s_gatherInventory));
+    memset(&s_gatherBriefing, 0, offsetof(GevrCompanionBriefing, text) + 1);   /* the text is the game's to fill */
+    state.watchPage = GEVR_COMP_PAGE_DOWN;
+    if (!gevrCompanionGather(&state, &s_gatherObjectives, &s_gatherInventory, &s_gatherBriefing))
         return;
     compHeader(&state.h, GEVR_COMP_STATE);
-    send_objectives = state.objectivesHash != 0 &&
-                      (state.objectivesHash != s_objectivesHashSent || now - s_objectivesSentAt >= COMP_OBJ_EVERY_MS);
-    if (send_objectives)
+    for (int i = 0; i < COMP_SIDES; i++)
     {
-        compHeader(&objectives.h, GEVR_COMP_OBJECTIVES);
-        s_objectivesHashSent = state.objectivesHash;
-        s_objectivesSentAt = now;
+        const uint16_t hash = compSideHash(i, &state);
+
+        send[i] = hash != 0 && (hash != s_side[i].sentHash || now - s_side[i].sentAt >= (Uint32)s_side[i].every);
+        if (send[i])
+        {
+            compHeader((GevrCompanionHeader *)s_side[i].gathered, s_side[i].kind);
+            s_side[i].sentHash = hash;
+            s_side[i].sentAt = now;
+        }
     }
     /* the platform's own watch first (an iPhone), the LAN otherwise */
     s_platformHasWatch = gevrCompanionPlatformPost(&state, sizeof(state));
-    if (s_platformHasWatch && send_objectives)
-        gevrCompanionPlatformPost(&objectives, sizeof(objectives));
+    if (s_platformHasWatch)
+        for (int i = 0; i < COMP_SIDES; i++)
+            if (send[i])
+                gevrCompanionPlatformPost(s_side[i].gathered, compSideSize(i, s_side[i].gathered));
     if (s_lock == NULL)
         return;
     SDL_LockMutex(s_lock);
@@ -189,10 +241,12 @@ void gevrCompanionFrame(void)
     {
         s_state = state;
         s_stateFresh = 1;
-        if (send_objectives)
+        for (int i = 0; i < COMP_SIDES; i++)
         {
-            s_objectives = objectives;
-            s_objectivesFresh = 1;
+            if (!send[i])
+                continue;
+            memcpy(s_sideOut[i], s_side[i].gathered, (size_t)compSideSize(i, s_side[i].gathered));
+            s_sideFresh[i] = 1;
         }
     }
     SDL_UnlockMutex(s_lock);
@@ -202,7 +256,7 @@ void gevrCompanionFromWatch(const void *packet, int size)
 {
     const GevrCompanionFromWatch *in = (const GevrCompanionFromWatch *)packet;
 
-    if (size < (int)sizeof(*in) || in->h.magic != GEVR_COMPANION_MAGIC || in->h.kind != GEVR_COMP_FROM_WATCH)
+    if (size < (int)GEVR_COMP_FROM_WATCH_MIN || in->h.magic != GEVR_COMPANION_MAGIC || in->h.kind != GEVR_COMP_FROM_WATCH)
         return;
     if (s_lock == NULL)
         return;
@@ -216,7 +270,20 @@ void gevrCompanionFromWatch(const void *packet, int size)
     if (in->command != GEVR_COMP_CMD_NONE && in->commandSeq != s_lastCommandSeq)
     {
         if (s_lastCommandSeq >= 0)
-            s_command = in->command;
+        {
+            /* the Action Button for the input's START (input.c); the pages, the
+             * equip and the abort for the game's own tick (gevr_companion_game.c) */
+            if (in->command == GEVR_COMP_CMD_WATCH)
+            {
+                s_command = in->command;
+            }
+            else
+            {
+                s_gameCommand = in->command;
+                s_gameArg = in->arg;
+                s_gameArgItem = size >= (int)sizeof(*in) ? in->argItem : 0;
+            }
+        }
         s_lastCommandSeq = in->commandSeq;
     }
     else if (in->command == GEVR_COMP_CMD_NONE && s_lastCommandSeq < 0)
@@ -248,6 +315,21 @@ int gevrCompanionTakeCommand(void)
     SDL_LockMutex(s_lock);
     command = s_command;
     s_command = 0;
+    SDL_UnlockMutex(s_lock);
+    return command;
+}
+
+int gevrCompanionTakeGameCommand(int *arg, int *argItem)
+{
+    int command;
+
+    if (s_lock == NULL)
+        return 0;
+    SDL_LockMutex(s_lock);
+    command = s_gameCommand;
+    *arg = s_gameArg;
+    *argItem = s_gameArgItem;
+    s_gameCommand = 0;
     SDL_UnlockMutex(s_lock);
     return command;
 }
@@ -537,10 +619,14 @@ static int compWorker(void *arg)
     comp_socket s = COMP_INVALID;
     struct sockaddr_in relay;
     int haveRelay = 0;
-    int objectivesPending = 0;      /* the newest objectives, not yet sent anywhere */
+    int pending[COMP_SIDES] = { 0 };    /* the newest side packets, not yet sent anywhere */
+    int have[COMP_SIDES] = { 0 };       /* bytes of the newest of each, 0: none yet */
     Uint32 relayHeardAt = 0, queriedAt = 0, idleSentAt = 0;
     static GevrCompanionState state;
     static GevrCompanionObjectives objectives;
+    static GevrCompanionInventory inventory;
+    static GevrCompanionBriefing briefing;
+    void *const side[COMP_SIDES] = { &objectives, &inventory, &briefing };
     unsigned char buf[1500];
 
     (void)arg;
@@ -565,11 +651,14 @@ static int compWorker(void *arg)
             s_stateFresh = 0;
             sendState = 1;
         }
-        if (s_objectivesFresh)
+        for (int i = 0; i < COMP_SIDES; i++)
         {
-            objectives = s_objectives;
-            s_objectivesFresh = 0;
-            objectivesPending = 1;
+            if (!s_sideFresh[i])
+                continue;
+            have[i] = compSideSize(i, s_sideOut[i]);
+            memcpy(side[i], s_sideOut[i], (size_t)have[i]);
+            s_sideFresh[i] = 0;
+            pending[i] = 1;
         }
         SDL_UnlockMutex(s_lock);
         platform = s_platformHasWatch;
@@ -625,7 +714,8 @@ static int compWorker(void *arg)
             {
                 haveRelay = 1;
                 relayHeardAt = now;
-                objectivesPending = objectives.count != 0;   /* a new phone has none yet */
+                for (int i = 0; i < COMP_SIDES; i++)
+                    pending[i] = have[i] != 0;   /* a new phone has none yet */
             }
             else
             {
@@ -636,10 +726,12 @@ static int compWorker(void *arg)
         {
             if (sendState)
                 sendto(s, (const char *)&state, sizeof(state), 0, (struct sockaddr *)&relay, sizeof(relay));
-            if (objectivesPending)
+            for (int i = 0; i < COMP_SIDES; i++)
             {
-                sendto(s, (const char *)&objectives, sizeof(objectives), 0, (struct sockaddr *)&relay, sizeof(relay));
-                objectivesPending = 0;
+                if (!pending[i])
+                    continue;
+                sendto(s, (const char *)side[i], have[i], 0, (struct sockaddr *)&relay, sizeof(relay));
+                pending[i] = 0;
             }
         }
         /* answers: the phone's mDNS answer, the relay's word from the watch */
@@ -655,7 +747,8 @@ static int compWorker(void *arg)
             {
                 if (!haveRelay || relay.sin_addr.s_addr != from.sin_addr.s_addr)
                 {
-                    objectivesPending = objectives.count != 0;   /* a new phone has none yet */
+                    for (int i = 0; i < COMP_SIDES; i++)
+                        pending[i] = have[i] != 0;   /* a new phone has none yet */
                     relay = from;
                     relay.sin_port = htons(GEVR_COMPANION_PORT);
                 }
@@ -663,7 +756,7 @@ static int compWorker(void *arg)
                 relayHeardAt = now;
                 continue;
             }
-            if (n >= (int)sizeof(GevrCompanionFromWatch) && haveRelay &&
+            if (n >= (int)GEVR_COMP_FROM_WATCH_MIN && haveRelay &&
                 from.sin_addr.s_addr == relay.sin_addr.s_addr)
             {
                 char text[64];

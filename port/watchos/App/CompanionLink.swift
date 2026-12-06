@@ -13,6 +13,9 @@ final class CompanionLink: NSObject, ObservableObject {
 
     @Published private(set) var state = GameState.idle
     @Published private(set) var objectives: [Objective] = []
+    /// the game's inventory and the mission's briefing (GoldenEye's own watch pages)
+    @Published private(set) var inventory: [InventoryItem] = []
+    @Published private(set) var briefing: Briefing?
     @Published private(set) var lastHeard = Date.distantPast
     @Published private(set) var phoneReachable = false
     /// the mission that ended last: Bond's Watch's line outside a game
@@ -23,6 +26,8 @@ final class CompanionLink: NSObject, ObservableObject {
 
     private var commandSeq: UInt8 = 0
     private var command: UInt8 = 0
+    private var arg: UInt8 = 0
+    private var argItem: UInt8 = 0
     private var seq: UInt16 = 0
     private var lastHitTap = Date.distantPast
     private var lowWarned = false
@@ -46,16 +51,41 @@ final class CompanionLink: NSObject, ObservableObject {
 
     /// the Action Button (or the Watch button on the page): the in-game watch
     func pressWatchButton() {
-        commandSeq &+= 1
-        command = 1   // GEVR_COMP_CMD_WATCH
+        run(.watch)
         WKInterfaceDevice.current().play(.click)
+    }
+
+    /// a page turned here turns the game's watch, while it is up (Page.gameIndex)
+    func turnGamePage(_ index: Int) {
+        run(.page, arg: UInt8(clamping: index))
+    }
+
+    /// the Weapons page's pick: the game checks the line still holds that item
+    func equip(_ line: InventoryItem) {
+        run(.equip, arg: UInt8(clamping: line.id), item: UInt8(clamping: line.item))
+        WKInterfaceDevice.current().play(.click)
+    }
+
+    /// the mission status page's abort, confirmed on the watch
+    func abortMission() {
+        run(.abort)
+        WKInterfaceDevice.current().play(.stop)
+    }
+
+    /// a new press: sent now, and again with every answer until the next (the game runs each once)
+    private func run(_ c: WatchCommand, arg: UInt8 = 0, item: UInt8 = 0) {
+        commandSeq &+= 1
+        command = c.rawValue
+        self.arg = arg
+        argItem = item
         send()
     }
 
     /// to the phone: the heart rate and the newest press
     private func answer() -> Data {
         seq &+= 1
-        return Packet.fromWatch(heartRate: workout.heartRate, commandSeq: commandSeq, command: command, seq: seq)
+        return Packet.fromWatch(heartRate: workout.heartRate, commandSeq: commandSeq, command: command,
+                                arg: arg, argItem: argItem, seq: seq)
     }
 
     private func send() {
@@ -88,9 +118,17 @@ final class CompanionLink: NSObject, ObservableObject {
             taps(from: state, to: s)
             if state.mode.inGame && (!s.mode.inGame || s.stage != state.stage) { missionEnded(state) }
             if s != state { state = s }
-            if !s.mode.inGame || s.objectivesHash == 0 { if !objectives.isEmpty && !s.mode.inGame { objectives = [] } }
+            if !s.mode.inGame {
+                if !objectives.isEmpty { objectives = [] }
+                if !inventory.isEmpty { inventory = [] }
+                if briefing != nil { briefing = nil }
+            }
         case .objectives(_, let list):
             if list != objectives { objectives = list }
+        case .inventory(_, let list):
+            if list != inventory { inventory = list }
+        case .briefing(_, let b):
+            if b != briefing { briefing = b }
         }
         saveSnapshot(force: false)
     }
@@ -279,13 +317,16 @@ final class WatchSettings: ObservableObject {
     }
 
     /// the pages to show now: the player's, in their order, less those this mode has nothing for
-    func pages(for mode: GameMode, connected: Bool) -> [Page] {
+    /// gamePages: the game sends the Controls and Options pages' values (an older one does not)
+    func pages(for mode: GameMode, connected: Bool, gamePages: Bool = true) -> [Page] {
         order.filter { p in
             guard isOn(p) || p == .bond else { return false }   // the watch face is always there
             guard fitPages, connected else { return true }
             switch p {
             case .radar: return mode == .multiplayer
-            case .objectives: return mode == .solo || mode == .coop
+            // GoldenEye's own watch pages: a mission's (the game's watch is a mission's)
+            case .status, .objectives: return mode == .solo || mode == .coop
+            case .controls, .options: return (mode == .solo || mode == .coop) && gamePages
             case .match: return mode == .multiplayer
             case .weapon: return mode != .spectating && mode != .idle
             default: return true
@@ -294,15 +335,22 @@ final class WatchSettings: ObservableObject {
     }
 }
 
+/// The pages: Bond's Watch, then GoldenEye's own watch's in its order (mission
+/// status, weapons and gadgets, controls, options, objectives and briefing;
+/// owner, 2026-12-06), then ours. A saved order keeps the old names
+/// ("weapon" is Weapons & Gadgets now).
 enum Page: String, CaseIterable, Identifiable {
-    case bond, radar, weapon, objectives, match, heart
+    case bond, status, weapon, controls, options, objectives, radar, match, heart
     var id: String { rawValue }
     var title: String {
         switch self {
         case .bond: return "Bond's Watch"
+        case .status: return "Mission Status"
+        case .weapon: return "Weapons & Gadgets"
+        case .controls: return "Controls"
+        case .options: return "Options"
+        case .objectives: return "Objectives & Briefing"
         case .radar: return "Radar"
-        case .weapon: return "Weapon"
-        case .objectives: return "Objectives"
         case .match: return "Match"
         case .heart: return "Heart Rate"
         }
@@ -311,9 +359,12 @@ enum Page: String, CaseIterable, Identifiable {
     var tab: String {
         switch self {
         case .bond: return "WATCH"
+        case .status: return "STATUS"
+        case .weapon: return "WEAPONS"
+        case .controls: return "CONTROLS"
+        case .options: return "OPTIONS"
+        case .objectives: return "BRIEFING"
         case .radar: return "RADAR"
-        case .weapon: return "WEAPON"
-        case .objectives: return "OBJECTIVES"
         case .match: return "MATCH"
         case .heart: return "HEART"
         }
@@ -321,12 +372,30 @@ enum Page: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .bond: return "applewatch"
-        case .radar: return "dot.radiowaves.left.and.right"
+        case .status: return "flag.checkered"
         case .weapon: return "scope"
+        case .controls: return "gamecontroller"
+        case .options: return "slider.horizontal.3"
         case .objectives: return "checklist"
+        case .radar: return "dot.radiowaves.left.and.right"
         case .match: return "trophy"
         case .heart: return "heart.fill"
         }
+    }
+    /// GoldenEye's watch page this one is (GEVR_COMP_PAGE_*): the two turn together
+    var gameIndex: Int? {
+        switch self {
+        case .status: return 0
+        case .weapon: return 1
+        case .controls: return 2
+        case .options: return 3
+        case .objectives: return 4
+        default: return nil
+        }
+    }
+    init?(gameIndex: Int) {
+        guard let page = Page.allCases.first(where: { $0.gameIndex == gameIndex }) else { return nil }
+        self = page
     }
 }
 

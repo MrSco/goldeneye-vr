@@ -36,6 +36,8 @@ enum {
     GEVR_COMP_STATE      = 1,   /* game -> watch: GevrCompanionState */
     GEVR_COMP_OBJECTIVES = 2,   /* game -> watch: GevrCompanionObjectives, when they change */
     GEVR_COMP_FROM_WATCH = 3,   /* watch -> game: GevrCompanionFromWatch, also the relay's hello */
+    GEVR_COMP_INVENTORY  = 4,   /* game -> watch: GevrCompanionInventory, when it changes */
+    GEVR_COMP_BRIEFING   = 5,   /* game -> watch: GevrCompanionBriefing, a mission's */
 };
 
 /* GevrCompanionState.mode */
@@ -61,12 +63,38 @@ enum {
 enum {
     GEVR_COMP_CMD_NONE = 0,
     GEVR_COMP_CMD_WATCH = 1,        /* open (or close) the in-game watch: the Action Button */
+    GEVR_COMP_CMD_PAGE  = 2,        /* the game's watch to page arg (WATCH_INDEX_*), while it is up */
+    GEVR_COMP_CMD_EQUIP = 3,        /* equip inventory line arg, if it still holds item argItem */
+    GEVR_COMP_CMD_ABORT = 4,        /* abort the mission (the watch asked to confirm first) */
+};
+
+/* GevrCompanionState.watchPage: GoldenEye's watch pages (options.h WATCH_INDEX_*) */
+enum {
+    GEVR_COMP_PAGE_STATUS = 0,      /* mission status, abort */
+    GEVR_COMP_PAGE_INVENTORY = 1,   /* weapons and gadgets */
+    GEVR_COMP_PAGE_CONTROLS = 2,
+    GEVR_COMP_PAGE_OPTIONS = 3,
+    GEVR_COMP_PAGE_BRIEFING = 4,    /* objectives and briefing */
+    GEVR_COMP_PAGE_DOWN = 0xFF,     /* the watch is not up */
+};
+
+/* GevrCompanionState.options: the Options page's switches, as the game keeps them */
+enum {
+    GEVR_COMP_OPT_LOOK_UPRIGHT = 1 << 0,
+    GEVR_COMP_OPT_AUTO_AIM     = 1 << 1,
+    GEVR_COMP_OPT_AIM_TOGGLE   = 1 << 2,
+    GEVR_COMP_OPT_SIGHT        = 1 << 3,
+    GEVR_COMP_OPT_LOOK_AHEAD   = 1 << 4,
+    GEVR_COMP_OPT_AMMO         = 1 << 5,
+    GEVR_COMP_OPT_COMPLETE     = 1 << 6,   /* the mission status page's "complete" */
 };
 
 #define GEVR_COMP_BLIPS 8
 #define GEVR_COMP_NAME 20
 #define GEVR_COMP_OBJECTIVES_MAX 10
 #define GEVR_COMP_OBJECTIVE_TEXT 60
+#define GEVR_COMP_INVENTORY_MAX 40
+#define GEVR_COMP_BRIEFING_TEXT 7000
 
 #pragma pack(push, 1)
 typedef struct {
@@ -107,10 +135,25 @@ typedef struct {
        and stops): the size of each hand's magazine (the weapon's MagSize), for
        the watch's ammo bar; 0 where magazine is -1 */
     int16_t  magSize[2];
+    /* added 2026-12-06 (2): GoldenEye's own watch pages on the Apple Watch, the
+       game's page while its watch is up (the two follow each other), and the
+       Controls and Options pages' values */
+    uint8_t  watchPage;     /* GEVR_COMP_PAGE_*: the page while the game's watch is up, else DOWN */
+    uint8_t  handItem[2];   /* each hand's ITEM_IDS (0: empty): the inventory's line in hand */
+    uint8_t  controlStyle;  /* the controller style (0: 1.1 HONEY .. 7: 2.4 GOODHEAD) */
+    uint8_t  options;       /* GEVR_COMP_OPT_* */
+    uint8_t  screen;        /* low nibble: the screen (0 full, 1 wide, 2 cinema); high: the ratio (0 normal, 1 16:9) */
+    uint8_t  musicVolume;   /* 0..255 */
+    uint8_t  fxVolume;
+    uint16_t inventoryHash; /* the current GevrCompanionInventory's hash, 0: none */
+    uint16_t briefingHash;  /* the current GevrCompanionBriefing's, 0: none */
+    char     controlStyleName[GEVR_COMP_NAME];   /* "1.1 HONEY", the game's own */
 } GevrCompanionState;
 
 /* the shortest state a reader takes: an older game's, which ends before magSize */
 #define GEVR_COMP_STATE_MIN offsetof(GevrCompanionState, magSize)
+/* a game before the watch pages: its state ends here */
+#define GEVR_COMP_STATE_PAGES offsetof(GevrCompanionState, watchPage)
 
 typedef struct {
     uint8_t status;         /* 0 incomplete, 1 complete, 2 failed (objective_status.c) */
@@ -124,18 +167,48 @@ typedef struct {
     GevrCompanionObjective items[GEVR_COMP_OBJECTIVES_MAX];
 } GevrCompanionObjectives;
 
+/* the inventory, as the watch's Weapons page lists it (options.c draw_watch_inventory_page) */
+typedef struct {
+    uint8_t item;           /* ITEM_IDS: what the line equips (bondinvGetTextbyInvIndex) */
+    char    name[GEVR_COMP_NAME];   /* its watch name, ASCII */
+} GevrCompanionItem;        /* 21 bytes */
+
+typedef struct {
+    GevrCompanionHeader h;
+    uint16_t hash;
+    uint8_t  count;
+    GevrCompanionItem items[GEVR_COMP_INVENTORY_MAX];
+} GevrCompanionInventory;
+
+/* the mission's briefing, as the watch's last page has it: NUL-separated
+ * strings, the mission's title, then each section's name and text
+ * (background, M, Q, Moneypenny); ASCII with its line breaks. Sent only up
+ * to the text's end (offsetof(text) + size). */
+typedef struct {
+    GevrCompanionHeader h;
+    uint16_t hash;
+    uint16_t size;          /* bytes of text */
+    char     text[GEVR_COMP_BRIEFING_TEXT];
+} GevrCompanionBriefing;
+
 typedef struct {
     GevrCompanionHeader h;
     uint8_t  heartRate;     /* beats a minute, 0: not measured */
     uint8_t  commandSeq;    /* counts up per press: a resent packet runs it once */
     uint8_t  command;       /* GEVR_COMP_CMD_* */
-    uint8_t  reserved;
+    uint8_t  arg;           /* the command's: a page, an inventory line (0 before 2026-12-06) */
+    uint8_t  argItem;       /* GEVR_COMP_CMD_EQUIP: the line's item on the watch (added 2026-12-06) */
 } GevrCompanionFromWatch;
 #pragma pack(pop)
 
-/* the game, at the local player's HUD: fills the state, returns 0 when there
- * is nothing to post this frame (src/game/gevr_companion_game.c) */
-int gevrCompanionGather(GevrCompanionState *state, GevrCompanionObjectives *objectives);
+/* the shortest answer a reader takes: an older watch's, which ends before argItem */
+#define GEVR_COMP_FROM_WATCH_MIN offsetof(GevrCompanionFromWatch, argItem)
+
+/* the game, at the local player's HUD: fills the state and the packets beside
+ * it (their hashes in the state say whether there are any), returns 0 when
+ * there is nothing to post this frame (src/game/gevr_companion_game.c) */
+int gevrCompanionGather(GevrCompanionState *state, GevrCompanionObjectives *objectives,
+                        GevrCompanionInventory *inventory, GevrCompanionBriefing *briefing);
 
 /* the HUD's hook: at most ten posts a second, nothing at all with the watch off */
 void gevrCompanionFrame(void);
@@ -145,6 +218,9 @@ void gevrCompanionIdle(void);
 int gevrCompanionHeartRate(void);
 /* a press of the watch's Action Button not yet acted on: returns it once */
 int gevrCompanionTakeCommand(void);
+/* the watch's newest page, equip or abort not yet acted on: returns it once
+ * (GEVR_COMP_CMD_*, 0: none) with its arguments */
+int gevrCompanionTakeGameCommand(int *arg, int *argItem);
 /* for the settings line: "Watch: iPhone at 192.168.1.20", "Looking for a phone", "" */
 const char *gevrCompanionStatus(void);
 

@@ -51,6 +51,7 @@ static int s_inflight;
 static CFAbsoluteTime s_sentAt;
 static uint16_t s_lastHits, s_lastKills, s_lastDeaths;
 static uint8_t s_lastMode = 0xff;
+static uint8_t s_lastPage = 0xff;         /* the game's watch page: a turn goes at once (the pages follow) */
 static os_unfair_lock s_canLock = OS_UNFAIR_LOCK_INIT;
 static int s_canPost;                     /* paired, the watch app installed (cached for the game thread) */
 
@@ -88,12 +89,12 @@ static void relayAnswerGame(void)
 /* the watch's answer: to this phone's game and to the LAN game */
 static void fromWatch(NSData *data)
 {
-    if (data.length < sizeof(GevrCompanionFromWatch))
+    if (data.length < GEVR_COMP_FROM_WATCH_MIN)   /* an older watch app's ends before argItem */
         return;
     const GevrCompanionFromWatch *answer = (const GevrCompanionFromWatch *)data.bytes;
     if (answer->h.magic != GEVR_COMPANION_MAGIC || answer->h.kind != GEVR_COMP_FROM_WATCH)
         return;
-    BOOL news = s_fromWatch == nil || s_fromWatch.length < sizeof(GevrCompanionFromWatch) ||
+    BOOL news = s_fromWatch == nil || s_fromWatch.length < GEVR_COMP_FROM_WATCH_MIN ||
                 ((const GevrCompanionFromWatch *)s_fromWatch.bytes)->commandSeq != answer->commandSeq;
     s_fromWatch = data;
     gevrCompanionFromWatch(data.bytes, (int)data.length);
@@ -128,8 +129,9 @@ static void watchSendState(NSData *packet)
 {
     const GevrCompanionState *s = (const GevrCompanionState *)packet.bytes;
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    const uint8_t page = packet.length > GEVR_COMP_STATE_PAGES ? s->watchPage : GEVR_COMP_PAGE_DOWN;
     BOOL event = s->hits != s_lastHits || s->killEvents != s_lastKills || s->deathEvents != s_lastDeaths ||
-                 s->mode != s_lastMode;
+                 s->mode != s_lastMode || page != s_lastPage;
 
     if (!event && now - s_sentAt < WATCH_STATE_EVERY)
         return;
@@ -137,6 +139,7 @@ static void watchSendState(NSData *packet)
     s_lastKills = s->killEvents;
     s_lastDeaths = s->deathEvents;
     s_lastMode = s->mode;
+    s_lastPage = page;
     s_sentAt = now;
     watchSend(packet, event);
 }
@@ -151,8 +154,8 @@ static void watchPacket(NSData *packet)
     /* an older game's state ends before magSize (GEVR_COMP_STATE_MIN): pass it on whole all the same */
     if (h->kind == GEVR_COMP_STATE && packet.length >= GEVR_COMP_STATE_MIN)
         watchSendState(packet);
-    else if (h->kind == GEVR_COMP_OBJECTIVES)
-        watchSend(packet, YES);
+    else if (h->kind == GEVR_COMP_OBJECTIVES || h->kind == GEVR_COMP_INVENTORY || h->kind == GEVR_COMP_BRIEFING)
+        watchSend(packet, YES);   /* sent when they change (and now and then again): each goes */
 }
 
 static void refreshCanPost(void)

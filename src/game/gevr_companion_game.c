@@ -19,6 +19,10 @@
 #include "player.h"
 #include "gun.h"
 #include "objective_status.h"
+#include "options.h"
+#include "bondinv.h"
+#include "language.h"
+#include "system.h"
 #include "../../port/include/gevr_companion.h"
 #include "../../port/vr/gevr_pause_menu.h"
 
@@ -38,6 +42,15 @@ extern const char *netCoopStageName(uint8_t level_id);   /* net_match.c: the mis
 extern const char *netStageName(int idx);                /* and the multiplayer maps' */
 extern int netStageIndexOf(uint8_t level_id);
 extern DIFFICULTY lvlGetSelectedDifficulty(void);
+extern u32 watch_screen_index;                 /* options.c: the watch's page, this player's while drawn */
+extern u16 game_control_styles[];              /* options.c: each style's name, then its buttons */
+extern u16 *bondinvGetNameByIndex(s32 index);
+extern u8 *get_ptr_text_for_watch_breifing_page(WATCH_BRIEFING_PAGE page);   /* objective_status.c */
+extern int bondinvGetCurEquippedItem(void);
+extern void gevrWatchGoToPage(s32 page);       /* options.c */
+extern s32 gevrWatchEquipLine(s32 line, s32 item);
+extern void gevrWatchAbortMission(void);
+extern u16 sndGetSfxSlotFirstNaturalVolume(void);
 
 /* the previous sample's, for the watch's taps */
 static f32 s_lastHealth = -1.0f, s_lastArmor = -1.0f;
@@ -113,6 +126,153 @@ static uint16_t hashText(uint16_t h, const char *text)
     return h;
 }
 
+/* ---- GoldenEye's watch pages (docs/apple-watch.md) ---- */
+
+/* the volumes' 0..32767 as 0..255 */
+static uint8_t volume255(u32 v)
+{
+    return (uint8_t)(v >= 32767 ? 255 : (v * 255u + 16383u) / 32767u);
+}
+
+/* the Controls and Options pages' values, and the page the watch is on */
+static void gatherPages(GevrCompanionState *s, const struct player *pl)
+{
+    const int mission = s->mode == GEVR_COMP_MODE_SOLO || s->mode == GEVR_COMP_MODE_COOP;
+    s32 style = cur_player_get_control_type();
+
+    s->watchPage = mission && pl->watch_animation_state != 0 && watch_screen_index <= WATCH_INDEX_MISSION_BRIEFING
+                       ? (uint8_t)watch_screen_index : GEVR_COMP_PAGE_DOWN;
+    if (style < 0 || style > 7)
+        style = 0;
+    s->controlStyle = (uint8_t)style;
+    asciiCopy(s->controlStyleName, GEVR_COMP_NAME, (const char *)langGet(game_control_styles[style * 10]));
+    if (get_cur_player_look_vertical_inverted())
+        s->options |= GEVR_COMP_OPT_LOOK_UPRIGHT;
+    if (cur_player_get_autoaim())
+        s->options |= GEVR_COMP_OPT_AUTO_AIM;
+    if (cur_player_get_aim_control())
+        s->options |= GEVR_COMP_OPT_AIM_TOGGLE;
+    if (cur_player_get_sight_onscreen_control())
+        s->options |= GEVR_COMP_OPT_SIGHT;
+    if (cur_player_get_lookahead())
+        s->options |= GEVR_COMP_OPT_LOOK_AHEAD;
+    if (cur_player_get_ammo_onscreen_setting())
+        s->options |= GEVR_COMP_OPT_AMMO;
+    if (mission && objectiveIsAllComplete())
+        s->options |= GEVR_COMP_OPT_COMPLETE;
+    s->screen = (uint8_t)((cur_player_get_screen_setting() & 0x0F) | (get_screen_ratio() & 0x0F) << 4);
+    s->musicVolume = volume255(get_mTrack2Vol());
+    s->fxVolume = volume255(sndGetSfxSlotFirstNaturalVolume());
+}
+
+/* the inventory, line by line as the watch's page lists it */
+static void gatherInventory(GevrCompanionState *s, GevrCompanionInventory *inv)
+{
+    const s32 count = bondinvCountTotalItemsInInv();
+    uint16_t hash = 0x4e56;
+
+    for (s32 i = 0; i < count && inv->count < GEVR_COMP_INVENTORY_MAX; i++)
+    {
+        GevrCompanionItem *it = &inv->items[inv->count++];
+        const s32 item = bondinvGetTextbyInvIndex(i);
+
+        it->item = (uint8_t)(item < 0 || item > 255 ? 0 : item);
+        asciiCopy(it->name, GEVR_COMP_NAME, (const char *)bondinvGetNameByIndex(i));
+        hash = hashText(hash, it->name);
+        hash = (uint16_t)(hash * 31u + it->item);
+    }
+    inv->hash = hash ? hash : 1;
+    s->inventoryHash = inv->hash;
+}
+
+/* the briefing: read once a stage, the same bytes after that */
+static char s_brief[GEVR_COMP_BRIEFING_TEXT];
+static int s_briefSize = -1;
+static uint16_t s_briefHash;
+
+/* one string into the briefing, NUL-terminated: ASCII with its line breaks */
+static void briefAdd(const char *in)
+{
+    int start = s_briefSize;
+
+    for (; in && *in && s_briefSize + 1 < GEVR_COMP_BRIEFING_TEXT; in++)
+    {
+        unsigned char c = (unsigned char)*in;
+
+        if (c == '\n' || (c >= 32 && c < 127))
+            s_brief[s_briefSize++] = (char)c;
+    }
+    while (s_briefSize > start && (s_brief[s_briefSize - 1] == ' ' || s_brief[s_briefSize - 1] == '\n'))
+        s_briefSize--;
+    if (s_briefSize < GEVR_COMP_BRIEFING_TEXT)
+        s_brief[s_briefSize++] = 0;
+}
+
+static void gatherBriefing(GevrCompanionState *s, GevrCompanionBriefing *b)
+{
+    if (s_briefSize < 0)
+    {
+        static const struct { u16 name; WATCH_BRIEFING_PAGE page; } sections[] = {
+            { 0xac38, BRIEFING_OVERVIEW },    /* the names the briefing page gives them */
+            { 0xac39, BRIEFING_M },
+            { 0xac3a, BRIEFING_Q },
+            { 0xac3b, BRIEFING_MONEYPENNY },
+        };
+
+        s_briefSize = 0;
+        briefAdd((const char *)get_ptr_text_for_watch_breifing_page(BRIEFING_TITLE));
+        for (unsigned i = 0; i < sizeof(sections) / sizeof(sections[0]); i++)
+        {
+            briefAdd((const char *)langGet(sections[i].name));
+            briefAdd((const char *)get_ptr_text_for_watch_breifing_page(sections[i].page));
+        }
+        s_briefHash = hashText(0x4252, s_brief);
+        for (int i = 0; i < s_briefSize; i++)
+            s_briefHash = (uint16_t)(s_briefHash * 31u + (unsigned char)s_brief[i]);
+        if (!s_briefHash)
+            s_briefHash = 1;
+    }
+    memcpy(b->text, s_brief, (size_t)s_briefSize);
+    b->size = (uint16_t)s_briefSize;
+    b->hash = s_briefHash;
+    s->briefingHash = s_briefHash;
+}
+
+/* the watch's page, equip and abort, for this player (the HUD's or the pause's
+ * tick, gevrCompanionGather): the page only while the game's watch is up, the
+ * abort only in a mission */
+static void runCommands(const GevrCompanionState *s, const struct player *pl)
+{
+    const int mission = s->mode == GEVR_COMP_MODE_SOLO || s->mode == GEVR_COMP_MODE_COOP;
+    int arg = 0, item = 0;
+    const int command = gevrCompanionTakeGameCommand(&arg, &item);
+
+    switch (command)
+    {
+        case GEVR_COMP_CMD_PAGE:
+            /* the game's log on every platform, as the Action Button's press (input.c) */
+            sysLogPrintf(LOG_NOTE, "watch: page %d from the Apple Watch (%s)", arg,
+                         mission && pl->watch_animation_state != 0 ? "turned" : "the game's watch is down");
+            if (mission && pl->watch_animation_state != 0)
+                gevrWatchGoToPage(arg);
+            break;
+        case GEVR_COMP_CMD_EQUIP:
+            if (!pl->bonddead && s->mode != GEVR_COMP_MODE_SPECTATE)
+                sysLogPrintf(LOG_NOTE, "watch: equip line %d (item %d) from the Apple Watch: %s", arg, item,
+                             gevrWatchEquipLine(arg, item) ? "equipped" : "the line holds another item now");
+            break;
+        case GEVR_COMP_CMD_ABORT:
+            if (mission)
+            {
+                sysLogPrintf(LOG_NOTE, "watch: the Apple Watch aborted the mission");
+                gevrWatchAbortMission();
+            }
+            break;
+        default:
+            break;
+    }
+}
+
 /* GoldenEye's pause (the watch held up, the pause page) draws no HUD, so the HUD
  * pass's hook (bondview2.c) stops, and a second later the watch heard "menus":
  * standby, and its button that closes the pause greyed out. The level's tick
@@ -152,7 +312,8 @@ void gevrCompanionPauseTick(void)
     gevrCompanionFrame();
 }
 
-int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *objectives)
+int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *objectives,
+                        GevrCompanionInventory *inventory, GevrCompanionBriefing *briefing)
 {
     const int online = netIsActive();
     const int slot = online ? netGetLocalSlot() : 0;
@@ -172,6 +333,7 @@ int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *objectiv
         s_lastHealth = s_lastArmor = -1.0f;
         s_lastKills = -1;
         s_lastDead = 0;
+        s_briefSize = -1;   /* the new mission's briefing */
     }
 
     if (online && netLocalIsSpectator())
@@ -196,8 +358,13 @@ int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *objectiv
         s->flags |= GEVR_COMP_VR;
     if (playerPaused(pl))
         s->flags |= GEVR_COMP_PAUSED;
+    runCommands(s, pl);
+    gatherPages(s, pl);
+    if (s->mode == GEVR_COMP_MODE_SOLO || s->mode == GEVR_COMP_MODE_COOP)
+        gatherBriefing(s, briefing);
     if (s->mode == GEVR_COMP_MODE_SPECTATE)
         return 1;   /* a spectator has no arcs or radar of its own (docs/spectator.md) */
+    gatherInventory(s, inventory);
 
     dead = pl->bonddead != 0;
     if (dead)
@@ -216,6 +383,11 @@ int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *objectiv
     if (!dead && gatherHand(s, 0, GUNRIGHT, GUNLEFT) && gatherHand(s, 1, GUNLEFT, GUNRIGHT) &&
         getCurrentPlayerWeaponId(GUNLEFT) != ITEM_UNARMED)
         s->flags |= GEVR_COMP_TWO_GUNS;
+    if (!dead)
+    {
+        s->handItem[0] = (uint8_t)getCurrentPlayerWeaponId(GUNRIGHT);
+        s->handItem[1] = (uint8_t)getCurrentPlayerWeaponId(GUNLEFT);
+    }
 
     if (s->mode == GEVR_COMP_MODE_MP)
     {

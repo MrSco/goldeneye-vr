@@ -762,6 +762,36 @@ void sub_GAME_7F0A5210(void)
 }
 
 
+#ifdef GEVR
+/* The mission status page's abort, confirmed: here or from the Apple Watch
+ * (gevr_companion_game.c). */
+void gevrWatchAbortMission(void)
+{
+    /*
+     * Co-op (#94): the host's abort ends the mission for the party, whose
+     * debrief reads it as aborted (net_core.c); a teammate's leaves the
+     * party, as the deathmatch menu's Exit does (mpmenu.c).
+     */
+    if (gevrCoopActive())
+    {
+        if (gevrCoopIsHost())
+        {
+            netCoopMissionEnded(NET_COOP_RESULT_ABORTED);
+        }
+        else
+        {
+            gevrLeaveMatch();
+        }
+        return;
+    }
+    set_missionstate(MISSION_STATE_0);
+    bossRunTitleStage();
+    mission_failed_or_aborted = TRUE;
+    deleteCurrentSelectedFolder();
+}
+#endif
+
+
 // initial pause screen: WATCH_INDEX_MISSION_STATUS
 void watch_screen0_navigation(void)
 {
@@ -815,23 +845,8 @@ void watch_screen0_navigation(void)
     {
         D_800409A4 = 0;
 #ifdef GEVR
-        /*
-         * Co-op (#94): the host's abort ends the mission for the party, whose
-         * debrief reads it as aborted (net_core.c); a teammate's leaves the
-         * party, as the deathmatch menu's Exit does (mpmenu.c).
-         */
-        if (gevrCoopActive())
-        {
-            if (gevrCoopIsHost())
-            {
-                netCoopMissionEnded(NET_COOP_RESULT_ABORTED);
-            }
-            else
-            {
-                gevrLeaveMatch();
-            }
-            return;
-        }
+        gevrWatchAbortMission();
+        return;
 #endif
         set_missionstate(MISSION_STATE_0);
         bossRunTitleStage();
@@ -3769,6 +3784,59 @@ void reset_controller_options_index(void) {
 void reset_game_options_index(void) {
     game_options_index = 0;
 }
+
+
+#ifdef GEVR
+/*
+ * The Apple Watch's pages follow this watch's (gevr_companion_game.c,
+ * docs/apple-watch.md): a page turned there turns this one, with the beep,
+ * the static and the zoom of a turn by the stick (watch_screen*_navigation);
+ * Controls and Options share a face, so between them it is silent, as here.
+ * An item being chosen (the abort's confirm, an option) is let go first.
+ */
+void gevrWatchGoToPage(s32 page)
+{
+    static const f32 zoom[] = { WATCHZOOM2, WATCHZOOM1, WATCHZOOM3, WATCHZOOM3, WATCHZOOM1 };
+    const s32 from = (s32)watch_screen_index;
+
+    if (page < WATCH_INDEX_MISSION_STATUS || page > WATCH_INDEX_MISSION_BRIEFING || page == from)
+    {
+        return;
+    }
+    watch_item_is_actively_selected = 0;
+    D_800409A4 = 0;
+    controller_options_index = 0;
+    game_options_index = 0;
+    watch_screen_index = page;
+    set_controlstick_lr_disabled();
+    if ((from == WATCH_INDEX_CONTROL_OPTIONS || from == WATCH_INDEX_GAME_OPTIONS) &&
+        (page == WATCH_INDEX_CONTROL_OPTIONS || page == WATCH_INDEX_GAME_OPTIONS))
+    {
+        return;
+    }
+    sub_GAME_7F0A5210();
+    trigger_watch_zoom(zoom[page], 15.0f);
+}
+
+/* The Apple Watch's Weapons page equips an inventory line, as A on this
+ * watch's inventory does (sub_GAME_7F0A8378), and leaves this page's cursor on
+ * it. The line must still hold the item the watch listed: 0 when not. */
+s32 gevrWatchEquipLine(s32 line, s32 item)
+{
+    if (line < 0 || line >= bondinvCountTotalItemsInInv() || bondinvGetTextbyInvIndex(line) != item)
+    {
+        return 0;
+    }
+    currentPlayerUnEquipWeaponWrapper(0, item);
+    currentPlayerUnEquipWeaponWrapper(1, 0);
+    bondinvSetCurEquippedItem(line);
+    D_800409C4 = 10;
+    g_curWatchItemIndex = line;
+    watch_inventory_cursor_pos = (f32)line + 0.5f;
+    sndPlaySfx(g_musicSfxBufferPtr, CAMERA_BEEP1_SFX, 0);
+    return 1;
+}
+#endif
 
 
 void zero_D_800409A4(void) {

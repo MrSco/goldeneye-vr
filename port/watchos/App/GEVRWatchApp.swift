@@ -35,11 +35,15 @@ struct RootView: View {
     @State private var current: Page? = .bond
     @State private var crown = 0.0
     @State private var showSettings = false
+    /// the game page this watch last asked the game's watch for, and when: the
+    /// game's states say the page it was on until the turn lands, and those
+    /// must not turn this one back
+    @State private var asked: (page: Int, at: Date)?
 
     private var selection: Page { current ?? .bond }
 
     var body: some View {
-        let pages = settings.pages(for: link.state.mode, connected: link.inGame)
+        let pages = settings.pages(for: link.state.mode, connected: link.inGame, gamePages: link.state.hasPages)
         NavigationStack {
             // The pages side by side, as GoldenEye's own watch has them (owner,
             // 2026-12-06): a swipe turns one, and so does each click of the Digital
@@ -91,6 +95,23 @@ struct RootView: View {
             }
             .onChange(of: current) { _, now in
                 if let now, let i = pages.firstIndex(of: now), Double(i) != crown { crown = Double(i) }
+                // GoldenEye's watch up: a game page turned here turns it too
+                if let index = now?.gameIndex, let up = link.state.watchPage, up != index, link.inGame {
+                    asked = (index, Date())
+                    link.turnGamePage(index)
+                }
+            }
+            // ...and its turns turn this one; its closing comes home to Bond's Watch
+            .onChange(of: link.state.watchPage) { was, now in
+                guard link.inGame else { return }
+                if let now {
+                    if let asked, asked.page != now, Date().timeIntervalSince(asked.at) < 1 { return }   // ours, on its way
+                    asked = nil
+                    if let page = Page(gameIndex: now), pages.contains(page), page != selection { turn(to: page) }
+                } else if was != nil {
+                    asked = nil
+                    if selection.gameIndex != nil { turn(to: .bond) }
+                }
             }
             .toolbar {
                 // not on Bond's Watch: its corners are its own (the clock presses
@@ -107,11 +128,29 @@ struct RootView: View {
         }
         .sheet(isPresented: $showSettings) { NavigationStack { SettingsView() } }
         #if targetEnvironment(simulator)
-        // simulator screenshots: SIMCTL_CHILD_GEVR_WATCH_PAGE=heart (a page) or =settings
+        // simulator screenshots: SIMCTL_CHILD_GEVR_WATCH_PAGE=heart (a page) or =settings;
+        // and the live tests' touches, timed from launch (SIMCTL_CHILD_GEVR_WATCH_DO=
+        // "page:controls@60,equip:1@70,abort@85": a page turned as a swipe would, an
+        // inventory line equipped, the abort confirmed)
         .onAppear {
-            let want = ProcessInfo.processInfo.environment["GEVR_WATCH_PAGE"] ?? ""
+            let env = ProcessInfo.processInfo.environment
+            let want = env["GEVR_WATCH_PAGE"] ?? ""
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {   // as a swipe would, once it is up
                 if want == "settings" { showSettings = true } else if let page = Page(rawValue: want) { turn(to: page) }
+            }
+            for step in (env["GEVR_WATCH_DO"] ?? "").split(separator: ",") {
+                let parts = step.split(separator: "@")
+                guard parts.count == 2, let at = Double(parts[1]) else { continue }
+                let what = parts[0].split(separator: ":").map(String.init)
+                DispatchQueue.main.asyncAfter(deadline: .now() + at) {
+                    switch what.first {
+                    case "page": if what.count > 1, let page = Page(rawValue: what[1]) { turn(to: page) }
+                    case "equip":
+                        if what.count > 1, let line = Int(what[1]), line < link.inventory.count { link.equip(link.inventory[line]) }
+                    case "abort": link.abortMission()
+                    default: break
+                    }
+                }
             }
         }
         #endif
@@ -168,11 +207,15 @@ struct RootView: View {
         case .bond:
             BondFaceView(openSettings: { showSettings = true }, openPage: { page in
                 // only a page that is on (Settings) and fits the mode
-                if settings.pages(for: link.state.mode, connected: link.inGame).contains(page) { turn(to: page) }
+                if settings.pages(for: link.state.mode, connected: link.inGame, gamePages: link.state.hasPages)
+                    .contains(page) { turn(to: page) }
             })
-        case .radar: RadarPage()
+        case .status: StatusPage()
         case .weapon: WeaponPage()
+        case .controls: ControlsPage()
+        case .options: OptionsPage()
         case .objectives: ObjectivesPage()
+        case .radar: RadarPage()
         case .match: MatchPage()
         case .heart: HeartPage()
         }
@@ -230,7 +273,7 @@ struct SettingsView: View {
             } header: {
                 Text("Pages")
             } footer: {
-                Text("Swipe a page right to move it up, left to move it down. The radar and score show in multiplayer, the objectives in missions.")
+                Text("Swipe a page right to move it up, left to move it down. GoldenEye's own watch pages (status, controls, options, objectives) show in missions and turn with the game's watch while it is up; the radar and score show in multiplayer.")
             }
             Section("Taps") {
                 Toggle("When hit", isOn: $settings.tapHit)

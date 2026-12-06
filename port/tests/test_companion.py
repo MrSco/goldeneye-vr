@@ -9,6 +9,10 @@
    it, the game sends its states to the relay, the relay answers with the
    watch's heart rate and an Action Button press, the press reaches the game
    once, the hits count up, and a game in its menus says so once a second.
+   The inventory and the briefing go beside the states (the briefing only up
+   to its text's end); an older watch app's 12-byte answer still presses, and
+   a newer one's page turn reaches the game's own commands once, with its
+   arguments, never as a press.
    On the test's own ports on 127.0.0.1, never a real phone's.
 3. The iPhone's two sources (gevrCompanionPickSource): its own game in a level
    wins, else a LAN game that talks, so neither's standby cuts into the other.
@@ -76,6 +80,16 @@ fields = {
     'stateStageName': 'offsetof(GevrCompanionState, stageName)',
     'stateDifficulty': 'offsetof(GevrCompanionState, difficulty)',
     'stateMagSize': 'offsetof(GevrCompanionState, magSize)',
+    'stateWatchPage': 'offsetof(GevrCompanionState, watchPage)',
+    'stateHandItem': 'offsetof(GevrCompanionState, handItem)',
+    'stateControlStyle': 'offsetof(GevrCompanionState, controlStyle)',
+    'stateOptions': 'offsetof(GevrCompanionState, options)',
+    'stateScreen': 'offsetof(GevrCompanionState, screen)',
+    'stateMusicVolume': 'offsetof(GevrCompanionState, musicVolume)',
+    'stateFxVolume': 'offsetof(GevrCompanionState, fxVolume)',
+    'stateInventoryHash': 'offsetof(GevrCompanionState, inventoryHash)',
+    'stateBriefingHash': 'offsetof(GevrCompanionState, briefingHash)',
+    'stateControlStyleName': 'offsetof(GevrCompanionState, controlStyleName)',
     'blipSize': 'sizeof(GevrCompanionBlip)',
     'blipsMax': 'GEVR_COMP_BLIPS',
     'stateSize': 'sizeof(GevrCompanionState)',
@@ -86,14 +100,29 @@ fields = {
     'objectiveText': 'GEVR_COMP_OBJECTIVE_TEXT',
     'objectivesMax': 'GEVR_COMP_OBJECTIVES_MAX',
     'objectivesSize': 'sizeof(GevrCompanionObjectives)',
+    'inventoryHash': 'offsetof(GevrCompanionInventory, hash)',
+    'inventoryCount': 'offsetof(GevrCompanionInventory, count)',
+    'inventoryItems': 'offsetof(GevrCompanionInventory, items)',
+    'itemSize': 'sizeof(GevrCompanionItem)',
+    'itemName': 'offsetof(GevrCompanionItem, name)',
+    'inventoryMax': 'GEVR_COMP_INVENTORY_MAX',
+    'inventorySize': 'sizeof(GevrCompanionInventory)',
+    'briefingHash': 'offsetof(GevrCompanionBriefing, hash)',
+    'briefingTextSize': 'offsetof(GevrCompanionBriefing, size)',
+    'briefingText': 'offsetof(GevrCompanionBriefing, text)',
+    'briefingTextMax': 'GEVR_COMP_BRIEFING_TEXT',
     'fromHeartRate': 'offsetof(GevrCompanionFromWatch, heartRate)',
     'fromCommandSeq': 'offsetof(GevrCompanionFromWatch, commandSeq)',
     'fromCommand': 'offsetof(GevrCompanionFromWatch, command)',
+    'fromArg': 'offsetof(GevrCompanionFromWatch, arg)',
+    'fromArgItem': 'offsetof(GevrCompanionFromWatch, argItem)',
     'fromSize': 'sizeof(GevrCompanionFromWatch)',
     'version': 'GEVR_COMPANION_VERSION',
     'kindState': 'GEVR_COMP_STATE',
     'kindObjectives': 'GEVR_COMP_OBJECTIVES',
     'kindFromWatch': 'GEVR_COMP_FROM_WATCH',
+    'kindInventory': 'GEVR_COMP_INVENTORY',
+    'kindBriefing': 'GEVR_COMP_BRIEFING',
 }
 missing = [k for k in fields if k not in wire]
 if missing:
@@ -110,7 +139,9 @@ with tempfile.TemporaryDirectory() as tmp:
     exe = build(work, 'layout', '#include <stdio.h>\n#include <stddef.h>\n#include "gevr_companion.h"\n'
                 'int main(void) {\n' + body + '\n'
                 '    printf("magic %u\\n", (unsigned)GEVR_COMPANION_MAGIC);\n'
-                '    printf("stateMin %d\\n", (int)GEVR_COMP_STATE_MIN);\n    return 0;\n}\n')
+                '    printf("stateMin %d\\n", (int)GEVR_COMP_STATE_MIN);\n'
+                '    printf("statePages %d\\n", (int)GEVR_COMP_STATE_PAGES);\n'
+                '    printf("fromMin %d\\n", (int)GEVR_COMP_FROM_WATCH_MIN);\n    return 0;\n}\n')
     out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout
     c = dict(line.split() for line in out.splitlines())
     for k in fields:
@@ -119,6 +150,14 @@ with tempfile.TemporaryDirectory() as tmp:
     # an older game's state (152 bytes, before magSize) is still read and relayed
     if int(c['stateMin']) != wire['stateMagSize'] or int(c['stateMin']) != 152:
         fail(f'GEVR_COMP_STATE_MIN is {c["stateMin"]}, not 152 (the first layout, which older games send)')
+    # a game before the watch pages (156 bytes) is still read, without them
+    if int(c['statePages']) != wire['stateWatchPage'] or int(c['statePages']) != 156:
+        fail(f'GEVR_COMP_STATE_PAGES is {c["statePages"]}, not 156 (the layout before the pages)')
+    # an older watch app's answer (12 bytes, no argItem) is still taken
+    if int(c['fromMin']) != wire['fromArgItem'] or int(c['fromMin']) != 12:
+        fail(f'GEVR_COMP_FROM_WATCH_MIN is {c["fromMin"]}, not 12 (an older watch app\'s answer)')
+    if not re.search(r'data\.count >= Wire\.stateSize \{\s*s\.hasPages = true', swift):
+        fail('the watch reads the pages\' fields without checking the state is long enough for them')
     if int(c['magic']).to_bytes(4, 'little') != b'GEWC':
         fail('the magic is not "GEWC" in memory order')
     print(f'layout: {len(fields)} offsets and sizes agree (state {c["stateSize"]} bytes, '
@@ -152,7 +191,7 @@ with tempfile.TemporaryDirectory() as tmp:
     relay = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     relay.bind(('127.0.0.1', 0))
     mdns_port, relay_port = mdns.getsockname()[1], relay.getsockname()[1]
-    seen = {'questions': [], 'states': [], 'objectives': 0, 'idle': 0}
+    seen = {'questions': [], 'states': [], 'objectives': 0, 'idle': 0, 'inventory': [], 'briefing': []}
     stop = threading.Event()
 
     def phone_mdns():
@@ -178,6 +217,7 @@ with tempfile.TemporaryDirectory() as tmp:
         # the relay: states in; the watch's word back, a press on the 6th state
         relay.settimeout(0.2)
         press_seq = 0
+        new_answer = False
         while not stop.is_set():
             try:
                 p, addr = relay.recvfrom(1500)
@@ -194,9 +234,21 @@ with tempfile.TemporaryDirectory() as tmp:
                     seen['idle'] += 1
                 if len(seen['states']) == 6:
                     press_seq = 1
+                if len(seen['states']) == 12:
+                    new_answer = True       # the newer watch app: a page turn, 13 bytes
             elif kind == 2:
                 seen['objectives'] += 1
-            relay.sendto(struct.pack('<IBBHBBBB', 0x43574547, 1, 3, 1, 99, press_seq, 1 if press_seq else 0, 0), addr)
+            elif kind == 4:
+                seen['inventory'].append((len(p), p[10], p[11], p[12:12 + 20].split(b'\0')[0]))
+            elif kind == 5:
+                size = struct.unpack('<H', p[10:12])[0]
+                seen['briefing'].append((len(p), size, p[12:12 + size].split(b'\0')))
+            if new_answer:
+                # GEVR_COMP_CMD_PAGE to page 3 (Options), item 0x21; a newer commandSeq
+                relay.sendto(struct.pack('<IBBHBBBBB', 0x43574547, 1, 3, 1, 99, 2, 2, 3, 0x21), addr)
+            else:
+                # an older watch app's answer: 12 bytes, the Action Button
+                relay.sendto(struct.pack('<IBBHBBBB', 0x43574547, 1, 3, 1, 99, press_seq, 1 if press_seq else 0, 0), addr)
 
     threading.Thread(target=phone_mdns, daemon=True).start()
     threading.Thread(target=phone_relay, daemon=True).start()
@@ -209,9 +261,12 @@ with tempfile.TemporaryDirectory() as tmp:
 #include "gevr_companion.h"
 int VrWatchCompanion = 1;
 static int s_frame, s_menus;
-/* a mission: health falling every 4th sample, one objective */
-int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *o)
+/* a mission: health falling every 4th sample, one objective, two lines of
+   inventory, a short briefing */
+int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *o,
+                        GevrCompanionInventory *inv, GevrCompanionBriefing *b)
 {
+    static const char brief[] = "Dam\0Background\0Arkhangelsk.\nA dam.\0M\0Infiltrate.";
     if (s_menus) return 0;
     s_frame++;
     s->mode = GEVR_COMP_MODE_SOLO;
@@ -221,15 +276,23 @@ int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *o)
     s->magazine[0] = 7; s->spare[0] = 42; s->magazine[1] = s->spare[1] = -1; s->magSize[0] = 7;
     o->count = 1; o->hash = 0x1234; strcpy(o->items[0].text, "Neutralize all alarms");
     s->objectiveCount = 1; s->objectivesHash = 0x1234;
+    inv->count = 2; inv->hash = 0x5678;
+    inv->items[0].item = 0x01; strcpy(inv->items[0].name, "Unarmed");
+    inv->items[1].item = 0x21; strcpy(inv->items[1].name, "PP7");
+    s->inventoryHash = 0x5678;
+    memcpy(b->text, brief, sizeof(brief)); b->size = sizeof(brief); b->hash = 0x9abc;
+    s->briefingHash = 0x9abc;
     return 1;
 }
 int main(void)
 {
-    int presses = 0, heart = 0;
+    int presses = 0, heart = 0, turns = 0, arg = 0, item = 0;
     for (int i = 0; i < 300; i++) {          /* 3 s of a mission, 100 frames a second */
         gevrCompanionFrame();
         int cmd = gevrCompanionTakeCommand();
         if (cmd) { presses++; printf("press %d\n", cmd); }
+        int game = gevrCompanionTakeGameCommand(&arg, &item);
+        if (game) { turns++; printf("command %d arg %d item %d\n", game, arg, item); }
         if (gevrCompanionHeartRate()) heart = gevrCompanionHeartRate();
         SDL_Delay(10);
     }
@@ -239,6 +302,7 @@ int main(void)
         if (gevrCompanionTakeCommand()) presses++;
         SDL_Delay(10);
     }
+    printf("turns %d\n", turns);
     printf("presses %d heart %d status %s\n", presses, heart, gevrCompanionStatus());
     return 0;
 }
@@ -267,6 +331,19 @@ int main(void)
         fail('the objectives never came')
     if seen['idle'] < 1:
         fail('the menus were never reported (an idle state once a second)')
+    if not seen['inventory'] or seen['inventory'][0][1:] != (2, 0x01, b'Unarmed'):
+        fail(f'the inventory did not come as the game listed it: {seen["inventory"][:1]}')
+    if seen['inventory'][0][0] != wire['inventorySize']:
+        fail(f'the inventory came as {seen["inventory"][0][0]} bytes, not {wire["inventorySize"]}')
+    if not seen['briefing']:
+        fail('the briefing never came')
+    blen, bsize, bparts = seen['briefing'][0]
+    if blen != wire['briefingText'] + bsize or bparts[:3] != [b'Dam', b'Background', b'Arkhangelsk.\nA dam.']:
+        fail(f'the briefing came as {blen} bytes ({bsize} of text): {bparts}')
+    if len(seen['briefing']) > 1:
+        fail(f'the briefing came {len(seen["briefing"])} times in 3 s (once, then every 20 s)')
+    if not re.search(r'^command 2 arg 3 item 33$', r.stdout, re.M) or 'turns 1' not in r.stdout:
+        fail('the page turn (13-byte answer) did not reach the game\'s commands once with page 3, item 0x21')
     m = re.search(r'presses (\d+) heart (\d+) status (.*)', r.stdout)
     if not m:
         fail('no summary from the game')
@@ -277,5 +354,6 @@ int main(void)
     if 'iPhone at 127.0.0.1' not in m.group(3):
         fail(f'the status line says "{m.group(3)}"')
     print(f'LAN: question {seen["questions"][0][0]}, {len(states)} states at {rate:.1f}/s, {seen["objectives"]} objective packets, '
-          f'{seen["idle"]} idle, one press, heart 99, "{m.group(3)}"')
+          f'{len(seen["inventory"])} inventory, {len(seen["briefing"])} briefing ({blen} bytes), {seen["idle"]} idle, '
+          f'one press (old answer), one page turn (new answer), heart 99, "{m.group(3)}"')
 print('PASS')

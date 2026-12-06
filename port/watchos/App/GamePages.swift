@@ -1,5 +1,8 @@
-// The other pages (docs/apple-watch.md): the radar, the weapon, the objectives,
-// the match and the heart rate. Each says plainly when it has nothing to show.
+// The other pages (docs/apple-watch.md): GoldenEye's own watch's (mission
+// status, weapons and gadgets, controls, options, objectives and briefing),
+// then ours (the radar, the match, the heart rate). Each says plainly when it
+// has nothing to show. Every page fits the screen; the long lists (the
+// inventory, the briefing) open in a sheet of their own, which scrolls.
 import SwiftUI
 import WatchKit
 
@@ -19,6 +22,41 @@ struct WaitingView: View {
         .padding()
     }
 }
+
+/// A page's button, small and in the watch's LCD letters: a full watchOS
+/// button is a third of a small watch's screen, and the pages fit the screen
+struct PageButton: View {
+    var title: String
+    var symbol: String
+    var tint: Color = BondPalette.lcd
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title.uppercased(), systemImage: symbol)
+                .font(.system(size: 13, weight: .bold, design: .monospaced))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .foregroundStyle(tint)
+                .padding(.vertical, 7)
+                .padding(.horizontal, 14)
+                .background(Capsule().fill(tint.opacity(0.16)))
+                .overlay(Capsule().stroke(tint.opacity(0.55), lineWidth: 1))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+#if targetEnvironment(simulator)
+/// the live tests' timed sheet (SIMCTL_CHILD_GEVR_WATCH_SHEET=briefing@40 or
+/// inventory@40): opened as a touch would, that many seconds after launch
+func simulatorSheet(_ name: String, open: @escaping () -> Void) {
+    let parts = (ProcessInfo.processInfo.environment["GEVR_WATCH_SHEET"] ?? "").split(separator: "@")
+    guard parts.count == 2, parts[0] == name, let at = Double(parts[1]) else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + at, execute: open)
+}
+#endif
 
 struct PageTitle: View {
     var text: String
@@ -88,14 +126,66 @@ private struct RadarSweep: View {
     }
 }
 
-// ---- the weapon: what the ammo counter shows, per hand ----
+// ---- mission status: GoldenEye's first watch page, and its abort ----
+
+struct StatusPage: View {
+    @EnvironmentObject var link: CompanionLink
+    @State private var confirming = false
+
+    var body: some View {
+        let s = link.state
+        if link.inGame, s.mode == .solo || s.mode == .coop {
+            let complete = s.options.contains(.complete)
+            VStack(spacing: 6) {
+                PageTitle(text: "Mission status")
+                Text(missionLine(s))
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Text(complete ? "COMPLETE" : "INCOMPLETE")
+                    .font(.system(size: 19, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(complete ? BondPalette.lcd : BondPalette.healthHot)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                SevenSegmentText(text: clockText(s.clockSeconds), height: 26)
+                // as the game's page: ABORT, then CONFIRM or CANCEL
+                PageButton(title: "Abort", symbol: "xmark.octagon", tint: BondPalette.health) { confirming = true }
+            }
+            .confirmationDialog("Abort the mission?", isPresented: $confirming, titleVisibility: .visible) {
+                Button("Confirm", role: .destructive) { link.abortMission() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                if s.mode == .coop { Text("The host's abort ends it for the party; anyone else's leaves the party.") }
+            }
+        } else {
+            WaitingView(symbol: "flag.checkered", text: "The mission's status, and its abort, in a mission.")
+        }
+    }
+
+    /// "DAM · AGENT"
+    private func missionLine(_ s: GameState) -> String {
+        let level = ["AGENT", "SECRET AGENT", "00 AGENT", "007"]
+        return ([s.stageName.uppercased()] + (s.difficulty < level.count ? [level[s.difficulty]] : []))
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+// ---- weapons and gadgets: what the ammo counter shows, per hand, and the
+// inventory to equip from (GoldenEye's second watch page) ----
 
 struct WeaponPage: View {
     @EnvironmentObject var link: CompanionLink
+    @State private var choosing = false
 
     var body: some View {
-        if link.inGame, !link.state.hands.isEmpty {
+        if link.inGame {
             VStack(spacing: 10) {
+                if link.state.hands.isEmpty {
+                    Text("EMPTY HANDED")
+                        .font(.system(size: 15, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
                 ForEach(Array(link.state.hands.enumerated()), id: \.offset) { i, hand in
                     VStack(spacing: 4) {
                         if link.state.hands.count > 1 {
@@ -117,10 +207,17 @@ struct WeaponPage: View {
                         }
                     }
                 }
+                if !link.inventory.isEmpty && !link.state.dead {
+                    PageButton(title: "Inventory", symbol: "square.stack.3d.up") { choosing = true }
+                }
             }
             .padding(.horizontal, 6)
+            .sheet(isPresented: $choosing) { InventorySheet() }
+            #if targetEnvironment(simulator)
+            .onAppear { simulatorSheet("inventory") { choosing = true } }
+            #endif
         } else {
-            WaitingView(symbol: "scope", text: link.inGame ? "Empty handed." : "Your weapon and ammo, in a game.")
+            WaitingView(symbol: "scope", text: "Your weapons and gadgets, their ammo, and the inventory to equip from, in a game.")
         }
     }
 
@@ -144,10 +241,120 @@ struct WeaponPage: View {
     }
 }
 
-// ---- the objectives: the mission's list, as the watch's page has it ----
+/// The inventory as GoldenEye's watch lists it: a touch equips the line, as A
+/// does there (the game checks it still holds that item). The crown scrolls it.
+struct InventorySheet: View {
+    @EnvironmentObject var link: CompanionLink
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(link.inventory) { line in
+                let inHand = line.item != 0 && link.state.handItems.contains(line.item)
+                Button {
+                    link.equip(line)
+                    dismiss()
+                } label: {
+                    HStack {
+                        Text(line.name.uppercased())
+                            .font(.system(size: 14, weight: .bold, design: .monospaced))
+                            .foregroundStyle(inHand ? BondPalette.lcd : .white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                        Spacer(minLength: 4)
+                        if inHand { Image(systemName: "checkmark").foregroundStyle(BondPalette.lcd) }
+                    }
+                }
+            }
+            .navigationTitle("Inventory")
+        }
+    }
+}
+
+// ---- controls: the controller style (GoldenEye's third watch page) ----
+
+struct ControlsPage: View {
+    @EnvironmentObject var link: CompanionLink
+
+    var body: some View {
+        let s = link.state
+        if link.inGame, s.hasPages {
+            VStack(spacing: 8) {
+                PageTitle(text: "Control style")
+                Text(s.controlStyleName.isEmpty ? "—" : s.controlStyleName.uppercased())
+                    .font(.system(size: 22, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(BondPalette.lcd)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                Image(systemName: s.vr ? "hand.raised.fingers.spread.fill" : "gamecontroller.fill")
+                    .font(.system(size: 30))
+                    .foregroundStyle(BondPalette.lcd.opacity(0.6))
+                Text(s.vr ? "TOUCH CONTROLLERS" : "CONTROLLER")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+        } else {
+            WaitingView(symbol: "gamecontroller", text: "Your control style, in a mission.")
+        }
+    }
+}
+
+// ---- options: the game's options as its watch shows them (read only) ----
+
+struct OptionsPage: View {
+    @EnvironmentObject var link: CompanionLink
+
+    var body: some View {
+        let s = link.state
+        if link.inGame, s.hasPages {
+            let o = s.options
+            VStack(spacing: 6) {
+                volume("MUSIC", s.musicVolume)
+                volume("FX", s.fxVolume)
+                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 4) {
+                    GridRow { value("LOOK", o.contains(.lookUpright) ? "UPRIGHT" : "REVERSE")
+                              value("AUTO-AIM", onOff(o.contains(.autoAim))) }
+                    GridRow { value("AIM", o.contains(.aimToggle) ? "TOGGLE" : "HOLD")
+                              value("SIGHT", onOff(o.contains(.sight))) }
+                    GridRow { value("AHEAD", onOff(o.contains(.lookAhead)))
+                              value("AMMO", onOff(o.contains(.ammo))) }
+                    GridRow { value("SCREEN", ["FULL", "WIDE", "CINEMA"][min(max(s.screenSize, 0), 2)])
+                              value("RATIO", s.ratio == 1 ? "16:9" : "NORMAL") }
+                }
+            }
+        } else {
+            WaitingView(symbol: "slider.horizontal.3", text: "The game's options, in a mission.")
+        }
+    }
+
+    private func onOff(_ on: Bool) -> String { on ? "ON" : "OFF" }
+
+    private func volume(_ label: String, _ level: Double) -> some View {
+        HStack(spacing: 6) {
+            Text(label)
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(width: 40, alignment: .leading)
+            AmmoBar(loaded: Int((level * 20).rounded()), size: 20, color: BondPalette.lcd)
+                .frame(height: 6)
+        }
+    }
+
+    private func value(_ label: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(label).font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
+            Text(text).font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(BondPalette.lcd)
+                .lineLimit(1).minimumScaleFactor(0.7)
+        }
+    }
+}
+
+// ---- the objectives: the mission's list, as the watch's page has it, and
+// the briefing (GoldenEye's last watch page) ----
 
 struct ObjectivesPage: View {
     @EnvironmentObject var link: CompanionLink
+    @State private var reading = false
 
     var body: some View {
         if link.inGame, !link.objectives.isEmpty {
@@ -160,7 +367,7 @@ struct ObjectivesPage: View {
                             .font(.system(size: 13, weight: .bold, design: .monospaced))
                             .foregroundStyle(BondPalette.lcd.opacity(0.7))
                         Text(o.text)
-                            .font(.system(size: 13))
+                            .font(.system(size: 13).lowercaseSmallCaps())   // the game's text is lower case, its font small capitals
                             .foregroundStyle(o.status == .open ? .white : .secondary)
                             .strikethrough(o.status == .complete, color: BondPalette.lcd)
                         Spacer(minLength: 0)
@@ -170,10 +377,47 @@ struct ObjectivesPage: View {
                                              : o.status == .failed ? BondPalette.health : .secondary)
                     }
                 }
+                if let briefing = link.briefing, !briefing.sections.isEmpty {
+                    PageButton(title: "Briefing", symbol: "doc.text") { reading = true }
+                        .frame(maxWidth: .infinity)
+                        .sheet(isPresented: $reading) { BriefingSheet(briefing: briefing) }
+                }
             }
             .padding(.horizontal, 4)
+            #if targetEnvironment(simulator)
+            .onAppear { simulatorSheet("briefing") { reading = true } }
+            #endif
         } else {
-            WaitingView(symbol: "checklist", text: "The mission's objectives, ticked off as you go.")
+            WaitingView(symbol: "checklist", text: "The mission's objectives, ticked off as you go, and its briefing.")
+        }
+    }
+}
+
+/// M's briefing and the rest, as GoldenEye's watch has them; the crown scrolls
+struct BriefingSheet: View {
+    var briefing: Briefing
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if !briefing.title.isEmpty {
+                        Text(briefing.title.uppercased())
+                            .font(.system(size: 14, weight: .heavy, design: .monospaced))
+                            .foregroundStyle(BondPalette.lcd)
+                    }
+                    ForEach(briefing.sections) { section in
+                        VStack(alignment: .leading, spacing: 4) {
+                            PageTitle(text: section.name)
+                            // lower case in the game, which its font draws as small capitals
+                            Text(section.text).font(.footnote.lowercaseSmallCaps())
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8)   // inside the screen's curve
+            }
+            .navigationTitle("Briefing")
         }
     }
 }

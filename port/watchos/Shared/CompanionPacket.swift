@@ -9,6 +9,8 @@ enum Wire {
     static let kindState: UInt8 = 1
     static let kindObjectives: UInt8 = 2
     static let kindFromWatch: UInt8 = 3
+    static let kindInventory: UInt8 = 4
+    static let kindBriefing: UInt8 = 5
 
     // GevrCompanionState
     static let stateMode = 8
@@ -37,7 +39,17 @@ enum Wire {
     static let stateStageName = 131    // char[20]
     static let stateDifficulty = 151   // a mission's 0...3, 255 in multiplayer
     static let stateMagSize = 152     // int16[2]: a newer game's; an older one's state ends here
-    static let stateSize = 156
+    static let stateWatchPage = 156    // the game's watch pages (2026-12-06): an older game's state ends here
+    static let stateHandItem = 157     // uint8[2]
+    static let stateControlStyle = 159
+    static let stateOptions = 160
+    static let stateScreen = 161
+    static let stateMusicVolume = 162
+    static let stateFxVolume = 163
+    static let stateInventoryHash = 164
+    static let stateBriefingHash = 166
+    static let stateControlStyleName = 168   // char[20]
+    static let stateSize = 188
 
     // GevrCompanionObjectives
     static let objectivesHash = 8
@@ -48,11 +60,33 @@ enum Wire {
     static let objectivesMax = 10
     static let objectivesSize = 621
 
+    // GevrCompanionInventory
+    static let inventoryHash = 8
+    static let inventoryCount = 10
+    static let inventoryItems = 11     // GevrCompanionItem[40], 21 bytes each
+    static let itemSize = 21
+    static let itemName = 1            // char[20], after the item's id
+    static let inventoryMax = 40
+    static let inventorySize = 851
+
+    // GevrCompanionBriefing: sent only up to its text's end
+    static let briefingHash = 8
+    static let briefingTextSize = 10
+    static let briefingText = 12
+    static let briefingTextMax = 7000
+
     // GevrCompanionFromWatch
     static let fromHeartRate = 8
     static let fromCommandSeq = 9
     static let fromCommand = 10
-    static let fromSize = 12
+    static let fromArg = 11
+    static let fromArgItem = 12        // an older game reads 12 bytes and stops before it
+    static let fromSize = 13
+}
+
+/// GevrCompanionFromWatch.command
+enum WatchCommand: UInt8 {
+    case none = 0, watch = 1, page = 2, equip = 3, abort = 4
 }
 
 enum GameMode: UInt8 {
@@ -82,6 +116,18 @@ struct Hand: Hashable {
     var magazineSize: Int? = nil      // nil: no magazine, or an older game that does not say
 }
 
+/// GevrCompanionState.options
+struct GameOptions: OptionSet, Hashable {
+    let rawValue: UInt8
+    static let lookUpright = GameOptions(rawValue: 1 << 0)
+    static let autoAim = GameOptions(rawValue: 1 << 1)
+    static let aimToggle = GameOptions(rawValue: 1 << 2)
+    static let sight = GameOptions(rawValue: 1 << 3)
+    static let lookAhead = GameOptions(rawValue: 1 << 4)
+    static let ammo = GameOptions(rawValue: 1 << 5)
+    static let complete = GameOptions(rawValue: 1 << 6)   // the mission status page's "complete"
+}
+
 struct GameState: Equatable {
     var mode: GameMode = .idle
     var dead = false
@@ -103,8 +149,55 @@ struct GameState: Equatable {
     var stageName = ""               // "Dam", "Temple"
     var difficulty = 255             // a mission's 0 Agent ... 3 007
     var blips: [Blip] = []
+    // GoldenEye's own watch pages (a game since 2026-12-06; false: an older game)
+    var hasPages = false
+    var watchPage: Int?               // the game's watch page while it is up (Page.gameIndex), nil: down
+    var handItems: [Int] = [0, 0]     // each hand's ITEM_IDS, 0: empty
+    var controlStyle = 0
+    var controlStyleName = ""         // "1.1 HONEY"
+    var options: GameOptions = []
+    var screenSize = 0                // 0 full, 1 wide, 2 cinema
+    var ratio = 0                     // 0 normal, 1 16:9
+    var musicVolume: Double = 0       // 0...1
+    var fxVolume: Double = 0
+    var inventoryHash: UInt16 = 0
+    var briefingHash: UInt16 = 0
 
     static let idle = GameState()
+}
+
+/// one line of the game's inventory, as its watch lists it
+struct InventoryItem: Hashable, Identifiable {
+    var id: Int                       // the line, what the game equips by
+    var item: Int                     // ITEM_IDS, checked by the game before it equips
+    var name: String
+}
+
+/// the mission's briefing: its title, then the sections (background, M, Q, Moneypenny)
+struct Briefing: Equatable {
+    struct Section: Hashable, Identifiable {
+        var name: String
+        var text: String
+        var id: String { name }
+    }
+    var title: String
+    var sections: [Section]
+
+    /// GoldenEye spaces its titles out ("B Y E L O M O R Y E  D A M"): the
+    /// letters together again, the words apart, for the watch's narrow screen
+    static func unspaced(_ title: String) -> String {
+        let words = title.components(separatedBy: "  ")
+        guard words.allSatisfy({ w in
+            w.enumerated().allSatisfy { i, c in i % 2 == 1 ? c == " " : c != " " }
+        }) else { return title }
+        return words.map { $0.replacingOccurrences(of: " ", with: "") }.joined(separator: " ")
+    }
+
+    /// "2. background" -> "background": the page's own numbers mean nothing here
+    static func unnumbered(_ name: String) -> String {
+        guard let dot = name.firstIndex(of: "."), dot != name.startIndex, name[..<dot].allSatisfy(\.isNumber) else { return name }
+        return name[name.index(after: dot)...].trimmingCharacters(in: .whitespaces)
+    }
 }
 
 struct Objective: Hashable, Identifiable {
@@ -129,6 +222,8 @@ extension Data {
 enum Packet {
     case state(GameState)
     case objectives(hash: UInt16, [Objective])
+    case inventory(hash: UInt16, [InventoryItem])
+    case briefing(hash: UInt16, Briefing)
 
     static func kind(of data: Data) -> UInt8? {
         guard data.count >= 8, data.u32(0) == Wire.magic, data.u8(4) == Wire.version else { return nil }
@@ -179,6 +274,21 @@ enum Packet {
                                     r: Double(data.u8(at + 2)) / 255, g: Double(data.u8(at + 3)) / 255,
                                     b: Double(data.u8(at + 4)) / 255, a: Double(data.u8(at + 5)) / 255))
             }
+            if data.count >= Wire.stateSize {
+                s.hasPages = true
+                let page = Int(data.u8(Wire.stateWatchPage))
+                s.watchPage = page <= 4 ? page : nil
+                s.handItems = [Int(data.u8(Wire.stateHandItem)), Int(data.u8(Wire.stateHandItem + 1))]
+                s.controlStyle = Int(data.u8(Wire.stateControlStyle))
+                s.controlStyleName = data.text(Wire.stateControlStyleName, Wire.nameSize)
+                s.options = GameOptions(rawValue: data.u8(Wire.stateOptions))
+                s.screenSize = Int(data.u8(Wire.stateScreen) & 0x0f)
+                s.ratio = Int(data.u8(Wire.stateScreen) >> 4)
+                s.musicVolume = Double(data.u8(Wire.stateMusicVolume)) / 255
+                s.fxVolume = Double(data.u8(Wire.stateFxVolume)) / 255
+                s.inventoryHash = data.u16(Wire.stateInventoryHash)
+                s.briefingHash = data.u16(Wire.stateBriefingHash)
+            }
             return .state(s)
         case Wire.kindObjectives where data.count >= Wire.objectivesItems:
             let count = min(Int(data.u8(Wire.objectivesCount)), Wire.objectivesMax)
@@ -190,13 +300,34 @@ enum Packet {
                                       text: data.text(at + 1, Wire.objectiveText)))
             }
             return .objectives(hash: data.u16(Wire.objectivesHash), list)
+        case Wire.kindInventory where data.count >= Wire.inventoryItems:
+            let count = min(Int(data.u8(Wire.inventoryCount)), Wire.inventoryMax)
+            var list: [InventoryItem] = []
+            for i in 0..<count {
+                let at = Wire.inventoryItems + i * Wire.itemSize
+                guard at + Wire.itemSize <= data.count else { break }
+                list.append(InventoryItem(id: i, item: Int(data.u8(at)), name: data.text(at + Wire.itemName, Wire.nameSize)))
+            }
+            return .inventory(hash: data.u16(Wire.inventoryHash), list)
+        case Wire.kindBriefing where data.count >= Wire.briefingText:
+            let size = min(Int(data.u16(Wire.briefingTextSize)), data.count - Wire.briefingText, Wire.briefingTextMax)
+            let bytes = data[(data.startIndex + Wire.briefingText)..<(data.startIndex + Wire.briefingText + size)]
+            var strings = bytes.split(separator: 0, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
+            let title = Briefing.unspaced(strings.isEmpty ? "" : strings.removeFirst())
+            var sections: [Briefing.Section] = []
+            while strings.count >= 2 {
+                let name = Briefing.unnumbered(strings.removeFirst()), text = strings.removeFirst()
+                if !text.isEmpty { sections.append(.init(name: name, text: text)) }
+            }
+            return .briefing(hash: data.u16(Wire.briefingHash), Briefing(title: title, sections: sections))
         default:
             return nil
         }
     }
 
-    /// GevrCompanionFromWatch: the heart rate and the newest press
-    static func fromWatch(heartRate: Int, commandSeq: UInt8, command: UInt8, seq: UInt16) -> Data {
+    /// GevrCompanionFromWatch: the heart rate and the newest press (with its arguments)
+    static func fromWatch(heartRate: Int, commandSeq: UInt8, command: UInt8, arg: UInt8 = 0, argItem: UInt8 = 0,
+                          seq: UInt16) -> Data {
         var d = Data(count: Wire.fromSize)
         withUnsafeBytes(of: Wire.magic.littleEndian) { d.replaceSubrange(0..<4, with: $0) }
         d[4] = Wire.version
@@ -206,6 +337,8 @@ enum Packet {
         d[Wire.fromHeartRate] = UInt8(clamping: heartRate)
         d[Wire.fromCommandSeq] = commandSeq
         d[Wire.fromCommand] = command
+        d[Wire.fromArg] = arg
+        d[Wire.fromArgItem] = argItem
         return d
     }
 }
