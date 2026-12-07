@@ -151,9 +151,12 @@ def main():
 
     # rooms joined by a door: the guards walk through it after him
     log, waiting, reached, round_off, kitchen = round_in('door', FIXTURE)
-    # most: one may stay at the door, shooting through it
-    check('door: the guards follow Bond into the kitchen', len(reached) >= max(2, (len(waiting) + 1) // 2),
-          f'{len(reached)} of {len(waiting)}: {reached}')
+    # three in four in 20 s (one may stay at the door, shooting through it). The chase list waits up
+    # to 10 s at a time once it loses sight of Bond nearer than 15 m, all of a house: before
+    # gevr_horde.c sent a guard standing unseen after him again, two in four came in 30 s.
+    soon = [g for g, s in reached.items() if s <= 20]
+    check('door: the guards follow Bond into the kitchen, soon', len(soon) >= max(2, (3 * len(waiting) + 3) // 4),
+          f'{len(soon)} of {len(waiting)} in 20 s: {reached}')
     check('door: they walk there (none goes round off stage)', not round_off, round_off[0] if round_off else '')
 
     # rooms joined only outside the scan (the owner's upstairs, joined by an unscanned hallway)

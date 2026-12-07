@@ -959,7 +959,7 @@ The owner's solo Horde in their house showed five things wrong:
 
 ### Guards follow Bond from room to room (2026-12-07)
 
-The scan's separate walks kept the guards in the start room (`gevr_horde.c`).
+Two mechanisms kept the guards in the start room; both are in `gevr_horde.c`.
 
 **Rooms joined only through unscanned space are separate walks.** The owner's upstairs rooms
 join through a hallway that is not a Space Setup room, and the downstairs stairwell overlaps
@@ -983,13 +983,21 @@ Now:
   climbs in by a window breaks its glass. Log: `horde: guard N goes round off stage from
   room R: in at pad P (room S), D m off, to Bond in room S`.
 
+**Within 15 m the chase list waits.** `m_XblaRunToBondPersistent` (#393) keeps running only
+past 15 m. Nearer, a guard who has lost sight of Bond runs for a second and then waits up to
+10 s. The stall check counts that second's metre as moving, so it never stepped in. A house is
+all within 15 m, so a guard in the next room stood and waited, ten seconds at a time. In the
+house, a guard with a way to Bond who has stood unseen for 2 s gets the chase list again, as
+the stall check does it (`chrlvMergeKneelToStand`, then the list from the top). Levels keep
+the retail timing.
+
 **Log:** `horde: guard N reaches Bond's room R`, once per room Bond is in.
 
 **Tests:**
 - `test_house_rooms`: two Horde rounds on the hidden PC build. In each, Bond starts in the
   living room and is then warped into the kitchen.
-  - The fixture (the rooms joined by a door): most guards walk in through the door, and
-    none goes off stage.
+  - The fixture (the rooms joined by a door): three in four guards walk in within 20 s,
+    and none goes off stage. Before the stand-unseen rule, two in four came in 30 s.
   - The fixture with that door replaced by a door out of the kitchen: every way in stays a
     spawn pad, and every guard comes into the kitchen within 15 s by going round off stage
     (2 s on the PC). Before the fix, none came and spawns failed with "no route".
