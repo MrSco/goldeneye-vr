@@ -60,6 +60,7 @@ void gevrOnlineQuickPlay(void);
 void gevrOnlineHost(void);
 /* Practice: a deathmatch against bots on this machine (the saved choices), into the match; 0 failed */
 int gevrOnlinePractice(void);
+int gevrOnlineHordeSolo(void);   /* the Multiplayer folder's Horde page: Horde alone, on this machine */
 /* a lobby's code, to play or to watch */
 void gevrOnlineJoinCode(const char *code, int spectate);
 /* a listed game (gevrOnlineGameGet), to play or to watch: its code joined, or for another

@@ -50,6 +50,7 @@
 #include "gevr_settings.h"
 #include "net_match.h"
 #include "net_game.h"
+#include "net_rules.h"
 
 #ifdef GEVR_HEADLESS
 /* The dedicated server has no online engine (port/vr is left out; server_host.c's
@@ -91,6 +92,9 @@ extern int netBotFacesSaved(void);      /* net_core.c: Bot Looks, the saved face
 extern const char *netBotsFaceName(void);
 extern int netBotsFaceStep(int dir);
 extern const char *netPracticeScenarioName(void);
+extern int gevrHouseLevelAvailable(void);   /* a room scan: Horde's Your House (gevr_house_level.h) */
+extern int gevrHouseWarnAsk(void);          /* vr_menus.cpp: the safety notice, the first time; 1 raised */
+extern int VrHordeStage, VrHordeStartWave, VrHordeHouse, VrHouseWarned;
 extern void inputStartTextInput(const char *text);
 extern void inputStopTextInput(void);
 extern s32 inputTextPadDone(void);
@@ -116,7 +120,7 @@ extern unsigned VrMpFavSets;             /* the favorite weapon sets, a bit each
 enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_LAN, ONLINE_ADDRESS,
        ONLINE_PICK, ONLINE_COOP, ONLINE_NAMES, ONLINE_HOSTING, ONLINE_PLAYERS, ONLINE_PRACTICE, ONLINE_CHEATS,
        ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_PHOTO, ONLINE_FAVORITES, ONLINE_FACES, ONLINE_WEAPONS,
-       ONLINE_HOSTCHEATS, ONLINE_BOTS, ONLINE_EDITBOT, ONLINE_SHEETS };
+       ONLINE_HOSTCHEATS, ONLINE_BOTS, ONLINE_EDITBOT, ONLINE_HORDE, ONLINE_CHOICES, ONLINE_LEVELS, ONLINE_SHEETS };
 enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST, TYPE_FACE };
 #define ONLINE_ROWS 24
 #define ONLINE_ADDRESS_MAX 128   /* a server's address, 127 characters (the launcher's Custom server box) */
@@ -149,6 +153,7 @@ enum {
     ROW_FACES_ITEM, ROW_FACES_ITEM_LAST = ROW_FACES_ITEM + GEVR_FACES - 1,   /* + a saved face's place */
     ROW_BOT_FACE,   /* BOTS' All looks: every bot in a saved face */
     ROW_BOT_ALLPERS, ROW_EDIT_LOOK, ROW_EDIT_PERS,   /* BOTS' All personalities; EDIT BOT's two */
+    ROW_PICK_HORDE, ROW_HORDE_LEVEL, ROW_HORDE_WAVE, ROW_HORDE_HOUSE,   /* the first page's Horde; its page's rows */
     ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
     ROW_HOSTOPT = 1600,  /* + a CFG_* choice on the Host Options page (net_core.c netHostStep) */
     ROW_CHEAT = 1700,    /* + a NET_PRACTICE_CHEATS bit's index (s_cheats) */
@@ -157,7 +162,8 @@ enum {
     ROW_SETTING = 2000,  /* + a settings table row (Voice) */
     ROW_LANGAME = 3000,  /* + a LAN game's index */
     ROW_RECENT = 4000,   /* + a recent server's index */
-    ROW_FAV = 5000       /* + a Favorites item: the maps', then the weapon sets' */
+    ROW_FAV = 5000,      /* + a Favorites item: the maps', then the weapon sets' */
+    ROW_CHOICE = 6000    /* + a list page's item (onlineListOpen) */
 };
 
 static s32 s_open;
@@ -195,6 +201,17 @@ static GevrPhotoFit s_markBefore;   /* the fit before it, back if B stops it */
 static s32 s_photoStepHeld;         /* the d-pad held left or right on Size or Turn: frames, for its repeat */
 static char s_hostNote[64];         /* what came of a Host Options row (Bot Looks), on its info line */
 static s32 s_editBot;               /* the bot EDIT BOT is for: its number - 1 */
+/* The list pages and the level grid (owner 2026-12-06: "see them all at once and choose"):
+ * the row that opened one, and the list's values in its order */
+#define ONLINE_CHOICES_MAX 64
+static s32 s_listRow;
+static s32 s_listCount;
+static s32 s_listVals[ONLINE_CHOICES_MAX];
+static s32 s_levelRow;              /* the Level row the grid is for */
+static s32 s_levelsArmed;           /* the A that opened the grid let go: a press from here chooses */
+static s32 s_levelsLeaving;         /* chosen or backed out: back once the button is let go */
+#define ONLINE_LEVEL_TILES 66       /* the stages (net_match.c's 64 at most) and Your House */
+#define ONLINE_LEVEL_HOUSE -2       /* the Your House tile's level: a name card (frontStageSelectPhoto) */
 
 static const char *const s_modeNames[3] = { "Deathmatch", "Co-op", "Horde" };   /* NET_MODE_* */
 static const char *const s_whoNames[3] = { "Public", "Private", "Friends" };   /* VrMpVisibility */
@@ -284,6 +301,15 @@ void gevrOnlineFolderOpen(void)
         s_resumeTaken = 1;
         onlineFolderOpenAt(ONLINE_PRACTICE, "practice");
         s_back[ONLINE_PRACTICE] = ONLINE_MAIN;   /* Practice is Online's row */
+        return;
+    }
+    if (!s_resumeTaken && gevrResumeIs(GEVR_RESUME_ONLINE) && strcmp(gevrResumeArg(), "horde") == 0)
+    {
+        /* a solo Horde left: its page, PREVIOUS to Multiplayer's first */
+        s_resumeTaken = 1;
+        onlineFolderOpenAt(ONLINE_HORDE, "horde: back");
+        s_back[ONLINE_HORDE] = ONLINE_PICK;
+        s_back[ONLINE_PICK] = -1;
         return;
     }
     s_resumeTaken = 1;
@@ -429,6 +455,264 @@ static void onlineMoreRow(OnlineRow *rows, s32 *n, s32 sheet)
     add(rows, n, ROW_MORE, "More", text, 0, 0);
 }
 
+/*
+ * The list pages (owner 2026-12-06: "a list to choose from instead of having to cycle
+ * through each one"): A on Mode, Scenario, Weapons or Music opens its every choice, the
+ * current one marked; A sets it (net_core.c netPracticeSet / netHostSet, the steps' rules)
+ * and goes back. Left and right still step the row.
+ */
+static s32 onlineListField(s32 row)
+{
+    if (row >= ROW_PRACTICE && row < ROW_HOSTOPT) return row - ROW_PRACTICE;
+    if (row >= ROW_HOSTOPT && row < ROW_CHEAT) return row - ROW_HOSTOPT;
+    return -1;
+}
+
+/* whether A on the row opens a list page */
+static s32 onlineListHas(s32 row)
+{
+    const s32 field = onlineListField(row);
+
+    return row == ROW_MODE || field == CFG_SCENARIO || field == CFG_MUSIC || field == CFG_WEAPON_SET;
+}
+
+static const char *onlineListTitle(void)
+{
+    const s32 field = onlineListField(s_listRow);
+
+    return s_listRow == ROW_MODE ? "Mode" : field == CFG_SCENARIO ? "Scenario" : field == CFG_MUSIC ? "Music" : "Weapons";
+}
+
+static const char *onlineListName(s32 v)
+{
+    const s32 field = onlineListField(s_listRow);
+
+    if (s_listRow == ROW_MODE) return s_modeNames[v >= 0 && v < 3 ? v : 0];
+    if (s_listRow == ROW_PRACTICE + CFG_SCENARIO) return netPracticeScenarioPosName(v);
+    if (field == CFG_SCENARIO) return netScenarioName(v);
+    if (field == CFG_MUSIC) return gevrMpMusicName(v);
+    return netWeaponSetName(v);
+}
+
+static s32 onlineListCurrent(void)
+{
+    const s32 field = onlineListField(s_listRow);
+
+    if (s_listRow == ROW_MODE) return VrMpMode;
+    if (s_listRow == ROW_PRACTICE + CFG_SCENARIO) return netPracticeScenarioPos();
+    if (s_listRow >= ROW_PRACTICE && s_listRow < ROW_HOSTOPT) return netPracticeValue(field);
+    return netHostValue(field);
+}
+
+static void onlineListOpen(s32 row)
+{
+    const s32 field = onlineListField(row);
+    const s32 count = row == ROW_MODE ? 3 : field == CFG_SCENARIO ? netScenarioCount()
+                    : field == CFG_MUSIC ? NET_MUSIC_CHOICES : netWeaponSetCount();
+    s32 now;
+    s32 i;
+
+    s_listRow = row;
+    if (row == ROW_PRACTICE + CFG_SCENARIO) s_listCount = netPracticeScenarioChoices(s_listVals, ONLINE_CHOICES_MAX);
+    else
+    {
+        s_listCount = count < ONLINE_CHOICES_MAX ? count : ONLINE_CHOICES_MAX;
+        for (i = 0; i < s_listCount; i++) s_listVals[i] = i;
+    }
+    onlineOpenSheet(ONLINE_CHOICES);
+    /* on the current one, its page shown */
+    now = onlineListCurrent();
+    for (i = 0; i < s_listCount; i++)
+    {
+        if (s_listVals[i] != now) continue;
+        s_page[ONLINE_CHOICES] = i / ONLINE_PAGE;
+        s_cursor[ONLINE_CHOICES] = i % ONLINE_PAGE;
+        break;
+    }
+    vr_log("folder: %s list, %d choices", onlineListTitle(), (int)s_listCount);
+}
+
+static void onlineListPick(s32 i)
+{
+    const s32 field = onlineListField(s_listRow);
+    const s32 v = i >= 0 && i < s_listCount ? s_listVals[i] : -1;
+    s32 took;
+
+    if (v < 0) return;
+    if (s_listRow == ROW_MODE)
+    {
+        took = !onlineHackCampaign();
+        if (took) VrMpMode = v;
+    }
+    else if (s_listRow >= ROW_PRACTICE && s_listRow < ROW_HOSTOPT) took = netPracticeSet(field, v);
+    else took = netHostSet(field, v);
+    if (!took)
+    {
+        mpwatchPlayBeep();   /* the rules refuse it (a team scenario's size): the list stays */
+        vr_log("folder: %s %s refused", onlineListTitle(), onlineListName(v));
+        return;
+    }
+    vrSettingsSave();
+    vr_log("folder: %s is %s", onlineListTitle(), onlineListName(v));
+    s_sheet = s_back[ONLINE_CHOICES];
+    s_pointerRow = -1;
+}
+
+/*
+ * The Level grid (owner 2026-12-06: "the grid of all the screenshots of the levels"):
+ * A on a Level row opens the in-match MAP picker's photo grid (front.c frontStageSelect*)
+ * over the screen. Horde's Level has its maps and, with a room scan, Your House: its
+ * safety notice the first time (vr_menus.cpp gevrHouseWarnAsk), a map turns it off. The
+ * house's Theme row picks the map its guards and doors come from, the house kept.
+ */
+static s32 onlineLevelHorde(void) { return s_levelRow == ROW_HORDE_LEVEL || s_levelRow == ROW_HOSTOPT + CFG_HORDE_STAGE; }
+static s32 onlineHordeHouseOn(void) { return VrHordeHouse && VrHouseWarned && gevrHouseLevelAvailable(); }
+
+static s32 onlineLevelTiles(FrontStageTile *tiles)
+{
+    const s32 horde = onlineLevelHorde();
+    const s32 house = s_levelRow == ROW_HORDE_LEVEL && gevrHouseLevelAvailable();
+    const s32 count = horde ? netHordeStageCount() : netStageCount();
+    const s32 mine = s_levelRow == ROW_PRACTICE + CFG_STAGE ? netPracticeValue(CFG_STAGE)
+                   : horde ? netHostValue(CFG_HORDE_STAGE) : netHostValue(CFG_STAGE);
+    const s32 inHouse = house && onlineHordeHouseOn();
+    s32 n = 0;
+    s32 i;
+
+    if (house)
+    {
+        /* first: the reason to come here */
+        tiles[n].level = ONLINE_LEVEL_HOUSE;
+        tiles[n].name = "Your House";
+        tiles[n].eligible = 1;
+        tiles[n].full = 0;
+        tiles[n].mine = inHouse;
+        tiles[n].votes = 0;
+        n++;
+    }
+    for (i = 0; i < count && n < ONLINE_LEVEL_TILES; i++, n++)
+    {
+        const NetMatchStage *stage = netStage(i);
+
+        tiles[n].level = (s32)netStageLevelId(stage->level_id);
+        tiles[n].name = stage->name;
+        tiles[n].eligible = netStageEligible(i) != 0;
+        tiles[n].full = netStageIsFull(stage->level_id) != 0;
+        tiles[n].mine = !inHouse && i == mine;
+        tiles[n].votes = 0;
+    }
+    return n;
+}
+
+static void onlineLevelsOpen(s32 row)
+{
+    FrontStageTile tiles[ONLINE_LEVEL_TILES];
+    s32 n;
+    s32 cursor = 0;
+    s32 i;
+
+    s_levelRow = row;
+    n = onlineLevelTiles(tiles);
+    for (i = 0; i < n; i++)
+    {
+        if (tiles[i].mine) cursor = i;
+    }
+    onlineOpenSheet(ONLINE_LEVELS);
+    frontStageSelectBegin(0, tiles, n, cursor);
+    s_levelsArmed = 0;
+    s_levelsLeaving = 0;
+    vr_log("folder: level grid, %d tiles%s", (int)n, n > 0 && tiles[0].level == ONLINE_LEVEL_HOUSE ? ", Your House" : "");
+}
+
+static void onlineLevelPick(s32 tile)
+{
+    FrontStageTile tiles[ONLINE_LEVEL_TILES];
+    const s32 n = onlineLevelTiles(tiles);
+    const s32 house = n > 0 && tiles[0].level == ONLINE_LEVEL_HOUSE;
+    const s32 idx = tile - house;
+    s32 took;
+
+    if (tile < 0 || tile >= n) return;
+    if (house && tile == 0)
+    {
+        /* the safety notice first, the first time: its I understand turns the house on */
+        if (!VrHouseWarned && gevrHouseWarnAsk())
+        {
+            vr_log("folder: level Your House, the safety notice asked");
+            return;
+        }
+        VrHordeHouse = 1;
+        vrSettingsSave();
+        vr_log("folder: level Your House");
+        return;
+    }
+    if (s_levelRow == ROW_PRACTICE + CFG_STAGE) took = netPracticeSet(CFG_STAGE, idx);
+    else took = netHostSet(onlineLevelHorde() ? CFG_HORDE_STAGE : CFG_STAGE, idx);
+    if (!took)
+    {
+        mpwatchPlayBeep();
+        return;
+    }
+    if (s_levelRow == ROW_HORDE_LEVEL) VrHordeHouse = 0;   /* a map: the house off (the Theme row keeps it) */
+    vrSettingsSave();
+    vr_log("folder: level %s", netStageName(idx));
+}
+
+static s32 onlineLevelsTick(void)
+{
+    const u16 opener = A_BUTTON | B_BUTTON | Z_TRIG | START_BUTTON;
+    FrontStageTile tiles[ONLINE_LEVEL_TILES];
+    s32 n;
+    s32 r;
+
+    /* the A that opened it is no choice; a choice or B shows until the button is let go
+     * (mpmenu.c gevrStageSelTick's reasons) */
+    if (!s_levelsArmed)
+    {
+        if (joyGetButtons(PLAYER_1, opener)) return 0;
+        s_levelsArmed = 1;
+    }
+    if (s_levelsLeaving)
+    {
+        if (joyGetButtons(PLAYER_1, opener)) return 0;
+        s_levelsLeaving = 0;
+        s_sheet = s_back[ONLINE_LEVELS];
+        s_pointerRow = -1;
+        return 0;
+    }
+    n = onlineLevelTiles(tiles);
+    r = frontStageSelectTick(0, tiles, n);
+    if (r > 0)
+    {
+        onlineLevelPick(frontStageSelectShown(0));
+        s_levelsLeaving = 1;
+    }
+    else if (r < 0)
+    {
+        mpwatchPlayBeep();
+        s_levelsLeaving = 1;
+    }
+    return 0;
+}
+
+static Gfx *onlineLevelsDraw(Gfx *DL)
+{
+    extern s16 viGetX(void);
+    extern s16 viGetY(void);
+    FrontStageTile tiles[ONLINE_LEVEL_TILES];
+    const s32 n = onlineLevelTiles(tiles);
+
+    return frontStageSelectDraw(DL, 0, tiles, n, onlineLevelHorde() ? "Horde Level" : "Select Level", "PICK",
+                                0, 0, viGetX(), viGetY());
+}
+
+/* whether A on the row opens the Level grid */
+static s32 onlineLevelHas(s32 row)
+{
+    return row == ROW_PRACTICE + CFG_STAGE || row == ROW_HOSTOPT + CFG_STAGE || row == ROW_HOSTOPT + CFG_HORDE_STAGE
+        || row == ROW_HORDE_LEVEL;
+}
+
 /* the Favorites page's items: the maps (the bits MpFavStages has), then the weapon sets */
 static s32 onlineFavStages(void) { return netStageCount() < 64 ? netStageCount() : 64; }
 static s32 onlineFavCount(void) { return onlineFavStages() + (netWeaponSetCount() < 32 ? netWeaponSetCount() : 32); }
@@ -546,6 +830,9 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             add(rows, &n, ROW_PICK_COOP, "Coop Campaign", NULL, !gevrOnlineAvailable() && !onlineHasLocal(), 1);
             add(rows, &n, ROW_PICK_ONLINE, "Online Multiplayer", NULL, 0, 1);
             add(rows, &n, ROW_PICK_LOCAL, "Local Multiplayer", NULL, !onlineHasLocal() || onlineLocalDevices() < 2, 0);
+            /* solo Horde, with no network (owner 2026-12-06: "solo first and foremost"); the
+             * GoldenEye campaign's maps only, as online Horde */
+            add(rows, &n, ROW_PICK_HORDE, "Horde", NULL, onlineHackCampaign(), 1);
             /* the info line: the row under the cursor's (gevrOnlineFolderDraw) */
             break;
         case ONLINE_COOP:
@@ -636,6 +923,38 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             *start = "START";
             snprintf(info, infosize, "%s", msg[0] ? msg : netPracticeWatching() ? gevrHint("The bots play; you watch. {START} plays.")
                                                                              : gevrHint("Against bots, on this screen. {START} plays."));
+            break;
+        }
+        case ONLINE_HORDE:
+        {
+            /* solo Horde (net_core.c netHordeSoloHost): the map (the grid), the first wave, the house */
+            const s32 house = onlineHordeHouseOn();
+
+            add(rows, &n, ROW_HORDE_LEVEL, "Level:", house ? "Your House" : netStageName(netHostValue(CFG_HORDE_STAGE)), 0, 0);
+            if (house)
+            {
+                snprintf(text, sizeof(text), "%s", netStageName(netHostValue(CFG_HORDE_STAGE)));
+                add(rows, &n, ROW_HOSTOPT + CFG_HORDE_STAGE, "Theme:", text, 0, 0);   /* the house's guards and doors */
+            }
+            snprintf(text, sizeof(text), "%d", (int)(VrHordeStartWave < 1 ? 1 : VrHordeStartWave));
+            add(rows, &n, ROW_HORDE_WAVE, "Start Wave:", text, 0, 0);
+            if (gevrHouseLevelAvailable()) add(rows, &n, ROW_HORDE_HOUSE, "Your House:", house ? "On" : "Off", 0, 0);
+            *start = "START";
+            snprintf(info, infosize, "%s", msg[0] ? msg
+                     : house ? gevrHint("Your house: clear the space. {START} plays.")
+                             : gevrHint("Waves of guards, on this screen. {START} plays."));
+            break;
+        }
+        case ONLINE_CHOICES:
+        {
+            /* a row's every choice at once (onlineListOpen); the one it has marked */
+            const s32 now = onlineListCurrent();
+            s32 end;
+
+            for (i = onlinePage(sheet, s_listCount, n, &end); i < end && n < ONLINE_ROWS - 1; i++)
+                add(rows, &n, ROW_CHOICE + i, onlineListName(s_listVals[i]), s_listVals[i] == now ? "Current" : "", 0, 0);
+            onlineMoreRow(rows, &n, sheet);
+            snprintf(info, infosize, "%s", gevrHint("{A}: Choose  {B}: Back"));
             break;
         }
         case ONLINE_FAVORITES:
@@ -826,7 +1145,12 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 add(rows, &n, ROW_BOT_LOOKS, "Bot Looks", NULL, bots == 0, 1);
             }
             else if (VrMpMode == NET_MODE_HORDE)
-                add(rows, &n, ROW_HOSTOPT + CFG_HORDE_STAGE, "Level:", netStageName(netHostValue(CFG_HORDE_STAGE)), 0, 0);
+            {
+                /* the grid's Your House too (the room scan's), and then the house's theme */
+                add(rows, &n, ROW_HORDE_LEVEL, "Level:", onlineHordeHouseOn() ? "Your House" : netStageName(netHostValue(CFG_HORDE_STAGE)), 0, 0);
+                if (onlineHordeHouseOn())
+                    add(rows, &n, ROW_HOSTOPT + CFG_HORDE_STAGE, "Theme:", netStageName(netHostValue(CFG_HORDE_STAGE)), 0, 0);
+            }
             add(rows, &n, ROW_FACES, "Faces:", VrMpFaces ? "On" : "Off", 0, 0);
             add(rows, &n, ROW_WHO, "Who Can Join:", s_whoNames[VrMpVisibility >= 0 && VrMpVisibility < 3 ? VrMpVisibility : 0], 0, 0);
             if (dm) add(rows, &n, ROW_LOBBY, "Lobby First:", VrMpLobby ? "On" : "Off", 0, 0);
@@ -1005,8 +1329,29 @@ static s32 onlineCycle(s32 v, s32 dir, s32 count)
 static s32 onlineStep(const OnlineRow *r, s32 dir)
 {
     if (r->dim) return 0;
+    if (r->id >= ROW_CHOICE) return 0;   /* a list page's item: A chooses it */
     switch (r->id)
     {
+        case ROW_HORDE_LEVEL:
+            /* the next map (Your House is the grid's, or Your House's row) */
+            if (!netHostStep(CFG_HORDE_STAGE, dir)) return 0;
+            VrHordeHouse = 0;
+            vr_log("horde: level %s", netStageName(netHostValue(CFG_HORDE_STAGE)));
+            break;
+        case ROW_HORDE_WAVE:
+            VrHordeStartWave = onlineCycle((VrHordeStartWave < 1 ? 1 : VrHordeStartWave) - 1, dir, NET_HORDE_MAX_START_WAVE) + 1;
+            vr_log("horde: start wave %d", VrHordeStartWave);
+            break;
+        case ROW_HORDE_HOUSE:
+            if (!onlineHordeHouseOn() && !VrHouseWarned)
+            {
+                /* the safety notice: its I understand turns it on */
+                if (gevrHouseWarnAsk()) vr_log("horde: your house, the safety notice asked");
+                return 1;
+            }
+            VrHordeHouse = !onlineHordeHouseOn();
+            vr_log("horde: your house %s", VrHordeHouse ? "on" : "off");
+            break;
         case ROW_MODE:
             VrMpMode = VrMpMode == NET_MODE_DEATHMATCH ? (dir > 0 ? NET_MODE_COOP : NET_MODE_HORDE)
                      : VrMpMode == NET_MODE_COOP       ? (dir > 0 ? NET_MODE_HORDE : NET_MODE_DEATHMATCH)
@@ -1230,6 +1575,10 @@ static void onlineChoose(const OnlineRow *r)
     switch (r->id)
     {
         case ROW_PICK_COOP: onlineOpenSheet(ONLINE_COOP); break;
+        case ROW_PICK_HORDE:
+            onlineOpenSheet(ONLINE_HORDE);
+            vr_log("horde: folder open");
+            break;
         case ROW_FACE_FACE: onlineOpenSheet(ONLINE_FACES); break;
         case ROW_FACES_NEW:
         {
@@ -1431,7 +1780,19 @@ static void onlineChoose(const OnlineRow *r)
             gevrOnlineJoinCode(s_code, r->id == ROW_WATCH);
             break;
         default:
-            if (r->id >= ROW_BOT && r->id < ROW_BOT + 7)
+            if (r->id >= ROW_CHOICE)
+            {
+                onlineListPick(r->id - ROW_CHOICE);
+            }
+            else if (onlineListHas(r->id))
+            {
+                onlineListOpen(r->id);   /* every choice at once */
+            }
+            else if (onlineLevelHas(r->id))
+            {
+                onlineLevelsOpen(r->id);   /* the photo grid */
+            }
+            else if (r->id >= ROW_BOT && r->id < ROW_BOT + 7)
             {
                 s_editBot = r->id - ROW_BOT;
                 onlineOpenSheet(ONLINE_EDITBOT);
@@ -1500,6 +1861,14 @@ static void onlineStart(const OnlineRow *rows, s32 count, s32 cursor)
         vr_log("coop: to the missions");
         gevrOnlineFolderClose();
         s_handoff = GEVR_MPFOLDER_MISSIONS;
+        return;
+    }
+    if (s_sheet == ONLINE_HORDE && !gevrOnlineJoining())
+    {
+        /* solo Horde, on this machine: into the run's setup break (vr_menus.cpp gevrOnlineHordeSolo) */
+        frontPanelChosenSound();
+        vr_log("horde: solo start%s", onlineHordeHouseOn() ? " in your house" : "");
+        if (!gevrOnlineHordeSolo()) mpwatchPlayBeep();
         return;
     }
     if (s_sheet == ONLINE_PRACTICE && !gevrOnlineJoining())
@@ -1872,6 +2241,7 @@ static s32 onlineFolderTick(void)
     }
     if (s_photoPick) onlinePhotoPoll();
     if (s_sheet == ONLINE_HEADS || s_sheet == ONLINE_OUTFITS) return onlineGridTick();
+    if (s_sheet == ONLINE_LEVELS) return onlineLevelsTick();
     count = onlineRows(s_sheet, rows, &start, info, sizeof(info));
     total = count + (start != NULL);
     cursor = s_cursor[s_sheet];
@@ -2011,7 +2381,8 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
     static const char *const titles[ONLINE_SHEETS] = { "Online Multiplayer", "Host Options", "Open Games", "Join with a Code", "Voice",
                                                        "LAN Games", "Join by Address", NULL, "Coop Campaign", "Names",
                                                        "Hosting", "Players", "Practice", "Cheats", "Face", "Head", "Outfit",
-                                                       NULL, "Favorites", "Faces", "Weapons", "Cheats", "Bots", "Edit Bot" };
+                                                       NULL, "Favorites", "Faces", "Weapons", "Cheats", "Bots", "Edit Bot",
+                                                       "Horde", NULL, NULL };
     char heading[48];
     OnlineRow rows[ONLINE_ROWS];
     FrontOptionRow shown[ONLINE_ROWS];
@@ -2022,6 +2393,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
     s32 i;
 
     if (s_sheet == ONLINE_HEADS || s_sheet == ONLINE_OUTFITS) return onlineGridDraw(DL);
+    if (s_sheet == ONLINE_LEVELS) return onlineLevelsDraw(DL);
     if (s_sheet == ONLINE_FACE)
     {
         /* the look on the page's right, beside its rows, head to hips and cut at the
@@ -2114,6 +2486,9 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         snprintf(info, sizeof(info), "%s",
                  id == ROW_PICK_COOP   ? "The missions, together: on this screen or online."
                  : id == ROW_PICK_ONLINE ? "Play over the internet; Practice, your name and face."
+                 : id == ROW_PICK_HORDE  ? (rows[cursor].dim ? "Horde plays GoldenEye's maps: not in a ROM hack."
+                                          : gevrHouseLevelAvailable() ? "Waves of guards, alone: on a map or in your house."
+                                                                      : "Waves of guards, alone, on this machine.")
                  : !onlineHasLocal()     ? "Local Multiplayer needs a flat screen."
                  : rows[cursor].dim      ? "Local Multiplayer needs a second controller."
                                          : "Against each other, on this screen.");
@@ -2158,7 +2533,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         s_pickLogged = count;
         return frontFolderFirstPageDraw(DL, shown, count, cursor, info);
     }
-    return frontFolderOptionsDraw(DL, titles[s_sheet], shown, count, cursor, start,
+    return frontFolderOptionsDraw(DL, s_sheet == ONLINE_CHOICES ? onlineListTitle() : titles[s_sheet], shown, count, cursor, start,
                                   (s_sheet == ONLINE_HOST || (s_sheet == ONLINE_COOP && !s_coopHere)) && gevrOnlineJoining(), info);
 }
 #endif

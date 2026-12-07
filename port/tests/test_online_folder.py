@@ -67,10 +67,10 @@ from test_split_playtest import find_build, find_rom
 # page (Coop Campaign, Online Multiplayer, Local Multiplayer)
 TO_MULTIPLAYER = ['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12000 pad start 100',
                   '14000 pad start 100', '16000 mouse 490 780', '16300 mouse 491 781', '17000 pad a 100']
-# the first page's three big rows (front.c frontFolderFirstPageDraw, the mode select's places:
-# 0xCC, 0x1C apart, of 330), under the Bond photo; window thousandths
+# the first page's four big rows (front.c frontFolderFirstPageDraw, the mode select's places:
+# 0xCC, 0x16 apart with solo Horde's fourth, of 330), under the Bond photo; window thousandths
 FIRST_X = 452
-FIRST = {'coop': 639, 'online': 724, 'local': 809}
+FIRST = {'coop': 639, 'online': 706, 'local': 773, 'horde': 839}
 # a sub-page's rows: menu0E's places (front.c frontFolderOptionsDraw), under its title from
 # 0x79, 0x14 apart. Online's fifth to seventh are GE32's Practice, Name and Face
 MAIN = {'practice': 630, 'name': 691, 'face': 752}

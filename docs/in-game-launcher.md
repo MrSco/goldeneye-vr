@@ -922,8 +922,9 @@ and options live in the game's menus. One release at the end.
      footers ("A:OK  B:BACK") stay: they are the buttons a click or tap
      presses. `test_folder_hints.py`.
    - **Multiplayer's first page is GE32's** (gevr_online.c ONLINE_PICK, drawn
-     by `front.c` frontFolderFirstPageDraw). It has three big numbered rows:
-     1. Coop Campaign, 2. Online Multiplayer, 3. Local Multiplayer. They use
+     by `front.c` frontFolderFirstPageDraw). It has big numbered rows:
+     1. Coop Campaign, 2. Online Multiplayer, 3. Local Multiplayer (and,
+     since 2026-12-06, 4. Horde, below). They use
      the mode select's font, numbers and band, under the folder's
      paper-clipped Bond photo (the wallet's SW_PHOTOBOND, the file's own
      Bond, as the mode select shows it). The rows sit 0x1C apart from 0xCC,
@@ -938,6 +939,25 @@ and options live in the game's menus. One release at the end.
      back to Practice, with PREVIOUS going to Online.
      `test_mp_first_page.py`; the other tests reach Practice, Names and
      FACE through Online (`test_online_folder.py` to_online_row).
+   - **Solo Horde, list pages and the level grid** (owner, 2026-12-06: "solo
+     first and foremost"; "see them all at once and choose").
+     - The first page has a fourth row, **4. Horde**. The rows are 0x16 apart
+       when there are four, so the last band stays clear of the info line.
+     - Horde's page has Level, Start Wave, and Your House when there is a room
+       scan. While the house is on, a Theme row picks the map the house's
+       guards and doors come from.
+     - START hosts Horde as Practice does (`net_core.c` netHordeSoloHost): on
+       the loopback, in no list, joinable only by this screen's players. It
+       goes into the run's setup break. Leaving the run comes back to Horde's
+       page.
+     - A on a **Mode, Scenario, Weapons or Music** row (Practice, Host a Game)
+       opens a list page with every choice; the current one is marked and A
+       sets it (`netPracticeSet` / `netHostSet`, by the steps' rules).
+     - A on a **Level** row (Practice, Host a Game, Horde) opens the in-match
+       MAP picker's photo grid (`front.c` frontStageSelect*). Horde's grid
+       has **Your House** first when there is a scan. Picking it asks the
+       safety notice the first time; picking a map turns the house off.
+     - Left and right still step every row. `test_folder_lists.py`.
    - **The flat pause is GoldenEye's MP pause** (`mpmenu.c` gevrPauseFaceUp).
      It applies to one player online on a flat screen, with no headset
      stereo, Horde or co-op. START opens the watch's SCORES page instead of

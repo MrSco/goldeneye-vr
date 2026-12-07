@@ -373,6 +373,11 @@ pause window's Match tab, the ON/OFF value makes it a toggle by itself.
   The level loaded is the code without the bit (`netStageLevelId`). Turning it on or
   off during a run waits for the retry, as a new map does.
 - **Settings:** `HordeHouse` in the ini, beside `HordeStage`.
+- **Solo from the folder (2026-12-06):** Multiplayer's first page has **4. Horde**.
+  Its Level grid has a **Your House** tile first when there is a scan. Picking it
+  turns the house on (the safety notice the first time), and its Theme row picks
+  the map. START plays it alone on this machine (`net_core.c` netHordeSoloHost).
+  Before this, the only way in was to host an online Horde.
 - **Loading:** `gevr_house_level.c` puts the house in the level only for a Your
   House round (`netRoundHouse`), from `--house`'s file or else the headset's scan.
   Outside Horde, `--house` still puts every stage in the house, for the step 2 tests.

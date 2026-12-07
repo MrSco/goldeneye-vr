@@ -478,6 +478,7 @@ extern "C" void gevrRestartToTitle(void) { gevrRestartTo(GEVR_RESUME_TITLE); }
 extern "C" void gevrLeaveMatch(void)
 {
     if (netPracticeActive()) gevrResumeSetArg("practice");   // back on the Practice page (gevr_online.c)
+    if (netHordeSoloActive()) gevrResumeSetArg("horde");      // back on the solo Horde page
     gevrLobbySessionStopped();
     gevrRestartTo(GEVR_RESUME_ONLINE);   // Multiplayer's folder (couch co-op's Coop Campaign is there too)
 }
@@ -1742,7 +1743,7 @@ static const char *gevrVisibilityName(int visibility)
 static const char *s_hostVisibility = nullptr;
 extern "C" const char *gevrHostedLobbyVisibility(void)
 {
-    if (netCouchCoopActive() || netPracticeActive()) return "local";   // couch co-op, Practice: on this machine only, never joinable
+    if (netCouchCoopActive() || netPracticeActive() || netHordeSoloActive()) return "local";   // couch co-op, Practice, solo Horde: on this machine only, never joinable
     return !netIsHost() ? "" : s_hostVisibility ? s_hostVisibility : gevrVisibilityName(VrMpVisibility);
 }
 
@@ -2817,6 +2818,23 @@ extern "C" int gevrOnlinePractice(void)
     return 1;
 }
 
+/* Solo Horde (the Multiplayer folder's Horde page): Practice's loopback, Horde's saved map,
+ * first wave and Your House, into the run's setup break as a hosted Horde (gevrMpLaunch) */
+extern "C" int gevrOnlineHordeSolo(void)
+{
+    netDisconnect();
+    if (!netHordeSoloHost()) {
+        vr_log("solo horde: could not host");
+        return 0;
+    }
+    netLobbySetCharacter((uint8_t)VrMpChr);
+    gevrSendLoadout();
+    if (!netHordeSoloLaunch()) return 0;
+    gevrMpLoadMatch();
+    s_onlineStart = true;
+    return 1;
+}
+
 extern "C" void gevrOnlineJoinCode(const char *code, int spectate)
 {
     std::string c;
@@ -3018,8 +3036,8 @@ extern "C" void gevrLobbyGameTick(void)
         }
     }
 
-    if (netCouchCoopActive() || netPracticeActive()) {
-        // couch co-op, Practice: on this machine only, in no list and with no host to find again
+    if (netCouchCoopActive() || netPracticeActive() || netHordeSoloActive()) {
+        // couch co-op, Practice, solo Horde: on this machine only, in no list and with no host to find again
     } else if (netIsHost()) {
         for (int i = 0; i < 32; ++i) {
             const std::string event = gevrJavaString("lobbyEvent");

@@ -56,6 +56,9 @@ int netCouchCoopActive(void);
 int netPracticeHost(void);
 int netPracticeLaunch(void);
 int netPracticeActive(void);
+int netHordeSoloHost(void);   /* the folder's solo Horde: Practice's loopback, Horde's saved choices */
+int netHordeSoloLaunch(void);
+int netHordeSoloActive(void);
 /* the config Practice plays (the saved choices, Fixed bots), and how many bots it seats */
 NetMatchConfig netPracticeConfig(void);
 int netPracticeBotCount(const NetMatchConfig *c);

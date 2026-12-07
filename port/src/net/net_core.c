@@ -1549,6 +1549,51 @@ int netPracticeLaunch(void) {
     return 1;
 }
 
+/*
+ * Solo Horde (owner 2026-12-06: "play horde mode MR solo first and foremost"): the
+ * Multiplayer folder's Horde page hosts Horde as Practice does, on the loopback, in no
+ * list, never joinable but by this screen's own players; its saved map, first wave and
+ * Your House (netMatchConfigFromSettings), into the run's setup break. netHordeSoloHost,
+ * then the player's character and loadout, then netHordeSoloLaunch.
+ */
+static bool s_horde_solo;
+int netHordeSoloActive(void) { return s_horde_solo && netIsActive(); }
+
+int netHordeSoloHost(void) {
+    extern int VrMpMode;
+    if (netIsActive()) return 0;
+    netSetLocalDesiredCount(1);
+    if (!netHostStartOn("127.0.0.1", 0)) return 0;
+    s_horde_solo = true;
+    const int mode = VrMpMode;
+    VrMpMode = NET_MODE_HORDE;
+    NetMatchConfig c = netMatchConfigFromSettings();
+    VrMpMode = mode;
+    c.spectators = 0;
+    netLobbySetConfig(&c);
+    if (netGetMatchConfig()->mode != NET_MODE_HORDE) {
+        NET_ERR("solo horde: the config was refused");
+        netDisconnect();
+        return 0;
+    }
+    return 1;
+}
+
+int netHordeSoloLaunch(void) {
+    if (!s_horde_solo || !netIsHost()) return 0;
+    if (!netLobbyHostLaunchMatch()) {
+        NET_ERR("solo horde: the run could not start");
+        netDisconnect();
+        return 0;
+    }
+    {
+        const NetMatchConfig *c = netGetMatchConfig();
+        NET_LOG("solo horde: %s%s, wave %d", netStageName(netStageIndexOf((uint8_t)netStageLevelId(c->stage))),
+                netStageIsHouse(c->stage) ? " (your house)" : "", c->horde_start_wave);
+    }
+    return 1;
+}
+
 bool netConnect(const char *host_addr, uint16_t port) {
     if (!s_initialized && !netInit()) return false;
     /* To the new host after the old one left (netHostLost): the slot, the
@@ -1616,6 +1661,7 @@ void netDisconnect(void) {
     netPhotoResetAll();
     s_couch_coop = false;
     s_practice = false;
+    s_horde_solo = false;
     netClearHostHits();s_combat_epoch=0;memset(s_clock_sync,0,sizeof(s_clock_sync));
     netVoiceReset();
     s_waiting_for_match_snapshot = false;
@@ -5085,6 +5131,96 @@ int netHostStep(int field, int dir) {
     }
     return 1;
 }
+/*
+ * The folder's list and grid pages (gevr_online.c, owner 2026-12-06: "see them all at once and
+ * choose"): a choice set straight to a value, by the same rules as the steps above; saved;
+ * whether the config took it. Practice's scenario is a position, 2 * scenario + 1 for its
+ * Watch (the Scenario row's order); a stage, Horde's map too, is its list index.
+ */
+int netPracticeScenarioChoices(int *pos, int max) {
+    int n = 0;
+    for (int s = 0; s < netScenarioCount() && n < max; s++) {
+        pos[n++] = 2 * s;
+        if (netScenarioWatchable(s) && n < max) pos[n++] = 2 * s + 1;
+    }
+    return n;
+}
+const char *netPracticeScenarioPosName(int pos) {
+    if (pos & 1) return (pos >> 1) == NET_SCENARIO_GUN_GAME ? "Watch Gun Game" : "Watch Bots";
+    return netScenarioName(pos >> 1);
+}
+int netPracticeScenarioPos(void) {
+    const int scenario = netPracticeConfig().scenario;
+    return 2 * scenario + (netPracticeWatchFor(scenario) ? 1 : 0);
+}
+int netPracticeSet(int field, int value) {
+    extern int VrPracticeCheats, VrMpMusic;
+    NetMatchConfig c = netPracticeConfig();
+    int watch = (VrPracticeCheats & NET_PRACTICE_WATCH) != 0;
+    switch (field) {
+    case CFG_STAGE:
+        if (value < 0 || value >= netStageCount()) return 0;
+        c.stage = netStage(value)->level_id;
+        break;
+    case CFG_SCENARIO:
+        if (value < 0 || (value >> 1) >= netScenarioCount() || ((value & 1) && !netScenarioWatchable(value >> 1))) return 0;
+        netConfigTakeScenario(&c, value >> 1);
+        watch = value & 1;
+        break;
+    case CFG_WEAPON_SET:
+        if (netScenarioWeaponSet(c.scenario) >= 0 || value < 0 || value >= netWeaponSetCount()) return 0;
+        c.weapon_set = (uint8_t)value;
+        break;
+    case CFG_MUSIC:
+        if (value < 0 || value >= NET_MUSIC_CHOICES) return 0;
+        c.music = (uint8_t)value;
+        break;
+    default: return 0;
+    }
+    if (!netValidConfig(&c)) return 0;
+    VrPracticeCheats = (VrPracticeCheats & ~NET_PRACTICE_WATCH) | (watch ? NET_PRACTICE_WATCH : 0);
+    VrMpStage = c.stage; VrMpScenario = c.scenario; VrMpWeaponSet = c.weapon_set;
+    VrMpLength = c.game_length; VrMpBotCount = c.bot_count; VrMpBotDifficulty = c.bot_difficulty;
+    VrMpMusic = c.music;
+    return 1;
+}
+int netHostSet(int field, int value) {
+    extern int VrMpMusic, VrHordeStage;
+    NetMatchConfig c = netHostOptionsConfig();
+    switch (field) {
+    case CFG_STAGE:
+        if (value < 0 || value >= netStageCount()) return 0;
+        c.stage = netStage(value)->level_id;
+        break;
+    case CFG_SCENARIO: {
+        NetMatchConfig t = c;
+        if (value < 0 || value >= netScenarioCount()) return 0;
+        netConfigTakeScenario(&t, value);
+        if (!netValidConfig(&t)) return 0;
+        c = t;
+        break;
+    }
+    case CFG_WEAPON_SET:
+        if (netScenarioWeaponSet(c.scenario) >= 0 || value < 0 || value >= netWeaponSetCount()) return 0;
+        c.weapon_set = (uint8_t)value;
+        break;
+    case CFG_MUSIC:
+        if (value < 0 || value >= NET_MUSIC_CHOICES) return 0;
+        c.music = (uint8_t)value;
+        break;
+    case CFG_HORDE_STAGE:
+        if (value < 0 || value >= netHordeStageCount()) return 0;
+        VrHordeStage = (int)netStage(value)->level_id;
+        return 1;
+    default: return 0;
+    }
+    if (!netValidConfig(&c)) return 0;
+    VrMpStage = c.stage; VrMpScenario = c.scenario; VrMpWeaponSet = c.weapon_set; VrMpLength = c.game_length;
+    VrMpMaxPlayers = c.max_players; VrMpBotMode = c.bot_mode; VrMpBotCount = c.bot_count; VrMpBotDifficulty = c.bot_difficulty;
+    for (int k = 0; k < 4; k++) VrMpCustom[k] = c.custom_set[k];
+    VrMpMusic = c.music;
+    return 1;
+}
 /* the host's match config, one line for the log: what hosting and each load play */
 void netMatchConfigText(const NetMatchConfig *c, char *out, int size) {
     if (!c || !out || size <= 0) return;
@@ -6140,7 +6276,7 @@ int netRequestAddLocalGuest(const char *name, uint8_t chr_id, uint8_t input_clas
     if (netIsHost()) {
         extern int VrMpVrOnly;
         /* "VR players only" is an online host's rule: a couch party is this screen's pads */
-        if (VrMpVrOnly && netInputIsFlat(input_class) && !s_couch_coop && !s_couch_starting && !s_practice) {
+        if (VrMpVrOnly && netInputIsFlat(input_class) && !s_couch_coop && !s_couch_starting && !s_practice && !s_horde_solo) {
             snprintf(s_local_guest_notice, sizeof(s_local_guest_notice), "Cannot add guest: VR players only.");
             return -1;
         }

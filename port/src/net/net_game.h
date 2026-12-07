@@ -21,6 +21,14 @@ int netTakeJoinedInProgress(int *watching, int *over);   /* the joiner, once: ca
  * 1 Fill, 2.. a fixed count; CFG_CUSTOM0..3 an item's list position; CFG_HORDE_STAGE Horde's map) */
 int netHostValue(int field);
 int netHostStep(int field, int dir);
+/* The folder's list and grid pages: a choice set straight to a value (a stage, Horde's map too, as
+ * its list index), by the steps' rules, saved; whether the config took it (net_core.c). Practice's
+ * scenario is a position, 2 * scenario + 1 for its Watch: its choices in the row's order, a name, the one set */
+int netHostSet(int field, int value);
+int netPracticeSet(int field, int value);
+int netPracticeScenarioChoices(int *pos, int max);
+const char *netPracticeScenarioPosName(int pos);
+int netPracticeScenarioPos(void);
 int gevrNetConfigGet(int field);
 /* Bot personalities (GE32's EDIT BOT; gevr_bot.c's header has each one's PD simulant) */
 enum { NET_PERS_NORMAL, NET_PERS_CAMPER, NET_PERS_SNIPER, NET_PERS_RUSHER, NET_PERS_VENGEFUL, NET_PERS_COUNT };
