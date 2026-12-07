@@ -585,6 +585,14 @@ void gevrHousePlaySpaceMoved(float yawDeg, float x, float y, float z)
     gevrHouseFrameThen(&s_playFrame, &step);
 }
 
+int gevrHouseMoveTaken(int own, long long at, const long long *ownAt, int n)
+{
+    int i;
+    if (own) return 1;
+    for (i = 0; i < n; i++) if (ownAt[i] == at) return 0;
+    return 1;
+}
+
 const GevrHouseFrame *gevrHousePlayFrame(void) { return &s_playFrame; }
 const GevrHouseFrame *gevrHouseLiveFrame(void) { return &s_liveFrame; }
 

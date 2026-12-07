@@ -177,6 +177,12 @@ void gevrHouseFrameUnapply(const GevrHouseFrame *f, const float in[3], float out
 void gevrHouseFrameThen(GevrHouseFrame *f, const GevrHouseFrame *step);   /* f = f, after step */
 /* the platform: the new origin's pose in the old space (the event's poseInPreviousSpace) */
 void gevrHousePlaySpaceMoved(float yawDeg, float x, float y, float z);
+/* One recenter changes LOCAL and LOCAL_FLOOR together, and the runtime sends an event for
+ * each: the house takes a change once. own: the event is the play space's own type; at: its
+ * change time; ownAt: the times of the play space's own events, queued or already taken. 1 the
+ * house takes this event's move (an own event always; another space's only when no own one
+ * came for the same change, its height then dropped: LOCAL's is the head's). */
+int gevrHouseMoveTaken(int own, long long at, const long long *ownAt, int n);
 const GevrHouseFrame *gevrHousePlayFrame(void);   /* the play space's now */
 const GevrHouseFrame *gevrHouseLiveFrame(void);   /* the play space's when the live scan came */
 /* a point in the play space now, in the metres of a scan taken in `scan`'s play space;

@@ -871,6 +871,12 @@ static bool s_opaqueDepthWrite;
  * user 2026-10-30). Its depth-only draw keeps the pixels as solid as the fade.
  */
 uint8_t gevrFadeDepthAlpha = 255;
+/* A Your House round (vr_openxr.cpp, each frame): the eye buffer is laid over the real room, so
+ * a draw fading out (a body going, VR_FADE_DEPTH) writes no depth. Its silhouette's depth hid
+ * every later draw behind it while its colour was all but gone: the room showed through where a
+ * guard, a pickup or another body stood (owner 2026-12-07: a headless body "stood invisible
+ * hiding other things"). On a level the same pixel shows the level, and the fade keeps its depth. */
+extern "C" { int gevrHouseFadeNoDepth = 0; }
 /*
  * Dynamic lights (#386, gfx_pc.cpp GEVR_DL_TAG_*): the view's staged light set
  * (gevrDlightGetSet, -1 none) and the mask of its lights the room being drawn
@@ -4089,6 +4095,10 @@ static void gevr_issue_draw(GLint first, GLsizei count, bool decalZ, bool decalD
         return;
     }
 
+    if (gevrFadeDepthAlpha < 255 && gevrHouseFadeNoDepth) {
+        gevr_draw_range(first, count);   /* colour only (gevrHouseFadeNoDepth) */
+        return;
+    }
     if (gevrFadeDepthAlpha < 255 && s_opaqueDepthWrite && s_curPrg && s_curPrg->opaque_depth_pass_location >= 0) {
         /*
          * A model fading at range (VR_FADE_DEPTH): its solid pixels' depth

@@ -300,6 +300,8 @@ extern "C" int vr_mr_wants_passthrough(void) {
     return ((VrPlayMode != 0 || s_specStereo) && !s_specFlat && vr_mr_mode() != GEVR_MR_OFF && VrScreenPassthrough != 0) ? 1 : 0;
 }
 
+extern "C" int vr_mr_house_round(void) { return mr_house_round(); }
+
 extern "C" int vr_mr_needs_transparent_eye(void) {
     return vr_mr_active() || mr_house_round();
 }

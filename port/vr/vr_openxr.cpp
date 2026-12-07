@@ -125,6 +125,7 @@
 #include "gevr_house.h"                              // the scene pass's whole house, room by room (docs/house-mixed-reality.md)
 #include "gevr_house_stairs.h"                       // its stairs, found in the mesh
 #include "gevr_envdepth.h"                           // the room's depth hiding the game (XR_META_environment_depth)
+extern "C" int gevrHouseFadeNoDepth;                 // gfx_opengl.cpp: a fading draw writes no depth over the room
 extern "C" int VrHouseDepth;                         // vr_settings: the house's Depth occlusion
 
 // Which build's GL and runtime the code below is for:
@@ -485,7 +486,13 @@ static bool g_cylinderSupported = false;
 // GoldenEye: the room's passthrough feed behind the virtual screen
 // (VrScreenPassthrough). Cleared again if creating it fails.
 static bool g_passthroughSupported = false;
-static bool g_envDepthSupported = false;    // XR_META_environment_depth: the room's depth each frame (Quest 3/3S)
+static bool g_envDepthSupported = false;
+// XR_META_boundary_visibility (vr_boundary_tick), declared here: the vendored openxr.h predates it
+#define GEVR_XR_BOUNDARY_VISIBILITY_NAME "XR_META_boundary_visibility"
+enum { GEVR_BOUNDARY_NOT_SUPPRESSED = 1, GEVR_BOUNDARY_SUPPRESSED = 2 };   // XrBoundaryVisibilityMETA
+static const XrResult GEVR_XR_BOUNDARY_SUPPRESSION_NOT_ALLOWED = (XrResult)1000528000;
+typedef XrResult (XRAPI_PTR *PFN_gevrRequestBoundaryVisibility)(XrSession session, int32_t visibility);
+static bool g_boundaryVisSupported = false;    // XR_META_environment_depth: the room's depth each frame (Quest 3/3S)
 static bool g_sceneSupported = false;
 static bool g_sceneStorageSupported = false;   // XR_FB_spatial_entity_storage: queries name where the room is kept (local)
 static bool g_sceneCaptureSupported = false;   // XR_FB_scene_capture: Space Setup started from the game (the house's re-scan)
@@ -778,6 +785,11 @@ static std::vector<const char*> vr_enumerate_extensions()
             enabledExts.push_back(XR_FB_PASSTHROUGH_EXTENSION_NAME);
             g_passthroughSupported = true;
             LOGI("Extension enabled: %s", XR_FB_PASSTHROUGH_EXTENSION_NAME);
+        }
+        if (std::strcmp(ext.extensionName, GEVR_XR_BOUNDARY_VISIBILITY_NAME) == 0) {
+            enabledExts.push_back(GEVR_XR_BOUNDARY_VISIBILITY_NAME);
+            g_boundaryVisSupported = true;
+            LOGI("Extension enabled: %s", GEVR_XR_BOUNDARY_VISIBILITY_NAME);
         }
         if (std::strcmp(ext.extensionName, XR_META_ENVIRONMENT_DEPTH_EXTENSION_NAME) == 0) {
             enabledExts.push_back(XR_META_ENVIRONMENT_DEPTH_EXTENSION_NAME);
@@ -1584,6 +1596,51 @@ static void vr_passthrough_destroy()
         g_passthrough = XR_NULL_HANDLE;
     }
     g_passthroughRunning = false;
+}
+
+/*
+ * The Guardian boundary off in a Your House round (owner 2026-12-07: "force the boundary off in
+ * horde MR mode"): the room itself shows, so its lines only get in the way.
+ * XR_META_boundary_visibility asks the runtime; it allows it only while passthrough is drawn
+ * (XR_BOUNDARY_VISIBILITY_SUPPRESSION_NOT_ALLOWED_META until then: asked again a little later),
+ * and only for this app. Out of the round, or passthrough paused, the boundary is back. A runtime
+ * without the extension keeps its boundary (the headset's own setting turns it off).
+ */
+static void vr_boundary_tick(bool hide)
+{
+    static PFN_gevrRequestBoundaryVisibility request = nullptr;
+    static int asked = GEVR_BOUNDARY_NOT_SUPPRESSED;   // the runtime's default
+    static bool settled = true;
+    static int wait = 0;
+    static bool refusedSaid = false;
+    const int want = hide ? GEVR_BOUNDARY_SUPPRESSED : GEVR_BOUNDARY_NOT_SUPPRESSED;
+
+    if (!g_boundaryVisSupported || g_vrState.session == XR_NULL_HANDLE) return;
+    if (want != asked) { asked = want; settled = false; wait = 0; refusedSaid = false; }
+    if (settled) return;
+    if (wait > 0) { wait--; return; }
+    if (!request) {
+        PFN_xrVoidFunction fn = nullptr;
+        xrGetInstanceProcAddr(g_vrState.instance, "xrRequestBoundaryVisibilityMETA", &fn);
+        request = (PFN_gevrRequestBoundaryVisibility)fn;
+        if (!request) {
+            LOGE("boundary: xrRequestBoundaryVisibilityMETA missing; the boundary stays");
+            g_boundaryVisSupported = false;
+            return;
+        }
+    }
+    const XrResult r = request(g_vrState.session, want);
+    if (r == GEVR_XR_BOUNDARY_SUPPRESSION_NOT_ALLOWED) {
+        if (!refusedSaid) LOGI("boundary: not allowed off yet (passthrough not shown); asking again");
+        refusedSaid = true;
+        wait = 30;
+    } else if (XR_FAILED(r)) {
+        LOGE("boundary: request %d failed: %d", want, (int)r);
+        settled = true;
+    } else {
+        LOGI("boundary: %s", hide ? "off for the house round" : "back on");
+        settled = true;
+    }
 }
 
 static void vr_passthrough_set_active(bool active)
@@ -3188,8 +3245,13 @@ static bool     g_screenPlaced  = false;
 static std::vector<XrTime> g_screenRecenterTimes;
 // the play space's moves under a house scan (gevr_house.h gevrHousePlaySpaceMoved), applied
 // from their changeTime like the screen's: poses located before it are in the old space
-struct HousePlayMove { XrTime time; XrPosef pose; bool valid; };
+// One recenter changes LOCAL and LOCAL_FLOOR together and the runtime says so twice, once for
+// each (owner 2026-12-07: a recenter threw every window, door and guard off the room). The
+// play space's own event moves the house; LOCAL's only when no LOCAL_FLOOR event came for
+// the same change (its height is the head's, not the floor's: dropped).
+struct HousePlayMove { XrTime time; XrPosef pose; bool valid; bool other; };
 static std::vector<HousePlayMove> g_housePlayMoves;
+static XrTime g_housePlayMovedAt = 0;   // the last change the play space's own event moved the house for
 // Placed from a head below the floor (vr_screen_recenter stopped waiting): placed
 // again once the head reads up (vr_begin_frame_and_update_poses)
 static bool g_screenProvisional;
@@ -6948,6 +7010,8 @@ static void vr_submit_frame(XrFrameState& frameState, const std::array<XrView, 2
     const bool useAlphaBlendEnv = (mrPassthrough || (VrScreenPassthrough && isScreenOnVoid)) && !usePassthrough
                                   && vr_mr_backend() == GEVR_MR_BACKEND_ALPHA_BLEND;
     vr_passthrough_set_active(usePassthrough);
+    vr_boundary_tick(usePassthrough && g_passthroughRunning && vr_mr_house_round());
+    gevrHouseFadeNoDepth = vr_mr_house_round();
 
     XrCompositionLayerPassthroughFB passLayer{XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB};
     if (usePassthrough) {
@@ -7198,7 +7262,8 @@ extern "C" void vr_poll_events(void)
                     g_screenRecenterTimes.push_back(change->changeTime);
                     LOGI("screen: reference change queued type=%d time=%lld",
                         (int)change->referenceSpaceType, (long long)change->changeTime);
-                    g_housePlayMoves.push_back({ change->changeTime, change->poseInPreviousSpace, change->poseValid != XR_FALSE });
+                    g_housePlayMoves.push_back({ change->changeTime, change->poseInPreviousSpace, change->poseValid != XR_FALSE,
+                                                 change->referenceSpaceType != gPlaySpaceType });
                 }
                 break;
             }
@@ -7663,8 +7728,16 @@ static bool vr_locate_frame_poses(XrTime t, bool outside)
     }
     for (auto it = g_housePlayMoves.begin(); it != g_housePlayMoves.end();) {
         if (t < it->time) { ++it; continue; }
-        if (it->valid) {
-            const XrPosef& p = it->pose;
+        long long ownAt[17];
+        int nOwn = 0;
+        ownAt[nOwn++] = (long long)g_housePlayMovedAt;
+        for (const HousePlayMove& m : g_housePlayMoves) if (!m.other && nOwn < 17) ownAt[nOwn++] = (long long)m.time;
+        if (!gevrHouseMoveTaken(!it->other, (long long)it->time, ownAt, nOwn)) {
+            LOGI("house: LOCAL's move for the same recenter left out (the floor space's moved the house)");
+        } else if (it->valid) {
+            XrPosef p = it->pose;
+            if (it->other) p.position.y = 0.0f;   // LOCAL's height is the head's
+            else g_housePlayMovedAt = it->time;
             const float yaw = GetYawDegreesFromQuaternion(p.orientation);
             gevrHousePlaySpaceMoved(yaw, p.position.x, p.position.y, p.position.z);
             LOGI("house: the play space moved %.2f %.2f %.2f m and turned %.1f deg; the house follows the room",

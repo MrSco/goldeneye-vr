@@ -272,6 +272,18 @@ static void test_play_space_moves(void)
     gevrHouseFree(&h);
 }
 
+/* one recenter, two events (LOCAL and LOCAL_FLOOR, owner 2026-12-07): the house moves once */
+static void test_recenter_once(void)
+{
+    const long long none[1] = { 0 };
+    const long long floorQueued[2] = { 0, 500 };
+    const long long floorTaken[1] = { 500 };
+    CHECK(gevrHouseMoveTaken(1, 500, none, 1));             /* the play space's own: taken */
+    CHECK(!gevrHouseMoveTaken(0, 500, floorQueued, 2));     /* LOCAL beside it, either order */
+    CHECK(!gevrHouseMoveTaken(0, 500, floorTaken, 1));      /* LOCAL after it was taken */
+    CHECK(gevrHouseMoveTaken(0, 900, floorTaken, 1));       /* LOCAL alone, a later change: taken */
+}
+
 int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : ".";
@@ -282,6 +294,7 @@ int main(int argc, char **argv)
     test_bad_text(dir);
     test_describe();
     test_play_space_moves();
+    test_recenter_once();
     if (s_failed) {
         fprintf(stderr, "house: %d checks failed\n", s_failed);
         return 1;

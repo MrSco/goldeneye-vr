@@ -76,6 +76,7 @@ int  vr_mr_mode(void);
 int  vr_mr_active(void);
 int  vr_mr_wants_passthrough(void);
 int  vr_mr_needs_transparent_eye(void);
+int  vr_mr_house_round(void);   /* a Your House round on the headset: passthrough, the boundary off */
 int  vr_mr_skip_sky(void);
 /* a house round cuts guards behind the scanned walls and furniture (gevr_house_occlude.h) */
 int  vr_mr_house_holes(void);

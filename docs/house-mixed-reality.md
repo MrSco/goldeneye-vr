@@ -892,6 +892,30 @@ One commit each, each with a test that fails without it:
 12. The rooms' entities load 64 at a time until all are in, so a big house loses no rooms
     (`vr_scene_children_next`, `test_scene_query.py`).
 
+### Owner's headset round fixes (2026-12-07)
+
+The owner's solo Horde in their house showed five things wrong:
+
+1. **The Guardian boundary showed.** A house round now asks the runtime to hide it
+   (`XR_META_boundary_visibility`, `vr_boundary_tick`). It does so while passthrough is drawn
+   and lets it back when the round or passthrough ends. A runtime without the extension (the
+   owner's, as of 12-03) keeps the boundary. The headset's own developer setting turns it off.
+   The vendored `openxr.h` predates the extension, so its names are declared in
+   `vr_openxr.cpp`.
+2. **A recenter threw the house off the room.** One recenter changes LOCAL and LOCAL_FLOOR,
+   and the runtime sends an event for each. Both moved the house. Now the play space's own
+   event moves it once. LOCAL's moves it only when no LOCAL_FLOOR event came for the same
+   change, and then without its height (`gevrHouseMoveTaken`, `house_native.c`).
+3. **The hands looked hollow.** The scan's walls, furniture and room mesh are within arm's
+   reach, and they cut the hands, guns and watch arm in their depth test. In a house round
+   the hands are drawn on a cleared depth, as the flat game draws its guns.
+4. **A guard's legs were cut out at the stairs.** The scanned treads were see-through
+   occluders, and a guard walks the stair's ramp, which runs inside them. The mesh's
+   triangles on a stair's treads and risers are now left out, and the walk stands in for
+   them (`onStairTread`, `meshStair`, `house_occlude_native.c`).
+5. **A fading body stood invisible and hid what was behind it.** Over the room a fading draw
+   writes no depth (`gevrHouseFadeNoDepth`). On a level the fade keeps its depth.
+
 ## Open questions and risks
 
 - Tracking over a whole house: how far Quest keeps one play space stable when
