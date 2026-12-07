@@ -42,8 +42,10 @@ typedef enum GevrMrBackend {
 } GevrMrBackend;
 
 /* Stencil bit allocation in the multiview GL_DEPTH24_STENCIL8 attachment:
- *   bit 0 (0x01): Fast3D decal band (gfx_opengl.cpp gevr_band_decal) */
+ *   bit 0 (0x01): Fast3D decal band (gfx_opengl.cpp gevr_band_decal)
+ *   bit 1 (0x02): a house breach's hole, its slice drawn only there (gevr_portal_*) */
 #define GEVR_STENCIL_DECAL_BIT  0x01u
+#define GEVR_STENCIL_PORTAL_BIT 0x02u
 
 /* Clamped ranges for persisted MR settings */
 #define VR_MR_DIORAMA_SCALE_MIN   10.0f

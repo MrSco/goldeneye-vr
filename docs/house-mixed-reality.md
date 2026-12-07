@@ -562,7 +562,21 @@ walks into view on the floor.
   - The portal's bottom middle sits on the hole's, its room turned out of the house.
   - That room and the neighbours lying wholly past the doorway are drawn with the turn in
     their matrix, using bg.c's room projection and fog. Through the hole you see the level's
-    own geometry. The surfaces drawn first keep it to the hole.
+    own geometry.
+  - **Kept to its own hole by the stencil.** Depth alone does not do it: the see-through
+    surfaces are cut open at every window, door, gap and blown breach, and nothing past the
+    scanned walls has depth. The slice's rooms reach sideways for whole rooms of the level, so
+    they showed through any opening looking out where they lie (owner, 2026-12-07: Streets'
+    buildings as two tilted panels in a double window, a floating panel in a doorway). Each
+    breach now draws its hole's quad first (a little wider than the cut, over the real wall)
+    with the `VR_HOUSE_PORTAL_MARK` tag: depth-tested against the surfaces and furniture, it
+    sets the stencil's portal bit (0x02; 0x01 is the decal band's) and draws nothing. Its
+    rooms follow under `VR_HOUSE_PORTAL_TEST`, drawn only where the bit is set (their depth
+    too), then `VR_HOUSE_PORTAL_CLEAR` draws the quad again untested to unset it for the next
+    breach. Each eye rasterises the quad into its own stencil, so it is right per eye
+    (multiview, emulated multiview, flat). `gfx_opengl.cpp` keeps each draw's mode with its
+    record, so the in-between frames' redraws and the scope do the same; the room depth test
+    skips the unmarking quad, and SpaceWarp's motion pass skips both quads.
 - On the PC rig (Facility): a corridor with its tiled floor and wall shows through the hole,
   and the guard stands in the doorway.
 
@@ -588,7 +602,8 @@ upstairs room has no stairs and, with its own breach, had become the start.
   - the kitchen window is a way in, and its glass breaks once;
   - wave 10 opens every breach; bosses come, none by the window.
 - `test_house_holes`: shut, the breach is the real wall; blown open, Facility's grey tiles
-  show through it.
+  show through it; with both breaches open, the kitchen window (on the breach wall's plane)
+  and the door between the rooms show no level at all.
 
 **Headset** (Quest 3, owner's scan, wave 4): 5 breach sites and 3 climb-in windows; two
 breaches blown; 117 to 121 fps at GPU 0.90. The breaches were not in the resting headset's

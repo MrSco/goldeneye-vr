@@ -47,6 +47,7 @@
 #include <atomic>
 #include <mutex>
 extern "C" void gfx_opengl_set_mr_room_pass(int active);
+extern "C" void gfx_opengl_set_portal(int mode);   // a house breach's slice kept to its hole
 extern "C" int gfx_opengl_env_depth_running(void);   // gfx_opengl.cpp: the house's room depth is on
 #include <menuimage.h>
 
@@ -6081,6 +6082,57 @@ static void gevr_cap_put(std::vector<uint8_t> &o, const void *p, size_t n) {
     o.insert(o.end(), (const uint8_t *)p, (const uint8_t *)p + n);
 }
 
+/*
+ * A house breach's hole (VR_HOUSE_PORTAL_MARK / _CLEAR, gevr_house_slice.c): its quad sets
+ * the modes it draws with, and the slice's rooms, whose lists set only part of theirs, must
+ * not inherit them. The state a quad changes is kept at its tag and put back at the next
+ * (TEST after MARK, OFF after CLEAR), so the rooms draw as if it had never been there.
+ */
+static struct {
+    bool kept;
+    uint32_t geometry_mode, other_mode_l, other_mode_h;
+    uint64_t combine_mode;
+    struct RGBA prim_color, fill_color;
+    uint8_t prim_lod_fraction, tex_min_lod;
+    float modelview[4][4], mp[4][4];
+    bool hidden;
+} s_gevrPortalKept;
+
+static void gevr_portal_keep(bool keep) {
+    if (keep) {
+        s_gevrPortalKept.kept = true;
+        s_gevrPortalKept.geometry_mode = rsp.geometry_mode;
+        s_gevrPortalKept.other_mode_l = rdp.other_mode_l;
+        s_gevrPortalKept.other_mode_h = rdp.other_mode_h;
+        s_gevrPortalKept.combine_mode = rdp.combine_mode;
+        s_gevrPortalKept.prim_color = rdp.prim_color;
+        s_gevrPortalKept.fill_color = rdp.fill_color;
+        s_gevrPortalKept.prim_lod_fraction = rdp.prim_lod_fraction;
+        s_gevrPortalKept.tex_min_lod = rdp.tex_min_lod;
+        if (rsp.modelview_matrix_stack_size > 0) {
+            memcpy(s_gevrPortalKept.modelview, rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1], sizeof(s_gevrPortalKept.modelview));
+            s_gevrPortalKept.hidden = rsp.modelview_hidden_stack[rsp.modelview_matrix_stack_size - 1];
+        }
+        memcpy(s_gevrPortalKept.mp, rsp.MP_matrix, sizeof(s_gevrPortalKept.mp));
+        return;
+    }
+    if (!s_gevrPortalKept.kept) return;
+    s_gevrPortalKept.kept = false;
+    rsp.geometry_mode = s_gevrPortalKept.geometry_mode;
+    rdp.other_mode_l = s_gevrPortalKept.other_mode_l;
+    rdp.other_mode_h = s_gevrPortalKept.other_mode_h;
+    rdp.combine_mode = s_gevrPortalKept.combine_mode;
+    rdp.prim_color = s_gevrPortalKept.prim_color;
+    rdp.fill_color = s_gevrPortalKept.fill_color;
+    rdp.prim_lod_fraction = s_gevrPortalKept.prim_lod_fraction;
+    rdp.tex_min_lod = s_gevrPortalKept.tex_min_lod;
+    if (rsp.modelview_matrix_stack_size > 0) {
+        memcpy(rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1], s_gevrPortalKept.modelview, sizeof(s_gevrPortalKept.modelview));
+        rsp.modelview_hidden_stack[rsp.modelview_matrix_stack_size - 1] = s_gevrPortalKept.hidden;
+    }
+    memcpy(rsp.MP_matrix, s_gevrPortalKept.mp, sizeof(rsp.MP_matrix));
+}
+
 static void gevr_capture_begin(uint32_t tag) {
     const int serial = (int)((tag >> 8) & 0xFF);
     s_gevrCapture = true;
@@ -6389,6 +6441,16 @@ static void gfx_run_dl(Gfx* cmd) {
 
                     case VR_SCREEN_BOX_END:
                         s_screenBox = false;
+                        break;
+
+                    case VR_HOUSE_PORTAL_OFF:   // gevr_house_slice.c: a breach's hole and its slice
+                    case VR_HOUSE_PORTAL_MARK:
+                    case VR_HOUSE_PORTAL_TEST:
+                    case VR_HOUSE_PORTAL_CLEAR:
+                        gfx_flush();
+                        /* a hole's quad keeps the state it changes; what follows it gets it back */
+                        gevr_portal_keep(tag_w1 == VR_HOUSE_PORTAL_MARK || tag_w1 == VR_HOUSE_PORTAL_CLEAR);
+                        gfx_opengl_set_portal((int)(tag_w1 - VR_HOUSE_PORTAL_OFF));
                         break;
 
                     case VR_CULL_OFF_BEGIN:

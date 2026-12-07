@@ -10,8 +10,15 @@
  * wholly past the doorway, so none reaches into the real house) is drawn with that turn and
  * move in its matrix: the level's own display lists, textures and lights.
  *
- * The see-through surfaces are drawn first and write depth (gevr_house_setup.c), so the slice
- * shows only through the hole: the real wall around it stands in front of the rest.
+ * Depth alone does not keep a slice to its hole. The see-through surfaces drawn first
+ * (gevr_house_setup.c) are cut open at every opening (doors, windows, gaps, the other breaches)
+ * and nothing past the scanned walls has depth, so a slice's rooms, which reach sideways for
+ * whole rooms of the level, showed through any window or door looking out where they lie
+ * (owner, 2026-12-07: Streets' buildings in a double window, a panel in a doorway). Each
+ * breach's hole marks the stencil first (VR_HOUSE_PORTAL_MARK: its quad, depth-tested against
+ * the surfaces and furniture, drawing nothing), its rooms draw only where that mark is
+ * (VR_HOUSE_PORTAL_TEST, gfx_opengl.cpp gevr_portal_*), and the hole is unmarked again for the
+ * next breach. Each eye rasterises the quad itself, so the cut is right in both.
  */
 #include <ultra64.h>
 #include <bondtypes.h>
@@ -37,6 +44,15 @@ extern int vr_mr_house_holes(void);
 
 #define SLICE_ROOMS 4                 /* the doorway's room and its neighbours past it */
 #define SLICE_MAX GEVR_HOUSE_BREACH_MAX
+/* port/vr/vr_openxr.h VR_HOUSE_PORTAL_*: the hole marks the stencil, the slice draws only
+ * there, the hole is unmarked, plain draws again */
+#define SLICE_PORTAL_OFF   0x566B0000
+#define SLICE_PORTAL_MARK  0x566B0001
+#define SLICE_PORTAL_TEST  0x566B0002
+#define SLICE_PORTAL_CLEAR 0x566B0003
+/* how far the hole's quad reaches past the cut on every side (metres): over the real wall,
+ * whose depth stands in front of the slice there, so no crack shows along the cut's edge */
+#define SLICE_HOLE_MARGIN 0.02f
 
 typedef struct HouseSlice {
     s32 portal;                       /* -1: none found for this breach */
@@ -214,19 +230,96 @@ void gevrHouseSliceSetup(void)
     if (n <= 0) sysLogPrintf(LOG_NOTE, "house: the level has no doorway for the breaches to show");
 }
 
+/* A breach's hole (its opening) as a quad on its wall (breaches lie on their wall's line,
+ * gevr_house_breach.c), a little wider all round, after `tag` (MARK or CLEAR). Through the
+ * rooms' projection, as they are drawn. gdl unchanged when there is none. */
+static Gfx *sliceHole(Gfx *gdl, s32 opening, u32 tag)
+{
+    const GevrHouse *h = gevrHouseLevelHouse();
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    const GevrHouseOpening *o;
+    float corner[3][3], world[3][3];
+    f32 ex, ez, len;
+    Mtxf mf;
+    Mtx *m;
+    Vtx *v;
+    s32 i, j;
+    if (!h || !pl || opening < 0 || opening >= h->openingCount) return gdl;
+    o = &h->openings[opening];
+    ex = o->x1 - o->x0;
+    ez = o->z1 - o->z0;
+    len = sqrtf(ex * ex + ez * ez);
+    if (len < 0.01f || o->y1 <= o->y0) return gdl;
+    ex /= len;
+    ez /= len;
+    /* its corners at the bottom left, bottom right and top left (house metres) */
+    for (i = 0; i < 3; i++) {
+        const f32 t = i == 1 ? len + SLICE_HOLE_MARGIN : -SLICE_HOLE_MARGIN;
+        corner[i][0] = o->x0 + ex * t;
+        corner[i][1] = i == 2 ? o->y1 + SLICE_HOLE_MARGIN : o->y0 - SLICE_HOLE_MARGIN;
+        corner[i][2] = o->z0 + ez * t;
+        gevrHouseToWorld(pl, corner[i], world[i]);
+    }
+    /* vertex (u, v, 0) -> world: bottom left + u along the bottom + v up the side, less Bond's
+     * model position (as the rooms' matrices) */
+    matrix_4x4_set_identity(&mf);
+    for (j = 0; j < 3; j++) {
+        mf.m[0][j] = world[1][j] - world[0][j];
+        mf.m[1][j] = world[2][j] - world[0][j];
+        mf.m[3][j] = world[0][j] - g_CurrentPlayer->current_model_pos.f[j];
+    }
+    for (i = 0; i < 4; i++)
+        for (j = 0; j < 3; j++)
+            if (!isfinite(mf.m[i][j]) || fabsf(mf.m[i][j]) > 32000.0f) return gdl;
+    m = dynAllocateMatrix();
+    v = dynAllocateVertices(4);
+    if (!m || !v) return gdl;
+    matrix_4x4_f32_to_s32(mf.m, (s32 (*)[4])m);
+    memset(v, 0, sizeof(Vtx) * 4);
+    for (i = 0; i < 4; i++) {
+        v[i].v.ob[0] = (i == 1 || i == 2) ? 1 : 0;
+        v[i].v.ob[1] = i >= 2 ? 1 : 0;
+        v[i].v.cn[0] = v[i].v.cn[1] = v[i].v.cn[2] = v[i].v.cn[3] = 0xff;
+    }
+    /* fast3d keeps the modes this changes at the tag and gives them back at the next one
+     * (gfx_pc.cpp gevr_portal_keep): the rooms' lists set only part of theirs. No gSPTexture:
+     * its scale is the rooms' too, and the combiner below reads no texture. */
+    gDPNoOpTag(gdl++, tag);
+    gDPPipeSync(gdl++);
+    gSPMatrix(gdl++, osVirtualToPhysical(m), G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+    gSPClearGeometryMode(gdl++, G_LIGHTING | G_FOG | G_CULL_BOTH | G_TEXTURE_GEN | G_TEXTURE_GEN_LINEAR);
+    gSPSetGeometryMode(gdl++, G_SHADE | G_ZBUFFER);
+    gDPSetCycleType(gdl++, G_CYC_1CYCLE);
+    gDPSetRenderMode(gdl++, G_RM_ZB_XLU_SURF, G_RM_ZB_XLU_SURF2);
+    gDPSetAlphaCompare(gdl++, G_AC_NONE);
+    gDPSetPrimColor(gdl++, 0, 0, 0xff, 0xff, 0xff, 0xff);
+    gDPSetCombineMode(gdl++, G_CC_PRIMITIVE, G_CC_PRIMITIVE);
+    gSPVertex(gdl++, osVirtualToPhysical(v), 4, 0);
+    gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
+    gDPPipeSync(gdl++);
+    return gdl;
+}
+
 Gfx *gevrHouseSliceDraw(Gfx *gdl)
 {
     const f32 sc = get_room_data_float2();
     s32 b, k;
-    s32 drawn = 0;
+    s32 drawn = 0, full = 0;
     if (s_sliceCount <= 0 || !vr_mr_house_holes() || gevrHouseLevelBreachesOpen() <= 0) return gdl;
     /* the rooms' own projection and fog (bg.c sub_GAME_7F0B3C8C draws its rooms with them;
      * props use another projection) */
     gSPMatrix(gdl++, osVirtualToPhysical((void *)get_BONDdata_field_10E0()), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
     gdl = fogSetRenderFogColor(gdl, 0);
-    for (b = 0; b < s_sliceCount && b < gevrHouseLevelBreachesOpen(); b++) {
+    for (b = 0; b < s_sliceCount && b < gevrHouseLevelBreachesOpen() && !full; b++) {
         const HouseSlice *sl = &s_slices[b];
+        const s32 opening = gevrHouseLevelBreachOpening(b);
+        Gfx *marked;
         if (sl->portal < 0) continue;
+        /* its hole marked: no hole, no slice */
+        marked = sliceHole(gdl, opening, SLICE_PORTAL_MARK);
+        if (marked == gdl) continue;
+        gdl = marked;
+        gDPNoOpTag(gdl++, SLICE_PORTAL_TEST);
         for (k = 0; k < sl->roomCount; k++) {
             const s32 room = sl->rooms[k];
             const coord3d *rp = &ptr_bgdata_room_fileposition_list[room].pos;
@@ -252,7 +345,7 @@ Gfx *gevrHouseSliceDraw(Gfx *gdl)
                     if (!isfinite(mf.m[i][j]) || fabsf(mf.m[i][j]) > 32000.0f) ok = 0;
             if (!ok) continue;
             m = dynAllocateMatrix();
-            if (!m) return gdl;
+            if (!m) { full = 1; break; }
             matrix_4x4_f32_to_s32(mf.m, (s32 (*)[4])m);
             gSPMatrix(gdl++, m, G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
             gdl = (Gfx *)gevrBeanRoomAppend(gdl, room, &replaced);
@@ -263,6 +356,14 @@ Gfx *gevrHouseSliceDraw(Gfx *gdl)
             g_BgRoomInfo[room].model_bin_loaded = 1;   /* drawn: not aged out */
             drawn++;
         }
+        /* the hole unmarked for the next breach; with no room left for its quad, no more
+         * slices this frame (the frame's depth clear unmarks it) */
+        {
+            Gfx *cleared = sliceHole(gdl, opening, SLICE_PORTAL_CLEAR);
+            if (cleared == gdl) full = 1;
+            gdl = cleared;
+        }
+        gDPNoOpTag(gdl++, SLICE_PORTAL_OFF);
     }
     /* back to what bgLevelRender left for the props */
     gdl = fogRenderClearFogMode(gdl);

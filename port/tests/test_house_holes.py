@@ -16,8 +16,15 @@ logs a spot in the living room facing him; Bond is warped there. Three runs:
  - a breach in room 0's back wall (GEVR_HOUSE_BREACHES, step 5) with a guard in its doorway:
    shut, the real wall hides everything there; blown open, a room of Facility shows through it
    (gevr_house_slice.c), its grey tiles counted.
+ - with both breaches open, the other openings (the kitchen window on the back breach's wall,
+   with the door between the rooms in view, and the front door under the upstairs breach): no
+   level shows in either. A slice reaches sideways for whole rooms of the level and nothing past the scanned
+   walls has depth, so only the stencil keeps it to its own hole (owner, 2026-12-07: Streets'
+   buildings in a double window). Bond is warped onto his stand spot turned to look at each,
+   the guard standing out of sight.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them.
 """
+import math
 import re
 import shutil
 import struct
@@ -37,6 +44,17 @@ WALL = (6.5, 0.7, 2.0, 0.7)
 DOOR = (6.5, 1.95, 2.0, 1.95)
 # the guard in the doorway of the second breach (room 0's back wall), Bond 2.5 m inside
 BREACH = (3.65, 4.3, 3.65, 1.8)
+# other openings, with both breaches open: (the guard's spot, Bond's) and the way Bond looks
+# (house x, z). Each showed a slice before the stencil kept it to its hole.
+#  - the kitchen window (x 6 .. 7.5) is on the back breach's wall (z 4, x 3.65): from the
+#    kitchen's far corner, along the wall, its slice's hall filled the window (the owner's
+#    tilted panels); the door between the rooms is in view too, the guard beyond it;
+#  - the front door (x 1 .. 1.9) is on the wall under the upstairs breach (z 0, x 2.5): looked
+#    out of sideways, the upstairs slice's room filled it (the owner's doorway).
+OPENINGS = (
+    ('window', (1.0, 1.0, 7.85, 3.75), (-1.0, 0.15)),
+    ('front door', (7.0, 3.5, 1.2, 0.6), (0.8, -1.0)),
+)
 
 
 def read_bmp(path):
@@ -77,6 +95,24 @@ def figure_pixels(path):
 FIRE = '11000 axis righttrigger 1 120\n11800 axis righttrigger 1 120\n12600 axis righttrigger 1 120\n'
 
 
+def grey_pixels(path, box):
+    """level_pixels' grey (Facility's tiles and walls) in box: (left, top, right, bottom) as
+    fractions of the view, top down"""
+    width, height, rows = read_bmp(path)
+    count = 0
+    for y in range(int(height * box[1]), int(height * box[3])):
+        for x in range(int(width * box[0]), int(width * box[2])):
+            r, g, b = rows[y][x]
+            if max(r, g, b) - min(r, g, b) < 24 and r + g + b > 150:
+                count += 1
+    return count
+
+
+# where an opening Bond looks at straight on lies: the middle of the view, left of the gun
+# (lower right) and above the HUD
+OPENING_BOX = (0.10, 0.05, 0.56, 0.70)
+
+
 def level_pixels(path):
     """the grey pixels where the breach is: Facility's tiled floor and walls (the guard is green
     and brown, the cut black, the background the fog's green)"""
@@ -96,8 +132,20 @@ def level_pixels(path):
     return count
 
 
-def stand(build, rom, folder, spot, holes, fire=False, breaches=None):
-    """Bond looks at a guard standing still (firing at him if asked): the screenshot's path and the log"""
+def warp_facing(log, way):
+    """a gevr_warp.txt "at" line for Bond on his stand spot facing way (house x, z), or None before
+    the stand hook has logged it (its "watch" line, which faces the guard)"""
+    watch = re.search(r'house stand: watch at (-?\d+) (-?\d+) (-?\d+) -?\d+', log)
+    if not watch:
+        return None
+    # the stand hook's facing: atan2(-dx, dz) in degrees (gevr_house_setup.c houseTestStand)
+    yaw = math.degrees(math.atan2(-way[0], way[1]))
+    return 'at {} {} {} {:.0f}'.format(*watch.groups(), yaw)
+
+
+def stand(build, rom, folder, spot, holes, fire=False, breaches=None, way=None):
+    """Bond looks at a guard standing still (firing at him if asked), or from his spot the given
+    way (house x, z): the screenshot's path and the log"""
     cmd, env, flags = prepare(build, rom, folder,
                               '5000 pad start 100\n6500 pad start 100\n' + (FIRE if fire else '') + '14000 shot look\n15000 quit\n',
                               env_extra={'GEVR_HOUSE_STAND': ' '.join(str(v) for v in spot)})
@@ -113,8 +161,9 @@ def stand(build, rom, folder, spot, holes, fire=False, breaches=None):
         try:
             while game.poll() is None and time.time() - start < 60:
                 watch = re.search(r'house stand: watch (at -?\d+ -?\d+ -?\d+ -?\d+)', logs(folder))
-                if watch and not warped:
-                    warp.write_bytes(watch.group(1).encode() + b'\n')   # the game deletes it once read
+                line = watch.group(1) if watch and way is None else warp_facing(logs(folder), way) if watch else None
+                if line and not warped:
+                    warp.write_bytes(line.encode() + b'\n')   # the game deletes it once read
                     warped = True
                 time.sleep(0.25)
             if game.poll() is None:
@@ -166,6 +215,14 @@ def main():
             check(f'{name}: it shows a doorway of the level', re.search(r'house: breach 1 shows the level through portal', log) is not None)
     check('a shut breach is the real wall: no level behind it', grey['breach, shut'] < 50, str(grey['breach, shut']))
     check('a blown breach shows the level behind it', grey['breach, open'] > 400, str(grey['breach, open']))
+    # the other openings, both breaches open: each slice only through its own hole
+    for name, spot, way in OPENINGS:
+        shot, log = stand(build, rom, temp / name.replace(' ', '-'), spot, True, breaches=2, way=way)
+        check(f'{name}: the screenshot is taken', shot.exists())
+        check(f'{name}: both breaches are blown open',
+              len(set(re.findall(r'house: breach \(opening (\d+)\) blown open', log))) == 2)
+        n = grey_pixels(shot, OPENING_BOX) if shot.exists() else -1
+        check(f'{name}: no slice of the level shows through it', 0 <= n < 50, str(n))
     print(f"figure pixels: {seen}", flush=True)
     check('across the wall, surfaces off: the guard shows', seen['wall, off'] > 200, str(seen['wall, off']))
     check('across the wall, surfaces on: he is cut', seen['wall, on'] < seen['wall, off'] * 0.1, str(seen['wall, on']))

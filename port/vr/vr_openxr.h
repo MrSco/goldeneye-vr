@@ -148,6 +148,15 @@ extern void gfx_vr_hud_capture_end_P(void);
 // centre (bondview2.c bondviewRenderWatch).
 #define VR_SCREEN_BOX_BEGIN 0x566A0000
 #define VR_SCREEN_BOX_END   0x566A0001
+// GoldenEye: a house round's breach slices (gevr_house_slice.c), each kept to its own
+// hole with the stencil's portal bit (gfx_opengl.cpp gevr_portal_*). MARK: the hole's quad
+// sets the bit where it passes the depth test, drawing no colour or depth; TEST: what
+// follows draws only where the bit is set; CLEAR: the quad again, untested, unsets it;
+// OFF: back to plain draws. Each draw keeps its mode for the redraws and the scope.
+#define VR_HOUSE_PORTAL_OFF   0x566B0000
+#define VR_HOUSE_PORTAL_MARK  0x566B0001
+#define VR_HOUSE_PORTAL_TEST  0x566B0002
+#define VR_HOUSE_PORTAL_CLEAR 0x566B0003
 // GoldenEye: between these, fast3d draws both faces (the stereo first-person
 // hands, guns and watch arm, as Perfect Dark VR draws its gun models).
 #define VR_CULL_OFF_BEGIN 0x565B0000
