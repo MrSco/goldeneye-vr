@@ -22,6 +22,7 @@ reaches the watch through the iPhone app on the same network.
 | `port/tests/test_companion.py` | The C layout against the Swift reader; the LAN way against a mock phone. |
 | `port/tests/test_companion_pause.py` | The real PC game in Dam: a press pauses, the next press (watch up) carries on. |
 | `port/tests/test_companion_model.py` | The real PC game in Dam: 3D models of a gun, an item and both controllers, whole; the ammo icons. |
+| `port/tests/test_companion_icon_packs.py` | The real PC game with the HD pack and with Bean: the ammo icons are the pack's pictures. |
 | `port/fast3d/gfx_pc.cpp` | `gevr_capture_*`: records a model drawn between two tags instead of drawing it. |
 | `port/watchos/App/ItemModel.swift` | The watch's SceneKit model from those triangles, turning. |
 
@@ -281,9 +282,12 @@ press opens Settings.
   picture: the watch asks for it as a model (`GEVR_COMP_MODEL_AMMO` | item),
   the game draws it as its watch does (gevr_companion_game.c
   `companionAmmoIconDraw`) and fast3d keeps that capture's textured
-  rectangle, so the picture is whatever the player sees: the N64's, or
-  XBLA's with Bean on (the HD pack has no ammo icons, so it keeps the
-  N64's). The rectangle draws only part of the texture (padded: 5 texels of
+  rectangle, so the picture is whatever the player sees: the N64's, the HD
+  pack's (GOLDENEYE/UI/Ammo) or XBLA's with Bean on. A model's capture keeps
+  the native picture; an icon's takes the pack's (gfx_pc.cpp
+  `gevr_capture_texpack`, laid out as `gevr_texpack_upload` lays it), and
+  while that picture is still decoding nothing is sent (the N64 one would
+  stick): the watch's ask 3 s later gets it. The rectangle draws only part of the texture (padded: 5 texels of
   the rounds' 8, 14 of the grenade's 16; drawn whole, the round had a block
   beside it), its coordinates running up the screen (the icons are stored
   upside down): the watch crops and turns the picture as the rectangle's
@@ -448,6 +452,11 @@ profile for each of the two new ids. Those are for the release scripts.
   on loopback (`GEVR_WATCH_RELAY=127.0.0.1:port`, no mDNS): a press pauses,
   and five seconds later, with the watch all the way up and the controls
   locked, the next press carries on. It fails without the fix (2026-12-06).
+- port/tests/test_companion_icon_packs.py (2026-12-07): the hidden PC game in
+  Dam with the HD pack, then with Bean: the 9mm round's, the rifle round's
+  and the grenade's icons come back as the pack's pictures (bigger than the
+  N64's), the rectangle over the same part and upright. It fails with the
+  capture on the N64 pictures (the HD run sent the N64's 8x12 before).
 - port/tests/test_companion_model.py: the hidden PC game in Dam: the hand's
   gun asked for while playing and back whole (every part, one hash, the
   layout, textured), the hand unchanged after; with the game's watch up, an

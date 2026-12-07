@@ -540,6 +540,7 @@ static bool s_gevrCapRecord;        // ... and this serial is new: record it
 static bool s_gevrCapDecode;        // a capture's texture decode: uploads come here instead
 static int s_gevrCapSerial = -1, s_gevrCapItem;
 static bool s_gevrCapIcon;          // an ammo icon's capture (gevr_companion.h GEVR_COMP_MODEL_AMMO): its textured rectangle
+static bool s_gevrCapWait;          // ... whose pack picture is still decoding: nothing sent, the watch asks again
 static int s_gevrCapTexNow = -1;    // the texture the decode just gave
 static uint8_t s_gevrCapTexFlags;
 static std::vector<GevrCapTex> s_gevrCapTex;
@@ -2102,6 +2103,32 @@ static bool gevr_texpack_import(int tile, const LoadedTexture &lt, const Texture
     return false;
 }
 
+/* The watch's ammo icon capture (s_gevrCapIcon): the pack's picture, as the screen shows it, laid
+ * out as gevr_texpack_upload lays it (the checksum's part scaled, the padding repeated), so the
+ * rectangle's coordinates fall where they fall on the screen. Models keep the native picture. */
+static bool gevr_capture_texpack(int tile, const LoadedTexture &lt) {
+    if (!s_tpActive) return false;
+    uint32_t hw, hh, iw, ih;
+    const int id = gevr_texpack_lookup(tile, lt, &hw, &hh);
+    const uint8_t *img = id >= 0 ? gevrtp::image(id, &iw, &ih) : nullptr;
+    if (id < 0 || hw == 0 || hh == 0) return false;   // the pack has none: the native one
+    if (img == nullptr) { s_gevrCapWait = true; return true; }   // not decoded yet (asking starts it): later
+    const uint32_t uw = rdp.texture_tile[tile].width, uh = rdp.texture_tile[tile].height;
+    if (uw == hw && uh == hh) { gevr_capture_texture(img, iw, ih); return true; }
+    if (uw < hw || uh < hh || uw > 4 * hw || uh > 4 * hh) return false;
+    const uint32_t cw = (uint32_t)((uint64_t)uw * iw / hw), ch = (uint32_t)((uint64_t)uh * ih / hh);
+    if (cw == 0 || ch == 0 || cw > 2048 || ch > 2048) return false;
+    std::vector<uint8_t> canvas((size_t)cw * ch * 4);
+    for (uint32_t y = 0; y < ch; ++y) {
+        const uint8_t *src = img + (size_t)std::min(y, ih - 1) * iw * 4;
+        uint8_t *dst = &canvas[(size_t)y * cw * 4];
+        memcpy(dst, src, (size_t)std::min(iw, cw) * 4);
+        for (uint32_t x = iw; x < cw; ++x) memcpy(dst + x * 4, src + (iw - 1) * 4, 4);
+    }
+    gevr_capture_texture(canvas.data(), cw, ch);
+    return true;
+}
+
 extern "C" char g_ActiveExtTexPack[];                  /* port/src/ext_tex.c, the launcher's Mods page */
 extern "C" const char *fsFullPath(const char *relPath);
 
@@ -2642,7 +2669,8 @@ static void import_texture(int i, int tile, bool is_rect) {
 	}
 
 #ifdef GEVR
-    if (!s_gevrCapDecode && gevr_texpack_import(tile, loaded_texture, key)) {   // a capture: the native picture
+    if (s_gevrCapDecode ? s_gevrCapIcon && gevr_capture_texpack(tile, loaded_texture)
+                        : gevr_texpack_import(tile, loaded_texture, key)) {   // a model's capture: the native picture
         return;
     }
 #endif
@@ -6142,6 +6170,7 @@ static void gevr_capture_begin(uint32_t tag) {
     s_gevrCapSerial = serial;
     s_gevrCapItem = (int)(tag & 0xFF);
     s_gevrCapIcon = s_gevrCapItem >= 0x80 && s_gevrCapItem < 0xFD;   // GEVR_COMP_MODEL_AMMO | item
+    s_gevrCapWait = false;
     s_gevrCapRsp = rsp;
     s_gevrCapRdp = rdp;
     extern float gfx_decal_proj_z;
@@ -6160,6 +6189,10 @@ static void gevr_capture_end(void) {
     s_gevrCapture = false;
     if (!s_gevrCapRecord) return;
     s_gevrCapRecord = false;
+    if (s_gevrCapWait) {   // the native picture would stick on the watch: its ask comes again in 3 s
+        sysLogPrintf(LOG_NOTE, "watch model: item %d waits for its texture pack picture", s_gevrCapItem);
+        return;
+    }
     const size_t n = s_gevrCapVerts.size();
     if (n == 0) {
         sysLogPrintf(LOG_NOTE, "watch model: item %d drew no triangles", s_gevrCapItem);
