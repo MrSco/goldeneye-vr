@@ -439,6 +439,18 @@ profile for each of the two new ids. Those are for the release scripts.
   music's own steps; the game's states kept coming while it rendered; a
   second ask answered at once with the same bytes. It writes the watch's
   file and a WAV beside the game (watch-music.bin, watch-music.wav).
+- port/tests/test_companion_mp.py (2026-12-07): the hidden PC game in a
+  Practice match (Bunker II, seven bots, 5 minutes; hosted on 127.0.0.1 at an
+  ephemeral port, not 27007), the test playing the iPhone and the watch: mode
+  multiplayer with the map's name, no difficulty, objectives or briefing; the
+  radar flagged, this player at the centre and all seven bots (the eight
+  blips the state carries), moving; the clock flagged as time left, falling
+  60 a second; the inventory, the hand's item in it, and a gun's model (the
+  KF7) captured mid-match; the Action Button pausing (GoldenEye's pause
+  page) and the next press playing on; a death (DEAD, deaths and the death
+  event up, no radar while dead). The round's first START is its "press
+  START" (pressstart), the watch's press too: the test passes it first.
+  Online co-op, spectating and a local split screen are not run yet.
 - Simulators (2026-12-06): demo data on the Ultra (the face, every page, the
   watch raised with a timed `GEVR_WATCH_DO` "watch" press); with Pause music
   on and the test's watch-music.bin in the app's Application Support, the
