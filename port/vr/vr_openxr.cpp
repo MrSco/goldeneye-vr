@@ -2212,6 +2212,24 @@ extern "C" int VrHordeHouse;   // vr_settings: Horde's YOUR HOUSE (docs/house-mi
 static void vr_scene_tick(XrTime time)
 {
     if (!g_sceneSupported || !g_vrState.sessionRunning) return;
+    // the headset test hook: data/gevr_house_scan.txt saying "setup" asks for Space Setup as
+    // Options' Scan now does (checked every 2 s; the file goes once read)
+    {
+        static int s_setupHookFrames = 0;
+        if (++s_setupHookFrames >= 144) {
+            s_setupHookFrames = 0;
+            if (FILE* f = std::fopen("gevr_house_scan.txt", "rb")) {
+                char word[5] = { 0 };
+                const size_t n = std::fread(word, 1, sizeof(word), f);
+                std::fclose(f);
+                if (n == sizeof(word) && std::memcmp(word, "setup", sizeof(word)) == 0) {
+                    std::remove("gevr_house_scan.txt");
+                    LOGI("house: gevr_house_scan.txt asks for Space Setup");
+                    gevrHouseRequestRescan(1);
+                }
+            }
+        }
+    }
     // Options > Mixed reality's Scan the house again: Meta's Space Setup, over the game
     if (gevrHouseTakeRescan()) {
         vr_scene_init_procs();
