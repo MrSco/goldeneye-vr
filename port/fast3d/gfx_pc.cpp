@@ -539,6 +539,7 @@ static bool s_gevrCapture;          // between the tags: nothing is drawn
 static bool s_gevrCapRecord;        // ... and this serial is new: record it
 static bool s_gevrCapDecode;        // a capture's texture decode: uploads come here instead
 static int s_gevrCapSerial = -1, s_gevrCapItem;
+static bool s_gevrCapIcon;          // an ammo icon's capture (gevr_companion.h GEVR_COMP_MODEL_AMMO): its textured rectangle
 static int s_gevrCapTexNow = -1;    // the texture the decode just gave
 static uint8_t s_gevrCapTexFlags;
 static std::vector<GevrCapTex> s_gevrCapTex;
@@ -3683,6 +3684,7 @@ static void gevr_capture_tri(const LoadedVertex *const v[3]) {
     int tex = -1;
     float scale[2] = { 0, 0 }, origin[2] = { 0, 0 }, size[2] = { 1, 1 };
     bool uvHalf = false, uvCentre = false;
+    if (s_gevrCapIcon && !comb->used_textures[0]) return;   // the icon's black box under it (microcode_generation_ammo_related)
     if (comb->used_textures[0]) {
         const uint32_t tile = rdp.first_tile_index + gfx_lod_tile_offset(0);
         if (rdp.textures_changed[0] || s_gevrCapTexCur == -2) {
@@ -3720,8 +3722,8 @@ static void gevr_capture_tri(const LoadedVertex *const v[3]) {
         }
         origin[0] = t.uls / 4.0f;
         origin[1] = t.ult / 4.0f;
-        uvHalf = !(rdp.other_mode_h & G_TP_PERSP);
-        uvCentre = (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT;
+        uvHalf = !s_gevrCapIcon && !(rdp.other_mode_h & G_TP_PERSP);   // a rectangle's are whole, as gfx_sp_tri1 has them
+        uvCentre = !s_gevrCapIcon && (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT;
     }
     for (int i = 0; i < 3; i++) {
         GevrCapVert c;
@@ -3741,7 +3743,7 @@ static void gevr_capture_tri(const LoadedVertex *const v[3]) {
 static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bool is_rect) {
 #ifdef GEVR
     if (s_gevrCapture) {   // the watch's capture: recorded, never drawn
-        if (s_gevrCapRecord && !is_rect) {
+        if (s_gevrCapRecord && (!is_rect || s_gevrCapIcon)) {
             const LoadedVertex *const v[3] = { &rsp.loaded_vertices[vtx1_idx], &rsp.loaded_vertices[vtx2_idx],
                                                &rsp.loaded_vertices[vtx3_idx] };
             gevr_capture_tri(v);
@@ -6139,6 +6141,7 @@ static void gevr_capture_begin(uint32_t tag) {
     s_gevrCapRecord = serial != s_gevrCapSerial;
     s_gevrCapSerial = serial;
     s_gevrCapItem = (int)(tag & 0xFF);
+    s_gevrCapIcon = s_gevrCapItem >= 0x80 && s_gevrCapItem < 0xFD;   // GEVR_COMP_MODEL_AMMO | item
     s_gevrCapRsp = rsp;
     s_gevrCapRdp = rdp;
     extern float gfx_decal_proj_z;

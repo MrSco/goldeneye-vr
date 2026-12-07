@@ -363,7 +363,8 @@ final class CompanionLink: NSObject, ObservableObject {
     /// shown, drew; then still only it, with no level played.
     private func nextDemoModel() -> Int? {
         guard settings.demoData else { return nil }
-        let items = DemoData.inventory.map(\.item) + [ControllerModel.joypad]
+        let guns = DemoData.inventory.map(\.item).filter { $0 > 1 }
+        let items = guns + [ControllerModel.joypad] + guns.map(ItemModel.ammoIcon)   // and the guns' ammo icons
         return items.first { $0 > 1 && models[$0] == nil && !ModelCache.has($0) && demoAsks[$0, default: 0] < 5 }
     }
 

@@ -162,7 +162,7 @@ struct StatusPage: View {
                     ItemModelView(item: item, still: true).frame(height: 52)
                 }
                 if let hand = s.hands.first, !hand.weapon.isEmpty {
-                    HandLine(hand: hand)
+                    HandLine(hand: hand, item: s.handItems.first ?? 0)
                 }
             }
             .confirmationDialog("Abort the mission?", isPresented: $confirming, titleVisibility: .visible) {
@@ -184,14 +184,17 @@ struct StatusPage: View {
     }
 }
 
-/// The mission status page's line under the gun: its name, then the magazine
-/// and the reserve, as the game's page has them (gunDrawWatchAmmoDisplay: the
-/// reserve alone for a weapon without magazines, nothing for one without ammo)
+/// The mission status page's line under the gun: its name, then the magazine,
+/// the ammo's icon and the reserve, as the game's page has them
+/// (gunDrawWatchAmmoDisplay: the reserve alone for a weapon without magazines,
+/// nothing for one without ammo). The icon is the game's own picture, the HD
+/// pack's or XBLA's when one replaces it (AmmoIcon).
 private struct HandLine: View {
     let hand: Hand
+    let item: Int
 
     var body: some View {
-        HStack(alignment: .lastTextBaseline, spacing: 8) {
+        HStack(alignment: .center, spacing: 8) {
             Text(hand.weapon.uppercased())
                 .font(.system(size: 12, weight: .bold, design: .monospaced))
                 .foregroundStyle(BondPalette.lcd)
@@ -199,11 +202,11 @@ private struct HandLine: View {
                 .minimumScaleFactor(0.6)
                 .layoutPriority(1)
             if hand.magazine != nil || hand.spare != nil {
-                HStack(alignment: .lastTextBaseline, spacing: 3) {
+                HStack(alignment: .center, spacing: 4) {
                     if let m = hand.magazine {
                         Text("\(m)").foregroundStyle(m == 0 ? BondPalette.health : BondPalette.lcd)
-                        Text("/").foregroundStyle(BondPalette.dim)
                     }
+                    AmmoIcon(weapon: item, slash: hand.magazine != nil && hand.spare != nil)
                     if let r = hand.spare {
                         Text("\(r)").foregroundStyle(BondPalette.lcd)
                     }
@@ -213,6 +216,33 @@ private struct HandLine: View {
                 .fixedSize()
             }
         }
+    }
+}
+
+/// a weapon's ammo icon as the game draws it by its counts, asked for like a
+/// model (gevr_companion.h GEVR_COMP_MODEL_AMMO); until it comes, a slash
+/// between the two counts
+struct AmmoIcon: View {
+    @EnvironmentObject var link: CompanionLink
+    let weapon: Int
+    var slash = true
+    var height: CGFloat = 16
+
+    var body: some View {
+        let ask = ItemModel.ammoIcon(weapon)
+        Group {
+            if weapon > 1, let model = link.models[ask], let picture = model.picture {
+                Image(uiImage: picture)
+                    .resizable()
+                    .interpolation(model.pictureIsSmall ? .none : .medium)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(height: height)
+            } else if slash {
+                Text("/").foregroundStyle(BondPalette.dim)
+            }
+        }
+        .onAppear { if weapon > 1 { link.wantModel(ask) } }
+        .onChange(of: weapon) { _, now in if now > 1 { link.wantModel(ItemModel.ammoIcon(now)) } }
     }
 }
 

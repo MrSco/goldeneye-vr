@@ -21,7 +21,7 @@ reaches the watch through the iPhone app on the same network.
 | `port/watchos/Shared` | The packet reader, Bond's drawing (arcs, LCD digits) and the snapshot the complications read. |
 | `port/tests/test_companion.py` | The C layout against the Swift reader; the LAN way against a mock phone. |
 | `port/tests/test_companion_pause.py` | The real PC game in Dam: a press pauses, the next press (watch up) carries on. |
-| `port/tests/test_companion_model.py` | The real PC game in Dam: 3D models of a gun, an item and both controllers, whole. |
+| `port/tests/test_companion_model.py` | The real PC game in Dam: 3D models of a gun, an item and both controllers, whole; the ammo icons. |
 | `port/fast3d/gfx_pc.cpp` | `gevr_capture_*`: records a model drawn between two tags instead of drawing it. |
 | `port/watchos/App/ItemModel.swift` | The watch's SceneKit model from those triangles, turning. |
 
@@ -81,7 +81,8 @@ all.
 **3D models:** the Weapons page, the inventory sheet and the Controls page
 show the models turning, as GoldenEye's watch draws them (owner,
 2026-12-06). The watch asks for one with a press (`GEVR_COMP_CMD_MODEL`,
-`argItem` the item; 0xFE `GEVR_COMP_MODEL_TOUCH` for the Touch pair). The
+`argItem` the item; 0xFE `GEVR_COMP_MODEL_TOUCH` for the Touch pair;
+`GEVR_COMP_MODEL_AMMO` 0x80 | item for an item's ammo icon). The
 game draws it at its next HUD pass or at its own watch (paused, no HUD;
 options.c `draw_watch_current_page`) in gevr_companion_game.c
 `gevrCompanionModelDraw`:
@@ -275,8 +276,20 @@ press opens Settings.
   still, side on from the item's +x (a gun's barrel left, its grip right),
   and see-through (the scene, opaque on the page's background, drawn at 70%,
   so only its front faces show). Just under the gun, its name and the
-  magazine / reserve (`gunDrawWatchAmmoDisplay`: the reserve alone for a
-  weapon without magazines).
+  magazine, the ammo's icon and the reserve (`gunDrawWatchAmmoDisplay`: the
+  reserve alone for a weapon without magazines). The icon is the game's own
+  picture: the watch asks for it as a model (`GEVR_COMP_MODEL_AMMO` | item),
+  the game draws it as its watch does (gevr_companion_game.c
+  `companionAmmoIconDraw`) and fast3d keeps that capture's textured
+  rectangle, so the picture is whatever the player sees: the N64's, or
+  XBLA's with Bean on (the HD pack has no ammo icons, so it keeps the
+  N64's). The rectangle draws only part of the texture (padded: 5 texels of
+  the rounds' 8, 14 of the grenade's 16; drawn whole, the round had a block
+  beside it), its coordinates running up the screen (the icons are stored
+  upside down): the watch crops and turns the picture as the rectangle's
+  coordinates say (ItemModel `picture`; fast3d keeps a rectangle's
+  coordinates whole, as gfx_sp_tri1 does, not halved as a triangle's), hard
+  pixels for the N64's small ones. A slash stands in until it comes.
 - **Weapons & gadgets** (the game watch's second page; every mode but
   spectating): each hand's weapon and its ammo as the HUD counter shows it
   (gunfire.c `generate_ammo_total_microcode`'s rules), and the magazine's bar.
@@ -439,8 +452,11 @@ profile for each of the two new ids. Those are for the release scripts.
   gun asked for while playing and back whole (every part, one hash, the
   layout, textured), the hand unchanged after; with the game's watch up, an
   inventory item, the N64 controller and the Touch pair (no collapsed
-  triangles in any); the watch down again. The models are written beside the
-  game (model-<item>.bin).
+  triangles in any); the ammo icons (2026-12-07): the hand's gun's and the
+  KF7's with the watch up and a grenade's while playing, each one textured
+  rectangle of the N64 picture's size, its texture running up the screen,
+  and none for the knife; the watch down again. The models are written
+  beside the game (model-<item>.bin, icon-<item>.bin).
 - port/tests/test_companion_music.py: the hidden PC game in Dam: the state's
   musicHash (one, nonzero, steady); asked for, the music back whole (171
   parts, 1025664 bytes), its header, 11025 Hz, a loop the sequence's own

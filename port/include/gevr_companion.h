@@ -86,6 +86,14 @@ enum {
  *   the watch repeats */
 #define GEVR_COMP_MODEL_MUSIC 0xFD
 
+/* ...and an item's ammo icon: argItem GEVR_COMP_MODEL_AMMO | item, the picture
+ * GoldenEye's watch draws between the magazine and reserve counts (gunfire.c
+ * gunDrawWatchAmmoDisplay), the HD pack's or XBLA's when one replaces it.
+ * Drawn and captured as the game draws it, it comes as a GEVR_COMP_MODEL of
+ * one textured rectangle (two triangles, one texture) with that item number;
+ * the watch shows the texture. Items are below 0x80 (ITEM_IDS_MAX). */
+#define GEVR_COMP_MODEL_AMMO 0x80
+
 /* GevrCompanionState.watchPage: GoldenEye's watch pages (options.h WATCH_INDEX_*) */
 enum {
     GEVR_COMP_PAGE_STATUS = 0,      /* mission status, abort */

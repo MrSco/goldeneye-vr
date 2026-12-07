@@ -16,7 +16,15 @@ loopback (GEVR_WATCH_RELAY), so this test plays the iPhone and the watch:
    asked for and comes back from GoldenEye's own watch draw, and so do the
    Controls page's controllers: the N64 controller (ITEM_JOYPAD) and the
    Touch pair (GEVR_COMP_MODEL_TOUCH, untextured: vertex colours).
-3. The game goes on: states keep coming and the watch goes down again.
+3. The ammo icons (GEVR_COMP_MODEL_AMMO | item, owner 2026-12-07: the
+   Status page's line shows the icon the game's watch draws by the counts):
+   the hand's gun's, the KF7's and a grenade's come back as one textured
+   rectangle, the N64 picture's size (the 9mm round 8x12, the rifle round
+   8x28, the grenade 16x18), its rectangle over the part the game draws (5
+   texels of the rounds' 8, 14 of the grenade's 16: the rest is padding),
+   its texture running up the screen (the watch crops and turns the picture
+   the same way); the knife, with no ammo, sends none.
+4. The game goes on: states keep coming and the watch goes down again.
 
 The models are written beside the game's folder (model-<item>.bin) for a look.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them.
@@ -39,6 +47,12 @@ MODE_SOLO = 1
 CMD_WATCH, CMD_MODEL = 1, 5
 ITEM_JOYPAD, MODEL_TOUCH = 0x55, 0xFE
 DEMO_GUNS = (4, 8, 17)   # ITEM_WPPK, ITEM_AK47, ITEM_SNIPERRIFLE
+AMMO_ICON = 0x80         # gevr_companion.h GEVR_COMP_MODEL_AMMO
+# the N64 ammo icons (image_bank.c texGetAmmoIcon): ITEM_WPPKSIL 9mm, ITEM_AK47 rifle, ITEM_GRENADE:
+# the texture's size, and how many texels across of it the game's rectangle draws (the texture
+# is padded: drawn whole, the 9mm round had a block beside it, owner 2026-12-07)
+ICON_SIZES = {5: (8, 12, 5), 4: (8, 12, 5), 8: (8, 28, 5), 26: (16, 18, 14)}
+ITEM_KNIFE = 2
 KIND_STATE, KIND_INVENTORY, KIND_MODEL = 1, 4, 6
 DOWN = 0xFF
 PAGE_AT, HAND_AT = 156, 157
@@ -141,6 +155,37 @@ def wait_model(item, seconds):
                     return b''.join(got[i] for i in range(count))
         time.sleep(0.1)
     return None
+
+
+def check_icon(weapon, data, what):
+    """an ammo icon: one texture on one rectangle (two triangles), the N64 picture's
+    size, its texture running up the screen as GoldenEye draws its icons"""
+    ask = AMMO_ICON | weapon
+    try:
+        version, got_item, centre, radius, textures, groups = parse_model(data)
+    except (ValueError, struct.error, IndexError) as e:
+        fail(f"{what}: item {weapon}'s ammo icon does not parse: {e}", folder)
+    if version != 1 or got_item != ask or len(textures) != 1 or len(groups) != 1 \
+            or groups[0][0] != 0 or len(groups[0][1]) != 6:
+        fail(f"{what}: item {weapon}'s ammo icon: item {got_item}, textures {textures}, "
+             f'groups {[(t, len(v)) for t, v in groups]} (want one textured rectangle)', folder)
+    w, h, _ = textures[0]
+    verts = groups[0][1]   # x, y, z, u, v (1/512ths of the texture), r, g, b, a
+    if weapon in ICON_SIZES:
+        want_w, want_h, drawn = ICON_SIZES[weapon]
+        if (w, h) != (want_w, want_h):
+            fail(f"{what}: item {weapon}'s ammo icon is {w}x{h}, not the N64 picture's {want_w}x{want_h}", folder)
+        across = (max(v[3] for v in verts) - min(v[3] for v in verts)) / 512 * w
+        if abs(across - drawn) > 0.25:
+            fail(f"{what}: item {weapon}'s ammo icon's rectangle covers {across:.2f} texels across, "
+                 f'not the {drawn} the game draws', folder)
+    top = max(v[1] for v in verts)
+    v_top = [v[4] for v in verts if v[1] == top]
+    v_bottom = [v[4] for v in verts if v[1] != top]
+    if not v_top or not v_bottom or not min(v_top) > max(v_bottom):
+        fail(f"{what}: item {weapon}'s ammo icon's texture does not run up the screen: {verts}", folder)
+    (folder / f'icon-{weapon}.bin').write_bytes(data)
+    return f"item {weapon}'s ammo icon: {w}x{h}, {len(data)} bytes"
 
 
 def check_model(item, data, what, textured_model=True):
@@ -249,10 +294,28 @@ with open(folder / 'out.txt', 'wb') as out:
         if bad:
             fail(f'parts of the wrong size: {bad}', folder)
 
-        # ---- 3. the game goes on
+        # ---- 3. the ammo icons, the game's watch still up (its draw) and then playing
+        for weapon in (hand, 8):
+            send(CMD_MODEL, 0, AMMO_ICON | weapon)
+            data = wait_model(AMMO_ICON | weapon, 6)
+            if data is None:
+                fail(f"item {weapon}'s ammo icon did not come back with the game's watch up", folder)
+            print('watch up:', check_icon(weapon, data, 'watch up'))
+
+        # ---- 4. the game goes on
         t = send(CMD_WATCH)
         if wait_for(lambda s: s[3] == DOWN and not s[2] & PAUSED, 8, t) is None:
             fail('the game\'s watch did not go down after the captures', folder)
+        send(CMD_MODEL, 0, AMMO_ICON | 26)
+        data = wait_model(AMMO_ICON | 26, 6)
+        if data is None:
+            fail("the grenade's ammo icon did not come back while playing", folder)
+        print('playing:', check_icon(26, data, 'playing'))
+        send(CMD_MODEL, 0, AMMO_ICON | ITEM_KNIFE)
+        time.sleep(3)
+        if wait_model(AMMO_ICON | ITEM_KNIFE, 0.1) is not None or \
+                f'item {ITEM_KNIFE} has no ammo icon' not in logs(folder):
+            fail('the knife (no ammo) sent an ammo icon, or the game never said it has none', folder)
         drawn = [l for l in logs(folder).splitlines() if 'watch model:' in l]
         print('\n'.join(drawn[-6:]))
         print(f'models in {folder}')

@@ -15,6 +15,14 @@ final class ItemModel {
     private let reachY: Float, midY: Float, reachOut: Float
     /// how far it reaches along x either way: toward the camera when held side on
     private let sideThickness: Float
+    /// an ammo icon's picture (item GEVR_COMP_MODEL_AMMO | weapon): its one
+    /// rectangle's texture, turned as the rectangle draws it, and whether it is
+    /// the N64's own small one (drawn with hard pixels) or a bigger pack's
+    private(set) var picture: UIImage?
+    private(set) var pictureIsSmall = true
+
+    /// the ask for a weapon's ammo icon (gevr_companion.h GEVR_COMP_MODEL_AMMO)
+    static func ammoIcon(_ weapon: Int) -> Int { 0x80 | weapon }
 
     init?(_ data: Data) {
         let d = [UInt8](data)
@@ -25,6 +33,7 @@ final class ItemModel {
         let textureCount = Int(d[2]), groupCount = Int(d[3])
         var at = 20
 
+        var firstTexture: (rgba: [UInt8], w: Int, h: Int)?
         var materials: [Int: SCNMaterial] = [:]
         var textureLight: [Int: Float] = [:]   // each texture's mean brightness, 0...1
         for t in 0..<textureCount {
@@ -53,6 +62,7 @@ final class ItemModel {
                 sum += (Int(rgba[i * 4]) * 3 + Int(rgba[i * 4 + 1]) * 6 + Int(rgba[i * 4 + 2])) * Int(rgba[i * 4 + 3]) / 2550
             }
             textureLight[t] = Float(sum) / Float(w * h * 255)
+            if t == 0 { firstTexture = (rgba, w, h) }
             let m = ItemModel.material()
             m.diffuse.contents = ItemModel.image(rgba, w, h)
             m.diffuse.wrapS = flags & 1 != 0 ? .clamp : flags & 4 != 0 ? .mirror : .repeat
@@ -83,6 +93,38 @@ final class ItemModel {
         }
         guard at == d.count, !positions.isEmpty else { return nil }
         triangles = positions.count / 3
+        if item >= 0x80 && item < 0xFD, let tex = firstTexture {
+            // the part of the texture the game's rectangle covers (its texture is
+            // padded: GoldenEye's 9mm round is 5 of its 8 texels across, and an HD or
+            // XBLA picture keeps those proportions), turned as the rectangle's texture
+            // coordinates run: GoldenEye's run up the screen (its icons are stored
+            // upside down), so the side the top edge samples goes on top
+            let ys = positions.map(\.y), xs = positions.map(\.x)
+            func span(_ v: [CGFloat], _ n: Int) -> Range<Int> {
+                let lo = Int((max(0, min(1, v.min() ?? 0)) * CGFloat(n)).rounded())
+                let hi = Int((max(0, min(1, v.max() ?? 1)) * CGFloat(n)).rounded())
+                return hi > lo ? lo..<hi : 0..<n
+            }
+            let cols = span(uvs.map(\.x), tex.w), rows = span(uvs.map(\.y), tex.h)
+            let top = ys.max() ?? 0, right = xs.max() ?? 0
+            let vTop = zip(positions, uvs).filter { $0.0.y == top }.map { $0.1.y }
+            let vBottom = zip(positions, uvs).filter { $0.0.y != top }.map { $0.1.y }
+            let uRight = zip(positions, uvs).filter { $0.0.x == right }.map { $0.1.x }
+            let uLeft = zip(positions, uvs).filter { $0.0.x != right }.map { $0.1.x }
+            func mean(_ v: [CGFloat]) -> CGFloat { v.isEmpty ? 0 : v.reduce(0, +) / CGFloat(v.count) }
+            let flipV = mean(vTop) > mean(vBottom), flipH = mean(uRight) < mean(uLeft)
+            let w = cols.count, h = rows.count
+            var px = [UInt8](repeating: 0, count: w * h * 4)
+            for y in 0..<h {
+                for x in 0..<w {
+                    let sx = cols.lowerBound + (flipH ? w - 1 - x : x), sy = rows.lowerBound + (flipV ? h - 1 - y : y)
+                    let from = (sy * tex.w + sx) * 4
+                    px[(y * w + x) * 4 ..< (y * w + x) * 4 + 4] = tex.rgba[from ..< from + 4]
+                }
+            }
+            picture = ItemModel.image(px, w, h)
+            pictureIsSmall = max(w, h) <= 32
+        }
         // the game's shading brought up for a small screen, a dark gun the most;
         // a light one (the N64 controller, the Touch pair) not past white
         let gain = CGFloat(min(1.7, max(1.0, 0.5 / max(light / Float(positions.count), 0.01))))

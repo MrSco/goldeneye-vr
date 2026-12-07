@@ -249,6 +249,14 @@ static void gatherBriefing(GevrCompanionState *s, GevrCompanionBriefing *b)
 
 static s32 s_modelWant = -1;   /* the item whose model the watch asked for, -1: none */
 
+/* an ask for an item's ammo icon (GEVR_COMP_MODEL_AMMO | item) */
+static int companionAmmoAsk(int item)
+{
+    const int weapon = item & ~GEVR_COMP_MODEL_AMMO;
+    return (item & GEVR_COMP_MODEL_AMMO) && item < GEVR_COMP_MODEL_MUSIC && weapon > ITEM_UNARMED
+        && weapon < ITEM_IDS_MAX;
+}
+
 /* the watch's page, equip and abort, for this player (the HUD's or the pause's
  * tick, gevrCompanionGather): the page only while the game's watch is up, the
  * abort only in a mission */
@@ -274,7 +282,7 @@ static void runCommands(const GevrCompanionState *s, const struct player *pl)
             break;
         case GEVR_COMP_CMD_MODEL:
             /* drawn and captured at the next HUD or watch draw (gevrCompanionModelDraw) */
-            if ((item > ITEM_UNARMED && item < ITEM_IDS_MAX) || item == GEVR_COMP_MODEL_TOUCH)
+            if ((item > ITEM_UNARMED && item < ITEM_IDS_MAX) || item == GEVR_COMP_MODEL_TOUCH || companionAmmoAsk(item))
                 s_modelWant = item;
             else if (item == GEVR_COMP_MODEL_MUSIC)
                 gevrWatchMusicWant();   /* the watch theme: rendered, then sent (gevr_watchmusic.c) */
@@ -622,6 +630,35 @@ static Gfx *companionJoypadDraw(Gfx *gdl, ModelFileHeader *hdr, Mtxf *base)
     return gdl;
 }
 
+/* an item's ammo icon for the watch (GEVR_COMP_MODEL_AMMO): drawn as GoldenEye's
+ * watch draws it by the ammo counts (gunfire.c gunDrawWatchAmmoDisplay), so the
+ * capture takes the picture the player sees, the HD pack's or XBLA's in place of
+ * the N64's; fast3d keeps this capture's textured rectangle (gfx_pc.cpp) */
+extern AmmoStats ammo_related[];
+extern struct sImageTableEntry *texGetAmmoIcon(u32 address);
+extern Gfx *set_rgba_redirect_generate_microcode(Gfx *gdl, struct sImageTableEntry *tconfig, f32 x, f32 y, f32 arg4,
+                                                 s32 arg5, f32 arg6, s32 arg7);
+
+static Gfx *companionAmmoIconDraw(Gfx *gdl, s32 ask)
+{
+    const s32 weapon = ask & ~GEVR_COMP_MODEL_AMMO;
+    const s32 ammotype = get_ammo_type_for_weapon((ITEM_IDS) weapon);
+    struct sImageTableEntry *icon = ammotype != 0 ? texGetAmmoIcon(ammo_related[ammotype].IconImage) : NULL;
+
+    if (icon == NULL)
+    {
+        sysLogPrintf(LOG_NOTE, "watch model: item %d has no ammo icon", (int) weapon);
+        return gdl;
+    }
+    sysLogPrintf(LOG_NOTE, "watch model: item %d's ammo icon (ammo %d) drawn for the Apple Watch", (int) weapon,
+                 (int) ammotype);
+    s_modelSerial = (s_modelSerial + 1) & 0xFF;
+    gDPNoOpTag(gdl++, 0x57430000u | ((u32) s_modelSerial << 8) | (u32) ask);   /* gfx_pc.cpp: record, don't draw */
+    gdl = set_rgba_redirect_generate_microcode(gdl, icon, 160.0f, 120.0f, 0.0f, 0, 0.0f, 1);
+    gDPNoOpTag(gdl++, 0x57440000u);
+    return gdl;
+}
+
 /* the HUD's pass (bondview2.c) and GoldenEye's watch (options.c, the game
  * paused with it up): the asked-for model, between the capture tags. One in
  * 20 passes at most (counted here, as the game's timer stops while paused):
@@ -642,6 +679,8 @@ Gfx *gevrCompanionModelDraw(Gfx *gdl)
         return gdl;
     s_modelWant = -1;
     s_modelDrawnAt = s_modelPasses;
+    if (companionAmmoAsk(item))
+        return companionAmmoIconDraw(gdl, item);
     if (item == GEVR_COMP_MODEL_TOUCH || item == ITEM_JOYPAD)
     {
         /* the Controls page's controllers: the Touch pair in a headset, GoldenEye's own otherwise */
@@ -703,8 +742,8 @@ Gfx *gevrCompanionMenuDraw(Gfx *gdl)
     gevrCompanionMenuFrame();   /* the frame before's capture, sent */
     if (gevrCompanionTakeGameCommand(&arg, &item) == GEVR_COMP_CMD_MODEL)
     {
-        if (item > ITEM_UNARMED && item < ITEM_IDS_MAX)
-            s_modelWant = item;
+        if ((item > ITEM_UNARMED && item < ITEM_IDS_MAX) || companionAmmoAsk(item))
+            s_modelWant = item;   /* the demo's guns and their ammo icons */
         else if (item == GEVR_COMP_MODEL_MUSIC)
             gevrWatchMusicWant();
         else
