@@ -700,6 +700,16 @@ s32 objGetShotsTaken(ObjectRecord *obj)
 {
     if (!(obj->state & PROPSTATE_DESTROYED))
     {
+#ifdef GEVR
+        /* #404: an object with no health (one the port makes, unset) is whole,
+         * not "inf" shots: INT_MIN on a PC wrapped its shade into a red fog
+         * colour in chrobjRenderProp. Setup files and the game's own presets
+         * always give one (gevr_arena.c gevrSetupObjectIntact). */
+        if (!(obj->damage > 0.0f))
+        {
+            return 0;
+        }
+#endif
         return (obj->maxdamage * 3.0f) / obj->damage;
     }
 

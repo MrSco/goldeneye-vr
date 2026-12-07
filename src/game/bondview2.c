@@ -1336,6 +1336,48 @@ static void gevrCheatProbe(s32 inlevel)
          * is shot by Bond as objHit's bounce knocks it, as "knock" for a guard's gun;
          * "list<ID>": every command of AI list ID; "objdone": the mission's objectives
          * count as complete for its lists (a test's way to its ending scene) */
+        /* "props[N]": every object within 400 (or N) units of Bond, collectable or not: its setup type,
+         * model (PROP_*), shade, setup index, health, damage taken and the shots its shade counts,
+         * and the model file it draws (#404's coloured boxes: test_pickup_shade_play.py) */
+        if (strncasecmp(word, "props", 5) == 0)
+        {
+            extern int netSetupObjectIndex(ObjectRecord *obj);   /* net_core.c */
+            extern s32 objGetShotsTaken(ObjectRecord *obj);      /* propobj.c */
+            PropRecord *near;
+            const f32 radius = word[5] != 0 ? (f32) atoi(word + 5) : 400.0f;
+
+            for (near = g_ActivePropsHead; near != NULL; near = near->next)
+            {
+                ObjectRecord *o = near->obj;
+                const f32 dx = near->pos.x - g_CurrentPlayer->prop->pos.x;
+                const f32 dz = near->pos.z - g_CurrentPlayer->prop->pos.z;
+
+                if ((near->type != PROP_TYPE_OBJ && near->type != PROP_TYPE_WEAPON) || o == NULL || dx * dx + dz * dz > radius * radius)
+                {
+                    continue;
+                }
+                sysLogPrintf(LOG_NOTE, "cheathook: props: type %d model %d setup %d at %.0f %.0f %.0f shade %02x%02x%02x%02x flags 0x%x"
+                             " health %.0f taken %.0f shots %d",
+                             o->type, o->obj, netSetupObjectIndex(o), (double) near->pos.x, (double) near->pos.y,
+                             (double) near->pos.z, o->shadecol.r, o->shadecol.g, o->shadecol.b, o->shadecol.a, o->flags,
+                             (double) o->damage, (double) o->maxdamage, objGetShotsTaken(o));
+                {
+                    extern struct ItemModelFileRecord *PitemZ_entries;
+                    extern s32 g_GevrPropCount;
+                    const ModelFileHeader *hdr = o->model != NULL ? o->model->obj : NULL;
+                    const char *file = "?";
+                    s32 k;
+
+                    for (k = 0; hdr != NULL && k < g_GevrPropCount; k++)
+                    {
+                        if (PitemZ_entries[k].header == hdr) { file = PitemZ_entries[k].filename; break; }
+                    }
+                    sysLogPrintf(LOG_NOTE, "cheathook: props:   draws %s (prop %d), %d textures, %d switches",
+                                 file, (int) k, hdr ? hdr->numtextures : -1, hdr ? hdr->numSwitches : -1);
+                }
+            }
+            continue;
+        }
         if (strcasecmp(word, "guns") == 0)
         {
             extern void gevrLogLyingPickups(void);

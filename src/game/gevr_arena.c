@@ -533,10 +533,26 @@ static void arenaBuildGuardPaths(void)
     sysLogPrintf(LOG_NOTE, "arena: built guard paths, %d floor tiles, %d links", nt, edges);
 }
 
+/*
+ * A made setup object's health, as a setup file holds it: damage (0x74) is the
+ * health in 16.16, made a float as the stage loads it (prop.c, propobj.c), and
+ * maxdamage (0x70) the damage taken, none. #404: with the two swapped, health
+ * 0 made objGetShotsTaken divide by zero, INT_MIN on a PC, and the prop's shade
+ * (chrobjRenderProp) wrapped into a red fog colour: the generated Deathmatch's
+ * ammo crates and guns drew red, or blue in a fogged mission.
+ */
+void gevrSetupObjectIntact(ObjectRecord *obj)
+{
+    const s32 health = 1000 << 16;   /* blank_08_object_preset_1's 1000 */
+
+    obj->maxdamage = 0.0f;
+    memcpy(&obj->damage, &health, sizeof(health));
+}
+
 static void arenaObject(ObjectRecord *obj, s32 type, s32 model, s32 pad)
 {
     obj->type = type; obj->extrascale = 256; obj->obj = model; obj->pad = pad;
-    obj->maxdamage = 1000;
+    gevrSetupObjectIntact(obj);
 }
 
 /* The generated Deathmatch's pickups, in the order they take spots: the 16

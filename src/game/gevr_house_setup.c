@@ -57,6 +57,7 @@ static void *houseAlloc(size_t size)
 #define HOUSE_FURNITURE_MODEL PROP_CARD_BOX4_LG
 extern s32 sizepropdef(PropDefHeaderRecord *pdef);   /* loadobjectmodel.c */
 extern void gevrArenaPropsMoved(const void *from, void *to);   /* gevr_arena.c */
+extern void gevrSetupObjectIntact(ObjectRecord *obj);          /* gevr_arena.c */
 
 static void houseSetupFurniture(const GevrHouseStanPlace *pl)
 {
@@ -125,7 +126,7 @@ static void houseSetupFurniture(const GevrHouseStanPlace *pl)
         obj->flags = PROPFLAG_00000020 | PROPFLAG_00000040 | PROPFLAG_00000080 | PROPFLAG_00000100 | PROPFLAG_INVINCIBLE
                    | PROPFLAG_UNCOLLECTABLE;
         obj->flags2 = PROPFLAG2_NOFALL;
-        obj->maxdamage = 1000.0f;
+        gevrSetupObjectIntact(obj);   /* health 1000, none taken (#404) */
         memcpy(stream + before + (size_t)made * sizeof(ObjectRecord), &rec, sizeof(rec));
         made++;
     }
