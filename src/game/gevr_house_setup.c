@@ -159,6 +159,9 @@ static s32 s_occTris;
 /* the first of them: the walls, floors, ceilings and furniture, which every machine has (the
  * mesh is the host's headset's alone, never sent): what a shot stops on (gevrHouseShotHit) */
 static s32 s_occShared;
+/* how far the floors among them stand under the real ones (house metres): the see-through
+ * floors' GEVR_HOUSE_OCCLUDE_FLOOR_DROP, none in the rays-only figures' house */
+static float s_occFloorDrop;
 /* the same triangles in house metres, for shots, sprays and blasts to land on */
 static float *s_occRay;
 /* the box they lie in (house metres, a little wider): a shot that never comes near the house
@@ -335,7 +338,8 @@ static void houseBuildOccluders(void)
     /* the figures' house: its floors and ceilings on the real ones (see-through, they stand a
      * little off so a guard's feet are not cut, but here they only take marks, and a pool 3 cm
      * under the carpet showed sunk into it) */
-    tris = gevrHouseOccludersMakeAt(h, raysOnly ? 0.0f : GEVR_HOUSE_OCCLUDE_FLOOR_DROP, HOUSE_OCCLUDE_BUDGET, &n, &st);
+    s_occFloorDrop = raysOnly ? 0.0f : GEVR_HOUSE_OCCLUDE_FLOOR_DROP;
+    tris = gevrHouseOccludersMakeAt(h, s_occFloorDrop, HOUSE_OCCLUDE_BUDGET, &n, &st);
     if (!tris || n <= 0) {
         free(tris);
         return;
@@ -467,6 +471,44 @@ s32 gevrHouseSurfaceHit(const f32 from[3], const f32 dir[3], f32 reach, f32 hit[
 s32 gevrHouseShotHit(const f32 from[3], const f32 dir[3], f32 reach, f32 hit[3], f32 normal[3], s32 *room)
 {
     return houseSurfaceHit(s_occShared, from, dir, reach, hit, normal, room);
+}
+
+/* A thrown thing's step (propobj.c handles_projectile_motion): the shots' surfaces, which every
+ * machine has, so the thrower's and a peer's mine stick in one place. A hit on a see-through
+ * floor (3 cm under the real one, GEVR_HOUSE_OCCLUDE_FLOOR_DROP) goes up onto the real floor, or
+ * a mine would lie sunk in the carpet. */
+s32 gevrHouseThrowHit(const f32 from[3], const f32 to[3], f32 hit[3], f32 normal[3])
+{
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    const GevrHouse *h = gevrHouseLevelHouse();
+    const f32 dir[3] = { to[0] - from[0], to[1] - from[1], to[2] - from[2] };
+    const f32 len = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+    float p[3];
+    s32 r;
+    if (!(len > 0.0f) || !houseSurfaceHit(s_occShared, from, dir, len, hit, normal, NULL)) return 0;
+    if (s_occFloorDrop > 0.0f && normal[1] > 0.7f && pl && h) {
+        gevrHouseFromWorld(pl, hit, p);
+        r = gevrHouseRoomAt(h, p[0], p[1] + s_occFloorDrop, p[2]);
+        if (r >= 0 && fabsf(p[1] + s_occFloorDrop - h->rooms[r].floorY) < 0.01f) {
+            p[1] = h->rooms[r].floorY;
+            gevrHouseToWorld(pl, p, hit);
+        }
+    }
+    return 1;
+}
+
+/* where a thrown thing came to rest in a house round, for the tests (test_house_throw.py) */
+void gevrHouseThrownLog(s32 item, const f32 pos[3], const f32 normal[3], const char *how)
+{
+    static s32 logged;
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    float p[3];
+    if (!pl || !gevrHouseLevelLoaded() || logged >= 64) return;
+    logged++;
+    gevrHouseFromWorld(pl, pos, p);
+    sysLogPrintf(LOG_NOTE, "house: thrown item %d %s at %.0f %.0f %.0f (house %.2f %.2f %.2f) facing %.2f %.2f %.2f",
+                 (int)item, how, pos[0], pos[1], pos[2], p[0], p[1], p[2],
+                 normal ? normal[0] : 0.0f, normal ? normal[1] : 1.0f, normal ? normal[2] : 0.0f);
 }
 
 void gevrHouseMarkAt(const f32 pos[3], const f32 normal[3], f32 w, f32 h, s32 kind, s32 type, const u8 rgba[4])

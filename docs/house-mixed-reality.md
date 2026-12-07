@@ -286,6 +286,16 @@ view.
 guards' shots test stan only. With no BG, house walls (unlinked edges) stop shots.
 Decals on house surfaces need their own path, since there are no BG triangles.
 
+**Thrown things** (2026-12-07, owner: a proximity mine thrown at a wall went through it). Every
+throw and launch (gun.c `gunInitProjectileObject`, Bond's and guards') is a sticky projectile,
+which moves in propobj.c `handles_projectile_motion`: it tests BG triangles and props, and walks
+the stan only to keep its tile. The house has no BG, so a mine crossed a wall's tile edge, left the
+stan, and fell into the level under the house. The house's surfaces as shots meet them
+(`gevrHouseThrowHit`, the walls, floors, ceilings and furniture every machine has) are its BG
+there: a mine sticks to a wall, floor or ceiling, a grenade or knife bounces, a rocket goes off.
+A hit on a see-through floor (3 cm under the real one) goes up onto the real floor.
+`test_house_throw` throws a mine at a wall and at the floor and a grenade at the wall.
+
 On the owner's scan, the grid (25 cm) gives:
 - **downstairs:** room 4 mostly connected (301 of 388 cells; furniture cuts off
   small pockets);

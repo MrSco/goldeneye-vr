@@ -56,6 +56,12 @@ void gevrHouseTestTick(s32 ticks);
 s32 gevrHouseSurfaceHit(const f32 from[3], const f32 dir[3], f32 reach, f32 hit[3], f32 normal[3], s32 *room);
 /* ... a shot's: the surfaces every machine has, not the host's mesh alone */
 s32 gevrHouseShotHit(const f32 from[3], const f32 dir[3], f32 reach, f32 hit[3], f32 normal[3], s32 *room);
+/* propobj.c: a thrown or launched thing's step from -> to (world units) meets those surfaces
+ * (the house has no BG triangles for handles_projectile_motion's test): 1 with the point and
+ * the normal toward from; a hit on a floor is on the real floor */
+s32 gevrHouseThrowHit(const f32 from[3], const f32 to[3], f32 hit[3], f32 normal[3]);
+/* where a thrown thing stuck or settled (how: "stuck to the house", ...), logged in a house round */
+void gevrHouseThrownLog(s32 item, const f32 pos[3], const f32 normal[3], const char *how);
 /* the Diorama's figures' house is first used (a figure lands in it): its surfaces and the
  * bodies' walls are made then, not at every load where it sits unused */
 void gevrHouseFiguresUse(void);
