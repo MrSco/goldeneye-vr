@@ -7992,6 +7992,72 @@ bool vr_begin_eye_render()
 static void vr_pc_eye_dump(void);   // below: the test dump of the eyes
 #endif
 
+#ifdef ANDROID
+/*
+ * Diagnosis on the headset (a house round's see-through hands, 2026-12-07): files/gevr_eyedump.txt
+ * asks for the eye images this frame submits, as the PC's vr_pc_eye_dump does: eye0.bmp and
+ * eye1.bmp (colour) and eye0a.bmp and eye1a.bmp (alpha: white is the game, black is what the
+ * compositor shows of the room through it), half size, read back before the image goes to the
+ * runtime. Looked for twice a second.
+ */
+static void vr_quest_eye_dump(void)
+{
+    static unsigned frames;
+    if (++frames % 36) return;
+    FILE *trigger = fopen("gevr_eyedump.txt", "rb");
+    if (!trigger) return;
+    fclose(trigger);
+    remove("gevr_eyedump.txt");
+    const GLuint tex = g_currentMultiviewSwapchainTex;
+    if (!tex) return;
+    // the eye swapchain's size (vr_create_swapchains): ES 3.0 has no texture level queries
+    GLint prevRead = 0;
+    const int w = g_internalRenderWidth, h = g_internalRenderHeight, layers = use_multiview ? 2 : 1;
+    if (w <= 0 || h <= 0) return;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevRead);
+    GLuint fbo = 0;
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    std::vector<uint8_t> px((size_t)w * h * 4);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    const int ow = w / 2, oh = h / 2, stride = (ow * 3 + 3) & ~3;
+    size_t clear = 0, part = 0, total = 0;
+    for (int layer = 0; layer < layers && layer < 2; layer++) {
+        glFramebufferTextureLayer(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, tex, 0, layer);
+        if (glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) continue;
+        glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        for (int pass = 0; pass < 2; pass++) {
+            char name[32];
+            snprintf(name, sizeof(name), pass ? "eye%da.bmp" : "eye%d.bmp", layer);
+            FILE *f = fopen(name, "wb");
+            if (!f) continue;
+            const uint32_t size = 54u + (uint32_t)stride * oh;
+            uint8_t hdr[54] = {'B', 'M'};
+            auto put32 = [&](int at, uint32_t v) { for (int i = 0; i < 4; i++) hdr[at + i] = (uint8_t)(v >> (8 * i)); };
+            put32(2, size); put32(10, 54); put32(14, 40); put32(18, (uint32_t)ow); put32(22, (uint32_t)oh);
+            hdr[26] = 1; hdr[28] = 24;
+            fwrite(hdr, 1, 54, f);
+            std::vector<uint8_t> row(stride, 0);
+            for (int y = 0; y < oh; y++) {   // GL rows run bottom-up, as BMP's
+                const uint8_t *src = px.data() + (size_t)(y * 2) * w * 4;
+                for (int x = 0; x < ow; x++) {
+                    const uint8_t *q = src + (size_t)(x * 2) * 4;
+                    row[x * 3 + 0] = pass ? q[3] : q[2];
+                    row[x * 3 + 1] = pass ? q[3] : q[1];
+                    row[x * 3 + 2] = pass ? q[3] : q[0];
+                    if (pass && layer == 0) { total++; clear += q[3] == 0; part += q[3] != 0 && q[3] != 255; }
+                }
+                fwrite(row.data(), 1, stride, f);
+            }
+            fclose(f);
+        }
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prevRead);
+    glDeleteFramebuffers(1, &fbo);
+    LOGI("eye dump: %dx%d, %d layers; eye 0 alpha: %zu of %zu pixels clear, %zu partly", w, h, layers, clear, total, part);
+}
+#endif
+
 // End OpenGL rendering for the current eye and release swapchain image
 void vr_end_eye_render()
 {
@@ -8028,6 +8094,9 @@ void vr_end_eye_render()
 #endif
 #ifdef GEVR_XR_PC
     vr_pc_eye_dump();
+#endif
+#ifdef ANDROID
+    vr_quest_eye_dump();   // files/gevr_eyedump.txt: the eyes and their alpha, for a diagnosis
 #endif
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
