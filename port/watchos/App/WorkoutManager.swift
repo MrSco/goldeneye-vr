@@ -23,17 +23,34 @@ final class WorkoutManager: NSObject, ObservableObject {
     @Published private(set) var steps = 0                  // today's
     @Published private(set) var activeCalories = 0         // today's Move ring, in kcal
     @Published private(set) var authorized = false
+    /// the workout ends then unless play comes back or the player keeps it
+    /// (the minute's warning over the pages: WorkoutEndingBanner)
+    @Published private(set) var endsAt: Date?
 
     private let store = HKHealthStore()
     private var session: HKWorkoutSession?
     private var builder: HKLiveWorkoutBuilder?
-    private var quietSince: Date?
-    private var startedByGame = false
     private var moveQueriedAt = Date.distantPast
     private var heartQueriedAt = Date.distantPast
 
-    /// a game that has been gone this long ends the workout it started
-    private let endAfterQuiet: TimeInterval = 5 * 60
+    /// the workout's end by itself (WorkoutQuiet); the saved workout ends at
+    /// the last play, not the idle minutes after (end(at:))
+    private var quiet = WorkoutQuiet(now: Date(), scale: WorkoutManager.timeScale)
+    #if targetEnvironment(simulator)
+    /// simulator checks: SIMCTL_CHILD_GEVR_WATCH_WORKOUT_SCALE=0.1 makes the waits a tenth
+    private static let timeScale = Double(ProcessInfo.processInfo.environment["GEVR_WATCH_WORKOUT_SCALE"] ?? "") ?? 1
+    /// screenshots: the warning shown with no workout (GEVR_WATCH_DO=ending@3)
+    private var previewing = false
+    func previewEnding() {
+        previewing = true
+        endsAt = Date().addingTimeInterval(60)
+    }
+    #else
+    private static let timeScale = 1.0
+    private let previewing = false
+    #endif
+    /// the end the delegate saves (end(at:)), nil: when the session ended
+    private var endDate: Date?
 
     func requestAuthorization() async {
         guard HKHealthStore.isHealthDataAvailable() else { return }
@@ -50,7 +67,7 @@ final class WorkoutManager: NSObject, ObservableObject {
         }
     }
 
-    func start(byGame: Bool) {
+    func start() {
         guard !running, HKHealthStore.isHealthDataAvailable() else { return }
         let config = HKWorkoutConfiguration()
         config.activityType = .fitnessGaming
@@ -63,13 +80,14 @@ final class WorkoutManager: NSObject, ObservableObject {
             builder.delegate = self
             self.session = session
             self.builder = builder
-            startedByGame = byGame
             let start = Date()
             session.startActivity(with: start)
             builder.beginCollection(withStart: start) { _, _ in }
             startedAt = start
             running = true
-            quietSince = nil
+            quiet.started(start)
+            endsAt = nil
+            endDate = nil
             Task {
                 // the iPhone app wakes for it and keeps the relay up (iOS 17)
                 try? await session.startMirroringToCompanionDevice()
@@ -80,25 +98,40 @@ final class WorkoutManager: NSObject, ObservableObject {
         }
     }
 
-    func end() {
+    /// ended by hand: saved to now
+    func end() { end(at: nil) }
+
+    /// ended, saved as ending at the date (the last play), or now
+    private func end(at date: Date?) {
         guard let session, running else { return }
+        endDate = date
+        endsAt = nil
         session.end()
         running = false
     }
 
-    /// once a second (CompanionLink.tick): a game starts it, a long quiet ends the one it started
-    func gameTick(inGame: Bool) {
+    /// a touch on the watch (a press, a page turned in a game, Keep going): play goes on
+    func touched() {
+        quiet.touched(Date())
+        endsAt = nil
+    }
+
+    /// once a second (CompanionLink.tick): a game starts it, a long quiet ends it
+    func gameTick(_ activity: GameActivity) {
         refreshMove(force: false)
         refreshLastHeart()
-        if inGame {
-            quietSince = nil
-            if !running, WatchSettings.shared.autoWorkout,
-               WKApplication.shared().applicationState == .active {   // a workout only starts in front
-                start(byGame: true)
-            }
-        } else if running && startedByGame {
-            if quietSince == nil { quietSince = Date() }
-            if let q = quietSince, Date().timeIntervalSince(q) > endAfterQuiet { end() }
+        if activity == .playing, !running, WatchSettings.shared.autoWorkout,
+           WKApplication.shared().applicationState == .active {   // a workout only starts in front
+            start()
+        }
+        let step = quiet.tick(activity, running: running, now: Date())
+        if endsAt != quiet.endsAt && !previewing { endsAt = quiet.endsAt }
+        switch step {
+        case .none: break
+        case .warn: WKInterfaceDevice.current().play(.notification)   // the workout runs: it taps in the background too
+        case .end:
+            end(at: quiet.lastActive)
+            WKInterfaceDevice.current().play(.stop)
         }
     }
 
@@ -159,9 +192,24 @@ extension WorkoutManager: HKWorkoutSessionDelegate {
         guard toState == .ended else { return }
         Task { @MainActor in
             guard let builder = self.builder else { return }
-            builder.endCollection(withEnd: date) { _, _ in
-                builder.finishWorkout { _, _ in }
+            // ended by its quiet: saved to the last play, the idle minutes left
+            // out; a workout with under a minute of play (started by hand, no game
+            // came) is not saved at all
+            let start = self.startedAt ?? date
+            let end = min(max(self.endDate ?? date, start), date)
+            if self.endDate != nil && end.timeIntervalSince(start) < 60 {
+                builder.discardWorkout()
+            } else {
+                builder.endCollection(withEnd: end) { ok, _ in
+                    if ok {
+                        builder.finishWorkout { _, _ in }
+                    } else {   // not taken (a sample past it): saved to the session's end
+                        builder.endCollection(withEnd: date) { _, _ in builder.finishWorkout { _, _ in } }
+                    }
+                }
             }
+            self.endDate = nil
+            self.endsAt = nil
             self.running = false
             self.heartRate = 0
             self.session = nil
@@ -171,7 +219,10 @@ extension WorkoutManager: HKWorkoutSessionDelegate {
     }
 
     nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
-        Task { @MainActor in self.running = false }
+        Task { @MainActor in
+            self.running = false
+            self.endsAt = nil
+        }
     }
 }
 

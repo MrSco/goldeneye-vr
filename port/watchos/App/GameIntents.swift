@@ -32,7 +32,7 @@ struct StartGameWorkoutIntent: StartWorkoutIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        WorkoutManager.shared.start(byGame: false)
+        WorkoutManager.shared.start()
         return .result()
     }
 }

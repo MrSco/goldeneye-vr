@@ -57,6 +57,10 @@ final class CompanionLink: NSObject, ObservableObject {
     var inGame: Bool { demo || (connected && state.mode.inGame) }
     /// a real game in a level: what reaches a game, the workout and the complications
     var liveGame: Bool { !demo && connected && state.mode.inGame }
+    /// what the game is doing, for the workout's end (WorkoutManager.gameTick)
+    var activity: GameActivity {
+        liveGame ? (state.paused ? .paused : .playing) : (connected ? .menus : .gone)
+    }
 
     func start() {
         guard WCSession.isSupported() else { return }
@@ -144,6 +148,7 @@ final class CompanionLink: NSObject, ObservableObject {
     /// a new press: sent now, and again with every answer until the next (the game runs each once)
     private func run(_ c: WatchCommand, arg: UInt8 = 0, item: UInt8 = 0) {
         if demo { demoRun(c, arg: Int(arg), item: Int(item)); return }
+        workout.touched()   // the player is here: the workout stays
         pressAt = Date()
         commandSeq &+= 1
         command = c.rawValue
@@ -178,7 +183,7 @@ final class CompanionLink: NSObject, ObservableObject {
             heartSentAt = Date()
             send()
         }
-        workout.gameTick(inGame: liveGame)
+        workout.gameTick(activity)
         askModel()
         askMusic()
         updateMusic()
@@ -196,6 +201,8 @@ final class CompanionLink: NSObject, ObservableObject {
             }
             let wasInGame = state.mode.inGame
             taps(from: state, to: s)
+            // a page turned in a paused game (from the headset): play, for the workout
+            if s.mode.inGame && s.watchPage != nil && s.watchPage != state.watchPage { workout.touched() }
             if state.mode.inGame && (!s.mode.inGame || s.stage != state.stage) { missionEnded(state) }
             if s != state { state = s }
             updateMusic()

@@ -558,7 +558,7 @@ struct HeartPage: View {
                     .font(.caption2)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(BondPalette.dim)
-                Button { workout.start(byGame: false) } label: {
+                Button { workout.start() } label: {
                     Label("Start workout", systemImage: "figure.run").lineLimit(1).minimumScaleFactor(0.7)
                 }
                     .tint(BondPalette.lcd)

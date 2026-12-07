@@ -346,8 +346,30 @@ rate sensor; each kind can be turned off.
 workout starts (Settings: Workout with a game). It keeps the app up with the
 wrist down, measures the heart rate (sent to the game:
 `gevrCompanionHeartRate`, unused there so far), saves to Fitness, and is
-mirrored to the iPhone. Five minutes without a game end a workout a game
-started.
+mirrored to the iPhone. The Action Button and the Heart page start one by
+hand.
+
+The workout ends by itself, however it started (owner 2026-12-07: it ran on
+after the game was closed, left at its menus or sent to the background).
+`WorkoutManager.gameTick` takes what the game is doing
+(`CompanionLink.activity`): a level running, paused, at its menus, or gone.
+The last sign of play is a level running, a press on the watch, or a page
+turned in a paused game (from the headset too). The workout ends 5 minutes
+after the last play with no game talking (closed, the phone away, or none
+found after a start by hand), or 10 minutes with the game at its menus or
+paused. A game sent to the background counts as its menus: its game thread
+stops (the Quest parks it), the HUD with it, and the companion's worker says
+idle once a second. A minute before the end the watch taps (also in the
+background, which the workout allows) and a card over the pages counts down
+with Keep going. Fitness saves the workout to the last play, without the idle
+minutes; one with under a minute of play is discarded. The rules are
+`WorkoutQuiet.swift` (Foundation only), checked second by second on a Mac by
+`port/watchos/Tests/WorkoutQuietCheck.swift` (the command is in its header):
+hand start with no game, closed, menus, paused, touches, Keep going, menus
+then gone, gone then menus, play coming back. The simulator build is unsigned,
+so HealthKit refuses its workout ("Missing com.apple.developer.healthkit
+entitlement"); `GEVR_WATCH_DO=ending@3` shows the warning card without one, and
+`SIMCTL_CHILD_GEVR_WATCH_WORKOUT_SCALE=0.1` shortens the waits on a signed build.
 
 **Action Button** (Ultra): pick GoldenEye VR in the watch's Settings >
 Action Button. The first press starts the workout (`StartGameWorkoutIntent`).

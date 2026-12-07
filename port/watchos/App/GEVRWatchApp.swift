@@ -84,6 +84,8 @@ struct RootView: View {
                     // of how many; a touch on one turns to it (the first, home)
                     PageStrip(pages: pages, current: selection, turn: turn(to:))
                         .frame(width: screen.width, height: screen.height)
+                    // the workout about to end by itself: a minute to keep it
+                    WorkoutEndingBanner()
                 }
             }
             .ignoresSafeArea()
@@ -136,7 +138,9 @@ struct RootView: View {
         // and the live tests' touches, timed from launch (SIMCTL_CHILD_GEVR_WATCH_DO=
         // "page:controls@60,equip:1@70,abort@85": a page turned as a swipe would, an
         // inventory line equipped, the abort confirmed; "watch@5" presses the
-        // game's watch button, up or down; "music@5" touches the theme's speaker)
+        // game's watch button, up or down; "music@5" touches the theme's speaker;
+        // "workout@3" starts the workout as the Heart page's button does;
+        // "ending@3" shows the workout's minute of warning, with no workout)
         .onAppear {
             let env = ProcessInfo.processInfo.environment
             let want = env["GEVR_WATCH_PAGE"] ?? ""
@@ -155,6 +159,8 @@ struct RootView: View {
                     case "abort": link.abortMission()
                     case "watch": link.pressWatchButton()
                     case "music": link.toggleMusic()
+                    case "workout": WorkoutManager.shared.start()
+                    case "ending": WorkoutManager.shared.previewEnding()
                     default: break
                     }
                 }
@@ -240,6 +246,37 @@ struct RootView: View {
     }
 }
 
+/// The workout's minute of warning before it ends by itself (no game played
+/// for a while: WorkoutManager.gameTick), over every page: the watch taps as it
+/// comes, and a touch keeps the workout going.
+struct WorkoutEndingBanner: View {
+    @EnvironmentObject var workout: WorkoutManager
+
+    var body: some View {
+        if let endsAt = workout.endsAt {
+            VStack(spacing: 6) {
+                Text("No game for a while")
+                    .font(.caption2)
+                    .foregroundStyle(BondPalette.dim)
+                HStack(spacing: 4) {
+                    Text("Workout ends in")
+                    Text(endsAt, style: .timer).monospacedDigit()
+                }
+                .font(.footnote.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                Button("Keep going") { workout.touched() }
+                    .tint(BondPalette.lcd)
+                    .accessibilityHint("The workout goes on")
+            }
+            .padding(10)
+            .background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(BondPalette.lcd.opacity(0.5), lineWidth: 1))
+            .padding(.horizontal, 10)
+        }
+    }
+}
+
 struct SettingsView: View {
     @EnvironmentObject var settings: WatchSettings
     @EnvironmentObject var link: CompanionLink
@@ -313,7 +350,7 @@ struct SettingsView: View {
             } header: {
                 Text("Workout")
             } footer: {
-                Text("A game starts a Fitness Gaming workout: the app stays up, your heart rate is measured, and the iPhone app relays a Quest or a PC to the watch with the phone locked.")
+                Text("A game starts a Fitness Gaming workout: the app stays up, your heart rate is measured, and the iPhone app relays a Quest or a PC to the watch with the phone locked. It ends by itself 5 minutes after the game closes, or 10 at its menus or paused; the watch taps a minute before, and Keep going holds it. Fitness saves it to your last play.")
             }
             Section {
                 Toggle("Pause music", isOn: $settings.pauseMusic)
