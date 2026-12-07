@@ -1180,6 +1180,7 @@ extern void gevrOnlineFolderOpen(void);
 extern void gevrOnlineFolderClose(void);
 extern s32 gevrOnlineFolderTick(void);
 extern Gfx *gevrOnlineFolderDraw(Gfx *DL);
+extern s32 gevrMpFolderLevelsUp(void);    /* the Level grid: menu 12's paper */
 extern s32 gevrMpFolderFirstPage(void);   /* Multiplayer's first page: the Bond photo beside it */
 extern int gevrOnlineAvailable(void);
 extern int gevrOnlineInSession(void);
@@ -4976,9 +4977,17 @@ void interface_menu0E_mpoptions(void)
     {
         disable_all_switches(walletinst[0]);
         set_item_visibility_in_objinstance(walletinst[0], SW_TABS, 1);
-        set_item_visibility_in_objinstance(walletinst[0], SW_PAPER, 1);
         set_item_visibility_in_objinstance(walletinst[0], SW_OHMSS, 1);
-        set_item_visibility_in_objinstance(walletinst[0], SW_CONFIDENTIAL2, 1);
+        if (gevrMpFolderLevelsUp())
+        {
+            /* the Level grid: menu 12's blank paper (interface_menu12_mpstage), no CONFIDENTIAL */
+            set_item_visibility_in_objinstance(walletinst[0], SW_BLANK, 1);
+        }
+        else
+        {
+            set_item_visibility_in_objinstance(walletinst[0], SW_PAPER, 1);
+            set_item_visibility_in_objinstance(walletinst[0], SW_CONFIDENTIAL2, 1);
+        }
         if (gevrMpFolderFirstPage())
         {
             /* the first page beside the paper-clipped Bond photo, as the mode select's */
@@ -7586,10 +7595,21 @@ s32 frontStageSelectPhoto(s32 level)
     return -1;
 }
 
-/* The tile pitch and the dark band's height, in the screen's pixels at scale 1 */
-#define STAGESEL_PITCH_X 76
-#define STAGESEL_PITCH_Y 58
+/* The tile pitch and the dark band's height, in the screen's pixels at scale 1: GoldenEye's
+ * Select Level screen's (constructor_menu12_mpstage: photos 0x55 apart across and 0x46 down,
+ * the bands 0x34 high from 0x25, 6 past the first column's cell, to 0x185); its dotted lines
+ * 4 outside each band, and each name 0x1F right of its photo's centre, 0x11 below it */
+#define STAGESEL_PITCH_X 85
+#define STAGESEL_PITCH_Y 70
 #define STAGESEL_BAND    52
+#define STAGESEL_BAND_PAD 6
+#define STAGESEL_DOTS_OUT 4
+#define STAGESEL_DOTS_ROOM 6   /* the room a split view keeps for them, above and below */
+#define STAGESEL_NAME_X  31
+#define STAGESEL_NAME_Y  17
+/* on the folder (the front end's own screen): its first column's cell and first band's top */
+#define STAGESEL_FOLDER_LEFT 44
+#define STAGESEL_FOLDER_TOP  0x6C
 #define STAGESEL_PHOTO_W 68
 #define STAGESEL_PHOTO_H 44
 
@@ -7665,6 +7685,7 @@ s32 frontStageSelectStep(const FrontStageTile *tiles, s32 count, s32 cols, s32 c
 }
 
 static s32 s_stageSelCursor[MAX_PLAYER_COUNT];
+static s32 s_stageSelOnFolder;   /* the next draw is the front end's folder's: menu 12's place and paper */
 static s32 s_stageSelScroll[MAX_PLAYER_COUNT];
 static s32 s_stageSelCols[MAX_PLAYER_COUNT];
 static s32 s_stageSelStick[MAX_PLAYER_COUNT];
@@ -7837,6 +7858,16 @@ static Gfx *frontStageSelectLabel(Gfx *DL, s32 x, s32 y, char *text, u32 colour)
 }
 
 /*
+ * The next draw is the Multiplayer folder's (gevr_online.c, the whole screen): GoldenEye's own
+ * Select Level screen as it stands, its photos in menu 12's places at its size on the
+ * folder's own paper (front.c's wallet, its tabs: PREVIOUS), no sheet of paper drawn and no
+ * title, as that screen has none. In a match's view (split screen, the pause window) the
+ * same layout is drawn on a sheet, scaled to the view.
+ */
+void frontStageSelectOnFolder(void) { s_stageSelOnFolder = 1; }
+static Gfx *frontFolderTabsEnd(Gfx *DL, const char *start, s32 startlit, s32 startdim);
+
+/*
  * The slot's grid over the view at (vx, vy), vw x vh screen pixels: a sheet
  * of the folder's paper as Select Character's, the title, the rows of
  * photos that fit, and under them the highlighted stage's name, its votes
@@ -7874,13 +7905,26 @@ Gfx *frontStageSelectDraw(Gfx *DL, s32 slot, const FrontStageTile *tiles, s32 co
     f32 halfw;
     f32 halfh;
 
+    const s32 folder = s_stageSelOnFolder;
+    s32 bandl;
+    s32 bandr;
+    s32 dotroom;
+
+    s_stageSelOnFolder = 0;
     if (slot < 0 || slot >= MAX_PLAYER_COUNT || vw <= 0 || vh <= 0 || count <= 0) return DL;
     if (count > 65) count = 65;
     cur = s_stageSelCursor[slot];
     if (cur < 0 || cur >= count) cur = 0;
 
     headh = STAGESEL_LINE(ptrFontZurichBoldChars) + 2;
-    frontStageSelectLayout(vw, vh - 2 * headh - 6, count, &s, &cols, &rows);
+    if (folder)
+    {
+        /* menu 12's grid: four across, three rows, at its own size */
+        s = 1.0f;
+        cols = count < 4 ? count : 4;
+        rows = (count + cols - 1) / cols < 3 ? (count + cols - 1) / cols : 3;
+    }
+    else frontStageSelectLayout(vw, vh - 2 * headh - 6 - 2 * STAGESEL_DOTS_ROOM, count, &s, &cols, &rows);
     s_stageSelCols[slot] = cols;
     total = (count + cols - 1) / cols;
     scroll = s_stageSelScroll[slot];
@@ -7898,14 +7942,24 @@ Gfx *frontStageSelectDraw(Gfx *DL, s32 slot, const FrontStageTile *tiles, s32 co
     frame = s >= 1.0f ? 2 : 1;
     gridh = (rows - 1) * pitchy + band;
     gx = vx + (vw - cols * pitchx) / 2;
-    top = vy + (vh - (2 * headh + gridh + 6)) / 2;
+    dotroom = (s32)(STAGESEL_DOTS_OUT * s) + 2;   /* the dotted lines' room above and below */
+    top = vy + (vh - (2 * headh + gridh + 6 + 2 * dotroom)) / 2;
     if (top < vy) top = vy;
-    gy = top + headh + 3;
+    gy = top + headh + 3 + dotroom;
+    if (folder)
+    {
+        gx = vx + STAGESEL_FOLDER_LEFT;
+        gy = vy + STAGESEL_FOLDER_TOP;
+        top = gy;
+    }
+    /* the bands run past the photos as the screen's (0x25 to 0x185 for its four) */
+    bandl = gx - (s32)(STAGESEL_BAND_PAD * s);
+    bandr = gx + cols * pitchx + (s32)(STAGESEL_BAND_PAD * s);
 
     gDPPipeSync(DL++);
     gDPSetScissor(DL++, G_SC_NON_INTERLACE, vx, vy, vx + vw, vy + vh);
     DL = microcode_constructor(DL);
-    DL = microcode_constructor_related_to_menus(DL, vx, vy, vx + vw, vy + vh, 0xC8B488F0);
+    if (!folder) DL = microcode_constructor_related_to_menus(DL, vx, vy, vx + vw, vy + vh, 0xC8B488F0);
     frontPanelHitsBegin(slot);
     for (i = scroll * cols; i < count && i < (scroll + rows) * cols; i++)
     {
@@ -7916,13 +7970,12 @@ Gfx *frontStageSelectDraw(Gfx *DL, s32 slot, const FrontStageTile *tiles, s32 co
         frontPanelHit(i, cx - pitchx / 2, cy - pitchy / 2, cx + pitchx / 2, cy + pitchy / 2);
     }
 
-    /* the bands, the frames, and the cards of stages without a picture */
+    /* the bands (each the whole row's, as the screen's), the frames, and the cards of stages
+     * without a picture */
     for (i = 0; i < rows; i++)
     {
-        s32 last = (scroll + i + 1) * cols < count ? cols : count - (scroll + i) * cols;
-
         y = gy + i * pitchy;
-        DL = microcode_constructor_related_to_menus(DL, gx + 2, y, gx + last * pitchx - 2, y + band, 0x101010FF);
+        DL = microcode_constructor_related_to_menus(DL, bandl, y, bandr, y + band, 0x101010FF);
     }
     for (i = scroll * cols; i < count && i < (scroll + rows) * cols; i++)
     {
@@ -7949,9 +8002,26 @@ Gfx *frontStageSelectDraw(Gfx *DL, s32 slot, const FrontStageTile *tiles, s32 co
         }
     }
 
-    /* the photos, as the screen draws them */
+    /* the photos, as the screen draws them: first its dotted lines above and below each band */
     DL = combiner_bayer_lod_perspective(DL);
     gDPSetTextureFilter(DL++, s > 0.95f && s < 1.05f ? G_TF_POINT : G_TF_BILERP);
+    {
+        struct sImageTableEntry *dot = mainfolderimages + 5;   /* IMAGE_DOT */
+        f32 pos[2];
+        f32 size[2];
+
+        texSelect(&DL, dot, 1, 0, 2);
+        size[0] = (f32)(bandr - bandl) * 0.5f;
+        size[1] = STAGESEL_DOTS_OUT * s;
+        pos[0] = (f32)(bandl + bandr) * 0.5f;
+        for (i = 0; i < rows; i++)
+        {
+            pos[1] = (f32)(gy + i * pitchy) - STAGESEL_DOTS_OUT * s;
+            display_image_at_position(&DL, pos, size, 0x2F0, 0x12, 0, 0, 1, 0x6B, 0x67, 0x53, 0xFF, dot->level > 0, 0);
+            pos[1] = (f32)(gy + i * pitchy + band) + STAGESEL_DOTS_OUT * s;
+            display_image_at_position(&DL, pos, size, 0x2F0, 0x12, 0, 0, 1, 0x6B, 0x67, 0x53, 0xFF, dot->level > 0, 0);
+        }
+    }
     for (i = scroll * cols; i < count && i < (scroll + rows) * cols; i++)
     {
         f32 pos[2];
@@ -8001,9 +8071,27 @@ Gfx *frontStageSelectDraw(Gfx *DL, s32 slot, const FrontStageTile *tiles, s32 co
         }
         textMeasure(&th, &tw, text, ptrFontBankGothicChars, ptrFontBankGothic, 0);
         th = STAGESEL_LINE(ptrFontBankGothicChars);
-        if (tw <= r - l - 2 && th <= (b - t) / 2 && (s >= 0.8f || !loaded[i]))
+        if (!loaded[i] && tw > r - l - 2 && strchr(text, ' ') != NULL)
         {
-            DL = frontStageSelectLabel(DL, l + 1, loaded[i] ? b - th - 1 : cy - th / 2, text, colour);
+            /* a card's long name (Your House): two lines, centred */
+            char *gap = strrchr(text, ' ');
+            s32 w2;
+
+            *gap = ' ';
+            textMeasure(&th, &tw, text, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+            textMeasure(&th, &w2, gap + 1, ptrFontBankGothicChars, ptrFontBankGothic, 0);
+            th = STAGESEL_LINE(ptrFontBankGothicChars);
+            if (tw <= r - l - 2 && w2 <= r - l - 2 && 2 * th <= b - t)
+            {
+                DL = frontStageSelectLabel(DL, cx - tw / 2, cy - th, text, colour);
+                DL = frontStageSelectLabel(DL, cx - w2 / 2, cy, gap + 1, colour);
+            }
+        }
+        else if (tw <= r - l - 2 && th <= (b - t) / 2 && (s >= 0.8f || !loaded[i]))
+        {
+            /* the screen's place: 0x1F left of the photo's centre, its foot 0x11 below it */
+            DL = frontStageSelectLabel(DL, loaded[i] ? cx - (s32)(STAGESEL_NAME_X * s) : cx - tw / 2,
+                                       loaded[i] ? cy + (s32)(STAGESEL_NAME_Y * s) - th : cy - th / 2, text, colour);
         }
         if (tiles[i].full)
         {
@@ -8019,15 +8107,19 @@ Gfx *frontStageSelectDraw(Gfx *DL, s32 slot, const FrontStageTile *tiles, s32 co
         }
     }
 
-    /* the title, the scroll arrows, the highlighted stage and the buttons */
-    snprintf(text, sizeof(text), "%s", title);
-    textMeasure(&th, &tw, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
-    x = vx + (vw - tw) / 2;
-    y = top;
-    DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+    /* the title (the screen has none on the folder), the scroll arrows, the highlighted stage
+     * and the buttons */
+    if (!folder)
+    {
+        snprintf(text, sizeof(text), "%s", title);
+        textMeasure(&th, &tw, text, ptrFontZurichBoldChars, ptrFontZurichBold, 0);
+        x = vx + (vw - tw) / 2;
+        y = top;
+        DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, 0xFF, viGetX(), viGetY(), 0, 0);
+    }
     if (scroll > 0)
     {
-        x = gx + cols * pitchx + 1;
+        x = bandr + 1;   /* past the band */
         y = gy;
         if (x > vx + vw - 8) x = vx + vw - 8;
         frontPanelHit(FRONT_HIT_UP, x - 6, y - 4, x + 14, y + STAGESEL_LINE(ptrFontBankGothicChars) + 6);
@@ -8036,7 +8128,7 @@ Gfx *frontStageSelectDraw(Gfx *DL, s32 slot, const FrontStageTile *tiles, s32 co
     if (scroll + rows < total)
     {
         th = STAGESEL_LINE(ptrFontBankGothicChars);
-        x = gx + cols * pitchx + 1;
+        x = bandr + 1;   /* past the band */
         y = gy + gridh - th;
         if (x > vx + vw - 8) x = vx + vw - 8;
         frontPanelHit(FRONT_HIT_DOWN, x - 6, y - 6, x + 14, y + th + 4);
@@ -8056,7 +8148,7 @@ Gfx *frontStageSelectDraw(Gfx *DL, s32 slot, const FrontStageTile *tiles, s32 co
         }
         x = vx + (vw - tw) / 2;
         if (x < vx + 2) x = vx + 2;
-        y = gy + gridh + 3;
+        y = gy + gridh + 3 + dotroom;
         frontPanelHitButtons(text, x, y, STAGESEL_LINE(ptrFontZurichBoldChars), ptrFontZurichBoldChars, ptrFontZurichBold);
         DL = frontPrintText(DL, &x, &y, (s8 *)text, ptrFontZurichBoldChars, ptrFontZurichBold, tiles[cur].eligible ? 0xFF : 0x80,
                             viGetX(), viGetY(), 0, 0);
@@ -8067,6 +8159,7 @@ Gfx *frontStageSelectDraw(Gfx *DL, s32 slot, const FrontStageTile *tiles, s32 co
     gDPSetCycleType(DL++, G_CYC_1CYCLE);
     gDPSetTextureFilter(DL++, G_TF_BILERP);
     gDPSetScissor(DL++, G_SC_NON_INTERLACE, vx, vy, vx + vw, vy + vh);
+    if (folder) return frontFolderTabsEnd(DL, NULL, 0, 0);   /* the folder's PREVIOUS, the pointer's cross */
     s_panelHitSlot = -1;   /* the screen's places are noted */
     return DL;
 }

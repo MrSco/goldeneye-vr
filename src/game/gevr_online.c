@@ -61,6 +61,7 @@ void gevrMpFolderOpen(void) { }
 void gevrMpFolderOpenCoop(void) { }
 void gevrMpFolderOpenLocal(void) { }
 s32 gevrMpFolderFirstPage(void) { return 0; }
+s32 gevrMpFolderLevelsUp(void) { return 0; }
 void gevrMpFolderOpenHosting(void) { }
 s32 gevrMpFolderTakeHosting(void) { return 0; }
 void gevrOnlineFolderClose(void) { }
@@ -287,6 +288,8 @@ void gevrMpFolderOpenLocal(void)
     onlineFolderOpenAt(ONLINE_PICK, "multiplayer");
     s_cursor[ONLINE_PICK] = 2;
 }
+/* the Level grid up (front.c: the folder's paper as GoldenEye's Select Level screen, menu 12) */
+s32 gevrMpFolderLevelsUp(void) { return s_open && s_sheet == ONLINE_LEVELS; }
 /* Multiplayer's first page up (front.c: Bond's photo on the folder beside it) */
 s32 gevrMpFolderFirstPage(void) { return s_open && s_sheet == ONLINE_PICK; }
 /* the Coop Campaign page (back from couch co-op's join page) */
@@ -702,6 +705,7 @@ static Gfx *onlineLevelsDraw(Gfx *DL)
     FrontStageTile tiles[ONLINE_LEVEL_TILES];
     const s32 n = onlineLevelTiles(tiles);
 
+    frontStageSelectOnFolder();   /* GoldenEye's Select Level screen on the folder's paper, as menu 12 */
     return frontStageSelectDraw(DL, 0, tiles, n, onlineLevelHorde() ? "Horde Level" : "Select Level", "PICK",
                                 0, 0, viGetX(), viGetY());
 }

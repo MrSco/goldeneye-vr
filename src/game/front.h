@@ -382,6 +382,7 @@ s32 frontStageSelectStep(const FrontStageTile *tiles, s32 count, s32 cols, s32 c
 void frontStageSelectBegin(s32 slot, const FrontStageTile *tiles, s32 count, s32 cursor);
 s32 frontStageSelectTick(s32 slot, const FrontStageTile *tiles, s32 count);
 s32 frontStageSelectShown(s32 slot);
+void frontStageSelectOnFolder(void);   /* the next draw: the front end folder's, menu 12's place */
 Gfx *frontStageSelectDraw(Gfx *DL, s32 slot, const FrontStageTile *tiles, s32 count, const char *title,
                           const char *verb, s32 vx, s32 vy, s32 vw, s32 vh);
 /* The Handicap and Teams screens for one match slot (online, mpmenu.c): the
