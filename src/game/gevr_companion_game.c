@@ -427,7 +427,12 @@ int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *objectiv
             s->clock60 = frames < 0 ? 0 : frames;
         }
         memset(&radar, 0, sizeof(radar));
-        gevrPauseLocalRadar(&radar);
+        /* online, the session's view; GoldenEye's own split screen (offline), player 1's
+         * (owner 2026-12-07: the watch had no radar there; test_companion_split.py) */
+        if (online)
+            gevrPauseLocalRadar(&radar);
+        else
+            gevrPlayerRadar(slot, 0, &radar);
         if (radar.visible)
         {
             s->flags |= GEVR_COMP_RADAR;

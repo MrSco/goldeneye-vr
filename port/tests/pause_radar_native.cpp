@@ -24,6 +24,8 @@ bool netSlotOccupied(int i){return occupied[i];}
 bool netIsRemotePlayerActive(int i){return active[i];}
 int gevrNetOwnsSlot(int i){return i==localSlot;}   /* the local player, or the host's bot (net_core.c netSlotOwned) */
 int getPlayerCount(){return count;}
+static int seats=8;
+int gevrSlotInRound(int i){return !connected && i<seats;}   /* offline: a couch match's seated players (net_core.c) */
 int cheatIsActive(int){return noRadar;}
 MPSCENARIOS get_scenario(){return scenario;}
 /* Horde's standing wave guards (gevr_horde.c gevrHordeRadarGuards): none outside Horde */
@@ -67,5 +69,23 @@ int main(){
     guards=60;for(int i=0;i<60;i++){guardXz[i%64][0]=0;guardXz[i%64][1]=0;}gevrPauseLocalRadar(&radar);
     check(radar.count<=(int)(sizeof(radar.blips)/sizeof(radar.blips[0])),"a crowd of guards never overruns the blips");
     guards=0;
-    puts("PASS: live pause radar movement, heading, range, colors, eight slots, co-op, Horde guards and visibility rules");
+    /* GoldenEye's own split screen, offline (gevrPlayerRadar(slot, 0)): the Apple Watch's radar is
+     * player 1's, every other player of the match on it; no session, so none of its filters */
+    connected=false;scenario=SCENARIO_NORMAL;count=3;spectator=1;
+    for(int i=0;i<8;i++){g_playerPointers[i]=&players[i];players[i]=player{&props[i],0,0,0};props[i]=Prop{};
+        occupied[i]=active[i]=false;g_playerPlayerData[i].have_token_or_goldengun=0;}
+    props[1].pos.f[2]=2000;props[2].pos.f[0]=8000;
+    gevrPauseLocalRadar(&radar);check(!radar.visible && !radar.count,"offline, the pause screens' radar stays off");
+    gevrPlayerRadar(0,0,&radar);
+    check(radar.visible && radar.count==3,"offline split screen: player 1 at the centre and both others, no session filters");
+    check(near(radar.blips[0].x,0) && near(radar.blips[0].y,0),"offline: player 1 at the centre");
+    check(near(radar.blips[1].x,0) && near(radar.blips[1].y,-.5f),"offline: player 2 ahead at half range");
+    check(near(std::hypot(radar.blips[2].x,radar.blips[2].y),1) && radar.blips[2].a==96,"offline: a far player clamps to the rim");
+    players[1].bonddead=1;gevrPlayerRadar(0,0,&radar);check(radar.count==2,"offline: a dead player is hidden");players[1].bonddead=0;
+    noRadar=true;gevrPlayerRadar(0,0,&radar);check(!radar.visible,"offline: the no-radar rule is respected");noRadar=false;
+    players[0].bonddead=1;gevrPlayerRadar(0,0,&radar);check(!radar.visible,"offline: dead, player 1 has no radar");players[0].bonddead=0;
+    gevrPlayerRadar(8,0,&radar);check(!radar.visible,"offline: an invalid slot is safe");
+    count=4;seats=2;props[3].pos.f[0]=100;gevrPlayerRadar(0,0,&radar);
+    check(radar.visible && radar.count==2,"offline: a couch match of two loads four players; the empty seats are not on it");
+    puts("PASS: live pause radar movement, heading, range, colors, eight slots, co-op, Horde guards, visibility rules and the offline split screen");
 }

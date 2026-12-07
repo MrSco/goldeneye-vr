@@ -35,6 +35,8 @@ void gevrPauseAction(const char *label);
 void gevrPauseLocalGauges(GevrPauseGaugeVertex vertices[92]);
 void gevrPanelGauges(GevrPauseGaugeVertex vertices[92]);   /* the in-game panel: solo too */
 void gevrPauseLocalRadar(GevrPauseRadarView *radar);
+/* any player's view; online 0: GoldenEye's own split screen (every other player) */
+void gevrPlayerRadar(int slot, int online, GevrPauseRadarView *radar);
 void gevrPausePlayerStats(int slot, int *points, int *kills, int *losses);
 /* "7:42 left" in a timed match (returns the seconds left), "3:18 played" in
  * any other (returns -1). */

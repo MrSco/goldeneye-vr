@@ -436,12 +436,24 @@ Gfx *display_red_blue_on_radar(Gfx *DL)
 void gevrPauseLocalRadar(GevrPauseRadarView *radar)
 {
     extern int netGetLocalSlot(void);
+    radar->visible=radar->count=0;
+    if(!netIsActive())return;
+    gevrPlayerRadar(netGetLocalSlot(),1,radar);
+}
+
+/* The same view for any player: online, the session's filters (occupied and
+ * active slots, the followed player hidden); offline (GoldenEye's own split
+ * screen) every other player in the match. The Apple Watch's radar in an
+ * offline split screen is player 1's (gevr_companion_game.c; owner
+ * 2026-12-07: the watch had none there, the game's views each have theirs). */
+void gevrPlayerRadar(int slot,int online,GevrPauseRadarView *radar)
+{
     extern bool netSlotOccupied(int slot);
     extern bool netIsRemotePlayerActive(int slot);
     extern int gevrNetOwnsSlot(int slot);
-    int slot=netGetLocalSlot();
+    extern int gevrSlotInRound(int slot);
     radar->visible=radar->count=0;
-    if(!netIsActive() || slot<0 || slot>=MAX_PLAYER_COUNT ||
+    if(slot<0 || slot>=MAX_PLAYER_COUNT ||
         !g_playerPointers[slot] || !g_playerPointers[slot]->prop ||
         g_playerPointers[slot]->bonddead || cheatIsActive(CHEAT_NO_RADAR_MP))return;
     struct player *local=g_playerPointers[slot];
@@ -458,8 +470,10 @@ void gevrPauseLocalRadar(GevrPauseRadarView *radar)
     }
     for(int i=0;i<getPlayerCount() && i<MAX_PLAYER_COUNT;i++) {
         struct player *other=g_playerPointers[i];
-        if(i==slot || i==netSpectatorTarget() || !netSlotOccupied(i) ||
-            (!netIsRemotePlayerActive(i) && !gevrNetOwnsSlot(i)) || !other || !other->prop || other->bonddead)continue;
+        if(i==slot || !other || !other->prop || other->bonddead)continue;
+        if(online && (i==netSpectatorTarget() || !netSlotOccupied(i) ||
+            (!netIsRemotePlayerActive(i) && !gevrNetOwnsSlot(i))))continue;
+        if(!online && !gevrSlotInRound(i))continue;   /* a couch match loads four: its empty seats */
         f32 dx=other->prop->pos.f[0]-local->prop->pos.f[0];
         f32 dz=other->prop->pos.f[2]-local->prop->pos.f[2];
         f32 angle=(((atan2f(dx,dz)*180.f)/M_PI_F)+local->vv_theta+180.f)*0.017453292f;
