@@ -105,9 +105,10 @@ final class CompanionLink: NSObject, ObservableObject {
     /// press: so one ask at a time, again after 3 s if it never came, and never within 0.6 s
     /// of a real press (an equip must reach the game before an ask takes its place).
     private func askModel() {
-        guard liveGame else { return }
-        let page = wantedModels.first(where: { models[$0] == nil })
-        guard let item = page ?? nextDemoModel() else { return }
+        // the pages' asks go to a game in a level; the demo's to any game talking,
+        // its menus too (gevr_companion_game.c gevrCompanionMenuDraw)
+        let page = liveGame ? wantedModels.first(where: { models[$0] == nil }) : nil
+        guard let item = page ?? (connected ? nextDemoModel() : nil) else { return }
         let now = Date()
         guard now.timeIntervalSince(pressAt) > 0.6, now.timeIntervalSince(musicAskedAt) > 1 else { return }
         if modelAsked == item && now.timeIntervalSince(modelAskedAt) < 3 { return }
@@ -193,18 +194,21 @@ final class CompanionLink: NSObject, ObservableObject {
                 guard s.mode.inGame else { break }   // the demo stays while the game is at its menus
                 leaveDemo()
             }
+            let wasInGame = state.mode.inGame
             taps(from: state, to: s)
             if state.mode.inGame && (!s.mode.inGame || s.stage != state.stage) { missionEnded(state) }
             if s != state { state = s }
             updateMusic()
             if !s.mode.inGame {
+                // the menus' states come once a second: parts on their way stay
+                // (the demo's guns come from the menus); a level's are dropped
+                if wasInGame { modelParts = [:] }
                 if !objectives.isEmpty { objectives = [] }
                 if !inventory.isEmpty { inventory = [] }
                 if briefing != nil { briefing = nil }
                 // another game, another stage or art set: models asked for afresh
                 if !models.isEmpty { models = [:] }
                 wantedModels = []
-                modelParts = [:]
             }
         case .objectives(_, var list):
             #if targetEnvironment(simulator)
@@ -313,14 +317,15 @@ final class CompanionLink: NSObject, ObservableObject {
     }
 
     /// The demo's guns and controller come from a game (the app carries none of
-    /// its art): with Demo data on, a game in a level is asked, when the pages
-    /// want nothing, for each one this watch has no model of yet, three times
-    /// at most (owner 2026-12-06: only the silenced PP7, the one a game had
-    /// shown, drew).
+    /// its art): with Demo data on, a game that is talking, at its menus or in a
+    /// level, is asked, when the pages want nothing, for each one this watch has
+    /// no model of yet, five times at most (a relay found anew drops its first
+    /// press). Owner 2026-12-06: only the silenced PP7, the one a game had
+    /// shown, drew; then still only it, with no level played.
     private func nextDemoModel() -> Int? {
         guard settings.demoData else { return nil }
         let items = DemoData.inventory.map(\.item) + [ControllerModel.joypad]
-        return items.first { $0 > 1 && models[$0] == nil && !ModelCache.has($0) && demoAsks[$0, default: 0] < 3 }
+        return items.first { $0 > 1 && models[$0] == nil && !ModelCache.has($0) && demoAsks[$0, default: 0] < 5 }
     }
 
     private func showDemo(watchPage: Int?? = nil) {

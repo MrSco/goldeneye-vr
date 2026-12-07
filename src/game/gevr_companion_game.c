@@ -682,4 +682,29 @@ Gfx *gevrCompanionModelDraw(Gfx *gdl)
     gDPNoOpTag(gdl++, 0x57440000u);   /* the end: fast3d puts its state back */
     return gdl;
 }
+
+/* The title's menus (lv.c, after the menu's draw): no HUD and no gather run
+ * there (the companion's thread says "menus" by itself), so a watch's ask for
+ * a model is taken and drawn here. The watch's demo asks for its guns this way
+ * with only the game open (owner 2026-12-06: the demo's KF7, sniper rifle and
+ * PP7 drew nothing until a level was played). Items and the N64 controller
+ * only: the Touch pair is a headset's, in a level. */
+Gfx *gevrCompanionMenuDraw(Gfx *gdl)
+{
+    int arg = 0, item = 0;
+
+    if (!VrWatchCompanion)
+        return gdl;
+    gevrCompanionMenuFrame();   /* the frame before's capture, sent */
+    if (gevrCompanionTakeGameCommand(&arg, &item) == GEVR_COMP_CMD_MODEL)
+    {
+        if (item > ITEM_UNARMED && item < ITEM_IDS_MAX)
+            s_modelWant = item;
+        else if (item == GEVR_COMP_MODEL_MUSIC)
+            gevrWatchMusicWant();
+        else
+            sysLogPrintf(LOG_NOTE, "watch model: item %d is a level's, not the menus'", item);
+    }
+    return gevrCompanionModelDraw(gdl);
+}
 #endif

@@ -1021,6 +1021,13 @@ Gfx* lvlRender(Gfx* DL)
         DL = viSetupCurrentPlayerView(DL);
         gDPSetScissor(DL++, G_SC_NON_INTERLACE, 0, 0, (s16)viGetX(), (s16)viGetY());
         DL = menu_jump_constructor_handler(DL);
+#ifdef GEVR
+        {
+            /* gevr_companion_game.c: a model the Apple Watch asked for at the menus */
+            extern Gfx *gevrCompanionMenuDraw(Gfx *gdl);
+            DL = gevrCompanionMenuDraw(DL);
+        }
+#endif
     }
     else
     {

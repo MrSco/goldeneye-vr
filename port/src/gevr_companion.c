@@ -39,6 +39,7 @@ extern int VrWatchCompanion;   /* vr_settings_defaults.c */
 
 #if defined(GEVR_WEB) || defined(GEVR_HEADLESS)
 void gevrCompanionFrame(void) {}
+void gevrCompanionMenuFrame(void) {}
 int gevrCompanionHeartRate(void) { return 0; }
 int gevrCompanionTakeCommand(void) { return 0; }
 int gevrCompanionTakeGameCommand(int *arg, int *argItem) { (void)arg; (void)argItem; return 0; }
@@ -301,6 +302,28 @@ void gevrCompanionPostMusic(const void *data, int size)
     SDL_UnlockMutex(s_lock);
 }
 
+/* an item's model the renderer captured for the watch (gfx_pc.cpp), sent */
+static void compPostCaptured(void)
+{
+#ifndef GEVR_COMPANION_TEST_RELAY_PORT
+    extern int gfx_watch_model_take(int *item, uint8_t *out, int cap);
+    static uint8_t model[GEVR_COMP_MODEL_MAX];
+    int item = 0;
+    const int size = gfx_watch_model_take(&item, model, (int)sizeof(model));
+
+    if (size > 0)
+        gevrCompanionPostModel(item, model, size);
+#endif
+}
+
+void gevrCompanionMenuFrame(void)
+{
+    if (!VrWatchCompanion)
+        return;
+    compConfigure();
+    compPostCaptured();
+}
+
 void gevrCompanionFrame(void)
 {
     static GevrCompanionState state;
@@ -310,18 +333,7 @@ void gevrCompanionFrame(void)
     if (!VrWatchCompanion)
         return;
     compConfigure();
-#ifndef GEVR_COMPANION_TEST_RELAY_PORT
-    {
-        /* an item's model the renderer captured for the watch (gfx_pc.cpp) */
-        extern int gfx_watch_model_take(int *item, uint8_t *out, int cap);
-        static uint8_t model[GEVR_COMP_MODEL_MAX];
-        int item = 0;
-        const int size = gfx_watch_model_take(&item, model, (int)sizeof(model));
-
-        if (size > 0)
-            gevrCompanionPostModel(item, model, size);
-    }
-#endif
+    compPostCaptured();
     now = SDL_GetTicks();
     if (s_lastGather && now - s_lastGather < COMP_EVERY_MS)
         return;
