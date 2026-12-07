@@ -132,7 +132,7 @@ struct RootView: View {
         // and the live tests' touches, timed from launch (SIMCTL_CHILD_GEVR_WATCH_DO=
         // "page:controls@60,equip:1@70,abort@85": a page turned as a swipe would, an
         // inventory line equipped, the abort confirmed; "watch@5" presses the
-        // game's watch button, up or down)
+        // game's watch button, up or down; "music@5" touches the theme's speaker)
         .onAppear {
             let env = ProcessInfo.processInfo.environment
             let want = env["GEVR_WATCH_PAGE"] ?? ""
@@ -150,15 +150,16 @@ struct RootView: View {
                         if what.count > 1, let line = Int(what[1]), line < link.inventory.count { link.equip(link.inventory[line]) }
                     case "abort": link.abortMission()
                     case "watch": link.pressWatchButton()
+                    case "music": link.toggleMusic()
                     default: break
                     }
                 }
             }
         }
         #endif
-        .onChange(of: link.inGame) { _, playing in
+        .onChange(of: link.liveGame) { _, playing in
             // a game starting: its first page (Bond's Watch with health and armor),
-            // wherever the workout was started from
+            // wherever the workout was started from (not the demo's coming)
             if playing, let first = pages.first { turn(to: first) }
         }
     }
@@ -197,9 +198,10 @@ struct RootView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            // the pause music playing (or muted): its speaker in Settings' place,
-            // which a long press on Bond's Watch still opens
-            if link.musicWanted {
+            // the watch theme: its speaker in Settings' place while the game's
+            // watch is up, or while it plays outside a game (a long press on
+            // Bond's Watch still opens Settings)
+            if link.musicButton && (link.liveGame || link.musicOn) {
                 MusicMuteButton()
             } else {
                 Button { showSettings = true } label: { Image(systemName: "gearshape") }
@@ -313,13 +315,16 @@ struct SettingsView: View {
                 Toggle("Pause music", isOn: $settings.pauseMusic)
                     .onChange(of: settings.pauseMusic) { _, _ in link.updateMusic() }
                 if settings.pauseMusic {
-                    Toggle("Muted", isOn: $settings.musicMuted)
+                    Toggle("Muted in a game", isOn: $settings.musicMuted)
                         .onChange(of: settings.musicMuted) { _, _ in link.updateMusic() }
+                    if !link.liveGame && link.musicReady {
+                        Button(link.musicOn ? "Stop the theme" : "Play the theme") { link.toggleMusic() }
+                    }
                 }
             } header: {
                 Text("Sound")
             } footer: {
-                Text("GoldenEye's watch theme on this watch while the game's watch is up. Your game renders it from its ROM the first time (a minute or so) and the phone sends it once. The speaker button at the top mutes it.")
+                Text("GoldenEye's watch theme on this watch while the game's watch is up; the speaker by the status line mutes it. Outside a game the same speaker on Bond's Watch plays and stops it. Your game renders it from its ROM the first time (a minute or so) and the phone sends it once.")
             }
             Section {
                 Toggle("Demo data", isOn: $settings.demoData)
@@ -327,7 +332,7 @@ struct SettingsView: View {
             } header: {
                 Text("Demo")
             } footer: {
-                Text("With no game in a level, the pages show a made-up mission: a PP7 in hand, objectives, a briefing. A game in a level takes over at once. The guns are the ones your game last sent this watch.")
+                Text("With no game in a level, GoldenEye's watch pages show a made-up mission: a PP7 in hand, objectives, a briefing. Bond's Watch stays your watch. A game in a level takes over at once, and sends the guns the demo has no model of yet.")
             }
             Section("Link") {
                 LabeledContent("iPhone", value: link.phoneReachable ? "Connected" : "Not reachable")
@@ -420,18 +425,14 @@ struct DoubleTapPresses: ViewModifier {
     }
 }
 
-/// the pause music's mute, while the game's watch is up: on the pages'
-/// toolbar, in the gear's place
+/// the watch theme's speaker on the pages' toolbar, in the gear's place: the
+/// mute while the game's watch is up, the stop while it plays outside a game
 struct MusicMuteButton: View {
     @EnvironmentObject var link: CompanionLink
-    @EnvironmentObject var settings: WatchSettings
 
     var body: some View {
-        Button {
-            settings.musicMuted.toggle()
-            link.updateMusic()
-        } label: {
-            Image(systemName: settings.musicMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+        Button { link.toggleMusic() } label: {
+            Image(systemName: link.musicOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
         }
     }
 }

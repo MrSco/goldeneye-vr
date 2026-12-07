@@ -10,7 +10,8 @@ loopback (GEVR_WATCH_RELAY), so this test plays the iPhone and the watch:
 
 1. Playing: the hand's gun is asked for and comes back whole - every part, one
    hash, the layout gevr_companion.h describes, textured triangles - and the
-   gun in the hand is the same after.
+   gun in the hand is the same after. So do guns Bond doesn't carry (the
+   watch's demo asks for those: the PP7, the KF7, the sniper rifle).
 2. The game's watch up (paused, no HUD): another item of the inventory is
    asked for and comes back from GoldenEye's own watch draw, and so do the
    Controls page's controllers: the N64 controller (ITEM_JOYPAD) and the
@@ -37,6 +38,7 @@ PAUSED = 1 << 5
 MODE_SOLO = 1
 CMD_WATCH, CMD_MODEL = 1, 5
 ITEM_JOYPAD, MODEL_TOUCH = 0x55, 0xFE
+DEMO_GUNS = (4, 8, 17)   # ITEM_WPPK, ITEM_AK47, ITEM_SNIPERRIFLE
 KIND_STATE, KIND_INVENTORY, KIND_MODEL = 1, 4, 6
 DOWN = 0xFF
 PAGE_AT, HAND_AT = 156, 157
@@ -206,6 +208,19 @@ with open(folder / 'out.txt', 'wb') as out:
         after = wait_for(lambda s: True, 2, time.monotonic())
         if after is None or after[4] != hand:
             fail(f'the hand holds {after and after[4]} after the capture, not {hand}', folder)
+        # the watch's demo guns, none of them carried in Dam's start (DemoData.swift:
+        # the PP7, the KF7 Soviet, the sniper rifle; CompanionLink.nextDemoModel)
+        for item in DEMO_GUNS:
+            if item == hand:
+                continue
+            send(CMD_MODEL, 0, item)
+            data = wait_model(item, 6)
+            if data is None:
+                fail(f'item {item} (not carried, a demo gun) did not come back while playing', folder)
+            print('not carried:', check_model(item, data, 'not carried'))
+        after = wait_for(lambda s: True, 2, time.monotonic())
+        if after is None or after[4] != hand:
+            fail(f'the hand holds {after and after[4]} after the demo guns, not {hand}', folder)
 
         # ---- 2. the game's watch up: another item, from GoldenEye's own watch draw
         with lock:

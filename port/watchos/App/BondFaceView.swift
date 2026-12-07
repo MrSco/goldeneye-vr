@@ -11,7 +11,10 @@
 // next calendar event) over the arrow to the next page. With the game's workout running it stays up, dimmed,
 // when the wrist goes down (Always On). A touch on the middle (the clock, or
 // the weapon under it) or a double tap presses Bond's watch in the game, to
-// pause and go on; a long press opens Settings.
+// pause and go on; a long press opens Settings. Only a real game changes the
+// face: with the demo on (DemoData) it stays the watch, the demo on the other
+// pages (owner 2026-12-06). The speaker by the status line is the watch theme
+// (WatchMusic): its mute in a game, play and stop outside one.
 import SwiftUI
 import WatchKit
 
@@ -36,7 +39,7 @@ struct BondFaceView: View {
                     Button { link.pressWatchButton() } label: { clock(context.date, h: h) }
                         .buttonStyle(.plain)
                         .modifier(DoubleTapPresses())
-                        .disabled(!link.inGame)
+                        .disabled(!link.liveGame)
                         .position(x: w * 0.5, y: h * 0.435)
                     underClock(context.date, w: w, h: h)
                         .position(x: w * 0.5, y: h * 0.595)
@@ -53,8 +56,8 @@ struct BondFaceView: View {
 
     // ---- the arcs ----
 
-    private var leftValue: Double { link.inGame ? link.state.health : min(workout.moveProgress, 1) }
-    private var rightValue: Double { link.inGame ? link.state.armor : Double(max(0, WKInterfaceDevice.current().batteryLevel)) }
+    private var leftValue: Double { link.liveGame ? link.state.health : min(workout.moveProgress, 1) }
+    private var rightValue: Double { link.liveGame ? link.state.armor : Double(max(0, WKInterfaceDevice.current().batteryLevel)) }
 
     private func arcs(w: CGFloat, h: CGFloat) -> some View {
         // drawn in a square the width of the screen, then stretched to its height:
@@ -73,17 +76,15 @@ struct BondFaceView: View {
     /// over the LCD: the status, a crosshair, or nothing (Settings)
     @ViewBuilder
     private func header(w: CGFloat, h: CGFloat) -> some View {
-        switch settings.header(inGame: link.inGame) {
+        switch settings.header(inGame: link.liveGame) {
         case .status:
-            if link.musicWanted {
-                // the pause music playing: a touch on the line mutes it (and back)
-                Button {
-                    settings.musicMuted.toggle()
-                    link.updateMusic()
-                } label: {
+            if link.musicButton {
+                // the watch theme: a touch on the line mutes it in a game (and
+                // back), and plays or stops it outside one
+                Button { link.toggleMusic() } label: {
                     HStack(spacing: w * 0.02) {
                         statusText(w: w, h: h)
-                        Image(systemName: settings.musicMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        Image(systemName: link.musicOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
                             .font(.system(size: h * 0.04))
                             .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.5 : 0.9))
                     }
@@ -124,12 +125,12 @@ struct BondFaceView: View {
     }
 
     private var statusLine: String {
-        if link.inGame {
+        if link.liveGame {
             if link.state.dead { return "K.I.A." }
             // the stage's name ("DAM"), the mode's while there is none; a spectator says so
             let name = link.state.mode == .spectating || link.state.stageName.isEmpty
                 ? link.state.mode.title : link.state.stageName
-            return (link.demo ? "DEMO · " : "") + name.uppercased() + (link.state.paused ? " · PAUSED" : "")
+            return name.uppercased() + (link.state.paused ? " · PAUSED" : "")
         }
         // what stands between you and a game, when something does; else the last mission
         if link.connected { return "GAME READY" }   // a game at its menus is talking to the watch
@@ -140,7 +141,7 @@ struct BondFaceView: View {
     /// under the LCD: the date; in a game what its clock counts and the weapon
     private func underClock(_ date: Date, w: CGFloat, h: CGFloat) -> some View {
         VStack(spacing: h * 0.012) {
-            if !link.inGame {
+            if !link.liveGame {
                 Text(dateText(date))
                     .font(.system(size: h * 0.06, weight: .semibold, design: .monospaced))
                     .tracking(3)
@@ -188,7 +189,7 @@ struct BondFaceView: View {
     }
 
     private func clock(_ date: Date, h: CGFloat) -> some View {
-        let (hm, sec) = link.inGame ? gameDigits : timeDigits(date)
+        let (hm, sec) = link.liveGame ? gameDigits : timeDigits(date)
         return HStack(alignment: .bottom, spacing: h * 0.02) {
             SevenSegmentText(text: hm, height: h * 0.2)
                 .opacity(dim ? 0.6 : 1)
@@ -237,7 +238,7 @@ struct BondFaceView: View {
     private func readings(_ date: Date, w: CGFloat, h: CGFloat) -> some View {
         ZStack {
             ForEach(FaceSlot.allCases.filter(\.corner)) { slot in
-                if let r = info(settings.reading(slot, inGame: link.inGame), date), let at = Self.pairs[slot] {
+                if let r = info(settings.reading(slot, inGame: link.liveGame), date), let at = Self.pairs[slot] {
                     tappable(small(r, h: h).modifier(FitWidth(width: w * 0.13)), r.page)
                         .position(x: w * at.x, y: h * at.y)
                 }
@@ -247,8 +248,8 @@ struct BondFaceView: View {
                 .position(x: w * 0.5, y: h * 0.238)
             // in a game the lower row says what its numbers are (the designer's
             // face), and its labels lift it a little over a bottom pair
-            row(FaceSlot.bottomRow, labels: link.inGame, date, width: w * 0.6, h: h)
-                .position(x: w * 0.5, y: h * (link.inGame && bottomPair ? 0.718 : 0.74))
+            row(FaceSlot.bottomRow, labels: link.liveGame, date, width: w * 0.6, h: h)
+                .position(x: w * 0.5, y: h * (link.liveGame && bottomPair ? 0.718 : 0.74))
             // the top line, over the arcs' ends, the screen's whole width there
             // (the pages' strip has the bottom, as the game watch's tabs do)
             if let line = topLine(date) {
@@ -265,13 +266,13 @@ struct BondFaceView: View {
     }
 
     private var bottomPair: Bool {
-        [FaceSlot.bottomLeft, .bottomRight].contains { settings.reading($0, inGame: link.inGame) != .none }
+        [FaceSlot.bottomLeft, .bottomRight].contains { settings.reading($0, inGame: link.liveGame) != .none }
     }
 
     /// up to three readings side by side, a thin line between each two; a row
     /// wider than the gap between the arcs shrinks whole, never cuts a value
     private func row(_ slots: [FaceSlot], labels: Bool, _ date: Date, width: CGFloat, h: CGFloat) -> some View {
-        let items = slots.compactMap { info(settings.reading($0, inGame: link.inGame), date) }
+        let items = slots.compactMap { info(settings.reading($0, inGame: link.liveGame), date) }
         return HStack(spacing: h * 0.025) {
             ForEach(Array(items.enumerated()), id: \.offset) { i, r in
                 if i > 0 {
@@ -306,7 +307,7 @@ struct BondFaceView: View {
     }
 
     private func topLine(_ date: Date) -> String? {
-        switch settings.line(inGame: link.inGame) {
+        switch settings.line(inGame: link.liveGame) {
         case .none: return nil
         case .event: return events.line.isEmpty ? nil : events.line
         case .date:
@@ -324,7 +325,7 @@ struct BondFaceView: View {
 
     /// what a reading shows now; nothing for a game's reading outside one
     private func info(_ r: Reading, _ date: Date) -> ReadingInfo? {
-        if r.gameOnly && !link.inGame { return nil }
+        if r.gameOnly && !link.liveGame { return nil }
         let s = link.state
         switch r {
         case .none: return nil

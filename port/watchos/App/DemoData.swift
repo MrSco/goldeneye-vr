@@ -2,8 +2,11 @@
 // the pages show a made-up mission instead of standing empty, to look round
 // the app, try a look or a reading, or show it to someone (owner 2026-12-06).
 // A game entering a level takes over at once; leaving it brings the demo back.
-// The guns and controllers are the ones a game last sent this watch (ModelCache):
-// the app carries none of the game's art.
+// Bond's Watch stays the watch (the time, the Move ring, the battery): the demo
+// is on the other pages only (owner 2026-12-06). The guns and controllers are
+// the ones a game sent this watch (ModelCache); with the setting on, a game in
+// a level is asked for each the demo lacks (CompanionLink.nextDemoModel): the
+// app carries none of the game's art.
 import Foundation
 
 enum DemoData {
@@ -35,7 +38,7 @@ enum DemoData {
 
     static let briefing = Briefing(title: "Demo mission", sections: [
         Briefing.Section(name: "demo", text: "No game is in a level: this is the watch's demo data (Settings, Demo data). Start a mission and its own briefing comes here."),
-        Briefing.Section(name: "the pages", text: "Turn the Digital Crown or swipe for GoldenEye's watch pages. The guns are the ones your game last sent this watch."),
+        Briefing.Section(name: "the pages", text: "Turn the Digital Crown or swipe for GoldenEye's watch pages. The guns come from your game: play a level once with Demo data on and it sends each one."),
     ])
 
     /// the mission as the pages show it: the clock, the hand, the watch up or down
@@ -81,6 +84,11 @@ enum ModelCache {
     static func save(_ item: Int, _ data: Data) {
         guard let url = folder?.appendingPathComponent("\(item).model") else { return }
         try? data.write(to: url, options: .atomic)
+    }
+
+    static func has(_ item: Int) -> Bool {
+        guard let url = folder?.appendingPathComponent("\(item).model") else { return false }
+        return FileManager.default.fileExists(atPath: url.path)
     }
 
     static func load(_ item: Int) -> ItemModel? {

@@ -37,6 +37,7 @@ final class CompanionLink: NSObject, ObservableObject {
     private var pressAt = Date.distantPast
     private var wantedModels: [Int] = []          // asked for by the pages, in order
     private var modelAsked = -1, modelAskedAt = Date.distantPast
+    private var demoAsks: [Int: Int] = [:]        // the demo's models asked for of a game (nextDemoModel)
     private var modelParts: [Int: (hash: UInt16, parts: Int, got: [Int: Data])] = [:]
     private var seq: UInt16 = 0
     private var lastHitTap = Date.distantPast
@@ -47,6 +48,8 @@ final class CompanionLink: NSObject, ObservableObject {
     private var heartSentAt = Date.distantPast
     private var musicAskedAt = Date.distantPast
     let music = WatchMusic.shared
+    /// outside a game: the theme played by hand (the speaker on Bond's Watch)
+    @Published private(set) var musicByHand = false
 
     /// a game that has said nothing for 3 s is gone (the phone locked, the game quit)
     var connected: Bool { Date().timeIntervalSince(lastHeard) < 3 }
@@ -102,10 +105,13 @@ final class CompanionLink: NSObject, ObservableObject {
     /// press: so one ask at a time, again after 3 s if it never came, and never within 0.6 s
     /// of a real press (an equip must reach the game before an ask takes its place).
     private func askModel() {
-        guard liveGame, let item = wantedModels.first(where: { models[$0] == nil }) else { return }
+        guard liveGame else { return }
+        let page = wantedModels.first(where: { models[$0] == nil })
+        guard let item = page ?? nextDemoModel() else { return }
         let now = Date()
         guard now.timeIntervalSince(pressAt) > 0.6, now.timeIntervalSince(musicAskedAt) > 1 else { return }
         if modelAsked == item && now.timeIntervalSince(modelAskedAt) < 3 { return }
+        if page == nil { demoAsks[item, default: 0] += 1 }
         modelAsked = item
         modelAskedAt = now
         commandSeq &+= 1
@@ -233,15 +239,36 @@ final class CompanionLink: NSObject, ObservableObject {
     }
 
     // ---- the pause music (WatchMusic) ----
+    //
+    // In a game the game leads: the theme plays while its watch is up, and the
+    // speaker mutes it (kept). Outside one (the demo too: owner 2026-12-06, the
+    // music is not the demo's) the speaker plays and stops it by hand, as a
+    // watch's own feature; never on by itself, and a game coming stops it.
 
-    /// the game's watch is up and the player wants its theme: the speaker button shows (muted or not)
-    var musicWanted: Bool {
-        settings.pauseMusic && inGame && music.hash != 0 &&
-            (state.watchPage != nil || (!state.hasPages && state.paused))
+    /// the setting is on and a game has sent this watch the theme
+    var musicReady: Bool { settings.pauseMusic && music.hash != 0 }
+
+    /// a real game's watch is up (or, from a game without the pages, it is paused)
+    private var gameWatchUp: Bool {
+        liveGame && (state.watchPage != nil || (!state.hasPages && state.paused))
+    }
+
+    /// the speaker button shows: in a game while its watch is up, otherwise whenever the music is here
+    var musicButton: Bool { musicReady && (!liveGame || gameWatchUp) }
+
+    /// the speaker's look: sounding (or would be) or not
+    var musicOn: Bool { liveGame ? !settings.musicMuted : musicByHand }
+
+    /// the speaker: in a game the mute, outside one play and stop
+    func toggleMusic() {
+        if liveGame { settings.musicMuted.toggle() } else { musicByHand.toggle() }
+        updateMusic()
     }
 
     func updateMusic() {
-        music.update(play: musicWanted && !settings.musicMuted)
+        if liveGame && musicByHand { musicByHand = false }   // a game took over: it leads now
+        if !musicReady && musicByHand { musicByHand = false }
+        music.update(play: musicReady && (liveGame ? gameWatchUp && !settings.musicMuted : musicByHand))
     }
 
     /// asked for while the game has another theme than the one kept here (a
@@ -274,7 +301,8 @@ final class CompanionLink: NSObject, ObservableObject {
         } else if settings.demoData && !(connected && state.mode.inGame) {
             demo = true
             demoSeconds = 0
-            demoHand = DemoData.inventory[1]
+            // the PP7, or the first gun this watch has a model of
+            demoHand = DemoData.inventory.first { $0.item > 1 && ModelCache.has($0.item) } ?? DemoData.inventory[1]
             objectives = DemoData.objectives
             inventory = DemoData.inventory
             briefing = DemoData.briefing
@@ -282,6 +310,17 @@ final class CompanionLink: NSObject, ObservableObject {
             wantedModels = []
             showDemo()
         }
+    }
+
+    /// The demo's guns and controller come from a game (the app carries none of
+    /// its art): with Demo data on, a game in a level is asked, when the pages
+    /// want nothing, for each one this watch has no model of yet, three times
+    /// at most (owner 2026-12-06: only the silenced PP7, the one a game had
+    /// shown, drew).
+    private func nextDemoModel() -> Int? {
+        guard settings.demoData else { return nil }
+        let items = DemoData.inventory.map(\.item) + [ControllerModel.joypad]
+        return items.first { $0 > 1 && models[$0] == nil && !ModelCache.has($0) && demoAsks[$0, default: 0] < 3 }
     }
 
     private func showDemo(watchPage: Int?? = nil) {
@@ -305,7 +344,6 @@ final class CompanionLink: NSObject, ObservableObject {
         switch c {
         case .watch:
             showDemo(watchPage: .some(state.watchPage == nil ? 0 : nil))
-            updateMusic()
         case .page: if state.watchPage != nil { showDemo(watchPage: .some(arg)) }
         case .equip:
             if let line = DemoData.inventory.first(where: { $0.id == arg }) { demoHand = line }

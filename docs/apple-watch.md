@@ -119,7 +119,11 @@ dark it is, so a black gun shows and a grey controller isn't blown white.
 GoldenEye's watch theme on the watch's speaker while the game's watch is up
 (or, from a game without the pages, while it is paused). A speaker button
 mutes and unmutes it: the face's status line and the pages' toolbar (in place
-of the gear) show it while the music is wanted. The app carries none of the
+of the gear) show it while the game's watch is up. Outside a game the theme
+is the watch's own, never the demo's (owner 2026-12-06): the speaker by Bond's
+Watch's status line (or Settings' Play the theme) plays and stops it, never
+on by itself, and the toolbar's speaker stops it while it plays; a game in a
+level stops it and leads from then on. The app carries none of the
 game's audio:
 - The game renders the theme (M_WATCH, track 0x18) from the ROM once, on a
   synthesizer, sequence player and heap of its own beside the game's
@@ -305,12 +309,17 @@ it changes.
 **Demo data** (Settings, off unless picked; owner 2026-12-06): with no game
 in a level the pages show a made-up mission in Dam instead of standing
 empty (DemoData.swift): the PP7 in hand, an inventory, objectives, a
-briefing that says it is the demo, and the face's status line "DEMO · ".
-The watch button, page turns, equips and the abort work on it as on a game.
-The guns and controllers are the ones a game last sent this watch (every
-model it gets is kept in Application Support/models): the app carries none
-of the game's art, so a watch that never met a game shows no models. A game
-entering a level takes over at once; leaving it brings the demo back.
+briefing that says it is the demo. Bond's Watch stays the watch (the time,
+the Move ring, the battery; owner 2026-12-06: it is a watch face outside a
+game), so only a real game changes it (`CompanionLink.liveGame`). The
+toolbar's watch button, page turns, equips and the abort work on the demo as
+on a game. The guns and controllers come from a game (every model it sends is
+kept in Application Support/models): the app carries none of the game's art.
+With Demo data on, a game in a level is asked for each demo gun and the N64
+controller the watch has no model of, when the pages want nothing, three
+times each at most (`nextDemoModel`; the game draws an item Bond doesn't
+carry as well, test_companion_model.py). A game entering a level takes over
+at once; leaving it brings the demo back.
 
 Settings: each page on or off, its place (swipe a row), "Only the mode's
 pages" (the game watch's pages in missions, radar and score in multiplayer;
