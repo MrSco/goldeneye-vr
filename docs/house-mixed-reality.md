@@ -913,8 +913,9 @@ The owner's solo Horde in their house showed five things wrong:
 
 1. **The Guardian boundary showed.** A house round now asks the runtime to hide it
    (`XR_META_boundary_visibility`, `vr_boundary_tick`). It does so while passthrough is drawn
-   and lets it back when the round or passthrough ends. A runtime without the extension (the
-   owner's, as of 12-03) keeps the boundary. The headset's own developer setting turns it off.
+   and lets it back when the round or passthrough ends. The runtime offers the extension only
+   to an app whose manifest asks for `com.oculus.permission.BOUNDARY_VISIBILITY`; without it
+   the extension was hidden ("missing uses-permission" in logcat) and the boundary stayed.
    The vendored `openxr.h` predates the extension, so its names are declared in
    `vr_openxr.cpp`.
 2. **A recenter threw the house off the room.** One recenter changes LOCAL and LOCAL_FLOOR,
@@ -928,8 +929,19 @@ The owner's solo Horde in their house showed five things wrong:
    occluders, and a guard walks the stair's ramp, which runs inside them. The mesh's
    triangles on a stair's treads and risers are now left out, and the walk stands in for
    them (`onStairTread`, `meshStair`, `house_occlude_native.c`).
-5. **A fading body stood invisible and hid what was behind it.** Over the room a fading draw
-   writes no depth (`gevrHouseFadeNoDepth`). On a level the fade keeps its depth.
+5. **Things stood invisible and hid what was behind them** (an armor pickup over a guard's
+   legs, a decapitated guard's body). The theme level's fog still reached the room: props and
+   bodies faded out by distance, the smaller the sooner, and a fading draw writes depth for
+   its solid pixels. Over passthrough the faded thing showed the room through it while still
+   hiding what stood behind. A house round now has no fog and no fade at range
+   (`gevrFogDepthColor`, `chrobjFogVisRangeRelated`; `test_house_no_fog`). A fade that is
+   left (a body fading out with Bodies stay off) writes no depth over the room
+   (`gevrHouseFadeNoDepth`).
+6. **Scan now opened Space Setup with no panel in view.** `xrRequestSceneCaptureFB` put the
+   headset into Space Setup's room edit (the blue mesh over passthrough), the game stopped
+   drawing, and nothing the player could press was found; closing it left the headset stuck
+   until a restart. `data/gevr_house_scan.txt` saying `setup` asks for it as the row does,
+   for a headset check.
 
 ## Open questions and risks
 
