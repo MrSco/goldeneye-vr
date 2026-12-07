@@ -21,6 +21,7 @@ struct GevrPausePlayerView {
 };
 struct GevrPauseView {
     bool horde=false,hordeDefeated=false;
+    bool hordeAlone=false;   /* one player in the run (solo Horde): no teammate to revive or wait for */
     /* Horde's setup break (net_core.c netHordeHostStart): the host's START WAVE, which
      * restarts the run when another map is chosen; the first wave it starts */
     bool hordeSetup=false,hordeCanStart=false,hordeRestart=false;
@@ -289,7 +290,8 @@ inline int gevrDrawPauseWindow(const GevrPauseView& model,GevrPauseUi& ui,ImText
         if(model.horde) {
             ImGui::SetCursorPos(ImVec2(18,590));ImGui::TextColored(gold,"%s",model.hordeStats);
             ImGui::SetCursorPos(ImVec2(18,652));
-            ImGui::TextWrapped("%s",model.hordeDefeated?"Everyone is down. The host can retry, or leave to choose another mode.":"Clear every guard to finish the wave. Ammo is supplied between waves. Stay beside a downed teammate to revive them.");
+            ImGui::TextWrapped("%s",model.hordeDefeated?(model.hordeAlone?"You are down: the run is over. Retry Horde starts it again from your first wave; Leave match ends it.":"Everyone is down. The host can retry, or leave to choose another mode.")
+                                   :model.hordeAlone?"Clear every guard to finish the wave. Ammo is supplied between waves.":"Clear every guard to finish the wave. Ammo is supplied between waves. Stay beside a downed teammate to revive them.");
         }
         if(model.coop) {
             ImGui::SetCursorPos(ImVec2(18,206+7));ImGui::TextColored(gold,model.horde?"HORDE":"CO-OP MISSION");
@@ -530,7 +532,8 @@ inline int gevrDrawPauseWindow(const GevrPauseView& model,GevrPauseUi& ui,ImText
     if(!model.lobby) {
         ImGui::SetCursorPos(ImVec2(18,886));
         if(ImGui::Button("Resume",ImVec2(244,52)))action=GEVR_PAUSE_RESUME;
-        if(ui.focusResume){ImGui::SetItemDefaultFocus();ImGui::SetKeyboardFocusHere(-1);ui.focusResume=false;}
+        /* a lost Horde run's window opens on Retry Horde (below) for its host */
+        if(ui.focusResume && !(model.horde && model.host && model.hordeDefeated)){ImGui::SetItemDefaultFocus();ImGui::SetKeyboardFocusHere(-1);ui.focusResume=false;}
     }
     if(!model.coop) {
         ImGui::SetCursorPos(ImVec2(row0,886));
@@ -556,6 +559,7 @@ inline int gevrDrawPauseWindow(const GevrPauseView& model,GevrPauseUi& ui,ImText
         ImGui::SetCursorPos(ImVec2(600,886));
         ImGui::BeginDisabled(!model.hordeDefeated);
         if(ImGui::Button("Retry Horde",ImVec2(330,52)))action=GEVR_PAUSE_HORDE_RETRY;
+        if(model.hordeDefeated && ui.focusResume){ImGui::SetItemDefaultFocus();ImGui::SetKeyboardFocusHere(-1);ui.focusResume=false;}
         ImGui::EndDisabled();
     } else if(model.host) {ImGui::SetCursorPos(ImVec2(600,886));if(ImGui::Button("End mission...",ImVec2(330,52))) {ui.confirmAbort=true;ImGui::OpenPopup("End mission?");}}
     ImGui::SetCursorPos(ImVec2(948,886));ImGui::PushStyleColor(ImGuiCol_Text,bad);

@@ -3519,9 +3519,15 @@ int gevrCoopGoDown(void)
     if (!netCoopActive() || !netSlotIsLocalHuman(me) || !pl) return FALSE;
     pl->bondhealth = COOP_DOWNED_HEALTH;
     if (!gevrCoopDowned(me)) {
+        int others = 0;   /* teammates still up who could come to revive */
+        for (int i = 0; i < 4; i++)
+            if (i != me && netSlotOccupied(i) && !netSlotIsSpectator(i) && g_playerPointers[i]
+                && g_playerPointers[i]->prop && !s_downed[i]) others++;
         coopSetLocalDownedFor(me, true);
         coopShowSlot(me, 1, "YOU ARE DOWN");
-        coopShowSlot(me, 0, "A TEAMMATE BESIDE YOU REVIVES YOU");
+        /* alone (solo Horde, or the last one up): no one comes; the run ends and its pause
+         * window opens (mpmenu.c gevrMpOptionsHordeAutoTick) */
+        if (others > 0) coopShowSlot(me, 0, "A TEAMMATE BESIDE YOU REVIVES YOU");
     }
     return TRUE;
 }

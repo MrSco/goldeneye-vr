@@ -2631,6 +2631,16 @@ static void gevrMpOptionsVoteOpen(s32 slot)
  */
 static unsigned s_setupHordeLoads;   /* the stage load whose setup break owed its openings */
 static s32 s_setupHordeBreak;        /* netHordeSetupBreak seen */
+/*
+ * A lost run (everyone down, net_coop.c netCoopReviveTick -> gevrHordeDefeat): the world
+ * stops (checkGamePaused), so each local player's pause window opens by itself on Retry
+ * Horde (the host's) or Leave match, once per defeat. Owner 2026-12-06: "no obvious way
+ * to restart or do anything to continue... i had to know to open pause menu".
+ */
+extern int gevrHordeDefeated(void);
+extern void vr_log(const char *fmt, ...);
+static s32 s_hordeDefeatSeen;
+static s32 s_hordeDefeatOwed[MAX_PLAYER_COUNT];
 
 static void gevrMpOptionsHordeAutoTick(s32 slot)
 {
@@ -2657,6 +2667,18 @@ static void gevrMpOptionsHordeAutoTick(s32 slot)
     {
         s_setupHordeLoads = netStageLoadCount();
         for (i = 0; i < MAX_PLAYER_COUNT; i++) s_setupOwed[i] = gevrNetSlotIsLocalHuman(i) != 0;
+    }
+    if (gevrHordeDefeated() != s_hordeDefeatSeen)
+    {
+        s_hordeDefeatSeen = gevrHordeDefeated();
+        for (i = 0; i < MAX_PLAYER_COUNT; i++) s_hordeDefeatOwed[i] = s_hordeDefeatSeen && gevrNetSlotIsLocalHuman(i);
+    }
+    if (slot >= 0 && slot < MAX_PLAYER_COUNT && s_hordeDefeatOwed[slot] && g_playerPointers[slot] != NULL)
+    {
+        s_hordeDefeatOwed[slot] = 0;
+        vr_log("horde: defeat: slot %d's pause window opens", (int)slot);
+        gevrMpOptionsOrPause(slot);
+        return;
     }
     if (slot < 0 || slot >= MAX_PLAYER_COUNT || !s_setupOwed[slot]) return;
     pl = g_playerPointers[slot];

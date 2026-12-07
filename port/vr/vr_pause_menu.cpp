@@ -239,6 +239,7 @@ extern "C" void gevrNativePauseRender(void) {
     } else {
     GevrPauseView view;view.horde=netHordeActive()!=0;view.hordeDefeated=gevrHordeDefeated()!=0;view.coop=netCoopActive()!=0;view.host=netIsHost();view.capacity=view.coop?4:netGetMaxPlayers();
     view.canStart=!view.coop&&gevrPauseActionAvailable("START MATCH");
+    view.hordeAlone=view.horde&&(netHordeSoloActive()||netGetHumanPlayerCount()<=1);
     view.soloWarmup=!view.coop&&netGetContenderCount()==1;view.practice=netPracticeActive()!=0;
     view.startRequested=netHostStartRequested()!=0;view.rosterReady=netRoundRosterReady()!=0;
     view.voting=gevrNetConfigGet(CFG_NEXT_ROUND)==NET_NEXT_VOTE;view.warmup=netGetPhase()==NET_PHASE_WARMUP;
