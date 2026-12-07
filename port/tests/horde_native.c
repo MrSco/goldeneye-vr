@@ -180,5 +180,20 @@ int main(void)
     for (uint32_t id=1;id<=3000;id++) { drops+=hordeDropsAmmo(id,0)!=0; assert(hordeDropsAmmo(id,1)); }
     assert(drops>800 && drops<1200);
     puts("PASS: Horde ammo drop rate");
+    /* the house's off-stage way round (rooms joined only through unscanned space): the
+     * nearest way in that is not ruled out, at a run's time, never under 2 s */
+    {
+        const float none[3]={-1.0f,-1.0f,-1.0f}, ways[4]={-1.0f,900.0f,350.0f,1200.0f};
+        const unsigned char unseen[4]={0,0,0,0}, near_seen[4]={0,0,1,0}, all_seen[4]={1,1,1,1};
+        assert(hordeOffstagePick(none,unseen,3)==-1 && hordeOffstagePick(ways,unseen,0)==-1);
+        assert(hordeOffstagePick(ways,unseen,4)==2);
+        assert(hordeOffstagePick(ways,near_seen,4)==1);    /* the nearest no player sees */
+        assert(hordeOffstagePick(ways,all_seen,4)==2);     /* all in sight: the nearest */
+        assert(hordeOffstageTicks(0.0f)==HORDE_OFFSTAGE_MIN_TICKS && hordeOffstageTicks(-5.0f)==HORDE_OFFSTAGE_MIN_TICKS);
+        assert(hordeOffstageTicks(300.0f)==HORDE_OFFSTAGE_MIN_TICKS);   /* 3 m: 1 s, held to 2 s */
+        assert(hordeOffstageTicks(1200.0f)==240);                       /* 12 m at 3 m/s: 4 s */
+        assert(hordeOffstageTicks(1e9f)==3600);                         /* a bad distance: a minute at most */
+    }
+    puts("PASS: the house's off-stage way round picks the nearest open way in, at a run's time");
     return 0;
 }

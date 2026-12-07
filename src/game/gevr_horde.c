@@ -115,6 +115,10 @@ static s32 s_counted[HORDE_GUARD_SLOTS], s_dead_ticks[HORDE_GUARD_SLOTS], s_drop
 static s32 s_last_attacker[HORDE_GUARD_SLOTS], s_last_hitpart[HORDE_GUARD_SLOTS];
 static coord3d s_last_pos[HORDE_GUARD_SLOTS];
 static s32 s_stall_ticks[HORDE_GUARD_SLOTS], s_door_ticks[HORDE_GUARD_SLOTS];
+/* in the house, the room of Bond's each guard last reached (a log line once a room) */
+static s32 s_room[HORDE_GUARD_SLOTS];
+/* the house's off-stage way round: ticks stranded out of sight, and the next route check */
+static s32 s_offstage[HORDE_GUARD_SLOTS], s_route_check[HORDE_GUARD_SLOTS];
 static s32 s_pads[128], s_pad_count, s_body;
 /* where guards come in: the pads above, or in "Your House" its doors out of the scan
  * (gevr_house_setup.c gevrHouseHordePads); s_house: this run is in the house */
@@ -257,7 +261,8 @@ void gevrHordeSetGuardId(ChrRecord *chr,unsigned id)
     s32 slot=chr-g_ChrSlots;
     if (slot<HORDE_GUARD_SLOTS) {
         s_boss[slot]=0;
-        s_id[slot]=id;s_counted[slot]=0;s_dropped[slot]=0;s_dead_ticks[slot]=0;s_stall_ticks[slot]=0;s_door_ticks[slot]=0;
+        s_id[slot]=id;s_counted[slot]=0;s_dropped[slot]=0;s_dead_ticks[slot]=0;s_stall_ticks[slot]=0;s_door_ticks[slot]=0;s_room[slot]=-1;
+        s_offstage[slot]=0;s_route_check[slot]=0;
         s_last_attacker[slot]=-1;s_last_hitpart[slot]=0;
         if (chr->prop) s_last_pos[slot]=chr->prop->pos;
     }
@@ -976,6 +981,12 @@ static void hordeFinalizePads(void)
     PadRecord *start=&g_CurrentSetup.pads[s_start_pad];
     waypoint *from=chrlvStanPathRelated(&start->pos,start->stan);
     for (s32 list=0;list<3;list++) {
+        /* The house's ways in stay, every one: rooms the scan joins only through space it
+         * never read (an unscanned hallway) are walks of their own, and a player walks
+         * between them. A way in not on the start's walk takes guards when a player is on
+         * its walk (hordeSpawnFrom asks each spawn for a way to a player). Owner 2026-12-07:
+         * "enemies only come from the room I started". */
+        if (s_house && list) continue;
         s32 *pads=list==2?s_spawn_in:list?s_spawn:s_pads;
         s32 *n=list==2?&s_spawn_in_count:list?&s_spawn_count:&s_pad_count, count=0;
         for (s32 i=0;i<*n;i++) {
@@ -1141,11 +1152,143 @@ static s32 hordeSpawnFrom(const s32 *spawn,s32 count)
     return FALSE;
 }
 
+/* a way over the pads from one spot to another (Horde's spawn test, as GoldenEye's chase finds it) */
+static s32 hordeRouteBetween(coord3d *from_pos,StandTile *from_stan,coord3d *to_pos,StandTile *to_stan)
+{
+    waypoint *from=chrlvStanPathRelated(from_pos,from_stan), *to=chrlvStanPathRelated(to_pos,to_stan);
+    waypoint *route[MAX_CHRWAYPOINTS];
+    return from && to && (from==to || waypointFindRoute(from,to,route,MAX_CHRWAYPOINTS)>=2);
+}
+
+/* a player on this floor sees the spot: a clear line from where he stands that ends on its tile */
+static s32 hordeHouseSeen(coord3d *pos,StandTile *stan)
+{
+    for (s32 p=0;p<4;p++) if (netLobbySlotConnected(p) && !netPlayerIsSpectator(p)
+        && !gevrCoopDowned(p) && g_playerPointers[p] && g_playerPointers[p]->prop) {
+        PropRecord *them=g_playerPointers[p]->prop;
+        StandTile *tile=them->stan;
+        f32 dy=them->pos.y-pos->y;
+        if (dy*dy>=250.0f*250.0f) continue;   /* another floor */
+        if (tile && stanTestLineUnobstructed(&tile,them->pos.x,them->pos.z,pos->x,pos->z,
+                CDTYPE_OBJS|CDTYPE_DOORS|CDTYPE_PATHBLOCKER|CDTYPE_AIOPAQUE,140,140,0,1) && tile==stan) return TRUE;
+    }
+    return FALSE;
+}
+
+/* a player on this floor stands within reach cm of the spot */
+static s32 hordeHouseNear(coord3d *pos,f32 reach)
+{
+    for (s32 p=0;p<4;p++) if (netLobbySlotConnected(p) && !netPlayerIsSpectator(p)
+        && !gevrCoopDowned(p) && g_playerPointers[p] && g_playerPointers[p]->prop) {
+        PropRecord *them=g_playerPointers[p]->prop;
+        f32 dx=them->pos.x-pos->x,dy=them->pos.y-pos->y,dz=them->pos.z-pos->z;
+        if (dy*dy<250.0f*250.0f && dx*dx+dz*dz<reach*reach) return TRUE;
+    }
+    return FALSE;
+}
+
+/*
+ * Your House: rooms the scan joins only through space it never read (the owner's upstairs
+ * hallway is no Space Setup room; any house's doors to the outside) are separate walks, and
+ * GoldenEye's pads join nothing across them. A guard whose walk does not reach the player he
+ * chases could only stand ("no go!") and wait for him to come back (owner 2026-12-07:
+ * "If I go into another room, they kind of just stand still and wait until I come back").
+ * Out of every player's sight he goes round off stage, as GoldenEye moves the guards nobody
+ * sees (docs/house-mixed-reality.md, "Unscanned space between rooms"): after his straight
+ * way's time at a run he comes in by the way in nearest him that reaches the player and that
+ * no player sees, and chases from there (horde_rules.h hordeOffstagePick).
+ */
+extern void sub_GAME_7F03D058(PropRecord *prop, bool unset);   /* chrai.h */
+extern void setsubroty(Model *model, f32 angle);               /* model.h */
+extern void setsuboffset(Model *objinst, coord3d *offset);
+static void hordeHouseOffstage(s32 slot,s32 ticks)
+{
+    ChrRecord *chr=&g_ChrSlots[slot];
+    if ((s_route_check[slot]-=ticks)>0) return;
+    const s32 elapsed=30-s_route_check[slot];
+    s_route_check[slot]=30;   /* twice a second */
+    s32 target=gevrCoopGuardTarget(chr);
+    PropRecord *bond=target>=0 && target<4 && g_playerPointers[target]?g_playerPointers[target]->prop:NULL;
+    if (!bond || !bond->stan || !chr->prop->stan
+        || hordeRouteBetween(&chr->prop->pos,chr->prop->stan,&bond->pos,bond->stan)) { s_offstage[slot]=0; return; }
+    /* seen, he stays where he is (he goes once nobody sees him) */
+    if (hordeHouseSeen(&chr->prop->pos,chr->prop->stan)) return;
+    s_offstage[slot]+=elapsed;
+    f32 cm[256];
+    u8 seen[256];
+    s32 way[256], n=0;
+    for (s32 list=0;list<2;list++) {
+        const s32 *pads=list?s_spawn_in:s_spawn;
+        const s32 count=list?s_spawn_in_count:s_spawn_count;
+        for (s32 i=0;i<count && n<256;i++) {
+            PadRecord *pad=&g_CurrentSetup.pads[pads[i]];
+            f32 dx=pad->pos.x-chr->prop->pos.x,dy=pad->pos.y-chr->prop->pos.y,dz=pad->pos.z-chr->prop->pos.z;
+            cm[n]=-1.0f;
+            seen[n]=0;
+            way[n]=pads[i];
+            /* a way in as a spawn's: open, by a door if he is a boss, not beside a player, on
+             * the player's walk, and out of sight if one is */
+            if (pad->stan && !gevrHouseSpawnPadShut(pads[i]) && !(s_boss[slot] && gevrHouseWindowPad(pads[i]))
+                && !hordeHouseNear(&pad->pos,250.0f)
+                && hordeRouteBetween(&pad->pos,pad->stan,&bond->pos,bond->stan)) {
+                cm[n]=sqrtf(dx*dx+dy*dy+dz*dz);   /* a floor apart is a stair's way */
+                seen[n]=(u8)hordeHouseSeen(&pad->pos,pad->stan);
+            }
+            n++;
+        }
+    }
+    s32 k=hordeOffstagePick(cm,seen,n);
+    if (k<0 || s_offstage[slot]<hordeOffstageTicks(cm[k])) return;
+    const s32 room=chr->prop->stan->room;
+    coord3d pos;
+    StandTile *stan=NULL;
+    /* the way in first chosen, or the next when guards crowd it (one shooting from a
+     * doorway holds it: docs/house-mixed-reality.md "The only door gets blocked") */
+    for (;k>=0;cm[k]=-1.0f,k=hordeOffstagePick(cm,seen,n)) {
+        PadRecord *pad=&g_CurrentSetup.pads[way[k]];
+        const f32 facing=atan2f(pad->look.x,pad->look.z);
+        s32 moved=FALSE;
+        pos=pad->pos;
+        stan=pad->stan;
+        /* as the AI's teleport to a pad (chrai.c AI_TRYTeleportingChrToPad) */
+        sub_GAME_7F03D058(chr->prop,FALSE);
+        if (chrAdjustPosForSpawn(&pos,&stan,facing,TRUE) && stan) {
+            chr->prop->pos=pos;
+            chr->prop->stan=stan;
+            chr->chrflags|=CHRFLAG_INIT;
+            setsubroty(chr->model,facing);
+            setsuboffset(chr->model,&pos);
+            chrDetectRooms(chr);
+            moved=TRUE;
+        }
+        sub_GAME_7F03D058(chr->prop,TRUE);
+        if (moved) break;
+    }
+    if (k<0) return;   /* every way in is crowded: again in half a second */
+    /* a fresh chase from the way in, through the game's own stand (hordeRecoverGuard) */
+    chrlvMergeKneelToStand(chr,16.0f);
+    chr->ailist=ailistFindById(GAILIST_GEVR_HORDE_CHASE);chr->aioffset=0;
+    s_offstage[slot]=0;s_stall_ticks[slot]=0;s_last_pos[slot]=pos;
+    gevrHouseGuardCameIn(way[k]);   /* a window's glass breaks as he climbs in */
+    sysLogPrintf(LOG_NOTE,"horde: guard %u goes round off stage from room %d: in at pad %d (room %d), %.1f m off, to Bond in room %d",
+        s_id[slot],room,way[k],(s32)stan->room,cm[k]*0.01f,(s32)bond->stan->room);
+}
+
 static void hordeRecoverGuard(s32 slot,s32 ticks)
 {
     ChrRecord *chr=&g_ChrSlots[slot];
     coord3d *pos=&chr->prop->pos, *last=&s_last_pos[slot];
     f32 dx=pos->x-last->x,dy=pos->y-last->y,dz=pos->z-last->z;
+    /* in the house, a guard reaching the room Bond is in, once a room (the evidence that
+     * guards follow him from room to room: test_house_rooms, the owner's headset logs) */
+    if (s_house && chr->prop->stan) {
+        s32 target=gevrCoopGuardTarget(chr);
+        PropRecord *bond=target>=0 && target<4 && g_playerPointers[target]?g_playerPointers[target]->prop:NULL;
+        if (bond && bond->stan && bond->stan->room==chr->prop->stan->room && (s32)bond->stan->room!=s_room[slot]) {
+            s_room[slot]=bond->stan->room;
+            sysLogPrintf(LOG_NOTE,"horde: guard %u reaches Bond's room %d",s_id[slot],s_room[slot]);
+        }
+    }
     if ((s_door_ticks[slot]-=ticks)<=0) {
         s_door_ticks[slot]=60;
         s32 target=gevrCoopGuardTarget(chr);
@@ -1423,6 +1566,7 @@ void gevrHordeTick(int ticks)
                 hordeEnemyKilled(&s_state,chr->model!=NULL,(unsigned)s_last_attacker[i],s_last_hitpart[i]==HIT_HEAD);
             }
             if (!dead && chr->prop) hordeRecoverGuard(i,ticks);
+            if (!dead && chr->prop && s_house && !(chr->hidden & CHRHIDDEN_REMOVE)) hordeHouseOffstage(i,ticks);
             if (dead && chr->model) {
                 hordeDropAmmo(i);
                 s_dead_ticks[i]+=ticks;

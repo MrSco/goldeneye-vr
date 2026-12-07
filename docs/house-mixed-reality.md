@@ -275,8 +275,9 @@ room connections. `RoomPropListBlockIndices` must be sized to `MAXROOMCOUNT`.
 
 **Unscanned space between rooms** (the owner's upstairs hallway is not a Space Setup
 room) is handled the way GoldenEye handles unseen guards:
-- doors into unscanned space are linked by off-stage waypoint links, and guards
-  cross them only by "magic" travel, out of sight;
+- a guard whose pads don't reach Bond goes round off stage, out of sight, and comes in
+  by a way in on Bond's walk (built 2026-12-07 in Horde, not as waypoint links: see
+  "Guards follow Bond from room to room" below);
 - the same doors are where guards come in out of sight.
 
 The scan screen asks for hallways to be scanned as rooms, for guards walking in
@@ -952,6 +953,54 @@ The owner's solo Horde in their house showed five things wrong:
    drawing, and nothing the player could press was found; closing it left the headset stuck
    until a restart. `data/gevr_house_scan.txt` saying `setup` asks for it as the row does,
    for a headset check.
+7. **Guards stayed in the room he started in** ("enemies only come from the room I started.
+   They don't come to other rooms. If I go into another room, they kind of just stand still
+   and wait until I come back"). See the next section.
+
+### Guards follow Bond from room to room (2026-12-07)
+
+The scan's separate walks kept the guards in the start room (`gevr_horde.c`).
+
+**Rooms joined only through unscanned space are separate walks.** The owner's upstairs rooms
+join through a hallway that is not a Space Setup room, and the downstairs stairwell overlaps
+its room without linking. Where the scan has no floor between two rooms, the pads have no link,
+so the rooms are separate walks (the owner's scan: 5). Two things followed:
+- Horde kept only the spawn pads on the start's walk (`hordeFinalizePads`). With Bond in a
+  room on another walk, no spawn pad reached him ("no route"), so no guard came.
+- A guard on another walk had no way to Bond. The chase list's `TRYRunToBond` fails
+  ("no go!"), so he stood until Bond came back, or until the stall check removed him (18 s).
+
+Now:
+- In the house every way in stays a spawn pad. `hordeSpawnFrom` already asks each spawn for
+  a way to a player, so guards come in on the walk the player is on.
+- `hordeHouseOffstage` checks each guard twice a second. If his pads don't reach the player
+  he chases and no player sees him, he goes round off stage, as GoldenEye moves the guards
+  nobody sees. After his straight way's time at a run (3 m/s, never under 2 s), he comes in
+  at the nearest way in on the player's walk. Ways in that are shut, too near a player
+  (2.5 m), or a window for a boss are skipped, and one no player sees comes first
+  (`horde_rules.h` `hordeOffstagePick`). A way in that guards crowd is passed over for the
+  next. The move is the AI's teleport to a pad (`AI_TRYTeleportingChrToPad`). A guard who
+  climbs in by a window breaks its glass. Log: `horde: guard N goes round off stage from
+  room R: in at pad P (room S), D m off, to Bond in room S`.
+
+**Log:** `horde: guard N reaches Bond's room R`, once per room Bond is in.
+
+**Tests:**
+- `test_house_rooms`: two Horde rounds on the hidden PC build. In each, Bond starts in the
+  living room and is then warped into the kitchen.
+  - The fixture (the rooms joined by a door): most guards walk in through the door, and
+    none goes off stage.
+  - The fixture with that door replaced by a door out of the kitchen: every way in stays a
+    spawn pad, and every guard comes into the kitchen within 15 s by going round off stage
+    (2 s on the PC). Before the fix, none came and spawns failed with "no route".
+- `horde_native` covers the way-in pick and the timing.
+- The owner's 2026-12-03 scan on the PC: Bond warped from the downstairs room into an
+  upstairs room on another walk. All six guards came in within 2 s, at three of that room's
+  doorway pads.
+
+**Not checked on the headset.** There, Bond is the head (`gevrHouseHeadSeat`). Stepping off
+the scan (into the unscanned hallway) keeps his last tile, so the guards keep chasing him into
+the room he left until he steps onto another room's floor.
 
 ## Open questions and risks
 

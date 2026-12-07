@@ -417,6 +417,31 @@ static inline void hordePlayerStatus(const HordeState *s, unsigned slot, char *t
                  s->remaining + s->alive, pts);
     } else snprintf(text, size, "WAVE %u IN %u - %u PTS", s->wave == UINT32_MAX ? s->wave : s->wave + 1, (s->timer + 59) / 60, pts);
 }
+/*
+ * Your House (docs/house-mixed-reality.md): rooms the scan joins only through space it never
+ * read (an unscanned hallway, the outside) are separate walks, and no pad links them. A guard
+ * whose walk does not reach the player he chases goes round off stage, out of every player's
+ * sight, as GoldenEye moves the guards nobody sees: he takes his straight way's time at a run
+ * (never under 2 s) and comes in by the way in nearest him that reaches the player.
+ */
+#define HORDE_OFFSTAGE_CM_PER_SEC 300.0f
+#define HORDE_OFFSTAGE_MIN_TICKS 120
+static inline int hordeOffstageTicks(float cm) {
+    float ticks = cm > 0.0f ? cm * 60.0f / HORDE_OFFSTAGE_CM_PER_SEC : 0.0f;
+    if (ticks > 60.0f * 60.0f) ticks = 60.0f * 60.0f;
+    return ticks < (float)HORDE_OFFSTAGE_MIN_TICKS ? HORDE_OFFSTAGE_MIN_TICKS : (int)ticks;
+}
+/* the way in he comes back by: of the candidates, each its distance from him in cm or below 0
+ * when ruled out (shut, beside a player, no way to the player), the nearest no player sees;
+ * when a player sees them all (a small room: its door, its window), the nearest, as Horde's
+ * spawns come in at a door in view when no other is left. -1 none */
+static inline int hordeOffstagePick(const float *cm, const unsigned char *seen, int count) {
+    int best = -1;
+    for (int i = 0; i < count; i++)
+        if (cm[i] >= 0.0f && (best < 0 || (seen[best] && !seen[i]) || (seen[best] == seen[i] && cm[i] < cm[best])))
+            best = i;
+    return best;
+}
 static inline void hordeStatus(const HordeState *s, char *text, unsigned size) {
     hordePlayerStatus(s, 0, text, size);
 }

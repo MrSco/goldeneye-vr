@@ -43,6 +43,12 @@ s32 gevrHouseHordePads(s32 *floorPads,s32 maxFloor,s32 *spawnPads,s32 maxSpawn,s
 void gevrHouseGuardCameIn(s32 pad) {(void)pad;}
 s32 gevrHouseWindowPad(s32 pad) {(void)pad;return 0;}
 s32 gevrHouseSpawnPadShut(s32 pad) {(void)pad;return 0;}
+/* the house's off-stage way round (gevr_horde.c hordeHouseOffstage): house rounds only */
+void sub_GAME_7F03D058(PropRecord *p,bool unset) {(void)p;(void)unset;assert(0);}
+bool chrAdjustPosForSpawn(coord3d *pos,StandTile **stan,f32 facing,bool b) {(void)pos;(void)stan;(void)facing;(void)b;assert(0);return 0;}
+void setsubroty(Model *m,f32 angle) {(void)m;(void)angle;assert(0);}
+void setsuboffset(Model *m,coord3d *pos) {(void)m;(void)pos;assert(0);}
+void chrDetectRooms(ChrRecord *chr) {(void)chr;assert(0);}
 /* the house's stations (gevr_house_station.c, step 6): no house here */
 s32 gevrHouseHordeStations(s32 startPad,s32 *box,s32 boxCount,s32 *wall,s32 wallCount)
 {(void)startPad;(void)box;(void)boxCount;(void)wall;(void)wallCount;return 0;}
