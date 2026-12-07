@@ -99,6 +99,10 @@ first-page row), guards on the radar in PvE (teammates' colour still open), and
 Horde buying and ammo crates in Your House (a standing player was out of every
 station's reach: its pads lie on the floor; the nearest station; crates no
 longer refused for furniture; all logged, docs/horde-mode.md).
+Hosting on Linux failed ("Failed to create ENet host on port 27007") when
+another program held the port (a dedicated server on the same computer):
+a host now takes the first free port from 27050, logs why, and its LAN
+beacon names that port (443f2008, test_host_port_busy).
 The lobby service needs goldeneyevr.com branch t3/lobby-spectators-scenario
 deployed at release. Next: the owner's test of the whole batch.
 
