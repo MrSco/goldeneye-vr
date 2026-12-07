@@ -77,6 +77,9 @@
     <!-- the spatial entity extensions (XR_FB_spatial_entity, _query, _container, XR_FB_scene)
          are hidden without it, and with them Space Setup's room and its scanned mesh -->
     <uses-permission android:name="com.oculus.permission.USE_ANCHOR_API" />
+    <!-- XR_META_boundary_visibility is hidden without it: a Your House round turns the boundary
+         off while passthrough shows (vr_openxr.cpp vr_boundary_tick; owner, 2026-12-07) -->
+    <uses-permission android:name="com.oculus.permission.BOUNDARY_VISIBILITY" />
 
     <!-- Queries block for OpenXR runtime broker -->
     <queries>
