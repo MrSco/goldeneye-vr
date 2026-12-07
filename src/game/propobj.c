@@ -14858,7 +14858,15 @@ f32 chrobjFogVisRangeRelated(PropRecord *prop, f32 size)
      * or props by overhead camera depth. */
     {
         extern int vr_mr_diorama_active(void);
+        extern int gevrHouseRoundLive(void);   /* gevr_house_level.c */
         if (vr_mr_diorama_active())
+        {
+            return 1.0f;
+        }
+        /* Your House: no fade at range in the real room. Over passthrough a fading draw shows
+         * the room through it while its solid pixels still write depth: a pickup or a body
+         * across the room stood invisible and hid what was behind it (owner, 2026-12-07) */
+        if (gevrHouseRoundLive())
         {
             return 1.0f;
         }
