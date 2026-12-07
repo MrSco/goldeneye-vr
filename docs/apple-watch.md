@@ -262,7 +262,12 @@ press opens Settings.
   (developer.apple.com/forums/thread/858061). If review objects, delete that
   one line and the clock comes back over the top line.
 - **Radar** (multiplayer): the other players round you, in the game's own
-  radar colours (radar.c `gevrPauseLocalRadar`).
+  radar colours (radar.c `gevrPauseLocalRadar`; in GoldenEye's own offline
+  split screen `gevrPlayerRadar(slot, 0)`, the seated players only).
+
+**Split screen and couch co-op:** the watch is player 1's: its arcs,
+weapons, score, radar and pause. Another player's own watch or pause doesn't
+reach it.
 - **Mission status** (missions; the game watch's first page): the mission and
   its difficulty, COMPLETE or INCOMPLETE (`objectiveIsAllComplete`, small,
   on the clock's line), the mission clock, and ABORT, which asks CONFIRM or
@@ -450,7 +455,24 @@ profile for each of the two new ids. Those are for the release scripts.
   page) and the next press playing on; a death (DEAD, deaths and the death
   event up, no radar while dead). The round's first START is its "press
   START" (pressstart), the watch's press too: the test passes it first.
-  Online co-op, spectating and a local split screen are not run yet.
+- port/tests/test_companion_spectate.py (2026-12-07): Practice with Watch
+  bots (PracticeCheats 512): mode spectate, the map's name, nothing of a
+  player's (no radar, blips, hand, health or inventory), and still a
+  spectator after the Action Button's press.
+- port/tests/test_companion_coop.py (2026-12-07): couch co-op of two in Dam
+  (the online co-op party on loopback): mode co-op with the mission and
+  difficulty the game logs, the objectives' texts, a briefing, the clock;
+  player 2's own watch never reaches the Apple Watch; the Action Button
+  raises player 1's watch, a page turn from the watch turns it, the next
+  press lowers it; the PP7's model; the host's abort ends the mission.
+- port/tests/test_companion_split.py (2026-12-07): GoldenEye's own versus
+  (Local Multiplayer, two virtual pads, Temple): mode multiplayer, the radar
+  with player 2 on it and the empty seats off it (it had no radar before:
+  radar.c's view needed a session), the clock left, player 2's pause not the
+  watch's, the Action Button pausing player 1, the KF7's model. The radar's
+  offline rules are also in pause_radar_native.cpp (test_pause_ui.py).
+- Shared by the play tests of the modes: port/tests/companion_rig.py (the
+  phone and the watch on the relay, live pad presses through gevr_script.txt).
 - Simulators (2026-12-06): demo data on the Ultra (the face, every page, the
   watch raised with a timed `GEVR_WATCH_DO` "watch" press); with Pause music
   on and the test's watch-music.bin in the app's Application Support, the
