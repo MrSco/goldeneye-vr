@@ -39,6 +39,9 @@
 #define MR_LOGI(...) do { fprintf(stderr, "[MR] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
 #define MR_LOGE(...) do { fprintf(stderr, "[MR ERR] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
 #endif
+/* a GL without GL_OVR_multiview2 draws each eye in its own pass: the Diorama's two-view shader
+ * and draws go through the emulation as the game's do (report f9350c94, 2026-12-07) */
+#include "../fast3d/gevr_mv_emu.h"
 #else
 #define MR_LOGI(...) ((void)0)
 #define MR_LOGE(...) ((void)0)

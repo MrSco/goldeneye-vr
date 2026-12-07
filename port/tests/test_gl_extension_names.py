@@ -13,6 +13,9 @@ multiview, its first shader failed ("'GL_OVR_multiview2' is not supported", a fa
   c. the class: no strstr over an extension list looks for a name that is the start of
      another GL name the code uses (it would match the longer one); the guard catches
      the old check
+  d. every file with a two-view shader includes the emulation (gevr_mv_emu.h), so on such a
+     GL its shaders and draws run per eye: vr_mr.cpp's Diorama shader did not (report
+     f9350c94, 2026-12-07, a PC VR GPU without GL_OVR_multiview2)
 """
 from pathlib import Path
 import re
@@ -138,10 +141,19 @@ def check_class():
     print("c. no extension search in port/ matches a longer extension's name")
 
 
+def check_emulated():
+    missing = [rel for rel, src in port_files()
+               if re.search(r"#extension\s+GL_OVR_multiview2\s*:\s*require", src) and "gevr_mv_emu.h" not in src
+               and not rel.startswith("port/fast3d/gevr_mv_emu")]
+    assert not missing, "two-view shaders outside the emulation:\n  " + "\n  ".join(missing)
+    print("d. every file with a two-view shader goes through the multiview emulation")
+
+
 def main():
     run_check()
     check_shaders()
     check_class()
+    check_emulated()
 
 
 if __name__ == "__main__":
