@@ -13,6 +13,8 @@ final class ItemModel {
     /// how far it reaches up and down from the middle of its height (midY), and
     /// out from the axis it turns about
     private let reachY: Float, midY: Float, reachOut: Float
+    /// how far it reaches along x either way: toward the camera when held side on
+    private let sideThickness: Float
 
     init?(_ data: Data) {
         let d = [UInt8](data)
@@ -89,6 +91,7 @@ final class ItemModel {
         midY = ((ys.max() ?? 0) + (ys.min() ?? 0)) / 2
         reachY = max(0.05, ((ys.max() ?? 1) - (ys.min() ?? -1)) / 2)
         reachOut = max(0.05, positions.map { ($0.x * $0.x + $0.z * $0.z).squareRoot() }.max() ?? 1)
+        sideThickness = max(0.02, positions.map { abs($0.x) }.max() ?? 0.1)
         let colourData = colours.withUnsafeBufferPointer { Data(buffer: $0) }
         let colourSource = SCNGeometrySource(data: colourData, semantic: .color, vectorCount: positions.count,
                                              usesFloatComponents: true, componentsPerVector: 4, bytesPerComponent: 4,
@@ -141,8 +144,10 @@ final class ItemModel {
 
     /// a scene of its own for each view, the geometry shared: side on, turning
     /// about y as the game's watch turns it, as big as the view (width / height
-    /// aspect) lets it be at every turn
-    func makeScene(aspect: CGFloat) -> (scene: SCNScene, camera: SCNNode) {
+    /// aspect) lets it be at every turn. Still: the mission status page's side
+    /// shot, held (options.c draw_current_hand_item_and_ammo: the camera on the
+    /// item's +x, so a gun's barrel points left and its grip right)
+    func makeScene(aspect: CGFloat, still: Bool = false) -> (scene: SCNScene, camera: SCNNode) {
         let scene = SCNScene()
         let hologram = BondPalette.gameWatch
         scene.background.contents = hologram ? UIColor(BondPalette.screen) : UIColor.black   // SceneView draws opaque
@@ -150,43 +155,52 @@ final class ItemModel {
         let model = SCNNode(geometry: hologram ? ItemModel.hologram(geometry) : geometry)
         // a gun's barrel across the screen at first; a controller face on, as the game's page has it
         let controller = item == ControllerModel.touch || item == ControllerModel.joypad
-        model.eulerAngles.y = controller ? 0 : .pi / 2
+        model.eulerAngles.y = controller ? 0 : still ? -.pi / 2 : .pi / 2
         model.position.y = -midY          // its height about the middle of the view
         turn.addChildNode(model)
-        turn.runAction(.repeatForever(.rotateBy(x: 0, y: .pi * 2, z: 0, duration: 7)))
+        if !still { turn.runAction(.repeatForever(.rotateBy(x: 0, y: .pi * 2, z: 0, duration: 7))) }
         scene.rootNode.addChildNode(turn)
         let camera = SCNNode()
         camera.camera = SCNCamera()
         camera.camera?.fieldOfView = 30
         camera.camera?.projectionDirection = .vertical
         camera.camera?.zNear = 0.05
-        fit(camera, aspect: aspect)
+        fit(camera, aspect: aspect, still: still)
         scene.rootNode.addChildNode(camera)
         return (scene, camera)
     }
 
     /// the camera back as far as the view's shape needs; again whenever the
     /// view changes size (a sheet lays out small while it slides in)
-    func fit(_ camera: SCNNode, aspect: CGFloat) {
+    func fit(_ camera: SCNNode, aspect: CGFloat, still: Bool = false) {
         let t = tan(Float(camera.camera?.fieldOfView ?? 30) / 2 * .pi / 180)
-        // the part turned toward the camera is reachOut nearer than the axis
-        let distance = max(reachOut * 1.08 / (t * Float(max(aspect, 0.3))), reachY * 1.1 / t) + reachOut
-        camera.position = SCNVector3(0, distance * 0.05, distance)
+        // the part turned toward the camera is reachOut nearer than the axis;
+        // held side on, only the item's thickness (its x, turned to face us) is
+        let toward = still ? sideThickness : reachOut
+        let distance = max(reachOut * 1.08 / (t * Float(max(aspect, 0.3))), reachY * 1.1 / t) + toward
+        camera.position = SCNVector3(0, still ? 0 : distance * 0.05, distance)   // still: straight from the side
         camera.look(at: SCNVector3(0, 0, 0))
     }
 }
 
-/// An item's model turning, or nothing until it has come (the page asks for it)
+/// An item's model turning, or nothing until it has come (the page asks for
+/// it). Still: held side on and see-through, as the mission status page shows
+/// the gun in hand.
 struct ItemModelView: View {
     @EnvironmentObject var link: CompanionLink
     let item: Int
+    var still = false
 
     var body: some View {
         Group {
             if let model = link.models[item] {
                 GeometryReader { g in
-                    ItemModelScene(model: model, aspect: g.size.height > 0 ? g.size.width / g.size.height : 1)
+                    ItemModelScene(model: model, aspect: g.size.height > 0 ? g.size.width / g.size.height : 1, still: still)
                 }
+                // the scene is drawn opaque on the page's own background, so the
+                // whole view faded is the model see-through: only its front faces,
+                // no muddle of the inner ones (the game's page shows the watch through it)
+                .opacity(still ? 0.7 : 1)
                 .id(item)
             } else {
                 Color.clear
@@ -200,6 +214,7 @@ struct ItemModelView: View {
 private struct ItemModelScene: View {
     let model: ItemModel
     let aspect: CGFloat
+    var still = false
     @State private var made: (scene: SCNScene, camera: SCNNode)?
 
     var body: some View {
@@ -210,7 +225,7 @@ private struct ItemModelScene: View {
                 Color.clear
             }
         }
-        .onAppear { if made == nil { made = model.makeScene(aspect: aspect) } }
-        .onChange(of: aspect) { _, now in if let made { model.fit(made.camera, aspect: now) } }
+        .onAppear { if made == nil { made = model.makeScene(aspect: aspect, still: still) } }
+        .onChange(of: aspect) { _, now in if let made { model.fit(made.camera, aspect: now, still: still) } }
     }
 }

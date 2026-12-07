@@ -264,15 +264,19 @@ press opens Settings.
 - **Radar** (multiplayer): the other players round you, in the game's own
   radar colours (radar.c `gevrPauseLocalRadar`; in GoldenEye's own offline
   split screen `gevrPlayerRadar(slot, 0)`, the seated players only).
-
-**Split screen and couch co-op:** the watch is player 1's: its arcs,
-weapons, score, radar and pause. Another player's own watch or pause doesn't
-reach it.
+- **Split screen and couch co-op** (every page): the watch is player 1's:
+  its arcs, weapons, score, radar and pause. Another player's own watch or
+  pause doesn't reach it.
 - **Mission status** (missions; the game watch's first page): the mission and
   its difficulty, COMPLETE or INCOMPLETE (`objectiveIsAllComplete`, small,
   on the clock's line), the mission clock, and ABORT, which asks CONFIRM or
-  CANCEL as the game does; under it the gun in hand turning, as the game's
-  own page shows it (owner, 2026-12-06).
+  CANCEL as the game does. Under it the gun in hand as the game's own page
+  shows it (options.c `draw_current_hand_item_and_ammo`; owner, 2026-12-07):
+  still, side on from the item's +x (a gun's barrel left, its grip right),
+  and see-through (the scene, opaque on the page's background, drawn at 70%,
+  so only its front faces show). Just under the gun, its name and the
+  magazine / reserve (`gunDrawWatchAmmoDisplay`: the reserve alone for a
+  weapon without magazines).
 - **Weapons & gadgets** (the game watch's second page; every mode but
   spectating): each hand's weapon and its ammo as the HUD counter shows it
   (gunfire.c `generate_ammo_total_microcode`'s rules), and the magazine's bar.

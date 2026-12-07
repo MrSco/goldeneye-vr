@@ -155,9 +155,14 @@ struct StatusPage: View {
                 }
                 // as the game's page: ABORT, then CONFIRM or CANCEL
                 PageButton(title: "Abort", symbol: "xmark.octagon", tint: BondPalette.health) { confirming = true }
-                // the gun in hand turning, as GoldenEye's own watch shows it
+                // the gun in hand as GoldenEye's own status page shows it: still,
+                // side on and see-through, its name and ammo just under it
+                // (options.c draw_current_hand_item_and_ammo; owner 2026-12-07)
                 if let item = s.handItems.first, item > 1 {
-                    ItemModelView(item: item).frame(height: 56)
+                    ItemModelView(item: item, still: true).frame(height: 52)
+                }
+                if let hand = s.hands.first, !hand.weapon.isEmpty {
+                    HandLine(hand: hand)
                 }
             }
             .confirmationDialog("Abort the mission?", isPresented: $confirming, titleVisibility: .visible) {
@@ -176,6 +181,38 @@ struct StatusPage: View {
         let level = ["AGENT", "SECRET AGENT", "00 AGENT", "007"]
         return ([s.stageName.uppercased()] + (s.difficulty < level.count ? [level[s.difficulty]] : []))
             .filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+/// The mission status page's line under the gun: its name, then the magazine
+/// and the reserve, as the game's page has them (gunDrawWatchAmmoDisplay: the
+/// reserve alone for a weapon without magazines, nothing for one without ammo)
+private struct HandLine: View {
+    let hand: Hand
+
+    var body: some View {
+        HStack(alignment: .lastTextBaseline, spacing: 8) {
+            Text(hand.weapon.uppercased())
+                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                .foregroundStyle(BondPalette.lcd)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .layoutPriority(1)
+            if hand.magazine != nil || hand.spare != nil {
+                HStack(alignment: .lastTextBaseline, spacing: 3) {
+                    if let m = hand.magazine {
+                        Text("\(m)").foregroundStyle(m == 0 ? BondPalette.health : BondPalette.lcd)
+                        Text("/").foregroundStyle(BondPalette.dim)
+                    }
+                    if let r = hand.spare {
+                        Text("\(r)").foregroundStyle(BondPalette.lcd)
+                    }
+                }
+                .font(.system(size: 13, weight: .heavy, design: .monospaced))
+                .lineLimit(1)
+                .fixedSize()
+            }
+        }
     }
 }
 
