@@ -1,11 +1,14 @@
 """The Multiplayer folder's list pages, level grid and solo Horde (owner 2026-12-06: "see them
-all at once and choose"; "play horde mode MR solo first and foremost"), played on the hidden PC
-build with a player's pad (src/game/gevr_online.c ONLINE_CHOICES, ONLINE_LEVELS, ONLINE_HORDE):
+all at once and choose"; "play horde mode MR solo first and foremost"; 2026-12-07: "I like how we
+used to have the horde mode in multiplayer, not a separate option"), played on the hidden PC
+build with a player's pad (src/game/gevr_online.c ONLINE_CHOICES, ONLINE_LEVELS, Practice's Mode):
 
-  a. Multiplayer's first page has a fourth row, Horde: its page, Start Wave stepped to 3, A on
-     Level opens the photo grid (front.c frontStageSelect*), right and A pick the next map,
-     START plays it alone on this machine (net_core.c netHordeSoloHost): the run loads on that
-     map at wave 3, and nothing is hosted for others (no lobby service, no LAN beacon);
+  a. Multiplayer's first page has GE32's three rows, no Horde of its own; Practice's Mode (its
+     first row) opens a list of two, Horde chosen: Practice's page turns to Horde's rows, Start
+     Wave stepped to 3, A on Level opens the photo grid (front.c frontStageSelect*), right and A
+     pick the next map, START plays it alone on this machine (net_core.c netHordeSoloHost): the
+     run loads on that map at wave 3, and nothing is hosted for others (no lobby service, no LAN
+     beacon);
   b. Practice: A on Scenario opens its list, down and A choose the second; A on Level opens
      the grid and a map is picked; A on Music opens its list, the third chosen; START plays the
      scenario and map chosen, the music saved;
@@ -14,7 +17,7 @@ build with a player's pad (src/game/gevr_online.c ONLINE_CHOICES, ONLINE_LEVELS,
   d. with a room scan (--house, the fixture house; the safety notice read): Horde's grid has
      Your House first, and picking it plays the run in the house (the theme map kept);
   e. a solo Horde left (the setup break's pause window, Leave match..., Leave): the new run
-     opens Horde's page again;
+     opens Practice again, still on Horde;
   f. Your House picked before the safety notice was read: the notice asks, its I understand
      turns the house on, and START plays the house.
 
@@ -47,29 +50,34 @@ def point(at, y):
     return [f'{at} mouse 300 {y}', f'{at + 300} mouse 301 {y + 1}', f'{at + 800} pad a 100']
 
 
-# the first page's fourth row, Horde, by the pad (a d-pad press ends the pointer's hold)
-TO_HORDE = TO_MULTIPLAYER + pads(19000, 'dpdown', 'dpdown', 'dpdown', 'a')
-# a. Horde's page: Start Wave (its second row) right twice; up to Level, A, the grid: right, A; START
-HORDE = TO_MULTIPLAYER + ['18500 shot first'] + pads(19000, 'dpdown', 'dpdown', 'dpdown', 'a') + [
-    '21500 shot horde'] + pads(22000, 'dpdown', 'dpright', 'dpright', 'dpup', 'a') + [
-    '25000 shot grid'] + pads(25500, 'dpright', 'a') + ['27500 shot horde_picked', '28500 pad start 100', '70000 quit']
-# b. Practice's rows by the pointer (a sub-page's places, test_online_folder.py ROW: 0x14 apart
-# from 387 thousandths), A on each: Scenario (first), the list's second; Level (second), the
-# grid's next by the pad; Music (seventh, the Weapons set not Custom), the list's third; START
+# a sub-page's rows by the pointer (test_online_folder.py ROW: 0x14 apart from 387 thousandths)
 ROWS = [387 + 61 * k for k in range(8)]
-PRACTICE = (TO_PRACTICE + point(21000, ROWS[0]) + ['22500 shot scenarios'] + point(23000, ROWS[1])
-            + point(24500, ROWS[1] - 1) + ['26500 shot practice_grid'] + pads(27000, 'dpright', 'a')
-            + point(29000, ROWS[6]) + ['30500 shot music'] + point(31500, ROWS[2])
+# Practice on Horde (PracticeMode=2 in the ini): its rows Mode, Level, Start Wave
+TO_HORDE = TO_PRACTICE
+HORDE_INI = '[VR]\nFrameRate=60\nHordeStage=34\nHordeHouse=0\nPracticeMode=2\n'
+# a. Practice's Mode (its first row), A: the list's second, Horde; Start Wave (now the third)
+# right twice; Level (the second), A, the grid: right, A; START
+HORDE = TO_PRACTICE + point(21000, ROWS[0]) + [
+    '22500 shot modes'] + point(23000, ROWS[1]) + ['24500 shot horde', f'25000 mouse 300 {ROWS[2]}', f'25300 mouse 301 {ROWS[2] + 1}'] + pads(
+    26000, 'dpright', 'dpright') + point(27500, ROWS[1]) + ['29000 shot grid'] + pads(29500, 'dpright', 'a') + [
+    '31500 shot horde_picked', '32500 pad start 100', '74000 quit']
+# b. Practice's rows by the pointer, A on each: Scenario (second, under Mode), the list's second;
+# Level (third), the grid's next by the pad; Music (eighth, the Weapons set not Custom), the
+# list's third; START
+PRACTICE = (TO_PRACTICE + point(21000, ROWS[1]) + ['22500 shot scenarios'] + point(23000, ROWS[1])
+            + point(24500, ROWS[2]) + ['26500 shot practice_grid'] + pads(27000, 'dpright', 'a')
+            + point(29000, ROWS[7]) + ['30500 shot music'] + point(31500, ROWS[2])
             + ['33500 shot practice_done', '34500 pad start 100', '45000 quit'])
 # c. Online's second row Host a Game; Mode (its first): A, down twice, A; Level: down, A; B
 HOST = (TO_FOLDER + pads(21000, 'dpdown', 'a') + pads(22500, 'a') + ['23500 shot modes']
         + pads(24000, 'dpdown', 'dpdown', 'a') + ['26000 shot host_horde'] + pads(26500, 'dpdown', 'a')
         + ['28000 shot host_grid'] + pads(28500, 'b') + ['30000 shot host_back', '31000 quit'])
-# d. Horde's page, A on Level; the grid up and left to its first tile, Your House; A; START
-TO_HOUSE_TILE = TO_HORDE + pads(21500, 'a') + ['22500 shot house_grid'] + pads(
+# d. Practice on Horde, A on Level (the second row); the grid up and left to its first tile,
+# Your House; A; START
+TO_HOUSE_TILE = TO_HORDE + point(21000, ROWS[1]) + ['22500 shot house_grid'] + pads(
     23000, 'dpup', 'dpup', 'dpup', 'dpleft', 'dpleft', 'dpleft', 'dpleft', 'dpleft', 'dpleft', 'dpleft', gap=300) + pads(26500, 'a')
 HOUSE = TO_HOUSE_TILE + ['28000 shot house_page', '29000 pad start 100', '75000 quit']
-# e. Horde's page, START; the setup break's pause window (one player: it opens by itself), its
+# e. Practice on Horde, START; the setup break's pause window (one player: it opens by itself), its
 # Leave match... and the question's Leave (canvas units, as test_online_folder.py PRACTICE's)
 LEAVE = TO_HORDE + ['22000 pad start 100', '42000 point 1000 900', '42500 point 1059 910', '43000 click 80',
                     '44500 point 960 515', '44900 point 966 520', '45500 click 80', '46500 shot left', '70000 quit']
@@ -81,7 +89,7 @@ def run_house(build, rom, folder, lines, warned=1, answer=False):
     """the folder's Horde with the fixture house (--house); answer: the safety notice's I
     understand clicked once it asks (test_house_warning.py's way), then START"""
     cmd, env, flags = prepare(build, rom, folder, script(lines))
-    (Path(folder) / 'goldeneye-vr.ini').write_text(f'[VR]\nFrameRate=60\nHordeStage=34\nHordeHouse=0\nHouseWarned={warned}\n')
+    (Path(folder) / 'goldeneye-vr.ini').write_text(HORDE_INI + f'HouseWarned={warned}\n')
     cmd += ['--house', str(ROOT / 'port/tests/house_fixture.txt')]
     with open(Path(folder) / 'out.txt', 'wb') as out:
         game = subprocess.Popen(cmd, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
@@ -140,10 +148,12 @@ def main():
 
     # a. solo Horde
     code, log = run(build, rom, temp / 'horde', script(HORDE),
-                    {'goldeneye-vr.ini': '[VR]\nFrameRate=60\nHordeStage=34\nHordeStartWave=1\nHordeHouse=0\n'})
-    check('a: the first page has four rows', re.findall(r'folder: first page, (\d+) rows', log)[-1:] == ['4'],
+                    {'goldeneye-vr.ini': '[VR]\nFrameRate=60\nHordeStage=34\nHordeStartWave=1\nHordeHouse=0\nPracticeMode=0\n'})
+    check("a: the first page has GE32's three rows", re.findall(r'folder: first page, (\d+) rows', log)[-1:] == ['3'],
           f'exit {code}')
-    check('a: Horde\'s page opens', 'horde: folder open' in log)
+    check("a: Practice's Mode lists Deathmatch and Horde", 'folder: Mode list, 2 choices' in log)
+    check('a: Horde chosen there', 'folder: Mode is Horde' in log)
+    check("a: Practice turns to Horde's rows", any('Waves of guards' in l for l in re.findall(r'folder: info "([^"]*)"', log)))
     check('a: Start Wave stepped to 3', 'horde: start wave 3' in log)
     check('a: Level opens the grid', re.search(r'folder: level grid, \d+ tiles', log) is not None)
     picked = picks(log, LEVEL)
@@ -200,12 +210,15 @@ def main():
     # e. leaving a solo Horde
     folder = temp / 'leave'
     try:
-        code, log = run(build, rom, folder, script(LEAVE), {'goldeneye-vr.ini': '[VR]\nFrameRate=60\nHordeStage=34\nHordeHouse=0\n'})
+        code, log = run(build, rom, folder, script(LEAVE), {'goldeneye-vr.ini': HORDE_INI})
         check('e: Leave clicked through', 'solo horde:' in log and 'resume: the next run opens online' in log, f'exit {code}')
         end = time.time() + 60
-        while time.time() < end and 'horde: back: folder open' not in logs(folder):
+        # the resumed run's Practice page ("practice: folder open" is only the resume's), on Horde
+        back = re.compile(r'practice: folder open.*?folder: info "Waves of guards', re.S)
+        while time.time() < end and not back.search(logs(folder)):
             time.sleep(1)
-        check('e: the new run opens Horde\'s page', 'horde: back: folder open' in logs(folder))
+        check('e: the new run opens Practice, still on Horde', back.search(logs(folder)) is not None,
+              ' | '.join(l for l in logs(folder).splitlines() if 'folder open' in l)[-300:])
     finally:
         kill_copies(folder)
 

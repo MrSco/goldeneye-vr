@@ -67,14 +67,16 @@ from test_split_playtest import find_build, find_rom
 # page (Coop Campaign, Online Multiplayer, Local Multiplayer)
 TO_MULTIPLAYER = ['6000 pad start 100', '8000 pad start 100', '10000 pad start 100', '12000 pad start 100',
                   '14000 pad start 100', '16000 mouse 490 780', '16300 mouse 491 781', '17000 pad a 100']
-# the first page's four big rows (front.c frontFolderFirstPageDraw, the mode select's places:
-# 0xCC, 0x16 apart with solo Horde's fourth, of 330), under the Bond photo; window thousandths
+# the first page's three big rows (front.c frontFolderFirstPageDraw, the mode select's places:
+# 0xCC, 0x1C apart, of 330), under the Bond photo; window thousandths
 FIRST_X = 452
-FIRST = {'coop': 639, 'online': 706, 'local': 773, 'horde': 839}
+FIRST = {'coop': 639, 'online': 724, 'local': 809}
 # a sub-page's rows: menu0E's places (front.c frontFolderOptionsDraw), under its title from
 # 0x79, 0x14 apart. Online's fifth to seventh are GE32's Practice, Name and Face
 MAIN = {'practice': 630, 'name': 691, 'face': 752}
-ROW = {'host': 448, 'code': 570, 'box': 388, 'bots': 509, 'cheats': 813,   # Practice's eighth row (after Music)
+# Practice's Bots (its fourth row, under Mode) and Music (its eighth: Cheats, the ninth, is
+# below the page's eight; the pad's down scrolls to it)
+ROW = {'host': 448, 'code': 570, 'box': 388, 'bots': 570, 'music': 814,
        'turbo': 509, 'noradar': 570}   # the Cheats page's third and fourth
 # then Online Multiplayer (the first page's second row): the pointer there and A; window thousandths.
 # The pointer, still pointing, takes the next page's row under it: it goes where the pages
@@ -136,12 +138,12 @@ HOSTING = COOP_HOST[:-1] + ['27000 shot hosting', '28000 pad a 100', '29000 shot
                             '34000 pad start 100', '37000 shot missions', '38000 pad b 100', '40000 shot back',
                             '41000 pad dpdown 100', '41500 pad dpdown 100', '42000 pad dpdown 100',
                             '42500 pad dpdown 100', '43500 pad a 100', '60000 quit']
-# Practice (Online's fifth row): the pointer on Bots (the third row), right: 4; Cheats (the
-# seventh), Turbo mode and No radar on, B back; START plays. In the match: START opens the pause
+# Practice (Online's fifth row): the pointer on Bots (the fourth row), right: 4; Music, down
+# to Cheats (the ninth), Turbo mode and No radar on, B back; START plays. In the match: START opens the pause
 # window, its Restart match (canvas units, as LEAVE's) is clicked; START again, Leave match... and
 # the question's Leave
 PRACTICE = TO_PRACTICE + ['21000 shot page', f'21500 mouse 300 {ROW["bots"]}', f'21800 mouse 301 {ROW["bots"] + 1}', '22500 pad dpright 100',
-                             '23500 shot bots', f'24000 mouse 300 {ROW["cheats"]}', f'24300 mouse 301 {ROW["cheats"] + 1}', '25000 pad a 100',
+                             '23500 shot bots', f'24000 mouse 300 {ROW["music"]}', f'24300 mouse 301 {ROW["music"] + 1}', '24700 pad dpdown 100', '25000 pad a 100',
                              f'26500 mouse 300 {ROW["turbo"]}', f'26800 mouse 301 {ROW["turbo"] + 1}', '27500 pad a 100',
                              f'28000 mouse 300 {ROW["noradar"]}', f'28300 mouse 301 {ROW["noradar"] + 1}', '29000 pad a 100',
                              '30000 shot cheats', '31000 pad b 100', '32000 shot cheatsback',

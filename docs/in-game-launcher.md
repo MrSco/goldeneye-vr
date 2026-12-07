@@ -923,8 +923,7 @@ and options live in the game's menus. One release at the end.
      presses. `test_folder_hints.py`.
    - **Multiplayer's first page is GE32's** (gevr_online.c ONLINE_PICK, drawn
      by `front.c` frontFolderFirstPageDraw). It has big numbered rows:
-     1. Coop Campaign, 2. Online Multiplayer, 3. Local Multiplayer (and,
-     since 2026-12-06, 4. Horde, below). They use
+     1. Coop Campaign, 2. Online Multiplayer, 3. Local Multiplayer. They use
      the mode select's font, numbers and band, under the folder's
      paper-clipped Bond photo (the wallet's SW_PHOTOBOND, the file's own
      Bond, as the mode select shows it). The rows sit 0x1C apart from 0xCC,
@@ -941,15 +940,20 @@ and options live in the game's menus. One release at the end.
      FACE through Online (`test_online_folder.py` to_online_row).
    - **Solo Horde, list pages and the level grid** (owner, 2026-12-06: "solo
      first and foremost"; "see them all at once and choose").
-     - The first page has a fourth row, **4. Horde**. The rows are 0x16 apart
-       when there are four, so the last band stays clear of the info line.
-     - Horde's page has Level, Start Wave, and Your House when there is a room
-       scan. While the house is on, a Theme row picks the map the house's
+     - Solo Horde is **Practice's Mode: Horde** (2026-12-07; owner: "I like how we
+       used to have the horde mode in multiplayer, not a separate option").
+       From 2026-12-06 to 12-07 it was a fourth first-page row, 4. Horde; that
+       row is gone and the first page has GE32's three again. Practice's first
+       row is Mode (Deathmatch or Horde, saved as `PracticeMode`; a ROM hack's
+       campaign keeps Deathmatch). Practice's page shows eight rows and scrolls
+       to the ninth, Cheats, as Host a Game's does.
+     - On Horde, Practice has Level, Start Wave, and Your House when there is a
+       room scan. While the house is on, a Theme row picks the map the house's
        guards and doors come from.
      - START hosts Horde as Practice does (`net_core.c` netHordeSoloHost): on
        the loopback, in no list, joinable only by this screen's players. It
-       goes into the run's setup break. Leaving the run comes back to Horde's
-       page.
+       goes into the run's setup break. Leaving the run comes back to
+       Practice, still on Horde.
      - A on a **Mode, Scenario, Weapons or Music** row (Practice, Host a Game)
        opens a list page with every choice; the current one is marked and A
        sets it (`netPracticeSet` / `netHostSet`, by the steps' rules).

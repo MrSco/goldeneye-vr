@@ -1,5 +1,5 @@
-"""Multiplayer's first page is GE32's (docs/in-game-launcher.md, step 9): big numbered rows,
-GE32's three (Coop Campaign, Online Multiplayer and Local Multiplayer) and solo Horde, beside the folder's paper-clipped
+"""Multiplayer's first page is GE32's (docs/in-game-launcher.md, step 9): three big numbered
+rows, Coop Campaign, Online Multiplayer and Local Multiplayer, beside the folder's paper-clipped
 Bond photo, drawn as the mode select's (front.c frontFolderFirstPageDraw). Practice, the names
 and the face moved under Online, after its online rows (gevr_online.c ONLINE_MAIN).
 
@@ -56,8 +56,8 @@ def main():
     check('then Local\'s', any('this screen.' in l and 'Against each other' in l or 'Local Multiplayer needs' in l
                                for l in lines), f'{lines}')
     rows = re.findall(r'folder: first page, (\d+) rows', log)
-    check("then Horde's", any(l.startswith('Waves of guards, alone') for l in lines), f'{lines}')
-    check('four rows only: no Names, Practice or Face there', rows == ['4'] and not any(l.startswith(OLD_ROWS) for l in lines),
+    check('three rows only: no Names, Practice, Face or Horde there (Horde is a mode: Practice\'s and Host a Game\'s)',
+          rows == ['3'] and not any(l.startswith(OLD_ROWS) for l in lines),
           f'{rows} {lines}')
     check('the first page\'s shot', (temp / 'first' / 'shots' / 'first.bmp').exists())
 

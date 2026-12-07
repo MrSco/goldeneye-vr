@@ -9332,7 +9332,6 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
 #define FIRSTPAGE_TEXT_X 0xAA
 #define FIRSTPAGE_TOP 0xCC
 #define FIRSTPAGE_PITCH 0x1C
-#define FIRSTPAGE_PITCH4 0x16   /* four rows: the last band clear of the info line (FOLDER_FOOT_Y) */
 Gfx *frontFolderFirstPageDraw(Gfx *DL, const FrontOptionRow *rows, s32 count, s32 cursor, const char *info)
 {
     char text[96];
@@ -9343,14 +9342,14 @@ Gfx *frontFolderFirstPageDraw(Gfx *DL, const FrontOptionRow *rows, s32 count, s3
     s32 y;
     s32 i;
 
-    if (count > 4) count = 4;   /* three, as the mode select, and solo Horde (2026-12-06) closer */
+    if (count > 3) count = 3;   /* the page holds three, as the mode select */
     frontPanelHitsBegin(0);
     for (i = 0; i < count; i++)
     {
-        const s32 ty = FIRSTPAGE_TOP + i * (count > 3 ? FIRSTPAGE_PITCH4 : FIRSTPAGE_PITCH);
+        const s32 ty = FIRSTPAGE_TOP + i * FIRSTPAGE_PITCH;
         const s32 alpha = rows[i].dim ? 0x70 : 0xFF;
 
-        frontPanelHit(FRONT_HIT_ROW + i, FIRSTPAGE_NUM_X - 4, ty - 6, FOLDER_RIGHT, ty + (count > 3 ? FIRSTPAGE_PITCH4 : FIRSTPAGE_PITCH) - 6);
+        frontPanelHit(FRONT_HIT_ROW + i, FIRSTPAGE_NUM_X - 4, ty - 6, FOLDER_RIGHT, ty + FIRSTPAGE_PITCH - 6);
         frontPanelFit(text, sizeof(text), rows[i].label, FOLDER_RIGHT - FIRSTPAGE_TEXT_X, ptrFontZurichBoldChars, ptrFontZurichBold);
         if (i == cursor)
         {

@@ -478,7 +478,7 @@ extern "C" void gevrRestartToTitle(void) { gevrRestartTo(GEVR_RESUME_TITLE); }
 extern "C" void gevrLeaveMatch(void)
 {
     if (netPracticeActive()) gevrResumeSetArg("practice");   // back on the Practice page (gevr_online.c)
-    if (netHordeSoloActive()) gevrResumeSetArg("horde");      // back on the solo Horde page
+    if (netHordeSoloActive()) gevrResumeSetArg("practice");   // solo Horde is Practice's Horde mode: back there
     gevrLobbySessionStopped();
     gevrRestartTo(GEVR_RESUME_ONLINE);   // Multiplayer's folder (couch co-op's Coop Campaign is there too)
 }

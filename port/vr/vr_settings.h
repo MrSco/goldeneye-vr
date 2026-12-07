@@ -92,6 +92,7 @@ extern int VrMpFriendlyFire;
 extern int VrHordeFriendlyFire;
 extern int VrHordeStage;
 extern int VrHordeStartWave;
+extern int VrPracticeMode;
 extern int VrHordeHouse;
 extern int VrHouseDepth;   /* the house's Depth occlusion (vr_openxr.cpp vr_envdepth_frame, gevr_envdepth.h) */
 extern int VrHouseStairs;  /* the house's stairs warning (gevr_house_drop.h) */

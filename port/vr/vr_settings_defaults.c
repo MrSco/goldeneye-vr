@@ -73,6 +73,7 @@ int VrMpFriendlyFire = 1;
 int VrHordeFriendlyFire = 0; /* independent Horde preference */
 int VrHordeStage = 24;        /* Horde's map, a LEVELID (net_match.h netHordeStageValid) */
 int VrHordeStartWave = 1;     /* Horde's first wave, 1..50 */
+int VrPracticeMode = 0;       /* Practice's Mode: 0 against bots (NET_MODE_DEATHMATCH), 2 solo Horde (NET_MODE_HORDE) */
 int VrHordeHouse = 0;         /* Horde in the scanned home, the map its theme (net_match.h NET_STAGE_HOUSE) */
 int VrHouseDepth = 1;         /* the house: the headset's room depth hides the game behind people, pets, moved things (gevr_envdepth.h) */
 int VrHouseStairs = 1;        /* the house: a glow where the real floor drops away ahead (gevr_house_drop.h) */

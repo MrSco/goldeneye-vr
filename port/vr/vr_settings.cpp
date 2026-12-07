@@ -563,6 +563,7 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "HordeFriendlyFire=%d\n", VrHordeFriendlyFire);
     iniPrintf(f, "HordeStage=%d\n", VrHordeStage);
     iniPrintf(f, "HordeStartWave=%d\n", VrHordeStartWave);
+    iniPrintf(f, "PracticeMode=%d\n", VrPracticeMode);
     iniPrintf(f, "HordeHouse=%d\n", VrHordeHouse);
     iniPrintf(f, "; The house: 1 = the headset's depth of the room hides guards behind people, pets and moved things.\n");
     iniPrintf(f, "HouseDepth=%d\n", VrHouseDepth ? 1 : 0);
@@ -1248,6 +1249,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "HordeFriendlyFire") == 0) VrHordeFriendlyFire = ival != 0;
             else if (strcmp(key, "HordeStage") == 0) VrHordeStage = netHordeStageValid((unsigned)ival) && !netStageIsHouse((unsigned)ival) ? ival : NET_HORDE_STAGE;
             else if (strcmp(key, "HordeStartWave") == 0) VrHordeStartWave = ival < 1 ? 1 : ival > 50 ? 50 : ival;
+            else if (strcmp(key, "PracticeMode") == 0) VrPracticeMode = ival == 2 ? 2 : 0;   /* NET_MODE_DEATHMATCH or NET_MODE_HORDE */
             else if (strcmp(key, "HordeHouse") == 0) VrHordeHouse = ival != 0;
             else if (strcmp(key, "HouseDepth") == 0) VrHouseDepth = ival != 0;
             else if (strcmp(key, "HouseStairs") == 0) VrHouseStairs = ival != 0;
