@@ -43,6 +43,7 @@ enum {
 #define SHADER_OPT_REFLECT_DIFFUSE (1 << 13)
 #define SHADER_OPT_ALPHA_CORE (1 << 14)   /* a cut-out's core: 3/4 alpha (GEVR_NODE_CORE) */
 #define SHADER_OPT_FOG_VERTEX (1 << 15)   /* the fog factor comes times w, carried linearly on the screen (GoldenEye's fog, flat) */
+#define SHADER_OPT_ENVDEPTH (1 << 16)     /* the house's room depth test (gevr_env_apply): only while the headset's depth runs */
 
 struct ColorCombinerKey {
     uint64_t combine_mode;

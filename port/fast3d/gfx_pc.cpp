@@ -47,6 +47,7 @@
 #include <atomic>
 #include <mutex>
 extern "C" void gfx_opengl_set_mr_room_pass(int active);
+extern "C" int gfx_opengl_env_depth_running(void);   // gfx_opengl.cpp: the house's room depth is on
 #include <menuimage.h>
 
 #include "../vr/vr_log.h"
@@ -3941,6 +3942,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     }
 
     if (s_beanReflectDiffuse) cc_options |= SHADER_OPT_REFLECT_DIFFUSE;
+    if (gfx_opengl_env_depth_running()) cc_options |= SHADER_OPT_ENVDEPTH;   // only a house round's shaders test the room depth
     if (use_alpha) {
         cc_options |= (uint64_t)SHADER_OPT_ALPHA;
     }

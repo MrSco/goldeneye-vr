@@ -1454,11 +1454,13 @@ static bool s_envDepthRunning, s_envDepthFailed;
 static XrTime s_envDepthTime;
 static unsigned s_envDepthFrames, s_envDepthMisses;
 extern "C" void gfx_opengl_set_env_depth(const GevrEnvDepthFrame* frame);   // gfx_opengl.cpp
+extern "C" void gfx_opengl_set_env_depth_running(int on);                   // ... its shaders' variants
 extern "C" int vr_mr_house_holes(void);                                     // vr_mr.cpp
 
 static void vr_envdepth_stop()
 {
     gfx_opengl_set_env_depth(nullptr);
+    gfx_opengl_set_env_depth_running(0);   // the shaders without the test again
     if (s_envDepthRunning && pfnStopEnvDepthProvider) pfnStopEnvDepthProvider(s_envDepthProvider);
     s_envDepthRunning = false;
     if (s_envDepthSwapchain != XR_NULL_HANDLE && pfnDestroyEnvDepthSwapchain) pfnDestroyEnvDepthSwapchain(s_envDepthSwapchain);
@@ -1512,6 +1514,7 @@ static bool vr_envdepth_start()
     r = pfnStartEnvDepthProvider(s_envDepthProvider);
     if (XR_FAILED(r)) { LOGE("envdepth: start %d", (int)r); vr_envdepth_stop(); return false; }
     s_envDepthRunning = true;
+    gfx_opengl_set_env_depth_running(1);   // world draws take the shaders with the room depth test
     s_envDepthFrames = s_envDepthMisses = 0;
     LOGI("envdepth: running, %ux%u, %u images", state.width, state.height, n);
     return true;

@@ -1697,8 +1697,11 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
     // Vertex shader
 
     vs_len += sprintf(vs_buf + vs_len, "#version %s\n", gl_glsl_version_str);
-    // the house's room depth test (gevr_env_apply): two-view shaders that have texture arrays
-    const bool envShader = use_multiview && gl_glsl_version >= 130;
+    // the house's room depth test (gevr_env_apply): two-view shaders that have texture arrays,
+    // and only the variants made while the headset's depth runs (SHADER_OPT_ENVDEPTH). Compiled
+    // into every world shader, even switched off, it cost Bean ~0.4 ms of a 120 Hz frame's GPU
+    // time on battery outside any house round (v0.5.34 vs the batch, 2026-12-06).
+    const bool envShader = (shader_id1 & SHADER_OPT_ENVDEPTH) != 0 && use_multiview && gl_glsl_version >= 130;
     if (s_buildMesh && s_meshClipDistance && gl_es) {
         append_line(vs_buf, &vs_len, "#extension GL_EXT_clip_cull_distance : require");
     }
@@ -3643,6 +3646,19 @@ static bool s_envWorldDraw;   // the draw being kept is a world draw (GevrEyeDra
 float* vr_get_eye_proj_mtx(int eye);   // vr_openxr.cpp
 extern "C" int vr_get_internal_render_width(void);
 extern "C" int vr_get_internal_render_height(void);
+
+/* vr_openxr.cpp: the headset's depth provider started or stopped. While it runs, fast3d
+ * asks for its shaders' SHADER_OPT_ENVDEPTH variants (gfx_pc.cpp); outside a house round
+ * no shader carries the test. */
+static bool s_envRunning;
+extern "C" void gfx_opengl_set_env_depth_running(int on)
+{
+    s_envRunning = on != 0;
+}
+extern "C" int gfx_opengl_env_depth_running(void)
+{
+    return s_envRunning;
+}
 
 extern "C" void gfx_opengl_set_env_depth(const GevrEnvDepthFrame* frame)
 {

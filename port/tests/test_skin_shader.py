@@ -58,7 +58,8 @@ static void gevr_mesh_settle(void) {}   // gfx_opengl.cpp: no mesh run is left b
                     vs = vs.replace("layout(num_views = 2) in;", "")
                     vs = vs.replace("gl_ViewID_OVR", "0u")
                     yield options, vs, (directory / "mesh.frag").read_text()
-    for marker,options in [(-1,17),(-2,17|8192),(-3,17|8192),(-4,17),(-5,17),(-6,17)]:
+    # -1 carries SHADER_OPT_ENVDEPTH (1 << 16, gfx_cc.h): the house's room depth test variant
+    for marker,options in [(-1,17|65536),(-2,17|8192),(-3,17|8192),(-4,17),(-5,17),(-6,17)]:
         subprocess.run([str(exe),str(options),"3b32dad210000108" if marker in (-5,-6) else "d000dadc01090108" if marker==-4 else "d000dadc10000108"]+(["cpu"] if marker in (-3,-6) else []),cwd=directory,check=True)
         vs=(directory/"mesh.vert").read_text().replace("#extension GL_OVR_multiview2 : require","").replace("layout(num_views = 2) in;","").replace("gl_ViewID_OVR","0u")
         yield marker,vs,(directory/"mesh.frag").read_text()
@@ -476,6 +477,9 @@ if __name__ == "__main__":
             # as gfx_opengl.cpp sets it at link: the house's room depth on its own unit, not uTex0's
             gl.uniform(program, "uEnvTex", "i", 7)
             count += 1
+            # Only SHADER_OPT_ENVDEPTH's variant has the room depth test. In every shader it cost
+            # Bean ~0.4 ms of GPU a 120 Hz frame outside any house round (v0.5.34 vs the batch).
+            assert ("uEnvOn" in fs) == (options == -1), f"variant {options}: the room depth test only where asked"
             if options == 3:
                 execution(gl, program)
             if options in (-1,-2,-3,-4,-5,-6):
