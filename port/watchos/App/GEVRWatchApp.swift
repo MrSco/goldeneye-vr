@@ -10,6 +10,7 @@ struct GEVRWatchApp: App {
     @StateObject private var link = CompanionLink.shared
     @StateObject private var workout = WorkoutManager.shared
     @StateObject private var settings = WatchSettings.shared
+    @Environment(\.scenePhase) private var phase
 
     init() {
         WKInterfaceDevice.current().isBatteryMonitoringEnabled = true
@@ -24,6 +25,11 @@ struct GEVRWatchApp: App {
                 .environmentObject(workout)
                 .environmentObject(settings)
                 .task { await workout.requestAuthorization() }
+        }
+        // the crown pressed (home): the watch theme fades out, and comes back
+        // with the app (the wrist lowered keeps it: that is inactive, not away)
+        .onChange(of: phase) { _, now in
+            if now == .background { link.appAway(true) } else if now == .active { link.appAway(false) }
         }
     }
 }

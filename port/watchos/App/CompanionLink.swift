@@ -272,7 +272,17 @@ final class CompanionLink: NSObject, ObservableObject {
     func updateMusic() {
         if liveGame && musicByHand { musicByHand = false }   // a game took over: it leads now
         if !musicReady && musicByHand { musicByHand = false }
-        music.update(play: musicReady && (liveGame ? gameWatchUp && !settings.musicMuted : musicByHand))
+        music.update(play: !away && musicReady && (liveGame ? gameWatchUp && !settings.musicMuted : musicByHand))
+    }
+
+    /// the app off the screen (home, another app): silent, faded out at once;
+    /// back, the music as it was (owner 2026-12-06: it crackled and cut off,
+    /// and came back only with a touch on the speaker)
+    private var away = false
+    func appAway(_ isAway: Bool) {
+        guard isAway != away else { return }
+        away = isAway
+        if isAway { music.leave() } else { updateMusic() }
     }
 
     /// asked for while the game has another theme than the one kept here (a

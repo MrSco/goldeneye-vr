@@ -38,17 +38,24 @@ final class WatchMusic: ObservableObject {
     @discardableResult
     func store(_ data: Data, hash newHash: UInt16) -> Bool {
         guard Self.parse(data) != nil, let url = Self.file, (try? data.write(to: url, options: .atomic)) != nil else { return false }
-        stop()
+        stop(fade: false)
         buffers = nil
         hash = newHash == 0 ? 1 : newHash
         UserDefaults.standard.set(Int(hash), forKey: "musicHash")
         return true
     }
 
-    /// on while the game's watch is up and the music is wanted; off otherwise
+    /// on while the game's watch is up and the music is wanted; off otherwise.
+    /// An engine the system stopped (the app sent away, an interruption) is
+    /// started again here, so the music comes back without a touch.
     func update(play: Bool) {
-        if play == playing { return }
-        play ? start() : stop()
+        if play {
+            if playing && engine?.isRunning == true { return }
+            stop(fade: false)
+            start()
+        } else if playing {
+            stop(fade: true)
+        }
     }
 
     private func start() {
@@ -60,6 +67,7 @@ final class WatchMusic: ObservableObject {
         let engine = AVAudioEngine(), player = AVAudioPlayerNode()
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: buffers.loop.format)
+        engine.mainMixerNode.outputVolume = 0
         do { try engine.start() } catch { return }
         // GoldenEye's watch starts its theme from the top each time it comes up
         if let intro = buffers.intro { player.scheduleBuffer(intro, at: nil) }
@@ -68,15 +76,44 @@ final class WatchMusic: ObservableObject {
         self.engine = engine
         self.player = player
         playing = true
+        ramp(engine, from: 0, to: 1, steps: 5) {}   // in without a click
     }
 
-    private func stop() {
-        player?.stop()
-        engine?.stop()
-        player = nil
-        engine = nil
-        if playing { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+    /// off: faded over a quarter of a second (a cut clicks), or at once
+    private func stop(fade: Bool) {
+        let wasPlaying = playing
         playing = false
+        guard let engine, let player else { return }
+        self.engine = nil
+        self.player = nil
+        let finish = {
+            player.stop()
+            engine.stop()
+            if wasPlaying { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        }
+        if fade && engine.isRunning {
+            ramp(engine, from: engine.mainMixerNode.outputVolume, to: 0, steps: 12, then: finish)
+        } else {
+            finish()
+        }
+    }
+
+    /// the engine's volume stepped every 20 ms
+    private func ramp(_ engine: AVAudioEngine, from: Float, to: Float, steps: Int, then: @escaping () -> Void) {
+        Task { @MainActor in
+            for i in 1...steps {
+                try? await Task.sleep(for: .milliseconds(20))
+                engine.mainMixerNode.outputVolume = from + (to - from) * Float(i) / Float(steps)
+            }
+            then()
+        }
+    }
+
+    /// the app sent away (the crown pressed): the music fades out now, while the
+    /// app still runs, not as the system suspends it mid-buffer (crackling, then
+    /// a cut; owner 2026-12-06). update(play:) brings it back on return.
+    func leave() {
+        if playing { stop(fade: true) }
     }
 
     // ---- the file ----
