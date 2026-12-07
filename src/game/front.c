@@ -8224,6 +8224,9 @@ Gfx *frontStageSelectDraw(Gfx *DL, s32 slot, const FrontStageTile *tiles, s32 co
         frontPanelHit(FRONT_HIT_DOWN, x - 6, y - 6, x + 14, y + th + 4);
         DL = textRender(DL, &x, &y, "v", ptrFontBankGothicChars, ptrFontBankGothic, 0x000000FF, viGetX(), viGetY(), 0, 0);
     }
+    /* GoldenEye's Select Mission page has no foot line: the lit photo is the choice
+     * (owner, 2026-12-07: the foot ran over the last strip on the headset) */
+    if (!folder)
     {
         char name[48];
 
