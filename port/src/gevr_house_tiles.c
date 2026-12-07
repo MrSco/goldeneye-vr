@@ -567,8 +567,8 @@ int gevrHouseTilesBuild(GevrHouseTiles *t, const GevrHouse *h, float floorY)
             memset(&ways[nWays].b0, 0, sizeof(TilesInsert));
             memset(&ways[nWays].b1, 0, sizeof(TilesInsert));
             ways[nWays].b0.room = ways[nWays].b1.room = -1;
-            ways[nWays].b0.p.x = a0.p.x + nx * 0.6f; ways[nWays].b0.p.z = a0.p.z + nz * 0.6f;
-            ways[nWays].b1.p.x = a1.p.x + nx * 0.6f; ways[nWays].b1.p.z = a1.p.z + nz * 0.6f;
+            ways[nWays].b0.p.x = a0.p.x + nx * GEVR_HOUSE_STUB_DEPTH; ways[nWays].b0.p.z = a0.p.z + nz * GEVR_HOUSE_STUB_DEPTH;
+            ways[nWays].b1.p.x = a1.p.x + nx * GEVR_HOUSE_STUB_DEPTH; ways[nWays].b1.p.z = a1.p.z + nz * GEVR_HOUSE_STUB_DEPTH;
         }
         nWays++;
     }

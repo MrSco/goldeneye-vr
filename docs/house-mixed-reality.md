@@ -263,7 +263,7 @@ real height, as GoldenEye's crates are. Then:
 - rugs and wall shelves don't block;
 - walls block steps except at door and gap frames;
 - windows never link;
-- a door to nowhere scanned is walkable 0.6 m out of it.
+- a door to nowhere scanned is walkable 2 m out of it (`GEVR_HOUSE_STUB_DEPTH`; 0.6 m until 2026-12-06).
 
 `gevr_arena.c`'s per-tile graph is not used: it would put waypoints inside
 furniture, and a pad per tile and per edge would be thousands.
@@ -298,8 +298,9 @@ Built and tested off the game (`python port/tests/test_house.py`; with
 repo):
 - **Floor triangles** (`gevr_house_tiles.c`): each room's outline ear-clipped, the
   door frame ends put in by splitting triangles afterwards (ear clipping drops points
-  on a straight edge); doorway quads between rooms, 0.6 m stubs out of doors to
-  unscanned space; links by exact shared edges. `gevrHouseTilesWalk` walks them as
+  on a straight edge); doorway quads between rooms, 2 m stubs out of doors to
+  unscanned space (and breaches), whose entrance pad is 0.4 m in from the far end: a guard
+  comes in from past the opening and walks in through it; links by exact shared edges. `gevrHouseTilesWalk` walks them as
   stan.c's tile walk does.
 - **Collision tiles** (`gevr_house_stan.c`): the triangles go into the level's
   converted stan before its end marker: clockwise, links in 8-byte steps from 128
@@ -387,7 +388,9 @@ pause window's Match tab, the ON/OFF value makes it a toggle by itself.
   farthest from every way in, so guards walk in instead of crowding a door beside
   Bond. In VR, Bond is wherever the player stands.
 - Guards come in at the entrance pads (doors out of the scan), or at the doorways
-  between rooms if there are none.
+  between rooms if there are none. The least used way in this wave goes first (a newly
+  blown breach has none yet), so a wave spreads over every door, breach and window
+  (owner 2026-12-06: "they all also seemed to spawn from the same place").
 - **The only door gets blocked.** A guard who sees Bond from the doorway stops
   there to shoot. In the fixture, the line from the front door runs through the
   inner door. When every way in is taken, the guard comes in on a floor pad just
@@ -547,8 +550,9 @@ walks into view on the floor.
   it as a door out of the scan: a stub and an entrance pad.
 - It starts shut. The see-through surfaces keep the real wall there, and Horde sends no guard
   through it (`gevrHouseSpawnPadShut`).
-- Waves blow them open: one more every second wave and one per boss wave
-  (`gevrHouseBreachesForWave`). The wave alone decides, so every machine opens the same ones.
+- Waves blow them open: one from the first wave (2026-12-06: none opened before wave 2,
+  and the owner saw guards "appear out of nowhere"), one more every second wave from the
+  fourth and one per boss wave (`gevrHouseBreachesForWave`). The wave alone decides, so every machine opens the same ones.
 - The host's blast (GoldenEye's medium explosion) goes off just outside the wall, and
   scorches mark each side of the hole. The surfaces are rebuilt without it, and the old list
   is freed a few ticks later.
@@ -607,7 +611,9 @@ glass shatter does not yet.
   table, else the floor; a wall buy on a wall, else a table, else the floor. A room with no
   station yet comes first, then the farthest from those taken (1.2 m apart, then 0.6 m).
 - They stand on 16 extra pads after the house's, so Horde's pad-based stations work as in a
-  level. A house's reach is shorter (1 m, the hand 0.5 m) so neighbours don't steal prompts.
+  level. In the house each is its item's own size and still (a level's are 2.5x for the guns,
+  1.5x for the other buys, turning, 60 cm up): a gun hangs along its wall, a buy on the floor
+  or a table lies a few cm up (owner 2026-12-06: "the weapon pickups are huge"). A house's reach is shorter (1 m, the hand 0.5 m) so neighbours don't steal prompts.
 - **Moving them:** in the setup break the host grabs one with grip (45 cm reach), carries it
   and lets go. It lands on the table top under the hand, on a wall within 0.45 m (a clear
   stretch), else the floor; outside every room it goes back. The markers move with it. The

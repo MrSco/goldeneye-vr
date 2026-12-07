@@ -106,6 +106,13 @@ def main():
     most = max((int(s[3]) for s in spawns), default=0)
     check('8 alive at most (a swarm round allows 12 elsewhere)', most == 8, f'most {most}')
     check('a spawn pad is always found', 'horde: no spawn pad' not in log)
+    # spread over the ways in, the least used first (owner 2026-12-06: "they all also seemed to
+    # spawn from the same place in front of me")
+    used = {}
+    for s in spawns:
+        used[s[1]] = used.get(s[1], 0) + 1
+    check('the guards come in by two ways or more, none taking most of them',
+          len(used) >= 2 and max(used.values()) <= 0.6 * len(spawns), str(used))
     # breaches (step 5): sites on the fixture's outside walls, closed until the waves blow them
     # open; wave 5 has two open (gevr_house_breach.c gevrHouseBreachesForWave)
     breach_pads = dict(re.findall(r'house: breach (\d+) on pad (-?\d+)', log))
@@ -152,6 +159,8 @@ def main():
     check('wall buys at chest height', bool(walls) and all(abs(float(s[5]) - 1.25) < 0.01 for s in walls))
     check('each its own spot', len({s[4:7] for s in stations}) >= 10, f'{len({s[4:7] for s in stations})} spots')
     check('Horde stands its markers there', 'horde: station markers placed' in this_load)
+    # life-size in the house (owner 2026-12-06: "the weapon pickups are huge"), 2.5x on a level
+    check("the house markers are their items' own size", 'guns x1.0, buys x1.0)' in this_load)
 
     # moving one in the setup break: carried to the kitchen's far wall, let go, it hangs there and
     # is kept for this scan; the next run in the same house finds it there
@@ -191,6 +200,7 @@ def main():
 
     log = horde(build, rom, temp / 'level', 0)
     check('with the house off, no house', 'house: chosen:' not in log and 'horde: in the house' not in log)
+    check('on a level the wall guns read across the room (2.5x)', 'guns x2.5, buys x1.5)' in log)
     spawns = re.findall(r'horde: wave (\d+) guard at pad (\d+) \(room (-?\d+)\), (\d+) alive', log)
     most = max((int(s[3]) for s in spawns), default=0)
     check("with the house off, Facility's swarm round reaches 12 alive", most == 12, f'most {most}')

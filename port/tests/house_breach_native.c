@@ -118,7 +118,17 @@ int main(void)
             int stub = 0, pad = 0;
             l = fabsf(h.rooms[h.openings[i].room].floorY - levels[0]) < 0.5f ? 0 : 1;
             for (j = 0; j < floors[l].count; j++) stub |= floors[l].tris[j].kind == GEVR_TRI_STUB && floors[l].tris[j].opening == i;
-            for (j = 0; j < p.count; j++) pad |= p.pads[j].kind == GEVR_PAD_ENTRANCE && p.pads[j].opening == i;
+            for (j = 0; j < p.count; j++) {
+                const GevrHouseOpening *o = &h.openings[i];
+                const float mx = 0.5f * (o->x0 + o->x1), mz = 0.5f * (o->z0 + o->z1);
+                const float dx = p.pads[j].x - mx, dz = p.pads[j].z - mz;
+                if (p.pads[j].kind != GEVR_PAD_ENTRANCE || p.pads[j].opening != i) continue;
+                pad = 1;
+                /* past the breach, out of the room: a guard walks in through it (owner
+                 * 2026-12-06: "the enemies just seem to appear out of nowhere") */
+                CHECK(sqrtf(dx * dx + dz * dz) >= 1.5f);
+                CHECK(!gevrHousePointInRoom(&h, o->room, p.pads[j].x, p.pads[j].z));
+            }
             CHECK(stub);
             CHECK(pad);
         }
@@ -147,13 +157,13 @@ int main(void)
         fclose(f);
         gevrHouseFree(&back);
     }
-    /* the waves open them: none in the first, one more every second wave, a boss wave one more,
+    /* the waves open them: one in the first, one more every second wave, a boss wave one more,
      * never fewer than the wave before */
     {
         unsigned w;
         int last = 0;
-        CHECK(gevrHouseBreachesForWave(0, 4) == 0 && gevrHouseBreachesForWave(1, 4) == 0);
-        CHECK(gevrHouseBreachesForWave(2, 4) == 1 && gevrHouseBreachesForWave(4, 4) == 2);
+        CHECK(gevrHouseBreachesForWave(0, 4) == 0 && gevrHouseBreachesForWave(1, 4) == 1);
+        CHECK(gevrHouseBreachesForWave(2, 4) == 1 && gevrHouseBreachesForWave(3, 4) == 1 && gevrHouseBreachesForWave(4, 4) == 2);
         CHECK(gevrHouseBreachesForWave(10, 9) == gevrHouseBreachesForWave(9, 9) + 2);
         CHECK(gevrHouseBreachesForWave(40, 4) == 4 && gevrHouseBreachesForWave(40, 0) == 0);
         for (w = 0; w < 60; w++) {

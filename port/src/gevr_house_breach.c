@@ -25,7 +25,9 @@ static int breachInside(const GevrHouse *h, float floorY, float x, float z)
 
 int gevrHouseBreachesForWave(unsigned wave, int count)
 {
-    const unsigned n = wave / 2 + wave / 10;
+    /* the first wave blows one already: the owner's first run saw guards "appear out of
+     * nowhere... i don't see any cracks in the walls making holes for them" (2026-12-06) */
+    const unsigned n = wave == 0 ? 0 : wave / 2 + wave / 10 > 0 ? wave / 2 + wave / 10 : 1;
     if (count <= 0) return 0;
     return n > (unsigned)count ? count : (int)n;
 }

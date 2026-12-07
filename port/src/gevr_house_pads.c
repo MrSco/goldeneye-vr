@@ -423,6 +423,20 @@ static int padsFloor(GevrHousePads *p, int *cap, const GevrHouse *h, const GevrH
             sx /= (float)np;
             sz /= (float)np;
         }
+        if (tri->kind == GEVR_TRI_STUB && tri->opening >= 0 && tri->opening < h->openingCount) {
+            /* an entrance: at the stub's far end, out of the room past its door or breach, so a
+             * guard comes in through the opening (gevr_house_tiles.c GEVR_HOUSE_STUB_DEPTH) */
+            const GevrHouseOpening *o = &h->openings[tri->opening];
+            const float ex = o->x1 - o->x0, ez = o->z1 - o->z0, len = sqrtf(ex * ex + ez * ez);
+            if (len > 1e-4f) {
+                const float mx = 0.5f * (o->x0 + o->x1), mz = 0.5f * (o->z0 + o->z1);
+                const float out = GEVR_HOUSE_STUB_DEPTH - GEVR_HOUSE_STUB_PAD_IN;
+                float nx = -ez / len, nz = ex / len;
+                if (o->room >= 0 && gevrHousePointInRoom(h, o->room, mx + nx * 0.05f, mz + nz * 0.05f)) { nx = -nx; nz = -nz; }
+                sx = mx + nx * out;
+                sz = mz + nz * out;
+            }
+        }
         memset(&pad, 0, sizeof(pad));
         pad.tri = -1;
         for (m = 0; m < t->count && pad.tri < 0; m++)

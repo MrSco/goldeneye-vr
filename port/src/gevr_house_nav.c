@@ -13,7 +13,7 @@
 #define NAV_LOW          0.25f   /* furniture no taller than this is walked over (a rug, a mat) */
 #define NAV_HIGH         1.60f   /* furniture starting this high is walked under (a shelf, a TV) */
 #define NAV_PAIR_GAP     0.60f   /* two rooms' door frames this far apart are one doorway */
-#define NAV_OUTSIDE      0.60f   /* a door to nowhere scanned: walkable this far out of it */
+#define NAV_OUTSIDE      GEVR_HOUSE_STUB_DEPTH   /* a door to nowhere scanned: walkable this far out of it */
 
 void gevrNavFree(GevrNavGrid *g)
 {

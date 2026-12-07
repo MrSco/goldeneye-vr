@@ -995,6 +995,26 @@ static void hordeHoldDoors(s32 ticks)
     if (moved) sysLogPrintf(LOG_NOTE,"horde: %d held doors opened again",moved);
 }
 
+/*
+ * The house: each way in's guards this wave, so the next comes in by the least used one
+ * (owner 2026-12-06: "they all also seemed to spawn from the same place in front of me").
+ * A just-blown breach has none yet, so it is among the first.
+ */
+static s32 s_pad_use_pad[128], s_pad_use_count[128], s_pad_uses;
+static unsigned s_pad_use_wave=~0u;
+static s32 hordePadUses(s32 pad)
+{
+    if (s_pad_use_wave!=s_state.wave) { s_pad_use_wave=s_state.wave; s_pad_uses=0; }
+    for (s32 i=0;i<s_pad_uses;i++) if (s_pad_use_pad[i]==pad) return s_pad_use_count[i];
+    return 0;
+}
+static void hordePadUsed(s32 pad)
+{
+    hordePadUses(pad);   /* a new wave starts the counts over */
+    for (s32 i=0;i<s_pad_uses;i++) if (s_pad_use_pad[i]==pad) { s_pad_use_count[i]++; return; }
+    if (s_pad_uses<128) { s_pad_use_pad[s_pad_uses]=pad; s_pad_use_count[s_pad_uses++]=1; }
+}
+
 static s32 hordeSpawnFrom(const s32 *spawn,s32 count);
 static s32 hordeSpawn(void)
 {
@@ -1023,6 +1043,15 @@ static s32 hordeSpawnFrom(const s32 *spawn,s32 count)
             s_shuffle^=s_shuffle<<13; s_shuffle^=s_shuffle>>17; s_shuffle^=s_shuffle<<5;
             const s32 k=(s32)(s_shuffle%(u32)(n+1)), t=order[n];
             order[n]=order[k]; order[k]=t;
+        }
+        /* then the least used this wave first (stable: the shuffle orders the ties) */
+        s32 uses[128];
+        for (s32 n=0;n<count;n++) uses[n]=hordePadUses(order[n]);
+        for (s32 n=1;n<count;n++) {
+            const s32 t=order[n], u=uses[n];
+            s32 k=n;
+            for (;k>0 && uses[k-1]>u;k--) { order[k]=order[k-1]; uses[k]=uses[k-1]; }
+            order[k]=t; uses[k]=u;
         }
     }
     for (s32 n=0;n<count;n++) {
@@ -1091,7 +1120,7 @@ static s32 hordeSpawnFrom(const s32 *spawn,s32 count)
         gevrHordeDecorateGuard(chr,body);
         if (!s_state.next_id || s_state.next_id==GEVR_ALLY_HORDE_ID) s_state.next_id=1;
         gevrCoopChrSpawned(chr,ai,0); /* announce only the fully configured guard */
-        if (s_house) gevrHouseGuardCameIn(order[n]);
+        if (s_house) { gevrHouseGuardCameIn(order[n]); hordePadUsed(order[n]); }
         /* alive counts him once hordeSpawned runs */
         sysLogPrintf(LOG_NOTE,"horde: wave %u guard at pad %d (room %d), %u alive%s",
             s_state.wave,order[n],pad->stan?(s32)pad->stan->room:-1,s_state.alive+1,
@@ -1215,12 +1244,24 @@ static s32 hordeUpdateStationPrompt(s32 me, s32 ticks, unsigned breakSecs)
 }
 
 /* An uncollectable model standing on a station's pad, in its own record rec */
+/*
+ * A marker's size over its item's own: on a level the wall guns are 2.5x (and the other
+ * buys 1.5x) to read across a room; in Your House, 1:1 with the room, every one is its
+ * item's own size (owner 2026-12-06: "the weapon pickups are huge in the game/myhouse
+ * world"), the ammo crates as small as on a level.
+ */
+static f32 hordeMarkerSize(f32 level)
+{
+    return s_house && level > 1.0f ? 1.0f : level;
+}
+
 static ObjectRecord *hordeMarkerCreate(unsigned rec, s32 model, s32 item, f32 scale)
 {
     ObjectRecord *obj=rec<sizeof(s_marker_rec)/sizeof(s_marker_rec[0])
         ?gevrCreateItemInstanceIn(&s_marker_rec[rec],model,item):NULL;
     if (!obj || !obj->prop || !obj->model) return NULL;
     obj->flags|=PROPFLAG_UNCOLLECTABLE|PROPFLAG_INVINCIBLE;
+    scale=hordeMarkerSize(scale);
     if (scale!=1.0f) modelSetScale(obj->model,obj->model->scale*scale);
     return obj;
 }
@@ -1236,10 +1277,14 @@ static void hordeMarkerPlace(ObjectRecord *obj, s32 pad_id, f32 lift, f32 yaw, s
         /* the house (step 6): hung on its wall, on its table top or floor; the box stands on
          * the floor below a wall spot; in a hand while carried (kind -1) */
         pos.x=shown[0];pos.y=shown[1];pos.z=shown[2];
+        /* lying on the table or the floor, a few cm up as a real thing put down (a level's
+         * pad floats it 60 cm, to be seen across the room) */
         if (obj==s_box_marker) { if (kind==GEVR_STATION_WALL) pos.y=pad->pos.y; }
-        else if (kind==GEVR_STATION_TABLE) pos.y+=lift*0.25f;   /* lying on it */
-        else if (kind==GEVR_STATION_FLOOR) pos.y+=lift;          /* over the floor, as on a level's pad */
-        if (yaw==0.0f) yaw=face;
+        else if (kind==GEVR_STATION_TABLE) pos.y+=lift>0.0f?2.0f:0.0f;
+        else if (kind==GEVR_STATION_FLOOR) pos.y+=lift>0.0f?5.0f:0.0f;
+        /* still, its face to the room: a gun hangs along its wall (turned a quarter from
+         * the wall's facing), as on a real rack */
+        yaw=face+(kind==GEVR_STATION_WALL && obj!=s_box_marker?1.5707964f:0.0f);
     } else if (rooms) {
         coord3d probe=pad->pos;
         f32 floor=pad->pos.y;
@@ -1272,8 +1317,8 @@ static void hordeUpdateMarkers(s32 ticks)
         if (s_box_marker) {
             chrpropActivate(s_box_marker->prop);chrpropEnable(s_box_marker->prop);
         }
-        sysLogPrintf(LOG_NOTE,"horde: station markers placed (box %s, %u wall buys)",
-            s_box_marker?"yes":"no",HORDE_WALL_COUNT);
+        sysLogPrintf(LOG_NOTE,"horde: station markers placed (box %s, %u wall buys, guns x%.1f, buys x%.1f)",
+            s_box_marker?"yes":"no",HORDE_WALL_COUNT,(double)hordeMarkerSize(2.5f),(double)hordeMarkerSize(1.5f));
     }
     if (s_house) {
         hordeHouseCarryTick();
@@ -1290,10 +1335,11 @@ static void hordeUpdateMarkers(s32 ticks)
         s_marker_spot=s_state.box_spot;
         hordeMarkerPlace(s_box_marker,s_box_pads[s_marker_spot%HORDE_BOX_SPOTS],0.0f,0.0f,TRUE);
     }
-    /* the wall guns turn slowly where they stand, to catch the eye */
+    /* the wall guns turn slowly where they stand, to catch the eye; in the house they
+     * hang still on its walls (hordeMarkerPlace) */
     s_marker_yaw+=0.02f*(f32)(ticks>0?ticks:0);
     if (s_marker_yaw>6.2831855f) s_marker_yaw-=6.2831855f;
-    for (unsigned w=0;w<5;w++) if (s_wall_marker[w])
+    if (!s_house) for (unsigned w=0;w<5;w++) if (s_wall_marker[w])
         hordeMarkerPlace(s_wall_marker[w],s_wall_pads[w],60.0f,s_marker_yaw,FALSE);
 }
 

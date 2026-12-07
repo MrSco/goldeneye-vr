@@ -25,6 +25,13 @@ extern "C" {
 #define GEVR_HOUSE_MAX_POLY     64     /* floor outline corners per room */
 #define GEVR_HOUSE_MAX_WALLS    256
 #define GEVR_HOUSE_MAX_OPENINGS 128
+/* How far an entrance (a door to nowhere scanned, a breach) reaches out of its room, metres,
+ * walkable (gevr_house_nav.c) and floored (gevr_house_tiles.c): a guard comes in from its far
+ * end (gevr_house_pads.c), past the door or the breach, and walks in through it, never
+ * appearing in the doorway itself (owner 2026-12-06: "the enemies just seem to appear out
+ * of nowhere") */
+#define GEVR_HOUSE_STUB_DEPTH 2.0f
+#define GEVR_HOUSE_STUB_PAD_IN 0.4f   /* the entrance pad, this far in from the stub's end */
 #define GEVR_HOUSE_MAX_BOXES    256
 #define GEVR_HOUSE_LABEL        24
 #define GEVR_HOUSE_MAX_STAIRS   4

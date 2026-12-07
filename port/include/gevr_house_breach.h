@@ -40,8 +40,8 @@ extern "C" {
 /* Adds up to max breaches (closed) to the house, in the order they open: how many. */
 int gevrHouseBreachSites(GevrHouse *h, int max);
 
-/* How many breaches stand open during a wave: none in the first, one more every second
- * wave and one more for each boss wave (10, 20...), at most count. Only grows, so every
+/* How many breaches stand open during a wave: one from the first, one more every second
+ * wave from the fourth and one more for each boss wave (10, 20...), at most count. Only grows, so every
  * machine opens the same ones from the wave alone. */
 int gevrHouseBreachesForWave(unsigned wave, int count);
 
