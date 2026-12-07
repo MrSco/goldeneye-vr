@@ -136,21 +136,29 @@ struct StatusPage: View {
         let s = link.state
         if link.inGame, s.mode == .solo || s.mode == .coop {
             let complete = s.options.contains(.complete)
-            VStack(spacing: 6) {
+            VStack(spacing: 5) {
                 PageTitle(text: "Mission status")
                 Text(missionLine(s))
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
                     .foregroundStyle(BondPalette.dim)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                Text(complete ? "COMPLETE" : "INCOMPLETE")
-                    .font(.system(size: 19, weight: .heavy, design: .monospaced))
-                    .foregroundStyle(complete ? BondPalette.lcd : BondPalette.healthHot)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                SevenSegmentText(text: clockText(s.clockSeconds), height: 26)
+                // the status small beside the mission's time, as one line: room
+                // for the gun below (owner 2026-12-06)
+                HStack(alignment: .center, spacing: 8) {
+                    Text(complete ? "COMPLETE" : "INCOMPLETE")
+                        .font(.system(size: 12, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(complete ? BondPalette.lcd : BondPalette.healthHot)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                    SevenSegmentText(text: clockText(s.clockSeconds), height: 20)
+                }
                 // as the game's page: ABORT, then CONFIRM or CANCEL
                 PageButton(title: "Abort", symbol: "xmark.octagon", tint: BondPalette.health) { confirming = true }
+                // the gun in hand turning, as GoldenEye's own watch shows it
+                if let item = s.handItems.first, item > 1 {
+                    ItemModelView(item: item).frame(height: 56)
+                }
             }
             .confirmationDialog("Abort the mission?", isPresented: $confirming, titleVisibility: .visible) {
                 Button("Confirm", role: .destructive) { link.abortMission() }
