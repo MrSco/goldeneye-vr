@@ -123,7 +123,10 @@ of the gear) show it while the game's watch is up. Outside a game the theme
 is the watch's own, never the demo's (owner 2026-12-06): the speaker by Bond's
 Watch's status line (or Settings' Play the theme) plays and stops it, never
 on by itself, and the toolbar's speaker stops it while it plays; a game in a
-level stops it and leads from then on. The app carries none of the
+level stops it and leads from then on. The app going home (the crown) fades
+it out over a quarter of a second while the app still runs (watchOS would
+suspend it mid-buffer: crackling, then a cut), and coming back starts it again
+as it was; the wrist lowered keeps it. The app carries none of the
 game's audio:
 - The game renders the theme (M_WATCH, track 0x18) from the ROM once, on a
   synthesizer, sequence player and heap of its own beside the game's
@@ -315,11 +318,15 @@ game), so only a real game changes it (`CompanionLink.liveGame`). The
 toolbar's watch button, page turns, equips and the abort work on the demo as
 on a game. The guns and controllers come from a game (every model it sends is
 kept in Application Support/models): the app carries none of the game's art.
-With Demo data on, a game in a level is asked for each demo gun and the N64
-controller the watch has no model of, when the pages want nothing, three
-times each at most (`nextDemoModel`; the game draws an item Bond doesn't
-carry as well, test_companion_model.py). A game entering a level takes over
-at once; leaving it brings the demo back.
+With Demo data on, any game that is talking, at its menus or in a level, is
+asked for each demo gun and the N64 controller the watch has no model of,
+when the pages want nothing, five times each at most (`nextDemoModel`). At
+the menus there is no HUD to draw at, so the title's draw (lv.c) takes the
+ask and draws the item for capture (gevr_companion_game.c
+`gevrCompanionMenuDraw`); test_companion_menu_model.py checks the menus send
+them byte for byte as a level does, and test_companion_model.py that a level
+sends a gun Bond doesn't carry. A game entering a level takes over at once;
+leaving it brings the demo back.
 
 Settings: each page on or off, its place (swipe a row), "Only the mode's
 pages" (the game watch's pages in missions, radar and score in multiplayer;
