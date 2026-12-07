@@ -9,8 +9,9 @@
 // pair between the arcs' top ends and one between their bottom ends, the line
 // over the LCD (the status or a crosshair) and the line along the top (the
 // next calendar event) over the arrow to the next page. With the game's workout running it stays up, dimmed,
-// when the wrist goes down (Always On). A touch on the clock (or a double tap)
-// presses Bond's watch in the game; a long press opens Settings.
+// when the wrist goes down (Always On). A touch on the middle (the clock, or
+// the weapon under it) or a double tap presses Bond's watch in the game, to
+// pause and go on; a long press opens Settings.
 import SwiftUI
 import WatchKit
 
@@ -21,7 +22,7 @@ struct BondFaceView: View {
     @Environment(\.isLuminanceReduced) private var dim
     @ObservedObject private var events = NextEvent.shared
     var openSettings: () -> Void = {}
-    /// a reading's page (the heart rate, objectives, the match, the weapon)
+    /// a reading's page (the heart rate, objectives, the match)
     var openPage: (Page) -> Void = { _ in }
 
     var body: some View {
@@ -131,7 +132,10 @@ struct BondFaceView: View {
                         .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.45 : 0.75))
                 }
                 if let hand = link.state.hands.first, !dim {
-                    Button { openPage(.weapon) } label: {
+                    // the middle pauses and goes on, as the clock does: the weapon's
+                    // page is a swipe away (owner 2026-12-06: a touch here jumped
+                    // to the Weapons page mid-game)
+                    Button { link.pressWatchButton() } label: {
                         VStack(spacing: h * 0.012) {
                             Text(hand.weapon.uppercased() + (ammoText(hand).isEmpty ? "" : "   " + ammoText(hand)))
                                 .font(.system(size: h * 0.05, weight: .medium, design: .monospaced))
@@ -145,6 +149,7 @@ struct BondFaceView: View {
                                     .frame(width: w * 0.5, height: h * 0.014)
                             }
                         }
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
