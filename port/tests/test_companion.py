@@ -92,6 +92,7 @@ fields = {
     'stateInventoryHash': 'offsetof(GevrCompanionState, inventoryHash)',
     'stateBriefingHash': 'offsetof(GevrCompanionState, briefingHash)',
     'stateControlStyleName': 'offsetof(GevrCompanionState, controlStyleName)',
+    'stateMusicHash': 'offsetof(GevrCompanionState, musicHash)',
     'blipSize': 'sizeof(GevrCompanionBlip)',
     'blipsMax': 'GEVR_COMP_BLIPS',
     'stateSize': 'sizeof(GevrCompanionState)',
@@ -151,6 +152,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 '    printf("magic %u\\n", (unsigned)GEVR_COMPANION_MAGIC);\n'
                 '    printf("stateMin %d\\n", (int)GEVR_COMP_STATE_MIN);\n'
                 '    printf("statePages %d\\n", (int)GEVR_COMP_STATE_PAGES);\n'
+                '    printf("stateMusic %d\\n", (int)GEVR_COMP_STATE_MUSIC);\n'
                 '    printf("fromMin %d\\n", (int)GEVR_COMP_FROM_WATCH_MIN);\n    return 0;\n}\n')
     out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout
     c = dict(line.split() for line in out.splitlines())
@@ -166,8 +168,13 @@ with tempfile.TemporaryDirectory() as tmp:
     # an older watch app's answer (12 bytes, no argItem) is still taken
     if int(c['fromMin']) != wire['fromArgItem'] or int(c['fromMin']) != 12:
         fail(f'GEVR_COMP_FROM_WATCH_MIN is {c["fromMin"]}, not 12 (an older watch app\'s answer)')
-    if not re.search(r'data\.count >= Wire\.stateSize \{\s*s\.hasPages = true', swift):
+    # a game before the pause music (188 bytes) is still read, without its hash
+    if int(c['stateMusic']) != wire['stateMusicHash'] or int(c['stateMusic']) != 188:
+        fail(f'GEVR_COMP_STATE_MUSIC is {c["stateMusic"]}, not 188 (the layout before the music)')
+    if not re.search(r'data\.count >= Wire\.stateMusicHash \{[^\n]*\n\s*s\.hasPages = true', swift):
         fail('the watch reads the pages\' fields without checking the state is long enough for them')
+    if not re.search(r'data\.count >= Wire\.stateSize \{\s*s\.musicHash = data\.u16\(Wire\.stateMusicHash\)', swift):
+        fail('the watch reads the music hash without checking the state is long enough for it')
     if int(c['magic']).to_bytes(4, 'little') != b'GEWC':
         fail('the magic is not "GEWC" in memory order')
     print(f'layout: {len(fields)} offsets and sizes agree (state {c["stateSize"]} bytes, '

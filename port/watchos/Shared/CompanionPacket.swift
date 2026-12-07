@@ -50,7 +50,8 @@ enum Wire {
     static let stateInventoryHash = 164
     static let stateBriefingHash = 166
     static let stateControlStyleName = 168   // char[20]
-    static let stateSize = 188
+    static let stateMusicHash = 188    // the watch music's (2026-12-06): an older game's state ends here
+    static let stateSize = 190
 
     // GevrCompanionObjectives
     static let objectivesHash = 8
@@ -172,6 +173,7 @@ struct GameState: Equatable {
     var fxVolume: Double = 0
     var inventoryHash: UInt16 = 0
     var briefingHash: UInt16 = 0
+    var musicHash: UInt16 = 0         // the game's watch theme, 0: none (the watch asks when it holds another)
 
     static let idle = GameState()
 }
@@ -260,7 +262,7 @@ enum Packet {
                 if name.isEmpty { continue }
                 let magazine = data.s16(Wire.stateMagazine + hand * 2)
                 let spare = data.s16(Wire.stateSpare + hand * 2)
-                let size = data.count >= Wire.stateSize ? data.s16(Wire.stateMagSize + hand * 2) : 0
+                let size = data.count >= Wire.stateMusicHash ? data.s16(Wire.stateMagSize + hand * 2) : 0
                 s.hands.append(Hand(weapon: name, magazine: magazine < 0 ? nil : magazine, spare: spare < 0 ? nil : spare,
                                     magazineSize: magazine < 0 || size <= 0 ? nil : size))
             }
@@ -285,7 +287,7 @@ enum Packet {
                                     r: Double(data.u8(at + 2)) / 255, g: Double(data.u8(at + 3)) / 255,
                                     b: Double(data.u8(at + 4)) / 255, a: Double(data.u8(at + 5)) / 255))
             }
-            if data.count >= Wire.stateSize {
+            if data.count >= Wire.stateMusicHash {   // the pages' game and newer
                 s.hasPages = true
                 let page = Int(data.u8(Wire.stateWatchPage))
                 s.watchPage = page <= 4 ? page : nil
@@ -300,6 +302,7 @@ enum Packet {
                 s.inventoryHash = data.u16(Wire.stateInventoryHash)
                 s.briefingHash = data.u16(Wire.stateBriefingHash)
             }
+            if data.count >= Wire.stateSize { s.musicHash = data.u16(Wire.stateMusicHash) }
             return .state(s)
         case Wire.kindObjectives where data.count >= Wire.objectivesItems:
             let count = min(Int(data.u8(Wire.objectivesCount)), Wire.objectivesMax)

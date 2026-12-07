@@ -6,7 +6,7 @@ The hidden, muted PC game in Dam with the watch companion on and its relay on
 loopback (GEVR_WATCH_RELAY), so this test plays the iPhone and the watch: it
 answers every state the way the relay does, with the newest press.
 
-1. A mission's state carries the pages' fields (188 bytes), the game's watch
+1. A mission's state carries the pages' fields (190 bytes), the game's watch
    down; the inventory (the hand's item among its lines) and the briefing
    (the title, then named sections with text) come beside it.
 2. A page turn with the game's watch down is refused (logged), and turns nothing.
@@ -36,7 +36,7 @@ PAUSED = 1 << 5
 MODE_IDLE, MODE_SOLO = 0, 1
 CMD_WATCH, CMD_PAGE, CMD_EQUIP, CMD_ABORT = 1, 2, 3, 4
 DOWN = 0xFF
-STATE_SIZE, PAGE_AT, HAND_AT = 188, 156, 157
+STATE_SIZE, PAGE_AT, HAND_AT = 190, 156, 157
 
 
 def fail(message, folder=None):

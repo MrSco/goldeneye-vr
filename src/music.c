@@ -737,6 +737,38 @@ static void gevrMusicLoadSequence(s32 track, u8 *dst)
 }
 #endif
 
+#ifdef GEVR
+/* The watch music's own copy of a sequence (gevr_watchmusic.c renders M_WATCH
+ * for the Apple Watch with a synthesizer of its own): the buffer it needs, the
+ * sequence decoded into one, and a hash of its ROM bytes (0 before the music
+ * is up), which says whether the watch's copy is still the game's */
+u32 gevrMusicSequenceCapacity(void)
+{
+    return g_musicDataTable ? s_musicSeqCapacity : 0;
+}
+
+s32 gevrMusicDecodeSequence(s32 track, u8 *dst)
+{
+    if (!g_musicDataTable || track < 0 || track >= g_musicDataTable->seqCount)
+        return 0;
+    gevrMusicLoadSequence(track, dst);
+    return 1;
+}
+
+u32 gevrMusicSequenceHash(s32 track)
+{
+    const RareALSeqData *entry;
+    u32 hash = 2166136261u;
+
+    if (!g_musicDataTable || track < 0 || track >= g_musicDataTable->seqCount)
+        return 0;
+    entry = &g_musicDataTable->seqArray[track];
+    for (u32 i = 0; i < entry->len; i++)
+        hash = (hash ^ entry->address[i]) * 16777619u;
+    return hash ^ entry->uncompressed_len;
+}
+#endif
+
 /**
  * 75F0	700069F0
  * Patch the file so that offsets are pointers.

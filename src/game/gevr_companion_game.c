@@ -276,6 +276,8 @@ static void runCommands(const GevrCompanionState *s, const struct player *pl)
             /* drawn and captured at the next HUD or watch draw (gevrCompanionModelDraw) */
             if ((item > ITEM_UNARMED && item < ITEM_IDS_MAX) || item == GEVR_COMP_MODEL_TOUCH)
                 s_modelWant = item;
+            else if (item == GEVR_COMP_MODEL_MUSIC)
+                gevrWatchMusicWant();   /* the watch theme: rendered, then sent (gevr_watchmusic.c) */
             break;
         case GEVR_COMP_CMD_ABORT:
             if (mission)
@@ -376,6 +378,7 @@ int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *objectiv
         s->flags |= GEVR_COMP_PAUSED;
     runCommands(s, pl);
     gatherPages(s, pl);
+    s->musicHash = gevrWatchMusicHash();
     if (s->mode == GEVR_COMP_MODE_SOLO || s->mode == GEVR_COMP_MODE_COOP)
         gatherBriefing(s, briefing);
     if (s->mode == GEVR_COMP_MODE_SPECTATE)
@@ -626,6 +629,8 @@ Gfx *gevrCompanionModelDraw(Gfx *gdl)
     Mtxf rot, cam;
 
     s_modelPasses++;
+    if (VrWatchCompanion)
+        gevrWatchMusicTick();   /* the watch theme a little at a time, once asked for */
     if (item < 0 || !VrWatchCompanion)
         return gdl;
     if (s_modelDrawnAt != 0 && s_modelPasses - s_modelDrawnAt < 20)

@@ -131,7 +131,8 @@ struct RootView: View {
         // simulator screenshots: SIMCTL_CHILD_GEVR_WATCH_PAGE=heart (a page) or =settings;
         // and the live tests' touches, timed from launch (SIMCTL_CHILD_GEVR_WATCH_DO=
         // "page:controls@60,equip:1@70,abort@85": a page turned as a swipe would, an
-        // inventory line equipped, the abort confirmed)
+        // inventory line equipped, the abort confirmed; "watch@5" presses the
+        // game's watch button, up or down)
         .onAppear {
             let env = ProcessInfo.processInfo.environment
             let want = env["GEVR_WATCH_PAGE"] ?? ""
@@ -148,6 +149,7 @@ struct RootView: View {
                     case "equip":
                         if what.count > 1, let line = Int(what[1]), line < link.inventory.count { link.equip(link.inventory[line]) }
                     case "abort": link.abortMission()
+                    case "watch": link.pressWatchButton()
                     default: break
                     }
                 }
@@ -195,7 +197,13 @@ struct RootView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            Button { showSettings = true } label: { Image(systemName: "gearshape") }
+            // the pause music playing (or muted): its speaker in Settings' place,
+            // which a long press on Bond's Watch still opens
+            if link.musicWanted {
+                MusicMuteButton()
+            } else {
+                Button { showSettings = true } label: { Image(systemName: "gearshape") }
+            }
         }
         ToolbarItem(placement: .topBarTrailing) {
             // double tap (Series 9 / Ultra 2 and later) or a touch: Bond's watch in the game
@@ -302,6 +310,18 @@ struct SettingsView: View {
                 Text("A game starts a Fitness Gaming workout: the app stays up, your heart rate is measured, and the iPhone app relays a Quest or a PC to the watch with the phone locked.")
             }
             Section {
+                Toggle("Pause music", isOn: $settings.pauseMusic)
+                    .onChange(of: settings.pauseMusic) { _, _ in link.updateMusic() }
+                if settings.pauseMusic {
+                    Toggle("Muted", isOn: $settings.musicMuted)
+                        .onChange(of: settings.musicMuted) { _, _ in link.updateMusic() }
+                }
+            } header: {
+                Text("Sound")
+            } footer: {
+                Text("GoldenEye's watch theme on this watch while the game's watch is up. Your game renders it from its ROM the first time (a minute or so) and the phone sends it once. The speaker button at the top mutes it.")
+            }
+            Section {
                 Toggle("Demo data", isOn: $settings.demoData)
                     .onChange(of: settings.demoData) { _, _ in link.demoTick() }
             } header: {
@@ -396,6 +416,22 @@ struct DoubleTapPresses: ViewModifier {
             content.handGestureShortcut(.primaryAction)
         } else {
             content
+        }
+    }
+}
+
+/// the pause music's mute, while the game's watch is up: on the pages'
+/// toolbar, in the gear's place
+struct MusicMuteButton: View {
+    @EnvironmentObject var link: CompanionLink
+    @EnvironmentObject var settings: WatchSettings
+
+    var body: some View {
+        Button {
+            settings.musicMuted.toggle()
+            link.updateMusic()
+        } label: {
+            Image(systemName: settings.musicMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
         }
     }
 }

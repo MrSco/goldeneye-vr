@@ -46,6 +46,7 @@ const char *gevrCompanionStatus(void) { return ""; }
 void gevrCompanionFromWatch(const void *packet, int size) { (void)packet; (void)size; }
 void gevrCompanionFromWatchFor(const void *packet, int size, int forThisGame) { (void)packet; (void)size; (void)forThisGame; }
 void gevrCompanionPostModel(int item, const void *data, int size) { (void)item; (void)data; (void)size; }
+void gevrCompanionPostMusic(const void *data, int size) { (void)data; (void)size; }
 #else
 
 #ifdef _WIN32
@@ -171,6 +172,9 @@ static int s_platformHasWatch;      /* the platform took the last packet */
 #define COMP_MODEL_PARTS (GEVR_COMP_MODEL_MAX / GEVR_COMP_MODEL_PART)
 static GevrCompanionModel s_modelOut[COMP_MODEL_PARTS];
 static int s_modelOutParts;         /* parts not yet sent, 0: none */
+/* the watch music, for the LAN thread, under s_lock: the game keeps the data */
+static const uint8_t *s_musicOut;
+static int s_musicOutSize;
 
 static int compWorker(void *arg);
 
@@ -244,6 +248,56 @@ void gevrCompanionPostModel(int item, const void *data, int size)
     SDL_LockMutex(s_lock);
     memcpy(s_modelOut, parts, sizeof(parts[0]) * (size_t)count);
     s_modelOutParts = count;
+    SDL_UnlockMutex(s_lock);
+}
+
+/* the music's part i, as gevrCompanionPostModel builds a model's */
+static int compMusicPart(GevrCompanionModel *m, const uint8_t *data, int size, uint16_t hash, int i)
+{
+    const int count = (size + GEVR_COMP_MODEL_PART - 1) / GEVR_COMP_MODEL_PART;
+    const int at = i * GEVR_COMP_MODEL_PART;
+    const int n = size - at < GEVR_COMP_MODEL_PART ? size - at : GEVR_COMP_MODEL_PART;
+
+    compHeader(&m->h, GEVR_COMP_MODEL);
+    m->item = GEVR_COMP_MODEL_MUSIC;
+    m->part = (uint8_t)i;
+    m->parts = (uint8_t)count;
+    m->reserved = 0;
+    m->hash = hash;
+    m->size = (uint16_t)n;
+    memcpy(m->data, data + at, (size_t)n);
+    return COMP_MODEL_HEAD + n;
+}
+
+static uint16_t compMusicHash(const uint8_t *data, int size)
+{
+    uint32_t hash = 2166136261u;
+
+    for (int i = 0; i < size; i++)
+        hash = (hash ^ data[i]) * 16777619u;
+    return (uint16_t)(hash ^ (hash >> 16));
+}
+
+void gevrCompanionPostMusic(const void *data, int size)
+{
+    static GevrCompanionModel part;
+    const uint8_t *bytes = (const uint8_t *)data;
+
+    if (size <= 0 || size > GEVR_COMP_MUSIC_MAX)
+        return;
+    compLog("watch music: to the watch, %d bytes in %d parts", size, (size + GEVR_COMP_MODEL_PART - 1) / GEVR_COMP_MODEL_PART);
+    if (s_platformHasWatch)
+    {
+        const uint16_t hash = compMusicHash(bytes, size);
+        for (int i = 0; i * GEVR_COMP_MODEL_PART < size; i++)
+            gevrCompanionPlatformPost(&part, compMusicPart(&part, bytes, size, hash, i));
+        return;
+    }
+    if (s_lock == NULL)
+        return;
+    SDL_LockMutex(s_lock);
+    s_musicOut = bytes;
+    s_musicOutSize = size;
     SDL_UnlockMutex(s_lock);
 }
 
@@ -722,6 +776,9 @@ static int compWorker(void *arg)
     static GevrCompanionBriefing briefing;
     static GevrCompanionModel model[COMP_MODEL_PARTS];
     int modelParts = 0;
+    static GevrCompanionModel musicPart;
+    const uint8_t *music = NULL;
+    int musicSize = 0;
     void *const side[COMP_SIDES] = { &objectives, &inventory, &briefing };
     unsigned char buf[1500];
 
@@ -761,6 +818,12 @@ static int compWorker(void *arg)
             modelParts = s_modelOutParts;
             memcpy(model, s_modelOut, sizeof(model[0]) * (size_t)modelParts);
             s_modelOutParts = 0;
+        }
+        if (s_musicOut)
+        {
+            music = s_musicOut;
+            musicSize = s_musicOutSize;
+            s_musicOut = NULL;
         }
         SDL_UnlockMutex(s_lock);
         platform = s_platformHasWatch;
@@ -845,6 +908,20 @@ static int compWorker(void *arg)
                 sendto(s, (const char *)&model[i], COMP_MODEL_HEAD + model[i].size, 0, (struct sockaddr *)&relay, sizeof(relay));
             }
             modelParts = 0;
+            /* the watch music, ~60 parts: two milliseconds a part, for the
+             * phone's socket and its relay to the watch */
+            if (music)
+            {
+                const uint16_t hash = compMusicHash(music, musicSize);
+                for (int i = 0; i * GEVR_COMP_MODEL_PART < musicSize; i++)
+                {
+                    const int n = compMusicPart(&musicPart, music, musicSize, hash, i);
+                    if (i > 0)
+                        SDL_Delay(2);
+                    sendto(s, (const char *)&musicPart, n, 0, (struct sockaddr *)&relay, sizeof(relay));
+                }
+                music = NULL;
+            }
         }
         /* answers: the phone's mDNS answer, the relay's word from the watch */
         for (;;)

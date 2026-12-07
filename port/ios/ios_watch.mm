@@ -148,6 +148,53 @@ static void watchSendState(NSData *packet)
     watchSend(packet, event);
 }
 
+/* The watch music (GEVR_COMP_MODEL_MUSIC, ~170 parts, a megabyte): put back
+ * together here and handed to the watch as one file. WatchConnectivity's file
+ * transfer queues it, survives the watch app being away and never loses a
+ * part, where 170 messages at once would. The watch asks again only after a
+ * while, so one music is sent once a minute at most. */
+static NSMutableDictionary<NSNumber *, NSData *> *s_musicParts;
+static uint16_t s_musicHash;
+static int s_musicCount;
+static uint16_t s_musicSentHash;
+static CFAbsoluteTime s_musicSentAt;
+
+static void watchMusicPart(NSData *packet)
+{
+    const GevrCompanionModel *m = (const GevrCompanionModel *)packet.bytes;
+    const size_t head = offsetof(GevrCompanionModel, data);
+
+    if (packet.length < head || packet.length < head + m->size || m->parts == 0 || m->part >= m->parts)
+        return;
+    if (s_musicParts == nil || m->hash != s_musicHash || m->parts != s_musicCount)
+    {
+        s_musicParts = [NSMutableDictionary dictionary];
+        s_musicHash = m->hash;
+        s_musicCount = m->parts;
+    }
+    s_musicParts[@(m->part)] = [NSData dataWithBytes:m->data length:m->size];
+    if ((int)s_musicParts.count < s_musicCount)
+        return;
+    NSMutableData *whole = [NSMutableData data];
+    for (int i = 0; i < s_musicCount; i++)
+        [whole appendData:s_musicParts[@(i)]];
+    s_musicParts = nil;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (s_musicSentHash == s_musicHash && now - s_musicSentAt < 60)
+        return;
+    WCSession *session = WCSession.defaultSession;
+    if (session.activationState != WCSessionActivationStateActivated)
+        return;
+    NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:
+                  [NSString stringWithFormat:@"gevr-watch-music-%04x.bin", s_musicHash]]];
+    if (![whole writeToURL:url atomically:YES])
+        return;
+    s_musicSentHash = s_musicHash;
+    s_musicSentAt = now;
+    [session transferFile:url metadata:@{ @"gevr": @"music" }];
+    sysLogPrintf(0, "watch music: %lu bytes to the watch as a file", (unsigned long)whole.length);
+}
+
 static void watchPacket(NSData *packet)
 {
     if (packet.length < sizeof(GevrCompanionHeader))
@@ -158,6 +205,9 @@ static void watchPacket(NSData *packet)
     /* an older game's state ends before magSize (GEVR_COMP_STATE_MIN): pass it on whole all the same */
     if (h->kind == GEVR_COMP_STATE && packet.length >= GEVR_COMP_STATE_MIN)
         watchSendState(packet);
+    else if (h->kind == GEVR_COMP_MODEL && packet.length > offsetof(GevrCompanionModel, item) &&
+             ((const GevrCompanionModel *)h)->item == GEVR_COMP_MODEL_MUSIC)
+        watchMusicPart(packet);
     else if (h->kind == GEVR_COMP_OBJECTIVES || h->kind == GEVR_COMP_INVENTORY || h->kind == GEVR_COMP_BRIEFING ||
              h->kind == GEVR_COMP_MODEL)
         watchSend(packet, YES);   /* sent when they change (and now and then again): each goes */

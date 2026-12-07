@@ -76,6 +76,16 @@ enum {
  * the model GoldenEye's own Controls page draws. */
 #define GEVR_COMP_MODEL_TOUCH 0xFE
 
+/* ...and the watch's pause music: GoldenEye's watch theme (M_WATCH), rendered
+ * by the game from its ROM (src/game/gevr_watchmusic.c), sent as GEVR_COMP_MODEL
+ * parts with this item, up to 255 of them. The watch asks when the state's
+ * musicHash is not the one it holds. The data:
+ *   "GEWM", u8 format (1), u8 0, u16 0, u32 rate (Hz), u32 intro samples,
+ *   u32 loop samples, u32 0; then IMA ADPCM, mono, 4 bits a sample, low
+ *   nibble first, from predictor 0 and step index 0: the intro, then the loop
+ *   the watch repeats */
+#define GEVR_COMP_MODEL_MUSIC 0xFD
+
 /* GevrCompanionState.watchPage: GoldenEye's watch pages (options.h WATCH_INDEX_*) */
 enum {
     GEVR_COMP_PAGE_STATUS = 0,      /* mission status, abort */
@@ -105,6 +115,7 @@ enum {
 #define GEVR_COMP_BRIEFING_TEXT 7000
 #define GEVR_COMP_MODEL_PART 6000      /* bytes of a model in one packet */
 #define GEVR_COMP_MODEL_MAX (32 * GEVR_COMP_MODEL_PART)   /* the Touch pair, ~3200 triangles, is the biggest */
+#define GEVR_COMP_MUSIC_MAX (255 * GEVR_COMP_MODEL_PART)  /* the watch music (GEVR_COMP_MODEL_MUSIC) */
 
 #pragma pack(push, 1)
 typedef struct {
@@ -158,12 +169,17 @@ typedef struct {
     uint16_t inventoryHash; /* the current GevrCompanionInventory's hash, 0: none */
     uint16_t briefingHash;  /* the current GevrCompanionBriefing's, 0: none */
     char     controlStyleName[GEVR_COMP_NAME];   /* "1.1 HONEY", the game's own */
+    /* added 2026-12-06 (3): the watch theme's hash (GEVR_COMP_MODEL_MUSIC), 0:
+       no music to give; a game before it ends its state here */
+    uint16_t musicHash;
 } GevrCompanionState;
 
 /* the shortest state a reader takes: an older game's, which ends before magSize */
 #define GEVR_COMP_STATE_MIN offsetof(GevrCompanionState, magSize)
 /* a game before the watch pages: its state ends here */
 #define GEVR_COMP_STATE_PAGES offsetof(GevrCompanionState, watchPage)
+/* ...and one before the watch music, here */
+#define GEVR_COMP_STATE_MUSIC offsetof(GevrCompanionState, musicHash)
 
 typedef struct {
     uint8_t status;         /* 0 incomplete, 1 complete, 2 failed (objective_status.c) */
@@ -259,6 +275,14 @@ int gevrCompanionTakeGameCommand(int *arg, int *argItem);
 /* an item's 3D model for the watch (GEVR_COMP_MODEL, the layout above): split
  * into parts and sent, to the platform's watch or the LAN's */
 void gevrCompanionPostModel(int item, const void *data, int size);
+/* the watch music (GEVR_COMP_MODEL_MUSIC): sent the same way, up to
+ * GEVR_COMP_MUSIC_MAX bytes; data must stay as it is (gevr_watchmusic.c keeps it) */
+void gevrCompanionPostMusic(const void *data, int size);
+/* the game's watch music (src/game/gevr_watchmusic.c): asked for, rendered a
+ * little at a time from the companion's gather, its hash for the state */
+void gevrWatchMusicWant(void);
+void gevrWatchMusicTick(void);
+uint16_t gevrWatchMusicHash(void);
 /* for the settings line: "Watch: iPhone at 192.168.1.20", "Looking for a phone", "" */
 const char *gevrCompanionStatus(void);
 

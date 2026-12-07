@@ -45,6 +45,8 @@ final class CompanionLink: NSObject, ObservableObject {
     private var reloadedMode: GameMode?
     private var reloadedBattery = -1
     private var heartSentAt = Date.distantPast
+    private var musicAskedAt = Date.distantPast
+    let music = WatchMusic.shared
 
     /// a game that has said nothing for 3 s is gone (the phone locked, the game quit)
     var connected: Bool { Date().timeIntervalSince(lastHeard) < 3 }
@@ -102,7 +104,7 @@ final class CompanionLink: NSObject, ObservableObject {
     private func askModel() {
         guard liveGame, let item = wantedModels.first(where: { models[$0] == nil }) else { return }
         let now = Date()
-        guard now.timeIntervalSince(pressAt) > 0.6 else { return }
+        guard now.timeIntervalSince(pressAt) > 0.6, now.timeIntervalSince(musicAskedAt) > 1 else { return }
         if modelAsked == item && now.timeIntervalSince(modelAskedAt) < 3 { return }
         modelAsked = item
         modelAskedAt = now
@@ -120,6 +122,10 @@ final class CompanionLink: NSObject, ObservableObject {
         guard entry.got.count == parts else { modelParts[item] = entry; return }
         modelParts[item] = nil
         let whole = (0..<parts).reduce(into: Data()) { $0.append(entry.got[$1] ?? Data()) }
+        if item == Int(WatchMusicAsk.item) {   // the music, straight from a game (the phone sends it as a file)
+            if music.store(whole, hash: state.musicHash) { updateMusic() }
+            return
+        }
         if let model = ItemModel(whole) {
             models[item] = model
             ModelCache.save(item, whole)   // the demo's, later
@@ -167,6 +173,8 @@ final class CompanionLink: NSObject, ObservableObject {
         }
         workout.gameTick(inGame: liveGame)
         askModel()
+        askMusic()
+        updateMusic()
         saveSnapshot(force: false)
     }
 
@@ -182,6 +190,7 @@ final class CompanionLink: NSObject, ObservableObject {
             taps(from: state, to: s)
             if state.mode.inGame && (!s.mode.inGame || s.stage != state.stage) { missionEnded(state) }
             if s != state { state = s }
+            updateMusic()
             if !s.mode.inGame {
                 if !objectives.isEmpty { objectives = [] }
                 if !inventory.isEmpty { inventory = [] }
@@ -221,6 +230,37 @@ final class CompanionLink: NSObject, ObservableObject {
                                   at: Date())
         lastMission = mission
         mission.save()
+    }
+
+    // ---- the pause music (WatchMusic) ----
+
+    /// the game's watch is up and the player wants its theme: the speaker button shows (muted or not)
+    var musicWanted: Bool {
+        settings.pauseMusic && inGame && music.hash != 0 &&
+            (state.watchPage != nil || (!state.hasPages && state.paused))
+    }
+
+    func updateMusic() {
+        music.update(play: musicWanted && !settings.musicMuted)
+    }
+
+    /// asked for while the game has another theme than the one kept here (a
+    /// first game, another ROM); again after 30 s if it never came (the phone
+    /// sends it as a file, a megabyte)
+    private func askMusic() {
+        guard settings.pauseMusic, liveGame, state.musicHash != 0, music.hash != state.musicHash else { return }
+        let now = Date()
+        guard now.timeIntervalSince(musicAskedAt) > 30, now.timeIntervalSince(pressAt) > 0.6 else { return }
+        musicAskedAt = now
+        commandSeq &+= 1
+        command = WatchCommand.model.rawValue
+        arg = 0
+        argItem = WatchMusicAsk.item
+        send()
+    }
+
+    fileprivate func receivedMusic(_ data: Data) {
+        if music.store(data, hash: state.musicHash) { updateMusic() }
     }
 
     // ---- the demo (DemoData) ----
@@ -263,7 +303,9 @@ final class CompanionLink: NSObject, ObservableObject {
     /// the demo's presses: the watch up and down (a pause), its pages, an equip
     private func demoRun(_ c: WatchCommand, arg: Int, item: Int) {
         switch c {
-        case .watch: showDemo(watchPage: .some(state.watchPage == nil ? 0 : nil))
+        case .watch:
+            showDemo(watchPage: .some(state.watchPage == nil ? 0 : nil))
+            updateMusic()
         case .page: if state.watchPage != nil { showDemo(watchPage: .some(arg)) }
         case .equip:
             if let line = DemoData.inventory.first(where: { $0.id == arg }) { demoHand = line }
@@ -357,6 +399,12 @@ extension CompanionLink: WCSessionDelegate {
         Task { @MainActor in self.received(messageData) }
     }
 
+    /// the watch music, from the iPhone app as one file (ios_watch.mm): read before this returns (WatchConnectivity deletes it)
+    nonisolated func session(_ session: WCSession, didReceive file: WCSessionFile) {
+        guard file.metadata?["gevr"] as? String == "music", let data = try? Data(contentsOf: file.fileURL) else { return }
+        Task { @MainActor in self.receivedMusic(data) }
+    }
+
     /// the phone's packets ask for an answer: the heart rate and the newest press ride back on it
     nonisolated func session(_ session: WCSession, didReceiveMessageData messageData: Data, replyHandler: @escaping (Data) -> Void) {
         Task { @MainActor in
@@ -382,6 +430,9 @@ final class WatchSettings: ObservableObject {
     @Published var autoWorkout: Bool { didSet { Self.store.set(autoWorkout, forKey: "autoWorkout") } }  // a game starts the workout
     /// a made-up mission on the pages while no game is in a level (DemoData)
     @Published var demoData: Bool { didSet { Self.store.set(demoData, forKey: "demoData") } }
+    /// GoldenEye's watch theme on the watch while the game's watch is up (WatchMusic), and its mute
+    @Published var pauseMusic: Bool { didSet { Self.store.set(pauseMusic, forKey: "pauseMusic") } }
+    @Published var musicMuted: Bool { didSet { Self.store.set(musicMuted, forKey: "musicMuted") } }
     /// Bond's Watch's picks: "<slot>.standby" / "<slot>.game" -> a Reading, "line.*" -> a FaceLine,
     /// "header.*" -> a FaceHeader;
     /// a slot left out shows its default
@@ -397,7 +448,8 @@ final class WatchSettings: ObservableObject {
         let s = Self.store
         s.register(defaults: ["pageOrder": Page.allCases.map(\.rawValue).joined(separator: ","), "pagesOff": "",
                               "fitPages": true, "tapHit": true, "tapLowHealth": true, "tapKill": true,
-                              "tapDeath": true, "autoWorkout": true, "demoData": false])
+                              "tapDeath": true, "autoWorkout": true, "demoData": false,
+                              "pauseMusic": false, "musicMuted": false])
         pageOrder = s.string(forKey: "pageOrder") ?? ""
         pagesOff = s.string(forKey: "pagesOff") ?? ""
         fitPages = s.bool(forKey: "fitPages")
@@ -407,6 +459,8 @@ final class WatchSettings: ObservableObject {
         tapDeath = s.bool(forKey: "tapDeath")
         autoWorkout = s.bool(forKey: "autoWorkout")
         demoData = s.bool(forKey: "demoData")
+        pauseMusic = s.bool(forKey: "pauseMusic")
+        musicMuted = s.bool(forKey: "musicMuted")
         face = s.dictionary(forKey: "face") as? [String: String] ?? [:]
         faceBackground = s.string(forKey: "faceBackground").flatMap(FaceBackground.init(rawValue:)) ?? .black
         BondPalette.gameWatch = faceBackground == .gameWatch   // didSet doesn't run in init

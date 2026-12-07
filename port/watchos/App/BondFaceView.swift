@@ -75,18 +75,39 @@ struct BondFaceView: View {
     private func header(w: CGFloat, h: CGFloat) -> some View {
         switch settings.header(inGame: link.inGame) {
         case .status:
-            Text(statusLine)
-                .font(.system(size: h * 0.05, weight: .bold, design: .monospaced))
-                .tracking(1)
-                .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.5 : 0.9))
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-                .frame(width: w * 0.72)
+            if link.musicWanted {
+                // the pause music playing: a touch on the line mutes it (and back)
+                Button {
+                    settings.musicMuted.toggle()
+                    link.updateMusic()
+                } label: {
+                    HStack(spacing: w * 0.02) {
+                        statusText(w: w, h: h)
+                        Image(systemName: settings.musicMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .font(.system(size: h * 0.04))
+                            .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.5 : 0.9))
+                    }
+                    .frame(width: w * 0.72)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                statusText(w: w, h: h).frame(width: w * 0.72)
+            }
         case .crosshair:
             divider(symbol: "scope", w: w, h: h)
         case .none:
             EmptyView()
         }
+    }
+
+    private func statusText(w: CGFloat, h: CGFloat) -> some View {
+        Text(statusLine)
+            .font(.system(size: h * 0.05, weight: .bold, design: .monospaced))
+            .tracking(1)
+            .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.5 : 0.9))
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
     }
 
     /// a thin line with a symbol in its middle (the crosshair, the arrow down)
