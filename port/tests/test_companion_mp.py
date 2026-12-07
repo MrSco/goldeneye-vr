@@ -264,8 +264,13 @@ with open(folder / 'out.txt', 'wb') as out:
         print(f'5. press: paused (page {up["page"]:#x}), the next unpaused')
 
         # ---- 6. a death: the bots hunt a player standing still
-        before = since(start)[-1]
-        dead = wait_for(lambda s: s['flags'] & DEAD, 180, time.monotonic())
+        # from a living player: the bots may have killed the one standing still already (during
+        # step 5's pause), and a state of that death is not this step's (suite run 2026-12-07:
+        # "a death without the count: deaths 1, events 1 (before 1, 1)")
+        before = wait_for(lambda s: not s['flags'] & DEAD, 30, time.monotonic())
+        if before is None:
+            fail('the player did not come back to life within 30 s', folder)
+        dead = wait_for(lambda s: s['flags'] & DEAD, 180, before['t'])
         if dead is None:
             fail(f'no death in 3 minutes (deaths {before["deaths"]})', folder)
         if dead['flags'] & RADAR:
