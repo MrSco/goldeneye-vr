@@ -764,13 +764,25 @@ extern f32 gevrHouseLevelYawFromPlay(void);  /* gevr_house_level.c: the house tu
 static s32 s_gevrHouseHeadSeated;
 static f32 s_gevrHouseHeadLast[3];
 
-static s32 gevrHouseHeadLock(f32 at[3])
+/*
+ * The view's lock: the house stays lined up with the room and the eye is the real head,
+ * down, dead or with the run lost (the world stopped, checkGamePaused) as much as playing.
+ * Owner 2026-12-06: when he died "enemies and gunshots just froze and pinned to my
+ * movement instead of pinned to the world". The body's lock (gevrHouseHeadLock) lets go
+ * while down: a downed Bond stays where he fell for a teammate to revive.
+ */
+static s32 gevrHouseViewLock(f32 at[3])
 {
     f32 spare[3];
-    return g_gevrStereo && g_CurrentPlayer != NULL && !g_CurrentPlayer->bonddead
-        && !gevrSpectating() && !gevrCoopLocalDowned()
+    return g_gevrStereo && g_CurrentPlayer != NULL && !gevrSpectating()
         && !(netIsActive() && get_cur_playernum() != netGetLocalSlot())
         && gevrHouseHeadWorld(at != NULL ? at : spare);
+}
+
+static s32 gevrHouseHeadLock(f32 at[3])
+{
+    return g_CurrentPlayer != NULL && !g_CurrentPlayer->bonddead && !gevrCoopLocalDowned()
+        && gevrHouseViewLock(at);
 }
 
 /* MoveBond, after the floor height and before the position fields (as the Dam boat's seat) */
@@ -2710,8 +2722,9 @@ void gevrStereoFrame(s32 inlevel)
             s_gevrSnapArmed = TRUE;
         }
         s_gevrBaseYaw = gevrWrapDegrees(s_gevrBaseYaw);
-        /* Your House: no turning; the house keeps lined up with the room (gevrHouseHeadSeat) */
-        if (gevrHouseHeadLock(NULL))
+        /* Your House: no turning; the house keeps lined up with the room (gevrHouseHeadSeat),
+         * down or not */
+        if (gevrHouseViewLock(NULL))
         {
             s_gevrBaseYaw = gevrWrapDegrees(gevrVrYawOffset() + 180.0f - gevrHouseLevelYawFromPlay());
         }
@@ -8351,7 +8364,7 @@ static void gevrStereoApplyHead(void)
     }
 
     /* Anything else that turned the player since (a teleport, a scripted facing) turns the body. */
-    if (!gevrHouseHeadLock(NULL))   /* Your House: the body never turns from the room */
+    if (!gevrHouseViewLock(NULL))   /* Your House: the body never turns from the room */
     {
         s_gevrBaseYaw = gevrWrapDegrees(s_gevrBaseYaw + (g_CurrentPlayer->vv_theta - s_gevrLastTheta));
     }
@@ -18544,8 +18557,16 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
             {
                 /* the rise only: a duck is already in the body (issue #48) */
                 f32 rise = gevrStereoHeadHeight();
+                f32 house[3];
 
-                if (netIsActive() && g_CurrentPlayer->mpmenuon) {
+                if (!gevrHouseHeadLock(NULL) && gevrHouseViewLock(house)) {
+                    /* Your House, down or dead (the world maybe stopped): the eye is the real
+                     * head, every frame; the house never follows the head. Playing, Bond is
+                     * the head already (gevrHouseHeadSeat) */
+                    cam_pos.x = house[0];
+                    cam_pos.y = house[1];
+                    cam_pos.z = house[2];
+                } else if (netIsActive() && g_CurrentPlayer->mpmenuon) {
                     f32 openedRise = s_gevrMenuHead[1] - s_gevrHeadBaseY;
                     cam_pos.x += s_gevrMenuOffset.x;
                     cam_pos.z += s_gevrMenuOffset.z;
