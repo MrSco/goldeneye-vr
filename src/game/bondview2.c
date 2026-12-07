@@ -1346,6 +1346,10 @@ static void gevrCheatProbe(s32 inlevel)
             PropRecord *near;
             const f32 radius = word[5] != 0 ? (f32) atoi(word + 5) : 400.0f;
 
+            if (g_CurrentPlayer == NULL || g_CurrentPlayer->prop == NULL)
+            {
+                continue;   /* no Bond yet to measure from */
+            }
             for (near = g_ActivePropsHead; near != NULL; near = near->next)
             {
                 ObjectRecord *o = near->obj;
