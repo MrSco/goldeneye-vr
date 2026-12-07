@@ -92,6 +92,13 @@ high refresh: the sky built past the edges, the turn kept within what was drawn)
 Also: real multiview only with GL_OVR_multiview2 listed (reports #58-#61), and an
 unsupported Quest 1 APK, the quest1 flavor (#403; release scripts and the site
 button 9f4f077 are ready outside the repo).
+The owner's headset round of 2026-12-07, fixed: hollow hands in one-player
+matches (near plane), Horde guards leaving the start room, proximity mines
+through walls, Horde back inside Multiplayer (Practice's Mode row; no fourth
+first-page row), guards on the radar in PvE (teammates' colour still open), and
+Horde buying and ammo crates in Your House (a standing player was out of every
+station's reach: its pads lie on the floor; the nearest station; crates no
+longer refused for furniture; all logged, docs/horde-mode.md).
 The lobby service needs goldeneyevr.com branch t3/lobby-spectators-scenario
 deployed at release. Next: the owner's test of the whole batch.
 
