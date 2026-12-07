@@ -24946,7 +24946,21 @@ Gfx *maybe_mp_interface(Gfx *gdl)
      */
     if (g_gevrStereo)
     {
+        extern int gevrHouseRoundLive(void);   /* gevr_house_level.c */
+
         gDPNoOpTag(gdl++, 0x565B0000);
+        /*
+         * Your House: the scan's own surfaces (walls, furniture boxes, the room's mesh, drawn
+         * first and depth-written to hide the guards behind real things) sit within arm's
+         * reach, where a level never has any, and cut the hands, guns and watch arm into
+         * jagged holes of the room (owner 2026-12-07: "my hands have hollow mesh models").
+         * The real hands are where they are, in front of whatever they hold: the hands drawn
+         * on a cleared depth, as the flat game draws its guns (gunfire.c G_CLEAR_DEPTH_EXT).
+         */
+        if (gevrHouseRoundLive())
+        {
+            gDPParam(gdl++, 0x7E /* G_CLEAR_DEPTH_EXT */, 0);
+        }
     }
 #endif
 #ifdef GEVR
