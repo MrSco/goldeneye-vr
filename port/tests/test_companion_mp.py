@@ -162,7 +162,8 @@ build, rom = find_build(), find_rom()
 if build is None or rom is None:
     fail('no PC build or no ROM')
 folder = Path(tempfile.mkdtemp(prefix='gevr-companion-mp-'))
-cmd, env, flags = prepare(build, rom, folder, script(PLAY), env_extra={'GEVR_WATCH_RELAY': f'127.0.0.1:{port}'})
+cmd, env, flags = prepare(build, rom, folder, script(PLAY), env_extra={'GEVR_WATCH_RELAY': f'127.0.0.1:{port}',
+                              'GEVR_TEST_NO_PRESS_START': '0'})   # its press START is checked (the runner turns it off)
 (folder / 'goldeneye-vr.ini').write_text(INI)
 threading.Thread(target=phone, daemon=True).start()
 with open(folder / 'out.txt', 'wb') as out:

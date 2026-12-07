@@ -24,6 +24,7 @@ watch on loopback (companion_rig.py):
 
 Needs a PC build and the ROM, found as test_split_playtest.py finds them.
 """
+import os
 import tempfile
 import time
 from pathlib import Path
@@ -40,6 +41,8 @@ PLAY = (['0 axis2 leftx 0 1'] + TO_MULTIPLAYER
            '22000 pad2 a 100', '24500 pad start 100', '28000 pad start 100',
            '32000 pad a 100', '33000 pad2 a 100', '300000 quit'])
 INI = '[VR]\nFrameRate=60\nWatchCompanion=1\n'
+# each player's PRESS START is checked: on, though the runner turns it off (tools/gevr_run_tests.py)
+os.environ['GEVR_TEST_NO_PRESS_START'] = '0'
 
 build, rom = find_build(), find_rom()
 if build is None or rom is None:
