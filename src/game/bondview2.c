@@ -1611,6 +1611,19 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: %s: player %d, by %d", word, me, by);
             continue;
         }
+        /* "crate<D>": Horde's host drops an ammo crate D cm ahead of Bond (80 if none), as a
+         * death does (gevr_horde.c gevrHordeTestCrate) */
+        if (strncasecmp(word, "crate", 5) == 0)
+        {
+            extern s32 gevrHordeTestCrate(f32 dist);
+            const f32 d = word[5] ? (f32) atoi(word + 5) : 80.0f;
+
+            const s32 r = gevrHordeTestCrate(d);
+
+            sysLogPrintf(LOG_NOTE, "cheathook: crate %.0f: %s", (double) d,
+                         r > 0 ? "dropped" : r < 0 ? "no floor there" : "not a running Horde's host");
+            continue;
+        }
         /* "kill<R>": every guard within R units of Bond (600 if none) dies as a
          * blast would kill him (chrlvExplosionDamage), to pile up bodies -
          * ragdolls, with BodiesStay - for a test script */

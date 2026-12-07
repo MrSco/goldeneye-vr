@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 RESUME = '1000 point 130 885\n1500 point 133 891\n2000 click 80\n'
 
 
-def horde(build, rom, folder, house, wave=5, env_extra=None):
+def horde(build, rom, folder, house, wave=5, env_extra=None, crate=False):
     cmd, env, flags = prepare(build, rom, folder, '0 axis leftx 0 1\n300000 quit\n', {'gevr_net.txt': 'host horde\n'},
                               env_extra)
     (Path(folder) / 'goldeneye-vr.ini').write_text(
@@ -43,7 +43,8 @@ def horde(build, rom, folder, house, wave=5, env_extra=None):
     hook = Path(folder) / 'gevr_net.txt'
     with open(Path(folder) / 'out.txt', 'wb') as out:
         game = subprocess.Popen(cmd, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
-        start, step, waved, failed = time.time(), 0, 0.0, 0
+        start, step, waved, failed, dropped = time.time(), 0, 0.0, 0, not crate
+        warped, held = 0.0, False
         try:
             while game.poll() is None and time.time() - start < 240:
                 text = logs(folder)
@@ -59,6 +60,19 @@ def horde(build, rom, folder, house, wave=5, env_extra=None):
                 elif step == 1 and 'nethook: start wave' in text:
                     (Path(folder) / 'gevr_script.txt').write_bytes(RESUME.encode())
                     step, waved = 2, time.time()
+                # a crate 60 cm ahead of Bond, as a death drops one (gevr_cheat.txt crate<D>)
+                elif step == 2 and not dropped and re.search(r'horde: wave \d+ guard at pad', text[text.rfind('nethook: start wave'):]):
+                    (Path(folder) / 'gevr_cheat.txt').write_bytes(b'invincible\ncrate60\n')
+                    dropped = True
+                # then Bond, standing, on the Klobb's pad (gevr_warp.txt), and B held 2.2 s: the buy
+                elif step == 2 and crate and dropped and not warped and 'cheathook: crate' in text:
+                    klobb = re.search(r'horde: station 1, KLOBB: pad (\d+)', text)
+                    if klobb:
+                        (Path(folder) / 'gevr_warp.txt').write_bytes(f'{klobb.group(1)}\n'.encode())
+                    warped = time.time()
+                elif step == 2 and warped and not held and time.time() - warped > 2:
+                    (Path(folder) / 'gevr_script.txt').write_bytes(b'500 pad b 2200\n')
+                    held = True
                 # the swarm wave's 21 guards come in a few seconds once the countdown ends
                 elif step == 2 and (time.time() - waved > 30 or 'horde: no spawn pad' in text):
                     break
@@ -67,6 +81,37 @@ def horde(build, rom, folder, house, wave=5, env_extra=None):
             game.kill()
             game.wait()
     return logs(folder)
+
+
+def crate_taken(check, log, where):
+    """The test's crate (gevrHordeTestCrate) at Bond's feet is his: the reach asked, the host gives
+    it. The host's line test once counted objects (the house's furniture, a level's crates, the
+    stations' own markers) and refused unseen (headset 2026-12-07, owner: picking up ammo drops
+    "kinda janky")."""
+    dropped = re.search(r"horde: crate (\d+) dropped at .*the test's, 60 away", log)
+    check(f'{where}: the test crate drops', dropped is not None,
+          re.search(r'cheathook: crate.*', log).group(0) if 'cheathook: crate' in log else 'no hook line')
+    if dropped:
+        crate = dropped.group(1)
+        refused = re.findall(rf'horde: crate {crate} for slot 0 refused: (.*)', log)
+        taken = re.search(rf'horde: crate {crate} taken by slot 0.*', log)
+        check(f'{where}: Bond takes it', taken is not None, taken.group(0) if taken else '; '.join(refused) or 'not taken')
+        check(f'{where}: and it is not refused first', not refused, '; '.join(refused))
+
+
+def buy_held(check, log, where):
+    """Bond standing on the Klobb's pad, B held: the prompt, the hold, its end, and the host's yes
+    (or the station's own answer), never a refusal. The house's pads lie on its floor, ~167 below a
+    standing player's eyes, past the 150 the body was allowed (headset 2026-12-07)."""
+    at = re.search(r'horde: slot 0 at KLOBB, .*', log)
+    warp = re.search(r'warphook: pad .*', log)
+    check(f'{where}: standing at the Klobb, its prompt', at is not None,
+          at.group(0) if at else warp.group(0) if warp else 'no warp')
+    check(f'{where}: B holds on it', 'horde: hold on KLOBB by B' in log)
+    done = 'horde: hold done on KLOBB by B' in log
+    check(f'{where}: the hold ends in a buy', done)
+    refused = re.search(r'horde: KLOBB for slot 0 refused: .*', log)
+    check(f'{where}: the host does not refuse it', done and refused is None, refused.group(0) if refused else '')
 
 
 def main():
@@ -82,8 +127,10 @@ def main():
         if not ok:
             failed.append(name)
 
-    log = horde(build, rom, temp / 'house', 1)
+    log = horde(build, rom, temp / 'house', 1, crate=True)
     check('the round chooses the house', 'house: chosen:' in log)
+    crate_taken(check, log, 'in the house')
+    buy_held(check, log, 'in the house')
     placed = re.search(r'house: \d+ tiles on \d+ floors added to the stan at .*rooms (\d+)\.\.(\d+)', log)
     pads = re.search(r'house: (\d+) pads \(from (\d+)\)', log)
     check('the house goes into Facility, the theme', placed is not None and pads is not None)
@@ -198,8 +245,10 @@ def main():
     check('guards come in by an open breach', len(by_breach) > 0,
           f'{len(by_breach)} of {len(spawns) + len(boss_spawns)} in four runs')
 
-    log = horde(build, rom, temp / 'level', 0)
+    log = horde(build, rom, temp / 'level', 0, crate=True)
     check('with the house off, no house', 'house: chosen:' not in log and 'horde: in the house' not in log)
+    crate_taken(check, log, 'on a level')
+    buy_held(check, log, 'on a level')
     check('on a level the wall guns read across the room (2.5x)', 'guns x2.5, buys x1.5)' in log)
     spawns = re.findall(r'horde: wave (\d+) guard at pad (\d+) \(room (-?\d+)\), (\d+) alive', log)
     most = max((int(s[3]) for s in spawns), default=0)

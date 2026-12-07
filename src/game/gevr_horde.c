@@ -509,12 +509,22 @@ int gevrHordeInstaKill(const ChrRecord *chr)
     return netIsHost() && s_state.instakill_ticks && gevrHordeGuardId(chr) && s_state.phase!=HORDE_DEFEAT;
 }
 
+/* A body (the player's prop, at eye height) up from a station's pad. The house's pads lie on
+ * its floor (gevr_house_station.c stationPlacePad), so a player standing at one is ~167 up:
+ * past the level's 150, no prompt, B or host check took a standing player there (headset
+ * 2026-12-07, the owner's buying "kinda janky"; the test headset lay on a desk, 84 up).
+ * There it counts from just below the floor to a tall player's eyes, never the floor above
+ * or below. */
+static s32 hordeBodyUp(f32 dy)
+{
+    return s_house?dy>=-30.0f && dy<=250.0f:dy>=-150.0f && dy<=150.0f;
+}
 static s32 hordeNearPadAt(const f32 pos[3], s32 pad_id, f32 radius)
 {
     if (!g_CurrentSetup.pads || pad_id<0) return FALSE;
     coord3d *at=&g_CurrentSetup.pads[pad_id].pos;
     f32 dx=pos[0]-at->x, dy=pos[1]-at->y, dz=pos[2]-at->z;
-    return dx*dx+dz*dz<=radius*radius && dy*dy<=150.0f*150.0f;
+    return dx*dx+dz*dz<=radius*radius && hordeBodyUp(dy);
 }
 
 static s32 hordeNearPad(s32 slot, s32 pad_id, f32 radius)
@@ -522,6 +532,52 @@ static s32 hordeNearPad(s32 slot, s32 pad_id, f32 radius)
     if (slot<0 || slot>=4 || !g_playerPointers[slot] || !g_playerPointers[slot]->prop) return FALSE;
     if (gevrCoopDowned(slot)) return FALSE;
     return hordeNearPadAt(g_playerPointers[slot]->prop->pos.f,pad_id,radius);
+}
+
+/* Stations: 0 the box, 1..HORDE_WALL_COUNT the wall buys. The prompt, B, the grip and a
+ * hold all take the nearest in reach (owner 2026-12-07, buying "kinda janky": the box came
+ * first, so a wall buy beside it showed the box and a grip at the wall bought nothing).
+ * A body is measured to the station's pad as before. A hand in the house is measured to
+ * the thing it sees, the marker on its wall, table or floor: a wall's pad is on the floor
+ * under it. */
+#define HORDE_HAND_RANGE (s_house?50.0f:110.0f)
+static s32 hordeStationPad(unsigned st)
+{
+    return st==0?s_box_pads[s_state.box_spot%HORDE_BOX_SPOTS]:st<=HORDE_WALL_COUNT?s_wall_pads[st-1]:-1;
+}
+static const char *hordeStationName(unsigned st)
+{
+    return st==0?"the box":st<=HORDE_WALL_COUNT?s_wall_items[st-1].name:"nothing";
+}
+/* across and up from station st; 1 when in reach */
+static s32 hordeStationReach(const f32 *at, s32 hand, unsigned st, f32 *across, f32 *up)
+{
+    const s32 pad=hordeStationPad(st);
+    *across=*up=-1.0f;
+    if (pad<0 || !g_CurrentSetup.pads) return FALSE;
+    const f32 *ref=g_CurrentSetup.pads[pad].pos.f;
+    ObjectRecord *marker=st==0?s_box_marker:s_wall_marker[st-1];
+    if (hand && s_house && marker && marker->prop) ref=marker->prop->pos.f;
+    const f32 dx=at[0]-ref[0],dz=at[2]-ref[2];
+    *across=sqrtf(dx*dx+dz*dz);*up=at[1]-ref[1];
+    if (*across>(hand?HORDE_HAND_RANGE:HORDE_INTERACT_RANGE)) return FALSE;
+    /* a hand in the house: at the thing, or just over a crate's top */
+    if (hand && s_house && marker) return *up>=-50.0f && *up<=80.0f;
+    return hand?*up>=-150.0f && *up<=150.0f:hordeBodyUp(*up);
+}
+/* the nearest station in reach, or -1; any: the nearest of all, for the log */
+static s32 hordeNearestStation(const f32 *at, s32 hand, s32 any, f32 *across, f32 *up)
+{
+    s32 best=-1;
+    f32 a,u,ba=0.0f,bu=0.0f;
+    for (unsigned st=0;st<=HORDE_WALL_COUNT;st++) {
+        const s32 in=hordeStationReach(at,hand,st,&a,&u);
+        if (a<0.0f || !(in || any) || (best>=0 && a>=ba)) continue;
+        best=(s32)st;ba=a;bu=u;
+    }
+    if (across) *across=ba;
+    if (up) *up=bu;
+    return best;
 }
 
 static void hordePower(unsigned kind, s32 collector)
@@ -562,10 +618,13 @@ int gevrHordeHandleAction(int slot, unsigned action, unsigned item)
             coord3d probe={.x=drop->pos[0],.y=drop->pos[1]+16,.z=drop->pos[2]};
             f32 floor=probe.y;
             StandTile *drop_tile=stanFindTileBelowPos(&probe,NULL,&floor);
+            /* walls, closed doors and another floor stop it; objects do not (headset 2026-12-07:
+             * a crate 79 cm away "something between", the player in the house desk's solid box;
+             * a level's crates and desks, and the stations' own markers, did the same) */
             const char *why=dx*dx+dz*dz>110.0f*110.0f?"too far across":dy<-30.0f || dy>220.0f?"too far up or down"
                 :!tile?"the player on no floor":!drop_tile?"the crate on no floor"
                 :!stanTestLineUnobstructed(&tile,player->pos.x,player->pos.z,drop->pos[0],drop->pos[2],
-                    CDTYPE_OBJS|CDTYPE_DOORS|CDTYPE_PATHBLOCKER,40,40,0,1)?"something between"
+                    CDTYPE_DOORS|CDTYPE_PATHBLOCKER,40,40,0,1)?"a door or blocker between"
                 :tile!=drop_tile?"the way there ends on another floor":NULL;
             if (why) {
                 /* once a crate and a reason: the reach is asked four times a second */
@@ -596,13 +655,25 @@ int gevrHordeHandleAction(int slot, unsigned action, unsigned item)
     /* item: a wall's index in the low byte; the gun to give up in the next */
     unsigned replace=(item>>8)&255;
     item&=255;
+    /* the body near the station: a prompt's reach and a quarter, or a grip's hand at arm's
+     * length (in the house the hand's 50 cm and an arm's 100 pass the body's 125) */
+    const f32 reach=HORDE_INTERACT_RANGE*1.25f>HORDE_HAND_RANGE+100.0f?HORDE_INTERACT_RANGE*1.25f:HORDE_HAND_RANGE+100.0f;
+    if (action==HORDE_ACT_BOX || ((action==HORDE_ACT_WALL_BUY || action==HORDE_ACT_WALL_AMMO) && item<HORDE_WALL_COUNT)) {
+        const unsigned st=action==HORDE_ACT_BOX?0:item+1;
+        const s32 pad=hordeStationPad(st);
+        if (!hordeNearPad(slot,pad,reach)) {
+            f32 across=-1.0f,up=-1.0f;
+            if (slot>=0 && slot<4 && g_playerPointers[slot] && g_playerPointers[slot]->prop)
+                hordeStationReach(g_playerPointers[slot]->prop->pos.f,FALSE,st,&across,&up);
+            sysLogPrintf(LOG_NOTE,"horde: %s for slot %d refused: %.0f across and %.0f up from its pad (host reach %.0f)%s",
+                hordeStationName(st),slot,across,up,reach,gevrCoopDowned(slot)?", downed":"");
+            return 0;
+        }
+    }
     if (action==HORDE_ACT_BOX) {
-        s32 pad=s_box_pads[s_state.box_spot%HORDE_BOX_SPOTS];
-        if (!hordeNearPad(slot,pad,HORDE_INTERACT_RANGE*1.25f)) return 0;
         return hordeUseBox(&s_state,(unsigned)slot,(unsigned)s_box_pool[s_state.box_weapon%HORDE_BOX_POOL_SIZE].item,replace)!=0;
     }
     if ((action==HORDE_ACT_WALL_BUY || action==HORDE_ACT_WALL_AMMO) && item<HORDE_WALL_COUNT) {
-        if (!hordeNearPad(slot,s_wall_pads[item],HORDE_INTERACT_RANGE*1.25f)) return 0;
         if (item==5 && g_playerPointers[slot]->bondarmour>=1.0f) return 0;
         return hordeBuyWall(&s_state,(unsigned)slot,item,action==HORDE_ACT_WALL_AMMO,
             item<5?(unsigned)s_wall_items[item].item:0,replace);
@@ -612,7 +683,6 @@ int gevrHordeHandleAction(int slot, unsigned action, unsigned item)
 
 /* B: the player standing at a station. The grip: the hand reaching it, so a
  * grip meant for a holster, a pickup or a door beside one buys nothing. */
-#define HORDE_HAND_RANGE (s_house?50.0f:110.0f)
 /* a station's answer on the bottom line, and in the log */
 static void hordeSay(const char *msg)
 {
@@ -626,9 +696,9 @@ static int hordeUseFor(s32 me, const f32 *hand)
     if (me<0 || me>=4 || !g_playerPointers[me] || !g_playerPointers[me]->prop
         || netPlayerIsSpectator(me) || gevrCoopDowned(me)) return 0;
     const f32 *at=hand?hand:g_playerPointers[me]->prop->pos.f;
-    const f32 range=hand?HORDE_HAND_RANGE:HORDE_INTERACT_RANGE;
-    s32 box_pad=s_box_pads[s_state.box_spot%HORDE_BOX_SPOTS];
-    if (hordeNearPadAt(at,box_pad,range)) {
+    const s32 st=hordeNearestStation(at,hand!=NULL,FALSE,NULL,NULL);
+    if (st<0) return 0;
+    if (st==0) {
         if (s_state.box_state==HORDE_BOX_IDLE) {
             if (s_state.credits[me]<HORDE_BOX_COST) {
                 set_cur_player(me);hordeSay("NEED 950 PTS FOR MYSTERY BOX");set_cur_player(prev);
@@ -646,7 +716,8 @@ static int hordeUseFor(s32 me, const f32 *hand)
         }
         return 0;
     }
-    for (unsigned w=0;w<HORDE_WALL_COUNT;w++) if (hordeNearPadAt(at,s_wall_pads[w],range)) {
+    {
+        const unsigned w=(unsigned)st-1;
         set_cur_player(me);
         s32 owned=w<5 && hordeGunOwned(&s_state,(unsigned)me,(unsigned)s_wall_items[w].item);
         if (w==5 && g_playerPointers[me]->bondarmour>=1.0f) {
@@ -668,7 +739,6 @@ static int hordeUseFor(s32 me, const f32 *hand)
         else netHordeRequestActionSlot(me,HORDE_ACT_WALL_BUY,item);
         return 1;
     }
-    return 0;
 }
 
 /* Include box spot, phase and weapon in the key: a roll/relocation cannot
@@ -680,14 +750,13 @@ static unsigned hordeHoldTargetFor(s32 me, const f32 *hand)
         || gevrCoopDowned(me) || g_playerPointers[me]->bonddead
         || g_playerPointers[me]->watch_animation_state || g_playerPointers[me]->mpmenuon) return 0;
     const f32 *at=hand?hand:g_playerPointers[me]->prop->pos.f;
-    f32 range=hand?HORDE_HAND_RANGE:HORDE_INTERACT_RANGE;
-    if (hordeNearPadAt(at,s_box_pads[s_state.box_spot%HORDE_BOX_SPOTS],range)) {
+    const s32 st=hordeNearestStation(at,hand!=NULL,FALSE,NULL,NULL);
+    if (st==0) {
         if (s_state.box_state==HORDE_BOX_IDLE || (s_state.box_state==HORDE_BOX_READY && s_state.box_buyer==(unsigned)me))
             return 256+s_state.box_spot*64+s_state.box_state*16+s_state.box_weapon;
         return 0;
     }
-    for (unsigned w=0;w<HORDE_WALL_COUNT;w++) if (hordeNearPadAt(at,s_wall_pads[w],range)) return w+1;
-    return 0;
+    return st>0?(unsigned)st:0;
 }
 
 /* The log of each buy hold (owner 2026-12-07: buying "kinda janky... not sure what it is"):
@@ -698,14 +767,8 @@ static const char *hordeHoldName(unsigned target)
 }
 static void hordeHoldReach(s32 me, unsigned target, const f32 *hand, f32 *across, f32 *up)
 {
-    const s32 pad=target>=256?s_box_pads[s_state.box_spot%HORDE_BOX_SPOTS]
-                 :target>=1 && target<=HORDE_WALL_COUNT?s_wall_pads[target-1]:-1;
-    const f32 *at=hand?hand:g_playerPointers[me]->prop->pos.f;
-    *across=*up=-1.0f;
-    if (pad<0 || !g_CurrentSetup.pads) return;
-    const coord3d *p=&g_CurrentSetup.pads[pad].pos;
-    *across=sqrtf((at[0]-p->x)*(at[0]-p->x)+(at[2]-p->z)*(at[2]-p->z));
-    *up=at[1]-p->y;
+    const unsigned st=target>=256?0:target>=1 && target<=HORDE_WALL_COUNT?target:HORDE_WALL_COUNT+1;
+    hordeStationReach(hand?hand:g_playerPointers[me]->prop->pos.f,hand!=NULL,st,across,up);
 }
 static void hordeHoldLog(s32 me, int channel, const HordeHold *was, const HordeHold *now, unsigned target, s32 bought,
                          const f32 *hand)
@@ -735,7 +798,7 @@ static void hordeHoldLog(s32 me, int channel, const HordeHold *was, const HordeH
     if (now->target && !target && !s_paused[me][channel]) {
         s_paused[me][channel]=1;
         hordeHoldReach(me,now->target,hand,&across,&up);
-        sysLogPrintf(LOG_NOTE,"horde: hold on %s paused at %u%%: %s %.0f across and %.0f up from it (reach %.0f, 150 up)",
+        sysLogPrintf(LOG_NOTE,"horde: hold on %s paused at %u%%: %s %.0f across and %.0f up from it (reach %.0f)",
             hordeHoldName(now->target),now->ticks*100/HORDE_HOLD_TICKS,by[channel],across,up,range);
     } else if (now->target && target && s_paused[me][channel]) {
         s_paused[me][channel]=0;
@@ -806,7 +869,16 @@ int gevrHordeOnGrip(int ctrl, const f32 hand[3])
 {
     s32 me=netGetLocalSlot();
     if (hordeHouseGrab(ctrl,hand)) return 1;
-    if (ctrl<0 || ctrl>1 || !hordeHoldTargetFor(me,hand)) return 0;
+    if (ctrl<0 || ctrl>1) return 0;
+    if (!hordeHoldTargetFor(me,hand)) {
+        /* a grip that buys nothing: where the hand was from the nearest station */
+        f32 across,up;
+        const s32 st=hand && netHordeRunning()?hordeNearestStation(hand,TRUE,TRUE,&across,&up):-1;
+        if (st>=0 && across<HORDE_HAND_RANGE*4.0f)
+            sysLogPrintf(LOG_NOTE,"horde: %s's grip at no station: %s %.0f across and %.0f up (reach %.0f)",
+                ctrl?"the gun hand":"the off hand",hordeStationName((unsigned)st),across,up,HORDE_HAND_RANGE);
+        return 0;
+    }
     gevrHordeHoldInput(ctrl+1,1,1,hand,0);return 1;
 }
 
@@ -882,6 +954,51 @@ static void hordeApplySupplies(s32 me)
 
 static s32 hordeIsBossBody(s32 body);
 
+/* a free crate slot, else the one nearest its end */
+static HordeAmmoDrop *hordeAmmoSlot(void)
+{
+    unsigned best=0;
+    for (unsigned i=0;i<HORDE_AMMO_DROPS;i++) {
+        if (!s_state.ammo[i].id) {best=i;break;}
+        if (s_state.ammo[i].ticks<s_state.ammo[best].ticks) best=i;
+    }
+    return &s_state.ammo[best];
+}
+
+/* Test hook (gevr_cheat.txt "crate<D>", bondview2.c): the host drops a crate D cm ahead of
+ * the local player on the floor there, as a death does, so a test reaches one without luck
+ * (one death in three drops one). Its id is above any guard's. 1 when dropped, 0 not Horde's
+ * host or not running, -1 no floor there. */
+s32 gevrHordeTestCrate(f32 dist)
+{
+    static uint32_t s_test_id=0xC0DE0000u;
+    struct player *pl=g_CurrentPlayer;
+    if (!netHordeRunning() || !netIsHost() || !pl || !pl->prop) return 0;
+    /* ahead, else the first of the other seven ways with a floor and a clear walk from Bond's
+     * (a wall or a ledge ahead of a start pad) */
+    coord3d probe;
+    f32 floor=0.0f;
+    StandTile *tile=NULL;
+    s32 way;
+    for (way=0;way<8 && !tile;way++) {
+        const f32 th=pl->vv_theta*(3.14159265f/180.0f)+(f32)way*(3.14159265f/4.0f);
+        StandTile *from=pl->prop->stan;
+        probe.x=pl->prop->pos.x+sinf(th)*dist;probe.y=pl->prop->pos.y;probe.z=pl->prop->pos.z-cosf(th)*dist;
+        floor=probe.y;
+        tile=stanFindTileBelowPos(&probe,NULL,&floor);
+        if (tile && (!from || !stanTestLineUnobstructed(&from,pl->prop->pos.x,pl->prop->pos.z,probe.x,probe.z,
+                CDTYPE_DOORS|CDTYPE_PATHBLOCKER,40,40,0,1) || from!=tile)) tile=NULL;
+    }
+    if (!tile) return -1;
+    HordeAmmoDrop *drop=hordeAmmoSlot();
+    drop->id=++s_test_id;drop->ticks=HORDE_AMMO_LIFETIME;
+    drop->pos[0]=probe.x;drop->pos[1]=floor+8.0f;drop->pos[2]=probe.z;
+    s_state.revision++;
+    sysLogPrintf(LOG_NOTE,"horde: crate %u dropped at %.0f %.0f %.0f (room %d; the test's, %.0f away, %d deg from ahead)",
+        drop->id,drop->pos[0],drop->pos[1],drop->pos[2],(s32)tile->room,dist,(way-1)*45);
+    return 1;
+}
+
 /* One shared crate per genuine death. Old loot expires and slots are reused;
  * neither retained corpses nor repeated kill reports create more objects. */
 static void hordeDropAmmo(s32 slot)
@@ -903,12 +1020,7 @@ static void hordeDropAmmo(s32 slot)
     }
     if (!hordeDropsAmmo((uint32_t)s_id[slot],hordeIsBossBody(chr->bodynum)
         && hordeWaveKind(s_state.wave)==HORDE_WAVE_BOSS)) return;
-    unsigned best=0;
-    for (unsigned i=0;i<HORDE_AMMO_DROPS;i++) {
-        if (!s_state.ammo[i].id) {best=i;break;}
-        if (s_state.ammo[i].ticks<s_state.ammo[best].ticks) best=i;
-    }
-    HordeAmmoDrop *drop=&s_state.ammo[best];
+    HordeAmmoDrop *drop=hordeAmmoSlot();
     drop->id=s_id[slot];drop->ticks=HORDE_AMMO_LIFETIME;
     memcpy(drop->pos,chr->prop->pos.f,sizeof(drop->pos));
     drop->pos[1]=chr->ground+8.0f;
@@ -1450,9 +1562,21 @@ static s32 hordeUpdateStationPrompt(s32 me, s32 ticks, unsigned breakSecs)
     }
     char prompt[100], line[100];
     prompt[0]=0;
-    s32 box_pad=s_box_pads[s_state.box_spot%HORDE_BOX_SPOTS];
     s32 prev=get_cur_playernum();
-    if (hordeNearPad(me,box_pad,HORDE_INTERACT_RANGE)) {
+    const s32 st=g_playerPointers[me]->prop?hordeNearestStation(g_playerPointers[me]->prop->pos.f,FALSE,FALSE,NULL,NULL):-1;
+    {
+        /* where the prompt comes and goes, and how far the body was */
+        static s32 s_prompt_st[4]={-2,-2,-2,-2};
+        if (st!=s_prompt_st[me] && g_playerPointers[me]->prop) {
+            f32 across,up;
+            const unsigned of=(unsigned)(st>=0?st:s_prompt_st[me]>=0?s_prompt_st[me]:0);
+            hordeStationReach(g_playerPointers[me]->prop->pos.f,FALSE,of,&across,&up);
+            if (st>=0) sysLogPrintf(LOG_NOTE,"horde: slot %d at %s, %.0f across and %.0f up from its pad",me,hordeStationName(of),across,up);
+            else if (s_prompt_st[me]>=0) sysLogPrintf(LOG_NOTE,"horde: slot %d leaves %s, %.0f across and %.0f up",me,hordeStationName(of),across,up);
+            s_prompt_st[me]=st;
+        }
+    }
+    if (st==0) {
         const char *wname=s_box_pool[s_state.box_weapon%HORDE_BOX_POOL_SIZE].name;
         if (s_state.box_state==HORDE_BOX_IDLE)
             snprintf(prompt,sizeof(prompt),"MYSTERY BOX [950 PTS] (%u PTS) - HOLD B/GRIP 1.5s",s_state.credits[me]);
@@ -1470,8 +1594,9 @@ static s32 hordeUpdateStationPrompt(s32 me, s32 ticks, unsigned breakSecs)
         }
         else
             snprintf(prompt,sizeof(prompt),"TEDDY BEAR! BOX MOVING - 950 PTS REFUNDED");
-    } else {
-        for (unsigned w=0;w<HORDE_WALL_COUNT;w++) if (hordeNearPad(me,s_wall_pads[w],HORDE_INTERACT_RANGE)) {
+    } else if (st>0) {
+        {
+            const unsigned w=(unsigned)st-1;
             s32 owned=w<5 && hordeGunOwned(&s_state,(unsigned)me,(unsigned)s_wall_items[w].item);
             unsigned gone=w<5 && !owned?hordeReplaceChoice(me):0;
             if (owned) snprintf(prompt,sizeof(prompt),"%s OWNED - AMMO DROPS FROM ENEMIES",s_wall_items[w].name);
@@ -1479,7 +1604,6 @@ static s32 hordeUpdateStationPrompt(s32 me, s32 ticks, unsigned breakSecs)
                 s_wall_items[w].name,hordeGunName(gone),hordeWallCost(w,FALSE),s_state.credits[me]);
             else snprintf(prompt,sizeof(prompt),"WALL BUY: %s [%u PTS] (%u PTS) - HOLD B/GRIP 1.5s",
                 s_wall_items[w].name,hordeWallCost(w,FALSE),s_state.credits[me]);
-            break;
         }
     }
     if (!prompt[0]) {
@@ -1563,10 +1687,26 @@ static void hordeMarkerPlace(ObjectRecord *obj, s32 pad_id, f32 lift, f32 yaw, s
     }
 }
 
+/* where each station is (pad, and its marker as seen): the test recipes warp to a pad and
+ * reach for the marker (memory gevr-self-test-headset) */
+static void hordeLogStations(void)
+{
+    for (unsigned st=0;st<=HORDE_WALL_COUNT;st++) {
+        const s32 pad=hordeStationPad(st);
+        ObjectRecord *marker=st==0?s_box_marker:s_wall_marker[st-1];
+        if (pad<0) continue;
+        const coord3d *at=&g_CurrentSetup.pads[pad].pos;
+        const f32 *seen=marker && marker->prop?marker->prop->pos.f:at->f;
+        sysLogPrintf(LOG_NOTE,"horde: station %u, %s: pad %d at %.0f %.0f %.0f, shown at %.0f %.0f %.0f",
+            st,hordeStationName(st),pad,at->x,at->y,at->z,seen[0],seen[1],seen[2]);
+    }
+}
 static void hordeUpdateMarkers(s32 ticks)
 {
+    static s32 s_tell;
     if (!s_pad_count || !g_CurrentSetup.pads) return;
     if (!s_markers_placed) {
+        s_tell=TRUE;
         s_markers_placed=TRUE;s_marker_revision=gevrHouseStationRevision();
         s_box_marker=hordeMarkerCreate(0,PROP_AMMO_CRATE5,ITEM_UNARMED,1.0f);
         for (unsigned w=0;w<HORDE_WALL_COUNT;w++)
@@ -1588,6 +1728,7 @@ static void hordeUpdateMarkers(s32 ticks)
             for (unsigned w=0;w<HORDE_WALL_COUNT;w++) if (s_wall_marker[w])
                 hordeMarkerPlace(s_wall_marker[w],s_wall_pads[w],60.0f,w<5?s_marker_yaw:0.0f,TRUE);
             s_marker_spot=-1;   /* the box too, below */
+            s_tell=TRUE;
             if (!s_carry[0] && !s_carry[1])
                 sysLogPrintf(LOG_NOTE,"horde: station markers placed again (the house's stations moved)");
         }
@@ -1595,7 +1736,9 @@ static void hordeUpdateMarkers(s32 ticks)
     if (s_box_marker && s_marker_spot!=(s32)s_state.box_spot) {
         s_marker_spot=s_state.box_spot;
         hordeMarkerPlace(s_box_marker,s_box_pads[s_marker_spot%HORDE_BOX_SPOTS],0.0f,0.0f,TRUE);
+        s_tell=TRUE;
     }
+    if (s_tell && !s_carry[0] && !s_carry[1]) { s_tell=FALSE;hordeLogStations(); }
     /* the wall guns turn slowly where they stand, to catch the eye; in the house they
      * hang still on its walls (hordeMarkerPlace) */
     s_marker_yaw+=0.02f*(f32)(ticks>0?ticks:0);

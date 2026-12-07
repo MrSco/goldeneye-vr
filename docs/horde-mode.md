@@ -53,6 +53,19 @@ multiplayer for other campaigns.
     paused and how far the hand was, and what a station answered (`horde: station
     says ...`). Ammo crates log as they drop, are reached, and are taken or refused
     with the reason (`horde: crate N ...`).
+  - The prompt, B, the grip and a hold all take the nearest station in reach, so the
+    prompt names the station B or a grip would buy (the box used to come first: beside a
+    wall buy it showed the box). A body is measured to the station's pad, from 150 cm below
+    to 150 above it on a level. Your House's pads lie on its floor, so there it counts from
+    30 below to 250 above: a standing player's eyes are ~167 up, and with 150 a player
+    standing at a station lost its prompt, B and the host's yes (the test headset lay on a
+    desk). A hand in Your House is measured to the thing it sees, the marker on its wall,
+    table or floor, within 50 cm across and from 50 below to 80 above it. The host takes a
+    buy from a body within the prompt's reach and a quarter, or a hand's reach plus a
+    metre of arm, whichever is more, and logs a refusal (`horde: KLOBB for slot 0 refused:
+    ...`). The prompt's station is logged as it comes and goes (`horde: slot 0 at ...`). A grip at no station logs the nearest one and
+    how far the hand was (`horde: the gun hand's grip at no station: ...`), and each
+    station's pad and marker are logged when placed (`horde: station N, ...`).
   - Cycles through 12 GoldenEye weapons (Cougar Magnum, ZMG 9mm, Phantom, RC-P90, Auto Shotgun, Sniper Rifle, Silver PP7, Gold PP7, Moonraker Laser, Golden Gun, Grenade Launcher, Rocket Launcher) for 3 seconds, then presents the rolled weapon for 8 seconds for the buyer to claim.
   - **Teddy Bear relocation:** After 4+ uses at a location, rolls have a 20% chance (guaranteed by the 10th use) to trigger a Teddy Bear relocation, refunding `950 PTS` to the buyer and moving the Mystery Box to another room's box location.
 - **Wall Buys:** Eight stations sell weapons, full Body Armor or explosives: Klobb
@@ -78,7 +91,10 @@ multiplayer for other campaigns.
   per pool: 32 pistol/SMG rounds, 24 rifle rounds, 8 shells or 6 magnum rounds.
   Special ammo grants one round per two crates collected. A crate goes to
   one player; both players cannot claim it. The host validates distance,
-  doors and floor connectivity. At most 24 crates exist, expiring after 60
+  doors and floor connectivity; objects do not stop it (they once did, so a player in a
+  house desk's box, or a level crate or station marker on the way, was refused unseen).
+  The `crate<D>` cheat hook (gevr_cheat.txt) drops a test crate D cm from Bond
+  (test_house_horde.py). At most 24 crates exist, expiring after 60
   gameplay seconds; old crates give way to new ones. There is no automatic
   intermission resupply or purchasable ammo refill. These quantities are
   initial tuning values pending multiplayer balance testing.
