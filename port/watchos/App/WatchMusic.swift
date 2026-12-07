@@ -59,6 +59,7 @@ final class WatchMusic: ObservableObject {
     }
 
     private func start() {
+        endFade()   // an old engine still fading (the app away mid-fade) goes now, unheard
         if buffers == nil, let url = Self.file, let data = try? Data(contentsOf: url) { buffers = Self.decode(data) }
         guard let buffers else { return }
         let session = AVAudioSession.sharedInstance()
@@ -79,41 +80,57 @@ final class WatchMusic: ObservableObject {
         ramp(engine, from: 0, to: 1, steps: 5) {}   // in without a click
     }
 
-    /// off: faded over a quarter of a second (a cut clicks), or at once
-    private func stop(fade: Bool) {
+    /// an engine fading out, and what ends it
+    private var fading: (engine: AVAudioEngine, finish: () -> Void)?
+
+    /// off: faded (a cut clicks) over steps of 20 ms, or at once
+    private func stop(fade: Bool, steps: Int = 12) {
         let wasPlaying = playing
         playing = false
         guard let engine, let player else { return }
         self.engine = nil
         self.player = nil
+        endFade()
         let finish = {
             player.stop()
             engine.stop()
             if wasPlaying { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
         }
-        if fade && engine.isRunning {
-            ramp(engine, from: engine.mainMixerNode.outputVolume, to: 0, steps: 12, then: finish)
-        } else {
-            finish()
+        guard fade && engine.isRunning else { finish(); return }
+        fading = (engine, finish)
+        ramp(engine, from: engine.mainMixerNode.outputVolume, to: 0, steps: steps) { [weak self] in
+            if self?.fading?.engine === engine { self?.endFade() }
         }
     }
 
-    /// the engine's volume stepped every 20 ms
+    private func endFade() {
+        guard let fade = fading else { return }
+        fading = nil
+        fade.finish()
+    }
+
+    /// The engine's volume stepped every 20 ms. A ramp the app was suspended
+    /// in (its steps late) ends there: its rest would play on the app's return
+    /// (owner 2026-12-06: the fade-out was heard on reopening).
     private func ramp(_ engine: AVAudioEngine, from: Float, to: Float, steps: Int, then: @escaping () -> Void) {
         Task { @MainActor in
+            let began = Date()
             for i in 1...steps {
                 try? await Task.sleep(for: .milliseconds(20))
+                if Date().timeIntervalSince(began) > 0.05 * Double(steps) + 0.3 { break }
                 engine.mainMixerNode.outputVolume = from + (to - from) * Float(i) / Float(steps)
             }
             then()
         }
     }
 
-    /// the app sent away (the crown pressed): the music fades out now, while the
-    /// app still runs, not as the system suspends it mid-buffer (crackling, then
-    /// a cut; owner 2026-12-06). update(play:) brings it back on return.
+    /// The app leaving the screen: the music fades out in a tenth of a second,
+    /// as it starts to go, while the app still runs. watchOS suspends an app
+    /// without a workout as it goes home, before the scene says background, and
+    /// its audio crackles and cuts (owner 2026-12-06). update(play:) brings the
+    /// theme back on return.
     func leave() {
-        if playing { stop(fade: true) }
+        if playing { stop(fade: true, steps: 5) }
     }
 
     // ---- the file ----

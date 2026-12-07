@@ -123,11 +123,15 @@ of the gear) show it while the game's watch is up. Outside a game the theme
 is the watch's own, never the demo's (owner 2026-12-06): the speaker by Bond's
 Watch's status line (or Settings' Play the theme) plays and stops it, never
 on by itself, and the toolbar's speaker stops it while it plays; a game in a
-level stops it and leads from then on. The app going home (the crown) fades
-it out over a quarter of a second while the app still runs (watchOS would
-suspend it mid-buffer: crackling, then a cut), and coming back starts it again
-as it was; the wrist lowered keeps it. The app carries none of the
-game's audio:
+level stops it and leads from then on. Leaving the screen fades it out in a
+tenth of a second as the app turns inactive: without a workout watchOS
+suspends the app before the scene says background, and audio still playing
+crackles and cuts (owner 2026-12-06; a fade begun at background ran only on
+the app's return, and a late fade is now dropped). With the game's workout
+the app runs on, so the theme goes at background and the wrist lowered keeps
+it; without one the wrist lowered stops it too. Back on the screen (settled
+for half a second: the app flickers as it comes up) it starts again as it
+was. The app carries none of the game's audio:
 - The game renders the theme (M_WATCH, track 0x18) from the ROM once, on a
   synthesizer, sequence player and heap of its own beside the game's
   (src/game/gevr_watchmusic.c; `alGlobals` swapped round each call), six

@@ -279,10 +279,32 @@ final class CompanionLink: NSObject, ObservableObject {
     /// back, the music as it was (owner 2026-12-06: it crackled and cut off,
     /// and came back only with a touch on the speaker)
     private var away = false
+    private var phaseNow = ScenePhase.active
     func appAway(_ isAway: Bool) {
         guard isAway != away else { return }
         away = isAway
         if isAway { music.leave() } else { updateMusic() }
+    }
+
+    /// The scene's phase. Without a workout watchOS suspends the app the
+    /// moment it leaves the screen (the crown, the wrist lowered), before the
+    /// phase says background: so the theme goes as it turns inactive. With the
+    /// game's workout the app runs on in the background, and the theme goes
+    /// when it gets there (the wrist lowered keeps it).
+    func appPhase(_ phase: ScenePhase) {
+        phaseNow = phase
+        switch phase {
+        case .active:
+            // coming up, the app flickers inactive and active for a moment:
+            // the theme waits for it to settle, so it starts once
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(500))
+                if self.phaseNow == .active { self.appAway(false) }
+            }
+        case .inactive: if !workout.running { appAway(true) }
+        case .background: appAway(true)
+        @unknown default: break
+        }
     }
 
     /// asked for while the game has another theme than the one kept here (a

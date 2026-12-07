@@ -26,11 +26,9 @@ struct GEVRWatchApp: App {
                 .environmentObject(settings)
                 .task { await workout.requestAuthorization() }
         }
-        // the crown pressed (home): the watch theme fades out, and comes back
-        // with the app (the wrist lowered keeps it: that is inactive, not away)
-        .onChange(of: phase) { _, now in
-            if now == .background { link.appAway(true) } else if now == .active { link.appAway(false) }
-        }
+        // the app leaving the screen: the watch theme fades out, and comes back
+        // with the app (CompanionLink.appPhase)
+        .onChange(of: phase) { _, now in link.appPhase(now) }
     }
 }
 
