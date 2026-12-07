@@ -45,8 +45,14 @@ multiplayer for other campaigns.
 - **Call of Duty Mystery Box (`950 PTS`):**
   - Located at one of four candidate box pads in the arena, shown by an ammo crate that moves with it. Stand near the crate and hold **B / Reload-Activate** for **1.5 seconds**, or reach a hand to it and hold **Grip** for **1.5 seconds**, to spend `950 PTS`. A grip away from a station (a holster, a pickup, a door) buys nothing.
   - Claiming a rolled weapon, wall guns, armour and explosive buys use the
-    same hold. A tap still reloads. Each hold buys once and requires release;
-    leaving the station, losing tracking, opening a menu or being downed cancels it.
+    same hold. A tap still reloads. Each hold buys once and requires release.
+    Out of reach a moment (the hand off the gun, a step back) pauses it, the time
+    kept, and back at the same station it goes on (owner 2026-12-07: buying felt
+    "kinda janky"). Another station, losing tracking, opening a menu or being
+    downed cancels it. The game log has each hold: `horde: hold on ...`, where it
+    paused and how far the hand was, and what a station answered (`horde: station
+    says ...`). Ammo crates log as they drop, are reached, and are taken or refused
+    with the reason (`horde: crate N ...`).
   - Cycles through 12 GoldenEye weapons (Cougar Magnum, ZMG 9mm, Phantom, RC-P90, Auto Shotgun, Sniper Rifle, Silver PP7, Gold PP7, Moonraker Laser, Golden Gun, Grenade Launcher, Rocket Launcher) for 3 seconds, then presents the rolled weapon for 8 seconds for the buyer to claim.
   - **Teddy Bear relocation:** After 4+ uses at a location, rolls have a 20% chance (guaranteed by the 10th use) to trigger a Teddy Bear relocation, refunding `950 PTS` to the buyer and moving the Mystery Box to another room's box location.
 - **Wall Buys:** Eight stations sell weapons, full Body Armor or explosives: Klobb

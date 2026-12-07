@@ -562,9 +562,25 @@ int gevrHordeHandleAction(int slot, unsigned action, unsigned item)
             coord3d probe={.x=drop->pos[0],.y=drop->pos[1]+16,.z=drop->pos[2]};
             f32 floor=probe.y;
             StandTile *drop_tile=stanFindTileBelowPos(&probe,NULL,&floor);
-            if (dx*dx+dz*dz>110.0f*110.0f || dy < -30.0f || dy>220.0f || !tile
-                || !stanTestLineUnobstructed(&tile,player->pos.x,player->pos.z,drop->pos[0],drop->pos[2],
-                    CDTYPE_OBJS|CDTYPE_DOORS|CDTYPE_PATHBLOCKER,40,40,0,1) || !drop_tile || tile!=drop_tile) return 0;
+            const char *why=dx*dx+dz*dz>110.0f*110.0f?"too far across":dy<-30.0f || dy>220.0f?"too far up or down"
+                :!tile?"the player on no floor":!drop_tile?"the crate on no floor"
+                :!stanTestLineUnobstructed(&tile,player->pos.x,player->pos.z,drop->pos[0],drop->pos[2],
+                    CDTYPE_OBJS|CDTYPE_DOORS|CDTYPE_PATHBLOCKER,40,40,0,1)?"something between"
+                :tile!=drop_tile?"the way there ends on another floor":NULL;
+            if (why) {
+                /* once a crate and a reason: the reach is asked four times a second */
+                static uint32_t s_told_id;
+                static const char *s_told_why;
+                if (s_told_id!=drop->id || s_told_why!=why) {
+                    s_told_id=drop->id;s_told_why=why;
+                    sysLogPrintf(LOG_NOTE,"horde: %s %u for slot %d refused: %s (%.0f across, %.0f up; rooms %d and %d)",
+                        power?"power":"crate",drop->id,slot,why,sqrtf(dx*dx+dz*dz),dy,
+                        player->stan?(s32)player->stan->room:-1,drop_tile?(s32)drop_tile->room:-1);
+                }
+                return 0;
+            }
+            sysLogPrintf(LOG_NOTE,"horde: %s %u taken by slot %d (%.0f across, %.0f up)",power?"power":"crate",drop->id,slot,
+                sqrtf(dx*dx+dz*dz),dy);
             if (power) {
                 unsigned kind=s_state.powers[i].kind;
                 s_state.powers[i].id=s_state.powers[i].ticks=0;
@@ -597,6 +613,12 @@ int gevrHordeHandleAction(int slot, unsigned action, unsigned item)
 /* B: the player standing at a station. The grip: the hand reaching it, so a
  * grip meant for a holster, a pickup or a door beside one buys nothing. */
 #define HORDE_HAND_RANGE (s_house?50.0f:110.0f)
+/* a station's answer on the bottom line, and in the log */
+static void hordeSay(const char *msg)
+{
+    hudmsgBottomShow((char *)msg);
+    sysLogPrintf(LOG_NOTE,"horde: station says %s",msg);
+}
 static int hordeUseFor(s32 me, const f32 *hand)
 {
     if (!netHordeRunning()) return 0;
@@ -609,7 +631,7 @@ static int hordeUseFor(s32 me, const f32 *hand)
     if (hordeNearPadAt(at,box_pad,range)) {
         if (s_state.box_state==HORDE_BOX_IDLE) {
             if (s_state.credits[me]<HORDE_BOX_COST) {
-                set_cur_player(me);hudmsgBottomShow("NEED 950 PTS FOR MYSTERY BOX");set_cur_player(prev);
+                set_cur_player(me);hordeSay("NEED 950 PTS FOR MYSTERY BOX");set_cur_player(prev);
                 return 1;
             }
             if (me==netGetLocalSlot()) netHordeRequestAction(HORDE_ACT_BOX,0);
@@ -628,17 +650,17 @@ static int hordeUseFor(s32 me, const f32 *hand)
         set_cur_player(me);
         s32 owned=w<5 && hordeGunOwned(&s_state,(unsigned)me,(unsigned)s_wall_items[w].item);
         if (w==5 && g_playerPointers[me]->bondarmour>=1.0f) {
-            hudmsgBottomShow("BODY ARMOR ALREADY FULL");set_cur_player(prev);return 1;
+            hordeSay("BODY ARMOR ALREADY FULL");set_cur_player(prev);return 1;
         }
         if (w>=6 && check_cur_player_ammo_amount_in_inventory(s_wall_items[w].ammo)>=get_max_ammo_for_type(s_wall_items[w].ammo)) {
-            hudmsgBottomShow("EXPLOSIVES ALREADY FULL");set_cur_player(prev);return 1;
+            hordeSay("EXPLOSIVES ALREADY FULL");set_cur_player(prev);return 1;
         }
         if (owned) {
-            hudmsgBottomShow("AMMO DROPS FROM ENEMIES");set_cur_player(prev);return 1;
+            hordeSay("AMMO DROPS FROM ENEMIES");set_cur_player(prev);return 1;
         }
         uint32_t cost=hordeWallCost(w,FALSE);
         if (s_state.credits[me]<cost) {
-            hudmsgBottomShow("NOT ENOUGH POINTS");set_cur_player(prev);return 1;
+            hordeSay("NOT ENOUGH POINTS");set_cur_player(prev);return 1;
         }
         set_cur_player(prev);
         unsigned item=w|(w<5?hordeReplaceChoice(me)<<8:0);
@@ -666,6 +688,59 @@ static unsigned hordeHoldTargetFor(s32 me, const f32 *hand)
     }
     for (unsigned w=0;w<HORDE_WALL_COUNT;w++) if (hordeNearPadAt(at,s_wall_pads[w],range)) return w+1;
     return 0;
+}
+
+/* The log of each buy hold (owner 2026-12-07: buying "kinda janky... not sure what it is"):
+ * what it was on, the hand's reach from it when it pauses, goes on, is cancelled or buys */
+static const char *hordeHoldName(unsigned target)
+{
+    return target>=256?"the box":target>=1 && target<=HORDE_WALL_COUNT?s_wall_items[target-1].name:"nothing";
+}
+static void hordeHoldReach(s32 me, unsigned target, const f32 *hand, f32 *across, f32 *up)
+{
+    const s32 pad=target>=256?s_box_pads[s_state.box_spot%HORDE_BOX_SPOTS]
+                 :target>=1 && target<=HORDE_WALL_COUNT?s_wall_pads[target-1]:-1;
+    const f32 *at=hand?hand:g_playerPointers[me]->prop->pos.f;
+    *across=*up=-1.0f;
+    if (pad<0 || !g_CurrentSetup.pads) return;
+    const coord3d *p=&g_CurrentSetup.pads[pad].pos;
+    *across=sqrtf((at[0]-p->x)*(at[0]-p->x)+(at[2]-p->z)*(at[2]-p->z));
+    *up=at[1]-p->y;
+}
+static void hordeHoldLog(s32 me, int channel, const HordeHold *was, const HordeHold *now, unsigned target, s32 bought,
+                         const f32 *hand)
+{
+    static const char *const by[3]={"B","the off hand's grip","the gun hand's grip"};
+    static s32 s_paused[4][3];
+    const f32 range=hand?HORDE_HAND_RANGE:HORDE_INTERACT_RANGE;
+    f32 across,up;
+    if (!was->down && now->down) {
+        s_paused[me][channel]=0;
+        if (now->target) {
+            hordeHoldReach(me,now->target,hand,&across,&up);
+            sysLogPrintf(LOG_NOTE,"horde: hold on %s by %s, %.0f across and %.0f up from it (reach %.0f)",
+                hordeHoldName(now->target),by[channel],across,up,range);
+        } else if (hand) sysLogPrintf(LOG_NOTE,"horde: %s at no station (reach %.0f)",by[channel],range);
+        return;
+    }
+    if (bought) {
+        sysLogPrintf(LOG_NOTE,"horde: hold done on %s by %s",hordeHoldName(was->target),by[channel]);
+        return;
+    }
+    if (was->target && !now->target) {
+        sysLogPrintf(LOG_NOTE,"horde: hold on %s cancelled: %s moved to %s",hordeHoldName(was->target),by[channel],
+            hordeHoldName(target));
+        return;
+    }
+    if (now->target && !target && !s_paused[me][channel]) {
+        s_paused[me][channel]=1;
+        hordeHoldReach(me,now->target,hand,&across,&up);
+        sysLogPrintf(LOG_NOTE,"horde: hold on %s paused at %u%%: %s %.0f across and %.0f up from it (reach %.0f, 150 up)",
+            hordeHoldName(now->target),now->ticks*100/HORDE_HOLD_TICKS,by[channel],across,up,range);
+    } else if (now->target && target && s_paused[me][channel]) {
+        s_paused[me][channel]=0;
+        sysLogPrintf(LOG_NOTE,"horde: hold on %s goes on at %u%%",hordeHoldName(now->target),now->ticks*100/HORDE_HOLD_TICKS);
+    }
 }
 /* The house's setup break (step 6): the grip takes a station's thing and carries it; let go,
  * it lands on the wall, table top or floor there (gevr_house_station.c). The host's, until
@@ -705,7 +780,17 @@ void gevrHordeHoldInput(int channel, int pressed, int held, const float *hand, u
     s32 me=hordeActingLocalSlot();
     if (me<0 || me>=4) return;
     unsigned target=hordeHoldTargetFor(me,hand);
-    if (hordeHoldTick(&s_purchase_hold[me][channel],target,pressed,held,ticks)) {
+    HordeHold *h=&s_purchase_hold[me][channel];
+    if (h->target && (s_state.phase==HORDE_DEFEAT || !g_playerPointers[me] || netPlayerIsSpectator(me) || gevrCoopDowned(me)
+        || g_playerPointers[me]->bonddead || g_playerPointers[me]->watch_animation_state || g_playerPointers[me]->mpmenuon)) {
+        /* only the reach pauses a hold: a menu, a down or a death still ends it */
+        sysLogPrintf(LOG_NOTE,"horde: hold on %s cancelled: out of play",hordeHoldName(h->target));
+        h->target=0;
+    }
+    const HordeHold was=*h;
+    const s32 bought=hordeHoldTick(h,target,pressed,held,ticks);
+    hordeHoldLog(me,channel,&was,h,target,bought,hand);
+    if (bought) {
         hordeUseFor(me,hand);
         /* Two controls completing together still authorize only one buy. */
         for (unsigned i=0;i<3;i++) s_purchase_hold[me][i].target=0;
@@ -828,6 +913,8 @@ static void hordeDropAmmo(s32 slot)
     memcpy(drop->pos,chr->prop->pos.f,sizeof(drop->pos));
     drop->pos[1]=chr->ground+8.0f;
     s_state.revision++;
+    sysLogPrintf(LOG_NOTE,"horde: crate %u dropped at %.0f %.0f %.0f (room %d)",drop->id,drop->pos[0],drop->pos[1],drop->pos[2],
+        chr->prop->stan?(s32)chr->prop->stan->room:-1);
 }
 
 static void hordeApplyAmmo(s32 me)
@@ -1557,10 +1644,24 @@ static void hordeUpdateAmmo(s32 ticks)
             coord3d *at=&g_playerPointers[me]->prop->pos;
             f32 dx=at->x-drop->pos[0],dy=at->y-drop->pos[1],dz=at->z-drop->pos[2];
             if (dx*dx+dz*dz<=90.0f*90.0f && dy>=-20.0f && dy<=210.0f) {
+                static uint32_t s_asked[HORDE_AMMO_DROPS+HORDE_POWER_DROPS];
                 s_pickup_ticks[me]=15;
+                if (s_asked[n]!=drop->id) {
+                    s_asked[n]=drop->id;
+                    sysLogPrintf(LOG_NOTE,"horde: %s %u reached by slot %d (%.0f across, %.0f up)",power?"power":"crate",
+                        drop->id,me,sqrtf(dx*dx+dz*dz),dy);
+                }
                 if (me==netGetLocalSlot()) netHordeRequestAction(power?HORDE_ACT_POWER_PICKUP:HORDE_ACT_AMMO_PICKUP,drop->id);
                 else netHordeRequestActionSlot(me,power?HORDE_ACT_POWER_PICKUP:HORDE_ACT_AMMO_PICKUP,drop->id);
                 break;
+            } else if (dx*dx+dz*dz<=90.0f*90.0f) {
+                /* over it, but not at its height: never asked for */
+                static uint32_t s_above[HORDE_AMMO_DROPS+HORDE_POWER_DROPS];
+                if (s_above[n]!=drop->id) {
+                    s_above[n]=drop->id;
+                    sysLogPrintf(LOG_NOTE,"horde: %s %u under slot %d but %.0f up (-20 to 210)",power?"power":"crate",
+                        drop->id,me,dy);
+                }
             }
         }
     }

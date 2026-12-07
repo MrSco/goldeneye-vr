@@ -37,13 +37,17 @@ typedef struct {
     uint32_t kind;
 } HordePowerDrop;
 #define HORDE_HOLD_TICKS 90u
-/* A fresh press starts one hold. Losing the target cancels until release. */
+/* A fresh press starts one hold, and buys once. Out of reach a moment (owner 2026-12-07:
+ * buying "kinda janky": a hand drifting off the gun mid-hold ended it unseen, until let go)
+ * pauses it, the time kept; back at the same station it goes on. Another station cancels
+ * it until release. */
 typedef struct { unsigned target, ticks, down; } HordeHold;
 static inline int hordeHoldTick(HordeHold *h, unsigned target, int pressed, int held, unsigned ticks) {
     if (!held) { *h=(HordeHold){0}; return 0; }
     if (pressed && !h->down) { h->down=1; h->target=target; h->ticks=0; return 0; }
     if (!h->down) { h->down=1; return 0; }
-    if (!target || target!=h->target) { h->target=0; return 0; }
+    if (!h->target || !target) return 0;   /* cancelled or bought; or paused */
+    if (target!=h->target) { h->target=0; return 0; }
     if (ticks>15) ticks=15;
     h->ticks+=ticks;
     if (h->ticks<HORDE_HOLD_TICKS) return 0;

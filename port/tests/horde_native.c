@@ -170,7 +170,14 @@ int main(void)
     for(unsigned t=0;t<100;t++) assert(!hordeHoldTick(&hold,1,0,1,15)); /* holding while approaching */
     hordeHoldTick(&hold,0,0,0,0);hordeHoldTick(&hold,1,1,1,0);
     for(unsigned t=0;t<100;t++) assert(!hordeHoldTick(&hold,1,0,1,0)); /* paused */
-    puts("PASS: 1.5-second holds, release latch, target changes and pause");
+    hordeHoldTick(&hold,0,0,0,0);hordeHoldTick(&hold,1,1,1,0);
+    for(unsigned t=0;t<45;t++) assert(!hordeHoldTick(&hold,1,0,1,1));
+    for(unsigned t=0;t<60;t++) assert(!hordeHoldTick(&hold,0,0,1,1)); /* the hand off it: kept, not counted */
+    assert(hold.target==1 && hold.ticks==45);
+    for(unsigned t=0;t<44;t++) assert(!hordeHoldTick(&hold,1,0,1,1)); /* back on it: goes on */
+    assert(hordeHoldTick(&hold,1,0,1,1));
+    for(unsigned t=0;t<200;t++) assert(!hordeHoldTick(&hold,t&1,0,1,1)); /* bought once, in and out of reach */
+    puts("PASS: 1.5-second holds, release latch, target changes, pause, out of reach and back");
     HordeState powers;hordeInit(&powers,3);powers.instakill_ticks=HORDE_INSTAKILL_TICKS;
     assert(hordeStateValid(&powers));hordeAdvance(&powers,0,1);assert(powers.instakill_ticks==HORDE_INSTAKILL_TICKS);
     for(unsigned t=0;t<120;t++) hordeAdvance(&powers,15,1);
