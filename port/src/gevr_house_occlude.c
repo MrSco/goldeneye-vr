@@ -382,6 +382,31 @@ static int onScannedSurface(const GevrHouse *h, const float *p)
     return 0;
 }
 
+/* A mesh triangle on a stair's treads or risers: its middle over the stair's cells, from its
+ * lower floor up to a riser over the walk there. The stair's walk (stairWalk) stands in for
+ * them: a guard walks that ramp, which runs inside the steps, and the scanned treads in front of
+ * his legs cut them out of the picture, the real stairs showing through him (owner 2026-12-07:
+ * "an invisible armor pickup covering up an enemies legs", a guard at the foot of the stairs). */
+#define OCCLUDE_TREAD_ABOVE 0.30f
+static int onStairTread(const GevrHouse *h, const float *a, const float *b, const float *c)
+{
+    const float m[3] = { (a[0] + b[0] + c[0]) / 3.0f, (a[1] + b[1] + c[1]) / 3.0f, (a[2] + b[2] + c[2]) / 3.0f };
+    int s;
+    float v;
+    for (s = 0; s < h->stairCount; s++) {
+        int dx, dz;
+        if (m[1] < h->stairs[s].lo - 0.10f) continue;
+        /* its cell, or one beside it: the first tread stands a step over the floor, where the
+         * stair's cells begin past it (the walk takes the floor there) */
+        for (dz = -1; dz <= 1; dz++)
+            for (dx = -1; dx <= 1; dx++)
+                if (stairCellAt(h, s, m[0] + dx * GEVR_HOUSE_STAIR_CELL, m[2] + dz * GEVR_HOUSE_STAIR_CELL, &v)
+                    && m[1] <= v + OCCLUDE_TREAD_ABOVE)
+                    return 1;
+    }
+    return 0;
+}
+
 /* the walls, floors, ceilings and furniture, the floors drop under the scanned ones and the
  * ceilings drop over */
 int gevrHouseOccludersAt(const GevrHouse *h, float drop, float *tris, int maxTris)
@@ -534,6 +559,10 @@ float *gevrHouseOccludersMakeAt(const GevrHouse *h, float drop, int budget, int 
                 if (onScannedSurface(h, h->meshVerts + (size_t)ia * 3) && onScannedSurface(h, h->meshVerts + (size_t)ib * 3)
                     && onScannedSurface(h, h->meshVerts + (size_t)ic * 3)) {
                     st.meshCovered++;
+                    continue;
+                }
+                if (onStairTread(h, h->meshVerts + (size_t)ia * 3, h->meshVerts + (size_t)ib * 3, h->meshVerts + (size_t)ic * 3)) {
+                    st.meshStair++;
                     continue;
                 }
                 keep[i] = 1;

@@ -46,6 +46,7 @@ typedef struct GevrHouseOccludeStats {
     int   surfaces;      /* walls, floors, ceilings and furniture */
     int   meshIn;        /* the mesh's triangles */
     int   meshCovered;   /* ... lying on a scanned wall, floor or ceiling: left out */
+    int   meshStair;     /* ... a stair's treads and risers: left out, its walk stands in */
     int   meshKept;      /* the rest, merged on the grid */
     float cell;          /* that grid (metres); 0 with no mesh */
 } GevrHouseOccludeStats;

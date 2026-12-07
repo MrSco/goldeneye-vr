@@ -371,6 +371,29 @@ static void test_stairwell(void)
     gevrHouseFree(&h);
 }
 
+/* the scanned treads are left out of the see-through mesh: the walk stands in for them, and a
+ * guard on it is not cut at the legs by the steps in front of him (owner 2026-12-07) */
+static void test_stair_treads(void)
+{
+    GevrHouse h;
+    GevrHouseOccludeStats st;
+    float *tris;
+    int count = 0, i;
+    build(&h, 1);
+    CHECK(addStairMesh(&h) == 0);
+    CHECK(gevrHouseFindStairs(&h) == 1);
+    tris = gevrHouseOccludersMakeAt(&h, GEVR_HOUSE_OCCLUDE_FLOOR_DROP, 20000, &count, &st);
+    CHECK(tris != NULL);
+    CHECK(st.meshStair == 26);   /* the 13 treads' 26 triangles */
+    for (i = st.surfaces; tris && i < count; i++) {
+        const float *t = tris + (size_t)i * 9;
+        const float x = (t[0] + t[3] + t[6]) / 3.0f, y = (t[1] + t[4] + t[7]) / 3.0f, z = (t[2] + t[5] + t[8]) / 3.0f;
+        CHECK(!(x > 3.6f && x < 4.4f && z > 0.9f && z < 3.1f && y > 0.1f && y < 2.7f));   /* no tread kept */
+    }
+    free(tris);
+    gevrHouseFree(&h);
+}
+
 int main(void)
 {
     test_walls_and_openings();
@@ -381,6 +404,7 @@ int main(void)
     test_mesh_budget();
     test_short_buffer();
     test_stairwell();
+    test_stair_treads();
     free(s_tris);
     if (s_failed) return 1;
     printf("house_occlude_native: ok\n");
