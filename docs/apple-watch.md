@@ -73,9 +73,10 @@ game's own page). Each is logged ("watch: page 2 from the Apple Watch
 **Older and newer:** every new field goes at the end of its packet, and
 readers take what they get. A state before magSize is 152 bytes
 (`GEVR_COMP_STATE_MIN`), one before the watch pages 156
-(`GEVR_COMP_STATE_PAGES`); an older watch app's answer is 12 bytes
-(`GEVR_COMP_FROM_WATCH_MIN`, no `argItem`). test_companion.py holds all
-three.
+(`GEVR_COMP_STATE_PAGES`), one before the pause music 188
+(`GEVR_COMP_STATE_MUSIC`); an older watch app's answer is 12 bytes
+(`GEVR_COMP_FROM_WATCH_MIN`, no `argItem`). test_companion.py holds them
+all.
 
 **3D models:** the Weapons page, the inventory sheet and the Controls page
 show the models turning, as GoldenEye's watch draws them (owner,
@@ -113,6 +114,33 @@ after 3 s, and never within 0.6 s of a real press (the press slot holds only
 the newest). The watch's camera fits the model's reach at every turn and
 again when the view changes size; each model's brightening follows how
 dark it is, so a black gun shows and a grey controller isn't blown white.
+
+**Pause music** (Settings -> Sound, off unless picked; owner 2026-12-06):
+GoldenEye's watch theme on the watch's speaker while the game's watch is up
+(or, from a game without the pages, while it is paused). A speaker button
+mutes and unmutes it: the face's status line and the pages' toolbar (in place
+of the gear) show it while the music is wanted. The app carries none of the
+game's audio:
+- The game renders the theme (M_WATCH, track 0x18) from the ROM once, on a
+  synthesizer, sequence player and heap of its own beside the game's
+  (src/game/gevr_watchmusic.c; `alGlobals` swapped round each call), six
+  audio frames per drawn frame, so the game plays on (about 35 s on the PC).
+- The repeat is the sequence's own: cseq.c's `gevrCSeqLoopHook` reports each
+  track's loop starts, jumps and ends; once every track has ended or loops
+  forever, the repeat is the least common multiple of their periods, from
+  where the track that starts it starts. The watch theme: 6.00 s of intro,
+  then 180.06 s (92160 ticks from tick 3072) that loop seamlessly.
+- The music: a 24-byte header ("GEWM", format 1, rate 11025, the intro's and
+  the loop's sample counts), then mono IMA ADPCM, low nibble first, from
+  predictor 0 and step index 0, normalised to a peak of 29000. About 1 MB.
+- The state's `musicHash` (the sequence's FNV hash, never 0) tells the watch
+  whether the music it keeps is this ROM's. If not, it asks with
+  `GEVR_COMP_CMD_MODEL`, item 0xFD `GEVR_COMP_MODEL_MUSIC` (again after 30 s);
+  the game sends it as model parts (up to 255), and the iPhone collects them
+  and hands the watch one file (`WCSession transferFile`, at most once a
+  minute per hash). The watch keeps it in Application Support and plays the
+  intro, then the loop, with AVAudioEngine; the theme starts from the top
+  each time the game's watch comes up.
 
 **Two games at once:** the watch follows one. The iPhone's own game wins while
 it is in a level; otherwise a LAN game that is talking does (its menus say so
@@ -207,8 +235,10 @@ press opens Settings.
   of the coming 36 hours by default ("9:00 AM · DENTIST", "NOW · ..."; the
   watch asks for calendar access once), or the date, or nothing. A touch on a
   reading opens its page where it has one: the heart rate (heart rate), the
-  match (kills, deaths, points), objectives, the weapon (ammo); the weapon
-  line under the digits opens the Weapon page. Always On dims it and drops
+  match (kills, deaths, points), objectives, the weapon (ammo). The weapon
+  line under the digits presses the in-game watch, as the clock does, so the
+  middle of the face pauses and unpauses (owner, 2026-12-06: the Weapon page
+  is a swipe away). Always On dims it and drops
   the seconds. The background is plain black by default, or the first
   design's dark green gradient (Settings, Background).
 
@@ -223,8 +253,10 @@ press opens Settings.
 - **Radar** (multiplayer): the other players round you, in the game's own
   radar colours (radar.c `gevrPauseLocalRadar`).
 - **Mission status** (missions; the game watch's first page): the mission and
-  its difficulty, COMPLETE or INCOMPLETE (`objectiveIsAllComplete`), the
-  mission clock, and ABORT, which asks CONFIRM or CANCEL as the game does.
+  its difficulty, COMPLETE or INCOMPLETE (`objectiveIsAllComplete`, small,
+  on the clock's line), the mission clock, and ABORT, which asks CONFIRM or
+  CANCEL as the game does; under it the gun in hand turning, as the game's
+  own page shows it (owner, 2026-12-06).
 - **Weapons & gadgets** (the game watch's second page; every mode but
   spectating): each hand's weapon and its ammo as the HUD counter shows it
   (gunfire.c `generate_ammo_total_microcode`'s rules), and the magazine's bar.
@@ -269,6 +301,16 @@ draws opaque on watchOS and takes it as its background; and the models are
 opaque, as see-through ones showed their inner faces. `BondPalette.gameWatch`
 holds the look (the complications never set it); a page is drawn anew when
 it changes.
+
+**Demo data** (Settings, off unless picked; owner 2026-12-06): with no game
+in a level the pages show a made-up mission in Dam instead of standing
+empty (DemoData.swift): the PP7 in hand, an inventory, objectives, a
+briefing that says it is the demo, and the face's status line "DEMO · ".
+The watch button, page turns, equips and the abort work on it as on a game.
+The guns and controllers are the ones a game last sent this watch (every
+model it gets is kept in Application Support/models): the app carries none
+of the game's art, so a watch that never met a game shows no models. A game
+entering a level takes over at once; leaving it brings the demo back.
 
 Settings: each page on or off, its place (swipe a row), "Only the mode's
 pages" (the game watch's pages in missions, radar and score in multiplayer;
@@ -348,6 +390,19 @@ profile for each of the two new ids. Those are for the release scripts.
   inventory item, the N64 controller and the Touch pair (no collapsed
   triangles in any); the watch down again. The models are written beside the
   game (model-<item>.bin).
+- port/tests/test_companion_music.py: the hidden PC game in Dam: the state's
+  musicHash (one, nonzero, steady); asked for, the music back whole (171
+  parts, 1025664 bytes), its header, 11025 Hz, a loop the sequence's own
+  (6.00 s intro, 180.06 s loop), loud enough, the seam no bigger than the
+  music's own steps; the game's states kept coming while it rendered; a
+  second ask answered at once with the same bytes. It writes the watch's
+  file and a WAV beside the game (watch-music.bin, watch-music.wav).
+- Simulators (2026-12-06): demo data on the Ultra (the face, every page, the
+  watch raised with a timed `GEVR_WATCH_DO` "watch" press); with Pause music
+  on and the test's watch-music.bin in the app's Application Support, the
+  speaker button over the pages and the audio engine started. The file's way
+  through the iPhone (`transferFile`) and the speaker on a real watch are
+  not run yet.
 - Simulators (2026-12-06): the iPhone game in Dam to the Ultra: the PP7
   turning on the Weapons page and in the inventory sheet's header, the N64
   controller on the Controls page. The Touch pair on the watch is not seen
