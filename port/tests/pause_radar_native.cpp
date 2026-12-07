@@ -26,6 +26,10 @@ int gevrNetOwnsSlot(int i){return i==localSlot;}   /* the local player, or the h
 int getPlayerCount(){return count;}
 int cheatIsActive(int){return noRadar;}
 MPSCENARIOS get_scenario(){return scenario;}
+/* Horde's standing wave guards (gevr_horde.c gevrHordeRadarGuards): none outside Horde */
+#define GEVR_RADAR_ENEMIES 48
+static int guards=0;static float guardXz[64][2];
+int gevrHordeRadarGuards(float (*xz)[2],int max){int n=guards<max?guards:max;for(int i=0;i<n;i++){xz[i][0]=guardXz[i][0];xz[i][1]=guardXz[i][1];}return n;}
 /* INSERT_PAUSE_RADAR */
 static void check(bool ok,const char* message){if(!ok){fprintf(stderr,"FAIL: %s\n",message);exit(1);}}
 static bool near(float a,float b){return fabsf(a-b)<.001f;}
@@ -54,5 +58,14 @@ int main(){
     localSlot=-1;gevrPauseLocalRadar(&radar);check(!radar.visible,"invalid local slot is safe");
     localSlot=3;count=4;players[3].prop=&props[3];gevrPauseLocalRadar(&radar);
     check(radar.visible && radar.count==1,"co-op local slot three reads its own live center");
-    puts("PASS: live pause radar movement, heading, range, colors, eight slots, co-op and visibility rules");
+    /* Horde (owner 2026-12-07): the guards are the opponents, red; past the bright range clamped and dim */
+    guards=2;guardXz[0][0]=props[3].pos.f[0];guardXz[0][1]=props[3].pos.f[2]+2000;guardXz[1][0]=props[3].pos.f[0]+9000;guardXz[1][1]=props[3].pos.f[2];
+    players[3].vv_theta=0;gevrPauseLocalRadar(&radar);
+    check(radar.count==3,"each standing Horde guard is a blip");
+    check(radar.blips[1].r==255 && radar.blips[1].g==0 && radar.blips[1].b==0 && radar.blips[1].a==160 && near(std::hypot(radar.blips[1].x,radar.blips[1].y),.5f),"a guard in range is a bright red blip at its distance");
+    check(radar.blips[2].a==96 && near(std::hypot(radar.blips[2].x,radar.blips[2].y),1),"a far guard clamps to the rim and dims");
+    guards=60;for(int i=0;i<60;i++){guardXz[i%64][0]=0;guardXz[i%64][1]=0;}gevrPauseLocalRadar(&radar);
+    check(radar.count<=(int)(sizeof(radar.blips)/sizeof(radar.blips[0])),"a crowd of guards never overruns the blips");
+    guards=0;
+    puts("PASS: live pause radar movement, heading, range, colors, eight slots, co-op, Horde guards and visibility rules");
 }

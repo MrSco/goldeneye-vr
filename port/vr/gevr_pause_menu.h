@@ -20,7 +20,7 @@ typedef struct {
 } GevrPauseRadarBlip;
 typedef struct {
     int visible, count;
-    GevrPauseRadarBlip blips[8];
+    GevrPauseRadarBlip blips[8 + 48];   /* the centre, seven others, and Horde's guards (radar.c) */
 } GevrPauseRadarView;
 int gevrNativePauseOpen(void);
 void gevrNativePauseResume(void);

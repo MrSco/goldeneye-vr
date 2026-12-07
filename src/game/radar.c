@@ -54,7 +54,7 @@ s32 gevrRadarClearX(void)
     s32 left;
     s32 vidx;
 
-    if (getPlayerCount() == 1 || g_CurrentPlayer == NULL || g_CurrentPlayer->mpmenuon || g_CurrentPlayer->bonddead)
+    if ((getPlayerCount() == 1 && !netHordeActive()) || g_CurrentPlayer == NULL || g_CurrentPlayer->mpmenuon || g_CurrentPlayer->bonddead)
     {
         return -1;
     }
@@ -69,6 +69,54 @@ s32 gevrRadarClearX(void)
         left += (s32) (0xF * gevrRadarSqueeze() + 0.5f);
     }
     return left - (s32) (30 * gevrRadarSqueeze() + 0.5f);   /* the arcs reach about 24 left of the radar's centre */
+}
+#endif
+
+#ifdef GEVR
+#include "net_horde.h"
+/*
+ * Enemies on the radar (owner 2026-12-07): this port brings guards into
+ * multiplayer, and GoldenEye's radar shows a match's opponents as dots, as
+ * Call of Duty's zombies show on its map. Horde's wave guards are drawn as
+ * the radar draws the players - their bearing from the heading, the same
+ * bright range, clamped and dimmed past it - in red, the other players
+ * keeping GoldenEye's yellow, so teammates and enemies read apart.
+ */
+#define GEVR_RADAR_ENEMIES 48
+static Gfx *gevrRadarEnemies(Gfx *DL, s32 start_left, s32 start_top, s32 radar_scale, f32 sq)
+{
+    f32 xz[GEVR_RADAR_ENEMIES][2];
+    s32 n = gevrHordeRadarGuards(xz, GEVR_RADAR_ENEMIES);
+    s32 i;
+    const f32 range = 16 * radar_scale;
+    PropRecord *self = g_CurrentPlayer->prop;
+
+    for (i = 0; i < n && self != NULL; i++)
+    {
+        f32 dx = xz[i][0] - self->pos.f[0];
+        f32 dz = xz[i][1] - self->pos.f[2];
+        f32 angle = ((atan2f(dx, dz) * 180.0f) / M_PI_F) + g_CurrentPlayer->vv_theta + 180.0f;
+        f32 dist = sqrtf(dx * dx + dz * dz) * (range / NET_RADAR_BRIGHT_RANGE);
+        s32 colour = 0xFF0000A0;
+        s32 x, y;
+
+        if (dist >= range)
+        {
+            dist = range;
+            colour = 0xFF000060;
+        }
+        x = (s32) (sinf(angle * 0.017453292f) * dist * sq) + start_left;
+#if defined(VERSION_EU)
+        y = (s32) (cosf(angle * 0.017453292f) * dist * 1.2f) + start_top;
+#else
+        y = (s32) (cosf(angle * 0.017453292f) * dist) + start_top;
+#endif
+        DL = microcode_constructor_related_to_menus(DL, x - 2 * radar_scale, y - 2 * radar_scale,
+                                                    x + 2 * radar_scale, y + 2 * radar_scale, 0x40);
+        DL = microcode_constructor_related_to_menus(DL, x - radar_scale, y - radar_scale,
+                                                    x + radar_scale, y + radar_scale, colour);
+    }
+    return DL;
 }
 #endif
 
@@ -113,7 +161,12 @@ Gfx *display_red_blue_on_radar(Gfx *DL)
     cur_playernum = get_cur_playernum();
     player_count = getPlayerCount();
     
+#ifdef GEVR
+    /* Horde's guards are its opponents: the radar shows them alone too (gevrRadarEnemies) */
+    if (player_count == 1 && !netHordeActive())
+#else
     if (player_count == 1)
+#endif
     {
         return DL;
     }
@@ -361,6 +414,7 @@ Gfx *display_red_blue_on_radar(Gfx *DL)
     }
 
 #ifdef GEVR
+    DL = gevrRadarEnemies(DL, start_left, start_top, radar_scale, sq);
     if (netIsActive()) {
         extern Gfx *gevrRenderRadarGauges(Gfx *, s32, s32, s32);
         DL = gevrRenderRadarGauges(DL, start_left, start_top, 16 * radar_scale);
@@ -418,6 +472,22 @@ void gevrPauseLocalRadar(GevrPauseRadarView *radar)
             int token=g_playerPlayerData[i].have_token_or_goldengun;
             blip->r=token?40:255;blip->g=token?40:0;blip->b=token?255:0;
             blip->a=token?(far?176:255):(far?96:160);
+        }
+    }
+    {
+        /* Horde's guards, red as on the gameplay radar (gevrRadarEnemies) */
+        f32 xz[GEVR_RADAR_ENEMIES][2];
+        int room=(int)(sizeof(radar->blips)/sizeof(radar->blips[0]))-radar->count;
+        int n=gevrHordeRadarGuards(xz, room<GEVR_RADAR_ENEMIES?room:GEVR_RADAR_ENEMIES);
+        for(int k=0;k<n;k++) {
+            f32 dx=xz[k][0]-local->prop->pos.f[0];
+            f32 dz=xz[k][1]-local->prop->pos.f[2];
+            f32 angle=(((atan2f(dx,dz)*180.f)/M_PI_F)+local->vv_theta+180.f)*0.017453292f;
+            f32 distance=sqrtf(dx*dx+dz*dz)/NET_RADAR_BRIGHT_RANGE;
+            int far=distance>=1.f;if(far)distance=1.f;
+            GevrPauseRadarBlip *blip=&radar->blips[radar->count++];
+            blip->x=sinf(angle)*distance;blip->y=cosf(angle)*distance;
+            blip->r=255;blip->g=0;blip->b=0;blip->a=far?96:160;
         }
     }
 }
