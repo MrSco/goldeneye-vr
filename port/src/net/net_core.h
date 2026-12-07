@@ -48,7 +48,9 @@ void netBeginLocalShot(void);
 void netEndLocalShot(void);
 
 /* Session Management */
-bool netHostStart(uint16_t port);
+bool netHostStart(uint16_t port);   /* port 0: the game's, 27007 or a free fallback when another program holds it */
+uint16_t netGetHostPort(void);      /* the UDP port this host holds (the LAN beacon's), 0 when not hosting */
+const char *netHostError(void);     /* why the last host start failed ("" when it did not) */
 bool netCouchCoopStart(int seats);   /* couch co-op: a co-op party on this machine only, its seats the players */
 int netCouchCoopActive(void);
 /* Practice: a deathmatch against bots on this machine only (net_core.c). Host, then the
@@ -235,7 +237,7 @@ void netGetSlotBuild(int slot, char *out, size_t size);   /* "0.5.20" from the s
 const char *netGetLocalDeviceKey(void);     /* this player's device key, online or not */
 void netGetLocalBuild(char *out, size_t size);   /* this player's build, as netGetSlotBuild */
 bool netTakeHostTakeover(void);             /* once: this headset was elected host; set the transport, then netHostTakeOver */
-bool netHostTakeOver(uint16_t port);
+bool netHostTakeOver(uint16_t port);   /* port 0 as netHostStart's */
 bool netMigrationWantsRejoin(const char **old_host_ip);   /* a client still looking for the new host */
 bool netMigrationConnecting(void);          /* its ENet connection is under way */
 void netMigrationGiveUp(void);

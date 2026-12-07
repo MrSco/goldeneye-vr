@@ -1,6 +1,7 @@
 #include "net_discovery.h"
 #include "net_core.h"
 #include "platform.h"
+#include "system.h"   /* sysLogPrintf */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -89,7 +90,6 @@ extern int VrMpAllowSpectators;   /* the host's "Allow spectators" */
 
 static SOCKET s_disc_socket = INVALID_SOCKET;
 static bool s_broadcasting = false;
-static uint16_t s_broadcast_port = GEVR_DEFAULT_PORT;
 static char s_broadcast_name[GEVR_MAX_NAME_LEN] = "GoldenEye VR Host";
 static uint32_t s_last_broadcast_ms = 0;
 
@@ -163,9 +163,8 @@ void netDiscoveryShutdown(void) {
     s_server_count = 0;
 }
 
-void netDiscoveryStartBroadcasting(const char *server_name, uint16_t game_port) {
+void netDiscoveryStartBroadcasting(const char *server_name) {
     s_broadcasting = true;
-    s_broadcast_port = game_port ? game_port : GEVR_DEFAULT_PORT;
     if (server_name) {
         snprintf(s_broadcast_name, GEVR_MAX_NAME_LEN, "%s", server_name);
     }
@@ -190,13 +189,22 @@ void netDiscoveryUpdate(uint32_t current_time_ms) {
     if (s_disc_socket == INVALID_SOCKET) return;
     
     /* 1. Broadcast beacon if hosting */
-    if (s_broadcasting && (current_time_ms - s_last_broadcast_ms >= 1000)) {
+    /* the port the host's socket holds, read at each beacon: 27007, or the fallback when another
+     * program held it (net_core.c netCreateHost), and a host that took a match over */
+    if (s_broadcasting && netGetHostPort() && (current_time_ms - s_last_broadcast_ms >= 1000)) {
         s_last_broadcast_ms = current_time_ms;
         
         NetDiscoveryBeacon beacon;
         beacon.magic = PD_LE32(GEVR_NET_MAGIC);
         beacon.version = PD_LE16(GEVR_NET_VERSION);
-        beacon.port = PD_LE16(s_broadcast_port);
+        beacon.port = PD_LE16(netGetHostPort());
+        {
+            static uint16_t logged;   /* the port each beacon names, logged when it changes */
+            if (netGetHostPort() != logged) {
+                logged = netGetHostPort();
+                sysLogPrintf(LOG_NOTE, "lan: beacons name port %u", (unsigned)logged);
+            }
+        }
         snprintf(beacon.name, GEVR_MAX_NAME_LEN, "%s", s_broadcast_name);
         beacon.player_count = (uint8_t)netGetHumanPlayerCount();   /* a joiner takes a bot's place */
         beacon.max_players = (uint8_t)netGetMaxPlayers();

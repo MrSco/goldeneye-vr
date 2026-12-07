@@ -2261,13 +2261,13 @@ static void gevrMpStartHosting()
     auto &onlineMessage = s_mp.onlineMessage;
     // the game's name in the LAN and internet lists: the host's
     const std::string gameName = gevrLobbyName();
-    if (netHostStart(GEVR_DEFAULT_PORT)) {
+    if (netHostStart(0)) {   // 27007, or a free port when another program holds it
         netSetGameName(gameName.c_str()); // the clients keep it: the LAN beacon of a migrated host
         g_joinedViaInternet = false;
         gevrJavaCommand("requestVoicePermission", "");
         netIceStartHost();
         netDiscoveryInit();
-        netDiscoveryStartBroadcasting(gameName.c_str(), GEVR_DEFAULT_PORT);
+        netDiscoveryStartBroadcasting(gameName.c_str());
         netLobbySetCharacter((uint8_t)VrMpChr);
         gevrSendLoadout();
         {
@@ -2284,7 +2284,7 @@ static void gevrMpStartHosting()
             gevrLobbyCreateCommand(gameName, netGetLobbyStage(), netGetLobbyWeaponSet(), netGetMaxPlayers());
         gevrJavaCommand("lobbyCommand", command.c_str());
     } else
-        onlineMessage = "Could not start the local game host";
+        onlineMessage = std::string("Could not host: ") + netHostError();
 }
 
 /*
@@ -3023,13 +3023,13 @@ extern "C" void gevrLobbyGameTick(void)
         const bool internet = netGetLobbyCode()[0] != '\0';
         netIceStop();
         if (internet) netIceStartHost();
-        if (netHostTakeOver(GEVR_DEFAULT_PORT)) {
+        if (netHostTakeOver(0)) {
             if (internet) {
                 gevrJavaCommand("lobbyCommand", (std::string("resume|") + netGetLobbyCode() + "|" + netGetLobbyToken() + "|" +
                     std::to_string(netGetMaxPlayers()) + "|" + gevrLobbyPhaseName(2) + "|1|" + gevrLobbyName()).c_str());
             }
             netDiscoveryInit();
-            netDiscoveryStartBroadcasting(netGetGameName(), GEVR_DEFAULT_PORT);
+            netDiscoveryStartBroadcasting(netGetGameName());
             vr_log("launcher: took the match over%s, beacon '%s'", internet ? " with the internet lobby" : "", netGetGameName());
             lastPhase = NET_PHASE_WAITING;
             lastRefresh = 0;

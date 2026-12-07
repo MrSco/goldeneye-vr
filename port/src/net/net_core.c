@@ -37,6 +37,7 @@
 #include "gevr_photo.h"       /* players' photos (step 6c): packed to send, set as they arrive */
 #include "gevr_photohead.h"   /* gevrPhotoShared: what of a seat's photos goes */
 #include "net_photo.h"
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -1315,19 +1316,99 @@ bool netTestLoopback(void) {
 }
 
 /* The host listening at ip:port (port 0: any the system picks, a couch party's) */
+/*
+ * The game's UDP port. 2026-12-07, the owner hosting on Linux: "Failed to create ENet
+ * host on port 27007!". Another program on that computer held 27007: our dedicated
+ * server's service (tools/gevr-server-setup.sh) or another copy of the game, and the
+ * log never said so. A player's game (NET_PORT_GAME) now takes 27007, or the first
+ * free port from NET_PORT_FALLBACK_FIRST. The log says why and which port, and the LAN
+ * beacon names the port the socket holds (netGetHostPort). A port asked for by number
+ * (a dedicated server's --port) is that port or nothing: its firewall and forwards
+ * name it. Internet games go over ICE (the virtual transport), where any port does.
+ */
+#define NET_PORT_GAME 0xFFFFu   /* netCreateHost: GEVR_DEFAULT_PORT or a fallback (0 stays "any port": the loopback parties) */
+#define NET_PORT_FALLBACK_FIRST 27050   /* past the LAN discovery port (27008) and a server's ICE ports (27010-27049) */
+#define NET_PORT_FALLBACK_COUNT 10
+static char s_host_error[192];   /* why the last host start failed (netHostError), for the menu */
+
+uint16_t netGetHostPort(void) { return s_host ? s_host->address.port : 0; }
+const char *netHostError(void) { return s_host_error; }
+
+static int netSocketErrno(void) {
+#ifdef _WIN32
+    return WSAGetLastError();
+#else
+    return errno;
+#endif
+}
+
+/* Why no UDP socket opens on this address. ENet frees its socket after a failed
+ * bind, which loses the error on Windows, so the socket is made and bound again
+ * here, as enet_host_create does, to read it. Returns 1 when the bind failed (another
+ * port may do), 0 when no socket opens at all (no port will). */
+static int netHostBindError(const ENetAddress *address, char *text, size_t size) {
+    int err = 0, bindFailed = 1;
+    ENetSocket sock = enet_socket_create(ENET_SOCKET_TYPE_DATAGRAM);
+    if (sock == ENET_SOCKET_NULL) {
+        err = netSocketErrno();
+        bindFailed = 0;
+    } else {
+        enet_socket_set_option(sock, ENET_SOCKOPT_IPV6_V6ONLY, 0);
+        if (enet_socket_bind(sock, address) < 0) err = netSocketErrno();
+        enet_socket_destroy(sock);
+    }
+#ifdef _WIN32
+    if (!bindFailed && err == WSAEAFNOSUPPORT)
+        snprintf(text, size, "IPv6 is off on this computer, and the game's network needs it (also for IPv4)");
+    else if (err == WSAEADDRINUSE)
+        snprintf(text, size, "UDP port %u is in use by another program (another copy of the game, or a GoldenEye VR server)", (unsigned)address->port);
+    else if (err == WSAEACCES)
+        snprintf(text, size, "UDP port %u is reserved by Windows or held by another program", (unsigned)address->port);
+    else
+        snprintf(text, size, "the UDP %s on port %u failed (Windows socket error %d)", bindFailed ? "bind" : "socket", (unsigned)address->port, err);
+#else
+    if (!bindFailed && err == EAFNOSUPPORT)
+        snprintf(text, size, "IPv6 is off on this computer (ipv6.disable=1?), and the game's network needs it (also for IPv4)");
+    else if (err == EADDRINUSE)
+        snprintf(text, size, "UDP port %u is in use by another program (another copy of the game, or a GoldenEye VR server)", (unsigned)address->port);
+    else
+        snprintf(text, size, "the UDP %s on port %u failed: %s", bindFailed ? "bind" : "socket", (unsigned)address->port, err ? strerror(err) : "unknown");
+#endif
+    return bindFailed;
+}
+
+/* An ENet host on ip:port; NET_PORT_GAME is GEVR_DEFAULT_PORT, else the next free
+ * fallback port. NULL with s_host_error set when none opens. */
+static ENetHost *netCreateHost(const char *ip, uint16_t port) {
+    ENetAddress address;
+    enet_address_set_ip(&address, netTestLoopback() ? "127.0.0.1" : ip);
+    const int fallback = port == NET_PORT_GAME;
+    address.port = fallback ? GEVR_DEFAULT_PORT : port;
+    s_host_error[0] = '\0';
+    for (int i = 0;; i++) {
+        ENetHost *host = enet_host_create(&address, NET_HOST_PEERS, NET_CHAN_MAX, 0, 0, 0);
+        if (host) {
+            if (i > 0)
+                NET_LOG("Hosting on UDP port %u instead of %u: %s. Direct IP players add :%u to the address; LAN and internet players find it as usual",
+                        (unsigned)address.port, (unsigned)GEVR_DEFAULT_PORT, s_host_error, (unsigned)address.port);
+            s_host_error[0] = '\0';
+            return host;
+        }
+        char why[sizeof(s_host_error)];
+        const int bindFailed = netHostBindError(&address, why, sizeof(why));
+        if (i == 0) snprintf(s_host_error, sizeof(s_host_error), "%s", why);   /* the first port's reason: the one to fix */
+        NET_ERR("Failed to create ENet host on port %u: %s", (unsigned)address.port, why);
+        if (!fallback || !bindFailed || i >= NET_PORT_FALLBACK_COUNT) return NULL;
+        address.port = (uint16_t)(NET_PORT_FALLBACK_FIRST + i);
+    }
+}
+
 static bool netHostStartOn(const char *ip, uint16_t port) {
     if (!s_initialized && !netInit()) return false;
     netDisconnect();
-    
-    ENetAddress address;
-    enet_address_set_ip(&address, netTestLoopback() ? "127.0.0.1" : ip);
-    address.port = port;
-    
-    s_host = enet_host_create(&address, NET_HOST_PEERS, NET_CHAN_MAX, 0, 0, 0);
-    if (!s_host) {
-        NET_ERR("Failed to create ENet host on port %d!", address.port);
-        return false;
-    }
+
+    s_host = netCreateHost(ip, port);
+    if (!s_host) return false;
     netHostSetUp();
     
     s_state = NET_STATE_HOSTING_LOBBY;
@@ -1378,12 +1459,12 @@ static bool netHostStartOn(const char *ip, uint16_t port) {
         }
     }
     
-    NET_LOG("Multiplayer server hosted on port %d", address.port);
+    NET_LOG("Multiplayer server hosted on port %u", (unsigned)netGetHostPort());
     return true;
 }
 
 bool netHostStart(uint16_t port) {
-    return netHostStartOn("0.0.0.0", port ? port : GEVR_DEFAULT_PORT);
+    return netHostStartOn("0.0.0.0", port ? port : NET_PORT_GAME);
 }
 
 /*
@@ -8161,12 +8242,9 @@ bool netHostTakeOver(uint16_t port) {
         s_host = NULL;
     }
     s_server_peer = NULL;
-    ENetAddress address;
-    enet_address_set_ip(&address, netTestLoopback() ? "127.0.0.1" : "0.0.0.0");
-    address.port = port ? port : GEVR_DEFAULT_PORT;
-    s_host = enet_host_create(&address, NET_HOST_PEERS, NET_CHAN_MAX, 0, 0, 0);
+    s_host = netCreateHost("0.0.0.0", port ? port : NET_PORT_GAME);
     if (!s_host) {
-        NET_ERR("Failed to create the ENet host for the takeover on port %d", address.port);
+        NET_ERR("Failed to create the ENet host for the takeover: %s", s_host_error);
         netMigrationGiveUpNow();
         return false;
     }
@@ -8202,7 +8280,7 @@ bool netHostTakeOver(uint16_t port) {
         s_match_ended = true;
         s_results_deadline_us = now + 30000000ull;
     }
-    NET_LOG("Hosting the match from slot %d on port %d; %d player(s) have 20 s to come back, %d bot(s) adopted", s_local_slot, address.port, waiting, bots);
+    NET_LOG("Hosting the match from slot %d on port %u; %d player(s) have 20 s to come back, %d bot(s) adopted", s_local_slot, (unsigned)netGetHostPort(), waiting, bots);
     netCoopBecameHost();
     gevrHordeBecameHost();   /* co-op: the guards' AI resumes here */
     return true;

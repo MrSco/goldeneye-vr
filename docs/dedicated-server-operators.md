@@ -153,6 +153,11 @@ networking applies to every Linux in WSL, Docker's too.
 **Linux:** the setup opens the ports in the machine's own firewall (ufw, or
 the iptables rules Oracle's images ship with).
 
+**Playing on the server's own computer:** the server holds UDP 27007, so a
+game you host there takes the next free port from 27050 and logs it
+(`net: Hosting on UDP port 27050 instead of 27007`). Joins by code and the LAN
+list find it; Direct IP players add `:27050`.
+
 **Oracle Cloud** also blocks ports outside the machine. Joins by code work
 without it, but opening the ports makes joins more reliable and lets players
 join by IP. In the Oracle console: Networking > Virtual cloud networks > your

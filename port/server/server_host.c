@@ -230,7 +230,7 @@ void gevrLauncherRun(void)
 
 	netSetDedicated(true);
 	if (!netHostStart((uint16_t)port)) {
-		sysFatalError("server: could not open UDP port %d", port);
+		sysFatalError("server: could not open UDP port %d: %s", port, netHostError());
 	}
 	{
 		/* the game's name in the LAN and internet lists (15 characters at most) */
@@ -241,7 +241,7 @@ void gevrLauncherRun(void)
 		 * server in WSL2 also sends each beacon to Windows (--beacon-to), for
 		 * tools/gevr_udp_relay.py to put on the LAN */
 		netDiscoveryInit();
-		netDiscoveryStartBroadcasting(name, (uint16_t)port);
+		netDiscoveryStartBroadcasting(name);
 		if (sysArgCheck("--beacon-to")) {
 			netDiscoveryAlsoSendTo(sysArgGetString("--beacon-to"));
 		}
