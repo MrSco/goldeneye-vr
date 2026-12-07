@@ -108,7 +108,7 @@ struct BondFaceView: View {
             // the stage's name ("DAM"), the mode's while there is none; a spectator says so
             let name = link.state.mode == .spectating || link.state.stageName.isEmpty
                 ? link.state.mode.title : link.state.stageName
-            return name.uppercased() + (link.state.paused ? " · PAUSED" : "")
+            return (link.demo ? "DEMO · " : "") + name.uppercased() + (link.state.paused ? " · PAUSED" : "")
         }
         // what stands between you and a game, when something does; else the last mission
         if link.connected { return "GAME READY" }   // a game at its menus is talking to the watch

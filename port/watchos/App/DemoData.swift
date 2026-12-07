@@ -1,0 +1,90 @@
+// Demo data (Settings -> Demo data, off unless picked): with no game in a level
+// the pages show a made-up mission instead of standing empty, to look round
+// the app, try a look or a reading, or show it to someone (owner 2026-12-06).
+// A game entering a level takes over at once; leaving it brings the demo back.
+// The guns and controllers are the ones a game last sent this watch (ModelCache):
+// the app carries none of the game's art.
+import Foundation
+
+enum DemoData {
+    /// PP7 (ITEM_WPPK) first, as Bond starts most missions; ITEM_IDS as the game's
+    static let inventory: [InventoryItem] = [
+        InventoryItem(id: 0, item: 1, name: "Unarmed"),
+        InventoryItem(id: 1, item: 4, name: "PP7"),
+        InventoryItem(id: 2, item: 5, name: "PP7 (Silenced)"),
+        InventoryItem(id: 3, item: 8, name: "KF7 Soviet"),
+        InventoryItem(id: 4, item: 17, name: "Sniper Rifle"),
+    ]
+
+    /// what each demo gun holds: magazine, spare, magazine size (nil: no ammo)
+    static func ammo(_ item: Int) -> (Int?, Int?, Int?) {
+        switch item {
+        case 4, 5: return (7, 42, 7)
+        case 8: return (30, 60, 30)
+        case 17: return (8, 16, 8)
+        default: return (nil, nil, nil)
+        }
+    }
+
+    static let objectives: [Objective] = [
+        Objective(id: 0, status: .complete, text: "neutralize all alarms"),
+        Objective(id: 1, status: .open, text: "install covert modem"),
+        Objective(id: 2, status: .open, text: "intercept data backup"),
+        Objective(id: 3, status: .open, text: "bungee jump from platform"),
+    ]
+
+    static let briefing = Briefing(title: "Demo mission", sections: [
+        Briefing.Section(name: "demo", text: "No game is in a level: this is the watch's demo data (Settings, Demo data). Start a mission and its own briefing comes here."),
+        Briefing.Section(name: "the pages", text: "Turn the Digital Crown or swipe for GoldenEye's watch pages. The guns are the ones your game last sent this watch."),
+    ])
+
+    /// the mission as the pages show it: the clock, the hand, the watch up or down
+    static func state(seconds: Int, hand: InventoryItem, watchPage: Int?) -> GameState {
+        var s = GameState()
+        s.mode = .solo
+        s.stage = 33
+        s.stageName = "Dam"
+        s.difficulty = 0
+        s.health = 0.72
+        s.armor = 0.45
+        s.clockSeconds = seconds
+        let (magazine, spare, size) = ammo(hand.item)
+        s.hands = [Hand(weapon: hand.name, magazine: magazine, spare: spare, magazineSize: size)]
+        s.handItems = [hand.item, 0]
+        s.kills = 3
+        s.hits = 2
+        s.objectiveCount = objectives.count
+        s.objectivesDone = 1
+        s.hasPages = true
+        s.watchPage = watchPage
+        s.paused = watchPage != nil
+        s.controlStyle = 0
+        s.controlStyleName = "1.1 Honey"
+        s.options = [.lookUpright, .autoAim, .sight, .lookAhead, .ammo]
+        s.musicVolume = 0.8
+        s.fxVolume = 0.9
+        return s
+    }
+}
+
+/// The models a game sent, kept on the watch (Application Support/models):
+/// the demo's guns and controllers. A live game always sends its own (its art
+/// set may differ), so only the demo reads these.
+enum ModelCache {
+    private static var folder: URL? {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        let dir = base.appendingPathComponent("models", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    static func save(_ item: Int, _ data: Data) {
+        guard let url = folder?.appendingPathComponent("\(item).model") else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    static func load(_ item: Int) -> ItemModel? {
+        guard let url = folder?.appendingPathComponent("\(item).model"), let data = try? Data(contentsOf: url) else { return nil }
+        return ItemModel(data)
+    }
+}

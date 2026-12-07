@@ -19,6 +19,10 @@ final class CompanionLink: NSObject, ObservableObject {
     /// items' 3D models as the game draws them on its watch, asked for as pages show them
     @Published private(set) var models: [Int: ItemModel] = [:]
     @Published private(set) var lastHeard = Date.distantPast
+    /// the pages show DemoData: the setting on and no game in a level
+    @Published private(set) var demo = false
+    private var demoSeconds = 0
+    private var demoHand = DemoData.inventory[1]
     @Published private(set) var phoneReachable = false
     /// the mission that ended last: Bond's Watch's line outside a game
     @Published private(set) var lastMission = LastMission.load()
@@ -44,7 +48,10 @@ final class CompanionLink: NSObject, ObservableObject {
 
     /// a game that has said nothing for 3 s is gone (the phone locked, the game quit)
     var connected: Bool { Date().timeIntervalSince(lastHeard) < 3 }
-    var inGame: Bool { connected && state.mode.inGame }
+    /// the pages have a mission to show: a game's, or the demo's
+    var inGame: Bool { demo || (connected && state.mode.inGame) }
+    /// a real game in a level: what reaches a game, the workout and the complications
+    var liveGame: Bool { !demo && connected && state.mode.inGame }
 
     func start() {
         guard WCSession.isSupported() else { return }
@@ -81,6 +88,10 @@ final class CompanionLink: NSObject, ObservableObject {
     /// a page shows an item: its model, asked for unless it is here (one at a time, see askModel)
     func wantModel(_ item: Int) {
         guard item > 1, models[item] == nil, !wantedModels.contains(item) else { return }   // 0 none, 1 unarmed
+        if demo {
+            if let model = ModelCache.load(item) { models[item] = model }   // the demo: what a game sent before
+            return
+        }
         wantedModels.append(item)
         askModel()
     }
@@ -89,7 +100,7 @@ final class CompanionLink: NSObject, ObservableObject {
     /// press: so one ask at a time, again after 3 s if it never came, and never within 0.6 s
     /// of a real press (an equip must reach the game before an ask takes its place).
     private func askModel() {
-        guard inGame, let item = wantedModels.first(where: { models[$0] == nil }) else { return }
+        guard liveGame, let item = wantedModels.first(where: { models[$0] == nil }) else { return }
         let now = Date()
         guard now.timeIntervalSince(pressAt) > 0.6 else { return }
         if modelAsked == item && now.timeIntervalSince(modelAskedAt) < 3 { return }
@@ -109,13 +120,17 @@ final class CompanionLink: NSObject, ObservableObject {
         guard entry.got.count == parts else { modelParts[item] = entry; return }
         modelParts[item] = nil
         let whole = (0..<parts).reduce(into: Data()) { $0.append(entry.got[$1] ?? Data()) }
-        if let model = ItemModel(whole) { models[item] = model }
+        if let model = ItemModel(whole) {
+            models[item] = model
+            ModelCache.save(item, whole)   // the demo's, later
+        }
         if modelAsked == item { modelAsked = -1 }
         askModel()
     }
 
     /// a new press: sent now, and again with every answer until the next (the game runs each once)
     private func run(_ c: WatchCommand, arg: UInt8 = 0, item: UInt8 = 0) {
+        if demo { demoRun(c, arg: Int(arg), item: Int(item)); return }
         pressAt = Date()
         commandSeq &+= 1
         command = c.rawValue
@@ -139,17 +154,18 @@ final class CompanionLink: NSObject, ObservableObject {
 
     private func tick() {
         phoneReachable = WCSession.default.isReachable
-        if !connected && state.mode != .idle {
+        if !demo && !connected && state.mode != .idle {
             missionEnded(state)
             state = .idle   // the game stopped talking: back to the watch face's own arcs
         }
+        demoTick()
         NextEvent.shared.refresh(force: false)
         // the heart rate every 5 s while it is measured (the reply to each game packet carries it too)
         if workout.heartRate > 0, Date().timeIntervalSince(heartSentAt) > 5 {
             heartSentAt = Date()
             send()
         }
-        workout.gameTick(inGame: inGame)
+        workout.gameTick(inGame: liveGame)
         askModel()
         saveSnapshot(force: false)
     }
@@ -159,6 +175,10 @@ final class CompanionLink: NSObject, ObservableObject {
         lastHeard = Date()
         switch packet {
         case .state(let s):
+            if demo {
+                guard s.mode.inGame else { break }   // the demo stays while the game is at its menus
+                leaveDemo()
+            }
             taps(from: state, to: s)
             if state.mode.inGame && (!s.mode.inGame || s.stage != state.stage) { missionEnded(state) }
             if s != state { state = s }
@@ -203,6 +223,58 @@ final class CompanionLink: NSObject, ObservableObject {
         mission.save()
     }
 
+    // ---- the demo (DemoData) ----
+
+    /// on with the setting while no game is in a level, off when one is or the setting is
+    func demoTick() {
+        if demo {
+            if !settings.demoData { leaveDemo(); return }
+            if state.watchPage == nil { demoSeconds += 1 }   // the mission's clock stops with the watch up
+            showDemo()
+        } else if settings.demoData && !(connected && state.mode.inGame) {
+            demo = true
+            demoSeconds = 0
+            demoHand = DemoData.inventory[1]
+            objectives = DemoData.objectives
+            inventory = DemoData.inventory
+            briefing = DemoData.briefing
+            models = [:]
+            wantedModels = []
+            showDemo()
+        }
+    }
+
+    private func showDemo(watchPage: Int?? = nil) {
+        let page = watchPage ?? state.watchPage
+        state = DemoData.state(seconds: demoSeconds, hand: demoHand, watchPage: page)
+    }
+
+    private func leaveDemo() {
+        demo = false
+        state = .idle
+        objectives = []
+        inventory = []
+        briefing = nil
+        models = [:]
+        wantedModels = []
+        modelParts = [:]
+    }
+
+    /// the demo's presses: the watch up and down (a pause), its pages, an equip
+    private func demoRun(_ c: WatchCommand, arg: Int, item: Int) {
+        switch c {
+        case .watch: showDemo(watchPage: .some(state.watchPage == nil ? 0 : nil))
+        case .page: if state.watchPage != nil { showDemo(watchPage: .some(arg)) }
+        case .equip:
+            if let line = DemoData.inventory.first(where: { $0.id == arg }) { demoHand = line }
+            showDemo()
+        case .abort:
+            demoSeconds = 0
+            showDemo(watchPage: .some(nil))
+        default: break
+        }
+    }
+
     // ---- the taps ----
 
     private func taps(from old: GameState, to new: GameState) {
@@ -230,6 +302,8 @@ final class CompanionLink: NSObject, ObservableObject {
     // ---- the complications ----
 
     func saveSnapshot(force: Bool) {
+        // the complications show a real game only, never the demo
+        let inGame = liveGame
         guard force || Date().timeIntervalSince(snapshotSavedAt) > 15 || reloadedMode != (inGame ? state.mode : .idle) else { return }
         snapshotSavedAt = Date()
         var snap = Snapshot.load()
@@ -306,6 +380,8 @@ final class WatchSettings: ObservableObject {
     @Published var tapKill: Bool { didSet { Self.store.set(tapKill, forKey: "tapKill") } }
     @Published var tapDeath: Bool { didSet { Self.store.set(tapDeath, forKey: "tapDeath") } }
     @Published var autoWorkout: Bool { didSet { Self.store.set(autoWorkout, forKey: "autoWorkout") } }  // a game starts the workout
+    /// a made-up mission on the pages while no game is in a level (DemoData)
+    @Published var demoData: Bool { didSet { Self.store.set(demoData, forKey: "demoData") } }
     /// Bond's Watch's picks: "<slot>.standby" / "<slot>.game" -> a Reading, "line.*" -> a FaceLine,
     /// "header.*" -> a FaceHeader;
     /// a slot left out shows its default
@@ -321,7 +397,7 @@ final class WatchSettings: ObservableObject {
         let s = Self.store
         s.register(defaults: ["pageOrder": Page.allCases.map(\.rawValue).joined(separator: ","), "pagesOff": "",
                               "fitPages": true, "tapHit": true, "tapLowHealth": true, "tapKill": true,
-                              "tapDeath": true, "autoWorkout": true])
+                              "tapDeath": true, "autoWorkout": true, "demoData": false])
         pageOrder = s.string(forKey: "pageOrder") ?? ""
         pagesOff = s.string(forKey: "pagesOff") ?? ""
         fitPages = s.bool(forKey: "fitPages")
@@ -330,6 +406,7 @@ final class WatchSettings: ObservableObject {
         tapKill = s.bool(forKey: "tapKill")
         tapDeath = s.bool(forKey: "tapDeath")
         autoWorkout = s.bool(forKey: "autoWorkout")
+        demoData = s.bool(forKey: "demoData")
         face = s.dictionary(forKey: "face") as? [String: String] ?? [:]
         faceBackground = s.string(forKey: "faceBackground").flatMap(FaceBackground.init(rawValue:)) ?? .black
         BondPalette.gameWatch = faceBackground == .gameWatch   // didSet doesn't run in init

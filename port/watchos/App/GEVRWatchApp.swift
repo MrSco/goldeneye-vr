@@ -301,9 +301,17 @@ struct SettingsView: View {
             } footer: {
                 Text("A game starts a Fitness Gaming workout: the app stays up, your heart rate is measured, and the iPhone app relays a Quest or a PC to the watch with the phone locked.")
             }
+            Section {
+                Toggle("Demo data", isOn: $settings.demoData)
+                    .onChange(of: settings.demoData) { _, _ in link.demoTick() }
+            } header: {
+                Text("Demo")
+            } footer: {
+                Text("With no game in a level, the pages show a made-up mission: a PP7 in hand, objectives, a briefing. A game in a level takes over at once. The guns are the ones your game last sent this watch.")
+            }
             Section("Link") {
                 LabeledContent("iPhone", value: link.phoneReachable ? "Connected" : "Not reachable")
-                LabeledContent("Game", value: link.inGame ? link.state.mode.title : (link.connected ? "In the menus" : "None"))
+                LabeledContent("Game", value: link.demo ? "Demo" : link.inGame ? link.state.mode.title : (link.connected ? "In the menus" : "None"))
             }
         }
         .navigationTitle("Settings")
