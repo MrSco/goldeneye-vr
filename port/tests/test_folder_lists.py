@@ -110,6 +110,21 @@ def picks(log, pattern):
 LEVEL = r'folder: level (?!grid)([^\r\n]+)'
 
 
+def match_planes(log):
+    """the near and far planes the match's stage loaded for itself (bgfog.c fogLoadLevelEnvironment's
+    log) after the last stage switch; None if it kept the front end's (front.c viSetZRange 100 to
+    10000). A match of one player loaded none, and its near plane stood past the hands: the arm
+    drew hollow (owner 2026-12-07, Horde started from the game's own menus)"""
+    switches = list(re.finditer(r'stage: switching to (\d+)', log))
+    if not switches:
+        return None
+    last = switches[-1]
+    for m in re.finditer(r'fog: stage (\d+) environment, z range ([\d.]+) to ([\d.]+)', log[last.end():]):
+        if m.group(1) == last.group(1):
+            return float(m.group(2)), float(m.group(3))
+    return None
+
+
 def main():
     build, rom = find_build(), find_rom()
     if not build or not rom:
@@ -136,6 +151,9 @@ def main():
     check('a: the map picked is the one played, at wave 3', bool(picked) and solo is not None
           and solo.group(1) == picked[-1] and solo.group(2) == '3', f'{picked} {solo.group(0) if solo else None}')
     check('a: the run loads', re.search(r'horde: \d+ reachable station pads', log) is not None)
+    planes = match_planes(log)
+    check("a: the run loads its own near and far planes, not the menus'", planes is not None and planes[0] < 100,
+          f'{planes}')
     check('a: hosted for no one else', 'online: hosting' not in log and 'beacon' not in log.lower(),
           ' | '.join(l for l in log.splitlines() if 'hosting' in l or 'beacon' in l.lower())[:300])
 
@@ -157,6 +175,8 @@ def main():
     check('b: Practice plays them', played is not None and bool(stage) and played.group(1) == stage[-1]
           and (want is None or played.group(2) == want) and watch == ('the host watches' in played.group(0)),
           f'{played.group(0) if played else None} {stage} {scenario}')
+    planes = match_planes(log)
+    check('b: the match loads its own near and far planes', planes is not None and planes[0] < 100, f'{planes}')
     ini = (temp / 'practice' / 'goldeneye-vr.ini').read_text(errors='replace')
     check('b: the music saved', re.search(r'^MpMusic=2$', ini, re.M) is not None,
           ' '.join(l for l in ini.splitlines() if l.startswith('MpMusic')))

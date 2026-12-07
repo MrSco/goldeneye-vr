@@ -13,6 +13,7 @@
 #include <float.h>   /* FLT_MAX */
 #ifdef GEVR
 #include "gevr_bean.h"
+#include "system.h"   /* sysLogPrintf */
 static float s_gevrFogTransition;
 #endif
 #ifdef GEVR
@@ -470,7 +471,11 @@ void fogRemoved7F0BAA5C(s32 a)
 /**
  * Address 0x7F0BAA64.
 */
+#ifdef GEVR
+static void fogLoadLevelEnvironmentTables(s32 level_id, s32 arg1)
+#else
 void fogLoadLevelEnvironment(s32 level_id, s32 arg1)
+#endif
 {
     EnvironmentRecord *phi_v1;
     EnvironmentFoglessRecord *phi_v2;
@@ -582,6 +587,41 @@ void fogLoadLevelEnvironment(s32 level_id, s32 arg1)
     fogLoadFoglessCurrentEnvironment(sp1C);
     g_EnvironmentFoundp = NULL;
 }
+
+#ifdef GEVR
+/*
+ * Whether this stage has loaded its environment (its fog, sky and the view's
+ * near and far planes, viSetZRange) since boss.c loaded it. Retail loads it
+ * on the way into play: the solo intro and swirl, or, in a multiplayer
+ * match, the first-person view (bondview2.c bondviewSetCameraMode). A match
+ * of one player - solo Horde, an online host still alone - is neither, and
+ * kept the planes the last front end screen set (front.c: 100 to 10000), so
+ * the near plane stood past the hands: every hand pixel took the same depth
+ * and the arm's inside painted over its outside (owner 2026-12-07, Horde from
+ * the game's own menus; booted straight into the match it kept the boot's 30).
+ */
+static s32 s_gevrFogEnvLoaded;
+
+void gevrFogStageReset(void)
+{
+    s_gevrFogEnvLoaded = 0;
+}
+
+s32 gevrFogEnvLoaded(void)
+{
+    return s_gevrFogEnvLoaded;
+}
+
+void fogLoadLevelEnvironment(s32 level_id, s32 arg1)
+{
+    f32 zrange[2];
+
+    fogLoadLevelEnvironmentTables(level_id, arg1);
+    s_gevrFogEnvLoaded = 1;
+    viGetZRange(zrange);
+    sysLogPrintf(LOG_NOTE, "fog: stage %d environment, z range %.1f to %.1f", level_id, zrange[0], zrange[1]);
+}
+#endif
 
 /**
  * Address 0x7F0BACA8.

@@ -623,6 +623,9 @@ void bossMainloop(void)
              * same one too (gevrMrRoomTick only sees a stage number change) */
             extern void gevrMrStageReset(void);
             gevrMrStageReset();
+            /* the new stage loads its own fog and near and far planes (bgfog.c) */
+            extern void gevrFogStageReset(void);
+            gevrFogStageReset();
         }
 #endif
         obBlankResourcesLoadedInBank(MEMPOOL_STAGE);

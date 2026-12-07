@@ -9354,8 +9354,12 @@ void bondviewSetCameraMode(s32 arg0)
         }
 
 #ifdef GEVR
-        /* co-op (#94): the solo mission's fog stays */
-        if (gevrMpRules())
+        /* co-op (#94): the solo mission's fog stays. A match of one (solo
+         * Horde, an online host still alone) loads the mission's own, as the
+         * solo intro would: else the near plane the front end left stood past
+         * the hands (bgfog.c gevrFogEnvLoaded) */
+        extern s32 gevrFogEnvLoaded(void);
+        if (gevrMpRules() || !gevrFogEnvLoaded())
 #else
         if (getPlayerCount() >= 2)
 #endif
