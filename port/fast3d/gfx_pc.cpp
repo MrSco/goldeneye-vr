@@ -11,6 +11,7 @@
 #include <cerrno>
 #include <cassert>
 #include <chrono>
+#include <thread>
 #include <cstdio>
 
 #include <map>
@@ -5955,6 +5956,7 @@ static volatile int s_dlDepth;                          // lists open now: 0 = n
 static volatile unsigned long s_dlThread;               // the thread drawing them
 static const void* volatile s_dlVtx;                    // the last vertex load's resolved address
 static volatile int s_gevrCrashTest;                    // gevr_crashtest.txt: the next top-level load faults
+static int s_gevrHangTest;                              // gevr_crashtest.txt "hang": a frame stops for 9 s
 struct GevrDlTrack {
     const int depth;
     explicit GevrDlTrack(const Gfx* start) : depth(s_dlDepth) {
@@ -6090,14 +6092,39 @@ static void gevrMaybeCrashTest(void) {
     const char* marker = "gevr_crashtest.txt";
 #endif
     if (FILE* f = fopen(marker, "rb")) {
-        const int tkill = fgetc(f) == 't';
+        const int first = fgetc(f);
+        const int tkill = first == 't';
         fclose(f);
         remove(marker);
-        sysLogPrintf(LOG_ERROR, "crashdl: crash test armed (%s%s)", marker, tkill ? ", tkill" : "");
+        sysLogPrintf(LOG_ERROR, "crashdl: crash test armed (%s%s)", marker, tkill ? ", tkill" : first == 'h' ? ", hang" : "");
+        if (first == 'h') {
+            s_gevrHangTest = 1;   // gevrMaybeHangTest: no fault, a stop
+            return;
+        }
 #ifndef _WIN32
         if (tkill) raise(SIGSEGV);
 #endif
         s_gevrCrashTest = 1;
+    }
+}
+
+/* The frame watchdog's test (gevr_engine_shim.c, test_pc_watchdog.py): a file
+ * saying "hang" stops the game thread for 9 s at its 300th frame, in this
+ * function, which the watchdog's stack of the game thread must then show. */
+extern "C" __attribute__((noinline)) void gevrCrashTestHang(void) {
+    sysLogPrintf(LOG_ERROR, "crashdl: hang test: the game thread stops for 9 s in gevrCrashTestHang at %p",
+                 (void*)&gevrCrashTestHang);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(9);
+    while (std::chrono::steady_clock::now() < until) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+}
+
+static void gevrMaybeHangTest(void) {
+    static int frames;
+    if (s_gevrHangTest && ++frames == 300) {
+        s_gevrHangTest = 0;
+        gevrCrashTestHang();
     }
 }
 
@@ -6291,6 +6318,7 @@ static void gfx_run_dl(Gfx* cmd) {
         static thread_local const unsigned long tid = gevrCrashThreadId();
         s_dlThread = tid;
         gevrMaybeCrashTest();
+        gevrMaybeHangTest();
     }
 
     for (;;) {

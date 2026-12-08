@@ -143,7 +143,7 @@ volatile int g_gevrAppBackgrounded;   /* input.c: SDL's SDL_APP_*BACKGROUND, set
 extern int gevrVrSessionFocused(void);
 static volatile sig_atomic_t gevrWatchdogStackReady;
 static volatile sig_atomic_t gevrWatchdogFrameWait;
-#if !defined(_WIN32) && !defined(GEVR_WEB)   /* the PC build's stall log has no stack yet (docs/pc-platforms.md) */
+#if !defined(_WIN32) && !defined(GEVR_WEB)   /* Windows: gevrWinStackDump, below */
 #include <unwind.h>
 #include <dlfcn.h>
 struct gevrBt { uintptr_t pc[32]; int n; };
@@ -213,6 +213,68 @@ static void gevrLogMemory(s32 level, const char *why)
 	sysLogPrintf(level, "memory (%s): working set %lu MB, peak %lu MB; system available %llu MB of %llu MB",
 			why, (unsigned long)(pmc.WorkingSetSize >> 20), (unsigned long)(pmc.PeakWorkingSetSize >> 20),
 			(unsigned long long)(ms.ullAvailPhys >> 20), (unsigned long long)(ms.ullTotalPhys >> 20));
+}
+
+/*
+ * The game thread's stack at a stall, on Windows (reports #65 to #68, #70 and
+ * #71: PC runs that stopped with nothing in the log to say where). The
+ * thread is stopped only while its registers and return addresses are read
+ * with the system's own unwind tables (RtlVirtualUnwind: no allocation and no
+ * DbgHelp, whose locks the stopped thread may hold), and only up its own
+ * stack; then it runs on. The lines name module+offset, for the release's
+ * .debug file (llvm-addr2line), as the crash report's trace does.
+ */
+static HANDLE gevrGameThreadWin;
+static DWORD64 gevrGameStackBase;
+static void gevrWinStackDump(void)
+{
+#if defined(__x86_64__) || defined(_M_X64)
+	DWORD64 pcs[32];
+	CONTEXT ctx;
+	int n = 0, i;
+	if (!gevrGameThreadWin || SuspendThread(gevrGameThreadWin) == (DWORD)-1) {
+		sysLogPrintf(LOG_ERROR, "watchdog stack: the game thread could not be stopped");
+		return;
+	}
+	memset(&ctx, 0, sizeof(ctx));
+	ctx.ContextFlags = CONTEXT_FULL;
+	if (GetThreadContext(gevrGameThreadWin, &ctx)) {
+		while (n < 32 && ctx.Rip && ctx.Rsp < gevrGameStackBase) {
+			const DWORD64 sp = ctx.Rsp;
+			DWORD64 image = 0;
+			PRUNTIME_FUNCTION fn;
+			pcs[n++] = ctx.Rip;
+			fn = RtlLookupFunctionEntry(ctx.Rip, &image, NULL);
+			if (fn) {
+				PVOID data;
+				DWORD64 frame;
+				RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, ctx.Rip, fn, &ctx, &data, &frame, NULL);
+			} else {
+				/* a leaf function: its return address is where the stack points */
+				if (ctx.Rsp + 8 > gevrGameStackBase) break;
+				ctx.Rip = *(const DWORD64 *)(uintptr_t)ctx.Rsp;
+				ctx.Rsp += 8;
+			}
+			if (ctx.Rsp <= sp) break;   /* each frame is further up the stack, or the walk is lost */
+		}
+	}
+	ResumeThread(gevrGameThreadWin);
+	for (i = 0; i < n; i++) {
+		HMODULE mod = NULL;
+		char path[MAX_PATH] = "?";
+		const char *name = path;
+		GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+				(LPCSTR)(uintptr_t)pcs[i], &mod);
+		if (mod && GetModuleFileNameA(mod, path, sizeof(path))) {
+			const char *slash = strrchr(path, '\\');
+			if (slash) name = slash + 1;
+		}
+		sysLogPrintf(LOG_ERROR, "watchdog stack #%d 0x%llx (%s+0x%llx)", i, (unsigned long long)pcs[i], name,
+				(unsigned long long)(mod ? pcs[i] - (DWORD64)(uintptr_t)mod : 0));
+	}
+#else
+	sysLogPrintf(LOG_ERROR, "watchdog stack: not on this processor");
+#endif
 }
 #else
 #include <sys/syscall.h>
@@ -327,8 +389,17 @@ static void *gevrWatchdog(void *arg)
 					}
 					pthread_kill(gevrGameThread, SIGUSR2);
 				}
+#else
+			gevrWinStackDump();
 #endif
 			}
+#ifdef _WIN32
+			/* still there: where it is now (the same place, or a wait it went on to) */
+			if (stalled == 30) {
+				sysLogPrintf(LOG_ERROR, "watchdog: still no retrace after %u s", stalled);
+				gevrWinStackDump();
+			}
+#endif
 #ifndef _WIN32
 			/* A stack costs the process; only take one when asked for by a marker file. */
 			if (stalled >= 5 && access("/sdcard/Android/data/com.gevr.port/files/gevr_watchdog_kill.txt", F_OK) == 0) {
@@ -346,6 +417,8 @@ static void *gevrWatchdog(void *arg)
 			}
 #endif
 		} else {
+			/* a stall that ended: a long wait (a dialog, a load), not a hang */
+			if (reported) sysLogPrintf(LOG_NOTE, "watchdog: frames again after %u s", stalled);
 			stalled = 0;
 			reported = 0;
 			gevrWatchdogStackReady = 0;
@@ -368,6 +441,12 @@ static void gevrSchedEnsureInit(void)
 	{
 		pthread_t t;
 		gevrGameThread = pthread_self();
+#ifdef _WIN32
+		/* the watchdog's stack of this thread (gevrWinStackDump) */
+		DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &gevrGameThreadWin,
+				THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, 0);
+		gevrGameStackBase = (DWORD64)(uintptr_t)((NT_TIB *)NtCurrentTeb())->StackBase;
+#endif
 #if !defined(_WIN32) && !defined(GEVR_TVOS)   /* tvOS refuses syscall(); the id only reads Linux's /proc */
 		gevrGameTid = (pid_t)syscall(SYS_gettid);
 #endif

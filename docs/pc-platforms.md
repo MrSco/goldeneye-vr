@@ -194,7 +194,15 @@ policy cases, the redaction patterns, the gzip member, the crash record, the upd
   handler was never built (nothing defines `PLATFORM_WIN32`) and now is on PC;
   with sysFatalError it writes `gevr_crash.txt` (time, exception, address in
   the exe, the stack walk: `llvm-addr2line -e GoldenEyeVR.exe 0x140000000+offset`
-  or the release's .debug) in place of the exit record and tombstone. The
+  or the release's .debug) in place of the exit record and tombstone. A stack
+  overflow's report runs on a helper thread (the crashed one has a page of
+  stack left; before 8242bd72 such runs ended with nothing written, reports
+  #70 and #71) and ends with the overflow's code, no message box
+  (test_crash_windows.py). A stall: the frame watchdog (gevr_engine_shim.c)
+  logs "no retrace for 5 s" and the game thread's stack as
+  `watchdog stack #N 0xPC (module+offset)`, again at 30 s, and "frames again
+  after N s" if it ends (gevr_crashtest.txt saying `hang` stops a frame for
+  9 s: test_pc_watchdog.py). The
   foreground marker lives in `gevr_prefs.txt`, cleared on a clean exit and
   before a restart, so a killed or hung run is offered too; the install time is
   the exe's write time; boot detection uses `GetTickCount64` (no boot count on
