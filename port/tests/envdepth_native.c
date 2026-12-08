@@ -86,11 +86,33 @@ static void test_moved(void)
     CHECK(NEAR(z, 2.0f, 1e-4f));
 }
 
+/* a house slice (gevr_house_slice.c) through a real window 2 m ahead, the level 6 m off: its
+ * rooms skip the room depth, its hole's quad at the window takes it with the wider margin
+ * (owner, 2026-12-08: the Quest saw no level through the windows; the PC did) */
+static void test_slice(void)
+{
+    float m = -1.0f;
+    const float glass = 2.0f;
+    CHECK(gevrEnvDepthPortalRule(0, &m) && m == GEVR_ENVDEPTH_MARGIN);   /* the game's own draws */
+    CHECK(gevrEnvDepthPortalRule(1, &m) && m == GEVR_ENVDEPTH_PORTAL_MARGIN);   /* the hole's mark */
+    CHECK(!gevrEnvDepthPortalRule(2, &m));   /* the slice's rooms: the level past the real wall */
+    CHECK(!gevrEnvDepthPortalRule(3, NULL));   /* the hole's unmarking */
+    /* the slice's rooms, 6 m off, would be cut by the glass: the reason they skip it */
+    CHECK(gevrEnvDepthHides(glass, 6.0f * UNITS, UNITS, GEVR_ENVDEPTH_MARGIN));
+    /* the hole's quad on the scanned wall, a little past the glass or blinds there: kept */
+    gevrEnvDepthPortalRule(1, &m);
+    CHECK(!gevrEnvDepthHides(glass, 2.25f * UNITS, UNITS, m));
+    CHECK(gevrEnvDepthHides(glass, 2.25f * UNITS, UNITS, GEVR_ENVDEPTH_MARGIN));   /* the narrow margin would cut it */
+    /* a person 1 m ahead, in front of that window: they still cover the view through it */
+    CHECK(gevrEnvDepthHides(1.0f, 2.0f * UNITS, UNITS, m));
+}
+
 int main(void)
 {
     test_straight();
     test_turned();
     test_moved();
+    test_slice();
     if (s_failed) return 1;
     printf("envdepth_native: ok\n");
     return 0;

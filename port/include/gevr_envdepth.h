@@ -21,6 +21,26 @@ extern "C" {
  * the real floor, a guard against the real wall, are not cut */
 #define GEVR_ENVDEPTH_MARGIN 0.08f
 
+/*
+ * A house slice (gevr_house_slice.c) is the level beyond a hole in a real wall, a real window
+ * or a door out: its rooms lie metres past real surfaces by design, so the room depth would
+ * cut all of it (owner, 2026-12-08: "the Quest can't see the stage through the windows, but
+ * the PC person can"). The slice's own draws skip the test, as the hole's unmarking does; the
+ * hole's mark, the opening's own quad on its wall, takes it with this wider margin, so the
+ * glass, a frame or blinds at the opening keep the view and what stands well in front of it
+ * (a person, a hand) still covers it.
+ */
+#define GEVR_ENVDEPTH_PORTAL_MARGIN 0.40f
+
+/* portal: the draw's slice stencil mode (gfx_opengl.cpp GEVR_PORTAL_*: 0 none, 1 a hole's mark,
+ * 2 a slice's draw, 3 a hole's unmarking). 1: the room depth test applies to it, its margin
+ * in *margin (when given); 0: it does not. */
+static inline int gevrEnvDepthPortalRule(int portal, float *margin)
+{
+    if (margin) *margin = portal == 1 ? GEVR_ENVDEPTH_PORTAL_MARGIN : GEVR_ENVDEPTH_MARGIN;
+    return portal != 2 && portal != 3;
+}
+
 /* one eye's view into one depth view */
 typedef struct GevrEnvDepthView {
     float rot[9];      /* eye axes to the depth view's, column-major (a mat3's layout): d = R e */
