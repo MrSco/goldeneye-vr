@@ -1171,6 +1171,68 @@ doorway between its rooms is not; fails with the "nothing behind" test taken out
 `test_house_holes` (the front door and the kitchen window each show Facility through a slice
 of their own, both breaches open).
 
+### The owner's third 12-08 round: Quest host, PC joiner (2026-12-08 18:08)
+
+Reports and their fixes:
+
+1. **Guards the PC never saw, shooting it.** "The enemies don't show on the radar or can be
+   seen by the PC person, but they can shoot them." The PC's log said `coop: spawn rx: host slot
+   4 body 2 head 57: could not be made here` for 8 of the first 9 guards. The joiner looks up
+   the floor under the host's spawn spot itself, and GoldenEye's search (`stanFindTileBelowPos`)
+   takes only floors at or under the spot. A guard set on a house floor stands on it exactly,
+   a rounding under its tile (pads at 0.02 m, -0.01 m and -3.35 m failed; the one at 0.00 m was
+   made). `coopTileUnder` (net_coop.c) looks at the spot, then 30 cm and 1 m above it, as the
+   puppets' move already did. `test_house_net_guards.py` (two copies) plays the swarm wave in
+   the test house with its floors at a scan's odd heights and checks the joiner makes every
+   guard; `GEVR_HOUSE_PRIVATE` plays a real scan (the owner's: 7 of 8 lost before the fix).
+2. **No way for the PC to switch to spectating.** The pause window's Player tab drops every
+   row but CHARACTER under co-op rules, and Horde is co-op: WATCH NEXT ROUND and READY were
+   gone, though Horde switches at its breaks. They stay in Horde now (`gevrPauseReadField`).
+   The test hooks `watch` and `play` used to set the slot directly, so the tests passed where
+   no player could; they now step the Player tab's rows (`gevrNetHookPlayerRow`), and
+   `test_house_net_start` checks they did.
+3. **No level through the Quest's windows.** The room depth (HouseDepth=1, `gevr_envdepth.h`)
+   hides the game behind real surfaces, and a slice is the level metres past a real wall,
+   window or blinds by design. The slice's own draws skip the test now; the hole's quad takes
+   it with a 40 cm margin, so what stands well in front of the opening (a person, a hand)
+   still covers the view (`gevrEnvDepthPortalRule`, `envdepth_native` test_slice).
+4. **The pause header ran off the window.** Horde's end line ("HORDE OVER - 0 WAVES - 5 KILLS
+   - ... PTS") ran under the friends list. The header's lines take smaller type when longer
+   than their room (`gevrPauseHeaderLine`, `test_ingame_fit`).
+
+### Step 10 (planned): the house in the level (owner, 2026-12-08)
+
+The owner, on the PC's view: "a window right next to another window ... would show a different
+view of the level, and it looked disoriented and disjointed ... We should be taking the same
+space from the Quest, the model of the house, and basically putting it in the middle of a map,
+like cutting out a section of the map ... so that when you look out any of the stuff around
+it, you see the level." Each way out has its own slice today, a different doorway of the level
+turned onto it, so neighbouring windows disagree.
+
+The owner's answers:
+
+- **Where:** automatic. Each run the host picks the spot and turn where the outside doors and
+  windows see the most open level; the same for every player (it travels with the house).
+- **Floors:** the lowest floor stands on the level's ground; upper floors look out from their
+  height.
+- **Guards walk in from the level.** "If we look through the windows of the doors, we can see
+  the enemies in the level and they can see us and they can come in ... it'll be less jarring
+  and appear out of nowhere less if they spawn in the level and then come through from the
+  level."
+
+The parts, in order:
+
+1. **Placement.** Score spots and turns on the level's stan: the lowest floor's footprint over
+   level floor at one height, each outside door onto walkable level floor, each window's view
+   open. Deterministic from the level and the house; the host sends it.
+2. **One view.** The level is drawn as itself around the house, with one transform for every
+   opening, and nothing of it inside the house's footprint (clipped there). Inside doorways show
+   the house, as now.
+3. **Walking in.** The level's floor under the footprint is taken out; the house's outside
+   doors are linked to the level's floor outside them (stan links, pads, waypoints), so guards
+   spawn in the level out of sight and walk in; windows and breaches keep their climb-ins from
+   the level side.
+
 ## Open questions and risks
 
 - Tracking over a whole house: how far Quest keeps one play space stable when

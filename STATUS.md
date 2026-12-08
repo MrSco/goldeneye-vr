@@ -139,7 +139,16 @@ PC rebuilt and the house suite passes. Headset (16:05, owner's live scan): stair
 found, 2 joins, the start reaches all 6 rooms; wave 1's 4 first-floor guards all
 climbed to Bond's room; guards seen in passthrough. Radar carets: the PC build
 predated them. The join list's WATCH tab is START's label (by design).
-Open from that round: an online round with the owner's PC joiner on this build
+The owner's third 12-08 round (18:08, Quest host, PC joiner on the 15:52 build):
+the PC made 1 of 9 guards (unseen, off its radar, still shooting it): a guard on a
+house floor sits a rounding under its tile, and the joiner's floor search missed it
+(ccedb1a3, test_house_net_guards; the owner's scan lost 7 of 8 before). Horde's
+Player tab hid WATCH NEXT ROUND and READY (3cda2e40; the hooks now use the rows).
+The Quest's room depth hid the level through windows (1c32043c). The pause header ran
+off the window (deeca030). Headset check of the windows not seen: the headset was
+in the dark, no rooms (18:52). Next, owner-asked: step 10, the house in the level
+(docs/house-mixed-reality.md): one view out of every window, guards walk in.
+Open from the round before: an online round with the owner's PC joiner on this build
 (guards unseen through walls did not show solo; the spectator switch worked in
 the 09:23 round), and whether the main floor's hallway has a stair-shaped hole
 over the flight down to the first floor (needs someone walking it).
