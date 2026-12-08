@@ -522,7 +522,10 @@ void gevrHouseMarkAt(const f32 pos[3], const f32 normal[3], f32 w, f32 h, s32 ki
     slot = gevrHouseDecalAdd(&s_decals, p, normal, w / gevrHousePlaceCm(pl), h / gevrHousePlaceCm(pl), RANDOMFRAC() * M_TAU_F,
                              kind, type, rgba);
     if (slot < 0) return;
-    gevrHouseDecalCorners(&s_decals.d[slot], 0.0f, c);
+    /* a scorch is no decal (texSelect's mode 4 blends, it does not take the decal band):
+     * GoldenEye lays its own half a unit above the floor (explosion.c), this one a cm off
+     * its surface, or it fights the surface as the marks did */
+    gevrHouseDecalCorners(&s_decals.d[slot], kind == GEVR_HOUSE_MARK_SCORCH ? 0.01f : 0.0f, c);
     if (kind == GEVR_HOUSE_MARK_IMPACT) {
         tw = impactimages[type].width << 5;
         th = impactimages[type].height << 5;
@@ -598,6 +601,11 @@ static Gfx *houseDrawDecals(Gfx *gdl, const Mtxf *house)
     gSPClearGeometryMode(gdl++, G_LIGHTING | G_FOG | G_CULL_BOTH | G_TEXTURE_GEN | G_TEXTURE_GEN_LINEAR);
     gSPSetGeometryMode(gdl++, G_SHADE | G_ZBUFFER);
     gDPSetColorDither(gdl++, G_CD_NOISE);
+    /* the depth band GoldenEye's own bullet holes and blood take (explosion.c VR_IMPACT_DL):
+     * a mark lies on its see-through surface exactly, and the plain decal offset left it
+     * fighting that surface in the headset, in bands that moved with the head and cut it
+     * at the edge of the view (owner 2026-12-08) */
+    gDPNoOpTag(gdl++, 0x56610000);   /* VR_IMPACT_DL_BEGIN */
     for (i = 0; i < GEVR_HOUSE_DECALS; i++) {
         const GevrHouseDecal *d = &s_decals.d[i];
         if (!d->serial) continue;
@@ -612,6 +620,7 @@ static Gfx *houseDrawDecals(Gfx *gdl, const Mtxf *house)
         gSPVertex(gdl++, osVirtualToPhysical(s_decalVtx[i]), 4, 0);
         gSP2Triangles(gdl++, 0, 1, 2, 0, 0, 2, 3, 0);
     }
+    gDPNoOpTag(gdl++, 0x56610001);   /* VR_IMPACT_DL_END */
     gDPSetColorDither(gdl++, G_CD_BAYER);
     gDPPipeSync(gdl++);
     gSPTexture(gdl++, 0, 0, 0, G_TX_RENDERTILE, G_OFF);
