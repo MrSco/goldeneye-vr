@@ -4506,15 +4506,53 @@ void netHordeHostStart(void) {
     if (netHordeRestartPending()) { netLatchRoundSettings(); netBeginRoundReset(true); return; }
     gevrHordeStartRun(HORDE_START_TICKS);
 }
+/*
+ * Horde's run is one long round, so the switches deathmatch makes at the next round
+ * (netAdmitWatchers, netRetireWatchers) are made at its next break: a watcher's READY
+ * plays from there beside a teammate, a player's WATCH watches from there. Owner
+ * 2026-12-07: "someone in a match can switch to spectating or join as spectator and then
+ * join as teammate to fight together". Only Horde's four player places can play.
+ */
+static bool netHordeBreak(void) {
+    if (s_state != NET_STATE_INGAME || s_round.config.mode != NET_MODE_HORDE || !netHordeActive() ||
+        s_round_reset_loading) return false;
+    const unsigned phase = gevrHordeState()->phase;
+    return phase == HORDE_PREPARE || phase == HORDE_INTERMISSION;
+}
 void netHordeAdmitPlayers(void) {
     if (!netIsHost() || !netHordeActive()) return;
+    for (int i=0;i<GEVR_MAX_PLAYERS;i++) if (s_lobby_state.slots[i].watch_next) {
+        const bool may=netSlotMayWatch(i);
+        s_lobby_state.slots[i].watch_next=0;
+        if (!may) continue;
+        s_lobby_state.slots[i].spectator=NET_SPECTATOR_PERMANENT;
+        s_lobby_state.slots[i].team=NET_TEAM_NONE;
+        s_lobby_state.slots[i].ready=0;   /* its READY asks to play again */
+        NET_LOG("%s watches the run from this break (slot %d)",s_lobby_state.slots[i].name,i);
+    }
     for (int i=0;i<NET_COOP_MAX_PLAYERS;i++) if(s_lobby_state.slots[i].connected && s_lobby_state.slots[i].loaded) {
         if (s_lobby_state.slots[i].spectator && !netSlotIsPermanentSpectator(i)) {
             s_lobby_state.slots[i].spectator=0;
             netCoopPlayerJoined(i,0);
+        } else if (netWatcherWantsIn(i)) {
+            s_lobby_state.slots[i].spectator=NET_SPECTATOR_NONE;
+            s_lobby_state.slots[i].team=NET_TEAM_NONE;
+            s_lobby_state.slots[i].eliminated=0;
+            NET_LOG("%s stops watching and plays the run from this break (slot %d)",s_lobby_state.slots[i].name,i);
+            netCoopPlayerJoined(i,0);
         }
     }
     netBroadcastLobbyState();
+}
+/* the host, each poll: an ask made during a break is taken at once */
+static void netHordeSwitchTick(void) {
+    if (!netIsHost() || !netHordeBreak()) return;
+    for (int i=0;i<GEVR_MAX_PLAYERS;i++)
+        if (s_lobby_state.slots[i].watch_next || (i<NET_COOP_MAX_PLAYERS && s_lobby_state.slots[i].loaded &&
+                                                  netWatcherWantsIn(i))) {
+            netHordeAdmitPlayers();
+            return;
+        }
 }
 
 /* A campaign party lasts through the title stage and its mission menus. */
@@ -6145,7 +6183,9 @@ int netSlotMayWatch(int slot) {
     if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return false;
     const NetLobbySlot *s = &s_lobby_state.slots[slot];
     if (!s->connected || s->is_bot || netDedicatedSeat(slot) || s->spectator == NET_SPECTATOR_PERMANENT ||
-        s_lobby_state.config.mode != NET_MODE_DEATHMATCH) return false;
+        (s_lobby_state.config.mode != NET_MODE_DEATHMATCH && s_lobby_state.config.mode != NET_MODE_HORDE)) return false;
+    /* Horde's host runs the run and its setup: it plays it (its watching is deathmatch's) */
+    if (s_lobby_state.config.mode == NET_MODE_HORDE && slot == s_host_slot) return false;
     if (s->owner_slot != 0xFF && s->owner_slot != slot) return false;   /* a split screen's guest */
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
         if (i != slot && s_lobby_state.slots[i].connected && s_lobby_state.slots[i].owner_slot == slot) return false;
@@ -8830,6 +8870,7 @@ static void netSyncLocalPhotos(void) {
 
 void netPoll(void) {
     netHordeTick();
+    netHordeSwitchTick();
     netSyncLocalLooks();
     netSyncLocalPhotos();
     netSyncHouse();

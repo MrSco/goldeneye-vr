@@ -47,9 +47,18 @@ spectator, and their READY then asks to play again. The host keeps the ask in th
 the roster is latched (`netRetireWatchers`, before `netAdmitWatchers`); a warmup's START
 reloads without them. The place stays theirs: a spectator holds its slot, so no bot
 takes it. Never a split screen's seat (a spectator brings no guests, as at the join), a
-bot's or a dedicated server's; deathmatch only, and only while the host allows
+bot's or a dedicated server's; deathmatch and Horde only, and only while the host allows
 spectators (`netSlotMayWatch`; a client knows the host's rule from the match config's
 `spectators` byte, so the row is hidden under a host that refuses them).
+
+**Horde: at the next break** (owner, 2026-12-07: "someone in a match can switch to
+spectating or join as spectator and then join as teammate to fight together"). A run is
+one long round, so both switches are made at its next break instead (`net_core.c`
+netHordeAdmitPlayers, at a wave's end, and netHordeSwitchTick, at once while the run is
+in its setup break or between waves): a watcher's READY plays from there, placed beside a
+teammate as a joiner is; a player's WATCH watches from there, and their READY brings them
+back. Only Horde's four player places can play. The host's own seat plays its run (it
+runs the setup and the waves). `test_house_net_start` plays it in a house round.
 
 **The host watching** (#396, owner 2026-12-03: "host on device x, enter spectator mode,
 capture overall gameplay, play on VR as an active participant"): the host's own seat
