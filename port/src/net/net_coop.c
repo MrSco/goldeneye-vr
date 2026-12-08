@@ -962,6 +962,26 @@ typedef struct {
 static CoopSpawn s_pending_spawn[COOP_PENDING_SPAWNS];
 static int s_pending_spawns;
 
+/*
+ * The tile under a host's spot, as this client's stan has it. GoldenEye's search takes only
+ * floors at or under the spot, and a guard set on a house floor stands on it exactly, a
+ * rounding under its tile (owner, 2026-12-08: his PC made 1 of his Quest's first 9 guards,
+ * "spawn rx: ... could not be made here", so it drew none and its radar showed none while
+ * they shot it). Looked for at the spot, then a step above it, then a metre (the puppets'
+ * move below): the nearest floor over the lowest lift wins.
+ */
+static StandTile *coopTileUnder(const coord3d *pos, f32 *y)
+{
+    static const f32 lift[3] = { 0.0f, 30.0f, 100.0f };
+    for (int i = 0; i < 3; i++) {
+        coord3d probe = *pos;
+        probe.y += lift[i];
+        StandTile *tile = stanFindTileBelowPos(&probe, NULL, y);
+        if (tile) return tile;
+    }
+    return NULL;
+}
+
 /* 1 made (or here already), 0 no free slot yet, -1 cannot be made here */
 static int coopMakeSpawn(const CoopSpawn *sp)
 {
@@ -981,7 +1001,7 @@ static int coopMakeSpawn(const CoopSpawn *sp)
     if (chrGetNumFree() < 1) return 0;
     coord3d at = sp->pos, pos = sp->pos;
     f32 y;
-    StandTile *stan = stanFindTileBelowPos(&at, NULL, &y);
+    StandTile *stan = coopTileUnder(&at, &y);
     if (!stan) return -1;
     Model *header = retrieve_header_for_body_and_head(sp->body, sp->head, sp->flags);
     AIRecord *ailist = sp->listid >= 0 ? ailistFindById(sp->listid) : NULL;
