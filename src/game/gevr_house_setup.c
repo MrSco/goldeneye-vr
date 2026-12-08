@@ -1250,9 +1250,28 @@ s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpaw
     /* in VR Bond is where the player stands (bondview2.c gevrHouseHeadSeat): the start is
      * the floor pad under the headset, so Horde's reachable pads count from his real room */
     {
+        extern int gevrHouseLevelNetStart(void);
+        const s32 host = gevrHouseLevelNetStart();
+        const char *room = getenv("GEVR_HOUSE_START_ROOM");   /* PC tests: a headset's pick */
         float head[3];
-        if (floors > 1 && houseHeadPlay(head)) {
-            s32 best = 0, f, s;
+        s32 f, s;
+        /* a joiner: the host's start (its headset's), never its own pick (gevr_horde.c
+         * hordeHostStart takes one that comes after this load) */
+        for (f = 0; host >= 0 && f < floors && floorPads[f] != s_firstPad + host; f++) {}
+        if (host >= 0 && f < floors) {
+            s = floorPads[0]; floorPads[0] = floorPads[f]; floorPads[f] = s;
+            sysLogPrintf(LOG_NOTE, "house: the host's start is in house room %d; Horde counts from there",
+                         hp->pads[floorPads[0] - s_firstPad].room);
+        }
+        else if (room && floors > 1) {
+            for (f = 0; f < floors && hp->pads[floorPads[f] - s_firstPad].room != atoi(room); f++) {}
+            if (f < floors) {
+                s = floorPads[0]; floorPads[0] = floorPads[f]; floorPads[f] = s;
+                sysLogPrintf(LOG_NOTE, "house: GEVR_HOUSE_START_ROOM: the start is in house room %d", atoi(room));
+            }
+        }
+        else if (floors > 1 && houseHeadPlay(head)) {
+            s32 best = 0;
             float bestD = 1e30f;
             for (f = 0; f < floors; f++) {
                 const GevrHousePad *a = &hp->pads[floorPads[f] - s_firstPad];
@@ -1266,6 +1285,9 @@ s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpaw
                          hp->pads[floorPads[0] - s_firstPad].room);
         }
     }
+    if (floors > 0)
+        sysLogPrintf(LOG_NOTE, "house: Horde's start, pad %d, is in house room %d", floorPads[0],
+                     hp->pads[floorPads[0] - s_firstPad].room);
     /* just inside the ways in: the floor pads they link to, each once */
     for (i = 0; i < spawns; i++) {
         const GevrHousePad *way = &hp->pads[spawnPads[i] - s_firstPad];

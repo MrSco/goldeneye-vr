@@ -146,9 +146,18 @@ int gevrHouseStationsText(const GevrHouse *h, char *out, int max)
     unsigned sig = 0;
     if (!h || !out || max <= 1) return 0;
     out[0] = 0;
-    /* this round's, where they stand now */
-    if (s_stationCount > 0 && round && gevrHouseSignature(round) == gevrHouseSignature(h))
-        return stationsFormat(h, out, max);
+    /* this round's, where they stand now, and the pad Horde started it on (a joiner starts
+     * there too: gevrHouseLevelNetStart) */
+    if (s_stationCount > 0 && round && gevrHouseSignature(round) == gevrHouseSignature(h)) {
+        s32 n = stationsFormat(h, out, max);
+        const s32 start = gevrHordeStartPad() - gevrHouseSetupFirstPad();
+        if (n > 0 && start >= 0 && start < gevrHouseSetupPadCount()) {
+            const s32 more = snprintf(out + n, (size_t)(max - n), "start %d\n", start);
+            if (more > 0 && n + more < max) n += more;
+            else out[n] = 0;
+        }
+        return n;
+    }
     /* else where a player put them in this house before */
     if (stationsRead(out, max) <= 0 || sscanf(out, "gevr-house-stations 1 %u", &sig) != 1 || sig != gevrHouseSignature(h)) {
         out[0] = 0;

@@ -9,6 +9,7 @@
 #include "gevr_stage.h"
 #include "system.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -166,6 +167,18 @@ void gevrHouseLevelSetNet(const unsigned char *pack, int size)
 const char *gevrHouseLevelNetStations(void)
 {
     return netHouseFromHost() && s_hasNet && s_netStations[0] ? s_netStations : NULL;
+}
+
+int gevrHouseLevelNetStart(void)
+{
+    const char *at = gevrHouseLevelNetStations();
+    int pad;
+    while (at && *at) {
+        if (sscanf(at, "start %d", &pad) == 1 && pad >= 0) return pad;
+        at = strchr(at, '\n');
+        if (at) at++;
+    }
+    return -1;
 }
 
 static const GevrHouse *houseSourceOwn(void);

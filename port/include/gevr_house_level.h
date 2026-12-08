@@ -40,6 +40,10 @@ int  gevrHouseLevelPackSource(unsigned char *out, int max);
 void gevrHouseLevelSetNet(const unsigned char *pack, int size);
 /* a client's: the host's stations text (NUL-ended), or NULL (not a client, none came) */
 const char *gevrHouseLevelNetStations(void);
+/* ... and the house pad Horde's round starts on there, the host's (its "start" line), or -1.
+ * The host picks it from where its headset stands; a joiner's own pick (the most open floor)
+ * put a PC in a room of its own, owner 2026-12-07. */
+int  gevrHouseLevelNetStart(void);
 /* gevr_house_station.c: the stations as text for house h (where they stand this round, else
  * where a player put them in it before), its length (0 none); and a client's, applied live
  * once the host's change */

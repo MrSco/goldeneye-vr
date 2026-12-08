@@ -371,6 +371,42 @@ void gevrHordePrepareSetup(void)
     hordeStationPads();
 }
 
+s32 gevrHordeStartPad(void)
+{
+    return netHordeActive() && s_house ? s_start_pad : -1;
+}
+
+/*
+ * A joiner in the host's house: the host's start, not its own. The host starts where its
+ * headset stands; a joiner with none took the most open floor, and a PC that joined the
+ * owner's house (2026-12-07) started alone in a room no walk joins to his: the guards went
+ * there and the two never met. A late joiner's load has the host's start; one that loaded
+ * with the round (the host packs it a second after its own load) takes it here, and in the
+ * setup break a joiner not standing in by headset goes there.
+ */
+static void hordeHostStart(void)
+{
+    extern s32 gevrHouseLevelNetStart(void);
+    extern void gevrTeleportPlace(const coord3d *pos, StandTile *stan);
+    const s32 first=gevrHouseSetupFirstPad(), at=gevrHouseLevelNetStart();
+    if (!s_house || netIsHost() || at<0 || at>=gevrHouseSetupPadCount() || first+at==s_start_pad) return;
+    s32 was=s_start_pad, me=netGetLocalSlot();
+    s_start_pad=first+at;
+    s_intro.spawn.index=s_start_pad;
+    f32 head[3];
+    PadRecord *pad=&g_CurrentSetup.pads[s_start_pad];
+    s32 moved=hordeInSetup(&s_state) && me>=0 && me<4 && g_playerPointers[me] && pad->stan
+        && !gevrHouseHeadWorld(head);
+    if (moved) {
+        s32 prev=get_cur_playernum();
+        set_cur_player(me);
+        gevrTeleportPlace(&pad->pos,pad->stan);
+        set_cur_player(prev);
+    }
+    sysLogPrintf(LOG_NOTE,"horde: the host's start, pad %d (was %d)%s",s_start_pad,was,
+        moved?"; Bond goes there":"");
+}
+
 int gevrHordeSkipProp(int type)
 {
     if (!netHordeActive()) return FALSE;
@@ -1816,6 +1852,7 @@ void gevrHordeTick(int ticks)
         for (unsigned p=0;p<4;p++) for (unsigned i=0;i<3;i++) {s_purchase_hold[p][i].target=0;s_purchase_hold[p][i].ticks=0;}
         if (!netHordeRunning()) return;
     }
+    hordeHostStart();
     if (!s_doors_opened) hordeOpenDoors();
     hordeHoldDoors(ticks);
     if (ticks<0) ticks=0;

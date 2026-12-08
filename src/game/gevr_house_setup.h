@@ -36,6 +36,9 @@ void gevrHouseStationLetGo(s32 pad);
  * pad count; 0 with no house. */
 s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpawn, s32 *spawnCount,
                        s32 *insidePads, s32 maxInside, s32 *insideCount);
+/* gevr_horde.c: the pad this Horde round in the house started on (the players' start; the
+ * host's goes to its joiners with its stations), -1 with none */
+s32 gevrHordeStartPad(void);
 /* bondview2.c, Bond is the head: the headset's spot in the house, world cm; 0 when this
  * is no Your House round or the head is unknown */
 s32 gevrHouseHeadWorld(f32 out[3]);
