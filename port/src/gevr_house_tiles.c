@@ -534,12 +534,20 @@ int gevrHouseTilesBuild(GevrHouseTiles *t, const GevrHouse *h, float floorY)
             if (!tilesSnap(h, rb, q[3][0], q[3][1], &b0) || !tilesSnap(h, rb, q[2][0], q[2][1], &b1)
                 || b0.edge != b1.edge || fabsf(b0.t - b1.t) < 0.02f) continue;
         }
-        /* no overlap with a doorway already in that edge */
+        /* no overlap with a doorway already in that edge: their spans (ins holds each way's ends
+         * in pairs), a centimetre apart at least. The margin was 1% of the edge: on the owner's
+         * 6 m wall (2026-12-08) a door to the next room 5.5 cm from a door out was dropped, and
+         * the two rooms never joined. */
         {
+            const GevrHouseRoom *rm = &h->rooms[ra];
+            const int e1 = (a0.edge + 1) % rm->polyCount;
+            const float ex = rm->poly[e1][0] - rm->poly[a0.edge][0], ez = rm->poly[e1][1] - rm->poly[a0.edge][1];
+            const float elen = sqrtf(ex * ex + ez * ez), margin = elen > 1e-4f ? 0.01f / elen : 0.01f;
+            const float lo = fminf(a0.t, a1.t), hi = fmaxf(a0.t, a1.t);
             int clash = 0;
-            const float lo = a0.t < a1.t ? a0.t : a1.t, hi = a0.t < a1.t ? a1.t : a0.t;
-            for (j = 0; j < nIns && !clash; j++)
-                if (ins[j].room == ra && ins[j].edge == a0.edge && ins[j].t > lo - 0.01f && ins[j].t < hi + 0.01f) clash = 1;
+            for (j = 0; j + 1 < nIns && !clash; j += 2)
+                if (ins[j].room == ra && ins[j].edge == a0.edge
+                    && fminf(ins[j].t, ins[j + 1].t) < hi + margin && fmaxf(ins[j].t, ins[j + 1].t) > lo - margin) clash = 1;
             if (clash) continue;
         }
         if (nIns + 4 > 4 * GEVR_HOUSE_MAX_OPENINGS) break;

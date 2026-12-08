@@ -248,6 +248,12 @@ it loads: `ob.c` `gevrConvertStan`, while the whole bank is still free.
 - **The triangles** come from each room's outline, triangulated. Doorways join two
   rooms' outlines with a quad (the two rooms' frames of one door). A door into
   unscanned space gets a short stub out of its room.
+  A doorway is dropped only where its strip of the room's edge overlaps one already put in
+  (by more than a cm), not where its end lies near one: a door to the outside and a
+  doorway side by side on one wall, a few cm apart, had cut the rooms apart (owner's
+  scan 2026-12-08: the hall's stairs top lost the living room, and Horde found no way
+  in; `house_tiles_native` `test_doors_side_by_side`). Each way in is logged:
+  `house: way in pad P, a door out / a doorway / a window, in room R at x y z`.
 
 **Tile edges are walls of infinite height** for line of sight and shots. So the
 furniture is not cut out of the floor tiles: a couch would block shots up to the

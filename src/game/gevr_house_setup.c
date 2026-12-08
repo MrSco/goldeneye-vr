@@ -1299,6 +1299,14 @@ s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpaw
             if (!dup) insidePads[inside++] = s_firstPad + to;
         }
     }
+    /* each way in, once a load: which of them a player's walk reaches is the question when no
+     * guard comes (owner 2026-12-08) */
+    for (i = 0; i < spawns; i++) {
+        const GevrHousePad *way = &hp->pads[spawnPads[i] - s_firstPad];
+        sysLogPrintf(LOG_NOTE, "house: way in pad %d, %s, in room %d at %.2f %.2f %.2f", spawnPads[i],
+                     way->kind == GEVR_PAD_ENTRANCE ? "a door out" : way->kind == GEVR_PAD_DOOR ? "a doorway" : "a window",
+                     way->room, way->x, way->y, way->z);
+    }
     *spawnCount = spawns;
     *insideCount = inside;
     return floors;

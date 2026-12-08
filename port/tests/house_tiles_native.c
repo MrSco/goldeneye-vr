@@ -169,6 +169,45 @@ static void test_doors_in_a_row(void)
     gevrHouseFree(&h);
 }
 
+/* a door out and, 5 cm along the same 6 m wall, the doorway to the next room (owner 2026-12-08:
+ * the overlap test's margin was 1% of the wall, 6 cm here, so the doorway was dropped and the
+ * rooms never joined; Horde's guards had no walk to him). The door out comes first, as in his scan. */
+static void test_doors_side_by_side(void)
+{
+    static const float a[] = { 0, 0, 6, 0, 6, 2, 0, 2 }, b[] = { 0, 2.05f, 3.95f, 2.05f, 3.95f, 4, 0, 4 };
+    GevrHouse h;
+    GevrHouseTiles t;
+    unsigned char *seen;
+    int i, doorways = 0, stubs = 0, inA, inB;
+    gevrHouseInit(&h);
+    gevrHouseAddRoom(&h, 0.0f, 2.5f, a, 4);
+    gevrHouseAddRoom(&h, 0.0f, 2.5f, b, 4);
+    gevrHouseAddOpening(&h, 0, GEVR_HOUSE_DOOR, 3.97f, 2.0f, 5.26f, 2.0f, 0, 2);    /* out, past room B's end */
+    gevrHouseAddOpening(&h, 0, GEVR_HOUSE_DOOR, 3.04f, 2.0f, 3.92f, 2.0f, 0, 2);    /* to room B: 5 cm before it */
+    gevrHouseAddOpening(&h, 1, GEVR_HOUSE_DOOR, 3.90f, 2.05f, 3.04f, 2.05f, 0, 2);  /* ...and its other side */
+    CHECK(gevrHouseTilesBuild(&t, &h, 0.0f) == 0);
+    checkWellFormed(&t);
+    checkWaysJoin(&t);
+    for (i = 0; i < t.count; i++) {
+        if (t.tris[i].kind == GEVR_TRI_DOORWAY) doorways++;
+        if (t.tris[i].kind == GEVR_TRI_STUB) stubs++;
+    }
+    CHECK(doorways > 0);   /* the doorway is built */
+    CHECK(stubs > 0);      /* and the door out beside it */
+    inA = gevrHouseTileAt(&t, 1.0f, 1.0f);
+    inB = gevrHouseTileAt(&t, 1.0f, 3.0f);
+    CHECK(inA >= 0 && inB >= 0);
+    seen = (unsigned char *)calloc((size_t)t.count, 1);
+    if (inA >= 0 && inB >= 0) {
+        gevrHouseTilesReach(&t, inA, seen);
+        CHECK(seen[inB]);  /* the rooms join */
+    }
+    CHECK(fabsf(roomArea(&t, 0) - 12.0f) < 0.01f);
+    free(seen);
+    gevrHouseTilesFree(&t);
+    gevrHouseFree(&h);
+}
+
 static void test_private_house(const char *path)
 {
     GevrHouse h;
@@ -214,6 +253,7 @@ int main(int argc, char **argv)
     test_no_door();
     test_shapes();
     test_doors_in_a_row();
+    test_doors_side_by_side();
     if (argc > 1) test_private_house(argv[1]);
     if (s_failed) {
         fprintf(stderr, "house tiles: %d checks failed\n", s_failed);
