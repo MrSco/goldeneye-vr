@@ -103,6 +103,16 @@ A recenter in Your House still threw the house off the room: the house now follo
 the scan's own anchors, not the runtime's event (396b7366; headset-tested with
 data/gevr_recenter.txt, the owner's real Meta-button recenter not yet), and a room
 query right after a wake that finds no rooms asks again (259dfb33).
+Online Horde in Your House (Quest host, PC joiner; owner 2026-12-07): joiners
+start at the host's start, a teammate's tick no longer unseats the host's Bond,
+watch/play switches at Horde's next break, one join at a time (the PC couldn't
+rejoin), and radar floor carets in every multiplayer mode (owner request). PC
+tests pass (test_house_net_start). The owner's staircase is found now (the
+mesh's gap under the main floor bridged, the floor above the flight no landing,
+pads at each stair's top), so the basement joins the main floor. Headset round
+done 2026-12-07 22:00: stair found live, shared start, PC rejoin, carets (a VR
+head held low read under its floor; carets now use the ground, 14748b12).
+House pads changed: bump the protocol at release. docs/house-mixed-reality.md.
 Hosting on Linux failed ("Failed to create ENet host on port 27007") when
 another program held the port (a dedicated server on the same computer):
 a host now takes the first free port from 27050, logs why, and its LAN

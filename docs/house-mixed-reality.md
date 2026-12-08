@@ -1031,6 +1031,78 @@ the retail timing.
 the scan (into the unscanned hallway) keeps his last tile, so the guards keep chasing him into
 the room he left until he steps onto another room's floor.
 
+### Online Horde in the house: the owner's report (2026-12-07)
+
+Quest host, PC joiner. The host saw no guards once the PC joined, the guards ran only in the
+PC's world, stuck in one room, and the players saw each other's radar dots but not each
+other. The fixes:
+
+1. **The joiner starts where the host starts.** The host picks Horde's start from its headset
+   (`houseHeadPlay`). A joiner without a headset used to pick the most open floor, so the two
+   copies counted the run from different rooms, and the joiner's guards went to its own start.
+   The host's stations text now ends with `start N` (a house pad, counted from the house's
+   first pad; `gevrHouseStationsText`). The joiner reads it at load (`gevrHouseLevelNetStart`
+   in `gevrHouseHordePads`). If the host's start arrives later, `hordeHostStart` adopts it, and
+   in the setup break a flat Bond moves there. Log: `house: the host's start is in house room
+   R`, then `house: Horde's start, pad P, is in house room R`.
+   For PC tests, `GEVR_HOUSE_START_ROOM=N` puts the start in house room N as a headset would.
+2. **A teammate's tick no longer unseats the host's Bond.** `gevrHouseHeadSeat` ran for every
+   player's tick, so a remote player's tick cleared the seat and pulled the host's Bond off
+   the head each frame. Now it seats the local slot only (`test_house_recenter.py`).
+3. **Watch and play switch at the break.** A player in a Horde run can ask to watch, and a
+   watcher can ask to play. The host makes the change at the next break (the setup break or
+   the intermission between waves), never mid-wave (`netHordeSwitchTick`,
+   `netHordeAdmitPlayers`). See `docs/spectator.md`.
+4. **One join at a time.** A second click while a join was under way started a second join
+   and used a second host peer. When the PC left and came back, the host's peers were full
+   of half-made joins, so it couldn't rejoin. Join rows now beep while a join is under way
+   (`gevrJoinUnderWay`, `test_online_folder.py` case u).
+
+`test_house_net_start.py` (three copies): the host starts in a room other than the one the
+joiner would pick. The joiner in the lobby and a late joiner, who watches first and then plays,
+both start in the host's room. The host sees each remote in that room. With
+`gevrHouseLevelNetStart` returning -1, three of its checks fail.
+
+**Stairs.** The owner's live scan logged no `house: stair` lines, so the basement was a
+separate walk, joined to the rest only off stage, and a teammate down there could not come up.
+The headset's saved scan (`gevr_house.txt`, mesh included) showed three causes, each fixed in
+`gevr_house_stairs.c` or `gevr_house_pads.c`:
+
+1. **The mesh stops at a room's ceiling.** Between the basement's ceiling (−0.56 m) and the main
+   floor (0 m) the scan has nothing, so the stair's top 0.7 m is missing, and the finder's walk
+   (25 cm steps) never got down. When the ordinary walk finds no way down and a lower room's
+   ceiling is within 1 m of the upper floor, the finder walks again. This time it may step from
+   the upper floor straight down to a tread at that ceiling (a step under it at most), over a
+   lower room, if the climb from the lower floor reaches that tread a step at a time (not a duct
+   under the ceiling). The stair's walk is then stretched from the lower floor to the upper
+   one, so its top meets that floor and each step rises a little more.
+2. **The floor above the flight passed for a landing.** The stair runs under the main floor,
+   and the scan has that floor's top over the flight. Where no upstairs room covers it, the
+   finder took it as a landing at the upper floor's height and mixed it into the stair's cells
+   (−2.5 m and 0 m averaged to −1.7 m), which broke the walk into pieces 0.7 m apart. A tread
+   now wins over such a landing.
+3. **No pads at the stair's top.** The stair is narrow and turns, so no floor pad fit on it
+   near the top, and no pad link crossed between the floors. Each stair now gets a pad at its
+   foot and one on each side of its top: the cell the upper floor has, and the highest tread
+   beside it, preferring one inside the flight.
+
+With the owner's scan, the stair is found (−3.34 m to 0 m), three pad links cross between the
+floors, and the basement joins the main floor (2 walks, down from 4; the other split is the
+upstairs hallway, which is not scanned).
+Tests (`house_pads_native`): the test stair with its treads cut at the living room's ceiling,
+and a stair under the bedroom's floor. Each must be found, climb evenly, and get a 0.3 m pad
+link across its top. Each fails with its fix taken out. `GEVR_HOUSE_PRIVATE` runs the owner's
+scan; its upstairs pairs fail the "walkable, not linked" check before these fixes too (the
+hallway).
+
+**The headset round (2026-12-07 22:00).** The Quest hosted a private Your House Horde with the
+owner's live scan and a hidden PC joiner. The scan logged `house: 1 stairs, 1 joins between
+floors`. The joiner started in the host's start room (house room 1), and the host's Bond stayed
+on the head. The PC left and rejoined twice (`late join: JOINED IN PROGRESS`). The radar's new
+log showed the host's feet at −83 cm: the headset sat 84 cm over the floor and the caret took the
+eye less the eye height. The carets now stand each player on its ground (`gevrRadarFeetOf`).
+Warped into the basement, the PC shows the host's dot with a caret over it.
+
 ## Open questions and risks
 
 - Tracking over a whole house: how far Quest keeps one play space stable when
