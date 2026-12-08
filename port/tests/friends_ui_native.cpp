@@ -266,5 +266,39 @@ int main() {
         ImGui::SetCurrentContext(prev);
     }
 
+    // A blocked toggle's reason goes beside it only where it fits the width it is given: the
+    // Match tab's YOUR HOUSE row (gevr_pause_widgets.h, 290 wide) ran past the window's edge
+    // (owner 2026-12-08, "Host's ch" cut off). Its tooltip says it either way.
+    {
+        int id = -1;
+        for (int i = 0; i < 16 && id < 0; i++) if (fakeRow(i).kind == GEVR_SET_TOGGLE && fakeRow(i).blocked) id = i;
+        check(id >= 0, "a blocked toggle to draw");
+        ImGuiContext *prev = ImGui::GetCurrentContext(), *fit = ImGui::CreateContext();
+        ImGui::SetCurrentContext(fit);
+        ImGuiIO &fio = ImGui::GetIO();
+        fio.IniFilename = nullptr; fio.DeltaTime = 1.f / 60; fio.FontGlobalScale = 2.2f;
+        ImGui::StyleColorsDark(); ImGui::GetStyle().ScaleAllSizes(2.2f);
+        { unsigned char *fpx; int fw, fh; fio.Fonts->GetTexDataAsRGBA32(&fpx, &fw, &fh); }
+        for (float width : {380.0f, 2000.0f}) {
+            float startX = 0, right = 0;
+            for (int f = 0; f < 2; f++) {
+                fio.DisplaySize = ImVec2(2600, 960);
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(0, 0)); ImGui::SetNextWindowSize(ImVec2(2600, 400));
+                ImGui::Begin("##fit-row", nullptr, ImGuiWindowFlags_NoDecoration);
+                ImGui::SetCursorPos(ImVec2(100, 100));
+                startX = ImGui::GetCursorScreenPos().x;
+                gevrSettingControl(v.settings, id, width);
+                right = ImGui::GetCurrentWindow()->DC.CursorMaxPos.x;
+                ImGui::End();
+                ImGui::Render();
+            }
+            if (width < 1000) check(right - startX <= width, "a narrow row: the toggle and its words stay in its width, the reason left to its tooltip");
+            else check(right - startX >= 380, "a wide row: the reason shows beside the toggle");
+        }
+        ImGui::DestroyContext(fit);
+        ImGui::SetCurrentContext(prev);
+    }
+
     puts("PASS: the Friends side panel fits open (500) and folded (76) beside the 1280 surface, and a pad crosses into it and back; the in-game panel's tabs, VR settings and footer fit at Quest font size");
 }

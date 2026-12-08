@@ -84,6 +84,7 @@ inline void gevrSettingControl(const GevrSettingsApi &a, int id, float width) {
     const char *warning = !reason && a.warning ? a.warning(id) : nullptr;
     const int positions = a.positions(id);
     const int index = a.index(id);
+    const float rowX = ImGui::GetCursorScreenPos().x;
     char value[64];
     a.text(id, -1, value, sizeof(value));
     ImGui::PushID(id);
@@ -136,7 +137,11 @@ inline void gevrSettingControl(const GevrSettingsApi &a, int id, float width) {
         }
     }
     ImGui::EndDisabled();
-    if (reason && info.kind != GEVR_SET_RANGE && info.kind != GEVR_SET_CHOICE) {
+    /* why it can't be changed, beside the control where it fits the width given (a settings
+     * table measures it in; the Match tab's YOUR HOUSE row, 290 wide, ran past the window's
+     * edge: owner 2026-12-08, "Host's ch"); the control's tooltip says it either way */
+    if (reason && info.kind != GEVR_SET_RANGE && info.kind != GEVR_SET_CHOICE
+        && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize(reason).x <= rowX + width) {
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("%s", reason);
