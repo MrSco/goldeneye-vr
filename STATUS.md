@@ -51,7 +51,9 @@ for its item 3 (guards going braindead with players far apart, not reproduced).
 
 **This batch's release, beyond the README order:** the Quest 1 APK
 GoldenEyeVR-$VER-quest1.apk (win_release.sh builds it; keep the name, the
-updaters read its -quest1.apk suffix; four APKs, 10 files); deploy the lobby
+updaters read its -quest1.apk suffix; four APKs, 10 files); the Frame's APK is
+now GoldenEyeVR-$VER-steam-frame.apk (win_release.sh, fill_notes.py; still ends
+in -frame.apk for the updater and the site; 25961286); deploy the lobby
 service (goldeneyevr.com t3/lobby-spectators-scenario); after the GitHub
 release, deploy goldeneyevr.com 9f4f077 (the Quest 1 button) and redeploy the
 play page (protocol bump); close as MrSco, naming the release: reports #58
