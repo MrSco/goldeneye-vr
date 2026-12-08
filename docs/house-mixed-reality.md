@@ -732,6 +732,36 @@ house):
 - GoldenEye's own walk does the rest: `chrGoToPad` routes over the links, and the guard
   climbs on the stan, the ground under him rising with the treads.
 
+**The same stair at every angle** (owner, 2026-12-08: "my stairs are a mangled mess", guards
+not climbing and the PC player stuck; the same scan joined its floors on one launch and not
+on the next). The stair grid runs along the play space's axes, and the house comes in at
+whatever angle the play space has that launch, so one stair made different cells each time.
+Five rules, for every house:
+- **Squared first** (`gevrHouseSquare`): before the stair is looked for, the house turns
+  to line its walls up with the axes (the length-weighted angle of its walls and outlines, to
+  a quarter turn). The Quest's reader does it (`vr_openxr.cpp`, logged "turned N deg") and
+  the turn goes into the live frame (`gevrHouseSetLiveTurned`), so the house still sits on
+  the room. The PC's `--house` file is squared the same way, and its frame turns back with it.
+  A house with stairs but no mesh is left as it is, since its stairs couldn't be found again.
+- **The bottom step stays a step**: the walk down could reach the floor under the bottom
+  tread (the scan's floor runs under it) before the tread, and that cell went to the floor.
+  The stair then began 0.6 m up, too high to step onto. A tread now keeps its cell.
+- **Holes in the flight are filled** (`stairsFillHoles`): a cell or two the scan missed
+  between treads takes the height between them, so no cliff is left under the upper floor's
+  edge at the top.
+- **Steep flights stay one walk**: two stair cells join within 0.5 m (two treads). A steep
+  stair's 30 cm cells can be up to 0.47 m apart where a cell takes in half a tread.
+- **Pads joined along the tiles** (`padsChain`): when straight links leave a group of pads
+  apart from the biggest one (a steep stair's links clip a corner), a way along the tiles
+  joins them, with pads where a straight link stops reaching.
+- **The floor above keeps its floor over the stair's foot** (`gevrHouseStairLeaves`): the
+  upper floor's hole is over the flight only, not over its bottom tread (a step off the lower
+  floor). Once the bottom tread kept its cell, the stair's grid reached under the bedroom's
+  floor beside the stairwell, and the bedroom lost a strip of floor there.
+
+On the owner's three scans with stairs, each turned to 24 angles and moved three ways: the
+floors join every time (without the squaring, at 60 or 61 of the 72).
+
 Tests:
 - `house_stan_native` (the fixture with a 13-tread stair at three level scales: the tiles
   walk from the living room to the bedroom, their heights the treads');
@@ -1125,6 +1155,21 @@ on the head. The PC left and rejoined twice (`late join: JOINED IN PROGRESS`). T
 log showed the host's feet at −83 cm: the headset sat 84 cm over the floor and the caret took the
 eye less the eye height. The carets now stand each player on its ground (`gevrRadarFeetOf`).
 Warped into the basement, the PC shows the host's dot with a caret over it.
+
+**The level through every way out** (owner, 2026-12-08: "the quest Mixed Reality view should
+see the game map level through the doors and windows and cracks/holes not nothing at all").
+Before, only a blown breach showed a slice of the level; a door or window out of the scan
+showed the camera (Quest) or the clear colour (PC joiner's green doorways). Now every door and
+window on an outside wall (`gevrHouseOpeningOutside`: nothing scanned behind it, the test the
+entrance windows used) and every door with an entrance pad gets its own slice, a doorway of the
+level placed on it (`gevr_house_slice.c`, `sliceWays`; logged "house: door N out shows the
+level"). A breach's slice shows once it is blown open. On the PC, where the house is drawn
+plain (no `GEVR_HOUSE_HOLES`), the slices draw too (`gevrHouseDrawnPlain`). Doorways between
+rooms are not ways out and show the house.
+Tests: `house_breach_native` (the fixture's front door and kitchen window are outside, the
+doorway between its rooms is not; fails with the "nothing behind" test taken out) and
+`test_house_holes` (the front door and the kitchen window each show Facility through a slice
+of their own, both breaches open).
 
 ## Open questions and risks
 

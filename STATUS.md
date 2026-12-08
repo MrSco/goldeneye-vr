@@ -123,8 +123,23 @@ floor's, plan distance across floors: 7aed534f); the PC spectator's Diorama show
 Facility beside the house (a844e090); the right stick closed the comfort ring with
 nothing turning (358b57d1); blood on the real walls banded with the head (the
 impacts' depth band, 386696b2); a toggle's blocked reason cut off (ae05828c).
-Still open there: the basement floor splits in 7 parts round the stairs in the
-12-08 scan; window spawns after the first come in with no glass effect.
+Still open there: window spawns after the first come in with no glass effect.
+The owner's second 12-08 round (Quest host, PC joiner on the 12-07 20:43 build):
+stairs "a mangled mess", guards and the PC player not climbing. The same stair
+joined its floors on one launch and not the next, by the angle the house came in
+at: houses are squared with the axes first (a42a6bb6), the bottom tread keeps its
+cell, holes are filled and steep cells join (b98f3ca1), and pad groups the tiles
+join are chained along them (f7a94558), and the floor above keeps its floor over
+the stair's foot (3cc956f1). The owner's three stair scans join their floors at
+all 72 angles and offsets tried. Every door and window out of the scan shows the
+level now, on the Quest and the PC joiner (9378750a; the owner asked). Horde's
+spawn spread test checks the least-used rule, not a share (0b34591f). Apple
+Watch: leaving the iPhone app mid-relay starts the watch's workout (333ce74a).
+PC rebuilt and the house suite passes; headset not yet. Radar carets: the PC
+build predated them. The join list's WATCH tab is START's label (by design).
+Open from that round: guards shooting unseen (likely stuck on the broken stair;
+recheck on the headset), the spectator switch on the new build, and whether the
+main floor's hallway has a stair-shaped hole over the basement flight.
 Hosting on Linux failed ("Failed to create ENet host on port 27007") when
 another program held the port (a dedicated server on the same computer):
 a host now takes the first free port from 27050, logs why, and its LAN
