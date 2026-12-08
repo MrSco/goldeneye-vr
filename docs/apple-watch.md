@@ -34,7 +34,16 @@ reaches the watch through the iPhone app on the same network.
 **iPhone game:** `gevrCompanionPlatformPost` (ios_watch.mm) sends each state to
 the watch with `sendMessageData`: five a second, and at once when a hit, a
 kill, a death or a mode change happened. At most two are in flight. The
-watch replies to each with its own packet.
+watch replies to each with its own packet. The side packets (a model's,
+picture's or font's parts, the lists) wait in a queue of their own, two in
+flight at a time, so the states keep going while a 46 KB model crosses: sent
+all at once, its parts held the states back for seconds and the watch left
+the game (2026-12-08). The phone's log says when the watch app comes into
+reach or goes out of it, and why a send failed (once per reason).
+
+The watch takes a game that has said nothing for 6 s as gone. The fonts and
+the asks' counts are forgotten only after 30 s without a word (or when the
+game leaves its level), so a short gap never sends the fonts again.
 
 **Any other device:** with Play > General > Apple Watch on, the game looks
 for the iPhone app on the LAN.
@@ -115,7 +124,7 @@ the game's shading in the colours. A gun is 8-50 KB, the N64 controller
 
 The game draws one model per 20 passes at most, counted by its draws (the
 game's timer stops while paused); the watch asks for one at a time, again
-after 3 s, and never within 0.6 s of a real press (the press slot holds only
+after 3 s with none of its parts coming, and never within 0.6 s of a real press (the press slot holds only
 the newest). The watch's camera fits the model's reach at every turn and
 again when the view changes size; each model's brightening follows how
 dark it is, so a black gun shows and a grey controller isn't blown white.
@@ -294,7 +303,8 @@ press opens Settings.
   line under the digits presses the in-game watch, as the clock does, so the
   middle of the face pauses and unpauses (owner, 2026-12-06: the Weapon page
   is a swipe away). Always On dims it and drops
-  the seconds. The background is plain black by default, or the first
+  the seconds; the weapon line stays, dimmed. A swipe past the first or last
+  page bounces over that page's own background. The background is plain black by default, or the first
   design's dark green gradient (Settings, Background).
 
   watchOS's own clock is hidden on this page, since the face shows the time
