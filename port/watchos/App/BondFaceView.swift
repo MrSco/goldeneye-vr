@@ -304,9 +304,23 @@ struct BondFaceView: View {
                     AmmoIcon(weapon: weapon, height: h * 0.062)
                     if let s = hand.spare { Text("\(s)") }
                 } else {
-                    GameSymbol(symbol: r.symbol, size: h * 0.048)
-                        .foregroundStyle(r.tint)
-                        .onAppear { if let weapon = r.ammoOf { link.wantModel(ItemModel.ammoIcon(weapon)) } }
+                    // the Ammo reading with no counts (unarmed, or the gun's icon not here
+                    // yet): the game's bullet still, the held gun's or the PP7's
+                    let icon = r.iconOf.flatMap { held in
+                        [held, ItemModel.pp7].first { link.models[ItemModel.ammoIcon($0)]?.picture != nil } }
+                    Group {
+                        if let icon {
+                            AmmoIcon(weapon: icon, slash: false, height: h * 0.062)
+                        } else {
+                            GameSymbol(symbol: r.symbol, size: h * 0.048)
+                                .foregroundStyle(r.tint)
+                        }
+                    }
+                    .onAppear {
+                        if let held = r.iconOf {
+                            for weapon in Set([held, ItemModel.pp7]) { link.wantModel(ItemModel.ammoIcon(weapon)) }
+                        }
+                    }
                     Text(r.value)
                 }
             }
@@ -339,6 +353,7 @@ struct BondFaceView: View {
         var page: Page? = nil
         var valueTint: Color? = nil     // white unless it says something (the phone off)
         var ammoOf: Int? = nil          // the Ammo reading: the weapon whose ammo icon goes between the counts
+        var iconOf: Int? = nil          // the Ammo reading: the gun whose ammo icon stands in for the symbol
     }
 
     /// what a reading shows now; nothing for a game's reading outside one
@@ -373,7 +388,8 @@ struct BondFaceView: View {
             let text = s.hands.first.map(ammoText) ?? ""
             return ReadingInfo(symbol: "circle.grid.cross.fill", value: text.isEmpty ? "--" : text, label: "AMMO",
                                tint: BondPalette.armorHot, page: .weapon,
-                               ammoOf: text.isEmpty ? nil : s.handItems.first)
+                               ammoOf: text.isEmpty ? nil : s.handItems.first,
+                               iconOf: text.isEmpty ? ItemModel.pp7 : s.handItems.first ?? ItemModel.pp7)
         case .kills: return ReadingInfo(symbol: "scope", value: "\(s.kills)", label: "KILLS", tint: BondPalette.healthHot, page: .match)
         case .deaths: return ReadingInfo(symbol: "xmark.circle", value: "\(s.deaths)", label: "DEATHS", tint: BondPalette.health, page: .match)
         case .score:

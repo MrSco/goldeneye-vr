@@ -23,6 +23,7 @@ final class ItemModel {
 
     /// the ask for a weapon's ammo icon (gevr_companion.h GEVR_COMP_MODEL_AMMO)
     static func ammoIcon(_ weapon: Int) -> Int { 0x80 | weapon }
+    static let pp7 = 4   // ITEM_WPPK: its 9 mm icon stands for ammo when no gun has counts
 
     init?(_ data: Data) {
         let d = [UInt8](data)
