@@ -426,7 +426,12 @@ stay; the complications keep the system font (another process).
 **Demo data** (Settings, on by default since 2026-12-08; owner 2026-12-06): with no game
 in a level the pages show a made-up mission in Dam instead of standing
 empty (DemoData.swift): the PP7 in hand, an inventory, objectives, a
-briefing that says it is the demo. Bond's Watch stays the watch (the time,
+briefing that says it is the demo; and beside it a match in Temple (owner
+2026-12-08), so the Radar and Match pages show too, whatever Only the mode's
+pages says: four players on the board (you second, with the game's
+portraits), the radar as radar.c draws a free-for-all (you white in the
+middle, the others yellow, moving). Its radar disc, Temple's photo and the
+portraits are asked of a game as the guns are. Bond's Watch stays the watch (the time,
 the Move ring, the battery; owner 2026-12-06: it is a watch face outside a
 game), so only a real game changes it (`CompanionLink.liveGame`). The
 toolbar's watch button, page turns, equips and the abort work on the demo as
