@@ -23,6 +23,11 @@ plays the iPhone and the watch:
 6. A death (the bots hunt a player who stands still): the DEAD flag, deaths
    and the death event count up, the radar gone while dead; points, kills and
    deaths never negative.
+7. The scoreboard (GevrCompanionScores, 2026-12-08): every player of the match,
+   this one flagged once with the state's own points, kills and deaths, best
+   first, each with a character (its portrait's ask) and a name; the arena's
+   photo and this player's portrait asked for as the Match page asks, and back
+   under their kinds (a picture, a portrait).
 
 Needs a PC build and the ROM, found as test_split_playtest.py finds them.
 """
@@ -43,12 +48,13 @@ MAGIC = 0x43574547
 MODE_MP = 3
 DEAD, RADAR, CLOCK_LEFT, PAUSED = 1 << 0, 1 << 1, 1 << 2, 1 << 5
 CMD_WATCH, CMD_MODEL = 1, 5
-KIND_STATE, KIND_OBJECTIVES, KIND_INVENTORY, KIND_BRIEFING, KIND_MODEL = 1, 2, 4, 5, 6
+KIND_STATE, KIND_OBJECTIVES, KIND_INVENTORY, KIND_BRIEFING, KIND_MODEL, KIND_SCORES = 1, 2, 4, 5, 6, 7
+ASK_PICTURE, ASK_PORTRAIT, PLAYER_SELF = 1, 3, 1
 BOTS = 7                 # the state carries eight blips: this player and seven others
 MODEL_HEAD = 16
 # GevrCompanionState (gevr_companion.h; test_companion.py holds the offsets against the C)
 CLOCK_AT, POINTS_AT, DEATH_EVENTS_AT = 60, 64, 74
-OBJ_COUNT_AT, BLIP_COUNT_AT, BLIPS_AT, NAME_AT, DIFFICULTY_AT = 80, 82, 83, 131, 151
+OBJ_COUNT_AT, STAGE_AT, BLIP_COUNT_AT, BLIPS_AT, NAME_AT, DIFFICULTY_AT = 80, 81, 82, 83, 131, 151
 PAGE_AT, HAND_AT = 156, 157
 
 INI = ('[VR]\nFrameRate=60\nWatchCompanion=1\nMpScenario=0\nMpStage=27\nMpLength=1\nMpFunFlags=0\n'
@@ -74,7 +80,7 @@ def parse_state(p):
         'clock': struct.unpack_from('<i', p, CLOCK_AT)[0],
         'points': points, 'kills': kills, 'deaths': deaths,
         'deathEvents': struct.unpack_from('<H', p, DEATH_EVENTS_AT)[0],
-        'objectives': p[OBJ_COUNT_AT],
+        'objectives': p[OBJ_COUNT_AT], 'stage': p[STAGE_AT],
         'blips': [struct.unpack_from('<2b4B', p, BLIPS_AT + i * 6) for i in range(min(count, 8))],
         'blipCount': count,
         'name': p[NAME_AT:NAME_AT + 20].split(b'\0')[0].decode('ascii', 'replace'),
@@ -92,6 +98,7 @@ port = relay.getsockname()[1]
 lock = threading.Lock()
 states = []
 inventory = {}
+scores = {}            # 'now': the newest scoreboard, (time, [players])
 seen = {'objectives': 0, 'briefing': 0}
 parts = {}             # item -> {(hash, parts): {part: data}}
 press = {'seq': 0, 'command': 0, 'arg': 0, 'item': 0}
@@ -117,8 +124,16 @@ def phone():
                 seen['briefing'] += 1
             elif p[5] == KIND_INVENTORY:
                 inventory['now'] = [p[11 + i * 21] for i in range(p[10])]
+            elif p[5] == KIND_SCORES:
+                board = []
+                for i in range(min(p[10], 8)):
+                    at = 11 + i * 30
+                    board.append({'slot': p[at], 'chr': p[at + 1], 'flags': p[at + 2],
+                                  'score': struct.unpack_from('<3h', p, at + 4),
+                                  'name': p[at + 10:at + 30].split(bytes(1))[0].decode('ascii', 'replace')})
+                scores['now'] = (time.monotonic(), board)
             elif p[5] == KIND_MODEL:
-                item, part, count = p[8], p[9], p[10]
+                item, part, count = p[8] | p[11] << 8, p[9], p[10]   # reserved: the ask's kind
                 hash_, size = struct.unpack_from('<HH', p, 12)
                 parts.setdefault(item, {}).setdefault((hash_, count), {})[part] = p[MODEL_HEAD:MODEL_HEAD + size]
             c = dict(press)
@@ -287,6 +302,45 @@ with open(folder / 'out.txt', 'wb') as out:
         with lock:
             if seen['objectives'] or seen['briefing']:
                 fail(f'a match sent objectives ({seen["objectives"]}) or a briefing ({seen["briefing"]})', folder)
+
+        # ---- 7. the scoreboard, and the Match page's pictures
+        board, mine, end = None, None, time.monotonic() + 15
+        while time.monotonic() < end:
+            with lock:
+                state = [s for s in states if s['mode'] == MODE_MP][-1]
+                board = scores.get('now', (0, None))[1]
+            mine = [r for r in board or [] if r['flags'] & PLAYER_SELF]
+            # the same frame's numbers (each sent as it changes: a moment apart at most)
+            if mine and mine[0]['score'] == (state['points'], state['kills'], state['deaths']):
+                break
+            time.sleep(0.2)
+        if not board:
+            fail('no scoreboard from the match', folder)
+        if len(board) != BOTS + 1 or len(mine) != 1:
+            fail(f'the scoreboard has {len(board)} players ({len(mine)} flagged as this one), not {BOTS + 1} '
+                 f'with one: {board}', folder)
+        if mine[0]['score'] != (state['points'], state['kills'], state['deaths']):
+            fail(f'this player\'s row {mine[0]["score"]} is not the state\'s '
+                 f'{(state["points"], state["kills"], state["deaths"])}', folder)
+        order = [(r['score'][0], -r['score'][2]) for r in board]
+        if order != sorted(order, reverse=True):
+            fail(f'the scoreboard is not best first: {order}', folder)
+        if any(r['chr'] == 0xFF or not r['name'] for r in board) or len({r['slot'] for r in board}) != len(board):
+            fail(f'a row without a character, a name or a slot of its own: {board}', folder)
+        got = {}
+        for kind, ident, what in ((ASK_PICTURE, 0x80 | state['stage'], 'arena photo'),
+                                  (ASK_PORTRAIT, mine[0]['chr'], 'portrait')):
+            data = None
+            for _ in range(5):   # as the watch: again after 3 s if it never came
+                send(CMD_MODEL, kind, ident)
+                data = wait_model(kind << 8 | ident, 3)
+                if data is not None:
+                    break
+            if data is None or data[0] != 1 or data[2] < 1:
+                fail(f'the {what} (ask {kind}, {ident:#x}) never came back under its kind', folder)
+            got[what] = f'{len(data)} bytes, {data[2]} textures'
+        print(f'7. scoreboard: {len(board)} players, this one {mine[0]["name"]} {mine[0]["score"]} at '
+              f'{board.index(mine[0]) + 1}; {got}')
         print(f'logs in {folder}')
     finally:
         stop.set()

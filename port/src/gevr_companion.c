@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <SDL.h>
 #include "gevr_companion.h"
 
@@ -108,10 +109,11 @@ int gevrCompanionPlatformPost(const void *packet, int size)
 
 /* The packets beside the state: each sent when its hash (in the state) changes,
  * and again every so often for one lost on the way or a phone that came later. */
-enum { COMP_SIDE_OBJECTIVES, COMP_SIDE_INVENTORY, COMP_SIDE_BRIEFING, COMP_SIDES };
+enum { COMP_SIDE_OBJECTIVES, COMP_SIDE_INVENTORY, COMP_SIDE_BRIEFING, COMP_SIDE_SCORES, COMP_SIDES };
 static GevrCompanionObjectives s_gatherObjectives;
 static GevrCompanionInventory s_gatherInventory;
 static GevrCompanionBriefing s_gatherBriefing;
+static GevrCompanionScores s_gatherScores;
 static struct {
     int kind;
     void *gathered;                 /* the game's thread's copy */
@@ -122,6 +124,7 @@ static struct {
     { GEVR_COMP_OBJECTIVES, &s_gatherObjectives, COMP_OBJ_EVERY_MS, 0, 0 },
     { GEVR_COMP_INVENTORY, &s_gatherInventory, COMP_OBJ_EVERY_MS, 0, 0 },
     { GEVR_COMP_BRIEFING, &s_gatherBriefing, COMP_BRIEF_EVERY_MS, 0, 0 },
+    { GEVR_COMP_SCORES, &s_gatherScores, COMP_OBJ_EVERY_MS, 0, 0 },
 };
 
 /* a side packet's size: the briefing only up to its text's end */
@@ -131,6 +134,7 @@ static int compSideSize(int side, const void *packet)
     {
         case COMP_SIDE_OBJECTIVES: return (int)sizeof(GevrCompanionObjectives);
         case COMP_SIDE_INVENTORY: return (int)sizeof(GevrCompanionInventory);
+        case COMP_SIDE_SCORES: return (int)sizeof(GevrCompanionScores);
         default:
         {
             const GevrCompanionBriefing *b = (const GevrCompanionBriefing *)packet;
@@ -143,7 +147,8 @@ static int compSideSize(int side, const void *packet)
 static uint16_t compSideHash(int side, const GevrCompanionState *s)
 {
     return side == COMP_SIDE_OBJECTIVES ? s->objectivesHash
-         : side == COMP_SIDE_INVENTORY ? s->inventoryHash : s->briefingHash;
+         : side == COMP_SIDE_INVENTORY ? s->inventoryHash
+         : side == COMP_SIDE_SCORES ? s->scoresHash : s->briefingHash;
 }
 
 static SDL_mutex *s_lock;
@@ -154,7 +159,8 @@ static int s_stateFresh;            /* a state the thread has not sent */
 static GevrCompanionObjectives s_objectives;
 static GevrCompanionInventory s_inventory;
 static GevrCompanionBriefing s_briefing;
-static void *const s_sideOut[COMP_SIDES] = { &s_objectives, &s_inventory, &s_briefing };
+static GevrCompanionScores s_scores;
+static void *const s_sideOut[COMP_SIDES] = { &s_objectives, &s_inventory, &s_briefing, &s_scores };
 static int s_sideFresh[COMP_SIDES];
 static Uint32 s_lastFrameAt;
 static int s_heartRate;
@@ -231,7 +237,7 @@ void gevrCompanionPostModel(int item, const void *data, int size)
         m->item = (uint8_t)item;
         m->part = (uint8_t)i;
         m->parts = (uint8_t)count;
-        m->reserved = 0;
+        m->reserved = (uint8_t)(item >> 8);   /* the ask's kind (GEVR_COMP_ASK_*) */
         m->hash = (uint16_t)(hash ^ (hash >> 16));
         m->size = (uint16_t)n;
         memcpy(m->data, bytes + at, (size_t)n);
@@ -302,16 +308,625 @@ void gevrCompanionPostMusic(const void *data, int size)
     SDL_UnlockMutex(s_lock);
 }
 
-/* an item's model the renderer captured for the watch (gfx_pc.cpp), sent */
+/* ---- the game's fonts as TrueType fonts for the watch (GEVR_COMP_ASK_FONT) ----
+ *
+ * The game draws a font's glyphs for the watch (gevr_companion_game.c
+ * companionFontDraw); the capture keeps each glyph's picture as coverage
+ * (gfx_pc.cpp gevr_capture_font) and the game gives its metrics
+ * (gevrCompanionFontMetrics). The outline is the picture's edge, traced
+ * along its texels' sides: the cartridge's letters come out pixel for pixel;
+ * a bigger picture (the HD pack's, XBLA's) is traced finer and its stairs
+ * straightened. The pen steps as textRender's does (width + 1, less the
+ * kerning of the pair, before the next glyph); the 'kern' table has the
+ * pairs. Glyph 0 is .notdef, 1 the space, 2 + i the character 0x21 + i.
+ */
+static GevrCompanionFontMetrics s_fontMetrics[2];
+static int s_fontHave[2];
+
+void gevrCompanionFontMetrics(int font, const GevrCompanionFontMetrics *m)
+{
+    if (font < 0 || font > 1 || m == NULL)
+        return;
+    s_fontMetrics[font] = *m;
+    s_fontHave[font] = 1;
+}
+
+typedef struct { uint8_t *p; size_t n, cap; } CompBuf;
+
+static void cbPut(CompBuf *b, const void *data, size_t n)
+{
+    if (b->n + n > b->cap)
+    {
+        size_t cap = b->cap ? b->cap * 2 : 4096;
+        uint8_t *p;
+
+        while (cap < b->n + n)
+            cap *= 2;
+        p = (uint8_t *)realloc(b->p, cap);
+        if (p == NULL)
+            return;
+        b->p = p;
+        b->cap = cap;
+    }
+    memcpy(b->p + b->n, data, n);
+    b->n += n;
+}
+static void cbU8(CompBuf *b, unsigned v) { uint8_t x = (uint8_t)v; cbPut(b, &x, 1); }
+static void cbU16(CompBuf *b, unsigned v) { uint8_t x[2] = { (uint8_t)(v >> 8), (uint8_t)v }; cbPut(b, x, 2); }
+static void cbU32(CompBuf *b, uint32_t v) { cbU16(b, v >> 16); cbU16(b, v & 0xFFFF); }
+static void cbAlign(CompBuf *b) { while (b->n & 3) cbU8(b, 0); }
+
+typedef struct { int x, y; } CompPt;
+
+/* the outline of the coverage's ink (>= 128): closed loops along the texels'
+ * sides, ink on the right going round (TrueType's outer loops clockwise), in
+ * texels, y down; corners only. pts gets every loop, ends each loop's last index. */
+static int compTrace(const uint8_t *cov, int w, int h, CompPt *pts, int maxPts, int *ends, int maxLoops, int *loops)
+{
+    const int vw = w + 1, nv = (w + 1) * (h + 1);
+    /* each corner's outgoing sides: up to two (where two texels meet at a point) */
+    int *out = (int *)malloc(sizeof(int) * (size_t)nv * 2);
+    uint8_t *used = (uint8_t *)calloc((size_t)nv * 2, 1);
+    int n = 0, count = 0;
+#define INK(x, y) ((x) >= 0 && (y) >= 0 && (x) < w && (y) < h && cov[(y) * w + (x)] >= 128)
+
+    *loops = 0;
+    if (out == NULL || used == NULL)
+    {
+        free(out);
+        free(used);
+        return 0;
+    }
+    for (int i = 0; i < nv * 2; i++)
+        out[i] = -1;
+    for (int y = 0; y < h; y++)
+    {
+        for (int x = 0; x < w; x++)
+        {
+            int from[4], to[4], k = 0;
+
+            if (!INK(x, y))
+                continue;
+            if (!INK(x, y - 1)) { from[k] = y * vw + x; to[k++] = y * vw + x + 1; }                    /* top, right */
+            if (!INK(x + 1, y)) { from[k] = y * vw + x + 1; to[k++] = (y + 1) * vw + x + 1; }          /* right, down */
+            if (!INK(x, y + 1)) { from[k] = (y + 1) * vw + x + 1; to[k++] = (y + 1) * vw + x; }        /* bottom, left */
+            if (!INK(x - 1, y)) { from[k] = (y + 1) * vw + x; to[k++] = y * vw + x; }                  /* left, up */
+            for (int i = 0; i < k; i++)
+                out[from[i] * 2 + (out[from[i] * 2] < 0 ? 0 : 1)] = to[i];
+        }
+    }
+#undef INK
+    for (int start = 0; start < nv * 2; start++)
+    {
+        int v, d = -1, d0, first = n;
+
+        if (out[start] < 0 || used[start])
+            continue;
+        v = start / 2;
+        used[start] = 1;
+        {
+            int at = out[start];
+            const int dx = at % vw - v % vw, dy = at / vw - v / vw;
+
+            d = dx > 0 ? 0 : dy > 0 ? 1 : dx < 0 ? 2 : 3;
+            v = at;
+        }
+        d0 = d;
+        for (;;)
+        {
+            int pick = -1, nd = -1;
+
+            if (v == start / 2)
+            {
+                /* round: the corner it began at, if it is one (left out, a loop lost a corner to a slant) */
+                if (d != d0 && n < maxPts)
+                    pts[n++] = (CompPt){ v % vw, v / vw };
+                break;
+            }
+
+            /* the way on: where two leave a corner, the right turn (the texels meeting there stay apart) */
+            for (int s = 0; s < 2; s++)
+            {
+                const int at = out[v * 2 + s];
+                int dx, dy, dd;
+
+                if (at < 0 || used[v * 2 + s])
+                    continue;
+                dx = at % vw - v % vw;
+                dy = at / vw - v / vw;
+                dd = dx > 0 ? 0 : dy > 0 ? 1 : dx < 0 ? 2 : 3;
+                if (pick < 0 || dd == (d + 1) % 4)
+                {
+                    pick = s;
+                    nd = dd;
+                }
+            }
+            if (pick < 0)
+                break;   /* a dead end: never on a closed outline */
+            if (nd != d && n < maxPts)
+                pts[n++] = (CompPt){ v % vw, v / vw };   /* a corner */
+            used[v * 2 + pick] = 1;
+            d = nd;
+            v = out[v * 2 + pick];
+        }
+        if (n - first >= 3 && count < maxLoops)
+            ends[count++] = n - 1;
+        else
+            n = first;
+    }
+    free(out);
+    free(used);
+    *loops = count;
+    return n;
+}
+
+/* a loop's stairs straightened (a bigger picture's): points nearer than tol
+ * to the line between their neighbours kept away (Douglas-Peucker, closed) */
+static void compSimplify(const CompPt *in, int n, double tol, uint8_t *keep)
+{
+    int stack[512][2], top = 0, farthest = 0;
+    double best = -1;
+
+    for (int i = 0; i < n; i++)
+        keep[i] = 0;
+    if (n < 4)
+    {
+        for (int i = 0; i < n; i++)
+            keep[i] = 1;
+        return;
+    }
+    for (int i = 1; i < n; i++)
+    {
+        const double dx = in[i].x - in[0].x, dy = in[i].y - in[0].y, d = dx * dx + dy * dy;
+
+        if (d > best) { best = d; farthest = i; }
+    }
+    keep[0] = keep[farthest] = 1;
+    stack[top][0] = 0; stack[top++][1] = farthest;
+    stack[top][0] = farthest; stack[top++][1] = n;   /* n: back to 0 */
+    while (top > 0)
+    {
+        const int a = stack[top - 1][0], b = stack[top - 1][1];
+        const CompPt pa = in[a], pb = in[b % n];
+        const double lx = pb.x - pa.x, ly = pb.y - pa.y, len = sqrt(lx * lx + ly * ly);
+        double worst = 0;
+        int at = -1;
+
+        top--;
+        for (int i = a + 1; i < b; i++)
+        {
+            const double dist = len > 0 ? fabs((in[i].x - pa.x) * ly - (in[i].y - pa.y) * lx) / len
+                                        : sqrt((double)(in[i].x - pa.x) * (in[i].x - pa.x) + (double)(in[i].y - pa.y) * (in[i].y - pa.y));
+            if (dist > worst) { worst = dist; at = i; }
+        }
+        if (at >= 0 && worst > tol && top + 2 <= 512)
+        {
+            keep[at] = 1;
+            stack[top][0] = a; stack[top++][1] = at;
+            stack[top][0] = at; stack[top++][1] = b;
+        }
+    }
+}
+
+static uint32_t compSum(const uint8_t *p, size_t n)
+{
+    uint32_t sum = 0;
+
+    for (size_t i = 0; i < n; i += 4)
+    {
+        uint32_t v = 0;
+
+        for (size_t k = 0; k < 4; k++)
+            v = (v << 8) | (i + k < n ? p[i + k] : 0);
+        sum += v;
+    }
+    return sum;
+}
+
+/* the font's name, ASCII, in both the Mac's and Windows' records */
+static void compName(CompBuf *b, const char *names[6])
+{
+    CompBuf strings = { 0 };
+    int records = 0;
+
+    for (int i = 0; i < 6; i++)
+        records += names[i] != NULL ? 2 : 0;
+    cbU16(b, 0);
+    cbU16(b, (unsigned)records);
+    cbU16(b, 6 + 12 * (unsigned)records);
+    for (int platform = 0; platform < 2; platform++)
+    {
+        for (int id = 0; id < 6; id++)
+        {
+            const char *s = names[id];
+            const size_t len = s != NULL ? strlen(s) : 0;
+
+            if (s == NULL)
+                continue;
+            cbU16(b, platform == 0 ? 1 : 3);       /* Macintosh, Roman / Windows, Unicode BMP */
+            cbU16(b, platform == 0 ? 0 : 1);
+            cbU16(b, platform == 0 ? 0 : 0x409);
+            cbU16(b, (unsigned)id);
+            cbU16(b, (unsigned)(platform == 0 ? len : len * 2));
+            cbU16(b, (unsigned)strings.n);
+            for (size_t k = 0; k < len; k++)
+            {
+                if (platform == 1)
+                    cbU8(&strings, 0);
+                cbU8(&strings, (uint8_t)s[k]);
+            }
+        }
+    }
+    cbPut(b, strings.p, strings.n);
+    free(strings.p);
+}
+
+/* the TrueType font from a font capture (gfx_pc.cpp's layout) and the metrics; NULL if it can't */
+static uint8_t *compFontBuild(int font, const uint8_t *cap, int capSize, int *outSize)
+{
+    enum { GLYPHS = 2 + 94, UPM = 2048, MAXPTS = 6000, MAXLOOPS = 64 };
+    const GevrCompanionFontMetrics *m = &s_fontMetrics[font];
+    const uint8_t *glyphAt[94] = { 0 };
+    int gw[94] = { 0 }, gh[94] = { 0 };
+    CompBuf glyf = { 0 }, loca = { 0 }, hmtx = { 0 }, kern = { 0 }, out = { 0 };
+    CompPt *pts = (CompPt *)malloc(sizeof(CompPt) * MAXPTS);
+    uint8_t *keep = (uint8_t *)malloc(MAXPTS);
+    int ends[MAXLOOPS];
+    int maxPoints = 0, maxContours = 0, advanceMax = 0, xMinAll = 0x7FFF, yMinAll = 0x7FFF, xMaxAll = -0x7FFF,
+        yMaxAll = -0x7FFF;
+    double unit;
+    int baseline, at = 4;
+    uint32_t hash = 2166136261u;
+    char family[32], full[40], post[40];
+
+    *outSize = 0;
+    if (pts == NULL || keep == NULL || capSize < 4 || cap[0] != 'F' || m->lineHeight == 0)
+    {
+        free(pts);
+        free(keep);
+        return NULL;
+    }
+    for (int g = 0; g < cap[2] && at + 6 <= capSize; g++)
+    {
+        const int ch = cap[at], w = cap[at + 2] | cap[at + 3] << 8, h = cap[at + 4] | cap[at + 5] << 8;
+
+        at += 6;
+        if (at + w * h > capSize)
+            break;
+        if (ch >= 0x21 && ch <= 0x7E)
+        {
+            glyphAt[ch - 0x21] = cap + at;
+            gw[ch - 0x21] = w;
+            gh[ch - 0x21] = h;
+        }
+        at += w * h;
+    }
+    for (int i = 0; i < capSize; i++)
+        hash = (hash ^ cap[i]) * 16777619u;
+    unit = (double)UPM / m->lineHeight;
+    baseline = m->top['H' - 0x21] + m->height['H' - 0x21];   /* where the capitals stand, below the line's top */
+
+    /* glyf, loca and hmtx: .notdef and the space are empty */
+    for (int g = 0; g < GLYPHS; g++)
+    {
+        const int c = g - 2;
+        const int advance = g == 0 ? m->space + 1 : g == 1 ? m->space + 1 : m->width[c] + 1;
+        int n = 0, loops = 0, xmin = 0, ymin = 0, xmax = 0, ymax = 0;
+
+        cbU32(&loca, (uint32_t)glyf.n);
+        if (c >= 0 && glyphAt[c] != NULL && gw[c] > 0 && gh[c] > 0 && m->width[c] > 0 && m->height[c] > 0)
+        {
+            /* the glyph as the screen shows it, filtered: enlarged (bilinear) to 32 rows or
+             * more before the cut at half cover, or an N64 glyph of 8 rows, mostly edge,
+             * cuts to blobs (Bank Gothic's 4 lost its hole) */
+            const int up = gh[c] >= 32 ? 1 : gh[c] >= 16 ? 2 : 4, uw = gw[c] * up, uh = gh[c] * up;
+            const double sx = (double)m->width[c] / uw, sy = (double)m->height[c] / uh;
+            uint8_t *big = (uint8_t *)malloc((size_t)uw * uh);
+            int kept = 0, start = 0;
+            CompBuf flags = { 0 }, xs = { 0 }, ys = { 0 };
+            int px = 0, py = 0;
+
+            if (big == NULL)
+                n = 0, loops = 0;
+            else
+            {
+                const uint8_t *g = glyphAt[c];
+#define COV(x, y) ((x) < 0 || (y) < 0 || (x) >= gw[c] || (y) >= gh[c] ? 0.0 : (double)g[(y) * gw[c] + (x)])
+                for (int y = 0; y < uh; y++)
+                {
+                    for (int x = 0; x < uw; x++)
+                    {
+                        const double u = (x + 0.5) / up - 0.5, v = (y + 0.5) / up - 0.5;
+                        const int x0 = (int)floor(u), y0 = (int)floor(v);
+                        const double fx = u - x0, fy = v - y0;
+
+                        big[y * uw + x] = (uint8_t)lround((COV(x0, y0) * (1 - fx) + COV(x0 + 1, y0) * fx) * (1 - fy) +
+                                                          (COV(x0, y0 + 1) * (1 - fx) + COV(x0 + 1, y0 + 1) * fx) * fy);
+                    }
+                }
+#undef COV
+                n = compTrace(big, uw, uh, pts, MAXPTS, ends, MAXLOOPS, &loops);
+                free(big);
+            }
+            /* the loops in font units (y up from the baseline), the stairs straightened;
+             * written over the traced list, never ahead of the reading */
+            for (int l = 0; l < loops; l++)
+            {
+                const int end = ends[l], len = end - start + 1;
+
+                compSimplify(pts + start, len, 0.75, keep + start);
+                for (int i = start; i <= end; i++)
+                {
+                    if (!keep[i])
+                        continue;
+                    pts[kept].x = (int)lround(pts[i].x * sx * unit);
+                    pts[kept].y = (int)lround((baseline - m->top[c] - pts[i].y * sy) * unit);
+                    kept++;
+                }
+                ends[l] = kept - 1;
+                start = end + 1;
+            }
+            n = kept;
+            if (n > 0)
+            {
+                xmin = xmax = pts[0].x;
+                ymin = ymax = pts[0].y;
+                for (int i = 1; i < n; i++)
+                {
+                    if (pts[i].x < xmin) xmin = pts[i].x;
+                    if (pts[i].x > xmax) xmax = pts[i].x;
+                    if (pts[i].y < ymin) ymin = pts[i].y;
+                    if (pts[i].y > ymax) ymax = pts[i].y;
+                }
+                cbU16(&glyf, (unsigned)loops);
+                cbU16(&glyf, (uint16_t)(int16_t)xmin);
+                cbU16(&glyf, (uint16_t)(int16_t)ymin);
+                cbU16(&glyf, (uint16_t)(int16_t)xmax);
+                cbU16(&glyf, (uint16_t)(int16_t)ymax);
+                for (int l = 0; l < loops; l++)
+                    cbU16(&glyf, (unsigned)ends[l]);
+                cbU16(&glyf, 0);   /* no instructions */
+                for (int i = 0; i < n; i++)
+                {
+                    const int dx = pts[i].x - px, dy = pts[i].y - py;
+                    unsigned f = 0x01;   /* on the curve */
+
+                    if (dx == 0) f |= 0x10;
+                    else if (dx > -256 && dx < 256) { f |= 0x02 | (dx > 0 ? 0x10 : 0); cbU8(&xs, (unsigned)abs(dx)); }
+                    else cbU16(&xs, (uint16_t)(int16_t)dx);
+                    if (dy == 0) f |= 0x20;
+                    else if (dy > -256 && dy < 256) { f |= 0x04 | (dy > 0 ? 0x20 : 0); cbU8(&ys, (unsigned)abs(dy)); }
+                    else cbU16(&ys, (uint16_t)(int16_t)dy);
+                    cbU8(&flags, f);
+                    px = pts[i].x;
+                    py = pts[i].y;
+                }
+                cbPut(&glyf, flags.p, flags.n);
+                cbPut(&glyf, xs.p, xs.n);
+                cbPut(&glyf, ys.p, ys.n);
+                cbAlign(&glyf);
+                if (n > maxPoints) maxPoints = n;
+                if (loops > maxContours) maxContours = loops;
+                if (xmin < xMinAll) xMinAll = xmin;
+                if (ymin < yMinAll) yMinAll = ymin;
+                if (xmax > xMaxAll) xMaxAll = xmax;
+                if (ymax > yMaxAll) yMaxAll = ymax;
+            }
+            free(flags.p);
+            free(xs.p);
+            free(ys.p);
+        }
+        {
+            const int adv = (int)lround(advance * unit);
+
+            cbU16(&hmtx, (unsigned)adv);
+            cbU16(&hmtx, (uint16_t)(int16_t)(n > 0 ? xmin : 0));
+            if (adv > advanceMax) advanceMax = adv;
+        }
+    }
+    cbU32(&loca, (uint32_t)glyf.n);
+    free(pts);
+    free(keep);
+    if (xMinAll > xMaxAll) { xMinAll = yMinAll = 0; xMaxAll = yMaxAll = 1; }
+
+    /* kern: every pair the game's step changes (prev, cur): textRender takes
+     * kerning off before cur, gives back 1 (in the advance); after a space the
+     * pair is the space's with 'H's class, before one the 1 comes back off */
+    {
+        int pairs = 0, range = 1, selector = 0;
+        CompBuf list = { 0 };
+
+        for (int a = 1; a < GLYPHS; a++)
+        {
+            for (int b = 1; b < GLYPHS; b++)
+            {
+                int k;
+
+                if (b == 1)
+                    k = a == 1 ? 0 : 1;   /* a glyph then a space: no +1 */
+                else
+                {
+                    const int ka = a == 1 ? m->kerningClass['H' - 0x21] : m->kerningClass[a - 2];
+                    const int kb = m->kerningClass[b - 2];
+
+                    k = ka < 13 && kb < 13 ? m->kerning[ka * 13 + kb] + m->spacing : 0;
+                }
+                if (k == 0)
+                    continue;
+                cbU16(&list, (unsigned)a);
+                cbU16(&list, (unsigned)b);
+                cbU16(&list, (uint16_t)(int16_t)lround(-k * unit));
+                pairs++;
+            }
+        }
+        while (range * 2 <= pairs) { range *= 2; selector++; }
+        if (pairs > 0 && 14 + 6 * pairs <= 0xFFFF)
+        {
+            cbU16(&kern, 0);                 /* version */
+            cbU16(&kern, 1);                 /* tables */
+            cbU16(&kern, 0);                 /* subtable version */
+            cbU16(&kern, (unsigned)(14 + 6 * pairs));
+            cbU16(&kern, 0x0001);            /* horizontal, format 0 */
+            cbU16(&kern, (unsigned)pairs);
+            cbU16(&kern, (unsigned)(range * 6));
+            cbU16(&kern, (unsigned)selector);
+            cbU16(&kern, (unsigned)(pairs * 6 - range * 6));
+            cbPut(&kern, list.p, list.n);
+        }
+        free(list.p);
+    }
+
+    {
+        const int ascent = (int)lround(baseline * unit), descent = (int)lround((m->lineHeight - baseline) * unit);
+        const char *names[6];
+        CompBuf head = { 0 }, hhea = { 0 }, maxp = { 0 }, os2 = { 0 }, cmap = { 0 }, name = { 0 }, postT = { 0 };
+        struct { const char *tag; CompBuf *b; } tables[11];
+        int count = 0;
+        size_t offset;
+        uint32_t whole;
+
+        snprintf(family, sizeof(family), "GEVR %s %04X", font == 0 ? "Title" : "Text", (unsigned)(hash & 0xFFFF));
+        snprintf(full, sizeof(full), "%s", family);
+        snprintf(post, sizeof(post), "GEVR%s-%04X", font == 0 ? "Title" : "Text", (unsigned)(hash & 0xFFFF));
+        names[0] = NULL;
+        names[1] = family;
+        names[2] = "Regular";
+        names[3] = post;
+        names[4] = full;
+        names[5] = NULL;
+
+        cbU32(&head, 0x00010000); cbU32(&head, 0x00010000); cbU32(&head, 0); cbU32(&head, 0x5F0F3CF5);
+        cbU16(&head, 0x000B); cbU16(&head, UPM);
+        for (int i = 0; i < 4; i++) cbU32(&head, 0);   /* created, modified */
+        cbU16(&head, (uint16_t)(int16_t)xMinAll); cbU16(&head, (uint16_t)(int16_t)yMinAll);
+        cbU16(&head, (uint16_t)(int16_t)xMaxAll); cbU16(&head, (uint16_t)(int16_t)yMaxAll);
+        cbU16(&head, 0); cbU16(&head, 6); cbU16(&head, 2); cbU16(&head, 1); cbU16(&head, 0);
+
+        cbU32(&hhea, 0x00010000);
+        cbU16(&hhea, (unsigned)ascent); cbU16(&hhea, (uint16_t)(int16_t)-descent); cbU16(&hhea, 0);
+        cbU16(&hhea, (unsigned)advanceMax); cbU16(&hhea, (uint16_t)(int16_t)xMinAll); cbU16(&hhea, 0);
+        cbU16(&hhea, (uint16_t)(int16_t)xMaxAll); cbU16(&hhea, 1); cbU16(&hhea, 0); cbU16(&hhea, 0);
+        for (int i = 0; i < 4; i++) cbU16(&hhea, 0);
+        cbU16(&hhea, 0); cbU16(&hhea, GLYPHS);
+
+        cbU32(&maxp, 0x00010000); cbU16(&maxp, GLYPHS); cbU16(&maxp, (unsigned)maxPoints);
+        cbU16(&maxp, (unsigned)maxContours); cbU16(&maxp, 0); cbU16(&maxp, 0); cbU16(&maxp, 2);
+        for (int i = 0; i < 7; i++) cbU16(&maxp, 0);
+        cbU16(&maxp, 0);
+
+        cbU16(&os2, 4); cbU16(&os2, (unsigned)(advanceMax / 2)); cbU16(&os2, 400); cbU16(&os2, 5); cbU16(&os2, 0);
+        for (int i = 0; i < 4; i++) cbU16(&os2, (unsigned)(UPM / 2));      /* subscript size, offset */
+        for (int i = 0; i < 4; i++) cbU16(&os2, (unsigned)(UPM / 2));      /* superscript */
+        cbU16(&os2, 50); cbU16(&os2, (unsigned)(ascent / 3)); cbU16(&os2, 0);
+        for (int i = 0; i < 10; i++) cbU8(&os2, 0);                       /* panose */
+        cbU32(&os2, 1); cbU32(&os2, 0); cbU32(&os2, 0); cbU32(&os2, 0);   /* Basic Latin */
+        cbPut(&os2, "GEVR", 4);
+        cbU16(&os2, 0x0040); cbU16(&os2, 0x20); cbU16(&os2, 0x7E);
+        cbU16(&os2, (unsigned)ascent); cbU16(&os2, (uint16_t)(int16_t)-descent); cbU16(&os2, 0);
+        cbU16(&os2, (unsigned)(yMaxAll > ascent ? yMaxAll : ascent));
+        cbU16(&os2, (unsigned)(-yMinAll > descent ? -yMinAll : descent));
+        cbU32(&os2, 1); cbU32(&os2, 0);
+        cbU16(&os2, (unsigned)ascent); cbU16(&os2, (unsigned)ascent); cbU16(&os2, 0); cbU16(&os2, 0x20); cbU16(&os2, 2);
+
+        /* cmap: format 4, 0x20..0x7E to glyphs 1..95 */
+        cbU16(&cmap, 0); cbU16(&cmap, 2);
+        cbU16(&cmap, 0); cbU16(&cmap, 3); cbU32(&cmap, 20);   /* Unicode 2.0 BMP */
+        cbU16(&cmap, 3); cbU16(&cmap, 1); cbU32(&cmap, 20);   /* Windows Unicode BMP: the same subtable */
+        cbU16(&cmap, 4); cbU16(&cmap, 32); cbU16(&cmap, 0);
+        cbU16(&cmap, 4); cbU16(&cmap, 4); cbU16(&cmap, 1); cbU16(&cmap, 0);   /* two segments */
+        cbU16(&cmap, 0x7E); cbU16(&cmap, 0xFFFF); cbU16(&cmap, 0);
+        cbU16(&cmap, 0x20); cbU16(&cmap, 0xFFFF);
+        cbU16(&cmap, (uint16_t)(1 - 0x20)); cbU16(&cmap, 1);
+        cbU16(&cmap, 0); cbU16(&cmap, 0);
+
+        compName(&name, names);
+        cbU32(&postT, 0x00030000); cbU32(&postT, 0); cbU16(&postT, (uint16_t)(int16_t)-(UPM / 10));
+        cbU16(&postT, (unsigned)(UPM / 20)); for (int i = 0; i < 5; i++) cbU32(&postT, 0);
+
+        tables[count].tag = "OS/2"; tables[count++].b = &os2;
+        tables[count].tag = "cmap"; tables[count++].b = &cmap;
+        tables[count].tag = "glyf"; tables[count++].b = &glyf;
+        tables[count].tag = "head"; tables[count++].b = &head;
+        tables[count].tag = "hhea"; tables[count++].b = &hhea;
+        tables[count].tag = "hmtx"; tables[count++].b = &hmtx;
+        if (kern.n > 0) { tables[count].tag = "kern"; tables[count++].b = &kern; }
+        tables[count].tag = "loca"; tables[count++].b = &loca;
+        tables[count].tag = "maxp"; tables[count++].b = &maxp;
+        tables[count].tag = "name"; tables[count++].b = &name;
+        tables[count].tag = "post"; tables[count++].b = &postT;
+        {
+            int range = 1, selector = 0;
+
+            while (range * 2 <= count) { range *= 2; selector++; }
+            cbU32(&out, 0x00010000); cbU16(&out, (unsigned)count); cbU16(&out, (unsigned)(range * 16));
+            cbU16(&out, (unsigned)selector); cbU16(&out, (unsigned)(count * 16 - range * 16));
+        }
+        offset = 12 + 16 * (size_t)count;
+        for (int i = 0; i < count; i++)
+        {
+            cbPut(&out, tables[i].tag, 4);
+            cbU32(&out, compSum(tables[i].b->p, tables[i].b->n));
+            cbU32(&out, (uint32_t)offset);
+            cbU32(&out, (uint32_t)tables[i].b->n);
+            offset += (tables[i].b->n + 3) & ~(size_t)3;
+        }
+        for (int i = 0; i < count; i++)
+        {
+            cbPut(&out, tables[i].b->p, tables[i].b->n);
+            cbAlign(&out);
+        }
+        /* head's checkSumAdjustment: the whole font's sum taken from 0xB1B0AFBA */
+        whole = compSum(out.p, out.n);
+        for (int i = 0, o = 12; i < count; i++, o += 16)
+        {
+            if (memcmp(tables[i].tag, "head", 4) == 0)
+            {
+                const uint32_t headAt = (uint32_t)out.p[o + 8] << 24 | (uint32_t)out.p[o + 9] << 16 |
+                                        (uint32_t)out.p[o + 10] << 8 | out.p[o + 11];
+                const uint32_t adj = 0xB1B0AFBAu - whole;
+
+                out.p[headAt + 8] = (uint8_t)(adj >> 24);
+                out.p[headAt + 9] = (uint8_t)(adj >> 16);
+                out.p[headAt + 10] = (uint8_t)(adj >> 8);
+                out.p[headAt + 11] = (uint8_t)adj;
+            }
+        }
+        free(head.p); free(hhea.p); free(maxp.p); free(os2.p); free(cmap.p); free(name.p); free(postT.p);
+    }
+    free(glyf.p);
+    free(loca.p);
+    free(hmtx.p);
+    free(kern.p);
+    *outSize = (int)out.n;
+    return out.p;
+}
+
+/* an item's model the renderer captured for the watch (gfx_pc.cpp), sent; a
+ * font's glyphs made into its TrueType font first */
 static void compPostCaptured(void)
 {
 #ifndef GEVR_COMPANION_TEST_RELAY_PORT
     extern int gfx_watch_model_take(int *item, uint8_t *out, int cap);
-    static uint8_t model[GEVR_COMP_MODEL_MAX];
+    static uint8_t model[1 << 20];   /* a font's glyphs can be bigger than a model */
     int item = 0;
     const int size = gfx_watch_model_take(&item, model, (int)sizeof(model));
 
-    if (size > 0)
+    if (size > 0 && (item >> 8) == GEVR_COMP_ASK_FONT)
+    {
+        const int font = item & 0xFF;
+        int ttfSize = 0;
+        uint8_t *ttf = font <= 1 && s_fontHave[font] ? compFontBuild(font, model, size, &ttfSize) : NULL;
+
+        if (ttf == NULL || ttfSize > GEVR_COMP_MODEL_MAX)
+            compLog("watch font: font %d not made (%d bytes)", font, ttfSize);
+        else
+        {
+            compLog("watch font: font %d, a TrueType font of %d bytes", font, ttfSize);
+            gevrCompanionPostModel(item, ttf, ttfSize);
+        }
+        free(ttf);
+    }
+    else if (size > 0)
         gevrCompanionPostModel(item, model, size);
 #endif
 }
@@ -340,9 +955,10 @@ void gevrCompanionFrame(void)
     memset(&state, 0, sizeof(state));
     memset(&s_gatherObjectives, 0, sizeof(s_gatherObjectives));
     memset(&s_gatherInventory, 0, sizeof(s_gatherInventory));
+    memset(&s_gatherScores, 0, sizeof(s_gatherScores));
     memset(&s_gatherBriefing, 0, offsetof(GevrCompanionBriefing, text) + 1);   /* the text is the game's to fill */
     state.watchPage = GEVR_COMP_PAGE_DOWN;
-    if (!gevrCompanionGather(&state, &s_gatherObjectives, &s_gatherInventory, &s_gatherBriefing))
+    if (!gevrCompanionGather(&state, &s_gatherObjectives, &s_gatherInventory, &s_gatherBriefing, &s_gatherScores))
         return;   /* the title, or another split-screen view's pass: the slot stays for ours */
     s_lastGather = now;
     compHeader(&state.h, GEVR_COMP_STATE);
@@ -786,12 +1402,13 @@ static int compWorker(void *arg)
     static GevrCompanionObjectives objectives;
     static GevrCompanionInventory inventory;
     static GevrCompanionBriefing briefing;
+    static GevrCompanionScores scores;
     static GevrCompanionModel model[COMP_MODEL_PARTS];
     int modelParts = 0;
     static GevrCompanionModel musicPart;
     const uint8_t *music = NULL;
     int musicSize = 0;
-    void *const side[COMP_SIDES] = { &objectives, &inventory, &briefing };
+    void *const side[COMP_SIDES] = { &objectives, &inventory, &briefing, &scores };
     unsigned char buf[1500];
 
     (void)arg;

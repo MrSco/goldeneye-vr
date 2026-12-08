@@ -12,6 +12,7 @@ enum Wire {
     static let kindInventory: UInt8 = 4
     static let kindBriefing: UInt8 = 5
     static let kindModel: UInt8 = 6
+    static let kindScores: UInt8 = 7
 
     // GevrCompanionState
     static let stateMode = 8
@@ -51,7 +52,8 @@ enum Wire {
     static let stateBriefingHash = 166
     static let stateControlStyleName = 168   // char[20]
     static let stateMusicHash = 188    // the watch music's (2026-12-06): an older game's state ends here
-    static let stateSize = 190
+    static let stateScoresHash = 190   // the scoreboard's (2026-12-08): an older game's state ends here
+    static let stateSize = 192
 
     // GevrCompanionObjectives
     static let objectivesHash = 8
@@ -81,10 +83,25 @@ enum Wire {
     static let modelItem = 8
     static let modelPart = 9
     static let modelParts = 10
+    static let modelReserved = 11      // the ask's kind (GEVR_COMP_ASK_*, 2026-12-08); 0 from an older game
     static let modelHash = 12
     static let modelPartSize = 14
     static let modelData = 16
     static let modelPartMax = 6000
+
+    // GevrCompanionScores: a match's players, best first (2026-12-08)
+    static let scoresHash = 8
+    static let scoresCount = 10
+    static let scoresPlayers = 11      // GevrCompanionPlayer[8], 30 bytes each
+    static let playerSize = 30
+    static let playerChr = 1
+    static let playerFlags = 2
+    static let playerPoints = 4
+    static let playerKills = 6
+    static let playerDeaths = 8
+    static let playerName = 10         // char[20]
+    static let playersMax = 8
+    static let scoresSize = 251
 
     // GevrCompanionFromWatch
     static let fromHeartRate = 8
@@ -98,6 +115,14 @@ enum Wire {
 /// GevrCompanionFromWatch.command
 enum WatchCommand: UInt8 {
     case none = 0, watch = 1, page = 2, equip = 3, abort = 4, model = 5
+}
+
+/// GEVR_COMP_CMD_MODEL's arg (gevr_companion.h GEVR_COMP_ASK_*): what the ask's
+/// item names. A model's key on the watch is kind << 8 | item.
+enum AskKind: Int {
+    case item = 0, picture = 1, font = 2, portrait = 3
+
+    func key(_ id: Int) -> Int { rawValue << 8 | (id & 0xFF) }
 }
 
 enum GameMode: UInt8 {
@@ -212,6 +237,18 @@ struct Briefing: Equatable {
     }
 }
 
+/// one player of a match (GevrCompanionPlayer), as the pause menu's scoreboard has them
+struct PlayerScore: Hashable, Identifiable {
+    var slot: Int
+    var character: Int?               // mp_chr_setup's row: the portrait's ask (AskKind.portrait); nil none
+    var me: Bool
+    var team: Int?                    // 0 red, 1 blue
+    var dead: Bool
+    var points: Int, kills: Int, deaths: Int
+    var name: String
+    var id: Int { slot }
+}
+
 struct Objective: Hashable, Identifiable {
     enum Status: UInt8 { case open = 0, complete = 1, failed = 2 }
     var id: Int
@@ -236,7 +273,8 @@ enum Packet {
     case objectives(hash: UInt16, [Objective])
     case inventory(hash: UInt16, [InventoryItem])
     case briefing(hash: UInt16, Briefing)
-    case model(item: Int, part: Int, parts: Int, hash: UInt16, Data)
+    case model(item: Int, part: Int, parts: Int, hash: UInt16, Data)   // item: the key (AskKind.key)
+    case scores(hash: UInt16, [PlayerScore])
 
     static func kind(of data: Data) -> UInt8? {
         guard data.count >= 8, data.u32(0) == Wire.magic, data.u8(4) == Wire.version else { return nil }
@@ -302,7 +340,7 @@ enum Packet {
                 s.inventoryHash = data.u16(Wire.stateInventoryHash)
                 s.briefingHash = data.u16(Wire.stateBriefingHash)
             }
-            if data.count >= Wire.stateSize { s.musicHash = data.u16(Wire.stateMusicHash) }
+            if data.count >= Wire.stateScoresHash { s.musicHash = data.u16(Wire.stateMusicHash) }
             return .state(s)
         case Wire.kindObjectives where data.count >= Wire.objectivesItems:
             let count = min(Int(data.u8(Wire.objectivesCount)), Wire.objectivesMax)
@@ -339,7 +377,22 @@ enum Packet {
             let parts = Int(data.u8(Wire.modelParts)), part = Int(data.u8(Wire.modelPart))
             guard part < parts else { return nil }
             let bytes = Data(data[(data.startIndex + Wire.modelData)..<(data.startIndex + Wire.modelData + size)])
-            return .model(item: Int(data.u8(Wire.modelItem)), part: part, parts: parts, hash: data.u16(Wire.modelHash), bytes)
+            let key = Int(data.u8(Wire.modelReserved)) << 8 | Int(data.u8(Wire.modelItem))
+            return .model(item: key, part: part, parts: parts, hash: data.u16(Wire.modelHash), bytes)
+        case Wire.kindScores where data.count >= Wire.scoresPlayers:
+            let count = min(Int(data.u8(Wire.scoresCount)), Wire.playersMax)
+            var list: [PlayerScore] = []
+            for i in 0..<count {
+                let at = Wire.scoresPlayers + i * Wire.playerSize
+                guard at + Wire.playerSize <= data.count else { break }
+                let chr = Int(data.u8(at + Wire.playerChr)), flags = data.u8(at + Wire.playerFlags)
+                list.append(PlayerScore(slot: Int(data.u8(at)), character: chr == 0xFF ? nil : chr,
+                                        me: flags & 1 != 0, team: flags & 2 != 0 ? 0 : flags & 4 != 0 ? 1 : nil,
+                                        dead: flags & 8 != 0, points: data.s16(at + Wire.playerPoints),
+                                        kills: data.s16(at + Wire.playerKills), deaths: data.s16(at + Wire.playerDeaths),
+                                        name: data.text(at + Wire.playerName, Wire.nameSize)))
+            }
+            return .scores(hash: data.u16(Wire.scoresHash), list)
         default:
             return nil
         }

@@ -51,6 +51,12 @@ extern const char *netCoopStageName(uint8_t level_id);   /* net_match.c: the mis
 extern const char *netStageName(int idx);                /* and the multiplayer maps' */
 extern int netStageIndexOf(uint8_t level_id);
 extern DIFFICULTY lvlGetSelectedDifficulty(void);
+extern bool netSlotOccupied(int slot);
+extern bool netSlotIsSpectator(int slot);
+extern const char *netGetSlotName(int slot);
+extern int netGetActiveSlotTeam(int slot);   /* net_rules.h: 0 red, 1 blue, 2 none */
+extern s32 get_points_for_mp_player(s32 player);
+extern s32 player_char[];                    /* front.c: each player's mp_chr_setup row */
 extern u32 watch_screen_index;                 /* options.c: the watch's page, this player's while drawn */
 extern u16 game_control_styles[];              /* options.c: each style's name, then its buttons */
 extern u16 *bondinvGetNameByIndex(s32 index);
@@ -194,6 +200,75 @@ static void gatherInventory(GevrCompanionState *s, GevrCompanionInventory *inv)
     s->inventoryHash = inv->hash;
 }
 
+/* a match's players as the pause menu's scoreboard counts them (mpmenu.c
+ * gevrPausePlayerStats, offline too): online the session's, less its
+ * spectators; GoldenEye's own split screen its players. Best first. */
+static void gatherScores(GevrCompanionState *s, GevrCompanionScores *sc, int online, int self)
+{
+    const s32 players = online ? GEVR_COMP_PLAYERS : getPlayerCount();
+    uint16_t hash = 0x5343;
+
+    for (s32 i = 0; i < players && i < MAX_PLAYER_COUNT && sc->count < GEVR_COMP_PLAYERS; i++)
+    {
+        GevrCompanionPlayer *p;
+        int kills = 0, deaths = 0;
+
+        if (online ? !netSlotOccupied(i) || netSlotIsSpectator(i) : g_playerPointers[i] == NULL)
+            continue;
+        p = &sc->players[sc->count++];
+        for (s32 j = 0; j < MAX_PLAYER_COUNT; j++)
+        {
+            if (j != i)
+                kills += g_playerPlayerData[i].kill_counts[j];
+            deaths += g_playerPlayerData[j].kill_counts[i];
+        }
+        p->slot = (uint8_t)i;
+        p->chr = player_char[i] >= 0 && player_char[i] < 0xFF ? (uint8_t)player_char[i] : 0xFF;
+        p->points = (int16_t)get_points_for_mp_player(i);
+        p->kills = (int16_t)kills;
+        p->deaths = (int16_t)deaths;
+        if (i == self)
+            p->flags |= GEVR_COMP_PLAYER_SELF;
+        if (online && netGetActiveSlotTeam(i) == 0)
+            p->flags |= GEVR_COMP_PLAYER_RED;
+        else if (online && netGetActiveSlotTeam(i) == 1)
+            p->flags |= GEVR_COMP_PLAYER_BLUE;
+        if (g_playerPointers[i] != NULL && g_playerPointers[i]->bonddead)
+            p->flags |= GEVR_COMP_PLAYER_DEAD;
+        if (online && netGetSlotName(i) != NULL && netGetSlotName(i)[0] != 0)
+            asciiCopy(p->name, GEVR_COMP_NAME, netGetSlotName(i));
+        else
+            snprintf(p->name, GEVR_COMP_NAME, "Player %d", (int) i + 1);
+    }
+    for (s32 i = 1; i < sc->count; i++)
+    {
+        for (s32 j = i; j > 0; j--)
+        {
+            GevrCompanionPlayer *a = &sc->players[j - 1], *b = &sc->players[j], t;
+
+            if (b->points < a->points || (b->points == a->points && b->deaths >= a->deaths))
+                break;
+            t = *a;
+            *a = *b;
+            *b = t;
+        }
+    }
+    for (s32 i = 0; i < sc->count; i++)
+    {
+        const GevrCompanionPlayer *p = &sc->players[i];
+
+        hash = hashText(hash, p->name);
+        hash = (uint16_t)(hash * 31u + p->slot);
+        hash = (uint16_t)(hash * 31u + p->chr);
+        hash = (uint16_t)(hash * 31u + p->flags);
+        hash = (uint16_t)(hash * 31u + (uint16_t)p->points);
+        hash = (uint16_t)(hash * 31u + (uint16_t)p->kills);
+        hash = (uint16_t)(hash * 31u + (uint16_t)p->deaths);
+    }
+    sc->hash = hash ? hash : 1;
+    s->scoresHash = sc->hash;
+}
+
 /* the briefing: read once a stage, the same bytes after that */
 static char s_brief[GEVR_COMP_BRIEFING_TEXT];
 static int s_briefSize = -1;
@@ -257,6 +332,25 @@ static int companionAmmoAsk(int item)
         && weapon < ITEM_IDS_MAX;
 }
 
+/* an ask for one of the game's pictures, a portrait or a font (gevr_companion.h
+ * GEVR_COMP_ASK_*): kind and id as they came */
+static int companionOtherAsk(int kind, int id)
+{
+    extern const s32 gevrMpCharRows;
+
+    switch (kind)
+    {
+        case GEVR_COMP_ASK_PICTURE:
+            return id == GEVR_COMP_PIC_CROSSHAIR || id == GEVR_COMP_PIC_RADAR || (id & GEVR_COMP_PIC_ARENA);
+        case GEVR_COMP_ASK_PORTRAIT:
+            return id == 0xFF || id < gevrMpCharRows;
+        case GEVR_COMP_ASK_FONT:
+            return id == GEVR_COMP_FONT_TITLE || id == GEVR_COMP_FONT_TEXT;
+        default:
+            return 0;
+    }
+}
+
 /* the watch's page, equip and abort, for this player (the HUD's or the pause's
  * tick, gevrCompanionGather): the page only while the game's watch is up, the
  * abort only in a mission */
@@ -282,7 +376,12 @@ static void runCommands(const GevrCompanionState *s, const struct player *pl)
             break;
         case GEVR_COMP_CMD_MODEL:
             /* drawn and captured at the next HUD or watch draw (gevrCompanionModelDraw) */
-            if ((item > ITEM_UNARMED && item < ITEM_IDS_MAX) || item == GEVR_COMP_MODEL_TOUCH || companionAmmoAsk(item))
+            if (arg != GEVR_COMP_ASK_ITEM)
+            {
+                if (companionOtherAsk(arg, item))
+                    s_modelWant = (arg << 8) | item;   /* a picture, a portrait or a font */
+            }
+            else if ((item > ITEM_UNARMED && item < ITEM_IDS_MAX) || item == GEVR_COMP_MODEL_TOUCH || companionAmmoAsk(item))
                 s_modelWant = item;
             else if (item == GEVR_COMP_MODEL_MUSIC)
                 gevrWatchMusicWant();   /* the watch theme: rendered, then sent (gevr_watchmusic.c) */
@@ -339,7 +438,8 @@ void gevrCompanionPauseTick(void)
 }
 
 int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *objectives,
-                        GevrCompanionInventory *inventory, GevrCompanionBriefing *briefing)
+                        GevrCompanionInventory *inventory, GevrCompanionBriefing *briefing,
+                        GevrCompanionScores *scores)
 {
     const int online = netIsActive();
     const int slot = online ? netGetLocalSlot() : 0;
@@ -389,6 +489,8 @@ int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *objectiv
     s->musicHash = gevrWatchMusicHash();
     if (s->mode == GEVR_COMP_MODE_SOLO || s->mode == GEVR_COMP_MODE_COOP)
         gatherBriefing(s, briefing);
+    else
+        gatherScores(s, scores, online, slot);   /* a match's, a spectator's too */
     if (s->mode == GEVR_COMP_MODE_SPECTATE)
         return 1;   /* a spectator has no arcs or radar of its own (docs/spectator.md) */
     gatherInventory(s, inventory);
@@ -659,6 +761,185 @@ static Gfx *companionAmmoIconDraw(Gfx *gdl, s32 ask)
     return gdl;
 }
 
+/* ---- the game's pictures, portraits and fonts for the watch (gevr_companion.h
+ * GEVR_COMP_ASK_*): each drawn as the game's own screens draw it, between
+ * capture tags of their own (gfx_pc.cpp: 0x5745 a picture, 0x5746 a font,
+ * 0x5747 a portrait; 0x5748 marks a font's next glyph), so the capture takes
+ * the picture the player sees: the N64's, the HD pack's or XBLA's ---- */
+#include "image_bank.h"
+#include "textrelated.h"
+#include "front.h"
+#include "../../assets/oddtextures.h"
+#include "othermodemicrocode.h"
+extern void draw_textured_rectangle(Gfx **gdlptr, f32 *position, f32 *size, s32 width, s32 height, s32 flipXY,
+                                    s32 flipX, s32 flipY);
+extern struct mp_stage_setup multi_stage_setups[];
+extern struct MP_selectable_chars mp_chr_setup[];
+extern s32 text_spacing, text_orientation;
+extern f32 text_scale;
+
+/* the stage's photo as the map grid shows it (front.c frontStageSelectTexture:
+ * frontStageSelectPhoto's table, every mission level's picture), loaded into
+ * entry; 0: none */
+static s32 companionArenaPhoto(s32 stage, struct sImageTableEntry *entry)
+{
+    const s32 image = stage != LEVELID_NONE ? frontStageSelectPhoto(stage) : -1;
+
+    if (image < 0 || image >= (s32) NUM_TEXTURES)
+        return 0;
+    entry->index = (uintptr_t) image;
+    entry->width = 68;
+    entry->height = 44;
+    entry->level = 0;
+    entry->format = G_IM_FMT_I;
+    entry->depth = G_IM_SIZ_8b;
+    entry->flagsS = G_TX_CLAMP;
+    entry->flagsT = G_TX_CLAMP;
+    entry->pad = 0;
+    texLoad(&entry->index, NULL);
+    return entry->index >= NUM_TEXTURES;
+}
+
+/* one picture over the screen box l, t, w, h as the screens draw theirs: the texel, opaque white light */
+static Gfx *companionImage(Gfx *gdl, struct sImageTableEntry *image, f32 l, f32 t, f32 w, f32 h)
+{
+    f32 xy[2], half[2];
+
+    half[0] = w * 0.5f;
+    half[1] = h * 0.5f;
+    xy[0] = l + half[0];
+    xy[1] = t + half[1];
+    texSelect(&gdl, image, 4, 0, 0);
+    gDPSetEnvColor(gdl++, 0xFF, 0xFF, 0xFF, 0xFF);
+    gDPSetCombineLERP(gdl++, TEXEL0, 0, ENVIRONMENT, 0, TEXEL0, 0, ENVIRONMENT, 0, TEXEL0, 0, ENVIRONMENT, 0, TEXEL0, 0,
+                      ENVIRONMENT, 0);
+    draw_textured_rectangle(&gdl, xy, half, image->width, image->height, 0, 0, 1);
+    return gdl;
+}
+
+static Gfx *companionPictureDraw(Gfx *gdl, s32 id)
+{
+    const s32 tag = (s32) (0x57450000u | ((u32) s_modelSerial << 8) | (u32) id);
+
+    if (id & GEVR_COMP_PIC_ARENA)
+    {
+        static struct sImageTableEntry photo;
+
+        if (!companionArenaPhoto(id & ~GEVR_COMP_PIC_ARENA, &photo))
+        {
+            sysLogPrintf(LOG_NOTE, "watch picture: stage %d has no arena photo", (int) (id & ~GEVR_COMP_PIC_ARENA));
+            return gdl;
+        }
+        sysLogPrintf(LOG_NOTE, "watch picture: stage %d's arena photo drawn for the Apple Watch",
+                     (int) (id & ~GEVR_COMP_PIC_ARENA));
+        gDPNoOpTag(gdl++, tag);
+        /* the map page's 68 x 44 (front.c: 0x44 by 0x2C) */
+        gdl = companionImage(gdl, &photo, 40.0f, 40.0f, 68.0f, 44.0f);
+        gDPNoOpTag(gdl++, 0x57440000u);
+        return gdl;
+    }
+    gDPNoOpTag(gdl++, tag);
+    if (id == GEVR_COMP_PIC_CROSSHAIR)
+    {
+        sysLogPrintf(LOG_NOTE, "watch picture: the crosshair drawn for the Apple Watch");
+        gdl = companionImage(gdl, crosshairimage, 40.0f, 40.0f, 32.0f, 32.0f);   /* the HUD's 0x20 square */
+    }
+    else
+    {
+        /* the radar's disc as radar.c draws it: its palette's alpha cuts it out of the
+         * texture, 31 texels across and 30 down, less the first row (Dab's Mod) */
+        sysLogPrintf(LOG_NOTE, "watch picture: the radar's disc drawn for the Apple Watch");
+        texSelect(&gdl, mpradarimages, 2, 0, 2);
+        gdl = microcode_constructor(gdl);
+        gDPSetTextureLUT(gdl++, G_TT_RGBA16);
+        gDPSetCombineLERP(gdl++, 0, 0, 0, PRIMITIVE, PRIMITIVE, 0, TEXEL0, 0, 0, 0, 0, PRIMITIVE, PRIMITIVE, 0, TEXEL0, 0);
+        gDPSetPrimColor(gdl++, 0, 0, 0x00, 0x00, 0x00, 0xA0);
+        gSPTextureRectangle(gdl++, 40 << 2, 40 << 2, (40 + 31) << 2, (40 + 30) << 2, G_TX_RENDERTILE, 0x10, 0x30, 0x400,
+                            0x400);
+    }
+    gDPNoOpTag(gdl++, 0x57440000u);
+    return gdl;
+}
+
+/* chr's portrait (mp_chr_setup's row; 0xFF the "?"), its four parts as the
+ * folders draw them (front.c frontFolderPortrait), 48 x 64 */
+static Gfx *companionPortraitDraw(Gfx *gdl, s32 chr)
+{
+    struct sImageTableEntry *simage =
+        &mpcharselimages[(chr == 0xFF ? IMG_MPC_RANDOM : mp_chr_setup[chr].select_photo) * 4];
+    s32 q;
+
+    sysLogPrintf(LOG_NOTE, "watch picture: character %d's portrait drawn for the Apple Watch", (int) chr);
+    gDPNoOpTag(gdl++, 0x57470000u | ((u32) s_modelSerial << 8) | (u32) (chr & 0xFF));
+    for (q = 0; q < 4; q++)
+        gdl = companionImage(gdl, simage + q, 40.0f + ((q & 1) ? 24.0f : 0.0f), 40.0f + ((q & 2) ? 32.0f : 0.0f), 24.0f,
+                             32.0f);
+    gDPNoOpTag(gdl++, 0x57440000u);
+    return gdl;
+}
+
+/* a font: every glyph from '!' to '~', one at a time, each after a tag with its
+ * character (the capture keeps its picture under it); then the metrics, taken
+ * after the draws (Bean's font repaints as a glyph draws, gevr_bean_font.c) */
+static Gfx *companionFontDraw(Gfx *gdl, s32 which)
+{
+    struct fontchar *chars = which == GEVR_COMP_FONT_TITLE ? ptrFontBankGothicChars : ptrFontZurichBoldChars;
+    struct font *font = which == GEVR_COMP_FONT_TITLE ? ptrFontBankGothic : ptrFontZurichBold;
+    const s32 savedSpacing = text_spacing, savedOrientation = text_orientation;
+    const f32 savedScale = text_scale;
+    GevrCompanionFontMetrics m;
+    s32 c;
+
+    if (chars == NULL || font == NULL)
+        return gdl;
+    sysLogPrintf(LOG_NOTE, "watch font: %s drawn for the Apple Watch", which == GEVR_COMP_FONT_TITLE ? "Bank Gothic" : "Zurich");
+    text_spacing = 0;
+    text_orientation = 0;
+    text_scale = 1.0f;
+    gDPNoOpTag(gdl++, 0x57460000u | ((u32) s_modelSerial << 8) | (u32) which);
+    gdl = microcode_constructor(gdl);
+    for (c = 0x21; c <= 0x7E; c++)
+    {
+        char one[2] = { (char) c, 0 };
+        s32 x = 40, y = 40;
+
+        gDPNoOpTag(gdl++, 0x57480000u | (u32) c);
+        gdl = textRender(gdl, &x, &y, one, chars, font, 0xFFFFFFFF, viGetX(), viGetY(), 0, 0);
+    }
+    gDPNoOpTag(gdl++, 0x57440000u);
+    text_spacing = savedSpacing;
+    text_orientation = savedOrientation;
+    text_scale = savedScale;
+
+    memset(&m, 0, sizeof(m));
+    for (c = 0; c < 13 * 13; c++)
+        m.kerning[c] = (int16_t) font->kerning[c];
+    for (c = 0; c < 94; c++)
+    {
+        m.width[c] = (uint8_t) chars[c].width;
+        m.top[c] = (uint8_t) chars[c].baseline;
+        m.height[c] = (uint8_t) chars[c].height;
+        m.kerningClass[c] = (uint8_t) chars[c].kerningindex;
+    }
+    m.spacing = 0;
+    m.space = 5;
+    m.lineHeight = (uint8_t) (chars['[' - 0x21].height + chars['[' - 0x21].baseline);
+    gevrCompanionFontMetrics(which, &m);
+    return gdl;
+}
+
+/* a picture, a portrait or a font, by the ask's kind */
+static Gfx *companionOtherDraw(Gfx *gdl, s32 kind, s32 id)
+{
+    s_modelSerial = (s_modelSerial + 1) & 0xFF;
+    PORT_HUD_ASPECT(gdl, GE_HUD_ASPECT_NONE);
+    if (kind == GEVR_COMP_ASK_PICTURE)
+        return companionPictureDraw(gdl, id);
+    if (kind == GEVR_COMP_ASK_PORTRAIT)
+        return companionPortraitDraw(gdl, id);
+    return companionFontDraw(gdl, id);
+}
+
 /* the HUD's pass (bondview2.c) and GoldenEye's watch (options.c, the game
  * paused with it up): the asked-for model, between the capture tags. One in
  * 20 passes at most (counted here, as the game's timer stops while paused):
@@ -679,6 +960,8 @@ Gfx *gevrCompanionModelDraw(Gfx *gdl)
         return gdl;
     s_modelWant = -1;
     s_modelDrawnAt = s_modelPasses;
+    if (item > 0xFF)
+        return companionOtherDraw(gdl, item >> 8, item & 0xFF);
     if (companionAmmoAsk(item))
         return companionAmmoIconDraw(gdl, item);
     if (item == GEVR_COMP_MODEL_TOUCH || item == ITEM_JOYPAD)
@@ -742,7 +1025,12 @@ Gfx *gevrCompanionMenuDraw(Gfx *gdl)
     gevrCompanionMenuFrame();   /* the frame before's capture, sent */
     if (gevrCompanionTakeGameCommand(&arg, &item) == GEVR_COMP_CMD_MODEL)
     {
-        if ((item > ITEM_UNARMED && item < ITEM_IDS_MAX) || companionAmmoAsk(item))
+        if (arg != GEVR_COMP_ASK_ITEM)
+        {
+            if (companionOtherAsk(arg, item))
+                s_modelWant = (arg << 8) | item;   /* the font and pictures: the watch's settings and demo */
+        }
+        else if ((item > ITEM_UNARMED && item < ITEM_IDS_MAX) || companionAmmoAsk(item))
             s_modelWant = item;   /* the demo's guns and their ammo icons */
         else if (item == GEVR_COMP_MODEL_MUSIC)
             gevrWatchMusicWant();

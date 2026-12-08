@@ -22,7 +22,8 @@ MAGIC = 0x43574547
 MODE_IDLE, MODE_SOLO, MODE_COOP, MODE_MP, MODE_SPECTATE = 0, 1, 2, 3, 4
 DEAD, RADAR, CLOCK_LEFT, TWO_GUNS, VR, PAUSED = 1, 2, 4, 8, 16, 32
 CMD_WATCH, CMD_PAGE, CMD_EQUIP, CMD_ABORT, CMD_MODEL = 1, 2, 3, 4, 5
-KIND_STATE, KIND_OBJECTIVES, KIND_INVENTORY, KIND_BRIEFING, KIND_MODEL = 1, 2, 4, 5, 6
+KIND_STATE, KIND_OBJECTIVES, KIND_INVENTORY, KIND_BRIEFING, KIND_MODEL, KIND_SCORES = 1, 2, 4, 5, 6, 7
+PLAYER_SELF, PLAYER_RED, PLAYER_BLUE, PLAYER_DEAD = 1, 2, 4, 8
 PAGE_DOWN = 0xFF
 CLOCK_AT, POINTS_AT, DEATH_EVENTS_AT = 60, 64, 74
 OBJ_COUNT_AT, STAGE_AT, BLIP_COUNT_AT, BLIPS_AT, NAME_AT, DIFFICULTY_AT = 80, 81, 82, 83, 131, 151
@@ -58,6 +59,7 @@ class Rig:
         self.inventory = None          # the newest inventory's items
         self.objectives = []           # the newest objectives' texts
         self.briefings = 0
+        self.scores = None             # the newest scoreboard: dicts, best first
         self.parts = {}
         self.press = {'seq': 0, 'command': 0, 'arg': 0, 'item': 0}
         self.stop = threading.Event()
@@ -96,8 +98,18 @@ class Rig:
                     self.inventory = [p[11 + i * 21] for i in range(p[10])]
                 elif kind == KIND_BRIEFING:
                     self.briefings += 1
+                elif kind == KIND_SCORES:
+                    # header 8, hash 2, count 1, then per player slot, chr, flags, 0, points, kills, deaths, name 20
+                    self.scores = []
+                    for i in range(min(p[10], 8)):
+                        at = 11 + i * 30
+                        slot, chr_, flags_ = p[at], p[at + 1], p[at + 2]
+                        points, kills, deaths = struct.unpack_from('<3h', p, at + 4)
+                        name = p[at + 10:at + 30].split(b'\0')[0].decode('ascii', 'replace')
+                        self.scores.append({'slot': slot, 'chr': chr_, 'flags': flags_, 'points': points,
+                                            'kills': kills, 'deaths': deaths, 'name': name})
                 elif kind == KIND_MODEL:
-                    item, part, count = p[8], p[9], p[10]
+                    item, part, count = p[8] | p[11] << 8, p[9], p[10]   # reserved: the ask's kind (GEVR_COMP_ASK_*)
                     hash_, size = struct.unpack_from('<HH', p, 12)
                     self.parts.setdefault(item, {}).setdefault((hash_, count), {})[part] = p[MODEL_HEAD:MODEL_HEAD + size]
                 c = dict(self.press)

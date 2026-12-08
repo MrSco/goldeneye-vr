@@ -535,12 +535,14 @@ static struct RDP {
  * nothing again but still draws nothing.
  */
 struct GevrCapTex { uint32_t hash; uint16_t w, h; uint8_t flags; std::vector<uint8_t> rgba; };
-struct GevrCapVert { float x, y, z, u, v; uint8_t c[4]; int16_t tex; };
+struct GevrCapVert { float x, y, z, u, v; uint8_t c[4]; int16_t tex; uint8_t ch; };
 static bool s_gevrCapture;          // between the tags: nothing is drawn
 static bool s_gevrCapRecord;        // ... and this serial is new: record it
 static bool s_gevrCapDecode;        // a capture's texture decode: uploads come here instead
 static int s_gevrCapSerial = -1, s_gevrCapItem;
-static bool s_gevrCapIcon;          // an ammo icon's capture (gevr_companion.h GEVR_COMP_MODEL_AMMO): its textured rectangle
+static bool s_gevrCapIcon;          // an ammo icon's, a picture's, a portrait's or a font's capture: its textured rectangles
+static int s_gevrCapKind;           // the ask's kind (gevr_companion.h GEVR_COMP_ASK_*): the begin tag's
+static uint8_t s_gevrCapChar;       // a font's capture: the glyph drawn next (tag 0x5748)
 static bool s_gevrCapWait;          // ... whose pack picture is still decoding: nothing sent, the watch asks again
 static int s_gevrCapTexNow = -1;    // the texture the decode just gave
 static uint8_t s_gevrCapTexFlags;
@@ -556,19 +558,33 @@ static float s_gevrCapDecalZ;      // gfx_decal_proj_z: the model's own P may se
 static void gevr_capture_texture(const uint8_t *rgba, uint32_t w, uint32_t h) {
     s_gevrCapTexNow = -1;
     if (rgba == nullptr || w == 0 || h == 0) return;
+    // a picture's or a font's keeps more (up to the format's 255); the box under each texel averaged
+    // (a portrait's four parts to 128: the HD pack's would not fit GEVR_COMP_MODEL_MAX)
+    const uint32_t side = s_gevrCapKind == 3 ? 128u : s_gevrCapIcon ? 255u : (uint32_t)GEVR_CAP_TEX_SIDE;
     uint32_t step = 1;
-    while (w / step > GEVR_CAP_TEX_SIDE || h / step > GEVR_CAP_TEX_SIDE) step++;
+    while (w / step > side || h / step > side) step++;
     const uint32_t ow = std::max(1u, w / step), oh = std::max(1u, h / step);
     std::vector<uint8_t> px((size_t)ow * oh * 4);
     for (uint32_t y = 0; y < oh; y++)
-        for (uint32_t x = 0; x < ow; x++)
-            memcpy(&px[((size_t)y * ow + x) * 4], rgba + ((size_t)(y * step) * w + x * step) * 4, 4);
+        for (uint32_t x = 0; x < ow; x++) {
+            if (!s_gevrCapIcon || step == 1) {
+                memcpy(&px[((size_t)y * ow + x) * 4], rgba + ((size_t)(y * step) * w + x * step) * 4, 4);
+                continue;
+            }
+            uint32_t sum[4] = { 0, 0, 0, 0 };
+            for (uint32_t by = 0; by < step; by++)
+                for (uint32_t bx = 0; bx < step; bx++) {
+                    const uint8_t *p = rgba + ((size_t)(y * step + by) * w + x * step + bx) * 4;
+                    for (int k = 0; k < 4; k++) sum[k] += p[k];
+                }
+            for (int k = 0; k < 4; k++) px[((size_t)y * ow + x) * 4 + k] = (uint8_t)(sum[k] / (step * step));
+        }
     uint32_t hash = 2166136261u ^ (ow << 16) ^ oh ^ ((uint32_t)s_gevrCapTexFlags << 24);
     for (uint8_t b : px) hash = (hash ^ b) * 16777619u;
     for (size_t i = 0; i < s_gevrCapTex.size(); i++) {
         if (s_gevrCapTex[i].hash == hash) { s_gevrCapTexNow = (int)i; return; }
     }
-    if (s_gevrCapTex.size() >= GEVR_CAP_MAX_TEXTURES) return;
+    if (s_gevrCapTex.size() >= (s_gevrCapKind == 2 ? 128u : (size_t)GEVR_CAP_MAX_TEXTURES)) return;   // a font: a glyph each
     s_gevrCapTex.push_back({ hash, (uint16_t)ow, (uint16_t)oh, s_gevrCapTexFlags, std::move(px) });
     s_gevrCapTexNow = (int)s_gevrCapTex.size() - 1;
 }
@@ -3764,6 +3780,7 @@ static void gevr_capture_tri(const LoadedVertex *const v[3]) {
         c.v = w / size[1];
         c.c[0] = v[i]->color.r; c.c[1] = v[i]->color.g; c.c[2] = v[i]->color.b; c.c[3] = v[i]->color.a;
         c.tex = (int16_t)tex;
+        c.ch = s_gevrCapChar;
         s_gevrCapVerts.push_back(c);
     }
 }
@@ -6195,8 +6212,12 @@ static void gevr_capture_begin(uint32_t tag) {
     s_gevrCapture = true;
     s_gevrCapRecord = serial != s_gevrCapSerial;
     s_gevrCapSerial = serial;
-    s_gevrCapItem = (int)(tag & 0xFF);
-    s_gevrCapIcon = s_gevrCapItem >= 0x80 && s_gevrCapItem < 0xFD;   // GEVR_COMP_MODEL_AMMO | item
+    // 0x5743 an item, 0x5745 a picture, 0x5746 a font, 0x5747 a portrait (GEVR_COMP_ASK_*): kind << 8 | id
+    const uint32_t prefix = tag >> 16;
+    s_gevrCapKind = prefix == 0x5743u ? 0 : (int)(prefix - 0x5744u);
+    s_gevrCapItem = (s_gevrCapKind << 8) | (int)(tag & 0xFF);
+    s_gevrCapIcon = s_gevrCapKind != 0 || ((tag & 0xFF) >= 0x80 && (tag & 0xFF) < 0xFD);   // GEVR_COMP_MODEL_AMMO | item
+    s_gevrCapChar = 0;
     s_gevrCapWait = false;
     s_gevrCapRsp = rsp;
     s_gevrCapRdp = rdp;
@@ -6205,6 +6226,72 @@ static void gevr_capture_begin(uint32_t tag) {
     s_gevrCapTexCur = -2;
     s_gevrCapTex.clear();
     s_gevrCapVerts.clear();
+}
+
+/* A font's capture (s_gevrCapKind 2, gevr_companion_game.c companionFontDraw):
+ * each glyph's rectangle, cropped to the part its coordinates draw and turned
+ * as they run, as coverage (the alpha, or the brightness of an opaque
+ * picture), no taller than 64 (boxes averaged). gevr_companion.c makes the
+ * TrueType font from them and the game's metrics. The layout:
+ *   'F', u8 font, u8 glyphs, u8 0; then each: u8 character, u8 0, u16 w, u16 h, w*h coverage, rows top down */
+static void gevr_capture_font(void) {
+    std::vector<uint8_t> o = { 'F', (uint8_t)(s_gevrCapItem & 0xFF), 0, 0 };
+    int glyphs = 0;
+    for (int ch = 0x21; ch <= 0x7E; ch++) {
+        const GevrCapVert *first = nullptr;
+        float u0 = 1e30f, u1 = -1e30f, v0 = 1e30f, v1 = -1e30f, yTop = -1e30f, vTop = 0, vBot = 0, xLeft = 1e30f, uLeft = 0, uRight = 0;
+        float yBot = 1e30f, xRight = -1e30f;
+        for (const GevrCapVert &c : s_gevrCapVerts) {
+            if (c.ch != ch || c.tex < 0) continue;
+            if (first == nullptr) first = &c;
+            if (c.tex != first->tex) continue;
+            u0 = std::min(u0, c.u); u1 = std::max(u1, c.u); v0 = std::min(v0, c.v); v1 = std::max(v1, c.v);
+            if (c.y > yTop) { yTop = c.y; vTop = c.v; }
+            if (c.y < yBot) { yBot = c.y; vBot = c.v; }
+            if (c.x < xLeft) { xLeft = c.x; uLeft = c.u; }
+            if (c.x > xRight) { xRight = c.x; uRight = c.u; }
+        }
+        if (first == nullptr) continue;
+        const GevrCapTex &t = s_gevrCapTex[(size_t)first->tex];
+        auto span = [](float a, float b, uint32_t n, uint32_t &lo, uint32_t &hi) {
+            lo = (uint32_t)std::clamp(lrintf(std::max(0.0f, a) * (float)n), 0L, (long)n);
+            hi = (uint32_t)std::clamp(lrintf(std::min(1.0f, b) * (float)n), (long)lo, (long)n);
+        };
+        uint32_t x0, x1, y0, y1;
+        span(u0, u1, t.w, x0, x1);
+        span(v0, v1, t.h, y0, y1);
+        if (x1 <= x0 || y1 <= y0) continue;
+        const bool flipV = vTop > vBot, flipH = uLeft > uRight;   // y is up here: the top's v below the bottom's is upright
+        bool opaque = true;
+        for (size_t i = 3; i < t.rgba.size(); i += 4) opaque &= t.rgba[i] == 255;
+        const uint32_t cw = x1 - x0, chh = y1 - y0;
+        uint32_t step = 1;
+        while (chh / step > 64) step++;
+        const uint32_t ow = std::max(1u, cw / step), oh = std::max(1u, chh / step);
+        const uint8_t head[6] = { (uint8_t)ch, 0, (uint8_t)(ow & 0xFF), (uint8_t)(ow >> 8), (uint8_t)(oh & 0xFF), (uint8_t)(oh >> 8) };
+        gevr_cap_put(o, head, 6);
+        for (uint32_t y = 0; y < oh; y++)
+            for (uint32_t x = 0; x < ow; x++) {
+                uint32_t sum = 0, count = 0;
+                for (uint32_t by = 0; by < step; by++)
+                    for (uint32_t bx = 0; bx < step; bx++) {
+                        uint32_t sx = x * step + bx, sy = y * step + by;
+                        if (sx >= cw || sy >= chh) continue;
+                        if (flipH) sx = cw - 1 - sx;
+                        if (flipV) sy = chh - 1 - sy;
+                        const uint8_t *p = &t.rgba[((size_t)(y0 + sy) * t.w + x0 + sx) * 4];
+                        sum += opaque ? (uint32_t)(p[0] * 30 + p[1] * 59 + p[2] * 11) / 100 : p[3];
+                        count++;
+                    }
+                o.push_back((uint8_t)(count ? sum / count : 0));
+            }
+        glyphs++;
+    }
+    o[2] = (uint8_t)glyphs;
+    sysLogPrintf(LOG_NOTE, "watch font: font %d, %d glyphs, %zu bytes", s_gevrCapItem & 0xFF, glyphs, o.size());
+    std::lock_guard<std::mutex> lock(s_gevrCapOutLock);
+    s_gevrCapOut = std::move(o);
+    s_gevrCapOutItem = s_gevrCapItem;
 }
 
 static void gevr_capture_end(void) {
@@ -6225,6 +6312,7 @@ static void gevr_capture_end(void) {
         sysLogPrintf(LOG_NOTE, "watch model: item %d drew no triangles", s_gevrCapItem);
         return;
     }
+    if (s_gevrCapKind == 2) { gevr_capture_font(); return; }   // a font: its glyphs, not a model
     float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
     for (const GevrCapVert &c : s_gevrCapVerts) {
         const float p[3] = { c.x, c.y, c.z };
@@ -6365,9 +6453,13 @@ static void gfx_run_dl(Gfx* cmd) {
                     gfx_opengl_draw_volumetric((int)(tag_w1 & 0xFFFFu));
                     break;
                 }
-                if ((tag_w1 & 0xFFFF0000u) == 0x57430000u) {
-                    // the Apple Watch's 3D item (gevr_companion_game.c gevrCompanionModelDraw)
+                if ((tag_w1 & 0xFFFF0000u) == 0x57430000u || ((tag_w1 >> 16) >= 0x5745u && (tag_w1 >> 16) <= 0x5747u)) {
+                    // the Apple Watch's 3D item, picture, font or portrait (gevr_companion_game.c gevrCompanionModelDraw)
                     gevr_capture_begin(tag_w1);
+                    break;
+                }
+                if ((tag_w1 & 0xFFFF0000u) == 0x57480000u) {
+                    s_gevrCapChar = (uint8_t)(tag_w1 & 0xFF);   // a font's next glyph (gevr_companion_game.c companionFontDraw)
                     break;
                 }
                 if (tag_w1 == 0x57440000u) {

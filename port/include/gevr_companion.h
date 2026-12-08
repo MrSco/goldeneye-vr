@@ -39,6 +39,7 @@ enum {
     GEVR_COMP_INVENTORY  = 4,   /* game -> watch: GevrCompanionInventory, when it changes */
     GEVR_COMP_BRIEFING   = 5,   /* game -> watch: GevrCompanionBriefing, a mission's */
     GEVR_COMP_MODEL      = 6,   /* game -> watch: GevrCompanionModel, a part of an item's 3D model, asked for */
+    GEVR_COMP_SCORES     = 7,   /* game -> watch: GevrCompanionScores, a match's players, when they change (added 2026-12-08) */
 };
 
 /* GevrCompanionState.mode */
@@ -94,6 +95,26 @@ enum {
  * the watch shows the texture. Items are below 0x80 (ITEM_IDS_MAX). */
 #define GEVR_COMP_MODEL_AMMO 0x80
 
+/* GEVR_COMP_CMD_MODEL's arg (added 2026-12-08; 0 before, an item): what argItem
+ * names. The answer's GevrCompanionModel.reserved says the same, so an older
+ * game (which answers every ask as an item, reserved 0) never passes one off
+ * as another. Pictures, portraits and fonts are drawn as the game's own
+ * screens draw them and captured as the ammo icons are (gfx_pc.cpp keeps their
+ * textured rectangles, the texture pack's pictures in place of the N64's). */
+enum {
+    GEVR_COMP_ASK_ITEM = 0,         /* an item's model, the Touch pair, the music, an ammo icon (above) */
+    GEVR_COMP_ASK_PICTURE = 1,      /* one of the game's pictures: GEVR_COMP_PIC_* */
+    GEVR_COMP_ASK_FONT = 2,         /* one of its fonts, as a TrueType font: GEVR_COMP_FONT_* */
+    GEVR_COMP_ASK_PORTRAIT = 3,     /* a character's multiplayer portrait: argItem mp_chr_setup's row, 0xFF the "?" */
+};
+#define GEVR_COMP_PIC_CROSSHAIR 0x00    /* the crosshair (gunfire.c), at the size the HUD draws it */
+#define GEVR_COMP_PIC_RADAR     0x01    /* the multiplayer radar's disc (radar.c): its alpha is the disc */
+#define GEVR_COMP_PIC_ARENA     0x80    /* | LEVELID: the stage's photo as the map grid has it (front.c frontStageSelectPhoto) */
+enum {
+    GEVR_COMP_FONT_TITLE = 0,       /* Bank Gothic, the folders' and titles' */
+    GEVR_COMP_FONT_TEXT = 1,        /* Zurich, the watch's and the briefings' */
+};
+
 /* GevrCompanionState.watchPage: GoldenEye's watch pages (options.h WATCH_INDEX_*) */
 enum {
     GEVR_COMP_PAGE_STATUS = 0,      /* mission status, abort */
@@ -117,6 +138,7 @@ enum {
 
 #define GEVR_COMP_BLIPS 8
 #define GEVR_COMP_NAME 20
+#define GEVR_COMP_PLAYERS 8     /* a match's players (net_protocol.h GEVR_MAX_PLAYERS) */
 #define GEVR_COMP_OBJECTIVES_MAX 10
 #define GEVR_COMP_OBJECTIVE_TEXT 60
 #define GEVR_COMP_INVENTORY_MAX 40
@@ -180,6 +202,8 @@ typedef struct {
     /* added 2026-12-06 (3): the watch theme's hash (GEVR_COMP_MODEL_MUSIC), 0:
        no music to give; a game before it ends its state here */
     uint16_t musicHash;
+    /* added 2026-12-08: the current GevrCompanionScores' hash, 0: none (a mission) */
+    uint16_t scoresHash;
 } GevrCompanionState;
 
 /* the shortest state a reader takes: an older game's, which ends before magSize */
@@ -188,6 +212,8 @@ typedef struct {
 #define GEVR_COMP_STATE_PAGES offsetof(GevrCompanionState, watchPage)
 /* ...and one before the watch music, here */
 #define GEVR_COMP_STATE_MUSIC offsetof(GevrCompanionState, musicHash)
+/* ...and one before the scoreboard (GevrCompanionScores), here */
+#define GEVR_COMP_STATE_SCORES offsetof(GevrCompanionState, scoresHash)
 
 typedef struct {
     uint8_t status;         /* 0 incomplete, 1 complete, 2 failed (objective_status.c) */
@@ -213,6 +239,33 @@ typedef struct {
     uint8_t  count;
     GevrCompanionItem items[GEVR_COMP_INVENTORY_MAX];
 } GevrCompanionInventory;
+
+/* GevrCompanionPlayer.flags */
+enum {
+    GEVR_COMP_PLAYER_SELF = 1 << 0,     /* this game's own player (the watch's) */
+    GEVR_COMP_PLAYER_RED  = 1 << 1,     /* a team match's sides (net_core.c NET_TEAM_*) */
+    GEVR_COMP_PLAYER_BLUE = 1 << 2,
+    GEVR_COMP_PLAYER_DEAD = 1 << 3,     /* down until they respawn */
+};
+
+/* one player of a match, as the pause menu's scoreboard has them (mpmenu.c
+ * gevrPausePlayerStats) */
+typedef struct {
+    uint8_t slot;           /* the game's player number */
+    uint8_t chr;            /* mp_chr_setup's row (front.c player_char): GEVR_COMP_ASK_PORTRAIT's argItem; 0xFF none */
+    uint8_t flags;          /* GEVR_COMP_PLAYER_* */
+    uint8_t reserved;
+    int16_t points, kills, deaths;
+    char    name[GEVR_COMP_NAME];   /* the lobby's name, "Player 2" offline; ASCII */
+} GevrCompanionPlayer;      /* 30 bytes */
+
+/* a match's players, best first (points, then fewer deaths) */
+typedef struct {
+    GevrCompanionHeader h;
+    uint16_t hash;
+    uint8_t  count;
+    GevrCompanionPlayer players[GEVR_COMP_PLAYERS];
+} GevrCompanionScores;
 
 /* the mission's briefing, as the watch's last page has it: NUL-separated
  * strings, the mission's title, then each section's name and text
@@ -267,7 +320,8 @@ typedef struct {
  * it (their hashes in the state say whether there are any), returns 0 when
  * there is nothing to post this frame (src/game/gevr_companion_game.c) */
 int gevrCompanionGather(GevrCompanionState *state, GevrCompanionObjectives *objectives,
-                        GevrCompanionInventory *inventory, GevrCompanionBriefing *briefing);
+                        GevrCompanionInventory *inventory, GevrCompanionBriefing *briefing,
+                        GevrCompanionScores *scores);
 
 /* the HUD's hook: at most ten posts a second, nothing at all with the watch off */
 void gevrCompanionFrame(void);
@@ -286,6 +340,22 @@ int gevrCompanionTakeGameCommand(int *arg, int *argItem);
 /* an item's 3D model for the watch (GEVR_COMP_MODEL, the layout above): split
  * into parts and sent, to the platform's watch or the LAN's */
 void gevrCompanionPostModel(int item, const void *data, int size);
+/* A font's metrics as the game's text has them (textrelated.c textRender):
+ * for chars 0x21..0x7E, each glyph's width (the pen's step before kerning),
+ * its top below the line's top, its height and kerning class; the kerning
+ * (font->kerning, prev * 13 + cur, taken off the step, as is text_spacing,
+ * and one is given back); the space's step and the line's height. The game
+ * gives them as it draws the font for the watch (gevr_companion_game.c); the
+ * capture's glyph pictures come with gfx_watch_model_take, and the two make
+ * the TrueType font the watch gets (gevr_companion.c). */
+typedef struct {
+    int16_t kerning[13 * 13];
+    uint8_t width[94], top[94], height[94], kerningClass[94];
+    int16_t spacing;        /* text_spacing */
+    uint8_t space;          /* the space's step, 5 */
+    uint8_t lineHeight;     /* '[': its top and height */
+} GevrCompanionFontMetrics;
+void gevrCompanionFontMetrics(int font, const GevrCompanionFontMetrics *m);
 /* the watch music (GEVR_COMP_MODEL_MUSIC): sent the same way, up to
  * GEVR_COMP_MUSIC_MAX bytes; data must stay as it is (gevr_watchmusic.c keeps it) */
 void gevrCompanionPostMusic(const void *data, int size);

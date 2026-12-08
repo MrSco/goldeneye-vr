@@ -93,6 +93,7 @@ fields = {
     'stateBriefingHash': 'offsetof(GevrCompanionState, briefingHash)',
     'stateControlStyleName': 'offsetof(GevrCompanionState, controlStyleName)',
     'stateMusicHash': 'offsetof(GevrCompanionState, musicHash)',
+    'stateScoresHash': 'offsetof(GevrCompanionState, scoresHash)',
     'blipSize': 'sizeof(GevrCompanionBlip)',
     'blipsMax': 'GEVR_COMP_BLIPS',
     'stateSize': 'sizeof(GevrCompanionState)',
@@ -117,10 +118,23 @@ fields = {
     'modelItem': 'offsetof(GevrCompanionModel, item)',
     'modelPart': 'offsetof(GevrCompanionModel, part)',
     'modelParts': 'offsetof(GevrCompanionModel, parts)',
+    'modelReserved': 'offsetof(GevrCompanionModel, reserved)',
     'modelHash': 'offsetof(GevrCompanionModel, hash)',
     'modelPartSize': 'offsetof(GevrCompanionModel, size)',
     'modelData': 'offsetof(GevrCompanionModel, data)',
     'modelPartMax': 'GEVR_COMP_MODEL_PART',
+    'scoresHash': 'offsetof(GevrCompanionScores, hash)',
+    'scoresCount': 'offsetof(GevrCompanionScores, count)',
+    'scoresPlayers': 'offsetof(GevrCompanionScores, players)',
+    'playerSize': 'sizeof(GevrCompanionPlayer)',
+    'playerChr': 'offsetof(GevrCompanionPlayer, chr)',
+    'playerFlags': 'offsetof(GevrCompanionPlayer, flags)',
+    'playerPoints': 'offsetof(GevrCompanionPlayer, points)',
+    'playerKills': 'offsetof(GevrCompanionPlayer, kills)',
+    'playerDeaths': 'offsetof(GevrCompanionPlayer, deaths)',
+    'playerName': 'offsetof(GevrCompanionPlayer, name)',
+    'playersMax': 'GEVR_COMP_PLAYERS',
+    'scoresSize': 'sizeof(GevrCompanionScores)',
     'fromHeartRate': 'offsetof(GevrCompanionFromWatch, heartRate)',
     'fromCommandSeq': 'offsetof(GevrCompanionFromWatch, commandSeq)',
     'fromCommand': 'offsetof(GevrCompanionFromWatch, command)',
@@ -134,6 +148,7 @@ fields = {
     'kindInventory': 'GEVR_COMP_INVENTORY',
     'kindBriefing': 'GEVR_COMP_BRIEFING',
     'kindModel': 'GEVR_COMP_MODEL',
+    'kindScores': 'GEVR_COMP_SCORES',
 }
 missing = [k for k in fields if k not in wire]
 if missing:
@@ -153,6 +168,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 '    printf("stateMin %d\\n", (int)GEVR_COMP_STATE_MIN);\n'
                 '    printf("statePages %d\\n", (int)GEVR_COMP_STATE_PAGES);\n'
                 '    printf("stateMusic %d\\n", (int)GEVR_COMP_STATE_MUSIC);\n'
+                '    printf("stateScores %d\\n", (int)GEVR_COMP_STATE_SCORES);\n'
                 '    printf("fromMin %d\\n", (int)GEVR_COMP_FROM_WATCH_MIN);\n    return 0;\n}\n')
     out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout
     c = dict(line.split() for line in out.splitlines())
@@ -173,7 +189,10 @@ with tempfile.TemporaryDirectory() as tmp:
         fail(f'GEVR_COMP_STATE_MUSIC is {c["stateMusic"]}, not 188 (the layout before the music)')
     if not re.search(r'data\.count >= Wire\.stateMusicHash \{[^\n]*\n\s*s\.hasPages = true', swift):
         fail('the watch reads the pages\' fields without checking the state is long enough for them')
-    if not re.search(r'data\.count >= Wire\.stateSize \{\s*s\.musicHash = data\.u16\(Wire\.stateMusicHash\)', swift):
+    # ...and one before the scoreboard (190 bytes) still has its music hash read
+    if int(c['stateScores']) != wire['stateScoresHash'] or int(c['stateScores']) != 190:
+        fail(f'GEVR_COMP_STATE_SCORES is {c["stateScores"]}, not 190 (the layout before the scoreboard)')
+    if not re.search(r'data\.count >= Wire\.stateScoresHash \{\s*s\.musicHash = data\.u16\(Wire\.stateMusicHash\)', swift):
         fail('the watch reads the music hash without checking the state is long enough for it')
     if int(c['magic']).to_bytes(4, 'little') != b'GEWC':
         fail('the magic is not "GEWC" in memory order')
@@ -208,7 +227,8 @@ with tempfile.TemporaryDirectory() as tmp:
     relay = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     relay.bind(('127.0.0.1', 0))
     mdns_port, relay_port = mdns.getsockname()[1], relay.getsockname()[1]
-    seen = {'questions': [], 'states': [], 'objectives': 0, 'idle': 0, 'inventory': [], 'briefing': [], 'model': []}
+    seen = {'questions': [], 'states': [], 'objectives': 0, 'idle': 0, 'inventory': [], 'briefing': [], 'model': [],
+            'scores': []}
     stop = threading.Event()
 
     def phone_mdns():
@@ -260,6 +280,10 @@ with tempfile.TemporaryDirectory() as tmp:
             elif kind == 5:
                 size = struct.unpack('<H', p[10:12])[0]
                 seen['briefing'].append((len(p), size, p[12:12 + size].split(b'\0')))
+            elif kind == 7:
+                seen['scores'].append((len(p), p[10], [(p[11 + i * 30], p[12 + i * 30], p[13 + i * 30],
+                                                        struct.unpack_from('<3h', p, 15 + i * 30),
+                                                        p[21 + i * 30:41 + i * 30].split(b'\0')[0]) for i in range(p[10])]))
             elif kind == 6:
                 item, part, parts = p[8], p[9], p[10]
                 mhash, size = struct.unpack('<HH', p[12:16])
@@ -285,7 +309,7 @@ static int s_frame, s_menus;
 /* a mission: health falling every 4th sample, one objective, two lines of
    inventory, a short briefing */
 int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *o,
-                        GevrCompanionInventory *inv, GevrCompanionBriefing *b)
+                        GevrCompanionInventory *inv, GevrCompanionBriefing *b, GevrCompanionScores *sc)
 {
     static const char brief[] = "Dam\0Background\0Arkhangelsk.\nA dam.\0M\0Infiltrate.";
     if (s_menus) return 0;
@@ -303,6 +327,13 @@ int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *o,
     s->inventoryHash = 0x5678;
     memcpy(b->text, brief, sizeof(brief)); b->size = sizeof(brief); b->hash = 0x9abc;
     s->briefingHash = 0x9abc;
+    /* a match's board beside it (the watch reads what comes): two players, you second */
+    sc->count = 2; sc->hash = 0x4321;
+    sc->players[0].slot = 1; sc->players[0].chr = 4; sc->players[0].points = 5; sc->players[0].kills = 5;
+    strcpy(sc->players[0].name, "Natalya");
+    sc->players[1].slot = 0; sc->players[1].chr = 0xFF; sc->players[1].flags = GEVR_COMP_PLAYER_SELF;
+    sc->players[1].points = 2; sc->players[1].kills = 3; sc->players[1].deaths = 1; strcpy(sc->players[1].name, "Bond");
+    s->scoresHash = 0x4321;
     return 1;
 }
 int main(void)
@@ -361,6 +392,12 @@ int main(void)
         fail(f'the inventory did not come as the game listed it: {seen["inventory"][:1]}')
     if seen['inventory'][0][0] != wire['inventorySize']:
         fail(f'the inventory came as {seen["inventory"][0][0]} bytes, not {wire["inventorySize"]}')
+    if not seen['scores']:
+        fail('the scoreboard never came')
+    if seen['scores'][0] != (wire['scoresSize'], 2, [(1, 4, 0, (5, 5, 0), b'Natalya'), (0, 0xFF, 1, (2, 3, 1), b'Bond')]):
+        fail(f'the scoreboard did not come as the game posted it: {seen["scores"][0]}')
+    if len(seen['scores']) > 1:
+        fail(f'the scoreboard came {len(seen["scores"])} times in 3 s (once, then every 5 s or when it changes)')
     if not seen['briefing']:
         fail('the briefing never came')
     blen, bsize, bparts = seen['briefing'][0]
@@ -389,7 +426,7 @@ int main(void)
     if 'iPhone at 127.0.0.1' not in m.group(3):
         fail(f'the status line says "{m.group(3)}"')
     print(f'LAN: question {seen["questions"][0][0]}, {len(states)} states at {rate:.1f}/s, {seen["objectives"]} objective packets, '
-          f'{len(seen["inventory"])} inventory, {len(seen["briefing"])} briefing ({blen} bytes), {seen["idle"]} idle, '
+          f'{len(seen["inventory"])} inventory, {len(seen["scores"])} scoreboard, {len(seen["briefing"])} briefing ({blen} bytes), {seen["idle"]} idle, '
           f'one press (old answer), one page turn (new answer), a model in {len(parts)} parts, heart 99, "{m.group(3)}"')
 
     # ---- 4. the watch's presses through the platform (the iPhone app, ios_watch.mm) ----
@@ -403,8 +440,8 @@ int main(void)
 #include "gevr_companion.h"
 int VrWatchCompanion = 1;
 int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *o,
-                        GevrCompanionInventory *inv, GevrCompanionBriefing *b)
-{ (void)o; (void)inv; (void)b; s->mode = GEVR_COMP_MODE_SOLO; return 1; }
+                        GevrCompanionInventory *inv, GevrCompanionBriefing *b, GevrCompanionScores *sc)
+{ (void)o; (void)inv; (void)b; (void)sc; s->mode = GEVR_COMP_MODE_SOLO; return 1; }
 static void word(int seq, int command, int forThisGame, const char *what)
 {
     GevrCompanionFromWatch w;
