@@ -89,7 +89,16 @@ struct RootView: View {
                 }
             }
             .ignoresSafeArea()
-            .background(Color.black)
+            // a swipe past the first page or the last bounces back over this:
+            // each edge has its page's own background (black showed beside the
+            // game watch's green, owner 2026-12-08)
+            .background {
+                HStack(spacing: 0) {
+                    Rectangle().fill(pages.first == .bond ? settings.faceFill : settings.pageFill)
+                    Rectangle().fill(pages.last == .bond ? settings.faceFill : settings.pageFill)
+                }
+                .ignoresSafeArea()
+            }
             // the crown: a page a click, with the watch's tick
             .focusable()
             .digitalCrownRotation($crown, from: 0, through: Double(max(pages.count - 1, 0)), by: 1,
