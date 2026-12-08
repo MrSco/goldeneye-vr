@@ -232,6 +232,26 @@ inline void gevrPauseRowAt(const GevrSettingsApi &api,int id,float x,float y,flo
  * Its rectangle goes to *codeMin..*codeMax when asked. A click on it (the mouse,
  * a tap, the laser) is true: the caller copies its invite link, and "LINK COPIED" shows.
  */
+/* a header line kept to its room, x to right: smaller type when it is longer (owner, 2026-12-08:
+ * Horde's "HORDE OVER - 0 WAVES - 5 KILLS - ..." ran past the window's edge, under the friends
+ * list). Its right edge goes to *drawnRight (the fit test reads it). */
+inline void gevrPauseHeaderLine(float x,float y,float right,const ImVec4* color,const char* text,float* drawnRight=nullptr) {
+    const float width=ImGui::CalcTextSize(text).x,room=right-x;
+    float scale=width>room && width>0.0f?room/width:1.0f;
+    ImGui::SetCursorPos(ImVec2(x,y));
+    /* the scaled font's glyphs round: measured again and taken down until it fits */
+    for(int i=0;i<8 && scale<1.0f;i++) {
+        ImGui::SetWindowFontScale(scale);
+        const float now=ImGui::CalcTextSize(text).x;
+        if(now<=room || scale<=0.5f)break;
+        scale*=room/now*0.99f;
+    }
+    if(scale<0.5f){scale=0.5f;ImGui::SetWindowFontScale(scale);}
+    if(color)ImGui::TextColored(*color,"%s",text);else ImGui::TextDisabled("%s",text);
+    if(drawnRight)*drawnRight=ImGui::GetItemRectMax().x;
+    if(scale<1.0f)ImGui::SetWindowFontScale(1.0f);
+}
+inline float& gevrPauseHeaderRight(int line) { static float right[2]; return right[line&1]; }   /* 0 session, 1 status */
 inline bool gevrPauseHeader(ImTextureID icon,const GevrPauseRadarView& radar,const GevrPauseGaugeVertex* gauges,
                             const char* session,const char* status,const char* clock="",bool clockEnding=false,
                             const char* code="",ImVec2* codeMin=nullptr,ImVec2* codeMax=nullptr) {
@@ -244,13 +264,14 @@ inline bool gevrPauseHeader(ImTextureID icon,const GevrPauseRadarView& radar,con
         gevrPauseGaugeWidget(gauges);
         gevrPauseGaugeWidget(gauges+46);
     }
-    ImGui::SetCursorPos(ImVec2(742,22));ImGui::TextColored(gold,"%s",session);
     /* the match clock at the right of the map's name */
+    const float clockX=clock[0]?1262-ImGui::CalcTextSize(clock).x:1262;
+    gevrPauseHeaderLine(742,22,clock[0]?clockX-16:1262,&gold,session,&gevrPauseHeaderRight(0));
     if(clock[0]) {
-        ImGui::SetCursorPos(ImVec2(1262-ImGui::CalcTextSize(clock).x,22));
+        ImGui::SetCursorPos(ImVec2(clockX,22));
         ImGui::TextColored(clockEnding?bad:ImVec4(1,1,1,1),"%s",clock);
     }
-    ImGui::SetCursorPos(ImVec2(742,60));ImGui::TextDisabled("%s",status);
+    gevrPauseHeaderLine(742,60,1262,nullptr,status,&gevrPauseHeaderRight(1));
     if(codeMin)*codeMin=ImVec2(0,0);
     if(codeMax)*codeMax=ImVec2(0,0);
     bool copy=false;

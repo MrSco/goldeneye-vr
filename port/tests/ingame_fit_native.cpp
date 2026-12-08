@@ -169,6 +169,22 @@ int main() {
         }
     }
     settingsFitFail(online == 6, "the online Rules, Player and Audio tabs, as host and joiner");
+    // the header's lines at their longest stay inside the window (owner, 2026-12-08: Horde's end
+    // line ran past its edge, under the friends list): horde_rules.h hordePlayerStatus's widest,
+    // a house round's session with the match clock beside it
+    {
+        GevrPauseView pause; GevrPauseUi pauseUi;
+        pause.settings = gevrSettingsLive();
+        std::snprintf(pause.session, sizeof(pause.session), "Horde: Runway (Your House) - Facility II (Bunker)");
+        std::snprintf(pause.status, sizeof(pause.status), "HORDE OVER - 4294967295 WAVES - 4294967295 KILLS - 4294967295 PTS");
+        std::snprintf(pause.clock, sizeof(pause.clock), "59:59");
+        for (int pass = 0; pass < 3; pass++) { ImGui::NewFrame(); gevrDrawPauseWindow(pause, pauseUi); ImGui::Render(); }
+        char what[160];
+        std::snprintf(what, sizeof(what), "the header's status line ends inside the window (at %.0f, room to 1262)", gevrPauseHeaderRight(1));
+        settingsFitFail(gevrPauseHeaderRight(1) > 742 && gevrPauseHeaderRight(1) <= 1263, what);
+        std::snprintf(what, sizeof(what), "the header's session line ends before the clock (at %.0f)", gevrPauseHeaderRight(0));
+        settingsFitFail(gevrPauseHeaderRight(0) > 742 && gevrPauseHeaderRight(0) <= 1262 - ImGui::CalcTextSize("59:59").x - 15, what);
+    }
     // Flat PC: Controls has Keyboard & mouse / Gamepad / Look sub-tabs so top tab row stays compact
     // without shrinking, and Back to title opens a confirmation modal instead of leaving the mission at once.
     {
