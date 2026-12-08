@@ -182,7 +182,7 @@ def main():
     # how the frame takes them: the anchors after the scan is set live; the events only when
     # no anchor decides, so a recenter never moves the house twice
     extract = function('static void vr_scene_extract_surfaces(XrTime time)')
-    if not re.search(r'gevrHouseSetLive\(&s_house\);\s*vr_house_anchor_take\(time\);', extract):
+    if not re.search(r'gevrHouseSetLive(?:Turned)?\(&s_house(?:, \w+)?\);\s*vr_house_anchor_take\(time\);', extract):
         print('FAIL: the scan does not take its anchors as it goes live')
         return 1
     frame = engine[engine.index('const bool houseAnchored = vr_house_anchor_tick(t);'):]
