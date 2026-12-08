@@ -91,6 +91,13 @@ int main(void)
     }
     /* the upstairs room has no door at all: its breach comes first */
     CHECK(upstairs == first);
+    /* the doors and windows that look out of the house (the level shows through them,
+     * gevr_house_slice.c): the front door (z 0) and the kitchen window (z 4) do, the doorway
+     * between the living room and the kitchen (x 5 and 5.12, both of its faces) does not */
+    CHECK(gevrHouseOpeningOutside(&h, 3) && gevrHouseOpeningOutside(&h, 2));
+    CHECK(!gevrHouseOpeningOutside(&h, 0) && !gevrHouseOpeningOutside(&h, 1));
+    CHECK(gevrHouseWindowEntrance(&h, 2) && !gevrHouseWindowEntrance(&h, 3));
+    CHECK(gevrHouseOpeningOutside(&h, upstairs));
     /* the couch against room 0's back wall (z 4, x 0.5..2.5) keeps a breach off that stretch */
     for (i = first; i < h.openingCount; i++) {
         const GevrHouseOpening *o = &h.openings[i];

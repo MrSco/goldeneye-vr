@@ -734,6 +734,11 @@ static Gfx *houseDrawSolid(Gfx *gdl, Mtxf *mf)
     return gdl;
 }
 
+s32 gevrHouseDrawnPlain(void)
+{
+    return !vr_mr_house_holes() && s_solidDl != NULL;
+}
+
 Gfx *gevrHouseOccludeDepth(Gfx *gdl)
 {
     const GevrHouseStanPlace *pl = gevrHouseLevelPlace();

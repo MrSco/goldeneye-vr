@@ -19,6 +19,14 @@
  * the surfaces and furniture, drawing nothing), its rooms draw only where that mark is
  * (VR_HOUSE_PORTAL_TEST, gfx_opengl.cpp gevr_portal_*), and the hole is unmarked again for the
  * next breach. Each eye rasterises the quad itself, so the cut is right in both.
+ *
+ * Every way out of the scan shows the level the same way: a door out of the scanned rooms and
+ * a window guards climb in by, as a blown breach. Before, they showed the real house over
+ * passthrough, and the clear colour (a flat green) where the house is drawn plain (owner
+ * 2026-12-08, the PC joiner of a house Horde round: "green blank for doors and windows
+ * instead of the level map ... where the enemies come from"; and the Quest's view "should see
+ * the game map level through the doors and windows and cracks/holes"). Interior doorways
+ * between scanned rooms are not ways out: they show the house.
  */
 #include <ultra64.h>
 #include <bondtypes.h>
@@ -36,14 +44,16 @@
 #include "gevr_house_level.h"
 #include "gevr_house_breach.h"
 #include "gevr_house_stan.h"
+#include "gevr_house_pads.h"
 #include "gevr_bean.h"
+#include "gevr_house_setup.h"
 
 extern f32 get_room_data_float2(void);
 extern void bgLoadRoomModelData(s32 room);
 extern int vr_mr_house_holes(void);
 
 #define SLICE_ROOMS 4                 /* the doorway's room and its neighbours past it */
-#define SLICE_MAX GEVR_HOUSE_BREACH_MAX
+#define SLICE_MAX (GEVR_HOUSE_BREACH_MAX + 16)   /* the breaches, and the doors and windows out */
 /* port/vr/vr_openxr.h VR_HOUSE_PORTAL_*: the hole marks the stencil, the slice draws only
  * there, the hole is unmarked, plain draws again */
 #define SLICE_PORTAL_OFF   0x566B0000
@@ -55,7 +65,9 @@ extern int vr_mr_house_holes(void);
 #define SLICE_HOLE_MARGIN 0.02f
 
 typedef struct HouseSlice {
-    s32 portal;                       /* -1: none found for this breach */
+    s32 opening;                      /* the house's opening it shows through */
+    s32 breach;                       /* its breach's number, or -1: a door or window out */
+    s32 portal;                       /* -1: none found for it */
     s32 rooms[SLICE_ROOMS], roomCount;
     f32 c, s;                         /* the turn about +Y (rows: x -> (c, 0, s), z -> (-s, 0, c)) */
     f32 move[3];                      /* world cm after the turn */
@@ -179,13 +191,39 @@ static void sliceRooms(const SliceDoor *d, HouseSlice *sl)
     }
 }
 
+/* the openings a slice shows through: the breaches (their number in breach[]), then the doors
+ * and windows out of the scan (on an outside wall, or an entrance pad's) (-1) */
+static s32 sliceWays(const GevrHouse *h, s32 *opening, s32 *breach, s32 max)
+{
+    const GevrHousePads *pads = gevrHouseLevelPads();
+    s32 n = 0, b, i, k;
+    for (b = 0; b < gevrHouseLevelBreachCount() && n < max; b++) {
+        opening[n] = gevrHouseLevelBreachOpening(b);
+        breach[n++] = b;
+    }
+    for (i = 0; i < h->openingCount && n < max; i++) {
+        s32 out;
+        if (h->openings[i].kind == GEVR_HOUSE_BREACH) continue;
+        out = gevrHouseOpeningOutside(h, i);
+        for (k = 0; pads && k < pads->count && !out; k++)
+            out = pads->pads[k].kind == GEVR_PAD_ENTRANCE && pads->pads[k].opening == i;
+        if (!out) continue;
+        opening[n] = i;
+        breach[n++] = -1;
+    }
+    return n;
+}
+
 void gevrHouseSliceSetup(void)
 {
     const GevrHouse *h = gevrHouseLevelHouse();
     SliceDoor doors[64];
-    s32 n = 0, i, b;
+    s32 ways[SLICE_MAX], breach[SLICE_MAX];
+    s32 n = 0, i, w, wayCount;
     s_sliceCount = 0;
-    if (!h || !g_BgPortals || gevrHouseLevelBreachCount() <= 0) return;
+    if (!h || !g_BgPortals) return;
+    wayCount = sliceWays(h, ways, breach, SLICE_MAX);
+    if (wayCount <= 0) return;
     for (i = 0; g_BgPortals[i].offset_portal != NULL && n < 64; i++) {
         SliceDoor d;
         f32 lo, hi;
@@ -194,24 +232,26 @@ void gevrHouseSliceSetup(void)
         if (lo < -40.0f) continue;   /* the room reaches back past its own doorway (more than a frame) */
         doors[n++] = d;
     }
-    /* the deepest doorways first; breach b takes door b (round again when there are fewer) */
+    /* the deepest doorways first; way w takes door w (round again when there are fewer) */
     for (i = 1; i < n; i++) {
         SliceDoor t = doors[i];
         s32 j = i - 1;
         while (j >= 0 && doors[j].depth < t.depth) { doors[j + 1] = doors[j]; j--; }
         doors[j + 1] = t;
     }
-    for (b = 0; b < gevrHouseLevelBreachCount() && b < SLICE_MAX; b++) {
-        HouseSlice *sl = &s_slices[b];
+    for (w = 0; w < wayCount; w++) {
+        HouseSlice *sl = &s_slices[w];
         const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
         float mid[3], out[2], world[3];
         f32 a;
+        sl->opening = ways[w];
+        sl->breach = breach[w];
         sl->portal = -1;
-        s_sliceCount = b + 1;
-        if (n <= 0 || !pl) continue;
+        s_sliceCount = w + 1;
+        if (n <= 0 || !pl || ways[w] < 0 || ways[w] >= h->openingCount) continue;
         {
-            const SliceDoor *d = &doors[b % n];
-            gevrHouseOpeningFrame(h, gevrHouseLevelBreachOpening(b), mid, out);
+            const SliceDoor *d = &doors[w % n];
+            gevrHouseOpeningFrame(h, ways[w], mid, out);
             gevrHouseToWorld(pl, mid, world);
             /* turn d->n onto out: the angle from x toward z */
             a = atan2f(out[1], out[0]) - atan2f(d->n[2], d->n[0]);
@@ -223,8 +263,12 @@ void gevrHouseSliceSetup(void)
             sl->move[2] = world[2] - (d->bottom[0] * sl->s + d->bottom[2] * sl->c);
             sl->portal = d->portal;
             sliceRooms(d, sl);
-            sysLogPrintf(LOG_NOTE, "house: breach %d shows the level through portal %d into room %d (%d rooms, %.0f cm wide, %.0f deep)",
-                         b, d->portal, d->room, sl->roomCount, d->width, d->depth);
+            if (breach[w] >= 0)
+                sysLogPrintf(LOG_NOTE, "house: breach %d shows the level through portal %d into room %d (%d rooms, %.0f cm wide, %.0f deep)",
+                             breach[w], d->portal, d->room, sl->roomCount, d->width, d->depth);
+            else
+                sysLogPrintf(LOG_NOTE, "house: %s %d out shows the level through portal %d into room %d (%d rooms)",
+                             h->openings[ways[w]].kind == GEVR_HOUSE_WINDOW ? "window" : "door", ways[w], d->portal, d->room, sl->roomCount);
         }
     }
     if (n <= 0) sysLogPrintf(LOG_NOTE, "house: the level has no doorway for the breaches to show");
@@ -305,16 +349,22 @@ Gfx *gevrHouseSliceDraw(Gfx *gdl)
     const f32 sc = get_room_data_float2();
     s32 b, k;
     s32 drawn = 0, full = 0;
-    if (s_sliceCount <= 0 || !vr_mr_house_holes() || gevrHouseLevelBreachesOpen() <= 0) return gdl;
+    /* the doors and windows out and the open breaches, over passthrough (holes) or drawn
+     * plain (the Diorama's figures' house is never drawn: neither) */
+    if (!vr_mr_house_holes() && !gevrHouseDrawnPlain()) return gdl;
+    for (b = 0; b < s_sliceCount; b++)
+        if (s_slices[b].portal >= 0 && (s_slices[b].breach < 0 || s_slices[b].breach < gevrHouseLevelBreachesOpen())) break;
+    if (b >= s_sliceCount) return gdl;
     /* the rooms' own projection and fog (bg.c sub_GAME_7F0B3C8C draws its rooms with them;
      * props use another projection) */
     gSPMatrix(gdl++, osVirtualToPhysical((void *)get_BONDdata_field_10E0()), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
     gdl = fogSetRenderFogColor(gdl, 0);
-    for (b = 0; b < s_sliceCount && b < gevrHouseLevelBreachesOpen() && !full; b++) {
+    for (b = 0; b < s_sliceCount && !full; b++) {
         const HouseSlice *sl = &s_slices[b];
-        const s32 opening = gevrHouseLevelBreachOpening(b);
+        const s32 opening = sl->opening;
         Gfx *marked;
         if (sl->portal < 0) continue;
+        if (sl->breach >= 0 && sl->breach >= gevrHouseLevelBreachesOpen()) continue;   /* still shut */
         /* its hole marked: no hole, no slice */
         marked = sliceHole(gdl, opening, SLICE_PORTAL_MARK);
         if (marked == gdl) continue;

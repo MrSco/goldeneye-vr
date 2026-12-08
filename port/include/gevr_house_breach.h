@@ -51,6 +51,10 @@ int gevrHouseBreachesForWave(unsigned wave, int count);
 #define GEVR_HOUSE_WINDOW_WIDTH 0.50f
 int gevrHouseWindowEntrance(const GevrHouse *h, int opening);
 
+/* An opening (door or window) on an outside wall: nothing scanned within
+ * GEVR_HOUSE_BREACH_BEHIND behind it. The level shows through it (gevr_house_slice.c). */
+int gevrHouseOpeningOutside(const GevrHouse *h, int opening);
+
 /* The free stretches of a wall standing on its room's floor: clear of its ends and of its
  * openings (that floor's) by frame, and of the furniture standing within front of it, each
  * widened 0.2 m. spans: (start, end) in metres along the wall from (x0, z0), in order; out:

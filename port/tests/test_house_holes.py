@@ -44,16 +44,18 @@ WALL = (6.5, 0.7, 2.0, 0.7)
 DOOR = (6.5, 1.95, 2.0, 1.95)
 # the guard in the doorway of the second breach (room 0's back wall), Bond 2.5 m inside
 BREACH = (3.65, 4.3, 3.65, 1.8)
-# other openings, with both breaches open: (the guard's spot, Bond's) and the way Bond looks
-# (house x, z). Each showed a slice before the stencil kept it to its hole.
-#  - the kitchen window (x 6 .. 7.5) is on the back breach's wall (z 4, x 3.65): from the
-#    kitchen's far corner, along the wall, its slice's hall filled the window (the owner's
-#    tilted panels); the door between the rooms is in view too, the guard beyond it;
-#  - the front door (x 1 .. 1.9) is on the wall under the upstairs breach (z 0, x 2.5): looked
-#    out of sideways, the upstairs slice's room filled it (the owner's doorway).
+# the ways out of the house, with both breaches open: (the guard's spot, Bond's), the way Bond
+# looks (house x, z) and the opening's number. Since 2026-12-08 each shows the level through
+# its own slice (the owner: "the quest Mixed Reality view should see the game map level
+# through the doors and windows and cracks/holes not nothing at all"); before, a breach's
+# slice spilled into them until the stencil kept it to its hole, so each must be its own:
+#  - the kitchen window (x 6 .. 7.5) is on the back breach's wall (z 4, x 3.65): seen from the
+#    kitchen's far corner, along the wall (the owner's tilted panels were its hall then);
+#  - the front door (x 1 .. 1.9) is on the wall under the upstairs breach (z 0, x 2.5), looked
+#    out of sideways.
 OPENINGS = (
-    ('window', (1.0, 1.0, 7.85, 3.75), (-1.0, 0.15)),
-    ('front door', (7.0, 3.5, 1.2, 0.6), (0.8, -1.0)),
+    ('window', (1.0, 1.0, 7.85, 3.75), (-1.0, 0.15), 2),
+    ('front door', (7.0, 3.5, 1.2, 0.6), (0.8, -1.0), 3),
 )
 
 
@@ -215,14 +217,19 @@ def main():
             check(f'{name}: it shows a doorway of the level', re.search(r'house: breach 1 shows the level through portal', log) is not None)
     check('a shut breach is the real wall: no level behind it', grey['breach, shut'] < 50, str(grey['breach, shut']))
     check('a blown breach shows the level behind it', grey['breach, open'] > 400, str(grey['breach, open']))
-    # the other openings, both breaches open: each slice only through its own hole
-    for name, spot, way in OPENINGS:
+    # the ways out, both breaches open: each shows the level through its own slice
+    for name, spot, way, opening in OPENINGS:
         shot, log = stand(build, rom, temp / name.replace(' ', '-'), spot, True, breaches=2, way=way)
         check(f'{name}: the screenshot is taken', shot.exists())
         check(f'{name}: both breaches are blown open',
               len(set(re.findall(r'house: breach \(opening (\d+)\) blown open', log))) == 2)
+        kind = 'door' if 'door' in name else 'window'
+        check(f'{name}: it has a slice of its own',
+              re.search(rf'house: {kind} {opening} out shows the level through portal', log) is not None)
         n = grey_pixels(shot, OPENING_BOX) if shot.exists() else -1
-        check(f'{name}: no slice of the level shows through it', 0 <= n < 50, str(n))
+        check(f'{name}: the level shows through it', n > 400, str(n))
+    # the doorway between the rooms is not a way out: the kitchen beyond it, no level
+    check('the doorway between the rooms has no slice', not re.search(r'house: door [01] out shows', log))
     print(f"figure pixels: {seen}", flush=True)
     check('across the wall, surfaces off: the guard shows', seen['wall, off'] > 200, str(seen['wall, off']))
     check('across the wall, surfaces on: he is cut', seen['wall, on'] < seen['wall, off'] * 0.1, str(seen['wall, on']))
