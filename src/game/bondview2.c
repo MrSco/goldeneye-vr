@@ -19441,6 +19441,25 @@ static Gfx *gevrRenderWatchStatusAt(Gfx *gdl, const Mtxf *transform)
             gSPVertex(gdl++, osVirtualToPhysical(dot), 4, 0);
             gSP1Triangle(gdl++, 0, 1, 2, 0);
             gSP1Triangle(gdl++, 0, 2, 3, 0);
+            if (blip->floor != 0)
+            {
+                /* a floor up or down (gevr_radar_floor.h): a little triangle over or under the dot */
+                struct damage_display_val *caret = dynAllocate(3 * sizeof(*caret));
+                const s32 cx = (s32)lroundf(blip->x * radarRadius), cy = (s32)lroundf(-blip->y * radarRadius);
+                const s32 dir = blip->floor > 0 ? 1 : -1;
+                for (s32 j = 0; j < 3; j++) {
+                    caret[j].pos.x = (s16)(cx + (j == 0 ? -dotRadius * 3 / 2 : j == 1 ? dotRadius * 3 / 2 : 0));
+                    caret[j].pos.y = (s16)(cy + dir * (j == 2 ? dotRadius * 3 : dotRadius * 3 / 2));
+                    caret[j].pos.z = 0;
+                    caret[j].normal.x = caret[j].normal.y = caret[j].normal.z = 0;
+                    caret[j].colour.r = blip->r;
+                    caret[j].colour.g = blip->g;
+                    caret[j].colour.b = blip->b;
+                    caret[j].colour.a = 255;
+                }
+                gSPVertex(gdl++, osVirtualToPhysical(caret), 3, 0);
+                gSP1Triangle(gdl++, 0, 1, 2, 0);
+            }
         }
     }
     gDPPipeSync(gdl++);

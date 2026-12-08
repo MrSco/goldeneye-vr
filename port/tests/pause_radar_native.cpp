@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include "gevr_radar_floor.h"
 using f32=float;
 #define MAX_PLAYER_COUNT 8
 #define M_PI_F 3.14159265358979323846f
@@ -9,7 +10,7 @@ using f32=float;
 #define CHEAT_NO_RADAR_MP 1
 enum MPSCENARIOS {SCENARIO_NORMAL,SCENARIO_2v2,SCENARIO_3v1,SCENARIO_2v1,SCENARIO_TLD,SCENARIO_MWTGG};
 struct Prop {struct {float f[3];} pos;};
-struct player {Prop* prop;int bonddead,mpmenuon;float vv_theta;};
+struct player {Prop* prop;int bonddead,mpmenuon;float vv_theta,eyeheight;};
 static Prop props[8];
 static player players[8];
 static player* g_playerPointers[8];
@@ -30,8 +31,8 @@ int cheatIsActive(int){return noRadar;}
 MPSCENARIOS get_scenario(){return scenario;}
 /* Horde's standing wave guards (gevr_horde.c gevrHordeRadarGuards): none outside Horde */
 #define GEVR_RADAR_ENEMIES 48
-static int guards=0;static float guardXz[64][2];
-int gevrHordeRadarGuards(float (*xz)[2],int max){int n=guards<max?guards:max;for(int i=0;i<n;i++){xz[i][0]=guardXz[i][0];xz[i][1]=guardXz[i][1];}return n;}
+static int guards=0;static float guardXz[64][2],guardFeet[64];
+int gevrHordeRadarGuards(float (*xz)[2],float *feet,int max){int n=guards<max?guards:max;for(int i=0;i<n;i++){xz[i][0]=guardXz[i][0];xz[i][1]=guardXz[i][1];if(feet)feet[i]=guardFeet[i];}return n;}
 /* INSERT_PAUSE_RADAR */
 static void check(bool ok,const char* message){if(!ok){fprintf(stderr,"FAIL: %s\n",message);exit(1);}}
 static bool near(float a,float b){return fabsf(a-b)<.001f;}
@@ -87,5 +88,23 @@ int main(){
     gevrPlayerRadar(8,0,&radar);check(!radar.visible,"offline: an invalid slot is safe");
     count=4;seats=2;props[3].pos.f[0]=100;gevrPlayerRadar(0,0,&radar);
     check(radar.visible && radar.count==2,"offline: a couch match of two loads four players; the empty seats are not on it");
-    puts("PASS: live pause radar movement, heading, range, colors, eight slots, co-op, Horde guards, visibility rules and the offline split screen");
+    /* the floor carets (owner 2026-12-07): feet to feet, a floor is more than 2 m; the props stand at the eye */
+    for(int i=0;i<4;i++){players[i].eyeheight=150;props[i].pos.f[1]=150;}
+    seats=4;props[1].pos.f[1]=150+300;props[2].pos.f[1]=150-300;props[3].pos.f[1]=150+120;
+    gevrPlayerRadar(0,0,&radar);
+    check(radar.count==4 && radar.blips[0].floor==0,"floors: the centre is level");
+    check(radar.blips[1].floor==1,"floors: a player 3 m up is a floor above");
+    check(radar.blips[2].floor==-1,"floors: a player 3 m down is a floor below");
+    check(radar.blips[3].floor==0,"floors: 1.2 m up (a stair, a crouch) is level");
+    players[1].eyeheight=40;props[1].pos.f[1]=210+40;gevrPlayerRadar(0,0,&radar);
+    check(radar.blips[1].floor==1,"floors: their feet, not their eye (a crouch on a floor 2.1 m up)");
+    props[0].pos.f[1]=150+300;props[1].pos.f[1]=150+300;players[1].eyeheight=150;gevrPlayerRadar(0,0,&radar);
+    check(radar.blips[1].floor==0 && radar.blips[2].floor==-1,"floors: from upstairs, the one up there is level, the basement two down");
+    props[0].pos.f[1]=150;
+    connected=true;localSlot=0;count=4;for(int i=0;i<4;i++){occupied[i]=active[i]=true;}spectator=-1;
+    guards=2;guardXz[0][0]=0;guardXz[0][1]=500;guardFeet[0]=-330;guardXz[1][0]=500;guardXz[1][1]=0;guardFeet[1]=10;
+    gevrPauseLocalRadar(&radar);
+    check(radar.blips[radar.count-2].floor==-1 && radar.blips[radar.count-1].floor==0,"floors: a Horde guard in the basement is a floor below, one beside us level");
+    guards=0;
+    puts("PASS: live pause radar movement, heading, range, colors, eight slots, co-op, Horde guards, visibility rules, the offline split screen and the floor carets");
 }

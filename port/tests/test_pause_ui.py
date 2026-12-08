@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory(prefix='gevr-pause-radar-') as temp:
     cpp=Path(temp)/'pause_radar_native.cpp'
     exe=Path(temp)/'pause_radar_native.exe'
     cpp.write_text(fixture.replace('/* INSERT_PAUSE_RADAR */',radar[radar_start:radar_end]),encoding='utf-8')
-    subprocess.run([shutil.which('g++') or 'g++','-std=c++17','-O2','-I'+str(root/'port/vr'),str(cpp),'-o',str(exe)],check=True)
+    subprocess.run([shutil.which('g++') or 'g++','-std=c++17','-O2','-I'+str(root/'port/vr'),'-I'+str(root/'port/include'),str(cpp),'-o',str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
 glass=(root/'src/game/glass2.c').read_text(encoding='utf-8')
 gauge_start=glass.index('void hudMakeDamageSegments',glass.index('#if !defined(LEFTOVERDEBUG)'))

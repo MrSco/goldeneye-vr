@@ -244,14 +244,16 @@ unsigned gevrHordeGuardId(const ChrRecord *chr)
     s32 slot=chr-g_ChrSlots;
     return slot<HORDE_GUARD_SLOTS?s_id[slot]:0;
 }
-int gevrHordeRadarGuards(float (*xz)[2], int max)
+int gevrHordeRadarGuards(float (*xz)[2], float *feet, int max)
 {
     int n=0;
     if (!netHordeActive() || !g_ChrSlots || !xz) return 0;
     for (s32 i=0;i<g_NumChrSlots && i<HORDE_GUARD_SLOTS && n<max;i++) {
         ChrRecord *chr=&g_ChrSlots[i];
         if (!s_id[i] || !chr->model || !chr->prop || chr->actiontype==ACT_DIE || chr->actiontype==ACT_DEAD) continue;
-        xz[n][0]=chr->prop->pos.f[0];xz[n][1]=chr->prop->pos.f[2];n++;
+        xz[n][0]=chr->prop->pos.f[0];xz[n][1]=chr->prop->pos.f[2];
+        if (feet) feet[n]=chr->ground;
+        n++;
     }
     return n;
 }

@@ -71,6 +71,9 @@ inline void gevrPauseRadarWidget(const GevrPauseRadarView& radar) {
         const auto& b=radar.blips[i];const ImVec2 p(center.x+b.x*32,center.y+b.y*32);
         draw->AddRectFilled(ImVec2(p.x-4,p.y-4),ImVec2(p.x+4,p.y+4),IM_COL32(0,0,0,64));
         draw->AddRectFilled(ImVec2(p.x-2,p.y-2),ImVec2(p.x+2,p.y+2),IM_COL32(b.r,b.g,b.b,b.a));
+        /* a floor up or down (gevr_radar_floor.h): a triangle over or under the dot */
+        if(b.floor) {const float d=b.floor>0?-1.f:1.f;
+            draw->AddTriangleFilled(ImVec2(p.x-3,p.y+d*4),ImVec2(p.x+3,p.y+d*4),ImVec2(p.x,p.y+d*7),IM_COL32(b.r,b.g,b.b,255));}
     }
 }
 inline void gevrPauseGaugeWidget(const GevrPauseGaugeVertex* vertices) {

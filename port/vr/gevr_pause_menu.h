@@ -17,6 +17,7 @@ typedef struct {
 typedef struct {
     float x, y; /* Local-heading-relative coordinates, clamped to unit radius. */
     unsigned char r, g, b, a;
+    signed char floor; /* +1 a floor above, -1 below, 0 level (gevr_radar_floor.h) */
 } GevrPauseRadarBlip;
 typedef struct {
     int visible, count;
