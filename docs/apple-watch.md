@@ -457,13 +457,27 @@ a game.
 the other taps. A tap costs far less battery than the screen and the heart
 rate sensor; each kind can be turned off.
 
-**Workout:** with Settings > Workout with a game on (off by default, owner
-2026-12-08: a game must not take the watch over unasked), a Fitness Gaming
-workout starts when a game starts and the app is in front. It keeps the app up with the
-wrist down, measures the heart rate (sent to the game:
-`gevrCompanionHeartRate`, unused there so far), saves to Fitness, and is
-mirrored to the iPhone. The Action Button and the Heart page start one by
-hand.
+**Workout:** a Fitness Gaming workout keeps the app up with the wrist down,
+measures the heart rate (sent to the game: `gevrCompanionHeartRate`, unused
+there so far), saves to Fitness, and is mirrored to the iPhone, which keeps
+the iPhone app running in the background: without it iOS suspends that app
+as it leaves the screen, and the relay with it. Settings > Workout > Start
+by itself (owner 2026-12-08: a game must not take the watch over unasked,
+yet a Quest's Horde match lost the watch 12 s after the phone went to a
+pocket):
+- **Quest & PC** (the default): leaving the iPhone app while a LAN game is
+  sending asks the watch for its workout (ios_watch.mm `relayKeepAlive`:
+  HKHealthStore `startWatchAppWithWorkoutConfiguration`, a background task
+  holding the app up until the mirroring comes, about a second on the
+  owner's devices). watchOS starts the watch app for it
+  (`GEVRWatchDelegate.handle`). The iPhone app has to be open when the
+  Quest first finds it.
+- **Every game:** a game starting with the app in front starts one too (the
+  old Workout with a game switch, which carries over if someone set it).
+- **Off:** only the Action Button and the Heart page start one.
+
+Kept up this way, the iPhone's game logs one watchdog "no retrace" (it
+draws nothing in the background); that is not a hang.
 
 The workout ends by itself, however it started (owner 2026-12-07: it ran on
 after the game was closed, left at its menus or sent to the background).
