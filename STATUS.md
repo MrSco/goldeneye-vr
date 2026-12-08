@@ -115,6 +115,16 @@ pads at each stair's top), so the basement joins the main floor. Headset round
 done 2026-12-07 22:00: stair found live, shared start, PC rejoin, carets (a VR
 head held low read under its floor; carets now use the ground, 14748b12).
 House pads changed: bump the protocol at release. docs/house-mixed-reality.md.
+The owner's house Horde round of 2026-12-08 (scan pulled to the private tools repo),
+fixed, PC-tested, headset not yet: no guard came (every way in beside the player:
+a last resort, 6ffe628a; a door out and a doorway side by side cut the living room
+off, 724b12c4); guards popped in (the basement's breaches crowded out the ground
+floor's, plan distance across floors: 7aed534f); the PC spectator's Diorama showed
+Facility beside the house (a844e090); the right stick closed the comfort ring with
+nothing turning (358b57d1); blood on the real walls banded with the head (the
+impacts' depth band, 386696b2); a toggle's blocked reason cut off (ae05828c).
+Still open there: the basement floor splits in 7 parts round the stairs in the
+12-08 scan; window spawns after the first come in with no glass effect.
 Hosting on Linux failed ("Failed to create ENet host on port 27007") when
 another program held the port (a dedicated server on the same computer):
 a host now takes the first free port from 27050, logs why, and its LAN
