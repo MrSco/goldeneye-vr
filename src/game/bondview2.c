@@ -794,6 +794,13 @@ static void gevrHouseHeadSeat(void)
     f32 at[3], groundy = 0.0f;
     s32 incentre = 0;
 
+    /* online each player's MoveBond runs here: a teammate's tick is not this headset's, and
+     * its failed lock unseated Bond, so every frame re-seated him (a teleport a tick, the
+     * smoothing cut). Owner 2026-12-07, a PC joined his house: "Bond is the head" each frame. */
+    if (netIsActive() && get_cur_playernum() != netGetLocalSlot())
+    {
+        return;
+    }
     if (!gevrHouseHeadLock(at))
     {
         s_gevrHouseHeadSeated = FALSE;

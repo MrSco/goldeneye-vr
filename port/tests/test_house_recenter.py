@@ -191,6 +191,17 @@ def main():
         print('FAIL: the runtime\'s event still moves a house its anchors placed')
         return 1
 
+    # Online each player's MoveBond seats here: a teammate's tick (whose lock fails, it is not this
+    # headset's) unseated Bond and every frame re-seated him, a teleport a tick (owner 2026-12-07,
+    # a PC in his house round). The seat's state is the local player's alone.
+    bondview = (root / 'src/game/bondview2.c').read_text(encoding='utf-8', errors='replace')
+    seat = bondview[bondview.index('static void gevrHouseHeadSeat(void)'):]
+    seat = seat[:seat.index('\n}\n')]
+    guard = re.search(r'if \(netIsActive\(\) && get_cur_playernum\(\) != netGetLocalSlot\(\)\)\s*\{?\s*return;', seat)
+    if not guard or guard.start() > seat.index('s_gevrHouseHeadSeated = FALSE'):
+        print("FAIL: a teammate's tick unseats the house's Bond (gevrHouseHeadSeat runs for every player)")
+        return 1
+
     compiler = shutil.which('g++') or 'g++'
     cc = shutil.which('gcc') or 'gcc'
     with tempfile.TemporaryDirectory(prefix='gevr-house-recenter-') as temp:
