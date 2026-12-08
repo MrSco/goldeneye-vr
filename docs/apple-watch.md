@@ -25,6 +25,9 @@ reaches the watch through the iPhone app on the same network.
 | `port/tests/test_companion_icon_packs.py` | The real PC game with the HD pack and with Bean: the ammo icons are the pack's pictures. |
 | `port/fast3d/gfx_pc.cpp` | `gevr_capture_*`: records a model drawn between two tags instead of drawing it. |
 | `port/watchos/App/ItemModel.swift` | The watch's SceneKit model from those triangles, turning. |
+| `port/watchos/App/GamePicture.swift` | The game's pictures (crosshair, radar disc, arena photos, portraits) put back together from their rectangles. |
+| `port/watchos/App/GameFonts.swift` | The game's fonts as sent, kept and registered; the Font setting's `gameFont` modifier. |
+| `port/tests/test_companion_pictures.py` | The real PC game in Dam with the N64's art, the HD pack and Bean: the pictures and both fonts. |
 
 ## The way to the watch
 
@@ -116,6 +119,42 @@ after 3 s, and never within 0.6 s of a real press (the press slot holds only
 the newest). The watch's camera fits the model's reach at every turn and
 again when the view changes size; each model's brightening follows how
 dark it is, so a black gun shows and a grey controller isn't blown white.
+
+**Pictures and fonts** (owner 2026-12-08: the arena photos, the character
+portraits, the radar, the crosshair, and the game's own font as an option):
+the same ask with `arg` the kind (`GEVR_COMP_ASK_*`: 1 a picture, 2 a font,
+3 a portrait; 0 the items as before), and the answer's
+`GevrCompanionModel.reserved` the same kind, so an older game, which answers
+every ask as an item, never passes one off as another. The watch keys them
+kind << 8 | id and gives up on one after 8 asks. Pictures
+(`GEVR_COMP_PIC_*`): the crosshair at the HUD's size, the radar's disc as
+radar.c draws it (its palette's alpha the disc), a stage's photo as the map
+grid has it (front.c `frontStageSelectPhoto`: every mission level's, Surface
+too) and a character's portrait (`mp_chr_setup`'s row, 0xFF the "?") in its
+four parts. The game draws each as its own screen does (gevr_companion_game.c
+`companionOtherDraw`) and fast3d keeps the textured rectangles with the
+texture pack's pictures, as for the ammo icons, up to 255 texels a side (a
+portrait's parts to 128: the HD pack's four would not fit one answer). The
+photos and portraits are intensity pictures (their alpha is their
+brightness), so the watch draws them on black. Fonts: the game draws Bank
+Gothic's (0) or Zurich's (1) letters '!' to '~' one at a time, each after a
+tag with its character, and hands over their widths, tops, heights and
+kerning; fast3d keeps each letter's coverage (`gevr_capture_font`) and
+gevr_companion.c `compFontBuild` traces it into a TrueType font: enlarged 4x
+(bilinear, as the screen filters it) before the cut at half cover, the
+outline's stairs straightened, the game's own advance, kerning and line
+height. The N64's letters are 8 rows; cut unenlarged, Bank Gothic's 4 lost
+its hole. Its name carries a hash of the letters (`GEVRTitle-XXXX`), so
+another art set is another font. N64 Bank Gothic draws nothing for
+/ = _ ` ~, and neither does its font.
+
+**Scoreboard** (`GevrCompanionScores`, `GEVR_COMP_SCORES`, 2026-12-08): a
+match's players, best first (points, then fewer deaths), each with their
+slot, character row (the portrait's ask), name, points, kills, deaths and
+flags (this player, red or blue team, dead); sent beside the state when its
+hash (`scoresHash`, at the state's end) changes and every 5 s. Online the
+session's players less its spectators; GoldenEye's own split screen its
+seated players, "Player 2" for a name.
 
 **Pause music** (Settings -> Sound, off unless picked; owner 2026-12-06):
 GoldenEye's watch theme on the watch's speaker while the game's watch is up
@@ -265,7 +304,12 @@ press opens Settings.
   one line and the clock comes back over the top line.
 - **Radar** (multiplayer): the other players round you, in the game's own
   radar colours (radar.c `gevrPauseLocalRadar`; in GoldenEye's own offline
-  split screen `gevrPlayerRadar(slot, 0)`, the seated players only).
+  split screen `gevrPlayerRadar(slot, 0)`, the seated players only). Once
+  the game's disc has come it is GoldenEye's radar (owner 2026-12-08): the
+  disc a see-through black (0xA0) over the arena's photo, each player a
+  black square of 0x40 four units of the disc's 32 across round a square of
+  their colour two across, you in the middle. Until then, or from an older
+  game, the watch's own rings.
 - **Split screen and couch co-op** (every page): the watch is player 1's:
   its arcs, weapons, score, radar and pause. Another player's own watch or
   pause doesn't reach it.
@@ -326,8 +370,14 @@ Every page fits the screen. The two long lists, the inventory and the
 briefing, open in sheets of their own, where the crown scrolls. The pages'
 buttons are small, in the watch's LCD letters (`PageButton`): a full watchOS
 button is a third of a 40 mm screen.
-- **Match:** the match clock (time left or played), points, kills and deaths.
-  In a mission: the mission clock, kills and objectives done.
+- **Match:** in a match the arena's photo with its name, the clock (time
+  left or played), and the leaders with their portraits as the character
+  select has them: the first three, the last of them you when you are
+  further down, your row lit; Scores opens the whole board. A game without
+  the scoreboard: your points, kills and deaths. In a mission: the mission
+  clock, kills and objectives done.
+- **The crosshair:** the KILLS reading's symbol, and the face's crosshair
+  divider, is the game's own crosshair once a game has sent it.
 - **Heart rate:** BPM, the workout's time and calories, Start/End.
 
 **Look** (Settings, owner 2026-12-06): Black or Gradient behind Bond's
@@ -342,6 +392,15 @@ draws opaque on watchOS and takes it as its background; and the models are
 opaque, as see-through ones showed their inner faces. `BondPalette.gameWatch`
 holds the look (the complications never set it); a page is drawn anew when
 it changes.
+
+**Font** (Settings, Look; owner 2026-12-08): Watch, the system's crisp
+letters, or Game, the letters the player's game draws now (the N64's, the
+HD pack's or Bean's). With Game the watch asks any game that talks for both
+fonts once a game, keeps them (Application Support/fonts) and registers them
+for the app, so the last game's letters stay outside a game. Bank Gothic is
+the pages' lettering (its lower case small capitals, as the game's objectives
+and briefing are); Zurich the scoreboard's names. The seven-segment digits
+stay; the complications keep the system font (another process).
 
 **Demo data** (Settings, off unless picked; owner 2026-12-06): with no game
 in a level the pages show a made-up mission in Dam instead of standing
@@ -456,6 +515,19 @@ profile for each of the two new ids. Those are for the release scripts.
   on loopback (`GEVR_WATCH_RELAY=127.0.0.1:port`, no mDNS): a press pauses,
   and five seconds later, with the watch all the way up and the controls
   locked, the next press carries on. It fails without the fix (2026-12-06).
+- port/tests/test_companion_pictures.py (2026-12-08): the hidden PC game in
+  Dam with the N64's art, the HD pack and Bean: the crosshair, the radar disc
+  (a disc in its alpha), Dam's and Surface's photos, Bond's and the "?"
+  portrait (four parts), and both fonts, each under its kind; the HD pack's
+  pictures bigger than the N64's, Bean's Dam photo XBLA's; the fonts load in
+  FreeType with every letter and digit, E F L T H D with their top-left
+  corners inked, O and 0 with holes, and the HD pack's under another name.
+  It fails with the tracer dropping each loop's first corner (E and F 0.0).
+- port/tests/test_companion_mp.py, step 7 (2026-12-08): the scoreboard of a
+  Practice match with seven bots: eight players, this one flagged once with
+  the state's own numbers, best first, every row with a character and a
+  name; the arena's photo and this player's portrait asked and back. It
+  fails with the self flag left out.
 - port/tests/test_companion_icon_packs.py (2026-12-07): the hidden PC game in
   Dam with the HD pack, then with Bean: the 9mm round's, the rifle round's
   and the grenade's icons come back as the pack's pictures (bigger than the

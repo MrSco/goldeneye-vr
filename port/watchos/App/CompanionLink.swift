@@ -18,6 +18,11 @@ final class CompanionLink: NSObject, ObservableObject {
     @Published private(set) var briefing: Briefing?
     /// items' 3D models as the game draws them on its watch, asked for as pages show them
     @Published private(set) var models: [Int: ItemModel] = [:]
+    /// the game's pictures (GamePicture: the crosshair, the radar's disc, arena photos,
+    /// portraits), by their key (AskKind.key), asked for as pages show them
+    @Published private(set) var pictures: [Int: GamePicture] = [:]
+    /// a match's players, best first (GevrCompanionScores)
+    @Published private(set) var scores: [PlayerScore] = []
     @Published private(set) var lastHeard = Date.distantPast
     /// the pages show DemoData: the setting on and no game in a level
     @Published private(set) var demo = false
@@ -35,7 +40,9 @@ final class CompanionLink: NSObject, ObservableObject {
     private var arg: UInt8 = 0
     private var argItem: UInt8 = 0
     private var pressAt = Date.distantPast
-    private var wantedModels: [Int] = []          // asked for by the pages, in order
+    private var wantedModels: [Int] = []          // asked for by the pages, in order (keys: AskKind.key)
+    private var asks: [Int: Int] = [:]            // each key's asks of this game: one that never comes stops at 8
+    private var fontsCame: Set<Int> = []          // the game's fonts this game has sent (Font: Game)
     private var modelAsked = -1, modelAskedAt = Date.distantPast
     private var demoAsks: [Int: Int] = [:]        // the demo's models asked for of a game (nextDemoModel)
     private var modelParts: [Int: (hash: UInt16, parts: Int, got: [Int: Data])] = [:]
@@ -94,11 +101,20 @@ final class CompanionLink: NSObject, ObservableObject {
         WKInterfaceDevice.current().play(.stop)
     }
 
-    /// a page shows an item: its model, asked for unless it is here (one at a time, see askModel)
+    /// a key's model or picture is here
+    private func have(_ key: Int) -> Bool { key > 0xFF ? pictures[key] != nil : models[key] != nil }
+
+    /// a page shows an item (or a picture, by its key): its model, asked for
+    /// unless it is here (one at a time, see askModel)
     func wantModel(_ item: Int) {
-        guard item > 1, models[item] == nil, !wantedModels.contains(item) else { return }   // 0 none, 1 unarmed
+        guard item > 1, !have(item), !wantedModels.contains(item) else { return }   // 0 none, 1 unarmed
         if demo {
-            if let model = ModelCache.load(item) { models[item] = model }   // the demo: what a game sent before
+            // the demo: what a game sent before
+            if item > 0xFF {
+                if let data = ModelCache.data(item), let picture = GamePicture(data) { pictures[item] = picture }
+            } else if let model = ModelCache.load(item) {
+                models[item] = model
+            }
             return
         }
         wantedModels.append(item)
@@ -111,19 +127,29 @@ final class CompanionLink: NSObject, ObservableObject {
     private func askModel() {
         // the pages' asks go to a game in a level; the demo's to any game talking,
         // its menus too (gevr_companion_game.c gevrCompanionMenuDraw)
-        let page = liveGame ? wantedModels.first(where: { models[$0] == nil }) : nil
-        guard let item = page ?? (connected ? nextDemoModel() : nil) else { return }
+        // (and the fonts, with Font: Game, to any game talking: its menus too)
+        let page = liveGame ? wantedModels.first(where: { !have($0) && asks[$0, default: 0] < 8 }) : nil
+        guard let item = page ?? (connected ? nextFont() ?? nextDemoModel() : nil) else { return }
         let now = Date()
         guard now.timeIntervalSince(pressAt) > 0.6, now.timeIntervalSince(musicAskedAt) > 1 else { return }
         if modelAsked == item && now.timeIntervalSince(modelAskedAt) < 3 { return }
-        if page == nil { demoAsks[item, default: 0] += 1 }
+        if page == nil && item >> 8 != AskKind.font.rawValue { demoAsks[item, default: 0] += 1 }
+        asks[item, default: 0] += 1
         modelAsked = item
         modelAskedAt = now
         commandSeq &+= 1
         command = WatchCommand.model.rawValue
-        arg = 0
-        argItem = UInt8(clamping: item)
+        arg = UInt8(item >> 8)             // the ask's kind (AskKind); an item's 0
+        argItem = UInt8(item & 0xFF)
         send()
+    }
+
+    /// Font: Game: each of the game's fonts once a game (another game, another art
+    /// set: other letters), again after 3 s while it never came, 8 times at most
+    private func nextFont() -> Int? {
+        guard settings.gameFont else { return nil }
+        return GameFonts.Which.allCases.map { AskKind.font.key($0.rawValue) }
+            .first { !fontsCame.contains($0) && asks[$0, default: 0] < 8 }
     }
 
     private func modelPart(item: Int, part: Int, parts: Int, hash: UInt16, data: Data) {
@@ -137,9 +163,20 @@ final class CompanionLink: NSObject, ObservableObject {
             if music.store(whole, hash: state.musicHash) { updateMusic() }
             return
         }
-        if let model = ItemModel(whole) {
-            models[item] = model
-            ModelCache.save(item, whole)   // the demo's, later
+        switch AskKind(rawValue: item >> 8) {
+        case .font:
+            fontsCame.insert(item)
+            GameFonts.shared.store(item & 0xFF, whole)
+        case .picture, .portrait:
+            if let picture = GamePicture(whole) {
+                pictures[item] = picture
+                ModelCache.save(item, whole)   // the demo's, later
+            }
+        default:
+            if let model = ItemModel(whole) {
+                models[item] = model
+                ModelCache.save(item, whole)
+            }
         }
         if modelAsked == item { modelAsked = -1 }
         askModel()
@@ -175,6 +212,10 @@ final class CompanionLink: NSObject, ObservableObject {
         if !demo && !connected && state.mode != .idle {
             missionEnded(state)
             state = .idle   // the game stopped talking: back to the watch face's own arcs
+        }
+        if !connected && (!fontsCame.isEmpty || !asks.isEmpty) {   // the next game's letters may be others
+            fontsCame = []
+            asks = [:]
         }
         demoTick()
         NextEvent.shared.refresh(force: false)
@@ -213,8 +254,15 @@ final class CompanionLink: NSObject, ObservableObject {
                 if !objectives.isEmpty { objectives = [] }
                 if !inventory.isEmpty { inventory = [] }
                 if briefing != nil { briefing = nil }
-                // another game, another stage or art set: models asked for afresh
+                if !scores.isEmpty { scores = [] }
+                // another game, another stage or art set: models asked for afresh (the fonts too,
+                // once, from a level: the art set is picked at the menus)
                 if !models.isEmpty { models = [:] }
+                if !pictures.isEmpty { pictures = [:] }
+                if wasInGame {
+                    fontsCame = []
+                    asks = [:]
+                }
                 wantedModels = []
             }
         case .objectives(_, var list):
@@ -234,6 +282,8 @@ final class CompanionLink: NSObject, ObservableObject {
             if b != briefing { briefing = b }
         case .model(let item, let part, let parts, let hash, let data):
             modelPart(item: item, part: part, parts: parts, hash: hash, data: data)
+        case .scores(_, let list):
+            if list != scores { scores = list }
         }
         saveSnapshot(force: false)
     }
@@ -350,6 +400,7 @@ final class CompanionLink: NSObject, ObservableObject {
             inventory = DemoData.inventory
             briefing = DemoData.briefing
             models = [:]
+            pictures = [:]
             wantedModels = []
             showDemo()
         }
@@ -380,6 +431,8 @@ final class CompanionLink: NSObject, ObservableObject {
         inventory = []
         briefing = nil
         models = [:]
+        pictures = [:]
+        scores = []
         wantedModels = []
         modelParts = [:]
     }
@@ -516,6 +569,8 @@ final class WatchSettings: ObservableObject {
     /// GoldenEye's watch theme on the watch while the game's watch is up (WatchMusic), and its mute
     @Published var pauseMusic: Bool { didSet { Self.store.set(pauseMusic, forKey: "pauseMusic") } }
     @Published var musicMuted: Bool { didSet { Self.store.set(musicMuted, forKey: "musicMuted") } }
+    /// the pages' letters: the watch's own, or the game's (GameFonts: the ones it draws now)
+    @Published var gameFont: Bool { didSet { Self.store.set(gameFont, forKey: "gameFont") } }
     /// Bond's Watch's picks: "<slot>.standby" / "<slot>.game" -> a Reading, "line.*" -> a FaceLine,
     /// "header.*" -> a FaceHeader;
     /// a slot left out shows its default
@@ -532,7 +587,7 @@ final class WatchSettings: ObservableObject {
         s.register(defaults: ["pageOrder": Page.allCases.map(\.rawValue).joined(separator: ","), "pagesOff": "",
                               "fitPages": true, "tapHit": true, "tapLowHealth": true, "tapKill": true,
                               "tapDeath": true, "autoWorkout": true, "demoData": false,
-                              "pauseMusic": false, "musicMuted": false])
+                              "pauseMusic": false, "musicMuted": false, "gameFont": false])
         pageOrder = s.string(forKey: "pageOrder") ?? ""
         pagesOff = s.string(forKey: "pagesOff") ?? ""
         fitPages = s.bool(forKey: "fitPages")
@@ -544,6 +599,7 @@ final class WatchSettings: ObservableObject {
         demoData = s.bool(forKey: "demoData")
         pauseMusic = s.bool(forKey: "pauseMusic")
         musicMuted = s.bool(forKey: "musicMuted")
+        gameFont = s.bool(forKey: "gameFont")
         face = s.dictionary(forKey: "face") as? [String: String] ?? [:]
         faceBackground = s.string(forKey: "faceBackground").flatMap(FaceBackground.init(rawValue:)) ?? .black
         BondPalette.gameWatch = faceBackground == .gameWatch   // didSet doesn't run in init

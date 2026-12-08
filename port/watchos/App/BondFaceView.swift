@@ -104,7 +104,7 @@ struct BondFaceView: View {
 
     private func statusText(w: CGFloat, h: CGFloat) -> some View {
         Text(statusLine)
-            .font(.system(size: h * 0.05, weight: .bold, design: .monospaced))
+            .gameFont(h * 0.05, .bold)
             .tracking(1)
             .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.5 : 0.9))
             .lineLimit(1)
@@ -115,8 +115,7 @@ struct BondFaceView: View {
     private func divider(symbol: String, w: CGFloat, h: CGFloat) -> some View {
         HStack(spacing: w * 0.025) {
             Rectangle().fill(BondPalette.lcd.opacity(0.45)).frame(height: 1)
-            Image(systemName: symbol)
-                .font(.system(size: h * 0.05, weight: .light))
+            GameSymbol(symbol: symbol, size: h * 0.05, weight: .light)
                 .foregroundStyle(BondPalette.lcd.opacity(0.9))
             Rectangle().fill(BondPalette.lcd.opacity(0.45)).frame(height: 1)
         }
@@ -143,13 +142,13 @@ struct BondFaceView: View {
         VStack(spacing: h * 0.012) {
             if !link.liveGame {
                 Text(dateText(date))
-                    .font(.system(size: h * 0.06, weight: .semibold, design: .monospaced))
+                    .gameFont(h * 0.06, .semibold)
                     .tracking(3)
                     .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.45 : 0.85))
             } else {
                 if link.state.clockCountsDown {
                     Text("TIME LEFT")
-                        .font(.system(size: h * 0.04, weight: .semibold, design: .monospaced))
+                        .gameFont(h * 0.04, .semibold)
                         .tracking(2)
                         .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.45 : 0.75))
                 }
@@ -171,7 +170,7 @@ struct BondFaceView: View {
                                 }
                                 if let s = hand.spare { Text("\(s)") }
                             }
-                            .font(.system(size: h * 0.05, weight: .medium, design: .monospaced))
+                            .gameFont(h * 0.05, .medium)
                             .foregroundStyle(BondPalette.lcd.opacity(0.85))
                             .lineLimit(1)
                             // the magazine, as the game's ammo counter shows it
@@ -264,7 +263,7 @@ struct BondFaceView: View {
             // (the pages' strip has the bottom, as the game watch's tabs do)
             if let line = topLine(date) {
                 Text(line)
-                    .font(.system(size: h * 0.04, weight: .medium, design: .monospaced))
+                    .gameFont(h * 0.04, .medium)
                     .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.45 : 0.75))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
@@ -305,18 +304,17 @@ struct BondFaceView: View {
                     AmmoIcon(weapon: weapon, height: h * 0.062)
                     if let s = hand.spare { Text("\(s)") }
                 } else {
-                    Image(systemName: r.symbol)
-                        .font(.system(size: h * 0.048))
+                    GameSymbol(symbol: r.symbol, size: h * 0.048)
                         .foregroundStyle(r.tint)
                         .onAppear { if let weapon = r.ammoOf { link.wantModel(ItemModel.ammoIcon(weapon)) } }
                     Text(r.value)
                 }
             }
-            .font(.system(size: h * 0.062, weight: .semibold, design: .rounded).monospacedDigit())
+            .gameFont(h * 0.062, .semibold, design: .rounded, digits: true)
             .foregroundStyle(r.valueTint ?? .white)
             if label {
                 Text(r.label)
-                    .font(.system(size: h * 0.034, weight: .bold, design: .monospaced))
+                    .gameFont(h * 0.034, .bold)
                     .tracking(1.5)
                     .foregroundStyle(BondPalette.lcd.opacity(0.75))
             }
@@ -406,10 +404,10 @@ struct BondFaceView: View {
     private func small(_ r: ReadingInfo, h: CGFloat) -> some View {
         VStack(spacing: 0) {
             Text(r.value)
-                .font(.system(size: h * 0.045, weight: .semibold, design: .rounded).monospacedDigit())
+                .gameFont(h * 0.045, .semibold, design: .rounded, digits: true)
                 .foregroundStyle(.white.opacity(0.85))
             Text(r.label)
-                .font(.system(size: h * 0.026, weight: .bold, design: .monospaced))
+                .gameFont(h * 0.026, .bold)
                 .foregroundStyle(BondPalette.lcd.opacity(0.55))
         }
         .lineLimit(1)

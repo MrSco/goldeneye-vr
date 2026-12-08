@@ -91,8 +91,10 @@ enum ModelCache {
         return FileManager.default.fileExists(atPath: url.path)
     }
 
-    static func load(_ item: Int) -> ItemModel? {
-        guard let url = folder?.appendingPathComponent("\(item).model"), let data = try? Data(contentsOf: url) else { return nil }
-        return ItemModel(data)
+    static func load(_ item: Int) -> ItemModel? { data(item).flatMap(ItemModel.init) }
+
+    static func data(_ item: Int) -> Data? {
+        guard let url = folder?.appendingPathComponent("\(item).model") else { return nil }
+        return try? Data(contentsOf: url)
     }
 }

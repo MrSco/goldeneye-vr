@@ -309,10 +309,14 @@ struct SettingsView: View {
                 Picker("Background", selection: $settings.faceBackground) {
                     ForEach(FaceBackground.allCases) { Text($0.title).tag($0) }
                 }
+                Picker("Font", selection: $settings.gameFont) {
+                    Text("Watch").tag(false)
+                    Text("Game").tag(true)
+                }
             } header: {
                 Text("Look")
             } footer: {
-                Text("Black or Gradient behind Bond's Watch. Game watch puts every page on the green screen of GoldenEye's own watch, with the guns and controllers as holograms.")
+                Text("Black or Gradient behind Bond's Watch. Game watch puts every page on the green screen of GoldenEye's own watch, with the guns and controllers as holograms. Font: the watch's own crisp letters, or the game's, as your game draws them now (the N64's, the HD pack's or the XBLA release's); a game sends its letters once you pick Game, and the watch keeps the last ones.")
             }
             Section {
                 ForEach(settings.order) { page in
@@ -534,7 +538,7 @@ struct PageStrip: View {
                 .shadow(color: BondPalette.lcd.opacity(0.5), radius: 2)
                 .position(x: w / 2, y: h * 0.915)
                 Text(current.tab)
-                    .font(.system(size: h * 0.028, weight: .semibold, design: .monospaced))
+                    .gameFont(h * 0.028, .semibold)
                     .tracking(1)
                     .fixedSize()
                     .foregroundStyle(BondPalette.lcd.opacity(0.85))

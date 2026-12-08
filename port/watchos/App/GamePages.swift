@@ -34,7 +34,7 @@ struct PageButton: View {
     var body: some View {
         Button(action: action) {
             Label(title.uppercased(), systemImage: symbol)
-                .font(.system(size: 13, weight: .bold, design: .monospaced))
+                .gameFont(13, .bold)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .foregroundStyle(tint)
@@ -62,7 +62,7 @@ struct PageTitle: View {
     var text: String
     var body: some View {
         Text(text.uppercased())
-            .font(.system(size: 13, weight: .bold, design: .monospaced))
+            .gameFont(13, .bold)
             .tracking(2)
             .foregroundStyle(BondPalette.lcd.opacity(0.75))
             .lineLimit(1)
@@ -80,38 +80,80 @@ struct RadarPage: View {
         if link.inGame && link.state.radar {
             GeometryReader { geo in
                 let size = min(geo.size.width, geo.size.height) * 0.92
-                ZStack {
-                    Circle().fill(Color.black)
-                    ForEach([0.33, 0.66, 1.0], id: \.self) { f in
-                        Circle().stroke(BondPalette.lcd.opacity(f == 1 ? 0.5 : 0.15), lineWidth: f == 1 ? 1.5 : 1)
-                            .frame(width: size * f, height: size * f)
+                Group {
+                    if let disc = link.pictures[GamePicture.radarDisc()] {
+                        gameRadar(disc, size: size)
+                    } else {
+                        drawnRadar(size: size)
                     }
-                    Path { p in
-                        p.move(to: CGPoint(x: size / 2, y: 0)); p.addLine(to: CGPoint(x: size / 2, y: size))
-                        p.move(to: CGPoint(x: 0, y: size / 2)); p.addLine(to: CGPoint(x: size, y: size / 2))
-                    }
-                    .stroke(BondPalette.lcd.opacity(0.1), lineWidth: 1)
-                    .frame(width: size, height: size)
-                    if !dim { RadarSweep().frame(width: size, height: size) }
-                    ForEach(Array(link.state.blips.enumerated()), id: \.offset) { i, b in
-                        Circle()
-                            .fill(Color(red: b.r, green: b.g, blue: b.b))
-                            .frame(width: i == 0 ? 10 : 12, height: i == 0 ? 10 : 12)
-                            .shadow(color: Color(red: b.r, green: b.g, blue: b.b), radius: 4)
-                            .opacity(max(b.a, 0.35))
-                            .offset(x: b.x * size / 2, y: -b.y * size / 2)
-                    }
-                    Image(systemName: "arrowtriangle.up.fill")
-                        .font(.system(size: 9))
-                        .foregroundStyle(BondPalette.lcd.opacity(0.7))
-                        .offset(y: -size / 2 + 8)
                 }
                 .frame(width: size, height: size)
                 .position(x: geo.size.width / 2, y: geo.size.height / 2)
             }
+            .onAppear { link.wantModel(GamePicture.radarDisc()) }
         } else {
             WaitingView(symbol: "dot.radiowaves.left.and.right",
                         text: link.inGame ? "No radar in this game." : "The radar shows the other players in a multiplayer match.")
+        }
+    }
+
+    /// GoldenEye's own radar (radar.c), as big as the page: its disc a see-through
+    /// black (the prim colour's 0xA0, the picture's alpha cutting it out) over the
+    /// arena, here its photo; each player a square of the black at 0x40, four
+    /// units across of the disc's 32, round a square of their colour two across,
+    /// you in the middle
+    private func gameRadar(_ disc: GamePicture, size: CGFloat) -> some View {
+        let unit = size / 32
+        let cutout = Image(uiImage: disc.image).resizable()
+        return ZStack {
+            Group {
+                if let photo = link.pictures[GamePicture.arena(link.state.stage)] {
+                    Image(uiImage: photo.image).resizable().interpolation(.medium).aspectRatio(contentMode: .fill)
+                } else {
+                    BondPalette.lcd.opacity(0.22)   // no photo (yet): the game's scene, as a glow
+                }
+            }
+            .frame(width: size, height: size)
+            .mask(cutout)
+            .onAppear { link.wantModel(GamePicture.arena(link.state.stage)) }
+            Color.black.opacity(Double(0xA0) / 255).mask(cutout)
+            ForEach(Array(link.state.blips.enumerated()), id: \.offset) { _, b in
+                ZStack {
+                    Rectangle().fill(Color.black.opacity(Double(0x40) / 255)).frame(width: unit * 4, height: unit * 4)
+                    Rectangle().fill(Color(red: b.r, green: b.g, blue: b.b).opacity(b.a)).frame(width: unit * 2, height: unit * 2)
+                }
+                .offset(x: b.x * size / 2, y: -b.y * size / 2)
+            }
+        }
+    }
+
+    /// the watch's own radar, until the game's disc has come (an older game sends none)
+    private func drawnRadar(size: CGFloat) -> some View {
+        ZStack {
+            Circle().fill(Color.black)
+            ForEach([0.33, 0.66, 1.0], id: \.self) { f in
+                Circle().stroke(BondPalette.lcd.opacity(f == 1 ? 0.5 : 0.15), lineWidth: f == 1 ? 1.5 : 1)
+                    .frame(width: size * f, height: size * f)
+            }
+            Path { p in
+                p.move(to: CGPoint(x: size / 2, y: 0)); p.addLine(to: CGPoint(x: size / 2, y: size))
+                p.move(to: CGPoint(x: 0, y: size / 2)); p.addLine(to: CGPoint(x: size, y: size / 2))
+            }
+            .stroke(BondPalette.lcd.opacity(0.1), lineWidth: 1)
+            .frame(width: size, height: size)
+            if !dim { RadarSweep().frame(width: size, height: size) }
+            ForEach(Array(link.state.blips.enumerated()), id: \.offset) { i, b in
+                Circle()
+                    .fill(Color(red: b.r, green: b.g, blue: b.b))
+                    .frame(width: i == 0 ? 10 : 12, height: i == 0 ? 10 : 12)
+                    .shadow(color: Color(red: b.r, green: b.g, blue: b.b), radius: 4)
+                    .opacity(max(b.a, 0.35))
+                    .offset(x: b.x * size / 2, y: -b.y * size / 2)
+            }
+            Image(systemName: "arrowtriangle.up.fill")
+                .font(.system(size: 9))
+                .foregroundStyle(BondPalette.lcd.opacity(0.7))
+                .offset(y: -size / 2 + 8)
         }
     }
 }
@@ -139,7 +181,7 @@ struct StatusPage: View {
             VStack(spacing: 5) {
                 PageTitle(text: "Mission status")
                 Text(missionLine(s))
-                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .gameFont(12, .bold)
                     .foregroundStyle(BondPalette.dim)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
@@ -147,7 +189,7 @@ struct StatusPage: View {
                 // for the gun below (owner 2026-12-06)
                 HStack(alignment: .center, spacing: 8) {
                     Text(complete ? "COMPLETE" : "INCOMPLETE")
-                        .font(.system(size: 12, weight: .heavy, design: .monospaced))
+                        .gameFont(12, .heavy)
                         .foregroundStyle(complete ? BondPalette.lcd : BondPalette.healthHot)
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
@@ -196,7 +238,7 @@ private struct HandLine: View {
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
             Text(hand.weapon.uppercased())
-                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                .gameFont(12, .bold)
                 .foregroundStyle(BondPalette.lcd)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
@@ -211,7 +253,7 @@ private struct HandLine: View {
                         Text("\(r)").foregroundStyle(BondPalette.lcd)
                     }
                 }
-                .font(.system(size: 13, weight: .heavy, design: .monospaced))
+                .gameFont(13, .heavy)
                 .lineLimit(1)
                 .fixedSize()
             }
@@ -258,7 +300,7 @@ struct WeaponPage: View {
             VStack(spacing: 10) {
                 if link.state.hands.isEmpty {
                     Text("EMPTY HANDED")
-                        .font(.system(size: 15, weight: .bold, design: .monospaced))
+                        .gameFont(15, .bold)
                         .foregroundStyle(BondPalette.dim)
                 }
                 ForEach(Array(link.state.hands.enumerated()), id: \.offset) { i, hand in
@@ -271,11 +313,11 @@ struct WeaponPage: View {
                         }
                         if link.state.hands.count > 1 {
                             Text(i == 0 ? "RIGHT" : "LEFT")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .gameFont(10, .bold)
                                 .foregroundStyle(BondPalette.dim)
                         }
                         Text(hand.weapon.uppercased())
-                            .font(.system(size: 15, weight: .bold, design: .monospaced))
+                            .gameFont(15, .bold)
                             .foregroundStyle(BondPalette.lcd)
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
@@ -314,7 +356,7 @@ struct WeaponPage: View {
                         AmmoIcon(weapon: item, height: height * 0.5)
                         Text("\(s)")
                     }
-                    .font(.system(size: height * 0.38, weight: .semibold, design: .monospaced))
+                    .gameFont(height * 0.38, .semibold)
                     .foregroundStyle(BondPalette.dim)
                 }
             }
@@ -372,7 +414,7 @@ struct InventorySheet: View {
         } label: {
             HStack {
                 Text(line.name.uppercased())
-                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                    .gameFont(14, .bold)
                     .foregroundStyle(colour)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
@@ -405,14 +447,14 @@ struct ControlsPage: View {
             VStack(spacing: 4) {
                 PageTitle(text: "Control style")
                 Text(s.controlStyleName.isEmpty ? "—" : s.controlStyleName.uppercased())
-                    .font(.system(size: 20, weight: .heavy, design: .monospaced))
+                    .gameFont(20, .heavy)
                     .foregroundStyle(BondPalette.lcd)
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
                 ItemModelView(item: s.vr ? ControllerModel.touch : ControllerModel.joypad)
                     .frame(height: 86)
                 Text(s.vr ? "TOUCH CONTROLLERS" : "CONTROLLER")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .gameFont(10, .bold)
                     .foregroundStyle(BondPalette.dim)
             }
         } else {
@@ -454,7 +496,7 @@ struct OptionsPage: View {
     private func volume(_ label: String, _ level: Double) -> some View {
         HStack(spacing: 6) {
             Text(label)
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .gameFont(10, .bold)
                 .foregroundStyle(BondPalette.dim)
                 .frame(width: 40, alignment: .leading)
             AmmoBar(loaded: Int((level * 20).rounded()), size: 20, color: BondPalette.lcd)
@@ -464,8 +506,8 @@ struct OptionsPage: View {
 
     private func value(_ label: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(label).font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(BondPalette.dim)
-            Text(text).font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(BondPalette.lcd)
+            Text(label).gameFont(9, .bold).foregroundStyle(BondPalette.dim)
+            Text(text).gameFont(12, .bold).foregroundStyle(BondPalette.lcd)
                 .lineLimit(1).minimumScaleFactor(0.7)
         }
     }
@@ -488,10 +530,10 @@ struct ObjectivesPage: View {
                 ForEach(link.objectives) { o in
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         Text(String(Character(UnicodeScalar(UInt8(97 + o.id % 26)))) + ".")
-                            .font(.system(size: 12, weight: .bold, design: .monospaced))
+                            .gameFont(12, .bold)
                             .foregroundStyle(BondPalette.lcd.opacity(0.7))
                         Text(o.text)
-                            .font(.system(size: 12).lowercaseSmallCaps())   // the game's text is lower case, its font small capitals
+                            .gameFont(12, .regular, design: .default, smallCaps: true)   // the game's text is lower case, its font small capitals
                             .lineSpacing(-1)
                             .foregroundStyle(o.status == .open ? Color.white : BondPalette.dim)
                             .strikethrough(o.status == .complete, color: BondPalette.lcd)
@@ -530,14 +572,14 @@ struct BriefingSheet: View {
                 VStack(alignment: .leading, spacing: 10) {
                     if !briefing.title.isEmpty {
                         Text(briefing.title.uppercased())
-                            .font(.system(size: 14, weight: .heavy, design: .monospaced))
+                            .gameFont(14, .heavy)
                             .foregroundStyle(BondPalette.lcd)
                     }
                     ForEach(briefing.sections) { section in
                         VStack(alignment: .leading, spacing: 4) {
                             PageTitle(text: section.name)
                             // lower case in the game, which its font draws as small capitals
-                            Text(section.text).font(.footnote.lowercaseSmallCaps())
+                            Text(section.text).gameFont(14, .regular, design: .default, smallCaps: true)
                         }
                     }
                 }
@@ -565,19 +607,17 @@ struct GameWatchSheet: ViewModifier {
 
 struct MatchPage: View {
     @EnvironmentObject var link: CompanionLink
+    @State private var board = false
 
     var body: some View {
         if link.inGame, link.state.mode == .multiplayer || link.state.mode == .solo || link.state.mode == .coop {
-            VStack(spacing: 8) {
-                PageTitle(text: link.state.mode == .multiplayer ? (link.state.clockCountsDown ? "Time left" : "Time played")
-                                                                : "Mission time")
-                SevenSegmentText(text: clockText(link.state.clockSeconds), height: 40)
-                HStack(spacing: 14) {
-                    if link.state.mode == .multiplayer {
-                        stat("PTS", link.state.points, BondPalette.lcd)
-                        stat("KILLS", link.state.kills, BondPalette.healthHot)
-                        stat("DIED", link.state.deaths, BondPalette.armorHot)
-                    } else {
+            if link.state.mode == .multiplayer {
+                match
+            } else {
+                VStack(spacing: 8) {
+                    PageTitle(text: "Mission time")
+                    SevenSegmentText(text: clockText(link.state.clockSeconds), height: 40)
+                    HStack(spacing: 14) {
                         stat("KILLS", link.state.kills, BondPalette.healthHot)
                         stat("DONE", link.state.objectivesDone.nonzeroBitCount, BondPalette.lcd)
                         stat("OF", link.state.objectiveCount, BondPalette.dim)
@@ -589,11 +629,122 @@ struct MatchPage: View {
         }
     }
 
+    /// a match: the arena's photo as the map grid shows it, the clock, and the
+    /// leaders with their portraits as the character select has them (you among
+    /// them always); the whole board in a sheet. A game before the scoreboard
+    /// (2026-12-08) sends none: your own counts, as before.
+    private var match: some View {
+        let s = link.state
+        return VStack(spacing: 4) {
+            ZStack(alignment: .bottom) {
+                GamePictureView(key: GamePicture.arena(s.stage), opaque: true)
+                if !s.stageName.isEmpty {
+                    Text(s.stageName.uppercased())
+                        .gameFont(10, .bold)
+                        .tracking(1)
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .padding(.horizontal, 4)
+                        .background(Color.black.opacity(0.6))
+                }
+            }
+            .frame(height: 38)
+            HStack(spacing: 6) {
+                Text(s.clockCountsDown ? "LEFT" : "PLAYED")
+                    .gameFont(9, .bold)
+                    .foregroundStyle(BondPalette.dim)
+                SevenSegmentText(text: clockText(s.clockSeconds), height: 22)
+            }
+            if link.scores.isEmpty {
+                HStack(spacing: 14) {
+                    stat("PTS", s.points, BondPalette.lcd)
+                    stat("KILLS", s.kills, BondPalette.healthHot)
+                    stat("DIED", s.deaths, BondPalette.armorHot)
+                }
+            } else {
+                VStack(spacing: 2) {
+                    ForEach(Array(leaders.enumerated()), id: \.offset) { _, row in
+                        ScoreRow(player: row.player, place: row.place, height: 20)
+                    }
+                }
+                if link.scores.count > leaders.count {
+                    PageButton(title: "Scores", symbol: "list.number") { board = true }
+                }
+            }
+        }
+        .padding(.horizontal, 4)
+        .sheet(isPresented: $board) { ScoreSheet() }
+    }
+
+    /// the first three, the last of them you if you are further down
+    private var leaders: [(place: Int, player: PlayerScore)] {
+        var rows = Array(link.scores.enumerated().prefix(3)).map { (place: $0.offset + 1, player: $0.element) }
+        if !rows.contains(where: { $0.player.me }), let mine = link.scores.firstIndex(where: \.me), !rows.isEmpty {
+            rows[rows.count - 1] = (place: mine + 1, player: link.scores[mine])
+        }
+        return rows
+    }
+
     private func stat(_ label: String, _ value: Int, _ tint: some ShapeStyle) -> some View {
         VStack(spacing: 2) {
-            Text("\(value)").font(.system(size: 22, weight: .bold, design: .rounded).monospacedDigit())
-            Text(label).font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(tint)
+            Text("\(value)").gameFont(22, .bold, design: .rounded, digits: true)
+            Text(label).gameFont(9, .bold).foregroundStyle(tint)
         }
+    }
+}
+
+/// a player on the board: their place, portrait, name and kills / deaths, points
+private struct ScoreRow: View {
+    let player: PlayerScore
+    let place: Int
+    var height: CGFloat
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text("\(place)")
+                .gameFont(height * 0.5, .bold, design: .rounded, digits: true)
+                .foregroundStyle(BondPalette.dim)
+                .frame(width: height * 0.55)
+            GamePictureView(key: GamePicture.portrait(player.character), opaque: true)
+                .frame(width: height * 0.8, height: height)
+                .opacity(player.dead ? 0.45 : 1)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(player.name)
+                    .gameFont(height * 0.5, .bold, .text)
+                    .foregroundStyle(player.team == 0 ? BondPalette.health : player.team == 1 ? BondPalette.armorHot
+                                     : player.me ? BondPalette.lcd : .white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Text("\(player.kills) K · \(player.deaths) D")
+                    .gameFont(height * 0.36, .semibold, .text, digits: true)
+                    .foregroundStyle(BondPalette.dim)
+            }
+            Spacer(minLength: 2)
+            Text("\(player.points)")
+                .gameFont(height * 0.7, .bold, design: .rounded, digits: true)
+                .foregroundStyle(player.me ? BondPalette.lcd : .white)
+        }
+        .padding(.horizontal, 3)
+        .background(RoundedRectangle(cornerRadius: 4).fill(player.me ? BondPalette.lcd.opacity(0.14) : .clear))
+    }
+}
+
+/// the whole board: every player of the match, best first; the crown scrolls
+private struct ScoreSheet: View {
+    @EnvironmentObject var link: CompanionLink
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 4) {
+                PageTitle(text: "Scores")
+                ForEach(Array(link.scores.enumerated()), id: \.element.slot) { i, player in
+                    ScoreRow(player: player, place: i + 1, height: 26)
+                }
+            }
+            .padding(.horizontal, 6)
+        }
+        .modifier(GameWatchSheet())
     }
 }
 
@@ -615,7 +766,7 @@ struct HeartPage: View {
                                value: beat)
                     .onAppear { beat = true }
                 Text(workout.heartRate > 0 ? "\(workout.heartRate)" : "--")
-                    .font(.system(size: 44, weight: .semibold, design: .rounded).monospacedDigit())
+                    .gameFont(44, .semibold, design: .rounded, digits: true)
                 Text("BPM").font(.footnote.bold()).foregroundStyle(BondPalette.dim)
             }
             if workout.running {
