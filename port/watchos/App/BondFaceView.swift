@@ -152,7 +152,8 @@ struct BondFaceView: View {
                         .tracking(2)
                         .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.45 : 0.75))
                 }
-                if let hand = link.state.hands.first, !dim {
+                // dimmed too, as the rest of the face stays (owner 2026-12-08)
+                if let hand = link.state.hands.first {
                     // the middle pauses and goes on, as the clock does: the weapon's
                     // page is a swipe away (owner 2026-12-06: a touch here jumped
                     // to the Weapons page mid-game)
@@ -183,6 +184,7 @@ struct BondFaceView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .opacity(dim ? 0.55 : 1)
                 }
             }
         }
