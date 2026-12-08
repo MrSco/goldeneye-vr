@@ -135,11 +135,14 @@ all 72 angles and offsets tried. Every door and window out of the scan shows the
 level now, on the Quest and the PC joiner (9378750a; the owner asked). Horde's
 spawn spread test checks the least-used rule, not a share (0b34591f). Apple
 Watch: leaving the iPhone app mid-relay starts the watch's workout (333ce74a).
-PC rebuilt and the house suite passes; headset not yet. Radar carets: the PC
-build predated them. The join list's WATCH tab is START's label (by design).
-Open from that round: guards shooting unseen (likely stuck on the broken stair;
-recheck on the headset), the spectator switch on the new build, and whether the
-main floor's hallway has a stair-shaped hole over the basement flight.
+PC rebuilt and the house suite passes. Headset (16:05, owner's live scan): stair
+found, 2 joins, the start reaches all 6 rooms; wave 1's 4 basement guards all
+climbed to Bond's room; guards seen in passthrough. Radar carets: the PC build
+predated them. The join list's WATCH tab is START's label (by design).
+Open from that round: an online round with the owner's PC joiner on this build
+(guards unseen through walls did not show solo; the spectator switch worked in
+the 09:23 round), and whether the main floor's hallway has a stair-shaped hole
+over the basement flight (needs someone walking it).
 Hosting on Linux failed ("Failed to create ENet host on port 27007") when
 another program held the port (a dedicated server on the same computer):
 a host now takes the first free port from 27050, logs why, and its LAN
