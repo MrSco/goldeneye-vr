@@ -325,7 +325,7 @@ struct SettingsView: View {
             } header: {
                 Text("Look")
             } footer: {
-                Text("Black or Gradient behind Bond's Watch. Game watch puts every page on the green screen of GoldenEye's own watch, with the guns and controllers as holograms. Font: the watch's own crisp letters, or the game's, as your game draws them now (the N64's, the HD pack's or the XBLA release's); a game sends its letters once you pick Game, and the watch keeps the last ones.")
+                Text("Game watch (the default) puts every page on the green screen of GoldenEye's own watch, with the guns and controllers as holograms; Black or Gradient go behind Bond's Watch. Font: the game's letters (the default), or the watch's own crisp ones; the game's are as your game draws them now (the N64's, the HD pack's or the XBLA release's); a game sends them once it talks to the watch, and the watch keeps the last ones.")
             }
             Section {
                 ForEach(settings.order) { page in
@@ -363,7 +363,7 @@ struct SettingsView: View {
             } header: {
                 Text("Workout")
             } footer: {
-                Text("A game starts a Fitness Gaming workout: the app stays up, your heart rate is measured, and the iPhone app relays a Quest or a PC to the watch with the phone locked. It ends by itself 5 minutes after the game closes, or 10 at its menus or paused; the watch taps a minute before, and Keep going holds it. Fitness saves it to your last play.")
+                Text("Off by default; the Heart page starts one by hand. On: a game starts a Fitness Gaming workout: the app stays up, your heart rate is measured, and the iPhone app relays a Quest or a PC to the watch with the phone locked. It ends by itself 5 minutes after the game closes, or 10 at its menus or paused; the watch taps a minute before, and Keep going holds it. Fitness saves it to your last play.")
             }
             Section {
                 Toggle("Pause music", isOn: $settings.pauseMusic)

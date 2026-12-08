@@ -592,8 +592,11 @@ final class WatchSettings: ObservableObject {
         let s = Self.store
         s.register(defaults: ["pageOrder": Page.allCases.map(\.rawValue).joined(separator: ","), "pagesOff": "",
                               "fitPages": true, "tapHit": true, "tapLowHealth": true, "tapKill": true,
-                              "tapDeath": true, "autoWorkout": true, "demoData": false,
-                              "pauseMusic": false, "musicMuted": false, "gameFont": false])
+                              "tapDeath": true, "autoWorkout": false, "demoData": true,
+                              "pauseMusic": false, "musicMuted": false, "gameFont": true,
+                              // owner 2026-12-08: out of the box the game's look (green, its
+                              // letters) and the demo, and no workout unless asked for
+                              "faceBackground": FaceBackground.gameWatch.rawValue])
         pageOrder = s.string(forKey: "pageOrder") ?? ""
         pagesOff = s.string(forKey: "pagesOff") ?? ""
         fitPages = s.bool(forKey: "fitPages")
@@ -607,7 +610,7 @@ final class WatchSettings: ObservableObject {
         musicMuted = s.bool(forKey: "musicMuted")
         gameFont = s.bool(forKey: "gameFont")
         face = s.dictionary(forKey: "face") as? [String: String] ?? [:]
-        faceBackground = s.string(forKey: "faceBackground").flatMap(FaceBackground.init(rawValue:)) ?? .black
+        faceBackground = s.string(forKey: "faceBackground").flatMap(FaceBackground.init(rawValue:)) ?? .gameWatch
         BondPalette.gameWatch = faceBackground == .gameWatch   // didSet doesn't run in init
     }
 

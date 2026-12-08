@@ -304,8 +304,10 @@ press opens Settings.
   middle of the face pauses and unpauses (owner, 2026-12-06: the Weapon page
   is a swipe away). Always On dims it and drops
   the seconds; the weapon line stays, dimmed. A swipe past the first or last
-  page bounces over that page's own background. The background is plain black by default, or the first
-  design's dark green gradient (Settings, Background).
+  page bounces over that page's own background. The background is the game
+  watch's green by default (owner 2026-12-08), or plain black, or the first
+  design's dark green gradient (Settings, Background). Font: Game is the
+  default too; until a game has sent its letters the watch's own show.
 
   watchOS's own clock is hidden on this page, since the face shows the time
   itself. No public API hides it: an invisible `VideoPlayer` does in a bare
@@ -421,7 +423,7 @@ the pages' lettering (its lower case small capitals, as the game's objectives
 and briefing are); Zurich the scoreboard's names. The seven-segment digits
 stay; the complications keep the system font (another process).
 
-**Demo data** (Settings, off unless picked; owner 2026-12-06): with no game
+**Demo data** (Settings, on by default since 2026-12-08; owner 2026-12-06): with no game
 in a level the pages show a made-up mission in Dam instead of standing
 empty (DemoData.swift): the PP7 in hand, an inventory, objectives, a
 briefing that says it is the demo. Bond's Watch stays the watch (the time,
@@ -450,8 +452,9 @@ a game.
 the other taps. A tap costs far less battery than the screen and the heart
 rate sensor; each kind can be turned off.
 
-**Workout:** when a game starts and the app is in front, a Fitness Gaming
-workout starts (Settings: Workout with a game). It keeps the app up with the
+**Workout:** with Settings > Workout with a game on (off by default, owner
+2026-12-08: a game must not take the watch over unasked), a Fitness Gaming
+workout starts when a game starts and the app is in front. It keeps the app up with the
 wrist down, measures the heart rate (sent to the game:
 `gevrCompanionHeartRate`, unused there so far), saves to Fitness, and is
 mirrored to the iPhone. The Action Button and the Heart page start one by
