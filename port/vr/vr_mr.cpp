@@ -50,6 +50,7 @@
 /* Headset & game state queries */
 extern "C" {
 extern int vr_passthrough_supported(void);
+extern int vr_fb_passthrough_live(void); /* vr_openxr.cpp: Meta's layer, live */
 extern int vr_headset_class(void); /* gevr_settings.h: GEVR_HMD_* */
 extern int gevrVrGripPosePlay(int hand, float pos[3], float quat[4]);
 extern int g_gevrStereo;
@@ -246,7 +247,8 @@ extern "C" int vr_mr_backend(void) {
 #if defined(GEVR_VISIONOS)
     return GEVR_MR_BACKEND_VISIONOS;
 #else
-    if (vr_passthrough_supported()) {
+    /* Meta's layer itself: vr_passthrough_supported asks this function back */
+    if (vr_fb_passthrough_live()) {
         return GEVR_MR_BACKEND_FB_PASSTHROUGH;
     }
     if (s_alphaBlendSupported) {

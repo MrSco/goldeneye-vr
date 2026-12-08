@@ -481,6 +481,7 @@ int vr_get_internal_render_width(void) { return g_internalRenderWidth; }
 int vr_get_internal_render_height(void) { return g_internalRenderHeight; }
 void vr_align_with_game_angle(float target_game_angle) { (void)target_game_angle; }
 int vr_passthrough_supported(void) { return 0; }
+int vr_fb_passthrough_live(void) { return 0; }   /* vr_mr_backend's question (vr_openxr.cpp) */
 /* Mixed reality: port/vr/vr_mr.cpp itself, without its GL (a flat screen's spectator
  * watches the Diorama too, docs/spectator.md) */
 int vr_eye_msaa_supported(void) { return 0; }   /* the settings table's anti-aliasing row (gevr_settings.c) */

@@ -3333,8 +3333,16 @@ float VrScreenCurve    = 0.0f;  // 0 flat quad .. 1 a cylinder centred on the vi
 int   VrScreenPassthrough = 0;  // 1 = room passthrough feed behind the 2D screen, 0 = black void
 float VrScreenHeight   = 0.0f;  // metres above (+) or below eye level when (re)centred
 
+/* Meta's passthrough layer (XR_FB_passthrough), live. vr_mr_backend asks this,
+ * never vr_passthrough_supported: that asks vr_mr_backend back, and the two
+ * called each other until the stack ran out on every runtime without Meta's
+ * layer (report ce009aee: the Frame APK on a Quest 3S; SteamVR on PC). */
+extern "C" int vr_fb_passthrough_live(void) {
+    return g_passthroughSupported && g_passthroughLayer != XR_NULL_HANDLE ? 1 : 0;
+}
+
 extern "C" int vr_passthrough_supported(void) {
-    if (g_passthroughSupported && g_passthroughLayer != XR_NULL_HANDLE) return 1;
+    if (vr_fb_passthrough_live()) return 1;
     return vr_mr_backend() == GEVR_MR_BACKEND_ALPHA_BLEND ? 1 : 0;
 }
 

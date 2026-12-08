@@ -23,7 +23,24 @@ int VrLeftHandedMode    = 0;
 int VrThirdPerson       = 0;
 int VrScreenPassthrough = 1;
 
-int vr_passthrough_supported(void) { return s_passthrough; }
+/* vr_openxr.cpp: Meta's passthrough layer, live */
+int vr_fb_passthrough_live(void) { return s_passthrough; }
+/* vr_openxr.cpp's vr_passthrough_supported as it is: Meta's layer, else whether
+ * vr_mr_backend chose alpha blend. vr_mr_backend asking it back recursed until the
+ * stack ran out on every headset without Meta's layer (report ce009aee, Quest 3S
+ * on the Frame APK; PC VR on SteamVR): the depth check names that instead. */
+int vr_mr_backend(void);
+int vr_passthrough_supported(void) {
+    static int depth;
+    if (depth > 0) {
+        std::fprintf(stderr, "FAIL: vr_mr_backend asks vr_passthrough_supported, which asks vr_mr_backend\n");
+        std::exit(1);
+    }
+    depth++;
+    const int ok = vr_fb_passthrough_live() || vr_mr_backend() == GEVR_MR_BACKEND_ALPHA_BLEND;
+    depth--;
+    return ok;
+}
 static int s_vrReady = 1;   /* vr_openxr.cpp: a headset session */
 int gevrVrReady(void) { return s_vrReady; }
 /* gevr_house_level.c: a "Your House" Horde round is loaded (test_house_round) */
@@ -74,7 +91,14 @@ static void test_gating_and_backends() {
     s_hmdClass = GEVR_HMD_PC;
     vr_mr_set_alpha_blend_supported(1);
     check(vr_mr_backend() == GEVR_MR_BACKEND_ALPHA_BLEND, "ALPHA_BLEND backend detected when runtime supports it");
+    check(vr_passthrough_supported() == 1, "alpha blend counts as passthrough (the Passthrough row)");
     check(vr_mr_supported() == 1, "Diorama works on PCVR headsets too");
+
+    /* SteamVR on a Lighthouse headset: neither (reports #70/#71's runtime) */
+    vr_mr_set_alpha_blend_supported(0);
+    check(vr_mr_backend() == GEVR_MR_BACKEND_NONE, "no passthrough at all: no backend");
+    check(vr_passthrough_supported() == 0, "no passthrough at all: the Passthrough row is blocked");
+    vr_mr_set_alpha_blend_supported(1);
 
     /* Optional passthrough toggle: off -> black void, on -> room passthrough */
     VrPlayMode = 1;
