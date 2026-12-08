@@ -33,6 +33,8 @@ extern "C" void sysLogPrintf(int level, const char *fmt, ...);
 #define GEVR_COMPANION_PORT_TEXT "27009"   /* gevr_companion.c's GEVR_COMPANION_PORT */
 #define WATCH_STATE_EVERY 0.2              /* five states a second; an event goes at once */
 #define WATCH_INFLIGHT_MAX 2
+#define WATCH_SIDE_INFLIGHT 2              /* side packets on their way at once (watchSidePump) */
+#define WATCH_SIDE_QUEUE_MAX 64
 
 @interface GEVRWatchLink : NSObject <WCSessionDelegate, HKWorkoutSessionDelegate>
 @end
@@ -47,7 +49,9 @@ static CFAbsoluteTime s_gameHeardAt;
 static CFAbsoluteTime s_phonePlayingAt;   /* this phone's game last posted a state from a level */
 static CFAbsoluteTime s_answeredGameAt;
 static NSData *s_fromWatch;               /* the watch's newest packet */
-static int s_inflight;
+static int s_inflight;                    /* states on their way */
+static int s_sideInflight;                /* side packets on their way */
+static NSMutableArray<NSData *> *s_sideQueue;
 static CFAbsoluteTime s_sentAt;
 static uint16_t s_lastHits, s_lastKills, s_lastDeaths;
 static uint8_t s_lastMode = 0xff;
@@ -131,29 +135,83 @@ static void watchTellError(NSError *error)
     sysLogPrintf(0, "watch: a send failed: %s (%ld)", error.localizedDescription.UTF8String, (long)error.code);
 }
 
-static void watchSend(NSData *packet, BOOL force)
-{
-    WCSession *session = WCSession.defaultSession;
+static void watchSidePump(void);
 
-    watchTellReach(session);
-    if (session.activationState != WCSessionActivationStateActivated || !session.reachable)
-        return;
-    if (!force && s_inflight >= WATCH_INFLIGHT_MAX)
-        return;   /* the watch is behind: this one is stale before it lands */
-    s_inflight++;
+/* one message to the watch; side packets count apart from the states */
+static void watchMessage(WCSession *session, NSData *packet, BOOL side)
+{
+    int *inflight = side ? &s_sideInflight : &s_inflight;
+
+    (*inflight)++;
     [session sendMessageData:packet
         replyHandler:^(NSData *reply) {
             dispatch_async(s_queue, ^{
-                s_inflight = s_inflight > 0 ? s_inflight - 1 : 0;
+                *inflight = *inflight > 0 ? *inflight - 1 : 0;
                 fromWatch(reply);
+                if (side)
+                    watchSidePump();
             });
         }
         errorHandler:^(NSError *error) {
             dispatch_async(s_queue, ^{
-                s_inflight = s_inflight > 0 ? s_inflight - 1 : 0;
+                *inflight = *inflight > 0 ? *inflight - 1 : 0;
                 watchTellError(error);
+                if (side)
+                    watchSidePump();
             });
         }];
+}
+
+static BOOL watchReachable(WCSession *session)
+{
+    watchTellReach(session);
+    return session.activationState == WCSessionActivationStateActivated && session.reachable;
+}
+
+/* a state: dropped while the watch is behind (the next is newer); an event's goes all the same */
+static void watchSend(NSData *packet, BOOL force)
+{
+    WCSession *session = WCSession.defaultSession;
+
+    if (!watchReachable(session))
+        return;
+    if (!force && s_inflight >= WATCH_INFLIGHT_MAX)
+        return;   /* the watch is behind: this one is stale before it lands */
+    watchMessage(session, packet, NO);
+}
+
+/* The side packets (a model's or a font's parts, the lists) wait their turn,
+ * WATCH_SIDE_INFLIGHT at a time. All at once, a 46 KB model's 8 parts held
+ * the link for seconds: the states behind them were dropped, the watch heard
+ * nothing for 3 s and left the game (owner 2026-12-08: the face's clock
+ * flipped to the time of day; "Transfer timed out"). */
+static void watchSidePump(void)
+{
+    WCSession *session = WCSession.defaultSession;
+
+    if (!watchReachable(session))
+    {
+        [s_sideQueue removeAllObjects];   /* the watch asks again when it is back */
+        return;
+    }
+    while (s_sideInflight < WATCH_SIDE_INFLIGHT && s_sideQueue.count > 0)
+    {
+        NSData *next = s_sideQueue.firstObject;
+        [s_sideQueue removeObjectAtIndex:0];
+        watchMessage(session, next, YES);
+    }
+}
+
+static void watchSendSide(NSData *packet)
+{
+    if (s_sideQueue == nil)
+        s_sideQueue = [NSMutableArray array];
+    if ([s_sideQueue containsObject:packet])
+        return;   /* asked again before it went: once is enough */
+    if (s_sideQueue.count >= WATCH_SIDE_QUEUE_MAX)
+        [s_sideQueue removeObjectAtIndex:0];
+    [s_sideQueue addObject:packet];
+    watchSidePump();
 }
 
 /* a state packet: at five a second, but at once when something happened */
@@ -239,7 +297,7 @@ static void watchPacket(NSData *packet)
         watchMusicPart(packet);
     else if (h->kind == GEVR_COMP_OBJECTIVES || h->kind == GEVR_COMP_INVENTORY || h->kind == GEVR_COMP_BRIEFING ||
              h->kind == GEVR_COMP_MODEL || h->kind == GEVR_COMP_SCORES)
-        watchSend(packet, YES);   /* sent when they change (and now and then again): each goes */
+        watchSendSide(packet);   /* sent when they change (and now and then again): each goes, in turn */
 }
 
 static void refreshCanPost(void)

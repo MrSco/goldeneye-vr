@@ -58,8 +58,12 @@ final class CompanionLink: NSObject, ObservableObject {
     /// outside a game: the theme played by hand (the speaker on Bond's Watch)
     @Published private(set) var musicByHand = false
 
-    /// a game that has said nothing for 3 s is gone (the phone locked, the game quit)
-    var connected: Bool { Date().timeIntervalSince(lastHeard) < 3 }
+    /// a game that has said nothing for 6 s is gone (the phone locked, the game quit; one at
+    /// its menus or quitting a level says so). 3 s was too short for the link: a model's
+    /// parts on their way held the states back, and the face left the game (2026-12-08)
+    var connected: Bool { Date().timeIntervalSince(lastHeard) < 6 }
+    /// so long without a word that the next game may be another (its letters others)
+    private var longGone: Bool { Date().timeIntervalSince(lastHeard) > 30 }
     /// the pages have a mission to show: a game's, or the demo's
     var inGame: Bool { demo || (connected && state.mode.inGame) }
     /// a real game in a level: what reaches a game, the workout and the complications
@@ -156,6 +160,7 @@ final class CompanionLink: NSObject, ObservableObject {
         var entry = modelParts[item] ?? (hash, parts, [:])
         if entry.hash != hash || entry.parts != parts { entry = (hash, parts, [:]) }   // a newer capture
         entry.got[part] = data
+        if modelAsked == item { modelAskedAt = Date() }   // on its way: no new ask while its parts come
         guard entry.got.count == parts else { modelParts[item] = entry; return }
         modelParts[item] = nil
         let whole = (0..<parts).reduce(into: Data()) { $0.append(entry.got[$1] ?? Data()) }
@@ -213,7 +218,8 @@ final class CompanionLink: NSObject, ObservableObject {
             missionEnded(state)
             state = .idle   // the game stopped talking: back to the watch face's own arcs
         }
-        if !connected && (!fontsCame.isEmpty || !asks.isEmpty) {   // the next game's letters may be others
+        if longGone && (!fontsCame.isEmpty || !asks.isEmpty) {   // the next game's letters may be others
+            // (not after a few quiet seconds: the fonts came again and again, and held the link)
             fontsCame = []
             asks = [:]
         }
