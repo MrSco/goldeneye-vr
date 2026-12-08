@@ -410,6 +410,15 @@ pause window's Match tab, the ON/OFF value makes it a toggle by itself.
   inside one instead.
 - **8 alive at most.** This is checked with Horde's can-spawn test, not counted
   as a failed spawn.
+- **The last resort** (owner 2026-12-08: no guard all wave). The player's rooms can
+  join the rest only through unscanned space, with every way into them within the
+  spawn's 2.5 m of him (a window's climb-in spot under the headset) or none open.
+  After 5 s with no way in passing, a guard comes in on the spot of the player's walk,
+  way in or plain floor, farthest from every player: unseen first, never within
+  1.2 m (`horde_rules.h` `hordeLastResortPick`). A guard off stage whose ways in to
+  Bond are all ruled out comes in the same way. Log: `horde: no way in passes: the
+  last resort, pad P, D m from the nearest player`. Test:
+  `port/tests/test_house_horde_cut_off.py` (Bond on the fixture bedroom's breach pad).
 - **Sight decides.** The house rooms are always drawn, so the game's own
   off-screen test would see through walls. In the house, spawns pass flag 0x10, and
   Horde's own line-of-sight test decides instead.

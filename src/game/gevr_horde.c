@@ -1277,12 +1277,34 @@ static void hordePadUsed(s32 pad)
 }
 
 static s32 hordeSpawnFrom(const s32 *spawn,s32 count);
+static s32 hordeSpawnAt(s32 at);
+static s32 hordeHouseLastResort(PropRecord *bond,s32 boss,f32 *nearest);
 static s32 hordeSpawn(void)
 {
     s_why_free=chrGetNumFree();
-    if (!s_spawn_count || s_why_free<4 || !s_state.next_id) return FALSE;
+    if ((!s_spawn_count && !(s_house && s_pad_count)) || s_why_free<4 || !s_state.next_id) return FALSE;
     s_why_near=s_why_seen=s_why_cut=s_why_refused=0;
-    return hordeSpawnFrom(s_spawn,s_spawn_count) || (s_spawn_in_count && hordeSpawnFrom(s_spawn_in,s_spawn_in_count));
+    if ((s_spawn_count && hordeSpawnFrom(s_spawn,s_spawn_count))
+        || (s_spawn_in_count && hordeSpawnFrom(s_spawn_in,s_spawn_in_count))) return TRUE;
+    /* the house, 5 s with no way in passing: the player's walk's farthest spot from every
+     * player (horde_rules.h hordeLastResortPick; owner 2026-12-08: no guard all wave, every
+     * way into his rooms within 2.5 m of where he stood) */
+    if (s_house && s_spawn_failures>=10) {
+        const s32 boss=hordeEnemyKind(s_state.wave,s_state.next_id,hordeWaveSpawned(&s_state),
+            s_state.players?s_state.players:1)==HORDE_ENEMY_BOSS;
+        f32 nearest=0.0f;
+        const s32 at=hordeHouseLastResort(NULL,boss,&nearest);
+        if (at>=0) {
+            const s32 got=hordeSpawnAt(at);
+            if (got>0) {
+                sysLogPrintf(LOG_NOTE,"horde: no way in passes: the last resort, pad %d, %.1f m from the nearest player",
+                    at,nearest*0.01f);
+                return TRUE;
+            }
+            if (!got) s_why_refused++;
+        }
+    }
+    return FALSE;
 }
 
 static s32 hordeSpawnFrom(const s32 *spawn,s32 count)
@@ -1344,51 +1366,61 @@ static s32 hordeSpawnFrom(const s32 *spawn,s32 count)
         }
         if (safe && !reachable) s_why_cut++;
         if (!safe || !reachable) continue;
-        AIRecord *ai=ailistFindById(GAILIST_GEVR_HORDE_CHASE);
-        if (!ai) return FALSE;
-        unsigned players=s_state.players?s_state.players:1;
-        unsigned kind=hordeEnemyKind(s_state.wave,s_state.next_id,hordeWaveSpawned(&s_state),players);
-        s32 body=kind==HORDE_ENEMY_ARMORED?BODY_Janus_Marine:kind==HORDE_ENEMY_JANUS?BODY_Janus_Special_Forces
-            :kind==HORDE_ENEMY_SWARM?BODY_Oddjob
-            :kind==HORDE_ENEMY_BOSS?s_boss_bodies[s_state.next_id%(sizeof(s_boss_bodies)/sizeof(s_boss_bodies[0]))]
-            :s_body;
-        /* the house's rooms are all drawn (bg.c), so the game's own off-screen test
-         * sees through its walls: there, the line of sight above is the test (0x10) */
-        PropRecord *prop=chrSpawnAtCoord(body,-1,&pad->pos,pad->stan,
-            atan2f(pad->look.x,pad->look.z),ai,s_house?0x10:0);
-        if (!prop || !prop->chr) { s_why_refused++; continue; }
-        ChrRecord *chr=prop->chr;
-        /* Horde has no script character references. Keep a bounded unique
-         * script ID while the full run/generation identity travels separately. */
-        chr->chrnum=1000+(chr-g_ChrSlots);
-        static const s32 tier_weapons[6]={ITEM_TT33,ITEM_SKORPION,ITEM_MP5K,ITEM_AK47,ITEM_M16,ITEM_FNP90};
-        static const s32 tier_models[6]={PROP_CHRTT33,PROP_CHRSKORPION,PROP_CHRMP5K,PROP_CHRKALASH,PROP_CHRM16,PROP_CHRFNP90};
-        unsigned tier=hordeEnemyWeaponTier(s_state.wave,s_state.next_id);
-        if (kind==HORDE_ENEMY_ARMORED || kind==HORDE_ENEMY_JANUS) tier=tier<5?tier+1:5;
-        if (kind==HORDE_ENEMY_BOSS) tier=4+(s_state.next_id&1);   /* AR33 / RC-P90 */
-        if (kind==HORDE_ENEMY_SWARM) tier=0;                      /* a pistol each */
-        s32 weapon=tier_weapons[tier%6], model=tier_models[tier%6];
-        if (kind==HORDE_ENEMY_BOSS && body==BODY_Xenia) {weapon=ITEM_GRENADELAUNCH;model=PROP_CHRGRENADELAUNCH;}
-        /* Ammo crates are separate from guns; keep wave weapons out of the economy. */
-        if (!chrGiveWeapon(chr,model,weapon,PROPFLAG_AIUNDROPPABLE)) {
-            chr->hidden|=CHRHIDDEN_REMOVE;return FALSE;
-        }
-        f32 base_dmg=chr->maxdamage>0.0f?chr->maxdamage:4.0f;
-        chr->maxdamage=base_dmg*((f32)hordeEnemyHealthPercent(s_state.wave)*0.01f)
-            *((f32)hordeEnemyKindHealthPercent(kind,players)*0.01f);
-        chr->alertness=255;chr->grenadeprob=0;chr->aireturnlist=GAILIST_GEVR_HORDE_CHASE;
-        gevrHordeSetGuardId(chr,s_state.next_id++);
-        gevrHordeDecorateGuard(chr,body);
-        if (!s_state.next_id || s_state.next_id==GEVR_ALLY_HORDE_ID) s_state.next_id=1;
-        gevrCoopChrSpawned(chr,ai,0); /* announce only the fully configured guard */
-        if (s_house) { gevrHouseGuardCameIn(order[n]); hordePadUsed(order[n]); }
-        /* alive counts him once hordeSpawned runs */
-        sysLogPrintf(LOG_NOTE,"horde: wave %u guard at pad %d (room %d), %u alive%s",
-            s_state.wave,order[n],pad->stan?(s32)pad->stan->room:-1,s_state.alive+1,
-            kind==HORDE_ENEMY_BOSS?", a boss":"");
-        return TRUE;
+        const s32 got=hordeSpawnAt(order[n]);
+        if (got<0) return FALSE;
+        if (got>0) return TRUE;
+        s_why_refused++;
     }
     return FALSE;
+}
+
+/* a guard of this wave on this pad: 1 spawned, 0 refused (the pad is taken), -1 none can be */
+static s32 hordeSpawnAt(s32 at)
+{
+    PadRecord *pad=&g_CurrentSetup.pads[at];
+    AIRecord *ai=ailistFindById(GAILIST_GEVR_HORDE_CHASE);
+    if (!ai) return -1;
+    unsigned players=s_state.players?s_state.players:1;
+    unsigned kind=hordeEnemyKind(s_state.wave,s_state.next_id,hordeWaveSpawned(&s_state),players);
+    s32 body=kind==HORDE_ENEMY_ARMORED?BODY_Janus_Marine:kind==HORDE_ENEMY_JANUS?BODY_Janus_Special_Forces
+        :kind==HORDE_ENEMY_SWARM?BODY_Oddjob
+        :kind==HORDE_ENEMY_BOSS?s_boss_bodies[s_state.next_id%(sizeof(s_boss_bodies)/sizeof(s_boss_bodies[0]))]
+        :s_body;
+    /* the house's rooms are all drawn (bg.c), so the game's own off-screen test
+     * sees through its walls: there, the line of sight above is the test (0x10) */
+    PropRecord *prop=chrSpawnAtCoord(body,-1,&pad->pos,pad->stan,
+        atan2f(pad->look.x,pad->look.z),ai,s_house?0x10:0);
+    if (!prop || !prop->chr) return 0;
+    ChrRecord *chr=prop->chr;
+    /* Horde has no script character references. Keep a bounded unique
+     * script ID while the full run/generation identity travels separately. */
+    chr->chrnum=1000+(chr-g_ChrSlots);
+    static const s32 tier_weapons[6]={ITEM_TT33,ITEM_SKORPION,ITEM_MP5K,ITEM_AK47,ITEM_M16,ITEM_FNP90};
+    static const s32 tier_models[6]={PROP_CHRTT33,PROP_CHRSKORPION,PROP_CHRMP5K,PROP_CHRKALASH,PROP_CHRM16,PROP_CHRFNP90};
+    unsigned tier=hordeEnemyWeaponTier(s_state.wave,s_state.next_id);
+    if (kind==HORDE_ENEMY_ARMORED || kind==HORDE_ENEMY_JANUS) tier=tier<5?tier+1:5;
+    if (kind==HORDE_ENEMY_BOSS) tier=4+(s_state.next_id&1);   /* AR33 / RC-P90 */
+    if (kind==HORDE_ENEMY_SWARM) tier=0;                      /* a pistol each */
+    s32 weapon=tier_weapons[tier%6], model=tier_models[tier%6];
+    if (kind==HORDE_ENEMY_BOSS && body==BODY_Xenia) {weapon=ITEM_GRENADELAUNCH;model=PROP_CHRGRENADELAUNCH;}
+    /* Ammo crates are separate from guns; keep wave weapons out of the economy. */
+    if (!chrGiveWeapon(chr,model,weapon,PROPFLAG_AIUNDROPPABLE)) {
+        chr->hidden|=CHRHIDDEN_REMOVE;return -1;
+    }
+    f32 base_dmg=chr->maxdamage>0.0f?chr->maxdamage:4.0f;
+    chr->maxdamage=base_dmg*((f32)hordeEnemyHealthPercent(s_state.wave)*0.01f)
+        *((f32)hordeEnemyKindHealthPercent(kind,players)*0.01f);
+    chr->alertness=255;chr->grenadeprob=0;chr->aireturnlist=GAILIST_GEVR_HORDE_CHASE;
+    gevrHordeSetGuardId(chr,s_state.next_id++);
+    gevrHordeDecorateGuard(chr,body);
+    if (!s_state.next_id || s_state.next_id==GEVR_ALLY_HORDE_ID) s_state.next_id=1;
+    gevrCoopChrSpawned(chr,ai,0); /* announce only the fully configured guard */
+    if (s_house) { gevrHouseGuardCameIn(at); hordePadUsed(at); }
+    /* alive counts him once hordeSpawned runs */
+    sysLogPrintf(LOG_NOTE,"horde: wave %u guard at pad %d (room %d), %u alive%s",
+        s_state.wave,at,pad->stan?(s32)pad->stan->room:-1,s_state.alive+1,
+        kind==HORDE_ENEMY_BOSS?", a boss":"");
+    return 1;
 }
 
 /* a way over the pads from one spot to another (Horde's spawn test, as GoldenEye's chase finds it) */
@@ -1424,6 +1456,50 @@ static s32 hordeHouseNear(coord3d *pos,f32 reach)
         if (dy*dy<250.0f*250.0f && dx*dx+dz*dz<reach*reach) return TRUE;
     }
     return FALSE;
+}
+
+/*
+ * The house's last resort (horde_rules.h hordeLastResortPick): of every way in and floor pad
+ * of the house, open and on a walk to a player (to bond only, when given), the one farthest
+ * from every player, none seeing it first, past arm's reach. Its pad, -1 none; nearest: its cm
+ * to the nearest player.
+ */
+static s32 hordeHouseLastResort(PropRecord *bond,s32 boss,f32 *nearest)
+{
+    static f32 cm[384];
+    static u8 seen[384];
+    static s32 pads[384];
+    s32 n=0;
+    for (s32 list=0;list<3;list++) {
+        const s32 *from=list==0?s_spawn:list==1?s_spawn_in:s_pads;
+        const s32 count=list==0?s_spawn_count:list==1?s_spawn_in_count:s_pad_count;
+        for (s32 i=0;i<count && n<384;i++) {
+            const s32 at=from[i];
+            s32 dup=FALSE, reach=FALSE;
+            for (s32 k=0;k<n && !dup;k++) dup=pads[k]==at;
+            if (dup) continue;
+            PadRecord *pad=&g_CurrentSetup.pads[at];
+            f32 closest=-1.0f;
+            pads[n]=at;cm[n]=-1.0f;seen[n]=0;
+            if (pad->stan && !gevrHouseSpawnPadShut(at) && !(boss && gevrHouseWindowPad(at))) {
+                for (s32 p=0;p<4;p++) if (netLobbySlotConnected(p) && !netPlayerIsSpectator(p)
+                    && !gevrCoopDowned(p) && g_playerPointers[p] && g_playerPointers[p]->prop) {
+                    PropRecord *them=g_playerPointers[p]->prop;
+                    f32 dx=them->pos.x-pad->pos.x,dy=them->pos.y-pad->pos.y,dz=them->pos.z-pad->pos.z;
+                    f32 d=sqrtf(dx*dx+dy*dy+dz*dz);
+                    if (closest<0.0f || d<closest) closest=d;
+                    if (!reach && them->stan && (!bond || them==bond))
+                        reach=hordeRouteBetween(&pad->pos,pad->stan,&them->pos,them->stan);
+                }
+                if (reach) {cm[n]=closest;seen[n]=(u8)hordeHouseSeen(&pad->pos,pad->stan);}
+            }
+            n++;
+        }
+    }
+    const s32 k=hordeLastResortPick(cm,seen,n);
+    if (k<0) return -1;
+    if (nearest) *nearest=cm[k];
+    return pads[k];
 }
 
 /*
@@ -1495,6 +1571,19 @@ static void hordeHouseOffstage(s32 slot,s32 ticks)
         }
     }
     s32 k=hordeOffstagePick(cm,seen,n);
+    /* every way in reaching Bond is beside a player, or his walk has none open (a room whose
+     * only way in is a breach still shut): the walk's last resort (hordeHouseLastResort) */
+    if (k<0 && n<256) {
+        const s32 at=hordeHouseLastResort(bond,s_boss[slot],NULL);
+        if (at>=0) {
+            PadRecord *pad=&g_CurrentSetup.pads[at];
+            f32 dx=pad->pos.x-chr->prop->pos.x,dy=pad->pos.y-chr->prop->pos.y,dz=pad->pos.z-chr->prop->pos.z;
+            cm[n]=sqrtf(dx*dx+dy*dy+dz*dz);
+            seen[n]=(u8)hordeHouseSeen(&pad->pos,pad->stan);
+            way[n]=at;
+            k=n++;
+        }
+    }
     if (k<0 || s_offstage[slot]<hordeOffstageTicks(cm[k])) return;
     const s32 room=chr->prop->stan->room;
     coord3d pos;

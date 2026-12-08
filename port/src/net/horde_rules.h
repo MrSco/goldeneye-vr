@@ -446,6 +446,25 @@ static inline int hordeOffstagePick(const float *cm, const unsigned char *seen, 
             best = i;
     return best;
 }
+/*
+ * Your House's last resort (owner 2026-12-08: a Horde round in the house with no guard all
+ * wave): the player's walk is a few small rooms, and every way into it can stand within the
+ * spawn's 2.5 m of him (a window's climb-in spot under the headset), or it has none open (a
+ * room whose only way in is a breach still shut). After 5 s with no way in passing, a guard
+ * comes in on whichever spot of that walk, way in or plain floor, is farthest from every
+ * player, no player seeing it first, never within arm's reach. Of the candidates, each its
+ * distance in cm to the nearest player (below 0: ruled out: shut, no way to a player).
+ * -1 none.
+ */
+#define HORDE_HOUSE_LAST_CLEAR_CM 120.0f
+static inline int hordeLastResortPick(const float *cm, const unsigned char *seen, int count) {
+    int best = -1;
+    for (int i = 0; i < count; i++)
+        if (cm[i] >= HORDE_HOUSE_LAST_CLEAR_CM
+            && (best < 0 || (seen[best] && !seen[i]) || (seen[best] == seen[i] && cm[i] > cm[best])))
+            best = i;
+    return best;
+}
 static inline void hordeStatus(const HordeState *s, char *text, unsigned size) {
     hordePlayerStatus(s, 0, text, size);
 }

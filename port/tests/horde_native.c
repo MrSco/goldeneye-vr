@@ -202,5 +202,19 @@ int main(void)
         assert(hordeOffstageTicks(1e9f)==3600);                         /* a bad distance: a minute at most */
     }
     puts("PASS: the house's off-stage way round picks the nearest open way in, at a run's time");
+    /* the house's last resort: the farthest spot from every player no player sees, never
+     * within arm's reach (owner 2026-12-08: every way in stood within 2.5 m of him) */
+    {
+        const float none[3]={-1.0f,-1.0f,-1.0f}, spots[5]={-1.0f,60.0f,300.0f,700.0f,450.0f};
+        const float reach[3]={0.0f,119.0f,121.0f};
+        const unsigned char unseen[5]={0,0,0,0,0}, far_seen[5]={0,0,0,1,0}, all_seen[5]={1,1,1,1,1};
+        assert(hordeLastResortPick(none,unseen,3)==-1 && hordeLastResortPick(spots,unseen,0)==-1);
+        assert(hordeLastResortPick(spots,unseen,5)==3);      /* the farthest */
+        assert(hordeLastResortPick(spots,far_seen,5)==4);    /* the farthest no player sees */
+        assert(hordeLastResortPick(spots,all_seen,5)==3);    /* all in sight: the farthest */
+        assert(hordeLastResortPick(reach,unseen,2)==-1);     /* within arm's reach: never */
+        assert(hordeLastResortPick(reach,unseen,3)==2);
+    }
+    puts("PASS: the house's last resort picks the farthest spot no player sees, past arm's reach");
     return 0;
 }
