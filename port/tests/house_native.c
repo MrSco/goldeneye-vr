@@ -328,6 +328,94 @@ static void test_anchor_frame(void)
     }
 }
 
+/* A scan comes at whatever angle the house stands to the play space (owner 2026-12-08: its
+ * stair joined the floors at one angle and not another). Squared, its walls lie on the axes
+ * again, and the frame the turn goes in keeps every point on the same spot of the room. */
+static void test_square(void)
+{
+    static const float turns[] = { 23.0f, -37.5f, 44.0f, 90.0f + 12.0f, 0.2f };
+    const GevrHouseFrame keep = *gevrHousePlayFrame(), play = { 40.0f, 1.0f, 0.0f, -2.0f };
+    const float lamp[3] = { 1.2f, 1.4f, 3.1f };   /* a house point, before any turn */
+    const float tri[9] = { 1.2f, 1.4f, 3.1f, 1.5f, 1.4f, 3.1f, 1.2f, 1.4f, 3.4f };   /* the lamp's top, first */
+    static const unsigned triIdx[3] = { 0, 1, 2 };
+    GevrHouse h, orig;
+    int t, i;
+    build(&orig);
+    CHECK(gevrHouseAddMesh(&orig, tri, 3, triIdx, 3) == 0);
+    CHECK(NEAR(gevrHouseSquareYaw(&orig), 0.0f));
+    CHECK(gevrHouseSquare(&orig) == 0.0f);   /* square already: left as it is */
+    for (t = 0; t < (int)(sizeof(turns) / sizeof(turns[0])); t++) {
+        float want = -turns[t], got, q0[3], q1[3], lampNow[3];
+        while (want > 45.0f) want -= 90.0f;
+        while (want <= -45.0f) want += 90.0f;
+        gevrHouseInit(&h);
+        CHECK(gevrHouseCopy(&h, &orig) == 0);
+        gevrHouseTurn(&h, turns[t]);   /* the scan, read at this angle to the play space */
+        CHECK(NEAR(h.walls[0].x1 - h.walls[0].x0, 5.0f * cosf(turns[t] * 0.017453292f)));
+        /* a box turns with the house: its centre, and its own x along the turned house's */
+        CHECK(NEAR(h.boxes[1].cx, cosf(turns[t] * 0.017453292f) * 6.5f + sinf(turns[t] * 0.017453292f) * 2.0f));
+        CHECK(NEAR(h.boxes[1].yaw, orig.boxes[1].yaw - turns[t] * 0.017453292f));
+        if (fabsf(turns[t]) <= GEVR_HOUSE_SQUARE_DEG) {
+            CHECK(gevrHouseSquare(&h) == 0.0f);
+            gevrHouseFree(&h);
+            continue;
+        }
+        CHECK(NEAR(gevrHouseSquareYaw(&h), want));
+        got = gevrHouseSquare(&h);
+        CHECK(NEAR(got, want));
+        /* squared: every wall and outline edge on an axis, the house as built (a quarter turn
+         * at most from it), the boxes turned with it */
+        for (i = 0; i < h.wallCount; i++)
+            CHECK(fabsf(h.walls[i].x1 - h.walls[i].x0) < 0.002f || fabsf(h.walls[i].z1 - h.walls[i].z0) < 0.002f);
+        for (i = 0; i < h.rooms[0].polyCount; i++) {
+            const int k = (i + 1) % h.rooms[0].polyCount;
+            CHECK(fabsf(h.rooms[0].poly[k][0] - h.rooms[0].poly[i][0]) < 0.002f
+                  || fabsf(h.rooms[0].poly[k][1] - h.rooms[0].poly[i][1]) < 0.002f);
+        }
+        if (fabsf(turns[t] + got) < 1.0f) {   /* turned straight back */
+            CHECK(NEAR(h.walls[0].x0, orig.walls[0].x0) && NEAR(h.walls[0].z1, orig.walls[0].z1));
+            CHECK(NEAR(h.boxes[1].cx, orig.boxes[1].cx) && NEAR(h.boxes[1].cz, orig.boxes[1].cz));
+            CHECK(NEAR(h.boxes[1].yaw, orig.boxes[1].yaw));
+            CHECK(NEAR(h.meshVerts[0], lamp[0]) && NEAR(h.meshVerts[2], lamp[2]));
+        }
+        /* the play space: the lamp where the scan at that angle had it */
+        gevrHouseSetPlayFrame(&play);
+        {
+            GevrHouse read;
+            gevrHouseInit(&read);
+            CHECK(gevrHouseCopy(&read, &orig) == 0);
+            gevrHouseTurn(&read, turns[t]);
+            lampNow[0] = read.meshVerts[0]; lampNow[1] = read.meshVerts[1]; lampNow[2] = read.meshVerts[2];
+            gevrHouseSetLive(&read);
+            gevrHouseScanToPlay(gevrHouseLiveFrame(), lampNow, q0);
+            gevrHouseFree(&read);
+        }
+        gevrHouseSetLiveTurned(&h, got);
+        gevrHouseScanToPlay(gevrHouseLiveFrame(), h.meshVerts, q1);
+        CHECK(NEAR(q0[0], q1[0]) && NEAR(q0[1], q1[1]) && NEAR(q0[2], q1[2]));
+        gevrHousePlayToScan(gevrHouseLiveFrame(), q0, q1);
+        CHECK(NEAR(q1[0], h.meshVerts[0]) && NEAR(q1[2], h.meshVerts[2]));
+        gevrHouseFree(&h);
+    }
+    /* a stair goes (its grid does not turn), found again from the mesh; none without one */
+    {
+        const float y[4] = { 0.5f, 0.7f, 0.9f, 1.1f };
+        gevrHouseInit(&h);
+        CHECK(gevrHouseCopy(&h, &orig) == 0);
+        CHECK(gevrHouseAddStair(&h, 0.0f, 3.0f, 0.0f, 0.0f, 2, 2, y) == 0);
+        gevrHouseTurn(&h, 20.0f);
+        CHECK(h.stairCount == 0);
+        gevrHouseFree(&h);
+        build(&h);
+        gevrHouseTurn(&h, 20.0f);
+        CHECK(gevrHouseAddStair(&h, 0.0f, 3.0f, 0.0f, 0.0f, 2, 2, y) == 0);
+        CHECK(gevrHouseSquare(&h) == 0.0f && h.stairCount == 1);   /* no mesh to find it in: kept, not squared */
+        gevrHouseFree(&h);
+    }
+    gevrHouseSetPlayFrame(&keep);
+    gevrHouseFree(&orig);
+}
+
 int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : ".";
@@ -340,6 +428,7 @@ int main(int argc, char **argv)
     test_play_space_moves();
     test_recenter_once();
     test_anchor_frame();
+    test_square();
     if (s_failed) {
         fprintf(stderr, "house: %d checks failed\n", s_failed);
         return 1;

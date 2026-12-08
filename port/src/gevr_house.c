@@ -230,6 +230,98 @@ int gevrHouseCopy(GevrHouse *dst, const GevrHouse *src)
     return 0;
 }
 
+/* ---- square with the axes (gevr_house.h) ----------------------------------- */
+
+/* a direction's offset from the nearest axis, radians in [-pi/4, pi/4) */
+static double squareResidual(double phi)
+{
+    const double q = 1.5707963267948966;
+    double r = fmod(phi, q);
+    if (r < 0.0) r += q;
+    if (r >= 0.5 * q) r -= q;
+    return r;
+}
+
+/* each wall and floor outline edge, by its length: the sums for the turn. ref NAN: of 4 phi
+ * (walls a quarter turn apart agree); else the residuals within 10 degrees of ref */
+static void squareSums(const GevrHouse *h, double ref, double *a, double *b)
+{
+    int i, k;
+    *a = *b = 0.0;
+    for (i = 0; i < h->wallCount + h->roomCount * GEVR_HOUSE_MAX_POLY; i++) {
+        double x0, z0, x1, z1, len, phi;
+        if (i < h->wallCount) {
+            const GevrHouseWall *w = &h->walls[i];
+            x0 = w->x0; z0 = w->z0; x1 = w->x1; z1 = w->z1;
+        } else {
+            const GevrHouseRoom *r = &h->rooms[(i - h->wallCount) / GEVR_HOUSE_MAX_POLY];
+            k = (i - h->wallCount) % GEVR_HOUSE_MAX_POLY;
+            if (k >= r->polyCount) continue;
+            x0 = r->poly[k][0]; z0 = r->poly[k][1];
+            x1 = r->poly[(k + 1) % r->polyCount][0]; z1 = r->poly[(k + 1) % r->polyCount][1];
+        }
+        len = sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0));
+        if (len < 0.2) continue;
+        phi = atan2(z1 - z0, x1 - x0);
+        if (ref != ref) {
+            *a += len * sin(4.0 * phi);
+            *b += len * cos(4.0 * phi);
+        } else {
+            const double r = squareResidual(phi - ref);
+            if (fabs(r) > 0.17453292519943295) continue;
+            *a += len * r;
+            *b += len;
+        }
+    }
+}
+
+float gevrHouseSquareYaw(const GevrHouse *h)
+{
+    double s, c, first, sum, weight;
+    squareSums(h, NAN, &s, &c);
+    if (s * s + c * c < 1e-6) return 0.0f;
+    first = 0.25 * atan2(s, c);
+    squareSums(h, first, &sum, &weight);
+    if (weight > 0.0) first += sum / weight;
+    return (float)(squareResidual(first) * 57.29577951308232);
+}
+
+void gevrHouseTurn(GevrHouse *h, float deg)
+{
+    /* R(deg) as gevrHouseFrameApply's: +X to (cos, 0, -sin); a box's own x (cos yaw, sin yaw)
+     * goes with it to yaw - deg */
+    const double a = deg * 0.017453292519943295;
+    const float c = (float)cos(a), s = (float)sin(a);
+    int i, k;
+#define HOUSE_TURN(px, pz) do { const float tx = (px), tz = (pz); (px) = c * tx + s * tz; (pz) = -s * tx + c * tz; } while (0)
+    for (i = 0; i < h->roomCount; i++)
+        for (k = 0; k < h->rooms[i].polyCount; k++) HOUSE_TURN(h->rooms[i].poly[k][0], h->rooms[i].poly[k][1]);
+    for (i = 0; i < h->wallCount; i++) {
+        HOUSE_TURN(h->walls[i].x0, h->walls[i].z0);
+        HOUSE_TURN(h->walls[i].x1, h->walls[i].z1);
+    }
+    for (i = 0; i < h->openingCount; i++) {
+        HOUSE_TURN(h->openings[i].x0, h->openings[i].z0);
+        HOUSE_TURN(h->openings[i].x1, h->openings[i].z1);
+    }
+    for (i = 0; i < h->boxCount; i++) {
+        HOUSE_TURN(h->boxes[i].cx, h->boxes[i].cz);
+        h->boxes[i].yaw = (float)(h->boxes[i].yaw - a);
+    }
+    for (i = 0; i < h->meshVertCount; i++) HOUSE_TURN(h->meshVerts[i * 3], h->meshVerts[i * 3 + 2]);
+#undef HOUSE_TURN
+    h->stairCount = 0;
+}
+
+float gevrHouseSquare(GevrHouse *h)
+{
+    const float deg = gevrHouseSquareYaw(h);
+    if (fabsf(deg) <= GEVR_HOUSE_SQUARE_DEG) return 0.0f;
+    if (h->stairCount > 0 && h->meshIdxCount == 0) return 0.0f;   /* its stairs could not be found again */
+    gevrHouseTurn(h, deg);
+    return deg;
+}
+
 /* ---- the text form ----------------------------------------------------------
  * gevr-house 1
  * room <floorY> <ceilY> <corners> <x> <z> ...
@@ -536,11 +628,16 @@ unsigned gevrHouseLiveRevision(void) { return s_liveRevision; }
 static GevrHouseFrame s_playFrame;
 static GevrHouseFrame s_liveFrame;
 
-void gevrHouseSetLive(const GevrHouse *h)
+void gevrHouseSetLive(const GevrHouse *h) { gevrHouseSetLiveTurned(h, 0.0f); }
+
+void gevrHouseSetLiveTurned(const GevrHouse *h, float turnDeg)
 {
     if (gevrHouseCopy(&s_live, h) == 0) {
         s_liveRevision++;
         s_liveFrame = s_playFrame;
+        /* a house point is R(-yaw)(p - origin) in the frame's play space; turned by R(turn),
+         * it is R(turn - yaw)(p - origin): the frame's yaw less the turn */
+        s_liveFrame.yaw -= turnDeg;
     }
 }
 

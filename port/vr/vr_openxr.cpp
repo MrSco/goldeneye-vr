@@ -2279,6 +2279,11 @@ static void vr_scene_extract_surfaces(XrTime time)
             LOGI("house: room %d floor %.2f m, ceiling %.2f m, %d corners, %.1f m2%s", ri, hr.floorY, hr.ceilY,
                  hr.polyCount, gevrHouseRoomArea(&s_house, ri), roomHasFloor[ri] ? "" : " (no floor found)");
         }
+        // squared with the play space's axes first: the stair grid runs along them, and the
+        // house came at another angle each launch (gevrHouseSquare); the turn goes into the
+        // live frame, so the house still sits on the room
+        const float squared = gevrHouseSquare(&s_house);
+        LOGI("house: turned %.1f deg to square with the play space's axes", squared);
         // stairs: Space Setup labels none; the mesh shows them (gevr_house_stairs.h), and the
         // house carries them to the PC build and to peers
         gevrHouseFindStairs(&s_house);
@@ -2287,7 +2292,7 @@ static void vr_scene_extract_surfaces(XrTime time)
                  s_house.stairs[si].hi, s_house.stairs[si].nx, s_house.stairs[si].nz, s_house.stairs[si].x0, s_house.stairs[si].z0);
         char desc[256];
         gevrHouseDescribe(&s_house, desc, (int)sizeof(desc));
-        gevrHouseSetLive(&s_house);
+        gevrHouseSetLiveTurned(&s_house, squared);
         vr_house_anchor_take(time);
         const int saved = gevrHouseSave(&s_house, "gevr_house.txt");
         LOGI("house: %s%s", desc, saved == 0 ? "; saved gevr_house.txt" : "; could not save gevr_house.txt");

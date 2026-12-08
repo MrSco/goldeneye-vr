@@ -131,6 +131,23 @@ int  gevrHouseStairLeaves(const GevrHouse *h, float floorY, float x, float z);
 int  gevrHouseAddMesh(GevrHouse *h, const float *xyz, int verts, const unsigned *idx, int indices);
 /* a deep copy (the mesh too): 0, or -1 out of memory (dst then empty) */
 int  gevrHouseCopy(GevrHouse *dst, const GevrHouse *src);
+/* Square with the axes. Everything built from a house walks grids on the x and z axes (the
+ * stair finder's 10 and 30 cm cells, the nav grid, the floor tiles), and a scan comes in the
+ * play space's axes, at whatever angle the house stands to them: a stair at 30 degrees to them
+ * is a ragged band of cells two wide that a walk a cell at a time could not climb, and it came
+ * out joined or not by that angle alone (owner 2026-12-08: one stair, 4 joins between the floors
+ * on one launch, 1 on the next, none in the 14:24 scan). So the house is turned to have its
+ * walls on the axes first, and the turn goes in its frame (gevrHouseSetLiveTurned).
+ * gevrHouseSquareYaw: the turn (degrees, -45..45, gevrHouseFrameApply's sense) that puts the
+ * bulk of the walls and floor outlines on the axes. gevrHouseTurn: every point p of the house
+ * to R(deg) p, its boxes' yaw with them; its stairs are dropped (a grid does not turn): find
+ * them again from the mesh. gevrHouseSquare: turns h by its square yaw when that is more than
+ * GEVR_HOUSE_SQUARE_DEG and h can lose its stairs (it has none, or a mesh to find them in);
+ * the turn made, 0 when none. */
+#define GEVR_HOUSE_SQUARE_DEG 0.5f
+float gevrHouseSquareYaw(const GevrHouse *h);
+void  gevrHouseTurn(GevrHouse *h, float deg);
+float gevrHouseSquare(GevrHouse *h);
 
 /* the text form: 0, or -1 (a read failure leaves h empty) */
 int  gevrHouseWrite(const GevrHouse *h, FILE *f);
@@ -199,6 +216,9 @@ int   gevrHouseFrameDiffers(const GevrHouseFrame *a, const GevrHouseFrame *b);
 void  gevrHouseSetPlayFrame(const GevrHouseFrame *f);
 const GevrHouseFrame *gevrHousePlayFrame(void);   /* the play space's now */
 const GevrHouseFrame *gevrHouseLiveFrame(void);   /* the play space's when the live scan came */
+/* gevrHouseSetLive for a scan turned by gevrHouseTurn(turnDeg) after it was read: its frame is
+ * the play space's then, turned the same, so the house still sits on the room */
+void  gevrHouseSetLiveTurned(const GevrHouse *h, float turnDeg);
 /* a point in the play space now, in the metres of a scan taken in `scan`'s play space;
  * and how far that scan's axes are turned from the play space's now (degrees) */
 void  gevrHousePlayToScan(const GevrHouseFrame *scan, const float play[3], float house[3]);

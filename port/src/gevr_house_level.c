@@ -89,6 +89,7 @@ static void levelForget(void)
 /* --house <file>: the PC build's scan (tests, flat play); read once */
 static GevrHouse s_file;
 static int s_hasFile;
+static float s_fileTurn;   /* degrees gevrHouseSquare turned it: its frame turns back with it */
 
 static void houseArgs(void)
 {
@@ -102,6 +103,11 @@ static void houseArgs(void)
     if (gevrHouseLoad(&s_file, path) == 0 && s_file.roomCount > 0) {
         char line[256];
         int s;
+        const float squared = gevrHouseSquare(&s_file);   /* as the headset's reader does */
+        if (squared != 0.0f) {
+            sysLogPrintf(LOG_NOTE, "house: turned %.1f deg to square with the axes", squared);
+            s_fileTurn = squared;
+        }
         gevrHouseFindStairs(&s_file);   /* a scan saved before stairs were found: its mesh's */
         for (s = 0; s < s_file.stairCount; s++)
             sysLogPrintf(LOG_NOTE, "house: stair %d from %.2f m up to %.2f m, %d x %d cells at %.2f %.2f", s,
@@ -278,6 +284,7 @@ void gevrHouseLevelPrepare(float levelScale, int bgRooms)
     else gevrHouseLevelChoose(want);
     /* the headset's scan keeps the play space it was read in; a file is taken as now's */
     s_chosenFrame = want == gevrHouseLive() ? *gevrHouseLiveFrame() : *gevrHousePlayFrame();
+    if (s_hasFile && want == &s_file) s_chosenFrame.yaw -= s_fileTurn;   /* as gevrHouseSetLiveTurned */
     levelForget();
     s_levelScale = levelScale;
     s_bgRooms = bgRooms;
