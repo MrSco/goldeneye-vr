@@ -106,10 +106,36 @@ static void fromWatch(NSData *data)
         relayAnswerGame();   /* a press goes to the LAN game now, not with the next state */
 }
 
+/* the log says when the watch app comes and goes (the session's own first
+ * word comes before the log is open), and why a send failed, once per reason */
+static void watchTellReach(WCSession *session)
+{
+    static int told = -1;
+    int reach = session.activationState == WCSessionActivationStateActivated && session.reachable;
+
+    if (reach == told)
+        return;
+    told = reach;
+    sysLogPrintf(0, "watch: the watch app is %s (session %s, paired %d, app %d)", reach ? "reachable" : "out of reach",
+                 session.activationState == WCSessionActivationStateActivated ? "active" : "not active",
+                 session.paired, session.watchAppInstalled);
+}
+
+static void watchTellError(NSError *error)
+{
+    static NSInteger told;
+
+    if (error == nil || error.code == told)
+        return;
+    told = error.code;
+    sysLogPrintf(0, "watch: a send failed: %s (%ld)", error.localizedDescription.UTF8String, (long)error.code);
+}
+
 static void watchSend(NSData *packet, BOOL force)
 {
     WCSession *session = WCSession.defaultSession;
 
+    watchTellReach(session);
     if (session.activationState != WCSessionActivationStateActivated || !session.reachable)
         return;
     if (!force && s_inflight >= WATCH_INFLIGHT_MAX)
@@ -123,8 +149,10 @@ static void watchSend(NSData *packet, BOOL force)
             });
         }
         errorHandler:^(NSError *error) {
-            (void)error;
-            dispatch_async(s_queue, ^{ s_inflight = s_inflight > 0 ? s_inflight - 1 : 0; });
+            dispatch_async(s_queue, ^{
+                s_inflight = s_inflight > 0 ? s_inflight - 1 : 0;
+                watchTellError(error);
+            });
         }];
 }
 
@@ -320,6 +348,11 @@ static void relayStart(void)
         if (session.paired && session.watchAppInstalled)
             relayStart();
     });
+}
+
+- (void)sessionReachabilityDidChange:(WCSession *)session
+{
+    dispatch_async(s_queue, ^{ watchTellReach(session); });
 }
 
 - (void)sessionDidBecomeInactive:(WCSession *)session { (void)session; }
