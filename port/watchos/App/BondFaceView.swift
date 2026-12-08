@@ -159,11 +159,21 @@ struct BondFaceView: View {
                     // to the Weapons page mid-game)
                     Button { link.pressWatchButton() } label: {
                         VStack(spacing: h * 0.012) {
-                            Text(hand.weapon.uppercased() + (ammoText(hand).isEmpty ? "" : "   " + ammoText(hand)))
-                                .font(.system(size: h * 0.05, weight: .medium, design: .monospaced))
-                                .foregroundStyle(BondPalette.lcd.opacity(0.85))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.5)
+                            // the counts either side of the game's ammo icon, as its status page has them
+                            HStack(spacing: h * 0.012) {
+                                Text(hand.weapon.uppercased())
+                                    .minimumScaleFactor(0.5)
+                                    .padding(.trailing, h * 0.02)
+                                if let m = hand.magazine { Text("\(m)") }
+                                if hand.magazine != nil || hand.spare != nil {
+                                    AmmoIcon(weapon: link.state.handItems.first ?? 0,
+                                             slash: hand.magazine != nil && hand.spare != nil, height: h * 0.055)
+                                }
+                                if let s = hand.spare { Text("\(s)") }
+                            }
+                            .font(.system(size: h * 0.05, weight: .medium, design: .monospaced))
+                            .foregroundStyle(BondPalette.lcd.opacity(0.85))
+                            .lineLimit(1)
                             // the magazine, as the game's ammo counter shows it
                             if let size = hand.magazineSize, let loaded = hand.magazine {
                                 AmmoBar(loaded: loaded, size: size,
@@ -288,13 +298,22 @@ struct BondFaceView: View {
     private func inline(_ r: ReadingInfo, label: Bool, h: CGFloat) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: h * 0.008) {
-                Image(systemName: r.symbol)
-                    .font(.system(size: h * 0.048))
-                    .foregroundStyle(r.tint)
-                Text(r.value)
-                    .font(.system(size: h * 0.062, weight: .semibold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(r.valueTint ?? .white)
+                if let weapon = r.ammoOf, let hand = link.state.hands.first,
+                   link.models[ItemModel.ammoIcon(weapon)]?.picture != nil {
+                    // the game's ammo icon between the counts, as its status page has them
+                    if let m = hand.magazine { Text("\(m)") }
+                    AmmoIcon(weapon: weapon, height: h * 0.062)
+                    if let s = hand.spare { Text("\(s)") }
+                } else {
+                    Image(systemName: r.symbol)
+                        .font(.system(size: h * 0.048))
+                        .foregroundStyle(r.tint)
+                        .onAppear { if let weapon = r.ammoOf { link.wantModel(ItemModel.ammoIcon(weapon)) } }
+                    Text(r.value)
+                }
             }
+            .font(.system(size: h * 0.062, weight: .semibold, design: .rounded).monospacedDigit())
+            .foregroundStyle(r.valueTint ?? .white)
             if label {
                 Text(r.label)
                     .font(.system(size: h * 0.034, weight: .bold, design: .monospaced))
@@ -321,6 +340,7 @@ struct BondFaceView: View {
         var symbol: String, value: String, label: String, tint: Color
         var page: Page? = nil
         var valueTint: Color? = nil     // white unless it says something (the phone off)
+        var ammoOf: Int? = nil          // the Ammo reading: the weapon whose ammo icon goes between the counts
     }
 
     /// what a reading shows now; nothing for a game's reading outside one
@@ -354,7 +374,8 @@ struct BondFaceView: View {
         case .ammo:
             let text = s.hands.first.map(ammoText) ?? ""
             return ReadingInfo(symbol: "circle.grid.cross.fill", value: text.isEmpty ? "--" : text, label: "AMMO",
-                               tint: BondPalette.armorHot, page: .weapon)
+                               tint: BondPalette.armorHot, page: .weapon,
+                               ammoOf: text.isEmpty ? nil : s.handItems.first)
         case .kills: return ReadingInfo(symbol: "scope", value: "\(s.kills)", label: "KILLS", tint: BondPalette.healthHot, page: .match)
         case .deaths: return ReadingInfo(symbol: "xmark.circle", value: "\(s.deaths)", label: "DEATHS", tint: BondPalette.health, page: .match)
         case .score:

@@ -293,7 +293,11 @@ press opens Settings.
   upside down): the watch crops and turns the picture as the rectangle's
   coordinates say (ItemModel `picture`; fast3d keeps a rectangle's
   coordinates whole, as gfx_sp_tri1 does, not halved as a triangle's), hard
-  pixels for the N64's small ones. A slash stands in until it comes.
+  pixels for the N64's small ones. A slash stands in until it comes. The
+  same icon goes between the counts wherever the watch shows them in a game
+  (owner, 2026-12-08): Bond's Watch's weapon line under the LCD, its Ammo
+  reading (the icon in place of the reading's symbol and slash; the symbol
+  and "7 / 42" until the icon has come) and the Weapons page.
 - **Weapons & gadgets** (the game watch's second page; every mode but
   spectating): each hand's weapon and its ammo as the HUD counter shows it
   (gunfire.c `generate_ammo_total_microcode`'s rules), and the magazine's bar.

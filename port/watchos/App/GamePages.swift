@@ -279,7 +279,7 @@ struct WeaponPage: View {
                             .foregroundStyle(BondPalette.lcd)
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
-                        ammo(hand, big: one)
+                        ammo(hand, item: i < link.state.handItems.count ? link.state.handItems[i] : 0, big: one)
                         if let size = hand.magazineSize, let loaded = hand.magazine {
                             AmmoBar(loaded: loaded, size: size,
                                     color: loaded == 0 ? BondPalette.health : BondPalette.lcd)
@@ -303,15 +303,19 @@ struct WeaponPage: View {
     }
 
     @ViewBuilder
-    private func ammo(_ hand: Hand, big: Bool) -> some View {
+    private func ammo(_ hand: Hand, item: Int, big: Bool) -> some View {
         let height: CGFloat = big ? 46 : 30
         if let m = hand.magazine {
             HStack(alignment: .bottom, spacing: 6) {
                 SevenSegmentText(text: String(m), color: m == 0 ? BondPalette.health : BondPalette.lcd, height: height)
                 if let s = hand.spare {
-                    Text("/ \(s)")
-                        .font(.system(size: height * 0.38, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(BondPalette.dim)
+                    // the game's ammo icon between the counts, as its status page has it
+                    HStack(alignment: .bottom, spacing: 4) {
+                        AmmoIcon(weapon: item, height: height * 0.5)
+                        Text("\(s)")
+                    }
+                    .font(.system(size: height * 0.38, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(BondPalette.dim)
                 }
             }
         } else if let s = hand.spare {
