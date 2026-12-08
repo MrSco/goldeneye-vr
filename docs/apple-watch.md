@@ -141,11 +141,14 @@ Gothic's (0) or Zurich's (1) letters '!' to '~' one at a time, each after a
 tag with its character, and hands over their widths, tops, heights and
 kerning; fast3d keeps each letter's coverage (`gevr_capture_font`) and
 gevr_companion.c `compFontBuild` traces it into a TrueType font: enlarged 4x
-(bilinear, as the screen filters it) before the cut at half cover, the
-outline's stairs straightened, the game's own advance, kerning and line
-height. The N64's letters are 8 rows; cut unenlarged, Bank Gothic's 4 lost
-its hole. Its name carries a hash of the letters (`GEVRTitle-XXXX`), so
-another art set is another font. N64 Bank Gothic draws nothing for
+(bilinear, as the screen filters it) before the cut, the outline's stairs
+straightened, the game's own advance, kerning and line height. The N64's
+letters are 8 rows; cut unenlarged, Bank Gothic's 4 lost its hole. A font
+under 16 rows cuts at 100 of 255, not half cover: its one-texel strokes
+reach 100 to 135 of the font's 238, and at half cover the slash of Bank
+Gothic's % went (a degree sign over a small o). Its name carries a hash of
+the letters and the builder's version (`GEVRTitle-XXXX`, `COMP_FONT_BUILD`),
+so another art set, or the same letters built anew, is another font. N64 Bank Gothic draws nothing for
 / = _ ` ~, and neither does its font.
 
 **Scoreboard** (`GevrCompanionScores`, `GEVR_COMP_SCORES`, 2026-12-08): a
@@ -309,7 +312,11 @@ press opens Settings.
   disc a see-through black (0xA0) over the arena's photo, each player a
   black square of 0x40 four units of the disc's 32 across round a square of
   their colour two across, you in the middle. Until then, or from an older
-  game, the watch's own rings.
+  game, the watch's own rings. The disc is a square as wide as the page (a
+  bare GeometryReader under FitHeight measured ~10 points and drew the radar
+  a dot); the N64's disc is 31 texels and keeps its stairs, as the N64's
+  icons keep hard pixels; the HD pack's is round. As in the game, no radar
+  while dead: the page says it is back on respawn.
 - **Split screen and couch co-op** (every page): the watch is player 1's:
   its arcs, weapons, score, radar and pause. Another player's own watch or
   pause doesn't reach it.
@@ -341,7 +348,9 @@ press opens Settings.
   same icon goes between the counts wherever the watch shows them in a game
   (owner, 2026-12-08): Bond's Watch's weapon line under the LCD, its Ammo
   reading (the icon in place of the reading's symbol and slash; the symbol
-  and "7 / 42" until the icon has come) and the Weapons page.
+  and "7 / 42" until the icon has come) and the Weapons page. With no counts
+  (unarmed, or the gun's icon not here yet) the Ammo reading keeps a bullet:
+  the held gun's icon or the PP7's 9 mm.
 - **Weapons & gadgets** (the game watch's second page; every mode but
   spectating): each hand's weapon and its ammo as the HUD counter shows it
   (gunfire.c `generate_ammo_total_microcode`'s rules), and the magazine's bar.
@@ -521,8 +530,10 @@ profile for each of the two new ids. Those are for the release scripts.
   portrait (four parts), and both fonts, each under its kind; the HD pack's
   pictures bigger than the N64's, Bean's Dam photo XBLA's; the fonts load in
   FreeType with every letter and digit, E F L T H D with their top-left
-  corners inked, O and 0 with holes, and the HD pack's under another name.
-  It fails with the tracer dropping each loop's first corner (E and F 0.0).
+  corners inked, O and 0 with holes, the % with its slash through its
+  middle, and the HD pack's under another name. It fails with the tracer
+  dropping each loop's first corner (E and F 0.0), and with the N64 cut at
+  half cover (the % middle 0.02).
 - port/tests/test_companion_mp.py, step 7 (2026-12-08): the scoreboard of a
   Practice match with seven bots: eight players, this one flagged once with
   the state's own numbers, best first, every row with a character and a
