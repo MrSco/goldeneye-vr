@@ -563,6 +563,8 @@ static void compName(CompBuf *b, const char *names[6])
 }
 
 /* the TrueType font from a font capture (gfx_pc.cpp's layout) and the metrics; NULL if it can't */
+enum { COMP_FONT_BUILD = 2 };   /* raised whenever the same capture builds other outlines */
+
 static uint8_t *compFontBuild(int font, const uint8_t *cap, int capSize, int *outSize)
 {
     enum { GLYPHS = 2 + 94, UPM = 2048, MAXPTS = 6000, MAXLOOPS = 64 };
@@ -602,6 +604,10 @@ static uint8_t *compFontBuild(int font, const uint8_t *cap, int capSize, int *ou
         }
         at += w * h;
     }
+    /* the name's hash: the capture's, and this builder's version, so a font built
+     * anew from the same letters (the N64's lower cut) is never taken for the copy
+     * a watch already registered under that name */
+    hash = (hash ^ COMP_FONT_BUILD) * 16777619u;
     for (int i = 0; i < capSize; i++)
         hash = (hash ^ cap[i]) * 16777619u;
     unit = (double)UPM / m->lineHeight;
