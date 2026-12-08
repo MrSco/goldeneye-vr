@@ -78,19 +78,26 @@ struct RadarPage: View {
 
     var body: some View {
         if link.inGame && link.state.radar {
-            GeometryReader { geo in
-                let size = min(geo.size.width, geo.size.height) * 0.92
-                Group {
-                    if let disc = link.pictures[GamePicture.radarDisc()] {
-                        gameRadar(disc, size: size)
-                    } else {
-                        drawnRadar(size: size)
+            // a square as wide as the page, which the page shrinks to its height (FitHeight
+            // measures a page at its ideal height: a GeometryReader alone has ~10 points,
+            // and drew the radar a dot)
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    GeometryReader { geo in
+                        let size = min(geo.size.width, geo.size.height)
+                        Group {
+                            if let disc = link.pictures[GamePicture.radarDisc()] {
+                                gameRadar(disc, size: size)
+                            } else {
+                                drawnRadar(size: size)
+                            }
+                        }
+                        .frame(width: size, height: size)
+                        .position(x: geo.size.width / 2, y: geo.size.height / 2)
                     }
                 }
-                .frame(width: size, height: size)
-                .position(x: geo.size.width / 2, y: geo.size.height / 2)
-            }
-            .onAppear { link.wantModel(GamePicture.radarDisc()) }
+                .onAppear { link.wantModel(GamePicture.radarDisc()) }
         } else {
             WaitingView(symbol: "dot.radiowaves.left.and.right",
                         text: !link.inGame ? "The radar shows the other players in a multiplayer match."
