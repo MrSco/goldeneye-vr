@@ -111,14 +111,14 @@ watch/play switches at Horde's next break, one join at a time (the PC couldn't
 rejoin), and radar floor carets in every multiplayer mode (owner request). PC
 tests pass (test_house_net_start). The owner's staircase is found now (the
 mesh's gap under the main floor bridged, the floor above the flight no landing,
-pads at each stair's top), so the basement joins the main floor. Headset round
+pads at each stair's top), so the first floor joins the second floor. Headset round
 done 2026-12-07 22:00: stair found live, shared start, PC rejoin, carets (a VR
 head held low read under its floor; carets now use the ground, 14748b12).
 House pads changed: bump the protocol at release. docs/house-mixed-reality.md.
 The owner's house Horde round of 2026-12-08 (scan pulled to the private tools repo),
 fixed, PC-tested, headset not yet: no guard came (every way in beside the player:
 a last resort, 6ffe628a; a door out and a doorway side by side cut the living room
-off, 724b12c4); guards popped in (the basement's breaches crowded out the ground
+off, 724b12c4); guards popped in (the first floor's breaches crowded out the second
 floor's, plan distance across floors: 7aed534f); the PC spectator's Diorama showed
 Facility beside the house (a844e090); the right stick closed the comfort ring with
 nothing turning (358b57d1); blood on the real walls banded with the head (the
@@ -136,13 +136,13 @@ level now, on the Quest and the PC joiner (9378750a; the owner asked). Horde's
 spawn spread test checks the least-used rule, not a share (0b34591f). Apple
 Watch: leaving the iPhone app mid-relay starts the watch's workout (333ce74a).
 PC rebuilt and the house suite passes. Headset (16:05, owner's live scan): stair
-found, 2 joins, the start reaches all 6 rooms; wave 1's 4 basement guards all
+found, 2 joins, the start reaches all 6 rooms; wave 1's 4 first-floor guards all
 climbed to Bond's room; guards seen in passthrough. Radar carets: the PC build
 predated them. The join list's WATCH tab is START's label (by design).
 Open from that round: an online round with the owner's PC joiner on this build
 (guards unseen through walls did not show solo; the spectator switch worked in
 the 09:23 round), and whether the main floor's hallway has a stair-shaped hole
-over the basement flight (needs someone walking it).
+over the flight down to the first floor (needs someone walking it).
 Hosting on Linux failed ("Failed to create ENet host on port 27007") when
 another program held the port (a dedicated server on the same computer):
 a host now takes the first free port from 27050, logs why, and its LAN

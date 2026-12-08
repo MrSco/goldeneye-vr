@@ -276,7 +276,7 @@ static void test_stairs(float clipY)
     unmake(&b);
 }
 
-/* A stair under the floor above (the owner's basement stair, 2026-12-07): the scan has that
+/* A stair under the floor above (the owner's stair to the first floor, 2026-12-07): the scan has that
  * floor's top over the flight, and the room above covers only part of it (here the bedroom
  * stops at x 4.0, the flight is x 3.5..4.5). Over the rest, the floor's surface at the upper
  * height lies in a lower room only and once passed for a landing: mixed into the stair's
@@ -366,7 +366,7 @@ static void checkJoined(const Built *b, const int *comp, const char *what)
     }
 }
 
-/* The same house scanned at any angle to the play space (owner 2026-12-08: the basement stair
+/* The same house scanned at any angle to the play space (owner 2026-12-08: the stair to the first floor
  * joined the floors on one launch and not the next, the house turned another way each time):
  * squared as the game does (gevrHouseSquare), its stair is found and its floors' pads are one
  * walk at every angle, the top's scan gap or not */

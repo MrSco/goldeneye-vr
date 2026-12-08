@@ -579,7 +579,7 @@ walks into view on the floor.
 - A room with no way in comes first, then the floor the headset stands on (the scan's
   y = 0). Each next site is the one farthest from the doors and the sites already chosen,
   at least 2.5 m from them, one a wall. Only doors and sites on its own floor count: a
-  basement's lie under the ground floor's in plan (owner's scan 2026-12-08: the basement's
+  first floor's lie under the second floor's in plan (owner's scan 2026-12-08: the first floor's
   two crowded out every ground-floor site, so the first waves blew walls a floor below the
   player and the guards seemed to pop in; `house_breach_native`, two floors).
 - A breach is an opening of a new kind (`GEVR_HOUSE_BREACH`). The tiles, pads and walk treat
@@ -685,7 +685,7 @@ glass shatter does not yet.
 - Each edge is an amber quad on the floor, pulsing, brighter nearer the feet, drawn after the
   world. No mesh, no warning.
 - On the owner's scan (ground floor): only the real small steps, and the landing's edge at
-  the top of the basement stairs.
+  the top of the stairs to the first floor.
 - `house_drop_native` (a synthetic stair of 13 treads, a stairwell, a hole, a table) and
   `test_house_drop` (the fixture with a 30 cm pit: the edge glows; no headset or the kitchen,
   nothing does).
@@ -779,7 +779,7 @@ On the owner's scan with its stairs: 43 pads, 64 links, 1 link between the floor
 - In a corridor narrower than about 0.5 m, the pads' repair links hug a wall (a pad can sit
   0.12 m from it), and a guard can stick there. This applies to any tight corridor, not only
   stairs. `GEVR_HOUSE_WALK=floors` picks the climb with the fewest links.
-- The owner's stair foot has no door in the scan, so its basement reaches the stair only
+- The owner's stair foot has no door in the scan, so its first floor reaches the stair only
   where the rooms meet.
 - Not yet checked on the headset.
 
@@ -1116,12 +1116,12 @@ joiner would pick. The joiner in the lobby and a late joiner, who watches first 
 both start in the host's room. The host sees each remote in that room. With
 `gevrHouseLevelNetStart` returning -1, three of its checks fail.
 
-**Stairs.** The owner's live scan logged no `house: stair` lines, so the basement was a
+**Stairs.** The owner's live scan logged no `house: stair` lines, so the first floor was a
 separate walk, joined to the rest only off stage, and a teammate down there could not come up.
 The headset's saved scan (`gevr_house.txt`, mesh included) showed three causes, each fixed in
 `gevr_house_stairs.c` or `gevr_house_pads.c`:
 
-1. **The mesh stops at a room's ceiling.** Between the basement's ceiling (−0.56 m) and the main
+1. **The mesh stops at a room's ceiling.** Between the first floor's ceiling (−0.56 m) and the second
    floor (0 m) the scan has nothing, so the stair's top 0.7 m is missing, and the finder's walk
    (25 cm steps) never got down. When the ordinary walk finds no way down and a lower room's
    ceiling is within 1 m of the upper floor, the finder walks again. This time it may step from
@@ -1140,7 +1140,7 @@ The headset's saved scan (`gevr_house.txt`, mesh included) showed three causes, 
    beside it, preferring one inside the flight.
 
 With the owner's scan, the stair is found (−3.34 m to 0 m), three pad links cross between the
-floors, and the basement joins the main floor (2 walks, down from 4; the other split is the
+floors, and the first floor joins the second floor (2 walks, down from 4; the other split is the
 upstairs hallway, which is not scanned).
 Tests (`house_pads_native`): the test stair with its treads cut at the living room's ceiling,
 and a stair under the bedroom's floor. Each must be found, climb evenly, and get a 0.3 m pad
@@ -1154,7 +1154,7 @@ floors`. The joiner started in the host's start room (house room 1), and the hos
 on the head. The PC left and rejoined twice (`late join: JOINED IN PROGRESS`). The radar's new
 log showed the host's feet at −83 cm: the headset sat 84 cm over the floor and the caret took the
 eye less the eye height. The carets now stand each player on its ground (`gevrRadarFeetOf`).
-Warped into the basement, the PC shows the host's dot with a caret over it.
+Warped into the first floor, the PC shows the host's dot with a caret over it.
 
 **The level through every way out** (owner, 2026-12-08: "the quest Mixed Reality view should
 see the game map level through the doors and windows and cracks/holes not nothing at all").

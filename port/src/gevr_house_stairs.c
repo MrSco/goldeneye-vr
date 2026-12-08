@@ -18,7 +18,7 @@
 #define SUB_KEEP   3        /* a stair cell needs this many of its 10 cm cells on the stair */
 /* The scan's mesh stops at a room's ceiling: between a lower room's ceiling and the floor
  * above it (the floor's own thickness) it has nothing, so a stair loses its top steps there
- * (the owner's basement stair, 2026-12-07: treads up to 0.7 m under the floor above, nothing
+ * (the owner's stair to the first floor, 2026-12-07: treads up to 0.7 m under the floor above, nothing
  * between). When the walk finds no way down a step at a time, and the lower rooms' ceiling is
  * within SLAB_MAX of the upper floor, it walks again and steps from that floor straight down
  * to a tread at the lower rooms' ceiling (a step under it at most), over a lower room, that
@@ -114,7 +114,7 @@ static int stairsWalk(StairsWalk *w, float lo, float hi, float slab, unsigned ch
         if (fabsf(y - lo) < AT_LO) {
             /* the floor under a tread (the bottom step's cells: the floor's scan or room runs
              * under it, reached from the step below) is not the lower floor's: the tread keeps
-             * it (owner 2026-12-08: the bottom row of the basement stair went to the floor, the
+             * it (owner 2026-12-08: the bottom row of the stair to the first floor went to the floor, the
              * stair began 0.6 m up and its pads never met the floor's) */
             if (mark[cell] != 3 && mark[cell] != 1) { mark[cell] = 3; height[cell] = y; reachedLo++; }
             continue;   /* the lower floor: the walk ends there */
@@ -123,7 +123,7 @@ static int stairsWalk(StairsWalk *w, float lo, float hi, float slab, unsigned ch
             /* the surface the walk comes to first over a cell (fewest steps from the top): the
              * treads, not a ledge or rail reached the long way round. A tread wins over a
              * "landing" at the upper floor's height: that is the floor above the flight, where a
-             * stair runs under it (the owner's basement stair, 2026-12-07: mixed into the
+             * stair runs under it (the owner's stair to the first floor, 2026-12-07: mixed into the
              * stair's cells, it broke the walk into pieces 0.7 m apart) */
             if (mark[cell] != 1) { mark[cell] = 1; height[cell] = y; }
         } else if (!mark[cell] && covered(hf, cell, lo) && !covered(hf, cell, hi)) {
@@ -204,7 +204,7 @@ static void stairsKeepWalks(float *y, int nx, int nz)
  * the floor above at the top, a tread the mesh missed) between treads on both sides of it, along
  * x or z: the walk's height there, interpolated from them. Unfilled, the floor above keeps its
  * floor over the hole and the next tread is a cliff under its edge (owner 2026-12-08: two cells
- * at the top of the basement stair, 0.8 m under the floor's edge, and the floors no longer
+ * at the top of the stair to the first floor, 0.8 m under the floor's edge, and the floors no longer
  * joined). Holes up to FILL_RUN cells, between treads at most FILL_RISE per cell apart (not the
  * gap between two flights of a turning stair, a storey's part apart). */
 #define FILL_RUN  2
