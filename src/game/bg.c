@@ -5106,6 +5106,7 @@ void bgDetermineVisibleRooms(void)
 #endif
     {
         extern int vr_mr_diorama_bounds(float minWorld[3], float maxWorld[3]);
+        extern int gevrDioramaRoomShown(s32 room);
         float dioMin[3], dioMax[3];
         if (vr_mr_diorama_bounds(dioMin, dioMax))
         {
@@ -5135,7 +5136,8 @@ void bgDetermineVisibleRooms(void)
             {
                 s_room_info *ri;
                 f32 rminx, rminy, rminz, rmaxx, rmaxy, rmaxz, cx, cz, dx, dz;
-                if (g_BgRoomInfo[var_s0].room_loaded_mask != 0 || g_BgRoomInfo[var_s0].room_rendered != 0)
+                if (g_BgRoomInfo[var_s0].room_loaded_mask != 0 || g_BgRoomInfo[var_s0].room_rendered != 0
+                    || !gevrDioramaRoomShown(var_s0))
                 {
                     continue;
                 }
@@ -6537,11 +6539,26 @@ next_portal:
 
 
 #ifdef GEVR
+/* A Your House round's Diorama (a spectator's table): the house alone, not the theme level its
+ * rooms were added beside (owner 2026-12-08: "it shows the facility map next to the model of my
+ * house"). Its stage, its framing and the rooms it draws. */
+extern int gevrHouseLevelUsed(void);
+extern int gevrHouseLevelIsRoom(int room);
+int gevrDioramaRoomShown(s32 room)
+{
+    return !gevrHouseLevelUsed() || gevrHouseLevelIsRoom(room);
+}
+
 int bgGetStageBoundsXZ(float *minX, float *maxX, float *minZ, float *maxZ)
 {
     s32 r;
     s32 found = 0;
     f32 loX = 1e30f, hiX = -1e30f, loZ = 1e30f, hiZ = -1e30f;
+    extern s32 gevrHouseStageBoundsXZ(f32 *minX, f32 *maxX, f32 *minZ, f32 *maxZ);
+    if (gevrHouseLevelUsed())
+    {
+        return gevrHouseStageBoundsXZ(minX, maxX, minZ, maxZ);
+    }
     if (g_MaxNumRooms <= 1)
     {
         return 0;

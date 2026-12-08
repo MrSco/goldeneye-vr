@@ -557,6 +557,33 @@ void gevrHouseMarkAt(const f32 pos[3], const f32 normal[3], f32 w, f32 h, s32 ki
                      p[0], p[1], p[2], s_decals.d[slot].n[0], s_decals.d[slot].n[1], s_decals.d[slot].n[2]);
 }
 
+/* the house's floor plan in world cm, for a Diorama table that frames the house alone
+ * (bg.c bgGetStageBoundsXZ): its rooms are stan only, with no BG bounds of their own */
+s32 gevrHouseStageBoundsXZ(f32 *minX, f32 *maxX, f32 *minZ, f32 *maxZ)
+{
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    const GevrHouse *h = gevrHouseLevelHouse();
+    f32 lo[2] = { 1e30f, 1e30f }, hi[2] = { -1e30f, -1e30f };
+    s32 r, k;
+    if (!pl || !h) return 0;
+    for (r = 0; r < h->roomCount; r++)
+        for (k = 0; k < h->rooms[r].polyCount; k++) {
+            const float p[3] = { h->rooms[r].poly[k][0], h->rooms[r].floorY, h->rooms[r].poly[k][1] };
+            float w[3];
+            gevrHouseToWorld(pl, p, w);
+            if (w[0] < lo[0]) lo[0] = w[0];
+            if (w[0] > hi[0]) hi[0] = w[0];
+            if (w[2] < lo[1]) lo[1] = w[2];
+            if (w[2] > hi[1]) hi[1] = w[2];
+        }
+    if (!(hi[0] - lo[0] >= 100.0f) || !(hi[1] - lo[1] >= 100.0f)) return 0;
+    if (minX) *minX = lo[0];
+    if (maxX) *maxX = hi[0];
+    if (minZ) *minZ = lo[1];
+    if (maxZ) *maxZ = hi[1];
+    return 1;
+}
+
 s32 gevrHouseMarkCount(void)
 {
     return gevrHouseDecalCount(&s_decals);

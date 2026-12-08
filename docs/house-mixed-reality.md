@@ -154,6 +154,10 @@ existing 25 cm grid (vr_mr.cpp).
   states), so late joiners and spectators get it.
 - **Spectators:** the spectator Diorama draws the house as simple walls and
   furniture on the table, in a browser and on flat screens.
+  The table frames the house alone: its stage is the house's floor plan
+  (`gevrHouseStageBoundsXZ`; the house rooms have no BG bounds), and no room of the theme
+  level is drawn on it (owner 2026-12-08: "it shows the facility map next to the model of my
+  house"). Log: `diorama: the stage, x .. z ..`; test: `test_house_net_start` c.
 - **Same house, two headsets:** colocation discovery and a shared anchor (Meta's
   shared spatial anchors), so both see the same scan. On Vision Pro, SharePlay or
   shared world anchors.

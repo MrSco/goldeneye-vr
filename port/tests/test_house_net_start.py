@@ -138,6 +138,20 @@ def main():
         check("c. the spectator loads with the host's start",
               bool(ls) and int(ls[-1]) == host_pad and "house: the host's start is in house room" in llog,
               f'its start {ls[-1:]}, host {host_pad}')
+        # c. its table (the Diorama's whole arena) frames the house alone, not Facility beside it
+        # (owner 2026-12-08: "it shows the facility map next to the model of my house"); the
+        # fixture house is 8 x 4 m, Facility tens of metres
+        wait(lambda: 'diorama: the stage' in late.log(), 30, all3)
+        llog = late.log()
+        stage = re.findall(r'diorama: the stage, x (-?\d+)\.\.(-?\d+) z (-?\d+)\.\.(-?\d+)', llog)
+        placed = re.search(r'house: \d+ tiles on \d+ floors added to the stan at (-?\d+) (-?\d+) (-?\d+) cm', llog)
+        framed = False
+        if stage and placed:
+            x0, x1, z0, z1 = map(int, stage[-1])
+            ox, oz = int(placed.group(1)), int(placed.group(3))
+            framed = x1 - x0 <= 1500 and z1 - z0 <= 1500 and x0 - 100 <= ox <= x1 + 100 and z0 - 100 <= oz <= z1 + 100
+        check("c. the spectator's table frames the house alone", framed,
+              f'stage {stage[-1:]}, house at {placed.group(1, 3) if placed else None}')
         # d. READY plays, WATCH watches, READY plays again (the setup break: at once)
         time.sleep(3)
         late.net('play')

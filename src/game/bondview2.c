@@ -18668,6 +18668,14 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
             extern void vr_mr_diorama_set_spectator_overview(int active);
             if (bgGetStageBoundsXZ(&sMinX, &sMaxX, &sMinZ, &sMaxZ))
             {
+                /* the stage the table frames, when it changes (a house round's: the house alone) */
+                static f32 s_stageLogged[4];
+                if (fabsf(sMinX - s_stageLogged[0]) > 20.0f || fabsf(sMaxX - s_stageLogged[1]) > 20.0f
+                    || fabsf(sMinZ - s_stageLogged[2]) > 20.0f || fabsf(sMaxZ - s_stageLogged[3]) > 20.0f)
+                {
+                    s_stageLogged[0] = sMinX; s_stageLogged[1] = sMaxX; s_stageLogged[2] = sMinZ; s_stageLogged[3] = sMaxZ;
+                    sysLogPrintf(LOG_NOTE, "diorama: the stage, x %.0f..%.0f z %.0f..%.0f", sMinX, sMaxX, sMinZ, sMaxZ);
+                }
                 vr_mr_diorama_set_stage_bounds(sMinX, sMaxX, sMinZ, sMaxZ);
             }
             vr_mr_diorama_set_spectator_overview(gevrLocalWatches());
