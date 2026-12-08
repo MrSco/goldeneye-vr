@@ -359,6 +359,39 @@ static void checkJoined(const Built *b, const int *comp, const char *what)
     }
 }
 
+/* The same house scanned at any angle to the play space (owner 2026-12-08: the basement stair
+ * joined the floors on one launch and not the next, the house turned another way each time):
+ * squared as the game does (gevrHouseSquare), its stair is found and its floors' pads are one
+ * walk at every angle, the top's scan gap or not */
+static void test_stairs_turned(void)
+{
+    static const float turns[] = { 0.0f, 10.0f, 22.5f, 30.0f, 37.0f, 45.0f, 61.0f, 80.0f, 135.0f, 200.0f };
+    int t, clip;
+    for (clip = 0; clip < 2; clip++)
+        for (t = 0; t < (int)(sizeof(turns) / sizeof(turns[0])); t++) {
+            Built b;
+            int *comp, nc, i, k, cross = 0;
+            build(&b.h, 1);
+            CHECK(addStairMeshClipped(&b.h, clip ? 2.5f : 99.0f) == 0);
+            gevrHouseTurn(&b.h, turns[t]);   /* the scan, read at this angle */
+            gevrHouseSquare(&b.h);
+            CHECK(gevrHouseFindStairs(&b.h) == 1);
+            CHECK(make(&b) == 0);
+            comp = (int *)malloc(sizeof(int) * (size_t)(b.p.count + 1));
+            nc = components(&b.p, comp);
+            for (i = 0; i < b.p.count; i++)
+                for (k = 0; k < b.p.pads[i].count; k++) cross += b.p.pads[b.p.links[b.p.pads[i].first + k]].floor != b.p.pads[i].floor;
+            if (nc != 1 || cross == 0)
+                fprintf(stderr, "  turned %.1f (treads to %s): %d pads, %d walks, %d links between the floors\n", turns[t],
+                        clip ? "2.5 m" : "the top", b.p.count, nc, cross / 2);
+            CHECK(nc == 1);
+            CHECK(cross > 0);
+            free(comp);
+            unmake(&b);
+        }
+    printf("  stairs turned: one walk at every angle\n");
+}
+
 /* a real scan: whatever its floor joins, its pads join */
 static void test_private_house(const char *path)
 {
@@ -394,6 +427,47 @@ static void test_private_house(const char *path)
     unmake(&b);
 }
 
+/* the scan read at every angle to the play space (the house turns another way each launch) and
+ * squared as the game does: a stair it has joins its floors, the floors' pads one walk */
+static void test_private_house_turned(const char *path)
+{
+    int t, bad = 0, stairs = 0, turns = 0;
+    for (t = 0; t < 360; t += 15) {
+        Built b;
+        int *comp, i, s, k, cross = 0, apart = 0;
+        gevrHouseInit(&b.h);
+        if (gevrHouseLoad(&b.h, path) != 0) { s_failed++; return; }
+        gevrHouseTurn(&b.h, (float)t + 7.0f);   /* (drops any stairs saved with it) */
+        gevrHouseSquare(&b.h);
+        gevrHouseFindStairs(&b.h);
+        if (make(&b) != 0) { s_failed++; gevrHouseFree(&b.h); continue; }
+        comp = (int *)malloc(sizeof(int) * (size_t)(b.p.count + 1));
+        components(&b.p, comp);
+        for (i = 0; i < b.p.count; i++)
+            for (k = 0; k < b.p.pads[i].count; k++) cross += b.p.pads[b.p.links[b.p.pads[i].first + k]].floor != b.p.pads[i].floor;
+        for (s = 0; s < b.h.stairCount; s++) {
+            int first = -1;
+            for (i = 0; i < b.p.count; i++) {
+                const float y = b.levels[b.p.pads[i].floor];
+                if (fabsf(y - b.h.stairs[s].lo) > 0.3f && fabsf(y - b.h.stairs[s].hi) > 0.3f) continue;
+                if (first < 0) first = comp[i];
+                apart += comp[i] != first;
+            }
+        }
+        turns++;
+        stairs += b.h.stairCount > 0;
+        if (b.h.stairCount > 0 && (cross == 0 || apart)) {
+            fprintf(stderr, "  turned %d: %d stairs, %d links between the floors, %d pads apart\n", t + 7, b.h.stairCount, cross / 2, apart);
+            bad++;
+        }
+        free(comp);
+        unmake(&b);
+    }
+    CHECK(bad == 0);
+    CHECK(stairs == 0 || stairs == turns);   /* its stair found at every angle, or at none */
+    printf("  owner turned: a stair at %d of %d angles, the floors apart at %d\n", stairs, turns, bad);
+}
+
 int main(int argc, char **argv)
 {
     test_ground_floor();
@@ -403,7 +477,9 @@ int main(int argc, char **argv)
     test_stairs(99.0f);
     test_stairs(2.5f);
     test_stair_under_floor();
+    test_stairs_turned();
     if (argc > 1) test_private_house(argv[1]);
+    if (argc > 1) test_private_house_turned(argv[1]);
     if (s_failed) {
         fprintf(stderr, "house pads: %d checks failed\n", s_failed);
         return 1;

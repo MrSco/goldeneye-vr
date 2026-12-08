@@ -13,6 +13,9 @@
 #define PADS_REACH    2.60f   /* the longest link */
 #define PADS_BODY     0.12f   /* the side lines of a link: a guard's half width */
 #define PADS_CLEAR    2       /* a floor pad is at least this many cells from a wall or furniture */
+#define PADS_CHAIN_TRIES 4    /* a cut-off group's pads its way along the tiles starts from, in turn */
+#define PADS_JOIN_ROUNDS 32   /* groups joined (or given up on) at most */
+#define PADS_CHAIN_BODY  0.0f /* ...its links' side lines: the middle only (the flight's joined tiles can be a cell wide) */
 
 void gevrHousePadsFree(GevrHousePads *p)
 {
@@ -370,19 +373,131 @@ static int padsFlatten(GevrHousePads *p, const PadsEdges *e)
 }
 
 /* the floors' tiles carry a guard's body from pad a to pad b across a floor's join */
-static int padsCrossLine(const GevrHouseTiles *floors, int floorCount, const GevrHousePad *a, const GevrHousePad *b)
+static int padsCrossLine(const GevrHouseTiles *floors, int floorCount, const GevrHousePad *a, const GevrHousePad *b,
+                         float body)
 {
     const float dx = b->x - a->x, dz = b->z - a->z, len = sqrtf(dx * dx + dz * dz);
     const float nx = len > 1e-4f ? -dz / len : 0.0f, nz = len > 1e-4f ? dx / len : 0.0f;
     int s;
     for (s = -1; s <= 1; s++) {
-        const float ox = nx * PADS_BODY * (float)s, oz = nz * PADS_BODY * (float)s;
+        const float ox = nx * body * (float)s, oz = nz * body * (float)s;
         int f = a->floor;
         const int from = padsTileFrom(&floors[f], a->tri, a->x + ox, a->z + oz);
         if (from < 0 || gevrHouseTilesWalkFloors(floors, floorCount, &f, from, a->x + ox, a->z + oz, b->x + ox, b->z + oz) < 0
             || f != b->floor) return 0;
     }
     return 1;
+}
+
+/* each pad's group: the pads the links in e join it to (a union-find's root) */
+static void padsGroups(const GevrHousePads *p, const PadsEdges *e, int *group)
+{
+    int i;
+    for (i = 0; i < p->count; i++) group[i] = i;
+    for (i = 0; i < e->count; i++) group[padsRoot(group, e->e[i][0])] = padsRoot(group, e->e[i][1]);
+    for (i = 0; i < p->count; i++) group[i] = padsRoot(group, i);
+}
+
+/* a pad (its floor's FLOOR kind) at the middle of triangle tri of floor f */
+static GevrHousePad padsAtTri(const GevrHouseTiles *floors, int f, int tri)
+{
+    const GevrHouseTri *c = &floors[f].tris[tri];
+    GevrHousePad pad;
+    memset(&pad, 0, sizeof(pad));
+    pad.x = (c->p[0][0] + c->p[1][0] + c->p[2][0]) / 3.0f;
+    pad.z = (c->p[0][2] + c->p[1][2] + c->p[2][2]) / 3.0f;
+    pad.y = gevrHouseTileY(&floors[f], tri, pad.x, pad.z);
+    pad.floor = f;
+    pad.tri = tri;
+    pad.room = c->room;
+    pad.kind = GEVR_PAD_FLOOR;
+    pad.opening = -1;
+    return pad;
+}
+
+/* Two groups of pads the links don't join, though the tiles do: a stair whose straight links
+ * clip a corner where two of its cells are more than a step apart (owner 2026-12-08, the 14:24
+ * scan), or one floor cut in pieces where no straight link fits (the basement in 7 parts the
+ * same morning). A way along the tiles from pad `from` to the nearest pad of group `want` (the
+ * fewest triangles, across the floors' joins, not through a doorway's stub), pads on it where
+ * a straight link stops reaching (each link checked across the floors' tiles, its middle
+ * line: the joined tiles of a flight can be a cell wide). 1 joined, 0 not, -1 out of memory. */
+static int padsChain(GevrHousePads *p, int *cap, const GevrHouseTiles *floors, int floorCount, int from,
+                     const int *group, int want, PadsEdges *all)
+{
+    int base[GEVR_HOUSE_MAX_ROOMS + 1], total = 0, f, i, head = 0, tail = 0, found = -1, target = -1, len = 0;
+    int *parent, *queue, *padAt, *path, cur, ok = 0, k, last;
+    for (f = 0; f < floorCount; f++) { base[f] = total; total += floors[f].count; }
+    base[floorCount] = total;
+    if (from < 0 || p->pads[from].tri < 0 || total == 0) return 0;
+    parent = (int *)malloc(sizeof(int) * (size_t)total);
+    queue = (int *)malloc(sizeof(int) * (size_t)total);
+    padAt = (int *)malloc(sizeof(int) * (size_t)total);
+    path = (int *)malloc(sizeof(int) * (size_t)total);
+    if (!parent || !queue || !padAt || !path) { free(parent); free(queue); free(padAt); free(path); return -1; }
+    for (i = 0; i < total; i++) { parent[i] = -2; padAt[i] = -1; }
+    for (i = 0; i < p->count; i++) {
+        const GevrHousePad *t = &p->pads[i];
+        if (group[i] == want && t->floor >= 0 && t->floor < floorCount && t->tri >= 0 && t->tri < floors[t->floor].count
+            && padAt[base[t->floor] + t->tri] < 0)
+            padAt[base[t->floor] + t->tri] = i;
+    }
+    {
+        const int s = base[p->pads[from].floor] + p->pads[from].tri;
+        parent[s] = -1;
+        queue[tail++] = s;
+    }
+    while (head < tail && found < 0) {
+        const int g = queue[head++];
+        int ff = 0, j;
+        while (g >= base[ff + 1]) ff++;
+        if (padAt[g] >= 0) { found = g; target = padAt[g]; break; }
+        for (j = 0; j < 3; j++) {
+            const GevrHouseTri *c = &floors[ff].tris[g - base[ff]];
+            const int nf = c->link[j] >= 0 ? ff : c->xfloor[j], nt = c->link[j] >= 0 ? c->link[j] : c->xlink[j];
+            int ng;
+            if (nt < 0 || nf < 0 || nf >= floorCount || nt >= floors[nf].count) continue;
+            if (floors[nf].tris[nt].kind != GEVR_TRI_ROOM) continue;   /* no way through a doorway's stub */
+            ng = base[nf] + nt;
+            if (parent[ng] != -2) continue;
+            parent[ng] = g;
+            queue[tail++] = ng;
+        }
+    }
+    if (found >= 0) {
+        for (i = found; i >= 0; i = parent[i]) path[len++] = i;   /* target .. start */
+        /* string-pulled from the start: a pad where the straight link stops reaching */
+        cur = from;
+        last = -1;
+        for (k = len - 2; k >= 0; k--) {
+            int ff = 0, reach;
+            GevrHousePad at;
+            const int g = path[k];
+            while (g >= base[ff + 1]) ff++;
+            at = k == 0 ? p->pads[target] : padsAtTri(floors, ff, g - base[ff]);
+            reach = padsCrossLine(floors, floorCount, &p->pads[cur], &at, PADS_CHAIN_BODY)
+                    && padsCrossLine(floors, floorCount, &at, &p->pads[cur], PADS_CHAIN_BODY);
+            if (reach && k > 0) { last = k; continue; }
+            if (reach) {   /* the target in reach */
+                if (padsEdge(all, cur, target) < 0) { ok = -1; break; }
+                ok = 1;
+                break;
+            }
+            if (last < 0) break;   /* not even the next triangle's middle */
+            {
+                int lf = 0;
+                GevrHousePad mid;
+                while (path[last] >= base[lf + 1]) lf++;
+                mid = padsAtTri(floors, lf, path[last] - base[lf]);
+                if (padsPush(p, cap, &mid) < 0 || padsEdge(all, cur, p->count - 1) < 0) { ok = -1; break; }
+                cur = p->count - 1;
+            }
+            k = last;   /* again from the new pad: the loop's k-- takes the next triangle */
+            last = -1;
+        }
+    }
+    free(parent); free(queue); free(padAt); free(path);
+    return ok;
 }
 
 static int padsFloor(GevrHousePads *p, int *cap, const GevrHouse *h, const GevrHouseTiles *t,
@@ -602,9 +717,64 @@ int gevrHousePadsBuild(GevrHousePads *p, const GevrHouse *h, const GevrHouseTile
             const GevrHousePad *a = &p->pads[i], *b = &p->pads[j];
             const float dx = b->x - a->x, dz = b->z - a->z;
             if (a->floor == b->floor || dx * dx + dz * dz > PADS_REACH * PADS_REACH) continue;
-            if (!padsCrossLine(floors, floorCount, a, b) || !padsCrossLine(floors, floorCount, b, a)) continue;
+            if (!padsCrossLine(floors, floorCount, a, b, PADS_BODY) || !padsCrossLine(floors, floorCount, b, a, PADS_BODY)) continue;
             if (padsEdge(&all, i, j) < 0) { free(all.e); gevrHousePadsFree(p); return -1; }
         }
+    /* every group of pads the tiles reach from the biggest one: joined to it along them
+     * (padsChain), from its PADS_CHAIN_TRIES pads nearest the biggest group's in turn */
+    {
+        int *group = (int *)malloc(sizeof(int) * (size_t)(p->count + 1));
+        unsigned char *failed = (unsigned char *)calloc((size_t)p->count + 1, 1);
+        const int own = p->count;   /* the floors' own pads: padsChain's go after them */
+        int round, r = 0;
+        if (!group || !failed) { free(group); free(failed); free(all.e); gevrHousePadsFree(p); return -1; }
+        for (round = 0; round < PADS_JOIN_ROUNDS && r >= 0; round++) {
+            int main = -1, mainN = 0, g = -1, gN = 0, near[PADS_CHAIN_TRIES], n = 0, m, tries;
+            float nearD[PADS_CHAIN_TRIES];
+            padsGroups(p, &all, group);
+            for (i = 0; i < own; i++) {
+                int c = 0;
+                if (group[i] != i) continue;
+                for (j = 0; j < own; j++) c += group[j] == i;
+                if (c > mainN) { main = i; mainN = c; }
+            }
+            /* the biggest other group not tried yet */
+            for (i = 0; i < own; i++) {
+                int c = 0;
+                if (group[i] != i || i == main || failed[i]) continue;
+                for (j = 0; j < own; j++) c += group[j] == i;
+                if (c > gN) { g = i; gN = c; }
+            }
+            if (main < 0 || g < 0) break;
+            for (i = 0; i < own; i++) {
+                float d = 1e30f;
+                if (group[i] != g || p->pads[i].tri < 0) continue;
+                for (j = 0; j < own; j++) {
+                    const float dx = p->pads[j].x - p->pads[i].x, dy = p->pads[j].y - p->pads[i].y, dz = p->pads[j].z - p->pads[i].z;
+                    if (group[j] == main && dx * dx + dy * dy + dz * dz < d) d = dx * dx + dy * dy + dz * dz;
+                }
+                if (n == PADS_CHAIN_TRIES && d >= nearD[n - 1]) continue;
+                m = n < PADS_CHAIN_TRIES ? n++ : n - 1;
+                while (m > 0 && nearD[m - 1] > d) { near[m] = near[m - 1]; nearD[m] = nearD[m - 1]; m--; }
+                near[m] = i;
+                nearD[m] = d;
+            }
+            for (r = 0, tries = 0; tries < n && r == 0; tries++)
+                r = padsChain(p, &cap, floors, floorCount, near[tries], group, main, &all);
+            if (r == 0) {
+                for (i = 0; i < own; i++) if (group[i] == g) failed[i] = 1;
+                failed[g] = 1;
+            }
+            if (r > 0) {   /* group[] is sized for the pads before the chain's: grown */
+                int *more = (int *)realloc(group, sizeof(int) * (size_t)(p->count + 1));
+                if (!more) { r = -1; break; }
+                group = more;
+            }
+        }
+        free(group);
+        free(failed);
+        if (r < 0) { free(all.e); gevrHousePadsFree(p); return -1; }
+    }
     if (padsFlatten(p, &all) < 0) { free(all.e); gevrHousePadsFree(p); return -1; }
     free(all.e);
     return 0;
