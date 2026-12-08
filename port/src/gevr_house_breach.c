@@ -23,6 +23,12 @@ static int breachInside(const GevrHouse *h, float floorY, float x, float z)
     return 0;
 }
 
+/* a room's floor and another height on one floor (as breachInside's rooms) */
+static int breachSameFloor(const GevrHouse *h, int room, float floorY)
+{
+    return fabsf(h->rooms[room].floorY - floorY) < 0.5f;
+}
+
 int gevrHouseBreachesForWave(unsigned wave, int count)
 {
     /* the first wave blows one already: the owner's first run saw guards "appear out of
@@ -186,7 +192,7 @@ int gevrHouseBreachSites(GevrHouse *h, int max)
 {
     BreachSite sites[GEVR_HOUSE_MAX_WALLS];
     int count = 0, added = 0, i, j;
-    float doors[GEVR_HOUSE_MAX_OPENINGS][2];
+    float doors[GEVR_HOUSE_MAX_OPENINGS][3];   /* x, z and its room's floor */
     int doorCount = 0;
     unsigned char wayIn[GEVR_HOUSE_MAX_ROOMS] = { 0 };
     if (!h || max <= 0) return 0;
@@ -211,6 +217,7 @@ int gevrHouseBreachSites(GevrHouse *h, int max)
         if (o->kind == GEVR_HOUSE_WINDOW) continue;
         doors[doorCount][0] = 0.5f * (o->x0 + o->x1);
         doors[doorCount][1] = 0.5f * (o->z0 + o->z1);
+        doors[doorCount][2] = o->room >= 0 && o->room < h->roomCount ? h->rooms[o->room].floorY : o->y0;
         doorCount++;
         if (o->room >= 0 && o->room < GEVR_HOUSE_MAX_ROOMS) wayIn[o->room] = 1;
     }
@@ -222,9 +229,12 @@ int gevrHouseBreachSites(GevrHouse *h, int max)
             float nearest = 20.0f, score;
             int clash = 0;
             if (s->taken) continue;
+            /* apart on its own floor: a site or a door on another floor lies over or under it
+             * in plan, not beside it (owner's scan 2026-12-08: the basement's two left the
+             * ground floor's none, and no breach was where he played) */
             for (j = 0; j < count; j++) {
                 float dx, dz, dd;
-                if (!sites[j].taken) continue;
+                if (!sites[j].taken || !breachSameFloor(h, s->room, h->rooms[sites[j].room].floorY)) continue;
                 dx = s->x - sites[j].x;
                 dz = s->z - sites[j].z;
                 dd = sqrtf(dx * dx + dz * dz);
@@ -236,9 +246,13 @@ int gevrHouseBreachSites(GevrHouse *h, int max)
             for (j = 0; j < doorCount; j++) {
                 const float dx = s->x - doors[j][0], dz = s->z - doors[j][1];
                 const float dd = sqrtf(dx * dx + dz * dz);
-                if (dd < nearest) nearest = dd;
+                if (breachSameFloor(h, s->room, doors[j][2]) && dd < nearest) nearest = dd;
             }
-            score = nearest + (s->room >= 0 && s->room < GEVR_HOUSE_MAX_ROOMS && !wayIn[s->room] ? 1000.0f : 0.0f);
+            /* a room with no way in first, then the floor the headset stands on (the scan's
+             * y = 0, the floor-level space): the first waves' breaches are where the player is,
+             * not a floor below (owner's scan 2026-12-08: the basement's came first) */
+            score = nearest + (s->room >= 0 && s->room < GEVR_HOUSE_MAX_ROOMS && !wayIn[s->room] ? 1000.0f : 0.0f)
+                  + (breachSameFloor(h, s->room, 0.0f) ? 500.0f : 0.0f);
             if (score > bestScore) { bestScore = score; best = i; }
         }
         if (best < 0) break;

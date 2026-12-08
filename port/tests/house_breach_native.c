@@ -84,6 +84,8 @@ int main(void)
         for (j = first; j < i; j++) {
             const GevrHouseOpening *p = &h.openings[j];
             const float dx = 0.5f * (p->x0 + p->x1) - mx, dz = 0.5f * (p->z0 + p->z1) - mz;
+            /* apart on one floor; a floor above or below may lie over it in plan */
+            if (fabsf(h.rooms[p->room].floorY - h.rooms[o->room].floorY) >= 0.5f) continue;
             CHECK(sqrtf(dx * dx + dz * dz) >= GEVR_HOUSE_BREACH_SPACING - 1e-3f);
         }
     }
@@ -170,6 +172,45 @@ int main(void)
             const int now = gevrHouseBreachesForWave(w, GEVR_HOUSE_BREACH_MAX);
             CHECK(now >= last && now <= GEVR_HOUSE_BREACH_MAX);
             last = now;
+        }
+    }
+    /* two floors, one over the other (the owner's scan 2026-12-08: a basement under the ground
+     * floor). A site or door on the other floor lies over or under one in plan, not beside it,
+     * so each floor keeps its own sites; and the floor the headset stands on (y = 0) comes first,
+     * though the basement's lie farther from its doors */
+    {
+        int under;
+        for (under = 0; under < 2; under++) {
+            GevrHouse two;
+            const float box[8] = { 0, 0, 6, 0, 6, 4, 0, 4 };
+            int r, k, onPlay = 0, below = 0;
+            gevrHouseInit(&two);
+            for (r = 0; r < 2; r++) {
+                const float fy = r == 0 ? 0.0f : -3.3f;
+                gevrHouseAddRoom(&two, fy, fy + 2.5f, box, 4);
+                for (k = 0; k < 4; k++)
+                    gevrHouseAddWall(&two, r, box[2 * k], box[2 * k + 1], box[(2 * k + 2) % 8], box[(2 * k + 3) % 8], fy, fy + 2.5f, 0);
+                /* each floor's door in the same corner of the front wall; the ground floor's
+                 * second near its back wall's middle */
+                gevrHouseAddOpening(&two, r, GEVR_HOUSE_DOOR, 0.5f, 0.0f, 1.4f, 0.0f, fy, fy + 2.0f);
+                if (r == 0) gevrHouseAddOpening(&two, r, GEVR_HOUSE_DOOR, 2.0f, 4.0f, 2.9f, 4.0f, fy, fy + 2.0f);
+                /* the second time, a basement door under the ground floor's back right corner:
+                 * no door of the ground floor's, so its right wall (farthest from its own
+                 * doors) still comes first */
+                else if (under) gevrHouseAddOpening(&two, r, GEVR_HOUSE_DOOR, 5.0f, 4.0f, 5.9f, 4.0f, fy, fy + 2.0f);
+            }
+            first = two.openingCount;
+            n = gevrHouseBreachSites(&two, GEVR_HOUSE_BREACH_MAX);
+            for (i = first; i < two.openingCount; i++) {
+                if (two.openings[i].room == 0) onPlay++;
+                else below++;
+            }
+            printf("  two floors%s: %d breaches, %d on the headset's floor, %d below\n",
+                   under ? ", a door under one" : "", n, onPlay, below);
+            CHECK(onPlay >= 2 && below >= 2);
+            CHECK(n > 0 && two.openings[first].room == 0);
+            if (under) CHECK(n > 0 && two.openings[first].x0 > 5.9f && two.openings[first].x1 > 5.9f);
+            gevrHouseFree(&two);
         }
     }
     /* no outside wall long enough: none */

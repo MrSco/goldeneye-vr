@@ -572,8 +572,12 @@ walks into view on the floor.
   - room clear of doors and windows (0.4 m each side) and of furniture standing within 1 m
     of the wall;
   - a breach's width of 1.1 m (it is 2 m high).
-- A room with no way in comes first. Each next site is the one farthest from the doors and
-  the sites already chosen, at least 2.5 m from them, one a wall.
+- A room with no way in comes first, then the floor the headset stands on (the scan's
+  y = 0). Each next site is the one farthest from the doors and the sites already chosen,
+  at least 2.5 m from them, one a wall. Only doors and sites on its own floor count: a
+  basement's lie under the ground floor's in plan (owner's scan 2026-12-08: the basement's
+  two crowded out every ground-floor site, so the first waves blew walls a floor below the
+  player and the guards seemed to pop in; `house_breach_native`, two floors).
 - A breach is an opening of a new kind (`GEVR_HOUSE_BREACH`). The tiles, pads and walk treat
   it as a door out of the scan: a stub and an entrance pad.
 - It starts shut. The see-through surfaces keep the real wall there, and Horde sends no guard

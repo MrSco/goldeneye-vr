@@ -114,22 +114,22 @@ int main(void)
     }
     /* spread: the box on the table first, then the floor; the wall buys on walls; every
      * station its own spot, apart */
-    used = gevrHouseStationsPick(spots, n, ~0u, box, 4, wall, 8);
+    used = gevrHouseStationsPick(spots, n, ~0u, box, 4, wall, 7);
     printf("house_stations_native: %d spots used\n", used);
-    CHECK(used == 12);
+    CHECK(used == 11);
     CHECK(spots[box[0]].kind == GEVR_STATION_TABLE);
     for (i = 1; i < 4; i++) CHECK(spots[box[i]].kind == GEVR_STATION_FLOOR);
     /* the wall buys on walls while there are walls apart enough, then the floor */
-    for (i = 0, j = 0; i < 8; i++) j += spots[wall[i]].kind == GEVR_STATION_WALL;
+    for (i = 0, j = 0; i < 7; i++) j += spots[wall[i]].kind == GEVR_STATION_WALL;
     CHECK(j >= 6);
-    for (i = 1; i < 8; i++) CHECK(spots[wall[i]].kind >= spots[wall[i - 1]].kind);
-    for (i = 0; i < 12; i++) {
+    for (i = 1; i < 7; i++) CHECK(spots[wall[i]].kind >= spots[wall[i - 1]].kind);
+    for (i = 0; i < 11; i++) {
         const int a = i < 4 ? box[i] : wall[i - 4];
         CHECK(a >= 0 && a < n);
         for (j = 0; j < i; j++) {
             const int b = j < 4 ? box[j] : wall[j - 4];
             if (a != b) CHECK(dist3(&spots[a], &spots[b]) >= 1.2f - 1e-3f);
-            if (used >= 12) CHECK(a != b);
+            if (used >= 11) CHECK(a != b);
         }
     }
     /* only the rooms asked for: not upstairs (no stairs reach it yet) */

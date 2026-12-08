@@ -204,7 +204,12 @@ def main():
     check('the box on the floor', bool(stations) and stations[0][2] == 'floor', str(stations[:1]))
     check('spread over both rooms', {s[3] for s in stations} == {'0', '1'})
     check('wall buys at chest height', bool(walls) and all(abs(float(s[5]) - 1.25) < 0.01 for s in walls))
-    check('each its own spot', len({s[4:7] for s in stations}) >= 10, f'{len({s[4:7] for s in stations})} spots')
+    # every spot the rooms have, each its own (a ground-floor breach under the bedroom takes
+    # a stretch of the front wall: 8 spots downstairs, 10 before it)
+    spots_used = re.findall(r'house: \d+ station spots, \d+ in the rooms the start reaches \(mask [0-9a-f]+\), (\d+) used', this_load)
+    distinct = len({s[4:7] for s in stations})
+    check('each its own spot', bool(spots_used) and distinct == int(spots_used[-1]) >= 8,
+          f'{distinct} spots, {spots_used[-1:]} used')
     check('Horde stands its markers there', 'horde: station markers placed' in this_load)
     # life-size in the house (owner 2026-12-06: "the weapon pickups are huge"), 2.5x on a level
     check("the house markers are their items' own size", 'guns x1.0, buys x1.0)' in this_load)
