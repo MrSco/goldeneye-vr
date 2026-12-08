@@ -58,6 +58,11 @@ s32 gevrHouseStationGrabbable(s32 pad,const f32 hand[3]) {(void)pad;(void)hand;r
 void gevrHouseStationCarry(s32 pad,const f32 hand[3]) {(void)pad;(void)hand;}
 void gevrHouseStationLetGo(s32 pad) {(void)pad;}
 void gevrHouseStationTestMove(void) {}
+/* a joiner takes the host's house start (gevr_horde.c hordeHostStart): no house, so no start */
+s32 gevrHouseSetupFirstPad(void) {return 0;}
+int gevrHouseLevelNetStart(void) {return -1;}
+s32 gevrHouseHeadWorld(f32 out[3]) {(void)out;return 0;}
+void gevrTeleportPlace(const coord3d *pos,StandTile *stan) {(void)pos;(void)stan;assert(0);}
 static f32 unreachable_x=-1;
 s32 gevrBotNavCanReach(StandTile *a,const coord3d *from,StandTile *b,const coord3d *to)
 {(void)a;(void)from;(void)b;return to->x!=unreachable_x;}
