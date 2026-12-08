@@ -50,6 +50,16 @@ with tempfile.TemporaryDirectory(prefix="gevr-house-") as temp:
         subprocess.run([cc, *flags, *[str(ROOT / s) for s in sources], "-lm", "-o", str(exe)], check=True)
         subprocess.run([str(exe), *args], check=True, timeout=120)
 
+    # As the game links it: GoldenEye's own atan2f (0..2 pi) and table acosf/asinf replace the
+    # C library's in libgevr.so, so the recenter's anchor yaw (gevrHouseYawOf) is run with them too
+    math = [str(ROOT / "src/game" / n) for n in ("math_atan2f.c", "math_asinfacosf.c", "math_asinacos.c")]
+    exe = Path(temp) / "house_native_game_math"
+    subprocess.run([cc, "-std=c11", "-O1", "-D_LANGUAGE_C", "-I" + str(ROOT / "port/include"), "-I" + str(ROOT / "include"),
+                    "-I" + str(ROOT / "src"), "-I" + str(ROOT / "src/game"),
+                    str(ROOT / "port/src/gevr_house.c"), str(ROOT / "port/tests/house_native.c"), *math, "-lm",
+                    "-o", str(exe)], check=True)
+    subprocess.run([str(exe), temp], check=True, timeout=120)
+
     # port/tests/house_fixture.txt (the PC build's --house test house) is the fixture's text form
     maker = Path(temp) / "house_fixture_save.c"
     maker.write_text('#include "gevr_house.h"\n#include <stdio.h>\n#include "house_fixture.inc.h"\n'

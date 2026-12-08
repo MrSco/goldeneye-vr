@@ -935,6 +935,25 @@ The owner's solo Horde in their house showed five things wrong:
    and the runtime sends an event for each. Both moved the house. Now the play space's own
    event moves it once. LOCAL's moves it only when no LOCAL_FLOOR event came for the same
    change, and then without its height (`gevrHouseMoveTaken`, `house_native.c`).
+   **That was not enough** (owner, the same evening: "if I hold the right menu to recenter, it
+   screws up all the positioning of the space; I have to exit Horde and restart it"). The
+   house no longer trusts the event. The scan's own entities never move with the play space,
+   so up to four of them (located as the scan goes live, `vr_house_anchor_take`) are located
+   again every frame (`vr_house_anchor_tick`). The first one that locates gives the play
+   frame outright (`gevrHouseFrameFromAnchor`: the anchor's spot and the yaw of its level
+   axis then and now). A change over 3 cm or 1° is taken. Smaller ones are tracking's own and
+   are left alone. While an anchor decides, the runtime's events are only logged, with their
+   pose, beside the anchor's frame. They still move the house when no anchor locates. This
+   does not depend on whether an event comes, or on what its pose means.
+   Tests: `house_native.c` `test_anchor_frame` (also with GoldenEye's own `atan2f` linked) and
+   `test_house_recenter.py`. The second one runs the production functions against a mock
+   runtime whose play space moves with no event, through 180°, with an anchor lost and with
+   tracking's centimetre.
+   On the headset, `data/gevr_recenter.txt` `yaw x z [event]` moves the play space as a
+   recenter does: it makes the play space again with its origin at that pose in the old one,
+   and `event` also queues the runtime's event. It logs `recenter test before/after`, the
+   head in the play space and in the house. The house figures must match while the headset
+   keeps still.
 3. **The hands looked hollow.** The scan's walls, furniture and room mesh are within arm's
    reach, and they cut the hands, guns and watch arm in their depth test. In a house round
    the hands are drawn on a cleared depth, as the flat game draws its guns.

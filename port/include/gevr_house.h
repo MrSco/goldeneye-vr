@@ -183,6 +183,20 @@ void gevrHousePlaySpaceMoved(float yawDeg, float x, float y, float z);
  * house takes this event's move (an own event always; another space's only when no own one
  * came for the same change, its height then dropped: LOCAL's is the head's). */
 int gevrHouseMoveTaken(int own, long long at, const long long *ownAt, int n);
+/* The scan's own anchors (Quest's scene spaces) never move with the play space, so they say
+ * where it went whatever the runtime's event says or whether one came (owner 2026-12-07: a
+ * recenter still threw the house off the room with the events taken once). ref: the play
+ * frame when the anchor read refPos / refYaw (play metres; refYaw the yaw of a level
+ * direction fixed to the anchor, gevrHouseYawOf); now it reads nowPos / nowYaw; out: the
+ * play frame now. */
+float gevrHouseYawOf(float dx, float dz);
+void  gevrHouseFrameFromAnchor(const GevrHouseFrame *ref, const float refPos[3], float refYaw,
+                               const float nowPos[3], float nowYaw, GevrHouseFrame *out);
+/* a move worth taking: tracking's own small corrections of an anchor are left alone */
+#define GEVR_HOUSE_FRAME_M   0.03f
+#define GEVR_HOUSE_FRAME_DEG 1.0f
+int   gevrHouseFrameDiffers(const GevrHouseFrame *a, const GevrHouseFrame *b);
+void  gevrHouseSetPlayFrame(const GevrHouseFrame *f);
 const GevrHouseFrame *gevrHousePlayFrame(void);   /* the play space's now */
 const GevrHouseFrame *gevrHouseLiveFrame(void);   /* the play space's when the live scan came */
 /* a point in the play space now, in the metres of a scan taken in `scan`'s play space;

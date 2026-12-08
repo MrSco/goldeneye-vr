@@ -42,6 +42,7 @@ FIXTURE = r'''
 #include <utility>
 #include <vector>
 #define LOGI(...) ((void)0)
+typedef struct GevrHouseFrame { float yaw, x, y, z; } GevrHouseFrame;   /* gevr_house.h: the anchors' frame */
 
 static struct { XrInstance instance; XrSession session; } g_vrState;
 static bool g_sceneSupported = true, g_sceneStorageSupported = true;

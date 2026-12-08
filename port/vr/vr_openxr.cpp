@@ -1684,6 +1684,14 @@ static XrAsyncRequestIdFB   g_sceneReqId = 0;
 static std::vector<XrSpace> g_sceneRoomSpaces;
 static std::vector<XrSpace> g_sceneChildSpaces;
 static int                  g_sceneRetryFrames = 0;
+// Your House: some of the scan's own entities, located again each frame (vr_house_anchor_tick).
+// They stay in the room while a recenter moves the play space, so they say where it went,
+// whether or not the runtime's event came and whatever its pose meant (owner 2026-12-07: a
+// recenter still threw the house off the room with each event taken once). Not owned: the
+// spaces are g_sceneChildSpaces'.
+struct HouseAnchor { XrSpace space; float pos[3]; float yaw; int axis; };
+static std::vector<HouseAnchor> g_houseAnchors;
+static GevrHouseFrame g_houseAnchorFrame;   // the play frame they were read in
 static int                  g_sceneLocateFrames = 0;
 // The house (gevr_house.h): each child's uuid, which room's container listed it, and each
 // room's floor and ceiling (XrRoomLayoutFB), so the rooms stay apart.
@@ -1709,6 +1717,7 @@ static int vr_scene_room_of(const XrUuidEXT& id)
 
 static void vr_scene_clear_spaces()
 {
+    g_houseAnchors.clear();   // they are these spaces
     for (XrSpace sp : g_sceneRoomSpaces)  if (sp != XR_NULL_HANDLE) xrDestroySpace(sp);
     for (XrSpace sp : g_sceneChildSpaces) if (sp != XR_NULL_HANDLE) xrDestroySpace(sp);
     g_sceneRoomSpaces.clear();
@@ -1986,6 +1995,61 @@ static int vr_scene_load_mesh(XrSpace sp, const XrPosef& pose, GevrHouse* house)
     return 1;
 }
 
+// An anchor in the play space: where it is, and the yaw of its more level axis (X or Z;
+// axis -1 picks one, kept after so every read uses the same). A plane's normal is its Z: a
+// floor's stands up, a wall's lies level.
+static bool vr_house_anchor_locate(XrSpace sp, XrTime time, float pos[3], float* yaw, int* axis)
+{
+    XrSpaceLocation loc{ XR_TYPE_SPACE_LOCATION };
+    const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    if (XR_FAILED(xrLocateSpace(sp, g_vrState.playSpace, time, &loc)) || (loc.locationFlags & need) != need) return false;
+    const XrQuaternionf q = loc.pose.orientation;
+    const float ax[3] = { 1.0f - 2.0f * (q.y * q.y + q.z * q.z), 2.0f * (q.x * q.y + q.w * q.z), 2.0f * (q.x * q.z - q.w * q.y) };
+    const float az[3] = { 2.0f * (q.x * q.z + q.w * q.y), 2.0f * (q.y * q.z - q.w * q.x), 1.0f - 2.0f * (q.x * q.x + q.y * q.y) };
+    if (*axis < 0) *axis = std::fabs(ax[1]) <= std::fabs(az[1]) ? 0 : 2;
+    const float* v = *axis == 0 ? ax : az;
+    if (v[0] * v[0] + v[2] * v[2] < 0.25f) return false;   // standing up: no yaw to read
+    pos[0] = loc.pose.position.x;
+    pos[1] = loc.pose.position.y;
+    pos[2] = loc.pose.position.z;
+    *yaw = gevrHouseYawOf(v[0], v[2]);
+    return true;
+}
+
+// The scan was read at `time`, in the play frame of now: its first located entities anchor it
+static void vr_house_anchor_take(XrTime time)
+{
+    g_houseAnchors.clear();
+    g_houseAnchorFrame = *gevrHousePlayFrame();
+    for (XrSpace sp : g_sceneChildSpaces) {
+        HouseAnchor a{ sp, { 0.0f, 0.0f, 0.0f }, 0.0f, -1 };
+        if (vr_house_anchor_locate(sp, time, a.pos, &a.yaw, &a.axis)) g_houseAnchors.push_back(a);
+        if (g_houseAnchors.size() >= 4) break;
+    }
+    LOGI("house: %d of the scan's entities anchor it to the room through a recenter", (int)g_houseAnchors.size());
+}
+
+// Each frame: the first anchor that locates gives the play frame (gevrHouseFrameFromAnchor);
+// a change past tracking's own corrections moves the house. True when an anchor decided this
+// frame: the runtime's recenter events are then only logged (vr_begin_frame_and_update_poses).
+static bool vr_house_anchor_tick(XrTime time)
+{
+    for (HouseAnchor& a : g_houseAnchors) {
+        float pos[3], yaw;
+        if (!vr_house_anchor_locate(a.space, time, pos, &yaw, &a.axis)) continue;
+        GevrHouseFrame now;
+        gevrHouseFrameFromAnchor(&g_houseAnchorFrame, a.pos, a.yaw, pos, yaw, &now);
+        const GevrHouseFrame was = *gevrHousePlayFrame();
+        if (gevrHouseFrameDiffers(&now, &was)) {
+            gevrHouseSetPlayFrame(&now);
+            LOGI("house: the room's anchor says the play space moved: frame %.1f deg %.2f %.2f %.2f m, was %.1f deg %.2f %.2f %.2f m; the house follows the room",
+                 now.yaw, now.x, now.y, now.z, was.yaw, was.x, was.y, was.z);
+        }
+        return true;
+    }
+    return false;
+}
+
 static void vr_scene_extract_surfaces(XrTime time)
 {
     if (g_vrState.playSpace == XR_NULL_HANDLE || g_sceneChildSpaces.empty()) { g_sceneState = SCENE_DONE; return; }
@@ -2201,6 +2265,7 @@ static void vr_scene_extract_surfaces(XrTime time)
         char desc[256];
         gevrHouseDescribe(&s_house, desc, (int)sizeof(desc));
         gevrHouseSetLive(&s_house);
+        vr_house_anchor_take(time);
         const int saved = gevrHouseSave(&s_house, "gevr_house.txt");
         LOGI("house: %s%s", desc, saved == 0 ? "; saved gevr_house.txt" : "; could not save gevr_house.txt");
         g_sceneState = SCENE_DONE;
@@ -7654,6 +7719,75 @@ extern "C" bool vr_begin_frame_and_update_poses()
  * run in the time the pump would otherwise spend waiting. xrLocate* take any
  * display time; xrSyncActions needs no open frame. 0: take the ordinary path.
  */
+// The headset test for a recenter (adb cannot hold the Meta button): data/gevr_recenter.txt
+// "yaw x z [event]" moves the play space as a recenter does, its new origin at that pose
+// (degrees, metres) in the old one, by making the play space again there; "event" also queues
+// the runtime's event for it, as the specification has it. Read every 2 s, removed once read.
+// It logs the head in the house and the game camera's look before and a second after: the
+// same spot and the same heading while the headset keeps still, whatever the play space did.
+extern "C" void gevrHouseLevelFromPlay(const float play[3], float house[3]);   // gevr_house_level.c
+extern "C" void gevrVoiceListenerBasis(float forward[3], float up[3]);         // bondview2.c: the camera's
+static void vr_recenter_test_head(const char* when)
+{
+    const float play[3] = { (g_frameViews[0].pose.position.x + g_frameViews[1].pose.position.x) * 0.5f,
+                            (g_frameViews[0].pose.position.y + g_frameViews[1].pose.position.y) * 0.5f,
+                            (g_frameViews[0].pose.position.z + g_frameViews[1].pose.position.z) * 0.5f };
+    float house[3];
+    gevrHouseLevelFromPlay(play, house);
+    float look[3], up[3];
+    gevrVoiceListenerBasis(look, up);
+    LOGI("house: recenter test %s: head in the play space %.3f %.3f %.3f, in the house %.3f %.3f %.3f; the camera looks %.3f %.3f %.3f",
+         when, play[0], play[1], play[2], house[0], house[1], house[2], look[0], look[1], look[2]);
+}
+static void vr_recenter_test_hook(XrTime t)
+{
+    static int s_frames = 0, s_reportIn = 0;
+    static float s_yaw = 0.0f, s_pos[3] = { 0.0f, 0.0f, 0.0f };   // the test's moves so far, in the natural space
+    if (s_reportIn > 0 && --s_reportIn == 0) vr_recenter_test_head("after");
+    if (++s_frames < 144) return;
+    s_frames = 0;
+    FILE* f = std::fopen("gevr_recenter.txt", "rb");
+    if (!f) return;
+    char line[96] = { 0 };
+    const size_t n = std::fread(line, 1, sizeof(line) - 1, f);
+    std::fclose(f);
+    std::remove("gevr_recenter.txt");
+    line[n] = 0;
+    float yaw = 0.0f, x = 0.0f, z = 0.0f;
+    char word[16] = { 0 };
+    if (std::sscanf(line, "%f %f %f %15s", &yaw, &x, &z, word) < 3) {
+        LOGE("house: gevr_recenter.txt wants \"yaw x z [event]\"");
+        return;
+    }
+    vr_recenter_test_head("before");
+    const XrVector3f step = RotateVectorY({ x, 0.0f, z }, s_yaw);
+    s_pos[0] += step.x;
+    s_pos[2] += step.z;
+    s_yaw += yaw;
+    XrReferenceSpaceCreateInfo info{ XR_TYPE_REFERENCE_SPACE_CREATE_INFO };
+    info.referenceSpaceType = gPlaySpaceType;
+    info.poseInReferenceSpace.orientation = YawToQuaternion(s_yaw);
+    info.poseInReferenceSpace.position = { s_pos[0], s_pos[1], s_pos[2] };
+    XrSpace moved = XR_NULL_HANDLE;
+    const XrResult r = xrCreateReferenceSpace(g_vrState.session, &info, &moved);
+    if (XR_FAILED(r)) {
+        LOGE("house: recenter test: the moved play space could not be made (%d)", (int)r);
+        return;
+    }
+    // the old space is left as it is: this frame's layers may still name it (a test's leak)
+    g_vrState.playSpace = moved;
+    if (std::strcmp(word, "event") == 0) {
+        XrPosef pose{};
+        pose.orientation = YawToQuaternion(yaw);
+        pose.position = { x, 0.0f, z };
+        g_housePlayMoves.push_back({ t, pose, true, false });
+        g_screenRecenterTimes.push_back(t);
+    }
+    LOGI("house: recenter test: the play space moved %.2f 0 %.2f m and turned %.1f deg%s",
+         x, z, yaw, word[0] ? " (with its event)" : " (no event)");
+    s_reportIn = 72;
+}
+
 extern "C" int vr_prepare_next_frame(void)
 {
     g_posesEarly = false;
@@ -7744,8 +7878,18 @@ static bool vr_locate_frame_poses(XrTime t, bool outside)
         g_screenPlaced = false;   // vr_screen_recenter, in front of the head now
         LOGI("screen: the head is up now; placing it again");
     }
+    const bool houseAnchored = vr_house_anchor_tick(t);
     for (auto it = g_housePlayMoves.begin(); it != g_housePlayMoves.end();) {
         if (t < it->time) { ++it; continue; }
+        if (houseAnchored) {
+            // the scan's anchors moved the house already (vr_house_anchor_tick): the event's
+            // pose is logged only, to compare
+            LOGI("house: the runtime's recenter event (%s, %s) %.2f %.2f %.2f m, %.1f deg; the anchors place the house",
+                 it->other ? "LOCAL" : "the play space", it->valid ? "pose valid" : "no pose",
+                 it->pose.position.x, it->pose.position.y, it->pose.position.z, GetYawDegreesFromQuaternion(it->pose.orientation));
+            it = g_housePlayMoves.erase(it);
+            continue;
+        }
         long long ownAt[17];
         int nOwn = 0;
         ownAt[nOwn++] = (long long)g_housePlayMovedAt;
@@ -7776,6 +7920,7 @@ static bool vr_locate_frame_poses(XrTime t, bool outside)
             ++it;
         }
     }
+    vr_recenter_test_hook(t);
 
     // Build the symmetric projection used by the original game from the
     // average OpenXR tangent extents.  Using the angular span directly is

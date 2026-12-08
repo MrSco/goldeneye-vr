@@ -593,6 +593,47 @@ int gevrHouseMoveTaken(int own, long long at, const long long *ownAt, int n)
     return 1;
 }
 
+float gevrHouseYawOf(float dx, float dz)
+{
+    /* frameRotate(yaw) takes +X to (cos, 0, -sin). libm's double atan2: the game's own atan2f
+     * replaces libm's in the linked game (src/game/math_atan2f.c, 0..2pi) */
+    return (float)(atan2(-(double)dz, (double)dx) * 57.29577951308232);
+}
+
+static float frameWrap(float deg)
+{
+    deg = fmodf(deg, 360.0f);
+    if (deg > 180.0f) deg -= 360.0f;
+    if (deg < -180.0f) deg += 360.0f;
+    return deg;
+}
+
+void gevrHouseFrameFromAnchor(const GevrHouseFrame *ref, const float refPos[3], float refYaw,
+                              const float nowPos[3], float nowYaw, GevrHouseFrame *out)
+{
+    /* the anchor stays put, so a point q of the play space now is, in the play space of
+     * ref's time, refPos + R(refYaw - nowYaw)(q - nowPos) */
+    GevrHouseFrame step;
+    float r[3];
+    step.yaw = frameWrap(refYaw - nowYaw);
+    frameRotate(step.yaw, nowPos, r);
+    step.x = refPos[0] - r[0];
+    step.y = refPos[1] - r[1];
+    step.z = refPos[2] - r[2];
+    *out = *ref;
+    gevrHouseFrameThen(out, &step);
+    out->yaw = frameWrap(out->yaw);
+}
+
+int gevrHouseFrameDiffers(const GevrHouseFrame *a, const GevrHouseFrame *b)
+{
+    const float dx = a->x - b->x, dy = a->y - b->y, dz = a->z - b->z;
+    return fabsf(frameWrap(a->yaw - b->yaw)) > GEVR_HOUSE_FRAME_DEG
+        || dx * dx + dy * dy + dz * dz > GEVR_HOUSE_FRAME_M * GEVR_HOUSE_FRAME_M;
+}
+
+void gevrHouseSetPlayFrame(const GevrHouseFrame *f) { s_playFrame = *f; }
+
 const GevrHouseFrame *gevrHousePlayFrame(void) { return &s_playFrame; }
 const GevrHouseFrame *gevrHouseLiveFrame(void) { return &s_liveFrame; }
 

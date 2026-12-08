@@ -284,6 +284,50 @@ static void test_recenter_once(void)
     CHECK(gevrHouseMoveTaken(0, 900, floorTaken, 1));       /* LOCAL alone, a later change: taken */
 }
 
+/* a recenter seen by the scan's anchor (owner 2026-12-07, again): the anchor stays in the
+ * room, the play space moves under it; the frame read from the anchor puts every point of
+ * the room where it was, with no event at all, and a turn through +-180 degrees too */
+static void test_anchor_frame(void)
+{
+    const GevrHouseFrame steps[3] = { { 30.0f, 0.5f, 0.0f, -1.0f }, { -150.0f, -2.0f, 0.05f, 0.7f }, { 0.0f, 0.0f, 0.0f, 0.0f } };
+    const GevrHouseFrame ref = { 170.0f, 0.4f, 0.0f, -0.3f };   /* the play frame at the scan */
+    const float anchor[3] = { 1.5f, 0.0f, -2.5f };              /* the floor's origin then */
+    const float axis[3] = { -0.6f, 0.0f, 0.8f };                /* its level X axis then */
+    const float lamp[3] = { -1.0f, 1.4f, -3.0f };               /* a point of the room then */
+    int i;
+    for (i = 0; i < 3; i++) {
+        const GevrHouseFrame turn = { steps[i].yaw, 0, 0, 0 };
+        GevrHouseFrame out, viaEvent = ref;
+        float nowAnchor[3], nowAxis[3], nowLamp[3], before[3], after[3];
+        gevrHouseFrameUnapply(&steps[i], anchor, nowAnchor);   /* the same spot in the moved space */
+        gevrHouseFrameUnapply(&turn, axis, nowAxis);
+        gevrHouseFrameUnapply(&steps[i], lamp, nowLamp);
+        gevrHouseFrameFromAnchor(&ref, anchor, gevrHouseYawOf(axis[0], axis[2]),
+                                 nowAnchor, gevrHouseYawOf(nowAxis[0], nowAxis[2]), &out);
+        gevrHouseFrameApply(&ref, lamp, before);
+        gevrHouseFrameApply(&out, nowLamp, after);
+        CHECK(NEAR(before[0], after[0]) && NEAR(before[1], after[1]) && NEAR(before[2], after[2]));
+        gevrHouseFrameThen(&viaEvent, &steps[i]);   /* what a right event would have made */
+        CHECK(!gevrHouseFrameDiffers(&out, &viaEvent));
+        CHECK(gevrHouseFrameDiffers(&out, &ref) == (i < 2));
+    }
+    /* tracking's own centimetre is no recenter */
+    {
+        const float jitter[3] = { anchor[0] + 0.01f, anchor[1], anchor[2] - 0.01f };
+        const float yaw = gevrHouseYawOf(axis[0], axis[2]);
+        GevrHouseFrame out;
+        gevrHouseFrameFromAnchor(&ref, anchor, yaw, jitter, yaw + 0.3f, &out);
+        CHECK(!gevrHouseFrameDiffers(&out, &ref));
+    }
+    /* the setter is what the play space's users read */
+    {
+        const GevrHouseFrame keep = *gevrHousePlayFrame();
+        gevrHouseSetPlayFrame(&ref);
+        CHECK(NEAR(gevrHousePlayFrame()->yaw, ref.yaw) && NEAR(gevrHousePlayFrame()->z, ref.z));
+        gevrHouseSetPlayFrame(&keep);
+    }
+}
+
 int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : ".";
@@ -295,6 +339,7 @@ int main(int argc, char **argv)
     test_describe();
     test_play_space_moves();
     test_recenter_once();
+    test_anchor_frame();
     if (s_failed) {
         fprintf(stderr, "house: %d checks failed\n", s_failed);
         return 1;
