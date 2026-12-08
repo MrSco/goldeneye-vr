@@ -206,7 +206,10 @@ int gevrHouseStairLeaves(const GevrHouse *h, float floorY, float x, float z)
                                            (int)floorf(z / GEVR_HOUSE_STAIR_CELL) - (int)lroundf(st->z0 / GEVR_HOUSE_STAIR_CELL));
         int upper = 0;
         if (v != v) continue;
-        if (fabsf(st->hi - floorY) < 0.5f && v < st->hi - GEVR_HOUSE_STAIR_STEP) return 1;
+        /* the upper floor's hole: over the flight, not over its foot (a tread a step off the
+         * lower floor, a storey under this one: the floor above runs over it, and kept as the
+         * stair's since 2026-12-08, it had taken a strip of the bedroom along the stairwell) */
+        if (fabsf(st->hi - floorY) < 0.5f && v < st->hi - GEVR_HOUSE_STAIR_STEP && v > st->lo + GEVR_HOUSE_STAIR_STEP) return 1;
         if (fabsf(st->lo - floorY) >= 0.5f || v < st->hi - GEVR_HOUSE_STAIR_STEP) continue;
         for (r = 0; r < h->roomCount && !upper; r++)
             upper = fabsf(h->rooms[r].floorY - st->hi) < 0.5f && gevrHousePointInRoom(h, r, x, z);

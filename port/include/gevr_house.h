@@ -124,8 +124,9 @@ float gevrHouseStairY(const GevrHouse *h, float floorY, float x, float z);
 /* the grid cell's height of stair s (NAN outside it or none) */
 float gevrHouseStairCell(const GevrHouse *h, int s, int i, int j);
 /* Where a stair is, the floor at floorY has no floor at (x, z) (1): the hole a stair comes up
- * through on its upper floor, or on its lower floor the top of the stair (a step below the upper
- * floor at most) that an upper room covers, which is the upper floor's. Else 0. */
+ * through on its upper floor (not over its foot, a step off the lower floor), or on its lower
+ * floor the top of the stair (a step below the upper floor at most) that an upper room covers,
+ * which is the upper floor's. Else 0. */
 int  gevrHouseStairLeaves(const GevrHouse *h, float floorY, float x, float z);
 /* adds a mesh's triangles (another room's mesh appends): 0, or -1 out of memory */
 int  gevrHouseAddMesh(GevrHouse *h, const float *xyz, int verts, const unsigned *idx, int indices);

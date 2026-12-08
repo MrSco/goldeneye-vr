@@ -242,6 +242,13 @@ static void test_stairs(float clipY)
         printf("  stairs (treads to %.1f m): the walk from %.2f to %.2f m\n", clipY, bottom, top);
         CHECK(top > 2.8f - GEVR_HOUSE_STAIR_STEP && top < 2.8f + 0.05f);
         CHECK(bottom <= GEVR_HOUSE_STAIR_JOIN);   /* the first tread joins the floor (gevr_house_tiles.c) */
+        /* the bottom tread is the stair's, not the floor's under it: the walk starts a step up */
+        CHECK(bottom <= GEVR_HOUSE_STAIR_STEP);
+        /* the bedroom has a hole over the stairwell (z 0.7..3.3) and keeps its floor over the
+         * stair's foot (the bottom tread under it, z 3.3..3.5) */
+        CHECK(gevrHouseStairLeaves(&b.h, 2.8f, 4.0f, 2.0f) == 1);
+        CHECK(gevrHouseStairLeaves(&b.h, 2.8f, 4.0f, 3.1f) == 1);
+        CHECK(gevrHouseStairLeaves(&b.h, 2.8f, 4.0f, 3.45f) == 0);
     }
     CHECK(make(&b) == 0);
     checkPads(&b);

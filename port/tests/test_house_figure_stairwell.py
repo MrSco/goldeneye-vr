@@ -3,7 +3,7 @@
 
 The figures' house is the test house with its stair (house_stair_mesh.inc.h: the game finds a
 stair of treads from the living room up through a stairwell in the bedroom's floor, x 3.3..4.8,
-z 0.9..3.0 on its grid). A guard is let go on the bedroom's floor (2.8 m) at the stairwell's edge
+z 0.9..3.3 on its grid; the bedroom keeps its floor over the stair's foot, gevrHouseStairLeaves). A guard is let go on the bedroom's floor (2.8 m) at the stairwell's edge
 (GEVR_FIGURE_DROP, floor 1), Bond is warped just behind him and kills him (gevr_cheat.txt "kill":
 a blast from Bond, which throws him away from Bond, over the edge), with Ragdolls on.
 
@@ -32,10 +32,10 @@ from test_boot_straight import logs, prepare
 from test_house_stairs import stairs_house
 from test_split_playtest import find_build, find_rom
 
-DROP = (4.0, 3.02)   # the bedroom's floor at the stairwell's edge (z 3.0)
-WATCH = (4.0, 3.35)  # Bond, just behind him, the stairwell beyond him
+DROP = (4.0, 3.38)   # the bedroom's floor at the stairwell's edge (z 3.3)
+WATCH = (4.0, 3.7)   # Bond, just behind him, the stairwell beyond him
 UPPER = 2.8          # the bedroom's floor
-WELL = (3.3, 4.8, 0.9, 3.0)   # the stairwell on the stair's grid: x0, x1, z0, z1
+WELL = (3.3, 4.8, 0.9, 3.3)   # the stairwell on the stair's grid: x0, x1, z0, z1
 TRIES = 3
 REST = r'ragdoll: body \d+ (?:lies still|fades) in the house at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)'
 
