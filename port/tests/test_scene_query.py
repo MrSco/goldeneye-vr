@@ -44,7 +44,7 @@ FIXTURE = r'''
 #define LOGI(...) ((void)0)
 typedef struct GevrHouseFrame { float yaw, x, y, z; } GevrHouseFrame;   /* gevr_house.h: the anchors' frame */
 
-static struct { XrInstance instance; XrSession session; } g_vrState;
+static struct { XrInstance instance; XrSession session; XrSpace playSpace; } g_vrState;
 static bool g_sceneSupported = true, g_sceneStorageSupported = true;
 static PFN_xrQuerySpacesFB pfnQuerySpacesFB;
 static PFN_xrRetrieveSpaceQueryResultsFB pfnRetrieveSpaceQueryResultsFB;
@@ -117,6 +117,22 @@ int main() {
     vr_scene_query_children_or_volumes(few);
     check(g_sceneState == SCENE_QUERY_CHILDREN && s_queries.size() == 1 && s_queries[0].uuids.size() == 9, "a small room: one query");
     puts("PASS: scene query (a whole house in batches)");
+    /* a headset just woken lists no rooms yet (2026-12-07): asked again, 10 times, 3 s apart;
+     * then done; rooms found reset the count */
+    vr_scene_clear_spaces();
+    g_vrState.playSpace = (XrSpace)(uintptr_t)5;
+    for (int i = 1; i <= 10; i++) {
+        g_sceneState = SCENE_LOCATE;
+        g_sceneRetryFrames = 0;
+        check(vr_scene_no_rooms_yet() && g_sceneState == SCENE_IDLE && g_sceneRetryFrames >= 300,
+              "no rooms yet: the query is asked again a few seconds on");
+    }
+    g_sceneState = SCENE_LOCATE;
+    check(vr_scene_no_rooms_yet() && g_sceneState == SCENE_DONE, "...ten times, then no Space Setup is taken as that");
+    g_sceneChildSpaces.push_back((XrSpace)(uintptr_t)9);
+    g_sceneState = SCENE_LOCATE;
+    check(!vr_scene_no_rooms_yet() && g_sceneState == SCENE_LOCATE && g_sceneEmptyTries == 0, "rooms found: read, and the count starts again");
+    puts("PASS: scene query (no rooms yet: asked again)");
     return 0;
 }
 '''
@@ -129,6 +145,8 @@ def main():
         'static bool vr_scene_children_next()',
         'static void vr_scene_query_children_or_volumes(const std::vector<XrUuidEXT>& uuids)',
         'static void vr_scene_on_event(const XrEventDataBaseHeader* baseEvent)'))
+    functions += '\n\n' + span('static int g_sceneEmptyTries', 'static bool vr_scene_no_rooms_yet')
+    functions += function('static bool vr_scene_no_rooms_yet()')
     # clear_spaces also empties the Diorama's scene; the rest it does is the query's
     functions = functions.replace('xrDestroySpace(sp)', '(void)sp')
     fixture = FIXTURE.replace('/* GLOBALS */', globals_).replace('/* FUNCTIONS */', functions)

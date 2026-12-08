@@ -2050,9 +2050,32 @@ static bool vr_house_anchor_tick(XrTime time)
     return false;
 }
 
+// A headset just woken has not found its room yet: the query lists no rooms for the first
+// moments (seen 2026-12-07: woken and launched at once, "0 rooms hold 0 entities", and the
+// Your House round played the bare level). The query is asked again, every 3 s, 10 times.
+// True when there is nothing to read (the state then says what comes next).
+static int g_sceneEmptyTries = 0;
+#define VR_SCENE_EMPTY_TRIES 10
+static bool vr_scene_no_rooms_yet()
+{
+    if (g_vrState.playSpace == XR_NULL_HANDLE) { g_sceneState = SCENE_DONE; return true; }
+    if (!g_sceneChildSpaces.empty()) { g_sceneEmptyTries = 0; return false; }
+    if (g_sceneEmptyTries < VR_SCENE_EMPTY_TRIES) {
+        g_sceneEmptyTries++;
+        LOGI("scene: no rooms yet (a headset just woken may still be finding its room); asking again in 3 s (%d of %d)",
+             g_sceneEmptyTries, VR_SCENE_EMPTY_TRIES);
+        g_sceneState = SCENE_IDLE;
+        g_sceneRetryFrames = 360;
+        return true;
+    }
+    LOGI("scene: no rooms after %d tries: no Space Setup here; Your House plays the level", g_sceneEmptyTries);
+    g_sceneState = SCENE_DONE;
+    return true;
+}
+
 static void vr_scene_extract_surfaces(XrTime time)
 {
-    if (g_vrState.playSpace == XR_NULL_HANDLE || g_sceneChildSpaces.empty()) { g_sceneState = SCENE_DONE; return; }
+    if (vr_scene_no_rooms_yet()) return;
     // Wait for every entity to locate first: their locatable components switch on a
     // moment after the query (vr_scene_enable_locatable), and taking the room at the
     // first one found left out the rest (1 of 114 on a Quest 3). Up to 2 s.
