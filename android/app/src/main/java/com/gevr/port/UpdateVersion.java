@@ -94,7 +94,7 @@ final class UpdateVersion {
 
     /**
      * Which build an APK asset is for, from the end of its name: the Steam
-     * Frame's "GoldenEyeVR-X.Y.Z-frame.apk", the phone/tablet one's
+     * Frame's "GoldenEyeVR-X.Y.Z-steam-frame.apk" (0.5.34: "-frame.apk"), the phone/tablet one's
      * "GoldenEyeVR-X.Y.Z-android.apk", the Quest 1's
      * "GoldenEyeVR-X.Y.Z-quest1.apk", the Quest's anything else (as every
      * release before). Those must not start "GoldenEye-VR": an older Quest

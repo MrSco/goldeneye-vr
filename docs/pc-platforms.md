@@ -503,8 +503,13 @@ running Android 10+ APKs, Touch-style controllers and an OpenXR runtime.
      `adb logcat`. Lepton is Android 11; the APK asks for 7 (API 24).
    - Untested: multiview eye arrays, UDP discovery in Lepton, the
      microphone, the keyboard, exit (Lepton gives no `onPause`).
-   - Release asset: `GoldenEyeVR-X.Y.Z-frame.apk` (the phone/tablet one
-     `GoldenEyeVR-X.Y.Z-android.apk`). Never `GoldenEye-VR-*`: an older Quest
+   - Release asset: `GoldenEyeVR-X.Y.Z-steam-frame.apk` (`-frame.apk` up to
+     0.5.34, renamed after a Quest 3S player installed it, reports #69; the
+     updater and the site's button match the `-frame.apk` end). On a Meta
+     headset it shows WrongDeviceActivity, a flat panel naming the Quest's
+     build, and never starts the game (the frame manifest drops `vr_only` so
+     Horizon OS shows the panel). The phone/tablet one is
+     `GoldenEyeVR-X.Y.Z-android.apk`. Never `GoldenEye-VR-*`: an older Quest
      updater takes the first APK of that name. The updater picks by the end
      of the name (`UpdateVersion.apkDevice`), so each device takes its own.
    Sources: [frame-control PR #20](https://github.com/saphid/frame-control/pull/20),

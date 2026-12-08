@@ -274,7 +274,8 @@ ROM, as on the Quest.
     `play-steamvr.sh`).
   - **Android phones and tablets:** `GoldenEyeVR-X.Y.Z-android.apk` (Android 7 or newer,
     64-bit): touch controls, gyro aim or a gamepad. Hold the on-screen START for the panel.
-  - **Steam Frame:** `GoldenEyeVR-X.Y.Z-frame.apk`, the Quest's game for the Frame.
+  - **Steam Frame:** `GoldenEyeVR-X.Y.Z-steam-frame.apk` (up to 0.5.34 `-frame.apk`), the Quest's
+    game for the Frame. Not for a Quest: on a Meta headset it says so and does not start.
   - **Quest 1 (unsupported):** `GoldenEyeVR-X.Y.Z-quest1.apk`, the Quest's game for the
     first Quest, whose system update stopped before the Quest 3 (the Quest's APK closes at
     once there). A player ran the launcher and levels on one, but it has less power than the

@@ -51,6 +51,17 @@ public class MainActivity extends SDLActivity {
 
         Log.i(TAG, "MainActivity onCreate");
 
+        // The Steam Frame's APK on a Meta headset (report ce009aee): say which build
+        // to install, and never start the game. Finished here, before onResume, SDL
+        // starts no game thread.
+        if (WrongDevice.refuses(BuildConfig.FLAVOR, android.os.Build.MANUFACTURER, android.os.Build.BRAND,
+                android.os.Build.MODEL)) {
+            // its own task: in the immersive launch's, Horizon OS waited in its loading space
+            startActivity(new Intent(this, WrongDeviceActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            finish();
+            return;
+        }
+
         // The app never leaves VR, even without a ROM: the in-VR launcher
         // (port/vr/vr_menus.cpp) shows where to copy one and picks it up.
         // A 2D activity here stranded Quest's shell in the loading space. Make

@@ -49,6 +49,11 @@ public class UpdateVersionTest {
     eq(UpdateVersion.apkDevice("GoldenEyeVR-0.5.16-frame.apk"), "frame", "Frame release name");
     eq(UpdateVersion.apkDevice("GoldenEyeVR-0.5.16-android.apk"), "android", "phone release name");
     eq(UpdateVersion.isPreferredApk("GoldenEyeVR-0.5.16-frame.apk"), false, "older Quest updaters keep the Quest's");
+    // 0.5.35's name (report ce009aee: a Quest 3S player took the Frame's APK): still the Frame's
+    eq(UpdateVersion.apkDevice("GoldenEyeVR-0.5.35-steam-frame.apk"), "frame", "Steam Frame release name");
+    eq(UpdateVersion.isApkFor("GoldenEyeVR-0.5.35-steam-frame.apk", "frame"), true, "an installed Frame build finds the new name");
+    eq(UpdateVersion.isApkFor("GoldenEyeVR-0.5.35-steam-frame.apk", "quest"), false, "Quest skips the new name");
+    eq(UpdateVersion.isPreferredApk("GoldenEyeVR-0.5.35-steam-frame.apk"), false, "older Quest updaters skip the new name");
     eq(UpdateVersion.isPreferredApk("GoldenEyeVR-0.5.16-android.apk"), false, "older Quest updaters keep the Quest's (phone)");
     // the Quest 1's (issue #403): its own APK, never the Quest's, and never taken by a Quest
     eq(UpdateVersion.apkDevice("GoldenEyeVR-0.6.0-quest1.apk"), "quest1", "Quest 1 release name");
