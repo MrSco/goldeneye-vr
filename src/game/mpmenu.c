@@ -3137,7 +3137,10 @@ int gevrPauseReadField(int tab,int index,GevrPauseField *out)
     for(int id=0;id<200+(int)(sizeof(s_funRows)/sizeof(s_funRows[0]));id++) {
         const GevrMenuRow *r=gevrPauseRow(id);if(!r || r->kind==GEVR_ROW_ACTION || gevrPauseGroup(r)!=tab || !gevrRowVisible(r)) continue;
         if(gevrPauseInFolder(id,r)) continue;
-        if(gevrCoopActive() && !gevrPausePveRow(r)) {
+        /* Horde's switches stay: a player's WATCH and a watcher's READY, made at the run's next
+         * break (docs/spectator.md; owner 2026-12-08, his PC joining his Quest's run: "I don't
+         * see a way for the PC client to switch to a spectator") */
+        if(gevrCoopActive() && !gevrPausePveRow(r) && !(netHordeActive() && (r->step==rowWatchStep || r->step==rowReadyStep))) {
             /* Campaign rules come from the mission: no deathmatch ballots, teams or kits. */
             if(tab==GEVR_PAUSE_MATCH || (tab==GEVR_PAUSE_PLAYER && strcmp(r->name,"CHARACTER")) ||
                (tab==GEVR_PAUSE_RULES && id<100)) continue;

@@ -17,7 +17,8 @@ headset standing there picks it). The run stays in its setup break. Checked:
      host's start pad once it comes, and its Bond goes there;
   c. a spectator joining the run under way loads with the host's start;
   d. its READY in the break makes it a player at once, and its WATCH a watcher again, its READY
-     a player again;
+     a player again, each by the pause window's Player tab rows (owner 2026-12-08: in Horde the
+     tab had no WATCH NEXT ROUND or READY, and the hooks, which set the slot directly, passed);
   e. on the host, both joiners stand in the host's start room as players;
   f. all three ran to the end.
 
@@ -164,6 +165,12 @@ def main():
         mark = len(host.log())
         late.net('play')
         check('d. its READY again: a player again', wait(lambda: plays in host.log()[mark:], 20, all3))
+        llog = late.log()
+        check("d. its WATCH and READY by the Player tab's rows",
+              "nethook: watch next round (the Player tab's row)" in llog
+              and llog.count("nethook: ready (play next round) (the Player tab's row)") >= 2
+              and 'no Player tab row' not in llog,
+              '; '.join(re.findall(r'nethook: (?:watch|ready)[^\n]*', llog)))
         # e. where the host sees them (its log every 5 s)
         mark = len(host.log())
         time.sleep(12)
