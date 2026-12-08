@@ -50,7 +50,7 @@ struct PageButton: View {
 
 #if targetEnvironment(simulator)
 /// the live tests' timed sheet (SIMCTL_CHILD_GEVR_WATCH_SHEET=briefing@40 or
-/// inventory@40): opened as a touch would, that many seconds after launch
+/// inventory@40, scores@40): opened as a touch would, that many seconds after the page comes
 func simulatorSheet(_ name: String, open: @escaping () -> Void) {
     let parts = (ProcessInfo.processInfo.environment["GEVR_WATCH_SHEET"] ?? "").split(separator: "@")
     guard parts.count == 2, parts[0] == name, let at = Double(parts[1]) else { return }
@@ -93,7 +93,8 @@ struct RadarPage: View {
             .onAppear { link.wantModel(GamePicture.radarDisc()) }
         } else {
             WaitingView(symbol: "dot.radiowaves.left.and.right",
-                        text: link.inGame ? "No radar in this game." : "The radar shows the other players in a multiplayer match.")
+                        text: !link.inGame ? "The radar shows the other players in a multiplayer match."
+                            : link.state.dead ? "K.I.A. The radar is back when you respawn." : "No radar in this game.")
         }
     }
 
@@ -675,6 +676,9 @@ struct MatchPage: View {
         }
         .padding(.horizontal, 4)
         .sheet(isPresented: $board) { ScoreSheet() }
+        #if targetEnvironment(simulator)
+        .onAppear { simulatorSheet("scores") { board = true } }
+        #endif
     }
 
     /// the first three, the last of them you if you are further down
