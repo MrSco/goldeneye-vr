@@ -8314,7 +8314,12 @@ float gevrStereoVignette(void)
     f32 move;
     f32 turn;
 
-    if (g_gevrStereo && VrComfortVignette > 0.0f && g_CurrentPlayer != NULL && !vr_mr_suppress_head_walk())
+    /* Your House: the house stays lined up with the room and Bond is the head
+     * (gevrHouseViewLock), so the stick turns and snaps nothing: no ring for it.
+     * Owner 2026-12-08: "the right stick makes the vignette come up, even though it
+     * doesn't move me around." */
+    if (g_gevrStereo && VrComfortVignette > 0.0f && g_CurrentPlayer != NULL && !vr_mr_suppress_head_walk()
+        && !gevrHouseViewLock(NULL))
     {
         move = sqrtf(g_CurrentPlayer->speedforwards * g_CurrentPlayer->speedforwards
                      + g_CurrentPlayer->speedsideways * g_CurrentPlayer->speedsideways);
