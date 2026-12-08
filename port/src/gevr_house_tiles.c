@@ -194,7 +194,7 @@ static int tilesSplitAt(GevrHouseTiles *t, int r, const TilesPt *p)
 /* ---- stairs: rooms cut on the stair grid ------------------------------------------- */
 #define TILES_G          GEVR_HOUSE_STAIR_CELL
 #define TILES_GRIDV      2048                        /* a gridded outline's points at most */
-#define TILES_STAIR_JOIN (1.6f * GEVR_HOUSE_STAIR_STEP)   /* two stair cells this near: one walk */
+#define TILES_STAIR_JOIN (2.0f * GEVR_HOUSE_STAIR_STEP)   /* two stair cells this near: one walk */
 #define TILES_LINK_Y     0.05f    /* an edge's ends this near in height: one floor goes on */
 #define TILES_XLINK_Y    0.15f    /* ...and across floors (a stair's top, a landing's doorway) */
 

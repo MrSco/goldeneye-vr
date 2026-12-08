@@ -112,7 +112,11 @@ static int stairsWalk(StairsWalk *w, float lo, float hi, float slab, unsigned ch
         static const int dx[4] = { 1, -1, 0, 0 }, dz[4] = { 0, 0, 1, -1 };
         int d;
         if (fabsf(y - lo) < AT_LO) {
-            if (mark[cell] != 3) { mark[cell] = 3; height[cell] = y; reachedLo++; }
+            /* the floor under a tread (the bottom step's cells: the floor's scan or room runs
+             * under it, reached from the step below) is not the lower floor's: the tread keeps
+             * it (owner 2026-12-08: the bottom row of the basement stair went to the floor, the
+             * stair began 0.6 m up and its pads never met the floor's) */
+            if (mark[cell] != 3 && mark[cell] != 1) { mark[cell] = 3; height[cell] = y; reachedLo++; }
             continue;   /* the lower floor: the walk ends there */
         }
         if (y < hi - AT_HI) {
@@ -121,7 +125,7 @@ static int stairsWalk(StairsWalk *w, float lo, float hi, float slab, unsigned ch
              * "landing" at the upper floor's height: that is the floor above the flight, where a
              * stair runs under it (the owner's basement stair, 2026-12-07: mixed into the
              * stair's cells, it broke the walk into pieces 0.7 m apart) */
-            if (!mark[cell] || mark[cell] == 2) { mark[cell] = 1; height[cell] = y; }
+            if (mark[cell] != 1) { mark[cell] = 1; height[cell] = y; }
         } else if (!mark[cell] && covered(hf, cell, lo) && !covered(hf, cell, hi)) {
             mark[cell] = 2;
             height[cell] = y;
@@ -194,6 +198,48 @@ static void stairsKeepWalks(float *y, int nx, int nz)
         if (tail < GEVR_HOUSE_STAIR_ISLAND)
             for (k = 0; k < tail; k++) y[queue[k]] = NAN;
     }
+}
+
+/* A hole in the flight (a cell whose 10 cm cells were too few on the stair: the scan's gap under
+ * the floor above at the top, a tread the mesh missed) between treads on both sides of it, along
+ * x or z: the walk's height there, interpolated from them. Unfilled, the floor above keeps its
+ * floor over the hole and the next tread is a cliff under its edge (owner 2026-12-08: two cells
+ * at the top of the basement stair, 0.8 m under the floor's edge, and the floors no longer
+ * joined). Holes up to FILL_RUN cells, between treads at most FILL_RISE per cell apart (not the
+ * gap between two flights of a turning stair, a storey's part apart). */
+#define FILL_RUN  2
+#define FILL_RISE (1.6f * STEP)
+static void stairsFillHoles(float *y, int nx, int nz)
+{
+    float out[GEVR_HOUSE_STAIR_CELLS];
+    int c, n = nx * nz, axis, run;
+    memcpy(out, y, sizeof(float) * (size_t)n);
+    for (c = 0; c < n; c++) {
+        const int i = c % nx, j = c / nx;
+        float sum = 0.0f;
+        int got = 0;
+        if (y[c] == y[c]) continue;
+        for (axis = 0; axis < 2; axis++) {
+            /* the tread before and after along this axis, within FILL_RUN cells of holes */
+            int before = -1, after = -1, db = 0, da = 0;
+            for (run = 1; run <= FILL_RUN && before < 0; run++) {
+                const int bi = axis ? i : i - run, bj = axis ? j - run : j;
+                if (bi < 0 || bj < 0) break;
+                if (y[bj * nx + bi] == y[bj * nx + bi]) { before = bj * nx + bi; db = run; }
+            }
+            for (run = 1; run <= FILL_RUN && after < 0; run++) {
+                const int ai = axis ? i : i + run, aj = axis ? j + run : j;
+                if (ai >= nx || aj >= nz) break;
+                if (y[aj * nx + ai] == y[aj * nx + ai]) { after = aj * nx + ai; da = run; }
+            }
+            if (before < 0 || after < 0 || db + da - 1 > FILL_RUN) continue;
+            if (fabsf(y[after] - y[before]) > FILL_RISE * (float)(db + da)) continue;
+            sum += y[before] + (y[after] - y[before]) * (float)db / (float)(db + da);
+            got++;
+        }
+        if (got) out[c] = sum / (float)got;
+    }
+    memcpy(y, out, sizeof(float) * (size_t)n);
 }
 
 int gevrHouseFindStairs(GevrHouse *h)
@@ -271,6 +317,7 @@ int gevrHouseFindStairs(GevrHouse *h)
                         y[sj * nx + si] = got >= SUB_KEEP ? sum / (float)got : NAN;
                     }
                 stairsKeepWalks(y, nx, nz);
+                stairsFillHoles(y, nx, nz);
                 {
                     /* the top steps the scan's gap hid (SLAB_MAX): the walk stretched from the
                      * lower floor to meet the upper one */
