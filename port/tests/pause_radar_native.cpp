@@ -33,10 +33,15 @@ MPSCENARIOS get_scenario(){return scenario;}
 #define GEVR_RADAR_ENEMIES 48
 static int guards=0;static float guardXz[64][2],guardFeet[64];
 int gevrHordeRadarGuards(float (*xz)[2],float *feet,int max){int n=guards<max?guards:max;for(int i=0;i<n;i++){xz[i][0]=guardXz[i][0];xz[i][1]=guardXz[i][1];if(feet)feet[i]=guardFeet[i];}return n;}
+/* radar.c gevrRadarFeet: the ground under each player (field_70 here, the sync's
+ * gevrNetRemoteGround for another machine's), none by default */
+static float ground[8];
+static f32 gevrRadarFeet(player *p){return gevrRadarFeetOf(p->prop->pos.f[1],p->eyeheight,ground[p-players]);}
 /* INSERT_PAUSE_RADAR */
 static void check(bool ok,const char* message){if(!ok){fprintf(stderr,"FAIL: %s\n",message);exit(1);}}
 static bool near(float a,float b){return fabsf(a-b)<.001f;}
 int main(){
+    for(int i=0;i<8;i++)ground[i]=-3.4e38f;
     for(int i=0;i<8;i++){g_playerPointers[i]=&players[i];players[i].prop=&props[i];occupied[i]=active[i]=true;}
     players[7].mpmenuon=1;props[0].pos.f[2]=2000;
     GevrPauseRadarView radar{};gevrPauseLocalRadar(&radar);
@@ -101,6 +106,14 @@ int main(){
     props[0].pos.f[1]=150+300;props[1].pos.f[1]=150+300;players[1].eyeheight=150;gevrPlayerRadar(0,0,&radar);
     check(radar.blips[1].floor==0 && radar.blips[2].floor==-1,"floors: from upstairs, the one up there is level, the basement two down");
     props[0].pos.f[1]=150;
+    /* a VR Bond's eye is the headset: a head held 40 over its floor (eyeheight 167) is still on
+     * that floor, seen from a landing 1.5 m up (the 2026-12-07 headset round: -83 for a head at 84) */
+    players[0].eyeheight=167;props[0].pos.f[1]=150+167;ground[0]=150;
+    players[1].eyeheight=167;props[1].pos.f[1]=2+40;ground[1]=2;gevrPlayerRadar(0,0,&radar);
+    check(radar.blips[1].floor==0,"floors: a VR head held low stands on its ground, not under it");
+    ground[1]=-3.4e38f;gevrPlayerRadar(0,0,&radar);
+    check(radar.blips[1].floor==-1,"floors: with no ground known, the eye less the eye height");
+    for(int i=0;i<4;i++){players[i].eyeheight=150;ground[i]=-3.4e38f;}props[0].pos.f[1]=150;props[1].pos.f[1]=150+300;
     connected=true;localSlot=0;count=4;for(int i=0;i<4;i++){occupied[i]=active[i]=true;}spectator=-1;
     guards=2;guardXz[0][0]=0;guardXz[0][1]=500;guardFeet[0]=-330;guardXz[1][0]=500;guardXz[1][1]=0;guardFeet[1]=10;
     gevrPauseLocalRadar(&radar);

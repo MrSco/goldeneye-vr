@@ -75,6 +75,7 @@ s32 gevrRadarClearX(void)
 
 #ifdef GEVR
 #include "net_horde.h"
+#include "system.h"
 /*
  * Enemies on the radar (owner 2026-12-07): this port brings guards into
  * multiplayer, and GoldenEye's radar shows a match's opponents as dots, as
@@ -102,10 +103,31 @@ static Gfx *gevrRadarCaret(Gfx *DL, s32 x, s32 y, s32 rs, s32 colour, s32 step)
     return DL;
 }
 
-/* this player's feet: its floor (the props stand at the eye, eyeheight over it) */
+/* this player's feet (gevr_radar_floor.h gevrRadarFeetOf): a player at this machine
+ * stands on its own ground (field_70), another machine's on the ground the sync found
+ * under its eye (gevrNetRemoteGround); one with neither has only its eye */
 static f32 gevrRadarFeet(struct player *pl)
 {
-    return pl->prop->pos.f[1] - pl->eyeheight;
+    extern bool netIsActive(void);
+    extern bool netSlotIsLocalHuman(int slot);
+    extern f32 gevrNetRemoteGround(PropRecord *prop, f32 ground);
+    const f32 none = -3.4028235e38f;
+    const f32 own = !netIsActive() || netSlotIsLocalHuman(getPlayerPointerIndex(pl->prop)) ? pl->field_70 : none;
+    return gevrRadarFeetOf(pl->prop->pos.f[1], pl->eyeheight, gevrNetRemoteGround(pl->prop, own));
+}
+
+/* the log when a dot's caret changes: each height the step could come from, viewer and dot */
+static void gevrRadarNote(s32 dot, s32 step)
+{
+    static s8 s_last[4][8];
+    const s32 me = get_cur_playernum();
+    struct player *a = g_CurrentPlayer, *b = g_playerPointers[dot];
+    if (me < 0 || me >= 4 || dot < 0 || dot >= 8 || s_last[me][dot] == (s8) (step + 2)) return;
+    s_last[me][dot] = (s8) (step + 2);
+    sysLogPrintf(LOG_NOTE, "radar: player %d sees player %d caret %d: feet %.0f (prop %.0f eye %.0f stan %.0f ground %.0f), "
+                 "own feet %.0f (prop %.0f eye %.0f stan %.0f ground %.0f)", me, dot, step,
+                 gevrRadarFeet(b), b->prop->pos.f[1], b->eyeheight, b->stanHeight, b->field_70,
+                 gevrRadarFeet(a), a->prop->pos.f[1], a->eyeheight, a->stanHeight, a->field_70);
 }
 
 static Gfx *gevrRadarEnemies(Gfx *DL, s32 start_left, s32 start_top, s32 radar_scale, f32 sq)
@@ -436,8 +458,11 @@ Gfx *display_red_blue_on_radar(Gfx *DL)
                     loop_start_top - radar_scale, loop_start_left + radar_scale,
                     loop_start_top + radar_scale, dl_color_2);
 #ifdef GEVR
-                DL = gevrRadarCaret(DL, loop_start_left, loop_start_top, radar_scale, dl_color_2,
-                                    gevrRadarFloorStep(gevrRadarFeet(g_playerPointers[i]), gevrRadarFeet(g_CurrentPlayer)));
+                {
+                    const s32 step = gevrRadarFloorStep(gevrRadarFeet(g_playerPointers[i]), gevrRadarFeet(g_CurrentPlayer));
+                    gevrRadarNote(i, step);
+                    DL = gevrRadarCaret(DL, loop_start_left, loop_start_top, radar_scale, dl_color_2, step);
+                }
 #endif
             }
         }
@@ -492,7 +517,7 @@ void gevrPlayerRadar(int slot,int online,GevrPauseRadarView *radar)
         scenario==SCENARIO_2v1 || scenario==SCENARIO_TLD || scenario==SCENARIO_MWTGG;
     radar->visible=1;
     GevrPauseRadarBlip *center=&radar->blips[radar->count++];
-    const f32 mine=local->prop->pos.f[1]-local->eyeheight;   /* the feet (gevrRadarFeet) */
+    const f32 mine=gevrRadarFeet(local);
     center->x=center->y=0;center->floor=0;
     center->r=center->g=center->b=255;center->a=160;
     if(teams) {
@@ -513,7 +538,7 @@ void gevrPlayerRadar(int slot,int online,GevrPauseRadarView *radar)
         GevrPauseRadarBlip *blip=&radar->blips[radar->count++];
         blip->x=sinf(angle)*distance;blip->y=cosf(angle)*distance;
         blip->r=255;blip->g=255;blip->b=0;blip->a=far?96:160;
-        blip->floor=(signed char)gevrRadarFloorStep(other->prop->pos.f[1]-other->eyeheight,mine);
+        blip->floor=(signed char)gevrRadarFloorStep(gevrRadarFeet(other),mine);
         if(teams) {
             int token=g_playerPlayerData[i].have_token_or_goldengun;
             blip->r=token?40:255;blip->g=token?40:0;blip->b=token?255:0;
