@@ -459,7 +459,43 @@ static int padsFloor(GevrHousePads *p, int *cap, const GevrHouse *h, const GevrH
         if (padsPush(p, cap, &pad) < 0) { free(clear); free(order); gevrNavFree(&g); return -1; }
     }
 
-    /* a stair's ends: its foot, and both sides of its top: the cell the upper floor has
+    /* floor pads: the most open cells first, a stride from every pad so far */
+    for (c = 0, j = 0; c < n; c++) if (clear[c] >= PADS_CLEAR) order[j++] = c;
+    {
+        const int m = j;
+        int a, b;
+        /* insertion by clearance, most first (stable: the grid's order breaks ties) */
+        for (a = 1; a < m; a++) {
+            const int v = order[a];
+            for (b = a - 1; b >= 0 && clear[order[b]] < clear[v]; b--) order[b + 1] = order[b];
+            order[b + 1] = v;
+        }
+        for (a = 0; a < m; a++) {
+            GevrHousePad pad;
+            float x, z;
+            int near = 0;
+            gevrNavCellCentre(&g, order[a], &x, &z);
+            for (b = start; b < p->count && !near; b++) {
+                const float ddx = p->pads[b].x - x, ddz = p->pads[b].z - z;
+                near = ddx * ddx + ddz * ddz < PADS_SPACING * PADS_SPACING;
+            }
+            if (near) continue;
+            memset(&pad, 0, sizeof(pad));
+            pad.x = x; pad.z = z;
+            pad.tri = gevrHouseTileAt(t, x, z);
+            if (pad.tri < 0 || t->tris[pad.tri].kind != GEVR_TRI_ROOM) continue;
+            pad.y = gevrHouseTileY(t, pad.tri, x, z);
+            pad.floor = floor;
+            pad.room = t->tris[pad.tri].room;
+            pad.kind = GEVR_PAD_FLOOR;
+            pad.opening = -1;
+            if (padsPush(p, cap, &pad) < 0) { free(clear); free(order); gevrNavFree(&g); return -1; }
+        }
+    }
+    /* a stair's ends, after the floor pads (those on the flight lead a guard up the treads:
+     * laid first, these pushed them off and left a long link from beside the foot to the
+     * top that a straight walk took on the floor under the upper room, test_house_stairs):
+     * its foot, and both sides of its top: the cell the upper floor has
      * (gevrHouseStairLeaves: as high as its floor, under an upper room) on the upper floor, the
      * highest tread beside it on the lower one (of equal ones, the one most inside the stair,
      * not an edge cell half under the floor beside it). A narrow stair has no open cell for a
@@ -529,39 +565,6 @@ static int padsFloor(GevrHousePads *p, int *cap, const GevrHouse *h, const GevrH
         }
     }
 
-    /* floor pads: the most open cells first, a stride from every pad so far */
-    for (c = 0, j = 0; c < n; c++) if (clear[c] >= PADS_CLEAR) order[j++] = c;
-    {
-        const int m = j;
-        int a, b;
-        /* insertion by clearance, most first (stable: the grid's order breaks ties) */
-        for (a = 1; a < m; a++) {
-            const int v = order[a];
-            for (b = a - 1; b >= 0 && clear[order[b]] < clear[v]; b--) order[b + 1] = order[b];
-            order[b + 1] = v;
-        }
-        for (a = 0; a < m; a++) {
-            GevrHousePad pad;
-            float x, z;
-            int near = 0;
-            gevrNavCellCentre(&g, order[a], &x, &z);
-            for (b = start; b < p->count && !near; b++) {
-                const float ddx = p->pads[b].x - x, ddz = p->pads[b].z - z;
-                near = ddx * ddx + ddz * ddz < PADS_SPACING * PADS_SPACING;
-            }
-            if (near) continue;
-            memset(&pad, 0, sizeof(pad));
-            pad.x = x; pad.z = z;
-            pad.tri = gevrHouseTileAt(t, x, z);
-            if (pad.tri < 0 || t->tris[pad.tri].kind != GEVR_TRI_ROOM) continue;
-            pad.y = gevrHouseTileY(t, pad.tri, x, z);
-            pad.floor = floor;
-            pad.room = t->tris[pad.tri].room;
-            pad.kind = GEVR_PAD_FLOOR;
-            pad.opening = -1;
-            if (padsPush(p, cap, &pad) < 0) { free(clear); free(order); gevrNavFree(&g); return -1; }
-        }
-    }
     free(clear);
     free(order);
 
