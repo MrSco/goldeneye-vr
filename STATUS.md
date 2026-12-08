@@ -99,6 +99,10 @@ first-page row), guards on the radar in PvE (teammates' colour still open), and
 Horde buying and ammo crates in Your House (a standing player was out of every
 station's reach: its pads lie on the floor; the nearest station; crates no
 longer refused for furniture; all logged, docs/horde-mode.md).
+A recenter in Your House still threw the house off the room: the house now follows
+the scan's own anchors, not the runtime's event (396b7366; headset-tested with
+data/gevr_recenter.txt, the owner's real Meta-button recenter not yet), and a room
+query right after a wake that finds no rooms asks again (259dfb33).
 Hosting on Linux failed ("Failed to create ENet host on port 27007") when
 another program held the port (a dedicated server on the same computer):
 a host now takes the first free port from 27050, logs why, and its LAN
