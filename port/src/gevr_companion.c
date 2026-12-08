@@ -358,17 +358,18 @@ static void cbAlign(CompBuf *b) { while (b->n & 3) cbU8(b, 0); }
 
 typedef struct { int x, y; } CompPt;
 
-/* the outline of the coverage's ink (>= 128): closed loops along the texels'
+/* the outline of the coverage's ink (>= cut): closed loops along the texels'
  * sides, ink on the right going round (TrueType's outer loops clockwise), in
  * texels, y down; corners only. pts gets every loop, ends each loop's last index. */
-static int compTrace(const uint8_t *cov, int w, int h, CompPt *pts, int maxPts, int *ends, int maxLoops, int *loops)
+static int compTrace(const uint8_t *cov, int w, int h, int cut, CompPt *pts, int maxPts, int *ends, int maxLoops,
+                     int *loops)
 {
     const int vw = w + 1, nv = (w + 1) * (h + 1);
     /* each corner's outgoing sides: up to two (where two texels meet at a point) */
     int *out = (int *)malloc(sizeof(int) * (size_t)nv * 2);
     uint8_t *used = (uint8_t *)calloc((size_t)nv * 2, 1);
     int n = 0, count = 0;
-#define INK(x, y) ((x) >= 0 && (y) >= 0 && (x) < w && (y) < h && cov[(y) * w + (x)] >= 128)
+#define INK(x, y) ((x) >= 0 && (y) >= 0 && (x) < w && (y) < h && cov[(y) * w + (x)] >= cut)
 
     *loops = 0;
     if (out == NULL || used == NULL)
@@ -617,9 +618,12 @@ static uint8_t *compFontBuild(int font, const uint8_t *cap, int capSize, int *ou
         if (c >= 0 && glyphAt[c] != NULL && gw[c] > 0 && gh[c] > 0 && m->width[c] > 0 && m->height[c] > 0)
         {
             /* the glyph as the screen shows it, filtered: enlarged (bilinear) to 32 rows or
-             * more before the cut at half cover, or an N64 glyph of 8 rows, mostly edge,
-             * cuts to blobs (Bank Gothic's 4 lost its hole) */
+             * more before the cut, or an N64 glyph of 8 rows, mostly edge, cuts to blobs
+             * (Bank Gothic's 4 lost its hole). A small font's cut is lower than half
+             * cover: its one-texel strokes (the slash of Bank Gothic's %, the 4's notch)
+             * reach only 100 to 135 of the font's 238, and were lost */
             const int up = gh[c] >= 32 ? 1 : gh[c] >= 16 ? 2 : 4, uw = gw[c] * up, uh = gh[c] * up;
+            const int cut = gh['H' - 0x21] > 0 && gh['H' - 0x21] < 16 ? 100 : 128;
             const double sx = (double)m->width[c] / uw, sy = (double)m->height[c] / uh;
             uint8_t *big = (uint8_t *)malloc((size_t)uw * uh);
             int kept = 0, start = 0;
@@ -645,7 +649,7 @@ static uint8_t *compFontBuild(int font, const uint8_t *cap, int capSize, int *ou
                     }
                 }
 #undef COV
-                n = compTrace(big, uw, uh, pts, MAXPTS, ends, MAXLOOPS, &loops);
+                n = compTrace(big, uw, uh, cut, pts, MAXPTS, ends, MAXLOOPS, &loops);
                 free(big);
             }
             /* the loops in font units (y up from the baseline), the stairs straightened;

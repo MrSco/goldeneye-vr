@@ -25,7 +25,9 @@ after 3 s until it comes):
    letter, digit and the common stops (the N64's Bank Gothic draws nothing for
    / = _ ` ~, nor does the font then), a width for the space; the square corners of E, F, L,
    T, H and D are ink (a traced loop once lost the corner it began at, cutting
-   a slant across every letter), O and 0 have their holes, and the HD pack's
+   a slant across every letter), O and 0 have their holes, the % its slash
+   through its middle (the N64's one-texel strokes, cut at half cover, were
+   lost: a degree sign over a small o), and the HD pack's
    letters are another font than the N64's (its own hash in the name).
 
 Needs a PC build, the ROM, GEVR_HD_PACK and GEVR_BEAN_FILES (tools/gevr_run_tests.py
@@ -118,6 +120,18 @@ def corner_ink(font, ch):
     return sum(1 for v in corner.get_flattened_data() if v >= 128) / (w * h)
 
 
+def middle_ink(font, ch):
+    """the share of the middle fifth of a letter's ink box (both ways) drawn in ink"""
+    im = Image.new('L', (200, 200))
+    ImageDraw.Draw(im).text((20, 20), ch, font=font, fill=255)
+    box = im.getbbox()
+    if box is None:
+        return 0.0
+    w, h = box[2] - box[0], box[3] - box[1]
+    mid = im.crop((box[0] + w * 2 // 5, box[1] + h * 2 // 5, box[0] + w * 3 // 5, box[1] + h * 3 // 5))
+    return sum(1 for v in mid.get_flattened_data() if v >= 128) / max(1, mid.width * mid.height)
+
+
 def holes(font, ch):
     """the letter's enclosed blank regions (its counters), drawn big"""
     im = Image.new('L', (220, 220))
@@ -175,9 +189,12 @@ def run(name, ini, links, build, rom):
                     counters = {c: holes(font, c) for c in 'O0'}
                     if any(v < 1 for v in counters.values()):
                         rig.fail(f'{name}: the {what} has filled counters: {counters}')
+                    slash = middle_ink(font, '%')
+                    if slash < 0.1:   # whole slashes 0.15 up; the lost one 0.02
+                        rig.fail(f'{name}: the {what} lost the slash of its % (middle ink {slash:.2f})')
                     got[what] = (font.getname(), font)
                     print(f'{name}: {what} {len(data)} bytes, {font.getname()[0]}, corners '
-                          f'{min(thin.values()):.2f}+, counters {counters}')
+                          f'{min(thin.values()):.2f}+, counters {counters}, % slash {slash:.2f}')
                     continue
                 textures, image = picture(data)
                 if image is None:
