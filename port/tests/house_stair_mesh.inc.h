@@ -21,7 +21,9 @@ static void meshRect(float x0, float z0, float x1, float z1, float y)
     s_meshI[s_meshNi++] = b; s_meshI[s_meshNi++] = b + 2; s_meshI[s_meshNi++] = b + 3;
 }
 
-static int addStairMesh(GevrHouse *h)
+/* the stair's treads no higher than clipY: a scan whose mesh stops at the living room's
+ * ceiling (2.5) has nothing between it and the bedroom's floor (2.8), so no tread over 2.4 */
+static inline int addStairMeshClipped(GevrHouse *h, float clipY)
 {
     int k;
     s_meshNv = s_meshNi = 0;
@@ -35,6 +37,9 @@ static int addStairMesh(GevrHouse *h)
     meshRect(3.5f, 0, 4.5f, 0.7f, 2.8f);
     meshRect(3.5f, 3.3f, 4.5f, 4, 2.8f);
     meshRect(4.5f, 0, 5, 4, 2.8f);
-    for (k = 1; k <= 13; k++) meshRect(3.5f, 3.3f - 0.2f * (float)k, 4.5f, 3.5f - 0.2f * (float)k, 0.2f * (float)k);
+    for (k = 1; k <= 13; k++)
+        if (0.2f * (float)k <= clipY) meshRect(3.5f, 3.3f - 0.2f * (float)k, 4.5f, 3.5f - 0.2f * (float)k, 0.2f * (float)k);
     return gevrHouseAddMesh(h, s_meshV, s_meshNv, s_meshI, s_meshNi);
 }
+
+static inline int addStairMesh(GevrHouse *h) { return addStairMeshClipped(h, 99.0f); }

@@ -16,10 +16,21 @@
 #define MIN_RISE   1.20f    /* floors closer than this are not a storey apart */
 #define MAX_RISE   6.00f
 #define SUB_KEEP   3        /* a stair cell needs this many of its 10 cm cells on the stair */
+/* The scan's mesh stops at a room's ceiling: between a lower room's ceiling and the floor
+ * above it (the floor's own thickness) it has nothing, so a stair loses its top steps there
+ * (the owner's basement stair, 2026-12-07: treads up to 0.7 m under the floor above, nothing
+ * between). When the walk finds no way down a step at a time, and the lower rooms' ceiling is
+ * within SLAB_MAX of the upper floor, it walks again and steps from that floor straight down
+ * to a tread at the lower rooms' ceiling (a step under it at most), over a lower room, that
+ * the climb from the lower floor reaches a step at a time (not a duct or beam under the
+ * ceiling); the stair's walk is then stretched from the lower floor up to the upper one
+ * (gevrHouseFindStairs), so each step rises a little more and its top meets that floor. */
+#define SLAB_MAX   1.00f
 
 typedef struct StairsWalk {
     const GevrHouseHeights *hf;
     unsigned char *seen;    /* per (cell, level) */
+    unsigned char *climb;   /* per (cell, level): the climb from the lower floor reaches it */
     int *queue;
 } StairsWalk;
 
@@ -37,11 +48,48 @@ static int covered(const GevrHouseHeights *hf, int c, float y)
     return 0;
 }
 
+/* The climb from the lower floor (lo) up a step at a time, to at most `top`: in w->climb. */
+static void stairsClimb(StairsWalk *w, float lo, float top)
+{
+    const GevrHouseHeights *hf = w->hf;
+    const int n = hf->nx * hf->nz;
+    int head = 0, tail = 0, c, k;
+    memset(w->climb, 0, (size_t)n * LEVELS);
+    for (c = 0; c < n; c++) {
+        if (!covered(hf, c, lo)) continue;
+        for (k = 0; k < LEVELS; k++) {
+            const float y = lvl(hf, c, k);
+            if (y == y && fabsf(y - lo) < AT_LO) {
+                w->climb[(size_t)c * LEVELS + (size_t)k] = 1;
+                w->queue[tail++] = c * LEVELS + k;
+            }
+        }
+    }
+    while (head < tail) {
+        const int node = w->queue[head++], cell = node / LEVELS, i = cell % hf->nx, j = cell / hf->nx;
+        const float y = lvl(hf, cell, node % LEVELS);
+        static const int dx[4] = { 1, -1, 0, 0 }, dz[4] = { 0, 0, 1, -1 };
+        int d;
+        for (d = 0; d < 4; d++) {
+            const int ni = i + dx[d], nj = j + dz[d], nc = nj * hf->nx + ni;
+            if (ni < 0 || nj < 0 || ni >= hf->nx || nj >= hf->nz || !covered(hf, nc, NAN)) continue;
+            for (k = 0; k < LEVELS; k++) {
+                const float ny = lvl(hf, nc, k);
+                const size_t s = (size_t)nc * LEVELS + (size_t)k;
+                if (ny != ny || w->climb[s] || fabsf(ny - y) > STEP || ny < lo - AT_LO || ny > top) continue;
+                w->climb[s] = 1;
+                w->queue[tail++] = nc * LEVELS + k;
+            }
+        }
+    }
+}
+
 /* One pair of floors: the walk down from the upper one. In mark[c]: 1 a tread or landing
  * between them, 2 a landing at the upper floor's height in a lower room only, 3 the lower
- * floor reached; height[c] the surface's height. The cells reached on the lower floor: how
- * many. */
-static int stairsWalk(StairsWalk *w, float lo, float hi, unsigned char *mark, float *height)
+ * floor reached; height[c] the surface's height. slab: the lower rooms' ceiling when the scan
+ * has a gap under the upper floor (SLAB_MAX), else NAN. The cells reached on the lower floor:
+ * how many. */
+static int stairsWalk(StairsWalk *w, float lo, float hi, float slab, unsigned char *mark, float *height)
 {
     const GevrHouseHeights *hf = w->hf;
     const int n = hf->nx * hf->nz;
@@ -69,8 +117,11 @@ static int stairsWalk(StairsWalk *w, float lo, float hi, unsigned char *mark, fl
         }
         if (y < hi - AT_HI) {
             /* the surface the walk comes to first over a cell (fewest steps from the top): the
-             * treads, not a ledge or rail reached the long way round */
-            if (!mark[cell]) { mark[cell] = 1; height[cell] = y; }
+             * treads, not a ledge or rail reached the long way round. A tread wins over a
+             * "landing" at the upper floor's height: that is the floor above the flight, where a
+             * stair runs under it (the owner's basement stair, 2026-12-07: mixed into the
+             * stair's cells, it broke the walk into pieces 0.7 m apart) */
+            if (!mark[cell] || mark[cell] == 2) { mark[cell] = 1; height[cell] = y; }
         } else if (!mark[cell] && covered(hf, cell, lo) && !covered(hf, cell, hi)) {
             mark[cell] = 2;
             height[cell] = y;
@@ -81,7 +132,11 @@ static int stairsWalk(StairsWalk *w, float lo, float hi, unsigned char *mark, fl
             for (k = 0; k < LEVELS; k++) {
                 const float ny = lvl(hf, nc, k);
                 const size_t s = (size_t)nc * LEVELS + (size_t)k;
-                if (ny != ny || w->seen[s] || fabsf(ny - y) > STEP || ny < lo - AT_LO || ny > hi + AT_HI) continue;
+                if (ny != ny || w->seen[s] || ny < lo - AT_LO || ny > hi + AT_HI) continue;
+                if (fabsf(ny - y) > STEP
+                    && !(slab == slab && y > hi - AT_HI && ny >= slab - STEP && ny <= slab + AT_HI && covered(hf, nc, lo)
+                         && w->climb[s]))
+                    continue;
                 w->seen[s] = 1;
                 w->queue[tail++] = nc * LEVELS + k;
             }
@@ -155,18 +210,29 @@ int gevrHouseFindStairs(GevrHouse *h)
     floors = gevrHouseFloorLevels(h, levels, GEVR_HOUSE_MAX_ROOMS);
     w.hf = &hf;
     w.seen = (unsigned char *)malloc((size_t)n * LEVELS);
+    w.climb = (unsigned char *)malloc((size_t)n * LEVELS);
     w.queue = (int *)malloc(sizeof(int) * (size_t)n * LEVELS);
     mark = (unsigned char *)malloc((size_t)n);
     height = (float *)malloc(sizeof(float) * (size_t)n);
     comp = (int *)malloc(sizeof(int) * (size_t)n);
     queue = (int *)malloc(sizeof(int) * (size_t)n);
-    if (!w.seen || !w.queue || !mark || !height || !comp || !queue) goto done;
+    if (!w.seen || !w.climb || !w.queue || !mark || !height || !comp || !queue) goto done;
     for (a = 0; a < floors; a++)
         for (b = a + 1; b < floors; b++) {
             const float lo = levels[a], hi = levels[b];
-            int c, id = 0;
+            float slab = NAN;
+            int c, id = 0, r;
             if (hi - lo < MIN_RISE || hi - lo > MAX_RISE) continue;
-            if (stairsWalk(&w, lo, hi, mark, height) == 0) continue;
+            for (r = 0; r < h->roomCount; r++) {
+                const GevrHouseRoom *room = &h->rooms[r];
+                if (room->polyCount >= 3 && fabsf(room->floorY - lo) < 0.5f && !(room->ceilY <= slab)) slab = room->ceilY;
+            }
+            if (!(hi - slab > STEP && hi - slab <= SLAB_MAX)) slab = NAN;
+            if (stairsWalk(&w, lo, hi, NAN, mark, height) == 0) {
+                if (slab != slab) continue;
+                stairsClimb(&w, lo, slab + AT_HI);
+                if (stairsWalk(&w, lo, hi, slab, mark, height) == 0) continue;
+            }
             for (c = 0; c < n; c++) comp[c] = -1;
             for (c = 0; c < n && h->stairCount < GEVR_HOUSE_MAX_STAIRS; c++) {
                 int touchesLo, treads, k, i0 = hf.nx, i1 = -1, j0 = hf.nz, j1 = -1, nx, nz, si, sj;
@@ -205,11 +271,21 @@ int gevrHouseFindStairs(GevrHouse *h)
                         y[sj * nx + si] = got >= SUB_KEEP ? sum / (float)got : NAN;
                     }
                 stairsKeepWalks(y, nx, nz);
+                {
+                    /* the top steps the scan's gap hid (SLAB_MAX): the walk stretched from the
+                     * lower floor to meet the upper one */
+                    float top = lo;
+                    for (k = 0; k < nx * nz; k++)
+                        if (y[k] == y[k] && y[k] > top) top = y[k];
+                    if (hi - top > STEP && top - lo > STEP)
+                        for (k = 0; k < nx * nz; k++)
+                            if (y[k] == y[k] && y[k] > lo) y[k] = lo + (y[k] - lo) * (hi - lo) / (top - lo);
+                }
                 if (gevrHouseAddStair(h, lo, hi, sx0, sz0, nx, nz, y) >= 0) found++;
             }
         }
 done:
-    free(w.seen); free(w.queue); free(mark); free(height); free(comp); free(queue);
+    free(w.seen); free(w.climb); free(w.queue); free(mark); free(height); free(comp); free(queue);
     gevrHouseHeightsFree(&hf);
     return found;
 }

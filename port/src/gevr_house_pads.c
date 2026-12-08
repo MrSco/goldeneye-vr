@@ -459,6 +459,76 @@ static int padsFloor(GevrHousePads *p, int *cap, const GevrHouse *h, const GevrH
         if (padsPush(p, cap, &pad) < 0) { free(clear); free(order); gevrNavFree(&g); return -1; }
     }
 
+    /* a stair's ends: its foot, and both sides of its top: the cell the upper floor has
+     * (gevrHouseStairLeaves: as high as its floor, under an upper room) on the upper floor, the
+     * highest tread beside it on the lower one (of equal ones, the one most inside the stair,
+     * not an edge cell half under the floor beside it). A narrow stair has no open cell for a
+     * floor pad, and without a pad at each side of its top, no link crosses between the floors
+     * (the owner's basement stair, 2026-12-07) */
+    for (i = 0; i < h->stairCount; i++) {
+        const GevrHouseStair *st = &h->stairs[i];
+        const int lower = fabsf(st->lo - floorY) < 0.5f, upper = fabsf(st->hi - floorY) < 0.5f;
+        const float cut = st->hi - GEVR_HOUSE_STAIR_STEP;
+        int pick[2] = { -1, -1 }, top = -1, tread = -1, inside = -1, k, q;
+        if (!lower && !upper) continue;
+        for (k = 0; k < st->nx * st->nz; k++) {
+            const int ki = k % st->nx, kj = k / st->nx;
+            const int nb[4] = { ki > 0 ? k - 1 : -1, ki + 1 < st->nx ? k + 1 : -1, kj > 0 ? k - st->nx : -1,
+                                kj + 1 < st->nz ? k + st->nx : -1 };
+            const float y = st->y[k];
+            int d, r, up = 0;
+            if (y != y) continue;
+            if (y < cut) {
+                if (pick[1] < 0 || y < st->y[pick[1]]) pick[1] = k;   /* the foot */
+                continue;
+            }
+            for (r = 0; r < h->roomCount && !up; r++)
+                up = fabsf(h->rooms[r].floorY - st->hi) < 0.5f
+                     && gevrHousePointInRoom(h, r, st->x0 + ((float)ki + 0.5f) * GEVR_HOUSE_STAIR_CELL,
+                                             st->z0 + ((float)kj + 0.5f) * GEVR_HOUSE_STAIR_CELL);
+            if (!up) continue;
+            for (d = 0; d < 4; d++) {
+                const int t2 = nb[d];
+                int around = 0, di, dj;
+                if (t2 < 0 || st->y[t2] != st->y[t2] || st->y[t2] >= cut) continue;
+                for (dj = -1; dj <= 1; dj++)
+                    for (di = -1; di <= 1; di++) {
+                        const int ai = t2 % st->nx + di, aj = t2 / st->nx + dj;
+                        around += (di || dj) && ai >= 0 && aj >= 0 && ai < st->nx && aj < st->nz
+                                  && st->y[aj * st->nx + ai] == st->y[aj * st->nx + ai];
+                    }
+                if (tread < 0 || st->y[t2] > st->y[tread] + 0.02f
+                    || (st->y[t2] > st->y[tread] - 0.02f && around > inside)) { tread = t2; top = k; inside = around; }
+            }
+        }
+        if (upper) { pick[0] = top; pick[1] = -1; }
+        else pick[0] = tread;
+        for (q = 0; q < 2; q++) {
+            GevrHousePad pad;
+            float x, z;
+            int near = 0;
+            if (pick[q] < 0) continue;
+            x = st->x0 + ((float)(pick[q] % st->nx) + 0.5f) * GEVR_HOUSE_STAIR_CELL;
+            z = st->z0 + ((float)(pick[q] / st->nx) + 0.5f) * GEVR_HOUSE_STAIR_CELL;
+            for (j = start; j < p->count && !near; j++) {
+                const float ddx = p->pads[j].x - x, ddz = p->pads[j].z - z;
+                near = ddx * ddx + ddz * ddz < 0.5f * 0.5f;
+            }
+            if (near) continue;
+            memset(&pad, 0, sizeof(pad));
+            pad.x = x; pad.z = z;
+            pad.tri = gevrHouseTileAt(t, x, z);
+            if (pad.tri < 0 || t->tris[pad.tri].kind != GEVR_TRI_ROOM) continue;
+            pad.y = gevrHouseTileY(t, pad.tri, x, z);
+            if (gevrNavFurnitureAt(h, pad.y, x, z, 0.0f) >= 0) continue;   /* in furniture at its own height */
+            pad.floor = floor;
+            pad.room = t->tris[pad.tri].room;
+            pad.kind = GEVR_PAD_FLOOR;
+            pad.opening = -1;
+            if (padsPush(p, cap, &pad) < 0) { free(clear); free(order); gevrNavFree(&g); return -1; }
+        }
+    }
+
     /* floor pads: the most open cells first, a stride from every pad so far */
     for (c = 0, j = 0; c < n; c++) if (clear[c] >= PADS_CLEAR) order[j++] = c;
     {

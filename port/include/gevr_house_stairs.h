@@ -9,7 +9,11 @@
  * reached (more than a step from any tread). A stair is kept when it is big enough to walk
  * (0.3 m2) and joins both floors. Its walk heights go on the house's stair grid
  * (GevrHouseStair, GEVR_HOUSE_STAIR_CELL cells), with any landing at the upper floor's height
- * that only a lower room covers (a stairwell room whose floor is the lower one's).
+ * that only a lower room covers (a stairwell room whose floor is the lower one's); a tread
+ * under such a landing wins (it is the floor above a flight that runs under it). The mesh stops
+ * at a room's ceiling, so a stair can lose its top steps in the floor's thickness: when no walk
+ * gets down a step at a time, the finder bridges that gap (SLAB_MAX in the .c) and stretches
+ * the stair's walk to meet the upper floor.
  *
  * Platform-neutral: the Quest reader runs it after the scene pass, the PC build on --house's
  * scan; the house carries the result (its text form and pack), so a peer without the mesh

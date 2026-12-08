@@ -98,6 +98,21 @@ static void checkPads(const Built *b)
 
 static void checkJoined(const Built *b, const int *comp, const char *what);
 
+/* the shortest link between two floors (a link across a stair's top is a cell long; a narrow
+ * or winding stair has no other, owner 2026-12-07): its length, or 99 */
+static float shortestCross(const Built *b)
+{
+    float best = 99.0f;
+    int i, k;
+    for (i = 0; i < b->p.count; i++)
+        for (k = 0; k < b->p.pads[i].count; k++) {
+            const GevrHousePad *a = &b->p.pads[i], *o = &b->p.pads[b->p.links[a->first + k]];
+            const float d = sqrtf((o->x - a->x) * (o->x - a->x) + (o->z - a->z) * (o->z - a->z));
+            if (o->floor != a->floor && d < best) best = d;
+        }
+    return best;
+}
+
 static void test_ground_floor(void)
 {
     Built b;
@@ -200,14 +215,34 @@ static void test_squeeze(void)
 }
 
 /* the test house's stair (house_stair_mesh.inc.h): the bedroom's pads join the ground floor's
- * up the treads, pads stand on the treads at their heights, none in the stairwell's hole */
-static void test_stairs(void)
+ * up the treads, pads stand on the treads at their heights, none in the stairwell's hole.
+ * clipY: the mesh's treads no higher (the scan's gap under the bedroom's floor, owner
+ * 2026-12-07: the top steps missing, the stair still found and still joining both floors). */
+static void test_stairs(float clipY)
 {
     Built b;
     int *comp, i, k, living = -1, bedroom = -1, onStair = 0, cross = 0;
     build(&b.h, 1);
-    CHECK(addStairMesh(&b.h) == 0);
+    CHECK(addStairMeshClipped(&b.h, clipY) == 0);
     CHECK(gevrHouseFindStairs(&b.h) == 1);
+    if (b.h.stairCount == 1) {
+        /* the walk climbs a step at a time from the living room's floor to the bedroom's */
+        const GevrHouseStair *st = &b.h.stairs[0];
+        float top = -1.0f, bottom = 9.0f;
+        int c;
+        for (c = 0; c < st->nx * st->nz; c++) {
+            const float y = st->y[c];
+            const int ci = c % st->nx, cj = c / st->nx;
+            if (y != y) continue;
+            if (y > top) top = y;
+            if (y < bottom) bottom = y;
+            if (ci + 1 < st->nx && st->y[c + 1] == st->y[c + 1]) CHECK(fabsf(st->y[c + 1] - y) <= 1.6f * GEVR_HOUSE_STAIR_STEP);
+            if (cj + 1 < st->nz && st->y[c + st->nx] == st->y[c + st->nx]) CHECK(fabsf(st->y[c + st->nx] - y) <= 1.6f * GEVR_HOUSE_STAIR_STEP);
+        }
+        printf("  stairs (treads to %.1f m): the walk from %.2f to %.2f m\n", clipY, bottom, top);
+        CHECK(top > 2.8f - GEVR_HOUSE_STAIR_STEP && top < 2.8f + 0.05f);
+        CHECK(bottom <= GEVR_HOUSE_STAIR_JOIN);   /* the first tread joins the floor (gevr_house_tiles.c) */
+    }
     CHECK(make(&b) == 0);
     checkPads(&b);
     comp = (int *)malloc(sizeof(int) * (size_t)b.p.count);
@@ -225,9 +260,74 @@ static void test_stairs(void)
         if (a->room == 2) CHECK(!(a->x > 3.5f && a->x < 4.5f && a->z > 1.2f && a->z < 3.3f));
         for (k = 0; k < a->count; k++) cross += b.p.pads[b.p.links[a->first + k]].floor != a->floor;
     }
-    printf("  stairs: %d pads, %d on the stair, %d links between the floors\n", b.p.count, onStair, cross / 2);
+    printf("  stairs: %d pads, %d on the stair, %d links between the floors (the shortest %.2f m)\n", b.p.count, onStair,
+           cross / 2, shortestCross(&b));
     CHECK(living >= 0 && bedroom >= 0 && onStair >= 1 && cross >= 2);
+    CHECK(shortestCross(&b) <= 2.0f * GEVR_HOUSE_STAIR_CELL);   /* pads on both sides of the top */
     CHECK(comp[living] == comp[bedroom]);
+    free(comp);
+    unmake(&b);
+}
+
+/* A stair under the floor above (the owner's basement stair, 2026-12-07): the scan has that
+ * floor's top over the flight, and the room above covers only part of it (here the bedroom
+ * stops at x 4.0, the flight is x 3.5..4.5). Over the rest, the floor's surface at the upper
+ * height lies in a lower room only and once passed for a landing: mixed into the stair's
+ * cells, it broke the walk. The treads win, the walk climbs evenly, and the floors join. */
+static void test_stair_under_floor(void)
+{
+    Built b;
+    const GevrHouseStair *st;
+    int *comp, i, k, c, living = -1, bedroom = -1, cross = 0;
+    build(&b.h, 1);
+    b.h.rooms[2].poly[1][0] = 4.0f;   /* the bedroom: x 0..4 */
+    b.h.rooms[2].poly[2][0] = 4.0f;
+    CHECK(addStairMesh(&b.h) == 0);
+    {
+        /* the bedroom's floor over the flight, its top face as the scan has it */
+        static float v[12];
+        static const unsigned idx[6] = { 0, 1, 2, 0, 2, 3 };
+        const float c4[4][2] = { { 3.5f, 0.9f }, { 3.5f, 3.3f }, { 4.5f, 3.3f }, { 4.5f, 0.9f } };
+        float *all;
+        unsigned *ai;
+        const int nv = b.h.meshVertCount, ni = b.h.meshIdxCount;
+        for (k = 0; k < 4; k++) { v[3 * k] = c4[k][0]; v[3 * k + 1] = 2.8f; v[3 * k + 2] = c4[k][1]; }
+        all = (float *)malloc(sizeof(float) * 3 * (size_t)(nv + 4));
+        ai = (unsigned *)malloc(sizeof(unsigned) * (size_t)(ni + 6));
+        memcpy(all, b.h.meshVerts, sizeof(float) * 3 * (size_t)nv);
+        memcpy(all + 3 * nv, v, sizeof(v));
+        memcpy(ai, b.h.meshIdx, sizeof(unsigned) * (size_t)ni);
+        for (k = 0; k < 6; k++) ai[ni + k] = (unsigned)nv + idx[k];
+        CHECK(gevrHouseAddMesh(&b.h, all, nv + 4, ai, ni + 6) == 0);
+        free(all);
+        free(ai);
+    }
+    CHECK(gevrHouseFindStairs(&b.h) == 1);
+    if (b.h.stairCount != 1) { gevrHouseFree(&b.h); return; }
+    st = &b.h.stairs[0];
+    /* over the flight's middle, every cell a tread's height, none the floor above's */
+    for (c = 0; c < st->nx * st->nz; c++) {
+        const float x = st->x0 + ((float)(c % st->nx) + 0.5f) * GEVR_HOUSE_STAIR_CELL;
+        const float z = st->z0 + ((float)(c / st->nx) + 0.5f) * GEVR_HOUSE_STAIR_CELL;
+        const float tread = 0.2f * floorf((3.5f - z) / 0.2f);   /* the tread over (x, z) */
+        if (st->y[c] != st->y[c] || x < 3.6f || x > 4.4f || z < 1.2f || z > 3.1f) continue;
+        CHECK(fabsf(st->y[c] - tread) < 0.3f);
+    }
+    CHECK(make(&b) == 0);
+    checkPads(&b);
+    comp = (int *)malloc(sizeof(int) * (size_t)b.p.count);
+    components(&b.p, comp);
+    for (i = 0; i < b.p.count; i++) {
+        const GevrHousePad *a = &b.p.pads[i];
+        if (a->room == 0 && a->kind == GEVR_PAD_FLOOR && a->y < 0.01f && living < 0) living = i;
+        if (a->room == 2 && bedroom < 0) bedroom = i;
+        for (k = 0; k < a->count; k++) cross += b.p.pads[b.p.links[a->first + k]].floor != a->floor;
+    }
+    printf("  stair under the floor: %d pads, %d links between the floors (the shortest %.2f m)\n", b.p.count, cross / 2,
+           shortestCross(&b));
+    CHECK(living >= 0 && bedroom >= 0 && cross >= 2);
+    CHECK(shortestCross(&b) <= 2.0f * GEVR_HOUSE_STAIR_CELL);
+    CHECK(living >= 0 && bedroom >= 0 && comp[living] == comp[bedroom]);
     free(comp);
     unmake(&b);
 }
@@ -266,6 +366,7 @@ static void test_private_house(const char *path)
     int *comp, i, f, nc;
     gevrHouseInit(&b.h);
     if (gevrHouseLoad(&b.h, path) != 0) { fprintf(stderr, "FAIL could not read %s\n", path); s_failed++; return; }
+    gevrHouseFindStairs(&b.h);   /* as the game does for a scan saved without its stairs */
     CHECK(make(&b) == 0);
     checkPads(&b);
     comp = (int *)malloc(sizeof(int) * (size_t)b.p.count);
@@ -299,7 +400,9 @@ int main(int argc, char **argv)
     test_no_door();
     test_blocked_door();
     test_squeeze();
-    test_stairs();
+    test_stairs(99.0f);
+    test_stairs(2.5f);
+    test_stair_under_floor();
     if (argc > 1) test_private_house(argv[1]);
     if (s_failed) {
         fprintf(stderr, "house pads: %d checks failed\n", s_failed);
