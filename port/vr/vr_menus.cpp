@@ -2799,7 +2799,20 @@ extern "C" void gevrOnlineListTick(void)
     if (s_mp.lastListMs == 0 || SDL_GetTicks() - s_mp.lastListMs > 8000) gevrOnlineListRefresh();
 }
 
-extern "C" void gevrOnlineQuickPlay(void) { gevrMpQuickPlay(); }
+/* a second Join, Watch or Quick Play while one is finding its way to the host started it
+ * again, dropping the connection it nearly had: owner 2026-12-07 clicked Watch, Watch, then
+ * the game, and each began over until the relay gave out. One at a time; B cancels it. */
+static bool gevrJoinUnderWay(const char *what)
+{
+    if (!gevrOnlineJoining()) return false;
+    vr_log("online: %s ignored: a join is under way (B cancels it)", what);
+    return true;
+}
+
+extern "C" void gevrOnlineQuickPlay(void)
+{
+    if (!gevrJoinUnderWay("Quick Play")) gevrMpQuickPlay();
+}
 extern "C" void gevrOnlineHost(void) { gevrMpHost(s_onlineStart); }
 
 /* Practice (the Multiplayer folder's page): against bots on this machine only, the map
@@ -2840,7 +2853,7 @@ extern "C" void gevrOnlineJoinCode(const char *code, int spectate)
     std::string c;
     for (const char *p = code ? code : ""; *p; p++)
         if (*p != ' ' && *p != '-') c += (char)toupper((unsigned char)*p);
-    if (c.empty()) return;
+    if (c.empty() || gevrJoinUnderWay(spectate ? "watch" : "join")) return;
     vr_log("online: %s %s", spectate ? "watch" : "join", c.c_str());
     gevrMpJoinCode(c, spectate != 0, spectate ? "Looking up the game to watch..." : "Looking up the game...");
 }
@@ -2848,7 +2861,8 @@ extern "C" void gevrOnlineJoinCode(const char *code, int spectate)
 extern "C" void gevrOnlineJoinGame(int i, int spectate)
 {
     GevrOnlineGame g;
-    if (!gevrOnlineGameGet(i, &g) || !(spectate ? g.canWatch : g.canJoin)) return;
+    if (!gevrOnlineGameGet(i, &g) || !(spectate ? g.canWatch : g.canJoin) || gevrJoinUnderWay(spectate ? "watch" : "join"))
+        return;
     if (g.otherCampaign < 0) {
         gevrOnlineJoinCode(g.code, spectate);
         return;
@@ -2917,11 +2931,13 @@ extern "C" int gevrOnlineLanGet(int i, GevrOnlineGame *out)
 extern "C" void gevrOnlineLanJoin(int i, int spectate)
 {
     const std::vector<const NetDiscoveredServer *> listed = gevrLanListed();
-    if (i >= 0 && i < (int)listed.size()) gevrMpJoinLan(listed[i], spectate != 0);
+    if (i >= 0 && i < (int)listed.size() && !gevrJoinUnderWay(spectate ? "watch" : "join"))
+        gevrMpJoinLan(listed[i], spectate != 0);
 }
 
 extern "C" int gevrOnlineJoinAddress(const char *address, int spectate)
 {
+    if (gevrJoinUnderWay(spectate ? "watch" : "join")) return 0;
     vr_log("online: %s address %s", spectate ? "watch" : "join", address ? address : "");
     return gevrJoinAddress(address ? address : "", true, spectate != 0) ? 1 : 0;
 }

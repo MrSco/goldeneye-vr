@@ -239,6 +239,13 @@ static s32 onlinePracticeHorde(void) { return VrPracticeMode == NET_MODE_HORDE &
 s32 gevrOnlineFolderIsOpen(void) { return s_open; }
 static void onlineOpenSheet(s32 sheet);
 
+/* a second join, or a watch, while one is under way: a beep, the first one stands */
+static void onlineJoinBusy(const char *what)
+{
+    mpwatchPlayBeep();
+    vr_log("online: %s ignored: a join is under way (B cancels it)", what);
+}
+
 static s32 onlineSeatChr(s32 seat);   /* the seat's character, under its look (below) */
 
 /* this build plays two on one screen (the join page, front.c): a flat game's */
@@ -1814,7 +1821,8 @@ static void onlineChoose(const OnlineRow *r)
             {
                 GevrOnlineGame g;
 
-                if (!gevrOnlineGameGet(r->id, &g)) mpwatchPlayBeep();
+                if (gevrOnlineJoining()) onlineJoinBusy("join");   /* one join at a time */
+                else if (!gevrOnlineGameGet(r->id, &g)) mpwatchPlayBeep();
                 else if (g.canJoin) gevrOnlineJoinGame(r->id, 0);
                 else if (g.watchOnly && g.canWatch) gevrOnlineJoinGame(r->id, 1);   /* VR players only: watched */
                 else mpwatchPlayBeep();
@@ -1838,7 +1846,8 @@ static void onlineChoose(const OnlineRow *r)
             {
                 GevrOnlineGame g;
 
-                if (!gevrOnlineLanGet(r->id - ROW_LANGAME, &g)) mpwatchPlayBeep();
+                if (gevrOnlineJoining()) onlineJoinBusy("join");
+                else if (!gevrOnlineLanGet(r->id - ROW_LANGAME, &g)) mpwatchPlayBeep();
                 else if (g.canJoin) gevrOnlineLanJoin(r->id - ROW_LANGAME, 0);
                 else if (g.watchOnly && g.canWatch) gevrOnlineLanJoin(r->id - ROW_LANGAME, 1);
                 else mpwatchPlayBeep();
@@ -1919,7 +1928,15 @@ static void onlineStart(const OnlineRow *rows, s32 count, s32 cursor)
         gevrOnlineHost();
         return;
     }
-    if (s_sheet == ONLINE_LIST && cursor < count && rows[cursor].id >= 0 && rows[cursor].id < ROW_QUICKPLAY)
+    if (gevrOnlineJoining() && cursor < count
+        && ((s_sheet == ONLINE_LIST && rows[cursor].id >= 0 && rows[cursor].id < ROW_QUICKPLAY)
+            || (s_sheet == ONLINE_LAN && rows[cursor].id >= ROW_LANGAME)))
+    {
+        onlineJoinBusy("watch");   /* one join at a time */
+        return;
+    }
+    if (s_sheet == ONLINE_LIST && cursor < count && rows[cursor].id >= 0 && rows[cursor].id < ROW_QUICKPLAY
+        && !gevrOnlineJoining())
     {
         GevrOnlineGame g;
 

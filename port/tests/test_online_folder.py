@@ -44,6 +44,9 @@ the hidden PC build with a player's pad and pointer:
      then pauses again (the
      clicks are not the keyboard playing: no second player); Leave match restarts the
      game onto the Practice page.
+  u. one join at a time: a game in Open Games, A on it, then A again, START (Watch) and A while
+     its join waits on the lobby service: one join asked, the others ignored (owner 2026-12-07:
+     Watch, Watch, then the game, each began over and none got through).
 Needs a PC build and the ROM, found as test_split_playtest.py finds them; without
 them it skips. Nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK): the code's
 lookup fails, which is not what is checked.
@@ -369,6 +372,28 @@ def other_campaign(build, rom, gf, folder, lobby):
     return "another campaign's game: A restarts into it, the new run joins it"
 
 
+# Open Games, the first game (as OTHER), A; again A, START and A while its join waits 4 s
+TWICE = TO_FOLDER + ['21000 pad dpdown 100', '21500 pad dpdown 100', '22300 pad a 100', '25000 pad dpdown 100',
+                     '25500 pad dpdown 100', '26000 pad a 100', '27000 pad a 100', '27600 pad start 100',
+                     '28200 pad a 100', '34000 quit']
+
+
+def join_twice(build, rom, folder, lobby):
+    """u. a second Join, Watch or A while a join is under way: ignored, the first one stands"""
+    SlowLobby.LOBBIES = ('[{"code":"ONCE2345","name":"One Game","stage":0,"weapons":0,"players":1,'
+                         '"maxPlayers":4,"phase":"waiting","campaign":0,"spectators":true}]')
+    SlowLobby.seen.clear()
+    try:
+        code, log = run(build, rom, folder, script(TWICE), env_extra=lobby)
+        asked = [r for r in SlowLobby.seen if r.startswith('POST /v1/lobbies/ONCE2345/joins')]
+        assert 'online: join ONCE2345' in log, f'no join (exit {code})'
+        assert len(asked) == 1, f'{len(asked)} joins asked: {asked}'
+        assert log.count('ignored: a join is under way') >= 2, 'the clicks were not turned away'
+    finally:
+        SlowLobby.LOBBIES = '[]'
+    return 'one join at a time: A, START and A again during a join are ignored'
+
+
 def main():
     build, rom = find_build(), find_rom()
     if not build or not rom:
@@ -473,6 +498,10 @@ def main():
         check('t. ' + practice(build, rom, temp / 'practice', lobby), True)
     except AssertionError as e:
         check(f't. {e}', False)
+    try:
+        check('u. ' + join_twice(build, rom, temp / 'jointwice', lobby), True)
+    except AssertionError as e:
+        check(f'u. {e}', False)
     try:
         gf = find_gf()
         if gf:
