@@ -158,8 +158,39 @@ def main():
     used = {}
     for s in spawns:
         used[s[1]] = used.get(s[1], 0) + 1
-    check('the guards come in by two ways or more, none taking most of them',
-          len(used) >= 2 and max(used.values()) <= 0.6 * len(spawns), str(used))
+    check('the guards come in by two ways or more', len(used) >= 2, str(used))
+    # each comes in by the least used way that passes: a more used one only when every less used
+    # one was ruled out (near or in sight of Bond, shut, taken). How many go by one way hangs on
+    # where Bond walks during the burst (2026-12-08: 8 of 16 by the kitchen window, then 10 when
+    # a door's slice drew a little longer), so the test is the rule, not a share.
+    ways = set(used)
+    count = {}
+    jumped = []
+    wave = None
+    # the game's log alone: logs() reads vr_debug.txt too, where each line comes again
+    own = temp / 'house' / 'gevr.log'
+    own = own.read_text(errors='ignore') if own.exists() else log
+    for line in re.findall(r'horde: wave \d+ guard at pad \d+ \(room -?\d+\), \d+ alive.*|'
+                           r'horde: no way in passes: the last resort, pad \d+.*', own):
+        this = re.match(r'horde: wave (\d+)', line)
+        if this and this.group(1) != wave:
+            wave, count = this.group(1), {}   # a new wave starts the counts over (hordePadUses)
+        last = re.match(r'horde: no way in passes: the last resort, pad (\d+)', line)
+        if last:
+            if jumped and jumped[-1][0] == last.group(1):
+                jumped.pop()   # the last resort's own pick, not a way in's
+            continue
+        got = re.match(r'horde: wave \d+ guard at pad (\d+) .*; (\d+) less used ruled out', line)
+        if not got:
+            jumped.append(('?', line))
+            continue
+        pad, passed = got.group(1), int(got.group(2))
+        fewer = sum(1 for w in ways if w != pad and count.get(w, 0) < count.get(pad, 0))
+        if fewer > passed:
+            jumped.append((pad, line))
+        count[pad] = count.get(pad, 0) + 1
+    check('each guard comes in by the least used way that passes', bool(count) and not jumped,
+          f'{len(jumped)}: {jumped[:2]}')
     # breaches (step 5): sites on the fixture's outside walls, closed until the waves blow them
     # open; wave 5 has two open (gevr_house_breach.c gevrHouseBreachesForWave)
     breach_pads = dict(re.findall(r'house: breach (\d+) on pad (-?\d+)', log))

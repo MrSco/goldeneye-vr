@@ -1263,6 +1263,9 @@ static void hordeHoldDoors(s32 ticks)
  */
 static s32 s_pad_use_pad[128], s_pad_use_count[128], s_pad_uses;
 static unsigned s_pad_use_wave=~0u;
+/* the ways in used less than the one a guard comes in by, each ruled out first (in sight, too
+ * near, shut, cut off or taken): the spawn's log says how many (test_house_horde.py) */
+static s32 s_pad_passed;
 static s32 hordePadUses(s32 pad)
 {
     if (s_pad_use_wave!=s_state.wave) { s_pad_use_wave=s_state.wave; s_pad_uses=0; }
@@ -1317,7 +1320,7 @@ static s32 hordeSpawnFrom(const s32 *spawn,s32 count)
      * random start, a pad after a run of ruled-out ones (in sight, too near) won nearly every
      * time, so a just-blown breach could see no guard all wave. Its own generator: Horde's
      * stays as every machine has it. */
-    s32 order[128];
+    s32 order[128], uses[128];
     if (count>128) count=128;
     for (s32 n=0;n<count;n++) order[n]=spawn[(first+n)%count];
     if (s_house) {
@@ -1328,7 +1331,6 @@ static s32 hordeSpawnFrom(const s32 *spawn,s32 count)
             order[n]=order[k]; order[k]=t;
         }
         /* then the least used this wave first (stable: the shuffle orders the ties) */
-        s32 uses[128];
         for (s32 n=0;n<count;n++) uses[n]=hordePadUses(order[n]);
         for (s32 n=1;n<count;n++) {
             const s32 t=order[n], u=uses[n];
@@ -1366,6 +1368,9 @@ static s32 hordeSpawnFrom(const s32 *spawn,s32 count)
         }
         if (safe && !reachable) s_why_cut++;
         if (!safe || !reachable) continue;
+        s_pad_passed=0;
+        if (s_house)
+            for (s32 k=0;k<n;k++) if (uses[k]<uses[n]) s_pad_passed++;
         const s32 got=hordeSpawnAt(order[n]);
         if (got<0) return FALSE;
         if (got>0) return TRUE;
@@ -1417,9 +1422,10 @@ static s32 hordeSpawnAt(s32 at)
     gevrCoopChrSpawned(chr,ai,0); /* announce only the fully configured guard */
     if (s_house) { gevrHouseGuardCameIn(at); hordePadUsed(at); }
     /* alive counts him once hordeSpawned runs */
-    sysLogPrintf(LOG_NOTE,"horde: wave %u guard at pad %d (room %d), %u alive%s",
+    sysLogPrintf(LOG_NOTE,"horde: wave %u guard at pad %d (room %d), %u alive%s; %d less used ruled out",
         s_state.wave,at,pad->stan?(s32)pad->stan->room:-1,s_state.alive+1,
-        kind==HORDE_ENEMY_BOSS?", a boss":"");
+        kind==HORDE_ENEMY_BOSS?", a boss":"",s_pad_passed);
+    s_pad_passed=0;
     return 1;
 }
 
