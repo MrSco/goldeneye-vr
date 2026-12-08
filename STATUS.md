@@ -117,6 +117,14 @@ Hosting on Linux failed ("Failed to create ENet host on port 27007") when
 another program held the port (a dedicated server on the same computer):
 a host now takes the first free port from 27050, logs why, and its LAN
 beacon names that port (443f2008, test_host_port_busy).
+Reports #69-#71 (v0.5.34): every runtime without Meta's passthrough layer
+(SteamVR, Steam Frame, the Frame APK on a Quest 3S) recursed between
+vr_passthrough_supported and vr_mr_backend until the stack ran out, wherever
+the Passthrough row or the Diorama asked (eeef352c). On Windows a stack
+overflow left no FATAL line and no record; its report now runs on a helper
+thread (8242bd72, test_crash_windows). The PC watchdog logs the game thread's
+stack at a stall (74c3d754, test_pc_watchdog). That #70/#71 were this
+overflow is likely (SteamVR, silent ends), not proven.
 The lobby service needs goldeneyevr.com branch t3/lobby-spectators-scenario
 deployed at release. Next: the owner's test of the whole batch.
 
