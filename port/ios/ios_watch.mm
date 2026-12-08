@@ -468,6 +468,52 @@ static void relayStart(void)
 
 @end
 
+/* The relay outlives this app's screen only with the watch's workout mirrored
+ * here: without one iOS suspends the app as it leaves the screen, and the
+ * Quest's link to the watch goes with it (owner 2026-12-08, a Horde match).
+ * So leaving the app while a LAN game is sending asks the watch for its
+ * workout (HealthKit starts the watch app for it; its Settings > Workout may
+ * say no), and holds the app up meanwhile, 30 s at most. */
+static UIBackgroundTaskIdentifier s_keepTask = UIBackgroundTaskInvalid;
+
+static void relayKeepEnd(void)
+{
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (s_keepTask != UIBackgroundTaskInvalid)
+        {
+            [UIApplication.sharedApplication endBackgroundTask:s_keepTask];
+            s_keepTask = UIBackgroundTaskInvalid;
+        }
+    });
+}
+
+static void relayKeepAlive(void)
+{
+    if (s_keepTask == UIBackgroundTaskInvalid)
+        s_keepTask = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"gevr.watch.relay"
+                                                                expirationHandler:^{ relayKeepEnd(); }];
+    dispatch_async(s_queue, ^{
+        CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+        if (s_mirrored != nil || s_health == nil || watchSource(now) != GEVR_COMP_SOURCE_LAN)
+        {
+            relayKeepEnd();   /* kept up already, or nothing to relay */
+            return;
+        }
+        HKWorkoutConfiguration *config = [HKWorkoutConfiguration new];
+        config.activityType = HKWorkoutActivityTypeFitnessGaming;
+        config.locationType = HKWorkoutSessionLocationTypeIndoor;
+        sysLogPrintf(0, "watch: the app left while relaying: the watch is asked for its workout");
+        [s_health startWatchAppWithWorkoutConfiguration:config completion:^(BOOL success, NSError *error) {
+            if (!success)
+            {
+                sysLogPrintf(0, "watch: the watch's workout was not started: %s",
+                             error ? error.localizedDescription.UTF8String : "no reason");
+                relayKeepEnd();
+            }
+        }];
+    });
+}
+
 /* gevrIosPrepare (ios_app.m), before UIApplicationMain: HealthKit's
  * mirroring handler has to be there when it launches the app for a workout */
 extern "C" void gevrIosWatchStart(void)
@@ -489,6 +535,7 @@ extern "C" void gevrIosWatchStart(void)
             s_health.workoutSessionMirroringStartHandler = ^(HKWorkoutSession *mirrored) {
                 dispatch_async(s_queue, ^{
                     s_mirrored = mirrored;
+                    relayKeepEnd();   /* the workout keeps the app up now */
                     mirrored.delegate = s_link;
                     sysLogPrintf(0, "watch: the watch's workout is mirrored here");
                     if (WCSession.defaultSession.activationState == WCSessionActivationStateActivated)
@@ -497,6 +544,12 @@ extern "C" void gevrIosWatchStart(void)
             };
         }
     }
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil
+                                                     queue:NSOperationQueue.mainQueue
+                                                usingBlock:^(NSNotification *note) {
+                                                    (void)note;
+                                                    relayKeepAlive();
+                                                }];
 }
 
 /* the game's own launch (main.c gevrIosMain): wait while the app is in the

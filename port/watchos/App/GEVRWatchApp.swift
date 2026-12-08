@@ -2,11 +2,26 @@
 // on GoldenEye's own watch, turned with the Digital Crown or a swipe, a strip of
 // them along the bottom (no page dots), the player's own pick and order of them,
 // and Settings.
+import HealthKit
 import SwiftUI
 import WatchKit
 
+/// The iPhone app passing a Quest or a PC on, left for another app or locked,
+/// asks for a workout (HKHealthStore.startWatchApp): watchOS starts this app
+/// for it, in the background if need be. Settings > Workout says whether it
+/// may (off: never).
+final class GEVRWatchDelegate: NSObject, WKApplicationDelegate {
+    func handle(_ workoutConfiguration: HKWorkoutConfiguration) {
+        Task { @MainActor in
+            guard WatchSettings.shared.workoutStart != .off else { return }
+            WorkoutManager.shared.start()
+        }
+    }
+}
+
 @main
 struct GEVRWatchApp: App {
+    @WKApplicationDelegateAdaptor(GEVRWatchDelegate.self) private var delegate
     @StateObject private var link = CompanionLink.shared
     @StateObject private var workout = WorkoutManager.shared
     @StateObject private var settings = WatchSettings.shared
@@ -357,14 +372,16 @@ struct SettingsView: View {
                 Toggle("Killed", isOn: $settings.tapDeath)
             }
             Section {
-                Toggle("Workout with a game", isOn: $settings.autoWorkout)
+                Picker("Start by itself", selection: $settings.workoutStart) {
+                    ForEach(WorkoutStart.allCases) { Text($0.title).tag($0) }
+                }
                 if workout.running {
                     Button("End workout", role: .destructive) { workout.end() }
                 }
             } header: {
                 Text("Workout")
             } footer: {
-                Text("Off by default; the Heart page starts one by hand. On: a game starts a Fitness Gaming workout: the app stays up, your heart rate is measured, and the iPhone app relays a Quest or a PC to the watch with the phone locked. It ends by itself 5 minutes after the game closes, or 10 at its menus or paused; the watch taps a minute before, and Keep going holds it. Fitness saves it to your last play.")
+                Text("A Fitness Gaming workout keeps the app up, measures your heart rate, and keeps the iPhone app passing a Quest or a PC on to the watch with the phone locked. Quest & PC (the default): it starts by itself only then, when you leave the iPhone app while it passes a game on. Every game: any game starts one. Off: only the Heart page or the Action Button starts one. It ends by itself 5 minutes after the game closes, or 10 at its menus or paused; the watch taps a minute before, and Keep going holds it. Fitness saves it to your last play.")
             }
             Section {
                 Toggle("Pause music", isOn: $settings.pauseMusic)

@@ -574,7 +574,8 @@ final class WatchSettings: ObservableObject {
     @Published var tapLowHealth: Bool { didSet { Self.store.set(tapLowHealth, forKey: "tapLowHealth") } }
     @Published var tapKill: Bool { didSet { Self.store.set(tapKill, forKey: "tapKill") } }
     @Published var tapDeath: Bool { didSet { Self.store.set(tapDeath, forKey: "tapDeath") } }
-    @Published var autoWorkout: Bool { didSet { Self.store.set(autoWorkout, forKey: "autoWorkout") } }  // a game starts the workout
+    /// when a workout starts by itself (WorkoutStart)
+    @Published var workoutStart: WorkoutStart { didSet { Self.store.set(workoutStart.rawValue, forKey: "workoutStart") } }
     /// a made-up mission on the pages while no game is in a level (DemoData)
     @Published var demoData: Bool { didSet { Self.store.set(demoData, forKey: "demoData") } }
     /// GoldenEye's watch theme on the watch while the game's watch is up (WatchMusic), and its mute
@@ -597,7 +598,7 @@ final class WatchSettings: ObservableObject {
         let s = Self.store
         s.register(defaults: ["pageOrder": Page.allCases.map(\.rawValue).joined(separator: ","), "pagesOff": "",
                               "fitPages": true, "tapHit": true, "tapLowHealth": true, "tapKill": true,
-                              "tapDeath": true, "autoWorkout": false, "demoData": true,
+                              "tapDeath": true, "demoData": true,
                               "pauseMusic": false, "musicMuted": false, "gameFont": true,
                               // owner 2026-12-08: out of the box the game's look (green, its
                               // letters) and the demo, and no workout unless asked for
@@ -609,7 +610,9 @@ final class WatchSettings: ObservableObject {
         tapLowHealth = s.bool(forKey: "tapLowHealth")
         tapKill = s.bool(forKey: "tapKill")
         tapDeath = s.bool(forKey: "tapDeath")
-        autoWorkout = s.bool(forKey: "autoWorkout")
+        // the old switch ("Workout with a game", before 2026-12-08), if someone set it
+        let old = (s.object(forKey: "autoWorkout") as? Bool).map { $0 ? WorkoutStart.always : .off }
+        workoutStart = s.string(forKey: "workoutStart").flatMap(WorkoutStart.init(rawValue:)) ?? old ?? .relay
         demoData = s.bool(forKey: "demoData")
         pauseMusic = s.bool(forKey: "pauseMusic")
         musicMuted = s.bool(forKey: "musicMuted")

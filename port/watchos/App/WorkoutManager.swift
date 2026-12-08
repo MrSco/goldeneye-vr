@@ -7,6 +7,23 @@ import Foundation
 import HealthKit
 import WatchKit
 
+/// When a workout starts by itself (Settings > Workout). Owner 2026-12-08: no
+/// game takes the watch over unasked, but a Quest's or a PC's needs one: the
+/// iPhone app that passes it on runs in the background only while a workout
+/// is mirrored to it, so leaving that app asks the watch for one
+/// (ios_watch.mm relayKeepAlive, GEVRWatchDelegate).
+enum WorkoutStart: String, CaseIterable, Identifiable {
+    case off, relay, always
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .off: return "Off"
+        case .relay: return "Quest & PC"
+        case .always: return "Every game"
+        }
+    }
+}
+
 @MainActor
 final class WorkoutManager: NSObject, ObservableObject {
     static let shared = WorkoutManager()
@@ -120,7 +137,7 @@ final class WorkoutManager: NSObject, ObservableObject {
     func gameTick(_ activity: GameActivity) {
         refreshMove(force: false)
         refreshLastHeart()
-        if activity == .playing, !running, WatchSettings.shared.autoWorkout,
+        if activity == .playing, !running, WatchSettings.shared.workoutStart == .always,
            WKApplication.shared().applicationState == .active {   // a workout only starts in front
             start()
         }
