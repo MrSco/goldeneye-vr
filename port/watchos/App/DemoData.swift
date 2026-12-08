@@ -1,5 +1,5 @@
-// Demo data (Settings -> Demo data, off unless picked): with no game in a level
-// the pages show a made-up mission instead of standing empty, to look round
+// Demo data (Settings -> Demo data, on by default since 2026-12-08): with no game in a level
+// the pages show a made-up mission (and a match, for the Radar and Match pages) instead of standing empty, to look round
 // the app, try a look or a reading, or show it to someone (owner 2026-12-06).
 // A game entering a level takes over at once; leaving it brings the demo back.
 // Bond's Watch stays the watch (the time, the Move ring, the battery): the demo
@@ -41,6 +41,37 @@ enum DemoData {
         Briefing.Section(name: "the pages", text: "Turn the Digital Crown or swipe for GoldenEye's watch pages. The guns come from your game: play a level once with Demo data on and it sends each one."),
     ])
 
+    // A match beside the mission, so the Radar and Match pages have one too
+    // (owner 2026-12-08): Temple, as the map grid has it, and four players.
+    static let arenaStage = 38          // LEVELID_TEMPLE
+    static let arenaName = "Temple"
+
+    /// best first, you second; characters as mp_chr_setup's rows (Bond, Natalya, Trevelyan, Xenia)
+    static let scores: [PlayerScore] = [
+        PlayerScore(slot: 2, character: 2, me: false, team: nil, dead: false, points: 6, kills: 6, deaths: 2, name: "Trevelyan"),
+        PlayerScore(slot: 0, character: 0, me: true, team: nil, dead: false, points: 4, kills: 4, deaths: 3, name: "Bond"),
+        PlayerScore(slot: 1, character: 1, me: false, team: nil, dead: false, points: 3, kills: 3, deaths: 4, name: "Natalya"),
+        PlayerScore(slot: 3, character: 3, me: false, team: nil, dead: false, points: 1, kills: 1, deaths: 5, name: "Xenia"),
+    ]
+
+    /// the radar as radar.c draws a free-for-all: you white in the middle, the
+    /// others yellow (0xFFFF00A0, fainter at the edge, 0x60), on the move
+    static func blips(seconds: Int) -> [Blip] {
+        var list = [Blip(x: 0, y: 0, r: 1, g: 1, b: 1, a: 1)]
+        for (i, start) in [0.3, 2.4, 4.4].enumerated() {
+            let turn = start + Double(seconds) * (i == 1 ? -0.05 : 0.04)
+            let reach = [0.45, 0.75, 1.0][i]
+            list.append(Blip(x: cos(turn) * reach, y: sin(turn) * reach, r: 1, g: 1, b: 0,
+                             a: Double(reach < 1 ? 0xA0 : 0x60) / 255))
+        }
+        return list
+    }
+
+    /// the match's pictures, asked of a game as the guns are (CompanionLink.nextDemoModel)
+    static var pictures: [Int] {
+        [GamePicture.radarDisc(), GamePicture.arena(arenaStage)] + scores.map { GamePicture.portrait($0.character) }
+    }
+
     /// the mission as the pages show it: the clock, the hand, the watch up or down
     static func state(seconds: Int, hand: InventoryItem, watchPage: Int?) -> GameState {
         var s = GameState()
@@ -58,6 +89,8 @@ enum DemoData {
         s.hits = 2
         s.objectiveCount = objectives.count
         s.objectivesDone = 1
+        s.radar = true
+        s.blips = blips(seconds: seconds)
         s.hasPages = true
         s.watchPage = watchPage
         s.paused = watchPage != nil

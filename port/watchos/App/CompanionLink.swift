@@ -66,6 +66,9 @@ final class CompanionLink: NSObject, ObservableObject {
     private var longGone: Bool { Date().timeIntervalSince(lastHeard) > 30 }
     /// the pages have a mission to show: a game's, or the demo's
     var inGame: Bool { demo || (connected && state.mode.inGame) }
+    /// the match's stage for the Radar and Match pages: the demo's own beside its mission
+    var matchStage: Int { demo ? DemoData.arenaStage : state.stage }
+    var matchStageName: String { demo ? DemoData.arenaName : state.stageName }
     /// a real game in a level: what reaches a game, the workout and the complications
     var liveGame: Bool { !demo && connected && state.mode.inGame }
     /// what the game is doing, for the workout's end (WorkoutManager.gameTick)
@@ -405,6 +408,7 @@ final class CompanionLink: NSObject, ObservableObject {
             objectives = DemoData.objectives
             inventory = DemoData.inventory
             briefing = DemoData.briefing
+            scores = DemoData.scores
             models = [:]
             pictures = [:]
             wantedModels = []
@@ -422,7 +426,8 @@ final class CompanionLink: NSObject, ObservableObject {
         guard settings.demoData else { return nil }
         let guns = DemoData.inventory.map(\.item).filter { $0 > 1 }
         let items = guns + [ControllerModel.joypad] + guns.map(ItemModel.ammoIcon)   // and the guns' ammo icons
-        return items.first { $0 > 1 && models[$0] == nil && !ModelCache.has($0) && demoAsks[$0, default: 0] < 5 }
+            + DemoData.pictures   // and the match's radar disc, arena photo and portraits
+        return items.first { $0 > 1 && !have($0) && !ModelCache.has($0) && demoAsks[$0, default: 0] < 5 }
     }
 
     private func showDemo(watchPage: Int?? = nil) {
@@ -670,10 +675,12 @@ final class WatchSettings: ObservableObject {
 
     /// the pages to show now: the player's, in their order, less those this mode has nothing for
     /// gamePages: the game sends the Controls and Options pages' values (an older one does not)
-    func pages(for mode: GameMode, connected: Bool, gamePages: Bool = true) -> [Page] {
+    /// demo: the demo's mission and its match both (their pages all show)
+    func pages(for mode: GameMode, connected: Bool, gamePages: Bool = true, demo: Bool = false) -> [Page] {
         order.filter { p in
             guard isOn(p) || p == .bond else { return false }   // the watch face is always there
             guard fitPages, connected else { return true }
+            if demo && (p == .radar || p == .match) { return true }
             switch p {
             case .radar: return mode == .multiplayer
             // GoldenEye's own watch pages: a mission's (the game's watch is a mission's)

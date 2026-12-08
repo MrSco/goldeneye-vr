@@ -115,7 +115,7 @@ struct RadarPage: View {
         let cutout = Image(uiImage: disc.image).resizable()
         return ZStack {
             Group {
-                if let photo = link.pictures[GamePicture.arena(link.state.stage)] {
+                if let photo = link.pictures[GamePicture.arena(link.matchStage)] {
                     Image(uiImage: photo.image).resizable().interpolation(.medium).aspectRatio(contentMode: .fill)
                 } else {
                     BondPalette.lcd.opacity(0.22)   // no photo (yet): the game's scene, as a glow
@@ -123,7 +123,7 @@ struct RadarPage: View {
             }
             .frame(width: size, height: size)
             .mask(cutout)
-            .onAppear { link.wantModel(GamePicture.arena(link.state.stage)) }
+            .onAppear { link.wantModel(GamePicture.arena(link.matchStage)) }
             Color.black.opacity(Double(0xA0) / 255).mask(cutout)
             ForEach(Array(link.state.blips.enumerated()), id: \.offset) { _, b in
                 ZStack {
@@ -619,7 +619,7 @@ struct MatchPage: View {
 
     var body: some View {
         if link.inGame, link.state.mode == .multiplayer || link.state.mode == .solo || link.state.mode == .coop {
-            if link.state.mode == .multiplayer {
+            if link.state.mode == .multiplayer || link.demo {   // the demo's match beside its mission
                 match
             } else {
                 VStack(spacing: 8) {
@@ -645,9 +645,9 @@ struct MatchPage: View {
         let s = link.state
         return VStack(spacing: 4) {
             ZStack(alignment: .bottom) {
-                GamePictureView(key: GamePicture.arena(s.stage), opaque: true)
-                if !s.stageName.isEmpty {
-                    Text(s.stageName.uppercased())
+                GamePictureView(key: GamePicture.arena(link.matchStage), opaque: true)
+                if !link.matchStageName.isEmpty {
+                    Text(link.matchStageName.uppercased())
                         .gameFont(10, .bold)
                         .tracking(1)
                         .foregroundStyle(.white)

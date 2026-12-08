@@ -47,7 +47,8 @@ struct RootView: View {
     private var selection: Page { current ?? .bond }
 
     var body: some View {
-        let pages = settings.pages(for: link.state.mode, connected: link.inGame, gamePages: link.state.hasPages)
+        let pages = settings.pages(for: link.state.mode, connected: link.inGame, gamePages: link.state.hasPages,
+                                   demo: link.demo)
         NavigationStack {
             // The pages side by side, as GoldenEye's own watch has them (owner,
             // 2026-12-06): a swipe turns one, and so does each click of the Digital
@@ -240,8 +241,8 @@ struct RootView: View {
         case .bond:
             BondFaceView(openSettings: { showSettings = true }, openPage: { page in
                 // only a page that is on (Settings) and fits the mode
-                if settings.pages(for: link.state.mode, connected: link.inGame, gamePages: link.state.hasPages)
-                    .contains(page) { turn(to: page) }
+                if settings.pages(for: link.state.mode, connected: link.inGame, gamePages: link.state.hasPages,
+                                  demo: link.demo).contains(page) { turn(to: page) }
             })
         case .status: StatusPage()
         case .weapon: WeaponPage()
