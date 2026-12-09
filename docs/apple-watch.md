@@ -209,6 +209,48 @@ was. The app carries none of the game's audio:
   intro, then the loop, with AVAudioEngine; the theme starts from the top
   each time the game's watch comes up.
 
+**Sound effects** (Settings -> Sound, on unless turned off; owner 2026-12-09:
+"a more authentic feel when you're moving between the pages and tapping and
+hitting things"): the sounds GoldenEye's own watch makes, here as this one is
+used (WatchSounds.swift). The game's watch (options.c, bondview2.c) plays:
+
+| The game's watch | Sound | On this watch |
+|---|---|---|
+| a page turned (`sub_GAME_7F0A5210`) | `CAMERA_BEEP1_SFX` (159) | a page turned here: a swipe, the crown, the strip, a reading's touch; not a turn that follows the game's watch or a game starting |
+| one page turn in 32 (`D_80040B10` 0xF800 against the random number), with the green flash | `WATCH_STATIC_SFX` (236) | one turn in 32 here too (no flash) |
+| a line chosen (`watch_play_beep_sound`), a gun equipped (`sub_GAME_7F0A8378`) | `CAMERA_BEEP1_SFX` | a page's button (Abort, Inventory, Briefing, Scores), an inventory line equipped, the abort confirmed |
+| an option changed (`game_option_select_value`) | `OPTION_CHOOSE_SFX` (43) | a setting changed (any on the Settings page), the corner speaker |
+| the watch raised, lowered (bondview2.c) | `WATCH_ON_SFX` (237), `WATCH_OFF_SFX` (238) | Bond's watch pressed in a game (the face's clock, the toolbar, a double tap): up or down as the game's watch is |
+
+The static while the game's watch just stays up (`D_80040B0C`, about one
+frame in 700) is not played: on the wrist it would crackle by itself. The
+same sound twice within 80 ms plays once (a touch that also changes a
+setting). As the theme, from the player's ROM:
+- The game plays each sound with its own sound player (snd.c `sndPlaySfx`:
+  the envelope, the pitch, chained sounds, the reverb) on a synthesizer of
+  its own beside the game's (src/game/gevr_watchmusic.c; `alGlobals` and the
+  player's globals, `g_sndPlayerPtr`, its list and slot volumes, swapped
+  round each call), one after another, each until the player lets it go and
+  its reverb is quiet (6 s at most). Mono at the game's 22050 Hz, the silence
+  before and after cut, one gain for all five (the loudest to 29000), so they
+  keep the game's levels: the watch up and down are much quieter than the
+  beep. The static fades out over 2.9 s. About 46 KB, rendered in a tick.
+- The data: "GEWS", format 1, the count, the sounds' hash, the rate; then
+  per sound its number and sample count; then each one's IMA ADPCM as the
+  theme's (gevr_companion.h `GEVR_COMP_MODEL_SOUNDS`).
+- The state's `soundsHash` (192, after the scoreboard's; an FNV hash of the
+  format and each sound's bank entry and first sample bytes, never 0) says
+  whether the watch's are this ROM's. If not, it asks with
+  `GEVR_COMP_CMD_MODEL`, item 0xFC; at the game's menus (no hash there) it
+  asks while it holds none, so the demo has them too. Again after 20 s, six
+  times a game at most (an older game has none). They come as model parts
+  (eight), passed on by the iPhone as any model's, and are kept in
+  Application Support under the hash they carry.
+- Played with AVAudioEngine and three players (the static over its beep),
+  the engine up from the first sound until 8 s of quiet, and stopped at once
+  when the app leaves the screen. Without the theme playing the session is
+  `.ambient`, the app's own sounds; with it, the theme's playback session.
+
 **Two games at once:** the watch follows one. The iPhone's own game wins while
 it is in a level; otherwise a LAN game that is talking does (its menus say so
 once a second), so the phone's menus never cut into a Quest's states
@@ -595,6 +637,14 @@ profile for each of the two new ids. Those are for the release scripts.
   music's own steps; the game's states kept coming while it rendered; a
   second ask answered at once with the same bytes. It writes the watch's
   file and a WAV beside the game (watch-music.bin, watch-music.wav).
+- port/tests/test_companion_sounds.py (2026-12-09): the hidden PC game in
+  Dam: the state's soundsHash (one, nonzero, steady); asked for, the sound
+  effects back whole (46548 bytes, eight parts, in 0.4 s), their header, its
+  hash the state's, 22050 Hz, the five sounds (beep 0.10 s, static 2.93 s,
+  choose 0.29 s, watch up 0.41 s, down 0.48 s), each audible and the loudest
+  at full range, the same bytes run after run; the game's states kept coming;
+  a second ask answered at once with the same bytes. It writes the watch's
+  file and a WAV of each sound beside the game.
 - port/tests/test_companion_mp.py (2026-12-07): the hidden PC game in a
   Practice match (Bunker II, seven bots, 5 minutes; hosted on 127.0.0.1 at an
   ephemeral port, not 27007), the test playing the iPhone and the watch: mode
