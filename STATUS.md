@@ -192,7 +192,7 @@ Then (owner: "should it frame it like it actual sits... in the map level geometr
 the Your House Diorama table draws the level round the house standing in it, framed
 on the house and the level's pads guards come out of (fixture on Facility: 24 x 26 m,
 was the house's 10 x 5 m on black). Not on the headset yet.
-Their spectator round (Quest host, PC spectator, Your House Horde), not installed yet:
+Their spectator round (Quest host, PC spectator, Your House Horde), installed 16:42, PC rebuilt:
 an empty gun's trigger pull showed as shots on the others' screens (a headset sends its
 raw trigger; now only a pull that fires, net_fire_rule.h, a7de2364, test_net_dry_fire);
 the pause window's footer has Watch now / Play now (Play at wave end when held) beside
