@@ -61,6 +61,7 @@ void gevrHouseStationTestMove(void) {}
 /* a joiner takes the host's house start (gevr_horde.c hordeHostStart): no house, so no start */
 s32 gevrHouseSetupFirstPad(void) {return 0;}
 int gevrHouseLevelNetStart(void) {return -1;}
+int gevrHouseLevelDoorsJoined(void) {return 0;}
 s32 gevrHouseHeadWorld(f32 out[3]) {(void)out;return 0;}
 void gevrTeleportPlace(const coord3d *pos,StandTile *stan) {(void)pos;(void)stan;assert(0);}
 static f32 unreachable_x=-1;

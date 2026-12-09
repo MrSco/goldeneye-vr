@@ -36,7 +36,8 @@ functions = (
 )
 parts = {
     "TYPES": types,
-    "NETWORK": "\n\n".join(block(coop, name) for name in functions),
+    # coopMakeSpawn says why a spawn could not be made in s_make_why, a file static
+    "NETWORK": 'static const char *s_make_why = "";\n\n' + "\n\n".join(block(coop, name) for name in functions),
     "LOOKUPS": "\n\n".join((block(chr_source, "ChrRecord* chrFindByLiteralId("),
                               block(action, "s32 chrResolveId("), block(action, "ChrRecord *chrFindById("),
                               block(action, "s32 gevrFastReinforcements("),
