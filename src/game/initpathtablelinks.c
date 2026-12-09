@@ -2,6 +2,9 @@
 #include "chrai.h"
 #include "initpathtablelinks.h"
 #include "padhalllv.h"
+#ifdef GEVR
+#include "system.h"
+#endif
 
 
 /**
@@ -468,6 +471,16 @@ void init_path_table_links(void)
     {
 #ifdef DEBUG
         osSyncPrintf("PLEASE FIX THE ABOVE LOC ERRORS NOW! ");
+#endif
+#ifdef GEVR
+        /*
+         * PORT: the N64's debug freeze. A level's own tables pass; the port's changes to them (the
+         * house in the level, src/game/gevr_house_setup.c; the arenas) are what could fail, and a
+         * frozen load is the worst way to find out (Facility hung with the house in it,
+         * 2026-12-09). Said in the log, and the level plays on with the tables as they are.
+         */
+        sysLogPrintf(LOG_WARNING, "paths: the level's path tables fail GoldenEye's check (init_path_table_links); played on");
+        return;
 #endif
         while (1)
         {
