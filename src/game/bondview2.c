@@ -11042,6 +11042,7 @@ s32 bondviewTryMoveToStan(struct coord3d *arg0, StandTile **stan)
         {
             /* the player's own move: an object it already stands in lets it out (stan.c gevrInsideObjProp) */
             extern s32 g_gevrPlayerMoveTest;
+            extern int gevrHouseLevelTileIsStub(const void *tile);
             s32 lineok;
             s32 volumeok;
 
@@ -11052,6 +11053,20 @@ s32 bondviewTryMoveToStan(struct coord3d *arg0, StandTile **stan)
             gevrMoveLineOk = lineok;
             gevrMoveVolumeResult = lineok ? stanTestVolume(&sp90, arg0->f[0], arg0->f[2], collision_radius, cdtypes, height, always_30) : -2;
             volumeok = lineok && gevrMoveVolumeResult < 0;
+            /* the house's doors out are the guards' way in, never a player's way out
+             * (gevr_house_level.h gevrHouseLevelTileIsStub) */
+            if (volumeok && gevrHouseLevelTileIsStub(sp90))
+            {
+                static u64 s_stubLogUs;
+                const u64 now = sysGetMicroseconds();
+
+                volumeok = 0;
+                if (now >= s_stubLogUs)
+                {
+                    s_stubLogUs = now + 2000000;
+                    sysLogPrintf(LOG_NOTE, "house: player %d stopped at a door out of the house", get_cur_playernum());
+                }
+            }
             g_gevrPlayerMoveTest = FALSE;
             gevrMoveTestsOk = volumeok;
         }

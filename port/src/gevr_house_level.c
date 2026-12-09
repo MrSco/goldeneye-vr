@@ -445,3 +445,15 @@ void *gevrHouseLevelTile(int floor, int tri)
     for (f = 0; f < floor; f++) base += s_floors[f].count;
     return s_stan + s_tileOffsets[base + tri];
 }
+
+int gevrHouseLevelTileIsStub(const void *tile)
+{
+    int f, i, base = 0;
+    if (!s_loaded || !s_stan || !s_tileOffsets || !tile) return 0;
+    for (f = 0; f < s_floorCount; f++) {
+        for (i = 0; i < s_floors[f].count; i++)
+            if (s_floors[f].tris[i].kind == GEVR_TRI_STUB && (const uint8_t *)tile == s_stan + s_tileOffsets[base + i]) return 1;
+        base += s_floors[f].count;
+    }
+    return 0;
+}

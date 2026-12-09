@@ -100,6 +100,11 @@ const GevrHouseTiles *gevrHouseLevelFloor(int floor);
 float gevrHouseLevelFloorY(int floor);
 /* triangle tri of floor's tiles in the loaded stan, or NULL */
 void *gevrHouseLevelTile(int floor, int tri);
+/* a tile out of a door of the house (a stub: a door out, a breach), the level's side, where
+ * guards come in from; a player's own move may not step onto it (owner, 2026-12-08: "the PC
+ * player that joined as a client can go through the windows and doors out into the level, and
+ * we shouldn't let that happen"; the headset's player has the real walls) */
+int  gevrHouseLevelTileIsStub(const void *tile);
 const GevrHousePads *gevrHouseLevelPads(void);
 
 /* The breaches (gevr_house_breach.h): a Your House round's, all closed at the load. They

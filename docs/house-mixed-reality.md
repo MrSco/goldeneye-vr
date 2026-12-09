@@ -1200,6 +1200,21 @@ Reports and their fixes:
    - ... PTS") ran under the friends list. The header's lines take smaller type when longer
    than their room (`gevrPauseHeaderLine`, `test_ingame_fit`).
 
+### The owner's fourth 12-08 round: Quest host, PC joiner (2026-12-08 21:00)
+
+1. **The PC walked out.** "The PC player that joined as a client can go through the windows and
+   doors out into the level, and we shouldn't let that happen." Each door out of the scan (and
+   each breach) has a 2 m stub of floor past it, where guards come in; a player's own move may
+   not step onto one now (`gevr_house_level.c` gevrHouseLevelTileIsStub, `bondview2.c`; logged
+   "stopped at a door out of the house"). Guards and their pads are as before. The headset's
+   player has the real walls. `test_house_door_out` walks Bond at the fixture's door out.
+2. **No Watch on joining, none in play.** The PC's click on the listed game joined it as a
+   player; Watch was Enter, on the info line. A listed game now asks Play or Watch
+   (docs/in-game-launcher.md). In play the PC looked with Escape, which only gave the mouse back;
+   Escape is START in play now, so it opens the pause and its WATCH NOW (docs/pc-platforms.md).
+   The host's Allow spectators was on throughout.
+3. **The windows disagree, and show nothing from their own room.** Step 10's one view (below).
+
 ### Step 10 (planned): the house in the level (owner, 2026-12-08)
 
 The owner, on the PC's view: "a window right next to another window ... would show a different
