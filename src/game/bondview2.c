@@ -46,6 +46,7 @@ extern s32 gevrCrouchToggled(void); // port/src/input.c
 #include "gevr_look.h"   /* a player's outfit and head (docs/in-game-launcher.md step 6) */
 #include "gevr_killfeed.h"   /* "X killed Y" in each view's corner (GE32's) */
 #include "gevr_pressstart.h"   /* a match's PRESS START (GE32's) */
+#include "gevr_house_eye.h"   /* Your House: the eye is the real head while paused */
 #endif
 #include "bg.h"
 #include "bgfog.h"
@@ -18656,11 +18657,14 @@ Gfx *bondviewRenderDebugBondView(Gfx *gdl)
                 /* the rise only: a duck is already in the body (issue #48) */
                 f32 rise = gevrStereoHeadHeight();
                 f32 house[3];
+                extern int gevrNativePauseOpen(void);
+                const s32 paused = g_CurrentPlayer->watch_animation_state != 0 || g_CurrentPlayer->mpmenuon
+                    || gevrNativePauseOpen();
 
-                if (!gevrHouseHeadLock(NULL) && gevrHouseViewLock(house)) {
-                    /* Your House, down or dead (the world maybe stopped): the eye is the real
-                     * head, every frame; the house never follows the head. Playing, Bond is
-                     * the head already (gevrHouseHeadSeat) */
+                if (gevrHouseEyeIsHead(gevrHouseViewLock(house), gevrHouseHeadLock(NULL), paused)) {
+                    /* Your House, down, dead or paused (the world maybe stopped): the eye is
+                     * the real head, every frame; the house never follows the head
+                     * (gevr_house_eye.h). Playing, Bond is the head already (gevrHouseHeadSeat) */
                     cam_pos.x = house[0];
                     cam_pos.y = house[1];
                     cam_pos.z = house[2];

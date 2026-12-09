@@ -1,5 +1,6 @@
 /* port/src/gevr_house.c: the scanned home's model and its text form (docs/house-mixed-reality.md) */
 #include "gevr_house.h"
+#include "gevr_house_eye.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -416,6 +417,18 @@ static void test_square(void)
     gevrHouseFree(&orig);
 }
 
+/* where a headset's eye is drawn from in Your House (bondview2.c, gevr_house_eye.h): owner
+ * 2026-12-09, paused, "the windows and objects kind of float and move around with me" */
+static void test_eye_is_head(void)
+{
+    CHECK(!gevrHouseEyeIsHead(1, 1, 0));   /* playing: Bond is the head already */
+    CHECK(gevrHouseEyeIsHead(1, 0, 0));    /* down or dead: the real head */
+    CHECK(gevrHouseEyeIsHead(1, 1, 1));    /* paused, up: the real head, not the stopped body */
+    CHECK(gevrHouseEyeIsHead(1, 0, 1));    /* paused and down */
+    CHECK(!gevrHouseEyeIsHead(0, 0, 1));   /* not Your House (or not this headset's player) */
+    CHECK(!gevrHouseEyeIsHead(0, 1, 0));
+}
+
 int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : ".";
@@ -429,6 +442,7 @@ int main(int argc, char **argv)
     test_recenter_once();
     test_anchor_frame();
     test_square();
+    test_eye_is_head();
     if (s_failed) {
         fprintf(stderr, "house: %d checks failed\n", s_failed);
         return 1;

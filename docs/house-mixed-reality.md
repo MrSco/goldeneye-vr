@@ -450,6 +450,10 @@ pause window's Match tab, the ON/OFF value makes it a toggle by itself.
   each tick where the headset is in the room (`gevrHouseHeadWorld`: place origin
   + 100 × play-space metres). He is not walked there through collision, so a real
   step through a scanned wall or into a furniture box is not pushed back.
+- Paused (the pause window, the watch), down or dead, the eye is the real head every
+  frame, not the stopped body nor the menu's head offset (`gevr_house_eye.h`; owner
+  2026-12-09: paused, "the windows and objects kind of float and move around with me";
+  `house_native.c` `test_eye_is_head`).
 - Stick, snap and smooth turns and the vv_theta feedback do not turn him; the
   body's yaw follows the play space's yaw offset, so the house never turns away
   from the room. His eye height is the head's.
