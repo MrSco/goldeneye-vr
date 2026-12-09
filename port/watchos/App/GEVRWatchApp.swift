@@ -396,7 +396,7 @@ struct SettingsView: View {
             } header: {
                 Text("Sound")
             } footer: {
-                Text("GoldenEye's watch theme on this watch while the game's watch is up; the speaker by the status line mutes it. Outside a game the same speaker on Bond's Watch plays and stops it. Your game renders it from its ROM the first time (a minute or so) and the phone sends it once.")
+                Text("GoldenEye's watch theme on this watch while the game's watch is up; the speaker in Bond's Watch's bottom right corner mutes it. Outside a game the same speaker plays and stops it. Your game renders it from its ROM the first time (a minute or so) and the phone sends it once.")
             }
             Section {
                 Toggle("Demo data", isOn: $settings.demoData)

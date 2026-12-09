@@ -13,8 +13,8 @@
 // the weapon under it) or a double tap presses Bond's watch in the game, to
 // pause and go on; a long press opens Settings. Only a real game changes the
 // face: with the demo on (DemoData) it stays the watch, the demo on the other
-// pages (owner 2026-12-06). The speaker by the status line is the watch theme
-// (WatchMusic): its mute in a game, play and stop outside one.
+// pages (owner 2026-12-06). The speaker in the bottom right corner is the
+// watch theme (WatchMusic): its mute in a game, play and stop outside one.
 import SwiftUI
 import WatchKit
 
@@ -44,6 +44,7 @@ struct BondFaceView: View {
                     underClock(context.date, w: w, h: h)
                         .position(x: w * 0.5, y: h * 0.595)
                     readings(context.date, w: w, h: h)
+                    if link.musicButton { musicWedge(w: w, h: h) }
                 }
                 .frame(width: w, height: h)
             }
@@ -71,6 +72,30 @@ struct BondFaceView: View {
         .frame(width: w, height: h)
     }
 
+    // ---- the watch theme's speaker ----
+
+    /// The bottom right corner, outside the armor arc: a wedge from the arc to
+    /// the screen's curve, the speaker in its middle (owner 2026-12-08: by the
+    /// status line it was too small and crowded). In a game it mutes the theme
+    /// and back; outside one it plays and stops it.
+    private func musicWedge(w: CGFloat, h: CGFloat) -> some View {
+        let wedge = CornerWedge(from: 24, to: 56)
+        return Button { link.toggleMusic() } label: {
+            ZStack {
+                wedge.fill(BondPalette.gameWatch ? Color.black.opacity(0.3) : BondPalette.lcd.opacity(0.14))
+                wedge.edge.stroke(BondPalette.lcd.opacity(0.5), lineWidth: 1.5)
+                Image(systemName: link.musicOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                    .font(.system(size: h * 0.058, weight: .semibold))
+                    .foregroundStyle(BondPalette.lcd)
+                    .position(x: w * 0.88, y: h * 0.873)
+            }
+            .frame(width: w, height: h)
+            .contentShape(wedge)
+        }
+        .buttonStyle(.plain)
+        .opacity(dim ? 0.5 : 1)
+    }
+
     // ---- the middle ----
 
     /// over the LCD: the status, a crosshair, or nothing (Settings)
@@ -78,23 +103,7 @@ struct BondFaceView: View {
     private func header(w: CGFloat, h: CGFloat) -> some View {
         switch settings.header(inGame: link.liveGame) {
         case .status:
-            if link.musicButton {
-                // the watch theme: a touch on the line mutes it in a game (and
-                // back), and plays or stops it outside one
-                Button { link.toggleMusic() } label: {
-                    HStack(spacing: w * 0.02) {
-                        statusText(w: w, h: h)
-                        Image(systemName: link.musicOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                            .font(.system(size: h * 0.04))
-                            .foregroundStyle(BondPalette.lcd.opacity(dim ? 0.5 : 0.9))
-                    }
-                    .frame(width: w * 0.72)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            } else {
-                statusText(w: w, h: h).frame(width: w * 0.72)
-            }
+            statusText(w: w, h: h).frame(width: w * 0.72)
         case .crosshair:
             divider(symbol: "scope", w: w, h: h)
         case .none:
@@ -457,6 +466,60 @@ struct BondFaceView: View {
     private var showsObjectives: Bool {
         (link.state.mode == .solo || link.state.mode == .coop) && link.state.objectiveCount > 0
     }
+}
+
+/// The bottom right corner of the face outside the armor arc, between two
+/// angles below 3 o'clock: its inner edge follows the arc a little out from it
+/// (BondFaceView.arcs: a circle 0.97 of the width stretched to 0.97 of the
+/// height), its ends run out from the face's middle, and the rest is the
+/// screen's own corner, which the display's curve cuts (the shape stops at the
+/// face's frame: the next page is beside it).
+struct CornerWedge: Shape {
+    var from: Double             // degrees below 3 o'clock
+    var to: Double
+    var gap: CGFloat = 0.03      // of the arc's radius, between the arc and the wedge
+
+    private func ray(_ degrees: Double, in r: CGRect) -> (inner: CGPoint, edge: CGPoint) {
+        let a = degrees * .pi / 180
+        let rx = r.width * 0.485, ry = r.height * 0.4705
+        let dx = rx * CGFloat(cos(a)), dy = ry * CGFloat(sin(a))
+        let k = min(r.width / 2 / dx, r.height / 2 / dy)   // out to the frame's side or its bottom
+        return (CGPoint(x: r.midX + dx * (1 + gap), y: r.midY + dy * (1 + gap)),
+                CGPoint(x: r.midX + dx * k, y: r.midY + dy * k))
+    }
+
+    private func innerEdge(in r: CGRect, _ p: inout Path) {
+        let n = 16
+        for i in 0...n { p.addLine(to: ray(from + (to - from) * Double(i) / Double(n), in: r).inner) }
+    }
+
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let start = ray(from, in: r), end = ray(to, in: r)
+        p.move(to: start.edge)
+        innerEdge(in: r, &p)
+        p.addLine(to: end.edge)
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+        p.closeSubpath()
+        return p
+    }
+
+    /// the edge drawn: the ends and the curve along the arc (the screen's corner draws the rest)
+    var edge: WedgeEdge { WedgeEdge(wedge: self) }
+
+    func edgePath(in r: CGRect) -> Path {
+        var p = Path()
+        let start = ray(from, in: r), end = ray(to, in: r)
+        p.move(to: start.edge)
+        innerEdge(in: r, &p)
+        p.addLine(to: end.edge)
+        return p
+    }
+}
+
+struct WedgeEdge: Shape {
+    var wedge: CornerWedge
+    func path(in r: CGRect) -> Path { wedge.edgePath(in: r) }
 }
 
 /// Lays its content out at its own size, then scales it down (never up) to fit

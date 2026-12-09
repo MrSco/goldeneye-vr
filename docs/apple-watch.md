@@ -171,10 +171,12 @@ seated players, "Player 2" for a name.
 **Pause music** (Settings -> Sound, off unless picked; owner 2026-12-06):
 GoldenEye's watch theme on the watch's speaker while the game's watch is up
 (or, from a game without the pages, while it is paused). A speaker button
-mutes and unmutes it: the face's status line and the pages' toolbar (in place
-of the gear) show it while the game's watch is up. Outside a game the theme
-is the watch's own, never the demo's (owner 2026-12-06): the speaker by Bond's
-Watch's status line (or Settings' Play the theme) plays and stops it, never
+mutes and unmutes it: Bond's Watch's bottom right corner (a wedge between the
+armor arc and the screen's curve; by the status line it was too small,
+owner 2026-12-08) and the pages' toolbar (in place of the gear) show it while
+the game's watch is up. Outside a game the theme is the watch's own, never
+the demo's (owner 2026-12-06): the corner's speaker (or Settings' Play the
+theme) plays and stops it, never
 on by itself, and the toolbar's speaker stops it while it plays; a game in a
 level stops it and leads from then on. Leaving the screen fades it out in a
 tenth of a second as the app turns inactive: without a workout watchOS
