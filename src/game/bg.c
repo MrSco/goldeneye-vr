@@ -37,6 +37,7 @@
 #include "system.h"
 #include "platform.h"
 #include <stdlib.h>
+#include <string.h>
 
 
 #define BG_STACK_SIZE 20
@@ -1181,6 +1182,28 @@ void load_bg_file(LEVEL_INDEX levelid)
             g_BgRoomInfo[i].cur_room_totalsize = -1;
         }
  
+#ifdef GEVR
+        /*
+         * The scanned home's rooms come after the level's (docs/house-mixed-reality.md), past
+         * the end of the file's list. Each gets an entry here, empty: no lists, at the origin
+         * (the house's tiles are in world units). Bond's own room is one of them
+         * (bondviewUpdateCurrentRoomPosition): his model position came from past the list, a
+         * different number each run, and the openings' quads failed their range check, so a
+         * window showed no level through it (2026-12-08).
+         */
+        {
+            const s32 table = gevrHouseRoomTableSize(g_MaxNumRooms);
+            if (table > g_MaxNumRooms)
+            {
+                const s32 entries = table + 2;
+                bg_room_data *list = (bg_room_data *)mempAllocBytesInBank((entries * sizeof(bg_room_data) + 0xF) & ~0xF, MEMPOOL_STAGE);
+                memset(list, 0, entries * sizeof(bg_room_data));
+                memcpy(list, ptr_bgdata_room_fileposition_list, (g_MaxNumRooms + 1) * sizeof(bg_room_data));   /* the level's, less the end mark */
+                ptr_bgdata_room_fileposition_list = list;
+                sysLogPrintf(LOG_NOTE, "bg: the room list holds the house's rooms too, %d entries for the level's %d", entries, g_MaxNumRooms);
+            }
+        }
+#endif
         initializeRoomData();
  
         for (i = 1; i < g_MaxNumRooms; i++)

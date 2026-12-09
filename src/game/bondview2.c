@@ -18282,6 +18282,18 @@ void bondviewMovePlayerUpdateViewport(s8 stick_x, s8 stick_y, u16 buttons)
 void bondviewUpdateCurrentRoomPosition(s32 arg0)
 {
     getRoomPositionScaledByIndex(arg0, &g_CurrentPlayer->current_model_pos);
+#ifdef GEVR
+    {
+        /* a scanned home's room: its entry in the room list is empty (bg.c), the origin */
+        extern int gevrHouseLevelIsRoom(int room);
+        static s32 s_houseRoomLogged = -1;
+        if (gevrHouseLevelIsRoom(arg0) && arg0 != s_houseRoomLogged)
+            sysLogPrintf(LOG_NOTE, "house: Bond in its room %d, model position %g %g %g", arg0,
+                         g_CurrentPlayer->current_model_pos.f[0], g_CurrentPlayer->current_model_pos.f[1],
+                         g_CurrentPlayer->current_model_pos.f[2]);
+        s_houseRoomLogged = arg0;
+    }
+#endif
     g_CurrentPlayer->current_room_pos.f[0] = g_CurrentPlayer->current_model_pos.f[0] * get_room_data_float1();
     g_CurrentPlayer->current_room_pos.f[1] = g_CurrentPlayer->current_model_pos.f[1] * get_room_data_float1();
     g_CurrentPlayer->current_room_pos.f[2] = g_CurrentPlayer->current_model_pos.f[2] * get_room_data_float1();
