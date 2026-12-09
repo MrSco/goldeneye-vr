@@ -1215,7 +1215,7 @@ Reports and their fixes:
    The host's Allow spectators was on throughout.
 3. **The windows disagree, and show nothing from their own room.** Step 10's one view (below).
 
-### Step 10 (planned): the house in the level (owner, 2026-12-08)
+### Step 10 (parts 1 and 2 built, 2026-12-08): the house in the level (owner, 2026-12-08)
 
 The owner, on the PC's view: "a window right next to another window ... would show a different
 view of the level, and it looked disoriented and disjointed ... We should be taking the same
@@ -1247,6 +1247,37 @@ The parts, in order:
    doors are linked to the level's floor outside them (stan links, pads, waypoints), so guards
    spawn in the level out of sight and walk in; windows and breaches keep their climb-ins from
    the level side.
+
+Parts 1 and 2 as built (2026-12-08):
+
+- **The spot** (`port/src/gevr_house_spot.c`, tested by `port/tests/house_spot_native.c`). A
+  grid of 1 m cells over the level's stan, each with up to four floor heights and the top of
+  any wall in it. The house's footprint is every floor's triangles, door stubs included, one
+  cell wider all round. A spot is open when the whole footprint stands on one floor (within
+  40 cm) with no wall or floor above it up to the house's height plus 50 cm. Among open spots
+  the score counts the open cells round the footprint, with the cells 1 to 4 m out of each way
+  out counted three times. When no spot is open, the least bad one is used (each bad cell costs
+  40). Ties go to the spot nearer the middle. The search uses whole numbers and no fused
+  multiply-add, so every player gets the same spot from the same level and house. Logged as
+  "house: stands in the level at x y z cm (ground, score, open or the least bad, ways out,
+  rooms)". On Facility, the fixture house stands in the bottling hall (rooms 66 to 68). Not
+  yet: turning the house; it keeps the scan's heading.
+- **One view** (`src/game/gevr_house_slice.c`). The level's rooms under the spot, and two
+  doorways out from them (at most 24), are drawn moved by one translation: the house's place
+  less its spot. Every open way out that is in view marks the stencil, the rooms are drawn once
+  where it is marked, and the marks are cleared. Through any window, door or breach you see the
+  same level, standing where the house stands. Level walls inside the footprint are not
+  clipped. An open spot has none; the least bad one may.
+- **The window that showed nothing.** In about half the runs the kitchen window showed only the
+  fog colour. The house's rooms are numbered after the level's, past the end of the BG file's
+  room list. Bond's model position (`bondviewUpdateCurrentRoomPosition`) was read from past the
+  list, so it held a different garbage number each run (z -1.9e24 once). That made the
+  window's quad fail its range check, and it was never drawn. The list now has empty entries
+  for the house's rooms (`bg.c`, logged "bg: the room list holds the house's rooms too"), so
+  Bond in the house stands at the origin ("house: Bond in its room N, model position 0 0 0").
+  Every reader of a house room's entry gets no lists and the origin. `test_house_holes` checks
+  both log lines and the grey of the level through every way out. Two mutations fail it:
+  without the entries, and without the state given back after each mark.
 
 ## Open questions and risks
 

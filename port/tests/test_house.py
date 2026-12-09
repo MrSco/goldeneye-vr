@@ -1,6 +1,7 @@
 """The scanned home (docs/house-mixed-reality.md): its model and text form
 (port/src/gevr_house.c), where guards walk in it (port/src/gevr_house_nav.c), and
 its floor as linked triangles, the collision tiles' shape (port/src/gevr_house_tiles.c),
+where it stands in a level (port/src/gevr_house_spot.c),
 and those added to a level's collision tiles (port/src/gevr_house_stan.c), read back by
 GoldenEye's own stan code: its room tables, the tile under a point, the walk between two.
 
@@ -49,6 +50,17 @@ with tempfile.TemporaryDirectory(prefix="gevr-house-") as temp:
         exe = Path(temp) / name
         subprocess.run([cc, *flags, *[str(ROOT / s) for s in sources], "-lm", "-o", str(exe)], check=True)
         subprocess.run([str(exe), *args], check=True, timeout=120)
+
+    # where the house stands in a level (gevr_house_spot.c). gcc 13 reads gevrHouseStanAppend's
+    # copy of the stan's tail (linked for gevrStanInfo) as a negative size; its bounds are
+    # checked before it, so those warnings are off here
+    exe = Path(temp) / "house_spot_native"
+    subprocess.run([cc, *flags, "-Wno-array-bounds", "-Wno-stringop-overflow", "-Wno-restrict", "-I" + str(ROOT / "port/tests"),
+                    *[str(ROOT / s) for s in ("port/src/gevr_house.c", "port/src/gevr_house_nav.c",
+                                              "port/src/gevr_house_tiles.c", "port/src/gevr_stage.c",
+                                              "port/src/gevr_house_stan.c", "port/src/gevr_house_spot.c",
+                                              "port/tests/house_spot_native.c")], "-lm", "-o", str(exe)], check=True)
+    subprocess.run([str(exe)], check=True, timeout=120)
 
     # As the game links it: GoldenEye's own atan2f (0..2 pi) and table acosf/asinf replace the
     # C library's in libgevr.so, so the recenter's anchor yaw (gevrHouseYawOf) is run with them too

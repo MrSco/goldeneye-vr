@@ -152,8 +152,15 @@ revive, owner's rule); rows read WATCH NOW / PLAY NOW / PLAY AT WAVE END (ac8675
 test_horde_watch_now). Found by it: a player back from watching stayed unhurt and
 unarmed until the next load (c2429db2). Quitting the game while down and joining
 again is held the same way (host remembers name and address; test_horde_rejoin_down,
-mutation fails at its hold check). Next, owner-asked: step 10, the house in the level
-(docs/house-mixed-reality.md): one view out of every window, guards walk in.
+mutation fails at its hold check). The owner's fourth round (21:00): the PC client
+walked out through doors (28828555, stub floor refused to players), no Play/Watch
+choice (29049757), Escape in play is START (f56775bb). Step 10, the house in the
+level (docs/house-mixed-reality.md), parts 1-2 built: the house stands at the
+level's best open spot (gevr_house_spot.c, native test), every way out shows one
+level moved by one translation, rooms drawn once. A window that showed nothing in
+half the runs: house rooms read past the BG room list (Bond's model position
+garbage); the list now holds them (bg.c, test_house_holes). Next: headset check of
+the windows from their own room; part 3, guards walk in from the level.
 Open from the round before: an online round with the owner's PC joiner on this build
 (guards unseen through walls did not show solo; the spectator switch worked in
 the 09:23 round), and whether the main floor's hallway has a stair-shaped hole

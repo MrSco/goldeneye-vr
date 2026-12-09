@@ -20,6 +20,7 @@
 #include "gevr_house_stan.h"
 #include "gevr_house_tiles.h"
 #include "gevr_house_pack.h"
+#include "gevr_house_spot.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -94,6 +95,8 @@ const GevrHouse *gevrHouseLevelHouse(void);
 struct GevrHouseHeights;
 const struct GevrHouseHeights *gevrHouseLevelHeights(void);
 const GevrHouseStanPlace *gevrHouseLevelPlace(void);
+/* where the house stands in the level, seen out of it (gevr_house_spot.h): NULL with none */
+const GevrHouseSpot *gevrHouseLevelSpot(void);
 int  gevrHouseLevelFloors(void);
 const GevrHouseTiles *gevrHouseLevelFloor(int floor);
 /* that floor's height (house metres) */

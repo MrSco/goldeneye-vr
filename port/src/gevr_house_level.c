@@ -32,6 +32,7 @@ static int s_floorCount;
 static size_t *s_tileOffsets;
 static uint8_t *s_stan;
 static GevrHousePads s_pads;
+static GevrHouseSpot s_spot;   /* where it stands in the level, seen out of it */
 /* the breaches (gevr_house_breach.h): openings s_breachFirst.. of s_chosen, s_breachOpen open */
 static int s_breachFirst, s_breachCount, s_breachOpen;
 static unsigned s_breachRevision;
@@ -77,6 +78,7 @@ static void levelForget(void)
     free(s_tileOffsets);
     s_tileOffsets = NULL;
     gevrHousePadsFree(&s_pads);
+    memset(&s_spot, 0, sizeof(s_spot));
     s_stan = NULL;
     s_loaded = 0;
     s_used = 0;
@@ -301,6 +303,32 @@ int gevrHouseBgRoomCount(const uint8_t *bg)
     return n;
 }
 
+/* where the house stands in the level (step 10): its ways out are the breaches and the doors and
+ * windows out (on an outside wall, or an entrance pad's), as gevr_house_slice.c shows them */
+static void houseSpot(const uint8_t *data, const GevrStanInfo *info)
+{
+    GevrHouseSpotWay ways[GEVR_HOUSE_SPOT_WAYS];
+    int n = 0, i, k;
+    for (i = 0; i < s_chosen.openingCount && n < GEVR_HOUSE_SPOT_WAYS; i++) {
+        int out = s_chosen.openings[i].kind == GEVR_HOUSE_BREACH || gevrHouseOpeningOutside(&s_chosen, i);
+        for (k = 0; k < s_pads.count && !out; k++)
+            out = s_pads.pads[k].kind == GEVR_PAD_ENTRANCE && s_pads.pads[k].opening == i;
+        if (!out) continue;
+        gevrHouseOpeningFrame(&s_chosen, i, ways[n].mid, ways[n].out);
+        n++;
+    }
+    if (s_figures) return;   /* the Diorama's figures' room is never seen out of */
+    if (gevrHouseSpotFind(data, info, s_levelScale, &s_chosen, s_floors, s_levels, s_floorCount, s_place.cm, ways, n,
+                          &s_spot) != 0 || !s_spot.found) {
+        memset(&s_spot, 0, sizeof(s_spot));
+        sysLogPrintf(LOG_NOTE, "house: no spot in the level to stand in; its ways out show nothing");
+        return;
+    }
+    sysLogPrintf(LOG_NOTE, "house: stands in the level at %.0f %.0f %.0f cm (ground %d, score %d, %s, %d ways out, %d rooms)",
+                 s_spot.origin[0], s_spot.origin[1], s_spot.origin[2], s_spot.ground, s_spot.score,
+                 s_spot.strict ? "open" : "the least bad", n, s_spot.roomCount);
+}
+
 size_t gevrHouseLevelStan(uint8_t *data, size_t size, size_t capacity)
 {
     GevrStanInfo info;
@@ -350,6 +378,7 @@ size_t gevrHouseLevelStan(uint8_t *data, size_t size, size_t capacity)
         levelForget();
         return size;
     }
+    houseSpot(data, &info);
     s_tileOffsets = (size_t *)malloc(sizeof(size_t) * (size_t)(total + 1));
     if (!s_tileOffsets) { levelForget(); return size; }
     grown = gevrHouseStanAppend(data, size, capacity, s_floors, s_floorCount, &s_place, s_tileOffsets);
@@ -430,6 +459,7 @@ int gevrHouseLevelOpeningClosed(int opening)
 }
 unsigned gevrHouseLevelBreachRevision(void) { return s_breachRevision; }
 const GevrHouseStanPlace *gevrHouseLevelPlace(void) { return s_loaded ? &s_place : NULL; }
+const GevrHouseSpot *gevrHouseLevelSpot(void) { return s_loaded && s_spot.found ? &s_spot : NULL; }
 int gevrHouseLevelFloors(void) { return s_loaded ? s_floorCount : 0; }
 const GevrHouseTiles *gevrHouseLevelFloor(int floor)
 {
