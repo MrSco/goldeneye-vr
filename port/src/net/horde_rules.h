@@ -134,6 +134,17 @@ static inline int hordeDropsAmmo(uint32_t id, int boss) {
     if (boss) return 1;
     return ((id * 2654435761u) >> 16) % HORDE_AMMO_DROP_EVERY == 0;
 }
+/* What a crate gives an owned ammo pool of `base` rounds a crate at wave 1 (gevr_horde.c
+ * hordeApplyAmmo: 48 pistol/SMG, 36 rifle, 12 shells, 9 magnum, 15 laser). Owner 2026-12-09:
+ * "there doesn't seem to be enough ammo in the ammo drops. i run out too easily by wave 3".
+ * A crate was a fixed 32 pistol rounds while the guards' health grows 15% a wave, so the same
+ * crate bought fewer kills each wave, and one in three at twice the old amounts was two thirds
+ * of the 16 a death before (2026-10-22). Now half again (that 16 a death back), times the
+ * wave's health scaling: a crate is worth the same kills on every wave. */
+static inline int hordeCrateRounds(int base, uint32_t wave) {
+    if (base <= 0) return 0;
+    return (int)(((unsigned)base * hordeEnemyHealthPercent(wave) + 99u) / 100u);
+}
 
 static inline unsigned hordeEnemyKindHealthPercent(unsigned kind, unsigned players) {
     switch (kind) {

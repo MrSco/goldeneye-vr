@@ -103,7 +103,7 @@ static const s32 s_boss_bodies[]={BODY_Jaws,BODY_Xenia,BODY_Oddjob,BODY_Trevelya
  * ammo"): a magazine gun on the watch laser's otherwise unused ammo type. */
 #define HORDE_LASER_AMMO AMMO_WATCH_LASER
 #define HORDE_LASER_MAG 20
-#define HORDE_LASER_CRATE 10
+#define HORDE_LASER_CRATE 15
 
 static HordeState s_state;
 static unsigned s_id[HORDE_GUARD_SLOTS];
@@ -1076,19 +1076,20 @@ static void hordeApplyAmmo(s32 me)
     if (!count) return;
     s_applied_ammo[me]=s_state.ammo_grants[me];
     /* Owned weapons share their ammo pool. Each crate gives each owned pool
-     * once: 32 pistol/SMG, 24 rifle, 8 shells, 6 magnum (one death in three
-     * drops one, hordeDropsAmmo). Special rounds arrive once per two crates
-     * so explosive multi-kills cannot refill one rocket/grenade for every
-     * enemy in the blast. */
+     * once: 48 pistol/SMG, 36 rifle, 12 shells, 9 magnum at wave 1, more as
+     * the guards' health grows (hordeCrateRounds; one death in three drops
+     * one, hordeDropsAmmo). Special rounds arrive once per two crates so
+     * explosive multi-kills cannot refill one rocket/grenade for every enemy
+     * in the blast. */
     s32 prev=get_cur_playernum();set_cur_player(me);
     s32 amounts[AMMOTYPE_MAX]={0};
     for (s32 item=ITEM_WPPK;item<ITEM_IDS_MAX;item++) if (bondinvHasInvItem(item)) {
         WeaponStats *stats=get_ptr_item_statistics(item);
         s32 ammo=stats?stats->AmmoType:AMMO_NONE;
         if (ammo<=AMMO_NONE || ammo>=AMMOTYPE_MAX) continue;
-        s32 amount=(ammo==AMMO_9MM || ammo==AMMO_9MM_2)?32:ammo==AMMO_RIFLE?24:
-            ammo==AMMO_SHOTGUN?8:ammo==AMMO_MAGNUM?6:item==ITEM_LASER?HORDE_LASER_CRATE:1;
-        amounts[ammo]=amount;
+        s32 amount=(ammo==AMMO_9MM || ammo==AMMO_9MM_2)?48:ammo==AMMO_RIFLE?36:
+            ammo==AMMO_SHOTGUN?12:ammo==AMMO_MAGNUM?9:item==ITEM_LASER?HORDE_LASER_CRATE:1;
+        amounts[ammo]=amount>1?hordeCrateRounds(amount,s_state.wave):amount;
     }
     for (s32 ammo=1;ammo<AMMOTYPE_MAX;ammo++) if (amounts[ammo]) {
         uint32_t rounds=amounts[ammo]>1?count:s_state.ammo_grants[me]/2-previous/2;

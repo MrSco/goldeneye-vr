@@ -285,7 +285,8 @@ int main(void)
     owned_items[ITEM_WPPK]=1;
     player_prop.pos=(coord3d){0};path_clear=0;
     gevrHordeTick(1);assert(supplies==1);
-    gevrHordeTick(1);assert(supplies==1 && supply_amount[AMMO_9MM]==32); /* snapshot grant applied once */
+    gevrHordeTick(1);assert(supplies==1 && supply_amount[AMMO_9MM]==hordeCrateRounds(48,gevrHordeState()->wave)
+                            && supply_amount[AMMO_9MM]>=48); /* snapshot grant applied once: a crate's rounds on this wave */
     /* Horde requests nearby route-blocking doors without re-triggering one
      * already opening, and never opens a distant door. */
     door_prop.type=PROP_TYPE_DOOR;door_prop.door=&test_door;
@@ -370,11 +371,16 @@ int main(void)
     owned_items[ITEM_RUGER]=owned_items[ITEM_ROCKETLAUNCH]=1;
     int before_ammo[AMMOTYPE_MAX];memcpy(before_ammo,supply_amount,sizeof(before_ammo));
     HordeState ammo_state=*gevrHordeState();ammo_state.revision++;ammo_state.ammo_grants[0]=4;
+    ammo_state.wave=5;   /* the crates' rounds grow with the wave's guard health */
     gevrHordeApplyState(&ammo_state);gevrHordeTick(1);
-    assert(supply_amount[AMMO_9MM]-before_ammo[AMMO_9MM]==128);
-    assert(supply_amount[AMMO_RIFLE]-before_ammo[AMMO_RIFLE]==96);
-    assert(supply_amount[AMMO_SHOTGUN]-before_ammo[AMMO_SHOTGUN]==32);
-    assert(supply_amount[AMMO_MAGNUM]-before_ammo[AMMO_MAGNUM]==24);
+    {   /* four crates on this wave (hordeCrateRounds; 48/36/12/9 a crate on wave 1) */
+        const uint32_t wave=gevrHordeState()->wave;
+        assert(supply_amount[AMMO_9MM]-before_ammo[AMMO_9MM]==4*hordeCrateRounds(48,wave));
+        assert(supply_amount[AMMO_RIFLE]-before_ammo[AMMO_RIFLE]==4*hordeCrateRounds(36,wave));
+        assert(supply_amount[AMMO_SHOTGUN]-before_ammo[AMMO_SHOTGUN]==4*hordeCrateRounds(12,wave));
+        assert(supply_amount[AMMO_MAGNUM]-before_ammo[AMMO_MAGNUM]==4*hordeCrateRounds(9,wave));
+        assert(wave==5 && supply_amount[AMMO_9MM]-before_ammo[AMMO_9MM]==4*77);
+    }
     assert(supply_amount[AMMO_ROCKETS]-before_ammo[AMMO_ROCKETS]==2);
     /* Full players leave crates for teammates. */
     ammo_state=*gevrHordeState();ammo_state.revision++;ammo_state.phase=HORDE_PREPARE;

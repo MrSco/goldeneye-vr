@@ -187,6 +187,16 @@ int main(void)
     for (uint32_t id=1;id<=3000;id++) { drops+=hordeDropsAmmo(id,0)!=0; assert(hordeDropsAmmo(id,1)); }
     assert(drops>800 && drops<1200);
     puts("PASS: Horde ammo drop rate");
+    /* A crate buys the same kills on every wave (owner 2026-12-09: out of ammo by wave 3):
+     * wave 1's 48 pistol rounds (16 a death at one in three), then up with the guards' health */
+    assert(hordeCrateRounds(48,1)==48 && hordeCrateRounds(36,1)==36 && hordeCrateRounds(9,1)==9);
+    assert(hordeCrateRounds(48,3)==63 && hordeCrateRounds(48,5)==77 && hordeCrateRounds(48,50)==192);
+    assert(hordeCrateRounds(12,3)==16 && hordeCrateRounds(0,9)==0);
+    for (uint32_t w=1;w<60;w++) {
+        const int r=hordeCrateRounds(48,w);
+        assert(r*100>=48*(int)hordeEnemyHealthPercent(w) && hordeCrateRounds(48,w+1)>=r);
+    }
+    puts("PASS: a Horde crate's rounds grow with the guards' health");
     /* the house's off-stage way round (rooms joined only through unscanned space): the
      * nearest way in that is not ruled out, at a run's time, never under 2 s */
     {
