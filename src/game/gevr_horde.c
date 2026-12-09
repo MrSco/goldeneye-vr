@@ -728,6 +728,35 @@ static void hordeSay(const char *msg)
     hudmsgBottomShow((char *)msg);
     sysLogPrintf(LOG_NOTE,"horde: station says %s",msg);
 }
+/* Why station st will not sell to player me now, or NULL. One rule for the hold, the
+ * prompt and the buy: a hold fills only when its buy would go through (owner 2026-12-09:
+ * "it still lets me try to buy things i don't have points for... lets the percentage go
+ * all the way up and then nothing buys"). */
+static const char *hordeStationRefusal(s32 me, s32 st, char *buf, size_t n)
+{
+    if (st<0 || me<0 || me>=4 || !g_playerPointers[me]) return NULL;
+    if (st==0) {
+        if (s_state.box_state!=HORDE_BOX_IDLE || s_state.credits[me]>=HORDE_BOX_COST) return NULL;
+        snprintf(buf,n,"NEED %u MORE PTS",(unsigned)(HORDE_BOX_COST-s_state.credits[me]));
+        return buf;
+    }
+    const unsigned w=(unsigned)st-1;
+    if (w>=HORDE_WALL_COUNT) return NULL;
+    if (w==5 && g_playerPointers[me]->bondarmour>=1.0f) return "BODY ARMOR ALREADY FULL";
+    if (w>=6) {
+        s32 prev=get_cur_playernum();
+        set_cur_player(me);
+        const s32 full=check_cur_player_ammo_amount_in_inventory(s_wall_items[w].ammo)
+                       >=get_max_ammo_for_type(s_wall_items[w].ammo);
+        set_cur_player(prev);
+        if (full) return "EXPLOSIVES ALREADY FULL";
+    }
+    if (w<5 && hordeGunOwned(&s_state,(unsigned)me,(unsigned)s_wall_items[w].item)) return "AMMO DROPS FROM ENEMIES";
+    const uint32_t cost=hordeWallCost(w,FALSE);
+    if (s_state.credits[me]>=cost) return NULL;
+    snprintf(buf,n,"NEED %u MORE PTS",(unsigned)(cost-s_state.credits[me]));
+    return buf;
+}
 static int hordeUseFor(s32 me, const f32 *hand)
 {
     if (!netHordeRunning()) return 0;
@@ -737,12 +766,13 @@ static int hordeUseFor(s32 me, const f32 *hand)
     const f32 *at=hand?hand:g_playerPointers[me]->prop->pos.f;
     const s32 st=hordeNearestStation(at,hand!=NULL,FALSE,NULL,NULL);
     if (st<0) return 0;
+    {
+        char why[48];
+        const char *no=hordeStationRefusal(me,st,why,sizeof(why));
+        if (no) { set_cur_player(me);hordeSay(no);set_cur_player(prev);return 1; }
+    }
     if (st==0) {
         if (s_state.box_state==HORDE_BOX_IDLE) {
-            if (s_state.credits[me]<HORDE_BOX_COST) {
-                set_cur_player(me);hordeSay("NEED 950 PTS FOR MYSTERY BOX");set_cur_player(prev);
-                return 1;
-            }
             if (me==netGetLocalSlot()) netHordeRequestAction(HORDE_ACT_BOX,0);
             else netHordeRequestActionSlot(me,HORDE_ACT_BOX,0);
             return 1;
@@ -757,22 +787,6 @@ static int hordeUseFor(s32 me, const f32 *hand)
     }
     {
         const unsigned w=(unsigned)st-1;
-        set_cur_player(me);
-        s32 owned=w<5 && hordeGunOwned(&s_state,(unsigned)me,(unsigned)s_wall_items[w].item);
-        if (w==5 && g_playerPointers[me]->bondarmour>=1.0f) {
-            hordeSay("BODY ARMOR ALREADY FULL");set_cur_player(prev);return 1;
-        }
-        if (w>=6 && check_cur_player_ammo_amount_in_inventory(s_wall_items[w].ammo)>=get_max_ammo_for_type(s_wall_items[w].ammo)) {
-            hordeSay("EXPLOSIVES ALREADY FULL");set_cur_player(prev);return 1;
-        }
-        if (owned) {
-            hordeSay("AMMO DROPS FROM ENEMIES");set_cur_player(prev);return 1;
-        }
-        uint32_t cost=hordeWallCost(w,FALSE);
-        if (s_state.credits[me]<cost) {
-            hordeSay("NOT ENOUGH POINTS");set_cur_player(prev);return 1;
-        }
-        set_cur_player(prev);
         unsigned item=w|(w<5?hordeReplaceChoice(me)<<8:0);
         if (me==netGetLocalSlot()) netHordeRequestAction(HORDE_ACT_WALL_BUY,item);
         else netHordeRequestActionSlot(me,HORDE_ACT_WALL_BUY,item);
@@ -790,12 +804,26 @@ static unsigned hordeHoldTargetFor(s32 me, const f32 *hand)
         || g_playerPointers[me]->watch_animation_state || g_playerPointers[me]->mpmenuon) return 0;
     const f32 *at=hand?hand:g_playerPointers[me]->prop->pos.f;
     const s32 st=hordeNearestStation(at,hand!=NULL,FALSE,NULL,NULL);
+    char why[48];
+    if (hordeStationRefusal(me,st,why,sizeof(why))) return 0; /* nothing to fill: the prompt says why */
     if (st==0) {
         if (s_state.box_state==HORDE_BOX_IDLE || (s_state.box_state==HORDE_BOX_READY && s_state.box_buyer==(unsigned)me))
             return 256+s_state.box_spot*64+s_state.box_state*16+s_state.box_weapon;
         return 0;
     }
     return st>0?(unsigned)st:0;
+}
+/* a press at a station that will not sell: what it said, for the log; 1 if there was one */
+static int hordeLogRefusal(s32 me, const f32 *hand, const char *by)
+{
+    if (!netHordeRunning() || me<0 || me>=4 || !g_playerPointers[me] || !g_playerPointers[me]->prop) return 0;
+    const s32 st=hordeNearestStation(hand?hand:g_playerPointers[me]->prop->pos.f,hand!=NULL,FALSE,NULL,NULL);
+    char why[48];
+    const char *no=hordeStationRefusal(me,st,why,sizeof(why));
+    if (!no) return 0;
+    sysLogPrintf(LOG_NOTE,"horde: %s at %s buys nothing: %s (%u pts)",by,hordeStationName((unsigned)st),no,
+        (unsigned)s_state.credits[me]);
+    return 1;
 }
 
 /* The log of each buy hold (owner 2026-12-07: buying "kinda janky... not sure what it is"):
@@ -889,6 +917,7 @@ void gevrHordeHoldInput(int channel, int pressed, int held, const float *hand, u
         sysLogPrintf(LOG_NOTE,"horde: hold on %s cancelled: out of play",hordeHoldName(h->target));
         h->target=0;
     }
+    if (pressed && !target && !channel) hordeLogRefusal(me,NULL,"B");
     const HordeHold was=*h;
     const s32 bought=hordeHoldTick(h,target,pressed,held,ticks);
     hordeHoldLog(me,channel,&was,h,target,bought,hand);
@@ -912,6 +941,7 @@ int gevrHordeOnGrip(int ctrl, const f32 hand[3])
     if (!hordeHoldTargetFor(me,hand)) {
         /* a grip that buys nothing: where the hand was from the nearest station */
         f32 across,up;
+        if (hordeLogRefusal(me,hand,ctrl?"the gun hand's grip":"the off hand's grip")) return 0;
         const s32 st=hand && netHordeRunning()?hordeNearestStation(hand,TRUE,TRUE,&across,&up):-1;
         if (st>=0 && across<HORDE_HAND_RANGE*4.0f)
             sysLogPrintf(LOG_NOTE,"horde: %s's grip at no station: %s %.0f across and %.0f up (reach %.0f)",
@@ -1758,9 +1788,15 @@ static s32 hordeUpdateStationPrompt(s32 me, s32 ticks, unsigned breakSecs)
         s_prompt[me][0]=0;
         return FALSE;
     }
-    if (s_house && hordeInSetup(&s_state) && netIsHost()) {
-        char *grip=strstr(prompt,"HOLD B/GRIP 1.5s");
-        if (grip) snprintf(grip,sizeof(prompt)-(size_t)(grip-prompt),"HOLD B; GRIP MOVES IT");
+    {
+        /* the hold hint becomes the reason when the station will not sell (the hold won't fill);
+         * in the house's setup the grip moves the station instead */
+        char why[48];
+        const char *no=hordeStationRefusal(me,st,why,sizeof(why));
+        const int moves=s_house && hordeInSetup(&s_state) && netIsHost();
+        char *hold=strstr(prompt," - HOLD B/GRIP 1.5s");
+        if (hold && (no || moves))
+            snprintf(hold,sizeof(prompt)-(size_t)(hold-prompt)," - %s%s",no?no:"HOLD B",moves?"; GRIP MOVES IT":"");
     }
     for (unsigned i=0;i<3;i++) if (s_purchase_hold[me][i].target && s_purchase_hold[me][i].ticks) {
         snprintf(prompt,sizeof(prompt),"HOLD TO BUY: %u%%",s_purchase_hold[me][i].ticks*100/HORDE_HOLD_TICKS);break;

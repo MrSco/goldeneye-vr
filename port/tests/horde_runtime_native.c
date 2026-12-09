@@ -120,7 +120,8 @@ void give_cur_player_ammo(s32 ammo,s32 count) {assert(ammo>0 && ammo<AMMOTYPE_MA
 void hudmsgTopShow(char *text) {(void)text;}
 static int shown,live_shown;
 void hudmsgBottomShow(char *text) {(void)text;shown++;}
-void gevrHudmsgBottomLive(char *text) {(void)text;live_shown++;}
+static char live_text[128];
+void gevrHudmsgBottomLive(char *text) {snprintf(live_text,sizeof(live_text),"%s",text);live_shown++;}
 /* station markers: uncollectable objects, counted and placed */
 static ObjectRecord markers[128];static PropRecord marker_props[128];static Model marker_models[128];
 static int marker_count, marker_rooms;
@@ -298,6 +299,18 @@ int main(void)
     assert(door_opens==opened);door_blocking=0;
     /* Walk to pad 2 (Wall Buy) and buy Klobb (500 pts), then walk to pad 1 (Mystery Box). */
     player_prop.pos.x=4000;
+    {   /* too poor: the hold never fills and the prompt says how many points are missing
+         * (owner 2026-12-09: the percentage went all the way up, then nothing bought) */
+        HordeState had=*gevrHordeState(),poor=had;poor.revision++;poor.credits[0]=120;
+        gevrHordeApplyState(&poor);
+        gevrHordeOnUse();
+        for(int i=0;i<200;i++){gevrHordeHoldInput(0,0,1,NULL,1);gevrHordeTick(1);
+            assert(!strstr(live_text,"HOLD TO BUY"));}
+        assert(gevrHordeState()->grant_seq[0]==0 && strstr(live_text,"NEED 380 MORE PTS"));
+        gevrHordeHoldInput(0,0,0,NULL,0);
+        had.revision=gevrHordeState()->revision+1;gevrHordeApplyState(&had);
+        gevrHordeTick(1);assert(strstr(live_text,"HOLD B/GRIP 1.5s") && !strstr(live_text,"NEED"));
+    }
     gevrHordeOnUse();assert(gevrHordeState()->grant_seq[0]==0); /* tap reloads, buys nothing */
     gevrHordeHoldInput(0,0,0,NULL,0);
     gevrHordeOnUse();
@@ -459,9 +472,17 @@ int main(void)
     for(int i=0;i<89;i++)gevrHordeHoldInput(1,0,1,hand,1);
     assert(gevrHordeState()->grant_seq[0]==grants);gevrHordeHoldInput(1,0,1,hand,1);
     assert(gevrHordeState()->grant_seq[0]==grants+1);gevrHordeHoldInput(1,0,0,NULL,0);
+    /* the Klobb is owned now: a grip there starts no hold (it said so only after filling) */
+    assert(!gevrHordeOnGrip(1,hand));
+    memcpy(hand,markers[2].prop->pos.f,sizeof(hand));   /* the shotgun, not owned */
     assert(gevrHordeOnGrip(1,hand));hand[0]+=1000;gevrHordeHoldInput(2,0,1,hand,15);hand[0]-=1000;
     for(int i=0;i<10;i++)gevrHordeHoldInput(2,0,1,hand,15);
     assert(gevrHordeState()->grant_seq[0]==grants+1);gevrHordeHoldInput(2,0,0,NULL,0);
+    /* full body armor: no hold either */
+    player_prop.pos=markers[1+5].prop->pos;memcpy(hand,player_prop.pos.f,sizeof(hand));
+    {f32 armour=g_playerPointers[0]->bondarmour;g_playerPointers[0]->bondarmour=1.0f;
+     assert(!gevrHordeOnGrip(0,hand));g_playerPointers[0]->bondarmour=0.5f;
+     assert(gevrHordeOnGrip(0,hand));gevrHordeHoldInput(1,0,0,NULL,0);g_playerPointers[0]->bondarmour=armour;}
     /* Spawn identity distinguishes bosses from swarm Oddjobs. */
     feedback=*gevrHordeState();feedback.revision++;feedback.wave=20;feedback.phase=HORDE_WAVE;
     feedback.alive=3;feedback.remaining=0;gevrHordeApplyState(&feedback);
