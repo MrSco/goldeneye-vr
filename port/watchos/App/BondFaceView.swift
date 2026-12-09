@@ -74,19 +74,18 @@ struct BondFaceView: View {
 
     // ---- the watch theme's speaker ----
 
-    /// The bottom right corner, outside the armor arc: a wedge from the arc to
-    /// the screen's curve, the speaker in its middle (owner 2026-12-08: by the
-    /// status line it was too small and crowded). In a game it mutes the theme
-    /// and back; outside one it plays and stops it.
+    /// The bottom right corner, outside the armor arc: the speaker in the middle
+    /// of the wedge from the arc to the screen's curve, the whole wedge its touch
+    /// (owner 2026-12-08: by the status line it was too small and crowded; the
+    /// wedge drawn, filled and outlined, stood out too much). In a game it mutes
+    /// the theme and back; outside one it plays and stops it.
     private func musicWedge(w: CGFloat, h: CGFloat) -> some View {
         let wedge = CornerWedge(from: 24, to: 56)
         return Button { link.toggleMusic() } label: {
             ZStack {
-                wedge.fill(BondPalette.gameWatch ? Color.black.opacity(0.3) : BondPalette.lcd.opacity(0.14))
-                wedge.edge.stroke(BondPalette.lcd.opacity(0.5), lineWidth: 1.5)
                 Image(systemName: link.musicOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
                     .font(.system(size: h * 0.058, weight: .semibold))
-                    .foregroundStyle(BondPalette.lcd)
+                    .foregroundStyle(BondPalette.lcd.opacity(0.85))
                     .position(x: w * 0.88, y: h * 0.873)
             }
             .frame(width: w, height: h)
@@ -503,23 +502,6 @@ struct CornerWedge: Shape {
         p.closeSubpath()
         return p
     }
-
-    /// the edge drawn: the ends and the curve along the arc (the screen's corner draws the rest)
-    var edge: WedgeEdge { WedgeEdge(wedge: self) }
-
-    func edgePath(in r: CGRect) -> Path {
-        var p = Path()
-        let start = ray(from, in: r), end = ray(to, in: r)
-        p.move(to: start.edge)
-        innerEdge(in: r, &p)
-        p.addLine(to: end.edge)
-        return p
-    }
-}
-
-struct WedgeEdge: Shape {
-    var wedge: CornerWedge
-    func path(in r: CGRect) -> Path { wedge.edgePath(in: r) }
 }
 
 /// Lays its content out at its own size, then scales it down (never up) to fit
