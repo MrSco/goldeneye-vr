@@ -16,6 +16,8 @@ hook: "watch", then "play"), first while up, then after fatal hits (the gevr_che
 
   a. up, B's WATCH NOW (the Player tab's row) makes it a spectator at once, mid-wave;
   b. its PLAY NOW (the Player tab's row) brings it back at once, mid-wave, beside A;
+  b2. the same two by the pause window's button beside Resume (owner 2026-12-09: a spectator saw
+      no way to join in from the Match tab);
   c. down, its WATCH NOW makes it a spectator at once too;
   d. it is down no more, on both copies, and nobody is told it is BACK UP (no revive);
   e. its PLAY then waits for the wave's end (no free revive), the READY kept;
@@ -33,6 +35,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from PIL import Image
+
 from test_catch_oddjob_sync import Copy, wait
 from test_split_playtest import find_build, find_rom
 
@@ -40,6 +44,44 @@ INI = '[VR]\nFrameRate=60\nMpMode=2\nHordeStage=34\nHordeHouse=0\nHordeStartWave
 SENT = r'coop: spawn tx: slot (\d+) chrnum \d+ body \d+ head \d+'
 SLOT = r'Connected! Assigned local slot: (\d+)'
 
+
+
+def script(copy, steps):
+    """gevr_script.txt (pc_testinput.c: keys, the pointer, clicks in window thousandths, shots)"""
+    (copy.folder / 'gevr_script.txt').write_text(steps)
+
+
+def window_open(shot):
+    """the pause window is up: its panel (the left two thirds) is the window's dark grey, not the level"""
+    img = Image.open(shot).convert('L')
+    w, h = img.size
+    px = list(img.crop((int(w * 0.05), int(h * 0.3), int(w * 0.65), int(h * 0.8))).getdata())
+    return sum(px) / max(1, len(px)) < 40
+
+
+def window_open_now(copy, name):
+    """a shot now: is the pause window up?"""
+    shot = copy.folder / 'shots' / f'{name}.bmp'
+    script(copy, f'0 shot {name}\n')
+    end = time.time() + 10
+    while not shot.exists() and time.time() < end:
+        time.sleep(0.2)
+    time.sleep(0.3)
+    return shot.exists() and window_open(shot)
+
+
+def open_pause(copy, name):
+    """START (the pad's) until the window is up, a shot after each: the attempts, 0 if it never opened"""
+    for attempt in range(1, 5):
+        shot = copy.folder / 'shots' / f'{name}{attempt}.bmp'
+        script(copy, f'0 pad start 100\n1200 shot {name}{attempt}\n')
+        end = time.time() + 10
+        while not shot.exists() and time.time() < end:
+            time.sleep(0.2)
+        time.sleep(0.3)
+        if shot.exists() and window_open(shot):
+            return attempt
+    return 0
 
 
 def main():
@@ -105,6 +147,30 @@ def main():
                   player.hooks().count("nethook: ready (play next round) (the Player tab's row)") >= 2 and
                   'no Player tab row' not in player.hooks())
             check('b. beside the host', bool(wait(lambda: player.has('coop: placed beside slot'), 15, both)))
+            # 1b. the same two by the pause window's own button, beside Resume (owner 2026-12-09: "I
+            # also didn't see a way to join in as a player on the team in the match as a spectator"):
+            # START opens the window, the footer's Watch now, then its Play now
+            time.sleep(3)
+            hooked, mark = player.hooks().count('nethook: '), len(host.log())
+            presses = open_pause(player, 'footer_open')
+            check('b2. START opens the pause window', presses > 0, f'{presses} presses')
+            # the button beside Resume (the window's canvas units, gevr_pause_widgets.h: 282..582, 886..938)
+            button = '0 point 428 908\n500 point 432 912\n1000 click 80\n'
+            script(player, button)
+            check("b2. the footer's Watch now makes it a spectator at once",
+                  bool(wait(lambda: watch in host.log()[mark:], 20, both)))
+            time.sleep(3)
+            mark = len(host.log())
+            if not window_open_now(player, 'footer_watching'):
+                open_pause(player, 'footer_reopen')
+            script(player, button)
+            check("b2. the footer's Play now brings it back at once",
+                  bool(wait(lambda: play in host.log()[mark:], 20, both)))
+            check('b2. by the button, not a hook', player.hooks().count('nethook: ') == hooked)
+            time.sleep(2)
+            if window_open_now(player, 'footer_played'):
+                script(player, '0 pad start 100\n')
+            time.sleep(3)
             # 2. down: WATCH NOW at once, but back only at the wave's end
             time.sleep(4)
             down = f'coop: local slot {slot} is down'
@@ -123,7 +189,8 @@ def main():
             time.sleep(3)
             player.net('play')
             time.sleep(12)
-            check("e. its PLAY waits for the wave's end (no free revive)", host.log().count(play) == 1,
+            # b's and b2's returns, no third
+            check("e. its PLAY waits for the wave's end (no free revive)", host.log().count(play) == 2,
                   f'{host.log().count(play)} mid-wave returns')
             check('e. its READY is kept', player.hooks().count("nethook: ready (play next round) (the Player tab's row)") >= 3)
             hlog, plog = host.log(), player.log()

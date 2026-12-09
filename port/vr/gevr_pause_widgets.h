@@ -585,6 +585,22 @@ inline int gevrDrawPauseWindow(const GevrPauseView& model,GevrPauseUi& ui,ImText
         if(ImGui::Button("Retry Horde",ImVec2(330,52)))action=GEVR_PAUSE_HORDE_RETRY;
         if(model.hordeDefeated && ui.focusResume){ImGui::SetItemDefaultFocus();ImGui::SetKeyboardFocusHere(-1);ui.focusResume=false;}
         ImGui::EndDisabled();
+    } else if(model.horde) {
+        /* a joiner's own switch, beside Resume: Horde makes it at once (mpmenu.c gevrRowName). Its
+         * Player tab row, stepped as there; the footer had none (owner 2026-12-09: "I also didn't
+         * see a way to join in as a player on the team in the match as a spectator") */
+        GevrPauseField f;
+        for(int i=0;gevrPauseReadField(GEVR_PAUSE_PLAYER,i,&f);i++) {
+            const bool watch=!strcmp(f.label,"WATCH NOW"),play=!strncmp(f.label,"PLAY ",5);
+            if(!watch && !play)continue;
+            const bool queued=play && !strcmp(f.value,"PLAY: YES");
+            const char *label=watch?(!strcmp(f.value,"ON")?"Keep playing":"Watch now")
+                             :queued?"Keep watching":!strcmp(f.label,"PLAY NOW")?"Play now":"Play at wave end";
+            char id[64];snprintf(id,sizeof(id),"%s###gevrswitch",label);
+            ImGui::SetCursorPos(ImVec2(282,886));
+            if(ImGui::Button(id,ImVec2(300,52)))gevrPauseStep(f.id,1);
+            break;
+        }
     } else if(model.host) {ImGui::SetCursorPos(ImVec2(600,886));if(ImGui::Button("End mission...",ImVec2(330,52))) {ui.confirmAbort=true;ImGui::OpenPopup("End mission?");}}
     ImGui::SetCursorPos(ImVec2(948,886));ImGui::PushStyleColor(ImGuiCol_Text,bad);
     if(ImGui::Button(model.coop?"Leave party...":"Leave match...",ImVec2(314,52))) {ui.confirmLeave=true;ImGui::OpenPopup("Leave session?");}
