@@ -31,7 +31,7 @@ functions = (
     "static void coopWriteSpawn(struct netbuf *buf, ChrRecord *chr, s32 slot, AIRecord *ailist, s32 spawnflags)\n{",
     "void gevrCoopChrSpawned(", "void gevrCoopChrIdentityChanged(",
     "int netCoopHostSlotOf(", "static ChrRecord *coopLocalChr(", "static void coopReceiveStates(",
-    "static int coopMakeSpawn(", "static void coopForgetPendingSpawn(", "static void coopRetrySpawns(",
+    "static StandTile *coopTileUnder(", "static int coopMakeSpawn(", "static void coopForgetPendingSpawn(", "static void coopRetrySpawns(",
     "static void coopReceiveSpawn(", "static void coopReceiveRemove(", "void netCoopHostTick(", "void netCoopPuppetTick(",
 )
 parts = {
