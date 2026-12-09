@@ -188,6 +188,10 @@ the stage's opening fade from black ran on game time, which a lost run stops; a 
 that clears now runs on frames while the world is stopped (3eab57aa,
 test_horde_defeat_spectator, Facility and Your House). Installed 12:59, PC rebuilt.
 The joining spectator also gets the defeat's pause window (left as is).
+Then (owner: "should it frame it like it actual sits... in the map level geometry?"):
+the Your House Diorama table draws the level round the house standing in it, framed
+on the house and the level's pads guards come out of (fixture on Facility: 24 x 26 m,
+was the house's 10 x 5 m on black). Not on the headset yet.
 Next: the owner's retest; headset check (windows from their own room, guards coming
 in by the front door; one guard took 35 s to walk round outside to a kitchen door).
 Open from the round before: an online round with the owner's PC joiner on this build
