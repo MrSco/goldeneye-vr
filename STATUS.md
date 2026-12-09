@@ -146,7 +146,11 @@ house floor sits a rounding under its tile, and the joiner's floor search missed
 Player tab hid WATCH NEXT ROUND and READY (3cda2e40; the hooks now use the rows).
 The Quest's room depth hid the level through windows (1c32043c). The pause header ran
 off the window (deeca030). Headset check of the windows not seen: the headset was
-in the dark, no rooms (18:52). Next, owner-asked: step 10, the house in the level
+in the dark, no rooms (18:52). Then (owner): Horde's WATCH and PLAY at once, mid-wave
+too; one that went to watch while down plays again only at the wave's end (no free
+revive, owner's rule); rows read WATCH NOW / PLAY NOW / PLAY AT WAVE END (ac867538,
+test_horde_watch_now). Found by it: a player back from watching stayed unhurt and
+unarmed until the next load (c2429db2). Next, owner-asked: step 10, the house in the level
 (docs/house-mixed-reality.md): one view out of every window, guards walk in.
 Open from the round before: an online round with the owner's PC joiner on this build
 (guards unseen through walls did not show solo; the spectator switch worked in
