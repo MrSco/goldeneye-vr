@@ -464,6 +464,12 @@ pause window's Match tab, the ON/OFF value makes it a toggle by itself.
 - A house round shows passthrough with a clear eye and no sky on a headset that has
   passthrough (`vr_mr.cpp` `mr_house_round`); one without draws the house plain. Turning YOUR HOUSE on asks the headset for its
   rooms, and a house round without a scan asks too.
+- A scope's image is its own picture, with no passthrough in it: there the see-through
+  walls drew black (owner, 2026-12-09, the AK's scope "just all black" where the room
+  is). Over passthrough each scope out takes the house drawn plain, the walls, floors
+  and ceilings a screen without passthrough sees (`VR_SCOPE_ONLY`), and the
+  see-through walls are the eyes' alone (`VR_SCOPE_SKIP`, `gfx_vr_scope_skip`;
+  `gevr_house_setup.c` `gevrHouseOccludeDepth`). The furniture is not in it.
 
 **Headset (Quest 3, owner's scan, 2026-12-03):**
 - The round loads, "Bond is the head", and the real room shows through with

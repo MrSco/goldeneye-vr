@@ -198,9 +198,10 @@ raw trigger; now only a pull that fires, net_fire_rule.h, a7de2364, test_net_dry
 the pause window's footer has Watch now / Play now (Play at wave end when held) beside
 Resume in Horde (24918165, test_horde_watch_now b2); every spectator view shows each
 player's health over armour bars (labels, scoreboard, card; a headset's board and tags;
-the card's HEALTH/ARMOR line; test_spectator, test_spectator_vitals). Open from it:
-the pause in Your House lets the drawn house float with the head, and the scope is
-black over passthrough (owner OK'd drawing the house's plain walls in it).
+the card's HEALTH/ARMOR line; test_spectator, test_spectator_vitals); paused in Your
+House the eye is the real head, so the house stays on the room (6676f6e8,
+house_native test_eye_is_head); over passthrough a scope draws the house plain instead
+of black (VR_SCOPE_ONLY / VR_SCOPE_SKIP). The last two need the headset to check.
 Next: the owner's retest; headset check (windows from their own room, guards coming
 in by the front door; one guard took 35 s to walk round outside to a kitchen door).
 Open from the round before: an online round with the owner's PC joiner on this build

@@ -3101,6 +3101,7 @@ static void gevr_replay_mesh(GevrReplayBindings&, const ShaderProgram*, const Gf
 static bool s_scopeRec;
 static bool s_scopeTaken[2], s_scopeDrawn[2];   // per hand: recording this frame / image ready
 static uint8_t s_scopeOnlyMask;   // VR_SCOPE_ONLY: kept for that scope alone, not drawn to the eyes
+static bool s_scopeSkip;          // VR_SCOPE_SKIP: drawn to the eyes, not kept for the scopes
 static float s_scopeVP[2][16], s_scopeHeadP[2][2];
 static GLuint s_scopeFbo[2], s_scopeTex[2], s_scopeDepth[2];
 static GLuint s_scopeMvTex[2], s_scopeMvDepth[2], s_scopeReadFbo[2], s_scopeDrawFbo[2];
@@ -3115,6 +3116,7 @@ void gfx_vr_scope_record(bool on, bool invert_y)
 {
     gevr_mesh_settle();
     s_scopeRec = false;
+    s_scopeSkip = false;
     if (!on) {
         return;
     }
@@ -3201,6 +3203,15 @@ void gfx_vr_scope_only(int hand)
     s_scopeOnlyMask = (hand == 0 || hand == 1) && s_scopeTaken[hand] ? (uint8_t)(1 << hand) : 0;
 }
 
+// gevr_house_setup.c: over passthrough a house round's walls are see-through for the eyes
+// (the real room shows) and drawn plain for the scopes alone (owner, 2026-12-09: the scope
+// was "just all black" where the room is); these draws are the eyes' only
+void gfx_vr_scope_skip(bool on)
+{
+    gevr_mesh_settle();
+    s_scopeSkip = on;
+}
+
 static GevrScopeDraw gevr_scope_draw_state(uint8_t mask, GLint first, GLsizei count)
 {
     GevrScopeDraw d = {};
@@ -3229,7 +3240,7 @@ static GevrScopeDraw gevr_scope_draw_state(uint8_t mask, GLint first, GLsizei co
 
 static void gevr_scope_keep_mesh(GLuint vao, GLint first, GLsizei count, const GfxMeshDrawParams* params)
 {
-    if (!s_scopeRec) return;
+    if (!s_scopeRec || s_scopeSkip) return;
     const uint8_t mask = params->has_bounds ? gevr_scope_mesh_mask(params->mp, params->lo, params->hi)
                                            : (s_scopeTaken[0] ? 1 : 0) | (s_scopeTaken[1] ? 2 : 0);
     if (!mask) return;
@@ -3242,7 +3253,7 @@ static void gevr_scope_keep_mesh(GLuint vao, GLint first, GLsizei count, const G
 static void gevr_scope_keep(GLint first, const float* buf_vbo, size_t buf_vbo_len, size_t buf_vbo_num_tris)
 {
     // the HUD, rects and menus (w == 1: the shader's HUD branch) are not the world
-    if (s_curPrg == NULL || gForceFlatShaderForMenu || vr_dl_is_pause_or_menu || buf_vbo[3] == 1.0f) {
+    if (s_curPrg == NULL || gForceFlatShaderForMenu || vr_dl_is_pause_or_menu || buf_vbo[3] == 1.0f || s_scopeSkip) {
         return;
     }
     s_scopeSeg = s_pmSeg;
@@ -3391,6 +3402,7 @@ void gfx_vr_scope_render(void)
     GevrProfileSection profile(GEVR_TIME_SCOPE);
     s_scopeRec = false;
     s_scopeOnlyMask = 0;
+    s_scopeSkip = false;
     if (!gevr_scope_any_taken()) {
         return;
     }

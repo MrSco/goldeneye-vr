@@ -219,6 +219,7 @@ extern "C" float gevrStereoVignette(void);          // bondview2.c
 extern "C" float gevrTeleportBlink(void);           // gevr_teleport.c: the teleport's blink, 0..1
 void gfx_vr_scope_record(bool on, bool invert_y);   // gfx_opengl.cpp (issue #40)
 void gfx_vr_scope_only(int hand);                   // GUNRIGHT 0 / GUNLEFT 1, -1 ends
+void gfx_vr_scope_skip(bool on);                    // the eyes' draws alone, not the scopes'
 void gfx_vr_scope_render(void);
 void gfx_vr_eye_record(bool on, const float* proj, bool invert_y, const float* presentation);
 void gfx_vr_eye_hand(int ctrl);
@@ -6650,6 +6651,12 @@ static void gfx_run_dl(Gfx* cmd) {
                     case VR_SCOPE_ONLY_END:
                         gfx_flush();
                         gfx_vr_scope_only(tag_w1 == VR_SCOPE_ONLY_BEGIN ? 0 : tag_w1 == VR_SCOPE_ONLY_BEGIN_L ? 1 : -1);
+                        break;
+
+                    case VR_SCOPE_SKIP_BEGIN:   // gevr_house_setup.c: a house round's see-through walls
+                    case VR_SCOPE_SKIP_END:
+                        gfx_flush();
+                        gfx_vr_scope_skip(tag_w1 == VR_SCOPE_SKIP_BEGIN);
                         break;
 
                     case VR_ROOM_DL_BEGIN:   // bg.c: a room's own display list (issue #72)

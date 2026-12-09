@@ -170,6 +170,10 @@ extern void gfx_vr_hud_capture_end_P(void);
 #define VR_SCOPE_ONLY_BEGIN   0x565E0000
 #define VR_SCOPE_ONLY_END     0x565E0001
 #define VR_SCOPE_ONLY_BEGIN_L 0x565E0002
+// ... and the eyes' draws between these are not kept for the scopes: a house round's
+// see-through walls, the scopes having the house drawn plain (gevr_house_setup.c)
+#define VR_SCOPE_SKIP_BEGIN   0x565E0003
+#define VR_SCOPE_SKIP_END     0x565E0004
 // GoldenEye (issue #72): a room's own display list (bg.c bgRenderRoomPrimary /
 // Secondary). Its decals take plain polygon offset, not the stencil band:
 // the band left door-shaped holes in a decal wall where the room behind

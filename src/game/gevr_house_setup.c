@@ -787,18 +787,40 @@ s32 gevrHouseDrawnPlain(void)
     return !vr_mr_house_holes() && s_solidDl != NULL;
 }
 
+extern s32 gevrScopeOn;   /* bondview2.c: this frame's world is kept for the scopes, a bit a hand */
+
 Gfx *gevrHouseOccludeDepth(Gfx *gdl)
 {
     const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
     Mtxf mf;
     Mtx *mv;
+    s32 scopeSkip = 0;
     if (!vr_mr_house_holes()) {
         if (s_solidDl && pl && houseViewMatrix(pl, &mf)) gdl = houseDrawSolid(gdl, &mf);
         return gdl;
     }
     if (!s_occDl || !pl || !houseViewMatrix(pl, &mf)) return gdl;
+    /* A scope out (gevrScopeOn: a bit a hand): the eyes see the real room through the walls
+     * drawn here, but a scope's image is its own, and there they were black (owner,
+     * 2026-12-09: "the scopes on the gun... since it's pass-through, it's just all black").
+     * So each scope takes the house drawn plain, as a screen without passthrough sees it
+     * (VR_SCOPE_ONLY, vr_openxr.h), and not the see-through walls (VR_SCOPE_SKIP). */
+    if (gevrScopeOn && s_solidDl) {
+        s32 hand;
+        for (hand = 0; hand < 2; hand++) {
+            if (!(gevrScopeOn & (1 << hand))) continue;
+            gDPNoOpTag(gdl++, hand == 0 ? 0x565E0000 : 0x565E0002); /* VR_SCOPE_ONLY_BEGIN, _L */
+            gdl = houseDrawSolid(gdl, &mf);
+            gDPNoOpTag(gdl++, 0x565E0001); /* VR_SCOPE_ONLY_END */
+        }
+        gDPNoOpTag(gdl++, 0x565E0003); /* VR_SCOPE_SKIP_BEGIN */
+        scopeSkip = 1;
+    }
     mv = dynAllocateMatrix();
-    if (!mv) return gdl;
+    if (!mv) {
+        if (scopeSkip) gDPNoOpTag(gdl++, 0x565E0004); /* VR_SCOPE_SKIP_END */
+        return gdl;
+    }
     guMtxF2L(mf.m, mv);
     gSPMatrix(gdl++, osVirtualToPhysical((void *) currentPlayerGetProjectionMatrix()), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
     gSPMatrix(gdl++, osVirtualToPhysical(mv), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
@@ -819,6 +841,7 @@ Gfx *gevrHouseOccludeDepth(Gfx *gdl)
     gdl->words.w1 = 0;
     gdl++;
     gSPSetGeometryMode(gdl++, G_SHADE);
+    if (scopeSkip) gDPNoOpTag(gdl++, 0x565E0004); /* VR_SCOPE_SKIP_END */
     return gdl;
 }
 
