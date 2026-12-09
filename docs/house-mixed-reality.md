@@ -1215,7 +1215,7 @@ Reports and their fixes:
    The host's Allow spectators was on throughout.
 3. **The windows disagree, and show nothing from their own room.** Step 10's one view (below).
 
-### Step 10 (parts 1 and 2 built, 2026-12-08): the house in the level (owner, 2026-12-08)
+### Step 10 (parts 1 and 2 built 2026-12-08, part 3 2026-12-09): the house in the level (owner, 2026-12-08)
 
 The owner, on the PC's view: "a window right next to another window ... would show a different
 view of the level, and it looked disoriented and disjointed ... We should be taking the same
@@ -1278,6 +1278,90 @@ Parts 1 and 2 as built (2026-12-08):
   Every reader of a house room's entry gets no lists and the origin. `test_house_holes` checks
   both log lines and the grey of the level through every way out. Two mutations fail it:
   without the entries, and without the state given back after each mark.
+
+Part 3 as built (2026-12-09): the house now stands at its spot, so the slice's translation is
+0 0 0.
+
+- **The cut** (`port/src/gevr_house_cut.c`, tested by `port/tests/house_cut_native.c`). It uses
+  a grid of 1 m cells on whole stan units. A cell within 25 cm of any house triangle is the
+  house's; the stubs of the doors that join the level are left out. Level tiles in the house's
+  height band are cut on every grid line, and pieces in the house's cells are dropped. Tiles
+  next to a cut tile take the cut's points into their shared edges. A piece over ten points is
+  split into fans, and a tile wholly under the house keeps a zero-area piece so its name still
+  finds a tile. The first piece of a cut tile keeps its name; the others get unused 0x7Exxxx
+  names. The house's triangles follow, a run per room. Everything is whole numbers, so every
+  player cuts alike. Logged as "house: in the level, its floor cut out of the level's: ...; N of
+  M doors out join it".
+- **A door out joins the level.** From the door's middle it goes outward to the first cell that
+  is not the house's. The stub's far end moves onto that cell's side. Level floor at the ground
+  along that side, at least 60 cm in all, joins it. Facility's floor is small triangles, so no
+  one tile covers the side (no door joined at first). The stub's far edge is therefore cut where
+  the level's pieces meet it: one stan tile of up to ten points, each part linked both ways to
+  its piece. A door with no floor there keeps its stub, its cells become the house's, and the
+  others are looked at again.
+- **Pads and paths** (`src/game/gevr_house_setup.c` houseJoinLevel):
+  - Level pads under the house go, and so do their waypoints.
+  - A pad named for a cut tile is put on the piece it stands on.
+  - A level way whose straight line crosses the house is cut.
+  - A hall that this splits becomes two halls. GoldenEye's own path check
+    (`init_path_table_links`) wants every hall's waypoints joined to each other, and on the N64
+    it loops forever otherwise: Facility hung loading. The port now logs "paths: the level's
+    path tables fail GoldenEye's check" and plays on, and `test_house_walk_in` checks that the
+    line never appears.
+  - Each joined door's entrance pad stands 15 cm short of the stub's far edge, so a walk from it
+    can leave at any angle. From the stub's middle, a walk to a waypoint off to the side ran into
+    the stub's side.
+  - The entrance pad links to the two nearest level waypoints within 25 m that the game's own
+    walk reaches straight.
+  - When none does (Archives: its nearest waypoints are round corners), the tiles are searched
+    from the pad, never back into the house, for the nearest tile with a level waypoint's pad.
+    The way there is pulled straight with the game's walk, and a pad and waypoint go at each bend
+    (at most 8): "house: by N tiles from waypoint V to level waypoint W ..., K pads on the way".
+  - A cut level way that leaves the level's paths in two gets the same kind of way of pads round
+    the house, over the level's tiles, from one end to the far part. In Facility, eight level
+    waypoints were left as an island, reached only through a door into a room that led nowhere
+    else. Guards on the far side of the level then had no route to Bond in the kitchen of a house
+    whose rooms join only outside the scan (`test_house_rooms` split case). Logged as "N level
+    ways across it cut (J joined round it, K not)". When no way round exists (the house fills a
+    corridor), the parts stay apart, and Horde's off-stage move covers it.
+- **What stood there.** The level's objects, doors and weapons inside the cut are freed on the
+  first tick ("house: in the level: N of the level's things where it stands are gone").
+- **Guards come out of the level.** In Horde, the joined doors' own spawn pads are dropped. The
+  level's waypoint pads round the house (in the spot's rooms, within 3 m of its ground, outside
+  the cut) become ways in. Horde's own tests then pick among them: out of sight, past 2.5 m, and
+  on a walk to Bond. Windows, breaches and doors that join nothing keep their climb-ins. The
+  level's pads share one use count, two ways in for each door that joins the level, so most
+  guards walk in from the level and each window and breach still gets turns. With every level pad
+  a way of its own, 16 of 16 came from the level and the window had none.
+- **The floor search.** GoldenEye finds the floor under a spot by testing each tile against the
+  triangle of three of its points. A cut piece has up to ten points, so a spot in a piece's corner
+  found no floor, and a co-op joiner could not make a guard the host spawned there
+  (`test_house_net_guards`). With the house in the level, a tile of more than three points is
+  tested against all its edges (`stan.c` stanFindTileBelowPos, PORT). The joiner's "could not be
+  made here" line now says why and where.
+- **Drawn where they stand.** The level's rooms round the house are marked drawn (`bg.c`), so
+  guards and objects there draw, and the house's surfaces hide them except through its ways out.
+  Those rooms' walls and floors still draw only through the ways out.
+- **Tests.**
+  - `house_cut_native` runs at scales 1, 1.2065 and 0.4757, on 5 m and 2 m quads and on 70 cm
+    triangles. It checks:
+    - the same bytes on every run;
+    - every link answered over the same edge;
+    - nothing of the level in the house's cells, and the area kept;
+    - unique names;
+    - the door joined, walked through both ways, with a wall walk blocked;
+    - walks from the entrance pad out to either side.
+  - Mutations that fail it: no split points, no door link, and the pad set back.
+  - `test_house_walk_in` (PC build, Facility and Archives) covers four things:
+    - `GEVR_HOUSE_WALK=in` sends a guard from a level pad 18 to 22 m out to the house's farthest
+      ground-floor pad with chrGoToPad. He crosses the level's rooms, comes in by the door and
+      gets there.
+    - Horde spawns most guards on the level's pads round the house.
+    - The path tables pass the game's check.
+  - `test_house_rooms` now warps Bond to the kitchen once three guards are in with him, because
+    guards walk in from the level. In the split house, every guard reaches the kitchen within
+    45 s (one left in the living room took 35 s to walk round outside), some walk round through
+    the level, and none comes in by the living room off stage.
 
 ## Open questions and risks
 

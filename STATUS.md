@@ -159,8 +159,20 @@ level (docs/house-mixed-reality.md), parts 1-2 built: the house stands at the
 level's best open spot (gevr_house_spot.c, native test), every way out shows one
 level moved by one translation, rooms drawn once. A window that showed nothing in
 half the runs: house rooms read past the BG room list (Bond's model position
-garbage); the list now holds them (bg.c, test_house_holes). Next: headset check of
-the windows from their own room; part 3, guards walk in from the level.
+garbage); the list now holds them (bg.c, test_house_holes). Part 3 built
+(2026-12-09): the house stands at its spot, the level's floor under it cut out
+(gevr_house_cut.c, house_cut_native), its front door's stub joined to the level's
+floor piece by piece and its pad to the level's paths (straight, or a chain of pads
+round corners), level pads under it gone, split halls made their own (Facility hung
+loading in GoldenEye's path check; that check now logs instead of freezing), Horde
+spawns on the level's pads round it (two ways in per joined door, so windows and
+breaches keep turns), level guards draw where they stand (test_house_walk_in:
+Facility and Archives, a guard walks in by the door). A cut level path that splits
+the level's paths gets a way of pads round the house (test_house_rooms split case),
+and with the house in the level the game's floor search tests a cut piece whole (a
+co-op joiner could not make guards on some level pads). House suite 23/23 on PC.
+Next: headset check (windows from their own room, guards coming in by the front
+door; one guard took 35 s to walk round outside to a kitchen door).
 Open from the round before: an online round with the owner's PC joiner on this build
 (guards unseen through walls did not show solo; the spectator switch worked in
 the 09:23 round), and whether the main floor's hallway has a stair-shaped hole
