@@ -120,11 +120,18 @@ void gevrNetNoteDeathCause(s32 victim, s32 killer, s32 no_attacker) {
 
 static int s_follow_slot[GEVR_MAX_LOCAL_PLAYERS] = { -1, -1, -1, -1 };
 static bool s_spectator_entered[GEVR_MAX_LOCAL_PLAYERS];
+/* what a live player's watch took (netSpectatorFrame), given back when it plays again in the same
+ * stage: Horde's WATCH and PLAY mid-run. Until then a player back from watching stayed unhurt and
+ * empty-handed until the next load (owner's 2026-12-08 round: test_horde_watch_now found it) */
+static bool s_spectator_made_invincible[GEVR_MAX_LOCAL_PLAYERS];
+static s8 s_spectator_guns[GEVR_MAX_LOCAL_PLAYERS][2];
+static bool s_spectator_took_guns[GEVR_MAX_LOCAL_PLAYERS];
 static bool s_follow_a[GEVR_MAX_LOCAL_PLAYERS], s_follow_b[GEVR_MAX_LOCAL_PLAYERS];
 void netSpectatorReset(void) {
     for (int i = 0; i < GEVR_MAX_LOCAL_PLAYERS; i++) {
         s_follow_slot[i] = -1;
         s_spectator_entered[i] = false;
+        s_spectator_made_invincible[i] = s_spectator_took_guns[i] = false;
         s_follow_a[i] = s_follow_b[i] = false;
     }
 }
@@ -195,6 +202,21 @@ void netSpectatorFrame(void) {
             s_follow_slot[seat] = -1;
             s_spectator_entered[seat] = false;
             s_follow_a[seat] = s_follow_b[seat] = false;
+            /* playing again in this stage: hurt as anyone, its guns back in its hands */
+            struct player *back = g_CurrentPlayer;
+            if (back && !server_seat) {
+                if (s_spectator_made_invincible[seat]) back->cheatBondInvincible = false;
+                if (s_spectator_took_guns[seat] && !back->bonddead) {
+                    currentPlayerEquipWeaponWrapper(GUNRIGHT, (ITEM_IDS)s_spectator_guns[seat][0]);
+                    if (s_spectator_guns[seat][1] != ITEM_UNARMED)
+                        currentPlayerEquipWeaponWrapper(GUNLEFT, (ITEM_IDS)s_spectator_guns[seat][1]);
+                }
+                sysLogPrintf(LOG_NOTE, "spectator: slot %d plays again: %s, guns %d/%d", cur,
+                             s_spectator_made_invincible[seat] ? "hurt again" : "its own invincibility",
+                             s_spectator_took_guns[seat] ? s_spectator_guns[seat][0] : -1,
+                             s_spectator_took_guns[seat] ? s_spectator_guns[seat][1] : -1);
+            }
+            s_spectator_made_invincible[seat] = s_spectator_took_guns[seat] = false;
         }
         return;
     }
@@ -203,8 +225,12 @@ void netSpectatorFrame(void) {
         /* out of the round (gevrSlotOut): dead, its hands empty already, and its next
          * life is its own */
         if (!pl->bonddead) {
+            s_spectator_guns[seat][0] = (s8)getCurrentPlayerWeaponId(GUNRIGHT);
+            s_spectator_guns[seat][1] = (s8)getCurrentPlayerWeaponId(GUNLEFT);
+            s_spectator_took_guns[seat] = true;
             currentPlayerEquipWeaponWrapper(GUNRIGHT, ITEM_UNARMED);
             currentPlayerEquipWeaponWrapper(GUNLEFT, ITEM_UNARMED);
+            s_spectator_made_invincible[seat] = !pl->cheatBondInvincible;
             pl->cheatBondInvincible = true;
         }
         s_spectator_entered[seat] = true;
