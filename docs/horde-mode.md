@@ -117,7 +117,8 @@ multiplayer for other campaigns.
   waits for their maps to load. An arrival plays as soon as its map has loaded,
   mid-wave too (it watches while loading; owner, 2026-12-08: "be able to join at any
   time"). A player can watch and play again at any time (docs/spectator.md); one
-  that was down when it went to watch plays again only at the wave's end. The
+  that was down when it went to watch, or quit the game while down and joined
+  again, plays again only at the wave's end. The
   wave's player scaling is fixed when that wave begins. A player leaving does
   not reset the run.
 - A solo host's pause menu freezes gameplay. With teammates, gameplay continues

@@ -141,6 +141,8 @@ void netCoopSlotLeft(int slot) { (void)slot; }
 /* net_coop.c: went to watch while down this wave */
 static int fixture_left_down[4];
 int netCoopLeftDown(int slot) { return slot >= 0 && slot < 4 && fixture_left_down[slot]; }
+static int fixture_downed[4];
+int gevrCoopDowned(int player) { return player >= 0 && player < 4 && fixture_downed[player]; }
 void netIceForgetPeer(const char *ip) { (void)ip; }
 void enet_peer_reset(ENetPeer *peer) { (void)peer; }
 void enet_peer_timeout(ENetPeer *peer, uint32_t limit, uint32_t minimum, uint32_t maximum) {
@@ -3479,6 +3481,47 @@ EXPORT int test_core_horde_switch_now(void) {
     netHordeSwitchTick();
     CHECK(!netSlotIsSpectator(1));
     fixture_left_down[1] = 0;
+    /* 7. nor is leaving the game (owner, 2026-12-08: "if they leave the game entirely and then
+     * rejoin the match, it will make them wait until the next wave, right?"): one that dropped
+     * out while down in a wave watches on its return till the wave is over, known by its name or
+     * by its address; one that dropped out up plays once loaded */
+    fixture_horde.phase = HORDE_WAVE;
+    snprintf(s_lobby_state.slots[2].name, sizeof(s_lobby_state.slots[2].name), "Natalya");
+    fixture_downed[2] = 1;
+    ENetPeer gone = {0};
+    gone.data = (void *)(intptr_t)3;
+    s_client_peers[2] = &gone;   /* its address noted as it drops */
+    netHostDropSlot(2, NULL);
+    s_client_peers[2] = NULL;
+    fixture_downed[2] = 0;
+    CHECK(!s_lobby_state.slots[2].connected && s_horde_left_down_count == 1);
+    s_lobby_state.slots[2].connected = 1; s_lobby_state.slots[2].loaded = 1;
+    s_lobby_state.slots[2].spectator = NET_SPECTATOR_LATE_JOIN;
+    snprintf(s_lobby_state.slots[2].name, sizeof(s_lobby_state.slots[2].name), "natalya");   /* by name */
+    CHECK(netHordeHeldOut(2));
+    netHordeSwitchTick();
+    netHordeAdmitPlayers();   /* nor any other path in a wave */
+    CHECK(netSlotIsSpectator(2));
+    {
+        ENetPeer back = {0};   /* by address (the fixture's every peer is 127.0.0.1), under a new name */
+        snprintf(s_lobby_state.slots[2].name, sizeof(s_lobby_state.slots[2].name), "Boris");
+        s_client_peers[2] = &back;
+        CHECK(netHordeHeldOut(2));
+        s_client_peers[2] = NULL;
+        CHECK(!netHordeHeldOut(2));   /* a new name, another address: a new player */
+        snprintf(s_lobby_state.slots[2].name, sizeof(s_lobby_state.slots[2].name), "Natalya");
+    }
+    fixture_horde.phase = HORDE_INTERMISSION;   /* the wave is over */
+    netHordeSwitchTick();
+    CHECK(!netSlotIsSpectator(2) && s_horde_left_down_count == 0);
+    /* one that dropped out up: back once loaded, mid-wave */
+    fixture_horde.phase = HORDE_WAVE;
+    netHostDropSlot(2, NULL);
+    CHECK(s_horde_left_down_count == 0);
+    s_lobby_state.slots[2].connected = 1; s_lobby_state.slots[2].loaded = 1;
+    s_lobby_state.slots[2].spectator = NET_SPECTATOR_LATE_JOIN;
+    netHordeSwitchTick();
+    CHECK(!netSlotIsSpectator(2));
     fixture_horde = (HordeState){0};
     s_state = NET_STATE_HOSTING_LOBBY;
     return 0;

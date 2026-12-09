@@ -4526,11 +4526,45 @@ static bool netHordeMaySwitch(void) {
         s_round_reset_loading || !s_lobby_state.slots[s_host_slot].loaded) return false;
     return gevrHordeState()->phase != HORDE_DEFEAT;
 }
-/* Not a way round a revive (owner, 2026-12-08: "We gotta be careful that you can't exploit it by
+/*
+ * Not a way round a revive (owner, 2026-12-08: "We gotta be careful that you can't exploit it by
  * leaving as a spectator and then rejoining. If you're down"): one that went to watch while down
- * (net_coop.c netCoopLeftDown) plays again only once the wave is over, its READY kept till then. */
+ * (net_coop.c netCoopLeftDown) plays again only once the wave is over, its READY kept till then.
+ *
+ * Nor is leaving the game (owner, the same evening: "if they leave the game entirely and then
+ * rejoin the match, it will make them wait until the next wave, right?"): the host notes who
+ * dropped out while down in a wave, by name and by address (a name can be changed, an address
+ * shared: either holds), and such an arrival watches until the wave is over. The notes go at
+ * the wave's end. The host's alone: a client's own hold shows only its own watch's.
+ */
+#define NET_HORDE_LEFT_DOWN_MAX 8
+static struct { char name[32]; char ip[64]; } s_horde_left_down[NET_HORDE_LEFT_DOWN_MAX];
+static int s_horde_left_down_count;
+static void netSlotAddress(int slot, char *ip, size_t size) {
+    ip[0] = '\0';
+    if (slot >= 0 && slot < GEVR_MAX_PLAYERS && s_client_peers[slot]) enet_address_get_ip(&s_client_peers[slot]->address, ip, size);
+}
+/* the host, as a slot drops: down in a wave, noted */
+static void netHordeNoteLeftDown(int slot) {
+    if (!netIsHost() || !netHordeActive() || gevrHordeState()->phase != HORDE_WAVE || !gevrCoopDowned(slot)) return;
+    int at = s_horde_left_down_count < NET_HORDE_LEFT_DOWN_MAX ? s_horde_left_down_count++ : NET_HORDE_LEFT_DOWN_MAX - 1;
+    snprintf(s_horde_left_down[at].name, sizeof(s_horde_left_down[at].name), "%s", s_lobby_state.slots[slot].name);
+    netSlotAddress(slot, s_horde_left_down[at].ip, sizeof(s_horde_left_down[at].ip));
+    NET_LOG("%s left the run while down (slot %d, %s): back only at the wave's end", s_lobby_state.slots[slot].name, slot,
+            s_horde_left_down[at].ip[0] ? s_horde_left_down[at].ip : "no address");
+}
+static bool netHordeRejoinHeld(int slot) {
+    if (!netIsHost() || slot < 0 || slot >= GEVR_MAX_PLAYERS) return false;
+    char ip[64];
+    netSlotAddress(slot, ip, sizeof(ip));
+    for (int i = 0; i < s_horde_left_down_count; i++)
+        if ((s_horde_left_down[i].name[0] && strcasecmp(s_horde_left_down[i].name, s_lobby_state.slots[slot].name) == 0) ||
+            (ip[0] && strcmp(s_horde_left_down[i].ip, ip) == 0)) return true;
+    return false;
+}
 int netHordeHeldOut(int slot) {
-    return netHordeActive() && netCoopLeftDown(slot) && gevrHordeState()->phase == HORDE_WAVE;
+    if (!netHordeActive() || gevrHordeState()->phase != HORDE_WAVE) return 0;
+    return netCoopLeftDown(slot) || netHordeRejoinHeld(slot);
 }
 void netHordeAdmitPlayers(void) {
     if (!netIsHost() || !netHordeActive()) return;
@@ -4546,6 +4580,7 @@ void netHordeAdmitPlayers(void) {
     }
     for (int i=0;i<NET_COOP_MAX_PLAYERS;i++) if(s_lobby_state.slots[i].connected && s_lobby_state.slots[i].loaded) {
         if (s_lobby_state.slots[i].spectator && !netSlotIsPermanentSpectator(i)) {
+            if (netHordeHeldOut(i)) continue;   /* left the run while down: at the wave's end */
             s_lobby_state.slots[i].spectator=0;
             NET_LOG("%s has the run loaded and plays from now (slot %d, %s)",s_lobby_state.slots[i].name,i,when);
             netCoopPlayerJoined(i,0);
@@ -4561,11 +4596,16 @@ void netHordeAdmitPlayers(void) {
 }
 /* the host, each poll: an ask is taken at once, and an arrival plays once loaded */
 static void netHordeSwitchTick(void) {
+    if (s_horde_left_down_count && (!netHordeActive() || gevrHordeState()->phase != HORDE_WAVE)) {
+        s_horde_left_down_count = 0;   /* the wave is over: those that left down may play */
+        memset(s_horde_left_down, 0, sizeof(s_horde_left_down));
+    }
     if (!netIsHost() || !netHordeMaySwitch()) return;
     for (int i=0;i<GEVR_MAX_PLAYERS;i++)
         if (s_lobby_state.slots[i].watch_next || (i<NET_COOP_MAX_PLAYERS && s_lobby_state.slots[i].connected &&
                                                   s_lobby_state.slots[i].loaded &&
-                                                  ((netWatcherWantsIn(i) && !netHordeHeldOut(i)) || (s_lobby_state.slots[i].spectator &&
+                                                  !netHordeHeldOut(i) &&
+                                                  (netWatcherWantsIn(i) || (s_lobby_state.slots[i].spectator &&
                                                                             !netSlotIsPermanentSpectator(i))))) {
             netHordeAdmitPlayers();
             return;
@@ -8383,6 +8423,7 @@ static void netAnnounceSlotLeft(int slot, const char *what) {
 static void netHostDropSingleSlot(int slot, bool broadcast) {
     if (slot < 0 || slot >= GEVR_MAX_PLAYERS) return;
     netAnnounceSlotLeft(slot, "DISCONNECTED");
+    netHordeNoteLeftDown(slot);   /* before its address and its down are forgotten */
     netPeerDetachSlot(s_client_peers[slot], slot);
     netPhotoSlotLeft(slot);   /* now: a bot can take the slot before netSyncLocalPhotos looks */
     s_client_can_be_kicked[slot] = false;

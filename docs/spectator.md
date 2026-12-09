@@ -72,7 +72,13 @@ for the wave's end (netHordeHeldOut, the host's rule; the row reads PLAY AT WAVE
 comes back on a revive's half health. Watching takes a live player's guns and makes it unhurt;
 playing again in the same stage gives both back (`net_player_sync.c` netSpectatorFrame: until
 2026-12-08 a player back from watching stayed unhurt and empty-handed until the next load).
-`test_house_net_start` plays it in a house round; `test_horde_watch_now` mid-wave, up and down.
+Quitting the game outright while down is held the same way (owner, 2026-12-08: "if they leave
+the game entirely and then rejoin the match, it will make them wait until the next wave,
+right?"): the host notes a player dropped while down mid-wave by name and address
+(`net_core.c` netHordeNoteLeftDown, read before the peer is detached), and an arrival matching
+either watches until the wave's end (netHordeRejoinHeld). The list empties at every break.
+`test_house_net_start` plays it in a house round; `test_horde_watch_now` mid-wave, up and down;
+`test_horde_rejoin_down` quits a downed joiner's game and joins it again mid-wave.
 
 **The host watching** (#396, owner 2026-12-03: "host on device x, enter spectator mode,
 capture overall gameplay, play on VR as an active participant"): the host's own seat
@@ -230,7 +236,8 @@ show a pad's binds in its own names too.
   `test_core_player_watches`: a player's WATCH NEXT ROUND makes a spectator at the
   latch, the place kept, and a READY plays again; the host's seat too (#396); never a split
   screen's, a bot's, co-op or Horde's host seat, or against the host's Allow spectators;
-  `test_core_horde_switch_now`: Horde's at once, mid-wave, a downed player's PLAY at the wave's end.
+  `test_core_horde_switch_now`: Horde's at once, mid-wave, a downed player's PLAY at the wave's end,
+  and one that dropped out while down held on its return (same name or same address).
 - `port/tests/test_mixed_reality.py`: a spectator's Diorama on any screen (the
   virtual head looks at the table from above, nearer is nearer, pan_to, back off).
 - `port/tests/test_mp_options_rows.py`: the Multiplayer Options folder's Watch Next

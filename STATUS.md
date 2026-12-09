@@ -150,7 +150,9 @@ in the dark, no rooms (18:52). Then (owner): Horde's WATCH and PLAY at once, mid
 too; one that went to watch while down plays again only at the wave's end (no free
 revive, owner's rule); rows read WATCH NOW / PLAY NOW / PLAY AT WAVE END (ac867538,
 test_horde_watch_now). Found by it: a player back from watching stayed unhurt and
-unarmed until the next load (c2429db2). Next, owner-asked: step 10, the house in the level
+unarmed until the next load (c2429db2). Quitting the game while down and joining
+again is held the same way (host remembers name and address; test_horde_rejoin_down,
+mutation fails at its hold check). Next, owner-asked: step 10, the house in the level
 (docs/house-mixed-reality.md): one view out of every window, guards walk in.
 Open from the round before: an online round with the owner's PC joiner on this build
 (guards unseen through walls did not show solo; the spectator switch worked in
