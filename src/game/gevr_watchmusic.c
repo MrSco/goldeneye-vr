@@ -29,7 +29,10 @@
 #include <PR/libaudio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <bondconstants.h>   /* the sounds' numbers (*_SFX) */
+#undef forever               /* its "for (;;)": wmFindLoop has a variable of that name */
 #include "music.h"
+#include "snd.h"
 #include "system.h"
 #include "gevr_companion.h"
 
@@ -397,11 +400,14 @@ static void wmFinish(void)
     s_state = WM_DONE;
 }
 
+static void wsTick(void);
+
 void gevrWatchMusicTick(void)
 {
     ALGlobals *game;
     void (*hook)(ALCSeq *, u32, int);
 
+    wsTick();   /* the watch's sound effects, once asked for (below) */
     if (s_state == WM_DONE && s_wanted)
     {
         s_wanted = 0;
@@ -454,6 +460,368 @@ uint16_t gevrWatchMusicHash(void)
     if (!known && g_musicInstrumentBufferPtr != NULL)
     {
         u32 h = gevrMusicSequenceHash(WM_TRACK) ^ (WM_FORMAT * 0x9E3779B9u);
+        hash = (uint16_t)(h ^ (h >> 16));
+        if (!hash)
+            hash = 1;
+        known = 1;
+    }
+    return known ? hash : 0;
+}
+
+/* ---- the watch's sound effects (GEVR_COMP_MODEL_SOUNDS) ----
+ *
+ * The sounds GoldenEye's own watch makes, for the Apple Watch's pages (owner
+ * 2026-12-09: "a more authentic feel" turning its pages and touching its
+ * buttons), from the player's ROM as the theme is. Each is played by the
+ * game's own sound player (snd.c sndPlaySfx: its envelope, pitch, chained
+ * sounds and reverb) on a synthesizer of ours: alGlobals and the player's
+ * globals point at ours only while ours renders, as the music's do. Each plays
+ * alone from silence until the player lets it go (released at WS_MAX_FRAMES)
+ * and its reverb has died away (else the next sound starts on its tail),
+ * mono at the game's output rate (the static and the beeps are bright), its
+ * silence before and after cut. One gain for all of them keeps their levels as
+ * the game has them. About two seconds of sound, ~25 KB: sent as a model is.
+ */
+#define WS_FORMAT         1
+#define WS_FRAMES_A_TICK  40        /* ~0.7 s of sound a game frame: a single voice costs little */
+#define WS_MAX_FRAMES     360       /* 6 s of a sound at most (the static fades out over ~3 s) */
+#define WS_SILENCE        48        /* below this a sound's edges are cut */
+
+static const s16 s_wsSounds[] = {
+    CAMERA_BEEP1_SFX,   /* a page turned, a line chosen, a gun equipped (options.c) */
+    WATCH_STATIC_SFX,   /* one page turn in 32 crackles (options.c sub_GAME_7F0A51D8) */
+    OPTION_CHOOSE_SFX,  /* an option changed (options.c game_option_select_value) */
+    WATCH_ON_SFX,       /* the watch raised (bondview2.c) */
+    WATCH_OFF_SFX,      /* ...and lowered */
+};
+#define WS_COUNT ((int)(sizeof(s_wsSounds) / sizeof(s_wsSounds[0])))
+
+/* snd.c's player: its list of playing sounds, the player and its slots */
+struct D_800243E4_s
+{
+    ALLink node;
+    struct ALSoundState_s *g_sndPlayerSoundStatePtr;
+};
+extern struct D_800243E4_s D_800243E4;
+extern ALSndPlayer *g_sndPlayerPtr;
+extern s16 g_sndAllocatedVoicesCount;
+
+typedef struct
+{
+    ALGlobals *globals;
+    ALSndPlayer *player;
+    struct D_800243E4_s list;
+    s16 *slotVolume;
+    u16 *slotNatural;
+    s16 voices;
+} WsGlobals;
+
+static int s_wsState = WM_IDLE;
+static int s_wsWanted;
+static u8 *s_wsHeapMem;
+static ALHeap s_wsHeap;
+static ALGlobals s_wsGlobals;
+static ALSndPlayer s_wsPlayer;
+static WsGlobals s_wsOther;         /* the side not in place: ours, or the game's while ours renders */
+static Acmd *s_wsCmd;
+static s16 *s_wsPcm;                /* mono, the output rate */
+static u32 s_wsLen, s_wsCap, s_wsRate;
+static u32 s_wsStart[WS_COUNT], s_wsEnd[WS_COUNT];
+static int s_wsIndex, s_wsPlaying, s_wsFrames, s_wsTail;
+static u32 s_wsCut;                 /* a sound released at WS_MAX_FRAMES: where it ends */
+static u8 *s_wsBlob;
+static int s_wsBlobSize;
+
+static void wsSwap(void)
+{
+    const WsGlobals now = { alGlobals, g_sndPlayerPtr, D_800243E4, g_sndSfxSlotVolume, g_sndSfxSlotNaturalVolume,
+                            g_sndAllocatedVoicesCount };
+
+    alGlobals = s_wsOther.globals;
+    g_sndPlayerPtr = s_wsOther.player;
+    D_800243E4 = s_wsOther.list;
+    g_sndSfxSlotVolume = s_wsOther.slotVolume;
+    g_sndSfxSlotNaturalVolume = s_wsOther.slotNatural;
+    g_sndAllocatedVoicesCount = s_wsOther.voices;
+    s_wsOther = now;
+}
+
+static ALSound *wsSound(s16 id)
+{
+    struct ALBankAlt_s *bank = (struct ALBankAlt_s *)g_musicSfxBufferPtr;
+
+    if (bank == NULL || bank->instCount < 1 || bank->instArray[0] == NULL)
+        return NULL;
+    return bank->instArray[0]->soundArray[id - SND_SOUND_INDEX_BIAS];
+}
+
+static void wsFree(void)
+{
+    free(s_wsHeapMem);
+    free(s_wsCmd);
+    free(s_wsPcm);
+    s_wsHeapMem = NULL;
+    s_wsCmd = NULL;
+    s_wsPcm = NULL;
+}
+
+static void wsStart(void)
+{
+    ALGlobals *game = alGlobals;
+    ALSynConfig syn;
+    ALSeqpSfxConfig sfx;
+
+    s_wsState = WM_FAILED;
+    if (game == NULL || g_musicSfxBufferPtr == NULL || !g_RomFile || g_sndBootswitchSound || wsSound(s_wsSounds[0]) == NULL)
+    {
+        sysLogPrintf(LOG_NOTE, "watch sounds: the game's sounds are not up");
+        return;
+    }
+    s_wsRate = (u32)game->drvr.outputRate;
+    s_wsHeapMem = (u8 *)calloc(1, WM_HEAP_BYTES);
+    s_wsCmd = (Acmd *)calloc(4096, sizeof(Acmd));
+    s_wsCap = (u32)WS_COUNT * (WS_MAX_FRAMES + 150) * WM_FRAME;
+    s_wsPcm = (s16 *)malloc(sizeof(s16) * s_wsCap);
+    if (!s_wsHeapMem || !s_wsCmd || !s_wsPcm || s_wsRate < 8000)
+    {
+        sysLogPrintf(LOG_NOTE, "watch sounds: cannot start (rate %u)", s_wsRate);
+        wsFree();
+        return;
+    }
+    alHeapInit(&s_wsHeap, s_wsHeapMem, WM_HEAP_BYTES);
+    memset(&syn, 0, sizeof(syn));
+    syn.maxVVoices = 0;
+    syn.maxPVoices = 8;
+    syn.maxUpdates = 0x80;
+    syn.dmaproc = wmDmaNew;
+    syn.fxType = AL_FX_CUSTOM;          /* the game's reverb: its sounds take some (their fx mix) */
+    syn.params = CUSTOM_FX_PARAMS_N;
+    syn.outputRate = (s32)s_wsRate;
+    syn.heap = &s_wsHeap;
+    memset(&sfx, 0, sizeof(sfx));
+    sfx.maxEvents = 0x40;
+    sfx.maybeSndStateCount = 8;
+    sfx.maybeMaxSounds = 8;
+    sfx.heap = &s_wsHeap;
+
+    /* ours while it is set up: the player registers with alGlobals' synthesizer */
+    memset(&s_wsGlobals, 0, sizeof(s_wsGlobals));
+    memset(&s_wsPlayer, 0, sizeof(s_wsPlayer));
+    memset(&s_wsOther, 0, sizeof(s_wsOther));
+    s_wsOther.globals = &s_wsGlobals;
+    s_wsOther.player = &s_wsPlayer;
+    wsSwap();
+    alSynNew(&s_wsGlobals.drvr, &syn);
+    sndNewPlayerInit(&sfx);
+    wsSwap();
+
+    s_wsLen = 0;
+    s_wsIndex = s_wsPlaying = s_wsFrames = 0;
+    s_wsCut = 0;
+    s_wsState = WM_RENDERING;
+    sysLogPrintf(LOG_NOTE, "watch sounds: rendering %d sounds at %u Hz", WS_COUNT, s_wsRate);
+}
+
+/* every sound's edges cut, one gain for all, encoded */
+static void wsFinish(void)
+{
+    u32 from[WS_COUNT], count[WS_COUNT], peak = 1, bytes = 0;
+    const u32 lead = s_wsRate / 500;    /* 2 ms kept before a sound's first loud sample */
+    float gain;
+    u8 *p;
+
+    for (int i = 0; i < WS_COUNT; i++)
+    {
+        u32 a = s_wsStart[i], b = s_wsEnd[i];
+
+        while (a < b && abs(s_wsPcm[a]) < WS_SILENCE)
+            a++;
+        while (b > a && abs(s_wsPcm[b - 1]) < WS_SILENCE)
+            b--;
+        a = a - s_wsStart[i] > lead ? a - lead : s_wsStart[i];
+        from[i] = a;
+        count[i] = b - a;
+        for (u32 k = a; k < b; k++)
+        {
+            const u32 v = (u32)abs(s_wsPcm[k]);
+            if (v > peak)
+                peak = v;
+        }
+        bytes += (count[i] + 1) / 2;
+        if (count[i] == 0)
+            sysLogPrintf(LOG_NOTE, "watch sounds: sound %d is silent", s_wsSounds[i]);
+    }
+    gain = 29000.0f / (float)peak;     /* the loudest at about -1 dB: the watch sets the level */
+    if (gain > 8.0f)
+        gain = 8.0f;
+    if (peak < 64)
+    {
+        sysLogPrintf(LOG_NOTE, "watch sounds: no usable sounds (peak %u)", peak);
+        s_wsState = WM_FAILED;
+        wsFree();
+        return;
+    }
+    s_wsBlobSize = 12 + 8 * WS_COUNT + (int)bytes;
+    s_wsBlob = (u8 *)calloc(1, (size_t)s_wsBlobSize);
+    if (!s_wsBlob || s_wsBlobSize > GEVR_COMP_MODEL_MAX)
+    {
+        s_wsState = WM_FAILED;
+        wsFree();
+        return;
+    }
+    memcpy(s_wsBlob, "GEWS", 4);
+    s_wsBlob[4] = WS_FORMAT;
+    s_wsBlob[5] = WS_COUNT;
+    s_wsBlob[6] = (u8)gevrWatchSoundsHash();
+    s_wsBlob[7] = (u8)(gevrWatchSoundsHash() >> 8);
+    put32(s_wsBlob + 8, s_wsRate);
+    p = s_wsBlob + 12 + 8 * WS_COUNT;
+    for (int i = 0; i < WS_COUNT; i++)
+    {
+        u8 *entry = s_wsBlob + 12 + 8 * i;
+        s16 *pcm = s_wsPcm + from[i];
+
+        entry[0] = (u8)s_wsSounds[i];
+        entry[1] = (u8)((u16)s_wsSounds[i] >> 8);
+        put32(entry + 4, count[i]);
+        for (u32 k = 0; k < count[i]; k++)
+        {
+            float v = (float)pcm[k] * gain;
+            pcm[k] = (s16)(v > 32767.0f ? 32767.0f : v < -32768.0f ? -32768.0f : v);
+        }
+        wmEncode(p, pcm, count[i]);
+        p += (count[i] + 1) / 2;
+        sysLogPrintf(LOG_NOTE, "watch sounds: sound %d, %.2f s", s_wsSounds[i], count[i] / (float)s_wsRate);
+    }
+    sysLogPrintf(LOG_NOTE, "watch sounds: %d bytes (gain %.2f)", s_wsBlobSize, gain);
+    wsFree();
+    s_wsState = WM_DONE;
+}
+
+static void wsTick(void)
+{
+    if (s_wsState == WM_DONE && s_wsWanted)
+    {
+        s_wsWanted = 0;
+        gevrCompanionPostModel(GEVR_COMP_MODEL_SOUNDS, s_wsBlob, s_wsBlobSize);
+    }
+    if (s_wsState != WM_RENDERING)
+        return;
+    wsSwap();
+    for (int f = 0; f < WS_FRAMES_A_TICK && s_wsIndex < WS_COUNT; f++)
+    {
+        s32 len = 0;
+
+        if (!s_wsPlaying)
+        {
+            s_wsStart[s_wsIndex] = s_wsLen;
+            s_wsFrames = 0;
+            s_wsTail = 0;
+            s_wsCut = 0;
+            s_wsPlaying = 1;
+            sndPlaySfx((struct ALBankAlt_s *)g_musicSfxBufferPtr, s_wsSounds[s_wsIndex], NULL);
+        }
+        memset(s_out, 0, sizeof(s_out));
+        alAudioFrame(s_wsCmd, &len, s_out, WM_FRAME);
+        s32 loud = 0;
+        for (int i = 0; i < WM_FRAME && s_wsLen < s_wsCap; i++)
+        {
+            const s16 v = (s16)(((s32)s_out[i * 2] + s_out[i * 2 + 1]) / 2);
+            s_wsPcm[s_wsLen++] = v;
+            if (abs(v) > loud)
+                loud = abs(v);
+        }
+        s_wsFrames++;
+        if (s_wsFrames == WS_MAX_FRAMES && D_800243E4.node.next != NULL)
+        {
+            /* still sounding (a loop): let go, and the rest is not kept */
+            ALSoundState *playing[8];
+            int n = 0;
+
+            for (ALSoundState *st = (ALSoundState *)D_800243E4.node.next; st != NULL && n < 8; st = (ALSoundState *)st->link.next)
+                playing[n++] = st;
+            for (int i = 0; i < n; i++)
+                sndDeactivate(playing[i]);
+            s_wsCut = s_wsLen;
+        }
+        /* let go: on until the reverb is quiet too (a second and a half at most) */
+        if (s_wsFrames > 2 && D_800243E4.node.next == NULL)
+            s_wsTail++;
+        if ((s_wsTail > 0 && loud < 4) || s_wsTail > 90 || s_wsFrames >= WS_MAX_FRAMES + 150)
+        {
+            if (s_wsCut != 0)
+            {
+                /* a short fade where it was let go */
+                const u32 fade = s_wsRate / 50;
+                for (u32 k = 0; k < fade && k < s_wsCut - s_wsStart[s_wsIndex]; k++)
+                    s_wsPcm[s_wsCut - 1 - k] = (s16)((s32)s_wsPcm[s_wsCut - 1 - k] * (s32)k / (s32)fade);
+                s_wsLen = s_wsCut;
+            }
+            s_wsEnd[s_wsIndex] = s_wsLen;
+            s_wsIndex++;
+            s_wsPlaying = 0;
+        }
+    }
+    wsSwap();
+    if (s_wsIndex == WS_COUNT)
+        wsFinish();
+}
+
+void gevrWatchSoundsWant(void)
+{
+    if (s_wsState == WM_IDLE)
+        wsStart();
+    s_wsWanted = 1;   /* sent from the tick once rendered (now, if it is) */
+}
+
+/* the sounds' hash for the state: the format and what the ROM's sound bank
+ * holds for each (another ROM, another hack: other sounds) */
+uint16_t gevrWatchSoundsHash(void)
+{
+    static uint16_t hash;
+    static int known;
+
+    if (!known && g_musicSfxBufferPtr != NULL && g_RomFile)
+    {
+        u32 h = 2166136261u ^ (WS_FORMAT * 0x9E3779B9u);
+#define WS_MIX(v) (h = (h ^ (u32)(v)) * 16777619u)
+        for (int i = 0; i < WS_COUNT; i++)
+        {
+            const ALSound *snd = wsSound(s_wsSounds[i]);
+
+            WS_MIX(s_wsSounds[i]);
+            if (snd == NULL)
+                continue;
+            WS_MIX(snd->sampleVolume);
+            WS_MIX(snd->samplePan);
+            if (snd->keyMap)
+            {
+                WS_MIX(snd->keyMap->keyBase);
+                WS_MIX((u8)snd->keyMap->detune);
+                WS_MIX(snd->keyMap->keyMin);
+                WS_MIX(snd->keyMap->keyMax);
+                WS_MIX(snd->keyMap->velocityMin);
+                WS_MIX(snd->keyMap->velocityMax);
+            }
+            if (snd->envelope)
+            {
+                WS_MIX(snd->envelope->attackTime);
+                WS_MIX(snd->envelope->decayTime);
+                WS_MIX(snd->envelope->releaseTime);
+                WS_MIX(snd->envelope->attackVolume);
+                WS_MIX(snd->envelope->decayVolume);
+            }
+            if (snd->wavetable)
+            {
+                const uintptr_t rom = (uintptr_t)g_RomFile, at = (uintptr_t)snd->wavetable->base;
+
+                WS_MIX(snd->wavetable->len);
+                if (at >= rom && at - rom + 64 <= g_RomFileSize)
+                    for (int k = 0; k < 64; k++)
+                        WS_MIX(((const u8 *)at)[k]);
+            }
+        }
+#undef WS_MIX
         hash = (uint16_t)(h ^ (h >> 16));
         if (!hash)
             hash = 1;

@@ -58,6 +58,9 @@ struct RootView: View {
     /// game's states say the page it was on until the turn lands, and those
     /// must not turn this one back
     @State private var asked: (page: Int, at: Date)?
+    /// a turn this watch makes by itself (following the game's watch, a game
+    /// starting, the mode's pages changing) until then: no sound for it
+    @State private var quietUntil = Date.distantPast
 
     private var selection: Page { current ?? .bond }
 
@@ -91,6 +94,7 @@ struct RootView: View {
                         // by itself, which would show another page
                         .onChange(of: pages) { _, now in
                             let keep = now.contains(selection) ? selection : (now.first ?? .bond)
+                            quietUntil = Date().addingTimeInterval(0.5)
                             current = keep
                             crown = Double(now.firstIndex(of: keep) ?? 0)
                             DispatchQueue.main.async { proxy.scrollTo(keep, anchor: .leading) }
@@ -126,6 +130,12 @@ struct RootView: View {
             }
             .onChange(of: current) { _, now in
                 if let now, let i = pages.firstIndex(of: now), Double(i) != crown { crown = Double(i) }
+                // turned here (a swipe, the crown, the strip, a reading): the game's
+                // watch's beep, and one turn in 32 its static (options.c)
+                if now != nil && Date() > quietUntil {
+                    link.sounds.play(.beep)
+                    if Int.random(in: 0..<32) == 0 { link.sounds.play(.crackle) }
+                }
                 // GoldenEye's watch up: a game page turned here turns it too
                 if let index = now?.gameIndex, let up = link.state.watchPage, up != index, link.inGame {
                     asked = (index, Date())
@@ -138,10 +148,16 @@ struct RootView: View {
                 if let now {
                     if let asked, asked.page != now, Date().timeIntervalSince(asked.at) < 1 { return }   // ours, on its way
                     asked = nil
-                    if let page = Page(gameIndex: now), pages.contains(page), page != selection { turn(to: page) }
+                    if let page = Page(gameIndex: now), pages.contains(page), page != selection {
+                        quietUntil = Date().addingTimeInterval(0.5)
+                        turn(to: page)
+                    }
                 } else if was != nil {
                     asked = nil
-                    if selection.gameIndex != nil { turn(to: .bond) }
+                    if selection.gameIndex != nil {
+                        quietUntil = Date().addingTimeInterval(0.5)
+                        turn(to: .bond)
+                    }
                 }
             }
             .toolbar {
@@ -195,7 +211,10 @@ struct RootView: View {
         .onChange(of: link.liveGame) { _, playing in
             // a game starting: its first page (Bond's Watch with health and armor),
             // wherever the workout was started from (not the demo's coming)
-            if playing, let first = pages.first { turn(to: first) }
+            if playing, let first = pages.first {
+                quietUntil = Date().addingTimeInterval(0.5)
+                turn(to: first)
+            }
         }
     }
 
@@ -384,6 +403,7 @@ struct SettingsView: View {
                 Text("A Fitness Gaming workout keeps the app up, measures your heart rate, and keeps the iPhone app passing a Quest or a PC on to the watch with the phone locked. Quest & PC (the default): it starts by itself only then, when you leave the iPhone app while it passes a game on. Every game: any game starts one. Off: only the Heart page or the Action Button starts one. It ends by itself 5 minutes after the game closes, or 10 at its menus or paused; the watch taps a minute before, and Keep going holds it. Fitness saves it to your last play.")
             }
             Section {
+                Toggle("Sound effects", isOn: $settings.soundEffects)
                 Toggle("Pause music", isOn: $settings.pauseMusic)
                     .onChange(of: settings.pauseMusic) { _, _ in link.updateMusic() }
                 if settings.pauseMusic {
@@ -396,7 +416,7 @@ struct SettingsView: View {
             } header: {
                 Text("Sound")
             } footer: {
-                Text("GoldenEye's watch theme on this watch while the game's watch is up; the speaker in Bond's Watch's bottom right corner mutes it. Outside a game the same speaker plays and stops it. Your game renders it from its ROM the first time (a minute or so) and the phone sends it once.")
+                Text("Sound effects: the game's own watch sounds as you turn the pages, touch their buttons, change a setting and press Bond's watch. Pause music: GoldenEye's watch theme on this watch while the game's watch is up; the speaker in Bond's Watch's bottom right corner mutes it. Outside a game the same speaker plays and stops it. Your game renders both from its ROM the first time (the theme takes a minute or so) and sends them once.")
             }
             Section {
                 Toggle("Demo data", isOn: $settings.demoData)

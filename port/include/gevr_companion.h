@@ -87,6 +87,20 @@ enum {
  *   the watch repeats */
 #define GEVR_COMP_MODEL_MUSIC 0xFD
 
+/* ...and the watch's sound effects (added 2026-12-09): the sounds GoldenEye's
+ * own watch makes (options.c, bondview2.c: a page turned, a line chosen, an
+ * option changed, the static, the watch raised and lowered), rendered by the
+ * game from its ROM with its own sound player (src/game/gevr_watchmusic.c) and
+ * sent as GEVR_COMP_MODEL parts with this item. The watch asks when the
+ * state's soundsHash is not the one it holds, or in the menus (no state hash
+ * there) when it holds none. The data:
+ *   "GEWS", u8 format (1), u8 count, u16 the sounds' hash (soundsHash),
+ *   u32 rate (Hz); then count entries of u16 the game's sound (bondconstants.h
+ *   *_SFX), u16 0, u32 samples; then each sound's IMA ADPCM in that order, as
+ *   the music's (mono, low nibble first, each from predictor 0 and step index
+ *   0, an odd count's last byte padded) */
+#define GEVR_COMP_MODEL_SOUNDS 0xFC
+
 /* ...and an item's ammo icon: argItem GEVR_COMP_MODEL_AMMO | item, the picture
  * GoldenEye's watch draws between the magazine and reserve counts (gunfire.c
  * gunDrawWatchAmmoDisplay), the HD pack's or XBLA's when one replaces it.
@@ -204,6 +218,9 @@ typedef struct {
     uint16_t musicHash;
     /* added 2026-12-08: the current GevrCompanionScores' hash, 0: none (a mission) */
     uint16_t scoresHash;
+    /* added 2026-12-09: the watch's sound effects' hash (GEVR_COMP_MODEL_SOUNDS),
+       0: none to give */
+    uint16_t soundsHash;
 } GevrCompanionState;
 
 /* the shortest state a reader takes: an older game's, which ends before magSize */
@@ -214,6 +231,8 @@ typedef struct {
 #define GEVR_COMP_STATE_MUSIC offsetof(GevrCompanionState, musicHash)
 /* ...and one before the scoreboard (GevrCompanionScores), here */
 #define GEVR_COMP_STATE_SCORES offsetof(GevrCompanionState, scoresHash)
+/* ...and one before the sound effects (GEVR_COMP_MODEL_SOUNDS), here */
+#define GEVR_COMP_STATE_SOUNDS offsetof(GevrCompanionState, soundsHash)
 
 typedef struct {
     uint8_t status;         /* 0 incomplete, 1 complete, 2 failed (objective_status.c) */
@@ -364,6 +383,10 @@ void gevrCompanionPostMusic(const void *data, int size);
 void gevrWatchMusicWant(void);
 void gevrWatchMusicTick(void);
 uint16_t gevrWatchMusicHash(void);
+/* ...and the watch's sound effects (GEVR_COMP_MODEL_SOUNDS): asked for, rendered
+ * in a tick or two (gevrWatchMusicTick runs them) and sent; their hash */
+void gevrWatchSoundsWant(void);
+uint16_t gevrWatchSoundsHash(void);
 /* for the settings line: "Watch: iPhone at 192.168.1.20", "Looking for a phone", "" */
 const char *gevrCompanionStatus(void);
 

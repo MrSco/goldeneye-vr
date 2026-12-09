@@ -328,7 +328,7 @@ static s32 s_modelWant = -1;   /* the item whose model the watch asked for, -1: 
 static int companionAmmoAsk(int item)
 {
     const int weapon = item & ~GEVR_COMP_MODEL_AMMO;
-    return (item & GEVR_COMP_MODEL_AMMO) && item < GEVR_COMP_MODEL_MUSIC && weapon > ITEM_UNARMED
+    return (item & GEVR_COMP_MODEL_AMMO) && item < GEVR_COMP_MODEL_SOUNDS && weapon > ITEM_UNARMED
         && weapon < ITEM_IDS_MAX;
 }
 
@@ -385,6 +385,8 @@ static void runCommands(const GevrCompanionState *s, const struct player *pl)
                 s_modelWant = item;
             else if (item == GEVR_COMP_MODEL_MUSIC)
                 gevrWatchMusicWant();   /* the watch theme: rendered, then sent (gevr_watchmusic.c) */
+            else if (item == GEVR_COMP_MODEL_SOUNDS)
+                gevrWatchSoundsWant();  /* the watch's sound effects, the same way */
             break;
         case GEVR_COMP_CMD_ABORT:
             if (mission)
@@ -487,6 +489,7 @@ int gevrCompanionGather(GevrCompanionState *s, GevrCompanionObjectives *objectiv
     runCommands(s, pl);
     gatherPages(s, pl);
     s->musicHash = gevrWatchMusicHash();
+    s->soundsHash = gevrWatchSoundsHash();
     if (s->mode == GEVR_COMP_MODE_SOLO || s->mode == GEVR_COMP_MODE_COOP)
         gatherBriefing(s, briefing);
     else
@@ -1034,6 +1037,8 @@ Gfx *gevrCompanionMenuDraw(Gfx *gdl)
             s_modelWant = item;   /* the demo's guns and their ammo icons */
         else if (item == GEVR_COMP_MODEL_MUSIC)
             gevrWatchMusicWant();
+        else if (item == GEVR_COMP_MODEL_SOUNDS)
+            gevrWatchSoundsWant();   /* the watch's sound effects: its pages turn in the menus too (the demo) */
         else
             sysLogPrintf(LOG_NOTE, "watch model: item %d is a level's, not the menus'", item);
     }

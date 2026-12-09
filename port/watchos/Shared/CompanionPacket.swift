@@ -53,7 +53,8 @@ enum Wire {
     static let stateControlStyleName = 168   // char[20]
     static let stateMusicHash = 188    // the watch music's (2026-12-06): an older game's state ends here
     static let stateScoresHash = 190   // the scoreboard's (2026-12-08): an older game's state ends here
-    static let stateSize = 192
+    static let stateSoundsHash = 192   // the sound effects' (2026-12-09): an older game's state ends here
+    static let stateSize = 194
 
     // GevrCompanionObjectives
     static let objectivesHash = 8
@@ -199,6 +200,7 @@ struct GameState: Equatable {
     var inventoryHash: UInt16 = 0
     var briefingHash: UInt16 = 0
     var musicHash: UInt16 = 0         // the game's watch theme, 0: none (the watch asks when it holds another)
+    var soundsHash: UInt16 = 0        // its watch's sound effects (WatchSounds), 0: none or an older game
 
     static let idle = GameState()
 }
@@ -341,6 +343,7 @@ enum Packet {
                 s.briefingHash = data.u16(Wire.stateBriefingHash)
             }
             if data.count >= Wire.stateScoresHash { s.musicHash = data.u16(Wire.stateMusicHash) }
+            if data.count >= Wire.stateSoundsHash + 2 { s.soundsHash = data.u16(Wire.stateSoundsHash) }
             return .state(s)
         case Wire.kindObjectives where data.count >= Wire.objectivesItems:
             let count = min(Int(data.u8(Wire.objectivesCount)), Wire.objectivesMax)

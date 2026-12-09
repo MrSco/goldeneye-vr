@@ -32,7 +32,8 @@ struct PageButton: View {
     var action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        // a line chosen on the game's watch beeps (options.c watch_play_beep_sound)
+        Button(action: { WatchSounds.shared.play(.beep); action() }) {
             Label(title.uppercased(), systemImage: symbol)
                 .gameFont(13, .bold)
                 .lineLimit(1)

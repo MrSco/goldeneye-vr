@@ -1,6 +1,7 @@
 // The watch's side of the companion (docs/apple-watch.md): the game's packets
 // from the iPhone (its own game, or a Quest/PC/TV's through the phone's relay),
 // the taps on the wrist, and the answers back (heart rate, the Action Button).
+import Combine
 import Foundation
 import SwiftUI
 import WatchConnectivity
@@ -55,6 +56,10 @@ final class CompanionLink: NSObject, ObservableObject {
     private var heartSentAt = Date.distantPast
     private var musicAskedAt = Date.distantPast
     let music = WatchMusic.shared
+    /// the game's watch's sound effects (WatchSounds), asked for as the music is
+    let sounds = WatchSounds.shared
+    private var soundsAskedAt = Date.distantPast
+    private var soundsAsks = 0
     /// outside a game: the theme played by hand (the speaker on Bond's Watch)
     @Published private(set) var musicByHand = false
 
@@ -87,6 +92,8 @@ final class CompanionLink: NSObject, ObservableObject {
 
     /// the Action Button (or the Watch button on the page): the in-game watch
     func pressWatchButton() {
+        // the game's watch going up, or down: its own sound (a game without the pages says paused)
+        if liveGame { sounds.play(gameWatchUp ? .watchOff : .watchOn) }
         run(.watch)
         WKInterfaceDevice.current().play(.click)
     }
@@ -98,12 +105,14 @@ final class CompanionLink: NSObject, ObservableObject {
 
     /// the Weapons page's pick: the game checks the line still holds that item
     func equip(_ line: InventoryItem) {
+        sounds.play(.beep)   // as the game's watch equips (options.c)
         run(.equip, arg: UInt8(clamping: line.id), item: UInt8(clamping: line.item))
         WKInterfaceDevice.current().play(.click)
     }
 
     /// the mission status page's abort, confirmed on the watch
     func abortMission() {
+        sounds.play(.beep)
         run(.abort)
         WKInterfaceDevice.current().play(.stop)
     }
@@ -138,7 +147,8 @@ final class CompanionLink: NSObject, ObservableObject {
         let page = liveGame ? wantedModels.first(where: { !have($0) && asks[$0, default: 0] < 8 }) : nil
         guard let item = page ?? (connected ? nextFont() ?? nextDemoModel() : nil) else { return }
         let now = Date()
-        guard now.timeIntervalSince(pressAt) > 0.6, now.timeIntervalSince(musicAskedAt) > 1 else { return }
+        guard now.timeIntervalSince(pressAt) > 0.6, now.timeIntervalSince(musicAskedAt) > 1,
+              now.timeIntervalSince(soundsAskedAt) > 1 else { return }
         if modelAsked == item && now.timeIntervalSince(modelAskedAt) < 3 { return }
         if page == nil && item >> 8 != AskKind.font.rawValue { demoAsks[item, default: 0] += 1 }
         asks[item, default: 0] += 1
@@ -169,6 +179,10 @@ final class CompanionLink: NSObject, ObservableObject {
         let whole = (0..<parts).reduce(into: Data()) { $0.append(entry.got[$1] ?? Data()) }
         if item == Int(WatchMusicAsk.item) {   // the music, straight from a game (the phone sends it as a file)
             if music.store(whole, hash: state.musicHash) { updateMusic() }
+            return
+        }
+        if item == Int(WatchSounds.item) {     // the sound effects, kept under the hash they carry
+            sounds.store(whole)
             return
         }
         switch AskKind(rawValue: item >> 8) {
@@ -221,10 +235,11 @@ final class CompanionLink: NSObject, ObservableObject {
             missionEnded(state)
             state = .idle   // the game stopped talking: back to the watch face's own arcs
         }
-        if longGone && (!fontsCame.isEmpty || !asks.isEmpty) {   // the next game's letters may be others
+        if longGone && (!fontsCame.isEmpty || !asks.isEmpty || soundsAsks > 0) {   // the next game's letters may be others
             // (not after a few quiet seconds: the fonts came again and again, and held the link)
             fontsCame = []
             asks = [:]
+            soundsAsks = 0
         }
         demoTick()
         NextEvent.shared.refresh(force: false)
@@ -236,6 +251,7 @@ final class CompanionLink: NSObject, ObservableObject {
         workout.gameTick(activity)
         askModel()
         askMusic()
+        askSounds()
         updateMusic()
         saveSnapshot(force: false)
     }
@@ -332,6 +348,7 @@ final class CompanionLink: NSObject, ObservableObject {
     /// the speaker: in a game the mute, outside one play and stop
     func toggleMusic() {
         if liveGame { settings.musicMuted.toggle() } else { musicByHand.toggle() }
+        sounds.play(.choose)   // an option changed, as the game's are
         updateMusic()
     }
 
@@ -349,6 +366,7 @@ final class CompanionLink: NSObject, ObservableObject {
     func appAway(_ isAway: Bool) {
         guard isAway != away else { return }
         away = isAway
+        sounds.setAway(isAway)
         if isAway { music.leave() } else { updateMusic() }
     }
 
@@ -385,6 +403,25 @@ final class CompanionLink: NSObject, ObservableObject {
         command = WatchCommand.model.rawValue
         arg = 0
         argItem = WatchMusicAsk.item
+        send()
+    }
+
+    /// The sound effects: asked for in a level while the game has others than
+    /// the ones kept here (a first game, another ROM), and from a game at its
+    /// menus (it sends no hash there) while none are kept; again after 20 s if
+    /// they never came, 6 times a game at most (an older game has none to give)
+    private func askSounds() {
+        guard settings.soundEffects, connected, soundsAsks < 6 else { return }
+        guard liveGame && state.soundsHash != 0 ? sounds.hash != state.soundsHash : sounds.hash == 0 else { return }
+        let now = Date()
+        guard now.timeIntervalSince(soundsAskedAt) > 20, now.timeIntervalSince(pressAt) > 0.6,
+              now.timeIntervalSince(musicAskedAt) > 1, now.timeIntervalSince(modelAskedAt) > 1 else { return }
+        soundsAskedAt = now
+        soundsAsks += 1
+        commandSeq &+= 1
+        command = WatchCommand.model.rawValue
+        arg = 0
+        argItem = WatchSounds.item
         send()
     }
 
@@ -581,6 +618,9 @@ final class WatchSettings: ObservableObject {
     /// GoldenEye's watch theme on the watch while the game's watch is up (WatchMusic), and its mute
     @Published var pauseMusic: Bool { didSet { Self.store.set(pauseMusic, forKey: "pauseMusic") } }
     @Published var musicMuted: Bool { didSet { Self.store.set(musicMuted, forKey: "musicMuted") } }
+    /// the game's watch's sounds as its pages turn and its buttons are touched (WatchSounds)
+    @Published var soundEffects: Bool { didSet { Self.store.set(soundEffects, forKey: "soundEffects") } }
+    private var chime: AnyCancellable?
     /// the pages' letters: the watch's own, or the game's (GameFonts: the ones it draws now)
     @Published var gameFont: Bool { didSet { Self.store.set(gameFont, forKey: "gameFont") } }
     /// Bond's Watch's picks: "<slot>.standby" / "<slot>.game" -> a Reading, "line.*" -> a FaceLine,
@@ -599,7 +639,7 @@ final class WatchSettings: ObservableObject {
         s.register(defaults: ["pageOrder": Page.allCases.map(\.rawValue).joined(separator: ","), "pagesOff": "",
                               "fitPages": true, "tapHit": true, "tapLowHealth": true, "tapKill": true,
                               "tapDeath": true, "demoData": true,
-                              "pauseMusic": false, "musicMuted": false, "gameFont": true,
+                              "pauseMusic": false, "musicMuted": false, "soundEffects": true, "gameFont": true,
                               // owner 2026-12-08: out of the box the game's look (green, its
                               // letters) and the demo, and no workout unless asked for
                               "faceBackground": FaceBackground.gameWatch.rawValue])
@@ -616,10 +656,16 @@ final class WatchSettings: ObservableObject {
         demoData = s.bool(forKey: "demoData")
         pauseMusic = s.bool(forKey: "pauseMusic")
         musicMuted = s.bool(forKey: "musicMuted")
+        soundEffects = s.bool(forKey: "soundEffects")
         gameFont = s.bool(forKey: "gameFont")
         face = s.dictionary(forKey: "face") as? [String: String] ?? [:]
         faceBackground = s.string(forKey: "faceBackground").flatMap(FaceBackground.init(rawValue:)) ?? .gameWatch
         BondPalette.gameWatch = faceBackground == .gameWatch   // didSet doesn't run in init
+        // a setting changed sounds as a game option does (WatchSounds): after the
+        // change, so Sound effects turned on says so and turned off is quiet
+        chime = objectWillChange.sink { _ in
+            DispatchQueue.main.async { WatchSounds.shared.play(.choose) }
+        }
     }
 
     private static func faceKey(_ name: String, _ inGame: Bool) -> String { name + (inGame ? ".game" : ".standby") }

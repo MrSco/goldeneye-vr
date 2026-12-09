@@ -94,6 +94,7 @@ fields = {
     'stateControlStyleName': 'offsetof(GevrCompanionState, controlStyleName)',
     'stateMusicHash': 'offsetof(GevrCompanionState, musicHash)',
     'stateScoresHash': 'offsetof(GevrCompanionState, scoresHash)',
+    'stateSoundsHash': 'offsetof(GevrCompanionState, soundsHash)',
     'blipSize': 'sizeof(GevrCompanionBlip)',
     'blipsMax': 'GEVR_COMP_BLIPS',
     'stateSize': 'sizeof(GevrCompanionState)',
@@ -169,6 +170,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 '    printf("statePages %d\\n", (int)GEVR_COMP_STATE_PAGES);\n'
                 '    printf("stateMusic %d\\n", (int)GEVR_COMP_STATE_MUSIC);\n'
                 '    printf("stateScores %d\\n", (int)GEVR_COMP_STATE_SCORES);\n'
+                '    printf("stateSounds %d\\n", (int)GEVR_COMP_STATE_SOUNDS);\n'
+                '    printf("modelSounds %d\\n", (int)GEVR_COMP_MODEL_SOUNDS);\n'
                 '    printf("fromMin %d\\n", (int)GEVR_COMP_FROM_WATCH_MIN);\n    return 0;\n}\n')
     out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout
     c = dict(line.split() for line in out.splitlines())
@@ -194,6 +197,14 @@ with tempfile.TemporaryDirectory() as tmp:
         fail(f'GEVR_COMP_STATE_SCORES is {c["stateScores"]}, not 190 (the layout before the scoreboard)')
     if not re.search(r'data\.count >= Wire\.stateScoresHash \{\s*s\.musicHash = data\.u16\(Wire\.stateMusicHash\)', swift):
         fail('the watch reads the music hash without checking the state is long enough for it')
+    # ...and one before the sound effects (192 bytes) has no sounds' hash read
+    if int(c['stateSounds']) != wire['stateSoundsHash'] or int(c['stateSounds']) != 192:
+        fail(f'GEVR_COMP_STATE_SOUNDS is {c["stateSounds"]}, not 192 (the layout before the sound effects)')
+    if not re.search(r'data\.count >= Wire\.stateSoundsHash \+ 2 \{\s*s\.soundsHash = data\.u16\(Wire\.stateSoundsHash\)', swift):
+        fail('the watch reads the sounds\' hash without checking the state is long enough for it')
+    sounds_swift = (root / 'port/watchos/App/WatchSounds.swift').read_text(encoding='utf-8')
+    if not re.search(rf'static let item: UInt8 = 0x{int(c["modelSounds"]):X}\b', sounds_swift):
+        fail(f'the watch asks for its sounds with another item than GEVR_COMP_MODEL_SOUNDS ({c["modelSounds"]})')
     if int(c['magic']).to_bytes(4, 'little') != b'GEWC':
         fail('the magic is not "GEWC" in memory order')
     print(f'layout: {len(fields)} offsets and sizes agree (state {c["stateSize"]} bytes, '
