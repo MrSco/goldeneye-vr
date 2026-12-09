@@ -172,11 +172,17 @@ the level's paths gets a way of pads round the house (test_house_rooms split cas
 and with the house in the level the game's floor search tests a cut piece whole (a
 co-op joiner could not make guards on some level pads). House suite 23/23 on PC.
 Owner's part 3 round (2026-12-09, "working pretty well"), three fixes installed on
-his Quest 11:01: a host alone mid-round is listed as warmup, so the PC can find it
+the owner's Quest 11:01: a host alone mid-round is listed as warmup, so the PC can find it
 (c1b8b55a, test_lobby_alone_listed; the service refuses in_progress with one player),
 Horde crates 48/36/12/9 at wave 1 growing with guard health (c34dc997), the pause
 re-placed after a load and blank views kept out of the head pose (53531afe; cause of
 "pause at my start spot" not confirmed, the screen log now says the head and its age).
+Their next report, installed 12:00 (Quest launch-checked, PC copy rebuilt): a Horde
+buy hold fills only when the buy would go through, the prompt names the shortfall
+("NEED 380 MORE PTS"), owned guns and full armor/explosives the same (1cb370a6); a
+join under way has the online folder's Joining page (game, status, seconds, Cancel;
+B cancels from any page, A keeps it; 7a6aab86, test_online_folder u). The slow join
+was likely the Quest joining the PC's game (its log is private to the release app).
 Next: the owner's retest; headset check (windows from their own room, guards coming
 in by the front door; one guard took 35 s to walk round outside to a kitchen door).
 Open from the round before: an online round with the owner's PC joiner on this build
