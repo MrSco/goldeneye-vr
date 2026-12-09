@@ -13337,6 +13337,20 @@ void currentPlayerUpdateColourScreenProperties(void)
 {
     if (g_CurrentPlayer->colourfadetimemax60 >= 0)
     {
+#ifdef GEVR
+        /* The world stopped (a lost Horde run, checkGamePaused): a fade that clears the screen
+         * (the stage's opening fade from black) still runs, on the frames as they pass; a fade
+         * to black or red (a death) stays as it stopped. One who loaded the stage then sat
+         * behind black until the host retried. Owner 2026-12-09, a PC spectator joining a lost
+         * run: "the diorama spectator view is just a black void... we should be able to see it
+         * the same way" (test_horde_defeat_spectator.py). */
+        if (g_GlobalTimerDelta <= 0.0f && speedgraphframes > 0
+            && g_CurrentPlayer->colourfadefracnew < g_CurrentPlayer->colourfadefracold && checkGamePaused())
+        {
+            g_CurrentPlayer->colourfadetime60 += (f32)speedgraphframes;
+        }
+        else
+#endif
         g_CurrentPlayer->colourfadetime60 += g_GlobalTimerDelta;
 
         if (g_CurrentPlayer->colourfadetime60 < g_CurrentPlayer->colourfadetimemax60)
