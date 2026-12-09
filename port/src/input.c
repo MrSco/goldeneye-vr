@@ -3120,6 +3120,21 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 }
                 LOGI("input: panel opened%s\n", s_gevrPanelPaused ? " (mission paused)" : "");
             }
+#if defined(GEVR_PC_FLAT) && defined(GEVR_PC)
+            /* Escape in play is START too, beside Enter and Tab: it opens the pause and
+             * closes it, as a PC game's does (owner, 2026-12-08, a PC joiner of a Horde
+             * round looked there for a way to watch and found only the mouse given back).
+             * The front end keeps Escape as back (inputJoinKey, the folders). */
+            {
+                static bool escWas = false;
+                bool esc = keys && keys[SDL_SCANCODE_ESCAPE];
+                if (pcTestInputActive()) esc = pcTestInputKey(SDL_SCANCODE_ESCAPE) != 0;
+                esc = esc && bossGetStageNum() != LEVELID_TITLE;
+                if (esc) npad->button |= START_BUTTON;
+                if (esc && !escWas) LOGI("input: Escape is START in play (the pause)\n");
+                escWas = esc;
+            }
+#endif
             /* Horde online: this window's first player's START (inputHordeStart) */
             if (!s_gevrPanel) inputHordeStart(netGetLocalSlot(), npad);
             if (gevrNativePauseOpen()) {   /* the panel, or the online pause, has the input */

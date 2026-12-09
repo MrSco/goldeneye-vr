@@ -268,7 +268,9 @@ policy cases, the redaction patterns, the gzip member, the crash record, the upd
 - Keyboard and mouse: W/S walk, A/D strafe (the C buttons), arrows look,
   left mouse or Space fires, right mouse or Z aims, Q or the wheel changes
   weapon (A), E or R uses and reloads (B), F or X is L, Enter is Start.
-  Click in the window to capture the mouse for looking, Escape releases it;
+  Click in the window to capture the mouse for looking, Escape releases it
+  and is START in play too, opening and closing the pause (owner, 2026-12-08:
+  a PC joiner looked for the pause's Watch with Escape; test_house_door_out);
   it is held only in play (gepc-ref's click-to-lock, D345/D544). In the
   front end the free mouse is the folders' pointer (front.c's laser hook,
   flat_headset.c gevrVrScreenPointer -> input.c inputMenuPointer), left click
