@@ -68,7 +68,8 @@ def build_core():
     keep.update({"netStartPad","netStartPadShare","netBroadcastVotes","netClearVotes","netTeamScore","netGetSlotTeam","netSetSlotTeam","netVoiceModeForPair"})
     keep.update({"netConfigSlots","netLobbyMinPlayers", "netCoopSession", "gevrCoopFastReinforcements", "netActiveDualWield", "netActiveCopiesPair"})
     keep.update({"netJoinStartsSpectating", "netReceiveStageReady", "netLobbyHostLaunchMatch", "netSendMatchStartTo", "netHordeActive", "netHordeRunning", "netAllPlayersLoaded", "netHordeAdmitPlayers", "netMpPlayerCount", "netGetPlayingCount",
-                 "netHordeSetupBreak", "netHordeRestartPending", "netHordeHostCanStart", "netHordeHostStart", "netHordeStartWave"})
+                 "netHordeSetupBreak", "netHordeRestartPending", "netHordeHostCanStart", "netHordeHostStart", "netHordeStartWave",
+                 "netHordeMaySwitch", "netHordeSwitchTick", "netHordeHeldOut"})
     keep.update({"netReceiveLobbyReady","netHostCanStartRound","netBeginRoundReset","netBroadcastRoundPhase","netHostRestartWarmup","netDedicatedSeat","netSlotIsPermanentSpectator","netLocalIsPermanentSpectator","netPlayerIsPermanentSpectator","gevrLocalIsPermanentSpectator","netGetSpectatorCount","netGetLeadSpectatorSlot","netLocalIsLeadSpectator","netSetJoinAsSpectator","netGetJoinAsSpectator","netMigrationGiveUpNow","netSetDedicated","netIsDedicated","netContentPart","netContentPartName","netContentWrite","netContentDiffers","netClientContentRefused","netTakeJoinRefusal"})
     keep.update({"netLobbySlotConnected","netWarmupSettingsChanged","netWatcherWantsIn","netWatcherRoom","netAdmitWatchers","netSlotMayWatch","netSlotWantsToWatch","netPlayerWantsOut","netSetSlotWatch","netLobbySetWatchSlot","netRetireWatchers","netTryHostStartRequest","netHostRoundTick","netHostReturnToLobby","netStageLoaded","netWarmupSecondsLeft","netHostStartRequested","netHostRequestVotes","netRoundNoticeText","netRoundNoticeTextFit","netBroadcastRoundNotice","netReceiveRoundNotice","netGetVote","netResolveVotes","netTallyBallot","netRotationPick","netBallotSize","netHostKickPlayer","netHostDropSlot","netClientKickDisconnected","netBroadcastAllVotes"})
     keep.update({"netApplyLoadingTimeouts","netSlotLoading","netPeerTimeouts","netNoteStall","netAnnounceSlotLeft","netGetSlotName"})
@@ -464,6 +465,7 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_watcher_ready_plays_next_round(self): self.assertEqual(self.core.test_core_watcher_joins(),0)
     def test_spectator_is_no_one_to_play(self): self.assertEqual(self.core.test_core_spectator_not_a_player(),0)
     def test_player_watches_next_round(self): self.assertEqual(self.core.test_core_player_watches(),0)
+    def test_horde_switches_at_once(self): self.assertEqual(self.core.test_core_horde_switch_now(),0)
     def test_packet_roundtrip_and_all_truncations(self): self.assertEqual(self.lib.test_protocol(),0)
     def test_invalid_config_and_player_counts(self): self.assertEqual(self.lib.test_config_validation(),0)
     def test_proximity_falls_silent(self):

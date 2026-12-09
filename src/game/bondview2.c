@@ -20277,8 +20277,14 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
             extern int netSlotReady(int slot);
             extern int netGetLocalSlot(void);
             const char *out = gevrSlotOutText();   /* out of the round: why, not the menu's PLAY */
+            /* Horde switches at once (net_core.c netHordeMaySwitch): its PLAY NOW; one that went to
+             * watch while down plays again at the wave's end (netHordeHeldOut) */
+            extern int netHordeActive(void);
+            extern int netHordeHeldOut(int slot);
+            const int held = netHordeHeldOut(netGetLocalSlot());
             const char *join = out ? out : !gevrLocalIsPermanentSpectator() ? "YOU PLAY NEXT ROUND"   /* late for the round */
-                : netSlotReady(netGetLocalSlot()) ? "PLAYING THE NEXT ROUND" : "MENU: PLAY NEXT ROUND";
+                : netSlotReady(netGetLocalSlot()) ? (held ? "BACK AT THE WAVE'S END" : netHordeActive() ? "JOINING IN" : "PLAYING THE NEXT ROUND")
+                : held ? "MENU: PLAY AT THE WAVE'S END" : netHordeActive() ? "MENU: PLAY NOW" : "MENU: PLAY NEXT ROUND";
             extern int gevrSpecFloorText(char *out, int size);
             char floor[24];
             const int floors = gevrSpecFloorText(floor, sizeof(floor));

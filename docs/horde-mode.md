@@ -114,9 +114,10 @@ multiplayer for other campaigns.
   run ends, the host can select **Retry Horde**. **Leave party** returns to the
   launcher. Campaign saves, completion times and unlocks are not awarded.
 - Players in the launcher party enter the setup break together; a countdown
-  waits for their maps to load. Arrivals during the setup break, preparation or a
-  wave break can play immediately after loading. A combat-time arrival watches until
-  the next break (including one whose load finishes during that break). The
+  waits for their maps to load. An arrival plays as soon as its map has loaded,
+  mid-wave too (it watches while loading; owner, 2026-12-08: "be able to join at any
+  time"). A player can watch and play again at any time (docs/spectator.md); one
+  that was down when it went to watch plays again only at the wave's end. The
   wave's player scaling is fixed when that wave begins. A player leaving does
   not reset the run.
 - A solo host's pause menu freezes gameplay. With teammates, gameplay continues

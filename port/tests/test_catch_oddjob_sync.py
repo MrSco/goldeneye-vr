@@ -57,6 +57,11 @@ class Copy:
     def has(self, text):
         return text in self.log()
 
+    def hooks(self):
+        """the hook lines (vr_menus.cpp vr_log: vr_debug.txt, not gevr.log)"""
+        p = self.folder / 'vr_debug.txt'
+        return p.read_text(encoding='utf-8', errors='replace') if p.exists() else ''
+
     def net(self, words):
         """gevr_net.txt once the last is taken (the game deletes it when read), written aside and renamed in"""
         end = time.time() + 10

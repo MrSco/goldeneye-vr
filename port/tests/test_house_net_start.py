@@ -156,16 +156,16 @@ def main():
         # d. READY plays, WATCH watches, READY plays again (the setup break: at once)
         time.sleep(3)
         late.net('play')
-        plays = 'stops watching and plays the run from this break (slot 2)'
+        plays = 'stops watching and plays the run from now (slot 2, at a break)'
         check('d. its READY in the break: a player at once', wait(lambda: host.has(plays), 20, all3))
         time.sleep(4)
         late.net('watch')
-        check('d. its WATCH: a watcher again', wait(lambda: host.has('watches the run from this break (slot 2)'), 20, all3))
+        check('d. its WATCH: a watcher again', wait(lambda: host.has('watches the run from now (slot 2, at a break)'), 20, all3))
         time.sleep(4)
         mark = len(host.log())
         late.net('play')
         check('d. its READY again: a player again', wait(lambda: plays in host.log()[mark:], 20, all3))
-        llog = late.log()
+        llog = late.hooks()   # vr_log's lines: vr_debug.txt
         check("d. its WATCH and READY by the Player tab's rows",
               "nethook: watch next round (the Player tab's row)" in llog
               and llog.count("nethook: ready (play next round) (the Player tab's row)") >= 2

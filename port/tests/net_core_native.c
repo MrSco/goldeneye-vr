@@ -138,6 +138,9 @@ static uint32_t disconnect_reason;
 static int launcher_stops,launcher_restarts;
 void enet_peer_disconnect(ENetPeer *peer,uint32_t reason) { disconnected_peer=peer;disconnect_reason=reason; }
 void netCoopSlotLeft(int slot) { (void)slot; }
+/* net_coop.c: went to watch while down this wave */
+static int fixture_left_down[4];
+int netCoopLeftDown(int slot) { return slot >= 0 && slot < 4 && fixture_left_down[slot]; }
 void netIceForgetPeer(const char *ip) { (void)ip; }
 void enet_peer_reset(ENetPeer *peer) { (void)peer; }
 void enet_peer_timeout(ENetPeer *peer, uint32_t limit, uint32_t minimum, uint32_t maximum) {
@@ -3398,16 +3401,85 @@ EXPORT int test_core_player_watches(void) {
     s_lobby_state.slots[1].owner_slot = s_lobby_state.slots[3].owner_slot = 1;
     CHECK(!netSlotMayWatch(1) && !netSlotMayWatch(3));
     s_lobby_state.slots[1].owner_slot = s_lobby_state.slots[3].owner_slot = 0xFF;
-    /* nor a bot, nor co-op or Horde */
+    /* nor a bot, nor co-op; Horde's players may (owner, 2026-12-07), never its host's seat, which runs the run */
     s_lobby_state.slots[3].is_bot = 1;
     CHECK(!netSlotMayWatch(3));
     s_lobby_state.slots[3].is_bot = 0;
     s_lobby_state.config.mode = NET_MODE_COOP;
     CHECK(!netSlotMayWatch(1));
     s_lobby_state.config.mode = NET_MODE_HORDE;
-    CHECK(!netSlotMayWatch(1));
+    CHECK(netSlotMayWatch(1) && !netSlotMayWatch(0));
     s_lobby_state.config.mode = NET_MODE_DEATHMATCH;
     CHECK(netSlotMayWatch(1));
+    s_state = NET_STATE_HOSTING_LOBBY;
+    return 0;
+}
+
+/* Horde's switches at once, mid-wave too (owner, 2026-12-08: "if the player goes down.
+ * They don't have to wait to get brought back up or for the round to end, to become a
+ * spectator, they should be able to quit and become a spectator, at any time, and be able
+ * to join at any time. back in"): a player's WATCH watches at once, a watcher's READY plays
+ * at once, an arrival plays once its stage has loaded; a defeat, or a host still loading
+ * the run, waits (net_core.c netHordeMaySwitch). Until then all three waited for the
+ * wave's end. */
+EXPORT int test_core_horde_switch_now(void) {
+    fixture(0);
+    for (int i = 3; i < GEVR_MAX_PLAYERS; i++) s_lobby_state.slots[i].connected = 0;
+    s_lobby_state.config.mode = NET_MODE_HORDE; s_lobby_state.config.stage = NET_HORDE_STAGE;
+    s_lobby_state.config.max_players = 4; s_lobby_state.config.bot_mode = NET_BOT_OFF;
+    netLatchRoundSettings();
+    s_state = NET_STATE_INGAME; s_phase = NET_PHASE_IN_PROGRESS;
+    VrMpAllowSpectators = 1;
+    fixture_horde = (HordeState){0}; hordeInit(&fixture_horde, 123);
+    fixture_horde.phase = HORDE_WAVE;   /* mid-wave */
+    coop_joins = 0;
+    CHECK(netHordeActive() && netHordeMaySwitch());
+    /* 1. a player's WATCH (one down, or not): a spectator at once, the place theirs */
+    CHECK(netSlotMayWatch(1));
+    netSetSlotWatch(1, 1);
+    netHordeSwitchTick();
+    CHECK(netSlotIsPermanentSpectator(1) && !netSlotWantsToWatch(1) && s_lobby_state.slots[1].connected);
+    CHECK(netMpPlayerCount(1) == 2);
+    /* 2. their READY: back in at once, beside a teammate (net_coop.c netCoopPlayerJoined) */
+    s_lobby_state.slots[1].ready = 1;
+    netHordeSwitchTick();
+    CHECK(!netSlotIsSpectator(1) && coop_joins == 1 && netMpPlayerCount(1) == 3);
+    /* 3. an arrival mid-wave watches while its stage loads (the waves run on), then plays */
+    s_lobby_state.slots[2].spectator = NET_SPECTATOR_LATE_JOIN; s_lobby_state.slots[2].loaded = 0;
+    netHordeSwitchTick();
+    CHECK(netSlotIsSpectator(2) && netHordeRunning());
+    s_lobby_state.slots[2].loaded = 1;
+    netHordeSwitchTick();
+    CHECK(!netSlotIsSpectator(2) && coop_joins == 2);
+    /* 4. a defeat waits for the retry; so does a host still loading the run */
+    fixture_horde.phase = HORDE_DEFEAT;
+    netSetSlotWatch(1, 1);
+    netHordeSwitchTick();
+    CHECK(!netSlotIsSpectator(1) && netSlotWantsToWatch(1));
+    fixture_horde.phase = HORDE_WAVE; s_lobby_state.slots[0].loaded = 0;
+    netHordeSwitchTick();
+    CHECK(!netSlotIsSpectator(1) && netSlotWantsToWatch(1));
+    s_lobby_state.slots[0].loaded = 1;
+    netHordeSwitchTick();
+    CHECK(netSlotIsPermanentSpectator(1));
+    /* 5. the host's seat plays its run: never a spectator */
+    netSetSlotWatch(0, 1);
+    netHordeSwitchTick();
+    CHECK(!netSlotIsSpectator(0) && !netSlotWantsToWatch(0));
+    /* 6. not a way round a revive (owner, 2026-12-08: "you can't exploit it by leaving as a
+     * spectator and then rejoining. If you're down"): one that left down plays again only at
+     * the wave's end, its READY kept; one that left up came back at once (2.) */
+    fixture_left_down[1] = 1;
+    s_lobby_state.slots[1].ready = 1;
+    CHECK(netHordeHeldOut(1));
+    netHordeSwitchTick();
+    CHECK(netSlotIsPermanentSpectator(1) && s_lobby_state.slots[1].ready);
+    fixture_horde.phase = HORDE_INTERMISSION;
+    CHECK(!netHordeHeldOut(1));
+    netHordeSwitchTick();
+    CHECK(!netSlotIsSpectator(1));
+    fixture_left_down[1] = 0;
+    fixture_horde = (HordeState){0};
     s_state = NET_STATE_HOSTING_LOBBY;
     return 0;
 }
@@ -3563,6 +3635,7 @@ __declspec(dllexport) int test_core_permanent_spectator(void) {
     s_lobby_state.config.mode = NET_MODE_HORDE;
     s_lobby_state.slots[1].spectator = NET_SPECTATOR_LATE_JOIN;
     s_lobby_state.slots[1].loaded = s_lobby_state.slots[2].loaded = 1;
+    s_lobby_state.slots[2].ready = 0;   /* a watcher plays by its READY only (b9280e22): the fixture readies everyone */
     netHordeAdmitPlayers();
     CHECK(s_lobby_state.slots[1].spectator == NET_SPECTATOR_NONE);
     CHECK(s_lobby_state.slots[2].spectator == NET_SPECTATOR_PERMANENT);

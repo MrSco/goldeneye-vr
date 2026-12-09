@@ -2408,14 +2408,15 @@ static void gevrNetHookProbe(bool &startMatch, bool romReady)
  * launcher's probe.
  */
 extern "C" void gevrHordeHouseToggle(void);   // mpmenu.c: the Horde lobby's YOUR HOUSE row
-/* the pause window's Player tab row of this label, stepped once unless it already reads `on`
- * (a player has only the rows the window shows: a hook that set the slot itself passed where
- * no one could, owner 2026-12-08). 0: the tab has no such row. */
-static int gevrNetHookPlayerRow(const char *label, const char *on, const char *on2)
+/* the pause window's Player tab row of this label (or Horde's, starting label2: its switches are
+ * made at once, mpmenu.c gevrRowName, PLAY NOW or PLAY AT WAVE END), stepped once unless it already reads `on` (a player has only the
+ * rows the window shows: a hook that set the slot itself passed where no one could, owner
+ * 2026-12-08). 0: the tab has no such row. */
+static int gevrNetHookPlayerRow(const char *label, const char *label2, const char *on, const char *on2)
 {
     GevrPauseField f;
     for (int i = 0; gevrPauseReadField(GEVR_PAUSE_PLAYER, i, &f); i++) {
-        if (strcmp(f.label, label) != 0) continue;
+        if (strcmp(f.label, label) != 0 && strncmp(f.label, label2, strlen(label2)) != 0) continue;
         if (strcmp(f.value, on) != 0 && (!on2 || strcmp(f.value, on2) != 0)) gevrPauseStep(f.id, 1);
         return 1;
     }
@@ -2437,12 +2438,12 @@ static void gevrNetHookGameProbe(void)
         if (side == 0 || side == 1) netLobbySetTeamSlot(netGetLocalSlot(), (uint8_t)side);
     } else if (n >= 1 && strcmp(word, "watch") == 0) {
         /* the Player tab's WATCH NEXT ROUND, as a player has it */
-        const int row = gevrNetHookPlayerRow("WATCH NEXT ROUND", "ON", NULL);
+        const int row = gevrNetHookPlayerRow("WATCH NEXT ROUND", "WATCH NOW", "ON", NULL);
         vr_log("nethook: watch next round (%s)", row ? "the Player tab's row" : "no Player tab row: set directly");
         if (!row) netLobbySetWatchSlot(netGetLocalSlot(), 1);
     } else if (n >= 1 && strcmp(word, "play") == 0) {
         /* the Player tab's NEXT ROUND READY (a watcher's PLAY NEXT ROUND) */
-        const int row = gevrNetHookPlayerRow("NEXT ROUND READY", "READY", "PLAY: YES");
+        const int row = gevrNetHookPlayerRow("NEXT ROUND READY", "PLAY ", "READY", "PLAY: YES");
         vr_log("nethook: ready (play next round) (%s)", row ? "the Player tab's row" : "no Player tab row: set directly");
         if (!row) netLobbySetReady(1);
     } else if (n >= 1 && strcmp(word, "start") == 0) {

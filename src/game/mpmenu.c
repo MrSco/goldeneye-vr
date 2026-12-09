@@ -594,6 +594,19 @@ static void rowReadyStep(s32 dir) { s32 me = menuActingSlot(); (void)dir; netLob
 static s32 lobbyMayWatch(void) { return netIsActive() && netLocalSlotCount() <= 1 && (netSlotMayWatch(menuActingSlot()) || netSlotWantsToWatch(menuActingSlot())); }
 static void rowWatchValue(char *b,s32 n) { snprintf(b,n,"%s",netSlotWantsToWatch(menuActingSlot()) ? "ON" : "OFF"); }
 static void rowWatchStep(s32 dir) { s32 me = menuActingSlot(); (void)dir; netLobbySetWatchSlot(me, !netSlotWantsToWatch(me)); }
+/* Horde makes both switches at once, mid-wave too (net_core.c netHordeMaySwitch; owner, 2026-12-08:
+ * "be able to quit and become a spectator, at any time, and be able to join at any time"): its rows
+ * say NOW, not NEXT ROUND. The rows keep their own names inside (the pause's and the hooks' lookups). */
+static s32 gevrSwitchesNow(void) { return netHordeActive(); }
+/* one who went to watch while down plays again at the wave's end (net_core.c netHordeHeldOut) */
+extern int netHordeHeldOut(int slot);
+static const char *gevrRowName(const GevrMenuRow *r)
+{
+    if (gevrSwitchesNow() && r->step == rowWatchStep) return "WATCH NOW";
+    if (gevrSwitchesNow() && r->step == rowReadyStep && netPlayerIsPermanentSpectator(menuActingSlot()))
+        return netHordeHeldOut(menuActingSlot()) ? "PLAY AT WAVE END" : "PLAY NOW";
+    return r->name;
+}
 static s32 lobbySplitPrimary(void) { return netLocalSlotCount() > 1 && menuActingSlot() == netGetLocalSlot(); }
 static s32 lobbySplitGuest(void) { return netLocalSlotCount() > 1 && netLocalSeatOfSlot(menuActingSlot()) > 0; }
 /* the Multiplayer Options folder (below), from the LOBBY page: PREVIOUS comes back here */
@@ -2105,6 +2118,7 @@ static s32 gevrSetupLines(s32 slot, s32 sheet, GevrSetupLine *out)
             void (*value)(char *, s32) = rowSetupEmpty;
             const GevrMenuRow *r = step != NULL ? gevrLobbyRowOf(step) : NULL;
             const char *name = s_setupItems[id].label != NULL ? s_setupItems[id].label : (const char *)langGet(s_setupItems[id].text);
+            if (id == GEVR_SETUP_WATCH && gevrSwitchesNow()) name = "Watch Now:";
             s32 editable = !hostonly[i] || host;
 
             if (r != NULL) value = r->value;
@@ -2180,7 +2194,7 @@ static const char *gevrSetupStartTab(s32 slot, s32 *usable)
     if (netPlayerIsPermanentSpectator(slot))
     {
         *usable = 1;
-        return netSlotReady(slot) ? "KEEP WATCHING|WATCH" : "PLAY NEXT ROUND|PLAY";
+        return netSlotReady(slot) ? "KEEP WATCHING|WATCH" : gevrSwitchesNow() ? "PLAY NOW|PLAY" : "PLAY NEXT ROUND|PLAY";
     }
     /* a team scenario's player readies once on a team (net_core.c netLobbySetReadySlot) */
     *usable = netSlotReady(slot) || !lobbyTeams() || netGetSlotTeam(slot) != NET_TEAM_NONE;
@@ -2262,13 +2276,16 @@ static void gevrSetupInfo(s32 slot, char *b, s32 n, s32 narrow)
     else if (netPlayerIsPermanentSpectator(slot))
     {
         /* a watcher: whether they play the next round */
-        snprintf(state, sizeof(state), "%s", netSlotReady(slot) ? (narrow ? "PLAYING NEXT" : "YOU PLAY THE NEXT ROUND IF THERE IS A PLACE")
-                                                                : (narrow ? "WATCHING" : "WATCHING - PLAY NEXT ROUND TO JOIN IN"));
+        if (netHordeHeldOut(slot))   /* went to watch while down */
+            snprintf(state, sizeof(state), "%s", narrow ? "WAVE'S END" : netSlotReady(slot) ? "YOU PLAY AGAIN AT THE WAVE'S END" : "WATCHING - YOU CAN PLAY AT THE WAVE'S END");
+        else
+        snprintf(state, sizeof(state), "%s", netSlotReady(slot) ? (narrow ? "PLAYING NEXT" : gevrSwitchesNow() ? "YOU PLAY IF THERE IS A PLACE" : "YOU PLAY THE NEXT ROUND IF THERE IS A PLACE")
+                                                                : (narrow ? "WATCHING" : gevrSwitchesNow() ? "WATCHING - PLAY NOW TO JOIN IN" : "WATCHING - PLAY NEXT ROUND TO JOIN IN"));
     }
     else if (netSlotWantsToWatch(slot))
     {
         /* a player who asked to watch: a spectator from the next round */
-        snprintf(state, sizeof(state), "%s", narrow ? "WATCHING NEXT" : "YOU WATCH FROM THE NEXT ROUND");
+        snprintf(state, sizeof(state), "%s", narrow ? "WATCHING NEXT" : gevrSwitchesNow() ? "YOU WATCH IN A MOMENT" : "YOU WATCH FROM THE NEXT ROUND");
     }
     else if (netSlotReady(slot))
     {
@@ -3018,13 +3035,13 @@ static Gfx *gevrMenuPagesDraw(Gfx *gdl, s32 menu_top, s32 two_player_x_offset)
         const s32 dim = !gevrRowEditable(r);
         value[0] = '\0';
         if (r->value != NULL) r->value(value, sizeof(value));
-        snprintf(label, sizeof(label), "%s%s %s%s", selected ? "> " : "  ", r->name, value, selected ? " <" : "");
+        snprintf(label, sizeof(label), "%s%s %s%s", selected ? "> " : "  ", gevrRowName(r), value, selected ? " <" : "");
         gevrUpper(label);
         textMeasure(&textheight, &textwidth, label, ptrFontBankGothicChars, ptrFontBankGothic, 0);
         if (textwidth > viGetViewWidth() - 4)
         {
             /* a quarter of the screen: without the cursor's marks (its colour still shows it) */
-            snprintf(label, sizeof(label), "%s %s", r->name, value);
+            snprintf(label, sizeof(label), "%s %s", gevrRowName(r), value);
             gevrUpper(label);
             textMeasure(&textheight, &textwidth, label, ptrFontBankGothicChars, ptrFontBankGothic, 0);
         }
@@ -3149,7 +3166,7 @@ int gevrPauseReadField(int tab,int index,GevrPauseField *out)
         if(id>=100 && !strcmp(r->name,"FRIENDLY FIRE")) continue;
         if(seen++!=index) continue;
         memset(out,0,sizeof(*out));out->id=id;out->editable=gevrRowEditable(r);
-        snprintf(out->label,sizeof(out->label),"%s",r->name);
+        snprintf(out->label,sizeof(out->label),"%s",gevrRowName(r));
         if(r->value) r->value(out->value,sizeof(out->value));
         out->count=gevrPauseChoiceInfo(r,&out->selected);
         out->kind=out->count?GEVR_PAUSE_CHOICE:(!strcmp(r->name,"MUSIC") || !strcmp(r->name,"SFX") || !strcmp(r->name,"VOICE"))?GEVR_PAUSE_SLIDER:

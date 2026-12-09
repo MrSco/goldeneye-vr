@@ -4508,19 +4508,33 @@ void netHordeHostStart(void) {
 }
 /*
  * Horde's run is one long round, so the switches deathmatch makes at the next round
- * (netAdmitWatchers, netRetireWatchers) are made at its next break: a watcher's READY
- * plays from there beside a teammate, a player's WATCH watches from there. Owner
- * 2026-12-07: "someone in a match can switch to spectating or join as spectator and then
- * join as teammate to fight together". Only Horde's four player places can play.
+ * (netAdmitWatchers, netRetireWatchers) are made during the run itself: a watcher's READY
+ * plays beside a teammate, a player's WATCH watches. Owner 2026-12-07: "someone in a match
+ * can switch to spectating or join as spectator and then join as teammate to fight
+ * together". Only Horde's four player places can play.
+ *
+ * At once, mid-wave too (owner, 2026-12-08: "if the player goes down. They don't have to
+ * wait to get brought back up or for the round to end, to become a spectator, they should
+ * be able to quit and become a spectator, at any time, and be able to join at any time.
+ * back in"); until then both waited for the wave's end. A downed player who watches is
+ * down no more (net_coop.c netCoopReviveTick); one who arrives mid-wave still watches while
+ * its stage loads (netJoinStartsSpectating: a load must not pause the waves), then plays.
+ * Not after a defeat, nor before the host has the run loaded: those wait for the retry.
  */
-static bool netHordeBreak(void) {
+static bool netHordeMaySwitch(void) {
     if (s_state != NET_STATE_INGAME || s_round.config.mode != NET_MODE_HORDE || !netHordeActive() ||
-        s_round_reset_loading) return false;
-    const unsigned phase = gevrHordeState()->phase;
-    return phase == HORDE_PREPARE || phase == HORDE_INTERMISSION;
+        s_round_reset_loading || !s_lobby_state.slots[s_host_slot].loaded) return false;
+    return gevrHordeState()->phase != HORDE_DEFEAT;
+}
+/* Not a way round a revive (owner, 2026-12-08: "We gotta be careful that you can't exploit it by
+ * leaving as a spectator and then rejoining. If you're down"): one that went to watch while down
+ * (net_coop.c netCoopLeftDown) plays again only once the wave is over, its READY kept till then. */
+int netHordeHeldOut(int slot) {
+    return netHordeActive() && netCoopLeftDown(slot) && gevrHordeState()->phase == HORDE_WAVE;
 }
 void netHordeAdmitPlayers(void) {
     if (!netIsHost() || !netHordeActive()) return;
+    const char *when = gevrHordeState()->phase == HORDE_WAVE ? "mid-wave" : "at a break";
     for (int i=0;i<GEVR_MAX_PLAYERS;i++) if (s_lobby_state.slots[i].watch_next) {
         const bool may=netSlotMayWatch(i);
         s_lobby_state.slots[i].watch_next=0;
@@ -4528,28 +4542,31 @@ void netHordeAdmitPlayers(void) {
         s_lobby_state.slots[i].spectator=NET_SPECTATOR_PERMANENT;
         s_lobby_state.slots[i].team=NET_TEAM_NONE;
         s_lobby_state.slots[i].ready=0;   /* its READY asks to play again */
-        NET_LOG("%s watches the run from this break (slot %d)",s_lobby_state.slots[i].name,i);
+        NET_LOG("%s watches the run from now (slot %d, %s)",s_lobby_state.slots[i].name,i,when);
     }
     for (int i=0;i<NET_COOP_MAX_PLAYERS;i++) if(s_lobby_state.slots[i].connected && s_lobby_state.slots[i].loaded) {
         if (s_lobby_state.slots[i].spectator && !netSlotIsPermanentSpectator(i)) {
             s_lobby_state.slots[i].spectator=0;
+            NET_LOG("%s has the run loaded and plays from now (slot %d, %s)",s_lobby_state.slots[i].name,i,when);
             netCoopPlayerJoined(i,0);
-        } else if (netWatcherWantsIn(i)) {
+        } else if (netWatcherWantsIn(i) && !netHordeHeldOut(i)) {
             s_lobby_state.slots[i].spectator=NET_SPECTATOR_NONE;
             s_lobby_state.slots[i].team=NET_TEAM_NONE;
             s_lobby_state.slots[i].eliminated=0;
-            NET_LOG("%s stops watching and plays the run from this break (slot %d)",s_lobby_state.slots[i].name,i);
+            NET_LOG("%s stops watching and plays the run from now (slot %d, %s)",s_lobby_state.slots[i].name,i,when);
             netCoopPlayerJoined(i,0);
         }
     }
     netBroadcastLobbyState();
 }
-/* the host, each poll: an ask made during a break is taken at once */
+/* the host, each poll: an ask is taken at once, and an arrival plays once loaded */
 static void netHordeSwitchTick(void) {
-    if (!netIsHost() || !netHordeBreak()) return;
+    if (!netIsHost() || !netHordeMaySwitch()) return;
     for (int i=0;i<GEVR_MAX_PLAYERS;i++)
-        if (s_lobby_state.slots[i].watch_next || (i<NET_COOP_MAX_PLAYERS && s_lobby_state.slots[i].loaded &&
-                                                  netWatcherWantsIn(i))) {
+        if (s_lobby_state.slots[i].watch_next || (i<NET_COOP_MAX_PLAYERS && s_lobby_state.slots[i].connected &&
+                                                  s_lobby_state.slots[i].loaded &&
+                                                  ((netWatcherWantsIn(i) && !netHordeHeldOut(i)) || (s_lobby_state.slots[i].spectator &&
+                                                                            !netSlotIsPermanentSpectator(i))))) {
             netHordeAdmitPlayers();
             return;
         }

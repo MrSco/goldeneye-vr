@@ -19,6 +19,7 @@ void netHordeHostStart(void);        /* START WAVE, or the restart on the pendin
 int gevrHordeStartRun(unsigned ticks);        /* the host: release the setup break */
 int gevrHordeSetStartWave(unsigned wave);     /* the host: a new first wave, in the setup break */
 void netHordeAdmitPlayers(void);
+int netHordeHeldOut(int slot);   /* went to watch while down: plays again at the wave's end */
 void netHordeTick(void);
 void netHordeReceive(struct netbuf *b);
 void netHordeReceiveClient(int slot, struct netbuf *b);

@@ -2196,6 +2196,8 @@ static void coopReceiveMission(struct netbuf *b)
         bool down = (downed & (1 << i)) != 0;
         if (netSlotIsLocalHuman(i)) { s_host_sees_me_down[i] = down; continue; }
         if (down == s_downed[i]) continue;
+        /* a downed player who went to watch: down no more, without a BACK UP (netCoopReviveTick) */
+        if (!down && netSlotIsSpectator(i)) { s_downed[i] = false; continue; }
         s_downed[i] = down;
         coopAnnounceDowned(i, down);
     }
@@ -3287,7 +3289,7 @@ void netCoopClientTick(void)
     for (int me = 0; me < 4; me++) {
         if (!netSlotIsLocalHuman(me)) continue;
         /* the host has this local player down or up wrongly (a lost event, a rejoin): say again */
-        if (s_host_sees_me_down[me] >= 0 && s_host_sees_me_down[me] != (int)s_downed[me] &&
+        if (s_host_sees_me_down[me] >= 0 && s_host_sees_me_down[me] != (int)s_downed[me] && !netSlotIsSpectator(me) &&
             now - s_down_sent_us[me] > 1000000ull) {
             s_down_sent_us[me] = now;
             coopSendEventFor(me, NET_COOP_EVENT_DOWNED, s_downed[me] ? 1 : 0, 0, 1);
@@ -3393,6 +3395,7 @@ static void coopReceiveEvent(int slot, struct netbuf *b)
         case NET_COOP_EVENT_DOWNED: {
             s32 down = netbufReadS32(b);
             if (b->error || netbufReadLeft(b) || (down != 0 && down != 1) || s_downed[slot] == (down != 0)) break;
+            if (down && netSlotIsSpectator(slot)) break;   /* it watches now: out of the fight (netCoopReviveTick) */
             s_downed[slot] = down != 0;
             s_mission_check_us = 0;   /* to the others at once */
             coopAnnounceDowned(slot, down != 0);
@@ -3446,12 +3449,14 @@ static void coopReceiveEvent(int slot, struct netbuf *b)
 #define COOP_REVIVED_HEALTH 0.5f
 
 static u64 s_revive_since_us[4];            /* per local player down: a teammate beside it since */
+static bool s_left_down[4];                 /* went to watch while down: back only at the wave's end */
 static bool s_reviving_shown[4][4];         /* [local_slot][downed_slot]: said so */
 static bool s_all_down_ended;               /* the host: the mission failed for it */
 
 static void coopReviveReset(void)
 {
     memset(s_downed, 0, sizeof(s_downed));
+    memset(s_left_down, 0, sizeof(s_left_down));
     memset(s_reviving_shown, 0, sizeof(s_reviving_shown));
     for (int i = 0; i < 4; i++) {
         s_host_sees_me_down[i] = -1;
@@ -3464,6 +3469,12 @@ static void coopReviveReset(void)
 s32 gevrCoopDowned(s32 player)
 {
     return player >= 0 && player < 4 && s_downed[player] && netCoopActive();
+}
+
+/* went to watch while down, this wave (netCoopReviveTick): its READY waits for the wave's end */
+int netCoopLeftDown(int slot)
+{
+    return slot >= 0 && slot < 4 && s_left_down[slot] && netCoopActive();
 }
 
 int gevrCoopLocalDowned(void)
@@ -3525,6 +3536,7 @@ void netCoopSlotLeft(int slot)
 {
     if (slot < 0 || slot >= 4) return;
     s_downed[slot] = false;
+    s_left_down[slot] = false;
     s_held_count[slot] = 0;
     s_host_sees_me_down[slot] = -1;
     s_revive_since_us[slot] = 0;
@@ -3586,6 +3598,29 @@ void netCoopReviveTick(void)
 
     if (!netCoopActive() || gevrHordeDefeated()) return;
     coopRecordSetup();
+    /*
+     * A player who watches is out of the fight, down or not (owner, 2026-12-08: "if the
+     * player goes down. They don't have to wait to get brought back up or for the round to
+     * end, to become a spectator"; net_core.c netHordeMaySwitch). Its down ends here on
+     * every machine without a word (no BACK UP, no revive counted), so the run's "every
+     * player is down" counts only those fighting; its own machine gives it a revive's
+     * health, for when its READY brings it back beside a teammate (it left at 0.1%).
+     *
+     * Not a way round a revive (owner, 2026-12-08: "We gotta be careful that you can't
+     * exploit it by leaving as a spectator and then rejoining. If you're down"): one that
+     * left down is back only once the wave is over (net_core.c netHordeHeldOut, the host's
+     * rule); with no wave on, the hold ends. A player who was up comes back at once.
+     */
+    if (!netHordeActive() || gevrHordeState()->phase != HORDE_WAVE) memset(s_left_down, 0, sizeof(s_left_down));
+    for (int i = 0; i < 4; i++) {
+        if (!s_downed[i] || !netSlotIsSpectator(i)) continue;
+        s_downed[i] = false;
+        s_left_down[i] = netHordeActive() && gevrHordeState()->phase == HORDE_WAVE;
+        s_revive_since_us[i] = 0;
+        if (netSlotIsLocalHuman(i) && g_playerPointers[i]) g_playerPointers[i]->bondhealth = COOP_REVIVED_HEALTH;
+        if (netIsHost()) s_mission_check_us = 0;
+        COOP_LOG("slot %d watches: down no more%s", i, s_left_down[i] ? " (it plays again at the wave's end)" : "");
+    }
     if (gevrCoopPuppets()) {
         coopRetrySpawns();
         if (s_await_remap && now - s_await_since_us > 15000000ull) {
