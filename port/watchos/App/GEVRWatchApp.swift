@@ -404,9 +404,11 @@ struct SettingsView: View {
             }
             Section {
                 Toggle("Sound effects", isOn: $settings.soundEffects)
+                if settings.soundEffects { volumeRow("Effects volume", $settings.soundsVolume) }
                 Toggle("Pause music", isOn: $settings.pauseMusic)
                     .onChange(of: settings.pauseMusic) { _, _ in link.updateMusic() }
                 if settings.pauseMusic {
+                    volumeRow("Music volume", $settings.musicVolume)
                     Toggle("Muted in a game", isOn: $settings.musicMuted)
                         .onChange(of: settings.musicMuted) { _, _ in link.updateMusic() }
                     if !link.liveGame && link.musicReady {
@@ -416,7 +418,7 @@ struct SettingsView: View {
             } header: {
                 Text("Sound")
             } footer: {
-                Text("Sound effects: the game's own watch sounds as you turn the pages, touch their buttons, change a setting and press Bond's watch. Pause music: GoldenEye's watch theme on this watch while the game's watch is up; the speaker in Bond's Watch's bottom right corner mutes it. Outside a game the same speaker plays and stops it. Your game renders both from its ROM the first time (the theme takes a minute or so) and sends them once.")
+                Text("Sound effects: the game's own watch sounds as you turn the pages, touch their buttons, change a setting and press Bond's watch. Pause music: GoldenEye's watch theme on this watch while the game's watch is up; the speaker in Bond's Watch's bottom right corner mutes it. Outside a game the same speaker plays and stops it. The volumes set each against the other; the watch's own volume sits over both. Your game renders both from its ROM the first time (the theme takes a minute or so) and sends them once.")
             }
             Section {
                 Toggle("Demo data", isOn: $settings.demoData)
@@ -432,6 +434,14 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Settings")
+    }
+
+    /// a level in tenths: the crown or - / + moves it, and the percent shows where it is
+    private func volumeRow(_ title: String, _ value: Binding<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(title) \(Int((value.wrappedValue * 100).rounded()))%").font(.footnote)
+            Slider(value: value, in: 0.1...1, step: 0.1) { Text(title) }
+        }
     }
 
     private func slotLink(_ slot: FaceSlot) -> some View {

@@ -620,6 +620,16 @@ final class WatchSettings: ObservableObject {
     @Published var musicMuted: Bool { didSet { Self.store.set(musicMuted, forKey: "musicMuted") } }
     /// the game's watch's sounds as its pages turn and its buttons are touched (WatchSounds)
     @Published var soundEffects: Bool { didSet { Self.store.set(soundEffects, forKey: "soundEffects") } }
+    /// their levels, 0.1-1 in tenths (owner 2026-12-09: the sounds were far too loud);
+    /// heard as the square (soundsGain, musicGain), so each tenth is a like step to the ear
+    @Published var soundsVolume: Double {
+        didSet { Self.store.set(soundsVolume, forKey: "soundsVolume"); WatchSounds.shared.applyVolume() }
+    }
+    @Published var musicVolume: Double {
+        didSet { Self.store.set(musicVolume, forKey: "musicVolume"); WatchMusic.shared.applyVolume() }
+    }
+    var soundsGain: Float { Float(soundsVolume * soundsVolume) }
+    var musicGain: Float { Float(musicVolume * musicVolume) }
     private var chime: AnyCancellable?
     /// the pages' letters: the watch's own, or the game's (GameFonts: the ones it draws now)
     @Published var gameFont: Bool { didSet { Self.store.set(gameFont, forKey: "gameFont") } }
@@ -640,6 +650,8 @@ final class WatchSettings: ObservableObject {
                               "fitPages": true, "tapHit": true, "tapLowHealth": true, "tapKill": true,
                               "tapDeath": true, "demoData": true,
                               "pauseMusic": false, "musicMuted": false, "soundEffects": true, "gameFont": true,
+                              // the sounds at half (a quarter of their old 0.7), the theme as it was
+                              "soundsVolume": 0.5, "musicVolume": 1.0,
                               // owner 2026-12-08: out of the box the game's look (green, its
                               // letters) and the demo, and no workout unless asked for
                               "faceBackground": FaceBackground.gameWatch.rawValue])
@@ -657,6 +669,8 @@ final class WatchSettings: ObservableObject {
         pauseMusic = s.bool(forKey: "pauseMusic")
         musicMuted = s.bool(forKey: "musicMuted")
         soundEffects = s.bool(forKey: "soundEffects")
+        soundsVolume = min(1, max(0.1, s.double(forKey: "soundsVolume")))
+        musicVolume = min(1, max(0.1, s.double(forKey: "musicVolume")))
         gameFont = s.bool(forKey: "gameFont")
         face = s.dictionary(forKey: "face") as? [String: String] ?? [:]
         faceBackground = s.string(forKey: "faceBackground").flatMap(FaceBackground.init(rawValue:)) ?? .gameWatch

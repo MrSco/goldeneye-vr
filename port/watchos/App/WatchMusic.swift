@@ -77,7 +77,12 @@ final class WatchMusic: ObservableObject {
         self.engine = engine
         self.player = player
         playing = true
-        ramp(engine, from: 0, to: 1, steps: 5) {}   // in without a click
+        ramp(engine, from: 0, to: WatchSettings.shared.musicGain, steps: 5) {}   // in without a click
+    }
+
+    /// Music volume moved: the playing theme takes it at once
+    func applyVolume() {
+        if playing, let engine { engine.mainMixerNode.outputVolume = WatchSettings.shared.musicGain }
     }
 
     /// an engine fading out, and what ends it

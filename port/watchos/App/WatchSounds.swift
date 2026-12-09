@@ -98,11 +98,16 @@ final class WatchSounds {
             engine.attach(player)
             engine.connect(player, to: engine.mainMixerNode, format: format)
         }
-        engine.mainMixerNode.outputVolume = 0.7
+        engine.mainMixerNode.outputVolume = WatchSettings.shared.soundsGain
         do { try engine.start() } catch { return false }
         self.engine = engine
         self.players = players
         return true
+    }
+
+    /// Effects volume moved: the running engine takes it (the setting's chime is heard at it)
+    func applyVolume() {
+        engine?.mainMixerNode.outputVolume = WatchSettings.shared.soundsGain
     }
 
     private func stop() {
