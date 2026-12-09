@@ -10,7 +10,8 @@ checkGamePaused holds the world still). Copy B then joins as a spectator (the ge
 (Resume) and shoots its flat Diorama:
 
   - B watches, from the Diorama;
-  - the shot is not a black void: the level is drawn round the dead host.
+  - the shot is not a black void: the level is drawn round the dead host;
+  - in Your House, the level is drawn round the house that stands in it, not the house alone.
 
 Needs a PC build and the ROM, found as test_split_playtest.py finds them.
 """
@@ -133,6 +134,12 @@ def main():
         # the Diorama frames the level small on black (Your House alone: ~2% lit); the void was 0%
         check(f'{where}: the stopped world is drawn, not a black void', share is not None and share > 0.01,
               ('no shot' if share is None else f'{share:.1%} of the middle lit') + (f'; {fade[-1]}' if fade else ''))
+        if house:
+            # the house stands in the level (step 10): the table draws the level's floor round it
+            # (owner 2026-12-09: "should it frame it like it actual sits... in the map level
+            # geometry?"); the house alone on black was 2% to 6% lit, the level round it ~45%
+            check('Your House: the level is drawn round the house, not the house alone',
+                  share is not None and share > 0.2, 'no shot' if share is None else f'{share:.1%} of the middle lit')
     if failed:
         print('FAIL: ' + ', '.join(failed) + f' (logs and shots in {temp})')
         return 1

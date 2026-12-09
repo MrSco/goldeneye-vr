@@ -6572,14 +6572,17 @@ next_portal:
 
 
 #ifdef GEVR
-/* A Your House round's Diorama (a spectator's table): the house alone, not the theme level its
- * rooms were added beside (owner 2026-12-08: "it shows the facility map next to the model of my
- * house"). Its stage, its framing and the rooms it draws. */
+/* A Your House round's Diorama (a spectator's table). A house beside the theme level is drawn
+ * alone, not the level its rooms were added next to (owner 2026-12-08: "it shows the facility
+ * map next to the model of my house"). A house standing in the level (step 10) is drawn in it,
+ * the level round it too (owner 2026-12-09: "should it frame it like it actual sits... in the
+ * map level geometry?"). Its stage (gevrHouseStageBoundsXZ) and the rooms it draws. */
 extern int gevrHouseLevelUsed(void);
+extern int gevrHouseLevelInLevel(void);
 extern int gevrHouseLevelIsRoom(int room);
 int gevrDioramaRoomShown(s32 room)
 {
-    return !gevrHouseLevelUsed() || gevrHouseLevelIsRoom(room);
+    return !gevrHouseLevelUsed() || gevrHouseLevelInLevel() || gevrHouseLevelIsRoom(room);
 }
 
 int bgGetStageBoundsXZ(float *minX, float *maxX, float *minZ, float *maxZ)

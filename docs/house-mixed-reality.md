@@ -1342,6 +1342,14 @@ Part 3 as built (2026-12-09): the house now stands at its spot, so the slice's t
 - **Drawn where they stand.** The level's rooms round the house are marked drawn (`bg.c`), so
   guards and objects there draw, and the house's surfaces hide them except through its ways out.
   Those rooms' walls and floors still draw only through the ways out.
+- **The Diorama** (a spectator's table, 2026-12-09; the owner: "should it frame it like it actual
+  sits... in the map level geometry?"). The table draws the level's rooms round the house as well
+  as the house (`bg.c` gevrDioramaRoomShown). Its stage is the house's floor plan and the level's
+  pads round it that guards come out of, the same pads Horde spawns on (`gevr_house_setup.c`
+  houseLevelWayIn, gevrHouseStageBoundsXZ). On Facility, the fixture house is about 10 x 5 m and
+  the stage 24 x 26 m. A house that stands beside the level (no spot) is still framed alone.
+  `test_house_net_start` c and `test_horde_defeat_spectator` (Your House lit about 45%; the house
+  alone on black was 2%) cover it.
 - **Tests.**
   - `house_cut_native` runs at scales 1, 1.2065 and 0.4757, on 5 m and 2 m quads and on 70 cm
     triangles. It checks:

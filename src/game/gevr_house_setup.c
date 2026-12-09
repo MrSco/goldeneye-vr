@@ -45,6 +45,31 @@ static struct {
     s32 fromPad;    /* "in": the level pad he starts on, else -1 (house pad `from`) */
 } s_walk;
 
+#define HOUSE_LEVEL_SPAWN_DY 300.0f   /* world cm: a level pad guards come out of, at the house's ground within this */
+
+/* The house in the level (step 10 part 3): the level pad of waypoint w when guards come out of
+ * it, else NULL. A waypoint pad of the level's (not one gone under the house), in the rooms
+ * round the house's spot, at its ground and outside the cut. */
+static PadRecord *houseLevelWayIn(s32 w, const GevrHouseSpot *spot, f32 ground)
+{
+    const s32 p = g_CurrentSetup.pathwaypoints[w].padID;
+    PadRecord *pad;
+    s32 r;
+    if (p < 0 || p >= s_firstPad) return NULL;   /* gone under the house (houseJoinLevel) */
+    pad = &g_CurrentSetup.pads[p];
+    if (!pad->stan || fabsf(pad->pos.y - ground) > HOUSE_LEVEL_SPAWN_DY) return NULL;
+    if (gevrHouseLevelCutInside(pad->pos.x, pad->pos.y, pad->pos.z)) return NULL;
+    for (r = 0; r < spot->roomCount; r++)
+        if (pad->stan->room == spot->rooms[r]) return pad;
+    return NULL;
+}
+
+/* the house's ground in world cm: its lowest floor where it stands */
+static f32 houseGround(const GevrHouseStanPlace *pl)
+{
+    return pl ? pl->origin[1] + gevrHousePlaceCm(pl) * gevrHouseLevelFloorY(0) : 0.0f;
+}
+
 static void *houseAlloc(size_t size)
 {
     void *p = mempAllocBytesInBank((u32)((size + 15) & ~(size_t)15), MEMPOOL_STAGE);
@@ -560,15 +585,29 @@ void gevrHouseMarkAt(const f32 pos[3], const f32 normal[3], f32 w, f32 h, s32 ki
                      p[0], p[1], p[2], s_decals.d[slot].n[0], s_decals.d[slot].n[1], s_decals.d[slot].n[2]);
 }
 
-/* the house's floor plan in world cm, for a Diorama table that frames the house alone
- * (bg.c bgGetStageBoundsXZ): its rooms are stan only, with no BG bounds of their own */
+/* A Your House round's Diorama stage in world cm (bg.c bgGetStageBoundsXZ): the house's floor
+ * plan (its rooms are stan only, with no BG bounds of their own) and, when it stands in the level
+ * (step 10), the level's pads round it that guards come out of, so the table shows them come in
+ * (owner 2026-12-09: "should it frame it like it actual sits... in the map level geometry?").
+ * A house beside the level is framed alone. */
 s32 gevrHouseStageBoundsXZ(f32 *minX, f32 *maxX, f32 *minZ, f32 *maxZ)
 {
     const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
     const GevrHouse *h = gevrHouseLevelHouse();
+    const GevrHouseSpot *spot = gevrHouseLevelSpot();
     f32 lo[2] = { 1e30f, 1e30f }, hi[2] = { -1e30f, -1e30f };
-    s32 r, k;
+    s32 r, k, ways = 0;
     if (!pl || !h) return 0;
+    if (gevrHouseLevelInLevel() && spot && g_CurrentSetup.pathwaypoints)
+        for (k = 0; k < s_firstWay; k++) {
+            const PadRecord *pad = houseLevelWayIn(k, spot, houseGround(pl));
+            if (!pad) continue;
+            if (pad->pos.x < lo[0]) lo[0] = pad->pos.x;
+            if (pad->pos.x > hi[0]) hi[0] = pad->pos.x;
+            if (pad->pos.z < lo[1]) lo[1] = pad->pos.z;
+            if (pad->pos.z > hi[1]) hi[1] = pad->pos.z;
+            ways++;
+        }
     for (r = 0; r < h->roomCount; r++)
         for (k = 0; k < h->rooms[r].polyCount; k++) {
             const float p[3] = { h->rooms[r].poly[k][0], h->rooms[r].floorY, h->rooms[r].poly[k][1] };
@@ -580,6 +619,12 @@ s32 gevrHouseStageBoundsXZ(f32 *minX, f32 *maxX, f32 *minZ, f32 *maxZ)
             if (w[2] > hi[1]) hi[1] = w[2];
         }
     if (!(hi[0] - lo[0] >= 100.0f) || !(hi[1] - lo[1] >= 100.0f)) return 0;
+    {
+        static s32 s_logged = -1;
+        if (ways != s_logged)
+            sysLogPrintf(LOG_NOTE, "house: the Diorama's stage, the house and %d of the level's pads round it", ways);
+        s_logged = ways;
+    }
     if (minX) *minX = lo[0];
     if (maxX) *maxX = hi[0];
     if (minZ) *minZ = lo[1];
@@ -1624,7 +1669,6 @@ s32 gevrHouseHeadWorld(f32 out[3])
     return 1;
 }
 
-#define HOUSE_LEVEL_SPAWN_DY 300.0f   /* world cm: a level pad guards come out of, at the house's ground within this */
 #define HOUSE_WALK_IN_FAR 2500.0f     /* world cm: GEVR_HOUSE_WALK=in starts at most this far from its target */
 
 s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpawn, s32 *spawnCount,
@@ -1789,8 +1833,7 @@ s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpaw
      * nothing keep their own. */
     if (gevrHouseLevelInLevel()) {
         const GevrHouseSpot *spot = gevrHouseLevelSpot();
-        const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
-        const f32 ground = pl ? pl->origin[1] + gevrHousePlaceCm(pl) * gevrHouseLevelFloorY(0) : 0.0f;
+        const f32 ground = houseGround(gevrHouseLevelPlace());
         s32 kept = 0, level = 0, w;
         for (i = 0; i < spawns; i++) {
             const GevrHousePad *way = &hp->pads[spawnPads[i] - s_firstPad];
@@ -1799,16 +1842,8 @@ s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpaw
         }
         spawns = kept;
         for (w = 0; spot && g_CurrentSetup.pathwaypoints && w < s_firstWay && spawns < maxSpawn; w++) {
-            const s32 p = g_CurrentSetup.pathwaypoints[w].padID;
-            PadRecord *pad;
-            s32 r, near = 0;
-            if (p < 0 || p >= s_firstPad) continue;   /* gone under the house (houseJoinLevel) */
-            pad = &g_CurrentSetup.pads[p];
-            if (!pad->stan || fabsf(pad->pos.y - ground) > HOUSE_LEVEL_SPAWN_DY) continue;
-            if (gevrHouseLevelCutInside(pad->pos.x, pad->pos.y, pad->pos.z)) continue;
-            for (r = 0; r < spot->roomCount && !near; r++) near = pad->stan->room == spot->rooms[r];
-            if (!near) continue;
-            spawnPads[spawns++] = p;
+            if (!houseLevelWayIn(w, spot, ground)) continue;
+            spawnPads[spawns++] = g_CurrentSetup.pathwaypoints[w].padID;
             level++;
         }
         sysLogPrintf(LOG_NOTE, "house: in the level: %d of the level's pads round it are ways in, %d of its own", level, spawns - level);
@@ -1979,7 +2014,7 @@ void gevrHouseTestTick(s32 ticks)
          * farthest from the target with a way over the pads to it */
         const GevrHousePads *hp = gevrHouseLevelPads();
         const GevrHouseSpot *spot = gevrHouseLevelSpot();
-        const f32 ground = pl ? pl->origin[1] + gevrHousePlaceCm(pl) * gevrHouseLevelFloorY(0) : 0.0f;
+        const f32 ground = houseGround(pl);
         waypoint *route[MAX_CHRWAYPOINTS];
         f32 best = -1.0f;
         s32 i, w, doors = 0;
@@ -2001,22 +2036,16 @@ void gevrHouseTestTick(s32 ticks)
         for (i = 0; i < hp->count; i++) doors += hp->pads[i].kind == GEVR_PAD_ENTRANCE && gevrHouseLevelDoorJoined(hp->pads[i].opening);
         best = -1.0f;
         for (w = 0; to >= 0 && spot && g_CurrentSetup.pathwaypoints && w < s_firstWay; w++) {
-            const s32 p = g_CurrentSetup.pathwaypoints[w].padID;
             const coord3d *t = &g_CurrentSetup.pads[s_firstPad + to].pos;
-            PadRecord *pad;
+            const PadRecord *pad = houseLevelWayIn(w, spot, ground);
             f32 dd;
-            s32 r, near = 0;
-            if (p < 0 || p >= s_firstPad) continue;
-            pad = &g_CurrentSetup.pads[p];
-            if (!pad->stan || fabsf(pad->pos.y - ground) > HOUSE_LEVEL_SPAWN_DY) continue;
-            if (gevrHouseLevelCutInside(pad->pos.x, pad->pos.y, pad->pos.z)) continue;
-            for (r = 0; r < spot->roomCount && !near; r++) near = pad->stan->room == spot->rooms[r];
+            if (!pad) continue;
             dd = (pad->pos.x - t->x) * (pad->pos.x - t->x) + (pad->pos.z - t->z) * (pad->pos.z - t->z);
-            if (!near || dd <= best || dd > HOUSE_WALK_IN_FAR * HOUSE_WALK_IN_FAR) continue;
+            if (dd <= best || dd > HOUSE_WALK_IN_FAR * HOUSE_WALK_IN_FAR) continue;
             if (waypointFindRoute(&g_CurrentSetup.pathwaypoints[w], &g_CurrentSetup.pathwaypoints[s_firstWay + to], route,
                                   MAX_CHRWAYPOINTS) < 2) continue;
             best = dd;
-            s_walk.fromPad = p;
+            s_walk.fromPad = g_CurrentSetup.pathwaypoints[w].padID;
         }
         sysLogPrintf(LOG_NOTE, "house walk: in from level pad %d (room %d) to house pad %d (room %d), %.1f m apart, %d doors out join the level",
                      s_walk.fromPad, s_walk.fromPad >= 0 ? g_CurrentSetup.pads[s_walk.fromPad].stan->room : -1, to,

@@ -15,7 +15,8 @@ headset standing there picks it). The run stays in its setup break. Checked:
   a. the host starts in that room, not on a copy's own pick;
   b. a player in the lobby (loading with the round, before the host's start is out) takes the
      host's start pad once it comes, and its Bond goes there;
-  c. a spectator joining the run under way loads with the host's start;
+  c. a spectator joining the run under way loads with the host's start, and its Diorama table
+     frames the house in the level with the level's pads round it that guards come out of;
   d. its READY in the break makes it a player at once, and its WATCH a watcher again, its READY
      a player again, each by the pause window's Player tab rows (owner 2026-12-08: in Horde the
      tab had no WATCH NEXT ROUND or READY, and the hooks, which set the slot directly, passed);
@@ -139,20 +140,27 @@ def main():
         check("c. the spectator loads with the host's start",
               bool(ls) and int(ls[-1]) == host_pad and "house: the host's start is in house room" in llog,
               f'its start {ls[-1:]}, host {host_pad}')
-        # c. its table (the Diorama's whole arena) frames the house alone, not Facility beside it
-        # (owner 2026-12-08: "it shows the facility map next to the model of my house"); the
-        # fixture house is 8 x 4 m, Facility tens of metres
+        # c. its table (the Diorama's whole arena) frames the house where it stands in the level
+        # (step 10) and the level's pads round it that guards come out of, not the house alone
+        # (owner 2026-12-09: "should it frame it like it actual sits... in the map level
+        # geometry?") nor the whole of Facility (owner 2026-12-08: "it shows the facility map next
+        # to the model of my house"); the fixture house is 8 x 4 m, Facility over 100 m
         wait(lambda: 'diorama: the stage' in late.log(), 30, all3)
         llog = late.log()
         stage = re.findall(r'diorama: the stage, x (-?\d+)\.\.(-?\d+) z (-?\d+)\.\.(-?\d+)', llog)
         placed = re.search(r'house: \d+ tiles on \d+ floors added to the stan at (-?\d+) (-?\d+) (-?\d+) cm', llog)
+        ways = re.findall(r"house: in the level: (\d+) of the level's pads round it are ways in", llog)
+        staged = re.findall(r"house: the Diorama's stage, the house and (\d+) of the level's pads round it", llog)
         framed = False
         if stage and placed:
             x0, x1, z0, z1 = map(int, stage[-1])
             ox, oz = int(placed.group(1)), int(placed.group(3))
-            framed = x1 - x0 <= 1500 and z1 - z0 <= 1500 and x0 - 100 <= ox <= x1 + 100 and z0 - 100 <= oz <= z1 + 100
-        check("c. the spectator's table frames the house alone", framed,
-              f'stage {stage[-1:]}, house at {placed.group(1, 3) if placed else None}')
+            framed = (max(x1 - x0, z1 - z0) > 1500 and x1 - x0 <= 5000 and z1 - z0 <= 5000
+                      and x0 - 100 <= ox <= x1 + 100 and z0 - 100 <= oz <= z1 + 100)
+        check("c. the spectator's table frames the house and the level's ways in round it",
+              framed and bool(ways) and bool(staged) and int(ways[-1]) > 0 and staged[-1] == ways[-1],
+              f'stage {stage[-1:]}, house at {placed.group(1, 3) if placed else None}, '
+              f'{ways[-1:]} level ways in, {staged[-1:]} framed')
         # d. READY plays, WATCH watches, READY plays again (the setup break: at once)
         time.sleep(3)
         late.net('play')
