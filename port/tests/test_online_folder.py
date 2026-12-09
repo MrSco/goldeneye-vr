@@ -159,7 +159,7 @@ DOWN = [f'{20700 + 300 * k} pad dpdown 100' for k in range(7)]
 ADDRESS = TO_FOLDER + DOWN + ['23000 pad dpdown 100', '23800 pad a 100', '25000 pad a 100', '26000 text 127.0.0.1',
                               '26500 key Return 100', '40000 quit']
 # LAN Games: the first game is under the Hide Button Reload row (a flat game's one filter row)
-LAN = TO_FOLDER + DOWN + ['23800 pad a 100', '30000 shot lan', '30300 pad dpdown 100', '30800 pad a 100', '42000 quit']
+LAN = TO_FOLDER + DOWN + ['23800 pad a 100', '30000 shot lan', '30300 pad dpdown 100', '30800 pad a 100', '31600 pad a 100', '42000 quit']
 JOINED = 'net: Connected! Assigned local slot'
 # Quick Play (the main sheet's first row) and B at once: Cancel; a code's Return, then B
 # twice (the code's sheet, then Cancel on the main one)

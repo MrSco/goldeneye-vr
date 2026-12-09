@@ -914,7 +914,12 @@ and options live in the game's menus. One release at the end.
      the keyboard and mouse (Click, E, Enter, F and R-Click, the arrows), touch
      (Tap, PREVIOUS, START), a headset's controllers (A, B, Menu). The
      keyboard's Enter is START (input.c binds Return to it), so Open Games
-     says "Click: Join  Enter: Watch" there. The folder's lines use it
+     says "Click: Play or watch  Enter: Watch" there. A or a click on a game
+     one may both play and watch opens **Play or Watch** (Play, Watch), and
+     joins nothing until one is chosen (owner, 2026-12-08: a PC's click had
+     joined a Horde round as a player, "It should let me join as a spectator
+     or as a player"; `gevr_online.c` ONLINE_JOINAS, test_mpfolder_restored
+     2c); a watch-only game is watched at once, as before. The folder's lines use it
      (Practice, Hosting, Open Games, LAN Games, More, Favorites), the watch
      pages' legends too (`mpmenu.c` gevrWatchKeys: the headset's words as
      written, a pad's d-pad and stick, W/S and the arrows). FACE and the photo

@@ -12,6 +12,9 @@ games and is refused their join):
   2b. Play and watch are the host's two rules apart: a VR-only, hand-reload-only game whose host
      takes watchers is listed to a flat player who reloads with the button, and watched; a
      VR-only game whose host turns watchers away (allowSpectators false) is not offered.
+  2c. Play or Watch (owner, 2026-12-08: "It should let me join as a spectator or as a player"):
+     A on a game one can both play and watch asks which, and joins nothing yet; Watch below it
+     watches. Test 1's join goes through the same page's Play.
   3. FACE's Character row: Player 2 chosen, Character stepped: Guest2Chr saved (the
      launcher's guest table's), the seat's config handed on for their join.
   5. Host a Game's Favorites page (the launcher's): each map, then each weapon set, A marks
@@ -128,13 +131,14 @@ def start(lobbies):
 def filters(build, rom, folder, lobby):
     """1. Hide Button Reload: saved On, the button game hidden; the row turns it Off, A joins it"""
     start([game('BUTTON01', buttonPlayers=2)])
-    lines = TO_LIST + ['25000 pad dpdown 100', '26000 pad a 100', '27500 pad dpdown 100', '28500 pad a 100', '32000 quit']
+    lines = TO_LIST + ['25000 pad dpdown 100', '26000 pad a 100', '27500 pad dpdown 100', '28500 pad a 100', '29300 pad a 100', '32000 quit']
     code, log = run(build, rom, folder, script(lines), {'goldeneye-vr.ini': '[VR]\nFrameRate=60\nMpHideButton=1\n'},
                     env_extra=lobby)
     vr = own(folder, 'vr_debug.txt')
     assert 'online: hide games with button reload off' in vr, f'the row did not turn it off (exit {code})'
     assert re.search(r'^MpHideButton=0$', own(folder, 'goldeneye-vr.ini'), re.M), 'MpHideButton=0 not saved'
     assert 'POST /v1/lobbies/BUTTON01/joins' in FakeLobby.seen, f'the shown game was not joined: {FakeLobby.seen}'
+    assert 'online: play or watch BUTTON01' in vr and 'online: join BUTTON01' in log, 'not joined by the Play or Watch page'
     # the VR player's other box, and LAN Games' rows (a flat PC has neither the VR row nor a LAN game here)
     source = (ROOT / 'src/game/gevr_online.c').read_text(encoding='utf-8')
     rows = source[source.index('static void onlineFilterRows'):]
@@ -158,6 +162,23 @@ def watch_vr_only(build, rom, folder, lobby):
     body = FakeLobby.bodies.get('/v1/lobbies/VRONLY01/joins')
     assert body is not None and not FakeLobby.flat(body.get('inputClass')), f'the watch join sent a flat class: {body}'
     return 'listed to a flat player, A watches it, the service lets the watcher in'
+
+
+def play_or_watch(build, rom, folder, lobby):
+    """2c. A on a game to play or watch: asked which, nothing joined; Watch watches it"""
+    start([game('CHOOSE01')])
+    lines = TO_LIST + ['25000 pad dpdown 100', '25500 pad dpdown 100', '26500 pad a 100', '28000 shot asked',
+                       '29000 pad dpdown 100', '30000 pad a 100', '34000 quit']
+    asked_only = TO_LIST + ['25000 pad dpdown 100', '25500 pad dpdown 100', '26500 pad a 100', '31000 quit']
+    code, log = run(build, rom, folder / 'asked', script(asked_only), env_extra=lobby)
+    vr = own(folder / 'asked', 'vr_debug.txt')
+    assert 'online: play or watch CHOOSE01' in vr, f'A did not ask Play or Watch (exit {code})'
+    assert 'POST /v1/lobbies/CHOOSE01/joins' not in FakeLobby.seen, f'A joined before Play or Watch: {FakeLobby.seen}'
+    FakeLobby.seen.clear()
+    code, log = run(build, rom, folder / 'watched', script(lines), env_extra=lobby)
+    assert 'online: watch CHOOSE01' in log and 'online: join CHOOSE01' not in log, f'Watch did not watch (exit {code})'
+    assert 'POST /v1/lobbies/CHOOSE01/joins' in FakeLobby.seen, f'no watch join asked: {FakeLobby.seen}'
+    return 'A asks Play or Watch and joins nothing; Watch watches the game'
 
 
 def watch_rules(build, rom, folder, lobby):
@@ -293,6 +314,7 @@ def main():
         check('1', filters, build, rom, temp / 'filters', lobby)
         check('2', watch_vr_only, build, rom, temp / 'vronly', lobby)
         check('2b', watch_rules, build, rom, temp / 'watchrules', lobby)
+        check('2c', play_or_watch, build, rom, temp / 'playorwatch', lobby)
         check('3', guest_character, build, rom, temp / 'guestchr')
         check('5', favorites, build, rom, temp / 'favorites')
         check('6', long_address, build, rom, temp / 'address')

@@ -122,7 +122,7 @@ extern unsigned VrMpFavSets;             /* the favorite weapon sets, a bit each
 enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_LAN, ONLINE_ADDRESS,
        ONLINE_PICK, ONLINE_COOP, ONLINE_NAMES, ONLINE_HOSTING, ONLINE_PLAYERS, ONLINE_PRACTICE, ONLINE_CHEATS,
        ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_PHOTO, ONLINE_FAVORITES, ONLINE_FACES, ONLINE_WEAPONS,
-       ONLINE_HOSTCHEATS, ONLINE_BOTS, ONLINE_EDITBOT, ONLINE_CHOICES, ONLINE_LEVELS, ONLINE_SHEETS };
+       ONLINE_HOSTCHEATS, ONLINE_BOTS, ONLINE_EDITBOT, ONLINE_CHOICES, ONLINE_LEVELS, ONLINE_JOINAS, ONLINE_SHEETS };
 enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST, TYPE_FACE };
 #define ONLINE_ROWS 24
 #define ONLINE_ADDRESS_MAX 128   /* a server's address, 127 characters (the launcher's Custom server box) */
@@ -156,6 +156,7 @@ enum {
     ROW_BOT_FACE,   /* BOTS' All looks: every bot in a saved face */
     ROW_BOT_ALLPERS, ROW_EDIT_LOOK, ROW_EDIT_PERS,   /* BOTS' All personalities; EDIT BOT's two */
     ROW_PRACTICE_MODE, ROW_HORDE_LEVEL, ROW_HORDE_WAVE, ROW_HORDE_HOUSE,   /* Practice's Mode; solo Horde's rows */
+    ROW_JOINAS_PLAY, ROW_JOINAS_WATCH,   /* a listed game chosen: play in it or watch it (ONLINE_JOINAS) */
     ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
     ROW_HOSTOPT = 1600,  /* + a CFG_* choice on the Host Options page (net_core.c netHostStep) */
     ROW_CHEAT = 1700,    /* + a NET_PRACTICE_CHEATS bit's index (s_cheats) */
@@ -831,6 +832,36 @@ static void onlineGameValue(char *out, s32 size, const GevrOnlineGame *g)
         snprintf(out, size, "%s%d/%d %s", watch, g->players, g->maxPlayers, g->where);
 }
 
+/* A listed game chosen (A or a click) asks Play or Watch (owner, 2026-12-08, a PC joining a
+ * Horde round: "It should let me join as a spectator or as a player"; the click had joined
+ * it, and Watch was only Enter on the info line). The game is kept by its code (a LAN game
+ * by its name) and found again in the list, which refreshes under the page. */
+static char s_joinAsCode[16];
+static char s_joinAsName[48];
+static s32 s_joinAsLan;
+
+static s32 onlineJoinAsFind(GevrOnlineGame *g)
+{
+    const s32 count = s_joinAsLan ? gevrOnlineLanCount() : gevrOnlineGameCount();
+    s32 i;
+
+    for (i = 0; i < count; i++)
+    {
+        if (!(s_joinAsLan ? gevrOnlineLanGet(i, g) : gevrOnlineGameGet(i, g))) continue;
+        if (s_joinAsCode[0] ? strcmp(g->code, s_joinAsCode) == 0 : strcmp(g->name, s_joinAsName) == 0) return i;
+    }
+    return -1;
+}
+
+static void onlineJoinAsOpen(const GevrOnlineGame *g, s32 lan)
+{
+    snprintf(s_joinAsCode, sizeof(s_joinAsCode), "%s", g->code);
+    snprintf(s_joinAsName, sizeof(s_joinAsName), "%s", g->name);
+    s_joinAsLan = lan;
+    onlineOpenSheet(ONLINE_JOINAS);
+    vr_log("online: play or watch %s", g->code[0] ? g->code : g->name);
+}
+
 static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info, s32 infosize)
 {
     const s32 joining = gevrOnlineJoining();
@@ -1229,7 +1260,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             if (msg[0]) snprintf(info, infosize, "%s", msg);
             else if (gevrOnlineListLoading()) snprintf(info, infosize, "Looking for games...");
             else if (games == 0) snprintf(info, infosize, "No open games. Host one, or Quick Play.");
-            else snprintf(info, infosize, "%s", gevrHint("{A}: Join  {START}: Watch"));
+            else snprintf(info, infosize, "%s", gevrHint("{A}: Play or watch  {START}: Watch"));
             break;
         }
         case ONLINE_CODE:
@@ -1240,6 +1271,18 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             if (joining) add(rows, &n, ROW_CANCEL, "Cancel", NULL, 0, 0);
             snprintf(info, infosize, "%s", msg[0] ? msg : "The code the host's pause menu shows.");
             break;
+        case ONLINE_JOINAS:
+        {
+            GevrOnlineGame g;
+            const s32 at = onlineJoinAsFind(&g);
+
+            add(rows, &n, ROW_JOINAS_PLAY, "Play", NULL, joining || at < 0 || !g.canJoin, 0);
+            add(rows, &n, ROW_JOINAS_WATCH, "Watch", NULL, joining || at < 0 || !g.canWatch, 0);
+            if (msg[0]) snprintf(info, infosize, "%s", msg);
+            else if (at < 0) snprintf(info, infosize, "%s", "That game has gone.");
+            else snprintf(info, infosize, "%s", "Play: a place in the game. Watch: see it all, play later.");
+            break;
+        }
         case ONLINE_LAN:
         {
             const s32 games = gevrOnlineLanCount();
@@ -1259,7 +1302,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             *start = "WATCH";
             if (msg[0]) snprintf(info, infosize, "%s", msg);
             else if (games == 0) snprintf(info, infosize, "Looking for games on your network...");
-            else snprintf(info, infosize, "%s", gevrHint("{A}: Join  {START}: Watch"));
+            else snprintf(info, infosize, "%s", gevrHint("{A}: Play or watch  {START}: Watch"));
             break;
         }
         case ONLINE_ADDRESS:
@@ -1794,6 +1837,23 @@ static void onlineChoose(const OnlineRow *r)
             s_pointerRow = -1;
             vr_log("online: page %d of %d", (int)s_page[s_sheet] + 1, (int)s_pages[s_sheet]);
             break;
+        case ROW_JOINAS_PLAY:
+        case ROW_JOINAS_WATCH:
+        {
+            GevrOnlineGame g;
+            const s32 at = onlineJoinAsFind(&g);
+            const s32 watch = r->id == ROW_JOINAS_WATCH;
+
+            if (gevrOnlineJoining()) onlineJoinBusy(watch ? "watch" : "join");
+            else if (at < 0 || !(watch ? g.canWatch : g.canJoin)) mpwatchPlayBeep();
+            else
+            {
+                s_sheet = s_back[ONLINE_JOINAS];   /* the list says how the join goes, B cancels it there */
+                if (s_joinAsLan) gevrOnlineLanJoin(at, watch);
+                else gevrOnlineJoinGame(at, watch);
+            }
+            break;
+        }
         case ROW_JOIN:
         case ROW_WATCH:
             gevrOnlineJoinCode(s_code, r->id == ROW_WATCH);
@@ -1823,6 +1883,7 @@ static void onlineChoose(const OnlineRow *r)
 
                 if (gevrOnlineJoining()) onlineJoinBusy("join");   /* one join at a time */
                 else if (!gevrOnlineGameGet(r->id, &g)) mpwatchPlayBeep();
+                else if (g.canJoin && g.canWatch && g.otherCampaign < 0) onlineJoinAsOpen(&g, 0);
                 else if (g.canJoin) gevrOnlineJoinGame(r->id, 0);
                 else if (g.watchOnly && g.canWatch) gevrOnlineJoinGame(r->id, 1);   /* VR players only: watched */
                 else mpwatchPlayBeep();
@@ -1848,6 +1909,7 @@ static void onlineChoose(const OnlineRow *r)
 
                 if (gevrOnlineJoining()) onlineJoinBusy("join");
                 else if (!gevrOnlineLanGet(r->id - ROW_LANGAME, &g)) mpwatchPlayBeep();
+                else if (g.canJoin && g.canWatch && g.otherCampaign < 0) onlineJoinAsOpen(&g, 1);
                 else if (g.canJoin) gevrOnlineLanJoin(r->id - ROW_LANGAME, 0);
                 else if (g.watchOnly && g.canWatch) gevrOnlineLanJoin(r->id - ROW_LANGAME, 1);
                 else mpwatchPlayBeep();
@@ -2411,7 +2473,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
                                                        "LAN Games", "Join by Address", NULL, "Coop Campaign", "Names",
                                                        "Hosting", "Players", "Practice", "Cheats", "Face", "Head", "Outfit",
                                                        NULL, "Favorites", "Faces", "Weapons", "Cheats", "Bots", "Edit Bot",
-                                                       "Horde", NULL, NULL };
+                                                       NULL, NULL, "Play or Watch" };   /* CHOICES has its row's */
     char heading[48];
     OnlineRow rows[ONLINE_ROWS];
     FrontOptionRow shown[ONLINE_ROWS];
@@ -2481,7 +2543,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
                                                                : "Another campaign's: add its ROM in Options > Mods");
             else if (g.watchOnly) snprintf(info, sizeof(info), "%s. %s", onlineWatchOnlyWhy(g.watchOnly), gevrHint("{A} or {START}: Watch"));
             else snprintf(info, sizeof(info), "%s%s%s%s%s  %s", g.weapons, g.weapons[0] ? ". " : "",
-                          g.dedicated ? "Server. " : "", g.note, g.note[0] ? "." : "", gevrHint("{A}: Join  {START}: Watch"));
+                          g.dedicated ? "Server. " : "", g.note, g.note[0] ? "." : "", gevrHint("{A}: Play or watch  {START}: Watch"));
         }
     }
     if (cursor < count && rows[cursor].id == ROW_MORE) snprintf(info, sizeof(info), "%s", gevrHint("{A}: the next page."));
@@ -2505,7 +2567,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
             snprintf(info, sizeof(info), "%s. %s", onlineWatchOnlyWhy(g.watchOnly), gevrHint("{A} or {START}: Watch"));
         else if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && (g.note[0] || g.weapons[0]))
             snprintf(info, sizeof(info), "%s%s%s%s  %s", g.weapons, g.weapons[0] && g.note[0] ? ". " : "",
-                     g.note[0] == ',' ? g.note + 2 : g.note, g.weapons[0] || g.note[0] ? "." : "", gevrHint("{A}: Join  {START}: Watch"));
+                     g.note[0] == ',' ? g.note + 2 : g.note, g.weapons[0] || g.note[0] ? "." : "", gevrHint("{A}: Play or watch  {START}: Watch"));
     }
     if (s_sheet == ONLINE_PICK && cursor < count)
     {

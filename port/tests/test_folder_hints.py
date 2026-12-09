@@ -4,7 +4,7 @@ fills {A} {B} {START} {LR} {STICK} for a pad, the keyboard and mouse, touch or a
 
 Played on the hidden PC build: Practice's line ("... {START} plays.") with the pad in hand says
 Start, after a key press Enter, and the pad again Start; Open Games' line under a listed game
-says "A: Join  Start: Watch" with the pad and "Click: Join  Enter: Watch" with the keyboard
+says "A: Play or watch  Start: Watch" with the pad and "Click: Play or watch  Enter: Watch" with the keyboard
 (Enter is the keyboard's START: input.c binds Return to it, and the folder's START tab takes it
 first). The folder logs each new line (gevr_online.c: "folder: info").
 
@@ -60,8 +60,8 @@ def main():
     finally:
         server.shutdown()
     lines = [l for l in infos(log) if 'Watch' in l]
-    check('Open Games: the pad\'s words', any(l.endswith('A: Join  Start: Watch') for l in lines), f'{lines} exit {code}')
-    check('Open Games: the keyboard\'s', any(l.endswith('Click: Join  Enter: Watch') for l in lines), f'{lines}')
+    check('Open Games: the pad\'s words', any(l.endswith('A: Play or watch  Start: Watch') for l in lines), f'{lines} exit {code}')
+    check('Open Games: the keyboard\'s', any(l.endswith('Click: Play or watch  Enter: Watch') for l in lines), f'{lines}')
     print('PASS' if not failed else 'FAIL: ' + ', '.join(failed) + f' (logs in {temp})')
     return 1 if failed else 0
 
