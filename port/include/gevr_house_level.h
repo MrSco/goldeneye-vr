@@ -110,6 +110,22 @@ void *gevrHouseLevelTile(int floor, int tri);
 int  gevrHouseLevelTileIsStub(const void *tile);
 const GevrHousePads *gevrHouseLevelPads(void);
 
+/* Step 10 part 3 (gevr_house_cut.h): the house's tiles stand at its spot in the level, the
+ * level's floor under it is cut away, and its doors out on the lowest floor join the level's
+ * floor outside them. 0 when the house stands beside the level (no spot, the Diorama's figures,
+ * or a cut that did not fit). */
+int  gevrHouseLevelInLevel(void);
+/* world cm (x, y, z) over the house's cells, inside its height band: the level that stood there
+ * is gone (its floor; its pads and things are put out of the way at the setup) */
+int  gevrHouseLevelCutInside(float x, float y, float z);
+/* door out `opening` joins the level's floor (its stub ends on it, linked both ways) */
+int  gevrHouseLevelDoorJoined(int opening);
+/* how many doors out join the level's floor (0 when the house stands beside the level) */
+int  gevrHouseLevelDoorsJoined(void);
+/* a level tile (a stan tile in memory) that was cut: a pad named for it finds its first piece,
+ * which may not be the one it stands on */
+int  gevrHouseLevelTileWasCut(const void *tile);
+
 /* The breaches (gevr_house_breach.h): a Your House round's, all closed at the load. They
  * open in their order, the same on every machine: gevrHouseLevelBreachOpenTo(n) opens up to
  * the first n (the last one it opened, or -1 when none was closed). The revision changes

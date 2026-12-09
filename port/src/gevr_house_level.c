@@ -3,6 +3,7 @@
  */
 #include "gevr_house_level.h"
 #include "gevr_house_breach.h"
+#include "gevr_house_cut.h"
 #include "gevr_house_drop.h"
 #include "gevr_house_pack.h"
 #include "gevr_house_stairs.h"
@@ -33,6 +34,7 @@ static size_t *s_tileOffsets;
 static uint8_t *s_stan;
 static GevrHousePads s_pads;
 static GevrHouseSpot s_spot;   /* where it stands in the level, seen out of it */
+static GevrHouseCut s_cut;     /* the level's floor cut under it, its doors joined (step 10 part 3) */
 /* the breaches (gevr_house_breach.h): openings s_breachFirst.. of s_chosen, s_breachOpen open */
 static int s_breachFirst, s_breachCount, s_breachOpen;
 static unsigned s_breachRevision;
@@ -79,6 +81,7 @@ static void levelForget(void)
     s_tileOffsets = NULL;
     gevrHousePadsFree(&s_pads);
     memset(&s_spot, 0, sizeof(s_spot));
+    gevrHouseCutFree(&s_cut);
     s_stan = NULL;
     s_loaded = 0;
     s_used = 0;
@@ -329,6 +332,33 @@ static void houseSpot(const uint8_t *data, const GevrStanInfo *info)
                  s_spot.strict ? "open" : "the least bad", n, s_spot.roomCount);
 }
 
+/* the cut's doors (gevr_house_cut.h): a joined door's entrance pad goes to its stub's middle,
+ * between the door and the level, on the stub as it is now */
+static void houseDoorsJoined(void)
+{
+    int d, k;
+    sysLogPrintf(LOG_NOTE, "house: in the level, its floor cut out of the level's: %d of %d tiles cut into %d pieces, %d took points, %d x %d cells; %d of %d doors out join it",
+                 s_cut.cutTiles, s_cut.levelTiles, s_cut.pieces, s_cut.grown, s_cut.nx, s_cut.nz, s_cut.doorCount,
+                 s_cut.doorsOut);
+    for (d = 0; d < s_cut.doorCount; d++) {
+        const GevrHouseCutDoor *door = &s_cut.doors[d];
+        for (k = 0; k < s_pads.count; k++) {
+            GevrHousePad *pad = &s_pads.pads[k];
+            int tri;
+            if (pad->kind != GEVR_PAD_ENTRANCE || pad->opening != door->opening || pad->floor != door->floor) continue;
+            tri = gevrHouseTileAt(&s_floors[door->floor], door->pad[0], door->pad[2]);
+            if (tri < 0) break;
+            pad->x = door->pad[0];
+            pad->z = door->pad[2];
+            pad->tri = tri;
+            pad->y = gevrHouseTileY(&s_floors[door->floor], tri, pad->x, pad->z);
+            break;
+        }
+        sysLogPrintf(LOG_NOTE, "house: door %d out %s the level's floor (its stub ends at %d %d .. %d %d)", door->opening,
+                     door->linked ? "joins" : "finds no tile of", door->s0[0], door->s0[2], door->s1[0], door->s1[2]);
+    }
+}
+
 size_t gevrHouseLevelStan(uint8_t *data, size_t size, size_t capacity)
 {
     GevrStanInfo info;
@@ -381,7 +411,23 @@ size_t gevrHouseLevelStan(uint8_t *data, size_t size, size_t capacity)
     houseSpot(data, &info);
     s_tileOffsets = (size_t *)malloc(sizeof(size_t) * (size_t)(total + 1));
     if (!s_tileOffsets) { levelForget(); return size; }
-    grown = gevrHouseStanAppend(data, size, capacity, s_floors, s_floorCount, &s_place, s_tileOffsets);
+    grown = 0;
+    if (s_spot.found) {
+        /* step 10 part 3: at its spot, the level's floor cut under it, its doors out joined */
+        float beside[3];
+        memcpy(beside, s_place.origin, sizeof(beside));
+        memcpy(s_place.origin, s_spot.origin, sizeof(s_place.origin));
+        grown = gevrHouseCutBuild(data, size, capacity, &s_chosen, s_floors, s_floorCount, &s_place, s_spot.ground,
+                                  s_tileOffsets, &s_cut);
+        if (grown) {
+            houseDoorsJoined();
+        } else {
+            sysLogPrintf(LOG_WARNING, "house: the level's floor could not be cut under it; it stands beside the level");
+            memcpy(s_place.origin, beside, sizeof(beside));
+            gevrHouseCutFree(&s_cut);
+        }
+    }
+    if (!grown) grown = gevrHouseStanAppend(data, size, capacity, s_floors, s_floorCount, &s_place, s_tileOffsets);
     if (!grown) {
         sysLogPrintf(LOG_WARNING, "house: %d tiles did not fit the level's stan (%u of %u bytes used); no house",
                      total, (unsigned)size, (unsigned)capacity);
@@ -474,6 +520,33 @@ void *gevrHouseLevelTile(int floor, int tri)
     if (!s_loaded || floor < 0 || floor >= s_floorCount || tri < 0 || tri >= s_floors[floor].count) return NULL;
     for (f = 0; f < floor; f++) base += s_floors[f].count;
     return s_stan + s_tileOffsets[base + tri];
+}
+
+int gevrHouseLevelInLevel(void) { return s_loaded && s_cut.done; }
+int gevrHouseLevelCutInside(float x, float y, float z)
+{
+    return s_loaded && gevrHouseCutInside(&s_cut, s_levelScale, x, y, z);
+}
+int gevrHouseLevelTileWasCut(const void *tile)
+{
+    const uint8_t *t = (const uint8_t *)tile;
+    uint16_t hi;
+    if (!s_loaded || !s_cut.done || !t) return 0;
+    memcpy(&hi, t, 2);
+    return gevrHouseCutWasCut(&s_cut, ((uint32_t)hi << 8) | t[2]);
+}
+int gevrHouseLevelDoorsJoined(void)
+{
+    int d, n = 0;
+    for (d = 0; s_loaded && d < s_cut.doorCount; d++) n += s_cut.doors[d].linked != 0;
+    return n;
+}
+int gevrHouseLevelDoorJoined(int opening)
+{
+    int d;
+    for (d = 0; s_loaded && d < s_cut.doorCount; d++)
+        if (s_cut.doors[d].opening == opening) return s_cut.doors[d].linked;
+    return 0;
 }
 
 int gevrHouseLevelTileIsStub(const void *tile)
