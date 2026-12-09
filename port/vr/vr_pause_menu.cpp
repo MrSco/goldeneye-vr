@@ -184,7 +184,17 @@ int panelFrame() {
 extern "C" void gevrNativePauseRender(void) {
     const bool open=gevrNativePauseOpen()!=0;
     vr_screen_set_overlay(open);
-    if(!open){
+    /* Drawn with the eyes only (vr_end_eye_render): a window shut and opened again while no eye
+     * was drawn (a stage load: Retry, a host's next map) never saw itself close, so it opened
+     * where it was last placed, not in front of the head (owner 2026-12-09, Your House: the
+     * pause after he died came up where he had stood at the start). Unseen for half a second
+     * counts as closed. */
+    static Uint32 shownAt;
+    const Uint32 nowMs=SDL_GetTicks();
+    const bool unseen=wasOpen&&nowMs-shownAt>500;
+    if(unseen&&open)vr_log("pause: open again after %u ms unseen; placed in front of the head",(unsigned)(nowMs-shownAt));
+    if(open)shownAt=nowMs;
+    if(!open||unseen){
         if(wasOpen){
 #ifdef GEVR_FLAT
             gevrKeybindCancelCapture(gevrKeybindLive(), keybindUi);
@@ -192,7 +202,8 @@ extern "C" void gevrNativePauseRender(void) {
 #endif
             vr_screen_set_width_scale(1.0f);gevrTextInputEnd();
         }   /* the game's own screen is 4:3 */
-        wasOpen=false;return;
+        wasOpen=false;
+        if(!open)return;
     }
     /* hold Menu: solo, the panel; online, the match screen on its Settings tab (one screen) */
     const bool hold=gevrPanelIsOpen()!=0;

@@ -318,6 +318,7 @@ static bool g_posesRelocate = false;      // vr_relocate_on_begin: locate again 
 static bool vr_locate_frame_poses(XrTime t, bool outside);
 static XrFrameState g_frameState   = { XR_TYPE_FRAME_STATE };
 static std::array<XrView, 2> g_frameViews = { XrView{XR_TYPE_VIEW}, XrView{XR_TYPE_VIEW} };
+static uint64_t g_viewsLocates, g_viewsLocatedAt;   // locates asked, and the last that knew the head
 // GoldenEye stereo: the views the game's camera was built from, and the views of
 // the eye image actually in the swapchain. The game runs at 60 Hz against a
 // 72+ Hz display and builds its camera a frame or more before the image is
@@ -3520,9 +3521,12 @@ extern "C" void vr_screen_recenter(void)
     const float upx = 2.0f * (q.x * q.y - q.w * q.z);
     const float upy = 1.0f - 2.0f * (q.x * q.x + q.z * q.z);
     const float upz = 2.0f * (q.y * q.z + q.w * q.x);
-    LOGI("screen: placed at (%.2f, %.2f, %.2f), yaw %.0f deg; head at y %.2f, its up (%.2f %.2f %.2f)%s",
+    LOGI("screen: placed at (%.2f, %.2f, %.2f), yaw %.0f deg; head at (%.2f, %.2f, %.2f), its up (%.2f %.2f %.2f), "
+         "located %llu locates ago%s",
          g_screenPose.position.x, g_screenPose.position.y, g_screenPose.position.z,
-         yaw * 180.0f / 3.14159265f, (l.position.y + r.position.y) * 0.5f, upx, upy, upz,
+         yaw * 180.0f / 3.14159265f, (l.position.x + r.position.x) * 0.5f, (l.position.y + r.position.y) * 0.5f,
+         (l.position.z + r.position.z) * 0.5f, upx, upy, upz,
+         (unsigned long long)(g_viewsLocates - g_viewsLocatedAt),
          g_screenProvisional ? "; again once the head is up" : "");
 }
 
@@ -7876,7 +7880,12 @@ extern "C" unsigned vr_early_poses_missed(void)
 static bool vr_locate_frame_poses(XrTime t, bool outside)
 {
     uint64_t timingStart = gevrFrameTimingNow();
-    for (auto& v : g_frameViews) { v.type = XR_TYPE_VIEW; v.next = nullptr; }
+    // Located aside and kept only when the head is known: a locate without a position (the
+    // headset put back on, tracking lost a moment) wrote its blank poses into the views, and
+    // whatever read them next - the screen placed when the pause opens (vr_screen_recenter) -
+    // took the play space's origin for the head (owner 2026-12-09, Your House: the pause after
+    // he died came up where he had stood at the start, not in front of him).
+    std::array<XrView, 2> located = { XrView{XR_TYPE_VIEW}, XrView{XR_TYPE_VIEW} };
 
     XrViewLocateInfo viewLocate{ XR_TYPE_VIEW_LOCATE_INFO };
     viewLocate.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -7885,7 +7894,8 @@ static bool vr_locate_frame_poses(XrTime t, bool outside)
 
     XrViewState viewState{ XR_TYPE_VIEW_STATE };
     uint32_t viewCount = 2;
-    XrResult r = xrLocateViews(g_vrState.session, &viewLocate, &viewState, 2, &viewCount, g_frameViews.data());
+    g_viewsLocates++;
+    XrResult r = xrLocateViews(g_vrState.session, &viewLocate, &viewState, 2, &viewCount, located.data());
     if (XR_FAILED(r) || viewCount < 2) {
         gevrVrLocomotionResetReason(GEVR_LOCO_RESET_TRACKING);
         LOGE("xrLocateViews failed: %d", (int)r);
@@ -7898,6 +7908,8 @@ static bool vr_locate_frame_poses(XrTime t, bool outside)
         LOGE("viewStateFlags missing position/orientation");
         return false;
     }
+    g_frameViews = located;
+    g_viewsLocatedAt = g_viewsLocates;
 
     {
         const float lp[3] = { g_frameViews[0].pose.position.x, g_frameViews[0].pose.position.y, g_frameViews[0].pose.position.z };
