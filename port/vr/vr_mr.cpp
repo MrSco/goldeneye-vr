@@ -165,11 +165,12 @@ struct MrSpecTag {
     char  stats[28];    /* a second, smaller line ("" none) */
     int   style;        /* VR_MR_TAG_* */
     int   team;         /* 0 red, 1 blue, -1 none: the plain panel's edge */
+    float health, armour;   /* 0..1, bars along the foot; health < 0 none */
 };
 static MrSpecTag s_specTags[8];
 static int   s_specTagCount;
 /* the standings beside the table (vr_mr_spectator_board_*): the browser's scoreboard */
-struct MrSpecBoardRow { char name[20]; int kills, losses, points, style, team; };
+struct MrSpecBoardRow { char name[20]; int kills, losses, points, style, team; float health, armour; };
 static MrSpecBoardRow s_specBoard[8];
 static int   s_specBoardRows = -1;   /* -1: no board */
 static char  s_specBoardTitle[24], s_specBoardClock[16];
@@ -544,7 +545,8 @@ extern "C" void vr_mr_spectator_pointer(int hand, int mode, const float from[3],
  * player, a dark panel facing the head, its foot at `at` (play space). The one pointed at
  * or followed carries their stats on a second line. */
 extern "C" void vr_mr_spectator_tags_clear(void) { s_specTagCount = 0; }
-extern "C" void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team) {
+extern "C" void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team,
+                                        float health, float armour) {
     if (!s_specStereo || !at || !name || !name[0] || s_specTagCount >= (int)(sizeof(s_specTags) / sizeof(s_specTags[0]))) return;
     MrSpecTag &t = s_specTags[s_specTagCount++];
     for (int i = 0; i < 3; i++) t.at[i] = at[i];
@@ -552,6 +554,8 @@ extern "C" void vr_mr_spectator_tag_add(const float at[3], const char *name, con
     snprintf(t.stats, sizeof(t.stats), "%s", stats ? stats : "");
     t.style = style;
     t.team = team;
+    t.health = health;
+    t.armour = armour;
 }
 extern "C" int vr_mr_spectator_tag_count(void) { return s_specTagCount; }
 
@@ -567,11 +571,13 @@ extern "C" void vr_mr_spectator_board_title(const char *title, const char *clock
     snprintf(s_specBoardClock, sizeof(s_specBoardClock), "%s", clock ? clock : "");
     s_specBoardRows = 0;
 }
-extern "C" void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team) {
+extern "C" void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team,
+                                          float health, float armour) {
     if (s_specBoardRows < 0 || s_specBoardRows >= (int)(sizeof(s_specBoard) / sizeof(s_specBoard[0]))) return;
     MrSpecBoardRow &r = s_specBoard[s_specBoardRows++];
     snprintf(r.name, sizeof(r.name), "%s", name ? name : "");
     r.kills = kills; r.losses = losses; r.points = points; r.style = style; r.team = team;
+    r.health = health; r.armour = armour;
 }
 extern "C" int vr_mr_spectator_board_rows(void) { return s_specBoardRows; }
 
@@ -3051,14 +3057,17 @@ static void mr_draw_spectator_board(const float vp0[16], const float vp1[16]) {
     const float px = 0.0020f * (dist > 1.0f ? dist : 1.0f);
     const float cw = 6.0f * px, lh = 11.0f * px, pad = 2.5f * px;
     const int nameCols = 16;
-    /* columns: rank 2, name 16, then K D PTS right-aligned in 4, 4, 5 */
-    const float xRank = pad, xName = pad + 3.0f * cw, xK = xName + (nameCols + 4) * cw, xD = xK + 4.0f * cw, xP = xD + 5.0f * cw;
+    /* columns: rank 2, name 16, their health and armour bars 6, then K D PTS right-aligned
+     * in 4, 4, 5 (owner, 2026-12-09: the health "seems like an important stat about their
+     * status (armor too)") */
+    const float xRank = pad, xName = pad + 3.0f * cw, xBar = xName + (nameCols + 1) * cw, barW = 6.0f * cw;
+    const float xK = xBar + barW + 4.0f * cw, xD = xK + 4.0f * cw, xP = xD + 5.0f * cw;
     const float W = xP + pad, rows = (float)std::max(s_specBoardRows, 1);
     const float H = pad * 2.0f + lh * (2.0f + rows) + 2.0f * px;
     float o[3];
     for (int i = 0; i < 3; i++) o[i] = top[i] - rt[i] * (W * 0.5f) - up[i] * H;   /* bottom-left */
-    static std::vector<float> panel, bar, barHi, edge, red, blue, txtW, txtG, txtD;
-    for (auto *b : { &panel, &bar, &barHi, &edge, &red, &blue, &txtW, &txtG, &txtD }) b->clear();
+    static std::vector<float> panel, bar, barHi, edge, red, blue, txtW, txtG, txtD, track, hp, hpLow, ar;
+    for (auto *b : { &panel, &bar, &barHi, &edge, &red, &blue, &txtW, &txtG, &txtD, &track, &hp, &hpLow, &ar }) b->clear();
     mr_emit_rect(panel, o, rt, up, 0.0f, 0.0f, W, H);
     mr_emit_frame(edge, o, rt, up, 0.0f, 0.0f, W, H, 0.5f * px);
     auto put = [&](std::vector<float> &v, const char *s, float x, float y) {
@@ -3074,6 +3083,7 @@ static void mr_draw_spectator_board(const float vp0[16], const float vp1[16]) {
     put(txtG, s_specBoardTitle, xRank, y);
     if (s_specBoardClock[0]) putRight(txtW, s_specBoardClock, W - pad, y);
     y -= lh;
+    put(txtD, "HEALTH", xBar, y);
     putRight(txtD, "K", xK, y);
     putRight(txtD, "D", xD, y);
     putRight(txtD, "PTS", xP, y);
@@ -3093,6 +3103,14 @@ static void mr_draw_spectator_board(const float vp0[16], const float vp1[16]) {
         put(txtD, buf, xRank + px, y);
         snprintf(buf, sizeof(buf), "%.*s", nameCols, r.name);
         put(nameV, buf, xName, y);
+        /* health over armour, a bar each: the upper the health (red when low), the lower armour */
+        if (r.health >= 0.0f) {
+            mr_emit_rect(track, o, rt, up, xBar, y, xBar + barW, y + 7.0f * px);
+            if (r.health > 0.0f)
+                mr_emit_rect(r.health <= 0.25f ? hpLow : hp, o, rt, up, xBar, y + 3.5f * px, xBar + barW * r.health, y + 7.0f * px);
+            if (r.armour > 0.0f)
+                mr_emit_rect(ar, o, rt, up, xBar, y, xBar + barW * r.armour, y + 2.5f * px);
+        }
         snprintf(buf, sizeof(buf), "%d", r.kills);
         putRight(txtD, buf, xK, y);
         snprintf(buf, sizeof(buf), "%d", r.losses);
@@ -3109,6 +3127,10 @@ static void mr_draw_spectator_board(const float vp0[16], const float vp1[16]) {
     draw(barHi, 0.96f, 0.80f, 0.29f, 0.24f);
     draw(red, 0.87f, 0.27f, 0.24f, 1.0f);
     draw(blue, 0.27f, 0.52f, 0.91f, 1.0f);
+    draw(track, 1.0f, 1.0f, 1.0f, 0.12f);
+    draw(hp, 0.38f, 0.82f, 0.40f, 1.0f);
+    draw(hpLow, 0.92f, 0.30f, 0.22f, 1.0f);
+    draw(ar, 0.36f, 0.62f, 1.0f, 1.0f);
     draw(txtD, 0.67f, 0.67f, 0.69f, 1.0f);
     draw(txtW, 0.94f, 0.94f, 0.92f, 1.0f);
     draw(txtG, 0.98f, 0.82f, 0.25f, 1.0f);
@@ -3116,8 +3138,10 @@ static void mr_draw_spectator_board(const float vp0[16], const float vp1[16]) {
 
 static void mr_draw_spectator_tags(const float vp0[16], const float vp1[16]) {
     if (s_specTagCount <= 0 || !s_headValid) return;
-    static std::vector<float> panel, panelHi, edgeGold, edgeWhite, edgeRed, edgeBlue, txtWhite, txtGold, txtDim, txtStats;
-    for (auto *b : { &panel, &panelHi, &edgeGold, &edgeWhite, &edgeRed, &edgeBlue, &txtWhite, &txtGold, &txtDim, &txtStats })
+    static std::vector<float> panel, panelHi, edgeGold, edgeWhite, edgeRed, edgeBlue, txtWhite, txtGold, txtDim, txtStats,
+                              track, hp, hpLow, ar;
+    for (auto *b : { &panel, &panelHi, &edgeGold, &edgeWhite, &edgeRed, &edgeBlue, &txtWhite, &txtGold, &txtDim, &txtStats,
+                     &track, &hp, &hpLow, &ar })
         b->clear();
     int order[8], n = 0;
     for (int pass = 0; pass < 2; pass++)
@@ -3137,7 +3161,9 @@ static void mr_draw_spectator_tags(const float vp0[16], const float vp1[16]) {
         const int nn = (int)strlen(t.name), ns = big ? (int)strlen(t.stats) : 0;
         const float nameW = (float)(nn * 6 - 1) * px, statW = ns ? (float)(ns * 6 - 1) * spx : 0.0f;
         const float w = std::max(nameW, statW), pad = 2.0f * px;
-        const float h = 7.0f * px + (ns ? 9.0f * spx : 0.0f) + 2.0f * pad;
+        /* their health and armour along the foot, every tag (the browser's labels too) */
+        const float vb = t.health >= 0.0f ? 4.0f * px : 0.0f;
+        const float h = 7.0f * px + (ns ? 9.0f * spx : 0.0f) + 2.0f * pad + vb;
         /* stack: from the head, the panel's angles across (az) and up (el) */
         const float d[3] = { -toH[0], -toH[1], -toH[2] };
         const float az = std::atan2(d[0], -d[2]), el = std::asin(mr_clamp(d[1], -1.0f, 1.0f));
@@ -3168,8 +3194,16 @@ static void mr_draw_spectator_tags(const float vp0[16], const float vp1[16]) {
         mr_emit_text(big ? txtGold
                      : t.style == VR_MR_TAG_OFF_FLOOR ? txtDim : txtWhite, t.name, o, rt, up, toH, px);
         if (ns) {
-            for (int i = 0; i < 3; i++) o[i] = c[i] + rt[i] * (-statW * 0.5f) + up[i] * pad;
+            for (int i = 0; i < 3; i++) o[i] = c[i] + rt[i] * (-statW * 0.5f) + up[i] * (pad + vb);
             mr_emit_text(txtStats, t.stats, o, rt, up, toH, spx);
+        }
+        if (vb > 0.0f) {
+            const float x0 = -w * 0.5f, y0 = pad * 0.75f;
+            mr_emit_rect(track, c, rt, up, x0, y0, x0 + w, y0 + 3.2f * px);
+            if (t.health > 0.0f)
+                mr_emit_rect(t.health <= 0.25f ? hpLow : hp, c, rt, up, x0, y0 + 1.4f * px, x0 + w * t.health, y0 + 3.2f * px);
+            if (t.armour > 0.0f)
+                mr_emit_rect(ar, c, rt, up, x0, y0, x0 + w * t.armour, y0 + 1.0f * px);
         }
         /* a stem down to the head when the panel went up */
         if (liftM > px) {
@@ -3191,6 +3225,10 @@ static void mr_draw_spectator_tags(const float vp0[16], const float vp1[16]) {
     };
     draw(panel, 0.04f * 0.66f, 0.05f * 0.66f, 0.06f * 0.66f, 0.66f);
     draw(panelHi, 0.16f * 0.84f, 0.12f * 0.84f, 0.03f * 0.84f, 0.84f);
+    draw(track, 0.12f, 0.12f, 0.12f, 0.12f);
+    draw(hp, 0.38f, 0.82f, 0.40f, 1.0f);
+    draw(hpLow, 0.92f, 0.30f, 0.22f, 1.0f);
+    draw(ar, 0.36f, 0.62f, 1.0f, 1.0f);
     draw(edgeRed, 0.90f * 0.8f, 0.28f * 0.8f, 0.24f * 0.8f, 0.8f);
     draw(edgeBlue, 0.30f * 0.8f, 0.55f * 0.8f, 0.95f * 0.8f, 0.8f);
     draw(edgeWhite, 0.95f, 0.95f, 0.95f, 1.0f);

@@ -68,6 +68,14 @@ int gevrSpecPlayerPos(int slot, float eye[3], float *feetY, int *alive) {
     *alive = s_alive[slot];
     return 1;
 }
+/* health and armour: Alpha full, Bravo hurt with half armour, Charlie past full (clamped) */
+static float s_health[4] = { 1.0f, 0.4f, 1.5f, 0.0f }, s_armour[4] = { 0.0f, 0.5f, -0.2f, 0.0f };
+int gevrSpecPlayerVitals(int slot, float *health, float *armour) {
+    if (slot < 0 || slot > 2) return 0;
+    *health = s_health[slot];
+    *armour = s_armour[slot];
+    return 1;
+}
 void gevrPausePlayerStats(int slot, int *p, int *k, int *l) { *p = 3 - slot; *k = 3 - slot; *l = slot; }
 int gevrPauseMatchClock(char *t, unsigned n) { snprintf(t, n, "9:00 left"); return 1; }
 int netLocalSeatOfSlot(int slot) { return slot == 3 ? 0 : -1; }
@@ -79,29 +87,35 @@ float *vr_mr_diorama_scale_ref(void) { return &VrMrDioramaScale; }
 float *vr_mr_diorama_radius_ref(void) { return &VrMrDioramaRadius; }
 static int s_mrEyes, s_vrReady, s_ptrHand = 1;
 /* the names over the figures this frame (vr_mr_spectator_tag_add) */
-static struct { char name[32], stats[32]; int style; } s_tags[8];
+static struct { char name[32], stats[32]; int style; float health, armour; } s_tags[8];
 static int s_tagCount;
 void vr_mr_spectator_eyes(int on) { s_mrEyes = on; }
 int gevrVrReady(void) { return s_vrReady; }
 int gevrVrPointerHand(void) { return s_ptrHand; }
 void vr_mr_spectator_tags_clear(void) { s_tagCount = 0; }
-void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team) {
+void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team,
+                             float health, float armour) {
     (void)team;
     if (!at || !name || s_tagCount >= 8) return;
     snprintf(s_tags[s_tagCount].name, sizeof(s_tags[0].name), "%s", name);
     snprintf(s_tags[s_tagCount].stats, sizeof(s_tags[0].stats), "%s", stats ? stats : "");
     s_tags[s_tagCount].style = style;
+    s_tags[s_tagCount].health = health;
+    s_tags[s_tagCount].armour = armour;
     s_tagCount++;
 }
 /* the standings' board beside the table (vr_mr_spectator_board_*) */
 static int s_boardRows = -1, s_boardStyle[8];
+static float s_boardHealth[8], s_boardArmour[8];
 static char s_boardName[8][32], s_boardTitle[32];
 void vr_mr_spectator_board_hide(void) { s_boardRows = -1; }
 void vr_mr_spectator_board_title(const char *t, const char *c) { (void)c; snprintf(s_boardTitle, sizeof(s_boardTitle), "%s", t); s_boardRows = 0; }
-void vr_mr_spectator_board_row(const char *name, int k, int l, int p, int style, int team) {
+void vr_mr_spectator_board_row(const char *name, int k, int l, int p, int style, int team, float health, float armour) {
     (void)k; (void)l; (void)p; (void)team;
     if (s_boardRows < 0 || s_boardRows >= 8) return;
     snprintf(s_boardName[s_boardRows], sizeof(s_boardName[0]), "%s", name);
+    s_boardHealth[s_boardRows] = health;
+    s_boardArmour[s_boardRows] = armour;
     s_boardStyle[s_boardRows++] = style;
 }
 /* the plucked player's copy in the hand (vr_mr_spectator_held) */
@@ -234,6 +248,12 @@ int main(void) {
         gevrSpecHudGet(&h);
         for (int i = 0; i < h.rows; i++) if (h.row[i].hovered) hovered = h.row[i].slot;
         CHECK(hovered == 2, "the pointer on Charlie's name label hovers Charlie");
+        {
+            float hp[4] = { -9, -9, -9, -9 }, ar[4] = { -9, -9, -9, -9 };
+            for (int i = 0; i < h.rows; i++) { hp[h.row[i].slot] = h.row[i].health; ar[h.row[i].slot] = h.row[i].armour; }
+            CHECK(fabsf(hp[0] - 1.0f) < 1e-4f && fabsf(hp[1] - 0.4f) < 1e-4f && fabsf(ar[1] - 0.5f) < 1e-4f
+                  && hp[2] == 1.0f && ar[2] == 0.0f, "the overlay's rows have each player's health and armour, 0..1");
+        }
         gevrSpecSetLabelRects(0, NULL, NULL);
         frame();
         gevrSpecHudGet(&h);
@@ -477,6 +497,14 @@ int main(void) {
             CHECK(s_boardRows == 3 && !strcmp(s_boardTitle, "Bunker II") && !strcmp(s_boardName[0], "Alpha")
                   && !strcmp(s_boardName[1], "Bravo") && s_boardStyle[1] == 2 && s_boardStyle[0] == 0,
                   "the standings stand on a board beside the table, best first, the player followed in gold");
+            /* owner, 2026-12-09: "why can't we see the health of players in spectator diorama
+             * views?... (armor too)": each row and each tag carries both, clamped to 0..1 */
+            CHECK(fabsf(s_boardHealth[0] - 1.0f) < 1e-4f && fabsf(s_boardHealth[1] - 0.4f) < 1e-4f
+                  && fabsf(s_boardArmour[1] - 0.5f) < 1e-4f && fabsf(s_boardHealth[2] - 1.0f) < 1e-4f
+                  && s_boardArmour[2] == 0.0f, "the board's rows carry each player's health and armour");
+            CHECK(tagOf("Bravo") >= 0 && fabsf(s_tags[tagOf("Bravo")].health - 0.4f) < 1e-4f
+                  && fabsf(s_tags[tagOf("Bravo")].armour - 0.5f) < 1e-4f && tagOf("Alpha") >= 0
+                  && s_tags[tagOf("Alpha")].health == 1.0f, "every tag carries its player's health and armour");
             VrMrSpectatorCleanHud = 1;
             gevrSpecVrHands(0, 0, 0, 0);
             CHECK(s_tagCount == 0 && s_boardRows < 0, "the clean HUD names no one but the figure pointed at, and no board");
@@ -487,6 +515,7 @@ int main(void) {
             char card[128];
             CHECK(gevrSpecCardText(1, card, sizeof(card)) && strstr(card, "PTS") && strstr(card, "KILLS")
                   && strstr(card, "PC") && strstr(card, "30 MS"), "their card: place, points, kills, device and ping");
+            CHECK(strstr(card, "HEALTH 40  ARMOR 50") != NULL, "and their health and armour");
         }
         gevrSpecVrHands(0, 0, 0, 0);
         /* the trigger off the players: the whole arena again */

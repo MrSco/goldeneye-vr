@@ -54,6 +54,7 @@ extern s32 g_gevrStereo;
 extern s32 bossGetStageNum(void);
 extern int gevrNativePauseOpen(void);
 extern int gevrSpecPlayerPos(int slot, float eye[3], float *feetY, int *alive);   /* bondview2.c */
+extern int gevrSpecPlayerVitals(int slot, float *health, float *armour);          /* bondview2.c */
 extern int gevrSpecLocalReady(void);                                                 /* bondview2.c */
 extern void gevrPausePlayerStats(int slot, int *points, int *kills, int *losses);    /* mpmenu.c */
 extern int gevrPauseMatchClock(char *text, unsigned size);                           /* mpmenu.c */
@@ -356,10 +357,12 @@ extern int trigger_haptic_vibration_c(int hand, float amplitude, float duration)
 extern void gevrNotifyModeChange(const char *text);
 extern void vr_mr_spectator_pointer(int hand, int mode, const float from[3], const float to[3]);
 extern void vr_mr_spectator_tags_clear(void);
-extern void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team);
+extern void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team,
+                                    float health, float armour);
 extern void vr_mr_spectator_board_hide(void);
 extern void vr_mr_spectator_board_title(const char *title, const char *clock);
-extern void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team);
+extern void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team,
+                                      float health, float armour);
 extern void vr_mr_spectator_held(int slot, int hand);
 enum { SPEC_TAG_PLAIN = 0, SPEC_TAG_POINTED = 1, SPEC_TAG_FOLLOWED = 2, SPEC_TAG_OFF_FLOOR = 3, SPEC_TAG_HELD = 4 };   /* vr_mr.h VR_MR_TAG_* */
 
@@ -473,6 +476,21 @@ static int specVrFloorHit(const float from[3], const float f[3], float out[3]) {
     return 1;
 }
 
+/* a player's health and armour, 0..1 (1 full), -1 both unknown: their bars on the
+ * labels, the boards and the cards (owner, 2026-12-09: "seems like an important stat
+ * about their status (armor too)") */
+static void specVitals(int slot, float *health, float *armour) {
+    float h = -1.0f, a = -1.0f;
+    if (gevrSpecPlayerVitals(slot, &h, &a)) {
+        h = h < 0.0f ? 0.0f : h > 1.0f ? 1.0f : h;
+        a = a < 0.0f ? 0.0f : a > 1.0f ? 1.0f : a;
+    } else {
+        h = a = -1.0f;
+    }
+    *health = h;
+    *armour = a;
+}
+
 /* a player's stats for their tag: kills, deaths, points */
 static void specStatsLine(int slot, char *out, int size) {
     int pts = 0, kills = 0, losses = 0;
@@ -518,7 +536,9 @@ static void specVrHeld(int ok, float head[3]) {
         const float right[3] = { d[1], 0.0f, -d[0] };   /* the head looks along -d: its right */
         const float at[3] = { grip[0] + right[0] * 0.16f, grip[1] - 0.03f, grip[2] + right[2] * 0.16f };
         const char *name = netGetSlotName(slot);
-        vr_mr_spectator_tag_add(at, name ? name : "Player", stats, SPEC_TAG_HELD, -1);
+        float vh, va;
+        specVitals(slot, &vh, &va);
+        vr_mr_spectator_tag_add(at, name ? name : "Player", stats, SPEC_TAG_HELD, -1, vh, va);
     }
 }
 
@@ -541,7 +561,8 @@ static void specVrTags(int ok) {
             const GevrSpecRow *r = &hud.row[i];
             vr_mr_spectator_board_row(r->name, r->kills, r->losses, r->points,
                                       r->slot == pointed ? SPEC_TAG_POINTED : r->followed ? SPEC_TAG_FOLLOWED : SPEC_TAG_PLAIN,
-                                      r->team == NET_TEAM_RED ? 0 : r->team == NET_TEAM_BLUE ? 1 : -1);
+                                      r->team == NET_TEAM_RED ? 0 : r->team == NET_TEAM_BLUE ? 1 : -1,
+                                      r->health, r->armour);
         }
     }
     const int followed = s_arena ? -1 : netSpectatorFollowing();
@@ -560,9 +581,11 @@ static void specVrTags(int ok) {
         char stats[28] = "";
         if (style != SPEC_TAG_PLAIN) specStatsLine(slot, stats, sizeof(stats));
         const int team = netGetActiveSlotTeam(slot);
+        float vh, va;   /* every tag: their health and armour bars */
+        specVitals(slot, &vh, &va);
         top[1] += 0.02f;
         vr_mr_spectator_tag_add(top, name, stats, style,
-                                team == NET_TEAM_RED ? 0 : team == NET_TEAM_BLUE ? 1 : -1);
+                                team == NET_TEAM_RED ? 0 : team == NET_TEAM_BLUE ? 1 : -1, vh, va);
     }
 }
 
@@ -708,8 +731,11 @@ int gevrSpecCardText(int slot, char *out, int size) {
         char dev[40];
         if (r->ping >= 0) snprintf(dev, sizeof(dev), "%s%s%d MS", plat, plat[0] ? "  " : "", r->ping);
         else snprintf(dev, sizeof(dev), "%s", plat);
-        snprintf(out, size, "#%d OF %d  %d PTS%s\n%d KILLS  %d DEATHS%s%s", i + 1, hud.rows, r->points,
-                 r->alive ? "" : "  DOWN", r->kills, r->losses, dev[0] ? "\n" : "", dev);
+        char vit[40] = "";
+        if (r->health >= 0.0f)
+            snprintf(vit, sizeof(vit), "\nHEALTH %d  ARMOR %d", (int)(r->health * 100.0f + 0.5f), (int)(r->armour * 100.0f + 0.5f));
+        snprintf(out, size, "#%d OF %d  %d PTS%s\n%d KILLS  %d DEATHS%s%s%s", i + 1, hud.rows, r->points,
+                 r->alive ? "" : "  DOWN", r->kills, r->losses, vit, dev[0] ? "\n" : "", dev);
         for (char *c = out; *c; c++) if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 'a' + 'A');   /* the HUD font's capitals */
         return 1;
     }
@@ -966,6 +992,22 @@ static void specTrackPlayers(void) {
     }
 }
 
+/* each player's health and armour as the watch sees them, logged on a change (the
+ * tests: test_spectator_vitals.py): percent, health * 1000 + armour, -1 not yet */
+static int s_vitLogged[GEVR_MAX_PLAYERS];
+static void specLogVitals(int reset) {
+    for (int slot = 0; slot < GEVR_MAX_PLAYERS; slot++) {
+        float h, a;
+        if (reset || !netSlotOccupied(slot) || netSlotIsSpectator(slot)) { s_vitLogged[slot] = -1; continue; }
+        specVitals(slot, &h, &a);
+        if (h < 0.0f) continue;
+        const int hp = (int)(h * 100.0f + 0.5f), ap = (int)(a * 100.0f + 0.5f);
+        if (hp * 1000 + ap == s_vitLogged[slot]) continue;
+        s_vitLogged[slot] = hp * 1000 + ap;
+        sysLogPrintf(LOG_NOTE, "spectator: slot %d health %d armour %d", slot, hp, ap);
+    }
+}
+
 /* a late joiner waiting for the next round on a flat screen: the next and previous
  * players with the spectator's keys and pad (a headset's A and B: net_player_sync.c) */
 extern int gevrSpectating(void);
@@ -1020,6 +1062,7 @@ void gevrSpecFrame(void) {
         s_floorCount = 0;
         s_floorsStage = -1;
         s_rightConsumed = 0;
+        specLogVitals(1);
         vr_mr_spectator_session(1);   /* its own table size, roofs and placement */
         const char *out = gevrSlotOutText();
         if (out) {
@@ -1054,6 +1097,7 @@ void gevrSpecFrame(void) {
     specTrackPlayers();
     specTrackFloor(dt);
     specTrackFloors();
+    specLogVitals(0);
     if (dio) {
         float eye[3], feetY;
         int alive;
@@ -1146,6 +1190,7 @@ void gevrSpecHudGet(GevrSpecHud *h) {
         r->hovered = slot == s_hover;
         r->platform = netGetSlotPlatform(slot);
         r->ping = netGetSlotPing(slot);
+        specVitals(slot, &r->health, &r->armour);
         float eye[3], feetY;
         r->alive = 0;
         if (gevrSpecPlayerPos(slot, eye, &feetY, &r->alive)) {

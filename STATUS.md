@@ -192,6 +192,15 @@ Then (owner: "should it frame it like it actual sits... in the map level geometr
 the Your House Diorama table draws the level round the house standing in it, framed
 on the house and the level's pads guards come out of (fixture on Facility: 24 x 26 m,
 was the house's 10 x 5 m on black). Not on the headset yet.
+Their spectator round (Quest host, PC spectator, Your House Horde), not installed yet:
+an empty gun's trigger pull showed as shots on the others' screens (a headset sends its
+raw trigger; now only a pull that fires, net_fire_rule.h, a7de2364, test_net_dry_fire);
+the pause window's footer has Watch now / Play now (Play at wave end when held) beside
+Resume in Horde (24918165, test_horde_watch_now b2); every spectator view shows each
+player's health over armour bars (labels, scoreboard, card; a headset's board and tags;
+the card's HEALTH/ARMOR line; test_spectator, test_spectator_vitals). Open from it:
+the pause in Your House lets the drawn house float with the head, and the scope is
+black over passthrough (owner OK'd drawing the house's plain walls in it).
 Next: the owner's retest; headset check (windows from their own room, guards coming
 in by the front door; one guard took 35 s to walk round outside to a kitchen door).
 Open from the round before: an online round with the owner's PC joiner on this build

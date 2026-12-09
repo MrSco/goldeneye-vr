@@ -317,6 +317,19 @@ int gevrSpecPlayerPos(int slot, float eye[3], float *feetY, int *alive)
     *alive = !pl->bonddead;
     return 1;
 }
+/* and their health and armour, 1 full (owner, 2026-12-09: "why can't we see the health
+ * of players in spectator diorama views?... (armor too)"); a copy carries its owner's,
+ * from each move (net_player_sync.c) */
+int gevrSpecPlayerVitals(int slot, float *health, float *armour)
+{
+    struct player *pl;
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT || slot >= getPlayerCount()) return 0;
+    pl = g_playerPointers[slot];
+    if (pl == NULL) return 0;
+    *health = pl->bonddead ? 0.0f : pl->bondhealth;
+    *armour = pl->bonddead ? 0.0f : pl->bondarmour;
+    return 1;
+}
 int gevrSpecLocalReady(void)
 {
     return g_CurrentPlayer != NULL && g_CurrentPlayer->prop != NULL;
@@ -1056,6 +1069,7 @@ static void gevrCheatProbe(s32 inlevel)
     static const struct { const char *name; s32 id; } names[] = {
         { "allguns", CHEAT_ALLGUNS }, { "invincible", CHEAT_INVINCIBILITY },
         { "maxammo", CHEAT_MAXAMMO }, { "infammo", CHEAT_INFINITE_AMMO },
+        { "armor", CHEAT_2X_ARMOR },
     };
     static u32 tick;
 #ifdef GEVR_PC

@@ -40,6 +40,8 @@ const ImU32 kPanel = IM_COL32(9, 11, 15, 190);
 const ImU32 kPanelEdge = IM_COL32(244, 204, 74, 70);
 const ImU32 kRed = IM_COL32(222, 70, 62, 255);
 const ImU32 kBlue = IM_COL32(70, 132, 232, 255);
+const ImU32 kHealth = IM_COL32(96, 208, 102, 255);
+const ImU32 kArmour = IM_COL32(92, 158, 255, 255);
 
 ImU32 alpha(ImU32 c, float a)
 {
@@ -69,6 +71,21 @@ void textShadow(ImDrawList *dl, float size, ImVec2 at, ImU32 col, const char *s)
 const char *platformName(int p) { return gevrSpecPlatformName(p); }   /* the headset's card names them too */
 
 ImU32 teamColour(int team) { return team == 0 ? kRed : team == 1 ? kBlue : kGold; }
+
+/* A player's health over their armour, a bar each across w (owner, 2026-12-09: "why
+ * can't we see the health of players in spectator diorama views? seems like an
+ * important stat about their status (armor too)"): health green, red at a quarter or
+ * less; armour blue, the thinner. Nothing when not known (health < 0). */
+void drawVitals(ImDrawList *dl, float x, float y, float w, float hpH, float arH, float gap, float health, float armour)
+{
+    if (health < 0.0f) return;
+    const ImU32 track = IM_COL32(255, 255, 255, 34);
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + hpH), track);
+    if (health > 0.0f) dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w * health, y + hpH), health <= 0.25f ? kRed : kHealth);
+    const float ay = y + hpH + gap;
+    dl->AddRectFilled(ImVec2(x, ay), ImVec2(x + w, ay + arH), track);
+    if (armour > 0.0f) dl->AddRectFilled(ImVec2(x, ay), ImVec2(x + w * armour, ay + arH), kArmour);
+}
 
 /* The scoreboard, top right: rank, name, kills, losses, points; the player
  * followed in gold, the one under the pointer lit. Its rows go back to the picking. */
@@ -113,6 +130,7 @@ void drawScoreboard(ImDrawList *dl, const GevrSpecHud &h, const Pic &pic, float 
         const float nameMax = colK - 30.0f * s - (x0 + 38 * s);
         while (name[0] && textW(fs, name) > nameMax) name[strlen(name) - 1] = '\0';
         text(dl, fs, ImVec2(x0 + 38 * s, ty), nameCol, name);
+        if (r.alive) drawVitals(dl, x0 + 38 * s, ry + rowH - 6.5f * s, nameMax, 2.5f * s, 1.5f * s, 0.5f * s, r.health, r.armour);
         char n[16];
         snprintf(n, sizeof(n), "%d", r.kills);
         text(dl, fs * 0.9f, ImVec2(colK - textW(fs * 0.9f, n), ty + fs * 0.05f), kDim, n);
@@ -149,13 +167,14 @@ void drawLabels(ImDrawList *dl, const GevrSpecHud &h, const Pic &pic, float s)
         if (big) snprintf(stats, sizeof(stats), "%d K  %d D  %d PTS", r.kills, r.losses, r.points);
         const float sfs = 13.0f * s;
         const float sh = stats[0] ? sfs + 2.0f * s : 0.0f;
+        const float vb = r.health >= 0.0f ? 7.0f * s : 0.0f;   /* their health and armour bars */
         /* on a floor over the one cut at (their body is cut away with the roofs): "^" */
         char nameShown[32];
         snprintf(nameShown, sizeof(nameShown), "%s%s", r.above ? "^ " : "", r.name);
         const float nameW = textW(fs, nameShown), statW = stats[0] ? textW(sfs, stats) : 0.0f;
         const float tw = nameW > statW ? nameW : statW;
         const float px = 7.0f * s, py = 3.0f * s;
-        ImVec2 a(at.x - tw * 0.5f - px, at.y - fs - sh - py * 2.0f), b(at.x + tw * 0.5f + px, at.y);
+        ImVec2 a(at.x - tw * 0.5f - px, at.y - fs - sh - vb - py * 2.0f), b(at.x + tw * 0.5f + px, at.y);
         for (int tries = 0; tries < GEVR_SPEC_ROWS; tries++) {
             bool moved = false;
             for (int k = 0; k < placed; k++) {
@@ -182,6 +201,7 @@ void drawLabels(ImDrawList *dl, const GevrSpecHud &h, const Pic &pic, float s)
                     (r.hovered ? 2.0f : 1.3f) * s);
         text(dl, fs, ImVec2(at.x - textW(fs, nameShown) * 0.5f, a.y + py), r.followed ? kGold : r.above ? kDim : kWhite, nameShown);
         if (stats[0]) text(dl, sfs, ImVec2(at.x - textW(sfs, stats) * 0.5f, a.y + py + fs + 2.0f * s), alpha(kWhite, 0.85f), stats);
+        if (vb > 0.0f) drawVitals(dl, at.x - tw * 0.5f, b.y - py - 5.5f * s, tw, 3.0f * s, 2.0f * s, 0.5f * s, r.health, r.armour);
         // a stem down to the head
         dl->AddLine(ImVec2(at.x, b.y), ImVec2(at.x, at.y + 6.0f * s), r.followed ? kGold : alpha(kWhite, 0.6f), 1.5f * s);
     }
@@ -196,7 +216,7 @@ void drawCard(ImDrawList *dl, const GevrSpecHud &h, const Pic &pic, float s)
     if (idx < 0) return;
     const GevrSpecRow &r = h.row[idx];
     const bool eyes = h.view == GEVR_SPEC_PLAYER;
-    const float w = 330.0f * s, hh = 104.0f * s, pad = 12.0f * s;
+    const float w = 330.0f * s, hh = (r.health >= 0.0f ? 128.0f : 104.0f) * s, pad = 12.0f * s;
     const float x0 = eyes ? pic.x + (pic.w - w) * 0.5f : pic.x + 16.0f * s;
     const float y0 = pic.y + 16.0f * s;
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + w, y0 + hh), kPanel, 9.0f * s);
@@ -217,6 +237,13 @@ void drawCard(ImDrawList *dl, const GevrSpecHud &h, const Pic &pic, float s)
     if (r.ping >= 0) snprintf(line, sizeof(line), "%s%s%d ms", plat, plat[0] ? "  -  " : "", r.ping);
     else snprintf(line, sizeof(line), "%s", plat);
     text(dl, 14.0f * s, ImVec2(x0 + pad + 4 * s, y0 + 81 * s), kDim, line);
+    if (r.health >= 0.0f) {
+        snprintf(line, sizeof(line), "Health %d  Armor %d", (int)(r.health * 100.0f + 0.5f), (int)(r.armour * 100.0f + 0.5f));
+        const float lw = textW(14.0f * s, line);
+        text(dl, 14.0f * s, ImVec2(x0 + pad + 4 * s, y0 + 102 * s), kWhite, line);
+        const float bx = x0 + pad + 4 * s + lw + 12.0f * s;
+        drawVitals(dl, bx, y0 + 104 * s, x0 + w - pad - bx, 6.0f * s, 3.0f * s, 1.5f * s, r.health, r.armour);
+    }
 }
 
 /* The prompts: keycaps in the device in hand's own buttons, along the bottom */

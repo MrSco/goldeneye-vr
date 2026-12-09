@@ -86,6 +86,7 @@ typedef struct GevrSpecRow {
     float u, v;
     int platform;      /* NET_PLATFORM_* */
     int ping;          /* ms, -1 unknown */
+    float health, armour;   /* 0..1, 1 full; -1 unknown */
 } GevrSpecRow;
 typedef struct GevrSpecPrompt { char key[24]; char label[24]; } GevrSpecPrompt;
 typedef struct GevrSpecHud {

@@ -124,12 +124,15 @@ void vr_mr_flat_view(float pitchRad, float distM);
  * then one a player; the pointed and followed ones with a stats line */
 enum { VR_MR_TAG_PLAIN = 0, VR_MR_TAG_POINTED = 1, VR_MR_TAG_FOLLOWED = 2, VR_MR_TAG_OFF_FLOOR = 3, VR_MR_TAG_HELD = 4 };
 void vr_mr_spectator_tags_clear(void);
-void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team);
+/* health, armour: 0..1 (1 full), each a bar along the foot; health < 0 none */
+void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team,
+                             float health, float armour);
 int  vr_mr_spectator_tag_count(void);
 /* the standings' board beside the table, each frame: hidden, or a title and its rows */
 void vr_mr_spectator_board_hide(void);
 void vr_mr_spectator_board_title(const char *title, const char *clock);
-void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team);
+void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team,
+                               float health, float armour);
 int  vr_mr_spectator_board_rows(void);
 /* a plucked player's live copy in the spectator's hand (chr.c gevrSpecHeldRender), held as
  * solo's plucked characters are (a statue turning with the hand): slot -1 none, each tick */

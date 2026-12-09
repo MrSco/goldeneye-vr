@@ -206,6 +206,14 @@ show a pad's binds in its own names too.
   they showed six and covered the toast under it. The clean HUD (Y) leaves only the
   name pointed at. The game's own name tags (`gevrDrawNameTags`) are off at a
   spectator's Diorama: up close they doubled the spectator's labels.
+- **Health and armour** (owner, 2026-12-09: "why can't we see the health of players in
+  spectator diorama views? seems like an important stat about their status (armor
+  too)"): every name label, scoreboard row and the card draw a health bar (green, red
+  at a quarter or less) over a thinner armour bar (blue), as do a headset's tags and
+  its board's HEALTH column; the cards say HEALTH and ARMOR in numbers. A copy carries
+  its owner's health and armour from each move (`net_player_sync.c`);
+  `gevrSpecPlayerVitals` (`bondview2.c`) reads them, and the watch logs each change
+  ("spectator: slot N health H armour A", `test_spectator_vitals.py`).
 - **Roofs**: a spectator's Diorama cuts every ceiling at the arena's floor plus the
   default 2.5 m, on every screen, whatever the viewer's own Diorama roofs are (a Quest
   with View at 6.6 m kept its roofs on; `mr_roof_cut` in vr_mr.cpp). The two-grip roof
