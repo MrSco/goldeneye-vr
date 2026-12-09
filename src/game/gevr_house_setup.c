@@ -34,12 +34,15 @@
 #include "player.h"    /* get_cur_playernum */
 
 static s32 s_firstPad = -1, s_firstWay = -1, s_count;
+/* the level's things that stood where the house stands are gone (step 10 part 3): done once a load */
+static s32 s_cutCleared;
 /* the furniture objects in the setup's prop stream, and whether they were logged */
 static u8 *s_furniture;
 static s32 s_furnitureCount, s_furnitureLogged;
 static struct {
     s32 armed, from, to, ticks, next, sent, done, lastRoom, offHouse;
     ChrRecord *chr;
+    s32 fromPad;    /* "in": the level pad he starts on, else -1 (house pad `from`) */
 } s_walk;
 
 static void *houseAlloc(size_t size)
@@ -989,6 +992,425 @@ s32 gevrHouseHidesProp(PropRecord *prop)
     return vr_mr_house_holes() && gevrHouseFurnitureProp(prop);
 }
 
+/* ---- step 10 part 3: the house in the level (gevr_house_cut.h) ---- */
+
+extern void getTileMidPoint(StandTile *tile, coord3d *out);   /* stan.c */
+#define HOUSE_JOIN_NEAR 2500.0f    /* world cm: a level waypoint a joined door's pad links to, at most this far (Facility's
+                                    * nearest in front of the door, 14-16 m: those nearer are behind the house) */
+#define HOUSE_JOIN_LINKS 2         /* the nearest that many */
+#define HOUSE_ADJ_MAX 32
+
+/* a level waypoint's way to another crosses the house's cells (its straight line, every half
+ * metre): the house stands across it */
+static s32 houseCrossesCut(const PadRecord *a, const PadRecord *b)
+{
+    const f32 dx = b->pos.x - a->pos.x, dy = b->pos.y - a->pos.y, dz = b->pos.z - a->pos.z;
+    const s32 steps = (s32)(sqrtf(dx * dx + dz * dz) / 50.0f) + 1;
+    s32 s;
+    for (s = 0; s <= steps; s++) {
+        const f32 t = (f32)s / (f32)steps;
+        if (gevrHouseLevelCutInside(a->pos.x + dx * t, a->pos.y + dy * t, a->pos.z + dz * t)) return 1;
+    }
+    return 0;
+}
+
+static void houseAdj(s32 *adj, s32 *deg, s32 from, s32 to)
+{
+    s32 k;
+    if (from == to) return;
+    for (k = 0; k < deg[from]; k++) if (adj[from * HOUSE_ADJ_MAX + k] == to) return;
+    if (deg[from] < HOUSE_ADJ_MAX) adj[from * HOUSE_ADJ_MAX + deg[from]++] = to;
+}
+
+#define HOUSE_JOIN_TILES 2048      /* the tiles a joined door's way to the level's paths searches */
+#define HOUSE_JOIN_CHAIN 8         /* the pads on that way at most */
+#define HOUSE_JOIN_CHAIN_PADS 64   /* and for all the doors */
+extern f32 inv_level_scale;        /* stan.c: world cm a stan unit */
+
+/* the tile across tile a's edge k, or NULL (as stan.c's stanFillSearch reads a link) */
+static StandTile *houseTileAcross(StandTile *a, s32 k)
+{
+    const u16 link = a->points[k].link;
+    return (link >> 4) ? (StandTile *)((u8 *)standTileStart + ((u32)link << 3)) : NULL;
+}
+
+/*
+ * A joined door whose pad walks straight to no level waypoint (Archives, 2026-12-09: its
+ * nearest were round corners): GoldenEye's tiles searched from the pad, out by the stub's far
+ * edge and never back into the house, for the nearest tile a level waypoint's pad stands on, and
+ * the way there pulled straight with the game's own walk: a pad and waypoint at each bend (after
+ * the station pads, *padCount and *wayCount on), linked in a chain from the door's waypoint to
+ * that one. With `part`, only a waypoint w with part[w] == wantPart is a goal (the far side of a
+ * level path the house cut, houseRejoinLevel). The level waypoint reached, or -1 (nothing changed).
+ */
+static s32 houseJoinChain(PadRecord *pads, waypoint *ways, const u8 *gone, s32 *adj, s32 *deg, s32 oldWays,
+                          s32 *wayCount, s32 *padCount, s32 entryWay, s32 room0, s32 room1, const s32 *part, s32 wantPart)
+{
+    PadRecord *entry = &pads[ways[entryWay].padID];
+    StandTile **tiles = (StandTile **)malloc(sizeof(StandTile *) * HOUSE_JOIN_TILES);
+    s32 *parent = (s32 *)malloc(sizeof(s32) * HOUSE_JOIN_TILES);
+    s32 *path = (s32 *)malloc(sizeof(s32) * HOUSE_JOIN_TILES);
+    coord3d *pt = (coord3d *)malloc(sizeof(coord3d) * HOUSE_JOIN_TILES);
+    StandTile **ptTile = (StandTile **)malloc(sizeof(StandTile *) * HOUSE_JOIN_TILES);
+    s32 keep[HOUSE_JOIN_CHAIN + 1];
+    s32 count = 1, head = 0, goal = -1, goalWay = -1, steps = 0, kept = 0, cur, prev = -1, k, w, j;
+    f32 best = 1e30f;
+    if (!tiles || !parent || !path || !pt || !ptTile || !entry->stan) goto out;
+    tiles[0] = entry->stan;
+    parent[0] = -1;
+    while (head < count && goal < 0) {
+        StandTile *a = tiles[head];
+        const s32 pc = (a->tail.half >> 12) & 0xF;
+        for (k = 0; k < pc; k++) {
+            StandTile *b = houseTileAcross(a, k);
+            s32 seen = 0;
+            if (!b || (b->room >= room0 && b->room <= room1) || count >= HOUSE_JOIN_TILES) continue;
+            for (j = 0; j < count && !seen; j++) seen = tiles[j] == b;
+            if (seen) continue;
+            tiles[count] = b;
+            parent[count] = head;
+            for (w = 0; w < oldWays; w++) {
+                const PadRecord *wp = &pads[ways[w].padID];
+                const f32 dx = wp->pos.x - entry->pos.x, dz = wp->pos.z - entry->pos.z;
+                if (gone[w] || wp->stan != b || dx * dx + dz * dz >= best || (part && part[w] != wantPart)) continue;
+                best = dx * dx + dz * dz;
+                goal = count;
+                goalWay = w;
+            }
+            count++;
+        }
+        head++;
+    }
+    if (goal < 0) goto out;
+    /* the tiles from the door's to the goal's, and a point in each: the door's pad, then just
+     * inside each tile past the middle of the edge into it, then the waypoint's pad */
+    for (j = goal; j >= 0; j = parent[j]) path[steps++] = j;
+    for (j = 0; j < steps / 2; j++) { const s32 t = path[j]; path[j] = path[steps - 1 - j]; path[steps - 1 - j] = t; }
+    pt[0] = entry->pos;
+    ptTile[0] = tiles[0];
+    for (j = 1; j < steps; j++) {
+        StandTile *a = tiles[path[j - 1]], *b = tiles[path[j]];
+        const s32 pc = (a->tail.half >> 12) & 0xF;
+        coord3d mid;
+        getTileMidPoint(b, &mid);
+        for (k = 0; k < pc && houseTileAcross(a, k) != b; k++) {}
+        if (k == pc) goto out;
+        {
+            const StandTilePoint *p0 = &a->points[k], *p1 = &a->points[(k + 1) % pc];
+            const f32 ex = 0.5f * ((f32)p0->x + (f32)p1->x) * inv_level_scale;
+            const f32 ez = 0.5f * ((f32)p0->z + (f32)p1->z) * inv_level_scale;
+            pt[j].x = ex + 0.05f * (mid.x - ex);
+            pt[j].z = ez + 0.05f * (mid.z - ez);
+            pt[j].y = stanGetPositionYValue(b, pt[j].x, pt[j].z);
+            ptTile[j] = b;
+        }
+    }
+    pt[steps] = pads[ways[goalWay].padID].pos;
+    ptTile[steps] = tiles[goal];
+    /* pulled straight: from each kept point, the farthest the game's walk reaches */
+    for (cur = 0; cur < steps;) {
+        s32 next = cur + 1;
+        for (j = steps; j > cur + 1; j--) {
+            StandTile *t = ptTile[cur];
+            if (walkTilesBetweenPoints_NoCallback(&t, pt[cur].x, pt[cur].z, pt[j].x, pt[j].z) && t == ptTile[j]) { next = j; break; }
+        }
+        if (next < steps) {
+            if (kept >= HOUSE_JOIN_CHAIN) goto out;
+            keep[kept++] = next;
+        }
+        cur = next;
+    }
+    /* the chain: the door's waypoint, a pad and waypoint at each bend, the level's waypoint */
+    prev = entryWay;
+    for (j = 0; j < kept; j++) {
+        PadRecord *pad = &pads[*padCount];
+        waypoint *way = &ways[*wayCount];
+        memset(pad, 0, sizeof(*pad));
+        pad->pos = pt[keep[j]];
+        pad->up.y = 1.0f;
+        pad->look.z = 1.0f;
+        pad->plink = "house way";
+        pad->stan = ptTile[keep[j]];
+        way->padID = *padCount;
+        way->groupNum = ways[entryWay].groupNum;
+        way->neighbours = NULL;
+        way->dist = 0;
+        houseAdj(adj, deg, prev, *wayCount);
+        houseAdj(adj, deg, *wayCount, prev);
+        prev = *wayCount;
+        (*padCount)++;
+        (*wayCount)++;
+    }
+    houseAdj(adj, deg, prev, goalWay);
+    houseAdj(adj, deg, goalWay, prev);
+    sysLogPrintf(LOG_NOTE, "house:   by %d tiles from waypoint %d to level waypoint %d (pad %d, room %d), %d pads on the way", steps,
+                 entryWay, goalWay, ways[goalWay].padID, tiles[goal]->room, kept);
+out:
+    free(tiles); free(parent); free(path); free(pt); free(ptTile);
+    return prev >= 0 ? goalWay : -1;
+}
+
+#define HOUSE_CUT_PAIRS 64   /* the level ways across the house it can join round it */
+
+/* each waypoint's part of the paths (the waypoints its links reach), by the lowest waypoint in
+ * it; gone ones -1. malloc'd, or NULL. */
+static s32 *housePathParts(const waypoint *ways, const s32 *adj, const s32 *deg, const u8 *gone, s32 wayCount)
+{
+    s32 *part = (s32 *)malloc(sizeof(s32) * (size_t)wayCount);
+    s32 *queue = (s32 *)malloc(sizeof(s32) * (size_t)wayCount);
+    s32 w, k;
+    (void)ways;
+    if (!part || !queue) { free(part); free(queue); return NULL; }
+    for (w = 0; w < wayCount; w++) part[w] = -1;
+    for (w = 0; w < wayCount; w++) {
+        s32 head = 0, tail = 0;
+        if (gone[w] || part[w] >= 0) continue;
+        part[w] = w;
+        queue[tail++] = w;
+        while (head < tail) {
+            const s32 at = queue[head++];
+            for (k = 0; k < deg[at]; k++) {
+                const s32 to = adj[at * HOUSE_ADJ_MAX + k];
+                if (!gone[to] && part[to] < 0) { part[to] = w; queue[tail++] = to; }
+            }
+        }
+    }
+    free(queue);
+    return part;
+}
+
+/*
+ * The house stands in the level: what of the level stood under it is gone, and the level's
+ * guards walk in by its doors (owner, 2026-12-08: "they spawn in the level and then come
+ * through from the level").
+ *  - A level pad under the house goes: its waypoint leaves the paths (its pad: `gonePad`, which
+ *    stands on no tile, so no tile finds it as its nearest).
+ *  - A pad named for a cut tile finds that tile's first piece: it is put on the piece it
+ *    stands on.
+ *  - A level way whose straight line crosses the house goes (a guard would walk into its wall).
+ *    If that leaves the level's paths in two, a way of pads round the house joins them again.
+ *  - Each door that joins the level: its entrance pad (on the stub, between the door and the
+ *    level) links both ways to the nearest level waypoints its tiles walk straight to.
+ *  - A hall (waypoint group) the house splits: each part a hall of its own after the others
+ *    (`groups` has room for oldWays more). GoldenEye's own path check (init_path_table_links)
+ *    wants a hall's waypoints joined to each other, and loops for ever otherwise: Facility
+ *    hung loading with the house in it (2026-12-09).
+ * The groups are made again from the waypoints' links. The new group count.
+ */
+static s32 houseJoinLevel(PadRecord *pads, waypoint *ways, waygroup *groups, s32 oldPads, s32 oldWays,
+                          s32 oldGroups, s32 n, s32 gonePad)
+{
+    const GevrHousePads *hp = gevrHouseLevelPads();
+    const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+    const s32 wayCap = oldWays + n + HOUSE_JOIN_CHAIN_PADS;
+    s32 wayCount = oldWays + n, padCount = gonePad, chains = 0;
+    s32 groupCount = oldGroups + n, halls = 0;
+    u8 *gonePads = (u8 *)calloc((size_t)(oldPads > 0 ? oldPads : 1), 1);
+    u8 *gone = (u8 *)calloc((size_t)wayCap, 1);
+    s32 *adj = (s32 *)malloc(sizeof(s32) * HOUSE_ADJ_MAX * (size_t)wayCap);
+    s32 *deg = (s32 *)calloc((size_t)wayCap, sizeof(s32));
+    s32 *lists, *glists, *gdeg, *gmem;
+    s32 i, k, w, g, at, padsGone = 0, padsMoved = 0, waysGone = 0, cutWays = 0, joins = 0, total;
+    s32 cutA[HOUSE_CUT_PAIRS], cutB[HOUSE_CUT_PAIRS], cutCount = 0, rejoined = 0, apart = 0;
+    if (!gonePads || !gone || !adj || !deg || !hp || !pl) goto done;
+
+    /* the level's pads: under the house gone, on a cut tile put on their piece */
+    for (i = 0; i < oldPads; i++) {
+        PadRecord *pad = &pads[i];
+        if (!pad->stan) continue;
+        if (gevrHouseLevelCutInside(pad->pos.x, pad->pos.y, pad->pos.z)) { gonePads[i] = 1; padsGone++; continue; }
+        if (gevrHouseLevelTileWasCut(pad->stan)) {
+            StandTile *t = pad->stan;
+            coord3d mid, up = pad->pos;
+            getTileMidPoint(pad->stan, &mid);
+            if (walkTilesBetweenPoints_NoCallback(&t, mid.x, mid.z, pad->pos.x, pad->pos.z) && t) {
+                if (t != pad->stan) padsMoved++;
+                pad->stan = t;
+            } else {
+                f32 y;
+                up.y += 30.0f;
+                t = stanFindTileBelowPos(&up, NULL, &y);
+                if (t && t->room == pad->stan->room) { pad->stan = t; padsMoved++; }
+            }
+        }
+    }
+    for (w = 0; w < oldWays; w++)
+        if (ways[w].padID >= 0 && ways[w].padID < oldPads && gonePads[ways[w].padID]) { gone[w] = 1; waysGone++; }
+
+    /* the paths as they were, less the gone and those across the house */
+    for (w = 0; w < wayCount; w++) {
+        if (gone[w] || !ways[w].neighbours) continue;
+        for (k = 0; ways[w].neighbours[k] >= 0; k++) {
+            const s32 to = ways[w].neighbours[k];
+            if (to < 0 || to >= wayCount || gone[to]) continue;
+            if (w < oldWays && to < oldWays && houseCrossesCut(&pads[ways[w].padID], &pads[ways[to].padID])) {
+                if (w < to && cutCount < HOUSE_CUT_PAIRS) { cutA[cutCount] = w; cutB[cutCount++] = to; }
+                cutWays++;
+                continue;
+            }
+            houseAdj(adj, deg, w, to);
+        }
+    }
+
+    /* each joined door's entrance pad to the level's nearest waypoints it walks straight to */
+    for (i = 0; i < hp->count && i < n; i++) {
+        const GevrHousePad *h = &hp->pads[i];
+        PadRecord *entry = &pads[oldPads + i];
+        s32 best[HOUSE_JOIN_LINKS], m, got = 0;
+        f32 bestD[HOUSE_JOIN_LINKS];
+        if (h->kind != GEVR_PAD_ENTRANCE || !gevrHouseLevelDoorJoined(h->opening) || !entry->stan) continue;
+        for (m = 0; m < HOUSE_JOIN_LINKS; m++) { best[m] = -1; bestD[m] = 1e30f; }
+        for (w = 0; w < oldWays; w++) {
+            PadRecord *to = &pads[ways[w].padID];
+            StandTile *t = entry->stan;
+            const f32 dx = to->pos.x - entry->pos.x, dy = to->pos.y - entry->pos.y, dz = to->pos.z - entry->pos.z;
+            const f32 d = dx * dx + dz * dz;
+            if (gone[w] || !to->stan || d > HOUSE_JOIN_NEAR * HOUSE_JOIN_NEAR || dy * dy > 250.0f * 250.0f || d >= bestD[HOUSE_JOIN_LINKS - 1]) continue;
+            if (!walkTilesBetweenPoints_NoCallback(&t, entry->pos.x, entry->pos.z, to->pos.x, to->pos.z) || t != to->stan) continue;
+            for (m = HOUSE_JOIN_LINKS - 1; m > 0 && bestD[m - 1] > d; m--) { best[m] = best[m - 1]; bestD[m] = bestD[m - 1]; }
+            best[m] = w;
+            bestD[m] = d;
+        }
+        for (m = 0; m < HOUSE_JOIN_LINKS; m++) {
+            if (best[m] < 0) continue;
+            houseAdj(adj, deg, oldWays + i, best[m]);
+            houseAdj(adj, deg, best[m], oldWays + i);
+            got++;
+        }
+        joins += got;
+        if (!got && padCount + HOUSE_JOIN_CHAIN <= gonePad + HOUSE_JOIN_CHAIN_PADS
+            && houseJoinChain(pads, ways, gone, adj, deg, oldWays, &wayCount, &padCount, oldWays + i, pl->firstRoom,
+                              pl->firstRoom + pl->rooms - 1, NULL, 0) >= 0) {
+            got = 1;
+            joins++;
+            chains++;
+        }
+        if (!got) {
+            /* why not: the nearest three level waypoints at its height, where a walk to each ends */
+            s32 near[3] = { -1, -1, -1 }, q;
+            f32 nearD[3] = { 1e30f, 1e30f, 1e30f };
+            for (w = 0; w < oldWays; w++) {
+                const PadRecord *to = &pads[ways[w].padID];
+                const f32 dx = to->pos.x - entry->pos.x, dy = to->pos.y - entry->pos.y, dz = to->pos.z - entry->pos.z;
+                const f32 d = dx * dx + dz * dz;
+                if (gone[w] || !to->stan || dy * dy > 250.0f * 250.0f || d >= nearD[2]) continue;
+                for (q = 2; q > 0 && nearD[q - 1] > d; q--) { near[q] = near[q - 1]; nearD[q] = nearD[q - 1]; }
+                near[q] = w;
+                nearD[q] = d;
+            }
+            for (q = 0; q < 3 && near[q] >= 0; q++) {
+                const PadRecord *to = &pads[ways[near[q]].padID];
+                StandTile *t = entry->stan;
+                const s32 ok = walkTilesBetweenPoints_NoCallback(&t, entry->pos.x, entry->pos.z, to->pos.x, to->pos.z);
+                sysLogPrintf(LOG_NOTE, "house:   level waypoint %d (pad %d, room %d) %.1f m off: the walk %s in room %d", near[q],
+                             ways[near[q]].padID, to->stan->room, sqrtf(nearD[q]) / 100.0f, ok ? "gets there, ends" : "stops",
+                             t ? t->room : -1);
+            }
+        }
+        sysLogPrintf(LOG_NOTE, "house: door %d out's pad %d joins %d level waypoints%s", h->opening, oldPads + i, got,
+                     got ? "" : "; guards come in on it");
+    }
+
+    /* a level path the house cut that left the level's paths in two: a way of pads round the
+     * house, over the level's tiles, from one end to the far part (Facility, 2026-12-09: eight of
+     * its waypoints were left an island, reached only through a door into a room that led
+     * nowhere else) */
+    for (i = 0; i < cutCount; i++) {
+        s32 *part = housePathParts(ways, adj, deg, gone, wayCount);
+        s32 got = -1;
+        if (!part) break;
+        if (part[cutA[i]] != part[cutB[i]] && padCount + HOUSE_JOIN_CHAIN <= gonePad + HOUSE_JOIN_CHAIN_PADS) {
+            got = houseJoinChain(pads, ways, gone, adj, deg, oldWays, &wayCount, &padCount, cutA[i], pl->firstRoom,
+                                 pl->firstRoom + pl->rooms - 1, part, part[cutB[i]]);
+            if (got < 0 && padCount + HOUSE_JOIN_CHAIN <= gonePad + HOUSE_JOIN_CHAIN_PADS)
+                got = houseJoinChain(pads, ways, gone, adj, deg, oldWays, &wayCount, &padCount, cutB[i], pl->firstRoom,
+                                     pl->firstRoom + pl->rooms - 1, part, part[cutA[i]]);
+            if (got >= 0) rejoined++;
+            else {
+                apart++;
+                sysLogPrintf(LOG_NOTE, "house:   the cut level way %d-%d leaves the paths in two; no way round the house", cutA[i], cutB[i]);
+            }
+        }
+        free(part);
+    }
+
+    ways[wayCount].padID = -1;   /* the chains' waypoints in, the list's end after them */
+
+    /* a hall split by the house: its parts after the first new halls (in waypoint order, the
+     * same on every machine) */
+    {
+        s32 *queue = (s32 *)malloc(sizeof(s32) * (size_t)wayCount);
+        u8 *seen = (u8 *)calloc((size_t)wayCount, 1), *claimed = (u8 *)calloc((size_t)(groupCount + oldWays), 1);
+        if (!queue || !seen || !claimed) { free(queue); free(seen); free(claimed); goto done; }
+        for (w = 0; w < wayCount; w++) {
+            const s32 hall = ways[w].groupNum;
+            s32 head = 0, tail = 0, into;
+            if (gone[w] || seen[w] || hall < 0 || hall >= groupCount) continue;
+            into = claimed[hall] ? groupCount++ : hall;
+            if (into != hall) halls++;
+            claimed[hall] = 1;
+            seen[w] = 1;
+            queue[tail++] = w;
+            while (head < tail) {
+                const s32 at = queue[head++];
+                ways[at].groupNum = into;
+                for (k = 0; k < deg[at]; k++) {
+                    const s32 to = adj[at * HOUSE_ADJ_MAX + k];
+                    if (!seen[to] && !gone[to] && ways[to].groupNum == hall) { seen[to] = 1; queue[tail++] = to; }
+                }
+            }
+        }
+        free(queue); free(seen); free(claimed);
+    }
+
+    /* the waypoints' lists made again */
+    for (w = 0, total = 0; w < wayCount; w++) total += deg[w] + 1;
+    lists = (s32 *)houseAlloc(sizeof(s32) * (size_t)total);
+    for (w = 0, at = 0; w < wayCount; w++) {
+        ways[w].neighbours = &lists[at];
+        for (k = 0; k < deg[w]; k++) lists[at++] = adj[w * HOUSE_ADJ_MAX + k];
+        lists[at++] = -1;
+        if (gone[w]) ways[w].padID = padCount;   /* the pads' end: no tile */
+    }
+    /* and the groups': their waypoints (less the gone) and the groups those link to */
+    gdeg = (s32 *)calloc((size_t)groupCount, sizeof(s32));
+    gmem = (s32 *)calloc((size_t)groupCount, sizeof(s32));
+    if (!gdeg || !gmem) { free(gdeg); free(gmem); goto done; }
+    for (w = 0; w < wayCount; w++)
+        if (!gone[w] && ways[w].groupNum >= 0 && ways[w].groupNum < groupCount) gmem[ways[w].groupNum]++;
+    for (w = 0, total = 0; w < wayCount; w++) total += deg[w];
+    glists = (s32 *)houseAlloc(sizeof(s32) * (size_t)(total + wayCount + 2 * groupCount));
+    for (g = 0, at = 0; g < groupCount; g++) {
+        s32 start;
+        groups[g].waypoints = &glists[at];
+        for (w = 0; w < wayCount; w++) if (!gone[w] && ways[w].groupNum == g) glists[at++] = w;
+        glists[at++] = -1;
+        groups[g].neighbours = &glists[at];
+        start = at;
+        for (w = 0; w < wayCount; w++) {
+            if (gone[w] || ways[w].groupNum != g) continue;
+            for (k = 0; k < deg[w]; k++) {
+                const s32 og = ways[adj[w * HOUSE_ADJ_MAX + k]].groupNum;
+                s32 q, dup = 0;
+                if (og == g || og < 0 || og >= groupCount) continue;
+                for (q = start; q < at; q++) dup |= glists[q] == og;
+                if (!dup) glists[at++] = og;
+            }
+        }
+        glists[at++] = -1;
+        gdeg[g] = at - start - 1;
+    }
+    free(gdeg);
+    free(gmem);
+    groups[groupCount].neighbours = NULL;
+    groups[groupCount].waypoints = NULL;
+    sysLogPrintf(LOG_NOTE, "house: in the level: %d level pads under it gone (%d waypoints), %d put on their cut tile's piece, %d level ways across it cut (%d joined round it, %d not), %d links from its doors, %d halls split off, %d doors by a way of pads",
+                 padsGone, waysGone, padsMoved, cutWays, rejoined, apart, joins, halls, chains);
+done:
+    free(gonePads); free(gone); free(adj); free(deg);
+    return groupCount;
+}
+
 void gevrHouseSetupLevel(void)
 {
     const GevrHousePads *hp = gevrHouseLevelPads();
@@ -1012,14 +1434,16 @@ void gevrHouseSetupLevel(void)
     if (g_CurrentSetup.pathwaypoints) while (g_CurrentSetup.pathwaypoints[oldWays].padID >= 0) oldWays++;
     if (g_CurrentSetup.waypointgroups) while (g_CurrentSetup.waypointgroups[oldGroups].neighbours) oldGroups++;
     /* pads from 10000 are the engine's bound-pad encoding */
-    if (oldPads + n + GEVR_HOUSE_STATION_PADS >= 9000) {
+    if (oldPads + n + GEVR_HOUSE_STATION_PADS + HOUSE_JOIN_CHAIN_PADS >= 9000) {
         sysLogPrintf(LOG_WARNING, "house: %d pads after the level's %d pass the pad ids; no house pads", n, oldPads);
         return;
     }
     /* and after them, Horde's stations' (gevr_house_station.c places them) */
-    pads = houseAlloc((size_t)(oldPads + n + GEVR_HOUSE_STATION_PADS + 1) * sizeof(*pads));
-    ways = houseAlloc((size_t)(oldWays + n + 1) * sizeof(*ways));
-    groups = houseAlloc((size_t)(oldGroups + n + 1) * sizeof(*groups));
+    /* in the level, room for the ways of pads from its doors to the level's paths (houseJoinChain) */
+    pads = houseAlloc((size_t)(oldPads + n + GEVR_HOUSE_STATION_PADS + HOUSE_JOIN_CHAIN_PADS + 1) * sizeof(*pads));
+    ways = houseAlloc((size_t)(oldWays + n + HOUSE_JOIN_CHAIN_PADS + 1) * sizeof(*ways));
+    /* with room for the halls the house splits in the level (houseJoinLevel) */
+    groups = houseAlloc((size_t)(oldGroups + n + (gevrHouseLevelInLevel() ? oldWays : 0) + 1) * sizeof(*groups));
     lists = houseAlloc((size_t)(2 * (hp->linkCount + n)) * sizeof(*lists));
     members = houseAlloc((size_t)(2 * n) * sizeof(*members));
     if (oldPads) memcpy(pads, g_CurrentSetup.pads, (size_t)oldPads * sizeof(*pads));
@@ -1069,6 +1493,10 @@ void gevrHouseSetupLevel(void)
     s_count = n;
     sysLogPrintf(LOG_NOTE, "house: %d pads (from %d) and %d links in the setup, %d level waypoints kept",
                  n, oldPads, hp->linkCount / 2, oldWays);
+    /* the house in the level (step 10 part 3): its doors on the level's paths */
+    if (gevrHouseLevelInLevel())
+        houseJoinLevel(pads, ways, groups, oldPads, oldWays, oldGroups, n, oldPads + n + GEVR_HOUSE_STATION_PADS);
+    s_cutCleared = 0;
     houseSetupFurniture(pl);
     for (i = 0; i < gevrHouseLevelBreachCount(); i++)
         sysLogPrintf(LOG_NOTE, "house: breach %d on pad %d", i, s_firstPad + houseOpeningPad(gevrHouseLevelBreachOpening(i)));
@@ -1195,6 +1623,9 @@ s32 gevrHouseHeadWorld(f32 out[3])
     gevrHouseToWorld(pl, head, out);
     return 1;
 }
+
+#define HOUSE_LEVEL_SPAWN_DY 300.0f   /* world cm: a level pad guards come out of, at the house's ground within this */
+#define HOUSE_WALK_IN_FAR 2500.0f     /* world cm: GEVR_HOUSE_WALK=in starts at most this far from its target */
 
 s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpawn, s32 *spawnCount,
                        s32 *insidePads, s32 maxInside, s32 *insideCount)
@@ -1329,10 +1760,12 @@ s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpaw
     if (floors > 0)
         sysLogPrintf(LOG_NOTE, "house: Horde's start, pad %d, is in house room %d", floorPads[0],
                      hp->pads[floorPads[0] - s_firstPad].room);
-    /* just inside the ways in: the floor pads they link to, each once */
+    /* just inside the ways in: the floor pads they link to, each once (in the level, not a door
+     * that joins it: its guards walk in from the level) */
     for (i = 0; i < spawns; i++) {
         const GevrHousePad *way = &hp->pads[spawnPads[i] - s_firstPad];
         s32 l, k, to, dup;
+        if (way->kind == GEVR_PAD_ENTRANCE && gevrHouseLevelDoorJoined(way->opening)) continue;
         for (l = 0; l < way->count && inside < maxInside; l++) {
             to = hp->links[way->first + l];
             if (to < 0 || to >= hp->count || hp->pads[to].kind != GEVR_PAD_FLOOR) continue;
@@ -1348,6 +1781,38 @@ s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpaw
                      way->kind == GEVR_PAD_ENTRANCE ? "a door out" : way->kind == GEVR_PAD_DOOR ? "a doorway" : "a window",
                      way->room, way->x, way->y, way->z);
     }
+    /* The house in the level (step 10 part 3): the guards come out of the level round it and
+     * walk in by the doors that join it (owner, 2026-12-08: "it'll be less jarring and appear out
+     * of nowhere less if they spawn in the level and then come through from the level"). The
+     * level's waypoint pads in the rooms round its spot, at its ground; Horde takes those out of
+     * every player's sight and on a walk to him. The windows, the breaches and a door that joins
+     * nothing keep their own. */
+    if (gevrHouseLevelInLevel()) {
+        const GevrHouseSpot *spot = gevrHouseLevelSpot();
+        const GevrHouseStanPlace *pl = gevrHouseLevelPlace();
+        const f32 ground = pl ? pl->origin[1] + gevrHousePlaceCm(pl) * gevrHouseLevelFloorY(0) : 0.0f;
+        s32 kept = 0, level = 0, w;
+        for (i = 0; i < spawns; i++) {
+            const GevrHousePad *way = &hp->pads[spawnPads[i] - s_firstPad];
+            if (way->kind == GEVR_PAD_ENTRANCE && gevrHouseLevelDoorJoined(way->opening)) continue;
+            spawnPads[kept++] = spawnPads[i];
+        }
+        spawns = kept;
+        for (w = 0; spot && g_CurrentSetup.pathwaypoints && w < s_firstWay && spawns < maxSpawn; w++) {
+            const s32 p = g_CurrentSetup.pathwaypoints[w].padID;
+            PadRecord *pad;
+            s32 r, near = 0;
+            if (p < 0 || p >= s_firstPad) continue;   /* gone under the house (houseJoinLevel) */
+            pad = &g_CurrentSetup.pads[p];
+            if (!pad->stan || fabsf(pad->pos.y - ground) > HOUSE_LEVEL_SPAWN_DY) continue;
+            if (gevrHouseLevelCutInside(pad->pos.x, pad->pos.y, pad->pos.z)) continue;
+            for (r = 0; r < spot->roomCount && !near; r++) near = pad->stan->room == spot->rooms[r];
+            if (!near) continue;
+            spawnPads[spawns++] = p;
+            level++;
+        }
+        sysLogPrintf(LOG_NOTE, "house: in the level: %d of the level's pads round it are ways in, %d of its own", level, spawns - level);
+    }
     *spawnCount = spawns;
     *insideCount = inside;
     return floors;
@@ -1355,8 +1820,12 @@ s32 gevrHouseHordePads(s32 *floorPads, s32 maxFloor, s32 *spawnPads, s32 maxSpaw
 
 /* Test hook (PC build, port/tests/test_house_walk.py): GEVR_HOUSE_WALK="<from> <to>" (house
  * pad indices) spawns an idle guard on the first and sends him to the second with the game's
- * own chrGoToPad, logging the tiles and house rooms he crosses and whether he gets there. */
+ * own chrGoToPad, logging the tiles and house rooms he crosses and whether he gets there.
+ * "in" (the house in the level, test_house_walk_in.py): from the level's waypoint pad round the
+ * house farthest from it that has a way over the pads to it, to the ground floor pad farthest
+ * from the doors out that join the level. */
 extern PropRecord *chrSpawnAtCoord(s32 body, s32 head, coord3d *pos, StandTile *stan, f32 angle, AIRecord *ai, s32 flags);
+extern s32 waypointFindRoute(waypoint *from, waypoint *to, waypoint **arr, s32 arr_len);
 extern bool chrGoToPad(ChrRecord *self, s32 padid, SPEED speed);
 /* the house pad of the guard's k-th waypoint on his way, -1 none (-2 a level pad) */
 static s32 houseWayPad(ChrRecord *chr, s32 k)
@@ -1464,8 +1933,29 @@ static void houseTestStand(s32 ticks, const GevrHouseStanPlace *pl)
                  atan2f(-(gw[0] - bw[0]), gw[2] - bw[2]) * (180.0f / M_PI_F));
 }
 
+/* The level's things where the house stands (step 10 part 3): its objects there (a crate, a
+ * gun on the floor, a door) would stand in the scanned rooms; they go at the first tick, on
+ * every machine alike (the cut is the same everywhere). */
+static void houseClearCut(void)
+{
+    PropRecord *prop, *prev;
+    s32 gone = 0;
+    s_cutCleared = 1;
+    if (!gevrHouseLevelInLevel()) return;
+    for (prop = chrpropGetActiveTail(); prop != NULL; prop = prev) {
+        prev = prop->prev;
+        if ((prop->type != PROP_TYPE_OBJ && prop->type != PROP_TYPE_DOOR && prop->type != PROP_TYPE_WEAPON) || !prop->obj) continue;
+        if (gevrHouseLevelIsRoom(prop->rooms[0]) || gevrHouseFurnitureProp(prop)) continue;
+        if (!gevrHouseLevelCutInside(prop->pos.x, prop->pos.y, prop->pos.z)) continue;
+        objFreePermanently(prop->obj, TRUE);
+        gone++;
+    }
+    sysLogPrintf(LOG_NOTE, "house: in the level: %d of the level's things where it stands are gone", gone);
+}
+
 void gevrHouseTestTick(s32 ticks)
 {
+    if (!s_cutCleared) houseClearCut();
     houseBreachTick(ticks);
     houseTestStand(ticks, gevrHouseLevelPlace());
     static s32 envRead, from = -1, to = -1;
@@ -1480,6 +1970,59 @@ void gevrHouseTestTick(s32 ticks)
         if (!e || sscanf(e, "%d %d", &from, &to) != 2) from = to = -1;
         if (e && strcmp(e, "auto") == 0) from = -2;
         if (e && strcmp(e, "floors") == 0) from = -3;
+        if (e && strcmp(e, "in") == 0) from = -4;
+        s_walk.fromPad = -1;
+    }
+    if (from == -4 && s_count > 0) {
+        /* "in": the target, the ground floor pad farthest from the joined doors' entrance pads;
+         * the start, the level's waypoint pad round the house, at its ground and out of it,
+         * farthest from the target with a way over the pads to it */
+        const GevrHousePads *hp = gevrHouseLevelPads();
+        const GevrHouseSpot *spot = gevrHouseLevelSpot();
+        const f32 ground = pl ? pl->origin[1] + gevrHousePlaceCm(pl) * gevrHouseLevelFloorY(0) : 0.0f;
+        waypoint *route[MAX_CHRWAYPOINTS];
+        f32 best = -1.0f;
+        s32 i, w, doors = 0;
+        from = to = -1;
+        for (i = 0; i < hp->count; i++) {
+            const coord3d *p = &g_CurrentSetup.pads[s_firstPad + i].pos;
+            f32 nearest = 1e30f;
+            s32 d;
+            if (hp->pads[i].kind != GEVR_PAD_FLOOR || hp->pads[i].floor != 0) continue;
+            for (d = 0; d < hp->count; d++) {
+                const coord3d *q = &g_CurrentSetup.pads[s_firstPad + d].pos;
+                f32 dd;
+                if (hp->pads[d].kind != GEVR_PAD_ENTRANCE || !gevrHouseLevelDoorJoined(hp->pads[d].opening)) continue;
+                dd = (p->x - q->x) * (p->x - q->x) + (p->z - q->z) * (p->z - q->z);
+                if (dd < nearest) nearest = dd;
+            }
+            if (nearest < 1e30f && nearest > best) { best = nearest; to = i; }
+        }
+        for (i = 0; i < hp->count; i++) doors += hp->pads[i].kind == GEVR_PAD_ENTRANCE && gevrHouseLevelDoorJoined(hp->pads[i].opening);
+        best = -1.0f;
+        for (w = 0; to >= 0 && spot && g_CurrentSetup.pathwaypoints && w < s_firstWay; w++) {
+            const s32 p = g_CurrentSetup.pathwaypoints[w].padID;
+            const coord3d *t = &g_CurrentSetup.pads[s_firstPad + to].pos;
+            PadRecord *pad;
+            f32 dd;
+            s32 r, near = 0;
+            if (p < 0 || p >= s_firstPad) continue;
+            pad = &g_CurrentSetup.pads[p];
+            if (!pad->stan || fabsf(pad->pos.y - ground) > HOUSE_LEVEL_SPAWN_DY) continue;
+            if (gevrHouseLevelCutInside(pad->pos.x, pad->pos.y, pad->pos.z)) continue;
+            for (r = 0; r < spot->roomCount && !near; r++) near = pad->stan->room == spot->rooms[r];
+            dd = (pad->pos.x - t->x) * (pad->pos.x - t->x) + (pad->pos.z - t->z) * (pad->pos.z - t->z);
+            if (!near || dd <= best || dd > HOUSE_WALK_IN_FAR * HOUSE_WALK_IN_FAR) continue;
+            if (waypointFindRoute(&g_CurrentSetup.pathwaypoints[w], &g_CurrentSetup.pathwaypoints[s_firstWay + to], route,
+                                  MAX_CHRWAYPOINTS) < 2) continue;
+            best = dd;
+            s_walk.fromPad = p;
+        }
+        sysLogPrintf(LOG_NOTE, "house walk: in from level pad %d (room %d) to house pad %d (room %d), %.1f m apart, %d doors out join the level",
+                     s_walk.fromPad, s_walk.fromPad >= 0 ? g_CurrentSetup.pads[s_walk.fromPad].stan->room : -1, to,
+                     to >= 0 ? hp->pads[to].room : -1, best > 0.0f ? sqrtf(best) / 100.0f : 0.0f, doors);
+        if (s_walk.fromPad >= 0 && to >= 0) from = to;   /* `from` only marks the walk armed */
+        else from = to = -1;
     }
     if (from <= -2 && s_count > 0) {
         /* "auto": the farthest apart pads in different rooms of one floor that link up;
@@ -1507,6 +2050,15 @@ void gevrHouseTestTick(s32 ticks)
             }
             for (a = 0; a < hp->count; a++) {
                 if (depth[a] <= 0 || hp->pads[a].room == hp->pads[i].room) continue;
+                /* a walk in the house: not to or from a door out that joins the level (its pad
+                 * is at the stub's far edge, on the level's doorstep), nor any pad on a door out's
+                 * stub while the house stands in the level (2026-12-09: a pad on the front door's
+                 * stub, the walk to it stepped onto the level's floor past the stub) */
+                if ((hp->pads[a].kind == GEVR_PAD_ENTRANCE && gevrHouseLevelDoorJoined(hp->pads[a].opening))
+                    || (hp->pads[i].kind == GEVR_PAD_ENTRANCE && gevrHouseLevelDoorJoined(hp->pads[i].opening))) continue;
+                if (gevrHouseLevelInLevel()
+                    && (gevrHouseLevelTileIsStub(gevrHouseLevelTile(hp->pads[a].floor, hp->pads[a].tri))
+                        || gevrHouseLevelTileIsStub(gevrHouseLevelTile(hp->pads[i].floor, hp->pads[i].tri)))) continue;
                 if (floors ? !(hp->pads[i].floor == 0 && hp->pads[a].floor > 0 && hp->pads[i].kind == GEVR_PAD_FLOOR
                                && hp->pads[i].y < gevrHouseLevelFloorY(0) + 0.05f)
                            : hp->pads[a].floor != hp->pads[i].floor) continue;
@@ -1573,7 +2125,7 @@ void gevrHouseTestTick(s32 ticks)
     if (from < 0 || s_count <= 0 || !pl || from >= s_count || to >= s_count || s_walk.done) return;
     s_walk.ticks += ticks;
     if (!s_walk.chr) {
-        PadRecord *pad = &g_CurrentSetup.pads[s_firstPad + from];
+        PadRecord *pad = &g_CurrentSetup.pads[s_walk.fromPad >= 0 ? s_walk.fromPad : s_firstPad + from];
         AIRecord *ai = ailistFindById(GAILIST_DEAD_AI);
         PropRecord *prop;
         /* Bond in play (not the intro's cameras), then a moment */
@@ -1582,15 +2134,17 @@ void gevrHouseTestTick(s32 ticks)
         /* 0x10: the house rooms draw, so the pad may be on screen */
         prop = ai ? chrSpawnAtCoord(BODY_Russian_Soldier, -1, &pad->pos, pad->stan, 0.0f, ai, 0x10) : NULL;
         if (!prop || !prop->chr) {
-            sysLogPrintf(LOG_WARNING, "house walk: no guard spawned on house pad %d", from);
+            sysLogPrintf(LOG_WARNING, "house walk: no guard spawned on %s pad %d", s_walk.fromPad >= 0 ? "level" : "house",
+                         s_walk.fromPad >= 0 ? s_walk.fromPad : from);
             s_walk.done = 1;
             return;
         }
         s_walk.chr = prop->chr;
         s_walk.lastRoom = -1;
         s_walk.next = s_walk.ticks + 30;
-        sysLogPrintf(LOG_NOTE, "house walk: guard on house pad %d (pad %d) at %.0f %.0f %.0f, to house pad %d",
-                     from, s_firstPad + from, pad->pos.x, pad->pos.y, pad->pos.z, to);
+        sysLogPrintf(LOG_NOTE, "house walk: guard on %s pad %d (pad %d) at %.0f %.0f %.0f, to house pad %d",
+                     s_walk.fromPad >= 0 ? "level" : "house", s_walk.fromPad >= 0 ? s_walk.fromPad : from,
+                     s_walk.fromPad >= 0 ? s_walk.fromPad : s_firstPad + from, pad->pos.x, pad->pos.y, pad->pos.z, to);
         return;
     }
     chr = s_walk.chr;

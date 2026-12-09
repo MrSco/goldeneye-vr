@@ -106,10 +106,11 @@ def main():
         # top tread's (the stair's top cells meet the floor above)
         check('he gets there at the bedroom\'s height', abs(int(arrived.group(6)) - int(arrived.group(7))) <= 45,
               f'ground {arrived.group(6)}, pad {arrived.group(7)}')
-    # on the way, the ground under him: the living room's, then the treads' on the way up
+    # on the way, the ground under him: the living room's, then the treads' on the way up (above
+    # the living room's: the house stands on the level's ground, step 10, -478 in Facility)
     grounds = [float(m.group(1)) for m in re.finditer(r'house walk: at -?\d+ -?\d+ -?\d+ \(ground (-?\d+)\)', log)]
-    check('the ground under him rises up the treads', len(grounds) >= 2 and grounds[0] < 10
-          and any(40 < g < 260 for g in grounds), ' '.join(f'{g:.0f}' for g in grounds))
+    check('the ground under him rises up the treads', len(grounds) >= 2
+          and any(40 < g - grounds[0] < 260 for g in grounds), ' '.join(f'{g:.0f}' for g in grounds))
     if failed:
         print(f'run folder kept: {temp}')
     else:

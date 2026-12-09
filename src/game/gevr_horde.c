@@ -25,6 +25,7 @@
 #include "gevr_arena.h"
 #include "gevr_bot.h"
 #include "gevr_house_setup.h"
+#include "gevr_house_level.h"
 #include "gevr_house_stations.h"
 #include "propobj.h"
 #include "lv.h"
@@ -1330,8 +1331,21 @@ static s32 hordeSpawnFrom(const s32 *spawn,s32 count)
             const s32 k=(s32)(s_shuffle%(u32)(n+1)), t=order[n];
             order[n]=order[k]; order[k]=t;
         }
-        /* then the least used this wave first (stable: the shuffle orders the ties) */
-        for (s32 n=0;n<count;n++) uses[n]=hordePadUses(order[n]);
+        /* then the least used this wave first (stable: the shuffle orders the ties). The
+         * level's pads round a house standing in it are the ways in of its doors that join
+         * the level, so they share one count: two ways in for each such door, so most guards
+         * walk in from the level (owner, 2026-12-08: "they spawn in the level and then come
+         * through from the level") and every window and breach still has its turns
+         * (test_house_horde: with each level pad a way of its own, 16 of 16 came out of the
+         * level and the window had none) */
+        const s32 house_first=gevrHouseSetupFirstPad(), doors_out=gevrHouseLevelDoorsJoined();
+        s32 level_uses=0;
+        if (doors_out>0) {
+            hordePadUses(-1);   /* a new wave starts the counts over */
+            for (s32 i=0;i<s_pad_uses;i++) if (s_pad_use_pad[i]<house_first) level_uses+=s_pad_use_count[i];
+        }
+        for (s32 n=0;n<count;n++)
+            uses[n]=doors_out>0 && order[n]<house_first?level_uses/(2*doors_out):hordePadUses(order[n]);
         for (s32 n=1;n<count;n++) {
             const s32 t=order[n], u=uses[n];
             s32 k=n;

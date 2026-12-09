@@ -78,6 +78,10 @@ s32 gevrHouseScorch(const struct coord3d *pos, f32 size);
  * past them drawn behind each breach blown open (lv.c, after bgLevelRender) */
 void gevrHouseSliceSetup(void);
 Gfx *gevrHouseSliceDraw(Gfx *gdl);
+/* with the house in the level (step 10 part 3): the level's rooms round it, whose guards and
+ * things draw where they stand (bg.c), seen through its ways out; none beside the level */
+s32 gevrHouseSliceRoomCount(void);
+s32 gevrHouseSliceRoom(s32 k);
 /* the house drawn plain this frame (no passthrough behind it: houseDrawSolid), so every way
  * out of it shows the level (gevr_house_slice.c) */
 s32 gevrHouseDrawnPlain(void);

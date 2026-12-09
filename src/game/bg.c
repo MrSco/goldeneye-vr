@@ -33,6 +33,7 @@
 #include "bgroomtrans.h"
 #include "gevr_stage.h"
 #include "gevr_house_level.h"
+#include "gevr_house_setup.h"
 #include "gevr_bean.h"
 #include "system.h"
 #include "platform.h"
@@ -5359,6 +5360,15 @@ void bgDetermineVisibleRooms(void)
             {
                 s_gevrPathN64 = 1;
                 sub_GAME_7F0B39BC(i, 1, &g_CurrentPlayer->screensize, 0);
+            }
+            /* the house in the level (step 10 part 3): the guards and things in the level's
+             * rooms round it draw where they stand, seen through its ways out; elsewhere the
+             * house's surfaces stand in front of them. Marked drawn only: those rooms' own walls
+             * and floors draw through the ways out alone (gevr_house_slice.c) */
+            for (i = 0; i < gevrHouseSliceRoomCount(); i++)
+            {
+                const s32 room = gevrHouseSliceRoom(i);
+                if (room > 0 && room < MAXROOMCOUNT) g_BgRoomInfo[room].room_rendered = 1;
             }
         }
     }

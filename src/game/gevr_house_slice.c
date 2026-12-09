@@ -137,6 +137,16 @@ void gevrHouseSliceSetup(void)
     }
 }
 
+s32 gevrHouseSliceRoomCount(void)
+{
+    return s_wayCount > 0 && gevrHouseLevelInLevel() ? s_roomCount : 0;
+}
+
+s32 gevrHouseSliceRoom(s32 k)
+{
+    return k >= 0 && k < s_roomCount ? s_rooms[k] : 0;
+}
+
 /* A breach's hole (its opening) as a quad on its wall (breaches lie on their wall's line,
  * gevr_house_breach.c), a little wider all round, after `tag` (MARK or CLEAR). Through the
  * rooms' projection, as they are drawn. gdl unchanged when there is none. */

@@ -147,9 +147,13 @@ def main():
     if placed and pads:
         rooms = range(int(placed.group(1)), int(placed.group(2)) + 1)
         first, count = int(pads.group(2)), int(pads.group(1))
-        outside = [s for s in spawns if int(s[2]) not in rooms or not first <= int(s[1]) < first + count]
-        check('every guard comes in on a house pad, in a house room', bool(spawns) and not outside,
-              f'{outside[0]}' if outside else '')
+        # the house stands in the level (step 10 part 3): a guard comes in on a house pad in a house
+        # room, or out of the level round it on a level pad in a level room
+        stray = [s for s in spawns if (int(s[2]) in rooms) != (first <= int(s[1]) < first + count)]
+        check('every guard comes in on a house pad in a house room, or a level pad round it', bool(spawns) and not stray,
+              f'{stray[0]}' if stray else '')
+        level = [s for s in spawns if int(s[1]) < first]
+        check('some come out of the level round it', len(level) > 0, f'{len(level)} of {len(spawns)}')
     most = max((int(s[3]) for s in spawns), default=0)
     check('8 alive at most (a swarm round allows 12 elsewhere)', most == 8, f'most {most}')
     check('a spawn pad is always found', 'horde: no spawn pad' not in log)

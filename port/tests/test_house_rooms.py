@@ -7,11 +7,14 @@ their pads are separate walks: Horde kept only the start's walk's ways in, and a
 walk had no way to Bond (GoldenEye's chase says "no go!" and stands).
 
 Two houses, each a Horde round (Facility, wave 1) with Bond invincible and still in the living room
-until the wave is in, then warped into the kitchen (gevr_warp.txt "at"):
+until four of the wave are in with him, then warped into the kitchen (gevr_warp.txt "at"):
 - the fixture, whose two rooms join by a door: the guards walk in through it, none goes off stage;
 - the fixture with that door gone and a door out of the kitchen instead, so the rooms join only
-  outside the scan: every way in stays a spawn pad, and each guard goes round off stage
-  (gevr_horde.c hordeHouseOffstage) and comes into the kitchen by its door within seconds.
+  outside the scan: every way in stays a spawn pad, and each guard comes into the kitchen by its
+  door within 45 s. The house stands in the level (step 10 part 3, 2026-12-09), so he walks out
+  and round through the level's paths, a way of pads joining them round the house where it cut
+  them; one that goes round off stage instead (gevr_horde.c hordeHouseOffstage) comes in by the
+  kitchen or the level, never the living room.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them.
 """
 # gevr_run_tests: hosts on the game's port
@@ -32,7 +35,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / 'port/tests/house_fixture.txt'
 # house metres: in the fixture's kitchen (house room 1), by its window, 3 m from its doors
 KITCHEN = (5.7, 0.0, 3.3)
-WATCH = 30                  # seconds after the warp
+WATCH = 50                  # seconds after the warp
 
 
 def split_house(folder):
@@ -94,10 +97,10 @@ def play(build, rom, folder, house):
                 elif step == 2 and time.time() - waved > 4:
                     (Path(folder) / 'gevr_cheat.txt').write_bytes(b'invincible\n')
                     step = 3
-                # the wave's six in (or a while), Bond into the kitchen
-                elif step == 3 and (sum('horde: wave 1 guard at pad' in l for _, l in stamped(folder)) >= 6
-                                    or time.time() - waved > 30):
-                    time.sleep(3)
+                # four of the wave in with him (or a while: they walk in from the level), Bond
+                # into the kitchen
+                elif step == 3 and (len(set(re.findall(r"horde: guard (\d+) reaches Bond's room", text))) >= 4
+                                    or time.time() - waved > 60):
                     o = re.search(r'house: \d+ tiles on \d+ floors added to the stan at (-?\d+) (-?\d+) (-?\d+) cm', text)
                     at = [int(o.group(k + 1)) + 100 * KITCHEN[k] for k in range(3)]
                     (Path(folder) / 'gevr_warp.txt').write_bytes(f'at {at[0]:.0f} {at[1]:.0f} {at[2]:.0f} 90\n'.encode())
@@ -167,10 +170,15 @@ def main():
           and inside.groups() == kept.groups(), f'{inside.group(0) if inside else ""} / {kept.group(0) if kept else ""}')
     check('split: every guard of the wave comes into the kitchen to Bond', bool(waiting) and set(reached) == waiting,
           f'{sorted(reached)} of {sorted(waiting)}')
-    check('split: soon (in 15 s each)', bool(reached) and max(reached.values()) <= 15, str(reached))
+    # a guard left in the living room walks out of its door and round through the level to the
+    # kitchen's: 35 s the longest seen (2026-12-09); the bug was never
+    check('split: soon (in 45 s each)', bool(reached) and max(reached.values()) <= 45, str(reached))
     ways = [re.search(r'in at pad (\d+) \(room (-?\d+)\), [\d.]+ m off, to Bond in room (-?\d+)', l) for l in round_off]
-    check('split: they go round off stage, in by a way into the kitchen', bool(ways) and all(
-        w and w.group(2) == str(kitchen) and w.group(3) == str(kitchen) for w in ways), round_off[0] if round_off else 'none')
+    living = kitchen - 1
+    check('split: any that goes round off stage comes in by the kitchen or the level, not the living room', all(
+        w and int(w.group(2)) != living and w.group(3) == str(kitchen) for w in ways), round_off[0] if round_off else 'none went')
+    walked = [g for g in reached if not any(f'guard {g} goes round off stage' in l for l in round_off)]
+    check('split: some walk round through the level to the kitchen door', len(walked) > 0, f'{walked} of {sorted(reached)}')
     if failed:
         print(f'run folder kept: {temp}')
     else:
