@@ -183,6 +183,11 @@ buy hold fills only when the buy would go through, the prompt names the shortfal
 join under way has the online folder's Joining page (game, status, seconds, Cancel;
 B cancels from any page, A keeps it; 7a6aab86, test_online_folder u). The slow join
 was likely the Quest joining the PC's game (its log is private to the release app).
+Then: a spectator joining a lost Horde run saw a black void until the host retried:
+the stage's opening fade from black ran on game time, which a lost run stops; a fade
+that clears now runs on frames while the world is stopped (3eab57aa,
+test_horde_defeat_spectator, Facility and Your House). Installed 12:59, PC rebuilt.
+The joining spectator also gets the defeat's pause window (left as is).
 Next: the owner's retest; headset check (windows from their own room, guards coming
 in by the front door; one guard took 35 s to walk round outside to a kitchen door).
 Open from the round before: an online round with the owner's PC joiner on this build
