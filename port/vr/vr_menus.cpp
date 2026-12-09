@@ -3032,6 +3032,7 @@ extern "C" void gevrLobbyGameTick(void)
     static Uint32 lastRefresh = 0;
     static NetPhase lastPhase = NET_PHASE_WAITING;
     static bool lastLobby = false;   /* the pre-match lobby is a warmup round of its own (gevrLobbyPhaseName) */
+    static std::string lastPhaseName;   /* the phase the service was last told: it changes with the players too */
     static bool keepalivePaused = false;
     static std::vector<std::string> pendingAnswers;
     const Uint32 now = SDL_GetTicks();
@@ -3084,9 +3085,10 @@ extern "C" void gevrLobbyGameTick(void)
                 lastRefresh = 0;
             } else if (fields[0] == "LOBBY_LOST" && fields.size() >= 3) {
                 pendingAnswers.clear();
+                // joinable at any time, as a player or to watch (a host alone in a round lists
+                // as warmup: the service takes it)
                 const int players = netGetLivePlayerCount();
-                if (players < netGetMaxPlayers() &&
-                    (netGetPhase() != NET_PHASE_IN_PROGRESS || players >= 2)) {
+                if (players < netGetMaxPlayers()) {
                     vr_log("launcher: lobby %s lost (%s); registering again", fields[1].c_str(), fields[2].c_str());
                     gevrJavaCommand("lobbyCommand", gevrLobbyCreateCommand(gevrLobbyName(),
                         netGetLobbyStage(), netGetLobbyWeaponSet(), netGetMaxPlayers()).c_str());
@@ -3118,22 +3120,28 @@ extern "C" void gevrLobbyGameTick(void)
             lastRefresh = 0;
         }
         const bool lobby = netInMatchLobby();
-        if (running && (phase != lastPhase || lobby != lastLobby || now - lastRefresh >= 5000 || lastRefresh == 0)) {
+        const int players = netGetLivePlayerCount();
+        // The service refuses "in progress" with one player and the heartbeats behind it, so the
+        // listing would lapse: a host alone in a round (Horde and co-op are in progress from the
+        // load) lists as warmup, and in progress once a second player is in (gevrLobbyPhaseName,
+        // as at the launch and on the dedicated server, server_lobby.c).
+        const char *phaseName = gevrLobbyPhaseName(players);
+        const bool renamed = lastPhaseName != phaseName;
+        if (running && (phase != lastPhase || lobby != lastLobby || renamed || now - lastRefresh >= 5000 || lastRefresh == 0)) {
             lastRefresh = now;
-            const char *phaseName = lobby ? "lobby" : phase == NET_PHASE_IN_PROGRESS ? "in_progress" : "warmup";
-            if (phase != lastPhase || lobby != lastLobby) {
+            if (phase != lastPhase || lobby != lastLobby || renamed) {
                 lastPhase = phase;
                 lastLobby = lobby;
-                gevrJavaCommand("lobbyCommand", (std::string("phase|") + phaseName + "|" +
-                                std::to_string(netGetLivePlayerCount())).c_str());
+                lastPhaseName = phaseName;
+                gevrJavaCommand("lobbyCommand", (std::string("phase|") + phaseName + "|" + std::to_string(players)).c_str());
             } else {
                 // live connections: a player yet to come back after a host
                 // change must find the lobby open
                 gevrJavaCommand("lobbyCommand", gevrLobbyDevicesCommand().c_str());
-                gevrJavaCommand("lobbyCommand", gevrLobbyReloadCommand(netGetLivePlayerCount()).c_str());
+                gevrJavaCommand("lobbyCommand", gevrLobbyReloadCommand(players).c_str());
                 gevrJavaCommand("lobbyCommand", gevrLobbySpectatorsCommand().c_str());
                 gevrJavaCommand("lobbyCommand", gevrLobbyMatchCommand().c_str());
-                gevrJavaCommand("lobbyCommand", gevrLobbyRefreshCommand(netGetLivePlayerCount()).c_str());
+                gevrJavaCommand("lobbyCommand", gevrLobbyRefreshCommand(players).c_str());
             }
         }
     } else {
