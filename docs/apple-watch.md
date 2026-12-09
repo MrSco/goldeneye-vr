@@ -225,7 +225,18 @@ used (WatchSounds.swift). The game's watch (options.c, bondview2.c) plays:
 The static while the game's watch just stays up (`D_80040B0C`, about one
 frame in 700) is not played: on the wrist it would crackle by itself. The
 same sound twice within 80 ms plays once (a touch that also changes a
-setting). As the theme, from the player's ROM:
+setting).
+
+**Volumes** (owner 2026-12-09: the sounds "super loud"): Effects volume
+under Sound effects and Music volume under Pause music, 10% to 100% in
+tenths (the crown or - / +). Each plays at the square of its setting, so a
+tenth is a like step to the ear. Effects start at 50% (a quarter, against
+0.7 before), the theme at 100% (as it was). A running engine takes a change
+at once, and the setting's own `OPTION_CHOOSE_SFX` plays at the new effects
+level, so moving that slider previews it. The watch's own volume sits over
+both.
+
+As the theme, the sounds come from the player's ROM:
 - The game plays each sound with its own sound player (snd.c `sndPlaySfx`:
   the envelope, the pitch, chained sounds, the reverb) on a synthesizer of
   its own beside the game's (src/game/gevr_watchmusic.c; `alGlobals` and the
