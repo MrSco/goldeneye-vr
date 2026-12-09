@@ -5,6 +5,7 @@
 #include "net_player_sync.h"
 #include "net_core.h"
 #include "net_coop.h"
+#include "net_fire_rule.h"
 #include "net_game.h"
 #include "net_horde.h"
 #include "net_protocol.h"
@@ -312,6 +313,12 @@ void netSpectatorFrame(void) {
     }
 }
 
+/* A gun that fires its magazine's rounds: empty, its trigger only clicks (net_fire_rule.h) */
+static bool netSyncItemTakesAmmo(int item) {
+    WeaponStats *stats = item > ITEM_UNARMED && item < ITEM_IDS_MAX ? get_ptr_item_statistics((ITEM_IDS)item) : NULL;
+    return stats && stats->AmmoType > 0;
+}
+
 static void netSyncCopyHand(struct player *pl, int slot, int hand, int weapon, int fire) {
     ChrRecord *chr = pl->prop->chr;
     int current = chr->weapons_held[hand] && chr->weapons_held[hand]->weapon ? chr->weapons_held[hand]->weapon->weaponnum : ITEM_UNARMED;
@@ -357,6 +364,13 @@ static void netSyncCopyHand(struct player *pl, int slot, int hand, int weapon, i
             if (pl->ammoheldarr[stats->AmmoType] < mag) pl->ammoheldarr[stats->AmmoType] = mag;
             if (pl->hands[hand].weapon_ammo_in_magazine <= 0) pl->hands[hand].weapon_ammo_in_magazine = mag;
         }
+    }
+    {
+        /* each pull the copy fires, for the tests (test_net_dry_fire.py) */
+        static u8 s_copy_fire[GEVR_MAX_PLAYERS][2];
+        if (fire && !s_copy_fire[slot][hand])
+            sysLogPrintf(LOG_NOTE, "net: copy %d %s hand fires weapon %d", slot, hand == GUNLEFT ? "left" : "right", weapon);
+        s_copy_fire[slot][hand] = fire ? 1 : 0;
     }
     pl->hands[hand].field_87D = fire;
 }
@@ -878,8 +892,8 @@ void netPlayerSyncAfterTick(s32 playernum) {
             bool trig = vr_self ? (gevrVrTriggerDown[hand] != 0) : (pl->hands[hand].weapon_firing_status != 0);
             bool fire = enabled && !pl->bonddead && !pl->mpmenuon && !lvlGetControlsLockedFlag() && trig;
             if (vr_self && enabled && (item == ITEM_FIST || item == ITEM_KNIFE)) fire |= !pl->mpmenuon && gevrHandChopSwinging(hand == GUNRIGHT ? 1 : 0);
-            else if (item == ITEM_UNARMED || item == ITEM_TRIGGER ||
-                     (pl->hands[hand].weapon_ammo_in_magazine <= 0 && !bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_CLICKY))) fire = false;
+            else fire = netFireSent(fire, item == ITEM_UNARMED || item == ITEM_TRIGGER, pl->hands[hand].weapon_ammo_in_magazine,
+                                    netSyncItemTakesAmmo(item), bondwalkItemCheckBitflags(item, WEAPONSTATBITFLAG_CLICKY) != 0);
             if (fire) move.ucmd |= hand == GUNLEFT ? UCMD_FIRE_LEFT : UCMD_FIRE;
             if (vr_self && enabled && gevrStereoShotWorld(hand, hand == GUNLEFT ? &move.aimorigin_l : &move.aimorigin,
                                                           hand == GUNLEFT ? &move.aimdir_l : &move.aimdir))

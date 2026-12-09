@@ -1689,6 +1689,20 @@ static void gevrCheatProbe(s32 inlevel)
             sysLogPrintf(LOG_NOTE, "cheathook: ammo type %d -> %d", id, check_cur_player_ammo_amount_in_inventory(id));
             continue;
         }
+        /* "drymag": the gun hand's magazine empty and kept empty (its pool kept, no reload by
+         * itself), so the gun stays in hand and its trigger only clicks, as a headset's does
+         * under hand reload until the reload (test_net_dry_fire.py) */
+        if (strcasecmp(word, "drymag") == 0)
+        {
+            extern s32 g_gevrTestDryHold;
+            const s32 type = get_ammo_type_for_weapon(getCurrentPlayerWeaponId(GUNRIGHT));
+
+            g_gevrTestDryHold = 1;
+            g_CurrentPlayer->hands[GUNRIGHT].weapon_ammo_in_magazine = 0;
+            sysLogPrintf(LOG_NOTE, "cheathook: drymag: item %d, magazine %d, pool %d", getCurrentPlayerWeaponId(GUNRIGHT),
+                         get_ammo_in_hands_magazine(GUNRIGHT), type > 0 ? check_cur_player_ammo_amount_in_inventory(type) : 0);
+            continue;
+        }
         /* "cycle" / "cycleback": the gun hand's cycle tap (input.c), without a controller */
         if (strcasecmp(word, "cycle") == 0 || strcasecmp(word, "cycleback") == 0)
         {
@@ -21933,9 +21947,14 @@ s32 gevrHandReloadGripUse(void)
     return gevrHandReloadBase();
 }
 
+/* the "drymag" test hook (above): the emptied gun stays empty, as a headset's hand reload keeps it
+ * until the reload, though the flat game has no hand reload */
+s32 g_gevrTestDryHold;
+
 s32 gevrManualReloadOn(s32 hand)
 {
-    return gevrHandReloadBase() && gevrReloadItemByHand(getCurrentPlayerWeaponId(hand));
+    return (gevrHandReloadBase() && gevrReloadItemByHand(getCurrentPlayerWeaponId(hand)))
+        || (g_gevrTestDryHold && gevrReloadGun(getCurrentPlayerWeaponId(hand)));
 }
 
 /* lv.c: B or Y is the hand reload's (a magazine drops out, gevrGexDropMagazine),
