@@ -12,6 +12,9 @@
 #include "player.h"
 #include "gevr_collision.h"
 #include "net_coop.h"
+#ifdef GEVR
+#include "gevr_house_level.h"
+#endif
 #include <stdio.h>
 #include "fs.h"
 
@@ -248,6 +251,7 @@ s32 stanIsSpecialBit1Set(StandTile *arg0, struct StandTileLocusCallbackRecord* a
 s32 stanCheckLinkedSpecialTile(StandTile *tile, s32 pointIdx, f32 arg2, f32 arg3, f32 arg4, s32 *outFlags);
 s32 sub_GAME_7F0B21B0(StandTile **tileStack, f32 target_x, f32 target_z, f32 radius, s32 *rooms, s32 *count_rtn, s32 bufMax);
 f32 getShortest2dDispToInfTripleEdge(StandTile *tile, s32 start3index, f32 p_x, f32 p_z);
+f32 getShortest2dDispToInfTileEdge(StandTile *tile, s32 index, f32 p_x, f32 p_z);
 StanCollisionResult sub_GAME_7F0B1DDC(struct StandTile**, f32, f32, f32, standTileLocusCallback_A_t, standTileLocusCallback_B_t, standTileLocusCallback_C_t, struct StandTileLocusCallbackRecord*);
 s32 stanLocusAddTileRoomIfNew(StandTile *tile, struct StandTileLocusCallbackRecord *rec);
 s32 stanGetLocusField0(struct StandTileLocusCallbackRecord *arg0);
@@ -510,6 +514,25 @@ found_room:
 
                 while (((*((u32 *) tile)) != 0) && (tile->room == room))
                 {
+#ifdef GEVR
+                    /* PORT: GoldenEye tests a tile against the triangle of three of its points
+                     * (its triple). The pieces the house's floor cut writes have up to ten points,
+                     * so a spot in a piece's corner, outside its triple, found no floor: a co-op
+                     * joiner could not make a guard the host spawned on a level pad there
+                     * (test_house_net_guards, 2026-12-09). With the house standing in the level,
+                     * a tile of more than three points is tested against every edge of its own. */
+                    if (((tile->tail.half >> 12) & 0xf) > 3 && gevrHouseLevelInLevel())
+                    {
+                        const s32 sides = (tile->tail.half >> 12) & 0xf;
+                        for (i = 0; i < sides; i++)
+                        {
+                            edgeDist = getShortest2dDispToInfTileEdge(tile, i, scaled[0], scaled[2]);
+                            if (edgeDist < -2.0f) goto nexttile;
+                            if (edgeDist < 2.0f) nearEdge = 1;
+                        }
+                    }
+                    else
+#endif
                     for (i = 0; i < 3; i++)
                     {
                         edgeDist = getShortest2dDispToInfTripleEdge(tile, i, scaled[0], scaled[2]);

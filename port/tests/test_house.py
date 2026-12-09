@@ -101,6 +101,7 @@ with tempfile.TemporaryDirectory(prefix="gevr-house-") as temp:
     production = "\n\n".join(block(stan, s) for s in (
         "void stanBuildRoomData(", "bool stanTileHasZeroArea(", "void getTileMidPoint(StandTile *tile, coord3d *out)\n{",
         "f32 getShortest2dDispToInfTripleEdge(StandTile *tile, s32 start3index, f32 p_x, f32 p_z)\n{",
+        "f32 getShortest2dDispToInfTileEdge(StandTile *tile,s32 index,f32 p_x,f32 p_z)\n{",
         "f32 stanGetPositionYValue(", "int getRotationalDirectionBetween(", "s32 sub_GAME_7F0B07BC(",
         "bool sub_GAME_7F0B0914(", "s32 walkTilesBetweenPoints_NoCallback(", "StandTile *stanFindTileBelowPos(coord3d *pos, u8 *rooms, f32 *yRtn)\n{"))
     fixture = (ROOT / "port/tests/house_stan_native.c").read_text(encoding="utf-8")

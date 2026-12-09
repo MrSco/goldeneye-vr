@@ -982,7 +982,10 @@ static StandTile *coopTileUnder(const coord3d *pos, f32 *y)
     return NULL;
 }
 
-/* 1 made (or here already), 0 no free slot yet, -1 cannot be made here */
+/* why the last spawn could not be made here, for its log line */
+static const char *s_make_why = "";
+
+/* 1 made (or here already), 0 no free slot yet, -1 cannot be made here (s_make_why) */
 static int coopMakeSpawn(const CoopSpawn *sp)
 {
     u16 hostslot = sp->hostslot;
@@ -1002,11 +1005,11 @@ static int coopMakeSpawn(const CoopSpawn *sp)
     coord3d at = sp->pos, pos = sp->pos;
     f32 y;
     StandTile *stan = coopTileUnder(&at, &y);
-    if (!stan) return -1;
+    if (!stan) { s_make_why = "no floor under it"; return -1; }
     Model *header = retrieve_header_for_body_and_head(sp->body, sp->head, sp->flags);
     AIRecord *ailist = sp->listid >= 0 ? ailistFindById(sp->listid) : NULL;
     PropRecord *prop = header ? chrAllocate(header, &pos, sp->angle, stan, ailist) : NULL;
-    if (!prop || !prop->chr) return -1;
+    if (!prop || !prop->chr) { s_make_why = header ? "no guard allocated" : "no model"; return -1; }
     chrpropActivateThisFrame(prop);
     chrpropEnable(prop);
     prop->chr->headnum = sp->head;
@@ -1052,8 +1055,10 @@ static void coopRetrySpawns(void)
         int made = coopMakeSpawn(&s_pending_spawn[i]);
         if (made == 0 && now < s_pending_spawn[i].until_us) continue;
         if (made <= 0)
-            COOP_LOG("spawn rx: host slot %d body %d head %d: could not be made here",
-                     s_pending_spawn[i].hostslot, s_pending_spawn[i].body, s_pending_spawn[i].head);
+            COOP_LOG("spawn rx: host slot %d body %d head %d: could not be made here (%s at %.0f %.0f %.0f)",
+                     s_pending_spawn[i].hostslot, s_pending_spawn[i].body, s_pending_spawn[i].head,
+                     made < 0 ? s_make_why : "no free slot in 10 s", s_pending_spawn[i].pos.x, s_pending_spawn[i].pos.y,
+                     s_pending_spawn[i].pos.z);
         s_pending_spawn[i--] = s_pending_spawn[--s_pending_spawns];
     }
 }
@@ -1085,7 +1090,8 @@ static void coopReceiveSpawn(struct netbuf *b)
         sp.until_us = sysGetMicroseconds() + 10000000ull;
         s_pending_spawn[s_pending_spawns++] = sp;
     } else if (made <= 0) {
-        COOP_LOG("spawn rx: host slot %d body %d head %d: could not be made here", sp.hostslot, sp.body, sp.head);
+        COOP_LOG("spawn rx: host slot %d body %d head %d: could not be made here (%s at %.0f %.0f %.0f)", sp.hostslot,
+                 sp.body, sp.head, s_make_why, sp.pos.x, sp.pos.y, sp.pos.z);
     }
 }
 

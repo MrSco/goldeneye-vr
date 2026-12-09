@@ -28,6 +28,9 @@ f32 level_scale = 1.0f, inv_level_scale = 1.0f;
 StandTile *standTileStart, *stanTileEnd, *stanSavedColl_tile;
 s32 stanSavedColl_pointI;
 static s32 gevrStanWalkReports;
+/* gevr_house_level.c's: the house stands in the level (stanFindTileBelowPos's whole-tile test) */
+static int s_inLevel;
+int gevrHouseLevelInLevel(void) { return s_inLevel; }
 static u32 gevrStanWalkLink;
 static StandTile *gevrStanWalkLinked;
 u8 list_of_tilesizes[] = { 0x20, 0x20, 0x20, 0x20, 0x28, 0x30, 0x38, 0x40, 0x48, 0x50, 0x58, 0x00 };
@@ -410,8 +413,36 @@ static void test_private_house(const char *path, float scale)
     gevrHouseFree(&h);
 }
 
+/* a spot inside a tile of four points but outside its triple (the level's square: points 1, 2
+ * and 0, the triangle missing the corner at +x -z). GoldenEye's own test finds no floor there;
+ * with the house standing in the level the whole tile is tested, as the floor cut's pieces of up
+ * to ten points need (a co-op joiner found no floor under a guard on one, 2026-12-09) */
+static void test_corner(void)
+{
+    static u8 buf[1 << 16];
+    coord3d pos;
+    float y = -1.0f;
+    StandTile *t;
+    size_t size = levelStan(buf, sizeof(buf));
+    CHECK(size > 0);
+    load(buf, 1.0f);
+    pos.x = 1500.0f; pos.y = 100.0f; pos.z = -1500.0f;
+    s_inLevel = 0;
+    CHECK(stanFindTileBelowPos(&pos, NULL, &y) == NULL);   /* GoldenEye's own: the triple alone */
+    s_inLevel = 1;
+    t = stanFindTileBelowPos(&pos, NULL, &y);
+    CHECK(t != NULL && t->room == 1 && fabsf(y) < 1.0f);
+    pos.x = 2500.0f;                                         /* off the tile still nothing */
+    CHECK(stanFindTileBelowPos(&pos, NULL, &y) == NULL);
+    pos.x = -1500.0f; pos.z = 1500.0f;                       /* in the triple: found either way */
+    CHECK(stanFindTileBelowPos(&pos, NULL, &y) == t);
+    s_inLevel = 0;
+    CHECK(stanFindTileBelowPos(&pos, NULL, &y) == t);
+}
+
 int main(int argc, char **argv)
 {
+    test_corner();
     test_fixture(0.5393f);       /* Bunker */
     test_fixture(1.20648f);      /* Facility, the largest scale */
     test_fixture(0.089571431f);  /* Runway, the smallest: 11 cm a unit */
