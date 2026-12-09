@@ -46,7 +46,10 @@ the hidden PC build with a player's pad and pointer:
      game onto the Practice page.
   u. one join at a time: a game in Open Games, A on it, then A again, START (Watch) and A while
      its join waits on the lobby service: one join asked, the others ignored (owner 2026-12-07:
-     Watch, Watch, then the game, each began over and none got through).
+     Watch, Watch, then the game, each began over and none got through). The join has the
+     folder meanwhile (the Joining page: the game's name, how it goes, the time, Cancel; owner
+     2026-12-09: "it just loads in the background without the user knowing"): A there keeps
+     the join, B cancels it and the folder is back on Open Games.
 Needs a PC build and the ROM, found as test_split_playtest.py finds them; without
 them it skips. Nothing goes online (127.0.0.1, GEVR_TEST_LOOPBACK): the code's
 lookup fails, which is not what is checked.
@@ -372,10 +375,11 @@ def other_campaign(build, rom, gf, folder, lobby):
     return "another campaign's game: A restarts into it, the new run joins it"
 
 
-# Open Games, the first game (as OTHER), A; again A, START and A while its join waits 4 s
+# Open Games, the first game (as OTHER), A; again A, START and A while its join waits 4 s;
+# the Joining page shot; B cancels; the folder shot again
 TWICE = TO_FOLDER + ['21000 pad dpdown 100', '21500 pad dpdown 100', '22300 pad a 100', '25000 pad dpdown 100',
                      '25500 pad dpdown 100', '26000 pad a 100', '27000 pad a 100', '27600 pad start 100',
-                     '28200 pad a 100', '34000 quit']
+                     '28200 pad a 100', '29500 shot joining', '30500 pad b 100', '32000 shot cancelled', '34000 quit']
 
 
 def join_twice(build, rom, folder, lobby):
@@ -388,10 +392,18 @@ def join_twice(build, rom, folder, lobby):
         asked = [r for r in SlowLobby.seen if r.startswith('POST /v1/lobbies/ONCE2345/joins')]
         assert 'online: join ONCE2345' in log, f'no join (exit {code})'
         assert len(asked) == 1, f'{len(asked)} joins asked: {asked}'
-        assert log.count('ignored: a join is under way') >= 2, 'the clicks were not turned away'
+        assert 'online: join page up (from page 2)' in log, 'no Joining page while the join went on'
+        assert 'online: A on the join page ignored: a join is under way' in log, 'A on the Joining page was not turned away'
+        up = log.index('online: join page up')
+        down = log.find('online: join page down', up)
+        assert down > up, 'the Joining page never went (B did not cancel the join)'
+        assert 'online: join ONCE2345' not in log[up:], 'a second join began'
+        for name in ('joining', 'cancelled'):
+            assert (folder / 'shots' / f'{name}.bmp').exists(), f'no {name} shot'
     finally:
         SlowLobby.LOBBIES = '[]'
-    return 'one join at a time: A, START and A again during a join are ignored'
+    return ('one join at a time: A, START and A again during a join are ignored; the Joining page '
+            'meanwhile, B cancels it back to Open Games')
 
 
 def main():

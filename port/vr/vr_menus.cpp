@@ -2066,6 +2066,10 @@ static struct {
  * wanted. Cancel and a disconnect clear it, and a reply that comes after (the
  * service's queue answers the request before the stop) is dropped. */
 static bool s_onlineLookingUp;
+// the join page's (gevr_online.c, ONLINE_JOINING): what a join is on its way to, as its start
+// named it (a code, a LAN game, an address, Quick Play's find), and when it began
+static std::string s_joinName;
+static Uint32 s_joinBeganMs;
 /* the code that join asked for: a JOINED that names another code (the lobby client's
  * last field, JOINED|id|user|pass|transport|CODE) answers a cancelled join */
 static std::string s_onlineJoinCode;
@@ -2200,6 +2204,8 @@ static void gevrMpJoinLan(const NetDiscoveredServer *srv, bool spectate)
 {
     if (!gevrMpDirectPrepare(spectate)) return;
     vr_log("online: %s LAN game '%s' at %s:%u", spectate ? "watch" : "join", srv->server_name, srv->host_ip, srv->port);
+    s_joinName = srv->server_name;
+    s_mp.onlineMessage = "Connecting to the host...";
     netConnect(srv->host_ip, srv->port);
 }
 
@@ -2226,6 +2232,7 @@ static bool gevrJoinAddress(const std::string &text, bool remember = false, bool
     if (!gevrMpDirectPrepare(spectate)) return true;
     s_mp.resolvingName = host;
     s_mp.resolvingPort = port;
+    s_joinName = address;
     s_mp.resolveWanted = true;
     s_mp.onlineMessage = "Looking up " + host + "...";
     s_mp.resolving = std::async(std::launch::async, [host]() {
@@ -2488,6 +2495,7 @@ static void gevrMpJoinCode(const std::string &code, bool spectate, const std::st
     s_mp.onlineMessage = message;
     s_onlineLookingUp = true;
     s_onlineJoinCode = code;
+    s_joinName = code;
     // a watcher never plays: no class (255), so the service lets a flat one watch a VR-only
     // game (it refuses a flat player's join to one; the host's own check is for players)
     gevrJavaCommand("lobbyCommand", ("join|" + code + "|" + std::to_string(GEVR_NET_VERSION) +
@@ -2503,6 +2511,7 @@ static void gevrMpQuickPlay()
     s_mp.listLoading = true;
     s_mp.onlineMessage = "Quick Play: finding an open match...";
     s_onlineLookingUp = true;
+    s_joinName.clear();
     gevrJavaCommand("lobbyCommand", gevrLobbyQuickPlayCommand().c_str());
 }
 
@@ -2622,6 +2631,7 @@ static GevrOnlineShow gevrOnlineTick(bool &startMatch, bool romReady) {
             if (!netIsActive() && romReady) {
                 s_onlineLookingUp = true;   // the room's join, out now
                 s_onlineJoinCode = f[1];
+                s_joinName = f.size() >= 3 && !f[2].empty() ? f[2] : f[1];
                 gevrJavaCommand("requestVoicePermission", "");
                 netDisconnect();
                 netIceStop();
@@ -2896,8 +2906,31 @@ extern "C" void gevrOnlineJoinGame(int i, int spectate)
 
 extern "C" int gevrOnlineJoining(void)
 {
-    return s_onlineLookingUp || !s_mp.clientJoinId.empty() || (s_mp.resolving.valid() && s_mp.resolveWanted) ||
-           (netIsActive() && !netIsHost() && netGetState() == NET_STATE_CONNECTING);
+    const bool joining = s_onlineLookingUp || !s_mp.clientJoinId.empty() || (s_mp.resolving.valid() && s_mp.resolveWanted) ||
+                         (netIsActive() && !netIsHost() && netGetState() == NET_STATE_CONNECTING);
+    if (!joining) s_joinBeganMs = 0;
+    else if (!s_joinBeganMs) s_joinBeganMs = SDL_GetTicks() | 1;
+    return joining ? 1 : 0;
+}
+
+/* The join page (gevr_online.c ONLINE_JOINING): the game a join is on its way to (a listed
+ * game's name for its code), whether it watches, how it goes, and the seconds since it began.
+ * Owner 2026-12-09: "it just loads in the background without the user knowing and it looks
+ * like the game is hanging or ignoring the inputs". */
+extern "C" int gevrOnlineJoinWhat(char *name, int size, int *watch, const char **status)
+{
+    std::string n = s_joinName;
+    for (int i = 0; i < gevrOnlineGameCount(); i++) {
+        GevrOnlineGame g;
+        if (!n.empty() && gevrOnlineGameGet(i, &g) && strcasecmp(g.code, n.c_str()) == 0) {
+            n = g.name;
+            break;
+        }
+    }
+    if (name && size > 0) snprintf(name, (size_t)size, "%s", n.c_str());
+    if (watch) *watch = netGetJoinAsSpectator() ? 1 : 0;
+    if (status) *status = s_mp.onlineMessage.empty() ? "Connecting to the host..." : s_mp.onlineMessage.c_str();
+    return gevrOnlineJoining() ? (int)((SDL_GetTicks() - s_joinBeganMs) / 1000) : 0;
 }
 
 extern "C" void gevrOnlineCancel(void)

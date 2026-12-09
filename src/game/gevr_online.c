@@ -122,7 +122,7 @@ extern unsigned VrMpFavSets;             /* the favorite weapon sets, a bit each
 enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_LAN, ONLINE_ADDRESS,
        ONLINE_PICK, ONLINE_COOP, ONLINE_NAMES, ONLINE_HOSTING, ONLINE_PLAYERS, ONLINE_PRACTICE, ONLINE_CHEATS,
        ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_PHOTO, ONLINE_FAVORITES, ONLINE_FACES, ONLINE_WEAPONS,
-       ONLINE_HOSTCHEATS, ONLINE_BOTS, ONLINE_EDITBOT, ONLINE_CHOICES, ONLINE_LEVELS, ONLINE_JOINAS, ONLINE_SHEETS };
+       ONLINE_HOSTCHEATS, ONLINE_BOTS, ONLINE_EDITBOT, ONLINE_CHOICES, ONLINE_LEVELS, ONLINE_JOINAS, ONLINE_JOINING, ONLINE_SHEETS };
 enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST, TYPE_FACE };
 #define ONLINE_ROWS 24
 #define ONLINE_ADDRESS_MAX 128   /* a server's address, 127 characters (the launcher's Custom server box) */
@@ -157,6 +157,7 @@ enum {
     ROW_BOT_ALLPERS, ROW_EDIT_LOOK, ROW_EDIT_PERS,   /* BOTS' All personalities; EDIT BOT's two */
     ROW_PRACTICE_MODE, ROW_HORDE_LEVEL, ROW_HORDE_WAVE, ROW_HORDE_HOUSE,   /* Practice's Mode; solo Horde's rows */
     ROW_JOINAS_PLAY, ROW_JOINAS_WATCH,   /* a listed game chosen: play in it or watch it (ONLINE_JOINAS) */
+    ROW_JOINSTATUS,   /* the join page's lines: what, how it goes, how long (they do nothing) */
     ROW_PRACTICE = 1500, /* + a CFG_* choice (net_game.h) on the Practice page */
     ROW_HOSTOPT = 1600,  /* + a CFG_* choice on the Host Options page (net_core.c netHostStep) */
     ROW_CHEAT = 1700,    /* + a NET_PRACTICE_CHEATS bit's index (s_cheats) */
@@ -188,6 +189,7 @@ static char s_address[ONLINE_ADDRESS_MAX];
 static s32 s_addressLen;
 static s32 s_pointerRow = -1;
 static s32 s_back[ONLINE_SHEETS];   /* the sheet PREVIOUS goes back to */
+static s32 s_joinFrom = -1;   /* the page a join began on (ONLINE_JOINING goes back to it) */
 static s32 s_page[ONLINE_SHEETS];   /* a list's page (More) */
 static s32 s_pages[ONLINE_SHEETS];  /* its pages, as onlineRows last made them */
 static s32 s_pageTop[ONLINE_SHEETS];/* the row of its page's first item */
@@ -1271,6 +1273,32 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             if (joining) add(rows, &n, ROW_CANCEL, "Cancel", NULL, 0, 0);
             snprintf(info, infosize, "%s", msg[0] ? msg : "The code the host's pause menu shows.");
             break;
+        case ONLINE_JOINING:
+        {
+            /* a join under way has the folder (onlineJoinPage): what, how it goes, the time,
+             * Cancel. Owner 2026-12-09: "it just loads in the background without the user
+             * knowing and it looks like the game is hanging or ignoring the inputs" */
+            static const char *const dots[4] = { "", ".", "..", "..." };
+            char name[48];
+            char how[64];
+            char secs[16];
+            const char *status = "";
+            s32 watch = 0;
+            const s32 took = gevrOnlineJoinWhat(name, sizeof(name), &watch, &status);
+            size_t len;
+
+            snprintf(how, sizeof(how), "%s", status);
+            len = strlen(how);
+            while (len > 0 && how[len - 1] == '.') how[--len] = '\0';   /* its dots go: the page's tick */
+            snprintf(how + len, sizeof(how) - len, "%s", dots[took % 4]);
+            snprintf(secs, sizeof(secs), "%d s", (int)took);
+            add(rows, &n, ROW_JOINSTATUS, watch ? "Watching:" : "Game:", name[0] ? name : "an open game", 0, 0);
+            add(rows, &n, ROW_JOINSTATUS, how, NULL, 0, 0);
+            add(rows, &n, ROW_JOINSTATUS, "Time:", secs, 0, 0);
+            add(rows, &n, ROW_CANCEL, "Cancel", NULL, 0, 0);
+            snprintf(info, infosize, "%s", gevrHint("{B}: Cancel the join"));
+            break;
+        }
         case ONLINE_JOINAS:
         {
             GevrOnlineGame g;
@@ -1797,6 +1825,7 @@ static void onlineChoose(const OnlineRow *r)
             gevrLeaveMatch();
             break;
         case ROW_PLAYERNAME: break;
+        case ROW_JOINSTATUS: onlineJoinBusy("A on the join page"); break;
         case ROW_GUEST:
         case ROW_GUEST + 1:
         case ROW_GUEST_LAST:
@@ -2098,7 +2127,7 @@ static s32 onlineBack(void)
         s_faceDeleteArm = 0;   /* B after Delete face: kept */
         return 0;
     }
-    if (gevrOnlineJoining() && (s_sheet == ONLINE_MAIN || s_sheet == ONLINE_COOP)) gevrOnlineCancel();
+    if (gevrOnlineJoining() && (s_sheet == ONLINE_MAIN || s_sheet == ONLINE_COOP || s_sheet == ONLINE_JOINING)) gevrOnlineCancel();
     else if (s_back[s_sheet] >= 0) s_sheet = s_back[s_sheet];
     else if (s_sheet == ONLINE_HOSTING)
     {
@@ -2244,6 +2273,29 @@ s32 gevrOnlineFolderTick(void)
     return r;
 }
 
+/* A join under way has the folder: its own page, from whichever page began it (a list, a
+ * code, an address, Quick Play, an invite), until it reaches the match (the folder closes) or
+ * ends (back to that page, which shows the join's last word) */
+static void onlineJoinPage(void)
+{
+    const s32 joining = gevrOnlineJoining();
+
+    if (joining && s_sheet != ONLINE_JOINING && s_typing == TYPE_NONE)
+    {
+        s_joinFrom = s_sheet;
+        s_sheet = ONLINE_JOINING;
+        s_cursor[ONLINE_JOINING] = 0;   /* not on Cancel: A pressed again (it seemed to do nothing) keeps the join */
+        s_pointerRow = -1;
+        vr_log("online: join page up (from page %d)", (int)s_joinFrom);
+    }
+    else if (!joining && s_sheet == ONLINE_JOINING)
+    {
+        s_sheet = s_joinFrom >= 0 && s_joinFrom != ONLINE_JOINING ? s_joinFrom : ONLINE_MAIN;
+        s_pointerRow = -1;
+        vr_log("online: join page down: %s", gevrOnlineMessage()[0] ? gevrOnlineMessage() : "the join ended");
+    }
+}
+
 static s32 onlineFolderTick(void)
 {
     OnlineRow rows[ONLINE_ROWS];
@@ -2270,8 +2322,9 @@ static s32 onlineFolderTick(void)
     {
         s32 show = gevrOnlineTakeShow();
 
-        if (show != 0) s_sheet = ONLINE_MAIN;   /* a join an invite or a link began: the main sheet says how it goes */
+        if (show != 0) s_sheet = ONLINE_MAIN;   /* a join an invite or a link began: the join page says how it goes */
     }
+    onlineJoinPage();
     if (s_sheet == ONLINE_LIST) gevrOnlineListTick();
     if (s_typing != TYPE_NONE)
     {
@@ -2473,7 +2526,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
                                                        "LAN Games", "Join by Address", NULL, "Coop Campaign", "Names",
                                                        "Hosting", "Players", "Practice", "Cheats", "Face", "Head", "Outfit",
                                                        NULL, "Favorites", "Faces", "Weapons", "Cheats", "Bots", "Edit Bot",
-                                                       NULL, NULL, "Play or Watch" };   /* CHOICES has its row's */
+                                                       NULL, NULL, "Play or Watch", "Joining" };   /* CHOICES has its row's */
     char heading[48];
     OnlineRow rows[ONLINE_ROWS];
     FrontOptionRow shown[ONLINE_ROWS];
@@ -2483,6 +2536,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
     s32 cursor = s_cursor[s_sheet];
     s32 i;
 
+    if (s_open) onlineJoinPage();   /* a join begun since the tick (an invite's) */
     if (s_sheet == ONLINE_HEADS || s_sheet == ONLINE_OUTFITS) return onlineGridDraw(DL);
     if (s_sheet == ONLINE_LEVELS) return onlineLevelsDraw(DL);
     if (s_sheet == ONLINE_FACE)

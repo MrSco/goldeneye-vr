@@ -69,6 +69,8 @@ void gevrOnlineJoinCode(const char *code, int spectate);
 void gevrOnlineJoinGame(int i, int spectate);
 /* a join under way (looking the code up, the connection); Cancel ends it */
 int gevrOnlineJoining(void);
+/* the join page's: the game's name, watching or not, how it goes; the seconds it has taken */
+int gevrOnlineJoinWhat(char *name, int size, int *watch, const char **status);
 void gevrOnlineCancel(void);
 /* a join or a Quick Play host the engine began itself (an invite, a link): the folder to show, once */
 int gevrOnlineTakeShow(void);
