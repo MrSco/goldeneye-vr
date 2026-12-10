@@ -56,6 +56,14 @@ with tempfile.TemporaryDirectory(prefix="gevr-house-") as temp:
         subprocess.run([cc, *flags, *[str(ROOT / s) for s in sources], "-lm", "-o", str(exe)], check=True)
         subprocess.run([str(exe), *args], check=True, timeout=120)
 
+    # the floor's outline clipped on a stair grid and ear-clipped, too big for the buffers: left
+    # out (review 2026-12-10); stack-protected, so an overrun stops the run where no sanitizer links
+    exe = Path(temp) / "house_tiles_bounds_native"
+    subprocess.run([cc, *flags, "-fstack-protector-all",
+                    *[str(ROOT / s) for s in ("port/src/gevr_house.c", "port/src/gevr_house_nav.c",
+                                              "port/tests/house_tiles_bounds_native.c")], "-lm", "-o", str(exe)], check=True)
+    subprocess.run([str(exe)], check=True, timeout=120)
+
     # where the house stands in a level (gevr_house_spot.c). gcc 13 reads gevrHouseStanAppend's
     # copy of the stan's tail (linked for gevrStanInfo) as a negative size; its bounds are
     # checked before it, so those warnings are off here

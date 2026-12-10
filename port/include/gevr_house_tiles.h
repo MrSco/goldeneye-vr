@@ -45,6 +45,7 @@ typedef struct GevrHouseTri {
 typedef struct GevrHouseTiles {
     GevrHouseTri *tris;
     int count, capacity;
+    int dropped;          /* pieces of floor left out: too many points to cut or clip (a bad outline) */
 } GevrHouseTiles;
 
 /* the floor at floorY (rooms within 0.5 m of it): 0, or -1 (nothing there, out of memory) */

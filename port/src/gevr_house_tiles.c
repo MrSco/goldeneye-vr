@@ -72,11 +72,14 @@ static int tilesInside(const TilesPt *a, const TilesPt *b, const TilesPt *c, con
 }
 
 /* ear clipping of a counter-clockwise outline (vertices on a straight edge are kept until
- * they make a real triangle); each point's height ys[i], or y for all when ys is NULL */
+ * they make a real triangle); each point's height ys[i], or y for all when ys is NULL. An
+ * outline of more than TILES_MAXV points is left out (t->dropped): a stair grid's cell piece
+ * can have more than a room's outline (review 2026-12-10: idx[] overran the stack) */
 static int tilesEarClipY(GevrHouseTiles *t, const TilesPt *pts, const float *ys, int n, float y, int room)
 {
     int idx[TILES_MAXV];
     int i, guard = 0;
+    if (n > TILES_MAXV) { t->dropped++; return 0; }
     for (i = 0; i < n; i++) idx[i] = i;
     while (n > 3 && guard++ < 10000) {
         int best = -1;
@@ -383,6 +386,7 @@ static int tilesGridOutline(const GevrHouse *h, int r, const TilesInsert *ins, i
             if (ins[k].room != r || ins[k].edge != e || ins[k].t <= 0.001f || ins[k].t >= 0.999f) continue;
             for (j = 0; j < m && ts[j] < ins[k].t - 1e-5f; j++) {}
             if (j < m && fabsf(ts[j] - ins[k].t) <= 1e-5f) { pts[j] = ins[k].p; ts[j] = ins[k].t; continue; }
+            if (m >= (int)(sizeof(pts) / sizeof(pts[0]))) break;   /* no room: the rest left out */
             memmove(&pts[j + 1], &pts[j], sizeof(TilesPt) * (size_t)(m - j));
             memmove(&ts[j + 1], &ts[j], sizeof(float) * (size_t)(m - j));
             pts[j] = ins[k].p;
@@ -403,14 +407,17 @@ static int tilesGridOutline(const GevrHouse *h, int r, const TilesInsert *ins, i
     return n;
 }
 
-/* one side of a clip window (axis 0 x, 1 z; keep >= v when ge) */
-static int tilesClip(const TilesPt *in, int n, TilesPt *out, int axis, float v, int ge)
+/* one side of a clip window (axis 0 x, 1 z; keep >= v when ge) into out[max]: how many
+ * points, or -1 when they do not fit (an outline crossing the line many times gives up to
+ * half as many again: review 2026-12-10, the static buffers overran) */
+static int tilesClip(const TilesPt *in, int n, TilesPt *out, int max, int axis, float v, int ge)
 {
     int i, m = 0;
     for (i = 0; i < n; i++) {
         const TilesPt *a = &in[i], *b = &in[(i + 1) % n];
         const float av = axis ? a->z : a->x, bv = axis ? b->z : b->x;
         const int ain = ge ? av >= v : av <= v, bin = ge ? bv >= v : bv <= v;
+        if (m + 2 > max) return -1;
         if (ain) out[m++] = *a;
         if (ain != bin && av != v && bv != v) {
             const float t = (v - av) / (bv - av);
@@ -438,13 +445,15 @@ static int tilesGridRoom(GevrHouseTiles *t, const GevrHouse *h, int r, const Til
     }
     for (gj = tilesCellOf(z0); tilesLine(gj) < z1; gj++)
         for (gi = tilesCellOf(x0); tilesLine(gi) < x1; gi++) {
+            const int max = TILES_GRIDV + 16;
             int m = n, k, e;
             float area = 0.0f, cx = 0.0f, cz = 0.0f;
             memcpy(a, outline, sizeof(TilesPt) * (size_t)n);
-            m = tilesClip(a, m, b, 0, tilesLine(gi), 1);
-            m = tilesClip(b, m, a, 0, tilesLine(gi + 1), 0);
-            m = tilesClip(a, m, b, 1, tilesLine(gj), 1);
-            m = tilesClip(b, m, a, 1, tilesLine(gj + 1), 0);
+            m = tilesClip(a, m, b, max, 0, tilesLine(gi), 1);
+            if (m >= 0) m = tilesClip(b, m, a, max, 0, tilesLine(gi + 1), 0);
+            if (m >= 0) m = tilesClip(a, m, b, max, 1, tilesLine(gj), 1);
+            if (m >= 0) m = tilesClip(b, m, a, max, 1, tilesLine(gj + 1), 0);
+            if (m < 0) { t->dropped++; continue; }   /* too many points: this cell's piece left out */
             for (k = 0, e = 0; k < m; k++)
                 if (e == 0 || a[k].x != a[e - 1].x || a[k].z != a[e - 1].z) a[e++] = a[k];
             m = e;

@@ -396,6 +396,8 @@ size_t gevrHouseLevelStan(uint8_t *data, size_t size, size_t capacity)
     s_floorCount = gevrHouseFloorLevels(&s_chosen, s_levels, GEVR_HOUSE_MAX_ROOMS);
     for (f = 0; f < s_floorCount; f++) {
         if (gevrHouseTilesBuild(&s_floors[f], &s_chosen, s_levels[f]) != 0) memset(&s_floors[f], 0, sizeof(s_floors[f]));
+        if (s_floors[f].dropped)
+            sysLogPrintf(LOG_WARNING, "house: floor %d: %d pieces of floor left out (too many points)", f, s_floors[f].dropped);
         total += s_floors[f].count;
     }
     /* up and down the stairs: the floors joined where they meet (gevr_house_tiles.h) */
