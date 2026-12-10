@@ -1,4 +1,5 @@
 #include "net_game.h"
+#include "net_protocol.h"   /* GEVR_MAX_PLAYERS, for the copy's hand (net_player_sync.c) */
 #include <ultra64.h>
 #include <bondtypes.h>
 #include <bondconstants.h>
