@@ -3807,6 +3807,27 @@ extern float VrGexWatch[4];   /* vr_settings_defaults.c */
 static ModelNode *s_gevrWatchHandDl;   /* the watch arm's hand: its first unswitched list */
 static f32 s_gevrWatchPalmCm[3];       /* its centre from the wrist, in the wrist frame (cm) */
 static s32 s_gevrWatchPalmKnown;
+#define GEVR_PALM_FROM_WRIST_CM 8.2f       /* s_gevrWatchPalmCm[0] as measured (headset, 2026-12-07) */
+
+/*
+ * The off hand's wrist behind the controller's grip (cm, along the grip's back axis). In VR
+ * the arm moves with the gun's fit (GunOffZ), as it always has: the real hand is not seen
+ * there. In a house round over passthrough it is: the arm's palm on the grip, as the
+ * Diorama's arm has it (owner, 2026-12-09: "my hand model isn't lined up properly... the
+ * wrist is where my trigger finger is, and it should be where my hand is"; his fit's
+ * GunOffZ -12.35 cm had the wrist 6 cm ahead of the grip). Every place the off hand's
+ * arm, palm or watch is worked out takes it, so the watch raised is the one drawn.
+ */
+static f32 gevrOffWristBackCm(void)
+{
+    extern int vr_mr_house_round(void);   /* vr_mr.cpp: this headset's house round over passthrough */
+
+    if (vr_mr_house_round())
+    {
+        return s_gevrWatchPalmKnown ? s_gevrWatchPalmCm[0] : GEVR_PALM_FROM_WRIST_CM;
+    }
+    return GEVR_WRIST_BEHIND_CM + VrGunOffZ;
+}
 
 /* the hand: the first display list right under the wrist, not under a switch */
 static ModelNode *gevrWatchHandDl(void)
@@ -4171,7 +4192,7 @@ static Gfx *gevrWatchArmDraw(Gfx *gdl, ModelRenderData *templ, s32 *drawn, s32 h
             want.m[0][i] = x[i] * s;
             want.m[1][i] = y[i] * s;
             want.m[2][i] = z[i] * s;
-            want.m[3][i] = pos[i] + (GEVR_WRIST_BEHIND_CM + VrGunOffZ) * back[i] * cm * gevrGunSizeFactor();
+            want.m[3][i] = pos[i] + gevrOffWristBackCm() * back[i] * cm * gevrGunSizeFactor();
         }
         want.m[0][3] = want.m[1][3] = want.m[2][3] = 0.0f;
         want.m[3][3] = 1.0f;
@@ -4467,7 +4488,7 @@ Gfx *gevrMrRenderWatchArm(Gfx *gdl, s32 hand, s32 *drawnOut)
         want.m[0][i] = x[i] * s;
         want.m[1][i] = y[i] * s;
         want.m[2][i] = z[i] * s;
-        want.m[3][i] = pos[i] + (GEVR_WRIST_BEHIND_CM + VrGunOffZ) * back[i] * cm;
+        want.m[3][i] = pos[i] + gevrOffWristBackCm() * back[i] * cm;
     }
     want.m[0][3] = want.m[1][3] = want.m[2][3] = 0.0f;
     want.m[3][3] = 1.0f;
@@ -4811,7 +4832,7 @@ static s32 gevrWatchFaceFrame(f32 o[3], f32 x[3], f32 y[3], f32 z[3])
     }
     for (i = 0; i < 3; i++)
     {
-        o[i] = pos[i] + (GEVR_WRIST_BEHIND_CM + VrGunOffZ) * back[i] * unit;
+        o[i] = pos[i] + gevrOffWristBackCm() * back[i] * unit;
         if (s_gevrWatchFaceKnown)
         {
             o[i] += (s_gevrWatchFaceCm[0] * x[i] + s_gevrWatchFaceCm[1] * y[i] + s_gevrWatchFaceCm[2] * z[i]) * unit;
@@ -5072,7 +5093,7 @@ static s32 gevrBatOffPalm(s32 gun, f32 out[3])
     }
     for (i = 0; i < 3; i++)
     {
-        out[i] = pos[i] + (GEVR_WRIST_BEHIND_CM + VrGunOffZ) * b[i] * cm
+        out[i] = pos[i] + gevrOffWristBackCm() * b[i] * cm
                + (s_gevrWatchPalmCm[0] * x[i] + s_gevrWatchPalmCm[1] * y[i] + s_gevrWatchPalmCm[2] * z[i]) * cm
                + (side * fit[0] * r[i] + fit[1] * u[i] + fit[2] * b[i]) * cm;
     }
@@ -6774,7 +6795,7 @@ s32 gevrStereoTwoHandFollow(f32 out[6])
         }
         for (i = 0; i < 3; i++)
         {
-            palm[i] = spos[i] + (GEVR_WRIST_BEHIND_CM + VrGunOffZ) * sb[i] * cm
+            palm[i] = spos[i] + gevrOffWristBackCm() * sb[i] * cm
                     + (s_gevrWatchPalmCm[0] * x[i] + s_gevrWatchPalmCm[1] * y[i] + s_gevrWatchPalmCm[2] * z[i]) * cm;
         }
     }
