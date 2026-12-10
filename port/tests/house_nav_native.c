@@ -146,8 +146,24 @@ static void test_private_house(const char *path)
     gevrHouseFree(&h);
 }
 
+/* a house of any size fails cleanly (it can come from the host): a grid of 65536 x 65536
+ * cells (a 16 km room) is refused, its size not wrapped in 32 bits (review 2026-12-10) */
+static void test_too_big(void)
+{
+    static const float side = 16383.5f;
+    const float xz[8] = { 0.0f, 0.0f, side, 0.0f, side, side, 0.0f, side };
+    GevrHouse h;
+    GevrNavGrid g;
+    gevrHouseInit(&h);
+    CHECK(gevrHouseAddRoom(&h, 0.0f, 2.5f, xz, 4) == 0);
+    CHECK(gevrNavBuild(&g, &h, 0.0f, 0.25f) == -1);
+    CHECK(g.flags == NULL && g.room == NULL);
+    gevrHouseFree(&h);
+}
+
 int main(int argc, char **argv)
 {
+    test_too_big();
     test_ground_floor();
     test_no_door();
     test_thin_walls();

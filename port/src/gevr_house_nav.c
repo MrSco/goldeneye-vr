@@ -266,13 +266,16 @@ int gevrNavBuild(GevrNavGrid *g, const GevrHouse *h, float floorY, float cell)
             if (quads[i][k][1] > maxZ) maxZ = quads[i][k][1];
         }
     }
+    /* too big a grid: refused before its sides are ints and their product a long (32 bits on
+     * Windows, where a 16 km house's wrapped to 0 cells: review 2026-12-10) */
+    if (!((maxX - minX) / cell < (float)GEVR_NAV_MAX_CELLS) || !((maxZ - minZ) / cell < (float)GEVR_NAV_MAX_CELLS)) return -1;
     g->cell = cell;
     g->minX = minX - cell;
     g->minZ = minZ - cell;
     g->nx = (int)ceilf((maxX - minX) / cell) + 2;
     g->nz = (int)ceilf((maxZ - minZ) / cell) + 2;
     g->floorY = floorY;
-    if ((long)g->nx * g->nz > GEVR_NAV_MAX_CELLS) { memset(g, 0, sizeof(*g)); return -1; }
+    if ((long long)g->nx * g->nz > GEVR_NAV_MAX_CELLS) { memset(g, 0, sizeof(*g)); return -1; }
     g->flags = (unsigned char *)calloc((size_t)g->nx * g->nz, 1);
     g->room = (signed char *)malloc((size_t)g->nx * g->nz);
     if (!g->flags || !g->room) { gevrNavFree(g); return -1; }
