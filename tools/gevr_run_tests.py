@@ -149,8 +149,11 @@ def test_env(build, problems):
     # itself too (port/src/main.c), this covers anything started some other way
     env["SDL_AUDIODRIVER"] = "dummy"
     # a match's PRESS START (src/game/gevr_pressstart.c) off: the play tests drive the match
-    # from its first frame; test_press_start.py turns it back on for its own run
-    env.setdefault("GEVR_TEST_NO_PRESS_START", "1")
+    # from its first frame; test_press_start.py turns it back on for its own run. Off whatever
+    # the shell says: a "0" left there (from a run of those) armed it in every play test of the
+    # 2026-12-10 release gate, and the first START, death or cheat of each went to the prompt
+    # (test_pause_face, test_spectate_out, test_kill_feed_sync, test_bot_face_play, ...)
+    env["GEVR_TEST_NO_PRESS_START"] = "1"
     assets = Path(os.environ.get("GEVR_TEST_ASSETS") or Path.home() / "OneDrive" / "GoldenEyeVR")
     for var, name in ASSETS.items():
         if not env.get(var) and (assets / name).is_file():
