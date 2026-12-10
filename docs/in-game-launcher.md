@@ -981,8 +981,11 @@ and options live in the game's menus. One release at the end.
        the row (stepped through once and back, nothing saved) and listed from
        the row's first, or the settings table's. A row of two still turns
        over; BOTS' All looks and All personalities still step (each step sets
-       every bot), and so does a bot's Look (every character and face, more
-       than a list holds).
+       every bot). A on a bot's Look opens a page of portraits instead, as
+       FACE's Character (owner, 2026-12-10): As All looks, every character,
+       each saved face (its character's portrait), built from those, not
+       stepped: picked, the bot takes it; B changes nothing
+       (`onlineBotLookOpen`, `test_bot_look_page.py`).
        `test_folder_choices.py` (its e guards the class in the source).
      - Left and right still step every row. `test_folder_lists.py`.
    - **The flat pause is GoldenEye's MP pause** (`mpmenu.c` gevrPauseFaceUp).

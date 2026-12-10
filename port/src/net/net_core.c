@@ -2342,6 +2342,8 @@ int netBotsPersonalityStep(int dir) {
     NET_LOG("bots: all %s", netBotPersonalityName(VrMpBotPersonality));
     return 1;
 }
+/* a saved face a bot may wear (a server has none) */
+int netBotFaceUsable(int face) { return netBotFaceValid(face); }
 
 /* The editor's rows: the bots a hosted match has, else the count the match
  * would play (practice: the Practice page's, else the host's config) */
@@ -2372,9 +2374,14 @@ const char *netBotPersonalityOf(int n) {
     if (n < 0 || n > 6) return "";
     return netBotPersonalityName(VrMpBotPers[n] ? VrMpBotPers[n] - 1 : VrMpBotPersonality);
 }
-/* Bot n's look: As All looks, each character, each saved face */
+/* Bot n's look (VrMpBotLook's: 0 as All looks, 100 + a character, 1 + a saved face),
+ * stepped through in that order or chosen on the Look page */
+int netBotLook(int n) {
+    extern int VrMpBotLook[7];
+    return n >= 0 && n <= 6 ? VrMpBotLook[n] : 0;
+}
 int netBotLookStep(int n, int dir) {
-    extern int VrMpBotLook[7], VrMpBotFace;
+    extern int VrMpBotLook[7];
     if (n < 0 || n > 6) return 0;
     const int chars = netCharacterCount() < 64 ? netCharacterCount() : 64;
     int at = VrMpBotLook[n];
@@ -2384,6 +2391,13 @@ int netBotLookStep(int n, int dir) {
         else at = at == 0 ? GEVR_FACES : at >= 100 ? (at > 100 ? at - 1 : 0) : (at > 1 ? at - 1 : 100 + chars - 1);
         if (at == 0 || at >= 100 || netBotFaceValid(at - 1)) break;
     }
+    return netBotLookSet(n, at);
+}
+int netBotLookSet(int n, int at) {
+    extern int VrMpBotLook[7], VrMpBotFace;
+    const int chars = netCharacterCount() < 64 ? netCharacterCount() : 64;
+    if (n < 0 || n > 6) return 0;
+    if (at != 0 && !(at >= 100 && at < 100 + chars) && !(at >= 1 && at <= GEVR_FACES && netBotFaceValid(at - 1))) return 0;
     VrMpBotLook[n] = at;
     const int slot = netBotSlotOfNumber(n + 1);
     if (slot >= 0) {

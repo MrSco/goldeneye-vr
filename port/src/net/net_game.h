@@ -44,6 +44,11 @@ int netBotLookStep(int n, int dir);
 int netBotPersonalityStep(int n, int dir);
 const char *netBotsPersonalityName(void);
 int netBotsPersonalityStep(int dir);
+/* a bot's Look page (gevr_online.c): bot n's look as VrMpBotLook has it (0 as All looks,
+ * 100 + a character, 1 + a saved face), set to one; a saved face a bot may wear */
+int netBotLook(int n);
+int netBotLookSet(int n, int look);
+int netBotFaceUsable(int face);
 /* The round's music choice (NET_MUSIC_*) and its track in GoldenEye's pool, -1 the level's own (gevr_mpmusic.c) */
 int netActiveMusic(void);
 int netActiveMusicTrack(void);

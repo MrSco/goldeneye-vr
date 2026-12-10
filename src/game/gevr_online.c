@@ -123,7 +123,7 @@ enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_
        ONLINE_PICK, ONLINE_COOP, ONLINE_NAMES, ONLINE_HOSTING, ONLINE_PLAYERS, ONLINE_PRACTICE, ONLINE_CHEATS,
        ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_PHOTO, ONLINE_FAVORITES, ONLINE_FACES, ONLINE_WEAPONS,
        ONLINE_HOSTCHEATS, ONLINE_BOTS, ONLINE_EDITBOT, ONLINE_CHOICES, ONLINE_LEVELS, ONLINE_JOINAS, ONLINE_JOINING,
-       ONLINE_CHARS, ONLINE_SHEETS };
+       ONLINE_CHARS, ONLINE_BOTLOOK, ONLINE_SHEETS };
 enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST, TYPE_FACE };
 #define ONLINE_ROWS 24
 #define ONLINE_ADDRESS_MAX 128   /* a server's address, 127 characters (the launcher's Custom server box) */
@@ -207,6 +207,15 @@ static GevrPhotoFit s_markBefore;   /* the fit before it, back if B stops it */
 static s32 s_photoStepHeld;         /* the d-pad held left or right on Size or Turn: frames, for its repeat */
 static char s_hostNote[64];         /* what came of a Host Options row (Bot Looks), on its info line */
 static s32 s_editBot;               /* the bot EDIT BOT is for: its number - 1 */
+/* A bot's Look page (owner, 2026-12-10: a bot's Look "a portrait grid like Character",
+ * saved faces included): for bot s_lookFor. Each portrait's look (netBotLook's 0, 100 + a
+ * character, 1 + a saved face), its picture, the one it has */
+#define ONLINE_LOOKS_MAX (2 + 64 + GEVR_FACES)
+static s32 s_lookFor;
+static s32 s_lookCount;
+static s32 s_lookVals[ONLINE_LOOKS_MAX];
+static s16 s_lookPics[ONLINE_LOOKS_MAX];
+static s32 s_lookChosen;
 /* The list pages and the level grid (owner 2026-12-06: "see them all at once and choose"):
  * the row that opened one, and the list's values in its order */
 #define ONLINE_CHOICES_MAX 64
@@ -262,6 +271,7 @@ static void onlineJoinBusy(const char *what)
 static s32 onlineSeatChr(s32 seat);   /* the seat's character, under its look (below) */
 static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info, s32 infosize);
 static s32 onlineStep(const OnlineRow *r, s32 dir);
+static void onlineBotLookOpen(s32 bot);
 
 /* this build plays two on one screen (the join page, front.c): a flat game's */
 static s32 onlineHasLocal(void)
@@ -611,10 +621,10 @@ static s32 onlineListKey(s32 id)
  * The rows whose A stepped through more than two values, which open the list instead (the
  * owner's class rule, 2026-12-10): those that only step one setting through its values.
  * Each other kind keeps its A: a toggle steps (two values), a row with its own page opens
- * it (Mode, Scenario, Weapons and Music's lists, the Level grid, the portrait pages, Bots),
- * and these step on: BOTS' All looks and All personalities (each step sets every bot, so
- * reading their values off would lose each bot's own), a bot's Look (each character and each
- * face: more than a list holds), the line-up's Size and Turn (amounts).
+ * it (Mode, Scenario, Weapons and Music's lists, the Level grid, the portrait pages, Bots,
+ * a bot's Look's portraits), and these step on: BOTS' All looks and All personalities (each
+ * step sets every bot, so reading their values off would lose each bot's own), the line-up's
+ * Size and Turn (amounts).
  */
 static s32 onlineListSteps(s32 id)
 {
@@ -1908,6 +1918,7 @@ static void onlineChoose(const OnlineRow *r)
             vr_log("face: character page, %d characters", netCharacterCount());
             break;
         }
+        case ROW_EDIT_LOOK: onlineBotLookOpen(s_editBot); break;   /* left and right still step it */
         case ROW_FACE_HEAD:
         case ROW_FACE_OUTFIT:
         {
@@ -2356,10 +2367,75 @@ static s32 onlineSeatChr(s32 seat)
     return chr >= 0 && chr < netCharacterCount() ? chr : 0;
 }
 
-/* the portrait pages: Head and Outfit (their first, the player's Custom one), Character */
+/*
+ * A bot's Look page, built from what the row steps through (As All looks, the characters,
+ * the saved faces), not by stepping it: nothing changes until a portrait is picked, and B
+ * leaves it as it was. A saved face shows its character's portrait.
+ */
+static void onlineBotLookOpen(s32 bot)
+{
+    const s32 chars = netCharacterCount() < 64 ? netCharacterCount() : 64;
+    s32 n = 0;
+    s32 now;
+    s32 f;
+    s32 chr;
+    s32 outfit;
+    s32 head;
+
+    s_lookFor = bot;
+    now = netBotLook(bot);
+    s_lookVals[n] = 0;   /* as All looks */
+    s_lookPics[n++] = -1;
+    for (f = 0; f < chars; f++)
+    {
+        s_lookVals[n] = 100 + f;
+        s_lookPics[n++] = (s16)f;
+    }
+    for (f = 0; f < GEVR_FACES; f++)
+    {
+        if (!netBotFaceUsable(f)) continue;
+        s_lookVals[n] = bot >= 0 ? 1 + f : f;
+        s_lookPics[n++] = (s16)(gevrFaceLook(f, &chr, &outfit, &head) && chr >= 0 && chr < chars ? chr : -1);
+    }
+    s_lookCount = n;
+    s_lookChosen = 0;
+    for (f = 0; f < n; f++)
+    {
+        if (s_lookVals[f] == now) s_lookChosen = f;
+    }
+    frontFolderPortraitsLoad();
+    onlineOpenSheet(ONLINE_BOTLOOK);
+    s_cursor[ONLINE_BOTLOOK] = s_lookChosen;
+    vr_log("bots: bot %d's look page, %d looks", (int)(bot + 1), (int)n);
+}
+
+/* a portrait's name on the Look page */
+static const char *onlineBotLookName(s32 i)
+{
+    static char name[48];
+    const s32 v = i >= 0 && i < s_lookCount ? s_lookVals[i] : 0;
+    const s32 face = v >= 1 && v < 100 ? v - 1 : -1;
+
+    if (v >= 100) return netCharacterName(v - 100);
+    if (v == 0) return "As All looks";
+    snprintf(name, sizeof(name), "%s (saved face)", face >= 0 ? gevrFaceName(face) : "");
+    return name;
+}
+
+/* picked: the bot takes it; saved */
+static void onlineBotLookPick(s32 i)
+{
+    const s32 v = i >= 0 && i < s_lookCount ? s_lookVals[i] : -1;
+
+    if (netBotLookSet(s_lookFor, v)) vr_log("bots: bot %d look %s", (int)(s_lookFor + 1), netBotLookName(s_lookFor));
+    vrSettingsSave();
+}
+
+/* the portrait pages: Head and Outfit (their first, the player's Custom one), Character, the bots' Look */
 static s32 onlineGridCount(void)
 {
     if (s_sheet == ONLINE_CHARS) return netCharacterCount() < 64 ? netCharacterCount() : 64;
+    if (s_sheet == ONLINE_BOTLOOK) return s_lookCount;
     return 1 + (s_sheet == ONLINE_HEADS ? gevrLookHeadCount() : gevrLookOutfitCount());
 }
 
@@ -2413,6 +2489,7 @@ static s32 onlineGridTick(void)
     {
         frontPanelChosenSound();
         if (s_sheet == ONLINE_CHARS) onlineFaceChr(cursor);
+        else if (s_sheet == ONLINE_BOTLOOK) onlineBotLookPick(cursor);
         else onlineFaceSet(s_sheet, cursor);
         return onlineBack();
     }
@@ -2434,6 +2511,11 @@ static Gfx *onlineGridDraw(Gfx *DL)
         /* netCharacterName's order is mp_chr_setup's: entry i is character i's portrait */
         for (i = 0; i < count; i++) chrs[i] = (s16)i;
         return frontFolderGridDraw(DL, "Character", chrs, count, cursor, onlineSeatChr(seat), netCharacterName(cursor));
+    }
+    if (s_sheet == ONLINE_BOTLOOK)
+    {
+        snprintf(label, sizeof(label), "Bot %d's Look", (int)(s_lookFor + 1));
+        return frontFolderGridDraw(DL, label, s_lookPics, count, cursor, s_lookChosen, onlineBotLookName(cursor));
     }
     snprintf(label, sizeof(label), "%s", heads ? gevrLookHeadName(cursor) : gevrLookOutfitName(cursor));
     /* the first, the player's Custom one: GoldenEye's "?" until a photo is theirs (6b) */
@@ -2569,7 +2651,8 @@ static s32 onlineFolderTick(void)
         s_typedHeld = 0;
     }
     if (s_photoPick) onlinePhotoPoll();
-    if (s_sheet == ONLINE_HEADS || s_sheet == ONLINE_OUTFITS || s_sheet == ONLINE_CHARS) return onlineGridTick();
+    if (s_sheet == ONLINE_HEADS || s_sheet == ONLINE_OUTFITS || s_sheet == ONLINE_CHARS || s_sheet == ONLINE_BOTLOOK)
+        return onlineGridTick();
     if (s_sheet == ONLINE_LEVELS) return onlineLevelsTick();
     count = onlineRows(s_sheet, rows, &start, info, sizeof(info));
     total = count + (start != NULL);
@@ -2723,7 +2806,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
                                                        "LAN Games", "Join by Address", NULL, "Coop Campaign", "Names",
                                                        "Hosting", "Players", "Practice", "Cheats", "Face", "Head", "Outfit",
                                                        NULL, "Favorites", "Faces", "Weapons", "Cheats", "Bots", "Edit Bot",
-                                                       NULL, NULL, "Play or Watch", "Joining", "Character" };   /* CHOICES has its row's */
+                                                       NULL, NULL, "Play or Watch", "Joining", "Character", "Look" };   /* CHOICES has its row's */
     char heading[48];
     OnlineRow rows[ONLINE_ROWS];
     FrontOptionRow shown[ONLINE_ROWS];
@@ -2734,7 +2817,8 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
     s32 i;
 
     if (s_open) onlineJoinPage();   /* a join begun since the tick (an invite's) */
-    if (s_sheet == ONLINE_HEADS || s_sheet == ONLINE_OUTFITS || s_sheet == ONLINE_CHARS) return onlineGridDraw(DL);
+    if (s_sheet == ONLINE_HEADS || s_sheet == ONLINE_OUTFITS || s_sheet == ONLINE_CHARS || s_sheet == ONLINE_BOTLOOK)
+        return onlineGridDraw(DL);
     if (s_sheet == ONLINE_LEVELS) return onlineLevelsDraw(DL);
     if (s_sheet == ONLINE_FACE)
     {

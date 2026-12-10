@@ -69,7 +69,7 @@ def class_guard():
     # their own pages (onlineChoose opens them) or stepping on, each with its reason in the source
     own = {'ROW_MODE', 'ROW_HORDE_LEVEL', 'ROW_FACE_CHR', 'ROW_FACE_HEAD', 'ROW_FACE_OUTFIT', 'ROW_FACE_FACE',
            'ROW_BOT_FACE', 'ROW_BOT_ALLPERS', 'ROW_PRACTICE_MODE',
-           'ROW_EDIT_LOOK'}   # a bot's Look: each character and face, more than a list holds
+           'ROW_EDIT_LOOK'}   # a bot's Look: its portrait page (onlineBotLookOpen)
     missing = []
     for m in re.finditer(r'case (ROW_\w+):((?:(?!\n        case ROW_)[\s\S])*)', step.split('default:')[0]):
         name, body = m.group(1), m.group(2)
