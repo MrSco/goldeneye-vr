@@ -1276,6 +1276,7 @@ s32 gevrPhotoSet(s32 seat, s32 half, const u8 *pixels, s32 pitch)
     char path[FS_MAXPATH + 1];
     char tmp[FS_MAXPATH + 8];
     u8 *px;
+    s32 other;
     s32 y;
 
     if (seat < 0 || seat >= GEVR_PHOTO_SEATS || half < 0 || half > 1) return 0;
@@ -1296,6 +1297,15 @@ s32 gevrPhotoSet(s32 seat, s32 half, const u8 *pixels, s32 pitch)
     }
     s_seat[seat].has = gevrPhotoHas(seat, GEVR_PHOTO_FRONT) || gevrPhotoHas(seat, GEVR_PHOTO_SIDE);
     s_seat[seat].version = ++s_versions;
+    for (other = 0; other < GEVR_PHOTO_SEATS; other++)
+    {
+        /* another couch seat wearing the same saved face: its photos too (its read is kept
+         * while it wears the face, so it would draw the old ones) */
+        if (other == seat || !s_seat[other].read || s_seat[other].face != s_seat[seat].face) continue;
+        memcpy(s_seat[other].px, px, sizeof(s_seat[other].px));
+        s_seat[other].has = s_seat[seat].has;
+        s_seat[other].version = ++s_versions;
+    }
     if (!pixels)
     {
         /* its line-up's picture and fit go with it */

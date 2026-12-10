@@ -427,6 +427,24 @@ static s32 faceTests(void)
     gevrFaceChoose(0, 6);
     check("n. a free place is no face", gevrFaceOfSeat(0) == -1 && gevrPhotoSeat(0) == NULL);
     gevrFaceChoose(0, 4);
+    {
+        /* couch co-op: players 1 and 3 wear face 4; player 1 lines up a new front */
+        static u8 front[GEVR_PHOTO_SIZE * GEVR_PHOTO_SIZE * 4];
+        u32 v3;
+        const u8 *p3;
+
+        p3 = gevrPhotoSeat(2);
+        v3 = gevrPhotoVersion(2);
+        memset(front, 33, sizeof(front));
+        check("n2. two seats wear one face", gevrFaceOfSeat(2) == 4 && p3 && p3[0] == 120);
+        gevrPhotoSet(0, GEVR_PHOTO_FRONT, front, GEVR_PHOTO_SIZE * 4);
+        p3 = gevrPhotoSeat(2);
+        check("n2. one seat's new photo is the other's too (no stale cached pixels)",
+              p3 && p3[0] == 33 && gevrPhotoVersion(2) != v3 && gevrPhotoSeat(0) && gevrPhotoSeat(0)[0] == 33);
+        gevrPhotoSet(0, GEVR_PHOTO_FRONT, NULL, 0);
+        gevrPhotoSet(0, GEVR_PHOTO_SIDE, NULL, 0);
+        check("n2. and its removal", gevrPhotoSeat(2) == NULL && gevrPhotoSeat(0) == NULL);
+    }
 
     gevrFaceRename(4, "  Sam\n  ");
     check("o. renamed, its ends trimmed", strcmp(gevrFaceName(4), "Sam") == 0);
