@@ -175,6 +175,9 @@ struct MrSpecBoardRow { char name[20]; int kills, losses, points, style, team; f
 static MrSpecBoardRow s_specBoard[8];
 static int   s_specBoardRows = -1;   /* -1: no board */
 static char  s_specBoardTitle[24], s_specBoardClock[16], s_specBoardFloor[16];
+/* the view's controls under the standings (vr_mr_spectator_board_tips): the table's one HUD */
+static char  s_specBoardTips[16][48];
+static int   s_specBoardTipCount;
 /* the player a headset spectator's hand has plucked (vr_mr_spectator_held): a copy of
  * them in that hand, as they move in the match (chr.c gevrSpecHeldRender), held as a
  * statue (mr_statue_pose): its turn against the hand from the grab, its waist in the palm */
@@ -575,6 +578,7 @@ extern "C" void vr_mr_spectator_board_title(const char *title, const char *clock
     snprintf(s_specBoardTitle, sizeof(s_specBoardTitle), "%s", title ? title : "");
     snprintf(s_specBoardClock, sizeof(s_specBoardClock), "%s", clock ? clock : "");
     s_specBoardFloor[0] = 0;
+    s_specBoardTipCount = 0;
     s_specBoardRows = 0;
 }
 extern "C" void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team,
@@ -588,6 +592,24 @@ extern "C" void vr_mr_spectator_board_row(const char *name, int kills, int losse
 extern "C" void vr_mr_spectator_board_floor(const char *floor) {
     if (s_specBoardRows < 0) return;
     snprintf(s_specBoardFloor, sizeof(s_specBoardFloor), "%s", floor ? floor : "");
+}
+/* the controls of the view, a line each, under the rows and the floor's line (owner,
+ * 2026-12-10: "we also seem to have two fighting hud styles going on... the grey with yellow
+ * accent should be the standard and the green text hud should be moved into it") */
+extern "C" void vr_mr_spectator_board_tips(const char *text) {
+    s_specBoardTipCount = 0;
+    if (s_specBoardRows < 0 || !text) return;
+    const int maxLines = (int)(sizeof(s_specBoardTips) / sizeof(s_specBoardTips[0]));
+    while (*text && s_specBoardTipCount < maxLines) {
+        const char *nl = strchr(text, '\n');
+        const int n = nl ? (int)(nl - text) : (int)strlen(text);
+        snprintf(s_specBoardTips[s_specBoardTipCount++], sizeof(s_specBoardTips[0]), "%.*s", n, text);
+        text += nl ? n + 1 : n;
+    }
+}
+extern "C" int vr_mr_spectator_board_tip_count(void) { return s_specBoardRows < 0 ? 0 : s_specBoardTipCount; }
+extern "C" const char *vr_mr_spectator_board_tip(int i) {
+    return s_specBoardRows >= 0 && i >= 0 && i < s_specBoardTipCount ? s_specBoardTips[i] : "";
 }
 extern "C" int vr_mr_spectator_board_rows(void) { return s_specBoardRows; }
 
@@ -2914,7 +2936,7 @@ static void mr_draw_tris(const float vp0[16], const float vp1[16],
 
 /* A 5x7 font for the name tag: each row's five bits, the high bit on the left.
  * Letters (either case), digits, the space and a few marks; anything else is '?'. */
-static const char s_mrFontChars[] = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-_.!?'():/#^";
+static const char s_mrFontChars[] = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-_.!?'():/#^+,";
 static const unsigned char s_mrFont[][7] = {
     {0x00,0x00,0x00,0x00,0x00,0x00,0x00}, /*   */
     {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}, /* 0 */
@@ -2965,6 +2987,8 @@ static const unsigned char s_mrFont[][7] = {
     {0x00,0x01,0x02,0x04,0x08,0x10,0x00}, /* / */
     {0x0A,0x0A,0x1F,0x0A,0x1F,0x0A,0x0A}, /* # */
     {0x04,0x0E,0x15,0x04,0x04,0x04,0x04}, /* ^ (an arrow up: a player on a floor above the cut) */
+    {0x00,0x04,0x04,0x1F,0x04,0x04,0x00}, /* + (the board's controls: "POINT + TRIGGER") */
+    {0x00,0x00,0x00,0x00,0x0C,0x04,0x08}, /* , */
 };
 static_assert(sizeof(s_mrFont) / sizeof(s_mrFont[0]) == sizeof(s_mrFontChars) - 1, "a glyph for each character");
 
@@ -3072,9 +3096,14 @@ static void mr_draw_spectator_board(const float vp0[16], const float vp1[16]) {
      * status (armor too)") */
     const float xRank = pad, xName = pad + 3.0f * cw, xBar = xName + (nameCols + 1) * cw, barW = 6.0f * cw;
     const float xK = xBar + barW + 4.0f * cw, xD = xK + 4.0f * cw, xP = xD + 5.0f * cw;
-    const float W = xP + pad, rows = (float)std::max(s_specBoardRows, 1);
+    /* as wide as the columns, or the longest line of the controls under them */
+    int tipCols = 0;
+    for (int i = 0; i < s_specBoardTipCount; i++) tipCols = std::max(tipCols, (int)strlen(s_specBoardTips[i]));
+    const float W = std::max(xP + pad, (float)tipCols * cw + 2.0f * pad), rows = (float)std::max(s_specBoardRows, 1);
     const float foot = s_specBoardFloor[0] ? 1.0f : 0.0f;   /* the floor line under the rows */
-    const float H = pad * 2.0f + lh * (2.0f + rows + foot) + 2.0f * px;
+    /* the controls under a rule, half a line below the rows and the floor's line */
+    const float tipsH = s_specBoardTipCount > 0 ? lh * ((float)s_specBoardTipCount + 0.5f) : 0.0f;
+    const float H = pad * 2.0f + lh * (2.0f + rows + foot) + 2.0f * px + tipsH;
     float o[3];
     for (int i = 0; i < 3; i++) o[i] = top[i] - rt[i] * (W * 0.5f) - up[i] * H;   /* bottom-left */
     static std::vector<float> panel, bar, barHi, edge, red, blue, txtW, txtG, txtD, track, hp, hpLow, ar;
@@ -3136,6 +3165,14 @@ static void mr_draw_spectator_board(const float vp0[16], const float vp1[16]) {
         snprintf(line, sizeof(line), "%s   %s-STICK CLICK: NEXT", s_specBoardFloor,
                  (VrSwapJoysticks != 0) == (VrLeftHandedMode != 0) ? "R" : "L");
         put(txtD, line, xRank, H - pad - lh * (3.0f + rows) + 2.0f * px);
+    }
+    if (s_specBoardTipCount > 0) {
+        /* the last line above them (the floor's, or the last row), a rule, then the lines:
+         * the view's name in white, its controls in the board's grey */
+        const float yLast = H - pad - lh * (2.0f + rows + foot) + 2.0f * px;
+        mr_emit_rect(edge, o, rt, up, pad, yLast - lh * 0.55f, W - pad, yLast - lh * 0.55f + 0.5f * px);
+        for (int i = 0; i < s_specBoardTipCount; i++)
+            put(i == 0 ? txtW : txtD, s_specBoardTips[i], xRank, yLast - lh * (1.5f + (float)i));
     }
     auto draw = [&](const std::vector<float> &v, float rr, float g, float b, float a) {
         if (!v.empty()) mr_draw_tris(vp0, vp1, v.data(), (int)(v.size() / 3), rr * a, g * a, b * a, a);

@@ -222,6 +222,14 @@ show a pad's binds in its own names too.
   they showed six and covered the toast under it. The clean HUD (Y) leaves only the
   name pointed at. The game's own name tags (`gevrDrawNameTags`) are off at a
   spectator's Diorama: up close they doubled the spectator's labels.
+- **One board** (owner, 2026-12-10: "redundant r-stick and floor x of x tips. we also seem
+  to have two fighting hud styles going on ... the grey with yellow accent should be the
+  standard and the green text hud should be moved into it"): the controls stand on the
+  standings' board, under a gold rule beneath the rows (`gevrSpecVrTipsText`,
+  `vr_mr_spectator_board_tips`); the green lines on the head's HUD panel come back only
+  while no board is up. The floor and its click are said once, on the board's floor line;
+  the floor key's toast is not shown in a headset while the board says it (the clean HUD
+  still toasts).
 - **Messages from play** (owner, 2026-12-10: "the diorama hud has ghost left over ammo
   collected message in it"): the HUD's message timers run on the game's clock, which stops
   in a Horde defeat or a lone host's pause, so a pickup line stood over the Diorama for
@@ -261,8 +269,8 @@ show a pad's binds in its own names too.
   stand-ins: starts at the Diorama on every screen; a click follows, a second goes
   into the eyes; one right click is one step (its release used to step again);
   GoldenEye's handedness and picking; prompts by device; the arena's floor; a
-  headset's grab to the face, and both grips take no figure; the play messages cleared at
-  every watch's start.
+  headset's grab to the face, and both grips take no figure; the board's lines (no floor
+  or click twice), the play messages cleared at every watch's start.
 - `port/tests/test_multiplayer.py` (`test_core_watcher_joins`): a spectator's READY
   plays the next round with room or a bot's place, keeps watching without;
   `test_core_player_watches`: a player's WATCH NEXT ROUND makes a spectator at the
@@ -273,7 +281,8 @@ show a pad's binds in its own names too.
   wave's end, and one that dropped out mid-wave, down or up, held on its return (same name or
   same address).
 - `port/tests/test_mixed_reality.py`: a spectator's Diorama on any screen (the
-  virtual head looks at the table from above, nearer is nearer, pan_to, back off).
+  virtual head looks at the table from above, nearer is nearer, pan_to, back off); the
+  board's lines.
 - `port/tests/test_horde_watch_now.py` (step j, two hidden PC copies): a top line up as
   the last fighter goes to watch is cleared then.
 - `port/tests/test_mp_options_rows.py`: the Multiplayer Options folder's Watch Next

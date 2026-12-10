@@ -46,6 +46,11 @@ extern int netSpectatorCanWatch(int slot);
 extern int netSpectatorFollowing(void);
 extern void netSpectatorFollow(int slot);
 extern void netSpectatorStep(int direction);
+extern int gevrLocalIsPermanentSpectator(void);
+extern int netSlotReady(int slot);
+extern int netGetLocalSlot(void);
+extern int netHordeActive(void);
+extern int netHordeHeldOut(int slot);
 
 /* the game's side */
 struct player;
@@ -365,6 +370,7 @@ extern void vr_mr_spectator_tag_add(const float at[3], const char *name, const c
 extern void vr_mr_spectator_board_hide(void);
 extern void vr_mr_spectator_board_title(const char *title, const char *clock);
 extern void vr_mr_spectator_board_floor(const char *floor);
+extern void vr_mr_spectator_board_tips(const char *text);
 extern void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team,
                                       float health, float armour);
 extern void vr_mr_spectator_held(int slot, int hand);
@@ -565,6 +571,12 @@ static void specVrTags(int ok) {
          * do you switch the floor... there doesn't seem to be a way"; the right stick's
          * short click did it, told nowhere in the headset) */
         vr_mr_spectator_board_floor(hud.floor);
+        /* and the view's controls under it, the one HUD of the table (owner, 2026-12-10: "the
+         * grey with yellow accent should be the standard and the green text hud should be
+         * moved into it"); the floor and its click are said once, on the floor's line */
+        char tips[512];
+        gevrSpecVrTipsText(tips, sizeof(tips));
+        vr_mr_spectator_board_tips(tips);
         for (int i = 0; i < hud.rows; i++) {
             const GevrSpecRow *r = &hud.row[i];
             vr_mr_spectator_board_row(r->name, r->kills, r->losses, r->points,
@@ -748,6 +760,36 @@ int gevrSpecCardText(int slot, char *out, int size) {
         return 1;
     }
     return 0;
+}
+
+/* A headset's controls at the table, as lines (the board's, vr_mr.cpp; bondview2.c's HUD
+ * label while no board is up): the whole arena's, or the player followed's card and
+ * theirs. Never the floor or its stick click: the board's floor line says both (owner,
+ * 2026-12-10: "redundant r-stick and floor x of x tips"). */
+int gevrSpecVrTipsText(char *out, int size) {
+    if (!out || size <= 0) return 0;
+    out[0] = '\0';
+    const int following = netSpectatorFollowing();
+    const char *followed = netGetSlotName(following);
+    if (s_arena || !followed) {
+        /* out of the round: why, not the menu's PLAY. Horde switches at once (net_core.c
+         * netHordeMaySwitch): its PLAY NOW; one that went to watch in a wave plays again at
+         * the wave's end (netHordeHeldOut) */
+        const char *outWhy = gevrSlotOutText();
+        const int held = netHordeHeldOut(netGetLocalSlot());
+        const char *join = outWhy ? outWhy : !gevrLocalIsPermanentSpectator() ? "YOU PLAY NEXT ROUND"   /* late for the round */
+            : netSlotReady(netGetLocalSlot()) ? (held ? "BACK AT THE WAVE'S END" : netHordeActive() ? "JOINING IN" : "PLAYING THE NEXT ROUND")
+            : held ? "MENU: PLAY AT THE WAVE'S END" : netHordeActive() ? "MENU: PLAY NOW" : "MENU: PLAY NEXT ROUND";
+        snprintf(out, size, "THE WHOLE ARENA\nPOINT + TRIGGER: FOLLOW\nPOINT + GRIP, PULL: EYES\nA/B: PLAYERS  X: EYES  Y: HUD\n%s", join);
+    } else {
+        /* their card, as a flat screen's (owner, 2026-12-02: the trigger "to get stats or follow") */
+        char card[160];
+        gevrSpecCardText(following, card, sizeof(card));
+        snprintf(out, size, "FOLLOWING %s\n%s%sGRIP + PULL, X: EYES\nA/B: PLAYERS  STICK: ARENA",
+                 followed, card, card[0] ? "\n" : "");
+    }
+    for (char *c = out; *c; c++) if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 'a' + 'A');   /* the HUD font's capitals */
+    return 1;
 }
 
 /* ---- A flat screen's keys, mouse and pad ---- */
@@ -935,8 +977,13 @@ void gevrSpecFloorNext(void) {
         if (!s_arena) gevrSpecFocus(-1);
         snprintf(note, sizeof(note), "Floor %d of %d", next + 1, s_floorCount);
     }
-    if (specHeadset()) gevrNotifyModeChange(note);
-    else specToast(note);
+    /* a headset's board says the floor (its floor line): a toast of it too was the floor said
+     * twice (owner, 2026-12-10); with the board off (the clean HUD) or one floor, the toast */
+    if (specHeadset()) {
+        if (s_floorCount < 2 || VrMrSpectatorCleanHud) gevrNotifyModeChange(note);
+    } else {
+        specToast(note);
+    }
 }
 
 /* a player standing a storey or more over the floor cut at: their body is cut away

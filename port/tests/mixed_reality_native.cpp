@@ -1114,6 +1114,31 @@ static void test_spectator_any_screen() {
     VrPlayMode = 1;
 }
 
+/* The standings' board beside a headset spectator's table (vr_mr_spectator_board_*): the
+ * table's one HUD (owner, 2026-12-10: "the grey with yellow accent should be the standard
+ * and the green text hud should be moved into it"). */
+extern "C" void vr_mr_spectator_board_title(const char *title, const char *clock);
+extern "C" void vr_mr_spectator_board_hide(void);
+extern "C" void vr_mr_spectator_board_tips(const char *text);
+extern "C" int vr_mr_spectator_board_tip_count(void);
+extern "C" const char *vr_mr_spectator_board_tip(int i);
+static void test_spectator_board() {
+    g_gevrStereo = 1;
+    vr_mr_spectator_session(1);
+    vr_mr_spectator_diorama(1, 0);
+    vr_mr_spectator_board_title("FACILITY", "2:51 PLAYED");
+    vr_mr_spectator_board_tips("THE WHOLE ARENA\nPOINT + TRIGGER: FOLLOW\nMENU: PLAY NOW");
+    check(vr_mr_spectator_board_tip_count() == 3 && !std::strcmp(vr_mr_spectator_board_tip(0), "THE WHOLE ARENA")
+          && !std::strcmp(vr_mr_spectator_board_tip(2), "MENU: PLAY NOW"), "the board takes the controls, a line each");
+    vr_mr_spectator_board_title("FACILITY", "2:52 PLAYED");
+    check(vr_mr_spectator_board_tip_count() == 0, "each frame's board starts without them (the view's own come again)");
+    vr_mr_spectator_board_hide();
+    vr_mr_spectator_board_tips("X");
+    check(vr_mr_spectator_board_tip_count() == 0, "no board, no lines on it");
+    vr_mr_spectator_diorama(0, 0);
+    vr_mr_spectator_session(0);
+}
+
 int main() {
     test_gating_and_backends();
     test_window_scrapped();
@@ -1127,6 +1152,7 @@ int main() {
     test_palm();
     test_spectator_read_only_and_overview();
     test_spectator_any_screen();
+    test_spectator_board();
     std::printf("PASS: Mixed Reality (Quest 3 gating, Diorama, the Window scrapped, Space Setup surfaces, the room mesh, the table snap, the palm, the pluck (no AI of the room's own), Spectator Read-Only & Overview, a spectator's Diorama on any screen)\n");
     return 0;
 }

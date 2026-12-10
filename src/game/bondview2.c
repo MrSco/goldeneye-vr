@@ -20501,37 +20501,15 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
         const char *followed = netGetSlotName(netSpectatorFollowing());
         if (gevrSpecView() == 0 /* GEVR_SPEC_DIORAMA */)
         {
-            /* short lines: the headset's HUD panel is narrower than a screen (2026-12-01) */
-            extern int gevrSpecCardText(int slot, char *out, int size);
-            extern int gevrSpecVrPointed(void);
-            extern int netSlotReady(int slot);
-            extern int netGetLocalSlot(void);
-            const char *out = gevrSlotOutText();   /* out of the round: why, not the menu's PLAY */
-            /* Horde switches at once (net_core.c netHordeMaySwitch): its PLAY NOW; one that went to
-             * watch in a wave plays again at the wave's end (netHordeHeldOut) */
-            extern int netHordeActive(void);
-            extern int netHordeHeldOut(int slot);
-            const int held = netHordeHeldOut(netGetLocalSlot());
-            const char *join = out ? out : !gevrLocalIsPermanentSpectator() ? "YOU PLAY NEXT ROUND"   /* late for the round */
-                : netSlotReady(netGetLocalSlot()) ? (held ? "BACK AT THE WAVE'S END" : netHordeActive() ? "JOINING IN" : "PLAYING THE NEXT ROUND")
-                : held ? "MENU: PLAY AT THE WAVE'S END" : netHordeActive() ? "MENU: PLAY NOW" : "MENU: PLAY NEXT ROUND";
-            extern int gevrSpecFloorText(char *out, int size);
-            char floor[24];
-            const int floors = gevrSpecFloorText(floor, sizeof(floor));
-            if (gevrSpecArena() || !followed)
-                /* with floors over floors, which one the arena is cut at, and the click
-                 * that steps it (gevr_spectator.c gevrSpecFloorNext) */
-                snprintf(label, sizeof(label), "THE WHOLE ARENA%s%s\nPOINT + TRIGGER: FOLLOW\nPOINT + GRIP, PULL: EYES\nA/B: PLAYERS  X: EYES  Y: HUD\n%s%s",
-                         floors ? " - " : "", floors ? floor : "", floors ? "R-STICK CLICK: NEXT FLOOR\n" : "", join);
-            else
-            {
-                /* their card, as a flat screen's (owner, 2026-12-02: the trigger "to get
-                 * stats or follow") */
-                char card[128];
-                gevrSpecCardText(netSpectatorFollowing(), card, sizeof(card));
-                snprintf(label, sizeof(label), "FOLLOWING %s\n%s%sGRIP + PULL, X: EYES\nA/B: PLAYERS  STICK: ARENA",
-                         followed, card, card[0] ? "\n" : "");
-            }
+            /* the table's controls stand on the standings' board beside it, the one HUD of
+             * the table (owner, 2026-12-10: "we also seem to have two fighting hud styles going
+             * on... the grey with yellow accent should be the standard and the green text hud
+             * should be moved into it"): here only while no board is up, the same lines
+             * (gevr_spectator.c gevrSpecVrTipsText) */
+            extern int vr_mr_spectator_board_rows(void);
+            extern int gevrSpecVrTipsText(char *out, int size);
+            if (vr_mr_spectator_board_rows() >= 0) return gdl;
+            gevrSpecVrTipsText(label, sizeof(label));
             /* every figure is named over its head (vr_mr.cpp vr_mr_spectator_tag_add), not
              * here: a line here moved the others (owner) */
         }

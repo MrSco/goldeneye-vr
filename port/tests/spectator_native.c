@@ -120,6 +120,9 @@ static char s_boardName[8][32], s_boardTitle[32], s_boardFloor[32];
 void vr_mr_spectator_board_hide(void) { s_boardRows = -1; }
 void vr_mr_spectator_board_title(const char *t, const char *c) { (void)c; snprintf(s_boardTitle, sizeof(s_boardTitle), "%s", t); s_boardFloor[0] = 0; s_boardRows = 0; }
 void vr_mr_spectator_board_floor(const char *f) { if (s_boardRows >= 0) snprintf(s_boardFloor, sizeof(s_boardFloor), "%s", f); }
+/* the view's controls under the standings (vr_mr_spectator_board_tips), as given */
+static char s_boardTips[512];
+void vr_mr_spectator_board_tips(const char *t) { snprintf(s_boardTips, sizeof(s_boardTips), "%s", s_boardRows >= 0 && t ? t : ""); }
 void vr_mr_spectator_board_row(const char *name, int k, int l, int p, int style, int team, float health, float armour) {
     (void)k; (void)l; (void)p; (void)team;
     if (s_boardRows < 0 || s_boardRows >= 8) return;
@@ -193,7 +196,13 @@ int vr_mr_world_to_play(const float w[3], float out[3]) { out[0] = w[0] / 100.0f
 int vr_mr_head_play(float out[3]) { memcpy(out, s_head, sizeof(s_head)); return 1; }
 int vr_mr_diorama_active(void) { return s_mrStereo == 1 || s_mrFlat == 1; }
 int trigger_haptic_vibration_c(int h, float a, float d) { (void)h; (void)a; (void)d; return 0; }
-void gevrNotifyModeChange(const char *t) { (void)t; }
+static char s_notified[64];   /* a headset's last toast */
+void gevrNotifyModeChange(const char *t) { snprintf(s_notified, sizeof(s_notified), "%s", t); }
+int gevrLocalIsPermanentSpectator(void) { return s_permanent; }
+int netSlotReady(int slot) { (void)slot; return 0; }
+int netGetLocalSlot(void) { return 3; }
+int netHordeActive(void) { return 0; }
+int netHordeHeldOut(int slot) { (void)slot; return 0; }
 /* the HUD's messages from play cleared (bondview2.c): once as each watch begins */
 static int s_hudCleared;
 void gevrHudMessagesClear(void) { s_hudCleared++; }
@@ -548,6 +557,26 @@ int main(void) {
                 for (size_t c = 0; same && ft[c]; c++)
                     same = (s_boardFloor[c] & ~0x20) == (ft[c] & ~0x20);   /* the board's own case */
                 CHECK(have && same, "the board names the arena's floor, two of them known");
+                /* owner, 2026-12-10: "the green text hud should be moved into it" and "redundant
+                 * r-stick and floor x of x tips": the controls stand on the board, under its
+                 * floor line, and say neither the floor nor its click again */
+                CHECK(strstr(s_boardTips, "FOLLOWING BRAVO") && strstr(s_boardTips, "GRIP + PULL, X: EYES")
+                      && strstr(s_boardTips, "#2 OF 3"), "following: the board has their card and the controls");
+                gevrSpecFocus(-1);
+                gevrSpecVrHands(0, 0, 0, 0);
+                CHECK(strstr(s_boardTips, "THE WHOLE ARENA\n") && strstr(s_boardTips, "POINT + TRIGGER: FOLLOW")
+                      && strstr(s_boardTips, "MENU: PLAY NEXT ROUND"), "the arena: the board has the table's controls");
+                CHECK(!strstr(s_boardTips, "FLOOR") && !strstr(s_boardTips, "STICK CLICK"),
+                      "the controls leave the floor and its click to the floor's line (said once)");
+                s_notified[0] = 0;
+                gevrSpecFloorNext();
+                CHECK(s_notified[0] == 0, "a floor stepped in a headset: the board's line says it, no toast as well");
+                VrMrSpectatorCleanHud = 1;
+                gevrSpecFloorNext();
+                CHECK(strstr(s_notified, "Floor") != NULL, "with the clean HUD (no board), the toast says it");
+                VrMrSpectatorCleanHud = 0;
+                gevrSpecBack();   /* the players' floor again */
+                gevrSpecFocus(1);
                 memcpy(s_pos, keepPos, sizeof(s_pos)); memcpy(s_feet, keepFeet, sizeof(s_feet));
                 for (int k = 0; k < 240; k++) frame();
                 gevrSpecVrHands(0, 0, 0, 0);

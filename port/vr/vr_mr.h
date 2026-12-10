@@ -137,6 +137,10 @@ void vr_mr_spectator_board_floor(const char *floor);
 void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team,
                                float health, float armour);
 int  vr_mr_spectator_board_rows(void);
+/* the controls of the view, lines under the rows (one HUD for the table) */
+void vr_mr_spectator_board_tips(const char *text);
+int  vr_mr_spectator_board_tip_count(void);
+const char *vr_mr_spectator_board_tip(int i);
 /* a plucked player's live copy in the spectator's hand (chr.c gevrSpecHeldRender), held as
  * solo's plucked characters are (a statue turning with the hand): slot -1 none, each tick */
 void vr_mr_spectator_held(int slot, int hand);
