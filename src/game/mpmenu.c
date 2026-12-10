@@ -2393,6 +2393,33 @@ static s32 gevrSetupOpen(s32 slot, const GevrSetupLine *l)
     return 1;
 }
 
+/*
+ * The scrolling of slot's in-match folder or Scenario list (count rows; total with the
+ * START tab): a click on its scroll arrows (front.c frontScrollArrow) scrolls it a row,
+ * the cursor kept in view (frontPanelScrollBy, as the folder's pages); the mouse wheel
+ * moves the cursor a row, the list's ends stopping it, as the folder's pages' scroll
+ * stops (it went round from the last row to the first; the arrows did nothing,
+ * 2026-12-10). The cursor, moved; *took: the pointer's click was an arrow's (the pad's A
+ * that made it chooses nothing).
+ */
+static s32 gevrSetupScroll(s32 slot, s32 cursor, s32 count, s32 total, s32 *took)
+{
+    s32 id;
+    s32 click;
+    s32 wheel;
+
+    *took = 0;
+    if (frontPanelPointer(slot, &id, &click) && click && (id == FRONT_HIT_UP || id == FRONT_HIT_DOWN))
+    {
+        *took = 1;
+        return frontPanelScrollBy(slot, id == FRONT_HIT_UP ? -1 : 1, cursor, count);
+    }
+    wheel = frontPanelWheel(slot);
+    if (wheel < 0 && cursor > 0) return cursor - 1;
+    if (wheel > 0 && cursor < total - 1) return cursor + 1;
+    return cursor;
+}
+
 /* The folder's frame for the player ticking; whether it had the pad */
 static s32 gevrMpOptionsTick(s32 player_num)
 {
@@ -2450,8 +2477,16 @@ static s32 gevrMpOptionsTick(s32 player_num)
         gevrSetupStartPress(player_num);
         return 1;
     }
-    result = frontPanelPad(player_num, &dx, &dy);
-    if (dy == 0) dy = frontPanelWheel(player_num);   /* the mouse wheel: a row up or down (front.c) */
+    {
+        const s32 was = cursor;
+        s32 took;
+
+        cursor = gevrSetupScroll(player_num, cursor, count, total, &took);
+        if (cursor != was) mpwatchPlayBeep();
+        dx = 0;
+        dy = 0;
+        result = took ? 0 : frontPanelPad(player_num, &dx, &dy);
+    }
     if (result < 0)
     {
         mpwatchPlayBeep();

@@ -5943,6 +5943,22 @@ static void frontPanelHitButtons(const char *text, s32 x, s32 y, s32 lineh, stru
 }
 
 /*
+ * The slot whose screen the pointer (the window's mouse, the headset's laser) and the
+ * mouse wheel are on: this machine's first player's. In a match online, its own slot;
+ * on the title stage the folder's, 0, as the folder's pages and grids are slot 0's
+ * (gevr_online.c), whatever slot a game being joined or hosted has given this machine
+ * (a join under way, a migrated host: not always 0, and the folder's wheel and clicks
+ * did nothing there, 2026-12-10).
+ */
+static s32 frontPointerSlot(void)
+{
+    extern int netGetLocalSlot(void);
+
+    if (!netIsActive() || bossGetStageNum() == LEVELID_TITLE) return 0;
+    return netGetLocalSlot();
+}
+
+/*
  * The pointer on slot's screen this frame: 0 when it is not pointing (none at
  * the screen, the stick or the pad used, another player's screen); else 1,
  * with *id what is under it (-1 nothing) and *click whether it chose there.
@@ -5950,7 +5966,6 @@ static void frontPanelHitButtons(const char *text, s32 x, s32 y, s32 lineh, stru
 s32 frontPanelPointer(s32 slot, s32 *id, s32 *click)
 {
     extern s32 gevrVrScreenPointer(f32 *u, f32 *v);
-    extern int netGetLocalSlot(void);
     const u16 pad = L_JPAD | R_JPAD | U_JPAD | D_JPAD | L_CBUTTONS | R_CBUTTONS | U_CBUTTONS | D_CBUTTONS;
     f32 u;
     f32 v;
@@ -5964,7 +5979,7 @@ s32 frontPanelPointer(s32 slot, s32 *id, s32 *click)
     *id = -1;
     *click = 0;
     if (slot < 0 || slot >= MAX_PLAYER_COUNT) return 0;
-    if (slot != (netIsActive() ? netGetLocalSlot() : 0))
+    if (slot != frontPointerSlot())
     {
         s_panelPointing[slot] = 0;
         return 0;
@@ -7938,10 +7953,9 @@ static Gfx *frontScrollArrow(Gfx *DL, s32 cx, s32 y, s32 down)
 s32 frontPanelWheel(s32 slot)
 {
     extern s32 inputMenuWheel(void);
-    extern int netGetLocalSlot(void);
     const s32 wheel = inputMenuWheel();
 
-    if (slot != (netIsActive() ? netGetLocalSlot() : 0)) return 0;
+    if (slot != frontPointerSlot()) return 0;
     return wheel > 0 ? -1 : wheel < 0 ? 1 : 0;
 }
 
@@ -8942,6 +8956,7 @@ s32 frontMpOptionsScroll(s32 scroll, s32 cursor, s32 count, s32 shown)
 }
 
 static s32 s_mpOptScroll[MAX_PLAYER_COUNT];
+static s32 s_mpOptShown[MAX_PLAYER_COUNT];   /* the rows slot's list last showed: the wheel and the arrows scroll by them */
 
 /* a tab's word down the right edge, BankGothic turned 90 degrees as the front end's tabs */
 static Gfx *frontMpOptionsTab(Gfx *DL, const char *word, s32 x0, s32 y0, s32 x1, s32 y1, s32 lit, s32 dim)
@@ -9017,6 +9032,7 @@ Gfx *frontMpOptionsDraw(Gfx *DL, s32 slot, const char *title, const FrontOptionR
     right = vx + vw - lay.tabw;
     scroll = frontMpOptionsScroll(s_mpOptScroll[slot], cursor, count, lay.shown);
     s_mpOptScroll[slot] = scroll;
+    s_mpOptShown[slot] = lay.shown;
     frontPanelHitsBegin(slot);
 
     gDPPipeSync(DL++);
@@ -9057,7 +9073,8 @@ Gfx *frontMpOptionsDraw(Gfx *DL, s32 slot, const char *title, const FrontOptionR
         s32 vw2;
 
         y = ty + (lay.pitch - lay.line) / 2;
-        frontPanelHit(FRONT_HIT_ROW + i, left - 3, ty, right - 3, ty + lay.pitch);
+        /* the row's target stops short of the scroll arrows' (frontScrollArrow: 3 past their box) */
+        frontPanelHit(FRONT_HIT_ROW + i, left - 3, ty, count > lay.shown ? right - FRONT_SCROLL_W - 6 : right - 3, ty + lay.pitch);
         if (lit) DL = microcode_constructor_related_to_menus(DL, left - 3, y - 1, right - 3, y + lay.line, 0x101010E0);
         if (lay.compact)
         {
@@ -9193,21 +9210,37 @@ void frontFolderUnnumbered(void)
     s_folderUnnumbered = 1;
 }
 
-/* the rows the last page drawn showed: the wheel and the arrows scroll by them */
-static s32 s_folderShown = 1;
+/*
+ * Slot's list scrolled by rows (the wheel, a scroll arrow's click) as its last draw showed
+ * it (frontMpOptionsDraw; the folder's pages are slot 0's, frontFolderOptionsDraw). The
+ * cursor (a row, or count: the START tab) comes back on a row in view, so the draw keeps
+ * the scroll. The draw keeps the START tab's scroll as the last row's (frontMpOptionsScroll),
+ * so a scroll that moves takes the cursor off the tab, to the row in view nearest it: on the
+ * tab the wheel up did nothing, the draw scrolling straight back (2026-12-10).
+ */
+s32 frontPanelScrollBy(s32 slot, s32 rows, s32 cursor, s32 count)
+{
+    s32 shown;
+    s32 scroll;
+    s32 was;
+
+    if (slot < 0 || slot >= MAX_PLAYER_COUNT) return cursor;
+    shown = s_mpOptShown[slot] > 0 ? s_mpOptShown[slot] : 1;
+    if (count <= shown) return cursor;   /* all in view: nothing to scroll */
+    was = s_mpOptScroll[slot];
+    scroll = was + rows;
+    if (scroll > count - shown) scroll = count - shown;
+    if (scroll < 0) scroll = 0;
+    s_mpOptScroll[slot] = scroll;
+    if (cursor >= count) return scroll != was ? scroll + shown - 1 : cursor;
+    if (cursor < scroll) cursor = scroll;
+    if (cursor > scroll + shown - 1) cursor = scroll + shown - 1;
+    return cursor;
+}
 
 s32 frontFolderScrollBy(s32 rows, s32 cursor, s32 count)
 {
-    s32 scroll = s_mpOptScroll[0] + rows;
-
-    if (count <= s_folderShown) return cursor;   /* all in view: nothing to scroll */
-    if (scroll > count - s_folderShown) scroll = count - s_folderShown;
-    if (scroll < 0) scroll = 0;
-    s_mpOptScroll[0] = scroll;
-    /* the cursor on a row in view, so the draw keeps the scroll (the START tab stays) */
-    if (cursor < count && cursor < scroll) cursor = scroll;
-    if (cursor < count && cursor > scroll + s_folderShown - 1) cursor = scroll + s_folderShown - 1;
-    return cursor;
+    return frontPanelScrollBy(0, rows, cursor, count);
 }
 
 Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *rows, s32 count, s32 cursor,
@@ -9236,7 +9269,7 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
     if (cursor < 0 || cursor > count) cursor = 0;
     scroll = frontMpOptionsScroll(s_mpOptScroll[0], cursor, count, shown);
     s_mpOptScroll[0] = scroll;
-    s_folderShown = shown;
+    s_mpOptShown[0] = shown;
     frontPanelHitsBegin(0);
 
     if (title != NULL)

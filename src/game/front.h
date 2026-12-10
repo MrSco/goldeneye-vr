@@ -409,6 +409,8 @@ s32 frontPanelWheel(s32 slot);
 /* the folder's page scrolled by rows (the wheel, its arrows); the cursor (a row, or count:
  * the START tab) kept on a row in view, returned */
 s32 frontFolderScrollBy(s32 rows, s32 cursor, s32 count);
+/* the same for slot's in-match list (front.c frontMpOptionsDraw: the folder, the Scenario list) */
+s32 frontPanelScrollBy(s32 slot, s32 rows, s32 cursor, s32 count);
 /* a screen drawn outside front.c (mpmenu.c's pause page): slot's notes begin, then each one */
 void frontPanelNoteBegin(s32 slot);
 void frontPanelNote(s32 id, s32 l, s32 t, s32 r, s32 b);

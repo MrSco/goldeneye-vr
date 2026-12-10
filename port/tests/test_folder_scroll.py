@@ -11,7 +11,11 @@ inputMenuWheel; the script's `wheel` is SDL's wheel event, port/pc/pc_testinput.
      drops): the page is still Online Multiplayer's;
   c. the wheel up two notches scrolls back to rows 1 to 8 (a row a notch);
   d. a click on the down arrow scrolls one row (rows 2 to 9), choosing nothing;
-  e. the Select Level grid (Practice's Level, the wheel there): a row of photos down.
+  e. the Select Level grid (Practice's Level, the wheel there): a row of photos down;
+  f. Practice's nine rows with the cursor on the START tab (the pad's down from Bots, past
+     Cheats): the wheel down leaves it, the wheel up scrolls to rows 1 to 8, starting nothing
+     (it did nothing there: the draw kept the tab's scroll as the last row's, front.c
+     frontPanelScrollBy; test_panel_scroll.py has every list).
 
 Needs a PC build and the ROM, found as test_split_playtest.py finds them. Nothing goes
 online (127.0.0.1, GEVR_TEST_LOOPBACK).
@@ -48,6 +52,10 @@ STEPS = TO_FOLDER + [
 # grid; the wheel down
 LEVEL = TO_PRACTICE + ['21000 mouse 300 509', '21300 mouse 301 510', '21800 pad a 100', '23500 wheel -1',
                        '25000 quit']
+# f. Practice: the pointer parked on Bots (its fourth row), the pad's down six times: Bot Skill,
+# Weapons, Length, Music, Cheats (rows 2 to 9), the START tab; the wheel down, then up
+TAB = TO_PRACTICE + [f'{21000 + 400 * k} pad dpdown 100' for k in range(6)] + [
+    '24000 wheel -1', '24800 wheel 1', '25800 shot tab', '26300 quit']
 
 
 def dark(path, box):
@@ -97,6 +105,15 @@ def main():
     grid = re.search(r'folder: level grid, (\d+) tiles', log)
     check('e. the Level grid opened', grid is not None, f'exit {code}; log in {folder}')
     check('e. the wheel moves its cursor a row down', 'stage select: wheel to tile' in log)
+
+    folder = root / 'tab'
+    code, log = run(build, rom, folder, script(TAB))
+    gevr = (folder / 'gevr.log').read_text(errors='replace') if (folder / 'gevr.log').exists() else log
+    seen = [s for s in re.findall(r'folder: rows (\d+) to (\d+) of (\d+)', gevr) if s[2] == '9']   # Practice's
+    check('f. the pad down to the START tab: rows 2 to 9 of 9', seen[:2] == [('1', '8', '9'), ('2', '9', '9')],
+          f'exit {code}, {seen}; log in {folder}')
+    check('f. the wheel up on the START tab scrolls to rows 1 to 8', seen[2:] == [('1', '8', '9')], f'{seen}')
+    check('f. the wheel starts nothing', 'practice: start' not in gevr)
 
     print('FAIL' if failed else 'PASS', f'({len(failed)} failed; logs in {root})')
     return 1 if failed else 0
