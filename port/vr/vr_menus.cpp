@@ -182,6 +182,7 @@ static void gevrCampaignsTick(Uint32 nowMs);
 static void gevrCampaignChoose(int campaign);
 static void gevrNoticesAtBoot(const std::string &dir);   // the title's notices (below), raised at boot
 extern "C" void gevrTitleNoticesTick(void);               // ... and the panel opened for them at the title
+static void gevrHouseNoticeTick();                       // ... and Your House's, asked in a session
 extern "C" void gevrSaveCheckLetGo(void);                 // ... the save check, when the game goes on without it
 
 namespace {
@@ -3070,9 +3071,12 @@ extern "C" void gevrLobbyGameTick(void)
     static std::vector<std::string> pendingAnswers;
     const Uint32 now = SDL_GetTicks();
     if (g_StageNum == LEVELID_TITLE && !netIsActive()) gevrTitleNoticesTick();   // the launcher's questions, in the panel
-    // a session (hosting, joined) or a mission lets the save check go; a join still
-    // connecting keeps it: refused or timed out, it is back at the title to be answered
-    else if (g_StageNum != LEVELID_TITLE || netGetState() != NET_STATE_CONNECTING) gevrSaveCheckLetGo();
+    else {
+        gevrHouseNoticeTick();   // Your House's warning, asked in a session's lobby
+        // a session (hosting, joined) or a mission lets the save check go; a join still
+        // connecting keeps it: refused or timed out, it is back at the title to be answered
+        if (g_StageNum != LEVELID_TITLE || netGetState() != NET_STATE_CONNECTING) gevrSaveCheckLetGo();
+    }
     const bool front = gevrOnlineFrontTick();   // at the title, before a session: the online engine
     if (now - lastTick < 250) return;
     lastTick = now;
@@ -4670,10 +4674,13 @@ extern "C" int gevrTitleNoticePending(void) { return s_notices != 0; }
 #if (defined(ANDROID) && !defined(GEVR_MOBILE)) || defined(GEVR_PCVR) || defined(GEVR_FLAT)   /* input.c's panel */
 extern "C" void gevrNativePauseOpenPanel(void);
 extern "C" int gevrNativePauseOpen(void);
+extern "C" int gevrPanelIsOpen(void);
 #else
 static void gevrNativePauseOpenPanel(void) {}
 static int gevrNativePauseOpen(void) { return 1; }   /* no panel: nothing asks */
+static int gevrPanelIsOpen(void) { return 1; }
 #endif
+static void gevrHouseDecline(const char *how);
 extern "C" void gevrTitleNoticesTick(void)
 {
     gevrSaveCheckTick();
@@ -4682,6 +4689,7 @@ extern "C" void gevrTitleNoticesTick(void)
         s_noticeOpened = false;
         const unsigned first = gevrNoticeFirst();
         if (first == GEVR_NOTICE_SAVES) gevrSyncSaveCheckDone();   // Keep this one
+        if (first == GEVR_NOTICE_HOUSE) gevrHouseDecline("closed unanswered");   // Not now
         s_notices &= ~first;
         vr_log("notice: closed");
     }
@@ -4724,6 +4732,28 @@ extern "C" int gevrHouseWarnAsk(void)
 }
 /* the online pause (vr_pause_menu.cpp): only this notice is asked in a lobby */
 extern "C" int gevrHouseNoticePending(void) { return (s_notices & GEVR_NOTICE_HOUSE) != 0; }
+
+/* Not now: YOUR HOUSE stays off (it was never turned on before the answer) */
+static void gevrHouseDecline(const char *how)
+{
+    if (netIsActive() && gevrNetConfigGet(CFG_HORDE_HOUSE)) gevrNetConfigSet(CFG_HORDE_HOUSE, 0);
+    VrHordeHouse = 0;
+    vrSettingsSave();
+    vr_log("house: the safety warning %s; Your House off", how);
+}
+
+/* In a session (the Horde lobby, gevrTitleNoticesTick being the title's alone): the panel
+ * opened for the warning and closed without an answer (Resume, B, Menu) is its Not now.
+ * Left asked, the online pause showed the warning in place of itself every time it opened
+ * (review, 2026-12-10). */
+static void gevrHouseNoticeTick()
+{
+    if (!s_noticeOpened || gevrPanelIsOpen()) return;
+    s_noticeOpened = false;
+    if (!(s_notices & GEVR_NOTICE_HOUSE)) return;
+    s_notices &= ~GEVR_NOTICE_HOUSE;
+    gevrHouseDecline("closed unanswered");
+}
 
 /* Options' Send debug log */
 static void gevrDebugLogAsk() { s_noticeCrash = false; gevrNoticeRaise(GEVR_NOTICE_REPORT); }
@@ -4842,10 +4872,7 @@ extern "C" int gevrTitleNoticeDraw(void)
             s_houseButtonsLogged = true;
         }
         if (notNow) {
-            if (netIsActive() && gevrNetConfigGet(CFG_HORDE_HOUSE)) gevrNetConfigSet(CFG_HORDE_HOUSE, 0);
-            VrHordeHouse = 0;
-            vrSettingsSave();
-            vr_log("house: the safety warning declined; Your House off");
+            gevrHouseDecline("declined");
             done = true;
         }
     } else {

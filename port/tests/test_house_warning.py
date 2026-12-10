@@ -40,6 +40,9 @@ def click(folder, x, y):
     (Path(folder) / 'gevr_script.txt').write_bytes(f'500 point {x} {y}\n900 point {x + 2} {y + 2}\n1400 click 80\n'.encode())
 
 
+RESUME = (130, 885)   # the panel's own Resume, bottom left (test_house_horde.py's)
+
+
 def toggles(folder):
     return len(re.findall(r'nethook: your house (on|off)', logs(folder)))
 
@@ -55,8 +58,9 @@ def toggle(game, folder):
 
 def run(build, rom, folder, warned, answer, saved_on=0):
     """hosts Horde, turns YOUR HOUSE on (and off and on again); answer 'yes', 'no', 'quit' (the
-    game closed at the prompt), None (it is not asked) or 'none' (no toggling at all): the log
-    and the ini the game saved"""
+    game closed at the prompt), 'resume' (the panel closed by its Resume, unanswered, then YOUR
+    HOUSE turned on again), None (it is not asked) or 'none' (no toggling at all): the log and
+    the ini the game saved"""
     cmd, env, flags = prepare(build, rom, folder, '0 axis leftx 0 1\n240000 quit\n', {'gevr_net.txt': 'host horde\n'})
     (Path(folder) / 'goldeneye-vr.ini').write_text(
         f'[VR]\nFrameRate=60\nHordeStage=34\nHordeHouse={saved_on}\nHouseWarned={warned}\n')
@@ -85,6 +89,13 @@ def run(build, rom, folder, warned, answer, saved_on=0):
                 if buttons and answer == 'quit':
                     time.sleep(1)
                     game.kill()   # gone at the prompt, unanswered
+                elif buttons and answer == 'resume':
+                    click(folder, *RESUME)
+                    wait_for(game, folder, r'house: the safety warning (accepted|declined|closed unanswered)', 20)
+                    time.sleep(2)
+                    toggle(game, folder)   # asked again: the first was never answered
+                    wait_for(game, folder, r"(?s)notice: your house's safety warning.*notice: your house's safety warning", 20)
+                    time.sleep(2)
                 elif buttons:
                     x, y = (int(buttons.group(1)), int(buttons.group(2))) if answer == 'yes' else \
                            (int(buttons.group(3)), int(buttons.group(4)))
@@ -133,6 +144,18 @@ def main():
     check('Not now leaves YOUR HOUSE off', 'house: the safety warning declined; Your House off' in log
           and re.search(r'^HordeHouse=0', ini, re.M) is not None)
     check('not saved as read', re.search(r'^HouseWarned=0', ini, re.M) is not None)
+
+    # closed by the panel's Resume (or B, or Menu) in the Horde lobby, unanswered: Not now. Left
+    # asked, the online pause showed the warning in place of itself every time it opened
+    # (review, 2026-12-10); asked again on the next YOUR HOUSE
+    log, ini = run(build, rom, temp / 'resume', 0, 'resume')
+    check('closed unanswered by Resume: Not now, YOUR HOUSE off',
+          'house: the safety warning closed unanswered; Your House off' in log
+          and 'nethook: your house on' not in log and re.search(r'^HordeHouse=0', ini, re.M) is not None)
+    check('closed unanswered: not saved as read, asked again on the next YOUR HOUSE',
+          re.search(r'^HouseWarned=0', ini, re.M) is not None
+          and log.count("notice: your house's safety warning") == 2
+          and log.count("house: the safety warning's buttons at") == 2)
 
     # gone at the prompt: nothing saved on, so the next Horde is not in the house
     log, ini = run(build, rom, temp / 'quit', 0, 'quit')
