@@ -26,6 +26,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <SDL.h>
 #include "gevr_companion.h"
 
@@ -77,6 +78,7 @@ typedef int comp_socket;
 #endif
 #if defined(__APPLE__) && !defined(GEVR_COMPANION_TEST_RELAY_PORT)
 #include <dns_sd.h>
+#include <poll.h>
 #endif
 
 /* test_companion.py's own ports on 127.0.0.1, never a real phone's */
@@ -174,8 +176,10 @@ static int s_lastCommandSeq = -1;
 static char s_status[96];
 /* the game's thread */
 static Uint32 s_lastGather;
-static uint16_t s_seq;
-static int s_platformHasWatch;      /* the platform took the last packet */
+/* both threads: the game's packets and the LAN thread's (its standby state, the music's
+ * parts) take a number and post to the platform; atomic, so no number is given twice */
+static _Atomic uint16_t s_seq;
+static _Atomic int s_platformHasWatch;      /* the platform took the last packet */
 /* an item's 3D model in parts (GEVR_COMP_MODEL): the newest, for the LAN thread, under s_lock */
 #define COMP_MODEL_PARTS (GEVR_COMP_MODEL_MAX / GEVR_COMP_MODEL_PART)
 static GevrCompanionModel s_modelOut[COMP_MODEL_PARTS];
@@ -1191,13 +1195,12 @@ static void DNSSD_API compBrowsed(DNSServiceRef ref, DNSServiceFlags flags, uint
     /* the answer comes within a second or two on a LAN */
     for (int i = 0; i < 30 && f->found == 1; i++)
     {
-        int fd = DNSServiceRefSockFD(resolve);
-        fd_set rd;
-        struct timeval tv = { 0, 100000 };
+        /* poll, not select: an fd past FD_SETSIZE (or -1) would be written past an fd_set */
+        struct pollfd p = { DNSServiceRefSockFD(resolve), POLLIN, 0 };
 
-        FD_ZERO(&rd);
-        FD_SET(fd, &rd);
-        if (select(fd + 1, &rd, NULL, NULL, &tv) > 0)
+        if (p.fd < 0)
+            break;
+        if (poll(&p, 1, 100) > 0)
             DNSServiceProcessResult(resolve);
     }
     DNSServiceRefDeallocate(resolve);
@@ -1220,13 +1223,11 @@ static int compDiscover(comp_socket s, struct sockaddr_in *to)
         return 0;
     for (int i = 0; i < 20 && f.found != 2; i++)
     {
-        int fd = DNSServiceRefSockFD(browse);
-        fd_set rd;
-        struct timeval tv = { 0, 100000 };
+        struct pollfd p = { DNSServiceRefSockFD(browse), POLLIN, 0 };
 
-        FD_ZERO(&rd);
-        FD_SET(fd, &rd);
-        if (select(fd + 1, &rd, NULL, NULL, &tv) > 0)
+        if (p.fd < 0)
+            break;
+        if (poll(&p, 1, 100) > 0)
             DNSServiceProcessResult(browse);
     }
     DNSServiceRefDeallocate(browse);
@@ -1590,10 +1591,11 @@ static int compWorker(void *arg)
                 from.sin_addr.s_addr == relay.sin_addr.s_addr)
             {
                 char text[64];
+                const unsigned char *ip = (const unsigned char *)&from.sin_addr;   /* not inet_ntoa's shared buffer */
 
                 relayHeardAt = now;
                 gevrCompanionFromWatch(buf, n);
-                snprintf(text, sizeof(text), "iPhone at %s", inet_ntoa(from.sin_addr));
+                snprintf(text, sizeof(text), "iPhone at %u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
                 compSetStatus(text);
             }
         }
