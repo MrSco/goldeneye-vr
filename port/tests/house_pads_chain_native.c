@@ -1,9 +1,9 @@
-/* port/src/gevr_house_pads.c padsChain: a way along the tiles that stops part way leaves the pads
- * as they were (review 2026-12-10, finding 2). gevrHousePadsBuild sizes group[] for the pads
- * before a chain's; a chain that pushed a pad on its way and then failed kept it, so the next
- * try read group[] past its end and the next round's padsGroups wrote past it. A house comes
- * from a scan or from the host (NET_MSG_HOUSE): any shape of its floor must fail cleanly.
- * The static function is reached by including the file. */
+/* port/src/gevr_house_pads.c padsJoinTry: group[] grows for every pad a chain puts in, joined
+ * or not (review 2026-12-10, finding 2). gevrHousePadsBuild sized group[] for the pads before a
+ * chain's and grew it only after a join; a chain that put a pad in on its way and then stopped
+ * kept it, so the next try read group[] past its end and the next round's padsGroups wrote past
+ * it. A house comes from a scan or from the host (NET_MSG_HOUSE): any shape of its floor must
+ * fail cleanly. The static functions are reached by including the file. */
 #include "../src/gevr_house_pads.c"
 
 #include <stdio.h>
@@ -46,15 +46,19 @@ static GevrHousePad padIn(const GevrHouseTiles *t, int i)
 /*
  * Four triangles in a row, T0 - T1 - T2 - T3, one floor. T1 and T2 share a 10 cm edge and lean
  * away from each other: the straight line between their middles leaves T1 by a wall. The start
- * pad (T0) reaches T1's middle but not T2's, so the chain puts a pad in T1; from there T2's
- * middle is out of reach too, and the way stops (0). The target pad is in T3.
+ * pad (T0) reaches T1's middle but not T2's, so a chain puts a pad in T1; from there T2's
+ * middle is out of reach too, and the way stops (0). The target pad is in T3. Two tries, both
+ * from the start pad: each puts a pad in, and group[] has an entry for every pad after each.
  */
 static void chainStops(void)
 {
     GevrHouseTiles floor;
     GevrHousePads p;
     PadsEdges all = { NULL, 0, 0 };
-    int cap = 2, group[2] = { 0, 1 }, r;
+    const int near[2] = { 0, 0 };
+    int cap = 2, *group = (int *)calloc(2, sizeof(int)), groupN = 2, r;
+    group[0] = 0;
+    group[1] = 1;
     memset(&floor, 0, sizeof(floor));
     floor.count = floor.capacity = 4;
     floor.tris = (GevrHouseTri *)calloc(4, sizeof(GevrHouseTri));
@@ -76,19 +80,26 @@ static void chainStops(void)
         CHECK(!padsCrossLine(&floor, 1, &p.pads[0], &m2, PADS_CHAIN_BODY));
         CHECK(!padsCrossLine(&floor, 1, &m1, &m2, PADS_CHAIN_BODY));
     }
-    r = padsChain(&p, &cap, &floor, 1, 0, group, 1, &all);
+    r = padsJoinTry(&p, &cap, &floor, 1, near, 2, &group, &groupN, 0, 1, &all);
     CHECK(r == 0);
-    /* nothing of the failed way stays: group[] covers every pad, no link names a pad past it */
-    CHECK(p.count == 2);
-    CHECK(all.count == 0);
-    if (r != 0 || p.count != 2 || all.count != 0)
-        fprintf(stderr, "  padsChain gave %d with %d pads and %d links (2 and 0 before it)\n", r, p.count, all.count);
+    CHECK(p.count == 4);   /* a pad in T1 from each try */
+    /* group[] covers every pad, the chains' in the start's group */
+    CHECK(groupN == p.count);
+    if (groupN != p.count) {
+        fprintf(stderr, "  %d pads, group[] has %d\n", p.count, groupN);
+    } else {
+        CHECK(group[2] == 0 && group[3] == 0);
+        /* and the next round's padsGroups writes it whole */
+        padsGroups(&p, &all, group);
+        CHECK(group[2] == group[0] && group[3] == group[0] && group[1] != group[0]);
+    }
+    free(group);
     free(all.e);
     gevrHousePadsFree(&p);
     gevrHouseTilesFree(&floor);
 }
 
-/* the same row with the target in T1: joined straight, one link, no pad added */
+/* the first two with the target in T1: joined straight, one link, no pad added */
 static void chainJoins(void)
 {
     GevrHouseTiles floor;
@@ -120,6 +131,6 @@ int main(void)
         fprintf(stderr, "house_pads_chain_native: %d failed\n", s_failed);
         return 1;
     }
-    printf("house_pads_chain_native: a way along the tiles that stops leaves the pads as they were\n");
+    printf("house_pads_chain_native: group[] has every pad a way along the tiles puts in\n");
     return 0;
 }

@@ -422,15 +422,13 @@ static GevrHousePad padsAtTri(const GevrHouseTiles *floors, int f, int tri)
  * fewest triangles, across the floors' joins, not through a doorway's stub), pads on it where
  * a straight link stops reaching (each link checked across the floors' tiles, its middle
  * line: the joined tiles of a flight can be a cell wide). 1 joined, 0 not, -1 out of memory.
- * Not joined, the pads and links it put in on the way go again: group[] has only the pads
- * before them (review 2026-12-10: the next try read past it, and the next round's
- * padsGroups wrote past it). */
+ * Joined or not, the pads it put in on the way stay (linked to `from`'s group): the caller's
+ * group[] grows for them (padsJoinTry). */
 static int padsChain(GevrHousePads *p, int *cap, const GevrHouseTiles *floors, int floorCount, int from,
                      const int *group, int want, PadsEdges *all)
 {
     int base[GEVR_HOUSE_MAX_ROOMS + 1], total = 0, f, i, head = 0, tail = 0, found = -1, target = -1, len = 0;
     int *parent, *queue, *padAt, *path, cur, ok = 0, k, last;
-    const int padsWere = p->count, edgesWere = all->count;
     for (f = 0; f < floorCount; f++) { base[f] = total; total += floors[f].count; }
     base[floorCount] = total;
     if (from < 0 || p->pads[from].tri < 0 || total == 0) return 0;
@@ -501,8 +499,30 @@ static int padsChain(GevrHousePads *p, int *cap, const GevrHouseTiles *floors, i
         }
     }
     free(parent); free(queue); free(padAt); free(path);
-    if (ok == 0) { p->count = padsWere; all->count = edgesWere; }
     return ok;
+}
+
+/* Group g joined to group `main` along the tiles: padsChain from each of its n pads near[] in
+ * turn until one joins. A chain puts pads in on its way even when it does not join; *group
+ * (*groupN entries) grows for them, each in g (they are linked to it), before the next try reads
+ * it and the next round's padsGroups writes it (review 2026-12-10: it grew only after a join, so
+ * a failed chain's pads were read and written past its end). padsChain's result, -1 out of
+ * memory. */
+static int padsJoinTry(GevrHousePads *p, int *cap, const GevrHouseTiles *floors, int floorCount, const int *near,
+                       int n, int **group, int *groupN, int g, int main, PadsEdges *all)
+{
+    int r = 0, tries, i;
+    for (tries = 0; tries < n && r == 0; tries++) {
+        r = padsChain(p, cap, floors, floorCount, near[tries], *group, main, all);
+        if (r >= 0 && p->count > *groupN) {
+            int *more = (int *)realloc(*group, sizeof(int) * (size_t)(p->count + 1));
+            if (!more) return -1;
+            *group = more;
+            for (i = *groupN; i < p->count; i++) more[i] = g;
+            *groupN = p->count;
+        }
+    }
+    return r;
 }
 
 static int padsFloor(GevrHousePads *p, int *cap, const GevrHouse *h, const GevrHouseTiles *t,
@@ -728,13 +748,13 @@ int gevrHousePadsBuild(GevrHousePads *p, const GevrHouse *h, const GevrHouseTile
     /* every group of pads the tiles reach from the biggest one: joined to it along them
      * (padsChain), from its PADS_CHAIN_TRIES pads nearest the biggest group's in turn */
     {
-        int *group = (int *)malloc(sizeof(int) * (size_t)(p->count + 1));
+        int *group = (int *)malloc(sizeof(int) * (size_t)(p->count + 1)), groupN = p->count;
         unsigned char *failed = (unsigned char *)calloc((size_t)p->count + 1, 1);
         const int own = p->count;   /* the floors' own pads: padsChain's go after them */
         int round, r = 0;
         if (!group || !failed) { free(group); free(failed); free(all.e); gevrHousePadsFree(p); return -1; }
         for (round = 0; round < PADS_JOIN_ROUNDS && r >= 0; round++) {
-            int main = -1, mainN = 0, g = -1, gN = 0, near[PADS_CHAIN_TRIES], n = 0, m, tries;
+            int main = -1, mainN = 0, g = -1, gN = 0, near[PADS_CHAIN_TRIES], n = 0, m;
             float nearD[PADS_CHAIN_TRIES];
             padsGroups(p, &all, group);
             for (i = 0; i < own; i++) {
@@ -764,16 +784,10 @@ int gevrHousePadsBuild(GevrHousePads *p, const GevrHouse *h, const GevrHouseTile
                 near[m] = i;
                 nearD[m] = d;
             }
-            for (r = 0, tries = 0; tries < n && r == 0; tries++)
-                r = padsChain(p, &cap, floors, floorCount, near[tries], group, main, &all);
+            r = padsJoinTry(p, &cap, floors, floorCount, near, n, &group, &groupN, g, main, &all);
             if (r == 0) {
                 for (i = 0; i < own; i++) if (group[i] == g) failed[i] = 1;
                 failed[g] = 1;
-            }
-            if (r > 0) {   /* group[] is sized for the pads before the chain's: grown */
-                int *more = (int *)realloc(group, sizeof(int) * (size_t)(p->count + 1));
-                if (!more) { r = -1; break; }
-                group = more;
             }
         }
         free(group);
