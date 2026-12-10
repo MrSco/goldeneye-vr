@@ -120,6 +120,10 @@ def main():
           f'exit {code}; ' + ' | '.join(l for l in text.splitlines() if 'list,' in l))
     check("b. they read in the row's own order, from its first", opened is not None and opened.group(1) == SKILLS[0],
           opened.group(0) if opened else '')
+    # its rows as the page draws them (gevr_online.c onlineListLogRows): each name once, the one it had marked
+    shows = re.findall(r'folder: list shows ([^\r\n]+)', text)
+    want_rows = ', '.join(s + (' (current)' if opened and s == opened.group(2) else '') for s in SKILLS)
+    check('b. the page shows them so, the current marked', shows[:1] == [want_rows], f'{shows[:1]}, {want_rows} wanted')
     chosen = sorted(set(re.findall(r'folder: Bot Skill is (\w+)', text)))
     want = SKILLS[(SKILLS.index(opened.group(2)) + 1) % 6] if opened and opened.group(2) in SKILLS else None
     check('b. down and A choose the next after the one it had', chosen == [want], f'{chosen}, {want} wanted')

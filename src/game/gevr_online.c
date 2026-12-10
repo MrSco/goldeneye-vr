@@ -539,6 +539,27 @@ static s32 onlineListCurrent(void)
     return netHostValue(field);
 }
 
+/* the list's first page as its rows read (test_folder_choices: what a player sees) */
+static void onlineListLogRows(void)
+{
+    OnlineRow rows[ONLINE_ROWS];
+    const char *start = NULL;
+    char info[96];
+    char line[512];
+    const s32 n = onlineRows(ONLINE_CHOICES, rows, &start, info, sizeof(info));
+    s32 len = 0;
+    s32 i;
+
+    line[0] = '\0';
+    for (i = 0; i < n && len < (s32)sizeof(line) - 1; i++)
+    {
+        if (rows[i].id < ROW_CHOICE) continue;
+        len += snprintf(line + len, sizeof(line) - len, "%s%s%s", len > 0 ? ", " : "", rows[i].label,
+                        rows[i].value[0] ? " (current)" : "");
+    }
+    vr_log("folder: list shows %s", line);
+}
+
 static void onlineListOpen(s32 row)
 {
     const s32 field = onlineListField(row);
@@ -574,6 +595,7 @@ static void onlineListOpen(s32 row)
         break;
     }
     vr_log("folder: %s list, %d choices", onlineListTitle(), (int)s_listCount);
+    onlineListLogRows();
 }
 
 /* the value the row reads on sheet now (its value, else its label: Player 1's seat), stepped
@@ -726,6 +748,7 @@ static s32 onlineListOpenRow(const OnlineRow *r)
     s_page[ONLINE_CHOICES] = i / ONLINE_PAGE;
     s_cursor[ONLINE_CHOICES] = i % ONLINE_PAGE;
     vr_log("folder: %s list, %d choices from %s, on %s", s_listLabel, (int)count, s_listNames[0], s_listNames[i]);
+    onlineListLogRows();
     return 1;
 }
 
@@ -1211,7 +1234,13 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             s32 end;
 
             for (i = onlinePage(sheet, s_listCount, n, &end); i < end && n < ONLINE_ROWS - 1; i++)
-                add(rows, &n, ROW_CHOICE + i, onlineListName(s_listVals[i]), s_listVals[i] == now ? "Current" : "", 0, 0);
+            {
+                /* a list read off its row or a settings row's is named in its own order: entry i,
+                 * the current one's place (a stepped one's values are steps) */
+                const s32 key = s_listStepped || s_listSetting >= 0 ? i : s_listVals[i];
+
+                add(rows, &n, ROW_CHOICE + i, onlineListName(key), key == now ? "Current" : "", 0, 0);
+            }
             onlineMoreRow(rows, &n, sheet);
             snprintf(info, infosize, "%s", gevrHint("{A}: Choose  {B}: Back"));
             break;
