@@ -29,7 +29,9 @@ hook: "watch", then "play"), first while up, then after fatal hits (the gevr_che
   f. the run goes on (not every player down) and both copies ran to the end;
   j. then A, the last one fighting, watches too: nobody is left fighting the wave, so the run is
      lost and the defeat's window opens (owner 2026-12-09: the Quest host watched alone mid-wave
-     and the wave ran on with nobody in it; the owner's pick, "Nobody fighting = run lost").
+     and the wave ran on with nobody in it; the owner's pick, "Nobody fighting = run lost"); a top
+     line from play up as it goes to watch is cleared then, not left frozen over its Diorama by the
+     defeat's stopped clock (owner 2026-12-10: "ghost left over ammo collected message").
 
 The release at the wave's end is test_multiplayer's test_horde_switches_at_once.
 
@@ -242,12 +244,28 @@ def main():
             check('f. the run goes on', 'every player is down' not in hlog)
             # 5. the last one fighting watches too: nobody fights the wave, the run is lost
             check('j. nobody lost the run before', 'nobody is left fighting the wave' not in hlog)
+            # a top line from play up as it goes to watch (the owner's 2026-12-10 Diorama: "ghost
+            # left over ammo collected message", frozen there by the defeat's stopped clock): the
+            # watch's start clears it (bondview2.c gevrHudMessagesClear)
+            cleared = host.log().count('hud: the watch begins')
+            cheat = host.folder / 'gevr_cheat.txt'
+            cheat.write_bytes(b'toptext2\n')
+            wait(lambda: host.has('cheathook: top text'), 10, both)
+
+            def fed():   # a top line is up about a second: another each time the last one is read
+                if not cheat.exists():
+                    cheat.write_bytes(b'toptext2\n')
+                return host.log().count('hud: the watch begins') > cleared
             host.net('watch')
+            wait(fed, 20, both)
             check("j. the last player fighting watches, mid-wave", bool(wait(lambda: host.log().count(
                 'watches the run from now (slot 0, mid-wave)') >= 1, 20, both)))
             check('j. nobody is left fighting: the run is lost',
                   bool(wait(lambda: host.has('coop: nobody is left fighting the wave: the run is lost'), 10, both)))
             check("j. the defeat's window opens", bool(wait(lambda: "horde: defeat: slot 0's pause window opens" in host.hooks(), 15, both)))
+            gone = re.findall(r'hud: the watch begins: the messages from play cleared \(top "([^"]*)"\)', host.log())
+            check("j. the top line from play is cleared as the watch begins, not left over the Diorama",
+                  len(gone) > cleared and gone[-1] != '', gone[-1] if gone else 'no clear logged')
         check('f. both copies ran to the end', host.alive() and player.alive())
     finally:
         for c in both:

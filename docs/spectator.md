@@ -222,6 +222,13 @@ show a pad's binds in its own names too.
   they showed six and covered the toast under it. The clean HUD (Y) leaves only the
   name pointed at. The game's own name tags (`gevrDrawNameTags`) are off at a
   spectator's Diorama: up close they doubled the spectator's labels.
+- **Messages from play** (owner, 2026-12-10: "the diorama hud has ghost left over ammo
+  collected message in it"): the HUD's message timers run on the game's clock, which stops
+  in a Horde defeat or a lone host's pause, so a pickup line stood over the Diorama for
+  good. Every watch's start (a spectator's arrival, WATCH NOW, out of the round) clears the
+  top line and the local players' bottom lines (`bondview2.c gevrHudMessagesClear`, logged
+  "hud: the watch begins"). Split screen still shares one top line between its seats, as
+  the cartridge does.
 - **Health and armour** (owner, 2026-12-09: "why can't we see the health of players in
   spectator diorama views? seems like an important stat about their status (armor
   too)"): every name label, scoreboard row and the card draw a health bar (green, red
@@ -254,7 +261,8 @@ show a pad's binds in its own names too.
   stand-ins: starts at the Diorama on every screen; a click follows, a second goes
   into the eyes; one right click is one step (its release used to step again);
   GoldenEye's handedness and picking; prompts by device; the arena's floor; a
-  headset's grab to the face, and both grips take no figure.
+  headset's grab to the face, and both grips take no figure; the play messages cleared at
+  every watch's start.
 - `port/tests/test_multiplayer.py` (`test_core_watcher_joins`): a spectator's READY
   plays the next round with room or a bot's place, keeps watching without;
   `test_core_player_watches`: a player's WATCH NEXT ROUND makes a spectator at the
@@ -266,6 +274,8 @@ show a pad's binds in its own names too.
   same address).
 - `port/tests/test_mixed_reality.py`: a spectator's Diorama on any screen (the
   virtual head looks at the table from above, nearer is nearer, pan_to, back off).
+- `port/tests/test_horde_watch_now.py` (step j, two hidden PC copies): a top line up as
+  the last fighter goes to watch is cleared then.
 - `port/tests/test_mp_options_rows.py`: the Multiplayer Options folder's Watch Next
   Round row, the host's seat included (#396).
 - `tools/gevr_spectate_playtest.py --host-watches` (two hidden PC copies, played): the

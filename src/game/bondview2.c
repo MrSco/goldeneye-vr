@@ -27006,6 +27006,40 @@ void gevrHudTopReplace(const char *mess, const char *prefix)
     }
     hudmsgTopShow((char *)mess);
 }
+
+/*
+ * A watch begins (gevr_spectator.c gevrSpecFrame, every way in: a spectator's arrival,
+ * WATCH NOW, out of the round): the messages left from play go. Their timers run on the
+ * game's clock, which stops in a Horde defeat and while a lone host's pause is open
+ * (mpmenu.c checkGamePaused), so a pickup line from play stood over the Diorama for good
+ * (owner, 2026-12-10, a Quest host who watched alone: "the diorama hud has ghost left
+ * over ammo collected message in it"). The top line is shared by the machine's seats;
+ * the bottom one is each local player's own.
+ */
+void gevrHudMessagesClear(void)
+{
+    extern int gevrNetSlotIsLocalHuman(int slot);
+    char was[BONDVIEW_HUD_MSG_TOP_BUFFER_LENGTH] = "";
+    s32 slot;
+
+    if (display_upper_text_window > 0)   /* up, or queued to come up */
+    {
+        snprintf(was, sizeof(was), "%s", stringbuffer_top[upper_text_buffer_index]);
+        for (char *c = was; *c; c++) if (*c == '\n') *c = ' ';
+    }
+    upper_text_window_timer = -1;
+    display_upper_text_window = 0;
+    stringbuffer_top[0][0] = stringbuffer_top[1][0] = '\0';
+    for (slot = 0; slot < MAX_PLAYER_COUNT; slot++)
+    {
+        if (g_playerPointers[slot] != NULL && (!netIsActive() || gevrNetSlotIsLocalHuman(slot)))
+        {
+            g_playerPointers[slot]->bondmesscnt = -1;
+        }
+    }
+    display_statusbar = 0;   /* solo's queue of bottom lines */
+    sysLogPrintf(LOG_NOTE, "hud: the watch begins: the messages from play cleared (top \"%s\")", was);
+}
 #endif
 
 /**

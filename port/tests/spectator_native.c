@@ -194,6 +194,9 @@ int vr_mr_head_play(float out[3]) { memcpy(out, s_head, sizeof(s_head)); return 
 int vr_mr_diorama_active(void) { return s_mrStereo == 1 || s_mrFlat == 1; }
 int trigger_haptic_vibration_c(int h, float a, float d) { (void)h; (void)a; (void)d; return 0; }
 void gevrNotifyModeChange(const char *t) { (void)t; }
+/* the HUD's messages from play cleared (bondview2.c): once as each watch begins */
+static int s_hudCleared;
+void gevrHudMessagesClear(void) { s_hudCleared++; }
 
 #define SPEC(ck) (1u << ((ck) - CK_SPEC_SELECT))
 
@@ -213,6 +216,12 @@ int main(void) {
     CHECK(s_mrFlat == 1 && s_mrStereo == 0, "a flat screen's Diorama, not a headset's");
     CHECK(gevrSpecWantsPointer(), "the mouse stays a pointer for picking players");
     CHECK(s_session == 1 && s_sessionStarts == 1, "a watch has its own table size from its first frame");
+    /* owner, 2026-12-10: "ghost left over ammo collected message" over the Diorama: the
+     * messages from play go as the watch begins, and only then (what the watch posts stays) */
+    CHECK(s_hudCleared == 1, "the HUD's messages from play are cleared as the watch begins");
+    frame();
+    frame();
+    CHECK(s_hudCleared == 1, "and not again while it goes on");
 
     /* 2. GoldenEye's handedness: look down -Y from above, up the screen = +Z */
     {
@@ -632,6 +641,9 @@ int main(void) {
         gevrSpecWaitingKeys(keys, sizeof(keys));
         CHECK(strstr(keys, "NEXT") && strstr(keys, "KEY"), "its label names its own keys");
         s_permanent = 1;
+        const int cleared = s_hudCleared;
+        frame();
+        CHECK(gevrSpecActive() && s_hudCleared == cleared + 1, "a new watch clears the messages from play again");
     }
 
     if (fails) { printf("%d failed\n", fails); return 1; }

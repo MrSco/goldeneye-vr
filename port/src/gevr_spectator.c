@@ -59,6 +59,7 @@ extern int gevrHouseRoundFloorsWorld(float *y, int max);                        
 extern int gevrSpecLocalReady(void);                                                 /* bondview2.c */
 extern void gevrPausePlayerStats(int slot, int *points, int *kills, int *losses);    /* mpmenu.c */
 extern int gevrPauseMatchClock(char *text, unsigned size);                           /* mpmenu.c */
+extern void gevrHudMessagesClear(void);   /* bondview2.c: the HUD's messages left from play */
 extern int netLocalSeatOfSlot(int slot);
 /* the Diorama (vr_mr.cpp) */
 extern void vr_mr_spectator_diorama(int stereo, int flat);
@@ -1078,6 +1079,10 @@ void gevrSpecFrame(void) {
         s_floorCount = 0;
         s_floorsStage = -1;
         s_rightConsumed = 0;
+        /* the HUD's messages from play go with it: a pickup line stood over the Diorama for
+         * good once a Horde defeat stopped the game's clock (owner, 2026-12-10: "ghost left
+         * over ammo collected message"); what the watch posts from now on stays */
+        gevrHudMessagesClear();
         specLogVitals(1);
         vr_mr_spectator_session(1);   /* its own table size, roofs and placement */
         const char *out = gevrSlotOutText();
