@@ -1240,12 +1240,14 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             snprintf(text, sizeof(text), "%d%s", (int)bots, netScenarioFixedTeams(scenario) ? " (the teams' size)" : "");
             add(rows, &n, ROW_PRACTICE + CFG_BOT_COUNT, "Bots:", text, 0, 0);
             add(rows, &n, ROW_PRACTICE + CFG_BOT_DIFFICULTY, "Bot Skill:", netBotDifficultyName(netPracticeValue(CFG_BOT_DIFFICULTY)), 0, 0);
+            /* dimmed where netPracticeStep refuses them, as Host Options: a scenario's own weapons, YOLT's length */
             add(rows, &n, ROW_PRACTICE + CFG_WEAPON_SET, "Weapons:", scenario == NET_SCENARIO_GUN_GAME ? "The ladder"
                 : scenario == NET_SCENARIO_ODDJOB_HATS ? "Oddjob's hats"
-                : netWeaponSetName(netPracticeValue(CFG_WEAPON_SET)), 0, 0);
+                : netWeaponSetName(netPracticeValue(CFG_WEAPON_SET)), netScenarioWeaponSet(scenario) >= 0, 0);
             if (netScenarioWeaponSet(scenario) < 0 && netPracticeValue(CFG_WEAPON_SET) == NET_WEAPON_SET_CUSTOM)
                 add(rows, &n, ROW_PRACTICE_GUNS, "Custom Weapons", NULL, 0, 1);   /* the host's four (J5), shared */
-            add(rows, &n, ROW_PRACTICE + CFG_GAME_LENGTH, "Length:", netGameLengthName(netPracticeValue(CFG_GAME_LENGTH)), 0, 0);
+            add(rows, &n, ROW_PRACTICE + CFG_GAME_LENGTH, "Length:", netGameLengthName(netPracticeValue(CFG_GAME_LENGTH)),
+                scenario == SCENARIO_YOLT, 0);
             add(rows, &n, ROW_PRACTICE + CFG_MUSIC, "Music:", gevrMpMusicName(netPracticeValue(CFG_MUSIC)), 0, 0);
             {
                 s32 on = 0;
