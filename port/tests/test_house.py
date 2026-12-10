@@ -85,6 +85,16 @@ with tempfile.TemporaryDirectory(prefix="gevr-house-") as temp:
                                               "port/src/gevr_house_breach.c", "port/src/gevr_house_cut.c",
                                               "port/tests/house_cut_native.c")], "-lm", "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True, timeout=120)
+    # ...a piece of it never past CUT_MAXV points (review 2026-12-10; the file included for its
+    # static functions)
+    exe = Path(temp) / "house_cut_bounds_native"
+    subprocess.run([cc, *flags, "-Wno-array-bounds", "-Wno-stringop-overflow", "-Wno-restrict", "-I" + str(ROOT / "port/tests"),
+                    *[str(ROOT / s) for s in ("port/src/gevr_house.c", "port/src/gevr_house_nav.c",
+                                              "port/src/gevr_house_tiles.c", "port/src/gevr_stage.c",
+                                              "port/src/gevr_house_stan.c", "port/src/gevr_house_spot.c",
+                                              "port/src/gevr_house_breach.c",
+                                              "port/tests/house_cut_bounds_native.c")], "-lm", "-o", str(exe)], check=True)
+    subprocess.run([str(exe)], check=True, timeout=120)
 
     # As the game links it: GoldenEye's own atan2f (0..2 pi) and table acosf/asinf replace the
     # C library's in libgevr.so, so the recenter's anchor yaw (gevrHouseYawOf) is run with them too

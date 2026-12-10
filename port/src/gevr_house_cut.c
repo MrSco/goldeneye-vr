@@ -236,8 +236,10 @@ static CutPt polyCross(const CutSrc *s, const CutPoly *in, int k, int axis, int 
     return r;
 }
 
+/* past CUT_MAXV points, n stays CUT_MAXV + 1: too many (the caller refuses it) */
 static void polyAdd(CutPoly *o, CutPt p, int on, int orig)
 {
+    if (o->n > CUT_MAXV) return;
     if (o->n > 0 && o->p[o->n - 1].x == p.x && o->p[o->n - 1].z == p.z) {
         /* the same point again: the edge out of it is the later one */
         o->on[o->n - 1] = (signed char)on;
@@ -266,7 +268,8 @@ static void polyHalf(const CutSrc *s, const CutPoly *in, int axis, int v, int si
         if (ina) polyAdd(out, a, sa == 0 && outb ? ON_LINE : in->on[k], in->orig[k]);
         if (sa * sb < 0) polyAdd(out, polyCross(s, in, k, axis, v), ina ? ON_LINE : in->on[k], in->orig[k]);
     }
-    if (out->n > 1 && out->p[0].x == out->p[out->n - 1].x && out->p[0].z == out->p[out->n - 1].z) out->n--;
+    if (out->n > 1 && out->n <= CUT_MAXV && out->p[0].x == out->p[out->n - 1].x && out->p[0].z == out->p[out->n - 1].z)
+        out->n--;
 }
 
 /* the poly in list l at index at, cut on every grid line of the axis through it; the pieces at
@@ -414,6 +417,36 @@ static int edgeCrossings(const CutGrid *g, CutPt p, CutPt q, CutPt *out, int max
         out[b++] = out[a];
     }
     return b;
+}
+
+/* level tile src[i], not cut, beside a cut one: its points with the cut's put into the edges
+ * they share, into grown. 1 some put in, 0 none, -1 more than a piece holds (CUT_MAXV: review
+ * 2026-12-10, an edge that filled it let the next point be written past it) */
+static int cutGrow(const CutSrc *src, int i, const CutGrid *g, CutPoly *grown)
+{
+    int k, any = 0;
+    grown->n = 0;
+    for (k = 0; k < src[i].n; k++) {
+        CutPt xs[CUT_MAXV];
+        int nx2 = 0, m;
+        const int t = src[i].target[k];
+        if (grown->n >= CUT_MAXV) return -1;
+        grown->p[grown->n] = src[i].p[k];
+        grown->on[grown->n] = ON_EDGE;
+        grown->orig[grown->n] = (signed char)k;
+        grown->n++;
+        if (t >= 0 && src[t].affected) nx2 = edgeCrossings(g, src[i].p[k], src[i].p[(k + 1) % src[i].n], xs, CUT_MAXV);
+        if (nx2 < 0) return -1;
+        for (m = 0; m < nx2; m++) {
+            if (grown->n >= CUT_MAXV) return -1;
+            grown->p[grown->n] = xs[m];
+            grown->on[grown->n] = ON_EDGE;
+            grown->orig[grown->n] = (signed char)k;
+            grown->n++;
+            any = 1;
+        }
+    }
+    return any;
 }
 
 /* ---- links ---- */
@@ -919,27 +952,8 @@ size_t gevrHouseCutBuild(uint8_t *data, size_t size, size_t capacity, const Gevr
         } else {
             /* next to a cut tile: the cut's points into the edges they share */
             CutPoly grown = *p;
-            int any = 0;
-            grown.n = 0;
-            for (k = 0; k < src[i].n; k++) {
-                CutPt xs[CUT_MAXV];
-                int nx2 = 0, m;
-                const int t = src[i].target[k];
-                grown.p[grown.n] = src[i].p[k];
-                grown.on[grown.n] = ON_EDGE;
-                grown.orig[grown.n] = (signed char)k;
-                grown.n++;
-                if (t >= 0 && src[t].affected) nx2 = edgeCrossings(&g, src[i].p[k], src[i].p[(k + 1) % src[i].n], xs, CUT_MAXV);
-                if (nx2 < 0) goto done;
-                for (m = 0; m < nx2; m++) {
-                    if (grown.n >= CUT_MAXV) goto done;
-                    grown.p[grown.n] = xs[m];
-                    grown.on[grown.n] = ON_EDGE;
-                    grown.orig[grown.n] = (signed char)k;
-                    grown.n++;
-                    any = 1;
-                }
-            }
+            const int any = cutGrow(src, i, &g, &grown);
+            if (any < 0) goto done;
             if (any) {
                 /* the triple stays the tile's own points */
                 int tri[3], c;
