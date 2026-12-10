@@ -54,6 +54,9 @@ typedef enum GevrMrBackend {
 #define VR_MR_DIORAMA_RADIUS_MAX  2.50f
 #define VR_MR_DIORAMA_ROOF_MIN    1.80f
 #define VR_MR_DIORAMA_ROOF_MAX   12.00f
+/* the spectator's board, from the table's middle (m, each axis): where a grip may put it (3 m
+ * from a head anywhere in a room) and what a saved one loads as, the one limit for both */
+#define VR_MR_SPECTATOR_BOARD_MAX 8.00f
 
 /* Persisted settings (defined in vr_mr.cpp, stubbed in flat_headset.c) */
 extern int   VrMixedReality;        /* GevrMrMode: 0 Off, 2 Diorama (1, the Window, plays as Off) */

@@ -188,6 +188,15 @@ with tempfile.TemporaryDirectory(prefix="gevr-vr-display-") as temp:
         # the spectator's board where a grip put it (owner, 2026-12-10): kept, and within reach
         subprocess.run([str(exe), "board_write", "1", "0.625", "0.180", "-0.410"], cwd=temp, check=True)
         subprocess.run([str(exe), "board_read",  "1", "0.625", "0.180", "-0.410"], cwd=temp, check=True)
-        ini.write_text("MrSpectatorBoardPlaced=1\nMrSpectatorBoardX=9.0\nMrSpectatorBoardY=0.5\nMrSpectatorBoardZ=-7.5\n", encoding="utf-8")
-        subprocess.run([str(exe), "board_read",  "1", "3.0", "0.5", "-3.0"], cwd=temp, check=True)
+        # a board pulled behind the player, 4 m from the table (code review 2026-12-10: the load
+        # clamped to 3 m, closer than a grip may put it, so it moved after a restart)
+        subprocess.run([str(exe), "board_write", "1", "4.0", "0.5", "-4.0"], cwd=temp, check=True)
+        subprocess.run([str(exe), "board_read",  "1", "4.0", "0.5", "-4.0"], cwd=temp, check=True)
+        ini.write_text("MrSpectatorBoardPlaced=1\nMrSpectatorBoardX=19.0\nMrSpectatorBoardY=0.5\nMrSpectatorBoardZ=-12.5\n", encoding="utf-8")
+        subprocess.run([str(exe), "board_read",  "1", "8.0", "0.5", "-8.0"], cwd=temp, check=True)
+        # the grip's hold keeps it inside the same limit as the load
+        mr = (root / "port/vr/vr_mr.cpp").read_text(encoding="utf-8")
+        hold = mr[mr.index("vr_mr_spectator_board_hold(int hand"):]
+        hold = hold[:hold.index("\n}")]
+        assert "mr_clamp(VrMrSpectatorBoard[i], -VR_MR_SPECTATOR_BOARD_MAX, VR_MR_SPECTATOR_BOARD_MAX)" in hold
         print("PASS: the spectator's board placement persists and clamps")

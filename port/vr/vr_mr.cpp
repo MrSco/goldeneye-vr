@@ -753,6 +753,8 @@ extern "C" int vr_mr_spectator_board_hold(int hand, const float from[3], const f
             for (int i = 0; i < 3; i++) top[i] = s_headPos[i] + d[i] * (want / len);
     }
     mr_board_to_table(top, VrMrSpectatorBoard);
+    for (int i = 0; i < 3; i++)   /* as the ini loads it, so a restart puts it back here */
+        VrMrSpectatorBoard[i] = mr_clamp(VrMrSpectatorBoard[i], -VR_MR_SPECTATOR_BOARD_MAX, VR_MR_SPECTATOR_BOARD_MAX);
     VrMrSpectatorBoardPlaced = 1;
     return 1;
 }

@@ -1437,7 +1437,8 @@ extern "C" void vrSettingsLoad(void)
                 VrMrDioramaRadius = fval;
             }
             else if (strncmp(key, "MrSpectatorBoard", 16) == 0 && key[16] >= 'X' && key[16] <= 'Z' && !key[17])
-                VrMrSpectatorBoard[key[16] - 'X'] = fval < -3.0f ? -3.0f : fval > 3.0f ? 3.0f : fval;   /* within a pointer's reach */
+                VrMrSpectatorBoard[key[16] - 'X'] = fval < -VR_MR_SPECTATOR_BOARD_MAX ? -VR_MR_SPECTATOR_BOARD_MAX
+                    : fval > VR_MR_SPECTATOR_BOARD_MAX ? VR_MR_SPECTATOR_BOARD_MAX : fval;   /* as a grip may put it (vr_mr.cpp) */
             else if (strcmp(key, "MrDioramaRoofHeight") == 0) {
                 if (fval < VR_MR_DIORAMA_ROOF_MIN) fval = VR_MR_DIORAMA_ROOF_MIN;
                 if (fval > VR_MR_DIORAMA_ROOF_MAX) fval = VR_MR_DIORAMA_ROOF_MAX;
