@@ -122,7 +122,8 @@ extern unsigned VrMpFavSets;             /* the favorite weapon sets, a bit each
 enum { ONLINE_MAIN, ONLINE_HOST, ONLINE_LIST, ONLINE_CODE, ONLINE_VOICE, ONLINE_LAN, ONLINE_ADDRESS,
        ONLINE_PICK, ONLINE_COOP, ONLINE_NAMES, ONLINE_HOSTING, ONLINE_PLAYERS, ONLINE_PRACTICE, ONLINE_CHEATS,
        ONLINE_FACE, ONLINE_HEADS, ONLINE_OUTFITS, ONLINE_PHOTO, ONLINE_FAVORITES, ONLINE_FACES, ONLINE_WEAPONS,
-       ONLINE_HOSTCHEATS, ONLINE_BOTS, ONLINE_EDITBOT, ONLINE_CHOICES, ONLINE_LEVELS, ONLINE_JOINAS, ONLINE_JOINING, ONLINE_SHEETS };
+       ONLINE_HOSTCHEATS, ONLINE_BOTS, ONLINE_EDITBOT, ONLINE_CHOICES, ONLINE_LEVELS, ONLINE_JOINAS, ONLINE_JOINING,
+       ONLINE_CHARS, ONLINE_SHEETS };
 enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST, TYPE_FACE };
 #define ONLINE_ROWS 24
 #define ONLINE_ADDRESS_MAX 128   /* a server's address, 127 characters (the launcher's Custom server box) */
@@ -783,6 +784,20 @@ static void onlineFaceSet(s32 sheet, s32 value)
     vr_log("face: player %d's %s is %s", seat + 1, sheet == ONLINE_HEADS ? "head" : "outfit",
            sheet == ONLINE_HEADS ? gevrLookHeadName(value) : gevrLookOutfitName(value));
     vrSettingsSave();
+}
+
+/* the seat's character chosen (FACE's Character row stepped, or its page of portraits):
+ * saved, the look's face told, a guest's seat config handed on for their join */
+static void onlineFaceChr(s32 chr)
+{
+    const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+
+    if (seat == 0) VrMpChr = chr;
+    else VrGuestChr[seat - 1] = chr;
+    gevrFaceLookChanged(seat);
+    vrSettingsSave();
+    vrSyncGuestSeatConfigs();   /* a guest's seat takes it when they join */
+    vr_log("face: player %d's character is %s", seat + 1, netCharacterName(chr));
 }
 
 /* FACE's and the line-up's hint lines: every word they say is here, one function a sheet, so
@@ -1536,18 +1551,8 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
             return 1;
         }
         case ROW_FACE_CHR:
-        {
-            const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
-            const s32 chr = onlineCycle(onlineSeatChr(seat), dir, netCharacterCount());
-
-            if (seat == 0) VrMpChr = chr;
-            else VrGuestChr[seat - 1] = chr;
-            gevrFaceLookChanged(seat);
-            vrSettingsSave();
-            vrSyncGuestSeatConfigs();   /* a guest's seat takes it when they join */
-            vr_log("face: player %d's character is %s", seat + 1, netCharacterName(chr));
+            onlineFaceChr(onlineCycle(onlineSeatChr(onlineHasLocal() ? s_faceSeat : 0), dir, netCharacterCount()));
             return 1;
-        }
         case ROW_FACE_HEAD:
         case ROW_FACE_OUTFIT:
         {
@@ -1705,6 +1710,19 @@ static void onlineChoose(const OnlineRow *r)
         case ROW_PICK_PRACTICE: onlineOpenSheet(ONLINE_PRACTICE); break;
         case ROW_PICK_FACE: onlineOpenSheet(ONLINE_FACE); break;
         case ROW_FACE_SEAT: s_faceSeat = onlineCycle(s_faceSeat, 1, 4); break;
+        case ROW_FACE_CHR:
+        {
+            /* every character at once, as Head and Outfit have theirs (owner, 2026-12-10: "the
+             * character select list should go to a screen like head and outfit does so you can
+             * see all and pick not cycle through list"); left and right still step the row */
+            const s32 seat = onlineHasLocal() ? s_faceSeat : 0;
+
+            frontFolderPortraitsLoad();
+            onlineOpenSheet(ONLINE_CHARS);
+            s_cursor[s_sheet] = onlineSeatChr(seat);
+            vr_log("face: character page, %d characters", netCharacterCount());
+            break;
+        }
         case ROW_FACE_HEAD:
         case ROW_FACE_OUTFIT:
         {
@@ -2153,8 +2171,10 @@ static s32 onlineSeatChr(s32 seat)
     return chr >= 0 && chr < netCharacterCount() ? chr : 0;
 }
 
+/* the portrait pages: Head and Outfit (their first, the player's Custom one), Character */
 static s32 onlineGridCount(void)
 {
+    if (s_sheet == ONLINE_CHARS) return netCharacterCount() < 64 ? netCharacterCount() : 64;
     return 1 + (s_sheet == ONLINE_HEADS ? gevrLookHeadCount() : gevrLookOutfitCount());
 }
 
@@ -2207,7 +2227,8 @@ static s32 onlineGridTick(void)
     if (result > 0)
     {
         frontPanelChosenSound();
-        onlineFaceSet(s_sheet, cursor);
+        if (s_sheet == ONLINE_CHARS) onlineFaceChr(cursor);
+        else onlineFaceSet(s_sheet, cursor);
         return onlineBack();
     }
     return 0;
@@ -2223,6 +2244,12 @@ static Gfx *onlineGridDraw(Gfx *DL)
     char label[48];
     s32 i;
 
+    if (s_sheet == ONLINE_CHARS)
+    {
+        /* netCharacterName's order is mp_chr_setup's: entry i is character i's portrait */
+        for (i = 0; i < count; i++) chrs[i] = (s16)i;
+        return frontFolderGridDraw(DL, "Character", chrs, count, cursor, onlineSeatChr(seat), netCharacterName(cursor));
+    }
     snprintf(label, sizeof(label), "%s", heads ? gevrLookHeadName(cursor) : gevrLookOutfitName(cursor));
     /* the first, the player's Custom one: GoldenEye's "?" until a photo is theirs (6b) */
     chrs[0] = (s16)(heads ? -2 - seat : -1);   /* the Head grid's: the seat's front photo, when set */
@@ -2357,7 +2384,7 @@ static s32 onlineFolderTick(void)
         s_typedHeld = 0;
     }
     if (s_photoPick) onlinePhotoPoll();
-    if (s_sheet == ONLINE_HEADS || s_sheet == ONLINE_OUTFITS) return onlineGridTick();
+    if (s_sheet == ONLINE_HEADS || s_sheet == ONLINE_OUTFITS || s_sheet == ONLINE_CHARS) return onlineGridTick();
     if (s_sheet == ONLINE_LEVELS) return onlineLevelsTick();
     count = onlineRows(s_sheet, rows, &start, info, sizeof(info));
     total = count + (start != NULL);
@@ -2511,7 +2538,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
                                                        "LAN Games", "Join by Address", NULL, "Coop Campaign", "Names",
                                                        "Hosting", "Players", "Practice", "Cheats", "Face", "Head", "Outfit",
                                                        NULL, "Favorites", "Faces", "Weapons", "Cheats", "Bots", "Edit Bot",
-                                                       NULL, NULL, "Play or Watch", "Joining" };   /* CHOICES has its row's */
+                                                       NULL, NULL, "Play or Watch", "Joining", "Character" };   /* CHOICES has its row's */
     char heading[48];
     OnlineRow rows[ONLINE_ROWS];
     FrontOptionRow shown[ONLINE_ROWS];
@@ -2522,7 +2549,7 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
     s32 i;
 
     if (s_open) onlineJoinPage();   /* a join begun since the tick (an invite's) */
-    if (s_sheet == ONLINE_HEADS || s_sheet == ONLINE_OUTFITS) return onlineGridDraw(DL);
+    if (s_sheet == ONLINE_HEADS || s_sheet == ONLINE_OUTFITS || s_sheet == ONLINE_CHARS) return onlineGridDraw(DL);
     if (s_sheet == ONLINE_LEVELS) return onlineLevelsDraw(DL);
     if (s_sheet == ONLINE_FACE)
     {

@@ -769,7 +769,10 @@ and options live in the game's menus. One release at the end.
    - Open Games and LAN Games: Hide Button Reload, and Hide Flat Players for
      VR players; 16 games a page with More. Flat clients list VR-only games
      as Watch only (the old web page did; now every flat client does).
-   - FACE: a Character row for the shown seat (`MpChr`, `Guest2Chr`..).
+   - FACE: a Character row for the shown seat (`MpChr`, `Guest2Chr`..). A on
+     it opens a page of every character's portrait, as Head and Outfit do
+     (owner, 2026-12-10; `gevr_online.c` ONLINE_CHARS, GoldenEye's own "?"
+     for the characters it has no photo of; `test_face_characters.py`).
    - Host delay cap 0 to 80 ms in 5 ms steps, a saved odd value kept
      (`test_host_delay_cap.py`).
    - Host a Game's last row, Favorites: every map, then every weapon set,
