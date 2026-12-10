@@ -66,7 +66,7 @@ void gevrMpFolderOpenHosting(void) { }
 s32 gevrMpFolderTakeHosting(void) { return 0; }
 void gevrOnlineFolderClose(void) { }
 s32 gevrOnlineFolderTick(void) { return GEVR_MPFOLDER_OUT; }
-Gfx *gevrOnlineFolderDraw(Gfx *DL, s32 vx, s32 vy, s32 vw, s32 vh) { return DL; }
+Gfx *gevrOnlineFolderDraw(Gfx *DL) { return DL; }
 /* the file select's line under the folders (vr_menus.cpp): no title on a server */
 const char *gevrTitleInfoLine(void) { return NULL; }
 /* the solo briefing's unranked question (vr_menus.cpp): a server plays no solo missions */
