@@ -2922,7 +2922,9 @@ EXPORT int test_core_bot_personality(void) {
     /* bot 2's own; then All personalities, every bot's own giving way */
     CHECK(netBotPersonalityStep(1,1) && netBotPersonalityStep(1,1) && netBotPersonalityStep(1,1) && VrMpBotPers[1]==1+NET_PERS_SNIPER);
     CHECK(netBotPersonality(2)==NET_PERS_SNIPER && netBotPersonality(1)==NET_PERS_NORMAL && !strcmp(netBotPersonalityOf(1),"Sniper"));
+    CHECK(netBotsPersonalityMixed(3) && !netBotsPersonalityMixed(1));   /* bot 2 its own: All personalities' page says Mixed */
     CHECK(netBotsPersonalityStep(-1) && VrMpBotPersonality==NET_PERS_VENGEFUL && !VrMpBotPers[1]);
+    CHECK(!netBotsPersonalityMixed(3) && !netBotsPersonalitySet(-1) && !netBotsPersonalitySet(NET_PERS_COUNT) && VrMpBotPersonality==NET_PERS_VENGEFUL);
     for(int i=1;i<4;i++) CHECK(netBotPersonality(i)==NET_PERS_VENGEFUL);
     CHECK(!strcmp(netBotsPersonalityName(),"Vengeful") && !strcmp(netBotPersonalityOf(2),"Vengeful"));
     CHECK(netBotPersonalityStep(0,-1) && VrMpBotPers[0]==NET_PERS_COUNT && netBotPersonality(1)==NET_PERS_VENGEFUL);
@@ -2935,6 +2937,7 @@ EXPORT int test_core_bot_personality(void) {
     char name[GEVR_MAX_NAME_LEN];snprintf(name,sizeof(name),"%s",s_lobby_state.slots[1].name);
     CHECK(netBotLookStep(0,1) && VrMpBotLook[0]==100 && s_lobby_state.slots[1].chr_id==0 && !strcmp(s_lobby_state.slots[1].name,name));
     CHECK(!strcmp(netBotLookName(0),netCharacterName(0)));
+    CHECK(netBotsLookMixed(1) && !netBotsLookMixed(0));
     /* back to All looks, then down past it to the last saved face (Blue Face, face 2): worn, named for it */
     CHECK(netBotLookStep(0,-1) && VrMpBotLook[0]==0 && !strcmp(netBotLookName(0),"Any"));
     CHECK(netBotLookStep(0,-1) && VrMpBotLook[0]==3 && netBotFaceOf(1)==2 && !strcmp(s_lobby_state.slots[1].name,"Blue Face"));
@@ -2943,6 +2946,7 @@ EXPORT int test_core_bot_personality(void) {
     CHECK(netHostSetBotCharacter(1,6) && VrMpBotLook[0]==106 && botNameListed(s_lobby_state.slots[1].name));
     /* All looks: every bot's own gives way */
     CHECK(netHostSetBotsFace(0) && !VrMpBotLook[0] && !strcmp(netBotLookName(0),"Red Face"));
+    CHECK(!netBotsLookMixed(3));
     netHostSetBotsFace(-1);
     /* the next bot of a number takes its look: bot 3 a character */
     VrMpBotLook[2]=100+9;

@@ -57,6 +57,8 @@ def build():
     dll.test_spatial_render.argtypes = [C.c_uint,C.POINTER(C.c_float),C.c_uint,C.POINTER(C.c_float),C.c_int,C.POINTER(C.c_float)]
     return dll
 
+UNKEPT_CALLS=[]   # build_core: kept functions' calls into value-returning bodies it empties
+
 def build_core():
     # Leave production types, state, and tested functions intact. Replace only
     # unrelated game/world function bodies: the headless fixture has no renderer.
@@ -83,11 +85,26 @@ def build_core():
                  "netBotFreeCharacter","netBotFaceValid","netBotFaceWanted","netBotWearFace","netBotTakeOffFace","netHostSetBotFace","netBotFaceOf","netHostSetBotsFace","netPhotoOf",
                  "netBotName","netBotOwnLook","netBotPersonality","netBotPersonalityName","netBotsPersonalityName",
                  "netBotsPersonalityStep","netBotEditorCount","netBotSlotOfNumber","netBotLookName","netBotPersonalityOf",
-                 "netBotLookStep","netBotPersonalityStep"})
+                 "netBotLookStep","netBotPersonalityStep","netBotLookSet","netBotsPersonalitySet","netBotsPersonalityMixed","netBotsLookMixed"})
+    keep.update({"netSlotOwnsItself","netSlotReady"})
     keep.update({"netMapShotTime","netResetCombatEpoch","netWriteCombatIdentity","netReadCombatIdentity","netImportCombatIdentity","netSendClockTo","netClockTick","netReceiveClock","netExplosiveWeapon","netAcceptHit","netReceiveHitReport","netBeginLocalShot","netEndLocalShot","netMakeLocalHit","netNextLife","netAcceptRespawn","netSendRespawnEvent","netSendLocalPlayerMove","netLocalIsSpectator","netReceiveDamageEvent","netReceiveRespawn","netCombatClocksReady","netPveLoadGraceOver"})
     keep.update({"netLobbyRule","netTeamPlacesHeld","netBotsAtLatch","netHostStartWaitReason","netInMatchLobby","netLobbyRuleOn","netHostEnterLobby","netHostCanEnterLobby","netHostIdleReset","netLobbyReadyCount","netWarmupClockSeconds"})
     keep.update({"netSlotHandicapIndex","netSetSlotHandicap","netGetSlotHandicap","netRoundHandicapIndex","netSlotHandicapEditable","netLobbySetHandicapSlot","netHostSetSlotHandicap","netSyncRoundHandicaps","netSlotHandicapJoined","netGetActiveSlotTeam"})
     keep.update({"netPeerSlotMask","netPeerOwnsSlot","netPeerAttachSlot","netPeerDetachSlot","netPeerPrimarySlot","netPeerSeenBefore","netSlotSyncIndex","netPeerVoiceSameGroup","netLocalSlotCount","netSlotIsLocalHuman","gevrNetSlotIsLocalHuman","netLocalSeatOfSlot","netSlotOfLocalSeat","netGetSlotOwner","gevrLocalViewCount","gevrLocalViewIndex","netSetLocalDesiredCount","netSetLocalSeatConfig","netTakeLocalGuestNotice","netLobbySetReadySlot","netLobbySetCharacterSlot","netLobbySetLoadoutSlot","netLobbySetTeamSlot","netSetVoteSlot","netRemoveLocalSlotEntry","netLocalGuestStartsSpectating","netHostDropSingleSlot","netSendLocalGuestReply","netRequestAddLocalGuest","netRequestRemoveLocalGuest","netReceiveLocalGuest","netCleanName","netSetJoinerName"})
+    # a kept function that calls one emptied here gets garbage back (3dcff395's netBotsPersonalitySet and
+    # 40341de7's netBotLookSet, new beside the kept step that calls each): every value-returning
+    # function a kept one calls must be kept too (test_core_fixture_keeps_what_kept_functions_call)
+    bodies={}
+    for m in re.finditer(r"^([A-Za-z_][A-Za-z_ \t*]*?)\s+([A-Za-z_]\w*)\([^;]*?\)\s*\{",masked,re.M):
+        start=m.end();depth=1;end=start
+        while depth:
+            if masked[end]=="{":depth+=1
+            elif masked[end]=="}":depth-=1
+            end+=1
+        bodies[m.group(2)]=(m.group(1).split()[-1]!="void",masked[start:end-1])
+    UNKEPT_CALLS[:]=sorted({f"{name} calls {callee}" for name in keep if name in bodies
+                            for callee in re.findall(r"\b([A-Za-z_]\w*)\s*\(",bodies[name][1])
+                            if callee in bodies and callee not in keep and bodies[callee][0]})
     replacements=[]
     for m in re.finditer(r"^[A-Za-z_][A-Za-z_ \t*]*?\s+([A-Za-z_]\w*)\([^;]*?\)\s*\{",masked,re.M):
         if m.group(1) in keep: continue
@@ -435,6 +452,7 @@ class MultiplayerNativeTests(unittest.TestCase):
     def test_bot_character_host_pick(self): self.assertEqual(self.core.test_core_bot_character(),0)
     def test_bot_in_a_saved_face(self): self.assertEqual(self.core.test_core_bot_face(),0)
     def test_bot_personalities_and_editor(self): self.assertEqual(self.core.test_core_bot_personality(),0)
+    def test_core_fixture_keeps_what_kept_functions_call(self): self.assertEqual(UNKEPT_CALLS,[])
     def test_bot_join_and_election(self): self.assertEqual(self.core.test_core_bot_join(),0)
     def test_bot_join_keeps_teams_within_capacity(self): self.assertEqual(self.core.test_core_bot_join_teams(),0)
     def test_bot_owner(self): self.assertEqual(self.core.test_core_bot_owner(),0)
