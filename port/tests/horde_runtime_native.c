@@ -122,6 +122,15 @@ static int shown,live_shown;
 void hudmsgBottomShow(char *text) {(void)text;shown++;}
 static char live_text[128];
 void gevrHudmsgBottomLive(char *text) {snprintf(live_text,sizeof(live_text),"%s",text);live_shown++;}
+/* a station's prompt, drawn over the station (gunfire.c gevrDrawWorldLabel): what and where */
+static char label_text[200];static f32 label_at[3];static int labels;
+f32 getinstsize(Model *m) {return 30.0f*m->scale;}   /* the markers here have no model file: no box */
+struct ModelRoData_BoundingBoxRecord *chrobjGetBboxFromObjectRecord(ObjectRecord *o) {(void)o;assert(0);return NULL;}
+Gfx *gevrDrawWorldLabel(Gfx *gdl,const char *text,const f32 at[3],f32 range,u32 panel,s32 *laid)
+{(void)range;(void)panel;snprintf(label_text,sizeof(label_text),"%s",text);memcpy(label_at,at,sizeof(label_at));labels++;
+ if(laid){laid[0]=(s32)strlen(text);laid[1]=1;}return gdl;}
+int gevrHordePrompt(int slot,char *text,unsigned size,float at[3]);
+Gfx *gevrHordeDrawPrompt(Gfx *gdl);
 /* station markers: uncollectable objects, counted and placed */
 static ObjectRecord markers[128];static PropRecord marker_props[128];static Model marker_models[128];
 static int marker_count, marker_rooms;
@@ -305,11 +314,22 @@ int main(void)
         gevrHordeApplyState(&poor);
         gevrHordeOnUse();
         for(int i=0;i<200;i++){gevrHordeHoldInput(0,0,1,NULL,1);gevrHordeTick(1);
-            assert(!strstr(live_text,"HOLD TO BUY"));}
-        assert(gevrHordeState()->grant_seq[0]==0 && strstr(live_text,"NEED 380 MORE PTS"));
+            char said[200];assert(gevrHordePrompt(0,said,sizeof(said),NULL) && !strstr(said,"HOLD TO BUY"));}
+        /* over the Klobb, not on the bottom line (owner 2026-12-10: "pinned in my view", and cut
+         * off at "NEED"): the whole reason on a line of its own, drawn above the marker */
+        {   char said[200];float at[3];Gfx dl[4];
+            assert(gevrHordeState()->grant_seq[0]==0 && gevrHordePrompt(0,said,sizeof(said),at));
+            assert(strstr(said,"\nNEED 380 MORE PTS") && strstr(said,"WALL BUY: KLOBB\n") && !strstr(live_text,"NEED"));
+            for(char *l=said;l;l=strchr(l,'\n')?strchr(l,'\n')+1:NULL){const char *e=strchr(l,'\n');
+                assert((e?e-l:(long)strlen(l))<=24);}   /* no line long enough to run off a view */
+            const ObjectRecord *klobb=&markers[1];   /* the box's marker first, then the wall buys */
+            assert(at[0]==klobb->prop->pos.x && at[2]==klobb->prop->pos.z && at[1]>klobb->prop->pos.y+30.0f*klobb->model->scale);
+            labels=0;assert(gevrHordeDrawPrompt(dl)==dl && labels==1 && !strcmp(label_text,said)
+                            && !memcmp(label_at,at,sizeof(at)));}
         gevrHordeHoldInput(0,0,0,NULL,0);
         had.revision=gevrHordeState()->revision+1;gevrHordeApplyState(&had);
-        gevrHordeTick(1);assert(strstr(live_text,"HOLD B/GRIP 1.5s") && !strstr(live_text,"NEED"));
+        gevrHordeTick(1);
+        {char said[200];assert(gevrHordePrompt(0,said,sizeof(said),NULL) && strstr(said,"HOLD B/GRIP 1.5s") && !strstr(said,"NEED"));}
     }
     gevrHordeOnUse();assert(gevrHordeState()->grant_seq[0]==0); /* tap reloads, buys nothing */
     gevrHordeHoldInput(0,0,0,NULL,0);

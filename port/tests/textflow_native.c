@@ -113,6 +113,51 @@ int main(void)
     gevrTextFlow("Valentin: Supercalifragilisticexpialidocious yes\n           no\n", out, 40, 60, fakeWidth, NULL);
     CHECK(strlen(out) == 39, "dst overrun or short: %u \"%s\"", (unsigned)strlen(out), out);
 
+    /* The bottom line (bondview2.c): a Horde status wider than the view breaks between its
+     * " - " parts, joined while they fit, never cut off at the edge (owner 2026-12-10: the buy
+     * prompt read "... - NEED" with the rest past it). 260: a 320-wide view less its margins. */
+    {
+        static const char *status[] = {
+            "ODDJOB SWARM - WAVE 12 - 30 ENEMIES LEFT - 12345 PTS",
+            "HORDE OVER - 12 WAVES - 345 KILLS - 12345 PTS",
+            "WALL BUY: AR33 ASSAULT RIFLE [1800 PTS] (500 PTS) - NEED 1300 MORE PTS",
+        };
+        for (unsigned i = 0; i < sizeof status / sizeof status[0]; i++)
+        {
+            char want[256], got[256];
+            const char *l;
+            CHECK(fakeWidth(status[i], NULL) > 260, "status %u fits already", i);
+            gevrTextFlowStatus(status[i], out, sizeof out, 260, fakeWidth, NULL);
+            /* every word, in order (the dash at a break goes); each line fits */
+            words(status[i], want);
+            words(out, got);
+            {
+                char *d;
+                while ((d = strstr(want, " - ")) != NULL) memmove(d, d + 2, strlen(d + 2) + 1);
+                while ((d = strstr(got, " - ")) != NULL) memmove(d, d + 2, strlen(d + 2) + 1);
+                CHECK(strcmp(want, got) == 0, "words lost: \"%s\" from \"%s\"", out, status[i]);
+            }
+            CHECK(strchr(out, '\n') != NULL, "status %u not broken: \"%s\"", i, out);
+            for (l = out; l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL)
+            {
+                char one[256];
+                int n = 0;
+                while (l[n] && l[n] != '\n') { one[n] = l[n]; n++; }
+                one[n] = '\0';
+                CHECK(fakeWidth(one, NULL) <= 260, "line too wide: \"%s\"", one);
+                CHECK(n > 0 && one[0] != '-' && one[n - 1] != '-', "a dash left at a line's end: \"%s\"", one);
+            }
+        }
+        gevrTextFlowStatus(status[0], out, sizeof out, 260, fakeWidth, NULL);
+        CHECK(strcmp(out, "ODDJOB SWARM - WAVE 12\n30 ENEMIES LEFT - 12345 PTS") == 0, "swarm: \"%s\"", out);
+        gevrTextFlowStatus(status[2], out, sizeof out, 260, fakeWidth, NULL);
+        /* a part too wide wraps by its words; the reason after it keeps a line of its own */
+        CHECK(strcmp(out, "WALL BUY: AR33 ASSAULT RIFLE [1800\nPTS] (500 PTS)\nNEED 1300 MORE PTS") == 0, "buy: \"%s\"", out);
+        /* a short one stands */
+        gevrTextFlowStatus("WAVE 1 IN 3 - 500 PTS", out, sizeof out, 260, fakeWidth, NULL);
+        CHECK(strcmp(out, "WAVE 1 IN 3 - 500 PTS") == 0, "short: \"%s\"", out);
+    }
+
     if (failures)
     {
         printf("%d failure(s)\n", failures);

@@ -26577,6 +26577,17 @@ static struct font *gevrBottomCaptionFont(s32 index)
 
 #ifdef GEVR
 static s32 gevrTopMessageLayout(TopMessageLocals *msg, char **text, char *wrapped);   /* below */
+/* a bottom line's width in its own font (gevrTextFlowStatus) */
+typedef struct { struct fontchar *chars; struct font *font; } GevrBottomFont;
+static int gevrBottomLineWidth(const char *line, void *ctx)
+{
+    GevrBottomFont *bf = (GevrBottomFont *) ctx;
+    s32 h = 0;
+    s32 w = 0;
+
+    textMeasure(&h, &w, (char *) line, bf->chars, bf->font, 0);
+    return w;
+}
 #endif
 
 /**
@@ -26752,6 +26763,34 @@ Gfx* hudmsgBottomRender(Gfx* arg0)
                     {
                         gSPHudAspectEXT(arg0++, gevrBotMode);
                     }
+                }
+            }
+            if (gevrBotMode < 0)
+            {
+                /*
+                 * One or two views, or the headset's panel: a line wider than its view
+                 * breaks between its " - " parts (and by words in a part too wide), its
+                 * foot where it was, rather than run off the edge. Horde's buy prompt
+                 * read "WALL BUY: ... (500 PTS) - NEED" with the rest past it (owner
+                 * 2026-12-10); its swarm and game-over lines are as long. The room is
+                 * the view less the line's left margin on both sides: further right
+                 * its upper line ran into the ammo count.
+                 */
+                s32 room = viGetViewWidth() - 2 * 0x1E;
+                if (view_left_offset > room && room >= 60)
+                {
+                    GevrBottomFont bf;
+
+                    bf.chars = captionchars;
+                    bf.font = captionfont;
+                    gevrTextFlowStatus(gevrBotText, gevrBotWrapped, sizeof(gevrBotWrapped), room, gevrBottomLineWidth, &bf);
+                    gevrBotText = gevrBotWrapped;
+                    textMeasure(&view_top_offset, &view_left_offset, gevrBotText, captionchars, captionfont, 0);
+                    if (g_gevrStereo && (getPlayerCount() == 1 || netIsActive()))
+                    {
+                        view_left = viGetViewLeft() + (viGetViewWidth() - view_left_offset) / 2;
+                    }
+                    view_horiz = view_left + view_left_offset;
                 }
             }
 #endif

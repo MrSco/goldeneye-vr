@@ -105,9 +105,14 @@ multiplayer for other campaigns.
   health. Horde checks intervening scenery/doors and floor height. Everyone
   down ends the run; a solo down ends it immediately.
 - A HUD message announces each wave with its enemy count, player points and defeat;
-  during a break the countdown stays on screen until it ends, and standing near
-  the Mystery Box or a Wall Buy displays a live interaction prompt (during a
-  break it carries the countdown too). Each Wall Buy is marked by its gun,
+  during a break the countdown stays on screen until it ends. Standing near
+  the Mystery Box or a Wall Buy shows its prompt in the world, over the station
+  (gunfire.c `gevrDrawWorldLabel`), facing you, not on the screen's bottom line:
+  the thing and its price on top, what B or the grip does, or why not (`NEED 250
+  MORE PTS`), on a line of its own, every line wrapped to fit (owner 2026-12-10:
+  "pinned in my view" and cut off at "NEED"). Each view draws its own player's,
+  a headset's in the room at the station; the log has each one as drawn (`horde:
+  slot 0 prompt over SHOTGUN at ..., 3 lines, 41 of 41 letters: ...`). Each Wall Buy is marked by its gun,
   enlarged and turning above its pad; body armour by a vest. Station models
   cannot be picked up.
   The pause menu shows points, cleared waves, time, total kills and revives. Once the

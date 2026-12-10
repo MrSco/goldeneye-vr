@@ -40,6 +40,8 @@ extern s32 netIsHost(void);
 extern unsigned netGetRandomSeed(void);
 extern AIRecord *ailistFindById(s32 id);
 extern void gevrHudmsgBottomLive(char *mess);
+extern f32 getinstsize(Model *model);   /* model.c: its radius, scaled */
+extern Gfx *gevrDrawWorldLabel(Gfx *gdl, const char *text, const f32 at[3], f32 range, u32 panel, s32 *laid);
 extern ObjectRecord *gevrCreateItemInstanceIn(WeaponObjRecord *obj, PROP modelnum, s32 weaponid);
 extern void setupUpdateObjectRoomPosition(ObjectRecord *obj);
 extern void chrpropActivate(PropRecord *prop);
@@ -150,8 +152,12 @@ static DoorRecord *s_held_doors[HORDE_HELD_DOORS];
 static s32 s_held_count, s_hold_ticks;
 /* The laser's own stats, restored outside Horde (it gets a finite pool there). */
 static s32 s_laser_saved, s_laser_ammo, s_laser_mag;
-static char s_prompt[4][100];
-static s32 s_prompt_ticks[4];
+/* each local player's station prompt, drawn over the station (gevrHordeDrawPrompt), where
+ * it stands, and which station it is (for the log) */
+#define HORDE_PROMPT_LEN 160
+static char s_prompt[4][HORDE_PROMPT_LEN];
+static f32 s_prompt_at[4][3];
+static s32 s_prompt_station[4];
 /* The stations in the world, so players can find them: an uncollectable
  * model on each pad, placed on every headset (the pads come from the setup,
  * the box's spot from the snapshot). The box is an ammo crate that follows
@@ -461,7 +467,7 @@ void gevrHordeStageLoaded(void)
     memset(s_ammo_marker,0,sizeof(s_ammo_marker));memset(s_ammo_marker_id,0,sizeof(s_ammo_marker_id));
     memset(s_pickup_ticks,0,sizeof(s_pickup_ticks));
     s_shown_phase=~0u;s_shown_wave=~0u;s_shown_secs=~0u;
-    memset(s_prompt,0,sizeof(s_prompt));memset(s_prompt_ticks,0,sizeof(s_prompt_ticks));
+    memset(s_prompt,0,sizeof(s_prompt));
     s_box_marker=NULL;memset(s_wall_marker,0,sizeof(s_wall_marker));   /* the stage's objects went with it */
     s_markers_placed=FALSE;s_marker_spot=-1;s_marker_yaw=0.0f;s_carry[0]=s_carry[1]=0;
     if (netHordeActive()) {
@@ -722,10 +728,10 @@ int gevrHordeHandleAction(int slot, unsigned action, unsigned item)
 
 /* B: the player standing at a station. The grip: the hand reaching it, so a
  * grip meant for a holster, a pickup or a door beside one buys nothing. */
-/* a station's answer on the bottom line, and in the log */
+/* a station's answer: in the log; the player reads it on the station's own prompt, over the
+ * station (owner 2026-12-10: not "pinned in my view") */
 static void hordeSay(const char *msg)
 {
-    hudmsgBottomShow((char *)msg);
     sysLogPrintf(LOG_NOTE,"horde: station says %s",msg);
 }
 /* Why station st will not sell to player me now, or NULL. One rule for the hold, the
@@ -1729,18 +1735,23 @@ static void hordeRecoverGuard(s32 slot,s32 ticks)
     } else chr->hidden|=CHRHIDDEN_REMOVE;
 }
 
-/* The station the player stands at, on the live bottom line (refreshed so it
- * stays up). During a break the countdown rides on the same line, rather
- * than the two rewriting one live row in turn. 1 while a prompt shows. */
-static s32 hordeUpdateStationPrompt(s32 me, s32 ticks, unsigned breakSecs)
+/*
+ * The station the player stands at: its prompt, drawn over the station in the world
+ * (gevrHordeDrawPrompt), not on the bottom line (owner 2026-12-10: "the messages in horde for
+ * buying weapons and boxes should appear over the weapon and appear when you approach it
+ * instead of being pinned in my view and the messages get cut off too when i don't have
+ * enough points it just says NEED at the end of the line"). One line per part, the thing and
+ * its price first, what B or the grip does (or why not) last, so nothing runs off an edge;
+ * the break's countdown stays on the bottom line. 1 while a prompt shows.
+ */
+static s32 hordeUpdateStationPrompt(s32 me)
 {
     if (me<0 || me>=4 || !g_playerPointers[me] || netPlayerIsSpectator(me) || gevrCoopDowned(me)) {
         if (me>=0 && me<4) s_prompt[me][0]=0;
         return FALSE;
     }
-    char prompt[100], line[100];
+    char prompt[HORDE_PROMPT_LEN];
     prompt[0]=0;
-    s32 prev=get_cur_playernum();
     const s32 st=g_playerPointers[me]->prop?hordeNearestStation(g_playerPointers[me]->prop->pos.f,FALSE,FALSE,NULL,NULL):-1;
     {
         /* where the prompt comes and goes, and how far the body was */
@@ -1757,30 +1768,30 @@ static s32 hordeUpdateStationPrompt(s32 me, s32 ticks, unsigned breakSecs)
     if (st==0) {
         const char *wname=s_box_pool[s_state.box_weapon%HORDE_BOX_POOL_SIZE].name;
         if (s_state.box_state==HORDE_BOX_IDLE)
-            snprintf(prompt,sizeof(prompt),"MYSTERY BOX [950 PTS] (%u PTS) - HOLD B/GRIP 1.5s",s_state.credits[me]);
+            snprintf(prompt,sizeof(prompt),"MYSTERY BOX\n[950 PTS] (%u PTS)\nHOLD B/GRIP 1.5s",s_state.credits[me]);
         else if (s_state.box_state==HORDE_BOX_ROLLING)
-            snprintf(prompt,sizeof(prompt),"MYSTERY BOX ROLLING: %s...",wname);
+            snprintf(prompt,sizeof(prompt),"MYSTERY BOX ROLLING\n%s...",wname);
         else if (s_state.box_state==HORDE_BOX_READY) {
             unsigned item=(unsigned)s_box_pool[s_state.box_weapon%HORDE_BOX_POOL_SIZE].item;
             unsigned gone=hordeGunOwned(&s_state,(unsigned)me,item)?0:hordeReplaceChoice(me);
             if (s_state.box_buyer!=(unsigned)me)
-                snprintf(prompt,sizeof(prompt),"MYSTERY BOX: %s (%us)",wname,(s_state.box_timer+59)/60);
+                snprintf(prompt,sizeof(prompt),"MYSTERY BOX\n%s (%us)",wname,(s_state.box_timer+59)/60);
             else if (gone)
-                snprintf(prompt,sizeof(prompt),"TAKE %s FOR %s (%us) - HOLD B/GRIP 1.5s",wname,hordeGunName(gone),
-                    (s_state.box_timer+59)/60);
-            else snprintf(prompt,sizeof(prompt),"TAKE %s (%us) - HOLD B/GRIP 1.5s",wname,(s_state.box_timer+59)/60);
+                snprintf(prompt,sizeof(prompt),"TAKE %s (%us)\nFOR %s\nHOLD B/GRIP 1.5s",wname,(s_state.box_timer+59)/60,
+                    hordeGunName(gone));
+            else snprintf(prompt,sizeof(prompt),"TAKE %s (%us)\nHOLD B/GRIP 1.5s",wname,(s_state.box_timer+59)/60);
         }
         else
-            snprintf(prompt,sizeof(prompt),"TEDDY BEAR! BOX MOVING - 950 PTS REFUNDED");
+            snprintf(prompt,sizeof(prompt),"TEDDY BEAR! BOX MOVING\n950 PTS REFUNDED");
     } else if (st>0) {
         {
             const unsigned w=(unsigned)st-1;
             s32 owned=w<5 && hordeGunOwned(&s_state,(unsigned)me,(unsigned)s_wall_items[w].item);
             unsigned gone=w<5 && !owned?hordeReplaceChoice(me):0;
-            if (owned) snprintf(prompt,sizeof(prompt),"%s OWNED - AMMO DROPS FROM ENEMIES",s_wall_items[w].name);
-            else if (gone) snprintf(prompt,sizeof(prompt),"WALL BUY: %s FOR %s [%u PTS] (%u PTS) - HOLD B/GRIP 1.5s",
+            if (owned) snprintf(prompt,sizeof(prompt),"%s OWNED\nAMMO DROPS FROM ENEMIES",s_wall_items[w].name);
+            else if (gone) snprintf(prompt,sizeof(prompt),"WALL BUY: %s\nFOR %s\n[%u PTS] (%u PTS)\nHOLD B/GRIP 1.5s",
                 s_wall_items[w].name,hordeGunName(gone),hordeWallCost(w,FALSE),s_state.credits[me]);
-            else snprintf(prompt,sizeof(prompt),"WALL BUY: %s [%u PTS] (%u PTS) - HOLD B/GRIP 1.5s",
+            else snprintf(prompt,sizeof(prompt),"WALL BUY: %s\n[%u PTS] (%u PTS)\nHOLD B/GRIP 1.5s",
                 s_wall_items[w].name,hordeWallCost(w,FALSE),s_state.credits[me]);
         }
     }
@@ -1794,22 +1805,77 @@ static s32 hordeUpdateStationPrompt(s32 me, s32 ticks, unsigned breakSecs)
         char why[48];
         const char *no=hordeStationRefusal(me,st,why,sizeof(why));
         const int moves=s_house && hordeInSetup(&s_state) && netIsHost();
-        char *hold=strstr(prompt," - HOLD B/GRIP 1.5s");
+        char *hold=strstr(prompt,"\nHOLD B/GRIP 1.5s");
         if (hold && (no || moves))
-            snprintf(hold,sizeof(prompt)-(size_t)(hold-prompt)," - %s%s",no?no:"HOLD B",moves?"; GRIP MOVES IT":"");
+            snprintf(hold,sizeof(prompt)-(size_t)(hold-prompt),"\n%s%s",no?no:"HOLD B",moves?"; GRIP MOVES IT":"");
     }
     for (unsigned i=0;i<3;i++) if (s_purchase_hold[me][i].target && s_purchase_hold[me][i].ticks) {
-        snprintf(prompt,sizeof(prompt),"HOLD TO BUY: %u%%",s_purchase_hold[me][i].ticks*100/HORDE_HOLD_TICKS);break;
+        /* the thing's line stays: what the hold buys */
+        char *rest=strchr(prompt,'\n');
+        if (rest) snprintf(rest,sizeof(prompt)-(size_t)(rest-prompt),"\nHOLD TO BUY: %u%%",
+            s_purchase_hold[me][i].ticks*100/HORDE_HOLD_TICKS);
+        break;
     }
-    if (breakSecs) snprintf(line,sizeof(line),"%s - WAVE IN %u",prompt,breakSecs);
-    else snprintf(line,sizeof(line),"%s",prompt);
-    s_prompt_ticks[me]-=ticks;
-    if (strcmp(line,s_prompt[me]) || s_prompt_ticks[me]<=0) {
-        snprintf(s_prompt[me],sizeof(s_prompt[me]),"%s",line);
-        s_prompt_ticks[me]=30;
-        set_cur_player(me);gevrHudmsgBottomLive(s_prompt[me]);set_cur_player(prev);
+    {
+        /* over the station as it is seen (its marker, turning or hung on the house's wall),
+         * just clear of its top (its model's box: the markers turn about the vertical only;
+         * its radius when it has none, which put the prompt over a long gun's head height);
+         * the pad when it has no marker */
+        ObjectRecord *marker=st==0?s_box_marker:s_wall_marker[st-1];
+        const s32 pad=hordeStationPad((unsigned)st);
+        if (marker && marker->prop && marker->model) {
+            ModelRoData_BoundingBoxRecord *box=marker->model->obj?chrobjGetBboxFromObjectRecord(marker):NULL;
+            memcpy(s_prompt_at[me],marker->prop->pos.f,sizeof(s_prompt_at[me]));
+            s_prompt_at[me][1]+=(box?box->Bounds.ymax*marker->model->scale:getinstsize(marker->model))+12.0f;
+        } else if (pad>=0 && g_CurrentSetup.pads) {
+            memcpy(s_prompt_at[me],g_CurrentSetup.pads[pad].pos.f,sizeof(s_prompt_at[me]));
+            s_prompt_at[me][1]+=120.0f;
+        } else memcpy(s_prompt_at[me],g_playerPointers[me]->prop->pos.f,sizeof(s_prompt_at[me]));
     }
+    snprintf(s_prompt[me],sizeof(s_prompt[me]),"%s",prompt);
+    s_prompt_station[me]=st;
     return TRUE;
+}
+
+/* The prompt (as drawn) and where, for the player slot; 0 when there is none */
+int gevrHordePrompt(int slot, char *text, unsigned size, float at[3])
+{
+    if (slot<0 || slot>=4 || !netHordeRunning() || !s_prompt[slot][0]) return 0;
+    if (text && size) snprintf(text,size,"%s",s_prompt[slot]);
+    if (at) memcpy(at,s_prompt_at[slot],sizeof(s_prompt_at[slot]));
+    return 1;
+}
+
+/*
+ * The viewer's station prompt, in the world over the station (lv.c, after the name tags, in
+ * the world pass of each view: a split screen's players each see their own, a headset's two
+ * eyes the one place). Logged when it changes: where, and the letters drawn of the text's.
+ */
+Gfx *gevrHordeDrawPrompt(Gfx *gdl)
+{
+    static char s_logged[4][HORDE_PROMPT_LEN];
+    const s32 me=get_cur_playernum();
+    s32 laid[2]={0,0};
+    if (me<0 || me>=4 || !netHordeRunning() || !gevrNetSlotIsLocalHuman(me) || !s_prompt[me][0]) return gdl;
+    gdl=gevrDrawWorldLabel(gdl,s_prompt[me],s_prompt_at[me],HORDE_INTERACT_RANGE*3.0f,0x101820C0,laid);
+    if (laid[0] && strcmp(s_logged[me],s_prompt[me])) {
+        char flat[HORDE_PROMPT_LEN];
+        s32 letters=0;
+        const s32 st=s_prompt_station[me];
+        ObjectRecord *marker=st==0?s_box_marker:st>0 && st<=HORDE_WALL_COUNT?s_wall_marker[st-1]:NULL;
+        const f32 *seen=marker && marker->prop?marker->prop->pos.f:s_prompt_at[me];
+        unsigned i;
+        for (i=0;s_prompt[me][i] && i<sizeof(flat)-1;i++) {
+            flat[i]=s_prompt[me][i]=='\n'?'|':s_prompt[me][i];
+            letters+=s_prompt[me][i]>0x20 && s_prompt[me][i]<0x7f;
+        }
+        flat[i]=0;
+        snprintf(s_logged[me],sizeof(s_logged[me]),"%s",s_prompt[me]);
+        sysLogPrintf(LOG_NOTE,"horde: slot %d prompt over %s at %.0f %.0f %.0f (shown at %.0f %.0f %.0f), %d lines, %d of %d letters: %s",
+            me,hordeStationName((unsigned)(st>=0?st:0)),s_prompt_at[me][0],s_prompt_at[me][1],s_prompt_at[me][2],
+            seen[0],seen[1],seen[2],laid[1],laid[0],letters,flat);
+    }
+    return gdl;
 }
 
 /* An uncollectable model standing on a station's pad, in its own record rec */
@@ -2077,17 +2143,12 @@ void gevrHordeTick(int ticks)
         counting=TRUE;secs=0;
     }
     hordeUpdateMarkers(ticks);
-    /* A station's prompt owns the live line (with the countdown on it). */
-    s32 prompting[4]={0,0,0,0};
-    s32 any_prompting=FALSE;
-    for (s32 me=0;me<4;me++) if (gevrNetSlotIsLocalHuman(me)) {
-        prompting[me]=hordeUpdateStationPrompt(me,ticks,counting?secs:0);   /* setup: no countdown */
-        if (prompting[me]) any_prompting=TRUE;
-    }
+    /* A station's prompt goes over the station; the bottom line keeps the countdown. */
+    for (s32 me=0;me<4;me++) if (gevrNetSlotIsLocalHuman(me)) hordeUpdateStationPrompt(me);
     if (s_shown_phase!=s_state.phase || s_shown_wave!=s_state.wave || (counting && s_shown_secs!=secs)) {
         s32 prev=get_cur_playernum();
         for (s32 me=0;me<4;me++) {
-            if (!gevrNetSlotIsLocalHuman(me) || !g_playerPointers[me] || (counting && prompting[me])) continue;
+            if (!gevrNetSlotIsLocalHuman(me) || !g_playerPointers[me]) continue;
             char text[100];
             set_cur_player(me);
             gevrHordeText(text,sizeof(text));
@@ -2096,6 +2157,4 @@ void gevrHordeTick(int ticks)
         set_cur_player(prev);
         s_shown_phase=s_state.phase;s_shown_wave=s_state.wave;s_shown_secs=secs;
     }
-    /* leaving a station mid-break: the countdown comes back at once */
-    if (counting && any_prompting) s_shown_secs=~0u;
 }

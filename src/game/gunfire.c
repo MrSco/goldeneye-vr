@@ -30,6 +30,9 @@
 #include "random.h"
 #include "system.h" /* PORT probe logging */
 #ifdef GEVR
+#include "gevr_textflow.h"
+#endif
+#ifdef GEVR
 extern bool netIsActive(void);
 #endif
 /*
@@ -9294,17 +9297,25 @@ static Gfx *gevrDrawSight3D(Gfx *gdl, s32 hand, s32 scope)
 /*
  * A name on its panel, facing the eye, the panel's foot at the view-space
  * point v; k view units a font pixel; the panel's colour (RGBA). The name
- * tags below, and the body slots' labels (gevr_bodyslots.c).
+ * tags below, the body slots' labels (gevr_bodyslots.c), and a Horde station's
+ * prompt over the station (gevrDrawWorldLabel). A '\n' starts a new line, each
+ * centred, the first on top; cap: the most letters drawn (a name's 16); laid
+ * (may be NULL): the letters and the lines laid out.
  */
-static Gfx *gevrDrawViewTagMode(Gfx *gdl, const char *name, const f32 at[3], f32 k, s32 speaking, u32 panel, s32 overlay)
+#define GEVR_VIEW_TAG_GLYPHS 160
+#define GEVR_VIEW_TAG_LINES 6
+static Gfx *gevrDrawViewTagMode(Gfx *gdl, const char *name, const f32 at[3], f32 k, s32 speaking, u32 panel, s32 overlay,
+                                s32 cap, s32 *laid)
 {
     struct fontchar *chars = ptrFontZurichBoldChars;
     struct font *font = ptrFontZurichBold;
 
     {
-        struct fontchar *glyph[20];
-        s32 gx[20];
-        s32 n = 0, x = 0, top = 0x7fff, bottom = 0, prev = 'H', g;
+        struct fontchar *glyph[GEVR_VIEW_TAG_GLYPHS + 4];
+        s32 gx[GEVR_VIEW_TAG_GLYPHS + 4];
+        u8 gline[GEVR_VIEW_TAG_GLYPHS + 4];
+        s32 linew[GEVR_VIEW_TAG_LINES];
+        s32 n = 0, x = 0, top = 0x7fff, bottom = 0, prev = 'H', g, line = 0, widest = 0, lh;
         const char *c;
         Mtxf mf;
         Mtx *mv;
@@ -9314,12 +9325,27 @@ static Gfx *gevrDrawViewTagMode(Gfx *gdl, const char *name, const f32 at[3], f32
         {
             return gdl;
         }
+        if (cap > GEVR_VIEW_TAG_GLYPHS)
+        {
+            cap = GEVR_VIEW_TAG_GLYPHS;
+        }
 
         /* lay the name out as textRender does, in font pixels */
-        for (c = name; *c != '\0' && n < 16; c++)
+        for (c = name; *c != '\0' && n < cap; c++)
         {
             struct fontchar *ch;
 
+            if (*c == '\n')
+            {
+                if (line + 1 >= GEVR_VIEW_TAG_LINES)
+                {
+                    break;
+                }
+                linew[line++] = x;
+                x = 0;
+                prev = 'H';
+                continue;
+            }
             if (*c < 0x21 || *c > 0x7e)
             {
                 x += 5;
@@ -9330,23 +9356,35 @@ static Gfx *gevrDrawViewTagMode(Gfx *gdl, const char *name, const f32 at[3], f32
             x -= font->kerning[chars[prev - 0x21].kerningindex * 13 + ch->kerningindex] - 1;
             glyph[n] = ch;
             gx[n] = x;
+            gline[n] = (u8) line;
             n++;
             if (ch->baseline < top) top = ch->baseline;
             if (ch->baseline + ch->height > bottom) bottom = ch->baseline + ch->height;
             x += ch->width;
             prev = *c;
         }
+        linew[line] = x;
+        if (laid != NULL)
+        {
+            laid[0] = n;
+            laid[1] = line + 1;
+        }
         if (n == 0)
         {
             return gdl;
         }
+        for (g = 0; g <= line; g++)
+        {
+            if (linew[g] > widest) widest = linew[g];
+        }
+        lh = bottom - top + 2;   /* a line's step: the font's tallest letter and a gap */
 
         /* Keep x (the name's width), top and bottom unchanged when speaking. */
-        if (speaking) {
+        if (speaking && line == 0) {
             s32 icon_x=x+6;
-            for (c="<))"; *c && n<20; c++) {
+            for (c="<))"; *c && n<GEVR_VIEW_TAG_GLYPHS+4; c++) {
                 struct fontchar *ch=&chars[*c-0x21];
-                glyph[n]=ch; gx[n++]=icon_x; icon_x+=ch->width+1;
+                glyph[n]=ch; gx[n]=icon_x; gline[n++]=0; icon_x+=ch->width+1;
             }
         }
         matrix_4x4_set_identity(&mf);
@@ -9368,19 +9406,19 @@ static Gfx *gevrDrawViewTagMode(Gfx *gdl, const char *name, const f32 at[3], f32
 
             if (g == 0)
             {
-                x0 = -x / 2 - 3;
-                x1 = x - x / 2 + 3;
+                x0 = -widest / 2 - 3;
+                x1 = widest - widest / 2 + 3;
                 y0 = 0;
-                y1 = bottom - top + 6;
+                y1 = bottom - top + 6 + line * lh;
                 w = h = 0;
             }
             else
             {
                 struct fontchar *ch = glyph[g - 1];
 
-                x0 = gx[g - 1] - x / 2;
+                x0 = gx[g - 1] - linew[gline[g - 1]] / 2;
                 x1 = x0 + ch->width;
-                y1 = bottom + 3 - ch->baseline;
+                y1 = bottom + 3 - ch->baseline + (line - gline[g - 1]) * lh;
                 y0 = y1 - ch->height;
                 w = ch->width;
                 h = ch->height;
@@ -9445,24 +9483,24 @@ static Gfx *gevrDrawViewTagMode(Gfx *gdl, const char *name, const f32 at[3], f32
 
 Gfx *gevrDrawViewTag(Gfx *gdl, const char *name, const f32 at[3], f32 k, s32 speaking, u32 panel)
 {
-    return gevrDrawViewTagMode(gdl, name, at, k, speaking, panel, FALSE);
+    return gevrDrawViewTagMode(gdl, name, at, k, speaking, panel, FALSE, 16, NULL);
 }
 
 Gfx *gevrDrawViewTagOverlay(Gfx *gdl, const char *name, const f32 at[3], f32 k, u32 panel)
 {
-    return gevrDrawViewTagMode(gdl, name, at, k, FALSE, panel, TRUE);
+    return gevrDrawViewTagMode(gdl, name, at, k, FALSE, panel, TRUE, 16, NULL);
 }
 
-/* one name, its panel's foot at the world point at */
-static Gfx *gevrDrawNameTag(Gfx *gdl, const char *name, coord3d at, s32 speaking)
+/* The world point at in view space (view, the eye's units) and its distance in cm;
+ * 0 behind the eye or past range */
+static s32 gevrWorldTagView(coord3d at, f32 range, f32 view[3], f32 *dist)
 {
     extern f32 D_800364CC;
     coord3d v;
-    f32 dist, k, view[3];
 
     if (D_800364CC <= 1e-6f)
     {
-        return gdl;
+        return FALSE;
     }
     v = at;
     mtx4TransformVecInPlace(camGetWorldToScreenMtxf(), &v);
@@ -9471,10 +9509,26 @@ static Gfx *gevrDrawNameTag(Gfx *gdl, const char *name, coord3d at, s32 speaking
     v.z *= D_800364CC;
     if (v.z > -1.0f)
     {
-        return gdl;   /* behind the eye */
+        return FALSE;   /* behind the eye */
     }
-    dist = sqrtf(v.x * v.x + v.y * v.y + v.z * v.z) / D_800364CC;
-    if (dist > GEVR_NAME_TAG_RANGE)
+    *dist = sqrtf(v.x * v.x + v.y * v.y + v.z * v.z) / D_800364CC;
+    if (*dist > range)
+    {
+        return FALSE;
+    }
+    view[0] = v.x;
+    view[1] = v.y;
+    view[2] = v.z;
+    return TRUE;
+}
+
+/* one name, its panel's foot at the world point at */
+static Gfx *gevrDrawNameTag(Gfx *gdl, const char *name, coord3d at, s32 speaking)
+{
+    extern f32 D_800364CC;
+    f32 dist, k, view[3];
+
+    if (!gevrWorldTagView(at, GEVR_NAME_TAG_RANGE, view, &dist))
     {
         return gdl;
     }
@@ -9483,10 +9537,86 @@ static Gfx *gevrDrawNameTag(Gfx *gdl, const char *name, coord3d at, s32 speaking
     {
         k = 0.7f;
     }
-    view[0] = v.x;
-    view[1] = v.y;
-    view[2] = v.z;
     return gevrDrawViewTag(gdl, name, view, k * D_800364CC, speaking, 0x00000070);
+}
+
+/*
+ * A label in the world, its panel's foot at the world point at, facing the eye
+ * (a Horde station's prompt over the station, gevr_horde.c): placed where the
+ * thing is, never on the head or a hand (no head-locked text in VR). Its lines
+ * ('\n') are wrapped further, at word breaks (gevrTextFlow, the top message's
+ * wrap), so none is wider than GEVR_WORLD_LABEL_WIDTH font pixels: the whole
+ * text is drawn, never cut off at a screen's or a panel's edge. A font pixel is
+ * a fixed angle (0.13 degrees, ~2 cm at 9 m, a millimetre at 45 cm) so it reads the
+ * same in a headset, on a flat screen and in a quarter view. Drawn over the
+ * world (no depth test), as the body slots' labels are: the marker gun it
+ * stands over, or the house's real wall behind it, never hides a word. laid
+ * (may be NULL): the letters and lines drawn, for the log; 0 when not drawn.
+ */
+#define GEVR_WORLD_LABEL_WIDTH 180
+static int gevrWorldLabelWidth(const char *line, void *ctx)
+{
+    struct fontchar *chars = ptrFontZurichBoldChars;
+    struct font *font = ptrFontZurichBold;
+    s32 x = 0, prev = 'H';
+
+    (void)ctx;
+    for (; *line != '\0' && *line != '\n'; line++)
+    {
+        struct fontchar *ch;
+
+        if (*line < 0x21 || *line > 0x7e)
+        {
+            x += 5;
+            prev = 'H';
+            continue;
+        }
+        ch = &chars[*line - 0x21];
+        x -= font->kerning[chars[prev - 0x21].kerningindex * 13 + ch->kerningindex] - 1;
+        x += ch->width;
+        prev = *line;
+    }
+    return x;
+}
+
+s32 gevrWorldLabelLayout(const char *text, char *out, s32 size)
+{
+    if (ptrFontZurichBoldChars == NULL || ptrFontZurichBold == NULL)
+    {
+        if (size > 0)
+        {
+            out[0] = '\0';
+        }
+        return 0;
+    }
+    return gevrTextFlow(text, out, size, GEVR_WORLD_LABEL_WIDTH, gevrWorldLabelWidth, NULL);
+}
+
+Gfx *gevrDrawWorldLabel(Gfx *gdl, const char *text, const f32 at[3], f32 range, u32 panel, s32 *laid)
+{
+    extern f32 D_800364CC;
+    char flowed[GEVR_VIEW_TAG_GLYPHS * 2];
+    coord3d where;
+    f32 dist, k, view[3];
+
+    if (laid != NULL)
+    {
+        laid[0] = laid[1] = 0;
+    }
+    where.x = at[0];
+    where.y = at[1];
+    where.z = at[2];
+    if (text == NULL || !gevrWorldTagView(where, range, view, &dist))
+    {
+        return gdl;
+    }
+    gevrWorldLabelLayout(text, flowed, sizeof(flowed));
+    k = dist * 0.0022f;
+    if (k < 0.05f)
+    {
+        k = 0.05f;
+    }
+    return gevrDrawViewTagMode(gdl, flowed, view, k * D_800364CC, FALSE, panel, TRUE, GEVR_VIEW_TAG_GLYPHS, laid);
 }
 
 Gfx *gevrDrawNameTags(Gfx *gdl)

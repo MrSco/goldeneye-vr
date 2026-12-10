@@ -51,8 +51,10 @@ production += "\nstatic void poll(void) { " + poll + " }"
 production += "\nstatic void sticks(void) { " + stick_poll + " }"
 fixtures = {
     "body_slot_interactions_native.c": production,
+    # the tags' layout (a Horde station's prompt: lines, every letter) and the world label's wrap
     "body_slot_labels_native.c": "\n".join(function(gun, signature) for signature in (
-        "static Gfx *gevrDrawViewTagMode(", "Gfx *gevrDrawViewTag(", "Gfx *gevrDrawViewTagOverlay(")),
+        "#define GEVR_VIEW_TAG_GLYPHS", "Gfx *gevrDrawViewTag(", "Gfx *gevrDrawViewTagOverlay(",
+        "#define GEVR_WORLD_LABEL_WIDTH", "s32 gevrWorldLabelLayout(")),
 }
 with tempfile.TemporaryDirectory(prefix="gevr-slot-interactions-") as temp:
     for name, production in fixtures.items():
@@ -62,5 +64,6 @@ with tempfile.TemporaryDirectory(prefix="gevr-slot-interactions-") as temp:
         subprocess.run([shutil.which("gcc") or "gcc", "-std=c11", "-O2", "-Wall", "-Werror",
                         "-Wno-unused-variable", "-Wno-unused-but-set-variable", "-Wno-unused-parameter",
                         "-I" + str(ROOT / "port/include"), "-I" + str(ROOT / "src/game"), str(source),
-                        str(ROOT / "port/src/gevr_bodyslot.c"), str(ROOT / "port/src/gevr_throw.c"), "-lm", "-o", str(exe)], check=True)
+                        str(ROOT / "port/src/gevr_bodyslot.c"), str(ROOT / "port/src/gevr_throw.c"),
+                        str(ROOT / "src/game/gevr_textflow.c"), "-lm", "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)

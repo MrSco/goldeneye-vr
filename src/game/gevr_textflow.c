@@ -216,3 +216,79 @@ next:
     }
     return o.len;
 }
+
+/*
+ * A one-line status ("ODDJOB SWARM - WAVE 12 - 30 ENEMIES LEFT - 12345 PTS") too wide
+ * for wrapwidth: its " - " parts joined on a line while they fit, a new line where one
+ * does not, and a part wider than a line wrapped by its words. A message with its own
+ * line breaks, or one that fits, goes through gevrTextFlow as it is.
+ */
+int gevrTextFlowStatus(const char *src, char *dst, int dstsize, int wrapwidth,
+                       GevrTextWidthFn width, void *ctx)
+{
+    char joined[FLOW_LINE_MAX * 2];
+    char line[FLOW_LINE_MAX];
+    int jn = 0, ln = 0;
+    const char *p = src;
+
+    if (src == 0 || dst == 0 || dstsize <= 0)
+    {
+        if (dst != 0 && dstsize > 0) dst[0] = '\0';
+        return 0;
+    }
+    for (const char *c = src; *c != '\0'; c++)
+    {
+        if (*c == '\n' && c[1] != '\0')
+        {
+            return gevrTextFlow(src, dst, dstsize, wrapwidth, width, ctx);
+        }
+    }
+    line[0] = '\0';
+    while (*p != '\0' && *p != '\n')
+    {
+        const char *e = p;
+        int n, save = ln, i;
+
+        while (*e != '\0' && *e != '\n' && !(e[0] == ' ' && e[1] == '-' && e[2] == ' '))
+        {
+            e++;
+        }
+        n = (int) (e - p);
+        /* the part after the line so far, " - " between */
+        if (ln > 0 && ln + 3 < FLOW_LINE_MAX - 1)
+        {
+            line[ln++] = ' '; line[ln++] = '-'; line[ln++] = ' ';
+        }
+        for (i = 0; i < n && ln < FLOW_LINE_MAX - 1; i++)
+        {
+            line[ln++] = p[i];
+        }
+        line[ln] = '\0';
+        if (save > 0 && width(line, ctx) > wrapwidth)
+        {
+            /* close the line before this part; the part starts the next */
+            for (i = 0; i < save && jn < (int) sizeof(joined) - 2; i++)
+            {
+                joined[jn++] = line[i];
+            }
+            joined[jn++] = '\n';
+            ln = 0;
+            for (i = 0; i < n && ln < FLOW_LINE_MAX - 1; i++)
+            {
+                line[ln++] = p[i];
+            }
+            line[ln] = '\0';
+        }
+        p = *e == ' ' ? e + 3 : e;
+    }
+    for (int i = 0; i < ln && jn < (int) sizeof(joined) - 1; i++)
+    {
+        joined[jn++] = line[i];
+    }
+    if (*p == '\n' && jn < (int) sizeof(joined) - 1)
+    {
+        joined[jn++] = '\n';   /* a closing newline */
+    }
+    joined[jn] = '\0';
+    return gevrTextFlow(joined, dst, dstsize, wrapwidth, width, ctx);
+}

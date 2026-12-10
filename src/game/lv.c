@@ -1436,6 +1436,7 @@ Gfx* lvlRender(Gfx* DL)
                  * out of the scope's copy, which is drawn from another camera.
                  */
                 extern Gfx *gevrDrawNameTags(Gfx *gdl);
+                extern Gfx *gevrHordeDrawPrompt(Gfx *gdl);
                 extern Gfx *gevrMrRoomRender(Gfx *gdl);
                 extern Gfx *gevrHouseFiguresRoomTest(Gfx *gdl);
                 extern Gfx *gevrSpecHeldRender(Gfx *gdl);
@@ -1445,6 +1446,7 @@ Gfx* lvlRender(Gfx* DL)
                  * the walls before the level), before the names, the gun and the HUD */
                 DL = gevrHouseOccludeDraw(DL);
                 DL = gevrDrawNameTags(DL);
+                DL = gevrHordeDrawPrompt(DL);   /* Horde: the station's prompt over the station */
                 DL = gevrMrRoomRender(DL);
                 DL = gevrHouseFiguresRoomTest(DL);   /* PC play tests: the figures' part of it */
                 DL = gevrSpecHeldRender(DL);   /* a spectator's plucked player, in the hand */
