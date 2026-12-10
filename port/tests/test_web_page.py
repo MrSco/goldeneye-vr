@@ -9,6 +9,8 @@ checks:
      the game, which joins that code itself ("online: join CODE");
   c. ?watch=CODE with the ROM kept: PLAY is ready at once and the game watches it;
   d. no code: PLAY, and the game joins nothing;
+  e2. a host migration electing the tab (resume): CREATED with the handed-over code and
+     token, the first heartbeat at once under it, the game's refresh after;
   f. the FACE page's photo picker, asked with no click on the page (a pad's A), opens
      nothing and says so at once, and the game asks for a click (picker_note here).
   g. the game stopping (abort, a trap) shows the stop card with RELOAD and the log;

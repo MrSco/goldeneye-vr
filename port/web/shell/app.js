@@ -833,7 +833,7 @@
                     open: lobbyState.open !== false,
                     phase: lobbyState.phase || 'waiting',
                     maxPlayers: lobbyState.maxPlayers || 8,
-                    name: lobbyState.name || 'Web Lobby',
+                    ...(lobbyState.name ? { name: lobbyState.name } : {}),
                 }, token).catch(() => {});
             }
         }, 3000);
@@ -912,12 +912,12 @@
 
     // One command at a time, in order, as the Quest's and the PC's lobby clients run them
     // on one thread: a cancel's stop or leave runs after the join it cancels. A join's or
-    // Quick Play's answer that comes after a newer join, Quick Play, create, stop or leave
-    // was asked for is dropped: the game would take it for the newer one's.
+    // Quick Play's answer that comes after a newer join, Quick Play, create, resume, stop or
+    // leave was asked for is dropped: the game would take it for the newer one's.
     let lobbyChain = Promise.resolve();
     let lobbyAsk = 0;
     window.gevrLobbyCommand = (raw) => {
-        if (/^(join|quickplay|create|stop|leave)(\||$)/.test(String(raw || ''))) lobbyAsk++;
+        if (/^(join|quickplay|create|resume|stop|leave)(\||$)/.test(String(raw || ''))) lobbyAsk++;
         const ask = lobbyAsk;
         lobbyChain = lobbyChain.then(() => lobbyCommand(raw, ask));
         return lobbyChain;
@@ -971,6 +971,39 @@
                 lobbyState.lastHeartbeat = Date.now();
                 pushLobbyEvent(`CREATED|${cleanField(lobbyState.code)}|${cleanField(lobbyState.ownerToken)}`);
                 if (lobbyState.code && lobbyState.ownerToken) openHostSocket(lobbyState.code, lobbyState.ownerToken);
+            } else if (cmd === 'resume') {
+                // resume|code|ownerToken|maxPlayers|phase|players[|name]: a host migration
+                // elected this tab (vr_menus.cpp gevrLobbyGameTick). The lobby goes on under the
+                // owner token the old host handed over, as pc_lobby.cpp and LobbyClient.java
+                // take it: heartbeats, the host's socket and its join requests from here, so the
+                // others' rejoins reach this tab
+                if (f.length !== 6 && f.length !== 7) return;
+                closeLobbySocket();
+                lobbyState.code = f[1] || '';
+                lobbyState.ownerToken = f[2] || '';
+                lobbyState.name = f.length === 7 ? f[6] : '';
+                lobbyState.maxPlayers = Number(f[3]) || 8;
+                lobbyState.phase = f[4] || 'waiting';
+                lobbyState.players = Number(f[5]) || 1;
+                lobbyState.open = lobbyState.players < lobbyState.maxPlayers;
+                lobbyState.joinId = '';
+                lobbyState.joinToken = '';
+                lobbyState.match = null;
+                lobbyState.allowSpectators = undefined;   // the next refresh says them again
+                pushLobbyEvent(`CREATED|${cleanField(lobbyState.code)}|${cleanField(lobbyState.ownerToken)}`);
+                if (!lobbyState.code || !lobbyState.ownerToken) return;
+                openHostSocket(lobbyState.code, lobbyState.ownerToken);
+                // the first heartbeat now (the PC's and the Quest's are due at once): a rejoin
+                // before it is refused and asked again. A refusal waits for the next, as the
+                // polling's own heartbeats do (the game's refresh follows with the count)
+                lobbyState.lastHeartbeat = Date.now();
+                await lobbyFetch('PUT', `/${encodeURIComponent(lobbyState.code)}`, {
+                    players: lobbyState.players,
+                    open: lobbyState.open,
+                    phase: lobbyState.phase,
+                    maxPlayers: lobbyState.maxPlayers,
+                    ...(lobbyState.name ? { name: lobbyState.name } : {}),
+                }, lobbyState.ownerToken).catch(() => {});
             } else if (cmd === 'join') {
                 closeLobbySocket();
                 const code = (f[1] || '').trim().toUpperCase();
@@ -1058,7 +1091,7 @@
                     open: lobbyState.open,
                     phase: lobbyState.phase || 'waiting',
                     maxPlayers: lobbyState.maxPlayers || 8,
-                    name: lobbyState.name || 'Web Lobby',
+                    ...(lobbyState.name ? { name: lobbyState.name } : {}),
                     allowSpectators: lobbyState.allowSpectators,   // left out until the host says it
                     ...(lobbyState.match || {}),
                 }, lobbyState.ownerToken);
@@ -1072,7 +1105,7 @@
                     players: lobbyState.players,
                     open: lobbyState.open,
                     maxPlayers: lobbyState.maxPlayers || 8,
-                    name: lobbyState.name || 'Web Lobby',
+                    ...(lobbyState.name ? { name: lobbyState.name } : {}),
                     allowSpectators: lobbyState.allowSpectators,
                     ...(lobbyState.match || {}),
                 }, lobbyState.ownerToken);

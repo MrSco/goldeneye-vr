@@ -18,6 +18,12 @@
 //      answers late: join A, leave (a cancel), join B. They run one at a time (B's
 //      requests after A's join answered), and only B's JOINED reaches the game, naming
 //      B's code: A's late answer would have been taken for B's.
+//   e2. a host migration electing this tab: resume|code|ownerToken|maxPlayers|phase|players|name
+//      (vr_menus.cpp gevrLobbyGameTick) says CREATED with the handed-over code and token, sends
+//      the first heartbeat at once under that token (the count, the phase, the name), and the
+//      game's next refresh is a heartbeat too, so the others' rejoins reach this tab. A join
+//      asked before it and answered after is dropped (the resume is newer). As pc_lobby.cpp
+//      and LobbyClient.java take it; the page had no resume, and the lobby died with the host.
 //   f. the FACE page's photo picker (app.js gevrOpenPhotoPicker): asked with no click or
 //      key on the page (a pad's A) it opens nothing and says so at once (-2: the game asks
 //      for a click), never left waiting; asked just after one, the file chooser opens.
@@ -228,6 +234,52 @@ try {
       const firstB = seen.find((s) => s[1] !== 'ANSWERED' && s[2].includes('BBBB3333'));
       check(answeredA && firstB && firstB[0] >= answeredA[0],
         'e. one command at a time: B asked after A\'s join answered: ' + JSON.stringify(seen.map((s) => s.slice(1).join(' '))));
+      await page.close();
+    } finally {
+      fake.close();
+    }
+  }
+  // e2
+  {
+    const seen = [];   // [method, path, authorization, body]
+    const fake = createHttpServer((req, res) => {
+      const path = req.url.split('?')[0];
+      let body = '';
+      req.on('data', (c) => { body += c; });
+      req.on('end', () => {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+        if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+        seen.push([req.method, path, req.headers.authorization || '', body]);
+        const reply = (status, b) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
+        if (req.method === 'POST' && /\/joins$/.test(path)) setTimeout(() => reply(200, { id: 'late-join', joinToken: 't' }), 1500);
+        else if (req.method === 'PUT' && path === '/v1/lobbies/MIGR4TE1') reply(200, { ok: true });
+        else if (req.method === 'GET' && path === '/v1/lobbies/MIGR4TE1/joins') reply(200, { requests: [] });
+        else if (req.method === 'POST' && /\/turn$/.test(path)) reply(200, {});
+        else reply(404, { error: 'no such lobby' });   // the socket's ticket: none, polling carries on
+      });
+    });
+    const fakePort = await freePort();
+    await new Promise((ok) => fake.listen(fakePort, '127.0.0.1', ok));
+    try {
+      const { page } = await open('', `http://127.0.0.1:${fakePort}/v1/lobbies`);
+      const events = await page.evaluate(async () => {
+        const got = [];
+        window.gevrLobbyEventSeen = (line) => got.push(line);
+        window.gevrLobbyCommand('join|OTHER111|31');   // a join still being answered...
+        await window.gevrLobbyCommand('resume|MIGR4TE1|owner-tok|8|warmup|3|Bond');   // ...when this tab is elected
+        await window.gevrLobbyCommand('refresh|3|1|8');
+        return got;
+      });
+      check(JSON.stringify(events) === JSON.stringify(['CREATED|MIGR4TE1|owner-tok']),
+        'e2. resume: CREATED with the handed-over code and token, the older join\'s answer dropped: ' + JSON.stringify(events));
+      const puts = seen.filter((s) => s[0] === 'PUT' && s[1] === '/v1/lobbies/MIGR4TE1');
+      const first = puts.length ? JSON.parse(puts[0][3]) : {};
+      check(puts.length >= 2 && puts.every((s) => s[2] === 'Bearer owner-tok') && first.players === 3
+        && first.phase === 'warmup' && first.maxPlayers === 8 && first.open === true && first.name === 'Bond',
+        'e2. resume: the first heartbeat at once under the owner token, the game\'s refresh after it: '
+        + JSON.stringify(seen.map((s) => s.slice(0, 2).join(' '))) + ' ' + (puts.length ? puts[0][3] : ''));
       await page.close();
     } finally {
       fake.close();
