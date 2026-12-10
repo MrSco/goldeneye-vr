@@ -113,6 +113,10 @@ settles there when let go. Ours:
   untouched Diorama moves onto the table, straight ahead, past a floor lamp too small to
   hold it; let go over the floor it stays in the air, let go 12 cm over the table it
   settles; a grip on the ring slides it 20 cm along the top and plucks nobody.
+- **A plucked figure keeps moving in the hand** (owner, 2026-12-10: "make sure all
+  characters you pluck stay animated"). In the hand it neither thinks nor walks, but its
+  animation plays on, Bond firing or a guard mid-stride: `chr.c` gevrHeldAnim,
+  `test_pluck_animates`. A spectator's plucked player already was a live copy.
 
 ### Standing on your palm
 

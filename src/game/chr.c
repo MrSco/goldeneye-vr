@@ -2456,6 +2456,14 @@ static Gfx *gevrChrEmbeddedRender(ChrRecord *chr, ModelRenderData *body, s32 fad
 }
 #endif
 
+#ifdef GEVR
+/* a plucked figure held in the hand animates (chrTick), once a frame: not in an extra view pass */
+static s32 gevrHeldAnim(s32 held, s32 extraPass)
+{
+    return held && !extraPass;
+}
+#endif
+
 s32 chrTick(PropRecord *prop)
 {
     ModelRenderData renderdata;
@@ -2480,10 +2488,12 @@ s32 chrTick(PropRecord *prop)
     extern s32 g_gevrRepeatView;   /* lv.c: a split screen's second, third or fourth view */
     const s32 gevrMrEid = vr_mr_active() ? gevrMrPropEntityId(prop) : -1;
     const s32 gevrMrPlucked = (gevrMrEid >= 0 && vr_mr_room_is_plucked(gevrMrEid));
-    /* a plucked figure stands still in the hand; landed in the room's house he plays on
-     * there with his own AI (gevr_house_figures.c, docs/house-mixed-reality.md step 7) */
+    /* a plucked figure stays put in the hand (no AI, no walking) but keeps its animation
+     * (gevrHeldAnim below); landed in the room's house he plays on there with his own AI
+     * (gevr_house_figures.c, docs/house-mixed-reality.md step 7) */
+    const s32 gevrHeld = gevrMrPlucked && !vr_mr_room_actor_live(gevrMrEid);
     const s32 gevrStill = ((g_gevrExtraPass || g_gevrRepeatView) && prop->type == PROP_TYPE_CHR)
-                          || (gevrMrPlucked && !vr_mr_room_actor_live(gevrMrEid));
+                          || gevrHeld;
     {
         extern s32 g_gevrTestGuardTicks, g_gevrTestGuardAdvances;   /* lv.c: the split-screen play test */
         if (prop->type == PROP_TYPE_CHR) { g_gevrTestGuardTicks++; if (!gevrStill) g_gevrTestGuardAdvances++; }
@@ -2604,6 +2614,11 @@ s32 chrTick(PropRecord *prop)
 #ifdef GEVR
         if (gevrStill || gevrPuppet)
         {
+            /* a figure in the hand plays on, where it is held: Bond firing, a guard mid-stride
+             * (owner, 2026-12-10: "make sure all characters you pluck stay animated"). Once a
+             * frame, in the head pass; the frames only, nothing moved (no chr stuff) */
+            if (gevrHeldAnim(gevrHeld, g_gevrExtraPass || g_gevrRepeatView))
+                modelTickAnim(model, tickamount, 0);
             /* a puppet has moved already (netCoopPuppetTick) */
             headSwitchVisible = (chr->chrflags & CHRFLAG_CULL_USING_HITBOX) ? 1 : posIsOnScreen(prop, &prop->pos, getinstsize(model), 1);
             goto after_position_update;
