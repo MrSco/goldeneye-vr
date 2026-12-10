@@ -208,8 +208,9 @@ static s32 s_photoStepHeld;         /* the d-pad held left or right on Size or T
 static char s_hostNote[64];         /* what came of a Host Options row (Bot Looks), on its info line */
 static s32 s_editBot;               /* the bot EDIT BOT is for: its number - 1 */
 /* A bot's Look page (owner, 2026-12-10: a bot's Look "a portrait grid like Character",
- * saved faces included): for bot s_lookFor. Each portrait's look (netBotLook's 0, 100 + a
- * character, 1 + a saved face), its picture, the one it has */
+ * saved faces included), and All looks' (s_lookFor -1). Each portrait's look (a bot's:
+ * netBotLook's 0, 100 + a character, 1 + a saved face; All looks': -2 Mixed, -1 their own
+ * characters, a saved face), its picture, the one it has */
 #define ONLINE_LOOKS_MAX (2 + 64 + GEVR_FACES)
 static s32 s_lookFor;
 static s32 s_lookCount;
@@ -226,6 +227,7 @@ static s32 s_listVals[ONLINE_CHOICES_MAX];
  * options should have a screen to see all the choices"): its values as the row reads them,
  * stepped through once (onlineListStepped), or a settings table row's (s_listSetting) */
 static s32 s_listStepped;
+static s32 s_listDirect;            /* or its values from their own table (All personalities): s_listVals */
 static s32 s_listStartAt;           /* a stepped list: the place of the one it had (its first is the row's first) */
 static s32 s_listSetting = -1;
 static s32 s_listProbing;           /* a row read off: onlineStep saves nothing meanwhile */
@@ -510,7 +512,7 @@ static const char *onlineListTitle(void)
 {
     const s32 field = onlineListField(s_listRow);
 
-    if (s_listStepped || s_listSetting >= 0) return s_listLabel;
+    if (s_listStepped || s_listDirect || s_listSetting >= 0) return s_listLabel;
     return s_listRow == ROW_MODE || s_listRow == ROW_PRACTICE_MODE ? "Mode" : field == CFG_SCENARIO ? "Scenario" : field == CFG_MUSIC ? "Music" : "Weapons";
 }
 
@@ -518,7 +520,7 @@ static const char *onlineListName(s32 v)
 {
     const s32 field = onlineListField(s_listRow);
 
-    if (s_listStepped || s_listSetting >= 0) return v >= 0 && v < s_listCount ? s_listNames[v] : "";
+    if (s_listStepped || s_listDirect || s_listSetting >= 0) return v >= 0 && v < s_listCount ? s_listNames[v] : "";
     if (s_listRow == ROW_MODE || s_listRow == ROW_PRACTICE_MODE) return s_modeNames[v >= 0 && v < 3 ? v : 0];
     if (s_listRow == ROW_PRACTICE + CFG_SCENARIO) return netPracticeScenarioPosName(v);
     if (field == CFG_SCENARIO) return netScenarioName(v);
@@ -530,7 +532,7 @@ static s32 onlineListCurrent(void)
 {
     const s32 field = onlineListField(s_listRow);
 
-    if (s_listStepped) return s_listStartAt;   /* read off from the one it had */
+    if (s_listStepped || s_listDirect) return s_listStartAt;   /* read off from the one it had; the one it is on */
     if (s_listSetting >= 0) return gevrSettingIndex(s_listSetting);
     if (s_listRow == ROW_MODE) return VrMpMode;
     if (s_listRow == ROW_PRACTICE_MODE) return onlinePracticeHorde() ? NET_MODE_HORDE : NET_MODE_DEATHMATCH;
@@ -570,6 +572,7 @@ static void onlineListOpen(s32 row)
 
     s_listRow = row;
     s_listStepped = 0;
+    s_listDirect = 0;
     s_listSetting = -1;
     if (row == ROW_PRACTICE + CFG_SCENARIO) s_listCount = netPracticeScenarioChoices(s_listVals, ONLINE_CHOICES_MAX);
     else if (row == ROW_PRACTICE_MODE)
@@ -644,9 +647,9 @@ static s32 onlineListKey(s32 id)
  * owner's class rule, 2026-12-10): those that only step one setting through its values.
  * Each other kind keeps its A: a toggle steps (two values), a row with its own page opens
  * it (Mode, Scenario, Weapons and Music's lists, the Level grid, the portrait pages, Bots,
- * a bot's Look's portraits), and these step on: BOTS' All looks and All personalities (each
- * step sets every bot, so reading their values off would lose each bot's own), the line-up's
- * Size and Turn (amounts).
+ * a bot's Look's and All looks' portraits; All personalities' list, from its own table: a
+ * step sets every bot, so reading the values off would lose each bot's own), and these step
+ * on: the line-up's Size and Turn (amounts).
  */
 static s32 onlineListSteps(s32 id)
 {
@@ -661,7 +664,7 @@ static s32 onlineListOpenRow(const OnlineRow *r)
 {
     const s32 setting = r->id >= ROW_SETTING && r->id < ROW_LANGAME ? r->id - ROW_SETTING : -1;
     s32 keys[ONLINE_CHOICES_MAX];
-    s32 count = 0, first = 0;
+    s32 count = 0, first = 0, direct = 0, current = 0;
     s32 i;
 
     if (r->dim) return 0;
@@ -674,6 +677,27 @@ static s32 onlineListOpenRow(const OnlineRow *r)
         if (count <= 2) return 0;
         if (count > ONLINE_CHOICES_MAX) count = ONLINE_CHOICES_MAX;
         for (i = 0; i < count; i++) gevrSettingText(setting, i, s_listNames[i], sizeof(s_listNames[i]));
+    }
+    else if (r->id == ROW_BOT_ALLPERS)
+    {
+        /* All personalities (owner, 2026-12-10: "cycling through them without knowing what the
+         * choices are sucks"): the personalities' own table, never stepped through (a step sets
+         * every bot, each one's own lost). Mixed first, and on it, while bots have their own:
+         * picked, or backed out of, nothing changes. A personality picked: every bot's */
+        extern int VrMpBotPersonality;
+
+        direct = 1;
+        if (netBotsPersonalityMixed(netBotEditorCount(s_back[ONLINE_BOTS] == ONLINE_PRACTICE)))
+        {
+            snprintf(s_listNames[count], sizeof(s_listNames[count]), "%s", "Mixed");
+            keys[count++] = -2;
+        }
+        else current = VrMpBotPersonality >= 0 && VrMpBotPersonality < NET_PERS_COUNT ? VrMpBotPersonality : 0;
+        for (i = 0; i < NET_PERS_COUNT; i++)
+        {
+            snprintf(s_listNames[count], sizeof(s_listNames[count]), "%s", netBotPersonalityName(i));
+            keys[count++] = i;
+        }
     }
     else
     {
@@ -734,11 +758,13 @@ static s32 onlineListOpenRow(const OnlineRow *r)
         }
     }
     s_listRow = r->id;
-    s_listStepped = setting < 0;
+    s_listStepped = setting < 0 && !direct;
+    s_listDirect = direct;
     s_listSetting = setting;
     s_listCount = count;
-    s_listStartAt = setting < 0 ? (count - first) % count : 0;
-    for (i = 0; i < count; i++) s_listVals[i] = setting < 0 ? (first + i) % count : i;   /* a stepped one's: steps on */
+    s_listStartAt = direct ? current : setting < 0 ? (count - first) % count : 0;
+    for (i = 0; i < count; i++)
+        s_listVals[i] = direct ? keys[i] : setting < 0 ? (first + i) % count : i;   /* a stepped one's: steps on */
     snprintf(s_listLabel, sizeof(s_listLabel), "%s", r->label);
     i = (s32)strlen(s_listLabel);
     if (i > 0 && s_listLabel[i - 1] == ':') s_listLabel[i - 1] = '\0';   /* the row's label, its colon off */
@@ -756,14 +782,19 @@ static void onlineListPick(s32 i)
 {
     const s32 field = onlineListField(s_listRow);
     const s32 v = i >= 0 && i < s_listCount ? s_listVals[i] : -1;
-    const char *name = onlineListName(s_listStepped ? i : v);   /* a stepped list's v: steps on */
+    const char *name = onlineListName(s_listStepped || s_listDirect ? i : v);   /* a stepped list's v: steps on */
     s32 took;
 
-    if (v < 0) return;
+    if (i < 0 || i >= s_listCount || (v < 0 && !s_listDirect)) return;
     if (s_listSetting >= 0)
     {
         gevrSettingSet(s_listSetting, v);   /* applied and saved by the table's rules */
         took = 1;
+    }
+    else if (s_listDirect)
+    {
+        took = v < 0 || netBotsPersonalitySet(v);   /* Mixed: as they are */
+        if (v >= 0 && took) vr_log("bots: all personalities %s", netBotsPersonalityName());
     }
     else if (s_listStepped)
     {
@@ -1235,9 +1266,9 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
 
             for (i = onlinePage(sheet, s_listCount, n, &end); i < end && n < ONLINE_ROWS - 1; i++)
             {
-                /* a list read off its row or a settings row's is named in its own order: entry i,
-                 * the current one's place (a stepped one's values are steps) */
-                const s32 key = s_listStepped || s_listSetting >= 0 ? i : s_listVals[i];
+                /* a list read off its row, from its own table or a settings row's is named in its
+                 * own order: entry i, the current one's place (its values are steps, or codes) */
+                const s32 key = s_listStepped || s_listDirect || s_listSetting >= 0 ? i : s_listVals[i];
 
                 add(rows, &n, ROW_CHOICE + i, onlineListName(key), key == now ? "Current" : "", 0, 0);
             }
@@ -1948,6 +1979,7 @@ static void onlineChoose(const OnlineRow *r)
             break;
         }
         case ROW_EDIT_LOOK: onlineBotLookOpen(s_editBot); break;   /* left and right still step it */
+        case ROW_BOT_FACE: onlineBotLookOpen(-1); break;                /* and these */
         case ROW_FACE_HEAD:
         case ROW_FACE_OUTFIT:
         {
@@ -2397,12 +2429,17 @@ static s32 onlineSeatChr(s32 seat)
 }
 
 /*
- * A bot's Look page, built from what the row steps through (As All looks, the characters,
- * the saved faces), not by stepping it: nothing changes until a portrait is picked, and B
- * leaves it as it was. A saved face shows its character's portrait.
+ * A bot's Look page, or All looks' (bot -1), built from what the row steps through (As All
+ * looks, the characters, the saved faces; All looks': their own characters, the saved
+ * faces), not by stepping it: nothing changes until a portrait is picked, and B leaves it
+ * as it was. A saved face shows its character's portrait. All looks' (owner, 2026-12-10:
+ * "cycling through them without knowing what the choices are sucks") is every bot's, so
+ * while bots have looks of their own its first is Mixed, the one it is on: picked, nothing
+ * changes.
  */
 static void onlineBotLookOpen(s32 bot)
 {
+    extern int VrMpBotFace;
     const s32 chars = netCharacterCount() < 64 ? netCharacterCount() : 64;
     s32 n = 0;
     s32 now;
@@ -2412,13 +2449,28 @@ static void onlineBotLookOpen(s32 bot)
     s32 head;
 
     s_lookFor = bot;
-    now = netBotLook(bot);
-    s_lookVals[n] = 0;   /* as All looks */
-    s_lookPics[n++] = -1;
-    for (f = 0; f < chars; f++)
+    if (bot >= 0)
     {
-        s_lookVals[n] = 100 + f;
-        s_lookPics[n++] = (s16)f;
+        now = netBotLook(bot);
+        s_lookVals[n] = 0;   /* as All looks */
+        s_lookPics[n++] = -1;
+        for (f = 0; f < chars; f++)
+        {
+            s_lookVals[n] = 100 + f;
+            s_lookPics[n++] = (s16)f;
+        }
+    }
+    else
+    {
+        now = netBotsLookMixed(netBotEditorCount(s_back[ONLINE_BOTS] == ONLINE_PRACTICE)) ? -2
+            : netBotFaceUsable(VrMpBotFace - 1) ? VrMpBotFace - 1 : -1;
+        if (now == -2)
+        {
+            s_lookVals[n] = -2;   /* Mixed */
+            s_lookPics[n++] = -1;
+        }
+        s_lookVals[n] = -1;   /* their own characters */
+        s_lookPics[n++] = -1;
     }
     for (f = 0; f < GEVR_FACES; f++)
     {
@@ -2435,7 +2487,8 @@ static void onlineBotLookOpen(s32 bot)
     frontFolderPortraitsLoad();
     onlineOpenSheet(ONLINE_BOTLOOK);
     s_cursor[ONLINE_BOTLOOK] = s_lookChosen;
-    vr_log("bots: bot %d's look page, %d looks", (int)(bot + 1), (int)n);
+    if (bot >= 0) vr_log("bots: bot %d's look page, %d looks", (int)(bot + 1), (int)n);
+    else vr_log("bots: all looks page, %d looks, on %s", (int)n, now == -2 ? "Mixed" : netBotsFaceName());
 }
 
 /* a portrait's name on the Look page */
@@ -2443,20 +2496,27 @@ static const char *onlineBotLookName(s32 i)
 {
     static char name[48];
     const s32 v = i >= 0 && i < s_lookCount ? s_lookVals[i] : 0;
-    const s32 face = v >= 1 && v < 100 ? v - 1 : -1;
+    const s32 face = s_lookFor >= 0 ? (v >= 1 && v < 100 ? v - 1 : -1) : v;
 
-    if (v >= 100) return netCharacterName(v - 100);
-    if (v == 0) return "As All looks";
+    if (s_lookFor >= 0 && v >= 100) return netCharacterName(v - 100);
+    if (s_lookFor >= 0 && v == 0) return "As All looks";
+    if (s_lookFor < 0 && v == -2) return "Mixed: each bot its own";
+    if (s_lookFor < 0 && v == -1) return "Their own characters";
     snprintf(name, sizeof(name), "%s (saved face)", face >= 0 ? gevrFaceName(face) : "");
     return name;
 }
 
-/* picked: the bot takes it; saved */
+/* picked: the bot takes it, or every bot (Mixed: nothing changes); saved */
 static void onlineBotLookPick(s32 i)
 {
-    const s32 v = i >= 0 && i < s_lookCount ? s_lookVals[i] : -1;
+    const s32 v = i >= 0 && i < s_lookCount ? s_lookVals[i] : -3;
 
-    if (netBotLookSet(s_lookFor, v)) vr_log("bots: bot %d look %s", (int)(s_lookFor + 1), netBotLookName(s_lookFor));
+    if (s_lookFor >= 0)
+    {
+        if (netBotLookSet(s_lookFor, v)) vr_log("bots: bot %d look %s", (int)(s_lookFor + 1), netBotLookName(s_lookFor));
+    }
+    else if (v == -2) vr_log("bots: all looks left mixed");
+    else if (v >= -1 && netHostSetBotsFace(v)) vr_log("bots: all looks %s", netBotsFaceName());
     vrSettingsSave();
 }
 
@@ -2543,8 +2603,9 @@ static Gfx *onlineGridDraw(Gfx *DL)
     }
     if (s_sheet == ONLINE_BOTLOOK)
     {
-        snprintf(label, sizeof(label), "Bot %d's Look", (int)(s_lookFor + 1));
-        return frontFolderGridDraw(DL, label, s_lookPics, count, cursor, s_lookChosen, onlineBotLookName(cursor));
+        if (s_lookFor >= 0) snprintf(label, sizeof(label), "Bot %d's Look", (int)(s_lookFor + 1));
+        return frontFolderGridDraw(DL, s_lookFor >= 0 ? label : "All looks", s_lookPics, count, cursor, s_lookChosen,
+                                   onlineBotLookName(cursor));
     }
     snprintf(label, sizeof(label), "%s", heads ? gevrLookHeadName(cursor) : gevrLookOutfitName(cursor));
     /* the first, the player's Custom one: GoldenEye's "?" until a photo is theirs (6b) */

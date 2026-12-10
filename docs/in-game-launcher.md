@@ -980,12 +980,19 @@ and options live in the game's menus. One release at the end.
        bot's Personality, the Voice page's choices. Its values are read off
        the row (stepped through once and back, nothing saved) and listed from
        the row's first, or the settings table's. A row of two still turns
-       over; BOTS' All looks and All personalities still step (each step sets
-       every bot). A on a bot's Look opens a page of portraits instead, as
+       over. A on a bot's Look opens a page of portraits instead, as
        FACE's Character (owner, 2026-12-10): As All looks, every character,
        each saved face (its character's portrait), built from those, not
        stepped: picked, the bot takes it; B changes nothing
-       (`onlineBotLookOpen`, `test_bot_look_page.py`).
+       (`onlineBotLookOpen`, `test_bot_look_page.py`). BOTS' All looks opens
+       the same page (their own characters, each saved face) and All
+       personalities a list (the personalities' table), never by stepping
+       (each step sets every bot, each one's own lost): a pick sets every
+       bot, B changes nothing, and while bots have their own the first is
+       Mixed, the one it is on, picked changing nothing (owner, 2026-12-10:
+       "cycling through them without knowing what the choices are sucks";
+       `test_bot_all_pages.py`). The page shows the list as the folder logs
+       it ("folder: list shows").
        `test_folder_choices.py` (its e guards the class in the source).
      - Left and right still step every row. `test_folder_lists.py`.
    - **The flat pause is GoldenEye's MP pause** (`mpmenu.c` gevrPauseFaceUp).

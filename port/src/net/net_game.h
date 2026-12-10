@@ -49,6 +49,11 @@ int netBotsPersonalityStep(int dir);
 int netBotLook(int n);
 int netBotLookSet(int n, int look);
 int netBotFaceUsable(int face);
+/* All looks' and All personalities' pages: All personalities set to one; whether bots
+ * 0..count-1 have personalities / looks of their own ("Mixed") */
+int netBotsPersonalitySet(int personality);
+int netBotsPersonalityMixed(int count);
+int netBotsLookMixed(int count);
 /* The round's music choice (NET_MUSIC_*) and its track in GoldenEye's pool, -1 the level's own (gevr_mpmusic.c) */
 int netActiveMusic(void);
 int netActiveMusicTrack(void);

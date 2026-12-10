@@ -2334,13 +2334,31 @@ const char *netBotsPersonalityName(void) {
     extern int VrMpBotPersonality;
     return netBotPersonalityName(VrMpBotPersonality);
 }
-/* All personalities: every bot's own gives way */
-int netBotsPersonalityStep(int dir) {
+/* All personalities: every bot's own gives way (a step, or one chosen on its list) */
+int netBotsPersonalitySet(int personality) {
     extern int VrMpBotPersonality, VrMpBotPers[7];
-    VrMpBotPersonality = (VrMpBotPersonality + (dir < 0 ? NET_PERS_COUNT - 1 : 1)) % NET_PERS_COUNT;
+    if (personality < 0 || personality >= NET_PERS_COUNT) return 0;
+    VrMpBotPersonality = personality;
     memset(VrMpBotPers, 0, sizeof(int) * 7);
     NET_LOG("bots: all %s", netBotPersonalityName(VrMpBotPersonality));
     return 1;
+}
+int netBotsPersonalityStep(int dir) {
+    extern int VrMpBotPersonality;
+    return netBotsPersonalitySet((VrMpBotPersonality + (dir < 0 ? NET_PERS_COUNT - 1 : 1)) % NET_PERS_COUNT);
+}
+/* bots 0..count-1 not all as All personalities / All looks: some have their own */
+int netBotsPersonalityMixed(int count) {
+    extern int VrMpBotPers[7];
+    for (int n = 0; n < count && n < 7; n++)
+        if (VrMpBotPers[n]) return 1;
+    return 0;
+}
+int netBotsLookMixed(int count) {
+    extern int VrMpBotLook[7];
+    for (int n = 0; n < count && n < 7; n++)
+        if (VrMpBotLook[n]) return 1;
+    return 0;
 }
 /* a saved face a bot may wear (a server has none) */
 int netBotFaceUsable(int face) { return netBotFaceValid(face); }
