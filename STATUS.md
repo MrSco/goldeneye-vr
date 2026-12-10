@@ -213,6 +213,16 @@ PC sees them (b7ee0b6b); a house round's Diorama knows both scanned floors from 
 spectator_native 7d, test_spectator_house_floors). Regression run: all passed but
 test_house_rooms split, a flake from before this round (one guard 47 s at 16:04; mine
 2 of 4 in 50 s). Headset check: the scope's furniture, the host's house Diorama.
+Installed 21:10. The owner's next round (2026-12-09 night), four fixes, not installed:
+in a Horde house round over passthrough the off hand's arm sits on the real hand (the gun
+fit's GunOffZ had put the wrist at the trigger finger; c1172f6f, test_offhand_wrist); a
+headset spectator's board says the floor and the stick click that steps it (c7776096,
+spectator_native); glass and chrome in the Diorama reflect with the world, not the ridden
+player's turn (the #30 truck fix's yaw, 0 in the Diorama; 52a4ff3f, test_diorama_glass);
+nobody left fighting a Horde wave loses the run with Retry Horde, and START WAVE waits for a
+player (owner's pick; e0303b90, test_horde_watch_now j, net_core_native). Horde, spectator
+and multiplayer tests pass. Headset check: the off hand in a house round, Facility glass in
+the Diorama.
 Next: the owner's retest; headset check (windows from their own room, guards coming
 in by the front door; one guard took 35 s to walk round outside to a kitchen door).
 Open from the round before: an online round with the owner's PC joiner on this build
