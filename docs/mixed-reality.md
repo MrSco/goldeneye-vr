@@ -153,6 +153,11 @@ table snap above feels good on its own.
   hand to the sight's point, where the shot lands (no dot: the crosshair is there). Its first version
   came out of his eye and pointed one way whatever the aim: it read the sight's cached
   point, which is view space, as a world position (fixed in 4d96e971).
+- **Glass and chrome reflections** stay with the world in the Diorama (after 0.5.34).
+  Stereo play keys them to the body's facing (#30); the Diorama has none, and the
+  player's facing turned with Bond's stick, or with whoever a spectator rides along
+  with, so Facility's glass swept as on the Dam before #30 (owner, 2026-12-09).
+  `bondview2.c` gevrReflectYawDeg, `test_diorama_glass`.
 
 ## What we took from Mario 64 MR
 

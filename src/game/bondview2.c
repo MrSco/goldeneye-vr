@@ -18373,6 +18373,21 @@ void store_BONDdata_curpos_to_previous(void) {
 }
 
 
+#ifdef GEVR
+/*
+ * The yaw a stereo view keys the glass and chrome reflections to (bondviewUpdateCameraMatrices):
+ * the body's facing in play, so they change as the eye moves, not as the head turns (issue
+ * #30). The Diorama has no body: the camera is the head over the table, and the player's
+ * facing turns with whoever the spectator rides along with, or with Bond's stick in solo's.
+ * There the reflections stay with the world (owner, 2026-12-09: "the glass on Facility was
+ * doing the same stuff that it was doing on Dam, in the guard towers... and on the truck").
+ */
+static f32 gevrReflectYawDeg(void)
+{
+    return vr_mr_diorama_active() ? 0.0f : s_gevrBaseYaw;
+}
+#endif
+
 /**
  * Address: 7F0876C4
  */
@@ -18436,7 +18451,7 @@ void bondviewUpdateCameraMatrices(coord3d* cam_pos, coord3d* cam_look_dir, coord
          * Passing the world axes straight through still made the camera's
          * rotation sweep the reflection (issue #30 headset capture).
          */
-        f32 rad = s_gevrBaseYaw * (M_PI_F / 180.0f);
+        f32 rad = gevrReflectYawDeg() * (M_PI_F / 180.0f);
 
         guLookAtReflect(&sp108, lookat,
             scaledpos.x, scaledpos.y, scaledpos.z,
