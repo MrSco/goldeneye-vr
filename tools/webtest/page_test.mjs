@@ -241,6 +241,15 @@ try {
   }
   // e2
   {
+    // Every PUT of the lobby's own state (a heartbeat, the resume's, refresh, phase) names
+    // the transport: one without it would leave a migrated lobby listed as the old host's
+    const app = readFileSync(join(ROOT, 'port', 'web', 'shell', 'app.js'), 'utf8');
+    const statePuts = [...app.matchAll(/lobbyFetch\('PUT', `\/\$\{encodeURIComponent\((?:code|lobbyState\.code)\)\}`, \{([^}]*)/g)];
+    check(statePuts.length >= 4 && statePuts.every((m) => /transport: 'webrtc'/.test(m[1])),
+      'e2. every lobby state PUT in app.js says transport webrtc: ' + statePuts.length + ' found, '
+      + statePuts.filter((m) => !/transport: 'webrtc'/.test(m[1])).length + ' without');
+  }
+  {
     const seen = [];   // [method, path, authorization, body]
     const fake = createHttpServer((req, res) => {
       const path = req.url.split('?')[0];
@@ -280,6 +289,10 @@ try {
         && first.phase === 'warmup' && first.maxPlayers === 8 && first.open === true && first.name === 'Bond',
         'e2. resume: the first heartbeat at once under the owner token, the game\'s refresh after it: '
         + JSON.stringify(seen.map((s) => s.slice(0, 2).join(' '))) + ' ' + (puts.length ? puts[0][3] : ''));
+      // The lobby the old (native) host listed as "both" now lists WebRTC: a native player's
+      // rejoin looks the transport up and must not try libjuice on a browser tab
+      check(puts.every((s) => JSON.parse(s[3]).transport === 'webrtc'),
+        'e2. resume: every heartbeat says the tab speaks WebRTC: ' + puts.map((s) => s[3]).join(' '));
       await page.close();
     } finally {
       fake.close();

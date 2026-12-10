@@ -829,6 +829,7 @@
             if (!lobbyState.lastHeartbeat || now - lobbyState.lastHeartbeat >= 15000) {
                 lobbyState.lastHeartbeat = now;
                 lobbyFetch('PUT', `/${encodeURIComponent(code)}`, {
+                    transport: 'webrtc',   // a tab elected host by a migration says it: native rejoins come over WebRTC
                     players: lobbyState.players || 1,
                     open: lobbyState.open !== false,
                     phase: lobbyState.phase || 'waiting',
@@ -998,6 +999,7 @@
                 // polling's own heartbeats do (the game's refresh follows with the count)
                 lobbyState.lastHeartbeat = Date.now();
                 await lobbyFetch('PUT', `/${encodeURIComponent(lobbyState.code)}`, {
+                    transport: 'webrtc',
                     players: lobbyState.players,
                     open: lobbyState.open,
                     phase: lobbyState.phase,
@@ -1087,6 +1089,7 @@
                 if (f[3]) lobbyState.maxPlayers = Number(f[3]) || lobbyState.maxPlayers;
                 lobbyState.lastHeartbeat = Date.now();
                 await lobbyFetch('PUT', `/${encodeURIComponent(lobbyState.code)}`, {
+                    transport: 'webrtc',
                     players: lobbyState.players,
                     open: lobbyState.open,
                     phase: lobbyState.phase || 'waiting',
@@ -1101,6 +1104,7 @@
                 lobbyState.open = lobbyState.players < (lobbyState.maxPlayers || 8);
                 lobbyState.lastHeartbeat = Date.now();
                 await lobbyFetch('PUT', `/${encodeURIComponent(lobbyState.code)}`, {
+                    transport: 'webrtc',
                     phase: lobbyState.phase,
                     players: lobbyState.players,
                     open: lobbyState.open,
