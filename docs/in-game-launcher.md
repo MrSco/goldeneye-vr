@@ -972,6 +972,18 @@ and options live in the game's menus. One release at the end.
        MAP picker's photo grid (`front.c` frontStageSelect*). Horde's grid
        has **Your House** first when there is a scan. Picking it asks the
        safety notice the first time; picking a map turns the house off.
+     - A on **any other row of more than two values** opens the same list
+       page (owner, 2026-12-10: "any option with more then two options should
+       have a screen to see all the choices... like the game servers option";
+       `gevr_online.c` onlineListOpenRow): Servers, Who Can Join, the seat,
+       Start Wave, Game Length, Players, Bots, Bot Skill, the Custom guns, a
+       bot's Personality, the Voice page's choices. Its values are read off
+       the row (stepped through once and back, nothing saved) and listed from
+       the row's first, or the settings table's. A row of two still turns
+       over; BOTS' All looks and All personalities still step (each step sets
+       every bot), and so does a bot's Look (every character and face, more
+       than a list holds).
+       `test_folder_choices.py` (its e guards the class in the source).
      - Left and right still step every row. `test_folder_lists.py`.
    - **The flat pause is GoldenEye's MP pause** (`mpmenu.c` gevrPauseFaceUp).
      It applies to one player online on a flat screen, with no headset

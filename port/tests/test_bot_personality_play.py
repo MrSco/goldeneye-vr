@@ -2,7 +2,8 @@
 
 Practice, the host watching (PracticeCheats 0x200), four Hard bots on Bunker II. Bot 1's personality is
 set on the folder's pages as a player sets it: A on Practice's Bots row, the BOTS page's Bot 1, EDIT BOT's
-Personality stepped twice (As all, Normal, Camper), back twice, START. Bots 2 to 4 have theirs in the ini
+Personality: A opens its list (As all, Normal, Camper, ..., gevr_online.c onlineListOpenRow), down twice
+and A choose Camper; back twice, START. Bots 2 to 4 have theirs in the ini
 (MpBot2Personality and on: Sniper, Rusher, Vengeful). Each bot's log line every five seconds (gevr_bot.c
 gevrBotPersonalityLog) says how it played; checked:
 
@@ -37,7 +38,9 @@ ROOT = Path(__file__).resolve().parents[2]
 EDIT_BOTS, FIRST_ROW, SECOND_ROW = ROW['bots'], 387, 448
 PLAY = TO_PRACTICE + ['20500 shot practice_page', f'21000 mouse 300 {EDIT_BOTS}', f'21300 mouse 301 {EDIT_BOTS + 1}', '22000 pad a 100',
     '23200 shot bots_page', f'23500 mouse 300 {FIRST_ROW}', f'23800 mouse 301 {FIRST_ROW + 1}', '24500 pad a 100',
-    f'26000 mouse 300 {SECOND_ROW}', f'26300 mouse 301 {SECOND_ROW + 1}', '27000 pad a 100', '27800 pad a 100', '28800 shot editbot_page',
+    # the pointer leaves Personality before A (over the list it opens, it would move the list's cursor)
+    f'26000 mouse 300 {SECOND_ROW}', f'26300 mouse 301 {SECOND_ROW + 1}', '26600 mouse 30 960', '27000 pad a 100',
+    '27600 pad dpdown 100', '28000 pad dpdown 100', '28400 pad a 100', '28800 shot editbot_page',
     '29500 pad b 100', '30500 pad b 100', '32000 pad start 100', '200000 quit']
 INI = ('[VR]\nFrameRate=60\nMpScenario=0\nPracticeCheats=512\nMpBotCount=4\nMpBotDifficulty=3\n'
        'MpStage=27\nMpLength=0\nMpBot2Personality=3\nMpBot3Personality=4\nMpBot4Personality=5\n')
@@ -88,7 +91,8 @@ def main():
             failed.append(name)
 
     check('the editor: A on Bots, Bot 1, its personality to Camper',
-          'bots: editor open' in log and 'bots: bot 1 personality Camper' in log, f'exit {code}')
+          'bots: editor open' in log and 'folder: Personality list' in log and 'folder: Personality is Camper' in log
+          and 'bots: bot 1 personality Camper' in log, f'exit {code}')
     came = {int(s): (int(k), name, pers) for s, k, name, pers in
             re.findall(r'net: bot (\d): bot (\d), ([^,]+), [^,]+, (\w+)', gevr)}
     by = {pers: slot for slot, (k, name, pers) in came.items()}

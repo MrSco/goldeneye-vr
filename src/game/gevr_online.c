@@ -129,7 +129,7 @@ enum { TYPE_NONE, TYPE_CODE, TYPE_NAME, TYPE_ADDRESS, TYPE_GUEST, TYPE_FACE };
 #define ONLINE_ADDRESS_MAX 128   /* a server's address, 127 characters (the launcher's Custom server box) */
 #define ONLINE_PAGE 16   /* a list's items a page (Open Games, LAN Games, Favorites): the rest behind More */
 
-typedef struct {
+typedef struct OnlineRow {
     char label[48];
     char value[48];
     u8 dim;
@@ -213,6 +213,15 @@ static s32 s_editBot;               /* the bot EDIT BOT is for: its number - 1 *
 static s32 s_listRow;
 static s32 s_listCount;
 static s32 s_listVals[ONLINE_CHOICES_MAX];
+/* or any other row of more than two values (owner, 2026-12-10: "any option with more then two
+ * options should have a screen to see all the choices"): its values as the row reads them,
+ * stepped through once (onlineListStepped), or a settings table row's (s_listSetting) */
+static s32 s_listStepped;
+static s32 s_listStartAt;           /* a stepped list: the place of the one it had (its first is the row's first) */
+static s32 s_listSetting = -1;
+static s32 s_listProbing;           /* a row read off: onlineStep saves nothing meanwhile */
+static char s_listNames[ONLINE_CHOICES_MAX][40];
+static char s_listLabel[32];
 static s32 s_levelRow;              /* the Level row the grid is for */
 static s32 s_levelsArmed;           /* the A that opened the grid let go: a press from here chooses */
 static s32 s_levelsLeaving;         /* chosen or backed out: back once the button is let go */
@@ -251,6 +260,8 @@ static void onlineJoinBusy(const char *what)
 }
 
 static s32 onlineSeatChr(s32 seat);   /* the seat's character, under its look (below) */
+static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info, s32 infosize);
+static s32 onlineStep(const OnlineRow *r, s32 dir);
 
 /* this build plays two on one screen (the join page, front.c): a flat game's */
 static s32 onlineHasLocal(void)
@@ -489,6 +500,7 @@ static const char *onlineListTitle(void)
 {
     const s32 field = onlineListField(s_listRow);
 
+    if (s_listStepped || s_listSetting >= 0) return s_listLabel;
     return s_listRow == ROW_MODE || s_listRow == ROW_PRACTICE_MODE ? "Mode" : field == CFG_SCENARIO ? "Scenario" : field == CFG_MUSIC ? "Music" : "Weapons";
 }
 
@@ -496,6 +508,7 @@ static const char *onlineListName(s32 v)
 {
     const s32 field = onlineListField(s_listRow);
 
+    if (s_listStepped || s_listSetting >= 0) return v >= 0 && v < s_listCount ? s_listNames[v] : "";
     if (s_listRow == ROW_MODE || s_listRow == ROW_PRACTICE_MODE) return s_modeNames[v >= 0 && v < 3 ? v : 0];
     if (s_listRow == ROW_PRACTICE + CFG_SCENARIO) return netPracticeScenarioPosName(v);
     if (field == CFG_SCENARIO) return netScenarioName(v);
@@ -507,6 +520,8 @@ static s32 onlineListCurrent(void)
 {
     const s32 field = onlineListField(s_listRow);
 
+    if (s_listStepped) return s_listStartAt;   /* read off from the one it had */
+    if (s_listSetting >= 0) return gevrSettingIndex(s_listSetting);
     if (s_listRow == ROW_MODE) return VrMpMode;
     if (s_listRow == ROW_PRACTICE_MODE) return onlinePracticeHorde() ? NET_MODE_HORDE : NET_MODE_DEATHMATCH;
     if (s_listRow == ROW_PRACTICE + CFG_SCENARIO) return netPracticeScenarioPos();
@@ -523,6 +538,8 @@ static void onlineListOpen(s32 row)
     s32 i;
 
     s_listRow = row;
+    s_listStepped = 0;
+    s_listSetting = -1;
     if (row == ROW_PRACTICE + CFG_SCENARIO) s_listCount = netPracticeScenarioChoices(s_listVals, ONLINE_CHOICES_MAX);
     else if (row == ROW_PRACTICE_MODE)
     {
@@ -549,14 +566,180 @@ static void onlineListOpen(s32 row)
     vr_log("folder: %s list, %d choices", onlineListTitle(), (int)s_listCount);
 }
 
+/* the value the row reads on sheet now (its value, else its label: Player 1's seat), stepped
+ * by dir first when dir is not 0; whether the row is there and took the step */
+static s32 onlineListStepRow(s32 sheet, s32 id, s32 dir, char *value, s32 size)
+{
+    OnlineRow rows[ONLINE_ROWS];
+    const char *start = NULL;
+    char info[96];
+    const s32 n = onlineRows(sheet, rows, &start, info, sizeof(info));
+    s32 i;
+
+    for (i = 0; i < n && rows[i].id != id; i++)
+        ;
+    if (i == n || rows[i].dim) return 0;
+    if (dir != 0 && !onlineStep(&rows[i], dir)) return 0;
+    if (value != NULL)
+    {
+        if (dir != 0) return onlineListStepRow(sheet, id, 0, value, size);
+        snprintf(value, size, "%s", rows[i].value[0] ? rows[i].value : rows[i].label);
+    }
+    return 1;
+}
+
+/* a stepped row's place in its own order now (the value its step cycles; Who Can Join's in
+ * its cycle's order), so the list reads from the row's first; -1 when the row has none */
+static s32 onlineListKey(s32 id)
+{
+    extern int VrMpBotPers[7];
+
+    if (id >= ROW_PRACTICE && id < ROW_HOSTOPT) return netPracticeValue(id - ROW_PRACTICE);
+    if (id >= ROW_HOSTOPT && id < ROW_CHEAT) return netHostValue(id - ROW_HOSTOPT);
+    switch (id)
+    {
+        case ROW_WHO: return VrMpVisibility == 0 ? 0 : VrMpVisibility == 2 ? 1 : 2;   /* Public, Friends, Private */
+        case ROW_SERVERS: return VrMpServerFilter;
+        case ROW_FACE_SEAT: return s_faceSeat;
+        case ROW_HORDE_WAVE: return VrHordeStartWave;
+        case ROW_EDIT_PERS: return s_editBot >= 0 && s_editBot < 7 ? VrMpBotPers[s_editBot] : -1;   /* 0: as All */
+    }
+    return -1;
+}
+
+/*
+ * The rows whose A stepped through more than two values, which open the list instead (the
+ * owner's class rule, 2026-12-10): those that only step one setting through its values.
+ * Each other kind keeps its A: a toggle steps (two values), a row with its own page opens
+ * it (Mode, Scenario, Weapons and Music's lists, the Level grid, the portrait pages, Bots),
+ * and these step on: BOTS' All looks and All personalities (each step sets every bot, so
+ * reading their values off would lose each bot's own), a bot's Look (each character and each
+ * face: more than a list holds), the line-up's Size and Turn (amounts).
+ */
+static s32 onlineListSteps(s32 id)
+{
+    if (id >= ROW_SETTING && id < ROW_LANGAME) return 0;   /* the settings table's: by its positions (below) */
+    if (id >= ROW_HOSTOPT && id < ROW_CHEAT) return 1;      /* Host Options' fields (netHostStep) */
+    if (id >= ROW_PRACTICE && id < ROW_HOSTOPT) return 1;   /* Practice's (netPracticeStep) */
+    return id == ROW_WHO || id == ROW_SERVERS || id == ROW_FACE_SEAT || id == ROW_HORDE_WAVE || id == ROW_EDIT_PERS;
+}
+
+/* A on a row: its every value on a list page when it has more than two; whether it opened */
+static s32 onlineListOpenRow(const OnlineRow *r)
+{
+    const s32 setting = r->id >= ROW_SETTING && r->id < ROW_LANGAME ? r->id - ROW_SETTING : -1;
+    s32 keys[ONLINE_CHOICES_MAX];
+    s32 count = 0, first = 0;
+    s32 i;
+
+    if (r->dim) return 0;
+    if (setting >= 0)
+    {
+        GevrSettingInfo si;
+
+        if (!gevrSettingInfo(setting, &si) || si.kind != GEVR_SET_CHOICE) return 0;   /* a toggle, a slider */
+        count = gevrSettingPositions(setting);
+        if (count <= 2) return 0;
+        if (count > ONLINE_CHOICES_MAX) count = ONLINE_CHOICES_MAX;
+        for (i = 0; i < count; i++) gevrSettingText(setting, i, s_listNames[i], sizeof(s_listNames[i]));
+    }
+    else
+    {
+        /* read off the row: stepped on until it reads as it began, its value too where the row has
+         * one (a bot's As all reads as the personality all have) (each step by its own rules,
+         * nothing saved meanwhile), so the list is the row's own values in its own order */
+        s32 steps = 0, back = 0;
+
+        if (!onlineListSteps(r->id) || !onlineListStepRow(s_sheet, r->id, 0, s_listNames[0], sizeof(s_listNames[0])))
+            return 0;
+        keys[0] = onlineListKey(r->id);
+        s_listProbing = 1;
+        for (count = 1; count < ONLINE_CHOICES_MAX; count++)
+        {
+            if (!onlineListStepRow(s_sheet, r->id, 1, s_listNames[count], sizeof(s_listNames[count]))) break;
+            keys[count] = onlineListKey(r->id);
+            steps++;
+            if (strcmp(s_listNames[count], s_listNames[0]) == 0 && keys[count] == keys[0])
+            {
+                back = 1;
+                break;
+            }
+        }
+        if (!back)
+        {
+            /* a step refused on the way (the rules), or more values than a list holds: back to
+             * the one it had, as many steps as it went */
+            for (i = 0; i < steps; i++) onlineListStepRow(s_sheet, r->id, -1, NULL, 0);
+        }
+        s_listProbing = 0;
+        if (count <= 2 || count >= ONLINE_CHOICES_MAX) return 0;
+        /* read from the row's first (its least value), as the other lists are, not from the one it had */
+        for (i = 1; i < count; i++)
+        {
+            if (keys[i] >= 0 && keys[i] < keys[first]) first = i;
+        }
+        if (keys[first] < 0) first = 0;
+        if (r->id == ROW_EDIT_PERS)
+        {
+            /* the bot's As all reads as the personality all have (its row's text): so named here */
+            for (i = 0; i < count; i++)
+            {
+                if (keys[i] == 0)
+                {
+                    char all[40];
+
+                    snprintf(all, sizeof(all), "As all (%s)", s_listNames[i]);
+                    memcpy(s_listNames[i], all, sizeof(all));
+                }
+            }
+        }
+        if (first > 0)
+        {
+            char names[ONLINE_CHOICES_MAX][40];
+
+            memcpy(names, s_listNames, sizeof(names));
+            for (i = 0; i < count; i++) memcpy(s_listNames[i], names[(first + i) % count], sizeof(s_listNames[i]));
+        }
+    }
+    s_listRow = r->id;
+    s_listStepped = setting < 0;
+    s_listSetting = setting;
+    s_listCount = count;
+    s_listStartAt = setting < 0 ? (count - first) % count : 0;
+    for (i = 0; i < count; i++) s_listVals[i] = setting < 0 ? (first + i) % count : i;   /* a stepped one's: steps on */
+    snprintf(s_listLabel, sizeof(s_listLabel), "%s", r->label);
+    i = (s32)strlen(s_listLabel);
+    if (i > 0 && s_listLabel[i - 1] == ':') s_listLabel[i - 1] = '\0';   /* the row's label, its colon off */
+    onlineOpenSheet(ONLINE_CHOICES);
+    i = onlineListCurrent();
+    if (i < 0 || i >= count) i = 0;
+    s_page[ONLINE_CHOICES] = i / ONLINE_PAGE;
+    s_cursor[ONLINE_CHOICES] = i % ONLINE_PAGE;
+    vr_log("folder: %s list, %d choices from %s, on %s", s_listLabel, (int)count, s_listNames[0], s_listNames[i]);
+    return 1;
+}
+
 static void onlineListPick(s32 i)
 {
     const s32 field = onlineListField(s_listRow);
     const s32 v = i >= 0 && i < s_listCount ? s_listVals[i] : -1;
+    const char *name = onlineListName(s_listStepped ? i : v);   /* a stepped list's v: steps on */
     s32 took;
 
     if (v < 0) return;
-    if (s_listRow == ROW_MODE)
+    if (s_listSetting >= 0)
+    {
+        gevrSettingSet(s_listSetting, v);   /* applied and saved by the table's rules */
+        took = 1;
+    }
+    else if (s_listStepped)
+    {
+        /* as many steps on from the one it had: the row's own rules on the way */
+        s32 k;
+
+        for (k = 0, took = 1; k < v && took; k++) took = onlineListStepRow(s_back[ONLINE_CHOICES], s_listRow, 1, NULL, 0);
+    }
+    else if (s_listRow == ROW_MODE)
     {
         took = !onlineHackCampaign();
         if (took) VrMpMode = v;
@@ -571,11 +754,11 @@ static void onlineListPick(s32 i)
     if (!took)
     {
         mpwatchPlayBeep();   /* the rules refuse it (a team scenario's size): the list stays */
-        vr_log("folder: %s %s refused", onlineListTitle(), onlineListName(v));
+        vr_log("folder: %s %s refused", onlineListTitle(), name);
         return;
     }
     vrSettingsSave();
-    vr_log("folder: %s is %s", onlineListTitle(), onlineListName(v));
+    vr_log("folder: %s is %s", onlineListTitle(), name);
     s_sheet = s_back[ONLINE_CHOICES];
     s_pointerRow = -1;
 }
@@ -1612,7 +1795,7 @@ static s32 onlineStep(const OnlineRow *r, s32 dir)
             }
             return 0;
     }
-    vrSettingsSave();
+    if (!s_listProbing) vrSettingsSave();
     return 1;
 }
 
@@ -1709,7 +1892,9 @@ static void onlineChoose(const OnlineRow *r)
         case ROW_PICK_NAMES: onlineOpenSheet(ONLINE_NAMES); break;
         case ROW_PICK_PRACTICE: onlineOpenSheet(ONLINE_PRACTICE); break;
         case ROW_PICK_FACE: onlineOpenSheet(ONLINE_FACE); break;
-        case ROW_FACE_SEAT: s_faceSeat = onlineCycle(s_faceSeat, 1, 4); break;
+        case ROW_FACE_SEAT:
+            if (!onlineListOpenRow(r)) s_faceSeat = onlineCycle(s_faceSeat, 1, 4);
+            break;
         case ROW_FACE_CHR:
         {
             /* every character at once, as Head and Outfit have theirs (owner, 2026-12-10: "the
@@ -1974,9 +2159,9 @@ static void onlineChoose(const OnlineRow *r)
                 vr_log("face: player %d wears %s", seat + 1, face >= 0 ? gevrFaceName(face) : "no face");
                 s_sheet = ONLINE_FACE;
             }
-            else
+            else if (!onlineListOpenRow(r))
             {
-                onlineStep(r, 1);   /* A on a value steps it, as the original folder's A */
+                onlineStep(r, 1);   /* A on a value of two steps it, as the original folder's A */
             }
             break;
     }
