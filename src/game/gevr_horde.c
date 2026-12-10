@@ -111,6 +111,9 @@ static HordeState s_state;
 static unsigned s_id[HORDE_GUARD_SLOTS];
 static uint8_t s_boss[HORDE_GUARD_SLOTS];
 static HordeHold s_purchase_hold[4][3]; /* per player: B/Y together, left grip, right grip */
+#define HORDE_TOUCH_TICKS 180
+static s32 s_touch_st[4]={-1,-1,-1,-1};   /* hordeTouchStation */
+static s32 s_touch_ticks[4];
 static uint32_t s_applied_explosives[4][2], s_applied_max_ammo[4], s_applied_power;
 static ObjectRecord *s_power_marker[HORDE_POWER_DROPS];
 static uint32_t s_power_marker_id[HORDE_POWER_DROPS];
@@ -467,7 +470,7 @@ void gevrHordeStageLoaded(void)
     memset(s_ammo_marker,0,sizeof(s_ammo_marker));memset(s_ammo_marker_id,0,sizeof(s_ammo_marker_id));
     memset(s_pickup_ticks,0,sizeof(s_pickup_ticks));
     s_shown_phase=~0u;s_shown_wave=~0u;s_shown_secs=~0u;
-    memset(s_prompt,0,sizeof(s_prompt));
+    memset(s_prompt,0,sizeof(s_prompt));memset(s_touch_ticks,0,sizeof(s_touch_ticks));
     s_box_marker=NULL;memset(s_wall_marker,0,sizeof(s_wall_marker));   /* the stage's objects went with it */
     s_markers_placed=FALSE;s_marker_spot=-1;s_marker_yaw=0.0f;s_carry[0]=s_carry[1]=0;
     if (netHordeActive()) {
@@ -726,6 +729,15 @@ int gevrHordeHandleAction(int slot, unsigned action, unsigned item)
     return 0;
 }
 
+/* The station a player last used (B or a grip on it, bought or refused): its prompt shows a
+ * while even where the body is nearest another station or none (a grip reaches a house's wall
+ * station from beside another; a refusal said only on the prompt must be seen) */
+static void hordeTouchStation(s32 me, s32 st)
+{
+    if (me<0 || me>=4 || st<0) return;
+    s_touch_st[me]=st;s_touch_ticks[me]=HORDE_TOUCH_TICKS;
+}
+
 /* B: the player standing at a station. The grip: the hand reaching it, so a
  * grip meant for a holster, a pickup or a door beside one buys nothing. */
 /* a station's answer: in the log; the player reads it on the station's own prompt, over the
@@ -772,6 +784,7 @@ static int hordeUseFor(s32 me, const f32 *hand)
     const f32 *at=hand?hand:g_playerPointers[me]->prop->pos.f;
     const s32 st=hordeNearestStation(at,hand!=NULL,FALSE,NULL,NULL);
     if (st<0) return 0;
+    hordeTouchStation(me,st);
     {
         char why[48];
         const char *no=hordeStationRefusal(me,st,why,sizeof(why));
@@ -827,6 +840,7 @@ static int hordeLogRefusal(s32 me, const f32 *hand, const char *by)
     char why[48];
     const char *no=hordeStationRefusal(me,st,why,sizeof(why));
     if (!no) return 0;
+    hordeTouchStation(me,st);
     sysLogPrintf(LOG_NOTE,"horde: %s at %s buys nothing: %s (%u pts)",by,hordeStationName((unsigned)st),no,
         (unsigned)s_state.credits[me]);
     return 1;
@@ -1744,7 +1758,7 @@ static void hordeRecoverGuard(s32 slot,s32 ticks)
  * its price first, what B or the grip does (or why not) last, so nothing runs off an edge;
  * the break's countdown stays on the bottom line. 1 while a prompt shows.
  */
-static s32 hordeUpdateStationPrompt(s32 me)
+static s32 hordeUpdateStationPrompt(s32 me, s32 ticks)
 {
     if (me<0 || me>=4 || !g_playerPointers[me] || netPlayerIsSpectator(me) || gevrCoopDowned(me)) {
         if (me>=0 && me<4) s_prompt[me][0]=0;
@@ -1752,7 +1766,18 @@ static s32 hordeUpdateStationPrompt(s32 me)
     }
     char prompt[HORDE_PROMPT_LEN];
     prompt[0]=0;
-    const s32 st=g_playerPointers[me]->prop?hordeNearestStation(g_playerPointers[me]->prop->pos.f,FALSE,FALSE,NULL,NULL):-1;
+    s32 st=g_playerPointers[me]->prop?hordeNearestStation(g_playerPointers[me]->prop->pos.f,FALSE,FALSE,NULL,NULL):-1;
+    {
+        /* the station in use over the body's: a hold's, else the last one B or a grip used */
+        s32 used=-1;
+        for (unsigned i=0;i<3 && used<0;i++) {
+            const unsigned t=s_purchase_hold[me][i].target;
+            if (t) used=t>=256?0:(s32)t;
+        }
+        if (used<0 && s_touch_ticks[me]>0) used=s_touch_st[me];
+        if (s_touch_ticks[me]>0) s_touch_ticks[me]-=ticks>0?ticks:1;
+        if (used>=0 && used<=HORDE_WALL_COUNT) st=used;
+    }
     {
         /* where the prompt comes and goes, and how far the body was */
         static s32 s_prompt_st[4]={-2,-2,-2,-2};
@@ -2144,7 +2169,7 @@ void gevrHordeTick(int ticks)
     }
     hordeUpdateMarkers(ticks);
     /* A station's prompt goes over the station; the bottom line keeps the countdown. */
-    for (s32 me=0;me<4;me++) if (gevrNetSlotIsLocalHuman(me)) hordeUpdateStationPrompt(me);
+    for (s32 me=0;me<4;me++) if (gevrNetSlotIsLocalHuman(me)) hordeUpdateStationPrompt(me,ticks);
     if (s_shown_phase!=s_state.phase || s_shown_wave!=s_state.wave || (counting && s_shown_secs!=secs)) {
         s32 prev=get_cur_playernum();
         for (s32 me=0;me<4;me++) {

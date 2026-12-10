@@ -503,6 +503,22 @@ int main(void)
     {f32 armour=g_playerPointers[0]->bondarmour;g_playerPointers[0]->bondarmour=1.0f;
      assert(!gevrHordeOnGrip(0,hand));g_playerPointers[0]->bondarmour=0.5f;
      assert(gevrHordeOnGrip(0,hand));gevrHordeHoldInput(1,0,0,NULL,0);g_playerPointers[0]->bondarmour=armour;}
+    /* a grip refused at a station the body is not at (code review 2026-12-10: the refusal is
+     * said only on the prompt, and the prompt went by the body): the body between stations,
+     * out of every one's reach, the hand on the armour; the prompt is the armour's, with why,
+     * over it; it goes again a while later */
+    {f32 armour=g_playerPointers[0]->bondarmour;g_playerPointers[0]->bondarmour=1.0f;
+     memcpy(hand,markers[1+5].prop->pos.f,sizeof(hand));
+     player_prop.pos=markers[1+5].prop->pos;player_prop.pos.x+=1000.0f;
+     for(int i=0;i<20;i++)gevrHordeTick(15);   /* the last grip's station shown out */
+     assert(!gevrHordePrompt(0,NULL,0,NULL));
+     assert(!gevrHordeOnGrip(0,hand));gevrHordeTick(1);
+     char said[200];float at[3];
+     assert(gevrHordePrompt(0,said,sizeof(said),at) && strstr(said,"BODY ARMOR ALREADY FULL"));
+     assert(at[0]==markers[1+5].prop->pos.x && at[2]==markers[1+5].prop->pos.z);
+     for(int i=0;i<20;i++)gevrHordeTick(15);
+     assert(!gevrHordePrompt(0,NULL,0,NULL));
+     g_playerPointers[0]->bondarmour=armour;player_prop.pos=markers[1+5].prop->pos;}
     /* Spawn identity distinguishes bosses from swarm Oddjobs. */
     feedback=*gevrHordeState();feedback.revision++;feedback.wave=20;feedback.phase=HORDE_WAVE;
     feedback.alive=3;feedback.remaining=0;gevrHordeApplyState(&feedback);
