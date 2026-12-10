@@ -1236,7 +1236,8 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             }
             add(rows, &n, ROW_PRACTICE + CFG_SCENARIO, "Scenario:", netPracticeScenarioName(), 0, 0);
             add(rows, &n, ROW_PRACTICE + CFG_STAGE, "Level:", netStageName(netPracticeValue(CFG_STAGE)), 0, 0);
-            snprintf(text, sizeof(text), "%d%s", (int)bots, netScenarioHasTeams(scenario) ? " (the teams' size)" : "");
+            /* 2v2 .. 4v4 cap them; Capture the flag and Search and destroy split the bots and the player */
+            snprintf(text, sizeof(text), "%d%s", (int)bots, netScenarioFixedTeams(scenario) ? " (the teams' size)" : "");
             add(rows, &n, ROW_PRACTICE + CFG_BOT_COUNT, "Bots:", text, 0, 0);
             add(rows, &n, ROW_PRACTICE + CFG_BOT_DIFFICULTY, "Bot Skill:", netBotDifficultyName(netPracticeValue(CFG_BOT_DIFFICULTY)), 0, 0);
             add(rows, &n, ROW_PRACTICE + CFG_WEAPON_SET, "Weapons:", scenario == NET_SCENARIO_GUN_GAME ? "The ladder"
@@ -1456,8 +1457,9 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                     snprintf(text, sizeof(text), on ? "%d on" : "Off", (int)on);
                     add(rows, &n, ROW_HOST_CHEATS, "Cheats:", text, 0, 1);
                 }
-                snprintf(text, sizeof(text), "%d%s", (int)netHostValue(CFG_MAX_PLAYERS), netScenarioHasTeams(scenario) ? " (the teams' size)" : "");
-                add(rows, &n, ROW_HOSTOPT + CFG_MAX_PLAYERS, "Players:", text, netScenarioHasTeams(scenario), 0);
+                /* 2v2 .. 4v4 have their own size; Capture the flag's and Search and destroy's sides split this count */
+                snprintf(text, sizeof(text), "%d%s", (int)netHostValue(CFG_MAX_PLAYERS), netScenarioFixedTeams(scenario) ? " (the teams' size)" : "");
+                add(rows, &n, ROW_HOSTOPT + CFG_MAX_PLAYERS, "Players:", text, netScenarioFixedTeams(scenario), 0);
                 if (bots >= 2) snprintf(text, sizeof(text), "%d", (int)bots - 1);
                 add(rows, &n, ROW_HOSTOPT + CFG_BOT_COUNT, "Bots:", bots == 0 ? "Off" : bots == 1 ? "Fill empty slots" : text, 0, 0);
                 add(rows, &n, ROW_HOSTOPT + CFG_BOT_DIFFICULTY, "Bot Skill:", netBotDifficultyName(netHostValue(CFG_BOT_DIFFICULTY)), bots == 0, 0);
@@ -3026,6 +3028,25 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         {
             snprintf(s_infoLogged, sizeof(s_infoLogged), "%s", info);
             vr_log("folder: info \"%s\"", info);
+        }
+    }
+    {
+        /* and the page's rows, once a change: each "label value", a dimmed one's "(dim)" (tests
+         * read a row's value and whether it takes a press: test_scenario_rows.py) */
+        static char s_rowsLogged[768];
+        static s32 s_rowsSheet = -1;
+        char line[768];
+        s32 len = 0;
+
+        line[0] = '\0';
+        for (i = 0; i < count && len < (s32)sizeof(line) - 1; i++)
+            len += snprintf(line + len, sizeof(line) - len, "%s%s%s%s%s", i > 0 ? "; " : "", rows[i].label,
+                            rows[i].value[0] ? " " : "", rows[i].value, rows[i].dim ? " (dim)" : "");
+        if (s_rowsSheet != s_sheet || strcmp(s_rowsLogged, line) != 0)
+        {
+            s_rowsSheet = s_sheet;
+            snprintf(s_rowsLogged, sizeof(s_rowsLogged), "%s", line);
+            vr_log("folder: rows on page %d: %s", (int)s_sheet, line);
         }
     }
     {

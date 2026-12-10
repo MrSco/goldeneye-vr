@@ -2214,6 +2214,13 @@ EXPORT int test_core_host_options(void) {
     CHECK(netHostStep(CFG_SCENARIO,1) && VrMpScenario==1);
     VrMpScenario=NET_SCENARIO_3V3-1;CHECK(netHostStep(CFG_SCENARIO,1) && VrMpScenario==NET_SCENARIO_3V3);
     CHECK(netHostValue(CFG_MAX_PLAYERS)==6 && !netHostStep(CFG_MAX_PLAYERS,1));
+    /* Capture the flag and Search and destroy split the host's count, 2 to 8: the row steps
+     * (release review 11: it was refused as a fixed size) */
+    VrMpScenario=NET_SCENARIO_CTF;VrMpMaxPlayers=4;
+    CHECK(netHostValue(CFG_MAX_PLAYERS)==4 && netHostStep(CFG_MAX_PLAYERS,1) && VrMpMaxPlayers==5 && netHostValue(CFG_MAX_PLAYERS)==5);
+    VrMpScenario=NET_SCENARIO_SND;VrMpMaxPlayers=8;
+    CHECK(netHostStep(CFG_MAX_PLAYERS,1) && VrMpMaxPlayers==2 && netHostStep(CFG_MAX_PLAYERS,-1) && VrMpMaxPlayers==8);
+    VrMpMaxPlayers=4;
     VrMpScenario=0;
     /* Level and Players wrap and save */
     CHECK(netHostStep(CFG_STAGE,1) && netHostValue(CFG_STAGE)==netStageIndexOf(27)+1 && VrMpStage==netStage(netStageIndexOf(27)+1)->level_id);

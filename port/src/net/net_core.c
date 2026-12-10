@@ -5265,8 +5265,8 @@ int netPracticeStep(int field, int dir) {
  * starts with, before it is hosted (the pause window's rows change it after). The saved choices
  * (netMatchConfigFromSettings, a deathmatch's whatever the Mode row says), stepped by the host's
  * rules as Practice's page is, and saved. Its own rows beyond Practice's: CFG_BOT_COUNT is the
- * Bots row (0 Off, 1 Fill, 2.. a fixed 1..7), CFG_MAX_PLAYERS the player count (a team
- * scenario's own size shown), CFG_CUSTOM0..3 the Custom set's four guns (an item's list
+ * Bots row (0 Off, 1 Fill, 2.. a fixed 1..7), CFG_MAX_PLAYERS the player count (a fixed-size
+ * team scenario's own size shown), CFG_CUSTOM0..3 the Custom set's four guns (an item's list
  * position), CFG_HORDE_STAGE Horde's map (its list position).
  */
 static NetMatchConfig netHostOptionsConfig(void) {
@@ -5317,7 +5317,8 @@ int netHostStep(int field, int dir) {
         break;
     case CFG_MUSIC: c.music = (uint8_t)netCycle(c.music, dir, NET_MUSIC_CHOICES); break;
     case CFG_MAX_PLAYERS:
-        if (netScenarioHasTeams(c.scenario)) return 0;   /* the teams' size */
+        /* 2v2 .. 4v4: their own size; Capture the flag's and Search and destroy's sides split this count */
+        if (netScenarioFixedTeams(c.scenario)) return 0;
         c.max_players = (uint8_t)(2 + netCycle(c.max_players - 2, dir, GEVR_MAX_PLAYERS - 1));
         break;
     case CFG_BOT_COUNT: {
