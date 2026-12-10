@@ -8438,6 +8438,7 @@ bool netHostTakeOver(uint16_t port) {
     NET_LOG("Hosting the match from slot %d on port %u; %d player(s) have 20 s to come back, %d bot(s) adopted", s_local_slot, (unsigned)netGetHostPort(), waiting, bots);
     netCoopBecameHost();
     gevrHordeBecameHost();   /* co-op: the guards' AI resumes here */
+    gevrHouseLevelKeepNet(1);   /* a Your House match plays on in the old host's house */
     return true;
 }
 
@@ -8885,6 +8886,7 @@ static void netHousePack(void) {
     static u8 packed[GEVR_HOUSE_NET_MAX];
     const int want = netStageIsHouse(s_lobby_state.config.stage) ||
                      (s_round.config.mode == NET_MODE_HORDE && netStageIsHouse(s_round.config.stage));
+    if (!want) gevrHouseLevelKeepNet(0);   /* a house a migration kept goes with Your House */
     const int size = want && !s_dedicated
                      ? gevrHouseLevelPackSource(packed, (int)sizeof(packed)) : 0;
     if (netPhotoTake(&s_house, size > 0 ? packed : NULL, size > 0 ? (uint32_t)size : 0, 0) == 1)

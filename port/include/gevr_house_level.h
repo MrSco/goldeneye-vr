@@ -39,6 +39,9 @@ int  gevrHouseLevelChosen(void);
 #define GEVR_HOUSE_NET_MAX (4 + GEVR_HOUSE_PACK_MAX + GEVR_HOUSE_STATIONS_TEXT)
 int  gevrHouseLevelPackSource(unsigned char *out, int max);
 void gevrHouseLevelSetNet(const unsigned char *pack, int size);
+/* net_core.c: this machine took the match over (1: it hosts on in the old host's house, as the
+ * peers have it), or Your House went off (0: its own scan from now) */
+void gevrHouseLevelKeepNet(int keep);
 /* a client's: the host's stations text (NUL-ended), or NULL (not a client, none came) */
 const char *gevrHouseLevelNetStations(void);
 /* ... and the house pad Horde's round starts on there, the host's (its "start" line), or -1.

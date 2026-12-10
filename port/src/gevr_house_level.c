@@ -133,6 +133,8 @@ static int s_hasNet;
 static unsigned char s_netPack[GEVR_HOUSE_PACK_MAX];   /* the house's bytes, to see a change */
 static int s_netPackSize;
 static char s_netStations[GEVR_HOUSE_STATIONS_TEXT];
+/* this machine took the match over (a host migration) in the old host's house: it hosts on in it */
+static int s_netKept;
 extern int netHouseFromHost(void);   /* net_core.c: a client in a match (the host's house is the one) */
 
 void gevrHouseLevelSetNet(const unsigned char *pack, int size)
@@ -141,6 +143,7 @@ void gevrHouseLevelSetNet(const unsigned char *pack, int size)
     int houseSize, textSize;
     if (!pack || size <= 0) {
         s_hasNet = 0;
+        s_netKept = 0;
         s_netPackSize = 0;
         s_netStations[0] = 0;
         gevrHouseFree(&s_net);
@@ -194,16 +197,35 @@ int gevrHouseLevelNetStart(void)
 
 static const GevrHouse *houseSourceOwn(void);
 
-/* the scan "Your House" plays in: a client's, the host's; else --house's, else the headset's own */
+/* the scan "Your House" plays in: a client's, the host's (a host that took the match over, the
+ * old host's still); else --house's, else the headset's own */
 static const GevrHouse *houseSource(void)
 {
-    if (netHouseFromHost()) return s_hasNet && gevrHouseUsable(&s_net) ? &s_net : NULL;
+    if (netHouseFromHost() || (s_netKept && s_hasNet)) return s_hasNet && gevrHouseUsable(&s_net) ? &s_net : NULL;
     return houseSourceOwn();
+}
+
+/* The host that took a Your House match over plays on in the house the match started in, as
+ * every peer has it: packed for those who come back or join, and loaded at a restart (review
+ * 2026-12-10: it packed its own scan, so a PC or browser host sent the peers no house, and a
+ * headset host its own rooms, mid-match). Until Your House is turned off, or the session ends
+ * (gevrHouseLevelSetNet(NULL)); turned on again, it is this machine's own scan. */
+void gevrHouseLevelKeepNet(int keep)
+{
+    char line[256];
+    if (keep && s_hasNet && !s_netKept) {
+        s_netKept = 1;
+        gevrHouseDescribe(&s_net, line, sizeof(line));
+        sysLogPrintf(LOG_NOTE, "house: hosting on in the old host's house: %s", line);
+    } else if (!keep && s_netKept) {
+        s_netKept = 0;
+        sysLogPrintf(LOG_NOTE, "house: the old host's house goes with Your House off");
+    }
 }
 
 int gevrHouseLevelPackSource(unsigned char *out, int max)
 {
-    const GevrHouse *h = houseSourceOwn();
+    const GevrHouse *h = houseSource();
     int n, text;
     if (!h) return 0;
     if (max < 4) return -1;

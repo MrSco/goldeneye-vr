@@ -90,6 +90,8 @@ int gevrHouseLevelPackSource(unsigned char *out, int max) {
     return house_pack_size;
 }
 void gevrHouseLevelSetNet(const unsigned char *pack, int size) { (void)pack; (void)size; }
+static int house_kept = -1;   /* test_core_house: the last gevrHouseLevelKeepNet */
+void gevrHouseLevelKeepNet(int keep) { house_kept = keep; }
 int VrMpVrOnly,VrMpHandReloadOnly,VrMpAllowSpectators=1;
 int VrMpFaces=1;
 unsigned long long VrMpFavStages;
@@ -2095,9 +2097,9 @@ EXPORT int test_core_house(void) {
     s_lobby_state.config.stage=34;
     house_wires=0;s_house_tick=0;netSyncHouse();
     CHECK(s_house.id!=0 && roundHouseTo(&joiner)==0);
-    /* neither: none now */
-    s_round.config.stage=34;
-    s_house_tick=0;netSyncHouse();CHECK(s_house.id==0);
+    /* neither: none now, and a house a migration kept goes with it (release review 7) */
+    s_round.config.stage=34;house_kept=-1;
+    s_house_tick=0;netSyncHouse();CHECK(s_house.id==0 && house_kept==0);
     /* turned on in a setup break and the run restarted at once, the next repack a second off:
      * the house goes before the reset */
     s_lobby_state.config.stage=(uint8_t)(34|NET_STAGE_HOUSE);
