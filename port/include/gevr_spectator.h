@@ -64,6 +64,7 @@ const char *gevrSpecPlatformName(int platform);
 int  gevrSpecCardText(int slot, char *out, int size);
 /* a headset's controls at the table as lines, for the board beside it (vr_mr.cpp) */
 int  gevrSpecVrTipsText(char *out, int size);
+int  gevrSpecVrTipsTextFor(char *out, int size, int onBoard);   /* onBoard 0: the HUD label, no board up */
 
 /* the Diorama camera this frame (bondview2.c), for picking and labels */
 void gevrSpecNoteCamera(const float pos[3], const float look[3], const float up[3], float fovyDeg, float aspect);

@@ -118,6 +118,7 @@ static int s_boardRows = -1, s_boardStyle[8];
 static float s_boardHealth[8], s_boardArmour[8];
 static char s_boardName[8][32], s_boardTitle[32], s_boardFloor[32];
 void vr_mr_spectator_board_hide(void) { s_boardRows = -1; }
+int vr_mr_spectator_board_rows(void) { return s_boardRows; }
 void vr_mr_spectator_board_title(const char *t, const char *c) { (void)c; snprintf(s_boardTitle, sizeof(s_boardTitle), "%s", t); s_boardFloor[0] = 0; s_boardRows = 0; }
 void vr_mr_spectator_board_floor(const char *f) { if (s_boardRows >= 0) snprintf(s_boardFloor, sizeof(s_boardFloor), "%s", f); }
 /* the view's controls under the standings (vr_mr_spectator_board_tips), as given */
@@ -662,6 +663,22 @@ int main(void) {
                 gevrSpecFloorNext();
                 CHECK(strstr(s_notified, "Floor") != NULL, "with the clean HUD (no board), the toast says it");
                 VrMrSpectatorCleanHud = 0;
+                /* code review 2026-12-10: no board up (none this frame): the toast says the
+                 * floor, and the HUD label that stands in for the board says the floor and
+                 * its click, and no board to move */
+                vr_mr_spectator_board_hide();
+                s_notified[0] = 0;
+                gevrSpecFloorNext();
+                CHECK(strstr(s_notified, "Floor") != NULL, "with no board up, the toast says the floor");
+                {
+                    char label[512];
+                    gevrSpecVrTipsTextFor(label, sizeof(label), 0);
+                    CHECK(strstr(label, "FLOOR ") && strstr(label, "R-STICK CLICK: NEXT") && !strstr(label, "THIS BOARD"),
+                          "the no-board label: the floor and its click, no board to move");
+                    gevrSpecVrTipsTextFor(label, sizeof(label), 1);
+                    CHECK(!strstr(label, "STICK CLICK: NEXT") && strstr(label, "THIS BOARD + GRIP: MOVE IT"),
+                          "the board's own tips: the board's floor line says the floor, a grip moves it");
+                }
                 gevrSpecBack();   /* the players' floor again */
                 gevrSpecFocus(1);
                 memcpy(s_pos, keepPos, sizeof(s_pos)); memcpy(s_feet, keepFeet, sizeof(s_feet));

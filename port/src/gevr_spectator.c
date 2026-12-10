@@ -368,6 +368,7 @@ extern void vr_mr_spectator_tags_clear(void);
 extern void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *stats, int style, int team,
                                     float health, float armour);
 extern void vr_mr_spectator_board_hide(void);
+extern int vr_mr_spectator_board_rows(void);   /* -1: no board up */
 extern void vr_mr_spectator_board_title(const char *title, const char *clock);
 extern void vr_mr_spectator_board_floor(const char *floor);
 extern void vr_mr_spectator_board_tips(const char *text);
@@ -819,7 +820,9 @@ static void specVrGripTips(char *out, int size) {
              sizeStick, roofLine, roofs == 1 ? "DOLLHOUSE" : roofs == 2 ? "VIEW" : "OFF");
 }
 
-int gevrSpecVrTipsText(char *out, int size) {
+/* onBoard 0: bondview2.c's HUD label while no board is up: no board to move, and the floor
+ * and its click said here, as the board's floor line would (code review 2026-12-10) */
+int gevrSpecVrTipsTextFor(char *out, int size, int onBoard) {
     if (!out || size <= 0) return 0;
     out[0] = '\0';
     char grips[200];
@@ -836,17 +839,25 @@ int gevrSpecVrTipsText(char *out, int size) {
             : netSlotReady(netGetLocalSlot()) ? (held ? "BACK AT THE WAVE'S END" : netHordeActive() ? "JOINING IN" : "PLAYING THE NEXT ROUND")
             : held ? "MENU: PLAY AT THE WAVE'S END" : netHordeActive() ? "MENU: PLAY NOW" : "MENU: PLAY NEXT ROUND";
         snprintf(out, size, "THE WHOLE ARENA\nPOINT + TRIGGER: FOLLOW\nPOINT + GRIP, PULL: EYES\nA/B: PLAYERS  X: EYES  Y: HUD\n%s\n"
-                 "POINT AT THIS BOARD + GRIP: MOVE IT\n%s", grips, join);
+                 "%s%s", grips, onBoard ? "POINT AT THIS BOARD + GRIP: MOVE IT\n" : "", join);
     } else {
         /* their card, as a flat screen's (owner, 2026-12-02: the trigger "to get stats or follow") */
         char card[160];
         gevrSpecCardText(following, card, sizeof(card));
-        snprintf(out, size, "FOLLOWING %s\n%s%sGRIP + PULL, X: EYES\nA/B: PLAYERS  STICK: ARENA\n%s\nPOINT AT THIS BOARD + GRIP: MOVE IT",
-                 followed, card, card[0] ? "\n" : "", grips);
+        snprintf(out, size, "FOLLOWING %s\n%s%sGRIP + PULL, X: EYES\nA/B: PLAYERS  STICK: ARENA\n%s%s",
+                 followed, card, card[0] ? "\n" : "", grips, onBoard ? "\nPOINT AT THIS BOARD + GRIP: MOVE IT" : "");
+    }
+    {
+        char floor[24];
+        const size_t len = strlen(out);
+        if (!onBoard && gevrSpecFloorText(floor, sizeof(floor)) && len + 1 < (size_t)size)
+            snprintf(out + len, size - len, "\n%s   %s-STICK CLICK: NEXT", floor,
+                     (VrSwapJoysticks != 0) == (VrLeftHandedMode != 0) ? "R" : "L");
     }
     for (char *c = out; *c; c++) if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 'a' + 'A');   /* the HUD font's capitals */
     return 1;
 }
+int gevrSpecVrTipsText(char *out, int size) { return gevrSpecVrTipsTextFor(out, size, 1); }
 
 /* ---- A flat screen's keys, mouse and pad ---- */
 
@@ -1034,9 +1045,10 @@ void gevrSpecFloorNext(void) {
         snprintf(note, sizeof(note), "Floor %d of %d", next + 1, s_floorCount);
     }
     /* a headset's board says the floor (its floor line): a toast of it too was the floor said
-     * twice (owner, 2026-12-10); with the board off (the clean HUD) or one floor, the toast */
+     * twice (owner, 2026-12-10); with the board off (the clean HUD, or none up) or one floor,
+     * the toast */
     if (specHeadset()) {
-        if (s_floorCount < 2 || VrMrSpectatorCleanHud) gevrNotifyModeChange(note);
+        if (s_floorCount < 2 || VrMrSpectatorCleanHud || vr_mr_spectator_board_rows() < 0) gevrNotifyModeChange(note);
     } else {
         specToast(note);
     }

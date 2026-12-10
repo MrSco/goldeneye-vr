@@ -20552,9 +20552,9 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
              * should be moved into it"): here only while no board is up, the same lines
              * (gevr_spectator.c gevrSpecVrTipsText) */
             extern int vr_mr_spectator_board_rows(void);
-            extern int gevrSpecVrTipsText(char *out, int size);
+            extern int gevrSpecVrTipsTextFor(char *out, int size, int onBoard);
             if (vr_mr_spectator_board_rows() >= 0) return gdl;
-            gevrSpecVrTipsText(label, sizeof(label));
+            gevrSpecVrTipsTextFor(label, sizeof(label), 0);   /* no board: no board to move; the floor's line */
             /* every figure is named over its head (vr_mr.cpp vr_mr_spectator_tag_add), not
              * here: a line here moved the others (owner) */
         }
