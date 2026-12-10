@@ -49,6 +49,7 @@ void gevrCompanionFromWatch(const void *packet, int size) { (void)packet; (void)
 void gevrCompanionFromWatchFor(const void *packet, int size, int forThisGame) { (void)packet; (void)size; (void)forThisGame; }
 void gevrCompanionPostModel(int item, const void *data, int size) { (void)item; (void)data; (void)size; }
 void gevrCompanionPostMusic(const void *data, int size) { (void)data; (void)size; }
+void gevrCompanionFontMetrics(int font, const GevrCompanionFontMetrics *m) { (void)font; (void)m; }
 #else
 
 #ifdef _WIN32
