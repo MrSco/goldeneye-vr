@@ -122,6 +122,8 @@ static s32 seatTests(void)
     check("a. a set photo is opaque", half[3] == 255 && half[sizeof(half) - 1] == 255);
     gevrPhotoCrop(&src, 0, 0, 100, half, GEVR_PHOTO_SIZE * 4);
     check("a. beyond the picture's edge: its edge pixels", half[0] == 0 && half[1] == 0 && half[3] == 255);
+    gevrPhotoCrop(&src, NAN, NAN, 100, half, GEVR_PHOTO_SIZE * 4);
+    check("a. a centre that is no number reads the picture's corner, not past it", half[0] == 0 && half[1] == 0 && half[3] == 255);
     gevrPhotoCrop(&src, 200, 100, 50, half, GEVR_PHOTO_SIZE * 4);
     check("a. zoomed in: a narrower span of red", abs(half[0] - 175 * 255 / 399) <= 2 && abs(half[(GEVR_PHOTO_SIZE - 1) * 4] - 224 * 255 / 399) <= 2);
 
@@ -274,6 +276,13 @@ static s32 lineupTests(void)
           && gevrPhotoFitRead(text, &back, &w, &h, &cut) && w == 400 && h == 300 && cut == 1234567u
           && back.mirror == 1 && near(back.span, fit.span, 0.01f) && back.marks == 2 && near(back.mark[1][1], 0.75f, 0.0001f));
     check("h. not a fit: refused", !gevrPhotoFitRead("gevr photo fit 9\n", &back, &w, &h, &cut));
+    check("h. a fit file's nan and inf refused (the crop makes them pixel indices)",
+          !gevrPhotoFitRead("gevr photo fit 1\npicture 400 300\ncentre nan 10\nspan 50\nturn 0\nmirror 0\ncut 1\nmarks 0\n",
+                            &back, &w, &h, &cut)
+          && !gevrPhotoFitRead("gevr photo fit 1\npicture 400 300\ncentre 10 10\nspan inf\nturn 0\nmirror 0\ncut 1\nmarks 0\n",
+                               &back, &w, &h, &cut)
+          && !gevrPhotoFitRead("gevr photo fit 1\npicture 400 300\ncentre 10 10\nspan 50\nturn 0\nmirror 0\ncut 1\nmarks 1 nan 0.5\n",
+                               &back, &w, &h, &cut));
 
     /* the page: a picture opened for seat 3's front, turned, kept; Line up opens it again */
     gevrPngWrite(fsFullPath("$S/pic.png"), img.rgba, img.w, img.h);

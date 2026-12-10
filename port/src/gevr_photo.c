@@ -63,9 +63,10 @@ static s32 exifOrientation(const u8 *d, s32 n)
 
             if (!(le ? t[0] == 'I' && t[1] == 'I' : t[0] == 'M' && t[1] == 'M')) return 1;
             ifd = rd32(t + 4, le);
-            if (ifd + 2 > (u32)tn) return 1;
+            /* the file's offset, any 32 bits: ifd + 2 would wrap past the segment's end */
+            if (ifd > (u32)tn || (u32)tn - ifd < 2) return 1;
             count = rd16(t + ifd, le);
-            for (k = 0; k < count && ifd + 2 + k * 12 + 12 <= (u32)tn; k++)
+            for (k = 0; k < count && k < ((u32)tn - ifd - 2) / 12; k++)
             {
                 const u8 *e = t + ifd + 2 + k * 12;
 
@@ -280,8 +281,8 @@ static void sample(const GevrImage *s, f32 x, f32 y, u8 *out)
     f32 fy;
     s32 c;
 
-    if (x < 0) x = 0;
-    if (y < 0) y = 0;
+    if (!(x >= 0)) x = 0;   /* NaN too: (s32)NaN is no index */
+    if (!(y >= 0)) y = 0;
     if (x > s->w - 1) x = (f32)(s->w - 1);
     if (y > s->h - 1) y = (f32)(s->h - 1);
     x0 = (s32)x;
@@ -573,7 +574,10 @@ s32 gevrPhotoFitRead(const char *text, GevrPhotoFit *fit, s32 *w, s32 *h, u32 *c
     if (sscanf(text + 17, "picture %d %d\ncentre %f %f\nspan %f\nturn %f\nmirror %d\ncut %u\nmarks %d", &pw, &ph, &fit->cx,
                &fit->cy, &fit->span, &fit->turn, &mirror, &c, &marks) != 9)
         return 0;
-    if (pw <= 0 || ph <= 0 || !(fit->span > 0) || marks < 0 || marks > GEVR_PHOTO_MARKS) return 0;
+    /* the file's numbers, "nan" and "inf" too: the crop turns them into pixel indices */
+    if (pw <= 0 || ph <= 0 || !(fit->span > 0) || !isfinite(fit->span) || !isfinite(fit->cx) || !isfinite(fit->cy)
+        || !isfinite(fit->turn) || marks < 0 || marks > GEVR_PHOTO_MARKS)
+        return 0;
     fit->mirror = mirror != 0;
     m = strstr(text, "\nmarks ");
     m = m ? strchr(m + 7, ' ') : NULL;
@@ -583,7 +587,7 @@ s32 gevrPhotoFitRead(const char *text, GevrPhotoFit *fit, s32 *w, s32 *h, u32 *c
         f32 v;
         int used = 0;
 
-        if (!m || sscanf(m, " %f %f%n", &u, &v, &used) != 2) return 0;
+        if (!m || sscanf(m, " %f %f%n", &u, &v, &used) != 2 || !isfinite(u) || !isfinite(v)) return 0;
         fit->mark[i][0] = u;
         fit->mark[i][1] = v;
         m += used;
@@ -1408,6 +1412,7 @@ static void lineupSet(GevrImage *img, const GevrPhotoFit *fit, s32 kept)
     s_lineup = *img;
     memset(img, 0, sizeof(*img));
     s_fit = *fit;
+    fitClamp(&s_lineup, s_lineupHalf, &s_fit);   /* a kept fit's numbers are a file's */
     s_lineupKept = kept;
     lineupChanged();
 }

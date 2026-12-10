@@ -102,6 +102,26 @@ def main():
         run = subprocess.run([str(exe), 'decode', str(bad), str(tmp / 'bad.png')], capture_output=True, text=True)
         check('decoding: not a picture is refused', run.returncode != 0)
 
+        # a JPEG's EXIF is the file's own numbers: an IFD0 offset at the top of 32 bits
+        # (ifd + 2 wrapped to 0 or 1 and passed the segment's bound: a read 4 GB on, a crash)
+        # or an entry count past the segment is read no further than the segment; the
+        # picture still decodes (stb_image skips APP1)
+        import io
+        import struct
+        plain = io.BytesIO()
+        base.save(plain, 'JPEG', quality=90)
+        plain = plain.getvalue()
+        for name, order, ifd, count in (('ifd-fffffffe', 'II', 0xFFFFFFFE, 1), ('ifd-ffffffff', 'MM', 0xFFFFFFFF, 1),
+                                        ('ifd-at-end', 'II', 8, 0xFFFF)):
+            e = '<' if order == 'II' else '>'
+            tiff = order.encode() + struct.pack(e + 'HI', 42, ifd) + struct.pack(e + 'H', count) + bytes(6)
+            app1 = b'Exif\0\0' + tiff
+            crafted = tmp / f'{name}.jpg'
+            crafted.write_bytes(plain[:2] + b'\xff\xe1' + struct.pack('>H', len(app1) + 2) + app1 + plain[2:])
+            run = subprocess.run([str(exe), 'decode', str(crafted), str(tmp / f'{name}.png')], capture_output=True, text=True)
+            check(f'decoding: an EXIF {name} stays in its segment', run.returncode == 0 and 'decoded 300x200' in run.stdout,
+                  f'exit {run.returncode} {run.stdout.strip()}')
+
         # a peer's packed photo (gevrPhotoOtherSet): a 256x128 JPEG with halves 1..3 is set;
         # anything else is refused from its header, before a decode (a huge one would
         # take the memory and the time first)
