@@ -271,7 +271,10 @@ int gevrTextFlowStatus(const char *src, char *dst, int dstsize, int wrapwidth,
             {
                 joined[jn++] = line[i];
             }
-            joined[jn++] = '\n';
+            if (jn < (int) sizeof(joined) - 1)
+            {
+                joined[jn++] = '\n';   /* a join full drops the rest's breaks: never past its end */
+            }
             ln = 0;
             for (i = 0; i < n && ln < FLOW_LINE_MAX - 1; i++)
             {

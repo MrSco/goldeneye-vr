@@ -156,6 +156,20 @@ int main(void)
         /* a short one stands */
         gevrTextFlowStatus("WAVE 1 IN 3 - 500 PTS", out, sizeof out, 260, fakeWidth, NULL);
         CHECK(strcmp(out, "WAVE 1 IN 3 - 500 PTS") == 0, "short: \"%s\"", out);
+        {
+            /* a status longer than the join's 512 bytes, every part a line of its own: the
+             * line breaks past the join's end are dropped, not written past it (the build's
+             * stack protector would stop the run) */
+            static char longer[64 * 40];
+            static char big[8192];
+            int n = 0, parts;
+            for (parts = 0; parts < 60; parts++)
+                n += snprintf(longer + n, sizeof longer - n, "%sABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", parts ? " - " : "");
+            gevrTextFlowStatus(longer, big, sizeof big, 260, fakeWidth, NULL);
+            CHECK(strncmp(big, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\nABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\n", 74) == 0,
+                  "long: \"%.80s\"", big);
+            CHECK(strlen(big) < 600, "long: %u bytes from a 512-byte join", (unsigned)strlen(big));
+        }
     }
 
     if (failures)
