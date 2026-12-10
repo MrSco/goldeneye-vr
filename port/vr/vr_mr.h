@@ -131,6 +131,9 @@ int  vr_mr_spectator_tag_count(void);
 /* the standings' board beside the table, each frame: hidden, or a title and its rows */
 void vr_mr_spectator_board_hide(void);
 void vr_mr_spectator_board_title(const char *title, const char *clock);
+/* after the title: the arena's floor ("Floor 1 of 2"; "" one floor), a line under the rows
+ * with the stick click that steps it */
+void vr_mr_spectator_board_floor(const char *floor);
 void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team,
                                float health, float armour);
 int  vr_mr_spectator_board_rows(void);

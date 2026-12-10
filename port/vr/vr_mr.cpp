@@ -58,6 +58,7 @@ extern int VrPlayMode;
 extern int VrThirdPerson;
 extern int VrScreenPassthrough;
 extern int VrLeftHandedMode;   /* vr_settings.h: the physical controllers swap roles */
+extern int VrSwapJoysticks;    /* vr_settings.h: the sticks swap hands */
 }
 
 static constexpr float MR_PI = 3.14159265358979323846f;
@@ -173,7 +174,7 @@ static int   s_specTagCount;
 struct MrSpecBoardRow { char name[20]; int kills, losses, points, style, team; float health, armour; };
 static MrSpecBoardRow s_specBoard[8];
 static int   s_specBoardRows = -1;   /* -1: no board */
-static char  s_specBoardTitle[24], s_specBoardClock[16];
+static char  s_specBoardTitle[24], s_specBoardClock[16], s_specBoardFloor[16];
 /* the player a headset spectator's hand has plucked (vr_mr_spectator_held): a copy of
  * them in that hand, as they move in the match (chr.c gevrSpecHeldRender), held as a
  * statue (mr_statue_pose): its turn against the hand from the grab, its waist in the palm */
@@ -573,6 +574,7 @@ extern "C" void vr_mr_spectator_board_title(const char *title, const char *clock
     if (!s_specStereo) { s_specBoardRows = -1; return; }
     snprintf(s_specBoardTitle, sizeof(s_specBoardTitle), "%s", title ? title : "");
     snprintf(s_specBoardClock, sizeof(s_specBoardClock), "%s", clock ? clock : "");
+    s_specBoardFloor[0] = 0;
     s_specBoardRows = 0;
 }
 extern "C" void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team,
@@ -582,6 +584,10 @@ extern "C" void vr_mr_spectator_board_row(const char *name, int kills, int losse
     snprintf(r.name, sizeof(r.name), "%s", name ? name : "");
     r.kills = kills; r.losses = losses; r.points = points; r.style = style; r.team = team;
     r.health = health; r.armour = armour;
+}
+extern "C" void vr_mr_spectator_board_floor(const char *floor) {
+    if (s_specBoardRows < 0) return;
+    snprintf(s_specBoardFloor, sizeof(s_specBoardFloor), "%s", floor ? floor : "");
 }
 extern "C" int vr_mr_spectator_board_rows(void) { return s_specBoardRows; }
 
@@ -3067,7 +3073,8 @@ static void mr_draw_spectator_board(const float vp0[16], const float vp1[16]) {
     const float xRank = pad, xName = pad + 3.0f * cw, xBar = xName + (nameCols + 1) * cw, barW = 6.0f * cw;
     const float xK = xBar + barW + 4.0f * cw, xD = xK + 4.0f * cw, xP = xD + 5.0f * cw;
     const float W = xP + pad, rows = (float)std::max(s_specBoardRows, 1);
-    const float H = pad * 2.0f + lh * (2.0f + rows) + 2.0f * px;
+    const float foot = s_specBoardFloor[0] ? 1.0f : 0.0f;   /* the floor line under the rows */
+    const float H = pad * 2.0f + lh * (2.0f + rows + foot) + 2.0f * px;
     float o[3];
     for (int i = 0; i < 3; i++) o[i] = top[i] - rt[i] * (W * 0.5f) - up[i] * H;   /* bottom-left */
     static std::vector<float> panel, bar, barHi, edge, red, blue, txtW, txtG, txtD, track, hp, hpLow, ar;
@@ -3121,6 +3128,14 @@ static void mr_draw_spectator_board(const float vp0[16], const float vp1[16]) {
         putRight(txtD, buf, xD, y);
         snprintf(buf, sizeof(buf), "%d", r.points);
         putRight(followed ? txtG : txtW, buf, xP, y);
+    }
+    if (foot > 0.0f) {
+        /* the stick its short click is read from (input.c: hand 1's, which goes with its stick
+         * under SwapJoysticks): the right one unless exactly one of the swaps is on */
+        char line[48];
+        snprintf(line, sizeof(line), "%s   %s-STICK CLICK: NEXT", s_specBoardFloor,
+                 (VrSwapJoysticks != 0) == (VrLeftHandedMode != 0) ? "R" : "L");
+        put(txtD, line, xRank, H - pad - lh * (3.0f + rows) + 2.0f * px);
     }
     auto draw = [&](const std::vector<float> &v, float rr, float g, float b, float a) {
         if (!v.empty()) mr_draw_tris(vp0, vp1, v.data(), (int)(v.size() / 3), rr * a, g * a, b * a, a);

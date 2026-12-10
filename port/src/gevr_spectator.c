@@ -363,6 +363,7 @@ extern void vr_mr_spectator_tag_add(const float at[3], const char *name, const c
                                     float health, float armour);
 extern void vr_mr_spectator_board_hide(void);
 extern void vr_mr_spectator_board_title(const char *title, const char *clock);
+extern void vr_mr_spectator_board_floor(const char *floor);
 extern void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team,
                                       float health, float armour);
 extern void vr_mr_spectator_held(int slot, int hand);
@@ -559,6 +560,10 @@ static void specVrTags(int ok) {
         GevrSpecHud hud;
         gevrSpecHudGet(&hud);
         vr_mr_spectator_board_title(hud.stage, hud.clock);
+        /* the floor the arena is cut at, and the key for the next (owner, 2026-12-09: "how
+         * do you switch the floor... there doesn't seem to be a way"; the right stick's
+         * short click did it, told nowhere in the headset) */
+        vr_mr_spectator_board_floor(hud.floor);
         for (int i = 0; i < hud.rows; i++) {
             const GevrSpecRow *r = &hud.row[i];
             vr_mr_spectator_board_row(r->name, r->kills, r->losses, r->points,

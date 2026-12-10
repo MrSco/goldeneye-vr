@@ -166,7 +166,9 @@ show a pad's binds in its own names too.
   next floor up, past the top the lowest (`gevrSpecFloorNext`); from a player followed,
   the arena at the floor over theirs. The HUD says which ("Floor 2 of 3"), and a player
   on a floor over the cut is named with a "^" (their body is cut away with the roofs).
-  Backing out at the arena (framed afresh) gives it the players' floor again. A house
+  Backing out at the arena (framed afresh) gives it the players' floor again. A headset's
+  board says the floor and the click under its rows ("FLOOR 1 OF 2 R-STICK CLICK: NEXT";
+  owner, 2026-12-09: "how do you switch the floor... there doesn't seem to be a way"). A house
   round's floors are the scan's from the start (`gevr_house_level.c`
   gevrHouseRoundFloorsWorld; owner, 2026-12-09: "it just says it's one floor, even though
   there's two floors": nobody had been upstairs); `test_spectator_house_floors`.

@@ -116,9 +116,10 @@ void vr_mr_spectator_tag_add(const float at[3], const char *name, const char *st
 /* the standings' board beside the table (vr_mr_spectator_board_*) */
 static int s_boardRows = -1, s_boardStyle[8];
 static float s_boardHealth[8], s_boardArmour[8];
-static char s_boardName[8][32], s_boardTitle[32];
+static char s_boardName[8][32], s_boardTitle[32], s_boardFloor[32];
 void vr_mr_spectator_board_hide(void) { s_boardRows = -1; }
-void vr_mr_spectator_board_title(const char *t, const char *c) { (void)c; snprintf(s_boardTitle, sizeof(s_boardTitle), "%s", t); s_boardRows = 0; }
+void vr_mr_spectator_board_title(const char *t, const char *c) { (void)c; snprintf(s_boardTitle, sizeof(s_boardTitle), "%s", t); s_boardFloor[0] = 0; s_boardRows = 0; }
+void vr_mr_spectator_board_floor(const char *f) { if (s_boardRows >= 0) snprintf(s_boardFloor, sizeof(s_boardFloor), "%s", f); }
 void vr_mr_spectator_board_row(const char *name, int k, int l, int p, int style, int team, float health, float armour) {
     (void)k; (void)l; (void)p; (void)team;
     if (s_boardRows < 0 || s_boardRows >= 8) return;
@@ -522,6 +523,26 @@ int main(void) {
             CHECK(s_boardRows == 3 && !strcmp(s_boardTitle, "Bunker II") && !strcmp(s_boardName[0], "Alpha")
                   && !strcmp(s_boardName[1], "Bravo") && s_boardStyle[1] == 2 && s_boardStyle[0] == 0,
                   "the standings stand on a board beside the table, best first, the player followed in gold");
+            {
+                /* owner, 2026-12-09: "how do you switch the floor that you're looking at?": the
+                 * board names the arena's floor (its line names the stick click). Bravo and
+                 * Charlie a storey up long enough to be a floor, then all put back. */
+                float keepPos[4][3], keepFeet[4];
+                char ft[32] = "";
+                memcpy(keepPos, s_pos, sizeof(s_pos)); memcpy(keepFeet, s_feet, sizeof(s_feet));
+                s_feet[0] = 0; s_pos[0][1] = 60;
+                for (int k = 1; k < 3; k++) { s_feet[k] = 300; s_pos[k][1] = 360; }
+                for (int k = 0; k < 240; k++) frame();
+                gevrSpecVrHands(0, 0, 0, 0);
+                const int have = gevrSpecFloorText(ft, sizeof(ft));
+                int same = s_boardFloor[0] != 0 && strlen(s_boardFloor) == strlen(ft);
+                for (size_t c = 0; same && ft[c]; c++)
+                    same = (s_boardFloor[c] & ~0x20) == (ft[c] & ~0x20);   /* the board's own case */
+                CHECK(have && same, "the board names the arena's floor, two of them known");
+                memcpy(s_pos, keepPos, sizeof(s_pos)); memcpy(s_feet, keepFeet, sizeof(s_feet));
+                for (int k = 0; k < 240; k++) frame();
+                gevrSpecVrHands(0, 0, 0, 0);
+            }
             /* owner, 2026-12-09: "why can't we see the health of players in spectator diorama
              * views?... (armor too)": each row and each tag carries both, clamped to 0..1 */
             CHECK(fabsf(s_boardHealth[0] - 1.0f) < 1e-4f && fabsf(s_boardHealth[1] - 0.4f) < 1e-4f
