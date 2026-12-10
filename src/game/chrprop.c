@@ -471,8 +471,20 @@ Gfx *chrpropRender(Gfx * gdl, PropRecord *prop, s32 withalpha)
 #ifdef GEVR
     {
         extern s32 gevrHouseHidesProp(PropRecord *prop);   /* gevr_house_setup.c: the stand-in furniture */
+        extern s32 gevrScopeOn;                             /* bondview2.c: a bit a hand */
         if (gevrHouseHidesProp(prop))
         {
+            /* the eyes see the real furniture through passthrough; a scope's image is its own,
+             * and shows the house as a screen without passthrough does, its boxes too (owner,
+             * 2026-12-09: "exactly what the PC player would see"; VR_SCOPE_ONLY, vr_openxr.h) */
+            s32 hand;
+            for (hand = 0; hand < 2; hand++)
+            {
+                if (!(gevrScopeOn & (1 << hand))) continue;
+                gDPNoOpTag(gdl++, hand == 0 ? 0x565E0000 : 0x565E0002); /* VR_SCOPE_ONLY_BEGIN, _L */
+                gdl = chrobjRenderProp(prop, gdl, withalpha);
+                gDPNoOpTag(gdl++, 0x565E0001); /* VR_SCOPE_ONLY_END */
+            }
             return gdl;
         }
     }

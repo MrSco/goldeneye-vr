@@ -469,7 +469,10 @@ pause window's Match tab, the ON/OFF value makes it a toggle by itself.
   is). Over passthrough each scope out takes the house drawn plain, the walls, floors
   and ceilings a screen without passthrough sees (`VR_SCOPE_ONLY`), and the
   see-through walls are the eyes' alone (`VR_SCOPE_SKIP`, `gfx_vr_scope_skip`;
-  `gevr_house_setup.c` `gevrHouseOccludeDepth`). The furniture is not in it.
+  `gevr_house_setup.c` `gevrHouseOccludeDepth`). Its furniture boxes too, which the eyes
+  never get over passthrough (`chrprop.c` chrpropRender: scope-only for each scope out;
+  owner, 2026-12-09: plain walls alone were "not my room", the scope should show "exactly
+  what the PC player would see").
 
 **Headset (Quest 3, owner's scan, 2026-12-03):**
 - The round loads, "Bond is the head", and the real room shows through with
