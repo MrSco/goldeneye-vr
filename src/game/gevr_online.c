@@ -2218,6 +2218,7 @@ static s32 onlineGridTick(void)
         }
     }
     else result = frontPanelPad(0, &dx, &dy);
+    if (dy == 0) dy = frontPanelWheel(0);   /* the wheel: a row of portraits up or down */
     if (dx != 0)
     {
         cursor = onlineCycle(cursor, dx, count);
@@ -2310,6 +2311,7 @@ static s32 onlineFolderTick(void)
     s32 id;
     s32 click;
     s32 stepped = 0;   /* a click on a value's arrows (FRONT_HIT_STEP) */
+    s32 scrollBy;      /* the wheel or a scroll arrow's click: the list's rows (front.c frontFolderScrollBy) */
 
     if (!s_open) return -1;
     if (s_copiedFrames > 0) s_copiedFrames--;
@@ -2395,6 +2397,7 @@ static s32 onlineFolderTick(void)
     result = 0;
     dx = 0;
     dy = 0;
+    scrollBy = frontPanelWheel(0);
     if (frontPanelPointer(0, &id, &click))
     {
         /* the pointer: over a row it moves the band there, a click chooses */
@@ -2419,6 +2422,7 @@ static s32 onlineFolderTick(void)
         if (click)
         {
             if (id == FRONT_HIT_BACK) result = -1;
+            else if (id == FRONT_HIT_UP || id == FRONT_HIT_DOWN) scrollBy = id == FRONT_HIT_UP ? -1 : 1;
             else if (id == FRONT_HIT_OK && start != NULL)
             {
                 /* the tab: the sheet's action, on the row the band is on (Watch that game) */
@@ -2484,6 +2488,16 @@ static s32 onlineFolderTick(void)
         if (!joyGetButtons(PLAYER_1, L_JPAD | R_JPAD | L_CBUTTONS | R_CBUTTONS)) s_photoStepHeld = 0;
     }
     if (result < 0) return onlineBack();
+    if (scrollBy != 0)
+    {
+        /* the list scrolls (owner, 2026-12-10: "the mouse wheel should let you scroll the list
+         * too"), the cursor kept on a row in view */
+        const s32 was = cursor;
+
+        cursor = frontFolderScrollBy(scrollBy, cursor, count);
+        if (cursor != was) mpwatchPlayBeep();
+        s_pointerRow = -1;
+    }
     if (dy != 0 && total > 0)
     {
         cursor = onlineCycle(cursor, dy, total);

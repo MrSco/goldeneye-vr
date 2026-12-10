@@ -30,6 +30,8 @@
  *                            (input.c inputTextReplace, as Vision Pro's window and
  *                            the web page's field hand it to the game's own box)
  *   30500 rclick 400         right button held 400 ms (aims)
+ *   30500 wheel -2           the mouse wheel turned two notches down (up positive),
+ *                            as SDL's wheel event (the menus' lists scroll by it)
  *   31000 move 15 0 40       15, 0 counts a frame for 40 frames
  *   32000 key Up 1200        hold a key (an SDL scancode name, spaces written
  *                            as '_': Left_Ctrl) 1200 ms; its press is an event too
@@ -122,7 +124,7 @@ static void windowDump(const char *name)
 
 #define TI_MAX 512
 
-enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART, TI_UNPLUG, TI_BURST, TI_WHOLE };
+enum { TI_CAPTURE, TI_RELEASE, TI_CLICK, TI_RCLICK, TI_MOVE, TI_KEY, TI_SHOT, TI_QUIT, TI_PAD, TI_AXIS, TI_POINT, TI_TEXT, TI_CRASH, TI_PICK, TI_MOUSE, TI_WINDOWDUMP, TI_RESTART, TI_UNPLUG, TI_BURST, TI_WHOLE, TI_WHEEL };
 
 struct ticmd {
 	u32 at;
@@ -198,6 +200,7 @@ static void tiReadLines(FILE *f, u32 base)
 		else if (!strcmp(word, "release")) c->kind = TI_RELEASE;
 		else if (!strcmp(word, "click")) { c->kind = TI_CLICK; c->a = n >= 3 ? atoi(arg) : 100; }
 		else if (!strcmp(word, "rclick")) { c->kind = TI_RCLICK; c->a = n >= 3 ? atoi(arg) : 100; }
+		else if (!strcmp(word, "wheel")) { c->kind = TI_WHEEL; c->a = n >= 3 ? atoi(arg) : -1; }
 		else if (!strcmp(word, "move")) { c->kind = TI_MOVE; c->a = atoi(arg); if (n < 5) c->c = 1; }
 		else if (!strcmp(word, "key")) {
 			c->kind = TI_KEY;
@@ -401,6 +404,16 @@ void pcTestInputFrame(s32 *mdx, s32 *mdy, u32 *buttons, s32 *lock)
 		case TI_RELEASE: *lock = 0; break;
 		case TI_CLICK: s_leftUntil = now + (u32)c->a; s_ownPresses++; break;
 		case TI_RCLICK: s_rightUntil = now + (u32)c->a; break;
+		case TI_WHEEL: {
+			/* as a mouse sends it: input.c's event loop reads the notches */
+			SDL_Event e;
+			memset(&e, 0, sizeof(e));
+			e.type = SDL_MOUSEWHEEL;
+			e.wheel.y = c->a;
+			e.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
+			SDL_PushEvent(&e);
+			break;
+		}
 		case TI_MOVE: s_moveDx = c->a; s_moveDy = c->b; s_moveFrames = c->c; break;
 		case TI_KEY:
 #ifdef GEVR_VISIONOS

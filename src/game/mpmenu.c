@@ -2451,6 +2451,7 @@ static s32 gevrMpOptionsTick(s32 player_num)
         return 1;
     }
     result = frontPanelPad(player_num, &dx, &dy);
+    if (dy == 0) dy = frontPanelWheel(player_num);   /* the mouse wheel: a row up or down (front.c) */
     if (result < 0)
     {
         mpwatchPlayBeep();

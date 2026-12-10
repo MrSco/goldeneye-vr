@@ -535,6 +535,16 @@ static s32 mouseX, mouseY;
 static s32 mouseDX, mouseDY;
 static u32 mouseButtons;
 static s32 mouseWheel = 0;
+/* the wheel's notches this frame (up positive), and the menus' share of them (inputMenuWheel) */
+static s32 s_wheelNotches;
+static s32 s_menuWheel;
+/* the wheel's notches over the menus this frame (up positive, 0 none): the front end's folders
+ * and the panels in a match scroll their lists with it (front.c frontPanelWheel); a flat
+ * window's mouse only (a headset's stick scrolls them) */
+s32 inputMenuWheel(void)
+{
+    return s_menuWheel > 3 ? 3 : s_menuWheel < -3 ? -3 : s_menuWheel;
+}
 /* the prompts' device (inputLastDevice): INPUT_DEVICE_*, and the pad that last
  * pressed (inputPadFamily names its buttons) */
 static s32 s_promptDevice = INPUT_DEVICE_KBM;
@@ -4563,6 +4573,7 @@ static inline void inputUpdateMouse(void)
         mouseButtons |= WHEEL_DN_MASK;
     }
 
+    s_wheelNotches = mouseWheel;
     mouseWheel = 0;
 
     s32 mdx = 0;
@@ -4783,7 +4794,7 @@ void inputUpdate(void)
             s32 lock = -1;
             u32 b = 0;
             pcTestInputFrame(&mouseDX, &mouseDY, &b, &lock);
-            mouseButtons = b;
+            mouseButtons = b | (mouseButtons & (WHEEL_UP_MASK | WHEEL_DN_MASK));   /* its wheel is an event (pc_testinput.c) */
             if (lock >= 0) mouseCaptureArmed = lock;
             if (pcTestInputKey(SDL_SCANCODE_ESCAPE)) mouseCaptureArmed = 0;
         } else if (focused && !panel) {
@@ -4819,8 +4830,13 @@ void inputUpdate(void)
             sysLogPrintf(LOG_NOTE, "input: mouse %s", hold ? "held for looking"
                     : frontEnd ? "free: the menus' pointer" : panel ? "free: the panel's pointer" : "free");
         }
-        if (frontEnd) {
-            /* the wheel changes weapon (A), which in the folders is "select" */
+        /* the wheel changes weapon (A), which in the folders and the panels is "select": there it
+         * scrolls their lists instead (owner, 2026-12-10: "the mouse wheel should let you scroll
+         * the list too"; front.c frontPanelWheel) */
+        s_menuWheel = 0;
+        if (frontEnd || panel) {
+            s_menuWheel = (mouseButtons & (WHEEL_UP_MASK | WHEEL_DN_MASK)) ? (s_wheelNotches != 0 ? s_wheelNotches
+                          : (mouseButtons & WHEEL_UP_MASK) ? 1 : -1) : 0;
             mouseButtons &= ~(WHEEL_UP_MASK | WHEEL_DN_MASK);
         }
         if (mouseButtonsWait) {

@@ -397,13 +397,18 @@ void frontPanelChosenSound(void);
 #define FRONT_HIT_BACK  1001   /* its B word */
 #define FRONT_HIT_LEFT  1002   /* Handicap's < */
 #define FRONT_HIT_RIGHT 1003   /* and > */
-#define FRONT_HIT_UP    1004   /* the Select Stage grid's scroll arrows */
+#define FRONT_HIT_UP    1004   /* a list's scroll arrows (the folder's pages, the Select Stage grid) */
 #define FRONT_HIT_DOWN  1005
 #define FRONT_HIT_VIEW  1006   /* the FACE page's figure (a press there turns it) */
 #define FRONT_HIT_ROW   2000   /* + a Handicap entry */
 #define FRONT_HIT_TEAM  3000   /* + 0 Red, 1 Blue, 2 neither */
 #define FRONT_HIT_STEP  4000   /* + 2 * a folder row: its "< 88 >" value's left half; + 1 its right */
 s32 frontPanelPointer(s32 slot, s32 *id, s32 *click);
+/* the mouse wheel over slot's screen this frame, as rows: -1 up, 1 down, 0 none */
+s32 frontPanelWheel(s32 slot);
+/* the folder's page scrolled by rows (the wheel, its arrows); the cursor (a row, or count:
+ * the START tab) kept on a row in view, returned */
+s32 frontFolderScrollBy(s32 rows, s32 cursor, s32 count);
 /* a screen drawn outside front.c (mpmenu.c's pause page): slot's notes begin, then each one */
 void frontPanelNoteBegin(s32 slot);
 void frontPanelNote(s32 id, s32 l, s32 t, s32 r, s32 b);

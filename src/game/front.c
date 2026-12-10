@@ -7747,6 +7747,22 @@ s32 frontStageSelectTick(s32 slot, const FrontStageTile *tiles, s32 count)
 
     if (joyGetButtonsPressedThisFrame(slot, B_BUTTON)) return -1;
     {
+        /* the mouse wheel: a row of photos up or down, as the arrows' clicks */
+        const s32 wheel = frontPanelWheel(slot);
+
+        if (wheel != 0)
+        {
+            next = frontStageSelectStep(tiles, count, s_stageSelCols[slot], cur, 0, wheel);
+            if (next != cur)
+            {
+                s_stageSelCursor[slot] = next;
+                mpwatchPlayBeep();
+                sysLogPrintf(LOG_NOTE, "stage select: wheel to tile %d", next);
+            }
+            return 0;
+        }
+    }
+    {
         /* the pointer: over a photo it moves the highlight, a click there (or on A:) chooses */
         s32 id;
         s32 click;
@@ -7887,6 +7903,47 @@ static void frontStageSelectCell(s32 folder, s32 k, s32 cols, s32 gx, s32 gy, s3
     *cy = gy + (k / cols) * pitchy + band / 2;
 }
 static Gfx *frontFolderTabsEnd(Gfx *DL, const char *start, s32 startlit, s32 startdim);
+
+/*
+ * A list's scroll arrow (owner, 2026-12-10: the folder's "^" and "v" were "tiny", they
+ * "need to be much bigger and more noticeable"): a solid triangle of the paper's colour
+ * in a dark box, FRONT_SCROLL_W x FRONT_SCROLL_H with its top middle at (cx, y), noted
+ * for the pointer as FRONT_HIT_UP or FRONT_HIT_DOWN (a click scrolls). Every list that
+ * scrolls draws these: the folder's pages, the in-match folder, the Select Level grid.
+ */
+#define FRONT_SCROLL_W 22
+#define FRONT_SCROLL_H 14
+static Gfx *frontScrollArrow(Gfx *DL, s32 cx, s32 y, s32 down)
+{
+    s32 k;
+
+    DL = microcode_constructor_related_to_menus(DL, cx - FRONT_SCROLL_W / 2, y, cx + FRONT_SCROLL_W / 2, y + FRONT_SCROLL_H,
+                                                0x181818E0);
+    for (k = 0; k < 8; k++)
+    {
+        /* a line of the triangle: its tip one pixel either side, its base eight */
+        const s32 half = 1 + k;
+        const s32 ty = down ? y + 3 + (7 - k) : y + 3 + k;
+
+        DL = microcode_constructor_related_to_menus(DL, cx - half, ty, cx + half, ty + 1, 0xF0E6C0FF);
+    }
+    frontPanelHit(down ? FRONT_HIT_DOWN : FRONT_HIT_UP, cx - FRONT_SCROLL_W / 2 - 3, y - 3, cx + FRONT_SCROLL_W / 2 + 3,
+                  y + FRONT_SCROLL_H + 3);
+    return DL;
+}
+
+/* the mouse wheel over the menus this frame, as rows: -1 up, 1 down, 0 none (input.c
+ * inputMenuWheel: the front end and the panels take it from the weapon change). The
+ * pointer's player's only: the window's mouse is this machine's first player's */
+s32 frontPanelWheel(s32 slot)
+{
+    extern s32 inputMenuWheel(void);
+    extern int netGetLocalSlot(void);
+    const s32 wheel = inputMenuWheel();
+
+    if (slot != (netIsActive() ? netGetLocalSlot() : 0)) return 0;
+    return wheel > 0 ? -1 : wheel < 0 ? 1 : 0;
+}
 
 /*
  * The slot's grid over the view at (vx, vy), vw x vh screen pixels: a sheet
@@ -8206,9 +8263,8 @@ Gfx *frontStageSelectDraw(Gfx *DL, s32 slot, const FrontStageTile *tiles, s32 co
             x = vx + cursor_xpos_table_mission_select[0] - 0x1F;   /* under the first photo's name */
             y = vy + STAGESEL_FOLDER_FOOT;
         }
-        if (x > vx + vw - 8) x = vx + vw - 8;
-        frontPanelHit(FRONT_HIT_UP, x - 6, y - 4, x + 14, y + STAGESEL_LINE(ptrFontBankGothicChars) + 6);
-        DL = textRender(DL, &x, &y, "^", ptrFontBankGothicChars, ptrFontBankGothic, 0x000000FF, viGetX(), viGetY(), 0, 0);
+        if (x > vx + vw - FRONT_SCROLL_W / 2 - 1) x = vx + vw - FRONT_SCROLL_W / 2 - 1;
+        DL = frontScrollArrow(DL, x + 4, y - 2, 0);
     }
     if (scroll + rows < total)
     {
@@ -8220,9 +8276,8 @@ Gfx *frontStageSelectDraw(Gfx *DL, s32 slot, const FrontStageTile *tiles, s32 co
             x = vx + cursor_xpos_table_mission_select[STAGESEL_FOLDER_COLS - 1] + STAGESEL_FOLDER_CELL / 2 - 10;
             y = vy + STAGESEL_FOLDER_FOOT;
         }
-        if (x > vx + vw - 8) x = vx + vw - 8;
-        frontPanelHit(FRONT_HIT_DOWN, x - 6, y - 6, x + 14, y + th + 4);
-        DL = textRender(DL, &x, &y, "v", ptrFontBankGothicChars, ptrFontBankGothic, 0x000000FF, viGetX(), viGetY(), 0, 0);
+        if (x > vx + vw - FRONT_SCROLL_W / 2 - 1) x = vx + vw - FRONT_SCROLL_W / 2 - 1;
+        DL = frontScrollArrow(DL, x + 4, y + th - FRONT_SCROLL_H + 2, 1);
     }
     /* GoldenEye's Select Mission page has no foot line: the lit photo is the choice
      * (owner, 2026-12-07: the foot ran over the last strip on the headset) */
@@ -8945,6 +9000,7 @@ Gfx *frontMpOptionsDraw(Gfx *DL, s32 slot, const char *title, const FrontOptionR
     struct fontchar *chars;
     struct font *font;
     s32 right;
+    s32 textright;
     s32 valuex;
     s32 scroll;
     s32 th;
@@ -8989,6 +9045,8 @@ Gfx *frontMpOptionsDraw(Gfx *DL, s32 slot, const char *title, const FrontOptionR
         if (valuex > (right - vx) / 2) valuex = (right - vx) / 2;
     }
 
+    /* the rows' text stops short of the scroll arrows (a list longer than the view) */
+    textright = count > lay.shown ? right - FRONT_SCROLL_W - 4 : right;
     for (i = scroll; i < scroll + lay.shown && i < count; i++)
     {
         const FrontOptionRow *r = &rows[i];
@@ -9007,45 +9065,37 @@ Gfx *frontMpOptionsDraw(Gfx *DL, s32 slot, const char *title, const FrontOptionR
             s32 lw;
 
             value[0] = '\0';
-            if (r->value != NULL && r->value[0]) frontPanelFit(value, sizeof(value), r->value, (right - left) / 2, chars, font);
+            if (r->value != NULL && r->value[0]) frontPanelFit(value, sizeof(value), r->value, (textright - left) / 2, chars, font);
             textMeasure(&th, &vw2, value, chars, font, 0);
-            frontPanelFit(text, sizeof(text), r->label, right - left - 6 - vw2 - (vw2 ? 6 : 0), chars, font);
+            frontPanelFit(text, sizeof(text), r->label, textright - left - 6 - vw2 - (vw2 ? 6 : 0), chars, font);
             textMeasure(&th, &lw, text, chars, font, 0);
             x = left;
             DL = textRender(DL, &x, &y, text, chars, font, colour, viGetX(), viGetY(), 0, 0);
             if (value[0])
             {
-                x = right - 6 - vw2;
+                x = textright - 6 - vw2;
                 y = ty + (lay.pitch - lay.line) / 2;
                 DL = textRender(DL, &x, &y, value, chars, font, colour, viGetX(), viGetY(), 0, 0);
             }
             continue;
         }
         /* a row without a value (a screen's row, a list's) has the width */
-        frontPanelFit(text, sizeof(text), r->label, r->value != NULL && r->value[0] ? valuex - 8 : right - left - 6, chars, font);
+        frontPanelFit(text, sizeof(text), r->label, r->value != NULL && r->value[0] ? valuex - 8 : textright - left - 6, chars, font);
         x = left;
         DL = textRender(DL, &x, &y, text, chars, font, colour, viGetX(), viGetY(), 0, 0);
         if (r->value != NULL && r->value[0])
         {
-            frontPanelFit(value, sizeof(value), r->value, right - left - valuex - 6, chars, font);
+            frontPanelFit(value, sizeof(value), r->value, textright - left - valuex - 6, chars, font);
             x = left + valuex;
             y = ty + (lay.pitch - lay.line) / 2;
             DL = textRender(DL, &x, &y, value, chars, font, colour, viGetX(), viGetY(), 0, 0);
         }
     }
-    /* rows out of view above or below */
-    if (scroll > 0)
-    {
-        x = right - 10;
-        y = vy + lay.top - bline / 2;
-        DL = textRender(DL, &x, &y, "^", ptrFontBankGothicChars, ptrFontBankGothic, 0x000000C0, viGetX(), viGetY(), 0, 0);
-    }
+    /* rows out of view above or below: the arrows over the first and the last row's right end */
+    if (scroll > 0) DL = frontScrollArrow(DL, right - FRONT_SCROLL_W / 2 - 3, vy + lay.top + (lay.pitch - FRONT_SCROLL_H) / 2, 0);
     if (scroll + lay.shown < count)
-    {
-        x = right - 10;
-        y = vy + lay.top + lay.shown * lay.pitch - bline / 2;
-        DL = textRender(DL, &x, &y, "v", ptrFontBankGothicChars, ptrFontBankGothic, 0x000000C0, viGetX(), viGetY(), 0, 0);
-    }
+        DL = frontScrollArrow(DL, right - FRONT_SCROLL_W / 2 - 3,
+                              vy + lay.top + (lay.shown - 1) * lay.pitch + (lay.pitch - FRONT_SCROLL_H) / 2, 1);
 
     /* the tabs: START above PREVIOUS (a list: PREVIOUS alone), PREVIOUS as BACK where it is cut */
     DL = microcode_constructor_related_to_menus(DL, right, vy, right + 1, vy + vh, 0x00000060);
@@ -9143,6 +9193,23 @@ void frontFolderUnnumbered(void)
     s_folderUnnumbered = 1;
 }
 
+/* the rows the last page drawn showed: the wheel and the arrows scroll by them */
+static s32 s_folderShown = 1;
+
+s32 frontFolderScrollBy(s32 rows, s32 cursor, s32 count)
+{
+    s32 scroll = s_mpOptScroll[0] + rows;
+
+    if (count <= s_folderShown) return cursor;   /* all in view: nothing to scroll */
+    if (scroll > count - s_folderShown) scroll = count - s_folderShown;
+    if (scroll < 0) scroll = 0;
+    s_mpOptScroll[0] = scroll;
+    /* the cursor on a row in view, so the draw keeps the scroll (the START tab stays) */
+    if (cursor < count && cursor < scroll) cursor = scroll;
+    if (cursor < count && cursor > scroll + s_folderShown - 1) cursor = scroll + s_folderShown - 1;
+    return cursor;
+}
+
 Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *rows, s32 count, s32 cursor,
                             const char *start, s32 startdim, const char *info)
 {
@@ -9151,7 +9218,9 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
     char num[8];
     const s32 top = title != NULL ? FOLDER_ROWS_Y : FOLDER_TITLE_Y;
     const s32 shown = (FOLDER_FOOT_Y - 2 - top) / FOLDER_PITCH;
-    const s32 rowsright = s_folderRowsRight > FOLDER_LEFT ? s_folderRowsRight : FOLDER_RIGHT;
+    const s32 arrowsx = (s_folderRowsRight > FOLDER_LEFT ? s_folderRowsRight : FOLDER_RIGHT) - FRONT_SCROLL_W / 2 - 2;
+    /* a list longer than the page: its rows stop short of the scroll arrows */
+    const s32 rowsright = (s_folderRowsRight > FOLDER_LEFT ? s_folderRowsRight : FOLDER_RIGHT) - (count > shown ? FRONT_SCROLL_W + 6 : 0);
     s32 numw;
     s32 labelx;
     s32 valuex;
@@ -9167,6 +9236,7 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
     if (cursor < 0 || cursor > count) cursor = 0;
     scroll = frontMpOptionsScroll(s_mpOptScroll[0], cursor, count, shown);
     s_mpOptScroll[0] = scroll;
+    s_folderShown = shown;
     frontPanelHitsBegin(0);
 
     if (title != NULL)
@@ -9239,18 +9309,16 @@ Gfx *frontFolderOptionsDraw(Gfx *DL, const char *title, const FrontOptionRow *ro
             }
         }
     }
-    /* rows out of view above or below */
-    if (scroll > 0)
+    /* rows out of view above or below: the arrows beside the first and the last row shown */
+    if (scroll > 0) DL = frontScrollArrow(DL, arrowsx, top - 2, 0);
+    if (scroll + shown < count) DL = frontScrollArrow(DL, arrowsx, top + (shown - 1) * FOLDER_PITCH - 2, 1);
     {
-        x = FOLDER_RIGHT - 10;
-        y = top - 9;
-        DL = frontPrintText(DL, &x, &y, (s8 *)"^", ptrFontBankGothicChars, ptrFontBankGothic, 0xC0, viGetX(), viGetY(), 0, 0);
-    }
-    if (scroll + shown < count)
-    {
-        x = FOLDER_RIGHT - 10;
-        y = top + shown * FOLDER_PITCH - 6;
-        DL = frontPrintText(DL, &x, &y, (s8 *)"v", ptrFontBankGothicChars, ptrFontBankGothic, 0xC0, viGetX(), viGetY(), 0, 0);
+        /* what the page shows of its list, once a change (test_folder_scroll.py) */
+        static s32 s_scrollLogged = -1;
+        const s32 now = count > shown ? scroll * 100 + count : -1;
+
+        if (now != s_scrollLogged && now >= 0) sysLogPrintf(LOG_NOTE, "folder: rows %d to %d of %d", scroll + 1, scroll + shown, count);
+        s_scrollLogged = now;
     }
 
     /* the info line */
