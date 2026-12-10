@@ -203,6 +203,10 @@ int netSlotReady(int slot) { (void)slot; return 0; }
 int netGetLocalSlot(void) { return 3; }
 int netHordeActive(void) { return 0; }
 int netHordeHeldOut(int slot) { (void)slot; return 0; }
+/* the sticks' hands (vr_input.cpp) and the watch's roofs (vr_mr.cpp) */
+int VrSwapJoysticks, VrLeftHandedMode;
+static int s_roofCut = 1;
+int vr_mr_diorama_roof_cut(void) { return s_roofCut; }
 /* the HUD's messages from play cleared (bondview2.c): once as each watch begins */
 static int s_hudCleared;
 void gevrHudMessagesClear(void) { s_hudCleared++; }
@@ -568,6 +572,23 @@ int main(void) {
                       && strstr(s_boardTips, "MENU: PLAY NEXT ROUND"), "the arena: the board has the table's controls");
                 CHECK(!strstr(s_boardTips, "FLOOR") && !strstr(s_boardTips, "STICK CLICK"),
                       "the controls leave the floor and its click to the floor's line (said once)");
+                /* owner, 2026-12-10: "the tips in hud don't mention that you can two grip and
+                 * resize and change height and view types": input.c's two-grip controls */
+                CHECK(strstr(s_boardTips, "BOTH GRIPS: MOVE, RAISE, TWIST TO TURN\n") && strstr(s_boardTips, "SPREAD/PINCH: ZOOM  R-STICK: SIZE\n")
+                      && strstr(s_boardTips, "L-STICK: ROOF HEIGHT\n") && strstr(s_boardTips, "A: ROOFS (DOLLHOUSE)  B: RESET"),
+                      "the board tells both grips: move, raise, twist, zoom, the table's size, the roof's height, the roofs' view, reset");
+                VrLeftHandedMode = 1;
+                s_roofCut = 2;
+                gevrSpecVrHands(0, 0, 0, 0);
+                CHECK(strstr(s_boardTips, "L-STICK: SIZE") && strstr(s_boardTips, "R-STICK: VIEW CUT SIZE") && strstr(s_boardTips, "A: ROOFS (VIEW)"),
+                      "left-handed, the sticks named on their own hands; the View roofs' cut named");
+                s_roofCut = 0;
+                gevrSpecVrHands(0, 0, 0, 0);
+                CHECK(!strstr(s_boardTips, "STICK: ROOF") && !strstr(s_boardTips, "CUT SIZE") && strstr(s_boardTips, "A: ROOFS (OFF)"),
+                      "roofs off: no roof stick to tell");
+                VrLeftHandedMode = 0;
+                s_roofCut = 1;
+                gevrSpecVrHands(0, 0, 0, 0);
                 s_notified[0] = 0;
                 gevrSpecFloorNext();
                 CHECK(s_notified[0] == 0, "a floor stepped in a headset: the board's line says it, no toast as well");

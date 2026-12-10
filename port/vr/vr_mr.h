@@ -141,6 +141,8 @@ int  vr_mr_spectator_board_rows(void);
 void vr_mr_spectator_board_tips(const char *text);
 int  vr_mr_spectator_board_tip_count(void);
 const char *vr_mr_spectator_board_tip(int i);
+/* the roofs' view: 0 off, 1 Dollhouse, 2 View (the watch's own while watching) */
+int  vr_mr_diorama_roof_cut(void);
 /* a plucked player's live copy in the spectator's hand (chr.c gevrSpecHeldRender), held as
  * solo's plucked characters are (a statue turning with the hand): slot -1 none, each tick */
 void vr_mr_spectator_held(int slot, int hand);

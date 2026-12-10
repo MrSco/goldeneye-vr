@@ -860,6 +860,10 @@ extern "C" float vr_mr_diorama_view_scale(void) {
     return s_dioViewScale;
 }
 
+/* the roofs' view: 0 off, 1 Dollhouse, 2 View; the watch's own while watching (the board's
+ * controls name it, gevr_spectator.c) */
+extern "C" int vr_mr_diorama_roof_cut(void) { return mr_roof_cut(); }
+
 extern "C" int vr_mr_cycle_roof_cut(void) {
     /* Cycle Dollhouse (1) -> View (2) -> Off (0) -> Dollhouse (1) */
     if (mr_roof_cut() == 1) mr_roof_cut() = 2;

@@ -371,6 +371,8 @@ extern void vr_mr_spectator_board_hide(void);
 extern void vr_mr_spectator_board_title(const char *title, const char *clock);
 extern void vr_mr_spectator_board_floor(const char *floor);
 extern void vr_mr_spectator_board_tips(const char *text);
+extern int vr_mr_diorama_roof_cut(void);   /* the watch's roofs: 0 off, 1 Dollhouse, 2 View */
+extern int VrSwapJoysticks, VrLeftHandedMode;   /* vr_input.cpp: the sticks' hands */
 extern void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team,
                                       float health, float armour);
 extern void vr_mr_spectator_held(int slot, int hand);
@@ -766,9 +768,27 @@ int gevrSpecCardText(int slot, char *out, int size) {
  * label while no board is up): the whole arena's, or the player followed's card and
  * theirs. Never the floor or its stick click: the board's floor line says both (owner,
  * 2026-12-10: "redundant r-stick and floor x of x tips"). */
+/* both grips at the table (input.c, vr_mr.cpp vr_mr_grab and vr_mr_grab_roof_height): the
+ * hands move, raise and twist it, spread or pinch zoom it; with them the sticks size it and
+ * cut its roofs, A steps the roofs' view and B resets (owner, 2026-12-10: "the tips in hud
+ * don't mention that you can two grip and resize and change height and view types").
+ * The table size is hand 1's stick, the roofs hand 0's, each on the hand its click goes with. */
+static void specVrGripTips(char *out, int size) {
+    const char *sizeStick = (VrSwapJoysticks != 0) == (VrLeftHandedMode != 0) ? "R" : "L";
+    const char *roofStick = sizeStick[0] == 'R' ? "L" : "R";
+    const int roofs = vr_mr_diorama_roof_cut();
+    char roofLine[40] = "";
+    if (roofs == 1) snprintf(roofLine, sizeof(roofLine), "  %s-STICK: ROOF HEIGHT\n", roofStick);
+    else if (roofs == 2) snprintf(roofLine, sizeof(roofLine), "  %s-STICK: VIEW CUT SIZE\n", roofStick);
+    snprintf(out, size, "BOTH GRIPS: MOVE, RAISE, TWIST TO TURN\n  SPREAD/PINCH: ZOOM  %s-STICK: SIZE\n%s  A: ROOFS (%s)  B: RESET",
+             sizeStick, roofLine, roofs == 1 ? "DOLLHOUSE" : roofs == 2 ? "VIEW" : "OFF");
+}
+
 int gevrSpecVrTipsText(char *out, int size) {
     if (!out || size <= 0) return 0;
     out[0] = '\0';
+    char grips[200];
+    specVrGripTips(grips, sizeof(grips));
     const int following = netSpectatorFollowing();
     const char *followed = netGetSlotName(following);
     if (s_arena || !followed) {
@@ -780,13 +800,13 @@ int gevrSpecVrTipsText(char *out, int size) {
         const char *join = outWhy ? outWhy : !gevrLocalIsPermanentSpectator() ? "YOU PLAY NEXT ROUND"   /* late for the round */
             : netSlotReady(netGetLocalSlot()) ? (held ? "BACK AT THE WAVE'S END" : netHordeActive() ? "JOINING IN" : "PLAYING THE NEXT ROUND")
             : held ? "MENU: PLAY AT THE WAVE'S END" : netHordeActive() ? "MENU: PLAY NOW" : "MENU: PLAY NEXT ROUND";
-        snprintf(out, size, "THE WHOLE ARENA\nPOINT + TRIGGER: FOLLOW\nPOINT + GRIP, PULL: EYES\nA/B: PLAYERS  X: EYES  Y: HUD\n%s", join);
+        snprintf(out, size, "THE WHOLE ARENA\nPOINT + TRIGGER: FOLLOW\nPOINT + GRIP, PULL: EYES\nA/B: PLAYERS  X: EYES  Y: HUD\n%s\n%s", grips, join);
     } else {
         /* their card, as a flat screen's (owner, 2026-12-02: the trigger "to get stats or follow") */
         char card[160];
         gevrSpecCardText(following, card, sizeof(card));
-        snprintf(out, size, "FOLLOWING %s\n%s%sGRIP + PULL, X: EYES\nA/B: PLAYERS  STICK: ARENA",
-                 followed, card, card[0] ? "\n" : "");
+        snprintf(out, size, "FOLLOWING %s\n%s%sGRIP + PULL, X: EYES\nA/B: PLAYERS  STICK: ARENA\n%s",
+                 followed, card, card[0] ? "\n" : "", grips);
     }
     for (char *c = out; *c; c++) if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 'a' + 'A');   /* the HUD font's capitals */
     return 1;

@@ -229,7 +229,12 @@ show a pad's binds in its own names too.
   `vr_mr_spectator_board_tips`); the green lines on the head's HUD panel come back only
   while no board is up. The floor and its click are said once, on the board's floor line;
   the floor key's toast is not shown in a headset while the board says it (the clean HUD
-  still toasts).
+  still toasts). The board tells the two grips' real gestures (owner: "the tips in hud
+  don't mention that you can two grip and resize and change height and view types"): both
+  grips move, raise and twist the table, spread or pinch zooms, the stick of the second
+  hand sizes it, the first hand's stick sets the roof height (Dollhouse) or the View cut's
+  size, A steps the roofs (Dollhouse, View, Off; the one on is named) and B resets; the
+  sticks are named by the swap and left-handed settings.
 - **Messages from play** (owner, 2026-12-10: "the diorama hud has ghost left over ammo
   collected message in it"): the HUD's message timers run on the game's clock, which stops
   in a Horde defeat or a lone host's pause, so a pickup line stood over the Diorama for
@@ -270,7 +275,8 @@ show a pad's binds in its own names too.
   into the eyes; one right click is one step (its release used to step again);
   GoldenEye's handedness and picking; prompts by device; the arena's floor; a
   headset's grab to the face, and both grips take no figure; the board's lines (no floor
-  or click twice), the play messages cleared at every watch's start.
+  or click twice, the two grips' gestures by roof and hand), the play messages cleared at
+  every watch's start.
 - `port/tests/test_multiplayer.py` (`test_core_watcher_joins`): a spectator's READY
   plays the next round with room or a bot's place, keeps watching without;
   `test_core_player_watches`: a player's WATCH NEXT ROUND makes a spectator at the
