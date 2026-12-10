@@ -62,7 +62,11 @@ at once, placed beside a teammate as a joiner is, unless its watch began in this
 stage loads (its load must not pause the waves), then plays. After a defeat, or while the host
 still loads the run, the switches wait for the retry. The rows say NOW in Horde (`mpmenu.c`
 gevrRowName; deathmatch's still say NEXT ROUND). Only Horde's four player places can play. The
-host's own seat plays its run (it runs the setup and the waves).
+host's own seat may watch too (owner, 2026-12-09: the Quest host "couldn't switch to being a
+spectator to watch the PC client play in my house"): it still runs the run and its START WAVE,
+and its switch is in the pause window's footer where Retry Horde waits for a defeat. A headset
+watching its own house round has the Diorama and players' eyes as anywhere, the house drawn
+plain as a screen without passthrough sees it (`vr_mr.cpp` mr_house_round).
 
 A player who goes to watch **in a wave**, down or up, plays again only at the wave's end
 (netHordeHeldOut, worked out on every machine from the slot's own switch, `net_coop.c`
@@ -79,7 +83,7 @@ they leave the game entirely and then rejoin the match, it will make them wait u
 wave, right?"; up too since 2026-12-09): the host notes a player dropped mid-wave by name and address
 (`net_core.c` netHordeNoteLeftDown, read before the peer is detached), and an arrival matching
 either watches until the wave's end (netHordeRejoinHeld). The list empties at every break.
-`test_house_net_start` plays it in a house round; `test_horde_watch_now` at a break, then mid-wave up and down;
+`test_house_net_start` plays it in a house round; `test_horde_watch_now` at a break, the host's own seat, then mid-wave up and down;
 `test_horde_rejoin_down` quits a downed joiner's game and joins it again mid-wave.
 
 **The host watching** (#396, owner 2026-12-03: "host on device x, enter spectator mode,
@@ -245,7 +249,8 @@ show a pad's binds in its own names too.
   plays the next round with room or a bot's place, keeps watching without;
   `test_core_player_watches`: a player's WATCH NEXT ROUND makes a spectator at the
   latch, the place kept, and a READY plays again; the host's seat too (#396); never a split
-  screen's, a bot's, co-op or Horde's host seat, or against the host's Allow spectators;
+  screen's, a bot's or co-op's, or against the host's Allow spectators (Horde's host seat may,
+  2026-12-09);
   `test_core_horde_switch_now`: Horde's at once, mid-wave, a PLAY from a mid-wave watch at the
   wave's end, and one that dropped out mid-wave, down or up, held on its return (same name or
   same address).

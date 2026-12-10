@@ -6244,8 +6244,9 @@ int netSlotMayWatch(int slot) {
     const NetLobbySlot *s = &s_lobby_state.slots[slot];
     if (!s->connected || s->is_bot || netDedicatedSeat(slot) || s->spectator == NET_SPECTATOR_PERMANENT ||
         (s_lobby_state.config.mode != NET_MODE_DEATHMATCH && s_lobby_state.config.mode != NET_MODE_HORDE)) return false;
-    /* Horde's host runs the run and its setup: it plays it (its watching is deathmatch's) */
-    if (s_lobby_state.config.mode == NET_MODE_HORDE && slot == s_host_slot) return false;
+    /* Horde's host too (owner, 2026-12-09: the Quest host "couldn't switch to being a spectator to
+     * watch the PC client play in my house"): it runs the run and its START WAVE as it watches,
+     * as a deathmatch host's seat does (#396) */
     if (s->owner_slot != 0xFF && s->owner_slot != slot) return false;   /* a split screen's guest */
     for (int i = 0; i < GEVR_MAX_PLAYERS; i++)
         if (i != slot && s_lobby_state.slots[i].connected && s_lobby_state.slots[i].owner_slot == slot) return false;

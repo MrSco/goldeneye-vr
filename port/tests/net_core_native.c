@@ -3403,14 +3403,14 @@ EXPORT int test_core_player_watches(void) {
     s_lobby_state.slots[1].owner_slot = s_lobby_state.slots[3].owner_slot = 1;
     CHECK(!netSlotMayWatch(1) && !netSlotMayWatch(3));
     s_lobby_state.slots[1].owner_slot = s_lobby_state.slots[3].owner_slot = 0xFF;
-    /* nor a bot, nor co-op; Horde's players may (owner, 2026-12-07), never its host's seat, which runs the run */
+    /* nor a bot, nor co-op; Horde's players may (owner, 2026-12-07), its host's seat too (owner, 2026-12-09) */
     s_lobby_state.slots[3].is_bot = 1;
     CHECK(!netSlotMayWatch(3));
     s_lobby_state.slots[3].is_bot = 0;
     s_lobby_state.config.mode = NET_MODE_COOP;
     CHECK(!netSlotMayWatch(1));
     s_lobby_state.config.mode = NET_MODE_HORDE;
-    CHECK(netSlotMayWatch(1) && !netSlotMayWatch(0));
+    CHECK(netSlotMayWatch(1) && netSlotMayWatch(0));
     s_lobby_state.config.mode = NET_MODE_DEATHMATCH;
     CHECK(netSlotMayWatch(1));
     s_state = NET_STATE_HOSTING_LOBBY;
@@ -3467,10 +3467,14 @@ EXPORT int test_core_horde_switch_now(void) {
     s_lobby_state.slots[0].loaded = 1;
     netHordeSwitchTick();
     CHECK(netSlotIsPermanentSpectator(1));
-    /* 5. the host's seat plays its run: never a spectator */
+    /* 5. the host's seat too (owner, 2026-12-09: the Quest host "couldn't switch to being a
+     * spectator"): it watches at once, the run still its own, and its READY plays again */
     netSetSlotWatch(0, 1);
     netHordeSwitchTick();
-    CHECK(!netSlotIsSpectator(0) && !netSlotWantsToWatch(0));
+    CHECK(netSlotIsPermanentSpectator(0) && !netSlotWantsToWatch(0) && netHordeRunning());
+    s_lobby_state.slots[0].ready = 1;
+    netHordeSwitchTick();
+    CHECK(!netSlotIsSpectator(0));
     /* 6. not a way round a revive (owner, 2026-12-08: "you can't exploit it by leaving as a
      * spectator and then rejoining. If you're down"), nor a way out of a tight spot (owner,
      * 2026-12-09): one that went to watch in a wave, down or up (net_coop.c netCoopLeftDown),

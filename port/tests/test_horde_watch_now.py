@@ -18,6 +18,8 @@ hook: "watch", then "play"), first while up, then after fatal hits (the gevr_che
   b. its PLAY NOW (the Player tab's row) brings it back at once, beside A;
   b2. the same two by the pause window's button beside Resume (owner 2026-12-09: a spectator saw
       no way to join in from the Match tab);
+  i. A's own seat watches at the break, starts the wave as it watches, and plays again at once
+     (owner 2026-12-09: the Quest host could not watch);
   g. mid-wave, up, its WATCH NOW makes it a spectator at once, but its PLAY waits for the wave's
      end (owner 2026-12-09: a player still up came back at once, beside a teammate);
   h. A clears the wave (gevr_cheat.txt "kill999999"): B plays again at the break;
@@ -173,11 +175,24 @@ def main():
             if window_open_now(player, 'footer_played'):
                 script(player, '0 pad start 100\n')
             time.sleep(3)
+            # 1c. the host's seat too (owner 2026-12-09: the Quest host "couldn't switch to being a
+            # spectator to watch the PC client play in my house"): it watches at the break, starts
+            # the wave as it watches, and plays again at once mid-wave (its watch began at a break)
+            host_watch = 'watches the run from now (slot 0, at a break)'
+            host.net('watch')
+            check("i. the host's WATCH NOW makes it a spectator at once", bool(wait(lambda: host.has(host_watch), 20, both)))
+            time.sleep(3)
+            host.net('wave')
+            check('i. a watching host starts the wave', bool(wait(lambda: len(re.findall(SENT, host.log())) >= 3, 90, both)))
+            time.sleep(4)
+            host.net('play')
+            check("i. its PLAY brings it back at once, mid-wave",
+                  bool(wait(lambda: host.has('stops watching and plays the run from now (slot 0, mid-wave)'), 20, both)))
+            # (its own invincibility, the test's: kept)
+            check('i. its guns back', bool(wait(lambda: host.has('spectator: slot 0 plays again: its own invincibility'), 10, both)))
+            time.sleep(4)
             # 2. mid-wave, up: WATCH NOW at once, but back only at the wave's end (owner 2026-12-09:
             # a player still up came back at once, beside a teammate: a way out of a tight spot)
-            host.net('wave')
-            check('the wave sends guards', bool(wait(lambda: len(re.findall(SENT, host.log())) >= 3, 90, both)))
-            time.sleep(4)
             player.net('watch')
             check("g. an up player's WATCH NOW makes it a spectator at once, mid-wave",
                   bool(wait(lambda: host.has(watch), 20, both)))

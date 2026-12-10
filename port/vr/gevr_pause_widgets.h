@@ -574,33 +574,41 @@ inline int gevrDrawPauseWindow(const GevrPauseView& model,GevrPauseUi& ui,ImText
             ImGui::SetCursorPos(ImVec2(model.lobby?436:600,886));ImGui::BeginDisabled(!model.canReturn);
             if(ImGui::Button(model.countdown>0 || model.startRequested?"Cancel start###gevrreturn":"Return to lobby###gevrreturn",ImVec2(330,52)))gevrPauseAction("RETURN TO LOBBY");ImGui::EndDisabled();
         }
-    } else if(model.horde && model.host) {
-        /* the setup break's START WAVE (the first wave waits for the host) */
-        ImGui::SetCursorPos(ImVec2(282,886));ImGui::BeginDisabled(!model.hordeCanStart);
-        char start[48];snprintf(start,sizeof(start),model.hordeRestart?"Restart on new map":"Start wave %d",model.hordeWave);
-        if(ImGui::Button(start,ImVec2(300,52)))action=GEVR_PAUSE_HORDE_START;
-        ImGui::EndDisabled();
-        ImGui::SetCursorPos(ImVec2(600,886));
-        ImGui::BeginDisabled(!model.hordeDefeated);
-        if(ImGui::Button("Retry Horde",ImVec2(330,52)))action=GEVR_PAUSE_HORDE_RETRY;
-        if(model.hordeDefeated && ui.focusResume){ImGui::SetItemDefaultFocus();ImGui::SetKeyboardFocusHere(-1);ui.focusResume=false;}
-        ImGui::EndDisabled();
     } else if(model.horde) {
-        /* a joiner's own switch, beside Resume: Horde makes it at once (mpmenu.c gevrRowName). Its
-         * Player tab row, stepped as there; the footer had none (owner 2026-12-09: "I also didn't
-         * see a way to join in as a player on the team in the match as a spectator") */
-        GevrPauseField f;
-        for(int i=0;gevrPauseReadField(GEVR_PAUSE_PLAYER,i,&f);i++) {
-            const bool watch=!strcmp(f.label,"WATCH NOW"),play=!strncmp(f.label,"PLAY ",5);
-            if(!watch && !play)continue;
-            const bool queued=play && !strcmp(f.value,"PLAY: YES");
-            const char *label=watch?(!strcmp(f.value,"ON")?"Keep playing":"Watch now")
-                             :queued?"Keep watching":!strcmp(f.label,"PLAY NOW")?"Play now":"Play at wave end";
-            char id[64];snprintf(id,sizeof(id),"%s###gevrswitch",label);
-            ImGui::SetCursorPos(ImVec2(282,886));
-            if(ImGui::Button(id,ImVec2(300,52)))gevrPauseStep(f.id,1);
-            break;
-        }
+        /* a player's own switch: Horde makes it at once (mpmenu.c gevrRowName). Its Player tab
+         * row, stepped as there; the footer had none (owner 2026-12-09: "I also didn't see a way
+         * to join in as a player on the team in the match as a spectator"). A joiner's is beside
+         * Resume; the host's in Retry Horde's place, which waits for a defeat (owner, the same
+         * evening: the Quest host "couldn't switch to being a spectator") */
+        auto hordeSwitch=[&](float x,float w)->bool{
+            GevrPauseField f;
+            for(int i=0;gevrPauseReadField(GEVR_PAUSE_PLAYER,i,&f);i++) {
+                const bool watch=!strcmp(f.label,"WATCH NOW"),play=!strncmp(f.label,"PLAY ",5);
+                if(!watch && !play)continue;
+                const bool queued=play && !strcmp(f.value,"PLAY: YES");
+                const char *label=watch?(!strcmp(f.value,"ON")?"Keep playing":"Watch now")
+                                 :queued?"Keep watching":!strcmp(f.label,"PLAY NOW")?"Play now":"Play at wave end";
+                char id[64];snprintf(id,sizeof(id),"%s###gevrswitch",label);
+                ImGui::SetCursorPos(ImVec2(x,886));
+                if(ImGui::Button(id,ImVec2(w,52)))gevrPauseStep(f.id,1);
+                return true;
+            }
+            return false;
+        };
+        if(model.host) {
+            /* the setup break's START WAVE (the first wave waits for the host) */
+            ImGui::SetCursorPos(ImVec2(282,886));ImGui::BeginDisabled(!model.hordeCanStart);
+            char start[48];snprintf(start,sizeof(start),model.hordeRestart?"Restart on new map":"Start wave %d",model.hordeWave);
+            if(ImGui::Button(start,ImVec2(300,52)))action=GEVR_PAUSE_HORDE_START;
+            ImGui::EndDisabled();
+            if(model.hordeDefeated || !hordeSwitch(600,330)) {
+                ImGui::SetCursorPos(ImVec2(600,886));
+                ImGui::BeginDisabled(!model.hordeDefeated);
+                if(ImGui::Button("Retry Horde",ImVec2(330,52)))action=GEVR_PAUSE_HORDE_RETRY;
+                if(model.hordeDefeated && ui.focusResume){ImGui::SetItemDefaultFocus();ImGui::SetKeyboardFocusHere(-1);ui.focusResume=false;}
+                ImGui::EndDisabled();
+            }
+        } else hordeSwitch(282,300);
     } else if(model.host) {ImGui::SetCursorPos(ImVec2(600,886));if(ImGui::Button("End mission...",ImVec2(330,52))) {ui.confirmAbort=true;ImGui::OpenPopup("End mission?");}}
     ImGui::SetCursorPos(ImVec2(948,886));ImGui::PushStyleColor(ImGuiCol_Text,bad);
     if(ImGui::Button(model.coop?"Leave party...":"Leave match...",ImVec2(314,52))) {ui.confirmLeave=true;ImGui::OpenPopup("Leave session?");}
