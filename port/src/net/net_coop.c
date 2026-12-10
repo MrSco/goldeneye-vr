@@ -3459,6 +3459,7 @@ static bool s_left_down[4];                 /* went to watch in a wave, down or 
 static bool s_fighting[4];                  /* last tick: a player in the run, not watching */
 static bool s_reviving_shown[4][4];         /* [local_slot][downed_slot]: said so */
 static bool s_all_down_ended;               /* the host: the mission failed for it */
+static bool s_wave_fought;                  /* the host: a player has fought in this wave */
 
 static void coopReviveReset(void)
 {
@@ -3472,6 +3473,7 @@ static void coopReviveReset(void)
         s_revive_since_us[i] = 0;
     }
     s_all_down_ended = false;
+    s_wave_fought = false;
 }
 
 s32 gevrCoopDowned(s32 player)
@@ -3694,7 +3696,19 @@ void netCoopReviveTick(void)
             s_all_down_ended = true;
             COOP_LOG("every player is down: the mission has failed");
             netCoopMissionEnded(NET_COOP_RESULT_ALL_DOWN);
+        } else if (wave && playing == 0 && s_wave_fought) {
+            /*
+             * Nobody left fighting a wave: every player watches (the last one standing went to
+             * watch, or the rest were down and watched). The run is lost, as when every player
+             * is down (owner, 2026-12-09: the Quest host watched mid-wave alone, "now there's
+             * nobody playing the game, but the game is still going on... the next wave never
+             * starts"; the owner's pick: "Nobody fighting = run lost").
+             */
+            s_all_down_ended = true;
+            COOP_LOG("nobody is left fighting the wave: the run is lost");
+            netCoopMissionEnded(NET_COOP_RESULT_ALL_DOWN);
         }
+        s_wave_fought = wave && (s_wave_fought || playing > 0);
     }
 }
 

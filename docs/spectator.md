@@ -83,7 +83,12 @@ they leave the game entirely and then rejoin the match, it will make them wait u
 wave, right?"; up too since 2026-12-09): the host notes a player dropped mid-wave by name and address
 (`net_core.c` netHordeNoteLeftDown, read before the peer is detached), and an arrival matching
 either watches until the wave's end (netHordeRejoinHeld). The list empties at every break.
-`test_house_net_start` plays it in a house round; `test_horde_watch_now` at a break, the host's own seat, then mid-wave up and down;
+If **nobody is left fighting** a wave that someone fought (the last one up went to watch), the
+run is lost as when every player is down, with its defeat window and Retry Horde (owner,
+2026-12-09: the Quest host watched alone mid-wave and the wave ran on with nobody in it; the
+owner's pick, "Nobody fighting = run lost"; `net_coop.c` netCoopReviveTick). At a break with every place
+watching, START WAVE does nothing until someone plays (`net_core.c` netHordeHostCanStart).
+`test_house_net_start` plays it in a house round; `test_horde_watch_now` at a break, the host's own seat, then mid-wave up and down and the last one fighting;
 `test_horde_rejoin_down` quits a downed joiner's game and joins it again mid-wave.
 
 **The host watching** (#396, owner 2026-12-03: "host on device x, enter spectator mode,

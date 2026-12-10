@@ -26,7 +26,10 @@ hook: "watch", then "play"), first while up, then after fatal hits (the gevr_che
   c. the next wave, down, its WATCH NOW makes it a spectator at once too;
   d. it is down no more, on both copies, and nobody is told it is BACK UP (no revive);
   e. its PLAY then waits for the wave's end (no free revive), the READY kept;
-  f. the run goes on (not every player down) and both copies ran to the end.
+  f. the run goes on (not every player down) and both copies ran to the end;
+  j. then A, the last one fighting, watches too: nobody is left fighting the wave, so the run is
+     lost and the defeat's window opens (owner 2026-12-09: the Quest host watched alone mid-wave
+     and the wave ran on with nobody in it; the owner's pick, "Nobody fighting = run lost").
 
 The release at the wave's end is test_multiplayer's test_horde_switches_at_once.
 
@@ -237,6 +240,14 @@ def main():
             check('d. nobody told it is BACK UP (no revive)',
                   f'coop: slot {slot} up' not in hlog and f'coop: slot {slot} up' not in plog)
             check('f. the run goes on', 'every player is down' not in hlog)
+            # 5. the last one fighting watches too: nobody fights the wave, the run is lost
+            check('j. nobody lost the run before', 'nobody is left fighting the wave' not in hlog)
+            host.net('watch')
+            check("j. the last player fighting watches, mid-wave", bool(wait(lambda: host.log().count(
+                'watches the run from now (slot 0, mid-wave)') >= 1, 20, both)))
+            check('j. nobody is left fighting: the run is lost',
+                  bool(wait(lambda: host.has('coop: nobody is left fighting the wave: the run is lost'), 10, both)))
+            check("j. the defeat's window opens", bool(wait(lambda: "horde: defeat: slot 0's pause window opens" in host.hooks(), 15, both)))
         check('f. both copies ran to the end', host.alive() and player.alive())
     finally:
         for c in both:

@@ -346,6 +346,10 @@ EXPORT int test_core_horde_setup(void) {
     /* a dedicated server has no START WAVE of its own (net_horde.c releases it) */
     s_lobby_state.config.mode=NET_MODE_HORDE;hordeInit(&fixture_horde,5);hordeHoldSetup(&fixture_horde);
     CHECK(netHordeHostCanStart());s_dedicated=true;CHECK(!netHordeHostCanStart());s_dedicated=false;
+    /* nobody to fight it: every seat watching, no START WAVE (owner, 2026-12-09: a wave nobody
+     * fights runs on with no end); one of them playing again, it can */
+    s_lobby_state.slots[0].spectator=1;s_lobby_state.slots[1].spectator=1;CHECK(!netHordeHostCanStart());
+    s_lobby_state.slots[1].spectator=0;CHECK(netHordeHostCanStart());s_lobby_state.slots[0].spectator=0;
     /* late joiners play at once in the setup break, as in any break */
     CHECK(!netJoinStartsSpectating());
     VrHordeStartWave=wave;VrHordeStage=stage;fixture_horde=(HordeState){0};

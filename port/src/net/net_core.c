@@ -4495,9 +4495,19 @@ int netHordeRestartPending(void) {
     return netIsHost() && netHordeActive() && s_lobby_state.config.mode == NET_MODE_HORDE &&
         s_lobby_state.config.stage != s_round.config.stage;
 }
+/* someone in the run to fight a wave: a slot in the game that does not watch */
+static bool netHordeSomeonePlays(void) {
+    for (int i = 0; i < 4; i++) {
+        const bool in = i == s_local_slot || (s_lobby_state.slots[i].connected && s_lobby_state.slots[i].loaded);
+        if (in && !s_lobby_state.slots[i].spectator) return true;
+    }
+    return false;
+}
+/* (not with every player watching: a wave nobody fights would run on with no end; owner,
+ * 2026-12-09, net_coop.c netCoopReviveTick: nobody fighting a wave loses the run) */
 int netHordeHostCanStart(void) {
     return netIsHost() && !s_dedicated && netHordeSetupBreak() && s_state == NET_STATE_INGAME &&
-        !s_round_reset_loading;
+        !s_round_reset_loading && netHordeSomeonePlays();
 }
 /* START WAVE: the first wave in a few seconds, or, with another map chosen,
  * the run again on it (latched as a retry, so it arrives in a new setup break) */
