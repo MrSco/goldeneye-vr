@@ -421,12 +421,16 @@ static GevrHousePad padsAtTri(const GevrHouseTiles *floors, int f, int tri)
  * same morning). A way along the tiles from pad `from` to the nearest pad of group `want` (the
  * fewest triangles, across the floors' joins, not through a doorway's stub), pads on it where
  * a straight link stops reaching (each link checked across the floors' tiles, its middle
- * line: the joined tiles of a flight can be a cell wide). 1 joined, 0 not, -1 out of memory. */
+ * line: the joined tiles of a flight can be a cell wide). 1 joined, 0 not, -1 out of memory.
+ * Not joined, the pads and links it put in on the way go again: group[] has only the pads
+ * before them (review 2026-12-10: the next try read past it, and the next round's
+ * padsGroups wrote past it). */
 static int padsChain(GevrHousePads *p, int *cap, const GevrHouseTiles *floors, int floorCount, int from,
                      const int *group, int want, PadsEdges *all)
 {
     int base[GEVR_HOUSE_MAX_ROOMS + 1], total = 0, f, i, head = 0, tail = 0, found = -1, target = -1, len = 0;
     int *parent, *queue, *padAt, *path, cur, ok = 0, k, last;
+    const int padsWere = p->count, edgesWere = all->count;
     for (f = 0; f < floorCount; f++) { base[f] = total; total += floors[f].count; }
     base[floorCount] = total;
     if (from < 0 || p->pads[from].tri < 0 || total == 0) return 0;
@@ -497,6 +501,7 @@ static int padsChain(GevrHousePads *p, int *cap, const GevrHouseTiles *floors, i
         }
     }
     free(parent); free(queue); free(padAt); free(path);
+    if (ok == 0) { p->count = padsWere; all->count = edgesWere; }
     return ok;
 }
 

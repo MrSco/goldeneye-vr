@@ -46,6 +46,11 @@ with tempfile.TemporaryDirectory(prefix="gevr-house-") as temp:
                                "port/src/gevr_house_pads.c", "port/src/gevr_house_drop.c", "port/src/gevr_house_stairs.c",
                                "port/tests/house_pads_native.c"],
          [os.environ["GEVR_HOUSE_PRIVATE"]] if os.environ.get("GEVR_HOUSE_PRIVATE") else []),
+        # a scan's or the host's floor of any shape fails cleanly (review 2026-12-10): the
+        # static functions, their files included
+        ("house_pads_chain_native", ["port/src/gevr_house.c", "port/src/gevr_house_nav.c", "port/src/gevr_house_tiles.c",
+                                     "port/src/gevr_house_drop.c", "port/src/gevr_house_stairs.c",
+                                     "port/tests/house_pads_chain_native.c"], []),
     ):
         exe = Path(temp) / name
         subprocess.run([cc, *flags, *[str(ROOT / s) for s in sources], "-lm", "-o", str(exe)], check=True)
