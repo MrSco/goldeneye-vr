@@ -202,6 +202,17 @@ the card's HEALTH/ARMOR line; test_spectator, test_spectator_vitals); paused in 
 House the eye is the real head, so the house stays on the room (6676f6e8,
 house_native test_eye_is_head); over passthrough a scope draws the house plain instead
 of black (VR_SCOPE_ONLY / VR_SCOPE_SKIP). The last two need the headset to check.
+Their retest (2026-12-09 evening), four fixes, not installed yet: a player who watches
+mid-wave, up or down, plays again only at the wave's end, and so does one who quits
+mid-wave and rejoins (owner's pick; d72a2309, net_core_native 7, test_horde_watch_now
+g/h); the host's own seat may watch too, its house round included, and a watching
+headset draws the house as the model, not over passthrough (6e58cca9, test_horde_watch_now
+i, mixed_reality_native); over passthrough a scope draws the furniture boxes too, as the
+PC sees them (b7ee0b6b); a house round's Diorama knows both scanned floors from the start
+(it learned a floor only once someone stood on it; the host stayed upstairs) (31a5602c,
+spectator_native 7d, test_spectator_house_floors). Regression run: all passed but
+test_house_rooms split, a flake from before this round (one guard 47 s at 16:04; mine
+2 of 4 in 50 s). Headset check: the scope's furniture, the host's house Diorama.
 Next: the owner's retest; headset check (windows from their own room, guards coming
 in by the front door; one guard took 35 s to walk round outside to a kitchen door).
 Open from the round before: an online round with the owner's PC joiner on this build
