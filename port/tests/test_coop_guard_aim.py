@@ -9,7 +9,11 @@ placed them (on the host the guest's undrawn view pass: floats, read as fixed
 point). tools/gevr_coop_playtest.py --scenario guardaim hosts and joins
 a match on this computer, has four armed guards fire at the client and then
 at the host, and samples their torso twist on the host for 180 frames each
-time: no step of 20 degrees or more between two frames of an attack.
+time: while they aim, no turn of 20 degrees or more a game tick between two
+frames in a row (the game's sway turns under one; the bug's swing was 80 in
+a frame). A slow frame holds more ticks, so a busy computer does not fail it;
+the twist's reset outside the firing animation's aim frames, and its return,
+are the game's own and not counted.
 GEVR_PC_EXE_DIR names the folder with a built GoldenEyeVR.exe; the ROM is
 GEVR_GE_ROM, or the main checkout's. Windows only. About a minute and a half.
 """

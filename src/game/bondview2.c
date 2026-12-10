@@ -1069,18 +1069,33 @@ s32 get_ammo_type_for_weapon(ITEM_IDS weapon);                       /* gunfire.
 /*
  * gevr_cheat.txt "aimwatch<N>": for the next 180 frames, the torso twist
  * (aimendsideback) of each guard firing within 15 m of player N, as this
- * machine runs it: its range and its largest step between two frames of the
- * same attack, then one line per guard and a summary (#410: on the co-op
- * host a guard firing at the guest swung its torso about 90 degrees and back
- * several times a second; the game's own sway is a slow one-second sine).
+ * machine runs it: its range, and how fast it turns while he aims, in
+ * degrees a game tick between two frames in a row, so a slow frame (a busy
+ * computer: more ticks a frame) does not count as a fast turn. Then one line
+ * per guard and a summary (#410: on the co-op host a guard firing at the
+ * guest swung his torso from one aim limit to the other, 80 degrees in a
+ * frame, several times a second; the game's own sway is a one-second sine
+ * of at most 7 degrees, under a degree a tick). Outside the firing
+ * animation's aim frames the game sets the twist to nothing
+ * (chraction.c chrlvResetAimend) and back to the aim inside them, at once
+ * (the drawn twist eases there over ten ticks, chr.c): those snaps are
+ * counted apart, not as turns.
  */
 #define GEVR_AIMWATCH_GUARDS 16
+#define GEVR_AIMWATCH_FAST (20.0f / 57.29578f)   /* a tick: the sway turns under 1, a body or target 7 at most seen */
 static struct
 {
     s32 frames;   /* left to sample; 0: off */
+    s32 frame;    /* this sample's frame, counting up */
     s32 slot;
     s32 n;
-    struct { ChrRecord *chr; s32 entity; s32 samples; s32 jumps; f32 last, lo, hi, step; } g[GEVR_AIMWATCH_GUARDS];
+    s32 told;     /* fast turns logged one by one */
+    struct
+    {
+        ChrRecord *chr;
+        s32 entity, samples, aiming, jumps, snaps, lastframe, lasttimer, lastaiming;
+        f32 last, lo, hi, rate;
+    } g[GEVR_AIMWATCH_GUARDS];
 } s_gevrAimWatch;
 
 static void gevrAimWatchTick(s32 inlevel)
@@ -1092,12 +1107,14 @@ static void gevrAimWatchTick(s32 inlevel)
     {
         return;
     }
+    s_gevrAimWatch.frame++;
     me = inlevel && s_gevrAimWatch.slot >= 0 && s_gevrAimWatch.slot < 4 && g_playerPointers[s_gevrAimWatch.slot]
              ? g_playerPointers[s_gevrAimWatch.slot]->prop : NULL;
     for (i = 0; me != NULL && i < g_NumChrSlots; i++)
     {
         ChrRecord *chr = &g_ChrSlots[i];
         f32 dx, dz, a;
+        s32 aiming;
 
         if (chr->prop == NULL || chr->model == NULL || chr->prop->type != PROP_TYPE_CHR || chr->actiontype != ACT_ATTACK)
         {
@@ -1122,43 +1139,71 @@ static void gevrAimWatchTick(s32 inlevel)
             s_gevrAimWatch.g[k].entity = -1;
         }
         a = chr->aimendsideback;
-        if (s_gevrAimWatch.g[k].samples == 0 || s_gevrAimWatch.g[k].entity != chr->act_attack.entityid)
+        /* chrlvResetAimend leaves all four at nothing; an aim's own are never all exactly that */
+        aiming = !(a == 0.0f && chr->aimendback == 0.0f && chr->aimendlshoulder == 0.0f && chr->aimendrshoulder == 0.0f);
+        if (aiming)
         {
-            s_gevrAimWatch.g[k].lo = s_gevrAimWatch.g[k].hi = a;   /* a new attack starts afresh */
+            if (s_gevrAimWatch.g[k].aiming == 0 || a < s_gevrAimWatch.g[k].lo) s_gevrAimWatch.g[k].lo = a;
+            if (s_gevrAimWatch.g[k].aiming == 0 || a > s_gevrAimWatch.g[k].hi) s_gevrAimWatch.g[k].hi = a;
+            s_gevrAimWatch.g[k].aiming++;
         }
-        else
+        if (s_gevrAimWatch.g[k].samples > 0 && s_gevrAimWatch.g[k].entity == chr->act_attack.entityid
+            && s_gevrAimWatch.g[k].lastframe == s_gevrAimWatch.frame - 1)
         {
-            f32 step = a - s_gevrAimWatch.g[k].last;
+            if (aiming != s_gevrAimWatch.g[k].lastaiming)
+            {
+                s_gevrAimWatch.g[k].snaps++;   /* into or out of the aim frames */
+            }
+            else if (aiming)
+            {
+                s32 ticks = (s32) (g_GlobalTimer - s_gevrAimWatch.g[k].lasttimer);
+                f32 step = a - s_gevrAimWatch.g[k].last;
+                f32 rate;
 
-            if (step > M_PI_F) step -= M_TAU_F;
-            if (step < -M_PI_F) step += M_TAU_F;
-            step = fabsf(step);
-            if (step > s_gevrAimWatch.g[k].step) s_gevrAimWatch.g[k].step = step;
-            if (step > 0.35f) s_gevrAimWatch.g[k].jumps++;   /* 20 degrees in a frame */
-            if (a < s_gevrAimWatch.g[k].lo) s_gevrAimWatch.g[k].lo = a;
-            if (a > s_gevrAimWatch.g[k].hi) s_gevrAimWatch.g[k].hi = a;
+                if (step > M_PI_F) step -= M_TAU_F;
+                if (step < -M_PI_F) step += M_TAU_F;
+                rate = fabsf(step) / (f32) (ticks > 0 ? ticks : 1);
+                if (rate > s_gevrAimWatch.g[k].rate) s_gevrAimWatch.g[k].rate = rate;
+                if (rate > GEVR_AIMWATCH_FAST)
+                {
+                    s_gevrAimWatch.g[k].jumps++;
+                    if (s_gevrAimWatch.told++ < 8)
+                    {
+                        sysLogPrintf(LOG_NOTE, "cheathook: aimwatch %d: guard %d turns %.1f to %.1f deg in %d ticks",
+                                     s_gevrAimWatch.slot, i, (double) (s_gevrAimWatch.g[k].last * 57.29578f),
+                                     (double) (a * 57.29578f), ticks);
+                    }
+                }
+            }
         }
         s_gevrAimWatch.g[k].entity = chr->act_attack.entityid;
         s_gevrAimWatch.g[k].last = a;
+        s_gevrAimWatch.g[k].lastaiming = aiming;
+        s_gevrAimWatch.g[k].lastframe = s_gevrAimWatch.frame;
+        s_gevrAimWatch.g[k].lasttimer = (s32) g_GlobalTimer;
         s_gevrAimWatch.g[k].samples++;
     }
     if (--s_gevrAimWatch.frames == 0)
     {
-        s32 samples = 0, jumps = 0;
+        s32 samples = 0, aiming = 0, jumps = 0, snaps = 0;
         f32 worst = 0.0f;
 
         for (k = 0; k < s_gevrAimWatch.n; k++)
         {
-            sysLogPrintf(LOG_NOTE, "cheathook: aimwatch %d: guard %d samples %d range %.1f..%.1f deg step %.1f deg jumps %d",
+            sysLogPrintf(LOG_NOTE, "cheathook: aimwatch %d: guard %d samples %d aiming %d range %.1f..%.1f deg "
+                         "fastest %.2f deg/tick jumps %d snaps %d",
                          s_gevrAimWatch.slot, (s32) (s_gevrAimWatch.g[k].chr - g_ChrSlots), s_gevrAimWatch.g[k].samples,
-                         (double) (s_gevrAimWatch.g[k].lo * 57.29578f), (double) (s_gevrAimWatch.g[k].hi * 57.29578f),
-                         (double) (s_gevrAimWatch.g[k].step * 57.29578f), s_gevrAimWatch.g[k].jumps);
+                         s_gevrAimWatch.g[k].aiming, (double) (s_gevrAimWatch.g[k].lo * 57.29578f),
+                         (double) (s_gevrAimWatch.g[k].hi * 57.29578f), (double) (s_gevrAimWatch.g[k].rate * 57.29578f),
+                         s_gevrAimWatch.g[k].jumps, s_gevrAimWatch.g[k].snaps);
             samples += s_gevrAimWatch.g[k].samples;
+            aiming += s_gevrAimWatch.g[k].aiming;
             jumps += s_gevrAimWatch.g[k].jumps;
-            if (s_gevrAimWatch.g[k].step > worst) worst = s_gevrAimWatch.g[k].step;
+            snaps += s_gevrAimWatch.g[k].snaps;
+            if (s_gevrAimWatch.g[k].rate > worst) worst = s_gevrAimWatch.g[k].rate;
         }
-        sysLogPrintf(LOG_NOTE, "cheathook: aimwatch %d: %d guards %d samples worst step %.1f deg jumps %d",
-                     s_gevrAimWatch.slot, s_gevrAimWatch.n, samples, (double) (worst * 57.29578f), jumps);
+        sysLogPrintf(LOG_NOTE, "cheathook: aimwatch %d: %d guards %d samples %d aiming fastest %.2f deg/tick jumps %d snaps %d",
+                     s_gevrAimWatch.slot, s_gevrAimWatch.n, samples, aiming, (double) (worst * 57.29578f), jumps, snaps);
     }
 }
 

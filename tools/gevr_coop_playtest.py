@@ -58,8 +58,9 @@ are checked for every run): --level and --difficulty pick the mission.
   faraway     six armed guards chase the client 25-40 m behind the host: on the host
               they attack, animate and count as on screen, none sliding (#393)
   guardaim    four armed guards fire at the client 15-30 m from the host, then at the host:
-              on the host, which runs them, their torsos turn smoothly, no swing from
-              one aim limit to the other several times a second (#410)
+              on the host, which runs them, their torsos turn under 20 degrees a game
+              tick while they aim (the sway: under 1; the old bug: 80), no swing from one
+              aim limit to the other several times a second (#410)
   leave       the client quits mid-mission: the host's screen says it disconnected (#393)
   toptext     this level's text slot --text as the top message beside the co-op
               radar, both screens shot (#392: --level 22 --text 13 --width 1612
@@ -912,14 +913,21 @@ def main():
 
         def watch(label, slot):
             pause(3.0)   # they reach the player and open fire
-            m = cheat(host, f'aimwatch{slot}', rf'cheathook: aimwatch {slot}: (\d+) guards (\d+) samples worst step (\S+) deg jumps (\d+)', 30)
-            n, samples, worst, jumps = int(m.group(1)), int(m.group(2)), float(m.group(3)), int(m.group(4))
-            for line in host.lines[-n - 1:]:
+            since = len(host.lines)
+            m = cheat(host, f'aimwatch{slot}', rf'cheathook: aimwatch {slot}: (\d+) guards (\d+) samples (\d+) aiming '
+                      rf'fastest (\S+) deg/tick jumps (\d+) snaps (\d+)', 30)
+            n, samples, aiming, fastest, jumps, snaps = (int(m.group(1)), int(m.group(2)), int(m.group(3)),
+                                                         float(m.group(4)), int(m.group(5)), int(m.group(6)))
+            for line in host.lines[since:]:
                 if 'cheathook: aimwatch' in line:
                     log('  ' + line[line.index('cheathook'):])
-            detail = f'{n} guards firing, {samples} samples, worst step {worst:.1f} deg, {jumps} steps over 20 deg'
-            scheck(f'13. {label}: guards fire at it', n >= 1 and samples >= 60, detail)
-            scheck(f'13. {label}: their torsos turn smoothly, no swing', samples >= 60 and jumps == 0 and worst < 20.0, detail)
+            # the turn a game tick, between two frames in a row while he aims: a busy computer's
+            # slow frames hold more ticks, not faster turns; the aim frames' own snaps (the game
+            # resets the twist outside them) are not turns
+            detail = (f'{n} guards firing, {aiming} of {samples} samples aiming, fastest {fastest:.2f} deg a tick, '
+                      f'{jumps} turns over 20 deg a tick, {snaps} aim-frame snaps')
+            scheck(f'13. {label}: guards fire at it', n >= 1 and aiming >= 60, detail)
+            scheck(f'13. {label}: their torsos turn smoothly, no swing', aiming >= 60 and jumps == 0 and fastest < 20.0, detail)
 
         watch('the client, the host facing away', 1)
         warp(host, hx, hy, hz, (hang + 180.0) % 360.0)
