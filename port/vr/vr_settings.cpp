@@ -606,6 +606,10 @@ extern "C" void vrSettingsSave(void)
     iniPrintf(f, "MrDioramaScale=%.1f\nMrDioramaRadius=%.2f\nMrDioramaRoofCut=%d\nMrDioramaRoofHeight=%.1f\n",
               VrMrDioramaScale, VrMrDioramaRadius, VrMrDioramaRoofCut, VrMrDioramaRoofHeight);
     iniPrintf(f, "MrSpectatorCleanHud=%d\n", VrMrSpectatorCleanHud ? 1 : 0);
+    iniPrintf(f, "; The spectator's board where a grip put it: its top middle from the table's middle,\n");
+    iniPrintf(f, "; in the table's own turn (metres); 0 = beside the table.\n");
+    iniPrintf(f, "MrSpectatorBoardPlaced=%d\nMrSpectatorBoardX=%.3f\nMrSpectatorBoardY=%.3f\nMrSpectatorBoardZ=%.3f\n",
+              VrMrSpectatorBoardPlaced ? 1 : 0, VrMrSpectatorBoard[0], VrMrSpectatorBoard[1], VrMrSpectatorBoard[2]);
     iniPrintf(f, "; The Diorama's aim line: 1 = a faint line along Bond's aim to where the shot lands.\n");
     iniPrintf(f, "MrDioramaAimLine=%d\n", VrMrDioramaAimLine ? 1 : 0);
     iniPrintf(f, "; The 2D screen's shape (a phone, a PC window, the virtual screen): 0 = 4:3, 1 = 16:9.\n");
@@ -1315,6 +1319,7 @@ extern "C" void vrSettingsLoad(void)
             else if (strcmp(key, "MixedReality") == 0) VrMixedReality = ival == GEVR_MR_DIORAMA ? GEVR_MR_DIORAMA : 0;   /* a saved Window (1, scrapped) is Stereo VR */
             else if (strcmp(key, "MrDioramaRoofCut") == 0) VrMrDioramaRoofCut = (ival < 0 || ival > 2) ? 1 : ival;
             else if (strcmp(key, "MrSpectatorCleanHud") == 0) VrMrSpectatorCleanHud = ival != 0;
+            else if (strcmp(key, "MrSpectatorBoardPlaced") == 0) VrMrSpectatorBoardPlaced = ival != 0;
             else if (strcmp(key, "MrDioramaAimLine") == 0) VrMrDioramaAimLine = ival != 0;
             else if (strcmp(key, "ScreenShape") == 0) VrScreenShape = ival == 1 ? 1 : 0;
             else if (strcmp(key, "ScreenFit") == 0) VrScreenFit = ival != 0;
@@ -1431,6 +1436,8 @@ extern "C" void vrSettingsLoad(void)
                 if (fval > VR_MR_DIORAMA_RADIUS_MAX) fval = VR_MR_DIORAMA_RADIUS_MAX;
                 VrMrDioramaRadius = fval;
             }
+            else if (strncmp(key, "MrSpectatorBoard", 16) == 0 && key[16] >= 'X' && key[16] <= 'Z' && !key[17])
+                VrMrSpectatorBoard[key[16] - 'X'] = fval < -3.0f ? -3.0f : fval > 3.0f ? 3.0f : fval;   /* within a pointer's reach */
             else if (strcmp(key, "MrDioramaRoofHeight") == 0) {
                 if (fval < VR_MR_DIORAMA_ROOF_MIN) fval = VR_MR_DIORAMA_ROOF_MIN;
                 if (fval > VR_MR_DIORAMA_ROOF_MAX) fval = VR_MR_DIORAMA_ROOF_MAX;

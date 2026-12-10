@@ -235,6 +235,14 @@ show a pad's binds in its own names too.
   hand sizes it, the first hand's stick sets the roof height (Dollhouse) or the View cut's
   size, A steps the roofs (Dollhouse, View, Off; the one on is named) and B resets; the
   sticks are named by the swap and left-handed settings.
+- **Moving the board** (owner: "you should also be able to grab with a grip and move the
+  hud panel around maybe since it could hinder users view of map at times"): pointed at,
+  the board ends the laser and is in front of any figure further along; a grip on it holds
+  it on the pointer at the distance it was taken (40 cm to 3 m from the head) and plucks
+  no one, and while it is held the other grip does not take the table (`input.c`). Let go,
+  it stays in the room (never on the head), kept beside the table: moving or turning the
+  table carries it. Its place is saved (`MrSpectatorBoardPlaced`, `MrSpectatorBoardX/Y/Z`
+  in `vr_settings.cpp`, the table's frame, within 3 m).
 - **Messages from play** (owner, 2026-12-10: "the diorama hud has ghost left over ammo
   collected message in it"): the HUD's message timers run on the game's clock, which stops
   in a Horde defeat or a lone host's pause, so a pickup line stood over the Diorama for
@@ -275,8 +283,8 @@ show a pad's binds in its own names too.
   into the eyes; one right click is one step (its release used to step again);
   GoldenEye's handedness and picking; prompts by device; the arena's floor; a
   headset's grab to the face, and both grips take no figure; the board's lines (no floor
-  or click twice, the two grips' gestures by roof and hand), the play messages cleared at
-  every watch's start.
+  or click twice, the two grips' gestures by roof and hand), a grip on the board moves it
+  and plucks no one, the play messages cleared at every watch's start.
 - `port/tests/test_multiplayer.py` (`test_core_watcher_joins`): a spectator's READY
   plays the next round with room or a bot's place, keeps watching without;
   `test_core_player_watches`: a player's WATCH NEXT ROUND makes a spectator at the
@@ -288,7 +296,9 @@ show a pad's binds in its own names too.
   same address).
 - `port/tests/test_mixed_reality.py`: a spectator's Diorama on any screen (the
   virtual head looks at the table from above, nearer is nearer, pan_to, back off); the
-  board's lines.
+  board's lines, its hit (not from behind, not past reach), its hold and place, kept
+  when the head moves, carried with the table.
+- `port/tests/test_vr_display.py`: the board's saved place round-trips and clamps.
 - `port/tests/test_horde_watch_now.py` (step j, two hidden PC copies): a top line up as
   the last fighter goes to watch is cleared then.
 - `port/tests/test_mp_options_rows.py`: the Multiplayer Options folder's Watch Next

@@ -207,6 +207,24 @@ int netHordeHeldOut(int slot) { (void)slot; return 0; }
 int VrSwapJoysticks, VrLeftHandedMode;
 static int s_roofCut = 1;
 int vr_mr_diorama_roof_cut(void) { return s_roofCut; }
+/* the board beside the table (vr_mr.cpp, whose geometry mixed_reality_native checks): here
+ * every pointer meets it s_boardAlong metres on while s_boardHit, and a grip on it holds it */
+static int s_boardHit, s_boardHand = -1, s_boardMoves, s_saves;
+static float s_boardAlong = 0.5f;
+int vr_mr_spectator_board_hit(const float from[3], const float dir[3], float at[3], float *t) {
+    if (!s_boardHit || !from || !dir) return 0;
+    for (int i = 0; i < 3; i++) at[i] = from[i] + dir[i] * s_boardAlong;
+    *t = s_boardAlong;
+    return 1;
+}
+int vr_mr_spectator_board_hold(int hand, const float from[3], const float dir[3], int grip) {
+    if (!grip || !from || !dir) { if (hand == s_boardHand) s_boardHand = -1; return 0; }
+    if (s_boardHand < 0) { if (!s_boardHit) return 0; s_boardHand = hand; return 1; }
+    if (s_boardHand != hand) return 0;
+    s_boardMoves++;
+    return 1;
+}
+void vrSettingsSave(void) { s_saves++; }
 /* the HUD's messages from play cleared (bondview2.c): once as each watch begins */
 static int s_hudCleared;
 void gevrHudMessagesClear(void) { s_hudCleared++; }
@@ -483,6 +501,53 @@ int main(void) {
         CHECK(s_heldSlot == -1, "and the copy in the hand is gone");
         gevrSpecBack();
         CHECK(gevrSpecView() == GEVR_SPEC_DIORAMA, "and back to the table");
+        /* owner, 2026-12-10: "you should also be able to grab with a grip and move the hud
+         * panel around": the hand pointing at the board (Bravo further along its pointer)
+         * takes the board with its grip, not Bravo; held, the other grip takes neither the
+         * table nor a figure, and the trigger follows no one; let go, its place is saved */
+        {
+            static const float level[4] = LEVEL_Q;
+            float keep[3];
+            memcpy(keep, s_hand[1], sizeof(keep));
+            s_hand[1][0] = 3.0f; s_hand[1][1] = 3.5f; s_hand[1][2] = 0.8f;   /* 80 cm before Bravo */
+            memcpy(s_quat[1], level, sizeof(level));
+            s_boardHit = 1; s_boardAlong = 0.4f;
+            gevrSpecVrHands(0, 0, 0, 0);
+            CHECK(gevrSpecHandHover(1) == -1 && s_ptrMode[1] == 1 && fabsf(s_ptrEnd[1][2] - 0.4f) < 0.01f,
+                  "the board in front of a figure: the pointer ends on the board, no figure pointed at");
+            gevrSpecVrHands(0, 0, 0, 1);
+            CHECK(s_boardHand == 1 && s_heldSlot == -1 && gevrSpecView() == GEVR_SPEC_DIORAMA,
+                  "a grip on the board takes the board, and plucks no one");
+            s_hand[1][0] += 0.2f;
+            gevrSpecVrHands(0, 0, 0, 1);
+            CHECK(s_boardHand == 1 && s_boardMoves == 1, "held, it goes with the pointer");
+            const int following = netSpectatorFollowing(), arena = gevrSpecArena();
+            gevrSpecVrHands(0, 1, 1, 1);
+            CHECK(s_boardHand == 1 && s_heldSlot == -1 && s_boardMoves == 2 && netSpectatorFollowing() == following
+                  && gevrSpecArena() == arena, "the other grip and the trigger while it is held: still the board's, no figure, no follow");
+            gevrSpecVrHands(0, 0, 0, 1);
+            const int saves = s_saves;
+            gevrSpecVrHands(0, 0, 0, 0);
+            CHECK(s_boardHand == -1 && s_saves == saves + 1, "let go, it stays where it was put (saved)");
+            /* a figure nearer than the board along the pointer: the figure's */
+            s_hand[1][0] = 3.0f;
+            s_boardAlong = 2.0f;
+            gevrSpecVrHands(0, 0, 0, 0);
+            CHECK(gevrSpecHandHover(1) == 1, "a figure nearer than the board is the one pointed at");
+            gevrSpecVrHands(0, 0, 0, 1);
+            CHECK(s_boardHand == -1 && s_heldSlot == 1, "and the grip plucks it, not the board");
+            gevrSpecVrHands(0, 0, 0, 0);
+            /* a grip already held when the pointer comes onto the board takes nothing */
+            s_boardHit = 0;
+            s_hand[1][1] = 10.0f;   /* pointing at no one */
+            gevrSpecVrHands(0, 0, 0, 1);
+            s_boardHit = 1; s_boardAlong = 0.4f;
+            gevrSpecVrHands(0, 0, 0, 1);
+            CHECK(s_boardHand == -1, "only a grip pressed on the board takes it");
+            gevrSpecVrHands(0, 0, 0, 0);
+            s_boardHit = 0;
+            memcpy(s_hand[1], keep, sizeof(keep));
+        }
         /* both grips are the table's own move: no figure taken */
         s_hand[1][0] = 3.0f; s_hand[1][1] = 3.5f; s_hand[1][2] = 0.0f;
         gevrSpecVrHands(0, 0, 1, 1);
@@ -577,6 +642,7 @@ int main(void) {
                 CHECK(strstr(s_boardTips, "BOTH GRIPS: MOVE, RAISE, TWIST TO TURN\n") && strstr(s_boardTips, "SPREAD/PINCH: ZOOM  R-STICK: SIZE\n")
                       && strstr(s_boardTips, "L-STICK: ROOF HEIGHT\n") && strstr(s_boardTips, "A: ROOFS (DOLLHOUSE)  B: RESET"),
                       "the board tells both grips: move, raise, twist, zoom, the table's size, the roof's height, the roofs' view, reset");
+                CHECK(strstr(s_boardTips, "POINT AT THIS BOARD + GRIP: MOVE IT\n") != NULL, "and that a grip moves the board itself");
                 VrLeftHandedMode = 1;
                 s_roofCut = 2;
                 gevrSpecVrHands(0, 0, 0, 0);

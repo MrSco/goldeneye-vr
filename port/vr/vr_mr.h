@@ -62,6 +62,8 @@ extern float VrMrDioramaRadius;     /* Tabletop cutaway half-width in real metre
 extern int   VrMrDioramaRoofCut;    /* 0 = Off, 1 = Dollhouse (all ceilings), 2 = View cutaway only */
 extern float VrMrDioramaRoofHeight; /* Dollhouse ceiling slice height above Bond's floor, game metres */
 extern int   VrMrSpectatorCleanHud; /* 1 = Hide spectator labels/HUD clutter for clean recording */
+extern int   VrMrSpectatorBoardPlaced; /* 1 = the spectator's board stands where it was put (by a grip) */
+extern float VrMrSpectatorBoard[3];    /* its top middle from the table's middle, in the table's turn, metres */
 extern int   VrMrDioramaAimLine;    /* 1 = a faint line from Bond along his aim to where his shot lands */
 
 /* Capability & backend state */
@@ -141,6 +143,11 @@ int  vr_mr_spectator_board_rows(void);
 void vr_mr_spectator_board_tips(const char *text);
 int  vr_mr_spectator_board_tip_count(void);
 const char *vr_mr_spectator_board_tip(int i);
+/* a hand's pointer on the board (1, the point and how far along); a grip on it holds it on
+ * the pointer and it stays where let go (hand -1 or grip 0 lets go); the hand holding it */
+int  vr_mr_spectator_board_hit(const float from[3], const float dir[3], float at[3], float *t);
+int  vr_mr_spectator_board_hold(int hand, const float from[3], const float dir[3], int grip);
+int  vr_mr_spectator_board_held(void);
 /* the roofs' view: 0 off, 1 Dollhouse, 2 View (the watch's own while watching) */
 int  vr_mr_diorama_roof_cut(void);
 /* a plucked player's live copy in the spectator's hand (chr.c gevrSpecHeldRender), held as

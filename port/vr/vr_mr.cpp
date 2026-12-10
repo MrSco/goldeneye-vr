@@ -124,6 +124,10 @@ float VrMrDioramaRadius     = 1.15f;
 int   VrMrDioramaRoofCut    = 1;
 float VrMrDioramaRoofHeight = 2.5f;
 int   VrMrSpectatorCleanHud = 0;
+/* the spectator's board where they put it: its top middle from the table's middle, in the
+ * table's own turn (metres); 0 placed = beside the table as the head sees it */
+int   VrMrSpectatorBoardPlaced = 0;
+float VrMrSpectatorBoard[3] = { 0.0f, 0.0f, 0.0f };
 int   VrMrDioramaAimLine = 1;      /* owner, 2026-12-01: a faint line shows the aim and the fire path */
 static bool  s_aimLineOn = false;
 static float s_aimLine[2][3];
@@ -612,6 +616,155 @@ extern "C" const char *vr_mr_spectator_board_tip(int i) {
     return s_specBoardRows >= 0 && i >= 0 && i < s_specBoardTipCount ? s_specBoardTips[i] : "";
 }
 extern "C" int vr_mr_spectator_board_rows(void) { return s_specBoardRows; }
+
+/* a plane facing the head from c, upright: rt, up and toward the head; tl its distance */
+static bool mr_face_head(const float c[3], float rt[3], float up[3], float toH[3], float *tl) {
+    for (int i = 0; i < 3; i++) toH[i] = s_headPos[i] - c[i];
+    *tl = std::sqrt(toH[0] * toH[0] + toH[1] * toH[1] + toH[2] * toH[2]);
+    if (*tl < 1e-3f) return false;
+    for (int i = 0; i < 3; i++) toH[i] /= *tl;
+    /* right: up x toward the head; up: toward x right */
+    rt[0] = toH[2]; rt[1] = 0.0f; rt[2] = -toH[0];
+    const float rl = std::sqrt(rt[0] * rt[0] + rt[2] * rt[2]);
+    if (rl < 1e-3f) { rt[0] = 1.0f; rt[2] = 0.0f; } else { rt[0] /= rl; rt[2] /= rl; }
+    up[0] = toH[1] * rt[2] - toH[2] * rt[1];
+    up[1] = toH[2] * rt[0] - toH[0] * rt[2];
+    up[2] = toH[0] * rt[1] - toH[1] * rt[0];
+    return true;
+}
+
+/* where the board stands (vr_mr_spectator_board_*): to the right of the table as the head
+ * sees it, a little below the eyes, facing the head; at most 40 degrees off the line to
+ * the table's middle, so it is a glance aside, not a turn. Its top middle. */
+static bool mr_board_place(float topMid[3], float *dist) {
+    float f[3] = { s_dioPos[0] - s_headPos[0], 0.0f, s_dioPos[2] - s_headPos[2] };
+    float d = std::sqrt(f[0] * f[0] + f[2] * f[2]);
+    if (d < 0.05f) return false;
+    f[0] /= d; f[2] /= d;
+    const float r[3] = { -f[2], 0.0f, f[0] };
+    const float R = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
+    const float D = std::max(0.6f, d);
+    const float theta = std::min(std::atan2(R * 0.85f + 0.22f, D), 0.70f);
+    const float reach = std::max(0.75f, std::min(D, 1.6f));
+    for (int i = 0; i < 3; i++) topMid[i] = s_headPos[i] + (f[i] * std::cos(theta) + r[i] * std::sin(theta)) * reach;
+    topMid[1] = s_headPos[1] - 0.06f;
+    *dist = reach;
+    return true;
+}
+
+/* The board where the spectator put it (owner, 2026-12-10: "you should also be able to grab
+ * with a grip and move the hud panel around maybe since it could hinder users view of map at
+ * times"): its top middle from the table's middle in the table's own turn (VrMrSpectatorBoard,
+ * metres, kept in goldeneye-vr.ini), so it stays where it was put and goes with the table when
+ * both grips move or turn it. Never on the head. */
+static void mr_board_from_table(const float local[3], float out[3]) {
+    const float c = std::cos(s_dioYaw), s = std::sin(s_dioYaw);
+    out[0] = s_dioPos[0] + local[0] * c + local[2] * s;
+    out[1] = s_dioPos[1] + local[1];
+    out[2] = s_dioPos[2] - local[0] * s + local[2] * c;
+}
+static void mr_board_to_table(const float at[3], float local[3]) {
+    const float c = std::cos(s_dioYaw), s = std::sin(s_dioYaw);
+    const float d[3] = { at[0] - s_dioPos[0], at[1] - s_dioPos[1], at[2] - s_dioPos[2] };
+    local[0] = d[0] * c - d[2] * s;
+    local[1] = d[1];
+    local[2] = d[0] * s + d[2] * c;
+}
+
+/* the board's plane this frame: its bottom-left o, its axes, the letter's pixel px, its size */
+struct MrBoardFrame { float top[3], o[3], rt[3], up[3], toH[3], px, W, H, dist; };
+static bool mr_board_frame(MrBoardFrame &f) {
+    if (s_specBoardRows < 0 || !s_headValid) return false;
+    if (VrMrSpectatorBoardPlaced) {
+        mr_board_from_table(VrMrSpectatorBoard, f.top);
+        const float d[3] = { f.top[0] - s_headPos[0], f.top[1] - s_headPos[1], f.top[2] - s_headPos[2] };
+        f.dist = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    } else if (!mr_board_place(f.top, &f.dist)) {
+        return false;
+    }
+    float tl;
+    if (!mr_face_head(f.top, f.rt, f.up, f.toH, &tl)) return false;
+    /* a letter about 1.4 cm tall a metre off */
+    f.px = 0.0020f * (f.dist > 1.0f ? f.dist : 1.0f);
+    const float px = f.px, cw = 6.0f * px, lh = 11.0f * px, pad = 2.5f * px;
+    /* columns (mr_draw_spectator_board): rank 3, name 17, bars 6 and 4, K 4, D 5 */
+    const float xP = pad + (3.0f + 17.0f + 6.0f + 4.0f + 4.0f + 5.0f) * cw;
+    /* as wide as the columns, or the longest line of the controls under them */
+    int tipCols = 0;
+    for (int i = 0; i < s_specBoardTipCount; i++) tipCols = std::max(tipCols, (int)strlen(s_specBoardTips[i]));
+    const float rows = (float)std::max(s_specBoardRows, 1);
+    const float foot = s_specBoardFloor[0] ? 1.0f : 0.0f;   /* the floor line under the rows */
+    /* the controls under a rule, half a line below the rows and the floor's line */
+    const float tipsH = s_specBoardTipCount > 0 ? lh * ((float)s_specBoardTipCount + 0.5f) : 0.0f;
+    f.W = std::max(xP + pad, (float)tipCols * cw + 2.0f * pad);
+    f.H = pad * 2.0f + lh * (2.0f + rows + foot) + 2.0f * px + tipsH;
+    for (int i = 0; i < 3; i++) f.o[i] = f.top[i] - f.rt[i] * (f.W * 0.5f) - f.up[i] * f.H;   /* bottom-left */
+    return true;
+}
+
+/* where a hand's pointer (from, along dir: unit) meets the board, within a pointer's reach
+ * (3 m): 1 with the point and how far along */
+extern "C" int vr_mr_spectator_board_hit(const float from[3], const float dir[3], float at[3], float *t) {
+    MrBoardFrame f;
+    if (!from || !dir || !mr_board_frame(f)) return 0;
+    const float dn = dir[0] * f.toH[0] + dir[1] * f.toH[1] + dir[2] * f.toH[2];
+    if (dn > -1e-4f) return 0;   /* along it, or from behind */
+    const float along = ((f.o[0] - from[0]) * f.toH[0] + (f.o[1] - from[1]) * f.toH[1] + (f.o[2] - from[2]) * f.toH[2]) / dn;
+    if (along <= 0.0f || along > 3.0f) return 0;
+    float p[3], q[3];
+    for (int i = 0; i < 3; i++) { p[i] = from[i] + dir[i] * along; q[i] = p[i] - f.o[i]; }
+    const float x = q[0] * f.rt[0] + q[1] * f.rt[1] + q[2] * f.rt[2];
+    const float y = q[0] * f.up[0] + q[1] * f.up[1] + q[2] * f.up[2];
+    const float m = 0.01f;   /* a centimetre round its edge */
+    if (x < -m || x > f.W + m || y < -m || y > f.H + m) return 0;
+    if (at) for (int i = 0; i < 3; i++) at[i] = p[i];
+    if (t) *t = along;
+    return 1;
+}
+
+/* A grip on the board takes it on the pointer, at the distance it was taken, where it was
+ * taken; let go, it stays (vr_mr_board_from_table). hand -1 or grip 0 lets go. Returns 1
+ * while that hand holds it. */
+static int   s_specBoardHand = -1;
+static float s_specBoardAlong, s_specBoardGrabOfs[3];
+extern "C" int vr_mr_spectator_board_hold(int hand, const float from[3], const float dir[3], int grip) {
+    if (hand < 0 || hand > 1 || !grip || !from || !dir || s_specBoardRows < 0) {
+        if (hand < 0 || hand == s_specBoardHand || s_specBoardRows < 0) s_specBoardHand = -1;
+        return 0;
+    }
+    if (s_specBoardHand >= 0 && s_specBoardHand != hand) return 0;   /* the other hand has it */
+    if (s_specBoardHand < 0) {
+        MrBoardFrame f;
+        float at[3], along;
+        if (!vr_mr_spectator_board_hit(from, dir, at, &along) || !mr_board_frame(f)) return 0;
+        s_specBoardHand = hand;
+        s_specBoardAlong = along;
+        for (int i = 0; i < 3; i++) s_specBoardGrabOfs[i] = f.top[i] - at[i];
+        return 1;
+    }
+    /* held: where the pointer now puts the grabbed point, kept 40 cm to 3 m from the head */
+    float top[3];
+    for (int i = 0; i < 3; i++) top[i] = from[i] + dir[i] * s_specBoardAlong + s_specBoardGrabOfs[i];
+    if (s_headValid) {
+        float d[3] = { top[0] - s_headPos[0], top[1] - s_headPos[1], top[2] - s_headPos[2] };
+        const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        const float want = mr_clamp(len, 0.40f, 3.0f);
+        if (len > 1e-3f && want != len)
+            for (int i = 0; i < 3; i++) top[i] = s_headPos[i] + d[i] * (want / len);
+    }
+    mr_board_to_table(top, VrMrSpectatorBoard);
+    VrMrSpectatorBoardPlaced = 1;
+    return 1;
+}
+/* where the board's top middle stands now (play space), 0 with no board */
+extern "C" int vr_mr_spectator_board_place(float top[3]) {
+    MrBoardFrame f;
+    if (!top || !mr_board_frame(f)) return 0;
+    for (int i = 0; i < 3; i++) top[i] = f.top[i];
+    return 1;
+}
+/* the hand holding the board, -1 none (input.c: both grips then are not the table's) */
+extern "C" int vr_mr_spectator_board_held(void) { return s_specBoardRows >= 0 ? s_specBoardHand : -1; }
 
 static inline void mr_quat_inv_rotate(const float q[4], const float v[3], float out[3]);
 
@@ -3045,54 +3198,16 @@ static void mr_emit_frame(std::vector<float> &out, const float o[3], const float
     mr_emit_rect(out, o, rt, up, x1 - w, y0 + w, x1, y1 - w);
 }
 
-/* a plane facing the head from c, upright: rt, up and toward the head; tl its distance */
-static bool mr_face_head(const float c[3], float rt[3], float up[3], float toH[3], float *tl) {
-    for (int i = 0; i < 3; i++) toH[i] = s_headPos[i] - c[i];
-    *tl = std::sqrt(toH[0] * toH[0] + toH[1] * toH[1] + toH[2] * toH[2]);
-    if (*tl < 1e-3f) return false;
-    for (int i = 0; i < 3; i++) toH[i] /= *tl;
-    /* right: up x toward the head; up: toward x right */
-    rt[0] = toH[2]; rt[1] = 0.0f; rt[2] = -toH[0];
-    const float rl = std::sqrt(rt[0] * rt[0] + rt[2] * rt[2]);
-    if (rl < 1e-3f) { rt[0] = 1.0f; rt[2] = 0.0f; } else { rt[0] /= rl; rt[2] /= rl; }
-    up[0] = toH[1] * rt[2] - toH[2] * rt[1];
-    up[1] = toH[2] * rt[0] - toH[0] * rt[2];
-    up[2] = toH[0] * rt[1] - toH[1] * rt[0];
-    return true;
-}
-
 /* The names over the figures (vr_mr_spectator_tag_add): dark panels facing the head and
  * turned upright, a letter about 1.2 cm tall at arm's length (larger further off); the
  * pointed and followed ones drawn last, on top. Two close together stack, as the
  * browser's labels do (flat_spectator.cpp drawLabels): seen from the head, a panel that
  * would cover one already placed goes up over it. One draw a colour, both eyes. */
-/* where the board stands (vr_mr_spectator_board_*): to the right of the table as the head
- * sees it, a little below the eyes, facing the head; at most 40 degrees off the line to
- * the table's middle, so it is a glance aside, not a turn. Its top middle. */
-static bool mr_board_place(float topMid[3], float *dist) {
-    float f[3] = { s_dioPos[0] - s_headPos[0], 0.0f, s_dioPos[2] - s_headPos[2] };
-    float d = std::sqrt(f[0] * f[0] + f[2] * f[2]);
-    if (d < 0.05f) return false;
-    f[0] /= d; f[2] /= d;
-    const float r[3] = { -f[2], 0.0f, f[0] };
-    const float R = mr_clamp(mr_radius(), VR_MR_DIORAMA_RADIUS_MIN, VR_MR_DIORAMA_RADIUS_MAX);
-    const float D = std::max(0.6f, d);
-    const float theta = std::min(std::atan2(R * 0.85f + 0.22f, D), 0.70f);
-    const float reach = std::max(0.75f, std::min(D, 1.6f));
-    for (int i = 0; i < 3; i++) topMid[i] = s_headPos[i] + (f[i] * std::cos(theta) + r[i] * std::sin(theta)) * reach;
-    topMid[1] = s_headPos[1] - 0.06f;
-    *dist = reach;
-    return true;
-}
-
 static void mr_draw_spectator_board(const float vp0[16], const float vp1[16]) {
-    if (s_specBoardRows < 0 || !s_headValid) return;
-    float top[3], dist;
-    if (!mr_board_place(top, &dist)) return;
-    float rt[3], up[3], toH[3], tl;
-    if (!mr_face_head(top, rt, up, toH, &tl)) return;
-    /* a letter about 1.4 cm tall a metre off */
-    const float px = 0.0020f * (dist > 1.0f ? dist : 1.0f);
+    MrBoardFrame f;
+    if (!mr_board_frame(f)) return;   /* where it stands, its size (beside the table, or where put) */
+    const float *rt = f.rt, *up = f.up, *toH = f.toH, *o = f.o;
+    const float px = f.px, W = f.W, H = f.H;
     const float cw = 6.0f * px, lh = 11.0f * px, pad = 2.5f * px;
     const int nameCols = 16;
     /* columns: rank 2, name 16, their health and armour bars 6, then K D PTS right-aligned
@@ -3100,16 +3215,8 @@ static void mr_draw_spectator_board(const float vp0[16], const float vp1[16]) {
      * status (armor too)") */
     const float xRank = pad, xName = pad + 3.0f * cw, xBar = xName + (nameCols + 1) * cw, barW = 6.0f * cw;
     const float xK = xBar + barW + 4.0f * cw, xD = xK + 4.0f * cw, xP = xD + 5.0f * cw;
-    /* as wide as the columns, or the longest line of the controls under them */
-    int tipCols = 0;
-    for (int i = 0; i < s_specBoardTipCount; i++) tipCols = std::max(tipCols, (int)strlen(s_specBoardTips[i]));
-    const float W = std::max(xP + pad, (float)tipCols * cw + 2.0f * pad), rows = (float)std::max(s_specBoardRows, 1);
+    const float rows = (float)std::max(s_specBoardRows, 1);
     const float foot = s_specBoardFloor[0] ? 1.0f : 0.0f;   /* the floor line under the rows */
-    /* the controls under a rule, half a line below the rows and the floor's line */
-    const float tipsH = s_specBoardTipCount > 0 ? lh * ((float)s_specBoardTipCount + 0.5f) : 0.0f;
-    const float H = pad * 2.0f + lh * (2.0f + rows + foot) + 2.0f * px + tipsH;
-    float o[3];
-    for (int i = 0; i < 3; i++) o[i] = top[i] - rt[i] * (W * 0.5f) - up[i] * H;   /* bottom-left */
     static std::vector<float> panel, bar, barHi, edge, red, blue, txtW, txtG, txtD, track, hp, hpLow, ar;
     for (auto *b : { &panel, &bar, &barHi, &edge, &red, &blue, &txtW, &txtG, &txtD, &track, &hp, &hpLow, &ar }) b->clear();
     mr_emit_rect(panel, o, rt, up, 0.0f, 0.0f, W, H);
@@ -3182,7 +3289,7 @@ static void mr_draw_spectator_board(const float vp0[16], const float vp1[16]) {
         if (!v.empty()) mr_draw_tris(vp0, vp1, v.data(), (int)(v.size() / 3), rr * a, g * a, b * a, a);
     };
     draw(panel, 0.035f, 0.043f, 0.059f, 0.80f);
-    draw(edge, 0.96f, 0.80f, 0.29f, 0.45f);
+    draw(edge, 0.96f, 0.80f, 0.29f, s_specBoardHand >= 0 ? 0.95f : 0.45f);   /* held: its edge lit */
     draw(bar, 1.0f, 1.0f, 1.0f, 0.14f);
     draw(barHi, 0.96f, 0.80f, 0.29f, 0.24f);
     draw(red, 0.87f, 0.27f, 0.24f, 1.0f);

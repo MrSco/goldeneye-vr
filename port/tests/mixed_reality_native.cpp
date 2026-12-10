@@ -1122,6 +1122,12 @@ extern "C" void vr_mr_spectator_board_hide(void);
 extern "C" void vr_mr_spectator_board_tips(const char *text);
 extern "C" int vr_mr_spectator_board_tip_count(void);
 extern "C" const char *vr_mr_spectator_board_tip(int i);
+extern "C" void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team,
+                                          float health, float armour);
+extern "C" int vr_mr_spectator_board_hit(const float from[3], const float dir[3], float at[3], float *t);
+extern "C" int vr_mr_spectator_board_hold(int hand, const float from[3], const float dir[3], int grip);
+extern "C" int vr_mr_spectator_board_held(void);
+extern "C" int vr_mr_spectator_board_place(float top[3]);
 static void test_spectator_board() {
     g_gevrStereo = 1;
     vr_mr_spectator_session(1);
@@ -1132,6 +1138,85 @@ static void test_spectator_board() {
           && !std::strcmp(vr_mr_spectator_board_tip(2), "MENU: PLAY NOW"), "the board takes the controls, a line each");
     vr_mr_spectator_board_title("FACILITY", "2:52 PLAYED");
     check(vr_mr_spectator_board_tip_count() == 0, "each frame's board starts without them (the view's own come again)");
+    {
+        /* owner, 2026-12-10: "you should also be able to grab with a grip and move the hud panel
+         * around maybe since it could hinder users view of map at times": a grip on it holds it on
+         * the pointer; let go, it stays where it was put in the room (never on the head) */
+        VrMrSpectatorBoardPlaced = 0;
+        updateHeadAt(0.0f, 1.6f, 0.0f);
+        vr_mr_spectator_board_row("ALPHA", 1, 0, 1, VR_MR_TAG_PLAIN, -1, 1.0f, 0.0f);
+        float top0[3], top1[3], top2[3], at[3], t = 0.0f;
+        check(vr_mr_spectator_board_place(top0), "the board stands beside the table");
+        const float head[3] = { 0.0f, 1.6f, 0.0f };
+        auto aim = [&](const float to[3], float dir[3]) {
+            float l = 0.0f;
+            for (int i = 0; i < 3; i++) { dir[i] = to[i] - head[i]; l += dir[i] * dir[i]; }
+            l = std::sqrt(l);
+            for (int i = 0; i < 3; i++) dir[i] /= l;
+        };
+        const float onIt[3] = { top0[0], top0[1] - 0.03f, top0[2] };
+        float dir[3], away[3] = { 0.0f, 0.0f, 1.0f };
+        aim(onIt, dir);
+        check(vr_mr_spectator_board_hit(head, dir, at, &t) && t > 0.3f && t < 3.0f, "a pointer on the board meets it");
+        check(!vr_mr_spectator_board_hit(head, away, at, &t), "one pointing away does not");
+        {
+            float behind[3], back[3];
+            for (int i = 0; i < 3; i++) behind[i] = onIt[i] + (onIt[i] - head[i]) * 0.5f;
+            for (int i = 0; i < 3; i++) back[i] = -dir[i];
+            check(!vr_mr_spectator_board_hit(behind, back, at, &t), "nor one from behind it (its face turns to the head)");
+            float farFrom[3];
+            for (int i = 0; i < 3; i++) farFrom[i] = onIt[i] - dir[i] * 3.5f;
+            check(!vr_mr_spectator_board_hit(farFrom, dir, at, &t), "nor one beyond a pointer's reach");
+        }
+        check(vr_mr_spectator_board_hold(1, head, dir, 1) && vr_mr_spectator_board_held() == 1, "a grip on it holds it");
+        check(!vr_mr_spectator_board_hold(0, head, dir, 1), "the other hand cannot take it meanwhile");
+        const float right[3] = { onIt[0] + 0.30f, onIt[1], onIt[2] };
+        aim(right, dir);
+        check(vr_mr_spectator_board_hold(1, head, dir, 1) && vr_mr_spectator_board_place(top1), "held, it follows the pointer");
+        auto far = [&](const float p[3]) {
+            const float d[3] = { p[0] - head[0], p[1] - head[1], p[2] - head[2] };
+            return std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        };
+        const float moved = std::sqrt((top1[0] - top0[0]) * (top1[0] - top0[0]) + (top1[2] - top0[2]) * (top1[2] - top0[2]));
+        check(moved > 0.15f && top1[0] > top0[0] && std::fabs(top1[1] - top0[1]) < 0.02f && std::fabs(far(top1) - far(top0)) < 0.03f,
+              "the point taken stays on the pointer, at the distance it was taken");
+        check(!vr_mr_spectator_board_hold(1, head, dir, 0) && vr_mr_spectator_board_held() == -1 && VrMrSpectatorBoardPlaced,
+              "let go, it is placed");
+        updateHeadAt(0.6f, 1.6f, 0.3f);
+        check(vr_mr_spectator_board_place(top2) && std::fabs(top2[0] - top1[0]) < 1e-4f && std::fabs(top2[2] - top1[2]) < 1e-4f,
+              "the head moves, the board stays where it was put (room-placed)");
+        VrMrSpectatorBoardPlaced = 0;
+        float def[3];
+        check(vr_mr_spectator_board_place(def) && std::fabs(def[0] - top0[0]) > 0.05f, "(unplaced, it would have moved with the head)");
+        VrMrSpectatorBoardPlaced = 1;
+        {   /* both grips move the table: the board placed beside it goes with it */
+            float a[3], b[3], t0[3], t1[3];
+            s_gripPos[0][0] = -0.25f; s_gripPos[0][1] = 1.2f; s_gripPos[0][2] = -0.5f;
+            s_gripPos[1][0] =  0.25f; s_gripPos[1][1] = 1.2f; s_gripPos[1][2] = -0.5f;
+            vr_mr_spectator_board_place(a);
+            vr_mr_diorama_base(t0, nullptr);
+            vr_mr_grab(1, 0.0f, 0.0f, 0.016f);
+            s_gripPos[0][0] += 0.20f; s_gripPos[1][0] += 0.20f;
+            vr_mr_grab(1, 0.0f, 0.0f, 0.016f);
+            vr_mr_grab(0, 0.0f, 0.0f, 0.016f);
+            vr_mr_spectator_board_place(b);
+            vr_mr_diorama_base(t1, nullptr);
+            check(t1[0] - t0[0] > 0.1f && std::fabs((b[0] - a[0]) - (t1[0] - t0[0])) < 0.005f && std::fabs(b[2] - a[2]) < 0.005f,
+                  "both grips move the table, and the board placed by it moves with it");
+            s_gripPos[0][0] = -0.25f; s_gripPos[1][0] = 0.25f;
+            vr_mr_grab(1, 0.0f, 0.0f, 0.016f);
+            s_gripPos[0][0] -= 0.20f; s_gripPos[1][0] -= 0.20f;
+            vr_mr_grab(1, 0.0f, 0.0f, 0.016f);
+            vr_mr_grab(0, 0.0f, 0.0f, 0.016f);
+        }
+        updateHeadAt(0.0f, 1.6f, 0.0f);
+        aim(top2, dir);
+        vr_mr_spectator_board_hold(1, head, dir, 1);
+        vr_mr_spectator_board_hide();
+        check(vr_mr_spectator_board_held() == -1 && !vr_mr_spectator_board_hit(head, dir, at, &t), "no board: nothing to hold or point at");
+        vr_mr_spectator_board_hold(1, head, dir, 0);
+        VrMrSpectatorBoardPlaced = 0;
+    }
     vr_mr_spectator_board_hide();
     vr_mr_spectator_board_tips("X");
     check(vr_mr_spectator_board_tip_count() == 0, "no board, no lines on it");

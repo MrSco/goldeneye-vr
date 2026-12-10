@@ -373,6 +373,9 @@ extern void vr_mr_spectator_board_floor(const char *floor);
 extern void vr_mr_spectator_board_tips(const char *text);
 extern int vr_mr_diorama_roof_cut(void);   /* the watch's roofs: 0 off, 1 Dollhouse, 2 View */
 extern int VrSwapJoysticks, VrLeftHandedMode;   /* vr_input.cpp: the sticks' hands */
+extern int vr_mr_spectator_board_hit(const float from[3], const float dir[3], float at[3], float *t);
+extern int vr_mr_spectator_board_hold(int hand, const float from[3], const float dir[3], int grip);
+extern void vrSettingsSave(void);
 extern void vr_mr_spectator_board_row(const char *name, int kills, int losses, int points, int style, int team,
                                       float health, float armour);
 extern void vr_mr_spectator_held(int slot, int hand);
@@ -471,6 +474,7 @@ static int specVrChest(int slot, float out[3]) {
 }
 
 static float s_vrGrabFrom[2];   /* how far from the head the hand took hold */
+static int s_vrBoardHand = -1;  /* the hand holding the board beside the table */
 
 /* where a ray from the hand meets the arena's floor on the table (the floor the cutaway
  * is taken at); else a point SPEC_RAY_IDLE along it. 1 when it met the floor. */
@@ -641,8 +645,36 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
             for (int i = 0; i < 3; i++) s_vrHandAt[h][i] = hp[i];
         }
         s_vrHover[h] = hand ? specVrReach(hp, f, at) : -1;
+        /* the board beside the table (owner, 2026-12-10: "you should also be able to grab with
+         * a grip and move the hud panel around maybe since it could hinder users view of map at
+         * times"): pointed at, it is in front of any figure further along; a grip on it holds
+         * it on the pointer (vr_mr.cpp vr_mr_spectator_board_hold) and plucks no one, and
+         * while it is held both grips are not the table's (input.c). Let go, it stays. */
+        float boardAt[3], boardT = 0.0f;
+        int onBoard = hand && s_vrHeld[h] < 0 && vr_mr_spectator_board_hit(hp, f, boardAt, &boardT);
+        if (onBoard && s_vrHover[h] >= 0) {
+            const float d[3] = { at[0] - hp[0], at[1] - hp[1], at[2] - hp[2] };
+            if (sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) < boardT) onBoard = 0;   /* the figure is nearer */
+        }
+        if (onBoard) s_vrHover[h] = -1;
+        {
+            const int press = grip[h] && !s_vrGripWas[h] && !(gripL && gripR);
+            const int had = s_vrBoardHand == h;
+            if (had || (press && onBoard)) {
+                const int holds = hand ? vr_mr_spectator_board_hold(h, hp, f, grip[h]) : vr_mr_spectator_board_hold(h, NULL, NULL, 0);
+                s_vrBoardHand = holds ? h : -1;
+                if (holds && !had) trigger_haptic_vibration_c(h, 0.35f, 0.04f);
+                if (had && !holds) vrSettingsSave();   /* where it was let go, kept */
+            }
+        }
+        if (s_vrBoardHand == h) {
+            s_vrHover[h] = -1;
+            onBoard = vr_mr_spectator_board_hit(hp, f, boardAt, &boardT);
+        }
         if (s_vrHover[h] >= 0 && s_vrHover[h] != was && s_vrHeld[h] < 0) trigger_haptic_vibration_c(h, 0.12f, 0.02f);
-        if (!hand || (gripL && gripR)) {   /* both grips: the table itself moves (input.c) */
+        if (s_vrBoardHand == h) {
+            /* it has the board: no figure, no trigger, its pointer on the board */
+        } else if (!hand || (gripL && gripR)) {   /* both grips: the table itself moves (input.c) */
             s_vrHeld[h] = -1;
         } else if (grip[h] && !s_vrGripWas[h] && s_vrHover[h] >= 0) {
             const float d[3] = { hp[0] - head[0], hp[1] - head[1], hp[2] - head[2] };
@@ -669,7 +701,7 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
                 return;
             }
         }
-        if (ok && trig[h] && !s_vrTrigWas[h] && s_vrHeld[h] < 0) {
+        if (ok && trig[h] && !s_vrTrigWas[h] && s_vrHeld[h] < 0 && !onBoard && s_vrBoardHand != h) {
             const int pointed = s_vrHover[h];
             if (pointed < 0 && s_arena) {
                 /* the arena already: framed afresh, as it was at the start */
@@ -697,6 +729,9 @@ void gevrSpecVrHands(int trigL, int trigR, int gripL, int gripR) {
             int mode = 0;
             if (hand && s_vrHeld[h] >= 0 && specVrChest(s_vrHeld[h], end)) {
                 mode = 3;
+            } else if (hand && onBoard) {
+                mode = 1;   /* the laser to where it meets the board */
+                for (int i = 0; i < 3; i++) end[i] = boardAt[i];
             } else if (hand && s_vrHover[h] >= 0) {
                 mode = 2;
                 for (int i = 0; i < 3; i++) end[i] = at[i];
@@ -800,12 +835,13 @@ int gevrSpecVrTipsText(char *out, int size) {
         const char *join = outWhy ? outWhy : !gevrLocalIsPermanentSpectator() ? "YOU PLAY NEXT ROUND"   /* late for the round */
             : netSlotReady(netGetLocalSlot()) ? (held ? "BACK AT THE WAVE'S END" : netHordeActive() ? "JOINING IN" : "PLAYING THE NEXT ROUND")
             : held ? "MENU: PLAY AT THE WAVE'S END" : netHordeActive() ? "MENU: PLAY NOW" : "MENU: PLAY NEXT ROUND";
-        snprintf(out, size, "THE WHOLE ARENA\nPOINT + TRIGGER: FOLLOW\nPOINT + GRIP, PULL: EYES\nA/B: PLAYERS  X: EYES  Y: HUD\n%s\n%s", grips, join);
+        snprintf(out, size, "THE WHOLE ARENA\nPOINT + TRIGGER: FOLLOW\nPOINT + GRIP, PULL: EYES\nA/B: PLAYERS  X: EYES  Y: HUD\n%s\n"
+                 "POINT AT THIS BOARD + GRIP: MOVE IT\n%s", grips, join);
     } else {
         /* their card, as a flat screen's (owner, 2026-12-02: the trigger "to get stats or follow") */
         char card[160];
         gevrSpecCardText(following, card, sizeof(card));
-        snprintf(out, size, "FOLLOWING %s\n%s%sGRIP + PULL, X: EYES\nA/B: PLAYERS  STICK: ARENA\n%s",
+        snprintf(out, size, "FOLLOWING %s\n%s%sGRIP + PULL, X: EYES\nA/B: PLAYERS  STICK: ARENA\n%s\nPOINT AT THIS BOARD + GRIP: MOVE IT",
                  followed, card, card[0] ? "\n" : "", grips);
     }
     for (char *c = out; *c; c++) if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 'a' + 'A');   /* the HUD font's capitals */

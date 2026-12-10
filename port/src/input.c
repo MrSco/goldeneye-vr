@@ -4258,7 +4258,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
                 vr_mr_diorama_set_spectator_overview(permSpec ? 1 : 0);   /* the overview framing; X goes into a player's eyes */
                 const bool mrMovable = g_gevrStereo && !menu && !nativePause && !fitting && !lclick && !rclick
                     && vr_mr_diorama_active();
-                const bool mrAdjusting = mrMovable && get_button_state(0, "grip") && get_button_state(1, "grip");
+                /* a spectator's hand holding the board beside the table (vr_mr.cpp
+                 * vr_mr_spectator_board_hold): the other grip does not take the table too */
+                extern int vr_mr_spectator_board_held(void);
+                const bool mrAdjusting = mrMovable && get_button_state(0, "grip") && get_button_state(1, "grip")
+                    && vr_mr_spectator_board_held() < 0;
                 vr_mr_grab(mrAdjusting ? 1 : 0, right.x, right.y, dt);
                 if (mrAdjusting) {
                     vr_mr_grab_roof_height(left.y, dt);

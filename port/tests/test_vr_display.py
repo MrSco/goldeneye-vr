@@ -185,3 +185,9 @@ with tempfile.TemporaryDirectory(prefix="gevr-vr-display-") as temp:
         ini.write_text("MixedReality=1\nMrWindowDist=1.2\nMrWindowWidth=2.8\nMrWindowThirdPerson=1\n", encoding="utf-8")
         subprocess.run([str(exe), "mr_read",  "0", "30.0", "1.15", "1"], cwd=temp, check=True)
         print("PASS: Mixed Reality settings persist and clamp cleanly")
+        # the spectator's board where a grip put it (owner, 2026-12-10): kept, and within reach
+        subprocess.run([str(exe), "board_write", "1", "0.625", "0.180", "-0.410"], cwd=temp, check=True)
+        subprocess.run([str(exe), "board_read",  "1", "0.625", "0.180", "-0.410"], cwd=temp, check=True)
+        ini.write_text("MrSpectatorBoardPlaced=1\nMrSpectatorBoardX=9.0\nMrSpectatorBoardY=0.5\nMrSpectatorBoardZ=-7.5\n", encoding="utf-8")
+        subprocess.run([str(exe), "board_read",  "1", "3.0", "0.5", "-3.0"], cwd=temp, check=True)
+        print("PASS: the spectator's board placement persists and clamps")
