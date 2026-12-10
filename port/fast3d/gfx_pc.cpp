@@ -2715,6 +2715,88 @@ static void calculate_normal_dir(const Light_t* light, float coeffs[3]) {
     gfx_normalize_vector(coeffs);
 }
 
+/*
+ * Stereo reflections (issue #30) key the sphere map's LookAt to the body's axes, handed
+ * over in VIEW space (bondview2.c gevrReflectionAxisToView) so the camera's rotation in
+ * the modelview cancels. That holds for props, drawn with the plain projection and the
+ * camera in their modelview. The level's rooms are drawn with the camera folded into the
+ * projection instead (bg.c: field_10E0, P = camera x projection) and only the room's own
+ * matrix in the modelview, so their glass took the view-space axes as world ones and
+ * twisted with every turn of the head: Facility's windows in the Diorama, "just like the
+ * truck and guardhouse on Dam were before in VR mode" (owner, 2026-12-10). For a draw
+ * under such a projection the reflection is figured through modelview x camera, the
+ * camera taken out of that projection against the last plain one (C = P_cam P_plain^-1).
+ * A plain projection has no camera column: P[0][1] = P[1][0] = P[0][3] = P[1][3] = 0.
+ */
+static bool s_gevrReflectWorld;      // the game's stereo view: LookAt keyed to the body (bondview2.c)
+static bool s_gevrProjCamera;        // the projection loaded holds the camera
+static bool s_gevrHavePlainProj;
+static float s_gevrPlainProj[4][4];
+static float s_gevrProjCameraMtx[4][4];
+
+extern "C" void gfx_set_reflect_world(int on) { s_gevrReflectWorld = on != 0; }
+
+static bool gevr_proj_is_plain(const float p[4][4]) {
+    return p[0][1] == 0.0f && p[1][0] == 0.0f && p[0][3] == 0.0f && p[1][3] == 0.0f;
+}
+
+static bool gevr_mat4_invert(const float m[4][4], float out[4][4]) {
+    float a[4][8];
+    for (int r = 0; r < 4; r++)
+        for (int c = 0; c < 8; c++) a[r][c] = c < 4 ? m[r][c] : (c - 4 == r ? 1.0f : 0.0f);
+    for (int c = 0; c < 4; c++) {
+        int piv = c;
+        for (int r = c + 1; r < 4; r++)
+            if (fabsf(a[r][c]) > fabsf(a[piv][c])) piv = r;
+        if (!(fabsf(a[piv][c]) > 1e-12f)) return false;
+        if (piv != c)
+            for (int k = 0; k < 8; k++) { const float t = a[c][k]; a[c][k] = a[piv][k]; a[piv][k] = t; }
+        const float inv = 1.0f / a[c][c];
+        for (int k = 0; k < 8; k++) a[c][k] *= inv;
+        for (int r = 0; r < 4; r++) {
+            if (r == c) continue;
+            const float f = a[r][c];
+            if (f != 0.0f)
+                for (int k = 0; k < 8; k++) a[r][k] -= f * a[c][k];
+        }
+    }
+    for (int r = 0; r < 4; r++)
+        for (int c = 0; c < 4; c++) out[r][c] = a[r][c + 4];
+    return true;
+}
+
+static void gfx_matrix_mul(float res[4][4], const float a[4][4], const float b[4][4]);
+
+// a projection loaded (gfx_sp_matrix): plain, or the camera x projection of the rooms
+static void gevr_reflect_note_projection(const float p[4][4]) {
+    const bool wasCamera = s_gevrProjCamera;
+    if (gevr_proj_is_plain(p)) {
+        memcpy(s_gevrPlainProj, p, sizeof(s_gevrPlainProj));
+        s_gevrHavePlainProj = true;
+        s_gevrProjCamera = false;
+    } else {
+        float inv[4][4];
+        s_gevrProjCamera = s_gevrHavePlainProj && gevr_mat4_invert(s_gevrPlainProj, inv);
+        if (s_gevrProjCamera) gfx_matrix_mul(s_gevrProjCameraMtx, p, inv);
+    }
+    if (s_gevrReflectWorld && (s_gevrProjCamera || wasCamera)) rsp.lights_changed = true;
+}
+
+// the modelview the stereo reflection is figured through: the view's, camera included
+static const float (*gevr_reflect_mv(float tmp[4][4]))[4] {
+    const float (*mv)[4] = rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1];
+    if (!s_gevrReflectWorld || !s_gevrProjCamera) return mv;
+    gfx_matrix_mul(tmp, mv, s_gevrProjCameraMtx);
+    return tmp;
+}
+
+static void calculate_lookat_dir(const Light_t* light, float coeffs[3]) {
+    const float light_dir[3] = { light->dir[0] / 127.f, light->dir[1] / 127.f, light->dir[2] / 127.f };
+    float tmp[4][4];
+    gfx_transposed_matrix_mul(coeffs, light_dir, gevr_reflect_mv(tmp));
+    gfx_normalize_vector(coeffs);
+}
+
 static void calculate_normal_dir(const struct NormalColor *vcn, float coeffs[3]) {
     const float light_dir[3] = { vcn->x / 127.f, vcn->y / 127.f, vcn->z / 127.f };
 
@@ -2732,11 +2814,12 @@ static void calculate_normal_dir(const struct NormalColor *vcn, float coeffs[3])
  * axis and the camera's position (the modelview inverted).
  */
 static void gevr_reflect_frame(float f[4][3]) {
-    const float (*m)[4] = rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1];
-    calculate_normal_dir(&rsp.lookat[0], f[0]);
-    calculate_normal_dir(&rsp.lookat[1], f[1]);
+    float mvCam[4][4];   // a room under the camera's projection: its modelview x the camera
+    const float (*m)[4] = gevr_reflect_mv(mvCam);
+    calculate_lookat_dir(&rsp.lookat[0], f[0]);
+    calculate_lookat_dir(&rsp.lookat[1], f[1]);
     const float back[3] = { 0.0f, 0.0f, 1.0f };
-    gfx_transposed_matrix_mul(f[2], back, rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1]);
+    gfx_transposed_matrix_mul(f[2], back, m);
     gfx_normalize_vector(f[2]);
     // the model point the modelview takes to the eye: p M3 + t = 0
     const float a = m[0][0], b = m[0][1], c = m[0][2], d = m[1][0], e = m[1][1], g = m[1][2],
@@ -2901,6 +2984,7 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
         } else {
             gfx_matrix_mul(rsp.P_matrix, matrix, rsp.P_matrix);
         }
+        gevr_reflect_note_projection(rsp.P_matrix);
     } else { // G_MTX_MODELVIEW
         if ((parameters & G_MTX_PUSH) && rsp.modelview_matrix_stack_size < 11) {
             ++rsp.modelview_matrix_stack_size;
@@ -3206,8 +3290,8 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
                     calculate_normal_dir(&rsp.current_lights[i], rsp.current_lights_coeffs[i]);
                 }
                 if (rsp.lookat_enabled) {
-                    calculate_normal_dir(&rsp.lookat[0], rsp.current_lookat_coeffs[0]);
-                    calculate_normal_dir(&rsp.lookat[1], rsp.current_lookat_coeffs[1]);
+                    calculate_lookat_dir(&rsp.lookat[0], rsp.current_lookat_coeffs[0]);
+                    calculate_lookat_dir(&rsp.lookat[1], rsp.current_lookat_coeffs[1]);
                 }
                 rsp.lights_changed = false;
             }

@@ -55,6 +55,7 @@ void gfx_opengl_set_mr_occlusion(int active, const float cam[4], const float bon
 void gfx_opengl_set_mr_roof_height(float metres) { (void)metres; }
 void gfx_opengl_set_mr_room_pass(int active) { (void)active; }
 void gfx_set_fog_suppressed(int on) { (void)on; }
+void gfx_set_reflect_world(int on) { (void)on; }
 void gfx_opengl_set_diorama_clip(int enabled, const float clipMat16[16], float halfX, float halfY, float halfZ,
                                  float roofHeight, float p00, float p11)
 { (void)enabled; (void)clipMat16; (void)halfX; (void)halfY; (void)halfZ; (void)roofHeight; (void)p00; (void)p11; }

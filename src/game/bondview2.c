@@ -18447,6 +18447,12 @@ void bondviewUpdateCameraMatrices(coord3d* cam_pos, coord3d* cam_look_dir, coord
         cam_up->x, cam_up->y, cam_up->z);
 
 #ifdef GEVR
+    {
+        /* the rooms take the camera in their projection: fast3d figures their glass
+         * through it (gfx_pc.cpp gevr_reflect_mv), as the stereo axes below need */
+        extern void gfx_set_reflect_world(int on);
+        gfx_set_reflect_world(g_gevrStereo != 0);
+    }
     if (g_gevrStereo)
     {
         /*

@@ -158,6 +158,11 @@ table snap above feels good on its own.
   player's facing turned with Bond's stick, or with whoever a spectator rides along
   with, so Facility's glass swept as on the Dam before #30 (owner, 2026-12-09).
   `bondview2.c` gevrReflectYawDeg, `test_diorama_glass`.
+  The rooms' own glass still twisted with the head (owner, 2026-12-10: "just like the
+  truck and guardhouse on Dam were before"): a room takes the camera in its projection,
+  not its modelview, so the view-space axes landed as world ones. fast3d now figures a
+  room's reflection through its modelview x the camera, in every stereo view, not only the
+  Diorama: `gfx_pc.cpp` gevr_reflect_mv, `test_room_reflections`.
 
 ## What we took from Mario 64 MR
 
