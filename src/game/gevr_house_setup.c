@@ -1118,8 +1118,10 @@ static s32 houseJoinChain(PadRecord *pads, waypoint *ways, const u8 *gone, s32 *
     StandTile **tiles = (StandTile **)malloc(sizeof(StandTile *) * HOUSE_JOIN_TILES);
     s32 *parent = (s32 *)malloc(sizeof(s32) * HOUSE_JOIN_TILES);
     s32 *path = (s32 *)malloc(sizeof(s32) * HOUSE_JOIN_TILES);
-    coord3d *pt = (coord3d *)malloc(sizeof(coord3d) * HOUSE_JOIN_TILES);
-    StandTile **ptTile = (StandTile **)malloc(sizeof(StandTile *) * HOUSE_JOIN_TILES);
+    /* a point in each tile of the way and the goal's pad after them: a way of all
+     * HOUSE_JOIN_TILES tiles has one more (review 2026-12-10) */
+    coord3d *pt = (coord3d *)malloc(sizeof(coord3d) * (HOUSE_JOIN_TILES + 1));
+    StandTile **ptTile = (StandTile **)malloc(sizeof(StandTile *) * (HOUSE_JOIN_TILES + 1));
     s32 keep[HOUSE_JOIN_CHAIN + 1];
     s32 count = 1, head = 0, goal = -1, goalWay = -1, steps = 0, kept = 0, cur, prev = -1, k, w, j;
     f32 best = 1e30f;
