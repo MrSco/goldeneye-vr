@@ -668,6 +668,18 @@ static int hatSource(void)
 	return SRC_NONE;
 }
 
+/* a registration for a new model: a free one, else the one drawn longest ago (a free
+ * one's "used" is its last model's: never weighed against a live one's) */
+static struct hatModel *hatRegPick(void)
+{
+	struct hatModel *m = NULL;
+	for (int r = 0; r < HAT_MAX_REGS; r++)
+		if (!s_models[r].header) return &s_models[r];
+	for (int r = 0; r < HAT_MAX_REGS; r++)
+		if (!m || s_models[r].used < m->used) m = &s_models[r];
+	return m;
+}
+
 void gevrHatModelLoaded(struct ModelFileHeader *header, const char *name)
 {
 	int kind, found = 0, want, counts = 0;
@@ -684,13 +696,7 @@ void gevrHatModelLoaded(struct ModelFileHeader *header, const char *name)
 	else if (strcmp(name, "PchrknifeZ") == 0) kind = HAT_THROWN;
 	else if (strcmp(name, "PchrthrowknifeZ") == 0) kind = HAT_PICKUP;
 	else return;
-	if (!m) {
-		/* a free registration, else the one drawn longest ago */
-		for (int r = 0; r < HAT_MAX_REGS && !m; r++)
-			if (!s_models[r].header) m = &s_models[r];
-		for (int r = 0; r < HAT_MAX_REGS; r++)
-			if (!m || s_models[r].used < m->used) m = &s_models[r];
-	}
+	if (!m) m = hatRegPick();
 	memset(m->nodes, 0, sizeof(m->nodes));
 	memset(m->knife, 0, sizeof(m->knife));
 	m->kind = kind;
