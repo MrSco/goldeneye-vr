@@ -217,48 +217,91 @@ static void gevrLogMemory(s32 level, const char *why)
 
 /*
  * The game thread's stack at a stall, on Windows (reports #65 to #68, #70 and
- * #71: PC runs that stopped with nothing in the log to say where). The
- * thread is stopped only while its registers and return addresses are read
- * with the system's own unwind tables (RtlVirtualUnwind: no allocation and no
- * DbgHelp, whose locks the stopped thread may hold), and only up its own
- * stack; then it runs on. The lines name module+offset, for the release's
+ * #71: PC runs that stopped with nothing in the log to say where). While the
+ * thread is stopped only its registers and the stack above its stack pointer
+ * are copied (two system calls: no lock it may hold is taken, so the watchdog
+ * cannot wait on a thread it stopped), and only when that pointer is inside
+ * its own stack; then it runs on, and the walk reads the copy with the
+ * system's own unwind tables (RtlVirtualUnwind: no allocation and no DbgHelp).
+ * The table lookup may wait on a loader lock the stalled thread holds, but the
+ * thread runs while it does. The lines name module+offset, for the release's
  * .debug file (llvm-addr2line), as the crash report's trace does.
  */
 static HANDLE gevrGameThreadWin;
 static DWORD64 gevrGameStackBase;
+static DWORD64 gevrGameStackLow;   /* its reserved bottom: a stack pointer below is not on it */
+#define GEVR_WIN_STACK_COPY (1024 * 1024)
+/* the copy, and room past it for an unwind reading a frame's top (no heap: its lock) */
+static unsigned char gevrWinStackCopy[GEVR_WIN_STACK_COPY + 64 * 1024] __attribute__((aligned(16)));
+
+/* on the game thread: the handle and the stack's bounds the watchdog's dump needs */
+static void gevrWinStackInit(void)
+{
+	MEMORY_BASIC_INFORMATION mbi;
+	DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &gevrGameThreadWin,
+			THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, 0);
+	gevrGameStackBase = (DWORD64)(uintptr_t)((NT_TIB *)NtCurrentTeb())->StackBase;
+	if (VirtualQuery(&mbi, &mbi, sizeof(mbi))) gevrGameStackLow = (DWORD64)(uintptr_t)mbi.AllocationBase;
+}
+
 static void gevrWinStackDump(void)
 {
 #if defined(__x86_64__) || defined(_M_X64)
 	DWORD64 pcs[32];
 	CONTEXT ctx;
-	int n = 0, i;
+	DWORD64 rsp0 = 0;
+	SIZE_T len = 0;
+	int n = 0, i, got;
 	if (!gevrGameThreadWin || SuspendThread(gevrGameThreadWin) == (DWORD)-1) {
 		sysLogPrintf(LOG_ERROR, "watchdog stack: the game thread could not be stopped");
 		return;
 	}
 	memset(&ctx, 0, sizeof(ctx));
 	ctx.ContextFlags = CONTEXT_FULL;
-	if (GetThreadContext(gevrGameThreadWin, &ctx)) {
-		while (n < 32 && ctx.Rip && ctx.Rsp < gevrGameStackBase) {
-			const DWORD64 sp = ctx.Rsp;
-			DWORD64 image = 0;
-			PRUNTIME_FUNCTION fn;
-			pcs[n++] = ctx.Rip;
-			fn = RtlLookupFunctionEntry(ctx.Rip, &image, NULL);
-			if (fn) {
-				PVOID data;
-				DWORD64 frame;
-				RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, ctx.Rip, fn, &ctx, &data, &frame, NULL);
-			} else {
-				/* a leaf function: its return address is where the stack points */
-				if (ctx.Rsp + 8 > gevrGameStackBase) break;
-				ctx.Rip = *(const DWORD64 *)(uintptr_t)ctx.Rsp;
-				ctx.Rsp += 8;
-			}
-			if (ctx.Rsp <= sp) break;   /* each frame is further up the stack, or the walk is lost */
-		}
+	got = GetThreadContext(gevrGameThreadWin, &ctx) != 0;
+	if (got && ctx.Rsp >= gevrGameStackLow && ctx.Rsp < gevrGameStackBase) {
+		rsp0 = ctx.Rsp;
+		len = (SIZE_T)(gevrGameStackBase - rsp0);
+		if (len > GEVR_WIN_STACK_COPY) len = GEVR_WIN_STACK_COPY;
+		/* a read that fails says so (an unreadable page), where a plain one would fault */
+		if (!ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(uintptr_t)rsp0, gevrWinStackCopy, len, NULL)) len = 0;
 	}
 	ResumeThread(gevrGameThreadWin);
+	if (!got) {
+		sysLogPrintf(LOG_ERROR, "watchdog stack: the game thread's registers could not be read");
+		return;
+	}
+	if (!len)
+		sysLogPrintf(LOG_ERROR, "watchdog stack: its stack pointer 0x%llx is not on its stack (0x%llx to 0x%llx)",
+				(unsigned long long)ctx.Rsp, (unsigned long long)gevrGameStackLow,
+				(unsigned long long)gevrGameStackBase);
+	for (;;) {
+		const DWORD64 lo = (DWORD64)(uintptr_t)gevrWinStackCopy, hi = lo + len;
+		DWORD64 *const regs[16] = { &ctx.Rax, &ctx.Rcx, &ctx.Rdx, &ctx.Rbx, &ctx.Rsp, &ctx.Rbp, &ctx.Rsi, &ctx.Rdi,
+					    &ctx.R8, &ctx.R9, &ctx.R10, &ctx.R11, &ctx.R12, &ctx.R13, &ctx.R14, &ctx.R15 };
+		DWORD64 sp, image = 0;
+		PRUNTIME_FUNCTION fn;
+		int r;
+		pcs[n++] = ctx.Rip;
+		if (n >= 32 || !len) break;
+		/* the stack's addresses to the copy's (a frame pointer, a saved one read back) */
+		for (r = 0; r < 16; r++)
+			if (*regs[r] >= rsp0 && *regs[r] - rsp0 < len) *regs[r] += lo - rsp0;
+		if (ctx.Rsp < lo || ctx.Rsp >= hi) break;
+		sp = ctx.Rsp;
+		fn = RtlLookupFunctionEntry(ctx.Rip, &image, NULL);
+		if (fn) {
+			PVOID data;
+			DWORD64 frame;
+			RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, ctx.Rip, fn, &ctx, &data, &frame, NULL);
+		} else {
+			/* a leaf function: its return address is where the stack points */
+			if (ctx.Rsp + 8 > hi) break;
+			ctx.Rip = *(const DWORD64 *)(uintptr_t)ctx.Rsp;
+			ctx.Rsp += 8;
+		}
+		if (ctx.Rsp <= sp || !ctx.Rip) break;   /* each frame is further up the stack, or the walk is lost */
+	}
 	for (i = 0; i < n; i++) {
 		HMODULE mod = NULL;
 		char path[MAX_PATH] = "?";
@@ -443,9 +486,7 @@ static void gevrSchedEnsureInit(void)
 		gevrGameThread = pthread_self();
 #ifdef _WIN32
 		/* the watchdog's stack of this thread (gevrWinStackDump) */
-		DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &gevrGameThreadWin,
-				THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, 0);
-		gevrGameStackBase = (DWORD64)(uintptr_t)((NT_TIB *)NtCurrentTeb())->StackBase;
+		gevrWinStackInit();
 #endif
 #if !defined(_WIN32) && !defined(GEVR_TVOS)   /* tvOS refuses syscall(); the id only reads Linux's /proc */
 		gevrGameTid = (pid_t)syscall(SYS_gettid);
