@@ -34,7 +34,8 @@ def function(source, signature):
 
 definitions = "\n".join(re.search(r"^#define " + name + r"\s+[^\n]+", view, re.M).group()
                         for name in ("GEVR_UNITS_PER_METRE", "GEVR_VIEWMODEL_CM",
-                                     "GEVR_GRIP_TO_ORIGIN_CM", "GEVR_WRIST_BEHIND_CM"))
+                                     "GEVR_GRIP_TO_ORIGIN_CM", "GEVR_WRIST_BEHIND_CM",
+                                     "GEVR_PALM_FROM_WRIST_CM"))
 definitions += "\n" + "\n".join(re.search(r"^static (?:const )?f32 " + name + r"\[[37]\] = [^;]+;", view, re.M).group()
                                       for name in ("s_gevrLaserFace", "s_gevrLaserNormal", "s_gevrLaserForearm", "s_gevrWatchHandTrim"))
 definitions += "\n" + re.search(r"^#define GEVR_WATCHHAND_DLS[^\n]+", gun, re.M).group()
@@ -54,6 +55,7 @@ production = "\n".join((
     function(state, "f32 get_value_if_watch_is_on_hand_or_not("),
     function(state, "void sub_GAME_7F05E6B4("),
     function(gun, "static void gevrWatchHandTickHiddenFinger("),
+    function(view, "static f32 gevrOffWristBackCm("),
     function(view, "static s32 gevrWatchFaceFrame("),
     function(view, "s32 gevrStereoWatchHandMatrix("),
     function(gun, "static s32 gevrWatchHandKeepPressingHand("),
@@ -95,6 +97,8 @@ static float size = 1;
 static float VrGunOffX = 2.74f, VrGunOffY = 1.94f, VrGunOffZ = -12.35f;
 static int s_gevrWatchFaceKnown = 1;
 static float s_gevrWatchFaceCm[3] = {1.5f, 0.7f, -0.2f};
+static int s_gevrWatchPalmKnown;
+static float s_gevrWatchPalmCm[3];
 static Mtxf poses[2];
 static struct player player;
 struct player *g_CurrentPlayer = &player;

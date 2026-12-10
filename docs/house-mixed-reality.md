@@ -473,10 +473,10 @@ pause window's Match tab, the ON/OFF value makes it a toggle by itself.
   never get over passthrough (`chrprop.c` chrpropRender: scope-only for each scope out;
   owner, 2026-12-09: plain walls alone were "not my room", the scope should show "exactly
   what the PC player would see").
-- The off hand's watch arm sits on the real hand over passthrough: its palm on the
-  controller's grip, as the Diorama's arm. In VR it moves with the gun's fit (GunOffZ),
-  where the real hand is not seen; the owner's -12.35 cm put its wrist at the trigger
-  finger in the owner's house (2026-12-09). `bondview2.c` gevrOffWristBackCm, every off-hand
+- The off hand's watch arm sits on the real hand, over passthrough and in every other
+  mode: its palm on the controller's grip, as the Diorama's arm. The gun's fit (GunOffZ)
+  moves only the gun; until 2026-12-09 the arm took it too, and the owner's -12.35 cm put
+  its wrist at the trigger finger, in the house and in solo VR. `bondview2.c` gevrOffWristBackCm, every off-hand
   site (the arm, the watch raised, the bat's and a two-handed gun's off palm);
   `test_offhand_wrist`.
 

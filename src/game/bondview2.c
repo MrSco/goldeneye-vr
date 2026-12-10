@@ -3810,22 +3810,30 @@ static s32 s_gevrWatchPalmKnown;
 #define GEVR_PALM_FROM_WRIST_CM 8.2f       /* s_gevrWatchPalmCm[0] as measured (headset, 2026-12-07) */
 
 /*
- * The off hand's wrist behind the controller's grip (cm, along the grip's back axis). In VR
- * the arm moves with the gun's fit (GunOffZ), as it always has: the real hand is not seen
- * there. In a house round over passthrough it is: the arm's palm on the grip, as the
- * Diorama's arm has it (owner, 2026-12-09: "my hand model isn't lined up properly... the
- * wrist is where my trigger finger is, and it should be where my hand is"; the owner's fit's
- * GunOffZ -12.35 cm had the wrist 6 cm ahead of the grip). Every place the off hand's
- * arm, palm or watch is worked out takes it, so the watch raised is the one drawn.
+ * The empty off hand's wrist behind the controller's grip (cm, along the grip's back axis):
+ * the arm's palm on the grip, in every mode, as the Diorama's arm has it. The gun's fit
+ * (GunOffZ) moves the gun, not the empty hand: until 2026-12-09 the drawn arm took it too
+ * (wrist 6 cm behind the grip plus GunOffZ), and the owner's -12.35 cm put the palm 14 cm
+ * ahead of the real hand (owner, 2026-12-09, a house round: "the wrist is where my trigger
+ * finger is, and it should be where my hand is"; then solo VR: "my off hand is off position
+ * compared to controller... is the gun fit screwing things up?"). The arm drawn, the
+ * Diorama's and the watch raised take it, so the watch raised is the one drawn.
  */
 static f32 gevrOffWristBackCm(void)
 {
-    extern int vr_mr_house_round(void);   /* vr_mr.cpp: this headset's house round over passthrough */
+    return s_gevrWatchPalmKnown ? s_gevrWatchPalmCm[0] : GEVR_PALM_FROM_WRIST_CM;
+}
 
-    if (vr_mr_house_round())
-    {
-        return s_gevrWatchPalmKnown ? s_gevrWatchPalmCm[0] : GEVR_PALM_FROM_WRIST_CM;
-    }
+/*
+ * ... and the off palm the saved holds are measured from: the bat's rifle end (BatOff,
+ * gevrBatOffPalm) and the Gun fit grab's free hand (gevrStereoTwoHandFollow). Those fits were
+ * set against the wrist 6 cm behind the grip plus GunOffZ, so it stays, and every hold the
+ * owner set stays where it was (owner, 2026-12-09: "I just hope this doesn't screw up any
+ * other gun fit positions I set"). A held arm is drawn onto its hold point (gevrWatchArmDraw
+ * `hold`, gevrBatOffHandPin), not from this.
+ */
+static f32 gevrOffFitWristBackCm(void)
+{
     return GEVR_WRIST_BEHIND_CM + VrGunOffZ;
 }
 
@@ -5093,7 +5101,7 @@ static s32 gevrBatOffPalm(s32 gun, f32 out[3])
     }
     for (i = 0; i < 3; i++)
     {
-        out[i] = pos[i] + gevrOffWristBackCm() * b[i] * cm
+        out[i] = pos[i] + gevrOffFitWristBackCm() * b[i] * cm
                + (s_gevrWatchPalmCm[0] * x[i] + s_gevrWatchPalmCm[1] * y[i] + s_gevrWatchPalmCm[2] * z[i]) * cm
                + (side * fit[0] * r[i] + fit[1] * u[i] + fit[2] * b[i]) * cm;
     }
@@ -6795,7 +6803,7 @@ s32 gevrStereoTwoHandFollow(f32 out[6])
         }
         for (i = 0; i < 3; i++)
         {
-            palm[i] = spos[i] + gevrOffWristBackCm() * sb[i] * cm
+            palm[i] = spos[i] + gevrOffFitWristBackCm() * sb[i] * cm
                     + (s_gevrWatchPalmCm[0] * x[i] + s_gevrWatchPalmCm[1] * y[i] + s_gevrWatchPalmCm[2] * z[i]) * cm;
         }
     }
