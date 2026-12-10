@@ -9303,7 +9303,9 @@ static Gfx *gevrDrawSight3D(Gfx *gdl, s32 hand, s32 scope)
  * (may be NULL): the letters and the lines laid out.
  */
 #define GEVR_VIEW_TAG_GLYPHS 160
-#define GEVR_VIEW_TAG_LINES 6
+/* lines after the world label's wrap (a Horde prompt's four parts can wrap to seven or more:
+ * 6 dropped its last line, the NEED one); each costs only its width */
+#define GEVR_VIEW_TAG_LINES 16
 static Gfx *gevrDrawViewTagMode(Gfx *gdl, const char *name, const f32 at[3], f32 k, s32 speaking, u32 panel, s32 overlay,
                                 s32 cap, s32 *laid)
 {

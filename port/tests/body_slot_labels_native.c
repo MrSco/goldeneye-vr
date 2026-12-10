@@ -104,6 +104,20 @@ int main(void) {
         for (const char *l = out; l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL)
             assert(gevrWorldLabelWidth(l, NULL) <= GEVR_WORLD_LABEL_WIDTH);
     }
+    /* a prompt whose four parts wrap past six lines (a long name, the gun given up, the price,
+     * the reason and the house setup's grip): every line is still drawn, the reason's too */
+    {
+        char out[320];
+        const char *in = "WALL BUY: GRENADE LAUNCHER (HOUSE)\nFOR AR33 ASSAULT RIFLE AND ITS AMMO\n"
+                         "[1500 PTS] (120 PTS)\nNEED 1380 MORE PTS; GRIP MOVES IT";
+        s32 laid[2], letters = 0, lines = 1;
+        gevrWorldLabelLayout(in, out, sizeof out);
+        for (const char *c = out; *c; c++) { letters += *c > 0x20 && *c < 0x7f; lines += *c == '\n'; }
+        assert(lines > 6);
+        triangles = 0; overlayExpected = 1;
+        assert(gevrDrawViewTagMode(commands, out, at, 0.12f, 0, 0, 1, 160, laid) > commands);
+        assert(laid[0] == letters && laid[1] == lines);
+    }
     puts("PASS: a world label lays out every letter of every line, centred, and wraps a wide line whole");
     return 0;
 }
