@@ -138,7 +138,7 @@ Watch: leaving the iPhone app mid-relay starts the watch's workout (333ce74a).
 PC rebuilt and the house suite passes. Headset (16:05, owner's live scan): stair
 found, 2 joins, the start reaches all 6 rooms; wave 1's 4 first-floor guards all
 climbed to Bond's room; guards seen in passthrough. Radar carets: the PC build
-predated them. The join list's WATCH tab is START's label (by design).
+predated them.
 The owner's third 12-08 round (18:08, Quest host, PC joiner on the 15:52 build):
 the PC made 1 of 9 guards (unseen, off its radar, still shooting it): a guard on a
 house floor sits a rounding under its tile, and the joiner's floor search missed it
@@ -226,8 +226,21 @@ there too (the fit's GunOffZ moved the empty arm in every mode): now the empty h
 on the grip everywhere, the bat's and the two-handed grab's off palm keep the old base so the
 saved holds stay (8b085e12, test_offhand_wrist; test_two_hand and test_watch_grip fixed, broken
 by c1172f6f). Not installed. test_hand_reload and test_frame_timing already failed at
-a6f07098 (fixture names missing), not this round. Headset check: the off hand in solo VR and
-a house round, Facility glass in the Diorama.
+a6f07098 (fixture names missing), not this round. Installed 04:44 12-10.
+The owner's 12-10 round (all unpushed, none installed yet): a room's glass reflects the world
+in stereo (rooms take the camera in the projection, so #30's view-space axes twisted with the
+head; 19275bf0, test_room_reflections); a plucked figure animates in the hand (41c82ae3);
+Horde's buy prompt stands over the station on lines of its own, and long bottom lines wrap
+(99831927, test_horde_buy_prompt); the Diorama board: a watch clears play's HUD messages
+(1aa74b35), the controls on the one grey board (64ff99f1), the two grips' gestures told
+(9585c2a8), a grip moves the board, saved as MrSpectatorBoard* (27df5cf3); menus: big scroll
+arrows + mouse wheel (3a406285), FACE preview framed per figure with its own depth (768fa116),
+Open Games has no WATCH tab, A asks Play or Watch (61de1fd0; the old "WATCH tab is START's
+label" note is gone), Character opens the portrait grid (aa3bb680), any row of 3+ values opens
+a list (c421d2ae); #410 co-op guards' torso aims from the rifle's real place (70f27419,
+test_coop_guard_aim); test_campaign_items builds again (31921205). Headset check: all of it,
+glass first. Owner questions open: a far short prompt in Horde, split screen's shared top line
+for a watching seat, the green label with the board hidden, a bot's Look grid, BOTS' All rows.
 Next: the owner's retest; headset check (windows from their own room, guards coming
 in by the front door; one guard took 35 s to walk round outside to a kitchen door).
 Open from the round before: an online round with the owner's PC joiner on this build
