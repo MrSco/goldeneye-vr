@@ -15,7 +15,8 @@ production+='\n'.join(block(coop,name) for name in ('static s32 coopSlotOf(', 's
     's32 gevrCoopGuardTarget(', 'void gevrCoopGuardProvoked(', 'int gevrCoopGuardDamageBlocked(',
     'static void coopSendGuardDamage(', 's32 gevrCoopForwardGuardDamage(', 'static void coopApplyDamage('))
 production+='\n'+'\n'.join(block(maths,name) for name in ('void matrix_4x4_multiply_homogeneous(', 'void matrix_4x4_rotate_vector(', 'void mtx4RotateVecInPlace(', 'void mtx4TransformVecInPlace('))
-production+='\n'+'\n'.join(block(action,name) for name in ('f32 chrlvGetAimLimitAngle(', 'void chrlvUpdateShotbondsum(ChrRecord *self, s32 *arg1, s32 *arg2, ITEM_IDS item)\n{', 's32 sub_GAME_7F02D630(ChrRecord *self, GUNHAND hand, coord3d *arg2)\n{'))
+production+='\n'+'\n'.join(block(action,name) for name in ('f32 chrlvGetAimLimitAngle(', 'void chrlvUpdateShotbondsum(ChrRecord *self, s32 *arg1, s32 *arg2, ITEM_IDS item)\n{', 's32 sub_GAME_7F02D630(ChrRecord *self, GUNHAND hand, coord3d *arg2)\n{',
+    'static s32 gevrChrGunAim(', 'void gevrChrNoteGunAim('))
 with tempfile.TemporaryDirectory(prefix='gevr-coop-combat-') as t:
     path=Path(t);source=path/'combat.c';exe=path/'combat'
     source.write_text((ROOT/'port/tests/coop_combat_native.c').read_text().replace('/* PRODUCTION */',production))

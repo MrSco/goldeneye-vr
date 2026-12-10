@@ -1065,6 +1065,103 @@ void cheatButtonHandleCheatsTurnedOn(CHEAT_ID cheat_id);
 static s32 gevrHandSelected(s32 hand);   /* below: the gun or item a hand is on or switching to */
 s32 check_cur_player_ammo_amount_in_inventory(AMMOTYPE ammotype);   /* gunfire.c */
 s32 get_ammo_type_for_weapon(ITEM_IDS weapon);                       /* gunfire.c */
+
+/*
+ * gevr_cheat.txt "aimwatch<N>": for the next 180 frames, the torso twist
+ * (aimendsideback) of each guard firing within 15 m of player N, as this
+ * machine runs it: its range and its largest step between two frames of the
+ * same attack, then one line per guard and a summary (#410: on the co-op
+ * host a guard firing at the guest swung its torso about 90 degrees and back
+ * several times a second; the game's own sway is a slow one-second sine).
+ */
+#define GEVR_AIMWATCH_GUARDS 16
+static struct
+{
+    s32 frames;   /* left to sample; 0: off */
+    s32 slot;
+    s32 n;
+    struct { ChrRecord *chr; s32 entity; s32 samples; s32 jumps; f32 last, lo, hi, step; } g[GEVR_AIMWATCH_GUARDS];
+} s_gevrAimWatch;
+
+static void gevrAimWatchTick(s32 inlevel)
+{
+    s32 i, k;
+    PropRecord *me;
+
+    if (s_gevrAimWatch.frames <= 0)
+    {
+        return;
+    }
+    me = inlevel && s_gevrAimWatch.slot >= 0 && s_gevrAimWatch.slot < 4 && g_playerPointers[s_gevrAimWatch.slot]
+             ? g_playerPointers[s_gevrAimWatch.slot]->prop : NULL;
+    for (i = 0; me != NULL && i < g_NumChrSlots; i++)
+    {
+        ChrRecord *chr = &g_ChrSlots[i];
+        f32 dx, dz, a;
+
+        if (chr->prop == NULL || chr->model == NULL || chr->prop->type != PROP_TYPE_CHR || chr->actiontype != ACT_ATTACK)
+        {
+            continue;
+        }
+        dx = chr->prop->pos.x - me->pos.x;
+        dz = chr->prop->pos.z - me->pos.z;
+        if (dx * dx + dz * dz > 1500.0f * 1500.0f)
+        {
+            continue;
+        }
+        for (k = 0; k < s_gevrAimWatch.n && s_gevrAimWatch.g[k].chr != chr; k++) {}
+        if (k == s_gevrAimWatch.n)
+        {
+            if (k == GEVR_AIMWATCH_GUARDS)
+            {
+                continue;
+            }
+            s_gevrAimWatch.n++;
+            memset(&s_gevrAimWatch.g[k], 0, sizeof(s_gevrAimWatch.g[k]));
+            s_gevrAimWatch.g[k].chr = chr;
+            s_gevrAimWatch.g[k].entity = -1;
+        }
+        a = chr->aimendsideback;
+        if (s_gevrAimWatch.g[k].samples == 0 || s_gevrAimWatch.g[k].entity != chr->act_attack.entityid)
+        {
+            s_gevrAimWatch.g[k].lo = s_gevrAimWatch.g[k].hi = a;   /* a new attack starts afresh */
+        }
+        else
+        {
+            f32 step = a - s_gevrAimWatch.g[k].last;
+
+            if (step > M_PI_F) step -= M_TAU_F;
+            if (step < -M_PI_F) step += M_TAU_F;
+            step = fabsf(step);
+            if (step > s_gevrAimWatch.g[k].step) s_gevrAimWatch.g[k].step = step;
+            if (step > 0.35f) s_gevrAimWatch.g[k].jumps++;   /* 20 degrees in a frame */
+            if (a < s_gevrAimWatch.g[k].lo) s_gevrAimWatch.g[k].lo = a;
+            if (a > s_gevrAimWatch.g[k].hi) s_gevrAimWatch.g[k].hi = a;
+        }
+        s_gevrAimWatch.g[k].entity = chr->act_attack.entityid;
+        s_gevrAimWatch.g[k].last = a;
+        s_gevrAimWatch.g[k].samples++;
+    }
+    if (--s_gevrAimWatch.frames == 0)
+    {
+        s32 samples = 0, jumps = 0;
+        f32 worst = 0.0f;
+
+        for (k = 0; k < s_gevrAimWatch.n; k++)
+        {
+            sysLogPrintf(LOG_NOTE, "cheathook: aimwatch %d: guard %d samples %d range %.1f..%.1f deg step %.1f deg jumps %d",
+                         s_gevrAimWatch.slot, (s32) (s_gevrAimWatch.g[k].chr - g_ChrSlots), s_gevrAimWatch.g[k].samples,
+                         (double) (s_gevrAimWatch.g[k].lo * 57.29578f), (double) (s_gevrAimWatch.g[k].hi * 57.29578f),
+                         (double) (s_gevrAimWatch.g[k].step * 57.29578f), s_gevrAimWatch.g[k].jumps);
+            samples += s_gevrAimWatch.g[k].samples;
+            jumps += s_gevrAimWatch.g[k].jumps;
+            if (s_gevrAimWatch.g[k].step > worst) worst = s_gevrAimWatch.g[k].step;
+        }
+        sysLogPrintf(LOG_NOTE, "cheathook: aimwatch %d: %d guards %d samples worst step %.1f deg jumps %d",
+                     s_gevrAimWatch.slot, s_gevrAimWatch.n, samples, (double) (worst * 57.29578f), jumps);
+    }
+}
+
 static void gevrCheatProbe(s32 inlevel)
 {
     static const struct { const char *name; s32 id; } names[] = {
@@ -1082,6 +1179,7 @@ static void gevrCheatProbe(s32 inlevel)
     FILE *fp;
     s32 i, id;
 
+    gevrAimWatchTick(inlevel);
     if (!inlevel || g_CurrentPlayer == NULL || (++tick % 30) != 0)
     {
         return;
@@ -1479,6 +1577,15 @@ static void gevrCheatProbe(s32 inlevel)
                 n++;
             }
             sysLogPrintf(LOG_NOTE, "cheathook: near %d: %d guards", slot, n);
+            continue;
+        }
+        /* "aimwatch<N>": the torso twist of the guards firing near player N (above) */
+        if (strncasecmp(word, "aimwatch", 8) == 0)
+        {
+            memset(&s_gevrAimWatch, 0, sizeof(s_gevrAimWatch));
+            s_gevrAimWatch.slot = atoi(word + 8);
+            s_gevrAimWatch.frames = 180;
+            sysLogPrintf(LOG_NOTE, "cheathook: aimwatch %d: watching", s_gevrAimWatch.slot);
             continue;
         }
         /* "players": every player's place and facing, and whether this machine seats it

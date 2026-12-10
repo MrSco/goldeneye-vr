@@ -57,6 +57,9 @@ are checked for every run): --level and --difficulty pick the mission.
               not the retail cartridge's (#393)
   faraway     six armed guards chase the client 25-40 m behind the host: on the host
               they attack, animate and count as on screen, none sliding (#393)
+  guardaim    four armed guards fire at the client 15-30 m from the host, then at the host:
+              on the host, which runs them, their torsos turn smoothly, no swing from
+              one aim limit to the other several times a second (#410)
   leave       the client quits mid-mission: the host's screen says it disconnected (#393)
   toptext     this level's text slot --text as the top message beside the co-op
               radar, both screens shot (#392: --level 22 --text 13 --width 1612
@@ -377,7 +380,7 @@ def main():
     ap.add_argument('--max-gap', type=float, default=25.0,
                     help='units the client\'s own flight may land from the host\'s (default 25)')
     ap.add_argument('--scenario', default='guns',
-                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'chaselist', 'faraway', 'padjoin'),
+                    choices=('guns', 'probe', 'surrender', 'keydrop', 'shotpickup', 'latejoin', 'door', 'outro', 'pickup', 'toptext', 'hatch', 'leave', 'chaselist', 'faraway', 'padjoin', 'guardaim'),
                     help='what to play (guns: the checks b. to d.; see above)')
     ap.add_argument('--level', type=int, default=DAM, help='the mission (default Dam, 33)')
     ap.add_argument('--difficulty', type=int, default=0, help='0 Agent .. 3 007')
@@ -877,6 +880,58 @@ def main():
         scheck('12. and animate there, none sliding in magic mode', moving and len(moving) == len(guards) and not magic, detail)
         scheck('12. and count as on screen by its view most of the time', rows and onscreen >= 0.5 * len(rows), detail)
 
+    def guardaim():
+        # #410 ("the enemies make a strange 'no' gesture", online co-op): a guard firing at
+        # the client swung its torso from one aim limit to the other (80 degrees) and back
+        # several times a second, its rifle's point read from another view's matrices. The
+        # host runs the guards; their torso twist (aimendsideback) goes to every screen.
+        # Four armed guards chase the client 15-30 m from the host; the host samples their
+        # twist for 180 frames facing away from them, then facing them, then with the
+        # client gone farther than the host (they fire at the host, the client looking on).
+        invincible()
+        hx, hy, hz, hang = where(host)
+        fx, fz = math.sin(math.radians(hang)), math.cos(math.radians(hang))
+        spot = None
+        for back in (3000, 2500, 2000, 1500):
+            bx, bz = hx - fx * back, hz - fz * back
+            if not warp(client, bx, hy, bz, hang):
+                continue
+            mark = len(host.lines)
+            wait('the host places the client', lambda: host.find(r'net: remote 1 at .* tile room', mark), 8)
+            if host.find(r'net: remote 1 at .* tile room (\d+)', mark):
+                spot = (bx, bz, back)
+                break
+        if not spot:
+            raise Stop('no floor behind the host where the host tracks the client')
+        # the guards stand in rows in front of whoever spawns them: the host, at the spot
+        warp(host, spot[0], hy, spot[1], hang)
+        cheat(host, 'spawn4', r'cheathook: spawn 4: (\d+) guards')
+        warp(host, hx, hy, hz, hang)
+        cheat(host, 'chasenear1', r'cheathook: chase 1: (\d+) guards')
+        log(f'  guards and the client {spot[2] / 100:.0f} m from the host')
+
+        def watch(label, slot):
+            pause(3.0)   # they reach the player and open fire
+            m = cheat(host, f'aimwatch{slot}', rf'cheathook: aimwatch {slot}: (\d+) guards (\d+) samples worst step (\S+) deg jumps (\d+)', 30)
+            n, samples, worst, jumps = int(m.group(1)), int(m.group(2)), float(m.group(3)), int(m.group(4))
+            for line in host.lines[-n - 1:]:
+                if 'cheathook: aimwatch' in line:
+                    log('  ' + line[line.index('cheathook'):])
+            detail = f'{n} guards firing, {samples} samples, worst step {worst:.1f} deg, {jumps} steps over 20 deg'
+            scheck(f'13. {label}: guards fire at it', n >= 1 and samples >= 60, detail)
+            scheck(f'13. {label}: their torsos turn smoothly, no swing', samples >= 60 and jumps == 0 and worst < 20.0, detail)
+
+        watch('the client, the host facing away', 1)
+        warp(host, hx, hy, hz, (hang + 180.0) % 360.0)
+        watch('the client, the host facing them', 1)
+        for c in copies:
+            log(f'  shot {shot(c, f"guardaim_{c.name}")}')
+        # the client goes 40 m past the guards; they turn on the host (the nearest), who walks up
+        warp(client, spot[0] - fx * 4000, hy, spot[1] - fz * 4000, hang)
+        warp(host, spot[0] + fx * 600, hy, spot[1] + fz * 600, (hang + 180.0) % 360.0)
+        cheat(host, 'chasenear0', r'cheathook: chase 0: (\d+) guards')
+        watch('the host, the client away', 0)
+
     def padjoin():
         # #393 split screen: the host plays alone on the keyboard (its menus took pad 1);
         # pad 1 presses START to join, pad 2 too, then pad 2 is unplugged and plugged in
@@ -1123,7 +1178,8 @@ def main():
 
     SCENARIOS = {'probe': probe, 'surrender': surrender, 'keydrop': keydrop, 'shotpickup': shotpickup,
                  'latejoin': latejoin, 'door': door, 'outro': outro, 'pickup': pickup,
-                 'toptext': toptext, 'hatch': hatch, 'leave': leave, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin}
+                 'toptext': toptext, 'hatch': hatch, 'leave': leave, 'chaselist': chaselist, 'faraway': faraway, 'padjoin': padjoin,
+                 'guardaim': guardaim}
 
     # what the scenario reached: the checks below judge whatever it got to
     level_at = {}   # each copy's first log line in the level

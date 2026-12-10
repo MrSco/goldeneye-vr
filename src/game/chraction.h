@@ -70,6 +70,7 @@ s32 chrIsDead(ChrRecord *chr);
 s32 gevrBodyRetireForAi(ChrRecord *chr);
 s32 gevrBodyDoorHit(ChrRecord *chr);   /* TRUE: past the original lifetime, the door does not wait */
 s32 gevrFastReinforcements(void);
+void gevrChrNoteGunAim(ChrRecord *chr, GUNHAND hand);   /* chr.c chrTick, as a view places his guns (#410) */
 #endif
 bool actor_steps_sideways(ChrRecord *self);
 bool actor_hops_sideways(ChrRecord *self);

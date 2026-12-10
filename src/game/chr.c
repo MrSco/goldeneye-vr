@@ -1756,6 +1756,10 @@ PropRecord *init_GUARDdata_with_set_values(PropRecord *arg0, Model *arg1, struct
     var_s0->aimendcount = 0;
     var_s0->weapons_held[0] = NULL;
     var_s0->weapons_held[1] = NULL;
+#ifdef GEVR
+    var_s0->gevraimgun[0] = NULL;
+    var_s0->gevraimgun[1] = NULL;
+#endif
     var_s0->handle_positiondata_hat = NULL;
     var_s0->chrwidth = 20.0f;
     var_s0->chrheight = 185.0f;
@@ -2817,6 +2821,11 @@ after_position_update:
 
         chrRenderHeldWeapon(prop, GUNRIGHT, (Gfx **)(&chr->field_20));
         chrRenderHeldWeapon(prop, GUNLEFT, (Gfx **)(&chr->field_20));
+#ifdef GEVR
+        /* #410: where each gun aims from, while its matrices are this view's (chraction.c) */
+        gevrChrNoteGunAim(chr, GUNRIGHT);
+        gevrChrNoteGunAim(chr, GUNLEFT);
+#endif
 
         if (chr->handle_positiondata_hat != NULL)
         {

@@ -105,5 +105,15 @@ int main(void) {
     assert(sub_GAME_7F02D630(&guards[0],GUNRIGHT,&point) && fabsf(point.x-1010)<.001f);
     g_gevrCoopGuardViewToWorld=NULL;
     assert(sub_GAME_7F02D630(&guards[0],GUNRIGHT,&point) && fabsf(point.x+1990)<.001f);
-    puts("PASS: host/client targeting, remote flash gating, owner damage packets and observer-space muzzle transforms");
+    /* #410: the torso aim's rifle point is the one the placing view worked out with its own
+     * camera, not the camera of the player the host runs the guard as */
+    set_cur_player(0);gevrChrNoteGunAim(&guards[0],GUNRIGHT);   /* the host's view places him */
+    set_cur_player(1);g_gevrCoopGuardTick=1;                    /* his AI runs as the guest */
+    assert(gevrChrGunAim(&guards[0],GUNRIGHT,&weapon_prop,&point) && fabsf(point.x-1010)<.001f);
+    assert(!gevrChrGunAim(&guards[0],GUNLEFT,&weapon_prop,&point));   /* that hand never placed */
+    assert(!gevrChrGunAim(&guards[0],GUNRIGHT,&player_props[0],&point));   /* another gun since */
+    weapon_prop.flags=0;gevrChrNoteGunAim(&guards[0],GUNRIGHT);   /* placed off screen: none */
+    assert(!gevrChrGunAim(&guards[0],GUNRIGHT,&weapon_prop,&point));
+    g_gevrCoopGuardTick=0;set_cur_player(0);
+    puts("PASS: host/client targeting, remote flash gating, owner damage packets, observer-space muzzle transforms and the aim's placed rifle point");
 }
