@@ -9632,13 +9632,15 @@ Gfx *frontFolderGridDraw(Gfx *DL, const char *title, const s16 *chrs, s32 count,
  * The FACE page's 3D preview: the look's body and head standing idle (unarmed) and
  * turning slowly in a box on the folder. The models load as the cast screen
  * loads its actor (init_menu18_displaycast), into their own buffer, and draw
- * as title.c's Bond does: joints sorted, no depth buffer, so the folder's
- * paper behind needs none.
+ * as title.c's Bond does, joints sorted, on a depth of its own.
  */
+void modelGetAxisExtents(Model *model, f32 *max, f32 *min, s32 axis);   /* chrprop.c */
 #define LOOK_PREVIEW_TEXTURE_BYTES GEVR_CAST_TEXTURE_BYTES
 #define LOOK_PREVIEW_MODEL_BYTES   0xC0000
 #define LOOK_PREVIEW_EYE_Y         141.0f   /* the camera's height over the model's root (its feet): GE32's framing, */
 #define LOOK_PREVIEW_DIST          176.0f   /* the head's top to the hips in the box's height (30 degrees) */
+#define LOOK_PREVIEW_TOP_Y         186.0f   /* where those were set: Bond's bounding boxes' top (his hair's) over his feet, measured */
+#define LOOK_PREVIEW_ROOM          3.0f     /* and over it, so no figure's hair touches the box's top (the boxes are rough) */
 /* GE32's figure stands turned three quarters to the folder's right: the player's turn
  * (s_lookPreviewTurn, what the page logs) is from there */
 #define LOOK_PREVIEW_POSE_TURN     (35.0f * (M_PI_F / 180.0f))
@@ -10028,7 +10030,9 @@ Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 
     viewport->vp.vtrans[3] = 0;
     proj = dynAllocate(sizeof(Mtx));
     ident = dynAllocate(sizeof(Mtx));
-    guPerspective(proj, &norm, 30.0f, aspect, 10.0f, 10000.0f, 1.0f);
+    /* near and far around the figure (the line-up's camera is 110 from the head): the
+     * depth below is fine enough there for a Bean head's photos, a hundredth over it */
+    guPerspective(proj, &norm, 30.0f, aspect, 40.0f, 1000.0f, 1.0f);
     guTranslate(ident, 0.0f, 0.0f, 0.0f);
 
     gDPPipeSync(DL++);
@@ -10037,10 +10041,15 @@ Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 
     gSPPerspNormalize(DL++, norm);
     gSPMatrix(DL++, osVirtualToPhysical(proj), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
     gSPMatrix(DL++, osVirtualToPhysical(ident), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
-    gSPClearGeometryMode(DL++, G_ZBUFFER);
+    /* on a depth of its own, as the watch's controllers (options.c): drawn with none, a
+     * part's far side showed through its near one wherever the list drew it after (owner,
+     * 2026-12-10: Baron Samedi's hat through his face, "see through"). The paper behind is
+     * drawn without depth, so the clear costs it nothing */
+    gDPParam(DL++, 0x7E /* G_CLEAR_DEPTH_EXT */, 0);
+    gSPSetGeometryMode(DL++, G_ZBUFFER);
     DL = combiner_bayer_lod_perspective(DL);
     gDPSetCombineMode(DL++, G_CC_SHADE, G_CC_SHADE);
-    gDPSetRenderMode(DL++, G_RM_AA_OPA_SURF, G_RM_AA_OPA_SURF2);
+    gDPSetRenderMode(DL++, G_RM_AA_ZB_OPA_SURF, G_RM_AA_ZB_OPA_SURF2);
     light = dynAllocateLights(2);
     guLookAtReflect(&lookatmtx, (LookAt *)light, 0.0f, 0.0f, 4000.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f);
     gSPNumLights(DL++, 1);
@@ -10064,27 +10073,51 @@ Gfx *frontLookPreviewDraw(Gfx *DL, s32 body, s32 head, s32 l, s32 t, s32 r, s32 
     renderdata.basemtx = &view;
     renderdata.mtxlist = dynAllocate(s_lookPreview->obj->numMatrices << 6);
     subcalcmatrices(&renderdata, s_lookPreview);
+    /* framed on the figure's own height (owner, 2026-12-10: Jaws's head cut off): the camera
+     * looks level, so a height is its y in the view plus the camera's, and raising the camera
+     * lowers the figure by as much. The top of its bounding boxes (the hit boxes chrprop.c
+     * measures a guard by, hair and hats in them) goes where Bond's stands at GE32's framing
+     * (LOOK_PREVIEW_TOP_Y); the line-up's eye is level with the highest joint (the head's) */
+    for (i = 0; i < s_lookPreview->obj->numMatrices; i++)
+    {
+        const f32 y = ((Mtxf *)s_lookPreview->render_pos)[i].m[3][1] + eyey;
+
+        if (i == 0 || y > top) top = y;
+    }
+    if (s_lookPreview->obj->numMatrices > 0)
+    {
+        f32 boxtop = top - eyey;
+        f32 boxlow = 0.0f;
+        f32 want;
+
+        modelGetAxisExtents(s_lookPreview, &boxtop, &boxlow, 1);
+        boxtop = (boxtop > boxlow ? boxtop : boxlow) + eyey;
+        want = s_lookHold ? top + 6.0f : boxtop + LOOK_PREVIEW_ROOM - (LOOK_PREVIEW_TOP_Y - LOOK_PREVIEW_EYE_Y);
+
+        for (i = 0; i < s_lookPreview->obj->numMatrices; i++) ((Mtxf *)s_lookPreview->render_pos)[i].m[3][1] -= want - eyey;
+        if (s_lookPreviewDraws == 2) sysLogPrintf(LOG_NOTE, "face: preview head at %d, its top at %d, the camera at %d", (s32)top, (s32)boxtop, (s32)want);
+        s_lookHeadY = top;
+        eyey = want;
+    }
     entry = sub_GAME_7F06B120(NULL, s_lookPreview);
     sub_GAME_7F06B29C(entry);
     entry = sub_GAME_7F06BB28(entry);
     renderdata.PropType = 7;
-    renderdata.zbufferenabled = FALSE;
+    renderdata.zbufferenabled = TRUE;
     renderdata.gdl = DL;
     renderdata.flags = 1;
     drawjointlist(&renderdata, entry);
     renderdata.flags = 2;
     drawjointlist(&renderdata, entry);
     DL = renderdata.gdl;
+    gSPClearGeometryMode(DL++, G_ZBUFFER);   /* the folder's text and tabs after it draw as before */
     modelSetDistanceDisabled(0);
     sub_GAME_7F06B248(entry);
     for (i = 0; i < s_lookPreview->obj->numMatrices; i++)
     {
         matrix_4x4_copy((Mtxf *)&((s8 *)s_lookPreview->render_pos)[i * sizeof(Mtxf)], &copy);
-        /* the camera looks level: a joint's height is its y in the view, plus the camera's */
-        if (i == 0 || copy.m[3][1] + eyey > top) top = copy.m[3][1] + eyey;
         matrix_4x4_f32_to_s32(&copy, &((Mtxf *)s_lookPreview->render_pos)[i]);
     }
-    if (s_lookPreview->obj->numMatrices > 0) s_lookHeadY = top;
     if (s_lookHold && (s32)s_lookHoldTurn != s_lookHoldLogged)
     {
         s_lookHoldLogged = (s32)s_lookHoldTurn;

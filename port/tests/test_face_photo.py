@@ -66,7 +66,8 @@ def again(side):
         '37100 mouse 120 680', '37500 shot removed', '38000 quit']
 
 
-HEAD_BOX = (375, 120, 450, 205)                    # the figure's head on FACE, 640 x 360 window pixels
+HEAD_BOX = (375, 120, 450, 230)                    # the figure's head on FACE, 640 x 360 window pixels (its chin
+                                                   # at about 222 since the preview leaves room over every head)
 
 
 def head_count(path, want):
