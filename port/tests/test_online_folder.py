@@ -24,7 +24,8 @@ the hidden PC build with a player's pad and pointer:
   l. a restart for a game (gevr_resume.txt "online ... join:CODE"): the new run
      joins it at the title, the folder open;
   m. another campaign's game in Open Games (Goldfinger 64's, its ROM installed):
-     A chooses that campaign and restarts, and the new run joins the game;
+     A asks Play or Watch (2026-12-10: no WATCH tab, A asks for any game one may watch),
+     Play chooses that campaign and restarts, and the new run joins the game;
   o. Coop Campaign on This Screen (two devices: it starts there), START: couch
      co-op's join page; B: the Coop page again; out;
   p. Coop Campaign, Play stepped to Online, HOST: hosting co-op;
@@ -44,7 +45,7 @@ the hidden PC build with a player's pad and pointer:
      then pauses again (the
      clicks are not the keyboard playing: no second player); Leave match restarts the
      game onto the Practice page.
-  u. one join at a time: a game in Open Games, A on it, then A again, START (Watch) and A while
+  u. one join at a time: a game in Open Games, A on it, then A again, START and A while
      its join waits on the lobby service: one join asked, the others ignored (owner 2026-12-07:
      Watch, Watch, then the game, each began over and none got through). The join has the
      folder meanwhile (the Joining page: the game's name, how it goes, the time, Cancel; owner
@@ -258,7 +259,7 @@ def find_gf():
 
 # Open Games (the main sheet's third row), then the first game (below Servers and Hide Button Reload) and A
 OTHER = TO_FOLDER + ['21000 pad dpdown 100', '21500 pad dpdown 100', '22300 pad a 100', '25000 pad dpdown 100',
-                     '25500 pad dpdown 100', '26000 pad a 100', '45000 quit']
+                     '25500 pad dpdown 100', '26000 pad a 100', '27000 pad a 100', '45000 quit']   # A; Play
 
 
 def kill_copies(folder):

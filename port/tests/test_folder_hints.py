@@ -4,9 +4,9 @@ fills {A} {B} {START} {LR} {STICK} for a pad, the keyboard and mouse, touch or a
 
 Played on the hidden PC build: Practice's line ("... {START} plays.") with the pad in hand says
 Start, after a key press Enter, and the pad again Start; Open Games' line under a listed game
-says "A: Play or watch  Start: Watch" with the pad and "Click: Play or watch  Enter: Watch" with the keyboard
-(Enter is the keyboard's START: input.c binds Return to it, and the folder's START tab takes it
-first). The folder logs each new line (gevr_online.c: "folder: info").
+says "A: Play or watch" with the pad and "Click: Play or watch" with the keyboard (its WATCH
+tab, Start or Enter, went on 2026-12-10: A asks Play or Watch). The folder logs each new line
+(gevr_online.c: "folder: info").
 
 Needs a PC build and the ROM, found as test_split_playtest.py finds them. Nothing goes online
 (127.0.0.1, GEVR_TEST_LOOPBACK).
@@ -59,9 +59,11 @@ def main():
         code, log = run(build, rom, temp / 'list', script(LIST), env_extra=lobby)
     finally:
         server.shutdown()
-    lines = [l for l in infos(log) if 'Watch' in l]
-    check('Open Games: the pad\'s words', any(l.endswith('A: Play or watch  Start: Watch') for l in lines), f'{lines} exit {code}')
-    check('Open Games: the keyboard\'s', any(l.endswith('Click: Play or watch  Enter: Watch') for l in lines), f'{lines}')
+    lines = [l for l in infos(log) if 'watch' in l.lower()]
+    check('Open Games: the pad\'s words', any(l.endswith('A: Play or watch') for l in lines), f'{lines} exit {code}')
+    check('Open Games: the keyboard\'s', any(l.endswith('Click: Play or watch') for l in lines), f'{lines}')
+    check('Open Games: no Start or Enter to watch', not any('Start: Watch' in l or 'Enter: Watch' in l for l in lines),
+          f'{lines}')
     print('PASS' if not failed else 'FAIL: ' + ', '.join(failed) + f' (logs in {temp})')
     return 1 if failed else 0
 

@@ -15,6 +15,10 @@ games and is refused their join):
   2c. Play or Watch (owner, 2026-12-08: "It should let me join as a spectator or as a player"):
      A on a game one can both play and watch asks which, and joins nothing yet; Watch below it
      watches. Test 1's join goes through the same page's Play.
+  2d. Open Games has no WATCH tab (owner, 2026-12-10: "not sure why the top right tab says
+     WATCH when joining a game... doesn't it ask after you select the match how you want to
+     join?"): the page logs no tab; START on a game watches nothing, it asks Play or Watch
+     as A does.
   3. FACE's Character row: Player 2 chosen, Character stepped: Guest2Chr saved (the
      launcher's guest table's), the seat's config handed on for their join.
   5. Host a Game's Favorites page (the launcher's): each map, then each weapon set, A marks
@@ -181,6 +185,21 @@ def play_or_watch(build, rom, folder, lobby):
     return 'A asks Play or Watch and joins nothing; Watch watches the game'
 
 
+def no_watch_tab(build, rom, folder, lobby):
+    """2d. Open Games without the WATCH tab: none logged; START on a game joins nothing, it asks"""
+    start([game('TABLESS1')])
+    # START on the game: with no tab it is the pad's select, as A (frontPanelPad): it asks
+    lines = TO_LIST + ['25000 pad dpdown 100', '25500 pad dpdown 100', '26500 pad start 100', '29000 quit']
+    code, log = run(build, rom, folder, script(lines), env_extra=lobby)
+    text = log + own(folder, 'vr_debug.txt')
+    tabs = sorted(set(re.findall(r'folder: tab (\S+) on page (\d+)', text)))
+    assert tabs and not any(word == 'WATCH' for word, _ in tabs), f'a WATCH tab (exit {code}): {tabs}'
+    watched = 'online: watch TABLESS1' in text or 'POST /v1/lobbies/TABLESS1/joins' in FakeLobby.seen
+    assert not watched, f'START watched the game: {FakeLobby.seen}'
+    assert 'online: play or watch TABLESS1' in text, f'START did not ask Play or Watch, as A does (exit {code})'
+    return 'no tab on Open Games; START watches nothing, it asks Play or Watch as A does'
+
+
 def watch_rules(build, rom, folder, lobby):
     """2b. can play and can watch apart: the hand-reload-only VR game watched, the one that
     takes no watchers not offered"""
@@ -273,12 +292,13 @@ def paging(build, rom, folder, lobby):
     """7. forty open games: More pages through them; the list refreshed (the same forty, read
     over more than one frame: 32 lobby events a frame) keeps page 3; the 33rd watched there"""
     start([game(f'GAME{k:04d}') for k in range(1, 41)])
-    # rows: Servers, Hide Button Reload, a page of 16 games, More, Refresh, then the START tab:
-    # up three is More; A pages on (the cursor on the page's first game); up five is More again
-    ups = [f'{25000 + 400 * k} pad dpup 100' for k in range(3)]
-    ups2 = [f'{28000 + 400 * k} pad dpup 100' for k in range(5)]
-    # START after two of the list's automatic refreshes (every 8 s) on page 3
-    lines = TO_LIST + ups + ['26500 pad a 100'] + ups2 + ['30500 pad a 100', '50000 pad start 100', '54000 quit']
+    # rows: Servers, Hide Button Reload, a page of 16 games, More, Refresh (no tab: 2d): up two
+    # is More; A pages on (the cursor on the page's first game); up four is More again
+    ups = [f'{25000 + 400 * k} pad dpup 100' for k in range(2)]
+    ups2 = [f'{28000 + 400 * k} pad dpup 100' for k in range(4)]
+    # A after two of the list's automatic refreshes (every 8 s) on page 3: Play or Watch, Watch
+    lines = TO_LIST + ups + ['26500 pad a 100'] + ups2 + ['30500 pad a 100', '50000 pad a 100', '51000 pad dpdown 100',
+                                                          '51600 pad a 100', '55000 quit']
     code, log = run(build, rom, folder, script(lines), env_extra=lobby)
     vr = own(folder, 'vr_debug.txt')
     assert 'online: page 2 of 3' in vr and 'online: page 3 of 3' in vr, f'More did not page on (exit {code})'
@@ -315,6 +335,7 @@ def main():
         check('2', watch_vr_only, build, rom, temp / 'vronly', lobby)
         check('2b', watch_rules, build, rom, temp / 'watchrules', lobby)
         check('2c', play_or_watch, build, rom, temp / 'playorwatch', lobby)
+        check('2d', no_watch_tab, build, rom, temp / 'nowatchtab', lobby)
         check('3', guest_character, build, rom, temp / 'guestchr')
         check('5', favorites, build, rom, temp / 'favorites')
         check('6', long_address, build, rom, temp / 'address')

@@ -1258,11 +1258,13 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             }
             onlineMoreRow(rows, &n, sheet);
             add(rows, &n, ROW_REFRESH, "Refresh", NULL, 0, 0);
-            *start = "WATCH";
+            /* no tab: A on a game asks Play or Watch (ONLINE_JOINAS), so a WATCH tab beside it only
+             * puzzled (owner, 2026-12-10: "not sure why the top right tab says WATCH when joining
+             * a game... doesn't it ask after you select the match how you want to join?") */
             if (msg[0]) snprintf(info, infosize, "%s", msg);
             else if (gevrOnlineListLoading()) snprintf(info, infosize, "Looking for games...");
             else if (games == 0) snprintf(info, infosize, "No open games. Host one, or Quick Play.");
-            else snprintf(info, infosize, "%s", gevrHint("{A}: Play or watch  {START}: Watch"));
+            else snprintf(info, infosize, "%s", gevrHint("{A}: Play or watch"));
             break;
         }
         case ONLINE_CODE:
@@ -1308,6 +1310,7 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
             add(rows, &n, ROW_JOINAS_WATCH, "Watch", NULL, joining || at < 0 || !g.canWatch, 0);
             if (msg[0]) snprintf(info, infosize, "%s", msg);
             else if (at < 0) snprintf(info, infosize, "%s", "That game has gone.");
+            else if (!g.canJoin) snprintf(info, infosize, "%s", "No place to play in it now. Watch: see it all.");
             else snprintf(info, infosize, "%s", "Play: a place in the game. Watch: see it all, play later.");
             break;
         }
@@ -1326,11 +1329,10 @@ static s32 onlineRows(s32 sheet, OnlineRow *rows, const char **start, char *info
                 onlineGameValue(value, sizeof(value), &g);
                 add(rows, &n, ROW_LANGAME + i, g.name, value, !g.canJoin && !g.canWatch, 0);
             }
-            onlineMoreRow(rows, &n, sheet);
-            *start = "WATCH";
+            onlineMoreRow(rows, &n, sheet);   /* no WATCH tab: A asks (ONLINE_LIST's) */
             if (msg[0]) snprintf(info, infosize, "%s", msg);
             else if (games == 0) snprintf(info, infosize, "Looking for games on your network...");
-            else snprintf(info, infosize, "%s", gevrHint("{A}: Play or watch  {START}: Watch"));
+            else snprintf(info, infosize, "%s", gevrHint("{A}: Play or watch"));
             break;
         }
         case ONLINE_ADDRESS:
@@ -1912,9 +1914,9 @@ static void onlineChoose(const OnlineRow *r)
 
                 if (gevrOnlineJoining()) onlineJoinBusy("join");   /* one join at a time */
                 else if (!gevrOnlineGameGet(r->id, &g)) mpwatchPlayBeep();
-                else if (g.canJoin && g.canWatch && g.otherCampaign < 0) onlineJoinAsOpen(&g, 0);
-                else if (g.canJoin) gevrOnlineJoinGame(r->id, 0);
                 else if (g.watchOnly && g.canWatch) gevrOnlineJoinGame(r->id, 1);   /* VR players only: watched */
+                else if (g.canWatch) onlineJoinAsOpen(&g, 0);   /* Play or Watch; Play dimmed in a full game */
+                else if (g.canJoin) gevrOnlineJoinGame(r->id, 0);
                 else mpwatchPlayBeep();
             }
             else if (r->id >= ROW_FAV)
@@ -1938,9 +1940,9 @@ static void onlineChoose(const OnlineRow *r)
 
                 if (gevrOnlineJoining()) onlineJoinBusy("join");
                 else if (!gevrOnlineLanGet(r->id - ROW_LANGAME, &g)) mpwatchPlayBeep();
-                else if (g.canJoin && g.canWatch && g.otherCampaign < 0) onlineJoinAsOpen(&g, 1);
-                else if (g.canJoin) gevrOnlineLanJoin(r->id - ROW_LANGAME, 0);
                 else if (g.watchOnly && g.canWatch) gevrOnlineLanJoin(r->id - ROW_LANGAME, 1);
+                else if (g.canWatch) onlineJoinAsOpen(&g, 1);
+                else if (g.canJoin) gevrOnlineLanJoin(r->id - ROW_LANGAME, 0);
                 else mpwatchPlayBeep();
             }
             else if (r->id == ROW_FACES_NONE || (r->id >= ROW_FACES_ITEM && r->id <= ROW_FACES_ITEM_LAST))
@@ -1962,8 +1964,7 @@ static void onlineChoose(const OnlineRow *r)
     }
 }
 
-/* the START tab: the sheet's own action (Host; Watch the game the cursor is on; Forget
- * the recent server it is on) */
+/* the START tab: the sheet's own action (Host, Play; Forget the recent server the cursor is on) */
 static void onlineStart(const OnlineRow *rows, s32 count, s32 cursor)
 {
     if (s_sheet == ONLINE_HOSTING || s_sheet == ONLINE_PLAYERS)
@@ -2018,36 +2019,6 @@ static void onlineStart(const OnlineRow *rows, s32 count, s32 cursor)
         s_hostedCoop = VrMpMode == NET_MODE_COOP;
         gevrOnlineHost();
         return;
-    }
-    if (gevrOnlineJoining() && cursor < count
-        && ((s_sheet == ONLINE_LIST && rows[cursor].id >= 0 && rows[cursor].id < ROW_QUICKPLAY)
-            || (s_sheet == ONLINE_LAN && rows[cursor].id >= ROW_LANGAME)))
-    {
-        onlineJoinBusy("watch");   /* one join at a time */
-        return;
-    }
-    if (s_sheet == ONLINE_LIST && cursor < count && rows[cursor].id >= 0 && rows[cursor].id < ROW_QUICKPLAY
-        && !gevrOnlineJoining())
-    {
-        GevrOnlineGame g;
-
-        if (gevrOnlineGameGet(rows[cursor].id, &g) && g.canWatch)
-        {
-            frontPanelChosenSound();
-            gevrOnlineJoinGame(rows[cursor].id, 1);
-            return;
-        }
-    }
-    if (s_sheet == ONLINE_LAN && cursor < count && rows[cursor].id >= ROW_LANGAME && !gevrOnlineJoining())
-    {
-        GevrOnlineGame g;
-
-        if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.canWatch)
-        {
-            frontPanelChosenSound();
-            gevrOnlineLanJoin(rows[cursor].id - ROW_LANGAME, 1);
-            return;
-        }
     }
     if (s_sheet == ONLINE_ADDRESS && cursor < count && rows[cursor].id >= ROW_RECENT)
     {
@@ -2607,11 +2578,12 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         if (gevrOnlineGameGet(rows[cursor].id, &g))
         {
             if (g.otherCampaign >= 0)
-                snprintf(info, sizeof(info), "%s", g.canSwitch ? "Another campaign's: A restarts into it and joins"
-                                                               : "Another campaign's: add its ROM in Options > Mods");
-            else if (g.watchOnly) snprintf(info, sizeof(info), "%s. %s", onlineWatchOnlyWhy(g.watchOnly), gevrHint("{A} or {START}: Watch"));
+                snprintf(info, sizeof(info), "%s", !g.canSwitch ? "Another campaign's: add its ROM in Options > Mods"
+                                                   : g.canWatch ? "Another campaign's: Play or Watch restarts into it"
+                                                                : "Another campaign's: A restarts into it and joins");
+            else if (g.watchOnly) snprintf(info, sizeof(info), "%s. %s", onlineWatchOnlyWhy(g.watchOnly), gevrHint("{A}: Watch"));
             else snprintf(info, sizeof(info), "%s%s%s%s%s  %s", g.weapons, g.weapons[0] ? ". " : "",
-                          g.dedicated ? "Server. " : "", g.note, g.note[0] ? "." : "", gevrHint("{A}: Play or watch  {START}: Watch"));
+                          g.dedicated ? "Server. " : "", g.note, g.note[0] ? "." : "", gevrHint("{A}: Play or watch"));
         }
     }
     if (cursor < count && rows[cursor].id == ROW_MORE) snprintf(info, sizeof(info), "%s", gevrHint("{A}: the next page."));
@@ -2632,10 +2604,10 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         GevrOnlineGame g;
 
         if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && g.watchOnly)
-            snprintf(info, sizeof(info), "%s. %s", onlineWatchOnlyWhy(g.watchOnly), gevrHint("{A} or {START}: Watch"));
+            snprintf(info, sizeof(info), "%s. %s", onlineWatchOnlyWhy(g.watchOnly), gevrHint("{A}: Watch"));
         else if (gevrOnlineLanGet(rows[cursor].id - ROW_LANGAME, &g) && (g.note[0] || g.weapons[0]))
             snprintf(info, sizeof(info), "%s%s%s%s  %s", g.weapons, g.weapons[0] && g.note[0] ? ". " : "",
-                     g.note[0] == ',' ? g.note + 2 : g.note, g.weapons[0] || g.note[0] ? "." : "", gevrHint("{A}: Play or watch  {START}: Watch"));
+                     g.note[0] == ',' ? g.note + 2 : g.note, g.weapons[0] || g.note[0] ? "." : "", gevrHint("{A}: Play or watch"));
     }
     if (s_sheet == ONLINE_PICK && cursor < count)
     {
@@ -2668,6 +2640,18 @@ Gfx *gevrOnlineFolderDraw(Gfx *DL)
         {
             snprintf(s_infoLogged, sizeof(s_infoLogged), "%s", info);
             vr_log("folder: info \"%s\"", info);
+        }
+    }
+    {
+        /* and the tab's word (test_mpfolder_restored 2d: Open Games has none) */
+        static s32 s_tabSheet = -1;
+        static const char *s_tabLogged;
+
+        if (s_tabSheet != s_sheet || s_tabLogged != start)
+        {
+            s_tabSheet = s_sheet;
+            s_tabLogged = start;
+            vr_log("folder: tab %s on page %d", start != NULL ? start : "none", (int)s_sheet);
         }
     }
     if (s_sheet == ONLINE_PHOTO)
