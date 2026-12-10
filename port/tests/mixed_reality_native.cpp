@@ -47,6 +47,9 @@ int gevrVrReady(void) { return s_vrReady; }
 static int s_houseRound = 0;
 int gevrHouseRoundLive(void) { return s_houseRound; }
 int gevrHouseLevelLoaded(void) { return s_houseRound; }
+/* net_core.c: this machine's player watches (a spectator) */
+static int s_localWatches = 0;
+extern "C" int gevrLocalWatches(void) { return s_localWatches; }
 /* the figures' house (step 7): none here, so no Bond plays in the room */
 void gevrHouseLevelFromPlay(const float play[3], float house[3]) { house[0] = play[0]; house[1] = play[1]; house[2] = play[2]; }
 int vr_headset_class(void) { return s_hmdClass; }
@@ -177,6 +180,11 @@ static void test_house_round() {
           "...a headset without passthrough draws it as it is, not a black void");
     check(vr_mr_house_holes() == 0, "...the house plain and opaque, nothing cut");
     s_passthrough = 1;
+    /* the headset's own player watching (owner, 2026-12-09: the Quest host watching its house):
+     * a spectator's Diorama as anywhere, the house drawn plain */
+    s_localWatches = 1;
+    check(vr_mr_house_round() == 0 && vr_mr_house_holes() == 0, "...a headset watching it: no house round over passthrough, nothing cut");
+    s_localWatches = 0;
     s_houseRound = 0;
     VrScreenPassthrough = 1;
 }
