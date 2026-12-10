@@ -221,8 +221,13 @@ spectator_native); glass and chrome in the Diorama reflect with the world, not t
 player's turn (the #30 truck fix's yaw, 0 in the Diorama; 52a4ff3f, test_diorama_glass);
 nobody left fighting a Horde wave loses the run with Retry Horde, and START WAVE waits for a
 player (owner's pick; e0303b90, test_horde_watch_now j, net_core_native). Horde, spectator
-and multiplayer tests pass. Headset check: the off hand in a house round, Facility glass in
-the Diorama.
+and multiplayer tests pass. Installed 22:20. Then the owner, solo VR: the off hand was off
+there too (the fit's GunOffZ moved the empty arm in every mode): now the empty hand's palm is
+on the grip everywhere, the bat's and the two-handed grab's off palm keep the old base so the
+saved holds stay (8b085e12, test_offhand_wrist; test_two_hand and test_watch_grip fixed, broken
+by c1172f6f). Not installed. test_hand_reload and test_frame_timing already failed at
+a6f07098 (fixture names missing), not this round. Headset check: the off hand in solo VR and
+a house round, Facility glass in the Diorama.
 Next: the owner's retest; headset check (windows from their own room, guards coming
 in by the front door; one guard took 35 s to walk round outside to a kitchen door).
 Open from the round before: an online round with the owner's PC joiner on this build
