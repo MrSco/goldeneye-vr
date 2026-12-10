@@ -101,6 +101,8 @@ int  gevrHouseLevelFloors(void);
 const GevrHouseTiles *gevrHouseLevelFloor(int floor);
 /* that floor's height (house metres) */
 float gevrHouseLevelFloorY(int floor);
+/* a house round's floors in world cm, lowest first (at most max): 0 outside one */
+int   gevrHouseRoundFloorsWorld(float *y, int max);
 /* triangle tri of floor's tiles in the loaded stan, or NULL */
 void *gevrHouseLevelTile(int floor, int tri);
 /* a tile out of a door of the house (a stub: a door out, a breach), the level's side, where

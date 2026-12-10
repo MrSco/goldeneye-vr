@@ -513,6 +513,21 @@ const GevrHouseTiles *gevrHouseLevelFloor(int floor)
 }
 const GevrHousePads *gevrHouseLevelPads(void) { return s_loaded ? &s_pads : NULL; }
 float gevrHouseLevelFloorY(int floor) { return s_loaded && floor >= 0 && floor < s_floorCount ? s_levels[floor] : 0.0f; }
+/* a house round's floors in world cm, lowest first: a spectator's Diorama knows them before anyone
+ * stands on them (gevr_spectator.c; owner 2026-12-09: the house "just says it's one floor, even
+ * though there's two floors") */
+int gevrHouseRoundFloorsWorld(float *y, int max)
+{
+    int f, n = 0;
+    if (!gevrHouseRoundLive()) return 0;
+    for (f = 0; f < s_floorCount && n < max; f++) {
+        const float h[3] = { 0.0f, s_levels[f], 0.0f };
+        float w[3];
+        gevrHouseToWorld(&s_place, h, w);
+        y[n++] = w[1];
+    }
+    return n;
+}
 
 void *gevrHouseLevelTile(int floor, int tri)
 {

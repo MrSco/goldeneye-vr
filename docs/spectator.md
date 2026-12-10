@@ -166,7 +166,10 @@ show a pad's binds in its own names too.
   next floor up, past the top the lowest (`gevrSpecFloorNext`); from a player followed,
   the arena at the floor over theirs. The HUD says which ("Floor 2 of 3"), and a player
   on a floor over the cut is named with a "^" (their body is cut away with the roofs).
-  Backing out at the arena (framed afresh) gives it the players' floor again.
+  Backing out at the arena (framed afresh) gives it the players' floor again. A house
+  round's floors are the scan's from the start (`gevr_house_level.c`
+  gevrHouseRoundFloorsWorld; owner, 2026-12-09: "it just says it's one floor, even though
+  there's two floors": nobody had been upstairs); `test_spectator_house_floors`.
 - **A player's eyes**: on a flat screen the spectator takes the watched player's
   view every frame (`netSpectatorTakeView`) and their gun in hand; no mouse look,
   no aim, no crosshair or radar of its own (`input.c` keeps only START).

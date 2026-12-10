@@ -55,6 +55,7 @@ extern s32 bossGetStageNum(void);
 extern int gevrNativePauseOpen(void);
 extern int gevrSpecPlayerPos(int slot, float eye[3], float *feetY, int *alive);   /* bondview2.c */
 extern int gevrSpecPlayerVitals(int slot, float *health, float *armour);          /* bondview2.c */
+extern int gevrHouseRoundFloorsWorld(float *y, int max);                          /* gevr_house_level.c */
 extern int gevrSpecLocalReady(void);                                                 /* bondview2.c */
 extern void gevrPausePlayerStats(int slot, int *points, int *kills, int *losses);    /* mpmenu.c */
 extern int gevrPauseMatchClock(char *text, unsigned size);                           /* mpmenu.c */
@@ -121,6 +122,7 @@ static u64 s_floorCandidateUs;
 #define SPEC_STOREY 150.0f    /* world units (cm): two floors closer than this are one */
 static float s_floors[SPEC_FLOORS];
 static int s_floorCount, s_floorsStage = -1;
+static int s_floorsHouse;   /* this stage's house floors noted (a house round) */
 static float s_standY[GEVR_MAX_PLAYERS];
 static u64 s_standUs[GEVR_MAX_PLAYERS];
 static int s_floorPicked;     /* the spectator chose the floor */
@@ -886,7 +888,16 @@ static void specNoteFloor(float y) {
 static void specTrackFloors(void) {
     const int stage = bossGetStageNum();
     const u64 now = sysGetMicroseconds();
-    if (stage != s_floorsStage) { s_floorsStage = stage; s_floorCount = 0; s_floorPicked = 0; }
+    if (stage != s_floorsStage) { s_floorsStage = stage; s_floorCount = 0; s_floorPicked = 0; s_floorsHouse = 0; }
+    /* a house round's floors are the scan's, known before anyone stands on them (owner,
+     * 2026-12-09: the PC spectator's Diorama of his two-floor house said one floor) */
+    if (!s_floorsHouse) {
+        float ys[SPEC_FLOORS];
+        const int n = gevrHouseRoundFloorsWorld(ys, SPEC_FLOORS);
+        for (int i = 0; i < n; i++) specNoteFloor(ys[i]);
+        s_floorsHouse = n > 0;
+        if (n > 0) sysLogPrintf(LOG_NOTE, "spectator: the house's %d floors, before anyone stands on them", n);
+    }
     for (int slot = 0; slot < GEVR_MAX_PLAYERS; slot++) {
         float eye[3], feetY;
         int alive;

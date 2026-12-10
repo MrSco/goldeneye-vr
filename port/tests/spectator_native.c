@@ -58,7 +58,16 @@ int gevrLocalWatches(void) { return s_permanent; }
 int netSpectatorHides(int slot) { (void)slot; return 0; }
 const char *gevrSlotOutText(void) { return NULL; }
 int gevrSpectating(void) { return 1; }
-s32 bossGetStageNum(void) { return 27; }
+static s32 s_stageNum = 27;
+s32 bossGetStageNum(void) { return s_stageNum; }
+/* a house round's floors (gevr_house_level.c), world cm */
+static int s_houseFloors;
+static float s_houseFloorY[4];
+int gevrHouseRoundFloorsWorld(float *y, int max) {
+    int n = 0;
+    for (; n < s_houseFloors && n < max; n++) y[n] = s_houseFloorY[n];
+    return n;
+}
 int gevrSpecLocalReady(void) { return 1; }
 int gevrNativePauseOpen(void) { return 0; }
 int gevrSpecPlayerPos(int slot, float eye[3], float *feetY, int *alive) {
@@ -400,6 +409,22 @@ int main(void) {
               "the floor key from the second: the third, not round to the first");
         gevrSpecBack();
         s_feet[1] = s_feet[2] = 300; s_pos[1][1] = s_pos[2][1] = 360;
+        for (int i = 0; i < 240; i++) frame();
+    }
+
+    /* 7d. a house round's floors are the scan's, before anyone stands on them (owner,
+     * 2026-12-09: the PC spectator's Diorama of his two-floor house said one floor) */
+    {
+        char t[32];
+        float keepPos[4][3], keepFeet[4];
+        memcpy(keepPos, s_pos, sizeof(s_pos)); memcpy(keepFeet, s_feet, sizeof(s_feet));
+        s_stageNum = 28;   /* another stage: its floors afresh */
+        s_houseFloors = 2; s_houseFloorY[0] = 0.0f; s_houseFloorY[1] = 280.0f;
+        for (int i = 0; i < 3; i++) { s_feet[i] = 0; s_pos[i][1] = 60; }
+        for (int i = 0; i < 240; i++) frame();
+        CHECK(gevrSpecFloorText(t, sizeof(t)) && !strcmp(t, "FLOOR 1 OF 2"), "a house round: both its floors, though all stand on the lower");
+        s_houseFloors = 0; s_stageNum = 27;
+        memcpy(s_pos, keepPos, sizeof(s_pos)); memcpy(s_feet, keepFeet, sizeof(s_feet));
         for (int i = 0; i < 240; i++) frame();
     }
 
