@@ -598,7 +598,7 @@ static void rowWatchStep(s32 dir) { s32 me = menuActingSlot(); (void)dir; netLob
  * "be able to quit and become a spectator, at any time, and be able to join at any time"): its rows
  * say NOW, not NEXT ROUND. The rows keep their own names inside (the pause's and the hooks' lookups). */
 static s32 gevrSwitchesNow(void) { return netHordeActive(); }
-/* one who went to watch while down plays again at the wave's end (net_core.c netHordeHeldOut) */
+/* one who went to watch in a wave plays again at the wave's end (net_core.c netHordeHeldOut) */
 extern int netHordeHeldOut(int slot);
 static const char *gevrRowName(const GevrMenuRow *r)
 {
@@ -2276,7 +2276,7 @@ static void gevrSetupInfo(s32 slot, char *b, s32 n, s32 narrow)
     else if (netPlayerIsPermanentSpectator(slot))
     {
         /* a watcher: whether they play the next round */
-        if (netHordeHeldOut(slot))   /* went to watch while down */
+        if (netHordeHeldOut(slot))   /* went to watch in a wave */
             snprintf(state, sizeof(state), "%s", narrow ? "WAVE'S END" : netSlotReady(slot) ? "YOU PLAY AGAIN AT THE WAVE'S END" : "WATCHING - YOU CAN PLAY AT THE WAVE'S END");
         else
         snprintf(state, sizeof(state), "%s", netSlotReady(slot) ? (narrow ? "PLAYING NEXT" : gevrSwitchesNow() ? "YOU PLAY IF THERE IS A PLACE" : "YOU PLAY THE NEXT ROUND IF THERE IS A PLACE")

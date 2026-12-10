@@ -20351,7 +20351,7 @@ static Gfx *gevrDrawSpectatorLabel(Gfx *gdl)
             extern int netGetLocalSlot(void);
             const char *out = gevrSlotOutText();   /* out of the round: why, not the menu's PLAY */
             /* Horde switches at once (net_core.c netHordeMaySwitch): its PLAY NOW; one that went to
-             * watch while down plays again at the wave's end (netHordeHeldOut) */
+             * watch in a wave plays again at the wave's end (netHordeHeldOut) */
             extern int netHordeActive(void);
             extern int netHordeHeldOut(int slot);
             const int held = netHordeHeldOut(netGetLocalSlot());

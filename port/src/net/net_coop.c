@@ -3455,7 +3455,8 @@ static void coopReceiveEvent(int slot, struct netbuf *b)
 #define COOP_REVIVED_HEALTH 0.5f
 
 static u64 s_revive_since_us[4];            /* per local player down: a teammate beside it since */
-static bool s_left_down[4];                 /* went to watch while down: back only at the wave's end */
+static bool s_left_down[4];                 /* went to watch in a wave, down or up: back only at its end */
+static bool s_fighting[4];                  /* last tick: a player in the run, not watching */
 static bool s_reviving_shown[4][4];         /* [local_slot][downed_slot]: said so */
 static bool s_all_down_ended;               /* the host: the mission failed for it */
 
@@ -3463,6 +3464,7 @@ static void coopReviveReset(void)
 {
     memset(s_downed, 0, sizeof(s_downed));
     memset(s_left_down, 0, sizeof(s_left_down));
+    memset(s_fighting, 0, sizeof(s_fighting));
     memset(s_reviving_shown, 0, sizeof(s_reviving_shown));
     for (int i = 0; i < 4; i++) {
         s_host_sees_me_down[i] = -1;
@@ -3543,6 +3545,7 @@ void netCoopSlotLeft(int slot)
     if (slot < 0 || slot >= 4) return;
     s_downed[slot] = false;
     s_left_down[slot] = false;
+    s_fighting[slot] = false;
     s_held_count[slot] = 0;
     s_host_sees_me_down[slot] = -1;
     s_revive_since_us[slot] = 0;
@@ -3615,10 +3618,19 @@ void netCoopReviveTick(void)
      * Not a way round a revive (owner, 2026-12-08: "We gotta be careful that you can't
      * exploit it by leaving as a spectator and then rejoining. If you're down"): one that
      * left down is back only once the wave is over (net_core.c netHordeHeldOut, the host's
-     * rule); with no wave on, the hold ends. A player who was up comes back at once.
+     * rule); with no wave on, the hold ends. Nor a way out of a tight spot (owner,
+     * 2026-12-09: a player still up came back at once, beside a teammate): one that went to
+     * watch up in a wave waits for its end too.
      */
-    if (!netHordeActive() || gevrHordeState()->phase != HORDE_WAVE) memset(s_left_down, 0, sizeof(s_left_down));
+    const bool wave = netHordeActive() && gevrHordeState()->phase == HORDE_WAVE;
+    if (!wave) memset(s_left_down, 0, sizeof(s_left_down));
     for (int i = 0; i < 4; i++) {
+        /* (a remote watcher is no occupied slot to the host: its flag alone, after a fight) */
+        if (wave && s_fighting[i] && netSlotIsSpectator(i) && !s_left_down[i]) {
+            s_left_down[i] = true;
+            COOP_LOG("slot %d watches mid-wave: it plays again at the wave's end", i);
+        }
+        s_fighting[i] = netSlotOccupied(i) && !netSlotIsSpectator(i);
         if (!s_downed[i] || !netSlotIsSpectator(i)) continue;
         s_downed[i] = false;
         s_left_down[i] = netHordeActive() && gevrHordeState()->phase == HORDE_WAVE;

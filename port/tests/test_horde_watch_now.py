@@ -1,5 +1,5 @@
-"""Horde: a player watches at once and plays again at once, mid-wave; one that was down when it
-went to watch plays again only at the wave's end (docs/spectator.md, net_core.c netHordeMaySwitch,
+"""Horde: a player watches at once, mid-wave too; one that went to watch in a wave, up or down,
+plays again only at the wave's end (docs/spectator.md, net_core.c netHordeMaySwitch,
 netHordeHeldOut): two hidden copies of the PC game.
 # gevr_run_tests: hosts on the game's port
 
@@ -14,11 +14,14 @@ too); copy B joins and plays. Once the wave's guards are in, B's Player tab rows
 hook: "watch", then "play"), first while up, then after fatal hits (the gevr_cheat.txt hook
 "hurt400") have it down. Checked:
 
-  a. up, B's WATCH NOW (the Player tab's row) makes it a spectator at once, mid-wave;
-  b. its PLAY NOW (the Player tab's row) brings it back at once, mid-wave, beside A;
+  a. at the setup break, B's WATCH NOW (the Player tab's row) makes it a spectator at once;
+  b. its PLAY NOW (the Player tab's row) brings it back at once, beside A;
   b2. the same two by the pause window's button beside Resume (owner 2026-12-09: a spectator saw
       no way to join in from the Match tab);
-  c. down, its WATCH NOW makes it a spectator at once too;
+  g. mid-wave, up, its WATCH NOW makes it a spectator at once, but its PLAY waits for the wave's
+     end (owner 2026-12-09: a player still up came back at once, beside a teammate);
+  h. A clears the wave (gevr_cheat.txt "kill999999"): B plays again at the break;
+  c. the next wave, down, its WATCH NOW makes it a spectator at once too;
   d. it is down no more, on both copies, and nobody is told it is BACK UP (no revive);
   e. its PLAY then waits for the wave's end (no free revive), the READY kept;
   f. the run goes on (not every player down) and both copies ran to the end.
@@ -124,22 +127,21 @@ def main():
             time.sleep(8)
             (host.folder / 'gevr_cheat.txt').write_bytes(b'invincible\n')
             time.sleep(1)
-            host.net('wave')
-            check('the wave sends guards', bool(wait(lambda: len(re.findall(SENT, host.log())) >= 3, 90, both)))
-            time.sleep(4)
+            watch_break = f'watches the run from now (slot {slot}, at a break)'
+            play_break = f'stops watching and plays the run from now (slot {slot}, at a break)'
             watch = f'watches the run from now (slot {slot}, mid-wave)'
             play = f'stops watching and plays the run from now (slot {slot}, mid-wave)'
-            # 1. up: WATCH NOW and PLAY NOW, each at once
+            # 1. at the setup break: WATCH NOW and PLAY NOW, each at once
             asked = time.time()
             player.net('watch')
-            watched = wait(lambda: host.has(watch), 20, both)
-            check("a. an up player's WATCH NOW makes it a spectator at once, mid-wave", bool(watched),
+            watched = wait(lambda: host.has(watch_break), 20, both)
+            check("a. WATCH NOW makes a player a spectator at once, at the break", bool(watched),
                   f'{time.time() - asked:.1f} s')
             check("a. by the Player tab's row", "nethook: watch next round (the Player tab's row)" in player.hooks())
             time.sleep(4)
             player.net('play')
-            back = wait(lambda: host.has(play), 20, both)
-            check('b. its PLAY NOW brings it back at once, mid-wave', bool(back))
+            back = wait(lambda: host.has(play_break), 20, both)
+            check('b. its PLAY NOW brings it back at once, at the break', bool(back))
             # its first READY was the lobby's, before the run
             # its watch made it unhurt and empty-handed: given back (net_player_sync.c netSpectatorFrame)
             check('b. hurt again, its guns back', bool(wait(lambda: player.has(f'spectator: slot {slot} plays again: hurt again'), 10, both)))
@@ -158,20 +160,44 @@ def main():
             button = '0 point 428 908\n500 point 432 912\n1000 click 80\n'
             script(player, button)
             check("b2. the footer's Watch now makes it a spectator at once",
-                  bool(wait(lambda: watch in host.log()[mark:], 20, both)))
+                  bool(wait(lambda: watch_break in host.log()[mark:], 20, both)))
             time.sleep(3)
             mark = len(host.log())
             if not window_open_now(player, 'footer_watching'):
                 open_pause(player, 'footer_reopen')
             script(player, button)
             check("b2. the footer's Play now brings it back at once",
-                  bool(wait(lambda: play in host.log()[mark:], 20, both)))
+                  bool(wait(lambda: play_break in host.log()[mark:], 20, both)))
             check('b2. by the button, not a hook', player.hooks().count('nethook: ') == hooked)
             time.sleep(2)
             if window_open_now(player, 'footer_played'):
                 script(player, '0 pad start 100\n')
             time.sleep(3)
-            # 2. down: WATCH NOW at once, but back only at the wave's end
+            # 2. mid-wave, up: WATCH NOW at once, but back only at the wave's end (owner 2026-12-09:
+            # a player still up came back at once, beside a teammate: a way out of a tight spot)
+            host.net('wave')
+            check('the wave sends guards', bool(wait(lambda: len(re.findall(SENT, host.log())) >= 3, 90, both)))
+            time.sleep(4)
+            player.net('watch')
+            check("g. an up player's WATCH NOW makes it a spectator at once, mid-wave",
+                  bool(wait(lambda: host.has(watch), 20, both)))
+            held = f"coop: slot {slot} watches mid-wave: it plays again at the wave's end"
+            check('g. held to the wave\'s end, on the joiner', bool(wait(lambda: player.has(held), 10, both)))
+            check('g. and on the host', bool(wait(lambda: host.has(held), 10, both)))
+            time.sleep(3)
+            player.net('play')
+            time.sleep(12)
+            check("g. its PLAY waits for the wave's end (no way out of a tight spot)", not host.has(play))
+            # 3. the host clears the wave: the held player plays again at the break
+            end = time.time() + 150
+            while time.time() < end and host.log().count(play_break) < 3:
+                (host.folder / 'gevr_cheat.txt').write_bytes(b'kill999999\n')
+                time.sleep(3)
+            check("h. it plays again once the wave is over", host.log().count(play_break) >= 3)
+            # 4. the next wave, down: WATCH NOW at once, down no more, back only at the wave's end
+            sent = len(re.findall(SENT, host.log()))
+            host.net('wave')
+            check('the next wave sends guards', bool(wait(lambda: len(re.findall(SENT, host.log())) >= sent + 3, 120, both)))
             time.sleep(4)
             down = f'coop: local slot {slot} is down'
             end = time.time() + 40
@@ -189,10 +215,9 @@ def main():
             time.sleep(3)
             player.net('play')
             time.sleep(12)
-            # b's and b2's returns, no third
-            check("e. its PLAY waits for the wave's end (no free revive)", host.log().count(play) == 2,
+            check("e. its PLAY waits for the wave's end (no free revive)", not host.has(play),
                   f'{host.log().count(play)} mid-wave returns')
-            check('e. its READY is kept', player.hooks().count("nethook: ready (play next round) (the Player tab's row)") >= 3)
+            check('e. its READY is kept', player.hooks().count("nethook: ready (play next round) (the Player tab's row)") >= 4)
             hlog, plog = host.log(), player.log()
             check('d. nobody told it is BACK UP (no revive)',
                   f'coop: slot {slot} up' not in hlog and f'coop: slot {slot} up' not in plog)
@@ -205,7 +230,7 @@ def main():
         print(f'run folder kept: {root}')
     else:
         shutil.rmtree(root, ignore_errors=True)
-    print('FAIL' if failed else "PASS: Horde's WATCH and PLAY at once mid-wave; a downed player's PLAY waits for the wave's end")
+    print('FAIL' if failed else "PASS: Horde's WATCH at once; a PLAY from a mid-wave watch waits for the wave's end, up or down")
     return 1 if failed else 0
 
 

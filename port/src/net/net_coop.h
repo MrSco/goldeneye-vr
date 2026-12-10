@@ -53,7 +53,7 @@ void gevrCoopGuardForget(struct ObjectRecord *obj);     /* gevr_forcepull.c: cau
 
 /* Revive: down, not dead, until a teammate stands beside you (net_coop.c) */
 int gevrCoopDowned(int player);             /* the player is down */
-int netCoopLeftDown(int slot);              /* went to watch while down: back at the wave's end */
+int netCoopLeftDown(int slot);              /* went to watch in a wave, down or up: back at its end */
 int gevrCoopLocalDowned(void);              /* this headset's player, as the current player, is down: no control */
 int gevrCoopGoDown(void);                   /* bondview2.c record_damage_kills: down instead of dead (TRUE) */
 void netCoopReviveTick(void);               /* netPoll: being revived; the host: everyone down fails the mission */

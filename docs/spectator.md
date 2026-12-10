@@ -58,26 +58,28 @@ a spectator, they should be able to quit and become a spectator, at any time, an
 join at any time. back in"). A run is one long round, so both switches are made during it,
 mid-wave too (`net_core.c` netHordeSwitchTick and netHordeMaySwitch; until 2026-12-08 they
 waited for the wave's end): a player's WATCH NOW watches at once, a watcher's PLAY NOW plays
-at once, placed beside a teammate as a joiner is. A player arriving mid-wave watches while its
+at once, placed beside a teammate as a joiner is, unless its watch began in this wave (below). A player arriving mid-wave watches while its
 stage loads (its load must not pause the waves), then plays. After a defeat, or while the host
 still loads the run, the switches wait for the retry. The rows say NOW in Horde (`mpmenu.c`
 gevrRowName; deathmatch's still say NEXT ROUND). Only Horde's four player places can play. The
 host's own seat plays its run (it runs the setup and the waves).
 
-A player who goes to watch while **down** is down no more (no BACK UP, no revive counted;
-`net_coop.c` netCoopReviveTick), and the run's "every player is down" counts only those
-fighting. It is not a way round a revive (owner, 2026-12-08: "We gotta be careful that you
-can't exploit it by leaving as a spectator and then rejoining. If you're down"): its PLAY waits
-for the wave's end (netHordeHeldOut, the host's rule; the row reads PLAY AT WAVE END), and it
-comes back on a revive's half health. Watching takes a live player's guns and makes it unhurt;
+A player who goes to watch **in a wave**, down or up, plays again only at the wave's end
+(netHordeHeldOut, worked out on every machine from the slot's own switch, `net_coop.c`
+netCoopReviveTick; the row reads PLAY AT WAVE END). It is not a way round a revive (owner,
+2026-12-08: "We gotta be careful that you can't exploit it by leaving as a spectator and then
+rejoining. If you're down"), nor a way out of a tight spot (owner, 2026-12-09: a player still
+up came back at once, beside a teammate). At a break both switches are made at once. One that
+went to watch **down** is down no more (no BACK UP, no revive counted), the run's "every player
+is down" counts only those fighting, and it comes back on a revive's half health. Watching takes a live player's guns and makes it unhurt;
 playing again in the same stage gives both back (`net_player_sync.c` netSpectatorFrame: until
 2026-12-08 a player back from watching stayed unhurt and empty-handed until the next load).
-Quitting the game outright while down is held the same way (owner, 2026-12-08: "if they leave
-the game entirely and then rejoin the match, it will make them wait until the next wave,
-right?"): the host notes a player dropped while down mid-wave by name and address
+Quitting the game outright mid-wave is held the same way, down or up (owner, 2026-12-08: "if
+they leave the game entirely and then rejoin the match, it will make them wait until the next
+wave, right?"; up too since 2026-12-09): the host notes a player dropped mid-wave by name and address
 (`net_core.c` netHordeNoteLeftDown, read before the peer is detached), and an arrival matching
 either watches until the wave's end (netHordeRejoinHeld). The list empties at every break.
-`test_house_net_start` plays it in a house round; `test_horde_watch_now` mid-wave, up and down;
+`test_house_net_start` plays it in a house round; `test_horde_watch_now` at a break, then mid-wave up and down;
 `test_horde_rejoin_down` quits a downed joiner's game and joins it again mid-wave.
 
 **The host watching** (#396, owner 2026-12-03: "host on device x, enter spectator mode,
@@ -244,8 +246,9 @@ show a pad's binds in its own names too.
   `test_core_player_watches`: a player's WATCH NEXT ROUND makes a spectator at the
   latch, the place kept, and a READY plays again; the host's seat too (#396); never a split
   screen's, a bot's, co-op or Horde's host seat, or against the host's Allow spectators;
-  `test_core_horde_switch_now`: Horde's at once, mid-wave, a downed player's PLAY at the wave's end,
-  and one that dropped out while down held on its return (same name or same address).
+  `test_core_horde_switch_now`: Horde's at once, mid-wave, a PLAY from a mid-wave watch at the
+  wave's end, and one that dropped out mid-wave, down or up, held on its return (same name or
+  same address).
 - `port/tests/test_mixed_reality.py`: a spectator's Diorama on any screen (the
   virtual head looks at the table from above, nearer is nearer, pan_to, back off).
 - `port/tests/test_mp_options_rows.py`: the Multiplayer Options folder's Watch Next

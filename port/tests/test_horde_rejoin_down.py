@@ -13,7 +13,7 @@ plays. Once the wave's guards are in, B takes fatal hits (the gevr_cheat.txt hoo
 it is down, then its game is killed. B starts again and joins again. Checked:
 
   a. B is down mid-wave;
-  b. the host notes it left the run while down;
+  b. the host notes it left the run mid-wave;
   c. B is back in the match, its stage loaded;
   d. it does not play mid-wave (watches, held for the wave's end);
   e. the run goes on and both copies ran to the end.
@@ -88,8 +88,8 @@ def main():
             check('a. the joiner is down mid-wave', player.has(down))
             time.sleep(2)
             player.stop()   # the game quit outright, down
-            noted = wait(lambda: host.has('left the run while down'), 40, [host])
-            check("b. the host notes it left the run while down, back only at the wave's end", bool(noted))
+            noted = wait(lambda: host.has('left the run mid-wave'), 40, [host])
+            check("b. the host notes it left the run mid-wave, back only at the wave's end", bool(noted))
             mark = len(host.log())
             for name in ('gevr.log', 'vr_debug.txt', 'out.txt'):
                 (player.folder / name).unlink(missing_ok=True)

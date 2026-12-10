@@ -3436,17 +3436,20 @@ EXPORT int test_core_horde_switch_now(void) {
     fixture_horde.phase = HORDE_WAVE;   /* mid-wave */
     coop_joins = 0;
     CHECK(netHordeActive() && netHordeMaySwitch());
-    /* 1. a player's WATCH (one down, or not): a spectator at once, the place theirs */
+    /* 1. a player's WATCH (one down, or not): a spectator at once, the place theirs, mid-wave too */
     CHECK(netSlotMayWatch(1));
     netSetSlotWatch(1, 1);
     netHordeSwitchTick();
     CHECK(netSlotIsPermanentSpectator(1) && !netSlotWantsToWatch(1) && s_lobby_state.slots[1].connected);
     CHECK(netMpPlayerCount(1) == 2);
-    /* 2. their READY: back in at once, beside a teammate (net_coop.c netCoopPlayerJoined) */
+    /* 2. their READY at a break: back in at once, beside a teammate (net_coop.c
+     * netCoopPlayerJoined); one from a watch begun mid-wave waits for its end (6.) */
+    fixture_horde.phase = HORDE_INTERMISSION;
     s_lobby_state.slots[1].ready = 1;
     netHordeSwitchTick();
     CHECK(!netSlotIsSpectator(1) && coop_joins == 1 && netMpPlayerCount(1) == 3);
     /* 3. an arrival mid-wave watches while its stage loads (the waves run on), then plays */
+    fixture_horde.phase = HORDE_WAVE;
     s_lobby_state.slots[2].spectator = NET_SPECTATOR_LATE_JOIN; s_lobby_state.slots[2].loaded = 0;
     netHordeSwitchTick();
     CHECK(netSlotIsSpectator(2) && netHordeRunning());
@@ -3469,8 +3472,9 @@ EXPORT int test_core_horde_switch_now(void) {
     netHordeSwitchTick();
     CHECK(!netSlotIsSpectator(0) && !netSlotWantsToWatch(0));
     /* 6. not a way round a revive (owner, 2026-12-08: "you can't exploit it by leaving as a
-     * spectator and then rejoining. If you're down"): one that left down plays again only at
-     * the wave's end, its READY kept; one that left up came back at once (2.) */
+     * spectator and then rejoining. If you're down"), nor a way out of a tight spot (owner,
+     * 2026-12-09): one that went to watch in a wave, down or up (net_coop.c netCoopLeftDown),
+     * plays again only at the wave's end, its READY kept */
     fixture_left_down[1] = 1;
     s_lobby_state.slots[1].ready = 1;
     CHECK(netHordeHeldOut(1));
@@ -3514,14 +3518,23 @@ EXPORT int test_core_horde_switch_now(void) {
     fixture_horde.phase = HORDE_INTERMISSION;   /* the wave is over */
     netHordeSwitchTick();
     CHECK(!netSlotIsSpectator(2) && s_horde_left_down_count == 0);
-    /* one that dropped out up: back once loaded, mid-wave */
+    /* one that dropped out up is held as well (owner, 2026-12-09: "quitting the game mid-wave
+     * and rejoining gets the same wait"); one that watched all wave long is no one to hold */
     fixture_horde.phase = HORDE_WAVE;
     netHostDropSlot(2, NULL);
-    CHECK(s_horde_left_down_count == 0);
+    CHECK(s_horde_left_down_count == 1);
     s_lobby_state.slots[2].connected = 1; s_lobby_state.slots[2].loaded = 1;
     s_lobby_state.slots[2].spectator = NET_SPECTATOR_LATE_JOIN;
+    snprintf(s_lobby_state.slots[2].name, sizeof(s_lobby_state.slots[2].name), "Natalya");
     netHordeSwitchTick();
-    CHECK(!netSlotIsSpectator(2));
+    CHECK(netSlotIsSpectator(2));
+    fixture_horde.phase = HORDE_INTERMISSION;
+    netHordeSwitchTick();
+    CHECK(!netSlotIsSpectator(2) && s_horde_left_down_count == 0);
+    fixture_horde.phase = HORDE_WAVE;
+    s_lobby_state.slots[2].spectator = NET_SPECTATOR_PERMANENT;
+    netHostDropSlot(2, NULL);
+    CHECK(s_horde_left_down_count == 0);
     fixture_horde = (HordeState){0};
     s_state = NET_STATE_HOSTING_LOBBY;
     return 0;
