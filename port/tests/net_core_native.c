@@ -3801,6 +3801,26 @@ __declspec(dllexport) int test_core_permanent_spectator(void) {
     netHostLost(&hostPeer);
     CHECK(s_state == NET_STATE_OFFLINE && !s_takeover_pending);
 
+    /* Host migration elects a native player over a lower browser tab (release review 6): the
+     * internet lobby keeps its creator's transport, and a native rejoiner would offer juice to a
+     * browser host. A browser only when no native player is left (app.js resumes the lobby). */
+    fixture(0);
+    s_state = NET_STATE_INGAME; s_max_players = 4; s_host_slot = 0; s_server_peer = &hostPeer;
+    s_local_slot = 3;
+    for (int k = 0; k < 4; k++) { s_lobby_state.slots[k].connected = 1; s_lobby_state.slots[k].owner_slot = (uint8_t)k; s_lobby_state.slots[k].spectator = NET_SPECTATOR_NONE; }
+    s_client_platform[1] = NET_PLATFORM_WEB; s_client_platform[2] = NET_PLATFORM_PC;
+    netHostLost(&hostPeer);
+    CHECK(s_host_slot == 2 && s_rejoining && !s_takeover_pending);   /* the PC in slot 2, not the browser in slot 1 */
+    fixture(0);
+    s_state = NET_STATE_INGAME; s_max_players = 4; s_host_slot = 0; s_server_peer = &hostPeer;
+    s_local_slot = 3;
+    for (int k = 0; k < 4; k++) { s_lobby_state.slots[k].connected = 1; s_lobby_state.slots[k].owner_slot = (uint8_t)k; s_lobby_state.slots[k].spectator = NET_SPECTATOR_NONE; }
+    s_lobby_state.slots[3].spectator = NET_SPECTATOR_PERMANENT;   /* this machine only watches */
+    s_client_platform[1] = NET_PLATFORM_WEB; s_client_platform[2] = NET_PLATFORM_WEB;
+    netHostLost(&hostPeer);
+    CHECK(s_host_slot == 1 && s_rejoining);   /* browsers alone: the lowest of them */
+    s_client_platform[1] = s_client_platform[2] = NET_PLATFORM_UNKNOWN;
+
     /* 6. Refusal text when host disables spectators (NET_DISCONNECT_NO_SPECTATORS). */
     s_state = NET_STATE_CONNECTING; s_local_slot = -1; s_server_peer = &hostPeer;
     CHECK(netClientContentRefused(&hostPeer, NET_DISCONNECT_NO_SPECTATORS));

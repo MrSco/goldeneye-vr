@@ -8322,15 +8322,24 @@ static void netHostLost(ENetPeer *peer) {
             netClearVotes(i);
         }
     }
-    for (int i = 0; i < s_max_players; i++) {
-        if (i == old) continue;
-        if (netSlotIsPermanentSpectator(i)) continue;
-        bool is_primary = (i == s_local_slot) ||
-            (s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot &&
-             (s_lobby_state.slots[i].owner_slot == (uint8_t)i || s_lobby_state.slots[i].owner_slot == 0xFF));
-        if (is_primary) {
-            elected = i;
-            break;
+    /* A browser tab answers WebRTC alone, and the internet lobby keeps the transport its
+     * creator registered ("both" for a native host, net_ice.cpp): a native player rejoining
+     * through it would offer juice to a browser host and never connect. So the lowest native
+     * player takes the match over, and a browser only when none is left (every rejoiner a
+     * browser then; app.js resumes the lobby). Every machine elects the same one: each has the
+     * host's platform table (NET_MSG_PLATFORMS). Release review 6. */
+    for (int pass = 0; pass < 2 && elected < 0; pass++) {
+        for (int i = 0; i < s_max_players; i++) {
+            if (i == old) continue;
+            if (netSlotIsPermanentSpectator(i)) continue;
+            if (pass == 0 && netGetSlotPlatform(i) == NET_PLATFORM_WEB) continue;
+            bool is_primary = (i == s_local_slot) ||
+                (s_lobby_state.slots[i].connected && !s_lobby_state.slots[i].is_bot &&
+                 (s_lobby_state.slots[i].owner_slot == (uint8_t)i || s_lobby_state.slots[i].owner_slot == 0xFF));
+            if (is_primary) {
+                elected = i;
+                break;
+            }
         }
     }
     if (elected < 0) {
