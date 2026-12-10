@@ -475,8 +475,8 @@ pause window's Match tab, the ON/OFF value makes it a toggle by itself.
   what the PC player would see").
 - The off hand's watch arm sits on the real hand over passthrough: its palm on the
   controller's grip, as the Diorama's arm. In VR it moves with the gun's fit (GunOffZ),
-  where the real hand is not seen; the owner's -12.35 cm put its wrist at his trigger
-  finger in his house (2026-12-09). `bondview2.c` gevrOffWristBackCm, every off-hand
+  where the real hand is not seen; the owner's -12.35 cm put its wrist at the trigger
+  finger in the owner's house (2026-12-09). `bondview2.c` gevrOffWristBackCm, every off-hand
   site (the arm, the watch raised, the bat's and a two-handed gun's off palm);
   `test_offhand_wrist`.
 

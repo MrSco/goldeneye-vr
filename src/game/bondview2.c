@@ -3814,7 +3814,7 @@ static s32 s_gevrWatchPalmKnown;
  * the arm moves with the gun's fit (GunOffZ), as it always has: the real hand is not seen
  * there. In a house round over passthrough it is: the arm's palm on the grip, as the
  * Diorama's arm has it (owner, 2026-12-09: "my hand model isn't lined up properly... the
- * wrist is where my trigger finger is, and it should be where my hand is"; his fit's
+ * wrist is where my trigger finger is, and it should be where my hand is"; the owner's fit's
  * GunOffZ -12.35 cm had the wrist 6 cm ahead of the grip). Every place the off hand's
  * arm, palm or watch is worked out takes it, so the watch raised is the one drawn.
  */

@@ -4,7 +4,7 @@ Issue #30 keyed a stereo view's glass and chrome reflections (GoldenEye's sphere
 LookAt axes) to the body's facing, so they change as the eye moves, not as the head turns.
 The Diorama has no body: the camera is the head over the table, and the player's facing
 turns with whoever a spectator rides along with (or with Bond's stick in solo's). Owner
-2026-12-09, a headset spectator's Diorama of his house in Facility: "the glass on Facility
+2026-12-09, a headset spectator's Diorama of the owner's house in Facility: "the glass on Facility
 was doing the same stuff that it was doing on Dam, in the guard towers... and on the truck".
 
 Checked natively, the helper: the body's yaw in play, the world's (0) in the Diorama however

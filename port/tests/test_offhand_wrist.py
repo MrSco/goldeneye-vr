@@ -1,8 +1,8 @@
 """The off hand's wrist on the controller (bondview2.c gevrOffWristBackCm).
 
-Owner 2026-12-09, Horde in his house over passthrough: "my hand model isn't lined up properly...
+Owner 2026-12-09, Horde in the owner's house over passthrough: "my hand model isn't lined up properly...
 the wrist is where my trigger finger is, and it should be where my hand is". The off hand's watch
-arm moved with the gun's fit (GunOffZ; his -12.35 cm put the wrist 6 cm ahead of the grip), which
+arm moved with the gun's fit (GunOffZ; the owner's -12.35 cm put the wrist 6 cm ahead of the grip), which
 in VR, where the real hand is not seen, felt right. Over passthrough the real hand shows, and the
 arm's palm goes on the grip, as the Diorama's arm has it.
 

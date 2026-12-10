@@ -414,7 +414,7 @@ int main(void) {
     }
 
     /* 7d. a house round's floors are the scan's, before anyone stands on them (owner,
-     * 2026-12-09: the PC spectator's Diorama of his two-floor house said one floor) */
+     * 2026-12-09: the PC spectator's Diorama of the owner's two-floor house said one floor) */
     {
         char t[32];
         float keepPos[4][3], keepFeet[4];

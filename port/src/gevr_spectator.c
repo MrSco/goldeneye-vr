@@ -895,7 +895,7 @@ static void specTrackFloors(void) {
     const u64 now = sysGetMicroseconds();
     if (stage != s_floorsStage) { s_floorsStage = stage; s_floorCount = 0; s_floorPicked = 0; s_floorsHouse = 0; }
     /* a house round's floors are the scan's, known before anyone stands on them (owner,
-     * 2026-12-09: the PC spectator's Diorama of his two-floor house said one floor) */
+     * 2026-12-09: the PC spectator's Diorama of the owner's two-floor house said one floor) */
     if (!s_floorsHouse) {
         float ys[SPEC_FLOORS];
         const int n = gevrHouseRoundFloorsWorld(ys, SPEC_FLOORS);
