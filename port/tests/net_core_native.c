@@ -2278,6 +2278,25 @@ EXPORT int test_core_practice_watch(void) {
         for (int i=0;i<64 && seen<netScenarioCount()+2;i++) { CHECK(netPracticeStep(CFG_SCENARIO,dir));seen++;if(VrMpScenario==0&&!netPracticeWatching())break; }
         CHECK(seen==netScenarioCount()+2);
     }
+    /* the Watch shares PracticeCheats with the Cheats page: a cheat toggled, and the pause window's
+     * rules in a watched match, keep it (release review 10: both cleared it, back to playing) */
+    VrMpScenario=0;VrPracticeCheats=NET_PRACTICE_WATCH;CHECK(netPracticeWatching());
+    netPracticeToggleCheat(NET_FUN_DK);CHECK(netPracticeWatching() && netPracticeCheat(NET_FUN_DK));
+    netPracticeToggleCheat(NET_PRACTICE_TURBO);CHECK(netPracticeWatching() && netPracticeCheat(NET_PRACTICE_TURBO));
+    netPracticeToggleCheat(NET_PRACTICE_WATCH);CHECK(netPracticeWatching());   /* not a cheat: the Scenario row's */
+    netPracticeToggleCheat(NET_FUN_DK);CHECK(netPracticeWatching() && !netPracticeCheat(NET_FUN_DK));
+    {
+        const int maxp=VrMpMaxPlayers,botMode=VrMpBotMode,botCount=VrMpBotCount,lobby=VrMpLobby,warmup=VrMpWarmup,fun=VrMpFunFlags;
+        s_practice=true;NetMatchConfig c=netPracticeConfig();
+        for(int i=1;i<GEVR_MAX_PLAYERS;i++)memset(&s_lobby_state.slots[i],0,sizeof(s_lobby_state.slots[i]));
+        netLobbySetConfig(&c);
+        gevrNetConfigSet(CFG_FUN_FLAGS,NET_FUN_PAINTBALL);
+        CHECK(VrPracticeCheats==(NET_PRACTICE_WATCH|NET_PRACTICE_TURBO|NET_FUN_PAINTBALL) && netPracticeWatching());
+        gevrNetConfigSet(CFG_GAME_LENGTH,(gevrNetConfigGet(CFG_GAME_LENGTH)+1)%4);
+        CHECK(netPracticeWatching() && !strcmp(netPracticeScenarioName(),"Watch Bots"));
+        s_practice=false;
+        VrMpMaxPlayers=maxp;VrMpBotMode=botMode;VrMpBotCount=botCount;VrMpLobby=lobby;VrMpWarmup=warmup;VrMpFunFlags=fun;
+    }
     VrMpMode=mode;VrMpScenario=scenario;VrMpWeaponSet=weapons;VrMpLength=length;VrMpStage=stage;VrPracticeCheats=cheats;
     return 0;
 }

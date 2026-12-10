@@ -1570,14 +1570,15 @@ const char *netPracticeScenarioName(void) {
     return netScenarioName(scenario);
 }
 
-/* The Cheats page's toggles (gevr_online.c): one of NET_PRACTICE_CHEATS, saved by the caller */
+/* The Cheats page's toggles (gevr_online.c): one of NET_PRACTICE_CHEATS, saved by the caller;
+ * the Scenario row's Watch (NET_PRACTICE_WATCH) shares the setting and stays */
 int netPracticeCheat(int bit) {
     extern int VrPracticeCheats;
     return (VrPracticeCheats & bit) != 0;
 }
 void netPracticeToggleCheat(int bit) {
     extern int VrPracticeCheats;
-    VrPracticeCheats = (VrPracticeCheats ^ bit) & NET_PRACTICE_CHEATS;
+    VrPracticeCheats = (VrPracticeCheats ^ (bit & NET_PRACTICE_CHEATS)) & NET_PRACTICE_SAVED;
 }
 
 /* The bots a Practice config plays with: a team scenario's size caps them */
@@ -5552,9 +5553,10 @@ void gevrNetConfigSet(int field, int value) {
     VrMpMovementSpeed=c.movement_speed;
     if (c.mode == NET_MODE_COOP) VrCoopFastReinforcements = (c.fun_flags & NET_COOP_FAST_REINFORCEMENTS) != 0;
     if (s_practice) {
-        /* the pause window's DK Mode, Paintball, No radar: Practice's Cheats, not the Host page's rules */
+        /* the pause window's DK Mode, Paintball, No radar: Practice's Cheats, not the Host page's
+         * rules; its Turbo mode and the Scenario row's Watch stay */
         extern int VrPracticeCheats;
-        VrPracticeCheats = (VrPracticeCheats & NET_PRACTICE_TURBO) | (c.fun_flags & NET_PRACTICE_FUN);
+        VrPracticeCheats = (VrPracticeCheats & NET_PRACTICE_SAVED & ~NET_PRACTICE_FUN) | (c.fun_flags & NET_PRACTICE_FUN);
         VrMpFunFlags = old_fun_flags;
     }
     for (int k=0;k<4;k++) VrMpCustom[k]=c.custom_set[k];
