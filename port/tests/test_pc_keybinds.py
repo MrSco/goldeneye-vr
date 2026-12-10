@@ -14,7 +14,7 @@ for name in ('port/vr/vr_menus.cpp', 'port/vr/vr_pause_menu.cpp'):
         assert f'gevrKeybindFrameEnd(gevrKeybindLive(), {state})' in text, f'{name}: {state} has no gevrKeybindFrameEnd'
 pause = (root / 'port/vr/vr_pause_menu.cpp').read_text(encoding='utf-8')
 render = pause[pause.index('extern "C" void gevrNativePauseRender(void)'):]
-closed = render[:render.index('wasOpen=false;return;')]
+closed = render[:render.index('if(!open)return;')]   # the close path (53531afe split it from wasOpen=false)
 drawn = render[:render.index('ImGui::Render();')]
 assert 'gevrOptionsKeybindFrameEnd();' in closed, 'the panel closed: Options\' capture ends'
 assert drawn.count('gevrOptionsKeybindFrameEnd();') == 2, 'each panel frame ends Options\' capture without its page'
