@@ -1632,3 +1632,7 @@ Every headset runs the swaps at load, so in co-op the choices come from
    script budget; the Quest 2 must hold 90 fps.
 8. **Mod browser** (after v1): the community index and the Mods page's
    "Community mods" list.
+9. **ROM hack packs** (after v1): a pack of kind `"rom"` carries a ROM
+   hack's patch (never a ROM) with its derived layout and detected patches,
+   so a GoldenEye hack plays without code of its own in the game. Spec,
+   audit tool and first measurements: [rom-hack-converter.md](rom-hack-converter.md).
