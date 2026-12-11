@@ -2338,6 +2338,14 @@ static const char *gevrLobbyPhaseName(int players)
     return netGetPhase() == NET_PHASE_IN_PROGRESS && players > 1 ? "in_progress" : "warmup";
 }
 
+/* Host migration resumes the lobby with 1 live player until the others reconnect;
+ * pass 1 to gevrLobbyPhaseName because the lobby service refuses in_progress with < 2. */
+static std::string gevrLobbyResumeCommand(void)
+{
+    return std::string("resume|") + netGetLobbyCode() + "|" + netGetLobbyToken() + "|" +
+        std::to_string(netGetMaxPlayers()) + "|" + gevrLobbyPhaseName(1) + "|1|" + gevrLobbyName();
+}
+
 static void gevrMpLaunch(bool &startMatch)
 {
     const int players = netGetHumanPlayerCount();   // the lobby service counts the people
@@ -3098,8 +3106,7 @@ extern "C" void gevrLobbyGameTick(void)
         if (internet) netIceStartHost();
         if (netHostTakeOver(0)) {
             if (internet) {
-                gevrJavaCommand("lobbyCommand", (std::string("resume|") + netGetLobbyCode() + "|" + netGetLobbyToken() + "|" +
-                    std::to_string(netGetMaxPlayers()) + "|" + gevrLobbyPhaseName(2) + "|1|" + gevrLobbyName()).c_str());
+                gevrJavaCommand("lobbyCommand", gevrLobbyResumeCommand().c_str());
             }
             netDiscoveryInit();
             netDiscoveryStartBroadcasting(netGetGameName());

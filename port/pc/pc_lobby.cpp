@@ -212,6 +212,11 @@ private:
     }
 
     static bool validTransport(const std::string &t) { return t == "juice" || t == "webrtc" || t == "both"; }
+    /* The lobby service refuses "in_progress" with fewer than 2 players (HTTP 400). */
+    static std::string effectivePhase(const std::string &phase, int players)
+    {
+        return phase == "in_progress" && players < 2 ? "warmup" : phase;
+    }
 
     // What a game's host speaks (GET /v1/lobbies/:code): "webrtc" for a browser host,
     // "both" or "juice" for a native one. An older service or a failed look-up: juice,
@@ -512,7 +517,7 @@ private:
                 }
                 if (nowMs() >= nextHeartbeat_) {
                     std::string state = "{\"players\":" + std::to_string(players_) + ",\"open\":" + (open_ ? "true" : "false")
-                        + ",\"phase\":" + q(phase_) + ",\"maxPlayers\":" + std::to_string(maxPlayers_);
+                        + ",\"phase\":" + q(effectivePhase(phase_, players_)) + ",\"maxPlayers\":" + std::to_string(maxPlayers_);
                     if (vrOnly_ >= 0) state += std::string(",\"vrOnly\":") + (vrOnly_ ? "true" : "false");
                     if (flatPlayers_ >= 0) state += ",\"flatPlayers\":" + std::to_string(std::min(flatPlayers_, players_));
                     if (handOnly_ >= 0) state += std::string(",\"handReloadOnly\":") + (handOnly_ ? "true" : "false");

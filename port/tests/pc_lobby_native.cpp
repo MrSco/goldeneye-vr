@@ -31,6 +31,12 @@ std::string fakeHttp(const char *method, const std::string &url, const std::stri
     // a game looked up by code before a join: ABCDEFGH is a browser's, BCDEFGHJ an older service's
     if (m == "GET" && url.find("/ABCDEFGH?version=") != std::string::npos) return R"({"code":"ABCDEFGH","transport":"webrtc"})";
     if (m == "GET" && url.find("/BCDEFGHJ?version=") != std::string::npos) return R"({"code":"BCDEFGHJ"})";
+    if (m == "PUT") {
+        jspan obj;
+        if (body && jsonParse(*body, &obj) && jsonGetStr(obj, "phase") == "in_progress" && jsonGetInt(obj, "players", 0) < 2)
+            throw HttpError{400, "An active match needs two players"};
+        return R"({"ok":true})";
+    }
     if (m == "GET")
         return R"({"lobbies":[{"code":"ABCDEFGH","name":"A","stage":1,"weapons":2,"players":2,"maxPlayers":4,"phase":"warmup","flatPlayers":1,"vrOnly":false,"campaign":1,"dedicated":true,"handReloadOnly":true,"buttonPlayers":0,"allowSpectators":false,"scenario":13},)"
                R"({"code":"BCDEFGHJ","name":"B","stage":1,"weapons":2,"players":1,"maxPlayers":4,"vrOnly":true}]})";
@@ -203,6 +209,26 @@ int main()
         CHECK(listed.size() == 4);
         CHECK(listed.size() == 4 && listed[1] == "LOBBY|ABCDEFGH|A|1|2|2|4|warmup|1|0|1|1|1|0|0|13");   // Goldfinger 64's co-op on a dedicated server, hand reload only, no watchers, CTF
         CHECK(listed.size() == 4 && listed[2] == "LOBBY|BCDEFGHJ|B|1|2|1|4|waiting|-1|1|0|0|0|-1|-1|-1");  // an older Worker's row: player-hosted, watchers and scenario not said
+        // Host migration mid-match: resume with in_progress and 1 player must heartbeat as warmup
+        // (the lobby service refuses in_progress with fewer than 2 players), then flip back at 2+.
+        while (!c.event().empty()) {}
+        clearCalls();
+        c.command("resume|MIGR4TE1|owner-tok|4|in_progress|1|Bond");
+        beat = waitCall([](const Call &x) { return x.method == "PUT" && x.url == base() + "/MIGR4TE1"; });
+        CHECK(beat.body.find("\"phase\":\"warmup\"") != std::string::npos);
+        CHECK(beat.body.find("\"players\":1") != std::string::npos);
+        CHECK(c.event() == "CREATED|MIGR4TE1|owner-tok");
+        CHECK(c.event().empty());   // no ERROR from a 400 rejection
+        clearCalls();
+        c.command("refresh|2|1|4");
+        beat = waitCall([](const Call &x) { return x.method == "PUT" && x.url == base() + "/MIGR4TE1"; });
+        CHECK(beat.body.find("\"phase\":\"in_progress\"") != std::string::npos);
+        CHECK(beat.body.find("\"players\":2") != std::string::npos);
+        clearCalls();
+        c.command("refresh|1|1|4");
+        beat = waitCall([](const Call &x) { return x.method == "PUT" && x.url == base() + "/MIGR4TE1"; });
+        CHECK(beat.body.find("\"phase\":\"warmup\"") != std::string::npos);
+        CHECK(beat.body.find("\"players\":1") != std::string::npos);
         c.stopAndWait(1000);
     }
 

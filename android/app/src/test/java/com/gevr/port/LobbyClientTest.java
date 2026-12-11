@@ -103,6 +103,31 @@ public class LobbyClientTest {
         assertFalse(new JSONObject(requests.get(2).body.toString("UTF-8")).has("name"));
     }
 
+    @Test public void resumeInProgressAloneHeartbeatsAsWarmup() throws Exception {
+        command("resume|ABCDEFGH|owner-token|4|in_progress|1|B's game");
+        assertEquals("CREATED|ABCDEFGH|owner-token", client.event());
+        poll();
+        JSONObject first = new JSONObject(requests.get(0).body.toString("UTF-8"));
+        assertEquals("warmup", first.getString("phase"));
+        assertEquals(1, first.getInt("players"));
+        requests.clear();
+        command("refresh|2|1|4");
+        poll();
+        JSONObject two = new JSONObject(requests.get(0).body.toString("UTF-8"));
+        assertEquals("in_progress", two.getString("phase"));
+        assertEquals(2, two.getInt("players"));
+        requests.clear();
+        command("refresh|1|1|4");
+        poll();
+        JSONObject alone = new JSONObject(requests.get(0).body.toString("UTF-8"));
+        assertEquals("warmup", alone.getString("phase"));
+        assertEquals(1, alone.getInt("players"));
+        requests.clear();
+        command("phase|in_progress|1");
+        poll();
+        assertEquals("warmup", new JSONObject(requests.get(0).body.toString("UTF-8")).getString("phase"));
+    }
+
     @Test public void staleKeepalivePausesAllHostRequestsAndUnchangedRefreshResumes() throws Exception {
         resume();
         set("lastKeepalive", -60_001L);  // mocked Android elapsedRealtime is zero

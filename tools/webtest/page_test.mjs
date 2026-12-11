@@ -250,7 +250,7 @@ try {
       + statePuts.filter((m) => !/transport: 'webrtc'/.test(m[1])).length + ' without');
   }
   {
-    const seen = [];   // [method, path, authorization, body]
+    const seen = [];   // [method, path, authorization, body, status]
     const fake = createHttpServer((req, res) => {
       const path = req.url.split('?')[0];
       let body = '';
@@ -260,10 +260,18 @@ try {
         res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
         if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
-        seen.push([req.method, path, req.headers.authorization || '', body]);
-        const reply = (status, b) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
+        const reply = (status, b) => {
+          seen.push([req.method, path, req.headers.authorization || '', body, status]);
+          res.writeHead(status, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(b));
+        };
         if (req.method === 'POST' && /\/joins$/.test(path)) setTimeout(() => reply(200, { id: 'late-join', joinToken: 't' }), 1500);
-        else if (req.method === 'PUT' && path === '/v1/lobbies/MIGR4TE1') reply(200, { ok: true });
+        else if (req.method === 'PUT' && path === '/v1/lobbies/MIGR4TE1') {
+          // Enforce the lobby service's rule (services/lobbies/src/index.ts): in_progress needs >= 2 players
+          const b = JSON.parse(body || '{}');
+          if (b.phase === 'in_progress' && Number(b.players) < 2) reply(400, { error: 'An active match needs two players' });
+          else reply(200, { ok: true });
+        }
         else if (req.method === 'GET' && path === '/v1/lobbies/MIGR4TE1/joins') reply(200, { requests: [] });
         else if (req.method === 'POST' && /\/turn$/.test(path)) reply(200, {});
         else reply(404, { error: 'no such lobby' });   // the socket's ticket: none, polling carries on
@@ -277,7 +285,8 @@ try {
         const got = [];
         window.gevrLobbyEventSeen = (line) => got.push(line);
         window.gevrLobbyCommand('join|OTHER111|31');   // a join still being answered...
-        await window.gevrLobbyCommand('resume|MIGR4TE1|owner-tok|8|warmup|3|Bond');   // ...when this tab is elected
+        await window.gevrLobbyCommand('resume|MIGR4TE1|owner-tok|8|in_progress|1|Bond');   // ...when this tab is elected mid-match
+        await window.gevrLobbyCommand('refresh|1|1|8');
         await window.gevrLobbyCommand('refresh|3|1|8');
         return got;
       });
@@ -285,10 +294,14 @@ try {
         'e2. resume: CREATED with the handed-over code and token, the older join\'s answer dropped: ' + JSON.stringify(events));
       const puts = seen.filter((s) => s[0] === 'PUT' && s[1] === '/v1/lobbies/MIGR4TE1');
       const first = puts.length ? JSON.parse(puts[0][3]) : {};
-      check(puts.length >= 2 && puts.every((s) => s[2] === 'Bearer owner-tok') && first.players === 3
-        && first.phase === 'warmup' && first.maxPlayers === 8 && first.open === true && first.name === 'Bond',
-        'e2. resume: the first heartbeat at once under the owner token, the game\'s refresh after it: '
-        + JSON.stringify(seen.map((s) => s.slice(0, 2).join(' '))) + ' ' + (puts.length ? puts[0][3] : ''));
+      const second = puts.length >= 2 ? JSON.parse(puts[1][3]) : {};
+      const third = puts.length >= 3 ? JSON.parse(puts[2][3]) : {};
+      check(puts.length >= 3 && puts.every((s) => s[2] === 'Bearer owner-tok' && s[4] === 200)
+        && first.players === 1 && first.phase === 'warmup' && first.maxPlayers === 8 && first.open === true && first.name === 'Bond'
+        && second.players === 1 && second.phase === 'warmup'
+        && third.players === 3 && third.phase === 'in_progress',
+        'e2. resume: mid-match resume alone sends warmup (200), flips to in_progress at 2+ players: '
+        + JSON.stringify(puts.map((s) => [s[4], s[3]])));
       // The lobby the old (native) host listed as "both" now lists WebRTC: a native player's
       // rejoin looks the transport up and must not try libjuice on a browser tab
       check(puts.every((s) => JSON.parse(s[3]).transport === 'webrtc'),

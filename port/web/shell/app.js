@@ -773,6 +773,11 @@
         return String(v == null ? '' : v).replace(/[\|\r\n\t]/g, ' ');
     }
 
+    // The lobby service refuses "in_progress" with fewer than 2 players (HTTP 400).
+    function effectivePhase(phase, players) {
+        return phase === 'in_progress' && players < 2 ? 'warmup' : phase;
+    }
+
     async function lobbyFetch(method, path, body, token) {
         const headers = { Accept: 'application/json' };
         if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -828,11 +833,12 @@
             const now = Date.now();
             if (!lobbyState.lastHeartbeat || now - lobbyState.lastHeartbeat >= 15000) {
                 lobbyState.lastHeartbeat = now;
+                const players = lobbyState.players || 1;
                 lobbyFetch('PUT', `/${encodeURIComponent(code)}`, {
                     transport: 'webrtc',   // a tab elected host by a migration says it: native rejoins come over WebRTC
-                    players: lobbyState.players || 1,
+                    players,
                     open: lobbyState.open !== false,
-                    phase: lobbyState.phase || 'waiting',
+                    phase: effectivePhase(lobbyState.phase || 'waiting', players),
                     maxPlayers: lobbyState.maxPlayers || 8,
                     ...(lobbyState.name ? { name: lobbyState.name } : {}),
                 }, token).catch(() => {});
@@ -1002,7 +1008,7 @@
                     transport: 'webrtc',
                     players: lobbyState.players,
                     open: lobbyState.open,
-                    phase: lobbyState.phase,
+                    phase: effectivePhase(lobbyState.phase, lobbyState.players),
                     maxPlayers: lobbyState.maxPlayers,
                     ...(lobbyState.name ? { name: lobbyState.name } : {}),
                 }, lobbyState.ownerToken).catch(() => {});
@@ -1092,7 +1098,7 @@
                     transport: 'webrtc',
                     players: lobbyState.players,
                     open: lobbyState.open,
-                    phase: lobbyState.phase || 'waiting',
+                    phase: effectivePhase(lobbyState.phase || 'waiting', lobbyState.players),
                     maxPlayers: lobbyState.maxPlayers || 8,
                     ...(lobbyState.name ? { name: lobbyState.name } : {}),
                     allowSpectators: lobbyState.allowSpectators,   // left out until the host says it
@@ -1105,7 +1111,7 @@
                 lobbyState.lastHeartbeat = Date.now();
                 await lobbyFetch('PUT', `/${encodeURIComponent(lobbyState.code)}`, {
                     transport: 'webrtc',
-                    phase: lobbyState.phase,
+                    phase: effectivePhase(lobbyState.phase, lobbyState.players),
                     players: lobbyState.players,
                     open: lobbyState.open,
                     maxPlayers: lobbyState.maxPlayers || 8,

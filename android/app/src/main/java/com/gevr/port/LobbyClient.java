@@ -387,7 +387,7 @@ final class LobbyClient {
                 }
                 if (SystemClock.elapsedRealtime() >= nextHeartbeat) {
                     JSONObject state = new JSONObject()
-                            .put("players", players).put("open", open).put("phase", phase)
+                            .put("players", players).put("open", open).put("phase", effectivePhase(phase, players))
                             .put("maxPlayers", maxPlayers);
                     if (vrOnly >= 0) state.put("vrOnly", vrOnly == 1);
                     if (flatPlayers >= 0) state.put("flatPlayers", Math.min(flatPlayers, players));
@@ -639,6 +639,11 @@ final class LobbyClient {
     }
 
     private static boolean validTransport(String t) { return "juice".equals(t) || "webrtc".equals(t) || "both".equals(t); }
+
+    /** The lobby service refuses "in_progress" with fewer than 2 players (HTTP 400). */
+    private static String effectivePhase(String phase, int players) {
+        return "in_progress".equals(phase) && players < 2 ? "warmup" : phase;
+    }
 
     /** What a game's host speaks (GET /v1/lobbies/:code): "webrtc" for a browser host, "both"
      *  or "juice" for a native one. An older service or a failed look-up: juice, as every host
