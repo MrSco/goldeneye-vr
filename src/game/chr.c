@@ -4370,8 +4370,13 @@ void chrHandleBulletHit(struct ShotData *shot, struct BulletHit *bhit)
     // Create a blood stain at the impact point.
     chrCreateBloodStain(bhit->model, bhit->hitpart, bhit->node, &jointpos);
 #ifdef GEVR
-    /* Mods: the Blood patch's splats behind the wound (gevr_blood.c) */
-    if (VrBloodPatch && shot->weapon != ITEM_UNARMED)
+    /* Mods: the Blood patch's splats behind the wound (gevr_blood.c); a
+     * pack's spray (above) makes them where its drops land instead */
+    if (VrBloodPatch && shot->weapon != ITEM_UNARMED && texturedBlood)
+    {
+        gevrBloodChrWound(chr);
+    }
+    else if (VrBloodPatch && shot->weapon != ITEM_UNARMED)
     {
         coord3d world = hitpos;
         mtx4TransformVecInPlace(currentPlayerGetViewToWorldMtxf(), &world);

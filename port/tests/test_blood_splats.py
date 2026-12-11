@@ -38,8 +38,12 @@ def main():
 
     chr_c = (ROOT / "src/game/chr.c").read_text(encoding="utf-8")
     stain = chr_c.index("chrCreateBloodStain(bhit->model, bhit->hitpart, bhit->node, &jointpos);")
-    assert "gevrBloodChrHit(chr, &world, &shot->dir);" in chr_c[stain:stain + 600], \
+    assert "gevrBloodChrHit(chr, &world, &shot->dir);" in chr_c[stain:stain + 900], \
         "chrHandleBulletHit: the wound's splats follow its stain"
+    wound = chr_c.index("gevrBloodChrWound(chr);", stain)
+    assert "&& texturedBlood)" in chr_c[stain:wound] and wound < chr_c.index("gevrBloodChrHit(chr, &world", stain), \
+        "a shot a pack's blood sprays makes no splats of the Blood patch's own (its drops land as them), " \
+        "but still wounds the guard for the drips"
     lv = (ROOT / "src/game/lv.c").read_text(encoding="utf-8")
     assert "gevrBloodReset();" in lv and "gevrBloodTick(g_ClockTimer);" in lv
     explosion = (ROOT / "src/game/explosion.c").read_text(encoding="utf-8")
@@ -59,11 +63,21 @@ def main():
         "a body with no floor below stops looking (no endless traces on the Quest)"
     assert "#ifdef GEVR_HEADLESS\n#define BLOOD_ON 0" in blood and "VrBloodPatch)" not in blood, \
         "the dedicated server makes no splats"
-    create = blood[blood.index("static void bloodDecalCreate("):]
-    assert create.index("if (most > 32000.0f) return;") < create.index("memset(d, 0"), \
+    create = blood[blood.index("static int bloodDecalCreate("):]
+    assert create.index("if (most > 32000.0f) return 0;") < create.index("memset(d, 0"), \
         "a splat too far for a vertex leaves the slot's live one be"
     assert "void gevrExplosionCreateDecalOnProp(" in explosion, \
         "object splats go in the bullet holes' ring, on the object's matrix"
+    draw = explosion[explosion.index("static Gfx *gevrBloodDecalsDraw("):]
+    draw = draw[:draw.index("\n}\n")]
+    assert draw.index("texSelect(") < draw.index("gdl = gevrModBloodSplatArt(gdl, floors);"), \
+        "a pack's blood: the splats draw in its sheets, over the Paintball splat's render mode"
+    assert "return gevrModBloodEnabled() ? s_decals[i].art : s_decals[i].vtx;" in blood, \
+        "the corners in the pack's sheet while its blood runs"
+    modblood = (ROOT / "port/src/gevr_modblood.c").read_text(encoding="utf-8")
+    assert "gevrBloodStamp(world.hitpos.f, world.normal.f, room, radius);" in modblood \
+        and "s_marks" not in modblood, \
+        "a pack's drop lands as the Blood patch's splat: one set of stains, not two"
     print("blood splat checks passed")
 
 

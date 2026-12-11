@@ -1,5 +1,11 @@
 /* Pack blood effects on the existing world sprite and decal paths.
  * Particle sweeps run on the simulation tick. Eyes only read their results.
+ *
+ * What flies is the pack's: spray, mist, the drops' arcs and a head burst's
+ * pieces. Where a drop lands it leaves the Blood patch's splat
+ * (game/gevr_blood.c gevrBloodStamp), which draws in this pack's splat and
+ * pool sheets while its blood runs: one set of stains, kept, faded and
+ * cleared as the Blood patch keeps its own.
  */
 #include <ultra64.h>
 #include <bondconstants.h>
@@ -11,6 +17,7 @@
 #include <string.h>
 #include "game/bondview.h"
 #include "game/bg.h"
+#include "game/gevr_blood.h"
 #include "game/image.h"
 #include "game/lv.h"
 #include "game/matrixmath.h"
@@ -32,8 +39,7 @@ enum {
     FX_BLOOD_MIST, FX_BLOOD_POOL, FX_BLOOD_DROP, FX_ATLASES
 };
 enum {
-    FX_FRAMES = 8, FX_FRAME_SIZE = 128, FX_TILE_SIZE = 16, FX_PARTICLES = 96,
-    FX_BLOOD_MARKS = 72, FX_BLOOD_MARK_LIFE = 2400,
+    FX_FRAMES = GEVR_MOD_BLOOD_FRAMES, FX_FRAME_SIZE = 128, FX_TILE_SIZE = 16, FX_PARTICLES = 96,
     FX_BLOOD_FLIGHTS = 80, FX_BLOOD_FLIGHT_LIFE = 84,
     FX_BLOOD_TRACE_INTERVAL = 3, FX_BLOOD_SWEEPS_PER_TICK = 24,
     FX_FILE_MAX = 1024 * 1024
@@ -61,14 +67,6 @@ typedef struct BloodParticle {
 
 static BloodParticle s_particles[FX_PARTICLES];
 static unsigned int s_next;
-typedef struct BloodMark {
-    coord3d center, across, down, normal;
-    float radius;
-    s32 birth, wetted;
-    u8 frame, pool;
-} BloodMark;
-static BloodMark s_marks[FX_BLOOD_MARKS];
-static unsigned int s_nextMark;
 
 typedef struct BloodFlight {
     coord3d origin, velocity, landed;
@@ -114,9 +112,8 @@ int gevrModGameBlood(const GevrModBloodConfig *config)
         s_enabled = FALSE;
         memset(&s_config, 0, sizeof(s_config));
         memset(s_particles, 0, sizeof(s_particles));
-        memset(s_marks, 0, sizeof(s_marks));
         memset(s_flights, 0, sizeof(s_flights));
-        s_next = s_nextMark = s_nextFlight = s_traceFlight = 0;
+        s_next = s_nextFlight = s_traceFlight = 0;
         return TRUE;
     }
     if (!s_attempted) {
@@ -195,6 +192,38 @@ static Gfx *endSprites(Gfx *g)
     return g;
 }
 
+void gevrModBloodSplatUV(int frame, int right, int bottom, short *s, short *t)
+{
+    const int cell = FX_TILE_SIZE * 32 / FX_FRAMES;
+    /* Fast3D adds half a logical texel when filtering triangles. With the
+     * small proxy tile that shifts the atlas by a quarter of a frame. */
+    const int filterOffset = 16;
+    frame = ((frame % FX_FRAMES) + FX_FRAMES) % FX_FRAMES;
+    *s = (short)(frame * cell + (right ? cell - 2 : 2) - filterOffset);
+    *t = (short)((bottom ? FX_TILE_SIZE * 32 - 2 : 2) - filterOffset);
+}
+
+static Gfx *loadSheet(Gfx *g, int atlas)
+{
+    gDPLoadTextureBlock(g++, s_keys[atlas], G_IM_FMT_RGBA, G_IM_SIZ_16b, FX_TILE_SIZE, FX_TILE_SIZE,
+        0, G_TX_CLAMP, G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+    return g;
+}
+
+/* After the Paintball splat's texSelect (explosion.c gevrBloodDecalsDraw):
+ * its render mode stays, the picture and the combiner become the sheet's */
+Gfx *gevrModBloodSplatArt(Gfx *g, int pool)
+{
+    if (!gevrModBloodEnabled()) return g;
+    gDPPipeSync(g++);
+    gDPSetTextureLUT(g++, G_TT_NONE);
+    gDPSetTextureLOD(g++, G_TL_TILE);
+    gDPSetTextureFilter(g++, G_TF_BILERP);
+    gDPSetCombineMode(g++, G_CC_MODULATERGBA, G_CC_MODULATERGBA);
+    gSPTexture(g++, 0xffff, 0xffff, 0, G_TX_RENDERTILE, G_ON);
+    return loadSheet(g, pool ? FX_BLOOD_POOL : FX_BLOOD_SPLAT);
+}
+
 static Gfx *quadTint(Gfx *g, int atlas, int frame, const coord3d *center, const coord3d *across,
     const coord3d *up, u8 alpha, u32 tint)
 {
@@ -207,23 +236,17 @@ static Gfx *quadTint(Gfx *g, int atlas, int frame, const coord3d *center, const 
     Mtx *matrix = dynAllocateMatrix();
     guMtxF2L(pose.m, matrix);
     Vtx *v = dynAllocateVertices(4);
-    const int cell = FX_TILE_SIZE * 32 / FX_FRAMES;
-    /* Fast3D adds half a logical texel when filtering triangles. With the
-     * small proxy tile that shifts the atlas by a quarter of a frame. */
-    const int filterOffset = 16;
     for (int i = 0; i < 4; ++i) {
         v[i] = (Vtx){0};
         v[i].v.ob[0] = i & 1 ? 64 : -64;
         v[i].v.ob[1] = i & 2 ? -64 : 64;
-        v[i].v.tc[0] = frame * cell + ((i & 1) ? cell - 2 : 2) - filterOffset;
-        v[i].v.tc[1] = ((i & 2) ? FX_TILE_SIZE * 32 - 2 : 2) - filterOffset;
+        gevrModBloodSplatUV(frame, i & 1, i & 2, &v[i].v.tc[0], &v[i].v.tc[1]);
         v[i].v.cn[0] = (u8)(tint >> 16);
         v[i].v.cn[1] = (u8)(tint >> 8);
         v[i].v.cn[2] = (u8)tint;
         v[i].v.cn[3] = alpha;
     }
-    gDPLoadTextureBlock(g++, s_keys[atlas], G_IM_FMT_RGBA, G_IM_SIZ_16b, FX_TILE_SIZE, FX_TILE_SIZE,
-        0, G_TX_CLAMP, G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+    g = loadSheet(g, atlas);
     gSPMatrix(g++, osVirtualToPhysical(matrix), G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_PUSH);
     gSPVertex(g++, osVirtualToPhysical(v), 4, 0);
     gSP2Triangles(g++, 0, 1, 2, 0, 2, 1, 3, 0);
@@ -248,7 +271,8 @@ static float vectorLength(const f32 f[3])
     return sqrtf(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
 }
 
-static int bloodSurface(coord3d from, coord3d to, int room, HitThing *nearest)
+/* The nearest level surface from from to to; *hitRoom names its room */
+static int bloodSurface(coord3d from, coord3d to, int room, HitThing *nearest, int *hitRoom)
 {
     if (room <= 0 || room >= MAXROOMCOUNT) return FALSE;
     s32 candidates[8] = {room};
@@ -281,58 +305,10 @@ static int bloodSurface(coord3d from, coord3d to, int room, HitThing *nearest)
         if (along >= 0.f && along <= range2 * 1.002f && distance < best) {
             best = distance;
             *nearest = hit;
+            *hitRoom = candidate;
         }
     }
     return isfinite(best);
-}
-
-static void bloodMark(coord3d center, coord3d normal, const coord3d *direction, float radius)
-{
-    const float length = vectorLength(normal.f);
-    if (!isfinite(length) || length < 1e-6f) return;
-    const float facing = normal.x * direction->x + normal.y * direction->y + normal.z * direction->z;
-    const float scale = (facing > 0.f ? -1.f : 1.f) / length;
-    for (int i = 0; i < 3; ++i) {
-        normal.f[i] *= scale;
-    }
-    const int pool = normal.y > .66f && direction->y < 0.f;
-    if (pool) {
-        const unsigned count = s_nextMark < FX_BLOOD_MARKS ? s_nextMark : FX_BLOOD_MARKS;
-        for (unsigned j = 0; j < count; ++j) {
-            BloodMark *mark = &s_marks[(s_nextMark - 1 - j) % FX_BLOOD_MARKS];
-            if (!mark->pool || g_GlobalTimer - mark->wetted > FX_BLOOD_MARK_LIFE
-                || fabsf(mark->center.y - center.y) > 3.f) continue;
-            const float dx = mark->center.x - center.x, dz = mark->center.z - center.z;
-            if (dx*dx + dz*dz > 21.f * 21.f) continue;
-            mark->radius = fminf(57.f, sqrtf(mark->radius * mark->radius + radius * radius * .68f));
-            mark->wetted = g_GlobalTimer;
-            if (sysArgCheck("--input-script"))
-                sysLogPrintf(LOG_NOTE, "mods: blood floor pool grew to %.1f cm radius", mark->radius);
-            return;
-        }
-    }
-
-    coord3d across = {.f = {normal.z, 0.f, -normal.x}};
-    if (fabsf(normal.y) > .93f) across = (coord3d){.f = {normal.y, -normal.x, 0.f}};
-    const float axisLength = vectorLength(across.f);
-    for (int i = 0; i < 3; ++i) across.f[i] /= axisLength;
-    coord3d down = {.f = {normal.y * across.z - normal.z * across.y,
-        normal.z * across.x - normal.x * across.z, normal.x * across.y - normal.y * across.x}};
-    const float angle = .96f * (s_nextMark % 13);
-    const float cosine = cosf(angle), sine = sinf(angle);
-    for (int i = 0; i < 3; ++i) {
-        const float x = across.f[i], y = down.f[i];
-        across.f[i] = x * cosine + y * sine;
-        down.f[i] = (y * cosine - x * sine) * (pool ? .77f : .9f);
-    }
-    const unsigned index = s_nextMark++;
-    s_marks[index % FX_BLOOD_MARKS] = (BloodMark){
-        .center = center, .across = across, .down = down, .normal = normal, .radius = radius,
-        .birth = g_GlobalTimer, .wetted = g_GlobalTimer, .frame = index % FX_FRAMES, .pool = pool
-    };
-    if (sysArgCheck("--input-script"))
-        sysLogPrintf(LOG_NOTE, "mods: blood %s landing at %.1f %.1f %.1f, radius %.1f",
-            pool ? "floor pool" : "surface spatter", center.x, center.y, center.z, radius);
 }
 
 static BloodFlight *launchBlood(coord3d origin, coord3d velocity, float width, int room)
@@ -359,7 +335,7 @@ static float bloodDistance2(const coord3d *a, const coord3d *b)
     return x*x + y*y + z*z;
 }
 
-static int bloodDecalSurface(const HitThing *collision, int room, HitThing *surface)
+static int bloodDecalSurface(const HitThing *collision, int room, HitThing *surface, int *hitRoom)
 {
     const float length = vectorLength(collision->normal.f);
     if (!isfinite(length) || length < 1e-6f) return FALSE;
@@ -370,12 +346,14 @@ static int bloodDecalSurface(const HitThing *collision, int room, HitThing *surf
         from.f[axis] = collision->hitpos.f[axis] - reach * along.f[axis];
         to.f[axis] = collision->hitpos.f[axis] + reach * along.f[axis];
     }
-    if (!bloodSurface(from, to, room, surface)) return FALSE;
+    if (!bloodSurface(from, to, room, surface, hitRoom)) return FALSE;
     const float alignment = along.x * surface->normal.x + along.y * surface->normal.y + along.z * surface->normal.z;
     return fabsf(alignment) >= .8f * vectorLength(surface->normal.f);
 }
 
-static int bloodWorldContact(const BloodFlight *flight, coord3d from, coord3d to, HitThing *hit, int *canStamp)
+/* *stampRoom: the room of the surface found, for the splat */
+static int bloodWorldContact(const BloodFlight *flight, coord3d from, coord3d to, HitThing *hit, int *canStamp,
+    int *stampRoom)
 {
     int room = flight->room;
     if (room <= 0 || room >= MAXROOMCOUNT) {
@@ -383,22 +361,25 @@ static int bloodWorldContact(const BloodFlight *flight, coord3d from, coord3d to
         room = tile ? getTileRoom(tile) : -1;
     }
     *canStamp = FALSE;
+    *stampRoom = room;
     hit->texturenum = -1;
     int atPhysicsSurface = FALSE;
     if (pdphysIsReady()) {
         int hitRoom = -1;
         atPhysicsSurface = pdphysRaycastAnyRoom(from.f, to.f, hit->hitpos.f, hit->normal.f, &hitRoom);
-        if (atPhysicsSurface && hitRoom > 0) room = hitRoom;
+        if (atPhysicsSurface && hitRoom > 0) *stampRoom = room = hitRoom;
     }
     HitThing visible;
-    if ((!pdphysIsReady() || atPhysicsSurface) && bloodSurface(from, to, room, &visible)
+    int visibleRoom = room;
+    if ((!pdphysIsReady() || atPhysicsSurface) && bloodSurface(from, to, room, &visible, &visibleRoom)
         && (!atPhysicsSurface || bloodDistance2(&from, &visible.hitpos) <= bloodDistance2(&from, &hit->hitpos))) {
         *hit = visible;
+        *stampRoom = visibleRoom;
         *canStamp = TRUE;
         return TRUE;
     }
     if (atPhysicsSurface) {
-        if (bloodDecalSurface(hit, room, &visible)) {
+        if (bloodDecalSurface(hit, room, &visible, stampRoom)) {
             *hit = visible;
             *canStamp = TRUE;
         }
@@ -414,7 +395,7 @@ static int bloodWorldContact(const BloodFlight *flight, coord3d from, coord3d to
     const float t = (from.y - floor) / drop;
     hit->hitpos = (coord3d){.f = {from.x + (to.x - from.x) * t, floor, from.z + (to.z - from.z) * t}};
     hit->normal = (coord3d){.f = {0, 1, 0}};
-    if (bloodDecalSurface(hit, room, &visible)) {
+    if (bloodDecalSurface(hit, room, &visible, stampRoom)) {
         *hit = visible;
         *canStamp = TRUE;
     }
@@ -433,8 +414,8 @@ static void bloodLandingMist(coord3d point, int body)
 static int traceBloodFlight(BloodFlight *flight, coord3d from, coord3d to)
 {
     HitThing world;
-    int canStamp;
-    const int hitWorld = bloodWorldContact(flight, from, to, &world, &canStamp);
+    int canStamp, room;
+    const int hitWorld = bloodWorldContact(flight, from, to, &world, &canStamp, &room);
     const coord3d delta = {.f = {to.x - from.x, to.y - from.y, to.z - from.z}};
     coord3d bodyHit;
     int handle, part;
@@ -472,9 +453,16 @@ static int traceBloodFlight(BloodFlight *flight, coord3d from, coord3d to)
         && g_Textures[world.texturenum].hitTexture == HIT_WATER) return TRUE;
 
     const float normalLength = vectorLength(world.normal.f);
-    const int wall = normalLength > 0.f && fabsf(world.normal.y) < normalLength * .66f;
+    if (!isfinite(normalLength) || normalLength < 1e-6f) return TRUE;
+    /* the face the drop came at, whichever way the level's normal points */
+    const float facing = world.normal.x * delta.x + world.normal.y * delta.y + world.normal.z * delta.z;
+    for (int axis = 0; axis < 3; ++axis) world.normal.f[axis] *= (facing > 0.f ? -1.f : 1.f) / normalLength;
+    const int wall = fabsf(world.normal.y) < .66f;
     const float radius = wall ? 19.f + 9.f * flight->width : 9.f + 7.f * flight->width;
-    bloodMark(world.hitpos, world.normal, &delta, radius);
+    gevrBloodStamp(world.hitpos.f, world.normal.f, room, radius);
+    if (sysArgCheck("--input-script"))
+        sysLogPrintf(LOG_NOTE, "mods: blood drop landed on a %s at %.1f %.1f %.1f, room %d, radius %.1f",
+            wall ? "wall" : "floor", world.hitpos.x, world.hitpos.y, world.hitpos.z, room, radius);
     if ((flight->variant & 1) == 0) bloodLandingMist(world.hitpos, FALSE);
     return TRUE;
 }
@@ -679,59 +667,12 @@ static Gfx *drawBloodFlights(Gfx *g, Mtxf *view, float scale, int *begun)
 
 Gfx *gevrModBloodDraw(Gfx *g)
 {
-    if (!gevrModBloodEnabled() || (!s_next && !s_nextMark && !s_nextFlight)) return g;
+    if (!gevrModBloodEnabled() || (!s_next && !s_nextFlight)) return g;
     const float scale = D_800364CC;
     Mtxf *view = camGetWorldToScreenMtxf();
     g = drawBloodFragments(g, view, scale);
+    /* the stains and pools are the Blood patch's splats (explosion.c draws them) */
     int begun = FALSE;
-    {
-        int decals = FALSE;
-        const unsigned int count = s_nextMark < FX_BLOOD_MARKS ? s_nextMark : FX_BLOOD_MARKS;
-        for (unsigned int i = s_nextMark - count; i < s_nextMark; ++i) {
-            const BloodMark *mark = &s_marks[i % FX_BLOOD_MARKS];
-            const int age = g_GlobalTimer - mark->birth;
-            const int sinceWet = g_GlobalTimer - mark->wetted;
-            if (age < 0 || sinceWet >= FX_BLOOD_MARK_LIFE) continue;
-            const float size = mark->radius * (mark->pool ? .60f + .40f * fminf(1.f, age / 48.f) : 1.f);
-            coord3d center = mark->center, across = mark->across, down = mark->down, normal = mark->normal;
-            mtx4TransformVecInPlace(view, &center);
-            if (center.z > -10.f || center.z < -4000.f) continue;
-            mtx4RotateVecInPlace(view, &normal);
-            const float facing = -(normal.x * center.x + normal.y * center.y + normal.z * center.z)
-                / vectorLength(center.f);
-            if (facing <= .025f) continue;
-            /* Near parallel, tiny depth variations can make a whole stain
-             * switch between adjacent pixels. Fade through that narrow angle. */
-            const float angle = fminf(1.f, (facing - .025f) / .085f);
-            const float visibility = angle * angle * (3.f - 2.f * angle);
-            mtx4RotateVecInPlace(view, &across);
-            mtx4RotateVecInPlace(view, &down);
-            for (int j = 0; j < 3; ++j) {
-                /* A sub-millimetre offset clears the quantized room plane.
-                 * The depth band still clips the sprite to that surface. */
-                center.f[j] = (center.f[j] + normal.f[j] * .065f) * scale;
-                across.f[j] *= scale * size;
-                down.f[j] *= scale * size;
-            }
-            const int fade = FX_BLOOD_MARK_LIFE - sinceWet;
-            const u8 alpha = (u8)(243.f * visibility * fminf(1.f, fade / 210.f));
-            if (!alpha) continue;
-            const int atlas = mark->pool ? FX_BLOOD_POOL : FX_BLOOD_SPLAT;
-            g = beginWorldSprites(g, &begun);
-            if (!decals) {
-                /* Use the bullet-hole depth band. Its stencil rejects the
-                 * part of this quad across an edge or in front of a surface. */
-                gDPNoOpTag(g++, 0x56610000); /* VR_IMPACT_DL_BEGIN */
-                gDPSetRenderMode(g++, G_RM_AA_ZB_XLU_DECAL, G_RM_AA_ZB_XLU_DECAL2);
-                decals = TRUE;
-            }
-            g = quad(g, atlas, mark->frame, &center, &across, &down, alpha);
-        }
-        if (decals) {
-            gDPNoOpTag(g++, 0x56610001); /* VR_IMPACT_DL_END */
-            gDPSetRenderMode(g++, G_RM_AA_ZB_XLU_SURF, G_RM_AA_ZB_XLU_SURF2);
-        }
-    }
     for (unsigned int i = 0; i < FX_PARTICLES; ++i) {
         const BloodParticle *p = &s_particles[(s_next + i) % FX_PARTICLES];
         const int ticks = g_GlobalTimer - p->birth;
