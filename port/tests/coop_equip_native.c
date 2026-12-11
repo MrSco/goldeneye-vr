@@ -34,7 +34,8 @@ typedef struct {
     int doak_made;            /* the teammate's copy: its spawn has been made here */
     WeaponObjRecord copy;     /* a decoder the guard's state made in its hand (coopSyncHand) */
     PropRecord copy_prop;
-    int copy_freed, deregistered, delisted, disabled, detached;
+    PropRecord player_prop;   /* this screen's player */
+    int copy_freed, deregistered, delisted, disabled, detached, dropped;
 } World;
 static World host_world, team_world;
 static World *w = &host_world;
@@ -57,6 +58,7 @@ static void world_reset(World *x, int concealed)
     x->doak_prop.type = PROP_TYPE_CHR;
     x->doak_prop.chr = &x->doak;
     x->doak_made = 1;
+    x->player_prop.type = PROP_TYPE_VIEWER;
 }
 
 /* ---- the game, as far as these need it ---- */
@@ -66,6 +68,7 @@ static u8 last[64];
 static unsigned last_len;
 static int broadcasts, last_reliable, sent_to = -1, sends;
 static int gun_messages, pickups_sent, picked_op;
+static TICKOP pickup_op = TICKOP_FREE;   /* what the list's Bond's pickup returns (a tagged decoder: TICKOP_GIVETOPLAYER) */
 
 int netGetLocalSlot(void) { return local_slot; }
 bool netIsHost(void) { return is_host; }
@@ -105,10 +108,25 @@ struct ChrRecord *netCoopGuardOfHostSlot(int hostslot)
 }
 ObjectRecord *objFindByTagId(s32 tag) { return tag == TAG ? (ObjectRecord *)&w->decoder : NULL; }
 ChrRecord *chrFindById(ChrRecord *self, s32 id) { return id == CHR_SELF || id == (u8)CHR_SELF ? self : NULL; }
-TICKOP propPickupByPlayer(PropRecord *prop, bool showstring) { (void)prop; (void)showstring; return TICKOP_FREE; }
+TICKOP propPickupByPlayer(PropRecord *prop, bool showstring) { (void)prop; (void)showstring; return pickup_op; }
+void chrpropDeregisterRooms(PropRecord *prop);
+void chrpropDelist(PropRecord *prop);
+void chrpropDisable(PropRecord *prop);
+void chrpropReparent(PropRecord *child, PropRecord *host);
+void objDetach(PropRecord *prop);
+/* chrprop.c's, for these ops */
 void propExecuteTickOperation(PropRecord *prop, TICKOP op)
 {
     if (op == TICKOP_FREE && prop->obj) prop->obj->prop = NULL;
+    if (op == TICKOP_DISABLE || op == TICKOP_GIVETOPLAYER) {
+        chrpropDeregisterRooms(prop);
+        chrpropDelist(prop);
+        chrpropDisable(prop);
+    }
+    if (op == TICKOP_GIVETOPLAYER) {
+        objDetach(prop);
+        chrpropReparent(prop, &w->player_prop);   /* getCurrentPlayerProp() */
+    }
 }
 void netSendHostObjectPickup(ObjectRecord *obj, int tickop)
 {
@@ -151,11 +169,13 @@ bool chrEquipWeapon(WeaponObjRecord *wep, ChrRecord *chr)
 void objFreePermanently(struct ObjectRecord *obj, bool freeprop)
 {
     (void)freeprop;
-    assert(obj == (ObjectRecord *)&w->copy);
+    assert(obj == (ObjectRecord *)&w->copy || obj == (ObjectRecord *)&w->decoder);
     if (obj->prop) objDetach(obj->prop);
     obj->prop = NULL;
     w->copy_freed++;
 }
+
+void propobjSetDropped(PropRecord *prop, DROPTYPE droptype) { (void)prop; (void)droptype; w->dropped++; }
 
 /* ---- production ---- */
 /* INSERT_CHR_LIVE */
@@ -165,6 +185,18 @@ void objFreePermanently(struct ObjectRecord *obj, bool freeprop)
 /* INSERT_EQUIP_OBJECT */
 
 /* INSERT_EQUIP_SECTION */
+
+/* chr.c: a guard's death drops what he carries out of his hands */
+/* INSERT_DROP_ITEMS */
+
+/* net_core.c NET_MSG_OBJECT_STATE: a player collected obj on another screen */
+static void pickup_rx(ObjectRecord *obj, int8_t value)
+{
+    int action = NET_OBJECT_PICKUP;
+    do {
+        /* INSERT_PICKUP_RX */
+    } while (0);
+}
 
 static void receive(int slot, int from_host, struct netbuf *b)
 {
@@ -340,5 +372,48 @@ int main(void)
     is_host = 0; w = &host_world;
     gevrCoopChrEquippedObject((ObjectRecord *)&host_world.decoder, &host_world.doak);
     assert(broadcasts == 0);
+
+    /* 10. Doak takes it, the host's list gives it to its Bond (a tagged decoder: TICKOP_GIVETOPLAYER),
+     * then Doak dies on the teammate's screen: nothing drops there. The teammate's copy came out of
+     * his hands with the pickup, as the host's did; in his hand (0) or out of sight (1). */
+    for (int concealed = 0; concealed < 2; concealed++) {
+        world_reset(&host_world, concealed);
+        world_reset(&team_world, concealed);
+        coopEquipReset();
+        host_equips();
+        deliver(1);
+        assert(team_world.decoder_prop.parent == &team_world.doak_prop);
+        is_host = 1; w = &host_world;
+        pickup_op = TICKOP_GIVETOPLAYER;
+        {
+            AiBondCollectObjectRecord *rec = (AiBondCollectObjectRecord *)ai_list;
+            memset(ai_list, 0, sizeof(ai_list));
+            rec->cmd = AI_BondCollectObject;
+            rec->OBJECT_TAG = TAG;
+            run_case(AI_BondCollectObject, &host_world.doak);
+        }
+        pickup_op = TICKOP_FREE;
+        assert(host_world.decoder_prop.parent == &host_world.player_prop && !host_world.doak_prop.child);
+        assert(picked_op == TICKOP_GIVETOPLAYER);
+        /* the host's NET_OBJECT_PICKUP, on the teammate's screen */
+        is_host = 0; w = &team_world;
+        pickup_rx((ObjectRecord *)&team_world.decoder, (int8_t)picked_op);
+        assert(team_world.decoder_prop.parent == NULL && !team_world.doak_prop.child);
+        assert(!team_world.doak.weapons_held[GUNRIGHT] && !team_world.doak.weapons_held[GUNLEFT]);
+        assert(!(team_world.decoder_prop.flags & PROPFLAG_ENABLED) && team_world.decoder.prop);
+        chrDropItems(&team_world.doak);
+        assert(team_world.dropped == 0);
+        /* the roster a teammate that takes over as host sends: Doak holds nothing */
+        is_host = 1; sends = 0;
+        coopEquipSendRoster(3);
+        assert(sends == 0);
+    }
+    /* the death drop does drop what he still carries (this test's own check) */
+    world_reset(&host_world, 1);
+    coopEquipReset();
+    host_equips();
+    chrDropItems(&host_world.doak);
+    assert(host_world.dropped == 1);
+
     return 0;
 }

@@ -21,6 +21,8 @@ ROOT = Path(__file__).resolve().parents[2]
 coop = (ROOT / "port/src/net/net_coop.c").read_text(encoding="utf-8")
 ai = (ROOT / "src/game/chrai.c").read_text(encoding="utf-8")
 propobj = (ROOT / "src/game/propobj.c").read_text(encoding="utf-8")
+core = (ROOT / "port/src/net/net_core.c").read_text(encoding="utf-8")
+chr_c = (ROOT / "src/game/chr.c").read_text(encoding="utf-8")
 
 
 def between(text, start, end):
@@ -80,6 +82,9 @@ parts = {
     "GUN_CASE": gun_case,
     "EQUIP_CASE": "case AI_ChrEquipObject:\n" + block(ai, "case AI_ChrEquipObject:\n                {")[len("case AI_ChrEquipObject:\n"):],
     "COLLECT_CASE": "case AI_BondCollectObject:\n" + block(ai, "case AI_BondCollectObject:\n                {")[len("case AI_BondCollectObject:\n"):],
+    # the others' side of a pickup (NET_MSG_OBJECT_STATE)
+    "PICKUP_RX": block(core, "if (action == NET_OBJECT_PICKUP) {"),
+    "DROP_ITEMS": block(chr_c, "void chrDropItems(ChrRecord *self)\n{"),
 }
 fixture = (ROOT / "port/tests/coop_equip_native.c").read_text(encoding="utf-8")
 for marker, code in parts.items():
@@ -100,5 +105,5 @@ with tempfile.TemporaryDirectory(prefix="gevr-coop-equip-") as temp:
     if result.returncode:
         raise RuntimeError(result.stderr)
     subprocess.run([str(exe)], check=True)
-print("Co-op list equips (Doak's decoder on every screen, a guard made late, a joiner's roster, Bond's collection) "
-      "and the object command audit passed")
+print("Co-op list equips (Doak's decoder on every screen, a guard made late, a joiner's roster, Bond's collection; "
+      "a held decoder collected leaves his hands) and the object command audit passed")

@@ -7710,6 +7710,13 @@ static void netHandlePacket(ENetPeer *peer, const uint8_t *data, size_t size) {
             NET_LOG("object rx: slot %d index 0x%04x action %d value %d", slot, index, action, value);
             if (action == NET_OBJECT_PICKUP) {
                 if (obj->prop->type != PROP_TYPE_OBJ && obj->prop->type != PROP_TYPE_WEAPON) break;
+                if (obj->prop->parent && obj->prop->parent->type == PROP_TYPE_CHR) {
+                    /* a guard holds it here (a list gave it him: Facility's decoder on Dr. Doak) and the
+                     * host's list gave it to its Bond: out of his hands, as on the host (propExecuteTickOperation
+                     * TICKOP_GIVETOPLAYER), or his death drops a second one */
+                    propExecuteTickOperation(obj->prop, TICKOP_DISABLE);
+                    objDetach(obj->prop);
+                }
                 if (obj->state & PROPSTATE_RESPAWN) {
                     /* Gone here too, and back on the sender's timer. Already
                      * regenerating here (collected a moment earlier on this
