@@ -32,3 +32,10 @@ mods=launcher[launcher.index('    case GEVR_LTAB_MODS:'):]
 mods=mods[:mods.index('break;')]
 assert 'if (gevrBaseRomRow(gold, ' in mods and 'gevrRestartTo(GEVR_RESUME_ROM);' in mods, mods
 assert 'if (gevrResumeIs(GEVR_RESUME_ROM)) return true;' in function('    bool launcherWanted() {'), 'the ROM screen is skipped'
+# the panel's B (Resume) goes by the frame before too: ImGui's own B has already closed a
+# popup or combo inside NewFrame (launcher_ui_native.cpp testCancelInsideNewFrame), and that
+# B must close only it, not the whole panel (the headset's pad, 2026-12-11)
+pause=(root/'port/vr/vr_pause_menu.cpp').read_text(encoding='utf-8')
+assert 'const bool popupWasOpen=popupLastFrame||ImGui::IsPopupOpen(' in pause
+assert pause.index('popupLastFrame=ImGui::IsPopupOpen(') < pause.index('ImGui::Render();gevrTextInputShow(io);')
+assert pause.count('ImGuiKey_GamepadFaceRight))') == pause.count('!popupWasOpen&&') , 'every B check skips a popup frame'
