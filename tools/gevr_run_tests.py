@@ -187,6 +187,10 @@ def test_env(build, problems):
     env.setdefault("GEVR_PC_BUILD", build_pc.default_build_dir())
     env.setdefault("GEVR_PC_EXE_DIR", build_pc.default_build_dir())
     env.setdefault("GEVR_WEB_BUILD_DIR", str(ROOT / "build-web"))
+    # the flat game the pack runtime tests start (test_packmesh/packoptic/modblood_runtime);
+    # unset, they printed SKIP in every runner pass
+    env.setdefault("GEVR_PACKMESH_EXE", str(Path(env["GEVR_PC_EXE_DIR"]) /
+                                            ("GoldenEyeVR.exe" if os.name == "nt" else "GoldenEyeVR")))
     return env
 
 
