@@ -3088,7 +3088,6 @@ static void gevrMigrationRejoinTick(Uint32 now)
 {
     static Uint32 attemptMs = 0;
     static Uint32 rejoinMs = 0;
-    static Uint32 rejoinAnswerMs = 0;
     static bool rejoinAnswered = false;
     static bool wasConnecting = false;
     static std::string rejoinId;
@@ -3097,7 +3096,6 @@ static void gevrMigrationRejoinTick(Uint32 now)
         rejoinId.clear();
         attemptMs = 0;
         rejoinMs = 0;
-        rejoinAnswerMs = 0;
         rejoinAnswered = false;
         wasConnecting = false;
         return;
@@ -3124,7 +3122,6 @@ static void gevrMigrationRejoinTick(Uint32 now)
         } else if (f[0] == "ANSWER" && f.size() >= 3 && !rejoinId.empty() && f[1] == rejoinId) {
             if (netIceApplyAnswer(f[1].c_str(), gevrDecodeUrl64(f[2]).c_str())) {
                 rejoinAnswered = true;
-                rejoinAnswerMs = now;
             } else {
                 vr_log("launcher: rejoin: Internet connection failed");
                 rejoinId.clear();
@@ -3150,8 +3147,10 @@ static void gevrMigrationRejoinTick(Uint32 now)
             rejoinId.clear();
             rejoinAnswered = false;
             netIceStop();
-        } else if (!connecting && now - (rejoinAnswered ? rejoinAnswerMs : rejoinMs) >= 8000) {
-            vr_log("launcher: rejoin: %s; retrying", rejoinAnswered ? "internet connection stalled" : "no answer");
+        } else if (!connecting && !rejoinAnswered && now - rejoinMs >= 8000) {
+            // no answer: ask again. An answered offer is ICE's to time out (netIceStatus, as a
+            // first join's): its checks over a TURN relay can take longer than a few seconds
+            vr_log("launcher: rejoin: no answer; retrying");
             rejoinId.clear();
             rejoinAnswered = false;
             netIceStop();

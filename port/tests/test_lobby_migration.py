@@ -7,9 +7,9 @@ Checks:
   2. gevrLobbyResumeCommand appends the host's transport: "both" on native GEVR_WEBRTC
      builds, "juice" on native builds without WebRTC, and "webrtc" on GEVR_WEB.
   3. gevrMigrationRejoinTick: clears rejoinId and stops ICE on netIceStatus failure,
-     failed answer apply, unanswered offer timeout, and post-answer ICE stall so the
-     retry loop issues a fresh join before the migration deadline; ignores stale answers
-     and never tears down an active ENet connect.
+     failed answer apply and unanswered offer timeout, so the retry loop issues a fresh
+     join before the migration deadline; leaves an answered offer's ICE checks to ICE's
+     own timeout; ignores stale answers and never tears down an active ENet connect.
   4. gevrMigrationRejoinTick sends |255 (no input class) for permanent or join-as
      spectators, matching gevrMpJoinCode so flat/browser spectators are not refused
      with HTTP 403 by a VR-only lobby during host migration.
@@ -218,7 +218,8 @@ static void testRejoin(void)
     gevrMigrationRejoinTick(45000);   // ENet connecting: never cancelled by rejoin timer
     assert(countJoins() == 3 && g_activePeer == "j3");
 
-    // 4. Stalled post-answer ICE (never reaches ENet connect within 8s) clears and retries
+    // 4. Answered: ICE's checks (a TURN relay's can be slow) are not cut short; ICE's own
+    // failure or timeout (netIceStatus) clears and retries
     g_wantsRejoin = false;
     gevrMigrationRejoinTick(46000);   // reset migration state
     g_wantsRejoin = true;
@@ -230,9 +231,10 @@ static void testRejoin(void)
     gevrMigrationRejoinTick(50250);
     g_events.push_back("ANSWER|j4|sdp");
     gevrMigrationRejoinTick(51000);
-    gevrMigrationRejoinTick(58999);
+    gevrMigrationRejoinTick(59000);   // 8 s after the answer, ICE still checking: kept
     assert(countJoins() == 1 && g_activePeer == "j4");
-    gevrMigrationRejoinTick(59000);   // 8000 ms after answer with no ENet connect -> retry
+    g_iceStatus = "Internet connection timed out";
+    gevrMigrationRejoinTick(59001);   // ICE gave up: cleared and asked again
     assert(countJoins() == 2);
 
     // 5. Failed netIceApplyAnswer clears rejoinId and retries
